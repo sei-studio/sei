@@ -59,6 +59,25 @@ describe('pickGridSamples (261213, QA R2)', () => {
     const picked = pickGridSamples(ring(now, () => 200), now, { anchorAt: now - 15_000, pinned });
     expect(picked).not.toContain(pinned);
   });
+
+  it('on a hard cut keeps only frames from after it (261213b, QA2 R2)', () => {
+    // the chat app until 1.5 s ago, the game after
+    const cut = now - 1_500;
+    const r = ring(now, (at) => (at < cut ? 40 : 200 + Math.floor((at - cut) / 400) * 10));
+    const picked = pickGridSamples(r, now, { notBefore: cut });
+    expect(picked.length).toBeGreaterThan(1);
+    for (const s of picked) expect(s.at).toBeGreaterThanOrEqual(cut);
+    expect(now - picked[picked.length - 1].at).toBeLessThan(300);
+    // Without it the chat app is the oldest cell.
+    expect(pickGridSamples(r, now)[0].at).toBeLessThan(cut);
+  });
+
+  it('a hard cut with a still screen after it is one fresh cell', () => {
+    const cut = now - 1_500;
+    const picked = pickGridSamples(ring(now, (at) => (at < cut ? 40 : 200)), now, { notBefore: cut });
+    expect(picked).toHaveLength(1);
+    expect(now - picked[0].at).toBeLessThan(300);
+  });
 });
 
 describe('userGridAnchor (261213, QA R1 latch)', () => {

@@ -68,7 +68,16 @@ import {
   THUMB_W,
 } from './signals';
 import { pickGridSamples } from './gridPick';
-import { createHudState, decideHud, HUD_THUMB_H, HUD_THUMB_W } from './hudSignal';
+import {
+  createHudState,
+  decideHud,
+  HUD_DETAIL_H,
+  HUD_DETAIL_W,
+  HUD_THUMB_H,
+  HUD_THUMB_W,
+  resetHudState,
+  toGrey,
+} from './hudSignal';
 
 /** How often a thumbnail is retained for the colour comparison. At capture
  *  rate that would be 60 a second to answer a question about one second ago. */
@@ -104,6 +113,9 @@ let thumbCtx: OffscreenCanvasRenderingContext2D | null = null;
 /** 261213: the HUD arm's own, finer thumbnail (hudSignal.ts). */
 let hudCanvas: OffscreenCanvas | null = null;
 let hudCtx: OffscreenCanvasRenderingContext2D | null = null;
+/** 261213b: the banner watch's grey detail frame (hudSignal.ts). */
+let detailCanvas: OffscreenCanvas | null = null;
+let detailCtx: OffscreenCanvasRenderingContext2D | null = null;
 let gridCanvas: OffscreenCanvas | null = null;
 let gridCtx: OffscreenCanvasRenderingContext2D | null = null;
 /** Half-size copy of the finished grid, kept by main and sent back with the
@@ -185,6 +197,8 @@ function ensureCanvases(): void {
   thumbCtx = thumbCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
   hudCanvas = new OffscreenCanvas(HUD_THUMB_W, HUD_THUMB_H);
   hudCtx = hudCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
+  detailCanvas = new OffscreenCanvas(HUD_DETAIL_W, HUD_DETAIL_H);
+  detailCtx = detailCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
   // Allocated at the LARGEST layout and resized down per composite: the grid is
   // variable-size now (duplicates are dropped), and reallocating a canvas per
   // tick would churn GPU memory for nothing.
@@ -286,7 +300,10 @@ async function onFrame(frame: VideoFrame): Promise<void> {
     if (drawCell) drawFitted(cellCtx!, frame, srcW, srcH, 0, 0, CELL_W, CELL_H);
     thumbCtx!.drawImage(frame, 0, 0, THUMB_W, THUMB_H);
     hudDue = now - lastHudAt >= THUMB_INTERVAL_MS;
-    if (hudDue) hudCtx!.drawImage(frame, 0, 0, HUD_THUMB_W, HUD_THUMB_H);
+    if (hudDue) {
+      hudCtx!.drawImage(frame, 0, 0, HUD_THUMB_W, HUD_THUMB_H);
+      detailCtx!.drawImage(frame, 0, 0, HUD_DETAIL_W, HUD_DETAIL_H);
+    }
   } finally {
     // A VideoFrame holds a hardware buffer; not closing it stalls the whole
     // pipeline within a few dozen frames.
@@ -304,7 +321,8 @@ async function onFrame(frame: VideoFrame): Promise<void> {
     lastHudAt = now;
     // Copied: getImageData's buffer is reused and the trace keeps ~2 s of these.
     const hudThumb = new Uint8ClampedArray(hudCtx!.getImageData(0, 0, HUD_THUMB_W, HUD_THUMB_H).data);
-    const hit = decideHud(hud, now, hudThumb);
+    const detail = toGrey(detailCtx!.getImageData(0, 0, HUD_DETAIL_W, HUD_DETAIL_H).data);
+    const hit = decideHud(hud, now, hudThumb, detail);
     if (hit) {
       self.postMessage({
         type: 'jolt',
@@ -317,6 +335,7 @@ async function onFrame(frame: VideoFrame): Promise<void> {
         hudScore: round3n(hit.score),
         hudBar: round3n(hit.bar),
         hudBlock: hit.block,
+        ...(hit.retrigger ? { hudRetrigger: true } : {}),
       });
     }
   }
@@ -394,7 +413,7 @@ function round3n(n: number | null): number | null {
  * grid cannot be described once in the cached contract. capturedAt is the
  * newest drawn frame, which since 261213 is also the newest frame there is.
  */
-async function composite(anchorAt: number | null): Promise<{
+async function composite(anchorAt: number | null, notBefore: number | null = null): Promise<{
   dataUrl: string;
   smallUrl: string;
   nowUrl?: string;
@@ -405,7 +424,7 @@ async function composite(anchorAt: number | null): Promise<{
   if (!ring.length) return null;
   const now = Date.now();
 
-  const picked = pickGridSamples(ring, now, { anchorAt, pinned });
+  const picked = pickGridSamples(ring, now, { anchorAt, pinned, notBefore });
   // Every offset missed: the ring holds only samples older than the whole
   // table, so there is no honest grid to build.
   if (!picked.length) return null;
@@ -489,7 +508,7 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
   const msg = e.data as
     | { type: 'start'; readable: ReadableStream<VideoFrame>; analysisFps?: number }
     | { type: 'gain'; db: number }
-    | { type: 'composite'; requestId: string; anchorAt?: number | null }
+    | { type: 'composite'; requestId: string; anchorAt?: number | null; notBefore?: number | null }
     | { type: 'pin' }
     | { type: 'unpin' }
     | { type: 'stop' };
@@ -507,7 +526,7 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
   if (msg.type === 'composite') {
     let out: Awaited<ReturnType<typeof composite>> = null;
     try {
-      out = await composite(msg.anchorAt ?? null);
+      out = await composite(msg.anchorAt ?? null, msg.notBefore ?? null);
     } catch {
       out = null;
     }
@@ -525,9 +544,7 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
   if (msg.type === 'stop') {
     running = false;
     pinned = null;
-    hud.trace.length = 0;
-    hud.scoreTrace.length = 0;
-    hud.fires.length = 0;
+    resetHudState(hud);
     encodeCanvas = null;
     encodeCtx = null;
     smallCanvas = null;

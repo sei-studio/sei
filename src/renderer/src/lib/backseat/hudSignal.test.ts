@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { createHudState, decideHud, HUD_THUMB_H as H, HUD_THUMB_W as W } from './hudSignal';
+import {
+  createHudState,
+  decideHud,
+  HUD_DETAIL_H as DH,
+  HUD_DETAIL_W as DW,
+  HUD_THUMB_H as H,
+  HUD_THUMB_W as W,
+  type HudReading,
+} from './hudSignal';
 
 /** A textured scene shifted `dx` px, with optional boxes painted on top. */
 function frame(dx: number, boxes: Array<{ x: number; y: number; w: number; h: number; v: number }> = [], gain = 0): Uint8ClampedArray {
@@ -53,5 +61,66 @@ describe('HUD arm (261213, QA R3-R5)', () => {
     expect(fires.filter((f) => f >= 12 && f < 13.5)).toHaveLength(1);
     expect(fires.filter((f) => f >= 26 && f < 27.5)).toHaveLength(1);
     expect(fires).toHaveLength(2);
+  });
+});
+
+/** The grey detail frame (3x the thumbnail) of the same scene, with a
+ *  "text" pattern inside the banner that the thumbnail is too coarse to see. */
+function detailFrame(dx: number, box: { x: number; y: number; w: number; h: number } | null, text: number): Uint8Array {
+  const d = new Uint8Array(DW * DH);
+  const k = DW / W;
+  for (let y = 0; y < DH; y++)
+    for (let x = 0; x < DW; x++) {
+      let v = 90 + 60 * Math.sin((x / k + dx) / 3) * Math.cos(y / k / 4);
+      if (box && x >= box.x * k && x < (box.x + box.w) * k && y >= box.y * k && y < (box.y + box.h) * k) {
+        // Glyph-sized stripes whose phase is the "name" in the banner.
+        v = ((Math.floor(x / 3) + text) % 3 === 0 && y % 6 < 4) ? 40 : 250;
+      }
+      d[y * DW + x] = v;
+    }
+  return d;
+}
+
+function runDetailed(
+  seconds: number,
+  scene: (t: number) => { box: typeof banner | null; text: number },
+): Array<{ t: number; r: HudReading }> {
+  const st = createHudState();
+  const out: Array<{ t: number; r: HudReading }> = [];
+  for (let i = 0; i < seconds * 10; i++) {
+    const t = i / 10;
+    const s = scene(t);
+    const r = decideHud(st, i * 100, frame(sway(t), s.box ? [s.box] : []), detailFrame(sway(t), s.box, s.text));
+    if (r) out.push({ t, r });
+  }
+  return out;
+}
+
+describe('HUD arm, second pass (261213b)', () => {
+  it('a hover highlight hopping between nearby slots goes quiet after a few fires', () => {
+    const slots = [8, 16, 24, 16];
+    const fires = run(90, (t) => frame(sway(t), t >= 5 ? [{ x: slots[Math.floor(t / 4) % 4], y: 30, w: 7, h: 5, v: 240 }] : []));
+    expect(fires.length).toBeGreaterThan(0);
+    expect(fires.length).toBeLessThanOrEqual(3);
+  });
+
+  it('a banner whose text is rewritten in place fires again (a multi-kill)', () => {
+    const out = runDetailed(40, (t) => ({ box: t >= 10 && t < 22 ? banner : null, text: t < 13 ? 0 : t < 16 ? 1 : 2 }));
+    expect(out.filter((f) => !f.r.retrigger && f.t >= 10 && f.t < 11.5)).toHaveLength(1);
+    const re = out.filter((f) => f.r.retrigger);
+    expect(re.map((f) => Math.floor(f.t))).toEqual([13, 16]);
+    // And not when the banner goes away.
+    expect(out.filter((f) => f.t >= 17)).toEqual([]);
+  });
+
+  it('a box whose text keeps changing re-fires only a couple of times', () => {
+    const out = runDetailed(22, (t) => ({ box: t >= 10 ? banner : null, text: t < 10 ? 0 : Math.floor((t - 10) / 2.5) }));
+    expect(out.filter((f) => f.r.retrigger)).toHaveLength(2);
+    expect(out).toHaveLength(3);
+  });
+
+  it('a still banner over a swaying scene does not re-fire', () => {
+    const out = runDetailed(22, (t) => ({ box: t >= 10 ? banner : null, text: 0 }));
+    expect(out).toHaveLength(1);
   });
 });

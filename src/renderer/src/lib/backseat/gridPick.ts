@@ -19,6 +19,13 @@
  * as history, while the newest cell is the screen as they finished. If the
  * ring no longer reaches that far, `pinned` (the sample the worker kept at
  * onset) stands in for it.
+ *
+ * `notBefore` (261213b, a hard cut seen 1.5 s ago) keeps every cell at or
+ * after that moment: on a fast switch the older offsets landed on the screen
+ * the player had just left (the chat app after an alt-tab), and the model
+ * talked about that half. Those offsets are simply left out, so the grid is
+ * fewer cells, all of the new screen. The anchor and the pin are ignored with
+ * it (they are for a player's sentence, which never sets notBefore).
  */
 import { GRID_DUPLICATE_DELTA, GRID_OFFSETS_S, SAMPLE_TOLERANCE_MS } from '../../../../shared/backseatIpc';
 import { blockMaxDelta } from './signals';
@@ -34,7 +41,13 @@ export const PIN_MATCH_MS = 1_500;
 export function pickGridSamples<S extends GridSample>(
   ring: readonly S[],
   now: number,
-  opts: { anchorAt?: number | null; pinned?: S | null; offsetsS?: readonly number[]; dupDelta?: number } = {},
+  opts: {
+    anchorAt?: number | null;
+    pinned?: S | null;
+    notBefore?: number | null;
+    offsetsS?: readonly number[];
+    dupDelta?: number;
+  } = {},
 ): S[] {
   const offsets = opts.offsetsS ?? GRID_OFFSETS_S;
   const dupDelta = opts.dupDelta ?? GRID_DUPLICATE_DELTA;
@@ -47,6 +60,19 @@ export function pickGridSamples<S extends GridSample>(
   };
 
   let targets = offsets.map((o) => now - o * 1000);
+  const notBefore = opts.notBefore ?? null;
+  if (notBefore !== null) {
+    const after = ring.filter((s) => s.at >= notBefore);
+    for (const target of targets) {
+      if (target < notBefore - SAMPLE_TOLERANCE_MS) continue;
+      const hit = nearest(after, Math.max(target, notBefore));
+      if (!hit || Math.abs(hit.at - Math.max(target, notBefore)) > SAMPLE_TOLERANCE_MS) continue;
+      push(hit);
+    }
+    // Always the newest post-cut frame, even if every offset missed.
+    if (!candidates.length && after.length) push(after[after.length - 1]);
+    return collapse(candidates, dupDelta);
+  }
   const anchor = opts.anchorAt ?? null;
   if (anchor !== null && anchor < targets[0]) {
     if (ring.length && ring[0].at <= anchor + SAMPLE_TOLERANCE_MS) {
@@ -62,8 +88,12 @@ export function pickGridSamples<S extends GridSample>(
     push(hit);
   }
 
-  // Collapse runs of the same picture: compare against the run's first frame,
-  // show the run by its newest.
+  return collapse(candidates, dupDelta);
+}
+
+/** Collapse runs of the same picture: compare against the run's first frame,
+ *  show the run by its newest. */
+function collapse<S extends GridSample>(candidates: readonly S[], dupDelta: number): S[] {
   const out: S[] = [];
   let head: S | null = null;
   for (const s of candidates) {

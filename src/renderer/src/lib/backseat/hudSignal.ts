@@ -66,8 +66,47 @@ export const HUD_MAX_FRACTION = 0.34;
  *  two lines about one moment. */
 export const HUD_GLOBAL_MAX = 0.1;
 /** Minimum gap between two HUD fires. Short: two different toasts a few
- *  seconds apart are two events. Chatter is capped in main, not here. */
-export const HUD_REFRACTORY_MS = 3_000;
+ *  seconds apart are two events. Chatter is capped in main, not here.
+ *  261213b: 3 s to 1.2 s, so a second kill 2.5 s after the first can fire;
+ *  eventLooks.ts folds a burst into one look either way. */
+export const HUD_REFRACTORY_MS = 1_200;
+/** 261213b (second QA pass): a region that keeps firing is UI churn, not an
+ *  event. A card game's hover highlight fired every few seconds, and its
+ *  lines used up the event cap so the win screen after it went unremarked.
+ *  A fire with HUD_CHURN_MAX earlier fires (suppressed ones included, so the
+ *  churn stays quiet while it lasts) within HUD_CHURN_RADIUS blocks in the
+ *  last HUD_CHURN_WINDOW_MS is swallowed. A triple kill is three fires and
+ *  still gets through. */
+export const HUD_CHURN_WINDOW_MS = 60_000;
+export const HUD_CHURN_RADIUS = 2;
+export const HUD_CHURN_MAX = 3;
+/** ...and so is a fire with HUD_CHURN_RATE_MAX earlier fires ANYWHERE in the
+ *  last HUD_CHURN_RATE_WINDOW_MS: a highlight hopping along a whole row of
+ *  cards leaves any one region, but no game has six real events in 30 s
+ *  that a companion should call out one by one. */
+export const HUD_CHURN_RATE_WINDOW_MS = 30_000;
+export const HUD_CHURN_RATE_MAX = 5;
+/** 261213b: the banner watch. At 64x36 a banner's TEXT changing (the second
+ *  kill of a multi-kill rewrites the name in the same box) scores about zero,
+ *  so after a fire the region it fired on is watched at this finer, grey
+ *  resolution for HUD_WATCH_MS, split into HUD_DETAIL_TILE px tiles, and a
+ *  tile that changed and held (the same long-minus-motion score) re-fires. */
+export const HUD_DETAIL_W = 192;
+export const HUD_DETAIL_H = 108;
+export const HUD_DETAIL_TILE = 6;
+export const HUD_WATCH_MS = 8_000;
+/** Above the slow drift of a health bar and a scene swaying behind a
+ *  translucent box (0.08-0.12 on the synthetic set); a name rewritten in a
+ *  kill banner scores 0.23. */
+export const HUD_RETRIGGER_BAR = 0.15;
+/** At most this many re-fires per watch (a triple kill). A box whose text
+ *  keeps changing (subtitles, a chat line) is not a run of events. */
+export const HUD_RETRIGGER_MAX = 2;
+/** A re-fire's weight in the churn log: a triple kill is two fires' worth,
+ *  so the next kill in that spot a minute later still gets through, and a
+ *  subtitle box rewriting itself goes quiet after a couple of lines. */
+const HUD_RETRIGGER_WEIGHT = 0.5;
+const HUD_DETAIL_TRACE_MS = HUD_LOOKBACK_MS + HUD_SETTLE_MS + 400;
 /** A fire that restores the pre-change look of the last fire's block within
  *  this long is that element going away, not a new event. */
 export const HUD_REVERT_MS = 30_000;
@@ -84,10 +123,51 @@ export interface HudState {
   /** Recent fires, newest last: the picture before and at each, so the same
    *  element going away can be recognised (HUD_REVERT_MS). */
   fires: Array<{ at: number; before: Uint8ClampedArray; after: Uint8ClampedArray }>;
+  /** 261213b: every fire in the last HUD_CHURN_WINDOW_MS, suppressed or not. */
+  churn: Array<{ at: number; block: number; w: number }>;
+  /** 261213b: grey HUD_DETAIL_W x HUD_DETAIL_H frames, for the banner watch. */
+  detailTrace: Array<[number, Uint8Array]>;
+  watch: HudWatch | null;
+}
+
+/** 261213b: the region of the last fire, watched for its text changing. */
+export interface HudWatch {
+  until: number;
+  /** In detail pixels, end exclusive. */
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  block: number;
+  /** The region before the first fire and right after the newest one. */
+  before: Uint8Array | null;
+  after: Uint8Array | null;
+  /** The HUD thumbnails either side of the first fire. */
+  thumbBefore: Uint8ClampedArray;
+  thumbAfter: Uint8ClampedArray;
+  refires: number;
 }
 
 export function createHudState(): HudState {
-  return { trace: [], scoreTrace: [], lastFireAt: -Infinity, fires: [] };
+  return { trace: [], scoreTrace: [], lastFireAt: -Infinity, fires: [], churn: [], detailTrace: [], watch: null };
+}
+
+/** Empty a state in place (the worker's stop). */
+export function resetHudState(st: HudState): void {
+  st.trace.length = 0;
+  st.scoreTrace.length = 0;
+  st.fires.length = 0;
+  st.churn.length = 0;
+  st.detailTrace.length = 0;
+  st.watch = null;
+  st.lastFireAt = -Infinity;
+}
+
+/** RGBA to the grey detail frame the banner watch reads. */
+export function toGrey(rgba: Uint8ClampedArray): Uint8Array {
+  const out = new Uint8Array(rgba.length / 4);
+  for (let i = 0, j = 0; j < out.length; i += 4, j++) out[j] = (rgba[i] * 77 + rgba[i + 1] * 150 + rgba[i + 2] * 29) >> 8;
+  return out;
 }
 
 /** Per-block mean channel distance between two RGBA images of w x h, in a
@@ -180,6 +260,8 @@ export interface HudReading {
   fraction: number;
   /** The firing block's bar. */
   bar: number;
+  /** 261213b: a re-fire from the banner watch (the text in the box changed). */
+  retrigger?: boolean;
 }
 
 /**
@@ -259,7 +341,16 @@ export function hudReading(
  * The bars are read before the current scores join the trace, and the trace
  * is updated before any early return, the same ordering decideJolt relies on.
  */
-export function decideHud(st: HudState, now: number, thumb: Uint8ClampedArray): HudReading | null {
+export function decideHud(
+  st: HudState,
+  now: number,
+  thumb: Uint8ClampedArray,
+  detail?: Uint8Array,
+): HudReading | null {
+  if (detail) {
+    st.detailTrace.push([now, detail]);
+    while (st.detailTrace.length && now - st.detailTrace[0][0] > HUD_DETAIL_TRACE_MS) st.detailTrace.shift();
+  }
   const r = hudReading(st, now, thumb);
   st.trace.push([now, thumb]);
   while (st.trace.length && now - st.trace[0][0] > HUD_TRACE_MS) st.trace.shift();
@@ -268,19 +359,209 @@ export function decideHud(st: HudState, now: number, thumb: Uint8ClampedArray): 
   while (st.scoreTrace.length && now - st.scoreTrace[0][0] > HUD_BASELINE_MS) st.scoreTrace.shift();
   // Not enough history for a bar that means anything yet.
   if (st.scoreTrace.length < 20) return null;
-  if (r.score < r.bar) return null;
-  if (r.fraction > HUD_MAX_FRACTION) return null;
   if (r.global > HUD_GLOBAL_MAX) return null;
   if (now - st.lastFireAt < HUD_REFRACTORY_MS) return null;
-  // The element of an earlier fire going away: the firing block had changed
-  // at that fire and now looks like it did just before it again.
+  if (r.score >= r.bar && r.fraction <= HUD_MAX_FRACTION && !isRevert(st, now, thumb, r.block, r.bar)) {
+    st.lastFireAt = now;
+    st.fires.push({ at: now, before: r.before, after: thumb });
+    while (st.fires.length > HUD_FIRES_KEPT) st.fires.shift();
+    if (isChurn(st, now, r.block)) {
+      st.watch = null;
+      return null;
+    }
+    st.watch = detail ? startWatch(st, now, thumb, r.before, r.block, detail) : null;
+    return { score: r.score, block: r.block, fraction: r.fraction, bar: r.bar };
+  }
+  if (st.watch && detail) return watchStep(st, now, thumb, detail, r.fraction);
+  return null;
+}
+
+/** The element of an earlier fire going away: the firing block had changed
+ *  at that fire and now looks like it did just before it again. */
+function isRevert(st: HudState, now: number, thumb: Uint8ClampedArray, block: number, bar: number): boolean {
   for (const f of st.fires) {
     if (now - f.at > HUD_REVERT_MS) continue;
-    const changed = blockDistance(f.after, f.before, r.block);
-    if (changed >= r.bar && blockDistance(thumb, f.before, r.block) < changed / 3) return null;
+    const changed = blockDistance(f.after, f.before, block);
+    if (changed >= bar && blockDistance(thumb, f.before, block) < changed / 3) return true;
   }
+  return false;
+}
+
+/** Record this fire and say whether its region has been firing too often. */
+function isChurn(st: HudState, now: number, block: number, w = 1): boolean {
+  while (st.churn.length && now - st.churn[0].at > HUD_CHURN_WINDOW_MS) st.churn.shift();
+  const c = block % HUD_BLOCK_COLS;
+  const r = Math.floor(block / HUD_BLOCK_COLS);
+  let near = 0;
+  let recent = 0;
+  for (const f of st.churn) {
+    if (
+      Math.abs((f.block % HUD_BLOCK_COLS) - c) <= HUD_CHURN_RADIUS &&
+      Math.abs(Math.floor(f.block / HUD_BLOCK_COLS) - r) <= HUD_CHURN_RADIUS
+    )
+      near += f.w;
+    if (now - f.at <= HUD_CHURN_RATE_WINDOW_MS) recent += f.w;
+  }
+  st.churn.push({ at: now, block, w });
+  return near >= HUD_CHURN_MAX || recent >= HUD_CHURN_RATE_MAX;
+}
+
+function detailAt(st: HudState, now: number, ageMs: number): Uint8Array | null {
+  const target = now - ageMs;
+  let best: Uint8Array | null = null;
+  let bestGap = Infinity;
+  let reaches = false;
+  for (const [t, d] of st.detailTrace) {
+    if (t <= target) reaches = true;
+    const gap = Math.abs(t - target);
+    if (gap < bestGap) {
+      bestGap = gap;
+      best = d;
+    }
+  }
+  return reaches ? best : null;
+}
+
+/** Mean grey distance over a rectangle of two detail frames, 0..1. */
+function rectDistance(a: Uint8Array, b: Uint8Array, x0: number, y0: number, x1: number, y1: number): number {
+  let sum = 0;
+  let n = 0;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const i = y * HUD_DETAIL_W + x;
+      sum += Math.abs(a[i] - b[i]);
+      n++;
+    }
+  }
+  return n ? sum / (n * 255) : 0;
+}
+
+/** The fire's region: every block that changed at least half as much as the
+ *  firing one (a banner spans several), in detail pixels. */
+function startWatch(
+  st: HudState,
+  now: number,
+  thumb: Uint8ClampedArray,
+  before: Uint8ClampedArray,
+  block: number,
+  detail: Uint8Array,
+): HudWatch {
+  // Grown from the firing block through touching blocks that changed at
+  // least half as much: the banner, not every other thing that moved (a
+  // kill counter in the far corner would stretch the box over the scene).
+  const top = blockDistance(thumb, before, block);
+  let c0 = block % HUD_BLOCK_COLS;
+  let r0 = Math.floor(block / HUD_BLOCK_COLS);
+  let c1 = c0;
+  let r1 = r0;
+  const seen = new Set<number>([block]);
+  const queue = [block];
+  while (queue.length) {
+    const b = queue.shift()!;
+    const bc = b % HUD_BLOCK_COLS;
+    const br = Math.floor(b / HUD_BLOCK_COLS);
+    c0 = Math.min(c0, bc);
+    c1 = Math.max(c1, bc);
+    r0 = Math.min(r0, br);
+    r1 = Math.max(r1, br);
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        const nc = bc + dc;
+        const nr = br + dr;
+        if (nc < 0 || nr < 0 || nc >= HUD_BLOCK_COLS || nr >= HUD_BLOCK_ROWS) continue;
+        const nb = nr * HUD_BLOCK_COLS + nc;
+        if (seen.has(nb)) continue;
+        seen.add(nb);
+        if (blockDistance(thumb, before, nb) >= top / 2) queue.push(nb);
+      }
+    }
+  }
+  const bw = HUD_DETAIL_W / HUD_BLOCK_COLS;
+  const bh = HUD_DETAIL_H / HUD_BLOCK_ROWS;
+  return {
+    until: now + HUD_WATCH_MS,
+    x0: Math.round(c0 * bw),
+    y0: Math.round(r0 * bh),
+    x1: Math.round((c1 + 1) * bw),
+    y1: Math.round((r1 + 1) * bh),
+    block,
+    before: detailAt(st, now, HUD_LOOKBACK_MS),
+    after: detail,
+    thumbBefore: before,
+    thumbAfter: thumb,
+    refires: 0,
+  };
+}
+
+/** One frame of the banner watch: re-fire when a tile in the region changed
+ *  and has held since (its text was rewritten), end it when the region is
+ *  back to how it looked before the first fire (the banner went away). */
+function watchStep(
+  st: HudState,
+  now: number,
+  thumb: Uint8ClampedArray,
+  detail: Uint8Array,
+  fraction: number,
+): HudReading | null {
+  const w = st.watch!;
+  if (now > w.until || w.refires >= HUD_RETRIGGER_MAX) {
+    st.watch = null;
+    return null;
+  }
+  // A rewrite is invisible at HUD resolution (text too small to move a
+  // 64x36 block); the banner leaving, or something else covering it, is not.
+  // Once the coarse block has moved off how it looked after the fire, this
+  // is a different picture and the HUD arm proper decides about it.
+  const shownCoarse = blockDistance(w.thumbAfter, w.thumbBefore, w.block);
+  if (blockDistance(thumb, w.thumbAfter, w.block) > shownCoarse / 2) {
+    st.watch = null;
+    return null;
+  }
+  if (w.before && w.after) {
+    const shown = rectDistance(w.after, w.before, w.x0, w.y0, w.x1, w.y1);
+    if (rectDistance(detail, w.before, w.x0, w.y0, w.x1, w.y1) < shown / 3) {
+      st.watch = null;
+      return null;
+    }
+  }
+  const long = detailAt(st, now, HUD_LOOKBACK_MS);
+  const recent = detailAt(st, now, HUD_SETTLE_MS);
+  const earlier = detailAt(st, now, HUD_LOOKBACK_MS + HUD_SETTLE_MS);
+  // Held for twice the settle time: a background swaying behind a
+  // translucent banner is briefly still at each turn of the sway.
+  const held = detailAt(st, now, 2 * HUD_SETTLE_MS);
+  if (!long || !recent || !earlier || !held) return null;
+  // Per tile: the HUD arm's own score, less the region's median change (the
+  // scene behind a translucent banner moving with the camera).
+  const longs: number[] = [];
+  const scores: number[] = [];
+  for (let y = w.y0; y + HUD_DETAIL_TILE <= w.y1; y += HUD_DETAIL_TILE) {
+    for (let x = w.x0; x + HUD_DETAIL_TILE <= w.x1; x += HUD_DETAIL_TILE) {
+      const x1 = x + HUD_DETAIL_TILE;
+      const y1 = y + HUD_DETAIL_TILE;
+      const l = rectDistance(detail, long, x, y, x1, y1);
+      longs.push(l);
+      scores.push(
+        l -
+          HUD_MOTION_K *
+            Math.max(
+              rectDistance(detail, recent, x, y, x1, y1),
+              rectDistance(detail, held, x, y, x1, y1) / 2,
+              rectDistance(long, earlier, x, y, x1, y1),
+            ),
+      );
+    }
+  }
+  const base = med(longs);
+  const best = scores.length ? Math.max(...scores) - (Number.isNaN(base) ? 0 : base) : -Infinity;
+  if (best < HUD_RETRIGGER_BAR) return null;
   st.lastFireAt = now;
-  st.fires.push({ at: now, before: r.before, after: thumb });
-  while (st.fires.length > HUD_FIRES_KEPT) st.fires.shift();
-  return { score: r.score, block: r.block, fraction: r.fraction, bar: r.bar };
+  if (isChurn(st, now, w.block, HUD_RETRIGGER_WEIGHT)) {
+    st.watch = null;
+    return null;
+  }
+  w.until = now + HUD_WATCH_MS;
+  w.after = detail;
+  w.refires++;
+  return { score: best, block: w.block, fraction, bar: HUD_RETRIGGER_BAR, retrigger: true };
 }
