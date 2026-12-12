@@ -49,7 +49,7 @@ import {
   type BackseatTick,
   type BackseatTickOutcome,
 } from '../../shared/backseatIpc';
-import { isEventTick, pruneEventLines, speakGapVerdict } from './eventGate';
+import { countsTowardEventCap, isEventTick, pruneEventLines, speakGapVerdict } from './eventGate';
 import { paths } from '../paths';
 import { loadConfig } from '../configStore';
 import { getCharacter } from '../characterStore';
@@ -191,6 +191,10 @@ interface Session {
   inflight: AbortController | null;
   /** Kind of the in-flight turn, so a user tick knows what it may preempt. */
   inflightKind: BackseatTick['kind'] | null;
+  /** 261213b: capture time of the in-flight turn's grid, and of the grid
+   *  behind the last line said (an event after both is still news). */
+  inflightGridAt: number | null;
+  spokenGridAt: number | null;
   lastSpokeAt: number;
   /** Pending clip harvests, keyed by requestId. */
   clips: Map<string, (b64: string | null) => void>;
@@ -217,6 +221,8 @@ interface Session {
   unansweredLines: number;
   /** 261213: when event ticks last produced a line (eventGate.ts cap). */
   eventLineTimes: number[];
+  /** 261213b: event ticks by fate, for backseat_ended (shape only). */
+  eventStats: { ticks: number; busy: number; refused: number; spoke: number };
   /**
    * Index into the chat history where this session's verbatim window starts.
    *
@@ -425,6 +431,8 @@ export async function startBackseat(
     },
     inflight: null,
     inflightKind: null,
+    inflightGridAt: null,
+    spokenGridAt: null,
     lastSpokeAt: 0,
     clips: new Map(),
     clipCooldownUntil: 0,
@@ -446,6 +454,7 @@ export async function startBackseat(
     resumedAfterMs: resumedAfterMs(lastEnded.get(characterId), Date.now()),
     unansweredLines: 0,
     eventLineTimes: [],
+    eventStats: { ticks: 0, busy: 0, refused: 0, spoke: 0 },
     watched: new WatchedTally(),
   };
   // A resumed share is the same sitting: a player who was not answering
@@ -613,6 +622,14 @@ async function endBackseatSession(
         // line took (absent when there was none) and how many turns failed.
         ...(s.firstLineAt !== null ? { first_line_ms: s.firstLineAt - s.state.startedAt } : {}),
         failed_turns: s.failedTurns,
+        // 261213b: screen events (loud moment, HUD, hard cut) by fate: sent
+        // up, told to wait (deferred and resent by the renderer, so one event
+        // can count more than once), turned away by the cap or backoff, and
+        // answered with a line.
+        event_ticks: s.eventStats.ticks,
+        event_busy: s.eventStats.busy,
+        event_refused: s.eventStats.refused,
+        event_lines: s.eventStats.spoke,
         clip_that: s.clipsOffered,
         ...(s.clipFps !== null ? { clip_fps: s.clipFps } : {}),
         clips_saved: s.clipsSaved,
@@ -855,6 +872,8 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
 
   const isUser = tick.kind === 'user';
   const label = tick.kind + (tick.joltReason ? `:${tick.joltReason}` : '');
+  const isEvent = isEventTick(tick);
+  if (isEvent) s.eventStats.ticks++;
   // 261103: the player spoke, so the run of lines nobody answered is over.
   if (isUser) s.unansweredLines = 0;
 
@@ -880,9 +899,22 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
   // same amount. 261213: event ticks (a loud moment, a HUD event, a hard cut)
   // wait only the base gap and are capped per minute instead (eventGate.ts).
   const gap = speakGapVerdict(tick, Date.now(), s.lastSpokeAt, s.unansweredLines, s.eventLineTimes);
-  if (!gap.ok) {
-    slog(s, `tick ${label} dropped (${gap.why})`);
+  // 261213b: an event the line already said (or being written) had in view
+  // is not news; the renderer would otherwise come back with it and she
+  // would say the same death twice.
+  const covered =
+    isEvent &&
+    tick.eventAt !== undefined &&
+    Math.max(s.spokenGridAt ?? -Infinity, s.inflight ? (s.inflightGridAt ?? -Infinity) : -Infinity) >= tick.eventAt;
+  if (!gap.ok && gap.busy && covered) {
+    slog(s, `tick ${label} dropped (covered by a line from a newer grid)`);
+    s.eventStats.refused++;
     return 'dropped';
+  }
+  if (!gap.ok) {
+    slog(s, `tick ${label} ${gap.busy ? 'busy' : 'dropped'} (${gap.why})`);
+    if (isEvent) s.eventStats[gap.busy ? 'busy' : 'refused']++;
+    return gap.busy ? 'busy' : 'dropped';
   }
 
   if (s.inflight) {
@@ -894,8 +926,12 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
     // older line is already in the transcript, so the new turn reads both.
     const newerUserLine = isUser && running === 'user';
     if (!newerUserLine && PRIORITY[tick.kind] <= PRIORITY[running]) {
-      slog(s, `tick ${label} dropped (${running} turn in flight)`);
-      return 'dropped';
+      // 261213b: an event may come back once the running turn is done.
+      const busy = isEvent && !covered;
+      if (busy) s.eventStats.busy++;
+      else if (isEvent) s.eventStats.refused++;
+      slog(s, `tick ${label} ${busy ? 'busy' : 'dropped'} (${running} turn in flight${covered ? ', its grid covers this event' : ''})`);
+      return busy ? 'busy' : 'dropped';
     }
     slog(s, `tick ${label} preempts in-flight ${running} turn`);
     s.inflight.abort();
@@ -915,13 +951,15 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
   const ctrl = new AbortController();
   s.inflight = ctrl;
   s.inflightKind = tick.kind;
+  s.inflightGridAt = tick.capturedAt;
   // 261010: the line will be spoken about 1.5 s from now; warm TTS meanwhile.
   if (requireDeps().isCallActive?.(s.characterId) === true) requireDeps().prewarmSpeech?.();
   const spokeBefore = s.lastSpokeAt;
   try {
     await prepareAndRunTurn(s, tick, ctrl, { isUser, label, acting });
     if (s.lastSpokeAt !== spokeBefore) {
-      if (isEventTick(tick)) s.eventLineTimes = [...pruneEventLines(s.eventLineTimes, Date.now()), Date.now()];
+      if (countsTowardEventCap(tick)) s.eventLineTimes = [...pruneEventLines(s.eventLineTimes, Date.now()), Date.now()];
+      if (isEvent) s.eventStats.spoke++;
       return 'spoke';
     }
     return ctrl.signal.aborted || s.inflight !== ctrl ? 'aborted' : 'silent';
@@ -1277,7 +1315,10 @@ async function runTurn(
   // change the message array's shape every tick and invalidate the entire
   // prefix to save 396 tokens.
   const prevAge = s.prevGrid ? Date.now() - s.prevGrid.at : Infinity;
-  const prev = prevAge <= PREV_GRID_MAX_AGE_MS ? s.prevGrid : null;
+  // 261213b (QA2 R2): not on a switch. The previous look is the screen the
+  // player just left; shown first, it had her talking about the chat app
+  // after an alt-tab back to the game.
+  const prev = prevAge <= PREV_GRID_MAX_AGE_MS && tick.joltReason !== 'switch' ? s.prevGrid : null;
 
   const baseNote = opts.noteOverride ?? tickNote({
     kind: tick.kind,
@@ -1498,6 +1539,7 @@ async function runTurn(
   // turn to compare against. Set only on a turn that produced a line, so the
   // prompt's "what you were looking at when you last spoke" stays true.
   if (tick.gridSmall) s.prevGrid = { data: tick.gridSmall, at: tick.capturedAt };
+  s.spokenGridAt = tick.capturedAt;
   // The note-leak gate (260807, see noteLeak.ts): on a remember() turn the
   // text block can slip into scratchpad register ("character note: ...",
   // "remember sei's ...") and everything here is spoken verbatim. The tool

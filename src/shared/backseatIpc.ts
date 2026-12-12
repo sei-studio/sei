@@ -463,13 +463,29 @@ export const EVENT_LINES_MAX = 3;
 export const EVENT_WINDOW_MS = 60_000;
 /** 261213: how long after a loudness spike the gain look is taken. The gain
  *  arm fires on the FIRST loud moment (the first shot of a burst), and the
- *  banner saying what the burst did lands later: 1.4 s later in the QA
- *  shooter, where a 1.2 s delay still looked too early and the HUD fire that
- *  followed was coalesced away. A HUD fire inside the delay takes the look at
- *  once, so the wait only costs time when nothing visible happened. */
-export const GAIN_LOOK_DELAY_MS = 2_500;
-/** 261213: an event trigger this soon after an event look is the same event. */
-export const EVENT_COALESCE_MS = 3_000;
+ *  banner saying what the burst did lands later (1.4 s in the 261213 QA
+ *  shooter). 2.5 s made a race finish line land 4.3 s late in the second QA
+ *  pass, so it is 2 s: a HUD fire inside it moves the look to the banner
+ *  anyway (eventLooks.ts). */
+export const GAIN_LOOK_DELAY_MS = 2_000;
+/** 261213b: a HUD fire is looked at this long after it, so a banner that is
+ *  still filling in, or a second kill right behind the first, is in frame. */
+export const HUD_LOOK_SETTLE_MS = 700;
+/** 261213b: a burst of triggers (a multi-kill) moves its one look to the
+ *  newest trigger, but never further than this after the first. */
+export const EVENT_BURST_MAX_MS = 4_000;
+/** 261213: an event trigger this soon after an event look is the same event.
+ *  261213b: 3 s to 1.5 s; a second kill 2 s after the first is a new event,
+ *  and it now waits for the speak gap instead of being dropped. */
+export const EVENT_COALESCE_MS = 1_500;
+/** 261213b (second QA pass): an event look that main turned away because she
+ *  had just spoken (MIN_SPEAK_GAP_MS) or a turn was still running is taken
+ *  again, with a fresh grid, once the gap opens, as long as its newest
+ *  trigger is younger than this. Dropping them lost 4/10 kills, most deaths
+ *  and two game-overs in that pass. */
+export const EVENT_DEFER_MAX_MS = 10_000;
+/** How soon a look main called busy (a turn in flight) is tried again. */
+export const EVENT_RETRY_MS = 1_000;
 
 export function quietExtraMs(unansweredLines: number): number {
   const over = Math.max(0, Math.floor(unansweredLines) - QUIET_FREE_LINES);
@@ -605,6 +621,10 @@ export type BackseatTickOutcome =
   | 'credit_wall'
   /** Not run: gap floor, paused, a higher-priority turn in flight, no session. */
   | 'dropped'
+  /** 261213b: not run YET: an event tick inside the base speak gap, or a turn
+   *  of the same priority still running. The renderer may send it again
+   *  with a fresh grid once the gap opens (EVENT_DEFER_MAX_MS). */
+  | 'busy'
   /** Superseded by a higher tick or a barge-in while it ran. */
   | 'aborted';
 
@@ -692,6 +712,11 @@ export interface BackseatTick {
   /** 261213: on a 'switch' jolt, the change was a hard cut after a calm
    *  stretch and was looked at after the short dwell (switchDwellFor). */
   fastSwitch?: boolean;
+  /** 261213b: on an event tick, when the event was seen (the newest trigger
+   *  of the burst, or the cut). Main uses it to tell a tick that has to wait
+   *  ('busy') from one the line already being written covers: that line's
+   *  grid was captured after this moment. */
+  eventAt?: number;
   /** On a 'switch' jolt: how many seconds ago the last change signal landed,
    *  so the note can say how long they have been on the new thing. */
   sinceSwitchS?: number;

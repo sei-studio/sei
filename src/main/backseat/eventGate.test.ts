@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isEventTick, speakGapVerdict } from './eventGate';
+import { countsTowardEventCap, isEventTick, speakGapVerdict } from './eventGate';
 import { EVENT_LINES_MAX, EVENT_WINDOW_MS, MIN_SPEAK_GAP_MS, quietExtraMs } from '../../shared/backseatIpc';
 
 const now = 1_000_000;
@@ -24,8 +24,9 @@ describe('speak gap for event ticks (261213, QA R3-R5)', () => {
     for (const t of [gain, hud, fastSwitch]) expect(speakGapVerdict(t, now, spoke, 6, []).ok).toBe(true);
   });
 
-  it('an event still waits the base gap', () => {
-    expect(speakGapVerdict(hud, now, now - MIN_SPEAK_GAP_MS + 500, 0, []).ok).toBe(false);
+  it('an event still waits the base gap, and is told to come back (261213b)', () => {
+    const v = speakGapVerdict(hud, now, now - MIN_SPEAK_GAP_MS + 500, 0, []);
+    expect(v).toMatchObject({ ok: false, busy: true });
   });
 
   it('caps event lines per window, so a firefight is not a commentary', () => {
@@ -33,6 +34,20 @@ describe('speak gap for event ticks (261213, QA R3-R5)', () => {
     expect(speakGapVerdict(hud, now, now - 10_000, 0, recent).ok).toBe(false);
     const old = recent.map((t) => t - EVENT_WINDOW_MS);
     expect(speakGapVerdict(hud, now, now - 10_000, 0, old).ok).toBe(true);
+  });
+
+  it('a capped or backed-off tick is turned away for good, not deferred', () => {
+    const recent = Array.from({ length: EVENT_LINES_MAX }, (_, i) => now - 10_000 * (i + 1));
+    expect(speakGapVerdict(hud, now, now - 10_000, 0, recent)).toMatchObject({ ok: false, busy: false });
+    expect(speakGapVerdict(idle, now, now - 15_000, 6, [])).toMatchObject({ ok: false, busy: false });
+  });
+
+  it('a hard cut is exempt from the cap and does not count toward it (261213b, QA2 R1)', () => {
+    const recent = Array.from({ length: EVENT_LINES_MAX }, (_, i) => now - 10_000 * (i + 1));
+    expect(speakGapVerdict(fastSwitch, now, now - 10_000, 0, recent).ok).toBe(true);
+    expect(countsTowardEventCap(fastSwitch)).toBe(false);
+    expect([gain, hud].map(countsTowardEventCap)).toEqual([true, true]);
+    expect([idle, slowSwitch].map(countsTowardEventCap)).toEqual([false, false]);
   });
 
   it('never gates the player', () => {

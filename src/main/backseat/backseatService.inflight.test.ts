@@ -141,6 +141,50 @@ describe('backseat turn claim (261010)', () => {
     expect(h.said).toEqual(['user line']);
   });
 
+  it('tells an event tick to come back, and an idle look that it is dropped (261213b)', async () => {
+    await startBackseat(CH, 'window:1:0', 'Game', 'voice');
+    hold();
+    const user = tick('user', 'did you see that');
+    await flush();
+    const ev = await handleTick({
+      characterId: CH,
+      kind: 'jolt',
+      joltReason: 'hud',
+      grid: 'data:image/jpeg;base64,AAAA',
+      capturedAt: now,
+      frameAges: [0],
+    });
+    expect(ev).toBe('busy');
+    expect(await tick('idle')).toBe('dropped');
+    h.appendGate!.release();
+    await user;
+    await flush();
+    expect(h.calls).toEqual(['user']);
+  });
+
+  it('drops an event the running turn already has in view (261213b)', async () => {
+    await startBackseat(CH, 'window:1:0', 'Game', 'voice');
+    hold();
+    const user = tick('user', 'whoa');
+    await flush();
+    const ev = (eventAt: number) =>
+      handleTick({
+        characterId: CH,
+        kind: 'jolt',
+        joltReason: 'hud',
+        eventAt,
+        grid: 'data:image/jpeg;base64,AAAA',
+        capturedAt: now,
+        frameAges: [0],
+      });
+    // The user turn's grid was captured at `now`: an event before it is in it.
+    expect(await ev(now - 1_000)).toBe('dropped');
+    expect(await ev(now + 1_000)).toBe('busy');
+    h.appendGate!.release();
+    await user;
+    await flush();
+  });
+
   it('drops an idle look in the same window too', async () => {
     await startBackseat(CH, 'window:1:0', 'Game', 'voice');
     hold();

@@ -12,8 +12,9 @@
  *
  * So an event waits only the base gap, and instead event LINES are capped:
  * at most EVENT_LINES_MAX in any EVENT_WINDOW_MS, so a busy stretch gets a
- * couple of reactions, not a commentary. Idle looks and ordinary switches
- * keep the backoff unchanged. Pure, so the tests and the QA replay share it.
+ * couple of reactions, not a commentary (a hard cut is not counted,
+ * countsTowardEventCap). Idle looks and ordinary switches keep the backoff
+ * unchanged. Pure, so the tests and the QA replay share it.
  */
 import { EVENT_LINES_MAX, EVENT_WINDOW_MS, MIN_SPEAK_GAP_MS, quietExtraMs, type BackseatTick } from '../../shared/backseatIpc';
 
@@ -22,7 +23,19 @@ export function isEventTick(tick: Pick<BackseatTick, 'kind' | 'joltReason' | 'fa
   return tick.joltReason === 'gain' || tick.joltReason === 'hud' || (tick.joltReason === 'switch' && tick.fastSwitch === true);
 }
 
-export type GapVerdict = { ok: true } | { ok: false; why: string };
+/**
+ * 261213b (second QA pass): whether an event line counts toward
+ * EVENT_LINES_MAX. A hard cut does not: a card game's hover highlight used
+ * the cap up and the victory screen after it went unremarked (0/3). A cut is
+ * rare by construction (switchDwellFor needs 10 s of calm before it).
+ */
+export function countsTowardEventCap(tick: Pick<BackseatTick, 'kind' | 'joltReason' | 'fastSwitch'>): boolean {
+  return isEventTick(tick) && !(tick.joltReason === 'switch' && tick.fastSwitch === true);
+}
+
+/** `busy`: refused only for time (the base gap), so the same event may be
+ *  sent again once it opens. A capped event is not busy, it is dropped. */
+export type GapVerdict = { ok: true } | { ok: false; why: string; busy: boolean };
 
 /**
  * Whether a non-user tick may take a turn now. `eventLineTimes` holds when
@@ -38,14 +51,17 @@ export function speakGapVerdict(
   if (tick.kind === 'user') return { ok: true };
   const since = now - lastSpokeAt;
   if (isEventTick(tick)) {
-    if (since < MIN_SPEAK_GAP_MS) return { ok: false, why: `spoke ${(since / 1000).toFixed(1)}s ago, event gap ${MIN_SPEAK_GAP_MS / 1000}s` };
+    if (since < MIN_SPEAK_GAP_MS) {
+      return { ok: false, why: `spoke ${(since / 1000).toFixed(1)}s ago, event gap ${MIN_SPEAK_GAP_MS / 1000}s`, busy: true };
+    }
+    if (!countsTowardEventCap(tick)) return { ok: true };
     const recent = eventLineTimes.filter((t) => now - t < EVENT_WINDOW_MS).length;
-    if (recent >= EVENT_LINES_MAX) return { ok: false, why: `${recent} event lines in the last ${EVENT_WINDOW_MS / 1000}s` };
+    if (recent >= EVENT_LINES_MAX) return { ok: false, why: `${recent} event lines in the last ${EVENT_WINDOW_MS / 1000}s`, busy: false };
     return { ok: true };
   }
   const gapMs = MIN_SPEAK_GAP_MS + quietExtraMs(unansweredLines);
   if (since < gapMs) {
-    return { ok: false, why: `spoke ${(since / 1000).toFixed(1)}s ago, gap ${(gapMs / 1000).toFixed(0)}s, ${unansweredLines} unanswered` };
+    return { ok: false, why: `spoke ${(since / 1000).toFixed(1)}s ago, gap ${(gapMs / 1000).toFixed(0)}s, ${unansweredLines} unanswered`, busy: false };
   }
   return { ok: true };
 }
