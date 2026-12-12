@@ -332,6 +332,21 @@ export const BACKSEAT_CONTRACT = [
  * memoryNote) on Backseat turns, so the notes are labeled where they are
  * read, not only in the contract further down.
  */
+/**
+ * 261213b (QA2 R3): whose kill, death or score it is, worked out before the
+ * line. The second QA pass had a kill banner read as the player's own death
+ * (2/5) and a spectated teammate's kills credited to the player. Plain and
+ * positive: it says how to tell, from the counters and labels on screen.
+ */
+export const WHOSE_EVENT =
+  'Before you react to a kill, a death or a score, work out from the screen whose it is. ' +
+  "Their own counters (kill count, health, placement) and the labels tell you. A kill is theirs when " +
+  'their kill count goes up, or when a banner in the middle of their screen names who they just took out. ' +
+  'A line in the kill feed between two other names is between those two players. Their own death shows ' +
+  'as their health at zero, a death or respawn screen, or a label naming who took them out. When a label ' +
+  'says they are spectating or watching someone, they are out for now, and the counters on screen belong ' +
+  'to the person they are watching.';
+
 export const BACKSEAT_MEMORY_NOTE =
   'While you watch their screen, read these as facts about the player\'s real life. ' +
   'Nothing in them is on the screen unless the player says so: a pet, a person or a place in their ' +
@@ -686,9 +701,13 @@ export function tickNote(args: {
     args.secondsSinceLastLine === null
       ? 'You have not said anything yet this session.'
       : `You last spoke about ${Math.round(args.secondsSinceLastLine)} seconds ago.`;
+  // 261213b: a switch look carries no previous image (it was the screen the
+  // player left), so it is not a "first look" either.
   const prev =
     args.secondsSincePrevGrid === undefined
-      ? ' This is your first look, so there is only one image.'
+      ? args.joltReason === 'switch'
+        ? ''
+        : ' This is your first look, so there is only one image.'
       : ` The smaller first image is what you were looking at ${Math.round(args.secondsSincePrevGrid)} seconds ago, when you last spoke.`;
   const heard = args.transcript ? ` The audio said: "${args.transcript}".` : '';
   const what = args.shareLabel ? ` What they have open is called "${args.shareLabel}".` : '';
@@ -778,16 +797,17 @@ export function tickNote(args: {
         ? `about ${Math.round(args.sinceSwitchS)} seconds ago`
         : 'a few seconds ago';
     // 261213 (QA R6): a hard cut (a death screen, a match starting, a boss
-    // arena) is looked at after a short dwell, so the older frames still show
-    // what came before it.
+    // arena) is looked at after a short dwell. 261213b (QA2 R2): its grid
+    // now holds only frames from after the cut (gridPick notBefore), so the
+    // note says so; the old wording pointed the model at the earlier frames.
     const span = args.fastSwitch
-      ? 'The last frames are the new thing; the earlier ones show what came just before, and that is gone now.'
+      ? 'Every frame here is from after the change, so all of it is the new thing.'
       : 'Everything you can see is the new thing; at most the oldest frame catches the tail of what came before, and that is gone now.';
     return (
       `[System note, not the player speaking: what is on their screen changed to something new ` +
       `${ago}, and they have stayed on it since. ${span} React to what ` +
       `is in front of you both NOW. Do not mention the old thing, and do not remark on the switch ` +
-      `itself, they are the one who made it.${prev}${extras} ${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
+      `itself, they are the one who made it. ${WHOSE_EVENT}${prev}${extras} ${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
     );
   }
 
@@ -800,7 +820,7 @@ export function tickNote(args: {
       `[System note, not the player speaking: something just appeared on part of their screen and ` +
       `stayed, so something probably just happened. Here are the last few seconds.${prev} Compare the ` +
       `last frame with the ones before it and work out in your head what is new and what it means for ` +
-      `them. Out loud, say only your piece about it.${extras} If what is new is something routine, like ` +
+      `them. ${WHOSE_EVENT} Out loud, say only your piece about it.${extras} If what is new is something routine, like ` +
       `a subtitle or a tooltip, say what you think of where they are instead. ` +
       `${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
     );
@@ -818,7 +838,7 @@ export function tickNote(args: {
     return (
       `[System note, not the player speaking: ${what}, so something probably just happened. ` +
       `Here are the last few seconds.${prev} Work out what it was in your head, without saying it. ` +
-      `Out loud, say only your piece about it.${extras} If it turns out to be nothing, say ` +
+      `${WHOSE_EVENT} Out loud, say only your piece about it.${extras} If it turns out to be nothing, say ` +
       `what you think of where they are instead. ${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
     );
   }

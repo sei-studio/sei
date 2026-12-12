@@ -13,6 +13,7 @@ import {
   renderBackseatGameBlock,
   stripDashes,
   tickNote,
+  WHOSE_EVENT,
 } from './backseatPrompts';
 import { backseatGame } from '../../shared/backseatGames';
 
@@ -150,10 +151,26 @@ describe('tickNote: the newest frame is the present (261213)', () => {
     expect(n).toContain(LINE_LENGTH_REMINDER);
   });
 
-  it('tells a fast switch that the older frames show what came before', () => {
+  it('tells a fast switch that every frame is from after the change (261213b, QA2 R2)', () => {
     const n = tickNote({ ...base, kind: 'jolt', joltReason: 'switch', sinceSwitchS: 1.6, fastSwitch: true });
-    expect(n).toContain('the earlier ones show what came just before, and that is gone now');
+    expect(n).toContain('Every frame here is from after the change');
+    expect(n).not.toContain('earlier ones show what came just before');
     expect(n).toContain('do not remark on the switch itself');
+  });
+
+  it('a switch look, sent without the previous image, does not call itself a first look (261213b)', () => {
+    const n = tickNote({ ...base, kind: 'jolt', joltReason: 'switch', sinceSwitchS: 1.6, fastSwitch: true });
+    expect(n).not.toContain('first look');
+    expect(tickNote({ ...base, kind: 'idle' })).toContain('first look');
+  });
+
+  it('asks whose event it is on every event look, not on an idle one (261213b, QA2 R3)', () => {
+    for (const joltReason of ['hud', 'gain', 'switch'] as const) {
+      expect(tickNote({ ...base, kind: 'jolt', joltReason })).toContain(WHOSE_EVENT);
+    }
+    expect(tickNote({ ...base, kind: 'idle' })).not.toContain(WHOSE_EVENT);
+    expect(WHOSE_EVENT).toContain('spectating');
+    expect(WHOSE_EVENT).not.toMatch(/\u2014|--/);
   });
 });
 
