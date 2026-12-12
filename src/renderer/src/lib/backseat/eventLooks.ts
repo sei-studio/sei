@@ -2,76 +2,161 @@
  * 261213 (QA R3-R5): when an event trigger turns into a look.
  *
  * Two arms report "something happened": the gain arm (the sound jumped) and
- * the HUD arm (something appeared in one region and stayed, hudSignal.ts).
- * They often report the SAME moment: the shot is the bang, the kill banner
- * lands a second later. Before 261213 the gain look fired on the bang, so the
- * grid held the shot and not the banner, and the companion asked what just
- * happened about a kill the player could already read.
+ * the HUD arm (something appeared in one region and stayed, or the banner it
+ * fired on was rewritten, hudSignal.ts). They often report the SAME moment:
+ * the shot is the bang, the kill banner lands a second later. Before 261213
+ * the gain look fired on the bang, so the grid held the shot and not the
+ * banner, and the companion asked what just happened about a kill the player
+ * could already read.
  *
- *   gain  waits GAIN_LOOK_DELAY_MS, so whatever the bang did is in frame.
- *   hud   looks at once (the thing is on screen now), and takes over a gain
- *         look still waiting: one look, not two, for one event.
- *   Any trigger within EVENT_COALESCE_MS of the last event look is the same
- *   event and is dropped.
+ * 261213b (second QA pass): triggers gather into a BURST. The burst's one
+ * look is taken a settle time after its NEWEST trigger (GAIN_LOOK_DELAY_MS
+ * after a bang, HUD_LOOK_SETTLE_MS after a HUD fire), but never later than
+ * EVENT_BURST_MAX_MS after its first, so a triple kill is one look whose grid
+ * holds all three banners instead of a look at the first and nothing after.
+ * A trigger within EVENT_COALESCE_MS of the last look is that look's event.
+ *
+ * And a look is deferred, not lost. Main turns an event tick away when she
+ * spoke under MIN_SPEAK_GAP_MS ago or a turn is still running ('busy'); the
+ * second pass lost 4/10 kills, most deaths and two game-overs to that. Now
+ * the burst waits for `gapLeftMs()` to reach zero, and a look main still
+ * calls busy comes back through `refused()`. Either way it is taken with a
+ * fresh grid, as long as its newest trigger is under EVENT_DEFER_MAX_MS old.
  *
  * Whether the look is allowed at all (the player holding the floor, a pause)
- * is the caller's: `onLook` returns false when it did not look, and a look
- * that did not happen does not start the coalescing window. Pure over
+ * is the caller's: `onLook` returns false when it did not look, and the burst
+ * is then dropped (the player's own line gets a grid of its own). Pure over
  * injected timers so it can be tested and replayed offline.
  */
-import { EVENT_COALESCE_MS, GAIN_LOOK_DELAY_MS } from '../../../../shared/backseatIpc';
+import {
+  EVENT_BURST_MAX_MS,
+  EVENT_COALESCE_MS,
+  EVENT_DEFER_MAX_MS,
+  EVENT_RETRY_MS,
+  GAIN_LOOK_DELAY_MS,
+  HUD_LOOK_SETTLE_MS,
+} from '../../../../shared/backseatIpc';
 
 export type EventLookReason = 'gain' | 'hud';
 
 export interface EventLooks {
   gain(): void;
   hud(): void;
-  /** Drop a waiting gain look (pause, stop, the player started talking). */
+  /** Main called the look's tick busy: take it again once that clears. */
+  refused(): void;
+  /** Drop a waiting look (pause, stop, the player started talking). */
   cancel(): void;
   pending(): boolean;
 }
 
+interface Burst {
+  reason: EventLookReason;
+  firstAt: number;
+  lastAt: number;
+  dueAt: number;
+}
+
 export function createEventLooks(opts: {
-  onLook: (reason: EventLookReason) => boolean;
+  /** `eventAt` is the burst's newest trigger, sent up as the tick's eventAt. */
+  onLook: (reason: EventLookReason, eventAt: number) => boolean;
+  /** How long until main would take an event tick (its base speak gap). */
+  gapLeftMs?: () => number;
   gainDelayMs?: number;
+  hudSettleMs?: number;
+  burstMaxMs?: number;
   coalesceMs?: number;
+  deferMaxMs?: number;
+  retryMs?: number;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (id: unknown) => void;
+  log?: (line: string) => void;
 }): EventLooks {
   const now = opts.now ?? Date.now;
   const setT: (fn: () => void, ms: number) => unknown = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   const clearT: (id: unknown) => void = opts.clearTimer ?? ((id) => clearTimeout(id as ReturnType<typeof setTimeout>));
-  const delay = opts.gainDelayMs ?? GAIN_LOOK_DELAY_MS;
+  const gapLeft = (): number => Math.max(0, opts.gapLeftMs?.() ?? 0);
+  const settle = (r: EventLookReason): number =>
+    r === 'hud' ? (opts.hudSettleMs ?? HUD_LOOK_SETTLE_MS) : (opts.gainDelayMs ?? GAIN_LOOK_DELAY_MS);
+  const burstMax = opts.burstMaxMs ?? EVENT_BURST_MAX_MS;
   const coalesce = opts.coalesceMs ?? EVENT_COALESCE_MS;
+  const deferMax = opts.deferMaxMs ?? EVENT_DEFER_MAX_MS;
+  const retryMs = opts.retryMs ?? EVENT_RETRY_MS;
+  const log = opts.log ?? (() => {});
   let timer: unknown = null;
+  let burst: Burst | null = null;
+  /** The burst behind the last look, until its tick's outcome is known. */
+  let looked: Burst | null = null;
   let lastLookAt = -Infinity;
 
-  const cancel = (): void => {
+  const clear = (): void => {
     if (timer !== null) clearT(timer);
     timer = null;
   };
-  const fire = (reason: EventLookReason): void => {
-    if (opts.onLook(reason)) lastLookAt = now();
+  const arm = (): void => {
+    clear();
+    if (!burst) return;
+    const t = now();
+    const wait = Math.max(0, burst.dueAt - t, gapLeft());
+    if (t + wait - burst.lastAt > deferMax) {
+      log(`event look dropped: its newest trigger would be ${((t + wait - burst.lastAt) / 1000).toFixed(1)}s old`);
+      burst = null;
+      return;
+    }
+    timer = setT(fire, wait);
+  };
+  const fire = (): void => {
+    timer = null;
+    if (!burst) return;
+    if (gapLeft() > 0) {
+      arm();
+      return;
+    }
+    const b = burst;
+    burst = null;
+    if (opts.onLook(b.reason, b.lastAt)) {
+      lastLookAt = now();
+      looked = b;
+    }
+  };
+  const trigger = (reason: EventLookReason): void => {
+    const t = now();
+    if (!burst && t - lastLookAt < coalesce) return;
+    if (!burst) {
+      burst = { reason, firstAt: t, lastAt: t, dueAt: t + settle(reason) };
+    } else {
+      burst.lastAt = t;
+      if (reason === 'hud') burst.reason = 'hud';
+      burst.dueAt = Math.min(t + settle(reason), burst.firstAt + burstMax);
+    }
+    arm();
   };
 
   return {
-    gain() {
-      if (timer !== null) return;
-      if (now() - lastLookAt < coalesce) return;
-      timer = setT(() => {
-        timer = null;
-        fire('gain');
-      }, delay);
+    gain: () => trigger('gain'),
+    hud: () => trigger('hud'),
+    refused() {
+      const b = looked;
+      looked = null;
+      if (!b) return;
+      // The look never happened, so it starts no coalescing window.
+      lastLookAt = -Infinity;
+      const t = now();
+      if (burst) {
+        burst.firstAt = Math.min(burst.firstAt, b.firstAt);
+        if (b.reason === 'hud') burst.reason = 'hud';
+      } else {
+        burst = { ...b, dueAt: t + retryMs };
+      }
+      arm();
     },
-    hud() {
-      if (now() - lastLookAt < coalesce) return;
-      cancel();
-      fire('hud');
+    cancel() {
+      clear();
+      burst = null;
+      looked = null;
     },
-    cancel,
     pending() {
-      return timer !== null;
+      return burst !== null;
     },
   };
 }

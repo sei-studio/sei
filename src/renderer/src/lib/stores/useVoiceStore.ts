@@ -705,6 +705,8 @@ function staleGate(text: string, capturedAt: number): (when: 'arrival' | 'playhe
     sceneChangeSince: (at) => backseatCapture()?.sceneChangeSince(at) ?? null,
     // 261204: a screen line from before the player's newest line goes unsaid.
     userSpokeAt: () => backseatCapture()?.lastUserLineAt() ?? null,
+    // 261213b: nor one that would start while the player is talking.
+    playerHasFloor: () => backseatCapture()?.playerHasFloor() ?? false,
   });
 }
 

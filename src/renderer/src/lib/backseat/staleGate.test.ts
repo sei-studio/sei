@@ -61,4 +61,19 @@ describe('createStaleGate: the player spoke since the frame (261204)', () => {
     });
     expect(gate('arrival')).toBe(false);
   });
+
+  it('drops a screen line that would start while the player is talking (261213b)', () => {
+    const log = vi.fn();
+    let talking = true;
+    const gate = createStaleGate('nice, a sword', 9_000, {
+      sceneChangeSince: () => 0,
+      now: () => 10_000,
+      playerHasFloor: () => talking,
+      log,
+    });
+    expect(gate('playhead')).toBe(true);
+    expect(log.mock.calls[0][0]).toMatch(/line dropped at playhead: the player is talking/);
+    talking = false;
+    expect(gate('playhead')).toBe(false);
+  });
 });

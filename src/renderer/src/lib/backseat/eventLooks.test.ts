@@ -1,19 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import { createEventLooks, type EventLookReason } from './eventLooks';
 
-function harness(gate = { allow: true }) {
+function harness(opts: { allow?: boolean; gapLeft?: () => number } = {}) {
   let t = 0;
   const timers: Array<{ at: number; fn: () => void; id: number }> = [];
   let nextId = 1;
   const looks: Array<[number, EventLookReason]> = [];
+  const gate = { allow: opts.allow ?? true };
   const ev = createEventLooks({
     onLook: (r) => {
       if (!gate.allow) return false;
       looks.push([t, r]);
       return true;
     },
-    gainDelayMs: 1_200,
-    coalesceMs: 3_000,
+    gapLeftMs: opts.gapLeft,
+    gainDelayMs: 2_000,
+    hudSettleMs: 700,
+    burstMaxMs: 4_000,
+    coalesceMs: 1_500,
+    deferMaxMs: 10_000,
+    retryMs: 1_000,
     now: () => t,
     setTimer: (fn, ms) => {
       const id = nextId++;
@@ -37,48 +43,174 @@ function harness(gate = { allow: true }) {
     }
     t = end;
   };
-  return { ev, looks, advance };
+  return { ev, looks, advance, gate, now: () => t };
 }
 
 describe('event looks (261213, QA R3-R5)', () => {
   it('takes the gain look after the delay, so the banner after the bang is in frame', () => {
     const h = harness();
     h.ev.gain();
-    h.advance(1_000);
+    h.advance(1_900);
     expect(h.looks).toHaveLength(0);
-    h.advance(300);
-    expect(h.looks).toEqual([[1_200, 'gain']]);
+    h.advance(200);
+    expect(h.looks).toEqual([[2_000, 'gain']]);
   });
 
-  it('a HUD event while a gain look waits is one look, taken at once', () => {
+  it('a HUD event while a gain look waits makes it one HUD look, a settle time after the banner', () => {
     const h = harness();
     h.ev.gain();
     h.advance(600);
     h.ev.hud();
     h.advance(3_000);
-    expect(h.looks).toEqual([[600, 'hud']]);
+    expect(h.looks).toEqual([[1_300, 'hud']]);
   });
 
-  it('drops a second trigger for the same moment, then allows the next event', () => {
+  it('a trigger just after a look is that look’s event', () => {
     const h = harness();
     h.ev.hud();
-    h.advance(1_000);
-    h.ev.gain();
-    h.ev.hud();
-    h.advance(3_000);
+    h.advance(700);
     expect(h.looks).toHaveLength(1);
-    h.ev.hud();
-    expect(h.looks).toHaveLength(2);
+    h.advance(500);
+    h.ev.gain();
+    h.advance(5_000);
+    expect(h.looks).toHaveLength(1);
   });
 
-  it('a look that was not taken (player talking) does not swallow the next event', () => {
-    const gate = { allow: false };
-    const h = harness(gate);
-    h.ev.hud();
+  it('a cancelled look never fires', () => {
+    const h = harness();
+    h.ev.gain();
+    h.ev.cancel();
+    h.advance(5_000);
     expect(h.looks).toHaveLength(0);
-    gate.allow = true;
+    expect(h.ev.pending()).toBe(false);
+  });
+
+  it('when the caller declines (the player is talking) the burst is gone', () => {
+    const h = harness({ allow: false });
+    h.ev.hud();
+    h.advance(1_000);
+    h.gate.allow = true;
+    h.advance(5_000);
+    expect(h.looks).toHaveLength(0);
+  });
+});
+
+describe('event bursts (261213b, QA2 multi-kills)', () => {
+  it('a run of HUD fires is one look after the newest, so the grid holds the whole run', () => {
+    const h = harness();
+    h.ev.hud();
     h.advance(500);
     h.ev.hud();
-    expect(h.looks).toEqual([[500, 'hud']]);
+    h.advance(500);
+    h.ev.hud();
+    h.advance(3_000);
+    expect(h.looks).toEqual([[1_700, 'hud']]);
+  });
+
+  it('but never later than the burst cap after its first trigger', () => {
+    const h = harness();
+    h.ev.gain();
+    for (let i = 0; i < 6; i++) {
+      h.advance(900);
+      h.ev.gain();
+    }
+    h.advance(5_000);
+    expect(h.looks).toEqual([[4_000, 'gain']]);
+  });
+});
+
+describe('deferred, not dropped (261213b, QA2 item 3)', () => {
+  it('waits out the speak gap instead of firing into it', () => {
+    const h = harness({ gapLeft: () => 6_000 - h.now() });
+    h.ev.hud();
+    h.advance(5_000);
+    expect(h.looks).toHaveLength(0);
+    h.advance(1_500);
+    expect(h.looks).toEqual([[6_000, 'hud']]);
+  });
+
+  it('drops a burst whose newest trigger would be too old by the time the gap opens', () => {
+    const h = harness({ gapLeft: () => 12_000 - h.now() });
+    h.ev.hud();
+    h.advance(20_000);
+    expect(h.looks).toHaveLength(0);
+    expect(h.ev.pending()).toBe(false);
+  });
+
+  it('a look main called busy is taken again with a fresh grid', () => {
+    const h = harness();
+    h.ev.hud();
+    h.advance(700);
+    expect(h.looks).toHaveLength(1);
+    h.ev.refused();
+    h.advance(900);
+    expect(h.looks).toHaveLength(1);
+    h.advance(200);
+    expect(h.looks).toEqual([
+      [700, 'hud'],
+      [1_700, 'hud'],
+    ]);
+  });
+
+  it('a refused look merges into a burst that started meanwhile, keeping its age', () => {
+    const h = harness();
+    h.ev.gain();
+    h.advance(2_000);
+    expect(h.looks).toEqual([[2_000, 'gain']]);
+    h.advance(1_600);
+    h.ev.hud();
+    h.ev.refused();
+    h.advance(3_000);
+    // One look for both, at the HUD settle (the merged burst is not older than its cap).
+    expect(h.looks).toEqual([
+      [2_000, 'gain'],
+      [4_300, 'hud'],
+    ]);
+  });
+
+  it('gives up on a refused look once its trigger is too old', () => {
+    const h = harness();
+    h.ev.hud();
+    for (let i = 0; i < 12; i++) {
+      h.advance(1_000);
+      h.ev.refused();
+    }
+    h.advance(5_000);
+    // Retries every second until the trigger at 0 is over 10 s old.
+    expect(h.looks.length).toBeLessThanOrEqual(11);
+    expect(h.looks[h.looks.length - 1][0]).toBeLessThanOrEqual(10_000);
+    expect(h.ev.pending()).toBe(false);
+  });
+
+  it('a refusal with no look behind it does nothing', () => {
+    const h = harness();
+    h.ev.refused();
+    h.advance(5_000);
+    expect(h.looks).toHaveLength(0);
+  });
+});
+
+describe('event time (261213b)', () => {
+  it('hands the burst newest trigger to the look, for main to tell news from covered', () => {
+    let t = 0;
+    const seen: number[] = [];
+    const timers: Array<{ at: number; fn: () => void }> = [];
+    const ev = createEventLooks({
+      onLook: (_r, eventAt) => {
+        seen.push(eventAt);
+        return true;
+      },
+      hudSettleMs: 700,
+      now: () => t,
+      setTimer: (fn, ms) => timers.push({ at: t + ms, fn }),
+      clearTimer: () => timers.splice(0),
+    });
+    ev.hud();
+    t = 400;
+    ev.hud();
+    const next = timers.shift()!;
+    t = next.at;
+    next.fn();
+    expect(seen).toEqual([400]);
   });
 });

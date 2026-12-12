@@ -12,6 +12,11 @@
  * the next line, and a remark about the screen from before they spoke would
  * play ahead of that answer (in-app feedback: she kept talking about the
  * game while the player was asking her something). Typed or spoken alike.
+ *
+ * 261213b: and while the player holds the floor (`playerHasFloor`, their
+ * voice is active or just stopped, playerFloor.ts). The line was written
+ * before they started; played now it lands on top of them, and their answer
+ * follows it (the comment-then-answer double in the QA passes).
  */
 import { staleLineVerdict } from '../../../../shared/backseatIpc';
 
@@ -22,6 +27,8 @@ export function createStaleGate(
     sceneChangeSince: (at: number) => number | null;
     /** When the player last sent a line to this share, or null. */
     userSpokeAt?: () => number | null;
+    /** 261213b: the player is talking or just stopped. */
+    playerHasFloor?: () => boolean;
     now?: () => number;
     log?: (line: string) => void;
   },
@@ -29,6 +36,10 @@ export function createStaleGate(
   const now = deps.now ?? Date.now;
   const log = deps.log ?? ((l: string) => console.log(l));
   return (when) => {
+    if (deps.playerHasFloor?.()) {
+      log(`[backseat] line dropped at ${when}: the player is talking: "${text.slice(0, 60)}"`);
+      return true;
+    }
     const spokeAt = deps.userSpokeAt?.() ?? null;
     if (spokeAt !== null && spokeAt >= capturedAt) {
       log(

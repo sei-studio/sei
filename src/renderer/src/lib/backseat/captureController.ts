@@ -32,6 +32,8 @@ import {
   CAPTURE_H,
   CAPTURE_W,
   JOLT_GAIN_DB,
+  EVENT_DEFER_MAX_MS,
+  EVENT_RETRY_MS,
   MIN_SPEAK_GAP_MS,
   nextIdleDelayMs,
   START_LOOK_MS,
@@ -183,6 +185,9 @@ export interface CaptureHandle {
   /** 261204: when the player last sent a line to this share (the staleness
    *  gate drops a screen line written from a frame older than that). */
   lastUserLineAt: () => number | null;
+  /** 261213b: the player is talking (or just stopped): a screen line that
+   *  reaches the playhead now would land on top of them (useVoiceStore). */
+  playerHasFloor: () => boolean;
 }
 
 let active: CaptureHandle | null = null;
@@ -622,6 +627,7 @@ export async function startCapture(
   let switchDeferTimer = 0;
   async function fireSwitch(sinceChangeMs: number, fast = false): Promise<void> {
     if (paused || stopped) return;
+    const changeAt = Date.now() - sinceChangeMs;
     // 261204: the player sent a line since the switch, so her answer to it
     // already had the new content in view; a second line about it is chatter.
     const userAt = floor.lastUserLineAt();
@@ -640,22 +646,38 @@ export async function startCapture(
     if (gapLeft > 0) {
       window.clearTimeout(switchDeferTimer);
       switchDeferTimer = window.setTimeout(() => {
-        void fireSwitch(sinceChangeMs + gapLeft, fast);
+        void fireSwitch(Date.now() - changeAt, fast);
       }, gapLeft + 250);
       return;
     }
-    const { grid, transcript } = await look();
+    // 261213b (QA2 R2): only frames from after the change. A hard cut fires
+    // 1.5 s in, and the older cells were the screen the player had just left.
+    const { grid, transcript } = await look(changeAt);
     if (!grid) {
       console.warn('[backseat] switch tick dropped: no grid from worker');
       return;
     }
     if (paused || stopped) return;
-    await sendTick('jolt', grid, {
+    // 261213b: the player started talking while the grid was being made.
+    if (floor.holding()) {
+      console.log('[backseat] switch look dropped: the player started talking');
+      return;
+    }
+    const outcome = await sendTick('jolt', grid, {
       joltReason: 'switch',
-      sinceSwitchS: Math.round(sinceChangeMs / 100) / 10,
+      sinceSwitchS: Math.round((Date.now() - changeAt) / 100) / 10,
       ...(fast ? { fastSwitch: true } : {}),
+      eventAt: changeAt,
       transcript,
     });
+    // 261213b: main was mid-turn or inside its gap. Try again shortly with a
+    // fresh grid, while the switch is still news.
+    if (outcome === 'busy' && Date.now() - changeAt < SWITCH_DWELL_MS + EVENT_DEFER_MAX_MS) {
+      window.clearTimeout(switchDeferTimer);
+      switchDeferTimer = window.setTimeout(() => {
+        void fireSwitch(Date.now() - changeAt, fast);
+      }, EVENT_RETRY_MS);
+    }
   }
 
   // ── What is being shared ────────────────────────────────────────────────
@@ -816,11 +838,11 @@ export async function startCapture(
   // downstream reads it.
   let seq = 0;
   const pendingGrids = new Map<string, (g: Grid | null) => void>();
-  const composite = (anchorAt: number | null = null): Promise<Grid | null> => {
+  const composite = (anchorAt: number | null = null, notBefore: number | null = null): Promise<Grid | null> => {
     const requestId = `g${++seq}`;
     return new Promise((resolve) => {
       pendingGrids.set(requestId, resolve);
-      worker.postMessage({ type: 'composite', requestId, anchorAt });
+      worker.postMessage({ type: 'composite', requestId, anchorAt, notBefore });
       // The worker decodes six JPEGs per grid; if it ever wedges, the session
       // must not wedge with it.
       window.setTimeout(() => {
@@ -840,9 +862,9 @@ export async function startCapture(
    * before the newest frame, and the next look picks up what it missed. The
    * player's own tick composites at send, reaching back to when they began.
    */
-  const look = async (): Promise<{ grid: Grid | null; transcript: string | undefined }> => {
+  const look = async (notBefore: number | null = null): Promise<{ grid: Grid | null; transcript: string | undefined }> => {
     const transcript = await tickTranscript();
-    return { grid: await composite(), transcript };
+    return { grid: await composite(null, notBefore), transcript };
   };
 
   let paused = false;
@@ -865,6 +887,7 @@ export async function startCapture(
       joltReason?: 'gain' | 'color' | 'switch' | 'hud';
       sinceSwitchS?: number;
       fastSwitch?: boolean;
+      eventAt?: number;
       gridNow?: string;
       transcript?: string;
       mic?: { ttsGapMs: number | null; shareVoice?: boolean | null };
@@ -952,6 +975,7 @@ export async function startCapture(
           hudScore?: number | null;
           hudBar?: number | null;
           hudBlock?: number;
+          hudRetrigger?: boolean;
           at: number;
           gainDb: number;
           baseDb: number;
@@ -999,7 +1023,7 @@ export async function startCapture(
       console.log(
         `[backseat] JOLT ${msg.reason}: gain ${msg.gainDb}dB vs base ${msg.baseDb}dB, ` +
           (msg.reason === 'hud'
-            ? `hud ${msg.hudScore} vs ${msg.hudBar} at block ${msg.hudBlock}`
+            ? `hud ${msg.hudScore} vs ${msg.hudBar} at block ${msg.hudBlock}${msg.hudRetrigger ? ' (banner rewritten)' : ''}`
             : `colorDelta ${msg.colorDelta ?? 'n/a'}`),
       );
       if (paused || stopped) return;
@@ -1024,7 +1048,7 @@ export async function startCapture(
   };
 
   /** 261213: one event look (eventLooks.ts decides when). */
-  const eventLook = (reason: EventLookReason): boolean => {
+  const eventLook = (reason: EventLookReason, eventAt: number): boolean => {
     if (paused || stopped) return false;
     if (floor.holding()) {
       console.log(`[backseat] ${reason} look dropped: the player is talking`);
@@ -1038,11 +1062,24 @@ export async function startCapture(
         return;
       }
       if (paused || stopped) return;
-      await sendTick('jolt', grid, { joltReason: reason, transcript });
+      // 261213b: the player started talking while the grid was being made.
+      if (floor.holding()) {
+        console.log(`[backseat] ${reason} look dropped: the player started talking`);
+        return;
+      }
+      const outcome = await sendTick('jolt', grid, { joltReason: reason, eventAt, transcript });
+      // 261213b: deferred, not lost (eventLooks.ts).
+      if (outcome === 'busy') eventLooks.refused();
     })();
     return true;
   };
-  const eventLooks = createEventLooks({ onLook: eventLook });
+  const eventLooks = createEventLooks({
+    onLook: eventLook,
+    // Main's base gap for events, mirrored: the look waits it out instead of
+    // being turned away.
+    gapLeftMs: () => MIN_SPEAK_GAP_MS - (Date.now() - lastSpokeLocalAt),
+    log: (line) => console.log(`[backseat] ${line}`),
+  });
 
   // ── The scheduled look ──────────────────────────────────────────────────
   // The steady-state wake, and the only one with no opinion about the screen:
@@ -1087,6 +1124,11 @@ export async function startCapture(
             return;
           }
           if (paused || stopped) return;
+          // 261213b: the player started talking while the grid was being made.
+          if (floor.holding()) {
+            console.log('[backseat] idle look dropped: the player started talking');
+            return;
+          }
           await sendTick('idle', grid, { transcript });
         } catch {
           /* a missed look is a missed comment, never a broken session */
@@ -1297,6 +1339,7 @@ export async function startCapture(
     },
     setPlayerSpeaking: (on: boolean) => floor.setSpeaking(on),
     lastUserLineAt: () => floor.lastUserLineAt(),
+    playerHasFloor: () => floor.holding(),
     noteSpoke: (quietExtraMs = 0) => {
       lastSpokeLocalAt = Date.now();
       quietExtra = Math.max(0, quietExtraMs);
