@@ -13,7 +13,7 @@ import { spawnSync } from 'node:child_process';
 import sharp from 'sharp';
 import { SCENARIOS, frameAt, truthAt } from './scenarios';
 import { renderSvg } from './scenes';
-import { createHudState, decideHud, hudReading, HUD_THUMB_W, HUD_THUMB_H } from '../../src/renderer/src/lib/backseat/hudSignal';
+import { createHudState, decideHud, hudReading, HUD_THUMB_W, HUD_THUMB_H, HUD_DETAIL_W, HUD_DETAIL_H } from '../../src/renderer/src/lib/backseat/hudSignal';
 
 const argv = process.argv.slice(2);
 const flag = (n: string, d?: string): string | undefined => {
@@ -22,7 +22,12 @@ const flag = (n: string, d?: string): string | undefined => {
 };
 const FB = HUD_THUMB_W * HUD_THUMB_H * 4;
 
-async function run(frames: (i: number) => Promise<Uint8ClampedArray | null>, n: number, label: (t: number) => string): Promise<number[]> {
+async function run(
+  frames: (i: number) => Promise<Uint8ClampedArray | null>,
+  n: number,
+  label: (t: number) => string,
+  details?: (i: number) => Promise<Uint8Array | undefined>,
+): Promise<number[]> {
   const st = createHudState();
   const fires: number[] = [];
   let maxScore = 0;
@@ -32,10 +37,10 @@ async function run(frames: (i: number) => Promise<Uint8ClampedArray | null>, n: 
     const now = i * 100;
     const peek = hudReading(st, now, th);
     if (peek && peek.score > maxScore) maxScore = peek.score;
-    const r = decideHud(st, now, th);
+    const r = decideHud(st, now, th, details ? await details(i) : undefined);
     if (r) {
       fires.push(now / 1000);
-      console.log(`fire ${(now / 1000).toFixed(1)}s score ${r.score.toFixed(3)} bar ${r.bar.toFixed(3)} block ${r.block} frac ${r.fraction.toFixed(2)}  ${label(now / 1000)}`);
+      console.log(`fire${r.retrigger ? '(re)' : ''} ${(now / 1000).toFixed(1)}s score ${r.score.toFixed(3)} bar ${r.bar.toFixed(3)} block ${r.block} frac ${r.fraction.toFixed(2)}  ${label(now / 1000)}`);
     }
   }
   console.log(`max score ${maxScore.toFixed(3)}`);
@@ -58,6 +63,15 @@ if (mode === 'scenario') {
       ),
     n,
     (t) => truthAt(sc, t),
+    async (i) =>
+      new Uint8Array(
+        await sharp(Buffer.from(renderSvg(frameAt(sc, i / 10), i / 10)))
+          .resize(HUD_DETAIL_W, HUD_DETAIL_H, { fit: 'fill' })
+          .greyscale()
+          .raw()
+          .toColourspace('b-w')
+          .toBuffer(),
+      ),
   );
   const changes = [...(sc.ovs ?? []).flatMap((o) => [[o.t0, `+${o.kind}`], [o.t1, `-${o.kind}`]] as Array<[number, string]>), ...sc.segs.map((g) => [g.t0, `scene ${g.scene}`] as [number, string])]
     .sort((a, b) => a[0] - b[0]);
@@ -75,7 +89,18 @@ if (mode === 'scenario') {
   );
   const buf = ff.stdout;
   const n = Math.floor(buf.length / FB);
-  const fires = await run(async (i) => (i < n ? new Uint8ClampedArray(buf.buffer, buf.byteOffset + i * FB, FB) : null), n, () => '');
+  const fd = spawnSync(
+    'ffmpeg',
+    ['-v', 'error', '-ss', from, '-t', dur, '-i', argv[1], '-vf', `fps=10,scale=${HUD_DETAIL_W}:${HUD_DETAIL_H}`, '-f', 'rawvideo', '-pix_fmt', 'gray', '-'],
+    { maxBuffer: 1 << 30 },
+  );
+  const DB = HUD_DETAIL_W * HUD_DETAIL_H;
+  const fires = await run(
+    async (i) => (i < n ? new Uint8ClampedArray(buf.buffer, buf.byteOffset + i * FB, FB) : null),
+    n,
+    () => '',
+    async (i) => ((i + 1) * DB <= fd.stdout.length ? new Uint8Array(fd.stdout.buffer, fd.stdout.byteOffset + i * DB, DB) : undefined),
+  );
   console.log(`${fires.length} fires in ${(n / 10).toFixed(0)} s = ${((fires.length / n) * 600).toFixed(2)}/min`);
 } else {
   console.log('usage: scenario <id> | video <file>');

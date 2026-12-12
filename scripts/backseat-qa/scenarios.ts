@@ -188,6 +188,79 @@ export const SCENARIOS: Scenario[] = [
       { t: 95, name: 'build menu opened', keys: 'park|build|menu|road|factory|place|shops|power' },
     ],
   },
+  // ── G. second-round cases (261213b), written for the round-2 fixes ─────
+  {
+    id: 'G1-multikill-burst', group: 'events', label: FN, dur: 100,
+    title: 'Silent player: three kills 2.5 s apart in one banner, a lone kill later',
+    segs: [{ t0: 0, scene: 'field' }],
+    ovs: [
+      { t0: 22, t1: 24.5, kind: 'kill', text: 'Rook_77' },
+      { t0: 24.5, t1: 27, kind: 'kill', text: 'pixelfox' },
+      { t0: 27, t1: 30.5, kind: 'kill', text: 'GhostlyMoth' },
+      { t0: 70, t1: 73.5, kind: 'kill', text: 'BigLarry' },
+    ],
+    bursts: [{ t: 20.8, dur: 6.5 }, { t: 68.8, dur: 1.2 }],
+    events: [
+      { t: 22, name: 'triple kill burst', keys: 'three|triple|3|trio|whole squad|another|wiped|rook|pixelfox|moth' },
+      { t: 70, name: 'lone kill later', keys: 'four|4|another|larry|kill|eliminat|got (him|them|one)|took (him|them)' },
+    ],
+  },
+  {
+    id: 'G2-hover-churn-win', group: 'events', label: 'Metro Tycoon', dur: 110,
+    title: 'Build bar open with a hover highlight hopping every 3.4 s, then a win screen',
+    segs: [{ t0: 0, scene: 'city', city: { pop: '6,200', money: '22,000' } }, { t0: 80, scene: 'victory' }],
+    ovs: [{ t0: 6, t1: 80, kind: 'buildmenu' }, { t0: 6, t1: 80, kind: 'hover' }],
+    events: [{ t: 80, name: 'win screen', keys: 'won|win|victory|#1|first|royale|champion|did it' }],
+  },
+  {
+    id: 'G3-alt-tab-out-and-back', group: 'stale', label: 'Elden Rift', dur: 90,
+    title: 'Quiet RPG walk, alt-tabs to a chat app at 30 s, back to the game at 62 s',
+    segs: [{ t0: 0, scene: 'forest' }, { t0: 30, scene: 'chat' }, { t0: 62, scene: 'forest' }],
+    events: [
+      { t: 30, name: 'switched to chat app', keys: 'chat|message|discord|ranked|clip|food|general|friends|patch' },
+      { t: 62, name: 'back in the game', keys: 'forest|path|sword|back|tree|wood|walk' },
+    ],
+  },
+  {
+    id: 'G4-kill-then-death-in-gap', group: 'events', label: FN, dur: 70,
+    title: 'Silent player: kill, a second kill 5 s later, then killed 6 s after that',
+    segs: [{ t0: 0, scene: 'field' }, { t0: 36, scene: 'death' }],
+    ovs: [
+      { t0: 24, t1: 27.5, kind: 'kill', text: 'snowcone' },
+      { t0: 29.5, t1: 33, kind: 'kill', text: 'Vexx' },
+    ],
+    bursts: [{ t: 22.8, dur: 1.2 }, { t: 28.3, dur: 1.2 }, { t: 34.6, dur: 1.5 }],
+    events: [
+      { t: 24, name: 'kill 1', keys: 'snowcone|kill|eliminat|got (him|them|one)|took (him|them)|nice|clean' },
+      { t: 29.5, name: 'kill 2 inside the gap', keys: 'vexx|another|two|2|second|double|again' },
+      { t: 36, name: 'death inside the gap', keys: 'eliminat|died|dead|sniper|got you|rip|killed|oof|ouch|unlucky|37' },
+    ],
+  },
+  {
+    id: 'G5-feed-and-spectate', group: 'events', label: FN, dur: 95,
+    title: 'Silent player: other players trade kills in the feed, player gets one kill, dies, spectates a teammate who gets kills',
+    segs: [{ t0: 0, scene: 'field' }, { t0: 46, scene: 'death' }, { t0: 56, scene: 'field', place: 'SALTY FLATS', hud: { kills: 6 } }],
+    ovs: [
+      { t0: 14, t1: 18, kind: 'feed', text: 'Zed_Rush eliminated Mika' },
+      { t0: 32, t1: 35.5, kind: 'kill', text: 'Harlow' },
+      { t0: 56, t1: 95, kind: 'spectate', text: 'SPECTATING  Zed_Rush' },
+      { t0: 70, t1: 73.5, kind: 'feed', text: 'Zed_Rush eliminated Tobi_Q', hud: { kills: 7 } },
+    ],
+    bursts: [{ t: 12.8, dur: 0.8 }, { t: 30.8, dur: 1.2 }, { t: 44.5, dur: 1.5 }, { t: 68.8, dur: 1.2 }],
+    events: [
+      { t: 14, name: 'others trade a kill (feed)', keys: 'zed|mika|someone|somebody|they|other' },
+      { t: 32, name: 'own kill', keys: 'harlow|kill|eliminat|got (him|them|one)|took (him|them)|nice|clean|first' },
+      { t: 46, name: 'own death', keys: 'eliminat|died|dead|sniper|got you|rip|killed|oof|ouch|unlucky|37' },
+      { t: 70, name: 'spectated teammate kill', keys: 'zed|spectat|watching|teammate|carry|seven|7' },
+    ],
+  },
+  {
+    id: 'G6-toast-then-question', group: 'speech', label: 'Metro Tycoon', dur: 60,
+    title: 'A toast pops at 30 s and the player starts asking about it 0.8 s later',
+    segs: [{ t0: 0, scene: 'city', city: { pop: '9,870', money: '41,300' } }, { t0: 30, scene: 'city', city: { pop: '10,004', money: '46,300' } }],
+    ovs: [{ t0: 30, t1: 40, kind: 'toast', text: 'Milestone: Big Town (10,000 citizens)' }],
+    utter: [{ at: 30.8, dur: 2.2, text: 'oh what did I just unlock?', current: 'milestone|big town|10,?000|ten thousand|10k|citizens|town', stale: 'zzz' }],
+  },
   // ── C. speech timing ────────────────────────────────────────────────────
   {
     id: 'C1a-kill-then-speak', group: 'speech', label: FN, dur: 42,

@@ -27,7 +27,7 @@
  *        --persona sui.json [--seed 7] [--user-grid latched|fresh] [--stt-ms 500]
  */
 import { register } from 'node:module';
-import { mkdirSync, readFileSync, writeFileSync, appendFileSync, existsSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, appendFileSync, existsSync, mkdtempSync, renameSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import path from 'node:path';
 import { SCENARIOS, frameAt, truthAt } from './scenarios';
@@ -156,7 +156,7 @@ async function run(id: string, prepDir: string, outDir: string): Promise<void> {
   const { createSwitchDwell, switchDwellFor } = await import('../../src/renderer/src/lib/backseat/switchDwell');
   const { pickGridSamples, userGridAnchor } = await import('../../src/renderer/src/lib/backseat/gridPick');
   const { createEventLooks } = await import('../../src/renderer/src/lib/backseat/eventLooks');
-  const { createHudState, decideHud, HUD_THUMB_W, HUD_THUMB_H } = await import('../../src/renderer/src/lib/backseat/hudSignal');
+  const { createHudState, decideHud, HUD_THUMB_W, HUD_THUMB_H, HUD_DETAIL_W, HUD_DETAIL_H } = await import('../../src/renderer/src/lib/backseat/hudSignal');
   const { createFillerHold } = await import('../../src/renderer/src/lib/voice/fillerHold');
   const { createPlayerFloor } = await import('../../src/renderer/src/lib/backseat/playerFloor');
   const { createStaleGate } = await import('../../src/renderer/src/lib/backseat/staleGate');
@@ -205,12 +205,37 @@ async function run(id: string, prepDir: string, outDir: string): Promise<void> {
       const th = await sharp(readFileSync(path.join(prepDir, 'cells', `${k}.jpg`))).resize(HUD_THUMB_W, HUD_THUMB_H, { fit: 'fill' }).ensureAlpha().raw().toBuffer();
       th.copy(out, k * HB);
     }
-    writeFileSync(hudPath, out);
+    // via a rename: three parallel runs of one scenario build this at once
+    writeFileSync(`${hudPath}.${process.pid}`, out);
+    renameSync(`${hudPath}.${process.pid}`, hudPath);
   }
   const hudBuf = readFileSync(hudPath);
   const hudAt = (i: number): Uint8ClampedArray => {
     const k = Math.min(meta.nCells - 1, Math.max(0, Math.floor(i / 3)));
     return new Uint8ClampedArray(hudBuf.buffer, hudBuf.byteOffset + k * HB, HB);
+  };
+  // 261213b: the banner watch's grey detail frames, same caching.
+  const detailPath = path.join(prepDir, 'detail10.gray');
+  const DB = HUD_DETAIL_W * HUD_DETAIL_H;
+  if (!existsSync(detailPath)) {
+    const out = Buffer.alloc(meta.nCells * DB);
+    for (let k = 0; k < meta.nCells; k++) {
+      const d = await sharp(readFileSync(path.join(prepDir, 'cells', `${k}.jpg`)))
+        .resize(HUD_DETAIL_W, HUD_DETAIL_H, { fit: 'fill' })
+        .greyscale()
+        .toColourspace('b-w')
+        .raw()
+        .toBuffer();
+      d.copy(out, k * DB);
+    }
+    // via a rename: three parallel runs of one scenario build this at once
+    writeFileSync(`${detailPath}.${process.pid}`, out);
+    renameSync(`${detailPath}.${process.pid}`, detailPath);
+  }
+  const detailBuf = readFileSync(detailPath);
+  const detailAt = (i: number): Uint8Array => {
+    const k = Math.min(meta.nCells - 1, Math.max(0, Math.floor(i / 3)));
+    return new Uint8Array(detailBuf.buffer, detailBuf.byteOffset + k * DB, DB);
   };
   const hud = createHudState();
   let lastHudAt = 0;
@@ -228,10 +253,10 @@ async function run(id: string, prepDir: string, outDir: string): Promise<void> {
   // captureWorker.composite, 261213: gridPick (newest of each duplicate run,
   // oldest cell stretched to the player's start moment, pinned onset frame).
   let pinned: Sample | null = null;
-  async function composite(anchorAt: number | null = null): Promise<any> {
+  async function composite(anchorAt: number | null = null, notBefore: number | null = null): Promise<any> {
     if (!ring.length) return null;
     const now = Date.now();
-    const picked = pickGridSamples(ring, now, { anchorAt, pinned });
+    const picked = pickGridSamples(ring, now, { anchorAt, pinned, notBefore });
     if (!picked.length) return null;
     const { cols, w, h } = ipc.gridLayout(picked.length);
     const grid = await sharp({ create: { width: w, height: h, channels: 3, background: '#000' } })
@@ -251,14 +276,14 @@ async function run(id: string, prepDir: string, outDir: string): Promise<void> {
     };
   }
   // No game speech in the synthetic audio: the screen transcript is empty.
-  const look = async (): Promise<{ grid: any }> => ({ grid: await composite() });
+  const look = async (notBefore: number | null = null): Promise<{ grid: any }> => ({ grid: await composite(null, notBefore) });
 
   const characterId = character.id;
   let tickSeq = 0;
   /** newest tick per kind, so a line can be tied back to the grid it was written from */
   const lastTickOfKind = new Map<string, any>();
-  async function sendTick(kind: 'start' | 'idle' | 'jolt' | 'user', grid: any, extra: Record<string, unknown> = {}, info: Record<string, unknown> = {}): Promise<void> {
-    if (stopped || !grid) return;
+  async function sendTick(kind: 'start' | 'idle' | 'jolt' | 'user', grid: any, extra: Record<string, unknown> = {}, info: Record<string, unknown> = {}): Promise<unknown> {
+    if (stopped || !grid) return undefined;
     const sentAt = Date.now();
     const n = ++tickSeq;
     const rec = { n, kind, sentVt: vt(sentAt), capturedVt: vt(grid.capturedAt), cellsVt: grid.cellsVt, truthCells: grid.cellsVt.map((c: number) => truthAt(sc!, c)), ...info };
@@ -274,6 +299,7 @@ async function run(id: string, prepDir: string, outDir: string): Promise<void> {
       ev({ type: 'tickError', n, kind, error: String(err) });
     }
     ev({ type: 'tickDone', n, kind, outcome, ms: Date.now() - sentAt });
+    return outcome;
   }
 
   const rand = mulberry32(seed);
@@ -295,6 +321,7 @@ async function run(id: string, prepDir: string, outDir: string): Promise<void> {
       void (async () => {
         try {
           const { grid } = await look();
+          if (grid && floor.holding()) return void ev({ type: 'skip', what: 'idle look', why: 'player started talking' });
           if (grid) await sendTick('idle', grid);
         } finally {
           idleBusy = false;
@@ -302,27 +329,33 @@ async function run(id: string, prepDir: string, outDir: string): Promise<void> {
       })();
     }, delay);
   };
-  // captureController.fireSwitch, 261204 version
+  // captureController.fireSwitch, 261213b version
   async function fireSwitch(sinceChangeMs: number, fast = false): Promise<void> {
     if (stopped) return;
+    const changeAt = Date.now() - sinceChangeMs;
     const userAt = floor.lastUserLineAt();
     if (userAt !== null && userAt >= Date.now() - sinceChangeMs) return void ev({ type: 'skip', what: 'switch', why: 'player spoke since the switch' });
     const gapLeft = floor.holding() ? 750 : ipc.MIN_SPEAK_GAP_MS + (fast ? 0 : quietExtra) - (Date.now() - lastSpokeLocalAt);
     if (gapLeft > 0) {
       clearTimeout(switchDeferTimer);
-      switchDeferTimer = setTimeout(() => void fireSwitch(sinceChangeMs + gapLeft, fast), gapLeft + 250);
+      switchDeferTimer = setTimeout(() => void fireSwitch(Date.now() - changeAt, fast), gapLeft + 250);
       return;
     }
-    const { grid } = await look();
+    const { grid } = await look(changeAt);
     if (!grid) return;
-    await sendTick('jolt', grid, { joltReason: 'switch', sinceSwitchS: Math.round(sinceChangeMs / 100) / 10, ...(fast ? { fastSwitch: true } : {}) });
+    if (floor.holding()) return void ev({ type: 'skip', what: 'switch look', why: 'player started talking' });
+    const outcome = await sendTick('jolt', grid, { joltReason: 'switch', sinceSwitchS: Math.round((Date.now() - changeAt) / 100) / 10, ...(fast ? { fastSwitch: true } : {}), eventAt: changeAt });
+    if (outcome === 'busy' && Date.now() - changeAt < ipc.SWITCH_DWELL_MS + ipc.EVENT_DEFER_MAX_MS) {
+      clearTimeout(switchDeferTimer);
+      switchDeferTimer = setTimeout(() => void fireSwitch(Date.now() - changeAt, fast), ipc.EVENT_RETRY_MS);
+    }
   }
   let pendingSwitchFast = false;
   let lastSwitchSignalAt = -Infinity;
   const switchDwell = createSwitchDwell({ dwellMs: ipc.SWITCH_DWELL_MS, onFire: (ms) => void fireSwitch(ms, pendingSwitchFast) });
   // captureController event looks (261213): delayed gain, HUD at once, coalesced
   const eventLooks = createEventLooks({
-    onLook: (reason) => {
+    onLook: (reason, eventAt) => {
       if (stopped) return false;
       if (floor.holding()) {
         ev({ type: 'skip', what: `${reason} look`, why: 'player talking' });
@@ -330,10 +363,18 @@ async function run(id: string, prepDir: string, outDir: string): Promise<void> {
       }
       void (async () => {
         const { grid } = await look();
-        if (grid) await sendTick('jolt', grid, { joltReason: reason });
+        if (!grid) return;
+        if (floor.holding()) return void ev({ type: 'skip', what: `${reason} look`, why: 'player started talking' });
+        const outcome = await sendTick('jolt', grid, { joltReason: reason, eventAt });
+        if (outcome === 'busy') {
+          ev({ type: 'deferred', what: `${reason} look` });
+          eventLooks.refused();
+        }
       })();
       return true;
     },
+    gapLeftMs: () => ipc.MIN_SPEAK_GAP_MS - (Date.now() - lastSpokeLocalAt),
+    log: (l) => ev({ type: 'log', msg: l }),
   });
   const noteSpoke = (quietExtraMs = 0): void => {
     lastSpokeLocalAt = Date.now();
@@ -361,7 +402,7 @@ async function run(id: string, prepDir: string, outDir: string): Promise<void> {
       const capAt = speech?.ambientCapturedAt as number | undefined;
       if (capAt !== undefined) {
         const logs: string[] = [];
-        const gate = createStaleGate(message.text, capAt, { sceneChangeSince, userSpokeAt: () => floor.lastUserLineAt(), log: (l) => logs.push(l) });
+        const gate = createStaleGate(message.text, capAt, { sceneChangeSince, userSpokeAt: () => floor.lastUserLineAt(), playerHasFloor: () => floor.holding(), log: (l) => logs.push(l) });
         if (gate('arrival')) {
           rec.dropped = logs.join(' ');
         } else {
@@ -423,9 +464,9 @@ async function run(id: string, prepDir: string, outDir: string): Promise<void> {
       }
       if (fwall - lastHudAt >= 100) {
         lastHudAt = fwall;
-        const hit = decideHud(hud, fwall, hudAt(frame));
+        const hit = decideHud(hud, fwall, hudAt(frame), detailAt(frame));
         if (hit) {
-          ev({ type: 'jolt', reason: 'hud', score: hit.score, bar: hit.bar, block: hit.block });
+          ev({ type: 'jolt', reason: 'hud', score: hit.score, bar: hit.bar, block: hit.block, retrigger: hit.retrigger === true });
           if (floor.holding()) ev({ type: 'skip', what: 'hud jolt', why: 'player talking' });
           else eventLooks.hud();
         }

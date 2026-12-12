@@ -834,12 +834,44 @@ The design and its measurements are committed at
     boss entrance; misses a full-edge low-health vignette. Real footage
     (three 170 s clips): 0.7-1.8 fires/min, about half of them burned-in
     subtitles. `probe-hud.ts` measures both.
-  - Event looks (`eventLooks.ts`): gain waits `GAIN_LOOK_DELAY_MS` 2.5 s so
-    the banner after the bang is in frame; a HUD fire takes over a waiting
-    gain look; triggers within 3 s of an event look are dropped.
+  - Event looks (`eventLooks.ts`): triggers gather into a burst, looked at
+    a settle time after the NEWEST trigger (gain `GAIN_LOOK_DELAY_MS` 2 s,
+    HUD `HUD_LOOK_SETTLE_MS` 0.7 s), capped at `EVENT_BURST_MAX_MS` 4 s after
+    the first; a trigger within 1.5 s of a look is that look's event.
   - Event ticks (gain, hud, fast switch) skip the quiet backoff in main and
-    are capped at `EVENT_LINES_MAX` 3 per 60 s instead (`eventGate.ts`).
-    Idle looks and ordinary switches keep the backoff.
+    gain and hud are capped at `EVENT_LINES_MAX` 3 per 60 s instead
+    (`eventGate.ts`). A fast switch is exempt from the cap and does not count
+    toward it (261213b: card-game hover lines had used up the cap and the win
+    screen went unremarked). Idle looks and ordinary switches keep the backoff.
+  - 261213b, deferred not dropped: an event tick inside the base gap, or
+    behind a running turn, gets the outcome `busy`. The renderer mirrors the
+    gap (`gapLeftMs`) so the burst waits it out, and a `busy` look comes back
+    via `refused()` after `EVENT_RETRY_MS`, always with a fresh grid, until its
+    newest trigger is `EVENT_DEFER_MAX_MS` 10 s old. A switch tick told `busy`
+    retries the same way. Event ticks carry `eventAt` (newest trigger, or the
+    cut); main answers `dropped` instead of `busy` when the running turn's
+    grid or the grid behind the last line was captured after it (that line
+    already had the event in view; without this a death got two lines).
+  - 261213b HUD churn: a fire with 3 earlier fires within 2 blocks in 60 s,
+    or 5 anywhere in 30 s (suppressed fires included), is swallowed
+    (hover highlights, a chat line). Refractory 1.2 s.
+  - 261213b banner watch: a rewritten banner (multi-kill) scores ~0 at 64x36,
+    so after a fire the worker also feeds a grey 192x108 frame and the fired
+    region is watched for 8 s in 6 px tiles; a tile that changed and held
+    (score >= 0.15) re-fires (`retrigger`), at most twice per watch, half
+    weight in the churn log. The watch ends when the coarse block moves off
+    its post-fire look (the banner left).
+  - 261213b fast switch: the grid holds only frames after the cut
+    (`pickGridSamples` `notBefore`, set on every switch tick), a switch
+    look is sent without the previous image (that was the screen they
+    left), and the note says so. Event notes carry `WHOSE_EVENT` (whose kill/death it is, from
+    counters and labels, spectating).
+  - 261213b player floor: switch, idle and event looks re-check
+    `floor.holding()` after the grid is made, and the stale gate drops a
+    screen line at arrival or playhead while the player holds the floor
+    (`playerHasFloor`).
+  - `backseat_ended` carries `event_ticks`, `event_busy`, `event_refused`,
+    `event_lines`.
   - A hard cut after 10 s of calm (colour delta >= 0.45 and >= 2x its bar)
     gets a 1.5 s dwell instead of 6 s (`switchDwellFor`, `fastSwitch` on the
     tick, its own note).

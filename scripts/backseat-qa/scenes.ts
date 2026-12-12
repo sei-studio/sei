@@ -28,7 +28,10 @@ export interface Overlay {
     | 'boss'
     | 'toast'
     | 'buildmenu'
-    | 'firealert';
+    | 'firealert'
+    | 'feed'
+    | 'hover'
+    | 'spectate';
   text?: string;
 }
 
@@ -290,9 +293,32 @@ function overlaySvg(o: Overlay, t: number): string {
         `<rect x="0" y="270" width="${W}" height="90" fill="#20262e" opacity="0.96"/>` +
         ['Road', 'Homes', 'Shops', 'Factory', 'Park', 'Power', 'Water'].map((n, i) => `<rect x="${16 + i * 88}" y="284" width="76" height="60" fill="#33404d" stroke="${i === 4 ? '#ffd23f' : '#5a6b7c'}" stroke-width="2"/>` + txt(24 + i * 88, 320, n, 13)).join('')
       );
+    // 261213b: a kill-feed line between two other players (does not count)
+    case 'feed':
+      return `<rect x="380" y="118" width="250" height="22" fill="#000" opacity="0.55"/>` + txt(624, 134, o.text ?? 'Zed_Rush eliminated Mika', 12, '#fff', 'text-anchor="end"');
+    // 261213b: a hover highlight that hops between the build-bar slots
+    case 'hover': {
+      const slot = Math.floor(t / 3.4) % 7;
+      return `<rect x="${12 + slot * 88}" y="276" width="84" height="76" fill="#7bffb0" opacity="0.35" stroke="#7bffb0" stroke-width="4"/>` + txt(54 + slot * 88, 270, 'SELECT', 11, '#7bffb0', 'text-anchor="middle"');
+    }
+    // 261213b: watching someone else after dying
+    case 'spectate':
+      return `<rect x="200" y="40" width="240" height="30" fill="#000" opacity="0.6"/>` + txt(320, 61, o.text ?? 'SPECTATING  Zed_Rush', 15, '#fff', 'text-anchor="middle"');
     default:
       return '';
   }
+}
+
+// 261213b: a desktop chat app (an alt-tab away from the game)
+function chatApp(t: number): string {
+  const msgs = ['anyone up for ranked later?', 'lol that clip', 'brb food', 'gg last night', 'who has the patch notes'];
+  return (
+    `<rect width="${W}" height="${H}" fill="#f2f3f5"/>` +
+    `<rect width="150" height="${H}" fill="#2b2d31"/>` +
+    ['# general', '# clips', '# ranked', '# memes'].map((c, i) => txt(16, 40 + i * 28, c, 13, '#c9cdd3')).join('') +
+    msgs.map((m, i) => `<circle cx="180" cy="${54 + i * 58}" r="14" fill="${['#5865f2', '#eb459e', '#57f287', '#fee75c', '#ed4245'][i]}"/>` + txt(204, 50 + i * 58, ['kiri', 'dax', 'momo', 'jun', 'pell'][i], 13, '#1e1f22') + txt(204, 68 + i * 58, m, 13, '#313338')).join('') +
+    `<rect x="166" y="${330 + Math.sin(t) * 0}" width="460" height="22" rx="6" fill="#e3e5e8"/>` + txt(176, 346, 'Message #general', 12, '#80848e')
+  );
 }
 
 export type SceneName =
@@ -305,7 +331,8 @@ export type SceneName =
   | 'forest'
   | 'boss'
   | 'youdied'
-  | 'city';
+  | 'city'
+  | 'chat';
 
 export interface FrameState {
   scene: SceneName;
@@ -347,6 +374,9 @@ export function renderSvg(f: FrameState, t: number): string {
       break;
     case 'youdied':
       body = youDied();
+      break;
+    case 'chat':
+      body = chatApp(t);
       break;
     case 'city':
       body = city(t, f.city?.pop ?? '8,420', f.city?.money ?? '41,300', f.city?.fire === true);
