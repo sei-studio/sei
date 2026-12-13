@@ -8,7 +8,6 @@ import {
   recentOpeners,
   fenceSafe,
   LINE_LENGTH_REMINDER,
-  LOOK_LINE_REMINDER,
   REPLY_LENGTH_REMINDER,
   START_LENGTH_REMINDER,
   GAME_DESCRIPTION_MAX,
@@ -174,7 +173,7 @@ describe('tickNote: the newest frame is the present (261213)', () => {
   it('has a HUD note that says what set it off, with the how-to in the contract (261213f)', () => {
     const n = tickNote({ ...base, kind: 'jolt', joltReason: 'hud' });
     expect(n).toContain('something just appeared on part of their screen');
-    expect(n.endsWith(`${LOOK_LINE_REMINDER}]`)).toBe(true);
+    expect(n.endsWith(`${LINE_LENGTH_REMINDER}]`)).toBe(true);
     expect(BACKSEAT_CONTRACT).toContain('WHEN SOMETHING SETS OFF A LOOK.');
     expect(BACKSEAT_CONTRACT).toContain('compare the bigger image with the frames before it');
   });
@@ -488,13 +487,9 @@ describe('the length rule on every look (261008)', () => {
       tickNote({ ...base, kind: 'jolt', joltReason: 'color' }),
       tickNote({ ...base, kind: 'jolt', joltReason: 'switch', sinceSwitchS: 5 }),
     ];
-    for (const n of notes) expect(n.endsWith(`Do not mention this note. ${LOOK_LINE_REMINDER}]`)).toBe(true);
-    // 261213f (round 6): the full rule is read from the cached contract, the
-    // note ends on its short form for recency.
-    expect(BACKSEAT_CONTRACT).toContain(`THE LENGTH OF A LOOK LINE. ${LINE_LENGTH_REMINDER}`);
-    expect(LOOK_LINE_REMINDER).toMatch(/under ten words/);
-    expect(LOOK_LINE_REMINDER).not.toMatch(/[—–;]/);
-    for (const n of notes) expect(n).not.toContain(LINE_LENGTH_REMINDER);
+    for (const n of notes) expect(n.endsWith(`Do not mention this note. ${LINE_LENGTH_REMINDER}]`)).toBe(true);
+    // 261213f (round 7): the full rule, not a short form: the short form
+    // ending cost the HUD looks their (silence) passes (0/31 in the replay).
     // The first look ends on its own version: a hello, still short.
     const start = tickNote({ ...base, kind: 'start' });
     expect(start.endsWith(`Do not mention this note. ${START_LENGTH_REMINDER}]`)).toBe(true);
@@ -586,7 +581,7 @@ describe('Haiku 5.5 tuning (261010)', () => {
     expect(recentOpeners(['old line', 'Ok the boss is huge', 'ok, nice dodge', 'Ouen that hurt'])).toEqual(['ok', 'ok', 'ouen']);
     const rep = tickNote({ ...base, kind: 'jolt', joltReason: 'gain', recentOpeners: ['ok', 'ok', 'ouen'] });
     expect(rep).toContain('Your last lines started with ok, ok, ouen. Pick a different first word before you begin, and just say the line.');
-    expect(rep.endsWith(`Do not mention this note. ${LOOK_LINE_REMINDER}]`)).toBe(true);
+    expect(rep.endsWith(`Do not mention this note. ${LINE_LENGTH_REMINDER}]`)).toBe(true);
     const idle = tickNote({ ...base, kind: 'idle', recentOpeners: ['ok', 'ok'] });
     expect(idle).toContain('Your last lines started with ok, ok.');
     // 261010: also when they vary (5.5 alternated one favourite with others).

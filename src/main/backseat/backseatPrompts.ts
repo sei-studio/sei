@@ -56,9 +56,13 @@ export const WHOSE_EVENT =
  * are doing). It sits after "Do not mention this note" so it is the last
  * thing read before the line.
  *
- * 261213f (round 6): the full rule is in the cached contract now (THE LENGTH
- * OF A LOOK LINE), and a look's note ends on LOOK_LINE_REMINDER, its short
- * form, so recency still holds it without 130 uncached tokens a look.
+ * 261213f (round 6 -> 7): a one-line short form at the end of the note
+ * (with this rule only in the contract) took HUD (silence) passes from 18 of
+ * 31 to 0 of 31 in the replay, and an A/B on the same dumped requests put it
+ * on this ending: the full rule last gave 6/6 passes on routine menu looks
+ * and 6/6 lines on real banners; the short form 2/6, and an "if you do
+ * speak" short form 3/6 with a counter still read out. So every look's note
+ * ends on the full rule again (about 100 tokens a look).
  *
  * 261010: the third of those is now the wider rule it was a case of: do not
  * say what is on the screen or what just happened (the narration note on
@@ -355,7 +359,7 @@ export const BACKSEAT_CONTRACT = [
   // 261213f (round 6): the fixed rules for a look that something set off.
   // They were in every look's note (about 450 uncached tokens a look, the
   // most frequent paid call); here they are read from cache. The note keeps
-  // only what changes per look and a short length line at the end.
+  // only what changes per look and ends on the length rule (LINE_LENGTH_REMINDER).
   'WHEN SOMETHING SETS OFF A LOOK. Many looks come because something happened: a sound jumped, ' +
     'something appeared on part of their screen and stayed, or the screen changed to something new. ' +
     'The note says which. The work is in your head: compare the bigger image with the frames before ' +
@@ -393,7 +397,6 @@ export const BACKSEAT_CONTRACT = [
     'or spoken, and it is the right answer whenever nothing new matters to them. A banner about ' +
     'them, like a kill, a win, a loss, a new round or a level up, always gets a line.',
 
-  'THE LENGTH OF A LOOK LINE. ' + LINE_LENGTH_REMINDER,
 
   // 261008: memory bleed. The probe's Minecraft look came back as "is this a
   // crime against chess players?" (a chess memory), and Stardew idles pulled
@@ -474,17 +477,6 @@ export const REPLY_LENGTH_REMINDER =
   'They are playing while they listen, so give the answer first, in one or two short sentences of ' +
   'about twenty words in all, then stop. Only go longer when they ask you to explain something or walk ' +
   'them through it.';
-
-/**
- * 261213f (round 6): the last thing in a look's note. The whole rule is in
- * the cached contract (THE LENGTH OF A LOOK LINE); this keeps it the last
- * thing read, as LINE_LENGTH_REMINDER used to, in a few words.
- */
-export const LOOK_LINE_REMINDER =
-  // 261213f (r6 replay): "Ouen is moving...", "Wood at 320", "Kestrel_7
-  // down" survived the contract paragraphs, so the cue names the three.
-  'Your line: one short sentence, under ten words, your take said to them as you, not their name ' +
-  'label, a number off the screen or what other players did.';
 
 export const START_LENGTH_REMINDER =
   'Your hello is spoken out loud, so keep it to one short sentence, under ten words, then stop.';
@@ -937,7 +929,7 @@ export function tickNote(args: {
       // note now says what to talk about, not what to leave out.
       `${ago}, and they have stayed on it since. ${span} Talk only about the new thing in front of ` +
       `you both, not about the switch, since they made it themselves.${prev}${extras} ${gap}${openers} ` +
-      `Do not mention this note. ${LOOK_LINE_REMINDER}]`
+      `Do not mention this note. ${LINE_LENGTH_REMINDER}]`
     );
   }
 
@@ -983,7 +975,7 @@ export function tickNote(args: {
       `message, a kill feed line between other players, or scenery that just moved, or you cannot tell ` +
       `what changed, reply with exactly (silence) and nothing else; it is never shown or spoken. A line ` +
       `saying that nothing happened is worth nothing to them, so that is the time for (silence). ` +
-      `${gap}${openers} Do not mention this note. ${LOOK_LINE_REMINDER}]`
+      `${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
     );
   }
 
@@ -999,7 +991,7 @@ export function tickNote(args: {
     return (
       `[System note, not the player speaking: ${what}, so something probably just happened.${prev}${extras} ` +
       `If it turns out to be nothing, say what you think of where they are instead. ` +
-      `${gap}${openers} Do not mention this note. ${LOOK_LINE_REMINDER}]`
+      `${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
     );
   }
 
@@ -1017,6 +1009,6 @@ export function tickNote(args: {
     '[System note, not the player speaking: nothing in particular set this off, you just looked up ' +
     `at their screen.${prev}${extras} Work out where they are and what is going on in your head, and ` +
     'say only the thing you want to say about it, not what changed. On a quiet screen, talk about the ' +
-    `situation itself, or about them. ${gap}${openers} Do not mention this note. ${LOOK_LINE_REMINDER}]`
+    `situation itself, or about them. ${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
   );
 }

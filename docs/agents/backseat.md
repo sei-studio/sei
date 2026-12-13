@@ -1012,10 +1012,13 @@ The design and its measurements are committed at
     - The fixed rules of a look moved from every note into the cached
       contract: THE SCREEN RIGHT NOW (what the bigger image is), WHEN
       SOMETHING SETS OFF A LOOK, WHOSE IT IS (`WHOSE_EVENT`), TALKING TO
-      THEM, WORDS AND NUMBERS ON THE SCREEN, SMALL CHANGES ON THEIR SCREEN
-      and THE LENGTH OF A LOOK LINE (`LINE_LENGTH_REMINDER`). A look's
-      note keeps what changes (why, frame ages, gap, openers) and ends on
-      `LOOK_LINE_REMINDER`, the short form, for recency.
+      THEM, WORDS AND NUMBERS ON THE SCREEN and SMALL CHANGES ON THEIR
+      SCREEN. A look's note keeps what changes (why, frame ages, gap,
+      openers) and still ends on the full `LINE_LENGTH_REMINDER` (round 7:
+      a short form there cost the HUD looks their (silence) passes; an A/B
+      on dumped requests showed full rule 6/6 passes on routine looks and
+      6/6 lines on banners, short form 2/6). The HUD note carries the full
+      r5b pass clause.
     - With a now image the grid stops `NOW_GRID_GAP_MS` (0.4 s) before it
       (`splitGridForNow`): the newest moment was drawn twice and the
       0.375 s cell beside it added nothing, so a full grid is 2x2. Frame
