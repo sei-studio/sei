@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   createPlayerFloor,
+  screenLineGivesWay,
   NOISY_TALK_MARGIN_MS,
   NOISY_TALK_MIN_MS,
   PHANTOM_AFTER_MS,
@@ -193,5 +194,33 @@ describe('playerFloor (261204)', () => {
     t += PLAYHEAD_TALK_MIN_MS;
     expect(f.talking()).toBe(false);
     expect(f.talking(PLAYHEAD_TALK_MIN_MS)).toBe(true);
+  });
+
+  it('a screen line gives way while the finished sentence is transcribed: no double reply (261213d, QA4 q11)', () => {
+    let t = 0;
+    const f = createPlayerFloor(() => t);
+    // "oh nice got him, did you see that shot": 45.0-49.0; the kill line
+    // arrives at 49.5, before their line is out at 50.5.
+    t = 45_000;
+    f.setSpeaking(true);
+    t = 46_000;
+    expect(screenLineGivesWay(f, 'arrival')).toBe(true);
+    t = 49_000;
+    f.setSpeaking(false);
+    t = 49_500;
+    expect(screenLineGivesWay(f, 'arrival')).toBe(true);
+    t = 50_500;
+    f.noteUserLine();
+    // After their line the stale gate's own rule (frame older than it) applies.
+    expect(screenLineGivesWay(f, 'playhead')).toBe(false);
+  });
+
+  it('a knock line at the playhead gives way to the player starting to react (261213d, QA4 q10)', () => {
+    let t = 24_000;
+    const f = createPlayerFloor(() => t);
+    f.setSpeaking(true);
+    t = 24_450;
+    expect(screenLineGivesWay(f, 'arrival')).toBe(false);
+    expect(screenLineGivesWay(f, 'playhead')).toBe(true);
   });
 });

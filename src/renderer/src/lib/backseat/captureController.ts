@@ -54,7 +54,7 @@ import { blockMaxDelta } from './signals';
 import { createSwitchDwell, isBigChange, switchDwellFor } from './switchDwell';
 import { createEventLooks, type EventLookInfo, type EventLookReason } from './eventLooks';
 import { USER_ANCHOR_MAX_AGE_MS, userGridAnchor } from './gridPick';
-import { createPlayerFloor, PLAYHEAD_TALK_MIN_MS } from './playerFloor';
+import { createPlayerFloor, screenLineGivesWay } from './playerFloor';
 import {
   captureSourceKind,
   CaptureStartError,
@@ -1379,8 +1379,7 @@ export async function startCapture(
     },
     setPlayerSpeaking: (on: boolean) => floor.setSpeaking(on),
     lastUserLineAt: () => floor.lastUserLineAt(),
-    playerHasFloor: (when) =>
-      floor.talking(when === 'playhead' ? PLAYHEAD_TALK_MIN_MS : undefined) || floor.awaitingLine(),
+    playerHasFloor: (when) => screenLineGivesWay(floor, when ?? 'arrival'),
     noteNoWords: () => floor.noteNoWords(),
     noteSpoke: (quietExtraMs = 0) => {
       lastSpokeLocalAt = Date.now();

@@ -192,3 +192,16 @@ export function createPlayerFloor(now: () => number = Date.now): PlayerFloor {
     noisy,
   };
 }
+
+/**
+ * 261213d (QA4 must-fix 4): whether a screen line not yet heard gives way to
+ * the player, asked by the stale gate on arrival and again at the playhead.
+ * It gives way while they are talking (sooner at the playhead, where it would
+ * land on top of them), and while the sentence they just finished is still
+ * being transcribed: their turn is about to answer the same moment, and the
+ * line would be the first half of a double reply (a kill remarked on, then
+ * remarked on again in the answer to "did you see that").
+ */
+export function screenLineGivesWay(floor: PlayerFloor, when: 'arrival' | 'playhead'): boolean {
+  return floor.talking(when === 'playhead' ? PLAYHEAD_TALK_MIN_MS : TALK_MIN_MS) || floor.awaitingLine();
+}
