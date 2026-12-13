@@ -30,6 +30,14 @@ export const NOISE_WINDOW_MS = 30_000;
 export const NOISE_PHANTOMS = 2;
 /** How long the mic must stay open before a screen line is dropped for it. */
 export const TALK_MIN_MS = 600;
+/** 261213d: at the playhead a screen line gives way sooner: the player has
+ *  just started a sentence and the line would land on top of it. */
+export const PLAYHEAD_TALK_MIN_MS = 400;
+/** 261213d (QA4 must-fix 1): in a noisy room a stretch still holds the floor
+ *  once it has run longer than this... */
+export const NOISY_TALK_MIN_MS = 1_200;
+/** ...and longer than the longest wordless stretch on record by this much. */
+export const NOISY_TALK_MARGIN_MS = 300;
 
 export interface PlayerFloor {
   /** The mic's voice activity opened (true) or closed (false). */
@@ -44,9 +52,12 @@ export interface PlayerFloor {
   /** True while an unprompted look should wait for the player. */
   holding(): boolean;
   /** True while the player is most likely saying something right now (the
-   *  mic has been open a moment, in a room that is not noisy): a screen line
-   *  not yet heard gives way to them. */
-  talking(): boolean;
+   *  mic has been open `minMs`, or in a noisy room longer than its blips): a
+   *  screen line not yet heard gives way to them. */
+  talking(minMs?: number): boolean;
+  /** 261213d: the player stopped talking a moment ago and their line is
+   *  still being transcribed: a turn answering that moment is on its way. */
+  awaitingLine(): boolean;
   /** The mic keeps opening with no words behind it (speakers, keyboard,
    *  squad chat): bare voice activity is not the player taking the floor. */
   noisy(): boolean;
@@ -60,6 +71,18 @@ interface Stretch {
 }
 
 /**
+ * 261213d (QA4 must-fix 1): the noisy-room rule above made the floor go away
+ * for the player too. Squad chat on speakers set `noisy()`, and from then on
+ * a real five-second sentence held nothing, so a kill line landed in the
+ * middle of it (3 of 4 noisy runs). The blips that make a room noisy are
+ * short; a sentence is not. So in a noisy room a stretch still takes the
+ * floor once it has run longer than every wordless stretch on record (plus
+ * NOISY_TALK_MARGIN_MS, never under NOISY_TALK_MIN_MS). A mic that bleeds
+ * long stretches raises that bar with it, so bleed still cannot mute her, and
+ * the PLAYER_HOLD_MAX_MS cap stays.
+ */
+
+/**
  * 261213c (QA3 must-fix 1): voice activity alone is weak evidence. With the
  * game or a squad on speakers the mic opens every few seconds and no words
  * ever come of it; holding the looks for each opening (plus the tail) kept
@@ -68,8 +91,9 @@ interface Stretch {
  * that led to a line from the player had words; one that did not by
  * PHANTOM_AFTER_MS after it closed (or that the transcript threw away as
  * junk) had none. Once NOISE_PHANTOMS wordless stretches sit in the last
- * NOISE_WINDOW_MS and they outnumber the ones with words, bare voice activity
- * no longer holds anything: the player still gets the floor the moment their
+ * NOISE_WINDOW_MS and they outnumber the ones with words, a short opening
+ * no longer holds anything (261213d: a long one still does, see below): the
+ * player still gets the floor the moment their
  * words arrive (their line supersedes any look, and the stale gate drops a
  * screen line from before it).
  */
@@ -97,6 +121,17 @@ export function createPlayerFloor(now: () => number = Date.now): PlayerFloor {
     }
     return phantoms >= NOISE_PHANTOMS && phantoms > spoken;
   };
+  /** How long a stretch must run to hold the floor: 0 in a quiet room. */
+  const floorBar = (): number => {
+    if (!noisy()) return 0;
+    const t = now();
+    let longest = 0;
+    for (const s of stretches) {
+      if (s.words !== false || s.end === null || t - s.start > NOISE_WINDOW_MS) continue;
+      longest = Math.max(longest, s.end - s.start);
+    }
+    return Math.max(NOISY_TALK_MIN_MS, longest + NOISY_TALK_MARGIN_MS);
+  };
 
   return {
     setSpeaking(active) {
@@ -108,8 +143,10 @@ export function createPlayerFloor(now: () => number = Date.now): PlayerFloor {
         }
         quietSince = null;
       } else if (speakingSince !== null) {
-        // The tail only follows speech that was still inside the hold.
-        quietSince = t - speakingSince < PLAYER_HOLD_MAX_MS ? t : null;
+        // The tail only follows speech that was still inside the hold, and
+        // in a noisy room only a stretch long enough to have been them.
+        const held = t - speakingSince;
+        quietSince = held < PLAYER_HOLD_MAX_MS && held >= floorBar() ? t : null;
         speakingSince = null;
         const last = stretches[stretches.length - 1];
         if (last && last.end === null) last.end = t;
@@ -137,15 +174,20 @@ export function createPlayerFloor(now: () => number = Date.now): PlayerFloor {
     },
     lastUserLineAt: () => lastLine,
     holding() {
-      if (noisy()) return false;
       const t = now();
-      if (speakingSince !== null) return t - speakingSince < PLAYER_HOLD_MAX_MS;
+      if (speakingSince !== null) {
+        const held = t - speakingSince;
+        return held >= floorBar() && held < PLAYER_HOLD_MAX_MS;
+      }
       return quietSince !== null && t - quietSince < PLAYER_HOLD_TAIL_MS;
     },
-    talking() {
-      if (speakingSince === null || noisy()) return false;
+    talking(minMs = TALK_MIN_MS) {
+      if (speakingSince === null) return false;
       const held = now() - speakingSince;
-      return held >= TALK_MIN_MS && held < PLAYER_HOLD_MAX_MS;
+      return held >= Math.max(minMs, floorBar()) && held < PLAYER_HOLD_MAX_MS;
+    },
+    awaitingLine() {
+      return quietSince !== null && now() - quietSince < PLAYER_HOLD_TAIL_MS;
     },
     noisy,
   };

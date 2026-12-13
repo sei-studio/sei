@@ -76,4 +76,20 @@ describe('createStaleGate: the player spoke since the frame (261204)', () => {
     talking = false;
     expect(gate('playhead')).toBe(false);
   });
+
+  it('asks the floor with the moment it is checked at (261213d: the playhead gives way sooner)', () => {
+    const asked: string[] = [];
+    const gate = createStaleGate('nice, a sword', 9_000, {
+      sceneChangeSince: () => 0,
+      now: () => 10_000,
+      playerHasFloor: (when) => {
+        asked.push(when);
+        return when === 'playhead';
+      },
+      log: () => {},
+    });
+    expect(gate('arrival')).toBe(false);
+    expect(gate('playhead')).toBe(true);
+    expect(asked).toEqual(['arrival', 'playhead']);
+  });
 });

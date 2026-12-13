@@ -28,7 +28,7 @@ export function createStaleGate(
     /** When the player last sent a line to this share, or null. */
     userSpokeAt?: () => number | null;
     /** 261213b: the player is talking or just stopped. */
-    playerHasFloor?: () => boolean;
+    playerHasFloor?: (when: 'arrival' | 'playhead') => boolean;
     now?: () => number;
     log?: (line: string) => void;
   },
@@ -36,7 +36,7 @@ export function createStaleGate(
   const now = deps.now ?? Date.now;
   const log = deps.log ?? ((l: string) => console.log(l));
   return (when) => {
-    if (deps.playerHasFloor?.()) {
+    if (deps.playerHasFloor?.(when)) {
       log(`[backseat] line dropped at ${when}: the player is talking: "${text.slice(0, 60)}"`);
       return true;
     }

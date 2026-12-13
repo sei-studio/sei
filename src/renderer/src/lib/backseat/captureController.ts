@@ -53,7 +53,7 @@ import { blockMaxDelta } from './signals';
 import { createSwitchDwell, isBigChange, switchDwellFor } from './switchDwell';
 import { createEventLooks, type EventLookInfo, type EventLookReason } from './eventLooks';
 import { USER_ANCHOR_MAX_AGE_MS, userGridAnchor } from './gridPick';
-import { createPlayerFloor } from './playerFloor';
+import { createPlayerFloor, PLAYHEAD_TALK_MIN_MS } from './playerFloor';
 import {
   captureSourceKind,
   CaptureStartError,
@@ -190,8 +190,11 @@ export interface CaptureHandle {
   /** 261213b: the player is talking: a screen line that reaches the
    *  playhead now would land on top of them (useVoiceStore). 261213c: only
    *  on likely speech (playerFloor.talking), never on bare voice activity in
-   *  a room where the mic keeps opening with no words. */
-  playerHasFloor: () => boolean;
+   *  a room where the mic keeps opening with no words. 261213d: at the
+   *  playhead after a shorter opening (PLAYHEAD_TALK_MIN_MS), and while the
+   *  sentence they just finished is still being transcribed: their turn is
+   *  about to answer the same moment, and the line would be a double reply. */
+  playerHasFloor: (when?: 'arrival' | 'playhead') => boolean;
   /** 261213c: the mic's last stretch had no words (a junk transcript). */
   noteNoWords: () => void;
 }
@@ -1371,7 +1374,8 @@ export async function startCapture(
     },
     setPlayerSpeaking: (on: boolean) => floor.setSpeaking(on),
     lastUserLineAt: () => floor.lastUserLineAt(),
-    playerHasFloor: () => floor.talking(),
+    playerHasFloor: (when) =>
+      floor.talking(when === 'playhead' ? PLAYHEAD_TALK_MIN_MS : undefined) || floor.awaitingLine(),
     noteNoWords: () => floor.noteNoWords(),
     noteSpoke: (quietExtraMs = 0) => {
       lastSpokeLocalAt = Date.now();
