@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { THUMB_H, THUMB_W } from './signals';
-import { pickGridSamples, userGridAnchor, userTickGrid, USER_ANCHOR_MAX_AGE_MS, USER_FALLBACK_GRID_MAX_MS } from './gridPick';
+import {
+  NOW_GRID_GAP_MS,
+  pickGridSamples,
+  splitGridForNow,
+  userGridAnchor,
+  userTickGrid,
+  USER_ANCHOR_MAX_AGE_MS,
+  USER_FALLBACK_GRID_MAX_MS,
+} from './gridPick';
 import { BUFFER_MS } from '../../../../shared/backseatIpc';
 
 const thumb = (v: number): Uint8ClampedArray => {
@@ -139,5 +147,39 @@ describe('userTickGrid (261213e, QA5 must-fix 1)', () => {
   it('sends no picture rather than a grid from long ago, and never refuses the turn', () => {
     expect(userTickGrid(null, { capturedAt: now - USER_FALLBACK_GRID_MAX_MS - 1 }, now)).toBeNull();
     expect(userTickGrid(null, null, now)).toBeNull();
+  });
+});
+
+describe('splitGridForNow (261213f, round 6 cost)', () => {
+  const now = 100_000;
+  const at = (...ago: number[]) => ago.map((a) => ({ at: now - a * 1000, thumb: thumb(0) }));
+
+  it('takes the newest sample out of the grid as the now image, with the cells right next to it', () => {
+    const all = at(6, 3, 1.5, 0.75, 0.375, 0.1875);
+    const { grid, now: n } = splitGridForNow(all, true);
+    expect(n).toBe(all[5]);
+    // 2x2, not 2x3: the 0.375 s cell was the same moment as the now image.
+    expect(grid.map((s) => (now - s.at) / 1000)).toEqual([6, 3, 1.5, 0.75]);
+    for (const s of grid) expect(n!.at - s.at).toBeGreaterThanOrEqual(NOW_GRID_GAP_MS);
+  });
+
+  it('keeps the whole grid when no now image is wanted', () => {
+    const all = at(6, 3, 1.5, 0.75, 0.375, 0.1875);
+    const { grid, now: n } = splitGridForNow(all, false);
+    expect(n).toBeNull();
+    expect(grid).toEqual(all);
+  });
+
+  it('sends no now image for a single sample or when every sample is next to the newest', () => {
+    expect(splitGridForNow(at(0.1875), true)).toEqual({ grid: at(0.1875), now: null });
+    const close = at(0.375, 0.1875);
+    expect(splitGridForNow(close, true)).toEqual({ grid: close, now: null });
+    expect(splitGridForNow([], true)).toEqual({ grid: [], now: null });
+  });
+
+  it('a still screen held to two samples still splits into one cell and the now image', () => {
+    const { grid, now: n } = splitGridForNow(at(6, 0.1875), true);
+    expect(grid).toHaveLength(1);
+    expect(n).not.toBeNull();
   });
 });

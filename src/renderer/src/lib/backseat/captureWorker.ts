@@ -67,7 +67,7 @@ import {
   THUMB_H,
   THUMB_W,
 } from './signals';
-import { pickGridSamples } from './gridPick';
+import { pickGridSamples, splitGridForNow } from './gridPick';
 import { BASE_AREA, contentRect, FULL_RECT, nowSize, type NowRect } from './nowFrame';
 import {
   createHudState,
@@ -536,10 +536,15 @@ async function composite(anchorAt: number | null, notBefore: number | null = nul
   if (!ring.length) return null;
   const now = Date.now();
 
-  const picked = pickGridSamples(ring, now, { anchorAt, pinned, notBefore });
+  const all = pickGridSamples(ring, now, { anchorAt, pinned, notBefore });
   // Every offset missed: the ring holds only samples older than the whole
   // table, so there is no honest grid to build.
-  if (!picked.length) return null;
+  if (!all.length) return null;
+  // 261213f (round 6, cost): with a now image, the grid stops a little
+  // before it (splitGridForNow).
+  const { grid: picked, now: splitNow } = splitGridForNow(all, wantNow);
+  const split = splitNow !== null;
+  const nowSample = all[all.length - 1];
 
   const { cols, w, h } = gridLayout(picked.length);
   gridCanvas!.width = w;
@@ -561,21 +566,21 @@ async function composite(anchorAt: number | null, notBefore: number | null = nul
     }
   }
 
-  const newestAt = picked[picked.length - 1].at;
+  // With a split grid the now image is the newest moment and the tick's.
+  const newestAt = nowSample.at;
   smallCanvas!.width = Math.round(w * PREV_GRID_SCALE);
   smallCanvas!.height = Math.round(h * PREV_GRID_SCALE);
   smallCtx!.drawImage(gridCanvas!, 0, 0, smallCanvas!.width, smallCanvas!.height);
   // 261213d: the now image from the big copy when it is of the same moment
   // (convertToBlob snapshots the canvas when called), else the cell itself.
   // 261213e: cut from the base canvas now, only for a look that sends it.
-  const nowFresh =
-    wantNow && picked.length > 1 && baseAt && Math.abs(baseAt - newestAt) <= NOW_MAX_SKEW_MS && cutNow();
+  const nowFresh = split && baseAt && Math.abs(baseAt - newestAt) <= NOW_MAX_SKEW_MS && cutNow();
   const [blob, small, bigNow] = await Promise.all([
     gridCanvas!.convertToBlob({ type: 'image/jpeg', quality: GRID_QUALITY }),
     smallCanvas!.convertToBlob({ type: 'image/jpeg', quality: GRID_QUALITY }),
     nowFresh ? nowCanvas!.convertToBlob({ type: 'image/jpeg', quality: NOW_QUALITY }).catch(() => null) : null,
   ]);
-  const nowBlob = wantNow && picked.length > 1 ? (bigNow ?? picked[picked.length - 1].jpeg) : null;
+  const nowBlob = split ? (bigNow ?? nowSample.jpeg) : null;
   return {
     dataUrl: `data:image/jpeg;base64,${await b64(blob)}`,
     smallUrl: `data:image/jpeg;base64,${await b64(small)}`,
@@ -584,7 +589,7 @@ async function composite(anchorAt: number | null, notBefore: number | null = nul
     ...(nowBlob ? { nowUrl: `data:image/jpeg;base64,${await b64(nowBlob)}` } : {}),
     capturedAt: newestAt,
     ages: picked.map((s) => Math.round(newestAt - s.at) / 1000),
-    dropped: Math.max(0, GRID_OFFSETS_S.length - picked.length),
+    dropped: Math.max(0, GRID_OFFSETS_S.length - all.length),
   };
 }
 

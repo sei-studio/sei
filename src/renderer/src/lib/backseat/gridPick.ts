@@ -174,3 +174,30 @@ export function userTickGrid<G extends { capturedAt: number }>(fresh: G | null, 
   if (last && now - last.capturedAt <= USER_FALLBACK_GRID_MAX_MS) return last;
   return null;
 }
+
+/**
+ * 261213f (round 6, cost): grid cells this close to the now image are left out
+ * of the grid. The now image is the newest (0.19 s) sample; this drops the
+ * 0.375 s cell (0.19 s before it) and keeps the 0.75 s one (0.56 s before it).
+ */
+export const NOW_GRID_GAP_MS = 400;
+
+/**
+ * Splits picked samples into the grid and the now image. With a now image the
+ * grid stops NOW_GRID_GAP_MS before it: the newest moment used to be drawn
+ * twice (a small cell and the bigger image) and the 0.375 s cell next to it
+ * added nothing, so a full grid is 2x2 instead of 2x3, about 1080 image tokens
+ * instead of 1620, on every player turn and event look. Without a now image,
+ * or when every other sample is too close to the newest one to split off, the
+ * grid is all of them and there is no now image.
+ */
+export function splitGridForNow<S extends GridSample>(
+  all: readonly S[],
+  wantNow: boolean,
+): { grid: S[]; now: S | null } {
+  if (!all.length) return { grid: [], now: null };
+  const newest = all[all.length - 1];
+  if (!wantNow || all.length < 2) return { grid: [...all], now: null };
+  const older = all.filter((s) => newest.at - s.at >= NOW_GRID_GAP_MS);
+  return older.length ? { grid: older, now: newest } : { grid: [...all], now: null };
+}

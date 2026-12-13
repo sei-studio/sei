@@ -690,7 +690,11 @@ export async function startCapture(
     }
     // 261213b (QA2 R2): only frames from after the change. A hard cut fires
     // 1.5 s in, and the older cells were the screen the player had just left.
-    const { grid, transcript } = await look(changeAt, true);
+    // 261213f (round 6): no bigger now image. A switch has held for the
+    // dwell, so the grid's last cell is already the settled screen; the
+    // bigger copy cost about 480 tokens a look and was where a resource bar
+    // got read out ("Wood at 320 and 18 of 90 slots").
+    const { grid, transcript } = await look(changeAt, false);
     if (!grid) {
       console.warn('[backseat] switch tick dropped: no grid from worker');
       return;
