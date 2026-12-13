@@ -159,6 +159,7 @@ describe('createRuntime + fake mod', () => {
     function pauseHooks(answer) {
       let rt = null
       const h = hooks({
+        onWorldHold: vi.fn(),
         postPortMessage: vi.fn((m) => {
           if (m?.type === 'dst-world-query' && rt) setTimeout(() => rt.handlePortMessage({ type: 'dst-world', ...answer() }), 5)
         }),
@@ -270,8 +271,7 @@ describe('createRuntime + fake mod', () => {
       expect(h.brain.setWorldHold).toHaveBeenLastCalledWith(false)
       expect(h.onError).not.toHaveBeenCalled()
       // The app's presence line: "game paused" while held, cleared after.
-      const actions = h.postPortMessage.mock.calls.map((c) => c[0]).filter((m) => m.type === 'action')
-      expect(actions).toEqual([{ type: 'action', name: 'world_paused' }, { type: 'action', name: null }])
+      expect(h.onWorldHold.mock.calls).toEqual([[true], [false]])
     }, 12_000)
 
     it("an older helper's 'alive' is ignored (the version gate)", async () => {

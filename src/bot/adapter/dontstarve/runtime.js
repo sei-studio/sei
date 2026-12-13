@@ -76,8 +76,6 @@ const BODY_DIED_MESSAGE = 'DST_BODY_DIED: Your companion died in the Constant. S
 export const WORLD_PAUSED_MESSAGE = "DST_WORLD_PAUSED: Your Don't Starve Together game seems to be paused. Close the pause menu or the map, then press Play again."
 /** Link traffic this long after the spawn means the body really ran (not a frozen world). */
 const LINK_ACTIVE_AFTER_MS = 1_000
-/** 261213: the presence-line action main shows while the world is held ("game paused"). */
-export const WORLD_PAUSED_ACTION = 'world_paused'
 /**
  * A world held this long also aborts the brain's dispatch in flight: a command
  * frozen with the world times out (CMD_RESULT_TIMEOUT_MS) and its loop would
@@ -385,11 +383,11 @@ export function createDstLink({ dst, logger = console, holdMs = null, resultTime
 
 /**
  * @param {object} config  Parsed bot config (config.adapter.kind === 'dontstarve').
- * @param {import('../../brain/types.js').RuntimeHooks & { postPortMessage?: Function }} hooks
+ * @param {import('../../brain/types.js').RuntimeHooks & { postPortMessage?: Function, onWorldHold?: (held: boolean) => void }} hooks
  * @returns {Promise<import('../../brain/types.js').RuntimeHandle>}
  */
 export async function createRuntime(config, hooks) {
-  const { logger, summonDeadlineAt, createBrain, onBrainReady, onBrainLost, onConnected, onDisconnected, onError, onDashboard, postPortMessage } = hooks
+  const { logger, summonDeadlineAt, createBrain, onBrainReady, onBrainLost, onConnected, onDisconnected, onError, onDashboard, postPortMessage, onWorldHold } = hooks
   const dst = config.adapter.dontstarve
   const link = createDstLink({ dst, logger })
 
@@ -460,8 +458,8 @@ export async function createRuntime(config, hooks) {
       : '[sei] DST world running again: releasing the brain')
     try { _brain?.setWorldHold?.(held) } catch {}
     // The app's presence line reads "game paused" while held (typed chat
-    // waits for the world), and clears on release.
-    try { postPortMessage?.({ type: 'action', name: held ? WORLD_PAUSED_ACTION : null }) } catch {}
+    // waits for the world); src/bot/index.js restores the verb on release.
+    try { onWorldHold?.(held) } catch {}
     clearTimeout(_holdAbortTimer); _holdAbortTimer = null
     if (held) {
       const abortMs = Number.isFinite(dst.world_hold_abort_ms) ? dst.world_hold_abort_ms : WORLD_HOLD_ABORT_MS

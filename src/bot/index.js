@@ -39,6 +39,7 @@ import { sessionDigest } from './brain/sessionDigest.js'
 import { setChatgptTokenTransport, deliverChatgptToken } from './brain/llm/chatgptTokenBridge.js'
 import { setLlmUsageSink } from './brain/llm/index.js'
 import { snapshotResolver } from './net/proxyPac.js'
+import { createPresenceAction } from './presenceAction.js'
 
 // 260926: the static graph above (config, zod, the brain, the LLM SDKs) is
 // evaluated by now. See bootTiming.js for the phase list.
@@ -117,6 +118,8 @@ export async function start(config, hooks = {}) {
   // that each port-dispatched method has a `_brain?.X?.(` forwarder here.
   let _brain = null
   let _runtime = null
+  // 261213: the presence line; "game paused" wins while a DST world is held.
+  const presence = createPresenceAction((name, args) => emitLifecycle({ type: 'action', name, args }))
   const ownUsername = () => config?.adapter?.[kind]?.username ?? null
 
   // Game-agnostic brain start, handed to the runtime as createBrain so the
@@ -139,12 +142,7 @@ export async function start(config, hooks = {}) {
       // Dashboard telemetry (260721): the loop translates the current tool
       // into the activity line and emits on change.
       try { _runtime?.telemetry?.setAction(payload?.name ?? null, payload?.args) } catch {}
-      // 261213: a loop draining while the DST world is held must not clear
-      // the "game paused" line the runtime set.
-      if (payload?.name == null && _runtime?.worldHeld === true) return
-      try {
-        emitLifecycle({ type: 'action', name: payload?.name ?? null, args: payload?.args })
-      } catch {}
+      presence.action(payload?.name ?? null, payload?.args)
     },
     // Task 4 — the bot called quit(): leave the game the same graceful way a
     // main-initiated stop would (drain, disconnect, exit → supervisor reaps).
@@ -192,6 +190,8 @@ export async function start(config, hooks = {}) {
     },
     onDashboard: typeof onDashboard === 'function' ? onDashboard : null,
     postPortMessage: typeof postPortMessage === 'function' ? postPortMessage : null,
+    // 261213: the DST runtime holds the brain while the game is paused.
+    onWorldHold: (held) => presence.hold(held),
     emitVisionCapability,
   })
 
