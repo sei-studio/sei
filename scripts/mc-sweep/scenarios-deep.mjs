@@ -1067,6 +1067,101 @@ export const DEEP_SCENARIOS = [
       ctx.check('gather("coal") mines the coal ore next to her', inv(p, 'coal') >= 1, `${r?.slice(0, 200)}; coal ${inv(p, 'coal')}`)
     },
   },
+
+  // ── truthful state (quality pass 82) ────────────────────────────────────
+  {
+    id: 'furnace-state-text',
+    what: 'a furnace she placed and left empty reads not lit in her snapshot; raw iron with no fuel is not "cooking"; with coal it is lit and cooking',
+    timeoutMs: 150_000,
+    async run(ctx) {
+      await ctx.cmds([`setblock 5 ${Y} 2 furnace`, `give ${ctx.COMP} raw_iron 3`, `give ${ctx.COMP} coal 2`], 100)
+      await ctx.sleep(1500)
+      const furnaceLines = (since) => ctx.heard(/furnace/i, since).flatMap((x) => x.text.split(/\\n|\n/).filter((l) => /furnace/.test(l)))
+      const t0 = await ctx.order('is the furnace going?', [])
+      await ctx.sleep(4000)
+      const empty = furnaceLines(t0).find((l) => /furnace x\d+ @5,-60,2/.test(l)) ?? ''
+      ctx.note(`empty furnace in her snapshot: ${empty.trim().slice(0, 200)}`)
+      ctx.check('an empty furnace reads not lit, nothing cooking', /not lit: nothing is cooking in it/.test(empty), empty.trim().slice(0, 160))
+
+      const t1 = await ctx.order('put the iron in', [
+        { name: 'openFurnace', input: { x: 5, y: Y, z: 2 } },
+        { name: 'smeltInput', input: { item: 'raw_iron', count: 3 } },
+      ])
+      const r1 = await ctx.actionResult('smeltInput', t1, 30_000)
+      ctx.note(`smeltInput: ${String(r1).slice(0, 200)}`)
+      await ctx.sleep(1500)
+      const t2 = await ctx.order('is it cooking?', [])
+      await ctx.sleep(4000)
+      const lines2 = furnaceLines(t2)
+      const left2 = lines2.find((l) => /furnace @5,-60,2:/.test(l)) ?? ''
+      const near2 = lines2.find((l) => /furnace x\d+ @5,-60,2/.test(l)) ?? ''
+      ctx.note(`no fuel: ${left2.trim().slice(0, 220)} | ${near2.trim().slice(0, 160)}`)
+      ctx.check('raw iron with no fuel is not called cooking', /raw_iron in it but not cooking/.test(left2) && !/raw_iron cooking/.test(left2), left2.trim().slice(0, 200))
+      ctx.check('the furnace still reads not lit', /not lit/.test(near2), near2.trim().slice(0, 160))
+
+      const t3 = await ctx.order('add coal', [
+        { name: 'openFurnace', input: { x: 5, y: Y, z: 2 } },
+        { name: 'addFuel', input: { item: 'coal', count: 1 } },
+      ])
+      const r3 = await ctx.actionResult('addFuel', t3, 30_000)
+      ctx.note(`addFuel: ${String(r3).slice(0, 200)}`)
+      await ctx.sleep(2500)
+      const t4 = await ctx.order('cooking now?', [])
+      await ctx.sleep(4000)
+      const lines4 = furnaceLines(t4)
+      const left4 = lines4.find((l) => /furnace @5,-60,2:/.test(l)) ?? ''
+      const near4 = lines4.find((l) => /furnace x\d+ @5,-60,2/.test(l)) ?? ''
+      ctx.note(`fueled: ${left4.trim().slice(0, 220)} | ${near4.trim().slice(0, 160)}`)
+      ctx.check('with coal the furnace reads lit', /lit: fuel is burning in it/.test(near4) && !/not lit/.test(near4), near4.trim().slice(0, 160))
+      ctx.check('with coal the iron is cooking', /raw_iron cooking/.test(left4), left4.trim().slice(0, 200))
+    },
+  },
+  {
+    id: 'air-out-of-water',
+    what: 'under water her snapshot shows her air; climbed out with the bar still refilling, it shows none',
+    timeoutMs: 120_000,
+    async run(ctx) {
+      // A sealed water box: she cannot surface, so the air really runs down.
+      await ctx.cmds([`fill 19 ${Y - 1} -2 23 ${Y + 3} 2 glass`, `fill 20 ${Y} -1 22 ${Y + 2} 1 water`], 200)
+      await ctx.tp(ctx.COMP, 21, Y, 0)
+      const low = await ctx.waitFor(async () => { const p = await ctx.probe(); return p?.oxy != null && p.oxy <= 13 ? p : null }, 30_000, 300)
+      ctx.check('setup: her air ran down under water', !!low, `air ${low?.oxy}`)
+      const tu = await ctx.order('you ok down there?', [])
+      await ctx.sleep(2500)
+      const under = ctx.heard(/air: \d+\/20/, tu).map((x) => x.text.match(/air: \d+\/20[^\\\n"]*/)?.[0]).find(Boolean) ?? ''
+      ctx.note(`under water: ${under}`)
+      ctx.check('under water the snapshot shows her air', /head under water/.test(under), under)
+      // Out onto dry land and asked at once, while the bar still refills.
+      ctx.llm.clear()
+      await ctx.tp(ctx.COMP, 4, Y, 0)
+      const p = await ctx.probe()
+      const t = await ctx.order('ok you out?', [])
+      const turn = await ctx.waitFor(() => ctx.llm.turns.find((x) => x.t >= t && /ok you out\?/.test(x.text)), 8000, 100)
+      const p2 = await ctx.probe()
+      ctx.note(`after the tp: air ${p?.oxy} -> ${p2?.oxy} (wet ${p2?.wet})`)
+      ctx.check('setup: the bar was still refilling when she was asked', p?.oxy != null && p.oxy < 20, `air ${p?.oxy}`, 'missing')
+      const shown = turn?.text.match(/air: \d+\/20[^\\\n"]*/)?.[0] ?? null
+      ctx.check('on dry land her snapshot shows no air line', !!turn && !shown, shown ?? (turn ? 'none' : 'no turn'))
+      await ctx.cmds([`fill 19 ${Y - 1} -2 23 ${Y + 3} 2 air`], 100)
+    },
+  },
+  {
+    id: 'reply-after-memory-only',
+    what: 'a player line answered with remember() alone (no say, no end_loop) gets one more turn that asks for the reply',
+    timeoutMs: 60_000,
+    async run(ctx) {
+      ctx.llm.push([{ name: 'remember', input: { text: 'Alex wants me close at night' } }])
+      ctx.llm.push([{ name: 'say', input: { text: 'right here' } }])
+      const t = Date.now()
+      ctx.player.chat('ok. stay close pls, im not moving from here lol')
+      const nudged = await ctx.waitFor(() => ctx.heard(/did NOT call say\(\)/, t)[0], 15_000, 300)
+      ctx.check('the next turn re-delivers the line as unanswered', !!nudged, nudged ? nudged.text.match(/[^\\\n"]*did NOT call say[^\\\n"]*/)?.[0]?.slice(0, 200) : 'no retry turn')
+      // Within a reply's time, not from the next idle tick ~20 s later.
+      const said = await ctx.waitFor(() => ctx.comp.events.find((e) => e.t >= t && e.kind === 'chat_out'), 25_000, 300)
+      const secs = said ? Math.round((said.t - t) / 1000) : null
+      ctx.check('she answered in chat within 8s', !!said && secs <= 8, said ? `"${said.text}" after ${secs}s` : 'nothing said')
+    },
+  },
 ]
 
 /** What she called, said and got back since t (model mode). */

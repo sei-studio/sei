@@ -62,6 +62,26 @@ describe('air helpers', () => {
     expect(airLine(bot)).toBe(null)
   })
 
+  // 261213 (quality pass 82): pass81 combat_night-01 B, "Air's low on me
+  // from that swim" said on the sand with the snapshot at "air: 3/20".
+  it('shows no air line once her head is out, even while the bar is still refilling', () => {
+    const { bot, water } = makeBot({ water: [[0, 61, 0]], oxy: 3 })
+    expect(airLine(bot)).toBe('air: 3/20, head under water')
+    water.clear() // climbed out onto dry land; the bar has not refilled yet
+    expect(airLine(bot)).toBe(null)
+    bot.oxygenLevel = 8
+    expect(airLine(bot)).toBe(null)
+  })
+
+  it('still shows the air while the swim up is running with the head just out', () => {
+    const { bot } = makeBot({ oxy: 6 })
+    bot._seiAirBreak = true
+    expect(airLine(bot)).toBe('air: 6/20, swimming up for air now')
+    bot._seiAirBreak = false
+    bot._seiDrowning = true
+    expect(airLine(bot)).toBe('air: 6/20, swimming up for air now')
+  })
+
   it('surfacing stops the dig and the walk, swims up, and waits for the air', async () => {
     const { bot, water } = makeBot({ water: [[0, 61, 0]], oxy: 8 })
     const p = surfaceForAir(bot, undefined, 3000)

@@ -32,6 +32,7 @@ import { lostWeaponLine } from '../behaviors/weaponSelect.js'
 import { noteSeenStations, seenStationLine } from './seenStations.js'
 import { whereFromYou } from './whereFromYou.js'
 import { shelterStateLine } from '../behaviors/shelterState.js'
+import { cookerLit, cookerTag } from './furnaceState.js'
 
 const MAX_ENTITIES = 6
 
@@ -519,7 +520,11 @@ export function composeSnapshot(bot, opts = {}) {
   const wornLine = wornLineFor(bot)
   if (wornLine) lines.push(wornLine)
   try { lines.push(pickaxeLine(inv)) } catch { /* best-effort */ }
-  try { const f = furnaceLine(bot._seiFurnaceCooking); if (f) lines.push(f) } catch { /* best-effort */ }
+  try {
+    const rec = bot._seiFurnaceCooking
+    const f = furnaceLine(rec, Date.now(), { lit: rec?.pos ? cookerLit(bot, rec.pos) : null })
+    if (f) lines.push(f)
+  } catch { /* best-effort */ }
   // 261101 (pass 35): only while she holds raw metal or ore and no furnace is
   // in view (seenStations.js).
   try { const s = seenStationLine(bot, survey.groups, inv); if (s) lines.push(s) } catch { /* best-effort */ }
@@ -588,7 +593,11 @@ export function composeSnapshot(bot, opts = {}) {
     for (const g of survey.groups) {
       const tag = `#${n++}`
       const where = whereText(g.nearest)
-      lines.push(`  ${tag} ${g.name} x${g.total} @${g.nearest.x},${g.nearest.y},${g.nearest.z}${where}`)
+      // 261213 (quality pass 82): a furnace says whether it is lit
+      // (furnaceState.js), so an empty one is not "cooking" in her lines.
+      let cooker = ''
+      try { cooker = cookerTag(bot, g.name, g.nearest) } catch { cooker = '' }
+      lines.push(`  ${tag} ${g.name} x${g.total} @${g.nearest.x},${g.nearest.y},${g.nearest.z}${where}${cooker}`)
       handles.push([tag, { kind: 'block', pos: { x: g.nearest.x, y: g.nearest.y, z: g.nearest.z }, expiresAt }])
     }
     if (survey.more > 0) lines.push(`  +${survey.more} more`)

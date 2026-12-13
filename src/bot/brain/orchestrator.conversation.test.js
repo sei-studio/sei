@@ -471,6 +471,69 @@ describe('a player line answered with actions only is delivered once more', () =
   })
 })
 
+// 261213 (quality pass 82): pass81 combat_night-02 A, "ok. stay close pls,
+// im not moving from these flowers lol" answered with remember() alone. The
+// retry was logged as re-delivered but the loop ended, so nothing came.
+describe('a player line answered with a memory write only', () => {
+  const unansweredText = (call) => call.blocks.at(-1).content
+    .filter((b) => b.type === 'text' && b.name === 'unanswered').map((b) => b.text).join('\n')
+
+  it('gets one more call carrying the line, and the reply is spoken', async () => {
+    _setTickIntervalForTests(10_000_000)
+    const { orch, provider, adapter } = makeOrch({
+      script: [
+        { text: 'they only acknowledged me', toolUses: [{ id: 'r1', name: 'remember', input: { text: 'Alex likes me close at night' } }] },
+        { text: '', toolUses: [say('t2', 'right here, not moving either')] },
+      ],
+    })
+    await orch.handleDispatch('sei:chat_received', chat('ok. stay close pls, im not moving from these flowers lol'))
+    expect(provider.calls.length).toBe(2)
+    expect(unansweredText(provider.calls[1])).toContain('"ok. stay close pls, im not moving from these flowers lol"')
+    expect(unansweredText(provider.calls[1])).toContain('Your last turn did NOT call say()')
+    expect(adapter.chat).toHaveBeenCalledTimes(1)
+  })
+
+  it('only once: a second memory-only turn ends the loop', async () => {
+    _setTickIntervalForTests(10_000_000)
+    const { orch, provider, adapter } = makeOrch({
+      script: [
+        { text: '', toolUses: [{ id: 'r1', name: 'remember', input: { text: 'a' } }] },
+        { text: '', toolUses: [{ id: 'r2', name: 'remember', input: { text: 'b' } }] },
+        { text: '', toolUses: [say('t3', 'should not be reached')] },
+      ],
+    })
+    await orch.handleDispatch('sei:chat_received', chat('stay close pls'))
+    expect(provider.calls.length).toBe(2)
+    expect(adapter.chat).not.toHaveBeenCalled()
+  })
+
+  it('leaves remember + end_loop alone: that is her choice of silence', async () => {
+    _setTickIntervalForTests(10_000_000)
+    const { orch, provider, adapter } = makeOrch({
+      script: [
+        { text: '', toolUses: [{ id: 'r1', name: 'remember', input: { text: 'a' } }, { id: 'e1', name: 'end_loop', input: {} }] },
+        { text: '', toolUses: [say('t2', 'should not be reached')] },
+      ],
+    })
+    await orch.handleDispatch('sei:chat_received', chat('thanks'))
+    expect(provider.calls.length).toBe(1)
+    expect(adapter.chat).not.toHaveBeenCalled()
+  })
+
+  it('a memory write next to say() needs nothing more', async () => {
+    _setTickIntervalForTests(10_000_000)
+    const { orch, provider, adapter } = makeOrch({
+      script: [
+        { text: '', toolUses: [say('t1', 'right here'), { id: 'r1', name: 'remember', input: { text: 'a' } }] },
+        { text: '', toolUses: [say('t2', 'should not be reached')] },
+      ],
+    })
+    await orch.handleDispatch('sei:chat_received', chat('stay close pls'))
+    expect(provider.calls.length).toBe(1)
+    expect(adapter.chat).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('a player line answered with text only gets one retry (261011)', () => {
   const unansweredText = (call) => call.blocks.at(-1).content
     .filter((b) => b.type === 'text' && b.name === 'unanswered').map((b) => b.text).join('\n')

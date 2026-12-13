@@ -109,6 +109,10 @@ her own fresh turn (`answersOwnLine`: not a question, within 30 s of her
 turn, nothing else of theirs in between; a repeat with its own note is
 left out), the top is `ACK_LINE_ANSWER` and the let-off sits under their
 line as `ACK_ANSWER_TAIL` (which also says a yes to her offer starts it).
+Pass 82 (261213): the tail now lets off only a line that "does not ask for
+anything or answer your question". With just the word examples, lines that
+had "ok"/"lol" in them but asked for something ("ok. stay close pls ... lol")
+or answered her question ("yeah still shaky lol. thx") went unanswered.
 Which line is only an acknowledgement stays her call. A silent end_loop
 then left the next idle tick (5 s later) to re-promise, so an idle tick
 while their line is still unanswered (`lineLeftUnanswered`, 30 s) takes
@@ -201,6 +205,20 @@ ends at it lay past the player, out of reach, while the result said
 (`TOSS_AIM_Y`). Repros in `pathing-repro.mjs` (gather_coal_buried,
 gather_coal_give, give_far, dig_coal_cube, gather_coal_cube,
 gather_stone_outcrop); micro bench `gather_coal`.
+
+**Furnace and air facts in the snapshot (261213, pass 82).** (1) A furnace,
+blast furnace or smoker in `nearby blocks` carries its block state
+(`observers/furnaceState.js`: "not lit: nothing is cooking in it" / "lit:
+fuel is burning in it"); before, an empty furnace she had just placed was
+"cooking" in her lines. The `furnace @...:` line (what she left in it,
+`furnaceLine`) calls the input cooking only while the block is lit, or, when
+the block cannot be read, while the record (`bot._seiFurnaceCooking`, now with
+`fuel` and `burning`; addFuel marks it burning) shows fuel or a flame.
+(2) The `air:` line shows only while her head is under water or the swim up
+for air runs. Out of the water the bar refills in about 3 s, and a low
+reading right after she climbed out became "air's low on me" on dry land.
+Sweep scenarios `furnace-state-text`, `air-out-of-water`,
+`reply-after-memory-only` (scripts/mc-sweep/scenarios-deep.mjs).
 
 **What a shelter left, and low health against archers (261212, pass 81).**
 (1) A shelter that built nothing came back "no shelter built yet: Alex is
@@ -504,6 +522,10 @@ that ran at the wrong time. The pieces, all in `src/bot/brain/` and pinned in
   (`unansweredRetryFor`): re-called at once with the nudge when nothing is
   running, through the action tick when something is. `end_loop` alone is
   her explicit choice of silence and is never retried.
+  261213 (pass 82): a turn with only a memory write (remember/forget, no
+  say(), no end_loop, no world action) has no "next call" for the nudge to
+  ride, so it gets one more call in the same loop carrying it. Before, the
+  log said "re-delivering once" and the loop ended in silence.
 - **What a web lookup FOUND outlives its loop** (`lookups.js`, seed block
   `lookups`). She searched in three separate turns inside 50 s (four billed
   searches); no turn could see what the previous one found, so each re-derived
