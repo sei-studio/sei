@@ -356,12 +356,14 @@ export const WHOSE_EVENT =
   'Before you react to a kill, a death or a score, work out in your head whose it is. ' +
   "Their own counters (kill count, health, placement) and the labels tell you. A kill is theirs when " +
   'their kill count goes up, or when a banner in the middle of their screen names who they just took out. ' +
-  'A line in the kill feed between two other names is between those two players. Their own death shows ' +
+  'A line in the kill feed between two other names is between those two players and is not news to them, ' +
+  'so leave it out of your line. Their own death shows ' +
   'as their health at zero, a death or respawn screen, or a label naming who took them out. When a label ' +
   'says they are spectating or watching someone, they are out for now, and the counters on screen belong ' +
   'to the person they are watching. Then just react to them the way a friend next to them would, like ' +
-  '"nice shot" or "oh no, he got you". Talk to them as you, never about them, and keep how you worked ' +
-  'it out to yourself: no counters going up, no reasons.';
+  '"nice shot" or "oh no, he got you". Talk to them as you, never about them by their name or as they, ' +
+  'and keep how you worked it out to yourself: no counters going up, no letters or numbers read off ' +
+  'the screen, no reasons.';
 
 export const BACKSEAT_MEMORY_NOTE =
   'While you watch their screen, read these as facts about the player\'s real life. ' +
@@ -415,6 +417,18 @@ function resumeGap(seconds: number): string {
   return `${Math.round(n / 60)} minutes later`;
 }
 
+/**
+ * 261213e (QA5 should-fix 5): the player's turn. Answers ran 30 to 50 words
+ * (about 11 s of speech), so what happened during them was heard late or
+ * not at all, and her next screen line went stale behind them. The contract
+ * already says a sentence or two; this sits last in the note, where 5.5
+ * reads it, with the reason. Room for more is kept for a real explanation.
+ */
+export const REPLY_LENGTH_REMINDER =
+  'They are playing while they listen, so give the answer first, in one or two short sentences of ' +
+  'about twenty words in all, then stop. Only go longer when they ask you to explain something or walk ' +
+  'them through it.';
+
 export const START_LENGTH_REMINDER =
   'Your hello is spoken out loud, so keep it to one short sentence, under ten words, then stop.';
 
@@ -439,8 +453,15 @@ export const BACKSEAT_LOOK_MAX_TOKENS = 45;
  * (endAtLastSentence), and an empty opening look is taken once more.
  */
 export const BACKSEAT_START_MAX_TOKENS = 80;
+/**
+ * 261213e (QA5 should-fix 5): the player's turn. 400 never bit (answers ran
+ * 30 to 50 words, 50 to 80 tokens); 200 still fits a real explanation of
+ * about 140 words, and stops one that runs on. A cut answer ends at its last
+ * finished sentence (endAtLastSentence).
+ */
+export const BACKSEAT_REPLY_MAX_TOKENS = 200;
 export function backseatMaxTokens(kind: BackseatTickKind): number {
-  if (kind === 'user') return 400;
+  if (kind === 'user') return BACKSEAT_REPLY_MAX_TOKENS;
   return kind === 'start' ? BACKSEAT_START_MAX_TOKENS : BACKSEAT_LOOK_MAX_TOKENS;
 }
 
@@ -686,6 +707,9 @@ export function tickNote(args: {
    *  image, labelled as the screen right now. 261213d: so do event and
    *  opening looks, at about 960x540. */
   nowImage?: boolean;
+  /** 261213e (QA5 must-fix 1): a player's turn sent with no picture (no
+   *  fresh grid and no recent one to stand in). */
+  noScreen?: boolean;
   /** 261213: the switch was a hard cut looked at after the short dwell, so
    *  the older frames still show what came before it. */
   fastSwitch?: boolean;
@@ -787,6 +811,16 @@ export function tickNote(args: {
   }
 
   // The player talked to you. Nothing to judge.
+  // 261213e (QA5 must-fix 1): their line always goes up, even when no
+  // picture could be made; then the note says so instead of describing one.
+  if (args.kind === 'user' && args.noScreen) {
+    return (
+      '[System note, not the player speaking: their screen could not be caught this time, so there is ' +
+      'no picture with this line. Answer them from what they said and what you saw on your earlier ' +
+      'looks. If the answer needs their screen right now, say you missed it just now. ' +
+      `${gap} Do not mention this note. ${REPLY_LENGTH_REMINDER}]`
+    );
+  }
   if (args.kind === 'user') {
     return (
       // 261213 (QA R1): the newest frame is taken as they FINISH speaking.
@@ -814,7 +848,7 @@ export function tickNote(args: {
       // The grid still reaches back past their death (GRID_OFFSETS_S), so
       // their own numbers are in it to find.
       SPECTATING_NOTE +
-      `${gap} Do not mention this note.]`
+      `${gap} Do not mention this note. ${REPLY_LENGTH_REMINDER}]`
     );
   }
 
@@ -853,18 +887,27 @@ export function tickNote(args: {
   // kill or quest banner behind them was turned away. A silent look costs no
   // allowance, and the renderer leaves that region alone for a while.
   // 261213d (QA4 must-fix 5): never on a banner (eventBig). A win banner
-  // was answered with silence once and remarked 8.5 s late.
+  // was answered with silence once and remarked 8.5 s late. 261213e: back on
+  // banners, with the line kept for a banner about them (below).
   if (args.kind === 'jolt' && args.joltReason === 'hud') {
+    // 261213e (QA5 must-fix 2): (silence) whenever nothing new matters to
+    // them, on a banner look too. The detector also fires on scenery that
+    // moved and stopped, and with no way to pass she said so out loud ("there
+    // is nothing new here") or read out the kill feed between strangers. A
+    // banner about them still always gets a line.
     const where = args.eventBig ? 'across the middle of their screen' : 'on part of their screen';
-    const pass = args.eventBig
-      ? ''
-      : `If all that is new is something routine, like a subtitle line, a tooltip, an item pickup or a ` +
-        `chat or stream message, reply with exactly (silence) and nothing else; it is never shown or spoken. `;
+    const keep = args.eventBig
+      ? 'A banner about them, like a kill, a win, a loss, a new round or a level up, always gets a line. '
+      : '';
     return (
       `[System note, not the player speaking: something just appeared ${where} and ` +
-      `stayed, so something probably just happened. Here are the last few seconds.${prev} Compare the ` +
-      `last frame with the ones before it and work out in your head what is new and what it means for ` +
-      `them. ${WHOSE_EVENT} Out loud, say only your piece about it.${extras} ${pass}` +
+      `stayed, so something may have just happened. Here are the last few seconds.${prev} Compare the ` +
+      `last frame with the ones before it and work out in your head what is new and whether it matters ` +
+      `to them. ${WHOSE_EVENT} Out loud, say only your piece about it.${extras} ${keep}` +
+      `If nothing new matters to them, like a subtitle line, a tooltip, an item pickup, a chat or stream ` +
+      `message, a kill feed line between other players, or scenery that just moved, or you cannot tell ` +
+      `what changed, reply with exactly (silence) and nothing else; it is never shown or spoken. A line ` +
+      `saying that nothing happened is worth nothing to them, so that is the time for (silence). ` +
       `${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
     );
   }

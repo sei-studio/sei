@@ -8,6 +8,7 @@ import {
   recentOpeners,
   fenceSafe,
   LINE_LENGTH_REMINDER,
+  REPLY_LENGTH_REMINDER,
   START_LENGTH_REMINDER,
   GAME_DESCRIPTION_MAX,
   renderBackseatGameBlock,
@@ -170,6 +171,19 @@ describe('tickNote: the newest frame is the present (261213)', () => {
     ])
       expect(n).not.toContain('(silence)');
     expect(BACKSEAT_CONTRACT).toContain('unless the note itself tells you when to reply with (silence)');
+  });
+
+  it('asks a user turn for a short answer, last in the note (261213e, QA5 should-fix 5)', () => {
+    const n = tickNote({ ...base, kind: 'user', nowImage: true });
+    expect(n.endsWith(`${REPLY_LENGTH_REMINDER}]`)).toBe(true);
+    expect(REPLY_LENGTH_REMINDER).not.toMatch(/\u2014|--|;/);
+  });
+
+  it('a user turn with no picture says so instead of describing one (261213e, QA5 must-fix 1)', () => {
+    const n = tickNote({ ...base, kind: 'user', noScreen: true });
+    expect(n).toContain('no picture with this line');
+    expect(n).not.toContain('the last image is their screen right now');
+    expect(n).toContain(REPLY_LENGTH_REMINDER);
   });
 
   it('tells a user turn that a spectated player\'s counters are not theirs (261213c, QA3 R4)', () => {
@@ -479,9 +493,9 @@ describe('the length rule on every look (261008)', () => {
     expect(BACKSEAT_CONTRACT).not.toContain('under twenty words');
   });
 
-  it('caps a look at 45 tokens, the opening look at 80 and a player turn at 400 (261010, 261023)', () => {
+  it('caps a look at 45 tokens, the opening look at 80 and a player turn at 200 (261010, 261023, 261213e)', () => {
     expect(BACKSEAT_LOOK_MAX_TOKENS).toBe(45);
-    expect(backseatMaxTokens('user')).toBe(400);
+    expect(backseatMaxTokens('user')).toBe(200);
     for (const k of ['idle', 'jolt'] as const) expect(backseatMaxTokens(k)).toBe(45);
     expect(backseatMaxTokens('start')).toBe(80);
   });
@@ -540,7 +554,7 @@ describe('Haiku 5.5 tuning (261010)', () => {
     const n = tickNote({ ...base, kind: 'user' });
     expect(n).not.toContain(LINE_LENGTH_REMINDER);
     expect(n).not.toContain(START_LENGTH_REMINDER);
-    expect(backseatMaxTokens('user')).toBeGreaterThan(BACKSEAT_LOOK_MAX_TOKENS * 5);
+    expect(backseatMaxTokens('user')).toBeGreaterThan(BACKSEAT_LOOK_MAX_TOKENS * 4);
   });
 
   it('names her own recent openers back to her on every look once there are two', () => {
@@ -569,12 +583,24 @@ describe('event reactions say the reaction, not the proof (261213d, QA4 must-fix
     expect(WHOSE_EVENT).not.toMatch(/\u2014|--/);
   });
 
-  it('offers (silence) on a small HUD change but never on a banner', () => {
+  it('offers (silence) on any HUD look with nothing new for them, keeping a banner about them (261213e)', () => {
     const small = tickNote({ ...base, kind: 'jolt', joltReason: 'hud' });
     const banner = tickNote({ ...base, kind: 'jolt', joltReason: 'hud', eventBig: true });
-    expect(small).toContain('(silence)');
-    expect(banner).not.toContain('(silence)');
+    for (const n of [small, banner]) {
+      expect(n).toContain('reply with exactly (silence)');
+      expect(n).toContain('a kill feed line between other players');
+      expect(n).toContain('A line saying that nothing happened is worth nothing to them');
+      expect(n).not.toMatch(/\u2014|--/);
+    }
+    expect(banner).toContain('A banner about them, like a kill, a win, a loss, a new round or a level up, always gets a line.');
+    expect(small).not.toContain('A banner about them');
     expect(banner).toContain('across the middle of their screen');
+  });
+
+  it('keeps strangers out of the line and talks to the player, not about them (261213e, QA5 must-fix 2)', () => {
+    expect(WHOSE_EVENT).toContain('is not news to them');
+    expect(WHOSE_EVENT).toContain('never about them by their name or as they');
+    expect(WHOSE_EVENT).toContain('no letters or numbers read off the screen');
   });
 
   it('asks for a new opener before the line, not as a fix said out loud', () => {
