@@ -17,10 +17,16 @@ function args(hb: Partial<DstHeartbeat> | null | (() => never)) {
 }
 
 describe('handleDstPortMessage: dst-world-query', () => {
-  it('a fresh heartbeat answers open', async () => {
-    const { reply, a } = args({ v: 1 } as Partial<DstHeartbeat>);
+  it('a fresh heartbeat that still reports the body answers open', async () => {
+    const { reply, a } = args({ bot: 118466 } as Partial<DstHeartbeat>);
     expect(await handleDstPortMessage(a)).toBe(true);
     expect(reply).toHaveBeenCalledWith({ type: 'dst-world', open: true });
+  });
+
+  it('a fresh heartbeat without the body answers closed (an old helper lost the body silently)', async () => {
+    const { reply, a } = args({ players: [] } as Partial<DstHeartbeat>);
+    await handleDstPortMessage(a);
+    expect(reply).toHaveBeenCalledWith({ type: 'dst-world', open: false });
   });
 
   it('a stale heartbeat (null) answers closed', async () => {
@@ -30,7 +36,7 @@ describe('handleDstPortMessage: dst-world-query', () => {
   });
 
   it("passes the helper's paused flag through", async () => {
-    const { reply, a } = args({ paused: true } as Partial<DstHeartbeat>);
+    const { reply, a } = args({ bot: 1, paused: true } as Partial<DstHeartbeat>);
     await handleDstPortMessage(a);
     expect(reply).toHaveBeenCalledWith({ type: 'dst-world', open: true, paused: true });
   });

@@ -110,6 +110,17 @@ describe('createDstWatcher with a caves world (two shards)', () => {
     expect(w.getState()).toMatchObject({ kind: 'open', players: [{ userid: 'KU_host' }] });
   });
 
+  it('261213: reports the body from whichever shard has it (the world query)', () => {
+    let t = 0;
+    const w = createDstWatcher({ now: () => t, log: quiet, port: 0 });
+    stops.push(() => w.stop());
+    w.handleHello(forestOld());
+    w.handleHello({ ...cavesOld([{ userid: 'KU_friend', name: 'Friend' }]), bot: 4242 });
+    expect(w.latestHeartbeat()).toMatchObject({ session: 'FOREST', bot: 4242 });
+    w.handleHello({ ...forestOld(), bot: 7 });
+    expect(w.latestHeartbeat()?.bot).toBe(7);
+  });
+
   it('spawns beside a player who is down in the caves on the cave shard', () => {
     let t = 0;
     const w = createDstWatcher({ now: () => t, log: quiet, port: 0 });

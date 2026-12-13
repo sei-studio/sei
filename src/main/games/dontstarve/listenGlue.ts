@@ -11,8 +11,9 @@
  *                              {type:'dst-respawn-offer', ok, reason, ...}.
  *   {type:'dst-offer-cancel'}  the runtime stopped while an offer was queued.
  *   {type:'dst-world-query'}   261213: the body's link went silent; is the
- *                              world still heartbeating (a paused game) or
- *                              not (closed)? Answered with {type:'dst-world'}.
+ *                              world still heartbeating with the body in it
+ *                              (a paused game) or not (closed, or the body
+ *                              is gone)? Answered with {type:'dst-world'}.
  *
  * Returns true when the message was one of these (the caller stops there).
  */
@@ -44,7 +45,11 @@ export async function handleDstPortMessage(a: DstPortGlueArgs): Promise<boolean>
     let hb: ReturnType<DstWatcher['latestHeartbeat']> = null;
     try { hb = a.module?.watcherDst?.latestHeartbeat() ?? null; } catch { hb = null; }
     try {
-      a.reply({ type: 'dst-world', open: hb != null, ...(typeof hb?.paused === 'boolean' ? { paused: hb.paused } : {}) });
+      // Open only while the heartbeat still reports the body (`bot`): with an
+      // older helper (no pings) a body removed without a word left a beating
+      // world, and the runtime held it as "paused" until the cap (QA bug 2).
+      const open = hb != null && typeof hb.bot === 'number';
+      a.reply({ type: 'dst-world', open, ...(open && typeof hb?.paused === 'boolean' ? { paused: hb.paused } : {}) });
     } catch { /* port gone: the bot's own watchdog ends it */ }
     return true;
   }
