@@ -839,7 +839,7 @@ The design and its measurements are committed at
     HUD `HUD_LOOK_SETTLE_MS` 0.7 s), capped at `EVENT_BURST_MAX_MS` 4 s after
     the first; a trigger within 1.5 s of a look is that look's event.
   - Event ticks (gain, hud, fast switch) skip the quiet backoff in main and
-    gain and hud are capped at `EVENT_LINES_MAX` 3 per 60 s instead
+    gain and hud are capped at `EVENT_LINES_MAX` per 60 s instead (3; 4 since 261213c)
     (`eventGate.ts`). A fast switch is exempt from the cap and does not count
     toward it (261213b: card-game hover lines had used up the cap and the win
     screen went unremarked). Idle looks and ordinary switches keep the backoff.
@@ -869,18 +869,56 @@ The design and its measurements are committed at
   - 261213b player floor: switch, idle and event looks re-check
     `floor.holding()` after the grid is made, and the stale gate drops a
     screen line at arrival or playhead while the player holds the floor
-    (`playerHasFloor`).
+    (`playerHasFloor`). 261213c: deferred, not dropped; see below.
   - `backseat_ended` carries `event_ticks`, `event_busy`, `event_refused`,
     `event_lines`.
   - A hard cut after 10 s of calm (colour delta >= 0.45 and >= 2x its bar)
     gets a 1.5 s dwell instead of 6 s (`switchDwellFor`, `fastSwitch` on the
     tick, its own note).
-  - Filler-only utterances (`so um`) are held 1.5 s past the player's last
+  - Filler-only utterances (`um uh`) are held 1.5 s past the player's last
     speech and merged into the next line during a share (`fillerHold.ts`).
   - The user tick skips the screen STT flush when the transcript already
     covers the utterance and caps it at 400 ms otherwise
     (`USER_STT_FLUSH_WAIT_MS`), in parallel with the composite.
   - `reply_latency` aborted turns carry `abort_cause` / `abort_stage`.
+  - 261213c (QA3, 17 held-out games): mic bleed. With the mic opening
+    every few seconds and no words (speakers, keyboard, squad chat) she
+    went silent after the hello and missed a whole match. `playerFloor`
+    keeps a 30 s record of each voice-activity stretch: words (a line
+    followed) or none (`noteNoWords`: dictation's new `onNoWords` on empty
+    text, speaker echo, a barge with no voice/word, and the junk check; or
+    no line 5 s after it closed). Two wordless stretches outnumbering the
+    worded ones make the room `noisy()`: bare VAD then holds nothing.
+    `talking()` (open >= 600 ms, not noisy) is what the stale gate's
+    `playerHasFloor` reads. Event and switch looks are never dropped for the
+    floor any more: the floor is part of `eventLooks`' `gapLeftMs`, a look
+    the player overtook goes back through `refused()`, and a switch look
+    re-defers 750 ms while still news. Idle looks are still skipped.
+  - 261213c event allowance: the HUD note lets the model answer `(silence)`
+    for a routine change (subtitle line, tooltip, pickup, chat or stream
+    message; the contract allows silence only when a note says so). A
+    silent turn costs no allowance, and the renderer posts `hud-routine` so
+    the worker ignores fires within 1 block of that region for 3 min
+    (`HUD_ROUTINE_MS`, fewer looks, lower cost). Small events may use
+    `EVENT_LINES_MAX - 1` (now 4 - 1 = 3, the old cap); the last slot is kept for a banner (`eventBig`:
+    the fire's box >= 3 block columns, not centred in the bottom row or the
+    top strip) or a scene change. A capped event gets `busy` (not dropped)
+    when a slot frees within `EVENT_DEFER_MAX_MS`.
+  - 261213c scene changes: a colour switch out of a calm stretch (10 s since
+    the previous change) or as big as a hard cut is `bigSwitch`
+    (`isBigChange`): full dwell, no quiet backoff in renderer or main,
+    counts toward the allowance with the banner's limit. Full time, death
+    screens and cutscene ends used to wait past their whole stay.
+  - 261213c user note: one sentence that a spectated player's counters are
+    not theirs (`SPECTATING_NOTE`). The question grid already reaches 6 s
+    back (`GRID_OFFSETS_S`), so it holds frames from before they spoke.
+  - 261213c `fillerHold` holds only hesitation sounds (um, uh, er, hmm, ah,
+    mm), never "so", "well", "like", "and", "but", and never a line ending
+    in "?".
+  - 261213c `dropMetaSentences`: the model sometimes answered openerNote out
+    loud ("Start with a different word than before") and restarted, and the
+    look cap cut the restart. Sentences about openers / first words are
+    removed from every reply.
   Not done: streaming the first sentence to TTS (still the "do not stream"
   product rule; plan in the branch report).
 

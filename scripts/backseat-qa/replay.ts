@@ -153,10 +153,10 @@ async function run(id: string, prepDir: string, outDir: string): Promise<void> {
   const svc = await import('../../src/main/backseat/backseatService');
   const ipc = await import('../../src/shared/backseatIpc');
   const sig = await import('../../src/renderer/src/lib/backseat/signals');
-  const { createSwitchDwell, switchDwellFor } = await import('../../src/renderer/src/lib/backseat/switchDwell');
+  const { createSwitchDwell, isBigChange, switchDwellFor } = await import('../../src/renderer/src/lib/backseat/switchDwell');
   const { pickGridSamples, userGridAnchor } = await import('../../src/renderer/src/lib/backseat/gridPick');
   const { createEventLooks } = await import('../../src/renderer/src/lib/backseat/eventLooks');
-  const { createHudState, decideHud, HUD_THUMB_W, HUD_THUMB_H, HUD_DETAIL_W, HUD_DETAIL_H } = await import('../../src/renderer/src/lib/backseat/hudSignal');
+  const { createHudState, decideHud, markHudRoutine, HUD_THUMB_W, HUD_THUMB_H, HUD_DETAIL_W, HUD_DETAIL_H } = await import('../../src/renderer/src/lib/backseat/hudSignal');
   const { createFillerHold } = await import('../../src/renderer/src/lib/voice/fillerHold');
   const { createPlayerFloor } = await import('../../src/renderer/src/lib/backseat/playerFloor');
   const { createStaleGate } = await import('../../src/renderer/src/lib/backseat/staleGate');
@@ -329,51 +329,63 @@ async function run(id: string, prepDir: string, outDir: string): Promise<void> {
       })();
     }, delay);
   };
-  // captureController.fireSwitch, 261213b version
-  async function fireSwitch(sinceChangeMs: number, fast = false): Promise<void> {
+  // captureController.fireSwitch, 261213c version
+  async function fireSwitch(sinceChangeMs: number, fast = false, big = false): Promise<void> {
     if (stopped) return;
     const changeAt = Date.now() - sinceChangeMs;
     const userAt = floor.lastUserLineAt();
     if (userAt !== null && userAt >= Date.now() - sinceChangeMs) return void ev({ type: 'skip', what: 'switch', why: 'player spoke since the switch' });
-    const gapLeft = floor.holding() ? 750 : ipc.MIN_SPEAK_GAP_MS + (fast ? 0 : quietExtra) - (Date.now() - lastSpokeLocalAt);
+    const gapLeft = floor.holding() ? 750 : ipc.MIN_SPEAK_GAP_MS + (fast || big ? 0 : quietExtra) - (Date.now() - lastSpokeLocalAt);
     if (gapLeft > 0) {
       clearTimeout(switchDeferTimer);
-      switchDeferTimer = setTimeout(() => void fireSwitch(Date.now() - changeAt, fast), gapLeft + 250);
+      switchDeferTimer = setTimeout(() => void fireSwitch(Date.now() - changeAt, fast, big), gapLeft + 250);
       return;
     }
     const { grid } = await look(changeAt);
     if (!grid) return;
-    if (floor.holding()) return void ev({ type: 'skip', what: 'switch look', why: 'player started talking' });
-    const outcome = await sendTick('jolt', grid, { joltReason: 'switch', sinceSwitchS: Math.round((Date.now() - changeAt) / 100) / 10, ...(fast ? { fastSwitch: true } : {}), eventAt: changeAt });
-    if (outcome === 'busy' && Date.now() - changeAt < ipc.SWITCH_DWELL_MS + ipc.EVENT_DEFER_MAX_MS) {
+    const stillNews = (): boolean => Date.now() - changeAt < ipc.SWITCH_DWELL_MS + ipc.EVENT_DEFER_MAX_MS;
+    if (floor.holding()) {
+      ev({ type: 'deferred', what: 'switch look', why: 'player started talking' });
+      if (stillNews()) {
+        clearTimeout(switchDeferTimer);
+        switchDeferTimer = setTimeout(() => void fireSwitch(Date.now() - changeAt, fast, big), 750);
+      }
+      return;
+    }
+    const outcome = await sendTick('jolt', grid, { joltReason: 'switch', sinceSwitchS: Math.round((Date.now() - changeAt) / 100) / 10, ...(fast ? { fastSwitch: true } : {}), ...(big ? { bigSwitch: true } : {}), eventAt: changeAt });
+    if (outcome === 'busy' && stillNews()) {
       clearTimeout(switchDeferTimer);
-      switchDeferTimer = setTimeout(() => void fireSwitch(Date.now() - changeAt, fast), ipc.EVENT_RETRY_MS);
+      switchDeferTimer = setTimeout(() => void fireSwitch(Date.now() - changeAt, fast, big), ipc.EVENT_RETRY_MS);
     }
   }
   let pendingSwitchFast = false;
+  let pendingSwitchBig = false;
   let lastSwitchSignalAt = -Infinity;
-  const switchDwell = createSwitchDwell({ dwellMs: ipc.SWITCH_DWELL_MS, onFire: (ms) => void fireSwitch(ms, pendingSwitchFast) });
+  const switchDwell = createSwitchDwell({ dwellMs: ipc.SWITCH_DWELL_MS, onFire: (ms) => void fireSwitch(ms, pendingSwitchFast, pendingSwitchBig) });
   // captureController event looks (261213): delayed gain, HUD at once, coalesced
   const eventLooks = createEventLooks({
-    onLook: (reason, eventAt) => {
+    onLook: (reason, eventAt, info) => {
       if (stopped) return false;
-      if (floor.holding()) {
-        ev({ type: 'skip', what: `${reason} look`, why: 'player talking' });
-        return false;
-      }
       void (async () => {
         const { grid } = await look();
         if (!grid) return;
-        if (floor.holding()) return void ev({ type: 'skip', what: `${reason} look`, why: 'player started talking' });
-        const outcome = await sendTick('jolt', grid, { joltReason: reason, eventAt });
+        if (floor.holding()) {
+          ev({ type: 'deferred', what: `${reason} look`, why: 'player started talking' });
+          eventLooks.refused();
+          return;
+        }
+        const outcome = await sendTick('jolt', grid, { joltReason: reason, eventAt, ...(info.big ? { eventBig: true } : {}) });
         if (outcome === 'busy') {
           ev({ type: 'deferred', what: `${reason} look` });
           eventLooks.refused();
+        } else if (outcome === 'silent' && reason === 'hud' && info.blocks.length) {
+          for (const b of info.blocks) markHudRoutine(hud, b, Date.now());
+          ev({ type: 'hudRoutine', blocks: info.blocks });
         }
       })();
       return true;
     },
-    gapLeftMs: () => ipc.MIN_SPEAK_GAP_MS - (Date.now() - lastSpokeLocalAt),
+    gapLeftMs: () => Math.max(ipc.MIN_SPEAK_GAP_MS - (Date.now() - lastSpokeLocalAt), floor.holding() ? 750 : 0),
     log: (l) => ev({ type: 'log', msg: l }),
   });
   const noteSpoke = (quietExtraMs = 0): void => {
@@ -402,7 +414,7 @@ async function run(id: string, prepDir: string, outDir: string): Promise<void> {
       const capAt = speech?.ambientCapturedAt as number | undefined;
       if (capAt !== undefined) {
         const logs: string[] = [];
-        const gate = createStaleGate(message.text, capAt, { sceneChangeSince, userSpokeAt: () => floor.lastUserLineAt(), playerHasFloor: () => floor.holding(), log: (l) => logs.push(l) });
+        const gate = createStaleGate(message.text, capAt, { sceneChangeSince, userSpokeAt: () => floor.lastUserLineAt(), playerHasFloor: () => floor.talking(), log: (l) => logs.push(l) });
         if (gate('arrival')) {
           rec.dropped = logs.join(' ');
         } else {
@@ -466,9 +478,8 @@ async function run(id: string, prepDir: string, outDir: string): Promise<void> {
         lastHudAt = fwall;
         const hit = decideHud(hud, fwall, hudAt(frame), detailAt(frame));
         if (hit) {
-          ev({ type: 'jolt', reason: 'hud', score: hit.score, bar: hit.bar, block: hit.block, retrigger: hit.retrigger === true });
-          if (floor.holding()) ev({ type: 'skip', what: 'hud jolt', why: 'player talking' });
-          else eventLooks.hud();
+          ev({ type: 'jolt', reason: 'hud', score: hit.score, bar: hit.bar, block: hit.block, retrigger: hit.retrigger === true, big: hit.big === true });
+          eventLooks.hud({ block: hit.block, big: hit.big === true });
         }
       }
       const fired = sig.decideJolt(jolt, fwall, thumb, TH);
@@ -478,13 +489,14 @@ async function run(id: string, prepDir: string, outDir: string): Promise<void> {
           clearTimeout(switchDeferTimer);
           const cd = sig.colorDelta(jolt, fwall, thumb);
           const thr = sig.colorThreshold(jolt, TH);
-          const d = switchDwellFor(cd, thr, fwall - lastSwitchSignalAt, ipc.SWITCH_DWELL_MS);
+          const sincePrev = fwall - lastSwitchSignalAt;
+          const d = switchDwellFor(cd, thr, sincePrev, ipc.SWITCH_DWELL_MS);
           lastSwitchSignalAt = fwall;
           pendingSwitchFast = d.fast;
+          pendingSwitchBig = !d.fast && isBigChange(cd, thr, sincePrev);
+          ev({ type: 'colorJolt', colorDelta: cd, thr, fast: d.fast, big: pendingSwitchBig });
           if (d.fast) ev({ type: 'fastSwitch', colorDelta: cd, thr });
           switchDwell.change(d.dwellMs);
-        } else if (floor.holding()) {
-          ev({ type: 'skip', what: 'gain jolt', why: 'player talking' });
         } else {
           eventLooks.gain();
         }
@@ -541,6 +553,8 @@ async function run(id: string, prepDir: string, outDir: string): Promise<void> {
     if (u.phantom) {
       setTimeout(() => {
         pinned = null;
+        // 261213c: dictation's onNoWords / the junk check -> noteNoWords
+        if (flag('no-nowords') === undefined) floor.noteNoWords();
       }, (u.at + u.dur) * 1000 + END_SILENCE_MS + sttMs);
       return;
     }
