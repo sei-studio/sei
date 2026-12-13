@@ -72,6 +72,7 @@ import {
   BACKSEAT_CONTRACT,
   BACKSEAT_MEMORY_NOTE,
   SAVE_CLIP_TOOL,
+  dropMetaSentences,
   endAtLastSentence,
   backseatMaxTokens,
   recentOpeners,
@@ -1485,7 +1486,11 @@ async function runTurn(
   // left the line itself whole, finished with a full stop or not.
   const blocks = res.content as Array<{ type?: string }>;
   const cutInText = cutOff && blocks.length > 0 && blocks[blocks.length - 1]?.type === 'text';
-  const replyText = cutInText ? endAtLastSentence(fullText) : fullText;
+  // 261213c (QA3 R7): and never with the model's note to itself about its
+  // opener left in it (dropMetaSentences).
+  const trimmedText = cutInText ? endAtLastSentence(fullText) : fullText;
+  const replyText = dropMetaSentences(trimmedText);
+  if (replyText !== trimmedText) slog(s, `turn ${tick.kind}: dropped a sentence about its own opener`);
   if (cutInText && !replyText && fullText.trim()) {
     slog(s, `turn ${tick.kind}: cut line had no finished sentence, not spoken ("${fullText.trim().slice(0, 40)}")`);
   } else if (cutInText && replyText !== fullText.trimEnd()) {
@@ -1506,7 +1511,10 @@ async function runTurn(
     }
     slog(
       s,
-      `turn ${tick.kind}: NO LINE despite always-speak` +
+      // 261213c: a HUD look may pass on something routine (tickNote).
+      (tick.kind === 'jolt' && tick.joltReason === 'hud'
+        ? `turn jolt: hud change was routine, no line`
+        : `turn ${tick.kind}: NO LINE despite always-speak`) +
         (replyText
           ? ` ("${replyText.slice(0, 60)}")`
           : ` (empty reply: ${res.content.map((b) => (b.type === 'tool_use' ? `tool_use ${b.name}` : b.type)).join(', ') || 'no blocks'})`),

@@ -23,10 +23,15 @@
  * calls busy comes back through `refused()`. Either way it is taken with a
  * fresh grid, as long as its newest trigger is under EVENT_DEFER_MAX_MS old.
  *
- * Whether the look is allowed at all (the player holding the floor, a pause)
- * is the caller's: `onLook` returns false when it did not look, and the burst
- * is then dropped (the player's own line gets a grid of its own). Pure over
- * injected timers so it can be tested and replayed offline.
+ * Whether the look is allowed at all (a pause, a stop) is the caller's:
+ * `onLook` returns false when it did not look, and the burst is then dropped.
+ * 261213c (QA3): the player holding the floor is NOT a reason to drop it any
+ * more. The caller folds the floor into `gapLeftMs`, so the burst waits for
+ * them like it waits out the speak gap (bounded by EVENT_DEFER_MAX_MS), and
+ * a look the floor overtook while its grid was made comes back through
+ * `refused()`. The player's own line still cancels it (their turn has its
+ * own grid). Pure over injected timers so it can be tested and replayed
+ * offline.
  */
 import {
   EVENT_BURST_MAX_MS,
@@ -39,9 +44,24 @@ import {
 
 export type EventLookReason = 'gain' | 'hud';
 
+/** 261213c: what the HUD arm knew about a fire (hudSignal.ts). */
+export interface HudFire {
+  block?: number;
+  /** The box reads as a banner, not a subtitle or a corner toast. */
+  big?: boolean;
+}
+
+/** What a burst's look carries besides its reason and time. */
+export interface EventLookInfo {
+  /** Any HUD fire in the burst was a banner. */
+  big: boolean;
+  /** The HUD blocks that fired, for marking them routine after a silent look. */
+  blocks: number[];
+}
+
 export interface EventLooks {
   gain(): void;
-  hud(): void;
+  hud(fire?: HudFire): void;
   /** Main called the look's tick busy: take it again once that clears. */
   refused(): void;
   /** Drop a waiting look (pause, stop, the player started talking). */
@@ -54,12 +74,15 @@ interface Burst {
   firstAt: number;
   lastAt: number;
   dueAt: number;
+  big: boolean;
+  blocks: number[];
 }
 
 export function createEventLooks(opts: {
   /** `eventAt` is the burst's newest trigger, sent up as the tick's eventAt. */
-  onLook: (reason: EventLookReason, eventAt: number) => boolean;
-  /** How long until main would take an event tick (its base speak gap). */
+  onLook: (reason: EventLookReason, eventAt: number, info: EventLookInfo) => boolean;
+  /** How long until main would take an event tick (its base speak gap, or
+   *  a recheck while the player has the floor). */
   gapLeftMs?: () => number;
   gainDelayMs?: number;
   hudSettleMs?: number;
@@ -114,27 +137,29 @@ export function createEventLooks(opts: {
     }
     const b = burst;
     burst = null;
-    if (opts.onLook(b.reason, b.lastAt)) {
+    if (opts.onLook(b.reason, b.lastAt, { big: b.big, blocks: [...b.blocks] })) {
       lastLookAt = now();
       looked = b;
     }
   };
-  const trigger = (reason: EventLookReason): void => {
+  const trigger = (reason: EventLookReason, fire?: HudFire): void => {
     const t = now();
     if (!burst && t - lastLookAt < coalesce) return;
     if (!burst) {
-      burst = { reason, firstAt: t, lastAt: t, dueAt: t + settle(reason) };
+      burst = { reason, firstAt: t, lastAt: t, dueAt: t + settle(reason), big: false, blocks: [] };
     } else {
       burst.lastAt = t;
       if (reason === 'hud') burst.reason = 'hud';
       burst.dueAt = Math.min(t + settle(reason), burst.firstAt + burstMax);
     }
+    if (fire?.big) burst.big = true;
+    if (fire?.block !== undefined && !burst.blocks.includes(fire.block)) burst.blocks.push(fire.block);
     arm();
   };
 
   return {
     gain: () => trigger('gain'),
-    hud: () => trigger('hud'),
+    hud: (fire) => trigger('hud', fire),
     refused() {
       const b = looked;
       looked = null;
@@ -145,6 +170,8 @@ export function createEventLooks(opts: {
       if (burst) {
         burst.firstAt = Math.min(burst.firstAt, b.firstAt);
         if (b.reason === 'hud') burst.reason = 'hud';
+        burst.big = burst.big || b.big;
+        for (const k of b.blocks) if (!burst.blocks.includes(k)) burst.blocks.push(k);
       } else {
         burst = { ...b, dueAt: t + retryMs };
       }

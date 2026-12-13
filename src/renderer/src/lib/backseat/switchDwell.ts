@@ -95,3 +95,22 @@ export function switchDwellFor(
     sincePrevChangeMs >= FAST_SWITCH_QUIET_MS;
   return fast ? { dwellMs: FAST_SWITCH_DWELL_MS, fast } : { dwellMs: fullDwellMs, fast };
 }
+
+/**
+ * 261213c (QA3 R3): a content change that is news rather than scenery, on the
+ * full dwell: one that came out of a calm stretch (FAST_SWITCH_QUIET_MS since
+ * the previous change) without being big enough for the short dwell, or one
+ * as big as a hard cut that came too soon after another change. A death
+ * screen, full time, a cutscene handing back to play. It skips the quiet
+ * backoff (the renderer's and main's), but unlike a hard cut it still counts
+ * toward the event allowance (eventGate.ts), so a game that cuts its camera
+ * every fifteen seconds cannot turn it into a commentary. A scrolled feed
+ * is a run of changes, never calm, and keeps the backoff. The third QA pass
+ * caught the full-time screen 0/5 times without this: the backoff kept the
+ * look waiting past the overlay's whole stay.
+ */
+export function isBigChange(colorDelta: number | null, colorThr: number | null, sincePrevChangeMs: number): boolean {
+  if (colorDelta === null || colorThr === null || colorDelta < colorThr) return false;
+  if (sincePrevChangeMs >= FAST_SWITCH_QUIET_MS) return true;
+  return colorDelta >= FAST_SWITCH_MIN_DELTA && colorDelta >= FAST_SWITCH_BAR_RATIO * colorThr;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createEventLooks, type EventLookReason } from './eventLooks';
+import { createEventLooks, type EventLookInfo, type EventLookReason } from './eventLooks';
 
 function harness(opts: { allow?: boolean; gapLeft?: () => number } = {}) {
   let t = 0;
@@ -212,5 +212,44 @@ describe('event time (261213b)', () => {
     t = next.at;
     next.fn();
     expect(seen).toEqual([400]);
+  });
+});
+
+describe('what a look knows about its burst (261213c, QA3 must-fix 2)', () => {
+  it('a burst is a banner when any of its HUD fires was, and lists the blocks', () => {
+    let t = 0;
+    const seen: EventLookInfo[] = [];
+    const timers: Array<{ at: number; fn: () => void }> = [];
+    const ev = createEventLooks({
+      onLook: (_r, _at, info) => {
+        seen.push(info);
+        return true;
+      },
+      hudSettleMs: 700,
+      now: () => t,
+      setTimer: (fn, ms) => timers.push({ at: t + ms, fn }),
+      clearTimer: () => timers.splice(0),
+    });
+    ev.gain();
+    t = 100;
+    ev.hud({ block: 40, big: false });
+    t = 300;
+    ev.hud({ block: 19, big: true });
+    ev.hud({ block: 19 });
+    const next = timers.shift()!;
+    t = next.at;
+    next.fn();
+    expect(seen).toEqual([{ big: true, blocks: [40, 19] }]);
+  });
+
+  it('a look that waits for the player (folded into the gap) still happens after', () => {
+    const floor = { holding: true };
+    const h = harness({ gapLeft: () => (floor.holding ? 750 : 0) });
+    h.ev.hud();
+    h.advance(3_000);
+    expect(h.looks).toHaveLength(0);
+    floor.holding = false;
+    h.advance(1_500);
+    expect(h.looks).toHaveLength(1);
   });
 });

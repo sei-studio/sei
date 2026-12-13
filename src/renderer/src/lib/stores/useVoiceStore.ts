@@ -1852,6 +1852,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // 261213: and forget the screen moment its onset armed (QA R1).
     if (isJunkTranscript(text)) {
       backseatCapture()?.disarmUserGrid();
+      // 261213c: and that stretch of mic activity had no words in it.
+      backseatCapture()?.noteNoWords();
       return;
     }
     if (cut && parts.includes(cut.speakerId)) interruptStats.note('cut_lines');
@@ -2564,6 +2566,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             if (session !== mySession) return;
             interruptStats.note('ducks');
             queue?.duck(true);
+          },
+          onNoWords: () => {
+            if (session !== mySession) return;
+            backseatCapture()?.noteNoWords();
           },
           onBargeAbort: (reason) => {
             if (session !== mySession) return;

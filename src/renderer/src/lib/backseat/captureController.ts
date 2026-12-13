@@ -50,8 +50,8 @@ import { pushEnv, shareVoiceDuring, SHARE_VOICE_LEAD_MS, type EnvSample } from '
 import { downmixInterleaved, resampleMono, rmsDb } from './pcm';
 import { createSttStream, type SttStream } from './sttStream';
 import { blockMaxDelta } from './signals';
-import { createSwitchDwell, switchDwellFor } from './switchDwell';
-import { createEventLooks, type EventLookReason } from './eventLooks';
+import { createSwitchDwell, isBigChange, switchDwellFor } from './switchDwell';
+import { createEventLooks, type EventLookInfo, type EventLookReason } from './eventLooks';
 import { USER_ANCHOR_MAX_AGE_MS, userGridAnchor } from './gridPick';
 import { createPlayerFloor } from './playerFloor';
 import {
@@ -178,16 +178,22 @@ export interface CaptureHandle {
   /**
    * 261204: the mic's voice activity on the call. While the player talks
    * (and briefly after, while their words are transcribed) the screen looks
-   * wait: an idle look is skipped, a switch is deferred, a gain jolt is
-   * dropped (playerFloor.ts). Their line outranks any of those.
+   * wait: an idle look is skipped, a switch or an event look is deferred
+   * (261213c: no longer dropped), and once the mic is known to open with no
+   * words behind it, bare voice activity holds nothing (playerFloor.ts).
+   * Their line outranks any of those.
    */
   setPlayerSpeaking: (active: boolean) => void;
   /** 261204: when the player last sent a line to this share (the staleness
    *  gate drops a screen line written from a frame older than that). */
   lastUserLineAt: () => number | null;
-  /** 261213b: the player is talking (or just stopped): a screen line that
-   *  reaches the playhead now would land on top of them (useVoiceStore). */
+  /** 261213b: the player is talking: a screen line that reaches the
+   *  playhead now would land on top of them (useVoiceStore). 261213c: only
+   *  on likely speech (playerFloor.talking), never on bare voice activity in
+   *  a room where the mic keeps opening with no words. */
   playerHasFloor: () => boolean;
+  /** 261213c: the mic's last stretch had no words (a junk transcript). */
+  noteNoWords: () => void;
 }
 
 let active: CaptureHandle | null = null;
@@ -595,22 +601,29 @@ export async function startCapture(
   const switchDwell = createSwitchDwell({
     dwellMs: SWITCH_DWELL_MS,
     onFire: (sinceChangeMs) => {
-      void fireSwitch(sinceChangeMs, pendingSwitchFast);
+      void fireSwitch(sinceChangeMs, pendingSwitchFast, pendingSwitchBig);
     },
   });
   /** 261213 (QA R6): whether the pending switch is a hard cut on the short
    *  dwell (switchDwellFor), and when the previous change signal landed. */
   let pendingSwitchFast = false;
+  /** 261213c (QA3 R3): the change is news, not scenery (isBigChange: out of
+   *  a calm stretch, or as big as a hard cut). It keeps the full dwell and
+   *  skips the quiet backoff. */
+  let pendingSwitchBig = false;
   let lastSwitchSignalAt = -Infinity;
   /** A further change signal: any deferred fire is stale, the dwell restarts.
    *  `color` carries the colour arm's reading when that is what changed. */
   const noteSwitchSignal = (color?: { delta: number | null; thr: number | null }): void => {
     window.clearTimeout(switchDeferTimer);
     const t = Date.now();
-    const { dwellMs, fast } = switchDwellFor(color?.delta ?? null, color?.thr ?? null, t - lastSwitchSignalAt, SWITCH_DWELL_MS);
+    const sincePrev = t - lastSwitchSignalAt;
+    const { dwellMs, fast } = switchDwellFor(color?.delta ?? null, color?.thr ?? null, sincePrev, SWITCH_DWELL_MS);
     lastSwitchSignalAt = t;
     pendingSwitchFast = fast;
+    pendingSwitchBig = !fast && isBigChange(color?.delta ?? null, color?.thr ?? null, sincePrev);
     if (fast) console.log(`[backseat] hard cut (colorDelta ${color?.delta}): short dwell ${dwellMs}ms`);
+    else if (pendingSwitchBig) console.log(`[backseat] scene change (colorDelta ${color?.delta}): no quiet backoff`);
     switchDwell.change(dwellMs);
   };
   /** When the companion last spoke, mirrored from noteSpoke. The dwell often
@@ -625,7 +638,7 @@ export async function startCapture(
   /** 261103: main's current backoff (quietExtraMs), mirrored from noteSpoke. */
   let quietExtra = 0;
   let switchDeferTimer = 0;
-  async function fireSwitch(sinceChangeMs: number, fast = false): Promise<void> {
+  async function fireSwitch(sinceChangeMs: number, fast = false, big = false): Promise<void> {
     if (paused || stopped) return;
     const changeAt = Date.now() - sinceChangeMs;
     // 261204: the player sent a line since the switch, so her answer to it
@@ -639,14 +652,14 @@ export async function startCapture(
     // content is still there (any further change cancels this like the gap).
     // 261213: a hard cut is an event, and main lets events through on the
     // base gap (eventGate.ts), so only an ordinary switch waits out the
-    // quiet backoff.
+    // quiet backoff. 261213c: so does a big change on the full dwell.
     const gapLeft = floor.holding()
       ? PLAYER_HOLD_RECHECK_MS
-      : MIN_SPEAK_GAP_MS + (fast ? 0 : quietExtra) - (Date.now() - lastSpokeLocalAt);
+      : MIN_SPEAK_GAP_MS + (fast || big ? 0 : quietExtra) - (Date.now() - lastSpokeLocalAt);
     if (gapLeft > 0) {
       window.clearTimeout(switchDeferTimer);
       switchDeferTimer = window.setTimeout(() => {
-        void fireSwitch(Date.now() - changeAt, fast);
+        void fireSwitch(Date.now() - changeAt, fast, big);
       }, gapLeft + 250);
       return;
     }
@@ -658,24 +671,33 @@ export async function startCapture(
       return;
     }
     if (paused || stopped) return;
+    const stillNews = (): boolean => Date.now() - changeAt < SWITCH_DWELL_MS + EVENT_DEFER_MAX_MS;
     // 261213b: the player started talking while the grid was being made.
+    // 261213c: wait for them and look again, while the switch is still news.
     if (floor.holding()) {
-      console.log('[backseat] switch look dropped: the player started talking');
+      console.log('[backseat] switch look waits: the player started talking');
+      if (stillNews()) {
+        window.clearTimeout(switchDeferTimer);
+        switchDeferTimer = window.setTimeout(() => {
+          void fireSwitch(Date.now() - changeAt, fast, big);
+        }, PLAYER_HOLD_RECHECK_MS);
+      }
       return;
     }
     const outcome = await sendTick('jolt', grid, {
       joltReason: 'switch',
       sinceSwitchS: Math.round((Date.now() - changeAt) / 100) / 10,
       ...(fast ? { fastSwitch: true } : {}),
+      ...(big ? { bigSwitch: true } : {}),
       eventAt: changeAt,
       transcript,
     });
     // 261213b: main was mid-turn or inside its gap. Try again shortly with a
     // fresh grid, while the switch is still news.
-    if (outcome === 'busy' && Date.now() - changeAt < SWITCH_DWELL_MS + EVENT_DEFER_MAX_MS) {
+    if (outcome === 'busy' && stillNews()) {
       window.clearTimeout(switchDeferTimer);
       switchDeferTimer = window.setTimeout(() => {
-        void fireSwitch(Date.now() - changeAt, fast);
+        void fireSwitch(Date.now() - changeAt, fast, big);
       }, EVENT_RETRY_MS);
     }
   }
@@ -887,6 +909,8 @@ export async function startCapture(
       joltReason?: 'gain' | 'color' | 'switch' | 'hud';
       sinceSwitchS?: number;
       fastSwitch?: boolean;
+      bigSwitch?: boolean;
+      eventBig?: boolean;
       eventAt?: number;
       gridNow?: string;
       transcript?: string;
@@ -976,6 +1000,7 @@ export async function startCapture(
           hudBar?: number | null;
           hudBlock?: number;
           hudRetrigger?: boolean;
+          hudBig?: boolean;
           at: number;
           gainDb: number;
           baseDb: number;
@@ -1023,7 +1048,7 @@ export async function startCapture(
       console.log(
         `[backseat] JOLT ${msg.reason}: gain ${msg.gainDb}dB vs base ${msg.baseDb}dB, ` +
           (msg.reason === 'hud'
-            ? `hud ${msg.hudScore} vs ${msg.hudBar} at block ${msg.hudBlock}${msg.hudRetrigger ? ' (banner rewritten)' : ''}`
+            ? `hud ${msg.hudScore} vs ${msg.hudBar} at block ${msg.hudBlock}${msg.hudRetrigger ? ' (banner rewritten)' : ''}${msg.hudBig ? ' (banner)' : ''}`
             : `colorDelta ${msg.colorDelta ?? 'n/a'}`),
       );
       if (paused || stopped) return;
@@ -1036,24 +1061,18 @@ export async function startCapture(
       }
       // 261204: a loud moment while the player is talking is theirs to
       // react to; her line would land on top of them or ahead of her answer.
-      // Their own line's grid is taken as they finish (261213), so what
-      // happened is in it.
-      if (floor.holding()) {
-        console.log(`[backseat] ${msg.reason} jolt dropped: the player is talking`);
-        return;
-      }
-      if (msg.reason === 'hud') eventLooks.hud();
+      // 261213c (QA3): so the look WAITS for them (the floor is part of
+      // eventLooks' gap) instead of being dropped: on speakers the mic opens
+      // every few seconds, and dropping lost every kill and death of a match.
+      // Their own line cancels it (it has its own grid).
+      if (msg.reason === 'hud') eventLooks.hud({ block: msg.hudBlock, big: msg.hudBig === true });
       else eventLooks.gain();
     }
   };
 
   /** 261213: one event look (eventLooks.ts decides when). */
-  const eventLook = (reason: EventLookReason, eventAt: number): boolean => {
+  const eventLook = (reason: EventLookReason, eventAt: number, info: EventLookInfo): boolean => {
     if (paused || stopped) return false;
-    if (floor.holding()) {
-      console.log(`[backseat] ${reason} look dropped: the player is talking`);
-      return false;
-    }
     void (async () => {
       // On a gain jolt the transcript is literally what the loud thing said.
       const { grid, transcript } = await look();
@@ -1063,21 +1082,34 @@ export async function startCapture(
       }
       if (paused || stopped) return;
       // 261213b: the player started talking while the grid was being made.
+      // 261213c: look again once they are done (eventLooks.refused).
       if (floor.holding()) {
-        console.log(`[backseat] ${reason} look dropped: the player started talking`);
+        console.log(`[backseat] ${reason} look waits: the player started talking`);
+        eventLooks.refused();
         return;
       }
-      const outcome = await sendTick('jolt', grid, { joltReason: reason, eventAt, transcript });
+      const outcome = await sendTick('jolt', grid, {
+        joltReason: reason,
+        eventAt,
+        transcript,
+        ...(info.big ? { eventBig: true } : {}),
+      });
       // 261213b: deferred, not lost (eventLooks.ts).
       if (outcome === 'busy') eventLooks.refused();
+      // 261213c: nothing worth saying about what appeared there (a subtitle,
+      // a pickup toast): the HUD arm leaves that region alone for a while.
+      else if (outcome === 'silent' && reason === 'hud' && info.blocks.length) {
+        worker.postMessage({ type: 'hud-routine', blocks: info.blocks });
+      }
     })();
     return true;
   };
   const eventLooks = createEventLooks({
     onLook: eventLook,
     // Main's base gap for events, mirrored: the look waits it out instead of
-    // being turned away.
-    gapLeftMs: () => MIN_SPEAK_GAP_MS - (Date.now() - lastSpokeLocalAt),
+    // being turned away. 261213c: and the player, while they have the floor.
+    gapLeftMs: () =>
+      Math.max(MIN_SPEAK_GAP_MS - (Date.now() - lastSpokeLocalAt), floor.holding() ? PLAYER_HOLD_RECHECK_MS : 0),
     log: (line) => console.log(`[backseat] ${line}`),
   });
 
@@ -1339,7 +1371,8 @@ export async function startCapture(
     },
     setPlayerSpeaking: (on: boolean) => floor.setSpeaking(on),
     lastUserLineAt: () => floor.lastUserLineAt(),
-    playerHasFloor: () => floor.holding(),
+    playerHasFloor: () => floor.talking(),
+    noteNoWords: () => floor.noteNoWords(),
     noteSpoke: (quietExtraMs = 0) => {
       lastSpokeLocalAt = Date.now();
       quietExtra = Math.max(0, quietExtraMs);

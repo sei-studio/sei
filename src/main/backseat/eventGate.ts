@@ -16,11 +16,25 @@
  * countsTowardEventCap). Idle looks and ordinary switches keep the backoff
  * unchanged. Pure, so the tests and the QA replay share it.
  */
-import { EVENT_LINES_MAX, EVENT_WINDOW_MS, MIN_SPEAK_GAP_MS, quietExtraMs, type BackseatTick } from '../../shared/backseatIpc';
+import {
+  EVENT_DEFER_MAX_MS,
+  EVENT_LINES_MAX,
+  EVENT_WINDOW_MS,
+  MIN_SPEAK_GAP_MS,
+  quietExtraMs,
+  type BackseatTick,
+} from '../../shared/backseatIpc';
 
-export function isEventTick(tick: Pick<BackseatTick, 'kind' | 'joltReason' | 'fastSwitch'>): boolean {
+type GateTick = Pick<BackseatTick, 'kind' | 'joltReason' | 'fastSwitch' | 'bigSwitch' | 'eventBig'>;
+
+const isFastSwitch = (tick: GateTick): boolean => tick.joltReason === 'switch' && tick.fastSwitch === true;
+/** 261213c (QA3 R3): a change on the full dwell that is news, not scenery
+ *  (switchDwell.isBigChange). */
+const isBigSwitch = (tick: GateTick): boolean => tick.joltReason === 'switch' && tick.bigSwitch === true;
+
+export function isEventTick(tick: GateTick): boolean {
   if (tick.kind !== 'jolt') return false;
-  return tick.joltReason === 'gain' || tick.joltReason === 'hud' || (tick.joltReason === 'switch' && tick.fastSwitch === true);
+  return tick.joltReason === 'gain' || tick.joltReason === 'hud' || isFastSwitch(tick) || isBigSwitch(tick);
 }
 
 /**
@@ -29,12 +43,25 @@ export function isEventTick(tick: Pick<BackseatTick, 'kind' | 'joltReason' | 'fa
  * the cap up and the victory screen after it went unremarked (0/3). A cut is
  * rare by construction (switchDwellFor needs 10 s of calm before it).
  */
-export function countsTowardEventCap(tick: Pick<BackseatTick, 'kind' | 'joltReason' | 'fastSwitch'>): boolean {
-  return isEventTick(tick) && !(tick.joltReason === 'switch' && tick.fastSwitch === true);
+export function countsTowardEventCap(tick: GateTick): boolean {
+  return isEventTick(tick) && !isFastSwitch(tick);
 }
 
-/** `busy`: refused only for time (the base gap), so the same event may be
- *  sent again once it opens. A capped event is not busy, it is dropped. */
+/**
+ * 261213c (QA3 must-fix 2): how many recent event lines a tick may find and
+ * still go ahead. Subtitles, tooltips and pickup toasts used the allowance up
+ * and the death or the new quest behind them was turned away. A small event
+ * (a sound, a HUD change that is not a banner) may use all but the last
+ * slot; that one is kept for a banner (eventBig) or a scene change
+ * (bigSwitch). A hard cut does not count at all.
+ */
+export function eventLineLimit(tick: GateTick): number {
+  return (tick.joltReason === 'hud' && tick.eventBig === true) || isBigSwitch(tick) ? EVENT_LINES_MAX : EVENT_LINES_MAX - 1;
+}
+
+/** `busy`: refused only for time, so the same event may be sent again soon:
+ *  inside the base gap, or (261213c) capped while a slot frees up within
+ *  EVENT_DEFER_MAX_MS (the renderer keeps an event that long). */
 export type GapVerdict = { ok: true } | { ok: false; why: string; busy: boolean };
 
 /**
@@ -42,7 +69,7 @@ export type GapVerdict = { ok: true } | { ok: false; why: string; busy: boolean 
  * recent event ticks produced a spoken line (any order; old ones are ignored).
  */
 export function speakGapVerdict(
-  tick: Pick<BackseatTick, 'kind' | 'joltReason' | 'fastSwitch'>,
+  tick: GateTick,
   now: number,
   lastSpokeAt: number,
   unansweredLines: number,
@@ -55,8 +82,17 @@ export function speakGapVerdict(
       return { ok: false, why: `spoke ${(since / 1000).toFixed(1)}s ago, event gap ${MIN_SPEAK_GAP_MS / 1000}s`, busy: true };
     }
     if (!countsTowardEventCap(tick)) return { ok: true };
-    const recent = eventLineTimes.filter((t) => now - t < EVENT_WINDOW_MS).length;
-    if (recent >= EVENT_LINES_MAX) return { ok: false, why: `${recent} event lines in the last ${EVENT_WINDOW_MS / 1000}s`, busy: false };
+    const recent = eventLineTimes.filter((t) => now - t < EVENT_WINDOW_MS).sort((a, b) => a - b);
+    const limit = eventLineLimit(tick);
+    if (recent.length >= limit) {
+      // The slot frees when enough of the oldest lines leave the window.
+      const freesIn = recent[recent.length - limit] + EVENT_WINDOW_MS - now;
+      return {
+        ok: false,
+        why: `${recent.length} event lines in the last ${EVENT_WINDOW_MS / 1000}s (limit ${limit}, frees in ${(freesIn / 1000).toFixed(1)}s)`,
+        busy: freesIn <= EVENT_DEFER_MAX_MS,
+      };
+    }
     return { ok: true };
   }
   const gapMs = MIN_SPEAK_GAP_MS + quietExtraMs(unansweredLines);

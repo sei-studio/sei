@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createHudState,
   decideHud,
+  markHudRoutine,
   HUD_DETAIL_H as DH,
   HUD_DETAIL_W as DW,
   HUD_THUMB_H as H,
@@ -97,9 +98,12 @@ function runDetailed(
 }
 
 describe('HUD arm, second pass (261213b)', () => {
-  it('a hover highlight hopping between nearby slots goes quiet after a few fires', () => {
+  // 261213c (QA3 R6): 45 s rather than 90 (ten hops is already past the
+  // churn limit) and an explicit timeout: at 90 s it took close to vitest's
+  // 5 s default under a loaded full run and failed now and then.
+  it('a hover highlight hopping between nearby slots goes quiet after a few fires', { timeout: 20_000 }, () => {
     const slots = [8, 16, 24, 16];
-    const fires = run(90, (t) => frame(sway(t), t >= 5 ? [{ x: slots[Math.floor(t / 4) % 4], y: 30, w: 7, h: 5, v: 240 }] : []));
+    const fires = run(45, (t) => frame(sway(t), t >= 5 ? [{ x: slots[Math.floor(t / 4) % 4], y: 30, w: 7, h: 5, v: 240 }] : []));
     expect(fires.length).toBeGreaterThan(0);
     expect(fires.length).toBeLessThanOrEqual(3);
   });
@@ -122,5 +126,32 @@ describe('HUD arm, second pass (261213b)', () => {
   it('a still banner over a swaying scene does not re-fire', () => {
     const out = runDetailed(22, (t) => ({ box: t >= 10 ? banner : null, text: 0 }));
     expect(out).toHaveLength(1);
+  });
+
+  it('marks a wide box as a banner, and a subtitle line or a corner toast as not (261213c)', () => {
+    const subtitle = { x: 12, y: 31, w: 40, h: 4, v: 250 };
+    const corner = { x: 50, y: 4, w: 10, h: 5, v: 250 };
+    const big = (box: typeof banner) => runDetailed(16, (t) => ({ box: t >= 10 ? box : null, text: 0 }));
+    expect(big(banner).map((f) => f.r.big === true)).toEqual([true]);
+    expect(big(subtitle).map((f) => f.r.big === true)).toEqual([false]);
+    expect(big(corner).map((f) => f.r.big === true)).toEqual([false]);
+  });
+
+  it('does not fire again where a look found nothing worth saying (261213c)', () => {
+    const st = createHudState();
+    const line = (n: number) => ({ x: 12, y: 31, w: 40, h: 4, v: n % 2 ? 250 : 30 });
+    const fires: number[] = [];
+    for (let i = 0; i < 400; i++) {
+      const t = i / 10;
+      // A new subtitle line every 8 s from t=10.
+      const box = t >= 10 ? line(Math.floor((t - 10) / 8)) : null;
+      const r = decideHud(st, i * 100, frame(sway(t), box ? [box] : []), detailFrame(sway(t), box, 0));
+      if (r) {
+        fires.push(Math.floor(t));
+        // The look at the first one came back silent.
+        if (fires.length === 1) markHudRoutine(st, r.block, i * 100);
+      }
+    }
+    expect(fires).toEqual([10]);
   });
 });

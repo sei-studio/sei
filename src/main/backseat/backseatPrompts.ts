@@ -277,7 +277,8 @@ export const BACKSEAT_CONTRACT = [
     'noticed earlier, or tell them what this reminds you of. A quiet screen is the best moment to talk, ' +
     'not a reason not to. ' +
     'The short note that comes with each look tells you WHY you are looking. It is context for what ' +
-    'to talk about, never permission to skip a turn.',
+    'to talk about, never permission to skip a turn, unless the note itself tells you when to reply ' +
+    'with (silence).',
 
   'REPEATING YOURSELF. This is the one thing that can actually go wrong now that you speak every ' +
     'time. Your recent lines are in the conversation above; read them before you answer, and ' +
@@ -338,6 +339,11 @@ export const BACKSEAT_CONTRACT = [
  * (2/5) and a spectated teammate's kills credited to the player. Plain and
  * positive: it says how to tell, from the counters and labels on screen.
  */
+/** 261213c (QA3 R4): on a user turn. */
+export const SPECTATING_NOTE =
+  'If the screen says they are spectating or watching someone, the counters on it belong to that ' +
+  'person, not to them. ';
+
 export const WHOSE_EVENT =
   'Before you react to a kill, a death or a score, work out from the screen whose it is. ' +
   "Their own counters (kill count, health, placement) and the labels tell you. A kill is theirs when " +
@@ -604,6 +610,27 @@ export function endAtLastSentence(text: string): string {
 }
 
 /**
+ * 261213c (QA3 R7): drop sentences where the model talks to itself about the
+ * opener note instead of to the player ("Hm, I need a different opener.",
+ * "Start with a different word than before."). Seen twice in 26 replays, both
+ * in lines cut at the look cap: the model wrote a line, noticed it began with
+ * a word openerNote had just listed, said so out loud, and began again, and
+ * the cap cut the second attempt. The first attempt is a whole line, so it is
+ * what stays. Matches only wording about openers and first words, which no
+ * line to a player needs.
+ */
+const META_SENTENCE =
+  /\b(?:(?:a |an )?(?:different|another|new|other) (?:opener|opening word|first word|word to start)|start (?:this|it|the line|with) (?:one )?(?:with )?(?:a )?different word|start with something else)\b/i;
+
+export function dropMetaSentences(text: string): string {
+  const parts = text.match(/[^.!?]+(?:[.!?]+["')\]]*|$)\s*/g);
+  if (!parts) return text;
+  const kept = parts.filter((p) => !META_SENTENCE.test(p));
+  if (kept.length === parts.length) return text;
+  return kept.join('').trim();
+}
+
+/**
  * Strip the dashes the contract asks the model not to write.
  *
  * Asking does not work. "Do not use em dashes" has been in HOW YOU TALK since
@@ -782,6 +809,11 @@ export function tickNote(args: {
       // memory into the answer, and later looks then read that back as fact.
       'frames or images, and without describing the rest of the screen to them. Your notes about their ' +
       'real life are not on this screen unless they say so. ' +
+      // 261213c (QA3 R4): asked "how many kills did I get" while spectating,
+      // the answer read the watched player's counter off the last frame.
+      // The grid still reaches back past their death (GRID_OFFSETS_S), so
+      // their own numbers are in it to find.
+      SPECTATING_NOTE +
       `${gap} Do not mention this note.]`
     );
   }
@@ -815,13 +847,19 @@ export function tickNote(args: {
   // stayed: a kill banner, a loot toast, a level-up card, an alert. The
   // detector knows only that a region changed and held, so the note points at
   // what is new in the last frame without claiming what it is.
+  // 261213c (QA3 must-fix 2): the one look that may pass with (silence). It
+  // used to be told to talk about where they are instead, so every subtitle
+  // line and pickup toast became a line, used up the event allowance, and the
+  // kill or quest banner behind them was turned away. A silent look costs no
+  // allowance, and the renderer leaves that region alone for a while.
   if (args.kind === 'jolt' && args.joltReason === 'hud') {
     return (
       `[System note, not the player speaking: something just appeared on part of their screen and ` +
       `stayed, so something probably just happened. Here are the last few seconds.${prev} Compare the ` +
       `last frame with the ones before it and work out in your head what is new and what it means for ` +
-      `them. ${WHOSE_EVENT} Out loud, say only your piece about it.${extras} If what is new is something routine, like ` +
-      `a subtitle or a tooltip, say what you think of where they are instead. ` +
+      `them. ${WHOSE_EVENT} Out loud, say only your piece about it.${extras} If all that is new is something routine, ` +
+      `like a subtitle line, a tooltip, an item pickup or a chat or stream message, reply with exactly (silence) ` +
+      `and nothing else; it is never shown or spoken. ` +
       `${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
     );
   }

@@ -4,6 +4,7 @@ import {
   BACKSEAT_LOOK_MAX_TOKENS,
   BACKSEAT_MEMORY_NOTE,
   backseatMaxTokens,
+  dropMetaSentences,
   endAtLastSentence,
   recentOpeners,
   fenceSafe,
@@ -149,6 +150,21 @@ describe('tickNote: the newest frame is the present (261213)', () => {
     expect(n).toContain('something just appeared on part of their screen');
     expect(n).toContain('Compare the last frame with the ones before it');
     expect(n).toContain(LINE_LENGTH_REMINDER);
+  });
+
+  it('lets a HUD look pass on something routine, and only a HUD look (261213c, QA3 must-fix 2)', () => {
+    expect(tickNote({ ...base, kind: 'jolt', joltReason: 'hud' })).toContain('reply with exactly (silence)');
+    for (const n of [
+      tickNote({ ...base, kind: 'jolt', joltReason: 'gain' }),
+      tickNote({ ...base, kind: 'idle' }),
+      tickNote({ ...base, kind: 'jolt', joltReason: 'switch', sinceSwitchS: 3 }),
+    ])
+      expect(n).not.toContain('(silence)');
+    expect(BACKSEAT_CONTRACT).toContain('unless the note itself tells you when to reply with (silence)');
+  });
+
+  it('tells a user turn that a spectated player\'s counters are not theirs (261213c, QA3 R4)', () => {
+    expect(tickNote({ ...base, kind: 'user' })).toContain('the counters on it belong to that person, not to them');
   });
 
   it('tells a fast switch that every frame is from after the change (261213b, QA2 R2)', () => {
@@ -532,6 +548,26 @@ describe('Haiku 5.5 tuning (261010)', () => {
     // The player's own turn and the first look never carry it.
     expect(tickNote({ ...base, kind: 'user', recentOpeners: ['ok', 'ok'] })).not.toContain('Your last lines started');
     expect(tickNote({ ...base, kind: 'start', recentOpeners: ['ok', 'ok'] })).not.toContain('Your last lines started');
+  });
+});
+
+describe('dropMetaSentences (261213c, QA3 R7)', () => {
+  it('drops the model talking to itself about its opener, keeping the line', () => {
+    expect(dropMetaSentences("Wolves slain went from 7 to 8, so that one's yours. Start with a different word than before")).toBe(
+      "Wolves slain went from 7 to 8, so that one's yours.",
+    );
+    expect(dropMetaSentences('Okay so take cover, love... Hm, I need a different opener')).toBe('Okay so take cover, love...');
+    expect(dropMetaSentences('Let me start this one with a different word. Nice kill!')).toBe('Nice kill!');
+  });
+
+  it('leaves ordinary lines alone, openers in games included', () => {
+    for (const t of [
+      'That opener was brutal, nice play.',
+      'Try a different route next time. The left one is open!',
+      'Ooh, a new word unlocked? What does it say.',
+      'Start with the bow, then switch.',
+    ])
+      expect(dropMetaSentences(t)).toBe(t);
   });
 });
 

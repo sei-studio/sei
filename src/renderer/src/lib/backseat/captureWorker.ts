@@ -75,6 +75,7 @@ import {
   HUD_DETAIL_W,
   HUD_THUMB_H,
   HUD_THUMB_W,
+  markHudRoutine,
   resetHudState,
   toGrey,
 } from './hudSignal';
@@ -336,6 +337,7 @@ async function onFrame(frame: VideoFrame): Promise<void> {
         hudBar: round3n(hit.bar),
         hudBlock: hit.block,
         ...(hit.retrigger ? { hudRetrigger: true } : {}),
+        ...(hit.big ? { hudBig: true } : {}),
       });
     }
   }
@@ -511,6 +513,7 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
     | { type: 'composite'; requestId: string; anchorAt?: number | null; notBefore?: number | null }
     | { type: 'pin' }
     | { type: 'unpin' }
+    | { type: 'hud-routine'; blocks: number[] }
     | { type: 'stop' };
 
   if (msg.type === 'start') {
@@ -539,6 +542,12 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
   }
   if (msg.type === 'unpin') {
     pinned = null;
+    return;
+  }
+  // 261213c: a HUD look at these regions found nothing worth saying.
+  if (msg.type === 'hud-routine') {
+    const now = Date.now();
+    for (const b of msg.blocks) markHudRoutine(hud, b, now);
     return;
   }
   if (msg.type === 'stop') {

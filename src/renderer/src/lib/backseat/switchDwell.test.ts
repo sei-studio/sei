@@ -1,6 +1,6 @@
 /** The switch dwell (260806): fire once, dwellMs after the LAST change. */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createSwitchDwell, FAST_SWITCH_DWELL_MS, switchDwellFor } from './switchDwell';
+import { createSwitchDwell, FAST_SWITCH_DWELL_MS, isBigChange, switchDwellFor } from './switchDwell';
 
 describe('createSwitchDwell', () => {
   beforeEach(() => vi.useFakeTimers());
@@ -66,5 +66,19 @@ describe('switchDwellFor (261213, QA R6)', () => {
     expect(switchDwellFor(0.6, 0.35, 60_000, 6_000).fast).toBe(false);
     expect(switchDwellFor(0.6, 0.18, 4_000, 6_000).fast).toBe(false);
     expect(switchDwellFor(null, null, 60_000, 6_000)).toEqual({ dwellMs: 6_000, fast: false });
+  });
+});
+
+describe('isBigChange (261213c, QA3 R3)', () => {
+  it('a change out of a calm stretch is news, whatever its size', () => {
+    expect(isBigChange(0.22, 0.15, 22_000)).toBe(true); // full time after a quiet spell of play
+    expect(isBigChange(0.22, 0.15, 4_000)).toBe(false); // the next clip in a scrolled feed
+  });
+  it('so is a change as big as a hard cut, however soon', () => {
+    expect(isBigChange(0.6, 0.2, 3_000)).toBe(true);
+    expect(isBigChange(0.5, 0.3, 3_000)).toBe(false); // under twice the bar
+  });
+  it('needs a colour reading', () => {
+    expect(isBigChange(null, 0.2, 60_000)).toBe(false); // a label change
   });
 });

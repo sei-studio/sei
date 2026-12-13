@@ -112,6 +112,18 @@ const HUD_DETAIL_TRACE_MS = HUD_LOOKBACK_MS + HUD_SETTLE_MS + 400;
 export const HUD_REVERT_MS = 30_000;
 /** How many recent fires the revert check remembers. */
 const HUD_FIRES_KEPT = 4;
+/**
+ * 261213c (QA3 must-fix 2): a region whose look came back with nothing to say
+ * (a subtitle line, a pickup toast, a tooltip: the model answered silence) is
+ * routine for this long, and a fire within HUD_ROUTINE_RADIUS blocks of it is
+ * not looked at. Saves the model call and the event allowance both.
+ */
+export const HUD_ROUTINE_MS = 180_000;
+export const HUD_ROUTINE_RADIUS = 1;
+/** A fire's box this many block columns wide or more, centred away from the
+ *  bottom row and the top strip, reads as a banner (a kill, a win, a new
+ *  quest) rather than a subtitle line or a corner toast (fireBox). */
+export const HUD_BIG_MIN_COLS = 3;
 /** Thumbnails kept: the lookback plus slack. */
 const HUD_TRACE_MS = HUD_LOOKBACK_MS + 600;
 
@@ -128,6 +140,8 @@ export interface HudState {
   /** 261213b: grey HUD_DETAIL_W x HUD_DETAIL_H frames, for the banner watch. */
   detailTrace: Array<[number, Uint8Array]>;
   watch: HudWatch | null;
+  /** 261213c: regions whose last look found nothing worth saying. */
+  routine: Array<{ block: number; until: number }>;
 }
 
 /** 261213b: the region of the last fire, watched for its text changing. */
@@ -146,10 +160,12 @@ export interface HudWatch {
   thumbBefore: Uint8ClampedArray;
   thumbAfter: Uint8ClampedArray;
   refires: number;
+  /** 261213c: the box reads as a banner (HUD_BIG_MIN_COLS). */
+  big: boolean;
 }
 
 export function createHudState(): HudState {
-  return { trace: [], scoreTrace: [], lastFireAt: -Infinity, fires: [], churn: [], detailTrace: [], watch: null };
+  return { trace: [], scoreTrace: [], lastFireAt: -Infinity, fires: [], churn: [], detailTrace: [], watch: null, routine: [] };
 }
 
 /** Empty a state in place (the worker's stop). */
@@ -160,7 +176,25 @@ export function resetHudState(st: HudState): void {
   st.churn.length = 0;
   st.detailTrace.length = 0;
   st.watch = null;
+  st.routine.length = 0;
   st.lastFireAt = -Infinity;
+}
+
+/** 261213c: the look at this fire found it routine (see HUD_ROUTINE_MS). */
+export function markHudRoutine(st: HudState, block: number, now: number): void {
+  st.routine = st.routine.filter((r) => r.until > now && r.block !== block);
+  st.routine.push({ block, until: now + HUD_ROUTINE_MS });
+}
+
+function isRoutine(st: HudState, now: number, block: number): boolean {
+  const c = block % HUD_BLOCK_COLS;
+  const r = Math.floor(block / HUD_BLOCK_COLS);
+  return st.routine.some(
+    (x) =>
+      x.until > now &&
+      Math.abs((x.block % HUD_BLOCK_COLS) - c) <= HUD_ROUTINE_RADIUS &&
+      Math.abs(Math.floor(x.block / HUD_BLOCK_COLS) - r) <= HUD_ROUTINE_RADIUS,
+  );
 }
 
 /** RGBA to the grey detail frame the banner watch reads. */
@@ -262,6 +296,8 @@ export interface HudReading {
   bar: number;
   /** 261213b: a re-fire from the banner watch (the text in the box changed). */
   retrigger?: boolean;
+  /** 261213c: the changed box reads as a banner, not a subtitle or a toast. */
+  big?: boolean;
 }
 
 /**
@@ -365,12 +401,13 @@ export function decideHud(
     st.lastFireAt = now;
     st.fires.push({ at: now, before: r.before, after: thumb });
     while (st.fires.length > HUD_FIRES_KEPT) st.fires.shift();
-    if (isChurn(st, now, r.block)) {
+    if (isChurn(st, now, r.block) || isRoutine(st, now, r.block)) {
       st.watch = null;
       return null;
     }
-    st.watch = detail ? startWatch(st, now, thumb, r.before, r.block, detail) : null;
-    return { score: r.score, block: r.block, fraction: r.fraction, bar: r.bar };
+    const box = fireBox(thumb, r.before, r.block);
+    st.watch = detail ? startWatch(st, now, thumb, r.before, r.block, detail, box) : null;
+    return { score: r.score, block: r.block, fraction: r.fraction, bar: r.bar, ...(box.big ? { big: true } : {}) };
   }
   if (st.watch && detail) return watchStep(st, now, thumb, detail, r.fraction);
   return null;
@@ -436,19 +473,15 @@ function rectDistance(a: Uint8Array, b: Uint8Array, x0: number, y0: number, x1: 
   return n ? sum / (n * 255) : 0;
 }
 
-/** The fire's region: every block that changed at least half as much as the
- *  firing one (a banner spans several), in detail pixels. */
-function startWatch(
-  st: HudState,
-  now: number,
+/** The fire's region in blocks: every touching block that changed at least
+ *  half as much as the firing one (a banner spans several). Grown from the
+ *  firing block: the banner, not every other thing that moved (a kill
+ *  counter in the far corner would stretch the box over the scene). */
+function fireBox(
   thumb: Uint8ClampedArray,
   before: Uint8ClampedArray,
   block: number,
-  detail: Uint8Array,
-): HudWatch {
-  // Grown from the firing block through touching blocks that changed at
-  // least half as much: the banner, not every other thing that moved (a
-  // kill counter in the far corner would stretch the box over the scene).
+): { c0: number; r0: number; c1: number; r1: number; big: boolean } {
   const top = blockDistance(thumb, before, block);
   let c0 = block % HUD_BLOCK_COLS;
   let r0 = Math.floor(block / HUD_BLOCK_COLS);
@@ -476,6 +509,25 @@ function startWatch(
       }
     }
   }
+  // A banner: wide, and centred neither in the bottom row (where subtitle
+  // lines sit, one or two lines reaching up into the row above) nor in the
+  // top strip (tickers, objective bars). A corner toast is too narrow.
+  const mid = (r0 + r1) / 2;
+  const big = c1 - c0 + 1 >= HUD_BIG_MIN_COLS && mid >= 0.5 && mid < HUD_BLOCK_ROWS - 1.5;
+  return { c0, r0, c1, r1, big };
+}
+
+/** The banner watch over the fire's box, in detail pixels. */
+function startWatch(
+  st: HudState,
+  now: number,
+  thumb: Uint8ClampedArray,
+  before: Uint8ClampedArray,
+  block: number,
+  detail: Uint8Array,
+  box: { c0: number; r0: number; c1: number; r1: number; big: boolean },
+): HudWatch {
+  const { c0, r0, c1, r1 } = box;
   const bw = HUD_DETAIL_W / HUD_BLOCK_COLS;
   const bh = HUD_DETAIL_H / HUD_BLOCK_ROWS;
   return {
@@ -490,6 +542,7 @@ function startWatch(
     thumbBefore: before,
     thumbAfter: thumb,
     refires: 0,
+    big: box.big,
   };
 }
 
@@ -563,5 +616,5 @@ function watchStep(
   w.until = now + HUD_WATCH_MS;
   w.after = detail;
   w.refires++;
-  return { score: best, block: w.block, fraction, bar: HUD_RETRIGGER_BAR, retrigger: true };
+  return { score: best, block: w.block, fraction, bar: HUD_RETRIGGER_BAR, retrigger: true, ...(w.big ? { big: true } : {}) };
 }

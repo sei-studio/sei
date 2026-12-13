@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { countsTowardEventCap, isEventTick, speakGapVerdict } from './eventGate';
-import { EVENT_LINES_MAX, EVENT_WINDOW_MS, MIN_SPEAK_GAP_MS, quietExtraMs } from '../../shared/backseatIpc';
+import { countsTowardEventCap, eventLineLimit, isEventTick, speakGapVerdict } from './eventGate';
+import { EVENT_DEFER_MAX_MS, EVENT_LINES_MAX, EVENT_WINDOW_MS, MIN_SPEAK_GAP_MS, quietExtraMs } from '../../shared/backseatIpc';
 
 const now = 1_000_000;
 const gain = { kind: 'jolt' as const, joltReason: 'gain' as const };
@@ -8,10 +8,12 @@ const hud = { kind: 'jolt' as const, joltReason: 'hud' as const };
 const idle = { kind: 'idle' as const };
 const slowSwitch = { kind: 'jolt' as const, joltReason: 'switch' as const };
 const fastSwitch = { kind: 'jolt' as const, joltReason: 'switch' as const, fastSwitch: true };
+const bigSwitch = { kind: 'jolt' as const, joltReason: 'switch' as const, bigSwitch: true };
+const banner = { kind: 'jolt' as const, joltReason: 'hud' as const, eventBig: true };
 
 describe('speak gap for event ticks (261213, QA R3-R5)', () => {
   it('classifies events', () => {
-    expect([gain, hud, fastSwitch].map(isEventTick)).toEqual([true, true, true]);
+    expect([gain, hud, fastSwitch, bigSwitch, banner].map(isEventTick)).toEqual([true, true, true, true, true]);
     expect([idle, slowSwitch, { kind: 'user' as const }].map(isEventTick)).toEqual([false, false, false]);
   });
 
@@ -21,7 +23,7 @@ describe('speak gap for event ticks (261213, QA R3-R5)', () => {
     const spoke = now - 15_000;
     expect(speakGapVerdict(idle, now, spoke, 6, []).ok).toBe(false);
     expect(speakGapVerdict(slowSwitch, now, spoke, 6, []).ok).toBe(false);
-    for (const t of [gain, hud, fastSwitch]) expect(speakGapVerdict(t, now, spoke, 6, []).ok).toBe(true);
+    for (const t of [gain, hud, fastSwitch, bigSwitch]) expect(speakGapVerdict(t, now, spoke, 6, []).ok).toBe(true);
   });
 
   it('an event still waits the base gap, and is told to come back (261213b)', () => {
@@ -32,13 +34,28 @@ describe('speak gap for event ticks (261213, QA R3-R5)', () => {
   it('caps event lines per window, so a firefight is not a commentary', () => {
     const recent = Array.from({ length: EVENT_LINES_MAX }, (_, i) => now - 10_000 * (i + 1));
     expect(speakGapVerdict(hud, now, now - 10_000, 0, recent).ok).toBe(false);
+    expect(speakGapVerdict(banner, now, now - 10_000, 0, recent).ok).toBe(false);
     const old = recent.map((t) => t - EVENT_WINDOW_MS);
     expect(speakGapVerdict(hud, now, now - 10_000, 0, old).ok).toBe(true);
   });
 
-  it('a capped or backed-off tick is turned away for good, not deferred', () => {
-    const recent = Array.from({ length: EVENT_LINES_MAX }, (_, i) => now - 10_000 * (i + 1));
-    expect(speakGapVerdict(hud, now, now - 10_000, 0, recent)).toMatchObject({ ok: false, busy: false });
+  it('keeps the last slot for a banner (261213c, QA3 must-fix 2)', () => {
+    expect(eventLineLimit(banner)).toBe(EVENT_LINES_MAX);
+    expect([hud, gain].map(eventLineLimit)).toEqual([EVENT_LINES_MAX - 1, EVENT_LINES_MAX - 1]);
+    const recent = Array.from({ length: EVENT_LINES_MAX - 1 }, (_, i) => now - 10_000 * (i + 1));
+    expect(speakGapVerdict(hud, now, now - 10_000, 0, recent).ok).toBe(false);
+    expect(speakGapVerdict(gain, now, now - 10_000, 0, recent).ok).toBe(false);
+    expect(speakGapVerdict(banner, now, now - 10_000, 0, recent).ok).toBe(true);
+  });
+
+  it('a capped event is told to come back when a slot frees soon, and dropped when not', () => {
+    // The oldest counted line leaves the window in 5 s: worth waiting for.
+    const soon = [now - EVENT_WINDOW_MS + 5_000, ...Array.from({ length: EVENT_LINES_MAX - 2 }, (_, i) => now - 20_000 - i * 1_000)];
+    expect(speakGapVerdict(hud, now, now - 10_000, 0, soon)).toMatchObject({ ok: false, busy: true });
+    // In 40 s: longer than the renderer keeps an event.
+    const late = [now - EVENT_WINDOW_MS + EVENT_DEFER_MAX_MS + 30_000, ...Array.from({ length: EVENT_LINES_MAX - 2 }, (_, i) => now - 10_000 - i * 1_000)];
+    expect(speakGapVerdict(hud, now, now - 10_000, 0, late)).toMatchObject({ ok: false, busy: false });
+    // A backed-off scheduled look is dropped for good.
     expect(speakGapVerdict(idle, now, now - 15_000, 6, [])).toMatchObject({ ok: false, busy: false });
   });
 
@@ -46,6 +63,12 @@ describe('speak gap for event ticks (261213, QA R3-R5)', () => {
     const recent = Array.from({ length: EVENT_LINES_MAX }, (_, i) => now - 10_000 * (i + 1));
     expect(speakGapVerdict(fastSwitch, now, now - 10_000, 0, recent).ok).toBe(true);
     expect(countsTowardEventCap(fastSwitch)).toBe(false);
+    // 261213c (QA3 R3): a scene change on the full dwell skips the backoff
+    // but counts, with the banner's allowance.
+    expect(countsTowardEventCap(bigSwitch)).toBe(true);
+    expect(eventLineLimit(bigSwitch)).toBe(EVENT_LINES_MAX);
+    expect(speakGapVerdict(bigSwitch, now, now - 10_000, 0, recent.slice(1)).ok).toBe(true);
+    expect(speakGapVerdict(bigSwitch, now, now - 10_000, 0, recent).ok).toBe(false);
     expect([gain, hud].map(countsTowardEventCap)).toEqual([true, true]);
     expect([idle, slowSwitch].map(countsTowardEventCap)).toEqual([false, false]);
   });

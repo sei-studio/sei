@@ -458,8 +458,12 @@ export const QUIET_MAX_EXTRA_MS = 60_000;
  * MIN_SPEAK_GAP_MS, and instead are capped at EVENT_LINES_MAX per
  * EVENT_WINDOW_MS so a busy fight cannot turn into a running commentary.
  * Idle looks and ordinary switches keep the backoff.
+ * 261213c (QA3): 4, of which a sound or a small HUD change may use 3 (the
+ * old cap) and the last is kept for a banner or a scene change
+ * (eventGate.eventLineLimit). With 2 for small events the replays lost kill
+ * counters behind a pickup toast and a death behind two kill lines.
  */
-export const EVENT_LINES_MAX = 3;
+export const EVENT_LINES_MAX = 4;
 export const EVENT_WINDOW_MS = 60_000;
 /** 261213: how long after a loudness spike the gain look is taken. The gain
  *  arm fires on the FIRST loud moment (the first shot of a burst), and the
@@ -712,6 +716,14 @@ export interface BackseatTick {
   /** 261213: on a 'switch' jolt, the change was a hard cut after a calm
    *  stretch and was looked at after the short dwell (switchDwellFor). */
   fastSwitch?: boolean;
+  /** 261213c: on a 'switch' jolt, a change that is news, not scenery, on the
+   *  full dwell (switchDwell.isBigChange). No quiet backoff; counts toward
+   *  the event allowance with a banner's limit (eventGate.ts). */
+  bigSwitch?: boolean;
+  /** 261213c: on a 'hud' jolt, the changed box reads as a banner (a kill, a
+   *  win, a new quest) rather than a subtitle or a corner toast. Main keeps
+   *  the last slot of the event allowance for it (eventGate.ts). */
+  eventBig?: boolean;
   /** 261213b: on an event tick, when the event was seen (the newest trigger
    *  of the burst, or the cut). Main uses it to tell a tick that has to wait
    *  ('busy') from one the line already being written covers: that line's
