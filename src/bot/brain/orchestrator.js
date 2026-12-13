@@ -6847,6 +6847,19 @@ function maybeWarnByteCap(loop, warned) {
         logger.info?.(`[sei/orch] talk-only turn on a step-wise provider — one more call for its next step (loop=${loop.id})`)
         continue
       }
+      // 261213 (quality pass 82): the actions-only retry armed above rides
+      // "the loop's next call", and with a world action that call comes (the
+      // tick, or the action's result). A turn that only wrote to memory
+      // (remember/forget, no say(), no end_loop) has no next call: the loop
+      // ended here and the line went unanswered although the log said it was
+      // re-delivered. pass81 combat_night-02 A: "ok. stay close pls, im not
+      // moving from these flowers lol" got remember() alone and 20 s of
+      // silence. Such a turn gets that one call now, carrying the nudge.
+      if (!continueLoop && actionsOnlyNudge && actingTools.length === 0 &&
+          loop._unansweredNudgeText && !loop._spokeThisLoop && !loop.isTerminal) {
+        logger.info?.(`[sei/orch] player line answered with a memory write only — one more call for the reply (loop=${loop.id})`)
+        continue
+      }
       if (!continueLoop) return
     }
   }
