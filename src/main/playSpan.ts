@@ -19,6 +19,7 @@
  */
 import { DstSessionMessageSchema } from '../shared/dstIpc';
 import type { DstLivesProps } from './games/dontstarve/sessionLives';
+import type { SessionEndProps } from './sessionEnd';
 
 /** A span shorter than this whose bodies never talked writes no play row. */
 export const SILENT_ROW_MIN_MS = 30_000;
@@ -152,5 +153,25 @@ export function createPlaySpans(opts: { now?: () => number } = {}): PlaySpans {
       }
       return { activeMs, props, lives: sumLives(s.lives, lives), skipRow: silent && activeMs < SILENT_ROW_MIN_MS };
     },
+  };
+}
+
+/**
+ * 261213 (QA bug 1): the end of a span that was waiting for its world when
+ * the terminal status came. The world closed under the companion and never
+ * came back for it: the wait giving up (GAME_WORLD_NOT_OPEN), the rejoin
+ * backoff stopping (DST_WORLD_PAUSED) or a stop during the wait. That is the
+ * world closing, as it was recorded before the span outlived the wait, never
+ * a failed session. Its time ends where the wait began (PlaySpans.close).
+ * An app quit or account switch keeps its own reason (its own next-step
+ * route). null = not waiting, use the status's props.
+ */
+export function waitingSpanEnd(waiting: boolean, props: SessionEndProps): SessionEndProps | null {
+  if (!waiting) return null;
+  if (props.reason === 'app_quit' || props.reason === 'account_switch') return null;
+  return {
+    reason: 'world_closed',
+    rejoin_wait: true,
+    ...(props.reason !== 'world_closed' ? { wait_end: props.error_class ?? props.reason } : {}),
   };
 }

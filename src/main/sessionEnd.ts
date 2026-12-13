@@ -43,6 +43,12 @@ export interface SessionEndProps {
   kick_code?: string;
   /** 261130: the world closed and the companion went back to waiting to rejoin. */
   rejoin_wait?: boolean;
+  /**
+   * 261213: a DST session that ended while waiting for its world: how the
+   * wait ended (GAME_WORLD_NOT_OPEN = gave up, DST_WORLD_PAUSED = backoff
+   * stop, user_stop, ...). The reason stays world_closed.
+   */
+  wait_end?: string;
 }
 
 function isReason(r: unknown): r is SessionEndReason {
@@ -105,5 +111,6 @@ export function sessionEndProps(
  * clean exit does not. These also fire `bot_session_failed`.
  */
 export function isSessionFailure(status: BotStatus): boolean {
-  return status.kind === 'error' && status.transient !== true;
+  // 261213: a game left paused past the cap is the player's choice, not a failure.
+  return status.kind === 'error' && status.transient !== true && status.endReason !== 'world_paused';
 }

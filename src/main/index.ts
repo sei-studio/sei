@@ -136,7 +136,7 @@ import {
 } from './games/gameDashboardService';
 import { createMcSessionReporter } from './mcActionTelemetry';
 import { createDstLivesReporter } from './games/dontstarve/sessionLives';
-import { createPlaySpans } from './playSpan';
+import { createPlaySpans, waitingSpanEnd } from './playSpan';
 import { IpcChannel, lanHostWarning, forgeHostBlock, FORGE_HOST_BLOCKED, type LanState, type BotStatus, type LogBatch, type WizardProgressEvent, type ExpansionProgressEvent, type GenProgressEvent, type VisionCapability, type ChatMessage, type SpokenLineContext } from '../shared/ipc';
 // bootstrap()'s pre-window steps (261201, launch speed). Static on purpose so
 // bootstrap reaches createMainWindow without yielding to the event loop; see
@@ -1062,7 +1062,9 @@ function broadcastStatus(status: BotStatus): void {
     mcSessionReporter.settled(id);
     takeSessionDigest(id);
   } else if (status.kind === 'error' || status.kind === 'idle') {
-    closePlaySession(id, sessionEndProps(status, { accountTeardown: isAccountTeardownActive() }), isSessionFailure(status));
+    const props = sessionEndProps(status, { accountTeardown: isAccountTeardownActive() });
+    const ended = waitingSpanEnd(playSpans.waiting(id), props);
+    closePlaySession(id, ended ?? props, ended ? false : isSessionFailure(status));
     // 261011: a summon that never went live leaves no session to report; drop
     // any snapshot it posted so it cannot leak into the next session.
     mcSessionReporter.settled(id);

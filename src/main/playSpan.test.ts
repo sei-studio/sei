@@ -4,7 +4,9 @@
  * short session whose bodies never talked.
  */
 import { describe, expect, it } from 'vitest';
-import { SILENT_ROW_MIN_MS, createPlaySpans, sumLives } from './playSpan';
+import { SILENT_ROW_MIN_MS, createPlaySpans, sumLives, waitingSpanEnd } from './playSpan';
+import { isSessionFailure, sessionEndProps } from './sessionEnd';
+import type { BotStatus } from '../shared/ipc';
 
 function clock(t = 1_000_000) {
   return { now: () => t, advance: (ms: number) => { t += ms; }, at: () => t };
@@ -106,5 +108,35 @@ describe('createPlaySpans', () => {
     expect(sumLives(null, null)).toBeNull();
     expect(sumLives(null, { respawns: 1, deaths: 1 })).toEqual({ respawns: 1, deaths: 1 });
     expect(sumLives({ respawns: 1, deaths: 1, migrations: 2 }, { respawns: 0, deaths: 0 })).toEqual({ respawns: 1, deaths: 1, migrations: 2 });
+  });
+});
+
+describe('waitingSpanEnd (261213, QA bug 1)', () => {
+  const end = (status: BotStatus, waiting = true) => waitingSpanEnd(waiting, sessionEndProps(status));
+  const err = (error: string) => ({ kind: 'error', error, message: 'x', characterId: 'a', game: 'dontstarve' }) as BotStatus;
+
+  it('a world that never reopened, the backoff stop and a stop during the wait all end as world_closed, not failed', () => {
+    expect(end(err('GAME_WORLD_NOT_OPEN'))).toEqual({ reason: 'world_closed', rejoin_wait: true, wait_end: 'GAME_WORLD_NOT_OPEN' });
+    expect(end(err('DST_WORLD_PAUSED'))).toEqual({ reason: 'world_closed', rejoin_wait: true, wait_end: 'DST_WORLD_PAUSED' });
+    expect(end({ kind: 'idle', characterId: 'a', endReason: 'user_stop' } as BotStatus)).toEqual({ reason: 'world_closed', rejoin_wait: true, wait_end: 'user_stop' });
+  });
+
+  it('not waiting, or an app quit / account switch: the status decides', () => {
+    expect(end(err('GAME_WORLD_NOT_OPEN'), false)).toBeNull();
+    expect(waitingSpanEnd(true, { reason: 'app_quit' })).toBeNull();
+    expect(waitingSpanEnd(true, { reason: 'account_switch' })).toBeNull();
+    // Outside a wait an error still counts as a failure.
+    expect(isSessionFailure(err('GAME_WORLD_NOT_OPEN'))).toBe(true);
+  });
+
+  it('the span ended in the wait counts its time to the start of the wait', () => {
+    let t = 1_000;
+    const spans = createPlaySpans({ now: () => t });
+    spans.open('a');
+    t += 90_000;
+    spans.waitWorld('a');
+    t += 600_000; // the wait gives up 10 min later
+    expect(spans.waiting('a')).toBe(true);
+    expect(spans.close('a', 1_000).activeMs).toBe(90_000);
   });
 });
