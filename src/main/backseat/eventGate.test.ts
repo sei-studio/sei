@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { countsTowardEventCap, eventLineLimit, isEventTick, speakGapVerdict } from './eventGate';
-import { EVENT_DEFER_MAX_MS, EVENT_LINES_MAX, EVENT_WINDOW_MS, MIN_SPEAK_GAP_MS, quietExtraMs } from '../../shared/backseatIpc';
+import { countsTowardEventCap, eventLineLimit, isBigEvent, isEventTick, speakGapVerdict } from './eventGate';
+import { EVENT_DEFER_MAX_MS, EVENT_LINES_MAX, EVENT_SPEAK_GAP_MS, EVENT_WINDOW_MS, MIN_SPEAK_GAP_MS, quietExtraMs } from '../../shared/backseatIpc';
 
 const now = 1_000_000;
 const gain = { kind: 'jolt' as const, joltReason: 'gain' as const };
@@ -29,6 +29,26 @@ describe('speak gap for event ticks (261213, QA R3-R5)', () => {
   it('an event still waits the base gap, and is told to come back (261213b)', () => {
     const v = speakGapVerdict(hud, now, now - MIN_SPEAK_GAP_MS + 500, 0, []);
     expect(v).toMatchObject({ ok: false, busy: true });
+  });
+
+  it('a big event waits only the short gap after an ordinary line (261213d, QA4 must-fix 3)', () => {
+    expect([gain, banner, fastSwitch, bigSwitch].map(isBigEvent)).toEqual([true, true, true, true]);
+    expect([hud, slowSwitch, idle].map(isBigEvent)).toEqual([false, false, false]);
+    const spoke = now - EVENT_SPEAK_GAP_MS - 100;
+    for (const t of [gain, banner, fastSwitch, bigSwitch]) expect(speakGapVerdict(t, now, spoke, 0, []).ok).toBe(true);
+    // Inside the short gap, it is told to come back.
+    expect(speakGapVerdict(banner, now, now - EVENT_SPEAK_GAP_MS + 500, 0, [])).toMatchObject({ ok: false, busy: true });
+    // A small HUD change keeps the base gap.
+    expect(speakGapVerdict(hud, now, spoke, 0, [])).toMatchObject({ ok: false, busy: true });
+  });
+
+  it('two event lines back to back keep the base gap, so a firefight is not a running commentary', () => {
+    const spoke = now - EVENT_SPEAK_GAP_MS - 100;
+    // Her last line was itself an event line.
+    expect(speakGapVerdict(gain, now, spoke, 0, [spoke])).toMatchObject({ ok: false, busy: true });
+    expect(speakGapVerdict(gain, now, now - MIN_SPEAK_GAP_MS, 0, [now - MIN_SPEAK_GAP_MS]).ok).toBe(true);
+    // An older event line before an ordinary one does not count.
+    expect(speakGapVerdict(gain, now, spoke, 0, [spoke - 20_000]).ok).toBe(true);
   });
 
   it('caps event lines per window, so a firefight is not a commentary', () => {

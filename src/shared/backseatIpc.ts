@@ -421,6 +421,15 @@ export function nextIdleDelayMs(rand: () => number = Math.random): number {
  * A 'user' tick ignores it — being talked to always earns an answer.
  */
 export const MIN_SPEAK_GAP_MS = 8_000;
+/**
+ * 261213d (QA4 must-fix 3): a BIG event (a loud moment, a banner, a hard cut
+ * or a scene change) waits only this long after her last line. On the 8 s
+ * gap a kill right after a line was remarked 7.5-9.3 s late, long after the
+ * player had moved on. Only after a line that was not itself an event line:
+ * two event lines back to back keep MIN_SPEAK_GAP_MS (eventGate.eventGapMs),
+ * so a firefight is not a running commentary.
+ */
+export const EVENT_SPEAK_GAP_MS = 3_500;
 
 // ── Backing off when nobody answers (261103) ──────────────────────────────
 //

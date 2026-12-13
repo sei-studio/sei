@@ -35,6 +35,7 @@ import {
   EVENT_DEFER_MAX_MS,
   EVENT_RETRY_MS,
   MIN_SPEAK_GAP_MS,
+  EVENT_SPEAK_GAP_MS,
   nextIdleDelayMs,
   START_LOOK_MS,
   START_RETRY_DELAY_MS,
@@ -658,7 +659,7 @@ export async function startCapture(
     // quiet backoff. 261213c: so does a big change on the full dwell.
     const gapLeft = floor.holding()
       ? PLAYER_HOLD_RECHECK_MS
-      : MIN_SPEAK_GAP_MS + (fast || big ? 0 : quietExtra) - (Date.now() - lastSpokeLocalAt);
+      : (fast || big ? EVENT_SPEAK_GAP_MS : MIN_SPEAK_GAP_MS + quietExtra) - (Date.now() - lastSpokeLocalAt);
     if (gapLeft > 0) {
       window.clearTimeout(switchDeferTimer);
       switchDeferTimer = window.setTimeout(() => {
@@ -1111,8 +1112,12 @@ export async function startCapture(
     onLook: eventLook,
     // Main's base gap for events, mirrored: the look waits it out instead of
     // being turned away. 261213c: and the player, while they have the floor.
-    gapLeftMs: () =>
-      Math.max(MIN_SPEAK_GAP_MS - (Date.now() - lastSpokeLocalAt), floor.holding() ? PLAYER_HOLD_RECHECK_MS : 0),
+    // 261213d: a big burst (a loud moment, a banner) on main's short gap.
+    gapLeftMs: (b) =>
+      Math.max(
+        (b.reason === 'gain' || b.big ? EVENT_SPEAK_GAP_MS : MIN_SPEAK_GAP_MS) - (Date.now() - lastSpokeLocalAt),
+        floor.holding() ? PLAYER_HOLD_RECHECK_MS : 0,
+      ),
     log: (line) => console.log(`[backseat] ${line}`),
   });
 

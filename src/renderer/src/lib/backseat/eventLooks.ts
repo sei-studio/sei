@@ -81,9 +81,10 @@ interface Burst {
 export function createEventLooks(opts: {
   /** `eventAt` is the burst's newest trigger, sent up as the tick's eventAt. */
   onLook: (reason: EventLookReason, eventAt: number, info: EventLookInfo) => boolean;
-  /** How long until main would take an event tick (its base speak gap, or
-   *  a recheck while the player has the floor). */
-  gapLeftMs?: () => number;
+  /** How long until main would take an event tick (its speak gap for this
+   *  burst, or a recheck while the player has the floor). 261213d: a big
+   *  burst (a loud moment, a banner) waits a shorter gap than a small one. */
+  gapLeftMs?: (burst: { reason: EventLookReason; big: boolean }) => number;
   gainDelayMs?: number;
   hudSettleMs?: number;
   burstMaxMs?: number;
@@ -98,7 +99,7 @@ export function createEventLooks(opts: {
   const now = opts.now ?? Date.now;
   const setT: (fn: () => void, ms: number) => unknown = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   const clearT: (id: unknown) => void = opts.clearTimer ?? ((id) => clearTimeout(id as ReturnType<typeof setTimeout>));
-  const gapLeft = (): number => Math.max(0, opts.gapLeftMs?.() ?? 0);
+  const gapLeft = (b: Burst): number => Math.max(0, opts.gapLeftMs?.({ reason: b.reason, big: b.big }) ?? 0);
   const settle = (r: EventLookReason): number =>
     r === 'hud' ? (opts.hudSettleMs ?? HUD_LOOK_SETTLE_MS) : (opts.gainDelayMs ?? GAIN_LOOK_DELAY_MS);
   const burstMax = opts.burstMaxMs ?? EVENT_BURST_MAX_MS;
@@ -120,7 +121,7 @@ export function createEventLooks(opts: {
     clear();
     if (!burst) return;
     const t = now();
-    const wait = Math.max(0, burst.dueAt - t, gapLeft());
+    const wait = Math.max(0, burst.dueAt - t, gapLeft(burst));
     if (t + wait - burst.lastAt > deferMax) {
       log(`event look dropped: its newest trigger would be ${((t + wait - burst.lastAt) / 1000).toFixed(1)}s old`);
       burst = null;
@@ -131,7 +132,7 @@ export function createEventLooks(opts: {
   const fire = (): void => {
     timer = null;
     if (!burst) return;
-    if (gapLeft() > 0) {
+    if (gapLeft(burst) > 0) {
       arm();
       return;
     }

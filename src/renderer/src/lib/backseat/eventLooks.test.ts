@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createEventLooks, type EventLookInfo, type EventLookReason } from './eventLooks';
 
-function harness(opts: { allow?: boolean; gapLeft?: () => number } = {}) {
+function harness(opts: { allow?: boolean; gapLeft?: (b: { reason: EventLookReason; big: boolean }) => number } = {}) {
   let t = 0;
   const timers: Array<{ at: number; fn: () => void; id: number }> = [];
   let nextId = 1;
@@ -250,6 +250,24 @@ describe('what a look knows about its burst (261213c, QA3 must-fix 2)', () => {
     expect(h.looks).toHaveLength(0);
     floor.holding = false;
     h.advance(1_500);
+    expect(h.looks).toHaveLength(1);
+  });
+
+  it('asks the gap for the burst it is about, so a banner waits the short one (261213d)', () => {
+    const asked: Array<{ reason: EventLookReason; big: boolean }> = [];
+    const h = harness({
+      gapLeft: ((b: { reason: EventLookReason; big: boolean }) => {
+        asked.push(b);
+        return b.big ? 0 : 5_000;
+      }),
+    });
+    h.ev.hud({ block: 3, big: true });
+    h.advance(1_000);
+    expect(h.looks).toHaveLength(1);
+    expect(asked.some((b) => b.big && b.reason === 'hud')).toBe(true);
+    h.advance(2_000);
+    h.ev.hud({ block: 30 });
+    h.advance(1_000);
     expect(h.looks).toHaveLength(1);
   });
 });

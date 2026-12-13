@@ -18,6 +18,7 @@
  */
 import {
   EVENT_DEFER_MAX_MS,
+  EVENT_SPEAK_GAP_MS,
   EVENT_LINES_MAX,
   EVENT_WINDOW_MS,
   MIN_SPEAK_GAP_MS,
@@ -59,6 +60,24 @@ export function eventLineLimit(tick: GateTick): number {
   return (tick.joltReason === 'hud' && tick.eventBig === true) || isBigSwitch(tick) ? EVENT_LINES_MAX : EVENT_LINES_MAX - 1;
 }
 
+/**
+ * 261213d (QA4 must-fix 3): an event that is news on its own (a loud moment,
+ * a banner, a hard cut, a scene change), as against a small HUD change (a
+ * corner toast, a counter ticking). It may come EVENT_SPEAK_GAP_MS after her
+ * last line instead of MIN_SPEAK_GAP_MS.
+ */
+export function isBigEvent(tick: GateTick): boolean {
+  if (!isEventTick(tick)) return false;
+  return tick.joltReason === 'gain' || (tick.joltReason === 'hud' && tick.eventBig === true) || isFastSwitch(tick) || isBigSwitch(tick);
+}
+
+/** How long an event tick waits after her last line: the short gap for a big
+ *  event after an ordinary line, the base gap after another event line or
+ *  for a small event. */
+export function eventGapMs(tick: GateTick, lastLineWasEvent: boolean): number {
+  return isBigEvent(tick) && !lastLineWasEvent ? EVENT_SPEAK_GAP_MS : MIN_SPEAK_GAP_MS;
+}
+
 /** `busy`: refused only for time, so the same event may be sent again soon:
  *  inside the base gap, or (261213c) capped while a slot frees up within
  *  EVENT_DEFER_MAX_MS (the renderer keeps an event that long). */
@@ -78,8 +97,11 @@ export function speakGapVerdict(
   if (tick.kind === 'user') return { ok: true };
   const since = now - lastSpokeAt;
   if (isEventTick(tick)) {
-    if (since < MIN_SPEAK_GAP_MS) {
-      return { ok: false, why: `spoke ${(since / 1000).toFixed(1)}s ago, event gap ${MIN_SPEAK_GAP_MS / 1000}s`, busy: true };
+    // The last line was an event line when one was logged at or after it.
+    const lastLineWasEvent = lastSpokeAt > 0 && eventLineTimes.some((t) => t >= lastSpokeAt);
+    const eventGap = eventGapMs(tick, lastLineWasEvent);
+    if (since < eventGap) {
+      return { ok: false, why: `spoke ${(since / 1000).toFixed(1)}s ago, event gap ${eventGap / 1000}s`, busy: true };
     }
     if (!countsTowardEventCap(tick)) return { ok: true };
     const recent = eventLineTimes.filter((t) => now - t < EVENT_WINDOW_MS).sort((a, b) => a - b);
