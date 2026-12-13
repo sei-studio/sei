@@ -343,12 +343,23 @@ export function pickaxeLine(items = {}) {
 // furnace, and the eval saw her take 1 of 3 ingots, then walk off to her own
 // goal (the inventory line lagged and no line said anything was still in the
 // furnace). Built from the last furnace action's view, with its age.
-export function furnaceLine(rec, now = Date.now()) {
+//
+// 261213 (quality pass 82): input is "cooking" only while the furnace burns.
+// `lit` is the furnace block's live state (observers/furnaceState.js, null
+// when it is out of sight); without it, the record's own burning/fuel view
+// decides. Input in an unlit furnace, or with no fuel and no flame when she
+// checked, is said to be not cooking.
+export function furnaceLine(rec, now = Date.now(), { lit = null } = {}) {
   if (!rec || !(rec.input || rec.output) || !Array.isArray(rec.pos)) return null
   const ageS = Math.max(0, Math.round((now - (rec.t ?? now)) / 1000))
   if (ageS > 600) return null
-  const held = [rec.input && `${rec.input} cooking`, rec.output && `${rec.output} done and not taken`].filter(Boolean).join(', ')
-  const cook = rec.input ? ' (each item takes about 10s to cook)' : ''
+  const cold = lit === false || (lit == null && rec.burning === false && !rec.fuel)
+  const inputText = !rec.input ? null
+    : !cold ? `${rec.input} cooking`
+    : lit === false ? `${rec.input} in it but not cooking (the furnace is not lit; it needs fuel)`
+    : `${rec.input} in it but not cooking (no fuel)`
+  const held = [inputText, rec.output && `${rec.output} done and not taken`].filter(Boolean).join(', ')
+  const cook = rec.input && !cold ? ' (each item takes about 10s to cook)' : ''
   return `furnace @${rec.pos.join(',')}: ${held} when you checked ${ageS}s ago${cook}; takeSmelted at the furnace collects what is done`
 }
 

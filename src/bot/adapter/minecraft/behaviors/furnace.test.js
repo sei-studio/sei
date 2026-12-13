@@ -456,4 +456,19 @@ describe('what is left cooking', () => {
     expect(await takeSmeltedAction({}, bot, {})).toBe('took 2 iron_ingot')
     expect(bot._seiFurnaceCooking).toBeNull()
   })
+
+  // 261213 (quality pass 82): the record keeps the fuel and whether it was
+  // burning, so the snapshot does not call input with no fuel "cooking".
+  it('records the fuel and whether it was burning', async () => {
+    const furnace = makeFurnace()
+    const bot = makeBot({ items: [{ name: 'raw_iron', count: 2 }, { name: 'coal', count: 1 }], furnace })
+    await openFurnaceAction({ block: 'furnace' }, bot, {})
+    furnace.putInput = vi.fn(async () => { furnace.slots.input = { name: 'raw_iron', count: 2 } })
+    await smeltInputAction({ item: 'raw_iron', count: 2 }, bot, {})
+    expect(bot._seiFurnaceCooking).toMatchObject({ input: '2 raw_iron', fuel: null, burning: false })
+    // The coal is taken from the slot as it lights, before the burn shows.
+    furnace.putFuel = vi.fn(async () => { furnace.slots.fuel = null })
+    await addFuelAction({ item: 'coal', count: 1 }, bot, {})
+    expect(bot._seiFurnaceCooking).toMatchObject({ input: '2 raw_iron', fuel: null, burning: true })
+  })
 })

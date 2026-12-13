@@ -59,15 +59,25 @@ function findOnHand(bot, furnace, name) {
 
 // 261012 (pass 4a): remember what was left cooking so the snapshot can show
 // it after the window closes (see furnaceLine in observers/progression.js).
-function noteFurnace(bot, furnace) {
+function noteFurnace(bot, furnace, { fueled = false } = {}) {
   try {
     const pos = FURNACE_SESSION.blockPos
     if (!bot || !pos) return
-    let input = null, output = null
+    let input = null, output = null, fuel = null
     try { input = furnace.inputItem() } catch {}
     try { output = furnace.outputItem() } catch {}
+    try { fuel = furnace.fuelItem() } catch {}
+    // 261213 (quality pass 82): whether it was burning and what fuel sat in
+    // it, so the snapshot does not call input with no fuel "cooking".
     bot._seiFurnaceCooking = (input || output)
-      ? { pos: [pos.x, pos.y, pos.z], input: input ? slotText(input) : null, output: output ? slotText(output) : null, t: Date.now() }
+      ? {
+          pos: [pos.x, pos.y, pos.z],
+          input: input ? slotText(input) : null,
+          output: output ? slotText(output) : null,
+          fuel: fuel ? slotText(fuel) : null,
+          burning: fueled || isBurning(furnace),
+          t: Date.now(),
+        }
       : null
   } catch {}
 }
@@ -312,6 +322,10 @@ export async function addFuelAction(args, bot, config) {
         try { f = furnace.fuelItem() } catch {}
         return `adding ${item} fuel did not go through: the fuel slot shows ${slotText(f)} and the ${item} is still in your inventory`
       }
+      // 261213 (quality pass 82): the fuel went in, so what is loaded now
+      // cooks. The burn progress can lag the slot by a tick, and the first
+      // item of fuel is taken from the slot as it lights.
+      noteFurnace(bot, furnace, { fueled: true })
       return `added ${actualCount} ${item} fuel`
     })
     .catch((err) => {
