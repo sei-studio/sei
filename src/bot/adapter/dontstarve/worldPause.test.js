@@ -155,6 +155,31 @@ describe('createWorldPause', () => {
       expect(wp.stats()).toEqual({ pausedMs: LIMIT + 1 + 5_000, pauses: 1 })
     })
 
+    it('the "running" ping landing before the body\'s first frame does not start a second, backdated pause (QA r2)', () => {
+      const c = clock()
+      const wp = createWorldPause({ now: c.now })
+      expect(wp.notePing({ paused: true })).toBe('hold')
+      c.advance(20_000)
+      expect(wp.notePing({ paused: false })).toBe('release')
+      c.advance(300)
+      // The body is still 20.3 s quiet: no stall right after the release.
+      expect(wp.tick({ gap: 300, bodyGap: 20_300, limit: LIMIT })).toEqual({})
+      c.advance(200)
+      expect(wp.tick({ gap: 200, bodyGap: 100, limit: LIMIT })).toEqual({})
+      expect(wp.stats()).toEqual({ pausedMs: 20_000, pauses: 1 })
+    })
+
+    it('a body that stays quiet after a reported pause ends is held, counted from the release', () => {
+      const c = clock()
+      const wp = createWorldPause({ now: c.now })
+      wp.notePing({ paused: true })
+      c.advance(20_000)
+      wp.notePing({ paused: false })
+      c.advance(LIMIT + 1)
+      expect(wp.tick({ gap: 500, bodyGap: 20_000 + LIMIT + 1, limit: LIMIT })).toEqual({ hold: true })
+      expect(wp.stats()).toEqual({ pausedMs: 20_000 + LIMIT + 1, pauses: 2 })
+    })
+
     it('a stall ends at the cap, and a ping that says paused turns it into one pause', () => {
       const c = clock()
       const wp = createWorldPause({ now: c.now, maxPausedMs: 30_000 })
@@ -163,7 +188,8 @@ describe('createWorldPause', () => {
       expect(wp.notePing({ paused: true })).toBeNull()
       expect(wp.notePing({ paused: false })).toBe('release')
       expect(wp.stats().pauses).toBe(1)
-      wp.tick({ gap: 500, bodyGap: LIMIT + 1, limit: LIMIT })
+      c.advance(LIMIT + 1)
+      expect(wp.tick({ gap: 500, bodyGap: LIMIT + 1, limit: LIMIT })).toEqual({ hold: true })
       c.advance(30_001 - LIMIT)
       expect(wp.tick({ gap: 500, bodyGap: 30_002, limit: LIMIT })).toEqual({ end: 'pause_cap' })
     })

@@ -50,6 +50,8 @@ export function createWorldPause(opts = {}) {
   let pausedSince = null
   /** 'gap' (old helper: inferred from a silent link), 'mod' (helper pings) or 'stall' (pings, body quiet) */
   let source = null
+  /** when the last helper-reported pause ended (stall silence starts no earlier) */
+  let modReleasedAt = null
   let pausedMs = 0
   let pauses = 0
   /** the helper pings from wall-clock time (0.3.7+) */
@@ -90,6 +92,7 @@ export function createWorldPause(opts = {}) {
       }
       if (paused !== true && pausedSince != null && source === 'mod') {
         endPause()
+        modReleasedAt = now()
         return 'release'
       }
       return null
@@ -115,8 +118,12 @@ export function createWorldPause(opts = {}) {
           endPause()
           return { release: true }
         }
-        if (pausedSince == null && bodyGap > limit) {
-          startPause(t - bodyGap, 'stall')
+        // Body silence counts from the end of a reported pause at the
+        // earliest: the "running" ping can land before the body's first frame
+        // after it, and that pause is already counted (QA r2).
+        const quiet = modReleasedAt != null ? Math.min(bodyGap, t - modReleasedAt) : bodyGap
+        if (pausedSince == null && quiet > limit) {
+          startPause(t - quiet, 'stall')
           return { hold: true }
         }
         return {}
