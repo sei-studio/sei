@@ -68,11 +68,12 @@ import {
   THUMB_W,
 } from './signals';
 import { pickGridSamples } from './gridPick';
+import { contentRect, FULL_RECT, nowSize, type NowRect } from './nowFrame';
 import {
   createHudState,
   decideHud,
-  HUD_DETAIL_H,
-  HUD_DETAIL_W,
+  HUD_FINE_H,
+  HUD_FINE_W,
   HUD_THUMB_H,
   HUD_THUMB_W,
   markHudRoutine,
@@ -114,9 +115,20 @@ let thumbCtx: OffscreenCanvasRenderingContext2D | null = null;
 /** 261213: the HUD arm's own, finer thumbnail (hudSignal.ts). */
 let hudCanvas: OffscreenCanvas | null = null;
 let hudCtx: OffscreenCanvasRenderingContext2D | null = null;
-/** 261213b: the banner watch's grey detail frame (hudSignal.ts). */
-let detailCanvas: OffscreenCanvas | null = null;
-let detailCtx: OffscreenCanvasRenderingContext2D | null = null;
+/** 261213d: the fine arm's frame (hudSignal.ts), read back grey; the banner
+ *  watch's detail frame is made from it (fineToDetail). */
+let fineCanvas: OffscreenCanvas | null = null;
+let fineCtx: OffscreenCanvasRenderingContext2D | null = null;
+/** 261213d (nowFrame.ts): the newest sample again at about 960x540, drawn
+ *  from the source frame with its bars cut, for the "right now" image. */
+let nowCanvas: OffscreenCanvas | null = null;
+let nowCtx: OffscreenCanvasRenderingContext2D | null = null;
+let nowAt = 0;
+let nowRect: NowRect = FULL_RECT;
+const NOW_QUALITY = 0.8;
+/** How far the now image may sit from the grid's newest cell (it is drawn at
+ *  the same sample, so this only covers a composite that ran across one). */
+const NOW_MAX_SKEW_MS = 500;
 let gridCanvas: OffscreenCanvas | null = null;
 let gridCtx: OffscreenCanvasRenderingContext2D | null = null;
 /** Half-size copy of the finished grid, kept by main and sent back with the
@@ -185,6 +197,22 @@ let lastStatsAt = 0;
 let lastSceneThumbAt = 0;
 let statsFramesSeen = 0;
 let statsEncodes = 0;
+/**
+ * 261213d (QA4 should-fix 8): source stalls. A window capture on Windows only
+ * delivers a frame when the window repaints, and a game that minimized or
+ * lost its swap chain stops delivering at all; the ring then holds the last
+ * frame and every grid is of a moment that has passed ("it only looks at the
+ * old frame"). A gap of SOURCE_STALL_MS or more between source frames counts
+ * as a stall. Cumulative, read by backseat_perf; also counts the source
+ * changing size, which is when a window capturer can crop.
+ */
+const SOURCE_STALL_MS = 1_000;
+let lastSourceFrameAt = 0;
+let sourceStalls = 0;
+let sourceStallMaxMs = 0;
+let sourceResizes = 0;
+let lastSourceW = 0;
+let lastSourceH = 0;
 
 // ── Setup ─────────────────────────────────────────────────────────────────
 
@@ -198,8 +226,13 @@ function ensureCanvases(): void {
   thumbCtx = thumbCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
   hudCanvas = new OffscreenCanvas(HUD_THUMB_W, HUD_THUMB_H);
   hudCtx = hudCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
-  detailCanvas = new OffscreenCanvas(HUD_DETAIL_W, HUD_DETAIL_H);
-  detailCtx = detailCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
+  // 261213d: an area-averaged downscale. The default filter samples a few
+  // source pixels per output pixel, so 20 px text at 1080p aliased into
+  // noise that differs frame to frame and the HUD arms never saw it hold.
+  hudCtx!.imageSmoothingQuality = 'high';
+  fineCanvas = new OffscreenCanvas(HUD_FINE_W, HUD_FINE_H);
+  fineCtx = fineCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
+  fineCtx!.imageSmoothingQuality = 'high';
   // Allocated at the LARGEST layout and resized down per composite: the grid is
   // variable-size now (duplicates are dropped), and reallocating a canvas per
   // tick would churn GPU memory for nothing.
@@ -277,8 +310,43 @@ function sample(at: number, thumb: Uint8ClampedArray): void {
     });
 }
 
+/** Draw the source (inside its bars) onto the now canvas at sample time. */
+function drawNow(frame: VideoFrame, srcW: number, srcH: number, at: number): void {
+  const sx = Math.round(nowRect.x0 * srcW);
+  const sy = Math.round(nowRect.y0 * srcH);
+  const sw = Math.max(1, Math.round(nowRect.x1 * srcW) - sx);
+  const sh = Math.max(1, Math.round(nowRect.y1 * srcH) - sy);
+  const size = nowSize(sw, sh);
+  if (!nowCanvas) {
+    nowCanvas = new OffscreenCanvas(size.w, size.h);
+    nowCtx = nowCanvas.getContext('2d', { alpha: false });
+    if (nowCtx) nowCtx.imageSmoothingQuality = 'high';
+  } else if (nowCanvas.width !== size.w || nowCanvas.height !== size.h) {
+    // Resizing resets the context state.
+    nowCanvas.width = size.w;
+    nowCanvas.height = size.h;
+    if (nowCtx) nowCtx.imageSmoothingQuality = 'high';
+  }
+  try {
+    nowCtx?.drawImage(frame, sx, sy, sw, sh, 0, 0, size.w, size.h);
+    nowAt = at;
+  } catch {
+    /* the cell copy still serves */
+  }
+}
+
 async function onFrame(frame: VideoFrame): Promise<void> {
   const now = Date.now();
+  if (lastSourceFrameAt && now - lastSourceFrameAt >= SOURCE_STALL_MS) {
+    sourceStalls++;
+    sourceStallMaxMs = Math.max(sourceStallMaxMs, now - lastSourceFrameAt);
+  }
+  lastSourceFrameAt = now;
+  if (frame.displayWidth !== lastSourceW || frame.displayHeight !== lastSourceH) {
+    if (lastSourceW) sourceResizes++;
+    lastSourceW = frame.displayWidth;
+    lastSourceH = frame.displayHeight;
+  }
   if (minFrameGapMs && lastAnalysedAt && now - lastAnalysedAt < minFrameGapMs) {
     frame.close();
     framesSkipped++;
@@ -298,12 +366,15 @@ async function onFrame(frame: VideoFrame): Promise<void> {
   const drawCell = sampleDue && !encoding;
   let hudDue = false;
   try {
-    if (drawCell) drawFitted(cellCtx!, frame, srcW, srcH, 0, 0, CELL_W, CELL_H);
+    if (drawCell) {
+      drawFitted(cellCtx!, frame, srcW, srcH, 0, 0, CELL_W, CELL_H);
+      drawNow(frame, srcW, srcH, now);
+    }
     thumbCtx!.drawImage(frame, 0, 0, THUMB_W, THUMB_H);
     hudDue = now - lastHudAt >= THUMB_INTERVAL_MS;
     if (hudDue) {
       hudCtx!.drawImage(frame, 0, 0, HUD_THUMB_W, HUD_THUMB_H);
-      detailCtx!.drawImage(frame, 0, 0, HUD_DETAIL_W, HUD_DETAIL_H);
+      fineCtx!.drawImage(frame, 0, 0, HUD_FINE_W, HUD_FINE_H);
     }
   } finally {
     // A VideoFrame holds a hardware buffer; not closing it stalls the whole
@@ -322,8 +393,10 @@ async function onFrame(frame: VideoFrame): Promise<void> {
     lastHudAt = now;
     // Copied: getImageData's buffer is reused and the trace keeps ~2 s of these.
     const hudThumb = new Uint8ClampedArray(hudCtx!.getImageData(0, 0, HUD_THUMB_W, HUD_THUMB_H).data);
-    const detail = toGrey(detailCtx!.getImageData(0, 0, HUD_DETAIL_W, HUD_DETAIL_H).data);
-    const hit = decideHud(hud, now, hudThumb, detail);
+    const fine = toGrey(fineCtx!.getImageData(0, 0, HUD_FINE_W, HUD_FINE_H).data);
+    // The fine frame is the whole source stretched, so its bars are the source's.
+    nowRect = contentRect(fine, HUD_FINE_W, HUD_FINE_H);
+    const hit = decideHud(hud, now, hudThumb, undefined, fine);
     if (hit) {
       self.postMessage({
         type: 'jolt',
@@ -338,6 +411,7 @@ async function onFrame(frame: VideoFrame): Promise<void> {
         hudBlock: hit.block,
         ...(hit.retrigger ? { hudRetrigger: true } : {}),
         ...(hit.big ? { hudBig: true } : {}),
+        ...(hit.fine ? { hudFine: true } : {}),
       });
     }
   }
@@ -385,7 +459,7 @@ async function onFrame(frame: VideoFrame): Promise<void> {
       colorThr: round3n(colorThreshold(jolt, JOLT_THRESHOLDS)),
       samples: ring.length,
       // 261123: cumulative counters for the backseat_perf event.
-      totals: { analysed: framesSeen, skipped: framesSkipped, encodes, sampleBusy },
+      totals: { analysed: framesSeen, skipped: framesSkipped, encodes, sampleBusy, sourceStalls, sourceStallMaxMs, sourceResizes },
     });
     lastStatsAt = now;
     statsFramesSeen = framesSeen;
@@ -415,7 +489,7 @@ function round3n(n: number | null): number | null {
  * grid cannot be described once in the cached contract. capturedAt is the
  * newest drawn frame, which since 261213 is also the newest frame there is.
  */
-async function composite(anchorAt: number | null, notBefore: number | null = null): Promise<{
+async function composite(anchorAt: number | null, notBefore: number | null = null, wantNow = false): Promise<{
   dataUrl: string;
   smallUrl: string;
   nowUrl?: string;
@@ -455,16 +529,21 @@ async function composite(anchorAt: number | null, notBefore: number | null = nul
   smallCanvas!.width = Math.round(w * PREV_GRID_SCALE);
   smallCanvas!.height = Math.round(h * PREV_GRID_SCALE);
   smallCtx!.drawImage(gridCanvas!, 0, 0, smallCanvas!.width, smallCanvas!.height);
-  const [blob, small] = await Promise.all([
+  // 261213d: the now image from the big copy when it is of the same moment
+  // (convertToBlob snapshots the canvas when called), else the cell itself.
+  const nowFresh = wantNow && picked.length > 1 && nowCanvas && nowAt && Math.abs(nowAt - newestAt) <= NOW_MAX_SKEW_MS;
+  const [blob, small, bigNow] = await Promise.all([
     gridCanvas!.convertToBlob({ type: 'image/jpeg', quality: GRID_QUALITY }),
     smallCanvas!.convertToBlob({ type: 'image/jpeg', quality: GRID_QUALITY }),
+    nowFresh ? nowCanvas!.convertToBlob({ type: 'image/jpeg', quality: NOW_QUALITY }).catch(() => null) : null,
   ]);
+  const nowBlob = wantNow && picked.length > 1 ? (bigNow ?? picked[picked.length - 1].jpeg) : null;
   return {
     dataUrl: `data:image/jpeg;base64,${await b64(blob)}`,
     smallUrl: `data:image/jpeg;base64,${await b64(small)}`,
-    // 261213: the newest frame on its own, for the player's turn, which
-    // shows it as a separate "right now" image after the grid.
-    ...(picked.length > 1 ? { nowUrl: `data:image/jpeg;base64,${await b64(picked[picked.length - 1].jpeg)}` } : {}),
+    // 261213: the newest frame on its own, shown as a separate "right now"
+    // image after the grid (261213d: bigger, and on event and opening looks).
+    ...(nowBlob ? { nowUrl: `data:image/jpeg;base64,${await b64(nowBlob)}` } : {}),
     capturedAt: newestAt,
     ages: picked.map((s) => Math.round(newestAt - s.at) / 1000),
     dropped: Math.max(0, GRID_OFFSETS_S.length - picked.length),
@@ -510,7 +589,7 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
   const msg = e.data as
     | { type: 'start'; readable: ReadableStream<VideoFrame>; analysisFps?: number }
     | { type: 'gain'; db: number }
-    | { type: 'composite'; requestId: string; anchorAt?: number | null; notBefore?: number | null }
+    | { type: 'composite'; requestId: string; anchorAt?: number | null; notBefore?: number | null; wantNow?: boolean }
     | { type: 'pin' }
     | { type: 'unpin' }
     | { type: 'hud-routine'; blocks: number[] }
@@ -529,7 +608,7 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
   if (msg.type === 'composite') {
     let out: Awaited<ReturnType<typeof composite>> = null;
     try {
-      out = await composite(msg.anchorAt ?? null, msg.notBefore ?? null);
+      out = await composite(msg.anchorAt ?? null, msg.notBefore ?? null, msg.wantNow === true);
     } catch {
       out = null;
     }
@@ -558,6 +637,10 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
     encodeCtx = null;
     smallCanvas = null;
     smallCtx = null;
+    nowCanvas = null;
+    nowCtx = null;
+    nowAt = 0;
+    nowRect = FULL_RECT;
     ring.length = 0;
     jolt.gainTrace.length = 0;
     jolt.thumbTrace.length = 0;

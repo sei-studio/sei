@@ -683,7 +683,8 @@ export function tickNote(args: {
    *  they have been on the new content. */
   sinceSwitchS?: number;
   /** 261213: a user turn carries the newest frame again as its own last
-   *  image, labelled as the screen right now. */
+   *  image, labelled as the screen right now. 261213d: so do event and
+   *  opening looks, at about 960x540. */
   nowImage?: boolean;
   /** 261213: the switch was a hard cut looked at after the short dwell, so
    *  the older frames still show what came before it. */
@@ -746,7 +747,12 @@ export function tickNote(args: {
         : ` The ${ages.length} frames, in the order you read them, are from ${ages
             .map((a) => (a === 0 ? 'now' : `${a.toFixed(a < 1 ? 2 : 1)}s ago`))
             .join(', then ')}. The last one is the screen right now; the others are the seconds before it.`;
-  const extras = `${what}${heard}${grid}`;
+  // 261213d: event and opening looks carry the newest frame again, bigger.
+  const bigNow =
+    args.nowImage && args.kind !== 'user' && ages.length > 1
+      ? ' After the grid, the screen right now comes again as a bigger image of its own, where small text like a kill feed, a counter or a score is easier to read.'
+      : '';
+  const extras = `${what}${heard}${grid}${bigNow}`;
   const openers = openerNote(args.recentOpeners);
 
   // The share just opened (260803). This is the only look with no history at

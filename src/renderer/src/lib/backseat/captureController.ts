@@ -669,7 +669,7 @@ export async function startCapture(
     }
     // 261213b (QA2 R2): only frames from after the change. A hard cut fires
     // 1.5 s in, and the older cells were the screen the player had just left.
-    const { grid, transcript } = await look(changeAt);
+    const { grid, transcript } = await look(changeAt, true);
     if (!grid) {
       console.warn('[backseat] switch tick dropped: no grid from worker');
       return;
@@ -695,6 +695,7 @@ export async function startCapture(
       ...(big ? { bigSwitch: true } : {}),
       eventAt: changeAt,
       transcript,
+      ...(grid.nowUrl ? { gridNow: grid.nowUrl } : {}),
     });
     // 261213b: main was mid-turn or inside its gap. Try again shortly with a
     // fresh grid, while the switch is still news.
@@ -864,11 +865,15 @@ export async function startCapture(
   // downstream reads it.
   let seq = 0;
   const pendingGrids = new Map<string, (g: Grid | null) => void>();
-  const composite = (anchorAt: number | null = null, notBefore: number | null = null): Promise<Grid | null> => {
+  const composite = (
+    anchorAt: number | null = null,
+    notBefore: number | null = null,
+    wantNow = false,
+  ): Promise<Grid | null> => {
     const requestId = `g${++seq}`;
     return new Promise((resolve) => {
       pendingGrids.set(requestId, resolve);
-      worker.postMessage({ type: 'composite', requestId, anchorAt, notBefore });
+      worker.postMessage({ type: 'composite', requestId, anchorAt, notBefore, wantNow });
       // The worker decodes six JPEGs per grid; if it ever wedges, the session
       // must not wedge with it.
       window.setTimeout(() => {
@@ -888,9 +893,12 @@ export async function startCapture(
    * before the newest frame, and the next look picks up what it missed. The
    * player's own tick composites at send, reaching back to when they began.
    */
-  const look = async (notBefore: number | null = null): Promise<{ grid: Grid | null; transcript: string | undefined }> => {
+  const look = async (
+    notBefore: number | null = null,
+    wantNow = false,
+  ): Promise<{ grid: Grid | null; transcript: string | undefined }> => {
     const transcript = await tickTranscript();
-    return { grid: await composite(null, notBefore), transcript };
+    return { grid: await composite(null, notBefore, wantNow), transcript };
   };
 
   let paused = false;
@@ -962,8 +970,16 @@ export async function startCapture(
   // The worker's cumulative counters arrive with its 10 s stats; the sample
   // rates them over the time since capture began. Main adds CPU and memory.
   const perfStartedAt = Date.now();
-  let perfTotals: { at: number; analysed: number; skipped: number; encodes: number; sampleBusy: number } | null =
-    null;
+  let perfTotals: {
+    at: number;
+    analysed: number;
+    skipped: number;
+    encodes: number;
+    sampleBusy: number;
+    sourceStalls?: number;
+    sourceStallMaxMs?: number;
+    sourceResizes?: number;
+  } | null = null;
   const sendPerf = (phase: BackseatPerfPhase): void => {
     try {
       const t = perfTotals;
@@ -985,6 +1001,11 @@ export async function startCapture(
         clip_fps: clipThat ? clipFps : null,
         clip_recorders: rollers.filter((r) => r && r.recorder.state === 'recording').length,
         audio_source: audioSource.kind,
+        // 261213d: the source going quiet (a window that stopped repainting)
+        // and changing size (when a window capturer can crop).
+        source_stalls_per_min: t ? perMin(t.sourceStalls ?? 0) : 0,
+        source_stall_max_ms: t?.sourceStallMaxMs ?? 0,
+        source_resizes: t?.sourceResizes ?? 0,
       });
     } catch {
       /* analytics is never load-bearing */
@@ -1005,6 +1026,7 @@ export async function startCapture(
           hudBlock?: number;
           hudRetrigger?: boolean;
           hudBig?: boolean;
+          hudFine?: boolean;
           at: number;
           gainDb: number;
           baseDb: number;
@@ -1020,7 +1042,15 @@ export async function startCapture(
           colorDelta: number | null;
           colorThr: number | null;
           samples: number;
-          totals?: { analysed: number; skipped: number; encodes: number; sampleBusy: number };
+          totals?: {
+            analysed: number;
+            skipped: number;
+            encodes: number;
+            sampleBusy: number;
+            sourceStalls: number;
+            sourceStallMaxMs: number;
+            sourceResizes: number;
+          };
         };
     if (msg.type === 'thumb') {
       sceneThumbs.push({ at: msg.at, thumb: msg.thumb });
@@ -1052,7 +1082,7 @@ export async function startCapture(
       console.log(
         `[backseat] JOLT ${msg.reason}: gain ${msg.gainDb}dB vs base ${msg.baseDb}dB, ` +
           (msg.reason === 'hud'
-            ? `hud ${msg.hudScore} vs ${msg.hudBar} at block ${msg.hudBlock}${msg.hudRetrigger ? ' (banner rewritten)' : ''}${msg.hudBig ? ' (banner)' : ''}`
+            ? `hud ${msg.hudScore} vs ${msg.hudBar} at block ${msg.hudBlock}${msg.hudRetrigger ? ' (banner rewritten)' : ''}${msg.hudBig ? ' (banner)' : ''}${msg.hudFine ? ' (fine)' : ''}`
             : `colorDelta ${msg.colorDelta ?? 'n/a'}`),
       );
       if (paused || stopped) return;
@@ -1079,7 +1109,7 @@ export async function startCapture(
     if (paused || stopped) return false;
     void (async () => {
       // On a gain jolt the transcript is literally what the loud thing said.
-      const { grid, transcript } = await look();
+      const { grid, transcript } = await look(null, true);
       if (!grid) {
         console.warn('[backseat] jolt tick dropped: no grid from worker');
         return;
@@ -1097,6 +1127,7 @@ export async function startCapture(
         eventAt,
         transcript,
         ...(info.big ? { eventBig: true } : {}),
+        ...(grid.nowUrl ? { gridNow: grid.nowUrl } : {}),
       });
       // 261213b: deferred, not lost (eventLooks.ts).
       if (outcome === 'busy') eventLooks.refused();
@@ -1206,12 +1237,12 @@ export async function startCapture(
     if (paused || stopped) return;
     let outcome: BackseatTickOutcome | undefined = 'failed';
     try {
-      const { grid, transcript } = await look();
+      const { grid, transcript } = await look(null, true);
       if (!grid) {
         console.warn('[backseat] opening look skipped: no grid yet');
       } else {
         if (paused || stopped) return;
-        outcome = await sendTick('start', grid, { transcript });
+        outcome = await sendTick('start', grid, { transcript, ...(grid.nowUrl ? { gridNow: grid.nowUrl } : {}) });
       }
     } catch {
       /* a missed opening line is not a broken session */
@@ -1339,7 +1370,7 @@ export async function startCapture(
       // alongside the composite rather than ahead of it.
       const flushMs = mic && stt.judgedThrough() >= mic.t1 ? 0 : USER_STT_FLUSH_WAIT_MS;
       const [grid, transcript] = await Promise.all([
-        composite(anchorAt),
+        composite(anchorAt, null, true),
         (async (): Promise<string | undefined> => {
           try {
             return (await stt.tickTranscript(flushMs)) || undefined;

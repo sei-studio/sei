@@ -1338,7 +1338,7 @@ async function runTurn(
     transcript: tick.transcript,
     shareLabel: tick.shareLabel,
     frameAges: tick.frameAges,
-    ...(tick.kind === 'user' && tick.gridNow ? { nowImage: true } : {}),
+    ...(tick.gridNow && tick.kind !== 'idle' ? { nowImage: true } : {}),
     secondsSincePrevGrid: prev ? prevAge / 1000 : undefined,
     recentOpeners: recentOpeners(history.filter((m) => m.role === 'companion').map((m) => m.text)),
     ...(tick.kind === 'start' && s.resumedAfterMs !== null ? { resumedAfterS: s.resumedAfterMs / 1000 } : {}),
@@ -1349,7 +1349,8 @@ async function runTurn(
     type: 'image',
     source: { type: 'base64', media_type: 'image/jpeg', data },
   });
-  const nowImage = tick.kind === 'user' && tick.gridNow ? tick.gridNow : null;
+  // 261213d: the player's, event and opening looks carry it (idle ones do not).
+  const nowImage = tick.gridNow && tick.kind !== 'idle' ? tick.gridNow : null;
   const content: unknown[] = [
     ...(prev ? [image(strip(prev.data))] : []),
     image(strip(tick.grid)),

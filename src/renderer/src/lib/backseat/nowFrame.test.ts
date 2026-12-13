@@ -1,0 +1,35 @@
+import { describe, expect, it } from 'vitest';
+import { contentRect, FULL_RECT, NOW_AREA, nowSize } from './nowFrame';
+
+function frame(w: number, h: number, lit: (x: number, y: number) => boolean): Uint8Array {
+  const g = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) g[y * w + x] = lit(x, y) ? 120 : 4;
+  return g;
+}
+
+describe('the now image (261213d, QA4 should-fix 6)', () => {
+  it('is about 960x540 in the source aspect, never upscaled', () => {
+    expect(nowSize(1920, 1080)).toEqual({ w: 960, h: 540 });
+    expect(nowSize(1280, 720)).toEqual({ w: 960, h: 540 });
+    const ultra = nowSize(2560, 1080);
+    expect(ultra.w / ultra.h).toBeCloseTo(2560 / 1080, 1);
+    expect(ultra.w * ultra.h).toBeLessThanOrEqual(NOW_AREA * 1.01);
+    expect(nowSize(800, 600)).toEqual({ w: 800, h: 600 });
+  });
+
+  it('cuts the bars a game draws around itself', () => {
+    // A 4:3 picture pillarboxed in a 16:9 source (48x27 grey copy).
+    const pillar = frame(48, 27, (x) => x >= 6 && x < 42);
+    expect(contentRect(pillar, 48, 27)).toEqual({ x0: 6 / 48, y0: 0, x1: 42 / 48, y1: 1 });
+    // A letterboxed cutscene.
+    const letter = frame(48, 27, (_x, y) => y >= 4 && y < 23);
+    expect(contentRect(letter, 48, 27)).toEqual({ x0: 0, y0: 4 / 27, x1: 1, y1: 23 / 27 });
+  });
+
+  it('keeps the whole frame when there are no bars or the screen is mostly dark', () => {
+    expect(contentRect(frame(48, 27, () => true), 48, 27)).toEqual(FULL_RECT);
+    // A dark scene with one lit sign is not letterboxed.
+    expect(contentRect(frame(48, 27, (x, y) => x > 20 && x < 26 && y > 10 && y < 14), 48, 27)).toEqual(FULL_RECT);
+    expect(contentRect(frame(48, 27, () => false), 48, 27)).toEqual(FULL_RECT);
+  });
+});

@@ -708,7 +708,10 @@ export interface BackseatTick {
   /** 261213: on a 'user' tick, the grid's newest frame on its own. Main shows
    *  it after the grid as "their screen right now": in QA the model kept
    *  describing a map the player had closed from an older cell even when the
-   *  note said the last cell was the present. */
+   *  note said the last cell was the present. 261213d: also on event,
+   *  switch and opening looks, drawn from the source at about 960x540 with
+   *  the game's own bars cut (renderer nowFrame.ts), so small HUD text is
+   *  readable. */
   gridNow?: string;
   capturedAt: number;
   /** The player's message on a 'user' tick. Absent otherwise. */
