@@ -59,6 +59,8 @@ export interface EventLookInfo {
   big: boolean;
   /** The HUD blocks that fired, for marking them routine after a silent look. */
   blocks: number[];
+  /** 261213e: the burst began with (or took in) a loud moment. */
+  gain?: boolean;
 }
 
 export interface EventLooks {
@@ -114,7 +116,7 @@ export function createEventLooks(opts: {
   /** How long until main would take an event tick (its speak gap for this
    *  burst, or a recheck while the player has the floor). 261213d: a big
    *  burst (a loud moment, a banner) waits a shorter gap than a small one. */
-  gapLeftMs?: (burst: { reason: EventLookReason; big: boolean }) => number;
+  gapLeftMs?: (burst: { reason: EventLookReason; big: boolean; gain: boolean }) => number;
   gainDelayMs?: number;
   hudSettleMs?: number;
   burstMaxMs?: number;
@@ -129,7 +131,7 @@ export function createEventLooks(opts: {
   const now = opts.now ?? Date.now;
   const setT: (fn: () => void, ms: number) => unknown = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   const clearT: (id: unknown) => void = opts.clearTimer ?? ((id) => clearTimeout(id as ReturnType<typeof setTimeout>));
-  const gapLeft = (b: Burst): number => Math.max(0, opts.gapLeftMs?.({ reason: b.reason, big: b.big }) ?? 0);
+  const gapLeft = (b: Burst): number => Math.max(0, opts.gapLeftMs?.({ reason: b.reason, big: b.big, gain: b.gain }) ?? 0);
   const settle = (r: EventLookReason): number =>
     r === 'hud' ? (opts.hudSettleMs ?? HUD_LOOK_SETTLE_MS) : (opts.gainDelayMs ?? GAIN_LOOK_DELAY_MS);
   const burstMax = opts.burstMaxMs ?? EVENT_BURST_MAX_MS;
@@ -170,7 +172,7 @@ export function createEventLooks(opts: {
     }
     const b = burst;
     burst = null;
-    if (opts.onLook(b.reason, b.lastAt, { big: b.big, blocks: [...b.blocks] })) {
+    if (opts.onLook(b.reason, b.lastAt, { big: b.big, blocks: [...b.blocks], gain: b.gain })) {
       lastLookAt = now();
       looked = b;
       lastLook = b;

@@ -32,7 +32,11 @@ import {
   CAPTURE_H,
   CAPTURE_W,
   JOLT_GAIN_DB,
+  capWaitMs,
   EVENT_DEFER_MAX_MS,
+  EVENT_LINES_MAX,
+  EVENT_WINDOW_MS,
+  HUD_SMALL_LOOKS_MAX,
   EVENT_RETRY_MS,
   MIN_SPEAK_GAP_MS,
   eventGapAfter,
@@ -641,6 +645,16 @@ export async function startCapture(
   let lastSpokeLocalAt = 0;
   /** 261213e: what that line was (BackseatLine.kind), for eventGapAfter. */
   let lastLineKindLocal: SpokenLineKind = 'other';
+  /** 261213e (QA5 should-fix 6): when event looks ended in a spoken line
+   *  (main's event cap, mirrored), and when small HUD looks reached the
+   *  model (HUD_SMALL_LOOKS_MAX). A look either cap would turn away waits
+   *  for its slot, or is dropped here when that is further off than
+   *  EVENT_DEFER_MAX_MS, instead of being composited and sent to be refused. */
+  const eventSpokeLocal: number[] = [];
+  const smallHudLooks: number[] = [];
+  const keepRecent = (a: number[], now: number): void => {
+    while (a.length && now - a[0] >= EVENT_WINDOW_MS) a.shift();
+  };
   /** 261204: the player's turn to talk (playerFloor.ts). */
   const floor = createPlayerFloor();
   /** 261103: main's current backoff (quietExtraMs), mirrored from noteSpoke. */
@@ -1137,6 +1151,15 @@ export async function startCapture(
         ...(info.big ? { eventBig: true } : {}),
         ...(grid.nowUrl ? { gridNow: grid.nowUrl } : {}),
       });
+      const doneAt = Date.now();
+      if (outcome === 'spoke') {
+        keepRecent(eventSpokeLocal, doneAt);
+        eventSpokeLocal.push(doneAt);
+      }
+      if (reason === 'hud' && !info.big && !info.gain && (outcome === 'spoke' || outcome === 'silent')) {
+        keepRecent(smallHudLooks, doneAt);
+        smallHudLooks.push(doneAt);
+      }
       // 261213b: deferred, not lost (eventLooks.ts).
       if (outcome === 'busy') eventLooks.refused();
       // 261213c: nothing worth saying about what appeared there (a subtitle,
@@ -1155,11 +1178,18 @@ export async function startCapture(
     // Main's base gap for events, mirrored: the look waits it out instead of
     // being turned away. 261213c: and the player, while they have the floor.
     // 261213d: a big burst (a loud moment, a banner) on main's short gap.
-    gapLeftMs: (b) =>
-      Math.max(
-        eventGapAfter(b.reason === 'gain' || b.big, lastLineKindLocal) - (Date.now() - lastSpokeLocalAt),
+    // 261213e: and main's event cap, and the small HUD look cap.
+    gapLeftMs: (b) => {
+      const t = Date.now();
+      return Math.max(
+        eventGapAfter(b.reason === 'gain' || b.big, lastLineKindLocal) - (t - lastSpokeLocalAt),
         floor.holding() ? PLAYER_HOLD_RECHECK_MS : 0,
-      ),
+        // eventGate.eventLineLimit: a banner may use the last slot.
+        capWaitMs(eventSpokeLocal, t, b.big && b.reason === 'hud' ? EVENT_LINES_MAX : EVENT_LINES_MAX - 1),
+        // A burst that began with a loud moment is not a small HUD look.
+        b.reason === 'hud' && !b.big && !b.gain ? capWaitMs(smallHudLooks, t, HUD_SMALL_LOOKS_MAX) : 0,
+      );
+    },
     log: (line) => console.log(`[backseat] ${line}`),
   });
 

@@ -264,7 +264,7 @@ describe('what a look knows about its burst (261213c, QA3 must-fix 2)', () => {
     const next = timers.shift()!;
     t = next.at;
     next.fn();
-    expect(seen).toEqual([{ big: true, blocks: [40, 19] }]);
+    expect(seen).toEqual([{ big: true, blocks: [40, 19], gain: true }]);
   });
 
   it('a look that waits for the player (folded into the gap) still happens after', () => {

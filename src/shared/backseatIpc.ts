@@ -498,6 +498,25 @@ export const QUIET_MAX_EXTRA_MS = 60_000;
  */
 export const EVENT_LINES_MAX = 4;
 export const EVENT_WINDOW_MS = 60_000;
+/**
+ * 261213e (QA5 should-fix 6): small HUD looks (not a banner) that reach the
+ * model, at most this many per EVENT_WINDOW_MS. QA5 sent 65 HUD looks in 23
+ * minutes; each one that reaches the model is a paid call with three images
+ * whether she speaks or not, and a busy HUD (a rhythm game's combo counter,
+ * a fight's health bars) asked again every few seconds. A banner is never
+ * held back by this.
+ */
+export const HUD_SMALL_LOOKS_MAX = 2;
+
+/** How long until a slot frees when `limit` things are allowed per
+ *  `windowMs` and they happened at `times` (0 when one is free now). Used for
+ *  the event line cap (main and the renderer's mirror) and the small HUD look
+ *  cap. */
+export function capWaitMs(times: readonly number[], now: number, limit: number, windowMs = EVENT_WINDOW_MS): number {
+  const recent = times.filter((t) => now - t < windowMs).sort((a, b) => a - b);
+  if (recent.length < limit) return 0;
+  return Math.max(0, recent[recent.length - limit] + windowMs - now);
+}
 /** 261213: how long after a loudness spike the gain look is taken. The gain
  *  arm fires on the FIRST loud moment (the first shot of a burst), and the
  *  banner saying what the burst did lands later (1.4 s in the 261213 QA
@@ -733,7 +752,7 @@ export interface BackseatTick {
    *  it after the grid as "their screen right now": in QA the model kept
    *  describing a map the player had closed from an older cell even when the
    *  note said the last cell was the present. 261213d: also on event,
-   *  switch and opening looks, drawn from the source at about 960x540 with
+   *  switch and opening looks, drawn from the source at about 800x450 with
    *  the game's own bars cut (renderer nowFrame.ts), so small HUD text is
    *  readable. */
   gridNow?: string;

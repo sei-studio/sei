@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { countsTowardEventCap, eventLineLimit, isBigEvent, isEventTick, speakGapVerdict, spokenLineKind } from './eventGate';
-import { EVENT_DEFER_MAX_MS, EVENT_LINES_MAX, EVENT_SPEAK_GAP_MS, EVENT_WINDOW_MS, MIN_SPEAK_GAP_MS, quietExtraMs } from '../../shared/backseatIpc';
+import {
+  capWaitMs,
+  EVENT_DEFER_MAX_MS,
+  EVENT_LINES_MAX,
+  EVENT_SPEAK_GAP_MS,
+  EVENT_WINDOW_MS,
+  HUD_SMALL_LOOKS_MAX,
+  MIN_SPEAK_GAP_MS,
+  quietExtraMs,
+} from '../../shared/backseatIpc';
 
 const now = 1_000_000;
 const gain = { kind: 'jolt' as const, joltReason: 'gain' as const };
@@ -122,5 +131,22 @@ describe('speak gap for event ticks (261213, QA R3-R5)', () => {
 
   it('never gates the player', () => {
     expect(speakGapVerdict({ kind: 'user' }, now, now, 9, [now, now]).ok).toBe(true);
+  });
+});
+
+describe('capWaitMs (261213e, QA5 should-fix 6)', () => {
+  it('is 0 while a slot is free and the time to the oldest slot freeing when not', () => {
+    const now = 100_000;
+    expect(capWaitMs([], now, 2)).toBe(0);
+    expect(capWaitMs([now - 10_000], now, 2)).toBe(0);
+    expect(capWaitMs([now - 10_000, now - 50_000], now, 2)).toBe(10_000);
+    // Lines out of the window do not count.
+    expect(capWaitMs([now - 10_000, now - 70_000], now, 2)).toBe(0);
+    // With more than the limit, the slot frees when enough of the oldest leave.
+    expect(capWaitMs([now - 5_000, now - 20_000, now - 40_000], now, 2)).toBe(40_000);
+  });
+
+  it('allows at most HUD_SMALL_LOOKS_MAX small HUD looks a minute', () => {
+    expect(HUD_SMALL_LOOKS_MAX).toBeLessThan(EVENT_LINES_MAX);
   });
 });
