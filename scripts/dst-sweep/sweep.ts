@@ -731,6 +731,46 @@ const SCENARIOS: Scenario[] = [
     },
   },
   {
+    // 261213 (T684): the host's pause menu or map autopauses the server. The
+    // body's link (sim time) stops; the session used to end as world_closed
+    // and rejoin every ~12 s.
+    id: 'world-pause', title: 'the sim freezes for 20 s while the wall-clock heartbeat runs (a paused game): she holds and stays, then carries on',
+    // A dedicated server ignores SetServerPaused (a host pause comes from a
+    // client), so the freeze is TheSim:SetTimeScale(0): sim-time tasks (her
+    // /cmd poll, /obs) stop, static ones (the heartbeat) keep running, the
+    // shape an autopause has. IsServerPaused stays false under it, so the
+    // 0.3.7 pings are checked for arriving, then switched off to run the
+    // path every older helper takes (main's heartbeat answers the query).
+    async run(x) {
+      await x.host('Master');
+      const first = await x.summon();
+      const ping = await first.waitMod('alive', 8000, (e) => e.paused === false);
+      x.check(ping, 'the 0.3.7 helper pings the link (paused=false while running)');
+      await x.endSession();
+      // A session that never saw a ping (an older helper): drop the pings
+      // before the summon. With pings, a silent link means the body is gone.
+      x.c.con('Master', 'local E=require("sei/events"); local P=E.Post; E.Post=function(k,d) if k~="alive" then return P(k,d) end end');
+      await sleep(1000);
+      const s = await x.summon();
+      const held = (v: boolean, since: number) => s.waitBrain('setWorldHold', 25_000, (c) => c.evt.held === v, since);
+      await sleep(3000);
+      x.check(!s.modEvents.some((e) => e.kind === 'alive'), 'no pings in the second session');
+      let t = Date.now();
+      x.c.con('Master', 'TheSim:SetTimeScale(0)');
+      x.check(await held(true, t), `held after the link went quiet (${Math.round((Date.now() - t) / 1000)} s)`);
+      await sleep(20_000);
+      x.check(!s.ended, `still live 20 s into the freeze (${s.ended?.error ?? 'no end'})`);
+      t = Date.now();
+      x.c.con('Master', 'TheSim:SetTimeScale(1)');
+      x.check(await held(false, t), 'released once the link talks again');
+      await sleep(3000);
+      x.check(!s.ended && s.self != null, 'observations flow, no end');
+      const st = await x.state('Master');
+      x.check(st?.bodies === 1, `one body after the freeze (${st?.bodies})`);
+      await x.endSession();
+    },
+  },
+  {
     id: 'migrate-stay', title: 'told to stay (unfollow): the host goes down alone and she stays on the surface',
     async run(x) {
       await x.host('Master');
