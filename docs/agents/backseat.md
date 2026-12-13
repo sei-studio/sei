@@ -1027,6 +1027,12 @@ The design and its measurements are committed at
       and that a line about nothing changing or about her own earlier lines
       is worth nothing. The switch note says what to talk about instead of
       "Do not mention the old thing".
+    - Replays (12 QA5 scenarios): event-look input about 2700 -> 1650
+      tokens a call; steady $1.25/h (r5b) -> $0.91-1.00/h, dev $0.73.
+      Moving the HUD pass list out of the note took (silence) to 0 of 31,
+      so the HUD note keeps a short list and the reason; still only 5 of
+      36 passed (r5b 18 of 31). Third person ("Ouen just won round one",
+      Sui; "They paused", Marv) and some counters ("placed seventh") remain.
 
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.
