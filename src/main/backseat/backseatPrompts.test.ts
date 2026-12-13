@@ -4,7 +4,6 @@ import {
   BACKSEAT_LOOK_MAX_TOKENS,
   BACKSEAT_MEMORY_NOTE,
   backseatMaxTokens,
-  dropMetaSentences,
   endAtLastSentence,
   recentOpeners,
   fenceSafe,
@@ -537,7 +536,7 @@ describe('Haiku 5.5 tuning (261010)', () => {
   it('names her own recent openers back to her on every look once there are two', () => {
     expect(recentOpeners(['old line', 'Ok the boss is huge', 'ok, nice dodge', 'Ouen that hurt'])).toEqual(['ok', 'ok', 'ouen']);
     const rep = tickNote({ ...base, kind: 'jolt', joltReason: 'gain', recentOpeners: ['ok', 'ok', 'ouen'] });
-    expect(rep).toContain('Your last lines started with ok, ok, ouen. Start this one with a different word.');
+    expect(rep).toContain('Your last lines started with ok, ok, ouen. Pick a different first word before you begin, and just say the line.');
     expect(rep.endsWith(`Do not mention this note. ${LINE_LENGTH_REMINDER}]`)).toBe(true);
     const idle = tickNote({ ...base, kind: 'idle', recentOpeners: ['ok', 'ok'] });
     expect(idle).toContain('Your last lines started with ok, ok.');
@@ -551,23 +550,26 @@ describe('Haiku 5.5 tuning (261010)', () => {
   });
 });
 
-describe('dropMetaSentences (261213c, QA3 R7)', () => {
-  it('drops the model talking to itself about its opener, keeping the line', () => {
-    expect(dropMetaSentences("Wolves slain went from 7 to 8, so that one's yours. Start with a different word than before")).toBe(
-      "Wolves slain went from 7 to 8, so that one's yours.",
-    );
-    expect(dropMetaSentences('Okay so take cover, love... Hm, I need a different opener')).toBe('Okay so take cover, love...');
-    expect(dropMetaSentences('Let me start this one with a different word. Nice kill!')).toBe('Nice kill!');
+describe('event reactions say the reaction, not the proof (261213d, QA4 must-fix 5)', () => {
+  const base = { secondsSinceLastLine: 10, sourceName: 'Game' } as const;
+  it('keeps the ownership check private and the line in the second person', () => {
+    expect(WHOSE_EVENT).toMatch(/in your head/);
+    expect(WHOSE_EVENT).toMatch(/nice shot/);
+    expect(WHOSE_EVENT).toMatch(/never about them/);
+    expect(WHOSE_EVENT).not.toMatch(/\u2014|--/);
   });
 
-  it('leaves ordinary lines alone, openers in games included', () => {
-    for (const t of [
-      'That opener was brutal, nice play.',
-      'Try a different route next time. The left one is open!',
-      'Ooh, a new word unlocked? What does it say.',
-      'Start with the bow, then switch.',
-    ])
-      expect(dropMetaSentences(t)).toBe(t);
+  it('offers (silence) on a small HUD change but never on a banner', () => {
+    const small = tickNote({ ...base, kind: 'jolt', joltReason: 'hud' });
+    const banner = tickNote({ ...base, kind: 'jolt', joltReason: 'hud', eventBig: true });
+    expect(small).toContain('(silence)');
+    expect(banner).not.toContain('(silence)');
+    expect(banner).toContain('across the middle of their screen');
+  });
+
+  it('asks for a new opener before the line, not as a fix said out loud', () => {
+    const note = tickNote({ ...base, kind: 'idle', recentOpeners: ['ok', 'that'] });
+    expect(note).toContain('Pick a different first word before you begin');
   });
 });
 

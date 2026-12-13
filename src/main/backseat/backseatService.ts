@@ -72,7 +72,6 @@ import {
   BACKSEAT_CONTRACT,
   BACKSEAT_MEMORY_NOTE,
   SAVE_CLIP_TOOL,
-  dropMetaSentences,
   endAtLastSentence,
   backseatMaxTokens,
   recentOpeners,
@@ -1326,6 +1325,7 @@ async function runTurn(
     joltReason: tick.joltReason,
     sinceSwitchS: tick.sinceSwitchS,
     fastSwitch: tick.fastSwitch,
+    ...(tick.eventBig ? { eventBig: true } : {}),
     secondsSinceLastLine: s.lastSpokeAt ? (Date.now() - s.lastSpokeAt) / 1000 : null,
     sourceName: s.state.sourceName,
     transcript: tick.transcript,
@@ -1486,11 +1486,7 @@ async function runTurn(
   // left the line itself whole, finished with a full stop or not.
   const blocks = res.content as Array<{ type?: string }>;
   const cutInText = cutOff && blocks.length > 0 && blocks[blocks.length - 1]?.type === 'text';
-  // 261213c (QA3 R7): and never with the model's note to itself about its
-  // opener left in it (dropMetaSentences).
-  const trimmedText = cutInText ? endAtLastSentence(fullText) : fullText;
-  const replyText = dropMetaSentences(trimmedText);
-  if (replyText !== trimmedText) slog(s, `turn ${tick.kind}: dropped a sentence about its own opener`);
+  const replyText = cutInText ? endAtLastSentence(fullText) : fullText;
   if (cutInText && !replyText && fullText.trim()) {
     slog(s, `turn ${tick.kind}: cut line had no finished sentence, not spoken ("${fullText.trim().slice(0, 40)}")`);
   } else if (cutInText && replyText !== fullText.trimEnd()) {

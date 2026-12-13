@@ -915,10 +915,9 @@ The design and its measurements are committed at
   - 261213c `fillerHold` holds only hesitation sounds (um, uh, er, hmm, ah,
     mm), never "so", "well", "like", "and", "but", and never a line ending
     in "?".
-  - 261213c `dropMetaSentences`: the model sometimes answered openerNote out
-    loud ("Start with a different word than before") and restarted, and the
-    look cap cut the restart. Sentences about openers / first words are
-    removed from every reply.
+  - 261213c `dropMetaSentences` was removed in 261213d (product rule: no
+    phrase matchers on model output; fix the prompt). openerNote now asks
+    for a different first word before the line begins.
   Not done: streaming the first sentence to TTS (still the "do not stream"
   product rule; plan in the branch report).
 

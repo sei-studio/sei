@@ -344,14 +344,24 @@ export const SPECTATING_NOTE =
   'If the screen says they are spectating or watching someone, the counters on it belong to that ' +
   'person, not to them. ';
 
+/**
+ * 261213d (QA4 must-fix 5): the check stays private. With the 261213c
+ * wording about half the kill lines read the evidence out ("the kill counter
+ * went from 2 to 3, so that one's yours") and one talked about "the player"
+ * in the third person. So the note says the working out happens in her
+ * head, and the line is the reaction a friend next to them would have,
+ * spoken to them.
+ */
 export const WHOSE_EVENT =
-  'Before you react to a kill, a death or a score, work out from the screen whose it is. ' +
+  'Before you react to a kill, a death or a score, work out in your head whose it is. ' +
   "Their own counters (kill count, health, placement) and the labels tell you. A kill is theirs when " +
   'their kill count goes up, or when a banner in the middle of their screen names who they just took out. ' +
   'A line in the kill feed between two other names is between those two players. Their own death shows ' +
   'as their health at zero, a death or respawn screen, or a label naming who took them out. When a label ' +
   'says they are spectating or watching someone, they are out for now, and the counters on screen belong ' +
-  'to the person they are watching.';
+  'to the person they are watching. Then just react to them the way a friend next to them would, like ' +
+  '"nice shot" or "oh no, he got you". Talk to them as you, never about them, and keep how you worked ' +
+  'it out to yourself: no counters going up, no reasons.';
 
 export const BACKSEAT_MEMORY_NOTE =
   'While you watch their screen, read these as facts about the player\'s real life. ' +
@@ -610,27 +620,6 @@ export function endAtLastSentence(text: string): string {
 }
 
 /**
- * 261213c (QA3 R7): drop sentences where the model talks to itself about the
- * opener note instead of to the player ("Hm, I need a different opener.",
- * "Start with a different word than before."). Seen twice in 26 replays, both
- * in lines cut at the look cap: the model wrote a line, noticed it began with
- * a word openerNote had just listed, said so out loud, and began again, and
- * the cap cut the second attempt. The first attempt is a whole line, so it is
- * what stays. Matches only wording about openers and first words, which no
- * line to a player needs.
- */
-const META_SENTENCE =
-  /\b(?:(?:a |an )?(?:different|another|new|other) (?:opener|opening word|first word|word to start)|start (?:this|it|the line|with) (?:one )?(?:with )?(?:a )?different word|start with something else)\b/i;
-
-export function dropMetaSentences(text: string): string {
-  const parts = text.match(/[^.!?]+(?:[.!?]+["')\]]*|$)\s*/g);
-  if (!parts) return text;
-  const kept = parts.filter((p) => !META_SENTENCE.test(p));
-  if (kept.length === parts.length) return text;
-  return kept.join('').trim();
-}
-
-/**
  * Strip the dashes the contract asks the model not to write.
  *
  * Asking does not work. "Do not use em dashes" has been in HOW YOU TALK since
@@ -682,7 +671,9 @@ export function recentOpeners(lines: string[], n = 3): string[] {
 // openers on every look once there are two of them.
 function openerNote(openers: string[] | undefined): string {
   if (!openers || openers.length < 2) return '';
-  return ` Your last lines started with ${openers.join(', ')}. Start this one with a different word.`;
+  // 261213d: the model once said its own fix out loud ("Hm, I need a
+  // different opener"). The note now asks for the choice before the line.
+  return ` Your last lines started with ${openers.join(', ')}. Pick a different first word before you begin, and just say the line.`;
 }
 
 export function tickNote(args: {
@@ -697,6 +688,9 @@ export function tickNote(args: {
   /** 261213: the switch was a hard cut looked at after the short dwell, so
    *  the older frames still show what came before it. */
   fastSwitch?: boolean;
+  /** 261213d: on a 'hud' jolt, the change reads as a banner (hudSignal big):
+   *  the note does not offer (silence). */
+  eventBig?: boolean;
   secondsSinceLastLine: number | null;
   sourceName: string;
   /** What the game audio said over the grid's window (local Whisper). Quoted
@@ -852,14 +846,19 @@ export function tickNote(args: {
   // line and pickup toast became a line, used up the event allowance, and the
   // kill or quest banner behind them was turned away. A silent look costs no
   // allowance, and the renderer leaves that region alone for a while.
+  // 261213d (QA4 must-fix 5): never on a banner (eventBig). A win banner
+  // was answered with silence once and remarked 8.5 s late.
   if (args.kind === 'jolt' && args.joltReason === 'hud') {
+    const where = args.eventBig ? 'across the middle of their screen' : 'on part of their screen';
+    const pass = args.eventBig
+      ? ''
+      : `If all that is new is something routine, like a subtitle line, a tooltip, an item pickup or a ` +
+        `chat or stream message, reply with exactly (silence) and nothing else; it is never shown or spoken. `;
     return (
-      `[System note, not the player speaking: something just appeared on part of their screen and ` +
+      `[System note, not the player speaking: something just appeared ${where} and ` +
       `stayed, so something probably just happened. Here are the last few seconds.${prev} Compare the ` +
       `last frame with the ones before it and work out in your head what is new and what it means for ` +
-      `them. ${WHOSE_EVENT} Out loud, say only your piece about it.${extras} If all that is new is something routine, ` +
-      `like a subtitle line, a tooltip, an item pickup or a chat or stream message, reply with exactly (silence) ` +
-      `and nothing else; it is never shown or spoken. ` +
+      `them. ${WHOSE_EVENT} Out loud, say only your piece about it.${extras} ${pass}` +
       `${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
     );
   }
