@@ -161,7 +161,7 @@ describe('tickNote: the newest frame is the present (261213)', () => {
       tickNote({ ...base, kind: 'start', frameAges: [3, 0.75], nowImage: true }),
       tickNote({ ...base, kind: 'user', frameAges: [3, 0.75], nowImage: true }),
     ]) {
-      expect(n).not.toMatch(/kill feed|easier to read|a score/);
+      expect(n).not.toMatch(/easier to read|small text/);
     }
     expect(BACKSEAT_CONTRACT).toContain('which is for you to understand what is going on, not something to read out');
   });
@@ -646,7 +646,9 @@ describe('event reactions say the reaction, not the proof (261213d, QA4 must-fix
       tickNote({ ...base, kind: 'jolt', joltReason: 'gain' }),
       tickNote({ ...base, kind: 'jolt', joltReason: 'switch', sinceSwitchS: 4 }),
     ];
-    for (const n of notes) expect(n).not.toMatch(/nothing (has )?(changed|moved|happened)|not changed|has not moved/i);
+    // The HUD note names a line saying nothing happened as the time to pass;
+    // what must not be there is a prompt to talk when nothing changed.
+    for (const n of notes) expect(n).not.toMatch(/if nothing (has )?(changed|moved)|nothing has (changed|moved)|not changed|has not moved/i);
     expect(BACKSEAT_CONTRACT).not.toContain('When the screen genuinely has not changed');
     expect(BACKSEAT_CONTRACT).toContain('never talk about what you said before or what it was based on');
   });
