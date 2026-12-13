@@ -18,12 +18,13 @@
  */
 import {
   EVENT_DEFER_MAX_MS,
-  EVENT_SPEAK_GAP_MS,
+  eventGapAfter,
   EVENT_LINES_MAX,
   EVENT_WINDOW_MS,
   MIN_SPEAK_GAP_MS,
   quietExtraMs,
   type BackseatTick,
+  type SpokenLineKind,
 } from '../../shared/backseatIpc';
 
 type GateTick = Pick<BackseatTick, 'kind' | 'joltReason' | 'fastSwitch' | 'bigSwitch' | 'eventBig'>;
@@ -71,11 +72,18 @@ export function isBigEvent(tick: GateTick): boolean {
   return tick.joltReason === 'gain' || (tick.joltReason === 'hud' && tick.eventBig === true) || isFastSwitch(tick) || isBigSwitch(tick);
 }
 
-/** How long an event tick waits after her last line: the short gap for a big
- *  event after an ordinary line, the base gap after another event line or
- *  for a small event. */
-export function eventGapMs(tick: GateTick, lastLineWasEvent: boolean): number {
-  return isBigEvent(tick) && !lastLineWasEvent ? EVENT_SPEAK_GAP_MS : MIN_SPEAK_GAP_MS;
+/** How long an event tick waits after her last line (eventGapAfter). 261213e:
+ *  a big event supersedes a small event line or an idle remark, waits the
+ *  short gap after a reply, and the base gap after another big event. */
+export function eventGapMs(tick: GateTick, lastLine: SpokenLineKind): number {
+  return eventGapAfter(isBigEvent(tick), lastLine);
+}
+
+/** 261213e: what kind of line a tick's turn speaks (eventGapAfter). */
+export function spokenLineKind(tick: GateTick): SpokenLineKind {
+  if (tick.kind === 'user' || tick.kind === 'start') return 'reply';
+  if (isBigEvent(tick)) return 'bigEvent';
+  return isEventTick(tick) ? 'event' : 'other';
 }
 
 /** `busy`: refused only for time, so the same event may be sent again soon:
@@ -93,13 +101,16 @@ export function speakGapVerdict(
   lastSpokeAt: number,
   unansweredLines: number,
   eventLineTimes: readonly number[],
+  /** 261213e: what her last line was. Defaults to what eventLineTimes says
+   *  (a logged event line at or after it: a big one, else an ordinary line). */
+  lastLine?: SpokenLineKind,
 ): GapVerdict {
   if (tick.kind === 'user') return { ok: true };
   const since = now - lastSpokeAt;
   if (isEventTick(tick)) {
-    // The last line was an event line when one was logged at or after it.
-    const lastLineWasEvent = lastSpokeAt > 0 && eventLineTimes.some((t) => t >= lastSpokeAt);
-    const eventGap = eventGapMs(tick, lastLineWasEvent);
+    const last: SpokenLineKind =
+      lastLine ?? (lastSpokeAt > 0 && eventLineTimes.some((t) => t >= lastSpokeAt) ? 'bigEvent' : 'other');
+    const eventGap = eventGapMs(tick, last);
     if (since < eventGap) {
       return { ok: false, why: `spoke ${(since / 1000).toFixed(1)}s ago, event gap ${eventGap / 1000}s`, busy: true };
     }

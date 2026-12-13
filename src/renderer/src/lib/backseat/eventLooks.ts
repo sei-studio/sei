@@ -14,7 +14,8 @@
  * after a bang, HUD_LOOK_SETTLE_MS after a HUD fire), but never later than
  * EVENT_BURST_MAX_MS after its first, so a triple kill is one look whose grid
  * holds all three banners instead of a look at the first and nothing after.
- * A trigger within EVENT_COALESCE_MS of the last look is that look's event.
+ * A trigger within EVENT_COALESCE_MS of the last look is that look's event
+ * (261213e: only the same kind in the same region, sameEventAs).
  *
  * And a look is deferred, not lost. Main turns an event tick away when she
  * spoke under MIN_SPEAK_GAP_MS ago or a turn is still running ('busy'); the
@@ -33,6 +34,7 @@
  * own grid). Pure over injected timers so it can be tested and replayed
  * offline.
  */
+import { HUD_BLOCK_COLS } from './hudSignal';
 import {
   EVENT_BURST_MAX_MS,
   EVENT_COALESCE_MS,
@@ -76,6 +78,34 @@ interface Burst {
   dueAt: number;
   big: boolean;
   blocks: number[];
+  /** 261213e: a gain trigger is part of this burst. */
+  gain: boolean;
+  /** 261213e: a HUD fire with no block is part of it. */
+  hudAnywhere: boolean;
+}
+
+/** 261213e: HUD blocks this close (in blocks, either axis) are one region. */
+export const COALESCE_BLOCK_RADIUS = 1;
+
+/**
+ * 261213e (QA5 should-fix 4): whether a trigger right after a look is that
+ * look's own event. Only the same kind in the same place is: the bang after
+ * a bang, a banner still filling in where the look was taken. A kill feed
+ * line at the top right 0.2 s after a look at the storm banner in the middle
+ * used to be dropped as "that look's event" (QA5 br-storm), so a different
+ * kind, or a HUD fire in another region, starts its own burst.
+ */
+export function sameEventAs(look: Pick<Burst, 'gain' | 'blocks' | 'hudAnywhere'>, reason: EventLookReason, fire?: HudFire): boolean {
+  if (reason === 'gain') return look.gain;
+  if (look.hudAnywhere) return true;
+  if (fire?.block === undefined) return look.blocks.length > 0;
+  const c = fire.block % HUD_BLOCK_COLS;
+  const r = Math.floor(fire.block / HUD_BLOCK_COLS);
+  return look.blocks.some(
+    (b) =>
+      Math.abs((b % HUD_BLOCK_COLS) - c) <= COALESCE_BLOCK_RADIUS &&
+      Math.abs(Math.floor(b / HUD_BLOCK_COLS) - r) <= COALESCE_BLOCK_RADIUS,
+  );
 }
 
 export function createEventLooks(opts: {
@@ -111,6 +141,8 @@ export function createEventLooks(opts: {
   let burst: Burst | null = null;
   /** The burst behind the last look, until its tick's outcome is known. */
   let looked: Burst | null = null;
+  /** 261213e: the burst behind the last look taken, for coalescing. */
+  let lastLook: Burst | null = null;
   let lastLookAt = -Infinity;
 
   const clear = (): void => {
@@ -141,19 +173,22 @@ export function createEventLooks(opts: {
     if (opts.onLook(b.reason, b.lastAt, { big: b.big, blocks: [...b.blocks] })) {
       lastLookAt = now();
       looked = b;
+      lastLook = b;
     }
   };
   const trigger = (reason: EventLookReason, fire?: HudFire): void => {
     const t = now();
-    if (!burst && t - lastLookAt < coalesce) return;
+    if (!burst && t - lastLookAt < coalesce && lastLook && sameEventAs(lastLook, reason, fire)) return;
     if (!burst) {
-      burst = { reason, firstAt: t, lastAt: t, dueAt: t + settle(reason), big: false, blocks: [] };
+      burst = { reason, firstAt: t, lastAt: t, dueAt: t + settle(reason), big: false, blocks: [], gain: false, hudAnywhere: false };
     } else {
       burst.lastAt = t;
       if (reason === 'hud') burst.reason = 'hud';
       burst.dueAt = Math.min(t + settle(reason), burst.firstAt + burstMax);
     }
     if (fire?.big) burst.big = true;
+    if (reason === 'gain') burst.gain = true;
+    else if (fire?.block === undefined) burst.hudAnywhere = true;
     if (fire?.block !== undefined && !burst.blocks.includes(fire.block)) burst.blocks.push(fire.block);
     arm();
   };
@@ -167,11 +202,14 @@ export function createEventLooks(opts: {
       if (!b) return;
       // The look never happened, so it starts no coalescing window.
       lastLookAt = -Infinity;
+      lastLook = null;
       const t = now();
       if (burst) {
         burst.firstAt = Math.min(burst.firstAt, b.firstAt);
         if (b.reason === 'hud') burst.reason = 'hud';
         burst.big = burst.big || b.big;
+        burst.gain = burst.gain || b.gain;
+        burst.hudAnywhere = burst.hudAnywhere || b.hudAnywhere;
         for (const k of b.blocks) if (!burst.blocks.includes(k)) burst.blocks.push(k);
       } else {
         burst = { ...b, dueAt: t + retryMs };
@@ -182,6 +220,7 @@ export function createEventLooks(opts: {
       clear();
       burst = null;
       looked = null;
+      lastLook = null;
     },
     pending() {
       return burst !== null;

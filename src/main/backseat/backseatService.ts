@@ -47,9 +47,10 @@ import {
   type BackseatMode,
   type BackseatState,
   type BackseatTick,
+  type SpokenLineKind,
   type BackseatTickOutcome,
 } from '../../shared/backseatIpc';
-import { countsTowardEventCap, isEventTick, pruneEventLines, speakGapVerdict } from './eventGate';
+import { countsTowardEventCap, isBigEvent, isEventTick, pruneEventLines, speakGapVerdict, spokenLineKind } from './eventGate';
 import { createFrameAges, frameAgeProps, noteFrameAge, type FrameAges } from './frameAge';
 import { paths } from '../paths';
 import { loadConfig } from '../configStore';
@@ -197,6 +198,11 @@ interface Session {
   inflightGridAt: number | null;
   spokenGridAt: number | null;
   lastSpokeAt: number;
+  /** 261213e: what her last line was (eventGapAfter), and whether the
+   *  in-flight turn is a big event or a control turn (a big event may take
+   *  over from any other look still being written). */
+  lastLineKind: SpokenLineKind;
+  inflightBig: boolean;
   /** Pending clip harvests, keyed by requestId. */
   clips: Map<string, (b64: string | null) => void>;
   /** Set once a clip has been saved for the current moment, so a model that
@@ -437,6 +443,8 @@ export async function startBackseat(
     inflightGridAt: null,
     spokenGridAt: null,
     lastSpokeAt: 0,
+    lastLineKind: 'other',
+    inflightBig: false,
     clips: new Map(),
     clipCooldownUntil: 0,
     lastRememberAt: 0,
@@ -906,7 +914,7 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
   // (quietExtraMs); the renderer already pushed its idle look back by the
   // same amount. 261213: event ticks (a loud moment, a HUD event, a hard cut)
   // wait only the base gap and are capped per minute instead (eventGate.ts).
-  const gap = speakGapVerdict(tick, Date.now(), s.lastSpokeAt, s.unansweredLines, s.eventLineTimes);
+  const gap = speakGapVerdict(tick, Date.now(), s.lastSpokeAt, s.unansweredLines, s.eventLineTimes, s.lastLineKind);
   // 261213b: an event the line already said (or being written) had in view
   // is not news; the renderer would otherwise come back with it and she
   // would say the same death twice.
@@ -933,7 +941,12 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
     // then "what do I do here") got an answer to its first half only. The
     // older line is already in the transcript, so the new turn reads both.
     const newerUserLine = isUser && running === 'user';
-    if (!newerUserLine && PRIORITY[tick.kind] <= PRIORITY[running]) {
+    // 261213e (QA5 should-fix 3): a big event (a KO or win banner, a loud
+    // moment, a hard cut) takes over from an idle look or a small event look
+    // still being written; its grid already holds what that one was about.
+    const bigOverSmall =
+      isBigEvent(tick) && !covered && (running === 'idle' || (running === 'jolt' && !s.inflightBig));
+    if (!newerUserLine && !bigOverSmall && PRIORITY[tick.kind] <= PRIORITY[running]) {
       // 261213b: an event may come back once the running turn is done.
       const busy = isEvent && !covered;
       if (busy) s.eventStats.busy++;
@@ -959,6 +972,7 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
   const ctrl = new AbortController();
   s.inflight = ctrl;
   s.inflightKind = tick.kind;
+  s.inflightBig = isBigEvent(tick);
   s.inflightGridAt = tick.grid ? tick.capturedAt : null;
   // 261010: the line will be spoken about 1.5 s from now; warm TTS meanwhile.
   if (requireDeps().isCallActive?.(s.characterId) === true) requireDeps().prewarmSpeech?.();
@@ -1389,9 +1403,10 @@ async function runTurn(
     if (!parts.length) return;
     leadSpoken = true;
     s.lastSpokeAt = Date.now();
+    s.lastLineKind = spokenLineKind(tick);
     if (tick.kind !== 'user') s.unansweredLines += 1;
     slog(s, `turn ${tick.kind}: said ${parts.length} line(s) before the lookup`);
-    leadEmit = emitCompanionLines(s, parts, voiceCall, null, undefined, { turnTag, ambientCapturedAt });
+    leadEmit = emitCompanionLines(s, parts, voiceCall, null, undefined, { turnTag, ambientCapturedAt, kind: spokenLineKind(tick) });
   };
   const streamed: Anthropic.Messages.ContentBlock[] = [];
   const webSearchOffered = tools.some((t) => t.name === 'web_search');
@@ -1550,6 +1565,7 @@ async function runTurn(
   }
 
   s.lastSpokeAt = Date.now();
+  s.lastLineKind = spokenLineKind(tick);
   // What the companion was looking at when it wrote this line, for the next
   // turn to compare against. Set only on a turn that produced a line, so the
   // prompt's "what you were looking at when you last spoke" stays true.
@@ -1595,7 +1611,7 @@ async function runTurn(
     voiceCall,
     clip,
     offer ? { index: parts.length - 1, id: offer.id } : undefined,
-    { turnTag, ambientCapturedAt, ...(queries.length ? { lookup: { queries } } : {}) },
+    { turnTag, ambientCapturedAt, kind: spokenLineKind(tick), ...(queries.length ? { lookup: { queries } } : {}) },
   );
 }
 
@@ -1651,6 +1667,8 @@ function emitCompanionLines(
     lookup?: { queries: string[] };
     /** 261010: set on a line she said on her own; see SpokenLineContext. */
     ambientCapturedAt?: number;
+    /** 261213e: what kind of line this is, for the renderer's event gap. */
+    kind?: SpokenLineKind;
   } = {},
 ): Promise<void> {
   return (async () => {
@@ -1710,6 +1728,7 @@ function emitCompanionLines(
         ...(clip && i === parts.length - 1 ? { clipPath: clip.path } : {}),
         // 261103: the renderer pushes its next idle look back by this much.
         ...(quiet > 0 ? { quietExtraMs: quiet } : {}),
+        ...(opts.kind && opts.kind !== 'other' ? { kind: opts.kind } : {}),
       };
       s.state.lines.push(line);
       while (s.state.lines.length > LINE_TAIL) s.state.lines.shift();
@@ -1752,7 +1771,8 @@ async function beginControl(
         .filter((t) => t && !isSilenceFiller(t));
       if (!parts.length) return;
       s.lastSpokeAt = Date.now();
-      void emitCompanionLines(s, parts, requireDeps().isCallActive?.(s.characterId) === true, null);
+      s.lastLineKind = 'reply';
+      void emitCompanionLines(s, parts, requireDeps().isCallActive?.(s.characterId) === true, null, undefined, { kind: 'reply' });
     },
     onEnd: (outcome, g) => void runControlEvent(s, g, outcome),
   });
@@ -1817,6 +1837,7 @@ async function runControlEvent(s: Session, goal: string, outcome: ActOutcome): P
   const ctrl = new AbortController();
   s.inflight = ctrl;
   s.inflightKind = 'jolt';
+  s.inflightBig = true;
   try {
     await runTurn(s, tick, ctrl, { noteOverride: note });
   } catch (err) {

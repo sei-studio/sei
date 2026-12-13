@@ -35,7 +35,7 @@ import {
   EVENT_DEFER_MAX_MS,
   EVENT_RETRY_MS,
   MIN_SPEAK_GAP_MS,
-  EVENT_SPEAK_GAP_MS,
+  eventGapAfter,
   nextIdleDelayMs,
   START_LOOK_MS,
   START_RETRY_DELAY_MS,
@@ -46,6 +46,7 @@ import {
   shouldRetryOpening,
   type BackseatTickKind,
   type BackseatTickOutcome,
+  type SpokenLineKind,
 } from '../../../../shared/backseatIpc';
 import { pushEnv, shareVoiceDuring, SHARE_VOICE_LEAD_MS, type EnvSample } from '../voice/echoGate';
 import { downmixInterleaved, resampleMono, rmsDb } from './pcm';
@@ -146,7 +147,7 @@ export interface CaptureHandle {
    * nobody answers her; it is added to the next idle draw and to the switch
    * deferral so neither composes a look main would drop. 0 = normal pace.
    */
-  noteSpoke: (quietExtraMs?: number) => void;
+  noteSpoke: (quietExtraMs?: number, kind?: SpokenLineKind) => void;
   /**
    * Echo gate (260807): the screen audio as an echo REFERENCE for the mic.
    * The loudness contour comes from the same normalized PCM feed that drives
@@ -638,6 +639,8 @@ export async function startCapture(
    *  until the next idle look. Deferring the fire past the gap keeps the
    *  reaction; a change during the deferral cancels it like any other. */
   let lastSpokeLocalAt = 0;
+  /** 261213e: what that line was (BackseatLine.kind), for eventGapAfter. */
+  let lastLineKindLocal: SpokenLineKind = 'other';
   /** 261204: the player's turn to talk (playerFloor.ts). */
   const floor = createPlayerFloor();
   /** 261103: main's current backoff (quietExtraMs), mirrored from noteSpoke. */
@@ -660,7 +663,7 @@ export async function startCapture(
     // quiet backoff. 261213c: so does a big change on the full dwell.
     const gapLeft = floor.holding()
       ? PLAYER_HOLD_RECHECK_MS
-      : (fast || big ? EVENT_SPEAK_GAP_MS : MIN_SPEAK_GAP_MS + quietExtra) - (Date.now() - lastSpokeLocalAt);
+      : (fast || big ? eventGapAfter(true, lastLineKindLocal) : MIN_SPEAK_GAP_MS + quietExtra) - (Date.now() - lastSpokeLocalAt);
     if (gapLeft > 0) {
       window.clearTimeout(switchDeferTimer);
       switchDeferTimer = window.setTimeout(() => {
@@ -1154,7 +1157,7 @@ export async function startCapture(
     // 261213d: a big burst (a loud moment, a banner) on main's short gap.
     gapLeftMs: (b) =>
       Math.max(
-        (b.reason === 'gain' || b.big ? EVENT_SPEAK_GAP_MS : MIN_SPEAK_GAP_MS) - (Date.now() - lastSpokeLocalAt),
+        eventGapAfter(b.reason === 'gain' || b.big, lastLineKindLocal) - (Date.now() - lastSpokeLocalAt),
         floor.holding() ? PLAYER_HOLD_RECHECK_MS : 0,
       ),
     log: (line) => console.log(`[backseat] ${line}`),
@@ -1432,8 +1435,9 @@ export async function startCapture(
     lastUserLineAt: () => floor.lastUserLineAt(),
     playerHasFloor: (when) => screenLineGivesWay(floor, when ?? 'arrival'),
     noteNoWords: () => floor.noteNoWords(),
-    noteSpoke: (quietExtraMs = 0) => {
+    noteSpoke: (quietExtraMs = 0, kind: SpokenLineKind = 'other') => {
       lastSpokeLocalAt = Date.now();
+      lastLineKindLocal = kind;
       quietExtra = Math.max(0, quietExtraMs);
       if (!stopped) scheduleIdle();
     },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createEventLooks, type EventLookInfo, type EventLookReason } from './eventLooks';
+import { createEventLooks, sameEventAs, type EventLookInfo, type EventLookReason } from './eventLooks';
 
 function harness(opts: { allow?: boolean; gapLeft?: (b: { reason: EventLookReason; big: boolean }) => number } = {}) {
   let t = 0;
@@ -65,15 +65,40 @@ describe('event looks (261213, QA R3-R5)', () => {
     expect(h.looks).toEqual([[1_300, 'hud']]);
   });
 
-  it('a trigger just after a look is that look’s event', () => {
+  it('a trigger of the same kind in the same place just after a look is that look’s event', () => {
     const h = harness();
-    h.ev.hud();
+    h.ev.hud({ block: 19 });
     h.advance(700);
     expect(h.looks).toHaveLength(1);
     h.advance(500);
-    h.ev.gain();
+    h.ev.hud({ block: 20 }); // the banner still filling in, next block over
     h.advance(5_000);
     expect(h.looks).toHaveLength(1);
+    // A bang right after a bang look is the same, too.
+    h.ev.gain();
+    h.advance(2_000);
+    expect(h.looks).toHaveLength(2);
+    h.advance(300);
+    h.ev.gain();
+    h.advance(5_000);
+    expect(h.looks).toHaveLength(2);
+  });
+
+  // 261213e (QA5 should-fix 4): br-storm lost a kill 0.2 s after a look at
+  // the storm banner.
+  it('a trigger of another kind or in another region just after a look is a new event', () => {
+    const h = harness();
+    h.ev.hud({ block: 27, big: true }); // storm banner, middle
+    h.advance(700);
+    expect(h.looks).toHaveLength(1);
+    h.advance(200);
+    h.ev.hud({ block: 7 }); // kill feed, top right
+    h.advance(1_000);
+    expect(h.looks).toHaveLength(2);
+    h.advance(300);
+    h.ev.gain(); // a different kind after a HUD look
+    h.advance(2_500);
+    expect(h.looks).toHaveLength(3);
   });
 
   it('a cancelled look never fires', () => {
@@ -269,5 +294,17 @@ describe('what a look knows about its burst (261213c, QA3 must-fix 2)', () => {
     h.ev.hud({ block: 30 });
     h.advance(1_000);
     expect(h.looks).toHaveLength(1);
+  });
+});
+
+describe('sameEventAs (261213e)', () => {
+  const look = { gain: false, blocks: [27], hudAnywhere: false };
+  it('is the same event only for the same kind in the same region', () => {
+    expect(sameEventAs(look, 'hud', { block: 28 })).toBe(true);
+    expect(sameEventAs(look, 'hud', { block: 36 })).toBe(true);
+    expect(sameEventAs(look, 'hud', { block: 7 })).toBe(false);
+    expect(sameEventAs(look, 'gain')).toBe(false);
+    expect(sameEventAs({ ...look, gain: true }, 'gain')).toBe(true);
+    expect(sameEventAs({ gain: true, blocks: [], hudAnywhere: false }, 'hud', { block: 3 })).toBe(false);
   });
 });

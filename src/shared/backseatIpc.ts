@@ -431,6 +431,30 @@ export const MIN_SPEAK_GAP_MS = 8_000;
  */
 export const EVENT_SPEAK_GAP_MS = 3_500;
 
+/**
+ * 261213e (QA5 should-fix 3): what her last line was, for how long the next
+ * event waits (eventGapAfter). 'reply' answers the player (or opens the
+ * share), 'bigEvent' was a big event line, 'event' a small one (a corner
+ * toast, a health bar sliding), 'other' an idle remark or an ordinary switch.
+ */
+export type SpokenLineKind = 'reply' | 'bigEvent' | 'event' | 'other';
+
+/**
+ * How long an event waits after her last line. A big event (a loud moment,
+ * a banner, a hard cut, a scene change) SUPERSEDES her own pending line when
+ * that line was not a reply and not itself a big event: QA5's fighter round
+ * win (0 of 2) was a KO banner turned away three times behind a remark about
+ * the health bars, and the next line was about round two. Its turn's speech
+ * drops the older line's queued clips (the clip playing finishes). After a
+ * reply it waits EVENT_SPEAK_GAP_MS, after another big event line or for a
+ * small event MIN_SPEAK_GAP_MS. Shared by main's gate (eventGate.ts) and the
+ * renderer's mirror of it, so a look is not composited only to be refused.
+ */
+export function eventGapAfter(big: boolean, last: SpokenLineKind): number {
+  if (!big || last === 'bigEvent') return MIN_SPEAK_GAP_MS;
+  return last === 'reply' ? EVENT_SPEAK_GAP_MS : 0;
+}
+
 // ── Backing off when nobody answers (261103) ──────────────────────────────
 //
 // Feedback from a free user (Valheim, custom companion): the chatter was too
@@ -805,6 +829,9 @@ export interface BackseatLine {
    *  before her next line on her own. The renderer adds it to the idle draw
    *  and the switch deferral. Absent = 0 (a reply, or a short run). */
   quietExtraMs?: number;
+  /** 261213e: on a companion line, what kind of line it was (eventGapAfter).
+   *  Absent = 'other'. */
+  kind?: SpokenLineKind;
 }
 
 export interface BackseatState {
