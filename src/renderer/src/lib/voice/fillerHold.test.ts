@@ -36,17 +36,23 @@ function harness(speaking = { v: false }, enabled = true) {
 
 describe('filler hold (261213, QA R8)', () => {
   it('knows a filler from a short answer', () => {
-    expect(['so', 'so um', 'Uh...', 'and, uh'].map(isFillerOnly)).toEqual([true, true, true, true]);
+    expect(['um', 'um, uh', 'Uh...', 'Hmm.'].map(isFillerOnly)).toEqual([true, true, true, true]);
     expect(['okay', 'yeah', 'no', 'wait', 'so what now', 'um what'].map(isFillerOnly)).toEqual([false, false, false, false, false, false]);
   });
 
-  it('joins "so um" to the question that follows, spanning both', () => {
+  it('never holds a word that can be a line, or a question (261213c, QA3 R5)', () => {
+    expect(['so', 'So?', 'well', 'like', 'and', 'but', 'Hmm?', 'um?', 'uh "?"'].map(isFillerOnly)).toEqual(
+      [false, false, false, false, false, false, false, false, false],
+    );
+  });
+
+  it('joins "um uh" to the question that follows, spanning both', () => {
     const { h, out, advance } = harness();
-    h.offer('so um', { t0: 1_000, t1: 1_600 });
+    h.offer('um uh', { t0: 1_000, t1: 1_600 });
     advance(900);
     expect(out).toEqual([]);
     h.offer('what do I do with this', { t0: 2_500, t1: 4_000 });
-    expect(out).toEqual([['so um what do I do with this', { t0: 1_000, t1: 4_000 }]]);
+    expect(out).toEqual([['um uh what do I do with this', { t0: 1_000, t1: 4_000 }]]);
   });
 
   it('drops a filler nobody followed up', () => {
@@ -60,12 +66,12 @@ describe('filler hold (261213, QA R8)', () => {
   it('keeps holding while the player is still talking, and while that line is transcribed', () => {
     const speaking = { v: true };
     const { h, out, advance } = harness(speaking);
-    h.offer('so', { t0: 0, t1: 300 });
+    h.offer('uh', { t0: 0, t1: 300 });
     advance(3_000);
     speaking.v = false; // VAD closed; the transcript lands 1.2 s later
     advance(1_200);
     h.offer('where is the boss', { t0: 1_800, t1: 3_200 });
-    expect(out.map((o) => o[0])).toEqual(['so where is the boss']);
+    expect(out.map((o) => o[0])).toEqual(['uh where is the boss']);
   });
 
   it('passes real lines straight through, and everything when disabled', () => {

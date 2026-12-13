@@ -1,5 +1,5 @@
 /**
- * 261213 (QA R8): hold a filler-only utterance ("so", "um", "so um") for a
+ * 261213 (QA R8): hold a filler-only utterance ("um", "uh", "um uh") for a
  * moment and join it to whatever the player says next.
  *
  * People pause after a filler. The mic's end-of-speech timer closes the
@@ -16,17 +16,22 @@
  * on its own it is not a line anyone needs answered.
  *
  * Words that can be a whole answer ("okay", "yeah", "no", "wait") are never
- * fillers here. Pure over injected timers so it can be tested.
+ * fillers here. 261213c (QA3 R5): nor are "so", "well", "like", "and", "but":
+ * "So?" and "well..." are lines someone is waiting on an answer to, and the
+ * hold swallowed them. Only pure hesitation sounds are held, and nothing
+ * that ends in a question mark ("Hmm?" is asking). Pure over injected
+ * timers so it can be tested.
  */
 
 export const FILLER_HOLD_MS = 1_500;
 export const FILLER_HOLD_MAX_MS = 10_000;
 const FILLER_RECHECK_MS = 250;
-/** Hesitation words only, lower case, no punctuation. */
-const FILLERS = new Set(['so', 'um', 'umm', 'uh', 'uhh', 'uhm', 'er', 'erm', 'ah', 'ahh', 'hmm', 'hm', 'mm', 'mmm', 'like', 'well', 'and', 'but']);
+/** Hesitation sounds only, lower case, no punctuation. */
+const FILLERS = new Set(['um', 'umm', 'uh', 'uhh', 'uhm', 'er', 'erm', 'ah', 'ahh', 'hmm', 'hm', 'mm', 'mmm']);
 
-/** One or two words, every one of them a hesitation word. */
+/** One or two words, every one of them a hesitation sound, not a question. */
 export function isFillerOnly(text: string): boolean {
+  if (/\?["')\]]*\s*$/.test(text)) return false;
   const words = text
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s']/gu, ' ')
