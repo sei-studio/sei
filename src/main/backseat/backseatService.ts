@@ -50,6 +50,7 @@ import {
   type BackseatTickOutcome,
 } from '../../shared/backseatIpc';
 import { countsTowardEventCap, isEventTick, pruneEventLines, speakGapVerdict } from './eventGate';
+import { createFrameAges, frameAgeProps, noteFrameAge, type FrameAges } from './frameAge';
 import { paths } from '../paths';
 import { loadConfig } from '../configStore';
 import { getCharacter } from '../characterStore';
@@ -223,6 +224,8 @@ interface Session {
   eventLineTimes: number[];
   /** 261213b: event ticks by fate, for backseat_ended (shape only). */
   eventStats: { ticks: number; busy: number; refused: number; spoke: number };
+  /** 261213d: how old the newest frame was when each tick arrived (frameAge.ts). */
+  frameAges: FrameAges;
   /**
    * Index into the chat history where this session's verbatim window starts.
    *
@@ -455,6 +458,7 @@ export async function startBackseat(
     unansweredLines: 0,
     eventLineTimes: [],
     eventStats: { ticks: 0, busy: 0, refused: 0, spoke: 0 },
+    frameAges: createFrameAges(),
     watched: new WatchedTally(),
   };
   // A resumed share is the same sitting: a player who was not answering
@@ -630,6 +634,8 @@ async function endBackseatSession(
         event_busy: s.eventStats.busy,
         event_refused: s.eventStats.refused,
         event_lines: s.eventStats.spoke,
+        // 261213d: how old the screen was when ticks arrived, by class.
+        ...frameAgeProps(s.frameAges),
         clip_that: s.clipsOffered,
         ...(s.clipFps !== null ? { clip_fps: s.clipFps } : {}),
         clips_saved: s.clipsSaved,
@@ -874,6 +880,7 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
   const label = tick.kind + (tick.joltReason ? `:${tick.joltReason}` : '');
   const isEvent = isEventTick(tick);
   if (isEvent) s.eventStats.ticks++;
+  noteFrameAge(s.frameAges, isUser ? 'user' : isEvent ? 'event' : 'other', tick.capturedAt, Date.now());
   // 261103: the player spoke, so the run of lines nobody answered is over.
   if (isUser) s.unansweredLines = 0;
 
