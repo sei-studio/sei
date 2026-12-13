@@ -145,6 +145,7 @@ describe('createRuntime + fake mod', () => {
     // 261107: the player closing the world, so main runs the "next time" check.
     expect(h.onError.mock.calls[0][0].endReason).toBe('world_closed')
     expect(h.onDisconnected).toHaveBeenCalledWith({ reason: 'heartbeat lost', willRetry: false })
+    expect(h.onDisconnected).toHaveBeenCalledTimes(1)
     expect(h.brain.stop).toHaveBeenCalled()
     // 261213: it asked main first, and never held the brain.
     expect(h.postPortMessage.mock.calls.some((c) => c[0]?.type === 'dst-world-query')).toBe(true)
@@ -211,6 +212,7 @@ describe('createRuntime + fake mod', () => {
       await waitFor(() => h.onError.mock.calls.length === 1, 8_000)
       expect(h.onError.mock.calls[0][0]).toMatchObject({ error: 'DST_WORLD_PAUSED', endReason: 'world_paused' })
       expect(h.onDisconnected).toHaveBeenCalledWith({ reason: 'world paused', willRetry: false })
+      expect(h.onDisconnected).toHaveBeenCalledTimes(1)
       expect(h.brain.stop).toHaveBeenCalled()
     }, 12_000)
 

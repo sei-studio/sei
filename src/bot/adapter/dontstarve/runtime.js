@@ -575,6 +575,8 @@ export async function createRuntime(config, hooks) {
       if (step.ask) { try { postPortMessage?.({ type: 'dst-world-query' }) } catch {} }
       if (step.hold) holdBrain(true)
       if (step.release) holdBrain(false)
+      // One end: the next tick must not run it again while the brain drops.
+      if (step.end) { clearInterval(_hbTimer); _hbTimer = null }
       if (step.end === 'pause_cap') {
         logger.info(`[sei] DST world stayed paused for ${Math.round(worldPause.stats().pausedMs / 60_000)} min — stopping.`)
         void dropBrain().then(() => {
