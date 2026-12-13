@@ -40,10 +40,10 @@ export function createMinecraftGameModule(): GameModule {
           staleMs: 3000,
         });
       },
-      async checkNow() {
+      async checkNow(opts) {
         // checkNow's emit path also refreshes `latest` (via onUpdate) when the
         // state changed; return the raw fresh read regardless.
-        const fresh = await handle?.checkNow();
+        const fresh = await handle?.checkNow(opts);
         if (fresh) latest = fresh;
         return tag(latest);
       },

@@ -87,6 +87,17 @@ function motdToText(desc: unknown): string {
 }
 
 /**
+ * Error message of a ping that hit its timeout: the peer accepted (or never
+ * refused) the connection and then said nothing. The LAN watcher remembers
+ * such "silent" listeners (lanWatcher.ts, 261213).
+ */
+export const LAN_PING_TIMEOUT = 'LAN_PING_TIMEOUT';
+
+export function isPingTimeout(err: unknown): boolean {
+  return err instanceof Error && err.message === LAN_PING_TIMEOUT;
+}
+
+/**
  * Status-ping a TCP endpoint. Resolves with the parsed status when the peer
  * speaks the Minecraft status protocol; rejects on timeout, socket error, or a
  * non-Minecraft response. `host` defaults to loopback — the only thing Sei can
@@ -105,7 +116,7 @@ export function mcPing(port: number, host = '127.0.0.1', timeoutMs = 800): Promi
       if (err) reject(err);
       else resolve(val as McStatus);
     };
-    const timer = setTimeout(() => finish(new Error('LAN_PING_TIMEOUT')), timeoutMs);
+    const timer = setTimeout(() => finish(new Error(LAN_PING_TIMEOUT)), timeoutMs);
     sock.on('error', (e) => finish(e));
     // 261125 (O5 chat latency): a socket the other side closed can never
     // deliver a status response, so fail now instead of at the timeout. Most

@@ -450,7 +450,10 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   surfaces, never `ms`. Samples from before 261125 also waited for the whole
   LAN pass up front, and a no-world pass usually held 700 ms on a ping
   timeout (mcPing now fails fast on a closed socket), so chat `ms` drops
-  across that build. Offline measurement:
+  across that build. Through 0.7.3 a Windows no-world pass still held
+  ~700 ms on a listener that never answers (lan_check_ms p50 740 ms); since
+  261213 the chat pass skips known silent listeners (lanWatcher.ts), so
+  lan_check_ms drops again across that build. Offline measurement:
   `SEI_LATENCY_HARNESS=1 npx vitest run src/main/chat/chatLatency.harness.test.ts`
   (add `HARNESS_KEEPALIVE=1` for the connection-reuse case).
 - voice (renderer, `lib/voice/replyClock.ts`, wired in `useVoiceStore`):

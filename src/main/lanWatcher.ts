@@ -43,10 +43,11 @@ import type { LanHost, LanState } from '../shared/ipc';
 import { classifyCmdline, cmdlineForPid, hasForgeLaunchTarget } from './hostClient';
 import { inspectHostMods } from './hostSetup';
 import { listeningPorts, winJavaPids, winStatelessListeners, type ListeningPort } from './listeningPorts';
-import { mcPing, type McStatus } from './mcPing';
+import { isPingTimeout, mcPing, type McStatus } from './mcPing';
 import { startLanBeacon } from './lanBeacon';
 import {
   diagnoseNoWorld,
+  isNamedNonJava,
   mergeCandidates,
   pingTiers,
   setLanDiagnosis,
@@ -88,6 +89,18 @@ export interface WatchLanOptions {
   /** Default: `lan_world_found` through the lazy analytics import. */
   onFound?: (meta: LanFoundMeta) => void;
   platform?: NodeJS.Platform;
+  /** Clock for the silent-listener memory. Default Date.now. */
+  now?: () => number;
+}
+
+export interface CheckNowOptions {
+  /**
+   * 261213 (O5 chat latency): do not wait out the ping timeout of a KNOWN
+   * SILENT listener (see silentListener below). Their pings still go out and
+   * an answer still counts if it lands while the pass is running. Used by the
+   * typed-chat pass; the summon click's pass waits for everything as before.
+   */
+  skipKnownSilent?: boolean;
 }
 
 /** `lan_world_found` props, shape only. */
@@ -172,6 +185,24 @@ function defaultWinFallback(): WinLanFallback {
  */
 const OPEN_MISS_TOLERANCE = 2;
 
+/**
+ * Silent listeners (261213, O5 chat latency). With no world open, a pass
+ * pings every listening port on the machine, and a listener that accepts the
+ * connection and then says nothing (seen on nearly every Windows machine:
+ * reply_latency lan_check_ms p50 740 ms = netstat + this 700 ms timeout) held
+ * every typed chat turn for the whole PING_TIMEOUT_MS before the prompt could
+ * say "no world open". A listener is KNOWN SILENT when the same pid:port
+ * timed out SILENT_STREAK passes in a row, the last within SILENT_TTL_MS
+ * (the 2 s poll keeps refreshing it), never answered as Minecraft, and the OS
+ * named its owner as a non-Java process no fallback source pointed at
+ * (lanSources.isNamedNonJava). Java-owned ports, hinted ports, unnamed ones
+ * (tasklist broken) and pid-less rows are always waited for, so a lagging
+ * LAN world (a Java port) is never skipped.
+ */
+const SILENT_STREAK = 2;
+const SILENT_TTL_MS = 10_000;
+const SILENT_MAX_ENTRIES = 256;
+
 export function watchLan({
   onUpdate,
   listPorts = listeningPorts,
@@ -179,6 +210,7 @@ export function watchLan({
   fallback,
   onFound = trackFound,
   platform = process.platform,
+  now = Date.now,
 }: WatchLanOptions): {
   stop: () => void;
   /**
@@ -189,7 +221,7 @@ export function watchLan({
    * the cached state + renderer pill refresh as a side effect. ~60-100ms on a
    * healthy system (one lsof + loopback pings).
    */
-  checkNow: () => Promise<LanState>;
+  checkNow: (opts?: CheckNowOptions) => Promise<LanState>;
 } {
   let stopped = false;
   let inFlight = false;
@@ -210,6 +242,53 @@ export function watchLan({
   // deliberately NOT cached — it rides each poll's ping.
   const hostCache = new Map<string, Omit<LanHost, 'forgeModCount'>>();
   const HOST_CACHE_MAX = 32;
+  // Silent-listener memory, keyed `${pid}:${port}` (see SILENT_STREAK). Fed
+  // by every pass's pings, background and fresh alike.
+  const silence = new Map<string, { streak: number; lastAt: number; answered: boolean }>();
+  const silentKey = (c: LanCandidate): string | null => (c.pid == null ? null : `${c.pid}:${c.port}`);
+  const noteSilence = (key: string | null, outcome: 'answered' | 'timeout' | 'failed'): void => {
+    if (key == null) return;
+    let e = silence.get(key);
+    if (!e) {
+      if (silence.size >= SILENT_MAX_ENTRIES) silence.clear();
+      e = { streak: 0, lastAt: 0, answered: false };
+      silence.set(key, e);
+    }
+    if (outcome === 'answered') {
+      e.answered = true;
+      e.streak = 0;
+    } else if (outcome === 'timeout') {
+      e.streak += 1;
+      e.lastAt = now();
+    } else {
+      e.streak = 0;
+    }
+  };
+  const knownSilent = (c: LanCandidate): boolean => {
+    if (!isNamedNonJava(c)) return false;
+    const key = silentKey(c);
+    const e = key == null ? undefined : silence.get(key);
+    return !!e && !e.answered && e.streak >= SILENT_STREAK && now() - e.lastAt <= SILENT_TTL_MS;
+  };
+  /** Ping the candidates tier by tier, recording who stays silent. */
+  const verify = (cands: readonly LanCandidate[], skipKnownSilent: boolean) => {
+    const byPort = new Map(cands.map((c) => [c.port, c] as const));
+    const tracked: PingFn = (port) => {
+      const c = byPort.get(port);
+      const key = c ? silentKey(c) : null;
+      return ping(port).then(
+        (status) => {
+          noteSilence(key, 'answered');
+          return status;
+        },
+        (err: unknown) => {
+          noteSilence(key, isPingTimeout(err) ? 'timeout' : 'failed');
+          throw err;
+        },
+      );
+    };
+    return verifyCandidates(pingTiers(cands), tracked, skipKnownSilent ? { abandonable: knownSilent } : {});
+  };
 
   const hostFor = async (world: { status: McStatus; pid: number | null }): Promise<LanHost> => {
     const key = `${world.pid ?? '?'}:${world.status.port}`;
@@ -282,7 +361,7 @@ export function watchLan({
    *      for ports netstat did not list, pinged the same way.
    * Every port is verified by the status ping before it is reported.
    */
-  const runCheck = async (): Promise<LanState> => {
+  const runCheck = async (skipKnownSilent = false): Promise<LanState> => {
     let ports: ListeningPort[] = [];
     let primaryFailed = false;
     try {
@@ -291,14 +370,14 @@ export function watchLan({
       primaryFailed = true;
     }
     const primary = mergeCandidates([{ source: primarySource, ports }]);
-    let world = primaryFailed ? null : await verifyCandidates(pingTiers(primary), ping);
+    let world = primaryFailed ? null : await verify(primary, skipKnownSilent);
     let snap: ReturnType<WinLanFallback['candidates']> | null = null;
     let extra: LanCandidate[] = [];
     if (!world && win) {
       snap = win.candidates({ primaryFailed, primaryListenerCount: ports.length });
       const listed = new Set(primary.map((c) => c.port));
       extra = mergeCandidates(snap.lists).filter((c) => !listed.has(c.port));
-      world = await verifyCandidates(pingTiers(extra), ping);
+      world = await verify(extra, skipKnownSilent);
     }
     if (!world) {
       setLanDiagnosis({
@@ -363,11 +442,11 @@ export function watchLan({
         timer = null;
       }
     },
-    checkNow: async (): Promise<LanState> => {
+    checkNow: async (opts?: CheckNowOptions): Promise<LanState> => {
       if (stopped) return lastEmitted ?? { kind: 'closed' };
       // Deliberately ignores `inFlight` — a concurrent scheduled poll is
       // harmless (both are read-only), and the caller needs an answer now.
-      const next = await runCheck();
+      const next = await runCheck(opts?.skipKnownSilent === true);
       // UNDAMPED on purpose (260703): checkNow is a deliberate user-action-time
       // ground-truth read (chat turn, summon click), so it must NOT be held back
       // by the background poll's open→closed hysteresis (emitDamped). Broadcast

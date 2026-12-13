@@ -1646,6 +1646,8 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     // overlaps the transcript write, the prompt reads and the provider build
     // instead of running in front of them. A routed (in-game) send never
     // reads it, so it no longer waits for it either.
+    // 261213: the pass behind refreshLanState skips waiting on listeners known
+    // to never answer (lanWatcher.ts SILENT_STREAK), which held it ~700 ms.
     const lanReady = inCall
       ? undefined
       : (async () => {
