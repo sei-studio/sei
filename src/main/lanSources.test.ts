@@ -2,6 +2,7 @@ import net from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { mcPing } from './mcPing';
 import { diagnoseNoWorld, mergeCandidates, pingTiers, verifyCandidates, type LanCandidate } from './lanSources';
+import type { McStatus } from './mcPing';
 
 describe('mergeCandidates: source priority and dedupe', () => {
   it('dedupes by port, keeps every source in priority order regardless of input order', () => {
@@ -151,5 +152,54 @@ describe('diagnoseNoWorld', () => {
     expect(diagnoseNoWorld({ primaryFailed: false, candidates: [other], win: win({}) })).toBe('no_java_listener');
     expect(diagnoseNoWorld({ primaryFailed: false, candidates: [other], win: null })).toBe('no_java_listener');
     expect(diagnoseNoWorld({ primaryFailed: false, candidates: [java(['lsof'])], win: null })).toBe('unverified');
+  });
+});
+
+describe('verifyCandidates: abandonable candidates (261213)', () => {
+  const later = <T,>(ms: number, v: () => T): Promise<T> => new Promise((r, j) => setTimeout(() => { try { r(v()); } catch (e) { j(e); } }, ms));
+  const status = (port: number): McStatus => ({ port, motd: 'm', versionName: 'v', protocol: 1, forgeModCount: null });
+  const cand = (port: number, command: string): LanCandidate => ({ port, pid: port, command, sources: ['netstat'] });
+  const SILENT = 1;
+  const REFUSED = 2;
+  const WORLD = 3;
+  const ping = (world: boolean, silentMs = 400) => (port: number): Promise<McStatus> => {
+    if (port === SILENT) return later(silentMs, () => { throw new Error('LAN_PING_TIMEOUT'); });
+    if (port === WORLD && world) return later(5, () => status(port));
+    return later(2, () => { throw new Error('ECONNREFUSED'); });
+  };
+
+  it('without the option a silent listener holds the tier to its timeout', async () => {
+    const t0 = Date.now();
+    expect(await verifyCandidates([[cand(SILENT, 'svchost.exe'), cand(REFUSED, 'x.exe')]], ping(false))).toBeNull();
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(380);
+  });
+
+  it('an abandonable silent listener no longer holds it', async () => {
+    const t0 = Date.now();
+    const found = await verifyCandidates([[cand(SILENT, 'svchost.exe'), cand(REFUSED, 'x.exe')]], ping(false), {
+      abandonable: (c) => c.port === SILENT,
+    });
+    expect(found).toBeNull();
+    expect(Date.now() - t0).toBeLessThan(150);
+  });
+
+  it('a tier of only abandonable candidates ends at once, and the next tier still finds the world', async () => {
+    const found = await verifyCandidates([[cand(SILENT, 'svchost.exe')], [cand(WORLD, '')]], ping(true), {
+      abandonable: (c) => c.port === SILENT,
+    });
+    expect(found?.candidate.port).toBe(WORLD);
+  });
+
+  it('an abandonable candidate that answers while the tier is open still wins', async () => {
+    const answers = (port: number): Promise<McStatus> =>
+      port === SILENT ? later(5, () => status(port)) : later(40, () => { throw new Error('ECONNREFUSED'); });
+    const found = await verifyCandidates([[cand(SILENT, 'svchost.exe'), cand(REFUSED, 'x.exe')]], answers, {
+      abandonable: (c) => c.port === SILENT,
+    });
+    expect(found?.candidate.port).toBe(SILENT);
+  });
+
+  it('every candidate failing still ends the tier (no hang when none is abandonable)', async () => {
+    expect(await verifyCandidates([[cand(REFUSED, 'x.exe')]], ping(false), { abandonable: () => false })).toBeNull();
   });
 });

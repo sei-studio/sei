@@ -59,6 +59,15 @@ const isJava = (c: LanCandidate): boolean => /java/i.test(c.command);
 const isFallback = (s: LanSource): boolean => s === 'stateless_enum' || s === 'multicast';
 
 /**
+ * A candidate the OS named as a non-Java process and no fallback source
+ * pointed at: the last ping tier, the one a Minecraft world never lands in
+ * on a machine where process names resolve (261213).
+ */
+export function isNamedNonJava(c: LanCandidate): boolean {
+  return c.command !== '' && !isJava(c) && !c.sources.some(isFallback);
+}
+
+/**
  * Ping order: Java-owned ports first (the common case pokes only the world),
  * then ports a fallback source pointed at (Java-owned rows or an actual
  * announcement, so likely), then everything else the socket table listed.
@@ -73,22 +82,60 @@ export function pingTiers(cands: readonly LanCandidate[]): LanCandidate[][] {
 
 export type PingFn = (port: number) => Promise<McStatus>;
 
+export interface VerifyOptions {
+  /**
+   * 261213 (O5 chat latency): candidates the pass need not WAIT for. They are
+   * still pinged, and an answer that arrives while the tier is open still
+   * wins, but once every other candidate in the tier has failed the tier
+   * ends without waiting out their ping timeout. Evaluated once per
+   * candidate, before any ping is sent. Absent = wait for every candidate.
+   */
+  abandonable?: (c: LanCandidate) => boolean;
+}
+
+type Verified = { status: McStatus; candidate: LanCandidate };
+
+/** First answer in one tier, or null once nobody left to wait for can answer. */
+function firstAnswer(tier: readonly LanCandidate[], ping: PingFn, abandonable?: (c: LanCandidate) => boolean): Promise<Verified | null> {
+  const skip = tier.map((c) => abandonable?.(c) === true);
+  return new Promise((resolve) => {
+    let pending = tier.length;
+    let mustWait = skip.filter((s) => !s).length;
+    let done = false;
+    const settle = (v: Verified | null): void => {
+      if (done) return;
+      done = true;
+      resolve(v);
+    };
+    tier.forEach((c, i) => {
+      ping(c.port).then(
+        (status) => settle({ status, candidate: c }),
+        () => {
+          pending -= 1;
+          if (!skip[i]) mustWait -= 1;
+          if (pending === 0 || mustWait === 0) settle(null);
+        },
+      );
+    });
+    if (mustWait === 0) settle(null);
+  });
+}
+
 /**
  * First candidate that answers the status ping, tier by tier. Within a tier
- * the first answer wins (Promise.any), so a slow non-Minecraft port never
- * holds up the world.
+ * the first answer wins, so a slow non-Minecraft port never holds up the
+ * world. A tier with no answer ends when all its candidates have failed, or
+ * (with `opts.abandonable`) when only abandonable ones are still pending.
  */
 export async function verifyCandidates(
   tiers: readonly LanCandidate[][],
   ping: PingFn,
-): Promise<{ status: McStatus; candidate: LanCandidate } | null> {
+  opts: VerifyOptions = {},
+): Promise<Verified | null> {
   for (const tier of tiers) {
     if (tier.length === 0) continue;
-    try {
-      return await Promise.any(tier.map((c) => ping(c.port).then((status) => ({ status, candidate: c }))));
-    } catch {
-      /* AggregateError: nobody in this tier spoke Minecraft */
-    }
+    const hit = await firstAnswer(tier, ping, opts.abandonable);
+    if (hit) return hit;
   }
   return null;
 }
