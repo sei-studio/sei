@@ -481,7 +481,10 @@ export const REPLY_LENGTH_REMINDER =
  * thing read, as LINE_LENGTH_REMINDER used to, in a few words.
  */
 export const LOOK_LINE_REMINDER =
-  'Your line: one short sentence, under ten words, said to them, your take and not what is on the screen.';
+  // 261213f (r6 replay): "Ouen is moving...", "Wood at 320", "Kestrel_7
+  // down" survived the contract paragraphs, so the cue names the three.
+  'Your line: one short sentence, under ten words, your take said to them as you, not their name ' +
+  'label, a number off the screen or what other players did.';
 
 export const START_LENGTH_REMINDER =
   'Your hello is spoken out loud, so keep it to one short sentence, under ten words, then stop.';
@@ -960,11 +963,17 @@ export function tickNote(args: {
     // leave unsaid, when to pass) are in the cached contract (WHEN SOMETHING
     // SETS OFF A LOOK, WHOSE IT IS, SMALL CHANGES ON THEIR SCREEN).
     const where = args.eventBig ? 'across the middle of their screen' : 'on part of their screen';
-    const keep = args.eventBig ? 'If it is a banner about them, it gets a line. ' : '';
+    // 261213f (r6 replay): with only this one sentence here and the list in
+    // the contract, 0 of 31 HUD looks passed (r5b: 18), and "Nothing new
+    // here" came back. The pass is decided at the note, so the short list
+    // and the reason stay in it.
+    const keep = args.eventBig ? ' A banner about them, like a kill, a win, a loss or a new round, gets a line.' : '';
     return (
       `[System note, not the player speaking: something just appeared ${where} and stayed.${prev}${extras} ` +
-      `${keep}If nothing new in it matters to them, reply with exactly (silence). ` +
-      `${gap}${openers} Do not mention this note. ${LOOK_LINE_REMINDER}]`
+      'Most of these are routine: a subtitle, a tooltip, a pickup, a chat line, a kill feed line between ' +
+      'other players, or scenery that moved. If that is all it is, or nothing new in it matters to them, ' +
+      'reply with exactly (silence), because a line saying nothing happened is worth nothing to them.' +
+      `${keep} ${gap}${openers} Do not mention this note. ${LOOK_LINE_REMINDER}]`
     );
   }
 
