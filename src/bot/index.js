@@ -139,6 +139,9 @@ export async function start(config, hooks = {}) {
       // Dashboard telemetry (260721): the loop translates the current tool
       // into the activity line and emits on change.
       try { _runtime?.telemetry?.setAction(payload?.name ?? null, payload?.args) } catch {}
+      // 261213: a loop draining while the DST world is held must not clear
+      // the "game paused" line the runtime set.
+      if (payload?.name == null && _runtime?.worldHeld === true) return
       try {
         emitLifecycle({ type: 'action', name: payload?.name ?? null, args: payload?.args })
       } catch {}

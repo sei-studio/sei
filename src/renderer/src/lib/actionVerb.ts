@@ -42,6 +42,8 @@ export interface ActionVerbOpts {
 /** Phrase for a live action, or null when there is nothing to show. */
 export function actionVerb(action: BotAction | undefined | null, opts?: ActionVerbOpts): string | null {
   if (!action || !action.name) return null;
+  // 261213: the DST runtime holds the companion while the game is paused.
+  if (action.name === 'world_paused') return t('game paused');
   if (opts?.game && opts.game !== 'minecraft') {
     const line = (opts.activity ?? '').trim();
     if (!line || /^idl(e|ing)\b/i.test(line)) return null;
