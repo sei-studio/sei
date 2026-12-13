@@ -155,6 +155,24 @@ describe('backseat rows for a line the player typed on the call (261124)', () =>
     expect(h.lastContent.map((b) => b.text ?? '').join(' ')).toContain('no picture with this line');
   });
 
+  // 261213e (QA5 should-fix 6): an event look's own grid runs from before
+  // the trigger, so the previous look's grid is left off it; a player's turn
+  // still gets it.
+  it('sends the previous grid with a player turn, not with an event look', async () => {
+    await startBackseat(CH, 'window:1:0', 'Game', 'voice');
+    // The mock answers every call with the same words, so outcomes vary;
+    // what each call was sent is what this checks.
+    await tick({ kind: 'user', text: 'where am I', gridSmall: 'data:image/jpeg;base64,BBBB', mic: { ttsGapMs: null } });
+    await tick({ kind: 'user', text: 'and now?', mic: { ttsGapMs: null } });
+    expect(h.calls).toHaveLength(2);
+    expect(h.lastContent.filter((b) => b.type === 'image')).toHaveLength(2);
+    now += 60_000;
+    vi.setSystemTime(now);
+    await tick({ kind: 'jolt', joltReason: 'hud', eventBig: true, eventAt: now });
+    expect(h.calls).toHaveLength(3);
+    expect(h.lastContent.filter((b) => b.type === 'image')).toHaveLength(1);
+  });
+
   it('off a call a typed line is a plain chat row', async () => {
     onCall = false;
     await startBackseat(CH, 'window:1:0', 'Game', 'voice');

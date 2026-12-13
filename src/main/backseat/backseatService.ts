@@ -1340,7 +1340,12 @@ async function runTurn(
   // 261213b (QA2 R2): not on a switch. The previous look is the screen the
   // player just left; shown first, it had her talking about the chat app
   // after an alt-tab back to the game.
-  const prev = prevAge <= PREV_GRID_MAX_AGE_MS && tick.joltReason !== 'switch' ? s.prevGrid : null;
+  // 261213e (QA5 should-fix 6): not on an event look either. Its own grid
+  // already runs from about 6 s before the trigger to now, so the change is
+  // in it; the previous look is usually tens of seconds older and was 396
+  // tokens on every one of the most frequent paid calls.
+  const prev =
+    prevAge <= PREV_GRID_MAX_AGE_MS && tick.joltReason !== 'switch' && !isEventTick(tick) ? s.prevGrid : null;
 
   const baseNote = opts.noteOverride ?? tickNote({
     kind: tick.kind,

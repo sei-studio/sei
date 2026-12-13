@@ -504,9 +504,11 @@ export const EVENT_WINDOW_MS = 60_000;
  * minutes; each one that reaches the model is a paid call with three images
  * whether she speaks or not, and a busy HUD (a rhythm game's combo counter,
  * a fight's health bars) asked again every few seconds. A banner is never
- * held back by this.
+ * held back by this. 3, not 2: in the r5 replay two silent looks (a kill
+ * the model missed, another player's kill) used a cap of 2 up and the
+ * player's health drop behind them was dropped.
  */
-export const HUD_SMALL_LOOKS_MAX = 2;
+export const HUD_SMALL_LOOKS_MAX = 3;
 
 /** How long until a slot frees when `limit` things are allowed per
  *  `windowMs` and they happened at `times` (0 when one is free now). Used for
