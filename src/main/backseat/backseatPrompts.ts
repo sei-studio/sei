@@ -963,17 +963,27 @@ export function tickNote(args: {
     // leave unsaid, when to pass) are in the cached contract (WHEN SOMETHING
     // SETS OFF A LOOK, WHOSE IT IS, SMALL CHANGES ON THEIR SCREEN).
     const where = args.eventBig ? 'across the middle of their screen' : 'on part of their screen';
-    // 261213f (r6 replay): with only this one sentence here and the list in
-    // the contract, 0 of 31 HUD looks passed (r5b: 18), and "Nothing new
-    // here" came back. The pass is decided at the note, so the short list
-    // and the reason stay in it.
-    const keep = args.eventBig ? ' A banner about them, like a kill, a win, a loss or a new round, gets a line.' : '';
+    // 261213f (r6 replay): with only one sentence here and the list in the
+    // contract, 0 of 31 HUD looks passed (r5b: 18), and "Nothing new here"
+    // came back; a short list (r6b) got 5 of 36. Round 7: the full r5b pass
+    // clause is back in the note, word for word; whose it is and the length
+    // rule stay in the cached contract. The banner clause says the line is
+    // to them even when the banner shows their name ("Ouen just won round
+    // one" was read off a "P1 Ouen wins" banner).
+    const keep = args.eventBig
+      ? 'A banner about them, like a kill, a win, a loss, a new round or a level up, always gets a line, ' +
+        'said to them even when the banner shows their name. '
+      : '';
     return (
-      `[System note, not the player speaking: something just appeared ${where} and stayed.${prev}${extras} ` +
-      'Most of these are routine: a subtitle, a tooltip, a pickup, a chat line, a kill feed line between ' +
-      'other players, or scenery that moved. If that is all it is, or nothing new in it matters to them, ' +
-      'reply with exactly (silence), because a line saying nothing happened is worth nothing to them.' +
-      `${keep} ${gap}${openers} Do not mention this note. ${LOOK_LINE_REMINDER}]`
+      `[System note, not the player speaking: something just appeared ${where} and ` +
+      `stayed, so something may have just happened.${prev}${extras} Compare the screen right now ` +
+      'with the seconds before it and work out in your head what is new and whether it matters to them. ' +
+      `Out loud, say only your piece about it. ${keep}` +
+      `If nothing new matters to them, like a subtitle line, a tooltip, an item pickup, a chat or stream ` +
+      `message, a kill feed line between other players, or scenery that just moved, or you cannot tell ` +
+      `what changed, reply with exactly (silence) and nothing else; it is never shown or spoken. A line ` +
+      `saying that nothing happened is worth nothing to them, so that is the time for (silence). ` +
+      `${gap}${openers} Do not mention this note. ${LOOK_LINE_REMINDER}]`
     );
   }
 

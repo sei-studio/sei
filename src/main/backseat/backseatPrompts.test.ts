@@ -620,12 +620,15 @@ describe('event reactions say the reaction, not the proof (261213d, QA4 must-fix
       'A banner about them, like a kill, a win, a loss, a new round or a level up, always gets a line.',
     );
     // r6 replay: with the list only in the contract no HUD look passed, so
-    // the short list and the reason are in the note too.
+    // the full r5b pass clause is in the note too (round 7).
     for (const n of [small, banner]) {
-      expect(n).toContain('a kill feed line between other players');
-      expect(n).toContain('a line saying nothing happened is worth nothing to them');
+      expect(n).toContain('a kill feed line between other players, or scenery that just moved');
+      expect(n).toContain('A line saying that nothing happened is worth nothing to them, so that is the time for (silence).');
+      expect(n).not.toContain(WHOSE_EVENT);
     }
-    expect(banner).toContain('A banner about them, like a kill, a win, a loss or a new round, gets a line.');
+    expect(banner).toContain(
+      'A banner about them, like a kill, a win, a loss, a new round or a level up, always gets a line, said to them even when the banner shows their name.',
+    );
     expect(small).not.toContain('A banner about them');
     expect(banner).toContain('across the middle of their screen');
   });
