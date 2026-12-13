@@ -30,6 +30,13 @@ import { staleLineVerdict } from '../../../../shared/backseatIpc';
  * time and are let through.
  */
 export const QUEUED_LINE_MAX_AGE_MS = 6_000;
+/** ...but only once the source has delivered a frame this much newer than
+ *  the line's. A window that stalled, or repaints only on change, may hold
+ *  one frame for many seconds; that frame is still the newest picture of the
+ *  screen, and a line about it is no later than any other (r5 replay: the
+ *  pause line on a stalled source was dropped at arrival, 9 s after its
+ *  frame, with the game still paused). */
+export const QUEUED_NEWER_FRAME_MS = 1_000;
 
 /** Frame times of screen lines that have started playing (bounded). */
 const startedFrames: number[] = [];
@@ -49,6 +56,8 @@ export function createStaleGate(
     userSpokeAt?: () => number | null;
     /** 261213b: the player is talking or just stopped. */
     playerHasFloor?: (when: 'arrival' | 'playhead') => boolean;
+    /** 261213e: when the source last delivered a frame, or null if unknown. */
+    newestFrameAt?: () => number | null;
     now?: () => number;
     log?: (line: string) => void;
   },
@@ -71,7 +80,9 @@ export function createStaleGate(
     const age = now() - capturedAt;
     const delta = deps.sceneChangeSince(capturedAt);
     if (!staleLineVerdict(age, delta)) {
-      if (age >= QUEUED_LINE_MAX_AGE_MS && !startedFrames.includes(capturedAt)) {
+      const newest = deps.newestFrameAt?.() ?? null;
+      const movedOn = newest === null || newest - capturedAt >= QUEUED_NEWER_FRAME_MS;
+      if (age >= QUEUED_LINE_MAX_AGE_MS && movedOn && !startedFrames.includes(capturedAt)) {
         log(
           `[backseat] line dropped at ${when}: ${(age / 1000).toFixed(1)}s after its frame before any of it played: "${text.slice(0, 60)}"`,
         );

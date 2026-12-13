@@ -182,6 +182,9 @@ export interface CaptureHandle {
    * now (0..1). Null when there is no thumbnail within a second of `at`.
    */
   sceneChangeSince: (at: number) => number | null;
+  /** 261213e: when the source last delivered a frame (the newest scene
+   *  thumbnail, twice a second while frames arrive), or null before any. */
+  newestFrameAt: () => number | null;
   /**
    * 261204: the mic's voice activity on the call. While the player talks
    * (and briefly after, while their words are transcribed) the screen looks
@@ -1330,6 +1333,7 @@ export async function startCapture(
     stream,
     retry: opened.retry,
     sceneChangeSince,
+    newestFrameAt: () => sceneThumbs[sceneThumbs.length - 1]?.at ?? null,
     stop: () => {
       if (stopped) return;
       stopped = true;

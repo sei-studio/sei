@@ -707,6 +707,8 @@ function staleGate(text: string, capturedAt: number): (when: 'arrival' | 'playhe
     userSpokeAt: () => backseatCapture()?.lastUserLineAt() ?? null,
     // 261213b: nor one that would start while the player is talking.
     playerHasFloor: (when) => backseatCapture()?.playerHasFloor(when) ?? false,
+    // 261213e: the queued-line gate waits for a newer frame to exist.
+    newestFrameAt: () => backseatCapture()?.newestFrameAt() ?? null,
   });
 }
 

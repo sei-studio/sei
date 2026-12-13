@@ -117,3 +117,27 @@ describe('createStaleGate: a line that waited too long to start (261213e, QA5 sh
     expect(second('playhead')).toBe(false);
   });
 });
+
+describe('createStaleGate: a stalled or change-only source (261213e r5)', () => {
+  it('keeps an old-framed line while no newer frame has come in, drops it once one has', () => {
+    let now = 120_000;
+    const at = now - QUEUED_LINE_MAX_AGE_MS - 3_000;
+    let newest: number | null = at + 200;
+    const gate = createStaleGate('paused, good', at, {
+      sceneChangeSince: () => 0,
+      newestFrameAt: () => newest,
+      now: () => now,
+      log: () => {},
+    });
+    expect(gate('arrival')).toBe(false);
+    newest = now - 100;
+    now += 10;
+    const later = createStaleGate('paused again', at - 1, {
+      sceneChangeSince: () => 0,
+      newestFrameAt: () => newest,
+      now: () => now,
+      log: () => {},
+    });
+    expect(later('arrival')).toBe(true);
+  });
+});
