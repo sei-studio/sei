@@ -251,7 +251,7 @@ describe('repeated player ask while she is by their side', () => {
 // spell or a question keeps dev's mandate. The idle tick after a line she
 // let go quotes her last lines (the 'result' form) instead of the idle form.
 describe('a line that answers her own fresh turn', () => {
-  const TAIL = 'If it only thanks you, laughs or acknowledges your last line (ok, thanks, cool, lol), it needs no reply: end the turn without say().'
+  const TAIL = 'If it only thanks you, laughs or acknowledges your last line (ok, thanks, cool, lol) and does not ask for anything or answer your question, it needs no reply: end the turn without say().'
   const setup = (script) => {
     _setTickIntervalForTests(10_000_000)
     let now = 1_800_000_000_000

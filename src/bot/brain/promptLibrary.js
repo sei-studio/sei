@@ -1219,7 +1219,15 @@ export const ACK_LINE = 'Reply with the say() tool: a direct message never gets 
 // coming back" re-promised 3/4 again and "ok sure" to her offer started its
 // action 2/4. The silent turns it buys save far more output than it adds.
 export const ACK_LINE_ANSWER = 'Reply with the say() tool when their line needs an answer, even a refusal or one word. Text outside say() never reaches them.'
-export const ACK_ANSWER_TAIL = 'If it only thanks you, laughs or acknowledges your last line (ok, thanks, cool, lol), it needs no reply: end the turn without say(). If it says yes to something you offered, start it now. Otherwise answer it with say().'
+//
+// 261213 (quality pass 82): the let-off was read off the words in the line.
+// In the pass81 compare a line with "ok" or "lol" in it went unanswered even
+// when it asked for something or answered her question: "ok. stay close pls,
+// im not moving from these flowers lol" (she wrote "the player only
+// acknowledged me") and "phew ok. yeah still shaky lol. thx for killing it"
+// right after she asked "you still shaky?". The let-off now says it is for a
+// line that asks for nothing and answers no question of hers.
+export const ACK_ANSWER_TAIL = 'If it only thanks you, laughs or acknowledges your last line (ok, thanks, cool, lol) and does not ask for anything or answer your question, it needs no reply: end the turn without say(). If it says yes to something you offered, start it now. Otherwise answer it with say().'
 
 // 261102 (pass 37): "coal×6 you got for their line "..."", joined with "and".
 function carriedList(asks) {

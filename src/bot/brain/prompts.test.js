@@ -242,7 +242,11 @@ describe('ACK_LINE_ANSWER + ACK_ANSWER_TAIL', async () => {
     for (const t of [ACK_LINE_ANSWER, ACK_ANSWER_TAIL]) expect(t).not.toMatch(/[—–]/)
     const words = (t) => t.split(/\s+/).length
     const dev = words(ACK_LINE) + words('Answer it with say().')
-    expect(words(ACK_LINE_ANSWER) + words(ACK_ANSWER_TAIL)).toBeLessThanOrEqual(dev + 20)
+    // 261213 (pass 82): +10 words for "and does not ask for anything or
+    // answer your question" (a line with "ok"/"lol" in it that asked for
+    // something went unanswered).
+    expect(words(ACK_LINE_ANSWER) + words(ACK_ANSWER_TAIL)).toBeLessThanOrEqual(dev + 30)
     expect(ACK_ANSWER_TAIL).toContain('Otherwise answer it with say()')
+    expect(ACK_ANSWER_TAIL).toContain('does not ask for anything or answer your question')
   })
 })
