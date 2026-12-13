@@ -20,6 +20,11 @@
  * ring no longer reaches that far, `pinned` (the sample the worker kept at
  * onset) stands in for it.
  *
+ * 261213e: a target newer than the newest sample is held on that sample
+ * (sample-and-hold). A source that stopped delivering frames is still showing
+ * its last one, so a stall never empties the grid; capturedAt stays the
+ * newest sample's real time, so the frame age is honest.
+ *
  * `notBefore` (261213b, a hard cut seen 1.5 s ago) keeps every cell at or
  * after that moment: on a fast switch the older offsets landed on the screen
  * the player had just left (the chat app after an alt-tab), and the model
@@ -82,10 +87,17 @@ export function pickGridSamples<S extends GridSample>(
       targets = targets.slice(1);
     }
   }
+  const newest = ring.length ? ring[ring.length - 1] : null;
   for (const target of targets) {
     const hit = nearest(ring, target);
-    if (!hit || Math.abs(hit.at - target) > SAMPLE_TOLERANCE_MS) continue;
-    push(hit);
+    if (hit && Math.abs(hit.at - target) <= SAMPLE_TOLERANCE_MS) push(hit);
+    // 261213e (QA5 must-fix 1): past the newest sample the screen is still
+    // showing it. A window capture that repaints only on change (a static
+    // window, a paused game, a board game between moves) delivers no frame
+    // while nothing moves, so the newest sample IS the screen now. Without
+    // this every offset missed, the grid came back empty, and the player's
+    // spoken question was never sent.
+    else if (newest && target > newest.at) push(newest);
   }
 
   return collapse(candidates, dupDelta);
@@ -142,4 +154,23 @@ export function userGridAnchor(
   const startedAt = mic ? mic.t0 : typedStartAt;
   if (startedAt === null || now - startedAt > USER_ANCHOR_MAX_AGE_MS) return null;
   return startedAt;
+}
+
+/**
+ * 261213e (QA5 must-fix 1): how old a grid from an earlier look may be and
+ * still stand in for the player's turn when no fresh one could be made.
+ */
+export const USER_FALLBACK_GRID_MAX_MS = 30_000;
+
+/**
+ * The picture a player's turn is sent with. The player's line is never
+ * dropped for want of a grid: when the composite came back empty (an empty
+ * ring, a worker that timed out or is busy) the last grid the worker made
+ * stands in while it is recent, and otherwise the turn goes up with no
+ * picture at all (null here) and main answers from what she already knows.
+ */
+export function userTickGrid<G extends { capturedAt: number }>(fresh: G | null, last: G | null, now: number): G | null {
+  if (fresh) return fresh;
+  if (last && now - last.capturedAt <= USER_FALLBACK_GRID_MAX_MS) return last;
+  return null;
 }

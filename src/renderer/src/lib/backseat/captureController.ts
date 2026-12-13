@@ -53,7 +53,7 @@ import { createSttStream, type SttStream } from './sttStream';
 import { blockMaxDelta } from './signals';
 import { createSwitchDwell, isBigChange, switchDwellFor } from './switchDwell';
 import { createEventLooks, type EventLookInfo, type EventLookReason } from './eventLooks';
-import { USER_ANCHOR_MAX_AGE_MS, userGridAnchor } from './gridPick';
+import { USER_ANCHOR_MAX_AGE_MS, userGridAnchor, userTickGrid } from './gridPick';
 import { createPlayerFloor, screenLineGivesWay } from './playerFloor';
 import {
   captureSourceKind,
@@ -129,8 +129,9 @@ export interface CaptureHandle {
    * BackseatTick.mic); `t0`/`t1` are the utterance's span, used to judge
    * whether the shared window was playing speech under it.
    * `lineId` (261124): a typed line's optimistic bubble id (BackseatTick.lineId).
-   * Resolves false when nothing was sent (capture stopped, no grid, or the IPC
+   * Resolves false when nothing was sent (capture stopped, or the IPC
    * failed), so a typed line can fall back to the ordinary chat send.
+   * 261213e: a missing grid no longer stops it (userTickGrid).
    */
   sendUserTick: (
     text: string,
@@ -865,6 +866,9 @@ export async function startCapture(
   // downstream reads it.
   let seq = 0;
   const pendingGrids = new Map<string, (g: Grid | null) => void>();
+  /** 261213e: the newest grid the worker made, for a player's turn whose own
+   *  composite came back empty (userTickGrid). */
+  let lastGrid: Grid | null = null;
   const composite = (
     anchorAt: number | null = null,
     notBefore: number | null = null,
@@ -941,7 +945,7 @@ export async function startCapture(
         characterId,
         kind,
         grid: grid.dataUrl,
-        gridSmall: grid.smallUrl,
+        ...(grid.smallUrl ? { gridSmall: grid.smallUrl } : {}),
         capturedAt: grid.capturedAt,
         frameAges: grid.ages,
         ...(shareLabel ? { shareLabel } : {}),
@@ -1058,6 +1062,7 @@ export async function startCapture(
       return;
     }
     if (msg.type === 'grid') {
+      if (msg.grid && (!lastGrid || msg.grid.capturedAt >= lastGrid.capturedAt)) lastGrid = msg.grid;
       const resolve = pendingGrids.get(msg.requestId);
       if (resolve) {
         pendingGrids.delete(msg.requestId);
@@ -1133,7 +1138,10 @@ export async function startCapture(
       if (outcome === 'busy') eventLooks.refused();
       // 261213c: nothing worth saying about what appeared there (a subtitle,
       // a pickup toast): the HUD arm leaves that region alone for a while.
-      else if (outcome === 'silent' && reason === 'hud' && info.blocks.length) {
+      // 261213e: not after a banner look. A banner may pass now when nothing
+      // in it is about them, and the middle of the screen is where their
+      // own kill and win banners land.
+      else if (outcome === 'silent' && reason === 'hud' && !info.big && info.blocks.length) {
         worker.postMessage({ type: 'hud-routine', blocks: info.blocks });
       }
     })();
@@ -1380,7 +1388,19 @@ export async function startCapture(
         })(),
       ]);
       worker.postMessage({ type: 'unpin' });
-      if (!grid) return false;
+      // 261213e (QA5 must-fix 1): never drop the player's line. A source that
+      // repaints only on change used to leave the composite empty here, and
+      // the question was silently never sent (useVoiceStore ignores the
+      // result). The last grid stands in while recent; otherwise the turn
+      // goes up with no picture and main says so in the note.
+      const sendGrid: Grid =
+        userTickGrid(grid, lastGrid, Date.now()) ??
+        { dataUrl: '', smallUrl: '', capturedAt: Date.now(), ages: [], dropped: 0 };
+      if (!grid) {
+        console.warn(
+          `[backseat] user tick: no fresh grid, sending ${sendGrid.dataUrl ? `the last one (${Date.now() - sendGrid.capturedAt}ms old)` : 'without a picture'}`,
+        );
+      }
       // 260925 act: after the flush above, the screen transcript covers the
       // utterance, so main can tell a "yes" said over the shared window's own
       // speech from the player's.
@@ -1399,9 +1419,9 @@ export async function startCapture(
           }
         : undefined;
       if (stopped) return false;
-      const out = await sendTick('user', grid, {
+      const out = await sendTick('user', sendGrid, {
         text,
-        ...(grid.nowUrl ? { gridNow: grid.nowUrl } : {}),
+        ...(sendGrid.nowUrl ? { gridNow: sendGrid.nowUrl } : {}),
         transcript,
         ...(micInfo ? { mic: micInfo } : {}),
         ...(lineId ? { lineId } : {}),

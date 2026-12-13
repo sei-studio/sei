@@ -880,7 +880,8 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
   const label = tick.kind + (tick.joltReason ? `:${tick.joltReason}` : '');
   const isEvent = isEventTick(tick);
   if (isEvent) s.eventStats.ticks++;
-  noteFrameAge(s.frameAges, isUser ? 'user' : isEvent ? 'event' : 'other', tick.capturedAt, Date.now());
+  // 261213e: a player's turn sent without a picture has no frame to age.
+  if (tick.grid) noteFrameAge(s.frameAges, isUser ? 'user' : isEvent ? 'event' : 'other', tick.capturedAt, Date.now());
   // 261103: the player spoke, so the run of lines nobody answered is over.
   if (isUser) s.unansweredLines = 0;
 
@@ -946,7 +947,7 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
     s.inflightKind = null;
   }
   slog(s, `tick ${label} -> turn`);
-  void dumpGridForDev(tick.kind, tick.grid);
+  if (tick.grid) void dumpGridForDev(tick.kind, tick.grid);
 
   // Claim the turn NOW, before the turn's own awaits (261010). It used to come
   // after the player's line was persisted and the act/control checks ran, so
@@ -958,7 +959,7 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
   const ctrl = new AbortController();
   s.inflight = ctrl;
   s.inflightKind = tick.kind;
-  s.inflightGridAt = tick.capturedAt;
+  s.inflightGridAt = tick.grid ? tick.capturedAt : null;
   // 261010: the line will be spoken about 1.5 s from now; warm TTS meanwhile.
   if (requireDeps().isCallActive?.(s.characterId) === true) requireDeps().prewarmSpeech?.();
   const spokeBefore = s.lastSpokeAt;
@@ -1339,6 +1340,8 @@ async function runTurn(
     shareLabel: tick.shareLabel,
     frameAges: tick.frameAges,
     ...(tick.gridNow && tick.kind !== 'idle' ? { nowImage: true } : {}),
+    // 261213e (QA5 must-fix 1): the player's turn came with no picture.
+    ...(!tick.grid ? { noScreen: true } : {}),
     secondsSincePrevGrid: prev ? prevAge / 1000 : undefined,
     recentOpeners: recentOpeners(history.filter((m) => m.role === 'companion').map((m) => m.text)),
     ...(tick.kind === 'start' && s.resumedAfterMs !== null ? { resumedAfterS: s.resumedAfterMs / 1000 } : {}),
@@ -1353,7 +1356,7 @@ async function runTurn(
   const nowImage = tick.gridNow && tick.kind !== 'idle' ? tick.gridNow : null;
   const content: unknown[] = [
     ...(prev ? [image(strip(prev.data))] : []),
-    image(strip(tick.grid)),
+    ...(tick.grid ? [image(strip(tick.grid))] : []),
     ...(nowImage ? [{ type: 'text', text: 'Their screen right now:' }, image(strip(nowImage))] : []),
     {
       type: 'text',
@@ -1551,7 +1554,7 @@ async function runTurn(
   // turn to compare against. Set only on a turn that produced a line, so the
   // prompt's "what you were looking at when you last spoke" stays true.
   if (tick.gridSmall) s.prevGrid = { data: tick.gridSmall, at: tick.capturedAt };
-  s.spokenGridAt = tick.capturedAt;
+  if (tick.grid) s.spokenGridAt = tick.capturedAt;
   // The note-leak gate (260807, see noteLeak.ts): on a remember() turn the
   // text block can slip into scratchpad register ("character note: ...",
   // "remember sei's ...") and everything here is spoken verbatim. The tool

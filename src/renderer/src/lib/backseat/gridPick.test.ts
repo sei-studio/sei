@@ -78,6 +78,37 @@ describe('pickGridSamples (261213, QA R2)', () => {
     expect(picked).toHaveLength(1);
     expect(now - picked[0].at).toBeLessThan(300);
   });
+
+  // 261213e (QA5 must-fix 1): a source that repaints only on change.
+  it('a source that stopped delivering frames still gives the newest frame, never an empty grid', () => {
+    // The last repaint was 9 s ago (a board between moves, a paused game).
+    const r = ring(now - 9_000, (at) => (at < now - 12_000 ? 40 : 200));
+    const picked = pickGridSamples(r, now);
+    expect(picked.length).toBeGreaterThan(0);
+    expect(picked[picked.length - 1]).toBe(r[r.length - 1]);
+  });
+
+  it('sparse repaints: frames only on a move, the newest is the screen now', () => {
+    // Repaints at 30 s, 45 s and 49.2 s; asked at 52 s.
+    const t = 52_000;
+    const r = [
+      { at: 30_000, thumb: thumb(40) },
+      { at: 45_000, thumb: thumb(120) },
+      { at: 49_200, thumb: thumb(200) },
+    ];
+    const picked = pickGridSamples(r, t);
+    expect(picked[picked.length - 1]).toBe(r[2]);
+    // The 6 s offset (46 s) has nothing within tolerance and is left out,
+    // as a capture hiccup always was.
+    expect(picked).not.toContain(r[0]);
+  });
+
+  it('a gap inside the ring is still left out, not filled', () => {
+    const r = ring(now, () => 80).filter((s) => s.at < now - 3_800 || s.at > now - 2_200);
+    r.forEach((s, i) => (s.thumb = thumb(i * 3)));
+    const picked = pickGridSamples(r, now);
+    for (const s of picked) expect(Math.abs(s.at - (now - 3_000))).toBeGreaterThan(500);
+  });
 });
 
 describe('userGridAnchor (261213, QA R1 latch)', () => {
