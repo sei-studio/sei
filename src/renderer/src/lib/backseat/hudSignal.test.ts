@@ -5,9 +5,12 @@ import {
   markHudRoutine,
   HUD_DETAIL_H as DH,
   HUD_DETAIL_W as DW,
+  HUD_FINE_H as FH,
+  HUD_FINE_W as FW,
   HUD_THUMB_H as H,
   HUD_THUMB_W as W,
   type HudReading,
+  type HudState,
 } from './hudSignal';
 
 /** A textured scene shifted `dx` px, with optional boxes painted on top. */
@@ -37,7 +40,9 @@ function run(seconds: number, scene: (t: number) => Uint8ClampedArray): number[]
 const sway = (t: number): number => Math.round(3 * Math.sin(t * 1.1));
 const banner = { x: 18, y: 24, w: 28, h: 6, v: 250 };
 
-describe('HUD arm (261213, QA R3-R5)', () => {
+// 261213d: these run whole replays of synthetic frames; at 1-3 s each alone
+// they crossed vitest's 5 s default under a loaded full run.
+describe('HUD arm (261213, QA R3-R5)', { timeout: 30_000 }, () => {
   it('fires once when a banner appears over a swaying scene and holds', () => {
     const fires = run(30, (t) => frame(sway(t), t >= 15 && t < 18 ? [banner] : []));
     expect(fires.filter((f) => f >= 15 && f < 16.5)).toHaveLength(1);
@@ -97,7 +102,7 @@ function runDetailed(
   return out;
 }
 
-describe('HUD arm, second pass (261213b)', () => {
+describe('HUD arm, second pass (261213b)', { timeout: 30_000 }, () => {
   // 261213c (QA3 R6): 45 s rather than 90 (ten hops is already past the
   // churn limit) and an explicit timeout: at 90 s it took close to vitest's
   // 5 s default under a loaded full run and failed now and then.
@@ -153,5 +158,123 @@ describe('HUD arm, second pass (261213b)', () => {
       }
     }
     expect(fires).toEqual([10]);
+  });
+});
+
+/** 261213d: a fine grey frame (HUD_FINE_W x HUD_FINE_H) of a swaying scene
+ *  with small text-like boxes, and the coarse thumbnail made from it. */
+type FineBox = { x: number; y: number; w: number; h: number; phase?: number; plate?: number; digit?: number };
+/** 3x5 digits, a corner counter at 720p scaled to the fine frame. */
+const DIGITS: Record<number, string[]> = {
+  0: ['111', '101', '101', '101', '111'],
+  1: ['010', '110', '010', '010', '111'],
+  2: ['111', '001', '111', '100', '111'],
+};
+const fineScenes = new Map<number, Float64Array>();
+function fineScene(dx: number): Float64Array {
+  let s = fineScenes.get(dx);
+  if (!s) {
+    s = new Float64Array(FW * FH);
+    for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) s[y * FW + x] = 90 + 60 * Math.sin((x / 6 + dx) / 3) * Math.cos(y / 24);
+    fineScenes.set(dx, s);
+  }
+  return s;
+}
+function fineFrame(dx: number, boxes: FineBox[] = [], gain = 0): Uint8Array {
+  const f = new Uint8Array(FW * FH);
+  const scene = fineScene(dx);
+  for (let y = 0; y < FH; y++)
+    for (let x = 0; x < FW; x++) {
+      let v = scene[y * FW + x] + gain;
+      for (const b of boxes)
+        if (b.digit !== undefined && x >= b.x && x < b.x + 3 && y >= b.y && y < b.y + 5)
+          v = DIGITS[b.digit][y - b.y][x - b.x] === '1' ? 235 : 30;
+        else if (x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h && b.digit === undefined)
+          // Glyph-like strokes; the phase is the text.
+          v = (Math.floor(x / 2) + (b.phase ?? 0)) % 3 === 0 || (y - b.y) % 5 === 0 ? 245 : b.plate !== undefined ? 30 : v;
+        // The still backing plate a HUD counter sits on.
+        else if (b.plate !== undefined && x >= b.x - b.plate && x < b.x + b.w + b.plate && y >= b.y - b.plate && y < b.y + b.h + b.plate)
+          v = 30;
+      f[y * FW + x] = Math.max(0, Math.min(255, v));
+    }
+  return f;
+}
+function coarseOf(f: Uint8Array): Uint8ClampedArray {
+  const t = new Uint8ClampedArray(W * H * 4);
+  const k = FW / W;
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      let sum = 0;
+      for (let dy = 0; dy < k; dy++) for (let dx = 0; dx < k; dx++) sum += f[(y * k + dy) * FW + x * k + dx];
+      const v = sum / (k * k);
+      const i = (y * W + x) * 4;
+      t[i] = v;
+      t[i + 1] = v * 0.8;
+      t[i + 2] = v * 0.6;
+      t[i + 3] = 255;
+    }
+  return t;
+}
+function runFine(seconds: number, scene: (t: number) => Uint8Array, onFire?: (st: HudState, r: HudReading, at: number) => void) {
+  const st = createHudState();
+  const out: Array<{ t: number; r: HudReading }> = [];
+  for (let i = 0; i < seconds * 10; i++) {
+    const f = scene(i / 10);
+    const r = decideHud(st, i * 100, coarseOf(f), undefined, f);
+    if (r) {
+      out.push({ t: i / 10, r });
+      onFire?.(st, r, i * 100);
+    }
+  }
+  return out;
+}
+
+describe('HUD fine arm (261213d, QA4 must-fix 2)', () => {
+  const feed = { x: 8, y: 14, w: 70, h: 6 }; // a kill feed line, top left
+  const centre = { x: 150, y: 120, w: 80, h: 7 }; // "ELIMINATED name"
+  const counter = (n: number) => ({ x: 352, y: 6, w: 3, h: 5, digit: n, plate: 3 }); // one digit on its plate, top right
+
+  it('fires on a kill feed line, a counter digit and a centre kill line over a swaying scene', { timeout: 60_000 }, () => {
+    const out = runFine(36, (t) =>
+      fineFrame(sway(t), [
+        ...(t >= 10 && t < 14 ? [feed] : []),
+        counter(t >= 20 ? 1 : 0),
+        ...(t >= 28 && t < 31 ? [centre] : []),
+      ]),
+    );
+    const at = (a: number) => out.filter((f) => f.t >= a && f.t < a + 1.5);
+    expect(at(10)).toHaveLength(1);
+    expect(at(10)[0].r.big).toBeFalsy();
+    expect(at(20)).toHaveLength(1);
+    expect(at(28)).toHaveLength(1);
+    expect(at(28)[0].r.big).toBe(true);
+    // Nothing else: not the calm stretches, not the lines going away.
+    expect(out).toHaveLength(3);
+  });
+
+  it('stays quiet through a sway, a steady pan, a flash and a cut', { timeout: 60_000 }, () => {
+    expect(runFine(25, (t) => fineFrame(sway(t)))).toEqual([]);
+    expect(runFine(25, (t) => fineFrame(Math.round(t * 4)))).toEqual([]);
+    expect(runFine(25, (t) => fineFrame(sway(t), [], t >= 12 && t < 12.3 ? 120 : 0))).toEqual([]);
+    expect(runFine(25, (t) => (t < 12 ? fineFrame(sway(t)) : fineFrame(sway(t) + 20, [], -40)))).toEqual([]);
+  });
+
+  it('a hover highlight or a subtitle box rewriting itself goes quiet after a few fires', { timeout: 60_000 }, () => {
+    const slots = [40, 90, 140, 90];
+    const hover = runFine(45, (t) => fineFrame(sway(t), t >= 5 ? [{ x: slots[Math.floor(t / 4) % 4], y: 170, w: 30, h: 20 }] : []));
+    expect(hover.length).toBeGreaterThan(0);
+    expect(hover.length).toBeLessThanOrEqual(3);
+    const sub = runFine(45, (t) => fineFrame(sway(t), t >= 5 ? [{ x: 100, y: 196, w: 180, h: 8, phase: Math.floor((t - 5) / 3) }] : []));
+    expect(sub.length).toBeLessThanOrEqual(3);
+    expect(sub.every((f) => !f.r.big)).toBe(true);
+  });
+
+  it('a region a look found routine stays quiet (the subtitle case)', { timeout: 60_000 }, () => {
+    const out = runFine(
+      40,
+      (t) => fineFrame(sway(t), t >= 10 ? [{ x: 100, y: 196, w: 180, h: 8, phase: Math.floor((t - 10) / 8) }] : []),
+      (st, r, at) => markHudRoutine(st, r.block, at),
+    );
+    expect(out.map((f) => Math.floor(f.t))).toEqual([10]);
   });
 });

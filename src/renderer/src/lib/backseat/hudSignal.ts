@@ -124,6 +124,83 @@ export const HUD_ROUTINE_RADIUS = 1;
  *  bottom row and the top strip, reads as a banner (a kill, a win, a new
  *  quest) rather than a subtitle line or a corner toast (fireBox). */
 export const HUD_BIG_MIN_COLS = 3;
+
+/**
+ * 261213d (QA4 must-fix 2): the fine arm. The coarse arm fired on 0 of 9 kill
+ * styles in the fourth QA pass: a kill line in the middle of the screen
+ * ("ELIMINATED Rook_x", 22 px text at 720p), a kill feed line in a corner, a
+ * counter going from 2 to 3, a "+3" popup. At 64x36 each is a pixel or two
+ * tall inside an 8x6 block, so its block score is 0.15-0.6 of the bar, the
+ * same size as the scene swaying behind it. Raising the coarse arm's
+ * sensitivity would bring back the hover highlights and subtitles.
+ *
+ * So the same SHAPE (new against HUD_LOOKBACK_MS ago, still since, and still
+ * before) is asked per PIXEL of a grey HUD_FINE_W x HUD_FINE_H frame, where
+ * text is a few pixels tall. A pixel is a step when it changed by at least
+ * HUD_FINE_STEP grey levels against the lookback and moved under
+ * HUD_FINE_STILL against 300 ms and 600 ms ago and across the 300 ms before
+ * the lookback. A swaying scene moves its edges, so their pixels are not
+ * still; a cut or a flash makes every tile a step and fails the locality
+ * guard. A tile (HUD_FINE_TILE px) with HUD_FINE_MIN_PX step pixels for
+ * HUD_FINE_PERSIST frames in a row fires. Everything after that is shared
+ * with the coarse arm: the refractory, the revert check (on its own box),
+ * the churn log and the routine regions (in coarse blocks), so a hover
+ * highlight, a subtitle box or a toast that churns goes quiet the same way.
+ */
+export const HUD_FINE_W = 384;
+export const HUD_FINE_H = 216;
+export const HUD_FINE_TILE = 8;
+/** Grey levels (0..255) a pixel must change by against the lookback. */
+export const HUD_FINE_STEP = 40;
+/** ...and stay within, against the recent frames and before the change. */
+export const HUD_FINE_STILL = 12;
+/** Step pixels a tile needs (of 64): a digit of a 15 px counter at 720p
+ *  changes about this many. */
+export const HUD_FINE_MIN_PX = 5;
+/** How far (fine px) a step pixel's patch is searched for in the before
+ *  frame: about 33 px at 1280 wide, a sway or a stopped player (6 left
+ *  sliding scenery edges in, l2-sail 10 false fires to 5). */
+export const HUD_FINE_SHIFT = 10;
+/** The patch searched for, px each way (5x5). */
+export const HUD_FINE_PATCH = 2;
+/** Before the patch search: more tiles than this share stepping is a scene
+ *  change (the search would run over most of the frame). */
+export const HUD_FINE_PRE_FRACTION = 0.15;
+/** Most step pixels the patch search looks at in one frame (a few ms). */
+export const HUD_FINE_SEARCH_MAX = 1_500;
+/** A tile's own bar is HUD_FINE_MIN_PX above the HUD_FINE_QUANTILE of its
+ *  counts over the last HUD_FINE_HIST frames. Where the scene keeps making
+ *  small steps (a horizon bobbing, a crowd, a cooldown bar) the bar rises
+ *  with them; a corner counter or the sky behind a kill line stays at the
+ *  floor. A real event holds for under a second, so it barely moves the
+ *  quantile. */
+export const HUD_FINE_HIST = 150;
+export const HUD_FINE_QUANTILE = 0.9;
+const HUD_FINE_BINS = HUD_FINE_TILE * HUD_FINE_TILE + 1;
+/** Frames of history before the fine arm fires at all (6 s). */
+const HUD_FINE_WARMUP = 60;
+/** The neighbourhood (px each way) that must be as still as the pixel. */
+export const HUD_FINE_STILL_RADIUS = 2;
+/** How many of those neighbours may be moving. None: in the QA replays any
+ *  tolerance let the edges of players and scenery that had just stopped back
+ *  in (q5 hoops 4/5 events to 0/5), while HUD text sits on a plate or an
+ *  outline that is as still as the text. */
+export const HUD_FINE_STIRRED_MAX = 0;
+/** Consecutive frames a tile must qualify (a sway briefly still at a turn
+ *  qualifies for one or two). */
+export const HUD_FINE_PERSIST = 4;
+/** More than this share of the tiles stepping at once is a scene change. */
+export const HUD_FINE_MAX_FRACTION = 0.06;
+/** A fine fire's box reads as a centre banner when its centre lies inside
+ *  this middle region (fractions of the frame) and it is at least
+ *  HUD_FINE_BIG_MIN_W wide. A kill feed line or a counter in a corner, and a
+ *  subtitle line at the bottom, are not. */
+export const HUD_FINE_BIG_X: [number, number] = [0.25, 0.75];
+export const HUD_FINE_BIG_Y: [number, number] = [0.2, 0.78];
+export const HUD_FINE_BIG_MIN_W = 0.06;
+const HUD_FINE_COLS = HUD_FINE_W / HUD_FINE_TILE;
+const HUD_FINE_ROWS = HUD_FINE_H / HUD_FINE_TILE;
+const HUD_FINE_TRACE_MS = HUD_LOOKBACK_MS + HUD_SETTLE_MS + 400;
 /** Thumbnails kept: the lookback plus slack. */
 const HUD_TRACE_MS = HUD_LOOKBACK_MS + 600;
 
@@ -136,12 +213,28 @@ export interface HudState {
    *  element going away can be recognised (HUD_REVERT_MS). */
   fires: Array<{ at: number; before: Uint8ClampedArray; after: Uint8ClampedArray }>;
   /** 261213b: every fire in the last HUD_CHURN_WINDOW_MS, suppressed or not. */
-  churn: Array<{ at: number; block: number; w: number }>;
+  /** `fine`: logged by the fine arm. A coarse banner does not count those,
+   *  so a run of small fine fires (a scene that keeps settling) never mutes
+   *  it; every other fire counts both. */
+  churn: Array<{ at: number; block: number; w: number; fine?: boolean }>;
   /** 261213b: grey HUD_DETAIL_W x HUD_DETAIL_H frames, for the banner watch. */
   detailTrace: Array<[number, Uint8Array]>;
   watch: HudWatch | null;
   /** 261213c: regions whose last look found nothing worth saying. */
   routine: Array<{ block: number; until: number }>;
+  /** 261213d: grey HUD_FINE_W x HUD_FINE_H frames, for the fine arm. */
+  fineTrace: Array<[number, Uint8Array]>;
+  /** Per fine tile: how many frames in a row it has qualified. */
+  fineStreak: Uint8Array;
+  /** Per fine tile: its step-pixel counts over the last HUD_FINE_HIST frames
+   *  (a ring) and their histogram, for the tile's own bar. */
+  fineHist: Uint8Array;
+  fineHistBins: Uint16Array;
+  fineHistPos: number;
+  fineHistLen: number;
+  /** Recent fine fires: the box (in tiles) and the frame before it, for the
+   *  revert check. */
+  fineFires: Array<{ at: number; c0: number; r0: number; c1: number; r1: number; before: Uint8Array; after: Uint8Array }>;
 }
 
 /** 261213b: the region of the last fire, watched for its text changing. */
@@ -165,7 +258,23 @@ export interface HudWatch {
 }
 
 export function createHudState(): HudState {
-  return { trace: [], scoreTrace: [], lastFireAt: -Infinity, fires: [], churn: [], detailTrace: [], watch: null, routine: [] };
+  return {
+    trace: [],
+    scoreTrace: [],
+    lastFireAt: -Infinity,
+    fires: [],
+    churn: [],
+    detailTrace: [],
+    watch: null,
+    routine: [],
+    fineTrace: [],
+    fineStreak: new Uint8Array(HUD_FINE_COLS * HUD_FINE_ROWS),
+    fineHist: new Uint8Array(HUD_FINE_COLS * HUD_FINE_ROWS * HUD_FINE_HIST),
+    fineHistBins: new Uint16Array(HUD_FINE_COLS * HUD_FINE_ROWS * HUD_FINE_BINS),
+    fineHistPos: 0,
+    fineHistLen: 0,
+    fineFires: [],
+  };
 }
 
 /** Empty a state in place (the worker's stop). */
@@ -177,7 +286,29 @@ export function resetHudState(st: HudState): void {
   st.detailTrace.length = 0;
   st.watch = null;
   st.routine.length = 0;
+  st.fineTrace.length = 0;
+  st.fineStreak.fill(0);
+  st.fineHist.fill(0);
+  st.fineHistBins.fill(0);
+  st.fineHistPos = 0;
+  st.fineHistLen = 0;
+  st.fineFires.length = 0;
   st.lastFireAt = -Infinity;
+}
+
+/** 261213d: the banner watch's detail frame from the fine frame (2x2 mean),
+ *  so the worker draws and reads back one grey frame, not two. */
+export function fineToDetail(fine: Uint8Array): Uint8Array {
+  const out = new Uint8Array(HUD_DETAIL_W * HUD_DETAIL_H);
+  const k = HUD_FINE_W / HUD_DETAIL_W;
+  for (let y = 0; y < HUD_DETAIL_H; y++) {
+    for (let x = 0; x < HUD_DETAIL_W; x++) {
+      let sum = 0;
+      for (let dy = 0; dy < k; dy++) for (let dx = 0; dx < k; dx++) sum += fine[(y * k + dy) * HUD_FINE_W + x * k + dx];
+      out[y * HUD_DETAIL_W + x] = Math.round(sum / (k * k));
+    }
+  }
+  return out;
 }
 
 /** 261213c: the look at this fire found it routine (see HUD_ROUTINE_MS). */
@@ -298,6 +429,8 @@ export interface HudReading {
   retrigger?: boolean;
   /** 261213c: the changed box reads as a banner, not a subtitle or a toast. */
   big?: boolean;
+  /** 261213d: from the fine arm (score and bar are step-pixel shares). */
+  fine?: boolean;
 }
 
 /**
@@ -382,7 +515,12 @@ export function decideHud(
   now: number,
   thumb: Uint8ClampedArray,
   detail?: Uint8Array,
+  fine?: Uint8Array,
 ): HudReading | null {
+  if (fine && !detail) detail = fineToDetail(fine);
+  // 261213d: the fine arm's per-tile streaks run on every frame, whatever the
+  // coarse arm decides, so a streak is never a stale one.
+  const fineHit = fine ? fineStep(st, now, fine) : null;
   if (detail) {
     st.detailTrace.push([now, detail]);
     while (st.detailTrace.length && now - st.detailTrace[0][0] > HUD_DETAIL_TRACE_MS) st.detailTrace.shift();
@@ -401,15 +539,313 @@ export function decideHud(
     st.lastFireAt = now;
     st.fires.push({ at: now, before: r.before, after: thumb });
     while (st.fires.length > HUD_FIRES_KEPT) st.fires.shift();
-    if (isChurn(st, now, r.block) || isRoutine(st, now, r.block)) {
+    const box = fireBox(thumb, r.before, r.block);
+    // 261213d: a banner is not muted by the fine arm's small fires around it
+    // (a scene that kept settling there); anything else counts them.
+    if (isChurn(st, now, r.block, 1, !box.big) || isRoutine(st, now, r.block)) {
       st.watch = null;
       return null;
     }
-    const box = fireBox(thumb, r.before, r.block);
     st.watch = detail ? startWatch(st, now, thumb, r.before, r.block, detail, box) : null;
     return { score: r.score, block: r.block, fraction: r.fraction, bar: r.bar, ...(box.big ? { big: true } : {}) };
   }
-  if (st.watch && detail) return watchStep(st, now, thumb, detail, r.fraction);
+  if (st.watch && detail) {
+    const re = watchStep(st, now, thumb, detail, r.fraction);
+    if (re) return re;
+  }
+  if (fineHit) return fineFire(st, now, fineHit, r.fraction);
+  return null;
+}
+
+interface FineHit {
+  /** Tiles that held over their bar, best first. */
+  tiles: number[];
+  counts: Uint16Array;
+  bars: Map<number, number>;
+  before: Uint8Array;
+  fine: Uint8Array;
+}
+
+function fineAt(st: HudState, now: number, ageMs: number): Uint8Array | null {
+  const target = now - ageMs;
+  let best: Uint8Array | null = null;
+  let bestGap = Infinity;
+  let reaches = false;
+  for (const [t, d] of st.fineTrace) {
+    if (t <= target) reaches = true;
+    const gap = Math.abs(t - target);
+    if (gap < bestGap) {
+      bestGap = gap;
+      best = d;
+    }
+  }
+  return reaches ? best : null;
+}
+
+/** A tile's bar from its own history (HUD_FINE_QUANTILE). */
+function fineBar(st: HudState, k: number): number {
+  if (st.fineHistLen < HUD_FINE_WARMUP) return HUD_FINE_MIN_PX;
+  const want = Math.ceil(st.fineHistLen * HUD_FINE_QUANTILE);
+  let seen = 0;
+  const base = k * HUD_FINE_BINS;
+  for (let v = 0; v < HUD_FINE_BINS; v++) {
+    seen += st.fineHistBins[base + v];
+    if (seen >= want) return HUD_FINE_MIN_PX + v;
+  }
+  return HUD_FINE_MIN_PX + HUD_FINE_BINS - 1;
+}
+
+/** Push one fine frame, update the per-tile streaks and histories, and
+ *  return the tiles that have held over their bar (no fire decision here). */
+function fineStep(st: HudState, now: number, fine: Uint8Array): FineHit | null {
+  const before = fineAt(st, now, HUD_LOOKBACK_MS);
+  const recent = fineAt(st, now, HUD_SETTLE_MS);
+  const held = fineAt(st, now, 2 * HUD_SETTLE_MS);
+  const earlier = fineAt(st, now, HUD_LOOKBACK_MS + HUD_SETTLE_MS);
+  st.fineTrace.push([now, fine]);
+  while (st.fineTrace.length && now - st.fineTrace[0][0] > HUD_FINE_TRACE_MS) st.fineTrace.shift();
+  const nTiles = HUD_FINE_COLS * HUD_FINE_ROWS;
+  if (!before || !recent || !held || !earlier) {
+    st.fineStreak.fill(0);
+    return null;
+  }
+  const counts = new Uint16Array(nTiles);
+  const stepAt: number[] = [];
+  // How much each pixel moved recently or just before the lookback.
+  const moving = new Uint8Array(HUD_FINE_W * HUD_FINE_H);
+  for (let i = 0; i < moving.length; i++) {
+    moving[i] = Math.min(
+      255,
+      Math.max(Math.abs(fine[i] - recent[i]), Math.abs(fine[i] - held[i]) >> 1, Math.abs(before[i] - earlier[i])),
+    );
+  }
+  const R = HUD_FINE_STILL_RADIUS;
+  for (let y = R; y < HUD_FINE_H - R; y++) {
+    const rowBase = Math.floor(y / HUD_FINE_TILE) * HUD_FINE_COLS;
+    for (let x = R; x < HUD_FINE_W - R; x++) {
+      const i = y * HUD_FINE_W + x;
+      const long = Math.abs(fine[i] - before[i]);
+      if (long < HUD_FINE_STEP) continue;
+      // Still now and before, and not a slow drift: a pixel an edge slides
+      // across changes about HUD_MOTION_K times more over the lookback than
+      // over the settle time (the coarse arm's discount, per pixel).
+      const m = moving[i];
+      if (m > HUD_FINE_STILL || long - HUD_MOTION_K * m < HUD_FINE_STEP) continue;
+      // And so is everything right around it: the edge of something that
+      // moved and stopped (a player standing, a sway at its turn) has moving
+      // pixels beside it; a glyph that appeared does not.
+      let stirred = 0;
+      for (let dy = -R; dy <= R && stirred <= HUD_FINE_STIRRED_MAX; dy++) {
+        const o = (y + dy) * HUD_FINE_W + x;
+        for (let dx = -R; dx <= R; dx++) if (moving[o + dx] > HUD_FINE_STILL) stirred++;
+      }
+      if (stirred > HUD_FINE_STIRRED_MAX) continue;
+      counts[rowBase + Math.floor(x / HUD_FINE_TILE)]++;
+      stepAt.push(i);
+    }
+  }
+  // A scene change steps everywhere: no tile counts, every streak ends, and
+  // the tiles' histories do not learn from it. Checked before the search
+  // below too, which would otherwise run over most of the frame.
+  let pre = 0;
+  for (let k = 0; k < nTiles; k++) if (counts[k] >= HUD_FINE_MIN_PX) pre++;
+  if (pre > HUD_FINE_PRE_FRACTION * nTiles) {
+    st.fineStreak.fill(0);
+    return null;
+  }
+  // Something in the scene that moved and stopped (a sway at its turn, a
+  // player who stood still, a bobbing crowd) steps too. What it shows now
+  // was already in the picture a few pixels away; new text was not. So in
+  // the tiles that could fire, a step pixel whose patch is found within
+  // HUD_FINE_SHIFT px in the before frame is not counted. The search is
+  // bounded (HUD_FINE_SEARCH_MAX pixels a frame): past it the frame is
+  // treated like a scene change.
+  let searched = 0;
+  for (const i of stepAt) {
+    const k = Math.floor(i / HUD_FINE_W / HUD_FINE_TILE) * HUD_FINE_COLS + Math.floor((i % HUD_FINE_W) / HUD_FINE_TILE);
+    if (counts[k] < HUD_FINE_MIN_PX) continue;
+    if (++searched > HUD_FINE_SEARCH_MAX) {
+      st.fineStreak.fill(0);
+      return null;
+    }
+    if (foundNearby(fine, before, i)) counts[k]--;
+  }
+  let on = 0;
+  for (let k = 0; k < nTiles; k++) if (counts[k] >= HUD_FINE_MIN_PX) on++;
+  // A scene change steps everywhere: no tile counts, every streak ends, and
+  // the tiles' histories do not learn from it.
+  if (on > HUD_FINE_MAX_FRACTION * nTiles) {
+    st.fineStreak.fill(0);
+    return null;
+  }
+  const bars = new Map<number, number>();
+  const tiles: number[] = [];
+  for (let k = 0; k < nTiles; k++) {
+    const c = counts[k];
+    let over = false;
+    if (c >= HUD_FINE_MIN_PX) {
+      const bar = fineBar(st, k);
+      bars.set(k, bar);
+      over = c >= bar;
+    }
+    st.fineStreak[k] = over ? Math.min(255, st.fineStreak[k] + 1) : 0;
+    if (st.fineStreak[k] >= HUD_FINE_PERSIST) tiles.push(k);
+    // The history, as a ring with its histogram beside it.
+    const slot = k * HUD_FINE_HIST + st.fineHistPos;
+    if (st.fineHistLen >= HUD_FINE_HIST) st.fineHistBins[k * HUD_FINE_BINS + st.fineHist[slot]]--;
+    st.fineHist[slot] = c;
+    st.fineHistBins[k * HUD_FINE_BINS + c]++;
+  }
+  st.fineHistPos = (st.fineHistPos + 1) % HUD_FINE_HIST;
+  st.fineHistLen = Math.min(HUD_FINE_HIST, st.fineHistLen + 1);
+  // No fire until every tile has a history to set its bar from.
+  if (!tiles.length || st.fineHistLen < HUD_FINE_WARMUP) return null;
+  tiles.sort((p, q) => counts[q] - bars.get(q)! - (counts[p] - bars.get(p)!));
+  return { tiles, counts, bars, before, fine };
+}
+
+/** The box of touching tiles with step pixels around `tile`, end inclusive. */
+function fineBox(counts: Uint16Array, tile: number): { c0: number; r0: number; c1: number; r1: number } {
+  let c0 = tile % HUD_FINE_COLS;
+  let r0 = Math.floor(tile / HUD_FINE_COLS);
+  let c1 = c0;
+  let r1 = r0;
+  const seen = new Set<number>([tile]);
+  const queue = [tile];
+  while (queue.length) {
+    const k = queue.shift()!;
+    const kc = k % HUD_FINE_COLS;
+    const kr = Math.floor(k / HUD_FINE_COLS);
+    c0 = Math.min(c0, kc);
+    c1 = Math.max(c1, kc);
+    r0 = Math.min(r0, kr);
+    r1 = Math.max(r1, kr);
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        const nc = kc + dc;
+        const nr = kr + dr;
+        if (nc < 0 || nr < 0 || nc >= HUD_FINE_COLS || nr >= HUD_FINE_ROWS) continue;
+        const nk = nr * HUD_FINE_COLS + nc;
+        if (seen.has(nk)) continue;
+        seen.add(nk);
+        if (counts[nk] >= 2) queue.push(nk);
+      }
+    }
+  }
+  return { c0, r0, c1, r1 };
+}
+
+const SHIFT_ORDER: Array<[number, number]> = (() => {
+  const out: Array<[number, number]> = [];
+  for (let dy = -HUD_FINE_SHIFT; dy <= HUD_FINE_SHIFT; dy++)
+    for (let dx = -HUD_FINE_SHIFT; dx <= HUD_FINE_SHIFT; dx++) if (dx || dy) out.push([dx, dy]);
+  return out.sort((a, b) => a[0] * a[0] + a[1] * a[1] - (b[0] * b[0] + b[1] * b[1]));
+})();
+
+/** Whether the patch (HUD_FINE_PATCH px each way) around pixel `i` of `now`
+ *  is in `before` within HUD_FINE_SHIFT px, mean difference under
+ *  HUD_FINE_STILL. A patch this size holds a piece of a glyph's shape, so a
+ *  digit that changed is not "found" in the digit it replaced, while the edge
+ *  of something that moved still is. */
+function foundNearby(now: Uint8Array, before: Uint8Array, i: number): boolean {
+  const P = HUD_FINE_PATCH;
+  const x = i % HUD_FINE_W;
+  const y = Math.floor(i / HUD_FINE_W);
+  if (x < P || y < P || x >= HUD_FINE_W - P || y >= HUD_FINE_H - P) return false;
+  const lim = HUD_FINE_STILL * (2 * P + 1) * (2 * P + 1);
+  // Nearest offsets first: something that moved a little is found at once.
+  for (const [dx, dy] of SHIFT_ORDER) {
+    const by = y + dy;
+    const bx = x + dx;
+    if (by < P || by >= HUD_FINE_H - P || bx < P || bx >= HUD_FINE_W - P) continue;
+    // Cheap first: the centre pixels must already be close.
+    if (Math.abs(now[i] - before[by * HUD_FINE_W + bx]) > 3 * HUD_FINE_STILL) continue;
+    let sad = 0;
+    for (let qy = -P; qy <= P && sad < lim; qy++) {
+      const ro = (y + qy) * HUD_FINE_W + x;
+      const rb = (by + qy) * HUD_FINE_W + bx;
+      for (let qx = -P; qx <= P; qx++) sad += Math.abs(now[ro + qx] - before[rb + qx]);
+    }
+    if (sad < lim) return true;
+  }
+  return false;
+}
+
+/** Mean grey distance over a box of fine tiles, 0..1. */
+function fineBoxDistance(a: Uint8Array, b: Uint8Array, h: { c0: number; r0: number; c1: number; r1: number }): number {
+  let sum = 0;
+  let n = 0;
+  for (let y = h.r0 * HUD_FINE_TILE; y < (h.r1 + 1) * HUD_FINE_TILE; y++) {
+    for (let x = h.c0 * HUD_FINE_TILE; x < (h.c1 + 1) * HUD_FINE_TILE; x++) {
+      const i = y * HUD_FINE_W + x;
+      sum += Math.abs(a[i] - b[i]);
+      n++;
+    }
+  }
+  return n ? sum / (n * 255) : 0;
+}
+
+/** How many recent fires (any arm) sit near a coarse block: the churn
+ *  count, read without recording one. */
+function churnNear(st: HudState, now: number, block: number): number {
+  const c = block % HUD_BLOCK_COLS;
+  const r = Math.floor(block / HUD_BLOCK_COLS);
+  let near = 0;
+  for (const f of st.churn) {
+    if (now - f.at > HUD_CHURN_WINDOW_MS) continue;
+    if (
+      Math.abs((f.block % HUD_BLOCK_COLS) - c) <= HUD_CHURN_RADIUS &&
+      Math.abs(Math.floor(f.block / HUD_BLOCK_COLS) - r) <= HUD_CHURN_RADIUS
+    )
+      near += f.w;
+  }
+  return near;
+}
+
+/** Tiles held: the shared guards, then fire (or swallow). A tile in a
+ *  region the churn log or a silent look already muted is passed over for
+ *  the next one, so a cooldown bar that keeps refilling cannot hide the kill
+ *  line that lands at the same moment. */
+function fineFire(st: HudState, now: number, h: FineHit, fraction: number): HudReading | null {
+  if (now - st.lastFireAt < HUD_REFRACTORY_MS) return null;
+  st.fineFires = st.fineFires.filter((f) => now - f.at <= HUD_REVERT_MS);
+  for (const tile of h.tiles) {
+    const box = fineBox(h.counts, tile);
+    const cx = (box.c0 + box.c1 + 1) / 2 / HUD_FINE_COLS;
+    const cy = (box.r0 + box.r1 + 1) / 2 / HUD_FINE_ROWS;
+    const block =
+      Math.min(HUD_BLOCK_ROWS - 1, Math.floor(cy * HUD_BLOCK_ROWS)) * HUD_BLOCK_COLS +
+      Math.min(HUD_BLOCK_COLS - 1, Math.floor(cx * HUD_BLOCK_COLS));
+    // Inside the banner watch's box: the watch decides about that region.
+    const w = st.watch;
+    if (w && now <= w.until) {
+      const px = cx * HUD_DETAIL_W;
+      const py = cy * HUD_DETAIL_H;
+      if (px >= w.x0 && px < w.x1 && py >= w.y0 && py < w.y1) continue;
+    }
+    if (isRoutine(st, now, block) || churnNear(st, now, block) >= HUD_CHURN_MAX) continue;
+    // The element of an earlier fine fire going away.
+    const gone = st.fineFires.some((f) => {
+      if (box.c1 < f.c0 || box.c0 > f.c1 || box.r1 < f.r0 || box.r0 > f.r1) return false;
+      const shown = fineBoxDistance(f.after, f.before, f);
+      return shown > 0 && fineBoxDistance(h.fine, f.before, f) < shown / 3;
+    });
+    st.lastFireAt = now;
+    if (gone) return null;
+    st.fineFires.push({ at: now, ...box, before: h.before, after: h.fine });
+    while (st.fineFires.length > HUD_FIRES_KEPT) st.fineFires.shift();
+    if (isChurn(st, now, block, 1, true, true)) return null;
+    const wide = (box.c1 - box.c0 + 1) / HUD_FINE_COLS;
+    const big =
+      wide >= HUD_FINE_BIG_MIN_W &&
+      cx >= HUD_FINE_BIG_X[0] &&
+      cx <= HUD_FINE_BIG_X[1] &&
+      cy >= HUD_FINE_BIG_Y[0] &&
+      cy <= HUD_FINE_BIG_Y[1];
+    const px = h.counts[tile];
+    const bar = h.bars.get(tile) ?? HUD_FINE_MIN_PX;
+    return { score: px / 64, block, fraction, bar: bar / 64, fine: true, ...(big ? { big: true } : {}) };
+  }
   return null;
 }
 
@@ -424,14 +860,16 @@ function isRevert(st: HudState, now: number, thumb: Uint8ClampedArray, block: nu
   return false;
 }
 
-/** Record this fire and say whether its region has been firing too often. */
-function isChurn(st: HudState, now: number, block: number, w = 1): boolean {
+/** Record this fire and say whether its region has been firing too often.
+ *  `countFine`: count the fine arm's fires too; `fine`: this fire is one. */
+function isChurn(st: HudState, now: number, block: number, w = 1, countFine = false, fine = false): boolean {
   while (st.churn.length && now - st.churn[0].at > HUD_CHURN_WINDOW_MS) st.churn.shift();
   const c = block % HUD_BLOCK_COLS;
   const r = Math.floor(block / HUD_BLOCK_COLS);
   let near = 0;
   let recent = 0;
   for (const f of st.churn) {
+    if (f.fine && !countFine) continue;
     if (
       Math.abs((f.block % HUD_BLOCK_COLS) - c) <= HUD_CHURN_RADIUS &&
       Math.abs(Math.floor(f.block / HUD_BLOCK_COLS) - r) <= HUD_CHURN_RADIUS
@@ -439,7 +877,7 @@ function isChurn(st: HudState, now: number, block: number, w = 1): boolean {
       near += f.w;
     if (now - f.at <= HUD_CHURN_RATE_WINDOW_MS) recent += f.w;
   }
-  st.churn.push({ at: now, block, w });
+  st.churn.push({ at: now, block, w, ...(fine ? { fine: true } : {}) });
   return near >= HUD_CHURN_MAX || recent >= HUD_CHURN_RATE_MAX;
 }
 
