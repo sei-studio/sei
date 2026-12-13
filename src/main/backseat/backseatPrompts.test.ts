@@ -8,11 +8,13 @@ import {
   recentOpeners,
   fenceSafe,
   LINE_LENGTH_REMINDER,
+  REPLY_LENGTH_REMINDER,
   START_LENGTH_REMINDER,
   GAME_DESCRIPTION_MAX,
   renderBackseatGameBlock,
   stripDashes,
   tickNote,
+  WHOSE_EVENT,
 } from './backseatPrompts';
 import { backseatGame } from '../../shared/backseatGames';
 
@@ -118,6 +120,116 @@ describe('tickNote start branch', () => {
 });
 
 /**
+ * 261213 (QA R1/R2/R6, R3-R5): which frame is NOW. The player's note used to
+ * say the image was from when they started talking, and the model answered
+ * closed maps and places they had left as the present.
+ */
+describe('tickNote: the newest frame is the present (261213)', () => {
+  const base = { secondsSinceLastLine: 10, sourceName: 'Game' } as const;
+
+  it('tells the player turn the last frame is their screen right now, and older ones are gone', () => {
+    const n = tickNote({ ...base, kind: 'user', frameAges: [6, 3, 0] });
+    expect(n).toContain('the last frame is their screen right now, as they finished saying this');
+    expect(n).toContain('when the frames disagree, go by the last one');
+    expect(n).not.toContain('started saying this.');
+  });
+
+  it('with a separate now-image, tells the player turn to answer from it', () => {
+    const n = tickNote({ ...base, kind: 'user', frameAges: [6, 3, 0.75], nowImage: true });
+    expect(n).toContain('the bigger image at the end is their screen as they finished saying this, so answer from it');
+    expect(n).toContain('Then comes the screen right now, bigger.');
+    // What the bigger image is, and that the grid is history, is said once,
+    // in the cached contract (261213f, round 6).
+    expect(BACKSEAT_CONTRACT).toContain('THE SCREEN RIGHT NOW.');
+    expect(BACKSEAT_CONTRACT).toContain('is gone now, so go by the bigger image');
+  });
+
+  it('on a look with the bigger now-image, the grid ends before it and the note says so (261213f)', () => {
+    for (const kind of ['jolt', 'start', 'user'] as const) {
+      const n = tickNote({ ...base, kind, joltReason: kind === 'jolt' ? 'hud' : undefined, frameAges: [3, 0.75], nowImage: true });
+      expect(n).toContain('from 3.0s ago, then 0.75s ago. Then comes the screen right now, bigger.');
+      expect(n).not.toContain('The last one is the screen right now');
+      expect(n).not.toMatch(/[\u2014\u2013]/);
+    }
+    expect(tickNote({ ...base, kind: 'jolt', joltReason: 'hud', frameAges: [3, 0] })).not.toContain('bigger');
+  });
+
+  it('no longer points at small text to read out (261213f, round 6 item 2)', () => {
+    for (const n of [
+      tickNote({ ...base, kind: 'jolt', joltReason: 'hud', frameAges: [3, 0.75], nowImage: true }),
+      tickNote({ ...base, kind: 'start', frameAges: [3, 0.75], nowImage: true }),
+      tickNote({ ...base, kind: 'user', frameAges: [3, 0.75], nowImage: true }),
+    ]) {
+      expect(n).not.toMatch(/easier to read|small text/);
+    }
+    expect(BACKSEAT_CONTRACT).toContain('which is for you to understand what is going on, not something to read out');
+  });
+
+  it('marks the last frame as now on every look', () => {
+    expect(tickNote({ ...base, kind: 'idle', frameAges: [3, 0] })).toContain('The last one is the screen right now');
+    expect(tickNote({ ...base, kind: 'idle', frameAges: [0] })).toContain('It is the screen right now');
+  });
+
+  it('has a HUD note that says what set it off, with the how-to in the contract (261213f)', () => {
+    const n = tickNote({ ...base, kind: 'jolt', joltReason: 'hud' });
+    expect(n).toContain('something just appeared on part of their screen');
+    expect(n.endsWith(`${LINE_LENGTH_REMINDER}]`)).toBe(true);
+    expect(BACKSEAT_CONTRACT).toContain('WHEN SOMETHING SETS OFF A LOOK.');
+    expect(BACKSEAT_CONTRACT).toContain('compare the bigger image with the frames before it');
+  });
+
+  it('lets a HUD look pass on something routine, and only a HUD look (261213c, QA3 must-fix 2)', () => {
+    expect(tickNote({ ...base, kind: 'jolt', joltReason: 'hud' })).toContain('reply with exactly (silence)');
+    for (const n of [
+      tickNote({ ...base, kind: 'jolt', joltReason: 'gain' }),
+      tickNote({ ...base, kind: 'idle' }),
+      tickNote({ ...base, kind: 'jolt', joltReason: 'switch', sinceSwitchS: 3 }),
+    ])
+      expect(n).not.toContain('(silence)');
+    expect(BACKSEAT_CONTRACT).toContain('unless the note itself tells you when to reply with (silence)');
+  });
+
+  it('asks a user turn for a short answer, last in the note (261213e, QA5 should-fix 5)', () => {
+    const n = tickNote({ ...base, kind: 'user', nowImage: true });
+    expect(n.endsWith(`${REPLY_LENGTH_REMINDER}]`)).toBe(true);
+    expect(REPLY_LENGTH_REMINDER).not.toMatch(/\u2014|--|;/);
+  });
+
+  it('a user turn with no picture says so instead of describing one (261213e, QA5 must-fix 1)', () => {
+    const n = tickNote({ ...base, kind: 'user', noScreen: true });
+    expect(n).toContain('no picture with this line');
+    expect(n).not.toContain('the last image is their screen right now');
+    expect(n).toContain(REPLY_LENGTH_REMINDER);
+  });
+
+  it('tells a user turn that a spectated player\'s counters are not theirs (261213c, QA3 R4)', () => {
+    expect(tickNote({ ...base, kind: 'user' })).toContain('the counters on it belong to that person, not to them');
+  });
+
+  it('tells a fast switch that every frame is from after the change (261213b, QA2 R2)', () => {
+    const n = tickNote({ ...base, kind: 'jolt', joltReason: 'switch', sinceSwitchS: 1.6, fastSwitch: true });
+    expect(n).toContain('Every frame here is from after the change');
+    expect(n).not.toContain('earlier ones show what came just before');
+    expect(n).toContain('not about the switch, since they made it themselves');
+  });
+
+  it('a switch look, sent without the previous image, does not call itself a first look (261213b)', () => {
+    const n = tickNote({ ...base, kind: 'jolt', joltReason: 'switch', sinceSwitchS: 1.6, fastSwitch: true });
+    expect(n).not.toContain('first look');
+    expect(tickNote({ ...base, kind: 'idle' })).toContain('first look');
+  });
+
+  it('asks whose event it is once, in the cached contract, not in every note (261213b, 261213f)', () => {
+    expect(BACKSEAT_CONTRACT).toContain(`WHOSE IT IS. ${WHOSE_EVENT}`);
+    for (const joltReason of ['hud', 'gain', 'switch'] as const) {
+      expect(tickNote({ ...base, kind: 'jolt', joltReason })).not.toContain(WHOSE_EVENT);
+    }
+    expect(WHOSE_EVENT).toContain('spectating');
+    expect(WHOSE_EVENT).not.toMatch(/\u2014|--/);
+  });
+});
+
+/**
  * The switch wake (260806). Pinned because its whole reason to exist is the
  * one-reel-behind failure: the note must claim the content for NOW, name the
  * old thing as gone, and forbid remarking on the switch — lose any of those in
@@ -130,8 +242,10 @@ describe('tickNote switch branch', () => {
     const note = tickNote({ ...base, kind: 'jolt', joltReason: 'switch', sinceSwitchS: 6.2 });
     expect(note).toContain('changed to something new about 6 seconds ago');
     expect(note).toContain('stayed on it since');
-    expect(note).toContain('Do not mention the old thing');
-    expect(note).toContain('do not remark on the switch itself');
+    expect(note).toContain('Talk only about the new thing in front of you both');
+    expect(note).toContain('not about the switch');
+    // 261213f: said as what to talk about, not as a ban on the old thing.
+    expect(note).not.toContain('Do not mention the old thing');
   });
 
   it('degrades to "a few seconds ago" without a switch age', () => {
@@ -374,6 +488,8 @@ describe('the length rule on every look (261008)', () => {
       tickNote({ ...base, kind: 'jolt', joltReason: 'switch', sinceSwitchS: 5 }),
     ];
     for (const n of notes) expect(n.endsWith(`Do not mention this note. ${LINE_LENGTH_REMINDER}]`)).toBe(true);
+    // 261213f (round 7): the full rule, not a short form: the short form
+    // ending cost the HUD looks their (silence) passes (0/31 in the replay).
     // The first look ends on its own version: a hello, still short.
     const start = tickNote({ ...base, kind: 'start' });
     expect(start.endsWith(`Do not mention this note. ${START_LENGTH_REMINDER}]`)).toBe(true);
@@ -397,9 +513,9 @@ describe('the length rule on every look (261008)', () => {
     expect(BACKSEAT_CONTRACT).not.toContain('under twenty words');
   });
 
-  it('caps a look at 45 tokens, the opening look at 80 and a player turn at 400 (261010, 261023)', () => {
+  it('caps a look at 45 tokens, the opening look at 80 and a player turn at 200 (261010, 261023, 261213e)', () => {
     expect(BACKSEAT_LOOK_MAX_TOKENS).toBe(45);
-    expect(backseatMaxTokens('user')).toBe(400);
+    expect(backseatMaxTokens('user')).toBe(200);
     for (const k of ['idle', 'jolt'] as const) expect(backseatMaxTokens(k)).toBe(45);
     expect(backseatMaxTokens('start')).toBe(80);
   });
@@ -458,13 +574,13 @@ describe('Haiku 5.5 tuning (261010)', () => {
     const n = tickNote({ ...base, kind: 'user' });
     expect(n).not.toContain(LINE_LENGTH_REMINDER);
     expect(n).not.toContain(START_LENGTH_REMINDER);
-    expect(backseatMaxTokens('user')).toBeGreaterThan(BACKSEAT_LOOK_MAX_TOKENS * 5);
+    expect(backseatMaxTokens('user')).toBeGreaterThan(BACKSEAT_LOOK_MAX_TOKENS * 4);
   });
 
   it('names her own recent openers back to her on every look once there are two', () => {
     expect(recentOpeners(['old line', 'Ok the boss is huge', 'ok, nice dodge', 'Ouen that hurt'])).toEqual(['ok', 'ok', 'ouen']);
     const rep = tickNote({ ...base, kind: 'jolt', joltReason: 'gain', recentOpeners: ['ok', 'ok', 'ouen'] });
-    expect(rep).toContain('Your last lines started with ok, ok, ouen. Start this one with a different word.');
+    expect(rep).toContain('Your last lines started with ok, ok, ouen. Pick a different first word before you begin, and just say the line.');
     expect(rep.endsWith(`Do not mention this note. ${LINE_LENGTH_REMINDER}]`)).toBe(true);
     const idle = tickNote({ ...base, kind: 'idle', recentOpeners: ['ok', 'ok'] });
     expect(idle).toContain('Your last lines started with ok, ok.');
@@ -475,6 +591,69 @@ describe('Haiku 5.5 tuning (261010)', () => {
     // The player's own turn and the first look never carry it.
     expect(tickNote({ ...base, kind: 'user', recentOpeners: ['ok', 'ok'] })).not.toContain('Your last lines started');
     expect(tickNote({ ...base, kind: 'start', recentOpeners: ['ok', 'ok'] })).not.toContain('Your last lines started');
+  });
+});
+
+describe('event reactions say the reaction, not the proof (261213d, QA4 must-fix 5)', () => {
+  const base = { secondsSinceLastLine: 10, sourceName: 'Game' } as const;
+  it('keeps the ownership check private and the line in the second person', () => {
+    expect(WHOSE_EVENT).toMatch(/in your head/);
+    expect(WHOSE_EVENT).toMatch(/nice shot/);
+    expect(WHOSE_EVENT).not.toMatch(/\u2014|--/);
+  });
+
+  it('offers (silence) on any HUD look with nothing new for them, keeping a banner about them (261213e)', () => {
+    const small = tickNote({ ...base, kind: 'jolt', joltReason: 'hud' });
+    const banner = tickNote({ ...base, kind: 'jolt', joltReason: 'hud', eventBig: true });
+    for (const n of [small, banner]) {
+      expect(n).toContain('reply with exactly (silence)');
+      expect(n).not.toMatch(/\u2014|--/);
+    }
+    // 261213f: the list of routine changes and the banner rule are cached.
+    expect(BACKSEAT_CONTRACT).toContain('a kill feed line between other players');
+    expect(BACKSEAT_CONTRACT).toContain(
+      'A banner about them, like a kill, a win, a loss, a new round or a level up, always gets a line.',
+    );
+    // r6 replay: with the list only in the contract no HUD look passed, so
+    // the full r5b pass clause is in the note too (round 7).
+    for (const n of [small, banner]) {
+      expect(n).toContain('a kill feed line between other players, or scenery that just moved');
+      expect(n).toContain('A line saying that nothing happened is worth nothing to them, so that is the time for (silence).');
+      expect(n).not.toContain(WHOSE_EVENT);
+    }
+    expect(banner).toContain(
+      'A banner about them, like a kill, a win, a loss, a new round or a level up, always gets a line, said to them even when the banner shows their name.',
+    );
+    expect(small).not.toContain('A banner about them');
+    expect(banner).toContain('across the middle of their screen');
+  });
+
+  it('keeps strangers out of the line and talks to the player, not about them (261213e, 261213f)', () => {
+    expect(WHOSE_EVENT).toContain('is not news to them');
+    expect(BACKSEAT_CONTRACT).toContain('they are always you, never he, she or they');
+    expect(BACKSEAT_CONTRACT).toContain('that label is not how you talk about them');
+    expect(BACKSEAT_CONTRACT).toContain('never the numbers and labels themselves, and never what other players did to each other');
+    expect(BACKSEAT_CONTRACT).toContain('When they ask you for a number or a name, give it.');
+  });
+
+  it('never invites a line about nothing changing or about her own earlier lines (261213f, round 6 item 2)', () => {
+    const notes = [
+      tickNote({ ...base, kind: 'idle' }),
+      tickNote({ ...base, kind: 'jolt', joltReason: 'hud' }),
+      tickNote({ ...base, kind: 'jolt', joltReason: 'hud', eventBig: true }),
+      tickNote({ ...base, kind: 'jolt', joltReason: 'gain' }),
+      tickNote({ ...base, kind: 'jolt', joltReason: 'switch', sinceSwitchS: 4 }),
+    ];
+    // The HUD note names a line saying nothing happened as the time to pass;
+    // what must not be there is a prompt to talk when nothing changed.
+    for (const n of notes) expect(n).not.toMatch(/if nothing (has )?(changed|moved)|nothing has (changed|moved)|not changed|has not moved/i);
+    expect(BACKSEAT_CONTRACT).not.toContain('When the screen genuinely has not changed');
+    expect(BACKSEAT_CONTRACT).toContain('never talk about what you said before or what it was based on');
+  });
+
+  it('asks for a new opener before the line, not as a fix said out loud', () => {
+    const note = tickNote({ ...base, kind: 'idle', recentOpeners: ['ok', 'that'] });
+    expect(note).toContain('Pick a different first word before you begin');
   });
 });
 

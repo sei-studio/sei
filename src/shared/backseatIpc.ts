@@ -311,6 +311,11 @@ export const STT_MIN_FLUSH_MS = 400;
 /** Hard bound on how long a tick waits for the flush before shipping with
  *  whatever transcript exists (the spec's "wait a few milliseconds longer"). */
 export const STT_FLUSH_WAIT_MS = 1_200;
+/** 261213 (QA R7): the player's own tick waits at most this for the screen
+ *  audio flush, and not at all when the transcript already covers the end of
+ *  their utterance. Every millisecond here is a millisecond before the answer
+ *  starts, and the screen audio is context, not the question. */
+export const USER_STT_FLUSH_WAIT_MS = 400;
 /** Segment retention. Longer than any tick window so a slow user tick still
  *  finds the words that were said when they started typing. */
 export const TRANSCRIPT_KEEP_MS = 30_000;
@@ -416,6 +421,39 @@ export function nextIdleDelayMs(rand: () => number = Math.random): number {
  * A 'user' tick ignores it — being talked to always earns an answer.
  */
 export const MIN_SPEAK_GAP_MS = 8_000;
+/**
+ * 261213d (QA4 must-fix 3): a BIG event (a loud moment, a banner, a hard cut
+ * or a scene change) waits only this long after her last line. On the 8 s
+ * gap a kill right after a line was remarked 7.5-9.3 s late, long after the
+ * player had moved on. Only after a line that was not itself an event line:
+ * two event lines back to back keep MIN_SPEAK_GAP_MS (eventGate.eventGapMs),
+ * so a firefight is not a running commentary.
+ */
+export const EVENT_SPEAK_GAP_MS = 3_500;
+
+/**
+ * 261213e (QA5 should-fix 3): what her last line was, for how long the next
+ * event waits (eventGapAfter). 'reply' answers the player (or opens the
+ * share), 'bigEvent' was a big event line, 'event' a small one (a corner
+ * toast, a health bar sliding), 'other' an idle remark or an ordinary switch.
+ */
+export type SpokenLineKind = 'reply' | 'bigEvent' | 'event' | 'other';
+
+/**
+ * How long an event waits after her last line. A big event (a loud moment,
+ * a banner, a hard cut, a scene change) SUPERSEDES her own pending line when
+ * that line was not a reply and not itself a big event: QA5's fighter round
+ * win (0 of 2) was a KO banner turned away three times behind a remark about
+ * the health bars, and the next line was about round two. Its turn's speech
+ * drops the older line's queued clips (the clip playing finishes). After a
+ * reply it waits EVENT_SPEAK_GAP_MS, after another big event line or for a
+ * small event MIN_SPEAK_GAP_MS. Shared by main's gate (eventGate.ts) and the
+ * renderer's mirror of it, so a look is not composited only to be refused.
+ */
+export function eventGapAfter(big: boolean, last: SpokenLineKind): number {
+  if (!big || last === 'bigEvent') return MIN_SPEAK_GAP_MS;
+  return last === 'reply' ? EVENT_SPEAK_GAP_MS : 0;
+}
 
 // ── Backing off when nobody answers (261103) ──────────────────────────────
 //
@@ -445,6 +483,71 @@ export const QUIET_MAX_EXTRA_MS = 60_000;
  * Extra quiet, in ms, before her next line on her own, given how many lines in
  * a row she has said since the player last spoke. 0 while the run is short.
  */
+/**
+ * 261213 (QA R3-R5): event looks (a loud moment, a HUD event, a hard cut) are
+ * the companion noticing something happen, and the quiet backoff above used
+ * to drop them: three kills in a row went unremarked because nobody had
+ * answered her last two idle remarks. Event lines now wait only the base
+ * MIN_SPEAK_GAP_MS, and instead are capped at EVENT_LINES_MAX per
+ * EVENT_WINDOW_MS so a busy fight cannot turn into a running commentary.
+ * Idle looks and ordinary switches keep the backoff.
+ * 261213c (QA3): 4, of which a sound or a small HUD change may use 3 (the
+ * old cap) and the last is kept for a banner or a scene change
+ * (eventGate.eventLineLimit). With 2 for small events the replays lost kill
+ * counters behind a pickup toast and a death behind two kill lines.
+ */
+export const EVENT_LINES_MAX = 4;
+export const EVENT_WINDOW_MS = 60_000;
+/**
+ * 261213e (QA5 should-fix 6): small HUD looks (not a banner) that reach the
+ * model, at most this many per EVENT_WINDOW_MS. QA5 sent 65 HUD looks in 23
+ * minutes; each one that reaches the model is a paid call with three images
+ * whether she speaks or not, and a busy HUD (a rhythm game's combo counter,
+ * a fight's health bars) asked again every few seconds. A banner is never
+ * held back by this. 3, not 2: in the r5 replay two silent looks (a kill
+ * the model missed, another player's kill) used a cap of 2 up and the
+ * player's health drop behind them was dropped.
+ */
+export const HUD_SMALL_LOOKS_MAX = 3;
+
+/** How long until a slot frees when `limit` things are allowed per
+ *  `windowMs` and they happened at `times` (0 when one is free now). Used for
+ *  the event line cap (main and the renderer's mirror) and the small HUD look
+ *  cap. */
+export function capWaitMs(times: readonly number[], now: number, limit: number, windowMs = EVENT_WINDOW_MS): number {
+  const recent = times.filter((t) => now - t < windowMs).sort((a, b) => a - b);
+  if (recent.length < limit) return 0;
+  return Math.max(0, recent[recent.length - limit] + windowMs - now);
+}
+/** 261213: how long after a loudness spike the gain look is taken. The gain
+ *  arm fires on the FIRST loud moment (the first shot of a burst), and the
+ *  banner saying what the burst did lands later (1.4 s in the 261213 QA
+ *  shooter). 2.5 s made a race finish line land 4.3 s late in the second QA
+ *  pass, so it is 2 s: a HUD fire inside it moves the look to the banner
+ *  anyway (eventLooks.ts). 261213d (QA4): 1 s. The fine HUD arm now sees
+ *  kill feeds and counters, and a fire there extends the burst to the
+ *  banner, so the bang no longer has to wait for it; at 2 s a look plus the
+ *  turn landed after the moment had passed. */
+export const GAIN_LOOK_DELAY_MS = 1_000;
+/** 261213b: a HUD fire is looked at this long after it, so a banner that is
+ *  still filling in, or a second kill right behind the first, is in frame. */
+export const HUD_LOOK_SETTLE_MS = 700;
+/** 261213b: a burst of triggers (a multi-kill) moves its one look to the
+ *  newest trigger, but never further than this after the first. */
+export const EVENT_BURST_MAX_MS = 4_000;
+/** 261213: an event trigger this soon after an event look is the same event.
+ *  261213b: 3 s to 1.5 s; a second kill 2 s after the first is a new event,
+ *  and it now waits for the speak gap instead of being dropped. */
+export const EVENT_COALESCE_MS = 1_500;
+/** 261213b (second QA pass): an event look that main turned away because she
+ *  had just spoken (MIN_SPEAK_GAP_MS) or a turn was still running is taken
+ *  again, with a fresh grid, once the gap opens, as long as its newest
+ *  trigger is younger than this. Dropping them lost 4/10 kills, most deaths
+ *  and two game-overs in that pass. */
+export const EVENT_DEFER_MAX_MS = 10_000;
+/** How soon a look main called busy (a turn in flight) is tried again. */
+export const EVENT_RETRY_MS = 1_000;
+
 export function quietExtraMs(unansweredLines: number): number {
   const over = Math.max(0, Math.floor(unansweredLines) - QUIET_FREE_LINES);
   return Math.min(over * QUIET_STEP_MS, QUIET_MAX_EXTRA_MS);
@@ -579,6 +682,10 @@ export type BackseatTickOutcome =
   | 'credit_wall'
   /** Not run: gap floor, paused, a higher-priority turn in flight, no session. */
   | 'dropped'
+  /** 261213b: not run YET: an event tick inside the base speak gap, or a turn
+   *  of the same priority still running. The renderer may send it again
+   *  with a fresh grid once the gap opens (EVENT_DEFER_MAX_MS). */
+  | 'busy'
   /** Superseded by a higher tick or a barge-in while it ran. */
   | 'aborted';
 
@@ -643,6 +750,14 @@ export interface BackseatTick {
   /** The same grid at PREV_GRID_SCALE. Main holds onto it and sends it back
    *  with the NEXT tick as "what you were looking at last time". */
   gridSmall?: string;
+  /** 261213: on a 'user' tick, the grid's newest frame on its own. Main shows
+   *  it after the grid as "their screen right now": in QA the model kept
+   *  describing a map the player had closed from an older cell even when the
+   *  note said the last cell was the present. 261213d: also on event,
+   *  switch and opening looks, drawn from the source at about 800x450 with
+   *  the game's own bars cut (renderer nowFrame.ts), so small HUD text is
+   *  readable. */
+  gridNow?: string;
   capturedAt: number;
   /** The player's message on a 'user' tick. Absent otherwise. */
   text?: string;
@@ -652,8 +767,28 @@ export interface BackseatTick {
    * discontinuity or a new share label) and then STAYED for SWITCH_DWELL_MS.
    * 'color' is the pre-260806 immediate colour jolt; the renderer no longer
    * sends it, but the prompt still knows how to read one.
+   * 'hud' (261213) is something appearing in one part of the screen and
+   * staying (a kill banner, a toast, a level-up card): hudSignal.ts.
+   * Since 261213 the gain look is taken GAIN_LOOK_DELAY_MS after the spike,
+   * so a banner that follows the bang is in the frame.
    */
-  joltReason?: 'gain' | 'color' | 'switch';
+  joltReason?: 'gain' | 'color' | 'switch' | 'hud';
+  /** 261213: on a 'switch' jolt, the change was a hard cut after a calm
+   *  stretch and was looked at after the short dwell (switchDwellFor). */
+  fastSwitch?: boolean;
+  /** 261213c: on a 'switch' jolt, a change that is news, not scenery, on the
+   *  full dwell (switchDwell.isBigChange). No quiet backoff; counts toward
+   *  the event allowance with a banner's limit (eventGate.ts). */
+  bigSwitch?: boolean;
+  /** 261213c: on a 'hud' jolt, the changed box reads as a banner (a kill, a
+   *  win, a new quest) rather than a subtitle or a corner toast. Main keeps
+   *  the last slot of the event allowance for it (eventGate.ts). */
+  eventBig?: boolean;
+  /** 261213b: on an event tick, when the event was seen (the newest trigger
+   *  of the burst, or the cut). Main uses it to tell a tick that has to wait
+   *  ('busy') from one the line already being written covers: that line's
+   *  grid was captured after this moment. */
+  eventAt?: number;
   /** On a 'switch' jolt: how many seconds ago the last change signal landed,
    *  so the note can say how long they have been on the new thing. */
   sinceSwitchS?: number;
@@ -715,6 +850,9 @@ export interface BackseatLine {
    *  before her next line on her own. The renderer adds it to the idle draw
    *  and the switch deferral. Absent = 0 (a reply, or a short run). */
   quietExtraMs?: number;
+  /** 261213e: on a companion line, what kind of line it was (eventGapAfter).
+   *  Absent = 'other'. */
+  kind?: SpokenLineKind;
 }
 
 export interface BackseatState {

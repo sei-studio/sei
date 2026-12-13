@@ -1,0 +1,152 @@
+import { describe, expect, it } from 'vitest';
+import { countsTowardEventCap, eventLineLimit, isBigEvent, isEventTick, speakGapVerdict, spokenLineKind } from './eventGate';
+import {
+  capWaitMs,
+  EVENT_DEFER_MAX_MS,
+  EVENT_LINES_MAX,
+  EVENT_SPEAK_GAP_MS,
+  EVENT_WINDOW_MS,
+  HUD_SMALL_LOOKS_MAX,
+  MIN_SPEAK_GAP_MS,
+  quietExtraMs,
+} from '../../shared/backseatIpc';
+
+const now = 1_000_000;
+const gain = { kind: 'jolt' as const, joltReason: 'gain' as const };
+const hud = { kind: 'jolt' as const, joltReason: 'hud' as const };
+const idle = { kind: 'idle' as const };
+const slowSwitch = { kind: 'jolt' as const, joltReason: 'switch' as const };
+const fastSwitch = { kind: 'jolt' as const, joltReason: 'switch' as const, fastSwitch: true };
+const bigSwitch = { kind: 'jolt' as const, joltReason: 'switch' as const, bigSwitch: true };
+const banner = { kind: 'jolt' as const, joltReason: 'hud' as const, eventBig: true };
+
+describe('speak gap for event ticks (261213, QA R3-R5)', () => {
+  it('classifies events', () => {
+    expect([gain, hud, fastSwitch, bigSwitch, banner].map(isEventTick)).toEqual([true, true, true, true, true]);
+    expect([idle, slowSwitch, { kind: 'user' as const }].map(isEventTick)).toEqual([false, false, false]);
+  });
+
+  it('an event survives the quiet backoff that drops an idle look', () => {
+    // Three unanswered lines: the backoff is on, the last line 15 s ago.
+    expect(quietExtraMs(3)).toBeGreaterThan(0);
+    const spoke = now - 15_000;
+    expect(speakGapVerdict(idle, now, spoke, 6, []).ok).toBe(false);
+    expect(speakGapVerdict(slowSwitch, now, spoke, 6, []).ok).toBe(false);
+    for (const t of [gain, hud, fastSwitch, bigSwitch]) expect(speakGapVerdict(t, now, spoke, 6, []).ok).toBe(true);
+  });
+
+  it('an event still waits the base gap, and is told to come back (261213b)', () => {
+    const v = speakGapVerdict(hud, now, now - MIN_SPEAK_GAP_MS + 500, 0, []);
+    expect(v).toMatchObject({ ok: false, busy: true });
+  });
+
+  it('a big event waits only the short gap after an ordinary line (261213d, QA4 must-fix 3)', () => {
+    expect([gain, banner, fastSwitch, bigSwitch].map(isBigEvent)).toEqual([true, true, true, true]);
+    expect([hud, slowSwitch, idle].map(isBigEvent)).toEqual([false, false, false]);
+    const spoke = now - EVENT_SPEAK_GAP_MS - 100;
+    for (const t of [gain, banner, fastSwitch, bigSwitch]) expect(speakGapVerdict(t, now, spoke, 0, []).ok).toBe(true);
+    // Inside the short gap after a reply, it is told to come back.
+    expect(speakGapVerdict(banner, now, now - EVENT_SPEAK_GAP_MS + 500, 0, [], 'reply')).toMatchObject({ ok: false, busy: true });
+    // A small HUD change keeps the base gap.
+    expect(speakGapVerdict(hud, now, spoke, 0, [])).toMatchObject({ ok: false, busy: true });
+  });
+
+  it('two event lines back to back keep the base gap, so a firefight is not a running commentary', () => {
+    const spoke = now - EVENT_SPEAK_GAP_MS - 100;
+    // Her last line was itself an event line.
+    expect(speakGapVerdict(gain, now, spoke, 0, [spoke])).toMatchObject({ ok: false, busy: true });
+    expect(speakGapVerdict(gain, now, now - MIN_SPEAK_GAP_MS, 0, [now - MIN_SPEAK_GAP_MS]).ok).toBe(true);
+    // An older event line before an ordinary one does not count.
+    expect(speakGapVerdict(gain, now, spoke, 0, [spoke - 20_000]).ok).toBe(true);
+  });
+
+  // 261213e (QA5 should-fix 3): the fighter's KO banner was turned away
+  // three times behind her remark on the health bars.
+  it('a big event supersedes her own small event line or idle remark, not a reply or another big event', () => {
+    const justNow = now - 500;
+    for (const t of [banner, gain, fastSwitch, bigSwitch]) {
+      expect(speakGapVerdict(t, now, justNow, 0, [justNow], 'event').ok).toBe(true);
+      expect(speakGapVerdict(t, now, justNow, 0, [], 'other').ok).toBe(true);
+      expect(speakGapVerdict(t, now, justNow, 0, [], 'reply')).toMatchObject({ ok: false, busy: true });
+      expect(speakGapVerdict(t, now, justNow, 0, [justNow], 'bigEvent')).toMatchObject({ ok: false, busy: true });
+    }
+    // A small event never supersedes anything.
+    expect(speakGapVerdict(hud, now, justNow, 0, [], 'other')).toMatchObject({ ok: false, busy: true });
+    // The cap still holds.
+    const full = Array.from({ length: EVENT_LINES_MAX }, (_, i) => now - 5_000 * (i + 1));
+    expect(speakGapVerdict(banner, now, justNow, 0, full, 'event').ok).toBe(false);
+  });
+
+  it('names the kind of line a turn speaks', () => {
+    expect(spokenLineKind({ kind: 'user' })).toBe('reply');
+    expect(spokenLineKind({ kind: 'start' })).toBe('reply');
+    expect(spokenLineKind(banner)).toBe('bigEvent');
+    expect(spokenLineKind(gain)).toBe('bigEvent');
+    expect(spokenLineKind(hud)).toBe('event');
+    expect(spokenLineKind(idle)).toBe('other');
+    expect(spokenLineKind(slowSwitch)).toBe('other');
+  });
+
+  it('caps event lines per window, so a firefight is not a commentary', () => {
+    const recent = Array.from({ length: EVENT_LINES_MAX }, (_, i) => now - 10_000 * (i + 1));
+    expect(speakGapVerdict(hud, now, now - 10_000, 0, recent).ok).toBe(false);
+    expect(speakGapVerdict(banner, now, now - 10_000, 0, recent).ok).toBe(false);
+    const old = recent.map((t) => t - EVENT_WINDOW_MS);
+    expect(speakGapVerdict(hud, now, now - 10_000, 0, old).ok).toBe(true);
+  });
+
+  it('keeps the last slot for a banner (261213c, QA3 must-fix 2)', () => {
+    expect(eventLineLimit(banner)).toBe(EVENT_LINES_MAX);
+    expect([hud, gain].map(eventLineLimit)).toEqual([EVENT_LINES_MAX - 1, EVENT_LINES_MAX - 1]);
+    const recent = Array.from({ length: EVENT_LINES_MAX - 1 }, (_, i) => now - 10_000 * (i + 1));
+    expect(speakGapVerdict(hud, now, now - 10_000, 0, recent).ok).toBe(false);
+    expect(speakGapVerdict(gain, now, now - 10_000, 0, recent).ok).toBe(false);
+    expect(speakGapVerdict(banner, now, now - 10_000, 0, recent).ok).toBe(true);
+  });
+
+  it('a capped event is told to come back when a slot frees soon, and dropped when not', () => {
+    // The oldest counted line leaves the window in 5 s: worth waiting for.
+    const soon = [now - EVENT_WINDOW_MS + 5_000, ...Array.from({ length: EVENT_LINES_MAX - 2 }, (_, i) => now - 20_000 - i * 1_000)];
+    expect(speakGapVerdict(hud, now, now - 10_000, 0, soon)).toMatchObject({ ok: false, busy: true });
+    // In 40 s: longer than the renderer keeps an event.
+    const late = [now - EVENT_WINDOW_MS + EVENT_DEFER_MAX_MS + 30_000, ...Array.from({ length: EVENT_LINES_MAX - 2 }, (_, i) => now - 10_000 - i * 1_000)];
+    expect(speakGapVerdict(hud, now, now - 10_000, 0, late)).toMatchObject({ ok: false, busy: false });
+    // A backed-off scheduled look is dropped for good.
+    expect(speakGapVerdict(idle, now, now - 15_000, 6, [])).toMatchObject({ ok: false, busy: false });
+  });
+
+  it('a hard cut is exempt from the cap and does not count toward it (261213b, QA2 R1)', () => {
+    const recent = Array.from({ length: EVENT_LINES_MAX }, (_, i) => now - 10_000 * (i + 1));
+    expect(speakGapVerdict(fastSwitch, now, now - 10_000, 0, recent).ok).toBe(true);
+    expect(countsTowardEventCap(fastSwitch)).toBe(false);
+    // 261213c (QA3 R3): a scene change on the full dwell skips the backoff
+    // but counts, with the banner's allowance.
+    expect(countsTowardEventCap(bigSwitch)).toBe(true);
+    expect(eventLineLimit(bigSwitch)).toBe(EVENT_LINES_MAX);
+    expect(speakGapVerdict(bigSwitch, now, now - 10_000, 0, recent.slice(1)).ok).toBe(true);
+    expect(speakGapVerdict(bigSwitch, now, now - 10_000, 0, recent).ok).toBe(false);
+    expect([gain, hud].map(countsTowardEventCap)).toEqual([true, true]);
+    expect([idle, slowSwitch].map(countsTowardEventCap)).toEqual([false, false]);
+  });
+
+  it('never gates the player', () => {
+    expect(speakGapVerdict({ kind: 'user' }, now, now, 9, [now, now]).ok).toBe(true);
+  });
+});
+
+describe('capWaitMs (261213e, QA5 should-fix 6)', () => {
+  it('is 0 while a slot is free and the time to the oldest slot freeing when not', () => {
+    const now = 100_000;
+    expect(capWaitMs([], now, 2)).toBe(0);
+    expect(capWaitMs([now - 10_000], now, 2)).toBe(0);
+    expect(capWaitMs([now - 10_000, now - 50_000], now, 2)).toBe(10_000);
+    // Lines out of the window do not count.
+    expect(capWaitMs([now - 10_000, now - 70_000], now, 2)).toBe(0);
+    // With more than the limit, the slot frees when enough of the oldest leave.
+    expect(capWaitMs([now - 5_000, now - 20_000, now - 40_000], now, 2)).toBe(40_000);
+  });
+
+  it('allows at most HUD_SMALL_LOOKS_MAX small HUD looks a minute', () => {
+    expect(HUD_SMALL_LOOKS_MAX).toBeLessThan(EVENT_LINES_MAX);
+  });
+});

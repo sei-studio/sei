@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   appended: [] as string[],
   speech: [] as Array<{ text: string; ambientCapturedAt?: number }>,
   prewarms: 0,
+  llmGate: null as null | Promise<void>,
 }));
 
 vi.mock('electron', () => ({ app: { isPackaged: true, getPath: () => '/tmp' } }));
@@ -34,6 +35,7 @@ vi.mock('../llm', () => ({
     call: async (req: { messages: Array<{ content: Array<{ type: string; text?: string }> }> }) => {
       const last = req.messages[req.messages.length - 1];
       const text = last.content.find((b) => b.type === 'text')?.text ?? '';
+      if (h.llmGate) await h.llmGate;
       const kind = /saying this/.test(text) ? 'user' : 'screen';
       h.calls.push(kind);
       return { content: [{ type: 'text', text: `${kind} line` }], usage: {}, stopReason: 'end_turn' };
@@ -106,6 +108,7 @@ describe('backseat turn claim (261010)', () => {
     h.appendGate = null;
     h.speech.length = 0;
     h.prewarms = 0;
+    h.llmGate = null;
     initBackseatService({
       pushChatMessage: (_c, m, speech) => {
         if (m.role === 'companion') h.said.push(m.text);
@@ -139,6 +142,69 @@ describe('backseat turn claim (261010)', () => {
     await flush();
     expect(h.calls).toEqual(['user']);
     expect(h.said).toEqual(['user line']);
+  });
+
+  it('tells an event tick to come back, and an idle look that it is dropped (261213b)', async () => {
+    await startBackseat(CH, 'window:1:0', 'Game', 'voice');
+    hold();
+    const user = tick('user', 'did you see that');
+    await flush();
+    const ev = await handleTick({
+      characterId: CH,
+      kind: 'jolt',
+      joltReason: 'hud',
+      grid: 'data:image/jpeg;base64,AAAA',
+      capturedAt: now,
+      frameAges: [0],
+    });
+    expect(ev).toBe('busy');
+    expect(await tick('idle')).toBe('dropped');
+    h.appendGate!.release();
+    await user;
+    await flush();
+    expect(h.calls).toEqual(['user']);
+  });
+
+  it('drops an event the running turn already has in view (261213b)', async () => {
+    await startBackseat(CH, 'window:1:0', 'Game', 'voice');
+    hold();
+    const user = tick('user', 'whoa');
+    await flush();
+    const ev = (eventAt: number) =>
+      handleTick({
+        characterId: CH,
+        kind: 'jolt',
+        joltReason: 'hud',
+        eventAt,
+        grid: 'data:image/jpeg;base64,AAAA',
+        capturedAt: now,
+        frameAges: [0],
+      });
+    // The user turn's grid was captured at `now`: an event before it is in it.
+    expect(await ev(now - 1_000)).toBe('dropped');
+    expect(await ev(now + 1_000)).toBe('busy');
+    h.appendGate!.release();
+    await user;
+    await flush();
+  });
+
+  // 261213e (QA5 should-fix 3): a KO banner behind a look at the health bars.
+  it('a big event takes over from a small event look still being written, not the other way round', async () => {
+    await startBackseat(CH, 'window:1:0', 'Game', 'voice');
+    let release!: () => void;
+    h.llmGate = new Promise<void>((r) => (release = r));
+    const ev = (extra: Partial<BackseatTick>) =>
+      handleTick({ characterId: CH, kind: 'jolt', joltReason: 'hud', grid: 'data:image/jpeg;base64,AAAA', capturedAt: now, frameAges: [0], ...extra });
+    const small = ev({ eventAt: now - 500 });
+    await flush();
+    const banner = ev({ eventBig: true, eventAt: now + 1_000, capturedAt: now + 1_500 });
+    await flush();
+    // A second small one does not take over from the banner.
+    expect(await ev({ eventAt: now + 2_000, capturedAt: now + 2_100 })).toBe('busy');
+    h.llmGate = null;
+    release();
+    expect(await small).toBe('aborted');
+    expect(await banner).toBe('spoke');
   });
 
   it('drops an idle look in the same window too', async () => {

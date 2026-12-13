@@ -12,8 +12,40 @@
  * the next line, and a remark about the screen from before they spoke would
  * play ahead of that answer (in-app feedback: she kept talking about the
  * game while the player was asking her something). Typed or spoken alike.
+ *
+ * 261213b: and while the player holds the floor (`playerHasFloor`, their
+ * voice is active or just stopped, playerFloor.ts). The line was written
+ * before they started; played now it lands on top of them, and their answer
+ * follows it (the comment-then-answer double in the QA passes).
  */
 import { staleLineVerdict } from '../../../../shared/backseatIpc';
+
+/**
+ * 261213e (QA5 should-fix 5): a screen line whose frame is this old before
+ * any of it has played is dropped, whatever the screen did. It waited behind
+ * another line (her own long answer, usually), and the moment it was about
+ * has passed: QA5 heard a cutscene line 9.9 s after its frame, 5 s after the
+ * cutscene ended, and a death line 10.1 s late. Timing only, never the
+ * words. A line that has started finishes: its later parts share its frame
+ * time and are let through.
+ */
+export const QUEUED_LINE_MAX_AGE_MS = 6_000;
+/** ...but only once the source has delivered a frame this much newer than
+ *  the line's. A window that stalled, or repaints only on change, may hold
+ *  one frame for many seconds; that frame is still the newest picture of the
+ *  screen, and a line about it is no later than any other (r5 replay: the
+ *  pause line on a stalled source was dropped at arrival, 9 s after its
+ *  frame, with the game still paused). */
+export const QUEUED_NEWER_FRAME_MS = 1_000;
+
+/** Frame times of screen lines that have started playing (bounded). */
+const startedFrames: number[] = [];
+const STARTED_KEEP = 16;
+function noteStarted(capturedAt: number): void {
+  if (startedFrames.includes(capturedAt)) return;
+  startedFrames.push(capturedAt);
+  if (startedFrames.length > STARTED_KEEP) startedFrames.shift();
+}
 
 export function createStaleGate(
   text: string,
@@ -22,6 +54,10 @@ export function createStaleGate(
     sceneChangeSince: (at: number) => number | null;
     /** When the player last sent a line to this share, or null. */
     userSpokeAt?: () => number | null;
+    /** 261213b: the player is talking or just stopped. */
+    playerHasFloor?: (when: 'arrival' | 'playhead') => boolean;
+    /** 261213e: when the source last delivered a frame, or null if unknown. */
+    newestFrameAt?: () => number | null;
     now?: () => number;
     log?: (line: string) => void;
   },
@@ -29,6 +65,10 @@ export function createStaleGate(
   const now = deps.now ?? Date.now;
   const log = deps.log ?? ((l: string) => console.log(l));
   return (when) => {
+    if (deps.playerHasFloor?.(when)) {
+      log(`[backseat] line dropped at ${when}: the player is talking: "${text.slice(0, 60)}"`);
+      return true;
+    }
     const spokeAt = deps.userSpokeAt?.() ?? null;
     if (spokeAt !== null && spokeAt >= capturedAt) {
       log(
@@ -39,7 +79,18 @@ export function createStaleGate(
     }
     const age = now() - capturedAt;
     const delta = deps.sceneChangeSince(capturedAt);
-    if (!staleLineVerdict(age, delta)) return false;
+    if (!staleLineVerdict(age, delta)) {
+      const newest = deps.newestFrameAt?.() ?? null;
+      const movedOn = newest === null || newest - capturedAt >= QUEUED_NEWER_FRAME_MS;
+      if (age >= QUEUED_LINE_MAX_AGE_MS && movedOn && !startedFrames.includes(capturedAt)) {
+        log(
+          `[backseat] line dropped at ${when}: ${(age / 1000).toFixed(1)}s after its frame before any of it played: "${text.slice(0, 60)}"`,
+        );
+        return true;
+      }
+      if (when === 'playhead') noteStarted(capturedAt);
+      return false;
+    }
     log(
       `[backseat] stale line dropped at ${when}: ${(age / 1000).toFixed(1)}s after its frame, ` +
         `scene change ${delta === null ? 'unknown' : delta.toFixed(2)}: "${text.slice(0, 60)}"`,

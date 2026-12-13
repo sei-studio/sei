@@ -806,6 +806,237 @@ The design and its measurements are committed at
   that path (backseat lines carry no `replyTiming`). The look rate, the
   always-speaks rule and the prompts are unchanged.
 
+- **Fresh pictures and event reactions (261213, branch
+  fix/backseat-fresh-events).** QA replay (`scripts/backseat-qa/`, report in
+  Suisei's work dir backseat-qa-261213) reproduced a player's complaint: late
+  replies about the old scene, no reaction to kills.
+  - Player turns: the grid is composited at SEND time (newest frame = the
+    screen as they finish). The oldest cell reaches back to the utterance
+    start (`mic.t0`, or the first keystroke when typed) via
+    `gridPick.userGridAnchor`; when the ring no longer covers it, the worker
+    keeps the onset sample (`pin` / `unpin` messages). The old 30 s grid latch
+    is gone: a junk blip used to arm it and the next real question was
+    answered from a picture 20 s old. Junk and dropped fillers `disarmUserGrid`.
+    The note now says the last frame is their screen right now, and older
+    frames (a closed map, a place they left) are gone. The note alone did not
+    stop the model describing a closed map from an older cell, so a user tick
+    also carries the newest cell on its own (`gridNow`), sent after the grid
+    under "Their screen right now:".
+  - Grid: near-duplicate runs keep their NEWEST frame (`gridPick.ts`, shared
+    by worker, replay and tests), so a still screen is no longer shipped as a
+    single 6 s old cell and `capturedAt` is honest. Every look's note marks
+    the last frame as now.
+  - HUD arm (`hudSignal.ts`, worker, 64x36 at 10 Hz): one 8x6 block changes
+    over 1.2 s and holds, while the screen as a whole does not
+    (`long - 4*max(settle, pre) - median`, per-block median+6*MAD bars,
+    floor 0.05, global guard 0.1, revert suppression for the element going
+    away). Synthetic: catches kill banners, loot and fire toasts, level-up,
+    boss entrance; misses a full-edge low-health vignette. Real footage
+    (three 170 s clips): 0.7-1.8 fires/min, about half of them burned-in
+    subtitles. `probe-hud.ts` measures both.
+  - Event looks (`eventLooks.ts`): triggers gather into a burst, looked at
+    a settle time after the NEWEST trigger (gain `GAIN_LOOK_DELAY_MS` 2 s, 1 s since 261213d,
+    HUD `HUD_LOOK_SETTLE_MS` 0.7 s), capped at `EVENT_BURST_MAX_MS` 4 s after
+    the first; a trigger within 1.5 s of a look is that look's event.
+  - Event ticks (gain, hud, fast switch) skip the quiet backoff in main and
+    gain and hud are capped at `EVENT_LINES_MAX` per 60 s instead (3; 4 since 261213c)
+    (`eventGate.ts`). A fast switch is exempt from the cap and does not count
+    toward it (261213b: card-game hover lines had used up the cap and the win
+    screen went unremarked). Idle looks and ordinary switches keep the backoff.
+  - 261213b, deferred not dropped: an event tick inside the base gap, or
+    behind a running turn, gets the outcome `busy`. The renderer mirrors the
+    gap (`gapLeftMs`) so the burst waits it out, and a `busy` look comes back
+    via `refused()` after `EVENT_RETRY_MS`, always with a fresh grid, until its
+    newest trigger is `EVENT_DEFER_MAX_MS` 10 s old. A switch tick told `busy`
+    retries the same way. Event ticks carry `eventAt` (newest trigger, or the
+    cut); main answers `dropped` instead of `busy` when the running turn's
+    grid or the grid behind the last line was captured after it (that line
+    already had the event in view; without this a death got two lines).
+  - 261213b HUD churn: a fire with 3 earlier fires within 2 blocks in 60 s,
+    or 5 anywhere in 30 s (suppressed fires included), is swallowed
+    (hover highlights, a chat line). Refractory 1.2 s.
+  - 261213b banner watch: a rewritten banner (multi-kill) scores ~0 at 64x36,
+    so after a fire the worker also feeds a grey 192x108 frame and the fired
+    region is watched for 8 s in 6 px tiles; a tile that changed and held
+    (score >= 0.15) re-fires (`retrigger`), at most twice per watch, half
+    weight in the churn log. The watch ends when the coarse block moves off
+    its post-fire look (the banner left).
+  - 261213b fast switch: the grid holds only frames after the cut
+    (`pickGridSamples` `notBefore`, set on every switch tick), a switch
+    look is sent without the previous image (that was the screen they
+    left), and the note says so. Event notes carry `WHOSE_EVENT` (whose kill/death it is, from
+    counters and labels, spectating).
+  - 261213b player floor: switch, idle and event looks re-check
+    `floor.holding()` after the grid is made, and the stale gate drops a
+    screen line at arrival or playhead while the player holds the floor
+    (`playerHasFloor`). 261213c: deferred, not dropped; see below.
+  - `backseat_ended` carries `event_ticks`, `event_busy`, `event_refused`,
+    `event_lines`.
+  - A hard cut after 10 s of calm (colour delta >= 0.45 and >= 2x its bar)
+    gets a 1.5 s dwell instead of 6 s (`switchDwellFor`, `fastSwitch` on the
+    tick, its own note).
+  - Filler-only utterances (`um uh`) are held 1.5 s past the player's last
+    speech and merged into the next line during a share (`fillerHold.ts`).
+  - The user tick skips the screen STT flush when the transcript already
+    covers the utterance and caps it at 400 ms otherwise
+    (`USER_STT_FLUSH_WAIT_MS`), in parallel with the composite.
+  - `reply_latency` aborted turns carry `abort_cause` / `abort_stage`.
+  - 261213c (QA3, 17 held-out games): mic bleed. With the mic opening
+    every few seconds and no words (speakers, keyboard, squad chat) she
+    went silent after the hello and missed a whole match. `playerFloor`
+    keeps a 30 s record of each voice-activity stretch: words (a line
+    followed) or none (`noteNoWords`: dictation's new `onNoWords` on empty
+    text, speaker echo, a barge with no voice/word, and the junk check; or
+    no line 5 s after it closed). Two wordless stretches outnumbering the
+    worded ones make the room `noisy()`: bare VAD then holds nothing.
+    `talking()` (open >= 600 ms, not noisy) is what the stale gate's
+    `playerHasFloor` reads. Event and switch looks are never dropped for the
+    floor any more: the floor is part of `eventLooks`' `gapLeftMs`, a look
+    the player overtook goes back through `refused()`, and a switch look
+    re-defers 750 ms while still news. Idle looks are still skipped.
+  - 261213c event allowance: the HUD note lets the model answer `(silence)`
+    for a routine change (subtitle line, tooltip, pickup, chat or stream
+    message; the contract allows silence only when a note says so). A
+    silent turn costs no allowance, and the renderer posts `hud-routine` so
+    the worker ignores fires within 1 block of that region for 3 min
+    (`HUD_ROUTINE_MS`, fewer looks, lower cost). Small events may use
+    `EVENT_LINES_MAX - 1` (now 4 - 1 = 3, the old cap); the last slot is kept for a banner (`eventBig`:
+    the fire's box >= 3 block columns, not centred in the bottom row or the
+    top strip) or a scene change. A capped event gets `busy` (not dropped)
+    when a slot frees within `EVENT_DEFER_MAX_MS`.
+  - 261213c scene changes: a colour switch out of a calm stretch (10 s since
+    the previous change) or as big as a hard cut is `bigSwitch`
+    (`isBigChange`): full dwell, no quiet backoff in renderer or main,
+    counts toward the allowance with the banner's limit. Full time, death
+    screens and cutscene ends used to wait past their whole stay.
+  - 261213c user note: one sentence that a spectated player's counters are
+    not theirs (`SPECTATING_NOTE`). The question grid already reaches 6 s
+    back (`GRID_OFFSETS_S`), so it holds frames from before they spoke.
+  - 261213c `fillerHold` holds only hesitation sounds (um, uh, er, hmm, ah,
+    mm), never "so", "well", "like", "and", "but", and never a line ending
+    in "?".
+  - 261213c `dropMetaSentences` was removed in 261213d (product rule: no
+    phrase matchers on model output; fix the prompt). openerNote now asks
+    for a different first word before the line begins.
+  - 261213d (QA4, 12 more held-out games): "thinks I'm still in the
+    trench, ignores my kills", and a Windows window-capture user: "only
+    looks at parts of the screen, not the latest frame".
+    - Noisy-room floor (`playerFloor.ts`): in a `noisy()` room a stretch
+      takes the floor once it runs longer than every wordless stretch on
+      record (plus a margin, never under 1.2 s); short blips hold nothing
+      and long bleed raises the bar with it.
+    - Big events (gain, banner, hard cut, scene change) wait
+      `EVENT_SPEAK_GAP_MS` (3.5 s) after an ordinary line instead of 8 s
+      (`eventGate.ts` `speakGapVerdict`); after another event line, or for
+      a small HUD change, the 8 s gap stays. The renderer's event looks and
+      switch deferral mirror it.
+    - A screen line gives way (on arrival and at the playhead) while the
+      player's just finished sentence is still being transcribed, and at the
+      playhead after 400 ms of mic instead of 600 ms (`screenLineGivesWay`):
+      their own turn is about to answer the same moment.
+    - Prompt: `WHOSE_EVENT` keeps the ownership check in her head and asks
+      for a friend's reaction said to them (no recited evidence, no third
+      person); a banner HUD look no longer offers `(silence)`.
+    - Fine HUD arm (`hudSignal.ts` `fineStep` / `fineFire`): a 384x216
+      area-averaged grey frame (the banner watch's detail frame is made
+      from it), 8 px tiles. A pixel counts when it stepped by >= 40 and has
+      held still since, in a calm 5x5 neighbourhood, and its 5x5 patch is
+      not found within 10 px in the frame before (scenery that moved and
+      stopped). Each tile has its own bar (its 0.9 quantile over the last
+      15 s plus `HUD_FINE_MIN_PX`), a fire needs 4 frames in a row, and a
+      frame with too many tiles stepping is a scene change. Fine fires go
+      through the same churn, routine and refractory limits; they are
+      tagged in the churn log so they do not eat the coarse arm's banners.
+      The patch search is bounded (`HUD_FINE_SEARCH_MAX`). Offline probe
+      over the 12 QA4 clips: 30 of 45 scripted events fire (coarse alone 8),
+      58 fires (18). Still missed: race positions, platformer hurt/map,
+      horror (dark, low contrast), the third of a fast kill burst.
+    - `GAIN_LOOK_DELAY_MS` 1 s (was 2 s).
+    - The "right now" image now rides on event, switch and opening looks
+      too (idle looks do not), drawn from the source at about 960x540
+      (`nowFrame.ts` `nowSize`), aspect kept, the game's own black bars cut
+      (`contentRect` on the fine frame). The 602x336 cell is the fallback.
+      The prompt says on those ticks that the bigger image is the present.
+    - Telemetry: `backseat_ended` carries `frame_age_<user|event|other>_
+      p50_ms` / `_max_ms` (newest frame age when the tick arrived);
+      `backseat_perf` carries `source_stalls_per_min`,
+      `source_stall_max_ms` and `source_resizes` (a window capture that
+      stops repainting, or resizes, which is when it can crop).
+    - Not verified on Windows: whether window capture crops on resize or
+      stalls in practice. The code draws the whole source frame; the new
+      perf fields are there to measure it.
+  Not done: streaming the first sentence to TTS (still the "do not stream"
+  product rule; plan in the branch report).
+  - 261213e (QA5, the real controller and worker in Chromium):
+    - A player's spoken turn is never dropped. `gridPick` holds the newest
+      sample for offsets past it (a window that repaints only on change
+      left the newest slots empty and the turn was thrown away); with no
+      grid at all the controller sends the last grid (`userTickGrid`, up to
+      30 s old), else the turn with no picture, which main answers with a
+      `noScreen` note instead of an image.
+    - Prompt: every HUD look may answer `(silence)`, and "nothing happened"
+      is named as the time for it; a kill feed line between two other
+      players is not news to them; no third person, no letters or numbers
+      read off the screen. Replies: answer first, about twenty words, then
+      stop (`REPLY_LENGTH_REMINDER`); `BACKSEAT_REPLY_MAX_TOKENS` 200.
+    - Gap after her own line depends on what that line was
+      (`eventGapAfter`, shared): a big event goes straight after a small
+      event line or an idle remark (its turn drops that line's queued
+      clips), 3.5 s after a reply, 8 s after another big event. Main
+      tracks `lastLineKind` and sends `BackseatLine.kind`; the renderer
+      mirror uses the same function. A big event also preempts an idle or
+      small event turn still being written.
+    - `eventLooks`: a trigger inside `EVENT_COALESCE_MS` of a look is
+      folded in only when it is the same kind in the same region
+      (`sameEventAs`, one block either way).
+    - `staleGate`: a screen line whose frame is `QUEUED_LINE_MAX_AGE_MS`
+      (6 s) old before any of it has played is dropped (timing only), once
+      the source has delivered a newer frame (`newestFrameAt`; a stalled or
+      change-only window keeps its one frame current); the later parts of a
+      line already started play.
+    - Cost: the now image is 800x450 (`NOW_AREA`); event looks no longer
+      carry the previous look's grid; the renderer mirrors main's event cap
+      and caps small HUD looks at `HUD_SMALL_LOOKS_MAX` (3) per minute, so
+      a look that would be refused is never composited. Still about $1.2/h
+      steady in the 12-scenario replay (dev $0.73): the event looks are
+      more calls, and each tick note is about 650-750 uncached tokens; the
+      fixed parts of it (WHOSE_EVENT, the length reminder) are the next
+      lever, moved into the cached contract.
+    - Worker CPU: each source frame is drawn once into a base canvas
+      (`BASE_AREA`) and every other image is drawn from it; the now image
+      is cut from it only when a look asks. perf3 on the GPU-less QA box:
+      23 fps against 8-11 before.
+    - `contentRect` cuts an edge only by a bar at least 4% of its side
+      and flat within 6 grey levels, so dark game content is kept.
+  - 261213f (round 6, cost and item 2 follow-through):
+    - The fixed rules of a look moved from every note into the cached
+      contract: THE SCREEN RIGHT NOW (what the bigger image is), WHEN
+      SOMETHING SETS OFF A LOOK, WHOSE IT IS (`WHOSE_EVENT`), TALKING TO
+      THEM, WORDS AND NUMBERS ON THE SCREEN and SMALL CHANGES ON THEIR
+      SCREEN. A look's note keeps what changes (why, frame ages, gap,
+      openers) and still ends on the full `LINE_LENGTH_REMINDER` (round 7:
+      a short form there cost the HUD looks their (silence) passes; an A/B
+      on dumped requests showed full rule 6/6 passes on routine looks and
+      6/6 lines on banners, short form 2/6). The HUD note carries the full
+      r5b pass clause.
+    - With a now image the grid stops `NOW_GRID_GAP_MS` (0.4 s) before it
+      (`splitGridForNow`): the newest moment was drawn twice and the
+      0.375 s cell beside it added nothing, so a full grid is 2x2. Frame
+      ages are relative to the now image. Switch looks send no now image.
+    - Item 2 sources removed: the note no longer says small text like a
+      kill feed or a score is easier to read in the bigger image; the
+      contract says what they did is said to them (not their name label in
+      the third person), that numbers and labels stay unread unless asked,
+      and that a line about nothing changing or about her own earlier lines
+      is worth nothing. The switch note says what to talk about instead of
+      "Do not mention the old thing".
+    - Replays (12 QA5 scenarios): event-look input about 2700 -> 1650
+      tokens a call; steady $1.25/h (r5b) -> $0.91-1.00/h, dev $0.73.
+      Moving the HUD pass list out of the note took (silence) to 0 of 31,
+      so the HUD note keeps a short list and the reason; still only 5 of
+      36 passed (r5b 18 of 31). Third person ("Ouen just won round one",
+      Sui; "They paused", Marv) and some counters ("placed seventh") remain.
+
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.
 Changes here should be mirrored there when the design moves.

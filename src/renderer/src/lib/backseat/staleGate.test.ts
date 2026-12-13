@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createStaleGate } from './staleGate';
+import { createStaleGate, QUEUED_LINE_MAX_AGE_MS } from './staleGate';
 import { BUFFER_MS, STALE_LINE_AGE_MS, STALE_SCENE_DELTA, staleLineVerdict } from '../../../../shared/backseatIpc';
 
 describe('staleLineVerdict (261010)', () => {
@@ -60,5 +60,84 @@ describe('createStaleGate: the player spoke since the frame (261204)', () => {
       log: () => {},
     });
     expect(gate('arrival')).toBe(false);
+  });
+
+  it('drops a screen line that would start while the player is talking (261213b)', () => {
+    const log = vi.fn();
+    let talking = true;
+    const gate = createStaleGate('nice, a sword', 9_000, {
+      sceneChangeSince: () => 0,
+      now: () => 10_000,
+      playerHasFloor: () => talking,
+      log,
+    });
+    expect(gate('playhead')).toBe(true);
+    expect(log.mock.calls[0][0]).toMatch(/line dropped at playhead: the player is talking/);
+    talking = false;
+    expect(gate('playhead')).toBe(false);
+  });
+
+  it('asks the floor with the moment it is checked at (261213d: the playhead gives way sooner)', () => {
+    const asked: string[] = [];
+    const gate = createStaleGate('nice, a sword', 9_000, {
+      sceneChangeSince: () => 0,
+      now: () => 10_000,
+      playerHasFloor: (when) => {
+        asked.push(when);
+        return when === 'playhead';
+      },
+      log: () => {},
+    });
+    expect(gate('arrival')).toBe(false);
+    expect(gate('playhead')).toBe(true);
+    expect(asked).toEqual(['arrival', 'playhead']);
+  });
+});
+
+describe('createStaleGate: a line that waited too long to start (261213e, QA5 should-fix 5)', () => {
+  it('drops a screen line whose frame is 6 s old before any of it played, even on a still screen', () => {
+    const log = vi.fn();
+    let now = 50_000;
+    const at = now - QUEUED_LINE_MAX_AGE_MS - 100;
+    const gate = createStaleGate('that keycard was a trap', at, { sceneChangeSince: () => 0, now: () => now, log });
+    expect(gate('playhead')).toBe(true);
+    expect(log.mock.calls[0][0]).toMatch(/before any of it played/);
+    now = at + QUEUED_LINE_MAX_AGE_MS - 500;
+    expect(gate('playhead')).toBe(false);
+  });
+
+  it('lets a line that has started finish: its later parts share its frame time', () => {
+    let now = 80_000;
+    const at = now - 3_000;
+    const first = createStaleGate('first part.', at, { sceneChangeSince: () => 0, now: () => now, log: () => {} });
+    expect(first('playhead')).toBe(false);
+    now = at + QUEUED_LINE_MAX_AGE_MS + 2_000;
+    const second = createStaleGate('second part.', at, { sceneChangeSince: () => 0, now: () => now, log: () => {} });
+    expect(second('arrival')).toBe(false);
+    expect(second('playhead')).toBe(false);
+  });
+});
+
+describe('createStaleGate: a stalled or change-only source (261213e r5)', () => {
+  it('keeps an old-framed line while no newer frame has come in, drops it once one has', () => {
+    let now = 120_000;
+    const at = now - QUEUED_LINE_MAX_AGE_MS - 3_000;
+    let newest: number | null = at + 200;
+    const gate = createStaleGate('paused, good', at, {
+      sceneChangeSince: () => 0,
+      newestFrameAt: () => newest,
+      now: () => now,
+      log: () => {},
+    });
+    expect(gate('arrival')).toBe(false);
+    newest = now - 100;
+    now += 10;
+    const later = createStaleGate('paused again', at - 1, {
+      sceneChangeSince: () => 0,
+      newestFrameAt: () => newest,
+      now: () => now,
+      log: () => {},
+    });
+    expect(later('arrival')).toBe(true);
   });
 });

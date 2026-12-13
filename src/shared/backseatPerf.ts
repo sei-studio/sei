@@ -44,6 +44,12 @@ export interface BackseatPerfSample {
   /** How many clip recorders were running when sampled (0 when Clip That is off). */
   clip_recorders: number;
   audio_source: 'track' | 'tap' | 'none';
+  /** 261213d: gaps of 1 s or more between source frames, per minute, and the
+   *  longest one (a window that stopped repainting leaves the grid on an old
+   *  frame), and how often the source changed size. */
+  source_stalls_per_min: number;
+  source_stall_max_ms: number;
+  source_resizes: number;
 }
 
 const PHASES = new Set<BackseatPerfPhase>(['start', 'first_minute', 'end']);
@@ -74,6 +80,9 @@ export function sanitizeBackseatPerf(raw: unknown): BackseatPerfSample | null {
     clip_fps: r.clip_that === true ? num(r.clip_fps, 1000) : null,
     clip_recorders: n('clip_recorders', 4),
     audio_source: typeof r.audio_source === 'string' && AUDIO.has(r.audio_source) ? (r.audio_source as 'track') : 'none',
+    source_stalls_per_min: n('source_stalls_per_min', 10_000),
+    source_stall_max_ms: n('source_stall_max_ms', 86_400_000),
+    source_resizes: n('source_resizes', 100_000),
   };
 }
 

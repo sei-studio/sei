@@ -46,12 +46,10 @@ import {
   CELL_H,
   GRID_W,
   GRID_H,
-  GRID_DUPLICATE_DELTA,
   GRID_OFFSETS_S,
   gridLayout,
   PREV_GRID_SCALE,
   SAMPLE_INTERVAL_MS,
-  SAMPLE_TOLERANCE_MS,
   JOLT_COLOR_FLOOR,
   JOLT_COLOR_MAD,
   JOLT_GAIN_DB,
@@ -60,7 +58,6 @@ import {
 } from '../../../../shared/backseatIpc';
 import {
   baselineGain,
-  blockMaxDelta,
   colorDelta,
   colorThreshold,
   createJoltState,
@@ -70,6 +67,19 @@ import {
   THUMB_H,
   THUMB_W,
 } from './signals';
+import { pickGridSamples, splitGridForNow } from './gridPick';
+import { BASE_AREA, contentRect, FULL_RECT, nowSize, type NowRect } from './nowFrame';
+import {
+  createHudState,
+  decideHud,
+  HUD_FINE_H,
+  HUD_FINE_W,
+  HUD_THUMB_H,
+  HUD_THUMB_W,
+  markHudRoutine,
+  resetHudState,
+  toGrey,
+} from './hudSignal';
 
 /** How often a thumbnail is retained for the colour comparison. At capture
  *  rate that would be 60 a second to answer a question about one second ago. */
@@ -102,6 +112,38 @@ let encodeCanvas: OffscreenCanvas | null = null;
 let encodeCtx: OffscreenCanvasRenderingContext2D | null = null;
 let thumbCanvas: OffscreenCanvas | null = null;
 let thumbCtx: OffscreenCanvasRenderingContext2D | null = null;
+/** 261213: the HUD arm's own, finer thumbnail (hudSignal.ts). */
+let hudCanvas: OffscreenCanvas | null = null;
+let hudCtx: OffscreenCanvasRenderingContext2D | null = null;
+/** 261213d: the fine arm's frame (hudSignal.ts), read back grey; the banner
+ *  watch's detail frame is made from it (fineToDetail). */
+let fineCanvas: OffscreenCanvas | null = null;
+let fineCtx: OffscreenCanvasRenderingContext2D | null = null;
+/**
+ * 261213e (QA5 should-fix 6): the ONE draw from the source frame. Every
+ * drawImage of a VideoFrame pays for the frame's conversion (about 15-20 ms
+ * at 1280x720 with no GPU, whatever the target size), and the frame was
+ * drawn up to five times per analysed frame (thumb, HUD, fine, cell, now):
+ * the worker fell to 13-15 fps on the QA box against dev's 21-23. Now the
+ * frame is drawn once into this canvas, at about BASE_AREA pixels in the
+ * source's own aspect, and the thumb, HUD, fine, cell and "right now" images
+ * are all drawn from it, canvas to canvas.
+ */
+let baseCanvas: OffscreenCanvas | null = null;
+let baseCtx: OffscreenCanvasRenderingContext2D | null = null;
+/** When the frame in baseCanvas was captured. */
+let baseAt = 0;
+/** 261213d (nowFrame.ts): the "right now" image, cut from baseCanvas only
+ *  when a look asks for it (261213e; it used to be drawn ten times a second
+ *  from the source to be used a few times a minute). */
+let nowCanvas: OffscreenCanvas | null = null;
+let nowCtx: OffscreenCanvasRenderingContext2D | null = null;
+let nowRect: NowRect = FULL_RECT;
+const NOW_QUALITY = 0.8;
+/** How far the now image may sit from the grid's newest cell. The base
+ *  canvas holds the newest analysed frame, at most a frame or two past the
+ *  newest sample, or exactly it on a stalled source. */
+const NOW_MAX_SKEW_MS = 500;
 let gridCanvas: OffscreenCanvas | null = null;
 let gridCtx: OffscreenCanvasRenderingContext2D | null = null;
 /** Half-size copy of the finished grid, kept by main and sent back with the
@@ -125,6 +167,12 @@ let currentGain = -100;
 /** Rolling state for both local signals. The arithmetic lives in signals.ts so
  *  the offline sim can run exactly this code over recorded footage. */
 const jolt = createJoltState();
+/** 261213: the HUD arm (a banner, toast or alert appearing in one region). */
+const hud = createHudState();
+let lastHudAt = 0;
+/** 261213: the sample that was live when the player began talking or typing,
+ *  kept past the ring so a long sentence's grid can still open on it. */
+let pinned: Sample | null = null;
 
 let running = false;
 /** Frames analysed vs samples encoded, surfaced for diagnostics and the
@@ -164,6 +212,22 @@ let lastStatsAt = 0;
 let lastSceneThumbAt = 0;
 let statsFramesSeen = 0;
 let statsEncodes = 0;
+/**
+ * 261213d (QA4 should-fix 8): source stalls. A window capture on Windows only
+ * delivers a frame when the window repaints, and a game that minimized or
+ * lost its swap chain stops delivering at all; the ring then holds the last
+ * frame and every grid is of a moment that has passed ("it only looks at the
+ * old frame"). A gap of SOURCE_STALL_MS or more between source frames counts
+ * as a stall. Cumulative, read by backseat_perf; also counts the source
+ * changing size, which is when a window capturer can crop.
+ */
+const SOURCE_STALL_MS = 1_000;
+let lastSourceFrameAt = 0;
+let sourceStalls = 0;
+let sourceStallMaxMs = 0;
+let sourceResizes = 0;
+let lastSourceW = 0;
+let lastSourceH = 0;
 
 // ── Setup ─────────────────────────────────────────────────────────────────
 
@@ -175,6 +239,15 @@ function ensureCanvases(): void {
   encodeCtx = encodeCanvas.getContext('2d', { alpha: false });
   thumbCanvas = new OffscreenCanvas(THUMB_W, THUMB_H);
   thumbCtx = thumbCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
+  hudCanvas = new OffscreenCanvas(HUD_THUMB_W, HUD_THUMB_H);
+  hudCtx = hudCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
+  // 261213d: an area-averaged downscale. The default filter samples a few
+  // source pixels per output pixel, so 20 px text at 1080p aliased into
+  // noise that differs frame to frame and the HUD arms never saw it hold.
+  hudCtx!.imageSmoothingQuality = 'high';
+  fineCanvas = new OffscreenCanvas(HUD_FINE_W, HUD_FINE_H);
+  fineCtx = fineCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
+  fineCtx!.imageSmoothingQuality = 'high';
   // Allocated at the LARGEST layout and resized down per composite: the grid is
   // variable-size now (duplicates are dropped), and reallocating a canvas per
   // tick would churn GPU memory for nothing.
@@ -252,8 +325,64 @@ function sample(at: number, thumb: Uint8ClampedArray): void {
     });
 }
 
+/** Draw the source frame once into the base canvas (its aspect, about
+ *  BASE_AREA pixels). Returns false when the frame could not be drawn. */
+function drawBase(frame: VideoFrame, srcW: number, srcH: number, at: number): boolean {
+  const size = nowSize(srcW, srcH, BASE_AREA);
+  if (!size.w || !size.h) return false;
+  if (!baseCanvas) {
+    baseCanvas = new OffscreenCanvas(size.w, size.h);
+    baseCtx = baseCanvas.getContext('2d', { alpha: false });
+    if (baseCtx) baseCtx.imageSmoothingQuality = 'high';
+  } else if (baseCanvas.width !== size.w || baseCanvas.height !== size.h) {
+    // Resizing resets the context state.
+    baseCanvas.width = size.w;
+    baseCanvas.height = size.h;
+    if (baseCtx) baseCtx.imageSmoothingQuality = 'high';
+  }
+  if (!baseCtx) return false;
+  baseCtx.drawImage(frame, 0, 0, size.w, size.h);
+  baseAt = at;
+  return true;
+}
+
+/** Cut the "right now" image from the base canvas (inside its bars), at
+ *  the base's own scale: it is already NOW-sized, so this is a copy. */
+function cutNow(): boolean {
+  if (!baseCanvas || !baseAt) return false;
+  const bw = baseCanvas.width;
+  const bh = baseCanvas.height;
+  const sx = Math.round(nowRect.x0 * bw);
+  const sy = Math.round(nowRect.y0 * bh);
+  const sw = Math.max(1, Math.round(nowRect.x1 * bw) - sx);
+  const sh = Math.max(1, Math.round(nowRect.y1 * bh) - sy);
+  if (!nowCanvas) {
+    nowCanvas = new OffscreenCanvas(sw, sh);
+    nowCtx = nowCanvas.getContext('2d', { alpha: false });
+  } else if (nowCanvas.width !== sw || nowCanvas.height !== sh) {
+    nowCanvas.width = sw;
+    nowCanvas.height = sh;
+  }
+  try {
+    nowCtx?.drawImage(baseCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+    return !!nowCtx;
+  } catch {
+    return false;
+  }
+}
+
 async function onFrame(frame: VideoFrame): Promise<void> {
   const now = Date.now();
+  if (lastSourceFrameAt && now - lastSourceFrameAt >= SOURCE_STALL_MS) {
+    sourceStalls++;
+    sourceStallMaxMs = Math.max(sourceStallMaxMs, now - lastSourceFrameAt);
+  }
+  lastSourceFrameAt = now;
+  if (frame.displayWidth !== lastSourceW || frame.displayHeight !== lastSourceH) {
+    if (lastSourceW) sourceResizes++;
+    lastSourceW = frame.displayWidth;
+    lastSourceH = frame.displayHeight;
+  }
   if (minFrameGapMs && lastAnalysedAt && now - lastAnalysedAt < minFrameGapMs) {
     frame.close();
     framesSkipped++;
@@ -271,13 +400,22 @@ async function onFrame(frame: VideoFrame): Promise<void> {
     if (encoding) sampleBusy++;
   }
   const drawCell = sampleDue && !encoding;
+  let hudDue = false;
   try {
-    if (drawCell) drawFitted(cellCtx!, frame, srcW, srcH, 0, 0, CELL_W, CELL_H);
-    thumbCtx!.drawImage(frame, 0, 0, THUMB_W, THUMB_H);
+    // 261213e: the only draw from the frame (see baseCanvas).
+    if (!drawBase(frame, srcW, srcH, now)) return;
   } finally {
     // A VideoFrame holds a hardware buffer; not closing it stalls the whole
-    // pipeline within a few dozen frames.
+    // pipeline within a few dozen frames. Closed as soon as it is copied.
     frame.close();
+  }
+  const base = baseCanvas!;
+  if (drawCell) drawFitted(cellCtx!, base, base.width, base.height, 0, 0, CELL_W, CELL_H);
+  thumbCtx!.drawImage(base, 0, 0, THUMB_W, THUMB_H);
+  hudDue = now - lastHudAt >= THUMB_INTERVAL_MS;
+  if (hudDue) {
+    hudCtx!.drawImage(base, 0, 0, HUD_THUMB_W, HUD_THUMB_H);
+    fineCtx!.drawImage(base, 0, 0, HUD_FINE_W, HUD_FINE_H);
   }
   framesSeen++;
 
@@ -287,6 +425,32 @@ async function onFrame(frame: VideoFrame): Promise<void> {
     ? jolt.thumbTrace[jolt.thumbTrace.length - 1][0]
     : 0;
   if (now - lastThumbAt >= THUMB_INTERVAL_MS) pushThumb(jolt, now, thumb);
+  if (hudDue) {
+    lastHudAt = now;
+    // Copied: getImageData's buffer is reused and the trace keeps ~2 s of these.
+    const hudThumb = new Uint8ClampedArray(hudCtx!.getImageData(0, 0, HUD_THUMB_W, HUD_THUMB_H).data);
+    const fine = toGrey(fineCtx!.getImageData(0, 0, HUD_FINE_W, HUD_FINE_H).data);
+    // The fine frame is the whole source stretched, so its bars are the source's.
+    nowRect = contentRect(fine, HUD_FINE_W, HUD_FINE_H);
+    const hit = decideHud(hud, now, hudThumb, undefined, fine);
+    if (hit) {
+      self.postMessage({
+        type: 'jolt',
+        reason: 'hud',
+        at: now,
+        gainDb: round1(currentGain),
+        baseDb: round1(baselineGain(jolt)),
+        colorDelta: null,
+        colorThr: null,
+        hudScore: round3n(hit.score),
+        hudBar: round3n(hit.bar),
+        hudBlock: hit.block,
+        ...(hit.retrigger ? { hudRetrigger: true } : {}),
+        ...(hit.big ? { hudBig: true } : {}),
+        ...(hit.fine ? { hudFine: true } : {}),
+      });
+    }
+  }
 
   // sample() returns immediately; the encode finishes on a microtask so the
   // frame loop is never stalled by it. One encode in flight at a time: a
@@ -331,7 +495,7 @@ async function onFrame(frame: VideoFrame): Promise<void> {
       colorThr: round3n(colorThreshold(jolt, JOLT_THRESHOLDS)),
       samples: ring.length,
       // 261123: cumulative counters for the backseat_perf event.
-      totals: { analysed: framesSeen, skipped: framesSkipped, encodes, sampleBusy },
+      totals: { analysed: framesSeen, skipped: framesSkipped, encodes, sampleBusy, sourceStalls, sourceStallMaxMs, sourceResizes },
     });
     lastStatsAt = now;
     statsFramesSeen = framesSeen;
@@ -349,46 +513,22 @@ function round3n(n: number | null): number | null {
 
 // ── Grid compositing ──────────────────────────────────────────────────────
 
-/** The sample closest in time to `target`, or null if the ring is empty. */
-function nearest(target: number): Sample | null {
-  let best: Sample | null = null;
-  let bestGap = Infinity;
-  for (const s of ring) {
-    const gap = Math.abs(s.at - target);
-    // The ring is ordered, so once the gap starts growing again the best is
-    // behind us.
-    if (gap > bestGap) break;
-    best = s;
-    bestGap = gap;
-  }
-  return best;
-}
-
 /**
- * Build the grid: one cell per entry in GRID_OFFSETS_S, oldest in the top-left,
- * filled row-first — the arrangement IG-VLM (arXiv 2403.18406) found best, and
- * the one the prompt describes to the model.
- *
- * Every cell is resolved independently against wall-clock time rather than by
- * position in the ring, so a capture hiccup shifts nothing: an offset with no
- * sample within SAMPLE_TOLERANCE_MS is simply not drawn. A missing cell is
- * honest; a shifted one silently lies about the timeline, which is the failure
- * this whole redesign exists to fix.
- *
- * 260804: consecutive cells showing the SAME PICTURE collapse to one, and the
- * canvas shrinks to whatever the survivors need (GRID_DUPLICATE_DELTA,
- * gridLayout). The oldest of each run is the one kept: within a run the frames
- * are by definition interchangeable, so nothing is lost visually, and keeping
- * the first preserves when the state began.
+ * Build the grid: the cells pickGridSamples chose (gridPick.ts: one per
+ * GRID_OFFSETS_S entry, near-duplicate runs collapsed to their NEWEST frame,
+ * the oldest cell pulled back to `anchorAt` for a player's long sentence),
+ * oldest in the top-left, filled row-first — the arrangement IG-VLM (arXiv
+ * 2403.18406) found best, and the one the prompt describes to the model.
  *
  * `ages` is what was ACTUALLY drawn, in seconds before capturedAt, oldest
- * first, one entry per cell. Unlike the old `offsets` this is load-bearing: it
- * goes to the model, because a variable-size grid cannot be described once in
- * the cached contract.
+ * first, one entry per cell. It goes to the model, because a variable-size
+ * grid cannot be described once in the cached contract. capturedAt is the
+ * newest drawn frame, which since 261213 is also the newest frame there is.
  */
-async function composite(): Promise<{
+async function composite(anchorAt: number | null, notBefore: number | null = null, wantNow = false): Promise<{
   dataUrl: string;
   smallUrl: string;
+  nowUrl?: string;
   capturedAt: number;
   ages: number[];
   dropped: number;
@@ -396,26 +536,15 @@ async function composite(): Promise<{
   if (!ring.length) return null;
   const now = Date.now();
 
-  const picked: Sample[] = [];
-  for (const offsetS of GRID_OFFSETS_S) {
-    const target = now - offsetS * 1000;
-    const hit = nearest(target);
-    if (!hit || Math.abs(hit.at - target) > SAMPLE_TOLERANCE_MS) continue;
-    // The same sample can win two adjacent offsets when the ring is thin; that
-    // is a duplicate by identity, before any pixel comparison.
-    if (picked.length && picked[picked.length - 1].at === hit.at) continue;
-    // A picture identical to the one already in the previous cell adds a cell
-    // and no information. Compared against the last KEPT frame rather than the
-    // last examined one, so a slow drift across three cells still collapses
-    // only while it stays under the bar.
-    if (picked.length && blockMaxDelta(picked[picked.length - 1].thumb, hit.thumb) <= GRID_DUPLICATE_DELTA) {
-      continue;
-    }
-    picked.push(hit);
-  }
+  const all = pickGridSamples(ring, now, { anchorAt, pinned, notBefore });
   // Every offset missed: the ring holds only samples older than the whole
   // table, so there is no honest grid to build.
-  if (!picked.length) return null;
+  if (!all.length) return null;
+  // 261213f (round 6, cost): with a now image, the grid stops a little
+  // before it (splitGridForNow).
+  const { grid: picked, now: splitNow } = splitGridForNow(all, wantNow);
+  const split = splitNow !== null;
+  const nowSample = all[all.length - 1];
 
   const { cols, w, h } = gridLayout(picked.length);
   gridCanvas!.width = w;
@@ -437,20 +566,30 @@ async function composite(): Promise<{
     }
   }
 
-  const newestAt = picked[picked.length - 1].at;
+  // With a split grid the now image is the newest moment and the tick's.
+  const newestAt = nowSample.at;
   smallCanvas!.width = Math.round(w * PREV_GRID_SCALE);
   smallCanvas!.height = Math.round(h * PREV_GRID_SCALE);
   smallCtx!.drawImage(gridCanvas!, 0, 0, smallCanvas!.width, smallCanvas!.height);
-  const [blob, small] = await Promise.all([
+  // 261213d: the now image from the big copy when it is of the same moment
+  // (convertToBlob snapshots the canvas when called), else the cell itself.
+  // 261213e: cut from the base canvas now, only for a look that sends it.
+  const nowFresh = split && baseAt && Math.abs(baseAt - newestAt) <= NOW_MAX_SKEW_MS && cutNow();
+  const [blob, small, bigNow] = await Promise.all([
     gridCanvas!.convertToBlob({ type: 'image/jpeg', quality: GRID_QUALITY }),
     smallCanvas!.convertToBlob({ type: 'image/jpeg', quality: GRID_QUALITY }),
+    nowFresh ? nowCanvas!.convertToBlob({ type: 'image/jpeg', quality: NOW_QUALITY }).catch(() => null) : null,
   ]);
+  const nowBlob = split ? (bigNow ?? nowSample.jpeg) : null;
   return {
     dataUrl: `data:image/jpeg;base64,${await b64(blob)}`,
     smallUrl: `data:image/jpeg;base64,${await b64(small)}`,
+    // 261213: the newest frame on its own, shown as a separate "right now"
+    // image after the grid (261213d: bigger, and on event and opening looks).
+    ...(nowBlob ? { nowUrl: `data:image/jpeg;base64,${await b64(nowBlob)}` } : {}),
     capturedAt: newestAt,
     ages: picked.map((s) => Math.round(newestAt - s.at) / 1000),
-    dropped: GRID_OFFSETS_S.length - picked.length,
+    dropped: Math.max(0, GRID_OFFSETS_S.length - all.length),
   };
 }
 
@@ -493,7 +632,10 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
   const msg = e.data as
     | { type: 'start'; readable: ReadableStream<VideoFrame>; analysisFps?: number }
     | { type: 'gain'; db: number }
-    | { type: 'composite'; requestId: string }
+    | { type: 'composite'; requestId: string; anchorAt?: number | null; notBefore?: number | null; wantNow?: boolean }
+    | { type: 'pin' }
+    | { type: 'unpin' }
+    | { type: 'hud-routine'; blocks: number[] }
     | { type: 'stop' };
 
   if (msg.type === 'start') {
@@ -509,19 +651,41 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
   if (msg.type === 'composite') {
     let out: Awaited<ReturnType<typeof composite>> = null;
     try {
-      out = await composite();
+      out = await composite(msg.anchorAt ?? null, msg.notBefore ?? null, msg.wantNow === true);
     } catch {
       out = null;
     }
     self.postMessage({ type: 'grid', requestId: msg.requestId, grid: out, framesSeen });
     return;
   }
+  if (msg.type === 'pin') {
+    pinned = ring.length ? ring[ring.length - 1] : null;
+    return;
+  }
+  if (msg.type === 'unpin') {
+    pinned = null;
+    return;
+  }
+  // 261213c: a HUD look at these regions found nothing worth saying.
+  if (msg.type === 'hud-routine') {
+    const now = Date.now();
+    for (const b of msg.blocks) markHudRoutine(hud, b, now);
+    return;
+  }
   if (msg.type === 'stop') {
     running = false;
+    pinned = null;
+    resetHudState(hud);
     encodeCanvas = null;
     encodeCtx = null;
     smallCanvas = null;
     smallCtx = null;
+    nowCanvas = null;
+    nowCtx = null;
+    baseCanvas = null;
+    baseCtx = null;
+    baseAt = 0;
+    nowRect = FULL_RECT;
     ring.length = 0;
     jolt.gainTrace.length = 0;
     jolt.thumbTrace.length = 0;

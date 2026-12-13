@@ -21,6 +21,67 @@ import type { BackseatTickKind } from '../../shared/backseatIpc';
 import type { BackseatGameDef, BackseatGameInfo } from '../../shared/backseatGames';
 
 /**
+ * 261213d (QA4 must-fix 5): the check stays private. With the 261213c
+ * wording about half the kill lines read the evidence out ("the kill counter
+ * went from 2 to 3, so that one's yours") and one talked about "the player"
+ * in the third person. So the note says the working out happens in her
+ * head, and the line is the reaction a friend next to them would have,
+ * spoken to them. 261213f (round 6): now in the cached contract (WHOSE IT
+ * IS); talking to them and leaving labels unread are their own paragraphs.
+ */
+export const WHOSE_EVENT =
+  'Before you react to a kill, a death or a score, work out in your head whose it is. ' +
+  "Their own counters (kill count, health, placement) and the labels tell you. A kill is theirs when " +
+  'their kill count goes up, or when a banner in the middle of their screen names who they just took out. ' +
+  'A line in the kill feed between two other names is between those two players: it is not news to ' +
+  'them, so it stays out of your line, even when one of those names keeps coming up. Their own death shows ' +
+  'as their health at zero, a death or respawn screen, or a label naming who took them out. When a label ' +
+  'says they are spectating or watching someone, they are out for now, and the counters on screen belong ' +
+  'to the person they are watching. Then react to them the way a friend next to them would, like ' +
+  '"nice shot" or "oh no, he got you", and keep how you worked it out to yourself.';
+
+/**
+ * The length rule, the LAST thing in every per-tick note except the player's
+ * own (a real question gets a real answer). The contract states it once, in
+ * the cached block, and Haiku 5.5 reads that loosely, so recency holds it.
+ *
+ * 261009, measured on scripts/game-sim-probe.ts (7 Backseat scenes, 4 reps):
+ * the 261008 wording ("one sentence of under twenty words") left 5.5 at a
+ * median of 30 words, always two or three sentences. Eleven rewordings moved
+ * it by a few words at most, and so did a nearly empty prompt (median 22) and
+ * output_config effort low. Three things moved it together: giving the reason
+ * (it is spoken while they play, so it has to fit in a few seconds), asking
+ * for "under ten words", which 5.5 lands at about eighteen, and naming the
+ * shape to leave out (an opening that names the game, the place or what they
+ * are doing). It sits after "Do not mention this note" so it is the last
+ * thing read before the line.
+ *
+ * 261213f (round 6 -> 7): a one-line short form at the end of the note
+ * (with this rule only in the contract) took HUD (silence) passes from 18 of
+ * 31 to 0 of 31 in the replay, and an A/B on the same dumped requests put it
+ * on this ending: the full rule last gave 6/6 passes on routine menu looks
+ * and 6/6 lines on real banners; the short form 2/6, and an "if you do
+ * speak" short form 3/6 with a counter still read out. So every look's note
+ * ends on the full rule again (about 100 tokens a look).
+ *
+ * 261010: the third of those is now the wider rule it was a case of: do not
+ * say what is on the screen or what just happened (the narration note on
+ * the 261009 Roblox clip), with the alternative named right after it (what
+ * you think, or their plan). Plus the opener: no filler or lead-in, and not
+ * the way the last line started. A sharper "leave out the part that says what
+ * is on it, say only the part after it" was tried on the same replay and
+ * reverted: questions went to 55-100% of looks and cuts at the cap doubled.
+ */
+export const LINE_LENGTH_REMINDER =
+  'Your line is spoken out loud while they play or watch, so it has to fit in a few seconds: one short ' +
+  'sentence, under ten words, then stop. Your first words are what you think or feel about the screen, ' +
+  'not what is on it: not where they are, not what they are doing, and not any number, label or ' +
+  'counter, since they can see all of that. A sound like wait or ooh in front of a description is ' +
+  'still a description. Only ask something if the screen will not show the answer in the next few ' +
+  'seconds. Start on the words that matter, with no filler word or lead-in in front and not the way ' +
+  'your last line started.';
+
+/**
  * The session contract. Three jobs, in the order they matter:
  *
  *  1. teach the grid. The model is handed ONE image that is really six frames
@@ -161,7 +222,14 @@ export const BACKSEAT_CONTRACT = [
     'still, and a full one means it has been busy. Never remark on how many there are. ' +
     'Compare the frames to each other to work out what HAPPENED, and talk about the change, not about ' +
     'the last picture on its own. Never mention frames, grids, images, or that you are looking at ' +
-    'screenshots. To the player you are simply watching along with them.',
+    'screenshots. To the player you are simply watching along with them.\n\n' +
+    // 261213f (round 6): stated once here, in the cached block, instead of
+    // in every look's note.
+    'THE SCREEN RIGHT NOW. On most looks the grid is followed by one bigger image of its own: that is ' +
+    'their screen right now, and the grid is the few seconds leading up to it. Anything in the grid ' +
+    'that is not in the bigger image, like a menu or a map they closed or a place they left, is gone ' +
+    'now, so go by the bigger image. Small text is easier to make out in it, which is for you to ' +
+    'understand what is going on, not something to read out.',
 
   'WHAT YOU SAW LAST TIME. From the second look onward you are shown TWO images. The first is ' +
     'smaller and is what you were looking at when you last spoke; the note says how long ago that ' +
@@ -272,12 +340,12 @@ export const BACKSEAT_CONTRACT = [
     'The ordinary moments are most of them, and they are where you get to be a person rather than a ' +
     'highlight reel: a choice you would not have made, a place you want a better look at, a name you ' +
     'do not recognise, someone on screen you have opinions about, a stretch that is dragging. ' +
-    'When the screen genuinely has not changed since you last looked, do not force a reaction to a ' +
-    'change that did not happen. Say what you would do, guess what is coming, pick up something you ' +
-    'noticed earlier, or tell them what this reminds you of. A quiet screen is the best moment to talk, ' +
-    'not a reason not to. ' +
+    'On a quiet screen, do not invent a change and do not point out that there is none. Say what you ' +
+    'would do, guess what is coming, pick up something you noticed earlier, or tell them what this ' +
+    'reminds you of. A quiet screen is the best moment to talk, not a reason not to. ' +
     'The short note that comes with each look tells you WHY you are looking. It is context for what ' +
-    'to talk about, never permission to skip a turn.',
+    'to talk about, never permission to skip a turn, unless the note itself tells you when to reply ' +
+    'with (silence).',
 
   'REPEATING YOURSELF. This is the one thing that can actually go wrong now that you speak every ' +
     'time. Your recent lines are in the conversation above; read them before you answer, and ' +
@@ -287,6 +355,48 @@ export const BACKSEAT_CONTRACT = [
     'repeating yourself even in new words. Once you have ' +
     'reacted to what is on screen it is old news; build on what they said back, or take the ' +
     'conversation somewhere new, and never re-open a question they already answered.',
+
+  // 261213f (round 6): the fixed rules for a look that something set off.
+  // They were in every look's note (about 450 uncached tokens a look, the
+  // most frequent paid call); here they are read from cache. The note keeps
+  // only what changes per look and ends on the length rule (LINE_LENGTH_REMINDER).
+  'WHEN SOMETHING SETS OFF A LOOK. Many looks come because something happened: a sound jumped, ' +
+    'something appeared on part of their screen and stayed, or the screen changed to something new. ' +
+    'The note says which. The work is in your head: compare the bigger image with the frames before ' +
+    'it, work out what is new and whether it matters to them, and say only your piece about it. What ' +
+    'changed, how you can tell, and whether anything changed at all stay in your head. A line that ' +
+    'says nothing happened, nothing changed or the screen is the same is worth nothing to them. Your ' +
+    'own earlier lines are not a subject either: never talk about what you said before or what it ' +
+    'was based on.',
+
+  'WHOSE IT IS. ' + WHOSE_EVENT,
+
+  // 261213f (round 6): "Ouen just won round one". The player's name is on
+  // their screen as a label (a name tag, a scoreboard, the kill feed, a
+  // round banner), and she copied it as the subject of the sentence.
+  'TALKING TO THEM. The player is the person you are talking to, so in a line about what they did ' +
+    'they are always you, never he, she or they. Their name is on their screen as the game labels ' +
+    'them, on a name tag, a scoreboard, a kill feed or a banner, and that label is not how you talk ' +
+    'about them. You can call them by name the way a friend would, to get their attention, but what ' +
+    'they did is said to them: you won that one, you got him.',
+
+  // 261213f (round 6): "Wood at 320 and 18 of 90 slots", "Mira got another
+  // one". The bigger image made small text readable, and she read it out.
+  'WORDS AND NUMBERS ON THE SCREEN. A game screen is full of words and numbers: counters, timers, ' +
+    'resources, slots, scores, names in a kill feed or a chat, the words of a banner. You read them ' +
+    'to understand what is going on, and they stay with you. Saying them out loud is reading their ' +
+    'own screen back to them, so your lines carry what they mean to you, never the numbers and labels ' +
+    'themselves, and never what other players did to each other. When they ask you for a ' +
+    'number or a name, give it.',
+
+  'SMALL CHANGES ON THEIR SCREEN. When something appeared on part of their screen, the thing that ' +
+    'noticed it cannot tell a kill from a tooltip, so many of these looks have nothing in them for ' +
+    'the player: a subtitle line, a tooltip, an item pickup, a chat or stream message, a kill feed ' +
+    'line between other players, scenery that moved, or a change you cannot make out. On those ' +
+    'looks the note lets you pass: reply with exactly (silence) and nothing else. It is never shown ' +
+    'or spoken, and it is the right answer whenever nothing new matters to them. A banner about ' +
+    'them, like a kill, a win, a loss, a new round or a level up, always gets a line.',
+
 
   // 261008: memory bleed. The probe's Minecraft look came back as "is this a
   // crime against chess players?" (a chess memory), and Stardew idles pulled
@@ -332,43 +442,15 @@ export const BACKSEAT_CONTRACT = [
  * memoryNote) on Backseat turns, so the notes are labeled where they are
  * read, not only in the contract further down.
  */
+/** 261213c (QA3 R4): on a user turn. */
+export const SPECTATING_NOTE =
+  'If the screen says they are spectating or watching someone, the counters on it belong to that ' +
+  'person, not to them. ';
+
 export const BACKSEAT_MEMORY_NOTE =
   'While you watch their screen, read these as facts about the player\'s real life. ' +
   'Nothing in them is on the screen unless the player says so: a pet, a person or a place in their ' +
   'game is never the one from these notes, and nothing in the game is built or kept for it.';
-
-/**
- * The length rule, the LAST thing in every per-tick note except the player's
- * own (a real question gets a real answer). The contract states it once, in
- * the cached block, and Haiku 5.5 reads that loosely, so recency holds it.
- *
- * 261009, measured on scripts/game-sim-probe.ts (7 Backseat scenes, 4 reps):
- * the 261008 wording ("one sentence of under twenty words") left 5.5 at a
- * median of 30 words, always two or three sentences. Eleven rewordings moved
- * it by a few words at most, and so did a nearly empty prompt (median 22) and
- * output_config effort low. Three things moved it together: giving the reason
- * (it is spoken while they play, so it has to fit in a few seconds), asking
- * for "under ten words", which 5.5 lands at about eighteen, and naming the
- * shape to leave out (an opening that names the game, the place or what they
- * are doing). It sits after "Do not mention this note" so it is the last
- * thing read before the line.
- *
- * 261010: the third of those is now the wider rule it was a case of: do not
- * say what is on the screen or what just happened (the narration note on
- * the 261009 Roblox clip), with the alternative named right after it (what
- * you think, or their plan). Plus the opener: no filler or lead-in, and not
- * the way the last line started. A sharper "leave out the part that says what
- * is on it, say only the part after it" was tried on the same replay and
- * reverted: questions went to 55-100% of looks and cuts at the cap doubled.
- */
-export const LINE_LENGTH_REMINDER =
-  'Your line is spoken out loud while they play or watch, so it has to fit in a few seconds: one short ' +
-  'sentence, under ten words, then stop. Your first words are what you think or feel about the screen, ' +
-  'not what is on it: not where they are, not what they are doing, and not any number, label or ' +
-  'counter, since they can see all of that. A sound like wait or ooh in front of a description is ' +
-  'still a description. Only ask something if the screen will not show the answer in the next few ' +
-  'seconds. Start on the words that matter, with no filler word or lead-in in front and not the way ' +
-  'your last line started.';
 
 /**
  * 261010: the first look's version. Haiku 5.5 answered the start look with
@@ -383,6 +465,18 @@ function resumeGap(seconds: number): string {
   if (n < 90) return `${n} seconds later`;
   return `${Math.round(n / 60)} minutes later`;
 }
+
+/**
+ * 261213e (QA5 should-fix 5): the player's turn. Answers ran 30 to 50 words
+ * (about 11 s of speech), so what happened during them was heard late or
+ * not at all, and her next screen line went stale behind them. The contract
+ * already says a sentence or two; this sits last in the note, where 5.5
+ * reads it, with the reason. Room for more is kept for a real explanation.
+ */
+export const REPLY_LENGTH_REMINDER =
+  'They are playing while they listen, so give the answer first, in one or two short sentences of ' +
+  'about twenty words in all, then stop. Only go longer when they ask you to explain something or walk ' +
+  'them through it.';
 
 export const START_LENGTH_REMINDER =
   'Your hello is spoken out loud, so keep it to one short sentence, under ten words, then stop.';
@@ -408,8 +502,15 @@ export const BACKSEAT_LOOK_MAX_TOKENS = 45;
  * (endAtLastSentence), and an empty opening look is taken once more.
  */
 export const BACKSEAT_START_MAX_TOKENS = 80;
+/**
+ * 261213e (QA5 should-fix 5): the player's turn. 400 never bit (answers ran
+ * 30 to 50 words, 50 to 80 tokens); 200 still fits a real explanation of
+ * about 140 words, and stops one that runs on. A cut answer ends at its last
+ * finished sentence (endAtLastSentence).
+ */
+export const BACKSEAT_REPLY_MAX_TOKENS = 200;
 export function backseatMaxTokens(kind: BackseatTickKind): number {
-  if (kind === 'user') return 400;
+  if (kind === 'user') return BACKSEAT_REPLY_MAX_TOKENS;
   return kind === 'start' ? BACKSEAT_START_MAX_TOKENS : BACKSEAT_LOOK_MAX_TOKENS;
 }
 
@@ -640,15 +741,30 @@ export function recentOpeners(lines: string[], n = 3): string[] {
 // openers on every look once there are two of them.
 function openerNote(openers: string[] | undefined): string {
   if (!openers || openers.length < 2) return '';
-  return ` Your last lines started with ${openers.join(', ')}. Start this one with a different word.`;
+  // 261213d: the model once said its own fix out loud ("Hm, I need a
+  // different opener"). The note now asks for the choice before the line.
+  return ` Your last lines started with ${openers.join(', ')}. Pick a different first word before you begin, and just say the line.`;
 }
 
 export function tickNote(args: {
   kind: BackseatTickKind;
-  joltReason?: 'gain' | 'color' | 'switch';
+  joltReason?: 'gain' | 'color' | 'switch' | 'hud';
   /** On a 'switch' jolt: seconds since the last change signal, i.e. how long
    *  they have been on the new content. */
   sinceSwitchS?: number;
+  /** 261213: a user turn carries the newest frame again as its own last
+   *  image, labelled as the screen right now. 261213d: so do event and
+   *  opening looks, at about 800x450. */
+  nowImage?: boolean;
+  /** 261213e (QA5 must-fix 1): a player's turn sent with no picture (no
+   *  fresh grid and no recent one to stand in). */
+  noScreen?: boolean;
+  /** 261213: the switch was a hard cut looked at after the short dwell, so
+   *  the older frames still show what came before it. */
+  fastSwitch?: boolean;
+  /** 261213d: on a 'hud' jolt, the change reads as a banner (hudSignal big):
+   *  the note does not offer (silence). */
+  eventBig?: boolean;
   secondsSinceLastLine: number | null;
   sourceName: string;
   /** What the game audio said over the grid's window (local Whisper). Quoted
@@ -680,10 +796,14 @@ export function tickNote(args: {
     args.secondsSinceLastLine === null
       ? 'You have not said anything yet this session.'
       : `You last spoke about ${Math.round(args.secondsSinceLastLine)} seconds ago.`;
+  // 261213b: a switch look carries no previous image (it was the screen the
+  // player left), so it is not a "first look" either.
   const prev =
     args.secondsSincePrevGrid === undefined
-      ? ' This is your first look, so there is only one image.'
-      : ` The smaller first image is what you were looking at ${Math.round(args.secondsSincePrevGrid)} seconds ago, when you last spoke.`;
+      ? args.joltReason === 'switch'
+        ? ''
+        : ' This is your first look, so there is only one image.'
+      : ` The small first image is your last look, ${Math.round(args.secondsSincePrevGrid)} seconds ago.`;
   const heard = args.transcript ? ` The audio said: "${args.transcript}".` : '';
   const what = args.shareLabel ? ` What they have open is called "${args.shareLabel}".` : '';
   // The grid is variable-size now (identical frames are dropped), so its shape
@@ -692,14 +812,23 @@ export function tickNote(args: {
   // the actual ages, which is also what tells the model how much time the
   // spacing covers on THIS look.
   const ages = args.frameAges ?? [];
+  // 261213f (round 6): with the bigger now image the grid stops about 0.75 s
+  // before it (captureWorker composite), so its last frame is not "now".
+  // What the bigger image is, is said once in the contract.
+  const fmt = (a: number): string => (a === 0 ? 'now' : `${a.toFixed(a < 1 ? 2 : 1)}s ago`);
+  const withNow = args.nowImage === true && ages.length > 0 && ages[ages.length - 1] > 0;
   const grid =
     ages.length === 0
       ? ''
-      : ages.length === 1
-        ? ' Only one frame this time, because nothing on the screen has changed.'
-        : ` The ${ages.length} frames, in the order you read them, are from ${ages
-            .map((a) => (a === 0 ? 'now' : `${a.toFixed(a < 1 ? 2 : 1)}s ago`))
-            .join(', then ')}.`;
+      : ages.length === 1 && !withNow
+        ? ' Only one frame this time, because the screen looked the same the whole time. It is the screen right now.'
+        : ` The ${ages.length === 1 ? 'frame is' : `${ages.length} frames, in the order you read them, are`} from ${ages
+            .map(fmt)
+            .join(', then ')}.${
+            withNow
+              ? ' Then comes the screen right now, bigger.'
+              : ' The last one is the screen right now; the others are the seconds before it.'
+          }`;
   const extras = `${what}${heard}${grid}`;
   const openers = openerNote(args.recentOpeners);
 
@@ -735,15 +864,44 @@ export function tickNote(args: {
   }
 
   // The player talked to you. Nothing to judge.
+  // 261213e (QA5 must-fix 1): their line always goes up, even when no
+  // picture could be made; then the note says so instead of describing one.
+  if (args.kind === 'user' && args.noScreen) {
+    return (
+      '[System note, not the player speaking: their screen could not be caught this time, so there is ' +
+      'no picture with this line. Answer them from what they said and what you saw on your earlier ' +
+      'looks. If the answer needs their screen right now, say you missed it just now. ' +
+      `${gap} Do not mention this note. ${REPLY_LENGTH_REMINDER}]`
+    );
+  }
   if (args.kind === 'user') {
     return (
-      '[System note, not the player speaking: the image is what was on screen at the moment they ' +
-      `started saying this.${prev}${extras} Answer them, talking about it as their screen, never as ` +
+      // 261213 (QA R1): the newest frame is taken as they FINISH speaking.
+      // The image used to be latched at their first word and the note said
+      // so, which is how a closed map, a trench they had walked out of and a
+      // kill banner that landed mid-sentence were all answered as the
+      // present. The older frames reach back to when they started, as
+      // history, and the note says plainly which one is now.
+      // 261213f (round 6): what the bigger image is, and that the grid is
+      // history, is in the contract (THE SCREEN RIGHT NOW).
+      (args.nowImage
+        ? '[System note, not the player speaking: the bigger image at the end is their screen as they ' +
+          'finished saying this, so answer from it.'
+        : '[System note, not the player speaking: the last frame is their screen right now, as they ' +
+          'finished saying this. The frames before it go back to around when they started saying it. ' +
+          'Anything in those that is not in the last frame (a menu or map they closed, a place they left) ' +
+          'is gone now, so when the frames disagree, go by the last one.') +
+      `${prev}${extras} Answer them, talking about it as their screen, never as ` +
       // 261010: the dog-house question pulled the player's real dog from
       // memory into the answer, and later looks then read that back as fact.
       'frames or images, and without describing the rest of the screen to them. Your notes about their ' +
       'real life are not on this screen unless they say so. ' +
-      `${gap} Do not mention this note.]`
+      // 261213c (QA3 R4): asked "how many kills did I get" while spectating,
+      // the answer read the watched player's counter off the last frame.
+      // The grid still reaches back past their death (GRID_OFFSETS_S), so
+      // their own numbers are in it to find.
+      SPECTATING_NOTE +
+      `${gap} Do not mention this note. ${REPLY_LENGTH_REMINDER}]`
     );
   }
 
@@ -757,12 +915,67 @@ export function tickNote(args: {
       args.sinceSwitchS !== undefined
         ? `about ${Math.round(args.sinceSwitchS)} seconds ago`
         : 'a few seconds ago';
+    // 261213 (QA R6): a hard cut (a death screen, a match starting, a boss
+    // arena) is looked at after a short dwell. 261213b (QA2 R2): its grid
+    // now holds only frames from after the cut (gridPick notBefore), so the
+    // note says so; the old wording pointed the model at the earlier frames.
+    const span = args.fastSwitch
+      ? 'Every frame here is from after the change, so all of it is the new thing.'
+      : 'Everything you can see is the new thing; at most the oldest frame catches the tail of what came before, and that is gone now.';
     return (
       `[System note, not the player speaking: what is on their screen changed to something new ` +
-      `${ago}, and they have stayed on it since. Everything you can see is the new thing; at most ` +
-      `the oldest frame catches the tail of what came before, and that is gone now. React to what ` +
-      `is in front of you both NOW. Do not mention the old thing, and do not remark on the switch ` +
-      `itself, they are the one who made it.${prev}${extras} ${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
+      // 261213f (round 6): "Do not mention the old thing" preceded "I'm not
+      // sure what the stuff I said earlier was based on" (r5, br-busy). The
+      // note now says what to talk about, not what to leave out.
+      `${ago}, and they have stayed on it since. ${span} Talk only about the new thing in front of ` +
+      `you both, not about the switch, since they made it themselves.${prev}${extras} ${gap}${openers} ` +
+      `Do not mention this note. ${LINE_LENGTH_REMINDER}]`
+    );
+  }
+
+  // 261213 (QA R3-R5): something appeared in one part of the screen and
+  // stayed: a kill banner, a loot toast, a level-up card, an alert. The
+  // detector knows only that a region changed and held, so the note points at
+  // what is new in the last frame without claiming what it is.
+  // 261213c (QA3 must-fix 2): the one look that may pass with (silence). It
+  // used to be told to talk about where they are instead, so every subtitle
+  // line and pickup toast became a line, used up the event allowance, and the
+  // kill or quest banner behind them was turned away. A silent look costs no
+  // allowance, and the renderer leaves that region alone for a while.
+  // 261213d (QA4 must-fix 5): never on a banner (eventBig). A win banner
+  // was answered with silence once and remarked 8.5 s late. 261213e: back on
+  // banners, with the line kept for a banner about them (below).
+  if (args.kind === 'jolt' && args.joltReason === 'hud') {
+    // 261213e (QA5 must-fix 2): (silence) whenever nothing new matters to
+    // them, on a banner look too. The detector also fires on scenery that
+    // moved and stopped, and with no way to pass she said so out loud ("there
+    // is nothing new here") or read out the kill feed between strangers. A
+    // banner about them still always gets a line.
+    // 261213f (round 6): the rules for these looks (whose it is, what to
+    // leave unsaid, when to pass) are in the cached contract (WHEN SOMETHING
+    // SETS OFF A LOOK, WHOSE IT IS, SMALL CHANGES ON THEIR SCREEN).
+    const where = args.eventBig ? 'across the middle of their screen' : 'on part of their screen';
+    // 261213f (r6 replay): with only one sentence here and the list in the
+    // contract, 0 of 31 HUD looks passed (r5b: 18), and "Nothing new here"
+    // came back; a short list (r6b) got 5 of 36. Round 7: the full r5b pass
+    // clause is back in the note, word for word; whose it is and the length
+    // rule stay in the cached contract. The banner clause says the line is
+    // to them even when the banner shows their name ("Ouen just won round
+    // one" was read off a "P1 Ouen wins" banner).
+    const keep = args.eventBig
+      ? 'A banner about them, like a kill, a win, a loss, a new round or a level up, always gets a line, ' +
+        'said to them even when the banner shows their name. '
+      : '';
+    return (
+      `[System note, not the player speaking: something just appeared ${where} and ` +
+      `stayed, so something may have just happened.${prev}${extras} Compare the screen right now ` +
+      'with the seconds before it and work out in your head what is new and whether it matters to them. ' +
+      `Out loud, say only your piece about it. ${keep}` +
+      `If nothing new matters to them, like a subtitle line, a tooltip, an item pickup, a chat or stream ` +
+      `message, a kill feed line between other players, or scenery that just moved, or you cannot tell ` +
+      `what changed, reply with exactly (silence) and nothing else; it is never shown or spoken. A line ` +
+      `saying that nothing happened is worth nothing to them, so that is the time for (silence). ` +
+      `${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
     );
   }
 
@@ -776,10 +989,9 @@ export function tickNote(args: {
         ? 'the sound just jumped'
         : 'a big part of the picture just changed';
     return (
-      `[System note, not the player speaking: ${what}, so something probably just happened. ` +
-      `Here are the last few seconds.${prev} Work out what it was in your head, without saying it. ` +
-      `Out loud, say only your piece about it.${extras} If it turns out to be nothing, say ` +
-      `what you think of where they are instead. ${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
+      `[System note, not the player speaking: ${what}, so something probably just happened.${prev}${extras} ` +
+      `If it turns out to be nothing, say what you think of where they are instead. ` +
+      `${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
     );
   }
 
@@ -795,10 +1007,8 @@ export function tickNote(args: {
   // produced narration. The change is now what you READ, not what you SAY.
   return (
     '[System note, not the player speaking: nothing in particular set this off, you just looked up ' +
-    `at their screen. Here are the last few seconds.${prev} Work out where they are and what is ` +
-    'going on in your head, without saying it. Out loud, say only the thing you want to say about ' +
-    `it. Do not report the change back to them, they were there for it.${extras} If nothing has ` +
-    `moved since your last look, talk about the situation itself, or about them. ${gap}${openers} ` +
-    `Do not mention this note. ${LINE_LENGTH_REMINDER}]`
+    `at their screen.${prev}${extras} Work out where they are and what is going on in your head, and ` +
+    'say only the thing you want to say about it, not what changed. On a quiet screen, talk about the ' +
+    `situation itself, or about them. ${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
   );
 }

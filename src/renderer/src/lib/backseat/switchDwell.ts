@@ -11,8 +11,9 @@
  */
 
 export interface SwitchDwell {
-  /** A content-change signal landed. Arms the clock, or restarts it. */
-  change(): void;
+  /** A content-change signal landed. Arms the clock, or restarts it.
+   *  `dwellMs` overrides the default for this change (261213 fast dwell). */
+  change(dwellMs?: number): void;
   /** Drop any pending fire (pause, stop). The next change() re-arms. */
   cancel(): void;
   /** True while a fire is armed and waiting out the dwell. */
@@ -40,13 +41,13 @@ export function createSwitchDwell(opts: {
   let lastChangeAt = 0;
 
   return {
-    change() {
+    change(dwellMs?: number) {
       lastChangeAt = now();
       if (timer !== null) clearT(timer);
       timer = setT(() => {
         timer = null;
         opts.onFire(now() - lastChangeAt);
-      }, opts.dwellMs);
+      }, dwellMs ?? opts.dwellMs);
     },
     cancel() {
       if (timer !== null) clearT(timer);
@@ -56,4 +57,60 @@ export function createSwitchDwell(opts: {
       return timer !== null;
     },
   };
+}
+
+/** 261213: a change this far over the colour bar is a hard cut... */
+export const FAST_SWITCH_MIN_DELTA = 0.45;
+/** ...and this many times the bar it had to clear. 2.5 left a cut to a
+ *  full-screen victory card on the edge (0.47 over a 0.19 bar). On busy real
+ *  footage (Elden Ring, Minecraft, Roblox clips) the bar sits at 0.2-0.7 and
+ *  every colour jolt was within 1.3x of it, so 2.0 adds no fast switches
+ *  there: this only shortens the wait for a cut out of a calm screen. */
+export const FAST_SWITCH_BAR_RATIO = 2.0;
+/** The settle time for such a cut, instead of SWITCH_DWELL_MS. */
+export const FAST_SWITCH_DWELL_MS = 1_500;
+/** No fast dwell when the previous colour change was this recent: a run of
+ *  hard cuts is a trailer, a montage or a fast scroll, which the full dwell
+ *  exists to sit out. */
+export const FAST_SWITCH_QUIET_MS = 10_000;
+
+/**
+ * 261213 (QA R6): how long a content change has to hold before the companion
+ * looks. Six seconds is right for a feed being scrolled, and far too long for
+ * a death screen, a match starting, a boss arena: the player has already
+ * reacted by the time she does. A single change far over the bar, after a
+ * calm stretch, gets the short dwell; anything else keeps the full one.
+ */
+export function switchDwellFor(
+  colorDelta: number | null,
+  colorThr: number | null,
+  sincePrevChangeMs: number,
+  fullDwellMs: number,
+): { dwellMs: number; fast: boolean } {
+  const fast =
+    colorDelta !== null &&
+    colorThr !== null &&
+    colorDelta >= FAST_SWITCH_MIN_DELTA &&
+    colorDelta >= FAST_SWITCH_BAR_RATIO * colorThr &&
+    sincePrevChangeMs >= FAST_SWITCH_QUIET_MS;
+  return fast ? { dwellMs: FAST_SWITCH_DWELL_MS, fast } : { dwellMs: fullDwellMs, fast };
+}
+
+/**
+ * 261213c (QA3 R3): a content change that is news rather than scenery, on the
+ * full dwell: one that came out of a calm stretch (FAST_SWITCH_QUIET_MS since
+ * the previous change) without being big enough for the short dwell, or one
+ * as big as a hard cut that came too soon after another change. A death
+ * screen, full time, a cutscene handing back to play. It skips the quiet
+ * backoff (the renderer's and main's), but unlike a hard cut it still counts
+ * toward the event allowance (eventGate.ts), so a game that cuts its camera
+ * every fifteen seconds cannot turn it into a commentary. A scrolled feed
+ * is a run of changes, never calm, and keeps the backoff. The third QA pass
+ * caught the full-time screen 0/5 times without this: the backoff kept the
+ * look waiting past the overlay's whole stay.
+ */
+export function isBigChange(colorDelta: number | null, colorThr: number | null, sincePrevChangeMs: number): boolean {
+  if (colorDelta === null || colorThr === null || colorDelta < colorThr) return false;
+  if (sincePrevChangeMs >= FAST_SWITCH_QUIET_MS) return true;
+  return colorDelta >= FAST_SWITCH_MIN_DELTA && colorDelta >= FAST_SWITCH_BAR_RATIO * colorThr;
 }

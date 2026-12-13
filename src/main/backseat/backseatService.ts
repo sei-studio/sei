@@ -40,7 +40,6 @@ import type Anthropic from '@anthropic-ai/sdk';
 import type { ChatMessage, SpokenLineContext } from '../../shared/ipc';
 import {
   clipFpsOf,
-  MIN_SPEAK_GAP_MS,
   quietExtraMs,
   PREV_GRID_MAX_AGE_MS,
   START_LOOK_TIMEOUT_MS,
@@ -48,8 +47,11 @@ import {
   type BackseatMode,
   type BackseatState,
   type BackseatTick,
+  type SpokenLineKind,
   type BackseatTickOutcome,
 } from '../../shared/backseatIpc';
+import { countsTowardEventCap, isBigEvent, isEventTick, pruneEventLines, speakGapVerdict, spokenLineKind } from './eventGate';
+import { createFrameAges, frameAgeProps, noteFrameAge, type FrameAges } from './frameAge';
 import { paths } from '../paths';
 import { loadConfig } from '../configStore';
 import { getCharacter } from '../characterStore';
@@ -191,7 +193,16 @@ interface Session {
   inflight: AbortController | null;
   /** Kind of the in-flight turn, so a user tick knows what it may preempt. */
   inflightKind: BackseatTick['kind'] | null;
+  /** 261213b: capture time of the in-flight turn's grid, and of the grid
+   *  behind the last line said (an event after both is still news). */
+  inflightGridAt: number | null;
+  spokenGridAt: number | null;
   lastSpokeAt: number;
+  /** 261213e: what her last line was (eventGapAfter), and whether the
+   *  in-flight turn is a big event or a control turn (a big event may take
+   *  over from any other look still being written). */
+  lastLineKind: SpokenLineKind;
+  inflightBig: boolean;
   /** Pending clip harvests, keyed by requestId. */
   clips: Map<string, (b64: string | null) => void>;
   /** Set once a clip has been saved for the current moment, so a model that
@@ -215,6 +226,12 @@ interface Session {
    * Carried over a resumed share (RESUME_WINDOW_MS), which is the same sitting.
    */
   unansweredLines: number;
+  /** 261213: when event ticks last produced a line (eventGate.ts cap). */
+  eventLineTimes: number[];
+  /** 261213b: event ticks by fate, for backseat_ended (shape only). */
+  eventStats: { ticks: number; busy: number; refused: number; spoke: number };
+  /** 261213d: how old the newest frame was when each tick arrived (frameAge.ts). */
+  frameAges: FrameAges;
   /**
    * Index into the chat history where this session's verbatim window starts.
    *
@@ -423,7 +440,11 @@ export async function startBackseat(
     },
     inflight: null,
     inflightKind: null,
+    inflightGridAt: null,
+    spokenGridAt: null,
     lastSpokeAt: 0,
+    lastLineKind: 'other',
+    inflightBig: false,
     clips: new Map(),
     clipCooldownUntil: 0,
     lastRememberAt: 0,
@@ -443,6 +464,9 @@ export async function startBackseat(
     firstLineAt: null,
     resumedAfterMs: resumedAfterMs(lastEnded.get(characterId), Date.now()),
     unansweredLines: 0,
+    eventLineTimes: [],
+    eventStats: { ticks: 0, busy: 0, refused: 0, spoke: 0 },
+    frameAges: createFrameAges(),
     watched: new WatchedTally(),
   };
   // A resumed share is the same sitting: a player who was not answering
@@ -610,6 +634,16 @@ async function endBackseatSession(
         // line took (absent when there was none) and how many turns failed.
         ...(s.firstLineAt !== null ? { first_line_ms: s.firstLineAt - s.state.startedAt } : {}),
         failed_turns: s.failedTurns,
+        // 261213b: screen events (loud moment, HUD, hard cut) by fate: sent
+        // up, told to wait (deferred and resent by the renderer, so one event
+        // can count more than once), turned away by the cap or backoff, and
+        // answered with a line.
+        event_ticks: s.eventStats.ticks,
+        event_busy: s.eventStats.busy,
+        event_refused: s.eventStats.refused,
+        event_lines: s.eventStats.spoke,
+        // 261213d: how old the screen was when ticks arrived, by class.
+        ...frameAgeProps(s.frameAges),
         clip_that: s.clipsOffered,
         ...(s.clipFps !== null ? { clip_fps: s.clipFps } : {}),
         clips_saved: s.clipsSaved,
@@ -852,6 +886,10 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
 
   const isUser = tick.kind === 'user';
   const label = tick.kind + (tick.joltReason ? `:${tick.joltReason}` : '');
+  const isEvent = isEventTick(tick);
+  if (isEvent) s.eventStats.ticks++;
+  // 261213e: a player's turn sent without a picture has no frame to age.
+  if (tick.grid) noteFrameAge(s.frameAges, isUser ? 'user' : isEvent ? 'event' : 'other', tick.capturedAt, Date.now());
   // 261103: the player spoke, so the run of lines nobody answered is over.
   if (isUser) s.unansweredLines = 0;
 
@@ -874,15 +912,25 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
   // floor. Everything else respects it: two lines about the same six seconds
   // is worse than one. 261103: the floor grows while nobody answers her
   // (quietExtraMs); the renderer already pushed its idle look back by the
-  // same amount, so in practice this drops jolts, not idle looks.
-  const gapMs = MIN_SPEAK_GAP_MS + quietExtraMs(s.unansweredLines);
-  if (!isUser && Date.now() - s.lastSpokeAt < gapMs) {
-    slog(
-      s,
-      `tick ${label} dropped (spoke ${((Date.now() - s.lastSpokeAt) / 1000).toFixed(1)}s ago, ` +
-        `gap ${(gapMs / 1000).toFixed(0)}s, ${s.unansweredLines} unanswered)`,
-    );
+  // same amount. 261213: event ticks (a loud moment, a HUD event, a hard cut)
+  // wait only the base gap and are capped per minute instead (eventGate.ts).
+  const gap = speakGapVerdict(tick, Date.now(), s.lastSpokeAt, s.unansweredLines, s.eventLineTimes, s.lastLineKind);
+  // 261213b: an event the line already said (or being written) had in view
+  // is not news; the renderer would otherwise come back with it and she
+  // would say the same death twice.
+  const covered =
+    isEvent &&
+    tick.eventAt !== undefined &&
+    Math.max(s.spokenGridAt ?? -Infinity, s.inflight ? (s.inflightGridAt ?? -Infinity) : -Infinity) >= tick.eventAt;
+  if (!gap.ok && gap.busy && covered) {
+    slog(s, `tick ${label} dropped (covered by a line from a newer grid)`);
+    s.eventStats.refused++;
     return 'dropped';
+  }
+  if (!gap.ok) {
+    slog(s, `tick ${label} ${gap.busy ? 'busy' : 'dropped'} (${gap.why})`);
+    if (isEvent) s.eventStats[gap.busy ? 'busy' : 'refused']++;
+    return gap.busy ? 'busy' : 'dropped';
   }
 
   if (s.inflight) {
@@ -893,9 +941,18 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
     // then "what do I do here") got an answer to its first half only. The
     // older line is already in the transcript, so the new turn reads both.
     const newerUserLine = isUser && running === 'user';
-    if (!newerUserLine && PRIORITY[tick.kind] <= PRIORITY[running]) {
-      slog(s, `tick ${label} dropped (${running} turn in flight)`);
-      return 'dropped';
+    // 261213e (QA5 should-fix 3): a big event (a KO or win banner, a loud
+    // moment, a hard cut) takes over from an idle look or a small event look
+    // still being written; its grid already holds what that one was about.
+    const bigOverSmall =
+      isBigEvent(tick) && !covered && (running === 'idle' || (running === 'jolt' && !s.inflightBig));
+    if (!newerUserLine && !bigOverSmall && PRIORITY[tick.kind] <= PRIORITY[running]) {
+      // 261213b: an event may come back once the running turn is done.
+      const busy = isEvent && !covered;
+      if (busy) s.eventStats.busy++;
+      else if (isEvent) s.eventStats.refused++;
+      slog(s, `tick ${label} ${busy ? 'busy' : 'dropped'} (${running} turn in flight${covered ? ', its grid covers this event' : ''})`);
+      return busy ? 'busy' : 'dropped';
     }
     slog(s, `tick ${label} preempts in-flight ${running} turn`);
     s.inflight.abort();
@@ -903,7 +960,7 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
     s.inflightKind = null;
   }
   slog(s, `tick ${label} -> turn`);
-  void dumpGridForDev(tick.kind, tick.grid);
+  if (tick.grid) void dumpGridForDev(tick.kind, tick.grid);
 
   // Claim the turn NOW, before the turn's own awaits (261010). It used to come
   // after the player's line was persisted and the act/control checks ran, so
@@ -915,12 +972,18 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
   const ctrl = new AbortController();
   s.inflight = ctrl;
   s.inflightKind = tick.kind;
+  s.inflightBig = isBigEvent(tick);
+  s.inflightGridAt = tick.grid ? tick.capturedAt : null;
   // 261010: the line will be spoken about 1.5 s from now; warm TTS meanwhile.
   if (requireDeps().isCallActive?.(s.characterId) === true) requireDeps().prewarmSpeech?.();
   const spokeBefore = s.lastSpokeAt;
   try {
     await prepareAndRunTurn(s, tick, ctrl, { isUser, label, acting });
-    if (s.lastSpokeAt !== spokeBefore) return 'spoke';
+    if (s.lastSpokeAt !== spokeBefore) {
+      if (countsTowardEventCap(tick)) s.eventLineTimes = [...pruneEventLines(s.eventLineTimes, Date.now()), Date.now()];
+      if (isEvent) s.eventStats.spoke++;
+      return 'spoke';
+    }
     return ctrl.signal.aborted || s.inflight !== ctrl ? 'aborted' : 'silent';
   } catch (err) {
     const e = err as { name?: string; message?: string };
@@ -1274,17 +1337,30 @@ async function runTurn(
   // change the message array's shape every tick and invalidate the entire
   // prefix to save 396 tokens.
   const prevAge = s.prevGrid ? Date.now() - s.prevGrid.at : Infinity;
-  const prev = prevAge <= PREV_GRID_MAX_AGE_MS ? s.prevGrid : null;
+  // 261213b (QA2 R2): not on a switch. The previous look is the screen the
+  // player just left; shown first, it had her talking about the chat app
+  // after an alt-tab back to the game.
+  // 261213e (QA5 should-fix 6): not on an event look either. Its own grid
+  // already runs from about 6 s before the trigger to now, so the change is
+  // in it; the previous look is usually tens of seconds older and was 396
+  // tokens on every one of the most frequent paid calls.
+  const prev =
+    prevAge <= PREV_GRID_MAX_AGE_MS && tick.joltReason !== 'switch' && !isEventTick(tick) ? s.prevGrid : null;
 
   const baseNote = opts.noteOverride ?? tickNote({
     kind: tick.kind,
     joltReason: tick.joltReason,
     sinceSwitchS: tick.sinceSwitchS,
+    fastSwitch: tick.fastSwitch,
+    ...(tick.eventBig ? { eventBig: true } : {}),
     secondsSinceLastLine: s.lastSpokeAt ? (Date.now() - s.lastSpokeAt) / 1000 : null,
     sourceName: s.state.sourceName,
     transcript: tick.transcript,
     shareLabel: tick.shareLabel,
     frameAges: tick.frameAges,
+    ...(tick.gridNow && tick.kind !== 'idle' ? { nowImage: true } : {}),
+    // 261213e (QA5 must-fix 1): the player's turn came with no picture.
+    ...(!tick.grid ? { noScreen: true } : {}),
     secondsSincePrevGrid: prev ? prevAge / 1000 : undefined,
     recentOpeners: recentOpeners(history.filter((m) => m.role === 'companion').map((m) => m.text)),
     ...(tick.kind === 'start' && s.resumedAfterMs !== null ? { resumedAfterS: s.resumedAfterMs / 1000 } : {}),
@@ -1295,9 +1371,12 @@ async function runTurn(
     type: 'image',
     source: { type: 'base64', media_type: 'image/jpeg', data },
   });
+  // 261213d: the player's, event and opening looks carry it (idle ones do not).
+  const nowImage = tick.gridNow && tick.kind !== 'idle' ? tick.gridNow : null;
   const content: unknown[] = [
     ...(prev ? [image(strip(prev.data))] : []),
-    image(strip(tick.grid)),
+    ...(tick.grid ? [image(strip(tick.grid))] : []),
+    ...(nowImage ? [{ type: 'text', text: 'Their screen right now:' }, image(strip(nowImage))] : []),
     {
       type: 'text',
       text: `${tick.kind === 'user' ? `${note}\n\n${tick.text ?? ''}` : note}\n${clockTailNote()}`,
@@ -1329,9 +1408,10 @@ async function runTurn(
     if (!parts.length) return;
     leadSpoken = true;
     s.lastSpokeAt = Date.now();
+    s.lastLineKind = spokenLineKind(tick);
     if (tick.kind !== 'user') s.unansweredLines += 1;
     slog(s, `turn ${tick.kind}: said ${parts.length} line(s) before the lookup`);
-    leadEmit = emitCompanionLines(s, parts, voiceCall, null, undefined, { turnTag, ambientCapturedAt });
+    leadEmit = emitCompanionLines(s, parts, voiceCall, null, undefined, { turnTag, ambientCapturedAt, kind: spokenLineKind(tick) });
   };
   const streamed: Anthropic.Messages.ContentBlock[] = [];
   const webSearchOffered = tools.some((t) => t.name === 'web_search');
@@ -1458,7 +1538,10 @@ async function runTurn(
     }
     slog(
       s,
-      `turn ${tick.kind}: NO LINE despite always-speak` +
+      // 261213c: a HUD look may pass on something routine (tickNote).
+      (tick.kind === 'jolt' && tick.joltReason === 'hud'
+        ? `turn jolt: hud change was routine, no line`
+        : `turn ${tick.kind}: NO LINE despite always-speak`) +
         (replyText
           ? ` ("${replyText.slice(0, 60)}")`
           : ` (empty reply: ${res.content.map((b) => (b.type === 'tool_use' ? `tool_use ${b.name}` : b.type)).join(', ') || 'no blocks'})`),
@@ -1487,10 +1570,12 @@ async function runTurn(
   }
 
   s.lastSpokeAt = Date.now();
+  s.lastLineKind = spokenLineKind(tick);
   // What the companion was looking at when it wrote this line, for the next
   // turn to compare against. Set only on a turn that produced a line, so the
   // prompt's "what you were looking at when you last spoke" stays true.
   if (tick.gridSmall) s.prevGrid = { data: tick.gridSmall, at: tick.capturedAt };
+  if (tick.grid) s.spokenGridAt = tick.capturedAt;
   // The note-leak gate (260807, see noteLeak.ts): on a remember() turn the
   // text block can slip into scratchpad register ("character note: ...",
   // "remember sei's ...") and everything here is spoken verbatim. The tool
@@ -1531,7 +1616,7 @@ async function runTurn(
     voiceCall,
     clip,
     offer ? { index: parts.length - 1, id: offer.id } : undefined,
-    { turnTag, ambientCapturedAt, ...(queries.length ? { lookup: { queries } } : {}) },
+    { turnTag, ambientCapturedAt, kind: spokenLineKind(tick), ...(queries.length ? { lookup: { queries } } : {}) },
   );
 }
 
@@ -1587,6 +1672,8 @@ function emitCompanionLines(
     lookup?: { queries: string[] };
     /** 261010: set on a line she said on her own; see SpokenLineContext. */
     ambientCapturedAt?: number;
+    /** 261213e: what kind of line this is, for the renderer's event gap. */
+    kind?: SpokenLineKind;
   } = {},
 ): Promise<void> {
   return (async () => {
@@ -1646,6 +1733,7 @@ function emitCompanionLines(
         ...(clip && i === parts.length - 1 ? { clipPath: clip.path } : {}),
         // 261103: the renderer pushes its next idle look back by this much.
         ...(quiet > 0 ? { quietExtraMs: quiet } : {}),
+        ...(opts.kind && opts.kind !== 'other' ? { kind: opts.kind } : {}),
       };
       s.state.lines.push(line);
       while (s.state.lines.length > LINE_TAIL) s.state.lines.shift();
@@ -1688,7 +1776,8 @@ async function beginControl(
         .filter((t) => t && !isSilenceFiller(t));
       if (!parts.length) return;
       s.lastSpokeAt = Date.now();
-      void emitCompanionLines(s, parts, requireDeps().isCallActive?.(s.characterId) === true, null);
+      s.lastLineKind = 'reply';
+      void emitCompanionLines(s, parts, requireDeps().isCallActive?.(s.characterId) === true, null, undefined, { kind: 'reply' });
     },
     onEnd: (outcome, g) => void runControlEvent(s, g, outcome),
   });
@@ -1753,6 +1842,7 @@ async function runControlEvent(s: Session, goal: string, outcome: ActOutcome): P
   const ctrl = new AbortController();
   s.inflight = ctrl;
   s.inflightKind = 'jolt';
+  s.inflightBig = true;
   try {
     await runTurn(s, tick, ctrl, { noteOverride: note });
   } catch (err) {

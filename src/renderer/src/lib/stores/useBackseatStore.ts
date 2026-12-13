@@ -437,7 +437,7 @@ export const useBackseatStore = create<BackseatStore>((set, get) => {
     // imminent.)
     // 261103: a companion line carries main's backoff (quietExtraMs); the
     // player's own line carries none, which resets it here as it does in main.
-    offLine = sei.onBackseatLine?.((l) => capture?.noteSpoke(l.quietExtraMs ?? 0)) ?? null;
+    offLine = sei.onBackseatLine?.((l) => capture?.noteSpoke(l.quietExtraMs ?? 0, l.kind)) ?? null;
   } catch {
     /* preload without the backseat bridge — refresh() still reconciles */
   }

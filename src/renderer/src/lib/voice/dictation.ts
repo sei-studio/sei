@@ -738,6 +738,11 @@ export async function createDictation(opts: {
   /** The provisional barge-in was not speech. Bring playback back up. Only ever
    * fires after onBargeSuspect and never after onBargeIn. */
   onBargeAbort?: (reason: BargeAbortReason) => void;
+  /** 261213c: an utterance closed and nothing was delivered from it (no
+   *  text, speaker echo, no voice under a duck): the mic heard something
+   *  that was not the player talking. The screen companion uses it to stop
+   *  waiting on a mic that keeps opening with no words (playerFloor.ts). */
+  onNoWords?: () => void;
   /** Fires true when the player's live mic speech opens and false when it ends —
    * drives the "you're talking" ring on the caller's own avatar (same lit ring
    * the companions get while speaking). Edge-emitted, so it only fires on change. */
@@ -1304,16 +1309,22 @@ export async function createDictation(opts: {
           // her, so it is not sent to her as their turn either ("Thank you."
           // from a cough used to cut her and then arrive as the reply prompt).
           if (text) console.log(`[sei/voice] barge: dropped, not an interrupt — "${text.slice(0, 80)}"`);
+          opts.onNoWords?.();
           return;
         }
       }
-      if (!text) return;
+      if (!text) {
+        opts.onNoWords?.();
+        return;
+      }
       if (echo) {
         console.log(`[sei/voice] echo-gate: dropped speaker echo — "${text.slice(0, 80)}"`);
+        opts.onNoWords?.();
         return;
       }
       if (barge && !barge.voiced) {
         console.log(`[sei/voice] barge: dropped, no voice after the duck — "${text.slice(0, 80)}"`);
+        opts.onNoWords?.();
         return;
       }
       // A barge decided without its transcript (its wait ran out, a newer duck
