@@ -18,7 +18,7 @@
 //   no answer within WORLD_ANSWER_WAIT_MS -> end as before
 // and a pause that never ends is cut at WORLD_PAUSE_MAX_MS.
 //
-// Helper 0.3.6+ also pings the body link from its wall-clock heartbeat while
+// Helper 0.3.7+ also pings the body link from its wall-clock heartbeat while
 // the body lives ({kind:'alive', paused}), so the link never goes silent
 // during a pause and the pause is reported directly. With such a helper a
 // silent link means the body (or the world) is gone, never a pause.
@@ -49,7 +49,7 @@ export function createWorldPause(opts = {}) {
   let source = null
   let pausedMs = 0
   let pauses = 0
-  /** the helper pings from wall-clock time (0.3.6+) */
+  /** the helper pings from wall-clock time (0.3.7+) */
   let pings = false
 
   function startPause(at, from) {
@@ -71,7 +71,7 @@ export function createWorldPause(opts = {}) {
       answer = { open: msg?.open === true, paused: msg?.paused === true, at: now() }
     },
     /**
-     * A wall-clock ping from the helper (0.3.6+), `paused` = the server is
+     * A wall-clock ping from the helper (0.3.7+), `paused` = the server is
      * paused. Returns 'hold' / 'release' on an edge, else null.
      */
     notePing({ paused }) {

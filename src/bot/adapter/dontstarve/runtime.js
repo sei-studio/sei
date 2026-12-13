@@ -42,7 +42,7 @@ import { EventEmitter } from 'node:events'
 import { createDontStarveAdapter } from './index.js'
 import { classifyConnectError } from './errors.js'
 import { createObservationState, createHandleRegistry, CMD_HOLD_MS, CMD_RESULT_TIMEOUT_MS, HEARTBEAT_LOSS_MS } from './protocol.js'
-import { modHasCaps } from './modVersion.js'
+import { modHasCaps, modVersionAtLeast, ALIVE_PING_MIN_MOD } from './modVersion.js'
 import { isDarknessHit } from './darkness.js'
 import { createRespawnPolicy, describeDeathCause, sanitizeDeathCause, MAX_RESPAWNS, QUICK_DEATH_MS } from './respawn.js'
 import { createWorldPause } from './worldPause.js'
@@ -617,10 +617,12 @@ export async function createRuntime(config, hooks) {
   // after the death, but the hit before it (5-11 s earlier) names it.
   let _lastDarkHitAt = 0
   link.events.on('caughtup', () => { _catchups += 1; postLives() })
-  // 261213, helper 0.3.6+: the wall-clock heartbeat pings the body link while
-  // the body lives, with the server's pause state.
+  // 261213, helper 0.3.7+ (ALIVE_PING_MIN_MOD): the wall-clock heartbeat
+  // pings the body link while the body lives, with the server's pause state.
+  // Gated on the version the body reported, so nothing else can switch the
+  // watchdog to "silence = gone".
   link.events.on('alive', (ev) => {
-    if (_stopped || !_spawned) return
+    if (_stopped || !_spawned || !modVersionAtLeast(link.modVersion, ALIVE_PING_MIN_MOD)) return
     const edge = worldPause.notePing({ paused: ev?.paused === true })
     if (edge === 'hold') holdBrain(true)
     else if (edge === 'release') holdBrain(false)

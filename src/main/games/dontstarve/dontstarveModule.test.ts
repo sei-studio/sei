@@ -58,7 +58,7 @@ describe('dontstarve GameModule', () => {
     watcher.handleHello({ session: 'SESS', players: [{ userid: 'KU_1', name: 'Steve' }] });
     await mod.setSummonOffer('c1', { port: 5000, token: 'tok-12345678' });
     const r = watcher.handleHello({ session: 'SESS', players: [{ userid: 'KU_1', name: 'Steve' }] });
-    expect(r.summon).toEqual({ token: 'tok-12345678', botPort: 5000, name: 'Marv the Bold', prefab: 'wortox', nearUserid: 'KU_1', announce: true, shardFollow: true });
+    expect(r.summon).toEqual({ token: 'tok-12345678', botPort: 5000, name: 'Marv the Bold', prefab: 'wortox', nearUserid: 'KU_1', announce: true, shardFollow: true, alivePings: true });
     // Unknown character / no pick: Wilson under the fallback name.
     await mod.setSummonOffer('zz', { port: 5001, token: 'tok-abcdefgh' });
     expect(watcher.handleHello({ session: 'SESS' }).summon).toMatchObject({ name: 'Sei', prefab: 'wilson', botPort: 5001 });

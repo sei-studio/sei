@@ -71,7 +71,7 @@ export const DstHeartbeatSchema = z.object({
   /** GUID of the live companion body, when one is spawned. */
   bot: z.number().optional(),
   /**
-   * 261213 (helper 0.3.6+): the server is paused (autopause: the host's Esc
+   * 261213 (helper 0.3.7+): the server is paused (autopause: the host's Esc
    * menu, map or status screens). The heartbeat runs on wall-clock time and
    * keeps beating; the body's sim-time link to the bot does not.
    */
@@ -82,7 +82,7 @@ export type DstHeartbeat = z.infer<typeof DstHeartbeatSchema>;
 /**
  * 261213: main's answer to the runtime's {type:'dst-world-query'}, sent when
  * the body's link has gone silent: does the world still heartbeat (a paused
- * game) or not (a closed world)? `paused` only from helper 0.3.6+.
+ * game) or not (a closed world)? `paused` only from helper 0.3.7+.
  */
 /**
  * 261213: the paused-world notice (ERROR_COPY.DST_WORLD_PAUSED). MIRROR of
@@ -149,6 +149,14 @@ export const DstSummonOfferSchema = z.object({
    * older Sei leaves it out and the body stays where it is, as before.
    */
   shardFollow: z.boolean().optional(),
+  /**
+   * 261213 (T684): this Sei understands the helper's wall-clock 'alive'
+   * pings, so the helper (0.3.7+) pings the body's link from its heartbeat
+   * with the server's pause state while the body lives. An older Sei leaves
+   * it out: pings would keep its link fresh through a pause and it would
+   * never hold the brain.
+   */
+  alivePings: z.boolean().optional(),
   /**
    * 261212 review: a follow is never handed back to the shard the host just
    * left (that shard can still list the host while they fade out at the

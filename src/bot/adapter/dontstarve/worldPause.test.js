@@ -118,7 +118,7 @@ describe('createWorldPause', () => {
     expect(wp.tick({ gap: 999_999, limit: LIMIT })).toEqual({ end: 'pause_cap' })
   })
 
-  describe('helper 0.3.6+ wall-clock pings', () => {
+  describe('helper 0.3.7+ wall-clock pings', () => {
     it('hold and release on the ping edges, counted as pauses', () => {
       const c = clock()
       const wp = createWorldPause({ now: c.now })

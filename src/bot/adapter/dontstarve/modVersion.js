@@ -38,6 +38,14 @@ export const GHOST_REVIVE_MIN_MOD = '0.3.4'
  */
 export const STATIONS_MIN_MOD = '0.3.5'
 
+/**
+ * Mod 0.3.7 (261213, T684): while the body lives, the wall-clock heartbeat
+ * pings its link ({kind:'alive', paused}) when the offer asked for it, so a
+ * paused server is reported directly and a silent link means the body or
+ * the world is gone.
+ */
+export const ALIVE_PING_MIN_MOD = '0.3.7'
+
 /** Does this mod run the 0.3.0 capability set (see CAPS_MIN_MOD)? */
 export function modHasCaps(version) {
   return modVersionAtLeast(version, CAPS_MIN_MOD)

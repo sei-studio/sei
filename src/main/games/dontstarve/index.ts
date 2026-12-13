@@ -314,6 +314,7 @@ export function createDontStarveGameModule(overrides: Partial<DstModuleDeps> = {
         nearUserid: near?.userid ?? '',
         announce: true,
         shardFollow: true,
+        alivePings: true,
         ...(strict ? { strict: true } : {}),
         ...(listen.carry?.length ? { carry: listen.carry } : {}),
         ...(listen.migrate && listen.fromShard ? { avoidShard: listen.fromShard, avoidUntil: Date.now() + MIGRATE_AVOID_FROM_MS } : {}),

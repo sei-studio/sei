@@ -225,11 +225,15 @@ describe('createRuntime + fake mod', () => {
       expect(h.brain.setWorldHold.mock.calls[1]).toEqual([true, { abort: true }])
     }, 10_000)
 
-    it("helper 0.3.6+ pings: 'alive' paused holds at once, and a silent link with pings means the body is gone", async () => {
+    it("helper 0.3.7+ pings: 'alive' paused holds at once, and a silent link with pings means the body is gone", async () => {
       const { h, bind } = pauseHooks(() => ({ open: true }))
       const rt = await createRuntime(dstConfig({ heartbeat_loss_ms: 1200 }), h)
       bind(rt); cleanup.push(() => rt.stop())
-      const { mod } = await bringLive(h)
+      const { port, token } = h.postPortMessage.mock.calls[0][0]
+      const mod = createFakeMod({ botPort: port, token, modVersion: '0.3.7' })
+      cleanup.push(() => mod.stop())
+      await mod.start()
+      await waitFor(() => h.onConnected.mock.calls.length === 1)
       await mod.event('alive', { paused: true })
       await waitFor(() => h.brain.setWorldHold.mock.calls.length === 1)
       expect(rt.worldHeld).toBe(true)
@@ -241,6 +245,16 @@ describe('createRuntime + fake mod', () => {
       await waitFor(() => h.onError.mock.calls.length === 1, 6_000)
       expect(h.onError.mock.calls[0][0]).toMatchObject({ error: 'GAME_WORLD_NOT_OPEN', endReason: 'world_closed' })
     }, 10_000)
+
+    it("an older helper's 'alive' is ignored (the version gate)", async () => {
+      const { h, bind } = pauseHooks(() => ({ open: true }))
+      const rt = await createRuntime(dstConfig({ heartbeat_loss_ms: 1200 }), h)
+      bind(rt); cleanup.push(() => rt.stop())
+      const { mod } = await bringLive(h) // no version: legacy
+      await mod.event('alive', { paused: true })
+      await sleep(100)
+      expect(h.brain.setWorldHold).not.toHaveBeenCalled()
+    })
   })
 
   it('an older helper\'s cause-less death right after a darkness hit is reported as the darkness', async () => {

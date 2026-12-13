@@ -53,7 +53,10 @@ is true on each). Each shard lists only the players on it. `q`:
 `bot` is the GUID of the live companion body when one exists. `shard`
 (`TheShard:GetShardId()`) and `mastershard` (`TheWorld.ismastershard`) are
 0.3.1+; older helpers send neither and main tells the shards apart by
-`caves`. A heartbeat from any shard inside 6 s = the world is `open`
+`caves`. `paused` (0.3.7+, `TheNet:IsServerPaused()`) is true while the
+server is paused, autopause included (the host's pause menu, the map);
+absent when the build cannot say. The heartbeat runs on the wall clock, so
+it keeps beating through a pause while the body's channels (sim time) stop. A heartbeat from any shard inside 6 s = the world is `open`
 (`WorldState.dontstarve`); nothing for longer = `closed`. Main keeps one
 heartbeat per shard and merges them (players from all, world facts from the
 shard the first player is on).
@@ -79,6 +82,11 @@ helper on a secondary shard also refuses such an offer itself with
 The mod then configures its link (`sei/net.lua`) with `botPort` + `token`,
 spawns `prefab` beside `nearUserid` (or the first player), and starts the
 three channels below. A second summon while a body is live re-summons.
+
+`alivePings: true` (helper 0.3.7+, 261213; the app sets it on every
+summon): while the body lives, every heartbeat also posts the `alive` event
+to the body's link with the pause state, so Sei can tell a paused world
+from a closed one. An older app leaves it out and gets no pings.
 
 Fields added for the follow across shards (helper 0.3.4+, 261212; an older
 helper ignores them):
@@ -221,6 +229,7 @@ result is `replaced by <kind>`). Every slotted command has a deadline
 | `spawnfailed` | `reason` |
 | `despawned` | `reason`; 0.3.4+ on a follow: `migrate` = `{userid, name, worldid, from}` (the host and the shard they left for) and `carry` (records, see section 1) |
 | `caughtup` | 0.3.4+: `player`, `userid`, `dist`, `why` (`far` / `stuck`): the body was put back near the player it follows (sei/leader.lua). Never while an order, a fight, sleep, a flee or a survival reflex (running away, walking to a light, warming at a fire) holds her. The app starts a brain turn for the first catch-up in 3 minutes only |
+| `alive` | 0.3.7+, only for an offer with `alivePings`: `paused` (the server's pause state). Sent from the wall-clock heartbeat every 2 s while the body lives, so the link never goes quiet during a pause; when the bot is gone the failed posts count toward the dead-link removal like any other |
 | `leaderghost` | 0.3.4+: `player`, `userid`, `ghost` (the player it follows turned into a ghost, or came back) |
 | `result` | `id`, `ok`, `text` (answers a command) |
 | `chat` | `userid`, `name`, `prefab`, `text`, `whisper` (player chat via `Networking_Say`; the body's own lines are skipped) |

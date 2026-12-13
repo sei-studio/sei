@@ -1,7 +1,7 @@
 /**
  * 261213 (T684): the runtime's world query. Its body link went silent; main
  * answers from the watcher's heartbeat: fresh = open (a paused game), stale =
- * closed. `paused` passes through from helper 0.3.6+.
+ * closed. `paused` passes through from helper 0.3.7+.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { handleDstPortMessage } from './listenGlue';
