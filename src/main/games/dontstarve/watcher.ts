@@ -164,7 +164,10 @@ export function createDstWatcher(opts: DstWatcherOptions = {}): DstWatcher {
     }
     const host = players[0];
     const primary = (host && fresh.find((s) => s.hb.players.some((p) => p.userid === host.userid && p.name === host.name))) || fresh[0];
-    return { hb: { ...primary.hb, players }, at: Math.max(...fresh.map((s) => s.at)) };
+    // 261213: the body is on whichever shard reports it (the world query
+    // asks whether it still exists), not only on the primary.
+    const bot = primary.hb.bot ?? fresh.find((s) => s.hb.bot != null)?.hb.bot;
+    return { hb: { ...primary.hb, players, ...(bot != null ? { bot } : {}) }, at: Math.max(...fresh.map((s) => s.at)) };
   }
 
   function compute(): DstWorldState {

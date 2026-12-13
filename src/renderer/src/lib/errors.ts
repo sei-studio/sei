@@ -113,6 +113,7 @@ export const ERROR_COPY: Record<ErrorClass, string> = {
   // src/bot/adapter/dontstarve/respawn.js (runtime.test.js pins the two).
   DST_DIED_TOO_OFTEN: "Your companion died again after coming back 3 times this session, so Sei stopped bringing them back. Press Play to summon them again when you're ready.",
   DST_DANGEROUS_SPOT: "Your companion died right after coming back, twice in a row, so Sei stopped bringing them back. Move somewhere safer (near a fire at night), then press Play.",
+  DST_WORLD_PAUSED: "Your Don't Starve Together game seems to be paused. Close the pause menu or the map, then press Play again.",
   DST_ONE_COMPANION: "Don't Starve Together fits one companion at a time. Disconnect the companion already in your world, then press Play.",
   // Stardew Valley (game-adapters M1, 260908).
   STARDEW_FARMHAND_NO_MOD: "Someone in your farm doesn't have the Sei companion mod, so your companion can't appear for them. Ask them to install it, or play without them for now.",

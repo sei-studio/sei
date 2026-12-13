@@ -87,6 +87,10 @@ describe('sessionEndProps', () => {
 });
 
 describe('isSessionFailure', () => {
+  it("261213: a game left paused past the cap (world_paused) is not a failure", () => {
+    expect(isSessionFailure({ kind: 'error', characterId: id, error: 'DST_WORLD_PAUSED', message: '', endReason: 'world_paused' })).toBe(false);
+    expect(sessionEndProps({ kind: 'error', characterId: id, error: 'DST_WORLD_PAUSED', message: '', endReason: 'world_paused' }).reason).toBe('world_paused');
+  });
   it('is true only for terminal errors', () => {
     expect(isSessionFailure({ kind: 'error', characterId: id, error: 'BOT_CRASH', message: '' })).toBe(true);
     expect(

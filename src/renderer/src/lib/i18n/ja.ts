@@ -1914,6 +1914,8 @@ export const JA: Record<string, string> = {
   "Your companion's survivor died in the Constant. Press Play to summon them again.": "コンパニオンのキャラクターがConstantで力尽きました。「プレイ」を押すともう一度召喚できます。",
   "Your companion died again after coming back 3 times this session, so Sei stopped bringing them back. Press Play to summon them again when you're ready.": "コンパニオンがこのセッションで3回復活したあと、また力尽きたため、Seiはそれ以上復活させるのをやめました。準備ができたら「プレイ」を押してもう一度召喚してください。",
   "Your companion died right after coming back, twice in a row, so Sei stopped bringing them back. Move somewhere safer (near a fire at night), then press Play.": "コンパニオンが復活直後に2回続けて力尽きたため、Seiはそれ以上復活させるのをやめました。もっと安全な場所（夜は火のそば）に移動してから「プレイ」を押してください。",
+  "Your Don't Starve Together game seems to be paused. Close the pause menu or the map, then press Play again.":
+    "Don't Starve Togetherが一時停止しているようです。ポーズメニューかマップを閉じてから、もう一度「プレイ」を押してください。",
   // ── stardew ──
   "Stardew Valley": "Stardew Valley",
   "Checking your Stardew Valley install...": "Stardew Valleyのインストールを確認中…",

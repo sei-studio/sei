@@ -131,7 +131,12 @@ export class App {
           onChat: rec('onChat'), onAttacked: rec('onAttacked'), onSpawn: rec('onSpawn'), onPlayerJoined: rec('onPlayerJoined'),
           onPlayerLeft: rec('onPlayerLeft'), onDying: rec('onDying'), onDeath: rec('onDeath'), onIdleNudge: rec('onIdleNudge'),
         });
-        return { stop: async () => {}, setCompanions: () => {} };
+        // 261213: the world-pause hold (runtime.js holdBrain), recorded like a handler call.
+        return {
+          stop: async () => {},
+          setCompanions: () => {},
+          setWorldHold: (held: boolean, o?: { abort?: boolean }) => { s.brain.push({ kind: 'setWorldHold', evt: { held, abort: o?.abort === true }, at: Date.now() }); },
+        };
       },
       onBrainReady: () => {}, onBrainLost: () => {},
       onConnected: () => tag('onConnected'),
@@ -150,7 +155,7 @@ export class App {
       },
     };
     s.rt = await createRuntime(config, hooks);
-    for (const kind of ['spawned', 'spawnfailed', 'despawned', 'death', 'attacked', 'survival', 'moderror', 'hostmigrating', 'bodymoved', 'bodydied', 'caughtup', 'leaderghost', 'actionfailed', 'result']) {
+    for (const kind of ['spawned', 'spawnfailed', 'despawned', 'death', 'attacked', 'survival', 'moderror', 'hostmigrating', 'bodymoved', 'bodydied', 'caughtup', 'leaderghost', 'actionfailed', 'result', 'alive']) {
       s.rt.link.events.on(kind, (ev: any) => s.modEvents.push({ kind, ev, at: Date.now() }));
     }
     this.sessions.set('c1', s);

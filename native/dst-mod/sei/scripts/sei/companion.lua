@@ -72,6 +72,8 @@ function Companion.Summon(offer)
         -- 261212: Sei re-summons her beside the host on the other
         -- shard when the host she follows takes stairs or a sinkhole.
         shardFollow = offer.shardFollow == true,
+        -- 261213 (0.3.7): this Sei reads wall-clock 'alive' pings (modmain).
+        alivePings = offer.alivePings == true,
     }
     Companion.inst = inst
     -- What the body carried on the shard it came from (a follow).

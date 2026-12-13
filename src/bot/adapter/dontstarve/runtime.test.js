@@ -24,7 +24,7 @@ function dstConfig(overrides = {}) {
 }
 
 function hooks(extra = {}) {
-  const brain = { stop: vi.fn(async () => {}), setCompanions: vi.fn() }
+  const brain = { stop: vi.fn(async () => {}), setCompanions: vi.fn(), setWorldHold: vi.fn() }
   const h = {
     logger: quiet,
     summonDeadlineAt: Date.now() + 30_000,
@@ -130,9 +130,9 @@ describe('createRuntime + fake mod', () => {
     expect(h.createBrain).not.toHaveBeenCalled()
   }, 10_000)
 
-  it('treats heartbeat loss after spawn as the world closing (GAME_WORLD_NOT_OPEN)', async () => {
+  it('treats heartbeat loss after spawn as the world closing (GAME_WORLD_NOT_OPEN) when main never answers', async () => {
     const h = hooks()
-    const rt = await createRuntime(dstConfig({ heartbeat_loss_ms: 1200 }), h)
+    const rt = await createRuntime(dstConfig({ heartbeat_loss_ms: 1200, world_answer_wait_ms: 300 }), h)
     cleanup.push(() => rt.stop())
     const { port, token } = h.postPortMessage.mock.calls[0][0]
     const mod = createFakeMod({ botPort: port, token })
@@ -145,7 +145,144 @@ describe('createRuntime + fake mod', () => {
     // 261107: the player closing the world, so main runs the "next time" check.
     expect(h.onError.mock.calls[0][0].endReason).toBe('world_closed')
     expect(h.onDisconnected).toHaveBeenCalledWith({ reason: 'heartbeat lost', willRetry: false })
+    expect(h.onDisconnected).toHaveBeenCalledTimes(1)
     expect(h.brain.stop).toHaveBeenCalled()
+    // 261213: it asked main first, and never held the brain.
+    expect(h.postPortMessage.mock.calls.some((c) => c[0]?.type === 'dst-world-query')).toBe(true)
+    expect(h.brain.setWorldHold).not.toHaveBeenCalled()
+  }, 10_000)
+
+  // 261213 (T684): DST autopause froze the body's link while the world still
+  // beat to main; the session ended every ~12 s and main rejoined.
+  describe('world pause (silent link, world still beating)', () => {
+    /** hooks whose main answers every world query with `answer`. */
+    function pauseHooks(answer) {
+      let rt = null
+      const h = hooks({
+        onWorldHold: vi.fn(),
+        postPortMessage: vi.fn((m) => {
+          if (m?.type === 'dst-world-query' && rt) setTimeout(() => rt.handlePortMessage({ type: 'dst-world', ...answer() }), 5)
+        }),
+      })
+      return { h, bind: (r) => { rt = r } }
+    }
+    const sessions = (h) => h.postPortMessage.mock.calls.map((c) => c[0]).filter((m) => m?.type === 'dst-session')
+
+    it('a closed world (main says not open) still ends as world_closed, link-silent when the body never talked', async () => {
+      const { h, bind } = pauseHooks(() => ({ open: false }))
+      const rt = await createRuntime(dstConfig({ heartbeat_loss_ms: 1200, world_answer_wait_ms: 3000 }), h)
+      bind(rt); cleanup.push(() => rt.stop())
+      const { mod } = await bringLive(h)
+      mod.silence(true)
+      await waitFor(() => h.onError.mock.calls.length === 1, 6_000)
+      expect(h.onError.mock.calls[0][0]).toMatchObject({ error: 'GAME_WORLD_NOT_OPEN', endReason: 'world_closed', linkSilent: true })
+      expect(h.brain.setWorldHold).not.toHaveBeenCalled()
+      expect(sessions(h).at(-1)).toMatchObject({ linkActive: false, pauses: 0 })
+    }, 10_000)
+
+    it('a world that still beats holds the brain, keeps the body, and releases when the link is back', async () => {
+      const { h, bind } = pauseHooks(() => ({ open: true }))
+      const rt = await createRuntime(dstConfig({ heartbeat_loss_ms: 1200 }), h)
+      bind(rt); cleanup.push(() => rt.stop())
+      const { mod } = await bringLive(h)
+      await sleep(1_300) // the body talks for a while: a real session
+      mod.silence(true)
+      await waitFor(() => h.brain.setWorldHold.mock.calls.length === 1, 5_000)
+      expect(h.brain.setWorldHold).toHaveBeenCalledWith(true)
+      expect(rt.worldHeld).toBe(true)
+      // Well past the old 10 s-style loss limit (here 1.2 s) and the answer wait: still live.
+      await sleep(2_500)
+      expect(h.onError).not.toHaveBeenCalled()
+      expect(h.brain.stop).not.toHaveBeenCalled()
+      mod.silence(false)
+      await waitFor(() => h.brain.setWorldHold.mock.calls.length === 2, 4_000)
+      expect(h.brain.setWorldHold).toHaveBeenLastCalledWith(false)
+      expect(rt.worldHeld).toBe(false)
+      const last = sessions(h).at(-1)
+      expect(last).toMatchObject({ linkActive: true, pauses: 1 })
+      expect(last.pausedMs).toBeGreaterThanOrEqual(2_500)
+      expect(h.onError).not.toHaveBeenCalled()
+    }, 15_000)
+
+    it('a pause past the cap ends the session as DST_WORLD_PAUSED (world_paused, no rejoin)', async () => {
+      const { h, bind } = pauseHooks(() => ({ open: true }))
+      const rt = await createRuntime(dstConfig({ heartbeat_loss_ms: 1200, world_pause_max_ms: 1500 }), h)
+      bind(rt); cleanup.push(() => rt.stop())
+      const { mod } = await bringLive(h)
+      mod.silence(true)
+      await waitFor(() => h.onError.mock.calls.length === 1, 8_000)
+      expect(h.onError.mock.calls[0][0]).toMatchObject({ error: 'DST_WORLD_PAUSED', endReason: 'world_paused' })
+      expect(h.onDisconnected).toHaveBeenCalledWith({ reason: 'world paused', willRetry: false })
+      expect(h.onDisconnected).toHaveBeenCalledTimes(1)
+      expect(h.brain.stop).toHaveBeenCalled()
+    }, 12_000)
+
+    it('a long hold also aborts the dispatch in flight', async () => {
+      const { h, bind } = pauseHooks(() => ({ open: true }))
+      const rt = await createRuntime(dstConfig({ heartbeat_loss_ms: 1200, world_hold_abort_ms: 300 }), h)
+      bind(rt); cleanup.push(() => rt.stop())
+      const { mod } = await bringLive(h)
+      mod.silence(true)
+      await waitFor(() => h.brain.setWorldHold.mock.calls.length === 2, 6_000)
+      expect(h.brain.setWorldHold.mock.calls[0]).toEqual([true])
+      expect(h.brain.setWorldHold.mock.calls[1]).toEqual([true, { abort: true }])
+    }, 10_000)
+
+    it("helper 0.3.7+ pings: 'alive' paused holds at once, and a silent link with pings means the body is gone", async () => {
+      const { h, bind } = pauseHooks(() => ({ open: true }))
+      const rt = await createRuntime(dstConfig({ heartbeat_loss_ms: 1200 }), h)
+      bind(rt); cleanup.push(() => rt.stop())
+      const { port, token } = h.postPortMessage.mock.calls[0][0]
+      const mod = createFakeMod({ botPort: port, token, modVersion: '0.3.7' })
+      cleanup.push(() => mod.stop())
+      await mod.start()
+      await waitFor(() => h.onConnected.mock.calls.length === 1)
+      await mod.event('alive', { paused: true })
+      await waitFor(() => h.brain.setWorldHold.mock.calls.length === 1)
+      expect(rt.worldHeld).toBe(true)
+      await mod.event('alive', { paused: false })
+      await waitFor(() => h.brain.setWorldHold.mock.calls.length === 2)
+      expect(rt.worldHeld).toBe(false)
+      // Pings stop too (the world closed): ends even though main says open.
+      mod.silence(true)
+      await waitFor(() => h.onError.mock.calls.length === 1, 6_000)
+      expect(h.onError.mock.calls[0][0]).toMatchObject({ error: 'GAME_WORLD_NOT_OPEN', endReason: 'world_closed' })
+    }, 10_000)
+
+    it('0.3.7 pings saying "not paused" while the body is quiet (a stalled sim): held, then released, never ended', async () => {
+      const { h, bind } = pauseHooks(() => ({ open: true }))
+      const rt = await createRuntime(dstConfig({ heartbeat_loss_ms: 1200 }), h)
+      bind(rt); cleanup.push(() => rt.stop())
+      const { port, token } = h.postPortMessage.mock.calls[0][0]
+      const mod = createFakeMod({ botPort: port, token, modVersion: '0.3.7' })
+      cleanup.push(() => mod.stop())
+      await mod.start()
+      await waitFor(() => h.onConnected.mock.calls.length === 1)
+      let pinging = true
+      const pinger = (async () => { while (pinging) { await mod.event('alive', { paused: false }).catch(() => {}); await sleep(300) } })()
+      cleanup.push(async () => { pinging = false; await pinger })
+      mod.silence(true)
+      await waitFor(() => h.brain.setWorldHold.mock.calls.length === 1, 5_000)
+      expect(h.brain.setWorldHold).toHaveBeenCalledWith(true)
+      await sleep(1_500)
+      expect(h.onError).not.toHaveBeenCalled()
+      mod.silence(false)
+      await waitFor(() => h.brain.setWorldHold.mock.calls.length === 2, 4_000)
+      expect(h.brain.setWorldHold).toHaveBeenLastCalledWith(false)
+      expect(h.onError).not.toHaveBeenCalled()
+      // The app's presence line: "game paused" while held, cleared after.
+      expect(h.onWorldHold.mock.calls).toEqual([[true], [false]])
+    }, 12_000)
+
+    it("an older helper's 'alive' is ignored (the version gate)", async () => {
+      const { h, bind } = pauseHooks(() => ({ open: true }))
+      const rt = await createRuntime(dstConfig({ heartbeat_loss_ms: 1200 }), h)
+      bind(rt); cleanup.push(() => rt.stop())
+      const { mod } = await bringLive(h) // no version: legacy
+      await mod.event('alive', { paused: true })
+      await sleep(100)
+      expect(h.brain.setWorldHold).not.toHaveBeenCalled()
+    })
   })
 
   it('an older helper\'s cause-less death right after a darkness hit is reported as the darkness', async () => {

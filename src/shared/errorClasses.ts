@@ -76,6 +76,9 @@ export type ErrorClass =
   // after coming back twice in a row (the spot keeps killing her).
   | 'DST_DIED_TOO_OFTEN'
   | 'DST_DANGEROUS_SPOT'
+  // 261213: the host's game stayed paused (Esc menu, map) past the cap, or
+  // the rejoin loop into a frozen world was cut after three tries.
+  | 'DST_WORLD_PAUSED'
   // 260909: the helper runs ONE body per world. A second character's summon
   // used to replace the first (and, through a link-reset race, strand a
   // brainless survivor), so the supervisor refuses it and the launch panel
@@ -156,6 +159,7 @@ export const ALL_ERROR_CLASSES: readonly ErrorClass[] = Object.freeze([
   'DST_BODY_DIED',
   'DST_DIED_TOO_OFTEN',
   'DST_DANGEROUS_SPOT',
+  'DST_WORLD_PAUSED',
   'DST_ONE_COMPANION',
   'STARDEW_FARMHAND_NO_MOD',
   'SMAPI_INSTALL_FAILED',

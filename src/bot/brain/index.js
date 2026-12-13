@@ -166,6 +166,11 @@ export async function start({ config, adapter, logger = console, onTerminalError
   // Defer creating the queue until after the orchestrator exists so the
   // dispatcher can route to handleDispatch.
   let queue = null
+  // 260725 in-app pause / 261213 world-pause hold: both gate the queue with
+  // the same predicate; either one keeps it held (setGamePaused/setWorldHold).
+  let gamePauseHeld = false
+  let worldHeld = false
+  const pauseHoldPredicate = (event, data) => orchestrator.allowWhilePaused?.(event, data) === true
   // 260708: the last REAL hit taken (attackerKind !== 'reflex'), so a death
   // that follows within the window can name its cause in the death prompt.
   let _lastAttack = null
@@ -653,11 +658,31 @@ export async function start({ config, adapter, logger = console, onTerminalError
     setGamePaused: (paused) => {
       try { orchestrator.setGamePaused?.(paused) } catch {}
       try { adapter.setWorldPaused?.(paused) } catch {}
+      gamePauseHeld = paused === true
       try {
-        queue.setHold(paused === true
-          ? (event, data) => orchestrator.allowWhilePaused?.(event, data) === true
-          : null)
+        // A world-pause hold (below) outlives the in-app unpause: the resume
+        // tick stays queued until the game itself ticks again.
+        if (gamePauseHeld) queue.setHold(pauseHoldPredicate)
+        else if (!worldHeld) queue.setHold(null)
       } catch {}
+    },
+    /**
+     * 261213: the game world itself is paused (DST autopause: the Esc menu,
+     * the map). The runtime calls this while the body's link is silent but the
+     * world still beats. Only the FSM queue holds (same predicate as the
+     * in-app pause): no new turns, nothing aborted, no resume tick, and the
+     * body is not told anything (it is frozen with the world). Queued player
+     * lines are answered once the world ticks again. `abort: true` (the
+     * runtime, once a pause runs long) also aborts the dispatch in flight: a
+     * frozen command times out eventually and its loop would take another
+     * LLM turn into the paused world.
+     */
+    setWorldHold: (held, { abort = false } = {}) => {
+      const next = held === true
+      if (next === worldHeld && !(next && abort)) return
+      worldHeld = next
+      if (gamePauseHeld) return
+      try { queue.setHold(next ? pauseHoldPredicate : null, { abort: next && abort }) } catch {}
     },
     /**
      * 260725 runtime game mode (reactive/proactive), never persisted. Every

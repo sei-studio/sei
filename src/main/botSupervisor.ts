@@ -74,6 +74,8 @@ import {
   WORLD_WAIT_MAX_MS,
   isWorldClosedError,
   waitForWorld,
+  isQuickSilentEnd,
+  rejoinBackoffMs,
   type WorldWaitOutcome,
   type WorldWaitTrigger,
 } from './worldWait';
@@ -142,6 +144,8 @@ interface SummonControl {
   waiting?: boolean;
   /** 261130: the world wait this attempt went through, for its analytics. */
   wait?: { startedAt: number; openedAt?: number; gaveUp?: boolean };
+  /** 261213: ends a rejoin backoff delay now (the player pressed Play). */
+  skipDelay?: () => void;
 }
 
 /**
@@ -414,6 +418,11 @@ export interface BotSupervisorOptions {
    * death and respawn). Forwarded RAW; main validates. Optional.
    */
   onDstLives?: (characterId: string, raw: unknown) => void;
+  /**
+   * 261213: the DST bot's pause counters and link activity
+   * ({type:'dst-session'}). Forwarded RAW; main validates. Optional.
+   */
+  onDstSession?: (characterId: string, raw: unknown) => void;
   /**
    * 261011: the session's recent conversation ({type:'session-digest'} port
    * message, every ~15s while changing plus once before any terminal
@@ -725,6 +734,10 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
   const pendingUsernames = new Map<string, { username: string; game: GameId }>();
   // 261130: no world-closed rejoin is started once the app is quitting.
   let shuttingDown = false;
+  // 261213: back-to-back world-closed rejoins whose session lived under 30 s
+  // with no word from the body (rejoinBackoffMs). A summon by the player or a
+  // real session resets it.
+  const rejoinStreak = new Map<string, number>();
   // Plan 10-06: latest known Supabase access_token (JWT). The jwtBridge
   // module-level closure calls updateJwt() on every TOKEN_REFRESHED / SIGNED_IN
   // / USER_UPDATED / SIGNED_OUT (T-10-06-01: only the JWT, never the refresh
@@ -1004,6 +1017,8 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       /** 261203: the bot's Fabric registry sync outcome (lifecycle error). */
       fabricSync?: unknown;
     }): void;
+    /** 261213: this attempt's end is not a summon failure; nothing fires later. */
+    quiet(): void;
   }
 
   function createFailureReporter(characterId: string, game: GameId): FailureReporter {
@@ -1040,6 +1055,9 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
         } catch {
           /* diagnostics must never break summon/exit handling */
         }
+      },
+      quiet() {
+        fired = true;
       },
     };
     return reporter;
@@ -1334,11 +1352,30 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       };
       // A rejoin is already waiting from the player's point of view.
       if (ctl.trigger === 'world_closed') announce();
+      // 261213: a rejoin after quick silent sessions waits longer first, and
+      // after REJOIN_BACKOFF_MS.length of them stops with the game's "your
+      // game is paused" notice instead of looping.
+      const streak = ctl.trigger === 'world_closed' ? (rejoinStreak.get(characterId) ?? 0) : 0;
+      const backoffMs = rejoinBackoffMs(streak);
+      if (backoffMs == null) {
+        rejoinStreak.delete(characterId);
+        ctl.waiting = false;
+        if (ctl.wait) ctl.wait.gaveUp = true;
+        // Not a summon failure: the world is there but never ticks (paused).
+        reporter.quiet();
+        const stopErr = module.worldPausedError ?? module.joinTargetMissingError;
+        logger.warn(`[sei/sup] ${characterId}: ${streak} quick silent rejoins in a row; stopping (${stopErr.error})`);
+        sendStatus({ kind: 'error', error: stopErr.error, message: stopErr.message, characterId });
+        throw new Error(stopErr.message.startsWith(stopErr.error) ? stopErr.message : `${stopErr.error}: ${stopErr.message}`);
+      }
+      if (backoffMs > 0) logger.info(`[sei/sup] ${characterId}: rejoin ${streak} after a quick silent session; waiting ${Math.round(backoffMs / 1000)}s first`);
       let armed: (() => void) | undefined;
       const result = maxMs > 0 || ctl.trigger === 'world_closed'
         ? await waitForWorld({
             probe: () => module.getJoinTarget(joinCtx),
             refresh: () => module.watcher.checkNow(),
+            delayMs: backoffMs,
+            armSkipDelay: (skip) => { ctl.skipDelay = skip; },
             maxMs,
             armCancel: (c) => { armed = c; ctl.cancel = c; },
             onWaiting: () => { if (maxMs > 0) announce(); },
@@ -1634,6 +1671,8 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     let cancelled = false;
     // 261130: reached summon-ready (a later world-closed error is a rejoin).
     let wentLive = false;
+    // 261213: when this session went live, for the rejoin backoff.
+    let liveAt = 0;
     ctl.cancel = () => {
       if (summonResolved) return;
       summonResolved = true;
@@ -1763,7 +1802,11 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       // listener is up; hand {port, token} to the DST module so its watcher
       // can offer the summon to the mod on the next heartbeat. Not a
       // BotStatus event — return before lifecycleToStatus.
-      if ((data as { type?: string }).type === 'dst-listen' || (data as { type?: string }).type === 'dst-offer-cancel') {
+      if (
+        (data as { type?: string }).type === 'dst-listen' ||
+        (data as { type?: string }).type === 'dst-offer-cancel' ||
+        (data as { type?: string }).type === 'dst-world-query'
+      ) {
         void handleDstPortMessage({
           module: getGameModule('dontstarve') as DstOfferModule | null,
           characterId,
@@ -1776,6 +1819,11 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       // 261104: DST deaths and respawns, for bot_session_ended. Not a status.
       if ((data as { type?: string }).type === 'dst-lives') {
         try { opts.onDstLives?.(characterId, data); } catch { /* telemetry never breaks the session */ }
+        return;
+      }
+      // 261213: DST pause counters + link activity, for the play session.
+      if ((data as { type?: string }).type === 'dst-session') {
+        try { opts.onDstSession?.(characterId, data); } catch { /* telemetry never breaks the session */ }
         return;
       }
       // 260926: boot-phase snapshot (src/bot/bootTiming.js). Not a lifecycle
@@ -1797,6 +1845,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       if (data.type === 'summon-ready' && !summonResolved) {
         summonResolved = true;
         wentLive = true;
+        liveAt = Date.now();
         clearTimeout(summonTimer);
         // 260926: the success-side boot breakdown (character_summoned).
         try {
@@ -1946,7 +1995,13 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       ) {
         if (!session.rejoinWorld) {
           session.rejoinWorld = true;
-          logger.info(`[sei/sup] ${characterId}: the ${game} world closed; waiting for it to open again`);
+          // 261213: a session that lived under 30 s and never heard from its
+          // body (a world frozen at the spawn, e.g. a paused DST game) counts
+          // toward the rejoin backoff; any real session resets it.
+          const quick = isQuickSilentEnd({ liveMs: Date.now() - liveAt, linkSilent: (data as { linkSilent?: unknown }).linkSilent === true });
+          if (quick) rejoinStreak.set(characterId, (rejoinStreak.get(characterId) ?? 0) + 1);
+          else rejoinStreak.delete(characterId);
+          logger.info(`[sei/sup] ${characterId}: the ${game} world closed; waiting for it to open again${quick ? ` (quick silent end ${rejoinStreak.get(characterId)})` : ''}`);
           sendStatus({ kind: 'connecting', characterId, stage: 'waiting_world' });
           // The bot shuts itself down right after this error; if that hangs,
           // kill it so the rejoin is not held by a stuck child.
@@ -2584,8 +2639,16 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     gameArg: GameId = 'minecraft',
     trigger: WorldWaitTrigger = 'summon',
   ): Promise<void> {
+    // 261213: the player asked for it: no rejoin backoff carries over, and a
+    // rejoin waiting out its backoff looks for the world now.
+    if (trigger === 'summon') rejoinStreak.delete(characterId);
     const pending = pendingSummons.get(characterId);
-    if (pending) return pending;
+    if (pending) {
+      if (trigger === 'summon') {
+        try { summonControls.get(characterId)?.skipDelay?.(); } catch { /* best-effort */ }
+      }
+      return pending;
+    }
     const game: GameId = isGameId(gameArg) ? gameArg : 'minecraft';
     lastGame.set(characterId, game);
     const reporter = createFailureReporter(characterId, game);

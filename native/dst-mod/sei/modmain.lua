@@ -109,6 +109,15 @@ local function shardId()
     return ok and id ~= nil and tostring(id) or nil
 end
 
+-- 261213 (0.3.7): is the server paused (the host's pause menu, or the
+-- autopause of the map and status screens)? nil when this build cannot say.
+local function serverPaused()
+    if TheNet == nil or TheNet.IsServerPaused == nil then return nil end
+    local ok, paused = pcall(function() return TheNet:IsServerPaused() end)
+    if not ok then return nil end
+    return paused == true
+end
+
 local function helloBody()
     local TheWorld = GLOBAL.TheWorld
     local ws = TheWorld and TheWorld.state or {}
@@ -138,6 +147,8 @@ local function helloBody()
         mod = MOD_VERSION,
         build = tostring(GLOBAL.APP_VERSION or ""),
         bot = Companion.IsLive() and Companion.inst.GUID or nil,
+        -- 261213 (0.3.7): the server is paused (nil = unknown, left out).
+        paused = serverPaused(),
     }
 end
 
@@ -217,8 +228,28 @@ local function sendHello(port, encoded)
     end, "GET")
 end
 
+-- 261213 (0.3.7, T684): the body's own link (the /cmd poll, the /obs
+-- frames) runs on sim time and stops dead while the server is paused, and
+-- Sei used to read that silence as the world closing: it ended the session
+-- and summoned again into the same paused world every ~12 s. This heartbeat
+-- runs on the wall clock, so while a body lives it also pings that link with
+-- the pause state. Only when the offer asked for it (an older Sei would see
+-- a link that never goes quiet and keep its brain running through a pause).
+-- When the bot is gone these pings fail like any post, so Net's dead check
+-- removes the body even while the world is paused.
+local function pingBody()
+    local Companion = require("sei/companion")
+    if not Companion.IsLive() or Companion.inst.sei == nil or not Companion.inst.sei.alivePings then return end
+    local Net = require("sei/net")
+    if not Net.IsConfigured() or Net.dead then return end
+    local paused = serverPaused()
+    if paused == nil then return end
+    require("sei/events").Post("alive", { paused = paused })
+end
+
 local function heartbeat()
     local Util = require("sei/util")
+    pcall(pingBody)
     local encoded = Util.JsonEncode(helloBody())
     if encoded == nil then return end
     if activePort ~= nil then

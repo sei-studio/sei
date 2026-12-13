@@ -346,8 +346,12 @@ export function createPriorityQueue({ onDispatch, onPreempt = null, idleFallback
    * enqueue-time dedupe would otherwise swallow the explicit resume tick.
    * Real events (player chat, attacks) stay queued for after the release.
    * Releasing: re-arms the idle timer and kicks the dispatcher.
+   *
+   * 261213 `abort: false` (the DST world-pause hold): the dispatch already
+   * running is left alone. The game is frozen, so its commands simply wait
+   * for the world to tick again; only NEW dispatches are held.
    */
-  function setHold(predicate) {
+  function setHold(predicate, { abort = true } = {}) {
     holdPredicate = typeof predicate === 'function' ? predicate : null
     if (holdPredicate) {
       clearTimeout(idleTimer)
@@ -355,7 +359,7 @@ export function createPriorityQueue({ onDispatch, onPreempt = null, idleFallback
       for (let i = queue.length - 1; i >= 0; i--) {
         if (queue[i].event === 'sei:idle' || queue[i].event === 'sei:loop_end') queue.splice(i, 1)
       }
-      if (currentAction) {
+      if (abort && currentAction) {
         try { currentAction.controller.abort() } catch {}
         currentAction = null
       }

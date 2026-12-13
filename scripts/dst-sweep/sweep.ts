@@ -731,6 +731,54 @@ const SCENARIOS: Scenario[] = [
     },
   },
   {
+    // 261213 (T684): the host's pause menu or map autopauses the server. The
+    // body's link (sim time) stops; the session used to end as world_closed
+    // and rejoin every ~12 s.
+    id: 'world-pause', title: 'her link goes quiet for 20 s while the world heartbeat runs (a paused game): she holds and stays, then carries on',
+    // A dedicated server ignores SetServerPaused (a host pause comes from a
+    // client), and TheSim:SetTimeScale(0) stops the static heartbeat too, so
+    // it reads as a closed world. The pause is staged in the helper instead:
+    // its sei/net Post/Get calls queue (the body's /cmd poll and /obs go
+    // quiet, as under an autopause) while the /hello heartbeat, which goes
+    // straight through TheSim:QueryServer, keeps beating. A 0.3.7+ helper's
+    // 'alive' pings still go out and say paused=true, as IsServerPaused()
+    // would; an older helper (--mod <0.3.5 dir>) has no pings and takes the
+    // gap path (main's heartbeat answers the query). The queue is flushed on
+    // resume, like the sim picking up where it stopped.
+    async run(x) {
+      await x.host('Master');
+      const s = await x.summon();
+      const ping = await s.waitMod('alive', 8000, (e) => e.paused === false);
+      x.notes.push(ping ? 'helper pings (0.3.7+): the pause is reported' : 'no pings (pre-0.3.7 helper): the gap path');
+      x.c.con('Master', 'if rawget(_G,"SWP")==nil then rawset(_G,"SWP",{stall=false,q={}}); local N=require("sei/net"); local P,G=N.Post,N.Get; '
+        + 'N.Post=function(path,body,cb) local alive=path=="/event" and type(body)=="table" and body.kind=="alive"; '
+        + 'if SWP.stall and not alive then table.insert(SWP.q,function() P(path,body,cb) end) return true end; '
+        + 'if alive and SWP.stall then body.paused=true end; return P(path,body,cb) end; '
+        + 'N.Get=function(path,q,cb) if SWP.stall then table.insert(SWP.q,function() G(path,q,cb) end) return true end; return G(path,q,cb) end end');
+      await sleep(1000);
+      const held = (v: boolean, since: number) => s.waitBrain('setWorldHold', 25_000, (c) => c.evt.held === v, since);
+      let t = Date.now();
+      x.c.con('Master', 'SWP.stall=true');
+      const h = await held(true, t);
+      x.check(h, `held after the link went quiet (${h ? ((h.at - t) / 1000).toFixed(1) : '-'} s)`);
+      await sleep(20_000);
+      x.check(!s.ended, `still live 20 s into the pause (${s.ended?.error ?? 'no end'})`);
+      const st0 = await x.state('Master');
+      x.check(st0?.bodies === 1, `her body stays in the paused world (${st0?.bodies})`);
+      t = Date.now();
+      x.c.con('Master', 'SWP.stall=false; local q=SWP.q; SWP.q={}; for _,f in ipairs(q) do f() end');
+      const r = await held(false, t);
+      x.check(r, `released once the link talks again (${r ? ((r.at - t) / 1000).toFixed(1) : '-'} s)`);
+      await sleep(3000);
+      x.check(!s.ended && s.self != null, 'observations flow, no end');
+      const holds = s.brain.filter((c) => c.kind === 'setWorldHold' && c.evt.held === true).length;
+      x.check(holds === 1, `one hold for the one pause (${holds})`);
+      const st = await x.state('Master');
+      x.check(st?.bodies === 1, `one body after the pause (${st?.bodies})`);
+      await x.endSession();
+    },
+  },
+  {
     id: 'migrate-stay', title: 'told to stay (unfollow): the host goes down alone and she stays on the surface',
     async run(x) {
       await x.host('Master');

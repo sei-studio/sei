@@ -263,6 +263,43 @@ describe('createPriorityQueue setHold (game pause, 260725)', () => {
     q.dispose()
     vi.useRealTimers()
   })
+  // 261213 (T684): the DST world-pause hold keeps the dispatch in flight (its
+  // command just waits for the frozen world) but still holds what is queued.
+  it('{ abort: false } holds the queue without aborting the dispatch in flight', async () => {
+    const order = []
+    let signal = null
+    let releaseFirst
+    const onDispatch = vi.fn((event, _data, sig) => {
+      order.push(event)
+      if (event === 'sei:movement') { signal = sig; return new Promise((r) => { releaseFirst = r }) }
+    })
+    const q = createPriorityQueue({ onDispatch, idleFallbackMs: 1_000_000 })
+    q.enqueue(Priority.P2_MOVEMENT, 'sei:movement', {})
+    await flush()
+    q.setHold(() => false, { abort: false })
+    expect(signal.aborted).toBe(false)
+    q.enqueue(Priority.P1_CHAT, 'sei:chat_received', { playerSpoke: true, text: 'hi' })
+    releaseFirst()
+    await flush()
+    expect(order).toEqual(['sei:movement']) // the chat waits for the release
+    q.setHold(null)
+    await flush()
+    expect(order).toEqual(['sei:movement', 'sei:chat_received'])
+    q.dispose()
+  })
+
+  it('a second setHold with abort (the long world pause) aborts the dispatch in flight', async () => {
+    let signal = null
+    const onDispatch = vi.fn((_e, _d, sig) => { signal = sig; return new Promise(() => {}) })
+    const q = createPriorityQueue({ onDispatch, idleFallbackMs: 1_000_000 })
+    q.enqueue(Priority.P2_MOVEMENT, 'sei:movement', {})
+    await flush()
+    q.setHold(() => false, { abort: false })
+    expect(signal.aborted).toBe(false)
+    q.setHold(() => false)
+    expect(signal.aborted).toBe(true)
+    q.dispose()
+  })
 })
 
 // 260730 — consecutive idle ticks back off.

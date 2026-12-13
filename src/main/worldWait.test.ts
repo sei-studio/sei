@@ -3,8 +3,11 @@ import {
   WORLD_WAIT_FIRST_POLL_MS,
   WORLD_WAIT_MAX_POLL_MS,
   WORLD_WAIT_REFRESH_TIMEOUT_MS,
+  QUICK_SESSION_MS,
+  isQuickSilentEnd,
   isWorldClosedError,
   nextPollMs,
+  rejoinBackoffMs,
   waitForWorld,
   worldWaitBucket,
 } from './worldWait';
@@ -142,5 +145,50 @@ describe('isWorldClosedError', () => {
     expect(isWorldClosedError({ error: 'GAME_WORLD_NOT_OPEN', endReason: 'world_closed' })).toBe(true);
     expect(isWorldClosedError({ error: 'LAN_NOT_OPEN' })).toBe(false);
     expect(isWorldClosedError({ error: 'KICKED', endReason: 'world_closed' })).toBe(false);
+  });
+});
+
+describe('rejoin backoff (261213)', () => {
+  it('a quick silent end is short AND link-silent', () => {
+    expect(isQuickSilentEnd({ liveMs: 12_000, linkSilent: true })).toBe(true);
+    expect(isQuickSilentEnd({ liveMs: QUICK_SESSION_MS, linkSilent: true })).toBe(false);
+    expect(isQuickSilentEnd({ liveMs: 12_000, linkSilent: false })).toBe(false);
+  });
+
+  it('steps 0, 5 s, 15 s, 45 s, then stops', () => {
+    expect([0, 1, 2, 3].map(rejoinBackoffMs)).toEqual([0, 5_000, 15_000, 45_000]);
+    expect(rejoinBackoffMs(4)).toBeNull();
+  });
+
+  it('waitForWorld waits delayMs before the first look, and a cancel during it ends the wait', async () => {
+    vi.useFakeTimers();
+    const probe = vi.fn(() => 'world');
+    const done = waitForWorld({ probe, delayMs: 5_000, maxMs: 60_000, armCancel: () => {} });
+    await vi.advanceTimersByTimeAsync(4_900);
+    expect(probe).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(200);
+    await expect(done).resolves.toMatchObject({ kind: 'open', target: 'world' });
+
+    let cancel: () => void = () => {};
+    const probe2 = vi.fn(() => 'world');
+    const cancelled = waitForWorld({ probe: probe2, delayMs: 5_000, maxMs: 60_000, armCancel: (c) => { cancel = c; } });
+    await vi.advanceTimersByTimeAsync(1_000);
+    cancel();
+    await expect(cancelled).resolves.toMatchObject({ kind: 'cancelled' });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(probe2).not.toHaveBeenCalled();
+  });
+
+  it('armSkipDelay ends the delay at once (the player pressed Play)', async () => {
+    vi.useFakeTimers();
+    let skip: () => void = () => {};
+    const probe = vi.fn(() => 'world');
+    const done = waitForWorld({ probe, delayMs: 45_000, maxMs: 60_000, armCancel: () => {}, armSkipDelay: (s) => { skip = s; } });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(probe).not.toHaveBeenCalled();
+    skip();
+    await vi.advanceTimersByTimeAsync(10);
+    await expect(done).resolves.toMatchObject({ kind: 'open' });
+    skip(); // a second skip is harmless
   });
 });

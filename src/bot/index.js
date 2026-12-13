@@ -39,6 +39,7 @@ import { sessionDigest } from './brain/sessionDigest.js'
 import { setChatgptTokenTransport, deliverChatgptToken } from './brain/llm/chatgptTokenBridge.js'
 import { setLlmUsageSink } from './brain/llm/index.js'
 import { snapshotResolver } from './net/proxyPac.js'
+import { createPresenceAction } from './presenceAction.js'
 
 // 260926: the static graph above (config, zod, the brain, the LLM SDKs) is
 // evaluated by now. See bootTiming.js for the phase list.
@@ -117,6 +118,8 @@ export async function start(config, hooks = {}) {
   // that each port-dispatched method has a `_brain?.X?.(` forwarder here.
   let _brain = null
   let _runtime = null
+  // 261213: the presence line; "game paused" wins while a DST world is held.
+  const presence = createPresenceAction((name, args) => emitLifecycle({ type: 'action', name, args }))
   const ownUsername = () => config?.adapter?.[kind]?.username ?? null
 
   // Game-agnostic brain start, handed to the runtime as createBrain so the
@@ -139,9 +142,7 @@ export async function start(config, hooks = {}) {
       // Dashboard telemetry (260721): the loop translates the current tool
       // into the activity line and emits on change.
       try { _runtime?.telemetry?.setAction(payload?.name ?? null, payload?.args) } catch {}
-      try {
-        emitLifecycle({ type: 'action', name: payload?.name ?? null, args: payload?.args })
-      } catch {}
+      presence.action(payload?.name ?? null, payload?.args)
     },
     // Task 4 — the bot called quit(): leave the game the same graceful way a
     // main-initiated stop would (drain, disconnect, exit → supervisor reaps).
@@ -189,6 +190,8 @@ export async function start(config, hooks = {}) {
     },
     onDashboard: typeof onDashboard === 'function' ? onDashboard : null,
     postPortMessage: typeof postPortMessage === 'function' ? postPortMessage : null,
+    // 261213: the DST runtime holds the brain while the game is paused.
+    onWorldHold: (held) => presence.hold(held),
     emitVisionCapability,
   })
 
@@ -879,6 +882,8 @@ async function bootstrapWithInit(initData) {
           // 260929: why a live session ended (kick loop, world closed).
           ...(info?.endReason ? { endReason: info.endReason } : {}),
           ...(info?.kickCode ? { kickCode: info.kickCode } : {}),
+          // 261213: DST, the body never talked after its spawn (rejoin backoff).
+          ...(info?.linkSilent === true ? { linkSilent: true } : {}),
           // 261203: Fabric registry sync outcome (shape only) for summon_failed.
           ...(info?.fabricSync?.status ? { fabricSync: info.fabricSync } : {}),
         })
@@ -1098,8 +1103,9 @@ if (process.parentPort) {
             // (FSM hold + abort of live work); paused:false resumes with the
             // "player just unpaused your game" tick.
             try { _running?.setGamePaused?.(data.paused === true) } catch {}
-          } else if (data && data.type === 'dst-respawn-offer') {
+          } else if (data && (data.type === 'dst-respawn-offer' || data.type === 'dst-world')) {
             // 261104: main checked for a host to respawn the DST body beside.
+            // 261213: main's answer to a world query (is the world beating?).
             try { _running?.runtimeMessage?.(data) } catch {}
           } else if (data && data.type === 'game-mode') {
             // 260725: runtime reactive/proactive mode. Never persisted; every
