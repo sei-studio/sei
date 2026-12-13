@@ -139,6 +139,16 @@ describe('tickNote: the newest frame is the present (261213)', () => {
     expect(n).toContain('describe and answer from the last image');
   });
 
+  it('on an event or opening look with the bigger now-image, says it comes after the grid (261213d)', () => {
+    for (const kind of ['jolt', 'start'] as const) {
+      const n = tickNote({ ...base, kind, joltReason: kind === 'jolt' ? 'hud' : undefined, frameAges: [3, 0], nowImage: true });
+      expect(n).toContain('the screen right now comes again as a bigger image of its own');
+      expect(n).not.toContain('—');
+    }
+    expect(tickNote({ ...base, kind: 'jolt', joltReason: 'hud', frameAges: [3, 0] })).not.toContain('bigger image');
+    expect(tickNote({ ...base, kind: 'user', frameAges: [6, 3, 0], nowImage: true })).not.toContain('bigger image');
+  });
+
   it('marks the last frame as now on every look', () => {
     expect(tickNote({ ...base, kind: 'idle', frameAges: [3, 0] })).toContain('The last one is the screen right now');
     expect(tickNote({ ...base, kind: 'idle', frameAges: [0] })).toContain('It is the screen right now');
