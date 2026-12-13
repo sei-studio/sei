@@ -327,10 +327,13 @@ that touch the updater code (and on dispatch):
 - **scenarios** (Velopack 0.6.90 to 0.6.91 on a clean runner): restart,
   restart-defender-off, restart-norec, restart-unstaged, rollback-swap1,
   rollback-swap2, launch-during-apply, quit, next-launch, low-disk, rollout,
-  sig-reject, sig-accept, restart-spawn-fail, session-end, and the
+  sig-reject, sig-accept, restart-spawn-fail, session-end, launch-timing
+  (run() cost with and without the package scan, 22 launches), and the
   self-repair ones: repair-update-missing (and -safe), repair-update-corrupt,
   repair-packages-corrupt, repair-apply-fails (and -safe) (header of
-  `scripts/velopack-ci/scenario.ps1`);
+  `scripts/velopack-ci/scenario.ps1`). The harness keys marks by PID AND
+  launch start time: Windows reuses PIDs across a scenario's launches
+  (261214 launch-timing flake);
 - **migrate** (a real older NSIS release to Velopack): peruser-default,
   peruser-custom, peruser-unicode (`C:\游戏\Sei 测试`), permachine,
   setup-killed, sig-reject, nsis-newer, update-exe-missing (a migrated

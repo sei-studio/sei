@@ -300,10 +300,23 @@ public static class SeiCiEndSession {
   [SeiCiEndSession]::Send([uint32]$appPid)
 }
 
+# Windows reuses PIDs, and the marks file spans every launch of a scenario
+# (launch-timing makes 22), so a PID alone can match an earlier launch's marks
+# (261214: boot_ms -123487 and that launch's scan/run_ms). A mark belongs to a
+# launch only if it was written after that launch started.
+$seiStartedAt = @{}
 function Start-Sei {
+  $t = Now
   $p = Start-Process -FilePath "$root\current\Sei.exe" -PassThru
   $null = $p.Handle
+  $script:seiStartedAt[$p.Id] = $t
   $p
+}
+function LaunchedAt([int]$procId) { if ($script:seiStartedAt.ContainsKey($procId)) { $script:seiStartedAt[$procId] } else { 0 } }
+# For WaitMark/Mark: the event came from this launch of Sei.
+function OfLaunch($proc) {
+  $id = [int]$proc.Id; $since = LaunchedAt $id
+  { param($e) $e.pid -eq $id -and $e.t -ge $since }.GetNewClosure()
 }
 
 function Wait-Downloaded {
@@ -471,7 +484,8 @@ function RepairEnv([string]$mode, [switch]$Safe, [switch]$WithTrigger) {
   if ($Safe) { $env:SEI_SAFE_MODE = '1' } else { Remove-Item Env:SEI_SAFE_MODE -ErrorAction SilentlyContinue }
 }
 function PidMark([string]$ev, [int]$procId, [scriptblock]$where = $null) {
-  Events | Where-Object { $_.ev -eq $ev -and $_.pid -eq $procId -and (-not $where -or (& $where $_)) } | Select-Object -First 1
+  $since = LaunchedAt $procId
+  Events | Where-Object { $_.ev -eq $ev -and $_.pid -eq $procId -and $_.t -ge $since -and (-not $where -or (& $where $_)) } | Select-Object -First 1
 }
 function Wait-Exit($proc, [int]$timeoutS) {
   if (-not $proc.WaitForExit($timeoutS * 1000)) { return $false }
@@ -503,7 +517,7 @@ function Repair-Launch([int]$n, [int]$timeoutS = 240) {
     broken = if ($init) { $init.broken } else { $null }
     streak = if ($init) { $init.streak } else { $null }
     due = if ($init) { $init.due } else { $null }
-    signals = @(Events | Where-Object { $_.ev -eq 'repair-signal' -and $_.pid -eq $p.Id } | ForEach-Object { "$($_.kind):$($_.counted):$($_.streak)" })
+    signals = @(Events | Where-Object { $_.ev -eq 'repair-signal' -and $_.pid -eq $p.Id -and $_.t -ge (LaunchedAt $p.Id) } | ForEach-Object { "$($_.kind):$($_.counted):$($_.streak)" })
   }
   $repairLaunches.Add($row)
   Write-Host ("LAUNCH " + ($row | ConvertTo-Json -Compress))
@@ -1039,7 +1053,7 @@ switch -Regex ($Scenario) {
     RepairEnv 'quit' -WithTrigger
     Remove-Item $trigger -Force -ErrorAction SilentlyContinue
     $p = Start-Sei
-    $d = WaitMark 'downloaded' $From 300 { param($e) $e.pid -eq $p.Id }
+    $d = WaitMark 'downloaded' $From 300 (OfLaunch $p)
     if (-not $d) { Fail 'the third launch never offered the update' }
     Set-Content $trigger '1'
     if (-not (Wait-Exit $p 90)) { Fail 'the third launch did not quit'; Stop-Sei }
@@ -1058,7 +1072,7 @@ switch -Regex ($Scenario) {
       # closes Sei, and the next launch installs it before the app boots.
       RepairEnv 'download-only'
       $p = Start-Sei
-      $ready = WaitMark 'repair-ready' $From 300 { param($e) $e.pid -eq $p.Id }
+      $ready = WaitMark 'repair-ready' $From 300 (OfLaunch $p)
       $i4 = PidMark 'repair-init' $p.Id
       $repairLaunches.Add([ordered]@{ launch = 4; pid = $p.Id; ended = if ($ready) { 'ready' } else { 'no-ready' }; streak = if ($i4) { $i4.streak } else { $null }; due = if ($i4) { $i4.due } else { $null } })
       if (-not $ready) { Fail 'the fourth launch did not download the Setup' }
@@ -1127,7 +1141,7 @@ public static class SeiCiCache {
       $boot = PidMark 'boot' $p.Id
       $loaded = PidMark 'window-loaded' $p.Id $isApp
       $row = [ordered]@{
-        phase = $phase; full_run = [bool]$FullRun; cold = [bool]$Cold; purge = $purge
+        phase = $phase; pid = $p.Id; full_run = [bool]$FullRun; cold = [bool]$Cold; purge = $purge
         scan = if ($run) { $run.scan } else { $null }
         precheck_ms = if ($run) { $run.precheck_ms } else { $null }
         run_ms = if ($run) { $run.run_ms } else { $null }
