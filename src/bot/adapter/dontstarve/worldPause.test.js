@@ -140,6 +140,34 @@ describe('createWorldPause', () => {
       expect(wp.tick({ gap: LIMIT + 1, limit: LIMIT })).toEqual({ end: 'gone' })
     })
 
+    it('a body that goes quiet while the pings say "not paused" is held as a stall, released when it talks', () => {
+      const c = clock()
+      const wp = createWorldPause({ now: c.now })
+      wp.notePing({ paused: false })
+      expect(wp.tick({ gap: 500, bodyGap: LIMIT, limit: LIMIT })).toEqual({})
+      expect(wp.tick({ gap: 500, bodyGap: LIMIT + 1, limit: LIMIT })).toEqual({ hold: true })
+      expect(wp.paused).toBe(true)
+      // A "not paused" ping does not release a stall; the body talking does.
+      expect(wp.notePing({ paused: false })).toBeNull()
+      c.advance(5_000)
+      expect(wp.tick({ gap: 500, bodyGap: LIMIT + 5_001, limit: LIMIT })).toEqual({})
+      expect(wp.tick({ gap: 500, bodyGap: 200, limit: LIMIT })).toEqual({ release: true })
+      expect(wp.stats()).toEqual({ pausedMs: LIMIT + 1 + 5_000, pauses: 1 })
+    })
+
+    it('a stall ends at the cap, and a ping that says paused turns it into one pause', () => {
+      const c = clock()
+      const wp = createWorldPause({ now: c.now, maxPausedMs: 30_000 })
+      wp.notePing({ paused: false })
+      wp.tick({ gap: 500, bodyGap: LIMIT + 1, limit: LIMIT })
+      expect(wp.notePing({ paused: true })).toBeNull()
+      expect(wp.notePing({ paused: false })).toBe('release')
+      expect(wp.stats().pauses).toBe(1)
+      wp.tick({ gap: 500, bodyGap: LIMIT + 1, limit: LIMIT })
+      c.advance(30_001 - LIMIT)
+      expect(wp.tick({ gap: 500, bodyGap: 30_002, limit: LIMIT })).toEqual({ end: 'pause_cap' })
+    })
+
     it('a mod-reported pause still ends at the cap', () => {
       const c = clock()
       const wp = createWorldPause({ now: c.now, maxPausedMs: 5_000 })

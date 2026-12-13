@@ -248,6 +248,32 @@ describe('createRuntime + fake mod', () => {
       expect(h.onError.mock.calls[0][0]).toMatchObject({ error: 'GAME_WORLD_NOT_OPEN', endReason: 'world_closed' })
     }, 10_000)
 
+    it('0.3.7 pings saying "not paused" while the body is quiet (a stalled sim): held, then released, never ended', async () => {
+      const { h, bind } = pauseHooks(() => ({ open: true }))
+      const rt = await createRuntime(dstConfig({ heartbeat_loss_ms: 1200 }), h)
+      bind(rt); cleanup.push(() => rt.stop())
+      const { port, token } = h.postPortMessage.mock.calls[0][0]
+      const mod = createFakeMod({ botPort: port, token, modVersion: '0.3.7' })
+      cleanup.push(() => mod.stop())
+      await mod.start()
+      await waitFor(() => h.onConnected.mock.calls.length === 1)
+      let pinging = true
+      const pinger = (async () => { while (pinging) { await mod.event('alive', { paused: false }).catch(() => {}); await sleep(300) } })()
+      cleanup.push(async () => { pinging = false; await pinger })
+      mod.silence(true)
+      await waitFor(() => h.brain.setWorldHold.mock.calls.length === 1, 5_000)
+      expect(h.brain.setWorldHold).toHaveBeenCalledWith(true)
+      await sleep(1_500)
+      expect(h.onError).not.toHaveBeenCalled()
+      mod.silence(false)
+      await waitFor(() => h.brain.setWorldHold.mock.calls.length === 2, 4_000)
+      expect(h.brain.setWorldHold).toHaveBeenLastCalledWith(false)
+      expect(h.onError).not.toHaveBeenCalled()
+      // The app's presence line: "game paused" while held, cleared after.
+      const actions = h.postPortMessage.mock.calls.map((c) => c[0]).filter((m) => m.type === 'action')
+      expect(actions).toEqual([{ type: 'action', name: 'world_paused' }, { type: 'action', name: null }])
+    }, 12_000)
+
     it("an older helper's 'alive' is ignored (the version gate)", async () => {
       const { h, bind } = pauseHooks(() => ({ open: true }))
       const rt = await createRuntime(dstConfig({ heartbeat_loss_ms: 1200 }), h)

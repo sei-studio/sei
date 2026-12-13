@@ -76,6 +76,8 @@ const BODY_DIED_MESSAGE = 'DST_BODY_DIED: Your companion died in the Constant. S
 export const WORLD_PAUSED_MESSAGE = "DST_WORLD_PAUSED: Your Don't Starve Together game seems to be paused. Close the pause menu or the map, then press Play again."
 /** Link traffic this long after the spawn means the body really ran (not a frozen world). */
 const LINK_ACTIVE_AFTER_MS = 1_000
+/** 261213: the presence-line action main shows while the world is held ("game paused"). */
+export const WORLD_PAUSED_ACTION = 'world_paused'
 /**
  * A world held this long also aborts the brain's dispatch in flight: a command
  * frozen with the world times out (CMD_RESULT_TIMEOUT_MS) and its loop would
@@ -457,6 +459,9 @@ export async function createRuntime(config, hooks) {
       ? "[sei] DST world paused (the body's link went quiet while the world still beats): holding the brain"
       : '[sei] DST world running again: releasing the brain')
     try { _brain?.setWorldHold?.(held) } catch {}
+    // The app's presence line reads "game paused" while held (typed chat
+    // waits for the world), and clears on release.
+    try { postPortMessage?.({ type: 'action', name: held ? WORLD_PAUSED_ACTION : null }) } catch {}
     clearTimeout(_holdAbortTimer); _holdAbortTimer = null
     if (held) {
       const abortMs = Number.isFinite(dst.world_hold_abort_ms) ? dst.world_hold_abort_ms : WORLD_HOLD_ABORT_MS
@@ -571,7 +576,9 @@ export async function createRuntime(config, hooks) {
       }
       const gap = Date.now() - link.lastSeenAt
       const limit = Number.isFinite(dst.heartbeat_loss_ms) ? dst.heartbeat_loss_ms : HEARTBEAT_LOSS_MS
-      const step = worldPause.tick({ gap, limit })
+      // 261213: body-only silence (pings left out), for a stalled sim under pinging helpers.
+      const bodyGap = Date.now() - link.lastBodyAt
+      const step = worldPause.tick({ gap, bodyGap, limit })
       if (step.ask) { try { postPortMessage?.({ type: 'dst-world-query' }) } catch {} }
       if (step.hold) holdBrain(true)
       if (step.release) holdBrain(false)

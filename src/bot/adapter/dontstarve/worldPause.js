@@ -21,7 +21,10 @@
 // Helper 0.3.7+ also pings the body link from its wall-clock heartbeat while
 // the body lives ({kind:'alive', paused}), so the link never goes silent
 // during a pause and the pause is reported directly. With such a helper a
-// silent link means the body (or the world) is gone, never a pause.
+// silent link means the body (or the world) is gone, never a pause; and a
+// body that goes quiet while the pings still say "not paused" (the sim
+// stalled some other way) is held as a 'stall' under the same cap (QA bug 4),
+// so the brain does not take turns against a world that does not move.
 //
 // Pure: the runtime feeds it the link gap each second and main's answers.
 
@@ -45,7 +48,7 @@ export function createWorldPause(opts = {}) {
   let silentSince = null
   /** when the current pause began, or null */
   let pausedSince = null
-  /** 'gap' (old helper: inferred from a silent link) or 'mod' (helper pings) */
+  /** 'gap' (old helper: inferred from a silent link), 'mod' (helper pings) or 'stall' (pings, body quiet) */
   let source = null
   let pausedMs = 0
   let pauses = 0
@@ -80,24 +83,44 @@ export function createWorldPause(opts = {}) {
         startPause(now(), 'mod')
         return 'hold'
       }
-      if (paused !== true && pausedSince != null) {
+      // Already held for a stall: the helper now says why. One pause.
+      if (paused === true && source === 'stall') {
+        source = 'mod'
+        return null
+      }
+      if (paused !== true && pausedSince != null && source === 'mod') {
         endPause()
         return 'release'
       }
       return null
     },
     /**
-     * One watchdog tick. `gap` = ms since the link last heard from the body,
-     * `limit` = the heartbeat-loss limit. Returns what to do:
+     * One watchdog tick. `gap` = ms since the link last heard anything,
+     * `bodyGap` = ms since the body's own (sim-time) traffic, pings left out
+     * (defaults to `gap`), `limit` = the heartbeat-loss limit. Returns what to do:
      *   { ask }     post a query to main
      *   { hold }    the world is paused: hold the brain
      *   { release } the link is back: release the brain
      *   { end }     'closed' | 'no_answer' | 'gone' (all end as world_closed)
      *               or 'pause_cap' (DST_WORLD_PAUSED)
      */
-    tick({ gap, limit }) {
+    tick({ gap, bodyGap = gap, limit }) {
       const t = now()
       if (pausedSince != null && t - pausedSince > maxPausedMs) return { end: 'pause_cap' }
+      if (pings) {
+        // A helper that pings from wall-clock time went quiet: the body or
+        // the world is gone, not paused.
+        if (gap > limit) return { end: 'gone' }
+        if (source === 'stall' && bodyGap <= limit) {
+          endPause()
+          return { release: true }
+        }
+        if (pausedSince == null && bodyGap > limit) {
+          startPause(t - bodyGap, 'stall')
+          return { hold: true }
+        }
+        return {}
+      }
       if (gap <= limit) {
         silentSince = null
         if (pausedSince != null && source === 'gap') {
@@ -106,9 +129,6 @@ export function createWorldPause(opts = {}) {
         }
         return {}
       }
-      // The body's link is silent. A helper that pings from wall-clock time
-      // went quiet: the body or the world is gone, not paused.
-      if (pings) return { end: 'gone' }
       if (silentSince == null) silentSince = t
       const current = answer != null && answer.at >= silentSince
       const fresh = current && t - answer.at <= WORLD_ANSWER_FRESH_MS
