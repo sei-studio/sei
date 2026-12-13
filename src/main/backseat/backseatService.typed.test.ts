@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   calls: [] as string[],
   rows: [] as ChatMessage[],
   pushed: [] as ChatMessage[],
+  lastContent: [] as Array<{ type: string; text?: string }>,
 }));
 
 vi.mock('electron', () => ({ app: { isPackaged: true, getPath: () => '/tmp' } }));
@@ -32,6 +33,7 @@ vi.mock('../llm', () => ({
     model: 'test',
     call: async (req: { messages: Array<{ content: Array<{ type: string; text?: string }> }> }) => {
       const last = req.messages[req.messages.length - 1];
+      h.lastContent = last.content;
       const text = last.content.find((b) => b.type === 'text')?.text ?? '';
       const kind = /saying this/.test(text) ? 'user' : 'screen';
       h.calls.push(kind);
@@ -141,6 +143,16 @@ describe('backseat rows for a line the player typed on the call (261124)', () =>
     await flush();
     expect(h.rows.length).toBeGreaterThan(2);
     expect(h.rows.every((r) => r.voice === true && chatRowHidden(r))).toBe(true);
+  });
+
+  // 261213e (QA5 must-fix 1): the renderer sends the player's turn even when
+  // no grid could be made; it is answered, with no grid image and a note
+  // that says there is no picture.
+  it('answers a player turn sent with no picture', async () => {
+    await startBackseat(CH, 'window:1:0', 'Game', 'voice');
+    expect(await tick({ kind: 'user', text: 'whose turn is it', grid: '', frameAges: [], mic: { ttsGapMs: null } })).toBe('spoke');
+    expect(h.lastContent.filter((b) => b.type === 'image')).toHaveLength(0);
+    expect(h.lastContent.map((b) => b.text ?? '').join(' ')).toContain('no picture with this line');
   });
 
   it('off a call a typed line is a plain chat row', async () => {

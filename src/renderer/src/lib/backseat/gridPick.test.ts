@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { THUMB_H, THUMB_W } from './signals';
-import { pickGridSamples, userGridAnchor, USER_ANCHOR_MAX_AGE_MS } from './gridPick';
+import { pickGridSamples, userGridAnchor, userTickGrid, USER_ANCHOR_MAX_AGE_MS, USER_FALLBACK_GRID_MAX_MS } from './gridPick';
 import { BUFFER_MS } from '../../../../shared/backseatIpc';
 
 const thumb = (v: number): Uint8ClampedArray => {
@@ -123,5 +123,21 @@ describe('userGridAnchor (261213, QA R1 latch)', () => {
   it('drops a start that is too old to be about the same moment', () => {
     expect(userGridAnchor(undefined, now - USER_ANCHOR_MAX_AGE_MS - 1, now)).toBeNull();
     expect(userGridAnchor(undefined, null, now)).toBeNull();
+  });
+});
+
+describe('userTickGrid (261213e, QA5 must-fix 1)', () => {
+  const now = 80_000;
+  const fresh = { capturedAt: now - 100 };
+  const last = { capturedAt: now - 9_000 };
+  it('uses the fresh grid when there is one', () => {
+    expect(userTickGrid(fresh, last, now)).toBe(fresh);
+  });
+  it('falls back to the last grid when the composite came back empty', () => {
+    expect(userTickGrid(null, last, now)).toBe(last);
+  });
+  it('sends no picture rather than a grid from long ago, and never refuses the turn', () => {
+    expect(userTickGrid(null, { capturedAt: now - USER_FALLBACK_GRID_MAX_MS - 1 }, now)).toBeNull();
+    expect(userTickGrid(null, null, now)).toBeNull();
   });
 });
