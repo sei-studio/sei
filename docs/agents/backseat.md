@@ -918,6 +918,53 @@ The design and its measurements are committed at
   - 261213c `dropMetaSentences` was removed in 261213d (product rule: no
     phrase matchers on model output; fix the prompt). openerNote now asks
     for a different first word before the line begins.
+  - 261213d (QA4, 12 more held-out games): "thinks I'm still in the
+    trench, ignores my kills", and a Windows window-capture user: "only
+    looks at parts of the screen, not the latest frame".
+    - Noisy-room floor (`playerFloor.ts`): in a `noisy()` room a stretch
+      takes the floor once it runs longer than every wordless stretch on
+      record (plus a margin, never under 1.2 s); short blips hold nothing
+      and long bleed raises the bar with it.
+    - Big events (gain, banner, hard cut, scene change) wait
+      `EVENT_SPEAK_GAP_MS` (3.5 s) after an ordinary line instead of 8 s
+      (`eventGate.ts` `speakGapVerdict`); after another event line, or for
+      a small HUD change, the 8 s gap stays. The renderer's event looks and
+      switch deferral mirror it.
+    - A screen line gives way (on arrival and at the playhead) while the
+      player's just finished sentence is still being transcribed, and at the
+      playhead after 400 ms of mic instead of 600 ms (`screenLineGivesWay`):
+      their own turn is about to answer the same moment.
+    - Prompt: `WHOSE_EVENT` keeps the ownership check in her head and asks
+      for a friend's reaction said to them (no recited evidence, no third
+      person); a banner HUD look no longer offers `(silence)`.
+    - Fine HUD arm (`hudSignal.ts` `fineStep` / `fineFire`): a 384x216
+      area-averaged grey frame (the banner watch's detail frame is made
+      from it), 8 px tiles. A pixel counts when it stepped by >= 40 and has
+      held still since, in a calm 5x5 neighbourhood, and its 5x5 patch is
+      not found within 10 px in the frame before (scenery that moved and
+      stopped). Each tile has its own bar (its 0.9 quantile over the last
+      15 s plus `HUD_FINE_MIN_PX`), a fire needs 4 frames in a row, and a
+      frame with too many tiles stepping is a scene change. Fine fires go
+      through the same churn, routine and refractory limits; they are
+      tagged in the churn log so they do not eat the coarse arm's banners.
+      The patch search is bounded (`HUD_FINE_SEARCH_MAX`). Offline probe
+      over the 12 QA4 clips: 30 of 45 scripted events fire (coarse alone 8),
+      58 fires (18). Still missed: race positions, platformer hurt/map,
+      horror (dark, low contrast), the third of a fast kill burst.
+    - `GAIN_LOOK_DELAY_MS` 1 s (was 2 s).
+    - The "right now" image now rides on event, switch and opening looks
+      too (idle looks do not), drawn from the source at about 960x540
+      (`nowFrame.ts` `nowSize`), aspect kept, the game's own black bars cut
+      (`contentRect` on the fine frame). The 602x336 cell is the fallback.
+      The prompt says on those ticks that the bigger image is the present.
+    - Telemetry: `backseat_ended` carries `frame_age_<user|event|other>_
+      p50_ms` / `_max_ms` (newest frame age when the tick arrived);
+      `backseat_perf` carries `source_stalls_per_min`,
+      `source_stall_max_ms` and `source_resizes` (a window capture that
+      stops repainting, or resizes, which is when it can crop).
+    - Not verified on Windows: whether window capture crops on resize or
+      stalls in practice. The code draws the whole source frame; the new
+      perf fields are there to measure it.
   Not done: streaming the first sentence to TTS (still the "do not stream"
   product rule; plan in the branch report).
 
