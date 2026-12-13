@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createStaleGate } from './staleGate';
+import { createStaleGate, QUEUED_LINE_MAX_AGE_MS } from './staleGate';
 import { BUFFER_MS, STALE_LINE_AGE_MS, STALE_SCENE_DELTA, staleLineVerdict } from '../../../../shared/backseatIpc';
 
 describe('staleLineVerdict (261010)', () => {
@@ -91,5 +91,29 @@ describe('createStaleGate: the player spoke since the frame (261204)', () => {
     expect(gate('arrival')).toBe(false);
     expect(gate('playhead')).toBe(true);
     expect(asked).toEqual(['arrival', 'playhead']);
+  });
+});
+
+describe('createStaleGate: a line that waited too long to start (261213e, QA5 should-fix 5)', () => {
+  it('drops a screen line whose frame is 6 s old before any of it played, even on a still screen', () => {
+    const log = vi.fn();
+    let now = 50_000;
+    const at = now - QUEUED_LINE_MAX_AGE_MS - 100;
+    const gate = createStaleGate('that keycard was a trap', at, { sceneChangeSince: () => 0, now: () => now, log });
+    expect(gate('playhead')).toBe(true);
+    expect(log.mock.calls[0][0]).toMatch(/before any of it played/);
+    now = at + QUEUED_LINE_MAX_AGE_MS - 500;
+    expect(gate('playhead')).toBe(false);
+  });
+
+  it('lets a line that has started finish: its later parts share its frame time', () => {
+    let now = 80_000;
+    const at = now - 3_000;
+    const first = createStaleGate('first part.', at, { sceneChangeSince: () => 0, now: () => now, log: () => {} });
+    expect(first('playhead')).toBe(false);
+    now = at + QUEUED_LINE_MAX_AGE_MS + 2_000;
+    const second = createStaleGate('second part.', at, { sceneChangeSince: () => 0, now: () => now, log: () => {} });
+    expect(second('arrival')).toBe(false);
+    expect(second('playhead')).toBe(false);
   });
 });

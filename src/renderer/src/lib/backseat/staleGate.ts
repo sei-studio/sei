@@ -20,6 +20,26 @@
  */
 import { staleLineVerdict } from '../../../../shared/backseatIpc';
 
+/**
+ * 261213e (QA5 should-fix 5): a screen line whose frame is this old before
+ * any of it has played is dropped, whatever the screen did. It waited behind
+ * another line (her own long answer, usually), and the moment it was about
+ * has passed: QA5 heard a cutscene line 9.9 s after its frame, 5 s after the
+ * cutscene ended, and a death line 10.1 s late. Timing only, never the
+ * words. A line that has started finishes: its later parts share its frame
+ * time and are let through.
+ */
+export const QUEUED_LINE_MAX_AGE_MS = 6_000;
+
+/** Frame times of screen lines that have started playing (bounded). */
+const startedFrames: number[] = [];
+const STARTED_KEEP = 16;
+function noteStarted(capturedAt: number): void {
+  if (startedFrames.includes(capturedAt)) return;
+  startedFrames.push(capturedAt);
+  if (startedFrames.length > STARTED_KEEP) startedFrames.shift();
+}
+
 export function createStaleGate(
   text: string,
   capturedAt: number,
@@ -50,7 +70,16 @@ export function createStaleGate(
     }
     const age = now() - capturedAt;
     const delta = deps.sceneChangeSince(capturedAt);
-    if (!staleLineVerdict(age, delta)) return false;
+    if (!staleLineVerdict(age, delta)) {
+      if (age >= QUEUED_LINE_MAX_AGE_MS && !startedFrames.includes(capturedAt)) {
+        log(
+          `[backseat] line dropped at ${when}: ${(age / 1000).toFixed(1)}s after its frame before any of it played: "${text.slice(0, 60)}"`,
+        );
+        return true;
+      }
+      if (when === 'playhead') noteStarted(capturedAt);
+      return false;
+    }
     log(
       `[backseat] stale line dropped at ${when}: ${(age / 1000).toFixed(1)}s after its frame, ` +
         `scene change ${delta === null ? 'unknown' : delta.toFixed(2)}: "${text.slice(0, 60)}"`,
