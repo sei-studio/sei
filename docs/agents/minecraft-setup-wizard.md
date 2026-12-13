@@ -95,3 +95,15 @@ failed `game_setup_step` `lan_wait` carries main's `discovery` class
 `no_java_listener`, `unverified`) and `win_state0`. There is no manual port
 entry; the bot CLI copy (`src/bot/adapter/minecraft/lanDiscovery.js`) has
 no fallback.
+
+Silent listeners (261213, O5 chat latency): a listener that accepts the
+connection and then never answers (common on Windows) holds a no-world pass
+for the whole 700 ms ping timeout. The watcher remembers them per pid:port
+(two timeouts in a row, the last within 10 s, never answered as Minecraft,
+owner named as a non-Java process, no fallback hint), and
+`checkNow({ skipKnownSilent: true })` still pings them but stops waiting
+once every other candidate in the tier has failed. Only the typed-chat /
+first-greeting pass (`refreshLanState`) uses it; the summon click
+(`lan:check-now`), the supervisor's world wait and the 2s poll wait for
+every port as before. Java ports, unnamed owners and pid-less rows are
+never skipped, so a lagging world is not missed.
