@@ -28,8 +28,18 @@ export interface NowRect {
 
 export const FULL_RECT: NowRect = { x0: 0, y0: 0, x1: 1, y1: 1 };
 
+/** 261213e (QA5 nice-to-have 7): a bar is at least this share of its side.
+ *  Letterbox and pillarbox bars are 10% or more (4:3 in 16:9 is 12.5% a
+ *  side, 2.39:1 is 12.7%); dark game content at the edge (space, a night
+ *  sky) was trimmed by 1-3% and cut HUD text flush against the edge. */
+export const NOW_MIN_BAR = 0.04;
+/** ...and flat: every pixel in it within this many grey levels. */
+export const NOW_BAR_FLAT = 6;
+
 /** The picture inside any uniform dark bars, from a small grey copy of the
- *  whole source (w x h). Full frame when there are none or too much is dark. */
+ *  whole source (w x h). Full frame when there are none or too much is dark.
+ *  Each edge is cut only by a bar that is thick and flat (NOW_MIN_BAR,
+ *  NOW_BAR_FLAT), so dark game content is never trimmed. */
 export function contentRect(grey: Uint8Array, w: number, h: number, dark = NOW_BAR_DARK): NowRect {
   const rowLit = (y: number): boolean => {
     for (let x = 0; x < w; x++) if (grey[y * w + x] > dark) return true;
@@ -39,14 +49,32 @@ export function contentRect(grey: Uint8Array, w: number, h: number, dark = NOW_B
     for (let y = y0; y < y1; y++) if (grey[y * w + x] > dark) return true;
     return false;
   };
+  /** The band [a, b) of rows (or columns) is flat. */
+  const flat = (xa: number, xb: number, ya: number, yb: number): boolean => {
+    let lo = 255;
+    let hi = 0;
+    for (let y = ya; y < yb; y++)
+      for (let x = xa; x < xb; x++) {
+        const v = grey[y * w + x];
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+    return hi - lo <= NOW_BAR_FLAT;
+  };
+  const minRows = Math.ceil(h * NOW_MIN_BAR);
+  const minCols = Math.ceil(w * NOW_MIN_BAR);
   let y0 = 0;
   while (y0 < h && !rowLit(y0)) y0++;
   let y1 = h;
   while (y1 > y0 && !rowLit(y1 - 1)) y1--;
+  if (y0 < minRows || !flat(0, w, 0, y0)) y0 = 0;
+  if (h - y1 < minRows || !flat(0, w, y1, h)) y1 = h;
   let x0 = 0;
   while (x0 < w && !colLit(x0, y0, y1)) x0++;
   let x1 = w;
   while (x1 > x0 && !colLit(x1 - 1, y0, y1)) x1--;
+  if (x0 < minCols || !flat(0, x0, y0, y1)) x0 = 0;
+  if (w - x1 < minCols || !flat(x1, w, y0, y1)) x1 = w;
   if (x1 - x0 < w * NOW_MIN_CONTENT || y1 - y0 < h * NOW_MIN_CONTENT) return FULL_RECT;
   return { x0: x0 / w, y0: y0 / h, x1: x1 / w, y1: y1 / h };
 }
