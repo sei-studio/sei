@@ -136,6 +136,7 @@ import {
 } from './games/gameDashboardService';
 import { createMcSessionReporter } from './mcActionTelemetry';
 import { createDstLivesReporter } from './games/dontstarve/sessionLives';
+import { createPlaySpans } from './playSpan';
 import { IpcChannel, lanHostWarning, forgeHostBlock, FORGE_HOST_BLOCKED, type LanState, type BotStatus, type LogBatch, type WizardProgressEvent, type ExpansionProgressEvent, type GenProgressEvent, type VisionCapability, type ChatMessage, type SpokenLineContext } from '../shared/ipc';
 // bootstrap()'s pre-window steps (261201, launch speed). Static on purpose so
 // bootstrap reaches createMainWindow without yielding to the event loop; see
@@ -649,6 +650,8 @@ const playStartedAt = new Map<string, { at: number; game: GameId }>();
 const mcSessionReporter = createMcSessionReporter(capture);
 // 261104: DST deaths and respawns, folded into bot_session_ended.
 const dstLivesReporter = createDstLivesReporter();
+// 261213 (T684): a DST session spans world-closed rejoins and pauses (playSpan.ts).
+const playSpans = createPlaySpans();
 /** 260926: boot-phase props of the last summon-ready, consumed by the first-online capture. */
 const pendingBootProps = new Map<string, Record<string, number | string | null>>();
 
@@ -791,11 +794,14 @@ const worldClosedPid = new Map<string, number | null>();
 function closePlaySession(id: string, end: SessionEndProps, failed: boolean): void {
   // Taken before the live check so a session that never went live leaves
   // nothing behind for the next one.
-  const dstLives = dstLivesReporter.take(id);
+  const lastLives = dstLivesReporter.take(id);
   const started = playStartedAt.get(id);
   if (started === undefined) return;
   playStartedAt.delete(id);
-  const durationMs = Date.now() - started.at;
+  // 261213: one span across DST rejoins; waits are not playtime.
+  const span = playSpans.close(id, started.at, lastLives);
+  const dstLives = span.lives ?? lastLives;
+  const durationMs = span.activeMs;
   const durationS = Math.round(durationMs / 1000);
   // 261011: Minecraft per-action outcome telemetry. This function runs once
   // per live session for every end path (stop, quit(), kick/error, crash exit,
@@ -839,6 +845,8 @@ function closePlaySession(id: string, end: SessionEndProps, failed: boolean): vo
     // 261104: respawns, deaths and last_death_cause (a game id); 261212:
     // migrations (followed the host to the other shard) and catchups.
     ...(started.game === 'dontstarve' ? dstLives : {}),
+    // 261213: rejoins, world_closed_count, paused_ms, pauses, link_silent.
+    ...(started.game === 'dontstarve' ? span.props : {}),
     ...end,
     // 261008: did the companion's goodbye set up a next session (retention).
     ...gameEndHookProps(goodbye),
@@ -894,6 +902,9 @@ function closePlaySession(id: string, end: SessionEndProps, failed: boolean): vo
   // Tracked (260926): an account switch stops the bots and then drains
   // this, so the row lands in the outgoing account's transcript. Registered
   // here, in the same tick as before, even when it waits for the recap.
+  // 261213: a short session whose body never talked (a world frozen from the
+  // start) played nothing, so it writes no "played X" row.
+  if (span.skipRow) return;
   void trackScopedWrite(emitPlaySession(id, durationMs, started.game, { digest, recap })).catch(() => {});
 }
 
@@ -1001,6 +1012,7 @@ function broadcastStatus(status: BotStatus): void {
     if (!playStartedAt.has(id)) {
       const game: GameId = status.game ?? 'minecraft';
       playStartedAt.set(id, { at: Date.now(), game });
+      playSpans.open(id);
       clearSessionDigest(id); // 261011: nothing from an earlier session
       // 261013 (T120): this greeting moved on from an app-quit session.
       noteNewSessionForQuit(id);
@@ -1029,7 +1041,19 @@ function broadcastStatus(status: BotStatus): void {
           ? { host_client: latestLanState.kind === 'open' ? latestLanState.host?.client ?? null : null }
           : {};
       capture('character_summoned', { character_id: id, game, ...bootProps, ...hostProps });
+    } else if (playSpans.resume(id)) {
+      // 261213: a DST rejoin after a world close continues the same session.
+      pendingBootProps.delete(id);
     }
+  } else if (
+    status.kind === 'connecting' &&
+    status.stage === 'waiting_world' &&
+    playStartedAt.get(id)?.game === 'dontstarve'
+  ) {
+    // 261213 (T684): a DST world close keeps the session open through the
+    // wait and the rejoin (one bot_session_ended, one play row). The ended
+    // bot's lives counters are folded now; the next bot starts from zero.
+    playSpans.waitWorld(id, dstLivesReporter.take(id));
   } else if (status.kind === 'connecting' && status.stage === 'waiting_world' && playStartedAt.has(id)) {
     // 261130 world wait: the live session's world closed and the companion is
     // waiting to rejoin. That session is over (the rejoin is a new one), but
@@ -1587,6 +1611,7 @@ async function bootstrap(): Promise<void> {
     onDashboard: publishGameDashboardSnapshot,
     onActionStats: (characterId, stats) => mcSessionReporter.stats(characterId, stats),
     onDstLives: (characterId, raw) => dstLivesReporter.note(characterId, raw),
+    onDstSession: (characterId, raw) => playSpans.note(characterId, raw),
     // 261011: the session's recent conversation, kept in memory for the
     // player-end next-step check (never sent to analytics).
     onSessionDigest: (id, raw) => {
