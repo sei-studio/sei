@@ -1008,6 +1008,25 @@ The design and its measurements are committed at
       23 fps against 8-11 before.
     - `contentRect` cuts an edge only by a bar at least 4% of its side
       and flat within 6 grey levels, so dark game content is kept.
+  - 261213f (round 6, cost and item 2 follow-through):
+    - The fixed rules of a look moved from every note into the cached
+      contract: THE SCREEN RIGHT NOW (what the bigger image is), WHEN
+      SOMETHING SETS OFF A LOOK, WHOSE IT IS (`WHOSE_EVENT`), TALKING TO
+      THEM, WORDS AND NUMBERS ON THE SCREEN, SMALL CHANGES ON THEIR SCREEN
+      and THE LENGTH OF A LOOK LINE (`LINE_LENGTH_REMINDER`). A look's
+      note keeps what changes (why, frame ages, gap, openers) and ends on
+      `LOOK_LINE_REMINDER`, the short form, for recency.
+    - With a now image the grid stops `NOW_GRID_GAP_MS` (0.4 s) before it
+      (`splitGridForNow`): the newest moment was drawn twice and the
+      0.375 s cell beside it added nothing, so a full grid is 2x2. Frame
+      ages are relative to the now image. Switch looks send no now image.
+    - Item 2 sources removed: the note no longer says small text like a
+      kill feed or a score is easier to read in the bigger image; the
+      contract says what they did is said to them (not their name label in
+      the third person), that numbers and labels stay unread unless asked,
+      and that a line about nothing changing or about her own earlier lines
+      is worth nothing. The switch note says what to talk about instead of
+      "Do not mention the old thing".
 
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.

@@ -8,6 +8,7 @@ import {
   recentOpeners,
   fenceSafe,
   LINE_LENGTH_REMINDER,
+  LOOK_LINE_REMINDER,
   REPLY_LENGTH_REMINDER,
   START_LENGTH_REMINDER,
   GAME_DESCRIPTION_MAX,
@@ -135,19 +136,34 @@ describe('tickNote: the newest frame is the present (261213)', () => {
   });
 
   it('with a separate now-image, tells the player turn to answer from it', () => {
-    const n = tickNote({ ...base, kind: 'user', frameAges: [6, 3, 0], nowImage: true });
-    expect(n).toContain('the last image is their screen right now');
-    expect(n).toContain('describe and answer from the last image');
+    const n = tickNote({ ...base, kind: 'user', frameAges: [6, 3, 0.75], nowImage: true });
+    expect(n).toContain('the bigger image at the end is their screen as they finished saying this, so answer from it');
+    expect(n).toContain('Then comes the screen right now, bigger.');
+    // What the bigger image is, and that the grid is history, is said once,
+    // in the cached contract (261213f, round 6).
+    expect(BACKSEAT_CONTRACT).toContain('THE SCREEN RIGHT NOW.');
+    expect(BACKSEAT_CONTRACT).toContain('is gone now, so go by the bigger image');
   });
 
-  it('on an event or opening look with the bigger now-image, says it comes after the grid (261213d)', () => {
-    for (const kind of ['jolt', 'start'] as const) {
-      const n = tickNote({ ...base, kind, joltReason: kind === 'jolt' ? 'hud' : undefined, frameAges: [3, 0], nowImage: true });
-      expect(n).toContain('the screen right now comes again as a bigger image of its own');
-      expect(n).not.toContain('—');
+  it('on a look with the bigger now-image, the grid ends before it and the note says so (261213f)', () => {
+    for (const kind of ['jolt', 'start', 'user'] as const) {
+      const n = tickNote({ ...base, kind, joltReason: kind === 'jolt' ? 'hud' : undefined, frameAges: [3, 0.75], nowImage: true });
+      expect(n).toContain('from 3.0s ago, then 0.75s ago. Then comes the screen right now, bigger.');
+      expect(n).not.toContain('The last one is the screen right now');
+      expect(n).not.toMatch(/[\u2014\u2013]/);
     }
-    expect(tickNote({ ...base, kind: 'jolt', joltReason: 'hud', frameAges: [3, 0] })).not.toContain('bigger image');
-    expect(tickNote({ ...base, kind: 'user', frameAges: [6, 3, 0], nowImage: true })).not.toContain('bigger image');
+    expect(tickNote({ ...base, kind: 'jolt', joltReason: 'hud', frameAges: [3, 0] })).not.toContain('bigger');
+  });
+
+  it('no longer points at small text to read out (261213f, round 6 item 2)', () => {
+    for (const n of [
+      tickNote({ ...base, kind: 'jolt', joltReason: 'hud', frameAges: [3, 0.75], nowImage: true }),
+      tickNote({ ...base, kind: 'start', frameAges: [3, 0.75], nowImage: true }),
+      tickNote({ ...base, kind: 'user', frameAges: [3, 0.75], nowImage: true }),
+    ]) {
+      expect(n).not.toMatch(/kill feed|easier to read|a score/);
+    }
+    expect(BACKSEAT_CONTRACT).toContain('which is for you to understand what is going on, not something to read out');
   });
 
   it('marks the last frame as now on every look', () => {
@@ -155,11 +171,12 @@ describe('tickNote: the newest frame is the present (261213)', () => {
     expect(tickNote({ ...base, kind: 'idle', frameAges: [0] })).toContain('It is the screen right now');
   });
 
-  it('has a HUD note that points at what is new in the last frame', () => {
+  it('has a HUD note that says what set it off, with the how-to in the contract (261213f)', () => {
     const n = tickNote({ ...base, kind: 'jolt', joltReason: 'hud' });
     expect(n).toContain('something just appeared on part of their screen');
-    expect(n).toContain('Compare the last frame with the ones before it');
-    expect(n).toContain(LINE_LENGTH_REMINDER);
+    expect(n.endsWith(`${LOOK_LINE_REMINDER}]`)).toBe(true);
+    expect(BACKSEAT_CONTRACT).toContain('WHEN SOMETHING SETS OFF A LOOK.');
+    expect(BACKSEAT_CONTRACT).toContain('compare the bigger image with the frames before it');
   });
 
   it('lets a HUD look pass on something routine, and only a HUD look (261213c, QA3 must-fix 2)', () => {
@@ -194,7 +211,7 @@ describe('tickNote: the newest frame is the present (261213)', () => {
     const n = tickNote({ ...base, kind: 'jolt', joltReason: 'switch', sinceSwitchS: 1.6, fastSwitch: true });
     expect(n).toContain('Every frame here is from after the change');
     expect(n).not.toContain('earlier ones show what came just before');
-    expect(n).toContain('do not remark on the switch itself');
+    expect(n).toContain('not about the switch, since they made it themselves');
   });
 
   it('a switch look, sent without the previous image, does not call itself a first look (261213b)', () => {
@@ -203,11 +220,11 @@ describe('tickNote: the newest frame is the present (261213)', () => {
     expect(tickNote({ ...base, kind: 'idle' })).toContain('first look');
   });
 
-  it('asks whose event it is on every event look, not on an idle one (261213b, QA2 R3)', () => {
+  it('asks whose event it is once, in the cached contract, not in every note (261213b, 261213f)', () => {
+    expect(BACKSEAT_CONTRACT).toContain(`WHOSE IT IS. ${WHOSE_EVENT}`);
     for (const joltReason of ['hud', 'gain', 'switch'] as const) {
-      expect(tickNote({ ...base, kind: 'jolt', joltReason })).toContain(WHOSE_EVENT);
+      expect(tickNote({ ...base, kind: 'jolt', joltReason })).not.toContain(WHOSE_EVENT);
     }
-    expect(tickNote({ ...base, kind: 'idle' })).not.toContain(WHOSE_EVENT);
     expect(WHOSE_EVENT).toContain('spectating');
     expect(WHOSE_EVENT).not.toMatch(/\u2014|--/);
   });
@@ -226,8 +243,10 @@ describe('tickNote switch branch', () => {
     const note = tickNote({ ...base, kind: 'jolt', joltReason: 'switch', sinceSwitchS: 6.2 });
     expect(note).toContain('changed to something new about 6 seconds ago');
     expect(note).toContain('stayed on it since');
-    expect(note).toContain('Do not mention the old thing');
-    expect(note).toContain('do not remark on the switch itself');
+    expect(note).toContain('Talk only about the new thing in front of you both');
+    expect(note).toContain('not about the switch');
+    // 261213f: said as what to talk about, not as a ban on the old thing.
+    expect(note).not.toContain('Do not mention the old thing');
   });
 
   it('degrades to "a few seconds ago" without a switch age', () => {
@@ -469,7 +488,13 @@ describe('the length rule on every look (261008)', () => {
       tickNote({ ...base, kind: 'jolt', joltReason: 'color' }),
       tickNote({ ...base, kind: 'jolt', joltReason: 'switch', sinceSwitchS: 5 }),
     ];
-    for (const n of notes) expect(n.endsWith(`Do not mention this note. ${LINE_LENGTH_REMINDER}]`)).toBe(true);
+    for (const n of notes) expect(n.endsWith(`Do not mention this note. ${LOOK_LINE_REMINDER}]`)).toBe(true);
+    // 261213f (round 6): the full rule is read from the cached contract, the
+    // note ends on its short form for recency.
+    expect(BACKSEAT_CONTRACT).toContain(`THE LENGTH OF A LOOK LINE. ${LINE_LENGTH_REMINDER}`);
+    expect(LOOK_LINE_REMINDER).toMatch(/under ten words/);
+    expect(LOOK_LINE_REMINDER).not.toMatch(/[—–;]/);
+    for (const n of notes) expect(n).not.toContain(LINE_LENGTH_REMINDER);
     // The first look ends on its own version: a hello, still short.
     const start = tickNote({ ...base, kind: 'start' });
     expect(start.endsWith(`Do not mention this note. ${START_LENGTH_REMINDER}]`)).toBe(true);
@@ -561,7 +586,7 @@ describe('Haiku 5.5 tuning (261010)', () => {
     expect(recentOpeners(['old line', 'Ok the boss is huge', 'ok, nice dodge', 'Ouen that hurt'])).toEqual(['ok', 'ok', 'ouen']);
     const rep = tickNote({ ...base, kind: 'jolt', joltReason: 'gain', recentOpeners: ['ok', 'ok', 'ouen'] });
     expect(rep).toContain('Your last lines started with ok, ok, ouen. Pick a different first word before you begin, and just say the line.');
-    expect(rep.endsWith(`Do not mention this note. ${LINE_LENGTH_REMINDER}]`)).toBe(true);
+    expect(rep.endsWith(`Do not mention this note. ${LOOK_LINE_REMINDER}]`)).toBe(true);
     const idle = tickNote({ ...base, kind: 'idle', recentOpeners: ['ok', 'ok'] });
     expect(idle).toContain('Your last lines started with ok, ok.');
     // 261010: also when they vary (5.5 alternated one favourite with others).
@@ -579,7 +604,6 @@ describe('event reactions say the reaction, not the proof (261213d, QA4 must-fix
   it('keeps the ownership check private and the line in the second person', () => {
     expect(WHOSE_EVENT).toMatch(/in your head/);
     expect(WHOSE_EVENT).toMatch(/nice shot/);
-    expect(WHOSE_EVENT).toMatch(/never about them/);
     expect(WHOSE_EVENT).not.toMatch(/\u2014|--/);
   });
 
@@ -588,19 +612,37 @@ describe('event reactions say the reaction, not the proof (261213d, QA4 must-fix
     const banner = tickNote({ ...base, kind: 'jolt', joltReason: 'hud', eventBig: true });
     for (const n of [small, banner]) {
       expect(n).toContain('reply with exactly (silence)');
-      expect(n).toContain('a kill feed line between other players');
-      expect(n).toContain('A line saying that nothing happened is worth nothing to them');
       expect(n).not.toMatch(/\u2014|--/);
     }
-    expect(banner).toContain('A banner about them, like a kill, a win, a loss, a new round or a level up, always gets a line.');
-    expect(small).not.toContain('A banner about them');
+    // 261213f: the list of routine changes and the banner rule are cached.
+    expect(BACKSEAT_CONTRACT).toContain('a kill feed line between other players');
+    expect(BACKSEAT_CONTRACT).toContain(
+      'A banner about them, like a kill, a win, a loss, a new round or a level up, always gets a line.',
+    );
+    expect(banner).toContain('If it is a banner about them, it gets a line.');
+    expect(small).not.toContain('banner');
     expect(banner).toContain('across the middle of their screen');
   });
 
-  it('keeps strangers out of the line and talks to the player, not about them (261213e, QA5 must-fix 2)', () => {
+  it('keeps strangers out of the line and talks to the player, not about them (261213e, 261213f)', () => {
     expect(WHOSE_EVENT).toContain('is not news to them');
-    expect(WHOSE_EVENT).toContain('never about them by their name or as they');
-    expect(WHOSE_EVENT).toContain('no letters or numbers read off the screen');
+    expect(BACKSEAT_CONTRACT).toContain('they are always you, never he, she or they');
+    expect(BACKSEAT_CONTRACT).toContain('that label is not how you talk about them');
+    expect(BACKSEAT_CONTRACT).toContain('never the numbers and labels themselves, and never what other players did to each other');
+    expect(BACKSEAT_CONTRACT).toContain('When they ask you for a number or a name, give it.');
+  });
+
+  it('never invites a line about nothing changing or about her own earlier lines (261213f, round 6 item 2)', () => {
+    const notes = [
+      tickNote({ ...base, kind: 'idle' }),
+      tickNote({ ...base, kind: 'jolt', joltReason: 'hud' }),
+      tickNote({ ...base, kind: 'jolt', joltReason: 'hud', eventBig: true }),
+      tickNote({ ...base, kind: 'jolt', joltReason: 'gain' }),
+      tickNote({ ...base, kind: 'jolt', joltReason: 'switch', sinceSwitchS: 4 }),
+    ];
+    for (const n of notes) expect(n).not.toMatch(/nothing (has )?(changed|moved|happened)|not changed|has not moved/i);
+    expect(BACKSEAT_CONTRACT).not.toContain('When the screen genuinely has not changed');
+    expect(BACKSEAT_CONTRACT).toContain('never talk about what you said before or what it was based on');
   });
 
   it('asks for a new opener before the line, not as a fix said out loud', () => {
