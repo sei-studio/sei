@@ -835,7 +835,7 @@ The design and its measurements are committed at
     (three 170 s clips): 0.7-1.8 fires/min, about half of them burned-in
     subtitles. `probe-hud.ts` measures both.
   - Event looks (`eventLooks.ts`): triggers gather into a burst, looked at
-    a settle time after the NEWEST trigger (gain `GAIN_LOOK_DELAY_MS` 2 s,
+    a settle time after the NEWEST trigger (gain `GAIN_LOOK_DELAY_MS` 2 s, 1 s since 261213d,
     HUD `HUD_LOOK_SETTLE_MS` 0.7 s), capped at `EVENT_BURST_MAX_MS` 4 s after
     the first; a trigger within 1.5 s of a look is that look's event.
   - Event ticks (gain, hud, fast switch) skip the quiet backoff in main and

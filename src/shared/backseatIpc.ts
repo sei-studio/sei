@@ -479,8 +479,11 @@ export const EVENT_WINDOW_MS = 60_000;
  *  banner saying what the burst did lands later (1.4 s in the 261213 QA
  *  shooter). 2.5 s made a race finish line land 4.3 s late in the second QA
  *  pass, so it is 2 s: a HUD fire inside it moves the look to the banner
- *  anyway (eventLooks.ts). */
-export const GAIN_LOOK_DELAY_MS = 2_000;
+ *  anyway (eventLooks.ts). 261213d (QA4): 1 s. The fine HUD arm now sees
+ *  kill feeds and counters, and a fire there extends the burst to the
+ *  banner, so the bang no longer has to wait for it; at 2 s a look plus the
+ *  turn landed after the moment had passed. */
+export const GAIN_LOOK_DELAY_MS = 1_000;
 /** 261213b: a HUD fire is looked at this long after it, so a banner that is
  *  still filling in, or a second kill right behind the first, is in frame. */
 export const HUD_LOOK_SETTLE_MS = 700;
