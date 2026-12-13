@@ -230,14 +230,23 @@ export async function surfaceForAir(bot, signal, budgetMs = SURFACE_BUDGET_MS) {
   }
 }
 
-/** Snapshot line for her air: only while it is not full or her head is
- * under water, so it costs nothing the rest of the time. */
+/** Snapshot line for her air: only while her head is under water or she is
+ * swimming up for air, so it costs nothing the rest of the time.
+ *
+ * 261213 (quality pass 82): not while her head is out. Out of the water the
+ * game refills air within about three seconds, but the bar still read low
+ * for a moment after she climbed out, and the line said "air: 3/20" while
+ * she stood on the sand. In the pass81 compare (combat_night-01 B) she told
+ * the player "Air's low on me from that swim, so I'm getting out of the
+ * water" from dry land, then "got out of the water" again later. Air that is
+ * refilling is not something she can act on or needs to mention. */
 export function airLine(bot) {
   const air = airLevel(bot)
   const under = headUnderwater(bot)
-  if (!under && (air == null || air >= 20)) return null
+  const swimmingUp = !!(bot?._seiDrowning || bot?._seiAirBreak)
+  if (!under && !swimmingUp) return null
   const parts = [`air: ${air ?? '?'}/20`]
   if (under) parts.push('head under water')
-  if (bot?._seiDrowning || bot?._seiAirBreak) parts.push('swimming up for air now')
+  if (swimmingUp) parts.push('swimming up for air now')
   return parts.join(', ')
 }
