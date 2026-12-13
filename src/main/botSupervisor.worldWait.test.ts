@@ -379,6 +379,8 @@ describe('rejoin backoff after quick silent sessions (261213)', () => {
     // Minecraft has no worldPausedError: the module's missing-world error.
     expect(r.statuses.at(-1)).toMatchObject({ kind: 'error', error: 'LAN_NOT_OPEN' });
     expect(r.sup.isActive(A)).toBe(false);
+    // QA bug 1: a world that is there but never ticks is not a summon failure.
+    expect(r.onSummonFailure).not.toHaveBeenCalled();
 
     // The player's own Play starts clean: no backoff carried over.
     const p2 = r.sup.summon(A);
@@ -386,6 +388,27 @@ describe('rejoin backoff after quick silent sessions (261213)', () => {
     expect(forkSpy).toHaveBeenCalledTimes(5);
     again.emitPortMessage({ type: 'summon-ready' });
     await p2;
+  });
+
+  it("the player's Play during a backoff wait looks for the world now (QA bug 3)", async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const r = rig();
+    let fake = await firstLive(r);
+    fake = silentEnd(fake);
+    await vi.advanceTimersByTimeAsync(5_000 + 1_000);
+    expect(forkSpy).toHaveBeenCalledTimes(2);
+    fake.emitPortMessage({ type: 'summon-ready' });
+    fake = silentEnd(fake); // streak 2: a 15 s wait
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(forkSpy).toHaveBeenCalledTimes(2);
+    const play = r.sup.summon(A);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(forkSpy).toHaveBeenCalledTimes(3);
+    fake.emitPortMessage({ type: 'summon-ready' });
+    await play;
+    // ...and the streak is gone: the next quick end waits 5 s again.
+    silentEnd(fake);
+    await expectForkAfter(4, 5_000);
   });
 
   it('a session that lived 30 s (or whose body talked) rejoins at once and resets the streak', async () => {

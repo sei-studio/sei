@@ -178,4 +178,17 @@ describe('rejoin backoff (261213)', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(probe2).not.toHaveBeenCalled();
   });
+
+  it('armSkipDelay ends the delay at once (the player pressed Play)', async () => {
+    vi.useFakeTimers();
+    let skip: () => void = () => {};
+    const probe = vi.fn(() => 'world');
+    const done = waitForWorld({ probe, delayMs: 45_000, maxMs: 60_000, armCancel: () => {}, armSkipDelay: (s) => { skip = s; } });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(probe).not.toHaveBeenCalled();
+    skip();
+    await vi.advanceTimersByTimeAsync(10);
+    await expect(done).resolves.toMatchObject({ kind: 'open' });
+    skip(); // a second skip is harmless
+  });
 });

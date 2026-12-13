@@ -144,6 +144,8 @@ interface SummonControl {
   waiting?: boolean;
   /** 261130: the world wait this attempt went through, for its analytics. */
   wait?: { startedAt: number; openedAt?: number; gaveUp?: boolean };
+  /** 261213: ends a rejoin backoff delay now (the player pressed Play). */
+  skipDelay?: () => void;
 }
 
 /**
@@ -1015,6 +1017,8 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       /** 261203: the bot's Fabric registry sync outcome (lifecycle error). */
       fabricSync?: unknown;
     }): void;
+    /** 261213: this attempt's end is not a summon failure; nothing fires later. */
+    quiet(): void;
   }
 
   function createFailureReporter(characterId: string, game: GameId): FailureReporter {
@@ -1051,6 +1055,9 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
         } catch {
           /* diagnostics must never break summon/exit handling */
         }
+      },
+      quiet() {
+        fired = true;
       },
     };
     return reporter;
@@ -1353,6 +1360,9 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       if (backoffMs == null) {
         rejoinStreak.delete(characterId);
         ctl.waiting = false;
+        if (ctl.wait) ctl.wait.gaveUp = true;
+        // Not a summon failure: the world is there but never ticks (paused).
+        reporter.quiet();
         const stopErr = module.worldPausedError ?? module.joinTargetMissingError;
         logger.warn(`[sei/sup] ${characterId}: ${streak} quick silent rejoins in a row; stopping (${stopErr.error})`);
         sendStatus({ kind: 'error', error: stopErr.error, message: stopErr.message, characterId });
@@ -1365,6 +1375,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
             probe: () => module.getJoinTarget(joinCtx),
             refresh: () => module.watcher.checkNow(),
             delayMs: backoffMs,
+            armSkipDelay: (skip) => { ctl.skipDelay = skip; },
             maxMs,
             armCancel: (c) => { armed = c; ctl.cancel = c; },
             onWaiting: () => { if (maxMs > 0) announce(); },
@@ -2628,10 +2639,16 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     gameArg: GameId = 'minecraft',
     trigger: WorldWaitTrigger = 'summon',
   ): Promise<void> {
-    const pending = pendingSummons.get(characterId);
-    if (pending) return pending;
-    // 261213: the player asked for it: no rejoin backoff carries over.
+    // 261213: the player asked for it: no rejoin backoff carries over, and a
+    // rejoin waiting out its backoff looks for the world now.
     if (trigger === 'summon') rejoinStreak.delete(characterId);
+    const pending = pendingSummons.get(characterId);
+    if (pending) {
+      if (trigger === 'summon') {
+        try { summonControls.get(characterId)?.skipDelay?.(); } catch { /* best-effort */ }
+      }
+      return pending;
+    }
     const game: GameId = isGameId(gameArg) ? gameArg : 'minecraft';
     lastGame.set(characterId, game);
     const reporter = createFailureReporter(characterId, game);

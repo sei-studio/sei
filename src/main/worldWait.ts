@@ -79,6 +79,11 @@ export interface WaitForWorldOptions<T> {
    */
   delayMs?: number;
   /**
+   * 261213: called once with a function that ends the `delayMs` wait at once
+   * (the player pressed Play during a rejoin backoff).
+   */
+  armSkipDelay?: (skip: () => void) => void;
+  /**
    * Called once, synchronously, with the function that cancels this wait.
    * The supervisor stores it on the summon's cancel handle so a stop aborts
    * the wait at once (stop must abort in-flight work, not wait it out).
@@ -152,7 +157,16 @@ export function waitForWorld<T>(opts: WaitForWorldOptions<T>): Promise<WorldWait
     const first = async (): Promise<void> => {
       if ((opts.delayMs ?? 0) > 0) {
         await new Promise<void>((r) => {
-          timer = setTimer(() => { timer = null; r(); }, opts.delayMs as number);
+          let over = false;
+          const go = (): void => {
+            if (over) return;
+            over = true;
+            if (timer != null) clearTimer(timer);
+            timer = null;
+            r();
+          };
+          timer = setTimer(go, opts.delayMs as number);
+          try { opts.armSkipDelay?.(go); } catch { /* the delay still ends on its timer */ }
         });
         if (done) return;
       }
