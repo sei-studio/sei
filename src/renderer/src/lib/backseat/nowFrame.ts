@@ -5,14 +5,20 @@
  * but that cell is 602x336, so a kill feed, a corner counter or a score was
  * a few grey pixels in it ("it only looks at parts of the screen"). The now
  * image is drawn from the source frame itself instead, at about NOW_AREA
- * pixels (960x540 for 16:9) in the source's own aspect, with black bars the
+ * pixels (800x450 for 16:9 since 261213e) in the source's own aspect, with black bars the
  * game draws around itself (a 4:3 game in a 16:9 window, a letterboxed
  * cutscene) cut off so the pixels go to the picture. Sent with the player's,
  * event and opening looks, not idle ones. Pure, so it is tested here.
  */
 
-/** Pixels in the now image (960x540). */
-export const NOW_AREA = 960 * 540;
+/** Pixels in the now image. 261213e (QA5 should-fix 6): 800x450, about 480
+ *  image tokens against 691 at 960x540; small HUD text is still several
+ *  pixels tall at this size, against 2-3 in the 602x336 cell. */
+export const NOW_AREA = 800 * 450;
+/** 261213e: the worker draws each source frame once, at this size, and cuts
+ *  every other image (cell, HUD, now) from that copy. The now image is the
+ *  largest of them, so this is its size. */
+export const BASE_AREA = NOW_AREA;
 /** A grey level at or under this is a bar. */
 export const NOW_BAR_DARK = 16;
 /** Bars are only cut while the picture left is at least this share of each side. */

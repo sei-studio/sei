@@ -705,7 +705,7 @@ export function tickNote(args: {
   sinceSwitchS?: number;
   /** 261213: a user turn carries the newest frame again as its own last
    *  image, labelled as the screen right now. 261213d: so do event and
-   *  opening looks, at about 960x540. */
+   *  opening looks, at about 800x450. */
   nowImage?: boolean;
   /** 261213e (QA5 must-fix 1): a player's turn sent with no picture (no
    *  fresh grid and no recent one to stand in). */

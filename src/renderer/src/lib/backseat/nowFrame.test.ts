@@ -8,13 +8,13 @@ function frame(w: number, h: number, lit: (x: number, y: number) => boolean): Ui
 }
 
 describe('the now image (261213d, QA4 should-fix 6)', () => {
-  it('is about 960x540 in the source aspect, never upscaled', () => {
-    expect(nowSize(1920, 1080)).toEqual({ w: 960, h: 540 });
-    expect(nowSize(1280, 720)).toEqual({ w: 960, h: 540 });
+  it('is about 800x450 in the source aspect, never upscaled (261213e)', () => {
+    expect(nowSize(1920, 1080)).toEqual({ w: 800, h: 450 });
+    expect(nowSize(1280, 720)).toEqual({ w: 800, h: 450 });
     const ultra = nowSize(2560, 1080);
     expect(ultra.w / ultra.h).toBeCloseTo(2560 / 1080, 1);
     expect(ultra.w * ultra.h).toBeLessThanOrEqual(NOW_AREA * 1.01);
-    expect(nowSize(800, 600)).toEqual({ w: 800, h: 600 });
+    expect(nowSize(640, 480)).toEqual({ w: 640, h: 480 });
   });
 
   it('cuts the bars a game draws around itself', () => {

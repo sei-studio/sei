@@ -68,7 +68,7 @@ import {
   THUMB_W,
 } from './signals';
 import { pickGridSamples } from './gridPick';
-import { contentRect, FULL_RECT, nowSize, type NowRect } from './nowFrame';
+import { BASE_AREA, contentRect, FULL_RECT, nowSize, type NowRect } from './nowFrame';
 import {
   createHudState,
   decideHud,
@@ -119,15 +119,30 @@ let hudCtx: OffscreenCanvasRenderingContext2D | null = null;
  *  watch's detail frame is made from it (fineToDetail). */
 let fineCanvas: OffscreenCanvas | null = null;
 let fineCtx: OffscreenCanvasRenderingContext2D | null = null;
-/** 261213d (nowFrame.ts): the newest sample again at about 960x540, drawn
- *  from the source frame with its bars cut, for the "right now" image. */
+/**
+ * 261213e (QA5 should-fix 6): the ONE draw from the source frame. Every
+ * drawImage of a VideoFrame pays for the frame's conversion (about 15-20 ms
+ * at 1280x720 with no GPU, whatever the target size), and the frame was
+ * drawn up to five times per analysed frame (thumb, HUD, fine, cell, now):
+ * the worker fell to 13-15 fps on the QA box against dev's 21-23. Now the
+ * frame is drawn once into this canvas, at about BASE_AREA pixels in the
+ * source's own aspect, and the thumb, HUD, fine, cell and "right now" images
+ * are all drawn from it, canvas to canvas.
+ */
+let baseCanvas: OffscreenCanvas | null = null;
+let baseCtx: OffscreenCanvasRenderingContext2D | null = null;
+/** When the frame in baseCanvas was captured. */
+let baseAt = 0;
+/** 261213d (nowFrame.ts): the "right now" image, cut from baseCanvas only
+ *  when a look asks for it (261213e; it used to be drawn ten times a second
+ *  from the source to be used a few times a minute). */
 let nowCanvas: OffscreenCanvas | null = null;
 let nowCtx: OffscreenCanvasRenderingContext2D | null = null;
-let nowAt = 0;
 let nowRect: NowRect = FULL_RECT;
 const NOW_QUALITY = 0.8;
-/** How far the now image may sit from the grid's newest cell (it is drawn at
- *  the same sample, so this only covers a composite that ran across one). */
+/** How far the now image may sit from the grid's newest cell. The base
+ *  canvas holds the newest analysed frame, at most a frame or two past the
+ *  newest sample, or exactly it on a stalled source. */
 const NOW_MAX_SKEW_MS = 500;
 let gridCanvas: OffscreenCanvas | null = null;
 let gridCtx: OffscreenCanvasRenderingContext2D | null = null;
@@ -310,28 +325,49 @@ function sample(at: number, thumb: Uint8ClampedArray): void {
     });
 }
 
-/** Draw the source (inside its bars) onto the now canvas at sample time. */
-function drawNow(frame: VideoFrame, srcW: number, srcH: number, at: number): void {
-  const sx = Math.round(nowRect.x0 * srcW);
-  const sy = Math.round(nowRect.y0 * srcH);
-  const sw = Math.max(1, Math.round(nowRect.x1 * srcW) - sx);
-  const sh = Math.max(1, Math.round(nowRect.y1 * srcH) - sy);
-  const size = nowSize(sw, sh);
-  if (!nowCanvas) {
-    nowCanvas = new OffscreenCanvas(size.w, size.h);
-    nowCtx = nowCanvas.getContext('2d', { alpha: false });
-    if (nowCtx) nowCtx.imageSmoothingQuality = 'high';
-  } else if (nowCanvas.width !== size.w || nowCanvas.height !== size.h) {
+/** Draw the source frame once into the base canvas (its aspect, about
+ *  BASE_AREA pixels). Returns false when the frame could not be drawn. */
+function drawBase(frame: VideoFrame, srcW: number, srcH: number, at: number): boolean {
+  const size = nowSize(srcW, srcH, BASE_AREA);
+  if (!size.w || !size.h) return false;
+  if (!baseCanvas) {
+    baseCanvas = new OffscreenCanvas(size.w, size.h);
+    baseCtx = baseCanvas.getContext('2d', { alpha: false });
+    if (baseCtx) baseCtx.imageSmoothingQuality = 'high';
+  } else if (baseCanvas.width !== size.w || baseCanvas.height !== size.h) {
     // Resizing resets the context state.
-    nowCanvas.width = size.w;
-    nowCanvas.height = size.h;
-    if (nowCtx) nowCtx.imageSmoothingQuality = 'high';
+    baseCanvas.width = size.w;
+    baseCanvas.height = size.h;
+    if (baseCtx) baseCtx.imageSmoothingQuality = 'high';
+  }
+  if (!baseCtx) return false;
+  baseCtx.drawImage(frame, 0, 0, size.w, size.h);
+  baseAt = at;
+  return true;
+}
+
+/** Cut the "right now" image from the base canvas (inside its bars), at
+ *  the base's own scale: it is already NOW-sized, so this is a copy. */
+function cutNow(): boolean {
+  if (!baseCanvas || !baseAt) return false;
+  const bw = baseCanvas.width;
+  const bh = baseCanvas.height;
+  const sx = Math.round(nowRect.x0 * bw);
+  const sy = Math.round(nowRect.y0 * bh);
+  const sw = Math.max(1, Math.round(nowRect.x1 * bw) - sx);
+  const sh = Math.max(1, Math.round(nowRect.y1 * bh) - sy);
+  if (!nowCanvas) {
+    nowCanvas = new OffscreenCanvas(sw, sh);
+    nowCtx = nowCanvas.getContext('2d', { alpha: false });
+  } else if (nowCanvas.width !== sw || nowCanvas.height !== sh) {
+    nowCanvas.width = sw;
+    nowCanvas.height = sh;
   }
   try {
-    nowCtx?.drawImage(frame, sx, sy, sw, sh, 0, 0, size.w, size.h);
-    nowAt = at;
+    nowCtx?.drawImage(baseCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+    return !!nowCtx;
   } catch {
-    /* the cell copy still serves */
+    return false;
   }
 }
 
@@ -366,20 +402,20 @@ async function onFrame(frame: VideoFrame): Promise<void> {
   const drawCell = sampleDue && !encoding;
   let hudDue = false;
   try {
-    if (drawCell) {
-      drawFitted(cellCtx!, frame, srcW, srcH, 0, 0, CELL_W, CELL_H);
-      drawNow(frame, srcW, srcH, now);
-    }
-    thumbCtx!.drawImage(frame, 0, 0, THUMB_W, THUMB_H);
-    hudDue = now - lastHudAt >= THUMB_INTERVAL_MS;
-    if (hudDue) {
-      hudCtx!.drawImage(frame, 0, 0, HUD_THUMB_W, HUD_THUMB_H);
-      fineCtx!.drawImage(frame, 0, 0, HUD_FINE_W, HUD_FINE_H);
-    }
+    // 261213e: the only draw from the frame (see baseCanvas).
+    if (!drawBase(frame, srcW, srcH, now)) return;
   } finally {
     // A VideoFrame holds a hardware buffer; not closing it stalls the whole
-    // pipeline within a few dozen frames.
+    // pipeline within a few dozen frames. Closed as soon as it is copied.
     frame.close();
+  }
+  const base = baseCanvas!;
+  if (drawCell) drawFitted(cellCtx!, base, base.width, base.height, 0, 0, CELL_W, CELL_H);
+  thumbCtx!.drawImage(base, 0, 0, THUMB_W, THUMB_H);
+  hudDue = now - lastHudAt >= THUMB_INTERVAL_MS;
+  if (hudDue) {
+    hudCtx!.drawImage(base, 0, 0, HUD_THUMB_W, HUD_THUMB_H);
+    fineCtx!.drawImage(base, 0, 0, HUD_FINE_W, HUD_FINE_H);
   }
   framesSeen++;
 
@@ -531,7 +567,9 @@ async function composite(anchorAt: number | null, notBefore: number | null = nul
   smallCtx!.drawImage(gridCanvas!, 0, 0, smallCanvas!.width, smallCanvas!.height);
   // 261213d: the now image from the big copy when it is of the same moment
   // (convertToBlob snapshots the canvas when called), else the cell itself.
-  const nowFresh = wantNow && picked.length > 1 && nowCanvas && nowAt && Math.abs(nowAt - newestAt) <= NOW_MAX_SKEW_MS;
+  // 261213e: cut from the base canvas now, only for a look that sends it.
+  const nowFresh =
+    wantNow && picked.length > 1 && baseAt && Math.abs(baseAt - newestAt) <= NOW_MAX_SKEW_MS && cutNow();
   const [blob, small, bigNow] = await Promise.all([
     gridCanvas!.convertToBlob({ type: 'image/jpeg', quality: GRID_QUALITY }),
     smallCanvas!.convertToBlob({ type: 'image/jpeg', quality: GRID_QUALITY }),
@@ -639,7 +677,9 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
     smallCtx = null;
     nowCanvas = null;
     nowCtx = null;
-    nowAt = 0;
+    baseCanvas = null;
+    baseCtx = null;
+    baseAt = 0;
     nowRect = FULL_RECT;
     ring.length = 0;
     jolt.gainTrace.length = 0;
