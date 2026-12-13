@@ -10,20 +10,27 @@
  *                              respawn or a move waits for main's answer,
  *                              {type:'dst-respawn-offer', ok, reason, ...}.
  *   {type:'dst-offer-cancel'}  the runtime stopped while an offer was queued.
+ *   {type:'dst-world-query'}   261213: the body's link went silent; is the
+ *                              world still heartbeating (a paused game) or
+ *                              not (closed)? Answered with {type:'dst-world'}.
  *
  * Returns true when the message was one of these (the caller stops there).
  */
-import { DstListenMessageSchema } from '../../../shared/dstIpc';
+import { DstListenMessageSchema, type DstWorldReply } from '../../../shared/dstIpc';
 import type { DstGameModule, DstOfferResult } from './index';
+import type { DstWatcher } from './watcher';
 
-export type DstOfferModule = Pick<DstGameModule, 'setSummonOffer'>;
+export type DstOfferModule = Pick<DstGameModule, 'setSummonOffer'> & {
+  /** 261213: the world query reads the watcher's merged heartbeat. */
+  watcherDst?: Pick<DstWatcher, 'latestHeartbeat'>;
+};
 
 export interface DstPortGlueArgs {
   module: DstOfferModule | null;
   characterId: string;
   data: unknown;
-  /** Post {type:'dst-respawn-offer', ...} back to the runtime. */
-  reply: (msg: DstOfferResult & { type: 'dst-respawn-offer' }) => void;
+  /** Post {type:'dst-respawn-offer', ...} or {type:'dst-world', ...} back to the runtime. */
+  reply: (msg: (DstOfferResult & { type: 'dst-respawn-offer' }) | DstWorldReply) => void;
   warn: (msg: string) => void;
 }
 
@@ -31,6 +38,14 @@ export async function handleDstPortMessage(a: DstPortGlueArgs): Promise<boolean>
   const type = (a.data as { type?: string } | null)?.type;
   if (type === 'dst-offer-cancel') {
     await a.module?.setSummonOffer?.(a.characterId, null)?.catch(() => undefined);
+    return true;
+  }
+  if (type === 'dst-world-query') {
+    let hb: ReturnType<DstWatcher['latestHeartbeat']> = null;
+    try { hb = a.module?.watcherDst?.latestHeartbeat() ?? null; } catch { hb = null; }
+    try {
+      a.reply({ type: 'dst-world', open: hb != null, ...(typeof hb?.paused === 'boolean' ? { paused: hb.paused } : {}) });
+    } catch { /* port gone: the bot's own watchdog ends it */ }
     return true;
   }
   if (type !== 'dst-listen') return false;

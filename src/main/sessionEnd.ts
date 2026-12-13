@@ -21,6 +21,7 @@ const REASONS: ReadonlySet<SessionEndReason> = new Set<SessionEndReason>([
   'account_switch',
   'kicked',
   'world_closed',
+  'world_paused',
   'disconnected',
   'credits_depleted',
   'rate_limited',

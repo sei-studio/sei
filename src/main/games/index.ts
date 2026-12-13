@@ -71,6 +71,11 @@ export interface GameModule {
   /** The BotStatus error surfaced when getJoinTarget returns null. */
   joinTargetMissingError: { error: ErrorClass; message: string };
   /**
+   * 261213: the notice when a rejoin loop into a world that never ticks is
+   * stopped (DST: the game is paused). Defaults to joinTargetMissingError.
+   */
+  worldPausedError?: { error: ErrorClass; message: string };
+  /**
    * Optional per-CHARACTER async step (260921), run by the supervisor after
    * the join target exists and BEFORE the summon clock starts (beside
    * ensurePack), so it never eats SUMMON_TIMEOUT_MS. Returns fields to merge

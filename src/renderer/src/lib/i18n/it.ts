@@ -1699,6 +1699,8 @@ export const IT: Record<string, string> = {
   "Your companion's survivor died in the Constant. Press Play to summon them again.": "Il sopravvissuto del tuo personaggio è morto nella Costante. Premi Gioca per evocarlo di nuovo.",
   "Your companion died again after coming back 3 times this session, so Sei stopped bringing them back. Press Play to summon them again when you're ready.": "Il personaggio è morto di nuovo dopo essere tornato in vita 3 volte in questa sessione, quindi Sei ha smesso di riportarlo indietro. Premi Gioca per evocarlo di nuovo quando vuoi.",
   "Your companion died right after coming back, twice in a row, so Sei stopped bringing them back. Move somewhere safer (near a fire at night), then press Play.": "Il personaggio è morto subito dopo essere tornato in vita per due volte consecutive, quindi Sei ha smesso di riportarlo indietro. Spostati in un luogo più sicuro, vicino a un fuoco se è notte, poi premi Gioca.",
+  "Your Don't Starve Together game seems to be paused. Close the pause menu or the map, then press Play again.":
+    "Sembra che la tua partita di Don't Starve Together sia in pausa. Chiudi il menu di pausa o la mappa, poi premi di nuovo Gioca.",
   "Stardew Valley": "Stardew Valley",
   "Checking your Stardew Valley install...": "Verifica dell’installazione di Stardew Valley...",
   "Stardew Valley was not found": "Stardew Valley non trovato",

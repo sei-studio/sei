@@ -144,6 +144,7 @@ export type Unsubscribe = () => void;
  *   account_switch   sign-out / account swap tore the session down
  *   kicked           the server kept kicking the bot (or a modded host did)
  *   world_closed     the connection dropped and the world no longer answers
+ *   world_paused     the game world stayed paused too long (DST autopause, 261213)
  *   disconnected     the connection dropped; no finer evidence
  *   credits_depleted / rate_limited   the cloud stopped the session
  *   crash            the bot process died unexpectedly
@@ -158,6 +159,8 @@ export type SessionEndReason =
   | 'account_switch'
   | 'kicked'
   | 'world_closed'
+  // 261213: the game world stayed paused past the cap (DST_WORLD_PAUSED).
+  | 'world_paused'
   | 'disconnected'
   | 'credits_depleted'
   | 'rate_limited'
@@ -1199,6 +1202,8 @@ export type BotLifecycle =
       /** 260929: set by the Minecraft runtime on a post-spawn terminal drop. */
       endReason?: SessionEndReason;
       kickCode?: string;
+      /** 261213: DST, the body never talked after its spawn (a frozen world). */
+      linkSilent?: boolean;
       /** 261203: Minecraft Fabric registry sync outcome (summon_failed). */
       fabricSync?: FabricSyncOutcome;
     }

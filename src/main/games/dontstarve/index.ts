@@ -17,6 +17,7 @@
 import type { Character, UserConfig } from '../../../shared/characterSchema';
 import type { WorldState } from '../../../shared/gameIpc';
 import {
+  DST_WORLD_PAUSED_MESSAGE,
   type DstInstallState,
   type DstJoinTarget,
   type DstListenMessage,
@@ -262,6 +263,7 @@ export function createDontStarveGameModule(overrides: Partial<DstModuleDeps> = {
       error: 'GAME_WORLD_NOT_OPEN',
       message: "No Don't Starve Together world is open. Host a world in the game (with Sei's helper enabled) and press Play again.",
     },
+    worldPausedError: { error: 'DST_WORLD_PAUSED', message: DST_WORLD_PAUSED_MESSAGE },
     install,
     async setSummonOffer(characterId, listen) {
       if (!listen) {

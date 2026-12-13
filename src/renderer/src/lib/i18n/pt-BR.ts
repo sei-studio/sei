@@ -1914,6 +1914,8 @@ export const PT_BR: Record<string, string> = {
   "Your companion's survivor died in the Constant. Press Play to summon them again.": "O sobrevivente do seu companion morreu na Constante. Aperte Jogar para invocar de novo.",
   "Your companion died again after coming back 3 times this session, so Sei stopped bringing them back. Press Play to summon them again when you're ready.": "Seu companion morreu de novo depois de voltar 3 vezes nesta sessão, então o Sei parou de trazê-lo de volta. Aperte Jogar para invocar de novo quando estiver pronto.",
   "Your companion died right after coming back, twice in a row, so Sei stopped bringing them back. Move somewhere safer (near a fire at night), then press Play.": "Seu companion morreu logo depois de voltar, duas vezes seguidas, então o Sei parou de trazê-lo de volta. Vá para um lugar mais seguro (perto de uma fogueira à noite) e aperte Jogar.",
+  "Your Don't Starve Together game seems to be paused. Close the pause menu or the map, then press Play again.":
+    "Parece que seu jogo de Don't Starve Together está pausado. Feche o menu de pausa ou o mapa e aperte Jogar de novo.",
   // ── stardew ──
   "Stardew Valley": "Stardew Valley",
   "Checking your Stardew Valley install...": "Verificando sua instalação do Stardew Valley...",

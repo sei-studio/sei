@@ -118,4 +118,6 @@ export const ZH_DONTSTARVE: Record<string, string> = {
     '你的伙伴本次已经复活了 3 次，又死了，所以 Sei 不再让 TA 复活。准备好后点击开始再次召唤。',
   "Your companion died right after coming back, twice in a row, so Sei stopped bringing them back. Move somewhere safer (near a fire at night), then press Play.":
     '你的伙伴连续两次刚复活就又死了，所以 Sei 不再让 TA 复活。先去更安全的地方（夜里待在火边），再点击开始。',
+  "Your Don't Starve Together game seems to be paused. Close the pause menu or the map, then press Play again.":
+    '你的饥荒联机版好像暂停了。关掉暂停菜单或地图，然后再点一次开始。',
 };

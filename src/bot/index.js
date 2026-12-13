@@ -879,6 +879,8 @@ async function bootstrapWithInit(initData) {
           // 260929: why a live session ended (kick loop, world closed).
           ...(info?.endReason ? { endReason: info.endReason } : {}),
           ...(info?.kickCode ? { kickCode: info.kickCode } : {}),
+          // 261213: DST, the body never talked after its spawn (rejoin backoff).
+          ...(info?.linkSilent === true ? { linkSilent: true } : {}),
           // 261203: Fabric registry sync outcome (shape only) for summon_failed.
           ...(info?.fabricSync?.status ? { fabricSync: info.fabricSync } : {}),
         })
@@ -1098,8 +1100,9 @@ if (process.parentPort) {
             // (FSM hold + abort of live work); paused:false resumes with the
             // "player just unpaused your game" tick.
             try { _running?.setGamePaused?.(data.paused === true) } catch {}
-          } else if (data && data.type === 'dst-respawn-offer') {
+          } else if (data && (data.type === 'dst-respawn-offer' || data.type === 'dst-world')) {
             // 261104: main checked for a host to respawn the DST body beside.
+            // 261213: main's answer to a world query (is the world beating?).
             try { _running?.runtimeMessage?.(data) } catch {}
           } else if (data && data.type === 'game-mode') {
             // 260725: runtime reactive/proactive mode. Never persisted; every

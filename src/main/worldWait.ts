@@ -25,6 +25,33 @@ export const WORLD_WAIT_BACKOFF = 1.5;
 /** A fresh detection pass that hangs must not hold the wait. */
 export const WORLD_WAIT_REFRESH_TIMEOUT_MS = 5_000;
 
+/**
+ * 261213 (T684): a rejoin loop into a world that never ticks. A DST game
+ * paused in the Esc menu or map still heartbeats to main, so the rejoin found
+ * it "open" 2 s after every end and the next body sat in the frozen world
+ * until the bot gave up 10 s later, forever. The runtime now holds a paused
+ * world instead of ending, so this is the backstop for any loop of that shape:
+ * a session that lived under QUICK_SESSION_MS without one word from its body
+ * makes the next rejoin wait REJOIN_BACKOFF_MS[n] first, and after the last
+ * step the rejoin stops with the game's notice.
+ */
+export const QUICK_SESSION_MS = 30_000;
+export const REJOIN_BACKOFF_MS: readonly number[] = [5_000, 15_000, 45_000];
+
+/** Did a world-closed session end before it really started (short, body never talked)? */
+export function isQuickSilentEnd(e: { liveMs: number; linkSilent: boolean }): boolean {
+  return e.linkSilent && e.liveMs >= 0 && e.liveMs < QUICK_SESSION_MS;
+}
+
+/**
+ * The wait before the rejoin after `streak` quick silent sessions in a row:
+ * 0 for none, then the backoff steps, null once they are used up (stop).
+ */
+export function rejoinBackoffMs(streak: number): number | null {
+  if (!(streak > 0)) return 0;
+  return streak <= REJOIN_BACKOFF_MS.length ? REJOIN_BACKOFF_MS[streak - 1] : null;
+}
+
 /** What started the wait: a summon with no world, or a live world closing. */
 export type WorldWaitTrigger = 'summon' | 'world_closed';
 
@@ -46,6 +73,11 @@ export interface WaitForWorldOptions<T> {
    */
   refresh?: () => Promise<unknown>;
   maxMs: number;
+  /**
+   * 261213: wait this long before the first look (the rejoin backoff). Counts
+   * toward `maxMs`; a cancel during it ends the wait at once.
+   */
+  delayMs?: number;
   /**
    * Called once, synchronously, with the function that cancels this wait.
    * The supervisor stores it on the summon's cancel handle so a stop aborts
@@ -118,6 +150,12 @@ export function waitForWorld<T>(opts: WaitForWorldOptions<T>): Promise<WorldWait
     };
 
     const first = async (): Promise<void> => {
+      if ((opts.delayMs ?? 0) > 0) {
+        await new Promise<void>((r) => {
+          timer = setTimer(() => { timer = null; r(); }, opts.delayMs as number);
+        });
+        if (done) return;
+      }
       if (opts.refresh) {
         let refreshTimer: unknown = null;
         try {

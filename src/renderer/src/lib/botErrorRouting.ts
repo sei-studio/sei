@@ -83,6 +83,7 @@ export const BOT_ERROR_ROUTES: Record<GameId, Partial<Record<ErrorClass, Route>>
     DST_BODY_DIED: genericRoute,
     DST_DIED_TOO_OFTEN: genericRoute,
     DST_DANGEROUS_SPOT: genericRoute,
+    DST_WORLD_PAUSED: genericRoute,
   },
 };
 

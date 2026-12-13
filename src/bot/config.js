@@ -190,6 +190,12 @@ export const DontStarveAdapterSchema = z.object({
   spawn_timeout_ms: z.number().int().min(1000).default(25_000),
   /** No mod traffic for this long after spawn = the world is gone. */
   heartbeat_loss_ms: z.number().int().min(1000).default(10_000),
+  /** 261213: a world paused longer than this ends the session (DST_WORLD_PAUSED). Default in worldPause.js. */
+  world_pause_max_ms: z.number().int().min(1000).optional(),
+  /** 261213: how long main may take to say whether a silent world still beats. */
+  world_answer_wait_ms: z.number().int().min(100).optional(),
+  /** 261213: a world held this long also aborts the brain's dispatch in flight. */
+  world_hold_abort_ms: z.number().int().min(100).optional(),
   /** Bounded long-poll hold for GET /cmd (measured against QueryServer on day one). */
   cmd_hold_ms: z.number().int().min(0).max(5000).default(400),
   /** After a death, how long the brain gets to react before the session ends. */

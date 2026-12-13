@@ -12,7 +12,10 @@
 //
 // Lifecycle:
 //   listen -> dst-listen -> (mod) spawned  => adapter + brain, onConnected
-//   heartbeat loss for heartbeat_loss_ms   => terminal GAME_WORLD_NOT_OPEN
+//   heartbeat loss for heartbeat_loss_ms   => ask main if the world still beats
+//     (261213, worldPause.js): yes = the game is paused, hold the brain and
+//     keep the body; no / no answer = terminal GAME_WORLD_NOT_OPEN
+//     (world_closed); paused past the cap = terminal DST_WORLD_PAUSED
 //   no contact by the spawn deadline       => terminal GAME_NOT_ANSWERING
 //   contact but no spawn by the deadline   => terminal DST_SPAWN_FAILED
 //   death (261104)                         => respawn.js decides:
@@ -42,6 +45,7 @@ import { createObservationState, createHandleRegistry, CMD_HOLD_MS, CMD_RESULT_T
 import { modHasCaps } from './modVersion.js'
 import { isDarknessHit } from './darkness.js'
 import { createRespawnPolicy, describeDeathCause, sanitizeDeathCause, MAX_RESPAWNS, QUICK_DEATH_MS } from './respawn.js'
+import { createWorldPause } from './worldPause.js'
 
 const MAX_BODY_BYTES = 65_536
 const REPORT_MARGIN_MS = 3_000
@@ -68,6 +72,16 @@ const DST_CARRY_MAX_ITEMS = 64
 const DARK_DEATH_WINDOW_MS = 15_000
 
 const BODY_DIED_MESSAGE = 'DST_BODY_DIED: Your companion died in the Constant. Summon them again to bring them back.'
+/** MIRROR of ERROR_COPY.DST_WORLD_PAUSED (src/renderer/src/lib/errors.ts). */
+export const WORLD_PAUSED_MESSAGE = "DST_WORLD_PAUSED: Your Don't Starve Together game seems to be paused. Close the pause menu or the map, then press Play again."
+/** Link traffic this long after the spawn means the body really ran (not a frozen world). */
+const LINK_ACTIVE_AFTER_MS = 1_000
+/**
+ * A world held this long also aborts the brain's dispatch in flight: a command
+ * frozen with the world times out (CMD_RESULT_TIMEOUT_MS) and its loop would
+ * take another LLM turn. Shorter pauses (a glance at the map) keep the action.
+ */
+export const WORLD_HOLD_ABORT_MS = 45_000
 
 /**
  * DST shows inst.name over the survivor; spaces and most characters are fine.
@@ -168,6 +182,9 @@ export function createDstLink({ dst, logger = console, holdMs = null, resultTime
   let seq = 0
   let waiter = null           // { res, timer, since }
   let lastSeenAt = 0
+  // 261213: traffic from the body's sim-time loops only (not the helper's
+  // wall-clock 'alive' pings, which run while the world is paused).
+  let lastBodyAt = 0
   let contacted = false
   let paused = false
   let closed = false
@@ -188,6 +205,7 @@ export function createDstLink({ dst, logger = console, holdMs = null, resultTime
     get botName() { return dst?.username ?? 'Sei' },
     get prefab() { return dst?.prefab ?? 'wilson' },
     get lastSeenAt() { return lastSeenAt },
+    get lastBodyAt() { return lastBodyAt },
     get contacted() { return contacted },
     get paused() { return paused },
     /** The connected helper's version string, or null (pre-0.3.0 / not yet spawned). */
@@ -291,6 +309,7 @@ export function createDstLink({ dst, logger = console, holdMs = null, resultTime
     if (!contacted) { contacted = true; events.emit('contact') }
     try {
       if (req.method === 'GET' && url.pathname === '/cmd') {
+        lastBodyAt = lastSeenAt
         const since = Number(url.searchParams.get('since') ?? 0) || 0
         // Acknowledge everything delivered up to `since`.
         for (let i = queue.length - 1; i >= 0; i--) if (queue[i].seq <= since) queue.splice(i, 1)
@@ -307,6 +326,7 @@ export function createDstLink({ dst, logger = console, holdMs = null, resultTime
         return
       }
       if (req.method === 'POST' && url.pathname === '/obs') {
+        lastBodyAt = lastSeenAt
         const frame = await readJson(req)
         const ok = state.apply(frame)
         if (ok) events.emit('obs', frame)
@@ -315,6 +335,7 @@ export function createDstLink({ dst, logger = console, holdMs = null, resultTime
       if (req.method === 'POST' && url.pathname === '/event') {
         const ev = await readJson(req)
         const kind = typeof ev?.kind === 'string' ? ev.kind : ''
+        if (kind !== 'alive') lastBodyAt = lastSeenAt
         if (kind === 'result') {
           const p = pending.get(ev.id)
           if (p) p.resolve(ev.text ?? (ev.ok ? 'ok' : 'failed'))
@@ -397,6 +418,17 @@ export async function createRuntime(config, hooks) {
   let _migrations = 0
   // 261212: times sei/leader.lua put the body back beside a lost host.
   let _catchups = 0
+  // 261213 (T684): a silent link with the world still beating is a pause.
+  const worldPause = createWorldPause({
+    maxPausedMs: dst.world_pause_max_ms,
+    answerWaitMs: dst.world_answer_wait_ms,
+  })
+  let _worldHeld = false
+  let _holdAbortTimer = null
+  /** Did the body talk to us after its spawn (a frozen world never does)? */
+  let _linkActive = false
+  /** One id per bot process: main sums the pause counters of every rejoin. */
+  const _run = randomUUID()
   const policy = createRespawnPolicy({
     maxRespawns: Number.isFinite(dst.max_respawns) ? dst.max_respawns : MAX_RESPAWNS,
     quickDeathMs: Number.isFinite(dst.quick_death_ms) ? dst.quick_death_ms : QUICK_DEATH_MS,
@@ -409,14 +441,50 @@ export async function createRuntime(config, hooks) {
     } catch {}
   }
 
+  /** 261213: pause counters + link activity for bot_session_ended and the play row. */
+  function postSession() {
+    const { pausedMs, pauses } = worldPause.stats()
+    try {
+      postPortMessage?.({ type: 'dst-session', run: _run, linkActive: _linkActive, pausedMs: Math.round(pausedMs), pauses })
+    } catch {}
+  }
+
+  /** 261213: hold (or release) the brain while the world is paused. */
+  function holdBrain(held) {
+    if (_worldHeld === held) return
+    _worldHeld = held
+    logger.info(held
+      ? "[sei] DST world paused (the body's link went quiet while the world still beats): holding the brain"
+      : '[sei] DST world running again: releasing the brain')
+    try { _brain?.setWorldHold?.(held) } catch {}
+    clearTimeout(_holdAbortTimer); _holdAbortTimer = null
+    if (held) {
+      const abortMs = Number.isFinite(dst.world_hold_abort_ms) ? dst.world_hold_abort_ms : WORLD_HOLD_ABORT_MS
+      _holdAbortTimer = setTimeout(() => {
+        _holdAbortTimer = null
+        if (_stopped || !_worldHeld) return
+        try { _brain?.setWorldHold?.(true, { abort: true }) } catch {}
+      }, abortMs)
+      _holdAbortTimer.unref?.()
+    } else {
+      postSession()
+    }
+  }
+
   // `end` (261107): {endReason} for a live session that ended, as in the
   // Minecraft runtime: a world that stopped answering is the player closing
-  // it (`world_closed`, which runs main's "next time" check).
+  // it (`world_closed`, which runs main's "next time" check). 261213:
+  // `linkSilent` = the body never talked after its spawn (main's rejoin
+  // backoff and the play row read it).
   const fail = (message, end = null) => {
     if (_stopped) return
     _stopped = true
     clearTimers()
-    const extra = end?.endReason ? { endReason: end.endReason } : {}
+    if (_spawned) postSession()
+    const extra = {
+      ...(end?.endReason ? { endReason: end.endReason } : {}),
+      ...(end?.linkSilent === true ? { linkSilent: true } : {}),
+    }
     try { onError({ error: classifyConnectError(message), message, ...extra }) } catch (err) {
       logger.warn(`onError hook threw: ${err && err.message}`)
     }
@@ -428,6 +496,7 @@ export async function createRuntime(config, hooks) {
     clearTimeout(_deathTimer); _deathTimer = null
     clearTimeout(_respawnTimer); _respawnTimer = null
     clearTimeout(_respawnDeadline); _respawnDeadline = null
+    clearTimeout(_holdAbortTimer); _holdAbortTimer = null
   }
 
   async function dropBrain() {
@@ -460,6 +529,8 @@ export async function createRuntime(config, hooks) {
     }
     _brain = brain
     try { onBrainReady(brain) } catch (err) { logger.warn(`onBrainReady hook threw: ${err && err.message}`) }
+    // The world paused before the brain was up (summoned from the Esc menu).
+    if (_worldHeld) { try { brain.setWorldHold?.(true) } catch {} }
     // The wires attached inside createBrain missed the real spawned event;
     // re-emit so the brain runs its spawn path (world identity, greeting).
     link.events.emit('spawned', info)
@@ -494,15 +565,30 @@ export async function createRuntime(config, hooks) {
       // Between the corpse going and the fresh body arriving the mod has no
       // link at all; the respawn has its own deadline.
       if (_stopped || _deathState === 'respawning' || _deathState === 'migrating') return
+      if (!_linkActive && link.lastBodyAt - _spawnedAt >= LINK_ACTIVE_AFTER_MS) {
+        _linkActive = true
+        postSession()
+      }
       const gap = Date.now() - link.lastSeenAt
       const limit = Number.isFinite(dst.heartbeat_loss_ms) ? dst.heartbeat_loss_ms : HEARTBEAT_LOSS_MS
-      if (gap > limit) {
-        logger.info(`[sei] DST world stopped answering (${Math.round(gap / 1000)}s) — stopping.`)
+      const step = worldPause.tick({ gap, limit })
+      if (step.ask) { try { postPortMessage?.({ type: 'dst-world-query' }) } catch {} }
+      if (step.hold) holdBrain(true)
+      if (step.release) holdBrain(false)
+      if (step.end === 'pause_cap') {
+        logger.info(`[sei] DST world stayed paused for ${Math.round(worldPause.stats().pausedMs / 60_000)} min — stopping.`)
+        void dropBrain().then(() => {
+          try { onDisconnected({ reason: 'world paused', willRetry: false }) } catch {}
+          fail(WORLD_PAUSED_MESSAGE, { endReason: 'world_paused' })
+        })
+      } else if (step.end) {
+        logger.info(`[sei] DST world stopped answering (${Math.round(gap / 1000)}s, ${step.end}) — stopping.`)
+        const linkSilent = !_linkActive
         void dropBrain().then(() => {
           try { onDisconnected({ reason: 'heartbeat lost', willRetry: false }) } catch {}
           fail(
             "GAME_WORLD_NOT_OPEN: The Don't Starve Together world closed or stopped answering. Host the world again and press Play.",
-            { endReason: 'world_closed' },
+            { endReason: 'world_closed', linkSilent },
           )
         })
       }
@@ -531,6 +617,14 @@ export async function createRuntime(config, hooks) {
   // after the death, but the hit before it (5-11 s earlier) names it.
   let _lastDarkHitAt = 0
   link.events.on('caughtup', () => { _catchups += 1; postLives() })
+  // 261213, helper 0.3.6+: the wall-clock heartbeat pings the body link while
+  // the body lives, with the server's pause state.
+  link.events.on('alive', (ev) => {
+    if (_stopped || !_spawned) return
+    const edge = worldPause.notePing({ paused: ev?.paused === true })
+    if (edge === 'hold') holdBrain(true)
+    else if (edge === 'release') holdBrain(false)
+  })
   link.events.on('attacked', (p) => { if (isDarknessHit(p, link.state)) _lastDarkHitAt = Date.now() })
   link.events.on('death', (raw) => {
     if (_stopped || _deathState) return
@@ -745,6 +839,11 @@ export async function createRuntime(config, hooks) {
    */
   function handlePortMessage(data) {
     if (!data || typeof data !== 'object') return
+    // 261213: main's answer to {type:'dst-world-query'} (does the world beat?).
+    if (data.type === 'dst-world') {
+      worldPause.noteWorld(data)
+      return
+    }
     if (data.type !== 'dst-respawn-offer' || (_deathState !== 'respawning' && _deathState !== 'migrating') || !_awaitingSpawn) return
     if (data.ok !== true) {
       clearTimeout(_respawnDeadline); _respawnDeadline = null
@@ -803,6 +902,7 @@ export async function createRuntime(config, hooks) {
         // A respawn offer may still be waiting in main's watcher.
         if (_awaitingSpawn) { try { postPortMessage?.({ type: 'dst-offer-cancel' }) } catch {} }
         _awaitingSpawn = null
+        if (_spawned && !_stopped) postSession()
         _stopped = true
         clearTimers()
         if (wasLive) {
@@ -828,6 +928,8 @@ export async function createRuntime(config, hooks) {
       handlePortMessage,
       /** Respawn counters (tests, diagnostics). */
       get lives() { return { respawns: policy.respawns, deaths: policy.deaths, lastDeathCause: policy.lastCause } },
+      /** 261213: is the brain held for a paused world (tests, diagnostics)? */
+      get worldHeld() { return _worldHeld },
       /** Test seam: the loopback link (port, token, events). */
       get link() { return link },
     }

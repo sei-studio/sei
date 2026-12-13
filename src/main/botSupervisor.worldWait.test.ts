@@ -327,3 +327,178 @@ describe('live world closes (261130)', () => {
     expect(forkSpy).toHaveBeenCalledTimes(1);
   });
 });
+
+/**
+ * 261213 (T684): a DST game paused in the Esc menu or map still heartbeats,
+ * so every rejoin found the world "open", the new body sat in the frozen
+ * world and the bot ended it as world_closed ~10 s later, forever. A session
+ * that lived under 30 s without a word from its body (linkSilent) now makes
+ * the next rejoin wait 5 s / 15 s / 45 s, and the 4th such end stops.
+ */
+describe('rejoin backoff after quick silent sessions (261213)', () => {
+  const silentClose = {
+    type: 'error', error: 'LAN_NOT_OPEN', message: 'Lost connection to the LAN world', endReason: 'world_closed', linkSilent: true,
+  };
+  /** The live session ends link-silent; returns the next fake child. */
+  function silentEnd(fake: ReturnType<typeof armFakeChild>, close: Record<string, unknown> = silentClose) {
+    fake.emitPortMessage(close);
+    const next = armFakeChild();
+    fake.emitExit(0);
+    return next;
+  }
+  async function firstLive(r: ReturnType<typeof rig>) {
+    r.openWorld(); // the paused world keeps reading open
+    const fake = armFakeChild();
+    const p = r.sup.summon(A);
+    await vi.waitFor(() => expect(forkSpy).toHaveBeenCalledTimes(1));
+    fake.emitPortMessage({ type: 'summon-ready' });
+    await p;
+    return fake;
+  }
+  /** Advance past `ms` and expect the n-th fork only after it. */
+  async function expectForkAfter(n: number, ms: number) {
+    await vi.advanceTimersByTimeAsync(ms - 1_000);
+    expect(forkSpy).toHaveBeenCalledTimes(n - 1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(forkSpy).toHaveBeenCalledTimes(n);
+  }
+
+  it('waits 5 s, 15 s, 45 s before the rejoins, then stops with the error and no fifth bot', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const r = rig();
+    let fake = await firstLive(r);
+    for (const [n, backoff] of [[2, 5_000], [3, 15_000], [4, 45_000]] as const) {
+      fake = silentEnd(fake);
+      await expectForkAfter(n, backoff);
+      fake.emitPortMessage({ type: 'summon-ready' });
+    }
+    // (the child armed here is the one the player's Play below forks)
+    const again = silentEnd(fake);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(forkSpy).toHaveBeenCalledTimes(4);
+    // Minecraft has no worldPausedError: the module's missing-world error.
+    expect(r.statuses.at(-1)).toMatchObject({ kind: 'error', error: 'LAN_NOT_OPEN' });
+    expect(r.sup.isActive(A)).toBe(false);
+
+    // The player's own Play starts clean: no backoff carried over.
+    const p2 = r.sup.summon(A);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(forkSpy).toHaveBeenCalledTimes(5);
+    again.emitPortMessage({ type: 'summon-ready' });
+    await p2;
+  });
+
+  it('a session that lived 30 s (or whose body talked) rejoins at once and resets the streak', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const r = rig();
+    let fake = await firstLive(r);
+    fake = silentEnd(fake); // streak 1: 5 s
+    await expectForkAfter(2, 5_000);
+    fake.emitPortMessage({ type: 'summon-ready' });
+    await vi.advanceTimersByTimeAsync(40_000); // a real session
+    fake = silentEnd(fake);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(forkSpy).toHaveBeenCalledTimes(3); // no backoff
+    fake.emitPortMessage({ type: 'summon-ready' });
+    fake = silentEnd(fake, { ...silentClose, linkSilent: false }); // short, but the body talked
+    await vi.advanceTimersByTimeAsync(500);
+    expect(forkSpy).toHaveBeenCalledTimes(4);
+    fake.emitPortMessage({ type: 'summon-ready' });
+    fake = silentEnd(fake); // streak starts over at 5 s, not 15 s
+    await expectForkAfter(5, 5_000);
+  });
+});
+
+/**
+ * 261213 (T684, item 3): PostHog showed what looked like two bodies for one
+ * character after a rejoin. These pin that the supervisor never forks two
+ * bots for one character across a world-closed rejoin.
+ */
+describe('one rejoin per character (261213)', () => {
+  async function live(r: ReturnType<typeof rig>) {
+    r.openWorld();
+    const fake = armFakeChild();
+    const p = r.sup.summon(A);
+    await vi.waitFor(() => expect(forkSpy).toHaveBeenCalledTimes(1));
+    fake.emitPortMessage({ type: 'summon-ready' });
+    await p;
+    return fake;
+  }
+  const worldClosed = { type: 'error', error: 'LAN_NOT_OPEN', message: 'Lost connection to the LAN world', endReason: 'world_closed' };
+
+  it('two world-closed errors from one bot start one rejoin', async () => {
+    const r = rig();
+    const fake = await live(r);
+    r.closeWorld();
+    fake.emitPortMessage(worldClosed);
+    fake.emitPortMessage(worldClosed);
+    const second = armFakeChild();
+    armFakeChild(); // a would-be third bot, never expected
+    fake.emitExit(0);
+    await vi.waitFor(() => expect(r.events.filter((e) => e.phase === 'started')).toHaveLength(1));
+    r.openWorld();
+    await vi.waitFor(() => expect(forkSpy).toHaveBeenCalledTimes(2), { timeout: 5_000 });
+    second.emitPortMessage({ type: 'summon-ready' });
+    await new Promise((res) => setTimeout(res, 2_500));
+    expect(forkSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("the player's Play during the rejoin wait joins that wait (one bot)", async () => {
+    const r = rig();
+    const fake = await live(r);
+    r.closeWorld();
+    fake.emitPortMessage(worldClosed);
+    const second = armFakeChild();
+    armFakeChild();
+    fake.emitExit(0);
+    await vi.waitFor(() => expect(r.sup.isWaitingForWorld(A)).toBe(true));
+    const manual = r.sup.summon(A, 'minecraft');
+    r.openWorld();
+    await vi.waitFor(() => expect(forkSpy).toHaveBeenCalledTimes(2), { timeout: 5_000 });
+    second.emitPortMessage({ type: 'summon-ready' });
+    await manual;
+    await new Promise((res) => setTimeout(res, 2_500));
+    expect(forkSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("the player's Play between the world-closed error and the old bot's exit starts no second bot", async () => {
+    const r = rig();
+    const fake = await live(r);
+    fake.emitPortMessage(worldClosed); // the world still reads open (the DST pause case)
+    const second = armFakeChild();
+    armFakeChild();
+    const manual = r.sup.summon(A, 'minecraft');
+    manual.catch(() => {});
+    fake.emitExit(0);
+    await vi.waitFor(() => expect(forkSpy).toHaveBeenCalledTimes(2), { timeout: 5_000 });
+    second.emitPortMessage({ type: 'summon-ready' });
+    await new Promise((res) => setTimeout(res, 2_500));
+    expect(forkSpy).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('dst-session port message (261213)', () => {
+  it('goes to onDstSession raw and is not a status', async () => {
+    const onDstSession = vi.fn();
+    const statuses: Status[] = [];
+    const sup = createBotSupervisor({
+      getLanPort: () => 25565,
+      sendStatus: (s) => statuses.push(s as Status),
+      sendLog: vi.fn(),
+      getSkinServerBaseUrl: () => null,
+      cloudOverLimit: vi.fn(async () => false),
+      emitHardStop: vi.fn(),
+      onDstSession,
+    });
+    const fake = armFakeChild();
+    const p = sup.summon(A);
+    await vi.waitFor(() => expect(forkSpy).toHaveBeenCalledTimes(1));
+    fake.emitPortMessage({ type: 'summon-ready' });
+    await p;
+    const before = statuses.length;
+    const msg = { type: 'dst-session', run: 'r1', linkActive: true, pausedMs: 0, pauses: 0 };
+    fake.emitPortMessage(msg);
+    expect(onDstSession).toHaveBeenCalledWith(A, msg);
+    expect(statuses).toHaveLength(before);
+  });
+});
