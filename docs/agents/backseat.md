@@ -967,6 +967,47 @@ The design and its measurements are committed at
       perf fields are there to measure it.
   Not done: streaming the first sentence to TTS (still the "do not stream"
   product rule; plan in the branch report).
+  - 261213e (QA5, the real controller and worker in Chromium):
+    - A player's spoken turn is never dropped. `gridPick` holds the newest
+      sample for offsets past it (a window that repaints only on change
+      left the newest slots empty and the turn was thrown away); with no
+      grid at all the controller sends the last grid (`userTickGrid`, up to
+      30 s old), else the turn with no picture, which main answers with a
+      `noScreen` note instead of an image.
+    - Prompt: every HUD look may answer `(silence)`, and "nothing happened"
+      is named as the time for it; a kill feed line between two other
+      players is not news to them; no third person, no letters or numbers
+      read off the screen. Replies: answer first, about twenty words, then
+      stop (`REPLY_LENGTH_REMINDER`); `BACKSEAT_REPLY_MAX_TOKENS` 200.
+    - Gap after her own line depends on what that line was
+      (`eventGapAfter`, shared): a big event goes straight after a small
+      event line or an idle remark (its turn drops that line's queued
+      clips), 3.5 s after a reply, 8 s after another big event. Main
+      tracks `lastLineKind` and sends `BackseatLine.kind`; the renderer
+      mirror uses the same function. A big event also preempts an idle or
+      small event turn still being written.
+    - `eventLooks`: a trigger inside `EVENT_COALESCE_MS` of a look is
+      folded in only when it is the same kind in the same region
+      (`sameEventAs`, one block either way).
+    - `staleGate`: a screen line whose frame is `QUEUED_LINE_MAX_AGE_MS`
+      (6 s) old before any of it has played is dropped (timing only), once
+      the source has delivered a newer frame (`newestFrameAt`; a stalled or
+      change-only window keeps its one frame current); the later parts of a
+      line already started play.
+    - Cost: the now image is 800x450 (`NOW_AREA`); event looks no longer
+      carry the previous look's grid; the renderer mirrors main's event cap
+      and caps small HUD looks at `HUD_SMALL_LOOKS_MAX` (3) per minute, so
+      a look that would be refused is never composited. Still about $1.2/h
+      steady in the 12-scenario replay (dev $0.73): the event looks are
+      more calls, and each tick note is about 650-750 uncached tokens; the
+      fixed parts of it (WHOSE_EVENT, the length reminder) are the next
+      lever, moved into the cached contract.
+    - Worker CPU: each source frame is drawn once into a base canvas
+      (`BASE_AREA`) and every other image is drawn from it; the now image
+      is cut from it only when a look asks. perf3 on the GPU-less QA box:
+      23 fps against 8-11 before.
+    - `contentRect` cuts an edge only by a bar at least 4% of its side
+      and flat within 6 grey levels, so dark game content is kept.
 
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.
