@@ -1036,6 +1036,47 @@ The design and its measurements are committed at
       so the HUD note keeps a short list and the reason; still only 5 of
       36 passed (r5b 18 of 31). Third person ("Ouen just won round one",
       Sui; "They paused", Marv) and some counters ("placed seventh") remain.
+  - 261214 (QA6 fix-next, branch fix/backseat-next):
+    - Cut-in (`SpokenLineContext.cutIn`, `AudioQueue.enqueueStream`
+      opts.cutIn): a line from a loud moment or a banner (`eventGate.cutsIn`:
+      a kill, a death, a round won or lost; not a switch) may break into her
+      own clip from an OLDER turn. It waits until that clip has played
+      `CUT_IN_MIN_PLAYED_MS` (1.5 s) and its own audio has landed. It skips a
+      clip with less than `CUT_IN_MIN_LEFT_MS` left, and never cuts while a
+      barge-in duck is open. The older clip fades over 180 ms. Before, a
+      kill line queued behind a 10 s answer went past
+      `QUEUED_LINE_MAX_AGE_MS` and was dropped unheard.
+    - Event cap classes (`eventCapWaitMs`, `eventCapClass`, mirrored in the
+      renderer by `burstCapClass`). A small HUD look still counts every
+      event line against `EVENT_LINES_MAX - 1`. A big event (a gain look, or
+      a HUD burst that took in a loud moment, sent as `eventGain`) counts
+      only big event lines. A banner keeps the last slot. Three HUD reads no
+      longer refuse YOU DIED. `HUD_SMALL_LOOKS_MAX` 3 -> 2.
+    - Playhead hold (`playerFloor.playheadHoldMs`, the stale gate's number
+      answer, the audio queue's hold). A screen line that reaches the
+      playhead under 400 ms after the mic opened waits until the floor rule
+      can answer. Then it is dropped if the player is talking, or played.
+      It never holds in a noisy room.
+    - Words then (silence) (`silenceTail.ts`): on a HUD look this is a pass;
+      on any other look the marker is dropped. Only our own marker shapes
+      (`isSilenceFiller`) are matched, never the wording.
+    - `playerNameNote`: each look's note says that the player's name on a
+      name tag, a bar, a banner or a feed is them, and gives the you form.
+      A first wording ("never as Ouen or they") made third person more
+      common: 3/12 against 1/18 without it on dumped requests. This one
+      came out at 0/18.
+    - Replays (QA6 harness copy with cut-in and the hold modelled; Haiku;
+      QA6 runs as the dev/old-dev baselines). All 20 QA6 scenarios, before
+      the last two changes: 2.61 unprompted lines/min (QA6 fix 2.39, old
+      dev 1.71), $0.97/h (0.93, 0.71). Playhead drops 3 (10). 11
+      event-heavy scenarios, final code: hand-judged reactions to the
+      player's kills, deaths and round or match ends were 21 of 30
+      (fix 15, old dev 9). Round-won lines were heard +3.9-4.5 s (fix +10
+      s), with no line starting on the player. Third person was 2 of 66
+      lines (fix 5 of 73), both read off an "Ouen killed Vex" banner. On
+      these 11 scenarios she says 2.84 lines/min (fix 2.59) at $1.08/h
+      (1.03). The extra lines are mostly event lines that are now heard
+      instead of dropped. Chattiness and cost are still above old dev.
 
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.
