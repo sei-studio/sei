@@ -18,16 +18,19 @@
  */
 import {
   EVENT_DEFER_MAX_MS,
+  eventCapWaitMs,
   eventGapAfter,
   EVENT_LINES_MAX,
   EVENT_WINDOW_MS,
   MIN_SPEAK_GAP_MS,
   quietExtraMs,
   type BackseatTick,
+  type EventCapClass,
+  type EventLineMark,
   type SpokenLineKind,
 } from '../../shared/backseatIpc';
 
-type GateTick = Pick<BackseatTick, 'kind' | 'joltReason' | 'fastSwitch' | 'bigSwitch' | 'eventBig'>;
+type GateTick = Pick<BackseatTick, 'kind' | 'joltReason' | 'fastSwitch' | 'bigSwitch' | 'eventBig' | 'eventGain'>;
 
 const isFastSwitch = (tick: GateTick): boolean => tick.joltReason === 'switch' && tick.fastSwitch === true;
 /** 261213c (QA3 R3): a change on the full dwell that is news, not scenery
@@ -58,7 +61,18 @@ export function countsTowardEventCap(tick: GateTick): boolean {
  * (bigSwitch). A hard cut does not count at all.
  */
 export function eventLineLimit(tick: GateTick): number {
-  return (tick.joltReason === 'hud' && tick.eventBig === true) || isBigSwitch(tick) ? EVENT_LINES_MAX : EVENT_LINES_MAX - 1;
+  return eventCapClass(tick) === 'banner' ? EVENT_LINES_MAX : EVENT_LINES_MAX - 1;
+}
+
+/**
+ * 261214 (QA6 fix-next 2): which allowance an event tick draws on
+ * (eventCapWaitMs). A banner or a scene change, a loud moment (a gain look,
+ * or a HUD look whose burst took in one), or a small HUD change.
+ */
+export function eventCapClass(tick: GateTick): EventCapClass {
+  if ((tick.joltReason === 'hud' && tick.eventBig === true) || isBigSwitch(tick)) return 'banner';
+  if (tick.joltReason === 'gain' || (tick.joltReason === 'hud' && tick.eventGain === true)) return 'big';
+  return 'small';
 }
 
 /**
@@ -69,7 +83,12 @@ export function eventLineLimit(tick: GateTick): number {
  */
 export function isBigEvent(tick: GateTick): boolean {
   if (!isEventTick(tick)) return false;
-  return tick.joltReason === 'gain' || (tick.joltReason === 'hud' && tick.eventBig === true) || isFastSwitch(tick) || isBigSwitch(tick);
+  return (
+    tick.joltReason === 'gain' ||
+    (tick.joltReason === 'hud' && (tick.eventBig === true || tick.eventGain === true)) ||
+    isFastSwitch(tick) ||
+    isBigSwitch(tick)
+  );
 }
 
 /** How long an event tick waits after her last line (eventGapAfter). 261213e:
@@ -92,15 +111,17 @@ export function spokenLineKind(tick: GateTick): SpokenLineKind {
 export type GapVerdict = { ok: true } | { ok: false; why: string; busy: boolean };
 
 /**
- * Whether a non-user tick may take a turn now. `eventLineTimes` holds when
- * recent event ticks produced a spoken line (any order; old ones are ignored).
+ * Whether a non-user tick may take a turn now. `eventLineTimes` holds the
+ * recent event ticks that produced a spoken line (any order; old ones are
+ * ignored). 261214: each one says whether it was a big event
+ * (EventLineMark); a bare time counts as big (eventCapWaitMs).
  */
 export function speakGapVerdict(
   tick: GateTick,
   now: number,
   lastSpokeAt: number,
   unansweredLines: number,
-  eventLineTimes: readonly number[],
+  eventLineTimes: ReadonlyArray<EventLineMark | number>,
   /** 261213e: what her last line was. Defaults to what eventLineTimes says
    *  (a logged event line at or after it: a big one, else an ordinary line). */
   lastLine?: SpokenLineKind,
@@ -108,21 +129,24 @@ export function speakGapVerdict(
   if (tick.kind === 'user') return { ok: true };
   const since = now - lastSpokeAt;
   if (isEventTick(tick)) {
+    const at = (l: EventLineMark | number): number => (typeof l === 'number' ? l : l.at);
     const last: SpokenLineKind =
-      lastLine ?? (lastSpokeAt > 0 && eventLineTimes.some((t) => t >= lastSpokeAt) ? 'bigEvent' : 'other');
+      lastLine ?? (lastSpokeAt > 0 && eventLineTimes.some((l) => at(l) >= lastSpokeAt) ? 'bigEvent' : 'other');
     const eventGap = eventGapMs(tick, last);
     if (since < eventGap) {
       return { ok: false, why: `spoke ${(since / 1000).toFixed(1)}s ago, event gap ${eventGap / 1000}s`, busy: true };
     }
     if (!countsTowardEventCap(tick)) return { ok: true };
-    const recent = eventLineTimes.filter((t) => now - t < EVENT_WINDOW_MS).sort((a, b) => a - b);
-    const limit = eventLineLimit(tick);
-    if (recent.length >= limit) {
-      // The slot frees when enough of the oldest lines leave the window.
-      const freesIn = recent[recent.length - limit] + EVENT_WINDOW_MS - now;
+    const cls = eventCapClass(tick);
+    const freesIn = eventCapWaitMs(eventLineTimes, now, cls);
+    if (freesIn > 0) {
+      const recent = eventLineTimes.filter((l) => now - at(l) < EVENT_WINDOW_MS);
+      const big = recent.filter((l) => typeof l === 'number' || l.big).length;
       return {
         ok: false,
-        why: `${recent.length} event lines in the last ${EVENT_WINDOW_MS / 1000}s (limit ${limit}, frees in ${(freesIn / 1000).toFixed(1)}s)`,
+        why:
+          `${recent.length} event lines (${big} big) in the last ${EVENT_WINDOW_MS / 1000}s ` +
+          `(${cls} limit ${eventLineLimit(tick)}, frees in ${(freesIn / 1000).toFixed(1)}s)`,
         busy: freesIn <= EVENT_DEFER_MAX_MS,
       };
     }
@@ -136,6 +160,6 @@ export function speakGapVerdict(
 }
 
 /** Keep the event-line log short: drop entries past the window. */
-export function pruneEventLines(times: number[], now: number): number[] {
-  return times.filter((t) => now - t < EVENT_WINDOW_MS);
+export function pruneEventLines<T extends EventLineMark | number>(lines: T[], now: number): T[] {
+  return lines.filter((l) => now - (typeof l === 'number' ? l : l.at) < EVENT_WINDOW_MS);
 }

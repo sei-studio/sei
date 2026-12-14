@@ -33,8 +33,8 @@ import {
   CAPTURE_W,
   JOLT_GAIN_DB,
   capWaitMs,
+  eventCapWaitMs,
   EVENT_DEFER_MAX_MS,
-  EVENT_LINES_MAX,
   EVENT_WINDOW_MS,
   HUD_SMALL_LOOKS_MAX,
   EVENT_RETRY_MS,
@@ -50,6 +50,7 @@ import {
   shouldRetryOpening,
   type BackseatTickKind,
   type BackseatTickOutcome,
+  type EventLineMark,
   type SpokenLineKind,
 } from '../../../../shared/backseatIpc';
 import { pushEnv, shareVoiceDuring, SHARE_VOICE_LEAD_MS, type EnvSample } from '../voice/echoGate';
@@ -57,9 +58,9 @@ import { downmixInterleaved, resampleMono, rmsDb } from './pcm';
 import { createSttStream, type SttStream } from './sttStream';
 import { blockMaxDelta } from './signals';
 import { createSwitchDwell, isBigChange, switchDwellFor } from './switchDwell';
-import { createEventLooks, type EventLookInfo, type EventLookReason } from './eventLooks';
+import { burstCapClass, burstIsBig, createEventLooks, type EventLookInfo, type EventLookReason } from './eventLooks';
 import { USER_ANCHOR_MAX_AGE_MS, userGridAnchor, userTickGrid } from './gridPick';
-import { createPlayerFloor, screenLineGivesWay } from './playerFloor';
+import { createPlayerFloor, playheadHoldMs, screenLineGivesWay } from './playerFloor';
 import {
   captureSourceKind,
   CaptureStartError,
@@ -205,6 +206,9 @@ export interface CaptureHandle {
    *  sentence they just finished is still being transcribed: their turn is
    *  about to answer the same moment, and the line would be a double reply. */
   playerHasFloor: (when?: 'arrival' | 'playhead') => boolean;
+  /** 261214: how long a screen line at the playhead should wait because the
+   *  mic only just opened (playerFloor.playheadHoldMs); 0 = decide now. */
+  playheadHoldMs?: () => number;
   /** 261213c: the mic's last stretch had no words (a junk transcript). */
   noteNoWords: () => void;
 }
@@ -653,10 +657,11 @@ export async function startCapture(
    *  model (HUD_SMALL_LOOKS_MAX). A look either cap would turn away waits
    *  for its slot, or is dropped here when that is further off than
    *  EVENT_DEFER_MAX_MS, instead of being composited and sent to be refused. */
-  const eventSpokeLocal: number[] = [];
+  const eventSpokeLocal: EventLineMark[] = [];
   const smallHudLooks: number[] = [];
-  const keepRecent = (a: number[], now: number): void => {
-    while (a.length && now - a[0] >= EVENT_WINDOW_MS) a.shift();
+  const keepRecent = (a: Array<number | EventLineMark>, now: number): void => {
+    const at = (x: number | EventLineMark): number => (typeof x === 'number' ? x : x.at);
+    while (a.length && now - at(a[0]) >= EVENT_WINDOW_MS) a.shift();
   };
   /** 261204: the player's turn to talk (playerFloor.ts). */
   const floor = createPlayerFloor();
@@ -1156,12 +1161,15 @@ export async function startCapture(
         eventAt,
         transcript,
         ...(info.big ? { eventBig: true } : {}),
+        // 261214: a HUD look whose burst took in a loud moment is a big
+        // event in main too (eventGate.eventCapClass).
+        ...(reason === 'hud' && info.gain ? { eventGain: true } : {}),
         ...(grid.nowUrl ? { gridNow: grid.nowUrl } : {}),
       });
       const doneAt = Date.now();
       if (outcome === 'spoke') {
         keepRecent(eventSpokeLocal, doneAt);
-        eventSpokeLocal.push(doneAt);
+        eventSpokeLocal.push({ at: doneAt, big: burstCapClass({ reason, big: info.big, gain: info.gain === true }) !== 'small' });
       }
       if (reason === 'hud' && !info.big && !info.gain && (outcome === 'spoke' || outcome === 'silent')) {
         keepRecent(smallHudLooks, doneAt);
@@ -1189,10 +1197,12 @@ export async function startCapture(
     gapLeftMs: (b) => {
       const t = Date.now();
       return Math.max(
-        eventGapAfter(b.reason === 'gain' || b.big, lastLineKindLocal) - (t - lastSpokeLocalAt),
+        eventGapAfter(burstIsBig(b), lastLineKindLocal) - (t - lastSpokeLocalAt),
         floor.holding() ? PLAYER_HOLD_RECHECK_MS : 0,
-        // eventGate.eventLineLimit: a banner may use the last slot.
-        capWaitMs(eventSpokeLocal, t, b.big && b.reason === 'hud' ? EVENT_LINES_MAX : EVENT_LINES_MAX - 1),
+        // 261214 (QA6 fix-next 2): main's event cap (eventCapWaitMs). A big
+        // event counts only big event lines, so small HUD lines never stand
+        // in front of a death; among big ones the last slot is a banner's.
+        eventCapWaitMs(eventSpokeLocal, t, burstCapClass(b)),
         // A burst that began with a loud moment is not a small HUD look.
         b.reason === 'hud' && !b.big && !b.gain ? capWaitMs(smallHudLooks, t, HUD_SMALL_LOOKS_MAX) : 0,
       );
@@ -1472,6 +1482,7 @@ export async function startCapture(
     setPlayerSpeaking: (on: boolean) => floor.setSpeaking(on),
     lastUserLineAt: () => floor.lastUserLineAt(),
     playerHasFloor: (when) => screenLineGivesWay(floor, when ?? 'arrival'),
+    playheadHoldMs: () => playheadHoldMs(floor),
     noteNoWords: () => floor.noteNoWords(),
     noteSpoke: (quietExtraMs = 0, kind: SpokenLineKind = 'other') => {
       lastSpokeLocalAt = Date.now();

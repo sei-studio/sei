@@ -1981,6 +1981,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         fastSwitch: z.boolean().optional(),
         bigSwitch: z.boolean().optional(),
         eventBig: z.boolean().optional(),
+        eventGain: z.boolean().optional(),
         eventAt: z.number().optional(),
         transcript: z.string().max(4000).optional(),
         shareLabel: z.string().max(200).optional(),

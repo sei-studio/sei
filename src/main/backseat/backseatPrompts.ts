@@ -442,6 +442,25 @@ export const BACKSEAT_CONTRACT = [
  * memoryNote) on Backseat turns, so the notes are labeled where they are
  * read, not only in the contract further down.
  */
+/**
+ * 261214 (QA6 fix-next 5): third person survived TALKING TO THEM when a
+ * banner or feed showed the player's name ("Ouen killed Vex, champ", said to
+ * that same player; "Ouen's bar is at about 30 percent" as an answer). The
+ * contract talks about "their name" in general, and the name itself sits far
+ * up in the persona block, so the label on screen was never tied to the
+ * person she was talking to. The look's note now says it with the actual
+ * name, next to the look, on every look where their name can be on screen.
+ * Empty when no name is set.
+ */
+export function playerNameNote(name: string | undefined): string {
+  const n = (name ?? '').trim();
+  if (!n) return '';
+  return (
+    `When their screen names ${n}, that is them, the person you are talking to: what it shows ${n} doing, ` +
+    `they did, so you say it to them as you, never as ${n} or they. `
+  );
+}
+
 /** 261213c (QA3 R4): on a user turn. */
 export const SPECTATING_NOTE =
   'If the screen says they are spectating or watching someone, the counters on it belong to that ' +
@@ -765,6 +784,8 @@ export function tickNote(args: {
   /** 261213d: on a 'hud' jolt, the change reads as a banner (hudSignal big):
    *  the note does not offer (silence). */
   eventBig?: boolean;
+  /** 261214: the player's name (preferred_name), for playerNameNote. */
+  playerName?: string;
   secondsSinceLastLine: number | null;
   sourceName: string;
   /** What the game audio said over the grid's window (local Whisper). Quoted
@@ -901,6 +922,7 @@ export function tickNote(args: {
       // The grid still reaches back past their death (GRID_OFFSETS_S), so
       // their own numbers are in it to find.
       SPECTATING_NOTE +
+      playerNameNote(args.playerName) +
       `${gap} Do not mention this note. ${REPLY_LENGTH_REMINDER}]`
     );
   }
@@ -928,7 +950,8 @@ export function tickNote(args: {
       // sure what the stuff I said earlier was based on" (r5, br-busy). The
       // note now says what to talk about, not what to leave out.
       `${ago}, and they have stayed on it since. ${span} Talk only about the new thing in front of ` +
-      `you both, not about the switch, since they made it themselves.${prev}${extras} ${gap}${openers} ` +
+      `you both, not about the switch, since they made it themselves.${prev}${extras} ` +
+      `${playerNameNote(args.playerName)}${gap}${openers} ` +
       `Do not mention this note. ${LINE_LENGTH_REMINDER}]`
     );
   }
@@ -966,11 +989,12 @@ export function tickNote(args: {
       ? 'A banner about them, like a kill, a win, a loss, a new round or a level up, always gets a line, ' +
         'said to them even when the banner shows their name. '
       : '';
+    const named = playerNameNote(args.playerName);
     return (
       `[System note, not the player speaking: something just appeared ${where} and ` +
       `stayed, so something may have just happened.${prev}${extras} Compare the screen right now ` +
       'with the seconds before it and work out in your head what is new and whether it matters to them. ' +
-      `Out loud, say only your piece about it. ${keep}` +
+      `Out loud, say only your piece about it. ${keep}${named}` +
       `If nothing new matters to them, like a subtitle line, a tooltip, an item pickup, a chat or stream ` +
       `message, a kill feed line between other players, or scenery that just moved, or you cannot tell ` +
       `what changed, reply with exactly (silence) and nothing else; it is never shown or spoken. A line ` +
@@ -991,7 +1015,7 @@ export function tickNote(args: {
     return (
       `[System note, not the player speaking: ${what}, so something probably just happened.${prev}${extras} ` +
       `If it turns out to be nothing, say what you think of where they are instead. ` +
-      `${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
+      `${playerNameNote(args.playerName)}${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
     );
   }
 

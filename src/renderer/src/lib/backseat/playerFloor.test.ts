@@ -224,3 +224,36 @@ describe('playerFloor (261204)', () => {
     expect(screenLineGivesWay(f, 'playhead')).toBe(true);
   });
 });
+
+describe('playheadHoldMs (261214, QA6 fix-next 6)', () => {
+  it('holds a line while the mic has been open under the playhead bar, then lets the bar decide', async () => {
+    const { playheadHoldMs, PLAYHEAD_HOLD_STEP_MS } = await import('./playerFloor');
+    let t = 10_000;
+    const f = createPlayerFloor(() => t);
+    expect(playheadHoldMs(f)).toBe(0);
+    f.setSpeaking(true);
+    t += 100;
+    expect(playheadHoldMs(f)).toBe(PLAYHEAD_TALK_MIN_MS - 100 + PLAYHEAD_HOLD_STEP_MS);
+    // Once the hold is over the bar answers: they are talking, the line gives way.
+    t += playheadHoldMs(f);
+    expect(playheadHoldMs(f)).toBe(0);
+    expect(screenLineGivesWay(f, 'playhead')).toBe(true);
+  });
+
+  it('holds nothing in a noisy room, where bare voice activity is not the player', async () => {
+    const { playheadHoldMs } = await import('./playerFloor');
+    let t = 0;
+    const f = createPlayerFloor(() => t);
+    for (let k = 0; k < 2; k++) {
+      f.setSpeaking(true);
+      t += 1_000;
+      f.setSpeaking(false);
+      f.noteNoWords();
+      t += 1_000;
+    }
+    expect(f.noisy()).toBe(true);
+    f.setSpeaking(true);
+    t += 50;
+    expect(playheadHoldMs(f)).toBe(0);
+  });
+});

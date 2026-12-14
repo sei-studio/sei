@@ -700,7 +700,7 @@ function isAmbientClip(characterId: string, text: string | undefined): boolean {
 /** 261010: the backseat staleness gate for one ambient line (staleGate.ts).
  *  With no capture running there is nothing to compare, so only a line older
  *  than the whole thumbnail history is dropped. */
-function staleGate(text: string, capturedAt: number): (when: 'arrival' | 'playhead') => boolean {
+function staleGate(text: string, capturedAt: number): (when: 'arrival' | 'playhead') => boolean | number {
   return createStaleGate(text, capturedAt, {
     sceneChangeSince: (at) => backseatCapture()?.sceneChangeSince(at) ?? null,
     // 261204: a screen line from before the player's newest line goes unsaid.
@@ -709,6 +709,9 @@ function staleGate(text: string, capturedAt: number): (when: 'arrival' | 'playhe
     playerHasFloor: (when) => backseatCapture()?.playerHasFloor(when) ?? false,
     // 261213e: the queued-line gate waits for a newer frame to exist.
     newestFrameAt: () => backseatCapture()?.newestFrameAt() ?? null,
+    // 261214: the mic just opened: hold at the playhead until it is clear
+    // whether the player is talking.
+    playerHoldMs: () => backseatCapture()?.playheadHoldMs?.() ?? 0,
   });
 }
 
@@ -1043,7 +1046,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     text: string,
     ctx: SpokenLineContext,
   ): { characterId: string; text: string; more?: boolean; prev?: string } {
-    const { turn: _turn, confirmId: _confirmId, ambientCapturedAt: _captured, replyTiming: _timing, ...ttsCtx } = ctx;
+    const { turn: _turn, confirmId: _confirmId, ambientCapturedAt: _captured, replyTiming: _timing, cutIn: _cutIn, ...ttsCtx } = ctx;
     return { characterId, text, ...ttsCtx };
   }
 
@@ -1231,7 +1234,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // and the offer only becomes answerable once it did.
     // `ambientCapturedAt` (261010) is the staleness gate's input, never sent.
     // `replyTiming` (261123) is reply_latency bookkeeping, never sent either.
-    const { turn, confirmId, ambientCapturedAt, replyTiming: _replyTiming, ...ttsCtx } = ctx;
+    // `cutIn` (261214) is queue bookkeeping too (AudioQueue opts.cutIn).
+    const { turn, confirmId, ambientCapturedAt, replyTiming: _replyTiming, cutIn, ...ttsCtx } = ctx;
     // 261128 (T571): a prefetch started for this line is used only when it
     // took the same route; otherwise it is dropped and the line fetched now.
     const route = ttsRouteFor(text);
@@ -1245,7 +1249,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       : undefined;
     if (!queue) onDone?.(false);
     // Already stale on arrival (it sat behind a slow turn): never synthesized.
-    if (stale?.('arrival')) {
+    if (stale?.('arrival') === true) {
       discardTtsPrefetch(pre);
       onDone?.(false);
       settleTts();
@@ -1256,6 +1260,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         ...(pre?.route === 'sentences' ? { first: pre.started } : {}),
         rate: pitchRateOf(characterId),
         turn,
+        ...(cutIn ? { cutIn: true } : {}),
         onDone: lineDone,
         stale: stale ? () => stale('playhead') : undefined,
         onError: (error) => failLine(String((error as Error)?.message ?? '')),
@@ -1265,6 +1270,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     if (route === 'stream' && queue) {
       const slot = queue.enqueueStream(characterId, text, pitchRateOf(characterId), {
         turn,
+        ...(cutIn ? { cutIn: true } : {}),
         onDone: lineDone,
         ...(stale ? { stale: () => stale('playhead') } : {}),
         // A Fish line that falls back to the Fast voices arrives as one WAV,
@@ -1314,6 +1320,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     const slot = queue?.enqueueStream(characterId, text, pitchRateOf(characterId), {
       blob: true,
       turn,
+      ...(cutIn ? { cutIn: true } : {}),
       onDone: lineDone,
       ...(stale ? { stale: () => stale('playhead') } : {}),
     });

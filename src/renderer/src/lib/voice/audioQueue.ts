@@ -81,8 +81,16 @@ export interface AudioQueue {
       turn?: string;
       onDone?: (completed: boolean) => void;
       /** 261010: asked once, as this clip reaches the playhead; true drops it
-       *  unplayed (onDone(false)). The backseat staleness gate. */
-      stale?: () => boolean;
+       *  unplayed (onDone(false)). The backseat staleness gate.
+       *  261214: a number holds it at the playhead that many ms and asks
+       *  again (the player's mic just opened: wait to see if they talk). */
+      stale?: () => boolean | number;
+      /** 261214 (backseat QA6 fix-next 1): this clip may cut in on the same
+       *  speaker's clip from an OLDER turn that is playing, once that one
+       *  has played CUT_IN_MIN_PLAYED_MS (a short fade, like her breaking off
+       *  to react). Set on a big event line (a kill, a death, a win): queued
+       *  behind her own long answer it went stale and was dropped unheard. */
+      cutIn?: boolean;
       /** 261103: the stream may turn out to be ONE WAV clip instead of mp3
        *  (Fish Audio's Fast-voice fallback). The clip waits for its first
        *  chunk before choosing MediaSource or one Blob. */
@@ -141,7 +149,9 @@ type StreamItem = {
   /** Once-only completion report (see enqueueStream's opts.onDone). */
   onDone: ((completed: boolean) => void) | null;
   /** Playhead check (see enqueueStream's opts.stale). */
-  stale: (() => boolean) | null;
+  stale: (() => boolean | number) | null;
+  /** May cut in on an older turn's clip (see enqueueStream's opts.cutIn). */
+  cutIn: boolean;
 };
 
 /** Wrap a completion callback so only its first call counts. */
@@ -159,6 +169,17 @@ function once(fn?: (completed: boolean) => void): ((completed: boolean) => void)
   };
 }
 type Item = BufferItem | StreamItem;
+
+/** 261214: a cut-in waits until the clip it cuts has played this long, so
+ *  she breaks off a sentence the player has started hearing rather than
+ *  swallowing it whole. */
+export const CUT_IN_MIN_PLAYED_MS = 1_500;
+/** ...and does not cut a clip with less than this left: it ends soon anyway. */
+export const CUT_IN_MIN_LEFT_MS = 1_200;
+/** How the cut clip trails off (the barge-in fade is 140 ms). */
+export const CUT_IN_FADE_MS = 180;
+/** Longest a playhead hold (opts.stale returning a number) may last. */
+export const PLAYHEAD_HOLD_MAX_MS = 1_000;
 
 const canStreamMpeg = (): boolean =>
   typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported('audio/mpeg');
@@ -229,6 +250,12 @@ export function createAudioQueue(
 ): AudioQueue {
   const pending: Item[] = [];
   let current: HTMLAudioElement | null = null;
+  /** Who is speaking the current clip and for which turn (cut-in). */
+  let currentMeta: { characterId: string; turn?: string } | null = null;
+  /** A cut-in waiting for the current clip to have played long enough. */
+  let cutTimer: ReturnType<typeof setTimeout> | null = null;
+  /** A clip held at the playhead by its stale check (opts.stale). */
+  let holdTimer: ReturnType<typeof setTimeout> | null = null;
   let currentCleanup: (() => void) | null = null;
   /** The playing clip's completion report, if it asked for one. */
   let currentDone: ((completed: boolean) => void) | null = null;
@@ -553,15 +580,73 @@ export function createAudioQueue(
       return;
     }
     busy = true;
+    currentMeta = null;
     if (item.kind === 'buffer') playBuffer(item.buf, item.characterId, item.rate, item.text);
     else if (item.dropped || (item.failed && item.chunks.length === 0)) {
       item.onDone?.(false);
       playNext();
-    } else if (item.stale?.()) {
-      item.dropped = true;
-      item.onDone?.(false);
-      playNext();
-    } else playStream(item);
+    } else {
+      const verdict = item.stale?.() ?? false;
+      if (verdict === true) {
+        item.dropped = true;
+        item.onDone?.(false);
+        playNext();
+      } else if (typeof verdict === 'number' && verdict > 0) {
+        // 261214: hold it at the head of the queue and ask again. Nothing is
+        // playing meanwhile; the slot stays busy so later clips keep order.
+        pending.unshift(item);
+        current = null;
+        onSpeakingChange(false, null);
+        holdTimer = setTimeout(() => {
+          holdTimer = null;
+          if (!stopped && busy && current === null && pending[0] === item) playNext();
+        }, Math.min(verdict, PLAYHEAD_HOLD_MAX_MS));
+      } else {
+        currentMeta = { characterId: item.characterId, turn: item.turn };
+        playStream(item);
+      }
+    }
+  }
+
+  function clearCutTimer(): void {
+    if (cutTimer !== null) clearTimeout(cutTimer);
+    cutTimer = null;
+  }
+
+  /**
+   * 261214: `item` (a cut-in clip) is waiting behind the same speaker's clip
+   * from an older turn. Once that clip has played CUT_IN_MIN_PLAYED_MS, fade
+   * it out and move on, unless it is about to end anyway. Never while a
+   * barge-in duck is open (the player may be talking; that path decides),
+   * and never past another speaker's clip queued in between.
+   */
+  function cutInFor(item: StreamItem): void {
+    clearCutTimer();
+    const el = current;
+    const meta = currentMeta;
+    if (stopped || !el || !meta || item.dropped || pending[0] !== item) return;
+    if (meta.characterId !== item.characterId || !meta.turn || !item.turn || meta.turn === item.turn) return;
+    if (ducked || item.failed) return;
+    const playedMs = (el.currentTime || 0) * 1000;
+    // Its audio must be here first: cutting her off into a synthesis wait
+    // would leave a hole where neither line plays.
+    const ready = item.blob ? item.ended : item.chunks.length > 0 || item.ended;
+    const leftMs = Number.isFinite(el.duration) && el.duration > 0 ? (el.duration - el.currentTime) * 1000 : Infinity;
+    if (leftMs < CUT_IN_MIN_LEFT_MS) return;
+    if (!ready || playedMs < CUT_IN_MIN_PLAYED_MS || el.paused) {
+      // Not started yet, or only just: look again once it has had its moment.
+      cutTimer = setTimeout(() => cutInFor(item), Math.max(100, Math.min(500, CUT_IN_MIN_PLAYED_MS - playedMs)));
+      return;
+    }
+    settleCurrent(null, false);
+    const cleanup = currentCleanup;
+    current = null;
+    currentCleanup = null;
+    currentPlay = null;
+    playHeld = false;
+    currentMeta = null;
+    fadeThenTeardown(el, cleanup, CUT_IN_FADE_MS);
+    playNext();
   }
 
   /**
@@ -654,6 +739,10 @@ export function createAudioQueue(
   }
 
   function haltPlayback(fadeMs = 0): void {
+    clearCutTimer();
+    if (holdTimer !== null) clearTimeout(holdTimer);
+    holdTimer = null;
+    currentMeta = null;
     for (const item of pending) {
       if (item.kind === 'stream') {
         item.dropped = true;
@@ -716,6 +805,7 @@ export function createAudioQueue(
         onEnd: null,
         onDone: once(opts?.onDone),
         stale: opts?.stale ?? null,
+        cutIn: opts?.cutIn === true,
       };
       const handle: TtsStreamHandle = {
         push(chunk) {
@@ -741,6 +831,7 @@ export function createAudioQueue(
       }
       pending.push(item);
       if (!busy) playNext();
+      else if (item.cutIn) cutInFor(item);
       return handle;
     },
     speaking() {

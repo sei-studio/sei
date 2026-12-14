@@ -14,6 +14,7 @@ import {
   renderBackseatGameBlock,
   stripDashes,
   tickNote,
+  playerNameNote,
   WHOSE_EVENT,
 } from './backseatPrompts';
 import { backseatGame } from '../../shared/backseatGames';
@@ -713,5 +714,33 @@ describe('heard a few seconds late (261010)', () => {
     expect(
       tickNote({ secondsSinceLastLine: 30, sourceName: 'Game', kind: 'jolt', joltReason: 'gain' }),
     ).toContain('say what you think of where they are instead');
+  });
+});
+
+describe("tickNote: the player's name on screen is them (261214, QA6 fix-next 5)", () => {
+  const base = { secondsSinceLastLine: 10, sourceName: 'Game', playerName: 'Ouen' } as const;
+  const looks = [
+    { kind: 'jolt', joltReason: 'hud' },
+    { kind: 'jolt', joltReason: 'hud', eventBig: true },
+    { kind: 'jolt', joltReason: 'gain' },
+    { kind: 'jolt', joltReason: 'color' },
+    { kind: 'jolt', joltReason: 'switch', sinceSwitchS: 2 },
+    { kind: 'user' },
+  ] as const;
+
+  it('binds the name to the person she talks to on every look where it can be on screen', () => {
+    for (const l of looks) {
+      const n = tickNote({ ...base, ...l });
+      expect(n).toContain('When their screen names Ouen, that is them, the person you are talking to');
+      // The length reminder stays the last thing in the note (r5 rounds 6/6b).
+      expect(n.endsWith(`${l.kind === 'user' ? REPLY_LENGTH_REMINDER : LINE_LENGTH_REMINDER}]`)).toBe(true);
+    }
+  });
+
+  it('says nothing without a name, and stays plain', () => {
+    expect(playerNameNote(undefined)).toBe('');
+    expect(playerNameNote('  ')).toBe('');
+    expect(tickNote({ ...base, playerName: '', kind: 'jolt', joltReason: 'hud' })).not.toContain('When their screen names');
+    expect(playerNameNote('Ouen')).not.toMatch(/[—–]/);
   });
 });

@@ -47,11 +47,13 @@ import {
   type BackseatMode,
   type BackseatState,
   type BackseatTick,
+  type EventLineMark,
   type SpokenLineKind,
   type BackseatTickOutcome,
 } from '../../shared/backseatIpc';
-import { countsTowardEventCap, isBigEvent, isEventTick, pruneEventLines, speakGapVerdict, spokenLineKind } from './eventGate';
+import { countsTowardEventCap, eventCapClass, isBigEvent, isEventTick, pruneEventLines, speakGapVerdict, spokenLineKind } from './eventGate';
 import { createFrameAges, frameAgeProps, noteFrameAge, type FrameAges } from './frameAge';
+import { splitTrailingSilence } from './silenceTail';
 import { paths } from '../paths';
 import { loadConfig } from '../configStore';
 import { getCharacter } from '../characterStore';
@@ -226,8 +228,9 @@ interface Session {
    * Carried over a resumed share (RESUME_WINDOW_MS), which is the same sitting.
    */
   unansweredLines: number;
-  /** 261213: when event ticks last produced a line (eventGate.ts cap). */
-  eventLineTimes: number[];
+  /** 261213: when event ticks last produced a line (eventGate.ts cap).
+   *  261214: and whether each was a big event (eventCapWaitMs). */
+  eventLineTimes: EventLineMark[];
   /** 261213b: event ticks by fate, for backseat_ended (shape only). */
   eventStats: { ticks: number; busy: number; refused: number; spoke: number };
   /** 261213d: how old the newest frame was when each tick arrived (frameAge.ts). */
@@ -980,7 +983,9 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
   try {
     await prepareAndRunTurn(s, tick, ctrl, { isUser, label, acting });
     if (s.lastSpokeAt !== spokeBefore) {
-      if (countsTowardEventCap(tick)) s.eventLineTimes = [...pruneEventLines(s.eventLineTimes, Date.now()), Date.now()];
+      if (countsTowardEventCap(tick)) {
+        s.eventLineTimes = [...pruneEventLines(s.eventLineTimes, Date.now()), { at: Date.now(), big: eventCapClass(tick) !== 'small' }];
+      }
       if (isEvent) s.eventStats.spoke++;
       return 'spoke';
     }
@@ -1353,6 +1358,7 @@ async function runTurn(
     sinceSwitchS: tick.sinceSwitchS,
     fastSwitch: tick.fastSwitch,
     ...(tick.eventBig ? { eventBig: true } : {}),
+    playerName: config.preferred_name ?? '',
     secondsSinceLastLine: s.lastSpokeAt ? (Date.now() - s.lastSpokeAt) / 1000 : null,
     sourceName: s.state.sourceName,
     transcript: tick.transcript,
@@ -1517,12 +1523,28 @@ async function runTurn(
   // left the line itself whole, finished with a full stop or not.
   const blocks = res.content as Array<{ type?: string }>;
   const cutInText = cutOff && blocks.length > 0 && blocks[blocks.length - 1]?.type === 'text';
-  const replyText = cutInText ? endAtLastSentence(fullText) : fullText;
-  if (cutInText && !replyText && fullText.trim()) {
+  const cutReply = cutInText ? endAtLastSentence(fullText) : fullText;
+  if (cutInText && !cutReply && fullText.trim()) {
     slog(s, `turn ${tick.kind}: cut line had no finished sentence, not spoken ("${fullText.trim().slice(0, 40)}")`);
-  } else if (cutInText && replyText !== fullText.trimEnd()) {
-    slog(s, `turn ${tick.kind}: cut line ended at its last sentence ("${fullText.slice(replyText.length).trim().slice(0, 40)}" dropped)`);
+  } else if (cutInText && cutReply !== fullText.trimEnd()) {
+    slog(s, `turn ${tick.kind}: cut line ended at its last sentence ("${fullText.slice(cutReply.length).trim().slice(0, 40)}" dropped)`);
   }
+  // 261214 (QA6 fix-next 4): words, then the (silence) marker. On a HUD look
+  // (the one look whose note offers it) the model chose to pass and wrote its
+  // working first ("Nothing new that I can make out. (silence)"): a pass. On
+  // any other look the marker is dropped and the words are the line. Before,
+  // only a reply that was entirely the marker was caught, so the words AND a
+  // literal "(silence)" reached the renderer as the line's text.
+  const silenceTail = splitTrailingSilence(cutReply);
+  const silenceOffered = tick.kind === 'jolt' && tick.joltReason === 'hud';
+  if (silenceTail) {
+    slog(
+      s,
+      `turn ${tick.kind}: reply ended on ${silenceTail.marker}, ` +
+        `${silenceOffered ? 'a pass, the words before it not spoken' : 'marker dropped'} ("${silenceTail.words.slice(0, 60)}")`,
+    );
+  }
+  const replyText = silenceTail ? (silenceOffered ? silenceTail.marker : silenceTail.words) : cutReply;
 
   // 260802: silence is no longer an outcome the prompts offer, so reaching here
   // means the model ignored an explicit instruction (or returned nothing at
@@ -1718,6 +1740,8 @@ function emitCompanionLines(
               turn: turnTag,
               ...(confirm && confirm.index === i ? { confirmId: confirm.id } : {}),
               ...(opts.ambientCapturedAt !== undefined ? { ambientCapturedAt: opts.ambientCapturedAt } : {}),
+              // 261214: a big event line may break into her own older line.
+              ...(opts.kind === 'bigEvent' ? { cutIn: true } : {}),
             }
           : undefined,
       );

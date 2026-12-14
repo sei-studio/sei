@@ -1101,6 +1101,14 @@ export interface SpokenLineContext {
    */
   ambientCapturedAt?: number;
   /**
+   * 261214 (backseat QA6 fix-next 1): a backseat line about a big event (a
+   * kill, a death, a win, a scene change: SpokenLineKind 'bigEvent'). Its
+   * clip may cut in on her own clip from an older turn once that has played
+   * a moment (AudioQueue.enqueueStream opts.cutIn); behind a 10 s answer it
+   * went stale and was dropped unheard. Never sent to TTS.
+   */
+  cutIn?: boolean;
+  /**
    * 261123 (O5 voice latency): main's wall-clock (Date.now) stamps for the
    * send that produced this line, set on the FIRST streamed line of a voice
    * reply only: when the LLM request went out and when its first reply text

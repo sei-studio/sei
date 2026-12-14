@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { countsTowardEventCap, eventLineLimit, isBigEvent, isEventTick, speakGapVerdict, spokenLineKind } from './eventGate';
+import { countsTowardEventCap, eventCapClass, eventLineLimit, isBigEvent, isEventTick, speakGapVerdict, spokenLineKind } from './eventGate';
 import {
   capWaitMs,
+  eventCapWaitMs,
   EVENT_DEFER_MAX_MS,
   EVENT_LINES_MAX,
   EVENT_SPEAK_GAP_MS,
@@ -129,6 +130,48 @@ describe('speak gap for event ticks (261213, QA R3-R5)', () => {
     expect([idle, slowSwitch].map(countsTowardEventCap)).toEqual([false, false]);
   });
 
+  it('small HUD lines never stand in front of a death (261214, QA6 fix-next 2)', () => {
+    // QA6 soulslike: three HUD lines in 25 s, then YOU DIED came in as a gain
+    // burst and was refused for 37 s (dropped by the renderer at 10 s).
+    const smalls = [now - 22_600, now - 20_200, now - 10_400].map((at) => ({ at, big: false }));
+    const spoke = now - 10_400;
+    expect(speakGapVerdict(gain, now, spoke, 0, smalls, 'event').ok).toBe(true);
+    // A HUD burst that took in a loud moment is big too.
+    const hudGain = { ...hud, eventGain: true };
+    expect(eventCapClass(hudGain)).toBe('big');
+    expect(isBigEvent(hudGain)).toBe(true);
+    expect(speakGapVerdict(hudGain, now, spoke, 0, smalls, 'event').ok).toBe(true);
+    expect(speakGapVerdict(banner, now, spoke, 0, smalls, 'event').ok).toBe(true);
+    expect(speakGapVerdict(bigSwitch, now, spoke, 0, smalls, 'event').ok).toBe(true);
+    // A small HUD change is still capped by every event line.
+    expect(speakGapVerdict(hud, now, now - 20_000, 0, smalls, 'event').ok).toBe(false);
+    expect(eventCapClass(hud)).toBe('small');
+  });
+
+  it('big events are still capped among themselves (261214)', () => {
+    const bigs = [now - 40_000, now - 30_000, now - 20_000].map((at) => ({ at, big: true }));
+    expect(speakGapVerdict(gain, now, now - 20_000, 0, bigs).ok).toBe(false);
+    // The banner keeps its last slot.
+    expect(speakGapVerdict(banner, now, now - 20_000, 0, bigs).ok).toBe(true);
+    // Mixed: two big lines and two small ones leave a gain its slot.
+    const mixed = [
+      { at: now - 50_000, big: false },
+      { at: now - 40_000, big: true },
+      { at: now - 30_000, big: false },
+      { at: now - 20_000, big: true },
+    ];
+    expect(speakGapVerdict(gain, now, now - 20_000, 0, mixed).ok).toBe(true);
+    expect(speakGapVerdict(hud, now, now - 20_000, 0, mixed).ok).toBe(false);
+  });
+
+  it('eventCapWaitMs: a bare time counts as a big line', () => {
+    const t = [now - 10_000, now - 20_000, now - 30_000];
+    expect(eventCapWaitMs(t, now, 'big')).toBeGreaterThan(0);
+    expect(eventCapWaitMs(t, now, 'banner')).toBe(0);
+    expect(eventCapWaitMs(t.map((at) => ({ at, big: false })), now, 'big')).toBe(0);
+    expect(eventCapWaitMs(t.map((at) => ({ at, big: false })), now, 'small')).toBeGreaterThan(0);
+  });
+
   it('never gates the player', () => {
     expect(speakGapVerdict({ kind: 'user' }, now, now, 9, [now, now]).ok).toBe(true);
   });
@@ -148,5 +191,7 @@ describe('capWaitMs (261213e, QA5 should-fix 6)', () => {
 
   it('allows at most HUD_SMALL_LOOKS_MAX small HUD looks a minute', () => {
     expect(HUD_SMALL_LOOKS_MAX).toBeLessThan(EVENT_LINES_MAX);
+    // 261214 (QA6 fix-next 3): two, down from three.
+    expect(HUD_SMALL_LOOKS_MAX).toBe(2);
   });
 });
