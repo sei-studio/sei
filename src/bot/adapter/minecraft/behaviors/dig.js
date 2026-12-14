@@ -350,6 +350,14 @@ export async function digAction(args, bot, config) {
   const lava = lavaTouching(bot, block.position)
   if (lava) return lavaText(blockName, bx, by, bz, lava)
 
+  // 261214 (quality pass 83): mineflayer fixes a dig's length when it starts,
+  // and a body in the air digs 5x slower. A walk that dug the block under her
+  // ends while she is still falling into the hole, so the iron dig right after
+  // it was timed for the air: 22s instead of 4.5s (12-13 compare
+  // gather_craft-01-B A30 took 34s; pass83-repro iron_pickup 28s). Let her
+  // land first.
+  if (await landBeforeDig(bot, signal) === 'aborted') return 'aborted'
+
   // Auto-equip the best tool we own for this block (see toolSelect.js). Runs
   // before every swing, including each cell of a cuboid and each block of a
   // gather; it no-ops when the right thing is already in hand, so the cost of
@@ -512,6 +520,32 @@ export async function digAction(args, bot, config) {
 }
 
 const AIR_POLL_MS = 250
+
+/** Longest wait for her feet to touch down before a dig starts anyway. */
+export const LAND_WAIT_MS = 1500
+const CLIMBABLE = /^(ladder|vine|scaffolding|twisting_vines|twisting_vines_plant|weeping_vines|weeping_vines_plant|cave_vines|cave_vines_plant)$/
+/**
+ * Wait (up to LAND_WAIT_MS) until she stands on something, when she is
+ * falling. Not in water or on a ladder: there she never "lands", and the dig
+ * time is what it is.
+ * @returns {Promise<'landed'|'timeout'|'skip'|'aborted'>}
+ */
+export async function landBeforeDig(bot, signal, waitMs = LAND_WAIT_MS) {
+  const ent = bot?.entity
+  if (!ent?.position || ent.onGround !== false) return 'skip'
+  try {
+    const feet = bot.blockAt?.(ent.position.floored ? ent.position.floored() : new Vec3(Math.floor(ent.position.x), Math.floor(ent.position.y), Math.floor(ent.position.z)))
+    const head = bot.blockAt?.(new Vec3(Math.floor(ent.position.x), Math.floor(ent.position.y) + 1, Math.floor(ent.position.z)))
+    if (isWaterBlock(feet) || isWaterBlock(head) || CLIMBABLE.test(feet?.name ?? '')) return 'skip'
+  } catch { return 'skip' }
+  const t0 = Date.now()
+  while (Date.now() - t0 < waitMs) {
+    if (signal?.aborted) return 'aborted'
+    if (bot.entity?.onGround !== false) return 'landed'
+    await new Promise((r) => setTimeout(r, 50))
+  }
+  return 'timeout'
+}
 
 /** Result text when a dig stopped to swim up for air. Starts with
  * AIR_STOP_PREFIX so gather can tell it apart. */
