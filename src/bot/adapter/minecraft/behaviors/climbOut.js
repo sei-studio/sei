@@ -33,6 +33,8 @@ export { JUNK_SCAFFOLD }
 const MAX_PIT_DEPTH = 24
 // A rim this close is one jump; the pathfinder handles it.
 export const MIN_PIT_DEPTH = 2
+// A target this close (flat) and not above the shaft is dug to, not climbed to.
+export const LEVEL_TARGET_NEAR_M = 4
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 const MAX_STEP_DIG_MS = 2500
 
@@ -399,7 +401,16 @@ async function climbOutInner(bot, target, opts = {}) {
   // pathfinder's own digging, like a pit that is not a pit.
   if (!pit || pit.rimY == null || pit.depth < MIN_PIT_DEPTH) return { status: 'not_in_pit' }
   const ty = Number(target?.y)
-  if (Number.isFinite(ty) && ty < pit.feetY + MIN_PIT_DEPTH) return { status: 'not_in_pit' }
+  // A target no higher than the bottom of the shaft is left to the
+  // pathfinder only when it is a few steps off (around her own hole). 261214
+  // (quality pass 83): one 9 blocks off at her own height, down a slope
+  // (12-13 compare gather_craft-01-B A36, iron shaft at 206,66,0 to the
+  // furnace at 197,66,13), went to the pathfinder, which towered up the shaft
+  // at one block per 5s and timed out; the only way out is still up.
+  if (Number.isFinite(ty) && ty < pit.feetY + MIN_PIT_DEPTH) {
+    const flat = Math.hypot(Number(target?.x) - bot.entity.position.x, Number(target?.z) - bot.entity.position.z)
+    if (!Number.isFinite(flat) || flat <= LEVEL_TARGET_NEAR_M) return { status: 'not_in_pit' }
+  }
   const here = `${Math.floor(bot.entity.position.x)},${pit.feetY},${Math.floor(bot.entity.position.z)}`
   // 261017: climb to the first opening that leads out, not to the first
   // pocket in the wall. With no such opening in reach (the column closes over

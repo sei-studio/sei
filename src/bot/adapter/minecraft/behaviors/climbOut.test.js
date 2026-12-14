@@ -184,6 +184,26 @@ describe('climbOut', () => {
     expect(scaffoldUp).not.toHaveBeenCalled()
   })
 
+  // 261214 (quality pass 83): the furnace 9 blocks off down a slope, at the
+  // height of the shaft's floor (12-13 compare gather_craft-01-B A36). The
+  // pathfinder towered up at one block per 5s and the walk timed out.
+  it('climbs out for a target at its own height that is more than a few steps away', async () => {
+    const bot = shaftBot(5, { items: [{ name: 'dirt', count: 8 }] })
+    scaffoldUp.mockImplementation(async (b, name, targetY) => {
+      b.entity.position.y = targetY - 1
+      return 'ok'
+    })
+    const r = await climbOut(bot, { x: -9, y: 66, z: 13 })
+    expect(r).toMatchObject({ status: 'climbed', how: 'pillar' })
+    expect(scaffoldUp).toHaveBeenCalledTimes(1)
+    // Lower than her and far off: still up and out first.
+    const low = shaftBot(5, { items: [{ name: 'dirt', count: 8 }] })
+    expect((await climbOut(low, { x: 20, y: 60, z: 0 })).status).toBe('climbed')
+    // Lower and right by the hole: dug to, not climbed to.
+    const near = shaftBot(5, { items: [{ name: 'dirt', count: 8 }] })
+    expect((await climbOut(near, { x: 1, y: 62, z: 1 })).status).toBe('not_in_pit')
+  })
+
   it('leaves a flooded shaft to the pathfinder (she swims up)', async () => {
     const bot = shaftBot(4, { items: [{ name: 'dirt', count: 4 }] })
     bot.entity.isInWater = true
