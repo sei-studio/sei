@@ -68,9 +68,10 @@ export function noteUnreachable(bot, pos, why = '', now = Date.now(), detail = '
     same.detail = detail || same.detail
     same.tries = (same.tries ?? 1) + 1
     same.last = now
+    same.fromD = distFromHer(bot, same)
     return
   }
-  list.push({ x, y, z, dim, why, detail, tries: 1, first: now, last: now, until: now + UNREACHABLE_TTL_MS })
+  list.push({ x, y, z, dim, why, detail, tries: 1, first: now, last: now, until: now + UNREACHABLE_TTL_MS, fromD: distFromHer(bot, { x, y, z }) })
   if (list.length > MAX_ENTRIES) list.splice(0, list.length - MAX_ENTRIES)
 }
 
@@ -83,8 +84,45 @@ export function unreachableEntry(bot, pos, now = Date.now()) {
   const x = Math.floor(pos.x), y = Math.floor(pos.y), z = Math.floor(pos.z)
   // Also by dimension, in case a respawn event was missed.
   const dim = dimensionOf(bot)
+  // 261214 (quality pass 83): a note stops counting once she has come much
+  // closer to the noted block than she was when it failed (see also
+  // inDigReach, which blockPick applies).
   return list.find((e) => e.dim === dim && Math.abs(e.x - x) <= COVER_H && Math.abs(e.z - z) <= COVER_H &&
-    y - e.y <= COVER_UP && e.y - y <= COVER_DOWN) ?? null
+    y - e.y <= COVER_UP && e.y - y <= COVER_DOWN && !cameCloser(bot, e)) ?? null
+}
+
+// Eyes to block center within this: in dig reach without a step (dig.js
+// DIG_REACH). And how much closer she must be than at the failure for a note
+// to stop counting.
+const IN_REACH_M = 4.5
+const CLOSER_M = 6
+const EYE_H = 1.62
+
+/**
+ * 261214 (quality pass 83): she can dig the block at `pos` from where she
+ * stands, so no note about reaching it matters. 12-13 compare
+ * gather_craft-02-B: the logs of a tree noted during the first gather were
+ * refused later ("every oak_log nearby (4) is one you could not reach in the
+ * last few minutes") with her standing at that tree; a dig by coordinates then
+ * broke one at once.
+ */
+export function inDigReach(bot, pos) {
+  if (!pos) return false
+  const d = distFromHer(bot, { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) })
+  return d != null && d <= IN_REACH_M
+}
+
+/** Her eyes to the center of the block at `p`, or null. */
+function distFromHer(bot, p) {
+  const me = bot?.entity?.position
+  if (!me || ![me.x, me.y, me.z].every(Number.isFinite)) return null
+  return Math.hypot(me.x - (p.x + 0.5), me.y + EYE_H - (p.y + 0.5), me.z - (p.z + 0.5))
+}
+
+function cameCloser(bot, e) {
+  if (!Number.isFinite(e.fromD)) return false
+  const d = distFromHer(bot, e)
+  return d != null && d <= e.fromD - CLOSER_M
 }
 
 /** True when `pos` is a noted block or close to one (same trunk / vein). */
