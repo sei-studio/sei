@@ -451,13 +451,18 @@ export const BACKSEAT_CONTRACT = [
  * person she was talking to. The look's note now says it with the actual
  * name, next to the look, on every look where their name can be on screen.
  * Empty when no name is set.
+ * A/B on dumped fighter2/arena5/soulslike requests (Haiku, 2 reps each):
+ * third person 1/18 with no sentence, 3/12 with a first wording that only
+ * said "never as Ouen or they", 0/18 with this one, which names the places
+ * the name shows up and gives the you/your form.
  */
 export function playerNameNote(name: string | undefined): string {
   const n = (name ?? '').trim();
   if (!n) return '';
   return (
-    `When their screen names ${n}, that is them, the person you are talking to: what it shows ${n} doing, ` +
-    `they did, so you say it to them as you, never as ${n} or they. `
+    `${n} is the person you are talking to, and the screen is theirs: a name tag, a health bar, a banner ` +
+    `or a kill feed line that says ${n} is them. Say it to them with you and your ("you got him", ` +
+    `"your health is low"), never with ${n}, ${n}'s, they or their. `
   );
 }
 

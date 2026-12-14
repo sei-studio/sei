@@ -731,7 +731,7 @@ describe("tickNote: the player's name on screen is them (261214, QA6 fix-next 5)
   it('binds the name to the person she talks to on every look where it can be on screen', () => {
     for (const l of looks) {
       const n = tickNote({ ...base, ...l });
-      expect(n).toContain('When their screen names Ouen, that is them, the person you are talking to');
+      expect(n).toContain('Ouen is the person you are talking to, and the screen is theirs');
       // The length reminder stays the last thing in the note (r5 rounds 6/6b).
       expect(n.endsWith(`${l.kind === 'user' ? REPLY_LENGTH_REMINDER : LINE_LENGTH_REMINDER}]`)).toBe(true);
     }
@@ -740,7 +740,7 @@ describe("tickNote: the player's name on screen is them (261214, QA6 fix-next 5)
   it('says nothing without a name, and stays plain', () => {
     expect(playerNameNote(undefined)).toBe('');
     expect(playerNameNote('  ')).toBe('');
-    expect(tickNote({ ...base, playerName: '', kind: 'jolt', joltReason: 'hud' })).not.toContain('When their screen names');
+    expect(tickNote({ ...base, playerName: '', kind: 'jolt', joltReason: 'hud' })).not.toContain('is the person you are talking to, and the screen is theirs');
     expect(playerNameNote('Ouen')).not.toMatch(/[—–]/);
   });
 });

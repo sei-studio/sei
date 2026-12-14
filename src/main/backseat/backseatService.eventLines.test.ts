@@ -157,6 +157,6 @@ describe('backseat event lines (261214, QA6 fix-next)', () => {
     await tick({ ...hud, eventBig: true }, 'Nice kill!');
     advance(12_000);
     await tick({ kind: 'user', text: 'did you see that' }, 'Yes!');
-    for (const n of h.notes.slice(-2)) expect(n).toContain('When their screen names Ouen, that is them');
+    for (const n of h.notes.slice(-2)) expect(n).toContain('Ouen is the person you are talking to, and the screen is theirs');
   });
 });
