@@ -436,6 +436,16 @@ async function climbOutInner(bot, target, opts = {}) {
     why = why ? `${why}; staircase: ${r}` : `staircase: ${r}`
   }
   if (Math.floor(bot.entity.position.y + 0.01) >= topY) return { status: 'climbed', depth, how: 'stairs', exit }
+  // 261214 (quality pass 83): the steps she cut hand her dirt or stone; a
+  // staircase that stalled a block short finishes as a pillar with them (the
+  // pass83 repro stopped at y=67 under a y=68 exit with 2 blocks in the bag).
+  if (junkBlocks(bot, keepItems).length) {
+    await waitOnGround(bot, 1000)
+    const r = await pillarTo(bot, topY, signal, keepItems)
+    if (r === 'aborted') return { status: 'aborted' }
+    if (r === 'ok') return { status: 'climbed', depth, how: 'stairs', exit }
+    why = `${why}; pillar after: ${r}`
+  }
   const now = Math.floor(bot.entity.position.y + 0.01)
   const blocks = junkBlocks(bot, keepItems).reduce((n, b) => n + b.count, 0)
   return {
