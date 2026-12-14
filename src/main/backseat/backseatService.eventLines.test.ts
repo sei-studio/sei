@@ -110,8 +110,21 @@ describe('backseat event lines (261214, QA6 fix-next)', () => {
     expect(await tick({ kind: 'idle' }, 'Nice spot up there.')).toBe('spoke');
     advance(12_000);
     expect(await tick({ kind: 'user', text: 'what do you think' }, 'Go left.')).toBe('spoke');
+    advance(12_000);
+    expect(await tick({ ...hud, eventBig: true }, 'Round won!')).toBe('spoke');
+    advance(12_000);
+    // A big switch is a big event for the gap and the cap, but it does not
+    // break into her line (the replay: an alt-tabbed chat cut her answer).
+    expect(await tick({ kind: 'jolt', joltReason: 'switch', bigSwitch: true }, 'New map, huh.')).toBe('spoke');
     const by = Object.fromEntries(h.said.map((x) => [x.text, x.speech?.cutIn === true]));
-    expect(by).toEqual({ 'Oh, this looks fun.': false, 'Clean kill!': true, 'Nice spot up there.': false, 'Go left.': false });
+    expect(by).toEqual({
+      'Oh, this looks fun.': false,
+      'Clean kill!': true,
+      'Nice spot up there.': false,
+      'Go left.': false,
+      'Round won!': true,
+      'New map, huh.': false,
+    });
   });
 
   it('a death after three small HUD lines is still let through; a fourth small one is not (fix-next 2)', async () => {

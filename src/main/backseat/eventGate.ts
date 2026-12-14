@@ -99,6 +99,17 @@ export function eventGapMs(tick: GateTick, lastLine: SpokenLineKind): number {
 }
 
 /** 261213e: what kind of line a tick's turn speaks (eventGapAfter). */
+/**
+ * 261214 (QA6 fix-next 1): whether this tick's line may cut in on her own
+ * older line (SpokenLineContext.cutIn). A loud moment or a banner: a kill, a
+ * death, a round won or lost, which is gone in seconds. Not a switch, even a
+ * big one: the player made it or the scene changed, and the replay showed a
+ * switch line breaking into her answer to talk about an alt-tabbed chat.
+ */
+export function cutsIn(tick: GateTick): boolean {
+  return isBigEvent(tick) && tick.kind === 'jolt' && tick.joltReason !== 'switch';
+}
+
 export function spokenLineKind(tick: GateTick): SpokenLineKind {
   if (tick.kind === 'user' || tick.kind === 'start') return 'reply';
   if (isBigEvent(tick)) return 'bigEvent';

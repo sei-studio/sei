@@ -51,7 +51,7 @@ import {
   type SpokenLineKind,
   type BackseatTickOutcome,
 } from '../../shared/backseatIpc';
-import { countsTowardEventCap, eventCapClass, isBigEvent, isEventTick, pruneEventLines, speakGapVerdict, spokenLineKind } from './eventGate';
+import { countsTowardEventCap, cutsIn, eventCapClass, isBigEvent, isEventTick, pruneEventLines, speakGapVerdict, spokenLineKind } from './eventGate';
 import { createFrameAges, frameAgeProps, noteFrameAge, type FrameAges } from './frameAge';
 import { splitTrailingSilence } from './silenceTail';
 import { paths } from '../paths';
@@ -1417,7 +1417,7 @@ async function runTurn(
     s.lastLineKind = spokenLineKind(tick);
     if (tick.kind !== 'user') s.unansweredLines += 1;
     slog(s, `turn ${tick.kind}: said ${parts.length} line(s) before the lookup`);
-    leadEmit = emitCompanionLines(s, parts, voiceCall, null, undefined, { turnTag, ambientCapturedAt, kind: spokenLineKind(tick) });
+    leadEmit = emitCompanionLines(s, parts, voiceCall, null, undefined, { turnTag, ambientCapturedAt, kind: spokenLineKind(tick), cutIn: cutsIn(tick) });
   };
   const streamed: Anthropic.Messages.ContentBlock[] = [];
   const webSearchOffered = tools.some((t) => t.name === 'web_search');
@@ -1638,7 +1638,7 @@ async function runTurn(
     voiceCall,
     clip,
     offer ? { index: parts.length - 1, id: offer.id } : undefined,
-    { turnTag, ambientCapturedAt, kind: spokenLineKind(tick), ...(queries.length ? { lookup: { queries } } : {}) },
+    { turnTag, ambientCapturedAt, kind: spokenLineKind(tick), cutIn: cutsIn(tick), ...(queries.length ? { lookup: { queries } } : {}) },
   );
 }
 
@@ -1696,6 +1696,8 @@ function emitCompanionLines(
     ambientCapturedAt?: number;
     /** 261213e: what kind of line this is, for the renderer's event gap. */
     kind?: SpokenLineKind;
+    /** 261214: the line may cut in on her own older line (eventGate.cutsIn). */
+    cutIn?: boolean;
   } = {},
 ): Promise<void> {
   return (async () => {
@@ -1741,7 +1743,7 @@ function emitCompanionLines(
               ...(confirm && confirm.index === i ? { confirmId: confirm.id } : {}),
               ...(opts.ambientCapturedAt !== undefined ? { ambientCapturedAt: opts.ambientCapturedAt } : {}),
               // 261214: a big event line may break into her own older line.
-              ...(opts.kind === 'bigEvent' ? { cutIn: true } : {}),
+              ...(opts.cutIn ? { cutIn: true } : {}),
             }
           : undefined,
       );
