@@ -191,7 +191,9 @@ export async function openFurnaceAction(args, bot, config) {
   let walkNote = ''
   if (typeof dist === 'number' && dist > REACH && dist <= FURNACE_WALK_RADIUS && stationWellBelow(bot, target.position?.y)) {
     const p = target.position
-    const walk = await walkToStation(bot, p, { signal, timeoutMs: FURNACE_WALK_TIMEOUT_MS, range: 2, reach: 3.5 })
+    // The open check below measures feet to the block's corner.
+    const inReachFrom = (f, slack = 0) => Math.hypot(p.x - f.x, p.y - f.y, p.z - f.z) <= REACH - slack
+    const walk = await walkToStation(bot, p, { signal, timeoutMs: FURNACE_WALK_TIMEOUT_MS, range: 2, reach: 3.5, inReachFrom })
     if (walk === 'aborted' || signal?.aborted) return 'aborted'
     dist = bot.entity?.position?.distanceTo?.(p)
     if (typeof dist === 'number' && dist > REACH) walkNote = `; the walk up to it did not get there (${walk})`

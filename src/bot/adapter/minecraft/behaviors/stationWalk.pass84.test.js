@@ -112,7 +112,9 @@ beforeEach(async () => {
   await closeFurnaceSession()
 })
 
-const TABLE_ON_RIM = { name: 'crafting_table', x: 4, y: GROUND + 1, z: 1 }
+// Three blocks back from the pit's east edge: out of reach from every cell of
+// the floor, so she has to get out.
+const rimTable = (w) => ({ name: 'crafting_table', x: w + 2, y: GROUND + 1, z: 0 })
 const PITS = [
   { w: 2, l: 1, depth: 5 },
   { w: 2, l: 1, depth: 8 },
@@ -133,7 +135,7 @@ describe('wide pits are not 1x1 shafts (why climbOut alone missed them)', () => 
 
 describe('craft from the floor of a wide pit (pass 84)', () => {
   it.each(PITS)('crafts at a table on the rim from a $w x $l pit $depth deep on the first call', async (pit) => {
-    const bot = makeBot({ ...pit, items: [['cobblestone', 8], ['dirt', 12]], station: TABLE_ON_RIM })
+    const bot = makeBot({ ...pit, items: [['cobblestone', 8], ['dirt', 12]], station: rimTable(pit.w) })
     pillarStub(bot)
     walkStub(bot)
     const res = await craftAction({ item: 'furnace', count: 1 }, bot, {})
@@ -143,13 +145,13 @@ describe('craft from the floor of a wide pit (pass 84)', () => {
   })
 
   it('says why when there is nothing to climb with and no way to dig', async () => {
-    const bot = makeBot({ w: 3, l: 3, depth: 5, items: [['cobblestone', 8]], station: TABLE_ON_RIM })
+    const bot = makeBot({ w: 3, l: 3, depth: 5, items: [['cobblestone', 8]], station: rimTable(3) })
     pillarStub(bot)
     walkStub(bot)
     bot.canDigBlock = () => false
     bot.digTime = () => 99999
     const res = await craftAction({ item: 'furnace', count: 1 }, bot, {})
-    expect(res).toMatch(/^can't craft furnace: it needs a crafting table, and the walk to the one at 4,71,1 did not get there \(stuck in a hole at 0,66,0/)
+    expect(res).toMatch(/^can't craft furnace: it needs a crafting table, and the walk to the one at 5,71,0 did not get there \(stuck in a hole at 0,66,0/)
     // The furnace's cobblestone was not spent on a pillar.
     expect(bot._inv.get(itemId('cobblestone'))).toBe(8)
   })
@@ -208,6 +210,20 @@ describe('controls: no climbing when it is not needed', () => {
     expect(scaffoldUp).not.toHaveBeenCalled()
     expect(bot._inv.get(itemId('dirt'))).toBe(12)
     expect(goTo).toHaveBeenCalledTimes(1)
+  })
+
+  it('a table in reach from the far side of the pit floor: a step across, no pillar (live c2x_d5w2_bare_retry)', async () => {
+    // 2-wide 5-deep pit at x 0..1, table two blocks back at x=3: from the
+    // cell at x=1 her eyes are 4.37 m from it.
+    const bot = makeBot({ w: 2, l: 1, depth: 5, items: [['cobblestone', 8], ['dirt', 12]], station: { name: 'crafting_table', x: 3, y: GROUND + 1, z: 0 } })
+    pillarStub(bot)
+    walkStub(bot)
+    const res = await craftAction({ item: 'furnace', count: 1 }, bot, {})
+    expect(res).toMatch(/^crafted 1 furnace/)
+    expect(scaffoldUp).not.toHaveBeenCalled()
+    expect(bot._inv.get(itemId('dirt'))).toBe(12)
+    expect(goTo).toHaveBeenCalledTimes(1)
+    expect(goTo.mock.calls[0].slice(1, 5)).toEqual([1, GROUND - 4, 0, 0])
   })
 
   it('a table one step up within reach of the pit floor: no climb', async () => {
