@@ -118,16 +118,21 @@ const CASES = {
   // gather_craft-02-B A11: craft a furnace 7 blocks from the table (the
   // walk inside craft has 8s).
   craft_table_walk: {
-    give: ['cobblestone 8'],
+    give: ['cobblestone 8', 'stone_pickaxe 1'],
     async run(ctx) {
       await placeOnSurface(ctx, PLAYER, 199, 15)
       const ty = surfaceY(ctx.pbot, 197, 12)
       await cmds([`setblock 197 ${ty} 12 crafting_table`])
-      await placeBot(ctx, 202, 9)
-      const start = await ctx.comp.probe()
-      const r = await traced(ctx, 'craft', { item: 'furnace', count: 1 })
-      const n = await itemCount(ctx.bot, 'furnace')
-      return { table: `197,${ty},12`, start: hpos(start?.pos), ...r, success: n > 0 }
+      try {
+        await placeBot(ctx, 202, 9)
+        const start = await ctx.comp.probe()
+        const r = await traced(ctx, 'craft', { item: 'furnace', count: 1 })
+        const n = await itemCount(ctx.bot, 'furnace')
+        return { table: `197,${ty},12`, start: hpos(start?.pos), ...r, success: n > 0 }
+      } finally {
+        // The next rep starts from the same ground.
+        await cmds([`setblock 197 ${ty} 12 air`])
+      }
     },
   },
   // gather_craft-01-B A30-A32: dig the iron at 206,66,0 then pick up its drop.
@@ -147,19 +152,31 @@ const CASES = {
   // gather_craft-02-B A11 as it happened: she stood at 202,64,9, down a hole
   // she dug, when craft walked to the table (timeout).
   craft_from_hole: {
-    give: ['cobblestone 8'],
+    give: ['cobblestone 8', 'stone_pickaxe 1'],
     async run(ctx) {
       await placeOnSurface(ctx, PLAYER, 199, 15)
       const ty = surfaceY(ctx.pbot, 197, 12)
       const gy = surfaceY(ctx.pbot, 202, 9)
+      // Every block around the hole, to put back after (her stairs cut into
+      // the walls, her pillar, the drops she left).
+      const was = []
+      for (let x = 200; x <= 204; x++) for (let y = gy - 4; y <= gy + 2; y++) for (let z = 7; z <= 11; z++) {
+        const b = ctx.pbot.blockAt(new Vec3(x, y, z))
+        if (b?.name) was.push(`setblock ${x} ${y} ${z} ${b.name}`)
+      }
       await cmds([`setblock 197 ${ty} 12 crafting_table`, `fill 202 ${gy - 3} 9 202 ${gy - 1} 9 air`])
-      await sleep(500)
-      await cmds([`tp ${ctx.bot} 202.5 ${gy - 3} 9.5`])
-      await sleep(2000)
-      const start = await ctx.comp.probe()
-      const r = await traced(ctx, 'craft', { item: 'furnace', count: 1 })
-      const n = await itemCount(ctx.bot, 'furnace')
-      return { table: `197,${ty},12`, start: hpos(start?.pos), ...r, success: n > 0 }
+      try {
+        await sleep(500)
+        await cmds([`tp ${ctx.bot} 202.5 ${gy - 3} 9.5`])
+        await sleep(2000)
+        const start = await ctx.comp.probe()
+        const r = await traced(ctx, 'craft', { item: 'furnace', count: 1 })
+        const n = await itemCount(ctx.bot, 'furnace')
+        return { table: `197,${ty},12`, hole: `202,${gy - 3}..${gy - 1},9`, start: hpos(start?.pos), ...r, success: n > 0 }
+      } finally {
+        // Put the ground back (her pillar or stairs included) for the next rep.
+        await cmds([`setblock 197 ${ty} 12 air`, ...was, 'kill @e[type=item]'])
+      }
     },
   },
   // gather_craft-01-B A30-A36: dig the iron from the surface, then walk from
