@@ -17,8 +17,7 @@ import mcDataLib from 'minecraft-data'
 import { reason } from '../../../brain/errStrings.js'
 import { detectCraftingTable, maxRepetitions } from '../observers/craftable.js'
 import { recordOwnStation } from '../observers/ownStations.js'
-import { goTo } from './pathfind.js'
-import { climbOut } from './climbOut.js'
+import { walkToStation } from './stationWalk.js'
 import { placeBlockAction } from './place.js'
 import { digReachDistance, DIG_REACH } from './dig.js'
 import { liveInventoryItems, liveCount, hasLiveInventory, waitInventoryQuiet } from '../observers/liveInventory.js'
@@ -435,11 +434,11 @@ export async function craftAction(args, bot, config) {
       // the pathfinder towers up a shaft at one block per 5s (climbOut.js).
       // Pillaring up must not spend what the recipe takes (the furnace's
       // cobblestone is the first junk block climbOut would use).
-      const climb = await climbOut(bot, p, { signal, keepItems: recipeInputNames(bot, itemId) })
-      if (climb?.status === 'aborted' || signal?.aborted) return 'aborted'
-      const walk = climb?.status === 'failed'
-        ? climb.line
-        : await goTo(bot, p.x, p.y, p.z, 2, TABLE_WALK_TIMEOUT_MS, signal, { reach: 3.5 })
+      // 261214 (quality pass 84): and out of a wider pit too (2x1 to 3x3,
+      // 5-8 deep), with goTo's escapeUp fallback (stationWalk.js).
+      const walk = await walkToStation(bot, p, {
+        signal, keepItems: recipeInputNames(bot, itemId), timeoutMs: TABLE_WALK_TIMEOUT_MS, range: 2, reach: 3.5,
+      })
       if (walk === 'aborted' || signal?.aborted) return 'aborted'
       tableBlock = detectCraftingTable(bot)
       // 261025 (pass 27): detectCraftingTable measures from the feet (4m), the
