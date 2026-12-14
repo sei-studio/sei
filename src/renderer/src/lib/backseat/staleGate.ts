@@ -67,10 +67,16 @@ export function createStaleGate(
     now?: () => number;
     log?: (line: string) => void;
   },
-): (when: 'arrival' | 'playhead') => boolean | number {
+): (when: 'arrival' | 'playhead', phase?: 'slot' | 'start') => boolean | number {
   const now = deps.now ?? Date.now;
   const log = deps.log ?? ((l: string) => console.log(l));
-  return (when) => {
+  // 261214b (QA7): at the playhead the audio queue may ask twice: 'slot' when
+  // an idle queue reaches the clip before its audio exists, 'start' when the
+  // audio is here and it is about to be heard (AudioQueue opts.stale). The
+  // same rule answers both; only 'start' (or no phase) counts the line as
+  // started, so the mic-just-opened hold and the age rule still apply when
+  // it is asked again at 'start'.
+  return (when, phase) => {
     if (deps.playerHasFloor?.(when)) {
       log(`[backseat] line dropped at ${when}: the player is talking: "${text.slice(0, 60)}"`);
       return true;
@@ -103,7 +109,7 @@ export function createStaleGate(
           log(`[backseat] line held at playhead ${hold}ms: the player's mic just opened: "${text.slice(0, 60)}"`);
           return hold;
         }
-        noteStarted(capturedAt);
+        if (phase !== 'slot') noteStarted(capturedAt);
       }
       return false;
     }

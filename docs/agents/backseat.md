@@ -1077,6 +1077,36 @@ The design and its measurements are committed at
       these 11 scenarios she says 2.84 lines/min (fix 2.59) at $1.08/h
       (1.03). The extra lines are mostly event lines that are now heard
       instead of dropped. Chattiness and cost are still above old dev.
+  - 261214b (QA7 fix round, branch fix/backseat-next; no prompt changes):
+    - An answer to the player is never cut. The audio queue lets a cut-in
+      break only into an `unprompted` clip (useVoiceStore: a line with
+      `ambientCapturedAt`, i.e. an idle or event line, not an answer and not
+      the opening). An unprompted clip also never supersedes (drops) the
+      queued rest of an answer; the event line waits behind it and its stale
+      check decides at the playhead (QUEUED_LINE_MAX_AGE_MS usually drops a
+      kill line behind a long answer, as on dev). QA7: 3 of 34 answers had
+      been cut and never resumed.
+    - Only a `loudBanner` moment cuts in (`eventGate.eventMoment`): a
+      banner-shaped HUD change that landed with a loud moment. The pipeline
+      has no semantic kill/death/round classifier (only the model knows), so
+      this is the detector shape those share in a game with sound. A silent
+      banner-shaped change (QA7: an ammo counter, a score jump, a private
+      chat toast, 4 of 30 cut-ins) or a loud moment with no banner no longer
+      cuts in. Cost: silent win banners and gain-only kills wait their turn
+      too. On the QA7 cut-in set this keeps 3 of 30 (level clear, two base
+      defeats) and removes the 4 bad ones.
+    - A sentence-split event line now cuts in: enqueueing part 2 re-checks
+      the FIRST waiting part (it used to clear part 1's pending check and
+      give up because part 2 was not at the head).
+    - Playhead check at audio-ready: an idle queue asks a gated clip's stale
+      check with phase 'slot' before its audio exists, holds the slot until
+      the audio lands, then asks again with 'start' (same rule; only 'start'
+      counts the line as started, so the mic-just-opened hold still
+      applies). Speech that starts during the TTS round trip now drops it.
+    - Owed (not done this round): private on-screen chat (a DM toast with a
+      landlord / rent message) is still read aloud on both arms; no rule
+      about personal messages exists in `backseatPrompts.ts`. Needs a prompt
+      change with model budget.
 
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.

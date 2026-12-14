@@ -199,3 +199,38 @@ describe('createStaleGate: the mic just opened (261214, QA6 fix-next 6)', () => 
     t += 1;
   });
 });
+
+describe('createStaleGate: asked again when the audio is ready (261214b, QA7)', () => {
+  it("a 'slot' ask does not count the line as started, so the 'start' ask still holds for the mic", async () => {
+    const { createPlayerFloor, playheadHoldMs, screenLineGivesWay } = await import('./playerFloor');
+    let t = 120_000;
+    const floor = createPlayerFloor(() => t);
+    const gate = createStaleGate('nice, round won!', t - 300, {
+      sceneChangeSince: () => 0,
+      playerHasFloor: (when) => screenLineGivesWay(floor, when),
+      playerHoldMs: () => playheadHoldMs(floor),
+      now: () => t,
+      log: vi.fn(),
+    });
+    // An idle queue reaches the line at once; its audio is ~800 ms away.
+    expect(gate('playhead', 'slot')).toBe(false);
+    // The player's mic opens while it is being synthesized.
+    t += 700;
+    floor.setSpeaking(true);
+    t += 100;
+    // Audio here: the same rule answers again and holds it, then drops it.
+    const hold = gate('playhead', 'start');
+    expect(hold).toBeGreaterThan(0);
+    t += hold as number;
+    expect(gate('playhead', 'start')).toBe(true);
+  });
+
+  it("a 'slot' ask leaves the age rule in force for the 'start' ask", () => {
+    let t = 200_000;
+    const at = t - 5_500;
+    const gate = createStaleGate('that door just opened', at, { sceneChangeSince: () => 0, now: () => t, log: vi.fn() });
+    expect(gate('playhead', 'slot')).toBe(false);
+    t += QUEUED_LINE_MAX_AGE_MS;
+    expect(gate('playhead', 'start')).toBe(true);
+  });
+});
