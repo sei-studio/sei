@@ -256,8 +256,21 @@ try {
   const botRequire = createRequire(path.join(repo, 'package.json'))
   const mineflayer = botRequire('mineflayer')
   const orig = mineflayer.createBot
-  mineflayer.createBot = (...a) => { mcBot = orig(...a); return mcBot }
+  mineflayer.createBot = (...a) => { mcBot = orig(...a); if (process.env.QE_PATH_TRACE) tracePathfinder(mcBot); return mcBot }
 } catch (e) { emit({ kind: 'qe_warn', text: `mineflayer capture failed: ${e?.message}` }) }
+
+// QE_PATH_TRACE=1: log the pathfinder's own events (plans, resets, stops) and
+// where the body is, for pathing repros (pass83-repro.mjs).
+function tracePathfinder(b) {
+  const at = () => { const p = b?.entity?.position; return p ? `${p.x.toFixed(1)},${p.y.toFixed(1)},${p.z.toFixed(1)}` : null }
+  b.on('path_update', (r) => emit({ kind: 'qe_path', ev: 'update', status: r?.status, len: r?.path?.length, ms: Math.round(r?.time ?? 0), visited: r?.visitedNodes, at: at(),
+    end: r?.path?.length ? `${r.path[r.path.length - 1].x},${r.path[r.path.length - 1].y},${r.path[r.path.length - 1].z}` : null,
+    moves: (r?.path ?? []).slice(0, 12).map((n) => `${n.x},${n.y},${n.z}${n.toBreak?.length ? ' B' + n.toBreak.length : ''}${n.toPlace?.length ? ' P' + n.toPlace.length : ''}${n.parkour ? ' K' : ''}`).join(' | ') }))
+  b.on('path_reset', (reason) => emit({ kind: 'qe_path', ev: 'reset', reason, at: at() }))
+  b.on('path_stop', () => emit({ kind: 'qe_path', ev: 'stop', at: at() }))
+  b.on('goal_reached', () => emit({ kind: 'qe_path', ev: 'goal_reached', at: at() }))
+  b.on('forcedMove', () => emit({ kind: 'qe_path', ev: 'forcedMove', at: at() }))
+}
 
 // The follow target, read from the bot's own module (same URL = same instance).
 let qeFollowLabel = null
@@ -273,7 +286,7 @@ function qeProbe(msg) {
     // MC sweep extras: where she is and what the body is doing.
     dim: b?.game?.dimension ?? null, mode: b?.game?.gameMode ?? null, sleeping: b?.isSleeping ?? null,
     vehicle: b?.vehicle ? (b.vehicle.name ?? 'vehicle') : null, onGround: b?.entity?.onGround ?? null,
-    follow: qeFollowLabel?.() ?? null, moving: (() => { try { return b?.pathfinder?.isMoving?.() ?? null } catch { return null } })() })
+    follow: qeFollowLabel?.() ?? null, digging: (() => { const t = b?.targetDigBlock; return t ? `${t.name}@${t.position?.x},${t.position?.y},${t.position?.z}` : null })(), moving: (() => { try { return b?.pathfinder?.isMoving?.() ?? null } catch { return null } })() })
 }
 
 // ── direct mode: actions called by the orchestrator ────────────────────
