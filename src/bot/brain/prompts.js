@@ -60,6 +60,8 @@ export {
   staleTurnText,
   STALE_TURN_SAY_RESULT,
   STALE_TURN_TOOL_RESULT,
+  // 261214 (pass 83): a turn written while an action ran that finished meanwhile.
+  SETTLED_TURN_SAY_RESULT,
 } from './promptLibrary.js'
 
 // 260615: per-tier idle-tick cadence (ms). NOT prompt text — these are the FSM
