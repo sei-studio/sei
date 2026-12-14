@@ -50,13 +50,14 @@ function sourceItems(registry, mcDataLib) {
 
 /**
  * Fix registry.materials in place on the registry (new object). Returns
- * {remapped, copper}: how many ids were renumbered and how many copper
- * entries were raised to the copper speed.
+ * {remapped, copper, tierRows}: how many ids were renumbered, how many
+ * copper entries were raised to the copper speed, and how many tier-tag
+ * materials (incorrect_for_*_tool) now read the pickaxe row.
  * @param {object} registry  bot.registry
  * @param {Function} [mcDataLib]  the minecraft-data module (for the remap)
  */
 export function fixToolMaterials(registry, mcDataLib) {
-  const result = { remapped: 0, copper: 0 }
+  const result = { remapped: 0, copper: 0, tierRows: 0 }
   const mats = registry?.materials
   const items = registry?.items
   const byName = registry?.itemsByName
@@ -93,7 +94,51 @@ export function fixToolMaterials(registry, mcDataLib) {
     }
   }
 
+  // 261214 (pass 84): from 1.20.5 on, minecraft-data gives every block that
+  // needs a stone pickaxe or better (iron, gold, diamond, copper, redstone and
+  // lapis ores, obsidian, metal blocks: 108 blocks on 1.21.11) the material
+  // `incorrect_for_wooden_tool`, a tier tag, not a tool row: its table lists
+  // only the wooden shovel/pickaxe/axe/hoe at speed 2. So any other pickaxe
+  // counted as no tool at all, and iron_ore took 4.5 s with a stone pickaxe
+  // (vanilla 1.15 s; neutral QA 12-14, which also left underwater iron, 5x
+  // slower again, unfinished). In the game these blocks are all
+  // mineable/pickaxe: every pickaxe mines them at its own speed, and the tier
+  // only decides the drop (canHarvest, from harvestTools, already right). A
+  // wrong-tier pickaxe still gets its speed but the /100 no-drop divisor,
+  // exactly as prismarine-block computes it with the pickaxe row.
+  // The server accepts a break at 70% of the vanilla progress, so this
+  // timing is never early for it.
+  const pickRow = out[PROBE_TABLE]
+  if (pickRow && typeof pickRow === 'object') {
+    const tierMaterials = new Set()
+    for (const b of blockList(registry)) {
+      if (typeof b?.material === 'string' && /^incorrect_for_[a-z]+_tool$/.test(b.material)) tierMaterials.add(b.material)
+    }
+    for (const key of tierMaterials) {
+      if (!pickaxeBlocksOnly(registry, key)) continue
+      out[key] = { ...pickRow }
+      result.tierRows++
+    }
+  }
+
   registry.materials = out
   registry._seiMaterialsFixed = true
   return result
+}
+
+function blockList(registry) {
+  if (Array.isArray(registry?.blocksArray)) return registry.blocksArray
+  return Object.values(registry?.blocks ?? {})
+}
+
+// Every block with this material is dug by pickaxes only (or by anything:
+// no harvestTools), so the pickaxe row is the right speed table for it.
+function pickaxeBlocksOnly(registry, material) {
+  for (const b of blockList(registry)) {
+    if (b?.material !== material || !b.harvestTools) continue
+    for (const id of Object.keys(b.harvestTools)) {
+      if (!/_pickaxe$/.test(registry.items?.[id]?.name ?? '')) return false
+    }
+  }
+  return true
 }

@@ -764,7 +764,7 @@ export function createBotInstance({
       // tools at hand speed (registryFixes.js).
       safeStart('fixToolMaterials', () => {
         const r = fixToolMaterials(bot.registry, minecraftData)
-        if (r.remapped || r.copper) logger.info?.(`[sei] tool speed table fixed: ${r.remapped} ids renumbered, ${r.copper} copper speeds`)
+        if (r.remapped || r.copper || r.tierRows) logger.info?.(`[sei] tool speed table fixed: ${r.remapped} ids renumbered, ${r.copper} copper speeds, ${r.tierRows} tier rows`)
       })
       safeStart('startAutoArmor', () => startAutoArmor(bot, { logger }))
       safeStart('startCombat', () => startCombat(bot, config))
