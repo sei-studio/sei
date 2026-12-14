@@ -98,18 +98,47 @@ export function eventGapMs(tick: GateTick, lastLine: SpokenLineKind): number {
   return eventGapAfter(isBigEvent(tick), lastLine);
 }
 
-/** 261213e: what kind of line a tick's turn speaks (eventGapAfter). */
 /**
- * 261214 (QA6 fix-next 1): whether this tick's line may cut in on her own
- * older line (SpokenLineContext.cutIn). A loud moment or a banner: a kill, a
- * death, a round won or lost, which is gone in seconds. Not a switch, even a
- * big one: the player made it or the scene changed, and the replay showed a
- * switch line breaking into her answer to talk about an alt-tabbed chat.
+ * 261214b (QA7): what kind of moment an event tick is, read off the detector's
+ * own evidence. There is no semantic classifier in the pipeline (the model is
+ * the only part that knows a kill from an ammo counter), so this names the
+ * shapes the detector can tell apart:
+ *   - 'loudBanner': a banner across the middle of the screen that landed
+ *     with a loud moment (a gain look whose burst took in a banner, or a HUD
+ *     banner the gain arm fired with). That is what a kill, a death, a round
+ *     or a match end looks like in a game with sound.
+ *   - 'banner': a banner-shaped HUD change with no sound. QA7: an ammo
+ *     counter, a score jump and a private chat toast all came in like this.
+ *   - 'loud': a loud moment with no banner (a shot, a hit, an explosion).
+ *   - 'scene': a switch (a hard cut or a scene change).
+ *   - 'hud': a small HUD change (a counter, a corner toast, a subtitle).
+ * Null for a tick that is not an event.
  */
-export function cutsIn(tick: GateTick): boolean {
-  return isBigEvent(tick) && tick.kind === 'jolt' && tick.joltReason !== 'switch';
+export type EventMoment = 'loudBanner' | 'banner' | 'loud' | 'scene' | 'hud';
+
+export function eventMoment(tick: GateTick): EventMoment | null {
+  if (!isEventTick(tick)) return null;
+  if (tick.joltReason === 'switch') return 'scene';
+  const loud = tick.joltReason === 'gain' || tick.eventGain === true;
+  if (tick.eventBig === true) return loud ? 'loudBanner' : 'banner';
+  return loud ? 'loud' : 'hud';
 }
 
+/**
+ * 261214 (QA6 fix-next 1): whether this tick's line may cut in on her own
+ * older line (SpokenLineContext.cutIn). 261214b (QA7): only a 'loudBanner'
+ * moment (eventMoment), the shape of a kill, a death or a round or match end.
+ * The generic big flag let an ammo counter, a score jump and a private chat
+ * toast cut her off (4 of 30 cut-ins). Not a switch, even a big one: the
+ * player made it or the scene changed, and the replay showed a switch line
+ * breaking into her answer to talk about an alt-tabbed chat. The audio queue
+ * also never lets it cut an answer to the player (AudioQueue opts.unprompted).
+ */
+export function cutsIn(tick: GateTick): boolean {
+  return eventMoment(tick) === 'loudBanner';
+}
+
+/** 261213e: what kind of line a tick's turn speaks (eventGapAfter). */
 export function spokenLineKind(tick: GateTick): SpokenLineKind {
   if (tick.kind === 'user' || tick.kind === 'start') return 'reply';
   if (isBigEvent(tick)) return 'bigEvent';

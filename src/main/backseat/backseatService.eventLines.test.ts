@@ -103,15 +103,21 @@ describe('backseat event lines (261214, QA6 fix-next)', () => {
     vi.useRealTimers();
   });
 
-  it('a big event line may cut in on her older line; other lines may not (fix-next 1)', async () => {
+  it('only a loud banner line may cut in on her older line; other lines may not (fix-next 1, QA7)', async () => {
     advance(12_000);
-    expect(await tick(gain, 'Clean kill!')).toBe('spoke');
+    expect(await tick({ ...gain, eventBig: true }, 'Clean kill!')).toBe('spoke');
     advance(12_000);
     expect(await tick({ kind: 'idle' }, 'Nice spot up there.')).toBe('spoke');
     advance(12_000);
     expect(await tick({ kind: 'user', text: 'what do you think' }, 'Go left.')).toBe('spoke');
     advance(12_000);
-    expect(await tick({ ...hud, eventBig: true }, 'Round won!')).toBe('spoke');
+    expect(await tick({ ...hud, eventBig: true, eventGain: true }, 'Round won!')).toBe('spoke');
+    advance(12_000);
+    // QA7: a silent banner-shaped HUD change (an ammo counter, a score, a
+    // chat toast) or a loud moment with no banner waits its turn.
+    expect(await tick({ ...hud, eventBig: true }, 'Ammo is at 21.')).toBe('spoke');
+    advance(12_000);
+    expect(await tick(gain, 'That was loud.')).toBe('spoke');
     advance(12_000);
     // A big switch is a big event for the gap and the cap, but it does not
     // break into her line (the replay: an alt-tabbed chat cut her answer).
@@ -123,8 +129,15 @@ describe('backseat event lines (261214, QA6 fix-next)', () => {
       'Nice spot up there.': false,
       'Go left.': false,
       'Round won!': true,
+      'Ammo is at 21.': false,
+      'That was loud.': false,
       'New map, huh.': false,
     });
+    // Only her own lines (not the opening, not an answer) carry the capture
+    // time the renderer reads as "she said this unprompted", which is what
+    // a cut-in may break into (AudioQueue opts.unprompted).
+    const unprompted = Object.fromEntries(h.said.map((x) => [x.text, x.speech?.ambientCapturedAt !== undefined]));
+    expect(unprompted).toMatchObject({ 'Oh, this looks fun.': false, 'Go left.': false, 'Nice spot up there.': true, 'Clean kill!': true });
   });
 
   it('a death after three small HUD lines is still let through; a fourth small one is not (fix-next 2)', async () => {

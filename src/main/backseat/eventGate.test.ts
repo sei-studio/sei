@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { countsTowardEventCap, eventCapClass, eventLineLimit, isBigEvent, isEventTick, speakGapVerdict, spokenLineKind } from './eventGate';
+import {
+  countsTowardEventCap,
+  cutsIn,
+  eventCapClass,
+  eventLineLimit,
+  eventMoment,
+  isBigEvent,
+  isEventTick,
+  speakGapVerdict,
+  spokenLineKind,
+} from './eventGate';
 import {
   capWaitMs,
   eventCapWaitMs,
@@ -193,5 +203,46 @@ describe('capWaitMs (261213e, QA5 should-fix 6)', () => {
     expect(HUD_SMALL_LOOKS_MAX).toBeLessThan(EVENT_LINES_MAX);
     // 261214 (QA6 fix-next 3): two, down from three.
     expect(HUD_SMALL_LOOKS_MAX).toBe(2);
+  });
+});
+
+describe('which event lines may cut in (261214b, QA7)', () => {
+  const loudHudBanner = { ...banner, eventGain: true };
+  const loudGainBanner = { ...gain, eventBig: true };
+  const hudGain = { ...hud, eventGain: true };
+
+  it('names the moment from the detector evidence', () => {
+    expect(eventMoment(loudHudBanner)).toBe('loudBanner');
+    expect(eventMoment(loudGainBanner)).toBe('loudBanner');
+    expect(eventMoment(banner)).toBe('banner');
+    expect(eventMoment(gain)).toBe('loud');
+    expect(eventMoment(hudGain)).toBe('loud');
+    expect(eventMoment(hud)).toBe('hud');
+    expect([fastSwitch, bigSwitch].map(eventMoment)).toEqual(['scene', 'scene']);
+    expect([idle, slowSwitch, { kind: 'user' as const }, { kind: 'start' as const }].map(eventMoment)).toEqual([
+      null,
+      null,
+      null,
+      null,
+    ]);
+  });
+
+  it('only a banner that landed with a loud moment cuts in (a kill, a death, a round end)', () => {
+    expect(cutsIn(loudHudBanner)).toBe(true);
+    expect(cutsIn(loudGainBanner)).toBe(true);
+    // QA7: an ammo counter, a score jump and a private DM toast came in as a
+    // silent banner-shaped HUD change and cut her off. Each is still a big
+    // event for the gap and the cap, it just waits its turn.
+    expect(isBigEvent(banner)).toBe(true);
+    expect(cutsIn(banner)).toBe(false);
+    // A loud moment alone (a shot, a hit) does not either.
+    expect(isBigEvent(gain)).toBe(true);
+    expect(cutsIn(gain)).toBe(false);
+    expect(cutsIn(hudGain)).toBe(false);
+    for (const t of [hud, fastSwitch, bigSwitch, idle, slowSwitch, { kind: 'user' as const }, { kind: 'start' as const }]) {
+      expect(cutsIn(t)).toBe(false);
+    }
+    // Never on the player's own turn, whatever its flags say.
+    expect(cutsIn({ kind: 'user' as const, joltReason: 'hud' as const, eventBig: true, eventGain: true })).toBe(false);
   });
 });
