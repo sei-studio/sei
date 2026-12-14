@@ -5,10 +5,14 @@
 // only place that imports from `mineflayer` directly. Brain code never sees
 // a mineflayer Bot instance — it talks to the Adapter built around it.
 
+// Boot marks: these two must stay first and right after the library imports
+// (see each file).
+import './runtimeLinkedMark.js'
 import { createBot } from 'mineflayer'
 import minecraftProtocol from 'minecraft-protocol'
 import minecraftData from 'minecraft-data'
 import { pathfinder } from 'mineflayer-pathfinder'
+import './libsLoadedMark.js'
 
 // minecraft-protocol / minecraft-data are CJS (and arrive transitively via
 // mineflayer, exactly as the test suite already consumes minecraft-data). Pull

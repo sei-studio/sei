@@ -427,7 +427,8 @@ What a pack is:
   `GAME_PACK_DOWNLOAD_FAILED` with the URL tried and the size, like
   `MOD_DOWNLOAD_FAILED`.
 - Bot: the init payload carries `packRoot`. `src/bot/packLoader.js`
-  registers a `module.register()` resolve hook BEFORE the composer
+  registers a resolve hook (`module.registerHooks()` in-thread since
+  261214, `module.register()` as the fallback) BEFORE the composer
   dynamic-imports the game runtime; the hook rewrites bare specifiers to
   resolve from `<packRoot>/` so `import mineflayer from 'mineflayer'` inside
   the in-app adapter code finds the pack's node_modules, and CJS requires

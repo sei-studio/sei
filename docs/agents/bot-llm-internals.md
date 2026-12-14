@@ -1131,3 +1131,40 @@ built for the loop itself.
   for registries would overlap it, but vanilla waits for the client's
   `select_known_packs` reply, so a blocking compile at the wrong moment can
   delay the server instead. Needs a real-server measurement first.
+
+## Summon runtime import (lazy requires, in-thread pack hook, 261214)
+
+- **Where the time went.** Windows 0.7.3 field data: pack_loader_ready to
+  runtime_loaded (the `import()` of adapter/minecraft/runtime.js) was ~1.3 s
+  p50 and ~8 s p90, the largest boot step. Measured on Linux (electron as
+  node, fake nmp server): the runtime import read ~640 files, 465 of them
+  CommonJS, and mineflayer's graph was ~75% of its time. About 200 of those
+  files were code an offline LAN join never runs: minecraft-protocol's
+  mojang/microsoft auth (prismarine-auth, msal, jsonwebtoken, yggdrasil,
+  node-fetch), its session-server client and createServer (node-rsa). During
+  the join prismarine-chunk then read every pc and bedrock chunk
+  implementation.
+- **Fix 1:** lazy requires in `patches/minecraft-protocol+1.68.0.patch` and
+  `patches/prismarine-chunk+1.41.0.patch` (see patches/README.md). Pinned by
+  `adapter/minecraft/summonModuleGraph.test.js`.
+- **Fix 2:** `packLoader.js` installs the pack resolve hook with
+  `module.registerHooks()` (in-thread, sync) instead of `module.register()`,
+  which started a loader thread (~90 ms) and sent every ESM resolve and load
+  of the runtime graph across it. `module.register()` stays as the fallback
+  when `registerHooks` is missing. The rule is unchanged (normal resolution
+  first, pack root on an ESM not-found); a CJS not-found is
+  MODULE_NOT_FOUND, which the hook leaves to NODE_PATH as before.
+- **Marks:** `runtime_linked` (the runtime's ESM graph is read and linked,
+  evaluation starts) and `game_libs_loaded` (mineflayer, minecraft-protocol,
+  minecraft-data, pathfinder evaluated) split pack_loader_ready to
+  runtime_loaded; both are tiny modules imported first and right after the
+  library imports in connect.js, which must stay there.
+- **Measured (Linux warm, medians of 5, with a pack root so the hook is
+  active):** modules_loaded to runtime_loaded 806 to 397 ms, modules_loaded
+  to spawn 1673 to 1262 ms; module files opened (strace) by the runtime
+  import 637 to 403, between runtime_loaded and spawn 113 to 88. The Windows
+  cold tail (disk + Defender per file) could not be measured here.
+- **Not done:** Node's compile cache (`module.enableCompileCache`) cut the
+  warm runtime import ~20% on Linux, but it writes and later reads one cache
+  file per module (~700), which may cost more than it saves where every
+  opened file is scanned; needs a Windows measurement first.

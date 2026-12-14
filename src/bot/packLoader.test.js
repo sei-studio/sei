@@ -11,6 +11,9 @@
 //   4. A CJS `require('fake-cjs-dep')` from an ESM importer's createRequire
 //      resolves from the pack too (the NODE_PATH half).
 //   5. A package the app tree already has wins over the pack's copy.
+//   6. 3-5 hold on both hook paths: in-thread `module.registerHooks()` (the
+//      one Electron 42 takes, 261214) and the `module.register()` fallback
+//      for a runtime without it.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { execFile } from 'node:child_process'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
@@ -102,21 +105,24 @@ describe('preparePackLoader in a real node process', () => {
     await rm(work, { recursive: true, force: true })
   })
 
-  async function runChild(withLoader) {
+  async function runChild(withLoader, { withoutRegisterHooks = false } = {}) {
     const script = [
+      "import Module from 'node:module'",
+      `if (${withoutRegisterHooks}) delete Module.registerHooks`,
+      'const syncHooks = typeof Module.registerHooks === "function"',
       `import { preparePackLoader } from ${JSON.stringify(pathToFileURL(LOADER).href)}`,
       withLoader
         ? `const active = await preparePackLoader(${JSON.stringify(pack)}, { ownRoot: ${JSON.stringify(appDir)} })`
         : 'const active = false',
       'try {',
       `  const m = await import(${JSON.stringify(pathToFileURL(path.join(appDir, 'consumer.mjs')).href)})`,
-      '  console.log(JSON.stringify({ active, esm: m.default, cjs: m.cjs, shared: m.shared }))',
+      '  console.log(JSON.stringify({ active, syncHooks, esm: m.default, cjs: m.cjs, shared: m.shared }))',
       '} catch (err) {',
       '  console.log(JSON.stringify({ active, error: err.code || String(err) }))',
       '}',
       '',
     ].join('\n')
-    const entry = path.join(work, withLoader ? 'run-with.mjs' : 'run-without.mjs')
+    const entry = path.join(work, `run-${withLoader ? 'with' : 'without'}${withoutRegisterHooks ? '-register' : ''}.mjs`)
     await writeFile(entry, script)
     const { stdout } = await execFileP(process.execPath, [entry], { cwd: appDir, env: { ...process.env, NODE_PATH: '' } })
     return JSON.parse(stdout.trim().split('\n').pop())
@@ -138,6 +144,19 @@ describe('preparePackLoader in a real node process', () => {
 
   it('Test 5: a package the app tree already has beats the pack copy', async () => {
     const out = await runChild(true)
+    expect(out.shared).toBe('shared-from-app')
+  })
+
+  it('Test 6: the module.register() fallback resolves the same way', async () => {
+    const sync = await runChild(true)
+    // vitest's node (22.15+) has registerHooks, so the default run above
+    // took the in-thread path; this one removes it to take the fallback.
+    expect(sync.syncHooks).toBe(true)
+    const out = await runChild(true, { withoutRegisterHooks: true })
+    expect(out.syncHooks).toBe(false)
+    expect(out.error).toBeUndefined()
+    expect(out.esm).toBe('esm-from-pack')
+    expect(out.cjs).toBe('cjs-from-pack')
     expect(out.shared).toBe('shared-from-app')
   })
 })

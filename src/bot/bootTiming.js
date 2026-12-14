@@ -11,6 +11,10 @@
 //   modules_loaded     index.js's static import graph evaluated
 //   init_received      the init payload arrived (main waits on continuity first)
 //   pack_loader_ready  the game-pack resolve hook is registered
+//   runtime_linked     Minecraft only: the runtime's ESM graph is read and linked,
+//                      evaluation starts (adapter/minecraft/runtimeLinkedMark.js)
+//   game_libs_loaded   Minecraft only: mineflayer, minecraft-protocol, minecraft-data
+//                      and mineflayer-pathfinder evaluated (adapter/minecraft/libsLoadedMark.js)
 //   runtime_loaded     the game runtime module graph (mineflayer, ...) imported
 //   booted             config parsed, init-ack sent: the ready deadline starts here
 //   version_resolved   the LAN status ping answered (Minecraft)
