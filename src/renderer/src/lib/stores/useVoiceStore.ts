@@ -700,7 +700,10 @@ function isAmbientClip(characterId: string, text: string | undefined): boolean {
 /** 261010: the backseat staleness gate for one ambient line (staleGate.ts).
  *  With no capture running there is nothing to compare, so only a line older
  *  than the whole thumbnail history is dropped. */
-function staleGate(text: string, capturedAt: number): (when: 'arrival' | 'playhead') => boolean | number {
+function staleGate(
+  text: string,
+  capturedAt: number,
+): (when: 'arrival' | 'playhead', phase?: 'slot' | 'start') => boolean | number {
   return createStaleGate(text, capturedAt, {
     sceneChangeSince: (at) => backseatCapture()?.sceneChangeSince(at) ?? null,
     // 261204: a screen line from before the player's newest line goes unsaid.
@@ -1242,6 +1245,13 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     const pre = prefetch && !prefetch.discarded && prefetch.route === route ? prefetch : undefined;
     if (prefetch && !pre) discardTtsPrefetch(prefetch);
     const stale = ambientCapturedAt !== undefined ? staleGate(text, ambientCapturedAt) : undefined;
+    // 261214b (backseat QA7): main sets ambientCapturedAt only on a line she
+    // said on her own (an idle or event look), never on an answer to the
+    // player or her opening line. Only such a clip may be cut by an event
+    // line's cut-in, and it never drops the rest of an answer (AudioQueue
+    // opts.unprompted).
+    const unprompted = ambientCapturedAt !== undefined;
+    const atPlayhead = stale ? (phase: 'slot' | 'start') => stale('playhead', phase) : undefined;
     const onDone = confirmId
       ? (completed: boolean): void => {
           void sei.backseatLineHeard?.({ characterId, confirmId, completed }).catch(() => {});
@@ -1261,8 +1271,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         rate: pitchRateOf(characterId),
         turn,
         ...(cutIn ? { cutIn: true } : {}),
+        ...(unprompted ? { unprompted: true } : {}),
         onDone: lineDone,
-        stale: stale ? () => stale('playhead') : undefined,
+        stale: atPlayhead,
         onError: (error) => failLine(String((error as Error)?.message ?? '')),
       }).finally(settleTts);
       return;
@@ -1271,8 +1282,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       const slot = queue.enqueueStream(characterId, text, pitchRateOf(characterId), {
         turn,
         ...(cutIn ? { cutIn: true } : {}),
+        ...(unprompted ? { unprompted: true } : {}),
         onDone: lineDone,
-        ...(stale ? { stale: () => stale('playhead') } : {}),
+        ...(atPlayhead ? { stale: atPlayhead } : {}),
         // A Fish line that falls back to the Fast voices arrives as one WAV,
         // and so does a "Sei voices" line spoken on-device (261110).
         ...(fishTtsCall || seiVoicesCall ? { sniff: true } : {}),
@@ -1321,8 +1333,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       blob: true,
       turn,
       ...(cutIn ? { cutIn: true } : {}),
+      ...(unprompted ? { unprompted: true } : {}),
       onDone: lineDone,
-      ...(stale ? { stale: () => stale('playhead') } : {}),
+      ...(atPlayhead ? { stale: atPlayhead } : {}),
     });
     void (pre?.route === 'clip' ? pre.started : sei.voiceTts({ characterId, text, ...ttsCtx }))
       .then((buf) => {

@@ -5,9 +5,11 @@ type Request = SentenceRequest;
 type Options = {
   rate: number;
   turn?: string;
-  stale?: () => boolean | number;
+  stale?: (phase: 'slot' | 'start') => boolean | number;
   /** 261214: see AudioQueue.enqueueStream's opts.cutIn. */
   cutIn?: boolean;
+  /** 261214b: see AudioQueue.enqueueStream's opts.unprompted. */
+  unprompted?: boolean;
   onDone?: (completed: boolean) => void;
   onError: (error: unknown) => void;
   /** 261128 (T571): the first sentence's clip, already requested (a call's
@@ -66,6 +68,7 @@ export function createSentenceTts(
         turn: options.turn,
         stale: options.stale,
         ...(options.cutIn ? { cutIn: true } : {}),
+        ...(options.unprompted ? { unprompted: true } : {}),
         onDone: (completed) => {
           if (!completed) cancel();
           else if (--remaining === 0) notify(true);
