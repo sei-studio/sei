@@ -14,6 +14,8 @@
 // any axe and an axe beats bare hands.
 
 import { HOSTILE_MOBS } from './hostiles.js'
+import { droppedItemName } from '../observers/entities.js'
+import { givenDropFor } from '../observers/givenDrops.js'
 
 // 261111: copper (1.21.9+) was missing, so a copper sword scored 0 and she
 // fought bare-handed with one in her bag.
@@ -162,12 +164,45 @@ export function lostWeaponDrop(bot, now = Date.now()) {
   const minutesLeft = left > 0 ? Math.max(1, Math.ceil(left / 60_000)) : 0
   const here = dimName(bot.game?.dimension)
   const otherDim = m.dim && here && m.dim !== here ? m.dim : null
+  // 261214 (quality pass 83): where it lies NOW, when she can see it. In the
+  // 12-13 compare (combat_night-02-B) it fell into the river by her death spot
+  // at 163,64,-14 and drifted to 154,53,-5 and then 152,62,-3, while this line
+  // kept the death spot: she walked there, pickup found nothing in range, and
+  // she went back to the same spot four times.
+  const live = !otherDim && m.pos && minutesLeft > 0 ? liveWeaponDrop(bot, m.weapon, m.pos) : null
+  const pos = live ?? m.pos ?? null
   let dist = null
   const me = bot.entity?.position
-  if (!otherDim && m.pos && me && Number.isFinite(me.x) && Number.isFinite(me.y) && Number.isFinite(me.z)) {
-    dist = Math.round(Math.hypot(me.x - m.pos.x, me.y - m.pos.y, me.z - m.pos.z))
+  if (!otherDim && pos && me && Number.isFinite(me.x) && Number.isFinite(me.y) && Number.isFinite(me.z)) {
+    dist = Math.round(Math.hypot(me.x - pos.x, me.y - pos.y, me.z - pos.z))
   }
-  return { weapon: m.weapon, pos: m.pos ?? null, dist, minutesLeft, ...(otherDim ? { otherDim } : {}) }
+  const moved = live && Math.hypot(live.x - m.pos.x, live.y - m.pos.y, live.z - m.pos.z) > LIVE_DROP_MOVED_M
+  return { weapon: m.weapon, pos, dist, minutesLeft, ...(moved ? { diedAt: m.pos } : {}), ...(otherDim ? { otherDim } : {}) }
+}
+
+// How far from her death spot a dropped weapon of the same name still counts
+// as hers (a river carries it this far within the despawn time she has), and
+// how far it has to move before the line says it moved.
+export const LIVE_DROP_RADIUS_M = 32
+const LIVE_DROP_MOVED_M = 2
+
+/** The cell of the item entity of `weapon` nearest the death spot, or null. */
+function liveWeaponDrop(bot, weapon, deathPos) {
+  let best = null
+  let bestD = Infinity
+  for (const e of Object.values(bot?.entities ?? {})) {
+    if (!e?.position || e.isValid === false) continue
+    if (!(e.name === 'item' || e.name === 'item_stack' || e.displayName === 'Item')) continue
+    let name = null
+    try { name = droppedItemName(e)?.name ?? null } catch {}
+    if (name !== weapon) continue
+    try { if (givenDropFor(bot, e)) continue } catch {}
+    const p = e.position
+    if (![p.x, p.y, p.z].every(Number.isFinite)) continue
+    const d = Math.hypot(p.x - deathPos.x, p.y - deathPos.y, p.z - deathPos.z)
+    if (d <= LIVE_DROP_RADIUS_M && d < bestD) { bestD = d; best = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) } }
+  }
+  return best
 }
 
 /**
@@ -186,21 +221,24 @@ export function lostWeaponLine(bot, now = Date.now()) {
     const at = d.pos ? ` @${d.pos.x},${d.pos.y},${d.pos.z}` : ''
     return `weapon: none. Your ${d.weapon} is on the ground where you died in ${dimLabel(d.otherDim)}${at} for about ${d.minutesLeft === 1 ? '1 more minute' : `${d.minutesLeft} more minutes`}. You are not in that dimension now, so you cannot pick it up from here.`
   }
-  const where = d.pos
-    ? ` @${d.pos.x},${d.pos.y},${d.pos.z}${d.dist != null ? ` (${d.dist} blocks from you)` : ''}`
-    : ''
+  const away = d.dist != null ? ` (${d.dist} blocks from you)` : ''
+  const where = d.pos && !d.diedAt ? ` @${d.pos.x},${d.pos.y},${d.pos.z}${away}` : ''
   const mins = d.minutesLeft === 1 ? 'about 1 more minute' : `about ${d.minutesLeft} more minutes`
+  // 261214 (pass 83): it moved off her death spot (see lostWeaponDrop).
+  const lies = d.diedAt
+    ? `dropped where you died @${d.diedAt.x},${d.diedAt.y},${d.diedAt.z} and has moved since (drops drift in water and slide down slopes). It lies at @${d.pos.x},${d.pos.y},${d.pos.z} now${away}, for ${mins}`
+    : `is on the ground where you died${where} for ${mins}`
   // 261128 (pass 67): the mobs standing by it. combat_night-02-B (11-27):
   // "weapon first" sent her back to a sword lying among the three zombies
   // that had just killed her, five times in four minutes; the line only said
   // where it was. Whether the spot is clear is the fact that decides it.
   const guard = d.pos ? mobsNear(bot, d.pos, DROP_GUARD_M) : []
   if (guard.length) {
-    const deaths = deathsNear(bot, d.pos, now)
+    const deaths = deathsNear(bot, d.diedAt ?? d.pos, now)
     const died = deaths > 1 ? ` You have died ${deaths} times by that spot in the last few minutes.` : ''
-    return `weapon: none. Your ${d.weapon} is on the ground where you died${where} for ${mins}, and ${countText(guard)} ${guard.length === 1 ? 'is' : 'are'} within ${DROP_GUARD_M} blocks of it.${died} With no weapon you cannot fight them there, so walking in for it now is how you die again. Keep yourself and the player away from them until they move off it or it is day; pickup with item "${d.weapon}" and maxDistance 32 walks onto it once nothing stands by it.`
+    return `weapon: none. Your ${d.weapon} ${lies}, and ${countText(guard)} ${guard.length === 1 ? 'is' : 'are'} within ${DROP_GUARD_M} blocks of it.${died} With no weapon you cannot fight them there, so walking in for it now is how you die again. Keep yourself and the player away from them until they move off it or it is day; pickup with item "${d.weapon}" and maxDistance 32 walks onto it once nothing stands by it.`
   }
-  return `weapon: none. Your ${d.weapon} is on the ground where you died${where} for ${mins}. pickup with item "${d.weapon}" and maxDistance 32 walks onto it; if it is farther than that, goTo the spot first.`
+  return `weapon: none. Your ${d.weapon} ${lies}. pickup with item "${d.weapon}" and maxDistance 32 walks onto it; if it is farther than that, goTo the spot first.`
 }
 
 // 261128 (pass 67): how close to the drop a hostile counts as standing by it.
