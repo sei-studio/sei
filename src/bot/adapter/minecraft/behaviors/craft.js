@@ -18,6 +18,7 @@ import { reason } from '../../../brain/errStrings.js'
 import { detectCraftingTable, maxRepetitions } from '../observers/craftable.js'
 import { recordOwnStation } from '../observers/ownStations.js'
 import { goTo } from './pathfind.js'
+import { climbOut } from './climbOut.js'
 import { placeBlockAction } from './place.js'
 import { digReachDistance, DIG_REACH } from './dig.js'
 import { liveInventoryItems, liveCount, hasLiveInventory, waitInventoryQuiet } from '../observers/liveInventory.js'
@@ -258,6 +259,20 @@ function recipeVariants(bot, itemId) {
   try { return mcDataLib(bot.version)?.recipes?.[itemId] ?? [] } catch { return [] }
 }
 
+/** Names of every item a recipe for itemId takes, and what those parts take
+ * (MAX_PART_DEPTH levels), for blocks a climb must not spend. */
+function recipeInputNames(bot, itemId, depth = 0, out = new Set()) {
+  for (const v of recipeVariants(bot, itemId)) {
+    for (const id of variantIngredients(v).keys()) {
+      const name = nameById(bot, id)
+      if (out.has(name)) continue
+      out.add(name)
+      if (depth < MAX_PART_DEPTH) recipeInputNames(bot, id, depth + 1, out)
+    }
+  }
+  return [...out]
+}
+
 function variantIngredients(v) {
   const tally = new Map()
   const add = (x) => {
@@ -414,7 +429,17 @@ export async function craftAction(args, bot, config) {
     let walkFail = null
     if (near?.position && !(carried && digReachDistance(bot, near.position) > CARRIED_TABLE_WINS_M)) {
       const p = near.position
-      const walk = await goTo(bot, p.x, p.y, p.z, 2, TABLE_WALK_TIMEOUT_MS, signal, { reach: 3.5 })
+      // 261214 (quality pass 83): out of a hole she dug first, as goTo does.
+      // 12-13 compare gather_craft-02-B: "the walk to the one at 197,66,12 did
+      // not get there (timeout)" from 202,64,9, two blocks down a stone hole;
+      // the pathfinder towers up a shaft at one block per 5s (climbOut.js).
+      // Pillaring up must not spend what the recipe takes (the furnace's
+      // cobblestone is the first junk block climbOut would use).
+      const climb = await climbOut(bot, p, { signal, keepItems: recipeInputNames(bot, itemId) })
+      if (climb?.status === 'aborted' || signal?.aborted) return 'aborted'
+      const walk = climb?.status === 'failed'
+        ? climb.line
+        : await goTo(bot, p.x, p.y, p.z, 2, TABLE_WALK_TIMEOUT_MS, signal, { reach: 3.5 })
       if (walk === 'aborted' || signal?.aborted) return 'aborted'
       tableBlock = detectCraftingTable(bot)
       // 261025 (pass 27): detectCraftingTable measures from the feet (4m), the

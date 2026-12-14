@@ -112,6 +112,53 @@ export async function stepToDrop(bot, e, signal) {
   return gone()
 }
 
+// 261214 (quality pass 83): a drop in water drifts or floats up while she
+// walks to it. The walk went to the cell it was in when she set off: in the
+// pass83 repro her sword sank into the river by her death spot and floated up
+// 2 blocks over while she swam to where it had been, and the pickup said
+// "walked to 1, nothing reached your inventory" (12-13 compare combat_night-02-B
+// had the same sword drifting downstream). The walk now follows the drop:
+// when it moves off the cell she is walking to, she turns to where it is now.
+export const DRIFT_M = 1.5
+const MAX_RETARGETS = 4
+const DRIFT_POLL_MS = 250
+// Each turn after a drop that moved buys this much more walking time.
+const RETARGET_EXTRA_MS = 2500
+
+/**
+ * Walk onto a drop, re-aiming at it when it drifts away from the cell the walk
+ * is headed for. Returns the last walk's result.
+ */
+export async function walkToDrop(bot, e, walkMs, signal, goTo, opts) {
+  const alive = () => e.isValid !== false && (!bot.entities || e.id == null || bot.entities[e.id] === e)
+  const deadline = Date.now() + walkMs
+  let r = null
+  for (let turn = 0; turn <= MAX_RETARGETS; turn++) {
+    if (signal?.aborted || !alive()) break
+    const left = turn === 0 ? walkMs : deadline + turn * RETARGET_EXTRA_MS - Date.now()
+    if (left < 400) break
+    const tx = Math.floor(e.position.x), ty = Math.floor(e.position.y), tz = Math.floor(e.position.z)
+    const drifted = () => Math.hypot(e.position.x - (tx + 0.5), e.position.z - (tz + 0.5)) > DRIFT_M || Math.abs(e.position.y - ty) > DRIFT_M
+    const leg = new AbortController()
+    const onOuter = () => leg.abort()
+    signal?.addEventListener?.('abort', onOuter, { once: true })
+    let moved = false
+    const poll = setInterval(() => {
+      if (alive() && drifted()) { moved = true; leg.abort() }
+    }, DRIFT_POLL_MS)
+    try {
+      r = await goTo(bot, tx, ty, tz, 0, left, leg.signal, opts)
+    } finally {
+      clearInterval(poll)
+      signal?.removeEventListener?.('abort', onOuter)
+    }
+    if (signal?.aborted || !alive()) break
+    // The walk ended with the drop still there: go again only if it moved.
+    if (!moved && !drifted()) break
+  }
+  return r
+}
+
 /**
  * @param {{ item?: string, maxDistance?: number }} args
  * @param {import('mineflayer').Bot} bot
@@ -186,7 +233,7 @@ export async function pickupAction(args, bot, config, _deps) {
     // 261019 (pass 19): resume, so a mob hit on the way does not end the
     // walk to the drop.
     const walkMs = Math.max(WALK_MS, 1500 + Math.ceil(best.position.distanceTo(here) * WALK_MS_PER_BLOCK))
-    await goTo(bot, Math.floor(best.position.x), Math.floor(best.position.y), Math.floor(best.position.z), 0, walkMs, signal, { ...dropWalkOpts(it?.name), resume: true })
+    await walkToDrop(bot, best, walkMs, signal, goTo, { ...dropWalkOpts(it?.name), resume: true })
     if (signal?.aborted) break
     await sleep(SETTLE_MS)
     if (ownWeapon && (inventoryCounts(bot)?.get(want) ?? 0) > (before?.get(want) ?? 0)) break

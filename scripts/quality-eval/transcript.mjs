@@ -65,6 +65,14 @@ export function loadSession(sessDir) {
   let lastSensedKey = null
   let lastStats = null
   let prevCounters = null
+  let prevStatsT = -Infinity
+  // 261214 (quality pass 83): her deaths as the server announced them, at the
+  // moment they happened. The stats counter only ticks every 15s, so its
+  // "DIED" line landed after her next lines: 12-13 compare combat_night-02-B
+  // showed "Full health now" (said after her respawn) above "Zhiruo DIED", and
+  // the judge marked it a false claim. The counter line now only stands in
+  // for a death the server message is missing.
+  const herDeaths = player.filter((e) => e.kind === 'death' && typeof e.text === 'string' && e.text.startsWith(`${companion} `)).map((e) => e.t)
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, turns: 0, web_search_requests: 0 }
   for (const e of comp) {
     if (e.kind === 'llm_turn') {
@@ -126,9 +134,10 @@ export function loadSession(sessDir) {
       const c = e.stats?.counters
       if (c && prevCounters && e.t >= start && e.t <= end + 5000) {
         if (c.stuck > prevCounters.stuck) push({ t: e.t, kind: 'event', text: `${companion} got STUCK (${c.stuck - prevCounters.stuck}x since last check)` })
-        if (c.deaths > prevCounters.deaths) push({ t: e.t, kind: 'event', text: `${companion} DIED` })
+        const announced = herDeaths.filter((t) => t > prevStatsT - 2000 && t <= e.t).length
+        if (c.deaths - prevCounters.deaths > announced) push({ t: e.t, kind: 'event', text: `${companion} DIED` })
       }
-      if (c) prevCounters = c
+      if (c) { prevCounters = c; prevStatsT = e.t }
     } else if (e.kind === 'llm_error') {
       if (e.t < start || e.t > end) continue
       if (!/preempt/.test(e.error)) push({ t: e.t, kind: 'event', text: `companion LLM error: ${clip(e.error, 160)}` })
@@ -144,7 +153,10 @@ export function loadSession(sessDir) {
   for (const e of player) {
     if (e.t < start || e.t > end) continue
     if (e.kind === 'player_say') { playerSays.push(e); push({ t: e.t, kind: 'player', text: e.text }) }
-    else if (e.kind === 'death') push({ t: e.t, kind: 'event', text: `game: ${e.text}` })
+    else if (e.kind === 'death') {
+      const hers = typeof e.text === 'string' && e.text.startsWith(`${companion} `)
+      push({ t: e.t, kind: 'event', text: `game: ${e.text}${hers ? ` (${companion} died here and respawns with full health)` : ''}` })
+    }
     else if (e.kind === 'player_death') push({ t: e.t, kind: 'event', text: `${playerName} died` })
     else if (e.kind === 'player_move') push({ t: e.t, kind: 'event', text: `${playerName} moves: ${e.move}` })
     else if (e.kind === 'player_hit') push({ t: e.t, kind: 'event', text: `${playerName} hits ${companion}` })

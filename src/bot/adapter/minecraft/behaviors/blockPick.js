@@ -21,7 +21,7 @@
 import { Vec3 } from 'vec3'
 import { isPassable } from './climbOut.js'
 import { isWaterBlock } from './air.js'
-import { isUnreachable, nearestUnreachable } from './unreachable.js'
+import { isUnreachable as noted, nearestUnreachable, inDigReach } from './unreachable.js'
 
 // 261015 (pass 10): look at this many hits, nearest first.
 export const PICK_CANDIDATES = 24
@@ -115,7 +115,9 @@ export function pickBlock(bot, { matching, maxDistance, point, count = PICK_CAND
   if (!hits.length) return { none: 'empty' }
   const fresh = []
   const unreachable = []
-  for (const h of hits) (isUnreachable(bot, h) ? unreachable : fresh).push(h)
+  // 261214 (pass 83): a noted block she can dig from where she stands counts.
+  const failedHere = (h) => !inDigReach(bot, h) && noted(bot, h)
+  for (const h of hits) (failedHere(h) ? unreachable : fresh).push(h)
   const skipped = unreachable.length
   if (!fresh.length) return { none: 'unreachable', skipped, unreachable }
   const distOf = (h) => (point && typeof h.distanceTo === 'function' ? h.distanceTo(point) : 0)
@@ -160,7 +162,7 @@ export function pickBlock(bot, { matching, maxDistance, point, count = PICK_CAND
       more = bot.findBlocks({ matching, maxDistance: reach, count: PICK_EXPOSED, point, useExtraInfo: (b) => !!b?.position && want(b.position) }) ?? []
     } catch {}
     for (const c of more) {
-      if ((skip && skip(c)) || isUnreachable(bot, c)) continue
+      if ((skip && skip(c)) || failedHere(c)) continue
       const score = scoreOf(c)
       if (score < best) { best = score; h = c }
     }

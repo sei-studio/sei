@@ -218,12 +218,15 @@ describe('goTo and dig mark unreachable blocks (261015)', () => {
 
   it('a dig by name skips a block she could not reach a moment ago (261025)', async () => {
     const reg = createDefaultRegistry()
-    const { bot } = makeBot([[2, 65, 0, 'coal_ore'], [3, 65, 2, 'coal_ore']])
-    noteUnreachable(bot, { x: 2, y: 65, z: 0 }, 'out of reach')
+    // (Out of her dig reach: one she can dig from where she stands counts
+    // again, pass 83.)
+    const { bot } = makeBot([[7, 65, 0, 'coal_ore'], [8, 65, 2, 'coal_ore']])
+    noteUnreachable(bot, { x: 7, y: 65, z: 0 }, 'out of reach')
     digMock.mockResolvedValueOnce('dug coal_ore')
     await reg.execute('dig', { block: 'coal_ore' }, bot, {})
-    expect(digMock).toHaveBeenLastCalledWith({ x: 3, y: 65, z: 2 }, bot, expect.anything())
-    noteUnreachable(bot, { x: 3, y: 65, z: 2 }, 'out of reach')
+    expect(digMock).toHaveBeenLastCalledWith({ x: 8, y: 65, z: 2 }, bot, expect.anything())
+    bot.entity.position = new Vec3(0.5, 65, 0.5)
+    noteUnreachable(bot, { x: 8, y: 65, z: 2 }, 'out of reach')
     const r = await reg.execute('dig', { block: 'coal_ore' }, bot, {})
     expect(r).toMatch(/could not reach in the last few minutes/)
   })
@@ -255,12 +258,38 @@ describe('gather skips blocks it could not reach recently (261015)', () => {
   })
 
   it('says so when every block in range was unreachable', async () => {
-    const { bot } = makeBot([[2, 65, 0, 'oak_log']])
-    noteUnreachable(bot, { x: 2, y: 65, z: 0 })
+    const { bot } = makeBot([[7, 65, 0, 'oak_log']])
+    noteUnreachable(bot, { x: 7, y: 65, z: 0 })
     const deps = { goTo: vi.fn(), digAction: vi.fn() }
     const r = await gatherAction({ name: 'oak_log', count: 3 }, bot, {}, deps)
     expect(r).toMatch(/^gathered 0\/3 oak_log: every oak_log nearby \(1\) is one you could not reach/)
     expect(deps.digAction).not.toHaveBeenCalled()
+  })
+
+  // 261214 (quality pass 83): 12-13 compare gather_craft-02-B. The logs of a
+  // tree were noted during the first gather from far off; standing at that
+  // tree later, gather said "every oak_log nearby (4) is one you could not
+  // reach" and a dig by coordinates broke one at once.
+  it('digs a noted block she can reach from where she stands now', async () => {
+    const { bot, blocks } = makeBot([[2, 65, 0, 'oak_log'], [2, 66, 0, 'oak_log']], new Vec3(9.5, 65, 0.5))
+    noteUnreachable(bot, { x: 2, y: 65, z: 0 }, 'out of reach')
+    bot.entity.position = new Vec3(0.5, 65, 0.5)
+    const deps = {
+      goTo: vi.fn(async () => 'reached'),
+      digAction: vi.fn(async ({ x, y, z }) => { blocks.delete(`${x},${y},${z}`); return 'dug oak_log' }),
+    }
+    const r = await gatherAction({ name: 'oak_log', count: 2 }, bot, {}, deps)
+    expect(r).toMatch(/^gathered 2\/2 oak_log/)
+  })
+
+  it('counts a noted block again once she has come much closer than when it failed', async () => {
+    const { bot } = makeBot([[2, 70, 0, 'oak_log']], new Vec3(30.5, 65, 0.5))
+    noteUnreachable(bot, { x: 2, y: 70, z: 0 }, 'cant_reach')
+    expect(isUnreachable(bot, { x: 2, y: 70, z: 0 })).toBe(true)
+    bot.entity.position = new Vec3(26.5, 65, 0.5)
+    expect(isUnreachable(bot, { x: 2, y: 70, z: 0 })).toBe(true)
+    bot.entity.position = new Vec3(12.5, 65, 0.5)
+    expect(isUnreachable(bot, { x: 2, y: 70, z: 0 })).toBe(false)
   })
 
   it('remembers a block that stayed out of range after the walk', async () => {

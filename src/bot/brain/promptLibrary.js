@@ -606,6 +606,12 @@ export const staleTurnReason = (label, died, ageMs) => {
     : fillTemplate(STALE_TURN_GONE, { label, s, why: staleGoneWhy(label) })
 }
 export const staleTurnText = (reason) => fillTemplate(STALE_TURN_TEXT, { reason })
+// 261214 (quality pass 83): a turn written while an action ran, and the
+// action finished while the model call ran. 12-13 compare gather_craft-01-B:
+// the turn was built with "craft running", the craft finished a second later,
+// and her line came out as "Almost got it" with the furnace already made. Her
+// line is not said; the completion turn right after sees the finished action.
+export const SETTLED_TURN_SAY_RESULT = 'not said: your action finished while you wrote this line, so it was out of date. The next message says how the action ended; answer from that'
 
 // 261111 (quality pass 51): a mob of the same kind as one that died moments
 // ago. In the combat_night evals her snapshot still said "killed zombie" while
@@ -1279,6 +1285,14 @@ export const NUDGES = {
     if (list.length <= 1) return NUDGES.deferredReply(list[0] ?? '')
     const quoted = list.map((l) => `"${l}"`)
     return `While it ran, the player said ${quoted.slice(0, -1).join(', ')} and then ${quoted[quoted.length - 1]}, and you answered without starting anything. If one of them asked you to do something you have not started, start it now, before your own plan.`
+  },
+
+  // 261214 (quality pass 83): the same, when her line back was held because
+  // the action finished while she wrote it (orchestrator settledLine).
+  heldReplies: (lines) => {
+    const list = (Array.isArray(lines) ? lines : [lines]).map((l) => String(l ?? '').trim().slice(0, 200)).filter(Boolean)
+    const said = list.length <= 1 ? `"${list[0] ?? ''}"` : `${list.slice(0, -1).map((l) => `"${l}"`).join(', ')} and then "${list[list.length - 1]}"`
+    return `While it ran, the player said ${said}. Your line back was not said, because it was written before this result, so they have not heard from you yet: answer them now from how things are. If they asked you to do something you have not started, start it now, before your own plan.`
   },
 
   // 261112 (quality pass 53): the same lines on the turns after that

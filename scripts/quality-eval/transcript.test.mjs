@@ -86,3 +86,46 @@ describe('loadSession (261014)', () => {
     expect(renderConvo(loadSession(d), [])).toContain('when Sui spoke: inventory oak_log×2; gather running')
   })
 })
+
+// 261214 (quality pass 83): 12-13 compare combat_night-02-B. She died at
+// 01:00 ("Zhiruo was blown up by Creeper"), said "Full health now" after her
+// respawn, and the stats counter's "Zhiruo DIED" came at 01:12, after that
+// line, so the judge read the line as a false claim.
+describe('her death in the transcript (pass 83)', () => {
+  const stats = (t, deaths) => ({ kind: 'action_stats', t, stats: { counters: { deaths, stuck: 0 } } })
+  it('shows the death when the server announced it, once, with the respawn', () => {
+    const d = session([
+      { kind: 'session_start', t: 10_000 },
+      { kind: 'death', t: 60_000, text: 'Sui was blown up by Creeper' },
+      { kind: 'session_end', t: 120_000 },
+    ], [
+      { kind: 'companion_boot', t: 1_000, username: 'Sui' },
+      stats(57_000, 0),
+      { kind: 'llm_turn', t: 64_000, calls: [{ name: 'say', input: { text: 'Full health now' } }] },
+      stats(72_000, 1),
+    ])
+    const out = renderTimeline(loadSession(d))
+    expect(out).not.toContain('Sui DIED')
+    const lines = out.split('\n')
+    const died = lines.findIndex((l) => l.includes('game: Sui was blown up by Creeper (Sui died here and respawns with full health)'))
+    const said = lines.findIndex((l) => l.includes('Full health now'))
+    expect(died).toBeGreaterThanOrEqual(0)
+    expect(died).toBeLessThan(said)
+  })
+
+  it('keeps the counter line for a death the server did not announce', () => {
+    const d = session([
+      { kind: 'session_start', t: 10_000 },
+      { kind: 'death', t: 30_000, text: 'Alex was slain by Zombie' },
+      { kind: 'session_end', t: 120_000 },
+    ], [
+      { kind: 'companion_boot', t: 1_000, username: 'Sui' },
+      stats(27_000, 0),
+      stats(42_000, 1),
+    ])
+    const out = renderTimeline(loadSession(d))
+    expect(out).toContain('Sui DIED')
+    expect(out).toContain('game: Alex was slain by Zombie')
+    expect(out).not.toContain('Alex was slain by Zombie (')
+  })
+})
