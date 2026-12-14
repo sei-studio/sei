@@ -1,3 +1,66 @@
+diff --git a/node_modules/minecraft-protocol/src/client/encrypt.js b/node_modules/minecraft-protocol/src/client/encrypt.js
+index 63cc2bd..3298ecd 100644
+--- a/node_modules/minecraft-protocol/src/client/encrypt.js
++++ b/node_modules/minecraft-protocol/src/client/encrypt.js
+@@ -2,11 +2,17 @@
+ 
+ const crypto = require('crypto')
+ const debug = require('debug')('minecraft-protocol')
+-const yggdrasil = require('yggdrasil')
++// Sei (summon speed): yggdrasil (and node-fetch under it, about 40 files) is
++// required only when an online-mode server asks for a session join, so an
++// offline LAN join never reads it.
+ const { concat } = require('../transforms/binaryStream')
+ 
+ module.exports = function (client, options) {
+-  const yggdrasilServer = yggdrasil.server({ agent: options.agent, host: options.sessionServer || 'https://sessionserver.mojang.com' })
++  let yggdrasilServer = null
++  const getYggdrasilServer = () => {
++    if (!yggdrasilServer) yggdrasilServer = require('yggdrasil').server({ agent: options.agent, host: options.sessionServer || 'https://sessionserver.mojang.com' })
++    return yggdrasilServer
++  }
+   client.once('encryption_begin', onEncryptionKeyRequest)
+ 
+   function onEncryptionKeyRequest (packet) {
+@@ -38,7 +44,7 @@ module.exports = function (client, options) {
+       }
+ 
+       function joinServerRequest (cb) {
+-        yggdrasilServer.join(options.accessToken, client.session.selectedProfile.id,
++        getYggdrasilServer().join(options.accessToken, client.session.selectedProfile.id,
+           packet.serverId, sharedSecret, packet.publicKey, cb)
+       }
+ 
+diff --git a/node_modules/minecraft-protocol/src/createClient.js b/node_modules/minecraft-protocol/src/createClient.js
+index 432c8fe..db3dafb 100644
+--- a/node_modules/minecraft-protocol/src/createClient.js
++++ b/node_modules/minecraft-protocol/src/createClient.js
+@@ -6,8 +6,11 @@ const assert = require('assert')
+ const encrypt = require('./client/encrypt')
+ const keepalive = require('./client/keepalive')
+ const compress = require('./client/compress')
+-const auth = require('./client/mojangAuth')
+-const microsoftAuth = require('./client/microsoftAuth')
++// Sei (summon speed): the mojang and microsoft auth flows (yggdrasil,
++// prismarine-auth, msal, jsonwebtoken, about 170 files) are required only
++// when that auth is picked, so an offline join never reads them.
++const auth = (client, options) => require('./client/mojangAuth')(client, options)
++const lazyMicrosoftAuth = () => require('./client/microsoftAuth')
+ const setProtocol = require('./client/setProtocol')
+ const play = require('./client/play')
+ const tcpDns = require('./client/tcp_dns')
+@@ -48,9 +51,9 @@ function createClient (options) {
+         break
+       case 'microsoft':
+         if (options.realms) {
+-          microsoftAuth.realmAuthenticate(client, options).then(() => microsoftAuth.authenticate(client, options)).catch((err) => client.emit('error', err)).then(onReady)
++          lazyMicrosoftAuth().realmAuthenticate(client, options).then(() => lazyMicrosoftAuth().authenticate(client, options)).catch((err) => client.emit('error', err)).then(onReady)
+         } else {
+-          microsoftAuth.authenticate(client, options).catch((err) => client.emit('error', err))
++          lazyMicrosoftAuth().authenticate(client, options).catch((err) => client.emit('error', err))
+           onReady()
+         }
+         break
 diff --git a/node_modules/minecraft-protocol/src/datatypes/compiler-minecraft.js b/node_modules/minecraft-protocol/src/datatypes/compiler-minecraft.js
 index 8a252a7..d015521 100644
 --- a/node_modules/minecraft-protocol/src/datatypes/compiler-minecraft.js
@@ -142,8 +205,25 @@ index 1b61618..be114c7 100644
  function readVarLong (buffer, offset) {
    return readVarInt(buffer, offset)
  }
+diff --git a/node_modules/minecraft-protocol/src/index.js b/node_modules/minecraft-protocol/src/index.js
+index 2e861a5..cf5e33a 100644
+--- a/node_modules/minecraft-protocol/src/index.js
++++ b/node_modules/minecraft-protocol/src/index.js
+@@ -4,7 +4,11 @@ const Client = require('./client')
+ const Server = require('./server')
+ const serializer = require('./transforms/serializer')
+ const createClient = require('./createClient')
+-const createServer = require('./createServer')
++// Sei (summon speed): createServer pulls node-rsa and the server login stack
++// (about 27 files). A client never calls it, so it is required on first call.
++function createServer (...args) {
++  return require('./createServer')(...args)
++}
+ 
+ module.exports = {
+   createClient,
 diff --git a/node_modules/minecraft-protocol/src/transforms/serializer.js b/node_modules/minecraft-protocol/src/transforms/serializer.js
-index 76f7ef27..bdb73099 100644
+index 76f7ef2..bdb7309 100644
 --- a/node_modules/minecraft-protocol/src/transforms/serializer.js
 +++ b/node_modules/minecraft-protocol/src/transforms/serializer.js
 @@ -11,6 +11,45 @@ const merge = require('lodash.merge')

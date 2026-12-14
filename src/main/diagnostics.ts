@@ -131,6 +131,8 @@ export const BOOT_PHASE_ORDER = [
   'modules_loaded',
   'init_received',
   'pack_loader_ready',
+  'runtime_linked',
+  'game_libs_loaded',
   'runtime_loaded',
   'booted',
   'version_resolved',
