@@ -1107,7 +1107,38 @@ export interface SpokenLineContext {
    * token arrived. The renderer's reply clock turns them into the
    * reply_latency phases (lib/voice/replyClock.ts). Never sent to TTS.
    */
-  replyTiming?: { llmStartAt?: number; firstTokenAt?: number };
+  replyTiming?: SpokenReplyTiming;
+}
+
+/**
+ * SpokenLineContext.replyTiming. All `*At` are main's Date.now() wall-clock
+ * stamps; the renderer turns them into reply_latency offsets from the
+ * dispatched utterance (lib/voice/replyClock.ts). Numbers only, no text.
+ */
+export interface SpokenReplyTiming {
+  /** The LLM request went out. */
+  llmStartAt?: number;
+  /** Its first reply text token arrived (streaming transports only). */
+  firstTokenAt?: number;
+  /**
+   * 261215 (T696, O5): main pushed this first line to the renderer (after the
+   * sentence finished and its chat row was written). App voice path and
+   * Backseat.
+   */
+  lineSentAt?: number;
+  /** 261215 (T696), Backseat only: main received the player's tick. */
+  tickAt?: number;
+  /** 261215 (T696), Backseat only: the (non-streamed) model response arrived. */
+  llmResponseAt?: number;
+  /** 261215 (T696), Backseat only: images in the request, and their base64
+   *  characters as sent in the request body (about 4/3 of the JPEG bytes). */
+  imageCount?: number;
+  imageBytes?: number;
+  /** 261215 (T696), Backseat only: the response's usage (uncached input,
+   *  cache-read input, output tokens), when the provider reports it. */
+  inputTokens?: number;
+  cacheReadTokens?: number;
+  outputTokens?: number;
 }
 
 /**

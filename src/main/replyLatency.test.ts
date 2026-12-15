@@ -209,6 +209,68 @@ describe('sanitizeRendererReplyLatency', () => {
     expect(neg).toEqual({ surface: 'voice', path: 'app', turn: 1, ms: 5, outcome: 'replied' });
   });
 
+  // 261215 (T696): the Backseat split.
+  it('keeps the backseat phases and counts; counts are never clamped to REPLY_MS_MAX', () => {
+    const raw = {
+      surface: 'voice',
+      path: 'backseat',
+      turn: 3,
+      ms: 4200,
+      outcome: 'replied',
+      speech_end_to_final_ms: 1300,
+      frames_ms: 180,
+      tick_sent_ms: 220,
+      tick_received_ms: 260,
+      llm_request_ms: 330,
+      llm_response_ms: 2600,
+      line_sent_ms: 2690,
+      line_queued_ms: 2730,
+      tts_first_chunk_ms: 3430,
+      image_count: 3,
+      image_bytes_total: 912_000,
+      input_tokens: 2100,
+      cache_read_tokens: 9800,
+      output_tokens: 41,
+    };
+    const sample = sanitizeRendererReplyLatency(raw);
+    expect(sample?.counts).toEqual({
+      image_count: 3,
+      image_bytes_total: 912_000,
+      input_tokens: 2100,
+      cache_read_tokens: 9800,
+      output_tokens: 41,
+    });
+    const capture = vi.fn();
+    recordReplyLatency(sample!, capture);
+    const { surface: _s, path: _p, turn: _t, outcome: _o, ...rest } = raw;
+    expect(capture).toHaveBeenCalledWith(REPLY_LATENCY_EVENT, {
+      ...rest,
+      surface: 'voice',
+      path: 'backseat',
+      outcome: 'replied',
+      turn_index_bucket: '2-5',
+      sample_rate: 1,
+    });
+    expect(REPLY_MS_MAX).toBeLessThan(912_000);
+  });
+
+  it('a bad count drops only itself; counts never ride on non-voice samples', () => {
+    const s = sanitizeRendererReplyLatency({
+      surface: 'voice',
+      path: 'backseat',
+      turn: 1,
+      ms: 900,
+      outcome: 'replied',
+      image_count: 2.5,
+      image_bytes_total: -4,
+      output_tokens: 30,
+      input_tokens: 'many',
+    });
+    expect(s?.counts).toEqual({ output_tokens: 30 });
+    const chat = replyLatencyProps({ surface: 'chat', path: 'app', turn: 1, ms: 10, outcome: 'replied', counts: { image_count: 2 } });
+    expect(chat).not.toHaveProperty('image_count');
+  });
+
   it('a sanitized sample with phases reaches capture flat', () => {
     const capture = vi.fn();
     const s = sanitizeRendererReplyLatency({ surface: 'voice', path: 'app', turn: 1, ms: 2000, outcome: 'replied', line_queued_ms: 1500 });
