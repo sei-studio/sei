@@ -11,16 +11,18 @@
  * specifiers resolve from a directory that is not an ancestor of the file
  * doing the importing. That is this module, in two halves:
  *
- *   ESM  — `module.register()` installs packLoaderHooks.js, whose `resolve`
- *          hook tries the normal resolution first and, only when a BARE
+ *   ESM  — `module.registerHooks()` installs packLoaderHooks.js's resolve
+ *          hook in-thread (`module.register()` on a runtime without it). It
+ *          tries the normal resolution first and, only when a BARE
  *          specifier is not found, retries with `parentURL` pointed at the
  *          pack root. "Normal first, pack second" so anything the app itself
  *          bundles (zod, @anthropic-ai/sdk, ...) always wins.
- *   CJS  — `module.register()` hooks do not run for synchronous `require()`
- *          (povRenderer.js builds one with createRequire and pulls
- *          `prismarine-viewer/viewer` and `node-canvas-webgl/lib` through
- *          it). The CJS loader does honor NODE_PATH as its last-resort search
- *          list, so `<packRoot>/node_modules` is appended there and
+ *   CJS  — the hook does not cover synchronous `require()`: register()'s
+ *          hooks never see it, and registerHooks' resolve does but leaves a
+ *          CJS not-found (MODULE_NOT_FOUND) alone. povRenderer.js builds one
+ *          with createRequire and pulls `prismarine-viewer/viewer` and
+ *          `node-canvas-webgl/lib` through it. The CJS loader does honor
+ *          NODE_PATH as its last-resort search list, so `<packRoot>/node_modules` is appended there and
  *          `Module._initPaths()` re-reads it. Packages INSIDE the pack need
  *          neither: their own requires walk up their own directory tree.
  *
@@ -45,6 +47,7 @@
 import Module, { register } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { createSyncResolve } from './packLoaderHooks.js'
 
 /** The bot's own app root: `<root>/src/bot/packLoader.js` -> `<root>`. In a
  * packaged app that is `app.asar.unpacked`; in dev it is the repo. */
@@ -90,8 +93,18 @@ export async function preparePackLoader(packRoot, { ownRoot } = {}) {
   process.env.NODE_PATH = entries.join(path.delimiter)
   if (typeof Module._initPaths === 'function') Module._initPaths()
 
-  // ESM half: the resolve hook, running on Node's loader thread.
-  register('./packLoaderHooks.js', import.meta.url, { data: { parentURL: plan.parentURL } })
+  // ESM half: the resolve hook. In-thread when the runtime has
+  // registerHooks (Electron 42 / Node 24 does): `register()` boots a loader
+  // thread and round-trips every resolve and load of the runtime's ESM graph
+  // through it, about a third of the runtime import's time in a warm Linux
+  // measurement (261214).
+  // Read off the namespace at call time (a named import of a missing export
+  // would fail to link on an older runtime).
+  if (typeof Module.registerHooks === 'function') {
+    Module.registerHooks({ resolve: createSyncResolve(plan.parentURL) })
+  } else {
+    register('./packLoaderHooks.js', import.meta.url, { data: { parentURL: plan.parentURL } })
+  }
   registeredFor = plan.root
   return true
 }

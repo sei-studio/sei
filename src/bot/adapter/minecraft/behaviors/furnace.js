@@ -11,6 +11,7 @@ import { resolveBlock, isStaleHandle } from '../observers/targeting.js'
 import { reason } from '../../../brain/errStrings.js'
 import { liveCount, hasLiveInventory, waitInventoryQuiet } from '../observers/liveInventory.js'
 import { recordOwnStation } from '../observers/ownStations.js'
+import { walkToStation, stationWellBelow } from './stationWalk.js'
 
 export const OPEN_TIMEOUT_MS = 6000
 export const TRANSFER_TIMEOUT_MS = 4000
@@ -23,6 +24,9 @@ export const COOK_WAIT_MS = 11000
 export const BATCH_WAIT_MS = 45000
 const COOK_POLL_MS = 250
 const REACH = 4
+// 261214 (pass 84): the walk up to a furnace from a pit below it.
+const FURNACE_WALK_RADIUS = 16
+const FURNACE_WALK_TIMEOUT_MS = 8000
 
 const FURNACE_SESSION = { furnace: null, blockPos: null }
 
@@ -179,9 +183,23 @@ export async function openFurnaceAction(args, bot, config) {
   const target = await resolveBlock(args, bot)
   if (!target) return isStaleHandle(args) ? 'stale target' : 'no target'
 
-  const dist = bot.entity?.position?.distanceTo?.(target.position)
+  let dist = bot.entity?.position?.distanceTo?.(target.position)
+  // 261214 (quality pass 84): from the floor of a pit under the furnace
+  // (neutral QA 12-14: "target out of reach (6.1m)" from 5 deep), climb out
+  // and walk to it as craft does for a table (stationWalk.js). Only from
+  // well below it: a furnace across open ground is still the model's walk.
+  let walkNote = ''
+  if (typeof dist === 'number' && dist > REACH && dist <= FURNACE_WALK_RADIUS && stationWellBelow(bot, target.position?.y)) {
+    const p = target.position
+    // The open check below measures feet to the block's corner.
+    const inReachFrom = (f, slack = 0) => Math.hypot(p.x - f.x, p.y - f.y, p.z - f.z) <= REACH - slack
+    const walk = await walkToStation(bot, p, { signal, timeoutMs: FURNACE_WALK_TIMEOUT_MS, range: 2, reach: 3.5, inReachFrom })
+    if (walk === 'aborted' || signal?.aborted) return 'aborted'
+    dist = bot.entity?.position?.distanceTo?.(p)
+    if (typeof dist === 'number' && dist > REACH) walkNote = `; the walk up to it did not get there (${walk})`
+  }
   if (typeof dist === 'number' && dist > REACH) {
-    return `target out of reach (${dist.toFixed(1)}m, need ≤${REACH})`
+    return `target out of reach (${dist.toFixed(1)}m, need ≤${REACH})${walkNote}`
   }
 
   const timeoutMs = args.timeout_ms ?? config?.openFurnace_timeout_ms ?? OPEN_TIMEOUT_MS

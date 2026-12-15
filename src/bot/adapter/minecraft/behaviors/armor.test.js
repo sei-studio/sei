@@ -199,7 +199,7 @@ describe('copper weapons and tools', () => {
     expect(digMs(reg, 'stone', 'copper_pickaxe')).toBeLessThan(digMs(reg, 'stone', 'stone_pickaxe'))
     expect(digMs(reg, 'stone', 'copper_pickaxe')).toBeGreaterThan(digMs(reg, 'stone', 'iron_pickaxe'))
     // idempotent, and the shared JSON is untouched
-    expect(fixToolMaterials(reg, mcDataLib)).toEqual({ remapped: 0, copper: 0 })
+    expect(fixToolMaterials(reg, mcDataLib)).toEqual({ remapped: 0, copper: 0, tierRows: 0 })
     expect(digMs(prismarineRegistry('1.21.11'), 'stone', 'copper_pickaxe')).toBe(2300)
   })
 

@@ -90,7 +90,7 @@ describe('pickupAction', () => {
     const { bot, goTo, walked } = makeBot([dropEntity(1, 'stick', 1, 70, 0)])
     const res = await pickupAction({}, bot, {}, deps(goTo))
     expect(walked).toEqual([])
-    expect(res).toBe('no dropped items on the ground within 16m; the nearest is 6 blocks above you at 1,70,0; get up there first')
+    expect(res).toBe('no dropped items on the ground within 16m; the nearest is 6 blocks above you at 1,70,0; get up there first (you have no dirt, cobblestone or similar blocks to build up with)')
   })
 
   it('stops when aborted', async () => {
@@ -148,6 +148,40 @@ describe('pickup when the item is already in the inventory (261019)', () => {
     await pickupAction({ maxDistance: 32 }, bot, {}, deps(timed))
     expect(times[0]).toBe(4000)
     expect(times[1]).toBeGreaterThanOrEqual(1500 + 27 * 280)
+  })
+})
+
+// 261214 (quality pass 83): her sword sank in the river by her death spot and
+// floated up 2 blocks over while she swam to the cell it had been in; the
+// pickup said "walked to 1, nothing reached your inventory".
+describe('pickup follows a drop that drifts (pass 83)', () => {
+  it('walks again to where the drop is now when it moved off the cell', async () => {
+    const sword = dropEntity(1, 'stone_sword', 10.5, 58.2, 0.5)
+    const { bot, goTo, walked } = makeBot([sword])
+    let first = true
+    const drifting = async (b, x, y, z, ...rest) => {
+      if (first) {
+        first = false
+        // It floats up and over while she walks: she ends where it was.
+        sword.position = new Vec3(12.4, 61.8, 2.3)
+        walked.push([x, y, z])
+        bot.entity.position = new Vec3(x + 0.5, y, z + 0.5)
+        return 'reached'
+      }
+      return goTo(b, x, y, z, ...rest)
+    }
+    const res = await pickupAction({ item: 'stone_sword', maxDistance: 32 }, bot, {}, deps(drifting))
+    expect(walked).toEqual([[10, 58, 0], [12, 61, 2]])
+    expect(res).toBe('picked up 1 stone_sword')
+  })
+
+  it('does not walk again to a drop that stayed put', async () => {
+    const stuck = dropEntity(1, 'cobblestone', 4, 64, 0)
+    stuck.unreachable = true
+    const { bot, goTo, walked } = makeBot([stuck])
+    const res = await pickupAction({}, bot, {}, deps(goTo))
+    expect(walked).toEqual([[4, 64, 0]])
+    expect(res).toMatch(/^could not pick up/)
   })
 })
 

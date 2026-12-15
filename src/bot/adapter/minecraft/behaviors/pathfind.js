@@ -84,11 +84,16 @@ export function protectBuiltBlocks(bot, m) {
  * unrestricted walk scaffolds with the very cobblestone being gathered.
  *
  * @param {object} bot
- * @param {{ canDig?: boolean, digOnly?: 'leaves', canPlace?: boolean, keepItems?: string[] }} [opts]
+ * @param {{ canDig?: boolean, digOnly?: 'leaves', canPlace?: boolean, keepItems?: string[], sprint?: boolean }} [opts]
  */
 export function companionMovements(bot, opts = {}) {
   const m = new Movements(bot)
   m.allowSprinting = false
+  // 261215 (quality pass 85): a retry walk to a drop across a gap may sprint
+  // (opts.sprint), which is what lets the pathfinder plan a jump over a 2-wide
+  // trench (getMoveParkourForward reaches 2 blocks without sprint, 4 with).
+  // Only that retry, after a plain walk failed, so the wedge above stays rare.
+  if (opts.sprint === true) m.allowSprinting = true
   m.digCost = 8
   m.maxDropDown = 4
   protectBuiltBlocks(bot, m)

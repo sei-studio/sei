@@ -1321,7 +1321,8 @@ async function sendChatMessageImpl(
         const speech: SpokenLineContext = { prev: prevSpoken, more: i < parts.length - 1 || moreAfter };
         if (!replyTimingSent) {
           replyTimingSent = true;
-          speech.replyTiming = { llmStartAt, firstTokenAt };
+          // 261215 (T696): lineSentAt = the first sentence is done and its row written.
+          speech.replyTiming = { llmStartAt, firstTokenAt, lineSentAt: Date.now() };
         }
         deps.emitReply?.(args.characterId, msg, speech);
         prevSpoken = b;

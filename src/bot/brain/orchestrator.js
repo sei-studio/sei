@@ -53,6 +53,7 @@ import {
   staleTurnText,
   STALE_TURN_SAY_RESULT,
   STALE_TURN_TOOL_RESULT,
+  SETTLED_TURN_SAY_RESULT,
 } from './prompts.js'
 import { normalizeNextStep, nextStepMemoryLine, normalizePlayerLine, parsePlanGameField, PLAN_GAMES } from './nextStep.js'
 import { buildAnthropicTools } from './schemaBridge.js'
@@ -502,6 +503,10 @@ export function quietHoldRemainingMs({ quietEndedAt, now = Date.now(), holdMs = 
 // exact-repeat filter held back entirely said nothing. Everything else (a
 // world action, stop, setGoal/clearGoal, a web lookup) is something new.
 const QUIET_LOOP_TOOLS = new Set(['end_loop', 'remember', 'forget', 'say'])
+// 261214 (pass 84): the tools a turn may call beside its say() and still be
+// held as a talk-only line written before the running action finished
+// (settledLine in runIterations): none of them starts or changes anything.
+const HOLDABLE_TURN_TOOLS = new Set(['say', 'end_loop', 'remember', 'forget'])
 
 // System prompt assembly: combined BASELINE_INSTRUCTIONS (game-agnostic,
 // brain/prompts.js) + adapter.actionRules() (game-specific, adapter/prompts.js).
@@ -4270,6 +4275,15 @@ function maybeWarnByteCap(loop, warned) {
     if (!loop || loop._tornDown) return
     loop._tornDown = true
     const event = loop._originatingEvent ?? 'unknown'
+    // 261214 (pass 84): the loop ends with a held line's answer still owed
+    // (the completion turn ended the loop without a line, or its call
+    // failed): say the held line now. Not when it ends on a stop, a reseed,
+    // an attack or a death, which answer or replace the turn themselves.
+    if (loop._heldOwed) {
+      const why = loop._terminateReason ?? ''
+      if (!pendingAttack && (why === '' || why === 'R3-end_loop' || why.startsWith('natural-') || why.startsWith('error:'))) speakHeldOwed(loop, `loop ended (${why || 'natural'})`)
+      else loop._heldOwed = null
+    }
     logger.info?.(`[sei/orch] loop terminal (id=${loop.id}, iterations=${loop.iterationCount})`)
     // 261011: a loop that only TALKED holds the floor for the reply window in
     // every game (see replyWindowRemainingMs below). A loop that did world
@@ -4423,6 +4437,7 @@ function maybeWarnByteCap(loop, warned) {
   function terminateLoop(loop, reason) {
     if (!loop || loop._terminated) return
     loop._terminated = true
+    loop._terminateReason = String(reason ?? '')
     loop.isTerminal = true
     logger.debug?.(`[sei/orch] terminateLoop loop=${loop.id} reason=${reason}`)
   }
@@ -4848,6 +4863,10 @@ function maybeWarnByteCap(loop, warned) {
         }
         try { logActionResult(use.name, r) } catch {}
         noteActionEvent(use.name, r)
+        // 261214 (pass 83): when it settled, for a turn written while it ran
+        // (the settled-turn check in runIterations).
+        inflightEntry.settledAt = Date.now()
+        inflightEntry.settledAborted = aborted
         // 260517-fix: capture _tickClaimed BEFORE clearing/nulling, so the
         // dispatcher knows the tool_use was already paired via tick.
         const tickClaimed = !!inflightEntry._tickClaimed
@@ -4877,6 +4896,8 @@ function maybeWarnByteCap(loop, warned) {
         // the raw .message is a multi-line JSON issue dump. (260709)
         const result = aborted ? `aborted: ${use.name}` : `error: ${errLine(err)}`
         try { logActionResult(use.name, `error: ${errLine(err)}`) } catch {}
+        inflightEntry.settledAt = Date.now()
+        inflightEntry.settledAborted = aborted
         const tickClaimed = !!inflightEntry._tickClaimed
         noteOwedSettle(loop, inflightEntry, { aborted, tickClaimed })
         // 260516-0yw: clear the 10s action-tick BEFORE detaching the in-flight.
@@ -5355,6 +5376,8 @@ function maybeWarnByteCap(loop, warned) {
     // Consumed below (non-aborted settle) or moot (interrupting).
     const replyDeferred = loop._replyDeferred
     loop._replyDeferred = null
+    const replyHeld = loop._replyHeld === true
+    loop._replyHeld = false
 
     // VIS-02/VIS-07: a render result (look / explore auto-look) that somehow
     // settled via the tick-claimed path (would require the render to outlive a
@@ -5405,7 +5428,7 @@ function maybeWarnByteCap(loop, warned) {
       // the walk's own completion turn.
       if (replyDeferred?.length) deferredCarry = { lines: [...replyDeferred], loopId: loop.id }
       else if (!deferredCarry?.viaWalk) deferredCarry = null
-      if (replyDeferred?.length) eventText = `${eventText}\n\n${NUDGES.deferredReplies(replyDeferred)}`
+      if (replyDeferred?.length) eventText = `${eventText}\n\n${replyHeld ? NUDGES.heldReplies(replyDeferred) : NUDGES.deferredReplies(replyDeferred)}`
       // 261020 (pass 20): her fresh line, so the result turn does not say it again.
       else if (!pendingInterrupt) eventText += resultRepeatsTail(loop)
       // 261015: a player line that landed while the loop waited for this
@@ -5723,7 +5746,21 @@ function maybeWarnByteCap(loop, warned) {
     if (loop._groupVoiceLine || loop._noReplyOwed || loop._spokeThisLoop || loop._unansweredRetried) return null
     const line = loop._lastPlayerLine
     if (!line?.text) return null
+    return unansweredNudgeText(line)
+  }
+  function unansweredNudgeText(line) {
     return `${line.who ? `${line.who} ` : 'The player '}said: "${line.text}". Your last turn did NOT call say(), so they heard nothing back from you. Whatever you wrote in your text was private; it never reached them. Answer them now with one short say(), in this turn, alongside whatever else you do (skip it only if their line truly needs no reply at all).`
+  }
+
+  // 261214 (pass 84): say the line a held turn wrote (loop._heldOwed), when
+  // nothing after it answered the player. One line, once.
+  function speakHeldOwed(loop, why) {
+    const owed = loop?._heldOwed
+    if (loop) loop._heldOwed = null
+    if (!owed?.lines?.length || deathPending || _halted) return
+    const r = _emitSayLine(loop, owed.lines[0])
+    if (r.emitted) loop._saidThisLoop = true
+    logger.info?.(`[sei/orch] held line said after all: ${why} (loop=${loop.id})`)
   }
 
   // 261024 (pass 26): R3-stop ended the loop on every stop with no new
@@ -5832,6 +5869,12 @@ function maybeWarnByteCap(loop, warned) {
       // 261111 (pass 51): the snapshot this call reads was taken at or before
       // this moment; anything that changes after it is news to the turn.
       const turnSnapshotAt = Math.min(_lastSnapshotAt || Date.now(), Date.now())
+      // 261214 (pass 83): the action running while this turn is written, if
+      // any (not a background one like follow), for the settled-turn check.
+      const runningAtTurn = loop.inFlight && !caps.backgroundActions[loop.inFlight.name] ? loop.inFlight : null
+      // 261214 (pass 84): the same, for the voice-call early say (onSay in
+      // callPersonality), which streams a line before this turn ends.
+      loop._turnRunning = runningAtTurn ? { entry: runningAtTurn, at: turnSnapshotAt } : null
       try {
         resp = await callPersonality(loop, signal)
       } catch (err) {
@@ -6065,10 +6108,56 @@ function maybeWarnByteCap(loop, warned) {
         loop.appendToolResults(results, { snapshot: snapshotText(), eventText: staleTurnText(staleTurn.reason) })
         continue
       }
-      const sayResults = emitSayCalls(loop, toolUses)
-      const saySpokenThisTurn = sayResults.size > 0 || loop._searchLineSpoken === true
+      // 261214 (quality pass 83): a line written while an action ran, and the
+      // action finished during the call. 12-13 compare gather_craft-01-B: the
+      // turn was built with "craft running", the craft finished a second
+      // later, and "Almost got it" went out with the furnace made. When the
+      // turn only talks and the loop now waits for that action's completion
+      // turn (pass 9, loopAwaitsSettle), the line is not said: the completion
+      // turn comes right after, sees how the action ended, and answers then.
+      // Not when the player said stop (that turn ends the loop, and its line
+      // is the only answer), and not for a line already spoken mid-stream.
+      // 261214 (pass 84): a memory write beside the line starts nothing
+      // either (say + remember leaked the line, neutral QA S18).
+      const settledLine = !!runningAtTurn && !loop._earlySay &&
+        Number.isFinite(runningAtTurn.settledAt) && runningAtTurn.settledAt >= turnSnapshotAt && !runningAtTurn.settledAborted &&
+        loopAwaitsSettle(loop) &&
+        toolUses.some((u) => u?.name === 'say') &&
+        toolUses.every((u) => HOLDABLE_TURN_TOOLS.has(u?.name)) &&
+        !isBareStopLine(loop._lastPlayerLine?.text, { wordsOnly: true })
+      const settledSayIds = new Set(settledLine ? toolUses.filter((u) => u?.name === 'say').map((u) => u.id) : [])
+      if (settledLine) logger.info?.(`[sei/orch] line not said: written while ${taskLabel(runningAtTurn.name, runningAtTurn.input)} ran, and it finished meanwhile (loop=${loop.id})`)
+      const sayResults = emitSayCalls(loop, settledLine ? toolUses.filter((u) => !settledSayIds.has(u.id)) : toolUses)
+      const spokeNow = sayResults.size > 0 || loop._searchLineSpoken === true
       if (sayResults.size > 0) loop._saidThisLoop = true
-      try { sessionActionStats.noteLlmTurn({ said: saySpokenThisTurn }) } catch {}
+      for (const id of settledSayIds) sayResults.set(id, { type: 'tool_result', tool_use_id: id, content: SETTLED_TURN_SAY_RESULT, is_error: false })
+      try { sessionActionStats.noteLlmTurn({ said: spokeNow }) } catch {}
+      // 261214 (pass 84): a held line still owes the player an answer
+      // (loop._heldOwed, set below on the turn that held it). Neutral QA
+      // 12-14: when the completion turn said nothing (silent, acts only,
+      // end_loop only) or its call failed, the player's line got no reply at
+      // all. The first turn after the hold that says nothing gets the
+      // unanswered-line retry once (heldRetryText, through the same channels
+      // as unansweredRetryFor); a second such turn, an end_loop, or a loop
+      // that ends with the answer still owed (teardownLoop) says the held
+      // line itself, which was written as her answer to that line.
+      let heldRetryText = null
+      if (loop._heldOwed && !settledLine) {
+        const owed = loop._heldOwed
+        if (spokeNow || toolUses.some((u) => u?.name === 'stop')) {
+          loop._heldOwed = null
+        } else if (!owed.retried && !toolUses.some((u) => u?.name === 'end_loop')) {
+          owed.retried = true
+          heldRetryText = unansweredNudgeText(owed.line)
+          logger.info?.(`[sei/orch] held line still unanswered after the completion turn, retrying once (loop=${loop.id})`)
+        } else {
+          speakHeldOwed(loop, 'no line after the retry')
+        }
+      }
+      // A held line counts as this turn's answer for what follows: the loop
+      // waits for the completion turn as after any talk-only turn, without an
+      // unanswered-line nudge call in between.
+      const saySpokenThisTurn = spokeNow || settledLine
       // Double-goodbye guard (260706): a quit()/end_call() farewell must not
       // fire when the same response already called say() — otherwise the two
       // goodbyes land back-to-back ("aight catch you later" + "later ouen,
@@ -6142,7 +6231,7 @@ function maybeWarnByteCap(loop, warned) {
         // just waited, and with none it ended. end_loop is the tool for
         // choosing silence, so a turn that called it is left alone; a turn
         // that called nothing at all gets one retry with the nudge.
-        const unansweredText = unansweredRetryFor(loop)
+        const unansweredText = unansweredRetryFor(loop) ?? heldRetryText
         if (unansweredText) {
           loop._unansweredRetried = true
           logger.info?.(`[sei/orch] player line answered with text only, no say() — retrying once (loop=${loop.id}, in_flight=${loop.inFlight?.name ?? 'none'})`)
@@ -6330,10 +6419,13 @@ function maybeWarnByteCap(loop, warned) {
       // it would leak it). Instead the line is delivered ONCE more, flagged as
       // unanswered: right away through the action-tick channel while the new
       // action runs, or on the loop's next call if that comes first.
-      const actionsOnlyNudge = hasEndLoop ? null : unansweredRetryFor(loop)
+      // 261214 (pass 83): a held line (settledLine) is answered by the
+      // completion turn right after, which carries the player's line.
+      // 261214 (pass 84): or the held line's answer (heldRetryText).
+      const actionsOnlyNudge = hasEndLoop || settledLine ? null : (unansweredRetryFor(loop) ?? heldRetryText)
       if (actionsOnlyNudge) {
         loop._unansweredRetried = true
-        const line = loop._lastPlayerLine
+        const line = loop._lastPlayerLine ?? loop._heldOwed?.line
         loop._unansweredNudgeText = actionsOnlyNudge
         logger.info?.(`[sei/orch] player line left unspoken (actions only) — re-delivering once (loop=${loop.id})`)
         if (actingTools.length > 0) {
@@ -6418,12 +6510,20 @@ function maybeWarnByteCap(loop, warned) {
       // words ("whats ur favorite block") used to replace the order before it.
       // 261112 (pass 53): a line answered with work or a stop also ends the
       // lines a hand-over kept (deferredLines).
-      if (_p1Trigger && (actingTools.length > 0 || hasStop || unheededPlayerStop)) { loop._replyDeferred = null; deferredLines = []; deferredCarry = null }
-      else if (_p1Trigger && !loop._groupVoiceLine && loop._spokeThisLoop && loop._lastPlayerLine?.text &&
+      if (_p1Trigger && (actingTools.length > 0 || hasStop || unheededPlayerStop)) { loop._replyDeferred = null; loop._replyHeld = false; deferredLines = []; deferredCarry = null }
+      else if (_p1Trigger && !loop._groupVoiceLine && (loop._spokeThisLoop || settledLine) && loop._lastPlayerLine?.text &&
                (loop.inFlight || loopAwaitsSettle(loop))) {
         const text = loop._lastPlayerLine.text
         const prev = Array.isArray(loop._replyDeferred) ? loop._replyDeferred : []
         if (!prev.includes(text)) loop._replyDeferred = [...prev, text].slice(-DEFERRED_REPLY_MAX)
+        if (settledLine) {
+          loop._replyHeld = true
+          loop._heldOwed = {
+            lines: toolUses.filter((u) => settledSayIds.has(u.id)).map((u) => String(u.input?.text ?? '').trim()).filter(Boolean),
+            line: { text, who: loop._lastPlayerLine.who ?? null },
+            retried: false,
+          }
+        }
       }
 
       if ((hasStop || unheededPlayerStop) && newSuspendingTools.length === 0) {
@@ -6815,7 +6915,7 @@ function maybeWarnByteCap(loop, warned) {
       if (nextStep) {
         for (let i = 0; i < toolUses.length; i++) {
           const r = results[i]
-          if (toolUses[i].name === 'say' && r && typeof r.content === 'string' && sayResults.has(toolUses[i].id)) {
+          if (toolUses[i].name === 'say' && r && typeof r.content === 'string' && sayResults.has(toolUses[i].id) && !settledSayIds.has(toolUses[i].id)) {
             results[i] = { ...r, content: `${r.content}. ${NUDGES.talkOnlyNextStep}` }
           }
         }
@@ -7128,6 +7228,14 @@ function maybeWarnByteCap(loop, warned) {
     const onSay = voiceCallActive && typeof onSeiChatReply === 'function'
       ? (text, toolUseId) => {
           if (loop._earlySay || deathPending) return
+          // 261214 (pass 84): the action this turn was written about finished
+          // before the line streamed (neutral QA S7b). Not spoken early: the
+          // turn's end decides (settledLine holds it when the turn only
+          // talks, else it goes out there). A running action, or none, keeps
+          // the early emit.
+          const tr = loop._turnRunning
+          if (tr && Number.isFinite(tr.entry.settledAt) && tr.entry.settledAt >= tr.at && !tr.entry.settledAborted &&
+              !isBareStopLine(loop._lastPlayerLine?.text, { wordsOnly: true })) return
           loop._earlySay = { id: toolUseId, text, result: _emitSayLine(loop, text) }
         }
       : undefined
@@ -7372,6 +7480,7 @@ function maybeWarnByteCap(loop, warned) {
     abortDrain(reason)
     const loop = currentLoop
     if (!loop) return
+    loop._heldOwed = null
     try {
       if (loop.inFlight) {
         clearActionTick(loop.inFlight)

@@ -206,6 +206,35 @@ ends at it lay past the player, out of reach, while the result said
 gather_coal_give, give_far, dig_coal_cube, gather_coal_cube,
 gather_stone_outcrop); micro bench `gather_coal`.
 
+**Holes, drifting drops and lines about a finished action (261214, pass
+83).** (1) mineflayer fixes a dig's length when the swing starts and makes it
+5x longer while the body is in the air; a walk that dug the block under her
+ends while she is still falling, so the iron dig right after it took 22s
+instead of 4.5s. `digAction` waits up to `LAND_WAIT_MS` (1.5s) for her to land
+(`landBeforeDig`; not in water or on a ladder). (Separately, minecraft-data
+1.21.x lists iron ore's material as `incorrect_for_wooden_tool`, so mineflayer
+times a stone pickaxe on it like a bare tool, 4.5s instead of 1.15s; not
+patched.) (2) climbOut left a target at or below the shaft's floor to the
+pathfinder, which towers up a shaft at one block per 5s (`place_error` on
+every step) and timed out; a target more than `LEVEL_TARGET_NEAR_M` (4) off
+flat now gets the climb too, and craft's walk to a table climbs out first,
+keeping the recipe's inputs out of the pillar. (3) pickup re-aims at a drop
+that drifts off the cell the walk is headed for (`walkToDrop`, water), and the
+snapshot's `weapon:` line gives the live position of the lost weapon (nearest
+copy within 32 of the death spot) with the death spot beside it once it has
+moved. (4) Unreachable notes do not apply to a block she can dig from where
+she stands (`inDigReach`, in blockPick) nor once she is 6+ blocks closer than
+when the note was made (`fromD`). (5) A talk-only turn (say, end_loop) written while an
+action ran that finished during the model call keeps its line back
+(`settledLine` in runIterations, `SETTLED_TURN_SAY_RESULT`); the pass 9
+completion turn right after carries the result and the player's line
+(`NUDGES.heldReplies`). Not on a player stop or a turn that starts something.
+(6) Harness: transcript.mjs shows her death at the server's message with "died
+here and respawns with full health" and drops the 15s-late counter "DIED" line
+when the message exists. Repros: `scripts/quality-eval/pass83-repro.mjs`
+(direct mode, natural terrain; `--trace` logs pathfinder events through
+`QE_PATH_TRACE`).
+
 **Furnace and air facts in the snapshot (261213, pass 82).** (1) A furnace,
 blast furnace or smoker in `nearby blocks` carries its block state
 (`observers/furnaceState.js`: "not lit: nothing is cooking in it" / "lit:
@@ -1102,3 +1131,40 @@ built for the loop itself.
   for registries would overlap it, but vanilla waits for the client's
   `select_known_packs` reply, so a blocking compile at the wrong moment can
   delay the server instead. Needs a real-server measurement first.
+
+## Summon runtime import (lazy requires, in-thread pack hook, 261214)
+
+- **Where the time went.** Windows 0.7.3 field data: pack_loader_ready to
+  runtime_loaded (the `import()` of adapter/minecraft/runtime.js) was ~1.3 s
+  p50 and ~8 s p90, the largest boot step. Measured on Linux (electron as
+  node, fake nmp server): the runtime import read ~640 files, 465 of them
+  CommonJS, and mineflayer's graph was ~75% of its time. About 200 of those
+  files were code an offline LAN join never runs: minecraft-protocol's
+  mojang/microsoft auth (prismarine-auth, msal, jsonwebtoken, yggdrasil,
+  node-fetch), its session-server client and createServer (node-rsa). During
+  the join prismarine-chunk then read every pc and bedrock chunk
+  implementation.
+- **Fix 1:** lazy requires in `patches/minecraft-protocol+1.68.0.patch` and
+  `patches/prismarine-chunk+1.41.0.patch` (see patches/README.md). Pinned by
+  `adapter/minecraft/summonModuleGraph.test.js`.
+- **Fix 2:** `packLoader.js` installs the pack resolve hook with
+  `module.registerHooks()` (in-thread, sync) instead of `module.register()`,
+  which started a loader thread (~90 ms) and sent every ESM resolve and load
+  of the runtime graph across it. `module.register()` stays as the fallback
+  when `registerHooks` is missing. The rule is unchanged (normal resolution
+  first, pack root on an ESM not-found); a CJS not-found is
+  MODULE_NOT_FOUND, which the hook leaves to NODE_PATH as before.
+- **Marks:** `runtime_linked` (the runtime's ESM graph is read and linked,
+  evaluation starts) and `game_libs_loaded` (mineflayer, minecraft-protocol,
+  minecraft-data, pathfinder evaluated) split pack_loader_ready to
+  runtime_loaded; both are tiny modules imported first and right after the
+  library imports in connect.js, which must stay there.
+- **Measured (Linux warm, medians of 5, with a pack root so the hook is
+  active):** modules_loaded to runtime_loaded 806 to 397 ms, modules_loaded
+  to spawn 1673 to 1262 ms; module files opened (strace) by the runtime
+  import 637 to 403, between runtime_loaded and spawn 113 to 88. The Windows
+  cold tail (disk + Defender per file) could not be measured here.
+- **Not done:** Node's compile cache (`module.enableCompileCache`) cut the
+  warm runtime import ~20% on Linux, but it writes and later reads one cache
+  file per module (~700), which may cost more than it saves where every
+  opened file is scanned; needs a Windows measurement first.

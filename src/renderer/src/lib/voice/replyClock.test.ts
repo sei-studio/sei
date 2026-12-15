@@ -194,6 +194,101 @@ describe('voice reply clock', () => {
       ]);
     });
 
+    // 261215 (T696): where a Backseat reply's extra wait goes.
+    it('a backseat turn: renderer stages, main stamps and counts, all from the same dispatch', () => {
+      const c = make();
+      const wall = (): number => t + WALL_OFFSET;
+      c.utterance(7, 'backseat', wall() - 1300);
+      const dispatched = wall();
+      advance(180);
+      c.stage(7, 'frames_ms');
+      advance(40);
+      c.stage(7, 'tick_sent_ms');
+      advance(10);
+      c.stage(7, 'tick_sent_ms'); // first stamp kept
+      c.stage(6, 'frames_ms'); // another turn's stage is ignored
+      advance(2500);
+      const firstAudio = c.lineQueued({
+        tickAt: dispatched + 260,
+        llmStartAt: dispatched + 330,
+        llmResponseAt: dispatched + 2600,
+        lineSentAt: dispatched + 2690,
+        imageCount: 3,
+        imageBytes: 412_000,
+        inputTokens: 2100,
+        cacheReadTokens: 9800,
+        outputTokens: 41,
+      });
+      advance(700);
+      firstAudio!();
+      advance(100);
+      c.audible();
+      expect(samples).toEqual([
+        {
+          surface: 'voice',
+          path: 'backseat',
+          turn: 1,
+          ms: 3530,
+          outcome: 'replied',
+          speech_end_to_final_ms: 1300,
+          frames_ms: 180,
+          tick_sent_ms: 220,
+          tick_received_ms: 260,
+          llm_request_ms: 330,
+          llm_response_ms: 2600,
+          line_sent_ms: 2690,
+          line_queued_ms: 2730,
+          tts_first_chunk_ms: 3430,
+          image_count: 3,
+          image_bytes_total: 412_000,
+          input_tokens: 2100,
+          cache_read_tokens: 9800,
+          output_tokens: 41,
+        },
+      ]);
+      const s = samples[0];
+      // The phases are in the order the turn passes through them.
+      const order = [
+        s.frames_ms,
+        s.tick_sent_ms,
+        s.tick_received_ms,
+        s.llm_request_ms,
+        s.llm_response_ms,
+        s.line_sent_ms,
+        s.line_queued_ms,
+        s.tts_first_chunk_ms,
+        s.ms,
+      ] as number[];
+      expect([...order].sort((a, b) => a - b)).toEqual(order);
+    });
+
+    it('junk counts and stamps from before the dispatch are left out', () => {
+      const c = make();
+      c.utterance(1, 'backseat');
+      const dispatched = t + WALL_OFFSET;
+      advance(900);
+      c.lineQueued({ tickAt: dispatched - 5, llmResponseAt: Number.NaN, imageCount: -1, imageBytes: 1.5, outputTokens: 12 });
+      c.audible();
+      expect(samples[0]).toEqual({
+        surface: 'voice',
+        path: 'backseat',
+        turn: 1,
+        ms: 900,
+        outcome: 'replied',
+        line_queued_ms: 900,
+        output_tokens: 12,
+      });
+    });
+
+    it('a stage after the turn ended stamps nothing', () => {
+      const c = make();
+      c.utterance(1, 'backseat');
+      advance(100);
+      c.end();
+      c.stage(1, 'frames_ms');
+      expect(samples[0]).not.toHaveProperty('frames_ms');
+    });
+
     it('only the first line of a turn is timed', () => {
       const c = make();
       c.utterance(1, 'app');

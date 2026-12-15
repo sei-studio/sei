@@ -4,8 +4,9 @@ import { resolveBlock, isStaleHandle } from '../observers/targeting.js'
 import { goTo, stopPathfinderDig, dropWalkOpts } from './pathfind.js'
 import { equipBestTool, harvestNote } from './toolSelect.js'
 import { firstLine, truncate } from '../../../brain/errStrings.js'
-import { lowOnAir, surfaceForAir, airLevel, isWaterBlock } from './air.js'
+import { lowOnAir, surfaceForAir, airLevel, isWaterBlock, headUnderwater } from './air.js'
 import { adventureMode, adventureText } from './adventure.js'
+import { floatingInWater, settleForWaterDig, waterDigPlan, airCommit, waterDigTooLongText } from './waterDig.js'
 
 export const DEFAULT_TIMEOUT_MS = 8000
 // Hard ceiling on the derived timeout below. Anything that needs longer than
@@ -292,6 +293,11 @@ export async function digAction(args, bot, config) {
     return airStopText(bot, blockName, bx, by, bz)
   }
 
+  // 261215 (quality pass 85): floating in water, sink onto the bottom first.
+  // A body in water and off the ground digs 25x slower (iron 28s): every
+  // dig under 2-3 blocks of water was cut by the air stop (waterDig.js).
+  if (floatingInWater(bot) && await settleForWaterDig(bot, block.position, signal) === 'aborted') return 'aborted'
+
   // A dig left running by a walk's pathfinder (a route that breaks a block)
   // is not ours: cancel it rather than refusing. 261011: the walk onto a
   // drop timed out while the pathfinder was breaking the log above it, and
@@ -350,12 +356,44 @@ export async function digAction(args, bot, config) {
   const lava = lavaTouching(bot, block.position)
   if (lava) return lavaText(blockName, bx, by, bz, lava)
 
+  // 261214 (quality pass 83): mineflayer fixes a dig's length when it starts,
+  // and a body in the air digs 5x slower. A walk that dug the block under her
+  // ends while she is still falling into the hole, so the iron dig right after
+  // it was timed for the air: 22s instead of 4.5s (12-13 compare
+  // gather_craft-01-B A30 took 34s; pass83-repro iron_pickup 28s). Let her
+  // land first.
+  if (await landBeforeDig(bot, signal) === 'aborted') return 'aborted'
+
   // Auto-equip the best tool we own for this block (see toolSelect.js). Runs
   // before every swing, including each cell of a cuboid and each block of a
   // gather; it no-ops when the right thing is already in hand, so the cost of
   // the common case is one digTime comparison per inventory item.
-  const { ms: estMs, harvest } = await equipBestTool(bot, block, config)
+  let { ms: estMs, harvest } = await equipBestTool(bot, block, config)
   if (signal?.aborted) return 'aborted'
+
+  // 261215 (pass 85): under water the swing must fit in one breath. Not
+  // enough air left for it: a full breath first when that would do, then
+  // back down; when even a full breath would not, say so before swinging.
+  let plan = waterDigPlan(bot, estMs)
+  if (!plan.ok && plan.fullOk) {
+    const s = await surfaceForAir(bot, signal)
+    if (s === 'aborted' || signal?.aborted) return 'aborted'
+    if (await settleForWaterDig(bot, block.position, signal) === 'aborted') return 'aborted'
+    const d2 = digReachDistance(bot, block.position)
+    if (Number.isFinite(d2) && d2 > DIG_MAX_REACH) {
+      return `out of range (${d2.toFixed(1)}m, need ≤${DIG_MAX_REACH.toFixed(1)}) for ${blockName} @${bx},${by},${bz} (you swam up for a breath first and did not get back down to it)`
+    }
+    ;({ ms: estMs, harvest } = await equipBestTool(bot, block, config))
+    if (signal?.aborted) return 'aborted'
+    plan = waterDigPlan(bot, estMs)
+  }
+  if (!plan.ok) {
+    if (!plan.fullOk || !Number.isFinite(estMs)) {
+      return waterDigTooLongText(blockName, bx, by, bz, estMs, plan) + (floatingInWater(bot) ? ' (you were floating, not standing on the bottom, which is 5x slower again)' : '')
+    }
+    return airStopText(bot, blockName, bx, by, bz)
+  }
+  const releaseAir = plan.under && plan.commit != null ? airCommit(bot, plan.commit, Math.min(MAX_TIMEOUT_MS, estMs * 1.5 + 4000)) : () => {}
 
   // Derive the timeout from the ACTUAL expected dig time rather than trusting a
   // flat 8s. Bare-handed stone is 7500ms and used to lose the race under any
@@ -433,8 +471,17 @@ export async function digAction(args, bot, config) {
         // hole it left and the walk may dig its way in (dropWalkOpts).
         // 261025: with the action's signal, so a stop ends this walk too
         // instead of leaving the pathfinder walking for up to 3s.
-        const r = await goTo(bot, dropPos.x, ly, dropPos.z, 1, PICKUP_TIMEOUT_MS, signal, dropWalkOpts(blockName))
-        if (r !== 'reached') pickupNote += ' (pickup walk did not reach)'
+        // 261215 (pass 85): not with her head under water next to a wet
+        // cell. The pathfinder does not swim down: the walk took her up to
+        // the surface and bobbed there for its 3s while the drop stayed in
+        // the hole below (pass85 repro, andesite under 3 water). The dig
+        // tool swims for it (swimPickup.js).
+        if (wetCell && headUnderwater(bot)) {
+          // left to the caller
+        } else {
+          const r = await goTo(bot, dropPos.x, ly, dropPos.z, 1, PICKUP_TIMEOUT_MS, signal, dropWalkOpts(blockName))
+          if (r !== 'reached') pickupNote += ' (pickup walk did not reach)'
+        }
       } catch {}
       if (await putBackByServer(bot, block.position, blockName, brokeAt, signal, { sameAbove })) return protectedText(blockName, bx, by, bz)
       return `dug ${blockName}${pickupNote}${harvest ? '' : harvestNote(blockName)}`
@@ -496,6 +543,7 @@ export async function digAction(args, bot, config) {
 
   const first = await Promise.race([op, tmo, abrt, air]).finally(() => {
     cleanup()
+    releaseAir()
     if (airTimer) { clearInterval(airTimer); airTimer = null }
   })
   if (first !== 'air') return first
@@ -512,6 +560,32 @@ export async function digAction(args, bot, config) {
 }
 
 const AIR_POLL_MS = 250
+
+/** Longest wait for her feet to touch down before a dig starts anyway. */
+export const LAND_WAIT_MS = 1500
+const CLIMBABLE = /^(ladder|vine|scaffolding|twisting_vines|twisting_vines_plant|weeping_vines|weeping_vines_plant|cave_vines|cave_vines_plant)$/
+/**
+ * Wait (up to LAND_WAIT_MS) until she stands on something, when she is
+ * falling. Not in water or on a ladder: there she never "lands", and the dig
+ * time is what it is.
+ * @returns {Promise<'landed'|'timeout'|'skip'|'aborted'>}
+ */
+export async function landBeforeDig(bot, signal, waitMs = LAND_WAIT_MS) {
+  const ent = bot?.entity
+  if (!ent?.position || ent.onGround !== false) return 'skip'
+  try {
+    const feet = bot.blockAt?.(ent.position.floored ? ent.position.floored() : new Vec3(Math.floor(ent.position.x), Math.floor(ent.position.y), Math.floor(ent.position.z)))
+    const head = bot.blockAt?.(new Vec3(Math.floor(ent.position.x), Math.floor(ent.position.y) + 1, Math.floor(ent.position.z)))
+    if (isWaterBlock(feet) || isWaterBlock(head) || CLIMBABLE.test(feet?.name ?? '')) return 'skip'
+  } catch { return 'skip' }
+  const t0 = Date.now()
+  while (Date.now() - t0 < waitMs) {
+    if (signal?.aborted) return 'aborted'
+    if (bot.entity?.onGround !== false) return 'landed'
+    await new Promise((r) => setTimeout(r, 50))
+  }
+  return 'timeout'
+}
 
 /** Result text when a dig stopped to swim up for air. Starts with
  * AIR_STOP_PREFIX so gather can tell it apart. */

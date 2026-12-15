@@ -138,11 +138,14 @@ export interface CaptureHandle {
    * Resolves false when nothing was sent (capture stopped, or the IPC
    * failed), so a typed line can fall back to the ordinary chat send.
    * 261213e: a missing grid no longer stops it (userTickGrid).
+   * `onStage` (261215, T696): observation only, for reply_latency: 'frames'
+   * when the grid composite came back, 'sent' when the tick goes to main.
    */
   sendUserTick: (
     text: string,
     mic?: { ttsGapMs: number | null; t0: number; t1: number },
     lineId?: string,
+    onStage?: (stage: 'frames' | 'sent') => void,
   ) => Promise<boolean>;
   /**
    * The companion just said something. Push the scheduled look back a full
@@ -1411,7 +1414,15 @@ export async function startCapture(
       text: string,
       mic?: { ttsGapMs: number | null; t0: number; t1: number },
       lineId?: string,
+      onStage?: (stage: 'frames' | 'sent') => void,
     ) => {
+      const stage = (st: 'frames' | 'sent'): void => {
+        try {
+          onStage?.(st);
+        } catch {
+          /* telemetry never breaks a turn */
+        }
+      };
       if (stopped) return false;
       // 261204: from here every screen line written from an older frame is
       // dropped before it plays (staleGate), so this line is answered first.
@@ -1429,7 +1440,10 @@ export async function startCapture(
       // alongside the composite rather than ahead of it.
       const flushMs = mic && stt.judgedThrough() >= mic.t1 ? 0 : USER_STT_FLUSH_WAIT_MS;
       const [grid, transcript] = await Promise.all([
-        composite(anchorAt, null, true),
+        composite(anchorAt, null, true).then((g) => {
+          stage('frames');
+          return g;
+        }),
         (async (): Promise<string | undefined> => {
           try {
             return (await stt.tickTranscript(flushMs)) || undefined;
@@ -1470,6 +1484,7 @@ export async function startCapture(
           }
         : undefined;
       if (stopped) return false;
+      stage('sent');
       const out = await sendTick('user', sendGrid, {
         text,
         ...(sendGrid.nowUrl ? { gridNow: sendGrid.nowUrl } : {}),

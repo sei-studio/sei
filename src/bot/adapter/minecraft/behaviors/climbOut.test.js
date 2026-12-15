@@ -184,6 +184,26 @@ describe('climbOut', () => {
     expect(scaffoldUp).not.toHaveBeenCalled()
   })
 
+  // 261214 (quality pass 83): the furnace 9 blocks off down a slope, at the
+  // height of the shaft's floor (12-13 compare gather_craft-01-B A36). The
+  // pathfinder towered up at one block per 5s and the walk timed out.
+  it('climbs out for a target at its own height that is more than a few steps away', async () => {
+    const bot = shaftBot(5, { items: [{ name: 'dirt', count: 8 }] })
+    scaffoldUp.mockImplementation(async (b, name, targetY) => {
+      b.entity.position.y = targetY - 1
+      return 'ok'
+    })
+    const r = await climbOut(bot, { x: -9, y: 66, z: 13 })
+    expect(r).toMatchObject({ status: 'climbed', how: 'pillar' })
+    expect(scaffoldUp).toHaveBeenCalledTimes(1)
+    // Lower than her and far off: still up and out first.
+    const low = shaftBot(5, { items: [{ name: 'dirt', count: 8 }] })
+    expect((await climbOut(low, { x: 20, y: 60, z: 0 })).status).toBe('climbed')
+    // Lower and right by the hole: dug to, not climbed to.
+    const near = shaftBot(5, { items: [{ name: 'dirt', count: 8 }] })
+    expect((await climbOut(near, { x: 1, y: 62, z: 1 })).status).toBe('not_in_pit')
+  })
+
   it('leaves a flooded shaft to the pathfinder (she swims up)', async () => {
     const bot = shaftBot(4, { items: [{ name: 'dirt', count: 4 }] })
     bot.entity.isInWater = true
@@ -199,15 +219,55 @@ describe('climbOut', () => {
     expect(isUnreachableResult(r.line)).toBe(false)
   })
 
+  // 261215 (pass 85): the bound is the whole staircase (STAIR_MAX_MS), not
+  // one cell; stone by hand is dug when the staircase is short enough.
   it('refuses a staircase it would take minutes to dig', async () => {
-    const bot = shaftBot(5)
+    const bot = shaftBot(8)
     bot.canDigBlock = () => true
     bot.digTime = () => 7500 // stone by hand
     bot.dig = vi.fn()
     const r = await climbOut(bot, { x: 5, y: 71, z: 0 })
     expect(r.status).toBe('failed')
+    expect(r.line).toMatch(/too slow to dig with what you hold: a staircase up it would take about 1\d\ds/)
+    expect(bot.dig).not.toHaveBeenCalled()
+  })
+
+  it('refuses a wall cell far slower than stone by hand (obsidian, deepslate)', async () => {
+    const bot = shaftBot(3)
+    bot.canDigBlock = () => true
+    bot.digTime = () => 15000
+    bot.dig = vi.fn()
+    const r = await climbOut(bot, { x: 5, y: 71, z: 0 })
+    expect(r.status).toBe('failed')
     expect(r.line).toMatch(/too slow to dig/)
     expect(bot.dig).not.toHaveBeenCalled()
+  })
+
+  it('digs a short staircase by hand when there is nothing else (pass 85)', async () => {
+    const { stairDigMs } = await import('./climbOut.js')
+    const bot = shaftBot(3)
+    bot.canDigBlock = () => true
+    bot.digTime = () => 7500
+    // 3 deep: the two cells of the first step, then the next step's lower
+    // cell (its upper one and the head room are above ground).
+    expect(stairDigMs(bot, 71, 1, 0)).toBe(3 * 7500)
+    const world = bot.blockAt
+    const dug = new Set()
+    bot.blockAt = (p) => (dug.has(`${p.x},${p.y},${p.z}`) ? { name: 'air', boundingBox: 'empty', position: p } : world(p))
+    bot.dig = vi.fn(async (b) => { dug.add(`${b.position.x},${b.position.y},${b.position.z}`) })
+    bot.equip = vi.fn()
+    bot.lookAt = vi.fn(async () => {})
+    bot.setControlState = vi.fn((c, v) => {
+      if (c === 'jump' && v) {
+        // the step up succeeds at once
+        const p = bot.entity.position
+        bot.entity.position = new Vec3(p.x + 1, Math.floor(p.y) + 1, p.z)
+      }
+    })
+    const r = await climbOut(bot, { x: 5, y: 71, z: 0 })
+    expect(bot.dig).toHaveBeenCalled()
+    expect(r.status).toBe('climbed')
+    expect(r.how).toBe('stairs')
   })
 
   it('never cuts into a wall next to water or lava', async () => {

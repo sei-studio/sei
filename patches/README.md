@@ -50,6 +50,26 @@ four states; play is compiled in full as before. The generated code of each kept
 `supportedVersions` entry both ways and requires identical per-type code. When moving back to
 releases, keep this hunk (or upstream it) even after the 26.x hunks go.
 
+## Summon speed: lazy requires (added 2026-12-14)
+
+Two more Sei-only hunks keep code an offline LAN join never runs out of the bot's runtime import
+(pack_loader_ready -> runtime_loaded), the largest boot step on Windows, where each file a cold
+boot opens is read and scanned once:
+
+- `minecraft-protocol+1.68.0`: `src/createClient.js` requires the mojang and microsoft auth flows
+  only when that `auth` is picked (prismarine-auth, msal, jsonwebtoken, yggdrasil); `src/client/encrypt.js`
+  builds its yggdrasil session-server client only when an online-mode server asks for a join;
+  `src/index.js` exports `createServer` as a wrapper that requires `./createServer` (node-rsa, the
+  server login stack) on first call. About 200 of the 465 CJS files the runtime import read.
+- `prismarine-chunk+1.41.0`: `src/index.js` maps each version to its implementation's path and
+  requires it on first use, instead of requiring every pc and bedrock implementation up front
+  (about 30 files, read during the join).
+
+Each lazy require is synchronous at the point the eager one used to be read from, so what runs and
+in which order is unchanged; only when the file is read moves. `src/bot/adapter/minecraft/summonModuleGraph.test.js`
+fails if an offline client loads any of those stacks again, and checks the lazy paths still load.
+Keep these hunks (or upstream them) when moving back to releases.
+
 ### Moving back to releases
 
 Once minecraft-data, minecraft-protocol, mineflayer, prismarine-chunk and prismarine-physics

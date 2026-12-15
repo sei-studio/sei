@@ -37,7 +37,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type Anthropic from '@anthropic-ai/sdk';
-import type { ChatMessage, SpokenLineContext } from '../../shared/ipc';
+import type { ChatMessage, SpokenLineContext, SpokenReplyTiming } from '../../shared/ipc';
 import {
   clipFpsOf,
   quietExtraMs,
@@ -871,11 +871,32 @@ async function honorRemember(
 }
 
 /**
+ * 261215 (T696, O5): reply_latency stamps for a player's SPOKEN line (a tick
+ * with `mic`), handed to the renderer on the turn's first line as
+ * SpokenLineContext.replyTiming, where the voice reply clock turns them into
+ * phases. Observation only: nothing here changes what the turn does.
+ * `turnTimings` is keyed by the turn's claim (handleTick -> runTurn);
+ * `lineTimings` by session, matched on the turn tag so a line from any other
+ * turn never carries them.
+ */
+const turnTimings = new WeakMap<AbortController, SpokenReplyTiming>();
+const lineTimings = new WeakMap<Session, { turnTag: string; timing: SpokenReplyTiming }>();
+
+/** The timing for the first line of turn `turnTag`, once (with lineSentAt). */
+function takeLineTiming(s: Session, turnTag: string): SpokenReplyTiming | undefined {
+  const t = lineTimings.get(s);
+  if (!t || t.turnTag !== turnTag) return undefined;
+  lineTimings.delete(s);
+  return { ...t.timing, lineSentAt: Date.now() };
+}
+
+/**
  * Run one tick. Resolves once its turn is over, with what happened
  * (261023: the IPC handler hands this back for the opening look only, so the
  * renderer can take a failed or empty one again; see shouldRetryOpening).
  */
 export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcome> {
+  const receivedAt = Date.now(); // 261215 (T696): reply_latency tick_received_ms
   const s = sessions.get(tick.characterId);
   if (!s) return 'dropped';
   if (s.state.phase === 'ended') return 'dropped';
@@ -977,6 +998,7 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
   s.inflightKind = tick.kind;
   s.inflightBig = isBigEvent(tick);
   s.inflightGridAt = tick.grid ? tick.capturedAt : null;
+  if (isUser && tick.mic) turnTimings.set(ctrl, { tickAt: receivedAt });
   // 261010: the line will be spoken about 1.5 s from now; warm TTS meanwhile.
   if (requireDeps().isCallActive?.(s.characterId) === true) requireDeps().prewarmSpeech?.();
   const spokeBefore = s.lastSpokeAt;
@@ -1422,6 +1444,15 @@ async function runTurn(
   const streamed: Anthropic.Messages.ContentBlock[] = [];
   const webSearchOffered = tools.some((t) => t.name === 'web_search');
 
+  // 261215 (T696): what this request uploads, and when it went out.
+  const timing = turnTimings.get(ctrl);
+  if (timing) {
+    const images = content.filter((b) => (b as { type?: string }).type === 'image') as Array<{ source: { data: string } }>;
+    timing.imageCount = images.length;
+    timing.imageBytes = images.reduce((n, b) => n + b.source.data.length, 0);
+    timing.llmStartAt = Date.now();
+    lineTimings.set(s, { turnTag, timing });
+  }
   const first = await llm.call({
     // One short line. A cap this low is itself a register control: it is
     // hard to write a paragraph in 100 tokens (backseatMaxTokens; 160 until
@@ -1451,6 +1482,14 @@ async function runTurn(
         }
       : {}),
   });
+  if (timing) {
+    // Backseat does not stream its text, so this is the whole reply generated.
+    timing.llmResponseAt = Date.now();
+    const usage = first.usage;
+    if (typeof usage?.input_tokens === 'number') timing.inputTokens = usage.input_tokens;
+    if (typeof usage?.cache_read_input_tokens === 'number') timing.cacheReadTokens = usage.cache_read_input_tokens;
+    if (typeof usage?.output_tokens === 'number') timing.outputTokens = usage.output_tokens;
+  }
   if (ctrl.signal.aborted || s.inflight !== ctrl) return;
   // 260929: a game session's lookup (web tools) gets exactly one follow-up.
   const res = await followUpWebLookup({
@@ -1729,6 +1768,8 @@ function emitCompanionLines(
       // The offer line goes out now: from here it can block a repeat and be
       // armed by the renderer's report (never before, see ControlGate).
       if (confirm && confirm.index === i) s.control.spoken(confirm.id);
+      // 261215 (T696): the turn's first line carries its reply_latency stamps.
+      const replyTiming = voiceCall && i === 0 ? takeLineTiming(s, turnTag) : undefined;
       d.pushChatMessage(
         s.characterId,
         msg,
@@ -1738,6 +1779,7 @@ function emitCompanionLines(
         voiceCall
           ? {
               ...(i > 0 ? { prev: parts[i - 1] } : {}),
+              ...(replyTiming ? { replyTiming } : {}),
               ...(i < parts.length - 1 ? { more: true } : {}),
               turn: turnTag,
               ...(confirm && confirm.index === i ? { confirmId: confirm.id } : {}),
