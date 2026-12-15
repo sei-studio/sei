@@ -1013,16 +1013,22 @@ export function tickNote(args: {
     const named = playerNameNote(args.playerName);
     // 261215 (QA8 item 1): her answer to the player is never cut, so a banner
     // that landed during it was held, and this look is taken as the answer
-    // ends. The images are the screen now, not the moment, and the moment
-    // may be over: then she passes instead of describing something gone.
+    // ends. The grid opens on the frame of the moment when the renderer still
+    // had it (captureWorker momentPinned); the rest is the screen now. The
+    // moment may be over: then she passes instead of describing something
+    // gone.
     if (args.followUpS !== undefined) {
       const ago = Math.max(1, Math.round(args.followUpS));
+      const fromMoment = ages.length > 1 && Math.abs(ages[0] - args.followUpS) <= 3;
+      const frames = fromMoment
+        ? 'The oldest frame is from that moment, and the rest are their screen now.'
+        : 'These images are their screen now, not that moment.';
       return (
         `[System note, not the player speaking: about ${ago} seconds ago, while you were answering them, ` +
-        `something appeared ${where}, and you could not react to it then. These images are their screen ` +
-        `now, not that moment.${prev}${extras} If it is still there, or what it led to is plain on the ` +
-        'screen now, give them your reaction to it. If it is over and nothing of it is left, or you cannot ' +
-        'tell what it was, reply with exactly (silence) and nothing else; it is never shown or spoken. ' +
+        `something appeared ${where}, and you could not react to it then. ${frames}${prev}${extras} ` +
+        'If it still matters to them, or what it led to is plain on the screen now, give them your ' +
+        'reaction to it now. If it is over and does not matter any more, or you cannot tell what it was, ' +
+        'reply with exactly (silence) and nothing else; it is never shown or spoken. ' +
         `${named}${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
       );
     }

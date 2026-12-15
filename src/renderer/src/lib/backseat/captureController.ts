@@ -683,6 +683,14 @@ export async function startCapture(
       console.log('[backseat] switch look skipped: the player spoke since the switch');
       return;
     }
+    // 261215 (QA8): a banner is held for one fresh look as her answer ends
+    // (answerHold.ts). That look sees the new scene too, and the switch is
+    // often the banner itself (a full-width panel reads as a scene change),
+    // so it is not given a second line of its own after the answer.
+    if (answerHold.held()) {
+      console.log('[backseat] switch look skipped: the look after her answer covers it');
+      return;
+    }
     // 261204: the player is talking; react once they are done, if the new
     // content is still there (any further change cancels this like the gap).
     // 261213: a hard cut is an event, and main lets events through on the
@@ -914,11 +922,12 @@ export async function startCapture(
     anchorAt: number | null = null,
     notBefore: number | null = null,
     wantNow = false,
+    moment = false,
   ): Promise<Grid | null> => {
     const requestId = `g${++seq}`;
     return new Promise((resolve) => {
       pendingGrids.set(requestId, resolve);
-      worker.postMessage({ type: 'composite', requestId, anchorAt, notBefore, wantNow });
+      worker.postMessage({ type: 'composite', requestId, anchorAt, notBefore, wantNow, ...(moment ? { moment } : {}) });
       // The worker decodes six JPEGs per grid; if it ever wedges, the session
       // must not wedge with it.
       window.setTimeout(() => {
@@ -941,9 +950,10 @@ export async function startCapture(
   const look = async (
     notBefore: number | null = null,
     wantNow = false,
+    moment = false,
   ): Promise<{ grid: Grid | null; transcript: string | undefined }> => {
     const transcript = await tickTranscript();
-    return { grid: await composite(null, notBefore, wantNow), transcript };
+    return { grid: await composite(null, notBefore, wantNow, moment), transcript };
   };
 
   let paused = false;
@@ -1163,7 +1173,11 @@ export async function startCapture(
     // banner is held for one look right after the answer; anything else is
     // not looked at (its line would have been dropped unheard). Either way
     // the burst is dealt with, so it still starts a coalescing window.
+    const hadMoment = answerHold.held() !== null;
     const verdict = answerHold.defer(reason, eventAt, info);
+    // The frame of the moment, for the follow-up's grid to open on (the ring
+    // is shorter than an answer). A banner folded into a held one keeps it.
+    if (verdict === 'held' && !hadMoment) worker.postMessage({ type: 'pin-moment' });
     if (verdict !== 'look') {
       if (verdict === 'held') answerCounts.held++;
       else answerCounts.skipped++;
@@ -1182,7 +1196,8 @@ export async function startCapture(
   ): void => {
     void (async () => {
       // On a gain jolt the transcript is literally what the loud thing said.
-      const { grid, transcript } = await look(null, true);
+      // 261215 (QA8): a follow-up's grid opens on the held moment's frame.
+      const { grid, transcript } = await look(null, true, followUp !== null);
       if (!grid) {
         console.warn('[backseat] jolt tick dropped: no grid from worker');
         return;
@@ -1205,8 +1220,8 @@ export async function startCapture(
         // event in main too (eventGate.eventCapClass).
         ...(reason === 'hud' && info.gain ? { eventGain: true } : {}),
         ...(grid.nowUrl ? { gridNow: grid.nowUrl } : {}),
-        // 261215 (QA8): how long ago the held moment was (BackseatTick.followUpS).
-        ...(followUp ? { followUpS: Math.round((Date.now() - followUp.moment.eventAt) / 100) / 10 } : {}),
+        // 261215 (QA8): how long ago the held moment began (BackseatTick.followUpS).
+        ...(followUp ? { followUpS: Math.round((Date.now() - followUp.moment.firstAt) / 100) / 10 } : {}),
       });
       const doneAt = Date.now();
       if (outcome === 'spoke') {

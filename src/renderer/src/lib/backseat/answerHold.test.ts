@@ -120,13 +120,16 @@ describe('answerHold (261215, backseat QA8)', () => {
   it('two banners in one answer fold into one follow-up', () => {
     const r = rig();
     r.answerFor(12_000);
-    expect(r.hold.defer('hud', r.now(), QUIET_BANNER)).toBe('held');
+    const first = r.now();
+    expect(r.hold.defer('hud', first, QUIET_BANNER)).toBe('held');
     r.advance(3_000);
     const second = r.now();
     expect(r.hold.defer('hud', second, BANNER)).toBe('held');
     r.advance(30_000);
     expect(r.followUps).toHaveLength(1);
     expect(r.followUps[0].m.eventAt).toBe(second);
+    expect(r.followUps[0].m.firstAt).toBe(first);
+    expect(r.followUps[0].agoMs).toBe(r.followUps[0].at - first);
     expect(r.followUps[0].m.info.gain).toBe(true);
   });
 
@@ -370,5 +373,24 @@ describe('answerHold waits out main\'s speak gap (event ticks are fire and forge
     expect(fired).toHaveLength(1);
     // The answer alone would let it go at 2 s (2.5 s left).
     expect(fired[0]).toBeGreaterThanOrEqual(3_900);
+  });
+});
+
+describe('answerHold: one look after an answer, whatever else happens near its end', () => {
+  it('while a moment is held, a later event is folded in or skipped and other looks are blocked', () => {
+    const r = rig();
+    r.answerFor(9_000);
+    expect(r.hold.defer('hud', r.now(), BANNER)).toBe('held');
+    r.advance(5_000); // 4 s left: below ANSWER_DEFER_LEFT_MS
+    expect(r.hold.blocksLook()).toBe(true);
+    expect(r.hold.defer('hud', r.now(), SMALL)).toBe('skipped');
+    const late = r.now();
+    expect(r.hold.defer('hud', late, QUIET_BANNER)).toBe('held');
+    r.advance(20_000);
+    expect(r.followUps).toHaveLength(1);
+    expect(r.followUps[0].m.eventAt).toBe(late);
+    // Taken: the next look is ordinary again.
+    expect(r.hold.blocksLook()).toBe(false);
+    expect(r.hold.defer('hud', r.now(), SMALL)).toBe('look');
   });
 });

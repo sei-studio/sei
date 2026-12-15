@@ -25,7 +25,9 @@
  *     been dropped at the playhead anyway, and a sound or a corner change
  *     leaves nothing on screen for a later look to find.
  * At most one moment is held: more banners during the same answer fold into
- * it, so an answer is followed by one look at most. It is never taken when
+ * it, so an answer is followed by one look at most (while one is held, any
+ * other look, an event, an idle look or a scene switch, is folded into it or
+ * not taken). It is never taken when
  * the player has spoken since the moment (their turn has its own picture and
  * answers it), and it waits while they hold the floor. It is dropped when
  * the moment is FOLLOW_UP_MAX_AGE_MS old by the time the answer ends.
@@ -59,8 +61,12 @@ export const FOLLOW_UP_MAX_TRIES = 6;
 
 export interface HeldMoment {
   reason: EventLookReason;
-  /** The newest trigger of the moment (the burst's eventAt). */
+  /** The newest trigger of the moment (the burst's eventAt): the player
+   *  speaking after it and the max age are counted from here. */
   eventAt: number;
+  /** The first trigger folded in: when the thing appeared (the note's "about
+   *  N seconds ago"). */
+  firstAt: number;
   info: EventLookInfo;
   /** Follow-up looks main already turned away for time. */
   tries: number;
@@ -161,8 +167,8 @@ export function createAnswerHold(opts: {
       return;
     }
     moment = null;
-    log(`follow-up look: a banner ${((t - m.eventAt) / 1000).toFixed(1)}s ago, during her answer`);
-    opts.onFollowUp(m, t - m.eventAt);
+    log(`follow-up look: a banner ${((t - m.firstAt) / 1000).toFixed(1)}s ago, during her answer`);
+    opts.onFollowUp(m, t - m.firstAt);
   };
   const hold = (m: HeldMoment, delayMs = ANSWER_POLL_MS): void => {
     if (moment) {
@@ -170,6 +176,7 @@ export function createAnswerHold(opts: {
       moment = {
         reason: m.reason === 'hud' || moment.reason === 'hud' ? 'hud' : m.reason,
         eventAt: Math.max(moment.eventAt, m.eventAt),
+        firstAt: Math.min(moment.firstAt, m.firstAt),
         info: {
           big: moment.info.big || m.info.big,
           gain: moment.info.gain === true || m.info.gain === true,
@@ -182,17 +189,22 @@ export function createAnswerHold(opts: {
   };
 
   return {
-    blocksLook: () => leftMs() >= ANSWER_DEFER_LEFT_MS,
+    // A held moment blocks too: its look is the one look after this answer.
+    blocksLook: () => moment !== null || leftMs() >= ANSWER_DEFER_LEFT_MS,
     defer(reason, eventAt, info) {
       const left = leftMs();
-      if (left < ANSWER_DEFER_LEFT_MS) return 'look';
-      const why = left === Infinity ? 'her answer is still being written' : `her answer has ${(left / 1000).toFixed(1)}s left`;
+      if (left < ANSWER_DEFER_LEFT_MS && !moment) return 'look';
+      const why = moment
+        ? 'a look is already held for the end of her answer'
+        : left === Infinity
+          ? 'her answer is still being written'
+          : `her answer has ${(left / 1000).toFixed(1)}s left`;
       if (!followsUp(reason, info)) {
         log(`${reason} look skipped: ${why}, its line would go stale before it could play`);
         return 'skipped';
       }
       log(`${reason} banner held for after her answer: ${why}`);
-      hold({ reason, eventAt, info, tries: 0 });
+      hold({ reason, eventAt, firstAt: eventAt, info, tries: 0 });
       return 'held';
     },
     retry(m) {

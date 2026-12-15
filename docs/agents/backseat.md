@@ -1119,11 +1119,18 @@ The design and its measurements are committed at
       `SPEECH_MS_PER_CHAR`; reached through `answerProbe.ts`, which the
       voice store registers). Then a banner burst (`burstCapClass`
       'banner', loud or not) is HELD and anything else is skipped with no
-      model call. One held moment at most (more banners fold in); about
-      `FOLLOW_UP_LEAD_MS` (2.5 s) before the answer ends one fresh look is
-      taken with `BackseatTick.followUpS`, whose note says the thing came
-      while she was answering, that the images are the screen now, and lets
-      her pass with (silence) when it is over. Never after the player spoke
+      model call. One held moment at most (more banners fold in, and while
+      one is held every other look is folded in or not taken: a scene
+      switch in that stretch is skipped, since it is often the banner
+      itself); about `FOLLOW_UP_LEAD_MS` (2.5 s) before the answer ends one
+      fresh look is taken with `BackseatTick.followUpS` (seconds since the
+      FIRST banner folded in). The worker pins the frame live when the
+      moment was held (`pin-moment`, `momentPinned`; the 9 s ring is
+      shorter than an answer) and the follow-up's grid opens on it, the
+      rest being the screen now. Its note says the thing came while she was
+      answering, says the oldest frame is that moment when `frameAges[0]`
+      matches `followUpS`, and lets her pass with (silence) when it is
+      over. Never after the player spoke
       since the moment (their line also cancels it), waits while they hold
       the floor, let go past `FOLLOW_UP_MAX_AGE_MS` (20 s). Idle looks are
       skipped and switch looks deferred (while still news) behind an answer

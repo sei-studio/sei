@@ -755,8 +755,24 @@ describe('follow-up look after her answer (261215, QA8 item 1)', () => {
     expect(note).toContain('These images are their screen now, not that moment.');
   });
 
+  it('says the oldest frame is the moment when the grid opens on it', () => {
+    const withMoment = tickNote({
+      ...base,
+      kind: 'jolt',
+      joltReason: 'hud',
+      eventBig: true,
+      followUpS: 14.2,
+      frameAges: [13.6, 2.8, 1.3, 0.5],
+    });
+    expect(withMoment).toContain('The oldest frame is from that moment, and the rest are their screen now.');
+    expect(withMoment).not.toContain('not that moment');
+    // A grid of the last few seconds only does not claim it.
+    const recent = tickNote({ ...base, kind: 'jolt', joltReason: 'hud', eventBig: true, followUpS: 14.2, frameAges: [5.8, 2.8, 0.5] });
+    expect(recent).toContain('These images are their screen now, not that moment.');
+  });
+
   it('lets her pass when the moment is over, instead of always giving a banner a line', () => {
-    expect(note).toContain('If it is over and nothing of it is left');
+    expect(note).toContain('If it is over and does not matter any more');
     expect(note).toContain('reply with exactly (silence)');
     expect(note).not.toContain('always gets a line');
   });
