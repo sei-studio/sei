@@ -40,6 +40,27 @@
  * pushed line (SpokenLineContext.replyTiming), so they are converted with
  * the wall clock, not performance.now(). In-game turns have no llm_* (the
  * bot answers), and a Kokoro clip has no tts_first_chunk_ms.
+ *
+ * 261215 (T696, O5): Backseat replies were ~1.75 s later to line_queued_ms
+ * than app ones, with nothing saying where. More points on the same scale
+ * (ms from the dispatch, absent when never reached):
+ *   - frames_ms (backseat): the renderer's grid composite for this line came
+ *     back (worker decode + composite + JPEG encode).
+ *   - tick_sent_ms (backseat): the tick was handed to IPC: the composite AND
+ *     the screen-audio transcript flush (they run side by side) were done.
+ *     tick_sent_ms - frames_ms > 0 means the flush was the longer of the two.
+ *   - tick_received_ms (backseat): main received the tick (IPC of the grids).
+ *     llm_request_ms - tick_received_ms is main's turn setup and prompt build.
+ *   - llm_response_ms (backseat): the model's response arrived. Backseat does
+ *     not stream its text, so this is the whole reply generated, and there is
+ *     no llm_first_token_ms on that path.
+ *   - line_sent_ms (app and backseat): main pushed the first line to the
+ *     renderer (app: the first sentence finished streaming; both: its chat
+ *     row written). line_queued_ms - line_sent_ms is the push + renderer.
+ * And counts, not times (VoiceReplyCounts, backseat only): image_count and
+ * image_bytes_total (base64 characters of the request's images, about 4/3 of
+ * the JPEG bytes: the upload), input_tokens (uncached), cache_read_tokens,
+ * output_tokens, from the response's usage when reported.
  */
 
 export type VoiceReplyOutcome = 'replied' | 'silent' | 'error' | 'aborted';
@@ -61,9 +82,26 @@ export interface VoiceReplyPhases {
   llm_first_token_ms?: number;
   line_queued_ms?: number;
   tts_first_chunk_ms?: number;
+  frames_ms?: number;
+  tick_sent_ms?: number;
+  tick_received_ms?: number;
+  llm_response_ms?: number;
+  line_sent_ms?: number;
 }
 
-export interface VoiceReplySample extends VoiceReplyPhases {
+/** 261215 (T696): request size and usage for the turn's first line (see the header). */
+export interface VoiceReplyCounts {
+  image_count?: number;
+  image_bytes_total?: number;
+  input_tokens?: number;
+  cache_read_tokens?: number;
+  output_tokens?: number;
+}
+
+/** 261215 (T696): the points the renderer stamps itself on a Backseat turn. */
+export type VoiceRendererStage = 'frames_ms' | 'tick_sent_ms';
+
+export interface VoiceReplySample extends VoiceReplyPhases, VoiceReplyCounts {
   surface: 'voice';
   path: VoiceReplyPath;
   turn: number;
@@ -77,6 +115,15 @@ export interface VoiceReplySample extends VoiceReplyPhases {
 export interface VoiceLineTiming {
   llmStartAt?: number;
   firstTokenAt?: number;
+  /** 261215 (T696), see SpokenReplyTiming in shared/ipc.ts. */
+  lineSentAt?: number;
+  tickAt?: number;
+  llmResponseAt?: number;
+  imageCount?: number;
+  imageBytes?: number;
+  inputTokens?: number;
+  cacheReadTokens?: number;
+  outputTokens?: number;
 }
 
 /** No audible reply by now: the turn is over (in-game replies get up to ~22s). */
@@ -104,6 +151,8 @@ export interface VoiceReplyClock {
   /** A companion line was queued for TTS. For the turn's FIRST line, returns
    * the callback to run when that line's first audio bytes arrive; else null. */
   lineQueued(timing?: VoiceLineTiming): (() => void) | null;
+  /** 261215 (T696): turn `seq` reached a renderer-side point (first stamp kept). */
+  stage(seq: number, key: VoiceRendererStage): void;
   /** A companion clip produced its first audible sample. */
   audible(): void;
   /** Every off-game send for turn `seq` returned. */
@@ -125,6 +174,7 @@ interface Pending {
   failed: boolean;
   timers: unknown[];
   phases: VoiceReplyPhases;
+  counts: VoiceReplyCounts;
 }
 
 /** A non-negative integer offset, or undefined (a clock that stepped backwards
@@ -133,6 +183,11 @@ function offset(at: number | undefined, from: number): number | undefined {
   if (typeof at !== 'number' || !Number.isFinite(at)) return undefined;
   const d = Math.round(at - from);
   return d >= 0 ? d : undefined;
+}
+
+/** A count from main: a non-negative integer, or undefined. */
+function count(n: number | undefined): number | undefined {
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : undefined;
 }
 
 export function createVoiceReplyClock(deps: VoiceReplyClockDeps): VoiceReplyClock {
@@ -158,6 +213,7 @@ export function createVoiceReplyClock(deps: VoiceReplyClockDeps): VoiceReplyCloc
           ? { abort_cause: cause, abort_stage: p.queued ? ('line_queued' as const) : ('before_line' as const) }
           : {}),
         ...p.phases,
+        ...p.counts,
       });
     } catch {
       /* telemetry never breaks a call */
@@ -188,7 +244,7 @@ export function createVoiceReplyClock(deps: VoiceReplyClockDeps): VoiceReplyCloc
       // The mic's end of speech is before the dispatch: measured the other way.
       const heard = typeof speechEndAt === 'number' ? offset(wall0, speechEndAt) : undefined;
       if (heard !== undefined) phases.speech_end_to_final_ms = heard;
-      const p: Pending = { seq, turn, path, t0: deps.now(), wall0, queued: false, failed: false, timers: [], phases };
+      const p: Pending = { seq, turn, path, t0: deps.now(), wall0, queued: false, failed: false, timers: [], phases, counts: {} };
       pending = p;
       later(p, giveUpMs, () => (p.queued || p.failed ? 'error' : 'silent'));
     },
@@ -203,12 +259,38 @@ export function createVoiceReplyClock(deps: VoiceReplyClockDeps): VoiceReplyCloc
       const firstToken = offset(timing?.firstTokenAt, p.wall0);
       if (llmRequest !== undefined) p.phases.llm_request_ms = llmRequest;
       if (firstToken !== undefined) p.phases.llm_first_token_ms = firstToken;
+      // 261215 (T696): main's other stamps and the request's counts.
+      const fromMain: Array<[keyof VoiceReplyPhases, number | undefined]> = [
+        ['tick_received_ms', timing?.tickAt],
+        ['llm_response_ms', timing?.llmResponseAt],
+        ['line_sent_ms', timing?.lineSentAt],
+      ];
+      for (const [k, at] of fromMain) {
+        const v = offset(at, p.wall0);
+        if (v !== undefined) p.phases[k] = v;
+      }
+      const counts: Array<[keyof VoiceReplyCounts, number | undefined]> = [
+        ['image_count', timing?.imageCount],
+        ['image_bytes_total', timing?.imageBytes],
+        ['input_tokens', timing?.inputTokens],
+        ['cache_read_tokens', timing?.cacheReadTokens],
+        ['output_tokens', timing?.outputTokens],
+      ];
+      for (const [k, n] of counts) {
+        const v = count(n);
+        if (v !== undefined) p.counts[k] = v;
+      }
       let fired = false;
       return () => {
         if (fired || pending !== p) return;
         fired = true;
         p.phases.tts_first_chunk_ms = Math.max(0, Math.round(deps.now() - p.t0));
       };
+    },
+    stage(seq, key) {
+      const p = pending;
+      if (!p || p.seq !== seq || p.phases[key] !== undefined) return;
+      p.phases[key] = Math.max(0, Math.round(deps.now() - p.t0));
     },
     audible() {
       resolve('replied');

@@ -363,7 +363,13 @@ const replyClock = createVoiceReplyClock({
       `[sei/voice] reply_latency turn=${sample.turn} ${sample.outcome} ms=${sample.ms} ` +
         `speech_end_to_final=${sample.speech_end_to_final_ms ?? '-'} llm_request=${sample.llm_request_ms ?? '-'} ` +
         `llm_first_token=${sample.llm_first_token_ms ?? '-'} line_queued=${sample.line_queued_ms ?? '-'} ` +
-        `tts_first_chunk=${sample.tts_first_chunk_ms ?? '-'}`,
+        `tts_first_chunk=${sample.tts_first_chunk_ms ?? '-'}` +
+        (sample.path === 'backseat'
+          ? ` frames=${sample.frames_ms ?? '-'} tick_sent=${sample.tick_sent_ms ?? '-'} ` +
+            `tick_received=${sample.tick_received_ms ?? '-'} llm_response=${sample.llm_response_ms ?? '-'} ` +
+            `line_sent=${sample.line_sent_ms ?? '-'} images=${sample.image_count ?? '-'}/${sample.image_bytes_total ?? '-'}B ` +
+            `tokens=${sample.input_tokens ?? '-'}+${sample.cache_read_tokens ?? '-'}cached/${sample.output_tokens ?? '-'}out`
+          : ` line_sent=${sample.line_sent_ms ?? '-'}`),
     );
     try {
       sei.track('reply_latency', { ...sample });
@@ -1925,7 +1931,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         const t0 = span?.t0 ?? now;
         const t1 = span?.t1 ?? now;
         const ttsGapMs = companionAudioGapMs(audibleLines, t0, t1);
-        void capture.sendUserTick(text, { ttsGapMs, t0, t1 }).catch(() => {
+        // 261215 (T696): the grid and send points time this turn (replyClock.ts).
+        const onStage = (st: 'frames' | 'sent'): void =>
+          replyClock.stage(mySeq, st === 'frames' ? 'frames_ms' : 'tick_sent_ms');
+        void capture.sendUserTick(text, { ttsGapMs, t0, t1 }, undefined, onStage).catch(() => {
           /* a dropped tick is a missed answer, never a broken call */
         });
         continue;

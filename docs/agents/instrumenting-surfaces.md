@@ -478,6 +478,23 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   never the sample. The client's own share can be measured offline with
   `SEI_LATENCY_HARNESS=1 npx vitest run src/main/chat/voiceLatency.harness.test.ts`
   (real main pipeline, local proxy stand-in with fixed delays).
+  Backseat split (261215, T696; same scale, ms from the dispatch, absent when
+  not reached): `frames_ms` (the renderer's grid composite for the line came
+  back), `tick_sent_ms` (tick handed to IPC once the composite and the
+  screen-audio flush, which run side by side, are both done),
+  `tick_received_ms` (main got it), `llm_request_ms`, `llm_response_ms` (the
+  reply arrived; Backseat does not stream its text, so this is the whole
+  reply generated and there is no `llm_first_token_ms`), `line_sent_ms`
+  (main pushed the first line, after its chat row was written; also on the
+  app path, where `line_sent_ms - llm_first_token_ms` is the first sentence).
+  Counts on Backseat (`VOICE_COUNT_KEYS`, integers, never clamped):
+  `image_count`, `image_bytes_total` (base64 characters of the request's
+  images, i.e. the upload), `input_tokens` (uncached), `cache_read_tokens`,
+  `output_tokens`. Main's stamps ride on the first line's
+  `SpokenLineContext.replyTiming` (`SpokenReplyTiming`), only for a spoken
+  player line (a tick with `mic`), matched on the turn tag
+  (`takeLineTiming` in backseatService.ts); the renderer's two come from
+  `sendUserTick`'s `onStage` into `replyClock.stage`.
 - minecraft (bot, `brain/actionStats.js`, minecraft sessions only): a timed
   player line (`notePlayerChat`) to the say() or started world action that
   answers it (same events as the existing `reply_ms_total`, decision time,

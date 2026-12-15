@@ -26,6 +26,13 @@
  *     text token), `line_queued_ms` (first line handed to TTS),
  *     `tts_first_chunk_ms` (its first audio bytes in the renderer). `ms`
  *     minus tts_first_chunk_ms is decode and playback start.
+ *     261215 (T696), same scale: `line_sent_ms` (main pushed the first line;
+ *     app and backseat) and, backseat only, `frames_ms` (grid composite
+ *     back), `tick_sent_ms` (tick handed to IPC), `tick_received_ms` (main
+ *     got it), `llm_response_ms` (the non-streamed reply arrived). Plus
+ *     counts (VOICE_COUNT_KEYS, backseat only): `image_count`,
+ *     `image_bytes_total` (base64 chars uploaded), `input_tokens`,
+ *     `cache_read_tokens`, `output_tokens`.
  *   - minecraft, and chat on the in_game path (261126, O5): BOT_PHASE_KEYS +
  *     `busy_at_line`, timed in the bot from the player line (see below).
  *   - chat, app path only (261125, O5): CHAT_PHASE_KEYS, ms from the
@@ -93,9 +100,31 @@ export const VOICE_PHASE_KEYS = [
   'llm_first_token_ms',
   'line_queued_ms',
   'tts_first_chunk_ms',
+  // 261215 (T696): see lib/voice/replyClock.ts.
+  'frames_ms',
+  'tick_sent_ms',
+  'tick_received_ms',
+  'llm_response_ms',
+  'line_sent_ms',
 ] as const;
 export type VoicePhaseKey = (typeof VOICE_PHASE_KEYS)[number];
 export type VoicePhases = Partial<Record<VoicePhaseKey, number>>;
+
+/**
+ * 261215 (T696): voice-turn counts (Backseat): the request's images and
+ * their base64 size, and the response's token usage. Integers, not ms, so
+ * they are never clamped to REPLY_MS_MAX; anything above COUNT_MAX is junk.
+ */
+export const VOICE_COUNT_KEYS = [
+  'image_count',
+  'image_bytes_total',
+  'input_tokens',
+  'cache_read_tokens',
+  'output_tokens',
+] as const;
+export type VoiceCountKey = (typeof VOICE_COUNT_KEYS)[number];
+export type VoiceCounts = Partial<Record<VoiceCountKey, number>>;
+export const COUNT_MAX = 100_000_000;
 
 /**
  * Typed-chat phase offsets (261125, O5), ms from the chat:send handler entry
@@ -182,6 +211,8 @@ export interface ReplyLatencySample {
    * (CHAT_PHASE_KEYS) or a bot-timed turn (BOT_PHASE_KEYS).
    */
   phases?: VoicePhases | ChatPhases | BotPhases;
+  /** Voice only (261215): VOICE_COUNT_KEYS. */
+  counts?: VoiceCounts;
   /** Bot-timed turns only: what the brain was doing when the line came in. */
   busyAtLine?: BotBusyAtLine;
   /** 261213, voice 'aborted' turns only: why, and how far the reply had got. */
@@ -237,6 +268,13 @@ export function replyLatencyProps(s: ReplyLatencySample): Record<string, string 
       if (typeof v === 'number' && Number.isFinite(v) && v >= 0) props[k] = clampMs(v);
     }
   }
+  if (s.surface === 'voice' && s.counts) {
+    const counts = s.counts as Record<string, number | undefined>;
+    for (const k of VOICE_COUNT_KEYS) {
+      const v = counts[k];
+      if (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= COUNT_MAX) props[k] = v;
+    }
+  }
   if (botTimed && s.busyAtLine && (BOT_BUSY_AT_LINE as readonly string[]).includes(s.busyAtLine)) {
     props.busy_at_line = s.busyAtLine;
   }
@@ -277,6 +315,8 @@ const MsSchema = z.number().finite().min(0);
  */
 /** A bad phase drops only that phase, never the sample it rides on. */
 const PhaseSchema = z.number().finite().min(0).optional().catch(undefined);
+/** 261215: a bad count drops only that count. */
+const CountSchema = z.number().int().min(0).max(COUNT_MAX).optional().catch(undefined);
 
 const RendererSampleSchema = z.object({
   surface: z.literal('voice'),
@@ -289,6 +329,16 @@ const RendererSampleSchema = z.object({
   llm_first_token_ms: PhaseSchema,
   line_queued_ms: PhaseSchema,
   tts_first_chunk_ms: PhaseSchema,
+  frames_ms: PhaseSchema,
+  tick_sent_ms: PhaseSchema,
+  tick_received_ms: PhaseSchema,
+  llm_response_ms: PhaseSchema,
+  line_sent_ms: PhaseSchema,
+  image_count: CountSchema,
+  image_bytes_total: CountSchema,
+  input_tokens: CountSchema,
+  cache_read_tokens: CountSchema,
+  output_tokens: CountSchema,
   abort_cause: z.enum(VOICE_ABORT_CAUSES).optional().catch(undefined),
   abort_stage: z.enum(VOICE_ABORT_STAGES).optional().catch(undefined),
 });
@@ -302,6 +352,11 @@ export function sanitizeRendererReplyLatency(raw: unknown): ReplyLatencySample |
     const v = d[k];
     if (v !== undefined) phases[k] = v;
   }
+  const counts: VoiceCounts = {};
+  for (const k of VOICE_COUNT_KEYS) {
+    const v = d[k];
+    if (v !== undefined) counts[k] = v;
+  }
   return {
     surface: d.surface,
     path: d.path,
@@ -309,6 +364,7 @@ export function sanitizeRendererReplyLatency(raw: unknown): ReplyLatencySample |
     ms: d.ms,
     outcome: d.outcome,
     ...(Object.keys(phases).length ? { phases } : {}),
+    ...(Object.keys(counts).length ? { counts } : {}),
     ...(d.outcome === 'aborted' && d.abort_cause ? { abortCause: d.abort_cause } : {}),
     ...(d.outcome === 'aborted' && d.abort_stage ? { abortStage: d.abort_stage } : {}),
   };

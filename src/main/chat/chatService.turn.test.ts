@@ -992,7 +992,7 @@ describe('streamed voice turn: spoken text keeps its punctuation and carries rep
       // The trailing period SURVIVES on a call (splitReply `spoken`): it is the
       // terminal intonation, not texting formality.
       // 261123: the reply's first line also carries the turn's LLM stamps.
-      ['thanks for that.', { prev: undefined, more: true, replyTiming: { llmStartAt: expect.any(Number), firstTokenAt: expect.any(Number) } }],
+      ['thanks for that.', { prev: undefined, more: true, replyTiming: { llmStartAt: expect.any(Number), firstTokenAt: expect.any(Number), lineSentAt: expect.any(Number) } }],
       ['i got the iron.', { prev: 'thanks for that.', more: false }],
       ['want me to smelt it?', { prev: 'i got the iron.', more: false }],
     ]);
@@ -1012,6 +1012,8 @@ describe('streamed voice turn: spoken text keeps its punctuation and carries rep
     const timing = speeches[0].replyTiming!;
     expect(timing.llmStartAt).toBeGreaterThanOrEqual(before);
     expect(timing.firstTokenAt).toBeGreaterThanOrEqual(timing.llmStartAt!);
+    // 261215 (T696): the first line is pushed after its first token.
+    expect(timing.lineSentAt).toBeGreaterThanOrEqual(timing.firstTokenAt!);
     expect(speeches[1]).not.toHaveProperty('replyTiming');
   });
 
