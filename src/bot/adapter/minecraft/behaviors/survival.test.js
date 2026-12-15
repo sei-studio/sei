@@ -64,3 +64,30 @@ describe('survival drowning narration rate limit', () => {
     dispose()
   })
 })
+
+// 261215 (quality pass 85): a dig under open water commits to a lower air
+// level for its swing (waterDig.js); the reflex waits for that level.
+describe('survival drowning with a dig air commit', () => {
+  it('does not take over above the committed level, and does at it', () => {
+    const bot = makeBot()
+    bot.oxygenLevel = 8
+    bot._seiAirCommit = { floor: 5, until: Date.now() + 10_000 }
+    const dispose = startSurvival(bot, cfg())
+    bot.emit('physicsTick')
+    expect(bot._seiSurvivalActive).toBeFalsy()
+    bot.oxygenLevel = 5
+    bot.emit('physicsTick')
+    expect(bot._seiSurvivalActive).toBe(true)
+    dispose()
+  })
+
+  it('an expired commit changes nothing', () => {
+    const bot = makeBot()
+    bot.oxygenLevel = 8
+    bot._seiAirCommit = { floor: 5, until: Date.now() - 1 }
+    const dispose = startSurvival(bot, cfg())
+    bot.emit('physicsTick')
+    expect(bot._seiSurvivalActive).toBe(true)
+    dispose()
+  })
+})

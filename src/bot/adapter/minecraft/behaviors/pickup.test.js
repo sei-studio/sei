@@ -90,7 +90,7 @@ describe('pickupAction', () => {
     const { bot, goTo, walked } = makeBot([dropEntity(1, 'stick', 1, 70, 0)])
     const res = await pickupAction({}, bot, {}, deps(goTo))
     expect(walked).toEqual([])
-    expect(res).toBe('no dropped items on the ground within 16m; the nearest is 6 blocks above you at 1,70,0; get up there first')
+    expect(res).toBe('no dropped items on the ground within 16m; the nearest is 6 blocks above you at 1,70,0; get up there first (you have no dirt, cobblestone or similar blocks to build up with)')
   })
 
   it('stops when aborted', async () => {

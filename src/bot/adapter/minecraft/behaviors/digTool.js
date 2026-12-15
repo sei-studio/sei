@@ -28,7 +28,8 @@ import { droppedItemName } from '../observers/entities.js'
 import { resolveBlock, isStaleHandle } from '../observers/targeting.js'
 import { resolveTerm } from '../loose-terms.js'
 import { pickBlock } from './blockPick.js'
-import { isWaterBlock } from './air.js'
+import { isWaterBlock, isUnderwaterBlock } from './air.js'
+import { swimToDrop as realSwimToDrop, dropInWater, swimFailText } from './swimPickup.js'
 import { noHarvestToolText, noRoomText } from './toolSelect.js'
 
 // An out-of-range dig only says something about the block when she ended up
@@ -50,6 +51,19 @@ const DROP_LOOK_M = 6
 // that filled with water is searched wider.
 const DROP_LOOK_WET_M = 12
 const DROP_WALK_MS = 3000
+// 261215 (quality pass 85): a block dug high up drops its item down to the
+// ground. Neutral QA 12-14: iron ore 6 above the floor (she pillared up to
+// it) was broken 5/5 but the raw iron reached her 2/5, and the result was a
+// plain "dug iron_ore". The search measured 3D from the block, so a drop 6
+// down was out of sight; and a fall of that height takes over a second. Look
+// down the column as far as a drop can fall, and give a falling one time to
+// land before the walk.
+const DROP_FALL_LOOK_M = 24
+const DROP_FALL_WAIT_MS = 2000
+// The swim after a drop in water: short, she is usually right by it.
+const DROP_SWIM_MS = 8000
+// The swim down to a block under water that the walk could not reach.
+const UNDERWATER_SWIM_MS = 12000
 
 function isItemEntity(e) {
   return !!e && (e.name === 'item' || e.name === 'item_stack' || e.displayName === 'Item')
@@ -166,14 +180,17 @@ async function resolveTarget(args, bot) {
  * already lying there before the dig (`before`, a set of entity ids) are not
  * ours, even when their name has not decoded.
  */
-function dropsOnGround(bot, items, around, before, lookM = DROP_LOOK_M) {
+export function dropsOnGround(bot, items, around, before, lookM = DROP_LOOK_M) {
   const out = []
   if (!around) return out
   for (const e of Object.values(bot.entities ?? {})) {
     if (!isItemEntity(e) || e.isValid === false || !e.position) continue
     if (before?.has(e.id)) continue
     const d = Math.hypot(e.position.x - around.x, e.position.y - around.y, e.position.z - around.z)
-    if (d > lookM) continue
+    // Within lookM, or fallen straight down from it (within lookM flat).
+    const flat = Math.hypot(e.position.x - around.x, e.position.z - around.z)
+    const below = around.y - e.position.y
+    if (d > lookM && !(flat <= lookM && below > 0 && below <= DROP_FALL_LOOK_M)) continue
     const it = droppedItemName(e)
     // An item whose name has not decoded yet may be ours.
     if (it && !items.includes(it.name)) continue
@@ -213,6 +230,7 @@ export async function digToolAction(args, bot, config, _deps) {
   const digAction = _deps?.digAction ?? realDigAction
   const sleep = _deps?.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)))
   const stepToDrop = _deps?.stepToDrop ?? realStepToDrop
+  const swimToDrop = _deps?.swimToDrop ?? realSwimToDrop
   const signal = config?.signal
   if (signal?.aborted) return 'aborted'
   if (args?.to != null) return digAction(args, bot, config)
@@ -284,6 +302,23 @@ export async function digToolAction(args, bot, config, _deps) {
     }
   }
 
+  // 261215 (pass 85): a block on the bottom of water deeper than reach. The
+  // pathfinder does not go down into water, so the walk ends at the edge
+  // (iron under 5 water: "out of range (6.3m)" 2/2). Swim down to it; the dig
+  // sinks her onto the bottom and checks her air before the swing.
+  if (typeof r === 'string' && r.startsWith('out of range') && isUnderwaterBlock(bot, pos) && !signal?.aborted) {
+    const spot = { position: new Vec3(pos.x + 0.5, pos.y + 1.1, pos.z + 0.5) }
+    const s = await swimToDrop(bot, spot, { signal, budgetMs: UNDERWATER_SWIM_MS, arrive: () => digReachDistance(bot, pos) <= DIG_REACH - 0.5 })
+    if (s.status === 'aborted' || signal?.aborted) return 'aborted'
+    if (s.status === 'arrived') {
+      walk = 'reached'
+      r = await dig()
+      if (r === 'aborted') return 'aborted'
+    } else if (swimFailText(s.status)) {
+      r = `${r} (it is under water; swimming down to it: ${swimFailText(s.status)})`
+    }
+  }
+
   if (typeof r === 'string' && r.startsWith('out of range')) {
     // She ended up near it and still could not reach it: the next find,
     // gather or dig should pick another block.
@@ -315,7 +350,39 @@ export async function digToolAction(args, bot, config, _deps) {
   } catch {}
   const lookM = wetDig ? DROP_LOOK_WET_M : DROP_LOOK_M
   let lying = got === 0 ? dropsOnGround(bot, items, pos, itemsBefore, lookM) : []
-  if (got === 0 && lying.length && !signal?.aborted) {
+  // A drop still falling: wait for it to land so the walk goes to where it
+  // ends up, not where it is passing through. (One in water is swum after
+  // at once, below: it keeps rising for seconds.)
+  if (got === 0 && lying.length && !signal?.aborted && !dropInWater(bot, lying[0].position)) {
+    const until = Date.now() + DROP_FALL_WAIT_MS
+    let last = lying[0].position.clone ? lying[0].position.clone() : { ...lying[0].position }
+    while (Date.now() < until && !signal?.aborted) {
+      await sleep(DROP_POLL_MS * 2)
+      got = gainOf(before, bot, items)
+      if (got > 0) break
+      const ep = lying[0].position
+      if (lying[0].isValid === false || !ep) break
+      if (Math.abs(ep.y - last.y) < 0.05 && Math.hypot(ep.x - last.x, ep.z - last.z) < 0.05) break
+      last = ep.clone ? ep.clone() : { ...ep }
+    }
+    if (signal?.aborted) return 'aborted'
+    lying = got === 0 ? dropsOnGround(bot, items, pos, itemsBefore, lookM) : []
+  }
+  if (got === 0 && lying.length && !signal?.aborted && dropInWater(bot, lying[0].position)) {
+    // 261215 (pass 85): a drop in water (the dug cell filled, or it fell in)
+    // rises slowly; the pathfinder does not swim down to it. Swim to it.
+    // pass84 dug iron under 2-3 water 3/4 but the raw iron reached her 1/4.
+    await swimToDrop(bot, lying[0], { signal, budgetMs: DROP_SWIM_MS })
+    if (signal?.aborted) return 'aborted'
+    const until = Date.now() + DROP_WAIT_MS / 2
+    got = gainOf(before, bot, items)
+    while (got === 0 && Date.now() < until && !signal?.aborted) {
+      await sleep(DROP_POLL_MS)
+      got = gainOf(before, bot, items)
+    }
+    if (signal?.aborted) return 'aborted'
+    lying = got === 0 ? dropsOnGround(bot, items, pos, itemsBefore, lookM) : []
+  } else if (got === 0 && lying.length && !signal?.aborted) {
     const ep = lying[0].position
     await goTo(bot, Math.floor(ep.x), Math.floor(ep.y), Math.floor(ep.z), 1, DROP_WALK_MS, signal, dropWalkOpts(name))
     if (signal?.aborted) return 'aborted'
@@ -347,5 +414,7 @@ export async function digToolAction(args, bot, config, _deps) {
   if (r.includes('(pickup walk did not reach)')) {
     return `${base}, but the ${what} it dropped did not reach your inventory`
   }
-  return base
+  // 261215 (pass 85): nothing reached the bag and no drop is in sight: say
+  // so, instead of a "dug" that reads as if she has it.
+  return `${base}, but no ${what} reached your inventory and you cannot see where it went`
 }

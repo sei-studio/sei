@@ -40,7 +40,7 @@
 import pkg from 'mineflayer-pathfinder'
 import { Vec3 } from 'vec3'
 import { HOSTILE_MOBS } from './hostiles.js'
-import { airToLeave, findBreathPath, breathPathSideways, breathSteer } from './air.js'
+import { airToLeave, findBreathPath, breathPathSideways, breathSteer, airCommitFloor } from './air.js'
 import { startPowderSnowEscape } from './powderSnow.js'
 const { goals } = pkg
 
@@ -209,6 +209,10 @@ export function startSurvival(bot, config, { logger = null } = {}) {
   // more when the way out goes sideways (a ceiling over her), so she leaves
   // a flooded cave while she still has the air to get out.
   function leaveAt(pos, oxy) {
+    // 261215 (pass 85): a dig under open water committed to a lower level
+    // for its swing (waterDig.js); the swing's own air stop still runs.
+    const commit = airCommitFloor(bot)
+    if (commit != null) return Math.min(TH.oxygen_flee_enter, commit)
     if (oxy <= TH.oxygen_flee_enter || oxy >= 20) return TH.oxygen_flee_enter
     const need = airToLeave(bot)
     return breathPathSideways(bot._seiBreathCache?.path, pos) ? Math.max(TH.oxygen_flee_enter, need) : TH.oxygen_flee_enter

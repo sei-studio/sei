@@ -238,3 +238,39 @@ describe('digToolAction by name picks like find (261129)', () => {
     expect(digAction.mock.calls[0][0]).toMatchObject({ x: 3, y: 65, z: 0 })
   })
 })
+
+// 261215 (quality pass 85): iron ore 6 above the floor broken 5/5, the raw
+// iron collected 2/5, and the result a plain "dug iron_ore".
+describe('digToolAction: a drop that falls far (pass 85)', () => {
+  it('finds a drop that fell 6 blocks and walks to it', async () => {
+    const bot = makeBot({ at: new Vec3(0.5, 75, 0.5), blocks: { '1,77,0': 'stone' } })
+    const digAction = vi.fn(async () => {
+      bot.entities[7] = { id: 7, name: 'item', position: new Vec3(1.5, 65, 0.5), metadata: [] }
+      return 'dug stone'
+    })
+    const goTo = vi.fn(async () => { delete bot.entities[7]; bot._give('cobblestone', 1); return 'reached' })
+    const r = await digToolAction({ x: 1, y: 77, z: 0 }, bot, {}, { goTo, digAction, sleep: noSleep, stepToDrop: async () => {} })
+    expect(goTo).toHaveBeenCalledTimes(1)
+    expect(goTo.mock.calls[0].slice(1, 4)).toEqual([1, 65, 0])
+    expect(r).toBe('dug stone; 1 cobblestone reached your inventory (you have 1 now)')
+  })
+
+  it('says so when no drop reached the inventory and none is in sight', async () => {
+    const bot = makeBot({ blocks: { '2,65,0': 'stone' } })
+    const digAction = vi.fn(async () => 'dug stone')
+    const r = await digToolAction({ x: 2, y: 65, z: 0 }, bot, {}, { goTo: vi.fn(), digAction, sleep: noSleep })
+    expect(r).toBe('dug stone, but no cobblestone reached your inventory and you cannot see where it went')
+  })
+
+  it('does not count a drop far off to the side as fallen from it', async () => {
+    const bot = makeBot({ blocks: { '2,65,0': 'stone' } })
+    const digAction = vi.fn(async () => {
+      bot.entities[7] = { id: 7, name: 'item', position: new Vec3(12.5, 55, 0.5), metadata: [] }
+      return 'dug stone'
+    })
+    const goTo = vi.fn(async () => 'reached')
+    const r = await digToolAction({ x: 2, y: 65, z: 0 }, bot, {}, { goTo, digAction, sleep: noSleep })
+    expect(goTo).not.toHaveBeenCalled()
+    expect(r).toMatch(/no cobblestone reached your inventory/)
+  })
+})

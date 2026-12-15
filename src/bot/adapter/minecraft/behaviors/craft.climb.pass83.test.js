@@ -9,7 +9,11 @@ import { createRequire } from 'module'
 const order = []
 vi.mock('./pathfind.js', () => ({ goTo: vi.fn(async () => { order.push('goTo'); return 'reached' }) }))
 vi.mock('./place.js', () => ({ placeBlockAction: vi.fn(async () => 'placed crafting_table') }))
-vi.mock('./climbOut.js', () => ({ climbOut: vi.fn(async () => { order.push('climbOut'); return { status: 'climbed', depth: 2, how: 'pillar', exit: true } }) }))
+vi.mock('./climbOut.js', () => ({
+  MIN_PIT_DEPTH: 2,
+  climbOut: vi.fn(async () => { order.push('climbOut'); return { status: 'climbed', depth: 2, how: 'pillar', exit: true } }),
+  escapeUp: vi.fn(async () => { order.push('escapeUp'); return { status: 'not_in_pit' } }),
+}))
 
 const { craftAction } = await import('./craft.js')
 const { goTo } = await import('./pathfind.js')
