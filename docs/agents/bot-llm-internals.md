@@ -392,6 +392,23 @@ backport points materials at pc/26.2, whose numeric item ids do not match 26.3
 (the pickaxe row named minecart and harness items, so every tool dug at hand
 speed), and minecraft-data 3.114 has every copper tool at speed 1 instead of 5.
 
+**No walk left running, and placeBlock checks what landed (261215, pass
+86).** mineflayer-pathfinder's `goto()` rejects on a noPath plan but keeps
+the goal and the partial path to the closest node, so after a goTo that came
+back cant_reach she kept walking (towering with dirt, re-equipping it each
+step) while other actions ran. A crafting_table placeBlock then put the dirt
+down and said "placed crafting_table", and craft furnace failed "not in reach"
+three times. `goTo` now calls `releaseOwnGoal` on every result that is not
+reached (only its own goal, plus a flee's saved copy of it). `place.js` holds
+the item right before each try (`holdForPlace`) and fails when the hand will
+not take it; `verifyPlaced` refuses a block that is not the item's own
+(`isBlockOf`: wall forms count) and says what went down instead; the scaffold
+jump-place never fires with another item in hand. craft's carried-table path
+walks to a placed table out of reach (`reachPlacedTable`) or names what the
+spot holds, and an identical refusal for the same item within 60s says it is a
+repeat (`noteRepeatedCraftFail`). Repro: `scripts/quality-eval/pass86-repro.mjs`
+(zombie_goal_* cases). Tests: `place.pass86.test.js`.
+
 **Where things are, in words (261114, pass 55).** She used to read raw
 coordinates out in chat ("already got one down at 174,70,-2 lol", "found iron
 at 206,66,0"), because the numbers were the only location she had. Every
