@@ -61,6 +61,8 @@ import { createSwitchDwell, isBigChange, switchDwellFor } from './switchDwell';
 import { burstCapClass, burstIsBig, createEventLooks, type EventLookInfo, type EventLookReason } from './eventLooks';
 import { USER_ANCHOR_MAX_AGE_MS, userGridAnchor, userTickGrid } from './gridPick';
 import { createPlayerFloor, playheadHoldMs, screenLineGivesWay } from './playerFloor';
+import { createAnswerHold, type HeldMoment } from './answerHold';
+import { answerLeftMs } from './answerProbe';
 import {
   captureSourceKind,
   CaptureStartError,
@@ -686,7 +688,14 @@ export async function startCapture(
     // 261213: a hard cut is an event, and main lets events through on the
     // base gap (eventGate.ts), so only an ordinary switch waits out the
     // quiet backoff. 261213c: so does a big change on the full dwell.
-    const gapLeft = floor.holding()
+    // 261215 (QA8): and while her answer has too long left for the line to be
+    // heard in time, as long as the switch is still news.
+    const answerBlocks = !floor.holding() && answerHold.blocksLook();
+    if (answerBlocks && Date.now() - changeAt >= SWITCH_DWELL_MS + EVENT_DEFER_MAX_MS) {
+      console.log('[backseat] switch look skipped: it is no longer news by the end of her answer');
+      return;
+    }
+    const gapLeft = floor.holding() || answerBlocks
       ? PLAYER_HOLD_RECHECK_MS
       : (fast || big ? eventGapAfter(true, lastLineKindLocal) : MIN_SPEAK_GAP_MS + quietExtra) - (Date.now() - lastSpokeLocalAt);
     if (gapLeft > 0) {
@@ -964,6 +973,7 @@ export async function startCapture(
       transcript?: string;
       mic?: { ttsGapMs: number | null; shareVoice?: boolean | null };
       lineId?: string;
+      followUpS?: number;
     } = {},
   ): Promise<BackseatTickOutcome | undefined> => {
     if (stopped) return undefined;
@@ -1042,6 +1052,10 @@ export async function startCapture(
         source_stalls_per_min: t ? perMin(t.sourceStalls ?? 0) : 0,
         source_stall_max_ms: t?.sourceStallMaxMs ?? 0,
         source_resizes: t?.sourceResizes ?? 0,
+        // 261215 (QA8): looks held or skipped behind her answer (answerHold.ts).
+        answer_looks_skipped: answerCounts.skipped,
+        answer_looks_held: answerCounts.held,
+        answer_follow_ups: answerCounts.followUps,
       });
     } catch {
       /* analytics is never load-bearing */
@@ -1144,6 +1158,28 @@ export async function startCapture(
   /** 261213: one event look (eventLooks.ts decides when). */
   const eventLook = (reason: EventLookReason, eventAt: number, info: EventLookInfo): boolean => {
     if (paused || stopped) return false;
+    // 261215 (QA8): her answer to the player has too long left for a line
+    // from this look to be heard before it goes stale (answerHold.ts). A
+    // banner is held for one look right after the answer; anything else is
+    // not looked at (its line would have been dropped unheard). Either way
+    // the burst is dealt with, so it still starts a coalescing window.
+    const verdict = answerHold.defer(reason, eventAt, info);
+    if (verdict !== 'look') {
+      if (verdict === 'held') answerCounts.held++;
+      else answerCounts.skipped++;
+      return true;
+    }
+    takeEventLook(reason, eventAt, info, null);
+    return true;
+  };
+  /** An event look, or (`followUp`) the one look after her answer at a
+   *  banner that landed during it (answerHold.ts). */
+  const takeEventLook = (
+    reason: EventLookReason,
+    eventAt: number,
+    info: EventLookInfo,
+    followUp: { moment: HeldMoment; agoMs: number } | null,
+  ): void => {
     void (async () => {
       // On a gain jolt the transcript is literally what the loud thing said.
       const { grid, transcript } = await look(null, true);
@@ -1156,7 +1192,8 @@ export async function startCapture(
       // 261213c: look again once they are done (eventLooks.refused).
       if (floor.holding()) {
         console.log(`[backseat] ${reason} look waits: the player started talking`);
-        eventLooks.refused();
+        if (followUp) answerHold.retry(followUp.moment);
+        else eventLooks.refused();
         return;
       }
       const outcome = await sendTick('jolt', grid, {
@@ -1168,6 +1205,8 @@ export async function startCapture(
         // event in main too (eventGate.eventCapClass).
         ...(reason === 'hud' && info.gain ? { eventGain: true } : {}),
         ...(grid.nowUrl ? { gridNow: grid.nowUrl } : {}),
+        // 261215 (QA8): how long ago the held moment was (BackseatTick.followUpS).
+        ...(followUp ? { followUpS: Math.round((Date.now() - followUp.moment.eventAt) / 100) / 10 } : {}),
       });
       const doneAt = Date.now();
       if (outcome === 'spoke') {
@@ -1179,7 +1218,10 @@ export async function startCapture(
         smallHudLooks.push(doneAt);
       }
       // 261213b: deferred, not lost (eventLooks.ts).
-      if (outcome === 'busy') eventLooks.refused();
+      if (outcome === 'busy') {
+        if (followUp) answerHold.retry(followUp.moment);
+        else eventLooks.refused();
+      }
       // 261213c: nothing worth saying about what appeared there (a subtitle,
       // a pickup toast): the HUD arm leaves that region alone for a while.
       // 261213e: not after a banner look. A banner may pass now when nothing
@@ -1189,8 +1231,28 @@ export async function startCapture(
         worker.postMessage({ type: 'hud-routine', blocks: info.blocks });
       }
     })();
-    return true;
   };
+  /** 261215 (QA8): see answerHold.ts. */
+  const answerCounts = { skipped: 0, held: 0, followUps: 0 };
+  const answerHold = createAnswerHold({
+    answerLeftMs: () => answerLeftMs(characterId),
+    lastUserLineAt: () => floor.lastUserLineAt(),
+    playerHolding: () => floor.holding(),
+    // Main's gap for a big event after her last line, and its cap for a banner.
+    gapLeftMs: () => {
+      const t = Date.now();
+      return Math.max(
+        eventGapAfter(true, lastLineKindLocal) - (t - lastSpokeLocalAt),
+        eventCapWaitMs(eventSpokeLocal, t, 'banner'),
+      );
+    },
+    onFollowUp: (moment, agoMs) => {
+      if (paused || stopped) return;
+      answerCounts.followUps++;
+      takeEventLook(moment.reason, moment.eventAt, moment.info, { moment, agoMs });
+    },
+    log: (line) => console.log(`[backseat] ${line}`),
+  });
   const eventLooks = createEventLooks({
     onLook: eventLook,
     // Main's base gap for events, mirrored: the look waits it out instead of
@@ -1244,6 +1306,11 @@ export async function startCapture(
       // is a fresh draw anyway, and this one would only talk over them.
       if (floor.holding()) {
         console.log('[backseat] idle look skipped: the player is talking');
+        return;
+      }
+      // 261215 (QA8): its line could only play after her answer, stale.
+      if (answerHold.blocksLook()) {
+        console.log('[backseat] idle look skipped: her answer has too long left');
         return;
       }
       idleBusy = true;
@@ -1346,6 +1413,80 @@ export async function startCapture(
     else void sei.backseatEnd(characterId, 'capture_lost').catch(() => {});
   });
 
+  /** The player's line, sent (sendUserTick, which brackets it for answerHold). */
+  const sendUserTickInner = async (
+    text: string,
+    mic: { ttsGapMs: number | null; t0: number; t1: number } | undefined,
+    lineId: string | undefined,
+    stage: (st: 'frames' | 'sent') => void,
+  ): Promise<boolean> => {
+    // 261213 (QA R1): the grid is composited NOW, so its newest frame is
+    // the screen as they finish. Its oldest frame reaches back to when they
+    // started (the utterance's own start on voice, the first keystroke when
+    // typed), as history the prompt names as such.
+    const anchorAt = userGridAnchor(mic, userAnchorAt, Date.now());
+    userAnchorAt = null;
+    // What the game said around the moment they reacted to. 261213 (R7):
+    // not waited for when the screen transcript already covers the end of
+    // their utterance, and never longer than USER_STT_FLUSH_WAIT_MS; it runs
+    // alongside the composite rather than ahead of it.
+    const flushMs = mic && stt.judgedThrough() >= mic.t1 ? 0 : USER_STT_FLUSH_WAIT_MS;
+    const [grid, transcript] = await Promise.all([
+      composite(anchorAt, null, true).then((g) => {
+        stage('frames');
+        return g;
+      }),
+      (async (): Promise<string | undefined> => {
+        try {
+          return (await stt.tickTranscript(flushMs)) || undefined;
+        } catch {
+          return undefined;
+        }
+      })(),
+    ]);
+    worker.postMessage({ type: 'unpin' });
+    // 261213e (QA5 must-fix 1): never drop the player's line. A source that
+    // repaints only on change used to leave the composite empty here, and
+    // the question was silently never sent (useVoiceStore ignores the
+    // result). The last grid stands in while recent; otherwise the turn
+    // goes up with no picture and main says so in the note.
+    const sendGrid: Grid =
+      userTickGrid(grid, lastGrid, Date.now()) ??
+      { dataUrl: '', smallUrl: '', capturedAt: Date.now(), ages: [], dropped: 0 };
+    if (!grid) {
+      console.warn(
+        `[backseat] user tick: no fresh grid, sending ${sendGrid.dataUrl ? `the last one (${Date.now() - sendGrid.capturedAt}ms old)` : 'without a picture'}`,
+      );
+    }
+    // 260925 act: after the flush above, the screen transcript covers the
+    // utterance, so main can tell a "yes" said over the shared window's own
+    // speech from the player's.
+    const micInfo = mic
+      ? {
+          ttsGapMs: mic.ttsGapMs,
+          shareVoice: shareVoiceDuring(
+            {
+              envelope: echoEnv.filter((s) => s.t >= mic.t0 - SHARE_VOICE_LEAD_MS && s.t <= mic.t1),
+              transcript: stt.textAround(mic.t0 - SHARE_VOICE_LEAD_MS, mic.t1),
+              judgedThrough: stt.judgedThrough(),
+            },
+            mic.t0,
+            mic.t1,
+          ),
+        }
+      : undefined;
+    if (stopped) return false;
+    stage('sent');
+    const out = await sendTick('user', sendGrid, {
+      text,
+      ...(sendGrid.nowUrl ? { gridNow: sendGrid.nowUrl } : {}),
+      transcript,
+      ...(micInfo ? { mic: micInfo } : {}),
+      ...(lineId ? { lineId } : {}),
+    });
+    return out !== 'failed';
+  };
+
   const handle: CaptureHandle = {
     stream,
     retry: opened.retry,
@@ -1358,6 +1499,7 @@ export async function startCapture(
       sendPerf('end');
       switchDwell.cancel();
       eventLooks.cancel();
+      answerHold.cancel();
       window.clearTimeout(switchDeferTimer);
       window.clearTimeout(idleTimer);
       window.clearTimeout(startTimer);
@@ -1392,6 +1534,7 @@ export async function startCapture(
         userAnchorAt = null;
         worker.postMessage({ type: 'unpin' });
         eventLooks.cancel();
+        answerHold.cancel();
         switchDwell.cancel();
         window.clearTimeout(switchDeferTimer);
       }
@@ -1428,71 +1571,17 @@ export async function startCapture(
       // dropped before it plays (staleGate), so this line is answered first.
       floor.noteUserLine();
       eventLooks.cancel();
-      // 261213 (QA R1): the grid is composited NOW, so its newest frame is
-      // the screen as they finish. Its oldest frame reaches back to when they
-      // started (the utterance's own start on voice, the first keystroke when
-      // typed), as history the prompt names as such.
-      const anchorAt = userGridAnchor(mic, userAnchorAt, Date.now());
-      userAnchorAt = null;
-      // What the game said around the moment they reacted to. 261213 (R7):
-      // not waited for when the screen transcript already covers the end of
-      // their utterance, and never longer than USER_STT_FLUSH_WAIT_MS; it runs
-      // alongside the composite rather than ahead of it.
-      const flushMs = mic && stt.judgedThrough() >= mic.t1 ? 0 : USER_STT_FLUSH_WAIT_MS;
-      const [grid, transcript] = await Promise.all([
-        composite(anchorAt, null, true).then((g) => {
-          stage('frames');
-          return g;
-        }),
-        (async (): Promise<string | undefined> => {
-          try {
-            return (await stt.tickTranscript(flushMs)) || undefined;
-          } catch {
-            return undefined;
-          }
-        })(),
-      ]);
-      worker.postMessage({ type: 'unpin' });
-      // 261213e (QA5 must-fix 1): never drop the player's line. A source that
-      // repaints only on change used to leave the composite empty here, and
-      // the question was silently never sent (useVoiceStore ignores the
-      // result). The last grid stands in while recent; otherwise the turn
-      // goes up with no picture and main says so in the note.
-      const sendGrid: Grid =
-        userTickGrid(grid, lastGrid, Date.now()) ??
-        { dataUrl: '', smallUrl: '', capturedAt: Date.now(), ages: [], dropped: 0 };
-      if (!grid) {
-        console.warn(
-          `[backseat] user tick: no fresh grid, sending ${sendGrid.dataUrl ? `the last one (${Date.now() - sendGrid.capturedAt}ms old)` : 'without a picture'}`,
-        );
+      // 261215 (QA8): their line wins over a moment held from her last
+      // answer, and screen looks wait while this one is being answered.
+      answerHold.cancel();
+      answerHold.userTurnStarted();
+      let sent = false;
+      try {
+        sent = await sendUserTickInner(text, mic, lineId, stage);
+        return sent;
+      } finally {
+        answerHold.userTurnEnded(sent);
       }
-      // 260925 act: after the flush above, the screen transcript covers the
-      // utterance, so main can tell a "yes" said over the shared window's own
-      // speech from the player's.
-      const micInfo = mic
-        ? {
-            ttsGapMs: mic.ttsGapMs,
-            shareVoice: shareVoiceDuring(
-              {
-                envelope: echoEnv.filter((s) => s.t >= mic.t0 - SHARE_VOICE_LEAD_MS && s.t <= mic.t1),
-                transcript: stt.textAround(mic.t0 - SHARE_VOICE_LEAD_MS, mic.t1),
-                judgedThrough: stt.judgedThrough(),
-              },
-              mic.t0,
-              mic.t1,
-            ),
-          }
-        : undefined;
-      if (stopped) return false;
-      stage('sent');
-      const out = await sendTick('user', sendGrid, {
-        text,
-        ...(sendGrid.nowUrl ? { gridNow: sendGrid.nowUrl } : {}),
-        transcript,
-        ...(micInfo ? { mic: micInfo } : {}),
-        ...(lineId ? { lineId } : {}),
-      });
-      return out !== 'failed';
     },
     setPlayerSpeaking: (on: boolean) => floor.setSpeaking(on),
     lastUserLineAt: () => floor.lastUserLineAt(),

@@ -50,6 +50,13 @@ export interface BackseatPerfSample {
   source_stalls_per_min: number;
   source_stall_max_ms: number;
   source_resizes: number;
+  /** 261215 (QA8): event looks not taken because her answer to the player
+   *  had too long left for their line to be heard in time, banners held for
+   *  after the answer instead, and the follow-up looks taken for them
+   *  (renderer answerHold.ts). Counts over the window. */
+  answer_looks_skipped: number;
+  answer_looks_held: number;
+  answer_follow_ups: number;
 }
 
 const PHASES = new Set<BackseatPerfPhase>(['start', 'first_minute', 'end']);
@@ -83,6 +90,9 @@ export function sanitizeBackseatPerf(raw: unknown): BackseatPerfSample | null {
     source_stalls_per_min: n('source_stalls_per_min', 10_000),
     source_stall_max_ms: n('source_stall_max_ms', 86_400_000),
     source_resizes: n('source_resizes', 100_000),
+    answer_looks_skipped: n('answer_looks_skipped', 100_000),
+    answer_looks_held: n('answer_looks_held', 100_000),
+    answer_follow_ups: n('answer_follow_ups', 100_000),
   };
 }
 

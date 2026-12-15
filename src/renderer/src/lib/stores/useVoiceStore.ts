@@ -49,6 +49,7 @@ import { useDataStore } from './useDataStore';
 import { useBackseatStore, backseatCapture } from './useBackseatStore';
 import { backseatReasonForCallEnd, type CallEndReason } from '@shared/callEndReasons';
 import { createStaleGate } from '../backseat/staleGate';
+import { setAnswerProbe } from '../backseat/answerProbe';
 import { voicePitchRate } from '@shared/voicePitch';
 import type { VoiceTtsNoticePush } from '@shared/ipc';
 import type { FishFailureReason } from '@shared/fishVoices';
@@ -240,6 +241,9 @@ interface VoiceState {
 /** Non-reactive session internals (torn down in endCall). */
 let dictation: Dictation | null = null;
 let queue: AudioQueue | null = null;
+// 261215 (backseat QA8): the capture controller holds a screen look while
+// her answer to the player still has long to play (answerHold.ts).
+setAnswerProbe((characterId) => queue?.answerLeftMs(characterId) ?? null);
 
 /**
  * Echo gate (260807) — see voice/echoGate.ts for the full story. Two

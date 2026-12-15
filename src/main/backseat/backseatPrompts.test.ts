@@ -744,3 +744,32 @@ describe("tickNote: the player's name on screen is them (261214, QA6 fix-next 5)
     expect(playerNameNote('Ouen')).not.toMatch(/[—–]/);
   });
 });
+
+describe('follow-up look after her answer (261215, QA8 item 1)', () => {
+  const base = { secondsSinceLastLine: 12, sourceName: 'Game', playerName: 'Ouen' } as const;
+  const note = tickNote({ ...base, kind: 'jolt', joltReason: 'hud', eventBig: true, followUpS: 12.4, nowImage: true });
+
+  it('says the banner came while she was answering, and that the images are the screen now', () => {
+    expect(note).toContain('about 12 seconds ago, while you were answering them');
+    expect(note).toContain('across the middle of their screen');
+    expect(note).toContain('These images are their screen now, not that moment.');
+  });
+
+  it('lets her pass when the moment is over, instead of always giving a banner a line', () => {
+    expect(note).toContain('If it is over and nothing of it is left');
+    expect(note).toContain('reply with exactly (silence)');
+    expect(note).not.toContain('always gets a line');
+  });
+
+  it('keeps the name rule and ends on the length rule, plain text', () => {
+    expect(note).toContain('Ouen is the person you are talking to');
+    expect(note.endsWith(`${LINE_LENGTH_REMINDER}]`)).toBe(true);
+    expect(note).not.toMatch(/[—–]|--/);
+  });
+
+  it('an ordinary banner look is unchanged', () => {
+    const plain = tickNote({ ...base, kind: 'jolt', joltReason: 'hud', eventBig: true });
+    expect(plain).not.toContain('while you were answering');
+    expect(plain).toContain('always gets a line');
+  });
+});

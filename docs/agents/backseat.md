@@ -1107,6 +1107,41 @@ The design and its measurements are committed at
       landlord / rent message) is still read aloud on both arms; no rule
       about personal messages exists in `backseatPrompts.ts`. Needs a prompt
       change with model budget.
+  - 261215 (QA8 fix round, branch fix/backseat-next):
+    - A look behind her answer is held, not written and dropped
+      (`renderer/lib/backseat/answerHold.ts`). Before an event look,
+      `defer` asks whether its line could start before
+      `QUEUED_LINE_MAX_AGE_MS`: not while the player's line is still being
+      answered (from `sendUserTick` until the answer shows in the audio
+      queue, at most `ANSWER_PENDING_MAX_MS`), nor while the answer has
+      `ANSWER_DEFER_LEFT_MS` (5 s) or more left (`AudioQueue.answerLeftMs`:
+      the playing clip's element, queued parts estimated from their text at
+      `SPEECH_MS_PER_CHAR`; reached through `answerProbe.ts`, which the
+      voice store registers). Then a banner burst (`burstCapClass`
+      'banner', loud or not) is HELD and anything else is skipped with no
+      model call. One held moment at most (more banners fold in); about
+      `FOLLOW_UP_LEAD_MS` (2.5 s) before the answer ends one fresh look is
+      taken with `BackseatTick.followUpS`, whose note says the thing came
+      while she was answering, that the images are the screen now, and lets
+      her pass with (silence) when it is over. Never after the player spoke
+      since the moment (their line also cancels it), waits while they hold
+      the floor, let go past `FOLLOW_UP_MAX_AGE_MS` (20 s). Idle looks are
+      skipped and switch looks deferred (while still news) behind an answer
+      the same way. A loud moment with no banner gets no follow-up: nothing
+      of a sound is left on screen for a later look, and a shooter has one
+      during almost every answer. Analytics: `backseat_perf`
+      `answer_looks_skipped / answer_looks_held / answer_follow_ups`,
+      `backseat_ended` `event_follow_ups / event_follow_up_lines`.
+    - Found while wiring it: main's `backseat:tick` IPC answers every tick
+      except 'start' fire and forget (returns undefined), so in the app the
+      renderer never sees 'busy' / 'spoke' / 'silent' for event looks:
+      `eventLooks.refused()`, the event-cap mirror (`eventSpokeLocal`), the
+      small HUD cap and the `hud-routine` marking only run in the QA
+      harness, which awaits `handleTick`. `answerHold` does not rely on the
+      outcome: the follow-up waits out the mirrored speak gap and banner cap
+      before it is taken (its busy retry only runs where outcomes exist).
+      Not changed here (typed lines await `sendUserTick`, so awaiting the
+      turn needs care).
 
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.

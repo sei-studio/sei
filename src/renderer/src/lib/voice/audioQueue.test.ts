@@ -13,7 +13,7 @@
  * 260731 also covers the pitch bus lifecycle — see the second describe.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createAudioQueue } from './audioQueue';
+import { createAudioQueue, estimateSpeechMs } from './audioQueue';
 import { createSentenceTts } from './sentenceTts';
 
 class FakeAudio {
@@ -867,5 +867,73 @@ describe('audioQueue: asked again when the audio is ready (261214b, QA7)', () =>
     h.fail();
     expect(done).toHaveBeenCalledExactlyOnceWith(false);
     expect(said(onSpeak).at(-1)).toBe('next one.');
+  });
+});
+
+describe('audioQueue answerLeftMs (261215, backseat QA8)', () => {
+  type El = FakeAudio & { currentTime?: number; duration?: number };
+  function clip(
+    q: ReturnType<typeof createAudioQueue>,
+    text: string,
+    opts: { unprompted?: boolean; id?: string; bytes?: boolean; turn?: string } = {},
+  ) {
+    const h = q.enqueueStream(opts.id ?? 'sui', text, 1, {
+      blob: true,
+      turn: opts.turn ?? 'A',
+      ...(opts.unprompted ? { unprompted: true } : {}),
+    });
+    if (opts.bytes !== false) {
+      h.push(new ArrayBuffer(8));
+      h.end();
+    }
+    return h;
+  }
+
+  it('is null with nothing queued, and for a remark she made on her own', () => {
+    const q = createAudioQueue(vi.fn());
+    expect(q.answerLeftMs('sui')).toBeNull();
+    clip(q, 'nice view up there.', { unprompted: true });
+    expect(q.answerLeftMs('sui')).toBeNull();
+  });
+
+  it('a playing answer: what its element has left', () => {
+    const q = createAudioQueue(vi.fn());
+    clip(q, 'The vault is on the right side, past the wall with the gap in the middle.');
+    const el = FakeAudio.instances.at(-1)! as El;
+    el.duration = 11;
+    el.currentTime = 3;
+    expect(q.answerLeftMs('sui')).toBe(8_000);
+    expect(q.answerLeftMs('lyra')).toBeNull();
+  });
+
+  it('counts queued answer parts from their text, and the clips ahead of the last one', () => {
+    const q = createAudioQueue(vi.fn());
+    clip(q, 'First part.');
+    const el = FakeAudio.instances.at(-1)! as El;
+    el.duration = 2;
+    el.currentTime = 1;
+    const second = 'Second part of the answer, still to come.';
+    clip(q, second, { bytes: false });
+    expect(q.answerLeftMs('sui')).toBe(1_000 + estimateSpeechMs(second));
+    // A remark queued after the answer does not extend it.
+    clip(q, 'ooh.', { unprompted: true, turn: 'B' });
+    expect(q.answerLeftMs('sui')).toBe(1_000 + estimateSpeechMs(second));
+  });
+
+  it('an answer waiting for its audio is estimated from its text', () => {
+    const q = createAudioQueue(vi.fn());
+    const text = 'Go round the top, the guard there is looking the other way.';
+    clip(q, text, { bytes: false });
+    expect(q.answerLeftMs('sui')).toBe(estimateSpeechMs(text));
+  });
+
+  it('goes back to null when the answer ends or is cleared', () => {
+    const q = createAudioQueue(vi.fn());
+    clip(q, 'Short answer.');
+    FakeAudio.instances.at(-1)!.dispatch('ended');
+    expect(q.answerLeftMs('sui')).toBeNull();
+    clip(q, 'Another answer.');
+    q.clear();
+    expect(q.answerLeftMs('sui')).toBeNull();
   });
 });

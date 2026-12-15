@@ -843,6 +843,12 @@ export interface BackseatTick {
    *  death seen as a bang plus a small corner change used to wait 8 s and
    *  queue behind the small HUD allowance. */
   eventGain?: boolean;
+  /** 261215 (QA8): on a 'hud' jolt, this look follows up a banner that
+   *  landed this many seconds ago while she was answering the player
+   *  (renderer answerHold.ts). Her answer is never cut, so the moment was
+   *  held until it was nearly over; the look is fresh and the note lets her
+   *  pass when the moment is gone. */
+  followUpS?: number;
   /** 261213b: on an event tick, when the event was seen (the newest trigger
    *  of the burst, or the cut). Main uses it to tell a tick that has to wait
    *  ('busy') from one the line already being written covers: that line's

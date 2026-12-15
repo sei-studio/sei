@@ -113,6 +113,16 @@ export interface AudioQueue {
   ): TtsStreamHandle;
   /** True while a clip is playing (or queued clips remain). */
   speaking(): boolean;
+  /**
+   * 261215 (backseat QA8): about how long until `characterId`'s answer to the
+   * player has finished playing, in ms: the clip at the playhead plus every
+   * queued clip up to and including that speaker's last clip that is not
+   * `unprompted`. Null when no such clip is playing or queued. A clip whose
+   * length is not known yet (still being synthesized or streamed) is
+   * estimated from its text (estimateSpeechMs). Backseat uses it to hold a
+   * screen look that could only be heard after the line went stale.
+   */
+  answerLeftMs(characterId: string): number | null;
   /** Barge-in: stop playback and drop everything queued; queue stays usable. */
   clear(): void;
   /**
@@ -197,6 +207,14 @@ export const CUT_IN_FADE_MS = 180;
 /** Longest a playhead hold (opts.stale returning a number) may last. */
 export const PLAYHEAD_HOLD_MAX_MS = 1_000;
 
+/** 261215: about how long a line takes to say, per character of text. The
+ *  QA8 answers ran 66-72 ms a character (a 155-character answer in 11.2 s). */
+export const SPEECH_MS_PER_CHAR = 65;
+/** A clip's length before its audio is here, from its text (answerLeftMs). */
+export function estimateSpeechMs(text: string | undefined): number {
+  return Math.max(600, (text?.trim().length ?? 0) * SPEECH_MS_PER_CHAR);
+}
+
 const canStreamMpeg = (): boolean =>
   typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported('audio/mpeg');
 
@@ -269,6 +287,9 @@ export function createAudioQueue(
   /** Who is speaking the current clip, for which turn, and whether she said
    *  it unprompted (cut-in). */
   let currentMeta: { characterId: string; turn?: string; unprompted: boolean } | null = null;
+  /** 261215: the item at the playhead, of either kind, for answerLeftMs.
+   *  `exact`: its element holds the whole clip, so its duration is final. */
+  let currentInfo: { characterId: string; text?: string; unprompted: boolean; exact: boolean } | null = null;
   /** A cut-in waiting for the current clip to have played long enough. */
   let cutTimer: ReturnType<typeof setTimeout> | null = null;
   /** A clip held at the playhead by its stale check (opts.stale). */
@@ -360,6 +381,7 @@ export function createAudioQueue(
         : new Blob([buf, SILENCE_MP3], { type: 'audio/mpeg' }),
     );
     const el = new Audio(url);
+    if (currentInfo) currentInfo.exact = true;
     el.muted = outputMuted;
     // A clip enqueued while a provisional barge-in is open must not start at
     // full volume: the player may still be mid-sentence. beginClip also holds
@@ -592,12 +614,19 @@ export function createAudioQueue(
     const item = pending.shift();
     if (!item) {
       current = null;
+      currentInfo = null;
       busy = false;
       onSpeakingChange(false, null);
       return;
     }
     busy = true;
     currentMeta = null;
+    currentInfo = {
+      characterId: item.characterId,
+      text: item.text,
+      unprompted: item.kind === 'stream' && item.unprompted,
+      exact: false,
+    };
     if (item.kind === 'buffer') playBuffer(item.buf, item.characterId, item.rate, item.text);
     else if (item.dropped || (item.failed && item.chunks.length === 0)) {
       item.onDone?.(false);
@@ -639,6 +668,7 @@ export function createAudioQueue(
       pending.unshift(item);
       current = null;
       currentMeta = null;
+      currentInfo = null;
       onSpeakingChange(false, null);
       holdTimer = setTimeout(() => {
         holdTimer = null;
@@ -827,6 +857,7 @@ export function createAudioQueue(
     if (holdTimer !== null) clearTimeout(holdTimer);
     holdTimer = null;
     currentMeta = null;
+    currentInfo = null;
     for (const item of pending) {
       if (item.kind === 'stream') {
         item.dropped = true;
@@ -931,6 +962,28 @@ export function createAudioQueue(
     },
     speaking() {
       return busy;
+    },
+    answerLeftMs(characterId) {
+      let acc = 0;
+      let left: number | null = null;
+      const info = currentInfo;
+      if (busy && info) {
+        const el = current;
+        const played = el ? (el.currentTime || 0) * 1000 : 0;
+        const est = Math.max(0, estimateSpeechMs(info.text) - played);
+        const known = el && Number.isFinite(el.duration) && el.duration > 0 ? Math.max(0, el.duration * 1000 - played) : null;
+        // A streamed clip's duration grows as its chunks land, so it is only
+        // trusted over the text estimate once the element holds the whole clip.
+        acc += known === null ? est : info.exact ? known : Math.max(known, est);
+        if (info.characterId === characterId && !info.unprompted) left = acc;
+      }
+      for (const item of pending) {
+        if (item.kind === 'stream' && item.dropped) continue;
+        acc += estimateSpeechMs(item.text);
+        const unprompted = item.kind === 'stream' && item.unprompted;
+        if (item.characterId === characterId && !unprompted) left = acc;
+      }
+      return left;
     },
     clear() {
       if (stopped) return;

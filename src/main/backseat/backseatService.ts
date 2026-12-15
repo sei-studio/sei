@@ -232,7 +232,7 @@ interface Session {
    *  261214: and whether each was a big event (eventCapWaitMs). */
   eventLineTimes: EventLineMark[];
   /** 261213b: event ticks by fate, for backseat_ended (shape only). */
-  eventStats: { ticks: number; busy: number; refused: number; spoke: number };
+  eventStats: { ticks: number; busy: number; refused: number; spoke: number; followUps: number; followUpLines: number };
   /** 261213d: how old the newest frame was when each tick arrived (frameAge.ts). */
   frameAges: FrameAges;
   /**
@@ -468,7 +468,7 @@ export async function startBackseat(
     resumedAfterMs: resumedAfterMs(lastEnded.get(characterId), Date.now()),
     unansweredLines: 0,
     eventLineTimes: [],
-    eventStats: { ticks: 0, busy: 0, refused: 0, spoke: 0 },
+    eventStats: { ticks: 0, busy: 0, refused: 0, spoke: 0, followUps: 0, followUpLines: 0 },
     frameAges: createFrameAges(),
     watched: new WatchedTally(),
   };
@@ -645,6 +645,9 @@ async function endBackseatSession(
         event_busy: s.eventStats.busy,
         event_refused: s.eventStats.refused,
         event_lines: s.eventStats.spoke,
+        // 261215 (QA8): looks after her answer at a banner held during it.
+        event_follow_ups: s.eventStats.followUps,
+        event_follow_up_lines: s.eventStats.followUpLines,
         // 261213d: how old the screen was when ticks arrived, by class.
         ...frameAgeProps(s.frameAges),
         clip_that: s.clipsOffered,
@@ -983,7 +986,8 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
     s.inflight = null;
     s.inflightKind = null;
   }
-  slog(s, `tick ${label} -> turn`);
+  slog(s, `tick ${label} -> turn${tick.followUpS !== undefined ? ` (follow-up, ${tick.followUpS}s after its moment)` : ''}`);
+  if (tick.followUpS !== undefined) s.eventStats.followUps++;
   if (tick.grid) void dumpGridForDev(tick.kind, tick.grid);
 
   // Claim the turn NOW, before the turn's own awaits (261010). It used to come
@@ -1009,6 +1013,7 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
         s.eventLineTimes = [...pruneEventLines(s.eventLineTimes, Date.now()), { at: Date.now(), big: eventCapClass(tick) !== 'small' }];
       }
       if (isEvent) s.eventStats.spoke++;
+      if (tick.followUpS !== undefined) s.eventStats.followUpLines++;
       return 'spoke';
     }
     return ctrl.signal.aborted || s.inflight !== ctrl ? 'aborted' : 'silent';
@@ -1380,6 +1385,7 @@ async function runTurn(
     sinceSwitchS: tick.sinceSwitchS,
     fastSwitch: tick.fastSwitch,
     ...(tick.eventBig ? { eventBig: true } : {}),
+    ...(tick.followUpS !== undefined && tick.joltReason === 'hud' ? { followUpS: tick.followUpS } : {}),
     playerName: config.preferred_name ?? '',
     secondsSinceLastLine: s.lastSpokeAt ? (Date.now() - s.lastSpokeAt) / 1000 : null,
     sourceName: s.state.sourceName,
