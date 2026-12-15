@@ -26,6 +26,7 @@ import { Vec3 } from 'vec3'
 import { scaffoldUp } from './build.js'
 import { JUNK_SCAFFOLD } from './pathfind.js'
 import { isNaturalBlock } from './naturalBlocks.js'
+import { chooseDigTool } from './toolSelect.js'
 
 export { JUNK_SCAFFOLD }
 
@@ -36,7 +37,15 @@ export const MIN_PIT_DEPTH = 2
 // A target this close (flat) and not above the shaft is dug to, not climbed to.
 export const LEVEL_TARGET_NEAR_M = 4
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]]
-const MAX_STEP_DIG_MS = 2500
+// 261215 (quality pass 85): a single wall cell slower than this is refused
+// (deepslate, ore or obsidian by hand). It was 2500, which refused stone by
+// hand (7.5s): from a 3x3 pit 3 deep with an empty inventory she answered
+// "cant_reach" in 0.2s three times in a row (neutral QA 12-14), where a
+// player digs the one stone and two grass cells of the staircase in ~10s.
+// The staircase as a whole is bounded by STAIR_MAX_MS instead.
+const MAX_STEP_DIG_MS = 8000
+/** A staircase that would take longer than this to dig is not started. */
+export const STAIR_MAX_MS = 90000
 
 export { isNaturalBlock }
 
@@ -218,7 +227,7 @@ async function waitOnGround(bot, maxMs = 1500) {
 }
 
 /** Pillar to `rimY` with whatever junk blocks are on hand. */
-async function pillarTo(bot, rimY, signal, keepItems) {
+export async function pillarTo(bot, rimY, signal, keepItems) {
   for (const { name } of junkBlocks(bot, keepItems)) {
     if (Math.floor(bot.entity.position.y + 0.01) >= rimY) return 'ok'
     const r = await scaffoldUp(bot, name, rimY + 1, { signal })
@@ -298,6 +307,39 @@ async function stepUpTo(bot, x, y, z, signal) {
   return Math.floor(p.y + 0.01) >= y && Math.floor(p.x) === x && Math.floor(p.z) === z
 }
 
+/** How long digging this block takes with the best tool she carries. */
+function cellDigMs(bot, blk) {
+  let ms = null
+  try { ms = chooseDigTool(bot, blk)?.ms } catch { ms = null }
+  if (!Number.isFinite(ms)) {
+    try { ms = typeof bot.digTime === 'function' ? bot.digTime(blk) : null } catch { ms = null }
+  }
+  return Number.isFinite(ms) ? ms : 0
+}
+
+/**
+ * 261215 (pass 85): the time to dig a staircase from where she stands up to
+ * `rimY` in direction (dx, dz): the cells stairTo would clear, each at the
+ * speed of the best tool she has. Infinity when a step on the way has no
+ * block to stand on (the staircase cannot go that way).
+ */
+export function stairDigMs(bot, rimY, dx, dz) {
+  const p = bot?.entity?.position
+  if (!p) return Infinity
+  let x = Math.floor(p.x), y = Math.floor(p.y + 0.01), z = Math.floor(p.z)
+  let ms = 0
+  for (let guard = 0; y < rimY && guard < MAX_PIT_DEPTH; guard++) {
+    const nx = x + dx, nz = z + dz
+    if (!isSolid(at(bot, nx, y, nz))) return Infinity
+    for (const [cx, cy, cz] of [[x, y + 2, z], [nx, y + 1, nz], [nx, y + 2, nz]]) {
+      const b = at(bot, cx, cy, cz)
+      if (!isPassable(b) && b) ms += cellDigMs(bot, b)
+    }
+    x = nx; z = nz; y++
+  }
+  return ms
+}
+
 /**
  * Cut a straight staircase out of the shaft, rising one block per step. Each
  * step clears the head room above the current cell and the two cells of the
@@ -317,10 +359,19 @@ async function stairTo(bot, rimY, toward, signal, deadline) {
     // the shaft's own wall, turning to cut a new direction would tunnel into
     // whatever is beside the hole (261016 review).
     if (Math.floor(bot.entity.position.y + 0.01) > startY) break
+    // 261215 (pass 85): slow by hand, but short enough: dig it, and give it
+    // the time it takes (past the caller's budget, up to STAIR_MAX_MS). Too
+    // long: say so rather than stand there for minutes.
+    const est = stairDigMs(bot, rimY, dx, dz)
+    if (Number.isFinite(est) && est > STAIR_MAX_MS) {
+      lastWhy = `the wall is too slow to dig with what you hold: a staircase up it would take about ${Math.round(est / 1000)}s`
+      continue
+    }
+    const until = Number.isFinite(est) ? Math.max(deadline, Date.now() + Math.min(STAIR_MAX_MS, est * 1.5 + 8000)) : deadline
     let ok = true
     while (Math.floor(bot.entity.position.y + 0.01) < rimY) {
       if (signal?.aborted) return 'aborted'
-      if (Date.now() > deadline) return 'out of time'
+      if (Date.now() > until) return 'out of time'
       const p = bot.entity.position
       const x = Math.floor(p.x), y = Math.floor(p.y + 0.01), z = Math.floor(p.z)
       const nx = x + dx, nz = z + dz
@@ -386,6 +437,7 @@ function failAdvice(why) {
   const m = String(why).match(/not natural: ([a-z_]+)/)
   if (m) return `The wall is ${m[1]}, which looks built, so you did not dig it. Leave by a door or stairs, or ask the player`
   if (/would fall in/.test(String(why))) return 'Sand or gravel above would fall on you if you dug. Get dirt or cobblestone to pillar up with'
+  if (/too slow to dig/.test(String(why))) return 'Get dirt or cobblestone to pillar up with or a pickaxe to dig with, or ask the player for help'
   return 'Get dirt or cobblestone to pillar up with, or dig a staircase up the wall'
 }
 
