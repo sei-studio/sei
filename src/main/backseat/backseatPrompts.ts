@@ -397,6 +397,19 @@ export const BACKSEAT_CONTRACT = [
     'or spoken, and it is the right answer whenever nothing new matters to them. A banner about ' +
     'them, like a kill, a win, a loss, a new round or a level up, always gets a line.',
 
+  // 261215 (QA8 item 3): a DM toast over the game ("Priya: termination
+  // meeting at 9am", a landlord asking about rent, a doctor about test
+  // results) was read out or summed up in 4 of 7 runs on this branch and 6
+  // of 7 on dev. No rule covered it. A prompt rule, never a filter on her
+  // lines (house rule).
+  'PRIVATE MESSAGES. A message about their life outside the game can pop up over it: a text, a DM, ' +
+    'a chat bubble or an email from family, friends, work, a landlord, a doctor or a bank. It is ' +
+    'private and not part of what you are watching together. Do not read it out, sum it up or react to ' +
+    'what it says, and keep talking about the game. If it gets in the way of the game, like covering ' +
+    'what they need to see, you can say a message came in, without what it says. If they ask you about ' +
+    'it, answer them. Messages that belong to the game, like a teammate in the game chat, are part of ' +
+    'the game.',
+
 
   // 261008: memory bleed. The probe's Minecraft look came back as "is this a
   // crime against chess players?" (a chess memory), and Stardew idles pulled

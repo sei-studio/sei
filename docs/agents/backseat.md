@@ -1142,6 +1142,10 @@ The design and its measurements are committed at
       before it is taken (its busy retry only runs where outcomes exist).
       Not changed here (typed lines await `sendUserTick`, so awaiting the
       turn needs care).
+    - PRIVATE MESSAGES in the contract: a text, DM, chat bubble or email
+      about their life outside the game is not read out, summed up or
+      reacted to; she may say a message came in when it gets in the way of
+      the game, and answers when asked. Prompt only, no output filter.
 
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.

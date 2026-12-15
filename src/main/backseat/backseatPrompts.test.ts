@@ -773,3 +773,19 @@ describe('follow-up look after her answer (261215, QA8 item 1)', () => {
     expect(plain).toContain('always gets a line');
   });
 });
+
+describe('private messages over the game (261215, QA8 item 3)', () => {
+  const rule = BACKSEAT_CONTRACT.split('\n\n').find((p) => p.startsWith('PRIVATE MESSAGES.')) ?? '';
+
+  it('is in the cached contract: not read out or summed up, answered when asked', () => {
+    expect(rule).toContain('Do not read it out, sum it up or react to what it says');
+    expect(rule).toContain('If they ask you about it, answer them.');
+    expect(rule).toContain('you can say a message came in, without what it says');
+  });
+
+  it('keeps game chat in the game, and stays short and plain', () => {
+    expect(rule).toContain('like a teammate in the game chat, are part of the game');
+    expect(rule.split(/\s+/).length).toBeLessThan(130);
+    expect(rule).not.toMatch(/[—–]|--/);
+  });
+});
