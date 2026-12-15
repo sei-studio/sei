@@ -224,7 +224,7 @@ export function withinReach(bot, c) {
  * landed, so the server rejected the block. Success is read from the WORLD (the
  * target cell turned solid), not from placeBlock's promise. (260617)
  */
-async function jumpPlace(bot, refBlock, col, cellY) {
+async function jumpPlace(bot, refBlock, col, cellY, blockName = null) {
   const targetCell = new Vec3(col.x, cellY, col.z)
   const deadline = Date.now() + JUMP_PLACE_WINDOW_MS
   let lastFire = 0
@@ -241,6 +241,14 @@ async function jumpPlace(bot, refBlock, col, cellY) {
     // condition now; the world check above is still the only success signal.
     if (bot.entity?.onGround === false && feetY >= cellY + PLACE_LEAD_Y && now - lastFire >= REFIRE_MS) {
       lastFire = now
+      // 261215 (quality pass 86): never fire with something else in hand
+      // (a walk still running can switch it); take the block back instead.
+      if (blockName && bot.heldItem !== undefined && bot.heldItem?.name !== blockName) {
+        const it = bot.inventory?.items?.().find((i) => i.name === blockName)
+        if (it) Promise.resolve(bot.equip(it, 'hand')).catch(() => {})
+        await new Promise(r => setTimeout(r, 20))
+        continue
+      }
       // Fire-and-forget: a missed place rejects seconds later via placeBlock's
       // own block-update wait; we don't await it — the world check confirms.
       Promise.resolve(bot.placeBlock(refBlock, FACE_UP)).catch(() => {})
@@ -435,7 +443,7 @@ export async function scaffoldUp(bot, blockName, targetY, config) {
         try { await bot.look(bot.entity.yaw, Math.PI / 2, true) } catch {}
 
         bot.setControlState('jump', true)
-        placed = await jumpPlace(bot, refBlock, col, cellY)
+        placed = await jumpPlace(bot, refBlock, col, cellY, blockName)
         bot.setControlState('jump', false)
         await waitForLanding(bot, LANDING_MAX_MS)      // settle before re-check / re-jump
       } finally {

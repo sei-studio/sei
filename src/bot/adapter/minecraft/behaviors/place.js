@@ -30,14 +30,54 @@ async function verifyPlaced(bot, dest, itemName, before, oldName, refLoc, signal
   try { blk = bot.blockAt(dest) } catch { blk = null }
   const after = liveCount(bot, itemName)
   const empty = !blk || EMPTY_AFTER_PLACE.has(blk.name)
+  // 261215 (quality pass 86): the block there must be the one asked for. A
+  // tower step of a walk that was still running switched her hand to dirt
+  // between the equip and the place, the server put the dirt down, and this
+  // said "placed crafting_table" (12-15 pass85 compare gather_craft-01-B).
+  if (!empty && placesOwnBlock(bot, itemName) && !isBlockOf(itemName, blk.name)) {
+    const kept = after >= before ? `; the ${itemName} is still in your inventory` : ''
+    return blk.name === oldName
+      ? `placing ${itemName} on ${refLoc} did not go through: the spot holds ${blk.name}${kept}`
+      : `placing ${itemName} on ${refLoc} put down ${blk.name} instead (your hand switched to ${blk.name} as it went through)${kept}`
+  }
   // 261013: a block named unlike its item (torch -> wall_torch, oak_sign ->
   // oak_wall_sign) that replaced what was there is placed, even when the
-  // count did not drop (creative, or a slot update still on its way).
-  if (empty || (blk.name !== itemName && after >= before && blk.name === oldName)) {
+  // count did not drop (creative, or a slot update still on its way). One
+  // that was there already and the count did not drop is not hers.
+  if (empty || (after >= before && blk.name === oldName)) {
     const there = empty ? 'the spot is still empty' : `the spot holds ${blk.name}`
     return `placing ${itemName} on ${refLoc} did not go through: ${there} and the ${itemName} is still in your inventory`
   }
   return `placed ${itemName} on ${placedOn(refLoc)}`
+}
+
+/** Is `blockName` what placing the item `itemName` makes (wall_torch for torch, oak_wall_sign for oak_sign)? */
+export function isBlockOf(itemName, blockName) {
+  return blockName === itemName || String(blockName).replace(/(^|_)wall_/, '$1') === itemName
+}
+
+/** Does the item place a block of its own name? Unknown (no registry) counts as no. */
+function placesOwnBlock(bot, itemName) {
+  try { return !!bot.registry?.blocksByName?.[itemName] } catch { return false }
+}
+
+/**
+ * 261215 (quality pass 86): hold the item right before each try. Something
+ * else that steers the body (a walk's tower step, a tool pick) can change the
+ * hand after placeBlock's first equip, and the server places whatever is held.
+ * Fakes without a heldItem are taken at their word. Returns null when held.
+ */
+export async function holdForPlace(bot, itemName) {
+  if (bot.heldItem === undefined) return null
+  if (bot.heldItem?.name === itemName) return null
+  const it = bot.inventory?.items?.().find((i) => i.name === itemName)
+  if (!it) return `no ${itemName} in inventory`
+  try { await bot.equip(it, 'hand') } catch (err) {
+    const r = reason(err)
+    return r ? `cannot hold ${itemName} to place: ${r}` : `cannot hold ${itemName} to place`
+  }
+  if (bot.heldItem?.name === itemName) return null
+  return `cannot hold ${itemName} to place: your hand still holds ${bot.heldItem?.name ?? 'nothing'}`
 }
 
 // 261114 (quality pass 55): a placed block is told without coordinates.
@@ -56,8 +96,9 @@ function tryPlace(bot, refBlock, faceVector, itemName, timeoutMs, signal) {
   const before = liveCount(bot, itemName)
   let oldName = null
   try { oldName = dest && typeof bot.blockAt === 'function' ? (bot.blockAt(dest)?.name ?? null) : null } catch { oldName = null }
-  const op = bot.placeBlock(refBlock, faceVector)
-    .then(() => verifyPlaced(bot, dest, itemName, before, oldName, refLoc, signal))
+  const op = holdForPlace(bot, itemName)
+    .then((notHeld) => notHeld ?? bot.placeBlock(refBlock, faceVector)
+      .then(() => verifyPlaced(bot, dest, itemName, before, oldName, refLoc, signal)))
     .then((r) => {
       // 261017 (pass 14b): a station she put down is hers for the progression spine.
       if (dest && typeof r === 'string' && r.startsWith('placed ')) recordOwnStation(bot, itemName, dest)
@@ -76,6 +117,9 @@ function tryPlace(bot, refBlock, faceVector, itemName, timeoutMs, signal) {
 }
 
 const placed = (r) => r === 'aborted' || (typeof r === 'string' && r.startsWith('placed '))
+// The item left the bag or the hand would not take it: no other spot helps.
+const handFail = (r) => typeof r === 'string' && /^(no \S+ in inventory|cannot hold )/.test(r)
+const done = (r) => placed(r) || handFail(r)
 
 export async function placeBlockAction(args, bot, config) {
   const signal = config?.signal
@@ -126,7 +170,7 @@ export async function placeBlockAction(args, bot, config) {
       budget--
       // A later try gets a shorter wait: a refused place never lands.
       const r = await tryPlace(bot, s.refBlk, s.face, itemName, tried.size === 1 ? timeoutMs : Math.min(timeoutMs, RETRY_TIMEOUT_MS), signal)
-      if (placed(r)) return r
+      if (done(r)) return r
       last = r
       if (signal?.aborted) return 'aborted'
     }
@@ -141,7 +185,7 @@ export async function placeBlockAction(args, bot, config) {
     const own = checkPlaceCell(bot, cell)
     if (own) {
       const r = await attempt([own], 1)
-      if (placed(r)) return r
+      if (done(r)) return r
       lastErr = r
     }
   }
@@ -149,7 +193,7 @@ export async function placeBlockAction(args, bot, config) {
   const dry = spots.filter((s) => s.kind !== 'wet')
   if (dry.length) {
     const r = await attempt(dry, MAX_TRIES)
-    if (placed(r)) return r
+    if (done(r)) return r
     lastErr = r ?? lastErr
   }
   if (signal?.aborted) return 'aborted'
@@ -161,6 +205,7 @@ export async function placeBlockAction(args, bot, config) {
     if (walk === 'aborted' || signal?.aborted) return 'aborted'
     stepped = stand
     const r = await attempt(findPlaceSpots(bot, { dryOnly: true }), MAX_TRIES)
+    if (handFail(r)) return r
     if (placed(r)) return `${r} (stepped to ${stand.x},${stand.y},${stand.z} first: no open spot right beside you)`
     lastErr = r ?? lastErr
   }
@@ -168,9 +213,12 @@ export async function placeBlockAction(args, bot, config) {
   const wet = findPlaceSpots(bot).filter((s) => s.kind === 'wet')
   if (wet.length) {
     const r = await attempt(wet, 1)
+    if (handFail(r)) return r
     if (placed(r)) return `${r} (into the water: there was no dry spot in reach)`
     lastErr = r ?? lastErr
   }
+  // The spots were fine; the hand was not (see holdForPlace).
+  if (/ put down \S+ instead /.test(lastErr ?? '')) return `couldn't place ${itemName}: ${lastErr}`
   const why = lastErr && !/^no /.test(lastErr) ? ` Last try: ${lastErr}.` : ''
   const step = stepped ? `, even after stepping to ${stepped.x},${stepped.y},${stepped.z}` : ''
   return `couldn't place ${itemName}: no open spot in reach${step}.${why} Walk a few blocks onto open, flat ground and try placeBlock again.`

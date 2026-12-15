@@ -14,9 +14,10 @@
 //
 // Mirrors the timeout + abort race used across behaviors (container.js, equip.js).
 import mcDataLib from 'minecraft-data'
+import { Vec3 } from 'vec3'
 import { reason } from '../../../brain/errStrings.js'
 import { detectCraftingTable, maxRepetitions } from '../observers/craftable.js'
-import { recordOwnStation } from '../observers/ownStations.js'
+import { recordOwnStation, ownStationPositions } from '../observers/ownStations.js'
 import { walkToStation } from './stationWalk.js'
 import { placeBlockAction } from './place.js'
 import { digReachDistance, DIG_REACH } from './dig.js'
@@ -402,7 +403,55 @@ export function placeNote(item) {
   return `; it is in your inventory, not placed yet (placeBlock ${item} to put it down; it is down once that result says placed)`
 }
 
+/**
+ * 261215 (quality pass 86): the crafting_table placeBlock just put down at
+ * `at` is not in craft reach. Use it when it is in reach from the eyes, walk
+ * to it when it stands farther off, and otherwise say what the spot holds.
+ * Returns the table block, 'aborted', or the reason it cannot be used.
+ */
+export async function reachPlacedTable(bot, at, { signal, keepItems = [] } = {}) {
+  const left = liveCount(bot, 'crafting_table')
+  const bag = left > 0 ? `you still have ${left} crafting_table in your inventory` : 'you have no crafting_table left in your inventory'
+  if (!at) return `placeBlock said the crafting_table went down, but no crafting_table is in reach to craft at and ${bag}. Look at the nearby blocks for it before crafting again`
+  const where = `${at.x},${at.y},${at.z}`
+  let live = null
+  try { live = bot.blockAt?.(new Vec3(at.x, at.y, at.z)) ?? null } catch { live = null }
+  if (live && live.name !== 'crafting_table') {
+    return `the crafting_table you put down is not at ${where} any more (the spot holds ${live.name}) and ${bag}. Put one down with placeBlock and check that it says placed, then craft again`
+  }
+  if (live && digReachDistance(bot, at) <= DIG_REACH) return live
+  const walk = await walkToStation(bot, at, { signal, keepItems, timeoutMs: TABLE_WALK_TIMEOUT_MS, range: 2, reach: 3.5 })
+  if (walk === 'aborted' || signal?.aborted) return 'aborted'
+  const near = detectCraftingTable(bot)
+  if (near) return near
+  try { live = bot.blockAt?.(new Vec3(at.x, at.y, at.z)) ?? null } catch { live = null }
+  if (live?.name === 'crafting_table' && digReachDistance(bot, at) <= DIG_REACH) return live
+  return `your crafting_table went down at ${where} but is out of reach to craft at, and the walk to it did not get there (${walk}). goTo ${where} with range 2, then craft again`
+}
+
+// 261215 (quality pass 86): the same refusal for the same item, back to back.
+// Three identical "can't craft furnace" results in 5s, and the model called
+// craft furnace again each time while the player waited. The next answer
+// says it is a repeat and that only a change helps.
+export const CRAFT_REPEAT_WINDOW_MS = 60_000
+
+export function noteRepeatedCraftFail(bot, item, result, now = Date.now()) {
+  if (!bot || typeof bot !== 'object' || typeof result !== 'string' || result === 'aborted') return result
+  if (result.startsWith('crafted ')) { bot._seiLastCraftFail = null; return result }
+  const prev = bot._seiLastCraftFail
+  const same = prev && prev.item === item && prev.result === result && now - prev.at <= CRAFT_REPEAT_WINDOW_MS
+  const n = same ? prev.n + 1 : 1
+  bot._seiLastCraftFail = { item, result, at: now, n }
+  if (n < 2) return result
+  return `${result} (the same answer as your last ${n === 2 ? 'try' : `${n - 1} tries`} at craft ${item}: calling it again unchanged gets this again, so do what it says first)`
+}
+
 export async function craftAction(args, bot, config) {
+  const r = await craftActionOnce(args, bot, config)
+  return noteRepeatedCraftFail(bot, String(args?.item ?? '').trim(), r)
+}
+
+async function craftActionOnce(args, bot, config) {
   const signal = config?.signal
   if (signal?.aborted) return 'aborted'
 
@@ -451,13 +500,24 @@ export async function craftAction(args, bot, config) {
       if (!tableBlock) walkFail = `the walk to the one at ${p.x},${p.y},${p.z} did not get there (${walk})`
     }
     if (!tableBlock && carried) {
+      const prevPlaced = ownStationPositions(bot, 'crafting_table').at(-1)
       const put = await placeBlockAction({ block: 'crafting_table' }, bot, config)
       if (put === 'aborted' || signal?.aborted) return 'aborted'
       if (!/^placed /.test(put)) {
         return `can't craft ${item}: it needs a crafting table${walkFail ? `, ${walkFail},` : ''} and putting down the one in your inventory failed (${put})`
       }
       tableBlock = detectCraftingTable(bot)
-      if (!tableBlock) return `can't craft ${item}: ${put}, but the table is not in reach to craft at`
+      if (!tableBlock) {
+        // 261215 (quality pass 86): say where the table went and what is
+        // there, and walk to it when it stands out of reach. The bare "not
+        // in reach" line was retried three times word for word.
+        const at = ownStationPositions(bot, 'crafting_table').at(-1)
+        const placedAt = at && at !== prevPlaced ? at : null
+        const res = await reachPlacedTable(bot, placedAt, { signal, keepItems: recipeInputNames(bot, itemId) })
+        if (res === 'aborted' || signal?.aborted) return 'aborted'
+        if (typeof res === 'string') return `can't craft ${item}: ${res}`
+        tableBlock = res
+      }
       const tp = tableBlock.position
       tableNote = `; put down your crafting_table at ${tp.x},${tp.y},${tp.z} to craft at`
     } else if (walkFail) {
