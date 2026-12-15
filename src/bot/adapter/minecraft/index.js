@@ -16,6 +16,7 @@ import { classifyConnectError } from './errors.js'
 import { createDashboardTelemetry } from './dashboard/telemetry.js'
 import { createDefaultRegistry } from './registry.js'
 import { sessionActionStats, classifyActionOutcome } from '../../brain/actionStats.js'
+import { RESULT_CHECK_ACTIONS, bagCounts, checkActionResult } from './observers/resultCheck.js'
 import { createSnapshotComposer } from './observers/snapshot.js'
 import { getProgression as readProgression } from './observers/progression.js'
 import { setWorldPaused } from './behaviors/pause.js'
@@ -66,6 +67,9 @@ export function createMinecraftAdapter({ bot, config, visionEnabled = false, act
 
   const registry = createDefaultRegistry({ visionEnabled })
   let _attachDispose = null
+  // 261216 (T701): actions started on this adapter, so a delayed result
+  // check can tell that another action has started since.
+  let _actionSeq = 0
 
   return {
     // ─── Adapter contract version (stable identity) ───────────────────
@@ -110,6 +114,10 @@ export function createMinecraftAdapter({ bot, config, visionEnabled = false, act
       // a closed failure class only; the result text never leaves this frame.
       const startedAt = Date.now()
       try { actionStats?.noteActionStarted() } catch {}
+      // 261216 (T701): her bag before a place/craft/give, for the result check.
+      const seq = ++_actionSeq
+      let bagBefore = null
+      if (RESULT_CHECK_ACTIONS[name]) { try { bagBefore = bagCounts(bot) } catch { bagBefore = null } }
       let result, error
       try {
         result = await registry.execute(name, args, bot, execConfig)
@@ -128,6 +136,9 @@ export function createMinecraftAdapter({ bot, config, visionEnabled = false, act
           const statName = registry.schema(name) ? name : 'other'
           actionStats?.recordAction(statName, Date.now() - startedAt, reason)
         } catch {}
+        if (bagBefore && !error) {
+          checkActionResult({ bot, name, result, before: bagBefore, stats: actionStats, stillCurrent: () => _actionSeq === seq })
+        }
       }
     },
 

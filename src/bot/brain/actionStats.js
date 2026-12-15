@@ -37,6 +37,29 @@ export const DROP_CLASSES = Object.freeze(['kick', 'keepalive', 'socket', 'reset
 /** A player line with no say() and no world action within this window counts as unanswered. */
 export const UNANSWERED_MS = 20_000
 
+/**
+ * 261216 (T701): what answered a replied line, on its reply_latency sample.
+ *   say               a say() that reached chat or the call
+ *   action_same_turn  a world action started from the first model response
+ *                     that came back after the brain picked the line up
+ *   action_later      any other world action (her own next step, a queued
+ *                     batch, a later turn)
+ *   say_suppressed    a say() held back (a repeat of her last line, or the
+ *                     idle-chatter floor), so nothing reached the player
+ * Only `say` and `action_same_turn` are a reply under the strict rule.
+ */
+export const REPLY_KINDS = Object.freeze(['say', 'action_same_turn', 'action_later', 'say_suppressed'])
+/** 261216: who a typed line was for (see notePlayerChat). */
+export const ADDRESSED_KINDS = Object.freeze(['named', 'direct', 'only_companion', 'no'])
+/** 261216: closed line shapes (brain/lineShape.js). */
+export const LINE_SHAPE_VALUES = Object.freeze(['question', 'short_ack', 'yes_no', 'other'])
+/** 261216: a player task with no world action this long after it was set. */
+export const TASK_NO_ACTION_MS = 60_000
+/** 261216: action kinds whose reported result is checked against the bag. */
+export const RESULT_CHECK_KINDS = Object.freeze(['place', 'craft', 'give'])
+/** Backstop on player tasks tracked at once (a session sets a handful). */
+const MAX_OPEN_TASKS = 64
+
 const ACTION_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,39}$/
 /** Hard bound on distinct action names held (registry has ~30; this is a backstop). */
 const MAX_ACTION_NAMES = 64
@@ -158,7 +181,10 @@ function emptyAction() {
  *   outcome: 'replied'|'silent'|'error'|'aborted', via?: 'say'|'action',
  *   dispatch_ms?: number, llm_request_ms?: number, llm_last_request_ms?: number,
  *   llm_response_ms?: number, llm_model_ms?: number, llm_calls?: number,
- *   llm_aborted?: number, llm_rate_limited?: number, busy_at_line?: BusyAtLine }} ReplyLatencySample
+ *   llm_aborted?: number, llm_rate_limited?: number, busy_at_line?: BusyAtLine,
+ *   reply_kind?: 'say'|'action_same_turn'|'action_later'|'say_suppressed',
+ *   addressed?: 'named'|'direct'|'only_companion'|'no', other_humans?: boolean,
+ *   line_shape?: 'question'|'short_ack'|'yes_no'|'other' }} ReplyLatencySample
  */
 
 /** 261126: closed `busy_at_line` values. */
@@ -186,6 +212,30 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
    * @type {{ at: number, origin: 'game'|'app', turn: number, reported?: boolean, dispatchAt?: number, busy?: string, rateLimited?: number }[]}
    */
   let pendingChats = []
+  /**
+   * 261216 (T701): lines the old rule already counted as replied (a world
+   * action from a later turn, or a say() that was held back) that can still
+   * get a strict reply inside the window. Same entry objects as pendingChats.
+   */
+  let strictWait = []
+  /**
+   * 261216: LLM call sequence. `pickCall` on a line = the first call that
+   * started after the brain picked it up and came back with a response;
+   * `lastOkCall` = the latest call that came back, i.e. the response any
+   * world action starting now was chosen by.
+   */
+  let callSeq = 0
+  let lastOkCall = 0
+  /**
+   * 261216: the player's tasks set this session, by an opaque number the
+   * orchestrator holds against its goal key (no text here):
+   * { setAt, anyAt?, linkedAt?, checked?, superseded? }.
+   * @type {Map<number, {setAt:number, anyAt?:number, linkedAt?:number, checked?:boolean, superseded?:boolean}>}
+   */
+  let tasks = new Map()
+  let taskSeq = 0
+  /** 261216: when the last world action started (player-task credit). */
+  let lastWorkAt = -Infinity
   /**
    * 261126: LLM calls that may overlap a waiting line, for reply phases.
    * Trimmed to the in-flight ones whenever no line is waiting.
@@ -223,9 +273,41 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
       llm_rate_limited: 0,
       // 261210 (pass 79): loops that ended quiet and held the next idle tick.
       quiet_holds: 0,
+      // 261216 (T701): the strict reply rule and the lines that need one.
+      replied_strict: 0,
+      unanswered_strict: 0,
+      msgs_question: 0,
+      msgs_short_ack: 0,
+      msgs_yes_no: 0,
+      msgs_unaddressed: 0,
+      msgs_other_humans: 0,
+      msgs_core: 0,
+      unanswered_core: 0,
+      unanswered_strict_core: 0,
+      // 261216: what happened to the player's tasks (setGoal for_player).
+      player_tasks_set: 0,
+      player_tasks_done: 0,
+      player_tasks_dropped: 0,
+      player_tasks_cancelled: 0,
+      player_tasks_superseded: 0,
+      player_tasks_no_action_60s: 0,
+      player_tasks_not_started_60s: 0,
+      // 261216: place/craft/give results checked against the bag.
+      action_result_checked_place: 0,
+      action_result_checked_craft: 0,
+      action_result_checked_give: 0,
+      action_result_mismatch_place: 0,
+      action_result_mismatch_craft: 0,
+      action_result_mismatch_give: 0,
     }
     llmErrors = {}
     pendingChats = []
+    strictWait = []
+    callSeq = 0
+    lastOkCall = 0
+    tasks = new Map()
+    taskSeq = 0
+    lastWorkAt = -Infinity
     llmCalls = []
     turns = { game: 0, app: 0 }
     lastLlmErrorAt = -Infinity
@@ -287,6 +369,11 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
     const sample = { origin: p.origin, turn: p.turn, ms: Math.max(0, t - p.at), outcome }
     if (via) sample.via = via
     try { Object.assign(sample, phasesFor(p, t)) } catch {}
+    // 261216 (T701): shape of the line and what answered it. Enums only.
+    if (outcome === 'replied' && p.replyKind) sample.reply_kind = p.replyKind
+    if (p.addressed) sample.addressed = p.addressed
+    if (typeof p.otherHumans === 'boolean') sample.other_humans = p.otherHumans
+    if (p.shape) sample.line_shape = p.shape
     try { latencySink(sample) } catch {}
   }
 
@@ -297,11 +384,22 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
 
   /** Move player lines older than the window into `unanswered`. */
   function sweep(t = now()) {
+    sweepTasks(t)
+    if (strictWait.length) {
+      const still = []
+      for (const p of strictWait) {
+        if (t - p.at >= unansweredMs) strictMiss(p)
+        else still.push(p)
+      }
+      strictWait = still
+    }
     if (pendingChats.length === 0) return
     const keep = []
     for (const p of pendingChats) {
       if (t - p.at >= unansweredMs) {
         bump('unanswered')
+        if (p.core) bump('unanswered_core')
+        strictMiss(p)
         report(p, lastLlmErrorAt >= p.at ? 'error' : 'silent', t)
       } else keep.push(p)
     }
@@ -309,16 +407,42 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
     trimLlmCalls()
   }
 
+  /** 261216: a line's window closed with no strict reply. */
+  function strictMiss(p) {
+    bump('unanswered_strict')
+    if (p.core) bump('unanswered_strict_core')
+  }
+
+  /**
+   * 261216: does this say/action event answer line `p` under the strict
+   * rule? Marks the line either way; returns true when it is answered.
+   */
+  function strictAnswers(p, via, sent) {
+    let kind
+    if (via === 'say') kind = sent ? 'say' : 'say_suppressed'
+    else kind = p.pickCall !== undefined && p.pickCall === lastOkCall ? 'action_same_turn' : 'action_later'
+    if (!p.replyKind) p.replyKind = kind
+    if (kind === 'say' || kind === 'action_same_turn') {
+      bump('replied_strict')
+      return true
+    }
+    return false
+  }
+
   /**
    * The bot responded (said something, or started a world action).
    * @param {'say'|'action'} via
    */
-  function answer(via, t = now()) {
+  function answer(via, t = now(), { sent = true } = {}) {
     sweep(t)
+    // 261216: lines the old rule already counted may still get a strict reply.
+    if (strictWait.length) strictWait = strictWait.filter((p) => !strictAnswers(p, via, sent))
     if (pendingChats.length === 0) return
     // Latency is measured from the OLDEST waiting line: one reply answers the batch.
     bump('replied')
     bump('reply_ms_total', Math.max(0, t - pendingChats[0].at))
+    // 261216: the strict rule, per line (before the samples, which carry reply_kind).
+    for (const p of pendingChats) if (!strictAnswers(p, via, sent)) strictWait.push(p)
     // reply_latency: one sample per origin in the batch, from its oldest line.
     for (const origin of ['game', 'app']) {
       const oldest = pendingChats.find((p) => p.origin === origin)
@@ -326,6 +450,20 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
     }
     pendingChats = []
     trimLlmCalls()
+  }
+
+  /** 261216: the 60 s check of each open player task, once its window closed. */
+  function sweepTasks(t) {
+    if (tasks.size === 0) return
+    for (const task of tasks.values()) checkTask(task, t)
+  }
+  function checkTask(task, t) {
+    if (task.checked) return
+    const end = task.setAt + TASK_NO_ACTION_MS
+    if (t < end) return
+    task.checked = true
+    if (!(Number.isFinite(task.anyAt) && task.anyAt <= end)) bump('player_tasks_no_action_60s')
+    if (!(Number.isFinite(task.linkedAt) && task.linkedAt <= end)) bump('player_tasks_not_started_60s')
   }
 
   return {
@@ -366,7 +504,7 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
      * noteLlmCallEnd. Timestamps only.
      */
     noteLlmCallStart() {
-      const rec = { start: now() }
+      const rec = { start: now(), seq: ++callSeq }
       llmCalls.push(rec)
       trimLlmCalls()
       return rec
@@ -380,6 +518,16 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
       rec.end = now()
       if (aborted) rec.aborted = true
       else if (failed) rec.failed = true
+      else if (Number.isInteger(rec.seq)) {
+        // 261216: the response world actions starting now were chosen by, and
+        // the first one each picked-up line was in front of.
+        lastOkCall = rec.seq
+        for (const list of [pendingChats, strictWait]) {
+          for (const p of list) {
+            if (p.pickCall === undefined && Number.isFinite(p.dispatchAt) && rec.start >= p.dispatchAt) p.pickCall = rec.seq
+          }
+        }
+      }
       trimLlmCalls()
     },
     /**
@@ -398,6 +546,8 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
     noteLineDispatched() {
       const t = now()
       for (const p of pendingChats) if (p.dispatchAt === undefined) p.dispatchAt = t
+      // 261216: a line an earlier action already "answered" can still be picked up.
+      for (const p of strictWait) if (p.dispatchAt === undefined) p.dispatchAt = t
     },
     noteLlmError(err) {
       lastLlmErrorAt = now()
@@ -461,7 +611,7 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
      * 261112: `interrupted` = a voice line that cut her off mid-line.
      * 261126: `busy` = what the brain was doing when it arrived (BUSY_AT_LINE).
      */
-    notePlayerChat({ voice = false, origin = 'game', interrupted = false, busy = null } = {}) {
+    notePlayerChat({ voice = false, origin = 'game', interrupted = false, busy = null, addressed = null, otherHumans = null, shape = null } = {}) {
       sweep()
       if (voice) {
         bump('voice_msgs')
@@ -473,12 +623,105 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
       turns[o] += 1
       const entry = { at: now(), origin: o, turn: turns[o] }
       if (typeof busy === 'string' && BUSY_AT_LINE.includes(busy)) entry.busy = busy
+      // 261216 (T701): who the line was for and its shape, closed enums
+      // computed on the device (chat.js, lineShape.js). A Sei chat routed in
+      // is sent to her alone ('direct').
+      const addr = o === 'app' ? 'direct' : (ADDRESSED_KINDS.includes(addressed) ? addressed : null)
+      if (addr) entry.addressed = addr
+      if (o === 'game' && typeof otherHumans === 'boolean') entry.otherHumans = otherHumans
+      if (LINE_SHAPE_VALUES.includes(shape)) entry.shape = shape
+      if (entry.shape === 'question') bump('msgs_question')
+      else if (entry.shape === 'short_ack') bump('msgs_short_ack')
+      else if (entry.shape === 'yes_no') bump('msgs_yes_no')
+      if (addr === 'no') bump('msgs_unaddressed')
+      if (entry.otherHumans === true) bump('msgs_other_humans')
+      // A line that wants an answer: not a bare ack, and for her (named, a
+      // direct chat, or she is the only companion near and no other human is
+      // online). Unknown addressing (other games) counts.
+      entry.core = entry.shape !== 'short_ack' &&
+        (addr === null || addr === 'named' || addr === 'direct' || (addr === 'only_companion' && entry.otherHumans !== true))
+      if (entry.core) bump('msgs_core')
       pendingChats.push(entry)
     },
     /** 261112: she stopped her action (stop or unfollow) in answer to a cut-in line. Once per line. */
     noteInterruptStop() { bump('voice_interrupt_stops') },
-    /** The bot spoke (say() reached chat or the call). */
-    noteReply() { answer('say') },
+    /**
+     * The bot spoke (say() reached chat or the call). 261216: `sent: false`
+     * = the say() was held back (a repeat of her last line, or the
+     * idle-chatter floor): still a reply under the old rule, not the strict one.
+     */
+    noteReply({ sent = true } = {}) { answer('say', now(), { sent: sent !== false }) },
+    /**
+     * 261216 (T701): the orchestrator accepted a player task (setGoal
+     * for_player). `at` = when the line that asked for it came in (the 60 s
+     * window starts there), `linkedAt` = a world action for it that already
+     * started since then. Returns an opaque number for the other task calls.
+     */
+    notePlayerTaskSet({ at, linkedAt } = {}) {
+      const t = now()
+      const setAt = Number.isFinite(at) && at <= t ? at : t
+      sweepTasks(t)
+      if (tasks.size >= MAX_OPEN_TASKS) return null
+      const id = ++taskSeq
+      const task = { setAt }
+      if (lastWorkAt >= setAt) task.anyAt = lastWorkAt
+      if (Number.isFinite(linkedAt) && linkedAt >= setAt) task.linkedAt = linkedAt
+      tasks.set(id, task)
+      bump('player_tasks_set')
+      return id
+    },
+    /**
+     * 261216: a world action started (orchestrator noteTaskStarted). It is a
+     * world action for every open task; `linked` = the task ids it works
+     * (its args name the task's things, or it goes to the player).
+     */
+    notePlayerTaskWork({ linked = [] } = {}) {
+      const t = now()
+      sweepTasks(t)
+      lastWorkAt = t
+      for (const task of tasks.values()) if (task.anyAt === undefined) task.anyAt = t
+      if (Array.isArray(linked)) {
+        for (const id of linked) {
+          const task = tasks.get(id)
+          if (task && task.linkedAt === undefined) task.linkedAt = t
+        }
+      }
+    },
+    /**
+     * 261216: she set a goal of her own. Every open player task with no
+     * action for it yet counts once as superseded.
+     */
+    notePlayerTaskOwnGoal() {
+      for (const task of tasks.values()) {
+        if (task.linkedAt === undefined && !task.superseded) {
+          task.superseded = true
+          bump('player_tasks_superseded')
+        }
+      }
+    },
+    /**
+     * 261216: the task left her goal list. done = an action for it had
+     * started; cancelled = never started and cleared in answer to a player
+     * line; dropped = never started and cleared otherwise (her own call).
+     */
+    notePlayerTaskEnded(id, { onPlayerLine = false } = {}) {
+      const task = tasks.get(id)
+      if (!task) return
+      checkTask(task, now())
+      tasks.delete(id)
+      if (task.linkedAt !== undefined) bump('player_tasks_done')
+      else if (onPlayerLine) bump('player_tasks_cancelled')
+      else bump('player_tasks_dropped')
+    },
+    /**
+     * 261216: a place/craft/give result was checked against the bag
+     * (adapter/minecraft/observers/resultCheck.js). Counts only.
+     */
+    noteResultCheck(kind, mismatch) {
+      if (!RESULT_CHECK_KINDS.includes(kind)) return
+      bump(`action_result_checked_${kind}`)
+      if (mismatch === true) bump(`action_result_mismatch_${kind}`)
+    },
     /**
      * The session is ending: lines still waiting (inside the unanswered
      * window) get reply_latency 'aborted'. The counters and the pending list
@@ -511,7 +754,15 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
         session_ms: Math.max(0, t - startedAt),
         meta: { ...meta, ...provided, ...(dropKickCode ? { drop_kick_code: dropKickCode } : {}) },
         actions: acts,
-        counters: { ...counters, pending_chats: pendingChats.length },
+        counters: {
+          ...counters,
+          pending_chats: pendingChats.length,
+          // 261216: lines still inside the window with no strict reply, and
+          // the player's tasks still on her list (the final snapshot's value
+          // is the one at the end of the session).
+          pending_strict: pendingChats.length + strictWait.length,
+          player_tasks_open_at_end: tasks.size,
+        },
         llm_errors: { ...llmErrors },
       }
     },

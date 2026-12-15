@@ -1256,6 +1256,21 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   // the same loop they add to the ask, so "make me a crafting table" is
   // answered by the give of the table and not by the leftover log.
   const MAKES_ITEMS = new Set(['craft', 'smeltInput'])
+  // 261216 (T701): field telemetry for ignored orders. The player's tasks set
+  // this session (goal key -> the opaque number actionStats counts them by;
+  // no text leaves this file), whether the next removal answers a player's
+  // line (clearGoal sets it), and the last few world action starts, so a
+  // task set after the action for it started still counts that action.
+  const taskStatIds = new Map()
+  let taskClearOnPlayerLine = false
+  let recentActionStarts = []
+  function noteTaskStatsRemoved(keys) {
+    for (const [k, id] of [...taskStatIds]) {
+      if (keys.has(k)) continue
+      taskStatIds.delete(k)
+      try { sessionActionStats.notePlayerTaskEnded(id, { onPlayerLine: taskClearOnPlayerLine }) } catch {}
+    }
+  }
   async function refreshPlayerTaskInGoals() {
     if (!heartbeatLog) { playerTaskInGoals = false; heartbeatGoals = []; heartbeatGoalLines = []; playerTasks = []; taskHolds.clear(); return }
     try {
@@ -1265,6 +1280,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       heartbeatGoalLines = String(full ?? '').split('\n').filter((l) => goalEntries(l).length > 0)
       playerTasks = playerTaskEntries(full)
       const keys = new Set(playerTasks.map((t) => t.key))
+      noteTaskStatsRemoved(keys)
       for (const k of [...taskHolds.keys()]) if (!keys.has(k)) taskHolds.delete(k)
       for (const k of [...taskSetAt.keys()]) if (!keys.has(k)) taskSetAt.delete(k)
       for (const k of [...taskStartedAt.keys()]) if (!keys.has(k)) taskStartedAt.delete(k)
@@ -1476,6 +1492,13 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   function noteTaskStarted(name, args) {
     if (ACTION_VERB_SKIP.has(name)) return
     lastActionStartAt = Date.now()
+    // 261216 (T701): field telemetry (sessionActionStats player tasks).
+    try {
+      recentActionStarts = [...recentActionStarts, { at: lastActionStartAt, args }].slice(-3)
+      const tracked = playerTasks.filter((t) => taskStatIds.has(t.key))
+      const linkedTasks = !tracked.length ? [] : aimsAtPlayer(args) ? tracked : tasksOfAction(args, tracked, { names: playerNames() })
+      sessionActionStats.notePlayerTaskWork({ linked: linkedTasks.map((t) => taskStatIds.get(t.key)) })
+    } catch {}
     noteAskWork(name, args)
     if (!playerTasks.length) return
     const open = playerTasks.filter((t) => Number.isFinite(taskSetAt.get(t.key)))
@@ -1894,7 +1917,9 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     }
     // 261011: telemetry — the companion answered (a deduped repeat below still
     // means the line is in chat). Counts only; the text is never recorded.
-    try { sessionActionStats.noteReply() } catch {}
+    // 261216 (T701): noted on each path below, so a line held back (a repeat,
+    // the idle-chatter floor) is told apart (`sent: false`) for the strict
+    // reply rule. All synchronous, so the old count lands at the same moment.
     const lastSelf = convoMemory.recentChat.lastSelf?.() ?? null
     const suppressed = shouldSuppressLoopEndSay({
       triggerEvent: loop._triggerEvent,
@@ -1903,6 +1928,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     })
     if (suppressed) {
       logger.info?.(`[sei/orch] dedupeSay suppressed loop_end duplicate (loop=${loop.id}): ${line.slice(0, 80)}`)
+      try { sessionActionStats.noteReply({ sent: false }) } catch {}
       // A real (deduped) attempt still consumes the slot — a repeat must not
       // open the door to a second line. It also counts as having spoken for
       // the player-message silence guard (the line IS already in chat).
@@ -1922,6 +1948,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     let repeatNote = ''
     if (repeatSegs.length > 0 && keptSegs.length === 0) {
       logger.info?.(`[sei/orch] exact repeat not sent (loop=${loop.id}): ${line.slice(0, 80)}`)
+      try { sessionActionStats.noteReply({ sent: false }) } catch {}
       // The line IS in chat already, so the player-message silence guard and
       // the one-say-per-turn slot both count it as spoken.
       loop._spokeThisLoop = true
@@ -1943,6 +1970,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     })) {
       const ago = lastSelf?.at ? Math.round((Date.now() - lastSelf.at) / 1000) : '?'
       logger.info?.(`[sei/orch] idleSay suppressed — spoke ${ago}s ago, player has not answered (loop=${loop.id}): ${line.slice(0, 80)}`)
+      try { sessionActionStats.noteReply({ sent: false }) } catch {}
       // Consumes the slot like the dedupe above: the turn had its chance to
       // speak. The tool_result says WHY, so the model can act instead of
       // retrying the same line next iteration.
@@ -1952,6 +1980,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
         content: 'not sent — you already said something and they have not answered yet. Stay quiet and let them come back to you, or do something useful instead of talking.',
       }
     }
+    try { sessionActionStats.noteReply() } catch {}
     // 260703: track per-loop speech so a player-message loop can refuse to
     // end silently (see the end_loop deferral in the dispatch predicates).
     loop._spokeThisLoop = true
@@ -4698,6 +4727,25 @@ function maybeWarnByteCap(loop, warned) {
           clearedTasks = clearedTasks.filter((c) => c.key !== key)
         }
         await refreshPlayerTaskInGoals()
+        // 261216 (T701): field telemetry. A player task new to this session
+        // (and really on the list) is counted as set; her own new goal counts
+        // against every player task she has not started.
+        try {
+          if (forPlayer) {
+            const key = goalKey(text.replace(/\s*\n+\s*/g, ' '))
+            const task = playerTasks.find((t) => t.key === key)
+            if (task && !taskStatIds.has(key)) {
+              const setAt = taskSetAt.get(key)
+              const since = Number.isFinite(setAt) ? setAt : Date.now()
+              const linked = recentActionStarts.filter((r) => r.at >= since &&
+                (aimsAtPlayer(r.args) || tasksOfAction(r.args, [task], { names: playerNames() }).length > 0))
+              const id = sessionActionStats.notePlayerTaskSet({ at: since, linkedAt: linked.length ? linked[0].at : undefined })
+              if (id != null) taskStatIds.set(key, id)
+            }
+          } else if (added === 1) {
+            sessionActionStats.notePlayerTaskOwnGoal()
+          }
+        } catch {}
         // Link this goal to the spine nodes its finish condition names, so JS
         // can clear it once they are ALL done (goalLink.js). 261012: no longer
         // limited to the frontier and no longer one-node: the old link named
@@ -4745,7 +4793,10 @@ function maybeWarnByteCap(loop, warned) {
         }
         const before = playerTasks
         const removed = await heartbeatLog.remove(text)
-        await refreshPlayerTaskInGoals()
+        // 261216 (T701): a task this removes was called off on a player line
+        // (field telemetry; the hand-over turn is excluded, as for clearedTasks).
+        taskClearOnPlayerLine = !!loop?._clearOnLine
+        try { await refreshPlayerTaskInGoals() } finally { taskClearOnPlayerLine = false }
         // 261022 (pass 22): a player's task cleared on their line is noted
         // for a few minutes (clearedTasks).
         const onLine = loop?._clearOnLine

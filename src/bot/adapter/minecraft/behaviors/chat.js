@@ -93,6 +93,35 @@ function forceCancelBody(bot) {
 // whether a message is aimed at this bot or at one of its sibling companions.
 // 261027: the message is accent-folded first (the name already is, see
 // src/bot/names.js), so "hey sofía" reaches the bot that joined as "Sofia".
+/**
+ * 261216 (T701): who a player's line could be for, for telemetry only.
+ * `addressedKind`: 'named' (it names her), 'only_companion' (it does not,
+ * and no other companion is within 20 blocks of her), else 'no'.
+ * `otherHumans`: another human (not the speaker, not a companion) is in the
+ * world, so an unnamed line may be meant for them.
+ */
+export function lineAudience(bot, speaker, roster, addressed) {
+  const lower = (n) => String(n ?? '').toLowerCase()
+  const self = lower(bot?.username)
+  const companions = new Set((roster ?? []).filter(Boolean).map(lower))
+  const players = bot?.players && typeof bot.players === 'object' ? bot.players : {}
+  const me = bot?.entity?.position
+  let companionNear = false
+  let otherHumans = false
+  for (const [name, p] of Object.entries(players)) {
+    const n = lower(name)
+    if (n === self || n === lower(speaker)) continue
+    if (companions.has(n)) {
+      const pos = p?.entity?.position
+      if (me && pos && typeof pos.distanceTo === 'function' && pos.distanceTo(me) <= 20) companionNear = true
+    } else {
+      otherHumans = true
+    }
+  }
+  const addressedKind = addressed ? 'named' : companionNear ? 'no' : 'only_companion'
+  return { addressedKind, otherHumans }
+}
+
 function mentionsName(message, name) {
   if (!name) return false
   const text = foldLatin(String(message))
@@ -270,6 +299,11 @@ export function startChat(bot, config, orchestrator = null) {
     // history even when it doesn't interrupt.
     if (playerSpoke || addressed || nearby || fromCompanion) {
       const payload = { username: displayName, message, addressed, playerSpoke, suppressInterrupt, fromCompanion }
+      // 261216 (T701): who a player's line was for, as closed values for the
+      // reply telemetry (brain/actionStats.js). Nothing else changes with it.
+      if (playerSpoke) {
+        try { Object.assign(payload, lineAudience(bot, username, roster, addressed)) } catch {}
+      }
       if (bot._seiDebouncer) {
         bot._seiDebouncer.debounce(`chat:${displayName}`, payload, (p) => bot.emit('sei:chat_received', p))
       } else {

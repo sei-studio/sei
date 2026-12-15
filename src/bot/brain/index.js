@@ -20,6 +20,7 @@ import { loadPlayer, savePlayer, formatPlayerSeedBlock } from './memory/player.j
 import { Priority, createPriorityQueue, attackedPriority } from './fsm.js'
 import { idleCadenceMs } from './prompts.js'
 import { sessionActionStats } from './actionStats.js'
+import { lineShape } from './lineShape.js'
 
 const REQUIRED_ADAPTER_MEMBERS = [
   'listActions', 'getActionSchema', 'getActionDescription', 'executeAction',
@@ -340,7 +341,16 @@ export async function start({ config, adapter, logger = console, onTerminalError
       // 261011: a real player line this bot should answer starts the
       // unanswered-chat clock (brain/actionStats.js). Counts only.
       if (evt.playerSpoke === true && !evt.gameEvent) {
-        try { sessionActionStats.notePlayerChat({ busy: busyAtLine() }) } catch {}
+        // 261216 (T701): who it was for (chat.js) and its shape (lineShape.js,
+        // a closed enum computed here; the text never reaches the stats).
+        try {
+          sessionActionStats.notePlayerChat({
+            busy: busyAtLine(),
+            addressed: evt.addressedKind ?? null,
+            otherHumans: typeof evt.otherHumans === 'boolean' ? evt.otherHumans : null,
+            shape: lineShape(evt.text),
+          })
+        } catch {}
       }
       // Enqueue with the adapter-compatible payload shape (chat.js produced
       // { username, message, addressed, playerSpoke }; the priority queue's
@@ -515,7 +525,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
       try { orchestrator.recordIncomingChat?.(who, raw, { companion: false }) } catch {}
       // 261112: a voice line that cut her off mid-line (the renderer's barge-in).
       const cutIn = voice === true && interrupted === true
-      try { sessionActionStats.notePlayerChat({ voice: voice === true, origin: 'app', interrupted: cutIn, busy: busyAtLine() }) } catch {}
+      try { sessionActionStats.notePlayerChat({ voice: voice === true, origin: 'app', interrupted: cutIn, busy: busyAtLine(), shape: voice === true ? null : lineShape(raw) }) } catch {}
       // 260708: a live voice-call utterance while the bot is in-game is NOT an
       // out-of-band text message, and the old framing ("NOT in the game with
       // you right now") was factually wrong on every line of a play-while-

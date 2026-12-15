@@ -330,6 +330,29 @@ describe('parseBotReplyLatency', () => {
     expect(voice).not.toHaveProperty('busy_at_line');
   });
 
+  it('carries reply_kind, addressed, other_humans and line_shape (261216, T701); junk drops alone', () => {
+    const base = { type: 'reply-latency', origin: 'game', turn: 2, ms: 1500, outcome: 'replied', via: 'action' };
+    const s = parseBotReplyLatency({ ...base, reply_kind: 'action_later', addressed: 'only_companion', other_humans: true, line_shape: 'short_ack' })!;
+    expect(replyLatencyProps(s)).toMatchObject({
+      surface: 'minecraft', via: 'action', reply_kind: 'action_later', addressed: 'only_companion', other_humans: true, line_shape: 'short_ack',
+    });
+    const junk = parseBotReplyLatency({ ...base, reply_kind: 'said hi', addressed: 'Steve', other_humans: 'yes', line_shape: 'get wood' })!;
+    expect(junk).not.toBeNull();
+    const jp = replyLatencyProps(junk)!;
+    for (const k of ['reply_kind', 'addressed', 'other_humans', 'line_shape']) expect(jp).not.toHaveProperty(k);
+    // reply_kind only on replied turns.
+    const silent = replyLatencyProps(parseBotReplyLatency({ ...base, outcome: 'silent', via: undefined, reply_kind: 'say', line_shape: 'question' })!)!;
+    expect(silent).not.toHaveProperty('reply_kind');
+    expect(silent.line_shape).toBe('question');
+    // A routed app chat keeps them (chat / in_game is bot-timed).
+    const routed = replyLatencyProps(parseBotReplyLatency({ ...base, origin: 'app', via: 'say', reply_kind: 'say', addressed: 'direct' })!)!;
+    expect(routed).toMatchObject({ surface: 'chat', path: 'in_game', reply_kind: 'say', addressed: 'direct' });
+    // Never on a voice sample.
+    const voice = replyLatencyProps({ surface: 'voice', path: 'in_game', turn: 1, ms: 9000, outcome: 'replied', replyKind: 'say', lineShape: 'other' });
+    expect(voice).not.toHaveProperty('reply_kind');
+    expect(voice).not.toHaveProperty('line_shape');
+  });
+
   it('rejects anything malformed', () => {
     expect(parseBotReplyLatency({ type: 'reply-latency', origin: 'x', turn: 1, ms: 1, outcome: 'replied' })).toBeNull();
     expect(parseBotReplyLatency({ type: 'session-digest' })).toBeNull();

@@ -218,8 +218,21 @@ export interface ReplyLatencySample {
   /** 261213, voice 'aborted' turns only: why, and how far the reply had got. */
   abortCause?: (typeof VOICE_ABORT_CAUSES)[number];
   abortStage?: (typeof VOICE_ABORT_STAGES)[number];
+  /** 261216, bot-timed turns only (see BOT_REPLY_KINDS). */
+  replyKind?: (typeof BOT_REPLY_KINDS)[number];
+  addressed?: (typeof BOT_ADDRESSED)[number];
+  otherHumans?: boolean;
+  lineShape?: (typeof BOT_LINE_SHAPES)[number];
 }
 export const VOICE_ABORT_CAUSES = ['next_utterance', 'call_reset', 'call_end'] as const;
+/**
+ * 261216 (T701), bot-timed turns: what answered a replied line (bot
+ * actionStats.js REPLY_KINDS), who the line was for, and its shape (computed
+ * in the bot from the text; only the enum crosses the port).
+ */
+export const BOT_REPLY_KINDS = ['say', 'action_same_turn', 'action_later', 'say_suppressed'] as const;
+export const BOT_ADDRESSED = ['named', 'direct', 'only_companion', 'no'] as const;
+export const BOT_LINE_SHAPES = ['question', 'short_ack', 'yes_no', 'other'] as const;
 export const VOICE_ABORT_STAGES = ['before_line', 'line_queued'] as const;
 
 function clampMs(v: number): number {
@@ -240,10 +253,10 @@ export function sampleRate(turn: number): 0 | 1 | 10 {
 }
 
 /** The event props for a sample, or null when this turn is not sampled. */
-export function replyLatencyProps(s: ReplyLatencySample): Record<string, string | number> | null {
+export function replyLatencyProps(s: ReplyLatencySample): Record<string, string | number | boolean> | null {
   const rate = sampleRate(s.turn);
   if (rate === 0) return null;
-  const props: Record<string, string | number> = {
+  const props: Record<string, string | number | boolean> = {
     surface: s.surface,
     path: s.path,
     ms: clampMs(s.ms),
@@ -277,6 +290,14 @@ export function replyLatencyProps(s: ReplyLatencySample): Record<string, string 
   }
   if (botTimed && s.busyAtLine && (BOT_BUSY_AT_LINE as readonly string[]).includes(s.busyAtLine)) {
     props.busy_at_line = s.busyAtLine;
+  }
+  if (botTimed) {
+    if (s.outcome === 'replied' && s.replyKind && (BOT_REPLY_KINDS as readonly string[]).includes(s.replyKind)) {
+      props.reply_kind = s.replyKind;
+    }
+    if (s.addressed && (BOT_ADDRESSED as readonly string[]).includes(s.addressed)) props.addressed = s.addressed;
+    if (typeof s.otherHumans === 'boolean') props.other_humans = s.otherHumans;
+    if (s.lineShape && (BOT_LINE_SHAPES as readonly string[]).includes(s.lineShape)) props.line_shape = s.lineShape;
   }
   if (s.outcome === 'aborted' && s.abortCause) props.abort_cause = s.abortCause;
   if (s.outcome === 'aborted' && s.abortStage) props.abort_stage = s.abortStage;
@@ -389,6 +410,11 @@ const BotSampleSchema = z.object({
   llm_aborted: z.number().int().min(0).max(10_000).optional().catch(undefined),
   llm_rate_limited: z.number().int().min(0).max(10_000).optional().catch(undefined),
   busy_at_line: z.enum(BOT_BUSY_AT_LINE).optional().catch(undefined),
+  // 261216 (T701): closed enums; a bad one drops alone.
+  reply_kind: z.enum(BOT_REPLY_KINDS).optional().catch(undefined),
+  addressed: z.enum(BOT_ADDRESSED).optional().catch(undefined),
+  other_humans: z.boolean().optional().catch(undefined),
+  line_shape: z.enum(BOT_LINE_SHAPES).optional().catch(undefined),
 });
 
 export function parseBotReplyLatency(raw: unknown): ReplyLatencySample | null {
@@ -403,6 +429,10 @@ export function parseBotReplyLatency(raw: unknown): ReplyLatencySample | null {
   const extra = {
     ...(Object.keys(phases).length ? { phases } : {}),
     ...(d.busy_at_line ? { busyAtLine: d.busy_at_line } : {}),
+    ...(d.outcome === 'replied' && d.reply_kind ? { replyKind: d.reply_kind } : {}),
+    ...(d.addressed ? { addressed: d.addressed } : {}),
+    ...(typeof d.other_humans === 'boolean' ? { otherHumans: d.other_humans } : {}),
+    ...(d.line_shape ? { lineShape: d.line_shape } : {}),
   };
   // A chat typed in the app and answered by the live game session is still a
   // chat-surface wait (the reply shows in the chat window); its path says who
