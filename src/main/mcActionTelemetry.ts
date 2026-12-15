@@ -89,6 +89,37 @@ const COUNTER_KEYS = [
   'trail_teleport',
   'trail_no_way',
   'trail_found',
+  // 261216 (T701): the strict reply rule (a say() that reached the player, or
+  // a world action from the first response after the line was picked up),
+  // and which lines want an answer (bot actionStats.js notePlayerChat).
+  'replied_strict',
+  'unanswered_strict',
+  'pending_strict',
+  'msgs_question',
+  'msgs_short_ack',
+  'msgs_yes_no',
+  'msgs_unaddressed',
+  'msgs_other_humans',
+  'msgs_core',
+  'unanswered_core',
+  'unanswered_strict_core',
+  // 261216: what happened to the player's tasks (setGoal for_player).
+  'player_tasks_set',
+  'player_tasks_done',
+  'player_tasks_dropped',
+  'player_tasks_cancelled',
+  'player_tasks_superseded',
+  'player_tasks_open_at_end',
+  'player_tasks_no_action_60s',
+  'player_tasks_not_started_60s',
+  // 261216: place/craft/give success claims checked against her bag
+  // (bot adapter/minecraft/observers/resultCheck.js).
+  'action_result_checked_place',
+  'action_result_checked_craft',
+  'action_result_checked_give',
+  'action_result_mismatch_place',
+  'action_result_mismatch_craft',
+  'action_result_mismatch_give',
 ] as const;
 
 const count = z.number().int().nonnegative().catch(0);

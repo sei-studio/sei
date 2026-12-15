@@ -156,6 +156,24 @@ describe('mcSessionActionsProps', () => {
     expect(props.actions_distinct).toBe(1);
   });
 
+  it('carries the T701 counters (261216): strict replies, line mix, player tasks, result checks', () => {
+    const t701 = {
+      replied_strict: 4, unanswered_strict: 4, pending_strict: 1, msgs_question: 3, msgs_short_ack: 2,
+      msgs_yes_no: 1, msgs_unaddressed: 1, msgs_other_humans: 0, msgs_core: 5, unanswered_core: 2,
+      unanswered_strict_core: 3, player_tasks_set: 3, player_tasks_done: 1, player_tasks_dropped: 1,
+      player_tasks_cancelled: 0, player_tasks_superseded: 1, player_tasks_open_at_end: 1,
+      player_tasks_no_action_60s: 1, player_tasks_not_started_60s: 2,
+      action_result_checked_place: 2, action_result_checked_craft: 3, action_result_checked_give: 1,
+      action_result_mismatch_place: 1, action_result_mismatch_craft: 0, action_result_mismatch_give: 0,
+    };
+    const base = snap();
+    const props = mcSessionActionsProps(parseActionStats({ ...base, counters: { ...base.counters, ...t701, action_result_mismatch_dig: 9 } }), ctx);
+    expect(props).toMatchObject(t701);
+    expect(props).not.toHaveProperty('action_result_mismatch_dig');
+    // Old snapshots (older bots) report zeros, never a missing key.
+    expect(mcSessionActionsProps(parseActionStats(snap()), ctx)).toMatchObject({ replied_strict: 0, player_tasks_set: 0, action_result_checked_give: 0 });
+  });
+
   it('missing stats still yields a coverage event', () => {
     const props = mcSessionActionsProps(null, ctx);
     expect(props).toEqual({

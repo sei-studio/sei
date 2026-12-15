@@ -247,11 +247,12 @@ describe('reply_latency samples (261106)', () => {
     s.notePlayerChat()
     c.advance(800)
     s.noteReply()
-    expect(out).toEqual([{ origin: 'game', turn: 1, ms: 2000, outcome: 'replied', via: 'say', ...NO_LLM }])
+    expect(out).toEqual([{ origin: 'game', turn: 1, ms: 2000, outcome: 'replied', via: 'say', reply_kind: 'say', ...NO_LLM }])
     s.notePlayerChat()
     c.advance(500)
     s.noteActionStarted()
-    expect(out[1]).toEqual({ origin: 'game', turn: 3, ms: 500, outcome: 'replied', via: 'action', ...NO_LLM })
+    // 261216: no model response picked the line up, so the action is not its answer.
+    expect(out[1]).toEqual({ origin: 'game', turn: 3, ms: 500, outcome: 'replied', via: 'action', reply_kind: 'action_later', ...NO_LLM })
   })
 
   it('a routed app chat is its own origin with its own turn count', () => {
@@ -261,8 +262,8 @@ describe('reply_latency samples (261106)', () => {
     c.advance(900)
     s.noteReply()
     expect(out).toEqual([
-      { origin: 'game', turn: 1, ms: 900, outcome: 'replied', via: 'say', ...NO_LLM },
-      { origin: 'app', turn: 1, ms: 900, outcome: 'replied', via: 'say', ...NO_LLM },
+      { origin: 'game', turn: 1, ms: 900, outcome: 'replied', via: 'say', reply_kind: 'say', ...NO_LLM },
+      { origin: 'app', turn: 1, ms: 900, outcome: 'replied', via: 'say', reply_kind: 'say', addressed: 'direct', ...NO_LLM },
     ])
   })
 
@@ -328,7 +329,7 @@ describe('reply_latency samples (261106)', () => {
     c.advance(10)
     s.noteReply()
     expect(out).toEqual([{
-      origin: 'game', turn: 1, ms: 3860, outcome: 'replied', via: 'say',
+      origin: 'game', turn: 1, ms: 3860, outcome: 'replied', via: 'say', reply_kind: 'say',
       dispatch_ms: 5,
       llm_request_ms: 50,
       llm_last_request_ms: 2350,
@@ -374,7 +375,7 @@ describe('reply_latency samples (261106)', () => {
     s.notePlayerChat()
     c.advance(100)
     s.noteActionStarted()
-    expect(out[1]).toEqual({ origin: 'game', turn: 2, ms: 100, outcome: 'replied', via: 'action', ...NO_LLM })
+    expect(out[1]).toEqual({ origin: 'game', turn: 2, ms: 100, outcome: 'replied', via: 'action', reply_kind: 'action_later', ...NO_LLM })
   })
 
   it('a failed reply call stamps no response (261126)', () => {

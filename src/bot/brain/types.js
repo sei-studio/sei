@@ -63,6 +63,8 @@
  * @property {(evt: { username: string, text: string, playerSpoke: boolean,
  *                    addressed: boolean, nearby: boolean,
  *                    suppressInterrupt?: boolean,
+ *                    addressedKind?: 'named'|'only_companion'|'no',
+ *                    otherHumans?: boolean,
  *                    noticeShownAt?: () => number|null }) => void}                 onChat
  *   `suppressInterrupt: true` records the line in chat history WITHOUT waking
  *   the brain (a line aimed at a sibling companion, or a sibling's own chatter).

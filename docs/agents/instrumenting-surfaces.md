@@ -104,6 +104,69 @@ known. In 14 days to 261205 every drop without a kick was followed by a
 dead ping and the world stayed away 17 s or more, so these fields are what
 tells a player leaving the world from a Minecraft crash or hang.
 
+**Trend counters for the repeat complaint classes (261216, T701).** Three
+complaint classes kept coming back after "fixed" ("she doesn't answer",
+"she ignores what I ask", "she says she did it but didn't"), so each now has
+a per-session number on `mc_session_actions` that can be compared across
+releases. Integers only, all present (0) on every event from a bot that has
+them, and absent from older bots. No new events, no text, no item or player
+names. The old `replied` / `unanswered` counters are unchanged so the series
+stays comparable; the new ones sit beside them.
+- No reply, strict rule (`brain/actionStats.js`). Under the old rule any
+  say() or any started world action answers every waiting line, so a queued
+  action from before the line, or a say() held back as a repeat, counted as
+  a reply. Under the strict rule a line is answered only by a say() that
+  reached chat, or by a world action from the model response that picked the
+  line up (the first LLM call started at or after the line's dispatch that
+  came back OK, and no later OK call yet). Both must happen within
+  `UNANSWERED_MS` (20 s). `replied_strict` / `unanswered_strict` count LINES
+  (note `replied` counts answering events, one per say/action that cleared
+  any waiting line, so use `player_msgs - unanswered` for an old per-line
+  rate). `pending_strict` = lines with no strict reply yet when the snapshot
+  was taken (a terminal snapshot: still waiting at the end, like
+  `pending_chats`). Strict no-reply rate =
+  `unanswered_strict / (player_msgs - pending_strict)`.
+- Line mix, computed on the device (`brain/lineShape.js`,
+  `lineAudience` in `adapter/minecraft/behaviors/chat.js`):
+  `msgs_question` / `msgs_short_ack` / `msgs_yes_no` (line shape, below),
+  `msgs_unaddressed` (not named while another companion of this app was
+  within 20 blocks), `msgs_other_humans` (another human player was online
+  when the line came). `msgs_core` = lines that want an answer: not a bare
+  acknowledgement, and named, a routed Sei chat, or unnamed with her the only
+  companion near and no other human online (unknown addressing counts).
+  `unanswered_core` / `unanswered_strict_core` are the old and strict misses
+  among them. Core strict rate = `unanswered_strict_core / msgs_core`; this
+  is the number to quote for "she doesn't answer".
+- Ignored orders (orchestrator hooks on `setGoal for_player` / `clearGoal` /
+  action starts). A player task is a heartbeat goal she wrote with
+  `for_player` (the same `(player task)` tag the prompt uses).
+  `player_tasks_set` (new task keys; the same task set again is not
+  counted). Ends, each task once: `player_tasks_done` (cleared after an
+  action for it started: its things in the args, or aimed at the player,
+  `tasksOfAction` / `aimsAtPlayer`), `player_tasks_cancelled` (cleared with
+  no such action, by the turn that answered a player line: they called it
+  off), `player_tasks_dropped` (cleared with no such action on her own turn).
+  `player_tasks_open_at_end` = still on the list at the snapshot.
+  `player_tasks_superseded` = tasks with no action for them yet when she set
+  a goal of her own (once per task; it is also counted when it ends).
+  `player_tasks_no_action_60s` = no world action of any kind started in the
+  60 s after the asking line; `player_tasks_not_started_60s` = no action for
+  this task in those 60 s. A task that ended inside the 60 s is not counted
+  in either. Blind spots: an order she never wrote down with setGoal is not
+  seen here (it shows up only in the strict reply numbers), and `done` means
+  worked on, not verified finished.
+- Action honesty proxy (`adapter/minecraft/observers/resultCheck.js`, called
+  from executeAction's finally; behaviour and result strings untouched).
+  After a success claim from `placeBlock` ("placed X"), `craft` ("crafted N
+  X") or `give` ("gave N X ...; you have L X left"), her bag is compared with
+  the bag at the action's start: place must leave fewer X (skipped in
+  creative, and when no X was in the bag at the start), craft at least N
+  more X, give at most L X once slot updates settle (up to 1.5 s, skipped
+  if another action starts first). `action_result_checked_{place,craft,give}`
+  = claims checked, `action_result_mismatch_{place,craft,give}` = claims the
+  bag contradicted. Rate = mismatch / checked. Noise: picking up an item of
+  the same name during the action can hide or invent a mismatch.
+
 **Goodbyes can set up the next session (261008, retention fix 2(c)).** Every
 goodbye tool (bot `quit_game` / `end_call`, chat-surface `quit_game` /
 `end_call`) takes an optional `next_time` field (prompt text in
@@ -528,6 +591,32 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   `outcome = 'replied'`: silent and error lines are >= 20 s by construction
   (the lazy sweep reports them at 20-34 s) and set the all-outcome p90 by
   themselves, so track the non-reply rate separately from the replied p90.
+  Reply kind and audience (261216, T701), minecraft and routed-app bot
+  samples only, each absent when unknown: `reply_kind` (replied only; the
+  event that answered under the old rule): `say`, `say_suppressed` (a
+  say() held back as a repeat or by the idle-chatter floor: nothing new
+  reached chat), `action_same_turn` (a world action from the response that
+  picked the line up), `action_later` (any other world action: queued from
+  before, or a later turn). The sample still goes out at the old answer, so
+  `ms` keeps its meaning; a later strict reply is counted only on
+  `mc_session_actions` (`replied_strict`). `addressed`: `named` (her name
+  in the line), `only_companion` (unnamed, no other companion within 20
+  blocks), `no` (unnamed, another companion near), `direct` (a routed Sei
+  chat). `other_humans` (boolean, game lines): another human was online.
+  `line_shape`: `question` (ends in `?`, or opens with a question word or
+  auxiliary verb), `short_ack` (at most four words, all acknowledgement or
+  laughter, or no words), `yes_no` (at most three words opening with yes or
+  no), `other`. English word lists; other languages are `question` with a
+  question mark, else `other`.
+  Voice in game, "waited with no audio": there is no separate flag, and
+  none is needed since 0.7.4-beta.2. An in-game voice turn that ends
+  `aborted` played no audio by definition, and its `ms` is the time from the
+  STT final to the abort. So "waited 8 s with no audio" =
+  `surface = 'voice' AND path = 'in_game' AND outcome = 'aborted' AND
+  ms >= 8000`; add `abort_cause = 'next_utterance'` for the player giving up
+  and talking again (`abort_stage` says whether a line was already queued
+  for TTS). Samples older than 0.7.4-beta.2 have no `abort_cause`, so start
+  the series there.
   Offline:
   `scripts/mc-reply-latency-harness.mjs` drives the real bot against a local
   MC server and a stub model with a fixed delay (header has the command);
