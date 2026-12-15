@@ -168,7 +168,20 @@ export function lowOnAir(bot) {
   if (bot?._seiDrowning) return true
   const o = airLevel(bot)
   if (o == null || o >= 20 || !headUnderwater(bot)) return false
-  return o <= airToLeave(bot)
+  const commit = airCommitFloor(bot)
+  return o <= (commit ?? airToLeave(bot))
+}
+
+/**
+ * 261215 (quality pass 85): the lower air level a dig under open water has
+ * committed to for its swing (waterDig.js sets bot._seiAirCommit), or null.
+ * The survival reflex reads it too, so a 6s dig 3 blocks down is not cut at
+ * half air.
+ */
+export function airCommitFloor(bot) {
+  const c = bot?._seiAirCommit
+  if (!c || !Number.isFinite(c.floor) || !(Date.now() < c.until)) return null
+  return c.floor
 }
 
 /** Is the block under water (water right above it)? Digging it means
@@ -249,4 +262,34 @@ export function airLine(bot) {
   if (under) parts.push('head under water')
   if (swimmingUp) parts.push('swimming up for air now')
   return parts.join(', ')
+}
+
+/** Extra downward pull per tick while diving: what holding sneak in water
+ * adds in vanilla (LivingEntity.goDownInWater). */
+export const DIVE_PULL = 0.04
+
+/**
+ * 261215 (quality pass 85): swim down. prismarine-physics has no sneak-dive,
+ * so with jump released she only sinks at about half a block a second: in
+ * the pass85 repro a dig 3 blocks down was still floating 3s after she went
+ * in, and a 5-deep dive for a drop took longer than the drop took to rise.
+ * While on, each physics tick in water adds the pull a player gets from
+ * holding sneak. Counted, so overlapping callers do not switch it off for
+ * each other; the listener is installed once per bot.
+ * @param {object} bot
+ * @param {boolean} on
+ */
+export function setDiving(bot, on) {
+  if (!bot) return
+  bot._seiDiving = Math.max(0, (bot._seiDiving ?? 0) + (on ? 1 : -1))
+  if (bot._seiDiveHooked || typeof bot.on !== 'function') return
+  bot._seiDiveHooked = true
+  bot.on('physicsTick', () => {
+    if (!(bot._seiDiving > 0)) return
+    const e = bot.entity
+    if (!e?.velocity || e.isInWater !== true || e.onGround === true) return
+    // A survival swim-up or a held jump wins.
+    if (bot._seiDrowning || bot.controlState?.jump) return
+    e.velocity.y -= DIVE_PULL
+  })
 }

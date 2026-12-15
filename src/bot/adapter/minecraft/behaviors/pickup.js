@@ -13,6 +13,9 @@ import { goTo as realGoTo, dropWalkOpts } from './pathfind.js'
 import { droppedItemName } from '../observers/entities.js'
 import { givenDropFor } from '../observers/givenDrops.js'
 import { lostWeaponDrop } from './weaponSelect.js'
+import { swimToDrop as realSwimToDrop, dropInWater, swimFailText } from './swimPickup.js'
+import { inDeepWater, swimToShore as realSwimToShore } from './swimOut.js'
+import { junkBlocks, pillarTo as realPillarTo, isPassable } from './climbOut.js'
 
 const MAX_ITEMS = 10
 const WALK_MS = 4000
@@ -21,6 +24,13 @@ const WALK_MS = 4000
 const WALK_MS_PER_BLOCK = 280
 const SETTLE_MS = 300
 const ABOVE_LIMIT = 3
+// 261215 (quality pass 85): a drop higher than ABOVE_LIMIT is still gone
+// after when she has the blocks to pillar up beside it, up to this high.
+export const BUILD_UP_MAX = 8
+const CLIMB_WALK_MS = 6000
+const CLIMB_SETTLE_MS = 700
+// After swimming for a drop, the swim back to the shore.
+const SHORE_BACK_MS = 12000
 
 function isItemEntity(e) {
   return !!e && (e.name === 'item' || e.name === 'item_stack' || e.displayName === 'Item')
@@ -159,6 +169,90 @@ export async function walkToDrop(bot, e, walkMs, signal, goTo, opts) {
   return r
 }
 
+/** Any lava in the box spanning her and the drop (one block wider, from
+ * two below the lower of them to one above the higher)? */
+export function lavaBetween(bot, a, b) {
+  if (typeof bot?.blockAt !== 'function' || !a || !b) return false
+  const x0 = Math.floor(Math.min(a.x, b.x)) - 1, x1 = Math.floor(Math.max(a.x, b.x)) + 1
+  const z0 = Math.floor(Math.min(a.z, b.z)) - 1, z1 = Math.floor(Math.max(a.z, b.z)) + 1
+  const y0 = Math.floor(Math.min(a.y, b.y)) - 2, y1 = Math.floor(Math.max(a.y, b.y)) + 1
+  if ((x1 - x0 + 1) * (z1 - z0 + 1) * (y1 - y0 + 1) > 6000) return true // too big to check: be careful
+  for (let x = x0; x <= x1; x++) {
+    for (let z = z0; z <= z1; z++) {
+      for (let y = y0; y <= y1; y++) {
+        let n = null
+        try { n = bot.blockAt(new Vec3(x, y, z))?.name } catch { n = null }
+        if (n === 'lava' || n === 'flowing_lava') return true
+      }
+    }
+  }
+  return false
+}
+
+/** Is the drop entity still lying there (not collected, not despawned)? */
+function stillThere(bot, e) {
+  return e?.isValid !== false && (!bot.entities || e?.id == null || bot.entities[e.id] === e)
+}
+
+/** Blocks she would pillar up to reach a drop at `y` from feet at `feetY`:
+ * feet at ceil(y - 2.2) put it inside her pickup box (which reaches half a
+ * block over her head). */
+export function pillarBlocksFor(y, feetY) {
+  return Math.max(0, Math.ceil(y - 2.2) - Math.floor(feetY + 0.01))
+}
+
+/**
+ * 261215 (quality pass 85): get a drop lying high up (on top of a pillar, a
+ * ledge) by pillaring up beside it. Neutral QA 12-14: a sword on a 4-high
+ * pillar was refused in 0.2 s ("get up there first") with 16 dirt in her
+ * bag, and a walk there would have had the pathfinder tower at a block per
+ * 5 s. A player stands next to it and jumps up a couple of blocks.
+ *
+ * Picks the standable cell beside the drop's column (the highest one under
+ * it, with open air above for the pillar), walks there without digging or
+ * placing, pillars with junk blocks (climbOut's pillarTo, about a block a
+ * second) until the drop is in her pickup box, and waits for it.
+ * @returns {Promise<'gone'|'aborted'|string>} 'gone' when the drop went away, else why not
+ */
+export async function climbToDrop(bot, e, { signal, goTo, keepItems = [], pillarTo = realPillarTo, sleep }) {
+  if (typeof bot?.blockAt !== 'function') return 'cannot see the blocks around it'
+  const p = e.position
+  const ix = Math.floor(p.x), iz = Math.floor(p.z)
+  const top = Math.ceil(p.y - 2.2)
+  const at = (x, y, z) => { try { return bot.blockAt(new Vec3(x, y, z)) } catch { return null } }
+  const solid = (b) => !!b && !isPassable(b) && b.boundingBox === 'block' && !/water|lava/.test(b.name)
+  const here = bot.entity.position
+  let best = null
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const x = ix + dx, z = iz + dz
+    for (let y = Math.floor(p.y); y >= Math.floor(p.y) - BUILD_UP_MAX - 1; y--) {
+      if (!solid(at(x, y - 1, z))) continue
+      // Room to stand and to pillar: open from the feet to a head above the top.
+      let open = true
+      for (let yy = y; yy <= Math.max(y, top) + 2; yy++) if (!isPassable(at(x, yy, z))) { open = false; break }
+      if (open) {
+        const cost = Math.hypot(x + 0.5 - here.x, z + 0.5 - here.z) + Math.max(0, top - y) * 2
+        if (!best || cost < best.cost) best = { x, y, z, cost }
+      }
+      break
+    }
+  }
+  if (!best) return 'there is no open spot beside it to build up from'
+  const need = Math.max(0, top - best.y)
+  const have = junkBlocks(bot, keepItems).reduce((n, b) => n + b.count, 0)
+  if (need > have) return `it takes ${need} blocks to build up to it and you have ${have}`
+  const r = await goTo(bot, best.x, best.y, best.z, 0, CLIMB_WALK_MS, signal, { canDig: false, canPlace: false })
+  if (signal?.aborted) return 'aborted'
+  if (!stillThere(bot, e)) return 'gone'
+  const q = bot.entity.position
+  if (Math.floor(q.x) !== best.x || Math.floor(q.z) !== best.z) return `could not get to the spot beside it (${r})`
+  const up = await pillarTo(bot, top, signal, keepItems)
+  if (up === 'aborted' || signal?.aborted) return 'aborted'
+  for (let t = 0; t < CLIMB_SETTLE_MS && stillThere(bot, e); t += 100) await sleep(100)
+  if (!stillThere(bot, e)) return 'gone'
+  return up === 'ok' ? 'it was still out of reach from the top of your pillar' : `the pillar did not get high enough (${up})`
+}
+
 /**
  * @param {{ item?: string, maxDistance?: number }} args
  * @param {import('mineflayer').Bot} bot
@@ -168,6 +262,9 @@ export async function walkToDrop(bot, e, walkMs, signal, goTo, opts) {
 export async function pickupAction(args, bot, config, _deps) {
   const goTo = _deps?.goTo ?? realGoTo
   const sleep = _deps?.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)))
+  const swimToDrop = _deps?.swimToDrop ?? realSwimToDrop
+  const swimToShore = _deps?.swimToShore ?? realSwimToShore
+  const pillarTo = _deps?.pillarTo ?? realPillarTo
   const signal = config?.signal
   if (signal?.aborted) return 'aborted'
 
@@ -184,6 +281,12 @@ export async function pickupAction(args, bot, config, _deps) {
   // both and the bread lying with the second, and she kept them. Go for the
   // drop nearest her own death spot and stop once one is in her inventory.
   let ownWeapon = null // { pos } when `want` is the weapon her death dropped
+  // 261215 (pass 85): the last drop she swam for or climbed to and did not get.
+  let missed = null // { pos, why, kind: 'water'|'high' }
+  let swam = false
+  const start = bot.entity?.position ? { x: bot.entity.position.x, y: bot.entity.position.y, z: bot.entity.position.z } : null
+  const keepItems = want ? [want] : []
+  const blocksHave = () => junkBlocks(bot, keepItems).reduce((n, b) => n + b.count, 0)
   if (want) {
     try {
       const d = lostWeaponDrop(bot)
@@ -205,9 +308,13 @@ export async function pickupAction(args, bot, config, _deps) {
         if (!it || it.name !== want) continue
       }
       const d = e.position.distanceTo(here)
+      // 261215 (pass 85): high up, but within a pillar of the blocks she has.
+      const high = e.position.y > here.y + ABOVE_LIMIT
+      const climbable = high && e.position.y <= here.y + BUILD_UP_MAX + 2 &&
+        pillarBlocksFor(e.position.y, here.y) <= blocksHave()
       // 261019 (pass 19): remember the nearest one left out, so "nothing
       // here" can say where the closest one actually is.
-      if (e.position.y > here.y + ABOVE_LIMIT || d > maxDistance) {
+      if ((high && !climbable) || d > maxDistance) {
         if (!givenDropFor(bot, e) && (!skipped || d < skipped.d)) {
           skipped = { d, pos: e.position, above: e.position.y > here.y + ABOVE_LIMIT ? Math.round(e.position.y - here.y) : 0 }
         }
@@ -233,10 +340,45 @@ export async function pickupAction(args, bot, config, _deps) {
     // 261019 (pass 19): resume, so a mob hit on the way does not end the
     // walk to the drop.
     const walkMs = Math.max(WALK_MS, 1500 + Math.ceil(best.position.distanceTo(here) * WALK_MS_PER_BLOCK))
-    await walkToDrop(bot, best, walkMs, signal, goTo, { ...dropWalkOpts(it?.name), resume: true })
+    const walkOpts = { ...dropWalkOpts(it?.name), resume: true }
+    // 261215 (pass 85): already swimming and the drop is in the same water:
+    // the pathfinder does not plan through water, so straight to the swim.
+    const swimFirst = inDeepWater(bot) && dropInWater(bot, best.position)
+    const walked = swimFirst ? null : await walkToDrop(bot, best, walkMs, signal, goTo, walkOpts)
     if (signal?.aborted) break
     await sleep(SETTLE_MS)
+    if (signal?.aborted) break
+    // 261215 (quality pass 85): the walk did not get it.
+    if (stillThere(bot, best) && dropInWater(bot, best.position)) {
+      // In water: swim out to it and dive (swimPickup.js).
+      swam = true
+      const sw = await swimToDrop(bot, best, { signal })
+      if (signal?.aborted) break
+      if (sw.status !== 'gone') missed = { pos: best.position.clone?.() ?? best.position, why: swimFailText(sw.status), kind: 'water' }
+      await sleep(SETTLE_MS)
+    } else if (stillThere(bot, best) && best.position.y > bot.entity.position.y + ABOVE_LIMIT) {
+      // High up: pillar up beside it.
+      const why = await climbToDrop(bot, best, { signal, goTo, keepItems, pillarTo, sleep })
+      if (why === 'aborted' || signal?.aborted) break
+      if (why !== 'gone') missed = { pos: best.position, why, kind: 'high' }
+    } else if (stillThere(bot, best) && walked != null && !String(walked).startsWith('reached') && !lavaBetween(bot, bot.entity.position, best.position)) {
+      // On land and the walk failed: once more, letting the pathfinder
+      // sprint-jump a gap (a 2-wide trench) and, with junk blocks in the bag,
+      // bridge or step up with them. Never across or next to lava: a sword
+      // on a one-block island in a lava pool stays there (a sprint jump
+      // onto it left her on the island, surrounded by lava).
+      const canPlace = blocksHave() > 0
+      await walkToDrop(bot, best, walkMs, signal, goTo, { ...walkOpts, sprint: true, ...(canPlace ? { canPlace: true, keepItems } : {}) })
+      if (signal?.aborted) break
+      await sleep(SETTLE_MS)
+    }
     if (ownWeapon && (inventoryCounts(bot)?.get(want) ?? 0) > (before?.get(want) ?? 0)) break
+  }
+
+  // 261215 (pass 85): out of the water after a swim, the way a player
+  // would; she does not stay treading water (or sinking) between actions.
+  if (swam && !signal?.aborted && inDeepWater(bot)) {
+    try { await swimToShore(bot, start, { signal, budgetMs: SHORE_BACK_MS }) } catch {}
   }
 
   const got = gained(before, inventoryCounts(bot))
@@ -259,11 +401,17 @@ export async function pickupAction(args, bot, config, _deps) {
     if (have > 0) parts.push(`you already have ${have} ${want} in your inventory`)
     if (skipped) {
       const at = `${Math.floor(skipped.pos.x)},${Math.floor(skipped.pos.y)},${Math.floor(skipped.pos.z)}`
+      const blocks = blocksHave()
       parts.push(skipped.above > 0
-        ? `the nearest is ${skipped.above} blocks above you at ${at}; get up there first`
+        ? `the nearest is ${skipped.above} blocks above you at ${at}; get up there first${skipped.d > maxDistance ? '' : blocks === 0 ? ' (you have no dirt, cobblestone or similar blocks to build up with)' : skipped.above > BUILD_UP_MAX + 2 ? ' (too high to pillar up to from here)' : ` (you have ${blocks} blocks to build up with, not enough to reach it)`}`
         : `the nearest is ${skipped.d.toFixed(0)}m away at ${at}; goTo near it first${maxDistance < 32 ? ', or pickup with a larger maxDistance (up to 32)' : ''}`)
     }
     return parts.join('; ')
+  }
+  if (missed?.why) {
+    const at = `${Math.floor(missed.pos.x)},${Math.floor(missed.pos.y)},${Math.floor(missed.pos.z)}`
+    const where = missed.kind === 'water' ? `it is in the water at ${at}` : `it is up at ${at}`
+    return `could not pick up the ${what}: ${where} and ${missed.why}`
   }
   return `could not pick up the ${what} (walked to ${seen}, nothing reached your inventory; they may be out of reach or your inventory is full)`
 }
