@@ -14,9 +14,12 @@ describe('sanitizeBackseatPerf', () => {
       clip_that: false,
       clip_fps: 60,
       audio_source: 'track',
+      tick_outcomes_arrived: 12,
+      tick_outcomes_timed_out: 1,
       window_title: 'Some private window',
     });
     expect(s).toMatchObject({ phase: 'end', analysed_per_min: 1800, clip_that: false, clip_fps: null, audio_source: 'track' });
+    expect(s).toMatchObject({ tick_outcomes_arrived: 12, tick_outcomes_timed_out: 1, tick_outcomes_ignored: 0 });
     expect(s).not.toHaveProperty('window_title');
   });
 

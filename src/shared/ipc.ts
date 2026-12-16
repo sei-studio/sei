@@ -70,6 +70,7 @@ import type {
   BackseatState,
   BackseatTick,
   BackseatTickOutcome,
+  BackseatTickOutcomePush,
 } from './backseatIpc';
 export type {
   BackseatLine,
@@ -2853,7 +2854,8 @@ export interface RendererApi {
   backseatGetState(characterId: string): Promise<BackseatState | null>;
   /** Raise a tick. Main decides whether it becomes a spoken line. */
   /** Resolves at once for every tick but the opening look ('start'), which
-   *  resolves with its outcome when its turn is over (261023). */
+   *  resolves with its outcome when its turn is over (261023). A tick sent
+   *  with a `tickId` gets its outcome pushed on onBackseatTickOutcome (261216). */
   backseatTick(tick: BackseatTick): Promise<BackseatTickOutcome | undefined>;
   /** macOS only: start the bundled system-audio tap; PCM arrives on
    *  onBackseatPcm. Null when the tap cannot run on this machine. */
@@ -2881,6 +2883,9 @@ export interface RendererApi {
   onBackseatState(cb: (state: BackseatState) => void): Unsubscribe;
   onBackseatLine(cb: (l: BackseatLine & { characterId: string }) => void): Unsubscribe;
   onBackseatClipRequest(cb: (r: { characterId: string; requestId: string }) => void): Unsubscribe;
+  /** 261216 (T698): the outcome of a tick sent with a `tickId`, once its turn
+   *  is over (BackseatTickOutcomePush). */
+  onBackseatTickOutcome(cb: (o: BackseatTickOutcomePush) => void): Unsubscribe;
   /** Tap PCM relay (macOS): raw interleaved Float32 LE, whole frames. */
   onBackseatPcm(cb: (chunk: ArrayBuffer) => void): Unsubscribe;
 
@@ -4401,6 +4406,8 @@ export const IpcChannel = {
     line: 'backseat:line',
     /** Push: main asking the renderer to harvest the rolling clip buffer. */
     clipRequest: 'backseat:clip-request',
+    /** Push (261216): how a tick sent with a `tickId` went, once its turn is over. */
+    tickOutcome: 'backseat:tick-outcome',
     /** 260929 backseat games: the "which game are you playing?" step. */
     gameResolve: 'backseat:game-resolve',
     gamePopular: 'backseat:game-popular',

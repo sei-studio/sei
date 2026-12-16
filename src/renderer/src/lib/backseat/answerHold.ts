@@ -109,8 +109,9 @@ export function createAnswerHold(opts: {
   playerHolding: () => boolean;
   /** How long until main would take a big event tick (its speak gap after
    *  her last line, mirrored). The follow-up waits it out instead of being
-   *  turned away: main answers event ticks fire and forget, so a 'busy'
-   *  outcome never comes back to retry on in the app. */
+   *  turned away. (Until 261216 main answered event ticks fire and forget
+   *  and a 'busy' never came back in the app; it is pushed back now, T698,
+   *  and retry() takes it, but waiting first is still cheaper.) */
   gapLeftMs?: () => number;
   onFollowUp: (m: HeldMoment, agoMs: number) => void;
   now?: () => number;

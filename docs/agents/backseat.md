@@ -1148,7 +1148,29 @@ The design and its measurements are committed at
       outcome: the follow-up waits out the mirrored speak gap and banner cap
       before it is taken (its busy retry only runs where outcomes exist).
       Not changed here (typed lines await `sendUserTick`, so awaiting the
-      turn needs care).
+      turn needs care). Fixed 261216 (T698), see below.
+    - **Tick outcomes are pushed back (261216, T698).** Main still answers
+      every tick but 'start' at once, so a turn never holds up capture, but
+      an event or switch look now carries a `tickId` and main pushes
+      `backseat:tick-outcome` `{characterId, tickId, outcome}` when its turn
+      is over (`main/backseat/tickReply.ts`, pure + tested). The renderer
+      matches it in `tickOutcomes.ts` (pure + tested): only the look's own
+      detached task awaits it, a push nobody waits for (unknown id, after
+      `TICK_OUTCOME_MAX_WAIT_MS` 30 s, after stop) is ignored, and a missing
+      one resolves undefined, which is exactly the old behaviour. So in the
+      app `eventLooks.refused()`, the event-cap mirror, the small HUD cap,
+      the `hud-routine` marking, `answerHold.retry` and the switch busy retry
+      now run as they did in the awaited harness. A switch busy retry is
+      skipped when a newer change signal came in meanwhile
+      (`switchSignalSeq`). Idle looks and the player's own lines send no
+      `tickId` and are unchanged. `backseat_perf` carries
+      `tick_outcomes_arrived / _timed_out / _ignored`. This does NOT stop
+      the QA9 duplicate where a switch look repeats a moment a follow-up
+      already spoke about: that switch tick was not busy, and main's
+      `covered` check only applies while the tick is gapped. Stub-model
+      harness (6 games, 3.5 s turns, app contract): busy looks retaken 0 ->
+      6, event ticks 23 -> 28 (awaited harness: 29), every one of 28 pushes
+      matched, frame rate / samples per minute / idle schedule unchanged.
     - PRIVATE MESSAGES in the contract: a text, DM, chat bubble or email
       about their life outside the game is not read out, summed up or
       reacted to; she may say a message came in when it gets in the way of

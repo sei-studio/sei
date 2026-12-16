@@ -1960,7 +1960,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const backseat = await import('./backseat/backseatService');
     return backseat.getBackseatState(id);
   });
-  ipcMain.handle(IpcChannel.backseat.tick, async (_event, tickRaw: unknown) => {
+  ipcMain.handle(IpcChannel.backseat.tick, async (event, tickRaw: unknown) => {
     const tick = z
       .object({
         characterId: IdSchema,
@@ -1995,17 +1995,26 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
           .optional(),
         // 261124: a typed line's renderer-minted row id (BackseatTick.lineId).
         lineId: z.string().uuid().optional(),
+        // 261216 (T698): the renderer wants this tick's outcome pushed back.
+        tickId: z.string().uuid().optional(),
       })
       .parse(tickRaw);
     const backseat = await import('./backseat/backseatService');
+    const { replyToTick } = await import('./backseat/tickReply');
     // 261023: the opening look waits for its turn and says how it went, so
     // the renderer can take a failed or empty one again (shouldRetryOpening).
     // The renderer sends it from a detached task, never its capture loop.
-    if (tick.kind === 'start') return await backseat.handleTick(tick).catch(() => 'failed' as const);
-    // Fire and forget: the renderer must not block its capture loop on a turn
-    // that takes a second or more.
-    void backseat.handleTick(tick).catch(() => {});
-    return undefined;
+    // Every other tick is answered at once: the renderer must not block its
+    // capture loop on a turn that takes a second or more. 261216 (T698): one
+    // sent with a tickId gets its outcome pushed back when the turn is over.
+    const sender = event.sender;
+    return await replyToTick(
+      tick,
+      () => backseat.handleTick(tick),
+      (o) => {
+        if (!sender.isDestroyed()) sender.send(IpcChannel.backseat.tickOutcome, o);
+      },
+    );
   });
   // macOS system-audio tap (260728): the overlay renderer cannot hear the
   // system on macOS (Chromium loopback is Windows-only, measured), so main
