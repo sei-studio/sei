@@ -57,6 +57,14 @@ export interface BackseatPerfSample {
   answer_looks_skipped: number;
   answer_looks_held: number;
   answer_follow_ups: number;
+  /** 261216 (T698): event and switch look outcomes main pushed back and a
+   *  look acted on, outcomes not back within TICK_OUTCOME_MAX_WAIT_MS, and
+   *  pushes nobody was waiting for (late, unknown id). Counts over the
+   *  window. A timed-out or ignored count above zero means the outcome path
+   *  is slower than a turn should ever be. */
+  tick_outcomes_arrived: number;
+  tick_outcomes_timed_out: number;
+  tick_outcomes_ignored: number;
 }
 
 const PHASES = new Set<BackseatPerfPhase>(['start', 'first_minute', 'end']);
@@ -93,6 +101,9 @@ export function sanitizeBackseatPerf(raw: unknown): BackseatPerfSample | null {
     answer_looks_skipped: n('answer_looks_skipped', 100_000),
     answer_looks_held: n('answer_looks_held', 100_000),
     answer_follow_ups: n('answer_follow_ups', 100_000),
+    tick_outcomes_arrived: n('tick_outcomes_arrived', 100_000),
+    tick_outcomes_timed_out: n('tick_outcomes_timed_out', 100_000),
+    tick_outcomes_ignored: n('tick_outcomes_ignored', 100_000),
   };
 }
 

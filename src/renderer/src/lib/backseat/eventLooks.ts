@@ -219,6 +219,7 @@ export function createEventLooks(opts: {
       const b = looked;
       looked = null;
       if (!b) return;
+      log(`${b.reason} look not taken (busy or the player): looking again`);
       // The look never happened, so it starts no coalescing window.
       lastLookAt = -Infinity;
       lastLook = null;

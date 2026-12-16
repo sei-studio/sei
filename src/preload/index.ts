@@ -285,6 +285,11 @@ const api: RendererApi = {
     ipcRenderer.on(IpcChannel.backseat.clipRequest, handler);
     return () => ipcRenderer.off(IpcChannel.backseat.clipRequest, handler);
   },
+  onBackseatTickOutcome(cb) {
+    const handler = (_e: Electron.IpcRendererEvent, o: Parameters<typeof cb>[0]) => cb(o);
+    ipcRenderer.on(IpcChannel.backseat.tickOutcome, handler);
+    return () => ipcRenderer.off(IpcChannel.backseat.tickOutcome, handler);
+  },
   onBackseatPcm(cb) {
     const handler = (_e: Electron.IpcRendererEvent, chunk: ArrayBuffer) => cb(chunk);
     ipcRenderer.on(IpcChannel.backseat.pcm, handler);

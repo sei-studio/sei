@@ -723,7 +723,8 @@ export const START_LOOK_TIMEOUT_MS = 20_000;
 /** Pause before the opening look is taken again, so the new grid is new. */
 export const START_RETRY_DELAY_MS = 1_500;
 
-/** What main did with a tick (261023), returned for the opening look only. */
+/** What main did with a tick (261023). Returned for the opening look; pushed
+ *  for a tick that carries a `tickId` (261216, BackseatTickOutcomePush). */
 export type BackseatTickOutcome =
   /** The companion said at least one line. */
   | 'spoke'
@@ -741,6 +742,27 @@ export type BackseatTickOutcome =
   | 'busy'
   /** Superseded by a higher tick or a barge-in while it ran. */
   | 'aborted';
+
+/**
+ * 261216 (T698): what main pushes on `backseat:tick-outcome` once the turn of
+ * a tick that carried a `tickId` is over. Until this, main answered every
+ * tick but 'start' fire and forget and the renderer never learned how its
+ * event and switch looks went, so the logic built on that (the busy retry,
+ * the event-cap mirror, the small HUD cap, the hud-routine marking) only ran
+ * in the QA harness. The renderer matches it to the tick by id and ignores a
+ * push it is no longer waiting for (TICK_OUTCOME_MAX_WAIT_MS, a stop).
+ */
+export interface BackseatTickOutcomePush {
+  characterId: string;
+  tickId: string;
+  outcome: BackseatTickOutcome;
+}
+
+/** How long the renderer keeps waiting for a tick's outcome push. Past this a
+ *  late push is ignored and the look is treated as if no outcome came (the
+ *  behaviour before 261216). Every reaction to an outcome is about a moment
+ *  that is no longer news by then (EVENT_DEFER_MAX_MS is 10 s). */
+export const TICK_OUTCOME_MAX_WAIT_MS = 30_000;
 
 /**
  * Whether the renderer should take the opening look again (261023). Only a
@@ -891,6 +913,13 @@ export interface BackseatTick {
    */
   lineId?: string;
   /**
+   * 261216 (T698): set on a tick whose outcome the renderer acts on (event and
+   * switch looks). Main still answers the tick at once, so a turn never holds
+   * up capture, and pushes `backseat:tick-outcome` with this id when the turn
+   * is over (BackseatTickOutcomePush). Absent = nobody is waiting for it.
+   */
+  tickId?: string;
+  /**
    * How old each frame in the grid is, in seconds before `capturedAt`, oldest
    * first — one entry per cell ACTUALLY drawn, after duplicates were dropped.
    *
@@ -946,8 +975,12 @@ export const BACKSEAT_ERR_NO_SOURCE = 'BACKSEAT_NO_SOURCE';
  *   backseatStart(characterId, sourceId, sourceName, mode): Promise<BackseatState>
  *     Begin a session. Rejects with BACKSEAT_ERR_MC_ACTIVE when summoned.
  *   backseatGetState(characterId): Promise<BackseatState | null>
- *   backseatTick(tick: BackseatTick): Promise<void>
- *     Raise a tick. Main decides whether it becomes a spoken line.
+ *   backseatTick(tick: BackseatTick): Promise<BackseatTickOutcome | undefined>
+ *     Raise a tick. Main decides whether it becomes a spoken line. Resolves
+ *     at once (undefined) for every kind but 'start', which resolves with its
+ *     outcome when its turn is over.
+ *   onBackseatTickOutcome(cb: (o: BackseatTickOutcomePush) => void): () => void
+ *     261216: the outcome of a tick sent with a `tickId`, when its turn ends.
  *   backseatAudioStart(): Promise<{sampleRate, channels} | null>
  *     macOS only: spawn the bundled system-audio tap and start relaying PCM to
  *     this window on backseat:pcm. Null when the tap cannot run (not macOS,

@@ -62,6 +62,7 @@ import { burstCapClass, burstIsBig, createEventLooks, type EventLookInfo, type E
 import { USER_ANCHOR_MAX_AGE_MS, userGridAnchor, userTickGrid } from './gridPick';
 import { createPlayerFloor, playheadHoldMs, screenLineGivesWay } from './playerFloor';
 import { createAnswerHold, type HeldMoment } from './answerHold';
+import { createTickOutcomes, type TickOutcomeResult } from './tickOutcomes';
 import { answerLeftMs } from './answerProbe';
 import {
   captureSourceKind,
@@ -634,9 +635,13 @@ export async function startCapture(
    *  skips the quiet backoff. */
   let pendingSwitchBig = false;
   let lastSwitchSignalAt = -Infinity;
+  /** 261216 (T698): bumped on every change signal, so a switch look whose
+   *  'busy' outcome comes back after a newer change does not retry the old one. */
+  let switchSignalSeq = 0;
   /** A further change signal: any deferred fire is stale, the dwell restarts.
    *  `color` carries the colour arm's reading when that is what changed. */
   const noteSwitchSignal = (color?: { delta: number | null; thr: number | null }): void => {
+    switchSignalSeq++;
     window.clearTimeout(switchDeferTimer);
     const t = Date.now();
     const sincePrev = t - lastSwitchSignalAt;
@@ -738,7 +743,8 @@ export async function startCapture(
       }
       return;
     }
-    const outcome = await sendTick('jolt', grid, {
+    const seqAtSend = switchSignalSeq;
+    const outcome = await sendLook('jolt', grid, {
       joltReason: 'switch',
       sinceSwitchS: Math.round((Date.now() - changeAt) / 100) / 10,
       ...(fast ? { fastSwitch: true } : {}),
@@ -748,8 +754,9 @@ export async function startCapture(
       ...(grid.nowUrl ? { gridNow: grid.nowUrl } : {}),
     });
     // 261213b: main was mid-turn or inside its gap. Try again shortly with a
-    // fresh grid, while the switch is still news.
-    if (outcome === 'busy' && stillNews()) {
+    // fresh grid, while the switch is still news. 261216 (T698): and only
+    // while it is still the latest change (a newer one restarted the dwell).
+    if (outcome === 'busy' && stillNews() && seqAtSend === switchSignalSeq) {
       window.clearTimeout(switchDeferTimer);
       switchDeferTimer = window.setTimeout(() => {
         void fireSwitch(Date.now() - changeAt, fast, big);
@@ -984,6 +991,7 @@ export async function startCapture(
       mic?: { ttsGapMs: number | null; shareVoice?: boolean | null };
       lineId?: string;
       followUpS?: number;
+      tickId?: string;
     } = {},
   ): Promise<BackseatTickOutcome | undefined> => {
     if (stopped) return undefined;
@@ -1008,6 +1016,35 @@ export async function startCapture(
       console.warn(`[backseat] tick send failed: ${(err as Error)?.message}`);
       return 'failed';
     }
+  };
+
+  // 261216 (T698): how an event or switch look went. Main answers a tick at
+  // once (a turn must never hold up capture) and pushes the outcome of one
+  // sent with a tickId when its turn is over (main/backseat/tickReply.ts).
+  // Before this the outcome never reached the app, so the busy retry, the
+  // event-cap mirror, the small HUD cap and the hud-routine marking below
+  // only ran in the QA harness. Only the look's own detached task awaits it.
+  const tickOutcomes = createTickOutcomes({ log: (line) => console.log(`[backseat] ${line}`) });
+  const offTickOutcome =
+    sei.onBackseatTickOutcome?.((o) => {
+      if (o.characterId !== characterId) return;
+      if (tickOutcomes.settle(o.tickId, o.outcome)) console.log(`[backseat] tick outcome ${o.outcome}`);
+      else console.log(`[backseat] tick outcome ${o.outcome} ignored: no look is waiting for it`);
+    }) ?? null;
+  /** sendTick for a look that acts on its outcome. Resolves when main pushes
+   *  it, with undefined when it never comes (TICK_OUTCOME_MAX_WAIT_MS, stop). */
+  const sendLook = async (
+    kind: BackseatTickKind,
+    grid: Grid,
+    extra: Omit<NonNullable<Parameters<typeof sendTick>[2]>, 'tickId'>,
+  ): Promise<TickOutcomeResult> => {
+    if (stopped) return undefined;
+    const { tickId, outcome } = tickOutcomes.expect();
+    const ack = await sendTick(kind, grid, { ...extra, tickId });
+    // The send failed ('failed'), or a main that answers inline gave the
+    // outcome already: nothing more will be pushed for this id.
+    if (ack !== undefined) tickOutcomes.abandon(tickId, ack);
+    return await outcome;
   };
 
   // 261010 staleness gate: the worker's twice-a-second thumbnails, newest
@@ -1066,6 +1103,10 @@ export async function startCapture(
         answer_looks_skipped: answerCounts.skipped,
         answer_looks_held: answerCounts.held,
         answer_follow_ups: answerCounts.followUps,
+        // 261216 (T698): event and switch look outcomes pushed back by main.
+        tick_outcomes_arrived: tickOutcomes.counts.arrived,
+        tick_outcomes_timed_out: tickOutcomes.counts.timedOut,
+        tick_outcomes_ignored: tickOutcomes.counts.ignored,
       });
     } catch {
       /* analytics is never load-bearing */
@@ -1211,7 +1252,7 @@ export async function startCapture(
         else eventLooks.refused();
         return;
       }
-      const outcome = await sendTick('jolt', grid, {
+      const outcome = await sendLook('jolt', grid, {
         joltReason: reason,
         eventAt,
         transcript,
@@ -1525,6 +1566,8 @@ export async function startCapture(
       window.clearTimeout(staggerTimer);
       cycleTimers.forEach((t) => window.clearInterval(t));
       offClip();
+      offTickOutcome?.();
+      tickOutcomes.clear();
       rollers.forEach((r) => {
         if (r && r.recorder.state !== 'inactive') {
           try {
