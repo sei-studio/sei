@@ -15,8 +15,10 @@ import http from 'node:http'
 import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
 
-export function startFakeLlm({ port = 0, log = () => {}, turnsFile = null } = {}) {
+export function startFakeLlm({ port = 0, log = () => {}, turnsFile = null, delayMs = 0 } = {}) {
   const state = {
+    // Answer each /api/chat this much later (a model call stays in flight).
+    delayMs,
     queue: [],
     policy: null,
     turns: [],
@@ -57,7 +59,7 @@ export function startFakeLlm({ port = 0, log = () => {}, turnsFile = null } = {}
       state.turns.push({ t, text, calls })
       if (turnsFile) { try { fs.appendFileSync(turnsFile, JSON.stringify({ t, calls, text }) + '\n') } catch {} }
       log(`turn -> ${calls.map((c) => `${c.name}(${JSON.stringify(c.input ?? {})})`).join(', ')}`)
-      send({
+      const reply = () => send({
         model: j.model ?? 'sweep-stub',
         message: {
           role: 'assistant',
@@ -69,6 +71,8 @@ export function startFakeLlm({ port = 0, log = () => {}, turnsFile = null } = {}
         prompt_eval_count: 1,
         eval_count: 1,
       })
+      if (state.delayMs > 0) setTimeout(() => { try { reply() } catch {} }, state.delayMs)
+      else reply()
     })
   })
   return new Promise((resolve) => {

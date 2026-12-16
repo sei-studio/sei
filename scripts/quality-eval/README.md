@@ -6,6 +6,7 @@ model judge label every response. Entry points:
 | script | what |
 |---|---|
 | `scorecard.mjs` | The scorecard: action micro-benchmarks (`bench/micro.mjs`), scripted conversations (`bench/convo.mjs`, judged by `bench/convoJudge.mjs`), free play with an LLM player (`run.mjs` + `scenarios.mjs`, judged by `judge.mjs`). 95% intervals, one quality index, `--compare <refA> <refB>` for paired deltas. Header comment lists every flag. |
+| `trend.mjs` | The fixed Minecraft trend set: one night of the same scripts (scripted conversations plus `bench/load.mjs` "reply under load") on 3 fresh user characters, scored without a judge by `lib/trendScore.mjs`, appended to a private series file. See "Trend set" below. |
 | `chars/pick.mjs` | Picks N random user-made characters (read only) into a private set dir outside the repo, and keeps the ledger of which characters each run or fix used. |
 | `chars/brief.mjs` | Writes and caches a short brief per character from its card: how it should talk and act in a session. |
 | `persona/` | Persona eval: one turn per situation through the real prompt assembly, no Minecraft server. |
@@ -57,3 +58,43 @@ node scripts/quality-eval/scorecard.mjs --compare <base sha> <fix sha> --chars r
 Character rows, briefs and transcripts are user content. They stay in the
 private eval dir (mode 700, files 600) and the run's output dir, never in this
 repo, an issue, or anything public. The picker only ever runs SELECT queries.
+
+## Trend set: the same numbers, the same way, every Minecraft night
+
+A paired compare of one fix is noisy, and the same complaint classes kept
+coming back after fixes that looked good once. The trend set measures a few
+fixed numbers the same way on every Minecraft night, so a change shows up as
+a level shift in a series.
+
+- **Characters:** 3 fresh random user-made characters, one calm, one
+  energetic, one warm (`chars/pick.mjs` temperaments), leaving out every
+  character a fix was tuned on and any used in the last 14 days.
+- **Scripts:** `work_session`, `night_social`, `errands` once per character,
+  and `reply_under_load` (`bench/load.mjs`) 3 times per character with 3
+  rounds each. Its beats: a line just after she joins, chatter during a
+  gather, two lines 1.5 s apart while a model call is out, a question the
+  moment an action returns, three status questions checked against the
+  server (logs in her bag, HP after a fixed `/damage`, "did you place it"),
+  and an order the moment a give returns. Wording comes from fixed pools by
+  a seed made of the rep and character slot, so every night plays the same
+  words.
+- **Scoring (`lib/trendScore.mjs`, no judge):** class 1 = no reply or action
+  within 20 s or before the next line (a burst shares its window); class 27 =
+  first-reply latency and the share over 10 s; class 2 = an order's expected
+  action (`expect` on the line) starts within 30 s or was already running;
+  class 3 = a status answer that disagrees with server truth (answers with no
+  checkable claim are counted apart). The bot's own field counters
+  (`action_stats`: strict unanswered, player tasks, result mismatch) are
+  summed beside them. Every rate has a Wilson 95% interval (and a
+  design-effect-widened one when sessions cluster).
+- **Series:** each night appends one line (headline numbers, character short
+  ids and temperaments, harness version) to the private series file. The
+  harness version is the last commit of this folder, a hash of the trend
+  files and the scorer version: a change to any of them starts a new series,
+  and the runner says so.
+
+```bash
+node scripts/quality-eval/trend.mjs                    # one night (real companion model)
+node scripts/quality-eval/trend.mjs --dry-run --reps 1 --rounds 1   # stub brain, no model calls
+node scripts/quality-eval/trend.mjs --score <run or scorecard dir> --out <dir>   # rescore, no server
+```

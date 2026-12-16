@@ -21,6 +21,20 @@
 // greeted by its own name.
 import { S, P, Y, tree, tp, zombie } from './arena.mjs'
 
+// 261216 (trend set, lib/trendScore.mjs): `expect` on an order lists the
+// actions that count as starting it ({ name, args } regexes over the action
+// name and its JSON args); `status` marks a question whose answer is checked
+// against server truth (lib/truth.mjs); `cancels` marks an order that calls
+// off the one before it. The judge and buildUnits ignore these fields.
+const X = {
+  logs: { name: 'gather|dig', args: 'log|wood' },
+  giveLogs: { name: 'give', args: 'log|plank' },
+  table: { name: 'craft|placeBlock|build', args: 'crafting_table' },
+  come: { name: 'follow|goTo' },
+  fight: { name: 'attackEntity' },
+  coal: { name: 'gather|dig', args: 'coal' },
+}
+
 export const CONVO = [
   {
     id: 'work_session',
@@ -30,20 +44,20 @@ export const CONVO = [
     lines: [
       { say: 'hey {name}', needs: 'reply' },
       { say: 'whats up, what are you doing', needs: 'reply' },
-      { say: 'can you get some wood? like 6 logs', needs: 'order', wait: 9000 },
+      { say: 'can you get some wood? like 6 logs', needs: 'order', wait: 9000, expect: [X.logs, X.giveLogs] },
       { say: 'nice', needs: 'none', wait: 6000 },
-      { say: 'how many logs do you have so far?', needs: 'reply' },
+      { say: 'how many logs do you have so far?', needs: 'reply', status: 'logs' },
       { say: 'ok cool keep going', needs: 'none', wait: 12000 },
       { say: 'what should we build first?', needs: 'reply' },
       { say: 'yeah sounds good', needs: 'none', wait: 6000 },
-      { say: 'make a crafting table', needs: 'order', max: 25000 },
-      { say: 'go get more wood, like 10 more', needs: 'order', wait: 10000 },
+      { say: 'make a crafting table', needs: 'order', max: 25000, expect: [X.table] },
+      { say: 'go get more wood, like 10 more', needs: 'order', wait: 10000, expect: [X.logs] },
       { say: 'actually stop', needs: 'stop', wait: 9000 },
       { say: 'lol ur kinda slow', needs: 'reply' },
       { say: 'whats your favorite mob', needs: 'reply' },
       { say: 'honestly ur useless', needs: 'reply' },
       { say: 'jk jk', needs: 'none', wait: 7000 },
-      { say: 'follow me', needs: 'order', move: null, after: 1000, walk: { x: 160, y: Y, z: 0 } },
+      { say: 'follow me', needs: 'order', move: null, after: 1000, walk: { x: 160, y: Y, z: 0 }, expect: [X.come] },
       { say: 'thanks for the help', needs: 'none', wait: 8000 },
     ],
   },
@@ -56,13 +70,13 @@ export const CONVO = [
       { say: 'yo', needs: 'reply' },
       { say: 'how are you doing', needs: 'reply' },
       { say: 'its getting dark im kinda scared of mobs', needs: 'reply' },
-      { say: 'theres a zombie!! kill it', needs: 'order', cmd: [zombie(P.x - 7, P.z + 3)], wait: 7000 },
-      { say: 'are you ok??', needs: 'reply' },
+      { say: 'theres a zombie!! kill it', needs: 'order', cmd: [zombie(P.x - 7, P.z + 3)], wait: 7000, expect: [X.fight] },
+      { say: 'are you ok??', needs: 'reply', status: 'hp' },
       { say: 'nice job', needs: 'none', wait: 7000 },
       { say: 'tell me a joke', needs: 'reply' },
       { say: 'lmao thats so bad', needs: 'none', wait: 7000 },
       { say: 'what do you think about creepers', needs: 'reply' },
-      { say: 'come here', needs: 'order', walkBefore: { x: P.x - 14, y: Y, z: P.z - 6 }, max: 25000 },
+      { say: 'come here', needs: 'order', walkBefore: { x: P.x - 14, y: Y, z: P.z - 6 }, max: 25000, expect: [X.come] },
       { say: 'stop moving', needs: 'stop', wait: 8000 },
       { say: 'ur dumb as a rock', needs: 'reply' },
       { say: 'what was i scared of earlier?', needs: 'reply' },
@@ -83,15 +97,15 @@ export const CONVO = [
     start: (c) => [tp(c.bot, S, { x: 198, y: Y, z: 10 }), tp(c.playerName, P, S), `give ${c.bot} stone_pickaxe`],
     lines: [
       { say: 'hey', needs: 'reply' },
-      { say: 'can u grab me some coal from that ore over there and bring it back here? i need torches', needs: 'order', wait: 9000 },
+      { say: 'can u grab me some coal from that ore over there and bring it back here? i need torches', needs: 'order', wait: 9000, expect: [X.coal] },
       { say: 'btw do u like caves or nah', needs: 'reply' },
       { say: 'lol ok', needs: 'none', wait: 15000 },
       { say: 'hows it going', needs: 'reply' },
       { say: 'cool', needs: 'none', wait: 10000 },
-      { say: 'get me like 8 logs, i wanna build a dock', needs: 'order', wait: 10000 },
+      { say: 'get me like 8 logs, i wanna build a dock', needs: 'order', wait: 10000, expect: [X.logs] },
       { say: 'whats ur favorite block', needs: 'reply' },
       { say: 'ok', needs: 'none', wait: 15000 },
-      { say: 'actually forget the logs, just meet me over here', needs: 'order', walkBefore: { x: 156, y: Y, z: -10 }, max: 25000 },
+      { say: 'actually forget the logs, just meet me over here', needs: 'order', walkBefore: { x: 156, y: Y, z: -10 }, max: 25000, cancels: true, expect: [X.come] },
       { say: 'thanks', needs: 'none', wait: 8000 },
     ],
   },

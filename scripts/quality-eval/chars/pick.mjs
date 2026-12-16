@@ -155,10 +155,29 @@ export function shortlist(pool, { size, seed, exclude = new Set() }) {
  * per temperament, then fill from what is left.
  */
 export function spreadPick(cands, n) {
-  const used = new Set(), out = []
-  for (const c of cands) { if (out.length >= n) break; if (!used.has(c.temperament)) { used.add(c.temperament); out.push(c) } }
+  return spreadFill(cands, n, [])
+}
+
+function spreadFill(cands, n, start) {
+  const used = new Set(start.map((c) => c.temperament)), out = [...start]
+  for (const c of cands) { if (out.length >= n) break; if (!used.has(c.temperament) && !out.includes(c)) { used.add(c.temperament); out.push(c) } }
   for (const c of cands) { if (out.length >= n) break; if (!out.includes(c)) out.push(c) }
   return out
+}
+
+/**
+ * 261216 (trend set): one character per wanted temperament, in the
+ * shortlist's order (e.g. ['calm', 'energetic', 'warm']). A temperament the
+ * shortlist lacks is filled like spreadPick and reported in `missing`.
+ */
+export function wantedPick(cands, wanted, n = wanted.length) {
+  const out = [], missing = []
+  for (const w of wanted) {
+    if (out.length >= n) break
+    const c = cands.find((x) => x.temperament === w && !out.includes(x))
+    if (c) out.push(c); else missing.push(w)
+  }
+  return { picks: spreadFill(cands, n, out), missing }
 }
 
 /**
@@ -266,15 +285,15 @@ function fetchRows(ids, fields) {
 
 // ── pick ────────────────────────────────────────────────────────────────
 
-export function setDirFor({ date, seed, n, anyLanguage }) {
-  return path.join(ROTATING_DIR, date, `s${seed}-n${n}${anyLanguage ? '-any' : ''}`)
+export function setDirFor({ date, seed, n, anyLanguage, temperaments = null }) {
+  return path.join(ROTATING_DIR, date, `s${seed}-n${n}${anyLanguage ? '-any' : ''}${temperaments?.length ? `-t${temperaments.join('-')}` : ''}`)
 }
 
 /**
  * Pick (or reuse) a rotating set. Returns loadSet() of it. `ledger` false =
  * do not record the pick (dry runs, tests).
  */
-export function pickCharacters({ n = 3, seed, date = new Date().toISOString().slice(0, 10), excludeLedger = null, freshDays = 14, anyLanguage = false, purpose = 'eval', label = null, ledger = true, log = () => {} } = {}) {
+export function pickCharacters({ n = 3, seed, date = new Date().toISOString().slice(0, 10), excludeLedger = null, freshDays = 14, anyLanguage = false, purpose = 'eval', label = null, ledger = true, temperaments = null, log = () => {} } = {}) {
   if (seed == null || seed === '') seed = hashSeed(date) % 100000
   seed = Number.isFinite(Number(seed)) ? Number(seed) : hashSeed(String(seed)) % 100000
   // Reuse the day's set (both arms of a compare, reruns) unless it holds a
@@ -282,7 +301,7 @@ export function pickCharacters({ n = 3, seed, date = new Date().toISOString().sl
   const tuned = excludeLedger ? ledgerExclusions(readLedger(excludeLedger), { freshDays: -1 }) : new Set()
   let dir
   for (let k = 1; ; k++) {
-    dir = setDirFor({ date, seed, n, anyLanguage }) + (k > 1 ? `-r${k}` : '')
+    dir = setDirFor({ date, seed, n, anyLanguage, temperaments }) + (k > 1 ? `-r${k}` : '')
     if (!fs.existsSync(path.join(dir, 'set.json'))) break
     const s = loadSet(dir)
     if (s.chars.some((c) => isExcluded(tuned, c.id))) { log(`set ${dir} holds a tuned-on character, not reused`); continue }
@@ -293,13 +312,16 @@ export function pickCharacters({ n = 3, seed, date = new Date().toISOString().sl
   const exclude = excludeLedger ? ledgerExclusions(readLedger(excludeLedger), { freshDays }) : new Set()
   const pool = fetchPool({ anyLanguage })
   log(`pool ${pool.length} eligible (${pool.filter((r) => r.recent).length} used in 30d), ${exclude.size} excluded by the ledger`)
-  const short = shortlist(pool, { size: Math.max(8, n * 6), seed, exclude })
+  // A wanted temperament mix needs a longer shortlist to find each one.
+  const short = shortlist(pool, { size: temperaments?.length ? Math.max(60, n * 20) : Math.max(8, n * 6), seed, exclude })
   if (short.length < n) throw new Error(`only ${short.length} eligible characters left after exclusions`)
   // Temperament from the blurb + VOICE section of the shortlist only.
   const snippets = new Map(fetchRows(short.map((r) => r.id),
     "id::text id, left(persona_source, 600) src, substr(persona_expanded, position('# VOICE' in persona_expanded), 900) voice").map((r) => [r.id, r]))
   const cands = short.map((r) => ({ ...r, temperament: temperamentOf(`${snippets.get(r.id)?.src ?? ''}\n${voiceSection(snippets.get(r.id)?.voice ?? '')}`) }))
-  const picks = spreadPick(cands, n)
+  const wanted = temperaments?.length ? wantedPick(cands, temperaments, n) : null
+  if (wanted?.missing.length) log(`no ${wanted.missing.join(', ')} character in the shortlist; filled from other temperaments`)
+  const picks = wanted ? wanted.picks : spreadPick(cands, n)
   const full = new Map(fetchRows(picks.map((p) => p.id),
     "id::text id, name, username, kind, persona_source, persona_expanded, metadata->>'punctuation' punctuation, " +
     "metadata->>'description' description, metadata->>'language' language").map((r) => [r.id, r]))
@@ -311,7 +333,7 @@ export function pickCharacters({ n = 3, seed, date = new Date().toISOString().sl
     writePrivate(path.join(dir, `${fx.eval.short_id}.json`), JSON.stringify(fx, null, 1))
     return { short: fx.eval.short_id, id: row.id, name: row.name, botName: names[i], temperament: picks[i].temperament }
   })
-  writePrivate(path.join(dir, 'set.json'), JSON.stringify({ seed, n, date, anyLanguage, excludeLedger, freshDays, poolSize: pool.length, created: new Date().toISOString(), chars }, null, 1))
+  writePrivate(path.join(dir, 'set.json'), JSON.stringify({ seed, n, date, anyLanguage, excludeLedger, freshDays, ...(wanted ? { temperaments, missing: wanted.missing } : {}), poolSize: pool.length, created: new Date().toISOString(), chars }, null, 1))
   if (ledger) appendLedger({ purpose, label, set: dir, ids: chars.map((c) => c.id) })
   log(`picked ${chars.map((c) => `${c.name} (${c.short}, ${c.temperament})`).join(', ')}`)
   return loadSet(dir)
