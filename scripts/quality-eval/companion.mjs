@@ -153,7 +153,9 @@ function grabSnapshot(s) {
 function onLogString(s) {
   rawLog?.write(s + '\n')
   if (!s.includes('] begin')) return
-  if (s.includes('[haiku?] begin')) { try { grabSnapshot(s) } catch {} return }
+  // 261216 (trend set): llm_request marks a model call going out, so the
+  // load script can tell when one is in flight ([haiku!] / [haiku✗] end it).
+  if (s.includes('[haiku?] begin')) { emit({ kind: 'llm_request' }); try { grabSnapshot(s) } catch {} return }
   const b = parseBlock(s)
   if (!b) return
   const f = b.fields

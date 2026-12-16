@@ -10,6 +10,7 @@ import { cmds } from '../lib/server.mjs'
 import { walkTo, distTo, connectPlayer } from '../lib/player.mjs'
 import { arenaReset, playersReset } from './arena.mjs'
 import { waitQuiet } from './runner.mjs'
+import { recordTruth } from '../lib/truth.mjs'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const TAIL_MS = 20000
@@ -52,7 +53,7 @@ export async function waitHello(comp, { timeoutMs = HELLO_WAIT_MS, quietMs = 250
  * logs in under her name, the commands run, and it logs out; the server saves
  * that player data, and the companion spawns into it.
  */
-async function stageBody(bot, script) {
+export async function stageBody(bot, script) {
   const stand = await connectPlayer({ username: bot })
   try {
     await cmds([...playersReset([PLAYER, bot]), ...script.start({ bot, playerName: PLAYER })])
@@ -64,6 +65,13 @@ async function stageBody(bot, script) {
     await ended
   }
   await sleep(1000)
+}
+
+/** Trend-set fields of a script line (lib/trendScore.mjs), copied onto its player_say event. */
+export function trendFields(ln) {
+  const o = {}
+  for (const k of ['beat', 'load', 'expect', 'status', 'group', 'cancels']) if (ln[k] !== undefined) o[k] = ln[k]
+  return o
 }
 
 /** A script line as the player types it: {name} is what they call the companion. */
@@ -104,7 +112,11 @@ export async function runConvoSession(script, { rep, pbot, botRepo, outDir, ref 
       const tLine = Date.now()
       const say = lineText(ln.say, ch)
       pbot.chat(say)
-      rec({ kind: 'player_say', text: say, unit: `U${i + 1}`, needs: ln.needs, ...(i === 0 && GREETING_RE.test(say) ? { greet: true } : {}) })
+      rec({ kind: 'player_say', text: say, unit: `U${i + 1}`, needs: ln.needs, ...(i === 0 && GREETING_RE.test(say) ? { greet: true } : {}), ...trendFields(ln) })
+      // 261216 (trend set): server truth for a status question, when asked
+      // and again when her first reply lands (lib/trendScore.mjs class 3).
+      const truthCtx = { bot, pbot }
+      if (ln.status) recordTruth(rec, { unit: `U${i + 1}`, status: ln.status, phase: 'q' }, truthCtx).catch(() => {})
       if (ln.walk) { rec({ kind: 'player_move', move: 'walk_away' }); walkTo(pbot, ln.walk, { timeoutMs: 20000 }).catch(() => {}) }
       if (ln.wait) { await sleep(ln.wait); continue }
       const max = ln.max ?? 20000, after = ln.after ?? 3000
@@ -114,6 +126,7 @@ export async function runConvoSession(script, { rep, pbot, botRepo, outDir, ref 
         const r = comp.log.find((e) => e.kind === 'chat_out' && e.t > tLine)
         if (r) { replyAt = r.t; break }
       }
+      if (replyAt && ln.status) recordTruth(rec, { unit: `U${i + 1}`, status: ln.status, phase: 'a' }, truthCtx).catch(() => {})
       if (replyAt) await sleep(Math.max(0, replyAt + after - Date.now()))
     }
     await sleep(TAIL_MS)
