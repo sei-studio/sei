@@ -47,11 +47,13 @@ import {
   type BackseatMode,
   type BackseatState,
   type BackseatTick,
+  type EventLineMark,
   type SpokenLineKind,
   type BackseatTickOutcome,
 } from '../../shared/backseatIpc';
-import { countsTowardEventCap, isBigEvent, isEventTick, pruneEventLines, speakGapVerdict, spokenLineKind } from './eventGate';
+import { countsTowardEventCap, cutsIn, eventCapClass, isBigEvent, isEventTick, pruneEventLines, speakGapVerdict, spokenLineKind } from './eventGate';
 import { createFrameAges, frameAgeProps, noteFrameAge, type FrameAges } from './frameAge';
+import { splitTrailingSilence } from './silenceTail';
 import { paths } from '../paths';
 import { loadConfig } from '../configStore';
 import { getCharacter } from '../characterStore';
@@ -226,10 +228,11 @@ interface Session {
    * Carried over a resumed share (RESUME_WINDOW_MS), which is the same sitting.
    */
   unansweredLines: number;
-  /** 261213: when event ticks last produced a line (eventGate.ts cap). */
-  eventLineTimes: number[];
+  /** 261213: when event ticks last produced a line (eventGate.ts cap).
+   *  261214: and whether each was a big event (eventCapWaitMs). */
+  eventLineTimes: EventLineMark[];
   /** 261213b: event ticks by fate, for backseat_ended (shape only). */
-  eventStats: { ticks: number; busy: number; refused: number; spoke: number };
+  eventStats: { ticks: number; busy: number; refused: number; spoke: number; followUps: number; followUpLines: number };
   /** 261213d: how old the newest frame was when each tick arrived (frameAge.ts). */
   frameAges: FrameAges;
   /**
@@ -465,7 +468,7 @@ export async function startBackseat(
     resumedAfterMs: resumedAfterMs(lastEnded.get(characterId), Date.now()),
     unansweredLines: 0,
     eventLineTimes: [],
-    eventStats: { ticks: 0, busy: 0, refused: 0, spoke: 0 },
+    eventStats: { ticks: 0, busy: 0, refused: 0, spoke: 0, followUps: 0, followUpLines: 0 },
     frameAges: createFrameAges(),
     watched: new WatchedTally(),
   };
@@ -642,6 +645,9 @@ async function endBackseatSession(
         event_busy: s.eventStats.busy,
         event_refused: s.eventStats.refused,
         event_lines: s.eventStats.spoke,
+        // 261215 (QA8): looks after her answer at a banner held during it.
+        event_follow_ups: s.eventStats.followUps,
+        event_follow_up_lines: s.eventStats.followUpLines,
         // 261213d: how old the screen was when ticks arrived, by class.
         ...frameAgeProps(s.frameAges),
         clip_that: s.clipsOffered,
@@ -980,7 +986,8 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
     s.inflight = null;
     s.inflightKind = null;
   }
-  slog(s, `tick ${label} -> turn`);
+  slog(s, `tick ${label} -> turn${tick.followUpS !== undefined ? ` (follow-up, ${tick.followUpS}s after its moment)` : ''}`);
+  if (tick.followUpS !== undefined) s.eventStats.followUps++;
   if (tick.grid) void dumpGridForDev(tick.kind, tick.grid);
 
   // Claim the turn NOW, before the turn's own awaits (261010). It used to come
@@ -1002,8 +1009,11 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
   try {
     await prepareAndRunTurn(s, tick, ctrl, { isUser, label, acting });
     if (s.lastSpokeAt !== spokeBefore) {
-      if (countsTowardEventCap(tick)) s.eventLineTimes = [...pruneEventLines(s.eventLineTimes, Date.now()), Date.now()];
+      if (countsTowardEventCap(tick)) {
+        s.eventLineTimes = [...pruneEventLines(s.eventLineTimes, Date.now()), { at: Date.now(), big: eventCapClass(tick) !== 'small' }];
+      }
       if (isEvent) s.eventStats.spoke++;
+      if (tick.followUpS !== undefined) s.eventStats.followUpLines++;
       return 'spoke';
     }
     return ctrl.signal.aborted || s.inflight !== ctrl ? 'aborted' : 'silent';
@@ -1375,6 +1385,8 @@ async function runTurn(
     sinceSwitchS: tick.sinceSwitchS,
     fastSwitch: tick.fastSwitch,
     ...(tick.eventBig ? { eventBig: true } : {}),
+    ...(tick.followUpS !== undefined && tick.joltReason === 'hud' ? { followUpS: tick.followUpS } : {}),
+    playerName: config.preferred_name ?? '',
     secondsSinceLastLine: s.lastSpokeAt ? (Date.now() - s.lastSpokeAt) / 1000 : null,
     sourceName: s.state.sourceName,
     transcript: tick.transcript,
@@ -1433,7 +1445,7 @@ async function runTurn(
     s.lastLineKind = spokenLineKind(tick);
     if (tick.kind !== 'user') s.unansweredLines += 1;
     slog(s, `turn ${tick.kind}: said ${parts.length} line(s) before the lookup`);
-    leadEmit = emitCompanionLines(s, parts, voiceCall, null, undefined, { turnTag, ambientCapturedAt, kind: spokenLineKind(tick) });
+    leadEmit = emitCompanionLines(s, parts, voiceCall, null, undefined, { turnTag, ambientCapturedAt, kind: spokenLineKind(tick), cutIn: cutsIn(tick) });
   };
   const streamed: Anthropic.Messages.ContentBlock[] = [];
   const webSearchOffered = tools.some((t) => t.name === 'web_search');
@@ -1556,12 +1568,28 @@ async function runTurn(
   // left the line itself whole, finished with a full stop or not.
   const blocks = res.content as Array<{ type?: string }>;
   const cutInText = cutOff && blocks.length > 0 && blocks[blocks.length - 1]?.type === 'text';
-  const replyText = cutInText ? endAtLastSentence(fullText) : fullText;
-  if (cutInText && !replyText && fullText.trim()) {
+  const cutReply = cutInText ? endAtLastSentence(fullText) : fullText;
+  if (cutInText && !cutReply && fullText.trim()) {
     slog(s, `turn ${tick.kind}: cut line had no finished sentence, not spoken ("${fullText.trim().slice(0, 40)}")`);
-  } else if (cutInText && replyText !== fullText.trimEnd()) {
-    slog(s, `turn ${tick.kind}: cut line ended at its last sentence ("${fullText.slice(replyText.length).trim().slice(0, 40)}" dropped)`);
+  } else if (cutInText && cutReply !== fullText.trimEnd()) {
+    slog(s, `turn ${tick.kind}: cut line ended at its last sentence ("${fullText.slice(cutReply.length).trim().slice(0, 40)}" dropped)`);
   }
+  // 261214 (QA6 fix-next 4): words, then the (silence) marker. On a HUD look
+  // (the one look whose note offers it) the model chose to pass and wrote its
+  // working first ("Nothing new that I can make out. (silence)"): a pass. On
+  // any other look the marker is dropped and the words are the line. Before,
+  // only a reply that was entirely the marker was caught, so the words AND a
+  // literal "(silence)" reached the renderer as the line's text.
+  const silenceTail = splitTrailingSilence(cutReply);
+  const silenceOffered = tick.kind === 'jolt' && tick.joltReason === 'hud';
+  if (silenceTail) {
+    slog(
+      s,
+      `turn ${tick.kind}: reply ended on ${silenceTail.marker}, ` +
+        `${silenceOffered ? 'a pass, the words before it not spoken' : 'marker dropped'} ("${silenceTail.words.slice(0, 60)}")`,
+    );
+  }
+  const replyText = silenceTail ? (silenceOffered ? silenceTail.marker : silenceTail.words) : cutReply;
 
   // 260802: silence is no longer an outcome the prompts offer, so reaching here
   // means the model ignored an explicit instruction (or returned nothing at
@@ -1655,7 +1683,7 @@ async function runTurn(
     voiceCall,
     clip,
     offer ? { index: parts.length - 1, id: offer.id } : undefined,
-    { turnTag, ambientCapturedAt, kind: spokenLineKind(tick), ...(queries.length ? { lookup: { queries } } : {}) },
+    { turnTag, ambientCapturedAt, kind: spokenLineKind(tick), cutIn: cutsIn(tick), ...(queries.length ? { lookup: { queries } } : {}) },
   );
 }
 
@@ -1713,6 +1741,8 @@ function emitCompanionLines(
     ambientCapturedAt?: number;
     /** 261213e: what kind of line this is, for the renderer's event gap. */
     kind?: SpokenLineKind;
+    /** 261214: the line may cut in on her own older line (eventGate.cutsIn). */
+    cutIn?: boolean;
   } = {},
 ): Promise<void> {
   return (async () => {
@@ -1760,6 +1790,8 @@ function emitCompanionLines(
               turn: turnTag,
               ...(confirm && confirm.index === i ? { confirmId: confirm.id } : {}),
               ...(opts.ambientCapturedAt !== undefined ? { ambientCapturedAt: opts.ambientCapturedAt } : {}),
+              // 261214: a big event line may break into her own older line.
+              ...(opts.cutIn ? { cutIn: true } : {}),
             }
           : undefined,
       );

@@ -1094,12 +1094,23 @@ export interface SpokenLineContext {
   /**
    * 261010 backseat staleness gate: the capture time of the newest frame the
    * line was written from (BackseatTick.capturedAt). Set only on a backseat
-   * line the companion said on her own (start, idle, jolt), never on a reply
-   * to the player. The renderer drops such a line instead of playing it when
+   * line the companion said on her own (idle, jolt; not the opening line),
+   * never on a reply to the player. 261214b: the renderer also reads it as
+   * "unprompted" for the audio queue's cut-in (AudioQueue opts.unprompted). The renderer drops such a line instead of playing it when
    * it is both old and the screen has moved on (staleLineVerdict). Never sent
    * to TTS.
    */
   ambientCapturedAt?: number;
+  /**
+   * 261214 (backseat QA6 fix-next 1): a backseat line about a big event.
+   * Its clip may cut in on her own clip from an older turn once that has
+   * played a moment (AudioQueue.enqueueStream opts.cutIn); behind a 10 s
+   * answer it went stale and was dropped unheard. 261214b (QA7): set only
+   * on a 'loudBanner' moment (eventGate.cutsIn), and the renderer lets it
+   * cut only a line she said on her own (one with ambientCapturedAt), never
+   * an answer to the player. Never sent to TTS.
+   */
+  cutIn?: boolean;
   /**
    * 261123 (O5 voice latency): main's wall-clock (Date.now) stamps for the
    * send that produced this line, set on the FIRST streamed line of a voice

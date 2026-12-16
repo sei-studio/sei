@@ -13,7 +13,7 @@
  * 260731 also covers the pitch bus lifecycle — see the second describe.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createAudioQueue } from './audioQueue';
+import { createAudioQueue, estimateSpeechMs } from './audioQueue';
 import { createSentenceTts } from './sentenceTts';
 
 class FakeAudio {
@@ -554,5 +554,386 @@ describe('audioQueue container sniff (261103 Fish Audio fallback)', () => {
     expect(urls).toEqual([]);
     expect(onDone).toHaveBeenCalledWith(false);
     expect(q.speaking()).toBe(false);
+  });
+});
+
+describe('audioQueue big-event cut-in (261214, backseat QA6 fix-next 1)', () => {
+  beforeEach(() => {
+    vi.stubGlobal('window', globalThis);
+  });
+  type El = FakeAudio & { currentTime?: number; duration?: number };
+  function line(
+    q: ReturnType<typeof createAudioQueue>,
+    text: string,
+    turn: string,
+    opts: { cutIn?: boolean; unprompted?: boolean; onDone?: (c: boolean) => void; id?: string; bytes?: boolean } = {},
+  ) {
+    const h = q.enqueueStream(opts.id ?? 'sui', text, 1, {
+      blob: true,
+      turn,
+      ...(opts.cutIn ? { cutIn: true } : {}),
+      // A cut-in line is one she says on her own (useVoiceStore sets both).
+      ...(opts.unprompted ?? opts.cutIn ? { unprompted: true } : {}),
+      ...(opts.onDone ? { onDone: opts.onDone } : {}),
+    });
+    if (opts.bytes !== false) {
+      h.push(new ArrayBuffer(8));
+      h.end();
+    }
+    return h;
+  }
+  const said = (onSpeak: ReturnType<typeof vi.fn>) => {
+    const texts = onSpeak.mock.calls.filter((c) => c[0] === true).map((c) => c[2] as string | undefined);
+    return texts.filter((t, i) => i === 0 || t !== texts[i - 1]);
+  };
+  /** Her own older line is playing: unprompted (an idle or event remark)
+   *  unless `reply`, an answer to the player. */
+  function answering(playedS: number, durationS?: number, reply = false) {
+    const onSpeak = vi.fn();
+    const q = createAudioQueue(onSpeak);
+    const answerDone = vi.fn();
+    line(q, 'a long answer about the build.', 'A', { onDone: answerDone, unprompted: !reply });
+    const answer = FakeAudio.instances.at(-1)! as El;
+    answer.currentTime = playedS;
+    if (durationS !== undefined) answer.duration = durationS;
+    return { q, onSpeak, answer, answerDone };
+  }
+
+  it('a kill line breaks into her own older remark once it has played a moment, with a short fade', async () => {
+    const { q, onSpeak, answer, answerDone } = answering(3, 11);
+    const killDone = vi.fn();
+    line(q, 'Clean shot!', 'B', { cutIn: true, onDone: killDone });
+    // Its bytes land right after the slot is reserved; the next check (at
+    // most 100 ms) cuts in. The answer trails off.
+    await vi.advanceTimersByTimeAsync(100);
+    expect(said(onSpeak)).toEqual(['a long answer about the build.', 'Clean shot!']);
+    expect(answerDone).toHaveBeenCalledExactlyOnceWith(false);
+    expect(answer.paused).toBe(false);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(answer.paused).toBe(true);
+    // The answer's late 'ended' does not move the queue again.
+    answer.dispatch('ended');
+    const kill = FakeAudio.instances.at(-1)!;
+    expect(kill).not.toBe(answer);
+    expect(kill.paused).toBe(false);
+    kill.dispatch('ended');
+    expect(killDone).toHaveBeenCalledExactlyOnceWith(true);
+    expect(q.speaking()).toBe(false);
+  });
+
+  it('waits until the answer has played CUT_IN_MIN_PLAYED_MS', async () => {
+    const { q, onSpeak, answer } = answering(0.4, 11);
+    line(q, 'Clean shot!', 'B', { cutIn: true });
+    expect(said(onSpeak)).toEqual(['a long answer about the build.']);
+    answer.currentTime = 1.0;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(said(onSpeak)).toEqual(['a long answer about the build.']);
+    answer.currentTime = 1.6;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(said(onSpeak)).toEqual(['a long answer about the build.', 'Clean shot!']);
+  });
+
+  it('does not cut an answer that is about to end; the line follows it', () => {
+    const { q, onSpeak, answer } = answering(10.2, 11);
+    line(q, 'Clean shot!', 'B', { cutIn: true });
+    expect(said(onSpeak)).toEqual(['a long answer about the build.']);
+    answer.dispatch('ended');
+    expect(said(onSpeak)).toEqual(['a long answer about the build.', 'Clean shot!']);
+  });
+
+  it('waits for its own audio, so she is not cut off into silence', async () => {
+    const { q, onSpeak } = answering(3, 11);
+    const h = line(q, 'Clean shot!', 'B', { cutIn: true, bytes: false });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(said(onSpeak)).toEqual(['a long answer about the build.']);
+    h.push(new ArrayBuffer(8));
+    h.end();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(said(onSpeak)).toEqual(['a long answer about the build.', 'Clean shot!']);
+  });
+
+  it('never cuts without the flag, within its own turn, another speaker, or while ducked', async () => {
+    for (const setup of ['flag', 'turn', 'speaker', 'duck'] as const) {
+      const { q, onSpeak } = answering(3, 11);
+      if (setup === 'duck') q.duck(true);
+      line(q, 'Clean shot!', setup === 'turn' ? 'A' : 'B', {
+        cutIn: setup !== 'flag',
+        id: setup === 'speaker' ? 'lyra' : 'sui',
+      });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(said(onSpeak)).toEqual(['a long answer about the build.']);
+      q.stop();
+    }
+  });
+
+  it('never cuts an answer to the player; the kill line waits behind it (261214b, QA7)', async () => {
+    const { q, onSpeak, answer, answerDone } = answering(3, 11, true);
+    const killDone = vi.fn();
+    line(q, 'Clean shot!', 'B', { cutIn: true, onDone: killDone });
+    answer.currentTime = 6;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(said(onSpeak)).toEqual(['a long answer about the build.']);
+    expect(answer.paused).toBe(false);
+    expect(answerDone).not.toHaveBeenCalled();
+    answer.dispatch('ended');
+    expect(answerDone).toHaveBeenCalledExactlyOnceWith(true);
+    expect(said(onSpeak)).toEqual(['a long answer about the build.', 'Clean shot!']);
+  });
+
+  it("a line she says on her own never drops the rest of an answer (261214b, QA7)", async () => {
+    const onSpeak = vi.fn();
+    const q = createAudioQueue(onSpeak);
+    line(q, 'It is about two minutes.', 'A');
+    const first = FakeAudio.instances.at(-1)! as El;
+    first.currentTime = 2;
+    first.duration = 4;
+    const restDone = vi.fn();
+    line(q, 'So hold the point.', 'A', { onDone: restDone });
+    line(q, 'Clean shot!', 'B', { cutIn: true });
+    await vi.advanceTimersByTimeAsync(2_000);
+    first.dispatch('ended');
+    expect(said(onSpeak)).toEqual(['It is about two minutes.', 'So hold the point.']);
+    FakeAudio.instances.at(-1)!.dispatch('ended');
+    expect(restDone).toHaveBeenCalledExactlyOnceWith(true);
+    expect(said(onSpeak)).toEqual(['It is about two minutes.', 'So hold the point.', 'Clean shot!']);
+  });
+
+  it('a new answer still supersedes her queued remark (supersession unchanged for answers)', () => {
+    const onSpeak = vi.fn();
+    const q = createAudioQueue(onSpeak);
+    line(q, 'Look at that tower.', 'A', { unprompted: true });
+    const dropped = vi.fn();
+    line(q, 'And the bridge.', 'A', { unprompted: true, onDone: dropped });
+    line(q, 'Go left.', 'B');
+    expect(dropped).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
+  it('a line split into parts cuts in like a one-part line (261214b, QA7)', async () => {
+    const { q, onSpeak, answerDone } = answering(3, 11);
+    line(q, 'Clean shot!', 'B', { cutIn: true });
+    line(q, 'That was the last one.', 'B', { cutIn: true });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(answerDone).toHaveBeenCalledExactlyOnceWith(false);
+    expect(said(onSpeak)).toEqual(['a long answer about the build.', 'Clean shot!']);
+    FakeAudio.instances.at(-1)!.dispatch('ended');
+    expect(said(onSpeak)).toEqual(['a long answer about the build.', 'Clean shot!', 'That was the last one.']);
+  });
+
+  it('...also when its parts are reserved before their audio lands (sentence TTS)', async () => {
+    const { q, onSpeak, answerDone } = answering(3, 11);
+    const tts = createSentenceTts(q, async () => new ArrayBuffer(8), () => true);
+    void tts(
+      { characterId: 'sui', text: 'Clean shot! That was the last one.' },
+      { rate: 1, turn: 'B', cutIn: true, unprompted: true, onError: () => {} },
+    );
+    await vi.advanceTimersByTimeAsync(600);
+    expect(answerDone).toHaveBeenCalledExactlyOnceWith(false);
+    expect(said(onSpeak)).toEqual(['a long answer about the build.', 'Clean shot!']);
+  });
+});
+
+describe('audioQueue playhead hold (261214, backseat QA6 fix-next 6)', () => {
+  function clip(q: ReturnType<typeof createAudioQueue>, text: string, stale?: () => boolean | number, onDone?: (c: boolean) => void) {
+    const h = q.enqueueStream('sui', text, 1, { blob: true, ...(stale ? { stale } : {}), ...(onDone ? { onDone } : {}) });
+    h.push(new ArrayBuffer(8));
+    h.end();
+    return h;
+  }
+  const said = (onSpeak: ReturnType<typeof vi.fn>) =>
+    onSpeak.mock.calls.filter((c) => c[0] === true).map((c) => c[2] as string | undefined).filter((t, i, a) => i === 0 || t !== a[i - 1]);
+
+  it('a number holds the clip unstarted, then asks again: plays when the mic closed', async () => {
+    const onSpeak = vi.fn();
+    const q = createAudioQueue(onSpeak);
+    const verdicts: Array<boolean | number> = [300, false];
+    const check = vi.fn(() => verdicts.shift()!);
+    clip(q, 'round won!', check);
+    expect(said(onSpeak)).toEqual([]);
+    expect(q.speaking()).toBe(true);
+    // Later clips keep their place behind it.
+    clip(q, 'next one.');
+    await vi.advanceTimersByTimeAsync(299);
+    expect(said(onSpeak)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(said(onSpeak)).toEqual(['round won!']);
+  });
+
+  it('...and drops it when the player turned out to be talking', async () => {
+    const onSpeak = vi.fn();
+    const q = createAudioQueue(onSpeak);
+    const verdicts: Array<boolean | number> = [300, true];
+    const done = vi.fn();
+    clip(q, 'round won!', () => verdicts.shift()!, done);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(done).toHaveBeenCalledExactlyOnceWith(false);
+    expect(said(onSpeak)).toEqual([]);
+    expect(q.speaking()).toBe(false);
+  });
+
+  it('a clear() during the hold drops it for good', async () => {
+    const onSpeak = vi.fn();
+    const q = createAudioQueue(onSpeak);
+    const done = vi.fn();
+    const check = vi.fn(() => 300);
+    clip(q, 'round won!', check, done);
+    q.clear();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(done).toHaveBeenCalledExactlyOnceWith(false);
+    expect(said(onSpeak)).toEqual([]);
+  });
+});
+
+describe('audioQueue: asked again when the audio is ready (261214b, QA7)', () => {
+  const said = (onSpeak: ReturnType<typeof vi.fn>) =>
+    onSpeak.mock.calls.filter((c) => c[0] === true).map((c) => c[2] as string | undefined).filter((t, i, a) => i === 0 || t !== a[i - 1]);
+  const audible = () => FakeAudio.instances.filter((a) => !a.paused);
+
+  for (const blob of [true, false]) {
+    const route = blob ? 'a whole clip' : 'a stream';
+    it(`${route}: the player started talking while it was synthesized, so it is dropped unheard`, () => {
+      const onSpeak = vi.fn();
+      const q = createAudioQueue(onSpeak);
+      let talking = false;
+      const check = vi.fn((_phase: 'slot' | 'start') => talking);
+      const done = vi.fn();
+      const h = q.enqueueStream('sui', 'round won, nice!', 1, { blob, stale: check, onDone: done });
+      // The idle queue reached it at once, before any audio existed.
+      expect(check.mock.calls).toEqual([['slot']]);
+      talking = true;
+      h.push(new ArrayBuffer(8));
+      h.end();
+      expect(check.mock.calls).toEqual([['slot'], ['start']]);
+      expect(done).toHaveBeenCalledExactlyOnceWith(false);
+      expect(audible()).toEqual([]);
+      expect(q.speaking()).toBe(false);
+      // The queue goes on.
+      q.enqueueStream('sui', 'next one.', 1, { blob: true }).end();
+      expect(said(onSpeak).at(-1)).toBe('next one.');
+    });
+
+    it(`${route}: it plays when the second ask says fresh, and can be held then`, async () => {
+      const onSpeak = vi.fn();
+      const q = createAudioQueue(onSpeak);
+      const verdicts: Array<boolean | number> = [false, 300, false];
+      const check = vi.fn(() => verdicts.shift()!);
+      const h = q.enqueueStream('sui', 'round won, nice!', 1, { blob, stale: check });
+      h.push(new ArrayBuffer(8));
+      h.end();
+      expect(check).toHaveBeenCalledTimes(2);
+      expect(audible()).toEqual([]);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(check).toHaveBeenCalledTimes(3);
+      expect(said(onSpeak).at(-1)).toBe('round won, nice!');
+      expect(audible()).toHaveLength(1);
+    });
+  }
+
+  it('a clip whose audio is already here is asked once', () => {
+    const q = createAudioQueue(vi.fn());
+    const check = vi.fn(() => false);
+    const h = q.enqueueStream('sui', 'busy line.', 1, { blob: true });
+    h.push(new ArrayBuffer(8));
+    h.end();
+    const g = q.enqueueStream('sui', 'gated line.', 1, { blob: true, stale: check });
+    g.push(new ArrayBuffer(8));
+    g.end();
+    FakeAudio.instances.at(-1)!.dispatch('ended');
+    expect(check.mock.calls).toEqual([['start']]);
+  });
+
+  it('clear() while it waits for audio drops it; late bytes are ignored', () => {
+    const q = createAudioQueue(vi.fn());
+    const check = vi.fn(() => false);
+    const done = vi.fn();
+    const h = q.enqueueStream('sui', 'never heard.', 1, { blob: true, stale: check, onDone: done });
+    q.clear();
+    h.push(new ArrayBuffer(8));
+    h.end();
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(done).toHaveBeenCalledExactlyOnceWith(false);
+    expect(q.speaking()).toBe(false);
+  });
+
+  it('a failed synthesis while it waits moves the queue on', () => {
+    const onSpeak = vi.fn();
+    const q = createAudioQueue(onSpeak);
+    const done = vi.fn();
+    const h = q.enqueueStream('sui', 'never heard.', 1, { blob: true, stale: () => false, onDone: done });
+    const next = q.enqueueStream('sui', 'next one.', 1, { blob: true });
+    next.push(new ArrayBuffer(8));
+    next.end();
+    h.fail();
+    expect(done).toHaveBeenCalledExactlyOnceWith(false);
+    expect(said(onSpeak).at(-1)).toBe('next one.');
+  });
+});
+
+describe('audioQueue answerLeftMs (261215, backseat QA8)', () => {
+  type El = FakeAudio & { currentTime?: number; duration?: number };
+  function clip(
+    q: ReturnType<typeof createAudioQueue>,
+    text: string,
+    opts: { unprompted?: boolean; id?: string; bytes?: boolean; turn?: string } = {},
+  ) {
+    const h = q.enqueueStream(opts.id ?? 'sui', text, 1, {
+      blob: true,
+      turn: opts.turn ?? 'A',
+      ...(opts.unprompted ? { unprompted: true } : {}),
+    });
+    if (opts.bytes !== false) {
+      h.push(new ArrayBuffer(8));
+      h.end();
+    }
+    return h;
+  }
+
+  it('is null with nothing queued, and for a remark she made on her own', () => {
+    const q = createAudioQueue(vi.fn());
+    expect(q.answerLeftMs('sui')).toBeNull();
+    clip(q, 'nice view up there.', { unprompted: true });
+    expect(q.answerLeftMs('sui')).toBeNull();
+  });
+
+  it('a playing answer: what its element has left', () => {
+    const q = createAudioQueue(vi.fn());
+    clip(q, 'The vault is on the right side, past the wall with the gap in the middle.');
+    const el = FakeAudio.instances.at(-1)! as El;
+    el.duration = 11;
+    el.currentTime = 3;
+    expect(q.answerLeftMs('sui')).toBe(8_000);
+    expect(q.answerLeftMs('lyra')).toBeNull();
+  });
+
+  it('counts queued answer parts from their text, and the clips ahead of the last one', () => {
+    const q = createAudioQueue(vi.fn());
+    clip(q, 'First part.');
+    const el = FakeAudio.instances.at(-1)! as El;
+    el.duration = 2;
+    el.currentTime = 1;
+    const second = 'Second part of the answer, still to come.';
+    clip(q, second, { bytes: false });
+    expect(q.answerLeftMs('sui')).toBe(1_000 + estimateSpeechMs(second));
+    // A remark queued after the answer does not extend it.
+    clip(q, 'ooh.', { unprompted: true, turn: 'B' });
+    expect(q.answerLeftMs('sui')).toBe(1_000 + estimateSpeechMs(second));
+  });
+
+  it('an answer waiting for its audio is estimated from its text', () => {
+    const q = createAudioQueue(vi.fn());
+    const text = 'Go round the top, the guard there is looking the other way.';
+    clip(q, text, { bytes: false });
+    expect(q.answerLeftMs('sui')).toBe(estimateSpeechMs(text));
+  });
+
+  it('goes back to null when the answer ends or is cleared', () => {
+    const q = createAudioQueue(vi.fn());
+    clip(q, 'Short answer.');
+    FakeAudio.instances.at(-1)!.dispatch('ended');
+    expect(q.answerLeftMs('sui')).toBeNull();
+    clip(q, 'Another answer.');
+    q.clear();
+    expect(q.answerLeftMs('sui')).toBeNull();
   });
 });

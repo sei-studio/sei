@@ -308,3 +308,25 @@ describe('sameEventAs (261213e)', () => {
     expect(sameEventAs({ gain: true, blocks: [], hudAnywhere: false }, 'hud', { block: 3 })).toBe(false);
   });
 });
+
+describe('burstCapClass (261214, QA6 fix-next 2)', () => {
+  it("matches main's eventCapClass for the tick the controller sends", async () => {
+    const { burstCapClass, burstIsBig } = await import('./eventLooks');
+    const { eventCapClass, isBigEvent } = await import('../../../../main/backseat/eventGate');
+    for (const reason of ['gain', 'hud'] as const) {
+      for (const big of [false, true]) {
+        for (const gain of [false, true]) {
+          // What captureController.eventLook sends for this burst.
+          const tick = {
+            kind: 'jolt' as const,
+            joltReason: reason,
+            ...(big ? { eventBig: true } : {}),
+            ...(reason === 'hud' && gain ? { eventGain: true } : {}),
+          };
+          expect(burstCapClass({ reason, big, gain })).toBe(eventCapClass(tick));
+          expect(burstIsBig({ reason, big, gain })).toBe(isBigEvent(tick));
+        }
+      }
+    }
+  });
+});

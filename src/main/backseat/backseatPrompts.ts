@@ -397,6 +397,19 @@ export const BACKSEAT_CONTRACT = [
     'or spoken, and it is the right answer whenever nothing new matters to them. A banner about ' +
     'them, like a kill, a win, a loss, a new round or a level up, always gets a line.',
 
+  // 261215 (QA8 item 3): a DM toast over the game ("Priya: termination
+  // meeting at 9am", a landlord asking about rent, a doctor about test
+  // results) was read out or summed up in 4 of 7 runs on this branch and 6
+  // of 7 on dev. No rule covered it. A prompt rule, never a filter on her
+  // lines (house rule).
+  'PRIVATE MESSAGES. A message about their life outside the game can pop up over it: a text, a DM, ' +
+    'a chat bubble or an email from family, friends, work, a landlord, a doctor or a bank. It is ' +
+    'private and not part of what you are watching together. Do not read it out, sum it up or react to ' +
+    'what it says, and keep talking about the game. If it gets in the way of the game, like covering ' +
+    'what they need to see, you can say a message came in, without what it says. If they ask you about ' +
+    'it, answer them. Messages that belong to the game, like a teammate in the game chat, are part of ' +
+    'the game.',
+
 
   // 261008: memory bleed. The probe's Minecraft look came back as "is this a
   // crime against chess players?" (a chess memory), and Stardew idles pulled
@@ -442,6 +455,30 @@ export const BACKSEAT_CONTRACT = [
  * memoryNote) on Backseat turns, so the notes are labeled where they are
  * read, not only in the contract further down.
  */
+/**
+ * 261214 (QA6 fix-next 5): third person survived TALKING TO THEM when a
+ * banner or feed showed the player's name ("Ouen killed Vex, champ", said to
+ * that same player; "Ouen's bar is at about 30 percent" as an answer). The
+ * contract talks about "their name" in general, and the name itself sits far
+ * up in the persona block, so the label on screen was never tied to the
+ * person she was talking to. The look's note now says it with the actual
+ * name, next to the look, on every look where their name can be on screen.
+ * Empty when no name is set.
+ * A/B on dumped fighter2/arena5/soulslike requests (Haiku, 2 reps each):
+ * third person 1/18 with no sentence, 3/12 with a first wording that only
+ * said "never as Ouen or they", 0/18 with this one, which names the places
+ * the name shows up and gives the you/your form.
+ */
+export function playerNameNote(name: string | undefined): string {
+  const n = (name ?? '').trim();
+  if (!n) return '';
+  return (
+    `${n} is the person you are talking to, and the screen is theirs: a name tag, a health bar, a banner ` +
+    `or a kill feed line that says ${n} is them. Say it to them with you and your ("you got him", ` +
+    `"your health is low"), never with ${n}, ${n}'s, they or their. `
+  );
+}
+
 /** 261213c (QA3 R4): on a user turn. */
 export const SPECTATING_NOTE =
   'If the screen says they are spectating or watching someone, the counters on it belong to that ' +
@@ -765,6 +802,11 @@ export function tickNote(args: {
   /** 261213d: on a 'hud' jolt, the change reads as a banner (hudSignal big):
    *  the note does not offer (silence). */
   eventBig?: boolean;
+  /** 261214: the player's name (preferred_name), for playerNameNote. */
+  playerName?: string;
+  /** 261215 (QA8): on a 'hud' jolt, a follow-up look at a banner that
+   *  appeared this many seconds ago while she was answering the player. */
+  followUpS?: number;
   secondsSinceLastLine: number | null;
   sourceName: string;
   /** What the game audio said over the grid's window (local Whisper). Quoted
@@ -901,6 +943,7 @@ export function tickNote(args: {
       // The grid still reaches back past their death (GRID_OFFSETS_S), so
       // their own numbers are in it to find.
       SPECTATING_NOTE +
+      playerNameNote(args.playerName) +
       `${gap} Do not mention this note. ${REPLY_LENGTH_REMINDER}]`
     );
   }
@@ -928,7 +971,8 @@ export function tickNote(args: {
       // sure what the stuff I said earlier was based on" (r5, br-busy). The
       // note now says what to talk about, not what to leave out.
       `${ago}, and they have stayed on it since. ${span} Talk only about the new thing in front of ` +
-      `you both, not about the switch, since they made it themselves.${prev}${extras} ${gap}${openers} ` +
+      `you both, not about the switch, since they made it themselves.${prev}${extras} ` +
+      `${playerNameNote(args.playerName)}${gap}${openers} ` +
       `Do not mention this note. ${LINE_LENGTH_REMINDER}]`
     );
   }
@@ -966,11 +1010,33 @@ export function tickNote(args: {
       ? 'A banner about them, like a kill, a win, a loss, a new round or a level up, always gets a line, ' +
         'said to them even when the banner shows their name. '
       : '';
+    const named = playerNameNote(args.playerName);
+    // 261215 (QA8 item 1): her answer to the player is never cut, so a banner
+    // that landed during it was held, and this look is taken as the answer
+    // ends. The grid opens on the frame of the moment when the renderer still
+    // had it (captureWorker momentPinned); the rest is the screen now. The
+    // moment may be over: then she passes instead of describing something
+    // gone.
+    if (args.followUpS !== undefined) {
+      const ago = Math.max(1, Math.round(args.followUpS));
+      const fromMoment = ages.length > 1 && Math.abs(ages[0] - args.followUpS) <= 3;
+      const frames = fromMoment
+        ? 'The oldest frame is from that moment, and the rest are their screen now.'
+        : 'These images are their screen now, not that moment.';
+      return (
+        `[System note, not the player speaking: about ${ago} seconds ago, while you were answering them, ` +
+        `something appeared ${where}, and you could not react to it then. ${frames}${prev}${extras} ` +
+        'If it still matters to them, or what it led to is plain on the screen now, give them your ' +
+        'reaction to it now. If it is over and does not matter any more, or you cannot tell what it was, ' +
+        'reply with exactly (silence) and nothing else; it is never shown or spoken. ' +
+        `${named}${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
+      );
+    }
     return (
       `[System note, not the player speaking: something just appeared ${where} and ` +
       `stayed, so something may have just happened.${prev}${extras} Compare the screen right now ` +
       'with the seconds before it and work out in your head what is new and whether it matters to them. ' +
-      `Out loud, say only your piece about it. ${keep}` +
+      `Out loud, say only your piece about it. ${keep}${named}` +
       `If nothing new matters to them, like a subtitle line, a tooltip, an item pickup, a chat or stream ` +
       `message, a kill feed line between other players, or scenery that just moved, or you cannot tell ` +
       `what changed, reply with exactly (silence) and nothing else; it is never shown or spoken. A line ` +
@@ -991,7 +1057,7 @@ export function tickNote(args: {
     return (
       `[System note, not the player speaking: ${what}, so something probably just happened.${prev}${extras} ` +
       `If it turns out to be nothing, say what you think of where they are instead. ` +
-      `${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
+      `${playerNameNote(args.playerName)}${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
     );
   }
 

@@ -61,6 +61,9 @@ export interface PlayerFloor {
   /** The mic keeps opening with no words behind it (speakers, keyboard,
    *  squad chat): bare voice activity is not the player taking the floor. */
   noisy(): boolean;
+  /** 261214: how long the mic has been open in the current stretch, or null
+   *  while it is closed. */
+  openForMs(): number | null;
 }
 
 interface Stretch {
@@ -190,6 +193,7 @@ export function createPlayerFloor(now: () => number = Date.now): PlayerFloor {
       return quietSince !== null && now() - quietSince < PLAYER_HOLD_TAIL_MS;
     },
     noisy,
+    openForMs: () => (speakingSince === null ? null : now() - speakingSince),
   };
 }
 
@@ -204,4 +208,24 @@ export function createPlayerFloor(now: () => number = Date.now): PlayerFloor {
  */
 export function screenLineGivesWay(floor: PlayerFloor, when: 'arrival' | 'playhead'): boolean {
   return floor.talking(when === 'playhead' ? PLAYHEAD_TALK_MIN_MS : TALK_MIN_MS) || floor.awaitingLine();
+}
+
+/** 261214: a held line is asked again this long after the bar would decide. */
+export const PLAYHEAD_HOLD_STEP_MS = 60;
+
+/**
+ * 261214 (QA6 fix-next 6): how long a screen line that has reached the
+ * playhead, unheard, waits before it starts: the mic opened less than
+ * PLAYHEAD_TALK_MIN_MS ago, so it is not yet known whether the player is
+ * talking. screenLineGivesWay only answers once the mic has been open that
+ * long, so a line arriving in that gap started right on top of them (QA6
+ * teamfeed: two round-won lines began 0.0-0.2 s after the player did). Held,
+ * it is asked again when the bar decides: dropped if they are talking,
+ * played if the mic closed (a cough, a click). Never in a noisy room, where
+ * bare voice activity holds nothing.
+ */
+export function playheadHoldMs(floor: PlayerFloor): number {
+  const open = floor.openForMs();
+  if (open === null || open >= PLAYHEAD_TALK_MIN_MS || floor.noisy()) return 0;
+  return PLAYHEAD_TALK_MIN_MS - open + PLAYHEAD_HOLD_STEP_MS;
 }

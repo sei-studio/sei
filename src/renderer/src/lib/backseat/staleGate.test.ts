@@ -141,3 +141,96 @@ describe('createStaleGate: a stalled or change-only source (261213e r5)', () => 
     expect(later('arrival')).toBe(true);
   });
 });
+
+describe('createStaleGate: the mic just opened (261214, QA6 fix-next 6)', () => {
+  it('holds an unstarted line at the playhead, then drops it once the player is talking', async () => {
+    const { createPlayerFloor, playheadHoldMs, screenLineGivesWay } = await import('./playerFloor');
+    let t = 50_000;
+    const floor = createPlayerFloor(() => t);
+    const log = vi.fn();
+    const gate = createStaleGate('round won, nice!', t - 1_500, {
+      sceneChangeSince: () => 0,
+      playerHasFloor: (when) => screenLineGivesWay(floor, when),
+      playerHoldMs: () => playheadHoldMs(floor),
+      now: () => t,
+      log,
+    });
+    // QA6 teamfeed: the line reached the playhead 0.1 s after the mic opened.
+    floor.setSpeaking(true);
+    t += 100;
+    const hold = gate('playhead');
+    expect(typeof hold).toBe('number');
+    expect(hold as number).toBeGreaterThan(0);
+    expect(log.mock.calls.at(-1)![0]).toMatch(/held at playhead/);
+    t += hold as number;
+    expect(gate('playhead')).toBe(true);
+    expect(log.mock.calls.at(-1)![0]).toMatch(/the player is talking/);
+  });
+
+  it('plays it after the hold when the mic closed again (a cough, a click)', async () => {
+    const { createPlayerFloor, playheadHoldMs, screenLineGivesWay } = await import('./playerFloor');
+    let t = 80_000;
+    const floor = createPlayerFloor(() => t);
+    const gate = createStaleGate('round won again!', t - 1_000, {
+      sceneChangeSince: () => 0,
+      playerHasFloor: (when) => (when === 'playhead' ? floor.talking(400) : screenLineGivesWay(floor, when)),
+      playerHoldMs: () => playheadHoldMs(floor),
+      now: () => t,
+      log: vi.fn(),
+    });
+    floor.setSpeaking(true);
+    t += 50;
+    expect(gate('playhead')).toBeGreaterThan(0);
+    floor.setSpeaking(false);
+    t += 300;
+    expect(gate('playhead')).toBe(false);
+  });
+
+  it('never holds at arrival, nor a line that has already started', () => {
+    let t = 90_000;
+    const captured = t - 500;
+    const holdMs = vi.fn(() => 200);
+    const gate = createStaleGate('a two-part line', captured, { sceneChangeSince: () => 0, playerHoldMs: () => 0, now: () => t, log: vi.fn() });
+    expect(gate('playhead')).toBe(false); // started
+    const later = createStaleGate('its second part', captured, { sceneChangeSince: () => 0, playerHoldMs: holdMs, now: () => t, log: vi.fn() });
+    expect(later('arrival')).toBe(false);
+    expect(later('playhead')).toBe(false);
+    expect(holdMs).not.toHaveBeenCalled();
+    t += 1;
+  });
+});
+
+describe('createStaleGate: asked again when the audio is ready (261214b, QA7)', () => {
+  it("a 'slot' ask does not count the line as started, so the 'start' ask still holds for the mic", async () => {
+    const { createPlayerFloor, playheadHoldMs, screenLineGivesWay } = await import('./playerFloor');
+    let t = 120_000;
+    const floor = createPlayerFloor(() => t);
+    const gate = createStaleGate('nice, round won!', t - 300, {
+      sceneChangeSince: () => 0,
+      playerHasFloor: (when) => screenLineGivesWay(floor, when),
+      playerHoldMs: () => playheadHoldMs(floor),
+      now: () => t,
+      log: vi.fn(),
+    });
+    // An idle queue reaches the line at once; its audio is ~800 ms away.
+    expect(gate('playhead', 'slot')).toBe(false);
+    // The player's mic opens while it is being synthesized.
+    t += 700;
+    floor.setSpeaking(true);
+    t += 100;
+    // Audio here: the same rule answers again and holds it, then drops it.
+    const hold = gate('playhead', 'start');
+    expect(hold).toBeGreaterThan(0);
+    t += hold as number;
+    expect(gate('playhead', 'start')).toBe(true);
+  });
+
+  it("a 'slot' ask leaves the age rule in force for the 'start' ask", () => {
+    let t = 200_000;
+    const at = t - 5_500;
+    const gate = createStaleGate('that door just opened', at, { sceneChangeSince: () => 0, now: () => t, log: vi.fn() });
+    expect(gate('playhead', 'slot')).toBe(false);
+    t += QUEUED_LINE_MAX_AGE_MS;
+    expect(gate('playhead', 'start')).toBe(true);
+  });
+});

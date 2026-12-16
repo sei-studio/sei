@@ -173,6 +173,10 @@ let lastHudAt = 0;
 /** 261213: the sample that was live when the player began talking or typing,
  *  kept past the ring so a long sentence's grid can still open on it. */
 let pinned: Sample | null = null;
+/** 261215 (QA8): the sample live when a banner was held behind her answer
+ *  (answerHold.ts), so the one look after the answer can still open on it.
+ *  Answers run 10 to 15 s, longer than the ring. */
+let momentPinned: Sample | null = null;
 
 let running = false;
 /** Frames analysed vs samples encoded, surfaced for diagnostics and the
@@ -525,7 +529,12 @@ function round3n(n: number | null): number | null {
  * grid cannot be described once in the cached contract. capturedAt is the
  * newest drawn frame, which since 261213 is also the newest frame there is.
  */
-async function composite(anchorAt: number | null, notBefore: number | null = null, wantNow = false): Promise<{
+async function composite(
+  anchorAt: number | null,
+  notBefore: number | null = null,
+  wantNow = false,
+  moment = false,
+): Promise<{
   dataUrl: string;
   smallUrl: string;
   nowUrl?: string;
@@ -536,7 +545,11 @@ async function composite(anchorAt: number | null, notBefore: number | null = nul
   if (!ring.length) return null;
   const now = Date.now();
 
-  const all = pickGridSamples(ring, now, { anchorAt, pinned, notBefore });
+  // 261215 (QA8): a follow-up look opens on the held moment's frame.
+  const all =
+    moment && momentPinned
+      ? pickGridSamples(ring, now, { anchorAt: momentPinned.at, pinned: momentPinned, notBefore })
+      : pickGridSamples(ring, now, { anchorAt, pinned, notBefore });
   // Every offset missed: the ring holds only samples older than the whole
   // table, so there is no honest grid to build.
   if (!all.length) return null;
@@ -632,8 +645,16 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
   const msg = e.data as
     | { type: 'start'; readable: ReadableStream<VideoFrame>; analysisFps?: number }
     | { type: 'gain'; db: number }
-    | { type: 'composite'; requestId: string; anchorAt?: number | null; notBefore?: number | null; wantNow?: boolean }
+    | {
+        type: 'composite';
+        requestId: string;
+        anchorAt?: number | null;
+        notBefore?: number | null;
+        wantNow?: boolean;
+        moment?: boolean;
+      }
     | { type: 'pin' }
+    | { type: 'pin-moment' }
     | { type: 'unpin' }
     | { type: 'hud-routine'; blocks: number[] }
     | { type: 'stop' };
@@ -651,7 +672,7 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
   if (msg.type === 'composite') {
     let out: Awaited<ReturnType<typeof composite>> = null;
     try {
-      out = await composite(msg.anchorAt ?? null, msg.notBefore ?? null, msg.wantNow === true);
+      out = await composite(msg.anchorAt ?? null, msg.notBefore ?? null, msg.wantNow === true, msg.moment === true);
     } catch {
       out = null;
     }
@@ -666,6 +687,11 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
     pinned = null;
     return;
   }
+  // Replaced by the next held moment; kept through a follow-up's retries.
+  if (msg.type === 'pin-moment') {
+    momentPinned = ring.length ? ring[ring.length - 1] : null;
+    return;
+  }
   // 261213c: a HUD look at these regions found nothing worth saying.
   if (msg.type === 'hud-routine') {
     const now = Date.now();
@@ -675,6 +701,7 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
   if (msg.type === 'stop') {
     running = false;
     pinned = null;
+    momentPinned = null;
     resetHudState(hud);
     encodeCanvas = null;
     encodeCtx = null;

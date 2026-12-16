@@ -17,6 +17,9 @@
  * voice is active or just stopped, playerFloor.ts). The line was written
  * before they started; played now it lands on top of them, and their answer
  * follows it (the comment-then-answer double in the QA passes).
+ *
+ * 261214: at the playhead it may also answer a number: hold the line that
+ * many ms and ask again (the player's mic just opened, playerHoldMs).
  */
 import { staleLineVerdict } from '../../../../shared/backseatIpc';
 
@@ -58,13 +61,22 @@ export function createStaleGate(
     playerHasFloor?: (when: 'arrival' | 'playhead') => boolean;
     /** 261213e: when the source last delivered a frame, or null if unknown. */
     newestFrameAt?: () => number | null;
+    /** 261214: ms a line at the playhead should wait because the player's
+     *  mic only just opened (playerFloor.playheadHoldMs). */
+    playerHoldMs?: () => number;
     now?: () => number;
     log?: (line: string) => void;
   },
-): (when: 'arrival' | 'playhead') => boolean {
+): (when: 'arrival' | 'playhead', phase?: 'slot' | 'start') => boolean | number {
   const now = deps.now ?? Date.now;
   const log = deps.log ?? ((l: string) => console.log(l));
-  return (when) => {
+  // 261214b (QA7): at the playhead the audio queue may ask twice: 'slot' when
+  // an idle queue reaches the clip before its audio exists, 'start' when the
+  // audio is here and it is about to be heard (AudioQueue opts.stale). The
+  // same rule answers both; only 'start' (or no phase) counts the line as
+  // started, so the mic-just-opened hold and the age rule still apply when
+  // it is asked again at 'start'.
+  return (when, phase) => {
     if (deps.playerHasFloor?.(when)) {
       log(`[backseat] line dropped at ${when}: the player is talking: "${text.slice(0, 60)}"`);
       return true;
@@ -88,7 +100,17 @@ export function createStaleGate(
         );
         return true;
       }
-      if (when === 'playhead') noteStarted(capturedAt);
+      if (when === 'playhead') {
+        // 261214 (QA6 fix-next 6): the player's mic just opened. A line that
+        // has not started waits until it is clear whether they are talking
+        // (then it gives way above), instead of starting on top of them.
+        const hold = startedFrames.includes(capturedAt) ? 0 : (deps.playerHoldMs?.() ?? 0);
+        if (hold > 0) {
+          log(`[backseat] line held at playhead ${hold}ms: the player's mic just opened: "${text.slice(0, 60)}"`);
+          return hold;
+        }
+        if (phase !== 'slot') noteStarted(capturedAt);
+      }
       return false;
     }
     log(

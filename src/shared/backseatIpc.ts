@@ -499,6 +499,54 @@ export const QUIET_MAX_EXTRA_MS = 60_000;
 export const EVENT_LINES_MAX = 4;
 export const EVENT_WINDOW_MS = 60_000;
 /**
+ * 261214 (QA6 fix-next 2): one line in the event cap's log: when it was
+ * spoken, and whether it was a big event (eventCapClass 'banner' or 'big').
+ */
+export interface EventLineMark {
+  at: number;
+  big: boolean;
+}
+
+/**
+ * 261214: which allowance an event look draws on.
+ *  - 'banner': a banner HUD look or a scene change (bigSwitch).
+ *  - 'big': a loud moment (a gain look, or a HUD look whose burst took in
+ *    one).
+ *  - 'small': any other HUD look (a corner toast, a counter, a subtitle).
+ */
+export type EventCapClass = 'banner' | 'big' | 'small';
+
+/**
+ * How long until an event of class `cls` may speak, given the event lines
+ * already spoken (0 when it may now).
+ *
+ * 261214 (QA6 fix-next 2): a big event counts only the big event lines
+ * before it. Until now every event line counted for everyone, with the last
+ * slot kept for a banner, so three small HUD lines (a boss health bar, a
+ * flask counter) filled the allowance and the YOU DIED that followed, seen
+ * only as a loud moment, was told to wait 37 s and dropped (QA6 soulslike,
+ * both runs). Small HUD changes are the noisy arm and are capped on their
+ * own (HUD_SMALL_LOOKS_MAX); they never stand in front of a death, a win or
+ * a scene change. A small event still counts every event line, so a busy
+ * fight keeps it quiet. Among big events the last slot stays a banner's or a
+ * scene change's: a run of gunfire does not use it up.
+ *
+ * A bare number in `lines` is an event line of unknown size and counts as
+ * big (the conservative reading: it can only make a big event wait).
+ */
+export function eventCapWaitMs(
+  lines: ReadonlyArray<EventLineMark | number>,
+  now: number,
+  cls: EventCapClass,
+  windowMs = EVENT_WINDOW_MS,
+): number {
+  const marks = lines.map((l) => (typeof l === 'number' ? { at: l, big: true } : l));
+  if (cls === 'small') return capWaitMs(marks.map((m) => m.at), now, EVENT_LINES_MAX - 1, windowMs);
+  const big = marks.filter((m) => m.big).map((m) => m.at);
+  return capWaitMs(big, now, cls === 'banner' ? EVENT_LINES_MAX : EVENT_LINES_MAX - 1, windowMs);
+}
+
+/**
  * 261213e (QA5 should-fix 6): small HUD looks (not a banner) that reach the
  * model, at most this many per EVENT_WINDOW_MS. QA5 sent 65 HUD looks in 23
  * minutes; each one that reaches the model is a paid call with three images
@@ -507,8 +555,13 @@ export const EVENT_WINDOW_MS = 60_000;
  * held back by this. 3, not 2: in the r5 replay two silent looks (a kill
  * the model missed, another player's kill) used a cap of 2 up and the
  * player's health drop behind them was dropped.
+ * 261214 (QA6 fix-next 3): 2. QA6 counted 57 HUD looks in 20 runs and most
+ * of the extra chatter against dev (2.39 vs 1.71 unprompted lines a minute)
+ * was these, many of them a bar or counter read out, some wrongly. A big
+ * event no longer waits behind small HUD lines (eventCapWaitMs), so a
+ * lower cap here costs only small changes.
  */
-export const HUD_SMALL_LOOKS_MAX = 3;
+export const HUD_SMALL_LOOKS_MAX = 2;
 
 /** How long until a slot frees when `limit` things are allowed per
  *  `windowMs` and they happened at `times` (0 when one is free now). Used for
@@ -784,6 +837,18 @@ export interface BackseatTick {
    *  win, a new quest) rather than a subtitle or a corner toast. Main keeps
    *  the last slot of the event allowance for it (eventGate.ts). */
   eventBig?: boolean;
+  /** 261214: on a 'hud' jolt, the burst also took in a loud moment (the gain
+   *  arm fired and the HUD changed with it). It is then as big as a gain
+   *  look for the speak gap and the event cap, not a small HUD change: a
+   *  death seen as a bang plus a small corner change used to wait 8 s and
+   *  queue behind the small HUD allowance. */
+  eventGain?: boolean;
+  /** 261215 (QA8): on a 'hud' jolt, this look follows up a banner that
+   *  landed this many seconds ago while she was answering the player
+   *  (renderer answerHold.ts). Her answer is never cut, so the moment was
+   *  held until it was nearly over; the look is fresh and the note lets her
+   *  pass when the moment is gone. */
+  followUpS?: number;
   /** 261213b: on an event tick, when the event was seen (the newest trigger
    *  of the burst, or the cut). Main uses it to tell a tick that has to wait
    *  ('busy') from one the line already being written covers: that line's

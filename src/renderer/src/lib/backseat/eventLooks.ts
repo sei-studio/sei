@@ -42,6 +42,7 @@ import {
   EVENT_RETRY_MS,
   GAIN_LOOK_DELAY_MS,
   HUD_LOOK_SETTLE_MS,
+  type EventCapClass,
 } from '../../../../shared/backseatIpc';
 
 export type EventLookReason = 'gain' | 'hud';
@@ -108,6 +109,22 @@ export function sameEventAs(look: Pick<Burst, 'gain' | 'blocks' | 'hudAnywhere'>
       Math.abs((b % HUD_BLOCK_COLS) - c) <= COALESCE_BLOCK_RADIUS &&
       Math.abs(Math.floor(b / HUD_BLOCK_COLS) - r) <= COALESCE_BLOCK_RADIUS,
   );
+}
+
+/**
+ * 261214 (QA6 fix-next 2): the event cap class of a burst's look, the
+ * renderer's copy of main's eventGate.eventCapClass for the tick it will
+ * send: a banner, a loud moment (a gain look, or a HUD look whose burst took
+ * one in, sent with eventGain), or a small HUD change.
+ */
+export function burstCapClass(b: { reason: EventLookReason; big: boolean; gain: boolean }): EventCapClass {
+  if (b.reason === 'hud' && b.big) return 'banner';
+  return b.reason === 'gain' || b.gain ? 'big' : 'small';
+}
+
+/** 261214: a big event for the speak gap (eventGate.isBigEvent). */
+export function burstIsBig(b: { reason: EventLookReason; big: boolean; gain: boolean }): boolean {
+  return burstCapClass(b) !== 'small';
 }
 
 export function createEventLooks(opts: {

@@ -1036,6 +1036,123 @@ The design and its measurements are committed at
       so the HUD note keeps a short list and the reason; still only 5 of
       36 passed (r5b 18 of 31). Third person ("Ouen just won round one",
       Sui; "They paused", Marv) and some counters ("placed seventh") remain.
+  - 261214 (QA6 fix-next, branch fix/backseat-next):
+    - Cut-in (`SpokenLineContext.cutIn`, `AudioQueue.enqueueStream`
+      opts.cutIn): a line from a loud moment or a banner (`eventGate.cutsIn`:
+      a kill, a death, a round won or lost; not a switch) may break into her
+      own clip from an OLDER turn. It waits until that clip has played
+      `CUT_IN_MIN_PLAYED_MS` (1.5 s) and its own audio has landed. It skips a
+      clip with less than `CUT_IN_MIN_LEFT_MS` left, and never cuts while a
+      barge-in duck is open. The older clip fades over 180 ms. Before, a
+      kill line queued behind a 10 s answer went past
+      `QUEUED_LINE_MAX_AGE_MS` and was dropped unheard.
+    - Event cap classes (`eventCapWaitMs`, `eventCapClass`, mirrored in the
+      renderer by `burstCapClass`). A small HUD look still counts every
+      event line against `EVENT_LINES_MAX - 1`. A big event (a gain look, or
+      a HUD burst that took in a loud moment, sent as `eventGain`) counts
+      only big event lines. A banner keeps the last slot. Three HUD reads no
+      longer refuse YOU DIED. `HUD_SMALL_LOOKS_MAX` 3 -> 2.
+    - Playhead hold (`playerFloor.playheadHoldMs`, the stale gate's number
+      answer, the audio queue's hold). A screen line that reaches the
+      playhead under 400 ms after the mic opened waits until the floor rule
+      can answer. Then it is dropped if the player is talking, or played.
+      It never holds in a noisy room.
+    - Words then (silence) (`silenceTail.ts`): on a HUD look this is a pass;
+      on any other look the marker is dropped. Only our own marker shapes
+      (`isSilenceFiller`) are matched, never the wording.
+    - `playerNameNote`: each look's note says that the player's name on a
+      name tag, a bar, a banner or a feed is them, and gives the you form.
+      A first wording ("never as Ouen or they") made third person more
+      common: 3/12 against 1/18 without it on dumped requests. This one
+      came out at 0/18.
+    - Replays (QA6 harness copy with cut-in and the hold modelled; Haiku;
+      QA6 runs as the dev/old-dev baselines). All 20 QA6 scenarios, before
+      the last two changes: 2.61 unprompted lines/min (QA6 fix 2.39, old
+      dev 1.71), $0.97/h (0.93, 0.71). Playhead drops 3 (10). 11
+      event-heavy scenarios, final code: hand-judged reactions to the
+      player's kills, deaths and round or match ends were 21 of 30
+      (fix 15, old dev 9). Round-won lines were heard +3.9-4.5 s (fix +10
+      s), with no line starting on the player. Third person was 2 of 66
+      lines (fix 5 of 73), both read off an "Ouen killed Vex" banner. On
+      these 11 scenarios she says 2.84 lines/min (fix 2.59) at $1.08/h
+      (1.03). The extra lines are mostly event lines that are now heard
+      instead of dropped. Chattiness and cost are still above old dev.
+  - 261214b (QA7 fix round, branch fix/backseat-next; no prompt changes):
+    - An answer to the player is never cut. The audio queue lets a cut-in
+      break only into an `unprompted` clip (useVoiceStore: a line with
+      `ambientCapturedAt`, i.e. an idle or event line, not an answer and not
+      the opening). An unprompted clip also never supersedes (drops) the
+      queued rest of an answer; the event line waits behind it and its stale
+      check decides at the playhead (QUEUED_LINE_MAX_AGE_MS usually drops a
+      kill line behind a long answer, as on dev). QA7: 3 of 34 answers had
+      been cut and never resumed.
+    - Only a `loudBanner` moment cuts in (`eventGate.eventMoment`): a
+      banner-shaped HUD change that landed with a loud moment. The pipeline
+      has no semantic kill/death/round classifier (only the model knows), so
+      this is the detector shape those share in a game with sound. A silent
+      banner-shaped change (QA7: an ammo counter, a score jump, a private
+      chat toast, 4 of 30 cut-ins) or a loud moment with no banner no longer
+      cuts in. Cost: silent win banners and gain-only kills wait their turn
+      too. On the QA7 cut-in set this keeps 3 of 30 (level clear, two base
+      defeats) and removes the 4 bad ones.
+    - A sentence-split event line now cuts in: enqueueing part 2 re-checks
+      the FIRST waiting part (it used to clear part 1's pending check and
+      give up because part 2 was not at the head).
+    - Playhead check at audio-ready: an idle queue asks a gated clip's stale
+      check with phase 'slot' before its audio exists, holds the slot until
+      the audio lands, then asks again with 'start' (same rule; only 'start'
+      counts the line as started, so the mic-just-opened hold still
+      applies). Speech that starts during the TTS round trip now drops it.
+    - Owed (not done this round): private on-screen chat (a DM toast with a
+      landlord / rent message) is still read aloud on both arms; no rule
+      about personal messages exists in `backseatPrompts.ts`. Needs a prompt
+      change with model budget.
+  - 261215 (QA8 fix round, branch fix/backseat-next):
+    - A look behind her answer is held, not written and dropped
+      (`renderer/lib/backseat/answerHold.ts`). Before an event look,
+      `defer` asks whether its line could start before
+      `QUEUED_LINE_MAX_AGE_MS`: not while the player's line is still being
+      answered (from `sendUserTick` until the answer shows in the audio
+      queue, at most `ANSWER_PENDING_MAX_MS`), nor while the answer has
+      `ANSWER_DEFER_LEFT_MS` (5 s) or more left (`AudioQueue.answerLeftMs`:
+      the playing clip's element, queued parts estimated from their text at
+      `SPEECH_MS_PER_CHAR`; reached through `answerProbe.ts`, which the
+      voice store registers). Then a banner burst (`burstCapClass`
+      'banner', loud or not) is HELD and anything else is skipped with no
+      model call. One held moment at most (more banners fold in, and while
+      one is held every other look is folded in or not taken: a scene
+      switch in that stretch is skipped, since it is often the banner
+      itself); about `FOLLOW_UP_LEAD_MS` (2.5 s) before the answer ends one
+      fresh look is taken with `BackseatTick.followUpS` (seconds since the
+      FIRST banner folded in). The worker pins the frame live when the
+      moment was held (`pin-moment`, `momentPinned`; the 9 s ring is
+      shorter than an answer) and the follow-up's grid opens on it, the
+      rest being the screen now. Its note says the thing came while she was
+      answering, says the oldest frame is that moment when `frameAges[0]`
+      matches `followUpS`, and lets her pass with (silence) when it is
+      over. Never after the player spoke
+      since the moment (their line also cancels it), waits while they hold
+      the floor, let go past `FOLLOW_UP_MAX_AGE_MS` (20 s). Idle looks are
+      skipped and switch looks deferred (while still news) behind an answer
+      the same way. A loud moment with no banner gets no follow-up: nothing
+      of a sound is left on screen for a later look, and a shooter has one
+      during almost every answer. Analytics: `backseat_perf`
+      `answer_looks_skipped / answer_looks_held / answer_follow_ups`,
+      `backseat_ended` `event_follow_ups / event_follow_up_lines`.
+    - Found while wiring it: main's `backseat:tick` IPC answers every tick
+      except 'start' fire and forget (returns undefined), so in the app the
+      renderer never sees 'busy' / 'spoke' / 'silent' for event looks:
+      `eventLooks.refused()`, the event-cap mirror (`eventSpokeLocal`), the
+      small HUD cap and the `hud-routine` marking only run in the QA
+      harness, which awaits `handleTick`. `answerHold` does not rely on the
+      outcome: the follow-up waits out the mirrored speak gap and banner cap
+      before it is taken (its busy retry only runs where outcomes exist).
+      Not changed here (typed lines await `sendUserTick`, so awaiting the
+      turn needs care).
+    - PRIVATE MESSAGES in the contract: a text, DM, chat bubble or email
+      about their life outside the game is not read out, summed up or
+      reacted to; she may say a message came in when it gets in the way of
+      the game, and answers when asked. Prompt only, no output filter.
 
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.

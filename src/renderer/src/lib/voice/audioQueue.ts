@@ -80,9 +80,31 @@ export interface AudioQueue {
       blob?: boolean;
       turn?: string;
       onDone?: (completed: boolean) => void;
-      /** 261010: asked once, as this clip reaches the playhead; true drops it
-       *  unplayed (onDone(false)). The backseat staleness gate. */
-      stale?: () => boolean;
+      /** 261010: asked as this clip reaches the playhead; true drops it
+       *  unplayed (onDone(false)). The backseat staleness gate.
+       *  261214: a number holds it at the playhead that many ms and asks
+       *  again (the player's mic just opened: wait to see if they talk).
+       *  261214b (QA7): `phase` says which ask it is. 'start' is the last one,
+       *  made when the clip's audio is here and it is about to be heard.
+       *  'slot' is an earlier one, made when an idle queue reaches a clip
+       *  whose audio is still being synthesized: the clip then waits for its
+       *  audio and is asked again with 'start', because the player may have
+       *  started talking in that gap (about one TTS round trip). */
+      stale?: (phase: 'slot' | 'start') => boolean | number;
+      /** 261214 (backseat QA6 fix-next 1): this clip may cut in on the same
+       *  speaker's clip from an OLDER turn that is playing, once that one
+       *  has played CUT_IN_MIN_PLAYED_MS (a short fade, like her breaking off
+       *  to react). Set on a big event line (a kill, a death, a win): queued
+       *  behind her own long answer it went stale and was dropped unheard.
+       *  261214b (QA7): only into an `unprompted` clip; an answer to the
+       *  player is never cut, the line waits behind it. */
+      cutIn?: boolean;
+      /** 261214b (backseat QA7): a line she said on her own, not an answer
+       *  to the player. Only such a clip can be cut by a cutIn clip, and an
+       *  unprompted clip never supersedes (drops) a queued clip that is not
+       *  unprompted: the rest of her answer still plays, the new line waits
+       *  behind it. Absent = an answer, never cut. */
+      unprompted?: boolean;
       /** 261103: the stream may turn out to be ONE WAV clip instead of mp3
        *  (Fish Audio's Fast-voice fallback). The clip waits for its first
        *  chunk before choosing MediaSource or one Blob. */
@@ -91,6 +113,16 @@ export interface AudioQueue {
   ): TtsStreamHandle;
   /** True while a clip is playing (or queued clips remain). */
   speaking(): boolean;
+  /**
+   * 261215 (backseat QA8): about how long until `characterId`'s answer to the
+   * player has finished playing, in ms: the clip at the playhead plus every
+   * queued clip up to and including that speaker's last clip that is not
+   * `unprompted`. Null when no such clip is playing or queued. A clip whose
+   * length is not known yet (still being synthesized or streamed) is
+   * estimated from its text (estimateSpeechMs). Backseat uses it to hold a
+   * screen look that could only be heard after the line went stale.
+   */
+  answerLeftMs(characterId: string): number | null;
   /** Barge-in: stop playback and drop everything queued; queue stays usable. */
   clear(): void;
   /**
@@ -141,7 +173,11 @@ type StreamItem = {
   /** Once-only completion report (see enqueueStream's opts.onDone). */
   onDone: ((completed: boolean) => void) | null;
   /** Playhead check (see enqueueStream's opts.stale). */
-  stale: (() => boolean) | null;
+  stale: ((phase: 'slot' | 'start') => boolean | number) | null;
+  /** May cut in on an older turn's clip (see enqueueStream's opts.cutIn). */
+  cutIn: boolean;
+  /** She said it on her own: a cut-in may break into it (opts.unprompted). */
+  unprompted: boolean;
 };
 
 /** Wrap a completion callback so only its first call counts. */
@@ -159,6 +195,25 @@ function once(fn?: (completed: boolean) => void): ((completed: boolean) => void)
   };
 }
 type Item = BufferItem | StreamItem;
+
+/** 261214: a cut-in waits until the clip it cuts has played this long, so
+ *  she breaks off a sentence the player has started hearing rather than
+ *  swallowing it whole. */
+export const CUT_IN_MIN_PLAYED_MS = 1_500;
+/** ...and does not cut a clip with less than this left: it ends soon anyway. */
+export const CUT_IN_MIN_LEFT_MS = 1_200;
+/** How the cut clip trails off (the barge-in fade is 140 ms). */
+export const CUT_IN_FADE_MS = 180;
+/** Longest a playhead hold (opts.stale returning a number) may last. */
+export const PLAYHEAD_HOLD_MAX_MS = 1_000;
+
+/** 261215: about how long a line takes to say, per character of text. The
+ *  QA8 answers ran 66-72 ms a character (a 155-character answer in 11.2 s). */
+export const SPEECH_MS_PER_CHAR = 65;
+/** A clip's length before its audio is here, from its text (answerLeftMs). */
+export function estimateSpeechMs(text: string | undefined): number {
+  return Math.max(600, (text?.trim().length ?? 0) * SPEECH_MS_PER_CHAR);
+}
 
 const canStreamMpeg = (): boolean =>
   typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported('audio/mpeg');
@@ -229,6 +284,16 @@ export function createAudioQueue(
 ): AudioQueue {
   const pending: Item[] = [];
   let current: HTMLAudioElement | null = null;
+  /** Who is speaking the current clip, for which turn, and whether she said
+   *  it unprompted (cut-in). */
+  let currentMeta: { characterId: string; turn?: string; unprompted: boolean } | null = null;
+  /** 261215: the item at the playhead, of either kind, for answerLeftMs.
+   *  `exact`: its element holds the whole clip, so its duration is final. */
+  let currentInfo: { characterId: string; text?: string; unprompted: boolean; exact: boolean } | null = null;
+  /** A cut-in waiting for the current clip to have played long enough. */
+  let cutTimer: ReturnType<typeof setTimeout> | null = null;
+  /** A clip held at the playhead by its stale check (opts.stale). */
+  let holdTimer: ReturnType<typeof setTimeout> | null = null;
   let currentCleanup: (() => void) | null = null;
   /** The playing clip's completion report, if it asked for one. */
   let currentDone: ((completed: boolean) => void) | null = null;
@@ -316,6 +381,7 @@ export function createAudioQueue(
         : new Blob([buf, SILENCE_MP3], { type: 'audio/mpeg' }),
     );
     const el = new Audio(url);
+    if (currentInfo) currentInfo.exact = true;
     el.muted = outputMuted;
     // A clip enqueued while a provisional barge-in is open must not start at
     // full volume: the player may still be mid-sentence. beginClip also holds
@@ -548,20 +614,153 @@ export function createAudioQueue(
     const item = pending.shift();
     if (!item) {
       current = null;
+      currentInfo = null;
       busy = false;
       onSpeakingChange(false, null);
       return;
     }
     busy = true;
+    currentMeta = null;
+    currentInfo = {
+      characterId: item.characterId,
+      text: item.text,
+      unprompted: item.kind === 'stream' && item.unprompted,
+      exact: false,
+    };
     if (item.kind === 'buffer') playBuffer(item.buf, item.characterId, item.rate, item.text);
     else if (item.dropped || (item.failed && item.chunks.length === 0)) {
       item.onDone?.(false);
       playNext();
-    } else if (item.stale?.()) {
+    } else {
+      const ready = audioReady(item);
+      if (atPlayhead(item, item.stale?.(ready ? 'start' : 'slot') ?? false)) return;
+      currentMeta = { characterId: item.characterId, turn: item.turn, unprompted: item.unprompted };
+      // 261214b (QA7): a gated clip whose audio is not here yet waits for it
+      // and is asked again then, so a line does not start on the player who
+      // began talking while it was being synthesized.
+      if (item.stale && !ready) awaitAudio(item);
+      else playStream(item);
+    }
+  }
+
+  /** The clip has what it needs to start: its first chunk (a whole clip for
+   *  `blob`), or it is over. */
+  function audioReady(item: StreamItem): boolean {
+    if (item.ended || item.failed) return true;
+    return !item.blob && item.chunks.length > 0;
+  }
+
+  /**
+   * Act on a stale check's verdict for `item`, which has just been taken off
+   * the queue. True when it was dropped (and the queue moved on) or held at
+   * the head of the queue; false when it may play.
+   */
+  function atPlayhead(item: StreamItem, verdict: boolean | number): boolean {
+    if (verdict === true) {
       item.dropped = true;
       item.onDone?.(false);
       playNext();
-    } else playStream(item);
+      return true;
+    }
+    if (typeof verdict === 'number' && verdict > 0) {
+      // 261214: hold it at the head of the queue and ask again. Nothing is
+      // playing meanwhile; the slot stays busy so later clips keep order.
+      pending.unshift(item);
+      current = null;
+      currentMeta = null;
+      currentInfo = null;
+      onSpeakingChange(false, null);
+      holdTimer = setTimeout(() => {
+        holdTimer = null;
+        if (!stopped && busy && current === null && pending[0] === item) playNext();
+      }, Math.min(verdict, PLAYHEAD_HOLD_MAX_MS));
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * 261214b (backseat QA7): hold the playhead for a gated clip until its audio
+   * is here, then ask its stale check again ('start') before it plays. The
+   * slot is held the way a collect-then-play clip holds it (a droppable
+   * placeholder, speaking reported as before), so clear() and stop() reach it.
+   */
+  function awaitAudio(item: StreamItem): void {
+    const placeholder = new Audio();
+    const go = (): void => {
+      if (item.dropped || current !== placeholder) return;
+      item.onChunk = null;
+      item.onEnd = null;
+      current = null;
+      currentCleanup = null;
+      currentDone = null;
+      if (item.failed && item.chunks.length === 0) {
+        item.onDone?.(false);
+        playNext();
+        return;
+      }
+      if (atPlayhead(item, item.stale?.('start') ?? false)) return;
+      playStream(item);
+    };
+    item.onChunk = (c) => {
+      item.chunks.push(c);
+      if (audioReady(item)) go();
+    };
+    item.onEnd = go;
+    current = placeholder;
+    currentPlay = null;
+    playHeld = false;
+    currentDone = item.onDone;
+    currentCleanup = () => {
+      item.dropped = true;
+      item.onChunk = null;
+      item.onEnd = null;
+    };
+    onSpeakingChange(true, item.characterId, item.text);
+  }
+
+  function clearCutTimer(): void {
+    if (cutTimer !== null) clearTimeout(cutTimer);
+    cutTimer = null;
+  }
+
+  /**
+   * 261214: `item` (a cut-in clip) is waiting behind the same speaker's clip
+   * from an older turn. Once that clip has played CUT_IN_MIN_PLAYED_MS, fade
+   * it out and move on, unless it is about to end anyway. Never while a
+   * barge-in duck is open (the player may be talking; that path decides),
+   * and never past another speaker's clip queued in between.
+   * 261214b (QA7): never into an answer to the player (only an `unprompted`
+   * clip); the line waits behind the answer and its stale check decides.
+   */
+  function cutInFor(item: StreamItem): void {
+    clearCutTimer();
+    const el = current;
+    const meta = currentMeta;
+    if (stopped || !el || !meta || item.dropped || pending[0] !== item) return;
+    if (meta.characterId !== item.characterId || !meta.turn || !item.turn || meta.turn === item.turn) return;
+    if (!meta.unprompted) return;
+    if (ducked || item.failed) return;
+    const playedMs = (el.currentTime || 0) * 1000;
+    // Its audio must be here first: cutting her off into a synthesis wait
+    // would leave a hole where neither line plays.
+    const ready = item.blob ? item.ended : item.chunks.length > 0 || item.ended;
+    const leftMs = Number.isFinite(el.duration) && el.duration > 0 ? (el.duration - el.currentTime) * 1000 : Infinity;
+    if (leftMs < CUT_IN_MIN_LEFT_MS) return;
+    if (!ready || playedMs < CUT_IN_MIN_PLAYED_MS || el.paused) {
+      // Not started yet, or only just: look again once it has had its moment.
+      cutTimer = setTimeout(() => cutInFor(item), Math.max(100, Math.min(500, CUT_IN_MIN_PLAYED_MS - playedMs)));
+      return;
+    }
+    settleCurrent(null, false);
+    const cleanup = currentCleanup;
+    current = null;
+    currentCleanup = null;
+    currentPlay = null;
+    playHeld = false;
+    currentMeta = null;
+    fadeThenTeardown(el, cleanup, CUT_IN_FADE_MS);
+    playNext();
   }
 
   /**
@@ -654,6 +853,11 @@ export function createAudioQueue(
   }
 
   function haltPlayback(fadeMs = 0): void {
+    clearCutTimer();
+    if (holdTimer !== null) clearTimeout(holdTimer);
+    holdTimer = null;
+    currentMeta = null;
+    currentInfo = null;
     for (const item of pending) {
       if (item.kind === 'stream') {
         item.dropped = true;
@@ -694,6 +898,9 @@ export function createAudioQueue(
         for (let i = pending.length - 1; i >= 0; i--) {
           const p = pending[i];
           if (p.kind === 'stream' && p.characterId === characterId && p.turn && p.turn !== opts.turn) {
+            // 261214b (QA7): a line she says on her own never drops the rest
+            // of an answer to the player; it queues behind it.
+            if (opts.unprompted && !p.unprompted) continue;
             p.dropped = true;
             p.onDone?.(false);
             pending.splice(i, 1);
@@ -716,6 +923,8 @@ export function createAudioQueue(
         onEnd: null,
         onDone: once(opts?.onDone),
         stale: opts?.stale ?? null,
+        cutIn: opts?.cutIn === true,
+        unprompted: opts?.unprompted === true,
       };
       const handle: TtsStreamHandle = {
         push(chunk) {
@@ -741,10 +950,40 @@ export function createAudioQueue(
       }
       pending.push(item);
       if (!busy) playNext();
+      else if (item.cutIn) {
+        // 261214b (QA7): a line split into parts reserves a slot per part.
+        // Look again at the FIRST waiting part: asking about this part
+        // cleared the first part's pending check and gave up (it is not at
+        // the head), so a multi-part line never cut in.
+        const head = pending[0];
+        if (head?.kind === 'stream' && head.cutIn) cutInFor(head);
+      }
       return handle;
     },
     speaking() {
       return busy;
+    },
+    answerLeftMs(characterId) {
+      let acc = 0;
+      let left: number | null = null;
+      const info = currentInfo;
+      if (busy && info) {
+        const el = current;
+        const played = el ? (el.currentTime || 0) * 1000 : 0;
+        const est = Math.max(0, estimateSpeechMs(info.text) - played);
+        const known = el && Number.isFinite(el.duration) && el.duration > 0 ? Math.max(0, el.duration * 1000 - played) : null;
+        // A streamed clip's duration grows as its chunks land, so it is only
+        // trusted over the text estimate once the element holds the whole clip.
+        acc += known === null ? est : info.exact ? known : Math.max(known, est);
+        if (info.characterId === characterId && !info.unprompted) left = acc;
+      }
+      for (const item of pending) {
+        if (item.kind === 'stream' && item.dropped) continue;
+        acc += estimateSpeechMs(item.text);
+        const unprompted = item.kind === 'stream' && item.unprompted;
+        if (item.characterId === characterId && !unprompted) left = acc;
+      }
+      return left;
     },
     clear() {
       if (stopped) return;

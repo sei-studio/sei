@@ -14,6 +14,7 @@ import {
   renderBackseatGameBlock,
   stripDashes,
   tickNote,
+  playerNameNote,
   WHOSE_EVENT,
 } from './backseatPrompts';
 import { backseatGame } from '../../shared/backseatGames';
@@ -713,5 +714,94 @@ describe('heard a few seconds late (261010)', () => {
     expect(
       tickNote({ secondsSinceLastLine: 30, sourceName: 'Game', kind: 'jolt', joltReason: 'gain' }),
     ).toContain('say what you think of where they are instead');
+  });
+});
+
+describe("tickNote: the player's name on screen is them (261214, QA6 fix-next 5)", () => {
+  const base = { secondsSinceLastLine: 10, sourceName: 'Game', playerName: 'Ouen' } as const;
+  const looks = [
+    { kind: 'jolt', joltReason: 'hud' },
+    { kind: 'jolt', joltReason: 'hud', eventBig: true },
+    { kind: 'jolt', joltReason: 'gain' },
+    { kind: 'jolt', joltReason: 'color' },
+    { kind: 'jolt', joltReason: 'switch', sinceSwitchS: 2 },
+    { kind: 'user' },
+  ] as const;
+
+  it('binds the name to the person she talks to on every look where it can be on screen', () => {
+    for (const l of looks) {
+      const n = tickNote({ ...base, ...l });
+      expect(n).toContain('Ouen is the person you are talking to, and the screen is theirs');
+      // The length reminder stays the last thing in the note (r5 rounds 6/6b).
+      expect(n.endsWith(`${l.kind === 'user' ? REPLY_LENGTH_REMINDER : LINE_LENGTH_REMINDER}]`)).toBe(true);
+    }
+  });
+
+  it('says nothing without a name, and stays plain', () => {
+    expect(playerNameNote(undefined)).toBe('');
+    expect(playerNameNote('  ')).toBe('');
+    expect(tickNote({ ...base, playerName: '', kind: 'jolt', joltReason: 'hud' })).not.toContain('is the person you are talking to, and the screen is theirs');
+    expect(playerNameNote('Ouen')).not.toMatch(/[—–]/);
+  });
+});
+
+describe('follow-up look after her answer (261215, QA8 item 1)', () => {
+  const base = { secondsSinceLastLine: 12, sourceName: 'Game', playerName: 'Ouen' } as const;
+  const note = tickNote({ ...base, kind: 'jolt', joltReason: 'hud', eventBig: true, followUpS: 12.4, nowImage: true });
+
+  it('says the banner came while she was answering, and that the images are the screen now', () => {
+    expect(note).toContain('about 12 seconds ago, while you were answering them');
+    expect(note).toContain('across the middle of their screen');
+    expect(note).toContain('These images are their screen now, not that moment.');
+  });
+
+  it('says the oldest frame is the moment when the grid opens on it', () => {
+    const withMoment = tickNote({
+      ...base,
+      kind: 'jolt',
+      joltReason: 'hud',
+      eventBig: true,
+      followUpS: 14.2,
+      frameAges: [13.6, 2.8, 1.3, 0.5],
+    });
+    expect(withMoment).toContain('The oldest frame is from that moment, and the rest are their screen now.');
+    expect(withMoment).not.toContain('not that moment');
+    // A grid of the last few seconds only does not claim it.
+    const recent = tickNote({ ...base, kind: 'jolt', joltReason: 'hud', eventBig: true, followUpS: 14.2, frameAges: [5.8, 2.8, 0.5] });
+    expect(recent).toContain('These images are their screen now, not that moment.');
+  });
+
+  it('lets her pass when the moment is over, instead of always giving a banner a line', () => {
+    expect(note).toContain('If it is over and does not matter any more');
+    expect(note).toContain('reply with exactly (silence)');
+    expect(note).not.toContain('always gets a line');
+  });
+
+  it('keeps the name rule and ends on the length rule, plain text', () => {
+    expect(note).toContain('Ouen is the person you are talking to');
+    expect(note.endsWith(`${LINE_LENGTH_REMINDER}]`)).toBe(true);
+    expect(note).not.toMatch(/[—–]|--/);
+  });
+
+  it('an ordinary banner look is unchanged', () => {
+    const plain = tickNote({ ...base, kind: 'jolt', joltReason: 'hud', eventBig: true });
+    expect(plain).not.toContain('while you were answering');
+    expect(plain).toContain('always gets a line');
+  });
+});
+
+describe('private messages over the game (261215, QA8 item 3)', () => {
+  const rule = BACKSEAT_CONTRACT.split('\n\n').find((p) => p.startsWith('PRIVATE MESSAGES.')) ?? '';
+
+  it('is in the cached contract: not read out or summed up, answered when asked', () => {
+    expect(rule).toContain('Do not read it out, sum it up or react to what it says');
+    expect(rule).toContain('If they ask you about it, answer them.');
+    expect(rule).toContain('you can say a message came in, without what it says');
+  });
+
+  it('keeps game chat in the game, and stays short and plain', () => {
+    expect(rule).toContain('like a teammate in the game chat, are part of the game');
+    expect(rule.split(/\s+/).length).toBeLessThan(130);
+    expect(rule).not.toMatch(/[—–]|--/);
   });
 });
