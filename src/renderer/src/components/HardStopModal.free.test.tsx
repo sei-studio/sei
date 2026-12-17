@@ -199,7 +199,7 @@ describe('HardStopModal: free options at the wall', () => {
   });
 
   it('F.4: the new copy is plain and has a zh translation', () => {
-    for (const s of ["You've used this week's allowance.", 'Use your own API key or a local model', 'Works with ChatGPT Plus or Pro.']) {
+    for (const s of ["You've used your allowance for now.", 'Use your own API key or a local model', 'Works with ChatGPT Plus or Pro.']) {
       expect(ZH.includes(`'${s}':`) || ZH.includes(`"${s}":`)).toBe(true);
       expect(s).not.toContain('—');
       expect(s.toLowerCase()).not.toContain('friend');

@@ -88,7 +88,7 @@ export function FeedbackRewardCard({ onDone }: FeedbackRewardCardProps): React.R
       await sei.saveConfig({ ...cfg, feedback_reward_claimed: true });
       if (res.usage_reset) {
         void refreshCredits();
-        setDoneNote(t("This week's credits are reset. Thank you for the feedback."));
+        setDoneNote(t("Your credits are reset. Thank you for the feedback."));
       } else {
         setDoneNote(t('Feedback sent. The reward was already claimed on this account.'));
       }
@@ -111,7 +111,7 @@ export function FeedbackRewardCard({ onDone }: FeedbackRewardCardProps): React.R
   return (
     <form className={styles.card} onSubmit={handleSubmit}>
       <p className={styles.lede}>
-        {t('What do you not like about Sei? As a thank you, your weekly usage limit will be reset immediately.')}
+        {t('What do you not like about Sei? As a thank you, your usage limit will be reset immediately.')}
       </p>
       <TextField
         value={body}

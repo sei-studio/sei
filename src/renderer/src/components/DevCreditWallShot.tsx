@@ -6,7 +6,8 @@
  *     modal    the usage-limit popup (HardStopModal), depleted
  *     credits  the Credits screen at the wall, with the reset callout
  *     draw     the Draw! paused card on the credit wall
- *     banner   the "Your free play is back" strip
+ *     banner   the "Your free play is back" strip (with &plan=quest|party,
+ *              the subscriber "Your allowance is back" one)
  *     topup    the Credits screen with the extra-credit packages open
  *
  * `&plan=quest|party` seeds a subscriber, `&under=1` an account with
@@ -96,7 +97,15 @@ function BannerPart(): React.ReactElement {
   const t = useT();
   return (
     <div style={{ display: 'flex', flexDirection: 'column' }}>
-      <Banner kind="info" message={t('Your free play is back. Your companions are ready when you are.')} onDismiss={() => {}} />
+      <Banner
+        kind="info"
+        message={
+          useCreditsStore.getState().plan === 'free'
+            ? t('Your free play is back. Your companions are ready when you are.')
+            : t('Your allowance is back. Your companions are ready when you are.')
+        }
+        onDismiss={() => {}}
+      />
     </div>
   );
 }

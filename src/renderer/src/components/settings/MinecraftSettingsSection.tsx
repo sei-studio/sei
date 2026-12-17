@@ -24,7 +24,7 @@ export function MinecraftSettingsSection({ config, writeConfig }: GameSettingsSe
     <>
       <SkinSetupRow />
       {/* Looking (vision): Off / On-demand / Continuous. Every move writes
-          straight through. Continuous uses more of the weekly allowance;
+          straight through. Continuous uses more of the plan allowance;
           that shows up on the plan screen's usage bar, never as a number
           here. The mode explanation lives behind the (i) tip. */}
       <div className={styles.row}>

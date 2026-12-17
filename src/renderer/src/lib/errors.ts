@@ -84,7 +84,7 @@ export const ERROR_COPY: Record<ErrorClass, string> = {
   SKIN_FILE_INVALID: "That doesn't look like a Minecraft skin PNG. Skins must be 64×64 pixels.",
   SKIN_SERVER_PORT_TAKEN: "Sei couldn't reserve a local port for serving skins. Restart Sei and try again.",
   WIZARD_PERMISSION_DENIED: "Sei doesn't have permission to write to your Minecraft folder. Grant access and try again.",
-  CLOUD_CREDITS_DEPLETED: "You've used this week's credits. Upgrade or top up in Playtime, or switch to your own API key there.",
+  CLOUD_CREDITS_DEPLETED: "You've used your credits for now. They reset every 3 days. Upgrade or top up in Playtime, or switch to your own API key there.",
   DAILY_LIMIT_REACHED: "Too many requests right now. Wait a little and try again.",
   // 261207 (T643a): the persona moderation popup explains it; this is the
   // one-line copy for the launch panel and a refused minigame start.

@@ -2508,7 +2508,7 @@ function blockedReason(errorClass: string): string {
     case 'INVALID_API_KEY':
       return 'no working API key is saved; the player needs to add one in Settings';
     case 'CLOUD_CREDITS_DEPLETED':
-      return "this week's playtime credits are used up";
+      return 'the playtime credits are used up until the next reset (they reset every 3 days)';
     case 'DAILY_LIMIT_REACHED':
       return 'the daily play limit was reached';
     case 'OLLAMA_NOT_RUNNING':

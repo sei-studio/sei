@@ -93,7 +93,7 @@ export interface CreditWallPropsInput {
   installedAt: number | null;
   /** Account snapshot read right after the wall; null when the read failed. */
   snapshot: CreditsStatus | null;
-  /** This period's weekly allowance in µ$ (snapshot, else the plan's catalog
+  /** This period's plan allowance in µ$ (snapshot, else the plan's catalog
    * figure); null when neither is known. */
   allowanceMicro: number | null;
   repeatsBefore: number;
@@ -139,7 +139,7 @@ export interface CreditWallDeps {
   now: () => number;
   installedAt: () => number | null;
   readSnapshot: () => Promise<CreditsStatus | null>;
-  /** Catalog weekly allowance (µ$) for a plan tier, or null when unknown.
+  /** Catalog plan allowance per period (µ$) for a plan tier, or null when unknown.
    * Only consulted when the snapshot has no allowance_micro. */
   allowanceMicroFor: (plan: CreditsStatus['plan']) => Promise<number | null>;
   capture: (event: string, props: Record<string, Scalar>) => void | Promise<void>;

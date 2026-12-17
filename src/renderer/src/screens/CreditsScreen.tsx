@@ -77,7 +77,7 @@ import { InfoTip } from '../components/InfoTip';
 
 /** What carries over and what does not (SPEC §2): the extra-credits info tip. */
 const CARRY_OVER_NOTE =
-  'Unused weekly credits do not carry over. Extra credits never expire.';
+  "Your plan's credits reset every 3 days. Unused ones do not carry over. Extra credits never expire.";
 
 /**
  * 260706 — how much of the weekly allowance must be spent before the one-time
@@ -330,7 +330,7 @@ export function SeiPlanTab(): React.ReactElement {
         <div className={styles.usage}>
           <h3 className={styles.sectionTitle}>{t('Usage')}</h3>
           <div className={styles.usagePanel}>
-            {/* Row 1: the weekly allowance. */}
+            {/* Row 1: the plan allowance (3-day period since 261218). */}
             <div className={styles.usageRow}>
               <div className={styles.usageLabel}>
                 <span className={styles.usageName}>

@@ -2067,11 +2067,11 @@ export type PlanTier = 'free' | 'quest' | 'party';
  */
 export interface CreditsStatus {
   plan: PlanTier;
-  /** 0..100, weekly allowance only, clamped. 100 renders red. */
+  /** 0..100, this period's plan allowance only, clamped. 100 renders red. */
   usage_pct: number;
   /** Allowance exhausted AND no extra credits left. Drives the hard stop. */
   over_limit: boolean;
-  /** ISO timestamp the weekly allowance rolls over. */
+  /** ISO timestamp the plan allowance rolls over (every 3 days since 261218; 7 before). */
   resets_at: string;
   /** Top up bucket, in credits (not µ$). Both 0 when never topped up. */
   extra_credits_used: number;
