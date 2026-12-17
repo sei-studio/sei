@@ -1176,6 +1176,45 @@ The design and its measurements are committed at
       reacted to; she may say a message came in when it gets in the way of
       the game, and answers when asked. Prompt only, no output filter.
 
+- **Misreads and naming consistency (261217, branch fix/backseat-accuracy).**
+  A Dead by Daylight report: a crossover character named wrong, "the killer
+  is near" while it chased someone else, the killer named one thing and then
+  another. Replayed offline on labelled store screenshots (the app's real
+  system blocks, contract, tick notes and look payload; 11 held-out game
+  groups, 3 user-made characters, 12 looks each, one blind rater per slice).
+  - What persists across looks: only spoken lines and the player's words,
+    verbatim, in the anchored `RECENT_CAP` window (12 to 24 entries, a few
+    minutes). Look notes are not kept and the fold runs only at session end.
+    Renames happened INSIDE the window too, so the window size is not the
+    main cause; widening it to 24 showed no clear change and was left as is.
+  - Misreads are mostly perception, not naming: a game's HUD health outline
+    read as a figure in the trees, a held stop sign as a shield or shovel, a
+    rescue read the other way round, a figure walking away as "coming up
+    behind you", and genre tropes from the window title (a killer, a hook)
+    placed in frames that have none. Looks without the bigger now image
+    (idle) misread at the same rate as looks with it (jolt), about 20% each.
+  - Change (prompt only): contract paragraphs WHAT YOU CAN MAKE OUT and
+    STAYING CONSISTENT, a per-look `MAKE_OUT_NOTE` on idle, jolt, switch and
+    player looks, and the sound-jolt note says something MAY have happened,
+    to them or to someone else. Naming music as a cause in that note was
+    tried and echoed back ("the sound was probably just the music").
+  - Held-out result: misread rate did not move (21.0% -> 20.2% of lines);
+    wrong names 7.6% -> 5.8% and same-frame contradictions 6.0% -> 4.6%,
+    both inside the noise; hedges rose 4.3% -> 7.1% (mostly on player
+    questions); opening looks 18% -> 3% misread (n=33). In 28-look
+    sessions whose first scenes came back after the window had moved on
+    (last 8 looks rated), wrong names fell 24% -> 16% (session bootstrap
+    95% interval of the difference -16 to -1 points) and hedges rose 4% ->
+    11%; misreads overall and contradictions stayed inside the noise.
+    Explicit self-corrections stayed at zero in both arms. Cost: lines about 1.4 words longer and
+    6.6% (was 2.5%) hit the 45-token cap, where the last sentence is dropped
+    (never cut mid-sentence); about 57 more uncached and 340 more cached
+    tokens a look.
+  - Owed: the perception errors above need a payload or model answer (a
+    sharper picture of the held item and HUD, or telling the model what a
+    game's HUD shows), not more prompt. Not measured: live play, motion,
+    audio-driven jolts, Windows capture, non-English.
+
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.
 Changes here should be mirrored there when the design moves.
