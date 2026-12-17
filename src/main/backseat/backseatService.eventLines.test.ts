@@ -172,4 +172,26 @@ describe('backseat event lines (261214, QA6 fix-next)', () => {
     await tick({ kind: 'user', text: 'did you see that' }, 'Yes!');
     for (const n of h.notes.slice(-2)) expect(n).toContain('Ouen is the person you are talking to, and the screen is theirs');
   });
+
+  it('a late look at a moment her last line already had in view is dropped, gap open or not (T707)', async () => {
+    // The chase ends (scene change) at T; her HUD look 2.2 s in says so.
+    advance(12_000);
+    const end = now;
+    advance(2_200);
+    expect(await tick({ ...hud, eventBig: true, eventAt: end + 1_100 }, 'Lost him. Chase is over.')).toBe('spoke');
+    // The renderer held the scene change until her gap opened, 10 s on.
+    advance(10_000);
+    const late = { kind: 'jolt' as const, joltReason: 'switch' as const, eventAt: end };
+    expect(await tick({ ...late, bigSwitch: true }, 'No one chasing you now.')).toBe('dropped');
+    expect(await tick(late, 'Quiet out here now.')).toBe('dropped');
+    // A small HUD change from before that line is covered too.
+    expect(await tick({ ...hud, eventAt: end + 500 }, 'Your health is low.')).toBe('dropped');
+    // Something that came after her line is news.
+    expect(await tick({ ...hud, eventBig: true, eventAt: now - 1_000 }, 'Generator done!')).toBe('spoke');
+    // So is a scene that changed after her last look (an ordinary switch
+    // waits out the quiet backoff: three unanswered lines, 18 s).
+    advance(20_000);
+    expect(await tick({ ...late, eventAt: now - 6_000 }, 'Ooh, the map.')).toBe('spoke');
+    expect(h.lines).toEqual(['Oh, this looks fun.', 'Lost him. Chase is over.', 'Generator done!', 'Ooh, the map.']);
+  });
 });

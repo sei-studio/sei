@@ -51,7 +51,7 @@ import {
   type SpokenLineKind,
   type BackseatTickOutcome,
 } from '../../shared/backseatIpc';
-import { countsTowardEventCap, cutsIn, eventCapClass, isBigEvent, isEventTick, pruneEventLines, speakGapVerdict, spokenLineKind } from './eventGate';
+import { countsTowardEventCap, coveredByLine, cutsIn, eventCapClass, isBigEvent, isEventTick, pruneEventLines, speakGapVerdict, spokenLineKind } from './eventGate';
 import { createFrameAges, frameAgeProps, noteFrameAge, type FrameAges } from './frameAge';
 import { splitTrailingSilence } from './silenceTail';
 import { paths } from '../paths';
@@ -944,14 +944,14 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
   const gap = speakGapVerdict(tick, Date.now(), s.lastSpokeAt, s.unansweredLines, s.eventLineTimes, s.lastLineKind);
   // 261213b: an event the line already said (or being written) had in view
   // is not news; the renderer would otherwise come back with it and she
-  // would say the same death twice.
-  const covered =
-    isEvent &&
-    tick.eventAt !== undefined &&
-    Math.max(s.spokenGridAt ?? -Infinity, s.inflight ? (s.inflightGridAt ?? -Infinity) : -Infinity) >= tick.eventAt;
-  if (!gap.ok && gap.busy && covered) {
+  // would say the same death twice. 261217 (T707): dropped whether or not
+  // the gap is open, and a scene change too (coveredByLine): the renderer
+  // holds a moment until the gap opens, so the late look always found it
+  // open and she said the same moment again 10 to 20 s on.
+  const covered = coveredByLine(tick, s.spokenGridAt, s.inflight ? s.inflightGridAt : null);
+  if (covered) {
     slog(s, `tick ${label} dropped (covered by a line from a newer grid)`);
-    s.eventStats.refused++;
+    if (isEvent) s.eventStats.refused++;
     return 'dropped';
   }
   if (!gap.ok) {
@@ -972,13 +972,14 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
     // moment, a hard cut) takes over from an idle look or a small event look
     // still being written; its grid already holds what that one was about.
     const bigOverSmall =
-      isBigEvent(tick) && !covered && (running === 'idle' || (running === 'jolt' && !s.inflightBig));
+      isBigEvent(tick) && (running === 'idle' || (running === 'jolt' && !s.inflightBig));
     if (!newerUserLine && !bigOverSmall && PRIORITY[tick.kind] <= PRIORITY[running]) {
-      // 261213b: an event may come back once the running turn is done.
-      const busy = isEvent && !covered;
+      // 261213b: an event may come back once the running turn is done (one
+      // its grid covers was dropped above).
+      const busy = isEvent;
       if (busy) s.eventStats.busy++;
       else if (isEvent) s.eventStats.refused++;
-      slog(s, `tick ${label} ${busy ? 'busy' : 'dropped'} (${running} turn in flight${covered ? ', its grid covers this event' : ''})`);
+      slog(s, `tick ${label} ${busy ? 'busy' : 'dropped'} (${running} turn in flight)`);
       return busy ? 'busy' : 'dropped';
     }
     slog(s, `tick ${label} preempts in-flight ${running} turn`);

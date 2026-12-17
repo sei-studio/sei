@@ -114,3 +114,17 @@ export function isBigChange(colorDelta: number | null, colorThr: number | null, 
   if (sincePrevChangeMs >= FAST_SWITCH_QUIET_MS) return true;
   return colorDelta >= FAST_SWITCH_MIN_DELTA && colorDelta >= FAST_SWITCH_BAR_RATIO * colorThr;
 }
+
+/**
+ * 261217 (T707): whether a switch look that has to wait `waitMs` more (her
+ * speak gap, the player holding the floor) is still worth taking then. It is
+ * not once the change would be `newsMs` old (SWITCH_DWELL_MS +
+ * EVENT_DEFER_MAX_MS, the bound a look main called busy already had). The
+ * wait for the gap had no bound: an ordinary switch waits out the quiet
+ * backoff too (up to MIN_SPEAK_GAP_MS + QUIET_MAX_EXTRA_MS after her last
+ * line), and was then voiced as "changed to something new about N seconds
+ * ago" on a screen that had been still all that time.
+ */
+export function switchWorthWaiting(sinceChangeMs: number, waitMs: number, newsMs: number): boolean {
+  return sinceChangeMs + Math.max(0, waitMs) < newsMs;
+}

@@ -203,3 +203,39 @@ export function speakGapVerdict(
 export function pruneEventLines<T extends EventLineMark | number>(lines: T[], now: number): T[] {
   return lines.filter((l) => now - (typeof l === 'number' ? l : l.at) < EVENT_WINDOW_MS);
 }
+
+/**
+ * 261217 (T707, "says things from 15 seconds ago like they're happening right
+ * now"): how far into a scene change a line's grid must reach before that
+ * line counts as having seen the new scene. A hard cut fires 1.5 s in
+ * (FAST_SWITCH_DWELL_MS), so by then most of a grid's newest cells show it.
+ */
+export const SWITCH_SEEN_AFTER_MS = 1_500;
+
+/**
+ * Whether a line already spoken (or being written) had this tick's moment in
+ * view: its grid's newest frame is at or after the moment (for a scene
+ * change, SWITCH_SEEN_AFTER_MS into it). Then the moment is not news and the
+ * tick is dropped, whether or not the speak gap is open.
+ *
+ * Until 261217 main applied this only while the gap was closed. But the
+ * renderer holds an event or a scene change until the gap opens (eventLooks,
+ * fireSwitch: up to SWITCH_DWELL_MS + EVENT_DEFER_MAX_MS after it), so the
+ * look it finally sends always finds the gap open, and was let through even
+ * when the line that had just been spoken was about the same moment. T707
+ * baseline: a chase ending was voiced from its HUD look 4 s in ("Lost him.
+ * Chase is over"), then again from the deferred scene-change look 14 to 19 s
+ * in, on a screen that had been still since ("no one chasing you now").
+ * Ordinary switches (not event ticks) were never checked at all.
+ */
+export function coveredByLine(
+  tick: GateTick & Pick<BackseatTick, 'eventAt'>,
+  spokenGridAt: number | null,
+  inflightGridAt: number | null,
+): boolean {
+  if (tick.kind !== 'jolt' || tick.eventAt === undefined) return false;
+  const isSwitch = tick.joltReason === 'switch';
+  if (!isSwitch && !isEventTick(tick)) return false;
+  const seen = Math.max(spokenGridAt ?? -Infinity, inflightGridAt ?? -Infinity);
+  return seen >= tick.eventAt + (isSwitch ? SWITCH_SEEN_AFTER_MS : 0);
+}
