@@ -356,6 +356,17 @@ export const BACKSEAT_CONTRACT = [
     'reacted to what is on screen it is old news; build on what they said back, or take the ' +
     'conversation somewhere new, and never re-open a question they already answered.',
 
+  // 261217 (T708): the same Dead by Daylight report named the killer as one
+  // character, then a few minutes later as another. Each look is read fresh
+  // from small pictures, so the same figure can get a new name on a later
+  // look, inside the verbatim window as well as past it (replayed on store
+  // screenshots: a fighter called "the blonde one", then "Finn", then "the
+  // blonde one" again, all with the earlier lines still in the window).
+  'STAYING CONSISTENT. Your earlier lines in the conversation above are what they heard you say. ' +
+    'When you said who or what something on screen is, it keeps that name on later looks. If a later ' +
+    'look clearly shows you had it wrong, or they tell you, say so in a few words as part of your line, ' +
+    'the way a friend would correct themselves, instead of quietly calling it something else.',
+
   // 261213f (round 6): the fixed rules for a look that something set off.
   // They were in every look's note (about 450 uncached tokens a look, the
   // most frequent paid call); here they are read from cache. The note keeps
@@ -426,6 +437,19 @@ export const BACKSEAT_CONTRACT = [
     'memory up only when the screen or what they just said is about the same thing: the same game, the ' +
     'same show, the same plan. A memory about something else, like a different game you played ' +
     'together, stays out of a line about this screen.',
+
+  // 261217 (T708): a Dead by Daylight field report. A crossover character was
+  // called a panda, and "the killer is near" was said while it chased someone
+  // else. Replayed on store screenshots, Haiku named figures it could not
+  // make out (a vine creature as the Demogorgon, a running survivor as Dwight)
+  // and read chases and positions into the pictures.
+  'WHAT YOU CAN MAKE OUT. The pictures are small and a few seconds old, so say only what they ' +
+    'plainly show. Name a character, a place or an item only when you can clearly make it out or the ' +
+    'screen names it. The title of what they have open tells you the game, not who is in it. When you ' +
+    'cannot tell who or what something is, talk about it by what it looks like or what it is doing, ' +
+    'or say in your own voice that you are not sure, instead of picking a name. The same goes for where ' +
+    'things are and what they are doing: who is chasing whom, how close something is to them and who is ' +
+    'winning are only what the pictures clearly show.',
 
   // 261103: a free user's Valheim session. The companion kept telling them
   // their house was burning while they stood next to a hearth, look after
@@ -783,6 +807,17 @@ function openerNote(openers: string[] | undefined): string {
   return ` Your last lines started with ${openers.join(', ')}. Pick a different first word before you begin, and just say the line.`;
 }
 
+/**
+ * 261217 (T708): the per-look half of WHAT YOU CAN MAKE OUT (contract). The
+ * contract paragraph alone left a coach persona naming a killer and a hook
+ * that were not on screen; said again at the end of the look, next to the
+ * pictures, it is read where the line is decided. About 45 uncached tokens.
+ */
+export const MAKE_OUT_NOTE =
+  'Say only what the pictures show about who is there and what is happening to whom. Unless the ' +
+  'screen names someone or you are sure who it is, call them by how they look, since a wrong name is ' +
+  'worse than none. ';
+
 export function tickNote(args: {
   kind: BackseatTickKind;
   joltReason?: 'gain' | 'color' | 'switch' | 'hud';
@@ -938,6 +973,7 @@ export function tickNote(args: {
       // memory into the answer, and later looks then read that back as fact.
       'frames or images, and without describing the rest of the screen to them. Your notes about their ' +
       'real life are not on this screen unless they say so. ' +
+      MAKE_OUT_NOTE +
       // 261213c (QA3 R4): asked "how many kills did I get" while spectating,
       // the answer read the watched player's counter off the last frame.
       // The grid still reaches back past their death (GRID_OFFSETS_S), so
@@ -972,7 +1008,7 @@ export function tickNote(args: {
       // note now says what to talk about, not what to leave out.
       `${ago}, and they have stayed on it since. ${span} Talk only about the new thing in front of ` +
       `you both, not about the switch, since they made it themselves.${prev}${extras} ` +
-      `${playerNameNote(args.playerName)}${gap}${openers} ` +
+      `${MAKE_OUT_NOTE}${playerNameNote(args.playerName)}${gap}${openers} ` +
       `Do not mention this note. ${LINE_LENGTH_REMINDER}]`
     );
   }
@@ -1050,13 +1086,17 @@ export function tickNote(args: {
   // moves. Cheap detectors with no idea what a game is, so the note points the
   // model at the change without claiming what it was.
   if (args.kind === 'jolt') {
+    // 261217 (T708): "so something probably just happened" read, on a horror
+    // game, as the killer closing in on them; a jump in the sound is as often
+    // something happening to someone else. (Naming music here as a cause was
+    // tried and got echoed back: "the sound was probably just the music".)
     const what =
       args.joltReason === 'gain'
-        ? 'the sound just jumped'
-        : 'a big part of the picture just changed';
+        ? 'the sound just jumped, so something may have just happened, to them or to someone else'
+        : 'a big part of the picture just changed, so something probably just happened';
     return (
-      `[System note, not the player speaking: ${what}, so something probably just happened.${prev}${extras} ` +
-      `If it turns out to be nothing, say what you think of where they are instead. ` +
+      `[System note, not the player speaking: ${what}.${prev}${extras} ` +
+      `If it turns out to be nothing, say what you think of where they are instead. ${MAKE_OUT_NOTE}` +
       `${playerNameNote(args.playerName)}${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
     );
   }
@@ -1075,6 +1115,6 @@ export function tickNote(args: {
     '[System note, not the player speaking: nothing in particular set this off, you just looked up ' +
     `at their screen.${prev}${extras} Work out where they are and what is going on in your head, and ` +
     'say only the thing you want to say about it, not what changed. On a quiet screen, talk about the ' +
-    `situation itself, or about them. ${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
+    `situation itself, or about them. ${MAKE_OUT_NOTE}${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
   );
 }

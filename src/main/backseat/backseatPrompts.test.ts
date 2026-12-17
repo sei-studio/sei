@@ -805,3 +805,39 @@ describe('private messages over the game (261215, QA8 item 3)', () => {
     expect(rule).not.toMatch(/[—–]|--/);
   });
 });
+
+/**
+ * 261217 (T708): a Dead by Daylight field report. A crossover character was
+ * named wrong, "the killer is near" was said while it chased someone else,
+ * and the killer was named one thing, then another a few minutes later.
+ */
+describe('BACKSEAT_CONTRACT grounding and consistency (261217)', () => {
+  const paras = BACKSEAT_CONTRACT.split('\n\n');
+  const makeOut = paras.find((p) => p.startsWith('WHAT YOU CAN MAKE OUT.')) ?? '';
+  const consistent = paras.find((p) => p.startsWith('STAYING CONSISTENT.')) ?? '';
+
+  it('names things only when they can be made out, and says so in her own voice otherwise', () => {
+    expect(makeOut).not.toBe('');
+    expect(makeOut).toContain('Name a character, a place or an item only when you can clearly make it out or the screen names it');
+    expect(makeOut).toContain('tells you the game, not who is in it');
+    expect(makeOut).toContain('talk about it by what it looks like or what it is doing');
+  });
+
+  it('holds positions and chases to what the pictures show', () => {
+    expect(makeOut).toContain('who is chasing whom, how close something is to them');
+  });
+
+  it('keeps what she called something, or corrects it out loud', () => {
+    expect(consistent).not.toBe('');
+    expect(consistent).toContain('it keeps that name on later looks');
+    expect(consistent).toContain('or they tell you, say so in a few words');
+    expect(consistent).toContain('instead of quietly calling it something else');
+  });
+
+  it('leaves the fire rule last and stays plain text', () => {
+    expect(paras[paras.length - 1].startsWith('FIRE, LIGHT AND DANGER')).toBe(true);
+    for (const p of [makeOut, consistent]) {
+      expect(p).not.toMatch(/[—–?"]/);
+    }
+  });
+});
