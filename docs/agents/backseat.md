@@ -1175,6 +1175,24 @@ The design and its measurements are committed at
       about their life outside the game is not read out, summed up or
       reacted to; she may say a message came in when it gets in the way of
       the game, and answers when asked. Prompt only, no output filter.
+  - 261217 (T707, branch fix/backseat-fresh; field report "standing still
+    it says things from 15 seconds ago like they're happening now"):
+    frame age is not the cause (PostHog 0.7.4-beta.2: newest frame at send
+    p50 0.23 s, max 2 s; harness heard minus newest frame p50 2.4 s). The
+    late lines are LOOKS SENT LATE: the renderer holds an event or switch
+    look until her speak gap opens, so it always found main's gap open and
+    the `covered` check (gapped ticks only) never ran; ordinary switches
+    were never checked. Harness: a chase end said from its HUD look at 4 s,
+    then again from the held switch look 14-19 s in on a still screen. Now
+    `eventGate.coveredByLine` drops an event or switch tick whenever a
+    spoken or in-flight line's grid reached its moment (a switch: 1.5 s into
+    the new scene), gap open or not, and `fireSwitch`'s wait for the gap is
+    bounded by SWITCH_DWELL_MS + EVENT_DEFER_MAX_MS like its busy retry
+    (`switchWorthWaiting`; an ordinary switch used to wait out the whole
+    quiet backoff). NOT addressed: an idle look still shows the previous
+    look's grid first (0.7.3 restated a wave-clear banner 18 s later from
+    it), and a small HUD tick on a still screen (a countdown) can make her
+    invent a change; both are prompt/payload side (T708).
 
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.
