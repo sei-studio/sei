@@ -811,12 +811,15 @@ function openerNote(openers: string[] | undefined): string {
  * 261217 (T708): the per-look half of WHAT YOU CAN MAKE OUT (contract). The
  * contract paragraph alone left a coach persona naming a killer and a hook
  * that were not on screen; said again at the end of the look, next to the
- * pictures, it is read where the line is decided. About 45 uncached tokens.
+ * pictures, it is read where the line is decided. About 30 uncached tokens.
+ * T708b: kept to naming only, and left off jolt looks. On jolts it (and a
+ * longer "what happened" wording) turned lines into a description plus a
+ * reaction, and 9-13 of 198 tuning lines hit the look cap against 6 on dev;
+ * without it on jolts, 5 of 198.
  */
 export const MAKE_OUT_NOTE =
-  'Say only what the pictures show about who is there and what is happening to whom. Unless the ' +
-  'screen names someone or you are sure who it is, call them by how they look, since a wrong name is ' +
-  'worse than none. ';
+  'Unless the screen names someone or you are sure who it is, give them no name, just a word for how ' +
+  'they look, since a wrong name is worse than none. ';
 
 export function tickNote(args: {
   kind: BackseatTickKind;
@@ -1087,16 +1090,17 @@ export function tickNote(args: {
   // model at the change without claiming what it was.
   if (args.kind === 'jolt') {
     // 261217 (T708): "so something probably just happened" read, on a horror
-    // game, as the killer closing in on them; a jump in the sound is as often
-    // something happening to someone else. (Naming music here as a cause was
-    // tried and got echoed back: "the sound was probably just the music".)
+    // game, as the killer closing in on them, so the sound case says "may".
+    // (Naming music as a cause got echoed back: "the sound was probably just
+    // the music". Adding "to them or to someone else" made lines longer, with
+    // more of them cut at the look cap, and the contract already covers it.)
     const what =
       args.joltReason === 'gain'
-        ? 'the sound just jumped, so something may have just happened, to them or to someone else'
+        ? 'the sound just jumped, so something may have just happened'
         : 'a big part of the picture just changed, so something probably just happened';
     return (
       `[System note, not the player speaking: ${what}.${prev}${extras} ` +
-      `If it turns out to be nothing, say what you think of where they are instead. ${MAKE_OUT_NOTE}` +
+      `If it turns out to be nothing, say what you think of where they are instead. ` +
       `${playerNameNote(args.playerName)}${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
     );
   }

@@ -14,6 +14,7 @@ import {
   renderBackseatGameBlock,
   stripDashes,
   tickNote,
+  MAKE_OUT_NOTE,
   playerNameNote,
   WHOSE_EVENT,
 } from './backseatPrompts';
@@ -832,6 +833,17 @@ describe('BACKSEAT_CONTRACT grounding and consistency (261217)', () => {
     expect(consistent).toContain('it keeps that name on later looks');
     expect(consistent).toContain('or they tell you, say so in a few words');
     expect(consistent).toContain('instead of quietly calling it something else');
+  });
+
+  it('repeats the naming rule on user and idle looks but not on jolts (T708b cut-tail)', () => {
+    const base = { secondsSinceLastLine: 10, sourceName: 'Game' } as const;
+    expect(MAKE_OUT_NOTE).toContain('a wrong name is worse than none');
+    expect(MAKE_OUT_NOTE).not.toMatch(/[—–?"]/);
+    expect(tickNote({ ...base, kind: 'user' })).toContain(MAKE_OUT_NOTE);
+    expect(tickNote({ ...base, kind: 'idle' })).toContain(MAKE_OUT_NOTE);
+    const jolt = tickNote({ ...base, kind: 'jolt', joltReason: 'gain' });
+    expect(jolt).not.toContain(MAKE_OUT_NOTE);
+    expect(jolt).toContain('the sound just jumped, so something may have just happened.');
   });
 
   it('leaves the fire rule last and stays plain text', () => {
