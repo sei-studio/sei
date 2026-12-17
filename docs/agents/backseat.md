@@ -1194,9 +1194,9 @@ The design and its measurements are committed at
     placed in frames that have none. Looks without the bigger now image
     (idle) misread at the same rate as looks with it (jolt), about 20% each.
   - Change (prompt only): contract paragraphs WHAT YOU CAN MAKE OUT and
-    STAYING CONSISTENT, a per-look `MAKE_OUT_NOTE` on idle, jolt, switch and
-    player looks, and the sound-jolt note says something MAY have happened,
-    to them or to someone else. Naming music as a cause in that note was
+    STAYING CONSISTENT, a per-look `MAKE_OUT_NOTE` on idle, switch and
+    player looks (jolts dropped in T708b, below), and the sound-jolt note
+    says something MAY have happened. Naming music as a cause in that note was
     tried and echoed back ("the sound was probably just the music").
   - Held-out result: misread rate did not move (21.0% -> 20.2% of lines);
     wrong names 7.6% -> 5.8% and same-frame contradictions 6.0% -> 4.6%,
@@ -1214,6 +1214,32 @@ The design and its measurements are committed at
     sharper picture of the held item and HUD, or telling the model what a
     game's HUD shows), not more prompt. Not measured: live play, motion,
     audio-driven jolts, Windows capture, non-English.
+  - Follow-up (T708b). A fresh held-out set (8 games not used before:
+    Overwatch, Hades II, Monster Hunter Wilds, Phasmophobia, Street Fighter
+    6, Palworld, Valheim, Sons Of The Forest; 32 store screenshots), 2
+    characters x 12 looks per game, 4 blind raters.
+    - Cut tail: the naming note on jolt looks, plus "to them or to someone
+      else" in the sound-jolt wording, turned jolt lines into a description
+      plus a reaction. The note is now naming only and left off jolts, and
+      the sound jolt just says something may have happened. Old held set
+      (now tuning): 5 of 198 idle/jolt lines hit the cap (dev 6); new set
+      3 of 144 (dev 8).
+    - New set, misread / wrong name per line: dev 22.9% / 14.1%, branch
+      16.7% / 9.4% (difference -6.1 points, 95% -14.6 to +3.1; wrong names
+      -4.6, -8.3 to -1.0). A 1280x720 now image on every look with only the
+      3 newest grid cells: 21.4% / 14.6%, no better than dev. A per-title
+      game primer (one text call, cached, appended to the contract): 17.7%
+      / 11.5%, no better than the branch; the primers named the main
+      characters and creatures right but placed HUD parts wrongly in 5 of 8
+      games, and one primed misread showed up (an orca called a cannibal).
+      Neither payload variant was shipped.
+    - Model: Sonnet 5.5 on the same payload (1 character, 10 looks per game,
+      paired with Haiku on the same looks): misread 3.8% against 13.8%,
+      wrong names 0 of 80 against 8 of 80 (paired 95% -21 to -1 points).
+      Its lines are shorter (11 against 15 words), so part of the drop is
+      fewer claims per line. Sonnet needs `thinking: {type: 'between_tools'}`
+      (it rejects `disabled`). A model change is a product call and was not
+      made.
 
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.
