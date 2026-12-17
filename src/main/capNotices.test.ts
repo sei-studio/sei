@@ -58,7 +58,7 @@ describe('credit wall', () => {
     expect(await h.n.hardStop({ reason: 'depleted' })).toBe('notified');
     expect(h.shown).toHaveLength(1);
     expect(h.shown[0].title).toBe('Usage limit reached');
-    expect(h.shown[0].body).toBe("You've used this week's allowance.");
+    expect(h.shown[0].body).toBe("You've used your allowance for now.");
     expect(h.deps.requestAttention).toHaveBeenCalledTimes(1);
     h.shown[0].click();
     expect(h.deps.revealMainWindow).toHaveBeenCalledTimes(1);

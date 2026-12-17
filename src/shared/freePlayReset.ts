@@ -10,7 +10,7 @@
  * play again" is always on screen.
  *
  * The timestamp is `CreditsStatus.resets_at`, which the `my_plan` view already
- * derives server-side (period start + 7 days). It is '' when unknown (signed
+ * derives server-side (end of the current period: 3 days since 261218). It is '' when unknown (signed
  * out, a brand-new account with no usage row yet, a failed read), and then
  * every helper here returns null so callers simply omit the line.
  *
@@ -72,7 +72,7 @@ function formatResetTime(atMs: number, lang: ResetLang): string {
 /**
  * The full sentence, period included, or null when there is no usable reset
  * time. Free accounts read "Free play resets..."; a subscriber who spent the
- * week's allowance reads "Your weekly allowance resets...", because for them
+ * period's allowance reads "Your allowance resets...", because for them
  * nothing about it is free.
  *
  *   en: Free play resets in 3 days (Tuesday, Sep 30).
@@ -90,7 +90,7 @@ export function formatResetLine(
   const { lang } = opts;
   const free = (opts.plan ?? 'free') === 'free';
   if (lang === 'zh') {
-    const subject = free ? '免费游玩' : '每周额度';
+    const subject = free ? '免费游玩' : '你的额度';
     if (c.days === 0) return `${subject}将在今天${formatResetTime(c.atMs, lang)}重置。`;
     const date = formatResetDate(c.atMs, lang);
     if (c.days === 1) return `${subject}将在明天重置（${date}）。`;
@@ -105,7 +105,7 @@ export function formatResetLine(
     if (c.days === 1) return formatMessage(free ? copy.freeTomorrow : copy.allowanceTomorrow, { date }, lang);
     return formatMessage(free ? copy.freeDays : copy.allowanceDays, { n: c.days, date }, lang);
   }
-  const subject = free ? 'Free play' : 'Your weekly allowance';
+  const subject = free ? 'Free play' : 'Your allowance';
   if (c.days === 0) return `${subject} resets today at ${formatResetTime(c.atMs, lang)}.`;
   const date = formatResetDate(c.atMs, lang);
   if (c.days === 1) return `${subject} resets tomorrow (${date}).`;
@@ -132,7 +132,7 @@ export function quietCompanionNotice(opts: {
   if (lang === 'zh') {
     const lead = free
       ? `你的免费游玩已用完，${name}会继续安静地陪你下完这局，但暂时不会聊天。`
-      : `本周额度已用完，${name}会继续安静地陪你下完这局，但暂时不会聊天。`;
+      : `当前额度已用完，${name}会继续安静地陪你下完这局，但暂时不会聊天。`;
     return `${lead}${reset ?? ''}${top ? '充值' : '充值或升级'}可以让TA更早开口。`;
   }
   if (lang !== 'en') {
@@ -143,7 +143,7 @@ export function quietCompanionNotice(opts: {
   }
   const lead = free
     ? `You're out of free play for now, so ${name} will keep playing quietly, with no chat.`
-    : `This week's allowance is used up, so ${name} will keep playing quietly, with no chat.`;
+    : `Your allowance is used up for now, so ${name} will keep playing quietly, with no chat.`;
   const cta = top ? 'Top up to bring them back sooner.' : 'Top up or upgrade to bring them back sooner.';
   return `${lead}${reset ? ` ${reset}` : ''} ${cta}`;
 }

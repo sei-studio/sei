@@ -1169,7 +1169,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       // and a call that starts with any allowance left is allowed to finish.
       if (await opts.cloudOverLimit()) {
         logger.warn(
-          '[sei/sup] summon blocked: weekly limit reached with no extra credits — raising popup, not forking the bot',
+          '[sei/sup] summon blocked: allowance used up with no extra credits — raising popup, not forking the bot',
         );
         opts.emitHardStop({ reason: 'depleted' }, { surface: 'game', trigger: 'summon_gate', game });
         sendStatus({ kind: 'idle', characterId });

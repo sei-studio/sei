@@ -3,7 +3,7 @@
  * come from off the Sei cloud, moved here from Settings > Voice.
  *
  * - ChatGPT tab: On this device / ElevenLabs key. Sei voices (signed in
- *   only, with the "Free this week" meter) is built but stays hidden until
+ *   only, with the "Free allowance" meter) is built but stays hidden until
  *   SEI_VOICES_FOR_CHATGPT_ENABLED (shared/ttsEngine.ts) is turned on.
  * - My keys tab: On this device / ElevenLabs key / Fish Audio key.
  *
@@ -159,7 +159,7 @@ export function VoicePanel({ mode, cfg, persist, signedIn }: VoicePanelProps): R
     }
   };
 
-  // "Free this week": what is left of the account's weekly allowance, which
+  // "Free allowance": what is left of the account's weekly allowance, which
   // Sei voices draw from. A percent, never a reset time.
   const freeLeftPct = Math.max(0, Math.min(100, Math.round(100 - usagePct)));
   const showTrial = SEI_VOICES_FOR_CHATGPT_ENABLED && source === 'sei' && signedIn && creditsKnown;
@@ -196,7 +196,7 @@ export function VoicePanel({ mode, cfg, persist, signedIn }: VoicePanelProps): R
         </Row>
 
         {showTrial ? (
-          <Row label={t('Free this week')} testId="voice-trial">
+          <Row label={t('Free allowance')} testId="voice-trial">
             <span className={styles.meter} aria-hidden>
               <span className={styles.meterFill} style={{ width: `${freeLeftPct}%` }} />
             </span>

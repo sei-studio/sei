@@ -796,7 +796,7 @@ function friendlyError(err: unknown): string {
   if (/VOICE_ELEVEN_KEY_INVALID/.test(msg)) return t('ElevenLabs rejected your key. Check it in Playtime.');
   if (/VOICE_NO_CREDITS/.test(msg)) {
     // 260926: say when free play comes back, not just that it is gone.
-    const base = t("You've used this week's credits. Upgrade or top up to keep calling.");
+    const base = t("You've used your credits for now. Upgrade or top up to keep calling.");
     const reset = currentResetLine();
     return reset ? joinSentences(uiLanguage(), base, reset) : base;
   }
@@ -920,7 +920,7 @@ export function fishCloudFallbackNotice(reason: FishFailureReason): string {
 /** The call notice for one voice:tts-notice push. */
 /** 261110: a "Sei voices" line spoken on-device instead (ChatGPT brain). */
 export function seiVoicesFallbackNotice(reason: 'no-credits' | 'rate-limited' | 'no-session' | 'failed'): string {
-  if (reason === 'no-credits') return t('[Sei voices are used up this week, using voices on this device]');
+  if (reason === 'no-credits') return t('[Sei voices are used up for now, using voices on this device]');
   return t('[Sei voices are unavailable right now, using voices on this device]');
 }
 

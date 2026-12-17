@@ -218,7 +218,7 @@ export const ZH_MODALS: Record<string, string> = {
   "Sei's servers are limiting requests right now, so your companion has to sit this one out. This does not use up any of your credits. You can try again in a little while.":
     'Sei 的服务器目前正在限制请求，你的伙伴只能先休息一下。这不会消耗你的任何积分。请稍后再试。',
   'Usage limit reached': '已达使用上限',
-  "You've used this week's allowance.": '你已用完本周额度。',
+  "You've used your allowance for now.": "你已用完当前额度。",
   'Top up': '充值',
   'Upgrade': '升级',
   '{weekday} at {time}': '{weekday} {time}',
@@ -575,8 +575,8 @@ export const ZH_MODALS: Record<string, string> = {
 
   // ── TopUpModal ──
   'Buy extra credits': '购买额外积分',
-  'Extra credits do not expire and do not reset. Your companions use your weekly allowance first, then these.':
-    '额外积分不会过期也不会重置。你的伙伴会先使用每周额度，然后再使用这些积分。',
+  "Extra credits do not expire and do not reset. Your companions use your plan's 3-day allowance first, then these.":
+    "额外积分不会过期也不会重置。你的伙伴会先使用套餐每3天的额度，然后再使用这些积分。",
   'Buy for {price}': '{price} 购买',
 
   // ── UnsupportedVersionModal ──
@@ -638,8 +638,8 @@ export const ZH_MODALS: Record<string, string> = {
   // 260926: the free-play-is-back launch banner (FreePlayBackBanner).
   'Your free play is back. Your companions are ready when you are.':
     '你的免费游玩已经恢复了，伙伴们随时等你回来。',
-  'Your weekly allowance is back. Your companions are ready when you are.':
-    '你的每周额度已经恢复了，伙伴们随时等你回来。',
+  "Your allowance is back. Your companions are ready when you are.":
+    "你的额度已经恢复了，伙伴们随时等你回来。",
   // 261207 (T643a): persona moderation popup.
   'Our system flagged this character as NSFW ({reason}). At the moment cloud will not be available.': '我们的系统将这个角色标记为 NSFW（{reason}）。目前无法使用云端。',
   'Our system flagged this character as NSFW. At the moment cloud will not be available.': '我们的系统将这个角色标记为 NSFW。目前无法使用云端。',

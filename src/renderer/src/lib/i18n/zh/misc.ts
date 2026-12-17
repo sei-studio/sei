@@ -57,8 +57,8 @@ export const ZH_MISC: Record<string, string> = {
     '暂不支持这个游戏版本。请把游戏更新到受支持的版本，然后再次点击「一起玩」。',
   "Couldn't download the files this game needs. Check your connection and press Play again.":
     '无法下载这个游戏所需的文件。请检查网络连接，然后再次点击「一起玩」。',
-  "You've used this week's credits. Upgrade or top up in Playtime, or switch to your own API key there.":
-    '本周的额度已用完。你可以在「游玩时长」中升级或充值，或在那里切换为自己的 API 密钥。',
+  "You've used your credits for now. They reset every 3 days. Upgrade or top up in Playtime, or switch to your own API key there.":
+    "当前额度已用完，额度每3天重置一次。你可以在「游玩时长」中升级或充值，或在那里切换为自己的 API 密钥。",
   'Too many requests right now. Wait a little and try again.': '当前请求过多。请稍等片刻再试。',
   "Sei can't reach Ollama. Start the Ollama app, check the Ollama address in Settings, then press Launch again.":
     'Sei 连接不到 Ollama。请启动 Ollama 应用，并在设置中检查 Ollama 地址，然后再次点击启动。',
@@ -112,8 +112,8 @@ export const ZH_MISC: Record<string, string> = {
   'Chess is not available in this build yet.': '当前版本还不支持国际象棋。',
   'Draw! is not available in this build yet.': '当前版本还不支持 Draw! 游戏。',
   'Sign in to use voice calls.': '请登录后使用语音通话。',
-  "You've used this week's credits. Upgrade or top up to keep calling.":
-    '本周额度已用完。升级或充值后才能继续通话。',
+  "You've used your credits for now. Upgrade or top up to keep calling.":
+    "当前额度已用完。升级或充值后才能继续通话。",
   // 260810: voice 429 copy no longer claims a daily cap (retired 260724);
   // it reuses the 'Too many requests right now...' key above. The paused
   // captions below used to bypass i18n entirely.
@@ -289,12 +289,12 @@ export const ZH_MISC: Record<string, string> = {
   'Sign in to submit feedback.': '请登录后提交反馈。',
   'Feedback could not be sent. Your message is still here. Check your connection and press Submit to try again.':
     '反馈发送失败。你的内容仍保留在这里。请检查网络连接，然后再次点击提交。',
-  "This week's credits are reset. Thank you for the feedback.":
-    '本周额度已重置。感谢你的反馈。',
+  "Your credits are reset. Thank you for the feedback.":
+    "额度已重置。感谢你的反馈。",
   'Feedback sent. The reward was already claimed on this account.':
     '反馈已发送。此账户已经领取过该奖励。',
-  'What do you not like about Sei? As a thank you, your weekly usage limit will be reset immediately.':
-    '你对 Sei 有什么不满意的地方？作为感谢，你的每周使用上限将立即重置。',
+  "What do you not like about Sei? As a thank you, your usage limit will be reset immediately.":
+    "你对 Sei 有什么不满意的地方？作为感谢，你的使用上限将立即重置。",
   'Tell us what to fix or improve': '告诉我们该修复或改进什么',
   'Feedback': '反馈',
   'Reply to my email': '回复到我的邮箱',

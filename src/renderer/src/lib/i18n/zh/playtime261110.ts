@@ -13,7 +13,7 @@ export const ZH_PLAYTIME_261110: Record<string, string> = {
   "On this device": "本设备",
   "Fish Audio": "Fish Audio",
   "Voice engine": "语音引擎",
-  "Free this week": "本周免费",
+  "Free allowance": "免费额度",
   "{pct}% left": "剩余 {pct}%",
   "Buy": "购买",
   "Voice plan": "语音方案",
@@ -49,6 +49,6 @@ export const ZH_PLAYTIME_261110: Record<string, string> = {
   "Your companions will think with ChatGPT.": "你的伙伴将通过 ChatGPT 思考。",
   "Your companions will think with your own key or model.": "你的伙伴将通过你自己的密钥或模型思考。",
   "[Sei voices are unavailable right now, using voices on this device]": "[Sei 声音暂时不可用，正在使用本设备上的声音]",
-  "[Sei voices are used up this week, using voices on this device]": "[本周的 Sei 声音已用完，正在使用本设备上的声音]",
+  "[Sei voices are used up for now, using voices on this device]": "[Sei 声音暂时用完了，正在使用本设备上的声音]",
   "About extra credits": "关于额外额度",
 };

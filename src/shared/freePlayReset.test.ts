@@ -49,9 +49,9 @@ describe('formatResetLine', () => {
     );
   });
 
-  it('subscribers read their weekly allowance, not free play', () => {
+  it('subscribers read their allowance, not free play', () => {
     expect(formatResetLine(iso(at(2026, 9, 30, 9)), NOW, { lang: 'en', plan: 'quest' })).toBe(
-      'Your weekly allowance resets in 4 days (Wednesday, Sep 30).',
+      'Your allowance resets in 4 days (Wednesday, Sep 30).',
     );
   });
 
@@ -63,7 +63,7 @@ describe('formatResetLine', () => {
       '免费游玩将在明天重置（9月27日星期日）。',
     );
     expect(formatResetLine(iso(at(2026, 9, 26, 21, 30)), NOW, { lang: 'zh', plan: 'party' })).toBe(
-      '每周额度将在今天21:30重置。',
+      '你的额度将在今天21:30重置。',
     );
   });
 

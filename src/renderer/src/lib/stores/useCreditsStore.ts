@@ -259,7 +259,7 @@ interface CreditsState {
   usage_pct: number;
   /** Allowance exhausted AND no extra credits left. Gates the hard stop. */
   over_limit: boolean;
-  /** ISO timestamp the weekly allowance rolls over. Empty before the first seed. */
+  /** ISO timestamp the plan allowance rolls over. Empty before the first seed. */
   resets_at: string;
   /** The non-expiring top up bucket, in credits. Both 0 when never topped up. */
   extra_credits_used: number;

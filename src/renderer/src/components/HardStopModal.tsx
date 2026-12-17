@@ -299,7 +299,7 @@ export function HardStopModal(): React.ReactElement | null {
           group keeps its own lines tight. */}
       <div className={styles.stack}>
         <div className={styles.copy}>
-          <p className={styles.body}>{t("You've used this week's allowance.")}</p>
+          <p className={styles.body}>{t("You've used your allowance for now.")}</p>
           {resetLine ? <p className={`${styles.body} ${styles.resetLine}`}>{resetLine}</p> : null}
         </div>
         {/* 261103: one way forward, full width. Party has no tier above it,

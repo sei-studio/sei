@@ -55,7 +55,7 @@ export function TopUpModal({ onClose, onProceed }: TopUpModalProps): React.React
     <ModalShell title={t('Buy extra credits')} width={440} tier="stacked" onClose={onClose}>
       <p className={styles.body}>
         {t(
-          'Extra credits do not expire and do not reset. Your companions use your weekly allowance first, then these.',
+          "Extra credits do not expire and do not reset. Your companions use your plan's 3-day allowance first, then these.",
         )}
       </p>
 

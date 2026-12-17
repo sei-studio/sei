@@ -82,7 +82,7 @@ stays in Settings > Account because it is an account setting).
 
 `components/playtime/VoicePanel.tsx`, on the ChatGPT and My keys tabs:
 - ChatGPT: On this device / ElevenLabs key. Sei voices (signed in) and its
-  "Free this week" row are built but hidden behind
+  "Free allowance" row are built but hidden behind
   `SEI_VOICES_FOR_CHATGPT_ENABLED` (`shared/ttsEngine.ts`, false), see below.
 - My keys: On this device / ElevenLabs key / Fish Audio key.
 - Sei tab (cloud): the optional ElevenLabs key (only for voices in the user's
@@ -108,12 +108,12 @@ stays in Settings > Account because it is an account setting).
   `seiVoicesActive` in `shared/ttsEngine.ts`): `resolveSpeakRoute` sends
   speech through the proxy's `/tts/speech` with the account JWT, which the
   proxy already accepts for any signed-in user. Voice metering on the proxy
-  is off today; when it is on, speech draws from the same weekly allowance
+  is off today; when it is on, speech draws from the same plan allowance
   as the Sei plan and a spent allowance answers 402. A refusal (no credits, rate limit, no session, failure) speaks
   the line on the device instead and posts the `sei-voices-fallback` notice
   (`seiVoicesFallbackReason`, paused for a while after an allowance or rate
   refusal). No proxy change was needed.
-- "Free this week" (flag on only) shows what is left of the existing weekly allowance
+- "Free allowance" (flag on only) shows what is left of the existing plan allowance
   (the credits store, the same number the Sei tab shows).
 - Top-up tiles and the voice plan card are behind `VOICE_PLAN_UI_ENABLED`
   (false). No billing products exist for them.

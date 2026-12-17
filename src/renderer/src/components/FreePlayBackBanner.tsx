@@ -88,7 +88,7 @@ export function FreePlayBackBanner(): React.ReactElement | null {
       message={
         shown === 'free'
           ? t('Your free play is back. Your companions are ready when you are.')
-          : t('Your weekly allowance is back. Your companions are ready when you are.')
+          : t('Your allowance is back. Your companions are ready when you are.')
       }
       onDismiss={() => setShown(null)}
     />
