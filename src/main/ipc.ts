@@ -39,6 +39,7 @@ import {
   type ChatPreview,
   type ChatMessage,
   type SpokenLineContext,
+  type VoiceSttTiming,
 } from '../shared/ipc';
 import { GAME_IDS, isGameId, type GameId, type WorldState, type WorldStates } from '../shared/gameIpc';
 import type { HomeNextStep } from '../shared/homeNextStep';
@@ -2250,7 +2251,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       _event,
       argsRaw: unknown,
     ): Promise<
-      | { text: string; minWordLogprob?: number; audioEvent?: 'laugh' }
+      | { text: string; minWordLogprob?: number; audioEvent?: 'laugh'; timing?: VoiceSttTiming }
       | { unavailable: true; reason?: 'no-credentials' | 'upstream' }
     > => {
       const args = z
@@ -2278,6 +2279,8 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
           text: res.text,
           ...(res.minWordLogprob !== undefined ? { minWordLogprob: res.minWordLogprob } : {}),
           ...(res.audioEvent ? { audioEvent: res.audioEvent } : {}),
+          // 261218 (T715): telemetry for the reply_latency voice sample.
+          ...(res.timing ? { timing: res.timing } : {}),
         };
       }
       return res;

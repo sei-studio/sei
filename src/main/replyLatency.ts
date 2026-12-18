@@ -33,6 +33,17 @@
  *     counts (VOICE_COUNT_KEYS, backseat only): `image_count`,
  *     `image_bytes_total` (base64 chars uploaded), `input_tokens`,
  *     `cache_read_tokens`, `output_tokens`.
+ *     261218 (T715), voice, DURATIONS (not offsets from the dispatch):
+ *     `speech_end_to_final_ms` split by stage (renderer lib/voice/sttTiming.ts).
+ *     `endpoint_wait_ms` (end-of-speech silence hang) + `stt_wait_ms`
+ *     (transcript wait after the endpoint) + `continue_hold_ms` (slow-speaker
+ *     hold) + `echo_gate_ms` + `filler_hold_ms` (filler hold + bookkeeping)
+ *     add up exactly to `speech_end_to_final_ms`. Not summed: the STT pass's
+ *     `stt_request_ms`, `stt_eager_lead_ms` (sent this long before the
+ *     endpoint), `stt_local_ms`, `stt_cloud_ms`, main's
+ *     `stt_cloud_encode_ms` / `stt_cloud_setup_ms` / `stt_cloud_upstream_ms`,
+ *     `stt_audio_ms` (clip length); counts `stt_upload_bytes`,
+ *     `stt_local_queued`; and `stt_provider` (STT_PROVIDERS: whose text won).
  *   - minecraft, and chat on the in_game path (261126, O5): BOT_PHASE_KEYS +
  *     `busy_at_line`, timed in the bot from the player line (see below).
  *   - chat, app path only (261125, O5): CHAT_PHASE_KEYS, ms from the
@@ -72,6 +83,7 @@
  */
 import { z } from 'zod';
 import { loadAnalytics } from './lazyAnalytics';
+import { STT_PROVIDERS } from '../shared/ipc';
 
 export const REPLY_LATENCY_EVENT = 'reply_latency';
 
@@ -106,6 +118,20 @@ export const VOICE_PHASE_KEYS = [
   'tick_received_ms',
   'llm_response_ms',
   'line_sent_ms',
+  // 261218 (T715): durations, see lib/voice/sttTiming.ts.
+  'endpoint_wait_ms',
+  'stt_wait_ms',
+  'continue_hold_ms',
+  'echo_gate_ms',
+  'filler_hold_ms',
+  'stt_request_ms',
+  'stt_eager_lead_ms',
+  'stt_local_ms',
+  'stt_cloud_ms',
+  'stt_cloud_encode_ms',
+  'stt_cloud_setup_ms',
+  'stt_cloud_upstream_ms',
+  'stt_audio_ms',
 ] as const;
 export type VoicePhaseKey = (typeof VOICE_PHASE_KEYS)[number];
 export type VoicePhases = Partial<Record<VoicePhaseKey, number>>;
@@ -121,6 +147,9 @@ export const VOICE_COUNT_KEYS = [
   'input_tokens',
   'cache_read_tokens',
   'output_tokens',
+  // 261218 (T715): the cloud STT upload and the local Whisper queue.
+  'stt_upload_bytes',
+  'stt_local_queued',
 ] as const;
 export type VoiceCountKey = (typeof VOICE_COUNT_KEYS)[number];
 export type VoiceCounts = Partial<Record<VoiceCountKey, number>>;
@@ -218,6 +247,8 @@ export interface ReplyLatencySample {
   /** 261213, voice 'aborted' turns only: why, and how far the reply had got. */
   abortCause?: (typeof VOICE_ABORT_CAUSES)[number];
   abortStage?: (typeof VOICE_ABORT_STAGES)[number];
+  /** 261218 (T715), voice only: whose transcript the turn used. */
+  sttProvider?: (typeof STT_PROVIDERS)[number];
   /** 261216, bot-timed turns only (see BOT_REPLY_KINDS). */
   replyKind?: (typeof BOT_REPLY_KINDS)[number];
   addressed?: (typeof BOT_ADDRESSED)[number];
@@ -225,6 +256,8 @@ export interface ReplyLatencySample {
   lineShape?: (typeof BOT_LINE_SHAPES)[number];
 }
 export const VOICE_ABORT_CAUSES = ['next_utterance', 'call_reset', 'call_end'] as const;
+/** 261218 (T715), voice: whose transcript the turn used (renderer sttTiming.ts). */
+export { STT_PROVIDERS };
 /**
  * 261216 (T701), bot-timed turns: what answered a replied line (bot
  * actionStats.js REPLY_KINDS), who the line was for, and its shape (computed
@@ -299,6 +332,9 @@ export function replyLatencyProps(s: ReplyLatencySample): Record<string, string 
     if (typeof s.otherHumans === 'boolean') props.other_humans = s.otherHumans;
     if (s.lineShape && (BOT_LINE_SHAPES as readonly string[]).includes(s.lineShape)) props.line_shape = s.lineShape;
   }
+  if (s.surface === 'voice' && s.sttProvider && (STT_PROVIDERS as readonly string[]).includes(s.sttProvider)) {
+    props.stt_provider = s.sttProvider;
+  }
   if (s.outcome === 'aborted' && s.abortCause) props.abort_cause = s.abortCause;
   if (s.outcome === 'aborted' && s.abortStage) props.abort_stage = s.abortStage;
   return props;
@@ -355,6 +391,22 @@ const RendererSampleSchema = z.object({
   tick_received_ms: PhaseSchema,
   llm_response_ms: PhaseSchema,
   line_sent_ms: PhaseSchema,
+  endpoint_wait_ms: PhaseSchema,
+  stt_wait_ms: PhaseSchema,
+  continue_hold_ms: PhaseSchema,
+  echo_gate_ms: PhaseSchema,
+  filler_hold_ms: PhaseSchema,
+  stt_request_ms: PhaseSchema,
+  stt_eager_lead_ms: PhaseSchema,
+  stt_local_ms: PhaseSchema,
+  stt_cloud_ms: PhaseSchema,
+  stt_cloud_encode_ms: PhaseSchema,
+  stt_cloud_setup_ms: PhaseSchema,
+  stt_cloud_upstream_ms: PhaseSchema,
+  stt_audio_ms: PhaseSchema,
+  stt_upload_bytes: CountSchema,
+  stt_local_queued: CountSchema,
+  stt_provider: z.enum(STT_PROVIDERS).optional().catch(undefined),
   image_count: CountSchema,
   image_bytes_total: CountSchema,
   input_tokens: CountSchema,
@@ -386,6 +438,7 @@ export function sanitizeRendererReplyLatency(raw: unknown): ReplyLatencySample |
     outcome: d.outcome,
     ...(Object.keys(phases).length ? { phases } : {}),
     ...(Object.keys(counts).length ? { counts } : {}),
+    ...(d.stt_provider ? { sttProvider: d.stt_provider } : {}),
     ...(d.outcome === 'aborted' && d.abort_cause ? { abortCause: d.abort_cause } : {}),
     ...(d.outcome === 'aborted' && d.abort_stage ? { abortStage: d.abort_stage } : {}),
   };

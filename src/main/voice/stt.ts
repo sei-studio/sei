@@ -51,6 +51,7 @@
 import { getClient } from '../auth/supabaseClient';
 import { resolveElevenLabsRoute } from './elevenLabsKeyStore';
 import { noteCreditWall } from '../creditWall';
+import type { VoiceSttTiming } from '../../shared/ipc';
 
 const PROXY_BASE_URL = process.env.SEI_PROXY_URL ?? 'https://api.sei.gg';
 const ELEVENLABS_STT_MODEL = 'scribe_v1';
@@ -336,14 +337,29 @@ export async function voiceStt(args: {
       languageProbability?: number;
       minWordLogprob?: number;
       audioEvent?: 'laugh';
+      /** 261218 (T715): where this pass's time went in main (telemetry only). */
+      timing?: VoiceSttTiming;
     }
   | { unavailable: true; reason: SttUnavailableReason }
 > {
+  // 261218 (T715): encode, setup (route + session read) and upstream are
+  // timed for the reply_latency sample (shared/ipc.ts VoiceSttTiming).
+  const encodeStart = Date.now();
   const wav = encodeWav(new Float32Array(args.pcm));
+  const encodeMs = Date.now() - encodeStart;
   // ISO 639-1 only: the proxy's sttGate refuses anything else with a 400.
   const language = args.language && /^[a-z]{2}$/.test(args.language) ? args.language : null;
+  const setupStart = Date.now();
   const route = await resolveElevenLabsRoute();
   const startedAt = Date.now();
+  let upstreamAt = startedAt;
+  const timingOf = (kind: VoiceSttTiming['route'], setupMs: number): VoiceSttTiming => ({
+    route: kind,
+    encodeMs,
+    setupMs,
+    upstreamMs: Math.max(0, Date.now() - upstreamAt),
+    bytes: wav.byteLength,
+  });
   try {
     if (route.kind === 'direct') {
       const form = new FormData();
@@ -352,14 +368,16 @@ export async function voiceStt(args: {
       // ON (260725): laughter tags map to "haha" in normalizeSttText.
       form.set('tag_audio_events', 'true');
       if (language) form.set('language_code', language);
+      const setupMs = Math.max(0, upstreamAt - setupStart);
       const up = await fetchTranscript('https://api.elevenlabs.io/v1/speech-to-text', {
         method: 'POST',
         headers: { 'xi-api-key': route.key },
         body: form,
       });
+      const timing = timingOf('direct', setupMs);
       const normalized = normalizeSttText(up.text);
       logSttResult(up, normalized, startedAt, language);
-      return withAudioEvent(up, normalized);
+      return { ...withAudioEvent(up, normalized), timing };
     }
     // BYOK with no key stored: nothing configured to call — never fall
     // through to the proxy (the user may have no session, and did not opt
@@ -370,14 +388,17 @@ export async function voiceStt(args: {
     const jwt = await getJwtOrNull();
     if (!jwt) return { unavailable: true, reason: 'no-credentials' };
     const query = language ? `?language=${language}` : '';
+    upstreamAt = Date.now();
+    const setupMs = Math.max(0, upstreamAt - setupStart);
     const up = await fetchTranscript(`${PROXY_BASE_URL}/stt/transcribe${query}`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${jwt}`, 'content-type': 'audio/wav' },
       body: wav,
     }, true);
+    const timing = timingOf('proxy', setupMs);
     const normalized = normalizeSttText(up.text);
     logSttResult(up, normalized, startedAt, language);
-    return withAudioEvent(up, normalized);
+    return { ...withAudioEvent(up, normalized), timing };
   } catch (err) {
     if (err instanceof SttUnavailable) return { unavailable: true, reason: 'upstream' };
     throw err;

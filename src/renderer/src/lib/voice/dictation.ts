@@ -30,6 +30,7 @@ import { whisperMirrorFirst } from './mirrorPref';
 import { tagCallSetupStage } from './callSetupFailure';
 import { isJunkTranscript } from './pfcSteer';
 import { openMicStream } from './micPrefs';
+import type { SpeechTiming, SttTrace } from './sttTiming';
 
 export type DictationStatus = 'loading-model' | 'ready' | 'error';
 
@@ -721,8 +722,13 @@ export async function createDictation(opts: {
   /** `span` (260925): wall-clock bounds of the utterance's audio, when known.
    * `speechEnd` (261123, reply_latency): wall-clock end of the last voiced
    * frame, on an utterance closed by end-of-speech silence (absent on a
-   * barge's early delivery). Telemetry only. */
-  onUtterance: (text: string, span?: { t0: number; t1: number; speechEnd?: number }) => void;
+   * barge's early delivery). Telemetry only.
+   * `timing` (261218, T715): the same utterance's way from speechEnd to here,
+   * split by stage (sttTiming.ts). Telemetry only. */
+  onUtterance: (
+    text: string,
+    span?: { t0: number; t1: number; speechEnd?: number; timing?: SpeechTiming },
+  ) => void;
   onStatus: (status: DictationStatus, detail?: string) => void;
   /** CONFIRMED barge-in: a word was transcribed from speech that opened during
    * hold. The owner should stop companion playback — which releases the hold —
@@ -842,7 +848,7 @@ export async function createDictation(opts: {
   let nextId = 1;
   /** Delivery registry for ARBITRATED results, keyed by the id postTranscribe
    * returns — deleting an id (cancelEager) drops the eventual result. */
-  const inflight = new Map<number, (text: string) => void>();
+  const inflight = new Map<number, (text: string, trace?: SttTrace) => void>();
   /** Resolvers for raw local-worker passes (internal to the arbiter path). */
   const localWaiters = new Map<number, (text: string) => void>();
 
@@ -1036,7 +1042,10 @@ export async function createDictation(opts: {
      *  reuses it rather than paying for a second transcription of the same
      *  audio plus its silence run. */
     passText?: string;
-    passWaiter?: (text: string) => void;
+    passWaiter?: (text: string, trace?: SttTrace) => void;
+    /** 261218 (T715): the confirming pass's timing, for an utterance that
+     *  reuses its answer (telemetry only). */
+    passTrace?: SttTrace;
     /** How the duck was retracted while its pass was still out: 'late' means
      *  the deadline gave up on the pass, so its answer is still owed to
      *  the player as an ordinary turn (see settleDelivery). */
@@ -1110,7 +1119,9 @@ export async function createDictation(opts: {
     /** Set when the utterance finalized before the transcript arrived: the
      *  flush's echo-gated delivery (settleDelivery) — it owns the pending
      *  barge decision AND the onUtterance dispatch. */
-    decide?: (text: string) => void;
+    decide?: (text: string, trace?: SttTrace) => void;
+    /** 261218 (T715): the pass's timing (telemetry only). */
+    trace?: SttTrace;
   };
   let eager: Eager | null = null;
 
@@ -1224,10 +1235,18 @@ export async function createDictation(opts: {
 
   function postTranscribe(
     frames: Float32Array[],
-    cb: (text: string) => void,
+    cb: (text: string, trace?: SttTrace) => void,
     hint?: SttHint,
   ): number {
     const total = frames.reduce((n, f) => n + f.length, 0);
+    // 261218 (T715): this pass's timing, filled by the arbiter (telemetry).
+    // localQueued: Whisper passes the worker still owes (cancelled eager
+    // passes included), which this one waits behind.
+    const trace: SttTrace = {
+      audioMs: Math.round((total / SAMPLE_RATE) * 1000),
+      localEngine: useLocalModel ? (useSenseVoice ? 'sensevoice' : 'whisper') : null,
+      ...(useLocalModel && !useSenseVoice ? { localQueued: localWaiters.size } : {}),
+    };
     const audio = new Float32Array(total);
     let off = 0;
     for (const f of frames) {
@@ -1238,11 +1257,11 @@ export async function createDictation(opts: {
     inflight.set(id, cb);
     // The clip's open threshold, snapshotted now (the floor keeps moving).
     const passHint: SttHint = { ...hint, voiceBar: openThresholdOf(noiseFloor, gateScale) };
-    void transcribe(audio, passHint).then((text) => {
+    void transcribe(audio, passHint, trace).then((text) => {
       const deliver = inflight.get(id);
       if (!deliver) return; // cancelled (cancelEager / discarded short utterance)
       inflight.delete(id);
-      deliver(text);
+      deliver(text, trace);
     });
     return id;
   }
@@ -1289,8 +1308,10 @@ export async function createDictation(opts: {
     env: EnvSample[],
     barge: BargeVerdict | null,
     echoCleared = false,
-    speechEnd?: number,
+    timing?: SpeechTiming,
   ): void {
+    // 261218 (T715): out of the continuation hold, into the echo gate.
+    if (timing) timing.sentAt = Date.now();
     const finish = (echo: boolean): void => {
       // A barge whose wait ran out (or whose duck a newer barge took over) is
       // already decided: its words are delivered as an ordinary utterance.
@@ -1336,7 +1357,8 @@ export async function createDictation(opts: {
         console.log(`[sei/voice] barge: late transcript dropped, not a word — "${text.slice(0, 80)}"`);
         return;
       }
-      opts.onUtterance(text, { t0, t1, ...(speechEnd !== undefined ? { speechEnd } : {}) });
+      if (timing) timing.gateDoneAt = Date.now();
+      opts.onUtterance(text, { t0, t1, ...(timing ? { speechEnd: timing.speechEnd, timing } : {}) });
     };
     const check = opts.echoCheck;
     // echoCleared: the echo gate already judged this exact text and window
@@ -1374,11 +1396,12 @@ export async function createDictation(opts: {
     const t0 = t1 - speechMsOf(frames) - 150;
     const env = envWindow(t0, t1);
     // The voice ended where the closing silence run began (reply_latency).
-    const speechEnd = t1 - silenceMs;
+    // 261218 (T715): t1 is also the endpoint decision (sttTiming.ts).
+    const timing: SpeechTiming = { speechEnd: Math.round(t1 - silenceMs), endpointAt: t1 };
     const fallback = s ? null : committedWord;
     committedWord = null;
     const send = (text: string): void =>
-      settleDelivery(orCommitted(text, fallback), t0, t1, env, barge, false, speechEnd);
+      settleDelivery(orCommitted(text, fallback), t0, t1, env, barge, false, timing);
     // 261127: one loud frame inside a clip of pre-roll and silence is a click
     // or a breath, never a word (MIN_LOUD_FRAMES). A barge is exempt: the
     // barge machinery decides those (its utterances start at the bar).
@@ -1394,7 +1417,13 @@ export async function createDictation(opts: {
     lastEnd = open ? { at: endAt, companion: false } : null;
     if (open && !continuing) continueHoldMs = Math.max(0, continueHoldMs - CONTINUE_HOLD_DECAY_MS);
     continuing = false;
-    const deliver = (text: string): void => {
+    const deliver = (text: string, trace?: SttTrace): void => {
+      // 261218 (T715): the transcript is in hand (first call only: a held
+      // turn comes back here after its continuation hold).
+      if (timing.sttDoneAt === undefined) {
+        if (trace) timing.stt = trace;
+        timing.sttDoneAt = trace?.doneAt ?? Date.now();
+      }
       if (!open) {
         send(text);
         return;
@@ -1445,7 +1474,7 @@ export async function createDictation(opts: {
         pendingEager.cancelled = true;
         inflight.delete(pendingEager.id);
       }
-      if (s.passText !== undefined) deliver(s.passText);
+      if (s.passText !== undefined) deliver(s.passText, s.passTrace);
       else s.passWaiter = deliver;
       return;
     }
@@ -1454,7 +1483,7 @@ export async function createDictation(opts: {
       // it fired are the silence run, which adds no words. Use it instead of
       // re-transcribing (its ~0.5–1s of Whisper work overlapped the wait).
       if (pendingEager.done) {
-        deliver(pendingEager.text ?? '');
+        deliver(pendingEager.text ?? '', pendingEager.trace);
       } else {
         pendingEager.wanted = true;
         pendingEager.decide = deliver;
@@ -1653,16 +1682,17 @@ export async function createDictation(opts: {
     // arbiter transfers what it is given.
     postTranscribe(
       heard.map((f) => f.slice()),
-      (raw) => {
+      (raw, trace) => {
         // A burst word in a script the call does not use is her echo as Scribe
         // heard it (burstWordOffScript), the same as no word at all.
         const text = shortWord && burstWordOffScript(raw, opts.burstLanguage ?? opts.language) ? '' : raw;
         if (text !== raw) console.log(`[sei/voice] barge: burst word off-script, dropped — "${raw.slice(0, 40)}"`);
         s.passText = text;
+        s.passTrace = trace;
         if (suspect !== s) {
           const w = s.passWaiter;
           s.passWaiter = undefined;
-          if (w) w(text);
+          if (w) w(text, trace);
           // The deadline retracted the duck before this answered, and
           // the player's word is still unheard: deliver it as an ordinary turn
           // through the same checks a commit would face (a closed barge).
@@ -1904,12 +1934,13 @@ export async function createDictation(opts: {
         (loudFrames >= MIN_LOUD_FRAMES || committedWord !== null)
       ) {
         const e: Eager = { id: 0, cancelled: false, wanted: false, done: false, text: null };
-        e.id = postTranscribe(utterance, (text) => {
+        e.id = postTranscribe(utterance, (text, trace) => {
           if (e.cancelled) return;
           e.done = true;
           e.text = text;
+          e.trace = trace;
           if (e.wanted) {
-            e.decide?.(text); // settleDelivery: barge decision + gated dispatch
+            e.decide?.(text, trace); // settleDelivery: barge decision + gated dispatch
             return;
           }
           // 260724 latency: the transcript landed while the end-of-utterance
@@ -1933,7 +1964,14 @@ export async function createDictation(opts: {
             const t1 = Date.now();
             const t0 = t1 - speechMsOf(utterance) - 150;
             const env = envWindow(t0, t1);
-            const speechEnd = t1 - silenceMs; // the unbroken silence run so far
+            // The unbroken silence run so far; the endpoint is this early
+            // close (261218, T715: sttTiming.ts).
+            const timing: SpeechTiming = {
+              speechEnd: Math.round(t1 - silenceMs),
+              endpointAt: t1,
+              ...(trace ? { stt: trace } : {}),
+              sttDoneAt: trace?.doneAt ?? t1,
+            };
             // Still provisional: this transcript is the best evidence there
             // is, so the echo-gated delivery decides the barge on it. Suspect
             // is taken over BEFORE resetUtterance so its abort doesn't un-duck
@@ -1942,7 +1980,7 @@ export async function createDictation(opts: {
             const fallback = suspect ? null : committedWord;
             suspect = null;
             resetUtterance();
-            settleDelivery(orCommitted(text, fallback), t0, t1, env, barge, false, speechEnd);
+            settleDelivery(orCommitted(text, fallback), t0, t1, env, barge, false, timing);
           }
         });
         eager = e;

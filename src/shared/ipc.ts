@@ -2268,6 +2268,29 @@ export const ReportSubmitArgsSchema = z.object({
 /* -------------------------------------------------------------------------- */
 
 /**
+ * 261218 (T715, O5): main's side of one cloud STT pass (voice:stt), for the
+ * reply_latency voice sample (renderer lib/voice/sttTiming.ts). Telemetry
+ * only, never read by any behaviour.
+ *   - route: 'proxy' (api.sei.gg /stt/transcribe) or 'direct' (ElevenLabs
+ *     with a BYOK or dev key).
+ *   - encodeMs: Float32 PCM to 16-bit WAV.
+ *   - setupMs: route resolution and the session read before the request.
+ *   - upstreamMs: the HTTP request, sent to transcript parsed.
+ *   - bytes: the WAV body uploaded.
+ */
+/** 261218 (T715): whose transcript a voice turn used (reply_latency `stt_provider`). */
+export const STT_PROVIDERS = ['cloud_proxy', 'cloud_direct', 'local_whisper', 'local_sensevoice', 'none'] as const;
+export type SttProvider = (typeof STT_PROVIDERS)[number];
+
+export interface VoiceSttTiming {
+  route: 'proxy' | 'direct';
+  encodeMs: number;
+  setupMs: number;
+  upstreamMs: number;
+  bytes: number;
+}
+
+/**
  * The shape of `window.sei` in renderer code.
  * Preload (src/preload/index.ts) uses `contextBridge.exposeInMainWorld('sei', api)`
  * with `api: RendererApi`. Main registers ipcMain.handle for every request/response method.
@@ -3030,7 +3053,7 @@ export interface RendererApi {
    * "haha" only when the clip had a voice in it (dictation.ts laughHasVoice).
    */
   voiceStt(args: { pcm: ArrayBuffer }): Promise<
-    | { text: string; minWordLogprob?: number; audioEvent?: 'laugh' }
+    | { text: string; minWordLogprob?: number; audioEvent?: 'laugh'; timing?: VoiceSttTiming }
     | { unavailable: true; reason?: 'no-credentials' | 'upstream' }
   >;
   /**

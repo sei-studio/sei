@@ -482,3 +482,59 @@ describe('chat phases (261125, O5)', () => {
     expect(voice).not.toHaveProperty('prompt_built_ms');
   });
 });
+
+describe('voice end-of-speech split (261218, T715)', () => {
+  it('keeps the split, the STT counts and a known provider; drops an unknown provider alone', () => {
+    const raw = {
+      surface: 'voice',
+      path: 'backseat',
+      turn: 1,
+      ms: 2300,
+      outcome: 'replied',
+      speech_end_to_final_ms: 1450,
+      endpoint_wait_ms: 640,
+      stt_wait_ms: 690,
+      continue_hold_ms: 0,
+      echo_gate_ms: 115,
+      filler_hold_ms: 5,
+      stt_request_ms: 1074,
+      stt_eager_lead_ms: 384,
+      stt_cloud_ms: 1074,
+      stt_cloud_encode_ms: 1,
+      stt_cloud_setup_ms: 3,
+      stt_cloud_upstream_ms: 1040,
+      stt_audio_ms: 2100,
+      stt_local_ms: 'later',
+      stt_upload_bytes: 67_244,
+      stt_local_queued: 0,
+      stt_provider: 'cloud_proxy',
+    };
+    const s = sanitizeRendererReplyLatency(raw)!;
+    expect(s.sttProvider).toBe('cloud_proxy');
+    const props = replyLatencyProps(s)!;
+    expect(props).toMatchObject({
+      endpoint_wait_ms: 640,
+      stt_wait_ms: 690,
+      continue_hold_ms: 0,
+      echo_gate_ms: 115,
+      filler_hold_ms: 5,
+      stt_request_ms: 1074,
+      stt_eager_lead_ms: 384,
+      stt_cloud_upstream_ms: 1040,
+      stt_audio_ms: 2100,
+      stt_upload_bytes: 67_244,
+      stt_local_queued: 0,
+      stt_provider: 'cloud_proxy',
+    });
+    expect(props).not.toHaveProperty('stt_local_ms');
+    const sum = ['endpoint_wait_ms', 'stt_wait_ms', 'continue_hold_ms', 'echo_gate_ms', 'filler_hold_ms'].reduce(
+      (n, k) => n + (props[k] as number),
+      0,
+    );
+    expect(sum).toBe(props.speech_end_to_final_ms);
+    const odd = sanitizeRendererReplyLatency({ ...raw, stt_provider: 'carrier_pigeon' })!;
+    expect(odd).not.toHaveProperty('sttProvider');
+    expect(replyLatencyProps(odd)).not.toHaveProperty('stt_provider');
+    expect(replyLatencyProps(odd)).toHaveProperty('endpoint_wait_ms', 640);
+  });
+});

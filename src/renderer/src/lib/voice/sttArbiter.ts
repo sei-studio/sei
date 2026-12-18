@@ -32,7 +32,14 @@
  * had a voice in it (dictation.ts laughHasVoice); otherwise it is ''. This
  * runs wherever a cloud pass is delivered: the race, the empty-local wait
  * (the laughter path) and cloud-only mode.
+ *
+ * 261218 (T715): a caller may pass an SttTrace (sttTiming.ts) per pass; the
+ * arbiter stamps when the pass started and resolved, each leg's duration,
+ * main's cloud timing and whose text it returned. Telemetry only: the race
+ * itself is unchanged.
  */
+import type { VoiceSttTiming } from '../../../../shared/ipc';
+import type { SttTrace } from './sttTiming';
 
 export type LocalTranscribe = (audio: Float32Array) => Promise<string>;
 /** What the caller knows about a clip that the cloud leg may need (261101).
@@ -49,7 +56,12 @@ export type SttHint = {
 };
 /** A cloud pass that knows more than its text (261127): `audioEvent` says
  * the text is only an audio event ("haha" from a bare laughter tag). */
-export type CloudPass = { text: string; audioEvent?: 'laugh' };
+export type CloudPass = {
+  text: string;
+  audioEvent?: 'laugh';
+  /** 261218 (T715): main's side of the pass, telemetry only. */
+  timing?: VoiceSttTiming;
+};
 /** Resolves transcript text (or a CloudPass), or null when cloud could not
  * produce one (unavailable, transport error, timeout). Must not reject. */
 export type CloudTranscribe = (audio: Float32Array, hint?: SttHint) => Promise<string | CloudPass | null>;
@@ -78,10 +90,30 @@ export function createSttArbiter(opts: {
   /** Fired once per audio-event-only cloud pass that is delivered, with the
    *  verdict. Counts only (voice_call_ended stt_laugh_kept / _dropped). */
   onAudioEvent?: (kept: boolean) => void;
-}): (audio: Float32Array, hint?: SttHint) => Promise<string> {
+  /** Wall clock for the trace (tests). Default Date.now. */
+  now?: () => number;
+}): (audio: Float32Array, hint?: SttHint, trace?: SttTrace) => Promise<string> {
   const cloudTimeoutMs = opts.cloudTimeoutMs ?? DEFAULT_CLOUD_TIMEOUT_MS;
-  return async (audio: Float32Array, hint?: SttHint): Promise<string> => {
+  const now = opts.now ?? Date.now;
+  return async (audio: Float32Array, hint?: SttHint, trace?: SttTrace): Promise<string> => {
     const { local, cloud } = opts;
+    // 261218 (T715): telemetry stamps only, never read by the race.
+    const startAt = now();
+    if (trace) trace.startAt = startAt;
+    const finish = (winner: 'cloud' | 'local' | 'none', text: string): string => {
+      if (trace) {
+        trace.doneAt = now();
+        trace.winner = winner;
+      }
+      return text;
+    };
+    const timeCloud = (r: string | CloudPass | null): string | CloudPass | null => {
+      if (trace && (typeof r === 'string' || (typeof r === 'object' && r !== null))) {
+        trace.cloudMs = now() - startAt;
+        if (typeof r === 'object' && r.timing) trace.cloud = r.timing;
+      }
+      return r;
+    };
     /** The text a cloud pass delivers. Applied only where a pass is actually
      *  used, so a pass the race discards is never counted. */
     const delivered = (r: string | CloudPass): string => {
@@ -99,10 +131,10 @@ export function createSttArbiter(opts: {
       // local backup install.
       if (!cloud) {
         opts.onCloudFailure?.();
-        return '';
+        return finish('none', '');
       }
       const cloudP = cloud(audio, hint).then(
-        (t) => t,
+        (t) => timeCloud(t),
         () => null,
       );
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -111,16 +143,25 @@ export function createSttArbiter(opts: {
       });
       const outcome = await Promise.race([cloudP, timeout]);
       clearTimeout(timer);
-      if (isPass(outcome)) return delivered(outcome); // '' stays trusted non-speech
+      if (isPass(outcome)) return finish('cloud', delivered(outcome)); // '' stays trusted non-speech
       opts.onCloudFailure?.();
-      return '';
+      return finish('none', '');
     }
     const localP = local(audio);
-    if (!cloud) return localP;
+    // A side branch, so the race's own promise chain keeps its timing.
+    if (trace) {
+      localP.then(
+        () => {
+          trace.localMs = now() - startAt;
+        },
+        () => {},
+      );
+    }
+    if (!cloud) return localP.then((t) => finish('local', t));
     // Never reject: a cloud transport bug must degrade to local, not break
     // the utterance.
     const cloudP = cloud(audio, hint).then(
-      (t) => t,
+      (t) => timeCloud(t),
       () => null,
     );
     let outcome = await Promise.race([cloudP, localP.then(() => LOCAL_DONE)]);
@@ -134,7 +175,7 @@ export function createSttArbiter(opts: {
       // (see `delivered`): this wait is where a breath used to become "haha".
       if ((await localP) === '') {
         const late = await cloudP;
-        return isPass(late) ? delivered(late) : '';
+        return isPass(late) ? finish('cloud', delivered(late)) : finish('local', '');
       }
       // Local has real words — cloud gets graceMs more, not a moment longer.
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -144,6 +185,6 @@ export function createSttArbiter(opts: {
       outcome = await Promise.race([cloudP, grace]);
       clearTimeout(timer);
     }
-    return isPass(outcome) ? delivered(outcome) : localP;
+    return isPass(outcome) ? finish('cloud', delivered(outcome)) : localP.then((t) => finish('local', t));
   };
 }
