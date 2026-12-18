@@ -1,6 +1,6 @@
 /** The switch dwell (260806): fire once, dwellMs after the LAST change. */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createSwitchDwell, FAST_SWITCH_DWELL_MS, isBigChange, switchDwellFor } from './switchDwell';
+import { createSwitchDwell, FAST_SWITCH_DWELL_MS, isBigChange, switchDwellFor, switchWorthWaiting } from './switchDwell';
 
 describe('createSwitchDwell', () => {
   beforeEach(() => vi.useFakeTimers());
@@ -80,5 +80,20 @@ describe('isBigChange (261213c, QA3 R3)', () => {
   });
   it('needs a colour reading', () => {
     expect(isBigChange(null, 0.2, 60_000)).toBe(false); // a label change
+  });
+});
+
+describe('switchWorthWaiting (261217, T707)', () => {
+  const NEWS = 16_000;
+  it('waits for the gap while the change will still be news when it opens', () => {
+    expect(switchWorthWaiting(6_000, 2_000, NEWS)).toBe(true);
+    expect(switchWorthWaiting(6_000, 9_000, NEWS)).toBe(true);
+  });
+  it('drops a switch that would be voiced past the news window (quiet backoff, long gap)', () => {
+    // Her last line 2 s before the change, gap 8 s + 20 s of quiet backoff:
+    // the look would have gone out 26 s after the change.
+    expect(switchWorthWaiting(6_000, 20_250, NEWS)).toBe(false);
+    expect(switchWorthWaiting(6_000, 10_000, NEWS)).toBe(false);
+    expect(switchWorthWaiting(16_000, 0, NEWS)).toBe(false);
   });
 });

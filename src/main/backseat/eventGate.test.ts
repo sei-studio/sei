@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   countsTowardEventCap,
+  coveredByLine,
   cutsIn,
   eventCapClass,
   eventLineLimit,
@@ -9,6 +10,7 @@ import {
   isEventTick,
   speakGapVerdict,
   spokenLineKind,
+  SWITCH_SEEN_AFTER_MS,
 } from './eventGate';
 import {
   capWaitMs,
@@ -244,5 +246,37 @@ describe('which event lines may cut in (261214b, QA7)', () => {
     }
     // Never on the player's own turn, whatever its flags say.
     expect(cutsIn({ kind: 'user' as const, joltReason: 'hud' as const, eventBig: true, eventGain: true })).toBe(false);
+  });
+});
+
+describe('coveredByLine (261217, T707)', () => {
+  const at = 1_000_000;
+  const hud = { kind: 'jolt' as const, joltReason: 'hud' as const, eventAt: at };
+  const bigSwitch = { kind: 'jolt' as const, joltReason: 'switch' as const, bigSwitch: true, eventAt: at };
+  const plainSwitch = { kind: 'jolt' as const, joltReason: 'switch' as const, eventAt: at };
+
+  it('an event a spoken line had in view is covered, an older line is not', () => {
+    expect(coveredByLine(hud, at, null)).toBe(true);
+    expect(coveredByLine(hud, at + 2_000, null)).toBe(true);
+    expect(coveredByLine(hud, at - 1, null)).toBe(false);
+    expect(coveredByLine(hud, null, null)).toBe(false);
+    // A line still being written counts too.
+    expect(coveredByLine(hud, at - 5_000, at + 100)).toBe(true);
+  });
+
+  it('a scene change needs the line to reach SWITCH_SEEN_AFTER_MS into the new scene', () => {
+    // The T707 baseline: the chase ended at 30.6 s and her HUD look's grid
+    // ended at 32.8 s; the scene-change look came back at 43 s.
+    expect(coveredByLine(bigSwitch, at + 2_200, null)).toBe(true);
+    expect(coveredByLine(plainSwitch, at + SWITCH_SEEN_AFTER_MS, null)).toBe(true);
+    // A look taken just as the screen changed mostly saw the old one.
+    expect(coveredByLine(plainSwitch, at + 500, null)).toBe(false);
+    expect(coveredByLine(bigSwitch, at + SWITCH_SEEN_AFTER_MS - 1, null)).toBe(false);
+  });
+
+  it('never covers an idle look, a player line, or a tick with no moment', () => {
+    expect(coveredByLine({ kind: 'idle' as const, eventAt: at }, at + 5_000, null)).toBe(false);
+    expect(coveredByLine({ kind: 'user' as const, eventAt: at }, at + 5_000, null)).toBe(false);
+    expect(coveredByLine({ kind: 'jolt' as const, joltReason: 'hud' as const }, at + 5_000, null)).toBe(false);
   });
 });

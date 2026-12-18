@@ -57,7 +57,7 @@ import { pushEnv, shareVoiceDuring, SHARE_VOICE_LEAD_MS, type EnvSample } from '
 import { downmixInterleaved, resampleMono, rmsDb } from './pcm';
 import { createSttStream, type SttStream } from './sttStream';
 import { blockMaxDelta } from './signals';
-import { createSwitchDwell, isBigChange, switchDwellFor } from './switchDwell';
+import { createSwitchDwell, isBigChange, switchDwellFor, switchWorthWaiting } from './switchDwell';
 import { burstCapClass, burstIsBig, createEventLooks, type EventLookInfo, type EventLookReason } from './eventLooks';
 import { USER_ANCHOR_MAX_AGE_MS, userGridAnchor, userTickGrid } from './gridPick';
 import { createPlayerFloor, playheadHoldMs, screenLineGivesWay } from './playerFloor';
@@ -712,6 +712,11 @@ export async function startCapture(
       ? PLAYER_HOLD_RECHECK_MS
       : (fast || big ? eventGapAfter(true, lastLineKindLocal) : MIN_SPEAK_GAP_MS + quietExtra) - (Date.now() - lastSpokeLocalAt);
     if (gapLeft > 0) {
+      // 261217 (T707): only while it will still be news when the wait ends.
+      if (!switchWorthWaiting(Date.now() - changeAt, gapLeft + 250, SWITCH_DWELL_MS + EVENT_DEFER_MAX_MS)) {
+        console.log('[backseat] switch look skipped: it is no longer news by the time her speak gap opens');
+        return;
+      }
       window.clearTimeout(switchDeferTimer);
       switchDeferTimer = window.setTimeout(() => {
         void fireSwitch(Date.now() - changeAt, fast, big);
