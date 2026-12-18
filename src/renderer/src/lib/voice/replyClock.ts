@@ -61,7 +61,18 @@
  * image_bytes_total (base64 characters of the request's images, about 4/3 of
  * the JPEG bytes: the upload), input_tokens (uncached), cache_read_tokens,
  * output_tokens, from the response's usage when reported.
+ *
+ * 261218 (T715, O5): speech_end_to_final_ms split by stage (durations, not
+ * offsets from the dispatch; see sttTiming.ts for each field). endpoint_wait_ms
+ * + stt_wait_ms + continue_hold_ms + echo_gate_ms + filler_hold_ms add up
+ * exactly to speech_end_to_final_ms (a stage that was never stamped is absent
+ * and the next one carries its time). Beside them, not summed: the STT pass's
+ * own stt_request_ms, stt_eager_lead_ms, stt_local_ms, stt_cloud_ms and main's
+ * stt_cloud_encode_ms / _setup_ms / _upstream_ms, stt_audio_ms, the counts
+ * stt_upload_bytes and stt_local_queued, and stt_provider (whose text won).
+ * Read at the dispatch, so a losing leg that had not answered yet is absent.
  */
+import { speechPhasesOf, type SpeechCounts, type SpeechPhases, type SpeechTiming, type SttProvider } from './sttTiming';
 
 export type VoiceReplyOutcome = 'replied' | 'silent' | 'error' | 'aborted';
 export type VoiceReplyPath = 'app' | 'in_game' | 'backseat';
@@ -101,8 +112,10 @@ export interface VoiceReplyCounts {
 /** 261215 (T696): the points the renderer stamps itself on a Backseat turn. */
 export type VoiceRendererStage = 'frames_ms' | 'tick_sent_ms';
 
-export interface VoiceReplySample extends VoiceReplyPhases, VoiceReplyCounts {
+export interface VoiceReplySample extends VoiceReplyPhases, VoiceReplyCounts, SpeechPhases, SpeechCounts {
   surface: 'voice';
+  /** 261218 (T715): whose transcript the turn used (sttTiming.ts). */
+  stt_provider?: SttProvider;
   path: VoiceReplyPath;
   turn: number;
   ms: number;
@@ -146,8 +159,9 @@ export interface VoiceReplyClock {
   /** A call opened: turn numbers restart. Drops a pending turn as aborted. */
   reset(): void;
   /** A player utterance was dispatched as turn `seq` (the director's token).
-   * `speechEndAt`: wall-clock end of the player's voice, when the mic knows it. */
-  utterance(seq: number, path: VoiceReplyPath, speechEndAt?: number): void;
+   * `speechEndAt`: wall-clock end of the player's voice, when the mic knows it.
+   * `speech` (261218, T715): that wait split by stage (sttTiming.ts). */
+  utterance(seq: number, path: VoiceReplyPath, speechEndAt?: number, speech?: SpeechTiming): void;
   /** A companion line was queued for TTS. For the turn's FIRST line, returns
    * the callback to run when that line's first audio bytes arrive; else null. */
   lineQueued(timing?: VoiceLineTiming): (() => void) | null;
@@ -175,6 +189,8 @@ interface Pending {
   timers: unknown[];
   phases: VoiceReplyPhases;
   counts: VoiceReplyCounts;
+  /** 261218 (T715): snapshotted at the dispatch. */
+  speech: { phases: SpeechPhases; counts: SpeechCounts; provider?: SttProvider };
 }
 
 /** A non-negative integer offset, or undefined (a clock that stepped backwards
@@ -214,6 +230,9 @@ export function createVoiceReplyClock(deps: VoiceReplyClockDeps): VoiceReplyCloc
           : {}),
         ...p.phases,
         ...p.counts,
+        ...p.speech.phases,
+        ...p.speech.counts,
+        ...(p.speech.provider ? { stt_provider: p.speech.provider } : {}),
       });
     } catch {
       /* telemetry never breaks a call */
@@ -236,7 +255,7 @@ export function createVoiceReplyClock(deps: VoiceReplyClockDeps): VoiceReplyCloc
       resolve('aborted', 'call_reset');
       turn = 0;
     },
-    utterance(seq, path, speechEndAt) {
+    utterance(seq, path, speechEndAt, speech) {
       resolve('aborted', 'next_utterance');
       turn += 1;
       const wall0 = wallNow();
@@ -244,7 +263,24 @@ export function createVoiceReplyClock(deps: VoiceReplyClockDeps): VoiceReplyCloc
       // The mic's end of speech is before the dispatch: measured the other way.
       const heard = typeof speechEndAt === 'number' ? offset(wall0, speechEndAt) : undefined;
       if (heard !== undefined) phases.speech_end_to_final_ms = heard;
-      const p: Pending = { seq, turn, path, t0: deps.now(), wall0, queued: false, failed: false, timers: [], phases, counts: {} };
+      // 261218 (T715): only when the split has the same end of speech.
+      const split =
+        heard !== undefined && speech && speech.speechEnd === speechEndAt
+          ? speechPhasesOf(speech, wall0)
+          : { phases: {}, counts: {} };
+      const p: Pending = {
+        seq,
+        turn,
+        path,
+        t0: deps.now(),
+        wall0,
+        queued: false,
+        failed: false,
+        timers: [],
+        phases,
+        counts: {},
+        speech: split,
+      };
       pending = p;
       later(p, giveUpMs, () => (p.queued || p.failed ? 'error' : 'silent'));
     },

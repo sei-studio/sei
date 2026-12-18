@@ -111,7 +111,13 @@ describe('voiceStt', () => {
   it('proxy path: raw wav body + Bearer JWT, no language pin, detection relayed', async () => {
     fetchSpy.mockResolvedValue(okText('hello', { language_code: 'fr', language_probability: 0.91 }));
     const res = await voiceStt({ pcm: pcm() });
-    expect(res).toEqual({ text: 'hello', languageCode: 'fr', languageProbability: 0.91 });
+    expect(res).toEqual({
+      text: 'hello',
+      languageCode: 'fr',
+      languageProbability: 0.91,
+      // 261218 (T715): main's side of the pass, telemetry only.
+      timing: { route: 'proxy', encodeMs: expect.any(Number), setupMs: expect.any(Number), upstreamMs: expect.any(Number), bytes: 44 + 8_000 * 2 },
+    });
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('https://api.sei.gg/stt/transcribe');
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer jwt-123');
@@ -133,7 +139,12 @@ describe('voiceStt', () => {
     mockResolveRoute.mockResolvedValue({ kind: 'direct', key: 'dev-key' });
     fetchSpy.mockResolvedValue(okText('hi there'));
     const res = await voiceStt({ pcm: pcm() });
-    expect(res).toEqual({ text: 'hi there', languageCode: 'en', languageProbability: 0.97 });
+    expect(res).toEqual({
+      text: 'hi there',
+      languageCode: 'en',
+      languageProbability: 0.97,
+      timing: expect.objectContaining({ route: 'direct', bytes: 44 + 8_000 * 2 }),
+    });
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('https://api.elevenlabs.io/v1/speech-to-text');
     expect((init.headers as Record<string, string>)['xi-api-key']).toBe('dev-key');
@@ -188,7 +199,7 @@ describe('voiceStt', () => {
   it('tolerates a proxy that strips the detection fields', async () => {
     fetchSpy.mockResolvedValue(new Response(JSON.stringify({ text: 'hey' }), { status: 200 }));
     const res = await voiceStt({ pcm: pcm() });
-    expect(res).toEqual({ text: 'hey' });
+    expect(res).toEqual({ text: 'hey', timing: expect.objectContaining({ route: 'proxy' }) });
   });
 
   it('signed out with no key → { unavailable, reason:"no-credentials" }, no network call', async () => {

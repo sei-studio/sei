@@ -23,6 +23,8 @@
  * timers so it can be tested.
  */
 
+import type { SpeechTiming } from './sttTiming';
+
 export const FILLER_HOLD_MS = 1_500;
 export const FILLER_HOLD_MAX_MS = 10_000;
 const FILLER_RECHECK_MS = 250;
@@ -44,6 +46,8 @@ export interface Span {
   t0: number;
   t1: number;
   speechEnd?: number;
+  /** 261218 (T715): telemetry, passed through (sttTiming.ts). */
+  timing?: SpeechTiming;
 }
 
 export interface FillerHold {

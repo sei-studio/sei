@@ -84,6 +84,7 @@ import { createInterruptStats } from '../voice/interruptStats';
 import { createFillerHold } from '../voice/fillerHold';
 import { createCutTracker } from '../voice/bargeCut';
 import { createVoiceReplyClock } from '../voice/replyClock';
+import type { SpeechTiming } from '../voice/sttTiming';
 import type { CallInterruptCounts } from '@shared/callInterrupts';
 import { sttPolicy } from '../voice/sttPolicy';
 import {
@@ -373,7 +374,14 @@ const replyClock = createVoiceReplyClock({
             `tick_received=${sample.tick_received_ms ?? '-'} llm_response=${sample.llm_response_ms ?? '-'} ` +
             `line_sent=${sample.line_sent_ms ?? '-'} images=${sample.image_count ?? '-'}/${sample.image_bytes_total ?? '-'}B ` +
             `tokens=${sample.input_tokens ?? '-'}+${sample.cache_read_tokens ?? '-'}cached/${sample.output_tokens ?? '-'}out`
-          : ` line_sent=${sample.line_sent_ms ?? '-'}`),
+          : ` line_sent=${sample.line_sent_ms ?? '-'}`) +
+        // 261218 (T715): where speech_end_to_final went (sttTiming.ts).
+        ` | endpoint=${sample.endpoint_wait_ms ?? '-'} stt_wait=${sample.stt_wait_ms ?? '-'} ` +
+        `hold=${sample.continue_hold_ms ?? '-'} gate=${sample.echo_gate_ms ?? '-'} filler=${sample.filler_hold_ms ?? '-'} ` +
+        `stt=${sample.stt_provider ?? '-'} req=${sample.stt_request_ms ?? '-'} lead=${sample.stt_eager_lead_ms ?? '-'} ` +
+        `local=${sample.stt_local_ms ?? '-'} cloud=${sample.stt_cloud_ms ?? '-'}` +
+        `(up=${sample.stt_cloud_upstream_ms ?? '-'} setup=${sample.stt_cloud_setup_ms ?? '-'}) ` +
+        `audio=${sample.stt_audio_ms ?? '-'}`,
     );
     try {
       sei.track('reply_latency', { ...sample });
@@ -1872,7 +1880,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
   /** A player utterance arrived (from the mic). Barge-in already cleared the
    * audio queue; here we supersede any running chain, mirror the line to the
    * non-responders for context, and kick off the responder's turn. */
-  function dispatchUserTurn(text: string, span?: { t0: number; t1: number; speechEnd?: number }): void {
+  function dispatchUserTurn(
+    text: string,
+    span?: { t0: number; t1: number; speechEnd?: number; timing?: SpeechTiming },
+  ): void {
     const parts = get().participants;
     if (!parts.length || get().status !== 'live') return;
     // 261112: the first utterance after a confirmed barge-in is the one that
@@ -1940,7 +1951,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // back over the push long after the send, and backseat's own loop owns
     // its reply), so those wait for the give-up timer.
     const inGame = parts.some(inGameNow);
-    replyClock.utterance(mySeq, inGame ? 'in_game' : capture ? 'backseat' : 'app', span?.speechEnd);
+    replyClock.utterance(mySeq, inGame ? 'in_game' : capture ? 'backseat' : 'app', span?.speechEnd, span?.timing);
     const directTurns: Promise<void>[] = [];
     for (const id of parts) {
       if (capture && id === sharingFor) {
@@ -2504,7 +2515,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           // 261127: a bare laughter tag; the arbiter keeps it only when the
           // clip had a voice in it (dictation.ts laughHasVoice).
           const audioEvent = (res as { audioEvent?: 'laugh' }).audioEvent;
-          return audioEvent === 'laugh' && text ? { text, audioEvent } : text;
+          // 261218 (T715): main's timing rides along for reply_latency only.
+          const timing = 'timing' in res ? res.timing : undefined;
+          if (audioEvent === 'laugh' && text) return { text, audioEvent, ...(timing ? { timing } : {}) };
+          return timing ? { text, timing } : text;
         } catch {
           return null; // transient — local covers this utterance, retry on the next
         }

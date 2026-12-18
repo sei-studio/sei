@@ -558,6 +558,21 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   player line (a tick with `mic`), matched on the turn tag
   (`takeLineTiming` in backseatService.ts); the renderer's two come from
   `sendUserTick`'s `onStage` into `replyClock.stage`.
+  End-of-speech split (261218, T715; every voice path, app, in_game and
+  backseat; DURATIONS, not offsets; `lib/voice/sttTiming.ts`): the
+  utterance carries a `SpeechTiming` from dictation.ts on its span.
+  `endpoint_wait_ms` (silence hang to the end-of-utterance decision) +
+  `stt_wait_ms` (transcript wait after it; 0 when an eager pass already
+  answered) + `continue_hold_ms` (slow-speaker hold) + `echo_gate_ms` +
+  `filler_hold_ms` (store filler hold and bookkeeping) add up exactly to
+  `speech_end_to_final_ms`; a stage never stamped is absent and the next
+  carries its time. Not summed: `stt_request_ms` (the raced pass),
+  `stt_eager_lead_ms` (sent this long before the endpoint), `stt_local_ms`,
+  `stt_cloud_ms`, main's `stt_cloud_encode_ms` / `stt_cloud_setup_ms` /
+  `stt_cloud_upstream_ms` (voice:stt `timing`), `stt_audio_ms`, counts
+  `stt_upload_bytes` and `stt_local_queued`, and `stt_provider`
+  (`STT_PROVIDERS` in shared/ipc.ts). A barge-committed turn has no
+  `speech_end_to_final_ms`, so no split either.
 - minecraft (bot, `brain/actionStats.js`, minecraft sessions only): a timed
   player line (`notePlayerChat`) to the say() or started world action that
   answers it (same events as the existing `reply_ms_total`, decision time,
