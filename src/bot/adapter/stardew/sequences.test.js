@@ -78,13 +78,15 @@ describe('sequence: a new season starts', () => {
 
   it('the first morning names the crops that died, and the chores line says who can clear them', () => {
     const o = { ...base(), season: 'summer', day: 1, weather: 'sunny', farm: { crops: 12, dryCrops: 0, readyCrops: 0, deadCrops: 12 } }
-    expect(morningText(o)).toBe(' On the farm this morning: 12 crops died with the change of season and need clearing before anything is planted there.')
+    expect(morningText(o)).toBe(' On the farm this morning: 12 crops died with the change of season and need clearing before anything is planted there (the player does that with a scythe; you cannot yet).')
+    expect(morningText(o, '0.1.4')).toBe(' On the farm this morning: 12 crops died with the change of season and need clearing before anything is planted there.')
     // Mod 0.1.3 has no verb for it (harvest answered "not ready yet").
     expect(farmChores(o, { modVersion: '0.1.3' })).toContain('12 dead crops on the farm (they will not grow back and you cannot clear them; the player cuts them with a scythe)')
     expect(farmChores(o, { modVersion: '0.1.4' })).toContain('12 dead crops on the farm (harvest scope "farm" clears them)')
     expect(composeSnapshot(o, { modVersion: '0.1.3' })).toMatch(/^chores: 12 dead crops/m)
     expect(describeAction('harvest', '0.1.4')).toMatch(/dead crop is cut and cleared/)
-    expect(describeAction('harvest', '0.1.3')).not.toMatch(/dead/)
+    expect(describeAction('harvest', '0.1.3')).toMatch(/dead crop stays in the ground: clearing it is the player's job/)
+    expect(describeAction('harvest', '0.1.4')).not.toMatch(/player's job/)
   })
 })
 
@@ -93,7 +95,7 @@ describe('sequence: a festival day', () => {
     expect(Object.keys(FESTIVALS)).toHaveLength(8)
     const note = calendarNote({ season: 'spring', day: 13 })
     expect(note).toMatch(/the Egg Festival is today in Town, 9 AM to 2 PM/)
-    expect(note).toMatch(/You cannot go in/)
+    expect(note).toMatch(/the game keeps companions outside, so if they ask you along, tell them you will wait outside/)
     expect(note).toMatch(/back on the farm at 10 PM/)
     expect(calendarNote({ season: 'summer', day: 28 })).toMatch(/Moonlight Jellies.*10 PM to midnight/)
     expect(calendarNote({ season: 'winter', day: 16 })).toMatch(/Night Market/)
@@ -176,10 +178,21 @@ describe('what she is told she cannot do', () => {
   it('names the jobs that are the player\'s, so she does not promise them', () => {
     for (const v of ['0.1.2', '0.1.3', '0.1.4']) {
       const text = capabilityParagraph(v)
-      expect(text).toMatch(/look after animals \(pet, milk, shear, feed\)/)
-      expect(text).toMatch(/donate to the community center or the museum/)
-      expect(text).toMatch(/ride the bus, the minecart or the boat/)
+      expect(text).toMatch(/looking after animals \(petting, milking, shearing, feeding\)/)
+      expect(text).toMatch(/donating to the community center or the museum/)
+      expect(text).toMatch(/riding the bus, the minecart or the boat/)
+      // T724: the limits that are a villager or a place, where she decides.
+      expect(text).toMatch(/talking with villagers and giving them gifts \(give\(\) hands things to the player only\)/)
+      expect(text).toMatch(/going into a festival/)
+      expect(text).toMatch(/Agreeing to one would be a promise you cannot keep/)
+      expect(text).not.toMatch(/\{player_jobs\}|\{handoff\}|\u2014/)
       expect(text).toMatch(/only by following the player there/)
     }
+    // Before mod 0.1.4 nothing she has clears a dead crop; from 0.1.4 harvest does.
+    expect(capabilityParagraph('0.1.3')).toMatch(/clearing dead crops \(the player cuts them with a scythe\)/)
+    expect(capabilityParagraph('0.1.4')).not.toMatch(/clearing dead crops/)
+    // give() and follow say their limit beside the tool itself.
+    expect(describeAction('give', '0.1.3')).toMatch(/It reaches the player only\. A gift for a villager is the player's to give/)
+    expect(describeAction('follow', '0.1.3')).toMatch(/festival is the one place it cannot take you/)
   })
 })

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { composeSnapshot, createSnapshotComposer, followLine, farmChores, hostActivity, forecastWord } from './observers/snapshot.js'
+import { composeSnapshot, createSnapshotComposer, followLine, farmChores, hostActivity, forecastWord, placeWords, overnightLine } from './observers/snapshot.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const obs = () => JSON.parse(readFileSync(path.join(HERE, 'fixtures', 'obs-farm.json'), 'utf8'))
@@ -11,21 +11,21 @@ describe('stardew snapshot composer', () => {
   it('renders the recorded farm observation as the snapshot text the brain expects', () => {
     const text = composeSnapshot(obs(), { pinUsername: 'Ouen', worldTag: '#1 Sunny Farm', lastActionResult: 'water: watered 12 crops' })
     expect(text).toContain('world: #1 Sunny Farm')
-    expect(text).toContain('location: Farm (farm)  pos: 62,18')
+    expect(text).toContain('location: Farm (farm)  your tile: [62,18]')
     expect(text).toContain('spring 3, year 1 (Wed)  time: 1:30 PM  weather: sunny')
     expect(text).toContain('energy: 210/270  health: 100/100  gold: 500g')
     expect(text).toContain('holding: Axe  watering can: 18/40')
     expect(text).toContain('inventory (9/36 slots): Axe, Hoe, Watering Can, Pickaxe, Scythe, Bamboo Pole, Rusty Sword, Parsnip Seeds x15, Leek x2')
-    expect(text).toContain('around you (8 tiles): crops 24 (12 dry, 1 ready), empty soil 6, twigs 3, weeds 9, stones 5, water @71,30')
-    expect(text).toContain('crops: Parsnip @60,20 2/5; Parsnip @61,20 dry 2/5; Cauliflower @59,21 READY')
-    expect(text).toContain('trees: #4 oak @70,12')
-    expect(text).toContain('machines: #8 Furnace READY @65,14')
-    expect(text).toContain('#1 Ouen (player, host) @63,18 (1 tiles)')
-    expect(text).toContain('#2 Green Slime (monster 24/24 hp) @50,10 (15 tiles)')
-    expect(text).toContain('#9 Marnie @55,22')
-    expect(text).toContain('ways out: #3 to BusStop @79,17')
+    expect(text).toContain('around you (8 tiles): crops 24 (12 dry, 1 ready), empty soil 6, twigs 3, weeds 9, stones 5, water (south-east of you) [71,30]')
+    expect(text).toContain('crops: Parsnip 2/5 (just south-west of you) [60,20]; Parsnip dry 2/5 (just south-west of you) [61,20]; Cauliflower READY (just south-west of you) [59,21]')
+    expect(text).toContain('trees: #4 oak (north-east of you) [70,12]')
+    expect(text).toContain('machines: #8 Furnace READY (just north-east of you) [65,14]')
+    expect(text).toContain('#1 Ouen (player, host) (next to you) [63,18]')
+    expect(text).toContain('#2 Green Slime (monster 24/24 hp) (north-west of you) [50,10]')
+    expect(text).toContain('#9 Marnie (villager) (south-west of you) [55,22]')
+    expect(text).toContain('ways out: #3 to BusStop (far east of you) [79,17]')
     expect(text).toContain('follow_target: Ouen')
-    expect(text).toContain('owner Ouen: @63,18 (1 tiles away)')
+    expect(text).toContain('owner Ouen: (next to you) [63,18]')
     expect(text).toContain('last_action_result: water: watered 12 crops')
     // Budget: the fixture is a busy farm and still well under ~1.2k tokens.
     expect(text.length).toBeLessThan(2400)
@@ -118,7 +118,7 @@ describe('stardew snapshot composer', () => {
       '12 dry crops on the farm (water() covers those within 20 tiles of you)',
       '1 crop ready to harvest on the farm (harvest() covers those within 20 tiles of you)',
       '#8 Furnace ready to empty (harvest with its #N)',
-      'the watering can is empty (water() a water tile to refill, nearest @71,30)',
+      'the watering can is empty (water() a water tile to refill, nearest [71,30])',
     ])
     expect(farmChores(null)).toEqual([])
     expect(farmChores({ farm: { dryCrops: 0, readyCrops: 0 } }, { modVersion: '0.1.3' })).toEqual([])
@@ -153,5 +153,72 @@ describe('stardew snapshot composer', () => {
     const before = composeSnapshot(obs(), {})
     expect(before).toContain('weather: sunny\n')
     expect(before).not.toMatch(/tomorrow|busy:/)
+  })
+
+  // T724 (261219): coordinates were read aloud in 27% of the neutral test's
+  // sessions. Every tile is in brackets the Targets rule calls tool-only, and
+  // each listed thing has words she can say instead.
+  it('prints tiles only in brackets, each with words for where it is', () => {
+    const text = composeSnapshot(obs(), { pinUsername: 'Ouen' })
+    expect(text).not.toMatch(/@\d+,\d+/)
+    expect(text).not.toMatch(/(^|[^\[\d])\d+,\d+(?![\d\]])/m)
+    expect(text).toMatch(/^tiles: the numbers in square brackets are map tiles for your tool calls\. The player never sees them/m)
+    // Every bracketed tile on a list line has its words right before it.
+    for (const line of text.split('\n').filter((l) => /^\s+(crops|trees|rocks|forage|chests|machines|#\d)/.test(l))) {
+      for (const m of line.matchAll(/\[(\d+),(\d+)\]/g)) {
+        expect(line.slice(0, m.index)).toMatch(/\((next to you|(just |far )?(north|south)?-?(east|west)? ?of you)\) $/)
+      }
+    }
+  })
+
+  it('turns a tile into words relative to her', () => {
+    const me = { x: 10, y: 10 }
+    expect(placeWords(11, 10, me)).toBe('next to you')
+    expect(placeWords(13, 10, me)).toBe('just east of you')
+    expect(placeWords(10, 6, me)).toBe('just north of you')
+    expect(placeWords(18, 3, me)).toBe('north-east of you')
+    expect(placeWords(-20, 12, me)).toBe('far west of you')
+    expect(placeWords(5, 15, me)).toBe('south-west of you')
+    expect(placeWords(5, 15, null)).toBe('')
+  })
+
+  it('marks villagers as the player\'s to talk with and gift, where she reads their names', () => {
+    expect(composeSnapshot(obs(), {})).toMatch(/^nearby entities \(villagers are the player's to talk with and give gifts to; you can walk up and stand with one\):$/m)
+    const o = obs()
+    o.entities = o.entities.filter((e) => e.kind !== 'villager')
+    expect(composeSnapshot(o, {})).toMatch(/^nearby entities:$/m)
+  })
+
+  it('frames the farm chores as for later while she is out with the player', () => {
+    const o = obs()
+    o.farm = { crops: 24, dryCrops: 12, readyCrops: 1, deadCrops: 0 }
+    expect(composeSnapshot(o, { modVersion: '0.1.3' })).toMatch(/^chores: 12 dry crops on the farm \(water scope "farm"\)/m)
+    // In town with the player beside her, nobody asked: still for later.
+    const town = { ...o, location: 'Town', locationKind: 'outdoors' }
+    const t1 = composeSnapshot(town, { modVersion: '0.1.3' })
+    expect(t1).toMatch(/^farm chores for when you are back home \(you are out with the player now\): 12 dry crops on the farm; 1 crop ready/m)
+    expect(t1).not.toMatch(/scope "farm"/)
+    // In town on her own (the player is home): the hints stay.
+    const alone = { ...town, player: { ...o.player, location: 'Farm', sameLocation: false } }
+    expect(composeSnapshot(alone, { modVersion: '0.1.3' })).toMatch(/^chores: 12 dry crops on the farm \(water scope "farm"\)/m)
+    // Asked along and a map behind them: for later too.
+    expect(composeSnapshot(alone, { modVersion: '0.1.3', askedAlong: 'Ouen' })).toMatch(/^farm chores for when you are back home/m)
+    expect(composeSnapshot({ ...town, follow: 'Ouen' }, { askedAlong: 'Ouen' })).toMatch(/^follow_target: Ouen \(Ouen asked you to come along\./m)
+    expect(composeSnapshot({ ...town, follow: 'Ouen' }, {})).toMatch(/^follow_target: Ouen$/m)
+  })
+
+  it('says what the gold did overnight, through the morning only', () => {
+    expect(overnightLine({ player: 620, own: 500 }, { player: 558, own: 500 })).toBe("the player's gold went from 620g last night to 558g this morning (62g less)")
+    expect(overnightLine({ player: 620, own: 500 }, { player: 620, own: 500 })).toBe(null)
+    expect(overnightLine({ player: 100, own: 500 }, { player: 310, own: 450 })).toBe("the player's gold went from 100g last night to 310g this morning (210g more); your gold went from 500g to 450g (50g less)")
+    let cur = { ...obs(), season: 'spring', day: 5, time: 2550, host: { name: 'Ouen', money: 620 } }
+    const c = createSnapshotComposer({ getObs: () => cur })
+    expect(c.next()).not.toMatch(/^overnight:/m)
+    cur = { ...cur, day: 6, time: 600, host: { name: 'Ouen', money: 558 } }
+    expect(c.next()).toMatch(/^overnight: the player's gold went from 620g last night to 558g this morning \(62g less\)$/m)
+    cur = { ...cur, time: 1130 }
+    expect(c.next()).toMatch(/^overnight:/m)
+    cur = { ...cur, time: 1200 }
+    expect(c.next()).not.toMatch(/^overnight:/m)
   })
 })
