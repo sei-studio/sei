@@ -14,6 +14,7 @@ import { readFile, writeFile, access, mkdir, unlink, rename } from 'node:fs/prom
 import path from 'node:path';
 import { paths, getActiveScope, SCOPE_LOCAL } from './paths';
 import { loadConfig, updateConfig } from './configStore';
+import type { UserConfig } from '../shared/characterSchema';
 
 /**
  * Persist plaintext API key encrypted by OS keychain.
@@ -240,10 +241,11 @@ async function writeCloudDefault(scope: string): Promise<void> {
  * user explicitly chose the backend (`ai_backend_kind_source === 'user'`,
  * 260703) — an explicit BYOK pick must survive every launch, key or no key.
  */
-export async function ensureCloudDefaultForSignedIn(): Promise<void> {
+export async function ensureCloudDefaultForSignedIn(preloaded?: UserConfig): Promise<void> {
   const scope = getActiveScope();
   if (scope === SCOPE_LOCAL) return; // signed out → keep local
-  const cfg = await loadConfig();
+  // T723: the boot passes the config it read once (bootMigrations.ts).
+  const cfg = preloaded ?? (await loadConfig());
   if ((cfg.ai_backend_kind ?? 'local') !== 'local') return; // already cloud-proxy
   if (cfg.ai_backend_kind_source === 'user') return; // explicit choice — never override it
   if (await hasApiKey()) return; // a real BYOK choice — never override it

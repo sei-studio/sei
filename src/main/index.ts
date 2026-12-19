@@ -111,7 +111,7 @@ import { handOffRepairAtLaunch, takeRepairReports } from './velopackRepair';
 import { initNotices, refreshNotices } from './notices';
 import { installPopupFrameGuards } from './popupFrameGuards';
 import { createSkinServer, SKIN_SERVER_DEV_PORT } from './skinServer';
-import { runFirstLaunchMigration, runUuidRenameMigration, runDefaultsToWorldMigration } from './migration';
+import { runBootMigrations } from './bootMigrations';
 import { safeStorageBackendKind } from './apiKeyStore';
 import { loadWizardState, saveWizardState } from './wizardStateStore';
 import { registerPortraitScheme, registerPortraitProtocol } from './portraitProtocol';
@@ -1358,74 +1358,20 @@ async function bootstrap(): Promise<void> {
     markProfileScopeReady();
   }
 
-  // 0b. One-shot global→profile partition. Relocates a pre-existing install's
-  //     global per-account data (config, characters, skins, portraits, memory,
-  //     api key, sync queue, trackers) into the scope set above. Idempotent via
-  //     profiles-partitioned.json. MUST run BEFORE the legacy migrations and
-  //     default-seeding below so they operate on the profile-scoped layout.
-  try {
-    const { migrateGlobalToProfile } = await import('./profile/partitionMigration');
-    await migrateGlobalToProfile();
-  } catch (err) {
-    logger.warn(`partition migration failed: ${(err as Error).message}`);
-  }
-
-  // 1. Migration before any character is summoned (D-10)
-  try { await runFirstLaunchMigration(); }
-  catch (err) { logger.warn(`migration failed: ${(err as Error).message}`); }
-
-  // 1a. Slug→UUID rename (Phase 11 D-23). Idempotent via
-  //     <userData>/migration-uuid-rename.json. MUST run BEFORE botSupervisor
-  //     is wired (Pitfall 7: rename mid-summon would corrupt skinServer
-  //     state) and BEFORE any cloud-mirror call could fire (Plan 11-07/08
-  //     gate on isCloudWriteAllowed()). Runs AFTER runFirstLaunchMigration
-  //     so a migrated sui/lyra/clawd carries its new UUID downstream into
-  //     the seed step.
-  try { await runUuidRenameMigration(); }
-  catch (err) { logger.warn(`uuid-rename migration failed: ${(err as Error).message}`); }
-
-  // 1b. 260707: sui/lyra/marv ship NO bundle baseline. They are ordinary
-  // user-owned public World characters, delivered like any other public
-  // character (World tab + cache-on-demand from their cloud rows). Fresh
-  // installs hold no local copy at all; the only local-copy population left is
-  // pre-0.4 installs that once seeded `is_default:true` copies.
-  //
-  // 1b-1. Convert any leftover local `is_default` copy of the three into the
-  // normal owned/public World shape (is_default:false, owner =
-  // DEFAULT_CHARACTERS_OWNER, kind:'custom', cloud_updated_at:null). After the
-  // flip, cache-on-demand's refreshFromCloud pulls the authoritative persona /
-  // portrait / skin from the cloud row on next open — no bundle re-assert
-  // needed. Idempotent (state-gated heal + config.defaults_to_world_migrated);
-  // a no-op on a fresh install that has no is_default files.
-  try { await runDefaultsToWorldMigration(); }
-  catch (err) { logger.warn(`defaults→world migration failed: ${(err as Error).message}`); }
-
-  // 1b-4. First-launch UI language detection (260816, china-compat): a
-  // Chinese system locale switches the UI to zh, once, only while the user
-  // has never chosen a language. See localeDetect.ts for the exact rule.
+  // 0b-1b. The one-shot data migrations and self-heals (partition move,
+  //        legacy persona, slug→UUID rename, defaults→World heal, UI
+  //        language, cloud default, playtime backfill), in that order, each
+  //        failure logged and the next step still run: bootMigrations.ts.
+  //        T723: they share one config read and the heal reads only the
+  //        three shipped characters, so a profile with nothing to migrate
+  //        passes through cheaply; data_migrations stamps the end of them.
   {
-    const { applyLocaleDetection } = await import('./localeDetect');
-    await applyLocaleDetection();
+    const { stepsMs, configShared } = await runBootMigrations({ warn: (m) => logger.warn(m) });
+    markStartup('data_migrations');
+    logger.info(
+      `boot migrations: ${Object.entries(stepsMs).map(([k, v]) => `${k}=${v}`).join(' ')}${configShared ? '' : ' (config read per step)'}`,
+    );
   }
-
-  // 1b-3. Cloud-default self-heal. The signed-in→cloud default is written on the
-  // sign-in TRANSITION only; a session-restore launch re-points the scope at
-  // boot, so that transition never re-fires and a profile stuck on the schema
-  // default 'local' (e.g. last signed in on a build predating the default) would
-  // keep showing BYOK. Flip a signed-in, key-less 'local' profile to cloud-proxy
-  // here. No-op for signed-out, already-cloud, or genuine BYOK (key present).
-  try { const { ensureCloudDefaultForSignedIn } = await import('./apiKeyStore'); await ensureCloudDefaultForSignedIn(); }
-  catch (err) { logger.warn(`ensureCloudDefaultForSignedIn failed: ${(err as Error).message}`); }
-
-  // 1b-2. One-time backfill of the profile-wide cumulative playtime total from
-  // existing characters' playtime_ms (so historical time shows in the UsageBar
-  // tooltip). Idempotent via the `total_playtime_backfilled` config flag. Runs
-  // after seeding (characters exist) and before botSupervisor is wired so no
-  // session can race the read-modify-write.
-  try {
-    const { backfillTotalPlaytimeOnce } = await import('./configStore');
-    await backfillTotalPlaytimeOnce();
-  } catch (err) { logger.warn(`playtime backfill failed: ${(err as Error).message}`); }
 
   // 1c. Start the loopback skin HTTP server BEFORE any bot is
   // summoned — the bot supervisor passes the baseUrl into the bot init payload

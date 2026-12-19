@@ -18,7 +18,7 @@ import path from 'node:path';
 import { app } from 'electron';
 import { saveCharacter } from './characterStore';
 import { paths } from './paths';
-import type { Character } from '../shared/characterSchema';
+import type { Character, UserConfig } from '../shared/characterSchema';
 import { DEFAULT_CHARACTER_UUIDS, DEFAULT_CHARACTERS_OWNER } from './defaultCharacters';
 import { atomicWrite } from '../bot/brain/storage/atomicWrite.js';
 import { withFileLock } from '../bot/brain/storage/fileLock.js';
@@ -167,9 +167,11 @@ export async function runFirstLaunchMigration(
 // just flips the marker — no re-seeding.
 // ──────────────────────────────────────────────────────────────────────────
 
-export async function runAddedDefaultsBackfill(): Promise<void> {
+export async function runAddedDefaultsBackfill(preloaded?: UserConfig): Promise<void> {
   const { loadConfig, updateConfig } = await import('./configStore');
-  const config = await loadConfig();
+  // T723: the boot sequence passes the config it read once (bootMigrations.ts)
+  // for this gate; the write below re-checks the flag under the lock.
+  const config = preloaded ?? (await loadConfig());
   // One-shot gate: already backfilled → no-op.
   if (config.added_defaults_backfilled) return;
 
@@ -218,24 +220,26 @@ export async function runAddedDefaultsBackfill(): Promise<void> {
 //
 // Fresh installs have no local is_default copies → the migration touches nothing
 // and just flips the marker. Idempotency + "runs once" gated by
-// config.defaults_to_world_migrated. A transient listCharacters failure leaves
+// config.defaults_to_world_migrated. A failure to read the local copies leaves
 // the marker unset so the next boot retries rather than stranding the defaults.
 // ──────────────────────────────────────────────────────────────────────────
 
-export async function runDefaultsToWorldMigration(): Promise<void> {
+export async function runDefaultsToWorldMigration(preloaded?: UserConfig): Promise<void> {
   const { loadConfig, updateConfig } = await import('./configStore');
-  const { listCharacters, saveCharacterRaw } = await import('./characterStore');
+  const { saveCharacterRaw } = await import('./characterStore');
   const defaultIds = new Set<string>(Object.values(DEFAULT_CHARACTER_UUIDS));
-  const config = await loadConfig();
+  // T723: the boot sequence passes the config it read once (bootMigrations.ts);
+  // only the one-shot marker is read from it and the write re-checks it.
+  const config = preloaded ?? (await loadConfig());
 
-  let chars;
+  let chars: Character[];
   try {
-    chars = await listCharacters();
+    chars = await loadLocalDefaultCopies([...defaultIds]);
   } catch (err) {
     // Transient read failure: bail so the next boot retries rather than
     // permanently freezing the defaults in the old model.
     logger.warn(
-      `defaults→world migration: listCharacters failed, will retry next boot: ${(err as Error).message}`,
+      `defaults→world migration: reading the local default copies failed, will retry next boot: ${(err as Error).message}`,
     );
     return;
   }
@@ -336,6 +340,32 @@ export async function runDefaultsToWorldMigration(): Promise<void> {
 // BEFORE botSupervisor is wired (Pitfall 7) — see src/main/index.ts.
 // ──────────────────────────────────────────────────────────────────────────
 
+/**
+ * T723 (launch speed): the local copies of the three shipped characters, read
+ * straight from `characters/<uuid>.json` in parallel. The heal above used to
+ * list the whole library (every character file, one after the other) on every
+ * launch to find these three. The set is the same: listCharacters returns
+ * each indexed id that parses plus each parseable stray file, so any parseable
+ * file of a default id; a file that fails to load is skipped (logged) there
+ * and here. listCharacters' own repairs (re-indexing strays, purging
+ * legacy-shape files) still run on its first call, the renderer's library
+ * load.
+ */
+async function loadLocalDefaultCopies(ids: readonly string[]): Promise<Character[]> {
+  const { getCharacter } = await import('./characterStore');
+  const read = await Promise.all(
+    ids.map(async (id) => {
+      try {
+        return await getCharacter(id);
+      } catch (err) {
+        logger.warn(`characters/${id}.json failed to load: ${(err as Error).message}`);
+        return null;
+      }
+    }),
+  );
+  return read.filter((c): c is Character => c !== null);
+}
+
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATA_URL_RE = /^data:image\/(png|jpe?g|webp);base64,/i;
 
@@ -373,7 +403,7 @@ async function writeMigrationManifest(data: UuidRenameManifest): Promise<void> {
  * completed; a hard error mid-loop throws (manifest stays absent, next
  * launch retries).
  */
-export async function runUuidRenameMigration(): Promise<void> {
+export async function runUuidRenameMigration(opts: { config?: UserConfig } = {}): Promise<void> {
   const log = {
     info: (m: string) => console.log(`[sei] uuid-rename: ${m}`),
     warn: (m: string) => console.warn(`[sei] uuid-rename: ${m}`),
@@ -383,7 +413,7 @@ export async function runUuidRenameMigration(): Promise<void> {
   // rename but STILL run the added_default_ids backfill — those users need their
   // seeded Home defaults kept, and their character ids are already UUIDs.
   if (await fileExists(paths.migrationManifestPath())) {
-    await runAddedDefaultsBackfill();
+    await runAddedDefaultsBackfill(opts.config);
     return;
   }
 
@@ -537,6 +567,7 @@ export async function runUuidRenameMigration(): Promise<void> {
   log.info(`completed: ${manifest.length} entries`);
 
   // Backfill Home defaults AFTER the rename so is_default ids are UUIDs (a
-  // user jumping straight from the slug era to procgen in one update).
-  await runAddedDefaultsBackfill();
+  // user jumping straight from the slug era to procgen in one update). The
+  // boot's config snapshot still holds: the rename never writes config.json.
+  await runAddedDefaultsBackfill(opts.config);
 }

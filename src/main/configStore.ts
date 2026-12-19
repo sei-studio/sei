@@ -1005,8 +1005,10 @@ export async function addPlaytimeMs(deltaMs: number): Promise<void> {
  * BEFORE any session can fire. If listing characters fails, the flag is left
  * unset so the next launch retries (no partial backfill committed).
  */
-export async function backfillTotalPlaytimeOnce(): Promise<void> {
-  const cfg = await loadConfig();
+export async function backfillTotalPlaytimeOnce(preloaded?: UserConfig): Promise<void> {
+  // T723: the boot passes the config it read once (bootMigrations.ts); the
+  // write below re-checks the flag under the lock.
+  const cfg = preloaded ?? (await loadConfig());
   if (cfg.total_playtime_backfilled) return;
   let sum = 0;
   try {

@@ -90,6 +90,12 @@ export type StartupPhase =
    * window_created.
    */
   | 'system_proxy'
+  /**
+   * 261219 (T723): the one-shot data migrations and self-heals finished
+   * (bootMigrations.ts). From scope is those alone; up to migrations is the
+   * skin server start and its port-drift check.
+   */
+  | 'data_migrations'
   /** One-shot migrations and the other pre-window setup finished. */
   | 'migrations'
   /**

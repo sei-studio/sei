@@ -21,6 +21,7 @@
  */
 import { app } from 'electron';
 import { loadConfig, updateConfig } from './configStore';
+import type { UserConfig } from '../shared/characterSchema';
 import { uiLanguageForLocale, type UiLanguage } from '../shared/uiLanguage';
 
 /** Pure decision: the ui_language this launch should write, or null for none. */
@@ -33,9 +34,10 @@ export function detectUiLanguage(
 }
 
 /** Boot step: detect and persist. Best-effort, never throws. */
-export async function applyLocaleDetection(): Promise<void> {
+export async function applyLocaleDetection(preloaded?: UserConfig): Promise<void> {
   try {
-    const cfg = await loadConfig();
+    // T723: the boot passes the config it read once (bootMigrations.ts).
+    const cfg = preloaded ?? (await loadConfig());
     // getPreferredSystemLanguages() reflects the OS-level ordered list;
     // app.getLocale() is Chromium's resolved single locale and serves as the
     // fallback on platforms where the list comes back empty.
