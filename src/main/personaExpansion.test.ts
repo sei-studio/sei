@@ -10,6 +10,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+  normalizePersonaDashes,
   buildExpansionUserMessage,
   expandPersona,
   computeExpansionProgress,
@@ -229,5 +230,24 @@ describe('computeExpansionProgress', () => {
     expect(p.section).toBe('Values & needs');
     expect(p.fraction).toBeLessThanOrEqual(0.97);
     expect(p.fraction).toBeGreaterThan(0.8);
+  });
+});
+
+describe('normalizePersonaDashes', () => {
+  it('turns an unspaced em dash into a comma pause, not a joined word', () => {
+    expect(normalizePersonaDashes('She fell\u2014with exacting care.')).toBe('She fell, with exacting care.');
+    expect(normalizePersonaDashes('a measurer \u2014 you size people up')).toBe('a measurer, you size people up');
+  });
+  it('keeps number ranges as hyphens', () => {
+    expect(normalizePersonaDashes('3\u20135 cups, 10 \u2013 12 years')).toBe('3-5 cups, 10-12 years');
+  });
+  it('keeps line-opening dashes as bullets and never joins lines', () => {
+    expect(normalizePersonaDashes('Likes:\n\u2014 tea\n  \u2013 rain')).toBe('Likes:\n- tea\n  - rain');
+  });
+  it('drops the comma before closing punctuation', () => {
+    expect(normalizePersonaDashes('She waits\u2014.')).toBe('She waits.');
+  });
+  it('leaves text without dashes alone', () => {
+    expect(normalizePersonaDashes('Plain text - with a hyphen.')).toBe('Plain text - with a hyphen.');
   });
 });

@@ -160,6 +160,21 @@ export interface ExpandPersonaResult {
  *  for it) and return the persona text without it. The parsed level is
  *  legacy — see ExpandPersonaResult.proactiveness. */
 const PROACTIVENESS_WORD_TO_LEVEL: Record<string, number> = { passive: 0, reactive: 1, agentic: 2 };
+/**
+ * Replace em/en-dashes in generated persona text without gluing words
+ * together. A bare hyphen turned "fell<em dash>with care" into "fell-with care",
+ * which reads as one made-up word. Number ranges keep a hyphen ("3-5"),
+ * a dash opening a line becomes a "- " bullet, and every other dash becomes
+ * a comma pause ("fell, with care").
+ */
+export function normalizePersonaDashes(text: string): string {
+  return text
+    .replace(/^([ \t]*)[—–][ \t]*/gm, '$1- ')
+    .replace(/(\d)[ \t]*[—–][ \t]*(?=\d)/g, '$1-')
+    .replace(/[ \t]*[—–]+[ \t]*/g, ', ')
+    .replace(/, ([.,;:!?])/g, '$1');
+}
+
 export function parseProactivenessLine(text: string): { level: number; body: string } {
   const m = text.match(/^\s*PROACTIVENESS:\s*(passive|reactive|agentic)\b[^\n]*\n?/im);
   if (!m) return { level: 1, body: text };
@@ -553,8 +568,8 @@ export async function expandPersona(input: ExpandPersonaInput): Promise<ExpandPe
   const { level: proactiveness, body: rawBody } = parseProactivenessLine(text);
   // Hard-drop em/en-dashes from the shipped persona, independent of model
   // compliance. The bot mirrors this prompt's register, so a stray dash here
-  // teaches it to use them; normalize to a plain hyphen.
-  const body = rawBody.replace(/[—–]/g, '-');
+  // teaches it to use them.
+  const body = normalizePersonaDashes(rawBody);
   // Validate the four required sections are present via tolerant regex.
   const missing = REQUIRED_SECTION_HEADERS.filter(h => !h.re.test(body)).map(h => h.name);
   if (missing.length > 0) {
