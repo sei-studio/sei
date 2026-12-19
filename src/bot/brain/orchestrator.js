@@ -6013,7 +6013,7 @@ function maybeWarnByteCap(loop, warned) {
         // an own-key answer, even if cloudMode were missing.
         const llmKind = config.llm?.provider ?? 'anthropic'
         const proxyWall = err?.error?.error === 'payment_required' || err?.error?.type === 'payment_required'
-        if (err && !config.anthropic?.cloudMode && !proxyWall && llmKind !== 'chatgpt' && llmKind !== 'ollama' && byokQuotaVerdict(err) === 'hard') {
+        if (err && !config.anthropic?.cloudMode && !proxyWall && llmKind !== 'chatgpt' && llmKind !== 'ollama' && byokQuotaVerdict(err, llmKind) === 'hard') {
           _halted = true
           const quotaErr = byokQuotaError(llmKind)
           logger.warn?.(`[sei/orch] ${quotaErr.message} (stopping the session)`)

@@ -33,7 +33,12 @@ export const BYOK_QUOTA_CODE = 'BYOK_QUOTA'
 
 // Wording that means the account cannot pay for more requests right now.
 const HARD_RE =
-  /insufficient_quota|credit balance|requires more credits|insufficient[ _](credits?|balance|funds)|out of credits|billing[ _]hard[ _]limit|payment[ _]required|limit: 0\b|perday/
+  /insufficient_quota|credit balance|requires more credits|insufficient[ _](credits?|balance|funds)|out of credits|billing[ _]hard[ _]limit|limit: 0\b|perday/
+// The Sei proxy's own answers: the credit wall (402 {"type":"error","error":
+// {"type":"payment_required"}} or {"error":"payment_required"}) and its rate
+// gate ({"error":"rate_limited","kind":...}). Never an own-key answer, even
+// if one ever reached a BYOK-wrapped provider.
+const SEI_PROXY_RE = /"type":"payment_required"|"error":"payment_required"|"error":"rate_limited"|"kind":"(daily_dollar|itpm|weekly|period)"/
 // Wording that means a quota or billing limit, possibly a short-window one.
 const SOFT_RE = /exceeded your current quota|check your plan and billing|billing details|quota exceeded|exceeded[^|]{0,40}quota/
 // A region refusal can mention billing ("enable billing ... not available in
@@ -96,9 +101,12 @@ function statusOf(err, text) {
  * plain rate limit, an auth error, an abort, a network failure, ...).
  * Only meaningful in local / BYOK mode.
  * @param {unknown} err  an Error, an SDK error, or a bare error string
+ * @param {string | null} [kind]  provider kind, when known. Anthropic itself
+ *   never answers 402 (its billing answer is a 400 "credit balance is too
+ *   low"), so for 'anthropic' a bare 402 is not read as an own-key quota.
  * @returns {'hard' | 'soft' | null}
  */
-export function byokQuotaVerdict(err) {
+export function byokQuotaVerdict(err, kind = null) {
   if (err == null) return null
   const text = typeof err === 'string' ? err.toLowerCase() : errorText(err)
   if (!text) return null
@@ -107,11 +115,14 @@ export function byokQuotaVerdict(err) {
   const name = typeof e?.name === 'string' ? e.name : ''
   if (name === 'AbortError' || name === 'APIUserAbortError' || /\babort/.test(text)) return null
   if (REGION_RE.test(text)) return null
+  if (SEI_PROXY_RE.test(text.replace(/\s+/g, ''))) return null
+  const e2 = asObj(e?.error)
+  if (e2 && (e2.error === 'payment_required' || e2.type === 'payment_required' || e2.error === 'rate_limited')) return null
   const status = statusOf(err, text)
   // A server error that happens to mention billing is still a server error.
   if (status != null && status >= 500) return null
-  if (status === 402) return 'hard'
   if (HARD_RE.test(text)) return 'hard'
+  if (status === 402 && kind !== 'anthropic') return 'hard'
   if (SOFT_RE.test(text)) return 'soft'
   return null
 }
@@ -120,9 +131,10 @@ export function byokQuotaVerdict(err) {
  * True when a provider refused the call because the player's own key is out
  * of quota or credits (either verdict).
  * @param {unknown} err
+ * @param {string | null} [kind]
  */
-export function isByokQuotaError(err) {
-  return byokQuotaVerdict(err) !== null
+export function isByokQuotaError(err, kind = null) {
+  return byokQuotaVerdict(err, kind) !== null
 }
 
 /**

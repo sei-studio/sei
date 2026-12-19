@@ -15,13 +15,14 @@ vi.mock('electron', () => ({
   safeStorage: { isEncryptionAvailable: () => false, encryptString: () => Buffer.alloc(0), decryptString: () => '' },
 }));
 
-const backend = { kind: 'local' as 'local' | 'cloud-proxy' };
-vi.mock('./apiKeyStore', async (orig) => ({
-  ...(await orig<typeof import('./apiKeyStore')>()),
-  getAiBackendKind: async () => backend.kind,
+const sdk = vi.hoisted(() => ({ backend: 'local' as 'local' | 'cloud-proxy' | undefined }));
+vi.mock('./chat/sdk', async (orig) => ({
+  ...(await orig<typeof import('./chat/sdk')>()),
+  buildChatSdk: async () => ({ client: { messages: { create: async () => ({}) } }, model: 'm', backend: sdk.backend }),
 }));
 
 const { withProviderRefusals } = await import('./llm/index');
+const { createAnthropicProvider } = await import('./llm/anthropic');
 const { typedError } = await import('./llm/listModels');
 const { surfaceErrorClass } = await import('./surfaceErrorClass');
 const { createOpenAICompatProvider } = await import('./llm/openaiCompat');
@@ -48,9 +49,9 @@ async function errorOf(p: Promise<unknown>): Promise<unknown> {
   throw new Error('expected a rejection');
 }
 
-function failing(kind: string, err: unknown): LlmProvider {
+function failing(kind: string, err: unknown, backend: 'local' | 'cloud-proxy' = 'local'): LlmProvider {
   return {
-    backend: 'local',
+    backend,
     kind,
     model: 'm',
     vision: 'unknown',
@@ -87,7 +88,7 @@ const GEMINI_QUOTA = {
 };
 
 beforeEach(() => {
-  backend.kind = 'local';
+  sdk.backend = 'local';
 });
 
 describe('byok_quota: own-key quota refusals (T727)', () => {
@@ -152,14 +153,41 @@ describe('byok_quota: own-key quota refusals (T727)', () => {
 
   it('a Sei cloud 402 is never relabelled: it stays payment_required', async () => {
     // The cloud provider is not wrapped at all (buildLlmProvider).
-    const cloud402 = sdkErr(402, { error: 'payment_required' });
+    const cloud402 = sdkErr(402, { type: 'error', error: { type: 'payment_required' } });
     expect(surfaceErrorClass(cloud402)).toBe('payment_required');
-    // And the Anthropic wrapper passes it through if the backend flipped to
-    // cloud between building the provider and the call.
-    backend.kind = 'cloud-proxy';
-    const passed = await errorOf(withProviderRefusals('anthropic', failing('anthropic', cloud402)).call(params as never));
-    expect(passed).toBe(cloud402);
-    expect(surfaceErrorClass(passed)).toBe('payment_required');
+    // Even behind the BYOK wrapper (a provider labelled local), the proxy's
+    // own 402 shapes and an Anthropic bare 402 are never an own-key quota.
+    for (const err of [
+      cloud402,
+      sdkErr(402, { error: 'payment_required' }),
+      Object.assign(new Error('402 {"type":"error","error":{"type":"payment_required"}}'), { status: 402 }),
+      Object.assign(new Error('402 status code (no body)'), { status: 402 }),
+    ]) {
+      const passed = await errorOf(withProviderRefusals('anthropic', failing('anthropic', err)).call(params as never));
+      expect(passed).toBe(err);
+      expect(surfaceErrorClass(passed)).toBe('payment_required');
+    }
+  });
+
+  it('a provider whose client is the Sei proxy is never wrapped, whatever it answers', async () => {
+    // Wording that WOULD be an own-key quota on a local client.
+    const credit = sdkErr(400, {
+      type: 'error',
+      error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API.' },
+    });
+    const cloudProvider = failing('anthropic', credit, 'cloud-proxy');
+    expect(withProviderRefusals('anthropic', cloudProvider)).toBe(cloudProvider);
+    await expect(withProviderRefusals('anthropic', cloudProvider).call(params as never)).rejects.toBe(credit);
+  });
+
+  it('the Anthropic provider carries the backend of the client actually built', async () => {
+    sdk.backend = 'cloud-proxy';
+    // Built for 'local', but the config read inside buildChatSdk said cloud.
+    expect((await createAnthropicProvider('local')).backend).toBe('cloud-proxy');
+    sdk.backend = 'local';
+    expect((await createAnthropicProvider('local')).backend).toBe('local');
+    sdk.backend = undefined;
+    expect((await createAnthropicProvider('cloud-proxy')).backend).toBe('cloud-proxy');
   });
 
   it('ChatGPT-plan and Ollama answers keep their own handling', async () => {

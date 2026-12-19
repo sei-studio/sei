@@ -14,7 +14,7 @@
  *     whatever provider is selected (Settings wipes it on provider switch).
  */
 import { isProviderRegionRefusal, providerRegionError } from '../../bot/brain/llm/regionRefusal.js';
-import { byokQuotaError, isByokQuotaError } from '../../bot/brain/llm/quotaRefusal.js';
+import { byokQuotaError, byokQuotaVerdict } from '../../bot/brain/llm/quotaRefusal.js';
 import {
   COMPANION_MODEL,
   DEFAULT_MODELS,
@@ -108,6 +108,12 @@ export async function buildLocalProviderFor(
  * wrapped, so a Sei cloud 402 stays `payment_required` and keeps its popup.
  */
 export function withProviderRefusals(kind: ProviderKind, provider: LlmProvider): LlmProvider {
+  // A provider whose client talks to the Sei proxy is passed through whole:
+  // its answers are Sei's (credit wall, rate gate, persona refusal), never a
+  // provider's. buildLlmProvider does not wrap the cloud provider at all; this
+  // also covers an Anthropic provider built for 'local' whose SDK came back
+  // as the proxy client (a cloud switch between the two config reads).
+  if (provider.backend === 'cloud-proxy') return provider;
   const call = provider.call.bind(provider);
   const quotaApplies = kind !== 'chatgpt' && kind !== 'ollama';
   return {
@@ -117,13 +123,7 @@ export function withProviderRefusals(kind: ProviderKind, provider: LlmProvider):
         return await call(params);
       } catch (err) {
         if (isProviderRegionRefusal(err)) throw providerRegionError(kind, err);
-        if (quotaApplies && isByokQuotaError(err)) {
-          // The Anthropic provider resolves its backend when it is built; a
-          // cloud switch in that gap would hand us the proxy's 402. Never
-          // relabel a cloud answer.
-          if (kind === 'anthropic' && (await getAiBackendKind().catch(() => 'local')) === 'cloud-proxy') throw err;
-          throw byokQuotaError(kind, err);
-        }
+        if (quotaApplies && byokQuotaVerdict(err, kind) !== null) throw byokQuotaError(kind, err);
         throw err;
       }
     },

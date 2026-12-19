@@ -55,6 +55,11 @@ stays in Settings > Account because it is an account setting).
   Reconnecting retry), and in the thread for backseat (a transient `notice`
   row). The game bot stops with ErrorClass `BYOK_QUOTA` only on a `hard`
   verdict: a Gemini quota 429 without `limit: 0` may be a per-minute limit.
+  A Sei cloud answer is never tagged: the cloud provider is not wrapped, a
+  provider whose client is the proxy (`ChatSdk.backend`, stamped on the
+  Anthropic provider) is passed through, and the proxy's own shapes
+  (`payment_required`, `rate_limited`) and an Anthropic bare 402 are never
+  read as own-key quota (`chessCreditWall.test.ts`, `byokQuota.test.ts`).
 
 ## Usage ledger (replies and own-key spend)
 

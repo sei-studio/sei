@@ -91,6 +91,8 @@ import {
   CHESS_TIMING,
   type ChessCreditsSnapshot,
 } from './chessService';
+import { buildChatSdk } from '../chat/sdk';
+import { loadConfig } from '../configStore';
 
 const CHAR = '77777777-7777-4777-8777-777777777777';
 let dir: string;
@@ -365,6 +367,39 @@ describe('chess on the credit wall', () => {
     expect(quietNotices()).toHaveLength(1);
     expect(degradedEvents()).toHaveLength(1);
   });
+
+  // 261220 (T727): the own-key quota tag must never swallow the Sei wall.
+  // The cases above run with the provider layer on its 'local' branch (config
+  // is mocked without ai_backend_kind) and a proxy-shaped 402; these pin both
+  // real cloud configurations.
+  for (const wiring of ['cloud config + cloud client', 'local config but the client came back cloud'] as const) {
+    it(`a Sei cloud 402 reaches the wall untouched, never BYOK_QUOTA (${wiring})`, async () => {
+      if (wiring === 'cloud config + cloud client') {
+        vi.mocked(loadConfig).mockImplementation(async () => ({ preferred_name: 'Player', ai_backend_kind: 'cloud-proxy' }) as never);
+      }
+      vi.mocked(buildChatSdk).mockImplementation(
+        async () => ({ client: { messages: { create: createSpy } }, model: 'test-model', backend: 'cloud-proxy' }) as never,
+      );
+      try {
+        await startChess(CHAR, { playerColor: 'w' });
+        await playerMove(CHAR, 'e2e4');
+        await ackNextAiMove(0);
+        expect(createSpy).toHaveBeenCalledTimes(1);
+        expect(popupSpy).toHaveBeenCalledTimes(1);
+        const wallErr = popupSpy.mock.calls[0][0] as { status?: number; message?: string; code?: string };
+        expect(wallErr.status).toBe(402);
+        expect(wallErr.code).not.toBe('BYOK_QUOTA');
+        expect(wallErr.message).not.toMatch(/BYOK_QUOTA/);
+        await waitFor(() => (quietNotices().length ? true : undefined));
+      } finally {
+        vi.mocked(loadConfig).mockImplementation(async () => ({ preferred_name: 'Player' }) as never);
+        vi.mocked(buildChatSdk).mockImplementation(
+          async () => ({ client: { messages: { create: createSpy } }, model: 'test-model' }) as never,
+        );
+      }
+    });
+  }
+
 });
 
 describe('creditWallLifted', () => {
