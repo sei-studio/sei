@@ -646,6 +646,13 @@ export interface ChatMessage {
         lines?: Array<{ who: 'player' | 'you' | 'other'; text: string }>;
       }
     | { kind: 'call'; durationMs: number };
+  /**
+   * 261220 (T727): set on a TRANSIENT row main pushes (never persisted) to
+   * report a failure the player has to fix, today the backseat's own-key
+   * quota refusal. The renderer replaces `text` with its translated line and
+   * shows it at most once per window (byokQuotaNotice.ts).
+   */
+  notice?: { code: 'BYOK_QUOTA'; provider: string };
 }
 
 /** Result of a chat turn. `launch` is set when the companion called launch(). */

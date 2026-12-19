@@ -380,6 +380,64 @@ describe('daily play limit (daily_dollar 429)', () => {
     expect(provider.calls.length).toBe(1)
   })
 
+  // 261220 (T727): an OWN key out of quota / credits stops once with
+  // BYOK_QUOTA (its own popup line), never the Sei cloud wall.
+  it('BYOK: an insufficient_quota answer halts once with BYOK_QUOTA naming the provider', async () => {
+    const { adapter } = makeAdapter()
+    const onTerminalError = vi.fn()
+    const quota = () => {
+      throw new Error('openai API 429: {"error":{"message":"You exceeded your current quota, please check your plan and billing details.","code":"insufficient_quota"}}')
+    }
+    const provider = makeProvider([quota, { text: 'never reached', toolUses: [] }])
+    const config = makeConfig()
+    config.llm.provider = 'openai'
+    const orch = createOrchestrator({
+      adapter, config, reenqueue: () => {}, onTerminalError, _anthropicOverride: provider,
+    })
+    await orch.handleDispatch('sei:chat_received', chat('hi'))
+    expect(onTerminalError).toHaveBeenCalledTimes(1)
+    expect(onTerminalError.mock.calls[0][0]).toMatchObject({ error: 'BYOK_QUOTA' })
+    expect(onTerminalError.mock.calls[0][0].message).toMatch(/^BYOK_QUOTA\[openai\]: /)
+    await orch.handleDispatch('sei:chat_received', chat('hello?'))
+    expect(provider.calls.length).toBe(1)
+  })
+
+  it('BYOK: a Gemini quota 429 that may be a per-minute limit does not end the session', async () => {
+    const { adapter } = makeAdapter()
+    const onTerminalError = vi.fn()
+    const soft = () => {
+      throw new Error('gemini API 429: {"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details.","status":"RESOURCE_EXHAUSTED"}}')
+    }
+    const provider = makeProvider([soft])
+    const config = makeConfig()
+    config.llm.provider = 'gemini'
+    const orch = createOrchestrator({
+      adapter, config, reenqueue: () => {}, onTerminalError, _anthropicOverride: provider,
+    })
+    await orch.handleDispatch('sei:chat_received', chat('hi'))
+    expect(onTerminalError).not.toHaveBeenCalled()
+  })
+
+  it('cloud mode: a 402 is the Sei wall, never BYOK_QUOTA', async () => {
+    const { adapter } = makeAdapter()
+    const onTerminalError = vi.fn()
+    const provider = makeProvider([
+      () => {
+        const e = new Error('402 Your credit balance is too low')
+        e.status = 402
+        throw e
+      },
+    ])
+    const config = makeConfig()
+    config.anthropic.cloudMode = { baseURL: 'https://proxy.invalid', authToken: 'jwt' }
+    const orch = createOrchestrator({
+      adapter, config, reenqueue: () => {}, onTerminalError, _anthropicOverride: provider,
+    })
+    await orch.handleDispatch('sei:chat_received', chat('hi'))
+    expect(onTerminalError).toHaveBeenCalledTimes(1)
+    expect(onTerminalError.mock.calls[0][0]).toMatchObject({ error: 'CLOUD_CREDITS_DEPLETED' })
+  })
+
   it('does NOT halt on a transient itpm 429 (that path redrives, not terminal)', async () => {
     const { adapter } = makeAdapter()
     const onTerminalError = vi.fn()

@@ -32,6 +32,7 @@ import { useChatgptStore } from './stores/useChatgptStore';
 import { useSeilinkStore } from './stores/useSeilinkStore';
 import { useUsageStore } from './stores/useUsageStore';
 import { clearAllFeedbackDrafts } from './feedbackDraft';
+import { resetByokQuotaNotices } from './byokQuotaNotice';
 import { clearAllEditDrafts } from './profileEditDrafts';
 import { useVoiceStore } from './stores/useVoiceStore';
 import { useBackseatStore } from './stores/useBackseatStore';
@@ -117,4 +118,6 @@ export function resetAccountScopedState(): void {
   useSeilinkStore.setState({ flow: null, intro: null, moveBusy: false });
   // 261110: Playtime's usage summary is read from this profile's ledger.
   useUsageStore.getState().reset();
+  // 261220 (T727): the own-key quota line is per account's key.
+  resetByokQuotaNotices();
 }

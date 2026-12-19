@@ -119,7 +119,11 @@ export type ErrorClass =
   | 'CHATGPT_PLAN_DISABLED'
   // 261103 (T303): a BYOK provider refused the caller's region (the brain
   // stops on it, orchestrator.js). The message carries the provider name.
-  | 'PROVIDER_REGION_UNSUPPORTED';
+  | 'PROVIDER_REGION_UNSUPPORTED'
+  // 261220 (T727): the player's own key is out of quota, credits or billing
+  // (the brain stops on it, orchestrator.js). The message carries the
+  // provider kind: BYOK_QUOTA[<kind>].
+  | 'BYOK_QUOTA';
 
 export const ALL_ERROR_CLASSES: readonly ErrorClass[] = Object.freeze([
   'BOT_START_TIMEOUT',
@@ -179,4 +183,5 @@ export const ALL_ERROR_CLASSES: readonly ErrorClass[] = Object.freeze([
   'CHATGPT_SIGNED_OUT',
   'CHATGPT_PLAN_DISABLED',
   'PROVIDER_REGION_UNSUPPORTED',
+  'BYOK_QUOTA',
 ]);

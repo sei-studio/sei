@@ -14,6 +14,7 @@
  *     whatever provider is selected (Settings wipes it on provider switch).
  */
 import { isProviderRegionRefusal, providerRegionError } from '../../bot/brain/llm/regionRefusal.js';
+import { byokQuotaError, isByokQuotaError } from '../../bot/brain/llm/quotaRefusal.js';
 import {
   COMPANION_MODEL,
   DEFAULT_MODELS,
@@ -85,7 +86,7 @@ export async function buildLocalProviderFor(
   kind: ProviderKind,
   modelOverride?: string,
 ): Promise<LlmProvider> {
-  return withRegionRefusal(kind, await buildLocalProviderRaw(kind, modelOverride));
+  return withProviderRefusals(kind, await buildLocalProviderRaw(kind, modelOverride));
 }
 
 /**
@@ -93,11 +94,22 @@ export async function buildLocalProviderFor(
  * that refuses the caller's region answers for itself. Its refusal is
  * rethrown as one tagged error (PROVIDER_REGION_UNSUPPORTED[<name>]) that
  * every surface turns into "<Provider> does not support your region." instead
- * of "your key was rejected" or a generic failure. Every other error passes
- * through untouched. The cloud provider is never wrapped.
+ * of "your key was rejected" or a generic failure.
+ *
+ * 261220 (T727): the same for an own key that is out of quota, credits or
+ * billing (Gemini "check your plan and billing details", OpenAI
+ * insufficient_quota, Anthropic "credit balance is too low", an OpenRouter /
+ * DeepSeek 402). Rethrown as BYOK_QUOTA[<kind>] so surface_error files it as
+ * `byok_quota` and chat, voice and backseat show "Your <Provider> key is out
+ * of quota or credits." instead of a generic retry line. ChatGPT-plan and
+ * Ollama answers keep their own codes.
+ *
+ * Every other error passes through untouched. The cloud provider is never
+ * wrapped, so a Sei cloud 402 stays `payment_required` and keeps its popup.
  */
-export function withRegionRefusal(kind: ProviderKind, provider: LlmProvider): LlmProvider {
+export function withProviderRefusals(kind: ProviderKind, provider: LlmProvider): LlmProvider {
   const call = provider.call.bind(provider);
+  const quotaApplies = kind !== 'chatgpt' && kind !== 'ollama';
   return {
     ...provider,
     async call(params) {
@@ -105,11 +117,21 @@ export function withRegionRefusal(kind: ProviderKind, provider: LlmProvider): Ll
         return await call(params);
       } catch (err) {
         if (isProviderRegionRefusal(err)) throw providerRegionError(kind, err);
+        if (quotaApplies && isByokQuotaError(err)) {
+          // The Anthropic provider resolves its backend when it is built; a
+          // cloud switch in that gap would hand us the proxy's 402. Never
+          // relabel a cloud answer.
+          if (kind === 'anthropic' && (await getAiBackendKind().catch(() => 'local')) === 'cloud-proxy') throw err;
+          throw byokQuotaError(kind, err);
+        }
         throw err;
       }
     },
   };
 }
+
+/** @deprecated 261220: kept for callers of the region-only name. */
+export const withRegionRefusal = withProviderRefusals;
 
 async function buildLocalProviderRaw(kind: ProviderKind, modelOverride?: string): Promise<LlmProvider> {
   if (kind === 'anthropic') {

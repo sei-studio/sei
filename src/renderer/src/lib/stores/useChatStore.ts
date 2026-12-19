@@ -13,6 +13,9 @@
  */
 
 import { providerFromRegionMessage } from '@shared/providerRegion';
+import { byokQuotaKindFromMessage, byokQuotaLine } from '@shared/byokQuota';
+import { t } from '../i18n';
+import { claimByokQuotaNotice } from '../byokQuotaNotice';
 import { create } from 'zustand';
 import { sei } from '../ipcClient';
 import { useDataStore } from './useDataStore';
@@ -27,6 +30,7 @@ import {
   isVoiceCallActive,
   requestRemoteEndCall,
   voiceCallPeers,
+  notifyCallNotice,
 } from '../voice/voiceBridge';
 import { notifyChatUserSend, offerChatLine } from '../voice/chatBroadcast';
 import { refOf, type ChatAttachmentUpload } from '@shared/chatAttachments';
@@ -210,6 +214,10 @@ export function chatFailureLine(err: unknown): string {
   // main/llm/index.ts withRegionRefusal). Its own plain line, no retry.
   const regionProvider = providerFromRegionMessage(msg);
   if (regionProvider) return `${regionProvider} does not support your region.`;
+  // 261220 (T727): the player's own key is out of quota or credits (tagged
+  // in main/llm/index.ts withProviderRefusals). Translated, names the provider.
+  const quotaKind = byokQuotaKindFromMessage(msg);
+  if (quotaKind !== null) return byokQuotaLine(t, quotaKind);
   // 261017 (issue #46): ChatGPT plan, tagged in bot/brain/llm/responsesWire.js.
   if (/CHATGPT_USAGE_LIMIT/.test(msg)) {
     return "i can't reply: your ChatGPT plan's usage limit is reached. check Manage usage in ChatGPT, or pick another AI option in Playtime.";
@@ -230,6 +238,21 @@ export function chatFailureLine(err: unknown): string {
     return "i can't reply: ChatGPT didn't accept the request, so requests are paused. press Try again in the popup or in Playtime, or pick another AI option.";
   }
   return "sorry, i couldn't reply just now. try again in a moment?";
+}
+
+/**
+ * 261220 (T727): the own-key quota line for a character, from any surface
+ * (a failed chat or voice turn, a backseat push). On a live call it becomes
+ * the call's status line (always: it is one state, not a new row). In the
+ * chat thread it is appended at most once per window per character and
+ * provider (byokQuotaNotice.ts). Returns the bubble to append, or null.
+ */
+export function byokQuotaNotice(characterId: string, kind: string, now: number = Date.now()): ChatMessage | null {
+  const line = byokQuotaLine(t, kind);
+  notifyCallNotice(characterId, line);
+  if (!claimByokQuotaNotice(`${characterId}:${kind}`, now)) return null;
+  // `local-err-` ids are app copy: never read aloud (chatBroadcast) or persisted.
+  return { id: `local-err-quota-${now}`, role: 'companion', text: line, ts: now };
 }
 
 /** Small pause between multi-message replies so they arrive one at a time. Used
@@ -326,6 +349,13 @@ export const useChatStore = create<ChatState>((set, get) => {
     };
 
     offChatMessage = sei.onChatMessage?.(({ characterId, message, speech }) => {
+      // 261220 (T727): main's backseat reports an own-key quota failure as a
+      // notice row (never persisted). The line is translated and gated here.
+      if (message.notice?.code === 'BYOK_QUOTA') {
+        const row = byokQuotaNotice(characterId, message.notice.provider);
+        if (row) revealPushed(characterId, { ...row, id: message.id });
+        return;
+      }
       // System rows ("joined your world", play/call records) are UI facts, not
       // someone typing: they land at once and never sit behind the queue.
       if (message.role !== 'companion') {
@@ -759,6 +789,19 @@ export const useChatStore = create<ChatState>((set, get) => {
       // retry cannot conjure a missing API key. Neither do model timeouts
       // (260926): the local deadline is 120s, so a retry is two more silent
       // minutes on the same model.
+      // 261220 (T727): an own key out of quota. A retry cannot fix it, so no
+      // "Reconnecting…" loop on a call: the call shows the line as its status
+      // and the thread gets it once per window (byokQuotaNotice), not on
+      // every failed turn.
+      const quotaKind = byokQuotaKindFromMessage(String((err as { message?: string })?.message ?? err));
+      if (quotaKind !== null) {
+        const row = byokQuotaNotice(characterId, quotaKind);
+        put((s) => ({
+          ...(row ? { messages: appendMessage(s.messages, characterId, row) } : {}),
+          awaiting: { ...s.awaiting, [characterId]: false },
+        }));
+        return null;
+      }
       if (!isLocalNoApiKey(err) && !isLlmTimeout(err) && !isOllamaSetupError(err) && !isChatgptPlanError(err) && !providerFromRegionMessage(err) && notifyTurnFailed(characterId)) {
         put((s) => ({ awaiting: { ...s.awaiting, [characterId]: false } }));
         return null;

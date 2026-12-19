@@ -1800,6 +1800,8 @@ export const PT_BR: Record<string, string> = {
   "OpenAI does not support your region. You can use local mode with your own API key instead.": "A OpenAI não atende sua região. Você pode usar o modo local com sua própria chave de API.",
   "OpenAI does not support your region.": "A OpenAI não atende sua região.",
   "{provider} does not support your region.": "{provider} não atende sua região.",
+  "Your {provider} key is out of quota or credits. Check your {provider} plan and billing, or switch to Sei in Playtime.": "Sua chave do {provider} ficou sem cota ou créditos. Confira seu plano e cobrança no {provider}, ou mude para o Sei em Tempo de jogo.",
+  "Your API key is out of quota or credits. Check your plan and billing with your AI provider, or switch to Sei in Playtime.": "Sua chave de API ficou sem cota ou créditos. Confira seu plano e cobrança com seu provedor de IA, ou mude para o Sei em Tempo de jogo.",
   "Your AI provider": "Seu provedor de IA",
   "Local mode can also use your ChatGPT plan.": "O modo local também pode usar seu plano do ChatGPT.",
   "ChatGPT sign-in was declined. Try again, or use another way to sign in.": "O acesso com ChatGPT foi recusado. Tente de novo, ou entre de outro jeito.",

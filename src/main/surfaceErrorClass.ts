@@ -34,6 +34,14 @@
  *
  * Existing tokens keep their meaning so dashboards stay continuous:
  * aborted, payment_required, rate_limited, auth, timeout, network, unknown.
+ *
+ * 261220 (T727): `byok_quota` = the player's OWN key is out of quota, credits
+ * or billing. main/llm/index.ts (withProviderRefusals) and the bot rethrow
+ * those tagged `BYOK_QUOTA[<kind>]`; before, they matched PAYMENT_RE below
+ * and read as `payment_required`, the Sei cloud class (one Gemini user: 280
+ * events in 5 days). Only BYOK providers are wrapped, so a cloud 402 is never
+ * tagged and stays `payment_required`; an untagged 429 with no billing words
+ * stays `rate_limited`.
  */
 
 export type SurfaceErrorClass =
@@ -41,6 +49,7 @@ export type SurfaceErrorClass =
   | 'no_api_key'
   | 'config'
   | 'payment_required'
+  | 'byok_quota'
   | 'rate_limited'
   | 'auth'
   | 'model_not_found'
@@ -173,6 +182,8 @@ export function surfaceErrorClass(err: unknown): SurfaceErrorClass {
   // the token stable for any caller that does not.
   if (name === 'AbortError' || name === 'APIUserAbortError' || /abort/.test(msg)) return 'aborted';
   if (msg.includes('local_no_api_key')) return 'no_api_key';
+  // 261220 (T727): own-key quota / billing, tagged by the BYOK wrapper.
+  if (e?.code === 'BYOK_QUOTA' || /\bbyok_quota\b/.test(msg)) return 'byok_quota';
   // 261010: main/llm/ollama.ts tags these two setup failures.
   if (msg.includes('ollama_model_missing')) return 'model_not_found';
   if (msg.includes('ollama_unreachable')) return 'connection_refused';

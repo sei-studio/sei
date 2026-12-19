@@ -1800,6 +1800,8 @@ export const JA: Record<string, string> = {
   "OpenAI does not support your region. You can use local mode with your own API key instead.": "OpenAIはお住まいの地域に対応していません。代わりに、自分のAPIキーでローカルモードを使えます。",
   "OpenAI does not support your region.": "OpenAIはお住まいの地域に対応していません。",
   "{provider} does not support your region.": "{provider}はお住まいの地域に対応していません。",
+  "Your {provider} key is out of quota or credits. Check your {provider} plan and billing, or switch to Sei in Playtime.": "{provider}のキーの利用枠またはクレジットがなくなりました。{provider}のプランと請求を確認するか、「プレイ時間」でSeiに切り替えてください。",
+  "Your API key is out of quota or credits. Check your plan and billing with your AI provider, or switch to Sei in Playtime.": "APIキーの利用枠またはクレジットがなくなりました。AIプロバイダーでプランと請求を確認するか、「プレイ時間」でSeiに切り替えてください。",
   "Your AI provider": "あなたのAIプロバイダー",
   "Local mode can also use your ChatGPT plan.": "ローカルモードでもChatGPTプランを使えます。",
   "ChatGPT sign-in was declined. Try again, or use another way to sign in.": "ChatGPTのログインが拒否されました。もう一度試すか、別の方法でログインしてください。",
