@@ -5021,6 +5021,15 @@ function maybeWarnByteCap(loop, warned) {
   }
 
   /**
+   * 261219 (T724): is this iteration answering a line the player said (the
+   * loop started on it, or it was folded in mid-loop), as opposed to an
+   * action_complete continuation, an idle tick or a game event?
+   */
+  function isPlayerTurn(loop) {
+    return !!loop?._playerDirected && (loop._currentIterationTrigger ?? loop._triggerEvent) === 'sei:chat_received'
+  }
+
+  /**
    * 260514-gam: dispatch a single non-inline tool_use via startLongRunner,
    * register it on the loop as in_flight, stash _pendingActionUse /
    * _pendingResults / _pendingByteWarn / _pendingToolUses (the remaining
@@ -5041,6 +5050,10 @@ function maybeWarnByteCap(loop, warned) {
   function dispatchSuspendingTool(loop, use, results, byteWarn, remainingQueue) {
     const runner = startLongRunner(use.name, use.input, {
       ...config,
+      // 261219 (T724): the adapter can tell a world action the player just
+      // asked for from one she started on her own (Stardew: a follow the
+      // player asked for holds her own errands off until they let her go).
+      playerTurn: loop._batchPlayerTurn === true,
     })
     const inflightEntry = {
       name: use.name,
@@ -6866,6 +6879,10 @@ function maybeWarnByteCap(loop, warned) {
               if (results[k]) continue
               remainingQueue.push({ index: k, use: nu })
             }
+            // 261219 (T724): whether this batch answers a player line right
+            // now, read here once so the queued tools of the same response
+            // carry it too (they drain on action_complete turns).
+            loop._batchPlayerTurn = isPlayerTurn(loop)
             dispatchSuspendingTool(loop, u, results, byteWarn, remainingQueue)
             // Return early — runIterations will be re-entered via the
             // action_complete branch in handleDispatch, which drains the

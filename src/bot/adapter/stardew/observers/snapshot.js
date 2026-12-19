@@ -7,6 +7,8 @@
 
 import { getInFlightLineForSnapshot } from '../../../brain/inflight.js'
 import { modHoldsFollow, modHasChores, modReachesAnywhere } from '../modVersion.js'
+import { isHomeMap } from '../errand.js'
+import { TILE_LEGEND, VILLAGER_NOTE, ASKED_ALONG_NOTE } from '../prompts.js'
 
 const MAX_INV = 20
 /** The companion's bag (SeiBody: Shadow.MaxItems). */
@@ -24,6 +26,43 @@ function fmtItems(items) {
   })
   if (rows.length > MAX_INV) parts.push(`+${rows.length - MAX_INV} more`)
   return parts.length ? parts.join(', ') : '(empty)'
+}
+
+/**
+ * A tile as the snapshot prints it: in square brackets, the form the
+ * Targets rule says is for tool calls only (T724, 261219). The 261219 Stardew
+ * neutral test heard coordinates read aloud in 27% of sessions ("cauliflower
+ * is ready at 59,21"): every listed thing carried a bare @x,y and nothing
+ * else she could say about where it was.
+ */
+export function tile(x, y) { return `[${n(x)},${n(y)}]` }
+
+/**
+ * Where a tile is from her, in words she can say: "next to you", "just
+ * north-east of you", "west of you", "far south of you". Tiles grow east (x)
+ * and south (y). '' when either side is unknown.
+ */
+export function placeWords(x, y, from) {
+  if (!from || !Number.isFinite(Number(x)) || !Number.isFinite(Number(y)) || !Number.isFinite(Number(from.x)) || !Number.isFinite(Number(from.y))) return ''
+  const dx = Number(x) - Number(from.x)
+  const dy = Number(y) - Number(from.y)
+  const d = Math.max(Math.abs(dx), Math.abs(dy))
+  if (d <= 1) return 'next to you'
+  const ns = dy < 0 ? 'north' : 'south'
+  const ew = dx < 0 ? 'west' : 'east'
+  let dir
+  if (Math.abs(dx) > 2 * Math.abs(dy)) dir = ew
+  else if (Math.abs(dy) > 2 * Math.abs(dx)) dir = ns
+  else dir = `${ns}-${ew}`
+  if (d <= 4) return `just ${dir} of you`
+  if (d <= 15) return `${dir} of you`
+  return `far ${dir} of you`
+}
+
+/** "(just east of you) [61,20]": the words, then the tile for tools. */
+function at(x, y, from) {
+  const words = placeWords(x, y, from)
+  return `${words ? `(${words}) ` : ''}${tile(x, y)}`
 }
 
 function tileList(rows, render, max = 8) {
@@ -63,10 +102,12 @@ const PRODUCE_KINDS = new Set(['crop', 'fish', 'forage'])
  * frontier; the daily chores are Stardew's equivalent and change every day.
  *
  * @param {object|null} obs
- * @param {{ modVersion?: string|null }} [opts]
+ * `away` (T724): she is out with the player off the farm, so the line names
+ * the work without the scope "farm" hint that sends her home alone.
+ * @param {{ modVersion?: string|null, away?: boolean }} [opts]
  * @returns {string[]}
  */
-export function farmChores(obs, { modVersion = null } = {}) {
+export function farmChores(obs, { modVersion = null, away = false } = {}) {
   if (!obs || typeof obs !== 'object') return []
   const chores = modHasChores(modVersion)
   const out = []
@@ -76,8 +117,8 @@ export function farmChores(obs, { modVersion = null } = {}) {
     const ready = n(fm.readyCrops)
     // An older mod's water() / harvest() reach 20 tiles from the body, so the
     // whole-farm count says so rather than promising one call covers it.
-    if (dry > 0) out.push(`${dry} dry crop${dry === 1 ? '' : 's'} on the farm${chores ? ' (water scope "farm")' : ' (water() covers those within 20 tiles of you)'}`)
-    if (ready > 0) out.push(`${ready} crop${ready === 1 ? '' : 's'} ready to harvest on the farm${chores ? ' (harvest scope "farm")' : ' (harvest() covers those within 20 tiles of you)'}`)
+    if (dry > 0) out.push(`${dry} dry crop${dry === 1 ? '' : 's'} on the farm${away ? '' : chores ? ' (water scope "farm")' : ' (water() covers those within 20 tiles of you)'}`)
+    if (ready > 0) out.push(`${ready} crop${ready === 1 ? '' : 's'} ready to harvest on the farm${away ? '' : chores ? ' (harvest scope "farm")' : ' (harvest() covers those within 20 tiles of you)'}`)
     // Crops out of season die on the first night of the new one and stay in
     // the ground as dead plants: nothing grows there until they are cut.
     // Before mod 0.1.4 no verb clears them (harvest answered "not ready yet").
@@ -93,14 +134,14 @@ export function farmChores(obs, { modVersion = null } = {}) {
     }
     if (produce.size) {
       const list = [...produce].slice(0, 4).map(([name, c]) => (c > 1 ? `${name} x${c}` : name)).join(', ')
-      out.push(`${list}${produce.size > 4 ? ` +${produce.size - 4} more` : ''} in your bag to ship or give (unless the player wants it kept)`)
+      out.push(`${list}${produce.size > 4 ? ` +${produce.size - 4} more` : ''} in your bag to ${away ? 'ship once you are back, or give' : 'ship or give'} (unless the player wants it kept)`)
     }
   } else {
     // An older mod has no refill mid-round: an empty can blocks the chore.
     const can = obs.wateringCan
     if (can && n(can.left) === 0 && fm && n(fm.dryCrops) > 0) {
       const w = obs.tiles?.water
-      out.push(`the watering can is empty (water() a water tile to refill${w ? `, nearest @${n(w.x)},${n(w.y)}` : ''})`)
+      out.push(`the watering can is empty (water() a water tile to refill${w ? `, nearest ${tile(w.x, w.y)}` : ''})`)
     }
   }
   return out
@@ -178,7 +219,7 @@ export function calendarNote(obs) {
   if (!season || !day) return ''
   const f = FESTIVALS[`${season} ${day}`]
   if (f) {
-    return `${f.name} is today in ${f.where}, ${f.hours}. Most shops are closed. You cannot go in: when the player does, wait outside, and they are back on the farm at ${f.back} with the day nearly over, so the watering and harvesting need doing before they go`
+    return `${f.name} is today in ${f.where}, ${f.hours}. Most shops are closed. The festival is the player's: the game keeps companions outside, so if they ask you along, tell them you will wait outside or keep the farm going. They are back on the farm at ${f.back} with the day nearly over, so the watering and harvesting need doing before they go`
   }
   if (season === 'winter' && day >= 15 && day <= 17) {
     return 'the Night Market is at the Beach tonight, 5 PM to 2 AM (an ordinary map, you can walk there with the player)'
@@ -216,7 +257,7 @@ export function ownerElsewhereLine(ownerName, obs, modVersion) {
   const p = obs?.player ?? {}
   const there = String(p.location ?? '')
   if (there === 'Temp' || obs?.host?.atFestival) {
-    return `owner ${ownerName}: at a festival or in a cutscene, a place you cannot enter. Wait where you are; if you are following them it picks up by itself when they are back`
+    return `owner ${ownerName}: at a festival or in a cutscene, a place you cannot enter. Wait where you are; if you are following them it picks up by itself when they are back. If they call you over, tell them you are waiting for them outside`
   }
   const reach = modReachesAnywhere(modVersion)
   const theirMine = mineLevelOf(there) != null
@@ -236,17 +277,20 @@ export function ownerElsewhereLine(ownerName, obs, modVersion) {
  *   that only holds for newer mods.
  */
 export function composeSnapshot(obs, opts = {}) {
-  const { lastActionResult = null, inFlight = null, pinUsername = null, companions = [], worldTag = null, modVersion = null } = opts
+  const { lastActionResult = null, inFlight = null, pinUsername = null, companions = [], worldTag = null, modVersion = null, askedAlong = null, overnight = null } = opts
   if (!obs) return '(snapshot unavailable: waiting for the first observation from the game)'
   const lines = []
   if (worldTag) lines.push(`world: ${worldTag}`)
   const myLevel = mineLevelOf(obs.location)
-  lines.push(`location: ${obs.location} (${myLevel != null ? placeName(obs.location) : (obs.locationKind ?? 'map')})  pos: ${n(obs.x)},${n(obs.y)}  facing: ${obs.facing ?? 'down'}`)
+  const me = { x: obs.x, y: obs.y }
+  lines.push(`location: ${obs.location} (${myLevel != null ? placeName(obs.location) : (obs.locationKind ?? 'map')})  your tile: ${tile(obs.x, obs.y)}  facing: ${obs.facing ?? 'down'}`)
+  lines.push(TILE_LEGEND)
   const tomorrow = forecastWord(obs.tomorrow)
   lines.push(`${obs.season ?? '?'} ${n(obs.day)}, year ${n(obs.year, 1)}${obs.dayOfWeek ? ` (${obs.dayOfWeek})` : ''}  time: ${obs.timeText ?? obs.time}  weather: ${obs.weather ?? 'sunny'}${tomorrow ? ` (tomorrow: ${tomorrow})` : ''}${obs.isDark ? '  (dark)' : ''}`)
   const calendar = calendarNote(obs)
   if (calendar) lines.push(`calendar: ${calendar}`)
   const ex = obs.exhausted ? ' EXHAUSTED' : ''
+  if (overnight) lines.push(`overnight: ${overnight}`)
   lines.push(`energy: ${n(obs.stamina)}/${n(obs.maxStamina)}${ex}  health: ${n(obs.health)}/${n(obs.maxHealth)}  gold: ${n(obs.gold)}g`)
   if (obs.sleeping) lines.push('status: resting in bed (the day ends when the player sleeps)')
   if (obs.paused) lines.push('status: paused by the player')
@@ -263,20 +307,20 @@ export function composeSnapshot(obs, opts = {}) {
 
   const t = obs.tiles ?? {}
   const c = t.counts ?? {}
-  lines.push(`around you (${n(t.radius, 8)} tiles): crops ${n(c.crops)} (${n(c.dryCrops)} dry, ${n(c.readyCrops)} ready), empty soil ${n(c.emptySoil)}, twigs ${n(c.twigs)}, weeds ${n(c.weeds)}, stones ${n(c.stones)}${t.water ? `, water @${n(t.water.x)},${n(t.water.y)}` : ', no water nearby'}`)
+  lines.push(`around you (${n(t.radius, 8)} tiles): crops ${n(c.crops)} (${n(c.dryCrops)} dry, ${n(c.readyCrops)} ready), empty soil ${n(c.emptySoil)}, twigs ${n(c.twigs)}, weeds ${n(c.weeds)}, stones ${n(c.stones)}${t.water ? `, water ${at(t.water.x, t.water.y, me)}` : ', no water nearby'}`)
   if (Array.isArray(t.crops) && t.crops.length) {
-    lines.push(`  crops: ${tileList(t.crops, (r) => `${r.name} @${r.x},${r.y}${r.ready ? ' READY' : r.dead ? ' dead' : r.watered ? '' : ' dry'}${r.stage && !r.ready ? ` ${r.stage}` : ''}`)}`)
+    lines.push(`  crops: ${tileList(t.crops, (r) => `${r.name}${r.ready ? ' READY' : r.dead ? ' dead' : r.watered ? '' : ' dry'}${r.stage && !r.ready ? ` ${r.stage}` : ''} ${at(r.x, r.y, me)}`)}`)
   }
-  if (Array.isArray(t.soil) && t.soil.length) lines.push(`  empty soil: ${tileList(t.soil, (r) => `@${r.x},${r.y}`, 6)}`)
+  if (Array.isArray(t.soil) && t.soil.length) lines.push(`  empty soil: ${tileList(t.soil, (r) => at(r.x, r.y, me), 6)}`)
   // Resource clumps (large stumps, hollow logs, boulders) need an upgraded
   // tool the companion starts without; say so where they are listed, or the
   // model swings at them (measured 260910: chop on a hollow log, twice).
-  if (Array.isArray(t.trees) && t.trees.length) lines.push(`  trees: ${tileList(t.trees, (r) => `${r.handle} ${r.kind}${r.grown === false ? ' (young)' : ''}${n(r.fruit) > 0 ? ` (${r.fruit} fruit)` : ''}${r.big ? ' (needs an upgraded axe)' : ''} @${r.x},${r.y}`)}`)
-  if (Array.isArray(t.rocks) && t.rocks.length) lines.push(`  rocks: ${tileList(t.rocks, (r) => `${r.handle} ${r.kind}${r.big ? ' (needs an upgraded pickaxe)' : ''} @${r.x},${r.y}`)}`)
-  if (Array.isArray(t.forage) && t.forage.length) lines.push(`  forage: ${tileList(t.forage, (r) => `${r.handle} ${r.name} @${r.x},${r.y}`)}`)
-  if (Array.isArray(t.chests) && t.chests.length) lines.push(`  chests: ${tileList(t.chests, (r) => `${r.handle} chest (${n(r.items)} items) @${r.x},${r.y}`)}`)
-  if (Array.isArray(t.machines) && t.machines.length) lines.push(`  machines: ${tileList(t.machines, (r) => `${r.handle} ${r.name}${r.ready ? ' READY' : n(r.minutes) > 0 ? ` (${r.minutes} min)` : ' (empty)'} @${r.x},${r.y}`)}`)
-  if (Array.isArray(t.ladders) && t.ladders.length) lines.push(`  ladders: ${tileList(t.ladders, (r) => `${r.handle} ${r.kind} @${r.x},${r.y}`)}`)
+  if (Array.isArray(t.trees) && t.trees.length) lines.push(`  trees: ${tileList(t.trees, (r) => `${r.handle} ${r.kind}${r.grown === false ? ' (young)' : ''}${n(r.fruit) > 0 ? ` (${r.fruit} fruit)` : ''}${r.big ? ' (needs an upgraded axe)' : ''} ${at(r.x, r.y, me)}`)}`)
+  if (Array.isArray(t.rocks) && t.rocks.length) lines.push(`  rocks: ${tileList(t.rocks, (r) => `${r.handle} ${r.kind}${r.big ? ' (needs an upgraded pickaxe)' : ''} ${at(r.x, r.y, me)}`)}`)
+  if (Array.isArray(t.forage) && t.forage.length) lines.push(`  forage: ${tileList(t.forage, (r) => `${r.handle} ${r.name} ${at(r.x, r.y, me)}`)}`)
+  if (Array.isArray(t.chests) && t.chests.length) lines.push(`  chests: ${tileList(t.chests, (r) => `${r.handle} chest (${n(r.items)} items) ${at(r.x, r.y, me)}`)}`)
+  if (Array.isArray(t.machines) && t.machines.length) lines.push(`  machines: ${tileList(t.machines, (r) => `${r.handle} ${r.name}${r.ready ? ' READY' : n(r.minutes) > 0 ? ` (${r.minutes} min)` : ' (empty)'} ${at(r.x, r.y, me)}`)}`)
+  if (Array.isArray(t.ladders) && t.ladders.length) lines.push(`  ladders: ${tileList(t.ladders, (r) => `${r.handle} ${r.kind} ${at(r.x, r.y, me)}`)}`)
 
   // The whole farm and the host (mod `farm` / `host`, 260910): the 8-tile
   // scan cannot say what the farm's next job is from inside the house.
@@ -289,12 +333,21 @@ export function composeSnapshot(obs, opts = {}) {
     const doing = hostActivity(host)
     lines.push(`player ${host.name ?? 'host'}: ${doing ? `${doing}, ` : ''}${n(host.money)}g, ${n(host.seeds)} seeds in their bag, energy ${n(host.stamina)}/${n(host.maxStamina)}, farming level ${n(host.farmingLevel)}${n(host.mailWaiting) ? `, ${n(host.mailWaiting)} letter(s) waiting in the mailbox` : ''}`)
   }
-  const chores = farmChores(obs, { modVersion })
-  if (chores.length) lines.push(`chores: ${chores.join('; ')}`)
+  // T724: out with the player off the farm (they asked her along, or they
+  // are on this map with her), the farm's work is for later. The scope
+  // "farm" hints walked her home alone from Pierre's and from the mines.
+  const p = obs.player
+  const away = !isHomeMap(obs.location, obs.locationKind) && (!!askedAlong || !!p?.sameLocation)
+  const chores = farmChores(obs, { modVersion, away })
+  if (chores.length) lines.push(away ? `farm chores for when you are back home (you are out with the player now): ${chores.join('; ')}` : `chores: ${chores.join('; ')}`)
 
   const compSet = new Set((companions ?? []).map((s) => String(s).toLowerCase()))
   const ents = Array.isArray(obs.entities) ? obs.entities : []
-  lines.push('nearby entities:')
+  // T724: a villager in the list is someone she can stand near but not talk
+  // to or hand a gift; said where she reads the name, not only in the
+  // capability paragraph (gift promises 4/8 in the 261219 neutral test).
+  const villagers = ents.slice(0, 12).some((e) => e.kind === 'villager')
+  lines.push(villagers ? `nearby entities (${VILLAGER_NOTE}):` : 'nearby entities:')
   if (!ents.length) lines.push('  (none)')
   for (const e of ents.slice(0, 12)) {
     let label = e.name
@@ -302,21 +355,21 @@ export function composeSnapshot(obs, opts = {}) {
     else if (e.kind === 'player') label = `${e.name} (player${e.isHost ? ', host' : ''})`
     else if (e.kind === 'companion' || compSet.has(String(e.name).toLowerCase())) label = `${e.name} (companion)`
     else if (e.kind !== 'villager') label = `${e.name} (${e.kind})`
-    lines.push(`  ${e.handle} ${label} @${e.x},${e.y} (${n(e.dist)} tiles)`)
+    else label = `${e.name} (villager)`
+    lines.push(`  ${e.handle} ${label} ${at(e.x, e.y, me)}`)
   }
 
   const warps = Array.isArray(obs.warps) ? obs.warps : []
-  if (warps.length) lines.push(`ways out: ${warps.map((w) => `${w.handle} to ${w.to} @${w.x},${w.y}`).join('; ')}`)
+  if (warps.length) lines.push(`ways out: ${warps.map((w) => `${w.handle} to ${w.to} ${at(w.x, w.y, me)}`).join('; ')}`)
 
-  lines.push(`follow_target: ${followLine(obs, modHoldsFollow(modVersion))}`)
-  const p = obs.player
+  lines.push(`follow_target: ${followLine(obs, modHoldsFollow(modVersion))}${obs.follow && askedAlong ? ` ${ASKED_ALONG_NOTE.replace('{who}', askedAlong)}` : ''}`)
   // The host farmer IS the owner in Stardew (the mod's `player` is
   // Game1.player), so their in-game name wins over the account's pinned
   // username: measured 260910, the pin said "Sei" (the profile's preferred
   // name) while the farmer was "Ouen", two names for one person.
   const ownerName = p?.name || pinUsername || 'the player'
   if (p) {
-    if (p.sameLocation) lines.push(`owner ${ownerName}: @${n(p.x)},${n(p.y)} (${n(p.dist)} tiles away)`)
+    if (p.sameLocation) lines.push(`owner ${ownerName}: ${at(p.x, p.y, me)}`)
     else lines.push(ownerElsewhereLine(ownerName, obs, modVersion))
   } else {
     lines.push(`owner ${ownerName}: out of view (call follow to reach them)`)
@@ -325,14 +378,42 @@ export function composeSnapshot(obs, opts = {}) {
   return lines.join('\n')
 }
 
+function dayKey(obs) {
+  if (!obs?.season || !n(obs.day)) return null
+  return `${obs.season} ${n(obs.day)} ${n(obs.year, 1)}`
+}
+
+/**
+ * The gold that changed between the last snapshot of one day and the first
+ * of the next, as one plain line, or null when nothing did (T724). The
+ * 261219 neutral test passed out at 2 AM (620g -> 558g on the player line)
+ * and asked "did i lose anything?": 5 of 8 answered "nothing lost", since
+ * nothing she read said what the number was the night before.
+ * @param {{ player: number|null, own: number }} before
+ * @param {{ player: number|null, own: number }} after
+ */
+export function overnightLine(before, after) {
+  const parts = []
+  const diff = (a, b) => (b < a ? `${a - b}g less` : `${b - a}g more`)
+  if (before.player != null && after.player != null && before.player !== after.player) {
+    parts.push(`the player's gold went from ${before.player}g last night to ${after.player}g this morning (${diff(before.player, after.player)})`)
+  }
+  if (before.own !== after.own) parts.push(`your gold went from ${before.own}g to ${after.own}g (${diff(before.own, after.own)})`)
+  return parts.length ? parts.join('; ') : null
+}
+
 /**
  * Stateful composer: adds the inventory-change and health-loss callouts the
  * Minecraft composer has, so a handoff from the player or a hit lands loudly.
  * @param {{ getObs: () => object|null }} deps
  */
-export function createSnapshotComposer({ getObs, getModVersion = () => null }) {
+export function createSnapshotComposer({ getObs, getModVersion = () => null, getAskedAlong = () => null }) {
   let prevCounts = null
   let prevHealth = null
+  // T724: the gold the day before, for the morning's overnight line.
+  let lastDay = null
+  let lastGold = null
+  let overnight = null
 
   function countMap(obs) {
     const m = new Map()
@@ -345,7 +426,20 @@ export function createSnapshotComposer({ getObs, getModVersion = () => null }) {
   return {
     next(opts = {}) {
       const obs = getObs()
-      const base = composeSnapshot(obs, { modVersion: getModVersion(), ...opts })
+      if (obs) {
+        const day = dayKey(obs)
+        const gold = { player: obs.host ? n(obs.host.money) : null, own: n(obs.gold) }
+        if (lastDay && day && day !== lastDay && lastGold) {
+          const line = overnightLine(lastGold, gold)
+          overnight = line ? { day, line } : null
+        }
+        if (day) { lastDay = day; lastGold = gold }
+      }
+      // Shown through the morning of the day it is about.
+      const overnightText = obs && overnight && overnight.day === dayKey(obs) && n(obs.time, 0) < 1200 ? overnight.line : null
+      let askedAlong = null
+      try { askedAlong = getAskedAlong() } catch { askedAlong = null }
+      const base = composeSnapshot(obs, { modVersion: getModVersion(), askedAlong, overnight: overnightText, ...opts })
       if (!obs) return base
       const cur = countMap(obs)
       const changes = []
@@ -382,6 +476,9 @@ export function createSnapshotComposer({ getObs, getModVersion = () => null }) {
     reset() {
       prevCounts = null
       prevHealth = null
+      lastDay = null
+      lastGold = null
+      overnight = null
     },
   }
 }

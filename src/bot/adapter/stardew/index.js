@@ -12,6 +12,7 @@ import { wireStardewEvents } from './fsmWires.js'
 import { createDashboardTelemetry } from './dashboard/telemetry.js'
 import { createProgressionFlags, getProgression } from './observers/progression.js'
 import { classifyConnectError } from './errors.js'
+import { createErrandHold } from './errand.js'
 import { modHasChores, CHORES_VERBS } from './modVersion.js'
 import {
   STARDEW_BASELINE,
@@ -90,6 +91,10 @@ export function createStardewAdapter({ client, config, botUsername, logger = con
 
   const companions = () => (Array.isArray(config._seiCompanions) ? config._seiCompanions : [])
 
+  // 261219 (T724): a follow the player asked for holds her own cross-map
+  // errands off until they let her go (errand.js).
+  const errand = createErrandHold()
+
   return {
     interfaceVersion: ADAPTER_INTERFACE_VERSION,
 
@@ -104,11 +109,15 @@ export function createStardewAdapter({ client, config, botUsername, logger = con
     executeAction: async (name, args, ctx = {}) => {
       if (paused) return 'paused: the player paused the game'
       const execConfig = { ...config, ...ctx }
-      return registry.execute(name, args, null, execConfig)
+      const held = errand.check(name, args, ctx, latestObs)
+      if (held) return held
+      const result = await registry.execute(name, args, null, execConfig)
+      try { errand.note(name, args, ctx, typeof result === 'string' ? result : String(result ?? ''), latestObs) } catch {}
+      return result
     },
 
     // ── Perception + prompt blocks ────────────────────────────────────
-    createSnapshotComposer: () => createSnapshotComposer({ getObs: () => latestObs, getModVersion: modVersion }),
+    createSnapshotComposer: () => createSnapshotComposer({ getObs: () => latestObs, getModVersion: modVersion, getAskedAlong: () => errand.askedBy(latestObs) }),
     /** The newest observation (tests + telemetry). */
     getLatestObservation: () => latestObs,
     /** Ask the mod for a fresh observation now (the first turn after spawn). */
@@ -142,6 +151,7 @@ export function createStardewAdapter({ client, config, botUsername, logger = con
         logger,
         // Read live: the dashboard's reactive/proactive switch mutates it.
         getProactiveness: () => config.persona?.proactiveness ?? 1,
+        getModVersion: modVersion,
       })
     },
     /**

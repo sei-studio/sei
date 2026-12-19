@@ -23,6 +23,7 @@
 
 import { MORNING_CHORES, MORNING_RAIN } from './prompts.js'
 import { foldLatin } from '../../names.js'
+import { modReachesAnywhere } from './modVersion.js'
 
 /** How long a new-day notice waits for the new day's first observation. */
 export const DAY_OBS_WAIT_MS = 3_000
@@ -57,7 +58,7 @@ export function activityFor(holding) {
  * The morning half of the new-day notice from the new day's observation:
  * the chores (dry / ready crops) or a line that the rain waters them.
  */
-export function morningText(obs) {
+export function morningText(obs, modVersion = null) {
   if (!obs) return ''
   const w = String(obs.weather ?? '').toLowerCase()
   const raining = w === 'rain' || w === 'storm'
@@ -70,7 +71,9 @@ export function morningText(obs) {
     if (ready > 0) parts.push(`${ready} ${ready === 1 ? 'is' : 'are'} ready to harvest`)
     // The first morning of a season: what did not survive the change.
     const dead = Number(fm.deadCrops) || 0
-    if (dead > 0) parts.push(`${dead} crop${dead === 1 ? '' : 's'} died${Number(obs.day) === 1 ? ' with the change of season' : ''} and ${dead === 1 ? 'needs' : 'need'} clearing before anything is planted there`)
+    // T724: before mod 0.1.4 only the player's scythe clears them; "need
+    // clearing" alone read as a job for her ("i'll clear them", 1/8).
+    if (dead > 0) parts.push(`${dead} crop${dead === 1 ? '' : 's'} died${Number(obs.day) === 1 ? ' with the change of season' : ''} and ${dead === 1 ? 'needs' : 'need'} clearing before anything is planted there${modReachesAnywhere(modVersion) ? '' : ' (the player does that with a scythe; you cannot yet)'}`)
   }
   let text = parts.length ? MORNING_CHORES.replace('{chores}', parts.join(', ')) : ''
   if (raining && fm && (Number(fm.crops) || 0) > 0) text += MORNING_RAIN
@@ -97,7 +100,7 @@ function mentions(text, name) {
  * @param {{ botName: string, companions?: () => string[], logger?: object }} opts
  * @returns {() => void} dispose
  */
-export function wireStardewEvents(client, handlers, { botName, companions = () => [], logger = console, getProactiveness = () => 2, now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+export function wireStardewEvents(client, handlers, { botName, companions = () => [], logger = console, getProactiveness = () => 2, getModVersion = () => null, now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   if (!client) throw new Error('wireStardewEvents: client required')
   if (!handlers) throw new Error('wireStardewEvents: handlers required')
   const known = new Map() // farmerId -> username
@@ -182,7 +185,7 @@ export function wireStardewEvents(client, handlers, { botName, companions = () =
     pendingDay = null
     if (pendingDayTimer) { clearTimer(pendingDayTimer); pendingDayTimer = null }
     let morning = ''
-    try { morning = morningText(obs) } catch { morning = '' }
+    try { morning = morningText(obs, getModVersion()) } catch { morning = '' }
     const date = `${f.season ?? ''} ${f.day ?? ''}`.replace(/\s+/g, ' ').trim()
     systemLine(
       `[A new day: ${f.season ?? ''} ${f.day ?? ''}, ${f.weather ?? 'sunny'}. Your energy and health are full.${morning} This is a game event, not the player talking; act on it, and only speak if it fits.]`,
