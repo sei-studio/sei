@@ -22,7 +22,7 @@ import { useDataStore } from '../../lib/stores/useDataStore';
 import { attemptSummon, stopSummonNow } from '../../lib/summonFlow';
 import { isWaitingForWorld } from '../../lib/summonProgress';
 import { requestGameLaunch } from '../../lib/gameLaunch';
-import { ERROR_COPY } from '../../lib/errors';
+import { errorCopyText } from '../../lib/errors';
 import { useT } from '../../lib/i18n';
 import { GamePackCard } from '../games/GamePackCard';
 import { SetupStepper, useSetupWindow, type StepButtonProps, type StepSkin, type StepperSkin } from '../games/SetupStepper';
@@ -77,7 +77,8 @@ export function StardewLaunchPanel({ characterId }: StardewLaunchPanelProps): Re
 
   const connecting = summon?.kind === 'connecting';
   const waiting = isWaitingForWorld(summon);
-  const summonFail = summon?.kind === 'error' ? (ERROR_COPY[summon.error] ?? ERROR_COPY.BOT_CRASH) : null;
+  // 261220: errorCopyText fills {provider} (BYOK_QUOTA, region refusal) from the message.
+  const summonFail = summon?.kind === 'error' ? errorCopyText(summon.error, t, summon.message) : null;
   const inGameName = character ? effectiveStardewName(character) : '';
 
   const summonNow = (): void => {
@@ -115,7 +116,7 @@ export function StardewLaunchPanel({ characterId }: StardewLaunchPanelProps): Re
         {waiting ? <p className={styles.nameLine} role="status">{t('Waiting for your world...')}</p> : null}
         {inGameName && setup.complete ? <p className={styles.nameLine}>{t('In game as {name}', { name: inGameName })}</p> : null}
         {summonFail ? (
-          <p className={styles.failLine} role="alert">{t(summonFail)}</p>
+          <p className={styles.failLine} role="alert">{summonFail}</p>
         ) : null}
         {setup.complete && win.mode === null ? (
           <button type="button" className={styles.helpLink} onClick={win.openHelp}>

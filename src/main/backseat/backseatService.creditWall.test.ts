@@ -12,6 +12,8 @@ import { MIN_SPEAK_GAP_MS, type BackseatTick } from '../../shared/backseatIpc';
 
 const h = vi.hoisted(() => ({
   wall: true,
+  quota: false,
+  notices: [] as Array<{ id: string; notice?: { code: string; provider: string } }>,
   popups: 0,
   captures: [] as Array<[string, Record<string, unknown> | undefined]>,
   requests: [] as Array<{ tools?: Array<{ name: string }> }>,
@@ -51,6 +53,8 @@ vi.mock('../llm', () => ({
     model: 'test',
     call: async (req: { tools?: Array<{ name: string }> }) => {
       h.requests.push(req);
+      // 261220 (T727): what the BYOK wrapper rethrows for an own key out of quota.
+      if (h.quota) throw Object.assign(new Error('BYOK_QUOTA[gemini]: Your API key is out of quota or credits.'), { code: 'BYOK_QUOTA' });
       if (h.wall) throw Object.assign(new Error('402 payment_required'), { status: 402 });
       const r = h.replies.shift() ?? { text: 'ok' };
       const content: unknown[] = [];
@@ -127,6 +131,8 @@ describe('backseat on the credit wall', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(now);
     h.wall = true;
+    h.quota = false;
+    h.notices.length = 0;
     h.popups = 0;
     h.captures.length = 0;
     h.requests.length = 0;
@@ -134,7 +140,8 @@ describe('backseat on the credit wall', () => {
     h.said.length = 0;
     initBackseatService({
       pushChatMessage: (_c, m) => {
-        if (m.role === 'companion') h.said.push(m.text);
+        if (m.notice) h.notices.push({ id: m.id, notice: m.notice });
+        else if (m.role === 'companion') h.said.push(m.text);
       },
       pushState: () => {},
       pushLine: () => {},
@@ -181,5 +188,48 @@ describe('backseat on the credit wall', () => {
     expect(h.requests).toHaveLength(2);
     expect(h.said).toEqual(['back again']);
     expect(degraded()).toHaveLength(1);
+  });
+});
+
+describe('backseat on an own key out of quota (261220, T727)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(now);
+    h.wall = false;
+    h.quota = true;
+    h.notices.length = 0;
+    h.popups = 0;
+    h.requests.length = 0;
+    h.said.length = 0;
+    initBackseatService({
+      pushChatMessage: (_c, m) => {
+        if (m.notice) h.notices.push({ id: m.id, notice: m.notice });
+        else if (m.role === 'companion') h.said.push(m.text);
+      },
+      pushState: () => {},
+      pushLine: () => {},
+      requestClip: () => {},
+      isCallActive: () => false,
+    });
+  });
+
+  afterEach(async () => {
+    await endBackseat(CH);
+    vi.useRealTimers();
+  });
+
+  it('tells the player once per session from screen ticks, again when they speak, never the cloud popup', async () => {
+    await startBackseat(CH, 'screen:1:0', 'Screen', 'text' as never);
+    await tick('jolt');
+    await tick('jolt');
+    await tick('idle');
+    expect(h.notices).toHaveLength(1);
+    expect(h.notices[0].notice).toEqual({ code: 'BYOK_QUOTA', provider: 'gemini' });
+    // A transient app-copy row: never read aloud by the renderer.
+    expect(h.notices[0].id).toMatch(/^local-err-/);
+    await tick('user', 'hello?');
+    expect(h.notices).toHaveLength(2);
+    expect(h.popups).toBe(0);
+    expect(h.said).toEqual([]);
   });
 });

@@ -31,6 +31,13 @@ export const CHAT_TIMEOUT_MS = 30_000;
 export interface ChatSdk {
   client: Anthropic;
   model: string;
+  /**
+   * 261220 (T727): which backend THIS client talks to, decided here from the
+   * same config read that picked the credentials. The LLM layer stamps it on
+   * the provider, so nothing downstream has to guess whether an answer came
+   * from the Sei proxy (e.g. never relabel a proxy 402 as an own-key quota).
+   */
+  backend?: 'cloud-proxy' | 'local';
 }
 
 /**
@@ -47,7 +54,7 @@ export async function buildChatSdk(): Promise<ChatSdk> {
     // apiKey:null → no X-Api-Key header, only Authorization: Bearer <jwt>.
     const { default: AnthropicSdk } = await import('@anthropic-ai/sdk');
     const client = new AnthropicSdk({ baseURL: PROXY_BASE_URL, authToken, apiKey: null, maxRetries: 1 });
-    return { client, model: CHAT_MODEL };
+    return { client, model: CHAT_MODEL, backend: 'cloud-proxy' };
   }
   // local (BYOK): the ONLY credential this branch may use is the on-disk key.
   // Missing key → typed, user-visible error (never a silent cloud fallback).
@@ -59,5 +66,5 @@ export async function buildChatSdk(): Promise<ChatSdk> {
   const apiKey = await loadApiKey();
   const { default: AnthropicSdk } = await import('@anthropic-ai/sdk');
   const client = new AnthropicSdk({ apiKey, maxRetries: 1 });
-  return { client, model: CHAT_MODEL };
+  return { client, model: CHAT_MODEL, backend: 'local' };
 }

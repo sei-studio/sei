@@ -25,7 +25,7 @@
 import React, { useEffect } from 'react';
 import { DST_SURVIVORS, dstSurvivor } from '@shared/dstSurvivors';
 import { useT } from '../../lib/i18n';
-import { ERROR_COPY } from '../../lib/errors';
+import { errorCopyText } from '../../lib/errors';
 import { attemptSummon, stopSummonNow } from '../../lib/summonFlow';
 import { isWaitingForWorld } from '../../lib/summonProgress';
 import { requestGameLaunch } from '../../lib/gameLaunch';
@@ -109,7 +109,8 @@ export function DstLaunchPanel({ characterId }: DstLaunchPanelProps): React.Reac
   const name = character?.name ?? t('Your companion');
   const connecting = summon?.kind === 'connecting';
   const waiting = isWaitingForWorld(summon);
-  const failReason = summon?.kind === 'error' ? (ERROR_COPY[summon.error] ?? ERROR_COPY.BOT_CRASH) : null;
+  // 261220: errorCopyText fills {provider} (BYOK_QUOTA, region refusal) from the message.
+  const failReason = summon?.kind === 'error' ? errorCopyText(summon.error, t, summon.message) : null;
   // `worlds.dontstarve` is typed as the whole WorldState union; narrow on game.
   const dstWorld = world && world.game === 'dontstarve' ? world : null;
   const worldOpen = dstWorld?.kind === 'open';
@@ -162,7 +163,7 @@ export function DstLaunchPanel({ characterId }: DstLaunchPanelProps): React.Reac
           <p className={styles.subLine}>{t('Day {day}, {season}, {phase}', { day: dstWorld.day, season: dstWorld.season || '?', phase: dstWorld.phase || '?' })}</p>
         ) : null}
         {failReason ? (
-          <p className={styles.failLine} role="alert">{t(failReason)}</p>
+          <p className={styles.failLine} role="alert">{failReason}</p>
         ) : null}
         {setup.complete && win.mode === null ? (
           <button type="button" className={styles.helpLink} onClick={win.openHelp}>

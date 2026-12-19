@@ -16,6 +16,7 @@ import type { ErrorClass } from '@shared/errorClasses';
 import { t } from './i18n';
 import { MC_RANGE_VARS } from './mcVersions';
 import { PROVIDER_REGION_COPY, PROVIDER_REGION_FALLBACK_NAME, providerFromRegionMessage } from '@shared/providerRegion';
+import { BYOK_QUOTA_COPY, byokQuotaKindFromMessage, byokQuotaLine } from '@shared/byokQuota';
 import { errorMessageOf, stripIpcWrapper } from '@shared/ipcError';
 
 /**
@@ -123,6 +124,8 @@ export const ERROR_COPY: Record<ErrorClass, string> = {
   OLLAMA_MODEL_MISSING: "Ollama doesn't have the model picked in Playtime. Download it in Ollama (ollama pull followed by the model name) or pick another model, then press Launch again.",
   // 261103 (T303): {provider} comes from the status message (errorCopyText).
   PROVIDER_REGION_UNSUPPORTED: PROVIDER_REGION_COPY,
+  // 261220 (T727): {provider} comes from the status message (errorCopyText).
+  BYOK_QUOTA: BYOK_QUOTA_COPY,
   OLLAMA_MODEL_NO_TOOLS: "This Ollama model can't use tools, and your companion needs them to talk and act in games. Pick a model with tool support in Playtime, like qwen3 or qwen3-vl, then press Launch again.",
   // 261017 (issue #46): ChatGPT plan.
   CHATGPT_USAGE_LIMIT: "You've reached your ChatGPT plan's usage limit. Check Manage usage in ChatGPT to see when it resets, or switch to another AI option in Playtime.",
@@ -155,6 +158,7 @@ export function errorCopyText(
     const name = providerFromRegionMessage(message) ?? PROVIDER_REGION_FALLBACK_NAME;
     return tr(PROVIDER_REGION_COPY, { provider: name === PROVIDER_REGION_FALLBACK_NAME ? tr(name) : name });
   }
+  if (cls === 'BYOK_QUOTA') return byokQuotaLine(tr, byokQuotaKindFromMessage(message));
   return tr(ERROR_COPY[cls] ?? ERROR_COPY.BOT_CRASH, MC_RANGE_VARS);
 }
 

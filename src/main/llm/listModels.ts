@@ -23,6 +23,8 @@ import { loadConfig } from '../configStore';
 import { buildLocalProviderFor, resolveLocalModel } from './index';
 import { isProviderRegionRefusal } from '../../bot/brain/llm/regionRefusal.js';
 import { PROVIDER_REGION_TOKEN } from '../../shared/providerRegion';
+import { isByokQuotaError } from '../../bot/brain/llm/quotaRefusal.js';
+import { BYOK_QUOTA_TOKEN } from '../../shared/byokQuota';
 import type { LlmCallParams } from './types';
 import { ollamaModelVision } from './ollamaCapabilities';
 import { applyAnthropicModelDefaults } from '../../bot/brain/llm/anthropicModelDefaults.js';
@@ -51,6 +53,9 @@ export function typedError(err: unknown): string {
   // otherwise read as a rejected key.
   if (isProviderRegionRefusal(err)) return PROVIDER_REGION_TOKEN;
   if (typeof e?.code === 'string' && e.code.startsWith('CHATGPT_')) return e.code.toLowerCase();
+  // 261220 (T727): the key works but is out of quota / credits / billing.
+  // Only local keys are tested here, never the Sei cloud.
+  if (isByokQuotaError(err)) return BYOK_QUOTA_TOKEN;
   if (e?.name === 'AbortError' || /abort/i.test(msg)) return 'timeout';
   const status = /\b(\d{3})\b/.exec(msg)?.[1];
   if (status === '401' || status === '403') return 'unauthorized';

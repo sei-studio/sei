@@ -1800,6 +1800,8 @@ export const RU: Record<string, string> = {
   "OpenAI does not support your region. You can use local mode with your own API key instead.": "OpenAI не поддерживает твой регион. Вместо этого можно включить локальный режим со своим API-ключом.",
   "OpenAI does not support your region.": "OpenAI не поддерживает твой регион.",
   "{provider} does not support your region.": "{provider} не поддерживает твой регион.",
+  "Your {provider} key is out of quota or credits. Check your {provider} plan and billing, or switch to Sei in Playtime.": "У ключа {provider} закончилась квота или кредиты. Проверь тариф и оплату в {provider} или переключись на Sei в разделе «Игровое время».",
+  "Your API key is out of quota or credits. Check your plan and billing with your AI provider, or switch to Sei in Playtime.": "У твоего API-ключа закончилась квота или кредиты. Проверь тариф и оплату у своего AI-провайдера или переключись на Sei в разделе «Игровое время».",
   "Your AI provider": "Твой AI-провайдер",
   "Local mode can also use your ChatGPT plan.": "В локальном режиме тоже можно использовать твой тариф ChatGPT.",
   "ChatGPT sign-in was declined. Try again, or use another way to sign in.": "Вход через ChatGPT отклонён. Попробуй ещё раз или войди другим способом.",

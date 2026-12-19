@@ -73,7 +73,12 @@ export function applyModelDefaults(params: Record<string, unknown>): Record<stri
 export async function createAnthropicProvider(backend: LlmBackend): Promise<LlmProvider> {
   // Fresh per build (every call site already rebuilds per turn), so a
   // cloud<->local switch or JWT rotation is picked up exactly as before.
-  const { client, model } = await buildChatSdk();
+  const sdk = await buildChatSdk();
+  const { client, model } = sdk;
+  // 261220 (T727): the backend of the client actually built wins over the
+  // caller's guess (buildChatSdk reads the config again; a switch in between
+  // used to leave a cloud client behind a provider labelled 'local').
+  const actualBackend: LlmBackend = sdk.backend ?? backend;
   const c = client as unknown as ClientLike;
 
   async function call(p: LlmCallParams): Promise<LlmResult> {
@@ -143,7 +148,7 @@ export async function createAnthropicProvider(backend: LlmBackend): Promise<LlmP
 
   return {
     call,
-    backend,
+    backend: actualBackend,
     kind: 'anthropic',
     model,
     vision: 'yes',

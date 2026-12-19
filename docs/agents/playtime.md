@@ -45,6 +45,21 @@ stays in Settings > Account because it is an account setting).
   browser-step failures as `chatgpt_account_login_failed`.
 - No percent meter and no reset time for the ChatGPT plan: OpenAI does not
   tell us the plan's remaining usage. The reply count is ours.
+- Own key out of quota or credits (261220, T727): `withProviderRefusals`
+  (`main/llm/index.ts`) rethrows a BYOK provider's quota / billing answer as
+  `BYOK_QUOTA[<kind>]` (detector: `bot/brain/llm/quotaRefusal.js`). It is
+  `byok_quota` in `surface_error` (never the cloud `payment_required`), the
+  Playtime key test token `byok_quota`, and one line, "Your {provider} key is
+  out of quota or credits. ...", in chat (once per 10 min per character and
+  provider, `lib/byokQuotaNotice.ts`), as the call's status line (no
+  Reconnecting retry), and in the thread for backseat (a transient `notice`
+  row). The game bot stops with ErrorClass `BYOK_QUOTA` only on a `hard`
+  verdict: a Gemini quota 429 without `limit: 0` may be a per-minute limit.
+  A Sei cloud answer is never tagged: the cloud provider is not wrapped, a
+  provider whose client is the proxy (`ChatSdk.backend`, stamped on the
+  Anthropic provider) is passed through, and the proxy's own shapes
+  (`payment_required`, `rate_limited`) and an Anthropic bare 402 are never
+  read as own-key quota (`chessCreditWall.test.ts`, `byokQuota.test.ts`).
 
 ## Usage ledger (replies and own-key spend)
 

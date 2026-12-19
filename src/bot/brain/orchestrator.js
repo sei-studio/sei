@@ -13,6 +13,7 @@ import { createLlmProvider } from './llm/index.js'
 import { applyLlmSwitch } from '../llmInit.js'
 import { TERMINAL_CHATGPT_CODES } from './llm/responsesWire.js'
 import { isProviderRegionRefusal, providerRegionError, PROVIDER_REGION_CODE } from './llm/regionRefusal.js'
+import { byokQuotaVerdict, byokQuotaError, BYOK_QUOTA_CODE } from './llm/quotaRefusal.js'
 import { VISION_MESSAGES_PATH } from './anthropicClient.js'
 import { createTokenBucket } from './rateLimiter.js'
 import { createDebouncer, createThrottle } from './debounce.js'
@@ -6000,6 +6001,31 @@ function maybeWarnByteCap(loop, warned) {
         // Daily spend cap ($5/day trial) — terminal like 402 but its own
         // popup/copy. Mutually exclusive with 402; both halt + leave quietly.
         if (haltOnDailyCap(err)) return
+        // 261220 (T727): the player's OWN key is out of credits / quota
+        // (OpenAI insufficient_quota, Anthropic "credit balance is too low",
+        // an OpenRouter / DeepSeek 402, a Gemini "limit: 0" quota). Every
+        // turn would get it again, and a BYOK 402 must not read as the Sei
+        // cloud wall below: stop once with "Your <Provider> key is out of
+        // quota or credits." (game error popup, launch panel). Only a `hard`
+        // verdict stops the session: Gemini answers a per-minute free-tier
+        // limit with the same quota wording, and that one clears by itself.
+        // The Sei proxy's own 402 body ({error:'payment_required'}) is never
+        // an own-key answer, even if cloudMode were missing.
+        const llmKind = config.llm?.provider ?? 'anthropic'
+        const proxyWall = err?.error?.error === 'payment_required' || err?.error?.type === 'payment_required'
+        if (err && !config.anthropic?.cloudMode && !proxyWall && llmKind !== 'chatgpt' && llmKind !== 'ollama' && byokQuotaVerdict(err, llmKind) === 'hard') {
+          _halted = true
+          const quotaErr = byokQuotaError(llmKind)
+          logger.warn?.(`[sei/orch] ${quotaErr.message} (stopping the session)`)
+          if (typeof onTerminalError === 'function') {
+            try {
+              onTerminalError({ error: BYOK_QUOTA_CODE, message: quotaErr.message })
+            } catch (cbErr) {
+              logger.warn?.(`[sei/orch] onTerminalError callback threw: ${cbErr && cbErr.message}`)
+            }
+          }
+          return
+        }
         const is402 = err && (err.status === 402 || err?.error?.type === 'payment_required')
         if (is402) {
           _halted = true

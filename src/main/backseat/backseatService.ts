@@ -38,6 +38,7 @@ import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { ChatMessage, SpokenLineContext, SpokenReplyTiming } from '../../shared/ipc';
+import { byokQuotaKindFromMessage } from '../../shared/byokQuota';
 import {
   clipFpsOf,
   quietExtraMs,
@@ -281,6 +282,9 @@ interface Session {
   creditWallUntil: number;
   /** The first wall of this session raised the popup and the analytics event. */
   creditWallReported: boolean;
+  /** 261220 (T727): this session already told the player their own key is
+   *  out of quota (screen ticks do not repeat it; a player turn may). */
+  byokQuotaReported: boolean;
   /**
    * 260929: set when the share was started from a backseat game tile (Roblox):
    * the registry entry plus the picked experience, when there is one. Fixed
@@ -461,6 +465,7 @@ export async function startBackseat(
     control: new ControlGate(),
     creditWallUntil: 0,
     creditWallReported: false,
+    byokQuotaReported: false,
     game,
     failedTurns: 0,
     lastErrorClass: null,
@@ -1033,6 +1038,7 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
       } catch { /* analytics is never load-bearing */ }
     })();
     void onCreditWall(s, err, isUser);
+    onByokQuota(s, err, isUser);
     return classifyUsageLimit(err) === 'depleted' ? 'credit_wall' : 'failed';
   } finally {
     if (s.inflight === ctrl) {
@@ -1166,6 +1172,31 @@ async function onCreditWall(s: Session, err: unknown, fromUser: boolean): Promis
       mode: 'screen_ticks_paused',
     });
   } catch { /* analytics is never load-bearing */ }
+}
+
+/**
+ * 261220 (T727): a turn failed because the player's own key is out of quota or
+ * credits (tagged BYOK_QUOTA by the BYOK provider wrapper). Before this the
+ * share just went quiet. Tell the player once per session, and again when
+ * they speak into it, through a transient chat row the renderer translates
+ * and rate-limits (it also becomes the status line on a live call). Never
+ * persisted: it is app copy, not something she said.
+ */
+function onByokQuota(s: Session, err: unknown, fromUser: boolean): void {
+  const kind = byokQuotaKindFromMessage(err);
+  if (kind === null) return;
+  if (s.byokQuotaReported && !fromUser) return;
+  s.byokQuotaReported = true;
+  slog(s, `own key out of quota or credits (${kind || 'unknown provider'}): told the player`);
+  try {
+    requireDeps().pushChatMessage(s.characterId, {
+      id: `local-err-quota-${randomUUID()}`,
+      role: 'companion',
+      text: 'Your API key is out of quota or credits.',
+      ts: Date.now(),
+      notice: { code: 'BYOK_QUOTA', provider: kind },
+    });
+  } catch { /* a notice is never load-bearing */ }
 }
 
 /**

@@ -56,6 +56,12 @@ interface VoiceHooks {
    * or the model answers as if alone on the line.
    */
   voicePeersFor(characterId: string): string[];
+  /**
+   * 261220 (T727): a system status line for the live call with this
+   * character (the call's `callNotice`), e.g. "Your Gemini key is out of
+   * quota or credits." No-op when the character is not on a call.
+   */
+  onCallNotice?(characterId: string, text: string): void;
 }
 
 let hooks: VoiceHooks | null = null;
@@ -113,5 +119,14 @@ export function voiceCallPeers(characterId: string): string[] {
     return hooks?.voicePeersFor(characterId) ?? [];
   } catch {
     return [];
+  }
+}
+
+/** 261220 (T727): show a status line on the live call with this character, if any. */
+export function notifyCallNotice(characterId: string, text: string): void {
+  try {
+    hooks?.onCallNotice?.(characterId, text);
+  } catch {
+    /* voice layer must never break chat */
   }
 }
