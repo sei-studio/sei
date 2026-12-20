@@ -109,7 +109,9 @@ import {
   renderBackseatGameBlock,
   stripDashes,
   tickNote,
+  PRIVATE_COVER_NOTE,
 } from './backseatPrompts';
+import { takePrivateCoverStats } from './privateWindows';
 import { resolveGameContext } from './games';
 import type { BackseatGameDef, BackseatGameInfo, BackseatGameSelection } from '../../shared/backseatGames';
 import { isWebTool, webToolsFor, replyTextOf, mergeFollowUpContent } from '../../bot/web/webTools.js';
@@ -718,6 +720,9 @@ async function endBackseatSession(
   } catch {
     /* tap never ran */
   }
+  // T742 r3: the private-window watch (macOS whole-screen shares), and what
+  // it did, by shape only.
+  const coverStats = takePrivateCoverStats();
   void (async () => {
     try {
       const { capture } = await loadAnalytics();
@@ -764,6 +769,7 @@ async function endBackseatSession(
         // first failure line the player was shown (closed set), if any.
         empty_looks: s.failNotice.emptyTotal,
         ...(s.failNotice.told.size ? { fail_notice: [...s.failNotice.told][0] } : {}),
+        ...(coverStats ?? {}),
         ...(opts.extraProps ?? {}),
       });
     } catch {
@@ -1636,7 +1642,9 @@ async function runTurn(
     // 261220: where the conversation stands (looks she takes on her own).
     ...(tick.kind !== 'user' && tick.kind !== 'start' ? { talk: talkState(s) } : {}),
   });
-  const note = opts.extraNote ? `${baseNote}\n\n${opts.extraNote}` : baseNote;
+  const withExtra = opts.extraNote ? `${baseNote}\n\n${opts.extraNote}` : baseNote;
+  // T742 r3: part of the screen is covered over a private notification.
+  const note = tick.privateCovered && tick.grid ? `${withExtra}\n\n${PRIVATE_COVER_NOTE}` : withExtra;
   const strip = (d: string): string => d.replace(/^data:image\/\w+;base64,/, '');
   const image = (data: string): unknown => ({
     type: 'image',

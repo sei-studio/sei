@@ -894,6 +894,12 @@ export interface BackseatTick {
    */
   shareLabel?: string;
   /**
+   * T742 r3: part of this look's pictures is covered because the OS was
+   * drawing a private notification there (shared/privateCover.ts). Main adds
+   * one sentence to the look's note so the grey box is not talked about.
+   */
+  privateCovered?: boolean;
+  /**
    * 260925 act: set on a 'user' tick whose text came from the MICROPHONE (a
    * call), absent for typed lines. `ttsGapMs` is how long before the start of
    * the utterance any companion's voice last stopped: 0 when it overlapped,
@@ -987,6 +993,12 @@ export const BACKSEAT_ERR_NO_SOURCE = 'BACKSEAT_NO_SOURCE';
  *     helper missing, TCC refused, pre-13 macOS) — the renderer then tries a
  *     virtual device, else runs video-only.
  *   backseatAudioStop(): Promise<void>
+ *   backseatPrivateCovers(sourceId): Promise<CoverSpan[] | null>
+ *     T742 r3, macOS whole-screen shares: where Notification Center is drawing
+ *     right now and lately, read from the OS window list (privateWindows.ts).
+ *     The worker paints these over the frames of a look. Null = no covers for
+ *     this share; the renderer stops asking.
+ *   backseatPrivateCoversStop(): Promise<void>
  *   onBackseatPcm(cb: (chunk: ArrayBuffer) => void): () => void
  *     Raw interleaved Float32 LE at TAP_SAMPLE_RATE/TAP_CHANNELS, whole frames
  *     guaranteed.

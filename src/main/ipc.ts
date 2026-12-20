@@ -2030,6 +2030,18 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const { stopAudioTap } = await import('./backseat/audioTap');
     stopAudioTap();
   });
+  // T742 r3: private notification windows on a whole-screen share (macOS),
+  // read from the OS window list so the worker can cover them. Asked once at
+  // share start (which starts the watch) and right before every look.
+  ipcMain.handle(IpcChannel.backseat.privateCovers, async (_event, idRaw: unknown) => {
+    const sourceId = z.string().max(300).parse(idRaw);
+    const { privateCoverSpans } = await import('./backseat/privateWindows');
+    return await privateCoverSpans(sourceId);
+  });
+  ipcMain.handle(IpcChannel.backseat.privateCoversStop, async () => {
+    const { stopPrivateWatch } = await import('./backseat/privateWindows');
+    stopPrivateWatch();
+  });
   // What is on the shared surface right now (260804), read from the window
   // list because only main can see it. Polled by the capture controller, so the
   // handler stays cheap: zero-size thumbnails, no state.

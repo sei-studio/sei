@@ -75,6 +75,11 @@ import {
 import type { CaptureFailDetail } from '../../../../shared/callEndReasons';
 import { userChatLanguage } from '@shared/chatLanguage';
 import { BACKSEAT_PERF_EVENT, type BackseatPerfPhase } from '../../../../shared/backseatPerf';
+import type { CoverSpan } from '../../../../shared/privateCover';
+
+/** T742 r3: how long a look waits for main's fresh read of the private
+ *  windows before it goes with the spans it already has. */
+const PRIVATE_COVERS_WAIT_MS = 350;
 
 /** 261204: how often a switch look deferred for the talking player re-checks. */
 const PLAYER_HOLD_RECHECK_MS = 750;
@@ -111,6 +116,8 @@ interface Grid {
   ages: number[];
   /** How many of the six offsets were dropped as duplicates or missing. */
   dropped: number;
+  /** T742 r3: a private-window cover was painted on this look's pictures. */
+  covered?: boolean;
 }
 
 export interface CaptureHandle {
@@ -612,6 +619,43 @@ export async function startCapture(
 
   const worker = new Worker(new URL('./captureWorker.ts', import.meta.url), { type: 'module' });
 
+  // ── Private-window covers (T742 r3) ─────────────────────────────────────
+  // On a macOS whole-screen share, main reads where Notification Center is
+  // drawing from the OS window list (main/backseat/privateWindows.ts) and the
+  // worker paints those spans over a look's frames. The first call starts the
+  // watch, here at share start, so a banner that shows before the first look
+  // is already known. Main answers null wherever there are no covers (not
+  // macOS, a window share, no helper), and the controller stops asking.
+  const privacy: { active: boolean; started: boolean; last: CoverSpan[] } = {
+    active: captureSourceKind(sourceId) === 'screen' && typeof sei.backseatPrivateCovers === 'function',
+    started: false,
+    last: [],
+  };
+  const readCovers = async (): Promise<CoverSpan[] | undefined> => {
+    if (!privacy.active) return undefined;
+    privacy.started = true;
+    let timer: number | undefined;
+    try {
+      const r = await Promise.race([
+        sei.backseatPrivateCovers(sourceId),
+        new Promise<'late'>((res) => {
+          timer = window.setTimeout(() => res('late'), PRIVATE_COVERS_WAIT_MS);
+        }),
+      ]);
+      if (r === null) {
+        privacy.active = false;
+        return undefined;
+      }
+      if (r !== 'late') privacy.last = r;
+    } catch {
+      /* keep the spans already known */
+    } finally {
+      window.clearTimeout(timer);
+    }
+    return privacy.last;
+  };
+  void readCovers();
+
   // ── The switch dwell (260806) ───────────────────────────────────────────
   // Content switches (a colour discontinuity, a changed share label) no longer
   // raise a tick at the moment of the change: reacting AT the swipe meant the
@@ -942,7 +986,18 @@ export async function startCapture(
     const requestId = `g${++seq}`;
     return new Promise((resolve) => {
       pendingGrids.set(requestId, resolve);
-      worker.postMessage({ type: 'composite', requestId, anchorAt, notBefore, wantNow, ...(moment ? { moment } : {}) });
+      // T742 r3: the private-window spans go with the request, read fresh.
+      void readCovers().then((covers) =>
+        worker.postMessage({
+          type: 'composite',
+          requestId,
+          anchorAt,
+          notBefore,
+          wantNow,
+          ...(moment ? { moment } : {}),
+          ...(covers?.length ? { covers } : {}),
+        }),
+      );
       // The worker decodes six JPEGs per grid; if it ever wedges, the session
       // must not wedge with it.
       window.setTimeout(() => {
@@ -1017,6 +1072,7 @@ export async function startCapture(
         capturedAt: grid.capturedAt,
         frameAges: grid.ages,
         ...(shareLabel ? { shareLabel } : {}),
+        ...(grid.covered ? { privateCovered: true } : {}),
         ...extra,
       });
     } catch (err) {
@@ -1590,6 +1646,9 @@ export async function startCapture(
         }
       });
       worker.postMessage({ type: 'stop' });
+      // No further reads (a composite still waiting must not restart the watch).
+      privacy.active = false;
+      if (privacy.started) void sei.backseatPrivateCoversStop().catch(() => {});
       // Give the worker a beat to close its bitmaps before the thread dies.
       window.setTimeout(() => worker.terminate(), 250);
       stream.getTracks().forEach((t) => t.stop());

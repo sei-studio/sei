@@ -80,6 +80,7 @@ export type {
   BackseatState,
   BackseatTick,
 } from './backseatIpc';
+import type { CoverSpan } from './privateCover';
 import type {
   BackseatGameInfo,
   BackseatGameResolveResult,
@@ -2894,6 +2895,12 @@ export interface RendererApi {
    *  onBackseatPcm. Null when the tap cannot run on this machine. */
   backseatAudioStart(): Promise<{ sampleRate: number; channels: number } | null>;
   backseatAudioStop(): Promise<void>;
+  /** T742 r3: where the OS is drawing a private notification on this
+   *  whole-screen share, as cover spans (shared/privateCover.ts), after a
+   *  fresh read of the window list. The first call starts the watch. Null when
+   *  this share gets no covers (not macOS, a window share, no helper). */
+  backseatPrivateCovers(sourceId: string): Promise<CoverSpan[] | null>;
+  backseatPrivateCoversStop(): Promise<void>;
   /** One short line naming what is on the shared surface right now (260804):
    *  the window's current title, or for a whole-screen share the title of
    *  whatever is frontmost. Null when it cannot be read. */
@@ -4423,6 +4430,10 @@ export const IpcChannel = {
     /** macOS system-audio tap lifecycle (main spawns the bundled helper). */
     audioStart: 'backseat:audio-start',
     audioStop: 'backseat:audio-stop',
+    /** T742 r3: private-window cover spans for a whole-screen share (macOS),
+     *  and the stop of the window-list watch behind them. */
+    privateCovers: 'backseat:private-covers',
+    privateCoversStop: 'backseat:private-covers-stop',
     /** What is on the shared surface right now, as one short line (260804). */
     shareLabel: 'backseat:share-label',
     /** 261123: is this window source minimized (Windows, after a busy refusal). */

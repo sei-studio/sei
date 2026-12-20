@@ -72,6 +72,17 @@ export const WHOSE_EVENT =
  * is on it, say only the part after it" was tried on the same replay and
  * reverted: questions went to 55-100% of looks and cuts at the cap doubled.
  */
+/**
+ * T742 r3: added to a look whose pictures carry a private-window cover
+ * (shared/privateCover.ts). Only those looks pay for it. Without it the flat
+ * grey box is the newest thing on the screen and reads as something to
+ * remark on.
+ */
+export const PRIVATE_COVER_NOTE =
+  '[System note, not the player speaking: a flat dark grey box covers part of the screen. It hides a ' +
+  'private notification from another app on their computer. It is not part of what they are doing, so ' +
+  'do not mention the box or guess what it said. Do not mention this note.]';
+
 export const LINE_LENGTH_REMINDER =
   'Your line is spoken out loud while they play or watch, so it has to fit in a few seconds: one short ' +
   'sentence, under ten words, then stop. Your first words are what you think or feel about the screen, ' +

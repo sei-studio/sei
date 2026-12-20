@@ -68,6 +68,16 @@ import {
   THUMB_W,
 } from './signals';
 import { pickGridSamples, splitGridForNow } from './gridPick';
+import {
+  COVER_FILL,
+  coverPixels,
+  coversAt,
+  fittedBox,
+  rectInCrop,
+  sanitizeSpans,
+  type CoverRect,
+  type CoverSpan,
+} from '../../../../shared/privateCover';
 import { BASE_AREA, contentRect, FULL_RECT, nowSize, type NowRect } from './nowFrame';
 import {
   createHudState,
@@ -97,6 +107,9 @@ interface Sample {
    *  whether two cells are the same picture without decoding their JPEGs. It is
    *  a copy: the live thumbnail buffer is overwritten on the next frame. */
   thumb: Uint8ClampedArray;
+  /** T742 r3: where the frame sits inside the cell (inside its bars), so a
+   *  private-window cover lands on the picture (shared/privateCover.ts). */
+  box: { x: number; y: number; w: number; h: number };
 }
 
 // ── Worker state ──────────────────────────────────────────────────────────
@@ -303,7 +316,7 @@ const JOLT_THRESHOLDS = {
  * synchronous, so the JPEG is of the frame that was live at `at` even though
  * the encode itself finishes later and the frame loop has moved on.
  */
-function sample(at: number, thumb: Uint8ClampedArray): void {
+function sample(at: number, thumb: Uint8ClampedArray, box: Sample['box']): void {
   encoding = true;
   try {
     encodeCtx!.drawImage(cellCanvas!, 0, 0);
@@ -318,7 +331,7 @@ function sample(at: number, thumb: Uint8ClampedArray): void {
   void encodeCanvas!
     .convertToBlob({ type: 'image/jpeg', quality: CELL_QUALITY })
     .then((jpeg) => {
-      ring.push({ at, jpeg, thumb: thumbCopy });
+      ring.push({ at, jpeg, thumb: thumbCopy, box });
       while (ring.length && at - ring[0].at > BUFFER_MS) ring.shift();
       encodes++;
     })
@@ -459,7 +472,7 @@ async function onFrame(frame: VideoFrame): Promise<void> {
   // sample() returns immediately; the encode finishes on a microtask so the
   // frame loop is never stalled by it. One encode in flight at a time: a
   // stalled encode drops samples instead of queueing them out of order.
-  if (drawCell) sample(now, thumb);
+  if (drawCell) sample(now, thumb, fittedBox(base.width, base.height, 0, 0, CELL_W, CELL_H));
   // 261010: a 2.3 KB thumbnail twice a second, so the renderer can tell at
   // playback time how far the screen has moved from a line's frame without a
   // round trip (the audio queue's check is synchronous).
@@ -534,6 +547,7 @@ async function composite(
   notBefore: number | null = null,
   wantNow = false,
   moment = false,
+  covers: readonly CoverSpan[] = [],
 ): Promise<{
   dataUrl: string;
   smallUrl: string;
@@ -541,6 +555,7 @@ async function composite(
   capturedAt: number;
   ages: number[];
   dropped: number;
+  covered: boolean;
 } | null> {
   if (!ring.length) return null;
   const now = Date.now();
@@ -560,6 +575,7 @@ async function composite(
   const nowSample = all[all.length - 1];
 
   const { cols, w, h } = gridLayout(picked.length);
+  let covered = false;
   gridCanvas!.width = w;
   gridCanvas!.height = h;
   gridCtx!.fillStyle = '#000';
@@ -577,6 +593,10 @@ async function composite(
     } finally {
       bmp?.close();
     }
+    // T742 r3: a private window that was up around this frame's moment.
+    const box = picked[i].box;
+    const cellBox = { x: (i % cols) * CELL_W + box.x, y: Math.floor(i / cols) * CELL_H + box.y, w: box.w, h: box.h };
+    if (paintCovers(gridCtx!, coversAt(covers, picked[i].at), cellBox)) covered = true;
   }
 
   // With a split grid the now image is the newest moment and the tick's.
@@ -588,12 +608,25 @@ async function composite(
   // (convertToBlob snapshots the canvas when called), else the cell itself.
   // 261213e: cut from the base canvas now, only for a look that sends it.
   const nowFresh = split && baseAt && Math.abs(baseAt - newestAt) <= NOW_MAX_SKEW_MS && cutNow();
+  if (nowFresh && nowCanvas && nowCtx) {
+    const crop: CoverRect = nowRect;
+    const rects = coversAt(covers, baseAt).map((r) => rectInCrop(r, crop));
+    if (paintCovers(nowCtx, rects, { x: 0, y: 0, w: nowCanvas.width, h: nowCanvas.height })) covered = true;
+  }
   const [blob, small, bigNow] = await Promise.all([
     gridCanvas!.convertToBlob({ type: 'image/jpeg', quality: GRID_QUALITY }),
     smallCanvas!.convertToBlob({ type: 'image/jpeg', quality: GRID_QUALITY }),
     nowFresh ? nowCanvas!.convertToBlob({ type: 'image/jpeg', quality: NOW_QUALITY }).catch(() => null) : null,
   ]);
-  const nowBlob = split ? (bigNow ?? nowSample.jpeg) : null;
+  let nowBlob = split ? (bigNow ?? nowSample.jpeg) : null;
+  // The cell itself stands in for the now image: cover it the same way.
+  if (split && !bigNow) {
+    const rects = coversAt(covers, nowSample.at);
+    if (rects.length) {
+      nowBlob = await coveredCell(nowSample, rects);
+      covered = true;
+    }
+  }
   return {
     dataUrl: `data:image/jpeg;base64,${await b64(blob)}`,
     smallUrl: `data:image/jpeg;base64,${await b64(small)}`,
@@ -603,7 +636,55 @@ async function composite(
     capturedAt: newestAt,
     ages: picked.map((s) => Math.round(newestAt - s.at) / 1000),
     dropped: Math.max(0, GRID_OFFSETS_S.length - all.length),
+    covered,
   };
+}
+
+/** Paint covers over a picture drawn at `box`. True when any landed. */
+function paintCovers(
+  ctx: OffscreenCanvasRenderingContext2D,
+  rects: readonly CoverRect[],
+  box: { x: number; y: number; w: number; h: number },
+): boolean {
+  let any = false;
+  ctx.fillStyle = COVER_FILL;
+  for (const r of rects) {
+    const px = coverPixels(r, box);
+    if (!px || px.w <= 0 || px.h <= 0) continue;
+    // Never past the picture into a neighbouring cell.
+    const x0 = Math.max(px.x, Math.floor(box.x));
+    const y0 = Math.max(px.y, Math.floor(box.y));
+    const x1 = Math.min(px.x + px.w, Math.ceil(box.x + box.w));
+    const y1 = Math.min(px.y + px.h, Math.ceil(box.y + box.h));
+    if (x1 <= x0 || y1 <= y0) continue;
+    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    any = true;
+  }
+  return any;
+}
+
+/** A ring cell re-encoded with covers on it. If that fails the cell is
+ *  replaced by a blank one: an uncovered private window is never sent. */
+async function coveredCell(s: Sample, rects: readonly CoverRect[]): Promise<Blob | null> {
+  const c = new OffscreenCanvas(CELL_W, CELL_H);
+  const ctx = c.getContext('2d', { alpha: false });
+  if (!ctx) return null;
+  let bmp: ImageBitmap | null = null;
+  try {
+    bmp = await createImageBitmap(s.jpeg);
+    ctx.drawImage(bmp, 0, 0, CELL_W, CELL_H);
+  } catch {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, CELL_W, CELL_H);
+  } finally {
+    bmp?.close();
+  }
+  paintCovers(ctx, rects, s.box);
+  try {
+    return await c.convertToBlob({ type: 'image/jpeg', quality: CELL_QUALITY });
+  } catch {
+    return null;
+  }
 }
 
 async function b64(blob: Blob): Promise<string> {
@@ -652,6 +733,8 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
         notBefore?: number | null;
         wantNow?: boolean;
         moment?: boolean;
+        /** T742 r3: private-window cover spans (privateCover.ts). */
+        covers?: unknown;
       }
     | { type: 'pin' }
     | { type: 'pin-moment' }
@@ -672,7 +755,13 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
   if (msg.type === 'composite') {
     let out: Awaited<ReturnType<typeof composite>> = null;
     try {
-      out = await composite(msg.anchorAt ?? null, msg.notBefore ?? null, msg.wantNow === true, msg.moment === true);
+      out = await composite(
+        msg.anchorAt ?? null,
+        msg.notBefore ?? null,
+        msg.wantNow === true,
+        msg.moment === true,
+        sanitizeSpans(msg.covers),
+      );
     } catch {
       out = null;
     }

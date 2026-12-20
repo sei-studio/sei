@@ -161,6 +161,23 @@ The design and its measurements are committed at
   wrong question. A HUD full of numbers does not distinguish a game from a
   stream of that game; four words of window title do. Do not re-add OCR without
   a specific thing it is for that the title cannot carry.
+- **Private-window covers (T742 r3, 261220, experimental branch).** On a
+  macOS whole-screen share, main reads the OS window list through the
+  bundled `sei-mac-input` helper (`main/backseat/privateWindows.ts`) and
+  hands the renderer cover spans for Notification Center windows above
+  the normal level (bundle `com.apple.notificationcenterui`). The capture
+  controller asks once at share start (starts the watch) and before every
+  look (a fresh read, capped); the worker paints `COVER_FILL` over every
+  span that touches a frame's capture time, from `COVER_LEAD_MS` before
+  the first sighting, on grid cells, the now image and so the small copy
+  (`shared/privateCover.ts`). A covered look carries `privateCovered` and
+  gets `PRIVATE_COVER_NOTE`. No model call. Window shares need nothing
+  (SCK / WGC window capture holds only that window's pixels). Windows
+  whole-screen shares are NOT covered: nothing shipped lists toast windows
+  (needs a seilink export). In-game overlays draw into the game frame and
+  are out of reach. Whether banners reach a capture at all on macOS
+  (the "when mirroring or sharing the display" setting), and their real
+  layer and owner, are unverified on a Mac.
 - **Identical frames are dropped, and the grid shrinks (260804).** Consecutive
   cells showing the same picture collapse to one, oldest of each run kept, and
   the canvas is sized to the survivors (`GRID_DUPLICATE_DELTA`, `gridLayout`).
