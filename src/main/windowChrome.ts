@@ -42,9 +42,18 @@ export function createMainWindow(opts: CreateMainWindowOptions): BrowserWindow {
   // the layout survives small sizes and the window can grow freely.
   const dims = { width: 1180, height: 720, minWidth: 1000, minHeight: 560 };
 
+  // 261220 (T744, launch speed): the window icon is build/window-icon.png,
+  // the app icon at 256 px, not the 1024 px build/icon.png. The decode and the
+  // native icon set-up run synchronously inside window creation, in front of
+  // the renderer's navigation; on Linux the 1024 px one cost ~45 ms of the
+  // ~140 ms phase (256 px: ~3 ms, same as no icon). 256 px is the largest
+  // size Windows draws a window icon at (taskbar, Alt+Tab, title bar), and
+  // macOS ignores a BrowserWindow icon. Regenerate it from build/icon.png
+  // with sharp(...).resize(256, 256, { kernel: 'lanczos3' }) when that
+  // changes (windowIcon.test.ts checks the size and the packing).
   const iconPath = app.isPackaged
-    ? path.join(process.resourcesPath, 'icon.png')
-    : path.join(app.getAppPath(), 'build', 'icon.png');
+    ? path.join(process.resourcesPath, 'window-icon.png')
+    : path.join(app.getAppPath(), 'build', 'window-icon.png');
 
   const win = new BrowserWindow({
     ...dims,

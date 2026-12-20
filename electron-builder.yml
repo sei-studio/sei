@@ -265,6 +265,9 @@ electronFuses:
 extraResources:
   - from: build/icon.png
     to: icon.png
+  # 261220 (T744): the main window's icon, the app icon at 256 px (windowChrome.ts).
+  - from: build/window-icon.png
+    to: window-icon.png
 
 asarUnpack:
   - "src/bot/**/*"
