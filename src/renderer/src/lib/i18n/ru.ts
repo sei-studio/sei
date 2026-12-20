@@ -2645,4 +2645,16 @@ export const RU: Record<string, string> = {
   "Appeal sent": "Апелляция отправлена",
   "Thanks. We'll take another look.": "Спасибо. Мы проверим ещё раз.",
   "Couldn't send. Try again later.": "Не удалось отправить. Попробуйте позже.",
+  // 261220 (T730): backseat failure lines and the capture refusal line.
+  "Your companion can't see your screen: no API key is saved. Add one in Playtime, or switch to Sei.": "Компаньон не видит твой экран: API-ключ не сохранён. Добавь его в разделе «Игровое время» или переключись на Sei.",
+  "Your API key was rejected, so your companion can't see your screen. Check the key in Playtime.": "Твой API-ключ отклонён, поэтому компаньон не видит экран. Проверь ключ в разделе «Игровое время».",
+  "The model picked in Playtime wasn't found, so your companion can't see your screen. Pick another model there.": "Модель, выбранная в разделе «Игровое время», не найдена, поэтому компаньон не видит экран. Выбери там другую модель.",
+  "Sei can't reach Ollama. Start the Ollama app, then share your screen again.": "Sei не может подключиться к Ollama. Запусти приложение Ollama и снова покажи экран.",
+  "Ollama doesn't have the model picked in Playtime. Download it in Ollama, or pick another model there.": "В Ollama нет модели, выбранной в разделе «Игровое время». Скачай её в Ollama или выбери там другую модель.",
+  "Your current model can't see images, so it can't watch your screen. Pick a model with vision in Playtime.": "Твоя текущая модель не видит изображения, поэтому не может смотреть на экран. Выбери модель со зрением в разделе «Игровое время».",
+  "Your model is taking too long to answer. Pick a faster model in Playtime, or try again.": "Модель отвечает слишком долго. Выбери модель побыстрее в разделе «Игровое время» или попробуй ещё раз.",
+  "Your AI provider keeps returning errors, so your companion is quiet. Try again, or pick another model in Playtime.": "AI-провайдер постоянно возвращает ошибки, поэтому компаньон молчит. Попробуй ещё раз или выбери другую модель в разделе «Игровое время».",
+  "Your companion couldn't answer just now. Stop sharing and try again in a moment.": "Компаньон сейчас не смог ответить. Останови показ экрана и попробуй чуть позже.",
+  "Your model keeps sending back empty answers. Pick another model in Playtime.": "Модель постоянно присылает пустые ответы. Выбери другую модель в разделе «Игровое время».",
+  "Windows wouldn't let Sei capture that window. Share your whole screen instead.": "Windows не разрешила Sei захватить это окно. Покажи вместо этого весь экран.",
 };

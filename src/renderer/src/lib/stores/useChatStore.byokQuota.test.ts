@@ -48,7 +48,8 @@ async function loadStore() {
 const companionTexts = (list: ChatMessage[] | undefined): string[] =>
   (list ?? []).filter((m) => m.role === 'companion').map((m) => m.text);
 
-describe('own-key quota line (T727)', () => {
+// The first test cold-imports the chat store (over 5 s on a loaded machine).
+describe('own-key quota line (T727)', { timeout: 30_000 }, () => {
   it('names the provider, translated, in the chat failure line', async () => {
     const { chatFailureLine } = await import('./useChatStore');
     expect(chatFailureLine(GEMINI_QUOTA)).toBe(GEMINI_LINE);

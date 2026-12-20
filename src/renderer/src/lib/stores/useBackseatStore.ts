@@ -142,12 +142,29 @@ const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms)
  * own English text. A busy refusal (261123) has already been retried once,
  * so the line says what the player can change. Sharing the whole screen
  * instead is their call, never made for them (captureOpen.ts).
+ *
+ * 261220 (T730): the window line follows the minimized probe. In the 30 days
+ * to 261220 the relaxed retry failed 37 of 38 times and only ONE of those
+ * windows was minimized (22 were not, 14 unknown), so "un-minimize the game"
+ * was the wrong advice for nearly every player who read it; most of them
+ * then got going by sharing the whole screen. A window known NOT to be
+ * minimized now says only that. A macOS permission refusal names the
+ * setting (the picker normally catches it first).
  */
-export function captureFailureCopy(err: unknown, cls: CaptureErrorClass, sourceId: string): string {
+export function captureFailureCopy(
+  err: unknown,
+  cls: CaptureErrorClass,
+  sourceId: string,
+  platform: string = sei.platform,
+): string {
   if (cls === 'busy') {
-    return sourceId.startsWith('screen:')
-      ? t('Could not capture your screen. Try again, or share a single window.')
+    if (sourceId.startsWith('screen:')) return t('Could not capture your screen. Try again, or share a single window.');
+    return captureFailDetail(err)?.minimized === 'no'
+      ? t("Windows wouldn't let Sei capture that window. Share your whole screen instead.")
       : t('Could not capture that window. Un-minimize the game, or share your whole screen.');
+  }
+  if (cls === 'permission' && platform === 'darwin') {
+    return t('In System Settings, open Privacy & Security > Screen Recording and turn on Sei.');
   }
   const raw = err instanceof CaptureStartError ? err.cause : err;
   return err instanceof CaptureStartError || (typeof DOMException !== 'undefined' && raw instanceof DOMException)

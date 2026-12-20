@@ -60,8 +60,10 @@ interface VoiceHooks {
    * 261220 (T727): a system status line for the live call with this
    * character (the call's `callNotice`), e.g. "Your Gemini key is out of
    * quota or credits." No-op when the character is not on a call.
+   * 261220 (T730): `untilSpoken` clears it again at her next line (a backseat
+   * look that failed, then started working).
    */
-  onCallNotice?(characterId: string, text: string): void;
+  onCallNotice?(characterId: string, text: string, opts?: { untilSpoken?: boolean }): void;
 }
 
 let hooks: VoiceHooks | null = null;
@@ -123,9 +125,10 @@ export function voiceCallPeers(characterId: string): string[] {
 }
 
 /** 261220 (T727): show a status line on the live call with this character, if any. */
-export function notifyCallNotice(characterId: string, text: string): void {
+export function notifyCallNotice(characterId: string, text: string, opts?: { untilSpoken?: boolean }): void {
   try {
-    hooks?.onCallNotice?.(characterId, text);
+    if (opts) hooks?.onCallNotice?.(characterId, text, opts);
+    else hooks?.onCallNotice?.(characterId, text);
   } catch {
     /* voice layer must never break chat */
   }

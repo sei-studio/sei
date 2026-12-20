@@ -2444,4 +2444,16 @@ export const IT: Record<string, string> = {
   "Appeal sent": "Ricorso inviato",
   "Thanks. We'll take another look.": "Grazie. Lo ricontrolleremo.",
   "Couldn't send. Try again later.": "Invio non riuscito. Riprova più tardi.",
+  // 261220 (T730): backseat failure lines and the capture refusal line.
+  "Your companion can't see your screen: no API key is saved. Add one in Playtime, or switch to Sei.": "Il tuo personaggio non può vedere lo schermo: nessuna chiave API salvata. Aggiungine una in Tempo di gioco, oppure passa a Sei.",
+  "Your API key was rejected, so your companion can't see your screen. Check the key in Playtime.": "La tua chiave API è stata rifiutata, quindi il tuo personaggio non può vedere lo schermo. Controlla la chiave in Tempo di gioco.",
+  "The model picked in Playtime wasn't found, so your companion can't see your screen. Pick another model there.": "Il modello scelto in Tempo di gioco non è stato trovato, quindi il tuo personaggio non può vedere lo schermo. Scegli un altro modello lì.",
+  "Sei can't reach Ollama. Start the Ollama app, then share your screen again.": "Sei non riesce a raggiungere Ollama. Avvia l'app Ollama, poi condividi di nuovo lo schermo.",
+  "Ollama doesn't have the model picked in Playtime. Download it in Ollama, or pick another model there.": "Il modello scelto in Tempo di gioco non è disponibile in Ollama. Scaricalo in Ollama, oppure scegli un altro modello lì.",
+  "Your current model can't see images, so it can't watch your screen. Pick a model with vision in Playtime.": "Il modello attuale non può vedere le immagini, quindi non può guardare il tuo schermo. Scegli un modello con visione in Tempo di gioco.",
+  "Your model is taking too long to answer. Pick a faster model in Playtime, or try again.": "Il tuo modello ci mette troppo a rispondere. Scegli un modello più veloce in Tempo di gioco, oppure riprova.",
+  "Your AI provider keeps returning errors, so your companion is quiet. Try again, or pick another model in Playtime.": "Il tuo provider IA continua a restituire errori, quindi il tuo personaggio resta in silenzio. Riprova, oppure scegli un altro modello in Tempo di gioco.",
+  "Your companion couldn't answer just now. Stop sharing and try again in a moment.": "Il tuo personaggio non è riuscito a rispondere adesso. Interrompi la condivisione e riprova tra poco.",
+  "Your model keeps sending back empty answers. Pick another model in Playtime.": "Il tuo modello continua a mandare risposte vuote. Scegli un altro modello in Tempo di gioco.",
+  "Windows wouldn't let Sei capture that window. Share your whole screen instead.": "Windows non ha permesso a Sei di catturare quella finestra. Condividi invece tutto lo schermo.",
 };

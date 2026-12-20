@@ -457,6 +457,8 @@ const voiceFailNotice = createVoiceFailNoticeGate();
 /** The copy that notice was shown with, so audio clears only IT (never a
  * more specific notice that replaced it). */
 let voiceFailNoticeText = '';
+/** 261220 (T730): the callNotice that clears at her next spoken line, if any. */
+let callNoticeUntilSpoken: string | null = null;
 /** The unvoiced lines currently in the caption (see nextUnvoicedRun). */
 let unvoicedRun: UnvoicedRun | null = null;
 let sentenceTts: ReturnType<typeof createSentenceTts> | null = null;
@@ -2008,16 +2010,22 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       directorSendFailed.add(characterId);
       return true;
     },
-    onCallNotice: (characterId, text) => {
+    onCallNotice: (characterId, text, opts) => {
       // 261220 (T727): a turn failure the player has to fix (own key out of
       // quota). A system line, never spoken or styled as her words.
       const s = get();
       if (s.status === 'error' || !s.participants.includes(characterId)) return;
+      // 261220 (T730): a backseat failure line goes away once she talks again.
+      callNoticeUntilSpoken = opts?.untilSpoken ? text : null;
       if (s.callNotice !== text) set({ callNotice: text });
     },
     onCompanionText: (characterId, text, ctx) => {
       const s = get();
       if (!s.participants.includes(characterId)) return;
+      if (callNoticeUntilSpoken !== null) {
+        if (s.callNotice === callNoticeUntilSpoken) set({ callNotice: '' });
+        callNoticeUntilSpoken = null;
+      }
       // Date the line to its turn: the seq current when this speaker's
       // generation was dispatched (armTurnCapture / voiceGreet recorded it). No
       // record = a generation the renderer never dispatched (an in-world say()

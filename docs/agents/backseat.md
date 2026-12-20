@@ -692,6 +692,38 @@ The design and its measurements are committed at
     (IsIconic via PowerShell, Windows only, asked only after a refusal).
     Unverified on Windows: watch the busy share and `capture_minimized` on
     the next beta.
+  - **Capture copy follows the minimized probe (261220, T730).** In the 30
+    days to 261220 the relaxed retry recovered 1 of 38 busy window starts,
+    and only ONE of the failed windows was minimized (22 not, 14 unknown), so
+    "un-minimize the game" was wrong advice for almost everyone who read it;
+    most of them then got going by sharing the whole screen. A window probed
+    `minimized: 'no'` now reads "Windows wouldn't let Sei capture that
+    window. Share your whole screen instead."; `yes`/`unknown` keep the old
+    line. A macOS `permission` refusal names the Screen Recording setting.
+    Root cause of the window refusal itself is still unknown (Chromium's WGC
+    window capturer; fullscreen-exclusive or protected games are the likely
+    class). 66% of the 30-day capture failures were ONE 0.7.0 player.
+  - **Failed looks tell the player why (261220, T730).** 14% of shares never
+    got a first line (42% on own keys, 29% on Ollama, 12% cloud); the biggest
+    fixable class was a turn failing every time for a reason only the player
+    can fix, with nothing on screen. `main/backseat/turnFailure.ts` (pure +
+    tested) classifies a failed turn into a `BackseatFailReason`
+    (`shared/backseatFailure.ts`): HARD reasons (no key, key rejected, model
+    missing, Ollama not running / model not pulled, a model that refuses the
+    image: OpenRouter 404 "no endpoints found that support image input",
+    OpenAI 400 "image_url is only supported", ...) are told on the FIRST
+    failure; SOFT ones (timeout, 5xx, cloud errors, offline) after two failed
+    turns in a row with no line between. Once per reason per session, again
+    on the player's own turn. Two empty looks before any first line on an
+    own model say "keeps sending back empty answers". Not handled here:
+    aborts, the cloud credit wall (popup), own key out of quota (T727),
+    ChatGPT plan terminal codes (own dialog). Main pushes a `local-err-`
+    notice row `{code: 'BACKSEAT_FAILED', reason}`; `useChatStore`
+    translates it, makes it the call's status line until her next line
+    (`notifyCallNotice(..., {untilSpoken: true})`) and appends it to the
+    thread once per 10 min per character and reason. Analytics:
+    `backseat_fail_notice {character_id, reason}`, and `backseat_ended`
+    gained `empty_looks` and `fail_notice` (first reason told).
   - **Resume note.** A share that starts under `RESUME_WINDOW_MS` (2 min)
     after one where she spoke (`resumedAfterMs`) gets the resume start note
     (`tickNote` `resumedAfterS`): no second hello, one thought about the

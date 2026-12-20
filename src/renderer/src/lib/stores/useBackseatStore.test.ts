@@ -544,6 +544,34 @@ describe('useBackseatStore capture recovery', () => {
     );
   });
 
+  it('a window known not to be minimized is not told to un-minimize (T730)', async () => {
+    const { captureFailureCopy } = await loadStore();
+    const err = Object.assign(new Error('Could not start video source'), {
+      name: 'NotReadableError',
+      captureDetail: { source_kind: 'window', first_class: 'busy', retry: 'failed', minimized: 'no' },
+    });
+    expect(captureFailureCopy(err, 'busy', 'window:1:0', 'win32')).toBe(
+      "Windows wouldn't let Sei capture that window. Share your whole screen instead.",
+    );
+    // Unknown minimized state keeps the old line (it may be minimized).
+    const unknown = Object.assign(new Error('x'), {
+      name: 'NotReadableError',
+      captureDetail: { source_kind: 'window', first_class: 'busy', retry: 'failed', minimized: 'unknown' },
+    });
+    expect(captureFailureCopy(unknown, 'busy', 'window:1:0', 'win32')).toBe(
+      'Could not capture that window. Un-minimize the game, or share your whole screen.',
+    );
+  });
+
+  it('a macOS permission refusal names the setting (T730)', async () => {
+    const { captureFailureCopy } = await loadStore();
+    const err = Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' });
+    expect(captureFailureCopy(err, 'permission', 'window:1:0', 'darwin')).toBe(
+      'In System Settings, open Privacy & Security > Screen Recording and turn on Sei.',
+    );
+    expect(captureFailureCopy(err, 'permission', 'window:1:0', 'win32')).not.toMatch(/System Settings/);
+  });
+
   it('a window that recovered on the relaxed retry keeps its own name (no wider share)', async () => {
     const { useBackseatStore } = await loadStore();
     startCaptureMock.mockResolvedValueOnce({
