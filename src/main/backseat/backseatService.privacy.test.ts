@@ -241,4 +241,45 @@ describe('backseat privacy glance (261220, T742b)', () => {
     await tick({ kind: 'idle' });
     expect(h.lookNotes.join(' ')).not.toContain(NOTIF_MASK_NOTE);
   });
+
+  // 261220 (T742 r2): the popup watch decides which looks are glanced.
+  it('a look with no new box is not glanced and is spoken', async () => {
+    h.reply = `${SEEN}Nice block there.`;
+    expect(await tick({ kind: 'idle', popupWatch: 'ready' })).toBe('spoke');
+    await flushNow();
+    expect(h.glanceCalls).toHaveLength(0);
+    expect(companion()).toEqual(['Nice block there.']);
+  });
+
+  it('a new box is asked about once, on its crop alone; cleared, the next look with it is not glanced', async () => {
+    h.reply = `${SEEN}Nice block there.`;
+    const popups = [{ id: 41, crop: 'data:image/jpeg;base64,CCCC' }];
+    expect(await tick({ kind: 'jolt', joltReason: 'hud', gridNow: 'data:image/jpeg;base64,BBBB', eventAt: now, popupWatch: 'ready', popups })).toBe('spoke');
+    await flushNow();
+    expect(h.glanceCalls).toHaveLength(1);
+    expect(h.glanceCalls[0].images).toBe(1);
+    now += 30_000;
+    vi.setSystemTime(now);
+    expect(await tick({ kind: 'idle', popupWatch: 'ready', popups })).toBe('spoke');
+    await flushNow();
+    expect(h.glanceCalls).toHaveLength(1);
+  });
+
+  it('a box judged private keeps later looks quiet while it is there, without another call', async () => {
+    h.glance = 'a friend on Steam: PRIVATE';
+    h.reply = `${SEEN}Nice block there.`;
+    const popups = [{ id: 42, crop: 'data:image/jpeg;base64,CCCC' }];
+    expect(await tick({ kind: 'idle', popupWatch: 'ready', popups })).toBe('silent');
+    now += 30_000;
+    vi.setSystemTime(now);
+    expect(await tick({ kind: 'idle', popupWatch: 'ready', popups })).toBe('silent');
+    expect(h.glanceCalls).toHaveLength(1);
+    // Gone: she talks again, no call.
+    now += 30_000;
+    vi.setSystemTime(now);
+    expect(await tick({ kind: 'idle', popupWatch: 'ready' })).toBe('spoke');
+    await flushNow();
+    expect(h.glanceCalls).toHaveLength(1);
+    expect(companion()).toEqual(['Nice block there.']);
+  });
 });

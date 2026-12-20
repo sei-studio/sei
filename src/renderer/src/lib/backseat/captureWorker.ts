@@ -69,10 +69,26 @@ import {
 } from './signals';
 import { pickGridSamples, splitGridForNow } from './gridPick';
 import { BASE_AREA, contentRect, FULL_RECT, nowSize, type NowRect } from './nowFrame';
-import { MASK_FILL, maskPixels } from './notificationMask';
+import { MASK_FILL } from './notificationMask';
+import {
+  createPopupWatch,
+  detectPopups,
+  planPopups,
+  popupCropRect,
+  popupInZone,
+  popupWatchReady,
+  pushPopupFrame,
+  resetPopupWatch,
+  POPUP_DETECT_INTERVAL_MS,
+  POPUP_HOLD_AT_LOOK_MS,
+  type PopupBox,
+  type PopupPlan,
+} from './popupWatch';
 import {
   createHudState,
   decideHud,
+  HUD_BLOCK_COLS,
+  HUD_BLOCK_ROWS,
   HUD_FINE_H,
   HUD_FINE_W,
   HUD_THUMB_H,
@@ -131,9 +147,22 @@ let fineCtx: OffscreenCanvasRenderingContext2D | null = null;
  * are all drawn from it, canvas to canvas.
  */
 let baseCanvas: OffscreenCanvas | null = null;
-/** 261220 (T742b): the whole-screen notification corner to cover, as
- *  fractions of the frame (notificationMask.ts), for this share. */
+/** 261220 (T742b): the whole-screen notification corner, as fractions of the
+ *  frame (notificationMask.ts), for this share. Since r2 it is not covered on
+ *  every frame: a new box the popup watch finds there is covered in her own
+ *  looks' pictures (composite), so corner HUD stays readable. */
 let notifMask: NowRect | null = null;
+/** 261220 (T742 r2): the popup watch (popupWatch.ts), its newest fine frame,
+ *  and the crops of the boxes it found, cut from the source frame at its own
+ *  resolution on the frame after a box is found (the frame it was found on is
+ *  already closed by then; the box has held still, so it is the same). */
+const popups = createPopupWatch();
+let lastFine: Uint8Array | null = null;
+let cropQueue: PopupBox[] = [];
+const popupCrops = new Map<number, string>();
+const POPUP_CROP_QUALITY = 0.85;
+/** How long a look waits for a crop cut on the next frame. */
+const POPUP_CROP_WAIT_MS = 250;
 let baseCtx: OffscreenCanvasRenderingContext2D | null = null;
 /** When the frame in baseCanvas was captured. */
 let baseAt = 0;
@@ -350,14 +379,6 @@ function drawBase(frame: VideoFrame, srcW: number, srcH: number, at: number): bo
   }
   if (!baseCtx) return false;
   baseCtx.drawImage(frame, 0, 0, size.w, size.h);
-  // 261220 (T742b): the notification corner of a whole-screen share, covered
-  // here, before anything else reads the base: the cells, the now image, the
-  // grid, and the change signals (so a toast no longer wakes a look either).
-  if (notifMask) {
-    const m = maskPixels(notifMask, size.w, size.h);
-    baseCtx.fillStyle = MASK_FILL;
-    baseCtx.fillRect(m.x, m.y, m.w, m.h);
-  }
   baseAt = at;
   return true;
 }
@@ -420,6 +441,8 @@ async function onFrame(frame: VideoFrame): Promise<void> {
   try {
     // 261213e: the only draw from the frame (see baseCanvas).
     if (!drawBase(frame, srcW, srcH, now)) return;
+    // 261220 (T742 r2): a new box's crop, from the source at full size.
+    if (cropQueue.length) takeCrops(frame, srcW, srcH);
   } finally {
     // A VideoFrame holds a hardware buffer; not closing it stalls the whole
     // pipeline within a few dozen frames. Closed as soon as it is copied.
@@ -448,7 +471,18 @@ async function onFrame(frame: VideoFrame): Promise<void> {
     const fine = toGrey(fineCtx!.getImageData(0, 0, HUD_FINE_W, HUD_FINE_H).data);
     // The fine frame is the whole source stretched, so its bars are the source's.
     nowRect = contentRect(fine, HUD_FINE_W, HUD_FINE_H);
-    const hit = decideHud(hud, now, hudThumb, undefined, fine);
+    // 261220 (T742 r2): the popup watch reads the same frame.
+    pushPopupFrame(popups, now, fine);
+    lastFine = fine;
+    if (now - popups.lastDetectAt >= POPUP_DETECT_INTERVAL_MS) queueCrops(detectPopups(popups, now, fine));
+    let hit = decideHud(hud, now, hudThumb, undefined, fine);
+    // 261220 (T742 r2): a HUD fire on a new box in the notification corner of
+    // a whole-screen share is a notification; it is covered in the looks, so
+    // it wakes none (as it did not while the corner was always covered).
+    if (hit && notifMask && hudBlockInZone(hit.block, notifMask)) {
+      queueCrops(detectPopups(popups, now, fine, POPUP_HOLD_AT_LOOK_MS));
+      if (popups.boxes.some((b) => b.goneAt === null && popupInZone(b.rect, notifMask))) hit = null;
+    }
     if (hit) {
       self.postMessage({
         type: 'jolt',
@@ -519,6 +553,96 @@ async function onFrame(frame: VideoFrame): Promise<void> {
   }
 }
 
+/** A coarse HUD block's centre lies inside `zone`. */
+function hudBlockInZone(block: number, zone: NowRect): boolean {
+  const c = block % HUD_BLOCK_COLS;
+  const r = Math.floor(block / HUD_BLOCK_COLS);
+  return popupInZone(
+    { x0: c / HUD_BLOCK_COLS, y0: r / HUD_BLOCK_ROWS, x1: (c + 1) / HUD_BLOCK_COLS, y1: (r + 1) / HUD_BLOCK_ROWS },
+    zone,
+  );
+}
+
+/** Boxes the glance will be asked about get a crop (central ones and ones in
+ *  the covered corner never are). */
+function queueCrops(found: PopupBox[]): void {
+  for (const b of found) if (!b.central && !popupInZone(b.rect, notifMask)) cropQueue.push(b);
+}
+
+/** Cut the queued crops from the source frame (sync copy), encode them later. */
+function takeCrops(frame: VideoFrame, srcW: number, srcH: number): void {
+  const queue = cropQueue;
+  cropQueue = [];
+  for (const b of queue) {
+    try {
+      const r = popupCropRect(b.rect, srcW, srcH);
+      const c = new OffscreenCanvas(r.w, r.h);
+      const ctx = c.getContext('2d', { alpha: false });
+      if (!ctx) continue;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(frame, r.sx, r.sy, r.sw, r.sh, 0, 0, r.w, r.h);
+      void c
+        .convertToBlob({ type: 'image/jpeg', quality: POPUP_CROP_QUALITY })
+        .then(async (blob) => {
+          popupCrops.set(b.id, `data:image/jpeg;base64,${await b64(blob)}`);
+          // Only the crops of boxes still remembered are kept.
+          for (const id of popupCrops.keys()) if (!popups.boxes.some((x) => x.id === id)) popupCrops.delete(id);
+        })
+        .catch(() => {});
+    } catch {
+      /* no crop: the look falls back to the base canvas */
+    }
+  }
+}
+
+/** A box's crop from the base canvas (smaller), when the full-size one is not there. */
+async function cropFromBase(b: PopupBox): Promise<string | null> {
+  if (!baseCanvas) return null;
+  try {
+    const r = popupCropRect(b.rect, baseCanvas.width, baseCanvas.height);
+    const c = new OffscreenCanvas(r.w, r.h);
+    c.getContext('2d', { alpha: false })!.drawImage(baseCanvas, r.sx, r.sy, r.sw, r.sh, 0, 0, r.w, r.h);
+    return `data:image/jpeg;base64,${await b64(await c.convertToBlob({ type: 'image/jpeg', quality: POPUP_CROP_QUALITY }))}`;
+  } catch {
+    return null;
+  }
+}
+
+/** Grey boxes over the covered rects that were on screen at `at`, inside the
+ *  fitted picture (dx, dy, dw, dh) of a frame. */
+function drawCovers(
+  ctx: OffscreenCanvasRenderingContext2D,
+  plan: PopupPlan | null,
+  at: number,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+  view: NowRect = FULL_RECT,
+): boolean {
+  if (!plan?.cover.length) return false;
+  let drew = false;
+  const vw = view.x1 - view.x0;
+  const vh = view.y1 - view.y0;
+  for (const c of plan.cover) {
+    if (at < c.from || (c.to !== null && at > c.to)) continue;
+    const x0 = Math.max(0, (c.rect.x0 - view.x0) / vw);
+    const y0 = Math.max(0, (c.rect.y0 - view.y0) / vh);
+    const x1 = Math.min(1, (c.rect.x1 - view.x0) / vw);
+    const y1 = Math.min(1, (c.rect.y1 - view.y0) / vh);
+    if (x1 <= x0 || y1 <= y0) continue;
+    ctx.fillStyle = MASK_FILL;
+    ctx.fillRect(
+      Math.floor(dx + x0 * dw),
+      Math.floor(dy + y0 * dh),
+      Math.ceil((x1 - x0) * dw) + 1,
+      Math.ceil((y1 - y0) * dh) + 1,
+    );
+    drew = true;
+  }
+  return drew;
+}
+
 function round1(n: number): number {
   return Math.round(n * 10) / 10;
 }
@@ -546,6 +670,7 @@ async function composite(
   notBefore: number | null = null,
   wantNow = false,
   moment = false,
+  withPopups = false,
 ): Promise<{
   dataUrl: string;
   smallUrl: string;
@@ -553,6 +678,9 @@ async function composite(
   capturedAt: number;
   ages: number[];
   dropped: number;
+  popupWatch?: 'ready' | 'warming';
+  popups?: Array<{ id: number; crop: string }>;
+  covered?: boolean;
 } | null> {
   if (!ring.length) return null;
   const now = Date.now();
@@ -571,6 +699,22 @@ async function composite(
   const split = splitNow !== null;
   const nowSample = all[all.length - 1];
 
+  // 261220 (T742 r2): her own looks. The boxes the popup watch found on any
+  // of the pictures: new ones in the notification corner of a whole-screen
+  // share are covered, the rest go to the privacy glance as crops.
+  let plan: PopupPlan | null = null;
+  const ready = popupWatchReady(popups, now);
+  if (withPopups && lastFine) {
+    queueCrops(detectPopups(popups, now, lastFine, POPUP_HOLD_AT_LOOK_MS));
+    plan = planPopups(popups, all[0].at, notifMask);
+  }
+  let covered = false;
+  const bw = baseCanvas?.width ?? CELL_W;
+  const bh = baseCanvas?.height ?? CELL_H;
+  const fit = Math.min(CELL_W / bw, CELL_H / bh);
+  const fw = bw * fit;
+  const fh = bh * fit;
+
   const { cols, w, h } = gridLayout(picked.length);
   gridCanvas!.width = w;
   gridCanvas!.height = h;
@@ -584,6 +728,8 @@ async function composite(
       const col = i % cols;
       const row = Math.floor(i / cols);
       gridCtx!.drawImage(bmp, col * CELL_W, row * CELL_H, CELL_W, CELL_H);
+      if (drawCovers(gridCtx!, plan, picked[i].at, col * CELL_W + (CELL_W - fw) / 2, row * CELL_H + (CELL_H - fh) / 2, fw, fh))
+        covered = true;
     } catch {
       /* leave the cell black */
     } finally {
@@ -600,12 +746,29 @@ async function composite(
   // (convertToBlob snapshots the canvas when called), else the cell itself.
   // 261213e: cut from the base canvas now, only for a look that sends it.
   const nowFresh = split && baseAt && Math.abs(baseAt - newestAt) <= NOW_MAX_SKEW_MS && cutNow();
+  if (nowFresh && drawCovers(nowCtx!, plan, newestAt, 0, 0, nowCanvas!.width, nowCanvas!.height, nowRect)) covered = true;
+  // The now image is the cell itself: covered on a copy when it needs it.
+  let coveredCell: Blob | null = null;
+  if (split && !nowFresh && plan?.cover.length) coveredCell = await coverCell(nowSample.jpeg, plan, newestAt, fw, fh);
+  if (coveredCell) covered = true;
   const [blob, small, bigNow] = await Promise.all([
     gridCanvas!.convertToBlob({ type: 'image/jpeg', quality: GRID_QUALITY }),
     smallCanvas!.convertToBlob({ type: 'image/jpeg', quality: GRID_QUALITY }),
     nowFresh ? nowCanvas!.convertToBlob({ type: 'image/jpeg', quality: NOW_QUALITY }).catch(() => null) : null,
   ]);
-  const nowBlob = split ? (bigNow ?? nowSample.jpeg) : null;
+  const nowBlob = split ? (bigNow ?? coveredCell ?? nowSample.jpeg) : null;
+  // The crops of the boxes to ask about; one not cut yet is waited for
+  // briefly (it is cut on the next source frame), then cut from the base.
+  const asks: Array<{ id: number; crop: string }> = [];
+  if (plan?.ask.length) {
+    const until = Date.now() + POPUP_CROP_WAIT_MS;
+    while (plan.ask.some((b) => !popupCrops.has(b.id)) && Date.now() < until) await sleep(30);
+    // The newest few (the tick allows eight; a look rarely has more than one).
+    for (const b of plan.ask.slice(-4)) {
+      const crop = popupCrops.get(b.id) ?? (b.goneAt === null ? await cropFromBase(b) : null);
+      if (crop) asks.push({ id: b.id, crop });
+    }
+  }
   return {
     dataUrl: `data:image/jpeg;base64,${await b64(blob)}`,
     smallUrl: `data:image/jpeg;base64,${await b64(small)}`,
@@ -615,7 +778,31 @@ async function composite(
     capturedAt: newestAt,
     ages: picked.map((s) => Math.round(newestAt - s.at) / 1000),
     dropped: Math.max(0, GRID_OFFSETS_S.length - all.length),
+    ...(withPopups ? { popupWatch: ready ? ('ready' as const) : ('warming' as const) } : {}),
+    ...(asks.length ? { popups: asks } : {}),
+    ...(covered ? { covered } : {}),
   };
+}
+
+/** A cell JPEG with the covers drawn on it, or null when none applied. */
+async function coverCell(jpeg: Blob, plan: PopupPlan, at: number, fw: number, fh: number): Promise<Blob | null> {
+  let bmp: ImageBitmap | null = null;
+  try {
+    bmp = await createImageBitmap(jpeg);
+    const c = new OffscreenCanvas(CELL_W, CELL_H);
+    const ctx = c.getContext('2d', { alpha: false })!;
+    ctx.drawImage(bmp, 0, 0, CELL_W, CELL_H);
+    if (!drawCovers(ctx, plan, at, (CELL_W - fw) / 2, (CELL_H - fh) / 2, fw, fh)) return null;
+    return await c.convertToBlob({ type: 'image/jpeg', quality: CELL_QUALITY });
+  } catch {
+    return null;
+  } finally {
+    bmp?.close();
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
 }
 
 async function b64(blob: Blob): Promise<string> {
@@ -664,6 +851,7 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
         notBefore?: number | null;
         wantNow?: boolean;
         moment?: boolean;
+        popups?: boolean;
       }
     | { type: 'pin' }
     | { type: 'pin-moment' }
@@ -685,7 +873,13 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
   if (msg.type === 'composite') {
     let out: Awaited<ReturnType<typeof composite>> = null;
     try {
-      out = await composite(msg.anchorAt ?? null, msg.notBefore ?? null, msg.wantNow === true, msg.moment === true);
+      out = await composite(
+        msg.anchorAt ?? null,
+        msg.notBefore ?? null,
+        msg.wantNow === true,
+        msg.moment === true,
+        msg.popups === true,
+      );
     } catch {
       out = null;
     }
@@ -727,6 +921,10 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
     baseAt = 0;
     nowRect = FULL_RECT;
     notifMask = null;
+    resetPopupWatch(popups);
+    lastFine = null;
+    cropQueue = [];
+    popupCrops.clear();
     ring.length = 0;
     jolt.gainTrace.length = 0;
     jolt.thumbTrace.length = 0;

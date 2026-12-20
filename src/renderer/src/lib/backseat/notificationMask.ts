@@ -1,6 +1,9 @@
 /**
- * The notification corner of a whole-screen share, covered before any picture
- * is made from it (261220, T742b). Pure, so it runs in vitest.
+ * The notification corner of a whole-screen share (261220, T742b). Pure, so it
+ * runs in vitest. Since round 2 (T742 r2a) the corner is not covered on every
+ * frame: the popup watch (popupWatch.ts) covers only a box that newly appeared
+ * in it, on her own looks, while it is on screen, so HUD text the game keeps in
+ * the corner stays readable and the player's own questions see the toast.
  *
  * Why: a neutral test on 261220 found the companion reading private popups
  * (a DM, a text from family, a rent message) aloud in about half of the runs.
@@ -24,9 +27,8 @@
  *     it behind a Limited Access Feature; macOS has no API), so covering the
  *     corner is the part Sei can do itself.
  *
- * The cost is whatever the game draws in that corner on a whole-screen share
- * (an ammo counter, a minimap). A window share keeps it, which is why the
- * picker suggests a window.
+ * Round 1 covered the whole corner on every frame and lost whatever the game
+ * draws there (an ammo counter, a quest tracker); round 2 covers only new boxes.
  */
 
 import type { NowRect } from './nowFrame';

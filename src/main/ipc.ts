@@ -2006,6 +2006,16 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         eventAt: z.number().optional(),
         transcript: z.string().max(4000).optional(),
         shareLabel: z.string().max(200).optional(),
+        // 261220 (T742b): a new box in the notification corner was covered.
+        // (Missing from the schema in round 1, so zod dropped it and the look
+        // note about the grey box never reached main in the app.)
+        notifMasked: z.boolean().optional(),
+        // 261220 (T742 r2): the popup watch and its new boxes' crops.
+        popupWatch: z.enum(['ready', 'warming']).optional(),
+        popups: z
+          .array(z.object({ id: z.number().int().nonnegative(), crop: z.string().max(1_000_000) }))
+          .max(8)
+          .optional(),
         // 260925 act: the line came from the mic; how close companion audio was.
         mic: z
           .object({

@@ -954,10 +954,11 @@ function openerNote(openers: string[] | undefined): string {
   return ` Your last lines started with ${openers.join(', ')}. Pick a different first word before you begin, and just say the line.`;
 }
 
-/** 261220 (T742b): what the grey box on a whole-screen share is. */
+/** 261220 (T742b, r2): what the grey box on a whole-screen share is (it covers a new
+ *  box in the notification corner, renderer popupWatch.ts). */
 export const NOTIF_MASK_NOTE =
-  'A plain grey box covers the corner of their screen where computer notifications pop up, so those stay ' +
-  'private. It is not part of what they have on, so leave it out.';
+  'A plain grey box covers a notification that popped up in the corner of their screen, so it stays private. ' +
+  'It is not part of what they have on, so leave it out.';
 
 /** 261220: every look's note asks for the private look note, just before its length rule. */
 export function tickNote(args: Parameters<typeof lookNote>[0]): string {

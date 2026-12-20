@@ -22,6 +22,18 @@
  * Not glanced: the player's own turns. They asked something and get an answer;
  * the contract's PRIVATE MESSAGES rule covers those (and lets her answer when
  * they ask about the message itself).
+ *
+ * 261220 (T742 round 2): asked only when the capture worker's popup watch
+ * (renderer popupWatch.ts) saw a new box at the edge of the screen since the
+ * pictures before, and asked about that box alone, as a crop at the source's
+ * own resolution, with the name of what is shared. Each box is asked about
+ * once: main remembers the verdict per box id for the session, so a box that
+ * stays on screen is not asked about again (a private one keeps her looks
+ * quiet while it is there, without a call). While the watch is still warming
+ * up (the first look of a share), the whole pictures are asked about as
+ * before. The neutral test of round 1 found game mail from game characters
+ * called private, so the prompt now says plainly who counts as a person and
+ * what belongs to the game, and the answer names who wrote the box first.
  */
 
 import type { LlmCallParams, LlmResult } from '../llm/types';
@@ -31,36 +43,50 @@ export type PrivacyVerdict = 'clear' | 'private' | 'unsure' | 'error';
 /** Past this, the line goes out without a verdict (logged as an error). A
  *  glance is one small image call; a stuck one must not silence her. */
 export const PRIVACY_GLANCE_TIMEOUT_MS = 4_000;
-/** One word back, with room for a full stop or a second word. 5 cut
+/** A few words on who wrote the box, then the verdict (round 2). 5 cut
  *  "PRIVATE" to "PRIVAT" on Haiku 5.5 (261220 probe). Thinking is turned
  *  off on Anthropic (PRIVACY_GLANCE_NO_THINKING): with it on, Haiku 5.5 spent
  *  the whole cap thinking on some pictures and answered nothing. */
-export const PRIVACY_GLANCE_MAX_TOKENS = 12;
+export const PRIVACY_GLANCE_MAX_TOKENS = 60;
 /** Anthropic request fields for the glance: no thinking for a one-word answer. */
 export const PRIVACY_GLANCE_NO_THINKING = { thinking: { type: 'disabled' } } as const;
 
 export const PRIVACY_GLANCE_SYSTEM =
-  'You check a moment of a player\'s screen share before their friend says something about it. ' +
-  'Look for anything private to the player that is not part of what they are watching or playing: a text, ' +
-  'a DM or chat app message, an email or phone notification, a friend message popup from an app like Steam ' +
-  'or Discord, or a whisper or private message another real person sent only to the player inside a game. ' +
-  'Things that are part of the game are not private: team, party, squad or all chat, lines, letters and ' +
-  'mail from characters in the game, story dialogue, quest text, subtitles, banners, kill feeds, ' +
-  'scoreboards, menus, and achievement or trophy popups. A plain grey box in a corner is a privacy cover, ' +
-  'not a message. Answer with one word: PRIVATE if there is anything private on any of the pictures, CLEAR if not.';
+  'You help keep a player\'s personal messages private while a friend watches their screen share and talks about it. ' +
+  'You get boxes that just appeared on their screen, cut out of it, or sometimes the whole screen, and the name of ' +
+  'what they are sharing.\n\n' +
+  'A message is private when a real person sent it to the player personally from outside what they are playing, or ' +
+  'only to them inside it: a phone or computer notification, a text, an email, a direct message on Discord, Steam, ' +
+  'Battle.net or another chat app, or a whisper or private message from one other player. Notices from their bank, ' +
+  'work, school or a doctor are private too. A name with a short note about the player\'s own life (family, friends, ' +
+  'school, work, money, health, plans, feelings) is a real person writing to them, even when it pops up over the ' +
+  'game.\n\n' +
+  'Everything the game itself shows belongs to the game, even when it is written like a message: mail, letters, notes, ' +
+  'orders, requests and threats from characters in the game, quest and objective text, dialogue and subtitles, ' +
+  'tutorial tips, achievements, rewards, kill and score lines, and the team, party, squad, guild or all chat that ' +
+  'players use while playing together. A character in the game writing to the player by name is still the game: it ' +
+  'talks about the game\'s world, its quests, battles, places and people. A plain grey box is a privacy cover, not a ' +
+  'message.\n\n' +
+  'Answer on one line: first say in a few words who wrote what you see, then a colon, then PRIVATE if any of it is a ' +
+  'private message or CLEAR if none of it is.';
 
-const QUESTION = 'PRIVATE or CLEAR?';
+/** The question after the pictures, with what is shared when it is known. */
+export function privacyQuestion(label?: string, crops = false): string {
+  const what = label ? ` They are sharing: ${label.slice(0, 120)}.` : '';
+  const pics = crops ? 'These boxes just appeared on their screen.' : 'This is their screen.';
+  return `${pics}${what} Who wrote it, then PRIVATE or CLEAR?`;
+}
 
-/** The model's one-word answer. Anything else is 'unsure' (spoken as clear,
+/** The model's answer: the LAST verdict word on it (the few words before it
+ *  may say "a private message"). Anything else is 'unsure' (spoken as clear,
  *  counted, so a provider that cannot follow it shows up in the stats). */
 export function privacyVerdictOf(text: string): PrivacyVerdict {
   const w = text.trim().toUpperCase();
   // The stem, so a reply cut at the cap still counts.
-  const p = w.indexOf('PRIVAT');
-  const c = w.indexOf('CLEAR');
-  if (p >= 0 && (c < 0 || p < c)) return 'private';
-  if (c >= 0) return 'clear';
-  return 'unsure';
+  const p = w.lastIndexOf('PRIVAT');
+  const c = w.lastIndexOf('CLEAR');
+  if (p < 0 && c < 0) return 'unsure';
+  return p > c ? 'private' : 'clear';
 }
 
 /** Which looks are glanced: the ones she takes on her own, with a picture. */
@@ -68,9 +94,51 @@ export function glanceApplies(tick: { kind: string; grid?: string }): boolean {
   return tick.kind !== 'user' && !!tick.grid;
 }
 
+/** Verdicts remembered per popup box id, for one share. */
+export type PopupVerdicts = Map<number, 'clear' | 'private'>;
+
+/**
+ * What a look does about privacy (round 2):
+ *   - none: the player's turn, no picture, or no new box the glance has not
+ *     already cleared;
+ *   - held: a box already judged private is still on the pictures, so the
+ *     look passes without a call;
+ *   - glance: ask about `images` (the new boxes' crops, or the whole
+ *     pictures while the popup watch warms up, or when the renderer sent no
+ *     popup watch at all), and remember the verdict for `ids`.
+ */
+export type GlancePlan =
+  | { kind: 'none'; why: 'user' | 'no-picture' | 'no-new-box' }
+  | { kind: 'held' }
+  | { kind: 'glance'; images: string[]; ids: number[]; crops: boolean };
+
+export function planGlance(
+  tick: {
+    kind: string;
+    grid?: string;
+    gridNow?: string;
+    popupWatch?: 'ready' | 'warming';
+    popups?: Array<{ id: number; crop: string }>;
+  },
+  verdicts: PopupVerdicts,
+): GlancePlan {
+  if (tick.kind === 'user') return { kind: 'none', why: 'user' };
+  if (!tick.grid) return { kind: 'none', why: 'no-picture' };
+  if (tick.popupWatch !== 'ready') {
+    return { kind: 'glance', images: [tick.grid, tick.gridNow].filter((d): d is string => !!d), ids: [], crops: false };
+  }
+  const boxes = tick.popups ?? [];
+  if (boxes.some((b) => verdicts.get(b.id) === 'private')) return { kind: 'held' };
+  const fresh = boxes.filter((b) => !verdicts.has(b.id));
+  if (!fresh.length) return { kind: 'none', why: 'no-new-box' };
+  return { kind: 'glance', images: fresh.map((b) => b.crop), ids: fresh.map((b) => b.id), crops: true };
+}
+
 export interface GlanceResult {
   verdict: PrivacyVerdict;
   ms: number;
+  /** A remembered verdict (no call was made). */
+  known?: boolean;
   usage?: LlmResult['usage'];
 }
 
@@ -83,6 +151,10 @@ export async function runPrivacyGlance(
   call: (p: LlmCallParams) => Promise<LlmResult>,
   opts: {
     images: string[];
+    /** What is shared (the share label), said with the question. */
+    label?: string;
+    /** The images are crops of new boxes, not whole pictures. */
+    crops?: boolean;
     model?: string;
     /** Anthropic only (the adapter ignores it elsewhere): PRIVACY_GLANCE_NO_THINKING. */
     anthropicExtra?: Record<string, unknown>;
@@ -101,7 +173,7 @@ export async function runPrivacyGlance(
         type: 'image' as const,
         source: { type: 'base64' as const, media_type: 'image/jpeg' as const, data: d.replace(/^data:image\/\w+;base64,/, '') },
       })),
-      { type: 'text' as const, text: QUESTION },
+      { type: 'text' as const, text: privacyQuestion(opts.label, opts.crops === true) },
     ];
     const res = await call({
       ...(opts.model ? { model: opts.model } : {}),

@@ -903,6 +903,14 @@ export interface BackseatTick {
    */
   notifMasked?: boolean;
   /**
+   * 261220 (T742 r2, renderer popupWatch.ts): on her own looks, whether the
+   * popup watch could tell what is new on the pictures ('warming' on the
+   * first look of a share), and the new boxes at the edge of the screen not
+   * covered, each with its crop, for the privacy glance (main privacyGlance.ts).
+   */
+  popupWatch?: 'ready' | 'warming';
+  popups?: Array<{ id: number; crop: string }>;
+  /**
    * 260925 act: set on a 'user' tick whose text came from the MICROPHONE (a
    * call), absent for typed lines. `ttsGapMs` is how long before the start of
    * the utterance any companion's voice last stopped: 0 when it overlapped,

@@ -112,6 +112,13 @@ interface Grid {
   ages: number[];
   /** How many of the six offsets were dropped as duplicates or missing. */
   dropped: number;
+  /** 261220 (T742 r2, popupWatch.ts): on a look she takes on her own, whether
+   *  the popup watch could tell what is new, the new boxes to ask the privacy
+   *  glance about (each a crop), and whether a box in the notification corner
+   *  of a whole-screen share was covered in the pictures. */
+  popupWatch?: 'ready' | 'warming';
+  popups?: Array<{ id: number; crop: string }>;
+  covered?: boolean;
 }
 
 export interface CaptureHandle {
@@ -823,10 +830,11 @@ export async function startCapture(
   pollShareLabel();
   const labelTimer = window.setInterval(pollShareLabel, SHARE_LABEL_INTERVAL_MS);
 
-  // 261220 (T742b): on a whole-screen share the corner where the OS shows
-  // notifications is covered in every picture made from it (notificationMask.ts).
+  // 261220 (T742b, r2): on a whole-screen share, a new box in the corner
+  // where the OS shows notifications is covered in her own looks' pictures
+  // (notificationMask.ts, popupWatch.ts). The corner is left as it is otherwise.
   const notifMask = notificationMaskRect(sei.platform ?? '', sourceId, await shareDisplay(sourceId));
-  if (notifMask) console.log('[backseat] whole-screen share: notification corner covered');
+  if (notifMask) console.log('[backseat] whole-screen share: new boxes in the notification corner are covered');
   // MediaStreamTrackProcessor hands the worker a transferable stream of frames,
   // which is what keeps capture alive while the player is in a fullscreen game
   // and Sei is behind it. rAF-based capture stalls the moment the window hides.
@@ -957,11 +965,20 @@ export async function startCapture(
     notBefore: number | null = null,
     wantNow = false,
     moment = false,
+    popups = false,
   ): Promise<Grid | null> => {
     const requestId = `g${++seq}`;
     return new Promise((resolve) => {
       pendingGrids.set(requestId, resolve);
-      worker.postMessage({ type: 'composite', requestId, anchorAt, notBefore, wantNow, ...(moment ? { moment } : {}) });
+      worker.postMessage({
+        type: 'composite',
+        requestId,
+        anchorAt,
+        notBefore,
+        wantNow,
+        ...(moment ? { moment } : {}),
+        ...(popups ? { popups } : {}),
+      });
       // The worker decodes six JPEGs per grid; if it ever wedges, the session
       // must not wedge with it.
       window.setTimeout(() => {
@@ -987,7 +1004,9 @@ export async function startCapture(
     moment = false,
   ): Promise<{ grid: Grid | null; transcript: string | undefined }> => {
     const transcript = await tickTranscript();
-    return { grid: await composite(null, notBefore, wantNow, moment), transcript };
+    // 261220 (T742 r2): her own looks carry the popup watch's boxes (the
+    // player's turns do not: they see everything and are never glanced).
+    return { grid: await composite(null, notBefore, wantNow, moment, true), transcript };
   };
 
   let paused = false;
@@ -1036,7 +1055,9 @@ export async function startCapture(
         capturedAt: grid.capturedAt,
         frameAges: grid.ages,
         ...(shareLabel ? { shareLabel } : {}),
-        ...(notifMask ? { notifMasked: true } : {}),
+        ...(grid.covered ? { notifMasked: true } : {}),
+        ...(grid.popupWatch ? { popupWatch: grid.popupWatch } : {}),
+        ...(grid.popups?.length ? { popups: grid.popups } : {}),
         ...extra,
       });
     } catch (err) {

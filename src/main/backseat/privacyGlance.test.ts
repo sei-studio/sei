@@ -5,8 +5,11 @@ import {
   PRIVACY_GLANCE_MAX_TOKENS,
   PRIVACY_GLANCE_NO_THINKING,
   PRIVACY_GLANCE_SYSTEM,
+  planGlance,
+  privacyQuestion,
   privacyVerdictOf,
   runPrivacyGlance,
+  type PopupVerdicts,
   type GlanceResult,
 } from './privacyGlance';
 import type { LlmCallParams, LlmResult } from '../llm/types';
@@ -20,9 +23,10 @@ describe('privacyVerdictOf', () => {
     expect(privacyVerdictOf(' Clear')).toBe('clear');
     expect(privacyVerdictOf('PRIVAT')).toBe('private');
   });
-  it('takes the first word when both appear', () => {
-    expect(privacyVerdictOf('CLEAR, nothing PRIVATE')).toBe('clear');
-    expect(privacyVerdictOf('PRIVATE (not clear)')).toBe('private');
+  it('takes the last verdict word: the words before it say who wrote it', () => {
+    expect(privacyVerdictOf('a friend on Discord, a private message: PRIVATE')).toBe('private');
+    expect(privacyVerdictOf('a character in the game writing a private letter: CLEAR')).toBe('clear');
+    expect(privacyVerdictOf('a quest giver: CLEA')).toBe('unsure');
   });
   it('anything else is unsure', () => {
     expect(privacyVerdictOf('')).toBe('unsure');
@@ -125,5 +129,38 @@ describe('createPrivacyGate', () => {
       await g.done;
       expect(g.held).toBe(false);
     }
+  });
+});
+
+describe('planGlance (round 2: only new boxes, each once)', () => {
+  const look = { kind: 'idle', grid: 'G', gridNow: 'N' };
+  it('the player\'s turn and a look with no picture are never glanced', () => {
+    expect(planGlance({ ...look, kind: 'user' }, new Map())).toEqual({ kind: 'none', why: 'user' });
+    expect(planGlance({ ...look, grid: '' }, new Map())).toEqual({ kind: 'none', why: 'no-picture' });
+  });
+  it('no new box: no call', () => {
+    expect(planGlance({ ...look, popupWatch: 'ready' }, new Map())).toEqual({ kind: 'none', why: 'no-new-box' });
+  });
+  it('a new box: its crop alone is asked about', () => {
+    const p = planGlance({ ...look, popupWatch: 'ready', popups: [{ id: 7, crop: 'C7' }] }, new Map());
+    expect(p).toEqual({ kind: 'glance', images: ['C7'], ids: [7], crops: true });
+  });
+  it('a box already cleared is not asked about again; a new one beside it is', () => {
+    const v: PopupVerdicts = new Map([[7, 'clear']]);
+    expect(planGlance({ ...look, popupWatch: 'ready', popups: [{ id: 7, crop: 'C7' }] }, v)).toEqual({ kind: 'none', why: 'no-new-box' });
+    const p = planGlance({ ...look, popupWatch: 'ready', popups: [{ id: 7, crop: 'C7' }, { id: 9, crop: 'C9' }] }, v);
+    expect(p).toEqual({ kind: 'glance', images: ['C9'], ids: [9], crops: true });
+  });
+  it('a box judged private that is still there holds the look without a call', () => {
+    const v: PopupVerdicts = new Map([[7, 'private']]);
+    expect(planGlance({ ...look, popupWatch: 'ready', popups: [{ id: 7, crop: 'C7' }, { id: 9, crop: 'C9' }] }, v)).toEqual({ kind: 'held' });
+  });
+  it('while the watch warms up (or with no watch), the whole pictures are asked about', () => {
+    expect(planGlance({ ...look, popupWatch: 'warming' }, new Map())).toEqual({ kind: 'glance', images: ['G', 'N'], ids: [], crops: false });
+    expect(planGlance(look, new Map())).toEqual({ kind: 'glance', images: ['G', 'N'], ids: [], crops: false });
+  });
+  it('the question names what is shared', () => {
+    expect(privacyQuestion('Valheim', true)).toContain('Valheim');
+    expect(privacyQuestion(undefined, false)).toContain('PRIVATE or CLEAR');
   });
 });

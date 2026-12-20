@@ -55,7 +55,7 @@ import {
 import { countsTowardEventCap, coveredByLine, cutsIn, eventCapClass, isBigEvent, isEventTick, pruneEventLines, speakGapVerdict, spokenLineKind } from './eventGate';
 import { createFrameAges, frameAgeProps, noteFrameAge, type FrameAges } from './frameAge';
 import { splitTrailingSilence } from './silenceTail';
-import { createPrivacyGate, glanceApplies, PRIVACY_GLANCE_NO_THINKING, runPrivacyGlance } from './privacyGlance';
+import { createPrivacyGate, planGlance, PRIVACY_GLANCE_NO_THINKING, runPrivacyGlance, type PopupVerdicts } from './privacyGlance';
 import { COMPANION_MODEL } from '../../shared/llmCatalog';
 import {
   createSessionNotes,
@@ -344,7 +344,24 @@ interface Session {
   /** 261220 (T742b): the privacy glance (privacyGlance.ts) by verdict, how
    *  long speech waited on it in all, and the looks whose whole-screen
    *  notification corner was covered (notificationMask.ts). Shape only. */
-  privacy: { glances: number; held: number; errors: number; unsure: number; waitMs: number; maxMs: number; maskedLooks: number };
+  privacy: {
+    glances: number;
+    held: number;
+    errors: number;
+    unsure: number;
+    waitMs: number;
+    maxMs: number;
+    maskedLooks: number;
+    /** 261220 (T742 r2): her own looks with no new box to ask about (no
+     *  call), looks passed because a box already judged private was still
+     *  there (no call), and glances made on crops vs whole pictures. */
+    skipped: number;
+    knownHeld: number;
+    cropGlances: number;
+  };
+  /** 261220 (T742 r2): the privacy glance's verdict per popup box id
+   *  (renderer popupWatch.ts), so a box is asked about once. */
+  popupVerdicts: PopupVerdicts;
   /** 261023: when the companion's first line went out (null = never). */
   firstLineAt: number | null;
   /**
@@ -548,7 +565,8 @@ export async function startBackseat(
     game,
     failedTurns: 0,
     seenNotes: { ok: 0, missing: 0, unclosed: 0 },
-    privacy: { glances: 0, held: 0, errors: 0, unsure: 0, waitMs: 0, maxMs: 0, maskedLooks: 0 },
+    privacy: { glances: 0, held: 0, errors: 0, unsure: 0, waitMs: 0, maxMs: 0, maskedLooks: 0, skipped: 0, knownHeld: 0, cropGlances: 0 },
+    popupVerdicts: new Map(),
     lastErrorClass: null,
     firstLineAt: null,
     turnFirstLines: [],
@@ -753,6 +771,11 @@ async function endBackseatSession(
         privacy_wait_ms: s.privacy.waitMs,
         privacy_glance_max_ms: s.privacy.maxMs,
         notif_masked_looks: s.privacy.maskedLooks,
+        // 261220 (T742 r2): looks with no new box (no glance), looks passed for
+        // a box already judged private, glances on box crops.
+        privacy_skipped: s.privacy.skipped,
+        privacy_known_held: s.privacy.knownHeld,
+        privacy_crop_glances: s.privacy.cropGlances,
         // 261213b: screen events (loud moment, HUD, hard cut) by fate: sent
         // up, told to wait (deferred and resent by the renderer, so one event
         // can count more than once), turned away by the cap or backoff, and
@@ -1682,17 +1705,33 @@ async function runTurn(
   // private message is on screen. It reads the pictures, never the line.
   let streamWaitAt: number | null = null;
   let drainStream: (() => void) | null = null;
+  // 261220 (T742 r2): only looks with a new box at the edge of the screen are
+  // glanced, on the box's crop; a box is asked about once (planGlance).
+  const plan = planGlance({ ...tick, gridNow: nowImage ?? undefined }, s.popupVerdicts);
+  if (plan.kind === 'none' && plan.why === 'no-new-box') s.privacy.skipped += 1;
+  if (plan.kind === 'held') {
+    s.privacy.knownHeld += 1;
+    slog(s, `turn ${tick.kind}: a box judged private is still on screen`);
+  }
+  if (plan.kind === 'glance' && plan.crops) s.privacy.cropGlances += 1;
   const privacy = createPrivacyGate(
-    glanceApplies(tick)
+    plan.kind === 'glance'
       ? runPrivacyGlance((p) => llm.call(p), {
-          images: [tick.grid, nowImage].filter((d): d is string => !!d),
+          images: plan.images,
+          crops: plan.crops,
+          ...(tick.shareLabel ? { label: tick.shareLabel } : {}),
           // The companion Haiku on Anthropic (cloud or own key), whatever the
           // look itself runs on; other providers use their one model.
           ...(llm.kind === 'anthropic' ? { model: COMPANION_MODEL, anthropicExtra: { ...PRIVACY_GLANCE_NO_THINKING } } : {}),
           signal: ctrl.signal,
         })
-      : null,
+      : plan.kind === 'held'
+        ? Promise.resolve({ verdict: 'private' as const, ms: 0, known: true })
+        : null,
     (r) => {
+      if (r.known) return;
+      if (plan.kind === 'glance' && (r.verdict === 'private' || r.verdict === 'clear'))
+        for (const id of plan.ids) s.popupVerdicts.set(id, r.verdict);
       s.privacy.glances += 1;
       if (r.verdict === 'private') s.privacy.held += 1;
       else if (r.verdict === 'error') s.privacy.errors += 1;
