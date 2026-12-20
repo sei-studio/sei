@@ -235,6 +235,26 @@ export function stopPathfinderDig(bot) {
  * @param {number} [budgetMs]
  * @returns {Promise<'clear'|'aborted'|'timeout'>}
  */
+/**
+ * 261215 (quality pass 86): a walk that ended without reaching its goal must
+ * not leave that goal in the pathfinder. mineflayer-pathfinder's goto()
+ * rejects on a "noPath" plan but keeps the goal and the partial path to the
+ * closest node, and pathfinder.stop() only takes effect at the next path node
+ * (a tower step in progress finishes first). So after "cant_reach" she kept
+ * walking that partial path in the background, towering up with dirt and
+ * re-equipping it every step. 12-15 pass85 compare gather_craft-01-B: a
+ * crafting_table placeBlock right after put the DIRT down (the tower step had
+ * switched her hand) and three crafts in a row did the same. Only our own
+ * goal is cleared, so a follow or flee that took over is left alone; a flee
+ * that saved our goal to restore later forgets it.
+ */
+export function releaseOwnGoal(bot, goal) {
+  try {
+    if (goal && bot?._seiSavedGoal === goal) bot._seiSavedGoal = null
+    if (goal && bot?.pathfinder?.goal === goal) bot.pathfinder.setGoal(null)
+  } catch {}
+}
+
 /** goto() rejections that mean another consumer took the pathfinder, not a failed path. */
 export function isInterruption(err) {
   return err?.name === 'GoalChanged' || err?.name === 'PathStopped'
@@ -520,7 +540,10 @@ export async function goTo(bot, x, y, z, range = 1, timeoutMs = 12000, signal = 
   if (signal && abortListener) {
     try { signal.removeEventListener('abort', abortListener) } catch {}
   }
-  if (result !== 'reached') stopPathfinderDig(bot)
+  if (result !== 'reached') {
+    stopPathfinderDig(bot)
+    releaseOwnGoal(bot, goal)
+  }
   // 261015: mineflayer-pathfinder's goto() RESOLVES when a re-plan comes back
   // with an empty path, which is also what "no path from here" looks like
   // once the bot stands at the closest reachable spot. goTo reported that as
@@ -528,6 +551,7 @@ export async function goTo(bot, x, y, z, range = 1, timeoutMs = 12000, signal = 
   // mesa, the dig said out of range, and the brain tried the same log again.
   // Check the body actually ended at the goal.
   if (result === 'reached' && !endedAtGoal(bot, goal, x, y, z, range, opts)) {
+    releaseOwnGoal(bot, goal)
     return composeVerticalHint(bot, x, y, z, cantReachWithDistance())
   }
   // 261019: the clock ran out with her already in range (a slow last step,
