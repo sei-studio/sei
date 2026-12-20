@@ -1049,13 +1049,29 @@ export function tickNote(args: {
   // screen large enough to stand out against how much this screen normally
   // moves. Cheap detectors with no idea what a game is, so the note points the
   // model at the change without claiming what it was.
-  if (args.kind === 'jolt') {
-    const what =
-      args.joltReason === 'gain'
-        ? 'the sound just jumped'
-        : 'a big part of the picture just changed';
+  // 261220 (backseat-q6 talk): a loud moment may pass too, like a HUD look.
+  // The gain arm fires on any jump in volume, so in a running fight it fires
+  // on shot after shot, and its note used to say "if it turns out to be
+  // nothing, say what you think of where they are instead". That made every
+  // routine bang a line, mostly a read-back of the screen ("boss is getting
+  // thin on health"). A moment about them (a kill, a death, a win, a loss)
+  // still always gets a line, the way a banner does on a HUD look.
+  if (args.kind === 'jolt' && args.joltReason === 'gain') {
     return (
-      `[System note, not the player speaking: ${what}, so something probably just happened.${prev}${extras} ` +
+      `[System note, not the player speaking: the sound just jumped, so something may have just happened.${prev}${extras} ` +
+      'Compare the screen right now with the seconds before it and work out in your head what happened and ' +
+      'whether it matters to them. Out loud, say only your piece about it. A moment about them, like a kill, ' +
+      `a death, a win or a loss, always gets a line. ${playerNameNote(args.playerName)}` +
+      'If it is more of something already going on, like another shot or hit in the same fight, footsteps, ' +
+      'music or a menu sound, or you cannot tell what it was, or all you could say is what happened, reply ' +
+      'with exactly (silence) and nothing else; it is never shown or spoken. ' +
+      `${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
+    );
+  }
+
+  if (args.kind === 'jolt') {
+    return (
+      `[System note, not the player speaking: a big part of the picture just changed, so something probably just happened.${prev}${extras} ` +
       `If it turns out to be nothing, say what you think of where they are instead. ` +
       `${playerNameNote(args.playerName)}${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
     );

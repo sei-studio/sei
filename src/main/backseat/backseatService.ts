@@ -1613,7 +1613,8 @@ async function runTurn(
   // only a reply that was entirely the marker was caught, so the words AND a
   // literal "(silence)" reached the renderer as the line's text.
   const silenceTail = splitTrailingSilence(cutReply);
-  const silenceOffered = tick.kind === 'jolt' && tick.joltReason === 'hud';
+  // 261220: a loud-moment (gain) look may pass too (tickNote).
+  const silenceOffered = tick.kind === 'jolt' && (tick.joltReason === 'hud' || tick.joltReason === 'gain');
   if (silenceTail) {
     slog(
       s,
@@ -1638,8 +1639,9 @@ async function runTurn(
     slog(
       s,
       // 261213c: a HUD look may pass on something routine (tickNote).
-      (tick.kind === 'jolt' && tick.joltReason === 'hud'
-        ? `turn jolt: hud change was routine, no line`
+      // 261220: so may a loud-moment look.
+      (silenceOffered
+        ? `turn jolt: ${tick.joltReason} change was routine, no line`
         : `turn ${tick.kind}: NO LINE despite always-speak`) +
         (replyText
           ? ` ("${replyText.slice(0, 60)}")`

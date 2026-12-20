@@ -710,7 +710,10 @@ export async function startCapture(
     }
     const gapLeft = floor.holding() || answerBlocks
       ? PLAYER_HOLD_RECHECK_MS
-      : (fast || big ? eventGapAfter(true, lastLineKindLocal) : MIN_SPEAK_GAP_MS + quietExtra) - (Date.now() - lastSpokeLocalAt);
+      // 261220: a big change that built up over the dwell (no hard cut)
+      // waits the quiet backoff too while nobody answers her (main's
+      // skipsQuietBackoff); with no backoff on it is still an event.
+      : (fast || (big && quietExtra === 0) ? eventGapAfter(true, lastLineKindLocal) : MIN_SPEAK_GAP_MS + quietExtra) - (Date.now() - lastSpokeLocalAt);
     if (gapLeft > 0) {
       // 261217 (T707): only while it will still be news when the wait ends.
       if (!switchWorthWaiting(Date.now() - changeAt, gapLeft + 250, SWITCH_DWELL_MS + EVENT_DEFER_MAX_MS)) {
@@ -1331,6 +1334,10 @@ export async function startCapture(
         eventCapWaitMs(eventSpokeLocal, t, burstCapClass(b)),
         // A burst that began with a loud moment is not a small HUD look.
         b.reason === 'hud' && !b.big && !b.gain ? capWaitMs(smallHudLooks, t, HUD_SMALL_LOOKS_MAX) : 0,
+        // 261220: while nobody answers her, a small HUD look waits main's
+        // quiet backoff like an idle look (eventGate.skipsQuietBackoff).
+        // Past the defer window the burst is dropped before any compositing.
+        quietExtra > 0 && b.reason === 'hud' && !b.big && !b.gain ? MIN_SPEAK_GAP_MS + quietExtra - (t - lastSpokeLocalAt) : 0,
       );
     },
     log: (line) => console.log(`[backseat] ${line}`),

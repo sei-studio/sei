@@ -10,7 +10,8 @@
  * there was nothing to shoot. The backoff exists to stop idle remarks piling
  * up on a player who is not answering, not to blind her to what happens.
  *
- * So an event waits only the base gap, and instead event LINES are capped:
+ * So an event waits only the base gap (261220: a routine one waits the
+ * backoff too, see skipsQuietBackoff), and instead event LINES are capped:
  * at most EVENT_LINES_MAX in any EVENT_WINDOW_MS, so a busy stretch gets a
  * couple of reactions, not a commentary (a hard cut is not counted,
  * countsTowardEventCap). Idle looks and ordinary switches keep the backoff
@@ -89,6 +90,29 @@ export function isBigEvent(tick: GateTick): boolean {
     isFastSwitch(tick) ||
     isBigSwitch(tick)
   );
+}
+
+/**
+ * 261220 (backseat-q6 talk): whether an event keeps skipping the quiet
+ * backoff (quietExtraMs) while the player is not answering. A banner, a hard
+ * cut and a loud moment do: a death or a win can arrive as any of them, and
+ * a loud moment's note lets the model pass on routine noise instead
+ * (tickNote). A small HUD change (a pickup toast, a counter ticking) and a
+ * big change that built up over the dwell rather than cutting (a racing game
+ * fires these on the road scrolling by) are routine, and in a quiet stretch
+ * they wait the same backoff as an idle look.
+ *
+ * Why: the backoff (261103) only ever covered idle looks and ordinary
+ * switches. Every event look skipped it, so on a player who never answers
+ * the event lines alone ran at about 2.2 a minute on 0.7.4-beta.2 (median of
+ * 17 sessions of 4+ min, backseat_ended event_lines / duration), above the
+ * whole companion rate the backoff was built to cut. While the player talks
+ * (unanswered at or under QUIET_FREE_LINES) nothing changes.
+ */
+export function skipsQuietBackoff(tick: GateTick): boolean {
+  if (isFastSwitch(tick)) return true;
+  if (tick.joltReason === 'gain') return true;
+  return tick.joltReason === 'hud' && (tick.eventBig === true || tick.eventGain === true);
 }
 
 /** How long an event tick waits after her last line (eventGapAfter). 261213e:
@@ -173,6 +197,18 @@ export function speakGapVerdict(
     const last: SpokenLineKind =
       lastLine ?? (lastSpokeAt > 0 && eventLineTimes.some((l) => at(l) >= lastSpokeAt) ? 'bigEvent' : 'other');
     const eventGap = eventGapMs(tick, last);
+    // 261220: a routine event in a quiet stretch waits the backoff too
+    // (skipsQuietBackoff). Dropped, not deferred: the renderer keeps an event
+    // only EVENT_DEFER_MAX_MS, and a routine moment spoken that late is a
+    // late line.
+    const quiet = quietExtraMs(unansweredLines);
+    if (quiet > 0 && !skipsQuietBackoff(tick) && since < MIN_SPEAK_GAP_MS + quiet) {
+      return {
+        ok: false,
+        why: `routine event, spoke ${(since / 1000).toFixed(1)}s ago, gap ${((MIN_SPEAK_GAP_MS + quiet) / 1000).toFixed(0)}s, ${unansweredLines} unanswered`,
+        busy: false,
+      };
+    }
     if (since < eventGap) {
       return { ok: false, why: `spoke ${(since / 1000).toFixed(1)}s ago, event gap ${eventGap / 1000}s`, busy: true };
     }

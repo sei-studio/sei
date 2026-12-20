@@ -118,7 +118,9 @@ describe('backseat event lines (261214, QA6 fix-next)', () => {
     expect(await tick({ ...hud, eventBig: true }, 'Ammo is at 21.')).toBe('spoke');
     advance(12_000);
     expect(await tick(gain, 'That was loud.')).toBe('spoke');
-    advance(12_000);
+    // 261220: three unanswered lines now, and a big switch with no hard cut
+    // waits the quiet backoff (eventGate.skipsQuietBackoff).
+    advance(20_000);
     // A big switch is a big event for the gap and the cap, but it does not
     // break into her line (the replay: an alt-tabbed chat cut her answer).
     expect(await tick({ kind: 'jolt', joltReason: 'switch', bigSwitch: true }, 'New map, huh.')).toBe('spoke');
@@ -142,9 +144,13 @@ describe('backseat event lines (261214, QA6 fix-next)', () => {
 
   it('a death after three small HUD lines is still let through; a fourth small one is not (fix-next 2)', async () => {
     // QA6 soulslike: three HUD lines in 25 s, then YOU DIED was refused.
+    // 261220: the player answers in between, so the quiet backoff stays off
+    // and what drops the fourth is the cap.
     for (const line of ['Bar went down.', 'Ammo is low.', 'Boss bar moved.']) {
-      advance(10_000);
+      advance(9_000);
       expect(await tick(hud, line)).toBe('spoke');
+      advance(1_000);
+      expect(await tick({ kind: 'user', text: 'yeah' }, 'Mm.')).toBe('spoke');
     }
     advance(10_000);
     expect(await tick(hud, 'Another HUD read.')).toBe('dropped');
@@ -154,6 +160,20 @@ describe('backseat event lines (261214, QA6 fix-next)', () => {
     // A HUD burst that took in a loud moment counts as big too.
     expect(await tick({ ...hud, eventGain: true }, 'Back up already?')).toBe('spoke');
     expect(h.lines.slice(-2)).toEqual(['Oh no, you died!', 'Back up already?']);
+  });
+
+  it('a player who never answers: small HUD lines wait the backoff, a death still gets through (261220)', async () => {
+    advance(10_000);
+    expect(await tick(hud, 'Bar went down.')).toBe('spoke');
+    advance(10_000);
+    // Three unanswered lines (the opening and two HUD lines) turn the backoff on.
+    expect(await tick(hud, 'Ammo is low.')).toBe('spoke');
+    advance(10_000);
+    expect(await tick(hud, 'Boss bar moved.')).toBe('dropped');
+    advance(1_000);
+    expect(await tick(gain, 'Oh no, you died!')).toBe('spoke');
+    expect(h.lines).toContain('Oh no, you died!');
+    expect(h.lines).not.toContain('Boss bar moved.');
   });
 
   it('words then (silence) on a HUD look is a pass; on another look the words are the line (fix-next 4)', async () => {

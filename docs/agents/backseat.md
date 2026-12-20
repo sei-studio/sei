@@ -1193,6 +1193,42 @@ The design and its measurements are committed at
     look's grid first (0.7.3 restated a wave-clear banner 18 s later from
     it), and a small HUD tick on a still screen (a countdown) can make her
     invent a change; both are prompt/payload side (T708).
+  - 261220 (backseat-q6 "talk", branch exp/backseat-talk; field reports of
+    over-narration; 31% of 2+ min sessions have a player who never speaks,
+    and the companion still talks about 2 lines/min): the quiet backoff
+    (261103) only ever covered idle looks and ordinary switches, and every
+    event look skipped it, so on a silent player event lines alone ran at
+    about 2.2/min (0.7.4-beta.2, median of 17 sessions of 4+ min,
+    `backseat_ended` event_lines / duration), with the cap allowing 4/min
+    whether or not anyone answered. A loud-moment (gain) look also had to
+    speak ("if it turns out to be nothing, say what you think of where they
+    are instead"), which turned shot after shot of a running fight into
+    lines reading the screen back. Two changes:
+    - `eventGate.skipsQuietBackoff`: while the backoff is on (more than
+      QUIET_FREE_LINES unanswered), a small HUD look and a big switch that
+      built up over the dwell without a hard cut (a racing game fires these
+      on the road scrolling by) wait MIN_SPEAK_GAP_MS + quietExtraMs like
+      an idle look, and are dropped, not deferred. A banner, a hard cut and
+      a loud moment still skip it (a death or a win can arrive as any of
+      them). The renderer mirrors it (eventLooks `gapLeftMs`, the switch
+      gap in `fireSwitch`). A player who talks resets the count, so nothing
+      changes for them.
+    - The gain look's note now offers (silence) like the HUD note: more of
+      something already going on, or nothing beyond saying what happened,
+      passes; a moment about them (a kill, a death, a win, a loss) always
+      gets a line. `silenceOffered` in backseatService covers gain looks.
+    Measured (live harness, claude-haiku-5-5, 5 synthetic 210 s games,
+    5 rotating characters, 3 held out; A = dev 8efdcbc4): silent player,
+    6 paired runs with a healthy capture worker: unprompted lines made
+    2.43 -> 2.00/min, heard 2.33 -> 1.95/min (paired diff -0.38, bootstrap
+    95% [-0.57, -0.10]); over all 10 pairs incl. starved-worker runs
+    -0.29 [-0.80, +0.29], within noise. Big moments got a line 17/18 in
+    both arms; longest silence 51 s -> 91 s (one 60 s+ gap in 6 runs,
+    the idle look's own backoff). Chatty player (4 pairs): unchanged,
+    answered 31/31 in both. Gain looks passed 7 of 24 (A: 0 of 15); in a
+    shooter whose kills all come as banners neither change applies and
+    the rate is the event cap. Not covered: real games, Windows/mac
+    timing, a player who talks a little.
 
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.
