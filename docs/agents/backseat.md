@@ -1418,11 +1418,50 @@ The design and its measurements are committed at
   mail 6/6, a rival leader's message 5/6; letters and notes were not), looks
   with no line on controls 2% -> 21%, control text named 67% -> 42% (part is
   corner HUD under the cover, which also loses a top-right objective on
-  macOS), about +28% cost per unprompted look, first-line p90 +170 ms. Asked
+  macOS), a second model call on every unprompted look, first-line p90 +170 ms. Asked
   about a toast under the cover, she cannot see it (whole-screen asks fully
   answered 0/12 on macOS, 11/36 on Windows); window-share asks unchanged.
   Next: teach the glance that mail and messages from game characters are
   game text, checked on frames it was not tuned on.
+- **Round 2: glance only at new popups (261220, T742 r2a, branch
+  exp/backseat-privacy-r2a).** The round-1 glance looked at every look and
+  called game mail private; the corner cover hid corner HUD and the toast the
+  player asked about. Now a popup watch in the capture worker
+  (`popupWatch.ts`, pure, unit-tested) tracks, on the 384x216 grey frames the
+  HUD arm already makes, when each pixel last jumped. Tiles whose pixels jumped
+  together and then held form a box; it is dropped when it is a cut (a quarter
+  of the frame jumped at once), a camera stop (much of the frame settled then
+  and stayed still), or the game slid a few pixels (its edges match the frame
+  from just before, shifted). Central boxes (letters and dialogues the game
+  opens) are left alone. Her own looks then: skip the glance when there is no
+  new box; ask about crops of new boxes only, cut from the source frame at its
+  own resolution, once per box per share (a box judged private holds later
+  looks with no call); cover a new box in the notification corner of a
+  whole-screen share only while it is on screen. Player turns are never
+  covered or glanced. The glance prompt names who wrote the box before the
+  verdict ("Coach Ray: PRIVATE") and says game characters' mail, letters and
+  orders are the game. Also: the tick IPC schema now carries `notifMasked`
+  (round 1 sent it, zod dropped it). `backseat_ended` adds
+  `privacy_skipped`, `privacy_known_held`, `privacy_crop_glances`.
+  Measured on synthetic 7 s sequences (store screenshots with pan, sway or
+  still motion, the overlay landing 0.8 or 2 s before the look): the neutral
+  tester's 28 frames plus 16 new untuned ones (8 private, 8 controls incl.
+  NPC mail, a letter, a diplomacy threat, NPC requests, squad chat), 3 fresh
+  rotating characters, 180 looks per arm, real service, Haiku 5.5, blind
+  labels. Private sender or content spoken: dev 39/90, r2a 0/90. Control text
+  mentioned: dev 57/90, r2a 55/90. Silent control looks: dev 3/90, r2a 8/90
+  (none from the glance: it called 0 of 54 control boxes private; those looks
+  ended with no line). Glance calls: on 43% and 88% of looks in the two sets
+  (every frame there has an overlay); on 24 overlay-free sequences 9 (3 kill
+  feed lines, 3 sprites stopping, a pan, a camera stop, an ammo counter).
+  After the runs the answer cap went 60 -> 100 tokens and the prompt asks for
+  ten words at most: 3 of 120 answers hit 60 before the verdict word (a
+  re-check of the 22 private crops gave 21 PRIVATE, the 22nd being scenery
+  beside a covered toast). Known gaps: a game box in
+  the notification corner of a whole-screen share is covered while it shows;
+  a low-contrast toast can be found only in part (crops are padded to toast
+  size); alt-tab to a chat app, a toast under 300 ms before a look, popups
+  over fast motion, and real captures (only synthetic motion) are untested.
 
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.

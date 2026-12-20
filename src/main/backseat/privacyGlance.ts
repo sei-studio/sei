@@ -47,7 +47,7 @@ export const PRIVACY_GLANCE_TIMEOUT_MS = 4_000;
  *  "PRIVATE" to "PRIVAT" on Haiku 5.5 (261220 probe). Thinking is turned
  *  off on Anthropic (PRIVACY_GLANCE_NO_THINKING): with it on, Haiku 5.5 spent
  *  the whole cap thinking on some pictures and answered nothing. */
-export const PRIVACY_GLANCE_MAX_TOKENS = 60;
+export const PRIVACY_GLANCE_MAX_TOKENS = 100;
 /** Anthropic request fields for the glance: no thinking for a one-word answer. */
 export const PRIVACY_GLANCE_NO_THINKING = { thinking: { type: 'disabled' } } as const;
 
@@ -67,8 +67,8 @@ export const PRIVACY_GLANCE_SYSTEM =
   'players use while playing together. A character in the game writing to the player by name is still the game: it ' +
   'talks about the game\'s world, its quests, battles, places and people. A plain grey box is a privacy cover, not a ' +
   'message.\n\n' +
-  'Answer on one line: first say in a few words who wrote what you see, then a colon, then PRIVATE if any of it is a ' +
-  'private message or CLEAR if none of it is.';
+  'Answer on one line: first say in a few words (ten at most) who wrote what you see, then a colon, then PRIVATE if ' +
+  'any of it is a private message or CLEAR if none of it is.';
 
 /** The question after the pictures, with what is shared when it is known. */
 export function privacyQuestion(label?: string, crops = false): string {
