@@ -318,6 +318,28 @@ The design and its measurements are committed at
   whole prefix. Same trick as the Minecraft brain's `cachedSystemBlocks`
   identity: a breakpoint is worth exactly whether the bytes above it are
   byte-identical next time.
+- **Session notes keep a long share consistent (261220, `sessionNotes.ts`).**
+  The verbatim window is 12 rows and re-anchors once it passes 24, so on a
+  10-minute share a bet the player mentioned at minute 1 is simply gone by
+  minute 8: she then said "you have not told me" or invented a different
+  answer, and renamed things she had named before. Rows are not lost any more
+  when the window re-anchors: `evictRows` moves this share's evicted rows into
+  `Session.notes`, the player's rows are kept VERBATIM (`said`; a summarizer
+  rewording them flipped a bet's meaning in a probe), and one text-only call
+  (`foldSessionNotes`, one at a time, failure keeps the rows pending) folds
+  the rest into short Names (her guesses marked) / Happened / Already said
+  notes. Window titles form a deterministic timeline (`noteScene`). The block
+  sits at the head of the message window, inside the cached prefix, so it only
+  costs a cache write when it changes; the tail gains "This is minute N of the
+  screen share." The block says the screen right now wins over the notes (new
+  game, new place, death, a wrong earlier guess), which is the self-correction
+  path; nothing is shown on a short single-title share. Notes carry over a
+  resumed share. `backseat_ended` reports `notes_folds`, `notes_fold_failed`,
+  `notes_max_chars`. Measured on a simulated 10-minute two-game harness
+  (store screenshots, Haiku 5.5): recall of what the player said earlier went
+  from about a third to nearly all, the old-game confusion after a switch did
+  not rise. NOT measured: real capture, voice timing, real deaths/new areas,
+  other models, non-English shares.
 - **The player's typed line is real conversation (260728).** `handleTick`
   persists a user tick's text to the shared chat thread, and `runTurn` drops
   that just-appended tail from history because the canonical copy goes inline
@@ -1225,6 +1247,104 @@ The design and its measurements are committed at
     look's grid first (0.7.3 restated a wave-clear banner 18 s later from
     it), and a small HUD tick on a still screen (a countdown) can make her
     invent a change; both are prompt/payload side (T708).
+  - 261220 (backseat-q6 "talk", branch exp/backseat-talk; field reports of
+    over-narration; 31% of 2+ min sessions have a player who never speaks,
+    and the companion still talks about 2 lines/min): the quiet backoff
+    (261103) only ever covered idle looks and ordinary switches, and every
+    event look skipped it, so on a silent player event lines alone ran at
+    about 2.2/min (0.7.4-beta.2, median of 17 sessions of 4+ min,
+    `backseat_ended` event_lines / duration), with the cap allowing 4/min
+    whether or not anyone answered. A loud-moment (gain) look also had to
+    speak ("if it turns out to be nothing, say what you think of where they
+    are instead"), which turned shot after shot of a running fight into
+    lines reading the screen back. Two changes:
+    - `eventGate.skipsQuietBackoff`: while the backoff is on (more than
+      QUIET_FREE_LINES unanswered), a small HUD look and a big switch that
+      built up over the dwell without a hard cut (a racing game fires these
+      on the road scrolling by) wait MIN_SPEAK_GAP_MS + quietExtraMs like
+      an idle look, and are dropped, not deferred. A banner, a hard cut and
+      a loud moment still skip it (a death or a win can arrive as any of
+      them). The renderer mirrors it (eventLooks `gapLeftMs`, the switch
+      gap in `fireSwitch`). A player who talks resets the count, so nothing
+      changes for them.
+    - The gain look's note now offers (silence) like the HUD note: more of
+      something already going on, or nothing beyond saying what happened,
+      passes; a moment about them (a kill, a death, a win, a loss) always
+      gets a line. `silenceOffered` in backseatService covers gain looks.
+    Measured (live harness, claude-haiku-5-5, 5 synthetic 210 s games,
+    5 rotating characters, 3 held out; A = dev 8efdcbc4): silent player,
+    6 paired runs with a healthy capture worker: unprompted lines made
+    2.43 -> 2.00/min, heard 2.33 -> 1.95/min (paired diff -0.38, bootstrap
+    95% [-0.57, -0.10]); over all 10 pairs incl. starved-worker runs
+    -0.29 [-0.80, +0.29], within noise. Big moments got a line 17/18 in
+    both arms; longest silence 51 s -> 91 s (one 60 s+ gap in 6 runs,
+    the idle look's own backoff). Chatty player (4 pairs): unchanged,
+    answered 31/31 in both. Gain looks passed 7 of 24 (A: 0 of 15); in a
+    shooter whose kills all come as banners neither change applies and
+    the rate is the event cap. Not covered: real games, Windows/mac
+    timing, a player who talks a little.
+
+- **See first, then talk: the private look note (261220, branch
+  exp/backseat-vision).** About a fifth of looks named or claimed something
+  the screen did not show (FIX-LEDGER class 30), and better rule wording did
+  not move it (T708: 21.0% -> 20.2%). The line was the model's first output,
+  so a name the window title or the genre suggested went straight into a
+  quip. Now every reply opens with a short private note between `<seen>` and
+  `</seen>` (contract `LOOK BEFORE YOU TALK`, reminder in every look note just
+  before the length rule): what the newest picture plainly shows, names only
+  where certain, otherwise a description; the line is then written from it.
+  This is describe-then-answer (VDGD, arXiv 2405.15683) done inside the one
+  call. `splitSeenNote` takes it off before anything is spoken, captioned or
+  saved; a note the cap cut before it closed leaves no line; a reply with no
+  note is spoken whole. `backseatMaxTokens` adds `SEEN_NOTE_MAX_TOKENS` (60)
+  to every cap so the caps still measure the line. `backseat_ended` carries
+  `seen_notes` / `seen_missing` / `seen_unclosed`. Harness
+  (store screenshots, 19 held-out games, 3 unseen user characters, 228
+  looks/arm, blind raters): wrong name or claim 26.3% -> 9.2%, wrong names
+  15.4% -> 3.5%, same-frame contradiction 5.7% -> 0.9%; cost: +53 output
+  tokens and about +0.3 s model time a look (+9% $/look). Opposite failure:
+  lines with a specific correct detail 95.2% -> 89.5%, needless "can't tell"
+  on an obvious character 0.9% -> 2.2%. Not measured live, on real gameplay
+  motion, in other languages or on other models. OCR was considered and not
+  added: the misreads were figures and objects with no text on screen, and
+  the 260804 note on OCR still applies. Adaptive thinking at low effort was
+  tried on the tuning set as the native alternative: +1.9 s a look, dropped.
+
+- **The opening and a quiet player (261220, branch exp/backseat-engage).**
+  Analytics, 30 days: 47% of sessions end inside two minutes, and in 31% of
+  sessions of two minutes or more the player never speaks while she says
+  about two lines a minute. Two prompt-side causes, no timing change:
+  - The hello was "a short hello, under ten words, maybe one passing
+    thought". It now reacts to one thing on THEIR screen that she can
+    clearly make out, in her own voice, and hands them one light question
+    they can answer in a few words (`tickNote` start branch;
+    `START_LENGTH_REMINDER` asks for a few words of reaction and a short
+    question, under fifteen words, and "ask only one thing"; a resumed
+    share keeps one sentence, `RESUME_LENGTH_REMINDER`). Haiku ignores the
+    word count: openers run about 31 words against about 19 before.
+  - No look told the model whether the player had ever answered. It saw a
+    column of its own lines and kept asking. `talkStateNote` (pure, tested)
+    rides on every look she takes on her own, built from session counts
+    (`Session.playerTurns`, `unansweredLines`, `lastAskAt`): a player who
+    never spoke is fine and is not asked to talk; the line should be worth
+    hearing with no answer (reaction, tease, joke, guess, callback); a
+    question of hers that is still hanging (her line, or an answer of hers,
+    containing a question mark, fewer than `ASK_AGAIN_AFTER_LINES` lines
+    ago) means no new question; once the player has talked, the look asks
+    her to connect to something they said. HUD looks get only the question
+    part, so their (silence) pass is untouched. The question mark is read
+    from her own spoken parts as data; nothing she says is changed or
+    dropped by it.
+  - The contract's REPEATING YOURSELF paragraph now also asks for varied
+    kinds of line and not the same kind twice in a row.
+  Measured on a photo-slideshow harness (store screenshots, real capture
+  and service, Haiku 5.5, 7 held-out characters, 9 held-out games, 25
+  silent pairs): openers that invite a reply 12% -> 88%, same kind of line
+  back to back 44% -> 28%, nag and lines/min unchanged. Known cost: the
+  longer opener describes the first screen in detail and the next line on
+  the same screen restates it (repeat 15% -> 23%, CI [+1, +15] pp); wrong
+  details +7 pp within noise. Not measured on moving gameplay or past two
+  minutes.
 
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.

@@ -8,6 +8,7 @@ import {
   eventMoment,
   isBigEvent,
   isEventTick,
+  skipsQuietBackoff,
   speakGapVerdict,
   spokenLineKind,
   SWITCH_SEEN_AFTER_MS,
@@ -39,13 +40,32 @@ describe('speak gap for event ticks (261213, QA R3-R5)', () => {
     expect([idle, slowSwitch, { kind: 'user' as const }].map(isEventTick)).toEqual([false, false, false]);
   });
 
-  it('an event survives the quiet backoff that drops an idle look', () => {
-    // Three unanswered lines: the backoff is on, the last line 15 s ago.
+  it('news on its own survives the quiet backoff that drops an idle look', () => {
+    // Six unanswered lines: the backoff is on, the last line 15 s ago.
     expect(quietExtraMs(3)).toBeGreaterThan(0);
     const spoke = now - 15_000;
     expect(speakGapVerdict(idle, now, spoke, 6, []).ok).toBe(false);
     expect(speakGapVerdict(slowSwitch, now, spoke, 6, []).ok).toBe(false);
-    for (const t of [gain, hud, fastSwitch, bigSwitch]) expect(speakGapVerdict(t, now, spoke, 6, []).ok).toBe(true);
+    const hudGain = { ...hud, eventGain: true };
+    for (const t of [banner, fastSwitch, gain, hudGain]) expect(speakGapVerdict(t, now, spoke, 6, []).ok).toBe(true);
+    expect([banner, fastSwitch, gain, hudGain].map(skipsQuietBackoff)).toEqual([true, true, true, true]);
+  });
+
+  it('a routine event waits the quiet backoff while nobody answers (261220, backseat-q6 talk)', () => {
+    // A small HUD change, and a big change that built up over the dwell (a
+    // racing game's road scrolling by) without a hard cut.
+    const slowBig = bigSwitch;
+    expect([hud, slowBig].map(skipsQuietBackoff)).toEqual([false, false]);
+    const spoke = now - 15_000;
+    // The player is talking (no backoff yet): unchanged, they go ahead.
+    for (const t of [hud, slowBig]) expect(speakGapVerdict(t, now, spoke, 2, []).ok).toBe(true);
+    // Nobody answering: dropped like an idle look, not deferred.
+    for (const t of [hud, slowBig]) expect(speakGapVerdict(t, now, spoke, 6, [])).toMatchObject({ ok: false, busy: false });
+    // Once the backoff has passed, they go ahead again.
+    const longAgo = now - MIN_SPEAK_GAP_MS - quietExtraMs(6) - 1;
+    for (const t of [hud, slowBig]) expect(speakGapVerdict(t, now, longAgo, 6, []).ok).toBe(true);
+    // A hard cut that is also a big change is still news.
+    expect(skipsQuietBackoff({ ...bigSwitch, fastSwitch: true })).toBe(true);
   });
 
   it('an event still waits the base gap, and is told to come back (261213b)', () => {

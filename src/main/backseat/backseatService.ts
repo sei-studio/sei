@@ -55,6 +55,18 @@ import {
 import { countsTowardEventCap, coveredByLine, cutsIn, eventCapClass, isBigEvent, isEventTick, pruneEventLines, speakGapVerdict, spokenLineKind } from './eventGate';
 import { createFrameAges, frameAgeProps, noteFrameAge, type FrameAges } from './frameAge';
 import { splitTrailingSilence } from './silenceTail';
+import {
+  createSessionNotes,
+  evictRows,
+  noteScene,
+  prependSessionNotes,
+  runSessionFold,
+  sessionNotesBlock,
+  shareMinuteNote,
+  type SessionNotes,
+} from './sessionNotes';
+import { createSentenceStream, splitSentences } from './sentenceStream';
+import { startOfLastTurns, startsTurn, turnsFrom } from './historyWindow';
 import { paths } from '../paths';
 import { loadConfig } from '../configStore';
 import { getCharacter } from '../characterStore';
@@ -89,8 +101,11 @@ import {
   BACKSEAT_MEMORY_NOTE,
   SAVE_CLIP_TOOL,
   endAtLastSentence,
+  splitSeenNote,
+  SEEN_CLOSE,
   backseatMaxTokens,
   recentOpeners,
+  type TalkState,
   renderBackseatGameBlock,
   stripDashes,
   tickNote,
@@ -240,6 +255,16 @@ interface Session {
    * Carried over a resumed share (RESUME_WINDOW_MS), which is the same sitting.
    */
   unansweredLines: number;
+  /**
+   * 261220 (backseat-q6 engage): times the player has spoken this session,
+   * and the unansweredLines count right after the newest of her unanswered
+   * lines that asked them something (null when none did). Both feed
+   * talkStateNote, so a look knows whether the player has ever answered and
+   * whether her last question is still hanging. Carried over a resumed share
+   * like unansweredLines.
+   */
+  playerTurns: number;
+  lastAskAt: number | null;
   /** 261213: when event ticks last produced a line (eventGate.ts cap).
    *  261214: and whether each was a big event (eventCapWaitMs). */
   eventLineTimes: EventLineMark[];
@@ -311,10 +336,29 @@ interface Session {
    *  error class (surfaceErrorClass). */
   failedTurns: number;
   lastErrorClass: string | null;
+  /** 261220 (backseat-q6 vision): replies by private look note (splitSeenNote),
+   *  for backseat_ended: written and closed, left out, cut before it closed. */
+  seenNotes: { ok: number; missing: number; unclosed: number };
   /** 261023: when the companion's first line went out (null = never). */
   firstLineAt: number | null;
+  /**
+   * 261220 (speed): the first spoken part of each turn this session, for the
+   * opener note. A streamed reply is persisted one sentence per row, so the
+   * transcript's rows no longer start where her lines start.
+   */
+  turnFirstLines: string[];
+  /** The turn tag whose first part is the last entry of turnFirstLines. */
+  lastOpenerTurn: string | null;
   /** 261031 (T278): what the share showed, by window title, for the analytics `game`. */
   watched: WatchedTally;
+  /**
+   * 261220: running notes for this share (sessionNotes.ts): the window-title
+   * timeline plus a folded summary of the rows that left the verbatim window.
+   * Carried over a resumed share, which is the same sitting.
+   */
+  notes: SessionNotes;
+  /** 261220: session-note folds this share, by outcome (backseat_ended). */
+  notesStats: { folds: number; failed: number; maxChars: number };
   /** 261023: ms between this character's previous share ending and this one
    *  starting, when that share had her talking and ended under
    *  RESUME_WINDOW_MS ago. Set = the opening look is a resume, not a hello. */
@@ -333,7 +377,18 @@ let deps: BackseatDeps | null = null;
  * days to 261023 started within 30 s of the previous one ending, with no way
  * to tell a lost window from a source switch). Kept in memory only.
  */
-const lastEnded = new Map<string, { at: number; reason: string; spoke: boolean; unansweredLines?: number }>();
+const lastEnded = new Map<
+  string,
+  {
+    at: number;
+    reason: string;
+    spoke: boolean;
+    unansweredLines?: number;
+    notes?: SessionNotes;
+    playerTurns?: number;
+    lastAskAt?: number | null;
+  }
+>();
 /** A start this soon after an end is reported as a restart. */
 const RESTART_WINDOW_MS = 10 * 60_000;
 /** A start this soon after a share she spoke in opens without a new hello. */
@@ -486,18 +541,34 @@ export async function startBackseat(
     backend: null,
     game,
     failedTurns: 0,
+    seenNotes: { ok: 0, missing: 0, unclosed: 0 },
     lastErrorClass: null,
     firstLineAt: null,
+    turnFirstLines: [],
+    lastOpenerTurn: null,
     resumedAfterMs: resumedAfterMs(lastEnded.get(characterId), Date.now()),
     unansweredLines: 0,
+    playerTurns: 0,
+    lastAskAt: null,
     eventLineTimes: [],
     eventStats: { ticks: 0, busy: 0, refused: 0, spoke: 0, followUps: 0, followUpLines: 0 },
     frameAges: createFrameAges(),
     watched: new WatchedTally(),
+    notes: createSessionNotes(Date.now()),
+    notesStats: { folds: 0, failed: 0, maxChars: 0 },
   };
   // A resumed share is the same sitting: a player who was not answering
   // before the window came back is still not answering.
-  if (s.resumedAfterMs !== null) s.unansweredLines = lastEnded.get(characterId)?.unansweredLines ?? 0;
+  if (s.resumedAfterMs !== null) {
+    const prev = lastEnded.get(characterId);
+    s.unansweredLines = prev?.unansweredLines ?? 0;
+    s.playerTurns = prev?.playerTurns ?? 0;
+    s.lastAskAt = prev?.lastAskAt ?? null;
+  }
+  // 261220: and what was said and seen in it still counts.
+  const carried = s.resumedAfterMs !== null ? lastEnded.get(characterId)?.notes : undefined;
+  if (carried) s.notes = { ...carried, folding: false };
+  noteScene(s.notes, sourceName, Date.now());
   s.watched.note(sourceName);
   if (!startGuard.stillValid()) {
     void log.close().catch(() => {});
@@ -632,6 +703,9 @@ async function endBackseatSession(
     reason,
     spoke: s.firstLineAt !== null || s.resumedAfterMs !== null,
     unansweredLines: s.unansweredLines,
+    notes: s.notes,
+    playerTurns: s.playerTurns,
+    lastAskAt: s.lastAskAt,
   });
   slog(
     s,
@@ -660,6 +734,10 @@ async function endBackseatSession(
         // line took (absent when there was none) and how many turns failed.
         ...(s.firstLineAt !== null ? { first_line_ms: s.firstLineAt - s.state.startedAt } : {}),
         failed_turns: s.failedTurns,
+        // 261220: the private look note's health (shape only, never its text).
+        seen_notes: s.seenNotes.ok,
+        seen_missing: s.seenNotes.missing,
+        seen_unclosed: s.seenNotes.unclosed,
         // 261213b: screen events (loud moment, HUD, hard cut) by fate: sent
         // up, told to wait (deferred and resent by the renderer, so one event
         // can count more than once), turned away by the cap or backoff, and
@@ -676,6 +754,11 @@ async function endBackseatSession(
         clip_that: s.clipsOffered,
         ...(s.clipFps !== null ? { clip_fps: s.clipFps } : {}),
         clips_saved: s.clipsSaved,
+        // 261220: session notes (sessionNotes.ts). folds = landed, failed =
+        // errors or empty; chars = the largest block a look carried.
+        notes_folds: s.notesStats.folds,
+        notes_fold_failed: s.notesStats.failed,
+        notes_max_chars: s.notesStats.maxChars,
         ...(s.lastErrorClass ? { last_error_class: s.lastErrorClass } : {}),
         // 261220 (T730): looks that came back with no line at all, and the
         // first failure line the player was shown (closed set), if any.
@@ -932,7 +1015,10 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
   if (s.state.phase === 'ended') return 'dropped';
   // 261031: every tick's window title counts toward what the session showed,
   // even one dropped below (the title is what was on screen either way).
-  if (s.state.phase !== 'paused') s.watched.note(tick.shareLabel);
+  if (s.state.phase !== 'paused') {
+    s.watched.note(tick.shareLabel);
+    noteScene(s.notes, tick.shareLabel, receivedAt);
+  }
   // Paused holds everything, including user ticks: the overlay's chat input is
   // disabled while paused, so a user tick arriving here is a race with the
   // button, and honoring it would speak right after the player asked for quiet.
@@ -945,7 +1031,11 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
   // 261213e: a player's turn sent without a picture has no frame to age.
   if (tick.grid) noteFrameAge(s.frameAges, isUser ? 'user' : isEvent ? 'event' : 'other', tick.capturedAt, Date.now());
   // 261103: the player spoke, so the run of lines nobody answered is over.
-  if (isUser) s.unansweredLines = 0;
+  if (isUser) {
+    s.unansweredLines = 0;
+    s.playerTurns += 1;
+    s.lastAskAt = null;
+  }
 
   // 260925 act spike: while the companion is driving (control()), jolts and
   // idle looks are dropped (the livelock lesson: nothing may preempt the act
@@ -1365,6 +1455,31 @@ function textAfterLead(content: LlmResult['content'], leadSpoken: boolean): stri
   return replyTextOf(at >= 0 ? content.slice(at) : content, '\n');
 }
 
+/**
+ * 261220: fold the rows that left the window into the session notes, in the
+ * background (sessionNotes.ts). One text-only call; a failure leaves the rows
+ * pending, where the next look still shows them verbatim. A row that arrives
+ * while it runs is folded by the next re-anchor.
+ */
+async function foldSessionNotes(s: Session, name: string, playerName: string): Promise<void> {
+  if (!sessionLive(s)) return;
+  const pending = s.notes.pending.length;
+  const changed = await runSessionFold(s.notes, { name, playerName }, async (req) => {
+    const llm = await buildLlmProvider();
+    const res = await llm.call({
+      maxTokens: req.maxTokens,
+      system: req.system,
+      messages: [{ role: 'user', content: req.user }],
+      timeoutMs: CHAT_TIMEOUT_MS,
+      maxRetries: 0,
+    });
+    return { text: replyTextOf(res.content, '\n'), cutOff: res.stopReason === 'max_tokens' };
+  });
+  if (changed) s.notesStats.folds++;
+  else s.notesStats.failed++;
+  slog(s, `session notes: fold of ${pending} row(s) ${changed ? 'landed' : 'failed, rows stay verbatim'}`, !changed);
+}
+
 async function runTurn(
   s: Session,
   tick: BackseatTick,
@@ -1439,8 +1554,15 @@ async function runTurn(
   // A sliding tail changes messages[0] every time a line lands, which throws
   // away the entire message-prefix cache; re-anchoring only when the window has
   // doubled costs one miss per RECENT_CAP lines instead of one per line.
-  if (s.historyAnchor < 0 || history.length - s.historyAnchor > RECENT_CAP * 2) {
-    s.historyAnchor = Math.max(0, history.length - RECENT_CAP);
+  // 261220: counted in turns, not rows (historyWindow.ts): a streamed reply
+  // is one row per sentence.
+  if (s.historyAnchor < 0 || turnsFrom(history, s.historyAnchor) > RECENT_CAP * 2) {
+    s.historyAnchor = startOfLastTurns(history, RECENT_CAP);
+    // 261220: this share's rows that just left the window go to the session
+    // notes (rows taken before, and rows from before the share, are skipped).
+    if (evictRows(s.notes, history.slice(0, s.historyAnchor)) > 0) {
+      void foldSessionNotes(s, character.name, config.preferred_name ?? '');
+    }
   }
   // On a user tick the player's line was just persisted (handleTick), so it is
   // also the tail of `history`; drop that copy — the canonical one goes inline
@@ -1457,6 +1579,12 @@ async function runTurn(
   // message), that block changed every tick and the transcript was re-written
   // to cache on every look without ever being read back (see toMessages).
   const messages = toMessages(recent, { appendOnly: true });
+  // 261220: the share's running notes lead the window, inside the cached
+  // prefix. They change only on a re-anchor, a fold landing or a title change.
+  const notesBlock = sessionNotesBlock(s.notes, config.preferred_name ?? '');
+  const notesInHistory = messages.length > 0 && !!notesBlock;
+  if (notesBlock.length > s.notesStats.maxChars) s.notesStats.maxChars = notesBlock.length;
+  if (notesInHistory) prependSessionNotes(messages, notesBlock);
   // Prompt caching (260801), and the reason this is NOT markLastMessageCached.
   // buildSystemBlocks already spent three of Anthropic's four breakpoints. The
   // fourth belongs HERE, at the end of the history, not on the message below:
@@ -1503,8 +1631,10 @@ async function runTurn(
     // 261213e (QA5 must-fix 1): the player's turn came with no picture.
     ...(!tick.grid ? { noScreen: true } : {}),
     secondsSincePrevGrid: prev ? prevAge / 1000 : undefined,
-    recentOpeners: recentOpeners(history.filter((m) => m.role === 'companion').map((m) => m.text)),
+    recentOpeners: recentOpeners(openerLines(s, history)),
     ...(tick.kind === 'start' && s.resumedAfterMs !== null ? { resumedAfterS: s.resumedAfterMs / 1000 } : {}),
+    // 261220: where the conversation stands (looks she takes on her own).
+    ...(tick.kind !== 'user' && tick.kind !== 'start' ? { talk: talkState(s) } : {}),
   });
   const note = opts.extraNote ? `${baseNote}\n\n${opts.extraNote}` : baseNote;
   const strip = (d: string): string => d.replace(/^data:image\/\w+;base64,/, '');
@@ -1515,12 +1645,15 @@ async function runTurn(
   // 261213d: the player's, event and opening looks carry it (idle ones do not).
   const nowImage = tick.gridNow && tick.kind !== 'idle' ? tick.gridNow : null;
   const content: unknown[] = [
+    ...(notesBlock && !notesInHistory ? [{ type: 'text', text: notesBlock }] : []),
     ...(prev ? [image(strip(prev.data))] : []),
     ...(tick.grid ? [image(strip(tick.grid))] : []),
     ...(nowImage ? [{ type: 'text', text: 'Their screen right now:' }, image(strip(nowImage))] : []),
     {
       type: 'text',
-      text: `${tick.kind === 'user' ? `${note}\n\n${tick.text ?? ''}` : note}\n${clockTailNote()}`,
+      text:
+        `${tick.kind === 'user' ? `${note}\n\n${tick.text ?? ''}` : note}\n${clockTailNote()}` +
+        (notesBlock ? `\n${shareMinuteNote(s.notes, Date.now())}` : ''),
     },
   ];
   messages.push({ role: 'user', content: content as never });
@@ -1545,17 +1678,103 @@ async function runTurn(
   const speakLead = (text: string, blocks: ReadonlyArray<{ type: string; name?: string }>): void => {
     if (leadSpoken || ctrl.signal.aborted || s.inflight !== ctrl) return;
     const rememberCalled = blocks.some((b) => b.type === 'tool_use' && b.name === 'remember');
-    const parts = spokenParts(s, tick.kind, stripDashes(text), punctuation, rememberCalled);
+    const parts = spokenParts(s, tick.kind, stripDashes(splitSeenNote(text).line), punctuation, rememberCalled);
     if (!parts.length) return;
     leadSpoken = true;
     s.lastSpokeAt = Date.now();
     s.lastLineKind = spokenLineKind(tick);
-    if (tick.kind !== 'user') s.unansweredLines += 1;
+    if (tick.kind !== 'user') noteUnansweredLine(s, parts);
     slog(s, `turn ${tick.kind}: said ${parts.length} line(s) before the lookup`);
     leadEmit = emitCompanionLines(s, parts, voiceCall, null, undefined, { turnTag, ambientCapturedAt, kind: spokenLineKind(tick), cutIn: cutsIn(tick) });
   };
   const streamed: Anthropic.Messages.ContentBlock[] = [];
   const webSearchOffered = tools.some((t) => t.name === 'web_search');
+
+  // 261220 (speed): the reply is streamed and each finished sentence goes to
+  // TTS while the model writes the rest. It used to wait for the whole reply,
+  // so the player heard nothing until the last sentence was written (a
+  // 30-word answer is 2-3 sentences, about 0.4 s of generation after the
+  // first one). The last sentence always waits for the end of the turn
+  // (sentenceStream.ts), and everything the end of the turn decides still
+  // applies to it: the token-cap cut, the silence marker, remember() notes,
+  // the offer and the clip. Not streamed: a HUD look (it may pass with words
+  // then "(silence)", and those words must not be spoken), a session with
+  // web tools (the lead-line path above), and providers that do not stream.
+  // 261220 (talk): a loud-moment (gain) look may pass too (tickNote), so it
+  // is not streamed either: words before its "(silence)" must not be spoken.
+  const silenceOffered = tick.kind === 'jolt' && (tick.joltReason === 'hud' || tick.joltReason === 'gain');
+  const streamReply =
+    llm.streaming === true && !webSearchOffered && !tools.some((t) => isWebTool(t.name)) && !silenceOffered;
+  const sentences = createSentenceStream();
+  const streamedParts: string[] = [];
+  let streamHeld = false;
+  let streamEmit: Promise<void> = Promise.resolve();
+  const speakStreamed = (parts: string[]): void => {
+    if (!streamedParts.length) {
+      // The turn has spoken: the same bookkeeping as the end of the turn, now,
+      // so a turn preempted after its first sentence still counts as a line.
+      s.lastSpokeAt = Date.now();
+      s.lastLineKind = spokenLineKind(tick);
+      if (tick.kind !== 'user') noteUnansweredLine(s, parts);
+      if (tick.gridSmall) s.prevGrid = { data: tick.gridSmall, at: tick.capturedAt };
+      if (tick.grid) s.spokenGridAt = tick.capturedAt;
+    } else if (tick.kind !== 'user' && parts.some((p) => p.includes('?'))) {
+      // 261220 (combined engage + speed): a later sentence that asks still
+      // marks this line as asking (talkStateNote).
+      s.lastAskAt = s.unansweredLines;
+    }
+    if (tick.kind === 'user' && parts.some((p) => p.includes('?'))) s.lastAskAt = 0;
+    const prevPart = streamedParts[streamedParts.length - 1];
+    streamedParts.push(...parts);
+    streamEmit = streamEmit.then(() =>
+      emitCompanionLines(s, parts, voiceCall, null, undefined, {
+        turnTag,
+        ambientCapturedAt,
+        kind: spokenLineKind(tick),
+        cutIn: cutsIn(tick),
+        ...(prevPart ? { prevPart } : {}),
+        // A streamed sentence always has more of the reply after it: the
+        // last sentence is never streamed (sentenceStream.ts).
+        moreAfter: true,
+      }),
+    );
+  };
+  // 261220 (combined vision + speed): the reply opens with the private look
+  // note (SEEN_NOTE_RULE), which is never spoken. The stream is fed only what
+  // comes after a CLOSED note. A reply with no note, or one the cap cut inside
+  // the note, streams nothing and goes through the end of the turn, where
+  // splitSeenNote decides what is the line.
+  let seenHead = '';
+  let pastSeen = false;
+  const onTextDelta = streamReply
+    ? (delta: string): void => {
+        if (ctrl.signal.aborted || s.inflight !== ctrl) return;
+        if (!pastSeen) {
+          seenHead += delta;
+          const close = seenHead.indexOf(SEEN_CLOSE);
+          if (close < 0) return;
+          pastSeen = true;
+          delta = seenHead.slice(close + SEEN_CLOSE.length);
+          if (!delta) return;
+        }
+        // Held: the text is still collected (the end of the turn speaks it),
+        // nothing more goes out early.
+        const done = sentences.push(delta);
+        if (streamHeld) return;
+        for (const sn of done) {
+          const parts = spokenParts(s, tick.kind, stripDashes(sn.text), punctuation, false);
+          // A part that would be dropped as a note if this turn also calls
+          // remember() (noteLeak.ts, second tier) cannot be judged until the
+          // tool calls are in: it and everything after it wait for the end.
+          if (parts.some((p) => isNoteLeak(p, true))) {
+            streamHeld = true;
+            return;
+          }
+          sentences.take(sn.end);
+          if (parts.length) speakStreamed(parts);
+        }
+      }
+    : undefined;
 
   // 261215 (T696): what this request uploads, and when it went out.
   const timing = turnTimings.get(ctrl);
@@ -1583,6 +1802,14 @@ async function runTurn(
       ? { timeoutMs: START_LOOK_TIMEOUT_MS, maxRetries: 0 }
       : { timeoutMs: CHAT_TIMEOUT_MS }),
     signal: ctrl.signal,
+    ...(onTextDelta
+      ? {
+          onTextDelta,
+          onFirstToken: () => {
+            if (timing && timing.firstTokenAt === undefined) timing.firstTokenAt = Date.now();
+          },
+        }
+      : {}),
     ...(webSearchOffered
       ? {
           onContentBlock: (b: Anthropic.Messages.ContentBlock) => {
@@ -1596,7 +1823,8 @@ async function runTurn(
       : {}),
   });
   if (timing) {
-    // Backseat does not stream its text, so this is the whole reply generated.
+    // The whole reply generated (261220: with streaming, the first line can
+    // go out before this, and its stamps then end at firstTokenAt).
     timing.llmResponseAt = Date.now();
     const usage = first.usage;
     if (typeof usage?.input_tokens === 'number') timing.inputTokens = usage.input_tokens;
@@ -1668,7 +1896,21 @@ async function runTurn(
   // replyTextOf, not a newline join (261003): an answer after a server-side
   // search comes back as one text block per cited span, cut mid-sentence, and
   // a newline join spoke ". They're all free" as its own line.
-  const fullText = stripDashes(textAfterLead(res.content, leadSpoken));
+  // 261220: the private look note comes off first (splitSeenNote); only the
+  // line after it is spoken. A note the cap cut before it closed leaves no line.
+  const seen = splitSeenNote(textAfterLead(res.content, leadSpoken));
+  if (seen.note !== null) slog(s, `turn ${tick.kind}: seen "${seen.note.slice(0, 160)}"${seen.unclosed ? ' (unclosed, no line)' : ''}`);
+  else slog(s, `turn ${tick.kind}: no seen note`);
+  s.seenNotes[seen.note === null ? 'missing' : seen.unclosed ? 'unclosed' : 'ok'] += 1;
+  // 261220: after a streamed sentence, only the text not yet spoken. The
+  // stream is fed only what follows the closed look note (onTextDelta), so
+  // its rest never holds the note; splitSeenNote again for a second note.
+  // A stream held back on a possible note goes on one sentence per part, so
+  // the note is judged (and dropped) on its own, as it would have been streamed.
+  const streamedRest = splitSeenNote(
+    streamHeld ? splitSentences(sentences.rest()).join('\n') : sentences.rest(),
+  ).line;
+  const fullText = stripDashes(sentences.taken() > 0 || streamHeld ? streamedRest : seen.line);
   // 261010: a line cut at the look cap ends at its last finished sentence.
   // 261023: and is not spoken at all when it has none. Only when the cut
   // landed in the text: a cap that stopped a save_clip()/remember() after it
@@ -1688,7 +1930,6 @@ async function runTurn(
   // only a reply that was entirely the marker was caught, so the words AND a
   // literal "(silence)" reached the renderer as the line's text.
   const silenceTail = splitTrailingSilence(cutReply);
-  const silenceOffered = tick.kind === 'jolt' && tick.joltReason === 'hud';
   if (silenceTail) {
     slog(
       s,
@@ -1710,11 +1951,18 @@ async function runTurn(
       await leadEmit;
       return;
     }
+    if (streamedParts.length) {
+      slog(s, `turn ${tick.kind}: said ${streamedParts.length} streamed line(s), nothing after them`);
+      s.lastSpokeAt = Date.now();
+      await streamEmit;
+      return;
+    }
     slog(
       s,
       // 261213c: a HUD look may pass on something routine (tickNote).
-      (tick.kind === 'jolt' && tick.joltReason === 'hud'
-        ? `turn jolt: hud change was routine, no line`
+      // 261220: so may a loud-moment look.
+      (silenceOffered
+        ? `turn jolt: ${tick.joltReason} change was routine, no line`
         : `turn ${tick.kind}: NO LINE despite always-speak`) +
         (replyText
           ? ` ("${replyText.slice(0, 60)}")`
@@ -1774,17 +2022,31 @@ async function runTurn(
   // The offer is composed from the literal goal, not left to the model, so
   // the player says yes to exactly what would run.
   if (offer) parts.push(offer.line);
-  // The lead (if any) is persisted and pushed before the answer.
+  // The lead (if any) is persisted and pushed before the answer, and so are
+  // the streamed sentences (261220).
   await leadEmit;
-  if (!parts.length) return;
+  await streamEmit;
+  if (!parts.length) {
+    if (clip) slog(s, `turn ${tick.kind}: clip saved but every line was already streamed, not attached`, true);
+    return;
+  }
   // 261103: one more line nobody has answered yet (once per turn; a lead
-  // spoken before a lookup already counted it).
-  if (tick.kind !== 'user' && !leadSpoken) s.unansweredLines += 1;
+  // spoken before a lookup or a streamed sentence already counted it).
+  if (tick.kind !== 'user' && !leadSpoken && !streamedParts.length) noteUnansweredLine(s, parts);
+  // 261220 (combined engage + speed): a question in the rest of a streamed
+  // turn still marks the line as asking (the count was taken at its first
+  // streamed sentence).
+  else if (tick.kind !== 'user' && streamedParts.length && parts.some((p) => p.includes('?'))) {
+    s.lastAskAt = s.unansweredLines;
+  }
+  // 261220: an answer that ends on a question of hers leaves it hanging the
+  // same way, so the next look knows (askedLinesAgo 1).
+  if (tick.kind === 'user' && parts.some((p) => p.includes('?'))) s.lastAskAt = 0;
   // 261010: how stale the line is before TTS even starts (newest grid frame ->
   // line ready), so a live log shows the timing the player hears as retrospective.
   slog(
     s,
-    `turn ${tick.kind}: said ${parts.length} line(s)${clip ? ' + clip' : ''}, ` +
+    `turn ${tick.kind}: said ${parts.length} line(s)${streamedParts.length ? ` after ${streamedParts.length} streamed` : ''}${clip ? ' + clip' : ''}, ` +
       `${Math.max(0, Date.now() - tick.capturedAt)}ms after the newest frame`,
   );
 
@@ -1796,15 +2058,58 @@ async function runTurn(
     voiceCall,
     clip,
     offer ? { index: parts.length - 1, id: offer.id } : undefined,
-    { turnTag, ambientCapturedAt, kind: spokenLineKind(tick), cutIn: cutsIn(tick), ...(queries.length ? { lookup: { queries } } : {}) },
+    {
+      turnTag,
+      ambientCapturedAt,
+      kind: spokenLineKind(tick),
+      cutIn: cutsIn(tick),
+      ...(queries.length ? { lookup: { queries } } : {}),
+      ...(streamedParts.length ? { prevPart: streamedParts[streamedParts.length - 1] } : {}),
+    },
   );
 }
+
+/**
+ * 261220 (speed): the lines the opener note reads, oldest first: the first
+ * row of each earlier turn (historyWindow.startsTurn), then the first part of
+ * each turn this session. A streamed reply is one row per sentence, and a
+ * second sentence's first word is not how her line opened.
+ */
+function openerLines(s: Session, history: ReadonlyArray<{ role: string; text: string; ts: number }>): string[] {
+  const before = history
+    .filter((m, i) => m.role === 'companion' && m.ts < s.state.startedAt && startsTurn(history, i))
+    .map((m) => m.text);
+  return [...before, ...s.turnFirstLines];
+}
+
+/** Turn openers kept per session (the note reads the last three). */
+const OPENER_KEEP = 8;
 
 /**
  * The reply text split into the parts that are spoken. Drops only what is not
  * speech: an empty part, a "(silence)" filler, the model's pseudo-XML thought
  * tags, and a remember() note that slipped into the text (noteLeak.ts).
  */
+/**
+ * 261103: one more line nobody has answered yet. 261220: and whether it asked
+ * them something, which is read from its punctuation only (a question mark),
+ * so talkStateNote can tell her a question is still hanging. Nothing she says
+ * is changed or dropped by this.
+ */
+/** 261220: the session's counts as talkStateNote reads them. */
+export function talkState(s: Pick<Session, 'playerTurns' | 'unansweredLines' | 'lastAskAt'>): TalkState {
+  return {
+    playerTurns: s.playerTurns,
+    unanswered: s.unansweredLines,
+    ...(s.lastAskAt !== null ? { askedLinesAgo: s.unansweredLines - s.lastAskAt + 1 } : {}),
+  };
+}
+
+function noteUnansweredLine(s: Session, parts: string[]): void {
+  s.unansweredLines += 1;
+  if (parts.some((p) => p.includes('?'))) s.lastAskAt = s.unansweredLines;
+}
+
 function spokenParts(
   s: Session,
   kind: BackseatTick['kind'],
@@ -1856,8 +2161,20 @@ function emitCompanionLines(
     kind?: SpokenLineKind;
     /** 261214: the line may cut in on her own older line (eventGate.cutsIn). */
     cutIn?: boolean;
+    /** 261220: the part spoken just before parts[0] in this turn (a streamed sentence). */
+    prevPart?: string;
+    /** 261220: more of this turn is already in hand after the last part. */
+    moreAfter?: boolean;
   } = {},
 ): Promise<void> {
+  // 261220: the first part of each turn, for the opener note (openerLines).
+  // Recorded now, in call order, not after the async writes below.
+  const turnTag = opts.turnTag ?? randomUUID();
+  if (parts.length && s.lastOpenerTurn !== turnTag) {
+    s.lastOpenerTurn = turnTag;
+    s.turnFirstLines.push(parts[0]);
+    if (s.turnFirstLines.length > OPENER_KEEP) s.turnFirstLines.shift();
+  }
   return (async () => {
     const d = requireDeps();
     const now = Date.now();
@@ -1870,7 +2187,6 @@ function emitCompanionLines(
     // behind the screen every turn. The tag lets the renderer's audio queue drop
     // the OLD turn's unplayed parts the moment a NEW turn's first line arrives —
     // the clip already playing finishes its sentence, then playback jumps to now.
-    const turnTag = opts.turnTag ?? randomUUID();
     for (let i = 0; i < parts.length; i++) {
       const msg: ChatMessage = {
         id: randomUUID(),
@@ -1899,9 +2215,9 @@ function emitCompanionLines(
         // before, so every clip's intonation reset mid-thought.
         voiceCall
           ? {
-              ...(i > 0 ? { prev: parts[i - 1] } : {}),
+              ...(i > 0 ? { prev: parts[i - 1] } : opts.prevPart ? { prev: opts.prevPart } : {}),
               ...(replyTiming ? { replyTiming } : {}),
-              ...(i < parts.length - 1 ? { more: true } : {}),
+              ...(i < parts.length - 1 || opts.moreAfter ? { more: true } : {}),
               turn: turnTag,
               ...(confirm && confirm.index === i ? { confirmId: confirm.id } : {}),
               ...(opts.ambientCapturedAt !== undefined ? { ambientCapturedAt: opts.ambientCapturedAt } : {}),

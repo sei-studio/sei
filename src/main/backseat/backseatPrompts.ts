@@ -156,6 +156,61 @@ export const LINE_LENGTH_REMINDER =
  * companion to sports commentary on a movie night. Every noun is now about
  * what is on screen rather than about play.
  */
+/**
+ * 261220 (backseat-q6 vision): the private look note. Every Backseat reply
+ * opens with it, between SEEN_OPEN and SEEN_CLOSE, and splitSeenNote takes it
+ * off before anything is spoken, shown or saved. Writing down what the picture
+ * plainly shows BEFORE the line (describe first, then talk) is the structural
+ * part; the rule for names (certain, or described by what you can see) rides
+ * on it.
+ */
+export const SEEN_OPEN = '<seen>';
+export const SEEN_CLOSE = '</seen>';
+
+export const SEEN_NOTE_RULE =
+  'LOOK BEFORE YOU TALK. Every reply starts with a short private note between <seen> and </seen>, ' +
+  'and only then your line. The player never hears or sees the note. In it, in one short sentence of ' +
+  'under twenty-five words, write down what the newest picture actually shows: who or what is there, roughly where, and what ' +
+  'is going on. Name a character, creature, place or item only when you can tell for sure, from how ' +
+  'it clearly looks or from its name written on the screen. Otherwise describe it by what you can ' +
+  'see of it, like the tall one in the mask or the red hero with the big sword. Leave out what the ' +
+  'window title or the kind of game makes you expect but you cannot actually see, and anything too ' +
+  'small or blurry to make out. Then write your line from the note: a name the note does not give is ' +
+  'a guess, so never say it as if you know, and do not talk about something happening that the note ' +
+  'does not show. When they ask who or what something is and you cannot tell, say so the way a ' +
+  'friend would, and say what it looks like. Your opinions, your guesses about what comes next and ' +
+  'your character stay as free as ever; the note only keeps what you say about the screen true.';
+
+/** 261220: said again at the end of each look's note, where 5.5 reads it. */
+export const SEEN_NOTE_REMINDER = 'Start with your private <seen> note, then your line.';
+
+/**
+ * 261220: the private look note and the line, from a Backseat reply.
+ * - a closed note anywhere: removed, the rest is the line;
+ * - an opened note that never closed (the cap cut it): no line, since
+ *   whatever follows the tag is still the note;
+ * - a close tag with no open tag: everything before it was the note;
+ * - no tags at all (the model skipped the note): the whole reply is the line.
+ * Pure. Looks only at the tags, never at what the line says.
+ */
+export function splitSeenNote(text: string): { line: string; note: string | null; unclosed: boolean } {
+  const open = text.indexOf(SEEN_OPEN);
+  const close = text.indexOf(SEEN_CLOSE, open >= 0 ? open : 0);
+  if (open >= 0 && close < 0) {
+    return { line: text.slice(0, open).trim(), note: text.slice(open + SEEN_OPEN.length).trim(), unclosed: true };
+  }
+  if (close >= 0) {
+    const start = open >= 0 ? open : 0;
+    const note = text.slice(open >= 0 ? open + SEEN_OPEN.length : 0, close).trim();
+    const line = `${text.slice(0, start)} ${text.slice(close + SEEN_CLOSE.length)}`
+      .replace(/\s+/g, ' ')
+      .trim();
+    // A second note (rare: after a lookup) goes too.
+    return { line: line.includes(SEEN_CLOSE) || line.includes(SEEN_OPEN) ? splitSeenNote(line).line : line, note, unclosed: false };
+  }
+  return { line: text.trim(), note: null, unclosed: false };
+}
+
 export const BACKSEAT_CONTRACT = [
   'You are watching the player\'s screen, live, over a screen share. Most often they are playing ' +
     'something, but not always: it may be a film or a show, a video or a stream, a feed of short ' +
@@ -354,7 +409,12 @@ export const BACKSEAT_CONTRACT = [
     'recent lines already used, or presenting what you both already know as a discovery again, is ' +
     'repeating yourself even in new words. Once you have ' +
     'reacted to what is on screen it is old news; build on what they said back, or take the ' +
-    'conversation somewhere new, and never re-open a question they already answered.',
+    'conversation somewhere new, and never re-open a question they already answered. ' +
+    // 261220 (backseat-q6 engage): line kinds, so a quiet session is not
+    // the same reaction shape over and over.
+    'Vary the kind of line as well: a reaction, a tease, a guess about what comes next, a joke the way ' +
+    'your character jokes, a small tip when it would really help them, or a callback to something ' +
+    'from earlier in the session. Do not use the same kind twice in a row.',
 
   // 261213f (round 6): the fixed rules for a look that something set off.
   // They were in every look's note (about 450 uncached tokens a look, the
@@ -448,6 +508,15 @@ export const BACKSEAT_CONTRACT = [
     'which is good for them. A worry from one of your earlier lines is not proof: if the new look does not ' +
     'plainly show it, let it go and do not raise it again. When they tell you what something on ' +
     'screen is, they are right, for the rest of the session.',
+
+  // 261220 (backseat-q6 vision): see first, then talk. About a fifth of looks
+  // named or claimed something the screen did not show (FIX-LEDGER class 30),
+  // and wording the rules better did not move it (T708). The line used to be
+  // the model's first output, so a name the title or the genre suggested went
+  // straight into a quip. Now each reply opens with a private note of what the
+  // picture plainly shows, names only where they are certain, and the line is
+  // written from that note (splitSeenNote strips it; it is never spoken).
+  SEEN_NOTE_RULE,
 ].join('\n\n');
 
 /**
@@ -515,8 +584,78 @@ export const REPLY_LENGTH_REMINDER =
   'about twenty words in all, then stop. Only go longer when they ask you to explain something or walk ' +
   'them through it.';
 
+/**
+ * 261220 (backseat-q6 engage): the hello now carries a reaction and an easy
+ * question, which does not fit in ten words, so the opening look gets two
+ * short sentences. A resumed share still gets one (RESUME_LENGTH_REMINDER).
+ */
 export const START_LENGTH_REMINDER =
-  'Your hello is spoken out loud, so keep it to one short sentence, under ten words, then stop.';
+  'Your hello is spoken out loud while they play, so keep it short: a few words of reaction and a short question, under fifteen words in all, then stop.';
+
+export const RESUME_LENGTH_REMINDER =
+  'Your line is spoken out loud, so keep it to one short sentence, under ten words, then stop.';
+
+/**
+ * 261220 (backseat-q6 engage): where the conversation stands, for a look she
+ * takes on her own. In 31% of sessions of two minutes or more the player
+ * never says a word, and nothing told the model so: it saw a column of its
+ * own lines and kept asking questions nobody answered. This is built from
+ * counts the session already keeps (player turns, lines since they last
+ * spoke, how many lines ago she last asked something), so it is data, not a
+ * rule about words. It never changes how often she speaks; quietExtraMs
+ * does that.
+ */
+export interface TalkState {
+  /** Times the player has spoken to her this session. */
+  playerTurns: number;
+  /** Lines she said on her own since the player last spoke. */
+  unanswered: number;
+  /** Of those lines, how many lines ago the newest one that asked something
+   *  was (1 = her last line). Absent when none of them asked. */
+  askedLinesAgo?: number;
+}
+
+/** A question left unanswered this recently means: do not ask again yet. */
+export const ASK_AGAIN_AFTER_LINES = 4;
+
+export function talkStateNote(t: TalkState | undefined, opts: { mayPass?: boolean } = {}): string {
+  if (!t) return '';
+  const askedRecently = t.askedLinesAgo !== undefined && t.askedLinesAgo < ASK_AGAIN_AFTER_LINES;
+  const ask = askedRecently
+    ? 'One of your recent lines already asked them something and it is still unanswered, so do not ask ' +
+      'anything this time and do not bring that question up again. '
+    : 'If you have a real question that is easy to answer in a few words, the line can be that, but a ' +
+      'line that needs no answer is just as good. ';
+  // A look that may pass with (silence) keeps that option: this sentence
+  // would read as an order to speak.
+  const noAnswer = opts.mayPass
+    ? ''
+    : 'Make this a line that is worth hearing without needing an answer: your honest reaction, a tease, a ' +
+      'joke the way your character jokes, a guess about what comes next, or something that picks up a ' +
+      'thing from earlier. ';
+  if (t.playerTurns === 0 && t.unanswered >= 1) {
+    return (
+      ' They have not said anything to you yet this session. That is fine: plenty of people play quietly ' +
+      'and just like having you along, so do not ask them to talk or wonder out loud why they are quiet. ' +
+      noAnswer +
+      ask
+    ).trimEnd();
+  }
+  if (t.playerTurns > 0 && t.unanswered >= 2) {
+    return (
+      ` They have not answered your last ${t.unanswered} lines, so they are probably busy playing. ` +
+      noAnswer +
+      ask
+    ).trimEnd();
+  }
+  if (t.playerTurns > 0) {
+    return (
+      ' They have talked with you this session; when it fits, connect your line to something they said. ' +
+      (askedRecently ? ask : '')
+    ).trimEnd();
+  }
+  return '';
+}
 
 /**
  * max_tokens for a Backseat turn. A tick the player SPOKE gets room for a real
@@ -546,9 +685,17 @@ export const BACKSEAT_START_MAX_TOKENS = 80;
  * finished sentence (endAtLastSentence).
  */
 export const BACKSEAT_REPLY_MAX_TOKENS = 200;
+/**
+ * 261220: room for the private look note on top of each cap above, so the
+ * caps still measure the spoken line. The rule asks for under twenty-five
+ * words (about 35 tokens); a first wording with no length ran 50-70 and the
+ * cap cut the line after it on 6 of 42 tuning looks.
+ */
+export const SEEN_NOTE_MAX_TOKENS = 60;
 export function backseatMaxTokens(kind: BackseatTickKind): number {
-  if (kind === 'user') return BACKSEAT_REPLY_MAX_TOKENS;
-  return kind === 'start' ? BACKSEAT_START_MAX_TOKENS : BACKSEAT_LOOK_MAX_TOKENS;
+  const line =
+    kind === 'user' ? BACKSEAT_REPLY_MAX_TOKENS : kind === 'start' ? BACKSEAT_START_MAX_TOKENS : BACKSEAT_LOOK_MAX_TOKENS;
+  return line + SEEN_NOTE_MAX_TOKENS;
 }
 
 // ── Backseat games (260929) ──────────────────────────────────────────────
@@ -783,7 +930,15 @@ function openerNote(openers: string[] | undefined): string {
   return ` Your last lines started with ${openers.join(', ')}. Pick a different first word before you begin, and just say the line.`;
 }
 
-export function tickNote(args: {
+/** 261220: every look's note asks for the private look note, just before its length rule. */
+export function tickNote(args: Parameters<typeof lookNote>[0]): string {
+  const note = lookNote(args);
+  const at = note.lastIndexOf(NOTE_END);
+  return at < 0 ? note : `${note.slice(0, at + NOTE_END.length)} ${SEEN_NOTE_REMINDER}${note.slice(at + NOTE_END.length)}`;
+}
+const NOTE_END = 'Do not mention this note.';
+
+function lookNote(args: {
   kind: BackseatTickKind;
   joltReason?: 'gain' | 'color' | 'switch' | 'hud';
   /** On a 'switch' jolt: seconds since the last change signal, i.e. how long
@@ -829,6 +984,9 @@ export function tickNote(args: {
    *  ended, when that was only a moment ago (the window came back, or they
    *  picked another one). Absent for a share that really is the first. */
   resumedAfterS?: number;
+  /** 261220: where the conversation stands (talkStateNote), on the looks she
+   *  takes on her own. */
+  talk?: TalkState;
 }): string {
   // 260802: this is now the ONLY place the time gap is stated, and it matters
   // more than it used to. Every look produces a line, so "you last spoke N
@@ -873,6 +1031,7 @@ export function tickNote(args: {
           }`;
   const extras = `${what}${heard}${grid}`;
   const openers = openerNote(args.recentOpeners);
+  const talk = talkStateNote(args.talk);
 
   // The share just opened (260803). This is the only look with no history at
   // all behind it, and the only one where the ACT is worth remarking on: they
@@ -890,7 +1049,7 @@ export function tickNote(args: {
       '[System note, not the player speaking: their screen share stopped and came back ' +
       `${resumeGap(args.resumedAfterS)}, so you were already watching together and this is not a new start.${extras} ` +
       'No hello and no comment on the share stopping. Say one quick thought about what is on screen now, ' +
-      `or about them. Do not mention this note. ${START_LENGTH_REMINDER.replace('Your hello is', 'Your line is')}]`
+      `or about them. Do not mention this note. ${RESUME_LENGTH_REMINDER}]`
     );
   }
 
@@ -898,8 +1057,16 @@ export function tickNote(args: {
     return (
       '[System note, not the player speaking: they just shared their screen with you, and this is ' +
       `your first look at it.${extras} This look always gets a line, even when the screen is a menu, a ` +
-      'loading screen or an inventory: say a short hello in your own words. If you have one quick thought ' +
-      'about something you can see, fold it into the same sentence. Do not describe the picture back to them and do not thank them for sharing. ' +
+      // 261220 (backseat-q6 engage): 47% of sessions end inside two minutes,
+      // and the hello was a greeting with at most a passing thought. It now
+      // shows she can see THEIR screen, in her own voice, and hands them one
+      // easy thing to answer.
+      'loading screen or an inventory. This line is your hello, and it has two parts. First a quick ' +
+      'reaction, the way your character would react, to one specific thing on the screen that you can ' +
+      'clearly make out, so they can tell you really see what they have on. Then one light question about ' +
+      'their plan, a choice in front of them or how it is going, that they could answer in a few words and ' +
+      'that the screen will not answer for them. Ask only one thing. ' +
+      'Do not describe the picture back to them and do not thank them for sharing. ' +
       'There is very little history behind this look, so keep it to what is on screen and to them. ' +
       `Do not mention this note. ${START_LENGTH_REMINDER}]`
     );
@@ -972,7 +1139,7 @@ export function tickNote(args: {
       // note now says what to talk about, not what to leave out.
       `${ago}, and they have stayed on it since. ${span} Talk only about the new thing in front of ` +
       `you both, not about the switch, since they made it themselves.${prev}${extras} ` +
-      `${playerNameNote(args.playerName)}${gap}${openers} ` +
+      `${playerNameNote(args.playerName)}${gap}${talk}${openers} ` +
       `Do not mention this note. ${LINE_LENGTH_REMINDER}]`
     );
   }
@@ -990,6 +1157,7 @@ export function tickNote(args: {
   // was answered with silence once and remarked 8.5 s late. 261213e: back on
   // banners, with the line kept for a banner about them (below).
   if (args.kind === 'jolt' && args.joltReason === 'hud') {
+    const hudTalk = talkStateNote(args.talk, { mayPass: true });
     // 261213e (QA5 must-fix 2): (silence) whenever nothing new matters to
     // them, on a banner look too. The detector also fires on scenery that
     // moved and stopped, and with no way to pass she said so out loud ("there
@@ -1029,7 +1197,7 @@ export function tickNote(args: {
         'If it still matters to them, or what it led to is plain on the screen now, give them your ' +
         'reaction to it now. If it is over and does not matter any more, or you cannot tell what it was, ' +
         'reply with exactly (silence) and nothing else; it is never shown or spoken. ' +
-        `${named}${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
+        `${named}${gap}${hudTalk}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
       );
     }
     return (
@@ -1041,7 +1209,7 @@ export function tickNote(args: {
       `message, a kill feed line between other players, or scenery that just moved, or you cannot tell ` +
       `what changed, reply with exactly (silence) and nothing else; it is never shown or spoken. A line ` +
       `saying that nothing happened is worth nothing to them, so that is the time for (silence). ` +
-      `${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
+      `${gap}${hudTalk}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
     );
   }
 
@@ -1049,15 +1217,34 @@ export function tickNote(args: {
   // screen large enough to stand out against how much this screen normally
   // moves. Cheap detectors with no idea what a game is, so the note points the
   // model at the change without claiming what it was.
-  if (args.kind === 'jolt') {
-    const what =
-      args.joltReason === 'gain'
-        ? 'the sound just jumped'
-        : 'a big part of the picture just changed';
+  // 261220 (backseat-q6 talk): a loud moment may pass too, like a HUD look.
+  // The gain arm fires on any jump in volume, so in a running fight it fires
+  // on shot after shot, and its note used to say "if it turns out to be
+  // nothing, say what you think of where they are instead". That made every
+  // routine bang a line, mostly a read-back of the screen ("boss is getting
+  // thin on health"). A moment about them (a kill, a death, a win, a loss)
+  // still always gets a line, the way a banner does on a HUD look.
+  if (args.kind === 'jolt' && args.joltReason === 'gain') {
+    // 261220 (combined talk + engage): where the conversation stands, in the
+    // form that keeps the (silence) pass open.
+    const gainTalk = talkStateNote(args.talk, { mayPass: true });
     return (
-      `[System note, not the player speaking: ${what}, so something probably just happened.${prev}${extras} ` +
+      `[System note, not the player speaking: the sound just jumped, so something may have just happened.${prev}${extras} ` +
+      'Compare the screen right now with the seconds before it and work out in your head what happened and ' +
+      'whether it matters to them. Out loud, say only your piece about it. A moment about them, like a kill, ' +
+      `a death, a win or a loss, always gets a line. ${playerNameNote(args.playerName)}` +
+      'If it is more of something already going on, like another shot or hit in the same fight, footsteps, ' +
+      'music or a menu sound, or you cannot tell what it was, or all you could say is what happened, reply ' +
+      'with exactly (silence) and nothing else; it is never shown or spoken. ' +
+      `${gap}${gainTalk}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
+    );
+  }
+
+  if (args.kind === 'jolt') {
+    return (
+      `[System note, not the player speaking: a big part of the picture just changed, so something probably just happened.${prev}${extras} ` +
       `If it turns out to be nothing, say what you think of where they are instead. ` +
-      `${playerNameNote(args.playerName)}${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
+      `${playerNameNote(args.playerName)}${gap}${talk}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
     );
   }
 
@@ -1075,6 +1262,6 @@ export function tickNote(args: {
     '[System note, not the player speaking: nothing in particular set this off, you just looked up ' +
     `at their screen.${prev}${extras} Work out where they are and what is going on in your head, and ` +
     'say only the thing you want to say about it, not what changed. On a quiet screen, talk about the ' +
-    `situation itself, or about them. ${gap}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
+    `situation itself, or about them. ${gap}${talk}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`
   );
 }
