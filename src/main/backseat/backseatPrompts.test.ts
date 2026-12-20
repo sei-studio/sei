@@ -182,10 +182,10 @@ describe('tickNote: the newest frame is the present (261213)', () => {
     expect(BACKSEAT_CONTRACT).toContain('compare the bigger image with the frames before it');
   });
 
-  it('lets a HUD look pass on something routine, and only a HUD look (261213c, QA3 must-fix 2)', () => {
+  it('lets a HUD or loud-moment look pass on something routine, and only those (261213c, 261220)', () => {
     expect(tickNote({ ...base, kind: 'jolt', joltReason: 'hud' })).toContain('reply with exactly (silence)');
+    expect(tickNote({ ...base, kind: 'jolt', joltReason: 'gain' })).toContain('reply with exactly (silence)');
     for (const n of [
-      tickNote({ ...base, kind: 'jolt', joltReason: 'gain' }),
       tickNote({ ...base, kind: 'idle' }),
       tickNote({ ...base, kind: 'jolt', joltReason: 'switch', sinceSwitchS: 3 }),
     ])
@@ -609,6 +609,15 @@ describe('event reactions say the reaction, not the proof (261213d, QA4 must-fix
     expect(WHOSE_EVENT).not.toMatch(/\u2014|--/);
   });
 
+  it('a loud moment about them always gets a line, routine noise may pass (261220, backseat-q6 talk)', () => {
+    const n = tickNote({ ...base, kind: 'jolt', joltReason: 'gain' });
+    expect(n).toContain('A moment about them, like a kill, a death, a win or a loss, always gets a line.');
+    expect(n).toContain('more of something already going on');
+    expect(n).not.toContain('say what you think of where they are instead');
+    expect(n).not.toContain('\u2014');
+    expect(n.endsWith(`${LINE_LENGTH_REMINDER}]`)).toBe(true);
+  });
+
   it('offers (silence) on any HUD look with nothing new for them, keeping a banner about them (261213e)', () => {
     const small = tickNote({ ...base, kind: 'jolt', joltReason: 'hud' });
     const banner = tickNote({ ...base, kind: 'jolt', joltReason: 'hud', eventBig: true });
@@ -718,8 +727,12 @@ describe('heard a few seconds late (261010)', () => {
     expect(LINE_LENGTH_REMINDER).toContain('not any number, label or counter');
     expect(LINE_LENGTH_REMINDER).toContain('A sound like wait or ooh in front of a description is still a description.');
     expect(
-      tickNote({ secondsSinceLastLine: 30, sourceName: 'Game', kind: 'jolt', joltReason: 'gain' }),
+      tickNote({ secondsSinceLastLine: 30, sourceName: 'Game', kind: 'jolt', joltReason: 'color' }),
     ).toContain('say what you think of where they are instead');
+    // 261220: a loud moment passes on routine noise instead (tickNote).
+    expect(
+      tickNote({ secondsSinceLastLine: 30, sourceName: 'Game', kind: 'jolt', joltReason: 'gain' }),
+    ).toContain('reply with exactly (silence)');
   });
 });
 

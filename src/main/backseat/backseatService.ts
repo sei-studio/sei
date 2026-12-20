@@ -1666,7 +1666,9 @@ async function runTurn(
   // the offer and the clip. Not streamed: a HUD look (it may pass with words
   // then "(silence)", and those words must not be spoken), a session with
   // web tools (the lead-line path above), and providers that do not stream.
-  const silenceOffered = tick.kind === 'jolt' && tick.joltReason === 'hud';
+  // 261220 (talk): a loud-moment (gain) look may pass too (tickNote), so it
+  // is not streamed either: words before its "(silence)" must not be spoken.
+  const silenceOffered = tick.kind === 'jolt' && (tick.joltReason === 'hud' || tick.joltReason === 'gain');
   const streamReply =
     llm.streaming === true && !webSearchOffered && !tools.some((t) => isWebTool(t.name)) && !silenceOffered;
   const sentences = createSentenceStream();
@@ -1919,8 +1921,9 @@ async function runTurn(
     slog(
       s,
       // 261213c: a HUD look may pass on something routine (tickNote).
-      (tick.kind === 'jolt' && tick.joltReason === 'hud'
-        ? `turn jolt: hud change was routine, no line`
+      // 261220: so may a loud-moment look.
+      (silenceOffered
+        ? `turn jolt: ${tick.joltReason} change was routine, no line`
         : `turn ${tick.kind}: NO LINE despite always-speak`) +
         (replyText
           ? ` ("${replyText.slice(0, 60)}")`
