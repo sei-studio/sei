@@ -1194,6 +1194,32 @@ The design and its measurements are committed at
     it), and a small HUD tick on a still screen (a countdown) can make her
     invent a change; both are prompt/payload side (T708).
 
+- **See first, then talk: the private look note (261220, branch
+  exp/backseat-vision).** About a fifth of looks named or claimed something
+  the screen did not show (FIX-LEDGER class 30), and better rule wording did
+  not move it (T708: 21.0% -> 20.2%). The line was the model's first output,
+  so a name the window title or the genre suggested went straight into a
+  quip. Now every reply opens with a short private note between `<seen>` and
+  `</seen>` (contract `LOOK BEFORE YOU TALK`, reminder in every look note just
+  before the length rule): what the newest picture plainly shows, names only
+  where certain, otherwise a description; the line is then written from it.
+  This is describe-then-answer (VDGD, arXiv 2405.15683) done inside the one
+  call. `splitSeenNote` takes it off before anything is spoken, captioned or
+  saved; a note the cap cut before it closed leaves no line; a reply with no
+  note is spoken whole. `backseatMaxTokens` adds `SEEN_NOTE_MAX_TOKENS` (60)
+  to every cap so the caps still measure the line. `backseat_ended` carries
+  `seen_notes` / `seen_missing` / `seen_unclosed`. Harness
+  (store screenshots, 19 held-out games, 3 unseen user characters, 228
+  looks/arm, blind raters): wrong name or claim 26.3% -> 9.2%, wrong names
+  15.4% -> 3.5%, same-frame contradiction 5.7% -> 0.9%; cost: +53 output
+  tokens and about +0.3 s model time a look (+9% $/look). Opposite failure:
+  lines with a specific correct detail 95.2% -> 89.5%, needless "can't tell"
+  on an obvious character 0.9% -> 2.2%. Not measured live, on real gameplay
+  motion, in other languages or on other models. OCR was considered and not
+  added: the misreads were figures and objects with no text on screen, and
+  the 260804 note on OCR still applies. Adaptive thinking at low effort was
+  tried on the tuning set as the native alternative: +1.9 s a look, dropped.
+
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.
 Changes here should be mirrored there when the design moves.

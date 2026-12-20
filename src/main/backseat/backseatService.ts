@@ -78,6 +78,7 @@ import {
   BACKSEAT_MEMORY_NOTE,
   SAVE_CLIP_TOOL,
   endAtLastSentence,
+  splitSeenNote,
   backseatMaxTokens,
   recentOpeners,
   renderBackseatGameBlock,
@@ -295,6 +296,9 @@ interface Session {
    *  error class (surfaceErrorClass). */
   failedTurns: number;
   lastErrorClass: string | null;
+  /** 261220 (backseat-q6 vision): replies by private look note (splitSeenNote),
+   *  for backseat_ended: written and closed, left out, cut before it closed. */
+  seenNotes: { ok: number; missing: number; unclosed: number };
   /** 261023: when the companion's first line went out (null = never). */
   firstLineAt: number | null;
   /** 261031 (T278): what the share showed, by window title, for the analytics `game`. */
@@ -468,6 +472,7 @@ export async function startBackseat(
     byokQuotaReported: false,
     game,
     failedTurns: 0,
+    seenNotes: { ok: 0, missing: 0, unclosed: 0 },
     lastErrorClass: null,
     firstLineAt: null,
     resumedAfterMs: resumedAfterMs(lastEnded.get(characterId), Date.now()),
@@ -642,6 +647,10 @@ async function endBackseatSession(
         // line took (absent when there was none) and how many turns failed.
         ...(s.firstLineAt !== null ? { first_line_ms: s.firstLineAt - s.state.startedAt } : {}),
         failed_turns: s.failedTurns,
+        // 261220: the private look note's health (shape only, never its text).
+        seen_notes: s.seenNotes.ok,
+        seen_missing: s.seenNotes.missing,
+        seen_unclosed: s.seenNotes.unclosed,
         // 261213b: screen events (loud moment, HUD, hard cut) by fate: sent
         // up, told to wait (deferred and resent by the renderer, so one event
         // can count more than once), turned away by the cap or backoff, and
@@ -1470,7 +1479,7 @@ async function runTurn(
   const speakLead = (text: string, blocks: ReadonlyArray<{ type: string; name?: string }>): void => {
     if (leadSpoken || ctrl.signal.aborted || s.inflight !== ctrl) return;
     const rememberCalled = blocks.some((b) => b.type === 'tool_use' && b.name === 'remember');
-    const parts = spokenParts(s, tick.kind, stripDashes(text), punctuation, rememberCalled);
+    const parts = spokenParts(s, tick.kind, stripDashes(splitSeenNote(text).line), punctuation, rememberCalled);
     if (!parts.length) return;
     leadSpoken = true;
     s.lastSpokeAt = Date.now();
@@ -1593,7 +1602,13 @@ async function runTurn(
   // replyTextOf, not a newline join (261003): an answer after a server-side
   // search comes back as one text block per cited span, cut mid-sentence, and
   // a newline join spoke ". They're all free" as its own line.
-  const fullText = stripDashes(textAfterLead(res.content, leadSpoken));
+  // 261220: the private look note comes off first (splitSeenNote); only the
+  // line after it is spoken. A note the cap cut before it closed leaves no line.
+  const seen = splitSeenNote(textAfterLead(res.content, leadSpoken));
+  if (seen.note !== null) slog(s, `turn ${tick.kind}: seen "${seen.note.slice(0, 160)}"${seen.unclosed ? ' (unclosed, no line)' : ''}`);
+  else slog(s, `turn ${tick.kind}: no seen note`);
+  s.seenNotes[seen.note === null ? 'missing' : seen.unclosed ? 'unclosed' : 'ok'] += 1;
+  const fullText = stripDashes(seen.line);
   // 261010: a line cut at the look cap ends at its last finished sentence.
   // 261023: and is not spoken at all when it has none. Only when the cut
   // landed in the text: a cap that stopped a save_clip()/remember() after it
