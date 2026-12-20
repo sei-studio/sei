@@ -6,6 +6,12 @@
  * "(silence)") are not streamed. The model is a stub that streams its reply in
  * small deltas and records which lines were already pushed when it finished.
  * Mocks as in the replyTiming test.
+ *
+ * Combined branch (vision + talk + help): every reply opens with the private
+ * <seen> note, and only what follows a CLOSED note is streamed; a loud-moment
+ * look may pass like a HUD look and is not streamed; a share that offers game
+ * lookups (gameHelp.ts: a game, an unlisted window or a whole screen) keeps
+ * the old path, so these tests share a browser window.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BackseatTick, BackseatTickOutcome } from '../../shared/backseatIpc';
@@ -101,6 +107,10 @@ function tick(extra: Partial<BackseatTick> & Pick<BackseatTick, 'kind'>): Promis
   });
 }
 
+/** A game share with no game tile: no lookups are offered, so the reply may stream. */
+const SHARE = 'Game';
+const SEEN = '<seen>a knight with a cracked shield faces two archers on a bridge</seen> ';
+
 const companion = () => h.pushed.filter((p) => p.m.role === 'companion');
 
 describe('backseat sentence streaming (261220)', () => {
@@ -122,7 +132,7 @@ describe('backseat sentence streaming (261220)', () => {
       isCallActive: () => true,
     });
     h.reply = 'Hello there, I am watching now.';
-    await startBackseat(CH, 'window:1:0', 'Game', 'voice');
+    await startBackseat(CH, 'window:1:0', SHARE, 'voice');
     await flushNow();
     h.pushed.length = 0;
     now += 60_000;
@@ -135,7 +145,7 @@ describe('backseat sentence streaming (261220)', () => {
   });
 
   it('a spoken answer: finished sentences go out while the model writes, the last at the end, in order', async () => {
-    h.reply = 'That shield is about to break. Are you pushing left or holding? I would hold.';
+    h.reply = `${SEEN}That shield is about to break. Are you pushing left or holding? I would hold.`;
     expect(await tick({ kind: 'user', text: 'what do i do', mic: { ttsGapMs: null } })).toBe('spoke');
     await flushNow();
     expect(h.pushedBeforeEnd).toEqual(['That shield is about to break.', 'Are you pushing left or holding?']);
@@ -161,7 +171,7 @@ describe('backseat sentence streaming (261220)', () => {
   });
 
   it('a one-sentence reply is spoken once, at the end', async () => {
-    h.reply = 'Nice dodge, that was close.';
+    h.reply = `${SEEN}Nice dodge, that was close.`;
     expect(await tick({ kind: 'idle' })).toBe('spoke');
     await flushNow();
     expect(h.pushedBeforeEnd).toEqual([]);
@@ -169,15 +179,17 @@ describe('backseat sentence streaming (261220)', () => {
   });
 
   it('a HUD look is not streamed: words then (silence) are a pass and nothing is spoken', async () => {
-    h.reply = 'Their health dropped a bit there. Nothing new really. (silence)';
+    h.reply = `${SEEN}Their health dropped a bit there. Nothing new really. (silence)`;
+    const calls = h.calls;
     await tick({ kind: 'jolt', joltReason: 'hud', eventBig: true, eventAt: now });
     await flushNow();
+    expect(h.calls).toBe(calls + 1);
     expect(h.pushedBeforeEnd).toEqual([]);
     expect(companion()).toEqual([]);
   });
 
   it('a sentence that is a note if remember() rides the turn waits, and is dropped when it does', async () => {
-    h.reply = 'Nice block there. Remember Sei likes parries. Okay go.';
+    h.reply = `${SEEN}Nice block there. Remember Sei likes parries. Okay go.`;
     h.extraBlocks = [{ type: 'tool_use', id: 't1', name: 'remember', input: { text: 'likes parries' } }];
     expect(await tick({ kind: 'user', text: 'did you see that', mic: { ttsGapMs: null } })).toBe('spoke');
     await flushNow();
@@ -185,9 +197,46 @@ describe('backseat sentence streaming (261220)', () => {
     expect(companion().map((l) => l.m.text)).toEqual(['Nice block there.', 'Okay go.']);
   });
 
+  it('the private look note is never streamed or spoken, even when it holds full sentences', async () => {
+    h.reply =
+      '<seen>Two archers on a bridge. A knight in front. His shield is cracked.</seen> That shield is about to break. I would hold.';
+    expect(await tick({ kind: 'user', text: 'what now', mic: { ttsGapMs: null } })).toBe('spoke');
+    await flushNow();
+    expect(h.pushedBeforeEnd).toEqual(['That shield is about to break.']);
+    const texts = companion().map((l) => l.m.text);
+    expect(texts).toEqual(['That shield is about to break.', 'I would hold.']);
+    expect(texts.join(' ')).not.toMatch(/seen|archers/i);
+  });
+
+  it('a reply with no look note streams nothing and is spoken whole at the end', async () => {
+    h.reply = 'That shield is about to break. Are you pushing left? I would hold.';
+    expect(await tick({ kind: 'user', text: 'what now', mic: { ttsGapMs: null } })).toBe('spoke');
+    await flushNow();
+    expect(h.pushedBeforeEnd).toEqual([]);
+    expect(companion().map((l) => l.m.text).join(' ')).toBe('That shield is about to break. Are you pushing left? I would hold.');
+  });
+
+  it('a note the cap cut before it closed streams nothing and says nothing', async () => {
+    h.reply = '<seen>Two archers on a bridge. A knight in front. His shield is';
+    await tick({ kind: 'user', text: 'what now', mic: { ttsGapMs: null } });
+    await flushNow();
+    expect(h.pushedBeforeEnd).toEqual([]);
+    expect(companion()).toEqual([]);
+  });
+
+  it('a loud-moment look is not streamed: words then (silence) are a pass (talk)', async () => {
+    h.reply = `${SEEN}Another arrow hit the shield. Same fight as before. (silence)`;
+    const calls = h.calls;
+    await tick({ kind: 'jolt', joltReason: 'gain', eventGain: true, eventAt: now });
+    await flushNow();
+    expect(h.calls).toBe(calls + 1);
+    expect(h.pushedBeforeEnd).toEqual([]);
+    expect(companion()).toEqual([]);
+  });
+
   it('a provider that does not stream keeps the old path', async () => {
     h.streaming = false;
-    h.reply = 'That shield is about to break. I would hold.';
+    h.reply = `${SEEN}That shield is about to break. I would hold.`;
     expect(await tick({ kind: 'user', text: 'what now', mic: { ttsGapMs: null } })).toBe('spoke');
     await flushNow();
     expect(h.pushedBeforeEnd).toEqual([]);
