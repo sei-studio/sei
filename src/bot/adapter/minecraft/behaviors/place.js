@@ -23,28 +23,40 @@ const AIR = new Set(['air', 'cave_air', 'void_air'])
 const EMPTY_AFTER_PLACE = new Set([...AIR, 'water', 'lava'])
 const PLACE_SETTLE = { quietMs: 250, minMs: 300, maxMs: 1200 }
 
-async function verifyPlaced(bot, dest, itemName, before, oldName, refLoc, signal) {
+async function verifyPlaced(bot, dest, refPos, itemName, before, old, oldRef, refLoc, signal) {
   if (!dest || !hasLiveInventory(bot) || typeof bot.blockAt !== 'function') return `placed ${itemName} on ${placedOn(refLoc)}`
   if (await waitInventoryQuiet(bot, { ...PLACE_SETTLE, signal }) === 'aborted') return 'aborted'
   let blk = null
   try { blk = bot.blockAt(dest) } catch { blk = null }
+  // 261220 (pass 86 follow-up): in creative the count never drops, so it says
+  // nothing about whether the place went through; the cell's state does.
+  const creative = bot.game?.gameMode === 'creative'
   const after = liveCount(bot, itemName)
+  const kept = !creative && after >= before
   const empty = !blk || EMPTY_AFTER_PLACE.has(blk.name)
+  // A slab placed on top of a bottom slab merges into it: the cell beyond the
+  // face stays empty and the slab clicked on turns double.
+  if (empty && mergedSlab(bot, refPos, itemName, oldRef)) return `placed ${itemName} on ${placedOn(refLoc)}`
   // 261215 (quality pass 86): the block there must be the one asked for. A
   // tower step of a walk that was still running switched her hand to dirt
   // between the equip and the place, the server put the dirt down, and this
   // said "placed crafting_table" (12-15 pass85 compare gather_craft-01-B).
-  if (!empty && placesOwnBlock(bot, itemName) && !isBlockOf(itemName, blk.name)) {
-    const kept = after >= before ? `; the ${itemName} is still in your inventory` : ''
-    return blk.name === oldName
-      ? `placing ${itemName} on ${refLoc} did not go through: the spot holds ${blk.name}${kept}`
-      : `placing ${itemName} on ${refLoc} put down ${blk.name} instead (your hand switched to ${blk.name} as it went through)${kept}`
+  // Items that place a differently named block (redstone -> redstone_wire,
+  // carrot -> carrots, torch -> wall_torch) are looked up in the registry.
+  const makes = blocksPlacedBy(bot.registry, itemName)
+  if (!empty && makes.size && !makes.has(blk.name) && !isBlockOf(itemName, blk.name)) {
+    const still = kept ? `; the ${itemName} is still in your inventory` : ''
+    return blk.name === old?.name
+      ? `placing ${itemName} on ${refLoc} did not go through: the spot holds ${blk.name}${still}`
+      : `placing ${itemName} on ${refLoc} put down ${blk.name} instead (your hand switched to ${blk.name} as it went through)${still}`
   }
   // 261013: a block named unlike its item (torch -> wall_torch, oak_sign ->
   // oak_wall_sign) that replaced what was there is placed, even when the
-  // count did not drop (creative, or a slot update still on its way). One
-  // that was there already and the count did not drop is not hers.
-  if (empty || (after >= before && blk.name === oldName)) {
+  // count did not drop (creative, or a slot update still on its way). A cell
+  // that did not change (same block, same state) and a count that did not
+  // drop is not hers; a slab that turned double or a snow layer that grew did
+  // change.
+  if (empty || (!cellChanged(old, blk) && (creative || kept))) {
     const there = empty ? 'the spot is still empty' : `the spot holds ${blk.name}`
     return `placing ${itemName} on ${refLoc} did not go through: ${there} and the ${itemName} is still in your inventory`
   }
@@ -56,9 +68,84 @@ export function isBlockOf(itemName, blockName) {
   return blockName === itemName || String(blockName).replace(/(^|_)wall_/, '$1') === itemName
 }
 
-/** Does the item place a block of its own name? Unknown (no registry) counts as no. */
-function placesOwnBlock(bot, itemName) {
-  try { return !!bot.registry?.blocksByName?.[itemName] } catch { return false }
+// Placements minecraft-data's drops do not show: the crop block has an item
+// of its own name (wheat), or the block changes as it lands.
+const EXTRA_PLACEMENTS = [['wheat_seeds', 'wheat'], ['sponge', 'wet_sponge']]
+const PLACEMENT_INDEX = new WeakMap()
+
+/**
+ * 261220 (pass 86 follow-up): the block names placing `itemName` can leave
+ * in the cell. Its own block, its wall forms (torch -> wall_torch, skulls,
+ * banners, signs), and blocks with no item of their own that drop it
+ * (bamboo -> bamboo_sapling, redstone -> redstone_wire, string -> tripwire,
+ * carrot -> carrots, sweet_berries -> sweet_berry_bush, melon_seeds ->
+ * melon_stem, cocoa_beans -> cocoa, glow_berries -> cave_vines). A block that
+ * has its own item (dirt, stone) never counts as another item's. Empty when
+ * there is no registry or the item places no block.
+ */
+export function blocksPlacedBy(registry, itemName) {
+  if (!registry || typeof registry !== 'object') return new Set()
+  let idx = PLACEMENT_INDEX.get(registry)
+  if (!idx) {
+    idx = new Map()
+    try { buildPlacementIndex(registry, idx) } catch { /* a partial registry: what was indexed stands */ }
+    PLACEMENT_INDEX.set(registry, idx)
+  }
+  return idx.get(itemName) ?? new Set()
+}
+
+function buildPlacementIndex(reg, idx) {
+  const items = reg.itemsByName ?? {}
+  const add = (item, block) => {
+    if (!item || item === 'air' || !items[item]) return
+    let s = idx.get(item)
+    if (!s) idx.set(item, (s = new Set()))
+    s.add(block)
+  }
+  const dropName = (d) => {
+    const id = typeof d === 'number' ? d : (d?.drop?.id ?? d?.drop ?? d?.id)
+    return typeof id === 'number' ? reg.items?.[id]?.name : null
+  }
+  for (const b of reg.blocksArray ?? Object.values(reg.blocks ?? {})) {
+    const name = b?.name
+    if (!name) continue
+    if (items[name]) { add(name, name) }
+    const bare = name.replace(/(^|_)wall_/, '$1')
+    if (bare !== name) add(bare, name)
+    if (name.endsWith('_concrete_powder') && reg.blocksByName?.[name.replace(/_powder$/, '')]) add(name, name.replace(/_powder$/, ''))
+    if (items[name]) continue
+    for (const d of b.drops ?? []) add(dropName(d), name)
+    for (const d of reg.blockLoot?.[name]?.drops ?? []) add(d?.item, name)
+  }
+  for (const [item, block] of EXTRA_PLACEMENTS) if (reg.blocksByName?.[block]) add(item, block)
+}
+
+// A cell as it was before the place: name, state and slab type.
+function cellOf(bot, pos) {
+  if (!pos || typeof bot.blockAt !== 'function') return null
+  try { return describeCell(bot.blockAt(pos)) } catch { return null }
+}
+function describeCell(b) {
+  if (!b) return null
+  let type = null
+  try { type = b.getProperties?.()?.type ?? null } catch { type = null }
+  return { name: b.name, stateId: b.stateId, type }
+}
+
+/** Did the place change the cell? States when both are known, else name and slab type. */
+function cellChanged(old, blk) {
+  const now = describeCell(blk)
+  if (!old || !now) return (old?.name ?? null) !== (now?.name ?? null)
+  if (old.name !== now.name) return true
+  if (typeof old.stateId === 'number' && typeof now.stateId === 'number') return old.stateId !== now.stateId
+  return old.type !== now.type
+}
+
+/** The slab clicked on is the item's and turned double (it was not before). */
+function mergedSlab(bot, refPos, itemName, oldRef) {
+  if (!refPos || !/_slab$/.test(itemName) || oldRef?.type === 'double') return false
+  const now = cellOf(bot, refPos)
+  return now?.name === itemName && now.type === 'double'
 }
 
 /**
@@ -94,11 +181,11 @@ function tryPlace(bot, refBlock, faceVector, itemName, timeoutMs, signal) {
   const refLoc = rp ? `${refBlock.name ?? 'block'} @${rp.x},${rp.y},${rp.z}` : (refBlock.name ?? 'block')
   const dest = rp && faceVector ? new Vec3(rp.x + faceVector.x, rp.y + faceVector.y, rp.z + faceVector.z) : null
   const before = liveCount(bot, itemName)
-  let oldName = null
-  try { oldName = dest && typeof bot.blockAt === 'function' ? (bot.blockAt(dest)?.name ?? null) : null } catch { oldName = null }
+  const old = cellOf(bot, dest)
+  const oldRef = cellOf(bot, rp)
   const op = holdForPlace(bot, itemName)
     .then((notHeld) => notHeld ?? bot.placeBlock(refBlock, faceVector)
-      .then(() => verifyPlaced(bot, dest, itemName, before, oldName, refLoc, signal)))
+      .then(() => verifyPlaced(bot, dest, rp, itemName, before, old, oldRef, refLoc, signal)))
     .then((r) => {
       // 261017 (pass 14b): a station she put down is hers for the progression spine.
       if (dest && typeof r === 'string' && r.startsWith('placed ')) recordOwnStation(bot, itemName, dest)
