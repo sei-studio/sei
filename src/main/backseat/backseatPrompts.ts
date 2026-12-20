@@ -930,6 +930,11 @@ function openerNote(openers: string[] | undefined): string {
   return ` Your last lines started with ${openers.join(', ')}. Pick a different first word before you begin, and just say the line.`;
 }
 
+/** 261220 (T742b): what the grey box on a whole-screen share is. */
+export const NOTIF_MASK_NOTE =
+  'A plain grey box covers the corner of their screen where computer notifications pop up, so those stay ' +
+  'private. It is not part of what they have on, so leave it out.';
+
 /** 261220: every look's note asks for the private look note, just before its length rule. */
 export function tickNote(args: Parameters<typeof lookNote>[0]): string {
   const note = lookNote(args);
@@ -987,6 +992,9 @@ function lookNote(args: {
   /** 261220: where the conversation stands (talkStateNote), on the looks she
    *  takes on her own. */
   talk?: TalkState;
+  /** 261220 (T742b): the notification corner of a whole-screen share is
+   *  covered (notificationMask.ts). */
+  notifMasked?: boolean;
 }): string {
   // 260802: this is now the ONLY place the time gap is stated, and it matters
   // more than it used to. Every look produces a line, so "you last spoke N
@@ -1029,7 +1037,10 @@ function lookNote(args: {
               ? ' Then comes the screen right now, bigger.'
               : ' The last one is the screen right now; the others are the seconds before it.'
           }`;
-  const extras = `${what}${heard}${grid}`;
+  // 261220 (T742b): the cover is a plain grey box. Said, so it is not read
+  // as part of the game or remarked on.
+  const masked = args.notifMasked ? ` ${NOTIF_MASK_NOTE}` : '';
+  const extras = `${what}${heard}${grid}${masked}`;
   const openers = openerNote(args.recentOpeners);
   const talk = talkStateNote(args.talk);
 

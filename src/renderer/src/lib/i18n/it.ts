@@ -1094,6 +1094,7 @@ export const IT: Record<string, string> = {
   "Sharing starts a voice call.": "La condivisione avvia una chiamata vocale.",
   "Window": "Finestra",
   "Entire screen": "Schermo intero",
+  "Share a window to keep your notifications and other apps private.": "Condividi una finestra per tenere private le notifiche e le altre app.",
   "Looking for what you have open...": "Ricerca delle finestre aperte...",
   "No windows open to share. Open something and come back.": "Nessuna finestra aperta da condividere. Apri qualcosa e torna qui.",
   "No screens available to share.": "Nessuno schermo disponibile da condividere.",

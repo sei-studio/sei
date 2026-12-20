@@ -47,6 +47,12 @@ vi.mock('../characterStore', () => ({
   getCharacter: async () => ({ name: 'Sui', persona: { expanded: 'Sui persona' }, metadata: {} }),
 }));
 vi.mock('../chat/sdk', () => ({ CHAT_TIMEOUT_MS: 1000 }));
+// 261220 (T742b): the privacy glance has its own tests (privacyGlance.test.ts,
+// backseatService.privacy.test.ts); here it answers clear without a model call.
+vi.mock('./privacyGlance', async (orig) => ({
+  ...(await orig<typeof import('./privacyGlance')>()),
+  runPrivacyGlance: async () => ({ verdict: 'clear', ms: 0 }),
+}));
 vi.mock('../llm', () => ({
   activeLlmVision: async () => 'yes',
   buildLlmProvider: async () => ({

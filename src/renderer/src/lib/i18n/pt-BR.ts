@@ -1259,6 +1259,7 @@ export const PT_BR: Record<string, string> = {
   "Sharing starts a voice call.": "Compartilhar inicia uma chamada de voz.",
   "Window": "Janela",
   "Entire screen": "Tela inteira",
+  "Share a window to keep your notifications and other apps private.": "Compartilhe uma janela para manter suas notificações e outros apps privados.",
   "Looking for what you have open...": "Procurando o que você deixou aberto...",
   "No windows open to share. Open something and come back.": "Nenhuma janela aberta para compartilhar. Abra algo e volte aqui.",
   "No screens available to share.": "Nenhuma tela disponível para compartilhar.",

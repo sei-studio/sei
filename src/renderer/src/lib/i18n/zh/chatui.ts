@@ -79,6 +79,7 @@ export const ZH_CHATUI: Record<string, string> = {
   'Sharing starts a voice call.': '开始共享会同时发起语音通话。',
   'Window': '窗口',
   'Entire screen': '整个屏幕',
+  'Share a window to keep your notifications and other apps private.': '只分享一个窗口，通知和其他应用就不会被看到。',
   'Looking for what you have open...': '正在查找你打开的内容...',
   'No windows open to share. Open something and come back.':
     '没有可共享的窗口。先打开一个再回来。',

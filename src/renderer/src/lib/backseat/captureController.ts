@@ -75,6 +75,7 @@ import {
 import type { CaptureFailDetail } from '../../../../shared/callEndReasons';
 import { userChatLanguage } from '@shared/chatLanguage';
 import { BACKSEAT_PERF_EVENT, type BackseatPerfPhase } from '../../../../shared/backseatPerf';
+import { notificationMaskRect, type MaskDisplay } from './notificationMask';
 
 /** 261204: how often a switch look deferred for the talking player re-checks. */
 const PLAYER_HOLD_RECHECK_MS = 750;
@@ -512,6 +513,19 @@ function probeMinimized(sourceId: string): Promise<MinimizedState> {
 }
 
 /** Read the failure detail startCapture attached to its error, if any. */
+/** 261220 (T742b): the shared display's logical size, from main's source
+ *  list (no thumbnails, so it costs nothing). Null on a window share or when
+ *  it cannot be read (the cover then uses its fallback size). */
+async function shareDisplay(sourceId: string): Promise<MaskDisplay | null> {
+  if (captureSourceKind(sourceId) !== 'screen') return null;
+  try {
+    const list = await sei.backseatSources({ thumbnails: false });
+    return list.find((x) => x.id === sourceId)?.display ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function captureFailDetail(err: unknown): CaptureFailDetail | null {
   return (err as { captureDetail?: CaptureFailDetail } | null)?.captureDetail ?? null;
 }
@@ -809,6 +823,10 @@ export async function startCapture(
   pollShareLabel();
   const labelTimer = window.setInterval(pollShareLabel, SHARE_LABEL_INTERVAL_MS);
 
+  // 261220 (T742b): on a whole-screen share the corner where the OS shows
+  // notifications is covered in every picture made from it (notificationMask.ts).
+  const notifMask = notificationMaskRect(sei.platform ?? '', sourceId, await shareDisplay(sourceId));
+  if (notifMask) console.log('[backseat] whole-screen share: notification corner covered');
   // MediaStreamTrackProcessor hands the worker a transferable stream of frames,
   // which is what keeps capture alive while the player is in a fullscreen game
   // and Sei is behind it. rAF-based capture stalls the moment the window hides.
@@ -817,9 +835,10 @@ export async function startCapture(
       readable: ReadableStream<VideoFrame>;
     };
   }).MediaStreamTrackProcessor({ track: videoTrack });
-  worker.postMessage({ type: 'start', readable: processor.readable, analysisFps: ANALYSIS_FPS }, [
-    processor.readable as unknown as Transferable,
-  ]);
+  worker.postMessage(
+    { type: 'start', readable: processor.readable, analysisFps: ANALYSIS_FPS, ...(notifMask ? { mask: notifMask } : {}) },
+    [processor.readable as unknown as Transferable],
+  );
 
   // ── Audio: gain + transcript, one normalized feed ───────────────────────
   // The transcript ring runs for the whole session; the same 16 kHz mono PCM
@@ -1017,6 +1036,7 @@ export async function startCapture(
         capturedAt: grid.capturedAt,
         frameAges: grid.ages,
         ...(shareLabel ? { shareLabel } : {}),
+        ...(notifMask ? { notifMasked: true } : {}),
         ...extra,
       });
     } catch (err) {
