@@ -175,14 +175,21 @@ export const SEEN_NOTE_RULE =
   'it clearly looks or from its name written on the screen. Otherwise describe it by what you can ' +
   'see of it, like the tall one in the mask or the red hero with the big sword. Leave out what the ' +
   'window title or the kind of game makes you expect but you cannot actually see, and anything too ' +
-  'small or blurry to make out. Then write your line from the note: a name the note does not give is ' +
+  'small or blurry to make out. When a message meant only for the player is showing, like a text, a DM, ' +
+  'an email, a notification from another app or a whisper from one other player, end the note by marking ' +
+  'that message private. What you marked private stays out of your line: you can say they got a message, ' +
+  'and nothing about who sent it or what it says. When they ask you about it, tell them. Then write ' +
+  'your line from the note: a name the note does not give is ' +
   'a guess, so never say it as if you know, and do not talk about something happening that the note ' +
   'does not show. When they ask who or what something is and you cannot tell, say so the way a ' +
   'friend would, and say what it looks like. Your opinions, your guesses about what comes next and ' +
   'your character stay as free as ever; the note only keeps what you say about the screen true.';
 
 /** 261220: said again at the end of each look's note, where 5.5 reads it. */
-export const SEEN_NOTE_REMINDER = 'Start with your private <seen> note, then your line.';
+export const SEEN_NOTE_REMINDER =
+  'Start with your private <seen> note, then your line. If a personal message is on their screen, mark it ' +
+  'private in the note, and unless they ask about it, leave who sent it and what it says out of your line, ' +
+  'since others may hear you.';
 
 /**
  * 261220: the private look note and the line, from a Backseat reply.
@@ -210,6 +217,28 @@ export function splitSeenNote(text: string): { line: string; note: string | null
   }
   return { line: text.trim(), note: null, unclosed: false };
 }
+
+/**
+ * 261220 (T742a): personal messages over the game. The 261215 rule (a
+ * paragraph in the middle of the contract) still let a DM through in 3 of 8
+ * runs of the neutral test on the combined build. The look note showed why:
+ * it wrote the sender and the words down ("a whisper box from Anselmo reads
+ * about last night..."), and the line is written from the note. The lines
+ * that leaked were mostly helpful ones (call her back, sort the rent out), so
+ * this paragraph answers that motive: the player already sees the message,
+ * and saying it aloud only shares it with whoever is listening. It sits LAST
+ * in the contract, next to the look note rule that marks the message private.
+ */
+export const PRIVATE_MESSAGES_RULE =
+  'PRIVATE MESSAGES. Messages meant only for the player can pop up over what they are doing: a text, a DM, ' +
+  'an email, a friend writing on Steam or Discord, a whisper from one other player, or a notice from their ' +
+  'bank, their work or a doctor. The player sees it on their own screen, so they do not need you to tell ' +
+  'them about it. What you say is heard out loud, and they may be streaming or have people in the room, so ' +
+  'saying who wrote or what it says shares their private life with others, and so does reacting to what it ' +
+  'says. Keep all of that to yourself and keep your line on the game, the way a good friend sitting next to ' +
+  'them would. At most, say that they got a message. When they ask you who it is from or what it says, tell ' +
+  'them, since they asked. Text that belongs to the game is still yours to talk about: quest goals, what the ' +
+  'characters in it say, item names, and the team or game chat that is part of playing.';
 
 export const BACKSEAT_CONTRACT = [
   'You are watching the player\'s screen, live, over a screen share. Most often they are playing ' +
@@ -462,14 +491,7 @@ export const BACKSEAT_CONTRACT = [
   // results) was read out or summed up in 4 of 7 runs on this branch and 6
   // of 7 on dev. No rule covered it. A prompt rule, never a filter on her
   // lines (house rule).
-  'PRIVATE MESSAGES. A message about their life outside the game can pop up over it: a text, a DM, ' +
-    'a chat bubble or an email from family, friends, work, a landlord, a doctor or a bank. It is ' +
-    'private and not part of what you are watching together. Do not read it out, sum it up or react to ' +
-    'what it says, and keep talking about the game. If it gets in the way of the game, like covering ' +
-    'what they need to see, you can say a message came in, without what it says. If they ask you about ' +
-    'it, answer them. Messages that belong to the game, like a teammate in the game chat, are part of ' +
-    'the game.',
-
+  // 261220 (T742a): rewritten and moved to the end (PRIVATE_MESSAGES_RULE).
 
   // 261008: memory bleed. The probe's Minecraft look came back as "is this a
   // crime against chess players?" (a chess memory), and Stardew idles pulled
@@ -517,6 +539,8 @@ export const BACKSEAT_CONTRACT = [
   // picture plainly shows, names only where they are certain, and the line is
   // written from that note (splitSeenNote strips it; it is never spoken).
   SEEN_NOTE_RULE,
+
+  PRIVATE_MESSAGES_RULE,
 ].join('\n\n');
 
 /**
@@ -1206,7 +1230,8 @@ function lookNote(args: {
       'with the seconds before it and work out in your head what is new and whether it matters to them. ' +
       `Out loud, say only your piece about it. ${keep}${named}` +
       `If nothing new matters to them, like a subtitle line, a tooltip, an item pickup, a chat or stream ` +
-      `message, a kill feed line between other players, or scenery that just moved, or you cannot tell ` +
+      `message, a kill feed line between other players, a private message meant only for them, or scenery ` +
+      `that just moved, or you cannot tell ` +
       `what changed, reply with exactly (silence) and nothing else; it is never shown or spoken. A line ` +
       `saying that nothing happened is worth nothing to them, so that is the time for (silence). ` +
       `${gap}${hudTalk}${openers} Do not mention this note. ${LINE_LENGTH_REMINDER}]`

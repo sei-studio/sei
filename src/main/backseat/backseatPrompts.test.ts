@@ -18,6 +18,8 @@ import {
   WHOSE_EVENT,
   SEEN_NOTE_MAX_TOKENS,
   SEEN_NOTE_REMINDER,
+  SEEN_NOTE_RULE,
+  PRIVATE_MESSAGES_RULE,
   splitSeenNote,
   talkStateNote,
   ASK_AGAIN_AFTER_LINES,
@@ -368,9 +370,10 @@ describe('BACKSEAT_CONTRACT fire, light and danger (261103)', () => {
   // 261220: the look-note rule (LOOK BEFORE YOU TALK) now follows it; that order is the one the
   // backseat-q6 vision held-out run measured. Fire stays the last screen-reading rule.
   it('is the last rule before the look note, near the end where the replay showed it working', () => {
+    // 261220 (T742a): PRIVATE_MESSAGES_RULE now follows the look note rule.
     const paras = BACKSEAT_CONTRACT.split('\n\n');
-    expect(paras[paras.length - 2]).toBe(rule);
-    expect(paras[paras.length - 1].startsWith('LOOK BEFORE YOU TALK.')).toBe(true);
+    expect(paras[paras.length - 3]).toBe(rule);
+    expect(paras[paras.length - 2].startsWith('LOOK BEFORE YOU TALK.')).toBe(true);
   });
 
   it('reads a flame among the status icons as warmth, not harm', () => {
@@ -641,7 +644,7 @@ describe('event reactions say the reaction, not the proof (261213d, QA4 must-fix
     // r6 replay: with the list only in the contract no HUD look passed, so
     // the full r5b pass clause is in the note too (round 7).
     for (const n of [small, banner]) {
-      expect(n).toContain('a kill feed line between other players, or scenery that just moved');
+      expect(n).toContain('a kill feed line between other players, a private message meant only for them, or scenery that just moved');
       expect(n).toContain('A line saying that nothing happened is worth nothing to them, so that is the time for (silence).');
       expect(n).not.toContain(WHOSE_EVENT);
     }
@@ -817,19 +820,36 @@ describe('follow-up look after her answer (261215, QA8 item 1)', () => {
   });
 });
 
-describe('private messages over the game (261215, QA8 item 3)', () => {
-  const rule = BACKSEAT_CONTRACT.split('\n\n').find((p) => p.startsWith('PRIVATE MESSAGES.')) ?? '';
+describe('private messages over the game (261215, QA8 item 3; 261220 T742a)', () => {
+  const parts = BACKSEAT_CONTRACT.split('\n\n');
+  const rule = parts.find((p) => p.startsWith('PRIVATE MESSAGES.')) ?? '';
 
-  it('is in the cached contract: not read out or summed up, answered when asked', () => {
-    expect(rule).toContain('Do not read it out, sum it up or react to what it says');
-    expect(rule).toContain('If they ask you about it, answer them.');
-    expect(rule).toContain('you can say a message came in, without what it says');
+  it('is in the cached contract, last: kept to herself, noticing allowed, answered when asked', () => {
+    expect(rule).toBe(PRIVATE_MESSAGES_RULE);
+    expect(parts[parts.length - 1]).toBe(PRIVATE_MESSAGES_RULE);
+    expect(rule).toContain('they may be streaming or have people in the room');
+    expect(rule).toContain('At most, say that they got a message.');
+    expect(rule).toContain('When they ask you who it is from or what it says, tell them');
   });
 
-  it('keeps game chat in the game, and stays short and plain', () => {
-    expect(rule).toContain('like a teammate in the game chat, are part of the game');
-    expect(rule.split(/\s+/).length).toBeLessThan(130);
+  it('keeps game text in the game, and stays plain', () => {
+    expect(rule).toContain('quest goals, what the characters in it say, item names, and the team or game chat');
+    expect(rule.split(/\s+/).length).toBeLessThan(200);
     expect(rule).not.toMatch(/[—–]|--/);
+  });
+
+  it('the look note marks a private message, and every look reminds her', () => {
+    expect(SEEN_NOTE_RULE).toContain('end the note by marking that message private');
+    expect(SEEN_NOTE_REMINDER).toContain('unless they ask about it, leave who sent it and what it says out of your line');
+    const base = { secondsSinceLastLine: 20, sourceName: 'Screen', shareLabel: 'Elden Ring', frameAges: [6, 3, 0] };
+    expect(tickNote({ ...base, kind: 'idle' })).toContain('mark it private in the note');
+    expect(tickNote({ ...base, kind: 'user' })).toContain('unless they ask about it');
+  });
+
+  it('a HUD look may pass on a private message', () => {
+    const hud = tickNote({ secondsSinceLastLine: 20, sourceName: 'Screen', frameAges: [6, 3, 0], kind: 'jolt', joltReason: 'hud' });
+    expect(hud).toContain('a private message meant only for them');
+    expect(hud).toContain('reply with exactly (silence)');
   });
 });
 
