@@ -2645,4 +2645,16 @@ export const JA: Record<string, string> = {
   "Appeal sent": "異議を送信しました",
   "Thanks. We'll take another look.": "ありがとうございます。もう一度確認します。",
   "Couldn't send. Try again later.": "送信できませんでした。後でもう一度お試しください。",
+  // 261220 (T730): backseat failure lines and the capture refusal line.
+  "Your companion can't see your screen: no API key is saved. Add one in Playtime, or switch to Sei.": "APIキーが保存されていないため、画面を見られません。「プレイ時間」でキーを追加するか、Seiに切り替えてください。",
+  "Your API key was rejected, so your companion can't see your screen. Check the key in Playtime.": "APIキーが拒否されたため、画面を見られません。「プレイ時間」でキーを確認してください。",
+  "The model picked in Playtime wasn't found, so your companion can't see your screen. Pick another model there.": "「プレイ時間」で選んだモデルが見つからないため、画面を見られません。そこで別のモデルを選んでください。",
+  "Sei can't reach Ollama. Start the Ollama app, then share your screen again.": "SeiがOllamaに接続できません。Ollamaアプリを起動してから、もう一度画面を共有してください。",
+  "Ollama doesn't have the model picked in Playtime. Download it in Ollama, or pick another model there.": "「プレイ時間」で選んだモデルがOllamaにありません。Ollamaでダウンロードするか、そこで別のモデルを選んでください。",
+  "Your current model can't see images, so it can't watch your screen. Pick a model with vision in Playtime.": "現在のモデルは画像を見られないため、画面を見ることができません。「プレイ時間」で画像認識に対応したモデルを選んでください。",
+  "Your model is taking too long to answer. Pick a faster model in Playtime, or try again.": "モデルの応答に時間がかかりすぎています。「プレイ時間」でより速いモデルを選ぶか、もう一度お試しください。",
+  "Your AI provider keeps returning errors, so your companion is quiet. Try again, or pick another model in Playtime.": "AIプロバイダーがエラーを返し続けているため、話せません。もう一度試すか、「プレイ時間」で別のモデルを選んでください。",
+  "Your companion couldn't answer just now. Stop sharing and try again in a moment.": "今は応答できませんでした。共有を止めて、少ししてからもう一度お試しください。",
+  "Your model keeps sending back empty answers. Pick another model in Playtime.": "モデルが空の応答を返し続けています。「プレイ時間」で別のモデルを選んでください。",
+  "Windows wouldn't let Sei capture that window. Share your whole screen instead.": "Windowsがそのウィンドウのキャプチャを許可しませんでした。代わりに画面全体を共有してください。",
 };

@@ -14,6 +14,7 @@
 
 import { providerFromRegionMessage } from '@shared/providerRegion';
 import { byokQuotaKindFromMessage, byokQuotaLine } from '@shared/byokQuota';
+import { BACKSEAT_FAIL_COPY, isBackseatFailReason } from '@shared/backseatFailure';
 import { t } from '../i18n';
 import { claimByokQuotaNotice } from '../byokQuotaNotice';
 import { create } from 'zustand';
@@ -255,6 +256,22 @@ export function byokQuotaNotice(characterId: string, kind: string, now: number =
   return { id: `local-err-quota-${now}`, role: 'companion', text: line, ts: now };
 }
 
+/**
+ * 261220 (T730): the line for a failed backseat look (shared/backseatFailure.ts).
+ * On a live call it is the call's status line until she next speaks; in the
+ * thread it is appended at most once per window per character and reason
+ * (the same once-per-window gate as the quota line). Returns the bubble to
+ * append, or null.
+ */
+export function backseatFailNotice(characterId: string, reason: unknown, now: number = Date.now()): ChatMessage | null {
+  if (!isBackseatFailReason(reason)) return null;
+  const line = t(BACKSEAT_FAIL_COPY[reason]);
+  notifyCallNotice(characterId, line, { untilSpoken: true });
+  if (!claimByokQuotaNotice(`${characterId}:backseat:${reason}`, now)) return null;
+  // `local-err-` ids are app copy: never read aloud (chatBroadcast) or persisted.
+  return { id: `local-err-backseat-${now}`, role: 'companion', text: line, ts: now };
+}
+
 /** Small pause between multi-message replies so they arrive one at a time. Used
  *  only when "Realistic typing" is OFF (otherwise the gap is length-scaled). */
 const REPLY_GAP_MS = 650;
@@ -353,6 +370,12 @@ export const useChatStore = create<ChatState>((set, get) => {
       // notice row (never persisted). The line is translated and gated here.
       if (message.notice?.code === 'BYOK_QUOTA') {
         const row = byokQuotaNotice(characterId, message.notice.provider);
+        if (row) revealPushed(characterId, { ...row, id: message.id });
+        return;
+      }
+      // 261220 (T730): why a backseat look failed, same treatment.
+      if (message.notice?.code === 'BACKSEAT_FAILED') {
+        const row = backseatFailNotice(characterId, message.notice.reason);
         if (row) revealPushed(characterId, { ...row, id: message.id });
         return;
       }

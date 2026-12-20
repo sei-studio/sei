@@ -19,6 +19,7 @@ import type { SeilinkDevInfo, SeilinkPack, SeilinkRoomPayload } from './seilinkP
 import type { RoomState } from './seilinkRoom';
 import type { SeilinkAvailability, SeilinkHostStatus, SeilinkOfferVia, SeilinkOpenEditor, SeilinkStageRequest, SeilinkStageResult } from './seilinkHost';
 import type { SeilinkEditorEvent, SeilinkEditorSync } from './seilinkTogether';
+import type { BackseatFailReason } from './backseatFailure';
 import type { OpenAtLoginState, OpenAtLoginUiSurface } from './openAtLogin';
 import type { RoomDisplayChoices } from './seilinkDisplay';
 import type { AnimaCutout, AnimaShownKind, AnimaStatus, AnimaTrigger } from './anima';
@@ -651,8 +652,10 @@ export interface ChatMessage {
    * report a failure the player has to fix, today the backseat's own-key
    * quota refusal. The renderer replaces `text` with its translated line and
    * shows it at most once per window (byokQuotaNotice.ts).
+   * 261220 (T730): also why a backseat look failed (BACKSEAT_FAILED,
+   * shared/backseatFailure.ts); same treatment.
    */
-  notice?: { code: 'BYOK_QUOTA'; provider: string };
+  notice?: { code: 'BYOK_QUOTA'; provider: string } | { code: 'BACKSEAT_FAILED'; reason: BackseatFailReason };
 }
 
 /** Result of a chat turn. `launch` is set when the companion called launch(). */

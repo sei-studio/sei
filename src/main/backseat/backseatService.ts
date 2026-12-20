@@ -59,7 +59,18 @@ import { paths } from '../paths';
 import { loadConfig } from '../configStore';
 import { getCharacter } from '../characterStore';
 import { CHAT_TIMEOUT_MS } from '../chat/sdk';
-import { activeLlmVision, buildLlmProvider } from '../llm';
+import { activeLlmVision, buildLlmProvider, localProviderKind } from '../llm';
+import { getAiBackendKind } from '../apiKeyStore';
+import {
+  classifyTurnFailure,
+  emptyNoticeDue,
+  failNoticeDue,
+  newFailNoticeState,
+  noteTurnSpoke,
+  type FailNoticeState,
+  type TurnBackend,
+} from './turnFailure';
+import type { BackseatFailReason } from '../../shared/backseatFailure';
 import { buildSystemBlocks, clockTailNote, markMessageCached, REMEMBER_TOOL } from '../chat/chatPrompts';
 import { toMessages, isSilenceFiller, splitReply } from '../chat/chatService';
 import { isNoteLeak, stripThoughtTags } from '../chat/noteLeak';
@@ -285,6 +296,11 @@ interface Session {
   /** 261220 (T727): this session already told the player their own key is
    *  out of quota (screen ticks do not repeat it; a player turn may). */
   byokQuotaReported: boolean;
+  /** 261220 (T730): failed and empty looks in a row, and which failure lines
+   *  the player has been told this session (turnFailure.ts). */
+  failNotice: FailNoticeState;
+  /** 261220 (T730): the backend the last turn ran on (null before the first). */
+  backend: TurnBackend | null;
   /**
    * 260929: set when the share was started from a backseat game tile (Roblox):
    * the registry entry plus the picked experience, when there is one. Fixed
@@ -466,6 +482,8 @@ export async function startBackseat(
     creditWallUntil: 0,
     creditWallReported: false,
     byokQuotaReported: false,
+    failNotice: newFailNoticeState(),
+    backend: null,
     game,
     failedTurns: 0,
     lastErrorClass: null,
@@ -659,6 +677,10 @@ async function endBackseatSession(
         ...(s.clipFps !== null ? { clip_fps: s.clipFps } : {}),
         clips_saved: s.clipsSaved,
         ...(s.lastErrorClass ? { last_error_class: s.lastErrorClass } : {}),
+        // 261220 (T730): looks that came back with no line at all, and the
+        // first failure line the player was shown (closed set), if any.
+        empty_looks: s.failNotice.emptyTotal,
+        ...(s.failNotice.told.size ? { fail_notice: [...s.failNotice.told][0] } : {}),
         ...(opts.extraProps ?? {}),
       });
     } catch {
@@ -1039,6 +1061,7 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
     })();
     void onCreditWall(s, err, isUser);
     onByokQuota(s, err, isUser);
+    void onTurnFailure(s, err, isUser);
     return classifyUsageLimit(err) === 'depleted' ? 'credit_wall' : 'failed';
   } finally {
     if (s.inflight === ctrl) {
@@ -1200,6 +1223,57 @@ function onByokQuota(s: Session, err: unknown, fromUser: boolean): void {
 }
 
 /**
+ * 261220 (T730): the backend a failed turn ran on. Set by runTurn once the
+ * provider is built; a turn that failed while BUILDING it (no key saved) is
+ * read from config here.
+ */
+async function turnBackend(s: Session): Promise<TurnBackend> {
+  if (s.backend) return s.backend;
+  try {
+    if ((await getAiBackendKind()) === 'cloud-proxy') return { cloud: true, kind: 'anthropic' };
+    return { cloud: false, kind: await localProviderKind() };
+  } catch {
+    return { cloud: false, kind: null };
+  }
+}
+
+/**
+ * 261220 (T730): a failed turn the player can do something about gets one
+ * line (shared/backseatFailure.ts). Before this the share stayed silent for
+ * every failure except the credit wall and (T727) an own key out of quota:
+ * no key saved, a refused key, a missing model, Ollama not running and a
+ * model that cannot take images all looked exactly like a companion with
+ * nothing to say. Hard reasons are told on the first failure, soft ones once
+ * the opening look and its retry (or any two turns in a row) have failed.
+ */
+async function onTurnFailure(s: Session, err: unknown, fromUser: boolean): Promise<void> {
+  const verdict = classifyTurnFailure(err, await turnBackend(s));
+  const reason = failNoticeDue(s.failNotice, verdict, fromUser);
+  if (!reason || s.state.phase === 'ended') return;
+  pushFailNotice(s, reason);
+}
+
+/** Push the transient notice row; the renderer translates and rate-limits it. */
+function pushFailNotice(s: Session, reason: BackseatFailReason): void {
+  slog(s, `told the player why she is quiet: ${reason}`);
+  try {
+    requireDeps().pushChatMessage(s.characterId, {
+      id: `local-err-backseat-${randomUUID()}`,
+      role: 'companion',
+      text: reason,
+      ts: Date.now(),
+      notice: { code: 'BACKSEAT_FAILED', reason },
+    });
+  } catch { /* a notice is never load-bearing */ }
+  void (async () => {
+    try {
+      const { capture } = await loadAnalytics();
+      capture('backseat_fail_notice', { character_id: s.characterId, reason });
+    } catch { /* analytics is never load-bearing */ }
+  })();
+}
+
+/**
  * 260929: the bounded web follow-up for a game session, modelled on chat's
  * followUpWebTools. Backseat turns are single-shot, so a client search()/
  * visit() the model asked for, or a server-side search that stopped with
@@ -1314,6 +1388,7 @@ async function runTurn(
 
   const voiceCall = requireDeps().isCallActive?.(s.characterId) === true;
   const llm = await buildLlmProvider();
+  s.backend = { cloud: llm.backend === 'cloud-proxy', kind: llm.kind };
   const tools = sessionTools(s, llm.kind);
   const system = buildSystemBlocks({
     persona: character.persona,
@@ -1646,6 +1721,12 @@ async function runTurn(
           : ` (empty reply: ${res.content.map((b) => (b.type === 'tool_use' ? `tool_use ${b.name}` : b.type)).join(', ') || 'no blocks'})`),
     );
     s.clipCooldownUntil = 0;
+    // 261220 (T730): a HUD pass is a choice; any other empty look counts
+    // toward "your model keeps answering with nothing" (own model only).
+    if (!(tick.kind === 'jolt' && tick.joltReason === 'hud')) {
+      const empty = emptyNoticeDue(s.failNotice, s.backend ?? { cloud: false, kind: llm.kind }, s.firstLineAt !== null);
+      if (empty) pushFailNotice(s, empty);
+    }
     return;
   }
 
@@ -1781,6 +1862,8 @@ function emitCompanionLines(
     const d = requireDeps();
     const now = Date.now();
     if (s.firstLineAt === null && parts.length) s.firstLineAt = now;
+    // 261220 (T730): a line went out, so any run of failed or empty looks is over.
+    if (parts.length) noteTurnSpoke(s.failNotice);
     // One tag per turn (260806). Backseat turns land every 10-20 s while TTS
     // playback of a multi-part reply can run longer, so a new turn's lines used
     // to queue behind the old turn's and the spoken commentary drifted further

@@ -13,7 +13,8 @@ import { MIN_SPEAK_GAP_MS, type BackseatTick } from '../../shared/backseatIpc';
 const h = vi.hoisted(() => ({
   wall: true,
   quota: false,
-  notices: [] as Array<{ id: string; notice?: { code: string; provider: string } }>,
+  fail: null as Error | null,
+  notices: [] as Array<{ id: string; notice?: { code: string; provider?: string; reason?: string } }>,
   popups: 0,
   captures: [] as Array<[string, Record<string, unknown> | undefined]>,
   requests: [] as Array<{ tools?: Array<{ name: string }> }>,
@@ -54,6 +55,7 @@ vi.mock('../llm', () => ({
     call: async (req: { tools?: Array<{ name: string }> }) => {
       h.requests.push(req);
       // 261220 (T727): what the BYOK wrapper rethrows for an own key out of quota.
+      if (h.fail) throw h.fail;
       if (h.quota) throw Object.assign(new Error('BYOK_QUOTA[gemini]: Your API key is out of quota or credits.'), { code: 'BYOK_QUOTA' });
       if (h.wall) throw Object.assign(new Error('402 payment_required'), { status: 402 });
       const r = h.replies.shift() ?? { text: 'ok' };
@@ -231,5 +233,94 @@ describe('backseat on an own key out of quota (261220, T727)', () => {
     expect(h.notices).toHaveLength(2);
     expect(h.popups).toBe(0);
     expect(h.said).toEqual([]);
+  });
+});
+
+describe('backseat turn failures the player can fix (261220, T730)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(now);
+    h.wall = false;
+    h.quota = false;
+    h.fail = null;
+    h.notices.length = 0;
+    h.popups = 0;
+    h.captures.length = 0;
+    h.requests.length = 0;
+    h.replies.length = 0;
+    h.said.length = 0;
+    initBackseatService({
+      pushChatMessage: (_c, m) => {
+        if (m.notice) h.notices.push({ id: m.id, notice: m.notice });
+        else if (m.role === 'companion') h.said.push(m.text);
+      },
+      pushState: () => {},
+      pushLine: () => {},
+      requestClip: () => {},
+      isCallActive: () => false,
+    });
+  });
+
+  afterEach(async () => {
+    await endBackseat(CH);
+    h.fail = null;
+    vi.useRealTimers();
+  });
+
+  it('a hard failure (no key saved) is told on the first look, once, and again when the player speaks', async () => {
+    h.fail = new Error('LOCAL_NO_API_KEY: Local mode is on but no API key is saved.');
+    await startBackseat(CH, 'screen:1:0', 'Screen', 'text' as never);
+    await tick('start');
+    expect(h.notices).toHaveLength(1);
+    expect(h.notices[0].notice).toEqual({ code: 'BACKSEAT_FAILED', reason: 'no_api_key' });
+    expect(h.notices[0].id).toMatch(/^local-err-backseat-/);
+    await tick('jolt');
+    await tick('idle');
+    expect(h.notices).toHaveLength(1);
+    await tick('user', 'can you see this?');
+    expect(h.notices).toHaveLength(2);
+    expect(h.popups).toBe(0);
+    expect(h.said).toEqual([]);
+    expect(h.captures.filter(([e]) => e === 'backseat_fail_notice')[0]?.[1]).toMatchObject({ reason: 'no_api_key' });
+  });
+
+  it('a model that refuses the screenshot says no_vision', async () => {
+    h.fail = new Error('openrouter API 404: {"error":{"message":"No endpoints found that support image input"}}');
+    await startBackseat(CH, 'screen:1:0', 'Screen', 'text' as never);
+    await tick('start');
+    expect(h.notices.map((n) => n.notice?.reason)).toEqual(['no_vision']);
+  });
+
+  it('a soft failure waits for the second in a row, and a line in between resets it', async () => {
+    h.fail = new Error('openai API 500: internal error');
+    await startBackseat(CH, 'screen:1:0', 'Screen', 'text' as never);
+    await tick('start');
+    expect(h.notices).toHaveLength(0);
+    h.fail = null;
+    h.replies.push({ text: 'oh nice' });
+    await tick('jolt');
+    expect(h.said).toEqual(['oh nice']);
+    h.fail = new Error('openai API 500: internal error');
+    await tick('jolt');
+    expect(h.notices).toHaveLength(0);
+    await tick('idle');
+    expect(h.notices.map((n) => n.notice?.reason)).toEqual(['provider_error']);
+  });
+
+  it('an own key out of quota keeps its T727 line and gets no second one', async () => {
+    h.quota = true;
+    await startBackseat(CH, 'screen:1:0', 'Screen', 'text' as never);
+    await tick('start');
+    await tick('jolt');
+    expect(h.notices.map((n) => n.notice?.code)).toEqual(['BYOK_QUOTA']);
+  });
+
+  it('two empty looks before any line tell the player the model sends nothing back', async () => {
+    await startBackseat(CH, 'screen:1:0', 'Screen', 'text' as never);
+    h.replies.push({ text: '' }, { text: '' });
+    await tick('start');
+    expect(h.notices).toHaveLength(0);
+    await tick('jolt');
+    expect(h.notices.map((n) => n.notice?.reason)).toEqual(['empty']);
   });
 });
