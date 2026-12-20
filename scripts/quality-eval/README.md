@@ -83,7 +83,15 @@ a level shift in a series.
   first-reply latency and the share over 10 s; class 2 = an order's expected
   action (`expect` on the line) starts within 30 s or was already running;
   class 3 = a status answer that disagrees with server truth (answers with no
-  checkable claim are counted apart). The bot's own field counters
+  checkable claim are counted apart). Class 3 has a v2 scorer
+  (`lib/class3v2.mjs`, key `c3v2`, its own version `scorerC3v2`) next to the
+  unchanged v1: it drops late replies to earlier lines, reads claims per
+  clause (handed-over, asked-for, future and other-item counts are not
+  holdings; "none" is 0; "a few" is a range; "13 out of 20" is HP), counts a
+  table as placed when the block count rose or the place result said so, and
+  adds the outcome `ambiguous` (a claim that cannot be checked, e.g. "it's
+  down" while an older table stands), kept out of the rate. Quote v2, with
+  the ambiguous count beside it. The bot's own field counters
   (`action_stats`: strict unanswered, player tasks, result mismatch) are
   summed beside them. Every rate has a Wilson 95% interval (and a
   design-effect-widened one when sessions cluster).
