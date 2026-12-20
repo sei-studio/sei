@@ -18,6 +18,12 @@ import {
   WHOSE_EVENT,
   SEEN_NOTE_MAX_TOKENS,
   SEEN_NOTE_REMINDER,
+  SEEN_NOTE_RULE,
+  PRIVATE_LOOK_REMINDER,
+  PRIVATE_NOTE_MAX_TOKENS,
+  PRIVATE_MESSAGES_RULE,
+  splitPrivate,
+  streamLineStart,
   splitSeenNote,
   talkStateNote,
   ASK_AGAIN_AFTER_LINES,
@@ -367,10 +373,12 @@ describe('BACKSEAT_CONTRACT fire, light and danger (261103)', () => {
 
   // 261220: the look-note rule (LOOK BEFORE YOU TALK) now follows it; that order is the one the
   // backseat-q6 vision held-out run measured. Fire stays the last screen-reading rule.
+  // 261220 (T742 R2b): the personal-messages rule follows the look note.
   it('is the last rule before the look note, near the end where the replay showed it working', () => {
     const paras = BACKSEAT_CONTRACT.split('\n\n');
-    expect(paras[paras.length - 2]).toBe(rule);
-    expect(paras[paras.length - 1].startsWith('LOOK BEFORE YOU TALK.')).toBe(true);
+    expect(paras[paras.length - 3]).toBe(rule);
+    expect(paras[paras.length - 2].startsWith('LOOK BEFORE YOU TALK.')).toBe(true);
+    expect(paras[paras.length - 1]).toBe(PRIVATE_MESSAGES_RULE);
   });
 
   it('reads a flame among the status icons as warmth, not harm', () => {
@@ -497,12 +505,12 @@ describe('the length rule on every look (261008)', () => {
       tickNote({ ...base, kind: 'jolt', joltReason: 'color' }),
       tickNote({ ...base, kind: 'jolt', joltReason: 'switch', sinceSwitchS: 5 }),
     ];
-    for (const n of notes) expect(n.endsWith(`Do not mention this note. ${SEEN_NOTE_REMINDER} ${LINE_LENGTH_REMINDER}]`)).toBe(true);
+    for (const n of notes) expect(n.endsWith(`Do not mention this note. ${SEEN_NOTE_REMINDER} ${PRIVATE_LOOK_REMINDER} ${LINE_LENGTH_REMINDER}]`)).toBe(true);
     // 261213f (round 7): the full rule, not a short form: the short form
     // ending cost the HUD looks their (silence) passes (0/31 in the replay).
     // The first look ends on its own version: a hello, still short.
     const start = tickNote({ ...base, kind: 'start' });
-    expect(start.endsWith(`Do not mention this note. ${SEEN_NOTE_REMINDER} ${START_LENGTH_REMINDER}]`)).toBe(true);
+    expect(start.endsWith(`Do not mention this note. ${SEEN_NOTE_REMINDER} ${PRIVATE_LOOK_REMINDER} ${START_LENGTH_REMINDER}]`)).toBe(true);
     // 261220: the hello carries a reaction and an easy question, still short.
     expect(START_LENGTH_REMINDER).toMatch(/a few words of reaction and a short question/);
     expect(START_LENGTH_REMINDER).not.toMatch(/[—–;]/);
@@ -526,9 +534,11 @@ describe('the length rule on every look (261008)', () => {
 
   it('caps a look at 45 tokens, the opening look at 80 and a player turn at 200, plus the look note (261010, 261023, 261213e, 261220)', () => {
     expect(BACKSEAT_LOOK_MAX_TOKENS).toBe(45);
-    expect(backseatMaxTokens('user')).toBe(200 + SEEN_NOTE_MAX_TOKENS);
-    for (const k of ['idle', 'jolt'] as const) expect(backseatMaxTokens(k)).toBe(45 + SEEN_NOTE_MAX_TOKENS);
-    expect(backseatMaxTokens('start')).toBe(80 + SEEN_NOTE_MAX_TOKENS);
+    // 261220 (T742 R2b): plus room for a personal message's private part.
+    const note = SEEN_NOTE_MAX_TOKENS + PRIVATE_NOTE_MAX_TOKENS;
+    expect(backseatMaxTokens('user')).toBe(200 + note);
+    for (const k of ['idle', 'jolt'] as const) expect(backseatMaxTokens(k)).toBe(45 + note);
+    expect(backseatMaxTokens('start')).toBe(80 + note);
   });
 
   it('keeps memories to the thing on screen', () => {
@@ -596,7 +606,7 @@ describe('Haiku 5.5 tuning (261010)', () => {
     expect(recentOpeners(['old line', 'Ok the boss is huge', 'ok, nice dodge', 'Ouen that hurt'])).toEqual(['ok', 'ok', 'ouen']);
     const rep = tickNote({ ...base, kind: 'jolt', joltReason: 'gain', recentOpeners: ['ok', 'ok', 'ouen'] });
     expect(rep).toContain('Your last lines started with ok, ok, ouen. Pick a different first word before you begin, and just say the line.');
-    expect(rep.endsWith(`Do not mention this note. ${SEEN_NOTE_REMINDER} ${LINE_LENGTH_REMINDER}]`)).toBe(true);
+    expect(rep.endsWith(`Do not mention this note. ${SEEN_NOTE_REMINDER} ${PRIVATE_LOOK_REMINDER} ${LINE_LENGTH_REMINDER}]`)).toBe(true);
     const idle = tickNote({ ...base, kind: 'idle', recentOpeners: ['ok', 'ok'] });
     expect(idle).toContain('Your last lines started with ok, ok.');
     // 261010: also when they vary (5.5 alternated one favourite with others).
@@ -817,19 +827,63 @@ describe('follow-up look after her answer (261215, QA8 item 1)', () => {
   });
 });
 
-describe('private messages over the game (261215, QA8 item 3)', () => {
-  const rule = BACKSEAT_CONTRACT.split('\n\n').find((p) => p.startsWith('PRIVATE MESSAGES.')) ?? '';
+describe('personal messages over the game (261220, T742 R2b)', () => {
+  const rule = BACKSEAT_CONTRACT.split('\n\n').find((p) => p.startsWith('PERSONAL MESSAGES.')) ?? '';
 
-  it('is in the cached contract: not read out or summed up, answered when asked', () => {
-    expect(rule).toContain('Do not read it out, sum it up or react to what it says');
-    expect(rule).toContain('If they ask you about it, answer them.');
-    expect(rule).toContain('you can say a message came in, without what it says');
+  it('is in the cached contract, last: the line stays on the game, a message coming in may be said, read it when asked', () => {
+    expect(rule).toBe(PRIVATE_MESSAGES_RULE);
+    expect(BACKSEAT_CONTRACT.endsWith(PRIVATE_MESSAGES_RULE)).toBe(true);
+    expect(rule).toContain('say at most that a message came in');
+    expect(rule).toContain('stay with the player until they ask');
+    expect(rule).toContain('read it to them plainly, since they asked');
+    expect(BACKSEAT_CONTRACT).not.toContain('PRIVATE MESSAGES.');
   });
 
-  it('keeps game chat in the game, and stays short and plain', () => {
-    expect(rule).toContain('like a teammate in the game chat, are part of the game');
-    expect(rule.split(/\s+/).length).toBeLessThan(130);
-    expect(rule).not.toMatch(/[—–]|--/);
+  it('keeps game mail, letters, orders and team chat in the game, and stays plain', () => {
+    expect(rule).toContain('mail and letters from characters in the game, their orders and lines');
+    expect(rule).toContain('the team or game chat that is part of playing');
+    expect(SEEN_NOTE_RULE).toContain('not in a private part');
+    for (const t of [rule, SEEN_NOTE_RULE, PRIVATE_LOOK_REMINDER]) expect(t).not.toMatch(/[—–]|--/);
+    expect(rule.split(/\s+/).length).toBeLessThan(180);
+  });
+
+  it('asks the note to put the message in its private part, and reminds every look but the player turn', () => {
+    expect(SEEN_NOTE_RULE).toContain('between <private> and </private>: who sent it and a few words on what it says');
+    const base = { secondsSinceLastLine: 20, sourceName: 'Screen', shareLabel: 'Elden Ring', frameAges: [6, 3, 0] };
+    for (const kind of ['idle', 'start'] as const) expect(tickNote({ ...base, kind })).toContain(PRIVATE_LOOK_REMINDER);
+    expect(tickNote({ ...base, kind: 'jolt', joltReason: 'color' })).toContain(PRIVATE_LOOK_REMINDER);
+    expect(tickNote({ ...base, kind: 'user' })).not.toContain(PRIVATE_LOOK_REMINDER);
+  });
+
+  it('takes the private part off with the note, inside it or after it, and returns it', () => {
+    expect(splitSeenNote('<seen>a knight in a fog <private>Mo: call me</private></seen> Nice parry.')).toEqual({
+      line: 'Nice parry.',
+      note: 'a knight in a fog',
+      unclosed: false,
+      private: 'Mo: call me',
+    });
+    const after = splitSeenNote('<seen>a knight</seen>\n<private>Mo: call me</private>\n\nNice parry.');
+    expect(after.line).toBe('Nice parry.');
+    expect(after.private).toBe('Mo: call me');
+  });
+
+  it('speaks nothing after a private part the cap cut', () => {
+    expect(splitPrivate('<seen>a</seen> <private>Mo says the')).toEqual({ text: '<seen>a</seen> ', parts: ['Mo says the'], unclosed: true });
+    expect(splitSeenNote('<seen>a</seen> <private>Mo says the').line).toBe('');
+  });
+
+  it('starts a streamed line only past the note and any private part after it', () => {
+    expect(streamLineStart('<seen>a knight')).toBeNull();
+    expect(streamLineStart('<seen>a</seen>')).toBeNull();
+    expect(streamLineStart('<seen>a</seen>\n<pri')).toBeNull();
+    expect(streamLineStart('<seen>a</seen>\n<private>Mo: call')).toBeNull();
+    const t = '<seen>a</seen>\n<private>Mo: call</private>\n\nNice';
+    expect(t.slice(streamLineStart(t) ?? 0)).toBe('Nice');
+    const u = '<seen>a</seen> Nice';
+    expect(u.slice(streamLineStart(u) ?? 0)).toBe('Nice');
+    // Something that only starts like a tag is the line.
+    const v = '<seen>a</seen> <3 that';
+    expect(v.slice(streamLineStart(v) ?? 0)).toBe('<3 that');
   });
 });
 
@@ -839,6 +893,7 @@ describe('the private look note (261220, backseat-q6 vision)', () => {
       line: 'That view is unreal.',
       note: 'a knight on a horse on a cliff',
       unclosed: false,
+      private: null,
     });
   });
 
@@ -853,7 +908,7 @@ describe('the private look note (261220, backseat-q6 vision)', () => {
   });
 
   it('speaks the whole reply when the model wrote no note', () => {
-    expect(splitSeenNote('  Nice jump.  ')).toEqual({ line: 'Nice jump.', note: null, unclosed: false });
+    expect(splitSeenNote('  Nice jump.  ')).toEqual({ line: 'Nice jump.', note: null, unclosed: false, private: null });
   });
 
   it('removes a second note too', () => {
@@ -934,7 +989,7 @@ describe('talkStateNote', () => {
       tickNote({ ...base, kind: 'jolt', joltReason: 'switch', talk }),
     ]) {
       expect(n).toContain('have not said anything to you yet');
-      expect(n.endsWith(`Do not mention this note. ${SEEN_NOTE_REMINDER} ${LINE_LENGTH_REMINDER}]`)).toBe(true);
+      expect(n.endsWith(`Do not mention this note. ${SEEN_NOTE_REMINDER} ${PRIVATE_LOOK_REMINDER} ${LINE_LENGTH_REMINDER}]`)).toBe(true);
     }
     expect(tickNote({ ...base, kind: 'user', talk })).not.toContain('have not said anything');
     expect(tickNote({ ...base, kind: 'start', secondsSinceLastLine: null, talk })).not.toContain('have not said anything');
@@ -942,7 +997,7 @@ describe('talkStateNote', () => {
 
   it('keeps a resumed share to one short line', () => {
     const n = tickNote({ ...base, kind: 'start', resumedAfterS: 12 });
-    expect(n.endsWith(`Do not mention this note. ${SEEN_NOTE_REMINDER} ${RESUME_LENGTH_REMINDER}]`)).toBe(true);
+    expect(n.endsWith(`Do not mention this note. ${SEEN_NOTE_REMINDER} ${PRIVATE_LOOK_REMINDER} ${RESUME_LENGTH_REMINDER}]`)).toBe(true);
     expect(RESUME_LENGTH_REMINDER).toMatch(/under ten words/);
   });
 

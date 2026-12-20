@@ -66,6 +66,7 @@ import {
   type SessionNotes,
 } from './sessionNotes';
 import { createSentenceStream, splitSentences } from './sentenceStream';
+import { privateOverlap } from './privateOverlap';
 import { startOfLastTurns, startsTurn, turnsFrom } from './historyWindow';
 import { paths } from '../paths';
 import { loadConfig } from '../configStore';
@@ -102,7 +103,9 @@ import {
   SAVE_CLIP_TOOL,
   endAtLastSentence,
   splitSeenNote,
-  SEEN_CLOSE,
+  streamLineStart,
+  PRIVATE_OPEN,
+  PRIVATE_RETRY_NOTE,
   backseatMaxTokens,
   recentOpeners,
   type TalkState,
@@ -1490,6 +1493,13 @@ async function runTurn(
     confirmedThisTurn?: boolean;
     /** An offer to (re-)ask after this turn's line (ControlGate.offer). */
     offer?: { line: string; id: string };
+    /** 261220 (T742 R2b): this turn is the one retake of a look whose line
+     *  repeated the personal message marked private in its note. */
+    privacyRetake?: boolean;
+    /** 261220 (T742 R2b): on that retake, the first take's private part. The
+     *  retake's line is checked against it too, since its own note may not
+     *  write one again. */
+    privateBefore?: string;
   } = {},
 ): Promise<void> {
   const character = await getCharacter(s.characterId);
@@ -1746,15 +1756,26 @@ async function runTurn(
   // splitSeenNote decides what is the line.
   let seenHead = '';
   let pastSeen = false;
+  let streamPrivate: string | null = null;
+  // 261220 (T742 R2b): the words of a line she says on her own that repeat
+  // the personal message her note marked private (privateOverlap.ts). Never
+  // on the player's turn: they may be asking what it said.
+  const repeatsPrivate = (text: string, priv: string | null): string[] =>
+    tick.kind === 'user' || !priv
+      ? []
+      : privateOverlap(text, priv, { label: tick.shareLabel ?? s.state.sourceName ?? null, names: [config.preferred_name, character.name] });
   const onTextDelta = streamReply
     ? (delta: string): void => {
         if (ctrl.signal.aborted || s.inflight !== ctrl) return;
         if (!pastSeen) {
           seenHead += delta;
-          const close = seenHead.indexOf(SEEN_CLOSE);
-          if (close < 0) return;
+          // 261220 (T742 R2b): and past a private part right after the note.
+          const start = streamLineStart(seenHead);
+          if (start === null) return;
           pastSeen = true;
-          delta = seenHead.slice(close + SEEN_CLOSE.length);
+          const head = splitSeenNote(seenHead.slice(0, start));
+          streamPrivate = [head.private, opts.privateBefore].filter(Boolean).join(' ') || null;
+          delta = seenHead.slice(start);
           if (!delta) return;
         }
         // Held: the text is still collected (the end of the turn speaks it),
@@ -1766,7 +1787,14 @@ async function runTurn(
           // A part that would be dropped as a note if this turn also calls
           // remember() (noteLeak.ts, second tier) cannot be judged until the
           // tool calls are in: it and everything after it wait for the end.
-          if (parts.some((p) => isNoteLeak(p, true))) {
+          // 261220 (T742 R2b): so does a private part opened inside the line;
+          // the end of the turn takes it off (splitSeenNote).
+          // And a sentence of a look that repeats the personal message the
+          // note marked private (privateOverlap): the end of the turn decides.
+          if (
+            parts.some((p) => isNoteLeak(p, true) || p.includes(PRIVATE_OPEN.slice(0, -1))) ||
+            repeatsPrivate(sn.text, streamPrivate).length
+          ) {
             streamHeld = true;
             return;
           }
@@ -1858,6 +1886,36 @@ async function runTurn(
   const cutOff = res.stopReason === 'max_tokens';
   if (cutOff) slog(s, `turn ${tick.kind}: stopped at max_tokens (${backseatMaxTokens(tick.kind)})`);
 
+  // 261220 (T742 R2b): a look whose line repeats the personal message its
+  // note marked private (who sent it, or words of it). Nothing of it spoken
+  // yet: the look is taken once more with a note to keep the line on the
+  // game (PRIVATE_RETRY_NOTE). Already partly spoken: the line ends before
+  // the first sentence that repeats it. A retake that repeats it again ends
+  // the same way, which can leave no line.
+  const privCheck = splitSeenNote(textAfterLead(res.content, leadSpoken));
+  let privateCut: string | null = null;
+  const priv = [privCheck.private, opts.privateBefore].filter(Boolean).join(' ') || null;
+  if (priv && tick.kind !== 'user') {
+    const said = sentences.taken() > 0 || streamHeld ? splitSeenNote(sentences.rest()).line : privCheck.line;
+    const lineSentences = splitSentences(said);
+    const at = lineSentences.findIndex((sn) => repeatsPrivate(sn, priv).length > 0);
+    if (at >= 0) {
+      const hit = repeatsPrivate(lineSentences[at], priv);
+      if (!opts.privacyRetake && !leadSpoken && !streamedParts.length && at === 0) {
+        slog(s, `turn ${tick.kind}: line repeats the private message (${hit.join(', ')}), taking the look again`);
+        await runTurn(s, tick, ctrl, {
+          ...opts,
+          privacyRetake: true,
+          privateBefore: priv,
+          extraNote: opts.extraNote ? `${opts.extraNote}\n\n${PRIVATE_RETRY_NOTE}` : PRIVATE_RETRY_NOTE,
+        });
+        return;
+      }
+      privateCut = lineSentences.slice(0, at).join(' ');
+      slog(s, `turn ${tick.kind}: line repeats the private message (${hit.join(', ')}), ended before it (${at} unspoken sentence(s) kept)`);
+    }
+  }
+
   await honorRemember(s, res.content, tick.kind === 'user', cutOff);
 
   // 260925 act spike: control({goal}) is async. The run starts in the
@@ -1910,7 +1968,7 @@ async function runTurn(
   const streamedRest = splitSeenNote(
     streamHeld ? splitSentences(sentences.rest()).join('\n') : sentences.rest(),
   ).line;
-  const fullText = stripDashes(sentences.taken() > 0 || streamHeld ? streamedRest : seen.line);
+  const fullText = stripDashes(privateCut ?? (sentences.taken() > 0 || streamHeld ? streamedRest : seen.line));
   // 261010: a line cut at the look cap ends at its last finished sentence.
   // 261023: and is not spoken at all when it has none. Only when the cut
   // landed in the text: a cap that stopped a save_clip()/remember() after it

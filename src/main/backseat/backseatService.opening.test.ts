@@ -8,7 +8,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { START_LOOK_TIMEOUT_MS, type BackseatTick } from '../../shared/backseatIpc';
-import { SEEN_NOTE_MAX_TOKENS } from './backseatPrompts';
+import { SEEN_NOTE_MAX_TOKENS, PRIVATE_NOTE_MAX_TOKENS } from './backseatPrompts';
 
 const h = vi.hoisted(() => ({
   reqs: [] as Array<{ timeoutMs?: number; maxRetries?: number }>,
@@ -131,7 +131,7 @@ describe('backseat opening look (261023)', () => {
   it('other looks keep the normal budget and their frame time', async () => {
     await tick('idle');
     expect(h.reqs).toEqual([{ timeoutMs: 30_000, maxRetries: undefined }]);
-    expect(h.maxTokens).toEqual([45 + SEEN_NOTE_MAX_TOKENS]);
+    expect(h.maxTokens).toEqual([45 + SEEN_NOTE_MAX_TOKENS + PRIVATE_NOTE_MAX_TOKENS]);
     expect(h.speech[0].ambientCapturedAt).toBeTypeOf('number');
   });
 
@@ -144,7 +144,7 @@ describe('backseat opening look (261023)', () => {
 
   it('runs the opening look on its own, larger token cap', async () => {
     await tick('start');
-    expect(h.maxTokens).toEqual([80 + SEEN_NOTE_MAX_TOKENS]);
+    expect(h.maxTokens).toEqual([80 + SEEN_NOTE_MAX_TOKENS + PRIVATE_NOTE_MAX_TOKENS]);
   });
 
   // 261220: the private look note is never spoken.

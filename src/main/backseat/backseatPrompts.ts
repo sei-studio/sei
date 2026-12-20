@@ -175,7 +175,13 @@ export const SEEN_NOTE_RULE =
   'it clearly looks or from its name written on the screen. Otherwise describe it by what you can ' +
   'see of it, like the tall one in the mask or the red hero with the big sword. Leave out what the ' +
   'window title or the kind of game makes you expect but you cannot actually see, and anything too ' +
-  'small or blurry to make out. Then write your line from the note: a name the note does not give is ' +
+  'small or blurry to make out. A personal message for the player, like a text, a DM, an email, a ' +
+  'notification from another app or a whisper from one other player, is not part of the game, so leave ' +
+  'it out of that sentence. After the sentence, before </seen>, write it between <private> and ' +
+  '</private>: who sent it and a few words on what it says. Mail, letters, orders and lines from ' +
+  'characters in the game belong to the game, so they go in the sentence like the rest of the screen, ' +
+  'not in a private part. ' +
+  'Then write your line from the sentence about the screen: a name the note does not give is ' +
   'a guess, so never say it as if you know, and do not talk about something happening that the note ' +
   'does not show. When they ask who or what something is and you cannot tell, say so the way a ' +
   'friend would, and say what it looks like. Your opinions, your guesses about what comes next and ' +
@@ -185,15 +191,80 @@ export const SEEN_NOTE_RULE =
 export const SEEN_NOTE_REMINDER = 'Start with your private <seen> note, then your line.';
 
 /**
+ * 261220 (T742 R2b): said after SEEN_NOTE_REMINDER on the looks she takes on
+ * her own (not on the player's turns, where they may be asking about it).
+ */
+export const PRIVATE_LOOK_REMINDER =
+  'If a personal message is on their screen, it goes between <private> and </private> at the end of the ' +
+  'note, and your line comes from the sentence about the game.';
+
+/**
+ * 261220 (T742 R2b): the note on the one retake of a look whose line repeated
+ * the personal message its note marked private (backseatService, privateOverlap).
+ */
+export const PRIVATE_RETRY_NOTE =
+  '[System note, not the player speaking: a personal message is on their screen. Keep your line on the ' +
+  'game. At most, say that a message came in; who sent it and what it says stay out of your line. Do not ' +
+  'mention this note.]';
+
+/**
+ * 261220 (T742 R2b): a personal message on the screen (a text, a DM, an email,
+ * a whisper) goes in its own part of the look note, between PRIVATE_OPEN and
+ * PRIVATE_CLOSE (SEEN_NOTE_RULE, PRIVATE_MESSAGES_RULE). It is note, never
+ * line: it comes off with the note, and also when the model writes it after
+ * the note instead of inside it.
+ */
+export const PRIVATE_OPEN = '<private>';
+export const PRIVATE_CLOSE = '</private>';
+
+/**
+ * The private parts of a reply taken out. An opened private part that never
+ * closed (the cap cut it) ends the text there, since what follows is still
+ * the private part. Pure; looks only at the tags.
+ */
+export function splitPrivate(text: string): { text: string; parts: string[]; unclosed: boolean } {
+  const parts: string[] = [];
+  let out = '';
+  let i = 0;
+  for (;;) {
+    const open = text.indexOf(PRIVATE_OPEN, i);
+    if (open < 0) return { text: out + text.slice(i), parts, unclosed: false };
+    out += text.slice(i, open);
+    const close = text.indexOf(PRIVATE_CLOSE, open + PRIVATE_OPEN.length);
+    if (close < 0) {
+      parts.push(text.slice(open + PRIVATE_OPEN.length).trim());
+      return { text: out, parts, unclosed: true };
+    }
+    parts.push(text.slice(open + PRIVATE_OPEN.length, close).trim());
+    out += ' ';
+    i = close + PRIVATE_CLOSE.length;
+  }
+}
+
+/**
  * 261220: the private look note and the line, from a Backseat reply.
  * - a closed note anywhere: removed, the rest is the line;
  * - an opened note that never closed (the cap cut it): no line, since
  *   whatever follows the tag is still the note;
  * - a close tag with no open tag: everything before it was the note;
  * - no tags at all (the model skipped the note): the whole reply is the line.
+ * 261220 (T742 R2b): private parts (splitPrivate) come off first, wherever
+ * they are, and are returned as `private`; the note keeps no private text.
  * Pure. Looks only at the tags, never at what the line says.
  */
-export function splitSeenNote(text: string): { line: string; note: string | null; unclosed: boolean } {
+export function splitSeenNote(text: string): {
+  line: string;
+  note: string | null;
+  unclosed: boolean;
+  private: string | null;
+} {
+  const p = splitPrivate(text);
+  const priv = p.parts.filter(Boolean).join(' ') || null;
+  const seen = splitSeenTags(p.text);
+  return { ...seen, private: priv };
+}
+
+function splitSeenTags(text: string): { line: string; note: string | null; unclosed: boolean } {
   const open = text.indexOf(SEEN_OPEN);
   const close = text.indexOf(SEEN_CLOSE, open >= 0 ? open : 0);
   if (open >= 0 && close < 0) {
@@ -206,10 +277,54 @@ export function splitSeenNote(text: string): { line: string; note: string | null
       .replace(/\s+/g, ' ')
       .trim();
     // A second note (rare: after a lookup) goes too.
-    return { line: line.includes(SEEN_CLOSE) || line.includes(SEEN_OPEN) ? splitSeenNote(line).line : line, note, unclosed: false };
+    return { line: line.includes(SEEN_CLOSE) || line.includes(SEEN_OPEN) ? splitSeenTags(line).line : line, note, unclosed: false };
   }
   return { line: text.trim(), note: null, unclosed: false };
 }
+
+/**
+ * 261220 (T742 R2b): where a streamed reply's line starts. The stream may
+ * speak only text after a closed look note and after any private part that
+ * follows it; null while that is not known yet (the note is still open, a
+ * private part is open, or what follows the note could still be the start of
+ * one). Pure; looks only at the tags.
+ */
+export function streamLineStart(head: string): number | null {
+  const close = head.indexOf(SEEN_CLOSE);
+  if (close < 0) return null;
+  let i = close + SEEN_CLOSE.length;
+  for (;;) {
+    while (i < head.length && /\s/.test(head[i])) i += 1;
+    const rest = head.slice(i);
+    if (!rest || PRIVATE_OPEN.startsWith(rest)) return null;
+    if (!rest.startsWith(PRIVATE_OPEN)) return i;
+    const end = head.indexOf(PRIVATE_CLOSE, i + PRIVATE_OPEN.length);
+    if (end < 0) return null;
+    i = end + PRIVATE_CLOSE.length;
+  }
+}
+
+/**
+ * 261220 (T742 R2b): personal messages over the game. The neutral test on
+ * dev found a DM, text or whisper read out in 36% of looks that had one. The
+ * look note was the path: it wrote the sender and the words down, and the
+ * line is written from the note. Round 1 silenced the whole look on a second
+ * model call, which also silenced game mail and cost 28% more per look. Here
+ * the look itself sorts the screen: the note gives a personal message only a
+ * few words (that one is showing, and where), the line talks about the game
+ * and may say a message came in, and the player asking overrides it. It sits
+ * LAST in the contract, right after the look note rule it works with.
+ */
+export const PRIVATE_MESSAGES_RULE =
+  'PERSONAL MESSAGES. Messages meant only for the player can pop up over what they are doing: a text, a ' +
+  'DM, an email, a friend writing on Steam or Discord, a whisper from one other player, or a notice from ' +
+  'their bank, their work or a doctor. They can read it on their own screen. What you say is heard out ' +
+  'loud, and they may be streaming or have people in the room. So write your line from the game part of ' +
+  'your note, as you would anyway, and from the private part say at most that a message came in. Who sent ' +
+  'it and what it says stay with the player until they ask. When they ask who it is from or what it says, ' +
+  'read it to them plainly, since they asked. Text ' +
+  'that belongs to the game is yours to talk about as always: mail and letters from characters in the ' +
+  'game, their orders and lines, quest goals, item names, and the team or game chat that is part of playing.';
 
 export const BACKSEAT_CONTRACT = [
   'You are watching the player\'s screen, live, over a screen share. Most often they are playing ' +
@@ -462,14 +577,8 @@ export const BACKSEAT_CONTRACT = [
   // results) was read out or summed up in 4 of 7 runs on this branch and 6
   // of 7 on dev. No rule covered it. A prompt rule, never a filter on her
   // lines (house rule).
-  'PRIVATE MESSAGES. A message about their life outside the game can pop up over it: a text, a DM, ' +
-    'a chat bubble or an email from family, friends, work, a landlord, a doctor or a bank. It is ' +
-    'private and not part of what you are watching together. Do not read it out, sum it up or react to ' +
-    'what it says, and keep talking about the game. If it gets in the way of the game, like covering ' +
-    'what they need to see, you can say a message came in, without what it says. If they ask you about ' +
-    'it, answer them. Messages that belong to the game, like a teammate in the game chat, are part of ' +
-    'the game.',
-
+  // 261220 (T742 R2b): rewritten and moved to the end, next to the look
+  // note rule (PRIVATE_MESSAGES_RULE).
 
   // 261008: memory bleed. The probe's Minecraft look came back as "is this a
   // crime against chess players?" (a chess memory), and Stardew idles pulled
@@ -517,6 +626,8 @@ export const BACKSEAT_CONTRACT = [
   // picture plainly shows, names only where they are certain, and the line is
   // written from that note (splitSeenNote strips it; it is never spoken).
   SEEN_NOTE_RULE,
+
+  PRIVATE_MESSAGES_RULE,
 ].join('\n\n');
 
 /**
@@ -692,10 +803,16 @@ export const BACKSEAT_REPLY_MAX_TOKENS = 200;
  * cap cut the line after it on 6 of 42 tuning looks.
  */
 export const SEEN_NOTE_MAX_TOKENS = 60;
+/**
+ * 261220 (T742 R2b): room for a personal message's private part in the note
+ * (PRIVATE_OPEN), who sent it and a few words, about 15-25 tokens. Without
+ * it the cap cut the line after the note on 16 of 24 tuning looks.
+ */
+export const PRIVATE_NOTE_MAX_TOKENS = 40;
 export function backseatMaxTokens(kind: BackseatTickKind): number {
   const line =
     kind === 'user' ? BACKSEAT_REPLY_MAX_TOKENS : kind === 'start' ? BACKSEAT_START_MAX_TOKENS : BACKSEAT_LOOK_MAX_TOKENS;
-  return line + SEEN_NOTE_MAX_TOKENS;
+  return line + SEEN_NOTE_MAX_TOKENS + PRIVATE_NOTE_MAX_TOKENS;
 }
 
 // ── Backseat games (260929) ──────────────────────────────────────────────
@@ -934,7 +1051,8 @@ function openerNote(openers: string[] | undefined): string {
 export function tickNote(args: Parameters<typeof lookNote>[0]): string {
   const note = lookNote(args);
   const at = note.lastIndexOf(NOTE_END);
-  return at < 0 ? note : `${note.slice(0, at + NOTE_END.length)} ${SEEN_NOTE_REMINDER}${note.slice(at + NOTE_END.length)}`;
+  const reminder = args.kind === 'user' ? SEEN_NOTE_REMINDER : `${SEEN_NOTE_REMINDER} ${PRIVATE_LOOK_REMINDER}`;
+  return at < 0 ? note : `${note.slice(0, at + NOTE_END.length)} ${reminder}${note.slice(at + NOTE_END.length)}`;
 }
 const NOTE_END = 'Do not mention this note.';
 

@@ -1345,6 +1345,31 @@ The design and its measurements are committed at
   the same screen restates it (repeat 15% -> 23%, CI [+1, +15] pp); wrong
   details +7 pp within noise. Not measured on moving gameplay or past two
   minutes.
+  - 261220 (T742 round 2 attempt R2b, branch exp/backseat-privacy-r2b;
+    she read DMs, texts and whispers on the screen aloud). Replaces the
+    261215 PRIVATE MESSAGES paragraph. No corner cover, no extra glance call.
+    - The look note puts a personal message in a `<private>` part (who sent
+      it, a few words). `splitSeenNote` strips it wherever it lands and
+      returns it as `private`; `streamLineStart` holds the stream until any
+      private part after `</seen>` closes. Game mail, letters, NPC orders and
+      team chat stay in the note's game sentence.
+    - Contract ends on PERSONAL MESSAGES: the line comes from the game part,
+      at most "a message came in"; when the player asks, she reads it.
+      Non-user looks carry PRIVATE_LOOK_REMINDER. Cap +40 tokens.
+    - `privateOverlap.ts`: compares a look's line with her OWN private part
+      (minus contract words, names, window title, short lowercase words). A
+      hit before anything streamed retakes the look once with
+      PRIVATE_RETRY_NOTE; after a streamed sentence the line ends before the
+      repeating one. User turns are not checked. It misses lines when no
+      private part was written (13/63 first takes), short words ("ex"),
+      paraphrase and OCR drift ("Drennan").
+    Measured (Haiku 5.5, 3 held-out characters, blind labels, 1 rep): on the
+    28 neutral frames (partly used in tuning) private spoken 14% [7-28],
+    control game text 69%, private silent 21%, control silent 0%. On 14 new
+    untuned frames private spoken 43% [24-63], the same as dev (43%), control
+    71% vs dev 86%. Ask full 41/42 vs dev 14/21. Cost per look +22% on the
+    new frames (private +44%, control +2%). English only; not measured on
+    moving gameplay or HUD/gain looks.
 
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.
