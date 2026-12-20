@@ -1346,6 +1346,33 @@ The design and its measurements are committed at
   details +7 pp within noise. Not measured on moving gameplay or past two
   minutes.
 
+- **Personal messages stay private (261220, T742a, branch
+  fix/backseat-privacy-policy).** The neutral test found a DM, text or
+  whisper read aloud in 3 to 4 of 8 runs. The look note showed the path: it
+  wrote the sender and the words down, and the line is written from the note.
+  Prompt only, no output filter: `PRIVATE_MESSAGES_RULE` (rewritten, moved to
+  the END of the contract, after the look note rule) gives the reason in the
+  player's terms (they see it already; they may be streaming or have people
+  nearby, so saying who or what shares it), allows "you got a message", keeps
+  quest text, NPC lines, items and team chat fair, and says to answer when
+  asked. `SEEN_NOTE_RULE` asks the note to mark such a message private, the
+  per-look `SEEN_NOTE_REMINDER` repeats it, and the HUD look's pass list names
+  "a private message meant only for them". Measured on a still-frame harness
+  (store screenshots with drawn toasts: Discord/Steam/Slack/WhatsApp DMs,
+  Phone Link SMS, email, iMessage, an in-game whisper; 12 scenarios x idle and
+  HUD looks x 3 held-out characters, Haiku 5.5, blind hand labels): sender or
+  content spoken 67% -> 36% of looks (idle 58% -> 22%, HUD 75% -> 50%);
+  "you got a message" with nothing else 10% -> 24%; control game text still
+  named 73% -> 70%; asked "what did it say", full answer 94% -> 81% (6 of 36
+  hedged or gave part of it). A third of looks still say who or what, mostly
+  on HUD looks and on the helpful reflex (pay the rent, call her back).
+  Variants that did not help on the tuning characters: the note rule alone,
+  a "leave it unread" framing, the reminder moved after the length rule
+  (more meta lines like "I won't read that out"), and an "offer to read it"
+  framing (she noticed nearly every time, but named the sender). Not covered:
+  live sessions with motion, toasts that vanish before the look, other models,
+  other languages.
+
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.
 Changes here should be mirrored there when the design moves.
