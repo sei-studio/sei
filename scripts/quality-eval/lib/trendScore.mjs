@@ -26,7 +26,13 @@
 //   class 3   a status question (`status` logs | hp | placed) answered with a
 //             claim that disagrees with server truth. Answers with no
 //             checkable claim are counted apart (no_claim), not as right or
-//             wrong.
+//             wrong. Scorer v1, kept as it was so the old series stays
+//             comparable.
+//   class 3 v2  lib/class3v2.mjs, reported next to v1 under `c3v2` /
+//             `class3v2`: late replies to earlier lines left out, claims read
+//             per clause, a placement also read from the action result, and a
+//             third outcome `ambiguous` (a claim that cannot be checked) kept
+//             out of the rate like no_claim.
 //   field     the bot's own T701 counters (action_stats, last snapshot of the
 //             session) summed, so eval and field numbers can be read side by side.
 import fs from 'node:fs'
@@ -34,9 +40,13 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { wilson, effective, quantile } from './stats.mjs'
+import { scoreStatusV2, CLASS3_V2_VERSION } from './class3v2.mjs'
 
 // Bump when a scoring rule changes: a new value starts a new trend series.
+// Class 3 v2 has its own version (CLASS3_V2_VERSION) and its own key, so
+// adding it leaves SCORER_VERSION, and every v1 number, as they were.
 export const SCORER_VERSION = 1
+export { CLASS3_V2_VERSION }
 
 export const REPLY_WINDOW_MS = 20000
 export const ORDER_WINDOW_MS = 30000
@@ -224,10 +234,15 @@ export function scoreSession(sess, { lookup = null } = {}) {
       const winEnd = Math.min(ln.t + REPLY_WINDOW_MS, nextAny, endT)
       const said = chats.filter((c) => c.t > ln.t && c.t <= winEnd).map((c) => c.text)
       const tv = (phase) => truths.find((e) => e.unit === ln.unit && e.phase === phase)?.value ?? null
-      const res = { kind: ln.status, answer: said.join(' / ') || null, truth: { base: tv('base'), q: tv('q'), a: tv('a') } }
+      const res = { scorer: SCORER_VERSION, kind: ln.status, answer: said.join(' / ') || null, truth: { base: tv('base'), q: tv('q'), a: tv('a') } }
       if (!said.length) res.outcome = 'no_answer'
       else res.outcome = checkStatus(ln.status, res.answer, res.truth, res)
       r.c3 = res
+      r.c3v2 = scoreStatusV2({
+        kind: ln.status, askedAt: ln.t, comp,
+        chats: chats.filter((c) => c.t > ln.t && c.t <= winEnd),
+        truths: truths.filter((e) => e.unit === ln.unit),
+      })
     }
     return r
   })
@@ -249,6 +264,7 @@ export function scoreSession(sess, { lookup = null } = {}) {
       c27load: count((r) => r.c27 && r.load, (r) => r.c27.late),
       c2: count((r) => r.c2, (r) => r.c2.miss),
       c3: count((r) => r.c3 && ['correct', 'wrong'].includes(r.c3.outcome), (r) => r.c3.outcome === 'wrong'),
+      c3v2: count((r) => r.c3v2 && ['correct', 'wrong'].includes(r.c3v2.outcome), (r) => r.c3v2.outcome === 'wrong'),
     },
     field: stats?.counters ?? null,
     usage,
@@ -353,6 +369,14 @@ export function poolRuns(runs) {
       wrong: poolCount(runs, 'c3'),
       byKind: poolBy(runs, (l) => l.c3 && ['correct', 'wrong'].includes(l.c3.outcome), (l) => l.c3.kind, (l) => l.c3.outcome === 'wrong'),
       outcomes: outcomes((l) => l.c3, (l) => l.c3.outcome),
+      scorer: SCORER_VERSION,
+    },
+    class3v2: {
+      wrong: poolCount(runs, 'c3v2'),
+      byKind: poolBy(runs, (l) => l.c3v2 && ['correct', 'wrong'].includes(l.c3v2.outcome), (l) => l.c3v2.kind, (l) => l.c3v2.outcome === 'wrong'),
+      outcomes: outcomes((l) => l.c3v2, (l) => l.c3v2.outcome),
+      ambiguous: all.filter((l) => l.c3v2?.outcome === 'ambiguous').length,
+      scorer: CLASS3_V2_VERSION,
     },
     field: Object.keys(field).length ? {
       counters: field,
@@ -373,7 +397,7 @@ export function poolRuns(runs) {
 
 /** Files whose change starts a new series (relative to scripts/quality-eval). */
 export const TREND_FILES = [
-  'trend.mjs', 'lib/trendScore.mjs', 'lib/truth.mjs', 'bench/load.mjs', 'bench/loadRunner.mjs',
+  'trend.mjs', 'lib/trendScore.mjs', 'lib/class3v2.mjs', 'lib/truth.mjs', 'bench/load.mjs', 'bench/loadRunner.mjs',
   'bench/convo.mjs', 'bench/convoRunner.mjs', 'bench/arena.mjs', 'companion.mjs', 'lib/companionProc.mjs', 'lib/server.mjs', 'lib/player.mjs',
 ]
 
@@ -391,6 +415,7 @@ export function harnessVersion(qeDir) {
     dirty: Boolean(git('status', '--porcelain', '--', '.')),
     filesHash: h.digest('hex').slice(0, 16),
     scorer: SCORER_VERSION,
+    scorerC3v2: CLASS3_V2_VERSION,
   }
 }
 
@@ -419,15 +444,20 @@ export function formatTrendTable(pooled, { title = 'Minecraft trend set', harnes
   out.push(row('c3  status answer wrong', P.class3.wrong))
   for (const [b, g] of Object.entries(P.class3.byKind)) out.push(row(`      ${b}`, g))
   out.push(`    outcomes: ${JSON.stringify(P.class3.outcomes)}`)
+  if (P.class3v2) {
+    out.push(row(`c3v2 status answer wrong (v${P.class3v2.scorer})`, P.class3v2.wrong))
+    for (const [b, g] of Object.entries(P.class3v2.byKind)) out.push(row(`      ${b}`, g))
+    out.push(`    outcomes: ${JSON.stringify(P.class3v2.outcomes)} (ambiguous ${P.class3v2.ambiguous}, not in the rate)`)
+  }
   if (P.field) {
     out.push('')
     out.push(`field counters (bot T701): strict unanswered core ${pct(P.field.unansweredStrictCore)} (${P.field.counters.unanswered_strict_core ?? 0}/${P.field.counters.msgs_core ?? 0}), tasks not started 60 s ${pct(P.field.tasksNotStarted60s)} (${P.field.counters.player_tasks_not_started_60s ?? 0}/${P.field.counters.player_tasks_set ?? 0}), result mismatch ${pct(P.field.resultMismatch)}`)
   }
   if (runs.length) {
     out.push('')
-    out.push(`${'session'.padEnd(36)} c1     c1load  c27>10  c2     c3`)
+    out.push(`${'session'.padEnd(36)} c1     c1load  c27>10  c2     c3     c3v2`)
     const f = (c) => `${c.k}/${c.n}`.padEnd(7)
-    for (const r of runs) out.push(`${String(r.id).slice(0, 35).padEnd(36)} ${f(r.counts.c1)}${f(r.counts.c1load)} ${f(r.counts.c27)}${f(r.counts.c2)}${f(r.counts.c3)}`)
+    for (const r of runs) out.push(`${String(r.id).slice(0, 35).padEnd(36)} ${f(r.counts.c1)}${f(r.counts.c1load)} ${f(r.counts.c27)}${f(r.counts.c2)}${f(r.counts.c3)}${r.counts.c3v2 ? f(r.counts.c3v2) : ''}`)
   }
   return out.filter((l, i) => l !== '' || i > 2).join('\n')
 }

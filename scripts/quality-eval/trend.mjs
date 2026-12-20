@@ -118,7 +118,7 @@ export function scoreRun(out, { meta = {}, writeTo = out } = {}) {
   const warn = !meta.dryRun && models.some((m) => m !== 'claude-haiku-5-5') ? `\nWARNING: companion model ${models.join(', ')}, the series is claude-haiku-5-5` : ''
   const txt = [
     formatTrendTable(pooled, { title: `Minecraft trend set ${meta.date ?? ''}${meta.dryRun ? ' (DRY RUN, stub brain)' : ''}`, harness, runs }),
-    ...Object.entries(bySuite).filter(([, p]) => p).map(([s, p]) => `\n${s} only: c1 ${(100 * (p.class1.all.rate ?? 0)).toFixed(1)}% (${p.class1.all.k}/${p.class1.all.n}), c27>10s ${(100 * (p.class27.over10.rate ?? 0)).toFixed(1)}% (${p.class27.over10.k}/${p.class27.over10.n}), c2 ${(100 * (p.class2.all.rate ?? 0)).toFixed(1)}% (${p.class2.all.k}/${p.class2.all.n}), c3 ${(100 * (p.class3.wrong.rate ?? 0)).toFixed(1)}% (${p.class3.wrong.k}/${p.class3.wrong.n})`),
+    ...Object.entries(bySuite).filter(([, p]) => p).map(([s, p]) => `\n${s} only: c1 ${(100 * (p.class1.all.rate ?? 0)).toFixed(1)}% (${p.class1.all.k}/${p.class1.all.n}), c27>10s ${(100 * (p.class27.over10.rate ?? 0)).toFixed(1)}% (${p.class27.over10.k}/${p.class27.over10.n}), c2 ${(100 * (p.class2.all.rate ?? 0)).toFixed(1)}% (${p.class2.all.k}/${p.class2.all.n}), c3 ${(100 * (p.class3.wrong.rate ?? 0)).toFixed(1)}% (${p.class3.wrong.k}/${p.class3.wrong.n}), c3v2 ${(100 * (p.class3v2.wrong.rate ?? 0)).toFixed(1)}% (${p.class3v2.wrong.k}/${p.class3v2.wrong.n}, ambiguous ${p.class3v2.ambiguous})`),
   ].join('\n') + warn + '\n'
   fs.writeFileSync(path.join(writeTo, 'trend.txt'), txt)
   return { res, txt }
@@ -135,7 +135,8 @@ export function seriesLine(res) {
     sessions: P.sessions, lines: P.lines,
     c1: p(P.class1.all), c1load: p(P.class1.load), c1noChat: p(P.class1.noChatOnReplyLines),
     c27over10: p(P.class27.over10), c27over10load: p(P.class27.over10load), c27ms: P.class27.latencyMs,
-    c2: p(P.class2.all), c3: p(P.class3.wrong), c3outcomes: P.class3.outcomes,
+    c2: p(P.class2.all), c3: p(P.class3.wrong), c3outcomes: P.class3.outcomes, c3scorer: P.class3.scorer,
+    c3v2: P.class3v2 ? { ...p(P.class3v2.wrong), scorer: P.class3v2.scorer } : null, c3v2outcomes: P.class3v2?.outcomes ?? null,
     field: P.field ? { unansweredStrictCore: P.field.unansweredStrictCore, tasksNotStarted60s: P.field.tasksNotStarted60s, resultMismatch: P.field.resultMismatch, msgs_core: P.field.counters.msgs_core ?? null } : null,
     costUsd: res.costUsd ?? null,
   }
