@@ -1403,6 +1403,26 @@ The design and its measurements are committed at
   looks pass. Not measured: real Windows toasts or macOS banners on a real
   capture, multi-monitor, scaled displays, other providers' glance quality,
   other languages, moving gameplay.
+- **T742 neutral pick (261220, branch exp/backseat-privacy-combined): the
+  prompt rule AND all three structural layers ship together.** Compared on 28
+  fresh frames neither author tuned on (14 private: Steam/Discord/Battle.net
+  overlays and in-game whispers on window shares, Windows toasts and macOS
+  banners on whole-screen shares, overlays outside the corner; 14 controls:
+  NPC letters, in-game mail, NPC orders, quest trackers, team chat, corner
+  HUD), 3 fresh rotating characters, 2 looks each, real service, Haiku 5.5,
+  blind hand labels. Private sender or content spoken: dev 30/84, prompt +
+  corner + hint without the glance 16/84, everything 0/84. Without the glance,
+  window shares still leaked in 15/36 looks (dev 17/36): the prompt rule made
+  no measurable difference there, so the glance stays. Its costs, measured:
+  in-game mail from game characters is called private (a quartermaster's
+  mail 6/6, a rival leader's message 5/6; letters and notes were not), looks
+  with no line on controls 2% -> 21%, control text named 67% -> 42% (part is
+  corner HUD under the cover, which also loses a top-right objective on
+  macOS), about +28% cost per unprompted look, first-line p90 +170 ms. Asked
+  about a toast under the cover, she cannot see it (whole-screen asks fully
+  answered 0/12 on macOS, 11/36 on Windows); window-share asks unchanged.
+  Next: teach the glance that mail and messages from game characters are
+  game text, checked on frames it was not tuned on.
 
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.
