@@ -16,6 +16,9 @@ import {
   tickNote,
   playerNameNote,
   WHOSE_EVENT,
+  talkStateNote,
+  ASK_AGAIN_AFTER_LINES,
+  RESUME_LENGTH_REMINDER,
 } from './backseatPrompts';
 import { backseatGame } from '../../shared/backseatGames';
 
@@ -494,7 +497,8 @@ describe('the length rule on every look (261008)', () => {
     // The first look ends on its own version: a hello, still short.
     const start = tickNote({ ...base, kind: 'start' });
     expect(start.endsWith(`Do not mention this note. ${START_LENGTH_REMINDER}]`)).toBe(true);
-    expect(START_LENGTH_REMINDER).toMatch(/under ten words/);
+    // 261220: the hello carries a reaction and an easy question, so two short sentences.
+    expect(START_LENGTH_REMINDER).toMatch(/two short sentences/);
     expect(START_LENGTH_REMINDER).not.toMatch(/[—–;]/);
     // 261009: "under twenty words" left Haiku 5.5 at a median of 30. The
     // reason (spoken over their game) plus a low number is what moved it.
@@ -559,7 +563,10 @@ describe('Haiku 5.5 tuning (261010)', () => {
   it('opens the session with a hello, even on a menu', () => {
     const n = tickNote({ ...base, kind: 'start' });
     expect(n).toContain('This look always gets a line');
-    expect(n).toContain('say a short hello in your own words');
+    expect(n).toContain('Say hello in your own words');
+    // 261220: it shows she sees their screen and gives them one easy thing to answer.
+    expect(n).toContain('react to one specific thing on the screen that you can clearly make out');
+    expect(n).toContain('one light question');
     expect(n).not.toMatch(/[—–]/);
   });
 
@@ -803,5 +810,77 @@ describe('private messages over the game (261215, QA8 item 3)', () => {
     expect(rule).toContain('like a teammate in the game chat, are part of the game');
     expect(rule.split(/\s+/).length).toBeLessThan(130);
     expect(rule).not.toMatch(/[—–]|--/);
+  });
+});
+
+/**
+ * 261220 (backseat-q6 engage): in 31% of sessions of two minutes or more the
+ * player never speaks. The looks she takes on her own now say where the
+ * conversation stands, built from session counts only.
+ */
+describe('talkStateNote', () => {
+  const base = { secondsSinceLastLine: 20, sourceName: 'Valheim' } as const;
+
+  it('says nothing before her first line or without counts', () => {
+    expect(talkStateNote(undefined)).toBe('');
+    expect(talkStateNote({ playerTurns: 0, unanswered: 0 })).toBe('');
+  });
+
+  it('tells her a player who never spoke is fine, and not to ask them to talk', () => {
+    const n = talkStateNote({ playerTurns: 0, unanswered: 2 });
+    expect(n).toContain('have not said anything to you yet');
+    expect(n).toContain('do not ask them to talk');
+    expect(n).toContain('worth hearing without needing an answer');
+    expect(n).toContain('the line can be that');
+    expect(n).not.toMatch(/[—–;]/);
+  });
+
+  it('holds back a new question while her last one is still hanging, then allows one again', () => {
+    const hanging = talkStateNote({ playerTurns: 0, unanswered: 2, askedLinesAgo: 1 });
+    expect(hanging).toContain('do not ask anything this time');
+    expect(hanging).not.toContain('the line can be that');
+    const later = talkStateNote({ playerTurns: 0, unanswered: 5, askedLinesAgo: ASK_AGAIN_AFTER_LINES });
+    expect(later).not.toContain('do not ask anything this time');
+    expect(later).toContain('the line can be that');
+  });
+
+  it('counts the lines a talking player has not answered, from two on', () => {
+    expect(talkStateNote({ playerTurns: 2, unanswered: 3 })).toContain('have not answered your last 3 lines');
+    const fresh = talkStateNote({ playerTurns: 2, unanswered: 1 });
+    expect(fresh).toContain('connect your line to something they said');
+    expect(fresh).not.toContain('have not answered');
+  });
+
+  it('keeps the (silence) pass on a HUD look', () => {
+    const n = talkStateNote({ playerTurns: 0, unanswered: 3 }, { mayPass: true });
+    expect(n).not.toContain('worth hearing without needing an answer');
+    const hud = tickNote({ ...base, kind: 'jolt', joltReason: 'hud', talk: { playerTurns: 0, unanswered: 3 } });
+    expect(hud).toContain('reply with exactly (silence)');
+    expect(hud).not.toContain('worth hearing without needing an answer');
+  });
+
+  it('rides on idle, jolt and switch looks, never on the player turn or the hello', () => {
+    const talk = { playerTurns: 0, unanswered: 2 };
+    for (const n of [
+      tickNote({ ...base, kind: 'idle', talk }),
+      tickNote({ ...base, kind: 'jolt', joltReason: 'gain', talk }),
+      tickNote({ ...base, kind: 'jolt', joltReason: 'switch', talk }),
+    ]) {
+      expect(n).toContain('have not said anything to you yet');
+      expect(n.endsWith(`Do not mention this note. ${LINE_LENGTH_REMINDER}]`)).toBe(true);
+    }
+    expect(tickNote({ ...base, kind: 'user', talk })).not.toContain('have not said anything');
+    expect(tickNote({ ...base, kind: 'start', secondsSinceLastLine: null, talk })).not.toContain('have not said anything');
+  });
+
+  it('keeps a resumed share to one short line', () => {
+    const n = tickNote({ ...base, kind: 'start', resumedAfterS: 12 });
+    expect(n.endsWith(`Do not mention this note. ${RESUME_LENGTH_REMINDER}]`)).toBe(true);
+    expect(RESUME_LENGTH_REMINDER).toMatch(/under ten words/);
+  });
+
+  it('asks for varied kinds of line in the contract', () => {
+    expect(BACKSEAT_CONTRACT).toContain('Vary the kind of line as well');
+    expect(BACKSEAT_CONTRACT).toContain('Do not use the same kind twice in a row');
   });
 });

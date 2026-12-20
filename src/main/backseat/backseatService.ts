@@ -80,6 +80,7 @@ import {
   endAtLastSentence,
   backseatMaxTokens,
   recentOpeners,
+  type TalkState,
   renderBackseatGameBlock,
   stripDashes,
   tickNote,
@@ -229,6 +230,16 @@ interface Session {
    * Carried over a resumed share (RESUME_WINDOW_MS), which is the same sitting.
    */
   unansweredLines: number;
+  /**
+   * 261220 (backseat-q6 engage): times the player has spoken this session,
+   * and the unansweredLines count right after the newest of her unanswered
+   * lines that asked them something (null when none did). Both feed
+   * talkStateNote, so a look knows whether the player has ever answered and
+   * whether her last question is still hanging. Carried over a resumed share
+   * like unansweredLines.
+   */
+  playerTurns: number;
+  lastAskAt: number | null;
   /** 261213: when event ticks last produced a line (eventGate.ts cap).
    *  261214: and whether each was a big event (eventCapWaitMs). */
   eventLineTimes: EventLineMark[];
@@ -317,7 +328,10 @@ let deps: BackseatDeps | null = null;
  * days to 261023 started within 30 s of the previous one ending, with no way
  * to tell a lost window from a source switch). Kept in memory only.
  */
-const lastEnded = new Map<string, { at: number; reason: string; spoke: boolean; unansweredLines?: number }>();
+const lastEnded = new Map<
+  string,
+  { at: number; reason: string; spoke: boolean; unansweredLines?: number; playerTurns?: number; lastAskAt?: number | null }
+>();
 /** A start this soon after an end is reported as a restart. */
 const RESTART_WINDOW_MS = 10 * 60_000;
 /** A start this soon after a share she spoke in opens without a new hello. */
@@ -472,6 +486,8 @@ export async function startBackseat(
     firstLineAt: null,
     resumedAfterMs: resumedAfterMs(lastEnded.get(characterId), Date.now()),
     unansweredLines: 0,
+    playerTurns: 0,
+    lastAskAt: null,
     eventLineTimes: [],
     eventStats: { ticks: 0, busy: 0, refused: 0, spoke: 0, followUps: 0, followUpLines: 0 },
     frameAges: createFrameAges(),
@@ -479,7 +495,12 @@ export async function startBackseat(
   };
   // A resumed share is the same sitting: a player who was not answering
   // before the window came back is still not answering.
-  if (s.resumedAfterMs !== null) s.unansweredLines = lastEnded.get(characterId)?.unansweredLines ?? 0;
+  if (s.resumedAfterMs !== null) {
+    const prev = lastEnded.get(characterId);
+    s.unansweredLines = prev?.unansweredLines ?? 0;
+    s.playerTurns = prev?.playerTurns ?? 0;
+    s.lastAskAt = prev?.lastAskAt ?? null;
+  }
   s.watched.note(sourceName);
   if (!startGuard.stillValid()) {
     void log.close().catch(() => {});
@@ -614,6 +635,8 @@ async function endBackseatSession(
     reason,
     spoke: s.firstLineAt !== null || s.resumedAfterMs !== null,
     unansweredLines: s.unansweredLines,
+    playerTurns: s.playerTurns,
+    lastAskAt: s.lastAskAt,
   });
   slog(
     s,
@@ -923,7 +946,11 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
   // 261213e: a player's turn sent without a picture has no frame to age.
   if (tick.grid) noteFrameAge(s.frameAges, isUser ? 'user' : isEvent ? 'event' : 'other', tick.capturedAt, Date.now());
   // 261103: the player spoke, so the run of lines nobody answered is over.
-  if (isUser) s.unansweredLines = 0;
+  if (isUser) {
+    s.unansweredLines = 0;
+    s.playerTurns += 1;
+    s.lastAskAt = null;
+  }
 
   // 260925 act spike: while the companion is driving (control()), jolts and
   // idle looks are dropped (the livelock lesson: nothing may preempt the act
@@ -1430,6 +1457,8 @@ async function runTurn(
     secondsSincePrevGrid: prev ? prevAge / 1000 : undefined,
     recentOpeners: recentOpeners(history.filter((m) => m.role === 'companion').map((m) => m.text)),
     ...(tick.kind === 'start' && s.resumedAfterMs !== null ? { resumedAfterS: s.resumedAfterMs / 1000 } : {}),
+    // 261220: where the conversation stands (looks she takes on her own).
+    ...(tick.kind !== 'user' && tick.kind !== 'start' ? { talk: talkState(s) } : {}),
   });
   const note = opts.extraNote ? `${baseNote}\n\n${opts.extraNote}` : baseNote;
   const strip = (d: string): string => d.replace(/^data:image\/\w+;base64,/, '');
@@ -1475,7 +1504,7 @@ async function runTurn(
     leadSpoken = true;
     s.lastSpokeAt = Date.now();
     s.lastLineKind = spokenLineKind(tick);
-    if (tick.kind !== 'user') s.unansweredLines += 1;
+    if (tick.kind !== 'user') noteUnansweredLine(s, parts);
     slog(s, `turn ${tick.kind}: said ${parts.length} line(s) before the lookup`);
     leadEmit = emitCompanionLines(s, parts, voiceCall, null, undefined, { turnTag, ambientCapturedAt, kind: spokenLineKind(tick), cutIn: cutsIn(tick) });
   };
@@ -1698,7 +1727,10 @@ async function runTurn(
   if (!parts.length) return;
   // 261103: one more line nobody has answered yet (once per turn; a lead
   // spoken before a lookup already counted it).
-  if (tick.kind !== 'user' && !leadSpoken) s.unansweredLines += 1;
+  if (tick.kind !== 'user' && !leadSpoken) noteUnansweredLine(s, parts);
+  // 261220: an answer that ends on a question of hers leaves it hanging the
+  // same way, so the next look knows (askedLinesAgo 1).
+  if (tick.kind === 'user' && parts.some((p) => p.includes('?'))) s.lastAskAt = 0;
   // 261010: how stale the line is before TTS even starts (newest grid frame ->
   // line ready), so a live log shows the timing the player hears as retrospective.
   slog(
@@ -1724,6 +1756,26 @@ async function runTurn(
  * speech: an empty part, a "(silence)" filler, the model's pseudo-XML thought
  * tags, and a remember() note that slipped into the text (noteLeak.ts).
  */
+/**
+ * 261103: one more line nobody has answered yet. 261220: and whether it asked
+ * them something, which is read from its punctuation only (a question mark),
+ * so talkStateNote can tell her a question is still hanging. Nothing she says
+ * is changed or dropped by this.
+ */
+/** 261220: the session's counts as talkStateNote reads them. */
+export function talkState(s: Pick<Session, 'playerTurns' | 'unansweredLines' | 'lastAskAt'>): TalkState {
+  return {
+    playerTurns: s.playerTurns,
+    unanswered: s.unansweredLines,
+    ...(s.lastAskAt !== null ? { askedLinesAgo: s.unansweredLines - s.lastAskAt + 1 } : {}),
+  };
+}
+
+function noteUnansweredLine(s: Session, parts: string[]): void {
+  s.unansweredLines += 1;
+  if (parts.some((p) => p.includes('?'))) s.lastAskAt = s.unansweredLines;
+}
+
 function spokenParts(
   s: Session,
   kind: BackseatTick['kind'],
