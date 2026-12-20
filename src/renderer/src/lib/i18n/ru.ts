@@ -1259,6 +1259,7 @@ export const RU: Record<string, string> = {
   "Sharing starts a voice call.": "При показе экрана начнётся звонок.",
   "Window": "Окно",
   "Entire screen": "Весь экран",
+  "Share a window to keep your notifications and other apps private.": "Покажите одно окно, чтобы уведомления и другие приложения остались личными.",
   "Looking for what you have open...": "Ищем, что у тебя открыто...",
   "No windows open to share. Open something and come back.": "Нет окон для показа. Открой что-нибудь и возвращайся.",
   "No screens available to share.": "Нет экранов для показа.",

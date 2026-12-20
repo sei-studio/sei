@@ -1259,6 +1259,7 @@ export const JA: Record<string, string> = {
   "Sharing starts a voice call.": "共有を始めると音声通話も始まります。",
   "Window": "ウィンドウ",
   "Entire screen": "画面全体",
+  "Share a window to keep your notifications and other apps private.": "ウィンドウだけを共有すれば、通知やほかのアプリは見られません。",
   "Looking for what you have open...": "開いているものを探しています...",
   "No windows open to share. Open something and come back.": "共有できるウィンドウがありません。何か開いてから戻ってきてください。",
   "No screens available to share.": "共有できる画面がありません。",

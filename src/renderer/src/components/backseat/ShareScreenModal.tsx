@@ -348,6 +348,13 @@ export function ShareScreenModal({
           </button>
         </div>
 
+        {/* 261220 (T742b): a whole screen has the player's notifications on
+            it (Sei covers the corner they pop up in, but not other apps); a
+            window share has only the window. */}
+        {tab === 'screen' ? (
+          <p className={styles.sub}>{t('Share a window to keep your notifications and other apps private.')}</p>
+        ) : null}
+
         <div className={styles.list}>
           {sources === null ? (
             <p className={styles.empty}>{t('Looking for what you have open...')}</p>

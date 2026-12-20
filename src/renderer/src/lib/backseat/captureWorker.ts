@@ -69,6 +69,7 @@ import {
 } from './signals';
 import { pickGridSamples, splitGridForNow } from './gridPick';
 import { BASE_AREA, contentRect, FULL_RECT, nowSize, type NowRect } from './nowFrame';
+import { MASK_FILL, maskPixels } from './notificationMask';
 import {
   createHudState,
   decideHud,
@@ -130,6 +131,9 @@ let fineCtx: OffscreenCanvasRenderingContext2D | null = null;
  * are all drawn from it, canvas to canvas.
  */
 let baseCanvas: OffscreenCanvas | null = null;
+/** 261220 (T742b): the whole-screen notification corner to cover, as
+ *  fractions of the frame (notificationMask.ts), for this share. */
+let notifMask: NowRect | null = null;
 let baseCtx: OffscreenCanvasRenderingContext2D | null = null;
 /** When the frame in baseCanvas was captured. */
 let baseAt = 0;
@@ -346,6 +350,14 @@ function drawBase(frame: VideoFrame, srcW: number, srcH: number, at: number): bo
   }
   if (!baseCtx) return false;
   baseCtx.drawImage(frame, 0, 0, size.w, size.h);
+  // 261220 (T742b): the notification corner of a whole-screen share, covered
+  // here, before anything else reads the base: the cells, the now image, the
+  // grid, and the change signals (so a toast no longer wakes a look either).
+  if (notifMask) {
+    const m = maskPixels(notifMask, size.w, size.h);
+    baseCtx.fillStyle = MASK_FILL;
+    baseCtx.fillRect(m.x, m.y, m.w, m.h);
+  }
   baseAt = at;
   return true;
 }
@@ -643,7 +655,7 @@ async function consume(readable: ReadableStream<VideoFrame>): Promise<void> {
 
 self.onmessage = async (e: MessageEvent): Promise<void> => {
   const msg = e.data as
-    | { type: 'start'; readable: ReadableStream<VideoFrame>; analysisFps?: number }
+    | { type: 'start'; readable: ReadableStream<VideoFrame>; analysisFps?: number; mask?: NowRect }
     | { type: 'gain'; db: number }
     | {
         type: 'composite';
@@ -662,6 +674,7 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
   if (msg.type === 'start') {
     ensureCanvases();
     minFrameGapMs = msg.analysisFps && msg.analysisFps > 0 ? (1000 / msg.analysisFps) * 0.85 : 0;
+    notifMask = msg.mask ?? null;
     void consume(msg.readable);
     return;
   }
@@ -713,6 +726,7 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
     baseCtx = null;
     baseAt = 0;
     nowRect = FULL_RECT;
+    notifMask = null;
     ring.length = 0;
     jolt.gainTrace.length = 0;
     jolt.thumbTrace.length = 0;

@@ -1372,6 +1372,37 @@ The design and its measurements are committed at
   framing (she noticed nearly every time, but named the sender). Not covered:
   live sessions with motion, toasts that vanish before the look, other models,
   other languages.
+- **Private popups kept off her looks (261220, T742b, branch
+  fix/backseat-privacy-structural).** A neutral test found her reading DMs,
+  texts and a rent message aloud in about half of runs with the PRIVATE
+  MESSAGES rule in place. Two structural layers, no line filter:
+  - Whole-screen shares cover the OS notification corner in the capture
+    worker before any picture is made (`notificationMask.ts`): Windows
+    bottom right on the primary display only (toasts cannot be moved),
+    macOS a smaller top-right backstop (macOS hides banners during display
+    capture by default). Main adds `display` to screen sources; the tick
+    carries `notifMasked` and the look note says what the grey box is
+    (`NOTIF_MASK_NOTE`). Window shares need no cover: WGC and SCK window
+    capture are the window's own pixels, so OS toasts are not in them.
+    The share picker's Entire screen tab suggests a window.
+  - The privacy glance (`privacyGlance.ts`): every look she takes on her
+    own sends its new pictures to a separate one-word classifier (Haiku,
+    no thinking, 12-token cap, 4 s timeout, no retries) in parallel with
+    the look. Sentences wait for it; PRIVATE means the look passes with no
+    line, anything else (CLEAR, unsure, error, timeout) lets it out. It
+    reads pictures only, never her line. Player turns are not glanced.
+    `backseat_ended` carries `privacy_*` and `notif_masked_looks`.
+  Measured on rendered overlays over store screenshots (24 frames, 3
+  rotating characters, 2 looks each, real service, Haiku 5.5, blind judge):
+  private content spoken 30/72 -> 0/72; control game text mentioned 52/72
+  -> 48/72, all of the drop being HUD text inside the covered corner on
+  whole-screen shares. Glance median about 1.0 s, speech waited in 23% of
+  looks (mean 55 ms); first-line median unchanged. Known opposite failure:
+  in-game mail or messages from game CHARACTERS (a guildmaster letter, a
+  commander's order) were classed private on 2 held-out frames, so those
+  looks pass. Not measured: real Windows toasts or macOS banners on a real
+  capture, multi-monitor, scaled displays, other providers' glance quality,
+  other languages, moving gameplay.
 
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.

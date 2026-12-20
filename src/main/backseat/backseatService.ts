@@ -55,6 +55,8 @@ import {
 import { countsTowardEventCap, coveredByLine, cutsIn, eventCapClass, isBigEvent, isEventTick, pruneEventLines, speakGapVerdict, spokenLineKind } from './eventGate';
 import { createFrameAges, frameAgeProps, noteFrameAge, type FrameAges } from './frameAge';
 import { splitTrailingSilence } from './silenceTail';
+import { createPrivacyGate, glanceApplies, PRIVACY_GLANCE_NO_THINKING, runPrivacyGlance } from './privacyGlance';
+import { COMPANION_MODEL } from '../../shared/llmCatalog';
 import {
   createSessionNotes,
   evictRows,
@@ -339,6 +341,10 @@ interface Session {
   /** 261220 (backseat-q6 vision): replies by private look note (splitSeenNote),
    *  for backseat_ended: written and closed, left out, cut before it closed. */
   seenNotes: { ok: number; missing: number; unclosed: number };
+  /** 261220 (T742b): the privacy glance (privacyGlance.ts) by verdict, how
+   *  long speech waited on it in all, and the looks whose whole-screen
+   *  notification corner was covered (notificationMask.ts). Shape only. */
+  privacy: { glances: number; held: number; errors: number; unsure: number; waitMs: number; maxMs: number; maskedLooks: number };
   /** 261023: when the companion's first line went out (null = never). */
   firstLineAt: number | null;
   /**
@@ -542,6 +548,7 @@ export async function startBackseat(
     game,
     failedTurns: 0,
     seenNotes: { ok: 0, missing: 0, unclosed: 0 },
+    privacy: { glances: 0, held: 0, errors: 0, unsure: 0, waitMs: 0, maxMs: 0, maskedLooks: 0 },
     lastErrorClass: null,
     firstLineAt: null,
     turnFirstLines: [],
@@ -738,6 +745,14 @@ async function endBackseatSession(
         seen_notes: s.seenNotes.ok,
         seen_missing: s.seenNotes.missing,
         seen_unclosed: s.seenNotes.unclosed,
+        // 261220 (T742b): the privacy glance and the notification cover.
+        privacy_glances: s.privacy.glances,
+        privacy_held: s.privacy.held,
+        privacy_errors: s.privacy.errors,
+        privacy_unsure: s.privacy.unsure,
+        privacy_wait_ms: s.privacy.waitMs,
+        privacy_glance_max_ms: s.privacy.maxMs,
+        notif_masked_looks: s.privacy.maskedLooks,
         // 261213b: screen events (loud moment, HUD, hard cut) by fate: sent
         // up, told to wait (deferred and resent by the renderer, so one event
         // can count more than once), turned away by the cap or backoff, and
@@ -1635,7 +1650,10 @@ async function runTurn(
     ...(tick.kind === 'start' && s.resumedAfterMs !== null ? { resumedAfterS: s.resumedAfterMs / 1000 } : {}),
     // 261220: where the conversation stands (looks she takes on her own).
     ...(tick.kind !== 'user' && tick.kind !== 'start' ? { talk: talkState(s) } : {}),
+    // 261220 (T742b): the notification corner of a whole-screen share is covered.
+    ...(tick.notifMasked ? { notifMasked: true } : {}),
   });
+  if (tick.notifMasked) s.privacy.maskedLooks += 1;
   const note = opts.extraNote ? `${baseNote}\n\n${opts.extraNote}` : baseNote;
   const strip = (d: string): string => d.replace(/^data:image\/\w+;base64,/, '');
   const image = (data: string): unknown => ({
@@ -1658,6 +1676,35 @@ async function runTurn(
   ];
   messages.push({ role: 'user', content: content as never });
 
+  // 261220 (T742b): the privacy glance (privacyGlance.ts). A small call on the
+  // look's own new pictures, in parallel with the look: nothing from this
+  // turn is spoken until it answers, and nothing at all when it says a
+  // private message is on screen. It reads the pictures, never the line.
+  let streamWaitAt: number | null = null;
+  let drainStream: (() => void) | null = null;
+  const privacy = createPrivacyGate(
+    glanceApplies(tick)
+      ? runPrivacyGlance((p) => llm.call(p), {
+          images: [tick.grid, nowImage].filter((d): d is string => !!d),
+          // The companion Haiku on Anthropic (cloud or own key), whatever the
+          // look itself runs on; other providers use their one model.
+          ...(llm.kind === 'anthropic' ? { model: COMPANION_MODEL, anthropicExtra: { ...PRIVACY_GLANCE_NO_THINKING } } : {}),
+          signal: ctrl.signal,
+        })
+      : null,
+    (r) => {
+      s.privacy.glances += 1;
+      if (r.verdict === 'private') s.privacy.held += 1;
+      else if (r.verdict === 'error') s.privacy.errors += 1;
+      else if (r.verdict === 'unsure') s.privacy.unsure += 1;
+      s.privacy.maxMs = Math.max(s.privacy.maxMs, r.ms);
+      const waited = streamWaitAt !== null ? Date.now() - streamWaitAt : 0;
+      s.privacy.waitMs += waited;
+      slog(s, `turn ${tick.kind}: privacy glance ${r.verdict} in ${r.ms}ms (speech waited ${waited}ms)`);
+      if (r.verdict !== 'private') drainStream?.();
+    },
+  );
+
   // 261003b: the line the model writes before a lookup ("let me check") is
   // spoken as soon as it exists, so the player hears it during the wait and
   // the answer follows as its own line. Server search: the text blocks that
@@ -1677,6 +1724,9 @@ async function runTurn(
   let leadEmit: Promise<void> = Promise.resolve();
   const speakLead = (text: string, blocks: ReadonlyArray<{ type: string; name?: string }>): void => {
     if (leadSpoken || ctrl.signal.aborted || s.inflight !== ctrl) return;
+    // 261220 (T742b): a lead waits for the privacy glance like any line; one
+    // not spoken here goes out with the answer at the end of the turn.
+    if (!privacy.settled || privacy.held) return;
     const rememberCalled = blocks.some((b) => b.type === 'tool_use' && b.name === 'remember');
     const parts = spokenParts(s, tick.kind, stripDashes(splitSeenNote(text).line), punctuation, rememberCalled);
     if (!parts.length) return;
@@ -1739,6 +1789,22 @@ async function runTurn(
       }),
     );
   };
+  // A streamed reply's finished sentences, spoken in order (261220 T742b:
+  // split out so the privacy glance's settle can drain the ones it held).
+  const speakDone = (done: ReturnType<typeof sentences.push>): void => {
+    for (const sn of done) {
+      const parts = spokenParts(s, tick.kind, stripDashes(sn.text), punctuation, false);
+      // A part that would be dropped as a note if this turn also calls
+      // remember() (noteLeak.ts, second tier) cannot be judged until the
+      // tool calls are in: it and everything after it wait for the end.
+      if (parts.some((p) => isNoteLeak(p, true))) {
+        streamHeld = true;
+        return;
+      }
+      sentences.take(sn.end);
+      if (parts.length) speakStreamed(parts);
+    }
+  };
   // 261220 (combined vision + speed): the reply opens with the private look
   // note (SEEN_NOTE_RULE), which is never spoken. The stream is fed only what
   // comes after a CLOSED note. A reply with no note, or one the cap cut inside
@@ -1761,20 +1827,20 @@ async function runTurn(
         // nothing more goes out early.
         const done = sentences.push(delta);
         if (streamHeld) return;
-        for (const sn of done) {
-          const parts = spokenParts(s, tick.kind, stripDashes(sn.text), punctuation, false);
-          // A part that would be dropped as a note if this turn also calls
-          // remember() (noteLeak.ts, second tier) cannot be judged until the
-          // tool calls are in: it and everything after it wait for the end.
-          if (parts.some((p) => isNoteLeak(p, true))) {
-            streamHeld = true;
-            return;
-          }
-          sentences.take(sn.end);
-          if (parts.length) speakStreamed(parts);
+        // 261220 (T742b): until the privacy glance answers, sentences wait
+        // here (the glance's settle drains them); after a private verdict,
+        // nothing from this look is spoken.
+        if (!privacy.settled || privacy.held) {
+          if (!privacy.settled && done.length && streamWaitAt === null) streamWaitAt = Date.now();
+          return;
         }
+        speakDone(done);
       }
     : undefined;
+  drainStream = (): void => {
+    if (!onTextDelta || !pastSeen || streamHeld || ctrl.signal.aborted || s.inflight !== ctrl) return;
+    speakDone(sentences.push(''));
+  };
 
   // 261215 (T696): what this request uploads, and when it went out.
   const timing = turnTimings.get(ctrl);
@@ -1832,6 +1898,19 @@ async function runTurn(
     if (typeof usage?.output_tokens === 'number') timing.outputTokens = usage.output_tokens;
   }
   if (ctrl.signal.aborted || s.inflight !== ctrl) return;
+  // 261220 (T742b): the look is written; its line (or the rest of it) waits
+  // for the privacy glance, which is bounded by its own timeout.
+  if (!privacy.settled) {
+    const waitFrom = Date.now();
+    await privacy.done;
+    // Counted only when the stream was not already waiting (no double count).
+    if (streamWaitAt === null) s.privacy.waitMs += Date.now() - waitFrom;
+  }
+  if (ctrl.signal.aborted || s.inflight !== ctrl) return;
+  if (privacy.held) {
+    slog(s, `turn ${tick.kind}: private message on screen, look passed without a line`);
+    return;
+  }
   // 260929: a game session's lookup (web tools) gets exactly one follow-up.
   const res = await followUpWebLookup({
     s, llm, system, tools, messages, res: first, ctrl,

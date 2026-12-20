@@ -1894,17 +1894,36 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       thumbnailSize: thumbs ? { width: 320, height: 180 } : { width: 0, height: 0 },
       fetchWindowIcons: thumbs,
     });
+    // 261220 (T742b): each screen's logical size and whether it is the
+    // primary one, for the notification cover (renderer notificationMask.ts).
+    const displayOf = await (async () => {
+      try {
+        const { screen } = await import('electron');
+        const primaryId = screen.getPrimaryDisplay().id;
+        const all = screen.getAllDisplays();
+        return (displayId: string) => {
+          const d = displayId ? all.find((x) => String(x.id) === displayId) : undefined;
+          return d ? { width: d.size.width, height: d.size.height, primary: d.id === primaryId } : undefined;
+        };
+      } catch {
+        return () => undefined;
+      }
+    })();
     return sources
       // Sei's own windows are never useful to share and sharing the picker
       // itself produces an infinite hall of mirrors.
       .filter((s) => !/^Sei($| [-—|])/.test(s.name))
-      .map((s) => ({
-        id: s.id,
-        name: s.name,
-        kind: s.id.startsWith('screen:') ? ('screen' as const) : ('window' as const),
-        thumbnail: thumbs ? s.thumbnail.toDataURL() : '',
-        ...(thumbs && s.appIcon ? { appIcon: s.appIcon.toDataURL() } : {}),
-      }));
+      .map((s) => {
+        const display = s.id.startsWith('screen:') ? displayOf(s.display_id) : undefined;
+        return {
+          id: s.id,
+          name: s.name,
+          kind: s.id.startsWith('screen:') ? ('screen' as const) : ('window' as const),
+          thumbnail: thumbs ? s.thumbnail.toDataURL() : '',
+          ...(thumbs && s.appIcon ? { appIcon: s.appIcon.toDataURL() } : {}),
+          ...(display ? { display } : {}),
+        };
+      });
   });
   ipcMain.handle(IpcChannel.backseat.start, async (_event, argsRaw: unknown) => {
     const args = z

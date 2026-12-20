@@ -686,6 +686,9 @@ export interface BackseatSource {
   thumbnail: string;
   /** Data-URL app icon, when the platform provides one (windows only). */
   appIcon?: string;
+  /** 261220 (T742b): on a 'screen' entry, the display it is, in logical (DIP)
+   *  pixels, for the notification cover (notificationMask.ts). */
+  display?: { width: number; height: number; primary: boolean };
 }
 
 /** Descending priority. A tick preempts an in-flight turn of strictly lower
@@ -893,6 +896,12 @@ export interface BackseatTick {
    * a film", so it rides every tick.
    */
   shareLabel?: string;
+  /**
+   * 261220 (T742b): the notification corner of this whole-screen share was
+   * covered in every picture of the tick (notificationMask.ts), so the note
+   * tells the model what the grey box is.
+   */
+  notifMasked?: boolean;
   /**
    * 260925 act: set on a 'user' tick whose text came from the MICROPHONE (a
    * call), absent for typed lines. `ttsGapMs` is how long before the start of
