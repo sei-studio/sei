@@ -526,7 +526,7 @@ export const REPLY_LENGTH_REMINDER =
  * short sentences. A resumed share still gets one (RESUME_LENGTH_REMINDER).
  */
 export const START_LENGTH_REMINDER =
-  'Your hello is spoken out loud while they play, so keep it to two short sentences, under fifteen words in all, then stop.';
+  'Your hello is spoken out loud while they play, so keep it short: a few words of reaction and a short question, under fifteen words in all, then stop.';
 
 export const RESUME_LENGTH_REMINDER =
   'Your line is spoken out loud, so keep it to one short sentence, under ten words, then stop.';
@@ -981,11 +981,11 @@ export function tickNote(args: {
       // and the hello was a greeting with at most a passing thought. It now
       // shows she can see THEIR screen, in her own voice, and hands them one
       // easy thing to answer.
-      'loading screen or an inventory. Say hello in your own words and show them you can really see what ' +
-      'they have on: react to one specific thing on the screen that you can clearly make out, the way ' +
-      'your character would. Then give ' +
-      'them something easy to answer: one light question about what is on screen, their plan or how it is ' +
-      'going, that they could answer in a few words and that the screen will not answer for them. ' +
+      'loading screen or an inventory. This line is your hello, and it has two parts. First a quick ' +
+      'reaction, the way your character would react, to one specific thing on the screen that you can ' +
+      'clearly make out, so they can tell you really see what they have on. Then one light question about ' +
+      'their plan, a choice in front of them or how it is going, that they could answer in a few words and ' +
+      'that the screen will not answer for them. Ask only one thing. ' +
       'Do not describe the picture back to them and do not thank them for sharing. ' +
       'There is very little history behind this look, so keep it to what is on screen and to them. ' +
       `Do not mention this note. ${START_LENGTH_REMINDER}]`

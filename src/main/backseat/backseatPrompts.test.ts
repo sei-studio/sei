@@ -497,8 +497,8 @@ describe('the length rule on every look (261008)', () => {
     // The first look ends on its own version: a hello, still short.
     const start = tickNote({ ...base, kind: 'start' });
     expect(start.endsWith(`Do not mention this note. ${START_LENGTH_REMINDER}]`)).toBe(true);
-    // 261220: the hello carries a reaction and an easy question, so two short sentences.
-    expect(START_LENGTH_REMINDER).toMatch(/two short sentences/);
+    // 261220: the hello carries a reaction and an easy question, still short.
+    expect(START_LENGTH_REMINDER).toMatch(/a few words of reaction and a short question/);
     expect(START_LENGTH_REMINDER).not.toMatch(/[—–;]/);
     // 261009: "under twenty words" left Haiku 5.5 at a median of 30. The
     // reason (spoken over their game) plus a low number is what moved it.
@@ -563,10 +563,11 @@ describe('Haiku 5.5 tuning (261010)', () => {
   it('opens the session with a hello, even on a menu', () => {
     const n = tickNote({ ...base, kind: 'start' });
     expect(n).toContain('This look always gets a line');
-    expect(n).toContain('Say hello in your own words');
+    expect(n).toContain('This line is your hello');
     // 261220: it shows she sees their screen and gives them one easy thing to answer.
-    expect(n).toContain('react to one specific thing on the screen that you can clearly make out');
+    expect(n).toContain('one specific thing on the screen that you can clearly make out');
     expect(n).toContain('one light question');
+    expect(n).toContain('Ask only one thing');
     expect(n).not.toMatch(/[—–]/);
   });
 

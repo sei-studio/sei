@@ -1202,8 +1202,10 @@ The design and its measurements are committed at
     thought". It now reacts to one thing on THEIR screen that she can
     clearly make out, in her own voice, and hands them one light question
     they can answer in a few words (`tickNote` start branch;
-    `START_LENGTH_REMINDER` is two short sentences, under fifteen words; a
-    resumed share keeps one sentence, `RESUME_LENGTH_REMINDER`).
+    `START_LENGTH_REMINDER` asks for a few words of reaction and a short
+    question, under fifteen words, and "ask only one thing"; a resumed
+    share keeps one sentence, `RESUME_LENGTH_REMINDER`). Haiku ignores the
+    word count: openers run about 31 words against about 19 before.
   - No look told the model whether the player had ever answered. It saw a
     column of its own lines and kept asking. `talkStateNote` (pure, tested)
     rides on every look she takes on her own, built from session counts
@@ -1220,8 +1222,13 @@ The design and its measurements are committed at
   - The contract's REPEATING YOURSELF paragraph now also asks for varied
     kinds of line and not the same kind twice in a row.
   Measured on a photo-slideshow harness (store screenshots, real capture
-  and service, Haiku 5.5, held-out characters); numbers and limits in the
-  branch report, not here.
+  and service, Haiku 5.5, 7 held-out characters, 9 held-out games, 25
+  silent pairs): openers that invite a reply 12% -> 88%, same kind of line
+  back to back 44% -> 28%, nag and lines/min unchanged. Known cost: the
+  longer opener describes the first screen in detail and the next line on
+  the same screen restates it (repeat 15% -> 23%, CI [+1, +15] pp); wrong
+  details +7 pp within noise. Not measured on moving gameplay or past two
+  minutes.
 
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.
