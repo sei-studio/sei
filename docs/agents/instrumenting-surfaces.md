@@ -745,6 +745,10 @@ read). Rules in `src/main/analyticsContext.ts` (pure, tested):
   They also carry `clip_that` / `clip_fps` (the Clip That setting), `_ended`
   `clips_saved`; `backseat_perf` (phase `first_minute` / `end`) is the
   share's CPU, memory and frame-rate health (`shared/backseatPerf.ts`).
+  Game help (261220): `_ended` carries `help_lookup` (the share offered
+  search/visit), `lookup_turns`, `lookups` (client tools run), `lookup_errors`
+  and `lookup_unhonored` (a lookup asked for after the last round). Counts
+  only, never the query.
 - `summon_failed` carries `game`, and redact() also scrubs the player's own
   `mc_username` / `preferred_name` (`RedactOptions.playerNames`).
 

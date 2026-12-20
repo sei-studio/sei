@@ -1,6 +1,6 @@
 /** 261031 (T278): Watch-together `game` from the shared window title, closed list only. */
 import { describe, expect, it } from 'vitest';
-import { WATCHED_GAME_IDS, WatchedTally, classifyWatched, watchedProps } from './watchedGame';
+import { WATCHED_GAME_IDS, WatchedTally, classifyWatched, watchedGameName, watchedProps } from './watchedGame';
 
 describe('classifyWatched', () => {
   it('names well-known games from their window titles', () => {
@@ -58,5 +58,15 @@ describe('watchedProps', () => {
       watched_kind: 'game',
     });
     expect(watchedProps(null, { kind: 'video' })).toEqual({ watched_kind: 'video' });
+  });
+});
+
+describe('watchedGameName (261220)', () => {
+  it('gives every listed id a proper name, and nothing else one', () => {
+    for (const id of WATCHED_GAME_IDS) expect(watchedGameName(id)?.length ?? 0).toBeGreaterThan(1);
+    expect(watchedGameName('path_of_exile')).toBe('Path of Exile');
+    expect(watchedGameName('baldurs_gate_3')).toBe("Baldur's Gate 3");
+    expect(watchedGameName('not_a_game')).toBeNull();
+    expect(watchedGameName(null)).toBeNull();
   });
 });

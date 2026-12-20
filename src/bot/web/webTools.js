@@ -226,6 +226,22 @@ export const GAME_WIKIS = Object.freeze([
   { name: 'Overwatch Wiki', host: 'overwatch.fandom.com', articlePath: '/wiki/', apiPath: '/api.php', match: /\boverwatch\b/i },
   { name: 'Apex Legends Wiki', host: 'apexlegends.fandom.com', articlePath: '/wiki/', apiPath: '/api.php', match: /\bapex legends\b|\bapex\b.*\blegend/i },
   { name: 'Deep Rock Galactic Wiki', host: 'deeprockgalactic.wiki.gg', articlePath: '/wiki/', apiPath: '/api.php', match: /\bdeep rock\b/i },
+  // 261220 (backseat game help): the named games Backseat players share
+  // most that had no wiki here (each api.php checked to answer search). Path
+  // of Exile's wiki is behind a bot wall that refuses the app too, so it is
+  // left to the general engines.
+  { name: 'Subnautica Wiki', host: 'subnautica.fandom.com', articlePath: '/wiki/', apiPath: '/api.php', match: /\bsubnautica\b/i },
+  { name: 'Cyberpunk Wiki', host: 'cyberpunk.fandom.com', articlePath: '/wiki/', apiPath: '/api.php', match: /\bcyberpunk\b/i },
+  { name: 'Monster Hunter Wiki', host: 'monsterhunter.fandom.com', articlePath: '/wiki/', apiPath: '/api.php', match: /\bmonster hunter\b/i },
+  { name: 'Elden Ring Wiki', host: 'eldenring.fandom.com', articlePath: '/wiki/', apiPath: '/api.php', match: /\belden ring\b|\bnightreign\b/i },
+  { name: 'Dota 2 Wiki', host: 'dota2.fandom.com', articlePath: '/wiki/', apiPath: '/api.php', match: /\bdota\b/i },
+  { name: 'Valheim Wiki', host: 'valheim.fandom.com', articlePath: '/wiki/', apiPath: '/api.php', match: /\bvalheim\b/i },
+  { name: 'Dead by Daylight Wiki', host: 'deadbydaylight.fandom.com', articlePath: '/wiki/', apiPath: '/api.php', match: /\bdead ?by ?daylight\b|\bdbd\b/i },
+  { name: 'Phasmophobia Wiki', host: 'phasmophobia.fandom.com', articlePath: '/wiki/', apiPath: '/api.php', match: /\bphasmophobia\b/i },
+  { name: 'Lethal Company Wiki', host: 'lethal-company.fandom.com', articlePath: '/wiki/', apiPath: '/api.php', match: /\blethal company\b/i },
+  { name: "Baldur's Gate 3 Wiki", host: 'bg3.wiki', articlePath: '/wiki/', apiPath: '/w/api.php', match: /\bbaldur'?s gate 3\b|\bbg3\b/i },
+  { name: 'Warframe Wiki', host: 'wiki.warframe.com', articlePath: '/w/', apiPath: '/api.php', match: /\bwarframe\b/i },
+  { name: 'Marvel Rivals Wiki', host: 'marvelrivals.fandom.com', articlePath: '/wiki/', apiPath: '/api.php', match: /\bmarvel rivals\b/i },
   { name: 'Wikipedia', host: 'en.wikipedia.org', articlePath: '/wiki/', apiPath: '/w/api.php', match: null },
 ])
 

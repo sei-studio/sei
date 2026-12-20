@@ -234,8 +234,9 @@ describe('backseat control() wiring', () => {
     h.replies.push({ text: 'ok', control: { goal: 'turn on dark mode', request: 'turn on dark mode' } });
     await tick('user', 'turn on dark mode');
     await tick('jolt');
-    expect(toolNames(0)).toEqual(['remember']);
-    expect(toolNames(1)).toEqual(['remember']);
+    // 261220: a whole screen may be a game, so it gets the lookup (gameHelp.ts).
+    expect(toolNames(0)).toEqual(['remember', 'search', 'visit']);
+    expect(toolNames(1)).toEqual(['remember', 'search', 'visit']);
     expect(h.starts).toHaveLength(0);
     expect(h.said).toEqual(['ok', 'ok']);
   });

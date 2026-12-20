@@ -86,7 +86,9 @@ import {
 } from './backseatPrompts';
 import { resolveGameContext } from './games';
 import type { BackseatGameDef, BackseatGameInfo, BackseatGameSelection } from '../../shared/backseatGames';
-import { isWebTool, webToolsFor, replyTextOf, mergeFollowUpContent } from '../../bot/web/webTools.js';
+import { isWebTool, replyTextOf } from '../../bot/web/webTools.js';
+import { runWebLookup } from './webLookup';
+import { backseatExtraStable, backseatWebTools, shareHelpFor, type ShareHelpContext } from './gameHelp';
 import { getChatWebSession, resolveWebSearchSettings } from '../llm/webSearchSettings';
 import type { LlmMessage, LlmProvider, LlmResult, LlmToolDef } from '../llm/types';
 import { createBackseatLog, NULL_BACKSEAT_LOG, type BackseatLog } from './backseatLog';
@@ -134,22 +136,24 @@ const TOOLS_BASE_CLIPS = [SAVE_CLIP_TOOL, REMEMBER_TOOL];
 const TOOLS_WITH_CONTROL_CLIPS = [SAVE_CLIP_TOOL, REMEMBER_TOOL, CONTROL_TOOL];
 
 /**
- * 260929: a session started from a backseat GAME tile (Roblox) also offers
- * web search, so "how do I get to the second sea" can be answered. The same
- * pair chat uses (webToolsFor): Anthropic's server-side web_search + visit on
- * an Anthropic backend, our search() + visit() elsewhere. Only game sessions:
- * the tool array is fixed per session (it heads the cached prefix) and an
- * ordinary share keeps exactly the array it had. Flip this to false to ship
- * the game tiles without search if it measurably costs lines (see "Attaching
- * TOOLS suppresses speech" in CLAUDE.md).
+ * 260929: a session started from a backseat GAME tile (Roblox) offered web
+ * search, so "how do I get to the second sea" could be answered.
+ * 261220 (gameHelp.ts): every share that could be a game offers it now, a
+ * tile, a window title on the watchedGame list, an unlisted window or a whole
+ * screen; a video or browser share keeps exactly the array it had. And it is
+ * always our client search() + visit() (backseatWebTools), on every backend:
+ * Anthropic's server web_search is billed per search and pours thousands of
+ * result tokens into a look that already carries the frames
+ * (docs/agents/backseat.md, "Game help"). The tool array is fixed
+ * per session (it heads the cached prefix). Flip this to false to ship
+ * without lookups if they measurably cost lines (see "Attaching TOOLS
+ * suppresses speech" in docs/agents/backseat.md).
  */
 export const GAME_SESSION_WEB_SEARCH = true;
 
-/** The tool array for one turn of a session. Stable for the session: the
- *  provider kind only changes if the player switches backends mid-share. */
+/** The tool array for one turn of a session. Stable for the session. */
 export function sessionTools(
-  s: Pick<Session, 'controlOffered' | 'game'> & { clipsOffered?: boolean },
-  llmKind: string,
+  s: Pick<Session, 'controlOffered' | 'help'> & { clipsOffered?: boolean },
 ): LlmToolDef[] {
   const base = (
     s.clipsOffered
@@ -160,8 +164,8 @@ export function sessionTools(
         ? TOOLS_WITH_CONTROL
         : TOOLS_BASE
   ) as LlmToolDef[];
-  if (!s.game || !GAME_SESSION_WEB_SEARCH) return base;
-  return [...base, ...(webToolsFor({ serverWebSearch: llmKind === 'anthropic' }) as LlmToolDef[])];
+  if (!s.help.canLookUp || !GAME_SESSION_WEB_SEARCH) return base;
+  return [...base, ...(backseatWebTools() as LlmToolDef[])];
 }
 
 export interface BackseatDeps {
@@ -291,6 +295,13 @@ interface Session {
    * for the session, so its prompt block never moves the cached prefix.
    */
   game: { def: BackseatGameDef; game: BackseatGameInfo | null } | null;
+  /** 261220 (gameHelp.ts): whether this share offers lookups, and the game its
+   *  starting window title names. Fixed for the session, like the tool array. */
+  help: ShareHelpContext;
+  /** 261220 (backseat_ended): turns that looked something up, the client
+   *  lookups run, the ones that failed, and lookups asked for after the last
+   *  allowed round (not run). Shape only. */
+  lookupStats: { turns: number; tools: number; errors: number; unhonored: number };
   /** 261023 (backseat_ended): model turns that failed, and the last one's
    *  error class (surfaceErrorClass). */
   failedTurns: number;
@@ -467,6 +478,8 @@ export async function startBackseat(
     creditWallReported: false,
     byokQuotaReported: false,
     game,
+    help: shareHelpFor(sourceName, { tile: !!game }),
+    lookupStats: { turns: 0, tools: 0, errors: 0, unhonored: 0 },
     failedTurns: 0,
     lastErrorClass: null,
     firstLineAt: null,
@@ -658,6 +671,12 @@ async function endBackseatSession(
         clip_that: s.clipsOffered,
         ...(s.clipFps !== null ? { clip_fps: s.clipFps } : {}),
         clips_saved: s.clipsSaved,
+        // 261220 (gameHelp.ts): lookups offered on this share, and how they went.
+        help_lookup: s.help.canLookUp,
+        lookup_turns: s.lookupStats.turns,
+        lookups: s.lookupStats.tools,
+        lookup_errors: s.lookupStats.errors,
+        lookup_unhonored: s.lookupStats.unhonored,
         ...(s.lastErrorClass ? { last_error_class: s.lastErrorClass } : {}),
         ...(opts.extraProps ?? {}),
       });
@@ -1201,16 +1220,11 @@ function onByokQuota(s: Session, err: unknown, fromUser: boolean): void {
 
 /**
  * 260929: the bounded web follow-up for a game session, modelled on chat's
- * followUpWebTools. Backseat turns are single-shot, so a client search()/
- * visit() the model asked for, or a server-side search that stopped with
- * pause_turn, gets ONE more call with the results and no further lookups
- * (a follow-up that asks for another is not honored). Any other tool_use in
- * the first response (remember, save_clip, control) gets a plain "ok" result
- * so the request is well-formed, and stays in the returned content so the
- * caller still honors it. The first response's text is the line before the
- * lookup ("let me check"): it goes to `onLead` BEFORE the lookup runs, so the
- * player hears it during the wait, and the returned content leaves it out so
- * it is not spoken twice. Everything else returns `res` as is.
+ * followUpWebTools. 261220: the loop itself is runWebLookup (webLookup.ts),
+ * up to LOOKUP_ROUNDS follow-ups, the last one told to answer. A lookup's lead
+ * line ("let me check") goes to `onLead` before the lookup runs; the returned
+ * content leaves it out so it is not spoken twice. Everything else returns
+ * `res` as is.
  */
 async function followUpWebLookup(p: {
   s: Session;
@@ -1223,62 +1237,44 @@ async function followUpWebLookup(p: {
   /** Speak the first response's text now, before the client lookup runs. */
   onLead: (text: string) => void;
 }): Promise<LlmResult> {
-  const { res, s } = p;
-  const webUses = res.content.filter(
-    (b): b is Anthropic.Messages.ToolUseBlock => b.type === 'tool_use' && isWebTool(b.name),
-  );
-  const paused = res.stopReason === 'pause_turn';
-  if (!webUses.length && !paused) return res;
-  const messages: LlmMessage[] = [...p.messages, { role: 'assistant', content: res.content }];
-  if (webUses.length) {
-    const leadText = replyTextOf(res.content, '\n');
-    if (leadText) p.onLead(leadText);
-    const ws = getChatWebSession(s.characterId, resolveWebSearchSettings(await loadConfig()));
-    ws.beginTurn();
-    const results: Anthropic.Messages.ToolResultBlockParam[] = [];
-    for (const b of res.content) {
-      if (b.type !== 'tool_use') continue;
-      if (!isWebTool(b.name)) {
-        results.push({ type: 'tool_result', tool_use_id: b.id, content: 'ok' });
-        continue;
+  const { s } = p;
+  let ws: ReturnType<typeof getChatWebSession> | null = null;
+  const out = await runWebLookup<LlmResult>({
+    res: p.res,
+    messages: p.messages,
+    call: (messages) =>
+      p.llm.call({
+        maxTokens: 400,
+        system: p.system,
+        tools: p.tools,
+        messages: messages as LlmMessage[],
+        timeoutMs: CHAT_TIMEOUT_MS,
+        signal: p.ctrl.signal,
+      }),
+    runTool: async (name, input) => {
+      if (!ws) {
+        ws = getChatWebSession(s.characterId, resolveWebSearchSettings(await loadConfig()));
+        ws.beginTurn();
       }
+      s.lookupStats.tools += 1;
       try {
-        const r = await ws.runTool(b.name, (b.input ?? {}) as Record<string, unknown>, { signal: p.ctrl.signal });
-        results.push({ type: 'tool_result', tool_use_id: b.id, content: r.content, ...(r.is_error ? { is_error: true } : {}) });
-        slog(s, `${b.name}: ${r.is_error ? 'error' : `${r.content.length} chars`}`);
+        const r = await ws.runTool(name, input, { signal: p.ctrl.signal });
+        if (r.is_error) s.lookupStats.errors += 1;
+        return r;
       } catch (err) {
-        if (p.ctrl.signal.aborted) throw err;
-        slog(s, `${b.name} failed: ${(err as Error).message}`, true);
-        results.push({
-          type: 'tool_result',
-          tool_use_id: b.id,
-          content: `${b.name} failed. Tell the player you could not look it up right now.`,
-          is_error: true,
-        });
+        if (!p.ctrl.signal.aborted) s.lookupStats.errors += 1;
+        throw err;
       }
-    }
-    messages.push({ role: 'user', content: results });
-  } else {
-    slog(s, 'web search paused the turn; resuming once');
-  }
-  const next = await p.llm.call({
-    maxTokens: 400,
-    system: p.system,
-    tools: p.tools,
-    messages,
-    timeoutMs: CHAT_TIMEOUT_MS,
-    signal: p.ctrl.signal,
+    },
+    onLead: p.onLead,
+    log: (msg, warn) => slog(s, msg, warn),
+    isAborted: () => p.ctrl.signal.aborted,
   });
-  // Client lookup: the first response's text was already spoken through
-  // onLead, so only its non-web tool calls stay (the caller still honors
-  // them). A resumed server search keeps the whole first response: its text
-  // before the search was spoken while streaming, and runTurn skips exactly
-  // that part (textAfterLead).
-  const first = webUses.length
-    ? res.content.filter((b) => b.type === 'tool_use' && !isWebTool(b.name))
-    : res.content;
-  const content = mergeFollowUpContent(first, next.content) as typeof next.content;
-  return { ...next, content, text: replyTextOf(content, '\n') };
+  if (!out.rounds) return p.res;
+  s.lookupStats.turns += 1;
+  s.lookupStats.unhonored += out.unhonored;
+  const content = out.content as unknown as LlmResult['content'];
+  return { ...out.res, content, text: replyTextOf(content, '\n') };
 }
 
 /**
@@ -1314,7 +1310,7 @@ async function runTurn(
 
   const voiceCall = requireDeps().isCallActive?.(s.characterId) === true;
   const llm = await buildLlmProvider();
-  const tools = sessionTools(s, llm.kind);
+  const tools = sessionTools(s);
   const system = buildSystemBlocks({
     persona: character.persona,
     name: character.name,
@@ -1353,11 +1349,15 @@ async function runTurn(
     // explanation and the register are written once and read every tick.
     // 260929: a game tile's block (knowledge + the picked experience) rides
     // with it; fixed for the session, so it never moves the prefix.
-    extraStable: s.game
-      ? `${BACKSEAT_CONTRACT}\n\n${renderBackseatGameBlock(s.game.def, s.game.game, {
-          canSearch: tools.some((t) => isWebTool(t.name) || t.name === 'web_search'),
-        })}`
-      : BACKSEAT_CONTRACT,
+    // 261220: then the game help block (gameHelp.ts) on every share that
+    // could be a game, which also says how to look things up; the tile block
+    // no longer carries its own copy of that.
+    extraStable: backseatExtraStable({
+      contract: BACKSEAT_CONTRACT,
+      sourceName: s.state.sourceName,
+      tileBlock: s.game ? renderBackseatGameBlock(s.game.def, s.game.game, { canSearch: false }) : null,
+      canSearch: tools.some((t) => isWebTool(t.name)),
+    }),
   } as Parameters<typeof buildSystemBlocks>[0]);
 
   // Verbatim window, anchored rather than sliding (see Session.historyAnchor).
@@ -1468,16 +1468,19 @@ async function runTurn(
   let leadSpoken = false;
   let leadEmit: Promise<void> = Promise.resolve();
   const speakLead = (text: string, blocks: ReadonlyArray<{ type: string; name?: string }>): void => {
-    if (leadSpoken || ctrl.signal.aborted || s.inflight !== ctrl) return;
+    // 261220: a turn may look up twice (webLookup.ts), so a second lead
+    // ("the search was thin, opening the wiki") follows the first in order.
+    if (ctrl.signal.aborted || s.inflight !== ctrl) return;
     const rememberCalled = blocks.some((b) => b.type === 'tool_use' && b.name === 'remember');
     const parts = spokenParts(s, tick.kind, stripDashes(text), punctuation, rememberCalled);
     if (!parts.length) return;
+    if (!leadSpoken && tick.kind !== 'user') s.unansweredLines += 1;
     leadSpoken = true;
     s.lastSpokeAt = Date.now();
     s.lastLineKind = spokenLineKind(tick);
-    if (tick.kind !== 'user') s.unansweredLines += 1;
     slog(s, `turn ${tick.kind}: said ${parts.length} line(s) before the lookup`);
-    leadEmit = emitCompanionLines(s, parts, voiceCall, null, undefined, { turnTag, ambientCapturedAt, kind: spokenLineKind(tick), cutIn: cutsIn(tick) });
+    const opts = { turnTag, ambientCapturedAt, kind: spokenLineKind(tick), cutIn: cutsIn(tick) };
+    leadEmit = leadEmit.then(() => emitCompanionLines(s, parts, voiceCall, null, undefined, opts));
   };
   const streamed: Anthropic.Messages.ContentBlock[] = [];
   const webSearchOffered = tools.some((t) => t.name === 'web_search');

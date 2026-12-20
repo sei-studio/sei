@@ -400,6 +400,48 @@ The design and its measurements are committed at
   (never the typed search), and `backseat_started/_ended` carry `game`.
   Verify with `?dashshot=roblox&part=picker|intro|pick|share` (+`&lang=zh`) or
   `scripts/roblox-backseat-shots.ts`.
+- **Game help on every share that could be a game (261220, `gameHelp.ts`,
+  `webLookup.ts`).** Before this only a game tile could look anything up, so
+  a share of Path of Exile, Minecraft, Subnautica or Monster Hunter (most
+  Backseat time is ordinary shares) answered "what is it weak to" from the
+  model's memory, and nothing told it what to do when it did not know. In
+  eval transcripts it stated wrong recipes and places with confidence, and
+  sometimes said "I'll look it up" with nothing to look it up with. Now:
+  - `shareHelpFor(sourceName, {tile})` decides once per session: a tile, a
+    title on the watchedGame list, an unlisted window or a whole screen gets
+    our client `search()` + `visit()` (`backseatWebTools`, on EVERY backend,
+    never Anthropic's server web_search, which is billed per search and pours
+    thousands of result tokens into a look that already carries the frames).
+    A video or browser share keeps its old tool array and contract exactly.
+  - `renderGameHelpBlock` follows the contract (and a tile's own block, which
+    is rendered with `canSearch: false` so lookups are explained once): the
+    game's proper name from the closed list (`watchedGameName`, never the raw
+    title), give the real answer (item, place, number, steps), search when
+    not sure or when it changes with patches, say only what it knows or
+    found, and say it is not sure instead of filling the gap. One tip unasked
+    only after watching the same failure two or three times, once per spot.
+    The contract's "never a coach" wins over a softer wording: with "you can
+    offer it" the eval had no tips at all over repeated deaths, and the
+    current wording still gave only one vague tip over two death loops (no
+    tips on calm sessions either). Treat the tip as unproven.
+  - `runWebLookup` gives a turn up to `LOOKUP_ROUNDS` (2) follow-ups. With
+    one, about half the answers that searched asked to visit() the page in
+    the follow-up, which was not honored, and the turn ended on "let me read
+    the wiki page" with nothing after it. The last round's results carry
+    `LAST_LOOKUP_NOTE` so the final call answers or says it could not find
+    it. Every lead line ("let me check", "opening the wiki") is spoken before
+    its lookup runs (`speakLead` chains them).
+  - `GAME_WIKIS` (webTools.js) gained the wikis for the named games players
+    share most that answer their MediaWiki API (Subnautica, Cyberpunk,
+    Monster Hunter, Elden Ring, Dota 2, BG3, Warframe, ...). The Path of
+    Exile wiki is behind a bot wall, so PoE questions depend on the general
+    engines and often come back empty: the model then says it could not
+    check, which is the intended failure.
+  - Analytics: `backseat_ended` `help_lookup`, `lookup_turns`, `lookups`,
+    `lookup_errors`, `lookup_unhonored` (instrumenting-surfaces.md).
+  - Haiku sometimes emits a `search` tool_use on a share that offers no
+    search tool; `runWebLookup` runs any web tool_use it gets, as the old
+    follow-up did. Keep that in mind before reading "no lookups" logs.
 - **Suggest a game says when a game already works (261109, T379).** Players
   kept sending "roblox" through the picker's Suggest-a-game form, one row
   under the Roblox tile (PostHog: 2 of the 3 found the tile within a minute

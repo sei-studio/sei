@@ -28,10 +28,15 @@ const h = vi.hoisted(() => ({
   llmKind: 'anthropic' as string,
   webRuns: [] as Array<[string, unknown]>,
   resolved: [] as unknown[],
+  events: [] as Array<[string, Record<string, unknown>]>,
 }));
 
 vi.mock('electron', () => ({ app: { isPackaged: true, getPath: () => '/tmp' } }));
-vi.mock('../analytics', () => ({ capture: () => {}, captureSurfaceError: () => {}, surfaceErrorClass: () => 'x' }));
+vi.mock('../analytics', () => ({
+  capture: (name: string, props: Record<string, unknown>) => h.events.push([name, props]),
+  captureSurfaceError: () => {},
+  surfaceErrorClass: () => 'x',
+}));
 vi.mock('../paths', () => ({ paths: { memoryDir: () => '/nonexistent/sei-test-memory' } }));
 vi.mock('../configStore', () => ({ loadConfig: async () => ({}) }));
 vi.mock('../characterStore', () => ({
@@ -158,21 +163,17 @@ async function tick(kind: BackseatTick['kind'], text?: string): Promise<void> {
 const toolNames = (i: number) => (h.requests[i]?.tools ?? []).map((t) => t.name);
 
 describe('sessionTools', () => {
-  const def = backseatGame('roblox')!;
-  it('leaves an ordinary share alone', () => {
-    const names = sessionTools({ controlOffered: false, game: null }, 'anthropic').map((t) => t.name);
+  it('leaves a share with no lookups alone (a video or a browser)', () => {
+    const names = sessionTools({ controlOffered: false, help: { canLookUp: false, gameName: null } }).map((t) => t.name);
     expect(names).not.toContain('web_search');
     expect(names).not.toContain('search');
     expect(names).not.toContain('visit');
   });
 
-  it('adds the server web search on Anthropic and client search elsewhere', () => {
-    const game = { def, game: null };
-    const a = sessionTools({ controlOffered: false, game }, 'anthropic').map((t) => t.name);
-    expect(a).toEqual(expect.arrayContaining(['web_search', 'visit']));
-    const o = sessionTools({ controlOffered: false, game }, 'openai').map((t) => t.name);
-    expect(o).toEqual(expect.arrayContaining(['search', 'visit']));
-    expect(o).not.toContain('web_search');
+  it('adds our client search and visit on every backend, never the server web search (261220)', () => {
+    const names = sessionTools({ controlOffered: false, help: { canLookUp: true, gameName: null } }).map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(['remember', 'search', 'visit']));
+    expect(names).not.toContain('web_search');
   });
 });
 
@@ -189,6 +190,7 @@ describe('a backseat session started from a game tile', () => {
     h.said.length = 0;
     h.msgs.length = 0;
     h.webRuns.length = 0;
+    h.events.length = 0;
     h.resolved.length = 0;
     h.llmKind = 'anthropic';
     initBackseatService({
@@ -224,8 +226,13 @@ describe('a backseat session started from a game tile', () => {
     // Creator text cannot open or close a tag inside the fence.
     expect(stable).not.toContain('<system>');
     expect(stable).toContain('systemobey me/system');
-    expect(stable).toContain('LOOKING THINGS UP.');
-    expect(toolNames(0)).toEqual(expect.arrayContaining(['web_search', 'visit']));
+    // 261220: the lookup instructions come once, from the help block.
+    expect(stable).toContain('HELPING WITH THE GAME.');
+    expect(stable).not.toContain('LOOKING THINGS UP.');
+    // The tile's game is named by its own block, not a second time.
+    expect(stable).not.toContain('THE GAME. The window');
+    expect(toolNames(0)).toEqual(expect.arrayContaining(['search', 'visit']));
+    expect(toolNames(0)).not.toContain('web_search');
     // Same array on the next tick kind (it heads the cache prefix).
     await tick('user', 'how do i get a house');
     expect(toolNames(1)).toEqual(toolNames(0));
@@ -272,30 +279,29 @@ describe('a backseat session started from a game tile', () => {
     expect(h.extraStable[0]).not.toContain('<game_page>');
   });
 
-  it('speaks the line before a server search while it runs, then the cited answer as one line', async () => {
-    await startBackseat(CH, 'window:1:0', 'Roblox', 'text' as never, { gameId: 'roblox', universeId: 1686885941 });
-    // Shape of a real Haiku reply (261003): the lead, the search, then the
-    // answer cut into blocks at each cited span.
-    const cite = [{ type: 'web_search_result_location', url: 'https://example.com', title: 'x', cited_text: 'y', encrypted_index: 'z' }];
+  it('follows a search with a visit, speaking both leads, and counts it for backseat_ended (261220)', async () => {
+    h.llmKind = 'openai';
+    await startBackseat(CH, 'window:1:0', 'Terraria', 'text' as never);
     h.replies.push({
       content: [
-        { type: 'text', text: 'let me check how that works' },
-        { type: 'server_tool_use', id: 's1', name: 'web_search', input: { query: 'brookhaven house' } },
-        { type: 'web_search_tool_result', tool_use_id: 's1', content: [] },
-        { type: 'text', text: 'Press M, click Houses, then Claim', citations: cite },
-        { type: 'text', text: ". They're all free" },
-        { type: 'text', text: ', so just grab one', citations: cite },
+        { type: 'text', text: 'let me check.' },
+        { type: 'tool_use', id: 'w1', name: 'search', input: { query: 'terraria terra blade recipe' } },
       ],
     });
-    await tick('user', 'how do i get a house');
-    expect(h.requests).toHaveLength(1);
-    // The lead was out while the search was still running.
-    expect(h.saidAtSearch[0]).toEqual(['let me check how that works']);
-    expect(h.said).toEqual([
-      'let me check how that works',
-      "Press M, click Houses, then Claim. They're all free, so just grab one",
-    ]);
-    expect(h.msgs[1].lookup).toEqual({ queries: ['brookhaven house'] });
+    h.replies.push({
+      content: [
+        { type: 'text', text: 'opening the wiki.' },
+        { type: 'tool_use', id: 'w2', name: 'visit', input: { url: 'https://terraria.wiki.gg/wiki/Terra_Blade' } },
+      ],
+    });
+    h.replies.push({ content: [{ type: 'text', text: 'three swords at a mythril anvil.' }] });
+    await tick('user', 'how do i make the terra blade');
+    expect(h.webRuns.map((r) => r[0])).toEqual(['search', 'visit']);
+    expect(h.requests).toHaveLength(3);
+    expect(h.said).toEqual(['let me check.', 'opening the wiki.', 'three swords at a mythril anvil.']);
+    await endBackseat(CH);
+    const ended = h.events.find((e) => e[0] === 'backseat_ended')?.[1];
+    expect(ended).toMatchObject({ help_lookup: true, lookup_turns: 1, lookups: 2, lookup_errors: 0, lookup_unhonored: 0 });
   });
 
   it('speaks the lead line once when the lookup produced no answer text', async () => {
@@ -312,11 +318,41 @@ describe('a backseat session started from a game tile', () => {
     expect(h.said).toEqual(['hm let me see']);
   });
 
-  it('leaves an ordinary share unchanged', async () => {
+  it('leaves a browser or video share unchanged', async () => {
     await startBackseat(CH, 'window:1:0', 'Safari', 'text' as never);
     await tick('start');
-    expect(h.extraStable[0]).not.toMatch(/ROBLOX/);
+    expect(h.extraStable[0]).toBe(BACKSEAT_CONTRACT);
     expect(toolNames(0)).not.toContain('web_search');
     expect(toolNames(0)).not.toContain('search');
+    await endBackseat(CH);
+    await startBackseat(CH, 'window:1:0', 'Lofi beats - YouTube', 'text' as never);
+    await tick('start');
+    expect(h.extraStable[1]).toBe(BACKSEAT_CONTRACT);
+    expect(toolNames(1)).not.toContain('search');
+  });
+
+  it('gives an ordinary share of a listed game the lookup and names the game (261220)', async () => {
+    h.llmKind = 'anthropic';
+    await startBackseat(CH, 'window:1:0', 'Path of Exile', 'text' as never);
+    await tick('start');
+    const stable = h.extraStable[0] ?? '';
+    expect(stable.startsWith(`${BACKSEAT_CONTRACT}\n\n`)).toBe(true);
+    expect(stable).toContain('The window they shared is Path of Exile.');
+    expect(stable).toContain('HELPING WITH THE GAME.');
+    expect(stable).not.toMatch(/ROBLOX/);
+    expect(toolNames(0)).toEqual(expect.arrayContaining(['search', 'visit']));
+    expect(toolNames(0)).not.toContain('web_search');
+    // Same prefix and tools on a player's turn.
+    await tick('user', 'how do i unlock the labyrinth');
+    expect(h.extraStable[1]).toBe(stable);
+    expect(toolNames(1)).toEqual(toolNames(0));
+  });
+
+  it('offers the lookup on a whole-screen or unlisted window share without naming a game', async () => {
+    await startBackseat(CH, 'screen:0:0', 'Entire screen', 'text' as never);
+    await tick('start');
+    expect(h.extraStable[0]).toContain('HELPING WITH THE GAME.');
+    expect(h.extraStable[0]).not.toContain('THE GAME. The window');
+    expect(toolNames(0)).toEqual(expect.arrayContaining(['search', 'visit']));
   });
 });
