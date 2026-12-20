@@ -318,6 +318,28 @@ The design and its measurements are committed at
   whole prefix. Same trick as the Minecraft brain's `cachedSystemBlocks`
   identity: a breakpoint is worth exactly whether the bytes above it are
   byte-identical next time.
+- **Session notes keep a long share consistent (261220, `sessionNotes.ts`).**
+  The verbatim window is 12 rows and re-anchors once it passes 24, so on a
+  10-minute share a bet the player mentioned at minute 1 is simply gone by
+  minute 8: she then said "you have not told me" or invented a different
+  answer, and renamed things she had named before. Rows are not lost any more
+  when the window re-anchors: `evictRows` moves this share's evicted rows into
+  `Session.notes`, the player's rows are kept VERBATIM (`said`; a summarizer
+  rewording them flipped a bet's meaning in a probe), and one text-only call
+  (`foldSessionNotes`, one at a time, failure keeps the rows pending) folds
+  the rest into short Names (her guesses marked) / Happened / Already said
+  notes. Window titles form a deterministic timeline (`noteScene`). The block
+  sits at the head of the message window, inside the cached prefix, so it only
+  costs a cache write when it changes; the tail gains "This is minute N of the
+  screen share." The block says the screen right now wins over the notes (new
+  game, new place, death, a wrong earlier guess), which is the self-correction
+  path; nothing is shown on a short single-title share. Notes carry over a
+  resumed share. `backseat_ended` reports `notes_folds`, `notes_fold_failed`,
+  `notes_max_chars`. Measured on a simulated 10-minute two-game harness
+  (store screenshots, Haiku 5.5): recall of what the player said earlier went
+  from about a third to nearly all, the old-game confusion after a switch did
+  not rise. NOT measured: real capture, voice timing, real deaths/new areas,
+  other models, non-English shares.
 - **The player's typed line is real conversation (260728).** `handleTick`
   persists a user tick's text to the shared chat thread, and `runTurn` drops
   that just-appended tail from history because the canonical copy goes inline

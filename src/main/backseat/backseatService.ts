@@ -55,6 +55,16 @@ import {
 import { countsTowardEventCap, coveredByLine, cutsIn, eventCapClass, isBigEvent, isEventTick, pruneEventLines, speakGapVerdict, spokenLineKind } from './eventGate';
 import { createFrameAges, frameAgeProps, noteFrameAge, type FrameAges } from './frameAge';
 import { splitTrailingSilence } from './silenceTail';
+import {
+  createSessionNotes,
+  evictRows,
+  noteScene,
+  prependSessionNotes,
+  runSessionFold,
+  sessionNotesBlock,
+  shareMinuteNote,
+  type SessionNotes,
+} from './sessionNotes';
 import { paths } from '../paths';
 import { loadConfig } from '../configStore';
 import { getCharacter } from '../characterStore';
@@ -299,6 +309,14 @@ interface Session {
   firstLineAt: number | null;
   /** 261031 (T278): what the share showed, by window title, for the analytics `game`. */
   watched: WatchedTally;
+  /**
+   * 261220: running notes for this share (sessionNotes.ts): the window-title
+   * timeline plus a folded summary of the rows that left the verbatim window.
+   * Carried over a resumed share, which is the same sitting.
+   */
+  notes: SessionNotes;
+  /** 261220: session-note folds this share, by outcome (backseat_ended). */
+  notesStats: { folds: number; failed: number; maxChars: number };
   /** 261023: ms between this character's previous share ending and this one
    *  starting, when that share had her talking and ended under
    *  RESUME_WINDOW_MS ago. Set = the opening look is a resume, not a hello. */
@@ -317,7 +335,10 @@ let deps: BackseatDeps | null = null;
  * days to 261023 started within 30 s of the previous one ending, with no way
  * to tell a lost window from a source switch). Kept in memory only.
  */
-const lastEnded = new Map<string, { at: number; reason: string; spoke: boolean; unansweredLines?: number }>();
+const lastEnded = new Map<
+  string,
+  { at: number; reason: string; spoke: boolean; unansweredLines?: number; notes?: SessionNotes }
+>();
 /** A start this soon after an end is reported as a restart. */
 const RESTART_WINDOW_MS = 10 * 60_000;
 /** A start this soon after a share she spoke in opens without a new hello. */
@@ -476,10 +497,16 @@ export async function startBackseat(
     eventStats: { ticks: 0, busy: 0, refused: 0, spoke: 0, followUps: 0, followUpLines: 0 },
     frameAges: createFrameAges(),
     watched: new WatchedTally(),
+    notes: createSessionNotes(Date.now()),
+    notesStats: { folds: 0, failed: 0, maxChars: 0 },
   };
   // A resumed share is the same sitting: a player who was not answering
   // before the window came back is still not answering.
   if (s.resumedAfterMs !== null) s.unansweredLines = lastEnded.get(characterId)?.unansweredLines ?? 0;
+  // 261220: and what was said and seen in it still counts.
+  const carried = s.resumedAfterMs !== null ? lastEnded.get(characterId)?.notes : undefined;
+  if (carried) s.notes = { ...carried, folding: false };
+  noteScene(s.notes, sourceName, Date.now());
   s.watched.note(sourceName);
   if (!startGuard.stillValid()) {
     void log.close().catch(() => {});
@@ -614,6 +641,7 @@ async function endBackseatSession(
     reason,
     spoke: s.firstLineAt !== null || s.resumedAfterMs !== null,
     unansweredLines: s.unansweredLines,
+    notes: s.notes,
   });
   slog(
     s,
@@ -658,6 +686,11 @@ async function endBackseatSession(
         clip_that: s.clipsOffered,
         ...(s.clipFps !== null ? { clip_fps: s.clipFps } : {}),
         clips_saved: s.clipsSaved,
+        // 261220: session notes (sessionNotes.ts). folds = landed, failed =
+        // errors or empty; chars = the largest block a look carried.
+        notes_folds: s.notesStats.folds,
+        notes_fold_failed: s.notesStats.failed,
+        notes_max_chars: s.notesStats.maxChars,
         ...(s.lastErrorClass ? { last_error_class: s.lastErrorClass } : {}),
         ...(opts.extraProps ?? {}),
       });
@@ -910,7 +943,10 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
   if (s.state.phase === 'ended') return 'dropped';
   // 261031: every tick's window title counts toward what the session showed,
   // even one dropped below (the title is what was on screen either way).
-  if (s.state.phase !== 'paused') s.watched.note(tick.shareLabel);
+  if (s.state.phase !== 'paused') {
+    s.watched.note(tick.shareLabel);
+    noteScene(s.notes, tick.shareLabel, receivedAt);
+  }
   // Paused holds everything, including user ticks: the overlay's chat input is
   // disabled while paused, so a user tick arriving here is a race with the
   // button, and honoring it would speak right after the player asked for quiet.
@@ -1291,6 +1327,31 @@ function textAfterLead(content: LlmResult['content'], leadSpoken: boolean): stri
   return replyTextOf(at >= 0 ? content.slice(at) : content, '\n');
 }
 
+/**
+ * 261220: fold the rows that left the window into the session notes, in the
+ * background (sessionNotes.ts). One text-only call; a failure leaves the rows
+ * pending, where the next look still shows them verbatim. A row that arrives
+ * while it runs is folded by the next re-anchor.
+ */
+async function foldSessionNotes(s: Session, name: string, playerName: string): Promise<void> {
+  if (!sessionLive(s)) return;
+  const pending = s.notes.pending.length;
+  const changed = await runSessionFold(s.notes, { name, playerName }, async (req) => {
+    const llm = await buildLlmProvider();
+    const res = await llm.call({
+      maxTokens: req.maxTokens,
+      system: req.system,
+      messages: [{ role: 'user', content: req.user }],
+      timeoutMs: CHAT_TIMEOUT_MS,
+      maxRetries: 0,
+    });
+    return { text: replyTextOf(res.content, '\n'), cutOff: res.stopReason === 'max_tokens' };
+  });
+  if (changed) s.notesStats.folds++;
+  else s.notesStats.failed++;
+  slog(s, `session notes: fold of ${pending} row(s) ${changed ? 'landed' : 'failed, rows stay verbatim'}`, !changed);
+}
+
 async function runTurn(
   s: Session,
   tick: BackseatTick,
@@ -1366,6 +1427,11 @@ async function runTurn(
   // doubled costs one miss per RECENT_CAP lines instead of one per line.
   if (s.historyAnchor < 0 || history.length - s.historyAnchor > RECENT_CAP * 2) {
     s.historyAnchor = Math.max(0, history.length - RECENT_CAP);
+    // 261220: this share's rows that just left the window go to the session
+    // notes (rows taken before, and rows from before the share, are skipped).
+    if (evictRows(s.notes, history.slice(0, s.historyAnchor)) > 0) {
+      void foldSessionNotes(s, character.name, config.preferred_name ?? '');
+    }
   }
   // On a user tick the player's line was just persisted (handleTick), so it is
   // also the tail of `history`; drop that copy — the canonical one goes inline
@@ -1382,6 +1448,12 @@ async function runTurn(
   // message), that block changed every tick and the transcript was re-written
   // to cache on every look without ever being read back (see toMessages).
   const messages = toMessages(recent, { appendOnly: true });
+  // 261220: the share's running notes lead the window, inside the cached
+  // prefix. They change only on a re-anchor, a fold landing or a title change.
+  const notesBlock = sessionNotesBlock(s.notes, config.preferred_name ?? '');
+  const notesInHistory = messages.length > 0 && !!notesBlock;
+  if (notesBlock.length > s.notesStats.maxChars) s.notesStats.maxChars = notesBlock.length;
+  if (notesInHistory) prependSessionNotes(messages, notesBlock);
   // Prompt caching (260801), and the reason this is NOT markLastMessageCached.
   // buildSystemBlocks already spent three of Anthropic's four breakpoints. The
   // fourth belongs HERE, at the end of the history, not on the message below:
@@ -1440,12 +1512,15 @@ async function runTurn(
   // 261213d: the player's, event and opening looks carry it (idle ones do not).
   const nowImage = tick.gridNow && tick.kind !== 'idle' ? tick.gridNow : null;
   const content: unknown[] = [
+    ...(notesBlock && !notesInHistory ? [{ type: 'text', text: notesBlock }] : []),
     ...(prev ? [image(strip(prev.data))] : []),
     ...(tick.grid ? [image(strip(tick.grid))] : []),
     ...(nowImage ? [{ type: 'text', text: 'Their screen right now:' }, image(strip(nowImage))] : []),
     {
       type: 'text',
-      text: `${tick.kind === 'user' ? `${note}\n\n${tick.text ?? ''}` : note}\n${clockTailNote()}`,
+      text:
+        `${tick.kind === 'user' ? `${note}\n\n${tick.text ?? ''}` : note}\n${clockTailNote()}` +
+        (notesBlock ? `\n${shareMinuteNote(s.notes, Date.now())}` : ''),
     },
   ];
   messages.push({ role: 'user', content: content as never });
