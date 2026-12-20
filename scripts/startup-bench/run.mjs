@@ -8,7 +8,12 @@
  *
  * Analytics stay off: POSTHOG_KEY is forced empty for the child.
  *
- * Usage: node scripts/startup-bench/run.mjs [--runs 15] [--shape current|legacy] [--chars 12]
+ * T744: `--until first_view` waits for the renderer's first view instead and
+ * also prints the main-window spans (window_create_start -> ready_to_show)
+ * and the renderer's own phases (ms since its navigation start), the
+ * `[sei] startup: renderer ...` line.
+ *
+ * Usage: node scripts/startup-bench/run.mjs [--runs 15] [--shape current|legacy] [--chars 12] [--until ipc_ready|first_view]
  */
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -24,6 +29,7 @@ const arg = (name, def) => {
 const runs = Number(arg('runs', '15'));
 const shape = arg('shape', 'current');
 const chars = arg('chars', '12');
+const until = arg('until', 'ipc_ready');
 const PROFILE = 'Sei Bench';
 
 function launchOnce(configHome) {
@@ -53,9 +59,20 @@ function launchOnce(configHome) {
         buf = buf.slice(nl + 1);
         const m = line.match(/\[sei\] startup: (\w+) \+(\d+)ms/);
         if (m) marks[m[1]] = Number(m[2]);
+        const fv = line.match(/\[sei\] startup: first_view \S+ \+(\d+)ms/);
+        if (fv) marks.first_view = Number(fv[1]);
         const s = line.match(/\[sei\] boot migrations: (.*)$/);
         if (s) extra.steps = s[1];
-        if (m && m[1] === 'ipc_ready') setTimeout(finish, 200);
+        const r = line.match(/\[sei\] startup: renderer (\d+)ms: (.*)$/);
+        if (r) {
+          extra.renderer = { renderer_ms: Number(r[1]) };
+          for (const kv of r[2].split(' ')) {
+            const [k, v] = kv.split('=');
+            if (k && v !== undefined) extra.renderer[k] = Number(v);
+          }
+        }
+        if (until === 'ipc_ready' && m && m[1] === 'ipc_ready') setTimeout(finish, 200);
+        if (until === 'first_view' && r) setTimeout(finish, 200);
       }
     };
     child.stdout.on('data', onData);
@@ -79,7 +96,17 @@ const spans = [
   ['migrations', 'ipc_ready'],
   ['scope', 'ipc_ready'],
   ['bootstrap_start', 'ipc_ready'],
+  ...(until === 'first_view'
+    ? [
+        ['window_created', 'ready_to_show'],
+        ['window_create_start', 'ready_to_show'],
+        ['migrations', 'ready_to_show'],
+        ['window_create_start', 'ipc_ready'],
+        ['window_create_start', 'first_view'],
+      ]
+    : []),
 ];
+const rendererPhases = {};
 const results = spans.map(() => []);
 const work = mkdtempSync(path.join(tmpdir(), 'sei-startup-bench-'));
 try {
@@ -98,6 +125,7 @@ try {
     spans.forEach(([a, b], i) => {
       if (marks[a] !== undefined && marks[b] !== undefined) results[i].push(marks[b] - marks[a]);
     });
+    for (const [k, v] of Object.entries(extra.renderer ?? {})) (rendererPhases[k] ??= []).push(v);
     console.log(`run ${r}: bootstrap_start->migrations ${marks.migrations - marks.bootstrap_start} ms, scope->migrations ${marks.migrations - marks.scope} ms${extra.steps ? `  [${extra.steps}]` : ''}`);
   }
 } finally {
@@ -107,3 +135,9 @@ console.log(`\n${shape} profile, ${chars} characters, ${results[0].length} runs 
 spans.forEach(([a, b], i) => {
   if (results[i].length) console.log(`${(a + ' -> ' + b).padEnd(42)} p50 ${q(results[i], 0.5)} ms   p90 ${q(results[i], 0.9)} ms`);
 });
+if (Object.keys(rendererPhases).length) {
+  console.log('\nrenderer phases (ms since its navigation start)');
+  for (const [k, xs] of Object.entries(rendererPhases)) {
+    console.log(`${('renderer ' + k).padEnd(42)} p50 ${q(xs, 0.5)} ms   p90 ${q(xs, 0.9)} ms   (n ${xs.length})`);
+  }
+}
