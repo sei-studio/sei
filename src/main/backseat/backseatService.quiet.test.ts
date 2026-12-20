@@ -23,6 +23,8 @@ const h = vi.hoisted(() => ({
   speech: [] as Array<{ text: string; ambientCapturedAt?: number }>,
   prewarms: 0,
   lines: [] as Array<{ text: string; quietExtraMs?: number }>,
+  notes: [] as string[],
+  reply: null as null | string,
 }));
 
 vi.mock('electron', () => ({ app: { isPackaged: true, getPath: () => '/tmp' } }));
@@ -43,7 +45,8 @@ vi.mock('../llm', () => ({
       const text = last.content.find((b) => b.type === 'text')?.text ?? '';
       const kind = /saying this/.test(text) ? 'user' : 'screen';
       h.calls.push(kind);
-      return { content: [{ type: 'text', text: `${kind} line` }], usage: {}, stopReason: 'end_turn' };
+      h.notes.push(text);
+      return { content: [{ type: 'text', text: h.reply ?? `${kind} line` }], usage: {}, stopReason: 'end_turn' };
     },
   }),
 }));
@@ -114,6 +117,8 @@ describe('backseat backoff while nobody answers (261103)', () => {
     h.calls.length = 0;
     h.said.length = 0;
     h.lines.length = 0;
+    h.notes.length = 0;
+    h.reply = null;
     h.appendGate = null;
     initBackseatService({
       pushChatMessage: (_c, m) => {
@@ -190,5 +195,48 @@ describe('backseat backoff while nobody answers (261103)', () => {
     expect(await ambientLine('start')).toBe('spoke');
     // Five before the gap, the resumed opening line is the sixth.
     expect(h.lines[h.lines.length - 1].quietExtraMs).toBe(quietExtraMs(6));
+  });
+
+  // 261220 (backseat-q6 engage): the looks she takes on her own say whether
+  // the player has ever answered and whether her question is still hanging.
+  it('tells her looks the player is quiet and her question is still open, until they speak', async () => {
+    await startBackseat(CH, 'window:1:0', 'Game', 'voice');
+    h.reply = 'Nice boat. Where are you sailing to?';
+    expect(await ambientLine('start')).toBe('spoke');
+    expect(h.notes[0]).not.toContain('have not said anything');
+    h.reply = 'That sail is very you.';
+    advance(MIN_SPEAK_GAP_MS + 1_000);
+    expect(await ambientLine()).toBe('spoke');
+    expect(h.notes[1]).toContain('have not said anything to you yet');
+    expect(h.notes[1]).toContain('do not ask anything this time');
+    for (let i = 0; i < 3; i++) {
+      advance(MIN_SPEAK_GAP_MS + QUIET_MAX_EXTRA_MS + 1_000);
+      expect(await ambientLine()).toBe('spoke');
+    }
+    // Four lines on from the question, one may ask again.
+    expect(h.notes[4]).not.toContain('do not ask anything this time');
+    expect(h.notes[4]).toContain('the line can be that');
+    advance(1_000);
+    expect(await tick('user', 'to the troll island')).toBe('spoke');
+    await flush();
+    advance(MIN_SPEAK_GAP_MS + 1_000);
+    expect(await ambientLine('jolt')).toBe('spoke');
+    const last = h.notes[h.notes.length - 1];
+    expect(last).not.toContain('have not said anything');
+    expect(last).toContain('connect your line to something they said');
+    expect(last).not.toContain('do not ask anything this time');
+  });
+
+  it('counts a question at the end of her answer as still open', async () => {
+    await startBackseat(CH, 'window:1:0', 'Game', 'voice');
+    expect(await ambientLine('start')).toBe('spoke');
+    advance(MIN_SPEAK_GAP_MS + 1_000);
+    h.reply = 'Pickaxe first. What are you saving for?';
+    expect(await tick('user', 'what should I buy')).toBe('spoke');
+    await flush();
+    h.reply = null;
+    advance(MIN_SPEAK_GAP_MS + 1_000);
+    expect(await ambientLine()).toBe('spoke');
+    expect(h.notes[h.notes.length - 1]).toContain('do not ask anything this time');
   });
 });

@@ -1310,6 +1310,42 @@ The design and its measurements are committed at
   the 260804 note on OCR still applies. Adaptive thinking at low effort was
   tried on the tuning set as the native alternative: +1.9 s a look, dropped.
 
+- **The opening and a quiet player (261220, branch exp/backseat-engage).**
+  Analytics, 30 days: 47% of sessions end inside two minutes, and in 31% of
+  sessions of two minutes or more the player never speaks while she says
+  about two lines a minute. Two prompt-side causes, no timing change:
+  - The hello was "a short hello, under ten words, maybe one passing
+    thought". It now reacts to one thing on THEIR screen that she can
+    clearly make out, in her own voice, and hands them one light question
+    they can answer in a few words (`tickNote` start branch;
+    `START_LENGTH_REMINDER` asks for a few words of reaction and a short
+    question, under fifteen words, and "ask only one thing"; a resumed
+    share keeps one sentence, `RESUME_LENGTH_REMINDER`). Haiku ignores the
+    word count: openers run about 31 words against about 19 before.
+  - No look told the model whether the player had ever answered. It saw a
+    column of its own lines and kept asking. `talkStateNote` (pure, tested)
+    rides on every look she takes on her own, built from session counts
+    (`Session.playerTurns`, `unansweredLines`, `lastAskAt`): a player who
+    never spoke is fine and is not asked to talk; the line should be worth
+    hearing with no answer (reaction, tease, joke, guess, callback); a
+    question of hers that is still hanging (her line, or an answer of hers,
+    containing a question mark, fewer than `ASK_AGAIN_AFTER_LINES` lines
+    ago) means no new question; once the player has talked, the look asks
+    her to connect to something they said. HUD looks get only the question
+    part, so their (silence) pass is untouched. The question mark is read
+    from her own spoken parts as data; nothing she says is changed or
+    dropped by it.
+  - The contract's REPEATING YOURSELF paragraph now also asks for varied
+    kinds of line and not the same kind twice in a row.
+  Measured on a photo-slideshow harness (store screenshots, real capture
+  and service, Haiku 5.5, 7 held-out characters, 9 held-out games, 25
+  silent pairs): openers that invite a reply 12% -> 88%, same kind of line
+  back to back 44% -> 28%, nag and lines/min unchanged. Known cost: the
+  longer opener describes the first screen in detail and the next line on
+  the same screen restates it (repeat 15% -> 23%, CI [+1, +15] pp); wrong
+  details +7 pp within noise. Not measured on moving gameplay or past two
+  minutes.
+
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.
 Changes here should be mirrored there when the design moves.
