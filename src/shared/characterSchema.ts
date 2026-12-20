@@ -440,6 +440,44 @@ export function skinPendingOf(c: Pick<Character, 'metadata'>): boolean {
 }
 
 /**
+ * T746 (261220): `metadata.portrait_pending` marks a cast whose portrait step
+ * failed for a reason worth retrying (vendor outage or balance, 5xx, network).
+ * main/portraitRetry.ts retries it with backoff at app start, on open and on
+ * a timer, and any portrait write (portraitStore.addPortraitVersion) clears
+ * it. Rides the cloud row with the rest of metadata; only the owner retries.
+ */
+export const PORTRAIT_PENDING_KEY = 'portrait_pending';
+
+export interface PortraitPending {
+  /** Retries already run (0 = only the cast's own attempt failed). */
+  attempts: number;
+  /** ISO time the next retry is due. */
+  next_at: string;
+  /** ISO time the cast's portrait failed. */
+  since: string;
+  /** KusArt style the cast used, so the retry draws in the same style. */
+  style_id: string;
+  /** Failure class of the last attempt (shape only, never the raw error). */
+  reason: string;
+}
+
+/** The pending record, or null when absent or malformed. */
+export function portraitPendingOf(c: Pick<Character, 'metadata'>): PortraitPending | null {
+  const raw = (c.metadata as Record<string, unknown> | undefined)?.[PORTRAIT_PENDING_KEY];
+  if (!raw || typeof raw !== 'object') return null;
+  const p = raw as Record<string, unknown>;
+  if (typeof p.attempts !== 'number' || !Number.isFinite(p.attempts) || p.attempts < 0) return null;
+  if (typeof p.next_at !== 'string' || Number.isNaN(Date.parse(p.next_at))) return null;
+  return {
+    attempts: Math.floor(p.attempts),
+    next_at: p.next_at,
+    since: typeof p.since === 'string' ? p.since : p.next_at,
+    style_id: typeof p.style_id === 'string' ? p.style_id : '',
+    reason: typeof p.reason === 'string' ? p.reason : 'unknown',
+  };
+}
+
+/**
  * The SINGLE membership rule for "does this character occupy a Home companion
  * slot". Shared by the renderer's Home/IconRail filter (isHomeCharacter in
  * src/renderer/src/lib/homeLibrary.ts) AND the main-process slot counter

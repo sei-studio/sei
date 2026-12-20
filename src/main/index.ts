@@ -2194,6 +2194,22 @@ async function bootstrap(): Promise<void> {
   //     261107: a login launch runs it only once Sei is opened (no LLM call at login).
   afterLoginReveal(() => setTimeout(() => void runPendingQuitNextSteps(), LAUNCH_DELAY_MS).unref?.());
 
+  // 5e. T746: retry portraits that failed during a cast (vendor outage,
+  //     network). No pending character = one library read and no timer.
+  afterLoginReveal(() => {
+    void import('./portraitRetry')
+      .then(({ initPortraitRetry }) =>
+        initPortraitRetry({
+          notifyUpdated: (characterId) => {
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send(IpcChannel.chars.portraitRetried, { characterId });
+            }
+          },
+        }),
+      )
+      .catch((err) => logger.warn(`portrait retry init failed: ${(err as Error).message}`));
+  });
+
   // 6. Linux fallback warning (RESEARCH Pitfall 3)
   if (process.platform === 'linux' && safeStorageBackendKind() === 'basic_text') {
     logger.warn(

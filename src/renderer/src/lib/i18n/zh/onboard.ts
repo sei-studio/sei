@@ -115,6 +115,7 @@ export const ZH_ONBOARD: Record<string, string> = {
   'Couldn’t reach the aether': '连不上服务器',
   'Check your connection and try the ritual again.': '检查一下网络，然后再试一次。',
   'Image generation failed. Continuing without a portrait.': '画像生成失败，先不带画像继续。',
+  'Image generation failed. The portrait will be retried shortly.': '画像生成失败，稍后会自动重试。',
   'Skin generation failed. Continuing with the default skin.': '皮肤生成失败，先使用默认皮肤继续。',
 
   /* ── Questionnaire chips ──────────────────────────────────────────── */

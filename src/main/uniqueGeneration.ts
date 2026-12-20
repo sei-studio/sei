@@ -48,6 +48,7 @@ import type {
 import type {
   Character,
   CompanionDynamic,
+  PortraitPending,
   UserConfig,
   UserPreferences,
   UserPreferencesPatch,
@@ -59,6 +60,7 @@ import {
   PORTRAIT_REGEN_LIMIT,
   PORTRAIT_BLOCKED_COPY,
   PORTRAIT_GEN_FAILED_COPY,
+  PORTRAIT_PENDING_KEY,
   PORTRAIT_REGEN_LIMIT_COPY,
   PREF_QUESTIONS,
   countsAsHomeSlot,
@@ -66,6 +68,13 @@ import {
   SKIN_PENDING_KEY,
 } from '../shared/characterSchema';
 import { PORTRAIT_MAX_BYTES, PORTRAIT_MAX_DIM } from './portraitImageUtil';
+import {
+  classifyPortraitFailure,
+  initialPortraitPending,
+  notePortraitRetry,
+  portraitRetryProps,
+  type PortraitFailureClass,
+} from './portraitRetryPolicy';
 import { parsePngIhdr } from './skinImageUtil';
 import { fillPersonaPlaceholders } from '../bot/brain/personaPlaceholders.js';
 
@@ -170,8 +179,11 @@ export function resolveKusartStyleId(
 
 /** Shape-only props of the `portrait_generated` analytics event. */
 export interface PortraitGeneratedProps {
-  /** 'cast' = new unique companion, 'regen' = card-image regenerate. */
-  source: 'cast' | 'regen';
+  /**
+   * 'cast' = new unique companion, 'regen' = card-image regenerate, 'retry' =
+   * the background retry of a cast whose portrait failed (T746).
+   */
+  source: 'cast' | 'regen' | 'retry';
   gender: UniqueGender;
   /** The user's art_style preference ('none' = never answered). */
   art_style: NonNullable<UserPreferences['art_style']> | 'none';
@@ -260,7 +272,13 @@ const PIPELINE_CAP_MS = 150_000;
 const PORTRAIT_RETRY_SAVE_MARGIN_MS = 15_000;
 
 /** Progress sink: the IPC handler baked in the caller's requestId. */
-export type GenEmit = (stage: GenStage, status: 'start' | 'done' | 'error', message?: string) => void;
+export type GenEmit = (
+  stage: GenStage,
+  status: 'start' | 'done' | 'error',
+  message?: string,
+  /** T746: on a portrait error, true when the portrait will be retried in the background. */
+  extra?: { retrying?: boolean },
+) => void;
 
 /* -------------------------------------------------------------------------- */
 /*  Pure helpers (unit-tested)                                                 */
@@ -1629,6 +1647,81 @@ export async function regeneratePortrait(args: RegeneratePortraitArgs): Promise<
 }
 
 /* -------------------------------------------------------------------------- */
+/*  Pending-portrait retry render (T746, 261220)                              */
+/* -------------------------------------------------------------------------- */
+
+/** True for a style id one of the KusArt maps can hand out. Pure. */
+export function isKnownKusartStyleId(styleId: string): boolean {
+  return (
+    styleId === KUSART_STYLE_DEFAULT ||
+    styleId === KUSART_MALE_STYLE_DEFAULT ||
+    Object.values(KUSART_STYLE_BY_ART_STYLE).includes(styleId) ||
+    Object.values(KUSART_MALE_STYLE_BY_ART_STYLE).includes(styleId)
+  );
+}
+
+export type PendingPortraitRender =
+  | {
+      ok: true;
+      /** Compliant portrait bytes, exactly what the cast would have applied. */
+      bytes: Buffer;
+      /** The zoom-cropped render the cast paints the placeholder skin from. */
+      skinSource: Buffer;
+      styleId: string;
+    }
+  | { ok: false; reason: PortraitFailureClass; retryable: boolean; error: unknown; styleId: string };
+
+/**
+ * Draw the portrait a cast failed to make (portraitRetry.ts): the cast's own
+ * prompt (buildRegenPortraitPrompt is the cast prompt when the sheet has an
+ * image_prompt), the cast's style when it was recorded, the same blocked-image
+ * re-render and the same post-processing. Writes nothing. Fires
+ * `portrait_generated` with source 'retry'. Never throws.
+ */
+export async function renderPendingPortrait(args: {
+  character: Pick<Character, 'name' | 'description' | 'persona' | 'metadata'>;
+  /** The style the cast used (PortraitPending.style_id); '' = resolve from prefs. */
+  styleId: string;
+  jwt: string;
+  generate?: PortraitGenerateFn;
+}): Promise<PendingPortraitRender> {
+  const built = buildRegenPortraitPrompt(args.character);
+  let artStyle: UserPreferences['art_style'] | null | undefined;
+  if (!args.styleId || !isKnownKusartStyleId(args.styleId)) {
+    try {
+      const { loadConfig } = await import('./configStore');
+      artStyle = (await loadConfig()).user_profile?.art_style;
+    } catch {
+      artStyle = undefined;
+    }
+  }
+  const styleId =
+    args.styleId && isKnownKusartStyleId(args.styleId)
+      ? args.styleId
+      : resolveKusartStyleId(artStyle, built?.gender ?? 'other');
+  if (!built) {
+    return { ok: false, reason: 'bad_request', retryable: false, error: new Error('no prompt'), styleId };
+  }
+  const generate = args.generate ?? generatePortraitPng;
+  const outcome = await renderPortraitWithRetry((timeoutMs) =>
+    generate(built.prompt, styleId, args.jwt, built.gender, timeoutMs),
+  );
+  notePortraitGenerated(
+    portraitOutcomeProps({ source: 'retry', gender: built.gender, artStyle, styleId }, outcome),
+  );
+  if (!outcome.ok) {
+    return { ok: false, ...classifyPortraitFailure(outcome.error, { blocked: outcome.blocked }), error: outcome.error, styleId };
+  }
+  try {
+    const cropped = shouldZoomPortrait(styleId) ? await zoomToCharacter(outcome.png) : outcome.png;
+    const bytes = await toCompliantPortraitPng(cropped);
+    return { ok: true, bytes, skinSource: cropped, styleId };
+  } catch (err) {
+    return { ok: false, ...classifyPortraitFailure(err, { postprocess: true }), error: err, styleId };
+  }
+}
+
+/* -------------------------------------------------------------------------- */
 /*  Orchestrator                                                              */
 /* -------------------------------------------------------------------------- */
 
@@ -1816,6 +1909,11 @@ async function runPipeline(args: {
 
   // ── Parallel: (portrait → skin) + persona expansion ────────────────────
   let portraitBytes: Buffer | null = null;
+  // T746: set when the portrait failed for a reason a later retry can fix;
+  // saved as metadata.portrait_pending and picked up by portraitRetry.ts.
+  let portraitPending: PortraitPending | null = null;
+  // The failure class of a portrait a retry cannot fix (analytics only).
+  let portraitNotRetryable: PortraitFailureClass | null = null;
   let skinBytes: Buffer | null = null;
   let expanded: string | null = null;
   // 260730: set when the persona was generated in Chinese (zh UI), so the
@@ -1852,8 +1950,14 @@ async function runPipeline(args: {
     );
     notePortraitGenerated(portraitOutcomeProps(portraitAnalytics, outcome));
     if (!outcome.ok) {
-      emit('portrait', 'error', errText(outcome.error));
-      return; // no portrait, no skin
+      const failure = classifyPortraitFailure(outcome.error, { blocked: outcome.blocked });
+      if (failure.retryable) {
+        portraitPending = initialPortraitPending({ styleId, reason: failure.reason, now: Date.now() });
+      } else {
+        portraitNotRetryable = failure.reason;
+      }
+      emit('portrait', 'error', errText(outcome.error), { retrying: failure.retryable });
+      return; // no portrait, no skin (the retry paints the skin when it lands)
     }
     const rawPng = outcome.png;
     // Deterministic zoom-crop (character ≈ 75% of frame height). Best-effort:
@@ -1867,7 +1971,8 @@ async function runPipeline(args: {
       emit('portrait', 'done');
     } catch (err) {
       portraitBytes = null;
-      emit('portrait', 'error', err instanceof Error ? err.message : String(err));
+      portraitPending = initialPortraitPending({ styleId, reason: 'postprocess', now: Date.now() });
+      emit('portrait', 'error', err instanceof Error ? err.message : String(err), { retrying: true });
     }
     // 261027 lazy skins: no Gemini skin at creation, only the free painted
     // one (local, no network). The character is saved skin_pending and the
@@ -1981,6 +2086,9 @@ async function runPipeline(args: {
       // the painted placeholder lands, so a failed paint still gets the real
       // skin at the first launch).
       ...(portraitBytes ? { [SKIN_PENDING_KEY]: true } : {}),
+      // T746: the portrait failed retryably; portraitRetry.ts draws it later
+      // and then marks the skin pending, exactly like a successful cast.
+      ...(portraitPending ? { [PORTRAIT_PENDING_KEY]: portraitPending } : {}),
     },
     created: now,
     last_launched: null,
@@ -2064,6 +2172,44 @@ async function runPipeline(args: {
     }
   } catch (err) {
     console.warn(`[sei] generateUnique public_id fetch-back failed for ${id}: ${(err as Error).message}`);
+  }
+
+  // T746: report the portrait outcome a retry will (or cannot) follow up,
+  // and arm the retry timer for this session. Best-effort.
+  // Assigned inside the portrait branch's closure, which TS's narrowing of
+  // the `= null` initializer does not see.
+  const pendingNow = portraitPending as PortraitPending | null;
+  const notRetryableNow = portraitNotRetryable as PortraitFailureClass | null;
+  if (pendingNow) {
+    notePortraitRetry(
+      portraitRetryProps({
+        outcome: 'scheduled',
+        attempt: 0,
+        trigger: 'cast',
+        reason: pendingNow.reason as PortraitFailureClass,
+        styleId,
+        since: pendingNow.since,
+        now: Date.now(),
+      }),
+    );
+    try {
+      const { armPortraitRetry } = await import('./portraitRetry');
+      armPortraitRetry(Date.parse(pendingNow.next_at));
+    } catch (err) {
+      console.warn(`[sei] portrait retry arm failed: ${errText(err)}`);
+    }
+  } else if (notRetryableNow) {
+    notePortraitRetry(
+      portraitRetryProps({
+        outcome: 'not_retryable',
+        attempt: 0,
+        trigger: 'cast',
+        reason: notRetryableNow,
+        styleId,
+        since: now,
+        now: Date.now(),
+      }),
+    );
   }
 
   emit('saving', 'done');

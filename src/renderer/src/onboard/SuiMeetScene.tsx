@@ -488,7 +488,9 @@ export function SuiMeetScene(): React.ReactElement {
               </p>
               {cast.portraitFailed ? (
                 <p className={styles.panelNote}>
-                  {tt('Image generation failed. Continuing without a portrait.')}
+                  {cast.portraitRetrying
+                    ? tt('Image generation failed. The portrait will be retried shortly.')
+                    : tt('Image generation failed. Continuing without a portrait.')}
                 </p>
               ) : cast.skinFailed ? (
                 <p className={styles.panelNote}>

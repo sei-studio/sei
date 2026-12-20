@@ -285,6 +285,12 @@ function wireIpc(): () => void {
   // reloaded preload without onBotAction just skips the feature.
   const offAction =
     sei.onBotAction?.((push) => useDataStore.getState().setAction(push)) ?? (() => {});
+  // T746: a background retry drew a portrait a cast failed to make. Optional
+  // call like onBotAction: an older preload just skips it.
+  const offPortraitRetried =
+    sei.onCharacterPortraitRetried?.(({ characterId }) => {
+      void useDataStore.getState().refreshCharacter(characterId).catch(() => {});
+    }) ?? (() => {});
   return () => {
     offLan();
     offStatus();
@@ -292,6 +298,7 @@ function wireIpc(): () => void {
     offVisionCapability();
     offLlmCapability();
     offAction();
+    offPortraitRetried();
     offWorld();
   };
 }

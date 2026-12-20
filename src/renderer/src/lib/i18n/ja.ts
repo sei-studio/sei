@@ -610,6 +610,7 @@ export const JA: Record<string, string> = {
   "Casting your companion, {pct} percent": "コンパニオンを呼び出し中、{pct}パーセント",
   // ── onboard ──
   "Image generation failed. Continuing without a portrait.": "画像の生成に失敗しました。ポートレートなしで続けます。",
+  "Image generation failed. The portrait will be retried shortly.": "画像の生成に失敗しました。ポートレートはまもなく再試行されます。",
   "Skin generation failed. Continuing with the default skin.": "スキンの生成に失敗しました。デフォルトのスキンで続けます。",
   // ── screens-b ──
   "Your companion is ready": "コンパニオンの準備ができました",
