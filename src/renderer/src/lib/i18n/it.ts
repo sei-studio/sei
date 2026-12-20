@@ -485,6 +485,7 @@ export const IT: Record<string, string> = {
   "Check your connection and try the ritual again.": "Controlla la connessione e ripeti il rituale.",
   "Casting your companion, {pct} percent": "Creazione del personaggio, {pct} per cento",
   "Image generation failed. Continuing without a portrait.": "Generazione dell’immagine non riuscita. Continuo senza ritratto.",
+  "Image generation failed. The portrait will be retried shortly.": "Generazione dell’immagine non riuscita. Riproveremo a creare il ritratto a breve.",
   "Skin generation failed. Continuing with the default skin.": "Generazione della skin non riuscita. Continuo con la skin predefinita.",
   "Your companion is ready": "Il personaggio è pronto",
   "They’re waiting in your party.": "Ti aspetta nel tuo gruppo.",

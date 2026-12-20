@@ -91,6 +91,8 @@ export interface CastingState {
    * run in parallel). */
   stage: GenStage;
   portraitFailed: boolean;
+  /** T746: the portrait failure will be retried in the background. */
+  portraitRetrying: boolean;
   skinFailed: boolean;
   /** Set once the cast succeeds. */
   characterId: string | null;
@@ -106,6 +108,7 @@ export function useUniqueCasting(gender: UniqueGender | null): CastingState {
   // failure implies no custom skin either (the skin derives from the same
   // image), so only the portrait line shows in that case.
   const [portraitFailed, setPortraitFailed] = useState(false);
+  const [portraitRetrying, setPortraitRetrying] = useState(false);
   const [skinFailed, setSkinFailed] = useState(false);
   const [characterId, setCharacterId] = useState<string | null>(null);
   const [errCode, setErrCode] = useState<CastErrorCode | null>(null);
@@ -123,6 +126,7 @@ export function useUniqueCasting(gender: UniqueGender | null): CastingState {
     const requestId = crypto.randomUUID();
     setStageState({});
     setPortraitFailed(false);
+    setPortraitRetrying(false);
     setSkinFailed(false);
     setCharacterId(null);
     setErrCode(null);
@@ -132,7 +136,10 @@ export function useUniqueCasting(gender: UniqueGender | null): CastingState {
     const off = sei.onGenProgress((ev) => {
       if (cancelled || ev.requestId !== requestId) return;
       setStageState((prev) => ({ ...prev, [ev.stage]: ev.status }));
-      if (ev.status === 'error' && ev.stage === 'portrait') setPortraitFailed(true);
+      if (ev.status === 'error' && ev.stage === 'portrait') {
+        setPortraitFailed(true);
+        if (ev.retrying === true) setPortraitRetrying(true);
+      }
       if (ev.status === 'error' && ev.stage === 'skin') setSkinFailed(true);
     });
 
@@ -195,6 +202,7 @@ export function useUniqueCasting(gender: UniqueGender | null): CastingState {
     pct: Math.round(displayPct),
     stage,
     portraitFailed,
+    portraitRetrying,
     skinFailed,
     characterId,
     errCode,

@@ -52,6 +52,7 @@ import type { Character, PortraitVersion, PortraitVersionSource } from '../share
 import {
   MAX_PORTRAIT_REGENS,
   MAX_PORTRAIT_VERSIONS,
+  PORTRAIT_PENDING_KEY,
   PORTRAIT_REGEN_LIMIT,
   PORTRAIT_REGEN_LIMIT_COPY,
   portraitActiveOf,
@@ -246,6 +247,9 @@ export async function addPortraitVersion(args: ApplyPortraitArgs): Promise<Portr
     portrait_active: file,
   };
   if (source === 'regen') metadata.portrait_regen_count = regenCount;
+  // T746: any portrait that lands (upload, regen, a background retry) ends a
+  // pending cast retry, so the retry can never draw over it later.
+  delete metadata[PORTRAIT_PENDING_KEY];
   await saveCharacter({ ...char, portrait_image: canonicalRef(id), metadata });
 
   return {

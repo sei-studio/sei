@@ -1612,6 +1612,11 @@ export interface GenProgressEvent {
   status: 'start' | 'done' | 'error';
   /** Optional human-readable detail (e.g. the error summary for status 'error'). */
   message?: string;
+  /**
+   * T746: on a 'portrait' error, true when the failure is one a background
+   * retry can fix (the character is saved portrait_pending). Absent = no retry.
+   */
+  retrying?: boolean;
 }
 
 /** Result of prefs:get — the questionnaire gates read `needed` / `missing`. */
@@ -2781,6 +2786,8 @@ export interface RendererApi {
   homeNextSteps(characterIds: string[]): Promise<Record<string, HomeNextStep>>;
   /** Push: a character's card may have changed (plan saved, tagged or used up). */
   onHomeNextStepChanged(cb: (push: { characterId: string }) => void): Unsubscribe;
+  /** Push (T746): a background retry gave the character its portrait (and placeholder skin). */
+  onCharacterPortraitRetried(cb: (push: { characterId: string }) => void): Unsubscribe;
 
   // --- Chess minigame (260710) --- see src/shared/chessIpc.ts for the state
   // model + reveal/interrupt protocol. All methods are character-scoped (one
@@ -4250,6 +4257,9 @@ export const IpcChannel = {
     // atomic-writes to <userData>/portraits/<uuid>.png.
     applyPortrait: 'chars:apply-portrait',
     removePortrait: 'chars:remove-portrait',
+    // T746 — push (main → main window): {characterId}. A background retry
+    // drew the portrait a cast failed to make; re-read the character.
+    portraitRetried: 'chars:portrait-retried',
     // 260909 — card-image versions: sidecars <uuid>-v<n>.png next to the
     // canonical <uuid>.png; select copies a sidecar onto the canonical file.
     portraitVersions: 'chars:portrait-versions',

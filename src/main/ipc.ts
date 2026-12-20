@@ -3475,6 +3475,9 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const id = IdSchema.parse(idArg);
     const { ensureLocallyCached } = await import('./cloud/cacheOnDemand');
     await ensureLocallyCached(id);
+    // T746: a cast whose portrait failed retries it on open (when due).
+    // Fire-and-forget: never delays the open.
+    void import('./portraitRetry').then((m) => m.kickPortraitRetry(id)).catch(() => {});
   });
 
   ipcMain.handle(IpcChannel.chars.listMerged, async () => {
@@ -3990,13 +3993,19 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       try {
         const { generateUnique } = await import('./uniqueGeneration');
         return await generateUnique(args, {
-          emit: (stage, status, message) => {
+          emit: (stage, status, message, extra) => {
             // Stage errors are non-fatal for portrait/skin and the renderer
             // only shows a summary line — log the detail here or it's lost.
             if (status === 'error') {
               console.warn(`[sei] gen:${stage} error: ${message ?? 'unknown'}`);
             }
-            deps.sendGenProgress({ requestId: requestIdRef.current, stage, status, message });
+            deps.sendGenProgress({
+              requestId: requestIdRef.current,
+              stage,
+              status,
+              message,
+              ...(extra?.retrying !== undefined ? { retrying: extra.retrying } : {}),
+            });
           },
         });
       } catch (err) {

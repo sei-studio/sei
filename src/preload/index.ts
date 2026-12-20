@@ -182,6 +182,11 @@ const api: RendererApi = {
     ipcRenderer.on(IpcChannel.home.nextStepChanged, handler);
     return () => ipcRenderer.off(IpcChannel.home.nextStepChanged, handler);
   },
+  onCharacterPortraitRetried(cb: (push: { characterId: string }) => void) {
+    const handler = (_e: Electron.IpcRendererEvent, push: { characterId: string }) => cb(push);
+    ipcRenderer.on(IpcChannel.chars.portraitRetried, handler);
+    return () => ipcRenderer.off(IpcChannel.chars.portraitRetried, handler);
+  },
   onChatMessage(cb: (push: ChatMessagePush) => void) {
     const handler = (_e: Electron.IpcRendererEvent, push: ChatMessagePush) => cb(push);
     ipcRenderer.on(IpcChannel.chat.message, handler);

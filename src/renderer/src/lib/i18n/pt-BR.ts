@@ -610,6 +610,7 @@ export const PT_BR: Record<string, string> = {
   "Casting your companion, {pct} percent": "Despertando seu companion, {pct} por cento",
   // ── onboard ──
   "Image generation failed. Continuing without a portrait.": "A geração da imagem falhou. Seguindo sem retrato.",
+  "Image generation failed. The portrait will be retried shortly.": "A geração da imagem falhou. Vamos tentar o retrato de novo em breve.",
   "Skin generation failed. Continuing with the default skin.": "A geração da skin falhou. Seguindo com a skin padrão.",
   // ── screens-b ──
   "Your companion is ready": "Seu companion está pronto",
