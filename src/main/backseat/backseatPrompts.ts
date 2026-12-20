@@ -156,6 +156,61 @@ export const LINE_LENGTH_REMINDER =
  * companion to sports commentary on a movie night. Every noun is now about
  * what is on screen rather than about play.
  */
+/**
+ * 261220 (backseat-q6 vision): the private look note. Every Backseat reply
+ * opens with it, between SEEN_OPEN and SEEN_CLOSE, and splitSeenNote takes it
+ * off before anything is spoken, shown or saved. Writing down what the picture
+ * plainly shows BEFORE the line (describe first, then talk) is the structural
+ * part; the rule for names (certain, or described by what you can see) rides
+ * on it.
+ */
+export const SEEN_OPEN = '<seen>';
+export const SEEN_CLOSE = '</seen>';
+
+export const SEEN_NOTE_RULE =
+  'LOOK BEFORE YOU TALK. Every reply starts with a short private note between <seen> and </seen>, ' +
+  'and only then your line. The player never hears or sees the note. In it, in one short sentence of ' +
+  'under twenty-five words, write down what the newest picture actually shows: who or what is there, roughly where, and what ' +
+  'is going on. Name a character, creature, place or item only when you can tell for sure, from how ' +
+  'it clearly looks or from its name written on the screen. Otherwise describe it by what you can ' +
+  'see of it, like the tall one in the mask or the red hero with the big sword. Leave out what the ' +
+  'window title or the kind of game makes you expect but you cannot actually see, and anything too ' +
+  'small or blurry to make out. Then write your line from the note: a name the note does not give is ' +
+  'a guess, so never say it as if you know, and do not talk about something happening that the note ' +
+  'does not show. When they ask who or what something is and you cannot tell, say so the way a ' +
+  'friend would, and say what it looks like. Your opinions, your guesses about what comes next and ' +
+  'your character stay as free as ever; the note only keeps what you say about the screen true.';
+
+/** 261220: said again at the end of each look's note, where 5.5 reads it. */
+export const SEEN_NOTE_REMINDER = 'Start with your private <seen> note, then your line.';
+
+/**
+ * 261220: the private look note and the line, from a Backseat reply.
+ * - a closed note anywhere: removed, the rest is the line;
+ * - an opened note that never closed (the cap cut it): no line, since
+ *   whatever follows the tag is still the note;
+ * - a close tag with no open tag: everything before it was the note;
+ * - no tags at all (the model skipped the note): the whole reply is the line.
+ * Pure. Looks only at the tags, never at what the line says.
+ */
+export function splitSeenNote(text: string): { line: string; note: string | null; unclosed: boolean } {
+  const open = text.indexOf(SEEN_OPEN);
+  const close = text.indexOf(SEEN_CLOSE, open >= 0 ? open : 0);
+  if (open >= 0 && close < 0) {
+    return { line: text.slice(0, open).trim(), note: text.slice(open + SEEN_OPEN.length).trim(), unclosed: true };
+  }
+  if (close >= 0) {
+    const start = open >= 0 ? open : 0;
+    const note = text.slice(open >= 0 ? open + SEEN_OPEN.length : 0, close).trim();
+    const line = `${text.slice(0, start)} ${text.slice(close + SEEN_CLOSE.length)}`
+      .replace(/\s+/g, ' ')
+      .trim();
+    // A second note (rare: after a lookup) goes too.
+    return { line: line.includes(SEEN_CLOSE) || line.includes(SEEN_OPEN) ? splitSeenNote(line).line : line, note, unclosed: false };
+  }
+  return { line: text.trim(), note: null, unclosed: false };
+}
+
 export const BACKSEAT_CONTRACT = [
   'You are watching the player\'s screen, live, over a screen share. Most often they are playing ' +
     'something, but not always: it may be a film or a show, a video or a stream, a feed of short ' +
@@ -448,6 +503,15 @@ export const BACKSEAT_CONTRACT = [
     'which is good for them. A worry from one of your earlier lines is not proof: if the new look does not ' +
     'plainly show it, let it go and do not raise it again. When they tell you what something on ' +
     'screen is, they are right, for the rest of the session.',
+
+  // 261220 (backseat-q6 vision): see first, then talk. About a fifth of looks
+  // named or claimed something the screen did not show (FIX-LEDGER class 30),
+  // and wording the rules better did not move it (T708). The line used to be
+  // the model's first output, so a name the title or the genre suggested went
+  // straight into a quip. Now each reply opens with a private note of what the
+  // picture plainly shows, names only where they are certain, and the line is
+  // written from that note (splitSeenNote strips it; it is never spoken).
+  SEEN_NOTE_RULE,
 ].join('\n\n');
 
 /**
@@ -546,9 +610,17 @@ export const BACKSEAT_START_MAX_TOKENS = 80;
  * finished sentence (endAtLastSentence).
  */
 export const BACKSEAT_REPLY_MAX_TOKENS = 200;
+/**
+ * 261220: room for the private look note on top of each cap above, so the
+ * caps still measure the spoken line. The rule asks for under twenty-five
+ * words (about 35 tokens); a first wording with no length ran 50-70 and the
+ * cap cut the line after it on 6 of 42 tuning looks.
+ */
+export const SEEN_NOTE_MAX_TOKENS = 60;
 export function backseatMaxTokens(kind: BackseatTickKind): number {
-  if (kind === 'user') return BACKSEAT_REPLY_MAX_TOKENS;
-  return kind === 'start' ? BACKSEAT_START_MAX_TOKENS : BACKSEAT_LOOK_MAX_TOKENS;
+  const line =
+    kind === 'user' ? BACKSEAT_REPLY_MAX_TOKENS : kind === 'start' ? BACKSEAT_START_MAX_TOKENS : BACKSEAT_LOOK_MAX_TOKENS;
+  return line + SEEN_NOTE_MAX_TOKENS;
 }
 
 // ── Backseat games (260929) ──────────────────────────────────────────────
@@ -783,7 +855,15 @@ function openerNote(openers: string[] | undefined): string {
   return ` Your last lines started with ${openers.join(', ')}. Pick a different first word before you begin, and just say the line.`;
 }
 
-export function tickNote(args: {
+/** 261220: every look's note asks for the private look note, just before its length rule. */
+export function tickNote(args: Parameters<typeof lookNote>[0]): string {
+  const note = lookNote(args);
+  const at = note.lastIndexOf(NOTE_END);
+  return at < 0 ? note : `${note.slice(0, at + NOTE_END.length)} ${SEEN_NOTE_REMINDER}${note.slice(at + NOTE_END.length)}`;
+}
+const NOTE_END = 'Do not mention this note.';
+
+function lookNote(args: {
   kind: BackseatTickKind;
   joltReason?: 'gain' | 'color' | 'switch' | 'hud';
   /** On a 'switch' jolt: seconds since the last change signal, i.e. how long
