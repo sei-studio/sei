@@ -13,8 +13,10 @@
  * Renders through ModalShell; reversible action → primary CTA (not destructive).
  * Esc / scrim-click cancel are suppressed while the switch is in flight.
  */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useT } from '../lib/i18n';
+import { sei } from '../lib/ipcClient';
+import { formatMb } from './DownloadConfirmModal';
 import { useCreditsStore } from '../lib/stores/useCreditsStore';
 import { Button } from './Button';
 import { ModalShell, ModalFooter } from './ModalShell';
@@ -53,6 +55,31 @@ export function SwitchBackendConfirmModal({
 
   const toCloud = direction === 'cloud-proxy';
   const toChatgpt = !toCloud && via === 'chatgpt';
+  // 261221 (T753): moving off the cloud with no voice of their own (no
+  // ElevenLabs key, no on-device pack): the free on-device voice downloads
+  // with the switch (PlaytimeScreen applySwitch), and this line says so.
+  const [deviceVoiceMb, setDeviceVoiceMb] = useState<number | null>(null);
+  useEffect(() => {
+    if (toCloud) return;
+    let live = true;
+    void sei
+      .voiceDeviceVoiceStatus?.({ assumeLocal: true })
+      .then((st) => {
+        if (!live || !st || (st.state !== 'needed' && st.state !== 'failed')) return;
+        setDeviceVoiceMb(formatMb(st.bytes));
+        sei.track('device_voice_setup', {
+          stage: 'offered',
+          trigger: 'switch',
+          pack: st.packId,
+          size_mb: formatMb(st.bytes),
+          via: toChatgpt ? 'chatgpt' : 'mykeys',
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [toCloud, toChatgpt]);
   // 261110 (Playtime tabs): one short heads-up line, no paragraph. A paying
   // subscriber moving off the cloud also hears that the plan keeps renewing.
   const plan = useCreditsStore((s) => s.plan);
@@ -67,6 +94,8 @@ export function SwitchBackendConfirmModal({
       ? t('Your companions will think with ChatGPT.')
       : t('Your companions will think with your own key or model.');
   const renewNote = !toCloud && plan !== 'free' ? t('Your Sei plan keeps renewing until you cancel it.') : null;
+  const voiceNote =
+    deviceVoiceMb !== null ? t('A free on-device voice ({mb} MB) downloads too, so they can talk.', { mb: deviceVoiceMb }) : null;
   const ctaLabel = submitting
     ? t('Switching…')
     : toCloud
@@ -83,6 +112,7 @@ export function SwitchBackendConfirmModal({
       scrimClose={!submitting}
     >
       <p className={styles.body}>{line}</p>
+      {voiceNote ? <p className={styles.body}>{voiceNote}</p> : null}
       {renewNote ? <p className={styles.body}>{renewNote}</p> : null}
       <ModalFooter>
         <Button kind="quiet" size="md" onClick={onCancel} disabled={submitting}>

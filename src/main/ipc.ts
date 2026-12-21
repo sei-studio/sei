@@ -46,6 +46,7 @@ import type { HomeNextStep } from '../shared/homeNextStep';
 import { UI_LANGUAGES, normalizeUiLanguage, uiLocaleTag } from '../shared/uiLanguage';
 import { localTtsModel } from '../shared/ttsEngine';
 import { BACKSEAT_START_TRIGGERS, CALL_END_REASONS } from '../shared/callEndReasons';
+import { DEVICE_VOICE_TRIGGERS, type DeviceVoiceTrigger } from '../shared/deviceVoice';
 import type { CallInterruptCounts } from '../shared/callInterrupts';
 import { sanitizeCallConnect, type CallConnectTiming } from '../shared/callConnect';
 import type { FishAudioResult, FishOverrideResult } from '../shared/fishVoices';
@@ -2210,6 +2211,21 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const { chatReadAloudTts } = await import('./voice/tts');
     return await chatReadAloudTts(args);
   });
+  // 261221 (T753): the free on-device voice for a key-less local setup.
+  ipcMain.handle(IpcChannel.voice.deviceVoiceStatus, async (_event, argsRaw: unknown) => {
+    const args = z.object({ assumeLocal: z.boolean().optional() }).parse(argsRaw ?? {});
+    await wireSpeechPush();
+    const { deviceVoice, wireDeviceVoicePacks } = await import('./voice/deviceVoice');
+    await wireDeviceVoicePacks();
+    return await deviceVoice().status(args);
+  });
+  ipcMain.handle(IpcChannel.voice.deviceVoiceEnsure, async (_event, argsRaw: unknown) => {
+    const args = z.object({ trigger: z.enum(DEVICE_VOICE_TRIGGERS as [DeviceVoiceTrigger, ...DeviceVoiceTrigger[]]) }).parse(argsRaw);
+    await wireSpeechPush();
+    const { deviceVoice, wireDeviceVoicePacks } = await import('./voice/deviceVoice');
+    await wireDeviceVoicePacks();
+    return await deviceVoice().ensure(args.trigger);
+  });
   ipcMain.handle(IpcChannel.voice.chatReadAloudRoute, async (_event, argsRaw: unknown) => {
     const args = z.object({ characterId: IdSchema, wanted: z.boolean().optional() }).parse(argsRaw);
     const { chatReadAloudRoute, noteChatReadAloudSuppressed } = await import('./voice/tts');
@@ -2570,6 +2586,9 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     // renderer's hang-up report closes it normally.
     if (args.active && !args.live && !args.connectedMs) {
       void personaCloudAllowed(args.characterId, 'call');
+      // 261221 (T753): a new call counts its own voiced lines (voice_route).
+      const { resetCallVoice } = await import('./voice/callVoiceRoute');
+      resetCallVoice(args.characterId);
     }
     const { applyCallReport } = await import('./voice/callState');
     const fx = applyCallReport(args);

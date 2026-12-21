@@ -2658,4 +2658,9 @@ export const JA: Record<string, string> = {
   "Your companion couldn't answer just now. Stop sharing and try again in a moment.": "今は応答できませんでした。共有を止めて、少ししてからもう一度お試しください。",
   "Your model keeps sending back empty answers. Pick another model in Playtime.": "モデルが空の応答を返し続けています。「プレイ時間」で別のモデルを選んでください。",
   "Windows wouldn't let Sei capture that window. Share your whole screen instead.": "Windowsがそのウィンドウのキャプチャを許可しませんでした。代わりに画面全体を共有してください。",
+  "A free on-device voice ({mb} MB) downloads too, so they can talk.": "無料のデバイス内ボイス（{mb} MB）も一緒にダウンロードされるので、話せるようになります。",
+  "[downloading a free on-device voice, replies show as text until it is ready]": "[無料のデバイス内ボイスをダウンロード中。準備ができるまで返事は文字で表示されます]",
+  "[downloading a free on-device voice, replies will be read aloud once it is ready]": "[無料のデバイス内ボイスをダウンロード中。準備ができたら返事を読み上げます]",
+  "[the free on-device voice couldn't download, check your connection]": "[無料のデバイス内ボイスをダウンロードできませんでした。接続を確認してください]",
+  "[on-device voice ready]": "[デバイス内ボイスの準備ができました]",
 };

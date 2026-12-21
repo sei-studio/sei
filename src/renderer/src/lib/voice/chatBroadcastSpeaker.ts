@@ -23,9 +23,11 @@ import { voicePitchRate } from '@shared/voicePitch';
 import { createAudioQueue, type AudioQueue } from './audioQueue';
 import { createSentenceTts } from './sentenceTts';
 import { isVoiceCallActive } from './voiceBridge';
+import { deviceVoiceOutcomeNotice, deviceVoiceReadAloudNotice, requestDeviceVoice } from './deviceVoice';
 import {
   broadcastRoute,
   createChatBroadcast,
+  wantsDeviceVoice,
   registerChatBroadcast,
   type BroadcastRoute as Route,
   type BroadcastErrorClass,
@@ -208,12 +210,39 @@ export function createRealSpeaker(): BroadcastSpeaker {
   };
 }
 
+let readAloudWait: (() => void) | null = null;
+
+/**
+ * Ask for the on-device voice for read-aloud and say what happens. `fallback`
+ * = the usual notice, used when main says no download is needed or possible.
+ * Also used by ChatScreen when the toggle goes on.
+ */
+export async function readAloudDeviceVoice(fallback?: () => string): Promise<void> {
+  readAloudWait?.();
+  readAloudWait = null;
+  let ended = false;
+  const req = await requestDeviceVoice('read_aloud', (outcome) => {
+    ended = true;
+    readAloudWait = null;
+    useUiStore.getState().setChatReadAloudNotice(deviceVoiceOutcomeNotice(outcome));
+  });
+  if (ended) return;
+  const notice = deviceVoiceReadAloudNotice(req.status);
+  if (req.status?.state === 'downloading') readAloudWait = req.cancel;
+  if (notice) useUiStore.getState().setChatReadAloudNotice(notice);
+  else if (fallback) useUiStore.getState().setChatReadAloudNotice(fallback());
+}
+
 /** The app-wide broadcast. useChatStore offers revealed replies to it;
  * ChatScreen owns the toggle, the target and the stop triggers. */
 export const chatBroadcast = createChatBroadcast({
   speaker: createRealSpeaker(),
   isCallActive: (id) => isVoiceCallActive(id),
   onNotice: (cls, error, provider) => {
+    if (wantsDeviceVoice(cls, error)) {
+      void readAloudDeviceVoice(() => broadcastNoticeText(cls, error, provider));
+      return;
+    }
     useUiStore.getState().setChatReadAloudNotice(broadcastNoticeText(cls, error, provider));
   },
   track: (event, props) => {

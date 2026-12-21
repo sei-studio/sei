@@ -55,6 +55,7 @@ import type { VoiceTtsNoticePush } from '@shared/ipc';
 import type { FishFailureReason } from '@shared/fishVoices';
 import { createAudioQueue, type AudioQueue, type TtsStreamHandle } from '../voice/audioQueue';
 import { createSentenceTts, sentenceRequests } from '../voice/sentenceTts';
+import { deviceVoiceCallNotice, deviceVoiceOutcomeNotice, requestDeviceVoice } from '../voice/deviceVoice';
 import {
   createVoiceFailNoticeGate,
   genericTtsFailureKind,
@@ -459,6 +460,18 @@ const voiceFailNotice = createVoiceFailNoticeGate();
 let voiceFailNoticeText = '';
 /** 261220 (T730): the callNotice that clears at her next spoken line, if any. */
 let callNoticeUntilSpoken: string | null = null;
+/**
+ * 261221 (T753): the free on-device voice is downloading for this call, so a
+ * line that cannot be voiced yet keeps the "downloading" notice instead of
+ * the not-configured / pack-missing one. `stopDeviceVoiceWait` ends the wait.
+ */
+let deviceVoicePendingCall = false;
+let deviceVoiceWaitCancel: (() => void) | null = null;
+function stopDeviceVoiceWait(): void {
+  deviceVoiceWaitCancel?.();
+  deviceVoiceWaitCancel = null;
+  deviceVoicePendingCall = false;
+}
 /** The unvoiced lines currently in the caption (see nextUnvoicedRun). */
 let unvoicedRun: UnvoicedRun | null = null;
 let sentenceTts: ReturnType<typeof createSentenceTts> | null = null;
@@ -1171,6 +1184,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
 
     const surfaceTtsError = (msg: string): void => {
       if (session !== mySession) return;
+      // 261221 (T753): the on-device voice is on its way; its notice says so.
+      if (deviceVoicePendingCall && /VOICE_NOT_CONFIGURED|VOICE_PACK_MISSING/.test(msg)) return;
       // 260810: these lines are user-visible (they render in the call caption
       // area), so they go through t(). And a TTS 429 is the burst rate gate,
       // not a daily cap (that cap was retired 260724).
@@ -2458,6 +2473,37 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       voiceFailNotice.reset();
       voiceFailNoticeText = '';
       unvoicedRun = null;
+      // 261221 (T753): a local setup with no voice yet (no ElevenLabs key,
+      // no on-device pack) starts the free on-device voice download now; lines
+      // show as text until it lands, then main speaks them with it.
+      stopDeviceVoiceWait();
+      if (localTtsCall && !fishTtsCall) {
+        let waitEnded = false;
+        void requestDeviceVoice('call', (outcome) => {
+          waitEnded = true;
+          if (session !== mySession) return;
+          deviceVoicePendingCall = false;
+          deviceVoiceWaitCancel = null;
+          const text = deviceVoiceOutcomeNotice(outcome);
+          // 'ready' goes away once she talks again (T730 mechanism).
+          callNoticeUntilSpoken = outcome === 'ready' ? text : null;
+          set({ callNotice: text });
+        }).then((req) => {
+          if (session !== mySession) {
+            req.cancel();
+            return;
+          }
+          // A pack that finished before main's answer came back: the outcome
+          // line is already up.
+          if (waitEnded) return;
+          const notice = deviceVoiceCallNotice(req.status);
+          if (req.status?.state === 'downloading') {
+            deviceVoicePendingCall = true;
+            deviceVoiceWaitCancel = req.cancel;
+          }
+          if (notice) set({ callNotice: notice });
+        });
+      }
       // 260725: kind from the fresh config read (main truth), not the display
       // store — the store can be UNKNOWN (null) at call time.
       // 260816 SenseVoice: the policy also reads whether the SenseVoice pack is
@@ -2873,6 +2919,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     endCall: (reason = 'user_hangup') => {
       const { participants } = get();
       session += 1;
+      stopDeviceVoiceWait();
       // A share waiting for its game's window (261004) belongs to this call:
       // the window opening after the call is over must not start one.
       useBackseatStore.getState().stopWatch();

@@ -37,6 +37,16 @@ export type BroadcastProvider = TtsProvider;
  * HOW to play (Kokoro per sentence, a Fish override's rate). */
 export type PlaybackVoice = 'sei' | 'elevenlabs' | 'local' | 'kokoro' | 'fish';
 
+/**
+ * 261221 (T753): a line that failed because no voice is set up (no ElevenLabs
+ * key, no on-device pack) is a reason to fetch the free on-device voice, not
+ * to send the player to Playtime. A rejected key is the player's to fix.
+ */
+export function wantsDeviceVoice(cls: BroadcastErrorClass, error: string): boolean {
+  if (cls === 'pack_missing') return true;
+  return cls === 'not_configured' && !/VOICE_ELEVEN_KEY_INVALID/.test(error);
+}
+
 /** Shape-only failure class of a TTS rejection (main's VOICE_* sentinels). */
 export type BroadcastErrorClass =
   | 'rate_limited'

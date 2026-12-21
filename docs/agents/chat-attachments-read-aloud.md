@@ -34,6 +34,12 @@ and game paths.
   The renderer reads config only to choose how to PLAY (Kokoro per sentence).
 - A failed line: chat is untouched; at most one quiet notice per toggle-on
   (`useUiStore.chatReadAloudNotice`, same strings as the call notices).
+- No voice set up (261221, T753): a key-less local setup has the free
+  on-device voice fetched (`main/voice/deviceVoice.ts`, see
+  docs/agents/playtime.md). Toggle on, and a `not_configured` (not a rejected
+  key) or `pack_missing` line (`wantsDeviceVoice`), call
+  `readAloudDeviceVoice` in `chatBroadcastSpeaker.ts`: the notice says it is
+  downloading, then "[on-device voice ready]" or that it could not download.
 - Analytics: `chat_broadcast_toggled {on}`, `chat_broadcast_spoken {provider, ok, error_class}`
   (`provider` is what main used: `TtsProvider` in `shared/ttsEngine.ts`; a cloud refusal
   is `error_class: 'cloud_blocked'`, no notice), `chat_read_aloud_suppressed {reason: 'cloud_tts',

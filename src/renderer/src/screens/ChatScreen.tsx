@@ -70,7 +70,7 @@ import {
   SpeakerOffIcon,
   FileIcon,
 } from '../components/icons';
-import { chatBroadcast } from '../lib/voice/chatBroadcastSpeaker';
+import { chatBroadcast, readAloudDeviceVoice } from '../lib/voice/chatBroadcastSpeaker';
 import { readAloudActive } from '../lib/voice/chatBroadcast';
 import { prepareAttachments, rejectReasonOrder, type AttachSource } from '../lib/chatAttachmentsClient';
 import {
@@ -275,6 +275,9 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
     useUiStore.getState().setChatReadAloud(on);
     useUiStore.getState().setChatReadAloudNotice(null);
     sei.track('chat_broadcast_toggled', { on });
+    // 261221 (T753): no voice set up yet → fetch the free on-device voice now
+    // (main decides; nothing starts for a cloud or own-key setup).
+    if (on) void readAloudDeviceVoice();
     void sei
       .getConfig()
       .then((cfg) => sei.saveConfig({ ...cfg, chat_read_aloud: on }))

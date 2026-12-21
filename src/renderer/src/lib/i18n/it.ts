@@ -2457,4 +2457,9 @@ export const IT: Record<string, string> = {
   "Your companion couldn't answer just now. Stop sharing and try again in a moment.": "Il tuo personaggio non è riuscito a rispondere adesso. Interrompi la condivisione e riprova tra poco.",
   "Your model keeps sending back empty answers. Pick another model in Playtime.": "Il tuo modello continua a mandare risposte vuote. Scegli un altro modello in Tempo di gioco.",
   "Windows wouldn't let Sei capture that window. Share your whole screen instead.": "Windows non ha permesso a Sei di catturare quella finestra. Condividi invece tutto lo schermo.",
+  "A free on-device voice ({mb} MB) downloads too, so they can talk.": "Viene scaricata anche una voce gratuita sul dispositivo ({mb} MB), così possono parlare.",
+  "[downloading a free on-device voice, replies show as text until it is ready]": "[download di una voce gratuita sul dispositivo, le risposte appaiono come testo finché non è pronta]",
+  "[downloading a free on-device voice, replies will be read aloud once it is ready]": "[download di una voce gratuita sul dispositivo, le risposte verranno lette ad alta voce quando sarà pronta]",
+  "[the free on-device voice couldn't download, check your connection]": "[impossibile scaricare la voce gratuita sul dispositivo, controlla la connessione]",
+  "[on-device voice ready]": "[voce sul dispositivo pronta]",
 };

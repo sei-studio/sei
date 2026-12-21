@@ -153,6 +153,34 @@ stays in Settings > Account because it is an account setting).
   `library_voice_unavailable_shown`, `library_voice_fallback`. Screens:
   `?dashshot=voicekey&part=picker` (+`&lib=rejected|removed`).
 
+## Free on-device voice for key-less local setups (261221, T753)
+
+A local setup (ChatGPT plan or My keys) with no ElevenLabs key and no
+on-device pack had no voice at all: every call line failed with
+`VOICE_NOT_CONFIGURED` and Read replies aloud said to set one up. Now the
+language's Fast pack (`tts-en`, 78 MB; `tts-zh`, 30 MB for Chinese) downloads
+from `dl.sei.gg` (R2 mirror, then the GitHub origin; nothing billed per user)
+and the existing fallback in `main/voice/tts.ts` (`tryLocalFallbackClip`)
+speaks with it. Sei's cloud voices are never used for these setups
+(`SEI_VOICES_FOR_CHATGPT_ENABLED` stays false).
+
+- Decision: `main/voice/deviceVoice.ts` (`deviceVoiceNeed`, pure, table in the
+  doc comment; `createDeviceVoice` status / ensure, single-flight, 60 s retry
+  hold after a failure). Contract: `shared/deviceVoice.ts`. IPC:
+  `voice:device-voice-status {assumeLocal?}`, `voice:device-voice-ensure {trigger}`.
+- A key-less user who never chose a voice source (`tts_engine` unset) gets
+  `tts_engine: 'local'`, so the Voice panel shows On this device with the
+  download row.
+- Triggers: the switch (confirm modal line "A free on-device voice ({mb} MB)
+  downloads too, so they can talk.", then `applySwitch` starts it), a call
+  start (`useVoiceStore`, notice while it downloads; not-configured /
+  pack-missing notices are held back meanwhile; lines show as text), Read
+  replies aloud (toggle on, and a not-configured / pack-missing line).
+  Renderer side: `lib/voice/deviceVoice.ts`.
+- The bzip2 decode is async per block (`speech/bzip2.ts` `bunzip2Async`), so
+  a download mid-call no longer holds main's event loop (it held it for
+  about 50 s for the English pack before).
+
 ## Analytics
 
 All through `sei.track`; `main/analytics.ts` files them under the `credits` surface.
@@ -174,6 +202,11 @@ All through `sei.track`; `main/analytics.ts` files them under the `credits` surf
 | `fish_key_saved` / `fish_key_removed` | `surface` (`cloud` / `mykeys`), `replaced` | the Fish Audio key row |
 | `voice_fish_cloud_spoke` | `stage` (`clip` / `stream`) | main: first cloud line Fish spoke this run |
 | `voice_fish_cloud_failed` | `reason` (FishFailureReason), `stage` | main: a cloud Fish line fell back to Sei voices (once per class per run) |
+| `device_voice_setup` | `stage` (`offered` / `started` / `completed` / `failed`), `trigger` (`switch` / `call` / `read_aloud`), `pack`, `size_mb`, `ms` (completed / failed), `error_class` (failed: `http_4xx` / `http_5xx` / `size_mismatch` / `corrupt` / `disk_full` / `disk_permission` / `stall` / `network` / `other`), `attempt` (this run), `via` (offered only) | the free on-device voice (renderer: offered in the switch confirm; main: the rest) |
+| `voice_call_ended` (added props) | `voice_route` (`device` / `elevenlabs` / `fish` / `sei_cloud` / `none`: what voiced the most lines), `voice_lines`, `voice_lines_failed`, `voice_fail_class` | main: which voice spoke the call (`main/voice/callVoiceRoute.ts`) |
+| `chatgpt_plan_paused` | `kind` (`usage_limit` / `auth_rejected` / `request_rejected` / `not_eligible` / `forbidden`), `api_code` (OpenAI's error code token or null), `http_status`, `phase`, `replies_today`, `replies_week` (local ledger) | main: plan use paused or latched a block (once per transition, `chatgptPlan/session.ts` onPause) |
+| `chatgpt_plan_dialog` | `dialog` (`usage_limit` / `sign_in_again` / `request_rejected`), `action` (`shown` / `try_again` / `manage_usage` / `sign_in` / `sign_in_result` / `cancel` / `closed`), `result` (sign_in_result: `ok` or the failure reason) | `ChatgptPlanHost` dialogs |
+| `app_quit` (added prop) | `reason`: `window_closed`, `update_ready_window_closed`, `update`, `system_shutdown`, `os_logoff`, `factory_reset`, `permissions_restart`, `onboarding_close`, `desktop_room_closed`, else `user_quit` | main `captureAppQuit`, reason from `main/quitReason.ts` (first noted wins) |
 
 ## Checks
 

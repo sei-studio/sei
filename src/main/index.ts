@@ -67,6 +67,7 @@ import { sessionEndProps, isSessionFailure, type SessionEndProps } from './sessi
 import { consumeGoodbye, gameEndHookProps, callEndHookProps, goodbyePlanPlace } from './sessionGoodbye';
 import { callInterruptProps } from '../shared/callInterrupts';
 import { callConnectProps } from '../shared/callConnect';
+import { takeCallVoiceProps } from './voice/callVoiceRoute';
 import { endCallsForAccountSwitch } from './voice/accountSwitchCalls';
 import { gameEndRoute, mainClosedCallRoute } from './nextStepReach';
 import type { GoodbyeNote } from './sessionGoodbye';
@@ -1978,6 +1979,9 @@ async function bootstrap(): Promise<void> {
         // 261127 (T563): Call press -> live -> opener audible, the dialed
         // companion's only (callConnect.ts). Same rule: absent, never zeros.
         ...callConnectProps(connect),
+        // 261221 (T753): which voice spoke it (device / elevenlabs / fish /
+        // sei_cloud / none) and how many lines were voiced or failed.
+        ...takeCallVoiceProps(id),
       });
       // 261013 (T119): the companion's hang-up left a plan; it came from a call.
       if (goodbye.nextStepHook) {

@@ -344,6 +344,8 @@ const api: RendererApi = {
   voiceTts: (args) => ipcRenderer.invoke(IpcChannel.voice.tts, args),
   voiceChatTts: (args) => ipcRenderer.invoke(IpcChannel.voice.chatTts, args),
   voiceChatReadAloudRoute: (args) => ipcRenderer.invoke(IpcChannel.voice.chatReadAloudRoute, args),
+  voiceDeviceVoiceStatus: (args) => ipcRenderer.invoke(IpcChannel.voice.deviceVoiceStatus, args ?? {}),
+  voiceDeviceVoiceEnsure: (args) => ipcRenderer.invoke(IpcChannel.voice.deviceVoiceEnsure, args),
   voiceTtsStream: (args) => ipcRenderer.invoke(IpcChannel.voice.ttsStream, args),
   onVoiceTtsChunk(cb) {
     const handler = (_e: Electron.IpcRendererEvent, push: Parameters<typeof cb>[0]) => cb(push);

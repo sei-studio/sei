@@ -2658,4 +2658,9 @@ export const RU: Record<string, string> = {
   "Your companion couldn't answer just now. Stop sharing and try again in a moment.": "Компаньон сейчас не смог ответить. Останови показ экрана и попробуй чуть позже.",
   "Your model keeps sending back empty answers. Pick another model in Playtime.": "Модель постоянно присылает пустые ответы. Выбери другую модель в разделе «Игровое время».",
   "Windows wouldn't let Sei capture that window. Share your whole screen instead.": "Windows не разрешила Sei захватить это окно. Покажи вместо этого весь экран.",
+  "A free on-device voice ({mb} MB) downloads too, so they can talk.": "Также скачается бесплатный голос на устройстве ({mb} МБ), чтобы они могли говорить.",
+  "[downloading a free on-device voice, replies show as text until it is ready]": "[скачивается бесплатный голос на устройстве, пока он не готов, ответы показываются текстом]",
+  "[downloading a free on-device voice, replies will be read aloud once it is ready]": "[скачивается бесплатный голос на устройстве, когда он будет готов, ответы будут зачитываться вслух]",
+  "[the free on-device voice couldn't download, check your connection]": "[не удалось скачать бесплатный голос на устройстве, проверьте подключение]",
+  "[on-device voice ready]": "[голос на устройстве готов]",
 };
