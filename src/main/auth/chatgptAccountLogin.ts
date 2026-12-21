@@ -95,6 +95,12 @@ export interface ChatgptAccountLoginDeps {
   };
   /** supabase.auth.setSession; resolves the signed-in user id. */
   setSupabaseSession: (s: SupabaseSessionShape) => Promise<{ userId: string } | { error: string }>;
+  /**
+   * Analytics label (261221): called just before the session is handed over,
+   * so the `signed_in` it raises carries method 'chatgpt' like the Google and
+   * email-code sign-ins do (authState.noteSignInMethod).
+   */
+  noteSignInMethod?: () => void | Promise<void>;
   /** The live Sei session's access token + user id, or null when signed out. */
   currentSession: () => Promise<{ accessToken: string; userId: string } | null>;
   /** Resolves once the active profile scope is this user's. */
@@ -291,6 +297,11 @@ export function createChatgptAccountLogin(deps: ChatgptAccountLoginDeps) {
     if (gen !== generation) {
       discard(account);
       return fail('cancelled', 'Cancelled');
+    }
+    try {
+      await deps.noteSignInMethod?.();
+    } catch {
+      /* analytics label only */
     }
     const set = await deps.setSupabaseSession(session);
     if ('error' in set) {
@@ -652,6 +663,10 @@ export function chatgptAccountLogin(): ChatgptAccountLogin {
       } catch (err) {
         return { error: (err as Error).message };
       }
+    },
+    noteSignInMethod: async () => {
+      const { noteSignInMethod } = await import('./authState');
+      noteSignInMethod('chatgpt');
     },
     currentSession: async () => {
       const { getClient } = await import('./supabaseClient');
