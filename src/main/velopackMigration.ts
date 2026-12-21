@@ -77,6 +77,7 @@ import {
   type SetupManifest,
   type WinEnv,
 } from './velopackMigrationPolicy';
+import { noteQuitReason } from './quitReason';
 
 const DEFAULT_FEED = 'https://dl.sei.gg/velopack';
 const GITHUB_REPO = 'https://github.com/sei-studio/sei';
@@ -419,6 +420,7 @@ function restartIntoVelopack(): void {
   ciMark('migration-restart', { exe });
   noteNeutralExit(); // boot safety: a hand-over, not a failed start
   startVelopack(exe, [], { ...process.env, SEI_MIGRATION_WAIT_PID: String(process.pid) });
+  noteQuitReason('update');
   app.quit();
 }
 

@@ -122,6 +122,7 @@ import { registerPermissionHandlers } from './permissions/permissionsService';
 import { setSupervisor as setAuthSupervisor } from './auth/authHandlers';
 import type { BotSupervisor } from './botSupervisor';
 import { noteSeilinkAvatarChanged } from './seilink/host/hostSignals';
+import { noteQuitReason } from './quitReason';
 
 // ── Moderation kill-switch ─────────────────────────────────────────────────
 // When false, publishing a shared character SKIPS the image/prompt moderation
@@ -4879,6 +4880,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   // window, which reads as a broken exit during first-run. app.quit() runs the
   // normal before-quit shutdown chain.
   ipcMain.handle(IpcChannel.app.quit, async (): Promise<void> => {
+    noteQuitReason('onboarding_close');
     app.quit();
   });
 

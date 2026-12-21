@@ -62,6 +62,7 @@ import {
   type PrevExit,
   type PreviousSession,
 } from './sessionMarker';
+import { noteQuitReason, sessionEndQuitReason } from './quitReason';
 
 /** At most this many crash/error/hang events per process, whatever happens. */
 export const CRASH_EVENT_CAP = 20;
@@ -473,10 +474,17 @@ function initInner(): void {
     win.on('responsive', () => r.onResponsive(key));
     win.on('closed', () => r.onWindowClosed(key));
     // Windows log-off / shutdown reaches every top-level window.
-    win.on('session-end', seam.osShutdown);
+    win.on('session-end', (e) => {
+      // app_quit.reason (261221): log-off vs shutdown.
+      noteQuitReason(sessionEndQuitReason((e as unknown as { reasons?: string[] }).reasons));
+      seam.osShutdown();
+    });
   });
   try {
-    powerMonitor.on('shutdown', seam.osShutdown);
+    powerMonitor.on('shutdown', () => {
+      noteQuitReason('system_shutdown');
+      seam.osShutdown();
+    });
   } catch {
     /* not available on this platform */
   }

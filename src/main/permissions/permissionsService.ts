@@ -24,6 +24,7 @@ import {
   takeResume,
   writeResume,
 } from './osPermissions';
+import { noteQuitReason } from '../quitReason';
 
 const KindSchema = z.enum(['mic', 'screen']);
 
@@ -107,6 +108,7 @@ export function relaunchForResume(resume: PermissionResume): void {
   // Same pattern as factory reset: the relaunch is honored however this
   // instance exits, and app.quit() runs the normal before-quit shutdown.
   app.relaunch();
+  noteQuitReason('permissions_restart');
   app.quit();
 }
 

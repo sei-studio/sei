@@ -68,6 +68,7 @@ import { hasPassingVerdict, signatureFailureProps, verifyPackage } from './velop
 import { noteApplyLaunched, noteCheckHeld, noteUpdaterFailure, noteUpdaterHealthy, repairHoldsUpdates } from './velopackRepair';
 import { normalizeUiLanguage } from '../shared/uiLanguage';
 import { markStartup } from './startupMarks';
+import { noteQuitReason } from './quitReason';
 
 /** The feed: releases.<channel>.json plus packages, served from R2 behind dl.sei.gg. */
 const DEFAULT_FEED = 'https://dl.sei.gg/velopack';
@@ -606,6 +607,7 @@ export function createVelopackAutoUpdater(): VelopackAutoUpdater | null {
       void launchApplyWithScreen(p, packagePath(info.TargetFullRelease), info.TargetFullRelease.Version, null)
         .then((launched) => {
           if (launched) {
+            noteQuitReason('update');
             app.quit();
             return;
           }
@@ -834,6 +836,7 @@ export async function applyPendingAtLaunch(splash: BrowserWindow | null): Promis
       // Update.exe would not start; boot this version normally.
       return false;
     }
+    noteQuitReason('update');
     app.quit();
     return true;
   } catch (err) {

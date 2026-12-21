@@ -147,6 +147,7 @@ import { paths as bootPaths } from './paths';
 import { setInstalledAt } from './creditWall';
 import { setStorageAdapter } from './auth/supabaseClient';
 import { createSessionStorageAdapter } from './auth/sessionStore';
+import { noteQuitReason } from './quitReason';
 
 // The app name + userData (and the SEI_DEV_USERDATA dev override) are set in
 // boot.ts, before the single-instance lock.
@@ -2344,6 +2345,7 @@ async function bootstrap(): Promise<void> {
       // for Sei at login; it quits when she moves out with no window open
       // (seilink/loginLaunchRuntime.ts). Otherwise closing quits, as before.
       if (keepRunningOnLastWindowClosed()) return;
+      noteQuitReason('window_closed');
       app.quit();
       return;
     }
@@ -2364,6 +2366,7 @@ async function bootstrap(): Promise<void> {
         if (!isUpdateReadyToInstall()) return;
         if (supervisor && supervisor.getActiveIds().length > 0) return;
         logger.info('update ready and last window closed: quitting so it installs');
+        noteQuitReason('update_ready_window_closed');
         app.quit();
       } catch {
         /* stay resident — the pill's restart still installs */

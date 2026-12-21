@@ -86,6 +86,7 @@ import {
 import { downloadSetup, freeBytes, setupUnchanged } from './velopackSetupFetch';
 import { checkSigned, signatureFailureProps } from './velopackVerify';
 import { powerShellEnv, powerShellExe } from './winPowerShell';
+import { noteQuitReason } from './quitReason';
 
 const DEFAULT_FEED = 'https://dl.sei.gg/velopack';
 const GITHUB_REPO = 'https://github.com/sei-studio/sei';
@@ -798,6 +799,7 @@ async function handOffInner(how: string): Promise<boolean> {
     if (safeMode) requestNormalStartNext();
     ciMark('repair-handoff', { attempt: r.attempt, target: r.manifest.version, mode: how, progressWindow: !!helper });
     noteNeutralExit(); // boot safety: a hand-over, not a failed start
+    noteQuitReason('update');
     app.quit();
     return true;
   } catch (err) {
