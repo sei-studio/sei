@@ -88,10 +88,12 @@ export async function requestDeviceVoice(
     onOutcome(outcome);
   };
   try {
-    off = sei.onSpeechPackState?.((push) => {
+    const unsub: unknown = sei.onSpeechPackState?.((push) => {
       if (packId) consume(push.packs);
       else early.push(push.packs);
-    }) ?? null;
+    });
+    // Only a real unsubscribe: cancel() must never throw (callers `void` it).
+    off = typeof unsub === 'function' ? (unsub as () => void) : null;
   } catch {
     off = null;
   }
