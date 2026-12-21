@@ -6,12 +6,19 @@ import { reason } from '../../../brain/errStrings.js'
 import { liveCount, hasLiveInventory, waitInventoryQuiet } from '../observers/liveInventory.js'
 import { recordOwnStation } from '../observers/ownStations.js'
 import { goTo } from './pathfind.js'
-import { checkPlaceCell, findPlaceSpots, findOpenStandSpot, openKind } from './placeSpots.js'
+import { checkPlaceCell, findPlaceSpots, findOpenStandSpot, findSpotsNearPlayer, openKind } from './placeSpots.js'
 
 export const DEFAULT_TIMEOUT_MS = 4000
 const RETRY_TIMEOUT_MS = 2500 // later spots in one placeBlock
 const MAX_TRIES = 3 // spots tried per position
 const STEP_TIMEOUT_MS = 8000 // the one step to a more open spot
+// T757 (261221): placeBlock's `near`. She walks over first when the player
+// is farther than NEAR_WALK_FROM, to within NEAR_WALK_RANGE of them, like
+// give's walk. After a walk that ends farther than NEAR_GIVE_UP she does not
+// place.
+export const NEAR_WALK_FROM = 3
+const NEAR_WALK_RANGE = 2
+const NEAR_GIVE_UP = 5
 
 const AIR = new Set(['air', 'cave_air', 'void_air'])
 
@@ -208,9 +215,62 @@ const placed = (r) => r === 'aborted' || (typeof r === 'string' && r.startsWith(
 const handFail = (r) => typeof r === 'string' && /^(no \S+ in inventory|cannot hold )/.test(r)
 const done = (r) => placed(r) || handFail(r)
 
-export async function placeBlockAction(args, bot, config) {
+// The player `near` names, as { username, entity } (registry.js passes
+// give's resolveRecipient, which knows the name she calls the player by).
+function lookupPlayer(bot, who) {
+  const players = bot?.players ?? {}
+  if (players[who]) return { username: who, entity: players[who].entity ?? null }
+  const lc = String(who).toLowerCase()
+  for (const [name, p] of Object.entries(players)) {
+    if (name.toLowerCase() === lc) return { username: name, entity: p?.entity ?? null }
+  }
+  return null
+}
+
+function distance(a, b) {
+  if (!a || !b) return Infinity
+  const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
+  return Number.isFinite(d) ? d : Infinity
+}
+
+/**
+ * T757 (261221): the walk over for placeBlock's `near`. "Put the table down
+ * here" from more than a few blocks away used to be goTo, then placeBlock on
+ * the walk's completion turn, and that turn also carried the hand-over note
+ * for older lines: she placed the table on 4 of 8 arrivals (12-20 trend
+ * night, o4 class-2 report M2). give already walks and hands over in one
+ * call. Returns { ent } (the player's entity after the walk) or { fail }.
+ */
+async function walkNearPlayer(args, bot, config, itemName, deps) {
+  const who = String(args.near).trim()
+  const owner = deps.resolvePlayer(bot, who, config)
+  let ent = owner?.entity ?? owner?.player?.entity ?? null
+  const reEnt = () => (deps.resolvePlayer(bot, who, config)?.entity ?? deps.resolvePlayer(bot, who, config)?.player?.entity ?? ent)
+  if (!ent?.position) return { fail: `cannot see ${who} nearby, so nothing was placed; the ${itemName} is still in your inventory. Walk to them first` }
+  if (distance(bot.entity?.position, ent.position) <= NEAR_WALK_FROM) return { ent, walked: false }
+  const p = ent.position
+  const timeoutMs = config?.pathfinder_timeout_ms ?? 12000
+  const walked = await deps.goTo(bot, Math.floor(p.x), Math.floor(p.y), Math.floor(p.z), NEAR_WALK_RANGE, timeoutMs, config?.signal)
+  if (config?.signal?.aborted || String(walked).startsWith('aborted')) return { fail: 'aborted' }
+  ent = reEnt()
+  const after = distance(bot.entity?.position, ent?.position)
+  if (after > NEAR_GIVE_UP || !ent?.position) {
+    const gap = Number.isFinite(after) ? ` (${after.toFixed(1)}m away)` : ''
+    const w = String(walked)
+    const why = /[.:] /.test(w) ? ` ${w}` : ` The walk ended: ${w}.`
+    return { fail: `could not get to ${who}${gap}, so nothing was placed; the ${itemName} is still in your inventory.${why}` }
+  }
+  return { ent, walked: true }
+}
+
+/**
+ * @param {{ block: string, against?: object, faceVector?: object, near?: string, timeout_ms?: number }} args
+ * @param {{ goTo?: typeof goTo, resolvePlayer?: (bot: any, who: string, config: any) => any }} [_deps]
+ */
+export async function placeBlockAction(args, bot, config, _deps) {
   const signal = config?.signal
   if (signal?.aborted) return 'aborted'
+  const walkFn = _deps?.goTo ?? goTo
 
   // 261212 (deep sweep): adventure mode places nothing; say why.
   if (adventureMode(bot)) return adventureText('place', args.block)
@@ -222,6 +282,14 @@ export async function placeBlockAction(args, bot, config) {
     invItem = bot.inventory.items().find((i) => i.name === itemName)
   }
   if (!invItem) return `no ${itemName} in inventory`
+
+  // T757: walk over to the player first, before the item is in her hand.
+  const near = typeof args.near === 'string' && args.near.trim() && !args.faceVector
+    ? await walkNearPlayer(args, bot, config, itemName, { goTo: walkFn, resolvePlayer: _deps?.resolvePlayer ?? lookupPlayer })
+    : null
+  if (near?.fail) return near.fail
+  if (signal?.aborted) return 'aborted'
+  if (near) invItem = bot.inventory.items().find((i) => i.name === itemName) ?? invItem
 
   try {
     await bot.equip(invItem, 'hand')
@@ -247,6 +315,7 @@ export async function placeBlockAction(args, bot, config) {
   // or none that took the block, she steps to the nearest open standing spot
   // once and tries again.
   const tried = new Set()
+  let tries = 0
   const attempt = async (spots, budget) => {
     let last = null
     for (const s of spots) {
@@ -255,24 +324,44 @@ export async function placeBlockAction(args, bot, config) {
       if (tried.has(key)) continue
       tried.add(key)
       budget--
+      tries++
       // A later try gets a shorter wait: a refused place never lands.
-      const r = await tryPlace(bot, s.refBlk, s.face, itemName, tried.size === 1 ? timeoutMs : Math.min(timeoutMs, RETRY_TIMEOUT_MS), signal)
+      const r = await tryPlace(bot, s.refBlk, s.face, itemName, tries === 1 ? timeoutMs : Math.min(timeoutMs, RETRY_TIMEOUT_MS), signal)
       if (done(r)) return r
       last = r
       if (signal?.aborted) return 'aborted'
     }
     return last
   }
+  // T757: beside the player first. What lands there is told as "next to
+  // where X was standing" (past tense: words that stay true after she walks
+  // off, see placedOn). With no open spot beside them, the search beside her
+  // below is the fallback, and its result says so.
+  let lastErr = null
+  const who = near ? String(args.near).trim() : null
+  const besideNote = near ? `, not right beside ${who}: there was no open spot next to them` : ''
+  const withBeside = (r) => (placed(r) && r !== 'aborted' ? `${r}${besideNote}` : r)
+  if (near?.ent?.position) {
+    // Never the player's own column, in the fallbacks below either: their
+    // feet, their head, the block they stand on, the air over them.
+    const pp = near.ent.position
+    const px = Math.floor(pp.x), py = Math.floor(pp.y + 0.01), pz = Math.floor(pp.z)
+    for (let dy = -1; dy <= 2; dy++) tried.add(`${px},${py + dy},${pz}`)
+    const r = await attempt(findSpotsNearPlayer(bot, near.ent.position), MAX_TRIES)
+    if (placed(r) && r !== 'aborted') return `${r}, next to where ${who} was standing`
+    if (done(r)) return r
+    lastErr = r ?? lastErr
+    if (signal?.aborted) return 'aborted'
+  }
   // Her own aim first, when it names a cell a block can go in: the top of
   // `against`, or `against` itself when it is a grass tuft or water.
-  let lastErr = null
   if (referenceBlock?.position) {
     const rp = referenceBlock.position
     const cell = openKind(referenceBlock) ? { x: rp.x, y: rp.y, z: rp.z } : { x: rp.x, y: rp.y + 1, z: rp.z }
     const own = checkPlaceCell(bot, cell)
     if (own) {
       const r = await attempt([own], 1)
-      if (done(r)) return r
+      if (done(r)) return withBeside(r)
       lastErr = r
     }
   }
@@ -280,7 +369,7 @@ export async function placeBlockAction(args, bot, config) {
   const dry = spots.filter((s) => s.kind !== 'wet')
   if (dry.length) {
     const r = await attempt(dry, MAX_TRIES)
-    if (done(r)) return r
+    if (done(r)) return withBeside(r)
     lastErr = r ?? lastErr
   }
   if (signal?.aborted) return 'aborted'
@@ -293,7 +382,7 @@ export async function placeBlockAction(args, bot, config) {
     stepped = stand
     const r = await attempt(findPlaceSpots(bot, { dryOnly: true }), MAX_TRIES)
     if (handFail(r)) return r
-    if (placed(r)) return `${r} (stepped to ${stand.x},${stand.y},${stand.z} first: no open spot right beside you)`
+    if (placed(r)) return `${withBeside(r)} (stepped to ${stand.x},${stand.y},${stand.z} first: no open spot right beside you)`
     lastErr = r ?? lastErr
   }
   // Last resort: the water around her.
@@ -301,7 +390,7 @@ export async function placeBlockAction(args, bot, config) {
   if (wet.length) {
     const r = await attempt(wet, 1)
     if (handFail(r)) return r
-    if (placed(r)) return `${r} (into the water: there was no dry spot in reach)`
+    if (placed(r)) return `${withBeside(r)} (into the water: there was no dry spot in reach)`
     lastErr = r ?? lastErr
   }
   // The spots were fine; the hand was not (see holdForPlace).

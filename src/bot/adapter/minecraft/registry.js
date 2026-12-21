@@ -31,7 +31,7 @@ import { attackEntityAction } from './behaviors/attack.js'
 import { consumeItemAction } from './behaviors/consume.js'
 import { visualizeAction } from './behaviors/visualize.js'
 import { dropItemAction } from './behaviors/drop.js'
-import { giveAction } from './behaviors/give.js'
+import { giveAction, resolveRecipient } from './behaviors/give.js'
 import { pickupAction } from './behaviors/pickup.js'
 import { activateItemAction } from './behaviors/activate.js'
 import { activateBlockAction } from './behaviors/activateBlock.js'
@@ -670,8 +670,12 @@ export function createDefaultRegistry({ visionEnabled = false } = {}) {
       block: z.string(),
       against: TargetShape.optional(),
       faceVector: Vec3Shape.optional(),
+      // T757 (261221): a player to put it down beside. Walks over first with
+      // give's walk (out of a hole, on while each leg closes in) and finds
+      // the player the way give does (the name she calls them by works).
+      near: z.string().min(1).optional(),
     }),
-    placeBlockAction
+    (args, bot, config) => placeBlockAction(args, bot, config, { goTo: giveWalk, resolvePlayer: resolveRecipient })
   )
 
   registry.register('build', BuildSchema, (args, bot, config) => buildAction(args, bot, config, { holeNote: pillarHoleNote }))

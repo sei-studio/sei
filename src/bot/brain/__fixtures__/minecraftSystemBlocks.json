@@ -390,7 +390,7 @@
       },
       {
         "name": "placeBlock",
-        "description": "Place one block beside you (`{block}`); optionally aim it with `against`. Use build for multi-cell shapes.",
+        "description": "Place one block beside you (`{block}`); optionally aim it with `against`. To put it down next to a player, add `near:\"<their name>\"`: it walks over to them first when they are more than a few blocks away, then places it beside them, never in the spot they stand on. Use build for multi-cell shapes.",
         "input_schema": {
           "type": "object",
           "properties": {
@@ -443,6 +443,10 @@
                 "z"
               ],
               "additionalProperties": false
+            },
+            "near": {
+              "type": "string",
+              "minLength": 1
             }
           },
           "required": [
@@ -1440,7 +1444,7 @@
       },
       {
         "name": "placeBlock",
-        "description": "Place one block beside you (`{block}`); optionally aim it with `against`. Use build for multi-cell shapes.",
+        "description": "Place one block beside you (`{block}`); optionally aim it with `against`. To put it down next to a player, add `near:\"<their name>\"`: it walks over to them first when they are more than a few blocks away, then places it beside them, never in the spot they stand on. Use build for multi-cell shapes.",
         "input_schema": {
           "type": "object",
           "properties": {
@@ -1493,6 +1497,10 @@
                 "z"
               ],
               "additionalProperties": false
+            },
+            "near": {
+              "type": "string",
+              "minLength": 1
             }
           },
           "required": [
@@ -2489,7 +2497,7 @@
       },
       {
         "name": "placeBlock",
-        "description": "Place one block beside you (`{block}`); optionally aim it with `against`. Use build for multi-cell shapes.",
+        "description": "Place one block beside you (`{block}`); optionally aim it with `against`. To put it down next to a player, add `near:\"<their name>\"`: it walks over to them first when they are more than a few blocks away, then places it beside them, never in the spot they stand on. Use build for multi-cell shapes.",
         "input_schema": {
           "type": "object",
           "properties": {
@@ -2542,6 +2550,10 @@
                 "z"
               ],
               "additionalProperties": false
+            },
+            "near": {
+              "type": "string",
+              "minLength": 1
             }
           },
           "required": [
