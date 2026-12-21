@@ -340,6 +340,17 @@ local function sleepingIn(inst)
     return true
 end
 
+-- Follow only starts walking past this distance. While a job is on hold
+-- (Commands.KeepUp) it is the hold's own "beside them" distance, so a hold
+-- that began 12-14 away does not leave her standing until it times out.
+-- Re-read on every visit (Follow's alwayseval).
+local FOLLOW_MAX = 14
+local function followMaxDist(inst)
+    local cmd = inst.sei ~= nil and inst.sei.cmd or nil
+    if cmd ~= nil and Commands.KeepingUp(cmd) then return Commands.KeepUpNear(inst) - 1 end
+    return FOLLOW_MAX
+end
+
 local function followTarget(inst)
     if inst.sei == nil or inst.sei.paused then return nil end
     -- A job on hold while she catches up (Commands.KeepUp, 0.3.8) lets
@@ -447,7 +458,7 @@ function SeiBrain:OnStart()
             DoAction(inst, function() return Commands.NextAction(inst) end, "SeiCommand", true)),
         -- 7. follow
         WhileNode(function() return followTarget(inst) ~= nil end, "Follow",
-            Follow(inst, function() return followTarget(inst) end, 2, inst.sei.followDist or 4, 14, true)),
+            Follow(inst, function() return followTarget(inst) end, 2, inst.sei.followDist or 4, followMaxDist, true, true)),
         -- 8. stand still
         StandStill(inst),
     }, 0.25)

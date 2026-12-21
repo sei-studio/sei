@@ -262,7 +262,8 @@ describe('T767: the moved turn says what light she has in the caves', () => {
   it('no light and short of a torch: says what is short and to stay by the player', () => {
     const t = moved({ hasLight: false, torchMakings: false, needGrass: 2, needTwigs: 1 })
     expect(t).toMatch(/you are short 2 grass and 1 twig\)/)
-    expect(t).toMatch(/stay right beside Mika while they have a light/)
+    expect(t).toMatch(/Tell Mika you have no light, and ask whether they have one; if they do, stay right beside them\./)
+    expect(t).not.toMatch(/while they have a light/)
     expect(t).not.toMatch(/[—–]|\{\w+\}/)
   })
   it('a light, or the makings, or no observation', () => {

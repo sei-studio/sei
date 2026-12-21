@@ -453,6 +453,14 @@ export async function createRuntime(config, hooks) {
     answerWaitMs: dst.world_answer_wait_ms,
   })
   let _worldHeld = false
+  // T767: the brain is also held while the body moves between shards. Two
+  // separate reasons, so a pause/resume during a move does not release the
+  // move hold early (and the move ending does not release a pause).
+  let _moveHeld = false
+  function syncBrainHold(opts) {
+    const held = _worldHeld || _moveHeld
+    try { if (opts) _brain?.setWorldHold?.(held, opts); else _brain?.setWorldHold?.(held) } catch {}
+  }
   let _holdAbortTimer = null
   /** Did the body talk to us after its spawn (a frozen world never does)? */
   let _linkActive = false
@@ -484,10 +492,11 @@ export async function createRuntime(config, hooks) {
    * state reset, with the shard she left), and spoke as if she had stayed
    * behind. Same queue hold as a world pause (queued player lines wait), and
    * the dispatch in flight is dropped. A world pause in the meantime keeps
-   * its own hold.
+   * its own hold (_worldHeld), and this one outlives a resume.
    */
   function moveHold(on) {
-    try { _brain?.setWorldHold?.(on ? true : _worldHeld, on ? { abort: true } : undefined) } catch {}
+    _moveHeld = on
+    syncBrainHold(on ? { abort: true } : undefined)
   }
 
   /** 261213: hold (or release) the brain while the world is paused. */
@@ -497,7 +506,7 @@ export async function createRuntime(config, hooks) {
     logger.info(held
       ? "[sei] DST world paused (the body's link went quiet while the world still beats): holding the brain"
       : '[sei] DST world running again: releasing the brain')
-    try { _brain?.setWorldHold?.(held) } catch {}
+    syncBrainHold()
     // The app's presence line reads "game paused" while held (typed chat
     // waits for the world); src/bot/index.js restores the verb on release.
     try { onWorldHold?.(held) } catch {}
@@ -574,7 +583,7 @@ export async function createRuntime(config, hooks) {
     _brain = brain
     try { onBrainReady(brain) } catch (err) { logger.warn(`onBrainReady hook threw: ${err && err.message}`) }
     // The world paused before the brain was up (summoned from the Esc menu).
-    if (_worldHeld) { try { brain.setWorldHold?.(true) } catch {} }
+    if (_worldHeld || _moveHeld) { try { brain.setWorldHold?.(true) } catch {} }
     // The wires attached inside createBrain missed the real spawned event;
     // re-emit so the brain runs its spawn path (world identity, greeting).
     link.events.emit('spawned', info)

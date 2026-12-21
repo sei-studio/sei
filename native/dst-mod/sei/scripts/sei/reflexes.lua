@@ -893,6 +893,18 @@ end
 -- target is not after her) is never pulled back.
 local LEASH_FAR = 12
 local LEASH_NEAR = 5
+-- Armed and above this share of health, she fights where she is: the leash
+-- broke off spear fights she was winning (review hound_far: kills took
+-- 7-16 s on the branch against 3-4 s on dev).
+local LEASH_ARMED_HP = 0.5
+
+local function armedAndWell(inst)
+    local inv = inst.components.inventory
+    local hand = inv ~= nil and inv:GetEquippedItem(EQUIPSLOTS.HANDS) or nil
+    if hand == nil or hand.components.weapon == nil then return false end
+    local h = inst.components.health
+    return h == nil or h:GetPercent() > LEASH_ARMED_HP
+end
 
 --- The player to fight beside, or nil (fight where she is).
 function Reflexes.FightLeash(inst)
@@ -904,7 +916,7 @@ function Reflexes.FightLeash(inst)
     -- (spiders), as before.
     local after = t ~= nil and t:IsValid() and not t:HasTag("player") and t.components.combat ~= nil and t.components.combat.target == inst
         and Reflexes.Outpaces(t, inst)
-    local f = after and Reflexes.HelpfulLeader(inst) or nil
+    local f = after and not armedAndWell(inst) and Reflexes.HelpfulLeader(inst) or nil
     if f == nil then
         sei.leashing = nil
         return nil

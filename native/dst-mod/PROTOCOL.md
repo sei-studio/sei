@@ -125,7 +125,7 @@ body (`x`, `z` = dx, dz, one decimal); the bot stores them absolute.
     "temp": 21.5, "moist": 0, "freezing": false, "overheating": false,
     "inlight": true, "busy": false, "dead": false,
     "target": null, "follow": 100123, "cmd": "<current command id or null>",
-    "keepup": false,
+    "keepup": false, "cmdfirst": false,
     "inv": [{ "g": 3001, "p": "axe", "q": 1, "f": ["equip", "tool"], "s": 0.9 }],
     "equip": { "hands": { "g": 3001, "p": "axe", "q": 1, "f": ["equip", "tool"] } }
   },
@@ -186,7 +186,7 @@ Command kinds (`sei/commands.lua` dispatch):
 | `stop` | `unfollow?` | immediate | `stopped` |
 | `pause` | `paused` | immediate | `paused` / `resumed` |
 | `fight` | `enabled` | immediate | `will fight back when hit` |
-| `follow` | `guid` or `userid`, `dist?` | immediate | `following Steve`. 0.3.8+: while following, a `gather` goes on hold when the player walks off (self `keepup: true`, Follow runs) and carries on beside them (ends after 20 s of hold); a chop/mine/pick/pickup ends with `stopped <verb>: <name> walked off, so you went with them ...` |
+| `follow` | `guid` or `userid`, `dist?` | immediate | `following Steve`. 0.3.8+: while following, a `gather` goes on hold when the player walks off (self `keepup: true`, Follow runs) and carries on beside them (during the hold Follow closes to within 6 instead of 14; the hold ends after 20 s, or at the command's 90 s cap; the result says `X kept walking` only when the player moved during the hold); self `cmdfirst: true` while a command that outranks Follow runs (goto, build, attack...); a chop/mine/pick/pickup ends with `stopped <verb>: <name> walked off, so you went with them ...` |
 | `unfollow` | | immediate | `stopped following` |
 | `equip` | `guid` (inventory item) | immediate | `equipped axe` |
 | `drop` | `guid` | immediate | `dropped log` |

@@ -105,6 +105,8 @@ export function createObservationState() {
       // says the body keeps up (snapshot words the follow line by it).
       keepingUp: raw.keepup === true,
       keepsUp: typeof raw.keepup === 'boolean',
+      // 0.3.8: the running command outranks following (goto, build, attack).
+      cmdFirst: raw.cmdfirst === true,
       inv, equip, pack,
       // An empty Lua table arrives as {} rather than [], so presence is the test.
       hasPack: raw.pack != null,

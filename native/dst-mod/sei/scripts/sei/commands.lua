@@ -1026,6 +1026,8 @@ local function keepsUp(cmd)
     return cmd ~= nil and (cmd.kind == "gather" or (cmd.kind == "action" and KEEPUP_ACTIONS[cmd.name] == true))
 end
 
+Commands.KeepsUp = keepsUp
+
 --- Is the slotted command on hold while the body catches up with its leader?
 function Commands.KeepingUp(cmd)
     return cmd ~= nil and cmd.state ~= nil and cmd.state.keepUp ~= nil
@@ -1049,12 +1051,29 @@ local function gatheredSoFar(inst, cmd)
     return math.max(0, countOf(inst, cmd.prefab) - st.start)
 end
 
+--- The last moment a held command may still report: the app stops waiting
+--- for the result CMD_TIMEOUT_S after the command STARTED (not after the
+--- first keep-up tick, which can come late).
+local function keepUpCap(cmd, now)
+    return (cmd.startedAt or now) + CMD_TIMEOUT_S - 2
+end
+
 --- Push the gather's deadline back by the time it sat on hold, but never
 --- past the app's wait for the result (CMD_RESULT_TIMEOUT_MS, 95 s).
-local function resumeDeadline(st, now)
+local function resumeDeadline(cmd, now)
+    local st = cmd.state
     local held = now - st.keepUp
-    st.deadline = math.min((st.deadline or now) + held, (st.born or now) + CMD_TIMEOUT_S - 2)
+    st.deadline = math.min((st.deadline or now) + held, keepUpCap(cmd, now))
     st.keepUp = nil
+end
+
+--- How close counts as "beside the leader" for ending a hold: KEEPUP_NEAR,
+--- or just past a wider follow distance (Follow stops at followDist). While
+--- a gather is held the brain's Follow closes to inside this rather than its
+--- usual 14 (seibrain.lua followMaxDist).
+function Commands.KeepUpNear(inst)
+    local fd = inst.sei ~= nil and inst.sei.followDist or 4
+    return math.max(KEEPUP_NEAR, fd + 1)
 end
 
 function Commands.KeepUp(inst, cmd)
@@ -1062,9 +1081,8 @@ function Commands.KeepUp(inst, cmd)
     if st == nil or not keepsUp(cmd) then return end
     local leader = keepUpLeader(inst)
     local now = GetTime()
-    st.born = st.born or now
     if leader == nil then
-        if st.keepUp ~= nil then resumeDeadline(st, now) end
+        if st.keepUp ~= nil then resumeDeadline(cmd, now) end
         st.anchorX, st.anchorZ = nil, nil
         return
     end
@@ -1086,19 +1104,31 @@ function Commands.KeepUp(inst, cmd)
         print("[sei] keep up: " .. tostring(who) .. " walked off (" .. Util.Round1(d) .. " away), gather on hold")
         st.keepUp = now
         st.keepUps = (st.keepUps or 0) + 1
+        st.holdX, st.holdZ, st.holdMoved = lx, lz, 0
         letGo(inst, cmd)
         return
     end
-    if d <= KEEPUP_NEAR then
-        resumeDeadline(st, now)
+    -- How far the leader has got from where they stood when the hold began
+    -- (the "kept walking" wording below needs them to have actually walked).
+    if st.holdX ~= nil then
+        st.holdMoved = math.max(st.holdMoved or 0, math.sqrt((lx - st.holdX) ^ 2 + (lz - st.holdZ) ^ 2))
+    end
+    if d <= Commands.KeepUpNear(inst) then
+        resumeDeadline(cmd, now)
         st.anchorX, st.anchorZ = lx, lz
         st.stillTicks, st.walkX, st.walkZ = 0, nil, nil
         return
     end
-    if now - st.keepUp > KEEPUP_MAX_S then
+    if now - st.keepUp > KEEPUP_MAX_S or now >= keepUpCap(cmd, now) then
         local have = gatheredSoFar(inst, cmd)
+        local why
+        if (st.holdMoved or 0) > KEEPUP_NEAR then
+            why = who .. " kept walking, so you went with them (you are following " .. who .. ")"
+        else
+            why = "you went after " .. who .. " but are still " .. Util.Round1(d) .. " away from them"
+        end
         Commands.Finish(inst, cmd, have > 0, "gathered " .. have .. " of " .. (cmd.count or 1) .. " " .. tostring(cmd.prefab)
-            .. ", then stopped: " .. who .. " kept walking, so you went with them (you are following " .. who .. ")")
+            .. ", then stopped: " .. why)
     end
 end
 

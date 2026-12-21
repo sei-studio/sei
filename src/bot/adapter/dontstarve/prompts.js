@@ -227,7 +227,7 @@ export const MOVED_DARK = ' It is dark down here, so stay close to a light.'
 // T767: what she has for the dark (fsmWires lightFacts, from the new body).
 export const MOVED_DARK_LIT = ' It is dark down here. You carry a light and your body keeps it in hand in the dark.'
 export const MOVED_DARK_MAKINGS = ' It is dark down here. You carry no light, but you have the grass and twigs for a torch, and your body makes and lights one when it gets dark around you.'
-export const MOVED_DARK_NONE = ' It is dark down here and you have no light and not enough for a torch (it takes 2 grass and 2 twigs; you are short {short}). In the dark the darkness kills you within seconds, so stay right beside {player} while they have a light, and tell them you have none.'
+export const MOVED_DARK_NONE = ' It is dark down here and you have no light and not enough for a torch (it takes 2 grass and 2 twigs; you are short {short}). In the dark the darkness kills you within seconds. Tell {player} you have no light, and ask whether they have one; if they do, stay right beside them.'
 // 261212 (mod 0.3.4, sei/leader.lua): she fell far behind (a wormhole, a
 // boat, a ride) and her body found its way back to the player.
 export const CAUGHT_UP_ADDENDUM = 'You fell far behind {player} and just caught up with them again; they are close by now. If it fits, say one short line to {player} about it in your own voice, then carry on with what you two were doing.'

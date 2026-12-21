@@ -173,7 +173,7 @@ export function createSnapshotComposer({
       const followFar = self.keepingUp
         ? ` (${self.followDist != null ? `${Math.round(self.followDist)}m away` : 'walking off'}: they walked off, so your job is on hold while you catch up; it carries on once you are beside them)`
         : !far ? ''
-          : self.keepsUp ? ` (${howFar}, out of sight)`
+          : self.keepsUp && !self.cmdFirst ? ` (${howFar}, out of sight)`
             : ` (${howFar}, out of sight: while another command runs you stay behind)`
       lines.push(`follow: ${followLabel ?? 'nobody'}${followFar} | fight back when hit: ${body.fight === false ? 'off' : 'on'}${self.target != null ? ` | fighting: ${state.ents.get(self.target)?.prefab ?? 'something'}` : ''}`)
       if (prevHp != null && self.hp < prevHp - 0.5) lines.push(`recent_events: health -${Math.round(prevHp - self.hp)}`)

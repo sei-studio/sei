@@ -1011,19 +1011,25 @@ starved by any command (seibrain: the command slot outranks Follow), so
 someone and they walk over 8 units from where they stood when the job
 began and end up over 12 away, a `gather` goes ON HOLD (`cmd.state.keepUp`;
 the slot yields, Follow runs, leader.lua catch-up counts her as free) and
-resumes once she is within 6, or ends after 20 s held with "gathered N of M,
-then stopped: X kept walking"; a chop/mine/pick/pickup ends the same way.
-Obs `self.keepup`; the snapshot follow line says the job is on hold, and a
-0.3.8 body no longer gets "while another command runs you stay behind".
+resumes once she is within 6, or ends after 20 s held (or at the command's
+90 s cap, counted from its start) with "gathered N of M, then stopped: X kept
+walking" (only when X moved during the hold; otherwise "you went after X but
+are still N away"); a chop/mine/pick/pickup ends the same way. During a hold
+the brain's Follow closes to within 6 (`followMaxDist`), not its usual 14:
+review 261222 found a hold that began 12-14 away left her standing 20 s.
+Obs `self.keepup`; the snapshot follow line says the job is on hold. A 0.3.8
+body drops "while another command runs you stay behind" unless `self.cmdfirst`
+(a goto/build/attack, which still outranks Follow) is set.
 (2) Low-health retreat and `flee` ran AWAY from the threat while the prompt
 said "goTo the player": the body and the order pulled opposite ways and a
 hound (faster than any survivor) followed both. Now both run TO the player
-she follows, or last followed (`sei.ally`, kept through an unfollow)
+she follows, or last followed (`sei.ally`: set at spawn and by `follow`, kept through an unfollow)
 (`Reflexes.RescueLeader`: alive, on land, within 64, a slower
 threat not in the way; beside them she dodges until 12 away), a fight with
 something faster that is after her is pulled back beside that player past 12
 units (`Reflexes.FightLeash`; ChaseAndAttack alone chased a hound 120 units
-off), the flee result and
+off; not while she holds a weapon above half health, where it slowed spear
+kills from 3-4 s to 7-16 s), the flee result and
 the `retreat` event name who (`to`), and hits/retreats carry `faster`. A
 no-placer recipe crafted in danger is made on the spot (`quickCraft`, it
 used to wait behind the retreat until cancelled). The app adds plain facts

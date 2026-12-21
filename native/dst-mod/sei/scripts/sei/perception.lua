@@ -226,6 +226,10 @@ local function selfBlock(inst)
         -- (Commands.KeepUp). Always sent, so false also says "this helper
         -- keeps up" (the app words the follow line by it).
         keepup = inst.sei ~= nil and inst.sei.cmd ~= nil and inst.sei.cmd.state ~= nil and inst.sei.cmd.state.keepUp ~= nil or false,
+        -- 0.3.8: a command that outranks following runs (goto, build,
+        -- attack...): she stays where it takes her while the leader walks.
+        -- Gathers and pick/chop-style actions yield instead (false).
+        cmdfirst = inst.sei ~= nil and inst.sei.cmd ~= nil and not require("sei/commands").KeepsUp(inst.sei.cmd) or false,
         inv = {},
         equip = {},
     }
