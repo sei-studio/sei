@@ -820,7 +820,9 @@ end
 -- standing in the way); beside them she dodges as before, and only heads
 -- back once she is RESCUE_LEAVE away again (no flip-flop at one distance).
 
-local RESCUE_DIST = 40
+-- 64, not 40: fix run 3 lost 2 of 4 hound fights that started 33-45 away
+-- (the fight drifted past 40, the leash let go and she ran off to 160).
+local RESCUE_DIST = 64
 local RESCUE_BESIDE = 5
 local RESCUE_LEAVE = 12
 
