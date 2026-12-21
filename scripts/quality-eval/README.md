@@ -91,7 +91,20 @@ a level shift in a series.
   table as placed when the block count rose or the place result said so, and
   adds the outcome `ambiguous` (a claim that cannot be checked, e.g. "it's
   down" while an older table stands), kept out of the rate. Quote v2, with
-  the ambiguous count beside it. The bot's own field counters
+  the ambiguous count beside it. Class 2 has a v2 scorer too
+  (`lib/class2v2.mjs`, key `c2v2`, version `scorerC2v2`), next to the
+  unchanged v1: handing over the item from her bag does an order to get or
+  make it (`stock_give`); a call whose result failed is not a start; a
+  crafting table already standing within 4 blocks of the player at order time
+  satisfies a table order (`already_satisfied`; server truth `near` from
+  `lib/truth.mjs`, her prompt snapshots for older runs), and a farther one
+  makes an order that names no spot `ambiguous`; a start in 30-60 s is `late`
+  (kept, reported); an order her bag had no means for (no logs for a give,
+  nothing to craft from, no pickaxe for stone) that she answered is `blocked`,
+  reported apart from `ignored`. Quote the ignored rate with blocked, late and
+  ambiguous beside it, plus the share of give orders that found none of the
+  item in her bag (a script artefact: the gather order before it is rightly
+  answered by handing every log over). The bot's own field counters
   (`action_stats`: strict unanswered, player tasks, result mismatch) are
   summed beside them. Every rate has a Wilson 95% interval (and a
   design-effect-widened one when sessions cluster).
@@ -99,7 +112,9 @@ a level shift in a series.
   ids and temperaments, harness version) to the private series file. The
   harness version is the last commit of this folder, a hash of the trend
   files and the scorer version: a change to any of them starts a new series,
-  and the runner says so.
+  and the runner says so. The line also records the bot commit the night ran
+  (`botSha`, `botSubject`), and `trend.txt` prints it under the harness line:
+  quote that sha for the night, not the dev head at the time of writing.
 
 ```bash
 node scripts/quality-eval/trend.mjs                    # one night (real companion model)

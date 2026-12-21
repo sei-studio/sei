@@ -6,9 +6,15 @@
 //   logs    logs in her bag: /clear <bot> #minecraft:logs 0
 //   hp      her health: /data get entity <bot> Health
 //   placed  { blocks: crafting tables standing in the arena (the player's
-//           chunk view of the server), bag: crafting tables in her bag }
+//           chunk view of the server), bag: crafting tables in her bag,
+//           near: tables within NEAR_PLAYER_BLOCKS (4) of the player's feet,
+//           nearest: distance of the closest table to the player (null if
+//           none) }. near/nearest feed class 2 v2 ("put the table down here"
+//           when one already stands by him); readings before 2026-12-21 lack
+//           them and the scorer falls back to her prompt snapshots.
 import { query, itemCount } from './server.mjs'
-import { countBlocks } from './player.mjs'
+import { findBlocks } from './player.mjs'
+import { NEAR_PLAYER_BLOCKS } from './class2v2.mjs'
 import { A, arenaBox } from '../bench/arena.mjs'
 
 export const STATUS_KINDS = ['logs', 'hp', 'placed']
@@ -27,6 +33,15 @@ export function parseHealth(out) {
   return m ? Number(m[1]) : null
 }
 
+/** { near, nearest } of table positions relative to the player's feet. */
+export function tablesNear(tables, playerPos) {
+  if (!playerPos) return {}
+  // Block coordinates against the player's block (floored), as her snapshot shows both.
+  const p = { x: Math.floor(playerPos.x), y: Math.floor(playerPos.y), z: Math.floor(playerPos.z) }
+  const ds = tables.map((t) => Math.hypot(t.x - p.x, t.y - p.y, t.z - p.z))
+  return { near: ds.filter((d) => d <= NEAR_PLAYER_BLOCKS).length, nearest: ds.length ? Number(Math.min(...ds).toFixed(1)) : null }
+}
+
 /**
  * One truth reading. Never throws: a failed read is null, and the scorer
  * treats a question without truth as unscored, not as wrong.
@@ -42,9 +57,9 @@ export async function readTruth(kind, { bot, pbot }) {
       return parseHealth(out)
     }
     if (kind === 'placed') {
-      const blocks = countBlocks(pbot, arenaBox(A.floor - 2, A.floor + 10), (n) => n === 'crafting_table')
+      const found = findBlocks(pbot, arenaBox(A.floor - 2, A.floor + 10), (n) => n === 'crafting_table')
       const bag = await itemCount(bot, 'crafting_table')
-      return { blocks, bag }
+      return { blocks: found.length, bag, ...tablesNear(found, pbot.entity?.position) }
     }
   } catch {}
   return null

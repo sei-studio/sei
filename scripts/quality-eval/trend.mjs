@@ -104,6 +104,27 @@ function sessionDirs(out) {
     .filter((r) => (r.suite === 'convo' || r.suite === 'load') && r.dir && fs.existsSync(r.dir))
 }
 
+/**
+ * The bot commit a night ran: sha (with +dirty when src/ had edits), its
+ * subject and the branch checked out. The sha is read from the checkout the
+ * night ran (--repo), never from a report: the 12-20 night was written up as
+ * "dev 4204e357" while it ran 5e4eb679 (dev had moved on by one merge). For a
+ * rescore, `sha` comes from the run's config.json and only the subject is
+ * looked up here.
+ */
+export function botInfo(repo, sha = null) {
+  const git = (...a) => { try { return execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return null } }
+  let branch = null
+  if (!sha) {
+    const head = git('rev-parse', 'HEAD')
+    if (!head) return null
+    sha = head + (git('status', '--porcelain', '--', 'src') ? '+dirty' : '')
+    const b = git('rev-parse', '--abbrev-ref', 'HEAD')
+    branch = b && b !== 'HEAD' ? b : null
+  }
+  return { sha, subject: git('log', '-1', '--format=%s', String(sha).replace(/\+dirty$/, '')), branch }
+}
+
 /** Score every session of a run dir; write trend.json + trend.txt; return the result. */
 export function scoreRun(out, { meta = {}, writeTo = out } = {}) {
   const rows = sessionDirs(out)
@@ -112,13 +133,14 @@ export function scoreRun(out, { meta = {}, writeTo = out } = {}) {
   const bySuite = Object.fromEntries(['convo', 'load'].map((s) => [s, runs.some((r) => r.suite === s) ? poolRuns(runs.filter((r) => r.suite === s)) : null]))
   const harness = harnessVersion(here)
   const models = [...new Set(runs.map((r) => r.model).filter(Boolean))]
-  const res = { ...meta, scored: new Date().toISOString(), harness, models, pooled, bySuite, runs }
+  const bot = meta.bot ?? (meta.botSha ? botInfo(meta.botRepo ?? harnessRepo, meta.botSha) ?? { sha: meta.botSha } : null)
+  const res = { ...meta, bot, scored: new Date().toISOString(), harness, models, pooled, bySuite, runs }
   fs.mkdirSync(writeTo, { recursive: true, mode: 0o700 })
   fs.writeFileSync(path.join(writeTo, 'trend.json'), JSON.stringify(res, null, 2))
   const warn = !meta.dryRun && models.some((m) => m !== 'claude-haiku-5-5') ? `\nWARNING: companion model ${models.join(', ')}, the series is claude-haiku-5-5` : ''
   const txt = [
-    formatTrendTable(pooled, { title: `Minecraft trend set ${meta.date ?? ''}${meta.dryRun ? ' (DRY RUN, stub brain)' : ''}`, harness, runs }),
-    ...Object.entries(bySuite).filter(([, p]) => p).map(([s, p]) => `\n${s} only: c1 ${(100 * (p.class1.all.rate ?? 0)).toFixed(1)}% (${p.class1.all.k}/${p.class1.all.n}), c27>10s ${(100 * (p.class27.over10.rate ?? 0)).toFixed(1)}% (${p.class27.over10.k}/${p.class27.over10.n}), c2 ${(100 * (p.class2.all.rate ?? 0)).toFixed(1)}% (${p.class2.all.k}/${p.class2.all.n}), c3 ${(100 * (p.class3.wrong.rate ?? 0)).toFixed(1)}% (${p.class3.wrong.k}/${p.class3.wrong.n}), c3v2 ${(100 * (p.class3v2.wrong.rate ?? 0)).toFixed(1)}% (${p.class3v2.wrong.k}/${p.class3v2.wrong.n}, ambiguous ${p.class3v2.ambiguous})`),
+    formatTrendTable(pooled, { title: `Minecraft trend set ${meta.date ?? ''}${meta.dryRun ? ' (DRY RUN, stub brain)' : ''}`, harness, runs, bot }),
+    ...Object.entries(bySuite).filter(([, p]) => p).map(([s, p]) => `\n${s} only: c1 ${(100 * (p.class1.all.rate ?? 0)).toFixed(1)}% (${p.class1.all.k}/${p.class1.all.n}), c27>10s ${(100 * (p.class27.over10.rate ?? 0)).toFixed(1)}% (${p.class27.over10.k}/${p.class27.over10.n}), c2 ${(100 * (p.class2.all.rate ?? 0)).toFixed(1)}% (${p.class2.all.k}/${p.class2.all.n}), c3 ${(100 * (p.class3.wrong.rate ?? 0)).toFixed(1)}% (${p.class3.wrong.k}/${p.class3.wrong.n}), c3v2 ${(100 * (p.class3v2.wrong.rate ?? 0)).toFixed(1)}% (${p.class3v2.wrong.k}/${p.class3v2.wrong.n}, ambiguous ${p.class3v2.ambiguous}), c2v2 ${(100 * (p.class2v2.ignored.rate ?? 0)).toFixed(1)}% (${p.class2v2.ignored.k}/${p.class2v2.ignored.n}, blocked ${p.class2v2.blocked.k}, late ${p.class2v2.late.k}, ambiguous ${p.class2v2.ambiguous})`),
   ].join('\n') + warn + '\n'
   fs.writeFileSync(path.join(writeTo, 'trend.txt'), txt)
   return { res, txt }
@@ -130,12 +152,16 @@ export function seriesLine(res) {
   const p = (x) => ({ k: x.k, n: x.n, rate: x.rate, ci: x.ci })
   return {
     date: res.date, started: res.started, finished: res.finished, out: res.out, dryRun: Boolean(res.dryRun),
-    harness: res.harness, botSha: res.botSha ?? null, models: res.models,
+    harness: res.harness, botSha: res.bot?.sha ?? res.botSha ?? null, botSubject: res.bot?.subject ?? null, models: res.models,
     chars: (res.chars ?? []).map((c) => ({ short: c.short, temperament: c.temperament })),
     sessions: P.sessions, lines: P.lines,
     c1: p(P.class1.all), c1load: p(P.class1.load), c1noChat: p(P.class1.noChatOnReplyLines),
     c27over10: p(P.class27.over10), c27over10load: p(P.class27.over10load), c27ms: P.class27.latencyMs,
     c2: p(P.class2.all), c3: p(P.class3.wrong), c3outcomes: P.class3.outcomes, c3scorer: P.class3.scorer,
+    c2v2: P.class2v2 ? { ...p(P.class2v2.ignored), scorer: P.class2v2.scorer } : null,
+    c2v2blocked: P.class2v2 ? p(P.class2v2.blocked) : null, c2v2late: P.class2v2 ? p(P.class2v2.late) : null,
+    c2v2feasible: P.class2v2 ? p(P.class2v2.ignoredFeasible) : null, c2v2giveNoStock: P.class2v2 ? p(P.class2v2.giveNoStock) : null,
+    c2v2ambiguous: P.class2v2?.ambiguous ?? null, c2v2outcomes: P.class2v2?.outcomes ?? null,
     c3v2: P.class3v2 ? { ...p(P.class3v2.wrong), scorer: P.class3v2.scorer } : null, c3v2outcomes: P.class3v2?.outcomes ?? null,
     field: P.field ? { unansweredStrictCore: P.field.unansweredStrictCore, tasksNotStarted60s: P.field.tasksNotStarted60s, resultMismatch: P.field.resultMismatch, msgs_core: P.field.counters.msgs_core ?? null } : null,
     costUsd: res.costUsd ?? null,
@@ -210,8 +236,8 @@ async function main() {
   const OUT = path.resolve(opt('out', path.join(os.homedir(), 'suisei', 'reports', 'quality', `${ptDate}-trend${DRY ? '-dry' : ''}`)))
   ensurePrivateDir(OUT)
   const botRepo = path.resolve(opt('repo', harnessRepo))
-  let botSha = null
-  try { botSha = execFileSync('git', ['-C', botRepo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() + (execFileSync('git', ['-C', botRepo, 'status', '--porcelain', '--', 'src'], { encoding: 'utf8' }).trim() ? '+dirty' : '') } catch {}
+  const bot = botInfo(botRepo)
+  const botSha = bot?.sha ?? null
 
   // Characters.
   let chars
@@ -233,7 +259,7 @@ async function main() {
     log(`dry run: stub brain at ${fake.url}, no model calls`)
   }
 
-  const config = { kind: 'mc-trend', date: ptDate, started: new Date().toISOString(), out: OUT, dryRun: DRY, cfg: CFG, botRepo, botSha, mcDir: MC_DIR, port: PORT, chars: chars.map(({ short, temperament }) => ({ short, temperament })) }
+  const config = { kind: 'mc-trend', date: ptDate, started: new Date().toISOString(), out: OUT, dryRun: DRY, cfg: CFG, botRepo, botSha, bot, mcDir: MC_DIR, port: PORT, chars: chars.map(({ short, temperament }) => ({ short, temperament })) }
   fs.writeFileSync(path.join(OUT, 'config.json'), JSON.stringify(config, null, 2))
   fs.writeFileSync(path.join(OUT, 'results.jsonl'), '')
   const addRow = (r) => fs.appendFileSync(path.join(OUT, 'results.jsonl'), JSON.stringify(r) + '\n')

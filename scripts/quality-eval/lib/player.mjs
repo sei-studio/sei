@@ -63,3 +63,13 @@ export function countBlocks(bot, box, match) {
   }
   return n
 }
+
+/** Positions of the blocks in `box` whose name matches (same scan as countBlocks). */
+export function findBlocks(bot, box, match) {
+  const out = []
+  for (let x = box.x0; x <= box.x1; x++) for (let y = box.y0; y <= box.y1; y++) for (let z = box.z0; z <= box.z1; z++) {
+    const b = bot.blockAt(new Vec3(x, y, z))
+    if (b && match(b.name)) out.push({ x, y, z })
+  }
+  return out
+}
