@@ -478,6 +478,18 @@ export async function createRuntime(config, hooks) {
     } catch {}
   }
 
+  /**
+   * T767: hold the brain while the body moves between shards. The turn that
+   * answered "interrupted: you followed X" ran with no body (and, before the
+   * state reset, with the shard she left), and spoke as if she had stayed
+   * behind. Same queue hold as a world pause (queued player lines wait), and
+   * the dispatch in flight is dropped. A world pause in the meantime keeps
+   * its own hold.
+   */
+  function moveHold(on) {
+    try { _brain?.setWorldHold?.(on ? true : _worldHeld, on ? { abort: true } : undefined) } catch {}
+  }
+
   /** 261213: hold (or release) the brain while the world is paused. */
   function holdBrain(held) {
     if (_worldHeld === held) return
@@ -851,6 +863,7 @@ export async function createRuntime(config, hooks) {
     const token = link.rotateToken(`interrupted: you followed ${who} to the other part of the world`)
     // T767: the shard she left must not stand in for the one she arrives on.
     link.state.reset()
+    moveHold(true)
     _awaitingSpawn = { migrate: { userid: String(move.userid ?? ''), name: who, worldid: String(move.worldid ?? ''), from: String(move.from ?? '') }, carried: carry ? carry.filter((r) => r && r.r).length : 0 }
     logger.info(`[sei] DST body follows ${who} to shard ${String(move.worldid ?? '?').slice(0, 16)}${carry ? ` carrying ${_awaitingSpawn.carried} items` : ''}`)
     const wait = Number.isFinite(dst.migrate_timeout_ms) ? dst.migrate_timeout_ms : MIGRATE_SPAWN_WAIT_MS
@@ -884,6 +897,7 @@ export async function createRuntime(config, hooks) {
     setImmediate(() => whenFresh(() => {
       _respawnPending = false
       if (_stopped) return
+      moveHold(false)
       try {
         link.events.emit('bodymoved', {
           player: move.migrate.name,
@@ -905,6 +919,7 @@ export async function createRuntime(config, hooks) {
     try { postPortMessage?.({ type: 'dst-offer-cancel' }) } catch {}
     _awaitingSpawn = null
     _respawnPending = false
+    if (moving) moveHold(false)
     void dropBrain().then(() => {
       try { onDisconnected({ reason: moving ? 'heartbeat lost' : 'died', willRetry: false }) } catch {}
       if (moving) {

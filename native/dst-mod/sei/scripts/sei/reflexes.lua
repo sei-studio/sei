@@ -878,8 +878,8 @@ function Reflexes.RescueLeader(inst, threat)
     return f
 end
 
--- A fight with something that is after HER pulls her toward the player she
--- follows: past LEASH_FAR she breaks off and runs to them (the monster
+-- A fight with something that is after HER and outruns her pulls her
+-- toward the player she follows: past LEASH_FAR she breaks off and runs to them (the monster
 -- follows her, so the fight carries on beside them), and fights again once
 -- within LEASH_NEAR. ChaseAndAttack alone chased a hound around the map, up
 -- to 120 units from the player (T767 fix run 1). A hunt she was sent on (the
@@ -893,7 +893,10 @@ function Reflexes.FightLeash(inst)
     if sei == nil then return nil end
     local c = inst.components.combat
     local t = c ~= nil and c.target or nil
+    -- Only a monster that outruns her: a slower one is fought where it is
+    -- (spiders), as before.
     local after = t ~= nil and t:IsValid() and not t:HasTag("player") and t.components.combat ~= nil and t.components.combat.target == inst
+        and Reflexes.Outpaces(t, inst)
     local f = after and Reflexes.HelpfulLeader(inst) or nil
     if f == nil then
         sei.leashing = nil

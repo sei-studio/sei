@@ -477,6 +477,8 @@ describe('createRuntime + fake mod', () => {
     expect(offer.respawn).toBeUndefined()
     expect(offer.token).not.toBe(h.postPortMessage.mock.calls[0][0].token)
     expect(await pending).toMatch(/interrupted: you followed Steve/)
+    // T767: no turns while the body is between shards; the one in flight is dropped.
+    expect(h.brain.setWorldHold).toHaveBeenCalledWith(true, { abort: true })
     await mod.stop()
     // Not a session end while the host loads the other shard.
     await sleep(1_700)
@@ -496,6 +498,7 @@ describe('createRuntime + fake mod', () => {
     await mod2.start()
     await waitFor(() => h.handlers.onAttacked.mock.calls.some((c) => c[0]?.survivalKind === 'moved'))
     expect(sawAtMove).toEqual({ caves: true, x: 300 })
+    expect(h.brain.setWorldHold).toHaveBeenLastCalledWith(false, undefined)
     const moved = h.handlers.onAttacked.mock.calls.find((c) => c[0]?.survivalKind === 'moved')[0]
     expect(moved).toMatchObject({ attackerKind: 'reflex', player: 'Steve', caves: true, carried: 2, expected: 2 })
     expect(h.adapter.eventAddendum('sei:attacked', moved)).toMatch(/followed Steve down into the caves/)

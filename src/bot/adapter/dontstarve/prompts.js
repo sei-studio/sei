@@ -168,7 +168,6 @@ export const ATTACKED_ADDENDUM_MOB = 'Interrupted: {label} hit you ({hp}). TELL 
 export const ATTACKED_ADDENDUM_MOB_KEEPUP = 'Interrupted: {label} hit you ({hp}). TELL THE PLAYER: one short in-character line naming what is on you, right now, in this same turn. They cannot see your health and may not be looking at you; a fight you go quiet through is a fight they never knew happened. Then decide: your reflexes are already hitting back if you can, but you do NOT have to take this fight. If you are low, outnumbered, or it is night, call flee() (your body runs to the player when they are close) and ask for help if you want it.{facts}'
 export const FACT_FASTER = ' The {label} runs as fast as you or faster, so running away does not shake it; it keeps after you and bites while you run. Standing your ground or getting to the player is what ends it.'
 export const FACT_AXE_MAKINGS = ' You hold no weapon, but you carry a twig and a flint: craft(axe) makes an axe right away, even mid-fight, and your body fights with it.'
-export const FACT_UNARMED = ' You have no weapon, so your fists do little damage.'
 export const ATTACKED_ADDENDUM_PLAYER = 'Interrupted: {label} hit you. You will not hit back (you never attack players). Respond in character: ask what that was for, or laugh it off, and get some distance if it continues.'
 // Helper 0.3.8: the body runs to the player instead of away (T767; a goTo
 // the player on top of a backing-away body is what pulled her to and fro).
@@ -263,8 +262,11 @@ function droppedText(d, at) {
 function fightFacts(data, label) {
   let out = ''
   if (data?.faster === true) out += fill(FACT_FASTER, { label })
+  // Only the makings, never a bare "no weapon": that line tipped spider
+  // fights she wins with her fists into flee() (T767 fix run 2: 1 kill in 4
+  // against 5/6 in the nightly).
   const w = data?.weapon
-  if (w && w.armed === false) out += w.axeMakings ? FACT_AXE_MAKINGS : FACT_UNARMED
+  if (w && w.armed === false && w.axeMakings) out += FACT_AXE_MAKINGS
   return out
 }
 

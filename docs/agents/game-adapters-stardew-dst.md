@@ -1020,13 +1020,14 @@ said "goTo the player": the body and the order pulled opposite ways and a
 hound (faster than any survivor) followed both. Now both run TO the player
 she follows (`Reflexes.RescueLeader`: alive, on land, within 40, a slower
 threat not in the way; beside them she dodges until 12 away), a fight with
-something that is after her is pulled back beside that player past 12
+something faster that is after her is pulled back beside that player past 12
 units (`Reflexes.FightLeash`; ChaseAndAttack alone chased a hound 120 units
 off), the flee result and
 the `retreat` event name who (`to`), and hits/retreats carry `faster`. A
 no-placer recipe crafted in danger is made on the spot (`quickCraft`, it
 used to wait behind the retreat until cancelled). The app adds plain facts
-(danger.js: no weapon, the makings of an axe, it outruns you).
+(danger.js: the makings of an axe, it outruns you; a bare "no weapon" line
+was dropped after it turned won spider fights into flee calls).
 (3) `bodymoved` / `bodydied` waited for nothing, so the first turn after the
 stairs showed the shard she left ("i'm still up top"). The runtime resets
 `link.state` when the old body goes and emits both only after the new
