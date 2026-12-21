@@ -18,30 +18,33 @@
 
 class BitReader {
   private readonly data: Uint8Array;
-  private pos = 0; // bit position
+  /** Next byte to load into the bit buffer. */
+  private bytePos = 0;
+  /** Unconsumed bits, right-aligned (at most 31 meaningful bits). */
+  private bitBuf = 0;
+  private bitCount = 0;
   constructor(data: Uint8Array) {
     this.data = data;
   }
-  /** Read `n` bits (n <= 24 for exactness in the hot paths; 32-bit reads are
-   * composed from two halves by callers). */
+  /** Read `n` bits, MSB first (n <= 24; 32-bit reads are composed from two
+   * halves by read32). 261221: buffered a byte at a time instead of one bit
+   * per step; the 82 MB English pack took ~50 s to decode bit by bit. */
   read(n: number): number {
-    let out = 0;
-    let pos = this.pos;
-    const data = this.data;
-    for (let i = 0; i < n; i += 1) {
-      const byte = data[pos >> 3];
+    while (this.bitCount < n) {
+      const byte = this.data[this.bytePos];
       if (byte === undefined) throw new Error('bzip2: unexpected end of stream');
-      out = (out << 1) | ((byte >> (7 - (pos & 7))) & 1);
-      pos += 1;
+      this.bytePos += 1;
+      this.bitBuf = ((this.bitBuf << 8) | byte) >>> 0;
+      this.bitCount += 8;
     }
-    this.pos = pos;
-    return out >>> 0;
+    this.bitCount -= n;
+    return (this.bitBuf >>> this.bitCount) & ((1 << n) - 1);
   }
   read32(): number {
     return (this.read(16) * 65536 + this.read(16)) >>> 0;
   }
   bitsLeft(): number {
-    return this.data.length * 8 - this.pos;
+    return (this.data.length - this.bytePos) * 8 + this.bitCount;
   }
 }
 
@@ -149,7 +152,9 @@ function decodeBlock(br: BitReader, blockSizeBytes: number): Uint8Array {
   // MTF + RLE2 decode into the BWT buffer.
   const bwt = new Uint8Array(blockSizeBytes);
   const byteCounts = new Uint32Array(256);
-  const mtfSyms = used.slice();
+  // MTF list as bytes with an in-place shift (261221): Array splice + unshift
+  // per symbol allocated on every byte of the block.
+  const mtfSyms = Uint8Array.from(used);
   let bwtLen = 0;
   let groupPos = 0;
   let selectorIdx = 0;
@@ -194,8 +199,8 @@ function decodeBlock(br: BitReader, blockSizeBytes: number): Uint8Array {
     // MTF value: move symbol at index sym-1 to front, emit it.
     const idx = sym - 1;
     const b = mtfSyms[idx];
-    mtfSyms.splice(idx, 1);
-    mtfSyms.unshift(b);
+    for (let k = idx; k > 0; k -= 1) mtfSyms[k] = mtfSyms[k - 1];
+    mtfSyms[0] = b;
     if (bwtLen >= blockSizeBytes) throw new Error('bzip2: block overflow');
     bwt[bwtLen++] = b;
     byteCounts[b] += 1;
@@ -234,40 +239,41 @@ function rle1Decode(data: Uint8Array): { bytes: Uint8Array; crc: number } {
   let out = new Uint8Array(cap);
   let n = 0;
   let crc = 0xffffffff;
-  const push = (b: number, times: number): void => {
+  let i = 0;
+  while (i < data.length) {
+    const b = data[i];
+    let runLen = 1;
+    while (runLen < 4 && i + runLen < data.length && data[i + runLen] === b) runLen += 1;
+    let times = runLen;
+    if (runLen === 4) {
+      const extra = data[i + 4];
+      if (extra === undefined) throw new Error('bzip2: truncated RLE run');
+      times = 4 + extra;
+      i += 5;
+    } else {
+      i += runLen;
+    }
     if (n + times > cap) {
       cap = Math.max(cap * 2, n + times);
       const next = new Uint8Array(cap);
       next.set(out.subarray(0, n));
       out = next;
     }
-    for (let i = 0; i < times; i += 1) {
+    for (let k = 0; k < times; k += 1) {
       out[n++] = b;
       crc = (((crc << 8) >>> 0) ^ CRC32_TABLE[((crc >>> 24) ^ b) & 0xff]) >>> 0;
-    }
-  };
-  let i = 0;
-  while (i < data.length) {
-    const b = data[i];
-    let runLen = 1;
-    while (runLen < 4 && i + runLen < data.length && data[i + runLen] === b) runLen += 1;
-    if (runLen === 4) {
-      const extra = data[i + 4];
-      if (extra === undefined) throw new Error('bzip2: truncated RLE run');
-      push(b, 4 + extra);
-      i += 5;
-    } else {
-      push(b, runLen);
-      i += runLen;
     }
   }
   return { bytes: out.subarray(0, n), crc: ~crc >>> 0 };
 }
 
 /**
- * Decompress a complete bzip2 stream. Throws on any structural or CRC error.
+ * The decoder as steps: one yield per block, the output as the return value.
+ * bunzip2 runs it straight through; bunzip2Async gives the event loop a turn
+ * between blocks (261221), so a pack download no longer holds main's event
+ * loop (every IPC reply, a live call) for the whole archive.
  */
-export function bunzip2(input: Uint8Array): Uint8Array {
+function* bunzip2Steps(input: Uint8Array): Generator<void, Uint8Array, void> {
   const br = new BitReader(input);
   if (br.read(8) !== 0x42 || br.read(8) !== 0x5a || br.read(8) !== 0x68) {
     throw new Error('bzip2: bad magic');
@@ -296,6 +302,7 @@ export function bunzip2(input: Uint8Array): Uint8Array {
     chunks.push(bytes);
     total += bytes.length;
     if (br.bitsLeft() < 48) throw new Error('bzip2: truncated stream');
+    yield;
   }
 
   if (chunks.length === 1) return chunks[0];
@@ -306,4 +313,31 @@ export function bunzip2(input: Uint8Array): Uint8Array {
     off += c.length;
   }
   return out;
+}
+
+/**
+ * Decompress a complete bzip2 stream. Throws on any structural or CRC error.
+ */
+export function bunzip2(input: Uint8Array): Uint8Array {
+  const steps = bunzip2Steps(input);
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+  }
+}
+
+/**
+ * bunzip2, yielding to the event loop after each block (at most ~900 KB of
+ * output, a few tens of ms). Same result and errors as bunzip2.
+ */
+export async function bunzip2Async(
+  input: Uint8Array,
+  turn: () => Promise<void> = () => new Promise((resolve) => setImmediate(resolve)),
+): Promise<Uint8Array> {
+  const steps = bunzip2Steps(input);
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+    await turn();
+  }
 }
