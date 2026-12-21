@@ -29,7 +29,7 @@ import { GEMINI_REPLACEMENT_MODEL, isRetiredModel } from './brain/llm/modelRetir
 import { ollamaVisionHeuristic as botOllamaVision, LOCAL_TIMEOUT_FLOOR_MS as BOT_LOCAL_FLOOR } from './brain/llm/ollamaProvider.js'
 import * as botCtx from './brain/llm/ollamaContext.js'
 import * as mainCtx from '../main/llm/ollamaContext'
-import { LOCAL_TIMEOUT_FLOOR_MS as MAIN_LOCAL_FLOOR } from '../main/llm/ollama'
+import { LOCAL_TIMEOUT_FLOOR_MS as MAIN_LOCAL_FLOOR, ollamaContextLogLine as mainOllamaLogLine } from '../main/llm/ollama'
 
 // Minimal ConfigSchema-valid raw config (BYOK shape).
 const parsed = ConfigSchema.parse({
@@ -106,6 +106,16 @@ describe('bot mirrors of src/shared/llmCatalog.ts (no-drift)', () => {
       tools: [{ type: 'function', function: { name: 'say', parameters: {} } }],
     }
     expect(botCtx.estimateOllamaPromptTokens(req)).toBe(mainCtx.estimateOllamaPromptTokens(req))
+  })
+
+  it('the bot Ollama diagnostics line and prompt parts equal main (sei#64)', () => {
+    const req = {
+      messages: [{ role: 'system', content: 'You are Sui. 你好' }, { role: 'user', content: 'look', images: ['AAAA'] }],
+      tools: [{ type: 'function', function: { name: 'say', parameters: {} } }],
+    }
+    expect(botCtx.estimateOllamaPromptSections(req)).toEqual(mainCtx.estimateOllamaPromptSections(req))
+    const args = ['m', { numCtx: 8192, need: 8192, loaded: null, reason: 'fresh' }, 10, { system: 5, messages: 5, tools: 0, images: 1 }, { prompt_eval_count: 3, eval_duration: 2e6 }, 7]
+    expect(botCtx.ollamaContextLogLine(...args)).toBe(mainOllamaLogLine(...args))
   })
 
   it('the bot Ollama num_ctx step-down rule equals main (sei#64)', () => {

@@ -13,7 +13,7 @@ import type { ProviderKind } from '../../shared/llmCatalog';
 import { modelVision } from '../../shared/llmCatalog';
 import type { LlmCallParams, LlmProvider, LlmResult, LlmToolUse } from './types';
 import { requestDeadline, timeoutOr } from './timeout';
-import { chooseOllamaNumCtx, estimateOllamaPromptTokens } from './ollamaContext';
+import { chooseOllamaContext, estimateOllamaPromptSections, estimateOllamaPromptTokens } from './ollamaContext';
 import { extractTextToolCalls, ollamaToolArguments, parseOllamaChatBody } from './ollamaResponse';
 import {
   anthropicToOllamaMessages,
@@ -110,6 +110,36 @@ export function toolNamesForLog(names: readonly string[]): string {
   return names.map((n) => (/^[A-Za-z0-9_.-]{1,64}$/.test(n) ? n : '?')).join(',');
 }
 
+/**
+ * sei#64: the local diagnostics line for one Ollama call. Counts and timings
+ * only (no prompt, reply, memory or image content). Exported for tests.
+ */
+export function ollamaContextLogLine(
+  model: string,
+  ctx: { numCtx: number; need: number; loaded: number | null; reason: string },
+  promptTokens: number,
+  parts: { system: number; messages: number; tools: number; images: number },
+  data: {
+    prompt_eval_count?: number;
+    eval_count?: number;
+    load_duration?: number;
+    prompt_eval_duration?: number;
+    eval_duration?: number;
+    total_duration?: number;
+  },
+  wallMs: number,
+): string {
+  const ms = (ns: number | undefined): string => (typeof ns === 'number' ? `${Math.round(ns / 1e6)}ms` : '?');
+  const n = (v: number | undefined): string => (typeof v === 'number' ? String(v) : '?');
+  return (
+    `[sei] ollama ctx model=${model} num_ctx=${ctx.numCtx} reason=${ctx.reason} need=${ctx.need} ` +
+    `loaded=${ctx.loaded ?? 'none'} est_prompt=${promptTokens} (system=${parts.system} messages=${parts.messages} ` +
+    `tools=${parts.tools} images=${parts.images}) prompt_eval=${n(data.prompt_eval_count)}/${ms(data.prompt_eval_duration)} ` +
+    `eval=${n(data.eval_count)}/${ms(data.eval_duration)} load=${ms(data.load_duration)} ` +
+    `total=${ms(data.total_duration)} wall=${wallMs}ms`
+  );
+}
+
 export function createOllamaProvider(opts: {
   model: string;
   baseUrl?: string;
@@ -160,13 +190,10 @@ export function createOllamaProvider(opts: {
     // Context window sized to this prompt (261010, ollamaContext.ts). Without
     // it Ollama runs a 4096-token window and silently drops the front of any
     // longer prompt: the system prompt and persona.
-    (body.options as Record<string, unknown>).num_ctx = await chooseOllamaNumCtx({
-      baseUrl,
-      model,
-      promptTokens: estimateOllamaPromptTokens(body as { messages?: unknown[]; tools?: unknown[] }),
-      maxTokens: p.maxTokens,
-      fetchImpl,
-    });
+    const promptTokens = estimateOllamaPromptTokens(body as { messages?: unknown[]; tools?: unknown[] });
+    const ctx = await chooseOllamaContext({ baseUrl, model, promptTokens, maxTokens: p.maxTokens, fetchImpl });
+    (body.options as Record<string, unknown>).num_ctx = ctx.numCtx;
+    const startedAt = Date.now();
     const send = (): Promise<Response> =>
       fetchImpl(`${baseUrl}/api/chat`, {
         method: 'POST',
@@ -285,6 +312,11 @@ export function createOllamaProvider(opts: {
         `done_reason=${data.done_reason ?? '?'} reply=${text.trim() ? 'text' : 'empty'} ` +
         `offered=[${toolNamesForLog(sentTools ? offeredNames : [])}] called=[${toolNamesForLog(toolUses.map((u) => u.name))}]`,
     );
+    // sei#64: where the local turn's time goes. Sizes and timings only, never
+    // text: requested vs loaded context and why, the estimated prompt by part,
+    // the image count, and Ollama's own counts and durations. A prompt_eval
+    // far below the estimate means Ollama reused a cached prefix.
+    console.log(ollamaContextLogLine(model, ctx, promptTokens, estimateOllamaPromptSections(body as { messages?: unknown[]; tools?: unknown[] }), data, Date.now() - startedAt));
     const trimmed = text.trim();
     if (p.onTextDelta && trimmed) await p.onTextDelta(trimmed);
     return {

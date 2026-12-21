@@ -9,6 +9,7 @@ import {
   chooseOllamaNumCtx,
   clearOllamaContextState,
   decideOllamaNumCtx,
+  estimateOllamaPromptSections,
   estimateOllamaPromptTokens,
   loadedContextLength,
   neededNumCtx,
@@ -50,6 +51,28 @@ describe('estimateOllamaPromptTokens', () => {
   it('counts the tools array', () => {
     const tools = [{ type: 'function', function: { name: 'say', description: 'd'.repeat(3500), parameters: {} } }];
     expect(estimateOllamaPromptTokens({ messages: [], tools })).toBeGreaterThanOrEqual(1000);
+  });
+});
+
+describe('estimateOllamaPromptSections (sei#64)', () => {
+  it('splits the estimate into system, messages, tools and an image count', () => {
+    const req = {
+      messages: [
+        { role: 'system', content: 's'.repeat(3500) },
+        { role: 'user', content: 'u'.repeat(700), images: ['A'.repeat(90_000)] },
+      ],
+      tools: [{ type: 'function', function: { name: 'say', description: 'd'.repeat(350), parameters: {} } }],
+    };
+    const parts = estimateOllamaPromptSections(req);
+    expect(parts.images).toBe(1);
+    expect(parts.system).toBeGreaterThanOrEqual(1000);
+    expect(parts.system).toBeLessThan(1020);
+    expect(parts.messages).toBeGreaterThanOrEqual(200);
+    expect(parts.messages).toBeLessThan(220);
+    expect(parts.tools).toBeGreaterThanOrEqual(100);
+    const total = estimateOllamaPromptTokens(req);
+    const sum = parts.system + parts.messages + parts.tools + parts.images * OLLAMA_IMAGE_TOKENS;
+    expect(Math.abs(sum - total)).toBeLessThanOrEqual(3);
   });
 });
 

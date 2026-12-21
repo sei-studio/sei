@@ -9,7 +9,7 @@ import {
   anthropicToOllamaMessages,
   anthropicToolsToOpenAITools,
 } from './messageMappers.js'
-import { chooseOllamaNumCtx, estimateOllamaPromptTokens } from './ollamaContext.js'
+import { chooseOllamaContext, estimateOllamaPromptSections, estimateOllamaPromptTokens, ollamaContextLogLine } from './ollamaContext.js'
 
 /**
  * Local floor for one call (261010), same value as src/main/llm/ollama.ts
@@ -126,13 +126,10 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
     // Context window sized to the prompt (261010, ollamaContext.js). Without
     // it Ollama ran 4096 tokens and cut the front of the ~12k-token Minecraft
     // prompt: persona, rules and tool definitions.
-    body.options.num_ctx = await chooseOllamaNumCtx({
-      baseURL,
-      model,
-      promptTokens: estimateOllamaPromptTokens(body),
-      maxTokens,
-      fetchImpl,
-    })
+    const promptTokens = estimateOllamaPromptTokens(body)
+    const ctx = await chooseOllamaContext({ baseURL, model, promptTokens, maxTokens, fetchImpl })
+    body.options.num_ctx = ctx.numCtx
+    const startedAt = Date.now()
 
     const controller = new AbortController()
     const onParentAbort = () => controller.abort()
@@ -183,6 +180,8 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
       throw new Error(`ollama API ${resp.status}: ${text.slice(0, 500)}`)
     }
     const data = await resp.json()
+    // sei#64: local diagnostics, sizes and timings only (see main's ollama.ts).
+    console.log(ollamaContextLogLine(model, ctx, promptTokens, estimateOllamaPromptSections(body), data, Date.now() - startedAt))
     return ollamaResponseToAnthropic(data)
   }
 

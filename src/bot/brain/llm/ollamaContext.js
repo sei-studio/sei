@@ -35,6 +35,44 @@ export function estimateOllamaPromptTokens(req) {
   return Math.ceil(ascii / 3.5) + other + images * OLLAMA_IMAGE_TOKENS
 }
 
+/** estimateOllamaPromptTokens by part (system, messages, tools, image count), for the sei#64 log line. */
+export function estimateOllamaPromptSections(req) {
+  const tokens = (s) => {
+    let ascii = 0
+    let other = 0
+    for (let i = 0; i < s.length; i++) {
+      if (s.charCodeAt(i) < 128) ascii++
+      else other++
+    }
+    return ascii / 3.5 + other
+  }
+  let system = 0
+  let messages = 0
+  let images = 0
+  for (const m of req?.messages ?? []) {
+    if (Array.isArray(m?.images)) images += m.images.length
+    const { images: _drop, ...rest } = m ?? {}
+    const t = tokens(JSON.stringify(rest))
+    if (m?.role === 'system') system += t
+    else messages += t
+  }
+  const tools = req?.tools?.length ? tokens(JSON.stringify(req.tools)) : 0
+  return { system: Math.ceil(system), messages: Math.ceil(messages), tools: Math.ceil(tools), images }
+}
+
+/** The sei#64 diagnostics line: sizes and timings only, never prompt or reply text. MIRRORS main's ollamaContextLogLine. */
+export function ollamaContextLogLine(model, ctx, promptTokens, parts, data, wallMs) {
+  const ms = (ns) => (typeof ns === 'number' ? `${Math.round(ns / 1e6)}ms` : '?')
+  const n = (v) => (typeof v === 'number' ? String(v) : '?')
+  return (
+    `[sei] ollama ctx model=${model} num_ctx=${ctx.numCtx} reason=${ctx.reason} need=${ctx.need} ` +
+    `loaded=${ctx.loaded ?? 'none'} est_prompt=${promptTokens} (system=${parts.system} messages=${parts.messages} ` +
+    `tools=${parts.tools} images=${parts.images}) prompt_eval=${n(data?.prompt_eval_count)}/${ms(data?.prompt_eval_duration)} ` +
+    `eval=${n(data?.eval_count)}/${ms(data?.eval_duration)} load=${ms(data?.load_duration)} ` +
+    `total=${ms(data?.total_duration)} wall=${wallMs}ms`
+  )
+}
+
 export function neededNumCtx(promptTokens, maxTokens) {
   const need = promptTokens + (maxTokens ?? 1024) + CTX_MARGIN
   const rounded = Math.ceil(need / CTX_STEP) * CTX_STEP

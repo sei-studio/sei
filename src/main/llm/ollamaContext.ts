@@ -84,6 +84,42 @@ export function estimateOllamaPromptTokens(req: { messages?: unknown[]; tools?: 
   return Math.ceil(ascii / 3.5) + other + images * OLLAMA_IMAGE_TOKENS;
 }
 
+/**
+ * estimateOllamaPromptTokens by part, for the local diagnostics line (sei#64):
+ * the system message, the other messages, the tools array (all three as
+ * estimated tokens) and the image COUNT. Rounded per part, so the parts can
+ * add up to a token or two more than the total above.
+ */
+export function estimateOllamaPromptSections(req: { messages?: unknown[]; tools?: unknown[] }): {
+  system: number;
+  messages: number;
+  tools: number;
+  images: number;
+} {
+  const tokens = (s: string): number => {
+    let ascii = 0;
+    let other = 0;
+    for (let i = 0; i < s.length; i++) {
+      if (s.charCodeAt(i) < 128) ascii++;
+      else other++;
+    }
+    return ascii / 3.5 + other;
+  };
+  let system = 0;
+  let messages = 0;
+  let images = 0;
+  for (const m of req.messages ?? []) {
+    const msg = m as { images?: unknown[] } & Record<string, unknown>;
+    if (Array.isArray(msg.images)) images += msg.images.length;
+    const { images: _drop, ...rest } = msg;
+    const t = tokens(JSON.stringify(rest));
+    if (msg.role === 'system') system += t;
+    else messages += t;
+  }
+  const tools = req.tools?.length ? tokens(JSON.stringify(req.tools)) : 0;
+  return { system: Math.ceil(system), messages: Math.ceil(messages), tools: Math.ceil(tools), images };
+}
+
 /** The context size this request needs, rounded and clamped (before stickiness). */
 export function neededNumCtx(promptTokens: number, maxTokens: number | undefined): number {
   const need = promptTokens + (maxTokens ?? 1024) + CTX_MARGIN;
