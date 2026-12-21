@@ -22,7 +22,7 @@
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { paths } from '../paths';
-import { bunzip2 } from './bzip2';
+import { bunzip2Async } from './bzip2';
 import { parseTar } from './tar';
 import { SPEECH_PACKS, SPEECH_PACK_IDS, type SpeechPackId } from './packs';
 import { speechSources } from './mirrors';
@@ -285,7 +285,10 @@ async function doDownload(id: SpeechPackId): Promise<void> {
     const tmpRoot = `${root}.extracting`;
     await rm(tmpRoot, { recursive: true, force: true });
     await mkdir(tmpRoot, { recursive: true });
-    const tarBytes = bunzip2(archive);
+    // 261221: block by block, yielding between blocks: the synchronous decode
+    // held main's event loop for the whole archive (tens of seconds for the
+    // English pack), which froze every IPC reply, a live call included.
+    const tarBytes = await bunzip2Async(archive);
     const entries = parseTar(tarBytes);
     for (const entry of entries) {
       // Traversal check: resolved path must stay inside tmpRoot.

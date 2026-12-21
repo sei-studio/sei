@@ -74,7 +74,9 @@ import { resolveSpeakRoute, resolveTtsRoute, type ElevenLabsRoute } from './elev
 import { isOwnVoiceId } from './ownVoices';
 import type { SpeechPackId } from '../speech/packs';
 import { noteCreditWall } from '../creditWall';
-import { newTtsTrace, reportTtsFailure, type TtsProvider, type TtsTrace } from './ttsFailure';
+import { newTtsTrace, reportTtsFailure, ttsFailureClass, type TtsProvider, type TtsTrace } from './ttsFailure';
+import { isCallActive } from './callState';
+import { noteCallLineFailed, noteCallLineVoiced } from './callVoiceRoute';
 import { resolveFishKey } from './fishKeyStore';
 import {
   fishFailureReason,
@@ -1066,6 +1068,21 @@ export function prewarmTts(): void {
   })();
 }
 
+/**
+ * 261221 (T753): a call line's outcome for voice_call_ended's voice_route
+ * (callVoiceRoute.ts). Only while a call with this companion is open; a
+ * companion with no voice is not a failure.
+ */
+function noteCallLine(characterId: string, trace: TtsTrace, err: unknown): void {
+  if (!isCallActive(characterId)) return;
+  if (err === null) {
+    noteCallLineVoiced(characterId, trace.provider);
+    return;
+  }
+  const cls = ttsFailureClass(err, false);
+  if (cls) noteCallLineFailed(characterId, cls);
+}
+
 /** Synthesize `text` in `characterId`'s voice; resolves to audio/mpeg bytes.
  * A failure is reported as voice_tts_failed (phase `clip`, see ttsFailure.ts)
  * and rethrown unchanged. */
@@ -1079,9 +1096,12 @@ export async function voiceTts(args: {
 }): Promise<ArrayBuffer> {
   const trace = newTtsTrace();
   try {
-    return await voiceTtsClip(args, trace);
+    const audio = await voiceTtsClip(args, trace);
+    noteCallLine(args.characterId, trace, null);
+    return audio;
   } catch (err) {
     reportTtsFailure('clip', trace.provider, err);
+    noteCallLine(args.characterId, trace, err);
     throw err;
   }
 }
@@ -1260,7 +1280,11 @@ async function voiceTtsClip(
     const localText = speechTextFor(args.text, language);
     if (!localText) throw new Error('VOICE_TTS_FAILED: empty text');
     const fallback = await tryLocalFallbackClip(localText, voiceId, language, args.characterId, genderHint);
-    if (fallback) return fallback;
+    if (fallback) {
+      // 261221: the on-device pack spoke it (call voice_route, read-aloud provider).
+      trace.provider = 'local';
+      return fallback;
+    }
     throw new Error(NOT_CONFIGURED_BYOK);
   }
   // Spoken register BEFORE the cap: chat lines mirrored into the call carry
@@ -1426,9 +1450,12 @@ export async function voiceTtsStream(
   // any audio arrived; pumpTtsStream reports failures inside the body.
   const trace = newTtsTrace();
   try {
-    return await voiceTtsStreamOpen(args, sink, trace);
+    const opened = await voiceTtsStreamOpen(args, sink, trace);
+    noteCallLine(args.characterId, trace, null);
+    return opened;
   } catch (err) {
     reportTtsFailure('pre_audio', trace.provider, err);
+    noteCallLine(args.characterId, trace, err);
     throw err;
   }
 }
@@ -1528,6 +1555,7 @@ async function voiceTtsStreamOpen(
   if (route.kind === 'unconfigured') {
     const fallback = await tryLocalFallbackClip(text, voiceId, language, args.characterId, genderHint);
     if (!fallback) throw new Error(NOT_CONFIGURED_BYOK);
+    trace.provider = 'local';
     const streamId = `tts-${nextStreamSeq++}`;
     queueMicrotask(() => {
       sink({ streamId, chunk: fallback });

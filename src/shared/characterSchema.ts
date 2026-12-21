@@ -1207,6 +1207,13 @@ export const UserConfigSchema = z.object({
    */
   tts_engine: z.enum(['elevenlabs', 'local', 'sei']).optional(),
   /**
+   * 261221 (T753): true while tts_engine 'local' was set by main's free
+   * on-device voice default (main/voice/deviceVoice.ts), not by the player.
+   * Saving an ElevenLabs key then hands the voice to that key; any
+   * player change of tts_engine or local_tts_model clears it. Main-owned.
+   */
+  tts_engine_auto: z.boolean().optional(),
+  /**
    * 261102: which on-device model speaks when local TTS is in use (Settings
    * > Voice > Local voice). 'fast' = the sherpa-onnx Piper/icefall voice
    * packs (the original local voices); 'kokoro' = Kokoro-82M, more natural

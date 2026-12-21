@@ -49,6 +49,7 @@ import type { CallConnectTiming } from './callConnect';
 import type { PersonaAppealResult, PersonaBlockedEvent, PersonaCheckResult, PersonaLabelState } from './personaModeration';
 import type { FishAudioResult, FishFailureReason, FishOverrideResult } from './fishVoices';
 import type { TtsProvider } from './ttsEngine';
+import type { DeviceVoiceStatus, DeviceVoiceTrigger } from './deviceVoice';
 export type { ErrorClass } from './errorClasses';
 import type { ChessGameState, ChessDownloadProgress, ChessReplayData } from './chessIpc';
 export type { ChessGameState, ChessDownloadProgress, ChessReplayData } from './chessIpc';
@@ -3024,6 +3025,14 @@ export interface RendererApi {
     reason: 'cloud_tts' | null;
   }>;
   /**
+   * 261221 (T753): the free on-device voice for a key-less local setup
+   * (shared/deviceVoice.ts). Status only reads; `assumeLocal` answers as if
+   * the backend were already local (the switch confirm). Ensure starts the
+   * Fast pack download when one is needed.
+   */
+  voiceDeviceVoiceStatus(args?: { assumeLocal?: boolean; characterId?: string }): Promise<DeviceVoiceStatus>;
+  voiceDeviceVoiceEnsure(args: { trigger: DeviceVoiceTrigger; characterId?: string }): Promise<DeviceVoiceStatus>;
+  /**
    * Streaming variant (260705): main starts the same synthesis but resolves
    * as soon as the upstream responds, with a stream id; the audio then
    * arrives as ordered onVoiceTtsChunk pushes ({chunk}* then {done:true}, or
@@ -4501,6 +4510,10 @@ export const IpcChannel = {
     chatTts: 'voice:chat-tts',
     /** Invoke: may read-aloud speak for this companion ({characterId, wanted?} → {allowed, provider, reason}). */
     chatReadAloudRoute: 'voice:chat-read-aloud-route',
+    /** Invoke: the on-device voice answer ({assumeLocal?} → DeviceVoiceStatus), 261221. */
+    deviceVoiceStatus: 'voice:device-voice-status',
+    /** Invoke: start the on-device voice download if needed ({trigger} → DeviceVoiceStatus), 261221. */
+    deviceVoiceEnsure: 'voice:device-voice-ensure',
     /** Invoke: streaming synthesis ({characterId, text} → {streamId}); audio follows on ttsChunk. */
     ttsStream: 'voice:tts-stream',
     /** Push (main → renderer): VoiceTtsChunkPush — ordered audio chunks for a ttsStream. */

@@ -37,6 +37,16 @@ export type BroadcastProvider = TtsProvider;
  * HOW to play (Kokoro per sentence, a Fish override's rate). */
 export type PlaybackVoice = 'sei' | 'elevenlabs' | 'local' | 'kokoro' | 'fish';
 
+/**
+ * 261221 (T753): a line that failed because no voice is set up (no ElevenLabs
+ * key, no on-device pack) is a reason to fetch the free on-device voice, not
+ * to send the player to Playtime. A rejected key is the player's to fix.
+ */
+export function wantsDeviceVoice(cls: BroadcastErrorClass, error: string): boolean {
+  if (cls === 'pack_missing') return true;
+  return cls === 'not_configured' && !/VOICE_ELEVEN_KEY_INVALID/.test(error);
+}
+
 /** Shape-only failure class of a TTS rejection (main's VOICE_* sentinels). */
 export type BroadcastErrorClass =
   | 'rate_limited'
@@ -123,7 +133,8 @@ export interface BroadcastDeps {
   speaker: BroadcastSpeaker;
   isCallActive(characterId: string): boolean;
   /** A line failed and no notice was shown since the toggle went on. */
-  onNotice(cls: BroadcastErrorClass, error: string, provider: BroadcastProvider): void;
+  /** `characterId`: whose line failed (her language picks the on-device voice). */
+  onNotice(cls: BroadcastErrorClass, error: string, provider: BroadcastProvider, characterId: string): void;
   track(event: string, props: Record<string, string | number | boolean | null>): void;
 }
 
@@ -207,7 +218,7 @@ export function createChatBroadcast(deps: BroadcastDeps): ChatBroadcast {
           if (cls === 'cloud_blocked') return;
           if (!noticeShown) {
             noticeShown = true;
-            deps.onNotice(cls, outcome.error, outcome.provider);
+            deps.onNotice(cls, outcome.error, outcome.provider, characterId);
           }
         },
       );

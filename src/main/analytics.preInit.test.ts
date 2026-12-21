@@ -47,6 +47,7 @@ import {
   shutdownAnalytics,
   surfaceForEvent,
 } from './analytics';
+import { _resetQuitReasonForTests, noteQuitReason } from './quitReason';
 
 type Call = { event: string; properties: Record<string, unknown>; timestamp?: Date };
 const calls = (): Call[] => captureSpy.mock.calls.map((c) => c[0] as Call);
@@ -154,5 +155,23 @@ describe('app_quit', () => {
     const q = calls()[2].properties;
     expect(q.last_surface).toBe('draw');
     expect(typeof q.session_ms).toBe('number');
+  });
+
+  it('carries why the app quit (261221): user_quit unless a quit path noted one', async () => {
+    await shutdownAnalytics();
+    captureSpy.mockClear();
+    _resetPreInitForTests(false);
+    _resetQuitReasonForTests();
+    cfg.value = { analytics_install_id: 'install-0000', analytics_opt_out: false, preferred_name: 'Sam' };
+    await initAnalytics();
+    captureAppQuit();
+    expect(calls()[0].properties).toMatchObject({ reason: 'user_quit' });
+    _resetPreInitForTests(true);
+    noteQuitReason('update');
+    // First note wins: the update's own quit runs the window-close path too.
+    noteQuitReason('window_closed');
+    captureAppQuit();
+    expect(calls()[1].properties).toMatchObject({ reason: 'update' });
+    _resetQuitReasonForTests();
   });
 });

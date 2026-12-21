@@ -70,6 +70,7 @@ import {
   isAttributionDetail,
   isAttributionSource,
 } from '../shared/attribution';
+import { quitReason } from './quitReason';
 
 const logger = {
   info: (m: string) => console.log(`[sei] ${m}`),
@@ -628,7 +629,12 @@ export function captureAppQuit(now: number = Date.now()): void {
   // window-all-closed one), and each run would send another app_quit.
   if (appQuitCaptured) return;
   appQuitCaptured = true;
-  capture('app_quit', { session_ms: Math.max(0, now - sessionStartedAt), last_surface: lastSurface ?? 'none' });
+  capture('app_quit', {
+    session_ms: Math.max(0, now - sessionStartedAt),
+    last_surface: lastSurface ?? 'none',
+    // 261221 (T753): why (quitReason.ts); 'user_quit' when no path noted one.
+    reason: quitReason(),
+  });
 }
 
 /**

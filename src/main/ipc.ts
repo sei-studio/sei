@@ -46,6 +46,7 @@ import type { HomeNextStep } from '../shared/homeNextStep';
 import { UI_LANGUAGES, normalizeUiLanguage, uiLocaleTag } from '../shared/uiLanguage';
 import { localTtsModel } from '../shared/ttsEngine';
 import { BACKSEAT_START_TRIGGERS, CALL_END_REASONS } from '../shared/callEndReasons';
+import { DEVICE_VOICE_TRIGGERS, type DeviceVoiceTrigger } from '../shared/deviceVoice';
 import type { CallInterruptCounts } from '../shared/callInterrupts';
 import { sanitizeCallConnect, type CallConnectTiming } from '../shared/callConnect';
 import type { FishAudioResult, FishOverrideResult } from '../shared/fishVoices';
@@ -122,6 +123,7 @@ import { registerPermissionHandlers } from './permissions/permissionsService';
 import { setSupervisor as setAuthSupervisor } from './auth/authHandlers';
 import type { BotSupervisor } from './botSupervisor';
 import { noteSeilinkAvatarChanged } from './seilink/host/hostSignals';
+import { noteQuitReason } from './quitReason';
 
 // ── Moderation kill-switch ─────────────────────────────────────────────────
 // When false, publishing a shared character SKIPS the image/prompt moderation
@@ -2209,6 +2211,28 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const { chatReadAloudTts } = await import('./voice/tts');
     return await chatReadAloudTts(args);
   });
+  // 261221 (T753): the free on-device voice for a key-less local setup.
+  ipcMain.handle(IpcChannel.voice.deviceVoiceStatus, async (_event, argsRaw: unknown) => {
+    const args = z
+      .object({ assumeLocal: z.boolean().optional(), characterId: z.string().min(1).max(64).optional() })
+      .parse(argsRaw ?? {});
+    await wireSpeechPush();
+    const { deviceVoice, wireDeviceVoicePacks } = await import('./voice/deviceVoice');
+    await wireDeviceVoicePacks();
+    return await deviceVoice().status(args);
+  });
+  ipcMain.handle(IpcChannel.voice.deviceVoiceEnsure, async (_event, argsRaw: unknown) => {
+    const args = z
+      .object({
+        trigger: z.enum(DEVICE_VOICE_TRIGGERS as [DeviceVoiceTrigger, ...DeviceVoiceTrigger[]]),
+        characterId: z.string().min(1).max(64).optional(),
+      })
+      .parse(argsRaw);
+    await wireSpeechPush();
+    const { deviceVoice, wireDeviceVoicePacks } = await import('./voice/deviceVoice');
+    await wireDeviceVoicePacks();
+    return await deviceVoice().ensure(args.trigger, { characterId: args.characterId });
+  });
   ipcMain.handle(IpcChannel.voice.chatReadAloudRoute, async (_event, argsRaw: unknown) => {
     const args = z.object({ characterId: IdSchema, wanted: z.boolean().optional() }).parse(argsRaw);
     const { chatReadAloudRoute, noteChatReadAloudSuppressed } = await import('./voice/tts');
@@ -2569,6 +2593,9 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     // renderer's hang-up report closes it normally.
     if (args.active && !args.live && !args.connectedMs) {
       void personaCloudAllowed(args.characterId, 'call');
+      // 261221 (T753): a new call counts its own voiced lines (voice_route).
+      const { resetCallVoice } = await import('./voice/callVoiceRoute');
+      resetCallVoice(args.characterId);
     }
     const { applyCallReport } = await import('./voice/callState');
     const fx = applyCallReport(args);
@@ -3165,6 +3192,11 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     // key after fixing the ElevenLabs account retries at once.
     const { clearOwnKeyFailures } = await import('./voice/tts');
     clearOwnKeyFailures();
+    // 261221 (T753): a key saved over main's on-device default speaks now.
+    if (args.key !== null) {
+      const { releaseDeviceVoiceDefault } = await import('./voice/deviceVoice');
+      await releaseDeviceVoiceDefault().catch(() => undefined);
+    }
   });
 
   ipcMain.handle(IpcChannel.voice.elevenKeyStatus, async (): Promise<{ present: boolean }> => {
@@ -4879,6 +4911,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   // window, which reads as a broken exit during first-run. app.quit() runs the
   // normal before-quit shutdown chain.
   ipcMain.handle(IpcChannel.app.quit, async (): Promise<void> => {
+    noteQuitReason('onboarding_close');
     app.quit();
   });
 

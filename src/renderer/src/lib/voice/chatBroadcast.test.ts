@@ -14,6 +14,7 @@ import {
   ttsErrorClass,
   type BroadcastLine,
   type BroadcastOutcome,
+  wantsDeviceVoice,
 } from './chatBroadcast';
 import type { ChatMessage } from '@shared/ipc';
 
@@ -175,7 +176,7 @@ describe('createChatBroadcast', () => {
     spoken[0].done({ ok: false, error: 'VOICE_NO_CREDITS: out', provider: 'sei_cloud' });
     spoken[1].done({ ok: false, error: 'VOICE_NO_CREDITS: out', provider: 'sei_cloud' });
     expect(onNotice).toHaveBeenCalledTimes(1);
-    expect(onNotice).toHaveBeenCalledWith('no_credits', 'VOICE_NO_CREDITS: out', 'sei_cloud');
+    expect(onNotice).toHaveBeenCalledWith('no_credits', 'VOICE_NO_CREDITS: out', 'sei_cloud', 'sui');
     expect(track).toHaveBeenCalledWith('chat_broadcast_spoken', { provider: 'sei_cloud', ok: false, error_class: 'no_credits' });
     // Turning it off and on again earns one more notice.
     b.setEnabled(false);
@@ -271,5 +272,20 @@ describe('broadcastRoute (mirrors a call setup, never picks a provider)', () => 
   it('a saved "Sei voices" choice on ChatGPT stays off while the flag is off', () => {
     const r = broadcastRoute({ ai_backend_kind: 'local', provider: 'chatgpt', tts_engine: 'sei' }, false);
     expect(r.voice).not.toBe('sei');
+  });
+});
+
+describe('wantsDeviceVoice (261221)', () => {
+  it('no voice set up or the pack missing: fetch the free on-device voice', () => {
+    const notConfigured = 'VOICE_NOT_CONFIGURED: add your ElevenLabs key in Settings to enable voice';
+    expect(wantsDeviceVoice(ttsErrorClass(notConfigured), notConfigured)).toBe(true);
+    expect(wantsDeviceVoice('pack_missing', 'VOICE_PACK_MISSING:tts-en')).toBe(true);
+  });
+
+  it('a rejected key, a companion with no voice, or a network error keeps the usual notice', () => {
+    const badKey = 'VOICE_ELEVEN_KEY_INVALID: 401';
+    expect(wantsDeviceVoice(ttsErrorClass(badKey), badKey)).toBe(false);
+    expect(wantsDeviceVoice('no_voice', 'VOICE_DISABLED')).toBe(false);
+    expect(wantsDeviceVoice('runtime', 'SPEECH_RUNTIME_FAILED: os_blocked')).toBe(false);
   });
 });

@@ -20,6 +20,7 @@ import {
   type OpenAtLoginDeps,
 } from './openAtLogin';
 import { isLoginLaunch, isLoginLaunchArgv, keepRunningWithoutWindows, LoginLaunch } from './loginLaunch';
+import { noteQuitReason } from '../quitReason';
 
 type RevealVia = 'room' | 'dock' | 'second_launch' | 'other';
 
@@ -147,6 +148,7 @@ function onRoomStatus(s: SeilinkHostStatus): void {
   // Windows: Sei stayed for her room and she is gone now, with no window to come back to.
   if (process.platform === 'win32' && stayedForRoom && BrowserWindow.getAllWindows().length === 0) {
     log('her room ended with no window open, quitting');
+    noteQuitReason('desktop_room_closed');
     app.quit();
   }
 }

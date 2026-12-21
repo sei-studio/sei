@@ -12,7 +12,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { bunzip2 } from './bzip2';
+import { bunzip2, bunzip2Async } from './bzip2';
 import { parseTar } from './tar';
 
 function fixture(name: string): Uint8Array {
@@ -46,6 +46,19 @@ describe('bunzip2', () => {
     const corrupt = good.slice();
     corrupt[2000] ^= 0xff; // flip bits mid-block → CRC or structure error
     expect(() => bunzip2(corrupt)).toThrow();
+  });
+
+  it('async variant: same bytes, one event-loop turn per block, same errors', async () => {
+    let turns = 0;
+    const out = await bunzip2Async(fixture('fixture-pattern.bz2.b64'), async () => {
+      turns += 1;
+    });
+    expect(Buffer.from(out).equals(Buffer.from(pattern()))).toBe(true);
+    // The fixture is a multi-block stream: the decoder gave the loop a turn
+    // between blocks instead of holding it for the whole archive.
+    expect(turns).toBeGreaterThan(1);
+    const good = fixture('fixture-pattern.bz2.b64');
+    await expect(bunzip2Async(good.subarray(0, good.length - 40))).rejects.toThrow();
   });
 });
 

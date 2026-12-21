@@ -424,6 +424,8 @@ export function CharacterPage({ id }: CharacterPageProps): React.ReactElement {
       showSignIn ||
       showReport,
     leaving,
+    // 261221: the card image row (and its Regenerate button) is on the Look tab only.
+    anchorVisible: view === 'owner' && tab === 'look',
   });
 
   // T-04-37 + Phase 11 plan 19: rehydrate / cache-on-demand on mount.

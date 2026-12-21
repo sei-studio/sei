@@ -92,6 +92,28 @@ describe('addPlaytimeMs', () => {
 });
 
 describe('saveConfigFromRenderer', () => {
+  it("tts_engine_auto (main's on-device default) survives unrelated saves and ends at a player's voice pick (261221)", async () => {
+    await updateConfig((c) => ({ ...c, tts_engine: 'local', tts_engine_auto: true }));
+    const snapshot = await loadConfig();
+    // A renderer can never set the mark itself...
+    await saveConfigFromRenderer({ ...snapshot, tts_engine_auto: false, preferred_name: 'Renamed' });
+    expect((await loadConfig()).tts_engine_auto).toBe(true);
+    // ...a save that leaves the voice alone keeps it...
+    await saveConfigFromRenderer({ ...snapshot, preferred_name: 'Again' });
+    expect((await loadConfig()).tts_engine_auto).toBe(true);
+    // ...picking a different on-device model is the player's choice...
+    await saveConfigFromRenderer({ ...snapshot, local_tts_model: 'kokoro' });
+    let cfg = await loadConfig();
+    expect(cfg.tts_engine_auto).toBeUndefined();
+    expect(cfg.tts_engine).toBe('local');
+    // ...and so is picking another engine.
+    await updateConfig((c) => ({ ...c, tts_engine_auto: true }));
+    await saveConfigFromRenderer({ ...(await loadConfig()), tts_engine: 'elevenlabs' });
+    cfg = await loadConfig();
+    expect(cfg.tts_engine).toBe('elevenlabs');
+    expect(cfg.tts_engine_auto).toBeUndefined();
+  });
+
   it('a renderer save never undoes the avatar library pick main wrote (avatar_prefs[id].avatar_id, 261106)', async () => {
     await saveConfig({ ...(await loadConfig()), avatar_prefs: { c1: { frame: 'circle', avatar_id: 'old' } } });
     const mountSnapshot = await loadConfig(); // carries avatar_id 'old'

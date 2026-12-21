@@ -67,6 +67,7 @@ import { sessionEndProps, isSessionFailure, type SessionEndProps } from './sessi
 import { consumeGoodbye, gameEndHookProps, callEndHookProps, goodbyePlanPlace } from './sessionGoodbye';
 import { callInterruptProps } from '../shared/callInterrupts';
 import { callConnectProps } from '../shared/callConnect';
+import { takeCallVoiceProps } from './voice/callVoiceRoute';
 import { endCallsForAccountSwitch } from './voice/accountSwitchCalls';
 import { gameEndRoute, mainClosedCallRoute } from './nextStepReach';
 import type { GoodbyeNote } from './sessionGoodbye';
@@ -147,6 +148,7 @@ import { paths as bootPaths } from './paths';
 import { setInstalledAt } from './creditWall';
 import { setStorageAdapter } from './auth/supabaseClient';
 import { createSessionStorageAdapter } from './auth/sessionStore';
+import { noteQuitReason } from './quitReason';
 
 // The app name + userData (and the SEI_DEV_USERDATA dev override) are set in
 // boot.ts, before the single-instance lock.
@@ -1977,6 +1979,9 @@ async function bootstrap(): Promise<void> {
         // 261127 (T563): Call press -> live -> opener audible, the dialed
         // companion's only (callConnect.ts). Same rule: absent, never zeros.
         ...callConnectProps(connect),
+        // 261221 (T753): which voice spoke it (device / elevenlabs / fish /
+        // sei_cloud / none) and how many lines were voiced or failed.
+        ...takeCallVoiceProps(id),
       });
       // 261013 (T119): the companion's hang-up left a plan; it came from a call.
       if (goodbye.nextStepHook) {
@@ -2344,6 +2349,7 @@ async function bootstrap(): Promise<void> {
       // for Sei at login; it quits when she moves out with no window open
       // (seilink/loginLaunchRuntime.ts). Otherwise closing quits, as before.
       if (keepRunningOnLastWindowClosed()) return;
+      noteQuitReason('window_closed');
       app.quit();
       return;
     }
@@ -2364,6 +2370,7 @@ async function bootstrap(): Promise<void> {
         if (!isUpdateReadyToInstall()) return;
         if (supervisor && supervisor.getActiveIds().length > 0) return;
         logger.info('update ready and last window closed: quitting so it installs');
+        noteQuitReason('update_ready_window_closed');
         app.quit();
       } catch {
         /* stay resident — the pill's restart still installs */

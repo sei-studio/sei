@@ -23,6 +23,7 @@
 import { app } from 'electron';
 import { readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { noteQuitReason } from './quitReason';
 
 /** userData entries that survive a factory reset (anti-abuse, see paths.ts). */
 const PRESERVED_ENTRIES = new Set(['device-id.json', 'signup-attempts.json']);
@@ -54,5 +55,6 @@ export async function runFactoryReset(opts: {
   // the ordinary before-quit shutdown chain (idempotent for everything the
   // caller already stopped).
   app.relaunch();
+  noteQuitReason('factory_reset');
   app.quit();
 }

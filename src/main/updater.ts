@@ -72,6 +72,7 @@ import { ciMark, velopackInstalled } from './velopackBoot';
 import { noteNeutralExit } from './bootContext';
 import { createVelopackAutoUpdater } from './velopackUpdater';
 import { velopackLayoutBroken } from './velopackRepair';
+import { noteQuitReason } from './quitReason';
 
 // Tees to the console AND <userData>/logs/updater.log. Was console-only until
 // 260803, which is why a week of failed Windows updates left no trace on disk
@@ -1409,6 +1410,7 @@ export async function downloadAcceptedUpdate(): Promise<void> {
 async function restartIntoUpdate(au: AutoUpdater, minHoldMs: number): Promise<void> {
   // Boot safety (261031): an update hand-over says nothing about this start.
   noteNeutralExit();
+  noteQuitReason('update'); // app_quit.reason (261221)
   // A Velopack install (velopackUpdater.ts) has its own update screen and no
   // NSIS installer to watch: its quitAndInstall is the whole restart.
   if (process.platform === 'win32' && !velopackInstalled()) {
