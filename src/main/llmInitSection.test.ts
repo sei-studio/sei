@@ -33,6 +33,17 @@ describe('buildLlmInitSection', () => {
     });
   });
 
+  it('a stored retired Gemini id ships as the live default (T759)', () => {
+    const out = buildLlmInitSection(
+      { provider: 'gemini', provider_config: { gemini: { model: 'gemini-2.5-flash' } } },
+      'gk',
+    );
+    expect(out.model).toBe(DEFAULT_MODELS.gemini);
+    expect(out.model).toBe('gemini-3.5-flash-lite');
+    const live = buildLlmInitSection({ provider: 'gemini', provider_config: { gemini: { model: 'gemini-3.6-flash' } } }, 'gk');
+    expect(live.model).toBe('gemini-3.6-flash');
+  });
+
   it('falls back to the catalog default model when the provider block has none', () => {
     const out = buildLlmInitSection({ provider: 'grok', provider_config: {} }, 'gk');
     expect(out.model).toBe(DEFAULT_MODELS.grok);

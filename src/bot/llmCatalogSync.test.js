@@ -25,6 +25,7 @@ import {
 import { ConfigSchema, LLM_PROVIDER_KINDS } from './config.js'
 import { BASE_URLS } from './brain/llm/index.js'
 import { COMPAT_DEFAULT_MODELS } from './brain/llm/openaiCompatProvider.js'
+import { GEMINI_REPLACEMENT_MODEL, isRetiredModel } from './brain/llm/modelRetirement.js'
 import { ollamaVisionHeuristic as botOllamaVision, LOCAL_TIMEOUT_FLOOR_MS as BOT_LOCAL_FLOOR } from './brain/llm/ollamaProvider.js'
 import * as botCtx from './brain/llm/ollamaContext.js'
 import * as mainCtx from '../main/llm/ollamaContext'
@@ -72,6 +73,11 @@ describe('bot mirrors of src/shared/llmCatalog.ts (no-drift)', () => {
     }
     // and it covers exactly the OpenAI-compat set
     expect(Object.keys(COMPAT_DEFAULT_MODELS).sort()).toEqual(Object.keys(BASE_URLS).sort())
+  })
+
+  it('retired Gemini ids map to the catalog default, which is itself live (T759)', () => {
+    expect(GEMINI_REPLACEMENT_MODEL).toBe(DEFAULT_MODELS.gemini)
+    expect(isRetiredModel('gemini', DEFAULT_MODELS.gemini)).toBe(false)
   })
 
   it('factory BASE_URLS equal catalog OPENAI_COMPAT_BASE_URLS', () => {

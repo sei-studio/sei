@@ -50,6 +50,7 @@ import {
   deviceRolloutBucket,
   processSessionId,
   providerProps,
+  surfaceModelProps,
   resolveChannel,
   detectPurchase,
   type PlanProp,
@@ -538,11 +539,25 @@ function send(event: string, props: Record<string, unknown> | undefined, at?: nu
     client.capture({
       distinctId: id,
       event,
-      properties: { ...commonProps(), ...clean, ...personPropsFor(event, clean) },
+      properties: { ...commonProps(), ...surfaceErrorExtras(event), ...clean, ...personPropsFor(event, clean) },
       ...(at !== undefined ? { timestamp: new Date(at) } : {}),
     });
   } catch (err) {
     logger.warn(`analytics: capture(${event}) failed: ${(err as Error).message}`);
+  }
+}
+
+/**
+ * 261221 (T759): `surface_error` (chat, voice, backseat, chess, Draw!, from
+ * main or the renderer) carries the model the surface ran, so a dead default
+ * model is one query next time. A prop the caller set wins.
+ */
+function surfaceErrorExtras(event: string): Record<string, unknown> {
+  if (event !== 'surface_error') return {};
+  try {
+    return { ...surfaceModelProps(backendKind, profileOnboarded, providerCfg, DEFAULT_MODELS) };
+  } catch {
+    return {};
   }
 }
 

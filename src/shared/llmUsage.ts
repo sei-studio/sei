@@ -145,7 +145,13 @@ export const MODEL_PRICES: Record<string, ModelPrice> = {
   'gpt-4.1': { in: 2, out: 8, cr: 0.5 },
   'gpt-4o-mini': { in: 0.15, out: 0.6, cr: 0.075 },
   'gpt-4o': { in: 2.5, out: 10, cr: 1.25 },
-  // Google
+  // Google (ai.google.dev pricing page, 261221). The Gemini default since
+  // T759 is gemini-3.5-flash-lite. 3.6 / 3.8 Flash at the list price from
+  // 2027-01-01 (lower until then); gemini-3.5-flash is served by 3.6 Flash.
+  'gemini-3.5-flash-lite': { in: 0.3, out: 2.5, cr: 0.03 },
+  'gemini-3.5-flash': { in: 1.5, out: 7.5, cr: 0.15 },
+  'gemini-3.6-flash': { in: 1.5, out: 7.5, cr: 0.15 },
+  'gemini-3.8-flash': { in: 1.5, out: 7.5, cr: 0.15 },
   'gemini-2.5-flash-lite': { in: 0.1, out: 0.4, cr: 0.025 },
   'gemini-2.5-flash': { in: 0.3, out: 2.5, cr: 0.075 },
   'gemini-2.5-pro': { in: 1.25, out: 10, cr: 0.31 },

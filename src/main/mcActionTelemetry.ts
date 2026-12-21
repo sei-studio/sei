@@ -40,7 +40,7 @@ export const FAIL_REASONS = [
   'error',
 ] as const;
 /** Mirrors LLM_ERROR_CLASSES in src/bot/brain/actionStats.js. */
-export const LLM_ERROR_CLASSES = ['429', '401', '402', '5xx', 'timeout', 'other'] as const;
+export const LLM_ERROR_CLASSES = ['429', '401', '402', '5xx', 'timeout', 'model', 'other'] as const;
 
 const COUNTER_KEYS = [
   'llm_turns',
@@ -165,6 +165,9 @@ function cleanString(v: unknown, re: RegExp, max: number): string | null {
   return re.test(s) ? s : null;
 }
 
+/** Providers whose API serves only the vendor's own model catalog. */
+const FIRST_PARTY_PROVIDERS = new Set(['openai', 'gemini', 'grok', 'deepseek', 'mistral', 'qwen', 'perplexity']);
+
 /**
  * A model id is reported only when it is a public catalog name. On the cloud
  * the proxy model is ours; a BYOK model comes from the user's own provider
@@ -184,6 +187,12 @@ export function reportableModelId(
   if (kind === 'chatgpt' && /^[a-z0-9][a-z0-9.-]*$/.test(model)) return model;
   if (provider === 'anthropic' && /^claude-[a-z0-9.-]+$/.test(model)) return model;
   if (provider && (DEFAULT_MODELS as Record<string, string>)[provider] === model) return model;
+  // 261221 (T759): a first-party provider's own API only serves its own
+  // catalog, and its user-made models carry a colon or slash (OpenAI and
+  // Mistral fine-tunes `ft:...`, Gemini `tunedModels/...`), so a plain id
+  // there is a public name (gemini-3.6-flash, gpt-5-nano). Gateways
+  // (OpenRouter, Together, ...) keep the bucket: their paths name users.
+  if (provider && FIRST_PARTY_PROVIDERS.has(provider) && /^[a-z0-9][a-z0-9.-]{0,79}$/.test(model)) return model;
   return 'custom';
 }
 

@@ -372,7 +372,7 @@ const ConfigObjectSchema = z.object({
     // plan said qwen3-max, superseded.)
     providers: z.object({
       openai:     z.object({ api_key: z.string().default(''), model: z.string().default('gpt-5-mini'),                                        base_url: z.string().url().optional() }).default({}),
-      gemini:     z.object({ api_key: z.string().default(''), model: z.string().default('gemini-2.5-flash'),                                  base_url: z.string().url().optional() }).default({}),
+      gemini:     z.object({ api_key: z.string().default(''), model: z.string().default('gemini-3.5-flash-lite'),                             base_url: z.string().url().optional() }).default({}),
       grok:       z.object({ api_key: z.string().default(''), model: z.string().default('grok-4'),                                            base_url: z.string().url().optional() }).default({}),
       openrouter: z.object({ api_key: z.string().default(''), model: z.string().default('anthropic/claude-haiku-4.5'),                        base_url: z.string().url().optional() }).default({}),
       // 260816: 'deepseek-chat' alias discontinued 2026-07-24 → deepseek-v4-flash.

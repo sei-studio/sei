@@ -2650,6 +2650,8 @@ export const PT_BR: Record<string, string> = {
   "Your companion can't see your screen: no API key is saved. Add one in Playtime, or switch to Sei.": "Seu companion não consegue ver sua tela: nenhuma chave de API foi salva. Adicione uma em Tempo de jogo, ou mude para o Sei.",
   "Your API key was rejected, so your companion can't see your screen. Check the key in Playtime.": "Sua chave de API foi recusada, então seu companion não consegue ver sua tela. Confira a chave em Tempo de jogo.",
   "The model picked in Playtime wasn't found, so your companion can't see your screen. Pick another model there.": "O modelo escolhido em Tempo de jogo não foi encontrado, então seu companion não consegue ver sua tela. Escolha outro modelo lá.",
+  "The model picked in Playtime isn't available. Pick another model there.": "O modelo escolhido em Tempo de jogo não está disponível. Escolha outro modelo lá.",
+  "This model isn't available with your key. Pick another one.": "Este modelo não está disponível com a sua chave. Escolha outro.",
   "Sei can't reach Ollama. Start the Ollama app, then share your screen again.": "O Sei não consegue se conectar ao Ollama. Abra o app do Ollama e compartilhe a tela de novo.",
   "Ollama doesn't have the model picked in Playtime. Download it in Ollama, or pick another model there.": "O Ollama não tem o modelo escolhido em Tempo de jogo. Baixe pelo Ollama, ou escolha outro modelo lá.",
   "Your current model can't see images, so it can't watch your screen. Pick a model with vision in Playtime.": "Seu modelo atual não consegue ver imagens, então não dá para assistir sua tela. Escolha um modelo com visão em Tempo de jogo.",

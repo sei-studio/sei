@@ -60,6 +60,30 @@ stays in Settings > Account because it is an account setting).
   Anthropic provider) is passed through, and the proxy's own shapes
   (`payment_required`, `rate_limited`) and an Anthropic bare 402 are never
   read as own-key quota (`chessCreditWall.test.ts`, `byokQuota.test.ts`).
+- Dead or retired model (261221, T759): Google answers 404 "no longer
+  available to new users" for gemini-2.5-flash and older ids, so the Gemini
+  default is `gemini-3.5-flash-lite` (`DEFAULT_MODELS`, bot `config.js` and
+  `GEMINI_REPLACEMENT_MODEL` in `bot/brain/llm/modelRetirement.js` must
+  agree; `llmCatalogSync.test.js` checks). A stored retired Gemini id is
+  mapped to it when the provider is built (main `liveModel`, `llmInitSection`,
+  bot `geminiProvider.js`), logged once, the config is not rewritten, and the
+  Playtime list hides retired ids. Any other missing-model answer is rethrown
+  by `withProviderRefusals` as `MODEL_NOT_FOUND[<kind>]` (detector
+  `bot/brain/llm/modelRefusal.js`): `model_not_found` in `surface_error` and
+  the key test, one "pick another model" line in chat and on a call (no
+  Reconnecting retry), `model` in the bot's LLM telemetry. `surface_error`
+  carries `model_id` / `model_remapped` (`surfaceModelProps`).
+- Gemini 3 thought signatures: a replayed functionCall must carry the
+  `thoughtSignature` Gemini sent, or the next request is a 400.
+  `bot/brain/llm/geminiThoughtSignatures.js` keeps them by tool_use id for
+  both mappers and puts Google's placeholder on the first call when none is
+  known.
+- OpenAI reasoning models (gpt-5*, o-series; not `-chat` ids) on kind
+  `openai` only: `max_completion_tokens` (visible budget plus reasoning
+  headroom), `reasoning_effort` minimal (gpt-5 / -mini / -nano) or low, and no
+  `stop`; main applies stop sequences and the length cap client-side
+  (`bot/brain/llm/openaiReasoning.js`, `openaiCompat.ts`). Other
+  OpenAI-compatible providers are unchanged.
 
 ## Usage ledger (replies and own-key spend)
 

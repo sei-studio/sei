@@ -21,6 +21,7 @@
 
 import { DEFAULT_MODELS } from '../shared/llmCatalog';
 import type { UserConfig } from '../shared/characterSchema';
+import { mapRetiredModel } from '../bot/brain/llm/modelRetirement.js';
 
 export interface LlmInitSection {
   provider: string;
@@ -69,10 +70,13 @@ export function buildLlmInitSection(
   const provider = userCfg.provider ?? 'anthropic';
   const pcRaw = (userCfg.provider_config as Record<string, unknown> | undefined)?.[provider];
   const pc = (pcRaw && typeof pcRaw === 'object' ? pcRaw : {}) as { model?: unknown; base_url?: unknown };
-  const model =
+  const picked =
     typeof pc.model === 'string' && pc.model.trim()
       ? pc.model.trim()
       : DEFAULT_MODELS[provider as keyof typeof DEFAULT_MODELS];
+  // 261221 (T759): a stored id the provider retired runs the current default
+  // (the bot maps it too; mapping here keeps the session's model_id honest).
+  const model = picked ? mapRetiredModel(provider, picked, (line: string) => console.warn(`[sei] ${line}`)) : picked;
   const baseUrl = typeof pc.base_url === 'string' && pc.base_url.trim() ? pc.base_url.trim() : undefined;
   return {
     provider,

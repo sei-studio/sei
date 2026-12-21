@@ -19,6 +19,7 @@ import {
   anthropicToolsToOpenAITools,
   openAIResponseToAnthropic,
 } from './messageMappers.js'
+import { openaiTokenFields } from './openaiReasoning.js'
 
 const CAPABILITIES_BY_KIND = {
   openai:     { vision: true,  cached: true,  local: false },
@@ -89,7 +90,11 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
     const systemText = flattenSystemBlocks(systemBlocks)
     const body = {
       model,
-      max_tokens: maxTokens,
+      // 261221 (T759): OpenAI reasoning models (gpt-5*, o-series) 400 on
+      // max_tokens; they get max_completion_tokens with reasoning headroom and
+      // a low reasoning_effort (openaiReasoning.js). Everything else keeps
+      // max_tokens. This adapter never sends `stop`.
+      ...openaiTokenFields(kind, model, maxTokens).fields,
       messages: anthropicToOpenAIMessages(messages, systemText),
       // DeepSeek V4: disable thinking mode (reasoning_content round-trip is
       // not implementable over plain OpenAI-compat; see constant above).

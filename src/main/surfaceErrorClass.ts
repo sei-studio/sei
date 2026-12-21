@@ -42,7 +42,17 @@
  * events in 5 days). Only BYOK providers are wrapped, so a cloud 402 is never
  * tagged and stays `payment_required`; an untagged 429 with no billing words
  * stays `rate_limited`.
+ *
+ * 261221 (T759): `model_not_found` also covers a model the provider RETIRED.
+ * Google answers gemini-2.5-flash (Sei's old default) with 404 NOT_FOUND
+ * "This model models/gemini-2.5-flash is no longer available to new users",
+ * which no pattern matched, so 35 users' failures read as a bare
+ * `not_found`. BYOK answers are now tagged `MODEL_NOT_FOUND[<kind>]` by
+ * main/llm/index.ts; untagged ones are read from the status plus the
+ * provider body's code / status fields (bot/brain/llm/modelRefusal.js), then
+ * from the wording.
  */
+import { isModelUnavailableError } from '../bot/brain/llm/modelRefusal.js';
 
 export type SurfaceErrorClass =
   | 'aborted'
@@ -160,7 +170,7 @@ const CONTEXT_RE =
   /context_length|context length|context window|prompt is too long|too many tokens|maximum context|input (is )?too long|reduce the length|exceeds the (maximum )?(number of )?tokens/;
 const TOOLS_RE = /does not support tools|(tool use|tools|function calling) (is |are )?not supported/;
 const MODEL_RE =
-  /model_not_found|model[^|]{0,80}not found|model[^|]{0,80}does not exist|try pulling it|no such model|unknown model|invalid model|models\/[^\s|]+ is not found|not_found_error[^|]{0,80}model/;
+  /model_not_found|no longer available to new users|model[^|]{0,80}no longer available|model[^|]{0,80}not found|model[^|]{0,80}does not exist|try pulling it|no such model|unknown model|invalid model|models\/[^\s|]+ is not found|not_found_error[^|]{0,80}model/;
 const OOM_RE = /requires more system memory|out of memory|insufficient memory|cuda error|\boom\b/;
 const AUTH_RE =
   /unauthorized|authentication_error|invalid[^|]{0,20}api[^|]{0,5}key|api key not valid|x-api-key|permission_error|incorrect api key/;
@@ -184,6 +194,8 @@ export function surfaceErrorClass(err: unknown): SurfaceErrorClass {
   if (msg.includes('local_no_api_key')) return 'no_api_key';
   // 261220 (T727): own-key quota / billing, tagged by the BYOK wrapper.
   if (e?.code === 'BYOK_QUOTA' || /\bbyok_quota\b/.test(msg)) return 'byok_quota';
+  // 261221 (T759): the picked model is missing or retired, tagged by the BYOK wrapper.
+  if (e?.code === 'MODEL_NOT_FOUND' || /\bmodel_not_found\[/.test(msg)) return 'model_not_found';
   // 261010: main/llm/ollama.ts tags these two setup failures.
   if (msg.includes('ollama_model_missing')) return 'model_not_found';
   if (msg.includes('ollama_unreachable')) return 'connection_refused';
@@ -201,7 +213,7 @@ export function surfaceErrorClass(err: unknown): SurfaceErrorClass {
   if (PAYMENT_RE.test(msg) || status === 402) return 'payment_required';
   if (CONTEXT_RE.test(msg)) return 'context_length';
   if (TOOLS_RE.test(msg)) return 'tools_unsupported';
-  if (MODEL_RE.test(msg)) return 'model_not_found';
+  if (MODEL_RE.test(msg) || isModelUnavailableError(err)) return 'model_not_found';
   if (OOM_RE.test(msg)) return 'out_of_memory';
 
   if (status != null) {

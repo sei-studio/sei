@@ -31,6 +31,8 @@
  *                  name is whatever the user typed.
  */
 import { createHash, randomBytes } from 'node:crypto';
+import { reportableModelId } from './mcActionTelemetry';
+import { resolveRetiredModel } from '../bot/brain/llm/modelRetirement.js';
 
 export type ReleaseChannel = 'stable' | 'beta' | 'test' | 'dev';
 
@@ -165,6 +167,46 @@ export function providerProps(
   const model = picked.trim() || defaultModels[provider] || '';
   const kind: AiProviderKind = provider === 'ollama' ? 'ollama' : provider === 'chatgpt' ? 'chatgpt' : 'byok';
   return { ai_provider: kind, llm_provider: provider, model_family: modelFamily(model) };
+}
+
+export interface SurfaceModelProps {
+  /** The model the failing surface ran (reportableModelId: public ids as is, user-made ones 'custom'). */
+  model_id: string | null;
+  /** The stored model was a retired id and the app ran the current default instead. */
+  model_remapped: boolean;
+}
+
+/**
+ * 261221 (T759): the model id for `surface_error`. Before this only
+ * mc_session_actions carried one, so "which model are the failing chat users
+ * on" was an inference (T758). Same resolution as the providers: stored pick
+ * or catalog default, then the retired-id mapping. The ChatGPT plan's
+ * default comes from the account catalog, so only a stored pick is known.
+ */
+export function surfaceModelProps(
+  backendKind: 'local' | 'cloud-proxy',
+  onboarded: boolean,
+  cfg: ProviderConfigSlice | null,
+  defaultModels: Readonly<Record<string, string>>,
+): SurfaceModelProps {
+  if (backendKind === 'cloud-proxy') {
+    return { model_id: reportableModelId('cloud', 'anthropic', defaultModels.anthropic ?? null), model_remapped: false };
+  }
+  if (!onboarded) return { model_id: null, model_remapped: false };
+  const provider = typeof cfg?.provider === 'string' && /^[a-z0-9_]{1,24}$/.test(cfg.provider) ? cfg.provider : 'anthropic';
+  const entry = cfg?.provider_config?.[provider];
+  const picked =
+    entry && typeof entry === 'object' && typeof (entry as { model?: unknown }).model === 'string'
+      ? (entry as { model: string }).model.trim()
+      : '';
+  const stored = picked || (provider === 'chatgpt' ? '' : defaultModels[provider] || '');
+  if (!stored) return { model_id: null, model_remapped: false };
+  const r = resolveRetiredModel(provider, stored);
+  const kind = provider === 'ollama' ? 'ollama' : provider === 'chatgpt' ? 'chatgpt' : 'byok';
+  return {
+    model_id: reportableModelId(kind, provider, r.model.slice(0, 80)),
+    model_remapped: r.retiredFrom !== null,
+  };
 }
 
 export type PlanProp = 'free' | 'quest' | 'party' | 'none' | 'unknown';

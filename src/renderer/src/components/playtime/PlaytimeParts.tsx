@@ -7,6 +7,7 @@
 import React, { useEffect, useState } from 'react';
 import { PROVIDER_REGION_COPY, PROVIDER_REGION_FALLBACK_NAME, PROVIDER_REGION_TOKEN, regionProviderLabel } from '@shared/providerRegion';
 import { BYOK_QUOTA_TOKEN, byokQuotaLine } from '@shared/byokQuota';
+import { MODEL_NOT_FOUND_TEST_COPY, MODEL_NOT_FOUND_TOKEN } from '@shared/modelUnavailable';
 import { formatTokens, formatUsd, type UsageDayPoint } from '@shared/llmUsage';
 import type { LlmListModelsResult } from '@shared/ipc';
 import { sei } from '../../lib/ipcClient';
@@ -133,6 +134,8 @@ export function llmErrorText(token: string, provider: Provider, t: Translate): s
   }
   // 261220 (T727): the key is accepted but out of quota, credits or billing.
   if (token === BYOK_QUOTA_TOKEN) return byokQuotaLine(t, provider);
+  // 261221 (T759): the key works; the provider does not serve this model.
+  if (token === MODEL_NOT_FOUND_TOKEN) return t(MODEL_NOT_FOUND_TEST_COPY);
   if (token === 'unauthorized') return t('The provider rejected your key. Check that it is correct and active.');
   if (token === 'timeout') return t('Timed out. Check your connection and try again.');
   if (token === 'network') return t('Could not reach the provider. Check your connection.');
