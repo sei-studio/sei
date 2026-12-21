@@ -206,6 +206,25 @@ ends at it lay past the player, out of reach, while the result said
 gather_coal_give, give_far, dig_coal_cube, gather_coal_cube,
 gather_stone_outcrop); micro bench `gather_coal`.
 
+**Put-off player lines: one ledger (261221, T756).** A player line she
+answers only in words while an action runs goes into `deferredLedger` in
+`orchestrator.js` (session-level, oldest first). It replaced the per-loop
+`loop._replyDeferred` (cap 3), the pass 53 kept lines and the pass 54 walk
+carry, which lost orders on the 12-20 trend night before she saw them again:
+three chatter lines pushed an order out, a later line answered with an action
+or a switching stop wiped them all, and the walk carry died at the next reply.
+A line comes back once as new on the next completion turn (both completion
+paths: the tick-claimed settle and `handleActionComplete`), then rides the
+snapshot (`NUDGES.deferredNote`) while nothing foreground runs. It leaves only
+when it was in front of her and the turn settled it (`resolveDeferredVisible`:
+other work, a reply in words or silence on a completion or idle turn; any world
+action on a player's turn, except for lines first shown on that turn as the
+snapshot line), when the player's line is a stop or call-off, or after 5 min.
+Hand-overs and walks to the player carry the lines. No count cap drops an
+unseen line (soft 20 drops seen ones, hard 40 is a memory guard). Counters
+`orders_deferred`, `orders_deferred_shown`, `orders_dropped_unseen` in
+`actionStats.js`. Tests: `deferredLedger.t756.test.js`.
+
 **Holes, drifting drops and lines about a finished action (261214, pass
 83).** (1) mineflayer fixes a dig's length when the swing starts and makes it
 5x longer while the body is in the air; a walk that dug the block under her

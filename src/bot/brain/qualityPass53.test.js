@@ -3,7 +3,8 @@
 // something over first (errands-03, 11-12 scorecard: "get me like 8 logs"
 // heard on the walk back with the coal, the coal given first, then her own
 // furnace). Only a give keeps the lines; other work, a player line answered
-// with work, or a task set for the player ends them.
+// with work, or a task set for the player ends them. 261221 (T756): a walk
+// to the player keeps them too.
 
 import os from 'node:os'
 import path from 'node:path'
@@ -122,7 +123,7 @@ async function coalRun(after, rest = []) {
   await h.orch.handleDispatch('sei:chat_received', line('grab me some coal'))
   await h.orch.handleDispatch('sei:chat_received', line(LOGS))
   await flush()
-  expect(h.orch.currentLoop?._replyDeferred).toEqual([LOGS])
+  expect(h.orch._internal.deferredLines({ unshown: true })).toEqual([LOGS])
   h.running.gather('gathered 2/2 coal')
   await flush()
   await h.drain()
@@ -176,13 +177,16 @@ describe('an order put off behind a hand-over', () => {
     expect(allText(h.provider.calls[n])).not.toContain('asked earlier')
   })
 
-  it('is not kept past a walk back to the player', async () => {
+  // 261221 (T756): a walk back to the player now carries it too, for any
+  // order, not only one on its way to a give (o4-class2 report M1c: "set
+  // that table down near me" died at the first reply after the walk).
+  it('is kept past a walk back to the player', async () => {
     const h = await coalRun([turn(act('w1', 'goTo', { player: 'Steve' })), turn(act('e1', 'end_loop'))], [turn(act('e2', 'end_loop'))])
     expect(h.executed).toContain('goTo')
     const n = h.provider.calls.length
     await idle(h.orch)
     await flush()
-    expect(allText(h.provider.calls[n])).not.toContain('asked earlier')
+    expect(allText(h.provider.calls[n])).toContain('asked earlier')
   })
 
   it('a task set for the player carries it instead', async () => {

@@ -604,8 +604,11 @@ const STATIONARY_ACTIONS = new Set(['unfollow', 'look', 'equip', 'consumeItem', 
 // 261018 (pass 15): how long the stay note rides the snapshot after she
 // stopped in answer to the player.
 const STAY_NOTE_MS = 180_000
-// 261017 (pass 14): how many player lines a completion turn brings back.
-const DEFERRED_REPLY_MAX = 3
+// 261221 (T756): the deferred-line ledger (see deferredLedger). Past the
+// soft ceiling the oldest lines she has already seen go; the hard ceiling
+// only guards memory.
+const DEFERRED_LEDGER_SOFT_MAX = 20
+const DEFERRED_LEDGER_HARD_MAX = 40
 const BYTE_WARN_THRESHOLD = 100 * 1024  // Q3 sanity assert per Loop
 
 // 260516-0yw: action-tick interval. Exported via a module-level let so the
@@ -1619,36 +1622,173 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     if (ms >= STAY_NOTE_MS) { stayNote = null; return '' }
     return NUDGES.stayNote({ who: stayNote.who, line: stayNote.line, secs: Math.max(1, Math.round(ms / 1000)) })
   }
-  // 261112 (pass 53): the player's lines she answered in words while an
-  // action ran (loop._replyDeferred), kept past the completion turn that
-  // brought them back (NUDGES.deferredReplies) when that turn went to a
-  // hand-over first ({ line, at }, oldest first). In errands-03 (11-12
-  // scorecard) the walk back with the coal ended, its turn carried "get me
-  // like 8 logs" and the arrival note, she gave the coal first as that note
-  // asks, and the order was gone: an order answered in words has no task
-  // and no open ask. The next idle tick read only her own furnace goal and
-  // the `next:` furnace line ("8 cobble for the furnace first, then i go get
-  // your logs"). Only lines a give put off are kept: carrying every one
-  // brought answered questions back ("ok so caves, you're into them?",
-  // pass53-probe q_only). They ride the snapshot while nothing is running
-  // (deferredNoteText) and end when she starts other work (a world action
-  // that is not a hand-over or a walk to the player), when a player line
-  // gets an action or a stop, when she sets a task for the player, or after
-  // DEFERRED_LINE_MS. deferredCarry: the lines of the completion turn in
-  // this loop, until she starts a world action.
-  let deferredLines = []
-  let deferredCarry = null
+  // 261221 (T756): the player's lines she answered in words while an
+  // action ran, in one session-level ledger (oldest first). It replaces
+  // the pass 9c/14 per-loop list (loop._replyDeferred), the pass 53 kept
+  // lines and the pass 54 walk carry, which each dropped orders before she
+  // saw them again (12-20 trend night, o4-class2 report M1): a cap of 3
+  // pushed an order out behind three chatter lines, any later line that got
+  // an action or a stop wiped them all, and the walk carry lived only on
+  // the way to a give and was overwritten by the next reply.
+  //
+  // A line comes back to her once as new on the next completion turn
+  // (NUDGES.deferredReplies in the event text). After that it rides the
+  // snapshot as an earlier ask (NUDGES.deferredNote) while nothing in the
+  // foreground runs. It leaves the ledger only when:
+  //   - it was in front of her on a completion or idle turn and that turn
+  //     did anything but a hand-over or a walk to the player (other work,
+  //     a reply in words, silence), or on a player's turn that started a
+  //     world action (resolveDeferredVisible);
+  //   - the player's line was a stop or a call-off (clearDeferred);
+  //   - it is older than DEFERRED_LINE_MS.
+  // No count limit drops a line she has not seen again. Past
+  // DEFERRED_LEDGER_SOFT_MAX the oldest seen lines go first; only past
+  // DEFERRED_LEDGER_HARD_MAX (a memory guard) does an unseen line go, and
+  // that is counted (orders_dropped_unseen) like a line that timed out.
+  // No line is classified by its words: whether it was an order is the
+  // model's call, as before.
+  // Entry: { id, line, at, saidAt, held, shown, firstShownAt, firstInNote,
+  // carried }. `held`: her line back was not said (pass 83 settledLine), so
+  // the completion turn uses NUDGES.heldReplies. `carried`: a hand-over or
+  // a walk to the player kept it (resolveDeferredVisible).
   const DEFERRED_LINE_MS = config?.memory?.deferred_line_note_ms ?? 300_000
-  // `shown`: lines this turn's event text already brings back.
-  function deferredNoteText(shown = []) {
-    if (!deferredLines.length) return ''
-    deferredLines = deferredLines.filter((d) => Date.now() - d.at < DEFERRED_LINE_MS)
+  let deferredLedger = []
+  let deferredSeq = 0
+  // Ids in front of her on the newest snapshot, and when it was made.
+  let deferredVisible = new Set()
+  let deferredVisibleAt = 0
+  const noteDeferredStat = (kind) => { try { sessionActionStats.noteDeferredLine(kind) } catch {} }
+  function dropDeferred(d, why) {
+    if (!d.shown) {
+      noteDeferredStat('dropped_unseen')
+      logger.info?.(`[sei/orch] deferred line dropped before she saw it again (${why})`)
+    }
+  }
+  function pruneDeferred(now = Date.now()) {
+    if (!deferredLedger.length) return
+    deferredLedger = deferredLedger.filter((d) => {
+      if (now - d.at < DEFERRED_LINE_MS) return true
+      dropDeferred(d, 'too old')
+      return false
+    })
+  }
+  function addDeferredLine(text, { at = null, held = false } = {}) {
+    const line = String(text ?? '').trim()
+    if (!line) return
+    const now = Date.now()
+    pruneDeferred(now)
+    const said = Number.isFinite(at) ? at : now
+    // The same line still waiting to come back, or this very line again
+    // (a second turn on it in the same loop).
+    const same = deferredLedger.find((d) => d.line === line && (!d.shown || d.saidAt === said))
+    if (same) { if (held) same.held = true; return }
+    // A line she has seen and the player said again is new again.
+    deferredLedger = deferredLedger.filter((d) => d.line !== line)
+    deferredLedger.push({ id: ++deferredSeq, line, at: now, saidAt: said, held: !!held, shown: 0, firstShownAt: 0, firstInNote: false, carried: false })
+    noteDeferredStat('deferred')
+    logger.info?.(`[sei/orch] deferred line added (${deferredLedger.length} in ledger)`)
+    if (deferredLedger.length > DEFERRED_LEDGER_SOFT_MAX) {
+      let over = deferredLedger.length - DEFERRED_LEDGER_SOFT_MAX
+      deferredLedger = deferredLedger.filter((d) => !(d.shown && over-- > 0))
+    }
+    while (deferredLedger.length > DEFERRED_LEDGER_HARD_MAX) dropDeferred(deferredLedger.shift(), 'ledger full')
+  }
+  function markDeferredShown(list, at, { inNote = false } = {}) {
+    for (const d of list) {
+      if (!d.shown) { d.firstShownAt = at; d.firstInNote = inNote; noteDeferredStat('shown') }
+      d.shown += 1
+    }
+  }
+  // The lines that have not come back to her yet, marked shown: for the
+  // completion turn's event text. Their ids go to snapshotText
+  // (deferredShown).
+  function takeUnshownDeferred() {
+    pruneDeferred()
+    const list = deferredLedger.filter((d) => !d.shown)
+    markDeferredShown(list, Date.now())
+    return list
+  }
+  function deferredRepliesText(list) {
+    if (!list?.length) return ''
+    const lines = list.map((d) => d.line)
+    return list.some((d) => d.held) ? NUDGES.heldReplies(lines) : NUDGES.deferredReplies(lines)
+  }
+  function clearDeferred(why) {
+    if (!deferredLedger.length) return
+    logger.info?.(`[sei/orch] deferred lines cleared: ${why} (${deferredLedger.length})`)
+    deferredLedger = []
+    deferredVisible = new Set()
+  }
+  // After a turn's response: settle the lines that were in front of her.
+  // `p1`: the turn answered a player line. `worldTools`: the turn's world
+  // actions. A completion or idle turn keeps them when it only hands
+  // something over or walks to the player (the earlier ask is often
+  // finished first, pass 53/54) or stays put (look, equip); they are then
+  // carried until she starts other work. Anything else was her answer to
+  // them: other work, a reply in words, or silence. A player's turn keeps
+  // them unless it started a world action, and keeps lines that reached
+  // her for the first time as the snapshot line on that turn: that action
+  // answers the newer line.
+  function resolveDeferredVisible({ p1, worldTools, setsPlayerTask = false }) {
+    if (!deferredVisible.size || !deferredLedger.length) return
+    let gone
+    if (p1) {
+      if (!worldTools.length) return
+      gone = (d) => deferredVisible.has(d.id) && !(d.firstInNote && d.firstShownAt === deferredVisibleAt)
+    } else {
+      const keeps = worldTools.length > 0 && worldTools.every((u) =>
+        isHandOver(u.name) || walksOrFollowsOwner(u.name, u.input) || STATIONARY_ACTIONS.has(u.name))
+      if (keeps) {
+        for (const d of deferredLedger) if (deferredVisible.has(d.id)) d.carried = true
+        return
+      }
+      // Lines a hand-over or walk already carried stay through a turn that
+      // only talks or ends (the turn after the give), unless it set a task
+      // for the player, which carries them (pass 53); other lines were
+      // answered by it.
+      gone = worldTools.length > 0 || setsPlayerTask
+        ? (d) => deferredVisible.has(d.id)
+        : (d) => deferredVisible.has(d.id) && !d.carried
+    }
+    const before = deferredLedger.length
+    deferredLedger = deferredLedger.filter((d) => !gone(d))
+    if (deferredLedger.length !== before) {
+      logger.info?.(`[sei/orch] deferred lines settled: ${before - deferredLedger.length} (${worldTools.length ? worldTools.map((u) => u.name).join(',') : 'no action'})`)
+    }
+    deferredVisible = new Set([...deferredVisible].filter((id) => deferredLedger.some((d) => d.id === id)))
+  }
+  // The settle after a turn's response, on the turns that decide something:
+  // a player's line, a completion turn, an idle turn. An action tick or a
+  // fight turn settles nothing.
+  function settleDeferredTurn(loop, worldTools, toolUses = []) {
+    const e = loop._currentIterationTrigger ?? loop._triggerEvent
+    const p1 = e === 'player_chat' || e === 'sei:chat_received'
+    if (!p1 && !['sei:action_complete', 'sei:idle', 'idle', 'sei:loop_end'].includes(e)) return
+    const setsPlayerTask = toolUses.some((u) => u?.name === 'setGoal' &&
+      (u.input?.for_player === true || String(u.input?.for_player).toLowerCase() === 'true' || isPlayerTask(String(u.input?.text ?? ''))))
+    resolveDeferredVisible({ p1, worldTools, setsPlayerTask })
+  }
+  // The snapshot line for the lines this turn's event text does not bring
+  // back (`shownIds`), while nothing in the foreground runs. Also records
+  // what this turn puts in front of her.
+  function deferredNoteText(shownIds = []) {
+    const now = Date.now()
+    pruneDeferred(now)
+    deferredVisible = new Set(shownIds)
+    deferredVisibleAt = now
+    if (!deferredLedger.length) return ''
     const cur = inflight.current()
     if (cur && !caps.backgroundActions?.[cur.name]) return ''
-    const lines = deferredLines.filter((d) => !shown.includes(d.line))
-    if (!lines.length) return ''
+    // A line she has not seen again waits for the completion turn while one
+    // is owed (an action that settled during a call), which brings it back
+    // as new.
+    const owed = !!currentLoop && loopAwaitsSettle(currentLoop)
+    const list = deferredLedger.filter((d) => !deferredVisible.has(d.id) && (d.shown || !owed))
+    if (!list.length) return ''
+    markDeferredShown(list, now, { inNote: true })
+    for (const d of list) deferredVisible.add(d.id)
     const who = config?.player_display_name || config?.player_username || null
-    return NUDGES.deferredNote({ who, lines: lines.map((d) => d.line) })
+    return NUDGES.deferredNote({ who, lines: list.map((d) => d.line) })
   }
   // 17-04 (D-08): node ids whose known-good `procedure` has already been written
   // to per-world memory this session — dedupes the procedural write-back so a
@@ -3250,38 +3390,9 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       logger.info?.(`[sei/orch] stay note cleared: she started ${name}`)
       stayNote = null
     }
-    // 261112 (pass 53): a hand-over keeps the lines her completion turn
-    // brought back, since that is the earlier ask being finished first. A
-    // walk to the player keeps the ones already kept but adds none: walking
-    // back after her own completion turn carried answered questions along
-    // ("ok so caves, you're into them?", pass53-probe q_only). Other work
-    // ends them (see deferredLines).
-    // 261113 (pass 54): a walk to the player carries them on to the give at
-    // the end of it. The completion turn often walks first (goTo the player)
-    // and gives on the walk's own completion turn, and the carry was dropped
-    // at the walk, so the order was gone by the give (the goTo-then-give
-    // path pass 53 left open). Only a give after the walk keeps them.
-    if (!ACTION_VERB_SKIP.has(name) && !STATIONARY_ACTIONS.has(name)) {
-      const carryLive = deferredCarry &&
-        (deferredCarry.loopId === currentLoop?.id || (deferredCarry.viaWalk && Date.now() - deferredCarry.at < DEFERRED_LINE_MS))
-      if (isHandOver(name)) {
-        if (carryLive) {
-          const kept = deferredLines.filter((d) => !deferredCarry.lines.includes(d.line))
-          deferredLines = [...kept, ...deferredCarry.lines.map((line) => ({ line, at: Date.now() }))].slice(-DEFERRED_REPLY_MAX)
-          logger.info?.(`[sei/orch] deferred lines kept past ${name}: ${deferredCarry.lines.length}`)
-        }
-      } else if (walksOrFollowsOwner(name, args)) {
-        // neither kept nor ended; a carry rides the walk to the give
-        if (carryLive) {
-          deferredCarry = { ...deferredCarry, viaWalk: true, at: Date.now() }
-          logger.info?.(`[sei/orch] deferred lines carried on ${name}: ${deferredCarry.lines.length}`)
-        }
-      } else if (deferredLines.length) {
-        logger.info?.(`[sei/orch] deferred lines cleared: she started ${name}`)
-        deferredLines = []
-      }
-      if (!(walksOrFollowsOwner(name, args) && carryLive)) deferredCarry = null
-    }
+    // 261221 (T756): the put-off player lines are settled per turn
+    // (resolveDeferredVisible), not here: an action started here may answer
+    // a newer line, and the lines she has not seen again must outlive it.
     releaseTaskHolds(name, args)
     noteTaskStarted(name, args)
     const handle = inflight.start({ name, args })
@@ -4714,9 +4825,9 @@ function maybeWarnByteCap(loop, warned) {
         // 261022 (pass 22): when this task was set, and setting it again
         // picks a held task back up.
         if (forPlayer) {
-          // 261112 (pass 53): the task carries what she put off.
-          deferredLines = []
-          deferredCarry = null
+          // 261112 (pass 53): the task carries what she put off. 261221
+          // (T756): the turn's own settle (resolveDeferredVisible) ends the
+          // put-off lines it showed her.
           const key = goalKey(text.replace(/\s*\n+\s*/g, ' '))
           // 261022 (pass 22c): stamped when the line that asked for it came
           // in, so a quick "nvm" sent while she was still answering counts as
@@ -5322,10 +5433,14 @@ function maybeWarnByteCap(loop, warned) {
     // 261020 (pass 20): her fresh line, when this is the result of her own
     // action (a player line folded in already carries the reply form).
     // 261031 (pass 32): plus the open asks when a walk reached the player.
-    const resultEventText = extraEventText ?? ([arrivalAskText(data), resultRepeatsTail(loop).trim()].filter(Boolean).join('\n\n') || null)
+    // 261221 (T756): and the player lines she put off that have not come
+    // back to her yet (deferredLedger). Before, only the tick-claimed
+    // settle brought them back.
+    const replyDeferred = extraEventText ? [] : takeUnshownDeferred()
+    const resultEventText = extraEventText ?? ([arrivalAskText(data), replyDeferred.length ? deferredRepliesText(replyDeferred) : resultRepeatsTail(loop).trim()].filter(Boolean).join('\n\n') || null)
     try {
       loop.appendToolResults(pendingResults, {
-        snapshot: snapshotText(),
+        snapshot: snapshotText({ playerRequestOwed: replyDeferred.length > 0, deferredShown: replyDeferred.map((d) => d.id) }),
         ...(resultEventText ? { eventText: resultEventText } : {}),
       })
     } catch (err) {
@@ -5438,11 +5553,9 @@ function maybeWarnByteCap(loop, warned) {
     // Reset only once this settle is the one the loop is waiting on: a stale
     // settle dropped above must not wipe the current action's state.
     loop._settleOwed = null
-    // Consumed below (non-aborted settle) or moot (interrupting).
-    const replyDeferred = loop._replyDeferred
-    loop._replyDeferred = null
-    const replyHeld = loop._replyHeld === true
-    loop._replyHeld = false
+    // 261221 (T756): the put-off player lines come back below on a plain
+    // completion turn; a folded player line leaves them for a later turn.
+    let replyDeferred = []
 
     // VIS-02/VIS-07: a render result (look / explore auto-look) that somehow
     // settled via the tick-claimed path (would require the render to outlive a
@@ -5486,14 +5599,12 @@ function maybeWarnByteCap(loop, warned) {
       // back now, so a new order is not lost behind her own next step.
       // 261031 (pass 32): a walk that reached the player first asks what she
       // brought them (arrivalAskText), ahead of the next order.
-      const arrival = arrivalAskText(data, { deferred: !!replyDeferred?.length })
+      replyDeferred = takeUnshownDeferred()
+      const arrival = arrivalAskText(data, { deferred: replyDeferred.length > 0 })
       if (arrival) eventText = `${eventText}\n\n${arrival}`
-      // 261112 (pass 53): kept if this turn hands something over first.
-      // 261113 (pass 54): a carry on its way to a give keeps going through
-      // the walk's own completion turn.
-      if (replyDeferred?.length) deferredCarry = { lines: [...replyDeferred], loopId: loop.id }
-      else if (!deferredCarry?.viaWalk) deferredCarry = null
-      if (replyDeferred?.length) eventText = `${eventText}\n\n${replyHeld ? NUDGES.heldReplies(replyDeferred) : NUDGES.deferredReplies(replyDeferred)}`
+      // 261112 (pass 53) / 261221 (T756): a hand-over or a walk to the
+      // player on this turn keeps them (resolveDeferredVisible).
+      if (replyDeferred.length) eventText = `${eventText}\n\n${deferredRepliesText(replyDeferred)}`
       // 261020 (pass 20): her fresh line, so the result turn does not say it again.
       else if (!pendingInterrupt) eventText += resultRepeatsTail(loop)
       // 261015: a player line that landed while the loop waited for this
@@ -5509,7 +5620,7 @@ function maybeWarnByteCap(loop, warned) {
     try {
       loop.appendUserTurn([
         { type: 'text', name: 'event',    text: eventText },
-        { type: 'text', name: 'snapshot', text: snapshotText({ playerRequestOwed: !!replyDeferred?.length, deferredShown: replyDeferred ?? [] }) },
+        { type: 'text', name: 'snapshot', text: snapshotText({ playerRequestOwed: replyDeferred.length > 0, deferredShown: replyDeferred.map((d) => d.id) }) },
       ])
     } catch (err) {
       logger.warn?.(`[sei/orch] action_complete (tick-claimed) appendUserTurn failed: ${err.message}`)
@@ -6315,6 +6426,10 @@ function maybeWarnByteCap(loop, warned) {
           replaceAbortController(loop)
           continue
         }
+        // 261221 (T756): a turn with no tool call settles the put-off lines
+        // it showed her like any other (on a completion or idle turn,
+        // silence is her answer to them).
+        settleDeferredTurn(loop, [])
         // 261011 (quality pass 2): a player line answered with TEXT ONLY.
         // The text output is private, so the player heard nothing, and
         // nothing re-delivered the line: with an action running the loop
@@ -6598,16 +6713,23 @@ function maybeWarnByteCap(loop, warned) {
       // unanswered-line nudge covers it, so no "you answered" claim here.
       // 261017 (pass 14): a list, oldest first. A later question answered in
       // words ("whats ur favorite block") used to replace the order before it.
-      // 261112 (pass 53): a line answered with work or a stop also ends the
-      // lines a hand-over kept (deferredLines).
-      if (_p1Trigger && (actingTools.length > 0 || hasStop || unheededPlayerStop)) { loop._replyDeferred = null; loop._replyHeld = false; deferredLines = []; deferredCarry = null }
-      else if (_p1Trigger && !loop._groupVoiceLine && (loop._spokeThisLoop || settledLine) && loop._lastPlayerLine?.text &&
+      // 261221 (T756): one session ledger (deferredLedger). A later line
+      // answered with work or with a stop she uses to switch to it no longer
+      // ends the lines she has not seen again; only the player's own stop or
+      // call-off clears them (a stop that starts nothing and does not go on
+      // to the next call, see stopWantsNextCall, or the bare stop line
+      // above). The lines that were in front of her this turn are settled
+      // by what the turn did (settleDeferredTurn).
+      const playerCallOff = _p1Trigger && !loop._groupVoiceLine &&
+        (unheededPlayerStop || (hasStop && newSuspendingTools.length === 0 && !stopContinues))
+      if (playerCallOff) clearDeferred('the player stopped her')
+      else settleDeferredTurn(loop, actingTools, toolUses)
+      const lineGotWork = actingTools.length > 0 || hasStop || unheededPlayerStop
+      if (_p1Trigger && !lineGotWork && !loop._groupVoiceLine && (loop._spokeThisLoop || settledLine) && loop._lastPlayerLine?.text &&
                (loop.inFlight || loopAwaitsSettle(loop))) {
         const text = loop._lastPlayerLine.text
-        const prev = Array.isArray(loop._replyDeferred) ? loop._replyDeferred : []
-        if (!prev.includes(text)) loop._replyDeferred = [...prev, text].slice(-DEFERRED_REPLY_MAX)
+        addDeferredLine(text, { at: loop._lastPlayerLine.at, held: settledLine })
         if (settledLine) {
-          loop._replyHeld = true
           loop._heldOwed = {
             lines: toolUses.filter((u) => settledSayIds.has(u.id)).map((u) => String(u.input?.text ?? '').trim()).filter(Boolean),
             line: { text, who: loop._lastPlayerLine.who ?? null },
@@ -7800,6 +7922,8 @@ function maybeWarnByteCap(loop, warned) {
       chains, inflight,
       get currentLoop() { return currentLoop },
       get convoMemory() { return convoMemory },
+      // 261221 (T756): the put-off player lines (deferredLedger).
+      deferredLines: ({ unshown = false } = {}) => deferredLedger.filter((d) => !unshown || !d.shown).map((d) => d.line),
       // Harness seam: expose the cached system blocks so the verifier can
       // prove PLAYER/MEMORY content does not leak into them.
       getCachedSystemBlocks: () => cachedSystemBlocks,
