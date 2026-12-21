@@ -844,11 +844,16 @@ end
 
 --- The player to run to while in danger, or nil (run away instead).
 --- `threat` is the nearest hostile, if any.
---- The player she follows, when they can help: alive, on land, within
---- RESCUE_DIST. nil otherwise.
+--- The player she follows (or last followed: `sei.ally`, kept through an
+--- unfollow), when they can help: alive, on land, within RESCUE_DIST. nil
+--- otherwise. Fix run 5: she reached the player, unfollowed to fight, and
+--- the next low-health retreat ran her 65 away from them.
 function Reflexes.HelpfulLeader(inst)
     local sei = inst.sei
     local f = sei ~= nil and sei.follow or nil
+    if f == nil and sei ~= nil and sei.ally ~= nil then
+        if sei.ally:IsValid() and sei.ally:HasTag("player") then f = sei.ally else sei.ally = nil end
+    end
     if f == nil or not f:IsValid() or f == inst or f:IsInLimbo() or f:HasTag("playerghost") then return nil end
     if f.components.health ~= nil and f.components.health:IsDead() then return nil end
     if f.GetCurrentPlatform ~= nil and f:GetCurrentPlatform() ~= nil then return nil end

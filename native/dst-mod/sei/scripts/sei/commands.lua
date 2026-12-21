@@ -858,6 +858,8 @@ local function dispatch(inst, cmd)
             result(cmd.id, false, "nobody to follow")
         else
             inst.sei.follow = target
+            -- 0.3.8: the player she runs to in danger, kept after an unfollow.
+            if target:HasTag("player") then inst.sei.ally = target end
             inst.sei.followDist = cmd.dist or 4
             result(cmd.id, true, "following " .. (target.name or target.prefab))
         end

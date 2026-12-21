@@ -186,7 +186,8 @@ walks off, a gather pauses, she goes with them, and it carries on beside
 them (it ends after 20 s of walking); a chop, mine or pick just ends. On
 low health or a flee command she runs to that player rather than away
 from the threat, when they are close (a slower threat standing between
-them sends her the other way), and a faster monster that is after her is
+them sends her the other way; after an unfollow, the player she last
+followed), and a faster monster that is after her is
 fought beside that player instead of chased across the map.
 A weapon, armor or torch crafted with danger near is made on the spot.
 

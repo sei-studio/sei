@@ -1018,7 +1018,8 @@ Obs `self.keepup`; the snapshot follow line says the job is on hold, and a
 (2) Low-health retreat and `flee` ran AWAY from the threat while the prompt
 said "goTo the player": the body and the order pulled opposite ways and a
 hound (faster than any survivor) followed both. Now both run TO the player
-she follows (`Reflexes.RescueLeader`: alive, on land, within 64, a slower
+she follows, or last followed (`sei.ally`, kept through an unfollow)
+(`Reflexes.RescueLeader`: alive, on land, within 64, a slower
 threat not in the way; beside them she dodges until 12 away), a fight with
 something faster that is after her is pulled back beside that player past 12
 units (`Reflexes.FightLeash`; ChaseAndAttack alone chased a hound 120 units
