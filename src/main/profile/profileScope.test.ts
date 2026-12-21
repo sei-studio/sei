@@ -64,7 +64,7 @@ describe('switchScopeForAuth', () => {
     expect(getActiveScope()).toBe(UUID_A);
     expect(await exists(paths.profileRoot())).toBe(true);
     expect(sendMock).toHaveBeenCalledWith(IpcChannel.app.scopeChanged, { scope: UUID_A, reason: 'sign-in' });
-  });
+  }, 30_000); // first call cold-loads the lazy imports in switchScopeForAuth (~5 s alone, more under load)
 
   it('signs in: defaults the freshly-scoped profile to cloud-proxy billing', async () => {
     await switchScopeForAuth(UUID_A);
