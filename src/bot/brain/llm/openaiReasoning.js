@@ -1,0 +1,87 @@
+// OpenAI reasoning models on /chat/completions (261221, T759).
+//
+// The gpt-5 family, the later gpt-5.x / gpt-6 lines and the o-series are
+// reasoning models. On OpenAI's /chat/completions they answer HTTP 400 to
+// `max_tokens` (they take `max_completion_tokens`) and to `stop`. Sei's
+// OpenAI default was gpt-5-mini and both request builders sent `max_tokens`,
+// so the default got zero successful replies in Minecraft (and chat sent
+// `stop` too).
+//
+// `max_completion_tokens` also counts the hidden reasoning tokens, and these
+// models reason at `medium` effort unless told otherwise, so a 200-token voice
+// turn would come back empty (the same silence qwen3 thinking caused on
+// Ollama). So a reasoning request also sets `reasoning_effort` low and adds
+// reasoning headroom on top of the caller's visible budget.
+//
+// Effort per family, from OpenAI's model docs: the original gpt-5 /
+// gpt-5-mini / gpt-5-nano accept `minimal` (near-zero reasoning); later lines
+// reject `minimal` on some models (gpt-5.4) and `none` on others (gpt-6.x), and
+// every current reasoning model accepts `low`.
+//
+// Only kind 'openai' is changed: OpenRouter translates `max_tokens` for these
+// models itself, and the other OpenAI-compatible providers serve other model
+// families. Non-reasoning OpenAI models (gpt-4o, gpt-4.1, gpt-5-chat-latest)
+// keep the old request shape.
+//
+// Pure and dependency-free: the bot adapter and main's adapter
+// (src/main/llm/openaiCompat.ts) share it.
+
+/** Reasoning tokens allowed on top of the visible budget, per effort. */
+export const REASONING_HEADROOM_TOKENS = { minimal: 1024, low: 4096 }
+
+function bare(model) {
+  const m = typeof model === 'string' ? model.trim().toLowerCase() : ''
+  // A vendor prefix ("openai/gpt-5-mini") when a gateway URL is configured.
+  return m.includes('/') ? m.slice(m.lastIndexOf('/') + 1) : m
+}
+
+/**
+ * True for an OpenAI reasoning model id: gpt-5 and later (gpt-5.1, gpt-6-...)
+ * and the o-series (o1, o3-mini, o4-mini, ...). The `-chat` variants
+ * (gpt-5-chat-latest) are not reasoning models.
+ * @param {string | null | undefined} model
+ */
+export function isOpenAIReasoningModel(model) {
+  const m = bare(model)
+  if (!m) return false
+  if (/(^|-)chat(-|$)/.test(m)) return false
+  return /^gpt-([5-9]|\d{2,})([.-]|$)/.test(m) || /^o\d+(-|$)/.test(m)
+}
+
+/**
+ * The reasoning_effort to send, or null for a non-reasoning model or any
+ * provider other than OpenAI itself.
+ * @param {string | null | undefined} kind
+ * @param {string | null | undefined} model
+ * @returns {'minimal' | 'low' | null}
+ */
+export function openaiReasoningEffort(kind, model) {
+  if (kind !== 'openai' || !isOpenAIReasoningModel(model)) return null
+  // gpt-5, gpt-5-mini, gpt-5-nano and their dated snapshots.
+  if (/^gpt-5(-mini|-nano)?(-\d{4}-\d{2}-\d{2})?$/.test(bare(model))) return 'minimal'
+  return 'low'
+}
+
+/**
+ * The token / sampling fields of a /chat/completions body for this model:
+ * `{max_tokens}` for everything but an OpenAI reasoning model, which gets
+ * `{max_completion_tokens, reasoning_effort}` (visible budget + headroom).
+ * `allowsStop` is false when the request must not carry `stop`.
+ * @param {string | null | undefined} kind
+ * @param {string} model
+ * @param {number | undefined} maxTokens
+ * @returns {{ fields: Record<string, unknown>, allowsStop: boolean, reasoning: boolean }}
+ */
+export function openaiTokenFields(kind, model, maxTokens) {
+  const effort = openaiReasoningEffort(kind, model)
+  if (!effort) return { fields: { max_tokens: maxTokens }, allowsStop: true, reasoning: false }
+  const visible = typeof maxTokens === 'number' && maxTokens > 0 ? maxTokens : 1024
+  return {
+    fields: {
+      max_completion_tokens: visible + REASONING_HEADROOM_TOKENS[effort],
+      reasoning_effort: effort,
+    },
+    allowsStop: false,
+    reasoning: true,
+  }
+}

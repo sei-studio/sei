@@ -522,4 +522,6 @@ export const ZH_MISC: Record<string, string> = {
   "Too many tries. Wait a little and try again.": "尝试次数过多。请稍等后再试。",
   "Could not reach the Voice Library right now. Try again in a moment.": "暂时无法连接声音库。请稍后再试。",
   "[spoken with a similar Sei voice, their Voice Library voice is no longer available]": "[已用相似的 Sei 声音说出，TA 的声音库声音已不再可用]",
+  "The model picked in Playtime isn't available. Pick another model there.": "在「游玩时长」中选的模型无法使用。请在那里换一个模型。",
+  "This model isn't available with your key. Pick another one.": "你的密钥无法使用这个模型。请换一个。",
 };

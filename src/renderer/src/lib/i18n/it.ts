@@ -2440,4 +2440,6 @@ export const IT: Record<string, string> = {
   "Appeal sent": "Ricorso inviato",
   "Thanks. We'll take another look.": "Grazie. Lo ricontrolleremo.",
   "Couldn't send. Try again later.": "Invio non riuscito. Riprova più tardi.",
+  "The model picked in Playtime isn't available. Pick another model there.": "Il modello scelto in Tempo di gioco non è disponibile. Scegli un altro modello lì.",
+  "This model isn't available with your key. Pick another one.": "Questo modello non è disponibile con la tua chiave. Scegline un altro.",
 };

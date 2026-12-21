@@ -2641,4 +2641,6 @@ export const JA: Record<string, string> = {
   "Appeal sent": "異議を送信しました",
   "Thanks. We'll take another look.": "ありがとうございます。もう一度確認します。",
   "Couldn't send. Try again later.": "送信できませんでした。後でもう一度お試しください。",
+  "The model picked in Playtime isn't available. Pick another model there.": "「プレイ時間」で選んだモデルは利用できません。そこで別のモデルを選んでください。",
+  "This model isn't available with your key. Pick another one.": "このモデルはお使いのキーでは利用できません。別のモデルを選んでください。",
 };

@@ -42,6 +42,9 @@ import {
   captureDiagnosticThrottled,
   resetDiagThrottleForTest,
   DIAG_THROTTLE_WINDOW_MS,
+  capture,
+  noteAnalyticsConfig,
+  setProfileOnboarded,
 } from './analytics';
 
 function lastCall(): { event: string; properties: Record<string, unknown> } {
@@ -91,6 +94,43 @@ describe('captureSurfaceError', () => {
   it('refuses a non-token error_class (raw message shapes) as invalid_class', () => {
     captureSurfaceError('chat', 'Error: ECONNRESET at Socket <raw message>', 'char-1');
     expect(lastCall().properties.error_class).toBe('invalid_class');
+  });
+});
+
+describe('surface_error model_id (261221, T759)', () => {
+  beforeEach(async () => {
+    await initAnalytics();
+    captureSpy.mockClear();
+    setProfileOnboarded('Ada');
+  });
+
+  it('carries the effective model and flags a retired-id remap', () => {
+    noteAnalyticsConfig({ provider: 'gemini', provider_config: { gemini: { model: 'gemini-2.5-flash' } } });
+    captureSurfaceError('chat', 'model_not_found', 'c1');
+    expect(lastCall().properties.model_id).toBe('gemini-3.5-flash-lite');
+    expect(lastCall().properties.model_remapped).toBe(true);
+    expect(lastCall().properties.llm_provider).toBe('gemini');
+  });
+
+  it('renderer-sent surface_error (voice, backseat) gets it too; user-made names stay custom', () => {
+    noteAnalyticsConfig({ provider: 'openai', provider_config: { openai: { model: 'gpt-5-nano' } } });
+    capture('surface_error', { surface: 'voice', error_class: 'bad_request' });
+    expect(lastCall().properties.model_id).toBe('gpt-5-nano');
+    expect(lastCall().properties.model_remapped).toBe(false);
+    noteAnalyticsConfig({ provider: 'openai', provider_config: { openai: { model: 'ft:gpt-4o:acme:sarah:1' } } });
+    capture('surface_error', { surface: 'backseat', error_class: 'turn_bad_request' });
+    expect(lastCall().properties.model_id).toBe('custom');
+    noteAnalyticsConfig({ provider: 'ollama', provider_config: { ollama: { model: 'my-girlfriend:latest' } } });
+    capture('surface_error', { surface: 'chat', error_class: 'unknown' });
+    expect(lastCall().properties.model_id).toBe('custom');
+  });
+
+  it('the default model when none is stored; other events do not carry it', () => {
+    noteAnalyticsConfig({ provider: 'openai', provider_config: {} });
+    captureSurfaceError('chat', 'bad_request');
+    expect(lastCall().properties.model_id).toBe('gpt-5-mini');
+    capture('chat_sent', {});
+    expect(lastCall().properties).not.toHaveProperty('model_id');
   });
 });
 

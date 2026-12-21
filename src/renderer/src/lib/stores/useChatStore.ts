@@ -13,6 +13,9 @@
  */
 
 import { providerFromRegionMessage } from '@shared/providerRegion';
+import { MODEL_UNAVAILABLE_COPY, isModelUnavailableMessage } from '@shared/modelUnavailable';
+import { t } from '../i18n';
+import { claimByokQuotaNotice } from '../byokQuotaNotice';
 import { create } from 'zustand';
 import { sei } from '../ipcClient';
 import { useDataStore } from './useDataStore';
@@ -24,6 +27,7 @@ import {
   notifyCompanionText,
   notifyPlayerText,
   notifyTurnFailed,
+  notifyCallNotice,
   isVoiceCallActive,
   requestRemoteEndCall,
   voiceCallPeers,
@@ -210,6 +214,9 @@ export function chatFailureLine(err: unknown): string {
   // main/llm/index.ts withRegionRefusal). Its own plain line, no retry.
   const regionProvider = providerFromRegionMessage(msg);
   if (regionProvider) return `${regionProvider} does not support your region.`;
+  // 261221 (T759): the provider does not serve the picked model (a retired
+  // Gemini id, an OpenAI model_not_found). Tagged in main/llm/index.ts.
+  if (isModelUnavailableMessage(msg)) return t(MODEL_UNAVAILABLE_COPY);
   // 261017 (issue #46): ChatGPT plan, tagged in bot/brain/llm/responsesWire.js.
   if (/CHATGPT_USAGE_LIMIT/.test(msg)) {
     return "i can't reply: your ChatGPT plan's usage limit is reached. check Manage usage in ChatGPT, or pick another AI option in Playtime.";
@@ -230,6 +237,21 @@ export function chatFailureLine(err: unknown): string {
     return "i can't reply: ChatGPT didn't accept the request, so requests are paused. press Try again in the popup or in Playtime, or pick another AI option.";
   }
   return "sorry, i couldn't reply just now. try again in a moment?";
+}
+
+/**
+ * 261221 (T759): the "pick another model" line for a character. On a live
+ * call it becomes the call's status line (a retry asks for the same model, so
+ * there is no "Reconnecting…" loop); in the thread it is appended at most once
+ * per window per character (byokQuotaNotice.ts). Returns the bubble to append,
+ * or null.
+ */
+export function modelUnavailableNotice(characterId: string, now: number = Date.now()): ChatMessage | null {
+  const line = t(MODEL_UNAVAILABLE_COPY);
+  notifyCallNotice(characterId, line);
+  if (!claimByokQuotaNotice(`${characterId}:model_unavailable`, now)) return null;
+  // `local-err-` ids are app copy: never read aloud (chatBroadcast) or persisted.
+  return { id: `local-err-model-${now}`, role: 'companion', text: line, ts: now };
 }
 
 /** Small pause between multi-message replies so they arrive one at a time. Used
@@ -759,6 +781,17 @@ export const useChatStore = create<ChatState>((set, get) => {
       // retry cannot conjure a missing API key. Neither do model timeouts
       // (260926): the local deadline is 120s, so a retry is two more silent
       // minutes on the same model.
+      // 261221 (T759): the picked model is missing or retired. No call retry
+      // (it would ask for the same model four times per spoken line), one
+      // status line, one bubble per window.
+      if (isModelUnavailableMessage(err)) {
+        const row = modelUnavailableNotice(characterId);
+        put((s) => ({
+          ...(row ? { messages: appendMessage(s.messages, characterId, row) } : {}),
+          awaiting: { ...s.awaiting, [characterId]: false },
+        }));
+        return null;
+      }
       if (!isLocalNoApiKey(err) && !isLlmTimeout(err) && !isOllamaSetupError(err) && !isChatgptPlanError(err) && !providerFromRegionMessage(err) && notifyTurnFailed(characterId)) {
         put((s) => ({ awaiting: { ...s.awaiting, [characterId]: false } }));
         return null;

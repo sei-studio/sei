@@ -14,6 +14,8 @@
  *     whatever provider is selected (Settings wipes it on provider switch).
  */
 import { isProviderRegionRefusal, providerRegionError } from '../../bot/brain/llm/regionRefusal.js';
+import { isModelUnavailableError, modelUnavailableError } from '../../bot/brain/llm/modelRefusal.js';
+import { mapRetiredModel } from '../../bot/brain/llm/modelRetirement.js';
 import {
   COMPANION_MODEL,
   DEFAULT_MODELS,
@@ -59,9 +61,18 @@ function providerConfigEntry(cfg: UserConfig, kind: ProviderKind): ProviderConfi
   };
 }
 
-/** The model a local provider kind would run, per config + catalog defaults. */
+/**
+ * The model a local provider kind would run, per config + catalog defaults.
+ * 261221 (T759): a stored id the provider has retired (gemini-2.5-flash, the
+ * old default onboarding saved) resolves to the current default.
+ */
 export function resolveLocalModel(cfg: UserConfig, kind: ProviderKind): string {
-  return providerConfigEntry(cfg, kind).model ?? DEFAULT_MODELS[kind] ?? COMPANION_MODEL;
+  return liveModel(kind, providerConfigEntry(cfg, kind).model ?? DEFAULT_MODELS[kind] ?? COMPANION_MODEL);
+}
+
+/** `model`, or the current default when the provider retired it (logged once per id). */
+export function liveModel(kind: ProviderKind, model: string): string {
+  return mapRetiredModel(kind, model, (line: string) => console.warn(`[sei] ${line}`));
 }
 
 /**
@@ -93,11 +104,19 @@ export async function buildLocalProviderFor(
  * that refuses the caller's region answers for itself. Its refusal is
  * rethrown as one tagged error (PROVIDER_REGION_UNSUPPORTED[<name>]) that
  * every surface turns into "<Provider> does not support your region." instead
- * of "your key was rejected" or a generic failure. Every other error passes
- * through untouched. The cloud provider is never wrapped.
+ * of "your key was rejected" or a generic failure.
+ *
+ * 261221 (T759): the same for a missing or retired model (Gemini's 404 "no
+ * longer available to new users", OpenAI model_not_found), rethrown as
+ * MODEL_NOT_FOUND[<kind>]. ChatGPT-plan and Ollama answers keep their own
+ * codes.
+ *
+ * Every other error passes through untouched. The cloud provider is never
+ * wrapped.
  */
 export function withRegionRefusal(kind: ProviderKind, provider: LlmProvider): LlmProvider {
   const call = provider.call.bind(provider);
+  const modelTagApplies = kind !== 'chatgpt' && kind !== 'ollama';
   return {
     ...provider,
     async call(params) {
@@ -105,6 +124,11 @@ export function withRegionRefusal(kind: ProviderKind, provider: LlmProvider): Ll
         return await call(params);
       } catch (err) {
         if (isProviderRegionRefusal(err)) throw providerRegionError(kind, err);
+        // 261221 (T759): the picked model is missing or retired. Tagged so the
+        // renderer says "pick another model" and a call does not retry it.
+        // Ollama keeps OLLAMA_MODEL_MISSING; the ChatGPT plan falls back on
+        // its own (resolveChatgptModel).
+        if (modelTagApplies && isModelUnavailableError(err)) throw modelUnavailableError(kind, err);
         throw err;
       }
     },
@@ -119,7 +143,8 @@ async function buildLocalProviderRaw(kind: ProviderKind, modelOverride?: string)
   }
   const cfg = await loadConfig();
   const entry = providerConfigEntry(cfg, kind);
-  const model = modelOverride ?? entry.model ?? DEFAULT_MODELS[kind];
+  // 261221 (T759): a retired stored id runs the current default instead.
+  const model = liveModel(kind, modelOverride ?? entry.model ?? DEFAULT_MODELS[kind]);
   if (kind === 'ollama') {
     return createOllamaProvider({ model, baseUrl: entry.base_url ?? OLLAMA_DEFAULT_BASE_URL });
   }

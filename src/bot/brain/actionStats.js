@@ -16,6 +16,8 @@
 // Process-level singleton (`sessionActionStats`): the runtime may rebuild the
 // brain per connection (reconnects), but the session is the process.
 
+import { isModelUnavailableError } from './llm/modelRefusal.js'
+
 /** Closed failure classes. Anything unrecognised falls to 'error'. */
 export const FAIL_REASONS = Object.freeze([
   'no_path',
@@ -30,7 +32,7 @@ export const FAIL_REASONS = Object.freeze([
 ])
 
 /** Closed LLM error classes. */
-export const LLM_ERROR_CLASSES = Object.freeze(['429', '401', '402', '5xx', 'timeout', 'other'])
+export const LLM_ERROR_CLASSES = Object.freeze(['429', '401', '402', '5xx', 'timeout', 'model', 'other'])
 /** 261111: connection drop classes (adapter/minecraft/connect.js dropClassFor). */
 export const DROP_CLASSES = Object.freeze(['kick', 'keepalive', 'socket', 'reset', 'other'])
 
@@ -107,6 +109,9 @@ export function classifyActionOutcome({ result, error, aborted = false } = {}) {
 export function classifyLlmError(err) {
   if (!err) return 'other'
   if (err.isTimeout === true || /timed? ?out/i.test(String(err.message ?? ''))) return 'timeout'
+  // 261221 (T759): the picked model is missing or retired (Gemini's "no
+  // longer available" 404, OpenAI model_not_found). Was 'other'.
+  if (isModelUnavailableError(err)) return 'model'
   const status = Number(err.status ?? err.statusCode)
   if (status === 429) return '429'
   if (status === 401) return '401'

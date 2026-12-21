@@ -23,6 +23,9 @@ import { loadConfig } from '../configStore';
 import { buildLocalProviderFor, resolveLocalModel } from './index';
 import { isProviderRegionRefusal } from '../../bot/brain/llm/regionRefusal.js';
 import { PROVIDER_REGION_TOKEN } from '../../shared/providerRegion';
+import { isRetiredModel } from '../../bot/brain/llm/modelRetirement.js';
+import { MODEL_NOT_FOUND_CODE } from '../../bot/brain/llm/modelRefusal.js';
+import { MODEL_NOT_FOUND_TOKEN } from '../../shared/modelUnavailable';
 import type { LlmCallParams } from './types';
 import { ollamaModelVision } from './ollamaCapabilities';
 import { applyAnthropicModelDefaults } from '../../bot/brain/llm/anthropicModelDefaults.js';
@@ -51,6 +54,9 @@ export function typedError(err: unknown): string {
   // otherwise read as a rejected key.
   if (isProviderRegionRefusal(err)) return PROVIDER_REGION_TOKEN;
   if (typeof e?.code === 'string' && e.code.startsWith('CHATGPT_')) return e.code.toLowerCase();
+  // 261221 (T759): the key works, the picked model is missing or retired
+  // (tagged by the BYOK wrapper in ./index.ts).
+  if (e?.code === MODEL_NOT_FOUND_CODE) return MODEL_NOT_FOUND_TOKEN;
   if (e?.name === 'AbortError' || /abort/i.test(msg)) return 'timeout';
   const status = /\b(\d{3})\b/.exec(msg)?.[1];
   if (status === '401' || status === '403') return 'unauthorized';
@@ -120,7 +126,9 @@ export async function listProviderModels(provider: ProviderKind): Promise<ListMo
       ids = (data?.models ?? [])
         .filter((m) => !m.supportedGenerationMethods || m.supportedGenerationMethods.includes('generateContent'))
         .map((m) => (m?.name ?? '').replace(/^models\//, ''))
-        .filter(Boolean);
+        // 261221 (T759): Google still LISTS ids it no longer serves to new
+        // users (gemini-2.5-flash, -flash-lite, -pro answer 404); hide them.
+        .filter((id) => Boolean(id) && !isRetiredModel('gemini', id));
     } else if (provider === 'anthropic') {
       if (!(await hasApiKey())) return { models: [], error: 'no_api_key' };
       const key = await loadApiKey();

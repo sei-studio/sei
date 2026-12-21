@@ -24,6 +24,8 @@ import type { ProviderKind } from '../../shared/llmCatalog';
 import { DEEPSEEK_EXTRA_BODY, FIRST_TOKEN_TIMEOUT_FLOOR_MS, modelVision } from '../../shared/llmCatalog';
 import type { LlmCallParams, LlmProvider, LlmResult, LlmToolUse } from './types';
 import { requestDeadline, timeoutOr } from './timeout';
+import { openaiTokenFields } from '../../bot/brain/llm/openaiReasoning.js';
+import { applyStopSequences, charCapFor, createStreamGate } from './chatgptResponses';
 import {
   anthropicToOpenAIMessages,
   anthropicToolsToOpenAITools,
@@ -55,15 +57,20 @@ export function buildRequestBody(
   // Forced tool_choice rides the request AND the prompt: the note costs
   // little and covers compat providers that accept the field but ignore it.
   if (p.toolChoice) systemText += forcedToolPromptNote(p.toolChoice.name);
+  // 261221 (T759): OpenAI reasoning models (gpt-5*, o-series) 400 on
+  // `max_tokens` and `stop`; they get max_completion_tokens with reasoning
+  // headroom and a low reasoning_effort (bot/brain/llm/openaiReasoning.js).
+  // Their stop sequences are applied on our side instead (call()).
+  const tok = openaiTokenFields(kind, model, p.maxTokens);
   const body: Record<string, unknown> = {
     model,
-    max_tokens: p.maxTokens,
+    ...tok.fields,
     messages: anthropicToOpenAIMessages(p.messages, systemText),
   };
   const tools = anthropicToolsToOpenAITools(p.tools);
   if (tools) body.tools = tools;
   if (p.toolChoice) body.tool_choice = toolChoiceToOpenAI(p.toolChoice);
-  if (p.stopSequences?.length) body.stop = p.stopSequences;
+  if (p.stopSequences?.length && tok.allowsStop) body.stop = p.stopSequences;
   if (stream) body.stream = true;
   if (kind === 'deepseek') Object.assign(body, DEEPSEEK_EXTRA_BODY);
   return body;
@@ -131,6 +138,12 @@ export function createOpenAICompatProvider(opts: {
   async function call(p: LlmCallParams): Promise<LlmResult> {
     const wantStream = typeof p.onTextDelta === 'function';
     const body = buildRequestBody(kind, model, p, wantStream);
+    // A reasoning model got no `stop` and a budget above maxTokens (its
+    // reasoning headroom): cut the visible text on our side, the same gate
+    // the ChatGPT-plan path uses, so a fabricated "\nPlayer:" line is never
+    // shown or spoken and a voice line stays near its budget.
+    const clientStops = !('stop' in body) && !!p.stopSequences?.length;
+    const clientCap = 'max_completion_tokens' in body ? charCapFor(p.maxTokens) : Infinity;
     const timeoutMs = effectiveTimeoutMs(kind, p.timeoutMs);
 
     const controller = new AbortController();
@@ -168,6 +181,16 @@ export function createOpenAICompatProvider(opts: {
         const decoder = new TextDecoder();
         let buf = '';
         let sawText = false;
+        const gate =
+          clientStops || clientCap !== Infinity
+            ? createStreamGate({
+                stops: clientStops ? p.stopSequences : undefined,
+                maxChars: clientCap,
+                forward: (d) => p.onTextDelta!(d),
+                // Keep reading: tool_call deltas may still follow the text.
+                onCut: () => {},
+              })
+            : null;
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
@@ -188,10 +211,16 @@ export function createOpenAICompatProvider(opts: {
               sawText = true;
               p.onFirstToken?.();
             }
-            if (delta) await p.onTextDelta!(delta);
+            if (delta) {
+              if (gate) await gate.push(delta);
+              else await p.onTextDelta!(delta);
+            }
           }
         }
-        text = state.text;
+        if (gate) await gate.flush();
+        text = gate ? gate.text : state.text;
+        if (gate?.cut === 'stop') state.finishReason = 'stop';
+        else if (gate?.cut === 'length') state.finishReason = 'length';
         toolUses = drainSseToolCalls(state);
         usage = normalizeOpenAIUsage(state.usage);
         stopReason = normalizeOpenAIStopReason(state.finishReason);
@@ -203,6 +232,7 @@ export function createOpenAICompatProvider(opts: {
         const choice = data?.choices?.[0];
         const msg = choice?.message ?? {};
         text = typeof msg.content === 'string' ? msg.content : '';
+        if (clientStops) text = applyStopSequences(text, p.stopSequences).text;
         toolUses = openAIToolCallsToUses(msg.tool_calls);
         usage = normalizeOpenAIUsage(data?.usage);
         stopReason = normalizeOpenAIStopReason(choice?.finish_reason);

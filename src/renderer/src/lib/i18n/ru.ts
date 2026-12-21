@@ -2641,4 +2641,6 @@ export const RU: Record<string, string> = {
   "Appeal sent": "Апелляция отправлена",
   "Thanks. We'll take another look.": "Спасибо. Мы проверим ещё раз.",
   "Couldn't send. Try again later.": "Не удалось отправить. Попробуйте позже.",
+  "The model picked in Playtime isn't available. Pick another model there.": "Модель, выбранная в разделе «Игровое время», недоступна. Выбери там другую модель.",
+  "This model isn't available with your key. Pick another one.": "Эта модель недоступна с твоим ключом. Выбери другую.",
 };

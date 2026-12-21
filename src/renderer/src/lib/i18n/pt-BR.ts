@@ -2641,4 +2641,6 @@ export const PT_BR: Record<string, string> = {
   "Appeal sent": "Contestação enviada",
   "Thanks. We'll take another look.": "Obrigado. Vamos analisar de novo.",
   "Couldn't send. Try again later.": "Não foi possível enviar. Tente mais tarde.",
+  "The model picked in Playtime isn't available. Pick another model there.": "O modelo escolhido em Tempo de jogo não está disponível. Escolha outro modelo lá.",
+  "This model isn't available with your key. Pick another one.": "Este modelo não está disponível com a sua chave. Escolha outro.",
 };
