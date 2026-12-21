@@ -230,6 +230,20 @@ describe('ollama provider call', () => {
     expect(out.toolUses).toEqual([{ id: expect.stringMatching(/^toolu_/), name: 'go', input: { x: 1 } }])
     expect(out.usage).toEqual({ prompt_tokens: 5, completion_tokens: 7 })
   })
+
+  // sei#64: the tools array already carries every description, and Ollama's
+  // chat template renders it, so the system prompt no longer repeats them.
+  it('builds the cached system without an "Available actions" copy of the tools', () => {
+    const p = createLlmProvider({
+      anthropic: baseConfig.anthropic,
+      llm: { provider: 'ollama', providers: { ollama: { base_url: 'http://localhost:11434', model: 'llama3.1' } } },
+    }, { fetchImpl: vi.fn(async () => ({ ok: false, json: async () => ({}) })) })
+    const tools = [{ name: 'say', description: 'Say a line in chat.', input_schema: { type: 'object', properties: {} } }]
+    const blocks = p.buildCachedSystem(['baseline', 'persona', 'capability'], tools)
+    expect(blocks.map(b => b.text)).toEqual(['baseline', 'persona', 'capability'])
+    expect(JSON.stringify(blocks)).not.toContain('Say a line in chat.')
+    expect(p.buildCachedSystem(['baseline'], []).map(b => b.text)).toEqual(['baseline', 'No actions available.'])
+  })
 })
 
 // 261010 ("Ollama vision models all not working"): vision used to be

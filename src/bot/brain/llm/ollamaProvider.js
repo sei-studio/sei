@@ -185,13 +185,17 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
     return ollamaResponseToAnthropic(data)
   }
 
+  // sei#64: no "Available actions:" prose copy of the tool list here, unlike
+  // the cloud providers. Every request sends the tools array, and Ollama's
+  // chat template renders each tool's name and full description from it, so
+  // the prose block was the same descriptions a second time: about 3,700 of
+  // the ~22,000 tokens of a Minecraft turn (Qwen3 tokenizer, 41 tools), all
+  // of it prompt processing on the player's GPU every turn. Only the empty
+  // case keeps a line, so a turn without tools still says so.
   function buildCachedSystem(staticBlocks, toolList) {
-    const toolBlock = toolList?.length
-      ? `Available actions:\n` + toolList.map(t => `- ${t.name}: ${t.description}`).join('\n')
-      : 'No actions available.'
     return [
       ...staticBlocks.map(text => ({ type: 'text', text })),
-      { type: 'text', text: toolBlock },
+      ...(toolList?.length ? [] : [{ type: 'text', text: 'No actions available.' }]),
     ]
   }
 
