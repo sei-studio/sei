@@ -55,6 +55,8 @@ function harness(opts: {
   let regionChecks = 0;
   const adopted: PendingLoginAccount[] = [];
   const setSessions: unknown[] = [];
+  /** Order of the sign-in label vs the session hand-over. */
+  const order: string[] = [];
   let reg: LoginRegistration | null = opts.registration ?? null;
   const regSaves: LoginRegistration[] = [];
   let regCleared = 0;
@@ -111,7 +113,11 @@ function harness(opts: {
     }),
     setSupabaseSession: async (s) => {
       setSessions.push(s);
+      order.push('session');
       return { userId: 'user-1' };
+    },
+    noteSignInMethod: () => {
+      order.push('label');
     },
     currentSession: async () => (opts.current === undefined ? null : opts.current),
     waitForAccountScope: async () => undefined,
@@ -142,6 +148,7 @@ function harness(opts: {
     discarded,
     adopted,
     setSessions,
+    order,
     regSaves,
     get reg() {
       return reg;
@@ -175,6 +182,18 @@ describe('chatgptAccountLogin.login', () => {
     expect(h.adopted).toHaveLength(1);
     expect(h.regSaves[0]).toMatchObject({ client_id: 'app_client_1', subject: 'chatgpt-sub', user_id: 'user-1' });
     expect(h.discarded).toHaveLength(0);
+  });
+
+  it('labels the sign-in as chatgpt before the session is handed over (signed_in method)', async () => {
+    const h = harness({ routes: { '/auth/chatgpt/session': sessionAnswer(false) } });
+    await h.login.login();
+    expect(h.order).toEqual(['label', 'session']);
+  });
+
+  it('no label when the proxy answers with an email code (no session yet)', async () => {
+    const h = harness({ routes: { '/auth/chatgpt/session': codeAnswer('new_device') } });
+    await h.login.login();
+    expect(h.order).toEqual([]);
   });
 
   it('a saved registration is reused as the reauth target', async () => {
@@ -305,6 +324,8 @@ describe('chatgptAccountLogin email code', () => {
     const verifies = h.calls.filter((c) => c.path === '/auth/chatgpt/verify');
     expect(verifies[1]!.body).toEqual({ ticket: 'ticket-xyz', code: '123456' });
     expect(h.setSessions).toEqual([SESSION]);
+    // The code path's session is labelled too, once, right before hand-over.
+    expect(h.order).toEqual(['label', 'session']);
   });
 
   it('a spent ticket ends the attempt and revokes the grant', async () => {
