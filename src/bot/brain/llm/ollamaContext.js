@@ -8,6 +8,8 @@
 
 export const OLLAMA_CTX_MIN = 8192
 export const OLLAMA_CTX_MAX = 32768
+// sei#64: consecutive smaller turns before the context steps back down.
+export const OLLAMA_CTX_STEP_DOWN_TURNS = 6
 const CTX_STEP = 4096
 const CTX_MARGIN = 512
 export const OLLAMA_IMAGE_TOKENS = 1600
@@ -39,11 +41,35 @@ export function neededNumCtx(promptTokens, maxTokens) {
   return Math.min(OLLAMA_CTX_MAX, Math.max(OLLAMA_CTX_MIN, rounded))
 }
 
-const asked = new Map()
+// sei#64: the size is no longer a one-way ratchet. Same rule as main's
+// decideOllamaNumCtx (see the header there): a model that is not loaded loads
+// at what this turn needs; on our own runner, OLLAMA_CTX_STEP_DOWN_TURNS
+// smaller turns in a row step it down once, to the largest of them; a runner
+// loaded at a size we did not ask for is reused when it fits.
+export function decideOllamaNumCtx(prev, need, probe) {
+  const loaded = probe?.kind === 'loaded' ? probe.n : null
+  const fresh = (reason) => ({ numCtx: need, need, loaded, reason, next: { cur: need, smaller: 0, smallerMax: 0 } })
+  if (probe?.kind === 'loaded' && (!prev || probe.n !== prev.cur)) {
+    return probe.n >= need ? { numCtx: probe.n, need, loaded, reason: 'reuse-loaded' } : fresh('grow')
+  }
+  if (probe?.kind === 'absent' || !prev) return fresh('fresh')
+  if (need > prev.cur) return fresh('grow')
+  if (need === prev.cur) {
+    return { numCtx: prev.cur, need, loaded, reason: 'fit', next: { cur: prev.cur, smaller: 0, smallerMax: 0 } }
+  }
+  const smaller = prev.smaller + 1
+  const smallerMax = Math.max(prev.smallerMax, need)
+  if (smaller >= OLLAMA_CTX_STEP_DOWN_TURNS) {
+    return { numCtx: smallerMax, need, loaded, reason: 'step-down', next: { cur: smallerMax, smaller: 0, smallerMax: 0 } }
+  }
+  return { numCtx: prev.cur, need, loaded, reason: 'hold', next: { cur: prev.cur, smaller, smallerMax } }
+}
+
+const ctxState = new Map()
 
 /** Test hook. */
 export function clearOllamaContextState() {
-  asked.clear()
+  ctxState.clear()
 }
 
 function withLatestTag(name) {
@@ -51,32 +77,44 @@ function withLatestTag(name) {
   return n.lastIndexOf(':') > n.lastIndexOf('/') ? n : `${n}:latest`
 }
 
-/** Context the model is loaded with now (GET /api/ps), or null. Never throws. */
-export async function loadedContextLength(baseURL, model, fetchImpl = globalThis.fetch) {
+/** What GET /api/ps says: { kind: 'loaded', n } | { kind: 'absent' } | { kind: 'unknown' }. Never throws. */
+export async function probeLoadedContext(baseURL, model, fetchImpl = globalThis.fetch) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), PS_TIMEOUT_MS)
   timer.unref?.()
   try {
     const resp = await fetchImpl(`${baseURL}/api/ps`, { method: 'GET', signal: controller.signal })
-    if (!resp?.ok) return null
+    if (!resp?.ok) return { kind: 'unknown' }
     const data = await resp.json()
     const want = withLatestTag(model)
     const hit = (data?.models ?? []).find((m) => withLatestTag(m?.model ?? m?.name ?? '') === want)
-    const n = Number(hit?.context_length)
-    return Number.isFinite(n) && n > 0 ? n : null
+    if (!hit) return { kind: 'absent' }
+    const n = Number(hit.context_length)
+    return Number.isFinite(n) && n > 0 ? { kind: 'loaded', n } : { kind: 'unknown' }
   } catch {
-    return null
+    return { kind: 'unknown' }
   } finally {
     clearTimeout(timer)
   }
 }
 
-/** num_ctx for one request: sized, sticky per model, reusing a big-enough loaded context. */
-export async function chooseOllamaNumCtx({ baseURL, model, promptTokens, maxTokens, fetchImpl }) {
+/** Context the model is loaded with now (GET /api/ps), or null. Never throws. */
+export async function loadedContextLength(baseURL, model, fetchImpl = globalThis.fetch) {
+  const p = await probeLoadedContext(baseURL, model, fetchImpl)
+  return p.kind === 'loaded' ? p.n : null
+}
+
+/** num_ctx for one request, with why (see decideOllamaNumCtx). Never throws. */
+export async function chooseOllamaContext({ baseURL, model, promptTokens, maxTokens, fetchImpl }) {
   const key = `${baseURL}|${model}`
-  const target = Math.max(neededNumCtx(promptTokens, maxTokens), asked.get(key) ?? 0)
-  const loaded = await loadedContextLength(baseURL, model, fetchImpl)
-  const numCtx = loaded != null && loaded >= target ? loaded : target
-  asked.set(key, Math.max(asked.get(key) ?? 0, Math.min(numCtx, OLLAMA_CTX_MAX)))
-  return numCtx
+  const need = neededNumCtx(promptTokens, maxTokens)
+  const probe = await probeLoadedContext(baseURL, model, fetchImpl)
+  const d = decideOllamaNumCtx(ctxState.get(key), need, probe)
+  if (d.next) ctxState.set(key, d.next)
+  return d
+}
+
+/** num_ctx for one request (chooseOllamaContext without the why). */
+export async function chooseOllamaNumCtx(opts) {
+  return (await chooseOllamaContext(opts)).numCtx
 }

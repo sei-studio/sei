@@ -5,14 +5,20 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
+  chooseOllamaContext,
   chooseOllamaNumCtx,
   clearOllamaContextState,
+  decideOllamaNumCtx,
   estimateOllamaPromptTokens,
   loadedContextLength,
   neededNumCtx,
   OLLAMA_CTX_MAX,
   OLLAMA_CTX_MIN,
+  OLLAMA_CTX_STEP_DOWN_TURNS,
   OLLAMA_IMAGE_TOKENS,
+  probeLoadedContext,
+  type OllamaCtxState,
+  type OllamaLoadedProbe,
 } from './ollamaContext';
 
 beforeEach(() => clearOllamaContextState());
@@ -71,14 +77,74 @@ describe('chooseOllamaNumCtx', () => {
     expect(fetchImpl.mock.calls[0][0]).toBe(`${base}/api/ps`);
   });
 
-  it('never shrinks for the same model in this process (a changed num_ctx reloads the model)', async () => {
-    const fetchImpl = (async () => psResponse([])) as unknown as typeof fetch;
-    const big = await chooseOllamaNumCtx({ baseUrl: base, model: 'qwen3:4b', promptTokens: 20_000, maxTokens: 1024, fetchImpl });
-    const small = await chooseOllamaNumCtx({ baseUrl: base, model: 'qwen3:4b', promptTokens: 1_000, maxTokens: 200, fetchImpl });
-    expect(small).toBe(big);
+  it('holds a bigger size on our own runner instead of reloading on the next smaller turn', async () => {
+    // The runner stays loaded at whatever we last asked for.
+    let loaded = 0;
+    const fetchImpl = (async () =>
+      psResponse(loaded ? [{ model: 'qwen3:4b', context_length: loaded }] : [])) as unknown as typeof fetch;
+    const ask = async (promptTokens: number) => {
+      const n = await chooseOllamaNumCtx({ baseUrl: base, model: 'qwen3:4b', promptTokens, maxTokens: 200, fetchImpl });
+      loaded = n;
+      return n;
+    };
+    const big = await ask(18_000);
+    expect(big).toBe(neededNumCtx(18_000, 200));
+    expect(await ask(1_000)).toBe(big);
     // Other models are independent.
     const other = await chooseOllamaNumCtx({ baseUrl: base, model: 'gemma3:4b', promptTokens: 1_000, maxTokens: 200, fetchImpl });
     expect(other).toBe(OLLAMA_CTX_MIN);
+  });
+
+  it('sei#64: steps back down after a run of smaller turns on our own runner, once', async () => {
+    let loaded = 0;
+    const fetchImpl = (async () =>
+      psResponse(loaded ? [{ model: 'qwen3:4b', context_length: loaded }] : [])) as unknown as typeof fetch;
+    const reasons: string[] = [];
+    const ask = async (promptTokens: number) => {
+      const d = await chooseOllamaContext({ baseUrl: base, model: 'qwen3:4b', promptTokens, maxTokens: 200, fetchImpl });
+      loaded = d.numCtx;
+      reasons.push(d.reason);
+      return d.numCtx;
+    };
+    const big = await ask(18_000); // a screen-image turn, say
+    const sizes: number[] = [];
+    for (let i = 0; i < OLLAMA_CTX_STEP_DOWN_TURNS; i++) sizes.push(await ask(i % 2 ? 9_000 : 7_000));
+    // Held for the first N-1 smaller turns, then down to the largest of them.
+    expect(sizes.slice(0, -1).every((n) => n === big)).toBe(true);
+    expect(sizes[sizes.length - 1]).toBe(neededNumCtx(9_000, 200));
+    expect(reasons[0]).toBe('fresh');
+    expect(reasons[reasons.length - 1]).toBe('step-down');
+    // And it stays there (no resize every turn).
+    expect(await ask(7_000)).toBe(neededNumCtx(9_000, 200));
+  });
+
+  it('sei#64: a model that is no longer loaded starts again at what the turn needs', async () => {
+    let models: unknown[] = [];
+    const fetchImpl = (async () => psResponse(models)) as unknown as typeof fetch;
+    const big = await chooseOllamaNumCtx({ baseUrl: base, model: 'qwen3:4b', promptTokens: 18_000, maxTokens: 200, fetchImpl });
+    models = [{ model: 'qwen3:4b', context_length: big }];
+    expect(await chooseOllamaNumCtx({ baseUrl: base, model: 'qwen3:4b', promptTokens: 2_000, maxTokens: 200, fetchImpl })).toBe(big);
+    models = []; // Ollama unloaded it (keep_alive ran out)
+    expect(await chooseOllamaNumCtx({ baseUrl: base, model: 'qwen3:4b', promptTokens: 2_000, maxTokens: 200, fetchImpl })).toBe(OLLAMA_CTX_MIN);
+  });
+
+  it('sei#64: reusing a bigger runner someone else loaded does not raise our own floor', async () => {
+    let models: unknown[] = [{ model: 'qwen3:4b', context_length: 20_480 }];
+    const fetchImpl = (async () => psResponse(models)) as unknown as typeof fetch;
+    expect(await chooseOllamaNumCtx({ baseUrl: base, model: 'qwen3:4b', promptTokens: 3_000, maxTokens: 200, fetchImpl })).toBe(20_480);
+    models = [];
+    expect(await chooseOllamaNumCtx({ baseUrl: base, model: 'qwen3:4b', promptTokens: 3_000, maxTokens: 200, fetchImpl })).toBe(OLLAMA_CTX_MIN);
+  });
+
+  it('without /api/ps (old Ollama) it still grows at once and steps down after a run', async () => {
+    const fetchImpl = (async () => { throw new Error('ECONNREFUSED'); }) as unknown as typeof fetch;
+    const big = await chooseOllamaNumCtx({ baseUrl: base, model: 'm', promptTokens: 18_000, maxTokens: 200, fetchImpl });
+    let last = 0;
+    for (let i = 0; i < OLLAMA_CTX_STEP_DOWN_TURNS; i++) {
+      last = await chooseOllamaNumCtx({ baseUrl: base, model: 'm', promptTokens: 1_000, maxTokens: 200, fetchImpl });
+      if (i < OLLAMA_CTX_STEP_DOWN_TURNS - 1) expect(last).toBe(big);
+    }
+    expect(last).toBe(OLLAMA_CTX_MIN);
   });
 
   it('reuses a loaded context that is already big enough (the user set 64k, or another surface loaded it)', async () => {
@@ -94,6 +160,59 @@ describe('chooseOllamaNumCtx', () => {
   it('still answers when /api/ps fails', async () => {
     const fetchImpl = (async () => { throw new Error('ECONNREFUSED'); }) as unknown as typeof fetch;
     expect(await chooseOllamaNumCtx({ baseUrl: base, model: 'm', promptTokens: 100, maxTokens: 10, fetchImpl })).toBe(OLLAMA_CTX_MIN);
+  });
+});
+
+describe('decideOllamaNumCtx (sei#64 hysteresis)', () => {
+  const own = (cur: number, smaller = 0, smallerMax = 0): OllamaCtxState => ({ cur, smaller, smallerMax });
+  const loadedAt = (n: number): OllamaLoadedProbe => ({ kind: 'loaded', n });
+
+  it('a turn that needs the current size resets the run, so alternating sizes never reload', () => {
+    let st: OllamaCtxState | undefined = own(16_384);
+    for (let i = 0; i < 4 * OLLAMA_CTX_STEP_DOWN_TURNS; i++) {
+      const need = i % 3 === 2 ? 16_384 : 12_288;
+      const d = decideOllamaNumCtx(st, need, loadedAt(st!.cur));
+      expect(d.numCtx).toBe(16_384);
+      st = d.next;
+    }
+  });
+
+  it('grows past the current size at once', () => {
+    const d = decideOllamaNumCtx(own(12_288, 3, 8192), 20_480, loadedAt(12_288));
+    expect(d).toMatchObject({ numCtx: 20_480, reason: 'grow', next: { cur: 20_480, smaller: 0 } });
+  });
+
+  it('a foreign runner that is too small is replaced by what the turn needs', () => {
+    const d = decideOllamaNumCtx(undefined, 12_288, loadedAt(4096));
+    expect(d).toMatchObject({ numCtx: 12_288, reason: 'grow', loaded: 4096 });
+  });
+
+  it('a foreign runner that fits is reused and our state is left as it was', () => {
+    const d = decideOllamaNumCtx(own(8192), 8192, loadedAt(16_384));
+    expect(d).toMatchObject({ numCtx: 16_384, reason: 'reuse-loaded' });
+    expect(d.next).toBeUndefined();
+  });
+
+  it('steps down to the largest need of the run, never below it', () => {
+    let st: OllamaCtxState | undefined = own(20_480);
+    const needs = [8192, 12_288, 8192, 8192, 8192, 8192];
+    let d = decideOllamaNumCtx(st, needs[0], loadedAt(20_480));
+    for (const need of needs.slice(1)) {
+      st = d.next;
+      d = decideOllamaNumCtx(st, need, loadedAt(st!.cur));
+    }
+    expect(d).toMatchObject({ numCtx: 12_288, reason: 'step-down' });
+  });
+});
+
+describe('probeLoadedContext', () => {
+  it('tells loaded, absent and unknown apart', async () => {
+    const ps = (models: unknown[]) => (async () => psResponse(models)) as unknown as typeof fetch;
+    expect(await probeLoadedContext('http://h', 'qwen3:4b', ps([{ model: 'qwen3:4b', context_length: 8192 }]))).toEqual({ kind: 'loaded', n: 8192 });
+    expect(await probeLoadedContext('http://h', 'qwen3:4b', ps([]))).toEqual({ kind: 'absent' });
+    expect(await probeLoadedContext('http://h', 'qwen3:4b', ps([{ model: 'qwen3:4b' }]))).toEqual({ kind: 'unknown' });
+    const down = (async () => { throw new Error('ECONNREFUSED'); }) as unknown as typeof fetch;
+    expect(await probeLoadedContext('http://h', 'qwen3:4b', down)).toEqual({ kind: 'unknown' });
   });
 });
 
