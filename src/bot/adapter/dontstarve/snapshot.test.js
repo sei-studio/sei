@@ -187,4 +187,21 @@ describe('DST snapshot: backpack, full bag, stations (helper 0.3.5)', () => {
     expect(stations).toMatch(/cookpot #\d+ \([\d.]+m, cooking\)/)
     expect(text.split('\n').find((l) => l.includes('chests:')) ?? '').not.toContain('cookpot')
   })
+  it('T767 (helper 0.3.8): a body that keeps up says the job is on hold, and drops "you stay behind" unless a command outranks following', () => {
+    const mk = (self) => {
+      const st = createObservationState()
+      const f = createFakeMod({ botPort: 1, token: 'x' }).frame(true)
+      Object.assign(f.self, self)
+      st.apply(f)
+      return createSnapshotComposer({ state: st, handles: createHandleRegistry(), getBodyState: () => ({ fight: true, followLabel: 'Steve' }) }).next({})
+    }
+    expect(mk({ follow: 99999, followd: 31.2, keepup: true })).toContain('follow: Steve (31m away: they walked off, so your job is on hold while you catch up; it carries on once you are beside them)')
+    const far = mk({ follow: 99999, followd: 40, keepup: false })
+    expect(far).toContain('follow: Steve (40m away, out of sight) | fight back')
+    expect(far).not.toContain('stay behind')
+    expect(mk({ followd: 3, keepup: false })).not.toMatch(/out of sight|on hold/)
+    // goto, build, attack still outrank following: she does stay behind.
+    expect(mk({ follow: 99999, followd: 40, keepup: false, cmdfirst: true }))
+      .toContain('follow: Steve (40m away, out of sight: while another command runs you stay behind) | fight back')
+  })
 })

@@ -46,6 +46,15 @@ export const STATIONS_MIN_MOD = '0.3.5'
  */
 export const ALIVE_PING_MIN_MOD = '0.3.7'
 
+/**
+ * Mod 0.3.8 (T767, DST nightly 261221): a follow survives her own jobs (a
+ * gather goes on hold when the player walks off, chop/mine/pick end), the
+ * low-health retreat and flee run TO the player she follows, a carried
+ * weapon/armor/torch recipe crafts on the spot in danger, and hits and
+ * retreats say whether the threat outruns her.
+ */
+export const KEEPUP_MIN_MOD = '0.3.8'
+
 /** Does this mod run the 0.3.0 capability set (see CAPS_MIN_MOD)? */
 export function modHasCaps(version) {
   return modVersionAtLeast(version, CAPS_MIN_MOD)

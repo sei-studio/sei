@@ -808,4 +808,143 @@ function Reflexes.HealAction(inst)
     return b
 end
 
+-- ── danger: who to run to, and can it be outrun (0.3.8) ────────────────────
+--
+-- The low-health retreat and the flee command used to run AWAY from the
+-- threat, wherever that led, while the brain said "pulling back to you" and
+-- sent goTo the player: the body ran one way, the order pointed the other,
+-- and a hound (faster than any survivor) followed her both ways, biting
+-- (DST nightly 261221: 4/5 hound fights in/out without a hit, ending 20-81
+-- units from the player). Now both run TO the player she follows when that
+-- player can help (alive, on land, within RESCUE_DIST, the threat not
+-- standing in the way); beside them she dodges as before, and only heads
+-- back once she is RESCUE_LEAVE away again (no flip-flop at one distance).
+
+-- 64, not 40: fix run 3 lost 2 of 4 hound fights that started 33-45 away
+-- (the fight drifted past 40, the leash let go and she ran off to 160).
+local RESCUE_DIST = 64
+local RESCUE_BESIDE = 5
+local RESCUE_LEAVE = 12
+
+--- How fast `e` runs (world units a second), 0 when it cannot move.
+function Reflexes.RunSpeed(e)
+    local l = e ~= nil and e.components ~= nil and e.components.locomotor or nil
+    if l == nil then return 0 end
+    local ok, v = pcall(function() return l:GetRunSpeed() end)
+    if ok and type(v) == "number" then return v end
+    return l.runspeed or 0
+end
+
+--- Is `threat` at least as fast as `inst`, so running cannot shake it?
+function Reflexes.Outpaces(threat, inst)
+    if threat == nil or inst == nil then return false end
+    local mine = Reflexes.RunSpeed(inst)
+    return mine > 0 and Reflexes.RunSpeed(threat) >= mine * 0.95
+end
+
+--- The player to run to while in danger, or nil (run away instead).
+--- `threat` is the nearest hostile, if any.
+--- The player she follows (or last followed: `sei.ally`, kept through an
+--- unfollow), when they can help: alive, on land, within RESCUE_DIST. nil
+--- otherwise. Fix run 5: she reached the player, unfollowed to fight, and
+--- the next low-health retreat ran her 65 away from them.
+function Reflexes.HelpfulLeader(inst)
+    local sei = inst.sei
+    local f = sei ~= nil and sei.follow or nil
+    if f == nil and sei ~= nil and sei.ally ~= nil then
+        if sei.ally:IsValid() and sei.ally:HasTag("player") then f = sei.ally else sei.ally = nil end
+    end
+    if f == nil or not f:IsValid() or f == inst or f:IsInLimbo() or f:HasTag("playerghost") then return nil end
+    if f.components.health ~= nil and f.components.health:IsDead() then return nil end
+    if f.GetCurrentPlatform ~= nil and f:GetCurrentPlatform() ~= nil then return nil end
+    if inst:GetDistanceSqToInst(f) > RESCUE_DIST * RESCUE_DIST then return nil end
+    return f
+end
+
+function Reflexes.RescueLeader(inst, threat)
+    local sei = inst.sei
+    local f = Reflexes.HelpfulLeader(inst)
+    if f == nil then return nil end
+    local d = math.sqrt(inst:GetDistanceSqToInst(f))
+    if d <= RESCUE_BESIDE then sei.rescueBeside = true end
+    if d > RESCUE_DIST or d <= (sei.rescueBeside and RESCUE_LEAVE or RESCUE_BESIDE) then return nil end
+    -- A threat standing between her and the player: that way runs into it.
+    -- Not for one that outruns her: it is on her whichever way she runs
+    -- (3 hounds kept her running away from the player for 140 units, T767
+    -- fix run 1), so the player is still the place to go.
+    if threat ~= nil and threat:IsValid() and not Reflexes.Outpaces(threat, inst) then
+        local bx, _, bz = inst.Transform:GetWorldPosition()
+        local lx, _, lz = f.Transform:GetWorldPosition()
+        local hx, _, hz = threat.Transform:GetWorldPosition()
+        local hd = math.sqrt((hx - bx) ^ 2 + (hz - bz) ^ 2)
+        if hd > 0 and hd < d then
+            local dot = ((lx - bx) * (hx - bx) + (lz - bz) * (hz - bz)) / (d * hd)
+            if dot > 0.8 then return nil end
+        end
+    end
+    return f
+end
+
+-- A fight with something that is after HER and outruns her pulls her
+-- toward the player she follows: past LEASH_FAR she breaks off and runs to them (the monster
+-- follows her, so the fight carries on beside them), and fights again once
+-- within LEASH_NEAR. ChaseAndAttack alone chased a hound around the map, up
+-- to 120 units from the player (T767 fix run 1). A hunt she was sent on (the
+-- target is not after her) is never pulled back.
+local LEASH_FAR = 12
+local LEASH_NEAR = 5
+-- Armed and above this share of health, she fights where she is: the leash
+-- broke off spear fights she was winning (review hound_far: kills took
+-- 7-16 s on the branch against 3-4 s on dev).
+local LEASH_ARMED_HP = 0.5
+
+local function armedAndWell(inst)
+    local inv = inst.components.inventory
+    local hand = inv ~= nil and inv:GetEquippedItem(EQUIPSLOTS.HANDS) or nil
+    if hand == nil or hand.components.weapon == nil then return false end
+    local h = inst.components.health
+    return h == nil or h:GetPercent() > LEASH_ARMED_HP
+end
+
+--- The player to fight beside, or nil (fight where she is).
+function Reflexes.FightLeash(inst)
+    local sei = inst.sei
+    if sei == nil then return nil end
+    local c = inst.components.combat
+    local t = c ~= nil and c.target or nil
+    -- Only a monster that outruns her: a slower one is fought where it is
+    -- (spiders), as before.
+    local after = t ~= nil and t:IsValid() and not t:HasTag("player") and t.components.combat ~= nil and t.components.combat.target == inst
+        and Reflexes.Outpaces(t, inst)
+    local f = after and not armedAndWell(inst) and Reflexes.HelpfulLeader(inst) or nil
+    if f == nil then
+        sei.leashing = nil
+        return nil
+    end
+    local d = math.sqrt(inst:GetDistanceSqToInst(f))
+    if not sei.leashing and d > LEASH_FAR then sei.leashing = true end
+    if sei.leashing and d <= LEASH_NEAR then sei.leashing = nil end
+    return sei.leashing and f or nil
+end
+
+--- Out of danger: the next retreat may head for the player again.
+function Reflexes.ClearRescue(inst)
+    if inst.sei ~= nil then inst.sei.rescueBeside = nil end
+end
+
+--- Danger right now: a hostile near, a fight on, or running. Crafting then
+--- happens on the spot (Commands: a weapon mid-fight), as a player crafts
+--- from the menu while dodging.
+function Reflexes.InDanger(inst, radius)
+    local sei = inst.sei
+    if sei ~= nil and sei.flee ~= nil and GetTime() < sei.flee then return true end
+    local c = inst.components.combat
+    if c ~= nil and c.target ~= nil and c.target:IsValid() and not c.target:HasTag("player") then return true end
+    local x, y, z = inst.Transform:GetWorldPosition()
+    for _, v in ipairs(TheSim:FindEntities(x, y, z, radius or 10, { "_combat", "hostile" }, { "INLIMBO", "player", "companion" })) do
+        if v.components.health ~= nil and not v.components.health:IsDead() then return true end
+    end
+    return false
+end
+
 return Reflexes

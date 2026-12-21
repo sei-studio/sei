@@ -65,6 +65,9 @@ function Companion.Summon(offer)
         announce = offer.announce ~= false,
         cmd = nil,
         follow = near,
+        -- 0.3.8: the player she runs to in danger, kept after an unfollow
+        -- (Reflexes.HelpfulLeader); the follow command updates it.
+        ally = (near ~= nil and near:HasTag("player")) and near or nil,
         followDist = 4,
         fight = true,
         flee = nil,

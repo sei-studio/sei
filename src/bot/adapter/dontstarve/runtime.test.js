@@ -274,6 +274,37 @@ describe('createRuntime + fake mod', () => {
       expect(h.onWorldHold.mock.calls).toEqual([[true], [false]])
     }, 12_000)
 
+    it('a shard move and a world pause hold the brain for separate reasons (T767)', async () => {
+      const { h, bind } = pauseHooks(() => ({ open: true }))
+      const rt = await createRuntime(dstConfig({ heartbeat_loss_ms: 60_000 }), h)
+      bind(rt); cleanup.push(() => rt.stop())
+      const { port, token } = h.postPortMessage.mock.calls[0][0]
+      const mod = createFakeMod({ botPort: port, token, modVersion: '0.3.7' })
+      cleanup.push(() => mod.stop())
+      await mod.start()
+      await waitFor(() => h.onConnected.mock.calls.length === 1)
+      await mod.event('alive', { paused: true })
+      await waitFor(() => rt.worldHeld === true)
+      await mod.event('despawned', { reason: 'followed host', migrate: { userid: 'KU_fake', name: 'Steve', worldid: '1337', from: '1' } })
+      const offer = await nextListen(h, 2)
+      expect(h.brain.setWorldHold).toHaveBeenLastCalledWith(true, { abort: true })
+      await mod.stop()
+      rt.handlePortMessage({ type: 'dst-respawn-offer', ok: true, nearUserid: 'KU_fake', nearName: 'Steve' })
+      const mod2 = createFakeMod({ botPort: offer.port, token: offer.token, modVersion: '0.3.7' })
+      cleanup.push(() => mod2.stop())
+      mod2.running = true
+      await mod2.spawn()
+      // The world resumes before the new body's first observation: the pause
+      // lets go, the move does not.
+      await mod2.event('alive', { paused: false })
+      await waitFor(() => rt.worldHeld === false)
+      await sleep(100)
+      expect(h.brain.setWorldHold.mock.calls.every((c) => c[0] === true)).toBe(true)
+      // The first observation ends the move: now the brain runs.
+      await mod2.sendObs(true)
+      await waitFor(() => h.brain.setWorldHold.mock.lastCall?.[0] === false, 8_000)
+    }, 15_000)
+
     it("an older helper's 'alive' is ignored (the version gate)", async () => {
       const { h, bind } = pauseHooks(() => ({ open: true }))
       const rt = await createRuntime(dstConfig({ heartbeat_loss_ms: 1200 }), h)
@@ -328,6 +359,12 @@ describe('createRuntime + fake mod', () => {
     await mod2.start()
     await waitFor(() => h.handlers.onDeath.mock.calls.length === 1)
     expect(stillDying()).toBe(false)
+    // T767: what she had on her in the last living observation, and how far
+    // the drop spot is from the fresh body (fake body at 10,-20; she fell at 1,2).
+    expect(h.handlers.onDeath.mock.calls[0][0].detail).toMatchObject({
+      dropped: [{ item: 'axe', qty: 1 }, { item: 'log', qty: 4 }, { item: 'berries', qty: 3 }, { item: 'twigs', qty: 2 }],
+      dropDist: 24,
+    })
     expect(rt.link.events.listenerCount('despawned')).toBe(baseListeners)
     const evt = h.handlers.onDeath.mock.calls[0][0]
     expect(evt.pos).toEqual({ x: 1, y: 0, z: 2 })
@@ -344,6 +381,37 @@ describe('createRuntime + fake mod', () => {
     await waitFor(() => rt.link.state.hasFull)
     const r = await rt.adapter.executeAction('gather', { item: 'twigs', count: 1 }, { signal: new AbortController().signal })
     expect(r).toBe('gathered 1 twigs')
+  })
+
+  it('T767: a body that carried nothing is told so, and the death turn waits for the fresh body\'s observation', async () => {
+    const h = hooks()
+    const rt = await createRuntime(dstConfig({ respawn_delay_ms: 20, death_grace_ms: 200 }), h)
+    cleanup.push(() => rt.stop())
+    const { mod } = await bringLive(h)
+    mod.self.inv = []
+    mod.self.equip = {}
+    await mod.sendObs(false)
+    await waitFor(() => rt.link.state.self?.inv.length === 0)
+    await mod.event('death', { x: 1, z: 2, cause: 'hound' })
+    const offer = await nextListen(h, 2)
+    await mod.stop()
+    rt.handlePortMessage({ type: 'dst-respawn-offer', ok: true, nearUserid: 'KU_fake', nearName: 'Steve' })
+    // The new body spawns but its first observation is late.
+    const mod2 = createFakeMod({ botPort: offer.port, token: offer.token })
+    cleanup.push(() => mod2.stop())
+    mod2.running = true
+    await mod2.spawn()
+    await sleep(150)
+    expect(h.handlers.onDeath).not.toHaveBeenCalled()
+    expect(h.handlers.onDying.mock.calls[0][0].stillDying()).toBe(true)
+    expect(rt.link.state.self).toBeNull()
+    await mod2.sendObs(true)
+    await waitFor(() => h.handlers.onDeath.mock.calls.length === 1)
+    const evt = h.handlers.onDeath.mock.calls[0][0]
+    expect(evt.detail.dropped).toEqual([])
+    const text = h.adapter.eventAddendum('sei:death', { pos: evt.pos, detail: evt.detail })
+    expect(text).toMatch(/You had nothing on you when you died, so nothing was left behind\./)
+    expect(text).not.toMatch(/dropped where you fell|go get them/)
   })
 
   it('ends as DST_BODY_DIED when main finds no host to respawn beside', async () => {
@@ -440,6 +508,8 @@ describe('createRuntime + fake mod', () => {
     expect(offer.respawn).toBeUndefined()
     expect(offer.token).not.toBe(h.postPortMessage.mock.calls[0][0].token)
     expect(await pending).toMatch(/interrupted: you followed Steve/)
+    // T767: no turns while the body is between shards; the one in flight is dropped.
+    expect(h.brain.setWorldHold).toHaveBeenCalledWith(true, { abort: true })
     await mod.stop()
     // Not a session end while the host loads the other shard.
     await sleep(1_700)
@@ -448,8 +518,18 @@ describe('createRuntime + fake mod', () => {
     rt.handlePortMessage({ type: 'dst-respawn-offer', ok: true, nearUserid: 'KU_fake', nearName: 'Steve' })
     const mod2 = createFakeMod({ botPort: offer.port, token: offer.token, spawnExtra: { caves: true, carried: 2 } })
     cleanup.push(() => mod2.stop())
+    mod2.world.caves = true
+    mod2.self.x = 300
+    // T767: the moved turn must see the shard she arrived on, never the one
+    // she left (the turn used to fire on the spawn event, before any obs).
+    let sawAtMove = null
+    h.handlers.onAttacked.mockImplementation((e) => {
+      if (e?.survivalKind === 'moved') sawAtMove = { caves: rt.link.state.world?.caves, x: rt.link.state.self?.x }
+    })
     await mod2.start()
     await waitFor(() => h.handlers.onAttacked.mock.calls.some((c) => c[0]?.survivalKind === 'moved'))
+    expect(sawAtMove).toEqual({ caves: true, x: 300 })
+    expect(h.brain.setWorldHold).toHaveBeenLastCalledWith(false)
     const moved = h.handlers.onAttacked.mock.calls.find((c) => c[0]?.survivalKind === 'moved')[0]
     expect(moved).toMatchObject({ attackerKind: 'reflex', player: 'Steve', caves: true, carried: 2, expected: 2 })
     expect(h.adapter.eventAddendum('sei:attacked', moved)).toMatch(/followed Steve down into the caves/)

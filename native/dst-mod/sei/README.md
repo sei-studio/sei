@@ -179,6 +179,18 @@ brain turn; the rest (a long beefalo ride) are silent. Never onto a boat: she wa
 land. When the player dies she knows they are a ghost, and giving a ghost a
 telltale heart revives them as a player's give does.
 
+### Following through her own jobs, running to the player (0.3.8)
+
+A job no longer leaves the player behind: while she follows someone who
+walks off, a gather pauses, she goes with them, and it carries on beside
+them (it ends after 20 s of walking); a chop, mine or pick just ends. On
+low health or a flee command she runs to that player rather than away
+from the threat, when they are close (a slower threat standing between
+them sends her the other way; after an unfollow, the player she last
+followed), and a faster monster that is after her is
+fought beside that player instead of chased across the map.
+A weapon, armor or torch crafted with danger near is made on the spot.
+
 ### Everyday sequences (0.3.5)
 
 Found by driving her real verbs through day-1-to-base sequences in the

@@ -49,6 +49,7 @@
 // (suppressInterrupt), mirroring behaviors/chat.js.
 
 import { isDarknessHit, torchShortfall } from './darkness.js'
+import { lightFacts, weaponFacts } from './danger.js'
 
 /** Catch-ups closer together than this start no new brain turn (still counted). */
 export const CAUGHT_UP_TURN_GAP_MS = 3 * 60_000
@@ -108,6 +109,10 @@ export function wireLinkEvents(link, handlers, opts) {
       healthPct: typeof p.healthpct === 'number' ? p.healthpct : null,
       damage: typeof p.damage === 'number' ? p.damage : null,
       ...(dark ? { darkness: true, torchNeed: torchShortfall(state) } : {}),
+      // T767 (helper 0.3.8): it outruns her; whether she holds a weapon or
+      // carries the makings of one. Facts for the fight-or-run call.
+      ...(!dark && !p.isplayer && p.faster === true ? { faster: true } : {}),
+      ...(!dark && !p.isplayer ? { weapon: weaponFacts(state) } : {}),
     })
   })
 
@@ -140,6 +145,11 @@ export function wireLinkEvents(link, handlers, opts) {
       survivalKind: what === 'dark' ? 'dark' : what === 'ate' ? 'ate' : 'critical_retreat',
       phase: p.phase ?? null,
       item: p.item ?? null,
+      // helper 0.3.8 retreat: the player the body runs to (absent = away
+      // from the threat), and whether the threat outruns her.
+      ...(what === 'retreat' && typeof p.to === 'string' && p.to ? { retreatTo: p.to } : {}),
+      ...(what === 'retreat' && p.faster === true ? { faster: true } : {}),
+      ...(what === 'retreat' ? { weapon: weaponFacts(opts?.state?.()) } : {}),
       count: 1,
     })
   })
@@ -182,6 +192,9 @@ export function wireLinkEvents(link, handlers, opts) {
       caves: p.caves === true,
       carried: Number.isFinite(p.carried) ? p.carried : 0,
       expected: Number.isFinite(p.expected) ? p.expected : 0,
+      // T767: the runtime emits this once the new body's first observation
+      // is in, so this is the light she has where she arrived.
+      ...(p.caves === true ? { light: lightFacts(opts?.state?.()) } : {}),
       count: 1,
     })
   })

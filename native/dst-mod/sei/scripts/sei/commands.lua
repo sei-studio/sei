@@ -779,6 +779,56 @@ local function slot(inst, cmd)
     inst.sei.cmd = cmd
 end
 
+--- 0.3.8: what the flee command does, in words: toward the player she
+--- follows or away (seibrain's flee nodes decide the same way), and whether
+--- the threat can be outrun at all.
+local function fleeText(inst)
+    local x, y, z = inst.Transform:GetWorldPosition()
+    local threat, td = nil, math.huge
+    for _, v in ipairs(TheSim:FindEntities(x, y, z, 14, { "_combat", "hostile" }, { "INLIMBO", "player", "companion" })) do
+        if v.components.health ~= nil and not v.components.health:IsDead() then
+            local d = Util.DistXZ(inst, v)
+            if d < td then threat, td = v, d end
+        end
+    end
+    local leader = Reflexes.RescueLeader(inst, threat)
+    local text = leader ~= nil and ("running to " .. (leader.name or "the player")) or "running from danger"
+    if threat ~= nil and Reflexes.Outpaces(threat, inst) then
+        text = text .. "; the " .. threat.prefab .. " runs as fast as you or faster, so it keeps after you while you run"
+    end
+    return text
+end
+
+--- 0.3.8: a carried recipe (no placing: a weapon, armor, a torch) crafted
+--- in danger is made on the spot, as a player crafts from the menu while
+--- dodging. Through the command slot it waited behind the low-health
+--- retreat and the flee, which outrank the slot, until it was cancelled
+--- (DST nightly 261221: an axe craft sat 25 s mid-fight). Returns true when
+--- it answered the command.
+local function quickCraft(inst, cmd)
+    if cmd.pos ~= nil or not Reflexes.InDanger(inst, 10) then return false end
+    local builder = inst.components.builder
+    if builder == nil or GetValidRecipe == nil then return false end
+    local name = cmd.recipe
+    local recipe = GetValidRecipe(name)
+    if recipe == nil then
+        local id = Util.RecipeByName(name)
+        recipe = id ~= nil and GetValidRecipe(id) or nil
+        if recipe ~= nil then name = id end
+    end
+    if recipe == nil or recipe.placer ~= nil then return false end
+    if not builder:KnowsRecipe(recipe) or not builder:HasIngredients(recipe) then return false end
+    local ok, built = pcall(function() return builder:DoBuild(name) end)
+    if not ok or not built then return false end
+    Bag.Settle(inst)
+    local t = inst.components.combat ~= nil and inst.components.combat.target or nil
+    Reflexes.GearUp(inst, t)
+    local held = inst.components.inventory ~= nil and inst.components.inventory:GetEquippedItem(EQUIPSLOTS.HANDS) or nil
+    print("[sei] quick craft in danger: " .. name)
+    result(cmd.id, true, "built " .. name .. " on the spot" .. (held ~= nil and (", now holding " .. held.prefab) or ""))
+    return true
+end
+
 local function dispatch(inst, cmd)
     local kind = cmd.kind
     if kind == "say" then
@@ -808,6 +858,8 @@ local function dispatch(inst, cmd)
             result(cmd.id, false, "nobody to follow")
         else
             inst.sei.follow = target
+            -- 0.3.8: the player she runs to in danger, kept after an unfollow.
+            if target:HasTag("player") then inst.sei.ally = target end
             inst.sei.followDist = cmd.dist or 4
             result(cmd.id, true, "following " .. (target.name or target.prefab))
         end
@@ -877,7 +929,9 @@ local function dispatch(inst, cmd)
     elseif kind == "flee" then
         cancelCurrent(inst, "fleeing")
         inst.sei.flee = GetTime() + (cmd.seconds or 6)
-        result(cmd.id, true, "running from danger")
+        result(cmd.id, true, fleeText(inst))
+    elseif kind == "build" and quickCraft(inst, cmd) then
+        -- answered by quickCraft
     elseif kind == "action" and cmd.name == "SLEEPIN" and Reflexes.Asleep(inst) then
         result(cmd.id, true, "already asleep")
     elseif kind == "action" or kind == "gather" or kind == "build" or kind == "container" or kind == "lightfire" or kind == "give"
@@ -935,6 +989,147 @@ local function superviseWalk(inst, cmd)
     -- Clearing the locomotor fails the action, which ends the DoAction node.
     loco:Stop()
     loco:Clear()
+end
+
+-- ── keeping up with the leader during her own work (0.3.8) ─────────────────
+--
+-- The body follows a player (the host from spawn, or whoever `follow` named),
+-- but any slotted command outranks Follow in the tree. So "come on, let's go
+-- explore" answered with "right behind you" and a gather left her gathering
+-- while the player walked off (DST nightly 261221: 0/9 walks kept within 20
+-- units, max 40-176). Now a walking job yields when the leader walks away:
+--   gather   goes ON HOLD: the tree drops the command slot and runs Follow;
+--            once she is back beside the leader the gather carries on from
+--            there (it picks the nearest targets, so near the leader). A
+--            hold that lasts KEEPUP_MAX_S (the leader kept walking) ends the
+--            gather with what it got so far.
+--   action   (chop, mine, pick, pickup...) works ONE fixed target, so going
+--            back to it would leave the leader again: it ends at once.
+-- The trigger is the leader LEAVING, not a fixed leash: she is over
+-- KEEPUP_FAR away and the leader has walked over KEEPUP_MOVED from where
+-- they stood when the job started (or last resumed). An errand far from a
+-- player who stays put never trips it. `unfollow` (no leader) turns all of this off.
+local KEEPUP_FAR = 12
+local KEEPUP_MOVED = 8
+local KEEPUP_NEAR = 6
+local KEEPUP_MAX_S = 20
+local KEEPUP_ACTIONS = { CHOP = true, MINE = true, DIG = true, HAMMER = true, PICK = true, PICKUP = true, HARVEST = true }
+
+local function keepUpLeader(inst)
+    local f = inst.sei ~= nil and inst.sei.follow or nil
+    if f == nil or not f:IsValid() or f == inst or f:IsInLimbo() then return nil end
+    return f
+end
+
+--- Does this command yield to the leader walking off?
+local function keepsUp(cmd)
+    return cmd ~= nil and (cmd.kind == "gather" or (cmd.kind == "action" and KEEPUP_ACTIONS[cmd.name] == true))
+end
+
+Commands.KeepsUp = keepsUp
+
+--- Is the slotted command on hold while the body catches up with its leader?
+function Commands.KeepingUp(cmd)
+    return cmd ~= nil and cmd.state ~= nil and cmd.state.keepUp ~= nil
+end
+
+--- Let go of the command's current action without finishing the command
+--- (the locomotor holds it while walking; see cancelCurrent).
+local function letGo(inst, cmd)
+    local old = cmd.state ~= nil and cmd.state.action or nil
+    pcall(function() inst:ClearBufferedAction() end)
+    local loco = inst.components.locomotor
+    if loco ~= nil then
+        pcall(function() loco:Stop() end)
+        if old ~= nil and loco.bufferedaction == old then pcall(function() loco:Clear() end) end
+    end
+end
+
+local function gatheredSoFar(inst, cmd)
+    local st = cmd.state
+    if st.start == nil then return 0 end
+    return math.max(0, countOf(inst, cmd.prefab) - st.start)
+end
+
+--- The last moment a held command may still report: the app stops waiting
+--- for the result CMD_TIMEOUT_S after the command STARTED (not after the
+--- first keep-up tick, which can come late).
+local function keepUpCap(cmd, now)
+    return (cmd.startedAt or now) + CMD_TIMEOUT_S - 2
+end
+
+--- Push the gather's deadline back by the time it sat on hold, but never
+--- past the app's wait for the result (CMD_RESULT_TIMEOUT_MS, 95 s).
+local function resumeDeadline(cmd, now)
+    local st = cmd.state
+    local held = now - st.keepUp
+    st.deadline = math.min((st.deadline or now) + held, keepUpCap(cmd, now))
+    st.keepUp = nil
+end
+
+--- How close counts as "beside the leader" for ending a hold: KEEPUP_NEAR,
+--- or just past a wider follow distance (Follow stops at followDist). While
+--- a gather is held the brain's Follow closes to inside this rather than its
+--- usual 14 (seibrain.lua followMaxDist).
+function Commands.KeepUpNear(inst)
+    local fd = inst.sei ~= nil and inst.sei.followDist or 4
+    return math.max(KEEPUP_NEAR, fd + 1)
+end
+
+function Commands.KeepUp(inst, cmd)
+    local st = cmd.state
+    if st == nil or not keepsUp(cmd) then return end
+    local leader = keepUpLeader(inst)
+    local now = GetTime()
+    if leader == nil then
+        if st.keepUp ~= nil then resumeDeadline(cmd, now) end
+        st.anchorX, st.anchorZ = nil, nil
+        return
+    end
+    local lx, _, lz = leader.Transform:GetWorldPosition()
+    local d = math.sqrt(inst:GetDistanceSqToInst(leader))
+    local who = leader.name or leader.prefab or "the player"
+    if st.keepUp == nil then
+        if st.anchorX == nil then
+            st.anchorX, st.anchorZ = lx, lz
+            return
+        end
+        local moved = math.sqrt((lx - st.anchorX) ^ 2 + (lz - st.anchorZ) ^ 2)
+        if d <= KEEPUP_FAR or moved <= KEEPUP_MOVED then return end
+        if cmd.kind == "action" then
+            print("[sei] keep up: " .. tostring(who) .. " walked off, leaving " .. tostring(cmd.name))
+            cancelCurrent(inst, "stopped " .. string.lower(cmd.name) .. ": " .. who .. " walked off, so you went with them (you are following " .. who .. ")")
+            return
+        end
+        print("[sei] keep up: " .. tostring(who) .. " walked off (" .. Util.Round1(d) .. " away), gather on hold")
+        st.keepUp = now
+        st.keepUps = (st.keepUps or 0) + 1
+        st.holdX, st.holdZ, st.holdMoved = lx, lz, 0
+        letGo(inst, cmd)
+        return
+    end
+    -- How far the leader has got from where they stood when the hold began
+    -- (the "kept walking" wording below needs them to have actually walked).
+    if st.holdX ~= nil then
+        st.holdMoved = math.max(st.holdMoved or 0, math.sqrt((lx - st.holdX) ^ 2 + (lz - st.holdZ) ^ 2))
+    end
+    if d <= Commands.KeepUpNear(inst) then
+        resumeDeadline(cmd, now)
+        st.anchorX, st.anchorZ = lx, lz
+        st.stillTicks, st.walkX, st.walkZ = 0, nil, nil
+        return
+    end
+    if now - st.keepUp > KEEPUP_MAX_S or now >= keepUpCap(cmd, now) then
+        local have = gatheredSoFar(inst, cmd)
+        local why
+        if (st.holdMoved or 0) > KEEPUP_NEAR then
+            why = who .. " kept walking, so you went with them (you are following " .. who .. ")"
+        else
+            why = "you went after " .. who .. " but are still " .. Util.Round1(d) .. " away from them"
+        end
+        Commands.Finish(inst, cmd, have > 0, "gathered " .. have .. " of " .. (cmd.count or 1) .. " " .. tostring(cmd.prefab)
+            .. ", then stopped: " .. why)
+    end
 end
 
 --- Periodic supervision for the non-DoAction slots (goto arrival, attack
@@ -1004,6 +1199,8 @@ function Commands.Tick(inst)
             if st.foughtAt ~= nil and now - st.foughtAt < 2 then st.foughtS = (st.foughtS or 0) + (now - st.foughtAt) end
             st.fought, st.foughtAt = foe.prefab, now
         end
+        Commands.KeepUp(inst, cmd)
+        if sei.cmd ~= cmd or Commands.KeepingUp(cmd) then return end
         superviseWalk(inst, cmd)
     end
 end
