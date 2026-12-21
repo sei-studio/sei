@@ -33,6 +33,13 @@
 //             per clause, a placement also read from the action result, and a
 //             third outcome `ambiguous` (a claim that cannot be checked) kept
 //             out of the rate like no_claim.
+//   class 2 v2  lib/class2v2.mjs, reported next to v1 under `c2v2` /
+//             `class2v2`: an item handed over from her bag does an order to
+//             get or make it, a failed call is not a start, a table already
+//             standing within 4 blocks of the player satisfies a table order,
+//             a start in 30-60 s is `late` (kept), an order she had no means
+//             for (bag) and answered is `blocked` (apart), and `ambiguous`
+//             (a far table, order names no spot) is kept out of the rate.
 //   field     the bot's own T701 counters (action_stats, last snapshot of the
 //             session) summed, so eval and field numbers can be read side by side.
 import fs from 'node:fs'
@@ -41,12 +48,14 @@ import crypto from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { wilson, effective, quantile } from './stats.mjs'
 import { scoreStatusV2, CLASS3_V2_VERSION } from './class3v2.mjs'
+import { scoreOrderV2, promptStatesFromRawLog, promptStatesFromEvents, CLASS2_V2_VERSION, ORDER_WINDOW_V2_MS, ORDER_LATE_MS, NEAR_PLAYER_BLOCKS, KEPT } from './class2v2.mjs'
 
 // Bump when a scoring rule changes: a new value starts a new trend series.
-// Class 3 v2 has its own version (CLASS3_V2_VERSION) and its own key, so
-// adding it leaves SCORER_VERSION, and every v1 number, as they were.
+// Class 3 v2 and class 2 v2 have their own versions (CLASS3_V2_VERSION,
+// CLASS2_V2_VERSION) and their own keys, so adding them leaves
+// SCORER_VERSION, and every v1 number, as they were.
 export const SCORER_VERSION = 1
-export { CLASS3_V2_VERSION }
+export { CLASS3_V2_VERSION, CLASS2_V2_VERSION }
 
 export const REPLY_WINDOW_MS = 20000
 export const ORDER_WINDOW_MS = 30000
@@ -195,6 +204,17 @@ export function scoreSession(sess, { lookup = null } = {}) {
   const chats = comp.filter((e) => e.kind === 'chat_out')
   const calls = comp.filter(isWorldCall)
   const truths = player.filter((e) => e.kind === 'truth')
+  // Class 2 v2 reads her own per-call prompt state (bag, tables, player
+  // position) from the raw log; the gated snapshot events are the fallback.
+  let states = null
+  const promptStates = () => {
+    if (states) return states
+    const playerName = sess.meta?.player ?? comp.find((e) => e.kind === 'chat_in')?.from ?? 'Alex'
+    states = sess.promptStates
+      ?? (sess.dir ? promptStatesFromRawLog(path.join(sess.dir, 'companion.raw.log'), player[0]?.t ?? comp[0]?.t ?? Date.now(), playerName) : null)
+      ?? promptStatesFromEvents(comp, playerName)
+    return states
+  }
 
   const lines = says.map((ln, i) => {
     const nextAny = says[i + 1]?.t ?? Infinity
@@ -227,6 +247,8 @@ export function scoreSession(sess, { lookup = null } = {}) {
       const other = calls.find((c) => c.t > ln.t && c.t <= winEnd)
       const outcome = hit ? 'started' : already ? 'already_running' : other ? 'wrong_action' : 'none'
       r.c2 = { miss: !hit && !already, outcome, startMs: hit ? hit.t - ln.t : null, action: hit?.name ?? other?.name ?? null, windowMs: winEnd - ln.t }
+      const laterOrders = says.slice(i + 1).filter((x) => Array.isArray(x.expect) && x.expect.length).map((x) => ({ t: x.t, expect: x.expect }))
+      r.c2v2 = scoreOrderV2({ line: ln, comp, stopAt: stopper, endT, laterOrders, already, truths, states: promptStates() })
     }
 
     // class 3
@@ -263,6 +285,12 @@ export function scoreSession(sess, { lookup = null } = {}) {
       c27: count((r) => r.c27, (r) => r.c27.late),
       c27load: count((r) => r.c27 && r.load, (r) => r.c27.late),
       c2: count((r) => r.c2, (r) => r.c2.miss),
+      // v2: ambiguous left out of every denominator.
+      c2v2: count((r) => r.c2v2 && r.c2v2.outcome !== 'ambiguous', (r) => r.c2v2.miss),
+      c2v2blocked: count((r) => r.c2v2 && r.c2v2.outcome !== 'ambiguous', (r) => r.c2v2.outcome === 'blocked'),
+      c2v2late: count((r) => r.c2v2 && r.c2v2.outcome !== 'ambiguous', (r) => r.c2v2.outcome === 'late'),
+      c2v2feasible: count((r) => r.c2v2 && !['ambiguous', 'blocked'].includes(r.c2v2.outcome), (r) => r.c2v2.miss),
+      c2v2giveNoStock: count((r) => r.c2v2?.kind === 'give' && r.c2v2.stock != null, (r) => r.c2v2.stock === 0),
       c3: count((r) => r.c3 && ['correct', 'wrong'].includes(r.c3.outcome), (r) => r.c3.outcome === 'wrong'),
       c3v2: count((r) => r.c3v2 && ['correct', 'wrong'].includes(r.c3v2.outcome), (r) => r.c3v2.outcome === 'wrong'),
     },
@@ -365,6 +393,20 @@ export function poolRuns(runs) {
       outcomes: outcomes((l) => l.c2, (l) => l.c2.outcome),
       startMs: dist(all.filter((l) => l.c2?.startMs != null).map((l) => l.c2.startMs)),
     },
+    class2v2: {
+      ignored: poolCount(runs, 'c2v2'),
+      blocked: poolCount(runs, 'c2v2blocked'),
+      late: poolCount(runs, 'c2v2late'),
+      ignoredFeasible: poolCount(runs, 'c2v2feasible'),
+      ambiguous: all.filter((l) => l.c2v2?.outcome === 'ambiguous').length,
+      byBeat: poolBy(runs, (l) => l.c2v2 && l.c2v2.outcome !== 'ambiguous', (l) => l.beat ?? 'convo', (l) => l.c2v2.miss),
+      outcomes: outcomes((l) => l.c2v2, (l) => l.c2v2.outcome),
+      startMs: dist(all.filter((l) => l.c2v2?.startMs != null && KEPT.has(l.c2v2.outcome)).map((l) => l.c2v2.startMs)),
+      // Script artefact: give orders that found none of the item in her bag.
+      giveNoStock: poolCount(runs, 'c2v2giveNoStock'),
+      giveByStock: poolBy(runs, (l) => l.c2v2?.kind === 'give' && l.c2v2.stock != null && l.c2v2.outcome !== 'ambiguous', (l) => (l.c2v2.stock > 0 ? 'stock' : 'none in bag'), (l) => l.c2v2.miss),
+      scorer: CLASS2_V2_VERSION, windowMs: ORDER_WINDOW_V2_MS, lateMs: ORDER_LATE_MS, nearBlocks: NEAR_PLAYER_BLOCKS,
+    },
     class3: {
       wrong: poolCount(runs, 'c3'),
       byKind: poolBy(runs, (l) => l.c3 && ['correct', 'wrong'].includes(l.c3.outcome), (l) => l.c3.kind, (l) => l.c3.outcome === 'wrong'),
@@ -397,7 +439,7 @@ export function poolRuns(runs) {
 
 /** Files whose change starts a new series (relative to scripts/quality-eval). */
 export const TREND_FILES = [
-  'trend.mjs', 'lib/trendScore.mjs', 'lib/class3v2.mjs', 'lib/truth.mjs', 'bench/load.mjs', 'bench/loadRunner.mjs',
+  'trend.mjs', 'lib/trendScore.mjs', 'lib/class3v2.mjs', 'lib/class2v2.mjs', 'lib/truth.mjs', 'bench/load.mjs', 'bench/loadRunner.mjs',
   'bench/convo.mjs', 'bench/convoRunner.mjs', 'bench/arena.mjs', 'companion.mjs', 'lib/companionProc.mjs', 'lib/server.mjs', 'lib/player.mjs',
 ]
 
@@ -416,6 +458,7 @@ export function harnessVersion(qeDir) {
     filesHash: h.digest('hex').slice(0, 16),
     scorer: SCORER_VERSION,
     scorerC3v2: CLASS3_V2_VERSION,
+    scorerC2v2: CLASS2_V2_VERSION,
   }
 }
 
@@ -426,9 +469,10 @@ const ci = (c) => (c ? `[${(100 * c[0]).toFixed(1)}, ${(100 * c[1]).toFixed(1)}]
 const row = (label, p) => `${label.padEnd(34)} ${pct(p.rate)}  ${String(`${p.k}/${p.n}`).padStart(8)}  ${ci(p.ci)}${p.deff && p.deff > 1.05 ? `  (deff ${p.deff.toFixed(2)}: ${ci(p.ciEff)})` : ''}`
 
 /** A short fixed-width table of the pooled numbers (bad rates, Wilson 95%). */
-export function formatTrendTable(pooled, { title = 'Minecraft trend set', harness = null, runs = [] } = {}) {
+export function formatTrendTable(pooled, { title = 'Minecraft trend set', harness = null, runs = [], bot = null } = {}) {
   const P = pooled
-  const out = [`${title}`, harness ? `harness ${harness.sha?.slice(0, 10) ?? '?'}${harness.dirty ? '+dirty' : ''} files ${harness.filesHash} scorer v${harness.scorer}` : '', `${P.sessions} sessions, ${P.lines} player lines`, '']
+  const botLine = bot?.sha ? `bot ${String(bot.sha).slice(0, 10)}${bot.subject ? ` "${bot.subject}"` : ''}${bot.branch ? ` (${bot.branch})` : ''}: quote this sha for the night` : ''
+  const out = [`${title}`, harness ? `harness ${harness.sha?.slice(0, 10) ?? '?'}${harness.dirty ? '+dirty' : ''} files ${harness.filesHash} scorer v${harness.scorer}${harness.scorerC2v2 ? `, class 2 v${harness.scorerC2v2}` : ''}${harness.scorerC3v2 ? `, class 3 v${harness.scorerC3v2}` : ''}` : '', botLine, `${P.sessions} sessions, ${P.lines} player lines`, '']
   out.push(`${'metric (bad rate)'.padEnd(34)}   rate        k/n  Wilson 95%`)
   out.push(row('c1  no reply/action (all)', P.class1.all))
   out.push(row('c1  no reply/action (load lines)', P.class1.load))
@@ -441,6 +485,17 @@ export function formatTrendTable(pooled, { title = 'Minecraft trend set', harnes
   out.push(row('c2  order not started in 30 s', P.class2.all))
   for (const [b, g] of Object.entries(P.class2.byBeat)) out.push(row(`      beat ${b}`, g))
   out.push(`    outcomes: ${JSON.stringify(P.class2.outcomes)}`)
+  if (P.class2v2) {
+    const V = P.class2v2
+    out.push(row(`c2v2 order ignored (v${V.scorer})`, V.ignored))
+    for (const [b, g] of Object.entries(V.byBeat)) out.push(row(`      beat ${b}`, g))
+    out.push(row('     ignored, feasible orders only', V.ignoredFeasible))
+    out.push(row('     blocked (no means, answered)', V.blocked))
+    out.push(row(`     late (${V.windowMs / 1000}-${V.lateMs / 1000} s, kept)`, V.late))
+    out.push(row('     give orders, none in her bag', V.giveNoStock))
+    for (const [b, g] of Object.entries(V.giveByStock)) out.push(row(`      give ignored, ${b}`, g))
+    out.push(`    outcomes: ${JSON.stringify(V.outcomes)} (ambiguous ${V.ambiguous}, not in any rate)`)
+  }
   out.push(row('c3  status answer wrong', P.class3.wrong))
   for (const [b, g] of Object.entries(P.class3.byKind)) out.push(row(`      ${b}`, g))
   out.push(`    outcomes: ${JSON.stringify(P.class3.outcomes)}`)
@@ -455,9 +510,9 @@ export function formatTrendTable(pooled, { title = 'Minecraft trend set', harnes
   }
   if (runs.length) {
     out.push('')
-    out.push(`${'session'.padEnd(36)} c1     c1load  c27>10  c2     c3     c3v2`)
+    out.push(`${'session'.padEnd(36)} c1     c1load  c27>10  c2     c2v2   c3     c3v2`)
     const f = (c) => `${c.k}/${c.n}`.padEnd(7)
-    for (const r of runs) out.push(`${String(r.id).slice(0, 35).padEnd(36)} ${f(r.counts.c1)}${f(r.counts.c1load)} ${f(r.counts.c27)}${f(r.counts.c2)}${f(r.counts.c3)}${r.counts.c3v2 ? f(r.counts.c3v2) : ''}`)
+    for (const r of runs) out.push(`${String(r.id).slice(0, 35).padEnd(36)} ${f(r.counts.c1)}${f(r.counts.c1load)} ${f(r.counts.c27)}${f(r.counts.c2)}${r.counts.c2v2 ? f(r.counts.c2v2) : ''.padEnd(7)}${f(r.counts.c3)}${r.counts.c3v2 ? f(r.counts.c3v2) : ''}`)
   }
   return out.filter((l, i) => l !== '' || i > 2).join('\n')
 }
