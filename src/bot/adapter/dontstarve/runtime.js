@@ -66,6 +66,32 @@ const RESPAWN_SPAWN_WAIT_MS = 15_000
  * machine); MIRROR of MIGRATE_OFFER_TTL_MS in main/games/dontstarve/index.ts.
  */
 const MIGRATE_SPAWN_WAIT_MS = 120_000
+/**
+ * T767 (DST nightly 261221): how long the moved / died turn waits for the
+ * NEW body's first observation. The old code emitted them on the spawn
+ * event, while the link still held the old body's state, so the turn after
+ * following the host down the stairs showed the surface (the portal, "day",
+ * the host 73m away) and she said "i'm still up top" (5/20 cave reps).
+ */
+const FRESH_OBS_WAIT_MS = 5_000
+/**
+ * T767: what a living body has on it (bag, backpack, worn), merged by item:
+ * [{ item, qty }]. The death turn names what dropped instead of claiming
+ * "everything you carried" when that was nothing.
+ * @param {object} self  normalized self block (protocol.js)
+ */
+export function carriedList(self) {
+  const by = new Map()
+  const seen = new Set()
+  for (const it of [...(self?.inv ?? []), ...(self?.pack ?? []), ...Object.values(self?.equip ?? {})]) {
+    if (!it?.prefab) continue
+    if (it.guid) { if (seen.has(it.guid)) continue; seen.add(it.guid) }
+    const key = it.name || it.prefab
+    by.set(key, (by.get(key) ?? 0) + (it.qty ?? 1))
+  }
+  return [...by].map(([item, qty]) => ({ item, qty }))
+}
+
 /** MIRROR of DST_CARRY_MAX_ITEMS (src/shared/dstIpc.ts) and Carry.MAX_ITEMS (sei/carry.lua). */
 const DST_CARRY_MAX_ITEMS = 64
 /** How recent a darkness hit must be for a cause-less death to be the dark. */
@@ -416,6 +442,9 @@ export async function createRuntime(config, hooks) {
    * fresh body spawns. */
   let _awaitingSpawn = null
   let _migrations = 0
+  /** T767: what she carried in the last observation of the living body, as
+   * [{item, qty}] (the death turn says what dropped, not a stock claim). */
+  let _lastCarried = null
   // 261212: times sei/leader.lua put the body back beside a lost host.
   let _catchups = 0
   // 261213 (T684): a silent link with the world still beating is a pause.
@@ -635,6 +664,13 @@ export async function createRuntime(config, hooks) {
     else if (edge === 'release') holdBrain(false)
   })
   link.events.on('attacked', (p) => { if (isDarknessHit(p, link.state)) _lastDarkHitAt = Date.now() })
+  // T767: the death event arrives after the body dropped everything, so the
+  // last living observation is what she had on her.
+  link.events.on('obs', () => {
+    const self = link.state.self
+    if (!self || self.dead) return
+    _lastCarried = carriedList(self)
+  })
   link.events.on('death', (raw) => {
     if (_stopped || _deathState) return
     const ev = sanitizeDeathCause(raw?.cause) === 'unknown' && Date.now() - _lastDarkHitAt < DARK_DEATH_WINDOW_MS
@@ -652,7 +688,9 @@ export async function createRuntime(config, hooks) {
       diedAt: Date.now(),
       cause: sanitizeDeathCause(ev?.cause),
       causeText: describeDeathCause(ev),
+      carried: _lastCarried,
     }
+    _lastCarried = null
     const verdict = policy.onDeath({ cause: ev?.cause })
     postLives()
     if (verdict.action === 'respawn') {
@@ -698,6 +736,10 @@ export async function createRuntime(config, hooks) {
     setImmediate(() => {
       if (_stopped) return
       try {
+        const self = link.state.self
+        const here = self && detail?.outcome === 'respawned' && death.pos
+          ? Math.round(Math.hypot(self.x - death.pos.x, self.z - death.pos.z))
+          : null
         link.events.emit('bodydied', {
           pos: death.pos,
           diedAt: death.diedAt,
@@ -705,6 +747,10 @@ export async function createRuntime(config, hooks) {
           detail: {
             ...detail,
             cause: death.causeText,
+            // T767: what dropped where she fell (null when unknown), and how
+            // far that spot is from the fresh body.
+            dropped: Array.isArray(death.carried) ? death.carried : null,
+            ...(here != null ? { dropDist: here } : {}),
             respawns: policy.respawns,
             respawnsLeft: policy.respawnsLeft,
             player: link.playerName(),
@@ -733,6 +779,8 @@ export async function createRuntime(config, hooks) {
     await gone
     if (_stopped) return
     const token = link.rotateToken()
+    // T767: the corpse's observation must not stand in for the fresh body.
+    link.state.reset()
     _awaitingSpawn = death
     const wait = Number.isFinite(dst.respawn_timeout_ms) ? dst.respawn_timeout_ms : RESPAWN_SPAWN_WAIT_MS
     _respawnDeadline = setTimeout(() => {
@@ -748,7 +796,6 @@ export async function createRuntime(config, hooks) {
 
   function onRespawned(info) {
     clearTimeout(_respawnDeadline); _respawnDeadline = null
-    _respawnPending = false
     const death = _awaitingSpawn
     _awaitingSpawn = null
     _deathState = null
@@ -757,8 +804,36 @@ export async function createRuntime(config, hooks) {
     postLives()
     logger.info(`[sei] DST survivor respawned (${info?.prefab ?? dst.prefab}) next to ${link.playerName() ?? 'the host'}, respawn ${policy.respawns} of ${policy.maxRespawns}`)
     // The wires' onSpawn runs on this same event (greeting-guarded, so no
-    // second hello); the death turn follows with the new body's state.
-    emitBodyDied(death, { outcome: 'respawned' })
+    // second hello); the death turn follows with the new body's state, so
+    // the brain keeps holding until that state is in.
+    whenFresh(() => {
+      _respawnPending = false
+      emitBodyDied(death, { outcome: 'respawned' })
+    })
+  }
+
+  /**
+   * T767: run `fn` once the new body's first observation is in (at once
+   * when it already is), or after FRESH_OBS_WAIT_MS without one. The state
+   * was reset when the old body went, so any self block is the new body's.
+   */
+  function whenFresh(fn) {
+    if (link.state.self) { fn(); return }
+    let done = false
+    const go = () => {
+      if (done) return
+      done = true
+      clearTimeout(t)
+      link.events.off('obs', onObs)
+      if (!_stopped) fn()
+    }
+    const onObs = () => { if (link.state.self) go() }
+    const wait = Number.isFinite(dst.fresh_obs_wait_ms) ? dst.fresh_obs_wait_ms : FRESH_OBS_WAIT_MS
+    const t = setTimeout(() => {
+      logger.info(`[sei] DST no observation from the new body after ${wait} ms; the turn goes ahead without it`)
+      go()
+    }, wait)
+    link.events.on('obs', onObs)
   }
 
   /**
@@ -774,6 +849,8 @@ export async function createRuntime(config, hooks) {
     _respawnPending = true
     // In-flight commands end with this reason (the tool result the brain sees).
     const token = link.rotateToken(`interrupted: you followed ${who} to the other part of the world`)
+    // T767: the shard she left must not stand in for the one she arrives on.
+    link.state.reset()
     _awaitingSpawn = { migrate: { userid: String(move.userid ?? ''), name: who, worldid: String(move.worldid ?? ''), from: String(move.from ?? '') }, carried: carry ? carry.filter((r) => r && r.r).length : 0 }
     logger.info(`[sei] DST body follows ${who} to shard ${String(move.worldid ?? '?').slice(0, 16)}${carry ? ` carrying ${_awaitingSpawn.carried} items` : ''}`)
     const wait = Number.isFinite(dst.migrate_timeout_ms) ? dst.migrate_timeout_ms : MIGRATE_SPAWN_WAIT_MS
@@ -797,13 +874,15 @@ export async function createRuntime(config, hooks) {
     clearTimeout(_respawnDeadline); _respawnDeadline = null
     const move = _awaitingSpawn
     _awaitingSpawn = null
-    _respawnPending = false
     _deathState = null
     _migrations += 1
     postLives()
     logger.info(`[sei] DST survivor followed ${move.migrate.name} (${info?.prefab ?? dst.prefab}), ${Number(info?.carried) || 0} of ${move.carried} items with her`)
-    // Next tick, after the wires' onSpawn (greeting-guarded) has run.
-    setImmediate(() => {
+    // After the wires' onSpawn (greeting-guarded) has run, and once the new
+    // body's first observation is in (T767: the turn used to see the shard
+    // she left). The brain holds its turns until then.
+    setImmediate(() => whenFresh(() => {
+      _respawnPending = false
       if (_stopped) return
       try {
         link.events.emit('bodymoved', {
@@ -813,7 +892,7 @@ export async function createRuntime(config, hooks) {
           expected: move.carried,
         })
       } catch (err) { logger.warn(`[sei] DST bodymoved emit threw: ${err && err.message}`) }
-    })
+    }))
   }
 
   function giveUpRespawn(why) {

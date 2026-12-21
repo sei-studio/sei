@@ -1003,6 +1003,38 @@ descriptions for these live in `ACTION_DESCRIPTIONS_STATIONS` and show only
 for a 0.3.5 helper; an older helper answers a crock pot cook with "needs a
 newer Sei helper".
 
+**Nightly 261221 fixes (T767, helper 0.3.8, `KEEPUP_MIN_MOD`).** Root
+causes from the neutral nightly DST test and what changed. (1) A follow was
+starved by any command (seibrain: the command slot outranks Follow), so
+"let's go explore" plus her own gather left her 100+ m behind. Now
+`Commands.KeepUp` (commands.lua, from the brain tick): while she follows
+someone and they walk over 8 units from where they stood when the job
+began and end up over 12 away, a `gather` goes ON HOLD (`cmd.state.keepUp`;
+the slot yields, Follow runs, leader.lua catch-up counts her as free) and
+resumes once she is within 6, or ends after 20 s held with "gathered N of M,
+then stopped: X kept walking"; a chop/mine/pick/pickup ends the same way.
+Obs `self.keepup`; the snapshot follow line says the job is on hold, and a
+0.3.8 body no longer gets "while another command runs you stay behind".
+(2) Low-health retreat and `flee` ran AWAY from the threat while the prompt
+said "goTo the player": the body and the order pulled opposite ways and a
+hound (faster than any survivor) followed both. Now both run TO the player
+she follows (`Reflexes.RescueLeader`: alive, on land, within 40, the threat
+not in the way; beside them she dodges until 12 away), the flee result and
+the `retreat` event name who (`to`), and hits/retreats carry `faster`. A
+no-placer recipe crafted in danger is made on the spot (`quickCraft`, it
+used to wait behind the retreat until cancelled). The app adds plain facts
+(danger.js: no weapon, the makings of an axe, it outruns you).
+(3) `bodymoved` / `bodydied` waited for nothing, so the first turn after the
+stairs showed the shard she left ("i'm still up top"). The runtime resets
+`link.state` when the old body goes and emits both only after the new
+body's first observation (`whenFresh`, 5 s cap), holding the brain until
+then. (4) The respawn turn said "everything you carried dropped" even when
+that was nothing; the runtime keeps the last living observation's load and
+the prompt lists what dropped (or says nothing did) and how far away.
+(5) The caves moved turn says whether she carries a light, the makings of
+a torch, or neither (then: stay beside the player's light). Also: `goTo`
+the pinned player by name out of view goes by userid like `come`.
+
 **Credits:** every reused project is in `CREDITS.md` (linked from the README
 License section) with its license (user decision 7); copied code carries a header
 credit and `native/<mod>/THIRD_PARTY_NOTICES.md`.

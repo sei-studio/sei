@@ -42,6 +42,16 @@ describe('DST registry: come/follow when the player is out of the perception swe
     expect(link.body.followLabel).toBe('Steve')
   })
 
+  it('T767: goTo the pinned player by name out of view walks there by userid; other unknown names still fail', async () => {
+    const { link, sent } = farLink()
+    const reg = createDefaultRegistry({ link })
+    expect(await reg.execute('goTo', { target: 'steve' }, null, {})).toBe('ok:goto')
+    expect(sent.at(-1)).toMatchObject({ kind: 'goto', userid: 'KU_steve', range: 3 })
+    const n = sent.length
+    expect(await reg.execute('goTo', { target: 'Bob' }, null, {})).toMatch(/no .*Bob/i)
+    expect(sent.length).toBe(n)
+  })
+
   it('falls back to the nearest player (userid "") when nobody is pinned', async () => {
     const { link, sent } = farLink()
     link.playerUserid = () => ''

@@ -5,8 +5,9 @@
 -- PriorityNode whose command slot runs BufferedActions the external brain
 -- asked for. The layers, top to bottom (first that wants to run wins):
 --
---   1. safety   fire panic (unless fire-immune), run from hostiles below the
---               survivor's flee threshold; in the dark hold a carried light,
+--   1. safety   fire panic (unless fire-immune), below the survivor's flee
+--               threshold run to the player she follows (0.3.8) or else
+--               away from hostiles; in the dark hold a carried light,
 --               craft a torch, walk to a visible light or build a campfire
 --               (sei/reflexes.lua); walk to a fire when freezing; heal when
 --               hurt and safe; eat below 25% hunger (diet-aware, skips food
@@ -20,7 +21,9 @@
 --               Commands.Tick)
 --   6. command  DoAction over Commands.NextAction (chop/mine/pick/eat/build/
 --               gather/container/light fire/give), re-issued until done
---   7. follow   trail the leader (Follow) when nothing else is running;
+--   7. follow   trail the leader (Follow) when nothing else is running, or
+--               while a job is on hold because the leader walked off
+--               (Commands.KeepUp, 0.3.8);
 --               sei/leader.lua puts the body back near a leader it cannot
 --               walk to (wormhole, boat, a ride) from the tick
 --   8. stand    still. The brain decides; the body does not wander.
@@ -277,6 +280,16 @@ local function fleeing(inst)
     return inst.sei ~= nil and inst.sei.flee ~= nil and GetTime() < inst.sei.flee
 end
 
+-- The player to run to (0.3.8, Reflexes.RescueLeader), for the low-health
+-- retreat and the flee command alike.
+local function rescueTarget(inst)
+    return Reflexes.RescueLeader(inst, hostileNear(inst, RUN_AWAY_DIST))
+end
+
+local function besideRescuer(inst, leader)
+    return Util.DistXZ(inst, leader) <= 4
+end
+
 local function attacking(inst)
     if inst.sei == nil or inst.sei.paused then return false end
     local cmd = inst.sei.cmd
@@ -300,6 +313,7 @@ end
 
 local function actionSlot(inst)
     return inst.sei ~= nil and not inst.sei.paused and Commands.IsActionSlot(inst.sei.cmd)
+        and not Commands.KeepingUp(inst.sei.cmd)
 end
 
 local function gotoSlot(inst)
@@ -327,7 +341,10 @@ local function sleepingIn(inst)
 end
 
 local function followTarget(inst)
-    if inst.sei == nil or inst.sei.paused or inst.sei.cmd ~= nil then return nil end
+    if inst.sei == nil or inst.sei.paused then return nil end
+    -- A job on hold while she catches up (Commands.KeepUp, 0.3.8) lets
+    -- Follow run; any other command outranks it.
+    if inst.sei.cmd ~= nil and not Commands.KeepingUp(inst.sei.cmd) then return nil end
     local f = inst.sei.follow
     if f == nil or not f:IsValid() then
         inst.sei.follow = nil
@@ -360,11 +377,17 @@ function SeiBrain:OnStart()
             -- Report what the safety layer is doing (throttled) so the
             -- external brain can narrate it (sei:attacked kind 'reflex').
             local now = GetTime()
-            if shouldRunAway(inst) and now - self.lastLowHealthReport > 12 then
+            local danger = shouldRunAway(inst)
+            if danger and now - self.lastLowHealthReport > 12 then
                 self.lastLowHealthReport = now
                 local h = hostileNear(inst, RUN_AWAY_DIST)
-                Events.Post("survival", { what = "retreat", threat = h and h.prefab or "hostiles", healthpct = Util.Round1(healthPct(inst)) })
+                local to = Reflexes.RescueLeader(inst, h)
+                -- 0.3.8: where the body is going (to the player, or away),
+                -- and whether the threat runs at least as fast as she does.
+                Events.Post("survival", { what = "retreat", threat = h and h.prefab or "hostiles", healthpct = Util.Round1(healthPct(inst)),
+                    to = to ~= nil and (to.name or "") or nil, faster = Reflexes.Outpaces(h, inst) })
             end
+            if not danger and not fleeing(inst) then Reflexes.ClearRescue(inst) end
             -- Keep the fires near the body burning visibly even when no
             -- real player is near (see reflexes.lua); paused too, like a
             -- player away from the keyboard.
@@ -394,6 +417,8 @@ function SeiBrain:OnStart()
     local root = PriorityNode({
         -- 1. safety
         WhileNode(function() return onFire(inst) end, "OnFire", Panic(inst)),
+        WhileNode(function() return shouldRunAway(inst) and rescueTarget(inst) ~= nil end, "LowHealthToPlayer",
+            SeiSeekLight(inst, "RunToPlayer", rescueTarget, besideRescuer)),
         WhileNode(function() return shouldRunAway(inst) end, "LowHealthRunAway",
             RunAway(inst, function(guy) return guy:HasTag("_combat") and guy:HasTag("hostile") and not guy:HasTag("player") end, RUN_AWAY_DIST, STOP_RUN_AWAY_DIST)),
         -- asleep in a tent or bedroll: leave her be (see sleepingIn)
@@ -404,6 +429,8 @@ function SeiBrain:OnStart()
         IfNode(function() return wantsHeal(inst) end, "Heal", DoAction(inst, function() return healStep(inst) end, "Heal", true)),
         IfNode(function() return hungry(inst) end, "Hungry", DoAction(inst, function() return eatFromInventory(inst) end, "Eat", true)),
         -- 2. flee (explicit)
+        WhileNode(function() return fleeing(inst) and rescueTarget(inst) ~= nil end, "FleeToPlayer",
+            SeiSeekLight(inst, "FleeToPlayer", rescueTarget, besideRescuer)),
         WhileNode(function() return fleeing(inst) end, "Flee",
             RunAway(inst, function(guy) return guy:HasTag("_combat") and not guy:HasTag("player") and not guy:HasTag("companion") end, 14, 20)),
         -- 3. attack / fight back

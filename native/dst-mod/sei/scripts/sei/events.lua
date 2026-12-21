@@ -80,6 +80,9 @@ function Events.Attach(inst)
             damage = data and Util.Round1(data.damage or 0) or 0,
             health = hp ~= nil and Util.Round1(hp.currenthealth) or 0,
             healthpct = hp ~= nil and Util.Round1(hp:GetPercent()) or 0,
+            -- 0.3.8: it runs at least as fast as she does, so running from
+            -- it does not end the fight (a hound: 10 against her 6).
+            faster = attacker ~= nil and not attacker:HasTag("player") and require("sei/reflexes").Outpaces(attacker, inst) or nil,
         })
     end)
     listen("death", function(_, data)

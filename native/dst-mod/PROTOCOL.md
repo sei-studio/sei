@@ -125,6 +125,7 @@ body (`x`, `z` = dx, dz, one decimal); the bot stores them absolute.
     "temp": 21.5, "moist": 0, "freezing": false, "overheating": false,
     "inlight": true, "busy": false, "dead": false,
     "target": null, "follow": 100123, "cmd": "<current command id or null>",
+    "keepup": false,
     "inv": [{ "g": 3001, "p": "axe", "q": 1, "f": ["equip", "tool"], "s": 0.9 }],
     "equip": { "hands": { "g": 3001, "p": "axe", "q": 1, "f": ["equip", "tool"] } }
   },
@@ -185,7 +186,7 @@ Command kinds (`sei/commands.lua` dispatch):
 | `stop` | `unfollow?` | immediate | `stopped` |
 | `pause` | `paused` | immediate | `paused` / `resumed` |
 | `fight` | `enabled` | immediate | `will fight back when hit` |
-| `follow` | `guid` or `userid`, `dist?` | immediate | `following Steve` |
+| `follow` | `guid` or `userid`, `dist?` | immediate | `following Steve`. 0.3.8+: while following, a `gather` goes on hold when the player walks off (self `keepup: true`, Follow runs) and carries on beside them (ends after 20 s of hold); a chop/mine/pick/pickup ends with `stopped <verb>: <name> walked off, so you went with them ...` |
 | `unfollow` | | immediate | `stopped following` |
 | `equip` | `guid` (inventory item) | immediate | `equipped axe` |
 | `drop` | `guid` | immediate | `dropped log` |
@@ -233,12 +234,12 @@ result is `replaced by <kind>`). Every slotted command has a deadline
 | `leaderghost` | 0.3.4+: `player`, `userid`, `ghost` (the player it follows turned into a ghost, or came back) |
 | `result` | `id`, `ok`, `text` (answers a command) |
 | `chat` | `userid`, `name`, `prefab`, `text`, `whisper` (player chat via `Networking_Say`; the body's own lines are skipped) |
-| `attacked` | `attacker` (guid), `label`, `isplayer`, `damage`, `health`, `healthpct` |
+| `attacked` | `attacker` (guid), `label`, `isplayer`, `damage`, `health`, `healthpct`; 0.3.8+: `faster` (true when the attacker runs at least as fast as she does) |
 | `death` | `x`, `z`, `cause?`, `afflicter?` |
 | `enterdark` / `enterlight` | `phase?` |
 | `actionfailed` | `action`, `reason` |
 | `phase` | `phase`, `day` (world phase change) |
-| `survival` | `what` (`retreat` / `dark` / `ate`), `threat?`, `healthpct?`, `phase?`, `item?`, `hunger?` (the safety layer acted). Mod 0.3.0 habits add: `light` + `did` (`prepared` / `crafted` / `equipped` / `built` / `stowed`) + `item`; `fuel` + `item`, `fire`; `equip` + `items[]`, `target?`; `heal` + `item`, `healthpct`; `defend` + `threat`, `guid`, `player`, `userid` |
+| `survival` | `what` (`retreat` / `dark` / `ate`), `threat?`, `healthpct?`, `phase?`, `item?`, `hunger?` (the safety layer acted). Mod 0.3.0 habits add: `light` + `did` (`prepared` / `crafted` / `equipped` / `built` / `stowed`) + `item`; `fuel` + `item`, `fire`; `equip` + `items[]`, `target?`; `heal` + `item`, `healthpct`; `defend` + `threat`, `guid`, `player`, `userid`. 0.3.8: `retreat` adds `to` (the player the body runs to; absent = away from the threat) and `faster` |
 
 Response: `{}`.
 

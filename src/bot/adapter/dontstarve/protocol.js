@@ -100,6 +100,11 @@ export function createObservationState() {
       // helper 0.3.2: distance to the follow target, also past the perception radius.
       followDist: typeof raw.followd === 'number' ? raw.followd : null,
       cmd: typeof raw.cmd === 'string' ? raw.cmd : null,
+      // helper 0.3.8: her job is on hold while she catches up with the
+      // player she follows. Always sent by 0.3.8+, so its presence also
+      // says the body keeps up (snapshot words the follow line by it).
+      keepingUp: raw.keepup === true,
+      keepsUp: typeof raw.keepup === 'boolean',
       inv, equip, pack,
       // An empty Lua table arrives as {} rather than [], so presence is the test.
       hasPack: raw.pack != null,

@@ -159,7 +159,17 @@ export function createDefaultRegistry({ link }) {
   async (args, _bot, cfg) => {
     if (args.target != null) {
       const guid = resolveEntity(args.target)
-      if (guid == null) return notFound(args.target)
+      if (guid == null) {
+        // T767: goTo the player she plays with by name, once they are past
+        // the perception radius, went by userid like come() (nightly 261221:
+        // 10 of 100 goTo calls named the player out of view and failed with
+        // "no thing matching").
+        const host = link.playerName?.()
+        if (typeof args.target === 'string' && host && args.target.trim().replace(/^@/, '').toLowerCase() === String(host).toLowerCase()) {
+          return link.send({ kind: 'goto', userid: link.playerUserid?.() ?? '', range: Math.max(args.range, 3) }, execOpts(cfg))
+        }
+        return notFound(args.target)
+      }
       return link.send({ kind: 'goto', guid, range: args.range }, execOpts(cfg))
     }
     return link.send({ kind: 'goto', x: args.x, z: args.z, range: args.range }, execOpts(cfg))

@@ -139,7 +139,7 @@ describe('DST prompts', () => {
     expect(eventAddendum('sei:attacked', { attackerLabel: 'hound', attackerKind: 'reflex', survivalKind: 'critical_retreat' })).toMatch(/AUTOMATICALLY backing away/)
     expect(eventAddendum('sei:attacked', { attackerKind: 'reflex', survivalKind: 'dark', phase: 'night' })).toMatch(/it is night/)
     expect(eventAddendum('sei:attacked', { attackerKind: 'reflex', survivalKind: 'ate', item: 'berries' })).toMatch(/ate berries/)
-    expect(eventAddendum('sei:death', { pos: { x: 3.4, z: -9.6 }, lastAttack: { label: 'spider' } })).toMatch(/last thing that hit you was spider.*~3,-10/)
+    expect(eventAddendum('sei:death', { pos: { x: 3.4, z: -9.6 }, lastAttack: { label: 'spider' } })).toMatch(/last thing that hit you was spider.*around 3,-10/)
     expect(eventAddendum('sei:enterdark', { phase: 'dusk' })).toMatch(/darkness \(dusk\)/)
     expect(eventAddendum('sei:something_else', {})).toBe('')
   })
@@ -190,5 +190,86 @@ describe('DST tool descriptions for a 0.3.5 helper', () => {
     expect(describeAction('sleep', true, true, true)).toContain('until your next action')
     expect(describeAction('give', true, true, true)).toContain('telltale heart')
     for (const text of Object.values(ACTION_DESCRIPTIONS_STATIONS)) expect(text).not.toMatch(/[—–]/)
+  })
+})
+
+describe('T767: what dropped, fight facts, and the 0.3.8 flee/follow wording', () => {
+  const base = { pos: { x: 90.2, z: 278.4 } }
+  const plain = (t) => {
+    expect(t).not.toMatch(/[—–]/)
+    expect(t).not.toMatch(/\{\w+\}/)
+  }
+  it('a body that carried nothing is told nothing was left behind, with no fetch suggestion', () => {
+    const t = eventAddendum('sei:death', { ...base, detail: { outcome: 'respawned', cause: 'Hound', respawnsLeft: 2, player: 'Mika', dropped: [] } })
+    expect(t).toMatch(/You had nothing on you when you died, so nothing was left behind\./)
+    expect(t).not.toMatch(/dropped where you fell|90,278|go get them/)
+    plain(t)
+  })
+  it('a body that carried things gets the list, the spot and how far it is', () => {
+    const t = eventAddendum('sei:death', { ...base, detail: { outcome: 'respawned', cause: 'Hound', player: 'Mika', dropped: [{ item: 'log', qty: 4 }, { item: 'axe', qty: 1 }], dropDist: 37 } })
+    expect(t).toMatch(/What you had on you dropped where you fell, around 90,278, about 37m from where you are now: log x4, axe\./)
+    expect(t).toMatch(/you can go get them/)
+    plain(t)
+  })
+  it('an unknown load (no observation) keeps the old hedge, and final deaths use the same facts', () => {
+    const t = eventAddendum('sei:death', { ...base, detail: { outcome: 'respawned', player: 'Mika' } })
+    expect(t).toMatch(/Whatever you carried dropped where you fell, around 90,278\./)
+    const fin = eventAddendum('sei:death', { ...base, detail: { outcome: 'final', reason: 'cap', respawns: 3, player: 'Mika', dropped: [] } })
+    expect(fin).toMatch(/nothing was left behind/)
+    plain(fin)
+    plain(eventAddendum('sei:death', { ...base, detail: { dropped: [{ item: 'torch', qty: 1 }] } }))
+  })
+  it('a 0.3.8 hit carries the facts: faster threat, no weapon, axe makings', () => {
+    const t = eventAddendum('sei:attacked', { attackerLabel: 'hound', attackerKind: 'mob', healthPct: 0.6, faster: true, weapon: { armed: false, axeMakings: true } }, { hasCaps: true, keepUp: true })
+    expect(t).toMatch(/The hound runs as fast as you or faster, so running away does not shake it/)
+    expect(t).toMatch(/craft\(axe\) makes an axe right away/)
+    expect(t).toMatch(/call flee\(\) \(your body runs to the player when they are close\)/)
+    expect(t).not.toMatch(/goTo the player/)
+    plain(t)
+    const bare = eventAddendum('sei:attacked', { attackerLabel: 'spider', attackerKind: 'mob', healthPct: 0.9, weapon: { armed: false, axeMakings: false } }, { hasCaps: true, keepUp: true })
+    expect(bare).toMatch(/You have no weapon, so your fists do little damage\./)
+    expect(bare).not.toMatch(/runs as fast/)
+    const armed = eventAddendum('sei:attacked', { attackerLabel: 'spider', attackerKind: 'mob', healthPct: 0.9, weapon: { armed: true, axeMakings: false } }, { hasCaps: true, keepUp: true })
+    expect(armed).not.toMatch(/weapon|axe/)
+  })
+  it('an older helper keeps the old hit and retreat text', () => {
+    const t = eventAddendum('sei:attacked', { attackerLabel: 'hound', attackerKind: 'mob', healthPct: 0.6, faster: true }, { hasCaps: true })
+    expect(t).toMatch(/call flee\(\) and goTo the player or a fire/)
+    const r = eventAddendum('sei:attacked', { attackerLabel: 'hound', attackerKind: 'reflex', survivalKind: 'critical_retreat', retreatTo: 'Mika' }, { hasCaps: true })
+    expect(r).toMatch(/backing away/)
+  })
+  it('a 0.3.8 retreat to the player says so and does not ask for a goTo', () => {
+    const t = eventAddendum('sei:attacked', { attackerLabel: 'hound', attackerKind: 'reflex', survivalKind: 'critical_retreat', retreatTo: 'Mika', faster: true, weapon: { armed: false, axeMakings: false } }, { hasCaps: true, keepUp: true })
+    expect(t).toMatch(/AUTOMATICALLY running to Mika/)
+    expect(t).toMatch(/a goTo now pulls against it/)
+    expect(t).toMatch(/runs as fast as you or faster/)
+    plain(t)
+    // No player to run to: the old backing-away text.
+    const away = eventAddendum('sei:attacked', { attackerLabel: 'hound', attackerKind: 'reflex', survivalKind: 'critical_retreat' }, { hasCaps: true, keepUp: true })
+    expect(away).toMatch(/backing away/)
+  })
+  it('describes follow and flee by what a 0.3.8 body does', async () => {
+    const { ACTION_DESCRIPTIONS_KEEPUP } = await import('./prompts.js')
+    expect(describeAction('follow', true, true, true, true)).toMatch(/your body stops and goes with them/)
+    expect(describeAction('follow', true, true, true, false)).toMatch(/Persists through other actions/)
+    expect(describeAction('flee', true, true, true, true)).toMatch(/runs to the player you follow/)
+    expect(describeAction('cook', true, true, true, true)).toContain('crock pot')
+    for (const text of Object.values(ACTION_DESCRIPTIONS_KEEPUP)) plain(text)
+  })
+})
+
+describe('T767: the moved turn says what light she has in the caves', () => {
+  const moved = (light) => eventAddendum('sei:attacked', { attackerKind: 'reflex', survivalKind: 'moved', player: 'Mika', caves: true, light })
+  it('no light and short of a torch: says what is short and to stay by the player', () => {
+    const t = moved({ hasLight: false, torchMakings: false, needGrass: 2, needTwigs: 1 })
+    expect(t).toMatch(/you are short 2 grass and 1 twig\)/)
+    expect(t).toMatch(/stay right beside Mika while they have a light/)
+    expect(t).not.toMatch(/[—–]|\{\w+\}/)
+  })
+  it('a light, or the makings, or no observation', () => {
+    expect(moved({ hasLight: true, torchMakings: false, needGrass: 2, needTwigs: 2 })).toMatch(/You carry a light/)
+    expect(moved({ hasLight: false, torchMakings: true, needGrass: 0, needTwigs: 0 })).toMatch(/makes and lights one/)
+    expect(moved(null)).toMatch(/stay close to a light/)
+    expect(eventAddendum('sei:attacked', { attackerKind: 'reflex', survivalKind: 'moved', player: 'Mika', caves: false })).not.toMatch(/dark/)
   })
 })

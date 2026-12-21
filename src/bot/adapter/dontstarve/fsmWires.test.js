@@ -135,3 +135,27 @@ describe('DST fsm wires: a hit by the darkness', () => {
     expect(b.darkness).toBeUndefined()
   })
 })
+
+describe('T767: fight facts on hits and retreats (helper 0.3.8)', () => {
+  const state = { self: { inv: [{ prefab: 'twigs', qty: 2, flags: [] }, { prefab: 'flint', qty: 1, flags: [] }], pack: [], equip: {}, inLight: true }, world: { phase: 'day', caves: false } }
+  it('a mob hit passes on that it outruns her and her weapon facts', () => {
+    const { link, handlers } = setup({ hasCaps: true, state })
+    link.emit('attacked', { attacker: 5, label: 'hound', isplayer: false, damage: 20, healthpct: 0.7, faster: true })
+    expect(handlers.onAttacked.mock.calls[0][0]).toMatchObject({ attackerKind: 'mob', faster: true, weapon: { armed: false, axeMakings: true } })
+  })
+  it('a player hit and an older helper carry no fight facts', () => {
+    const { link, handlers } = setup({ hasCaps: true, state })
+    link.emit('attacked', { attacker: 5, label: 'Mika', isplayer: true, damage: 5, healthpct: 0.9, faster: true })
+    expect(handlers.onAttacked.mock.calls[0][0].faster).toBeUndefined()
+    expect(handlers.onAttacked.mock.calls[0][0].weapon).toBeUndefined()
+    link.emit('attacked', { attacker: 6, label: 'spider', isplayer: false, damage: 5, healthpct: 0.9 })
+    expect(handlers.onAttacked.mock.calls[1][0].faster).toBeUndefined()
+  })
+  it('a retreat says who the body runs to', () => {
+    const { link, handlers } = setup({ hasCaps: true, state })
+    link.emit('survival', { what: 'retreat', threat: 'hound', healthpct: 0.2, to: 'Mika', faster: true })
+    expect(handlers.onAttacked.mock.calls[0][0]).toMatchObject({ survivalKind: 'critical_retreat', retreatTo: 'Mika', faster: true, weapon: { armed: false, axeMakings: true } })
+    link.emit('survival', { what: 'retreat', threat: 'hound', healthpct: 0.2 })
+    expect(handlers.onAttacked.mock.calls[1][0].retreatTo).toBeUndefined()
+  })
+})

@@ -45,7 +45,9 @@ end
 
 local function busy(inst, reflex)
     local sei = inst.sei
-    if sei.paused or sei.cmd ~= nil then return true end
+    -- A job on hold while she catches up (Commands.KeepUp) is not an order
+    -- holding her where she is.
+    if sei.paused or (sei.cmd ~= nil and not (sei.cmd.state ~= nil and sei.cmd.state.keepUp ~= nil)) then return true end
     if sei.flee ~= nil and GetTime() < sei.flee then return true end
     -- A survival reflex holds the body (running from a fight on low health,
     -- walking to a light, warming at a fire): a teleport would undo it and
