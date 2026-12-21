@@ -14,6 +14,7 @@
 
 import { providerFromRegionMessage } from '@shared/providerRegion';
 import { byokQuotaKindFromMessage, byokQuotaLine } from '@shared/byokQuota';
+import { MODEL_UNAVAILABLE_COPY, isModelUnavailableMessage } from '@shared/modelUnavailable';
 import { BACKSEAT_FAIL_COPY, isBackseatFailReason } from '@shared/backseatFailure';
 import { t } from '../i18n';
 import { claimByokQuotaNotice } from '../byokQuotaNotice';
@@ -219,6 +220,9 @@ export function chatFailureLine(err: unknown): string {
   // in main/llm/index.ts withProviderRefusals). Translated, names the provider.
   const quotaKind = byokQuotaKindFromMessage(msg);
   if (quotaKind !== null) return byokQuotaLine(t, quotaKind);
+  // 261221 (T759): the provider does not serve the picked model (a retired
+  // Gemini id, an OpenAI model_not_found). Tagged in main/llm/index.ts.
+  if (isModelUnavailableMessage(msg)) return t(MODEL_UNAVAILABLE_COPY);
   // 261017 (issue #46): ChatGPT plan, tagged in bot/brain/llm/responsesWire.js.
   if (/CHATGPT_USAGE_LIMIT/.test(msg)) {
     return "i can't reply: your ChatGPT plan's usage limit is reached. check Manage usage in ChatGPT, or pick another AI option in Playtime.";
@@ -254,6 +258,21 @@ export function byokQuotaNotice(characterId: string, kind: string, now: number =
   if (!claimByokQuotaNotice(`${characterId}:${kind}`, now)) return null;
   // `local-err-` ids are app copy: never read aloud (chatBroadcast) or persisted.
   return { id: `local-err-quota-${now}`, role: 'companion', text: line, ts: now };
+}
+
+/**
+ * 261221 (T759): the "pick another model" line for a character. Like the
+ * quota line: on a live call it becomes the call's status line (a retry asks
+ * for the same model, so there is no "Reconnecting…" loop); in the thread it
+ * is appended at most once per window per character. Returns the bubble to
+ * append, or null.
+ */
+export function modelUnavailableNotice(characterId: string, now: number = Date.now()): ChatMessage | null {
+  const line = t(MODEL_UNAVAILABLE_COPY);
+  notifyCallNotice(characterId, line);
+  if (!claimByokQuotaNotice(`${characterId}:model_unavailable`, now)) return null;
+  // `local-err-` ids are app copy: never read aloud (chatBroadcast) or persisted.
+  return { id: `local-err-model-${now}`, role: 'companion', text: line, ts: now };
 }
 
 /**
@@ -819,6 +838,17 @@ export const useChatStore = create<ChatState>((set, get) => {
       const quotaKind = byokQuotaKindFromMessage(String((err as { message?: string })?.message ?? err));
       if (quotaKind !== null) {
         const row = byokQuotaNotice(characterId, quotaKind);
+        put((s) => ({
+          ...(row ? { messages: appendMessage(s.messages, characterId, row) } : {}),
+          awaiting: { ...s.awaiting, [characterId]: false },
+        }));
+        return null;
+      }
+      // 261221 (T759): the picked model is missing or retired. Same handling
+      // as the quota line: no call retry (it would ask for the same model
+      // four times per spoken line), one status line, one bubble per window.
+      if (isModelUnavailableMessage(err)) {
+        const row = modelUnavailableNotice(characterId);
         put((s) => ({
           ...(row ? { messages: appendMessage(s.messages, characterId, row) } : {}),
           awaiting: { ...s.awaiting, [characterId]: false },

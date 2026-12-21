@@ -8,6 +8,7 @@ import {
   anthropicToolsToGeminiTools,
   geminiResponseToAnthropic,
 } from './messageMappers.js'
+import { GEMINI_REPLACEMENT_MODEL, mapRetiredModel } from './modelRetirement.js'
 
 const CAPABILITIES = { vision: true, cached: true, local: false }
 
@@ -17,7 +18,9 @@ export function createGeminiProvider(config, { fetchImpl = globalThis.fetch } = 
   const baseURL = pcfg.base_url ?? 'https://generativelanguage.googleapis.com/v1beta'
   // 260828: fallback mirrors llmCatalog.ts DEFAULT_MODELS.gemini (drift-tested
   // in llmCatalogSync.test.js); a parsed config carries the Zod default anyway.
-  const model = pcfg.model ?? 'gemini-2.5-flash'
+  // 261221 (T759): a retired id (gemini-2.5-flash, the old default that
+  // onboarding saved into many configs) runs the current default instead.
+  const model = mapRetiredModel('gemini', pcfg.model || GEMINI_REPLACEMENT_MODEL)
   const defaultTimeoutMs = config.anthropic?.timeout_ms ?? 20_000
 
   if (!apiKey) throw new Error(`gemini provider: api_key missing in llm.providers.gemini.api_key`)

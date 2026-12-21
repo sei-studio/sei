@@ -2650,6 +2650,8 @@ export const JA: Record<string, string> = {
   "Your companion can't see your screen: no API key is saved. Add one in Playtime, or switch to Sei.": "APIキーが保存されていないため、画面を見られません。「プレイ時間」でキーを追加するか、Seiに切り替えてください。",
   "Your API key was rejected, so your companion can't see your screen. Check the key in Playtime.": "APIキーが拒否されたため、画面を見られません。「プレイ時間」でキーを確認してください。",
   "The model picked in Playtime wasn't found, so your companion can't see your screen. Pick another model there.": "「プレイ時間」で選んだモデルが見つからないため、画面を見られません。そこで別のモデルを選んでください。",
+  "The model picked in Playtime isn't available. Pick another model there.": "「プレイ時間」で選んだモデルは利用できません。そこで別のモデルを選んでください。",
+  "This model isn't available with your key. Pick another one.": "このモデルはお使いのキーでは利用できません。別のモデルを選んでください。",
   "Sei can't reach Ollama. Start the Ollama app, then share your screen again.": "SeiがOllamaに接続できません。Ollamaアプリを起動してから、もう一度画面を共有してください。",
   "Ollama doesn't have the model picked in Playtime. Download it in Ollama, or pick another model there.": "「プレイ時間」で選んだモデルがOllamaにありません。Ollamaでダウンロードするか、そこで別のモデルを選んでください。",
   "Your current model can't see images, so it can't watch your screen. Pick a model with vision in Playtime.": "現在のモデルは画像を見られないため、画面を見ることができません。「プレイ時間」で画像認識に対応したモデルを選んでください。",

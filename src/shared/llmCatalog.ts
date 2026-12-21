@@ -122,7 +122,12 @@ export const DEFAULT_MODELS: Record<ProviderKind, string> = {
   openai: 'gpt-5-mini',
   deepseek: 'deepseek-v4-flash',
   qwen: 'qwen-plus',
-  gemini: 'gemini-2.5-flash',
+  // 261221 (T759): gemini-2.5-flash is retired for new API users (404 "no
+  // longer available"). gemini-3.5-flash-lite is Google's named replacement,
+  // stable, at the same list price. Stored retired ids are mapped to this at
+  // provider build time (src/bot/brain/llm/modelRetirement.js, whose
+  // GEMINI_REPLACEMENT_MODEL mirrors this value).
+  gemini: 'gemini-3.5-flash-lite',
   grok: 'grok-4',
   openrouter: 'anthropic/claude-haiku-4.5',
   ollama: 'llama3.1',

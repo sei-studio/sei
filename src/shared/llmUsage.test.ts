@@ -60,6 +60,11 @@ describe('priceFor / costUsd (the own-key spend estimate)', () => {
     expect(priceFor('openrouter', 'anthropic/claude-sonnet-4-5')).toEqual(priceFor('anthropic', 'claude-sonnet-4-5'));
     expect(priceFor('openai', 'GPT-5-MINI')).toEqual(priceFor('openai', 'gpt-5-mini'));
   });
+  it('prices the Gemini default and keeps -lite apart from its prefix (T759)', () => {
+    expect(priceFor('gemini', 'gemini-3.5-flash-lite')).toEqual({ in: 0.3, out: 2.5, cr: 0.03 });
+    expect(priceFor('gemini', 'gemini-3.5-flash')).toEqual(priceFor('gemini', 'gemini-3.6-flash'));
+    expect(priceFor('gemini', 'gemini-3.5-flash-lite')).not.toEqual(priceFor('gemini', 'gemini-3.5-flash'));
+  });
   it('Ollama is free, the ChatGPT plan and unknown models are not priced', () => {
     expect(priceFor('ollama', 'qwen3:8b')).toEqual({ in: 0, out: 0, cr: 0, cw: 0 });
     expect(priceFor('chatgpt', 'gpt-5-mini')).toBeNull();

@@ -382,7 +382,7 @@ describe('gemini provider call', () => {
     }))
     const p = createLlmProvider({
       anthropic: baseConfig.anthropic,
-      llm: { provider: 'gemini', providers: { gemini: { api_key: 'gk', model: 'gemini-2.0-flash' } } },
+      llm: { provider: 'gemini', providers: { gemini: { api_key: 'gk', model: 'gemini-3.6-flash' } } },
     }, { fetchImpl })
     const out = await p.call({
       systemBlocks: [{ type: 'text', text: 'sys' }],
@@ -390,7 +390,7 @@ describe('gemini provider call', () => {
       messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
     })
     const url = fetchImpl.mock.calls[0][0]
-    expect(url).toContain('generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent')
+    expect(url).toContain('generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent')
     expect(url).toContain('key=gk')
     const body = JSON.parse(fetchImpl.mock.calls[0][1].body)
     expect(body.systemInstruction).toEqual({ parts: [{ text: 'sys' }] })

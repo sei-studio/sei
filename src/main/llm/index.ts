@@ -15,6 +15,8 @@
  */
 import { isProviderRegionRefusal, providerRegionError } from '../../bot/brain/llm/regionRefusal.js';
 import { byokQuotaError, byokQuotaVerdict } from '../../bot/brain/llm/quotaRefusal.js';
+import { isModelUnavailableError, modelUnavailableError } from '../../bot/brain/llm/modelRefusal.js';
+import { mapRetiredModel } from '../../bot/brain/llm/modelRetirement.js';
 import {
   COMPANION_MODEL,
   DEFAULT_MODELS,
@@ -60,9 +62,18 @@ function providerConfigEntry(cfg: UserConfig, kind: ProviderKind): ProviderConfi
   };
 }
 
-/** The model a local provider kind would run, per config + catalog defaults. */
+/**
+ * The model a local provider kind would run, per config + catalog defaults.
+ * 261221 (T759): a stored id the provider has retired (gemini-2.5-flash, the
+ * old default onboarding saved) resolves to the current default.
+ */
 export function resolveLocalModel(cfg: UserConfig, kind: ProviderKind): string {
-  return providerConfigEntry(cfg, kind).model ?? DEFAULT_MODELS[kind] ?? COMPANION_MODEL;
+  return liveModel(kind, providerConfigEntry(cfg, kind).model ?? DEFAULT_MODELS[kind] ?? COMPANION_MODEL);
+}
+
+/** `model`, or the current default when the provider retired it (logged once per id). */
+export function liveModel(kind: ProviderKind, model: string): string {
+  return mapRetiredModel(kind, model, (line: string) => console.warn(`[sei] ${line}`));
 }
 
 /**
@@ -124,6 +135,11 @@ export function withProviderRefusals(kind: ProviderKind, provider: LlmProvider):
       } catch (err) {
         if (isProviderRegionRefusal(err)) throw providerRegionError(kind, err);
         if (quotaApplies && byokQuotaVerdict(err, kind) !== null) throw byokQuotaError(kind, err);
+        // 261221 (T759): the picked model is missing or retired. Tagged so the
+        // renderer says "pick another model" and a call does not retry it.
+        // Ollama keeps OLLAMA_MODEL_MISSING; the ChatGPT plan falls back on
+        // its own (resolveChatgptModel).
+        if (quotaApplies && isModelUnavailableError(err)) throw modelUnavailableError(kind, err);
         throw err;
       }
     },
@@ -141,7 +157,8 @@ async function buildLocalProviderRaw(kind: ProviderKind, modelOverride?: string)
   }
   const cfg = await loadConfig();
   const entry = providerConfigEntry(cfg, kind);
-  const model = modelOverride ?? entry.model ?? DEFAULT_MODELS[kind];
+  // 261221 (T759): a retired stored id runs the current default instead.
+  const model = liveModel(kind, modelOverride ?? entry.model ?? DEFAULT_MODELS[kind]);
   if (kind === 'ollama') {
     return createOllamaProvider({ model, baseUrl: entry.base_url ?? OLLAMA_DEFAULT_BASE_URL });
   }

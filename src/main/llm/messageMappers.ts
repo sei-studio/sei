@@ -14,6 +14,7 @@
  * Pure functions, no I/O.
  */
 import { randomUUID } from 'node:crypto';
+import { rememberThoughtSignature, thoughtSignaturesFor } from '../../bot/brain/llm/geminiThoughtSignatures.js';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { LlmMessage, LlmToolDef, LlmToolUse, LlmUsage } from './types';
 
@@ -374,10 +375,17 @@ export function anthropicToGeminiContents(messages: LlmMessage[]): Array<Record<
       if (parts.length > 0) out.push({ role: 'user', parts });
     } else if (msg.role === 'assistant') {
       const parts: Array<Record<string, unknown>> = [];
+      // 261221: Gemini 3 needs each replayed call's thought signature back
+      // (bot/brain/llm/geminiThoughtSignatures.js).
+      const sigs = thoughtSignaturesFor(blocks.filter((b) => b?.type === 'tool_use').map((b) => b.id));
+      let callIdx = 0;
       for (const blk of blocks) {
         if (!blk) continue;
         if (blk.type === 'text') parts.push({ text: blk.text });
-        else if (blk.type === 'tool_use') parts.push({ functionCall: { name: blk.name, args: blk.input ?? {} } });
+        else if (blk.type === 'tool_use') {
+          const sig = sigs[callIdx++];
+          parts.push({ functionCall: { name: blk.name, args: blk.input ?? {} }, ...(sig ? { thoughtSignature: sig } : {}) });
+        }
       }
       if (parts.length > 0) out.push({ role: 'model', parts });
     }
@@ -387,15 +395,22 @@ export function anthropicToGeminiContents(messages: LlmMessage[]): Array<Record<
 
 export function geminiPartsToResult(resp: unknown): { text: string; toolUses: LlmToolUse[] } {
   const cand = (resp as { candidates?: Array<{ content?: { parts?: unknown[] } }> })?.candidates?.[0];
-  const parts = (cand?.content?.parts ?? []) as Array<{ text?: unknown; functionCall?: { name?: string; args?: unknown } }>;
+  const parts = (cand?.content?.parts ?? []) as Array<{
+    text?: unknown;
+    functionCall?: { name?: string; args?: unknown };
+    thoughtSignature?: unknown;
+    thought_signature?: unknown;
+  }>;
   let text = '';
   const toolUses: LlmToolUse[] = [];
   for (const p of parts) {
     if (!p) continue;
     if (typeof p.text === 'string') text += p.text;
     if (p.functionCall) {
+      const id = `toolu_${randomUUID()}`;
+      rememberThoughtSignature(id, p.thoughtSignature ?? p.thought_signature);
       toolUses.push({
-        id: `toolu_${randomUUID()}`,
+        id,
         name: p.functionCall.name ?? '',
         input: (p.functionCall.args as Record<string, unknown>) ?? {},
       });

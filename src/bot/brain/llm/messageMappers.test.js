@@ -119,7 +119,12 @@ describe('Gemini mappers', () => {
       { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] },
     ])
     expect(out[0]).toEqual({ role: 'user', parts: [{ text: 'hi' }] })
-    expect(out[1]).toEqual({ role: 'model', parts: [{ functionCall: { name: 'go', args: { x: 1 } } }] })
+    // 261221: no stored signature for t1, so Google's placeholder (Gemini 3
+    // 400s on a replayed call without one).
+    expect(out[1]).toEqual({
+      role: 'model',
+      parts: [{ functionCall: { name: 'go', args: { x: 1 } }, thoughtSignature: 'skip_thought_signature_validator' }],
+    })
     expect(out[2].role).toBe('user')
     // functionResponse.name MUST be the original tool name ('go'), not the id.
     // Gemini 400s if the name doesn't match a prior functionCall.

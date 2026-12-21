@@ -528,6 +528,8 @@ export const ZH_MISC: Record<string, string> = {
   "Your companion can't see your screen: no API key is saved. Add one in Playtime, or switch to Sei.": "你的伙伴看不到你的屏幕：还没有保存 API 密钥。请在「游玩时长」中添加，或切换到 Sei。",
   "Your API key was rejected, so your companion can't see your screen. Check the key in Playtime.": "你的 API 密钥被拒绝了，所以伙伴看不到你的屏幕。请在「游玩时长」中检查密钥。",
   "The model picked in Playtime wasn't found, so your companion can't see your screen. Pick another model there.": "找不到在「游玩时长」中选的模型，所以伙伴看不到你的屏幕。请在那里换一个模型。",
+  "The model picked in Playtime isn't available. Pick another model there.": "在「游玩时长」中选的模型无法使用。请在那里换一个模型。",
+  "This model isn't available with your key. Pick another one.": "你的密钥无法使用这个模型。请换一个。",
   "Sei can't reach Ollama. Start the Ollama app, then share your screen again.": "Sei 连接不到 Ollama。请打开 Ollama 应用，然后重新共享屏幕。",
   "Ollama doesn't have the model picked in Playtime. Download it in Ollama, or pick another model there.": "Ollama 里没有在「游玩时长」中选的模型。请在 Ollama 中下载，或在那里换一个模型。",
   "Your current model can't see images, so it can't watch your screen. Pick a model with vision in Playtime.": "你当前的模型看不了图片，所以没法看你的屏幕。请在「游玩时长」中选一个支持视觉的模型。",

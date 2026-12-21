@@ -3,6 +3,7 @@
 // REST shapes. Pure functions, no I/O.
 
 import { randomUUID } from 'crypto'
+import { rememberThoughtSignature, thoughtSignaturesFor } from './geminiThoughtSignatures.js'
 
 // ─── Anthropic system blocks → flat system string ──────────────────────
 // systemBlocks: [{type:'text', text, cache_control?}]
@@ -277,11 +278,16 @@ export function anthropicToGeminiContents(messages) {
       if (parts.length > 0) out.push({ role: 'user', parts })
     } else if (msg.role === 'assistant') {
       const parts = []
+      // 261221: Gemini 3 needs each replayed call's thought signature back
+      // (geminiThoughtSignatures.js).
+      const sigs = thoughtSignaturesFor(blocks.filter((b) => b?.type === 'tool_use').map((b) => b.id))
+      let callIdx = 0
       for (const blk of blocks) {
         if (!blk) continue
         if (blk.type === 'text') parts.push({ text: blk.text })
         else if (blk.type === 'tool_use') {
-          parts.push({ functionCall: { name: blk.name, args: blk.input ?? {} } })
+          const sig = sigs[callIdx++]
+          parts.push({ functionCall: { name: blk.name, args: blk.input ?? {} }, ...(sig ? { thoughtSignature: sig } : {}) })
         }
       }
       if (parts.length > 0) out.push({ role: 'model', parts })
@@ -300,8 +306,10 @@ export function geminiResponseToAnthropic(resp) {
     if (!p) continue
     if (typeof p.text === 'string') text += p.text
     if (p.functionCall) {
+      const id = `toolu_${randomUUID()}`
+      rememberThoughtSignature(id, p.thoughtSignature ?? p.thought_signature)
       toolUses.push({
-        id: `toolu_${randomUUID()}`,
+        id,
         name: p.functionCall.name,
         input: p.functionCall.args ?? {},
       })
