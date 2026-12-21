@@ -6,7 +6,7 @@
  */
 import { BrowserWindow, shell } from 'electron';
 import { startCallbackListener } from './loopback';
-import { createChatgptSession, type ChatgptSession } from './session';
+import { chatgptPausedProps, createChatgptSession, type ChatgptPauseEvent, type ChatgptSession } from './session';
 import { electronVault, getChatgptHostId } from './store';
 import type { ChatgptStatus } from '../../shared/chatgptPlan';
 
@@ -26,6 +26,7 @@ export function chatgptSession(): ChatgptSession {
       openExternal: (url) => shell.openExternal(url),
       startListener: (state) => startCallbackListener(state),
       log: (line) => console.log(line),
+      onPause: (e) => void capturePaused(e),
     });
     session.onStatus((s: ChatgptStatus) => {
       for (const w of BrowserWindow.getAllWindows()) {
@@ -39,4 +40,29 @@ export function chatgptSession(): ChatgptSession {
 /** Test seam: replace the singleton (null restores lazy creation). */
 export function _setChatgptSessionForTests(s: ChatgptSession | null): void {
   session = s;
+}
+
+/**
+ * `chatgpt_plan_paused` (261221, T753): plan use paused on a usage limit or
+ * latched a block (sign-in rejected, request rejected, not eligible). Shape
+ * only: kind, OpenAI's error code token, HTTP status, phase, and how many
+ * plan replies this device sent today / this week (the local usage ledger;
+ * OpenAI shares no limit numbers with Sei).
+ */
+async function capturePaused(e: ChatgptPauseEvent): Promise<void> {
+  try {
+    const props: Record<string, unknown> = { ...chatgptPausedProps(e) };
+    try {
+      const { readUsageSummary } = await import('../usage/llmUsageLedger');
+      const u = await readUsageSummary();
+      props.replies_today = u.days[u.days.length - 1]?.chatgptReplies ?? 0;
+      props.replies_week = u.chatgptRepliesWeek;
+    } catch {
+      /* the counts are optional */
+    }
+    const { loadAnalytics } = await import('../lazyAnalytics');
+    (await loadAnalytics()).capture('chatgpt_plan_paused', props);
+  } catch {
+    /* analytics only */
+  }
 }

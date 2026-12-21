@@ -32,6 +32,12 @@ import { CHATGPT_USAGE_URL } from '@shared/chatgptPlan';
 import { useT } from '../lib/i18n';
 import { sei } from '../lib/ipcClient';
 import { chatgptReady, useChatgptStore } from '../lib/stores/useChatgptStore';
+import {
+  chatgptPlanDialogOf,
+  chatgptPlanDialogProps,
+  type ChatgptPlanDialog,
+  type ChatgptPlanDialogAction,
+} from '../lib/chatgptPlanDialog';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { useAuthStore } from '../lib/stores/useAuthStore';
 import { useTutorialStore } from '../lib/stores/useTutorialStore';
@@ -56,6 +62,19 @@ export function ChatgptPlanHost(): React.ReactElement | null {
   const signedIn = useAuthStore((s) => s.state.kind === 'signed_in');
   const tourActive = useTutorialStore((s) => s.active);
   const ready = chatgptReady(status);
+  // 261221 (T753): chatgpt_plan_dialog, shown once per opening + each answer.
+  const dialog = chatgptPlanDialogOf(status, limitDialog, blockDialog);
+  const trackDialog = (d: ChatgptPlanDialog, action: ChatgptPlanDialogAction, result?: string): void => {
+    try {
+      sei.track('chatgpt_plan_dialog', chatgptPlanDialogProps(d, action, result));
+    } catch {
+      /* analytics only */
+    }
+  };
+  useEffect(() => {
+    if (dialog) trackDialog(dialog, 'shown');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dialog]);
 
   useEffect(() => {
     const store = useChatgptStore.getState();
@@ -82,17 +101,37 @@ export function ChatgptPlanHost(): React.ReactElement | null {
 
   if (limitDialog && status?.usageLimited) {
     return (
-      <ModalShell title={t('Usage limit reached')} width={420} onClose={closeLimitDialog} tier="stacked">
+      <ModalShell
+        title={t('Usage limit reached')}
+        width={420}
+        onClose={() => {
+          trackDialog('usage_limit', 'closed');
+          closeLimitDialog();
+        }}
+        tier="stacked"
+      >
         <p className={styles.body}>
           {t(
             "You've used the ChatGPT plan usage available to Sei for now. Check Manage usage to see when it resets. Sei pauses ChatGPT requests until then.",
           )}
         </p>
         <ModalFooter>
-          <Button kind="quiet" onClick={() => void clearLimit()}>
+          <Button
+            kind="quiet"
+            onClick={() => {
+              trackDialog('usage_limit', 'try_again');
+              void clearLimit();
+            }}
+          >
             {t('Try again')}
           </Button>
-          <Button kind="primary" onClick={() => void sei.openExternal(CHATGPT_USAGE_URL)}>
+          <Button
+            kind="primary"
+            onClick={() => {
+              trackDialog('usage_limit', 'manage_usage');
+              void sei.openExternal(CHATGPT_USAGE_URL);
+            }}
+          >
             {t('Manage usage')}
           </Button>
         </ModalFooter>
@@ -103,21 +142,37 @@ export function ChatgptPlanHost(): React.ReactElement | null {
   if (blockDialog === 'CHATGPT_AUTH_REJECTED' && status?.blockedCode === blockDialog) {
     const signingIn = status.signingIn;
     return (
-      <ModalShell title={t('Sign in to ChatGPT again')} width={420} onClose={closeBlockDialog} tier="stacked">
+      <ModalShell
+        title={t('Sign in to ChatGPT again')}
+        width={420}
+        onClose={() => {
+          trackDialog('sign_in_again', 'closed');
+          closeBlockDialog();
+        }}
+        tier="stacked"
+      >
         <p className={styles.body}>
           {t(
             "ChatGPT didn't accept Sei's sign-in, even after renewing it. Sign in again to keep using your ChatGPT plan, or pick another AI option in Playtime.",
           )}
         </p>
         <ModalFooter>
-          <Button kind="quiet" onClick={closeBlockDialog}>
+          <Button
+            kind="quiet"
+            onClick={() => {
+              trackDialog('sign_in_again', 'cancel');
+              closeBlockDialog();
+            }}
+          >
             {t('Cancel')}
           </Button>
           <ContinueWithChatGPTButton
             disabled={signingIn}
             busy={signingIn}
             onClick={() => {
+              trackDialog('sign_in_again', 'sign_in');
               void signIn({ accountId: status.activeId }).then((r) => {
+                trackDialog('sign_in_again', 'sign_in_result', r ? (r.ok ? 'ok' : r.reason) : 'unavailable');
                 if (r?.ok) closeBlockDialog();
               });
             }}
@@ -129,17 +184,37 @@ export function ChatgptPlanHost(): React.ReactElement | null {
 
   if (blockDialog === 'CHATGPT_REQUEST_REJECTED' && status?.blockedCode === blockDialog) {
     return (
-      <ModalShell title={t('ChatGPT rejected the request')} width={420} onClose={closeBlockDialog} tier="stacked">
+      <ModalShell
+        title={t('ChatGPT rejected the request')}
+        width={420}
+        onClose={() => {
+          trackDialog('request_rejected', 'closed');
+          closeBlockDialog();
+        }}
+        tier="stacked"
+      >
         <p className={styles.body}>
           {t(
             "ChatGPT didn't accept the request Sei sent, so your companion stopped instead of retrying. Try again, or pick another AI option in Playtime.",
           )}
         </p>
         <ModalFooter>
-          <Button kind="quiet" onClick={closeBlockDialog}>
+          <Button
+            kind="quiet"
+            onClick={() => {
+              trackDialog('request_rejected', 'cancel');
+              closeBlockDialog();
+            }}
+          >
             {t('Close')}
           </Button>
-          <Button kind="primary" onClick={() => void clearLimit()}>
+          <Button
+            kind="primary"
+            onClick={() => {
+              trackDialog('request_rejected', 'try_again');
+              void clearLimit();
+            }}
+          >
             {t('Try again')}
           </Button>
         </ModalFooter>

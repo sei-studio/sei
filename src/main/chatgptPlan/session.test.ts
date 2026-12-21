@@ -6,13 +6,23 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { CHATGPT_DYNAMIC_CLIENT_ID, CHATGPT_SCOPES } from '../../shared/chatgptPlan';
-import { REFRESH_MARGIN_MS, USAGE_LIMIT_PROBE_MS, createChatgptSession, parseVault, type AccessToken } from './session';
+import {
+  REFRESH_MARGIN_MS,
+  USAGE_LIMIT_PROBE_MS,
+  chatgptPausedProps,
+  createChatgptSession,
+  parseVault,
+  type AccessToken,
+  type ChatgptPauseEvent,
+} from './session';
 import { createMockAuthServer, memoryVault } from './__fixtures__/mockAuthServer';
 import { answerChatgptTokenRequest, chatgptBotInitSection, pushChatgptTokens, ChatgptSummonError } from './botBridge';
 
 const HOST = 'urn:uuid:11111111-2222-4333-8444-555555555555';
 
-function setup(opts: { clock?: { t: number }; revokeBackoffMs?: number } = {}) {
+function setup(
+  opts: { clock?: { t: number }; revokeBackoffMs?: number; onPause?: (e: ChatgptPauseEvent) => void } = {},
+) {
   const srv = createMockAuthServer({ now: opts.clock ? () => opts.clock!.t : undefined });
   const mem = memoryVault();
   const logs: string[] = [];
@@ -25,6 +35,7 @@ function setup(opts: { clock?: { t: number }; revokeBackoffMs?: number } = {}) {
     now: opts.clock ? () => opts.clock!.t : undefined,
     log: (l) => logs.push(l),
     revokeBackoffMs: opts.revokeBackoffMs ?? 1,
+    onPause: opts.onPause,
   });
   return { srv, mem, session, logs };
 }
@@ -628,5 +639,67 @@ describe('signInFailureDetail (T363 failure log + event)', () => {
     expect(signInFailureDetail('no refresh_token')).toBe('no_refresh_token');
     expect(signInFailureDetail('jwks HTTP 503')).toBe('jwks_HTTP_503');
     expect(signInFailureDetail("EPERM: operation not permitted, rename 'C:\\Users\\x\\a.tmp'")).toBe('other');
+  });
+});
+
+describe('chatgpt_plan_paused (261221)', () => {
+  it('reports each latch transition once, never a repeat of the same latch', async () => {
+    const seen: string[] = [];
+    const { session } = setup({ onPause: (e) => seen.push(e.code) });
+    await session.signIn();
+    session.reportError({ code: 'CHATGPT_USAGE_LIMIT' });
+    session.reportError({ code: 'CHATGPT_USAGE_LIMIT' });
+    session.reportError({ code: 'CHATGPT_AUTH_REJECTED' });
+    session.reportError({ code: 'CHATGPT_AUTH_REJECTED' });
+    // Not a latch: transient codes are not pauses.
+    session.reportError({ code: 'CHATGPT_RATE_LIMITED' });
+    expect(seen).toEqual(['CHATGPT_USAGE_LIMIT', 'CHATGPT_AUTH_REJECTED']);
+  });
+
+  it('a throwing hook never breaks the latch', async () => {
+    const { session } = setup({
+      onPause: () => {
+        throw new Error('boom');
+      },
+    });
+    await session.signIn();
+    session.reportError({ code: 'CHATGPT_USAGE_LIMIT' });
+    expect((await session.status()).usageLimited).toBe(true);
+  });
+
+  it('props: kind, API code token, HTTP status and phase, never message text', () => {
+    const typed = Object.assign(new Error('CHATGPT_USAGE_LIMIT: limit, HTTP 429, usage_limit_exceeded'), {
+      code: 'CHATGPT_USAGE_LIMIT',
+      apiCode: 'usage_limit_exceeded',
+      httpStatus: 429,
+      phase: 'http',
+    });
+    expect(chatgptPausedProps({ code: 'CHATGPT_USAGE_LIMIT', err: typed })).toEqual({
+      kind: 'usage_limit',
+      api_code: 'usage_limit_exceeded',
+      http_status: 429,
+      phase: 'http',
+    });
+    // From the bot: only the code and its message travel; the tokens are found in it.
+    const fromBot = {
+      code: 'CHATGPT_USAGE_LIMIT',
+      message: 'CHATGPT_USAGE_LIMIT: ChatGPT plan usage limit reached, HTTP 429, subscription_sharing_usage_limit_exceeded, player@example.com',
+    };
+    expect(chatgptPausedProps({ code: 'CHATGPT_USAGE_LIMIT', err: fromBot })).toEqual({
+      kind: 'usage_limit',
+      api_code: 'subscription_sharing_usage_limit_exceeded',
+      http_status: 429,
+      phase: null,
+    });
+    expect(chatgptPausedProps({ code: 'CHATGPT_AUTH_REJECTED', err: { code: 'CHATGPT_AUTH_REJECTED' } })).toEqual({
+      kind: 'auth_rejected',
+      api_code: null,
+      http_status: null,
+      phase: null,
+    });
+    // An odd apiCode is not passed through.
+    expect(
+      chatgptPausedProps({ code: 'CHATGPT_REQUEST_REJECTED', err: { apiCode: 'Some Free Text!', httpStatus: 400 } }),
+    ).toMatchObject({ kind: 'request_rejected', api_code: 'other', http_status: 400 });
   });
 });

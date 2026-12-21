@@ -282,6 +282,45 @@ export interface ChatgptSessionDeps {
   revokeBackoffMs?: number;
   /** Pause before the one retry of a transient token-exchange failure (tests: 0). */
   exchangeRetryMs?: number;
+  /**
+   * 261221 (T753): plan use just paused (usage limit) or latched a block,
+   * once per transition (a repeat of the same latch is not reported).
+   * Analytics only (chatgptPausedProps); never throws into reportError.
+   */
+  onPause?: (e: ChatgptPauseEvent) => void;
+}
+
+/** A transition into a paused / blocked plan, for analytics. */
+export interface ChatgptPauseEvent {
+  /** The session code (CHATGPT_USAGE_LIMIT, CHATGPT_AUTH_REJECTED, ...). */
+  code: string;
+  /** The error as reported: may carry apiCode / httpStatus / phase. */
+  err: unknown;
+}
+
+/** OpenAI's API error codes are short snake_case tokens; anything else is 'other'. */
+const API_CODE_RE = /\b(subscription_sharing_[a-z_]{1,48}|usage_limit_exceeded|chatpass_v2_[a-z_]{1,48}|rate_limit_exceeded)\b/;
+
+/**
+ * Shape-only props for `chatgpt_plan_paused`: the pause kind, OpenAI's API
+ * error code token when one is known (from the typed error, else found in
+ * its message), the HTTP status and where it failed. Never message text.
+ */
+export function chatgptPausedProps(e: ChatgptPauseEvent): Record<string, string | number | null> {
+  const err = (e.err ?? {}) as { apiCode?: unknown; httpStatus?: unknown; phase?: unknown; message?: unknown };
+  const message = typeof err.message === 'string' ? err.message : '';
+  let apiCode: string | null = null;
+  if (typeof err.apiCode === 'string') apiCode = /^[a-z0-9_]{1,64}$/.test(err.apiCode) ? err.apiCode : 'other';
+  else apiCode = API_CODE_RE.exec(message)?.[1] ?? null;
+  const status =
+    typeof err.httpStatus === 'number' ? err.httpStatus : Number(/\bHTTP (\d{3})\b/.exec(message)?.[1]) || null;
+  const phase = typeof err.phase === 'string' && /^[a-z_]{1,24}$/.test(err.phase) ? err.phase : null;
+  return {
+    kind: e.code.replace(/^CHATGPT_/, '').toLowerCase(),
+    api_code: apiCode,
+    http_status: status,
+    phase,
+  };
 }
 
 /** How long sign-out waits for a refresh already on the wire. */
@@ -1118,13 +1157,23 @@ export function createChatgptSession(deps: ChatgptSessionDeps): ChatgptSession {
         usageLimitedAccount = id;
         usageLimitedUntil = now() + USAGE_LIMIT_PROBE_MS;
         log('[chatgpt] usage limit reached; plan requests paused');
+        notePause(code, err);
         void emitStatus();
       }
     } else if (typeof code === 'string' && LATCHED_BLOCKS.has(code)) {
       if (!blocked || blocked.code !== code || blocked.accountId !== id) {
         blocked = { code, accountId: id };
+        notePause(code, err);
         void emitStatus();
       }
+    }
+  }
+
+  function notePause(code: string, err: unknown): void {
+    try {
+      deps.onPause?.({ code, err });
+    } catch {
+      /* analytics only */
     }
   }
 

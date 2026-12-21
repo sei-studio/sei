@@ -1978,7 +1978,9 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       // credits path so the body leaves even if the bot's own exit stalls.
       if (data.type === 'error' && typeof data.error === 'string' && data.error.startsWith('CHATGPT_')) {
         logger.warn(`[sei/sup] ChatGPT plan stopped the session: ${data.error}`);
-        try { chatgptSession().reportError({ code: data.error }); } catch { /* best-effort */ }
+        // The message carries the HTTP status and OpenAI's error code token,
+        // which chatgpt_plan_paused reads (shape only, never the text).
+        try { chatgptSession().reportError({ code: data.error, message: typeof data.message === 'string' ? data.message : undefined }); } catch { /* best-effort */ }
         void _stop(characterId, STOP_TIMEOUT_MS);
       }
       // 261130 world wait: the live session's world closed (the player quit
