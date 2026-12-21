@@ -3,6 +3,7 @@ import {
   DEVICE_VOICE_RETRY_MS,
   createDeviceVoice,
   deviceVoiceNeed,
+  engineAfterElevenKeySaved,
   fastPackFor,
   packDownloadErrorClass,
   type DeviceVoiceDeps,
@@ -79,9 +80,54 @@ describe('deviceVoiceNeed', () => {
     expect(deviceVoiceNeed({ ...local, localModel: 'fish' }, [])).toMatchObject({ needed: true });
   });
 
-  it('fastPackFor: Chinese gets the Chinese pack, every other language English', () => {
+  it('fastPackFor: only English and Chinese have a Fast voice', () => {
     expect(fastPackFor('zh')).toBe('tts-zh');
-    expect(fastPackFor('ja')).toBe('tts-en');
+    expect(fastPackFor('en')).toBe('tts-en');
+    for (const lang of ['ja', 'ko', 'fr', 'es', 'ru', 'pt-BR', 'it']) expect(fastPackFor(lang)).toBeNull();
+  });
+
+  it('a language no Fast voice speaks: no download, no engine default, an honest reason', () => {
+    const unsupported = { needed: false, reason: 'unsupported_language', engineDefault: false };
+    for (const language of ['ja', 'ru', 'es', 'pt-BR', 'it', 'ko', 'fr']) {
+      expect(deviceVoiceNeed({ ...chatgptNoKey, language }, [])).toEqual(unsupported);
+      expect(deviceVoiceNeed({ ...chatgptNoKey, language, ttsEngine: 'local' }, [])).toEqual(unsupported);
+      expect(deviceVoiceNeed({ ...chatgptNoKey, language, ttsEngine: 'elevenlabs' }, [])).toEqual(unsupported);
+    }
+    // An ElevenLabs key or the cloud still win; a Fast pack already on disk
+    // keeps speaking as before but never becomes the default.
+    expect(deviceVoiceNeed({ ...chatgptNoKey, language: 'ja', elevenKey: true }, [])).toMatchObject({ reason: 'own_key' });
+    expect(deviceVoiceNeed({ ...chatgptNoKey, language: 'ja', backend: 'cloud-proxy' }, [])).toMatchObject({
+      reason: 'cloud',
+    });
+    expect(deviceVoiceNeed({ ...chatgptNoKey, language: 'ja' }, ['tts-en'])).toEqual({
+      needed: false,
+      reason: 'ready',
+      engineDefault: false,
+    });
+    expect(deviceVoiceNeed({ ...chatgptNoKey, language: 'ja', ttsEngine: 'local' }, ['tts-en'])).toMatchObject({
+      reason: 'ready',
+    });
+  });
+});
+
+describe('engineAfterElevenKeySaved', () => {
+  it("a key saved over the on-device default (tts_engine_auto) switches to ElevenLabs and drops the mark", () => {
+    expect(engineAfterElevenKeySaved({ tts_engine: 'local', tts_engine_auto: true, chat_language: 'en' })).toEqual({
+      tts_engine: 'elevenlabs',
+      chat_language: 'en',
+    });
+  });
+
+  it('an engine the player picked is left alone', () => {
+    for (const c of [
+      { tts_engine: 'local' },
+      { tts_engine: 'local', tts_engine_auto: false },
+      { tts_engine: 'elevenlabs' },
+      { tts_engine: 'sei', tts_engine_auto: true },
+      {},
+    ]) {
+      expect(engineAfterElevenKeySaved(c)).toBe(c);
+    }
   });
 });
 
@@ -216,6 +262,23 @@ describe('createDeviceVoice', () => {
       started: false,
     });
     expect(h.deps.download).not.toHaveBeenCalled();
+  });
+
+  it('unsupported language: nothing starts, no engine change, no analytics', async () => {
+    const h = harness({ language: 'ja' });
+    expect(await h.dv.ensure('call')).toEqual({ state: 'not_needed', reason: 'unsupported_language' });
+    expect(await h.dv.status({ assumeLocal: true })).toEqual({ state: 'not_needed', reason: 'unsupported_language' });
+    expect(h.deps.download).not.toHaveBeenCalled();
+    expect(h.deps.setEngineDefault).not.toHaveBeenCalled();
+    expect(h.deps.capture).not.toHaveBeenCalled();
+  });
+
+  it("the companion's id reaches readSetup (her spoken language decides)", async () => {
+    const h = harness();
+    await h.dv.ensure('read_aloud', { characterId: 'sui' });
+    await h.dv.status({ characterId: 'lyra' });
+    expect(h.deps.readSetup).toHaveBeenCalledWith({ assumeLocal: false, characterId: 'sui' });
+    expect(h.deps.readSetup).toHaveBeenCalledWith({ assumeLocal: false, characterId: 'lyra' });
   });
 
   it('own key or cloud: no download and no engine change', async () => {

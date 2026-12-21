@@ -26,7 +26,9 @@ export type DeviceVoiceNotNeeded =
   /** The user's own ElevenLabs key (or Fish Audio key) speaks. */
   | 'own_key'
   /** An on-device voice pack is already on disk. */
-  | 'ready';
+  | 'ready'
+  /** No free on-device voice speaks this language yet (only en and zh). */
+  | 'unsupported_language';
 
 export type DeviceVoiceStatus =
   | { state: 'not_needed'; reason: DeviceVoiceNotNeeded }

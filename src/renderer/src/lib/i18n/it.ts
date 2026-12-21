@@ -2461,5 +2461,9 @@ export const IT: Record<string, string> = {
   "[downloading a free on-device voice, replies show as text until it is ready]": "[download di una voce gratuita sul dispositivo, le risposte appaiono come testo finché non è pronta]",
   "[downloading a free on-device voice, replies will be read aloud once it is ready]": "[download di una voce gratuita sul dispositivo, le risposte verranno lette ad alta voce quando sarà pronta]",
   "[the free on-device voice couldn't download, check your connection]": "[impossibile scaricare la voce gratuita sul dispositivo, controlla la connessione]",
+  "[the free on-device voice couldn't download, not enough disk space]": "[impossibile scaricare la voce gratuita sul dispositivo, spazio su disco insufficiente]",
+  "[the free on-device voice couldn't be saved to disk]": "[impossibile salvare su disco la voce gratuita sul dispositivo]",
+  "[the free on-device voice couldn't download, try again later]": "[impossibile scaricare la voce gratuita sul dispositivo, riprova più tardi]",
+  "[there's no free on-device voice for this language yet, add an ElevenLabs key in Playtime]": "[non c'è ancora una voce gratuita sul dispositivo per questa lingua, aggiungi una chiave ElevenLabs in Playtime]",
   "[on-device voice ready]": "[voce sul dispositivo pronta]",
 };

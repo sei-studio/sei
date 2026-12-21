@@ -277,7 +277,7 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
     sei.track('chat_broadcast_toggled', { on });
     // 261221 (T753): no voice set up yet → fetch the free on-device voice now
     // (main decides; nothing starts for a cloud or own-key setup).
-    if (on) void readAloudDeviceVoice();
+    if (on) void readAloudDeviceVoice(undefined, characterId);
     void sei
       .getConfig()
       .then((cfg) => sei.saveConfig({ ...cfg, chat_read_aloud: on }))

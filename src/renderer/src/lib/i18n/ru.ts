@@ -2662,5 +2662,9 @@ export const RU: Record<string, string> = {
   "[downloading a free on-device voice, replies show as text until it is ready]": "[скачивается бесплатный голос на устройстве, пока он не готов, ответы показываются текстом]",
   "[downloading a free on-device voice, replies will be read aloud once it is ready]": "[скачивается бесплатный голос на устройстве, когда он будет готов, ответы будут зачитываться вслух]",
   "[the free on-device voice couldn't download, check your connection]": "[не удалось скачать бесплатный голос на устройстве, проверьте подключение]",
+  "[the free on-device voice couldn't download, not enough disk space]": "[не удалось скачать бесплатный голос на устройстве, не хватает места на диске]",
+  "[the free on-device voice couldn't be saved to disk]": "[не удалось сохранить бесплатный голос на устройстве на диск]",
+  "[the free on-device voice couldn't download, try again later]": "[не удалось скачать бесплатный голос на устройстве, попробуйте позже]",
+  "[there's no free on-device voice for this language yet, add an ElevenLabs key in Playtime]": "[для этого языка пока нет бесплатного голоса на устройстве, добавьте ключ ElevenLabs в Playtime]",
   "[on-device voice ready]": "[голос на устройстве готов]",
 };

@@ -2662,5 +2662,9 @@ export const JA: Record<string, string> = {
   "[downloading a free on-device voice, replies show as text until it is ready]": "[無料のデバイス内ボイスをダウンロード中。準備ができるまで返事は文字で表示されます]",
   "[downloading a free on-device voice, replies will be read aloud once it is ready]": "[無料のデバイス内ボイスをダウンロード中。準備ができたら返事を読み上げます]",
   "[the free on-device voice couldn't download, check your connection]": "[無料のデバイス内ボイスをダウンロードできませんでした。接続を確認してください]",
+  "[the free on-device voice couldn't download, not enough disk space]": "[無料のデバイス内ボイスをダウンロードできませんでした。ディスクの空き容量が足りません]",
+  "[the free on-device voice couldn't be saved to disk]": "[無料のデバイス内ボイスをディスクに保存できませんでした]",
+  "[the free on-device voice couldn't download, try again later]": "[無料のデバイス内ボイスをダウンロードできませんでした。しばらくしてからもう一度お試しください]",
+  "[there's no free on-device voice for this language yet, add an ElevenLabs key in Playtime]": "[この言語の無料デバイス内ボイスはまだありません。PlaytimeでElevenLabsキーを追加できます]",
   "[on-device voice ready]": "[デバイス内ボイスの準備ができました]",
 };

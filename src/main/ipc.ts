@@ -2213,18 +2213,25 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   });
   // 261221 (T753): the free on-device voice for a key-less local setup.
   ipcMain.handle(IpcChannel.voice.deviceVoiceStatus, async (_event, argsRaw: unknown) => {
-    const args = z.object({ assumeLocal: z.boolean().optional() }).parse(argsRaw ?? {});
+    const args = z
+      .object({ assumeLocal: z.boolean().optional(), characterId: z.string().min(1).max(64).optional() })
+      .parse(argsRaw ?? {});
     await wireSpeechPush();
     const { deviceVoice, wireDeviceVoicePacks } = await import('./voice/deviceVoice');
     await wireDeviceVoicePacks();
     return await deviceVoice().status(args);
   });
   ipcMain.handle(IpcChannel.voice.deviceVoiceEnsure, async (_event, argsRaw: unknown) => {
-    const args = z.object({ trigger: z.enum(DEVICE_VOICE_TRIGGERS as [DeviceVoiceTrigger, ...DeviceVoiceTrigger[]]) }).parse(argsRaw);
+    const args = z
+      .object({
+        trigger: z.enum(DEVICE_VOICE_TRIGGERS as [DeviceVoiceTrigger, ...DeviceVoiceTrigger[]]),
+        characterId: z.string().min(1).max(64).optional(),
+      })
+      .parse(argsRaw);
     await wireSpeechPush();
     const { deviceVoice, wireDeviceVoicePacks } = await import('./voice/deviceVoice');
     await wireDeviceVoicePacks();
-    return await deviceVoice().ensure(args.trigger);
+    return await deviceVoice().ensure(args.trigger, { characterId: args.characterId });
   });
   ipcMain.handle(IpcChannel.voice.chatReadAloudRoute, async (_event, argsRaw: unknown) => {
     const args = z.object({ characterId: IdSchema, wanted: z.boolean().optional() }).parse(argsRaw);
@@ -3185,6 +3192,11 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     // key after fixing the ElevenLabs account retries at once.
     const { clearOwnKeyFailures } = await import('./voice/tts');
     clearOwnKeyFailures();
+    // 261221 (T753): a key saved over main's on-device default speaks now.
+    if (args.key !== null) {
+      const { releaseDeviceVoiceDefault } = await import('./voice/deviceVoice');
+      await releaseDeviceVoiceDefault().catch(() => undefined);
+    }
   });
 
   ipcMain.handle(IpcChannel.voice.elevenKeyStatus, async (): Promise<{ present: boolean }> => {

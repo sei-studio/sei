@@ -936,6 +936,7 @@ export const MAIN_OWNED_KEYS: readonly (keyof UserConfig)[] = [
   'spend_alert_fired_month', // usage/llmUsageLedger.ts
   'spend_alert_fired_usd', // usage/llmUsageLedger.ts
   'schema_version', // configStore itself, on every write
+  'tts_engine_auto', // voice/deviceVoice.ts (cleared by a player voice pick)
 ];
 
 /**
@@ -955,8 +956,19 @@ export async function saveConfigFromRenderer(config: UserConfig): Promise<void> 
     if ('avatar_prefs' in incoming) {
       next.avatar_prefs = keepMainAvatarPicks(current.avatar_prefs, incoming.avatar_prefs as UserConfig['avatar_prefs']);
     }
+    // 261221 (T753): a voice pick the player made ends main's on-device default.
+    if (playerPickedVoice(current, next)) delete next.tts_engine_auto;
     return next as UserConfig;
   });
+}
+
+/**
+ * 261221 (T753): did this renderer save change who speaks (tts_engine or
+ * local_tts_model)? Then the voice is the player's pick, no longer main's
+ * on-device default (tts_engine_auto).
+ */
+export function playerPickedVoice(disk: UserConfig, next: Record<string, unknown>): boolean {
+  return next.tts_engine !== disk.tts_engine || next.local_tts_model !== disk.local_tts_model;
 }
 
 /**

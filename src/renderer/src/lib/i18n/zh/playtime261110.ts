@@ -55,5 +55,9 @@ export const ZH_PLAYTIME_261110: Record<string, string> = {
   "[downloading a free on-device voice, replies show as text until it is ready]": "[正在下载免费的本机语音，准备好之前回复会以文字显示]",
   "[downloading a free on-device voice, replies will be read aloud once it is ready]": "[正在下载免费的本机语音，准备好后就会朗读回复]",
   "[the free on-device voice couldn't download, check your connection]": "[免费的本机语音下载失败，请检查网络连接]",
+  "[the free on-device voice couldn't download, not enough disk space]": "[免费的本机语音下载失败，磁盘空间不足]",
+  "[the free on-device voice couldn't be saved to disk]": "[免费的本机语音无法保存到磁盘]",
+  "[the free on-device voice couldn't download, try again later]": "[免费的本机语音下载失败，请稍后再试]",
+  "[there's no free on-device voice for this language yet, add an ElevenLabs key in Playtime]": "[这个语言还没有免费的本机语音，可以在 Playtime 里添加 ElevenLabs 密钥]",
   "[on-device voice ready]": "[本机语音已就绪]",
 };

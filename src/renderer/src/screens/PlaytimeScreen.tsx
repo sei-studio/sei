@@ -165,7 +165,14 @@ export function PlaytimeScreen(): React.ReactElement {
         // 261221 (T753): off the cloud with no voice of their own → the free
         // on-device voice starts downloading now (main decides; the confirm
         // modal said so). Fire and forget: progress shows in the Voice panel.
-        if (target !== 'sei') void sei.voiceDeviceVoiceEnsure?.({ trigger: 'switch' }).catch(() => undefined);
+        // The config is read again once ensure returns, since ensure is what
+        // sets tts_engine 'local' (the reload above ran before it).
+        if (target !== 'sei') {
+          void sei
+            .voiceDeviceVoiceEnsure?.({ trigger: 'switch' })
+            .then(() => reloadCfg())
+            .catch(() => undefined);
+        }
         setError(null);
         setTab(target);
       } catch (err) {

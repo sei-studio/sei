@@ -30,7 +30,9 @@ export interface DeviceVoiceSetup {
   /** UserConfig.tts_engine as stored (undefined = never chosen). */
   ttsEngine: 'elevenlabs' | 'local' | 'sei' | undefined;
   localModel: LocalTtsModel;
-  /** The player's language (userChatLanguage). */
+  /** The language the voice would speak: the companion's
+   * (companionLanguageFor) when one is named, else the player's
+   * (userChatLanguage: chat_language heard on calls, else the UI language). */
   language: string;
   /** An ElevenLabs key resolves (stored key, or the dev env key). */
   elevenKey: boolean;
@@ -42,9 +44,15 @@ export type DeviceVoiceNeed =
   | { needed: false; reason: DeviceVoiceNotNeeded; engineDefault: boolean }
   | { needed: true; packId: SpeechPackId; engineDefault: boolean };
 
-/** The Fast pack that fits a language (speech/localVoice.ts localVoiceFor). */
-export function fastPackFor(language: string): SpeechPackId {
-  return language === 'zh' ? 'tts-zh' : 'tts-en';
+/**
+ * The Fast pack that speaks a language, or null when none does: the Fast
+ * voices are English and Chinese only (speech/localVoice.ts localVoiceFor),
+ * and an English voice reading Japanese or Cyrillic text is not a voice.
+ */
+export function fastPackFor(language: string): SpeechPackId | null {
+  if (language === 'zh') return 'tts-zh';
+  if (language === 'en') return 'tts-en';
+  return null;
 }
 
 const FAST_PACKS: readonly SpeechPackId[] = ['tts-en', 'tts-zh'];
@@ -62,6 +70,10 @@ const FAST_PACKS: readonly SpeechPackId[] = ['tts-en', 'tts-zh'];
  *   local   | elevenlabs/sei/- | none      | Fast  | not_needed ready (tts.ts falls back)
  *   local   | elevenlabs/sei/- | none      | none  | needed
  *
+ * A language no Fast pack speaks (ja, ko, fr, es, ru, pt-BR, it): never a
+ * download and never the engine default; 'unsupported_language' unless a
+ * Fast pack is already on disk (it keeps speaking as it did before).
+ *
  * Kokoro alone does not count as ready on the unconfigured route (the
  * fallback speaks with Fast packs only), nor for a Fast pick. A Kokoro pick
  * with its pack on disk is ready. engineDefault: key-less and never chosen.
@@ -70,16 +82,21 @@ export function deviceVoiceNeed(setup: DeviceVoiceSetup, readyPacks: readonly Sp
   if (setup.backend !== 'local') return { needed: false, reason: 'cloud', engineDefault: false };
   const fastReady = readyPacks.some((p) => FAST_PACKS.includes(p));
   const pack = fastPackFor(setup.language);
+  const unsupported = { needed: false, reason: 'unsupported_language', engineDefault: false } as const;
   if (setup.ttsEngine === 'local') {
     if (setup.localModel === 'fish' && setup.fishKey) return { needed: false, reason: 'own_key', engineDefault: false };
     if (fastReady || (setup.localModel === 'kokoro' && readyPacks.includes('tts-kokoro'))) {
       return { needed: false, reason: 'ready', engineDefault: false };
     }
+    if (!pack) return unsupported;
     return { needed: true, packId: pack, engineDefault: false };
   }
   // 'sei' reads as the ElevenLabs engine while Sei voices for ChatGPT are off
   // (shared/ttsEngine.ts seiVoicesActive), so it is handled the same way.
   if (setup.elevenKey) return { needed: false, reason: 'own_key', engineDefault: false };
+  // A Fast pack already on disk keeps speaking as before (tts.ts fallback);
+  // it is just never made the default for a language it does not speak.
+  if (!pack) return fastReady ? { needed: false, reason: 'ready', engineDefault: false } : unsupported;
   const engineDefault = setup.ttsEngine === undefined;
   if (fastReady) return { needed: false, reason: 'ready', engineDefault };
   return { needed: true, packId: pack, engineDefault };
@@ -101,14 +118,14 @@ export function packDownloadErrorClass(err: unknown): string {
 }
 
 export interface DeviceVoiceDeps {
-  readSetup(opts: { assumeLocal: boolean }): Promise<DeviceVoiceSetup>;
+  readSetup(opts: { assumeLocal: boolean; characterId?: string }): Promise<DeviceVoiceSetup>;
   /** TTS packs on disk. */
   readyPacks(): Promise<SpeechPackId[]>;
   /** Live pack state (a download Playtime started counts). */
   packState(id: SpeechPackId): { state: 'absent' | 'downloading' | 'ready'; pct?: number } | null;
   packBytes(id: SpeechPackId): number;
   download(id: SpeechPackId): Promise<void>;
-  /** Set tts_engine 'local' when it is still unset. */
+  /** Set tts_engine 'local' (marked tts_engine_auto) when it is still unset. */
   setEngineDefault(): Promise<void>;
   capture(event: string, props: Record<string, unknown>): void;
   now(): number;
@@ -120,9 +137,10 @@ export const DEVICE_VOICE_RETRY_MS = 60_000;
 export interface DeviceVoice {
   /** The current answer without starting anything. `assumeLocal`: as if the
    * backend were already local (the switch confirm, before the switch). */
-  status(opts?: { assumeLocal?: boolean }): Promise<DeviceVoiceStatus>;
-  /** Start the download when one is needed (single-flight per pack). */
-  ensure(trigger: DeviceVoiceTrigger): Promise<DeviceVoiceStatus>;
+  status(opts?: { assumeLocal?: boolean; characterId?: string }): Promise<DeviceVoiceStatus>;
+  /** Start the download when one is needed (single-flight per pack).
+   * `characterId`: the companion who will speak (her language decides). */
+  ensure(trigger: DeviceVoiceTrigger, opts?: { characterId?: string }): Promise<DeviceVoiceStatus>;
 }
 
 export function createDeviceVoice(deps: DeviceVoiceDeps): DeviceVoice {
@@ -130,8 +148,8 @@ export function createDeviceVoice(deps: DeviceVoiceDeps): DeviceVoice {
   const jobs = new Map<SpeechPackId, Promise<void>>();
   let attempts = 0;
 
-  const decide = async (assumeLocal: boolean): Promise<DeviceVoiceNeed> =>
-    deviceVoiceNeed(await deps.readSetup({ assumeLocal }), await deps.readyPacks());
+  const decide = async (assumeLocal: boolean, characterId?: string): Promise<DeviceVoiceNeed> =>
+    deviceVoiceNeed(await deps.readSetup({ assumeLocal, characterId }), await deps.readyPacks());
 
   const current = (packId: SpeechPackId): DeviceVoiceStatus | null => {
     const bytes = deps.packBytes(packId);
@@ -148,13 +166,13 @@ export function createDeviceVoice(deps: DeviceVoiceDeps): DeviceVoice {
 
   return {
     async status(opts = {}) {
-      const need = await decide(opts.assumeLocal === true);
+      const need = await decide(opts.assumeLocal === true, opts.characterId);
       if (!need.needed) return { state: 'not_needed', reason: need.reason };
       return current(need.packId) ?? { state: 'needed', packId: need.packId, bytes: deps.packBytes(need.packId) };
     },
 
-    async ensure(trigger) {
-      const need = await decide(false);
+    async ensure(trigger, opts = {}) {
+      const need = await decide(false, opts.characterId);
       if (need.engineDefault) await deps.setEngineDefault().catch(() => {});
       if (!need.needed) return { state: 'not_needed', reason: need.reason };
       const { packId } = need;
@@ -197,7 +215,7 @@ let singleton: DeviceVoice | null = null;
  * the boot graph free of the speech stack). */
 export function deviceVoice(): DeviceVoice {
   singleton ??= createDeviceVoice({
-    async readSetup({ assumeLocal }) {
+    async readSetup({ assumeLocal, characterId }) {
       const { loadConfig } = await import('../configStore');
       const { getAiBackendKind } = await import('../apiKeyStore');
       const { hasElevenLabsKey } = await import('./elevenLabsKeyStore');
@@ -205,12 +223,23 @@ export function deviceVoice(): DeviceVoice {
       const { localTtsModel } = await import('../../shared/ttsEngine');
       const { userChatLanguage } = await import('../../shared/chatLanguage');
       const cfg = await loadConfig().catch(() => null);
+      let language: string = cfg ? userChatLanguage(cfg) : 'en';
+      if (characterId) {
+        try {
+          const { getCharacter } = await import('../characterStore');
+          const { companionLanguageFor } = await import('../companionLanguage');
+          const character = await getCharacter(characterId);
+          if (character) language = companionLanguageFor(character, cfg).language;
+        } catch {
+          /* the player's language */
+        }
+      }
       const backend = assumeLocal ? 'local' : await getAiBackendKind().catch(() => null);
       return {
         backend,
         ttsEngine: cfg?.tts_engine,
         localModel: localTtsModel(cfg),
-        language: cfg ? userChatLanguage(cfg) : 'en',
+        language,
         elevenKey: !!process.env.SEI_TTS_DEV_KEY || (await hasElevenLabsKey().catch(() => false)),
         fishKey: await hasFishKey().catch(() => false),
       };
@@ -231,7 +260,7 @@ export function deviceVoice(): DeviceVoice {
     },
     async setEngineDefault() {
       const { updateConfig } = await import('../configStore');
-      await updateConfig((c) => (c.tts_engine === undefined ? { ...c, tts_engine: 'local' } : c));
+      await updateConfig((c) => (c.tts_engine === undefined ? { ...c, tts_engine: 'local', tts_engine_auto: true } : c));
     },
     capture(event, props) {
       void import('../lazyAnalytics')
@@ -260,4 +289,22 @@ export async function wireDeviceVoicePacks(): Promise<void> {
 export function _resetDeviceVoiceForTests(): void {
   singleton = null;
   livePackStates = null;
+}
+
+/**
+ * 261221 (T753): a saved ElevenLabs key takes the voice back from main's
+ * on-device default (tts_engine_auto), so an own-key user who adds a key
+ * later (onboarding, Playtime, the cloud tab's Advanced row) hears it. A
+ * tts_engine the player picked is never touched. Pure.
+ */
+export function engineAfterElevenKeySaved<C extends { tts_engine?: string; tts_engine_auto?: boolean }>(c: C): C {
+  if (!c.tts_engine_auto || c.tts_engine !== 'local') return c;
+  const { tts_engine_auto: _auto, ...rest } = c;
+  return { ...rest, tts_engine: 'elevenlabs' } as C;
+}
+
+/** Applies engineAfterElevenKeySaved to the active profile's config. */
+export async function releaseDeviceVoiceDefault(): Promise<void> {
+  const { updateConfig } = await import('../configStore');
+  await updateConfig((c) => engineAfterElevenKeySaved(c));
 }

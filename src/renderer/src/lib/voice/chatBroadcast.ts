@@ -133,7 +133,8 @@ export interface BroadcastDeps {
   speaker: BroadcastSpeaker;
   isCallActive(characterId: string): boolean;
   /** A line failed and no notice was shown since the toggle went on. */
-  onNotice(cls: BroadcastErrorClass, error: string, provider: BroadcastProvider): void;
+  /** `characterId`: whose line failed (her language picks the on-device voice). */
+  onNotice(cls: BroadcastErrorClass, error: string, provider: BroadcastProvider, characterId: string): void;
   track(event: string, props: Record<string, string | number | boolean | null>): void;
 }
 
@@ -217,7 +218,7 @@ export function createChatBroadcast(deps: BroadcastDeps): ChatBroadcast {
           if (cls === 'cloud_blocked') return;
           if (!noticeShown) {
             noticeShown = true;
-            deps.onNotice(cls, outcome.error, outcome.provider);
+            deps.onNotice(cls, outcome.error, outcome.provider, characterId);
           }
         },
       );

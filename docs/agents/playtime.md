@@ -164,19 +164,45 @@ and the existing fallback in `main/voice/tts.ts` (`tryLocalFallbackClip`)
 speaks with it. Sei's cloud voices are never used for these setups
 (`SEI_VOICES_FOR_CHATGPT_ENABLED` stays false).
 
+Only English and Chinese have a Fast voice. For any other spoken language
+(the companion's, `companionLanguageFor`, when a call or read-aloud names her;
+else the player's, `userChatLanguage`) nothing downloads and the engine is
+not changed: status is `not_needed` / `unsupported_language`, the switch
+modal says nothing, and the call (on her first unvoiced line) and read-aloud
+show "[there's no free on-device voice for this language yet, add an
+ElevenLabs key in Playtime]". A Fast pack already on disk keeps speaking as
+before (tts.ts fallback) but is never made the default.
+
 - Decision: `main/voice/deviceVoice.ts` (`deviceVoiceNeed`, pure, table in the
   doc comment; `createDeviceVoice` status / ensure, single-flight, 60 s retry
   hold after a failure). Contract: `shared/deviceVoice.ts`. IPC:
-  `voice:device-voice-status {assumeLocal?}`, `voice:device-voice-ensure {trigger}`.
+  `voice:device-voice-status {assumeLocal?, characterId?}`,
+  `voice:device-voice-ensure {trigger, characterId?}`.
 - A key-less user who never chose a voice source (`tts_engine` unset) gets
-  `tts_engine: 'local'`, so the Voice panel shows On this device with the
-  download row.
+  `tts_engine: 'local'` plus `tts_engine_auto: true` (main-owned). Playtime's
+  `applySwitch` reads the config again once ensure returns, so the Voice
+  panel shows On this device; a screen opened earlier shows it on its next
+  config read.
+- `tts_engine_auto` marks the engine as main's default, not the player's. A
+  saved ElevenLabs key (`voice:eleven-key-set` from Playtime, onboarding or
+  the cloud tab's Advanced row; main only checks it is non-empty, there is no
+  validation call) switches an auto-set 'local' to 'elevenlabs'
+  (`engineAfterElevenKeySaved`). A renderer save that changes `tts_engine` or
+  `local_tts_model` is the player's pick and clears the mark
+  (`configStore.playerPickedVoice`), so that engine is never touched.
 - Triggers: the switch (confirm modal line "A free on-device voice ({mb} MB)
   downloads too, so they can talk.", then `applySwitch` starts it), a call
   start (`useVoiceStore`, notice while it downloads; not-configured /
   pack-missing notices are held back meanwhile; lines show as text), Read
   replies aloud (toggle on, and a not-configured / pack-missing line).
   Renderer side: `lib/voice/deviceVoice.ts`.
+- Failure lines follow main's error class (pushed failures read it back with
+  `voice:device-voice-status`, kept 60 s): network / stall / http_* say check
+  your connection, disk_full not enough disk space, disk_permission couldn't
+  be saved to disk, the rest try again later. No pack-state push for 90 s
+  (180 s after 100%, the unpack sends none) ends the renderer's wait as a
+  `stall`: the downloading notice is replaced by the failure line. Main's
+  download itself is not cancelled.
 - The bzip2 decode is async per block (`speech/bzip2.ts` `bunzip2Async`), so
   a download mid-call no longer holds main's event loop (it held it for
   about 50 s for the English pack before).
@@ -202,8 +228,8 @@ All through `sei.track`; `main/analytics.ts` files them under the `credits` surf
 | `fish_key_saved` / `fish_key_removed` | `surface` (`cloud` / `mykeys`), `replaced` | the Fish Audio key row |
 | `voice_fish_cloud_spoke` | `stage` (`clip` / `stream`) | main: first cloud line Fish spoke this run |
 | `voice_fish_cloud_failed` | `reason` (FishFailureReason), `stage` | main: a cloud Fish line fell back to Sei voices (once per class per run) |
-| `device_voice_setup` | `stage` (`offered` / `started` / `completed` / `failed`), `trigger` (`switch` / `call` / `read_aloud`), `pack`, `size_mb`, `ms` (completed / failed), `error_class` (failed: `http_4xx` / `http_5xx` / `size_mismatch` / `corrupt` / `disk_full` / `disk_permission` / `stall` / `network` / `other`), `attempt` (this run), `via` (offered only) | the free on-device voice (renderer: offered in the switch confirm; main: the rest) |
-| `voice_call_ended` (added props) | `voice_route` (`device` / `elevenlabs` / `fish` / `sei_cloud` / `none`: what voiced the most lines), `voice_lines`, `voice_lines_failed`, `voice_fail_class` | main: which voice spoke the call (`main/voice/callVoiceRoute.ts`) |
+| `device_voice_setup` | `stage` (`offered` / `started` / `completed` / `failed` / `stalled`: renderer, no push for 90 s), `trigger` (`switch` / `call` / `read_aloud`), `pack`, `size_mb`, `ms` (completed / failed), `error_class` (failed: `http_4xx` / `http_5xx` / `size_mismatch` / `corrupt` / `disk_full` / `disk_permission` / `stall` / `network` / `other`), `attempt` (this run), `via` (offered only) | the free on-device voice (renderer: offered in the switch confirm; main: the rest) |
+| `voice_call_ended` (added props) | `voice_route` (`device` / `elevenlabs` / `fish` / `sei_cloud` / `none`: what voiced the most lines; a line counts when main synthesized it, not when it played), `voice_lines`, `voice_lines_failed`, `voice_fail_class` | main: which voice spoke the call (`main/voice/callVoiceRoute.ts`) |
 | `chatgpt_plan_paused` | `kind` (`usage_limit` / `auth_rejected` / `request_rejected` / `not_eligible` / `forbidden`), `api_code` (OpenAI's error code token or null), `http_status`, `phase`, `replies_today`, `replies_week` (local ledger) | main: plan use paused or latched a block (once per transition, `chatgptPlan/session.ts` onPause) |
 | `chatgpt_plan_dialog` | `dialog` (`usage_limit` / `sign_in_again` / `request_rejected`), `action` (`shown` / `try_again` / `manage_usage` / `sign_in` / `sign_in_result` / `cancel` / `closed`), `result` (sign_in_result: `ok` or the failure reason) | `ChatgptPlanHost` dialogs |
 | `app_quit` (added prop) | `reason`: `window_closed`, `update_ready_window_closed`, `update`, `system_shutdown`, `os_logoff`, `factory_reset`, `permissions_restart`, `onboarding_close`, `desktop_room_closed`, else `user_quit` | main `captureAppQuit`, reason from `main/quitReason.ts` (first noted wins) |

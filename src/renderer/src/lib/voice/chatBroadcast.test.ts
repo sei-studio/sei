@@ -176,7 +176,7 @@ describe('createChatBroadcast', () => {
     spoken[0].done({ ok: false, error: 'VOICE_NO_CREDITS: out', provider: 'sei_cloud' });
     spoken[1].done({ ok: false, error: 'VOICE_NO_CREDITS: out', provider: 'sei_cloud' });
     expect(onNotice).toHaveBeenCalledTimes(1);
-    expect(onNotice).toHaveBeenCalledWith('no_credits', 'VOICE_NO_CREDITS: out', 'sei_cloud');
+    expect(onNotice).toHaveBeenCalledWith('no_credits', 'VOICE_NO_CREDITS: out', 'sei_cloud', 'sui');
     expect(track).toHaveBeenCalledWith('chat_broadcast_spoken', { provider: 'sei_cloud', ok: false, error_class: 'no_credits' });
     // Turning it off and on again earns one more notice.
     b.setEnabled(false);

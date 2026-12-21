@@ -3030,8 +3030,8 @@ export interface RendererApi {
    * the backend were already local (the switch confirm). Ensure starts the
    * Fast pack download when one is needed.
    */
-  voiceDeviceVoiceStatus(args?: { assumeLocal?: boolean }): Promise<DeviceVoiceStatus>;
-  voiceDeviceVoiceEnsure(args: { trigger: DeviceVoiceTrigger }): Promise<DeviceVoiceStatus>;
+  voiceDeviceVoiceStatus(args?: { assumeLocal?: boolean; characterId?: string }): Promise<DeviceVoiceStatus>;
+  voiceDeviceVoiceEnsure(args: { trigger: DeviceVoiceTrigger; characterId?: string }): Promise<DeviceVoiceStatus>;
   /**
    * Streaming variant (260705): main starts the same synthesis but resolves
    * as soon as the upstream responds, with a stream id; the audio then

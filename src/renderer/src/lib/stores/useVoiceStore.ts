@@ -55,7 +55,13 @@ import type { VoiceTtsNoticePush } from '@shared/ipc';
 import type { FishFailureReason } from '@shared/fishVoices';
 import { createAudioQueue, type AudioQueue, type TtsStreamHandle } from '../voice/audioQueue';
 import { createSentenceTts, sentenceRequests } from '../voice/sentenceTts';
-import { deviceVoiceCallNotice, deviceVoiceOutcomeNotice, requestDeviceVoice } from '../voice/deviceVoice';
+import {
+  deviceVoiceCallNotice,
+  deviceVoiceOutcomeNotice,
+  deviceVoiceUnsupported,
+  deviceVoiceUnsupportedNotice,
+  requestDeviceVoice,
+} from '../voice/deviceVoice';
 import {
   createVoiceFailNoticeGate,
   genericTtsFailureKind,
@@ -467,10 +473,14 @@ let callNoticeUntilSpoken: string | null = null;
  */
 let deviceVoicePendingCall = false;
 let deviceVoiceWaitCancel: (() => void) | null = null;
+/** No free on-device voice speaks the call's language (only en and zh):
+ * a not-configured line says so instead of staying quiet. */
+let deviceVoiceUnsupportedCall = false;
 function stopDeviceVoiceWait(): void {
   deviceVoiceWaitCancel?.();
   deviceVoiceWaitCancel = null;
   deviceVoicePendingCall = false;
+  deviceVoiceUnsupportedCall = false;
 }
 /** The unvoiced lines currently in the caption (see nextUnvoicedRun). */
 let unvoicedRun: UnvoicedRun | null = null;
@@ -1186,6 +1196,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       if (session !== mySession) return;
       // 261221 (T753): the on-device voice is on its way; its notice says so.
       if (deviceVoicePendingCall && /VOICE_NOT_CONFIGURED|VOICE_PACK_MISSING/.test(msg)) return;
+      if (deviceVoiceUnsupportedCall && /VOICE_NOT_CONFIGURED/.test(msg)) {
+        set({ callNotice: deviceVoiceUnsupportedNotice() });
+        return;
+      }
       // 260810: these lines are user-visible (they render in the call caption
       // area), so they go through t(). And a TTS 429 is the burst rate gate,
       // not a daily cap (that cap was retired 260724).
@@ -2479,16 +2493,20 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       stopDeviceVoiceWait();
       if (localTtsCall && !fishTtsCall) {
         let waitEnded = false;
-        void requestDeviceVoice('call', (outcome) => {
-          waitEnded = true;
-          if (session !== mySession) return;
-          deviceVoicePendingCall = false;
-          deviceVoiceWaitCancel = null;
-          const text = deviceVoiceOutcomeNotice(outcome);
-          // 'ready' goes away once she talks again (T730 mechanism).
-          callNoticeUntilSpoken = outcome === 'ready' ? text : null;
-          set({ callNotice: text });
-        }).then((req) => {
+        void requestDeviceVoice(
+          'call',
+          (outcome) => {
+            waitEnded = true;
+            if (session !== mySession) return;
+            deviceVoicePendingCall = false;
+            deviceVoiceWaitCancel = null;
+            const text = deviceVoiceOutcomeNotice(outcome);
+            // 'ready' goes away once she talks again (T730 mechanism).
+            callNoticeUntilSpoken = outcome.kind === 'ready' ? text : null;
+            set({ callNotice: text });
+          },
+          { characterId },
+        ).then((req) => {
           if (session !== mySession) {
             req.cancel();
             return;
@@ -2501,6 +2519,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             deviceVoicePendingCall = true;
             deviceVoiceWaitCancel = req.cancel;
           }
+          // No voice speaks her language: say so now (her greeting may have
+          // failed before this answer came back) and again for a line that
+          // cannot be voiced (surfaceTtsError).
+          deviceVoiceUnsupportedCall = deviceVoiceUnsupported(req.status);
+          if (deviceVoiceUnsupportedCall && !get().callNotice) set({ callNotice: deviceVoiceUnsupportedNotice() });
           if (notice) set({ callNotice: notice });
         });
       }

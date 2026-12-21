@@ -7,6 +7,12 @@
  * apart from a call the device voice spoke. tts.ts reports every call line
  * here (provider main used, or the failure class); main folds the tally into
  * the call's end event. Shape only: route tokens and counts.
+ *
+ * Limitation: a line counts as voiced when main finished synthesizing it, not
+ * when the renderer played it. A clip that was synthesized but then cut off,
+ * superseded or dropped (barge-in, hang-up, a failed audio element) still
+ * counts on its route. Playback lives in the renderer's audio queue, which
+ * main does not see; the counts are an upper bound on what was heard.
  */
 import type { TtsProvider } from '../../shared/ttsEngine';
 

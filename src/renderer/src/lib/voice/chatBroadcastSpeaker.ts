@@ -217,15 +217,19 @@ let readAloudWait: (() => void) | null = null;
  * = the usual notice, used when main says no download is needed or possible.
  * Also used by ChatScreen when the toggle goes on.
  */
-export async function readAloudDeviceVoice(fallback?: () => string): Promise<void> {
+export async function readAloudDeviceVoice(fallback?: () => string, characterId?: string): Promise<void> {
   readAloudWait?.();
   readAloudWait = null;
   let ended = false;
-  const req = await requestDeviceVoice('read_aloud', (outcome) => {
-    ended = true;
-    readAloudWait = null;
-    useUiStore.getState().setChatReadAloudNotice(deviceVoiceOutcomeNotice(outcome));
-  });
+  const req = await requestDeviceVoice(
+    'read_aloud',
+    (outcome) => {
+      ended = true;
+      readAloudWait = null;
+      useUiStore.getState().setChatReadAloudNotice(deviceVoiceOutcomeNotice(outcome));
+    },
+    { characterId },
+  );
   if (ended) return;
   const notice = deviceVoiceReadAloudNotice(req.status);
   if (req.status?.state === 'downloading') readAloudWait = req.cancel;
@@ -238,9 +242,9 @@ export async function readAloudDeviceVoice(fallback?: () => string): Promise<voi
 export const chatBroadcast = createChatBroadcast({
   speaker: createRealSpeaker(),
   isCallActive: (id) => isVoiceCallActive(id),
-  onNotice: (cls, error, provider) => {
+  onNotice: (cls, error, provider, characterId) => {
     if (wantsDeviceVoice(cls, error)) {
-      void readAloudDeviceVoice(() => broadcastNoticeText(cls, error, provider));
+      void readAloudDeviceVoice(() => broadcastNoticeText(cls, error, provider), characterId);
       return;
     }
     useUiStore.getState().setChatReadAloudNotice(broadcastNoticeText(cls, error, provider));

@@ -39,7 +39,9 @@ and game paths.
   docs/agents/playtime.md). Toggle on, and a `not_configured` (not a rejected
   key) or `pack_missing` line (`wantsDeviceVoice`), call
   `readAloudDeviceVoice` in `chatBroadcastSpeaker.ts`: the notice says it is
-  downloading, then "[on-device voice ready]" or that it could not download.
+  downloading, then "[on-device voice ready]" or why it could not download.
+  A spoken language with no free voice (not en / zh) shows the
+  "no free on-device voice for this language yet" line instead.
 - Analytics: `chat_broadcast_toggled {on}`, `chat_broadcast_spoken {provider, ok, error_class}`
   (`provider` is what main used: `TtsProvider` in `shared/ttsEngine.ts`; a cloud refusal
   is `error_class: 'cloud_blocked'`, no notice), `chat_read_aloud_suppressed {reason: 'cloud_tts',
