@@ -65,7 +65,8 @@ vi.mock('../llm/webSearchSettings', () => ({
 }));
 
 import type { ChatDeps } from './chatService';
-import { sendChatMessage } from './chatService';
+import { sendChatMessage, usesLocalOllama } from './chatService';
+import { loadConfig } from '../configStore';
 import { readAll as chatStoreRead } from './chatStore';
 import { clearOllamaContextState } from '../llm/ollamaContext';
 import { NO_TOOLS_MODELS } from '../llm/ollama';
@@ -259,5 +260,54 @@ describe('sendChatMessage on Ollama: the web tool round trip (sei#62)', () => {
     expect(all).not.toContain('private question abc');
     expect(all).not.toContain('secret topic xyz');
     expect(all).not.toContain("today's top story");
+  });
+});
+
+describe('sei#64: the clock rides the tail on a local Ollama turn', () => {
+  it('keeps the system prompt identical across turns minutes apart and stamps only the latest message', async () => {
+    const cfg = vi.mocked(loadConfig);
+    cfg.mockImplementation(async () => ({ preferred_name: 'Player', ai_backend_kind: 'local', provider: 'ollama' }) as never);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-22T10:00:00'));
+      const reqs = ollamaAnswers(body({ content: 'hey' }), body({ content: 'nice' }));
+      await sendChatMessage({ characterId: CHAR, text: 'hi there' }, deps());
+      vi.setSystemTime(new Date('2026-12-22T10:07:00'));
+      await sendChatMessage({ characterId: CHAR, text: 'how was your day' }, deps());
+
+      expect(reqs).toHaveLength(2);
+      const sys = (r: ChatReq) => String(r.messages[0].content);
+      expect(reqs[0].messages[0].role).toBe('system');
+      // Same system text both turns, so Ollama can reuse the cached prefix past it.
+      expect(sys(reqs[1])).toBe(sys(reqs[0]));
+      expect(sys(reqs[0])).toContain('The current date and time is the "now" stamp at the end of the latest message.');
+      expect(sys(reqs[0])).not.toMatch(/The current date and time is \w{3} \d/);
+      const lastUser = (r: ChatReq) => String(r.messages[r.messages.length - 1].content);
+      expect(lastUser(reqs[0])).toMatch(/hi there\n\n\[now: \w{3} 22 Dec 2026, 10:00\]$/);
+      expect(lastUser(reqs[1])).toMatch(/how was your day\n\n\[now: \w{3} 22 Dec 2026, 10:07\]$/);
+      // The earlier turn goes back without its stamp: history stays byte-stable.
+      expect(reqs[1].messages.slice(1, -1).map((m) => String(m.content)).join('\n')).not.toContain('[now:');
+    } finally {
+      vi.useRealTimers();
+      cfg.mockImplementation(async () => ({ preferred_name: 'Player' }) as never);
+    }
+  });
+
+  it('offers quit_game only while she is in a game or waiting to join one', async () => {
+    const reqs = ollamaAnswers(body({ content: 'hey' }), body({ content: 'ok' }));
+    await sendChatMessage({ characterId: CHAR, text: 'hi' }, deps());
+    await sendChatMessage({ characterId: CHAR, text: 'actually never mind' }, { ...deps(), waitingForWorld: () => true });
+    const names = (r: ChatReq) => (r.tools ?? []).map((t) => t.function.name);
+    expect(names(reqs[0])).not.toContain('quit_game');
+    expect(names(reqs[0])).toEqual(expect.arrayContaining(['launch', 'remember', 'search', 'visit']));
+    expect(names(reqs[1])).toContain('quit_game');
+  });
+
+  it('only for a local Ollama backend', () => {
+    expect(usesLocalOllama({ provider: 'ollama' })).toBe(true);
+    expect(usesLocalOllama({ ai_backend_kind: 'local', provider: 'ollama' })).toBe(true);
+    expect(usesLocalOllama({ ai_backend_kind: 'cloud-proxy', provider: 'ollama' })).toBe(false);
+    expect(usesLocalOllama({ ai_backend_kind: 'local', provider: 'anthropic' })).toBe(false);
+    expect(usesLocalOllama({})).toBe(false);
   });
 });
