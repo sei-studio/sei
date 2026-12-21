@@ -842,17 +842,30 @@ end
 
 --- The player to run to while in danger, or nil (run away instead).
 --- `threat` is the nearest hostile, if any.
-function Reflexes.RescueLeader(inst, threat)
+--- The player she follows, when they can help: alive, on land, within
+--- RESCUE_DIST. nil otherwise.
+function Reflexes.HelpfulLeader(inst)
     local sei = inst.sei
     local f = sei ~= nil and sei.follow or nil
     if f == nil or not f:IsValid() or f == inst or f:IsInLimbo() or f:HasTag("playerghost") then return nil end
     if f.components.health ~= nil and f.components.health:IsDead() then return nil end
     if f.GetCurrentPlatform ~= nil and f:GetCurrentPlatform() ~= nil then return nil end
+    if inst:GetDistanceSqToInst(f) > RESCUE_DIST * RESCUE_DIST then return nil end
+    return f
+end
+
+function Reflexes.RescueLeader(inst, threat)
+    local sei = inst.sei
+    local f = Reflexes.HelpfulLeader(inst)
+    if f == nil then return nil end
     local d = math.sqrt(inst:GetDistanceSqToInst(f))
     if d <= RESCUE_BESIDE then sei.rescueBeside = true end
     if d > RESCUE_DIST or d <= (sei.rescueBeside and RESCUE_LEAVE or RESCUE_BESIDE) then return nil end
     -- A threat standing between her and the player: that way runs into it.
-    if threat ~= nil and threat:IsValid() then
+    -- Not for one that outruns her: it is on her whichever way she runs
+    -- (3 hounds kept her running away from the player for 140 units, T767
+    -- fix run 1), so the player is still the place to go.
+    if threat ~= nil and threat:IsValid() and not Reflexes.Outpaces(threat, inst) then
         local bx, _, bz = inst.Transform:GetWorldPosition()
         local lx, _, lz = f.Transform:GetWorldPosition()
         local hx, _, hz = threat.Transform:GetWorldPosition()
@@ -863,6 +876,33 @@ function Reflexes.RescueLeader(inst, threat)
         end
     end
     return f
+end
+
+-- A fight with something that is after HER pulls her toward the player she
+-- follows: past LEASH_FAR she breaks off and runs to them (the monster
+-- follows her, so the fight carries on beside them), and fights again once
+-- within LEASH_NEAR. ChaseAndAttack alone chased a hound around the map, up
+-- to 120 units from the player (T767 fix run 1). A hunt she was sent on (the
+-- target is not after her) is never pulled back.
+local LEASH_FAR = 12
+local LEASH_NEAR = 5
+
+--- The player to fight beside, or nil (fight where she is).
+function Reflexes.FightLeash(inst)
+    local sei = inst.sei
+    if sei == nil then return nil end
+    local c = inst.components.combat
+    local t = c ~= nil and c.target or nil
+    local after = t ~= nil and t:IsValid() and not t:HasTag("player") and t.components.combat ~= nil and t.components.combat.target == inst
+    local f = after and Reflexes.HelpfulLeader(inst) or nil
+    if f == nil then
+        sei.leashing = nil
+        return nil
+    end
+    local d = math.sqrt(inst:GetDistanceSqToInst(f))
+    if not sei.leashing and d > LEASH_FAR then sei.leashing = true end
+    if sei.leashing and d <= LEASH_NEAR then sei.leashing = nil end
+    return sei.leashing and f or nil
 end
 
 --- Out of danger: the next retreat may head for the player again.

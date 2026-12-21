@@ -433,7 +433,10 @@ function SeiBrain:OnStart()
             SeiSeekLight(inst, "FleeToPlayer", rescueTarget, besideRescuer)),
         WhileNode(function() return fleeing(inst) end, "Flee",
             RunAway(inst, function(guy) return guy:HasTag("_combat") and not guy:HasTag("player") and not guy:HasTag("companion") end, 14, 20)),
-        -- 3. attack / fight back
+        -- 3. attack / fight back; a monster after her is fought near the
+        --    player she follows (0.3.8, Reflexes.FightLeash)
+        WhileNode(function() return attacking(inst) and Reflexes.FightLeash(inst) ~= nil end, "FightNearPlayer",
+            SeiSeekLight(inst, "FightNearPlayer", Reflexes.FightLeash, function(i, l) return Util.DistXZ(i, l) <= 5 end)),
         WhileNode(function() return attacking(inst) end, "Attack", ChaseAndAttack(inst, 20, 30)),
         -- 4. tend a fire running low (dusk/night)
         DoAction(inst, function() return fuelStep(inst) end, "Fuel", true),

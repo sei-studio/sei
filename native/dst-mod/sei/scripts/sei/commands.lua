@@ -1004,10 +1004,9 @@ end
 --   action   (chop, mine, pick, pickup...) works ONE fixed target, so going
 --            back to it would leave the leader again: it ends at once.
 -- The trigger is the leader LEAVING, not a fixed leash: she is over
--- KEEPUP_FAR away, the leader has walked over KEEPUP_MOVED from where they
--- stood when the job started (or last resumed), and they are now farther
--- from her than that spot is. An errand far from a player who stays put
--- never trips it. `unfollow` (no leader) turns all of this off.
+-- KEEPUP_FAR away and the leader has walked over KEEPUP_MOVED from where
+-- they stood when the job started (or last resumed). An errand far from a
+-- player who stays put never trips it. `unfollow` (no leader) turns all of this off.
 local KEEPUP_FAR = 12
 local KEEPUP_MOVED = 8
 local KEEPUP_NEAR = 6
@@ -1076,7 +1075,7 @@ function Commands.KeepUp(inst, cmd)
             return
         end
         local moved = math.sqrt((lx - st.anchorX) ^ 2 + (lz - st.anchorZ) ^ 2)
-        if d <= KEEPUP_FAR or moved <= KEEPUP_MOVED or d <= Util.DistXZ(inst, st.anchorX, st.anchorZ) then return end
+        if d <= KEEPUP_FAR or moved <= KEEPUP_MOVED then return end
         if cmd.kind == "action" then
             print("[sei] keep up: " .. tostring(who) .. " walked off, leaving " .. tostring(cmd.name))
             cancelCurrent(inst, "stopped " .. string.lower(cmd.name) .. ": " .. who .. " walked off, so you went with them (you are following " .. who .. ")")
