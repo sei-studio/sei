@@ -120,8 +120,16 @@ export function shouldShowRegenHint(input: {
   overlayOpen: boolean;
   /** The page is playing its exit animation. */
   leaving: boolean;
+  /**
+   * 261221: the Regenerate button it points at is on screen (the owner
+   * page's Look tab). Before this gate the hint was marked seen and
+   * regen_hint_shown fired on any tab (a profile opened on Danger zone),
+   * where nothing rendered, so the one showing was used up unseen.
+   */
+  anchorVisible: boolean;
 }): boolean {
   if (input.seen || !input.eligible) return false;
+  if (!input.anchorVisible) return false;
   if (input.tutorialActive || input.firstMomentLive) return false;
   if (input.overlayOpen || input.leaving) return false;
   return true;

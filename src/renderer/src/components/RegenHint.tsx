@@ -57,6 +57,8 @@ export function useRegenHint(input: {
   /** Any of the page's own popups or the gear menu is open. */
   pageOverlayOpen: boolean;
   leaving: boolean;
+  /** The Regenerate button it points at is on screen (owner page, Look tab). */
+  anchorVisible: boolean;
 }): RegenHintController {
   const { character } = input;
   const authState = useAuthStore((s) => s.state);
@@ -117,6 +119,7 @@ export function useRegenHint(input: {
     firstMomentLive,
     overlayOpen: input.pageOverlayOpen || appModalOpen || seilinkOpen,
     leaving: input.leaving,
+    anchorVisible: input.anchorVisible,
   });
 
   // null = not up; a number = when it went up.
@@ -153,6 +156,12 @@ export function useRegenHint(input: {
     trackRegenHintRegenerateClicked(kindRef.current.kind, kindRef.current.left);
     dismiss('regenerate');
   }, [dismiss]);
+
+  // 261221: another tab took its place: same as a click outside.
+  const anchorVisible = input.anchorVisible;
+  useEffect(() => {
+    if (!anchorVisible && shownRef.current) dismiss('outside');
+  }, [anchorVisible, dismiss]);
 
   // Leaving the page with the hint up: the player moved on without using it.
   useEffect(

@@ -125,6 +125,7 @@ const calm = {
   firstMomentLive: false,
   overlayOpen: false,
   leaving: false,
+  anchorVisible: true,
 } as const;
 
 describe('shouldShowRegenHint', () => {
@@ -146,6 +147,12 @@ describe('shouldShowRegenHint', () => {
     expect(shouldShowRegenHint({ ...calm, firstMomentLive: true })).toBe(false);
     expect(shouldShowRegenHint({ ...calm, overlayOpen: true })).toBe(false);
     expect(shouldShowRegenHint({ ...calm, leaving: true })).toBe(false);
+  });
+
+  it('waits until the Regenerate button it points at is on screen (261221)', () => {
+    // A profile opened on another tab (party full -> Danger zone) used to
+    // mark the hint seen and fire regen_hint_shown with nothing rendered.
+    expect(shouldShowRegenHint({ ...calm, anchorVisible: false })).toBe(false);
   });
 });
 
