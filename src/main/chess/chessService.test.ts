@@ -966,6 +966,55 @@ describe('continuity, caching and the coordinate ban (260724)', () => {
     expect(nudge.trimEnd().endsWith(SQUARE_NAMES_REMINDER)).toBe(true);
   });
 
+  // T775 (261222): "You just WON (checkmate)." read backwards in 7 of 9 of the
+  // companion's own checkmate wins ("Wait, you won? ... Mika, you got me").
+  // The block now names the winner and the loser, the mating piece and the
+  // final material.
+  describe('game-over block names both sides', () => {
+    const ended = (moves: string[], playerColor: 'w' | 'b', result: { winner: 'w' | 'b' | null; reason: string }) => {
+      const chess = new Chess();
+      const history = moves.map((san) => {
+        const m = chess.move(san);
+        return { san: m.san, uci: m.from + m.to, fen: chess.fen() };
+      });
+      return {
+        chess, playerColor, history, result, hold: null, drawOffer: null, lastMacro: '', gameLog: [],
+      } as unknown as Parameters<typeof __chessPromptProbe.buildChessTurnBlock>[0];
+    };
+    const FOOLS_MATE = ['f3', 'e5', 'g4', 'Qh4#'];
+
+    it('the companion checkmates the player', async () => {
+      const s = ended(FOOLS_MATE, 'w', { winner: 'b', reason: 'checkmate' });
+      const block = await __chessPromptProbe.buildChessTurnBlock(s, 'game-over', 'Mika', 0, false, 'Lyra');
+      expect(block).toContain("You, Lyra, won by checkmate: your queen checkmated Mika's king. Mika lost.");
+      expect(block).toContain('Material left on the board at the end: you 39 points, Mika 39 points.');
+      expect(block).not.toMatch(/You just (WON|LOST)/);
+      expect(block.trimEnd().endsWith(SQUARE_NAMES_REMINDER)).toBe(true);
+      expect(hasChessCoordinates(block.slice(0, block.indexOf(SQUARE_NAMES_REMINDER)))).toBe(false);
+    });
+
+    it('the player checkmates the companion', async () => {
+      const s = ended(FOOLS_MATE, 'b', { winner: 'b', reason: 'checkmate' });
+      const block = await __chessPromptProbe.buildChessTurnBlock(s, 'game-over', 'Mika', 0, false, 'Lyra');
+      expect(block).toContain("Mika won by checkmate: Mika's queen checkmated your king. You, Lyra, lost.");
+    });
+
+    it('resignations and draws say who won, or that nobody did', async () => {
+      const resign = await __chessPromptProbe.buildChessTurnBlock(
+        ended(['e4'], 'w', { winner: 'b', reason: 'resign' }), 'game-over', 'Mika', 0, false, 'Lyra',
+      );
+      expect(resign).toContain('Mika resigned, so you, Lyra, won and Mika lost.');
+      const forfeit = await __chessPromptProbe.buildChessTurnBlock(
+        ended(['e4'], 'w', { winner: 'w', reason: 'forfeit' }), 'game-over', 'Mika', 0, false, 'Lyra',
+      );
+      expect(forfeit).toContain('You, Lyra, resigned, so Mika won and you lost.');
+      const draw = await __chessPromptProbe.buildChessTurnBlock(
+        ended(['e4'], 'w', { winner: null, reason: 'draw-agreed' }), 'game-over', 'Mika', 0, false, 'Lyra',
+      );
+      expect(draw).toContain('it is a draw (you both agreed to a draw). Nobody won.');
+    });
+  });
+
   it('caps a turn at a couple of bubbles even when the model writes five', async () => {
     createSpy.mockResolvedValue({
       content: [{ type: 'text', text: 'one\ntwo\nthree\nfour\nfive' }],
