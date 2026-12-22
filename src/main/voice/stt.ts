@@ -20,6 +20,17 @@
  *   - BYOK ('local' backend) with no key stored never falls through to the
  *     proxy: it is { unavailable } with reason 'no-credentials'.
  *
+ * Upload format (261222, T774, O5 speed): the clip goes up as lossless FLAC
+ * (voice/flacEncode.ts) when the far end takes it, roughly 35-45% fewer bytes
+ * than the WAV on speech, so less of the player's wait is spent on their
+ * uplink. FLAC decodes to the exact samples the WAV carried, so the
+ * transcript cannot change. The direct route sends FLAC from the start
+ * (Scribe lists audio/flac). The proxy route sends WAV until a proxy answer
+ * carries `x-sei-stt-flac: 1` (a proxy that decodes FLAC back to the same WAV
+ * before Scribe), so an older proxy never sees a FLAC body. Any 400/415/422
+ * on a FLAC body re-sends the same clip as WAV at once and keeps that route on
+ * WAV for the rest of the run; an encoder error sends WAV.
+ *
  * Language detection (260725): Scribe auto-detects per utterance and the
  * response's language_code + language_probability come back on the success
  * result. 261202: the caller may pin the decode language (`language`, an ISO
@@ -52,6 +63,7 @@ import { getClient } from '../auth/supabaseClient';
 import { resolveElevenLabsRoute } from './elevenLabsKeyStore';
 import { noteCreditWall } from '../creditWall';
 import type { VoiceSttTiming } from '../../shared/ipc';
+import { encodeFlacInt16, pcmToInt16 } from './flacEncode';
 
 const PROXY_BASE_URL = process.env.SEI_PROXY_URL ?? 'https://api.sei.gg';
 const ELEVENLABS_STT_MODEL = 'scribe_v1';
@@ -88,7 +100,12 @@ async function getJwtOrNull(): Promise<string | null> {
 
 /** Encode 16kHz mono Float32 PCM as a 16-bit PCM WAV file. */
 export function encodeWav(pcm: Float32Array, sampleRate = SAMPLE_RATE): ArrayBuffer {
-  const dataBytes = pcm.length * 2;
+  return encodeWavInt16(pcmToInt16(pcm), sampleRate);
+}
+
+/** The WAV of already-quantized samples (pcmToInt16). */
+export function encodeWavInt16(samples: Int16Array, sampleRate = SAMPLE_RATE): ArrayBuffer {
+  const dataBytes = samples.length * 2;
   const buf = new ArrayBuffer(44 + dataBytes);
   const view = new DataView(buf);
   const ascii = (offset: number, s: string): void => {
@@ -108,12 +125,52 @@ export function encodeWav(pcm: Float32Array, sampleRate = SAMPLE_RATE): ArrayBuf
   ascii(36, 'data');
   view.setUint32(40, dataBytes, true);
   let off = 44;
-  for (let i = 0; i < pcm.length; i += 1) {
-    const s = Math.max(-1, Math.min(1, pcm[i]));
-    view.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  for (let i = 0; i < samples.length; i += 1) {
+    view.setInt16(off, samples[i], true);
     off += 2;
   }
   return buf;
+}
+
+/** One utterance as an upload body (261222, T774). */
+interface SttUpload {
+  format: 'flac' | 'wav';
+  body: Uint8Array<ArrayBuffer> | ArrayBuffer;
+  contentType: string;
+  filename: string;
+}
+
+function wavUpload(samples: Int16Array): SttUpload {
+  return { format: 'wav', body: encodeWavInt16(samples), contentType: 'audio/wav', filename: 'utterance.wav' };
+}
+
+/** The FLAC upload, or null when the encoder failed or did not beat the WAV
+ * (the caller sends WAV). */
+function flacUpload(samples: Int16Array): SttUpload | null {
+  try {
+    const body = encodeFlacInt16(samples, SAMPLE_RATE);
+    if (body.byteLength >= 44 + samples.length * 2) return null;
+    return { format: 'flac', body, contentType: 'audio/flac', filename: 'utterance.flac' };
+  } catch (err) {
+    console.warn(`[sei/voice] stt flac encode failed, sending wav: ${(err as Error).message}`);
+    return null;
+  }
+}
+
+/** Whether each route takes FLAC (261222, T774). Direct: Scribe lists
+ * audio/flac, so yes until a FLAC body is refused. Proxy: no until a proxy
+ * answer says it decodes FLAC (PROXY_FLAC_HEADER). Both stay off for the run
+ * once a FLAC body is refused. */
+const PROXY_FLAC_HEADER = 'x-sei-stt-flac';
+let directTakesFlac = true;
+let proxyTakesFlac = false;
+let proxyFlacRefused = false;
+
+/** Test hook: back to the start-of-run state. */
+export function resetSttUploadFormatForTests(): void {
+  directTakesFlac = true;
+  proxyTakesFlac = false;
+  proxyFlacRefused = false;
 }
 
 /**
@@ -163,6 +220,10 @@ export function laughEventOnly(raw: string): boolean {
 }
 
 class SttUnavailable extends Error {}
+/** The far end refused the FLAC body (re-send as WAV). */
+class SttFormatRejected extends Error {}
+/** Statuses that can mean "this body format is not accepted". */
+const FORMAT_REJECT_STATUSES = [400, 415, 422];
 
 /** Upstream transcript + the language Scribe detected for the utterance.
  * The detection fields are best-effort: the direct ElevenLabs path always
@@ -241,7 +302,12 @@ function isDailyCap429(res: Response, body: string): boolean {
   }
 }
 
-async function fetchTranscript(url: string, init: RequestInit, viaProxy = false): Promise<UpstreamTranscript> {
+async function fetchTranscript(
+  url: string,
+  init: RequestInit,
+  viaProxy = false,
+  flacBody = false,
+): Promise<UpstreamTranscript> {
   const ctrl = new AbortController();
   // The deadline covers the BODY too (260726). Clearing it once headers landed
   // left res.json() unguarded, and the arbiter's local-empty branch awaits this
@@ -256,6 +322,7 @@ async function fetchTranscript(url: string, init: RequestInit, viaProxy = false)
     } catch (err) {
       throw new Error(`VOICE_STT_FAILED: ${(err as Error).message}`);
     }
+    if (viaProxy && res.headers.get(PROXY_FLAC_HEADER) === '1' && !proxyFlacRefused) proxyTakesFlac = true;
     if (!res.ok) {
       const body = await res.text().catch(() => '');
       // Terminal-for-this-call statuses: retrying next utterance cannot help
@@ -266,6 +333,10 @@ async function fetchTranscript(url: string, init: RequestInit, viaProxy = false)
       if (viaProxy && res.status === 402) noteCreditWall({ reason: 'depleted' }, { surface: 'voice', trigger: 'stt' });
       if ([401, 402, 403, 503].includes(res.status)) throw new SttUnavailable();
       if (res.status === 429 && isDailyCap429(res, body)) throw new SttUnavailable();
+      if (flacBody && FORMAT_REJECT_STATUSES.includes(res.status)) {
+        console.warn(`[sei/voice] stt flac refused (${res.status}), resending wav: ${body.slice(0, 200)}`);
+        throw new SttFormatRejected();
+      }
       console.warn(`[sei/voice] stt upstream ${res.status}: ${body.slice(0, 200)}`);
       throw new Error(`VOICE_STT_FAILED: status ${res.status}`);
     }
@@ -295,7 +366,13 @@ async function fetchTranscript(url: string, init: RequestInit, viaProxy = false)
  * visible), the normalized transcript, the detected language, and the
  * round-trip — the visibility needed to tune the expressions mapping, the
  * arbiter race, and the language auto-switch. */
-function logSttResult(up: UpstreamTranscript, normalized: string, startedAt: number, pin?: string | null): void {
+function logSttResult(
+  up: UpstreamTranscript,
+  normalized: string,
+  startedAt: number,
+  pin: string | null | undefined,
+  upload: SttUpload,
+): void {
   const ms = Math.round(Date.now() - startedAt);
   // lang=? means the upstream returned no detection fields — the proxy not
   // relaying language_code (auto-switch is blind on this route), as opposed
@@ -306,8 +383,9 @@ function logSttResult(up: UpstreamTranscript, normalized: string, startedAt: num
     : ' lang=?';
   const pinned = pin ? ` pin=${pin}` : '';
   const conf = up.minWordLogprob !== undefined ? ` minlp=${up.minWordLogprob.toFixed(3)}` : '';
+  const sent = ` ${upload.format}=${upload.body.byteLength}B`;
   console.log(
-    `[sei/voice] stt ${ms}ms${pinned}${lang}${conf} raw="${up.text.slice(0, 120)}" -> "${normalized.slice(0, 120)}"`,
+    `[sei/voice] stt ${ms}ms${sent}${pinned}${lang}${conf} raw="${up.text.slice(0, 120)}" -> "${normalized.slice(0, 120)}"`,
   );
 }
 
@@ -344,39 +422,66 @@ export async function voiceStt(args: {
 > {
   // 261218 (T715): encode, setup (route + session read) and upstream are
   // timed for the reply_latency sample (shared/ipc.ts VoiceSttTiming).
-  const encodeStart = Date.now();
-  const wav = encodeWav(new Float32Array(args.pcm));
-  const encodeMs = Date.now() - encodeStart;
+  // 261222 (T774): the body is encoded after the setup, once the route says
+  // whether FLAC goes; encodeMs covers the sample conversion plus that
+  // encode, and bytes is what was finally uploaded (a FLAC is smaller than
+  // 44 + 32 bytes per audio ms, so the two formats tell apart in the data).
+  const convertStart = Date.now();
+  const samples = pcmToInt16(new Float32Array(args.pcm));
+  const convertMs = Date.now() - convertStart;
   // ISO 639-1 only: the proxy's sttGate refuses anything else with a 400.
   const language = args.language && /^[a-z]{2}$/.test(args.language) ? args.language : null;
   const setupStart = Date.now();
   const route = await resolveElevenLabsRoute();
   const startedAt = Date.now();
   let upstreamAt = startedAt;
-  const timingOf = (kind: VoiceSttTiming['route'], setupMs: number): VoiceSttTiming => ({
+  let setupMs = 0;
+  let encodeMs = convertMs;
+  let upload: SttUpload = { format: 'wav', body: new ArrayBuffer(0), contentType: '', filename: '' };
+  /** Close the setup phase, encode, and open the upstream phase. */
+  const encodeNow = (flac: boolean): SttUpload => {
+    const at = Date.now();
+    setupMs = Math.max(0, at - setupStart);
+    upload = (flac && flacUpload(samples)) || wavUpload(samples);
+    upstreamAt = Date.now();
+    encodeMs = convertMs + (upstreamAt - at);
+    return upload;
+  };
+  const timingOf = (kind: VoiceSttTiming['route']): VoiceSttTiming => ({
     route: kind,
     encodeMs,
     setupMs,
     upstreamMs: Math.max(0, Date.now() - upstreamAt),
-    bytes: wav.byteLength,
+    bytes: upload.body.byteLength,
   });
   try {
     if (route.kind === 'direct') {
-      const form = new FormData();
-      form.set('model_id', ELEVENLABS_STT_MODEL);
-      form.set('file', new Blob([wav], { type: 'audio/wav' }), 'utterance.wav');
-      // ON (260725): laughter tags map to "haha" in normalizeSttText.
-      form.set('tag_audio_events', 'true');
-      if (language) form.set('language_code', language);
-      const setupMs = Math.max(0, upstreamAt - setupStart);
-      const up = await fetchTranscript('https://api.elevenlabs.io/v1/speech-to-text', {
-        method: 'POST',
-        headers: { 'xi-api-key': route.key },
-        body: form,
-      });
-      const timing = timingOf('direct', setupMs);
+      const post = (u: SttUpload): Promise<UpstreamTranscript> => {
+        const form = new FormData();
+        form.set('model_id', ELEVENLABS_STT_MODEL);
+        form.set('file', new Blob([u.body], { type: u.contentType }), u.filename);
+        // ON (260725): laughter tags map to "haha" in normalizeSttText.
+        form.set('tag_audio_events', 'true');
+        if (language) form.set('language_code', language);
+        return fetchTranscript(
+          'https://api.elevenlabs.io/v1/speech-to-text',
+          { method: 'POST', headers: { 'xi-api-key': route.key }, body: form },
+          false,
+          u.format === 'flac',
+        );
+      };
+      let up: UpstreamTranscript;
+      try {
+        up = await post(encodeNow(directTakesFlac));
+      } catch (err) {
+        if (!(err instanceof SttFormatRejected)) throw err;
+        directTakesFlac = false;
+        upload = wavUpload(samples);
+        up = await post(upload);
+      }
+      const timing = timingOf('direct');
       const normalized = normalizeSttText(up.text);
-      logSttResult(up, normalized, startedAt, language);
+      logSttResult(up, normalized, startedAt, language, upload);
       return { ...withAudioEvent(up, normalized), timing };
     }
     // BYOK with no key stored: nothing configured to call — never fall
@@ -388,16 +493,30 @@ export async function voiceStt(args: {
     const jwt = await getJwtOrNull();
     if (!jwt) return { unavailable: true, reason: 'no-credentials' };
     const query = language ? `?language=${language}` : '';
-    upstreamAt = Date.now();
-    const setupMs = Math.max(0, upstreamAt - setupStart);
-    const up = await fetchTranscript(`${PROXY_BASE_URL}/stt/transcribe${query}`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${jwt}`, 'content-type': 'audio/wav' },
-      body: wav,
-    }, true);
-    const timing = timingOf('proxy', setupMs);
+    const post = (u: SttUpload): Promise<UpstreamTranscript> =>
+      fetchTranscript(
+        `${PROXY_BASE_URL}/stt/transcribe${query}`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${jwt}`, 'content-type': u.contentType },
+          body: u.body,
+        },
+        true,
+        u.format === 'flac',
+      );
+    let up: UpstreamTranscript;
+    try {
+      up = await post(encodeNow(proxyTakesFlac));
+    } catch (err) {
+      if (!(err instanceof SttFormatRejected)) throw err;
+      proxyTakesFlac = false;
+      proxyFlacRefused = true;
+      upload = wavUpload(samples);
+      up = await post(upload);
+    }
+    const timing = timingOf('proxy');
     const normalized = normalizeSttText(up.text);
-    logSttResult(up, normalized, startedAt, language);
+    logSttResult(up, normalized, startedAt, language, upload);
     return { ...withAudioEvent(up, normalized), timing };
   } catch (err) {
     if (err instanceof SttUnavailable) return { unavailable: true, reason: 'upstream' };

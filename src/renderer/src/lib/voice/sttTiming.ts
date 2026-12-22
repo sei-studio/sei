@@ -44,11 +44,12 @@
  *   stt_local_ms          the local leg (Whisper worker incl. its queue, or
  *                         main's SenseVoice), when it answered by dispatch
  *   stt_cloud_ms          the cloud leg as the renderer saw it (IPC + main)
- *   stt_cloud_encode_ms   main: Float32 -> 16-bit WAV
+ *   stt_cloud_encode_ms   main: Float32 -> 16-bit WAV, or lossless FLAC (T774)
  *   stt_cloud_setup_ms    main: route + session read before the request
  *   stt_cloud_upstream_ms main: the HTTP request to the proxy / ElevenLabs
  *   stt_audio_ms          the clip's length (STT time scales with it)
- *   stt_upload_bytes      (count) the WAV body uploaded by the cloud leg
+ *   stt_upload_bytes      (count) the body uploaded by the cloud leg (a WAV is
+ *                         44 + 32 per stt_audio_ms; less means FLAC)
  *   stt_local_queued      (count) local Whisper passes still owed by the
  *                         worker when this one was posted (queueing)
  *   stt_provider          whose text was used: cloud_proxy | cloud_direct |
