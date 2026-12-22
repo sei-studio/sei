@@ -93,6 +93,13 @@ import { playSummaryText } from '../chat/playSummary';
 import { readKnowledgeForPrompt } from '../knowledge/knowledgeStore';
 import { splitReply } from '../chat/chatService';
 import { plainLine } from '../chat/plainLine';
+import {
+  countWrongGuesses,
+  judgeGuessLines,
+  needsGuessVerdicts,
+  type AttemptLine,
+  type GuessJudgeResult,
+} from './guessLines';
 import * as chatStore from '../chat/chatStore';
 import { appendMemory, humanizeMemoryStamps, withoutForgetNote } from '../../bot/brain/memory/memoryLog.js';
 import { type ChatLanguage } from '../../shared/chatLanguage';
@@ -222,6 +229,12 @@ const AUTO_CLEAR_WRONG_GUESSES = 6;
 const AUTO_CLEAR_MIN_LEFT_MS = 45_000;
 const AUTO_CLEAR_MIN_STROKES = 4;
 /**
+ * Total budget for the small guess-or-not judging call (guessLines.ts), on our
+ * own timer: providerTimeoutMs floors local providers far higher, and the
+ * drawing hop waits on this call.
+ */
+const GUESS_CHECK_BUDGET_MS = 15_000;
+/**
  * Wipes allowed per drawing turn. Two is enough to abandon a bad idea and
  * commit to a better one; unbounded is a way to spend a whole turn on a blank
  * page.
@@ -296,8 +309,23 @@ interface DrawRun {
    * line is "the page is blank, start again" does not.
    */
   restart: DrawRestart | null;
-  /** Player lines during this attempt that were not the word. Reset per wipe. */
-  wrongGuesses: number;
+  /**
+   * Player lines during this attempt that were not the word, each judged once
+   * as a guess or not (guessLines.ts, T775). Only the guesses count toward the
+   * forced restart. Reset per wipe.
+   */
+  attemptLines: AttemptLine[];
+  /**
+   * attemptLines.length when the last judging call failed. A failed check is
+   * not retried on every hop (tool-continuation hops included), only once a
+   * new player line has arrived. Reset per wipe.
+   */
+  guessCheckFailedAt: number;
+  /** The judging call in flight, aborted by teardownTimers (turn end, close). */
+  guessCheckCtrl: AbortController | null;
+  /** Judging calls this turn, for draw_turn_ended. */
+  guessChecks: number;
+  guessCheckFailures: number;
   /** The engine wipes a failed picture at most once per turn. */
   autoCleared: boolean;
   /** End of the last hop (or turn start). Feeds the idle backup tick. */
@@ -343,7 +371,11 @@ function freshDraw(): DrawRun {
     nudgeBlank: false,
     strokeIntents: [],
     restart: null,
-    wrongGuesses: 0,
+    attemptLines: [],
+    guessCheckFailedAt: 0,
+    guessCheckCtrl: null,
+    guessChecks: 0,
+    guessCheckFailures: 0,
     autoCleared: false,
     lastActivityAt: Date.now(),
     idleNudge: false,
@@ -796,9 +828,11 @@ function teardownTimers(s: Session): void {
   s.gapTimer = null;
   s.guess.ctrl?.abort();
   s.draw.ctrl?.abort();
+  s.draw.guessCheckCtrl?.abort();
   s.endCtrl?.abort();
   s.guess.ctrl = null;
   s.draw.ctrl = null;
+  s.draw.guessCheckCtrl = null;
   s.endCtrl = null;
 }
 
@@ -1272,6 +1306,8 @@ function captureTurn(
       : s.chat.filter((m) => !m.system && m.from === guesser && m.at >= s.turnStartedAt).length,
     intro: s.intro,
     paused: s.paused,
+    // T775: guess-or-not checks behind the forced restart (character drawing).
+    ...(drawer === 'ai' ? { guess_checks: s.draw.guessChecks, guess_check_failures: s.draw.guessCheckFailures } : {}),
   };
   void (async () => {
     try {
@@ -1346,10 +1382,12 @@ export async function playerChat(characterId: string, text: string): Promise<voi
   if (s.phase !== 'drawing') return;
   if (s.drawer === 'ai') {
     // Mid-drawing table talk: let the character answer it (hints included).
-    // Every non-winning line also counts against the picture (see the
-    // engine-forced restart above): six wrong guesses at one attempt means
-    // the attempt has failed.
-    s.draw.wrongGuesses += 1;
+    // A non-winning line that is a GUESS also counts against the picture (see
+    // the engine-forced restart above): six wrong guesses at one attempt means
+    // the attempt has failed. Whether it is a guess is judged later, only
+    // when it could matter (guessLines.ts): a hint request or an off-topic
+    // question is not evidence the picture failed (T775).
+    s.draw.attemptLines.push({ text: clean, guess: null });
     s.draw.pendingPlayerChat.push(clean);
     void runDrawTurn(s);
     return;
@@ -1599,7 +1637,7 @@ async function runGuessCall(
     // One look produces one or two short lines, never a wall.
     return splitReply(text, punctuation)
       .slice(0, 2)
-      .map(plainLine)
+      .map((l) => stripSpeakerTag(plainLine(l), s.aiName))
       .filter(Boolean)
       .filter((l) => !isFakeGameLine(l));
   } finally {
@@ -1668,7 +1706,7 @@ async function runTurnEndReaction(
       // The word is public by now (the reveal line already named it), so this
       // is deliberately NOT redacted.
       for (const raw of splitReply(text, punctuation).slice(0, 2)) {
-        const line = plainLine(raw);
+        const line = stripSpeakerTag(plainLine(raw), s.aiName);
         if (!line || isSilence(line) || isFakeGameLine(line)) continue;
         say(s, 'ai', line);
       }
@@ -1717,6 +1755,23 @@ function isFakeGameLine(line: string): boolean {
 }
 
 /**
+ * Speaker-tag backstop (T775, 261222). The prompt shows the chat as
+ * "<name>: line", and the model now and then copies that format into its own
+ * line ("Ha-rin: come on, I am trying"); once one tagged line is in the log it
+ * tends to stick. A leading tag with the character's OWN name is a formatting
+ * artifact, so it is removed; nothing else in the line is touched, and any
+ * other name before a colon stays (it may be the start of a real sentence).
+ * Exported for testing.
+ */
+export function stripSpeakerTag(line: string, aiName: string): string {
+  const name = aiName.trim();
+  if (!name) return line;
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const tag = new RegExp(`^\\s*${escaped}\\s*[:：]\\s*`, 'i');
+  return tag.test(line) ? line.replace(tag, '').trim() : line;
+}
+
+/**
  * Wipe the character's canvas mid-turn. Shared by the model's `clear` tool and
  * the engine's forced restart (260729). Returns the wiped strokes' intents,
  * for the restart block's "do not redraw that" line.
@@ -1729,7 +1784,8 @@ function wipeAiCanvas(s: Session): string[] {
   // Each wipe gets its own shot at the blank-page backstop, and guesses at
   // the OLD picture must not count against the new one.
   s.draw.blankNudges = 0;
-  s.draw.wrongGuesses = 0;
+  s.draw.attemptLines = [];
+  s.draw.guessCheckFailedAt = 0;
   s.strokes = [];
   s.clearSeq += 1;
   return priorIntents;
@@ -1767,7 +1823,11 @@ async function runDrawTurn(s: Session): Promise<void> {
   if (s.draw.running) return;
   if (s.paused) return;
   if (s.phase !== 'drawing' || s.drawer !== 'ai') return;
-  s.draw.running = true;
+  // The run this call owns. A new turn replaces s.draw while a late call may
+  // still be closing out; its finally must clear THIS run's flag, never the
+  // next turn's.
+  const run = s.draw;
+  run.running = true;
   const key = s.turnKey;
 
   try {
@@ -1799,7 +1859,7 @@ async function runDrawTurn(s: Session): Promise<void> {
       } catch { /* analytics is never load-bearing */ }
     })();
   } finally {
-    s.draw.running = false;
+    run.running = false;
     // A line that landed while the last hop was closing out still deserves an
     // answer, and the loop above has already exited.
     if (s.turnKey === key && s.phase === 'drawing' && s.draw.pendingPlayerChat.length > 0) {
@@ -1840,6 +1900,70 @@ function markThreadCached(thread: Anthropic.MessageParam[]): void {
 }
 
 /**
+ * Ask the model which of this attempt's unjudged player lines were guesses
+ * (guessLines.ts, T775), under our own time budget and abortable by
+ * teardownTimers. A failure leaves the lines unjudged (not counted) and
+ * records where it happened so the next try waits for a new line.
+ */
+async function checkGuessLines(s: Session, llm: LlmProvider): Promise<void> {
+  const run = s.draw;
+  const lines = run.attemptLines;
+  const asked = lines.filter((l) => l.guess === null).length;
+  const ctrl = new AbortController();
+  run.guessCheckCtrl = ctrl;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ctrl.abort();
+  }, GUESS_CHECK_BUDGET_MS);
+  const startedAt = Date.now();
+  let result: GuessJudgeResult;
+  try {
+    result = await judgeGuessLines(llm, lines, { signal: ctrl.signal, timeoutMs: GUESS_CHECK_BUDGET_MS });
+  } finally {
+    clearTimeout(timer);
+    if (run.guessCheckCtrl === ctrl) run.guessCheckCtrl = null;
+  }
+  run.guessChecks += 1;
+  let errorClass = '';
+  if (result.ok) {
+    log(s, `guess lines judged: ${countWrongGuesses(lines)} of ${lines.length} are guesses`);
+  } else {
+    run.guessCheckFailures += 1;
+    run.guessCheckFailedAt = lines.length;
+    errorClass = 'no_answer';
+    if (result.error !== undefined) {
+      try {
+        const { surfaceErrorClass } = await loadAnalytics();
+        errorClass = timedOut ? 'timeout' : ctrl.signal.aborted ? 'aborted' : surfaceErrorClass(result.error);
+      } catch {
+        errorClass = 'other';
+      }
+    }
+    log(s, `guess-line check failed (${errorClass}); unjudged lines do not count until a new line arrives`);
+  }
+  // Analytics (beta rule): one event per check with its outcome, so a provider
+  // that cannot do the forced tool call shows up as a failure class by kind.
+  // Aborts (turn end, window close) are not failures and never emit.
+  if (errorClass === 'aborted') return;
+  void (async () => {
+    try {
+      const { capture, captureSurfaceError } = await loadAnalytics();
+      capture('draw_guess_check', {
+        ok: result.ok,
+        ...(result.ok ? {} : { error_class: errorClass }),
+        provider_kind: llm.kind,
+        backend: llm.backend,
+        lines_asked: asked,
+        guesses: countWrongGuesses(lines),
+        ms: Date.now() - startedAt,
+      });
+      if (!result.ok) captureSurfaceError('draw', `guess_check_${errorClass}`, s.characterId);
+    } catch { /* analytics is never load-bearing */ }
+  })();
+}
+
+/**
  * One hop of the drawing turn's tool-use loop. Returns true when the model
  * asked to keep going (it made tool calls), false when it is finished.
  *
@@ -1859,15 +1983,25 @@ async function runDrawCall(s: Session, key: string): Promise<boolean> {
   // better one. Wipe it at a hop boundary (never mid-response, so an in-flight
   // reply's strokes cannot land on the fresh page) and open a fresh thread
   // that says the game did it.
-  if (
+  const mayAutoClear = (): boolean =>
     !s.draw.autoCleared &&
-    s.draw.wrongGuesses >= AUTO_CLEAR_WRONG_GUESSES &&
     s.draw.clears < MAX_CLEARS &&
     s.draw.strokesUsed >= AUTO_CLEAR_MIN_STROKES &&
-    s.turnEndsAt - Date.now() > AUTO_CLEAR_MIN_LEFT_MS
+    s.turnEndsAt - Date.now() > AUTO_CLEAR_MIN_LEFT_MS;
+  // Only lines judged to be guesses count (T775). The judging call runs only
+  // when the unjudged lines could tip the count over the threshold.
+  // After a failed check, wait for a new player line before asking again.
+  if (
+    mayAutoClear() &&
+    s.draw.attemptLines.length > s.draw.guessCheckFailedAt &&
+    needsGuessVerdicts(s.draw.attemptLines, AUTO_CLEAR_WRONG_GUESSES)
   ) {
+    await checkGuessLines(s, llm);
+    if (s.turnKey !== key) return false;
+  }
+  if (mayAutoClear() && countWrongGuesses(s.draw.attemptLines) >= AUTO_CLEAR_WRONG_GUESSES) {
     s.draw.autoCleared = true;
-    const wrongGuesses = s.draw.wrongGuesses;
+    const wrongGuesses = countWrongGuesses(s.draw.attemptLines);
     const priorIntents = wipeAiCanvas(s);
     s.draw.thread = [];
     s.draw.toolNotes.clear();
@@ -1903,6 +2037,7 @@ async function runDrawCall(s: Session, key: string): Promise<boolean> {
       strokesUsed: s.draw.strokesUsed,
       gallery: s.gallery,
       ...(restart ? { restart } : {}),
+      ...(pending.length > 0 ? { justSaid: pending } : {}),
     });
     s.draw.thread.push({ role: 'user', content: [{ type: 'text', text: block }] });
   } else {
@@ -2040,7 +2175,7 @@ async function runDrawCall(s: Session, key: string): Promise<boolean> {
 
     if (b.type === 'text') {
       for (const raw of splitReply(b.text, punctuation).slice(0, 2)) {
-        const part = plainLine(raw);
+        const part = stripSpeakerTag(plainLine(raw), s.aiName);
         if (!part || isFakeGameLine(part)) continue;
         // Backstop for the never-say-your-word rule. The line is dropped
         // WHOLE rather than patched: 260728 replaced the answer with "[...]"

@@ -430,6 +430,13 @@ export function buildDrawTurnBlock(opts: {
   /** Turns already played, for the attribution recap. */
   gallery: DrawGalleryEntry[];
   restart?: DrawRestart;
+  /**
+   * Player lines that arrived for this hop and have not been answered (T775).
+   * A fresh thread (a turn start or a restart after a wipe) used to drop them:
+   * the opening block only listed them in the chat log, so a question asked
+   * right as the game wiped the canvas got "starting over" and no answer.
+   */
+  justSaid?: string[];
 }): string {
   const {
     round,
@@ -443,6 +450,7 @@ export function buildDrawTurnBlock(opts: {
     strokesUsed,
     gallery,
     restart,
+    justSaid = [],
   } = opts;
 
   const lines = [
@@ -514,6 +522,15 @@ export function buildDrawTurnBlock(opts: {
       '',
       `You have already drawn ${strokesUsed} stroke${strokesUsed === 1 ? '' : 's'} of this picture. ` +
         'Continue it — do not start over. Stop calling `pen` when the drawing is done.',
+    );
+  }
+
+  if (justSaid.length > 0) {
+    lines.push(
+      '',
+      `${playerName} just said: ${justSaid.map((t) => `"${t}"`).join(' ')}`,
+      'The game has already checked those lines against your word, and none of them is it. ' +
+        'If they asked you something, answer it in a short line (never with the word) as well as drawing.',
     );
   }
 

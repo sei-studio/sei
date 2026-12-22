@@ -1866,6 +1866,94 @@ export const SQUARE_NAMES_REMINDER =
   'A spoken line with a square name or a notation move in it is thrown away and they never hear it. ' +
   'Only talk about moves that were actually played.';
 
+const PIECE_POINTS: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+
+/** Standard material count (pawn 1, minor 3, rook 5, queen 9) for one side. */
+function materialPoints(chess: Chess, color: ChessColor): number {
+  let total = 0;
+  for (const row of chess.board()) {
+    for (const sq of row) if (sq && sq.color === color) total += PIECE_POINTS[sq.type] ?? 0;
+  }
+  return total;
+}
+
+/**
+ * The piece that delivered the last move's check, read from the move itself:
+ * a promotion mates with the new piece ("c8=Q#" is a queen) and castling with
+ * the rook ("O-O#").
+ */
+function matingPieceName(s: Session): string {
+  const i = s.history.length - 1;
+  const rec = s.history[i];
+  if (!rec) return 'piece';
+  try {
+    const mv = new Chess(i === 0 ? undefined : s.history[i - 1].fen).move(rec.san);
+    const type = mv.promotion ?? (mv.flags.includes('k') || mv.flags.includes('q') ? 'r' : mv.piece);
+    return PIECE_NAMES[type] ?? 'piece';
+  } catch {
+    return 'piece';
+  }
+}
+
+/**
+ * The result of a finished game, stated so it cannot be read backwards (T775,
+ * 261222). The old line was "You just WON (checkmate)." under a game record
+ * whose last row read "you played Qg5#, ..., checkmate", and in the nightly
+ * test the companion's closing line named the PLAYER as the winner in 7 of 9
+ * of its own checkmate wins ("Wait, you won? ... Mika, you got me"), while
+ * every player win came out right. A bare "you" in a user turn mirrors easily
+ * into the reply's "you". So both sides are named, the winner AND the loser
+ * are said, the piece that gave the mate is named from the board, and the
+ * final material is given, so "how the game went" has facts to stand on
+ * instead of a guess at who lost what.
+ */
+function gameOverFacts(s: Session, r: ChessResult, playerName: string, aiName: string): string {
+  const aiColor: ChessColor = s.playerColor === 'w' ? 'b' : 'w';
+  const me = aiName ? `you, ${aiName},` : 'you';
+  const Me = aiName ? `You, ${aiName},` : 'You';
+  let result: string;
+  if (r.winner === null) {
+    const why: Record<string, string> = {
+      stalemate: 'stalemate',
+      'draw-agreed': 'you both agreed to a draw',
+      'draw-material': 'not enough pieces were left for anyone to checkmate',
+      'draw-repetition': 'the same position came up three times',
+      'draw-fifty': 'fifty moves went by without a capture or a pawn move',
+    };
+    result =
+      r.reason === 'abandoned'
+        ? 'The game stopped before it was finished. Nobody won.'
+        : `The game is over and it is a draw (${why[r.reason] ?? r.reason.replace('draw-', '')}). Nobody won.`;
+  } else if (r.reason === 'checkmate') {
+    const piece = matingPieceName(s);
+    result =
+      r.winner === aiColor
+        ? `The game is over. ${Me} won by checkmate: your ${piece} checkmated ${playerName}'s king. ${playerName} lost.`
+        : `The game is over. ${playerName} won by checkmate: ${playerName}'s ${piece} checkmated your king. ${Me} lost.`;
+  } else if (r.reason === 'resign') {
+    result = `The game is over. ${playerName} resigned, so ${me} won and ${playerName} lost.`;
+  } else if (r.reason === 'forfeit') {
+    result = `The game is over. ${Me} resigned, so ${playerName} won and you lost.`;
+  } else {
+    result =
+      r.winner === aiColor
+        ? `The game is over. ${Me} won and ${playerName} lost.`
+        : `The game is over. ${playerName} won and ${me} lost.`;
+  }
+  // Named, not "you N points": the bare "you" was read backwards once in the
+  // 261222 review (1 of 21).
+  const mine = materialPoints(s.chess, aiColor);
+  const theirs = materialPoints(s.chess, s.playerColor);
+  const myName = aiName || 'You';
+  const lead =
+    mine === theirs
+      ? 'Material is even.'
+      : mine > theirs
+        ? `${myName} ${aiName ? 'is' : 'are'} ahead by ${mine - theirs}.`
+        : `${playerName} is ahead by ${theirs - mine}.`;
+  return `${result}\nMaterial left on the board at the end: ${myName} ${aiName ? 'has' : 'have'} ${mine} points, ${playerName} has ${theirs} points. ${lead}`;
+}
+
 /**
  * The VOLATILE half: what is true on the board right now, and what this turn is
  * for. Appended as the LAST user message (after the cache breakpoint), never to
@@ -1877,21 +1965,15 @@ async function buildChessTurnBlock(
   playerName: string,
   quietSec?: number,
   nudge = false,
+  aiName = '',
 ): Promise<string> {
   const aiColor: ChessColor = s.playerColor === 'w' ? 'b' : 'w';
   const lines: string[] = [];
 
   if (kind === 'game-over' && s.result) {
-    const r = s.result;
-    const outcome =
-      r.winner === null
-        ? `The game just ended in a draw (${r.reason.replace('draw-', '')}).`
-        : r.winner === aiColor
-          ? `You just WON (${r.reason === 'resign' ? `${playerName} resigned` : r.reason}).`
-          : `You just LOST (${r.reason === 'forfeit' ? 'you resigned' : r.reason}).`;
-    lines.push(outcome);
+    lines.push(gameOverFacts(s, s.result, playerName, aiName));
     lines.push(
-      'React to the result in ONE short line, two at the very most, in character. ' +
+      `React to the result in ONE short line, two at the very most, in character, talking to ${playerName} directly. ` +
         'Say something about how the game actually went, not a generic sign-off. No tools this turn.',
     );
     lines.push(SQUARE_NAMES_REMINDER);
@@ -2117,7 +2199,7 @@ async function runChessLlmTurn(
     // Session-pinned clock: keeps the system prefix byte-stable across a game.
     pinnedClock: s.clock,
   } as Parameters<typeof buildSystemBlocks>[0]);
-  const turnBlock = await buildChessTurnBlock(s, opts.kind, playerName, quietSec, opts.nudge === true);
+  const turnBlock = await buildChessTurnBlock(s, opts.kind, playerName, quietSec, opts.nudge === true, character.name);
 
   // Per-turn session log: the compact context that was sent, every hop's
   // output and tool traffic, what was spoken vs suppressed, and timing. One

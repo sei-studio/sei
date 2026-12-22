@@ -82,3 +82,12 @@ together" tiles. **Mutually exclusive with a Minecraft summon** per character.
   once per game, and the state carries `aiSetup: 'no_api_key'` so the panel
   shows one line with Add key (Playtime, My keys). `setupQuietHolds` rebuilds
   the provider before each gated turn and lifts the quiet once it builds.
+- **Game-over line names both sides (T775, 261222).** "You just WON
+  (checkmate)." under a record ending "you played Qg5#, ..., checkmate" was
+  read backwards in 7 of 9 of the companion's own checkmate wins ("Wait, you
+  won? ... you got me"); player wins came out right. `gameOverFacts` now says
+  "You, <name>, won by checkmate: your queen checkmated <player>'s king.
+  <player> lost." (or the mirror), names resignations and draws the same way,
+  and adds the final material by name with who is ahead ("Lyra has 33
+  points, Mika has 23 points. Lyra is ahead by 10."). The mating piece comes
+  from the move itself, so "c8=Q#" is a queen and "O-O#" a rook.
