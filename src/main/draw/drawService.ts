@@ -93,7 +93,13 @@ import { playSummaryText } from '../chat/playSummary';
 import { readKnowledgeForPrompt } from '../knowledge/knowledgeStore';
 import { splitReply } from '../chat/chatService';
 import { plainLine } from '../chat/plainLine';
-import { countWrongGuesses, judgeGuessLines, needsGuessVerdicts, type AttemptLine } from './guessLines';
+import {
+  countWrongGuesses,
+  judgeGuessLines,
+  needsGuessVerdicts,
+  type AttemptLine,
+  type GuessJudgeResult,
+} from './guessLines';
 import * as chatStore from '../chat/chatStore';
 import { appendMemory, humanizeMemoryStamps, withoutForgetNote } from '../../bot/brain/memory/memoryLog.js';
 import { type ChatLanguage } from '../../shared/chatLanguage';
@@ -222,8 +228,12 @@ const DRAW_IDLE_FLOOR_MS = 20_000;
 const AUTO_CLEAR_WRONG_GUESSES = 6;
 const AUTO_CLEAR_MIN_LEFT_MS = 45_000;
 const AUTO_CLEAR_MIN_STROKES = 4;
-/** Budget for the small guess-or-not judging call (guessLines.ts). */
-const GUESS_LINES_TIMEOUT_MS = 10_000;
+/**
+ * Total budget for the small guess-or-not judging call (guessLines.ts), on our
+ * own timer: providerTimeoutMs floors local providers far higher, and the
+ * drawing hop waits on this call.
+ */
+const GUESS_CHECK_BUDGET_MS = 15_000;
 /**
  * Wipes allowed per drawing turn. Two is enough to abandon a bad idea and
  * commit to a better one; unbounded is a way to spend a whole turn on a blank
@@ -305,6 +315,17 @@ interface DrawRun {
    * forced restart. Reset per wipe.
    */
   attemptLines: AttemptLine[];
+  /**
+   * attemptLines.length when the last judging call failed. A failed check is
+   * not retried on every hop (tool-continuation hops included), only once a
+   * new player line has arrived. Reset per wipe.
+   */
+  guessCheckFailedAt: number;
+  /** The judging call in flight, aborted by teardownTimers (turn end, close). */
+  guessCheckCtrl: AbortController | null;
+  /** Judging calls this turn, for draw_turn_ended. */
+  guessChecks: number;
+  guessCheckFailures: number;
   /** The engine wipes a failed picture at most once per turn. */
   autoCleared: boolean;
   /** End of the last hop (or turn start). Feeds the idle backup tick. */
@@ -351,6 +372,10 @@ function freshDraw(): DrawRun {
     strokeIntents: [],
     restart: null,
     attemptLines: [],
+    guessCheckFailedAt: 0,
+    guessCheckCtrl: null,
+    guessChecks: 0,
+    guessCheckFailures: 0,
     autoCleared: false,
     lastActivityAt: Date.now(),
     idleNudge: false,
@@ -803,9 +828,11 @@ function teardownTimers(s: Session): void {
   s.gapTimer = null;
   s.guess.ctrl?.abort();
   s.draw.ctrl?.abort();
+  s.draw.guessCheckCtrl?.abort();
   s.endCtrl?.abort();
   s.guess.ctrl = null;
   s.draw.ctrl = null;
+  s.draw.guessCheckCtrl = null;
   s.endCtrl = null;
 }
 
@@ -1279,6 +1306,8 @@ function captureTurn(
       : s.chat.filter((m) => !m.system && m.from === guesser && m.at >= s.turnStartedAt).length,
     intro: s.intro,
     paused: s.paused,
+    // T775: guess-or-not checks behind the forced restart (character drawing).
+    ...(drawer === 'ai' ? { guess_checks: s.draw.guessChecks, guess_check_failures: s.draw.guessCheckFailures } : {}),
   };
   void (async () => {
     try {
@@ -1756,6 +1785,7 @@ function wipeAiCanvas(s: Session): string[] {
   // the OLD picture must not count against the new one.
   s.draw.blankNudges = 0;
   s.draw.attemptLines = [];
+  s.draw.guessCheckFailedAt = 0;
   s.strokes = [];
   s.clearSeq += 1;
   return priorIntents;
@@ -1793,7 +1823,11 @@ async function runDrawTurn(s: Session): Promise<void> {
   if (s.draw.running) return;
   if (s.paused) return;
   if (s.phase !== 'drawing' || s.drawer !== 'ai') return;
-  s.draw.running = true;
+  // The run this call owns. A new turn replaces s.draw while a late call may
+  // still be closing out; its finally must clear THIS run's flag, never the
+  // next turn's.
+  const run = s.draw;
+  run.running = true;
   const key = s.turnKey;
 
   try {
@@ -1825,7 +1859,7 @@ async function runDrawTurn(s: Session): Promise<void> {
       } catch { /* analytics is never load-bearing */ }
     })();
   } finally {
-    s.draw.running = false;
+    run.running = false;
     // A line that landed while the last hop was closing out still deserves an
     // answer, and the loop above has already exited.
     if (s.turnKey === key && s.phase === 'drawing' && s.draw.pendingPlayerChat.length > 0) {
@@ -1866,6 +1900,70 @@ function markThreadCached(thread: Anthropic.MessageParam[]): void {
 }
 
 /**
+ * Ask the model which of this attempt's unjudged player lines were guesses
+ * (guessLines.ts, T775), under our own time budget and abortable by
+ * teardownTimers. A failure leaves the lines unjudged (not counted) and
+ * records where it happened so the next try waits for a new line.
+ */
+async function checkGuessLines(s: Session, llm: LlmProvider): Promise<void> {
+  const run = s.draw;
+  const lines = run.attemptLines;
+  const asked = lines.filter((l) => l.guess === null).length;
+  const ctrl = new AbortController();
+  run.guessCheckCtrl = ctrl;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ctrl.abort();
+  }, GUESS_CHECK_BUDGET_MS);
+  const startedAt = Date.now();
+  let result: GuessJudgeResult;
+  try {
+    result = await judgeGuessLines(llm, lines, { signal: ctrl.signal, timeoutMs: GUESS_CHECK_BUDGET_MS });
+  } finally {
+    clearTimeout(timer);
+    if (run.guessCheckCtrl === ctrl) run.guessCheckCtrl = null;
+  }
+  run.guessChecks += 1;
+  let errorClass = '';
+  if (result.ok) {
+    log(s, `guess lines judged: ${countWrongGuesses(lines)} of ${lines.length} are guesses`);
+  } else {
+    run.guessCheckFailures += 1;
+    run.guessCheckFailedAt = lines.length;
+    errorClass = 'no_answer';
+    if (result.error !== undefined) {
+      try {
+        const { surfaceErrorClass } = await loadAnalytics();
+        errorClass = timedOut ? 'timeout' : ctrl.signal.aborted ? 'aborted' : surfaceErrorClass(result.error);
+      } catch {
+        errorClass = 'other';
+      }
+    }
+    log(s, `guess-line check failed (${errorClass}); unjudged lines do not count until a new line arrives`);
+  }
+  // Analytics (beta rule): one event per check with its outcome, so a provider
+  // that cannot do the forced tool call shows up as a failure class by kind.
+  // Aborts (turn end, window close) are not failures and never emit.
+  if (errorClass === 'aborted') return;
+  void (async () => {
+    try {
+      const { capture, captureSurfaceError } = await loadAnalytics();
+      capture('draw_guess_check', {
+        ok: result.ok,
+        ...(result.ok ? {} : { error_class: errorClass }),
+        provider_kind: llm.kind,
+        backend: llm.backend,
+        lines_asked: asked,
+        guesses: countWrongGuesses(lines),
+        ms: Date.now() - startedAt,
+      });
+      if (!result.ok) captureSurfaceError('draw', `guess_check_${errorClass}`, s.characterId);
+    } catch { /* analytics is never load-bearing */ }
+  })();
+}
+
+/**
  * One hop of the drawing turn's tool-use loop. Returns true when the model
  * asked to keep going (it made tool calls), false when it is finished.
  *
@@ -1892,16 +1990,14 @@ async function runDrawCall(s: Session, key: string): Promise<boolean> {
     s.turnEndsAt - Date.now() > AUTO_CLEAR_MIN_LEFT_MS;
   // Only lines judged to be guesses count (T775). The judging call runs only
   // when the unjudged lines could tip the count over the threshold.
-  if (mayAutoClear() && needsGuessVerdicts(s.draw.attemptLines, AUTO_CLEAR_WRONG_GUESSES)) {
-    const lines = s.draw.attemptLines;
-    const ok = await judgeGuessLines(llm, lines, { timeoutMs: providerTimeoutMs(llm, GUESS_LINES_TIMEOUT_MS) });
+  // After a failed check, wait for a new player line before asking again.
+  if (
+    mayAutoClear() &&
+    s.draw.attemptLines.length > s.draw.guessCheckFailedAt &&
+    needsGuessVerdicts(s.draw.attemptLines, AUTO_CLEAR_WRONG_GUESSES)
+  ) {
+    await checkGuessLines(s, llm);
     if (s.turnKey !== key) return false;
-    log(
-      s,
-      ok
-        ? `guess lines judged: ${countWrongGuesses(lines)} of ${lines.length} are guesses`
-        : 'guess-line judging failed; unjudged lines do not count yet',
-    );
   }
   if (mayAutoClear() && countWrongGuesses(s.draw.attemptLines) >= AUTO_CLEAR_WRONG_GUESSES) {
     s.draw.autoCleared = true;

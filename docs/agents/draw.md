@@ -157,8 +157,17 @@ exclusive with a Minecraft summon and with chess** per character (the shared
   every line wiped 7 of 8 held-out turns with those among the six. Each
   non-winning line goes on `attemptLines`, and once the unjudged lines could
   tip the count, one small forced-tool call (`guessLines.ts`,
-  `mark_guesses`, no persona, no word) judges them, each line once; a failed
-  call leaves them unjudged (not counted) until the next hop. Lines that
+  `mark_guesses`, no persona, no word) judges them, each line once. The check
+  has its own 15 s budget (not providerTimeoutMs, whose floors are 60 to
+  120 s on local providers) and its own AbortController, which
+  teardownTimers aborts on turn end and close. A failed check leaves the
+  lines unjudged (not counted) and is retried only once a NEW player line
+  arrives, never on every hop. Analytics: `draw_guess_check {ok, error_class,
+  provider_kind, backend, lines_asked, guesses, ms}` per check (aborts never
+  emit), `surface_error draw/guess_check_<class>` on failure, and
+  `guess_checks` / `guess_check_failures` on `draw_turn_ended`. runDrawTurn
+  clears `running` on the run it started (`const run = s.draw`), so a late
+  call cannot clear the next turn's flag. Lines that
   arrive with a wipe (or any fresh thread) are passed to the opening block
   as `justSaid` so a question asked at that moment still gets answered.
   A text-only response on a BLANK canvas (cleared or

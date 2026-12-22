@@ -42,7 +42,7 @@ describe('judgeGuessLines', () => {
       'did you sleep well last night?',
       null,
     ]);
-    expect(await judgeGuessLines({ call }, ls)).toBe(true);
+    expect(await judgeGuessLines({ call }, ls)).toEqual({ ok: true });
     const params = (call.mock.calls[0] as unknown[])[0] as {
       toolChoice: { name: string };
       messages: Array<{ content: string }>;
@@ -57,10 +57,11 @@ describe('judgeGuessLines', () => {
 
   it('a failed or unusable answer leaves the lines unjudged, so they do not count', async () => {
     const ls = lines(['boat', null], ['cat', null]);
-    expect(await judgeGuessLines({ call: vi.fn(async () => { throw new Error('offline'); }) }, ls)).toBe(false);
+    const offline = new Error('offline');
+    expect(await judgeGuessLines({ call: vi.fn(async () => { throw offline; }) }, ls)).toEqual({ ok: false, error: offline });
     expect(ls.every((l) => l.guess === null)).toBe(true);
     const noTool = vi.fn(async () => ({ content: [], toolUses: [], text: 'boat', usage: {}, stopReason: 'end_turn' }));
-    expect(await judgeGuessLines({ call: noTool }, ls)).toBe(false);
+    expect(await judgeGuessLines({ call: noTool }, ls)).toEqual({ ok: false });
     expect(countWrongGuesses(ls)).toBe(0);
   });
 });

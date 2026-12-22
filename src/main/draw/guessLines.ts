@@ -66,17 +66,27 @@ export function needsGuessVerdicts(lines: readonly AttemptLine[], threshold: num
 }
 
 /**
+ * The outcome of one judging call. `error` is the caught error when the call
+ * threw (abort included); a call that answered without a usable mark_guesses
+ * has ok false and no error.
+ */
+export interface GuessJudgeResult {
+  ok: boolean;
+  error?: unknown;
+}
+
+/**
  * Judge every unjudged line in one call and write the verdicts onto `lines`.
- * Returns false when the call failed or gave no usable answer; the lines then
- * stay unjudged (they do not count) and are asked about again next time.
+ * When the call fails or gives no usable answer, the lines stay unjudged (they
+ * do not count) and the caller decides when to ask again.
  */
 export async function judgeGuessLines(
   llm: Pick<LlmProvider, 'call'>,
   lines: AttemptLine[],
   opts: { signal?: AbortSignal; timeoutMs?: number } = {},
-): Promise<boolean> {
+): Promise<GuessJudgeResult> {
   const open = lines.filter((l) => l.guess === null);
-  if (open.length === 0) return true;
+  if (open.length === 0) return { ok: true };
   const numbered = open.map((l, i) => `${i + 1}. ${l.text.replace(/\s+/g, ' ').slice(0, 300)}`).join('\n');
   try {
     const res = await llm.call({
@@ -90,13 +100,13 @@ export async function judgeGuessLines(
     });
     const use = res.toolUses.find((t) => t.name === GUESS_LINES_TOOL.name);
     const raw = (use?.input as { guesses?: unknown } | undefined)?.guesses;
-    if (!Array.isArray(raw)) return false;
+    if (!Array.isArray(raw)) return { ok: false };
     const picked = new Set(raw.map((n) => Number(n)).filter((n) => Number.isInteger(n)));
     open.forEach((l, i) => {
       l.guess = picked.has(i + 1);
     });
-    return true;
-  } catch {
-    return false;
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error };
   }
 }

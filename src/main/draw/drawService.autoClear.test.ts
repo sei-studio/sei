@@ -18,12 +18,23 @@ type Params = {
   tools?: Array<{ name: string }>;
   messages: Array<{ role: string; content: unknown }>;
   onContentBlock?: (b: unknown) => void;
+  signal?: AbortSignal;
 };
 
-const { cfg, judge, calls } = vi.hoisted(() => ({
+const { cfg, judge, script, calls } = vi.hoisted(() => ({
   cfg: { current: {} as Record<string, unknown> },
-  judge: { fn: (lines: string[]): number[] => lines.map((_, i) => i + 1) },
-  calls: { judged: [] as string[][], drawOpeners: [] as string[] },
+  judge: {
+    fn: (lines: string[]): number[] => lines.map((_, i) => i + 1),
+    /** Throw instead of answering. */
+    fail: false,
+    /** Hold the call open until release(); records an abort meanwhile. */
+    hold: false,
+    release: null as null | (() => void),
+    aborted: false,
+  },
+  /** Later drawing hops: 'pen' makes one a tool-continuation hop. */
+  script: { hops: [] as string[] },
+  calls: { judged: [] as string[][], drawOpeners: [] as string[], drawHops: 0 },
 }));
 
 vi.mock('electron', () => ({
@@ -83,6 +94,16 @@ vi.mock('../llm', () => {
           .slice(1)
           .map((l) => l.replace(/^\d+\. /, ''));
         calls.judged.push(lines);
+        if (judge.hold) {
+          await new Promise<void>((resolve) => {
+            judge.release = resolve;
+            p.signal?.addEventListener('abort', () => {
+              judge.aborted = true;
+            });
+          });
+          if (p.signal?.aborted) throw new Error('aborted');
+        }
+        if (judge.fail) throw new Error('offline');
         const input = { guesses: judge.fn(lines) };
         return { content: [], toolUses: [{ id: 'j', name: 'mark_guesses', input }], text: '', usage: {}, stopReason: 'tool_use' };
       }
@@ -97,6 +118,17 @@ vi.mock('../llm', () => {
         }));
         for (const b of blocks) p.onContentBlock?.(b);
         return { content: blocks, toolUses: blocks, text: '', usage: {}, stopReason: 'tool_use' };
+      }
+      calls.drawHops += 1;
+      if (script.hops.shift() === 'pen') {
+        const b = {
+          type: 'tool_use',
+          id: `pen${++pen}`,
+          name: 'pen',
+          input: { intent: 'more', points: [{ x: 500, y: 500 }, { x: 600, y: 600 }], style: 'straight', closed: false },
+        };
+        p.onContentBlock?.(b);
+        return { content: [b], toolUses: [b], text: '', usage: {}, stopReason: 'tool_use' };
       }
       // Later hops just talk, with the speaker tag the model sometimes copies.
       const t = { type: 'text', text: 'Lyra: keep looking, it is all there' };
@@ -113,6 +145,7 @@ vi.mock('../llm', () => {
 
 import { initDrawService, openDraw, startDraw, playerChat, receiveSnapshot, endDraw, stripSpeakerTag, __test } from './drawService';
 import type { DrawGameState } from '../../shared/drawIpc';
+import { capture, captureSurfaceError } from '../analytics';
 
 const CHAR = 'char-autoclear';
 let pushed: DrawGameState[];
@@ -143,7 +176,15 @@ beforeEach(async () => {
   cfg.current = { preferred_name: 'Mika' };
   calls.judged = [];
   calls.drawOpeners = [];
+  calls.drawHops = 0;
+  script.hops = [];
   judge.fn = (lines) => lines.map((_, i) => i + 1);
+  judge.fail = false;
+  judge.hold = false;
+  judge.release = null;
+  judge.aborted = false;
+  vi.mocked(capture).mockClear();
+  vi.mocked(captureSurfaceError).mockClear();
   initDrawService({
     pushState: (st: DrawGameState) => pushed.push(st),
     pushAiStroke: vi.fn(),
@@ -210,6 +251,101 @@ describe('Draw! forced restart (AUTO_CLEAR_WRONG_GUESSES)', () => {
     const aiLines = last().chat.filter((m) => m.from === 'ai' && !m.system).map((m) => m.text);
     expect(aiLines).toContain('keep looking, it is all there');
     expect(aiLines.some((t) => /^lyra\s*:/i.test(t))).toBe(false);
+  });
+});
+
+// 261222 review follow-ups: a failed check is not retried every hop, a line
+// that lands mid-check keeps its place, and turn end / close abort the check
+// without touching the next turn's runner.
+describe('the guess check itself', () => {
+  type Sess = { word: string; draw: { running: boolean; done: boolean; attemptLines: Array<{ text: string; guess: boolean | null }> } };
+  const sess = (): Sess => __test.sessions.get(CHAR) as unknown as Sess;
+
+  it('after a failed check: no wipe, no retry on later hops, a retry once a new line arrives', async () => {
+    judge.fail = true;
+    const clearSeq = last().clearSeq;
+    for (const g of ['a blorp', 'zindle', 'quorbat', 'a frimp', 'grelk']) await say(g);
+    // The sixth line's hop asks, fails, and then draws a stroke, which makes
+    // a tool-continuation hop (the picture is still in progress); that hop
+    // must not ask again.
+    script.hops = ['pen'];
+    sess().draw.done = false;
+    const hopsBefore = calls.drawHops;
+    await say('vompus');
+    expect(calls.drawHops - hopsBefore).toBe(2);
+    expect(calls.judged).toHaveLength(1);
+    expect(last().clearSeq).toBe(clearSeq);
+    expect(sess().draw.attemptLines.every((l) => l.guess === null)).toBe(true);
+    // Beta analytics: the failure is counted with its class and provider kind.
+    await until(() => vi.mocked(captureSurfaceError).mock.calls.length > 0);
+    expect(captureSurfaceError).toHaveBeenCalledWith('draw', 'guess_check_other', CHAR);
+    expect(capture).toHaveBeenCalledWith(
+      'draw_guess_check',
+      expect.objectContaining({ ok: false, error_class: 'other', provider_kind: 'anthropic', lines_asked: 6 }),
+    );
+
+    // A new line: asked again, all seven unjudged lines at once.
+    judge.fail = false;
+    await say('a snorkel');
+    expect(calls.judged).toHaveLength(2);
+    expect(calls.judged[1]).toHaveLength(7);
+    expect(last().clearSeq).toBe(clearSeq + 1);
+    expect(capture).toHaveBeenCalledWith('draw_guess_check', expect.objectContaining({ ok: true, guesses: 7 }));
+  });
+
+  it('a line that arrives while the check runs is judged later, not mixed into the running answer', async () => {
+    judge.fn = (lines) => (lines.length === 6 ? [1, 2, 3, 4] : lines.map((_, i) => i + 1));
+    for (const g of ['a blorp', 'zindle', 'quorbat', 'a frimp', 'hint please']) await say(g);
+    judge.hold = true;
+    await playerChat(CHAR, 'how was your day?');
+    await until(() => judge.release !== null);
+    await playerChat(CHAR, 'a grelk'); // lands mid-check
+    judge.hold = false;
+    judge.release?.();
+    await idle();
+    // 4 of the first 6 were guesses; "a grelk" stayed unjudged (4 + 1 < 6).
+    expect(calls.judged).toHaveLength(1);
+    expect(sess().draw.attemptLines.map((l) => l.guess)).toEqual([true, true, true, true, false, false, null]);
+    await say('a vompus');
+    expect(calls.judged[1]).toEqual(['a grelk', 'a vompus']);
+  });
+
+  it('the turn ending mid-check aborts it, and the late call leaves the next turn\'s runner alone', async () => {
+    for (const g of ['a blorp', 'zindle', 'quorbat', 'a frimp', 'grelk']) await say(g);
+    judge.hold = true;
+    await playerChat(CHAR, 'vompus');
+    await until(() => judge.release !== null);
+    const s = sess();
+    const old = s.draw;
+    expect(old.running).toBe(true);
+    // The player gets it: the turn ends, which tears the check down.
+    await playerChat(CHAR, s.word);
+    expect(judge.aborted).toBe(true);
+    // Stand in for the next turn's runner before the aborted call settles.
+    const next = { ...old, running: true };
+    s.draw = next;
+    judge.release?.();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(old.running).toBe(false);
+    expect(next.running).toBe(true);
+    // No wipe came out of the dead check.
+    expect(calls.judged).toHaveLength(1);
+    expect(old.attemptLines.every((l) => l.guess === null)).toBe(true);
+  });
+
+  it('closing the game mid-check aborts it', async () => {
+    for (const g of ['a blorp', 'zindle', 'quorbat', 'a frimp', 'grelk']) await say(g);
+    judge.hold = true;
+    await playerChat(CHAR, 'vompus');
+    await until(() => judge.release !== null);
+    await endDraw(CHAR);
+    expect(judge.aborted).toBe(true);
+    judge.release?.();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(calls.drawOpeners).toHaveLength(1);
+    // An abort is not a failure: nothing is reported.
+    expect(captureSurfaceError).not.toHaveBeenCalled();
+    expect(vi.mocked(capture).mock.calls.some(([e]) => e === 'draw_guess_check')).toBe(false);
   });
 });
 
