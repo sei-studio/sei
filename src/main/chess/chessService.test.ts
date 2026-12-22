@@ -987,7 +987,10 @@ describe('continuity, caching and the coordinate ban (260724)', () => {
       const s = ended(FOOLS_MATE, 'w', { winner: 'b', reason: 'checkmate' });
       const block = await __chessPromptProbe.buildChessTurnBlock(s, 'game-over', 'Mika', 0, false, 'Lyra');
       expect(block).toContain("You, Lyra, won by checkmate: your queen checkmated Mika's king. Mika lost.");
-      expect(block).toContain('Material left on the board at the end: you 39 points, Mika 39 points.');
+      expect(block).toContain(
+        'Material left on the board at the end: Lyra has 39 points, Mika has 39 points. Material is even.',
+      );
+      expect(block).not.toMatch(/\byou \d+ points/);
       expect(block).not.toMatch(/You just (WON|LOST)/);
       expect(block.trimEnd().endsWith(SQUARE_NAMES_REMINDER)).toBe(true);
       expect(hasChessCoordinates(block.slice(0, block.indexOf(SQUARE_NAMES_REMINDER)))).toBe(false);
@@ -997,6 +1000,35 @@ describe('continuity, caching and the coordinate ban (260724)', () => {
       const s = ended(FOOLS_MATE, 'b', { winner: 'b', reason: 'checkmate' });
       const block = await __chessPromptProbe.buildChessTurnBlock(s, 'game-over', 'Mika', 0, false, 'Lyra');
       expect(block).toContain("Mika won by checkmate: Mika's queen checkmated your king. You, Lyra, lost.");
+    });
+
+    // 261222 review: the piece came from the first letter of the SAN, so a
+    // promotion mate ("c8=Q#") read as a pawn and "O-O#" as nothing useful.
+    const fromFen = (fen: string, moves: string[], playerColor: 'w' | 'b', winner: 'w' | 'b') => {
+      const chess = new Chess(fen);
+      const history = moves.map((san) => {
+        const m = chess.move(san);
+        return { san: m.san, uci: m.from + m.to, fen: chess.fen() };
+      });
+      return {
+        chess, playerColor, history, result: { winner, reason: 'checkmate' }, hold: null, drawOffer: null, lastMacro: '', gameLog: [],
+      } as unknown as Parameters<typeof __chessPromptProbe.buildChessTurnBlock>[0];
+    };
+
+    it('names the promoted piece for a promotion mate, and who is ahead on material', async () => {
+      const s = fromFen('k7/ppP4p/8/8/8/8/8/4K3 b - - 0 1', ['h6', 'c8=Q#'], 'b', 'w');
+      expect(s.history[1].san).toBe('c8=Q#');
+      const block = await __chessPromptProbe.buildChessTurnBlock(s, 'game-over', 'Mika', 0, false, 'Lyra');
+      expect(block).toContain("You, Lyra, won by checkmate: your queen checkmated Mika's king. Mika lost.");
+      expect(block).toContain('Lyra has 9 points, Mika has 3 points. Lyra is ahead by 6.');
+    });
+
+    it('names the rook for a castling mate', async () => {
+      const s = fromFen('4rkr1/p3p1p1/8/8/8/8/8/4K2R b K - 0 1', ['a6', 'O-O#'], 'w', 'w');
+      expect(s.history[1].san).toBe('O-O#');
+      const block = await __chessPromptProbe.buildChessTurnBlock(s, 'game-over', 'Mika', 0, false, 'Lyra');
+      expect(block).toContain("Mika won by checkmate: Mika's rook checkmated your king. You, Lyra, lost.");
+      expect(block).toContain('Lyra has 13 points, Mika has 5 points. Lyra is ahead by 8.');
     });
 
     it('resignations and draws say who won, or that nobody did', async () => {

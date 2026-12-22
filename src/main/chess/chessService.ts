@@ -1878,6 +1878,24 @@ function materialPoints(chess: Chess, color: ChessColor): number {
 }
 
 /**
+ * The piece that delivered the last move's check, read from the move itself:
+ * a promotion mates with the new piece ("c8=Q#" is a queen) and castling with
+ * the rook ("O-O#").
+ */
+function matingPieceName(s: Session): string {
+  const i = s.history.length - 1;
+  const rec = s.history[i];
+  if (!rec) return 'piece';
+  try {
+    const mv = new Chess(i === 0 ? undefined : s.history[i - 1].fen).move(rec.san);
+    const type = mv.promotion ?? (mv.flags.includes('k') || mv.flags.includes('q') ? 'r' : mv.piece);
+    return PIECE_NAMES[type] ?? 'piece';
+  } catch {
+    return 'piece';
+  }
+}
+
+/**
  * The result of a finished game, stated so it cannot be read backwards (T775,
  * 261222). The old line was "You just WON (checkmate)." under a game record
  * whose last row read "you played Qg5#, ..., checkmate", and in the nightly
@@ -1907,8 +1925,7 @@ function gameOverFacts(s: Session, r: ChessResult, playerName: string, aiName: s
         ? 'The game stopped before it was finished. Nobody won.'
         : `The game is over and it is a draw (${why[r.reason] ?? r.reason.replace('draw-', '')}). Nobody won.`;
   } else if (r.reason === 'checkmate') {
-    const last = s.history[s.history.length - 1]?.san ?? '';
-    const piece = PIECE_NAMES[/^[KQRBN]/.test(last) ? last[0].toLowerCase() : 'p'] ?? 'piece';
+    const piece = matingPieceName(s);
     result =
       r.winner === aiColor
         ? `The game is over. ${Me} won by checkmate: your ${piece} checkmated ${playerName}'s king. ${playerName} lost.`
@@ -1923,9 +1940,18 @@ function gameOverFacts(s: Session, r: ChessResult, playerName: string, aiName: s
         ? `The game is over. ${Me} won and ${playerName} lost.`
         : `The game is over. ${playerName} won and ${me} lost.`;
   }
+  // Named, not "you N points": the bare "you" was read backwards once in the
+  // 261222 review (1 of 21).
   const mine = materialPoints(s.chess, aiColor);
   const theirs = materialPoints(s.chess, s.playerColor);
-  return `${result}\nMaterial left on the board at the end: you ${mine} points, ${playerName} ${theirs} points.`;
+  const myName = aiName || 'You';
+  const lead =
+    mine === theirs
+      ? 'Material is even.'
+      : mine > theirs
+        ? `${myName} ${aiName ? 'is' : 'are'} ahead by ${mine - theirs}.`
+        : `${playerName} is ahead by ${theirs - mine}.`;
+  return `${result}\nMaterial left on the board at the end: ${myName} ${aiName ? 'has' : 'have'} ${mine} points, ${playerName} has ${theirs} points. ${lead}`;
 }
 
 /**

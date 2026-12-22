@@ -88,4 +88,6 @@ together" tiles. **Mutually exclusive with a Minecraft summon** per character.
   won? ... you got me"); player wins came out right. `gameOverFacts` now says
   "You, <name>, won by checkmate: your queen checkmated <player>'s king.
   <player> lost." (or the mirror), names resignations and draws the same way,
-  and adds the final material so "how the game went" has facts to use.
+  and adds the final material by name with who is ahead ("Lyra has 33
+  points, Mika has 23 points. Lyra is ahead by 10."). The mating piece comes
+  from the move itself, so "c8=Q#" is a queen and "O-O#" a rook.
