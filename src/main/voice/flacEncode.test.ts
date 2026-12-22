@@ -7,7 +7,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { encodeFlac, encodeFlacInt16, pcmToInt16, prewarmFlacEncoder, FLAC_BLOCK_SIZE } from './flacEncode';
+import { encodeFlac, encodeFlacInt16, pcmToInt16, prewarmFlacEncoder, FLAC_BLOCK_SIZE, FLAC_MIN_SAMPLES } from './flacEncode';
 import { decodeFlacMono16, FlacDecodeError } from './flacDecode.testutil';
 
 const RATE = 16_000;
@@ -95,8 +95,8 @@ describe('encodeFlacInt16: lossless round trip', () => {
       'extremes alternating (+32767 / -32768)',
       () => Int16Array.from({ length: 4100 }, (_, i) => (i % 2 ? 32767 : -32768)),
     ],
-    ['one sample', () => Int16Array.of(-7)],
-    ['shorter than one LPC order', () => Int16Array.of(1, -2, 3, -4, 5)],
+    ['the minimum (16 samples)', () => Int16Array.from({ length: FLAC_MIN_SAMPLES }, (_, i) => (i * 977) % 3000 - 1500)],
+    ['17 samples', () => Int16Array.from({ length: 17 }, (_, i) => -i * 31)],
     ['exactly one block', () => pcmToInt16(speechLike(FLAC_BLOCK_SIZE, 5))],
     ['one block + 1 sample', () => pcmToInt16(speechLike(FLAC_BLOCK_SIZE + 1, 6))],
     // > 128 frames: the frame number takes the two-byte UTF-8 form.
@@ -123,8 +123,9 @@ describe('encodeFlacInt16: lossless round trip', () => {
     expect(Array.from(out.samples)).toEqual(Array.from(oldWavSamples(pcm)));
   });
 
-  it('throws on an empty clip (the caller then sends WAV)', () => {
+  it('throws on a clip under 16 samples (the caller sends those as WAV)', () => {
     expect(() => encodeFlacInt16(new Int16Array(0), RATE)).toThrow();
+    expect(() => encodeFlacInt16(new Int16Array(FLAC_MIN_SAMPLES - 1), RATE)).toThrow();
   });
 });
 

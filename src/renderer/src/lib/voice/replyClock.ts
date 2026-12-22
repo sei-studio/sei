@@ -70,9 +70,12 @@
  * own stt_request_ms, stt_eager_lead_ms, stt_local_ms, stt_cloud_ms and main's
  * stt_cloud_encode_ms / _setup_ms / _upstream_ms, stt_audio_ms, the counts
  * stt_upload_bytes and stt_local_queued, and stt_provider (whose text won).
+ * 261222 (T774): stt_upload_format (flac | wav) and stt_flac_fallback, so
+ * stt_cloud_upstream_ms can be compared by upload format.
  * Read at the dispatch, so a losing leg that had not answered yet is absent.
  */
 import { speechPhasesOf, type SpeechCounts, type SpeechPhases, type SpeechTiming, type SttProvider } from './sttTiming';
+import type { SttUploadFormat } from '../../../../shared/ipc';
 
 export type VoiceReplyOutcome = 'replied' | 'silent' | 'error' | 'aborted';
 export type VoiceReplyPath = 'app' | 'in_game' | 'backseat';
@@ -116,6 +119,10 @@ export interface VoiceReplySample extends VoiceReplyPhases, VoiceReplyCounts, Sp
   surface: 'voice';
   /** 261218 (T715): whose transcript the turn used (sttTiming.ts). */
   stt_provider?: SttProvider;
+  /** 261222 (T774): the cloud leg's upload body, and whether a FLAC route
+   * fell back to WAV for this clip (sttTiming.ts). */
+  stt_upload_format?: SttUploadFormat;
+  stt_flac_fallback?: boolean;
   path: VoiceReplyPath;
   turn: number;
   ms: number;
@@ -190,7 +197,7 @@ interface Pending {
   phases: VoiceReplyPhases;
   counts: VoiceReplyCounts;
   /** 261218 (T715): snapshotted at the dispatch. */
-  speech: { phases: SpeechPhases; counts: SpeechCounts; provider?: SttProvider };
+  speech: ReturnType<typeof speechPhasesOf>;
 }
 
 /** A non-negative integer offset, or undefined (a clock that stepped backwards
@@ -233,6 +240,8 @@ export function createVoiceReplyClock(deps: VoiceReplyClockDeps): VoiceReplyCloc
         ...p.speech.phases,
         ...p.speech.counts,
         ...(p.speech.provider ? { stt_provider: p.speech.provider } : {}),
+        ...(p.speech.uploadFormat ? { stt_upload_format: p.speech.uploadFormat } : {}),
+        ...(p.speech.flacFallback !== undefined ? { stt_flac_fallback: p.speech.flacFallback } : {}),
       });
     } catch {
       /* telemetry never breaks a call */

@@ -63,7 +63,7 @@ import { getClient } from '../auth/supabaseClient';
 import { resolveElevenLabsRoute } from './elevenLabsKeyStore';
 import { noteCreditWall } from '../creditWall';
 import type { VoiceSttTiming } from '../../shared/ipc';
-import { encodeFlacInt16, pcmToInt16 } from './flacEncode';
+import { encodeFlacInt16, FLAC_MIN_SAMPLES, pcmToInt16 } from './flacEncode';
 
 const PROXY_BASE_URL = process.env.SEI_PROXY_URL ?? 'https://api.sei.gg';
 const ELEVENLABS_STT_MODEL = 'scribe_v1';
@@ -144,9 +144,10 @@ function wavUpload(samples: Int16Array): SttUpload {
   return { format: 'wav', body: encodeWavInt16(samples), contentType: 'audio/wav', filename: 'utterance.wav' };
 }
 
-/** The FLAC upload, or null when the encoder failed or did not beat the WAV
- * (the caller sends WAV). */
+/** The FLAC upload, or null when the clip is too short for FLAC, the encoder
+ * failed, or it did not beat the WAV (the caller sends WAV). */
 function flacUpload(samples: Int16Array): SttUpload | null {
+  if (samples.length < FLAC_MIN_SAMPLES) return null;
   try {
     const body = encodeFlacInt16(samples, SAMPLE_RATE);
     if (body.byteLength >= 44 + samples.length * 2) return null;
@@ -438,10 +439,14 @@ export async function voiceStt(args: {
   let setupMs = 0;
   let encodeMs = convertMs;
   let upload: SttUpload = { format: 'wav', body: new ArrayBuffer(0), contentType: '', filename: '' };
+  /** The route takes FLAC for this clip (telemetry: a WAV upload then means
+   * a fallback). */
+  let wantedFlac = false;
   /** Close the setup phase, encode, and open the upstream phase. */
   const encodeNow = (flac: boolean): SttUpload => {
     const at = Date.now();
     setupMs = Math.max(0, at - setupStart);
+    wantedFlac = flac;
     upload = (flac && flacUpload(samples)) || wavUpload(samples);
     upstreamAt = Date.now();
     encodeMs = convertMs + (upstreamAt - at);
@@ -453,6 +458,8 @@ export async function voiceStt(args: {
     setupMs,
     upstreamMs: Math.max(0, Date.now() - upstreamAt),
     bytes: upload.body.byteLength,
+    format: upload.format,
+    flacFallback: wantedFlac && upload.format === 'wav',
   });
   try {
     if (route.kind === 'direct') {

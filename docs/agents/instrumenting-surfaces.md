@@ -571,7 +571,9 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   `stt_cloud_ms`, main's `stt_cloud_encode_ms` / `stt_cloud_setup_ms` /
   `stt_cloud_upstream_ms` (voice:stt `timing`), `stt_audio_ms`, counts
   `stt_upload_bytes` and `stt_local_queued`, and `stt_provider`
-  (`STT_PROVIDERS` in shared/ipc.ts). A barge-committed turn has no
+  (`STT_PROVIDERS` in shared/ipc.ts); since 261222 (T774) also
+  `stt_upload_format` (flac | wav, the cloud leg's body) and
+  `stt_flac_fallback` (a FLAC route sent this clip as WAV). A barge-committed turn has no
   `speech_end_to_final_ms`, so no split either.
 - minecraft (bot, `brain/actionStats.js`, minecraft sessions only): a timed
   player line (`notePlayerChat`) to the say() or started world action that

@@ -24,6 +24,10 @@ import { createHash } from 'node:crypto';
 /** Samples per frame (128 ms at 16 kHz). On speech clips 2048 came out about
  * 2% smaller than libFLAC's default 4096 at the same encode time. */
 export const FLAC_BLOCK_SIZE = 2048;
+/** Shortest clip encoded (a FLAC block size below 16 is outside the
+ * streamable subset: ffmpeg refuses it and so does the proxy). Shorter clips
+ * go up as WAV. */
+export const FLAC_MIN_SAMPLES = 16;
 const BITS_PER_SAMPLE = 16;
 /** Highest LPC order tried (libFLAC -5 uses 8; 12 gains ~1% on speech). */
 const MAX_LPC_ORDER = 12;
@@ -510,8 +514,8 @@ function writeFrameNumber(w: BitWriter, v: number): void {
 }
 
 /**
- * Encode mono Int16 samples as a FLAC file. Throws on an empty clip (the
- * caller falls back to WAV).
+ * Encode mono Int16 samples as a FLAC file. Throws on a clip shorter than
+ * FLAC_MIN_SAMPLES (the caller sends WAV).
  */
 export function encodeFlacInt16(
   samples: Int16Array,
@@ -519,7 +523,7 @@ export function encodeFlacInt16(
   blockSize = FLAC_BLOCK_SIZE,
 ): Uint8Array<ArrayBuffer> {
   const total = samples.length;
-  if (total === 0) throw new Error('flac: empty clip');
+  if (total < FLAC_MIN_SAMPLES) throw new Error(`flac: clip shorter than ${FLAC_MIN_SAMPLES} samples`);
   if (!Number.isInteger(sampleRate) || sampleRate <= 0 || sampleRate >= 2 ** 20) {
     throw new Error(`flac: bad sample rate ${sampleRate}`);
   }
@@ -591,7 +595,7 @@ export function encodeFlac(pcm: Float32Array, sampleRate: number): Uint8Array<Ar
 /** Short synthetic clips that take every encoder path: digital silence
  * (constant), quiet and clipping-loud voice-like harmonics (LPC, long Rice
  * codes), full-scale and faint noise (verbatim, low orders), a low tone (high
- * fixed orders), a short last block, and a clip shorter than an LPC order. */
+ * fixed orders), a short last block, and a clip of the minimum length. */
 function warmupClips(): Int16Array[] {
   let seed = 7;
   const rnd = (): number => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
@@ -610,7 +614,7 @@ function warmupClips(): Int16Array[] {
   const noise = (amp: number): Int16Array =>
     Int16Array.from({ length: FLAC_BLOCK_SIZE }, () => Math.round((rnd() * 2 - 1) * amp));
   const tone = Int16Array.from({ length: FLAC_BLOCK_SIZE }, (_, i) => Math.round(9000 * Math.sin((2 * Math.PI * 60 * i) / 16_000)));
-  return [new Int16Array(FLAC_BLOCK_SIZE), voice(3000), voice(30_000), noise(32_767), noise(40), tone, voice(12_000, 700), Int16Array.of(5, -5, 5)];
+  return [new Int16Array(FLAC_BLOCK_SIZE), voice(3000), voice(30_000), noise(32_767), noise(40), tone, voice(12_000, 700), voice(1000, FLAC_MIN_SAMPLES)];
 }
 
 const WARMUP_PASSES = 4;

@@ -124,7 +124,7 @@ describe('voiceStt', () => {
       languageCode: 'fr',
       languageProbability: 0.91,
       // 261218 (T715): main's side of the pass, telemetry only.
-      timing: { route: 'proxy', encodeMs: expect.any(Number), setupMs: expect.any(Number), upstreamMs: expect.any(Number), bytes: 44 + 8_000 * 2 },
+      timing: { route: 'proxy', encodeMs: expect.any(Number), setupMs: expect.any(Number), upstreamMs: expect.any(Number), bytes: 44 + 8_000 * 2, format: 'wav', flacFallback: false },
     });
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('https://api.sei.gg/stt/transcribe');
@@ -368,6 +368,8 @@ describe('voiceStt upload format (261222, T774)', () => {
     expect(bytes(first)).toBe(44 + 32_000 * 2);
     expect(bytes(second)).toBe(flac.byteLength);
     expect(bytes(second)).toBeLessThan(bytes(first));
+    expect(first).toMatchObject({ timing: { format: 'wav', flacFallback: false } });
+    expect(second).toMatchObject({ timing: { format: 'flac', flacFallback: false } });
   });
 
   it('proxy without the header (the deployed proxy) only ever gets WAV', async () => {
@@ -386,7 +388,7 @@ describe('voiceStt upload format (261222, T774)', () => {
     fetchSpy.mockImplementation(async () => flacOk('hello'));
     await voiceStt({ pcm: speechPcm() });
     const res = await voiceStt({ pcm: speechPcm() });
-    expect(res).toMatchObject({ text: 'hello', timing: { bytes: 44 + 32_000 * 2 } });
+    expect(res).toMatchObject({ text: 'hello', timing: { bytes: 44 + 32_000 * 2, format: 'wav', flacFallback: true } });
     const types = (fetchSpy.mock.calls as Array<[string, RequestInit]>).map(
       ([, init]) => (init.headers as Record<string, string>)['content-type'],
     );
@@ -408,8 +410,12 @@ describe('voiceStt upload format (261222, T774)', () => {
     mockResolveRoute.mockResolvedValue({ kind: 'direct', key: 'k' });
     fetchSpy.mockImplementationOnce(async () => new Response('{"detail":"bad file"}', { status: 422 }));
     fetchSpy.mockImplementation(async () => okText('hi'));
-    await expect(voiceStt({ pcm: speechPcm() })).resolves.toMatchObject({ text: 'hi' });
-    await voiceStt({ pcm: speechPcm() });
+    await expect(voiceStt({ pcm: speechPcm() })).resolves.toMatchObject({
+      text: 'hi',
+      timing: { format: 'wav', flacFallback: true },
+    });
+    // Latched: the route no longer takes FLAC, so WAV is not a fallback now.
+    await expect(voiceStt({ pcm: speechPcm() })).resolves.toMatchObject({ timing: { format: 'wav', flacFallback: false } });
     const files = (fetchSpy.mock.calls as Array<[string, RequestInit]>).map(
       ([, init]) => ((init.body as FormData).get('file') as Blob).type,
     );
@@ -418,6 +424,22 @@ describe('voiceStt upload format (261222, T774)', () => {
     for (const f of sent) {
       expect(Array.from(uploadedSamples(new Uint8Array(await f.arrayBuffer())))).toEqual(Array.from(wavSamples()));
     }
+  });
+
+  it('a clip under 16 samples goes as WAV (FLAC needs a block of 16+), flagged as a fallback', async () => {
+    mockResolveRoute.mockResolvedValue({ kind: 'direct', key: 'k' });
+    fetchSpy.mockImplementation(async () => okText('hm'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const res = await voiceStt({ pcm: new Float32Array(15).fill(0.1).buffer });
+    expect(res).toMatchObject({ text: 'hm', timing: { format: 'wav', flacFallback: true, bytes: 44 + 15 * 2 } });
+    const file = ((fetchSpy.mock.calls[0][1] as RequestInit).body as FormData).get('file') as Blob;
+    expect(file.type).toBe('audio/wav');
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('flac encode failed'));
+    warn.mockRestore();
+    // 16 samples is FLAC again.
+    await voiceStt({ pcm: new Float32Array(16).fill(0.1).buffer });
+    const file2 = ((fetchSpy.mock.calls[1][1] as RequestInit).body as FormData).get('file') as Blob;
+    expect(file2.type).toBe('audio/flac');
   });
 
   it('a 401 on a FLAC upload stays terminal (no WAV retry)', async () => {
