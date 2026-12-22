@@ -152,7 +152,16 @@ exclusive with a Minecraft summon and with chess** per character (the shared
   failed picture itself (auto-clear: `AUTO_CLEAR_WRONG_GUESSES` 6 wrong lines,
   once per turn, only past `AUTO_CLEAR_MIN_STROKES` and with
   `AUTO_CLEAR_MIN_LEFT_MS` left) — waiting for the model to decide to clear was
-  measured optimistic. A text-only response on a BLANK canvas (cleared or
+  measured optimistic. Since T775 (261222) only GUESSES count: a hint
+  request or off-topic chat is not evidence the picture failed, and counting
+  every line wiped 7 of 8 held-out turns with those among the six. Each
+  non-winning line goes on `attemptLines`, and once the unjudged lines could
+  tip the count, one small forced-tool call (`guessLines.ts`,
+  `mark_guesses`, no persona, no word) judges them, each line once; a failed
+  call leaves them unjudged (not counted) until the next hop. Lines that
+  arrive with a wipe (or any fresh thread) are passed to the opening block
+  as `justSaid` so a question asked at that moment still gets answered.
+  A text-only response on a BLANK canvas (cleared or
   never-drawn) gets a bounded corrective hop (`blankNudges` <= 2, reset per
   wipe) folded into the next user note before the turn may park.
 - **The drawing turn has an idle backup (260729, from the web).** A parked
@@ -172,7 +181,10 @@ exclusive with a Minecraft summon and with chess** per character (the shared
   states it (never declare a guess correct, never write a `[game]`-prefixed
   line), the drawing turn restates it, the pending-chat note says every line
   already failed the check, and `isFakeGameLine` drops fabricated `[game]`
-  lines at all three emit points as the backstop.
+  lines at all three emit points as the backstop. The same three points strip
+  a leading speaker tag with the character's own name (`stripSpeakerTag`,
+  T775): the prompt renders chat as "<name>: line" and the model sometimes
+  copies it (12 of 651 lines on 261222, sticking once started).
 - **The character's lines wait for their strokes (260729, from the web).**
   Main pushes chat the instant the model emits it, but stroke reveal plays at
   hand speed, so "you've got all the parts there" used to land while the canvas
