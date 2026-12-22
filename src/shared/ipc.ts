@@ -2289,10 +2289,16 @@ export const ReportSubmitArgsSchema = z.object({
  * only, never read by any behaviour.
  *   - route: 'proxy' (api.sei.gg /stt/transcribe) or 'direct' (ElevenLabs
  *     with a BYOK or dev key).
- *   - encodeMs: Float32 PCM to 16-bit WAV.
+ *   - encodeMs: Float32 PCM to 16-bit samples, then the upload body (WAV,
+ *     or lossless FLAC since 261222 T774).
  *   - setupMs: route resolution and the session read before the request.
  *   - upstreamMs: the HTTP request, sent to transcript parsed.
- *   - bytes: the WAV body uploaded.
+ *   - bytes: the body uploaded (WAV = 44 + 32 per audio ms; a FLAC is smaller).
+ *   - format: the body that was finally uploaded, 'flac' or 'wav' (261222
+ *     T774).
+ *   - flacFallback: the route takes FLAC but this clip went up as WAV (the
+ *     encoder failed, the clip was too short or did not shrink, or the far
+ *     end refused the FLAC and the clip was re-sent as WAV).
  */
 /** 261218 (T715): whose transcript a voice turn used (reply_latency `stt_provider`). */
 export const STT_PROVIDERS = ['cloud_proxy', 'cloud_direct', 'local_whisper', 'local_sensevoice', 'none'] as const;
@@ -2304,7 +2310,13 @@ export interface VoiceSttTiming {
   setupMs: number;
   upstreamMs: number;
   bytes: number;
+  format?: SttUploadFormat;
+  flacFallback?: boolean;
 }
+
+/** 261222 (T774): the cloud STT upload body (reply_latency `stt_upload_format`). */
+export const STT_UPLOAD_FORMATS = ['flac', 'wav'] as const;
+export type SttUploadFormat = (typeof STT_UPLOAD_FORMATS)[number];
 
 /**
  * The shape of `window.sei` in renderer code.

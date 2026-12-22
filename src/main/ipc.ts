@@ -2318,6 +2318,10 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   ipcMain.handle(IpcChannel.voice.sttPrewarm, async (): Promise<void> => {
     const { prewarmTts } = await import('./voice/tts');
     prewarmTts();
+    // 261222 (T774): JIT-warm the FLAC upload encoder while the player talks
+    // (once per process, in short steps), so the clip's encode is fast.
+    const { prewarmFlacEncoder } = await import('./voice/flacEncode');
+    void prewarmFlacEncoder();
   });
 
   // ── Game packs (260908) ───────────────────────────────────────────────────

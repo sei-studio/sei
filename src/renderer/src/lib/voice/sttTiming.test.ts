@@ -54,6 +54,18 @@ describe('speechPhasesOf', () => {
     expect(provider).toBe('cloud_proxy');
   });
 
+  it('carries the cloud upload format and the FLAC fallback flag (261222, T774)', () => {
+    const base: SpeechTiming = { speechEnd: W, endpointAt: W + 640, sttDoneAt: W + 1_000 };
+    const cloud = { route: 'proxy' as const, encodeMs: 6, setupMs: 2, upstreamMs: 500, bytes: 30_000 };
+    const flac = speechPhasesOf({ ...base, stt: { winner: 'cloud', cloud: { ...cloud, format: 'flac', flacFallback: false } } }, W + 1_010);
+    expect(flac).toMatchObject({ uploadFormat: 'flac', flacFallback: false });
+    const back = speechPhasesOf({ ...base, stt: { winner: 'cloud', cloud: { ...cloud, format: 'wav', flacFallback: true } } }, W + 1_010);
+    expect(back).toMatchObject({ uploadFormat: 'wav', flacFallback: true });
+    const old = speechPhasesOf({ ...base, stt: { winner: 'cloud', cloud } }, W + 1_010);
+    expect(old).not.toHaveProperty('uploadFormat');
+    expect(old).not.toHaveProperty('flacFallback');
+  });
+
   it('an eager pass that answered before the endpoint: no STT wait, its lead is reported', () => {
     const t: SpeechTiming = {
       speechEnd: W,
@@ -179,7 +191,14 @@ describe('reply clock sample carries the split', () => {
     const timing: SpeechTiming = {
       speechEnd,
       endpointAt: speechEnd + 640,
-      stt: { startAt: speechEnd + 256, doneAt: speechEnd + 1_100, winner: 'cloud', cloudMs: 844, localEngine: null },
+      stt: {
+        startAt: speechEnd + 256,
+        doneAt: speechEnd + 1_100,
+        winner: 'cloud',
+        cloudMs: 844,
+        localEngine: null,
+        cloud: { route: 'proxy', encodeMs: 7, setupMs: 3, upstreamMs: 820, bytes: 41_000, format: 'flac', flacFallback: false },
+      },
       sttDoneAt: speechEnd + 1_100,
       sentAt: speechEnd + 1_100,
       gateDoneAt: speechEnd + 1_300,
@@ -198,6 +217,9 @@ describe('reply clock sample carries the split', () => {
       stt_eager_lead_ms: 384,
       stt_request_ms: 844,
       stt_provider: 'cloud_proxy',
+      stt_cloud_upstream_ms: 820,
+      stt_upload_format: 'flac',
+      stt_flac_fallback: false,
     });
     expect(sumOf(s)).toBe(s.speech_end_to_final_ms);
   });
@@ -215,6 +237,6 @@ describe('reply clock sample carries the split', () => {
     clock.utterance(1, 'app');
     t += 100;
     clock.audible();
-    for (const k of [...SPEECH_SUM_KEYS, 'stt_provider', 'stt_request_ms']) expect(samples[0]).not.toHaveProperty(k);
+    for (const k of [...SPEECH_SUM_KEYS, 'stt_provider', 'stt_request_ms', 'stt_upload_format', 'stt_flac_fallback']) expect(samples[0]).not.toHaveProperty(k);
   });
 });

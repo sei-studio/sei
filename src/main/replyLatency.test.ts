@@ -537,4 +537,16 @@ describe('voice end-of-speech split (261218, T715)', () => {
     expect(replyLatencyProps(odd)).not.toHaveProperty('stt_provider');
     expect(replyLatencyProps(odd)).toHaveProperty('endpoint_wait_ms', 640);
   });
+
+  it('voice: stt_upload_format and stt_flac_fallback pass through, junk is dropped (261222, T774)', () => {
+    const raw = { surface: 'voice', path: 'app', turn: 2, ms: 900, outcome: 'replied', stt_cloud_upstream_ms: 400 };
+    const s = sanitizeRendererReplyLatency({ ...raw, stt_upload_format: 'flac', stt_flac_fallback: false })!;
+    expect(replyLatencyProps(s)).toMatchObject({ stt_upload_format: 'flac', stt_flac_fallback: false, stt_cloud_upstream_ms: 400 });
+    const back = sanitizeRendererReplyLatency({ ...raw, stt_upload_format: 'wav', stt_flac_fallback: true })!;
+    expect(replyLatencyProps(back)).toMatchObject({ stt_upload_format: 'wav', stt_flac_fallback: true });
+    const junk = sanitizeRendererReplyLatency({ ...raw, stt_upload_format: 'mp3', stt_flac_fallback: 'yes' })!;
+    expect(replyLatencyProps(junk)).not.toHaveProperty('stt_upload_format');
+    expect(replyLatencyProps(junk)).not.toHaveProperty('stt_flac_fallback');
+    expect(replyLatencyProps(junk)).toHaveProperty('stt_cloud_upstream_ms', 400);
+  });
 });

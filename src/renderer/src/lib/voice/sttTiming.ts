@@ -44,17 +44,21 @@
  *   stt_local_ms          the local leg (Whisper worker incl. its queue, or
  *                         main's SenseVoice), when it answered by dispatch
  *   stt_cloud_ms          the cloud leg as the renderer saw it (IPC + main)
- *   stt_cloud_encode_ms   main: Float32 -> 16-bit WAV
+ *   stt_cloud_encode_ms   main: Float32 -> 16-bit WAV, or lossless FLAC (T774)
  *   stt_cloud_setup_ms    main: route + session read before the request
  *   stt_cloud_upstream_ms main: the HTTP request to the proxy / ElevenLabs
  *   stt_audio_ms          the clip's length (STT time scales with it)
- *   stt_upload_bytes      (count) the WAV body uploaded by the cloud leg
+ *   stt_upload_bytes      (count) the body uploaded by the cloud leg (a WAV is
+ *                         44 + 32 per stt_audio_ms; less means FLAC)
+ *   stt_upload_format     that body: flac | wav (261222, T774)
+ *   stt_flac_fallback     the route takes FLAC but this clip went up as WAV
+ *                         (encoder failure, too short, or a refused FLAC)
  *   stt_local_queued      (count) local Whisper passes still owed by the
  *                         worker when this one was posted (queueing)
  *   stt_provider          whose text was used: cloud_proxy | cloud_direct |
  *                         local_whisper | local_sensevoice | none
  */
-import type { SttProvider, VoiceSttTiming } from '../../../../shared/ipc';
+import { STT_UPLOAD_FORMATS, type SttProvider, type SttUploadFormat, type VoiceSttTiming } from '../../../../shared/ipc';
 
 export type { SttProvider };
 export type SttLocalEngine = 'whisper' | 'sensevoice';
@@ -142,7 +146,13 @@ export function sttProviderOf(trace: SttTrace | undefined): SttProvider | undefi
 export function speechPhasesOf(
   t: SpeechTiming | undefined,
   dispatchAt: number,
-): { phases: SpeechPhases; counts: SpeechCounts; provider?: SttProvider } {
+): {
+  phases: SpeechPhases;
+  counts: SpeechCounts;
+  provider?: SttProvider;
+  uploadFormat?: SttUploadFormat;
+  flacFallback?: boolean;
+} {
   const phases: SpeechPhases = {};
   const counts: SpeechCounts = {};
   const end = finiteMs(t?.speechEnd);
@@ -186,5 +196,14 @@ export function speechPhasesOf(
     if (queued !== undefined) counts.stt_local_queued = queued;
   }
   const provider = sttProviderOf(s);
-  return { phases, counts, ...(provider ? { provider } : {}) };
+  const format = s?.cloud?.format;
+  const uploadFormat = format && (STT_UPLOAD_FORMATS as readonly string[]).includes(format) ? format : undefined;
+  const flacFallback = typeof s?.cloud?.flacFallback === 'boolean' ? s.cloud.flacFallback : undefined;
+  return {
+    phases,
+    counts,
+    ...(provider ? { provider } : {}),
+    ...(uploadFormat ? { uploadFormat } : {}),
+    ...(flacFallback !== undefined ? { flacFallback } : {}),
+  };
 }

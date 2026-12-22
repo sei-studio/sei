@@ -44,6 +44,8 @@
  *     `stt_cloud_encode_ms` / `stt_cloud_setup_ms` / `stt_cloud_upstream_ms`,
  *     `stt_audio_ms` (clip length); counts `stt_upload_bytes`,
  *     `stt_local_queued`; and `stt_provider` (STT_PROVIDERS: whose text won).
+ *     261222 (T774): `stt_upload_format` (flac | wav, the cloud leg's body)
+ *     and `stt_flac_fallback` (a FLAC route sent this clip as WAV).
  *   - minecraft, and chat on the in_game path (261126, O5): BOT_PHASE_KEYS +
  *     `busy_at_line`, timed in the bot from the player line (see below).
  *   - chat, app path only (261125, O5): CHAT_PHASE_KEYS, ms from the
@@ -83,7 +85,7 @@
  */
 import { z } from 'zod';
 import { loadAnalytics } from './lazyAnalytics';
-import { STT_PROVIDERS } from '../shared/ipc';
+import { STT_PROVIDERS, STT_UPLOAD_FORMATS } from '../shared/ipc';
 
 export const REPLY_LATENCY_EVENT = 'reply_latency';
 
@@ -249,6 +251,10 @@ export interface ReplyLatencySample {
   abortStage?: (typeof VOICE_ABORT_STAGES)[number];
   /** 261218 (T715), voice only: whose transcript the turn used. */
   sttProvider?: (typeof STT_PROVIDERS)[number];
+  /** 261222 (T774), voice only: the cloud STT upload format, and whether a
+   * FLAC route fell back to WAV for this clip. */
+  sttUploadFormat?: (typeof STT_UPLOAD_FORMATS)[number];
+  sttFlacFallback?: boolean;
   /** 261216, bot-timed turns only (see BOT_REPLY_KINDS). */
   replyKind?: (typeof BOT_REPLY_KINDS)[number];
   addressed?: (typeof BOT_ADDRESSED)[number];
@@ -335,6 +341,10 @@ export function replyLatencyProps(s: ReplyLatencySample): Record<string, string 
   if (s.surface === 'voice' && s.sttProvider && (STT_PROVIDERS as readonly string[]).includes(s.sttProvider)) {
     props.stt_provider = s.sttProvider;
   }
+  if (s.surface === 'voice' && s.sttUploadFormat && (STT_UPLOAD_FORMATS as readonly string[]).includes(s.sttUploadFormat)) {
+    props.stt_upload_format = s.sttUploadFormat;
+  }
+  if (s.surface === 'voice' && typeof s.sttFlacFallback === 'boolean') props.stt_flac_fallback = s.sttFlacFallback;
   if (s.outcome === 'aborted' && s.abortCause) props.abort_cause = s.abortCause;
   if (s.outcome === 'aborted' && s.abortStage) props.abort_stage = s.abortStage;
   return props;
@@ -407,6 +417,8 @@ const RendererSampleSchema = z.object({
   stt_upload_bytes: CountSchema,
   stt_local_queued: CountSchema,
   stt_provider: z.enum(STT_PROVIDERS).optional().catch(undefined),
+  stt_upload_format: z.enum(STT_UPLOAD_FORMATS).optional().catch(undefined),
+  stt_flac_fallback: z.boolean().optional().catch(undefined),
   image_count: CountSchema,
   image_bytes_total: CountSchema,
   input_tokens: CountSchema,
@@ -439,6 +451,8 @@ export function sanitizeRendererReplyLatency(raw: unknown): ReplyLatencySample |
     ...(Object.keys(phases).length ? { phases } : {}),
     ...(Object.keys(counts).length ? { counts } : {}),
     ...(d.stt_provider ? { sttProvider: d.stt_provider } : {}),
+    ...(d.stt_upload_format ? { sttUploadFormat: d.stt_upload_format } : {}),
+    ...(d.stt_flac_fallback !== undefined ? { sttFlacFallback: d.stt_flac_fallback } : {}),
     ...(d.outcome === 'aborted' && d.abort_cause ? { abortCause: d.abort_cause } : {}),
     ...(d.outcome === 'aborted' && d.abort_stage ? { abortStage: d.abort_stage } : {}),
   };
