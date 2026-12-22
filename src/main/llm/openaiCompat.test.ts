@@ -72,6 +72,97 @@ describe('buildRequestBody', () => {
   });
 });
 
+// 261222 (T776): xAI answers HTTP 400 to `stop` on its reasoning models
+// (grok-4, grok-4.3 to 4.7, grok-4.20-*-reasoning), which every chat, voice,
+// desktop and chess turn sent. Exact bodies, so a new field shows up here.
+describe('buildRequestBody: Grok (xAI)', () => {
+  const p = {
+    maxTokens: 160,
+    system: [{ type: 'text' as const, text: 'sys' }],
+    messages: [{ role: 'user' as const, content: 'hello' }],
+    stopSequences: ['\nHuman:', '\nPlayer:'],
+  };
+  const exact = (model: string, stream: boolean) => ({
+    model,
+    max_tokens: 160,
+    messages: [
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: 'hello' },
+    ],
+    ...(stream ? { stream: true } : {}),
+  });
+
+  for (const model of [
+    'grok-4',
+    'grok-4.7',
+    'grok-4.20-0309-reasoning',
+    'grok-4.20-0309-non-reasoning',
+    'grok-3-mini',
+  ]) {
+    it(`${model}: no stop, penalties or reasoning_effort; max_tokens kept`, () => {
+      expect(buildRequestBody('grok', model, p, false)).toEqual(exact(model, false));
+      expect(buildRequestBody('grok', model, p, true)).toEqual(exact(model, true));
+    });
+  }
+
+  it('other OpenAI-compatible providers still send stop', () => {
+    for (const kind of ['openrouter', 'deepseek', 'mistral'] as const) {
+      expect(buildRequestBody(kind, 'x-ai/grok-4', p, false).stop).toEqual(['\nHuman:', '\nPlayer:']);
+    }
+    expect(buildRequestBody('openai', 'gpt-4o', p, false).stop).toEqual(['\nHuman:', '\nPlayer:']);
+  });
+
+  it('non-streaming: the wire carries no stop and the reply is cut on our side', async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ choices: [{ message: { content: 'hey there.\nPlayer: made up line' }, finish_reason: 'stop' }] }),
+    );
+    const prov = createOpenAICompatProvider({
+      kind: 'grok',
+      apiKey: 'k',
+      baseUrl: 'https://api.x.ai/v1',
+      model: 'grok-4',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    const res = await prov.call(p);
+    const calls = fetchImpl.mock.calls as unknown as Array<[string, { body: string }]>;
+    const sent = JSON.parse(calls[0][1].body) as Record<string, unknown>;
+    expect(sent).toEqual(exact('grok-4', false));
+    expect(res.text).toBe('hey there.');
+  });
+
+  it('streaming: the fabricated turn never reaches onTextDelta', async () => {
+    const sse = [
+      'data: {"choices":[{"delta":{"content":"hey there."}}]}\n',
+      'data: {"choices":[{"delta":{"content":"\\nPlayer: made up"}}]}\n',
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n',
+      'data: [DONE]\n',
+    ];
+    const encoder = new TextEncoder();
+    let i = 0;
+    const body = {
+      getReader: () => ({
+        read: async () =>
+          i < sse.length ? { done: false, value: encoder.encode(sse[i++]) } : { done: true, value: undefined },
+      }),
+    };
+    const fetchImpl = vi.fn(async () => ({ ok: true, body }) as unknown as Response);
+    const prov = createOpenAICompatProvider({
+      kind: 'grok',
+      apiKey: 'k',
+      baseUrl: 'https://api.x.ai/v1',
+      model: 'grok-4.20-0309-reasoning',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    const deltas: string[] = [];
+    const res = await prov.call({ ...p, onTextDelta: (t) => { deltas.push(t); } });
+    const calls = fetchImpl.mock.calls as unknown as Array<[string, { body: string }]>;
+    const sent = JSON.parse(calls[0][1].body) as Record<string, unknown>;
+    expect(sent).toEqual(exact('grok-4.20-0309-reasoning', true));
+    expect(deltas.join('')).toBe('hey there.');
+    expect(res.text).toBe('hey there.');
+  });
+});
+
 describe('SSE folding', () => {
   it('surfaces text deltas and buffers tool_call argument deltas per index', () => {
     const state = { text: '', toolBuf: new Map(), finishReason: null, usage: null };

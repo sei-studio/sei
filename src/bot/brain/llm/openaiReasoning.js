@@ -63,10 +63,30 @@ export function openaiReasoningEffort(kind, model) {
 }
 
 /**
+ * True when a /chat/completions request to this provider must not carry
+ * `stop`. 261222 (T776): xAI answers HTTP 400 to `stop` on every reasoning
+ * model ("Not supported by reasoning models" in its chat-completions
+ * reference), and Grok's default and most of its current ids are reasoning
+ * models: grok-4 (Sei's default), grok-4.3 to grok-4.7, grok-4.20-*-reasoning.
+ * Every Grok chat, voice, desktop and chess turn sent `stop`, so those models
+ * never replied there (112 bad_request from one 0.7.4 player in a day, four
+ * per spoken line through the call retry). Telling xAI's reasoning ids from
+ * the rest by name would break on the next release, so `stop` is never sent
+ * to xAI; main's adapter applies the stop sequences on our side instead
+ * (createStreamGate / applyStopSequences), the same as for OpenAI reasoning
+ * models.
+ * @param {string | null | undefined} kind
+ */
+export function providerRejectsStop(kind) {
+  return kind === 'grok'
+}
+
+/**
  * The token / sampling fields of a /chat/completions body for this model:
  * `{max_tokens}` for everything but an OpenAI reasoning model, which gets
  * `{max_completion_tokens, reasoning_effort}` (visible budget + headroom).
- * `allowsStop` is false when the request must not carry `stop`.
+ * `allowsStop` is false when the request must not carry `stop` (an OpenAI
+ * reasoning model, or any xAI model: providerRejectsStop).
  * @param {string | null | undefined} kind
  * @param {string} model
  * @param {number | undefined} maxTokens
@@ -74,7 +94,7 @@ export function openaiReasoningEffort(kind, model) {
  */
 export function openaiTokenFields(kind, model, maxTokens) {
   const effort = openaiReasoningEffort(kind, model)
-  if (!effort) return { fields: { max_tokens: maxTokens }, allowsStop: true, reasoning: false }
+  if (!effort) return { fields: { max_tokens: maxTokens }, allowsStop: !providerRejectsStop(kind), reasoning: false }
   const visible = typeof maxTokens === 'number' && maxTokens > 0 ? maxTokens : 1024
   return {
     fields: {

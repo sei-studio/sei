@@ -227,7 +227,6 @@ describe('OpenAI reasoning models: request shape (T759)', () => {
       ['openai', 'gpt-4.1-mini'],
       ['openai', 'gpt-5-chat-latest'],
       ['openrouter', 'openai/gpt-5-mini'],
-      ['grok', 'grok-4'],
     ] as const) {
       const { sent } = await bodyFor(kind, model, false);
       expect(sent.max_tokens).toBe(200);
@@ -235,5 +234,15 @@ describe('OpenAI reasoning models: request shape (T759)', () => {
       expect(sent.reasoning_effort).toBeUndefined();
       expect(sent.max_completion_tokens).toBeUndefined();
     }
+  });
+
+  // 261222 (T776): grok-4 used to be pinned here with `stop`, which xAI 400s
+  // on its reasoning models. Grok keeps max_tokens and drops stop.
+  it('grok keeps max_tokens but never sends stop', async () => {
+    const { sent } = await bodyFor('grok', 'grok-4', false);
+    expect(sent.max_tokens).toBe(200);
+    expect(sent.stop).toBeUndefined();
+    expect(sent.reasoning_effort).toBeUndefined();
+    expect(sent.max_completion_tokens).toBeUndefined();
   });
 });

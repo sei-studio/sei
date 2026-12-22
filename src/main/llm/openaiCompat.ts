@@ -61,6 +61,8 @@ export function buildRequestBody(
   // `max_tokens` and `stop`; they get max_completion_tokens with reasoning
   // headroom and a low reasoning_effort (bot/brain/llm/openaiReasoning.js).
   // Their stop sequences are applied on our side instead (call()).
+  // 261222 (T776): so are xAI's: Grok's reasoning models 400 on `stop`
+  // (providerRejectsStop in openaiReasoning.js).
   const tok = openaiTokenFields(kind, model, p.maxTokens);
   const body: Record<string, unknown> = {
     model,
@@ -138,8 +140,9 @@ export function createOpenAICompatProvider(opts: {
   async function call(p: LlmCallParams): Promise<LlmResult> {
     const wantStream = typeof p.onTextDelta === 'function';
     const body = buildRequestBody(kind, model, p, wantStream);
-    // A reasoning model got no `stop` and a budget above maxTokens (its
-    // reasoning headroom): cut the visible text on our side, the same gate
+    // A reasoning model (or any Grok model) got no `stop`, and an OpenAI
+    // reasoning model a budget above maxTokens (its reasoning headroom): cut
+    // the visible text on our side, the same gate
     // the ChatGPT-plan path uses, so a fabricated "\nPlayer:" line is never
     // shown or spoken and a voice line stays near its budget.
     const clientStops = !('stop' in body) && !!p.stopSequences?.length;
