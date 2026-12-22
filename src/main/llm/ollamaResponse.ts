@@ -32,6 +32,11 @@ export type OllamaChatBody = {
   done_reason?: string | null;
   prompt_eval_count?: number;
   eval_count?: number;
+  /** sei#64 diagnostics: Ollama's timings, in nanoseconds, when it reports them. */
+  load_duration?: number;
+  prompt_eval_duration?: number;
+  eval_duration?: number;
+  total_duration?: number;
   /** How many NDJSON chunks the body held (1 for a plain stream:false body). */
   chunks: number;
 };
@@ -42,6 +47,10 @@ type RawChunk = {
   done_reason?: unknown;
   prompt_eval_count?: unknown;
   eval_count?: unknown;
+  load_duration?: unknown;
+  prompt_eval_duration?: unknown;
+  eval_duration?: unknown;
+  total_duration?: unknown;
   error?: unknown;
 };
 
@@ -82,6 +91,9 @@ export function parseOllamaChatBody(raw: string): OllamaChatBody {
     if (typeof c.done_reason === 'string') out.done_reason = c.done_reason;
     if (typeof c.prompt_eval_count === 'number') out.prompt_eval_count = c.prompt_eval_count;
     if (typeof c.eval_count === 'number') out.eval_count = c.eval_count;
+    for (const k of ['load_duration', 'prompt_eval_duration', 'eval_duration', 'total_duration'] as const) {
+      if (typeof c[k] === 'number') out[k] = c[k];
+    }
   }
   return out;
 }

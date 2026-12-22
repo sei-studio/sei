@@ -18,9 +18,15 @@ describe('parseOllamaChatBody', () => {
         done_reason: 'stop',
         prompt_eval_count: 3000,
         eval_count: 20,
+        load_duration: 12_000_000,
+        prompt_eval_duration: 900_000_000,
+        eval_duration: 400_000_000,
+        total_duration: 1_400_000_000,
       }),
     );
     expect(b.chunks).toBe(1);
+    // sei#64: timings for the local diagnostics line.
+    expect(b).toMatchObject({ load_duration: 12e6, prompt_eval_duration: 9e8, eval_duration: 4e8, total_duration: 1.4e9 });
     expect(b.message.tool_calls).toEqual([{ function: { name: 'search', arguments: { query: 'headlines' } } }]);
     expect(b.done_reason).toBe('stop');
     expect(b.prompt_eval_count).toBe(3000);

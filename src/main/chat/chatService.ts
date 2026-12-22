@@ -40,6 +40,7 @@ import {
   appendUncachedBlocks,
   clockTailNote,
   chatSurfaceTools,
+  QUIT_TOOL,
   SELF_LAUNCH_GAMES,
 } from './chatPrompts';
 import { isWebTool, webToolsFor, splitTextAroundServerSearch, replyTextOf, mergeFollowUpContent } from '../../bot/web/webTools.js';
@@ -230,14 +231,25 @@ export function launchMatchesPrompt(
  * (cloud proxy or Anthropic BYOK) get the native server-side web_search + our
  * visit; other providers get our search + visit (webToolsFor).
  */
-function chatTools(llm: Pick<LlmProvider, 'kind'>, voice: boolean, room = false, decorate: LlmToolDef | null = null): LlmToolDef[] {
+function chatTools(
+  llm: Pick<LlmProvider, 'kind'>,
+  voice: boolean,
+  room = false,
+  decorate: LlmToolDef | null = null,
+  inGameOrJoining = true,
+): LlmToolDef[] {
   const web = webToolsFor({ serverWebSearch: llm.kind === 'anthropic' }) as LlmToolDef[];
   // 261104 SeiLink: look() rides every turn kind while she has a room, so
   // the list stays identical across the voice turn kinds (prepareChatTurn
   // decides `room` once per turn, from the same source).
   // 261105 (T336): decorate() rides last, on every turn kind too, while the
   // player has her room editor open (editorTogether.ts decorateToolFor).
-  const tools = chatSurfaceTools(voice, web, room) as LlmToolDef[];
+  let tools = chatSurfaceTools(voice, web, room) as LlmToolDef[];
+  // sei#64: a local Ollama model gets quit_game only while she is in a game
+  // or waiting to join one. Its description says to call it only then, and
+  // it is the longest tool here (about 600 tokens), processed on the
+  // player's GPU every turn. Cloud keeps the fixed list (prompt-cache parity).
+  if (llm.kind === 'ollama' && !inGameOrJoining) tools = tools.filter((t) => t.name !== QUIT_TOOL.name);
   return decorate ? [...tools, decorate] : tools;
 }
 
@@ -799,6 +811,15 @@ function clampPunctuation(raw: unknown): 'casual' | 'deliberate' {
 }
 
 /**
+ * sei#64: is this turn going to a local Ollama model? Read from the same
+ * config the provider is built from (buildLlmProvider: ai_backend_kind, then
+ * provider). Exported for tests.
+ */
+export function usesLocalOllama(config: { ai_backend_kind?: unknown; provider?: unknown }): boolean {
+  return (config.ai_backend_kind ?? 'local') === 'local' && config.provider === 'ollama';
+}
+
+/**
  * Shared prompt assembly for a chat turn — getCharacter, loadConfig, the
  * summary+memory reads, the system blocks, and the
  * alternating messages array. Returns null when the character is missing.
@@ -859,11 +880,17 @@ async function prepareChatTurn(
   // faces; the palette maps a face the pack lacks to its nearest when the
   // reply's tags are read.
   const facePalette = facesEnabled() ? await facePaletteForCharacterName(character.name).catch(() => null) : null;
+  // sei#64: on a local Ollama model the clock rides the end of the latest
+  // message, as on a call (clockInTail below). In the status block, which
+  // sits before the transcript, the minute changed between nearly every two
+  // turns, so Ollama could not reuse its cached prefix past that point and
+  // processed the whole conversation again on the player's GPU every turn.
+  const tailClock = opts.voiceCall === true || usesLocalOllama(config);
   // 261104 SeiLink: where she is, only when she has a room and is not in a
-  // game. On a call an auto time of day stays out of the cached status block
-  // (the call clock stamp carries it; see roomPromptLine).
+  // game. With the clock in the tail an auto time of day stays out of the
+  // status block too (the clock stamp carries it; see roomPromptLine).
   const room = await roomForSurface(characterId, { inGame: opts.inGame });
-  const roomLine = room ? roomPromptLine(room, { includeTime: opts.voiceCall !== true }) : undefined;
+  const roomLine = room ? roomPromptLine(room, { includeTime: !tailClock }) : undefined;
   const world: WorldTruth = 'world' in opts ? await opts.world : opts;
   const system = buildSystemBlocks({
     persona: character.persona,
@@ -899,8 +926,8 @@ async function prepareChatTurn(
     searchGuide: true,
     // 261024: on a call the clock rides after the last cache breakpoint (see
     // clockNote below), so a minute rollover no longer re-writes the cached
-    // transcript.
-    clockInTail: opts.voiceCall === true,
+    // transcript. sei#64: on a local Ollama model too (tailClock above).
+    clockInTail: tailClock,
     // 261028 facepack pilot: dev flag only (unpackaged + SEI_FACEPACK_DIR).
     faceGuide: facesEnabled(),
     roomLine,
@@ -913,9 +940,12 @@ async function prepareChatTurn(
     ? history.slice(voiceWindowStart(history, base ?? 0, opts.recentCap, VOICE_WINDOW_STEP))
     : history;
   const messages = toMessages(windowed, { memorySavedAt });
-  // Voice calls append this after markLastMessageCached (appendUncachedTail).
-  const clockNote = opts.voiceCall === true ? clockTailNote() : '';
-  return { character, config, system, messages, punctuation, clockNote, facePalette, room };
+  // Voice calls (and sei#64 local Ollama turns) append this after
+  // markLastMessageCached (appendUncachedTail). Every caller appends it.
+  const clockNote = tailClock ? clockTailNote() : '';
+  // sei#64: whether quit_game means anything this turn (chatTools).
+  const inGameOrJoining = opts.inGame || world.waitingForWorld === true;
+  return { character, config, system, messages, punctuation, clockNote, facePalette, room, inGameOrJoining };
 }
 
 /**
@@ -1363,7 +1393,7 @@ async function sendChatMessageImpl(
     // end_call + remember are offered only while a call is open (block 0
     // already flips for the primer, so this adds no extra cache churn).
     // Same list on every voice turn kind for the cache prefix (chatTools).
-    const tools = chatTools(llm, args.voiceCall === true, Boolean(prep.room), decorateToolFor(args.characterId, prep.room));
+    const tools = chatTools(llm, args.voiceCall === true, Boolean(prep.room), decorateToolFor(args.characterId, prep.room), prep.inGameOrJoining);
     /** 261105 (T336): decorate() changes left this turn (DECORATE_MAX_CHANGES per request). */
     let decorateLeft = DECORATE_MAX_CHANGES;
     // 260909: per-character web session (lettered results survive across
@@ -1867,6 +1897,8 @@ async function sendLaunchFailedTurnImpl(
   // Any steering thoughts queued for this character ride this turn too, as a
   // second user-side aside (drained so they never persist).
   foldUserNote(messages, renderThoughtNote(drainThoughts(characterId)));
+  // sei#64: the tail clock (local Ollama; '' otherwise, so a no-op on cloud).
+  appendUncachedTail(messages, prep.clockNote);
 
   const llm = await buildLlmProvider();
   const res = await llm.call({
@@ -1948,6 +1980,8 @@ async function sendFirstMeetingTurnImpl(
     // The transcript is empty, so messages is empty: the drained thought becomes
     // the (only) user message, satisfying Anthropic's "first message is user".
     foldUserNote(messages, renderThoughtNote(drainThoughts(characterId)));
+    // sei#64: the tail clock (local Ollama; '' otherwise, so a no-op on cloud).
+    appendUncachedTail(messages, prep.clockNote);
 
     // Register in the per-character `inflight` slot (like sendVoiceGreetingTurn)
     // so a user message sent while this greeting is in flight aborts/supersedes
@@ -2044,7 +2078,7 @@ async function sendVoiceGreetingTurnImpl(
     // here, during the ring, so the first spoken user reply is a fast cache READ.
     markLastMessageCached(messages);
     appendUncachedTail(messages, note, roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', prep.clockNote);
-    const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room));
+    const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
     if (opts.timing) opts.timing.llmStartAt = Date.now();
     const first = await llm.call({
       maxTokens: replyMaxTokens(tools),
@@ -2195,7 +2229,7 @@ async function sendCompanionVoiceTurnImpl(
     appendUncachedTail(messages, note, roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', prep.clockNote);
 
     const llm = await buildLlmProvider();
-    const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room));
+    const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
     const first = await llm.call({
       maxTokens: replyMaxTokens(tools),
       system,
@@ -2298,7 +2332,7 @@ async function sendVoiceIdleTurnImpl(
     markLastMessageCached(messages);
     appendUncachedTail(messages, note, roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', prep.clockNote);
     const llm = await buildLlmProvider();
-    const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room));
+    const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
     const first = await llm.call({
       maxTokens: replyMaxTokens(tools),
       system,
@@ -2619,7 +2653,7 @@ async function sendDesktopLineTurnImpl(
       appendUncachedTail(messages, reactNote, prep.clockNote);
     } else appendUncachedTail(messages, DESKTOP_LINE_NOTES[kind], roomChangeTurnNote(characterId, prep.room), prep.clockNote);
     const llm = await buildLlmProvider();
-    const tools = chatTools(llm, false, true, decorateToolFor(characterId, prep.room));
+    const tools = chatTools(llm, false, true, decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
     const res = await llm.call({
       maxTokens: 120,
       system,

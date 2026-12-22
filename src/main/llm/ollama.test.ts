@@ -9,14 +9,17 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 
 // num_ctx sizing has its own tests (ollamaContext.test.ts); here it is pinned
 // so the fetch mocks below only ever see /api/chat.
-const { chooseNumCtx } = vi.hoisted(() => ({ chooseNumCtx: vi.fn(async () => 16384) }));
+const { chooseNumCtx } = vi.hoisted(() => ({
+  chooseNumCtx: vi.fn(async () => ({ numCtx: 16384, need: 8192, loaded: 16384, reason: 'hold' })),
+}));
 vi.mock('./ollamaContext', async (orig) => ({
   ...(await orig<typeof import('./ollamaContext')>()),
-  chooseOllamaNumCtx: chooseNumCtx,
+  chooseOllamaContext: chooseNumCtx,
 }));
 import {
   createOllamaProvider,
   effectiveTimeoutMs,
+  ollamaContextLogLine,
   flattenToolTurns,
   LOCAL_TIMEOUT_FLOOR_MS,
   NO_TOOLS_MODELS,
@@ -299,5 +302,46 @@ describe('createOllamaProvider: setup errors are tagged', () => {
     const fetchImpl = vi.fn(async () => errorResponse(404, { error: 'model "qwen3:14b" not found, try pulling it first' }));
     const p = createOllamaProvider({ model: 'qwen3:14b', fetchImpl: fetchImpl as unknown as typeof fetch });
     await expect(p.call(params)).rejects.toThrow(/^OLLAMA_MODEL_MISSING: Ollama has no model named qwen3:14b/);
+  });
+});
+
+describe('ollamaContextLogLine (sei#64 local diagnostics)', () => {
+  it('reports sizes, parts and timings, and nothing else', () => {
+    const line = ollamaContextLogLine(
+      'qwen3.5:9b',
+      { numCtx: 16384, need: 12288, loaded: 16384, reason: 'hold' },
+      11_000,
+      { system: 7000, messages: 2400, tools: 1600, images: 1 },
+      { prompt_eval_count: 900, prompt_eval_duration: 1.5e9, eval_count: 40, eval_duration: 8e8, load_duration: 2e7, total_duration: 2.4e9 },
+      2500,
+    );
+    expect(line).toBe(
+      '[sei] ollama ctx model=qwen3.5:9b num_ctx=16384 reason=hold need=12288 loaded=16384 est_prompt=11000 ' +
+        '(system=7000 messages=2400 tools=1600 images=1) prompt_eval=900/1500ms eval=40/800ms load=20ms total=2400ms wall=2500ms',
+    );
+  });
+
+  it('marks what Ollama did not report', () => {
+    const line = ollamaContextLogLine('m', { numCtx: 8192, need: 8192, loaded: null, reason: 'fresh' }, 10, { system: 5, messages: 5, tools: 0, images: 0 }, {}, 3);
+    expect(line).toContain('loaded=none');
+    expect(line).toContain('prompt_eval=?/? eval=?/? load=? total=?');
+  });
+
+  it('is logged once per call', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const fetchImpl = vi.fn(async () =>
+        jsonResponse({ message: { role: 'assistant', content: 'hi' }, done_reason: 'stop', prompt_eval_count: 30, prompt_eval_duration: 5e7 }),
+      );
+      const p = createOllamaProvider({ model: 'qwen3:1.7b', fetchImpl: fetchImpl as unknown as typeof fetch });
+      await p.call({ maxTokens: 50, system: 'sys', messages: [{ role: 'user', content: 'hello' }] });
+      const lines = log.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('[sei] ollama ctx '));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain('num_ctx=16384 reason=hold');
+      expect(lines[0]).toContain('prompt_eval=30/50ms');
+      expect(lines[0]).not.toContain('hello');
+    } finally {
+      log.mockRestore();
+    }
   });
 });

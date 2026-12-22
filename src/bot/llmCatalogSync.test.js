@@ -29,7 +29,7 @@ import { GEMINI_REPLACEMENT_MODEL, isRetiredModel } from './brain/llm/modelRetir
 import { ollamaVisionHeuristic as botOllamaVision, LOCAL_TIMEOUT_FLOOR_MS as BOT_LOCAL_FLOOR } from './brain/llm/ollamaProvider.js'
 import * as botCtx from './brain/llm/ollamaContext.js'
 import * as mainCtx from '../main/llm/ollamaContext'
-import { LOCAL_TIMEOUT_FLOOR_MS as MAIN_LOCAL_FLOOR } from '../main/llm/ollama'
+import { LOCAL_TIMEOUT_FLOOR_MS as MAIN_LOCAL_FLOOR, ollamaContextLogLine as mainOllamaLogLine } from '../main/llm/ollama'
 
 // Minimal ConfigSchema-valid raw config (BYOK shape).
 const parsed = ConfigSchema.parse({
@@ -106,6 +106,36 @@ describe('bot mirrors of src/shared/llmCatalog.ts (no-drift)', () => {
       tools: [{ type: 'function', function: { name: 'say', parameters: {} } }],
     }
     expect(botCtx.estimateOllamaPromptTokens(req)).toBe(mainCtx.estimateOllamaPromptTokens(req))
+  })
+
+  it('the bot Ollama diagnostics line and prompt parts equal main (sei#64)', () => {
+    const req = {
+      messages: [{ role: 'system', content: 'You are Sui. 你好' }, { role: 'user', content: 'look', images: ['AAAA'] }],
+      tools: [{ type: 'function', function: { name: 'say', parameters: {} } }],
+    }
+    expect(botCtx.estimateOllamaPromptSections(req)).toEqual(mainCtx.estimateOllamaPromptSections(req))
+    const args = ['m', { numCtx: 8192, need: 8192, loaded: null, reason: 'fresh' }, 10, { system: 5, messages: 5, tools: 0, images: 1 }, { prompt_eval_count: 3, eval_duration: 2e6 }, 7]
+    expect(botCtx.ollamaContextLogLine(...args)).toBe(mainOllamaLogLine(...args))
+  })
+
+  it('the bot Ollama num_ctx step-down rule equals main (sei#64)', () => {
+    expect(botCtx.OLLAMA_CTX_STEP_DOWN_TURNS).toBe(mainCtx.OLLAMA_CTX_STEP_DOWN_TURNS)
+    // One scripted run through every branch: fresh, hold, step-down, grow,
+    // reuse of a foreign runner, unloaded, /api/ps unknown.
+    const steps = [
+      [12_288, { kind: 'absent' }], [8192, 'own'], [8192, 'own'], [8192, 'own'], [8192, 'own'], [8192, 'own'],
+      [8192, 'own'], [8192, 'own'], [20_480, 'own'], [8192, { kind: 'loaded', n: 32_768 }],
+      [12_288, { kind: 'unknown' }], [8192, { kind: 'unknown' }], [16_384, { kind: 'loaded', n: 4096 }], [8192, { kind: 'absent' }],
+    ]
+    let a
+    let b
+    for (const [need, p] of steps) {
+      const da = mainCtx.decideOllamaNumCtx(a, need, p === 'own' ? { kind: 'loaded', n: a.cur } : p)
+      const db = botCtx.decideOllamaNumCtx(b, need, p === 'own' ? { kind: 'loaded', n: b.cur } : p)
+      expect(db).toEqual(da)
+      if (da.next) a = da.next
+      if (db.next) b = db.next
+    }
   })
 
   it('the bot local timeout floor equals main (261010)', () => {
