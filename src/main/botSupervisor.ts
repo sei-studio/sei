@@ -44,20 +44,16 @@ import { handleDstPortMessage, type DstOfferModule } from './games/dontstarve/li
 import { companionLanguageFor } from './companionLanguage';
 import { buildLlmInitSection, type LlmInitSection } from './llmInitSection';
 import { botProxySnapshot, SYSTEM_PROXY_ENV } from './systemProxy';
-import { chatgptSession } from './chatgptPlan';
+import type { ChatgptSession } from './chatgptPlan';
 import {
   answerChatgptTokenRequest,
   ChatgptSummonError,
   chatgptBotInitSection,
   pushChatgptTokens,
 } from './chatgptPlan/botBridge';
-import { resolveChatgptModel } from './llm';
-import { checkOllamaForGame } from './llm/ollamaCapabilities';
-import { OLLAMA_DEFAULT_BASE_URL } from './llm/ollama';
-import { resolveWebSearchSettings } from './llm/webSearchSettings';
 import { getCharacter, patchCharacter } from './characterStore';
 import { loadApiKey, hasApiKey, getAiBackendKind, type AiBackendKind } from './apiKeyStore';
-import { buildLaunchContinuity } from './chat/continuity';
+import type { buildLaunchContinuity } from './chat/continuity';
 import { readKnowledgeForPrompt } from './knowledge/knowledgeStore';
 import { readPendingPlanFor } from './homeNextStep';
 import { loadConfig as loadUserConfig } from './configStore'; // UserConfig for bot init
@@ -79,6 +75,29 @@ import {
   type WorldWaitOutcome,
   type WorldWaitTrigger,
 } from './worldWait';
+
+// T780 (launch speed): the ChatGPT-plan session, the LLM provider graph, the
+// web tools and the continuity reader load on first use (a summon or a
+// backend switch), not with main's import in front of the first window. The
+// session module is kept once loaded so the synchronous bot-message paths
+// below use it exactly as before; every one of them belongs to a session
+// whose summon or switch already loaded it.
+let chatgptPlanModule: typeof import('./chatgptPlan') | null = null;
+async function loadChatgptPlan(): Promise<typeof import('./chatgptPlan')> {
+  chatgptPlanModule ??= await import('./chatgptPlan');
+  return chatgptPlanModule;
+}
+/** Runs `fn` on main's ChatGPT session: at once when it is loaded (always, for a chatgpt session), else once it loads. */
+function withChatgptSession(fn: (s: ChatgptSession) => void): void {
+  if (chatgptPlanModule) {
+    fn(chatgptPlanModule.chatgptSession());
+    return;
+  }
+  void loadChatgptPlan().then(
+    (m) => fn(m.chatgptSession()),
+    (err: unknown) => logger.warn(`[sei/sup] ChatGPT session failed to load: ${(err as Error)?.message ?? err}`),
+  );
+}
 
 /**
  * The READY budget: from the bot reporting "booted" (its init-ack) to
@@ -1242,6 +1261,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     const realisticTyping = userCfg.realistic_typing !== false;
     // 260909: web search provider + key for the brain's search / visit tools
     // (env override > UserConfig.web_search_* > keyless 'auto' chain).
+    const { resolveWebSearchSettings } = await import('./llm/webSearchSettings');
     const webSearch = resolveWebSearchSettings(userCfg);
     // 260709: bridge the conversation language into the bot's # LANGUAGE
     // directive. Fork-time like vision_mode — a Settings change applies at the
@@ -1270,10 +1290,12 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
         // catalog's model. A paused plan, a dead sign-in or plan use turned
         // off refuses here, before the fork, with the matching error class.
         try {
+          const { chatgptSession } = await loadChatgptPlan();
           llmInit = await chatgptBotInitSection(chatgptSession(), async () => {
             // Only a model the player PICKED is passed; otherwise the
             // account catalog's default (buildLlmInitSection would have
             // filled the static fallback).
+            const { resolveChatgptModel } = await import('./llm');
             const r = await resolveChatgptModel(storedProviderModel(userCfg, 'chatgpt'));
             return { model: r.model, reasoningEffort: r.reasoningEffort, vision: r.vision === 'yes' };
           });
@@ -1288,7 +1310,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
             code === 'CHATGPT_AUTH_REJECTED' ||
             code === 'CHATGPT_REQUEST_REJECTED'
           ) {
-            chatgptSession().reportError(err instanceof ChatgptSummonError ? { code } : err);
+            withChatgptSession((s) => s.reportError(err instanceof ChatgptSummonError ? { code } : err));
           }
           sendStatus({ kind: 'error', error: code as ErrorClass, message, characterId });
           throw new Error(`${code}: ${message}`);
@@ -1317,6 +1339,10 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     // and then stand there mute for the whole session. Fails open when Ollama's
     // answer is unclear (checkOllamaForGame).
     if (llmInit?.provider === 'ollama') {
+      const [{ checkOllamaForGame }, { OLLAMA_DEFAULT_BASE_URL }] = await Promise.all([
+        import('./llm/ollamaCapabilities'),
+        import('./llm/ollama'),
+      ]);
       const problem = await checkOllamaForGame(
         llmInit.base_url ?? OLLAMA_DEFAULT_BASE_URL,
         llmInit.model ?? '',
@@ -1509,7 +1535,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     // init was never posted and the bot exited silently with code 0 (the
     // 260702 "stuck connecting" regression).
     const continuityP: Promise<Awaited<ReturnType<typeof buildLaunchContinuity>>> =
-      buildLaunchContinuity(characterId).catch(() => null);
+      import('./chat/continuity').then((m) => m.buildLaunchContinuity(characterId)).catch(() => null);
     // 260725 Knowledge: user-provided reference text, shipped in the init
     // payload (the continuity pattern) and appended to the bot's cached
     // system prefix. Pure disk read; edits apply on the next summon.
@@ -1710,11 +1736,13 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       if ((data as { type?: string }).type === 'request-chatgpt-token') {
         const s = sessions.get(characterId);
         if (s && s.backendKind === 'local' && s.llmProvider === 'chatgpt') {
-          void answerChatgptTokenRequest(
-            chatgptSession(),
-            (m) => s.port1.postMessage(m),
-            (data as { force?: unknown }).force === true,
-          );
+          withChatgptSession((chatgpt) => {
+            void answerChatgptTokenRequest(
+              chatgpt,
+              (m) => s.port1.postMessage(m),
+              (data as { force?: unknown }).force === true,
+            );
+          });
         }
         return;
       }
@@ -1980,7 +2008,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
         logger.warn(`[sei/sup] ChatGPT plan stopped the session: ${data.error}`);
         // The message carries the HTTP status and OpenAI's error code token,
         // which chatgpt_plan_paused reads (shape only, never the text).
-        try { chatgptSession().reportError({ code: data.error, message: typeof data.message === 'string' ? data.message : undefined }); } catch { /* best-effort */ }
+        try { withChatgptSession((s) => s.reportError({ code: data.error, message: typeof data.message === 'string' ? data.message : undefined })); } catch { /* best-effort */ }
         void _stop(characterId, STOP_TIMEOUT_MS);
       }
       // 261130 world wait: the live session's world closed (the player quit
@@ -2429,7 +2457,9 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     // 261017 (issue #46): ChatGPT-plan rotations (and sign-out) go straight
     // to this bot over its port.
     if (aiBackendKind === 'local' && llmInit?.provider === 'chatgpt') {
-      session.teardownChatgptTokens = pushChatgptTokens(chatgptSession(), (m) => port1.postMessage(m));
+      withChatgptSession((chatgpt) => {
+        session.teardownChatgptTokens = pushChatgptTokens(chatgpt, (m) => port1.postMessage(m));
+      });
     }
 
     // Wait for summon-ready or fail
@@ -2573,7 +2603,9 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       let keyErrorClass: ErrorClass | null = null;
       if (llm.provider === 'chatgpt') {
         try {
+          const { chatgptSession } = await loadChatgptPlan();
           llm = await chatgptBotInitSection(chatgptSession(), async () => {
+            const { resolveChatgptModel } = await import('./llm');
             const r = await resolveChatgptModel(storedProviderModel(userCfg ?? {}, 'chatgpt'));
             return { model: r.model, reasoningEffort: r.reasoningEffort, vision: r.vision === 'yes' };
           });
@@ -2619,7 +2651,9 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
         session.teardownChatgptTokens = undefined;
         if (llm.provider === 'chatgpt') {
           const port = session.port1;
-          session.teardownChatgptTokens = pushChatgptTokens(chatgptSession(), (m) => port.postMessage(m));
+          withChatgptSession((chatgpt) => {
+            session.teardownChatgptTokens = pushChatgptTokens(chatgpt, (m) => port.postMessage(m));
+          });
         }
         try {
           session.port1.postMessage({ type: 'backend-switch', apiKey, llm });

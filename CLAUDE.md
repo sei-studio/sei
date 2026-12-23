@@ -409,6 +409,14 @@ range (`A–Z`), never as prose punctuation.
   Since 261201 they have no `await` at all (a test checks): any yield there
   let the ready-time system-proxy install load the undici package (~110
   files, synchronous) in front of the window.
+  Main's own import (`app_import_start` to `app_imported`, boot.ts) holds
+  only what the boot path runs (261223, T780): supabase-js loads with the
+  first client (`auth/supabaseSdk.ts`, the boot-scope step, after the
+  window); the LLM providers, ChatGPT session, web tools, continuity, the
+  cast pipeline and the DST/Stardew install code load on first use. A
+  static import of a feature module from index.ts, ipc.ts or
+  botSupervisor.ts puts its whole graph back in front of the window
+  (`node scripts/startup-bench/run.mjs` prints the phase).
   `startupMarks.ts` stamps each phase; `app_window_shown` and the renderer's
   `app_first_view` carry them as `<phase>_ms` props; `app_first_view` also
   splits its `renderer_ms` into the renderer's own phases

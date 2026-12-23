@@ -63,11 +63,11 @@ import {
   PORTRAIT_PENDING_KEY,
   PORTRAIT_REGEN_LIMIT_COPY,
   PREF_QUESTIONS,
-  countsAsHomeSlot,
   portraitRegenCountOf,
   SKIN_PENDING_KEY,
 } from '../shared/characterSchema';
 import { PORTRAIT_MAX_BYTES, PORTRAIT_MAX_DIM } from './portraitImageUtil';
+import { libraryCharacterCount } from './librarySlots';
 import {
   classifyPortraitFailure,
   initialPortraitPending,
@@ -284,38 +284,9 @@ export type GenEmit = (
 /*  Pure helpers (unit-tested)                                                 */
 /* -------------------------------------------------------------------------- */
 
-/**
- * Number of Home companion slots the user currently occupies. MUST mirror the
- * renderer's Home/IconRail library filter, or the slot guard rejects on a
- * visibly non-full grid (and vice versa):
- *
- *   - bundled defaults (is_default) occupy a slot only when invited
- *     (config.added_default_ids);
- *   - FOREIGN-owned characters (owner set, !== current user) occupy a slot
- *     only when explicitly added from the World tab (config.added_world_ids).
- *     This matters because merely hovering/opening a World card caches the
- *     foreign row locally (charsOpenPrepare → ensureLocallyCached), so a bare
- *     `!is_default` count would inflate with every browse;
- *   - everything else (own + legacy null-owner local chars) always counts.
- */
-export function libraryCharacterCount(
-  characters: Pick<Character, 'id' | 'is_default' | 'owner'>[],
-  config: { added_default_ids?: string[] | null; added_world_ids?: string[] | null },
-  currentUserId: string | null = null,
-): number {
-  // ONE rule, shared with the renderer's isHomeCharacter via countsAsHomeSlot
-  // (src/shared/characterSchema.ts) — the count and the visible Home grid must
-  // agree. In particular, when signed out (currentUserId null) an owner-stamped
-  // cached World row does NOT count (isHomeCharacter hides it), so browsing the
-  // World tab can never inflate the slot count against an empty-looking grid.
-  const addedDefaultIds = new Set(config.added_default_ids ?? []);
-  const addedWorldIds = new Set(config.added_world_ids ?? []);
-  let n = 0;
-  for (const c of characters) {
-    if (countsAsHomeSlot(c, { currentUserId, addedDefaultIds, addedWorldIds })) n += 1;
-  }
-  return n;
-}
+// libraryCharacterCount lives in librarySlots.ts (T780: ipc.ts needs it at
+// load, and this module's graph is only loaded when a cast or portrait runs).
+export { libraryCharacterCount };
 
 const EMPTY_PREFS: UserPreferences = {
   companion_age_range: null,
@@ -1288,7 +1259,9 @@ async function fetchPublicCharacterNames(signal?: AbortSignal): Promise<string[]
   });
   const read = (async (): Promise<string[]> => {
     try {
-      const { createClient } = await import('@supabase/supabase-js');
+      // T780: the one loaded copy of supabase-js (auth/supabaseSdk.ts).
+      const { supabaseSdk } = await import('./auth/supabaseSdk');
+      const { createClient } = supabaseSdk();
       const { getSupabaseUrl, getSupabaseAnonKey } = await import('./env');
       const sb = createClient(getSupabaseUrl(), getSupabaseAnonKey(), {
         auth: { persistSession: false, autoRefreshToken: false },
