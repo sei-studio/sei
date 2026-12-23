@@ -65,7 +65,7 @@ import {
 } from './knowledge/knowledgeStore';
 import { extractKnowledgeText, KNOWLEDGE_ENTRY_MAX_BYTES } from './knowledge/extractText';
 import { scanRecovery, repairRecovery, dismissRecovery } from './recovery/recoveryService';
-import { libraryCharacterCount } from './uniqueGeneration';
+import { libraryCharacterCount } from './librarySlots';
 import { paths } from './paths';
 import {
   CHAT_ATTACH_MAX_COUNT,

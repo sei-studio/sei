@@ -2,7 +2,7 @@
  * Tests for the Supabase client singleton + storage-adapter wiring.
  *
  * Stubs env.ts so the test does not require real Supabase credentials.
- * Stubs @supabase/supabase-js's createClient so the test doesn't depend on
+ * Stubs supabase-js's createClient (via ./supabaseSdk, its one loader) so the test doesn't depend on
  * actually being able to reach a Supabase project — we only assert the
  * call arguments + singleton behavior + ordering invariants.
  */
@@ -15,8 +15,8 @@ vi.mock('../env', () => ({
 
 const createClientMock = vi.fn((..._args: unknown[]) => ({ __stub: true } as unknown));
 
-vi.mock('@supabase/supabase-js', () => ({
-  createClient: (...args: unknown[]) => createClientMock(...args),
+vi.mock('./supabaseSdk', () => ({
+  supabaseSdk: () => ({ createClient: (...args: unknown[]) => createClientMock(...args) }),
 }));
 
 // Imported AFTER mocks so the module uses the stubs.

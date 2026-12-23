@@ -26,8 +26,7 @@ import {
 import { DST_DEFAULT_SURVIVOR, isDstSurvivorPrefab, renderDstSurvivorBrief } from '../../../shared/dstSurvivors';
 import type { GameModule, GameJoinContext, GameInstall } from '../index';
 import { createDstWatcher, type DstWatcher } from './watcher';
-import { detectInstall, enableMod, installMod, isHelperCurrent, type MacGrant } from './install';
-import { launchDst } from './launch';
+import type { detectInstall, enableMod, installMod, MacGrant } from './install';
 
 /** The offer lives this long past the bot's report (the supervisor's summon
  *  watchdog is 30 s; a heartbeat lands every 2 s). */
@@ -123,11 +122,13 @@ function defaultDeps(): DstModuleDeps {
     loadConfig: async () => (await import('../../configStore')).loadConfig(),
     getCharacter: async (id) => (await import('../../characterStore')).getCharacter(id),
     getPackRoot: async () => (await import('../packs')).ensurePack('dontstarve'),
-    detect: detectInstall,
-    install: installMod,
-    enable: enableMod,
-    isCurrent: (packRoot, modsDir) => isHelperCurrent(packRoot, modsDir),
-    launch: () => launchDst(),
+    // T780 (launch speed): install.ts and launch.ts load on first use, not
+    // with main's import in front of the first window.
+    detect: async (...args) => (await import('./install')).detectInstall(...args),
+    install: async (...args) => (await import('./install')).installMod(...args),
+    enable: async (...args) => (await import('./install')).enableMod(...args),
+    isCurrent: async (packRoot, modsDir) => (await import('./install')).isHelperCurrent(packRoot, modsDir),
+    launch: async () => (await import('./launch')).launchDst(),
     log: (m) => console.log(`[sei/dst] ${m}`),
   };
 }

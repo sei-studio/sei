@@ -1,0 +1,51 @@
+/**
+ * T780: supabase-js loads on first use through supabaseSdk() (a bundle-anchored
+ * require), not as a static import in main's launch graph.
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { supabaseSdk } from './supabaseSdk';
+
+const origCwd = process.cwd();
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+describe('supabaseSdk', () => {
+  afterEach(() => process.chdir(origCwd));
+
+  it('loads supabase-js from the bundle location (cwd `/`, like a Finder launch) and keeps one copy', () => {
+    process.chdir('/');
+    const sdk = supabaseSdk();
+    expect(typeof sdk.createClient).toBe('function');
+    expect(supabaseSdk()).toBe(sdk);
+    const client = sdk.createClient('https://stub.supabase.co', 'stub-anon-key', {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    expect(typeof client.from).toBe('function');
+    expect(typeof client.auth.getSession).toBe('function');
+  });
+
+  it('is the only runtime import of supabase-js in main (type imports aside)', () => {
+    // A static value import anywhere in main puts the package back in front
+    // of the first window; a second runtime import loads a second copy.
+    const offenders: string[] = [];
+    const walk = (dir: string): void => {
+      for (const ent of readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, ent.name);
+        if (ent.isDirectory()) {
+          if (ent.name !== '__fixtures__') walk(p);
+          continue;
+        }
+        if (!/\.ts$/.test(ent.name) || /\.test\.ts$/.test(ent.name) || p === path.join(here, 'supabaseSdk.ts')) continue;
+        const src = readFileSync(p, 'utf8');
+        const valueImport = /import\s+(?!type\b)[^;]*?from\s+['"]@supabase\/supabase-js['"]/;
+        const dynamicImport = /import\(\s*['"]@supabase\/supabase-js['"]\s*\)/;
+        if (valueImport.test(src) || dynamicImport.test(src)) offenders.push(path.relative(path.join(here, '..'), p));
+      }
+    };
+    walk(path.join(here, '..'));
+    expect(offenders).toEqual([]);
+  });
+});
+

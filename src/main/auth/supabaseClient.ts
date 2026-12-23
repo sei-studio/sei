@@ -18,8 +18,14 @@
  *   - Supabase docs: https://supabase.com/docs/reference/javascript/initializing
  *   - PKCE flow: https://supabase.com/docs/guides/auth/sessions/pkce-flow
  */
-import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
+import type { SupabaseClient, SupabaseClientOptions, User } from '@supabase/supabase-js';
 import { getSupabaseUrl, getSupabaseAnonKey } from '../env';
+import { supabaseSdk } from './supabaseSdk';
+
+/** supabase-js's createClient, loaded on the first call (T780, supabaseSdk.ts). */
+function createClient(url: string, key: string, options: SupabaseClientOptions<'public'>): SupabaseClient {
+  return supabaseSdk().createClient(url, key, options);
+}
 
 /**
  * Storage adapter shape Supabase JS expects for session persistence.

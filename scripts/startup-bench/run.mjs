@@ -89,6 +89,12 @@ const q = (xs, p) => {
 
 const spans = [
   ['bootstrap_start', 'migrations'],
+  // T780: the field's "main import" phase (the app graph boot.ts loads),
+  // and where the work it no longer does lands.
+  ['app_import_start', 'app_imported'],
+  ['app_imported', 'ready'],
+  ['app_import_start', 'window_created'],
+  ['app_import_start', 'ipc_ready'],
   ['bootstrap_start', 'window_create_start'],
   ['window_create_start', 'window_created'],
   ['window_created', 'scope'],

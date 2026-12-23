@@ -21,7 +21,6 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { paths } from '../paths';
 import { CHAT_MODEL } from '../chat/sdk';
-import { buildLlmProvider } from '../llm';
 import { capKnowledgeText, sanitizeKnowledgeText, KNOWLEDGE_ENTRY_MAX_BYTES } from './extractText';
 
 /** Max stored entries per character. */
@@ -235,6 +234,8 @@ export async function compactKnowledge(characterId: string): Promise<KnowledgeEn
   const combined = await readKnowledgeForPromptUncapped(characterId, COMPACT_INPUT_MAX_BYTES);
   if (!combined) throw new Error('No knowledge to compact.');
 
+  // T780 (launch speed): the provider graph loads on first use, not with main.
+  const { buildLlmProvider } = await import('../llm');
   const llm = await buildLlmProvider();
   const run = (model: string) =>
     llm.call({

@@ -10,8 +10,7 @@ import type { WorldState } from '../../../shared/gameIpc';
 import type { StardewJoinTarget, StardewWorldState } from '../../../shared/stardewIpc';
 import type { StardewAppearance } from '../../../shared/stardewAppearance';
 import type { GameModule, GameJoinContext } from '../index';
-import { detectStardew, installStardew, readModConfig, type StardewInstallEnv } from './install';
-import { launchStardew } from './launch';
+import type { StardewInstallEnv } from './install';
 import { createStardewWatcher, STARDEW_POLL_INTERVAL_MS } from './watcher';
 import { stardewNameFromRaw } from '../../../bot/names.js';
 import { trackStardewFarmSeen } from '../../setupTelemetry';
@@ -43,6 +42,9 @@ export function createStardewGameModule(opts: StardewModuleOpts = {}): GameModul
   /** The mod's port from its config.json (also caches the token for the join target). */
   let lastStore = 'unknown';
   const getPort = async (): Promise<number | null> => {
+    // T780 (launch speed): install.ts and launch.ts load on first use (the
+    // first watcher poll), not with main's import in front of the first window.
+    const { detectStardew, readModConfig } = await import('./install');
     const state = await detectStardew(opts.env);
     lastStore = state.gamePath ? state.store : 'unknown';
     if (!state.gamePath || !state.modInstalled) {
@@ -102,15 +104,18 @@ export function createStardewGameModule(opts: StardewModuleOpts = {}): GameModul
     },
     install: {
       detect: async () => {
+        const { detectStardew } = await import('./install');
         const state = await detectStardew(opts.env);
         return { installed: !!state.gamePath, detail: state as unknown as Record<string, unknown> };
       },
       install: async (o) => {
+        const { installStardew } = await import('./install');
         await installStardew({ env: opts.env, onProgress: (ev) => o?.onProgress?.(ev) });
       },
       // Copying the mod folder IS enabling it; SMAPI loads every folder in Mods/.
       enable: async () => {},
       launch: async () => {
+        const { launchStardew } = await import('./launch');
         const r = await launchStardew({ env: opts.env, fetch: opts.fetch, logger });
         if (!r.launched && r.message && /^[A-Z_]+:/.test(r.message)) throw new Error(r.message);
       },
