@@ -2905,7 +2905,14 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
         // 261102 (pass 37): and so does a hand-over she set off on (errands-03
         // left the coal in her bag for "next: crafting table" with no wood).
         // 261112 (pass 53): and so do lines she put off while busy.
-        hideNext: playerRequestOwed || playerTaskInGoals || !!note || !!delivery || !!deferred,
+        // 261224 (T784): and so do items she carries that she got for the
+        // player's line (an open ask, carriedAsks). In the 12-23 held-out
+        // furnace runs she smelted the iron they asked for, read "next: get
+        // an iron pickaxe ... You have 3 iron_ingot" and spent all three on
+        // her own pickaxe (4 of 9), twice around the turn they asked for a
+        // bucket. The line comes back once she hands them over or the ask
+        // ages out (OPEN_ASK_MS).
+        hideNext: playerRequestOwed || playerTaskInGoals || !!note || !!delivery || !!deferred || carriedAsks().length > 0,
         // 261018 (pass 16): items that arrived without an action of hers go
         // into the conversation record (sessionEvents.describeInventoryGain).
         // A run of them with nothing said in between is one line.
