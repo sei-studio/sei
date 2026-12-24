@@ -64,6 +64,12 @@ function blocksToEvents(blocks) {
   return ev
 }
 
+const abortableGap = (ms, signal) => new Promise((resolve) => {
+  if (signal?.aborted) return resolve()
+  const t = setTimeout(resolve, ms)
+  signal?.addEventListener('abort', () => { clearTimeout(t); resolve() }, { once: true })
+})
+
 async function fakeCreate(req, opts) {
   const turn = sdkState.turns.shift() ?? { blocks: [] }
   const signal = opts?.signal
@@ -72,12 +78,14 @@ async function fakeCreate(req, opts) {
     const events = blocksToEvents(turn.blocks)
     return {
       async *[Symbol.asyncIterator]() {
+        // Like the real SDK (core/streaming.js), an abort after the first
+        // bytes ENDS the event loop quietly; it does not throw.
         for (const e of events) {
-          if (signal?.aborted) { const err = new Error('aborted'); err.name = 'AbortError'; throw err }
+          if (signal?.aborted) return
           if (e.mark === 'message_stop') mark('message_stop')
           yield e.ev
           if (e.mark && e.mark !== 'message_stop') mark(e.mark)
-          if (e.gapAfter) await sleep(e.gapAfter)
+          if (e.gapAfter) await abortableGap(e.gapAfter, signal)
         }
       },
     }
@@ -98,7 +106,7 @@ const TAIL_MS = 600 // generation after it: the rest of the turn
 // Timing slack: the full suite runs files in parallel on a loaded box.
 const SLACK_MS = 150
 
-function world({ streaming = true, extraActions = [], web = null } = {}) {
+function world({ streaming = true, extraActions = [], web = null, timeoutMs = 20_000, wrapCall = null } = {}) {
   _setTickIntervalForTests(10_000_000)
   const pending = []
   const said = []
@@ -121,7 +129,7 @@ function world({ streaming = true, extraActions = [], web = null } = {}) {
   const config = {
     player_username: 'newb', preferred_name: 'newb',
     persona: { name: 'Lyra', expanded: 'You are a soft-spoken companion.' },
-    anthropic: { model: 'claude-haiku-4-5', timeout_ms: 20_000, max_retries: 0 },
+    anthropic: { model: 'claude-haiku-4-5', timeout_ms: timeoutMs, max_retries: 0 },
     llm: { provider: 'anthropic', rate_limit_per_min: 60, debounce_ms: 0, max_hops: 5 },
     memory: { memory_md_path: path.join(os.tmpdir(), `sei-earlysay-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.md`), iteration_cap: 30 },
     web: { enabled: false },
@@ -132,6 +140,7 @@ function world({ streaming = true, extraActions = [], web = null } = {}) {
     ...client,
     async call(args) {
       calls.push({ messages: JSON.parse(JSON.stringify(args.messages ?? [])) })
+      if (wrapCall) return wrapCall(args)
       // streaming=false stands in for a provider without onSay support.
       return client.call(streaming ? args : { ...args, onSay: undefined })
     },
@@ -321,5 +330,88 @@ describe('early say in game turns (T789)', () => {
     expect(w.said).toContain('on it')
     expect(w.said).not.toContain('almost got it')
     expect(w.said).toContain('furnace is done')
+  })
+})
+
+// 261224 (T789 review): the SDK ends a stream quietly on abort, so call()
+// resolved with the partial turn (just the say). A budget timeout after the
+// early line then left "coming!" said and the goTo after it dropped, with no
+// retry; a player preempt skipped the interrupt fold. The fake above now ends
+// quietly on abort, like the SDK.
+describe('early say, then the call is cut off (T789 review)', () => {
+  it('a timeout after the early line retries the turn: the line is said once and the action still runs', async () => {
+    const w = world({ timeoutMs: 400 })
+    sdkState.turns = [
+      { blocks: [say('s1', 'coming!', 900), goTo('g1')] },
+      // The retry writes a different line; the one already said is kept.
+      { blocks: [say('s9', 'coming again', 0), goTo('g2')] },
+      { blocks: [] }, { blocks: [] },
+    ]
+    await w.player('come here')
+    await sleep(30); w.finish('arrived at newb'); await sleep(20); await w.drain()
+    expect(w.said).toEqual(['coming!'])
+    expect(w.actions).toEqual(['goTo'])
+    // The retried turn carries the line the player heard, paired with its result.
+    const hist = toolHistory(w.calls.at(-1))
+    expect(hist.filter((x) => x.type === 'tool_use').map((x) => [x.id, x.name, x.input?.text])).toEqual([['s1', 'say', 'coming!'], ['g2', 'goTo', undefined]])
+    expect(hist.filter((x) => x.type === 'tool_result').map((x) => x.tool_use_id)).toEqual(['s1', 'g2'])
+    // No assistant message from the cut-off attempt reached the history.
+    for (const c of w.calls) {
+      for (const m of c.messages) if (m.role === 'assistant') expect(Array.isArray(m.content) ? m.content.length : 1).toBeGreaterThan(0)
+    }
+  })
+
+  it('a player line after the early line preempts the call and is folded into the next one', async () => {
+    const w = world()
+    sdkState.turns = [
+      { blocks: [say('s1', 'coming!', TAIL_MS), goTo('g1')] },
+      { blocks: [say('s2', 'ok, staying', 0)] },
+      { blocks: [] }, { blocks: [] },
+    ]
+    const p = w.player('come here')
+    await sleep(SAY_GAP_MS + 150)
+    expect(w.said).toEqual(['coming!'])
+    w.orch.recordIncomingChat('newb', 'actually wait')
+    const claimed = w.orch.handlePreempt('sei:chat_received', { text: 'actually wait', message: 'actually wait', username: 'newb', playerSpoke: true })
+    expect(claimed).toBe(true)
+    await p
+    await w.drain()
+    expect(w.said).toEqual(['coming!', 'ok, staying'])
+    expect(w.actions).toEqual([])
+    expect(w.calls).toHaveLength(2)
+    expect(JSON.stringify(w.calls[1].messages)).toContain('actually wait')
+    // The cut-off attempt left no partial or empty assistant turn behind.
+    expect(w.calls[1].messages.filter((m) => m.role === 'assistant')).toEqual([])
+  })
+
+  it('a line offered after the call was aborted is declined and never sent', async () => {
+    let took = null
+    const w = world({
+      wrapCall: async (args) => {
+        w.orch.recordIncomingChat('newb', 'wait')
+        w.orch.handlePreempt('sei:chat_received', { text: 'wait', message: 'wait', username: 'newb', playerSpoke: true })
+        expect(args.signal.aborted).toBe(true)
+        took = args.onSay('coming!', 's1', { input: { text: 'coming!' }, prior: [] })
+        const e = new Error('aborted'); e.name = 'AbortError'; throw e
+      },
+    })
+    await w.player('come here')
+    expect(took).toBe(false)
+    expect(w.said).not.toContain('coming!')
+  })
+
+  it('the resumed half of a pause_turn is not offered an early say', async () => {
+    const offered = []
+    let n = 0
+    const w = world({
+      wrapCall: async (args) => {
+        offered.push(typeof args.onSay)
+        n += 1
+        if (n === 1) return { text: '', toolUses: [], content: [{ type: 'text', text: 'looking' }], usage: {}, stopReason: 'pause_turn' }
+        return { text: '', toolUses: [], content: [], usage: {}, stopReason: 'end_turn' }
+      },
+    })
+    await w.player('who won the cup?')
+    expect(offered.slice(0, 2)).toEqual(['function', 'undefined'])
   })
 })

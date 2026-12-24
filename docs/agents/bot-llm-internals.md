@@ -67,6 +67,23 @@ JSON, and only 0.06-0.27 s after the say (more when the say comes before a
 setGoal + gather, nothing when Haiku writes the action first). Most of the
 wait is time to first byte plus the scratchpad before the line. reply_latency carries `say_ready_ms`, `say_emit`,
 `say_early_skip` (instrumenting-surfaces.md).
+How a streamed call ends (review, 261224): the SDK (0.91.x,
+core/streaming.js) ENDS the event loop quietly when the request is aborted
+after the first bytes, so `streamOnce` checks after the loop: aborted ->
+AbortError (the timedOut / preempt branches then run as on a plain
+request: timeout retry with `spokenSay`, or the interrupt fold); no
+`message_stop` -> an APIConnectionError (retried). A mid-stream
+`event: error` (APIError with no status) gets the status its type stands
+for (overloaded 529, api_error 500, rate_limit 429, timeout 504) and a
+dropped connection (`TypeError: terminated`) becomes an APIConnectionError,
+so the normal retry rules apply. A partial turn never resolves.
+`anthropicClient.streamEnd.test.js` pins this on the REAL SDK against a
+local SSE server; test mocks that throw on abort hide it. Also declined:
+a line offered after the call was aborted, the session halted or the game
+paused, and any line on the resumed half of a `pause_turn` (it goes out
+after the response). A stale fight turn whose line already went out gets
+`STALE_TURN_TEXT_SAID` (the player heard it), and a death while the turn
+is being written does not hold the player line its early say answered.
 
 **Claims ahead of the action (261120, pass 59).** A say() sent with a world
 action is heard before the action runs, but Haiku writes the action call

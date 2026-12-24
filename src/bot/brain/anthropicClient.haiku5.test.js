@@ -55,6 +55,7 @@ describe('anthropicClient.call on Haiku 5', () => {
       { type: 'content_block_delta', delta: { type: 'text_delta', text: 'hey' } },
       { type: 'content_block_stop' },
       { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } },
+      { type: 'message_stop' },
     ]))
     const c = createAnthropicClient(config('claude-haiku-5-5'))
     await c.call({ ...base, onSay: () => {} })

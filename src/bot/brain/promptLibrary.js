@@ -597,6 +597,10 @@ export const STALE_GONE_OTHER = 'it despawned or moved out of range'
 export const STALE_TURN_DIED = 'the {label} you went for died {s}s ago'
 export const STALE_TURN_GONE = 'the {label} you went for left {s}s ago ({why})'
 export const STALE_TURN_TEXT = 'Nothing from your last turn ran, and the player did not hear its line: while you were writing it, {reason}, so that fight is over. Check your snapshot for what is around you now and decide again. If you speak, talk about how things are now.'
+// 261224 (T789 review): the same, when the turn's line went out while the
+// turn was still being written (early say). The player heard it, so the text
+// must not tell her they did not, or she says it again.
+export const STALE_TURN_TEXT_SAID = 'Nothing else from your last turn ran: while you were writing it, {reason}, so that fight is over. The player did hear the line you said, so do not say it again. Check your snapshot for what is around you now and decide again. If you speak, talk about how things are now.'
 export const STALE_TURN_SAY_RESULT = 'not said: this line was written before the fight changed (see below)'
 export const STALE_TURN_TOOL_RESULT = 'not run: this turn was written before the fight changed (see below)'
 export const staleTurnReason = (label, died, ageMs) => {
@@ -605,7 +609,7 @@ export const staleTurnReason = (label, died, ageMs) => {
     ? fillTemplate(STALE_TURN_DIED, { label, s })
     : fillTemplate(STALE_TURN_GONE, { label, s, why: staleGoneWhy(label) })
 }
-export const staleTurnText = (reason) => fillTemplate(STALE_TURN_TEXT, { reason })
+export const staleTurnText = (reason, { said = false } = {}) => fillTemplate(said ? STALE_TURN_TEXT_SAID : STALE_TURN_TEXT, { reason })
 // 261214 (quality pass 83): a turn written while an action ran, and the
 // action finished while the model call ran. 12-13 compare gather_craft-01-B:
 // the turn was built with "craft running", the craft finished a second later,

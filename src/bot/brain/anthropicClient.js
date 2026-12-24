@@ -135,6 +135,41 @@ const RETRY_SLEEP_DEFAULTS_MS = [500, 1_500]
 // denied early retry is a cheap rejection, a long sleep is a frozen bot.
 const RETRY_SLEEP_CAP_MS = 2_000
 
+// 261224 (T789 review): an SSE `event: error` sent after the 200 response
+// started reaches call() as an APIError with no HTTP status; its type says
+// what the status would have been. Mapped onto `status` so the retry rules
+// (and the caller's status handling) treat it like the same error sent as
+// an HTTP response.
+const STREAM_ERROR_STATUS = {
+  overloaded_error: 529,
+  api_error: 500,
+  rate_limit_error: 429,
+  timeout_error: 504,
+}
+
+/**
+ * Normalize an error thrown while READING an SSE stream (not while opening
+ * it): a mid-stream `event: error` gets the status its type stands for, and a
+ * dropped connection (undici `TypeError: terminated`, `fetch failed`, ...)
+ * becomes an APIConnectionError, so isRetryableError applies the same rules
+ * as to the same failure on a plain request.
+ */
+function normalizeStreamReadError(err) {
+  if (err && err.status === undefined) {
+    const t = err.error?.error?.type ?? err.type
+    if (typeof t === 'string' && STREAM_ERROR_STATUS[t]) {
+      try { err.status = STREAM_ERROR_STATUS[t] } catch {}
+      return err
+    }
+    if (err instanceof TypeError || err.name === 'TypeError') {
+      const e = new Error(`stream read failed: ${err.message ?? String(err)}`, { cause: err })
+      e.name = 'APIConnectionError'
+      return e
+    }
+  }
+  return err
+}
+
 function isRetryableError(err) {
   const s = err?.status
   if (s === 429 || s === 408 || (typeof s === 'number' && s >= 500)) return true
@@ -322,7 +357,13 @@ export function createAnthropicClient(config) {
       let stopReason = null
       let cur = null
       let curJson = ''
+      let gotStop = false
+      // True while waiting on the stream (as opposed to handling an event),
+      // so only errors from the stream itself are treated as stream errors.
+      let reading = true
+      try {
       for await (const ev of stream) {
+        reading = false
         if (ev.type === 'message_start') {
           usage = { ...(ev.message?.usage ?? {}) }
         } else if (ev.type === 'content_block_start') {
@@ -347,7 +388,33 @@ export function createAnthropicClient(config) {
         } else if (ev.type === 'message_delta') {
           stopReason = ev.delta?.stop_reason ?? stopReason
           if (ev.usage) usage = { ...usage, ...ev.usage }
+        } else if (ev.type === 'message_stop') {
+          gotStop = true
         }
+        reading = true
+      }
+      } catch (err) {
+        throw reading ? normalizeStreamReadError(err) : err
+      }
+      // 261224 (T789 review): the SDK (core/streaming.js) ENDS the event loop
+      // quietly when the request is aborted after the first bytes; it does
+      // not throw. Returning the partial blocks resolved the call with
+      // stopReason null: a timeout or a player preempt after the early say
+      // left "coming!" said and the goTo after it dropped, with no retry and
+      // no preempt fold. Throw what the plain request throws instead, so the
+      // timedOut / preempt branches below run as they do there.
+      if (ctrl.signal.aborted) {
+        const e = new Error('stream aborted')
+        e.name = 'AbortError'
+        throw e
+      }
+      // A stream that ends without message_stop (connection closed by the
+      // proxy or upstream with no error event) is a dropped connection, not
+      // a finished turn: retried by the same rules, never a partial turn.
+      if (!gotStop) {
+        const e = new Error('stream ended before message_stop')
+        e.name = 'APIConnectionError'
+        throw e
       }
       return { content, usage, stop_reason: stopReason }
     }

@@ -6184,6 +6184,9 @@ function maybeWarnByteCap(loop, warned) {
           if (paused?.queries.length) loop._pendingLookupQueries = [...(loop._pendingLookupQueries ?? []), ...paused.queries]
         } catch {}
         logger.info?.(`[sei/orch] pause_turn (server web search in flight) — resuming (loop=${loop.id})`)
+        // 261224 (T789 review): the resumed half sends its line after the
+        // response (no early say), as before every turn streamed.
+        loop._pauseResume = true
         continue
       }
 
@@ -6245,7 +6248,7 @@ function maybeWarnByteCap(loop, warned) {
             : STALE_TURN_TOOL_RESULT,
           is_error: false,
         }))
-        loop.appendToolResults(results, { snapshot: snapshotText(), eventText: staleTurnText(staleTurn.reason) })
+        loop.appendToolResults(results, { snapshot: snapshotText(), eventText: staleTurnText(staleTurn.reason, { said: earlySaid }) })
         continue
       }
       // 261214 (quality pass 83): a line written while an action ran, and the
@@ -7385,9 +7388,16 @@ function maybeWarnByteCap(loop, warned) {
     // A stale fight found after the response still cancels the turn's other
     // tools (staleTurn in runIterations); the line already said keeps its
     // result. Providers without streaming ignore onSay.
-    const onSay = (voiceCallActive ? typeof onSeiChatReply === 'function' : true)
+    // 261224 (T789 review): not on the resumed half of a pause_turn (its
+    // line goes out after the response); and a line streamed after the call
+    // was aborted, or after the session halted or the game paused, is never
+    // sent early.
+    const pauseResume = loop._pauseResume === true
+    loop._pauseResume = false
+    const onSay = !pauseResume && (voiceCallActive ? typeof onSeiChatReply === 'function' : true)
       ? (text, toolUseId, info) => {
           if (loop._earlySay) return false
+          if (signal?.aborted || _halted || gamePaused) return false
           const prior = (Array.isArray(info?.prior) ? info.prior : []).filter((b) => b && (b.type === 'tool_use'))
           const skip = (reason) => {
             try { sessionActionStats.noteSayEarlySkip(reason) } catch {}
@@ -7607,6 +7617,12 @@ function maybeWarnByteCap(loop, warned) {
     const t = setTimeout(release, DEATH_PENDING_MAX_MS)
     t.unref?.()
     const loop = currentLoop
+    // 261224 (T789 review): the turn being written already answered that line
+    // out loud (early say), so it is not held and answered a second time.
+    if (loop && loop._llmCallInFlight && loop._earlySay?.result?.emitted) {
+      loop._respondedOnce = true
+      loop._deliveringLine = null
+    }
     // A player line whose reply was still being written is not lost with the
     // turn: hold it for after the death turn, like a line that arrives now.
     // (_respondedOnce: a reply already went out, or the line is now held, so
