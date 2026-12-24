@@ -23,7 +23,7 @@ const AIR = new Set(['air', 'cave_air', 'void_air'])
 const EMPTY_AFTER_PLACE = new Set([...AIR, 'water', 'lava'])
 const PLACE_SETTLE = { quietMs: 250, minMs: 300, maxMs: 1200 }
 
-async function verifyPlaced(bot, dest, refPos, itemName, before, old, oldRef, refLoc, signal) {
+async function verifyPlaced(bot, dest, refPos, itemName, before, old, oldRef, refLoc, signal, relate = true) {
   if (!dest || !hasLiveInventory(bot) || typeof bot.blockAt !== 'function') return `placed ${itemName} on ${placedOn(refLoc)}`
   if (await waitInventoryQuiet(bot, { ...PLACE_SETTLE, signal }) === 'aborted') return 'aborted'
   let blk = null
@@ -36,7 +36,10 @@ async function verifyPlaced(bot, dest, refPos, itemName, before, old, oldRef, re
   const empty = !blk || EMPTY_AFTER_PLACE.has(blk.name)
   // A slab placed on top of a bottom slab merges into it: the cell beyond the
   // face stays empty and the slab clicked on turns double.
-  if (empty && mergedSlab(bot, refPos, itemName, oldRef)) return `placed ${itemName} on ${placedOn(refLoc)}`
+  if (empty && mergedSlab(bot, refPos, itemName, oldRef)) {
+    const side = dest.y < refPos.y ? 'under' : 'on top of'
+    return `placed ${itemName} ${side} the ${itemName} that was there: the two halves joined into one full block (a double slab)`
+  }
   // 261215 (quality pass 86): the block there must be the one asked for. A
   // tower step of a walk that was still running switched her hand to dirt
   // between the equip and the place, the server put the dirt down, and this
@@ -60,7 +63,35 @@ async function verifyPlaced(bot, dest, refPos, itemName, before, old, oldRef, re
     const there = empty ? 'the spot is still empty' : `the spot holds ${blk.name}`
     return `placing ${itemName} on ${refLoc} did not go through: ${there} and the ${itemName} is still in your inventory`
   }
-  return `placed ${itemName} on ${placedOn(refLoc)}`
+  return `placed ${itemName} on ${placedOn(refLoc)}${relate ? besideSame(bot, dest, blk) : ''}`
+}
+
+// 261224 (T785): "put another slab on top of that one" was placed on the
+// grass beside the first slab, the result said "placed oak_slab on
+// grass_block", and she told the player "two slabs stacked" (12-23 held-out
+// camp night). A block that lands near one of its own kind says so, and that
+// it is not on it. Beds and doors are two cells of one block, so their other
+// half never counts.
+const SAME_NEAR = 5
+function besideSame(bot, dest, blk) {
+  const name = blk?.name
+  if (!name || blk.boundingBox !== 'block' || /(_bed|_door)$/.test(name)) return ''
+  const at = (dx, dy, dz) => { try { return bot.blockAt(new Vec3(dest.x + dx, dest.y + dy, dest.z + dz)) } catch { return null } }
+  if (at(0, -1, 0)?.name === name) return ''
+  let best = null
+  for (let dx = -SAME_NEAR; dx <= SAME_NEAR; dx++) {
+    for (let dz = -SAME_NEAR; dz <= SAME_NEAR; dz++) {
+      if (dx === 0 && dz === 0) continue
+      const d = Math.max(Math.abs(dx), Math.abs(dz))
+      if (best !== null && d >= best) continue
+      for (const dy of [0, -1, 1]) {
+        if (at(dx, dy, dz)?.name === name) { best = d; break }
+      }
+    }
+  }
+  if (best === null) return ''
+  const where = best === 1 ? 'right beside' : `${best} blocks from`
+  return `, ${where} the ${name} that was already there, not on top of it`
 }
 
 /** Is `blockName` what placing the item `itemName` makes (wall_torch for torch, oak_wall_sign for oak_sign)? */
@@ -141,6 +172,44 @@ function cellChanged(old, blk) {
   return old.type !== now.type
 }
 
+/**
+ * 261224 (T785): placing a slab against the open face of a single slab of
+ * the same kind (the top of a bottom slab, the underside of a top slab) does
+ * not fill the cell beyond the face: the server turns the clicked slab into a
+ * double slab.
+ */
+export function mergesInto(oldRef, itemName, face) {
+  if (!oldRef || !face || !/_slab$/.test(itemName) || oldRef.name !== itemName) return false
+  return (oldRef.type === 'bottom' && face.y === 1) || (oldRef.type === 'top' && face.y === -1)
+}
+
+/**
+ * 261224 (T785): the place itself. mineflayer's placeBlock waits up to 5 s
+ * for the cell beyond the face to change and then throws. A slab that merges
+ * changes the clicked cell instead, so on a real server "another slab on top
+ * of that one" merged and still hit place.js's 4 s timeout; the fallback then
+ * put a second slab on the grass and the result said "placed oak_slab on
+ * grass_block" (repro: scripts/quality-eval/slab-repro.mjs, slab_aim 0/1 on
+ * dev). For a merge this sends the place and waits for the clicked cell;
+ * verifyPlaced then reads what is there. Fakes without _genericPlace keep
+ * placeBlock.
+ */
+async function placeOnto(bot, refBlock, faceVector, merging, timeoutMs) {
+  if (!merging || typeof bot._genericPlace !== 'function' || typeof bot.on !== 'function') return bot.placeBlock(refBlock, faceVector)
+  const ev = `blockUpdate:${refBlock.position}`
+  let finish = () => {}
+  const changed = new Promise((resolve) => {
+    const on = (was, now) => { if (!now || was?.stateId !== now.stateId) finish() }
+    const t = setTimeout(() => finish(), Math.max(500, timeoutMs - 1500))
+    finish = () => { clearTimeout(t); bot.removeListener(ev, on); resolve() }
+    bot.on(ev, on)
+  })
+  try {
+    await bot._genericPlace(refBlock, faceVector, { swingArm: 'right' })
+  } catch (err) { finish(); throw err }
+  await changed
+}
+
 /** The slab clicked on is the item's and turned double (it was not before). */
 function mergedSlab(bot, refPos, itemName, oldRef) {
   if (!refPos || !/_slab$/.test(itemName) || oldRef?.type === 'double') return false
@@ -176,7 +245,7 @@ export async function holdForPlace(bot, itemName) {
 // coordinates for aiming a retry.
 const placedOn = (refLoc) => refLoc.replace(/ @.*$/, '')
 
-function tryPlace(bot, refBlock, faceVector, itemName, timeoutMs, signal) {
+function tryPlace(bot, refBlock, faceVector, itemName, timeoutMs, signal, { relate = true } = {}) {
   const rp = refBlock.position
   const refLoc = rp ? `${refBlock.name ?? 'block'} @${rp.x},${rp.y},${rp.z}` : (refBlock.name ?? 'block')
   const dest = rp && faceVector ? new Vec3(rp.x + faceVector.x, rp.y + faceVector.y, rp.z + faceVector.z) : null
@@ -184,8 +253,8 @@ function tryPlace(bot, refBlock, faceVector, itemName, timeoutMs, signal) {
   const old = cellOf(bot, dest)
   const oldRef = cellOf(bot, rp)
   const op = holdForPlace(bot, itemName)
-    .then((notHeld) => notHeld ?? bot.placeBlock(refBlock, faceVector)
-      .then(() => verifyPlaced(bot, dest, rp, itemName, before, old, oldRef, refLoc, signal)))
+    .then((notHeld) => notHeld ?? placeOnto(bot, refBlock, faceVector, mergesInto(oldRef, itemName, faceVector), timeoutMs)
+      .then(() => verifyPlaced(bot, dest, rp, itemName, before, old, oldRef, refLoc, signal, relate)))
     .then((r) => {
       // 261017 (pass 14b): a station she put down is hers for the progression spine.
       if (dest && typeof r === 'string' && r.startsWith('placed ')) recordOwnStation(bot, itemName, dest)
@@ -239,7 +308,7 @@ export async function placeBlockAction(args, bot, config) {
   if (hasExplicitFace) {
     if (!referenceBlock) return isStaleHandle(args.against ?? {}) ? 'stale reference block' : 'no reference block'
     const fv = args.faceVector
-    return tryPlace(bot, referenceBlock, new Vec3(fv.x, fv.y, fv.z), itemName, timeoutMs, signal)
+    return tryPlace(bot, referenceBlock, new Vec3(fv.x, fv.y, fv.z), itemName, timeoutMs, signal, { relate: false })
   }
 
   // Model path ("place X near me"). 261108 (quality pass 46): every open cell
@@ -266,20 +335,32 @@ export async function placeBlockAction(args, bot, config) {
   // Her own aim first, when it names a cell a block can go in: the top of
   // `against`, or `against` itself when it is a grass tuft or water.
   let lastErr = null
+  // 261224 (T785): when her aim was not used, a block that went down
+  // somewhere else says so ("put another slab on top of that one" landed on
+  // the grass and read as stacked).
+  let aimMiss = null
   if (referenceBlock?.position) {
     const rp = referenceBlock.position
-    const cell = openKind(referenceBlock) ? { x: rp.x, y: rp.y, z: rp.z } : { x: rp.x, y: rp.y + 1, z: rp.z }
-    const own = checkPlaceCell(bot, cell)
+    const open = openKind(referenceBlock)
+    const cell = open ? { x: rp.x, y: rp.y, z: rp.z } : { x: rp.x, y: rp.y + 1, z: rp.z }
+    const why = {}
+    const own = checkPlaceCell(bot, cell, null, why)
+    const aimed = `${open ? 'in' : 'on top of'} the ${referenceBlock.name ?? 'block'} at ${rp.x},${rp.y},${rp.z}`
     if (own) {
       const r = await attempt([own], 1)
       if (done(r)) return r
       lastErr = r
+      aimMiss = `the spot ${aimed} did not take it`
+    } else {
+      aimMiss = `the spot ${aimed} was not tried, ${why.reason ?? 'it is not an open spot'}`
     }
   }
+  const missed = (r) => (aimMiss && r !== 'aborted' ? `${r}. That is not where you aimed it: ${aimMiss}` : r)
   const spots = findPlaceSpots(bot)
   const dry = spots.filter((s) => s.kind !== 'wet')
   if (dry.length) {
     const r = await attempt(dry, MAX_TRIES)
+    if (placed(r)) return missed(r)
     if (done(r)) return r
     lastErr = r ?? lastErr
   }
@@ -293,7 +374,7 @@ export async function placeBlockAction(args, bot, config) {
     stepped = stand
     const r = await attempt(findPlaceSpots(bot, { dryOnly: true }), MAX_TRIES)
     if (handFail(r)) return r
-    if (placed(r)) return `${r} (stepped to ${stand.x},${stand.y},${stand.z} first: no open spot right beside you)`
+    if (placed(r)) return missed(`${r} (stepped to ${stand.x},${stand.y},${stand.z} first: no open spot right beside you)`)
     lastErr = r ?? lastErr
   }
   // Last resort: the water around her.
@@ -301,7 +382,7 @@ export async function placeBlockAction(args, bot, config) {
   if (wet.length) {
     const r = await attempt(wet, 1)
     if (handFail(r)) return r
-    if (placed(r)) return `${r} (into the water: there was no dry spot in reach)`
+    if (placed(r)) return missed(`${r} (into the water: there was no dry spot in reach)`)
     lastErr = r ?? lastErr
   }
   // The spots were fine; the hand was not (see holdForPlace).

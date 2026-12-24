@@ -114,21 +114,26 @@ function inSight(bot, eye, target, cell) {
 
 /**
  * The spot check for one cell, from `origin` (her feet, default where she
- * is). Returns { cell, refBlk, face, kind, cost } or null.
+ * is). Returns { cell, refBlk, face, kind, cost } or null. 261224 (T785):
+ * `why`, when given, gets `why.reason`, a few words on why the cell is no
+ * spot (for a result that says her aim was not used).
  */
-export function checkPlaceCell(bot, cell, origin = null) {
+export function checkPlaceCell(bot, cell, origin = null, why = null) {
+  const no = (reason) => { if (why) why.reason = reason; return null }
   const o = origin ?? bot.entity?.position
-  if (!o || ![o.x, o.y, o.z].every(Number.isFinite)) return null
-  const kind = openKind(blockAt(bot, cell.x, cell.y, cell.z))
-  if (!kind) return null
+  if (!o || ![o.x, o.y, o.z].every(Number.isFinite)) return no('your own position was unknown')
+  const here = blockAt(bot, cell.x, cell.y, cell.z)
+  const kind = openKind(here)
+  if (!kind) return no(`that spot already held ${here?.name ?? 'something'}`)
   const refBlk = blockAt(bot, cell.x, cell.y - 1, cell.z)
-  if (!isPlaceFloor(refBlk)) return null
+  if (!isPlaceFloor(refBlk)) return no(`the ${refBlk?.name ?? 'block'} under that spot is not a block you can set things on`)
   const eye = { x: o.x, y: o.y + EYE, z: o.z }
   const target = { x: cell.x + 0.5, y: cell.y, z: cell.z + 0.5 }
   const reach = Math.hypot(target.x - eye.x, target.y - eye.y, target.z - eye.z)
-  if (reach > PLACE_REACH) return null
-  if (bodyInCell(bot, cell, origin)) return null
-  if (!inSight(bot, eye, target, cell)) return null
+  if (reach > PLACE_REACH) return no(`it was ${reach.toFixed(1)} blocks from you, out of reach`)
+  const body = bodyInCell(bot, cell, origin)
+  if (body) return no(body === 'you' ? 'you were standing in that spot' : `${body} was standing in that spot`)
+  if (!inSight(bot, eye, target, cell)) return no('a block was in the way between you and that spot')
   const horiz = Math.hypot(target.x - o.x, target.z - o.z)
   const dy = cell.y - Math.floor(o.y + 0.01)
   // Beside her on her own level reads as "put it down here"; a step up or

@@ -153,7 +153,7 @@ describe('placeBlock: slabs and creative', () => {
         land: ({ ref: rp, set }) => set(rp, { name: 'oak_slab', stateId: 101, type: 'double' }),
       })
       const r = await placeBlockAction({ block: 'oak_slab', ...against }, bot, {})
-      expect(r).toBe('placed oak_slab on oak_slab')
+      expect(r).toBe('placed oak_slab on top of the oak_slab that was there: the two halves joined into one full block (a double slab)')
       expect(map.get(key(ref)).type).toBe('double')
     }
   })
