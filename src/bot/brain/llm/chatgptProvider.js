@@ -109,10 +109,18 @@ export function createChatgptProvider(config, { fetchImpl = globalThis.fetch, ur
     arm()
 
     let sayFired = !!spokenSay
+    // 261224 (T789): the calls that completed before the say, for the
+    // caller's early-say checks (anthropicClient passes the same `prior`).
+    // A declined line (onSay returns false) is simply sent after the
+    // response; this provider never replays a say on its own.
+    const priorCalls = []
     const onCall = (c) => {
-      if (sayFired || typeof onSay !== 'function' || c.name !== 'say') return
+      if (sayFired || typeof onSay !== 'function' || c.name !== 'say') {
+        priorCalls.push({ type: 'tool_use', id: c.id, name: c.name, input: c.input })
+        return
+      }
       sayFired = true
-      try { onSay(String(c.input?.text ?? ''), c.id) } catch { /* caller's problem */ }
+      try { onSay(String(c.input?.text ?? ''), c.id, { input: c.input ?? {}, prior: priorCalls.slice() }) } catch { /* caller's problem */ }
     }
     const body = buildResponsesBody({ model, system: systemBlocks, messages, tools, reasoningEffort })
 

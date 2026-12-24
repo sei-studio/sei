@@ -135,6 +135,41 @@ const RETRY_SLEEP_DEFAULTS_MS = [500, 1_500]
 // denied early retry is a cheap rejection, a long sleep is a frozen bot.
 const RETRY_SLEEP_CAP_MS = 2_000
 
+// 261224 (T789 review): an SSE `event: error` sent after the 200 response
+// started reaches call() as an APIError with no HTTP status; its type says
+// what the status would have been. Mapped onto `status` so the retry rules
+// (and the caller's status handling) treat it like the same error sent as
+// an HTTP response.
+const STREAM_ERROR_STATUS = {
+  overloaded_error: 529,
+  api_error: 500,
+  rate_limit_error: 429,
+  timeout_error: 504,
+}
+
+/**
+ * Normalize an error thrown while READING an SSE stream (not while opening
+ * it): a mid-stream `event: error` gets the status its type stands for, and a
+ * dropped connection (undici `TypeError: terminated`, `fetch failed`, ...)
+ * becomes an APIConnectionError, so isRetryableError applies the same rules
+ * as to the same failure on a plain request.
+ */
+function normalizeStreamReadError(err) {
+  if (err && err.status === undefined) {
+    const t = err.error?.error?.type ?? err.type
+    if (typeof t === 'string' && STREAM_ERROR_STATUS[t]) {
+      try { err.status = STREAM_ERROR_STATUS[t] } catch {}
+      return err
+    }
+    if (err instanceof TypeError || err.name === 'TypeError') {
+      const e = new Error(`stream read failed: ${err.message ?? String(err)}`, { cause: err })
+      e.name = 'APIConnectionError'
+      return e
+    }
+  }
+  return err
+}
+
 function isRetryableError(err) {
   const s = err?.status
   if (s === 429 || s === 408 || (typeof s === 'number' && s >= 500)) return true
@@ -191,7 +226,7 @@ export function createAnthropicClient(config) {
    * @param {Array<{role:string, content:Array<{type:string, name?:string, text?:string}>}>} [req.namedUserBlocks] Canonical pre-strip messages array carrying `name` fields on text blocks; used by log.js for cache-prefix hash elision. Logger-only; not sent to API.
    * @param {string} [req.path] Per-call SDK request path override. Used ONLY by the post-explicit-`visualize` turn to hit the proxy `/vision/v1/messages` vision-cap gate (15-02, VIS-07/D-09), and ONLY in cloud-proxy mode (BYOK/local providers never set it — D-11). When undefined the SDK uses its built-in `/v1/messages`.
    * @param {string} [req.model] Per-call model override (260703). Used by the MEMORY.md compactor to run on the latest Sonnet while the main loop stays on the configured (Haiku) model. When undefined the client's configured model is used.
-   * @param {(text: string, toolUseId: string) => void} [req.onSay] Voice-call latency (260724): when set, the request is made with SSE streaming and this fires the moment the FIRST `say` tool_use block's input JSON completes — typically seconds before the full turn finishes — so the caller can start TTS while the rest of the turn (remaining scratchpad, world-action calls) is still generating. Fires at most once per call(). The resolved response is byte-identical in shape to the non-streaming path. 260725: an error after it fired is no longer terminal — the retry REPLAYS the spoken line instead of speaking a new one (see below), so the tool calls bundled after the say() are recovered.
+   * @param {(text: string, toolUseId: string, info: {input: object, prior: Array<object>}) => (boolean|void)} [req.onSay] Early say (260724 voice calls; every game turn since 261224, T789): when set, the request is made with SSE streaming and this fires the moment the FIRST `say` tool_use block's input JSON completes — typically seconds before the full turn finishes — so the caller can start TTS while the rest of the turn (remaining scratchpad, world-action calls) is still generating. Fires at most once per call(), for the first say block; `info.prior` is the content blocks that streamed before it. Returning `false` declines the line (not recorded as spoken, never replayed). The resolved response is byte-identical in shape to the non-streaming path. 260725: an error after it fired is no longer terminal — the retry REPLAYS the spoken line instead of speaking a new one (see below), so the tool calls bundled after the say() are recovered.
    * @param {{id:string,text:string}} [req.spokenSay] A say() line the caller ALREADY delivered to the player in an earlier attempt of this same turn (the orchestrator's timeout retry). Suppresses `onSay` for this call and collapses every say block in the response down to this one — same tool_use id, same text the player heard — so the caller's early-say bookkeeping still pairs up and the bot never repeats itself. call() sets this for itself on its own rescue retries.
    * @returns {Promise<{toolUses:Array<{id:string,name:string,input:any}>, text:string, usage:object, stopReason:string}>}
    */
@@ -267,11 +302,20 @@ export function createAnthropicClient(config) {
       ? { type: 'tool_use', id: spokenSay.id, name: 'say', input: { text: spokenSay.text ?? '' } }
       : null
     let sayFired = spokenSayBlock !== null
-    const fireSayOnce = (block) => {
+    // 261224 (T789): onSay gets the say block's full input and the blocks
+    // that streamed before it, and may DECLINE the line by returning `false`
+    // (the caller sends it after the response instead, as without onSay).
+    // A declined line is not recorded as spoken, so a retry does not replay
+    // it. Still offered at most once per call: only the first say block.
+    const fireSayOnce = (block, prior) => {
       if (sayFired || typeof onSay !== 'function') return
       sayFired = true
-      spokenSayBlock = { type: 'tool_use', id: block.id, name: 'say', input: block.input ?? {} }
-      try { onSay(block.input?.text ?? '', block.id) } catch { /* caller's problem, not the turn's */ }
+      const spoken = { type: 'tool_use', id: block.id, name: 'say', input: block.input ?? {} }
+      let took = true
+      try {
+        took = onSay(block.input?.text ?? '', block.id, { input: spoken.input, prior }) !== false
+      } catch { /* caller's problem, not the turn's; it may have spoken */ }
+      if (took) spokenSayBlock = spoken
     }
 
     /**
@@ -299,7 +343,8 @@ export function createAnthropicClient(config) {
     }
 
     /**
-     * Streaming attempt (260724, voice-call turns only). Accumulates the SSE
+     * Streaming attempt (260724 voice-call turns; every game turn with onSay
+     * since 261224, T789). Accumulates the SSE
      * events back into the exact `messages.create` response shape the rest of
      * call() consumes, and fires `fireSayOnce` at the first say-block close.
      * Thinking/signature deltas are accumulated so history round-trips intact
@@ -312,7 +357,13 @@ export function createAnthropicClient(config) {
       let stopReason = null
       let cur = null
       let curJson = ''
+      let gotStop = false
+      // True while waiting on the stream (as opposed to handling an event),
+      // so only errors from the stream itself are treated as stream errors.
+      let reading = true
+      try {
       for await (const ev of stream) {
+        reading = false
         if (ev.type === 'message_start') {
           usage = { ...(ev.message?.usage ?? {}) }
         } else if (ev.type === 'content_block_start') {
@@ -330,14 +381,40 @@ export function createAnthropicClient(config) {
           if (cur.type === 'tool_use' || cur.type === 'server_tool_use') {
             if (curJson) { try { cur.input = JSON.parse(curJson) } catch { cur.input = cur.input ?? {} } }
             else cur.input = cur.input ?? {}
-            if (cur.type === 'tool_use' && cur.name === 'say') fireSayOnce(cur)
+            if (cur.type === 'tool_use' && cur.name === 'say') fireSayOnce(cur, content.slice())
           }
           content.push(cur)
           cur = null
         } else if (ev.type === 'message_delta') {
           stopReason = ev.delta?.stop_reason ?? stopReason
           if (ev.usage) usage = { ...usage, ...ev.usage }
+        } else if (ev.type === 'message_stop') {
+          gotStop = true
         }
+        reading = true
+      }
+      } catch (err) {
+        throw reading ? normalizeStreamReadError(err) : err
+      }
+      // 261224 (T789 review): the SDK (core/streaming.js) ENDS the event loop
+      // quietly when the request is aborted after the first bytes; it does
+      // not throw. Returning the partial blocks resolved the call with
+      // stopReason null: a timeout or a player preempt after the early say
+      // left "coming!" said and the goTo after it dropped, with no retry and
+      // no preempt fold. Throw what the plain request throws instead, so the
+      // timedOut / preempt branches below run as they do there.
+      if (ctrl.signal.aborted) {
+        const e = new Error('stream aborted')
+        e.name = 'AbortError'
+        throw e
+      }
+      // A stream that ends without message_stop (connection closed by the
+      // proxy or upstream with no error event) is a dropped connection, not
+      // a finished turn: retried by the same rules, never a partial turn.
+      if (!gotStop) {
+        const e = new Error('stream ended before message_stop')
+        e.name = 'APIConnectionError'
+        throw e
       }
       return { content, usage, stop_reason: stopReason }
     }

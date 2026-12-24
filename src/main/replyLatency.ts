@@ -200,11 +200,16 @@ export type ChatPhases = Partial<Record<ChatPhaseKey, number>>;
  *   - `llm_request_ms`       the first LLM request after the line went out
  *   - `llm_last_request_ms`  the request whose response carried the reply
  *   - `llm_response_ms`      that response arrived (absent when the reply went
- *                            out mid-stream: a voice-call early say())
+ *                            out mid-stream: an early say())
  *   - `llm_model_ms`         total time an LLM call was in flight inside the
  *                            wait. `ms - llm_model_ms` is client time:
  *                            queueing, turn builds, inline tools (web search
  *                            included), emit
+ *   - `say_ready_ms`         (261224, T789) the reply's say() input was
+ *                            complete in the streamed response. Absent on a
+ *                            provider that does not stream. With `say_emit`
+ *                            'stream' the line went out right then, so
+ *                            `ms` and `llm_model_ms` end there too.
  *   - `llm_calls`            COUNT of LLM requests after the line, the reply's
  *                            own included (tool rounds, retries)
  *   - `llm_aborted`          COUNT of calls in the wait that were aborted or
@@ -220,6 +225,7 @@ export const BOT_PHASE_KEYS = [
   'llm_last_request_ms',
   'llm_response_ms',
   'llm_model_ms',
+  'say_ready_ms',
   'llm_calls',
   'llm_aborted',
   'llm_rate_limited',
@@ -260,6 +266,9 @@ export interface ReplyLatencySample {
   addressed?: (typeof BOT_ADDRESSED)[number];
   otherHumans?: boolean;
   lineShape?: (typeof BOT_LINE_SHAPES)[number];
+  /** 261224 (T789), bot-timed say() replies only (see BOT_SAY_EMITS). */
+  sayEmit?: (typeof BOT_SAY_EMITS)[number];
+  sayEarlySkip?: (typeof BOT_SAY_EARLY_SKIPS)[number];
 }
 export const VOICE_ABORT_CAUSES = ['next_utterance', 'call_reset', 'call_end'] as const;
 /** 261218 (T715), voice: whose transcript the turn used (renderer sttTiming.ts). */
@@ -272,6 +281,16 @@ export { STT_PROVIDERS };
 export const BOT_REPLY_KINDS = ['say', 'action_same_turn', 'action_later', 'say_suppressed'] as const;
 export const BOT_ADDRESSED = ['named', 'direct', 'only_companion', 'no'] as const;
 export const BOT_LINE_SHAPES = ['question', 'short_ack', 'yes_no', 'other'] as const;
+/**
+ * 261224 (T789), bot-timed say() replies (bot actionStats.js SAY_EMITS /
+ * SAY_EARLY_SKIPS): did the line go out at its say() block's close in the
+ * stream ('stream', the early say) or after the whole response
+ * ('response'), and, when a line that was ready mid-stream still waited,
+ * why. `say_emit: 'stream'` share is the success signal; `say_early_skip`
+ * the fallback classes.
+ */
+export const BOT_SAY_EMITS = ['stream', 'response'] as const;
+export const BOT_SAY_EARLY_SKIPS = ['death', 'line_before', 'no_text', 'settled', 'stale'] as const;
 export const VOICE_ABORT_STAGES = ['before_line', 'line_queued'] as const;
 
 function clampMs(v: number): number {
@@ -337,6 +356,12 @@ export function replyLatencyProps(s: ReplyLatencySample): Record<string, string 
     if (s.addressed && (BOT_ADDRESSED as readonly string[]).includes(s.addressed)) props.addressed = s.addressed;
     if (typeof s.otherHumans === 'boolean') props.other_humans = s.otherHumans;
     if (s.lineShape && (BOT_LINE_SHAPES as readonly string[]).includes(s.lineShape)) props.line_shape = s.lineShape;
+    if (s.outcome === 'replied' && s.sayEmit && (BOT_SAY_EMITS as readonly string[]).includes(s.sayEmit)) {
+      props.say_emit = s.sayEmit;
+      if (s.sayEmit === 'response' && s.sayEarlySkip && (BOT_SAY_EARLY_SKIPS as readonly string[]).includes(s.sayEarlySkip)) {
+        props.say_early_skip = s.sayEarlySkip;
+      }
+    }
   }
   if (s.surface === 'voice' && s.sttProvider && (STT_PROVIDERS as readonly string[]).includes(s.sttProvider)) {
     props.stt_provider = s.sttProvider;
@@ -473,6 +498,7 @@ const BotSampleSchema = z.object({
   llm_last_request_ms: PhaseSchema,
   llm_response_ms: PhaseSchema,
   llm_model_ms: PhaseSchema,
+  say_ready_ms: PhaseSchema,
   llm_calls: z.number().int().min(0).max(10_000).optional().catch(undefined),
   llm_aborted: z.number().int().min(0).max(10_000).optional().catch(undefined),
   llm_rate_limited: z.number().int().min(0).max(10_000).optional().catch(undefined),
@@ -482,6 +508,9 @@ const BotSampleSchema = z.object({
   addressed: z.enum(BOT_ADDRESSED).optional().catch(undefined),
   other_humans: z.boolean().optional().catch(undefined),
   line_shape: z.enum(BOT_LINE_SHAPES).optional().catch(undefined),
+  // 261224 (T789): early say success / fallback class.
+  say_emit: z.enum(BOT_SAY_EMITS).optional().catch(undefined),
+  say_early_skip: z.enum(BOT_SAY_EARLY_SKIPS).optional().catch(undefined),
 });
 
 export function parseBotReplyLatency(raw: unknown): ReplyLatencySample | null {
@@ -500,6 +529,8 @@ export function parseBotReplyLatency(raw: unknown): ReplyLatencySample | null {
     ...(d.addressed ? { addressed: d.addressed } : {}),
     ...(typeof d.other_humans === 'boolean' ? { otherHumans: d.other_humans } : {}),
     ...(d.line_shape ? { lineShape: d.line_shape } : {}),
+    ...(d.outcome === 'replied' && d.say_emit ? { sayEmit: d.say_emit } : {}),
+    ...(d.outcome === 'replied' && d.say_emit === 'response' && d.say_early_skip ? { sayEarlySkip: d.say_early_skip } : {}),
   };
   // A chat typed in the app and answered by the live game session is still a
   // chat-surface wait (the reply shows in the chat window); its path says who

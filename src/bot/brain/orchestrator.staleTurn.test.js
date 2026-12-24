@@ -126,6 +126,39 @@ describe('261111 a turn written before the fight changed is not run', () => {
     expect(results.find((r) => r.tool_use_id === 'a1')?.content).toMatch(/^not run/)
   })
 
+  // 261224 (T789 review): the line went out mid-stream before the fight
+  // changed. The player heard it, so the next turn must not be told they
+  // did not (she would say it again); the attack is still not run.
+  it('a stale turn whose line already went out early says the player heard it', async () => {
+    _setTickIntervalForTests(10_000_000)
+    const provider = makeProvider([
+      (args) => {
+        args.onSay?.("i'm on the spider", 's1', { input: { text: "i'm on the spider" }, prior: [] })
+        return { text: '', toolUses: [say('s1', "i'm on the spider"), attack('a1')] }
+      },
+      { text: '', toolUses: [] },
+    ])
+    let first = true
+    const { adapter, executed } = makeAdapter({
+      staleTurn: (toolUses) => (first && toolUses.some((u) => u.name === 'attackEntity')
+        ? ((first = false), { reason: 'the spider you went for died 1s ago' })
+        : null),
+    })
+    const orch = createOrchestrator({ adapter, config: makeConfig(), reenqueue: () => {}, _anthropicOverride: provider })
+    await orch.handleDispatch('sei:chat_received', chat('kill that spider'))
+
+    expect(adapter.chat.mock.calls.map((c) => c[0])).toEqual(["i'm on the spider"])
+    expect(executed.filter((e) => e.name === 'attackEntity')).toEqual([])
+    const text = lastUserText(provider.calls[1])
+    expect(text).toContain('Nothing else from your last turn ran')
+    expect(text).toContain('The player did hear the line you said')
+    expect(text).not.toContain('did not hear')
+    expect(text).toContain('the spider you went for died 1s ago')
+    const results = toolResultsOf(provider.calls[1])
+    expect(results.find((r) => r.tool_use_id === 's1')?.content).not.toMatch(/^not said/)
+    expect(results.find((r) => r.tool_use_id === 'a1')?.content).toMatch(/^not run/)
+  })
+
   it('a turn the adapter does not call stale runs as before', async () => {
     _setTickIntervalForTests(10_000_000)
     const provider = makeProvider([

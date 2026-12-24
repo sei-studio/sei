@@ -353,6 +353,24 @@ describe('parseBotReplyLatency', () => {
     expect(voice).not.toHaveProperty('line_shape');
   });
 
+  it('carries say_ready_ms, say_emit and say_early_skip (261224, T789); junk drops alone', () => {
+    const base = { type: 'reply-latency', origin: 'game', turn: 1, ms: 900, outcome: 'replied', via: 'say', llm_model_ms: 880 };
+    const early = replyLatencyProps(parseBotReplyLatency({ ...base, say_ready_ms: 895, say_emit: 'stream', say_early_skip: 'settled' })!)!;
+    expect(early).toMatchObject({ surface: 'minecraft', say_ready_ms: 895, say_emit: 'stream', llm_model_ms: 880 });
+    // A skip reason only rides a line that waited for the response.
+    expect(early).not.toHaveProperty('say_early_skip');
+    const late = replyLatencyProps(parseBotReplyLatency({ ...base, ms: 2400, say_ready_ms: 900, say_emit: 'response', say_early_skip: 'settled' })!)!;
+    expect(late).toMatchObject({ say_emit: 'response', say_early_skip: 'settled', say_ready_ms: 900 });
+    const junk = replyLatencyProps(parseBotReplyLatency({ ...base, say_ready_ms: -5, say_emit: 'soon', say_early_skip: 'coming!' })!)!;
+    for (const k of ['say_ready_ms', 'say_emit', 'say_early_skip']) expect(junk).not.toHaveProperty(k);
+    // Only on replied bot samples, never voice.
+    const silent = replyLatencyProps(parseBotReplyLatency({ ...base, outcome: 'silent', via: undefined, say_emit: 'stream' })!)!;
+    expect(silent).not.toHaveProperty('say_emit');
+    const voice = replyLatencyProps({ surface: 'voice', path: 'in_game', turn: 1, ms: 900, outcome: 'replied', sayEmit: 'stream', phases: { say_ready_ms: 5 } as never });
+    expect(voice).not.toHaveProperty('say_emit');
+    expect(voice).not.toHaveProperty('say_ready_ms');
+  });
+
   it('rejects anything malformed', () => {
     expect(parseBotReplyLatency({ type: 'reply-latency', origin: 'x', turn: 1, ms: 1, outcome: 'replied' })).toBeNull();
     expect(parseBotReplyLatency({ type: 'session-digest' })).toBeNull();

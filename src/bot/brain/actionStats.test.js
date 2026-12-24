@@ -240,6 +240,36 @@ describe('reply_latency samples (261106)', () => {
     return { c, s, out }
   }
 
+  it('early say (261224, T789): say_ready_ms, say_emit, and why a ready line waited', () => {
+    const { c, s, out } = withSink()
+    s.notePlayerChat()
+    const call = s.noteLlmCallStart()
+    c.advance(700)
+    s.noteSayReady()
+    s.noteReply({ emit: 'stream' })
+    c.advance(400)
+    s.noteLlmCallEnd(call)
+    expect(out[0]).toMatchObject({ ms: 700, say_ready_ms: 700, say_emit: 'stream', llm_model_ms: 700 })
+    expect(out[0]).not.toHaveProperty('llm_response_ms')
+    expect(out[0]).not.toHaveProperty('say_early_skip')
+    // A ready line that was declined goes out after the response, with why.
+    s.notePlayerChat()
+    const call2 = s.noteLlmCallStart()
+    c.advance(500)
+    s.noteSayReady()
+    s.noteSayEarlySkip('settled')
+    s.noteSayEarlySkip('made up') // not a known reason: ignored
+    c.advance(300)
+    s.noteLlmCallEnd(call2)
+    s.noteReply()
+    expect(out[1]).toMatchObject({ ms: 800, say_ready_ms: 500, say_emit: 'response', say_early_skip: 'settled', llm_response_ms: 800 })
+    // An action answer carries no say_emit.
+    s.notePlayerChat()
+    c.advance(100)
+    s.noteActionStarted()
+    expect(out[2]).not.toHaveProperty('say_emit')
+  })
+
   it('a say() answers the oldest waiting line, numbered per origin', () => {
     const { c, s, out } = withSink()
     s.notePlayerChat()
@@ -247,7 +277,7 @@ describe('reply_latency samples (261106)', () => {
     s.notePlayerChat()
     c.advance(800)
     s.noteReply()
-    expect(out).toEqual([{ origin: 'game', turn: 1, ms: 2000, outcome: 'replied', via: 'say', reply_kind: 'say', ...NO_LLM }])
+    expect(out).toEqual([{ origin: 'game', turn: 1, ms: 2000, outcome: 'replied', via: 'say', reply_kind: 'say', say_emit: 'response', ...NO_LLM }])
     s.notePlayerChat()
     c.advance(500)
     s.noteActionStarted()
@@ -262,8 +292,8 @@ describe('reply_latency samples (261106)', () => {
     c.advance(900)
     s.noteReply()
     expect(out).toEqual([
-      { origin: 'game', turn: 1, ms: 900, outcome: 'replied', via: 'say', reply_kind: 'say', ...NO_LLM },
-      { origin: 'app', turn: 1, ms: 900, outcome: 'replied', via: 'say', reply_kind: 'say', addressed: 'direct', ...NO_LLM },
+      { origin: 'game', turn: 1, ms: 900, outcome: 'replied', via: 'say', reply_kind: 'say', say_emit: 'response', ...NO_LLM },
+      { origin: 'app', turn: 1, ms: 900, outcome: 'replied', via: 'say', reply_kind: 'say', say_emit: 'response', addressed: 'direct', ...NO_LLM },
     ])
   })
 
@@ -329,7 +359,7 @@ describe('reply_latency samples (261106)', () => {
     c.advance(10)
     s.noteReply()
     expect(out).toEqual([{
-      origin: 'game', turn: 1, ms: 3860, outcome: 'replied', via: 'say', reply_kind: 'say',
+      origin: 'game', turn: 1, ms: 3860, outcome: 'replied', via: 'say', reply_kind: 'say', say_emit: 'response',
       dispatch_ms: 5,
       llm_request_ms: 50,
       llm_last_request_ms: 2350,

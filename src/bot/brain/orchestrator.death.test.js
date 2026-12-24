@@ -257,6 +257,29 @@ describe('the window between dying and the death turn (pass 19)', () => {
     expect(resent[0][2]).toBe(1)
   })
 
+  // 261224 (T789 review): the turn being written already answered the line
+  // out loud (early say) when she died. The line is not held and answered a
+  // second time after the death turn.
+  it('a line already answered by an early say is not re-sent after the death turn', async () => {
+    const { adapter } = makeAdapter()
+    const provider = makeProvider([
+      (args) => new Promise((_, rej) => {
+        args.onSay?.('coming!', 's1', { input: { text: 'coming!' }, prior: [] })
+        args.signal.addEventListener('abort', () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e) }, { once: true })
+      }),
+      { text: '', toolUses: [] },
+    ])
+    const reenqueue = vi.fn()
+    const orch = createOrchestrator({ adapter, config: makeConfig(), reenqueue, _anthropicOverride: provider })
+    const p = orch.handleDispatch('sei:chat_received', chat('come here'))
+    await flush()
+    expect(adapter.chat.mock.calls.map((c) => c[0])).toEqual(['coming!'])
+    orch.noteDeath()
+    await p
+    await orch.handleDispatch('sei:death', { pos: null, lost: [] })
+    expect(reenqueue.mock.calls.filter((c) => c[0] === 'sei:chat_received')).toHaveLength(0)
+  })
+
   it('a line delivered mid-action whose reply was being written is re-sent after the death turn', async () => {
     const { adapter } = makeAdapter()
     const provider = makeProvider([

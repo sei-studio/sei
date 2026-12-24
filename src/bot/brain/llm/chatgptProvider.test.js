@@ -165,7 +165,7 @@ describe('createChatgptProvider', () => {
     const onSay = vi.fn()
     await p.call(callArgs({ onSay }))
     expect(onSay).toHaveBeenCalledTimes(1)
-    expect(onSay).toHaveBeenCalledWith('on it', 'call_say')
+    expect(onSay).toHaveBeenCalledWith('on it', 'call_say', { input: { text: 'on it' }, prior: [] })
     p.dispose()
   })
 
