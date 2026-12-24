@@ -186,3 +186,40 @@ export function errorFingerprint(name: string, message: string, stack: string): 
   }
   return createHash('sha256').update(`${name}|${msg}|${frames.join('>')}`).digest('hex').slice(0, 12);
 }
+
+const INTERNAL_LOC_RE = /^(node:[A-Za-z0-9_/.-]{1,80})(?::(\d+))?(?::(\d+))?$/;
+
+/**
+ * For a stack with no file frame (topFrame null): the first Node or Electron
+ * internal frame as `fn@node:module:line:col`, e.g.
+ * `TCP.onStreamRead@node:internal/stream_base_commons:216:20`. Only `node:`
+ * locations qualify, so no install path or user name can appear; the
+ * function name is kept only when it is a plain identifier path.
+ */
+export function internalFrame(stack: string): string | null {
+  for (const line of (stack ?? '').split('\n')) {
+    const t = line.trim();
+    if (!t.startsWith('at ')) continue;
+    const body = t.slice(3);
+    const paren = body.match(/^(.*?) \((.*)\)$/);
+    const fn = paren ? paren[1] : '';
+    const loc = paren ? paren[2] : body;
+    const m = loc.match(INTERNAL_LOC_RE);
+    if (!m) continue;
+    const where = [m[1], m[2], m[3]].filter(Boolean).join(':');
+    return /^[A-Za-z0-9_$.<>]{1,60}( \[as [A-Za-z0-9_$]{1,40}\])?$/.test(fn) ? `${fn.replace(/ \[as .*\]$/, '')}@${where}` : where;
+  }
+  return null;
+}
+
+/**
+ * A system error's `code` (ENOSPC, EPERM, ERR_STREAM_DESTROYED) and
+ * `syscall` (write, open, spawn) as safe tokens, else null. These name the
+ * failure class without any of the message text (paths, hosts).
+ */
+export function errorCodeParts(err: unknown): { code: string | null; syscall: string | null } {
+  const o = err && typeof err === 'object' ? (err as { code?: unknown; syscall?: unknown }) : {};
+  const code = typeof o.code === 'string' && /^[A-Z][A-Z0-9_]{1,47}$/.test(o.code) ? o.code : null;
+  const syscall = typeof o.syscall === 'string' && /^[a-z][a-z0-9_]{0,31}$/.test(o.syscall) ? o.syscall : null;
+  return { code, syscall };
+}

@@ -403,6 +403,14 @@ async function downloadZip(
       let received = 0;
       let lastPushed = -1;
       const out = createWriteStream(part);
+      // A failed open or write (disk full, a locked .part) is ALSO emitted as
+      // 'error'; with no listener that is an uncaught exception in main
+      // (T787). The write callback below rejects with it; keep the first
+      // error, since later writes only see ERR_STREAM_DESTROYED.
+      const failed: { error: Error | null } = { error: null };
+      out.on('error', (err) => {
+        failed.error ??= err;
+      });
       const reader = res.body!.getReader();
       let stall = setTimeout(() => ctrl.abort(new Error('stalled')), e.stallMs);
       try {
@@ -418,7 +426,7 @@ async function downloadZip(
           hash.update(value);
           received += value.length;
           await new Promise<void>((resolve, reject) => {
-            out.write(value, (err) => (err ? reject(err) : resolve()));
+            out.write(value, (err) => (err ? reject(failed.error ?? err) : resolve()));
           });
           // Push at most once per ~1% so the renderer is not flooded.
           const pct = Math.floor((received / entry.bytes) * 100);
@@ -432,6 +440,7 @@ async function downloadZip(
         clearTimeout(stall);
         await new Promise<void>((resolve) => out.end(() => resolve()));
       }
+      if (failed.error) throw failed.error;
       if (received !== entry.bytes) {
         throw new Error(`size mismatch: got ${received}, expected ${entry.bytes}`);
       }

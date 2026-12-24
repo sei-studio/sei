@@ -10,8 +10,11 @@ import {
   ERROR_TEXT_MAX_CHARS,
   appendCrashLog,
   cleanErrorName,
+  errorCodeParts,
+  errorFingerprint,
   errorParts,
   formatCrashEntry,
+  internalFrame,
   setCrashRedactNames,
   topFrame,
 } from './crashLog';
@@ -95,5 +98,47 @@ describe('error helpers', () => {
     expect(topFrame('Error: x\n    at f (C:\\Users\\bob\\Sei\\resources\\app.asar\\dist\\main\\index.js:10:5)')).toBe('index.js:10:5');
     expect(topFrame('Error: x\n    at /home/bob/sei/out/chunk-AB12.mjs:3:1')).toBe('chunk-AB12.mjs:3:1');
     expect(topFrame('Error: x\n    at new Promise (<anonymous>)')).toBeNull();
+  });
+});
+
+describe('system errors with internal-only stacks (T787)', () => {
+  // An async fs failure (disk full) carries no JS frames at all: Node builds
+  // it in C++, so the stack is the header line only.
+  const enospc = (): Error => {
+    const e = Object.assign(new Error("ENOSPC: no space left on device, open 'C:\\Users\\bob\\AppData\\Roaming\\Sei\\logs\\x.log'"), {
+      code: 'ENOSPC',
+      syscall: 'open',
+      errno: -4055,
+      path: 'C:\\Users\\bob\\x.log',
+    });
+    e.stack = `Error: ${e.message}`;
+    return e;
+  };
+
+  it('the 0.7.4 fingerprints are ENOSPC on write and on open', () => {
+    expect(errorFingerprint('Error', 'ENOSPC: no space left on device, write', 'Error: ENOSPC: no space left on device, write')).toBe('efa18df59950');
+    const e = enospc();
+    expect(errorFingerprint('Error', e.message, e.stack!)).toBe('29d1ed64260a');
+  });
+
+  it('errorCodeParts keeps code and syscall, nothing from the message', () => {
+    expect(errorCodeParts(enospc())).toEqual({ code: 'ENOSPC', syscall: 'open' });
+    expect(errorCodeParts(Object.assign(new Error('x'), { code: 'ERR_STREAM_DESTROYED' }))).toEqual({ code: 'ERR_STREAM_DESTROYED', syscall: null });
+    expect(errorCodeParts(Object.assign(new Error('x'), { code: 'C:\\Users\\bob', syscall: 'open /home/bob' }))).toEqual({ code: null, syscall: null });
+    expect(errorCodeParts('boom')).toEqual({ code: null, syscall: null });
+    expect(errorCodeParts(null)).toEqual({ code: null, syscall: null });
+  });
+
+  it('internalFrame names the first node: frame and never a file path', () => {
+    expect(internalFrame('Error: read ECONNRESET\n    at TCP.onStreamRead (node:internal/stream_base_commons:216:20)')).toBe(
+      'TCP.onStreamRead@node:internal/stream_base_commons:216:20',
+    );
+    expect(internalFrame('Error: connect ECONNREFUSED\n    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1607:16)')).toBe(
+      'TCPConnectWrap.afterConnect@node:net:1607:16',
+    );
+    expect(internalFrame('Error: x\n    at node:electron/js2c/browser_init:2:12345')).toBe('node:electron/js2c/browser_init:2:12345');
+    expect(internalFrame('Error: x\n    at f (C:\\Users\\bob\\index.js:1:1)')).toBeNull();
+    expect(internalFrame(enospc().stack!)).toBeNull();
+    expect(internalFrame('')).toBeNull();
   });
 });
