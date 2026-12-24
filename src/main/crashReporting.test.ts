@@ -203,6 +203,20 @@ describe('crash payload scrubbing', () => {
     }
   });
 
+  it('a disk-full error ships its code and syscall, not its path (T787)', () => {
+    const r = launch();
+    const e = Object.assign(new Error("ENOSPC: no space left on device, open 'C:\\Users\\alice\\AppData\\Roaming\\Sei\\logs\\b.log'"), {
+      code: 'ENOSPC',
+      syscall: 'open',
+    });
+    e.stack = `Error: ${e.message}`;
+    r.onUncaught(e);
+    const ev = events.find((x) => x.event === 'app_crash')!;
+    expect(ev.props).toMatchObject({ error_code: 'ENOSPC', syscall: 'open', top_frame: null, fingerprint: '29d1ed64260a' });
+    const json = JSON.stringify(ev.props);
+    for (const leak of ['alice', 'AppData', 'no space']) expect(json).not.toContain(leak);
+  });
+
   it('the crash log keeps the message and stack, scrubbed through redact()', () => {
     setCrashRedactNames(['Steve']);
     launch().onUncaught(secretError());

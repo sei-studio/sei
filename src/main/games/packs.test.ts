@@ -43,6 +43,18 @@ vi.mock('electron', () => ({
   },
 }));
 
+// T787: lets a test send the .part download stream somewhere that fails.
+const fsHook = vi.hoisted(() => ({ partTarget: null as string | null }));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const createWriteStream = ((p: string, o?: unknown) =>
+    actual.createWriteStream(
+      fsHook.partTarget && String(p).endsWith('.part') ? fsHook.partTarget : p,
+      o as Parameters<typeof actual.createWriteStream>[1],
+    )) as typeof actual.createWriteStream;
+  return { ...actual, default: { ...actual, createWriteStream }, createWriteStream };
+});
+
 import {
   ensurePack,
   getPackState,
@@ -184,6 +196,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  fsHook.partTarget = null;
   _setGamePackEnvForTest(null);
   await new Promise<void>((resolve) => served.server.close(() => resolve()));
   await rm(store, { recursive: true, force: true });
@@ -482,5 +495,31 @@ describe('game packs: unpack retry on a locked file (261104)', () => {
     expect(isFileLockError(eperm())).toBe(true);
     expect(isFileLockError(Object.assign(new Error('busy'), { code: 'EBUSY' }))).toBe(true);
     expect(isFileLockError(new Error('sha256 mismatch'))).toBe(false);
+  });
+});
+
+describe('game packs: a disk error while downloading (T787)', () => {
+  // Without an 'error' listener on the .part stream, a full disk was an
+  // uncaught exception in main (app_crash main_uncaught, ENOSPC write/open).
+  // vitest fails the run on any uncaught exception, so passing = handled.
+  it.runIf(process.platform === 'linux')('a write that fails ENOSPC rejects the download, no uncaught exception', async () => {
+    const fx = await buildZip();
+    served.routes.set(`/mirror/game-packs-${VERSION}.json`, { status: 200, body: manifestFor(fx), type: 'application/json' });
+    served.routes.set(`/mirror/${FILE}`, { status: 200, body: fx.zip, type: 'application/zip' });
+    served.routes.set(`/origin/${FILE}`, { status: 200, body: fx.zip, type: 'application/zip' });
+    fsHook.partTarget = '/dev/full';
+    configure();
+    await expect(ensurePack('minecraft')).rejects.toThrow(/GAME_PACK_DOWNLOAD_FAILED.*ENOSPC/);
+  });
+
+  it('a .part that cannot be opened rejects the download, no uncaught exception', async () => {
+    const fx = await buildZip();
+    served.routes.set(`/mirror/game-packs-${VERSION}.json`, { status: 200, body: manifestFor(fx), type: 'application/json' });
+    served.routes.set(`/mirror/${FILE}`, { status: 200, body: fx.zip, type: 'application/zip' });
+    served.routes.set(`/origin/${FILE}`, { status: 200, body: fx.zip, type: 'application/zip' });
+    fsHook.partTarget = path.join(store, 'no-such-dir', 'x.part');
+    configure();
+    await expect(ensurePack('minecraft')).rejects.toThrow(/GAME_PACK_DOWNLOAD_FAILED.*ENOENT/);
+    await expect(stat(path.join(store, 'minecraft', VERSION))).rejects.toBeTruthy();
   });
 });

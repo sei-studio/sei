@@ -75,6 +75,16 @@ export async function createLogRouter(opts: LogRouterOptions): Promise<LogRouter
   const logFile = path.join(paths.logsDir(), `${characterId}-${tsForFile}.log`);
   await mkdir(paths.logsDir(), { recursive: true });
   const stream: WriteStream = createWriteStream(logFile, { flags: 'a' });
+  // A full disk or a locked file fails the open or a write asynchronously, as
+  // an 'error' event on the stream. With no listener that is an uncaught
+  // exception in main (app_crash main_uncaught: ENOSPC open/write, T787). The
+  // file copy is best effort: stop teeing to it, keep the IPC batches going.
+  let fileFailed = false;
+  stream.on('error', (err) => {
+    if (fileFailed) return;
+    fileFailed = true;
+    console.warn(`[sei] log file for ${characterId} stopped: ${(err as NodeJS.ErrnoException).code ?? err.message}`);
+  });
 
   let buffer: LogEntry[] = [];
   let dropped = 0;
@@ -137,7 +147,7 @@ export async function createLogRouter(opts: LogRouterOptions): Promise<LogRouter
 
       // Tee EVERY physical line to file unconditionally (file shape unchanged).
       try {
-        stream.write(cleaned + '\n');
+        if (!fileFailed) stream.write(cleaned + '\n');
       } catch {
         // ignore — file may be temporarily unavailable; in-memory batch unaffected
       }

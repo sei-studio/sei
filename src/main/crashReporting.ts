@@ -29,7 +29,9 @@
  *      entry scrubbed through diagnostics.redact(), rotated at 256 KB.
  *
  * Events are shape only: kinds, Electron's reason enums, exit codes, the
- * error's class name, a 12-hex fingerprint and the top frame's file:line. No
+ * error's class name, a system error's code + syscall (ENOSPC / write), a
+ * 12-hex fingerprint and the top frame's file:line (or, for a stack with only
+ * Node/Electron internal frames, the first internal frame). No
  * message or stack text ever reaches PostHog; it stays in the local log.
  * Every capture goes through analytics.capture(), so the opt-out and the
  * dev/test-build send gate apply. Bounded per process (CRASH_EVENT_CAP).
@@ -48,7 +50,9 @@ import {
   appendCrashLog,
   cleanErrorName,
   errorFingerprint,
+  errorCodeParts,
   errorParts,
+  internalFrame,
   topFrame,
   type CrashEntry,
 } from './crashLog';
@@ -250,14 +254,15 @@ export function createCrashReporter(deps: CrashReporterDeps): CrashReporter {
     const { name, message, stack } = errorParts(err);
     const errorName = cleanErrorName(name);
     const fingerprint = errorFingerprint(errorName, message, stack);
-    const frame = topFrame(stack);
+    const frame = topFrame(stack) ?? internalFrame(stack);
+    const { code, syscall } = errorCodeParts(err);
     log(`[sei] ${kind}: ${errorName}: ${message.split('\n')[0].slice(0, 300)}`);
     writeLog(`${kind}:${fingerprint}`, {
       kind,
       process: 'main',
       message: `${errorName}: ${message}`,
       stack,
-      details: { fingerprint },
+      details: { fingerprint, code: code ?? undefined, syscall: syscall ?? undefined },
     });
     emit(event, `${kind}:${fingerprint}`, {
       kind,
@@ -265,6 +270,8 @@ export function createCrashReporter(deps: CrashReporterDeps): CrashReporter {
       error_name: errorName,
       fingerprint,
       top_frame: frame,
+      error_code: code,
+      syscall,
     });
   }
 
