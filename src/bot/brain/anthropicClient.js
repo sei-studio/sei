@@ -191,7 +191,7 @@ export function createAnthropicClient(config) {
    * @param {Array<{role:string, content:Array<{type:string, name?:string, text?:string}>}>} [req.namedUserBlocks] Canonical pre-strip messages array carrying `name` fields on text blocks; used by log.js for cache-prefix hash elision. Logger-only; not sent to API.
    * @param {string} [req.path] Per-call SDK request path override. Used ONLY by the post-explicit-`visualize` turn to hit the proxy `/vision/v1/messages` vision-cap gate (15-02, VIS-07/D-09), and ONLY in cloud-proxy mode (BYOK/local providers never set it — D-11). When undefined the SDK uses its built-in `/v1/messages`.
    * @param {string} [req.model] Per-call model override (260703). Used by the MEMORY.md compactor to run on the latest Sonnet while the main loop stays on the configured (Haiku) model. When undefined the client's configured model is used.
-   * @param {(text: string, toolUseId: string) => void} [req.onSay] Voice-call latency (260724): when set, the request is made with SSE streaming and this fires the moment the FIRST `say` tool_use block's input JSON completes — typically seconds before the full turn finishes — so the caller can start TTS while the rest of the turn (remaining scratchpad, world-action calls) is still generating. Fires at most once per call(). The resolved response is byte-identical in shape to the non-streaming path. 260725: an error after it fired is no longer terminal — the retry REPLAYS the spoken line instead of speaking a new one (see below), so the tool calls bundled after the say() are recovered.
+   * @param {(text: string, toolUseId: string, info: {input: object, prior: Array<object>}) => (boolean|void)} [req.onSay] Early say (260724 voice calls; every game turn since 261224, T789): when set, the request is made with SSE streaming and this fires the moment the FIRST `say` tool_use block's input JSON completes — typically seconds before the full turn finishes — so the caller can start TTS while the rest of the turn (remaining scratchpad, world-action calls) is still generating. Fires at most once per call(), for the first say block; `info.prior` is the content blocks that streamed before it. Returning `false` declines the line (not recorded as spoken, never replayed). The resolved response is byte-identical in shape to the non-streaming path. 260725: an error after it fired is no longer terminal — the retry REPLAYS the spoken line instead of speaking a new one (see below), so the tool calls bundled after the say() are recovered.
    * @param {{id:string,text:string}} [req.spokenSay] A say() line the caller ALREADY delivered to the player in an earlier attempt of this same turn (the orchestrator's timeout retry). Suppresses `onSay` for this call and collapses every say block in the response down to this one — same tool_use id, same text the player heard — so the caller's early-say bookkeeping still pairs up and the bot never repeats itself. call() sets this for itself on its own rescue retries.
    * @returns {Promise<{toolUses:Array<{id:string,name:string,input:any}>, text:string, usage:object, stopReason:string}>}
    */
@@ -267,11 +267,20 @@ export function createAnthropicClient(config) {
       ? { type: 'tool_use', id: spokenSay.id, name: 'say', input: { text: spokenSay.text ?? '' } }
       : null
     let sayFired = spokenSayBlock !== null
-    const fireSayOnce = (block) => {
+    // 261224 (T789): onSay gets the say block's full input and the blocks
+    // that streamed before it, and may DECLINE the line by returning `false`
+    // (the caller sends it after the response instead, as without onSay).
+    // A declined line is not recorded as spoken, so a retry does not replay
+    // it. Still offered at most once per call: only the first say block.
+    const fireSayOnce = (block, prior) => {
       if (sayFired || typeof onSay !== 'function') return
       sayFired = true
-      spokenSayBlock = { type: 'tool_use', id: block.id, name: 'say', input: block.input ?? {} }
-      try { onSay(block.input?.text ?? '', block.id) } catch { /* caller's problem, not the turn's */ }
+      const spoken = { type: 'tool_use', id: block.id, name: 'say', input: block.input ?? {} }
+      let took = true
+      try {
+        took = onSay(block.input?.text ?? '', block.id, { input: spoken.input, prior }) !== false
+      } catch { /* caller's problem, not the turn's; it may have spoken */ }
+      if (took) spokenSayBlock = spoken
     }
 
     /**
@@ -299,7 +308,8 @@ export function createAnthropicClient(config) {
     }
 
     /**
-     * Streaming attempt (260724, voice-call turns only). Accumulates the SSE
+     * Streaming attempt (260724 voice-call turns; every game turn with onSay
+     * since 261224, T789). Accumulates the SSE
      * events back into the exact `messages.create` response shape the rest of
      * call() consumes, and fires `fireSayOnce` at the first say-block close.
      * Thinking/signature deltas are accumulated so history round-trips intact
@@ -330,7 +340,7 @@ export function createAnthropicClient(config) {
           if (cur.type === 'tool_use' || cur.type === 'server_tool_use') {
             if (curJson) { try { cur.input = JSON.parse(curJson) } catch { cur.input = cur.input ?? {} } }
             else cur.input = cur.input ?? {}
-            if (cur.type === 'tool_use' && cur.name === 'say') fireSayOnce(cur)
+            if (cur.type === 'tool_use' && cur.name === 'say') fireSayOnce(cur, content.slice())
           }
           content.push(cur)
           cur = null

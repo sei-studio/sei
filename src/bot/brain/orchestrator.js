@@ -1931,7 +1931,10 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   // `say` fallback. Returns the tool_result content string. postProcessSay
   // strips banned content (coordinates, stage directions); shouldSuppressLoopEndSay
   // dedups a loop_end turn that merely repeats the last spoken line.
-  function _emitSayLine(loop, rawText) {
+  // 261224 (T789): `emit` says when the line went out for reply_latency
+  // (`say_emit`): 'stream' = mid-stream at the say() block's close (onSay in
+  // callPersonality), 'response' = after the whole response (default).
+  function _emitSayLine(loop, rawText, { emit = 'response' } = {}) {
     let line = postProcessSay(String(rawText ?? '').trim())
     if (!line) {
       lastActionResult = 'say: empty'
@@ -1951,7 +1954,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     })
     if (suppressed) {
       logger.info?.(`[sei/orch] dedupeSay suppressed loop_end duplicate (loop=${loop.id}): ${line.slice(0, 80)}`)
-      try { sessionActionStats.noteReply({ sent: false }) } catch {}
+      try { sessionActionStats.noteReply({ sent: false, emit }) } catch {}
       // A real (deduped) attempt still consumes the slot — a repeat must not
       // open the door to a second line. It also counts as having spoken for
       // the player-message silence guard (the line IS already in chat).
@@ -1971,7 +1974,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     let repeatNote = ''
     if (repeatSegs.length > 0 && keptSegs.length === 0) {
       logger.info?.(`[sei/orch] exact repeat not sent (loop=${loop.id}): ${line.slice(0, 80)}`)
-      try { sessionActionStats.noteReply({ sent: false }) } catch {}
+      try { sessionActionStats.noteReply({ sent: false, emit }) } catch {}
       // The line IS in chat already, so the player-message silence guard and
       // the one-say-per-turn slot both count it as spoken.
       loop._spokeThisLoop = true
@@ -1993,7 +1996,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     })) {
       const ago = lastSelf?.at ? Math.round((Date.now() - lastSelf.at) / 1000) : '?'
       logger.info?.(`[sei/orch] idleSay suppressed — spoke ${ago}s ago, player has not answered (loop=${loop.id}): ${line.slice(0, 80)}`)
-      try { sessionActionStats.noteReply({ sent: false }) } catch {}
+      try { sessionActionStats.noteReply({ sent: false, emit }) } catch {}
       // Consumes the slot like the dedupe above: the turn had its chance to
       // speak. The tool_result says WHY, so the model can act instead of
       // retrying the same line next iteration.
@@ -2003,7 +2006,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
         content: 'not sent — you already said something and they have not answered yet. Stay quiet and let them come back to you, or do something useful instead of talking.',
       }
     }
-    try { sessionActionStats.noteReply() } catch {}
+    try { sessionActionStats.noteReply({ emit }) } catch {}
     // 260703: track per-loop speech so a player-message loop can refuse to
     // end silently (see the end_loop deferral in the dispatch predicates).
     loop._spokeThisLoop = true
@@ -2076,6 +2079,15 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   // for-loop returns early on the first suspending tool, deferring anything
   // after it). Returns a Map<tool_use_id, tool_result> the dispatch paths
   // pre-fill so say() is never re-emitted downstream.
+  // 261028 facepack pilot: the face cue rides before the line. An alias
+  // is accepted, an unknown value is dropped (never a tool error, which
+  // would cost the say()). Ignored entirely unless the flag offered it.
+  function emitFaceFor(input) {
+    if (!facesOn || typeof onFace !== 'function') return
+    const face = resolveExpression(input?.expression, config?._seiFacePalette ?? null)
+    if (face) { try { onFace(face) } catch {} }
+  }
+
   function emitSayCalls(loop, toolUses) {
     const out = new Map()
     let spoken = false
@@ -2092,17 +2104,12 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
         continue
       }
       if (u.name !== 'say') continue
-      // 261028 facepack pilot: the face cue rides before the line. An alias
-      // is accepted, an unknown value is dropped (never a tool error, which
-      // would cost the say()). Ignored entirely unless the flag offered it.
-      if (facesOn && typeof onFace === 'function') {
-        const face = resolveExpression(u.input?.expression, config?._seiFacePalette ?? null)
-        if (face) { try { onFace(face) } catch {} }
-      }
       // 260724 voice latency: this say() was already emitted mid-stream by the
       // callPersonality onSay hook (loop._earlySay) — reuse its result so the
       // line is never spoken twice, but keep the identical tool_result
       // bookkeeping so history is indistinguishable from the normal path.
+      // 261224 (T789): every game turn now, not only voice calls. Its face
+      // cue went out with it (emitFaceFor in onSay), so it is not repeated.
       if (loop._earlySay && u.id === loop._earlySay.id) {
         const early = loop._earlySay
         loop._earlySay = null
@@ -2110,6 +2117,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
         out.set(u.id, { type: 'tool_result', tool_use_id: u.id, content: early.result.content, is_error: false })
         continue
       }
+      emitFaceFor(u.input)
       if (spoken) {
         // Contract is ONE say() per turn (SEND LESS — multiple lines read as
         // spam). Ignore extras rather than firing several chat messages.
@@ -5970,6 +5978,8 @@ function maybeWarnByteCap(loop, warned) {
       // 261214 (pass 84): the same, for the voice-call early say (onSay in
       // callPersonality), which streams a line before this turn ends.
       loop._turnRunning = runningAtTurn ? { entry: runningAtTurn, at: turnSnapshotAt } : null
+      // 261224 (T789): and the stale-fight check on that early say.
+      loop._turnSnapshotAt = turnSnapshotAt
       try {
         resp = await callPersonality(loop, signal)
       } catch (err) {
@@ -6212,17 +6222,27 @@ function maybeWarnByteCap(loop, warned) {
       // ("i'm hitting it now" about a dead spider) and not its attack (a swing
       // at nothing). Every tool gets a result saying so and the next call
       // decides again on a fresh snapshot. A loop gets this at most twice.
-      const staleTurn = !loop._earlySay && (loop._staleTurns ?? 0) < STALE_TURN_MAX_PER_LOOP
+      // 261224 (T789): checked with an early say too. Since every game turn
+      // streams, the line can be out before the fight changes; it was true
+      // when said and keeps its result, but the turn's other tools are still
+      // not run, exactly as before the early emit.
+      const staleTurn = (loop._staleTurns ?? 0) < STALE_TURN_MAX_PER_LOOP
         ? safeStaleTurn(toolUses, turnSnapshotAt)
         : null
       if (staleTurn) {
         loop._staleTurns = (loop._staleTurns ?? 0) + 1
-        logger.info?.(`[sei/orch] turn not run: written before the fight changed (${staleTurn.reason}) (loop=${loop.id})`)
-        try { sessionActionStats.noteLlmTurn({ said: false }) } catch {}
+        const early = loop._earlySay
+        loop._earlySay = null
+        const earlySaid = !!early?.result?.emitted
+        if (earlySaid) loop._saidThisLoop = true
+        logger.info?.(`[sei/orch] turn not run: written before the fight changed (${staleTurn.reason})${early ? ' (its line already went out)' : ''} (loop=${loop.id})`)
+        try { sessionActionStats.noteLlmTurn({ said: earlySaid }) } catch {}
         const results = toolUses.map((u) => ({
           type: 'tool_result',
           tool_use_id: u.id,
-          content: u.name === 'say' ? STALE_TURN_SAY_RESULT : STALE_TURN_TOOL_RESULT,
+          content: u.name === 'say'
+            ? (early && u.id === early.id ? early.result.content : STALE_TURN_SAY_RESULT)
+            : STALE_TURN_TOOL_RESULT,
           is_error: false,
         }))
         loop.appendToolResults(results, { snapshot: snapshotText(), eventText: staleTurnText(staleTurn.reason) })
@@ -7350,9 +7370,33 @@ function maybeWarnByteCap(loop, warned) {
     // the record must survive so emitSayCalls pairs the replayed say block
     // instead of speaking it again.
     if (!loop._replaySay) loop._earlySay = null
-    const onSay = voiceCallActive && typeof onSeiChatReply === 'function'
-      ? (text, toolUseId) => {
-          if (loop._earlySay || deathPending) return
+    // 261224 (T789): every game turn streams now, not only voice calls. In
+    // Minecraft the line waited for the WHOLE response (field p50 2.4s of
+    // model time per reply), so it goes out when its say() block closes.
+    // The line is declined (returns false; the client then treats it as not
+    // spoken and the normal post-response emitSayCalls path sends it, as
+    // before) whenever that path could treat it differently:
+    //   - she died meanwhile (the turn is discarded at the response),
+    //   - a say()/search() came first in the response (emitSayCalls speaks
+    //     that one and ignores this one),
+    //   - the input is not a usable line (no text),
+    //   - the action the turn was written about settled meanwhile (pass 84),
+    //   - a fight tool before it is already stale (pass 51 staleTurn).
+    // A stale fight found after the response still cancels the turn's other
+    // tools (staleTurn in runIterations); the line already said keeps its
+    // result. Providers without streaming ignore onSay.
+    const onSay = (voiceCallActive ? typeof onSeiChatReply === 'function' : true)
+      ? (text, toolUseId, info) => {
+          if (loop._earlySay) return false
+          const prior = (Array.isArray(info?.prior) ? info.prior : []).filter((b) => b && (b.type === 'tool_use'))
+          const skip = (reason) => {
+            try { sessionActionStats.noteSayEarlySkip(reason) } catch {}
+            return false
+          }
+          try { sessionActionStats.noteSayReady() } catch {}
+          if (deathPending) return skip('death')
+          if (prior.some((b) => b.name === 'say' || (b.name === 'search' && webSession))) return skip('line_before')
+          if (typeof text !== 'string' || !text.trim()) return skip('no_text')
           // 261214 (pass 84): the action this turn was written about finished
           // before the line streamed (neutral QA S7b). Not spoken early: the
           // turn's end decides (settledLine holds it when the turn only
@@ -7360,8 +7404,14 @@ function maybeWarnByteCap(loop, warned) {
           // the early emit.
           const tr = loop._turnRunning
           if (tr && Number.isFinite(tr.entry.settledAt) && tr.entry.settledAt >= tr.at && !tr.entry.settledAborted &&
-              !isBareStopLine(loop._lastPlayerLine?.text, { wordsOnly: true })) return
-          loop._earlySay = { id: toolUseId, text, result: _emitSayLine(loop, text) }
+              !isBareStopLine(loop._lastPlayerLine?.text, { wordsOnly: true })) return skip('settled')
+          if (prior.length > 0 && Number.isFinite(loop._turnSnapshotAt) &&
+              (loop._staleTurns ?? 0) < STALE_TURN_MAX_PER_LOOP &&
+              safeStaleTurn(prior.map((b) => ({ id: b.id, name: b.name, input: b.input })), loop._turnSnapshotAt)) return skip('stale')
+          const input = info?.input && typeof info.input === 'object' ? info.input : { text }
+          emitFaceFor(input)
+          loop._earlySay = { id: toolUseId, text, result: _emitSayLine(loop, text, { emit: 'stream' }) }
+          return true
         }
       : undefined
     // 261126 (O5): reply_latency phases (actionStats.js). Timestamps only.
@@ -7386,7 +7436,7 @@ function maybeWarnByteCap(loop, warned) {
       // /vision/v1/messages for the one post-visualize cloud turn; undefined
       // (the default) keeps the SDK on /v1/messages for every other turn.
       ...(visionPath ? { path: visionPath } : {}),
-      // Voice-call early say emit (260724) — see onSay above.
+      // Early say emit (260724 voice calls, 261224 every game turn): see onSay above.
       ...(onSay ? { onSay } : {}),
       // 260725: replaying a say() this turn already spoke (timeout retry).
       ...(loop._replaySay ? { spokenSay: { id: loop._replaySay.id, text: loop._replaySay.text } } : {}),

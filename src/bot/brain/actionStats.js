@@ -51,6 +51,19 @@ export const UNANSWERED_MS = 20_000
  * Only `say` and `action_same_turn` are a reply under the strict rule.
  */
 export const REPLY_KINDS = Object.freeze(['say', 'action_same_turn', 'action_later', 'say_suppressed'])
+/**
+ * 261224 (T789): when a say() reply went out. 'stream' = at its tool block's
+ * close in the streamed response (early say), 'response' = after the whole
+ * response (a provider without streaming, a declined early line, a farewell).
+ */
+export const SAY_EMITS = Object.freeze(['stream', 'response'])
+/**
+ * 261224 (T789): why a say() that was ready mid-stream was NOT sent early
+ * (it went out after the response instead): she died meanwhile, a say() or
+ * search() line came before it, no usable text, the action it was written
+ * about settled meanwhile (pass 84), a fight tool before it was stale.
+ */
+export const SAY_EARLY_SKIPS = Object.freeze(['death', 'line_before', 'no_text', 'settled', 'stale'])
 /** 261216: who a typed line was for (see notePlayerChat). */
 export const ADDRESSED_KINDS = Object.freeze(['named', 'direct', 'only_companion', 'no'])
 /** 261216: closed line shapes (brain/lineShape.js). */
@@ -165,11 +178,15 @@ function emptyAction() {
  *                         (dispatch + preempt unwind + turn/snapshot build).
  *   - `llm_last_request_ms` the request whose response carried the reply.
  *   - `llm_response_ms`   that response arrived (absent when the reply went
- *                         out mid-stream, a voice-call early say()).
+ *                         out mid-stream, an early say()).
  *   - `llm_model_ms`      total time an LLM call was in flight inside the
  *                         wait (calls in flight at the line are counted from
  *                         the line). `ms - llm_model_ms` is client time:
  *                         queueing, turn builds, inline tools, emit.
+ *   - `say_ready_ms`      the reply's say() input was complete in the
+ *                         streamed response (261224, T789; absent on a
+ *                         provider that does not stream). With `say_emit`
+ *                         'stream' the line went out right then.
  *   - `llm_calls`         COUNT of LLM requests started after the line, the
  *                         reply's own included (tool rounds, retries).
  *   - `llm_aborted`       COUNT of calls in the wait that ended aborted or
@@ -187,6 +204,8 @@ function emptyAction() {
  *   dispatch_ms?: number, llm_request_ms?: number, llm_last_request_ms?: number,
  *   llm_response_ms?: number, llm_model_ms?: number, llm_calls?: number,
  *   llm_aborted?: number, llm_rate_limited?: number, busy_at_line?: BusyAtLine,
+ *   say_ready_ms?: number, say_emit?: 'stream'|'response',
+ *   say_early_skip?: 'death'|'line_before'|'no_text'|'settled'|'stale',
  *   reply_kind?: 'say'|'action_same_turn'|'action_later'|'say_suppressed',
  *   addressed?: 'named'|'direct'|'only_companion'|'no', other_humans?: boolean,
  *   line_shape?: 'question'|'short_ack'|'yes_no'|'other' }} ReplyLatencySample
@@ -336,6 +355,8 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
     const ms = (at) => Math.max(0, Math.round(at - p.at))
     if (Number.isFinite(p.dispatchAt) && p.dispatchAt <= t) out.dispatch_ms = ms(p.dispatchAt)
     if (p.busy && BUSY_AT_LINE.includes(p.busy)) out.busy_at_line = p.busy
+    // 261224 (T789): the reply's say() input was complete in the stream.
+    if (Number.isFinite(p.sayReadyAt) && p.sayReadyAt >= p.at && p.sayReadyAt <= t) out.say_ready_ms = ms(p.sayReadyAt)
     let modelMs = 0
     let calls = 0
     let aborted = 0
@@ -366,7 +387,7 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
   }
 
   /** Send one pending line's reply_latency sample (once per line). */
-  function report(p, outcome, t, via) {
+  function report(p, outcome, t, via, emit) {
     if (p.reported) return
     p.reported = true
     if (!latencySink) return
@@ -374,6 +395,11 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
     const sample = { origin: p.origin, turn: p.turn, ms: Math.max(0, t - p.at), outcome }
     if (via) sample.via = via
     try { Object.assign(sample, phasesFor(p, t)) } catch {}
+    // 261224 (T789): early-say success/fallback, say() replies only.
+    if (via === 'say' && SAY_EMITS.includes(emit)) {
+      sample.say_emit = emit
+      if (emit !== 'stream' && SAY_EARLY_SKIPS.includes(p.sayEarlySkip)) sample.say_early_skip = p.sayEarlySkip
+    }
     // 261216 (T701): shape of the line and what answered it. Enums only.
     if (outcome === 'replied' && p.replyKind) sample.reply_kind = p.replyKind
     if (p.addressed) sample.addressed = p.addressed
@@ -438,7 +464,7 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
    * The bot responded (said something, or started a world action).
    * @param {'say'|'action'} via
    */
-  function answer(via, t = now(), { sent = true } = {}) {
+  function answer(via, t = now(), { sent = true, emit } = {}) {
     sweep(t)
     // 261216: lines the old rule already counted may still get a strict reply.
     if (strictWait.length) strictWait = strictWait.filter((p) => !strictAnswers(p, via, sent))
@@ -451,7 +477,7 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
     // reply_latency: one sample per origin in the batch, from its oldest line.
     for (const origin of ['game', 'app']) {
       const oldest = pendingChats.find((p) => p.origin === origin)
-      if (oldest) report(oldest, 'replied', t, via)
+      if (oldest) report(oldest, 'replied', t, via, emit)
     }
     pendingChats = []
     trimLlmCalls()
@@ -655,7 +681,21 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
      * = the say() was held back (a repeat of her last line, or the
      * idle-chatter floor): still a reply under the old rule, not the strict one.
      */
-    noteReply({ sent = true } = {}) { answer('say', now(), { sent: sent !== false }) },
+    noteReply({ sent = true, emit = 'response' } = {}) { answer('say', now(), { sent: sent !== false, emit }) },
+    /**
+     * 261224 (T789): a say() block's input completed mid-stream (say_ready_ms
+     * on the lines waiting now). The latest one counts: it is the line the
+     * reply is about to carry. Clears an earlier call's skip reason.
+     */
+    noteSayReady() {
+      const t = now()
+      for (const p of pendingChats) { p.sayReadyAt = t; p.sayEarlySkip = undefined }
+    },
+    /** 261224 (T789): that ready line was not sent early (SAY_EARLY_SKIPS). */
+    noteSayEarlySkip(reason) {
+      if (!SAY_EARLY_SKIPS.includes(reason)) return
+      for (const p of pendingChats) p.sayEarlySkip = reason
+    },
     /**
      * 261216 (T701): the orchestrator accepted a player task (setGoal
      * for_player). `at` = when the line that asked for it came in (the 60 s

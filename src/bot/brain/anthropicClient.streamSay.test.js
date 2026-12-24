@@ -110,7 +110,7 @@ describe('voice-call early say emit (onSay streaming)', () => {
 
     // Fired once, with the text + id, strictly before the stream finished.
     expect(onSay).toHaveBeenCalledTimes(1)
-    expect(onSay).toHaveBeenCalledWith('hey player', 'tu_say')
+    expect(onSay).toHaveBeenCalledWith('hey player', 'tu_say', expect.objectContaining({ input: { text: 'hey player' } }))
     expect(yieldedAtSay).toBeLessThan(turnEvents().length)
 
     // Streaming was requested.
@@ -141,7 +141,7 @@ describe('voice-call early say emit (onSay streaming)', () => {
     const resp = await client.call({ ...REQ, onSay })
 
     expect(onSay).toHaveBeenCalledTimes(1)
-    expect(onSay).toHaveBeenCalledWith('hey player', 'tu_say')
+    expect(onSay).toHaveBeenCalledWith('hey player', 'tu_say', expect.objectContaining({ input: { text: 'hey player' } }))
     // Both blocks still land in the response for emitSayCalls bookkeeping.
     expect(resp.toolUses.filter((u) => u.name === 'say')).toHaveLength(2)
   })
@@ -165,11 +165,42 @@ describe('voice-call early say emit (onSay streaming)', () => {
     expect(createMock).toHaveBeenCalledTimes(2)
     // Spoken exactly once, with the line the player actually heard.
     expect(onSay).toHaveBeenCalledTimes(1)
-    expect(onSay).toHaveBeenCalledWith('hey player', 'tu_say')
+    expect(onSay).toHaveBeenCalledWith('hey player', 'tu_say', expect.objectContaining({ input: { text: 'hey player' } }))
     // The retry's say is collapsed into the spoken one (same id, same text) and
     // the tool call that was lost the first time around is recovered.
     expect(resp.toolUses).toEqual([
       { id: 'tu_say', name: 'say', input: { text: 'hey player' } },
+      { id: 'tu_follow', name: 'follow', input: { player: 'ouen' } },
+    ])
+  })
+
+  it('passes the blocks that streamed before the say (261224, T789)', async () => {
+    createMock.mockImplementationOnce(() => streamOf(turnEvents()))
+    const client = createAnthropicClient(makeConfig())
+    const onSay = vi.fn()
+    await client.call({ ...REQ, onSay })
+    const info = onSay.mock.calls[0][2]
+    expect(info.prior).toEqual([{ type: 'text', text: 'private scratchpad' }])
+  })
+
+  it('a declined line (onSay returns false) is not replayed on a retry (261224, T789)', async () => {
+    // The caller sends a declined line after the response instead; a retry
+    // must then carry its own fresh say, as without onSay.
+    const retryEvents = turnEvents()
+    retryEvents[5] = { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'tu_say_b', name: 'say', input: {} } }
+    retryEvents[6] = { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"text":"on my ' } }
+    retryEvents[7] = { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: 'way"}' } }
+    createMock
+      .mockImplementationOnce(() => streamOf(turnEvents(), { failAfterIndex: 9 }))
+      .mockImplementationOnce(() => streamOf(retryEvents))
+    const client = createAnthropicClient(makeConfig())
+    const onSay = vi.fn(() => false)
+    const resp = await client.call({ ...REQ, onSay })
+    expect(createMock).toHaveBeenCalledTimes(2)
+    // Offered once per call(), and the retry's own line comes back untouched.
+    expect(onSay).toHaveBeenCalledTimes(1)
+    expect(resp.toolUses).toEqual([
+      { id: 'tu_say_b', name: 'say', input: { text: 'on my way' } },
       { id: 'tu_follow', name: 'follow', input: { player: 'ouen' } },
     ])
   })

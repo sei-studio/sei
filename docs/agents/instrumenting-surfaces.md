@@ -625,6 +625,22 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   laughter, or no words), `yes_no` (at most three words opening with yes or
   no), `other`. English word lists; other languages are `question` with a
   question mark, else `other`.
+  Early say (261224, T789), bot samples: every game turn on a streaming
+  provider (Sei cloud, own Anthropic key, ChatGPT plan) sends the say()
+  line when its tool block closes in the stream, not after the whole
+  response. `say_ready_ms` (a phase, ms from the line) is when the reply's
+  say() input was complete in the stream; absent on providers that do not
+  stream (Gemini, Ollama, OpenAI-compatible). `say_emit` (replied say()
+  answers only): `stream` (went out right then; `ms`, `llm_model_ms` end
+  there and `llm_response_ms` is absent) or `response` (after the whole
+  response). `say_early_skip` (with `response` only) is why a line that was
+  ready mid-stream still waited: `death`, `line_before` (a say() or
+  search() line came first in the response), `no_text`, `settled` (the
+  action it was written about finished meanwhile, pass 84), `stale` (a
+  fight tool before it was already stale, pass 51). Success signal: the
+  `stream` share of replied say() samples on cloud/anthropic; compare `ms`
+  before and after the release, since `llm_model_ms` changes meaning for
+  `stream` samples (it now ends at the say).
   Voice in game, "waited with no audio": there is no separate flag, and
   none is needed since 0.7.4-beta.2. An in-game voice turn that ends
   `aborted` played no audio by definition, and its `ms` is the time from the

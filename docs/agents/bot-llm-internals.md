@@ -38,6 +38,36 @@ chat with a `[think]` prefix for live debugging; default `'chat'` keeps it
 hidden. The prompt contract lives in `BASELINE_INSTRUCTIONS` and the tool
 description in `PERSONALITY_TOOL_DESCRIPTIONS.say` (`src/bot/brain/prompts.js`).
 
+**Early say on every game turn (261224, T789).** The say() line goes out
+when its tool block closes in the stream, not after the whole response
+(field before: Minecraft reply p50 2.48 s, model 2.41 s of it, with the
+line waiting for the rest of the turn). `callPersonality` passes `onSay` on
+every game turn (it was voice calls only, 260724); `anthropicClient`
+streams when `onSay` is set (cloud proxy and own key), the ChatGPT plan
+always streams, and Gemini/Ollama/OpenAI-compatible ignore it and keep the
+post-response path. `onSay(text, id, {input, prior})` returns `false` to
+DECLINE a line, which then goes out through `emitSayCalls` after the
+response exactly as before: she died meanwhile, a say()/search() line came
+first, no text, the action the turn was written about settled (pass 84),
+or a fight tool before it is already stale (pass 51). A declined line is
+not recorded as spoken, so a client retry does not replay it. Everything
+else in the turn is unchanged: the early result is reused by
+`emitSayCalls` (same tool_result, said once), actions run after the
+response, and a stale fight found at the response still cancels the
+turn's other tools while the line keeps its result. The face cue rides
+with the early line. Not changed: a preempt that aborts the call after the
+line went out drops the response (the line is in recent chat, which the
+interrupt turn carries); `chat_mode: 'full'` prints `[think]` after the
+line; realistic typing still delays the in-world send.
+`orchestrator.earlySay.test.js` drives the real client with a timed fake
+stream. What it saves is only the generation AFTER the say block: a real
+Haiku 5.5 probe (small prompt, 4 player lines, own key) measured first
+byte 0.83-1.46 s, then 0.2-0.4 s of scratchpad and 0.15-0.3 s of say
+JSON, and only 0.06-0.27 s after the say (more when the say comes before a
+setGoal + gather, nothing when Haiku writes the action first). Most of the
+wait is time to first byte plus the scratchpad before the line. reply_latency carries `say_ready_ms`, `say_emit`,
+`say_early_skip` (instrumenting-surfaces.md).
+
 **Claims ahead of the action (261120, pass 59).** A say() sent with a world
 action is heard before the action runs, but Haiku writes the action call
 first and the say() after it in the same generation, so the line often
