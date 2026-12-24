@@ -409,6 +409,24 @@ spot holds, and an identical refusal for the same item within 60s says it is a
 repeat (`noteRepeatedCraftFail`). Repro: `scripts/quality-eval/pass86-repro.mjs`
 (zombie_goal_* cases). Tests: `place.pass86.test.js`.
 
+**A slab on a slab, and results that say where the block really went
+(261224, T785).** Placing a slab against the open face of a single slab of the
+same kind does not fill the cell beyond the face: the server turns the clicked
+slab double. mineflayer's `placeBlock` only waits for the cell beyond the face,
+so on a real server the merge happened, place.js's 4 s race timed out, the
+fallback put a second slab on the grass and the result said "placed oak_slab
+on grass_block" (12-23 held-out camp: on-top success 2/9, "two slabs stacked"
+claims). The pass 86 fake resolved `placeBlock` on a merge, which hid it.
+`tryPlace` now sends a merge with `_genericPlace` and waits on the clicked cell
+(`mergesInto`, `placeOnto`), and the result says the two halves joined. When
+`against` was given but the block went down elsewhere, the result adds "That is
+not where you aimed it" and why (`checkPlaceCell(..., why)`). A model-path
+block that lands within 5 blocks of one of its own kind says it is not on top
+of it (`besideSame`; beds, doors and non-solid blocks skipped; exact-face calls
+from build skip it). Fakes for placement tests must behave like mineflayer
+(placeBlock watches only the cell beyond the face): see `place.t785.test.js`.
+Repro: `scripts/quality-eval/slab-repro.mjs`.
+
 **Where things are, in words (261114, pass 55).** She used to read raw
 coordinates out in chat ("already got one down at 174,70,-2 lol", "found iron
 at 206,66,0"), because the numbers were the only location she had. Every

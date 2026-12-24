@@ -275,7 +275,7 @@ export const ACTION_DESCRIPTIONS = {
     'Walk a short hop (default 16) to load new terrain when goTo fails or find comes up empty; `{orientation:"north|south|east|west|forward|left|right"}` or `{angle}`.',
 
   placeBlock:
-    'Place one block beside you (`{block}`); optionally aim it with `against`. Use build for multi-cell shapes.',
+    'Place one block beside you (`{block}`); optionally aim it with `against`. To put it on top of a block that is already down (a slab on a slab, a block on a block), give that block\'s position as `against`; without it the block goes on the ground. Use build for multi-cell shapes.',
 
   equip:
     'Equip an item: `{item, destination?:"hand"|"off-hand"}`. Armor goes to its own slot. Better armor you get is put on automatically.',

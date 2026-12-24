@@ -390,7 +390,7 @@
       },
       {
         "name": "placeBlock",
-        "description": "Place one block beside you (`{block}`); optionally aim it with `against`. Use build for multi-cell shapes.",
+        "description": "Place one block beside you (`{block}`); optionally aim it with `against`. To put it on top of a block that is already down (a slab on a slab, a block on a block), give that block's position as `against`; without it the block goes on the ground. Use build for multi-cell shapes.",
         "input_schema": {
           "type": "object",
           "properties": {
@@ -1440,7 +1440,7 @@
       },
       {
         "name": "placeBlock",
-        "description": "Place one block beside you (`{block}`); optionally aim it with `against`. Use build for multi-cell shapes.",
+        "description": "Place one block beside you (`{block}`); optionally aim it with `against`. To put it on top of a block that is already down (a slab on a slab, a block on a block), give that block's position as `against`; without it the block goes on the ground. Use build for multi-cell shapes.",
         "input_schema": {
           "type": "object",
           "properties": {
@@ -2489,7 +2489,7 @@
       },
       {
         "name": "placeBlock",
-        "description": "Place one block beside you (`{block}`); optionally aim it with `against`. Use build for multi-cell shapes.",
+        "description": "Place one block beside you (`{block}`); optionally aim it with `against`. To put it on top of a block that is already down (a slab on a slab, a block on a block), give that block's position as `against`; without it the block goes on the ground. Use build for multi-cell shapes.",
         "input_schema": {
           "type": "object",
           "properties": {
