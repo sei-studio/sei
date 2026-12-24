@@ -1407,8 +1407,30 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   // item lists miss things (a recipe chain made outside the ask's loop), and
   // an ask left open after its give makes the arrival note offer leftovers.
   function closeAsksOnGive(item) {
+    if (namedWork?.items.includes(item)) namedWork = null
     if (!openAsks.some((a) => a.items?.includes(item))) { openAsks = []; return }
     openAsks = openAsks.filter((a) => a.items?.length && !a.items.includes(item))
+  }
+  // 261224 (T784): the items of her running or just-finished work that the
+  // player's last line named ({ items, at }), whatever she answered it with.
+  // An open ask needs a world action in answer, and in the live T784 run
+  // "nice, smelt that raw iron" came while her own takeSmelted was running
+  // and got only a say(); the next turns read "next: get an iron pickaxe"
+  // and spent the ingots. While she carries these, her `next:` milestone
+  // stays out of the snapshot (snapshotText), as for an open ask.
+  let namedWork = null
+  const NAMED_WORK_RECENT_MS = 90_000
+  function noteNamedWork(line) {
+    const now = Date.now()
+    let work = []
+    try { work = inflight.recent().filter((h) => h.endedAt == null || now - h.endedAt < NAMED_WORK_RECENT_MS) } catch { work = [] }
+    const items = [...new Set(work.flatMap((h) => workItemsOf(h.name, h.args)))]
+    const named = namedItemsOf(line, items)
+    if (named.length && typeof caps.namedItems === 'function') namedWork = { items: named, at: now }
+  }
+  function carriesNamedWork() {
+    if (!namedWork || Date.now() - namedWork.at >= OPEN_ASK_MS || typeof caps.carriedCounts !== 'function') return false
+    try { return Object.values(caps.carriedCounts(namedWork.items) ?? {}).some((n) => Number(n) > 0) } catch { return false }
   }
   // Called for every world action she starts.
   function noteAskWork(name, args) {
@@ -2911,8 +2933,9 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
         // an iron pickaxe ... You have 3 iron_ingot" and spent all three on
         // her own pickaxe (4 of 9), twice around the turn they asked for a
         // bucket. The line comes back once she hands them over or the ask
-        // ages out (OPEN_ASK_MS).
-        hideNext: playerRequestOwed || playerTaskInGoals || !!note || !!delivery || !!deferred || carriedAsks().length > 0,
+        // ages out (OPEN_ASK_MS). Likewise for the items of her own work
+        // that their line named (noteNamedWork).
+        hideNext: playerRequestOwed || playerTaskInGoals || !!note || !!delivery || !!deferred || carriedAsks().length > 0 || carriesNamedWork(),
         // 261018 (pass 16): items that arrived without an action of hers go
         // into the conversation record (sessionEvents.describeInventoryGain).
         // A run of them with nothing said in between is one line.
@@ -6464,6 +6487,7 @@ function maybeWarnByteCap(loop, warned) {
         if (!loop._groupVoiceLine) {
           if (hasStop) closeAsksOnStop(loop.inFlight ?? inflight.current(), newSuspendingTools.length > 0)
           if (newSuspendingTools.length > 0) noteOpenAsk(line, loop._lastPlayerLine.who, newSuspendingTools, loop.id, loop.inFlight ?? inflight.current())
+          if (!hasStop) noteNamedWork(line)
         }
         // 261018 (pass 15): her own choice to stop or unfollow in answer to
         // this line leaves the stay note for later turns (see stayNote). Not

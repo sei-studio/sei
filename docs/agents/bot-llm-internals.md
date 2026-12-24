@@ -456,6 +456,24 @@ session was `setGoal("Reach iron tier")`) and gained shared-activity framing.
 the model stops working and the world goes still, which is worse company than a
 grinder. The project is the SETTING; both halves are the job.
 
+**What she can craft vs use, and whose materials (261224, T784).** The
+capability paragraph used to list "use buckets" among the things she cannot do,
+and Haiku read it as "cannot make a bucket" (5 of 9 held-out furnace sessions
+refused "make me a bucket"). It now says only filling and pouring is out, and
+that a bucket, boat, rod or hoe is a normal recipe she can craft and give. The
+crafting paragraph also says her materials go to the player's request first
+and that what she made on their order waits until they say what it is for. In
+code, the snapshot's `next:` milestone is hidden while she carries items of an
+open ask (`carriedAsks`, alongside the other `hideNext` reasons), and
+`workItemsFor('takeSmelted')` names the furnace's output, so "is the iron done?"
+answered with takeSmelted counts as an ask for the ingots. A player line that
+names items of her running or just-finished work (90 s) also hides `next:`
+while she carries them, whatever she answered it with (`noteNamedWork`):
+"nice, smelt that raw iron" during her own takeSmelted got only a say(), so no
+ask was recorded. Before this, the
+`next:` recipe line ("You have 3 iron_ingot") was what sent the ingots into her
+own iron pickaxe.
+
 **Quiet personas and how often she talks (261123).** The persona decides how
 OFTEN a character speaks, not only how. Before this, an explicitly quiet card
 ("speaks only when it's worth it", "says very little") still spoke on 85-100%

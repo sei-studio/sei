@@ -138,6 +138,43 @@ describe('T784: items got for the player line hide her own next milestone', () =
     expect(snapshotOpts.at(-1)?.hideNext).toBe(true)
   })
 
+  it('a line naming her own smelt work hides next: even when answered with say only', async () => {
+    const inv = { raw_iron: 3, coal: 2 }
+    const { send, snapshotOpts } = setup([
+      turn(say('s1', 'sure'), act('a1', 'smeltInput', { item: 'raw_iron', count: 3 })),
+      turn(act('e1', 'end_loop')),
+      turn(say('s2', 'already cooking')),
+      turn(act('e2', 'end_loop')),
+      turn(say('s3', 'ten seconds each')),
+      turn(act('e3', 'end_loop')),
+    ], inv)
+    await send('can you set up a furnace')
+    // Her own work: the line named no iron, so nothing hides next: yet.
+    expect(snapshotOpts.at(-1)?.hideNext).toBe(false)
+    await send('nice, smelt that raw iron')
+    const before = snapshotOpts.length
+    await send('how long does it take')
+    expect(snapshotOpts.length).toBeGreaterThan(before)
+    expect(snapshotOpts.slice(before).every((o) => o?.hideNext === true)).toBe(true)
+  })
+
+  it('a line that names none of her work leaves next: alone', async () => {
+    const inv = { raw_iron: 3, coal: 2 }
+    const { send, snapshotOpts } = setup([
+      turn(say('s1', 'sure'), act('a1', 'smeltInput', { item: 'raw_iron', count: 3 })),
+      turn(act('e1', 'end_loop')),
+      turn(say('s2', 'thanks')),
+      turn(act('e2', 'end_loop')),
+      turn(say('s3', 'ten seconds each')),
+      turn(act('e3', 'end_loop')),
+    ], inv)
+    await send('can you set up a furnace')
+    await send('nice work')
+    const before = snapshotOpts.length
+    await send('how long does it take')
+    expect(snapshotOpts.slice(before).every((o) => o?.hideNext === false)).toBe(true)
+  })
+
   it('her own plan on a line that names no item keeps next:', async () => {
     const inv = { wooden_pickaxe: 1 }
     const { send, snapshotOpts } = setup([
