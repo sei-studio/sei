@@ -55,8 +55,8 @@ export function smeltProductOf(input) {
 
 /**
  * Item names an action brings into her bag when it works: a gather, dig or
- * find target's drops, the item a craft, pickup or withdraw names, and what a
- * smeltInput cooks into.
+ * find target's drops, the item a craft, pickup or withdraw names, what a
+ * smeltInput cooks into, and what a takeSmelted takes out.
  * [] for anything else (walking, following, building, a dig by coordinates).
  * @param {object} bot
  * @param {string} name
@@ -78,6 +78,21 @@ export function workItemsFor(bot, name, args) {
     case 'smeltInput': {
       const out = smeltProductOf(a.item)
       return out ? [out] : []
+    }
+    // 261224 (T784): takeSmelted names nothing, so it brings in what the
+    // furnace she last used holds or cooks into (behaviors/furnace.js
+    // noteFurnace). Without it "is the iron done? how many ingots" answered
+    // with takeSmelted kept no items, and she spent the ingots on her own
+    // iron pickaxe a few seconds later.
+    case 'takeSmelted': {
+      const rec = bot?._seiFurnaceCooking
+      const nameOf = (slot) => (typeof slot === 'string' ? slot.trim().split(/\s+/).pop() : null)
+      const out = new Set()
+      const output = nameOf(rec?.output)
+      if (output) out.add(output)
+      const product = smeltProductOf(nameOf(rec?.input))
+      if (product) out.add(product)
+      return [...out]
     }
     default:
       return []

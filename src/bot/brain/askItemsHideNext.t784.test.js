@@ -11,7 +11,7 @@ import path from 'node:path'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { z } from 'zod'
 import { createOrchestrator, _setTickIntervalForTests } from './orchestrator.js'
-import { itemsNamedIn, smeltProductOf } from '../adapter/minecraft/observers/workItems.js'
+import { itemsNamedIn, smeltProductOf, workItemsFor } from '../adapter/minecraft/observers/workItems.js'
 import { CAPABILITY_PARAGRAPH } from './promptLibrary.js'
 
 afterEach(() => { vi.restoreAllMocks() })
@@ -36,6 +36,7 @@ function makeAdapter({ inv, snapshotOpts }) {
         return Promise.resolve(`gave ${n} ${args?.item} to ${args?.player ?? 'Steve'}, tossed at their feet; you have 0 ${args?.item} left`)
       }
       if (name === 'smeltInput') { delete inv.raw_iron; inv.iron_ingot = 3 }
+      if (name === 'takeSmelted') inv.iron_ingot = 3
       return Promise.resolve(`${name} ok`)
     },
     handOverResult: (name, r) => (name === 'give' ? /^gave \d/.test(String(r ?? '')) : null),
@@ -45,7 +46,8 @@ function makeAdapter({ inv, snapshotOpts }) {
       return m ? { item: m[2], n: Number(m[1]), to: m[3] } : null
     },
     workItems: (name, args) => (name === 'craft' ? [args?.item]
-      : name === 'smeltInput' ? (smeltProductOf(args?.item) ? [smeltProductOf(args?.item)] : []) : []),
+      : name === 'smeltInput' ? (smeltProductOf(args?.item) ? [smeltProductOf(args?.item)] : [])
+        : name === 'takeSmelted' ? workItemsFor({ _seiFurnaceCooking: { input: '3 raw_iron', output: null } }, name, args) : []),
     namedItems: (l, items) => itemsNamedIn(l, items),
     carriedCounts: (names) => Object.fromEntries(names.filter((n) => inv[n] > 0).map((n) => [n, inv[n]])),
   }
@@ -125,6 +127,17 @@ describe('T784: items got for the player line hide her own next milestone', () =
     expect(snapshotOpts.at(-1)?.hideNext).toBe(true)
   })
 
+  it('"is the iron done? how many ingots" answered with takeSmelted: next: is left out', async () => {
+    const inv = {}
+    const { send, snapshotOpts } = setup([
+      turn(act('t1', 'takeSmelted')),
+      turn(act('e1', 'end_loop')),
+    ], inv)
+    await send('is the iron done? how many ingots')
+    expect(inv.iron_ingot).toBe(3)
+    expect(snapshotOpts.at(-1)?.hideNext).toBe(true)
+  })
+
   it('her own plan on a line that names no item keeps next:', async () => {
     const inv = { wooden_pickaxe: 1 }
     const { send, snapshotOpts } = setup([
@@ -149,6 +162,16 @@ describe('T784: items got for the player line hide her own next milestone', () =
     await send('can i have the iron')
     expect(inv.iron_ingot).toBeUndefined()
     expect(snapshotOpts.at(-1)?.hideNext).toBe(false)
+  })
+})
+
+describe('T784: takeSmelted brings in what the furnace holds or cooks into', () => {
+  it('reads the furnace she last used', () => {
+    expect(workItemsFor({ _seiFurnaceCooking: { input: '3 raw_iron', output: null } }, 'takeSmelted', {})).toEqual(['iron_ingot'])
+    expect(workItemsFor({ _seiFurnaceCooking: { input: '1 raw_iron', output: '2 iron_ingot' } }, 'takeSmelted', {})).toEqual(['iron_ingot'])
+    expect(workItemsFor({ _seiFurnaceCooking: { input: null, output: '4 cooked_beef' } }, 'takeSmelted', {})).toEqual(['cooked_beef'])
+    expect(workItemsFor({ _seiFurnaceCooking: null }, 'takeSmelted', {})).toEqual([])
+    expect(workItemsFor({}, 'takeSmelted', {})).toEqual([])
   })
 })
 
