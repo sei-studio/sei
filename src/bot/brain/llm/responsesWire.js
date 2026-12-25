@@ -359,13 +359,16 @@ export function createResponsesAccumulator() {
       case 'response.failed': {
         state.status = 'failed'
         const e = ev.response?.error ?? {}
-        state.error = { code: e.code ?? null, message: e.message ?? null, param: e.param ?? null }
+        state.error = { code: e.code ?? null, message: e.message ?? null, param: e.param ?? null, type: e.type ?? null }
         return {}
       }
       case 'error': {
         state.status = 'failed'
         const e = ev.error && typeof ev.error === 'object' ? ev.error : ev
-        state.error = { code: e.code ?? null, message: e.message ?? null, param: e.param ?? null }
+        // The top-level event's own `type` is 'error'; only a nested error
+        // object's type says what kind of error it was.
+        const type = e === ev ? null : (e.type ?? null)
+        state.error = { code: e.code ?? null, message: e.message ?? null, param: e.param ?? null, type }
         return {}
       }
       default:
@@ -430,6 +433,36 @@ export function normalizeResponsesUsage(usage) {
   }
 }
 
+// 261225 (T794): a `response.failed` or `error` event sent after the 200
+// response started has no HTTP status; its code (or the nested error's type)
+// says what the status would have been. Mapped onto `status` so the caller's
+// retry rules and the orchestrator's 429 redrive treat it like the same error
+// sent as an HTTP answer (anthropicClient maps its SSE errors the same way).
+// A code in API_CODE_MAP (usage limit, eligibility, ...) still wins in
+// classifyResponsesError, so a terminal answer never gains a status.
+const STREAM_ERROR_STATUS = {
+  server_error: 500,
+  api_error: 500,
+  internal_error: 500,
+  rate_limit_exceeded: 429,
+  rate_limit_error: 429,
+  server_is_overloaded: 503,
+  overloaded: 503,
+  overloaded_error: 503,
+  slow_down: 503,
+  service_unavailable: 503,
+  timeout: 504,
+  timeout_error: 504,
+  request_timeout: 504,
+}
+
+function streamErrorStatus(error) {
+  for (const k of [error?.code, error?.type]) {
+    if (typeof k === 'string' && STREAM_ERROR_STATUS[k]) return STREAM_ERROR_STATUS[k]
+  }
+  return null
+}
+
 /**
  * Fold the accumulated stream into `{text, toolUses, content, usage,
  * stopReason}`. Throws a classified error when the stream did not end in
@@ -441,7 +474,7 @@ export function normalizeResponsesUsage(usage) {
 export function finalizeResponses(acc) {
   const { state } = acc
   if (state.status === 'failed') {
-    throw classifyResponsesError({ status: null, body: { error: state.error }, phase: 'stream' })
+    throw classifyResponsesError({ status: streamErrorStatus(state.error), body: { error: state.error }, phase: 'stream' })
   }
   if (state.status !== 'completed' && state.status !== 'incomplete') {
     const e = new Error('CHATGPT_STREAM_INTERRUPTED: the response stream ended before it completed')
@@ -519,7 +552,11 @@ export function finalizeResponses(acc) {
  *   CHATGPT_AUTH          401: refresh the access token once, then retry once
  *   CHATGPT_UNAVAILABLE   503 usage/user unavailable or direct routing down: bounded backoff
  *   CHATGPT_RATE_LIMITED  a 429 without the usage-limit code
- *   CHATGPT_HTTP_ERROR    anything else
+ *   CHATGPT_HTTP_ERROR    anything else (retryable on a 408 / 5xx)
+ *   CHATGPT_STREAM_INTERRUPTED  the stream ended with no terminal event
+ *   CHATGPT_CONNECTION_FAILED   the connection failed or dropped (transportError)
+ * A `response.failed` / `error` event mid-stream gets the status its code
+ * stands for (STREAM_ERROR_STATUS), so it follows the same rules.
  */
 export const TERMINAL_CHATGPT_CODES = Object.freeze([
   'CHATGPT_USAGE_LIMIT', 'CHATGPT_NOT_ELIGIBLE', 'CHATGPT_FORBIDDEN', 'CHATGPT_UNSUPPORTED', 'CHATGPT_SIGNED_OUT',
@@ -634,7 +671,11 @@ export function classifyResponsesError({ status, body, requestId = null, phase =
   e.phase = phase
   e.httpStatus = status ?? null
   e.terminal = terminal
-  e.retryable = code === 'CHATGPT_UNAVAILABLE' || code === 'CHATGPT_RATE_LIMITED'
+  // Retried by the bot provider (chatgptProvider's rescue retries): the same
+  // transient set anthropicClient retries (429 / 408 / 5xx), never a terminal
+  // plan answer.
+  e.retryable = !terminal && (code === 'CHATGPT_UNAVAILABLE' || code === 'CHATGPT_RATE_LIMITED'
+    || status === 408 || (typeof status === 'number' && status >= 500))
   // Only non-terminal codes expose `status` (see the doc comment).
   if (!terminal && status && code !== 'CHATGPT_AUTH') e.status = status
   return e
@@ -671,16 +712,21 @@ export async function errorFromResponse(resp) {
  * }} opts
  */
 export async function streamResponses({ fetchImpl, url, token, body, signal, onChunk, onEvent, onTextDelta, onCall }) {
-  const resp = await fetchImpl(url, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      accept: 'text/event-stream',
-      authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify(body),
-    signal,
-  })
+  let resp
+  try {
+    resp = await fetchImpl(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(body),
+      signal,
+    })
+  } catch (err) {
+    throw transportError(err, signal)
+  }
   if (!resp.ok) throw await errorFromResponse(resp)
   const acc = createResponsesAccumulator()
   const parser = createSseParser()
@@ -701,7 +747,13 @@ export async function streamResponses({ fetchImpl, url, token, body, signal, onC
     const reader = resp.body.getReader()
     const decoder = new TextDecoder()
     for (;;) {
-      const { done, value } = await reader.read()
+      let chunk
+      try {
+        chunk = await reader.read()
+      } catch (err) {
+        throw transportError(err, signal)
+      }
+      const { done, value } = chunk
       if (done) break
       onChunk?.()
       await handle(parser.push(decoder.decode(value, { stream: true })))
@@ -709,12 +761,41 @@ export async function streamResponses({ fetchImpl, url, token, body, signal, onC
       // when the body source does not observe the signal itself.
       if (signal?.aborted) {
         try { reader.cancel().catch(() => {}) } catch { /* already closed */ }
-        const e = new Error('The operation was aborted')
-        e.name = 'AbortError'
-        throw e
+        throw abortError()
       }
     }
   }
+  // 261225 (T794): a body that ENDS quietly once the request is aborted (a
+  // proxy or a body source that closes instead of erroring) is the caller's
+  // abort, not a stream that "ended before it completed": throw what an
+  // abort throws, so the caller's timeout and preempt branches run.
+  if (signal?.aborted) throw abortError()
   await handle(parser.flush())
   return finalizeResponses(acc)
+}
+
+function abortError() {
+  const e = new Error('The operation was aborted')
+  e.name = 'AbortError'
+  return e
+}
+
+/**
+ * Normalize an error thrown while OPENING or READING the stream (not while
+ * handling an event). The caller's abort stays an abort; a network failure
+ * (undici `TypeError: fetch failed` before the answer, `TypeError:
+ * terminated` when the connection drops mid-stream) becomes the retryable
+ * CHATGPT_CONNECTION_FAILED, the cause kept for diagnostics. Anything else
+ * passes through untouched.
+ */
+function transportError(err, signal) {
+  if (signal?.aborted) return err?.name === 'AbortError' ? err : abortError()
+  if (err instanceof TypeError || err?.name === 'TypeError') {
+    const e = new Error(`CHATGPT_CONNECTION_FAILED: the network connection to ChatGPT failed (${err?.message ?? String(err)})`, { cause: err })
+    e.code = 'CHATGPT_CONNECTION_FAILED'
+    e.phase = 'stream'
+    e.retryable = true
+    return e
+  }
+  return err
 }
