@@ -21,6 +21,10 @@
 // the FIRST say() function call's item completes in the stream, and
 // `spokenSay` (the orchestrator's timeout retry) suppresses a second emit and
 // collapses the retried response's say calls onto the line already heard.
+// Transient failures (a stream cut before response.completed, a dropped
+// connection, a mid-stream server error, 429 / 5xx) get up to two rescue
+// retries inside the call, like anthropicClient; a line spoken before the
+// failure is replayed onto the retry the same way.
 //
 // Errors: terminal plan answers (usage limit, not eligible, signed out, ...)
 // carry `code` in TERMINAL_CHATGPT_CODES and NO `status`, so the
@@ -47,6 +51,35 @@ export const CHATGPT_DEFAULT_MODEL = 'gpt-6-luna'
 // this flag the orchestrator sends those outputs back once and lets the
 // model take its next step (see talkOnlyNextStepFor in orchestrator.js).
 const CAPABILITIES = { vision: true, cached: true, local: false, toolSteps: true }
+
+// 261225 (T794): rescue retries for a transient failure (a stream that ended
+// with no terminal event, a dropped or refused connection, a mid-stream
+// server_error / overload / rate limit, an HTTP 408 / 429 / 5xx), the same
+// rule and sleeps as anthropicClient's. Before this a cut-off stream after
+// the early say left the line heard and the action after it dropped, with
+// no retry anywhere (the orchestrator only retries a timeout). Sleeps abort
+// with the call, so a preempt still cuts through at once, and the idle
+// deadline still bounds the whole call.
+const MAX_RESCUE_RETRIES = 2
+const RETRY_SLEEP_MS = [500, 1_500]
+
+function isRetryableChatgptError(err) {
+  return !!err && err.terminal !== true && err.retryable === true
+}
+
+/** setTimeout that resolves early (without throwing) when `signal` aborts. */
+function abortableSleep(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve()
+    const t = setTimeout(done, ms)
+    function done() {
+      clearTimeout(t)
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    signal.addEventListener('abort', done, { once: true })
+  })
+}
 
 export function createChatgptProvider(config, { fetchImpl = globalThis.fetch, url = RESPONSES_URL, now = () => Date.now() } = {}) {
   const pcfg = config.llm?.providers?.chatgpt ?? {}
@@ -108,11 +141,16 @@ export function createChatgptProvider(config, { fetchImpl = globalThis.fetch, ur
     }
     arm()
 
+    // The say() line already in the player's ear: the caller's (`spokenSay`,
+    // the orchestrator's timeout retry) or one this call's onSay took. Every
+    // later attempt (the rescue retries below) collapses its say calls onto
+    // it, so the bot never says a second, different line.
+    let spokenLine = spokenSay ? { id: spokenSay.id, text: spokenSay.text ?? '' } : null
     let sayFired = !!spokenSay
     // 261224 (T789): the calls that completed before the say, for the
     // caller's early-say checks (anthropicClient passes the same `prior`).
     // A declined line (onSay returns false) is simply sent after the
-    // response; this provider never replays a say on its own.
+    // response and is not replayed by a retry. Offered at most once per call.
     const priorCalls = []
     const onCall = (c) => {
       if (sayFired || typeof onSay !== 'function' || c.name !== 'say') {
@@ -120,20 +158,27 @@ export function createChatgptProvider(config, { fetchImpl = globalThis.fetch, ur
         return
       }
       sayFired = true
-      try { onSay(String(c.input?.text ?? ''), c.id, { input: c.input ?? {}, prior: priorCalls.slice() }) } catch { /* caller's problem */ }
+      let took = true
+      try {
+        took = onSay(String(c.input?.text ?? ''), c.id, { input: c.input ?? {}, prior: priorCalls.slice() }) !== false
+      } catch { /* caller's problem; it may have spoken */ }
+      if (took) spokenLine = { id: c.id, text: String(c.input?.text ?? '') }
     }
     const body = buildResponsesBody({ model, system: systemBlocks, messages, tools, reasoningEffort })
 
     const carriesToolResult = Array.isArray(messages) && messages.some(m =>
       Array.isArray(m?.content) && m.content.some(b => b?.type === 'tool_result'))
 
-    const attempt = (tok) => streamResponses({ fetchImpl, url, token: tok, body, signal: ctrl.signal, onChunk: arm, onCall })
-    try {
-      let resp
+    const attempt = (tok) => {
+      priorCalls.length = 0
+      return streamResponses({ fetchImpl, url, token: tok, body, signal: ctrl.signal, onChunk: arm, onCall })
+    }
+    // One request, with the 401 refresh and the request-shape verdict.
+    const once = async () => {
       try {
         const used = await currentToken()
         try {
-          resp = await attempt(used)
+          return await attempt(used)
         } catch (err) {
           if (err?.code !== 'CHATGPT_AUTH') throw err
           const fresh = await freshToken(true)
@@ -142,7 +187,7 @@ export function createChatgptProvider(config, { fetchImpl = globalThis.fetch, ur
           if (fresh === used) throw err
           arm()
           try {
-            resp = await attempt(fresh)
+            return await attempt(fresh)
           } catch (again) {
             if (again?.code === 'CHATGPT_AUTH') throw retried401Error(again)
             throw again
@@ -153,9 +198,39 @@ export function createChatgptProvider(config, { fetchImpl = globalThis.fetch, ur
         if (err?.code === 'CHATGPT_HTTP_ERROR' && err.httpStatus === 400 && shapeSuspect) throw requestRejectedError(err)
         throw err
       }
+    }
+    try {
+      let rescueRetries = 0
+      let resp
+      for (;;) {
+        // Non-null only when a line was spoken BEFORE this attempt, which is
+        // exactly when the response needs the collapse (a line spoken during
+        // this attempt is already in its response).
+        const replay = spokenLine
+        try {
+          resp = await once()
+          if (replay) resp = collapseSay(resp, replay)
+          break
+        } catch (err) {
+          // A timeout or a preempt is never retried here (the outer catch
+          // types it); neither is a terminal plan answer.
+          if (timedOut || ctrl.signal.aborted || rescueRetries >= MAX_RESCUE_RETRIES || !isRetryableChatgptError(err)) throw err
+          const sleepMs = RETRY_SLEEP_MS[rescueRetries]
+          rescueRetries++
+          logHaikuError({
+            elapsedMs: now() - startedAt,
+            name: err?.code || err?.name || 'Error',
+            message: `${err?.message ?? String(err)}, retry ${rescueRetries}/${MAX_RESCUE_RETRIES} in ${sleepMs}ms`,
+            status: err?.httpStatus,
+          })
+          await abortableSleep(sleepMs, ctrl.signal)
+          // Aborted mid-sleep: the next attempt rejects at once on the
+          // aborted signal and the outer catch types it (timeout / preempt).
+          arm()
+        }
+      }
       anyAccepted = true
       if (carriesToolResult) toolRoundTripAccepted = true
-      if (spokenSay) resp = collapseSay(resp, spokenSay)
       logHaikuResponse({ text: resp.text, toolUses: resp.toolUses, usage: resp.usage, stopReason: resp.stopReason, elapsedMs: now() - startedAt })
       return resp
     } catch (err) {

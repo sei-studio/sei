@@ -293,6 +293,26 @@ describe('accumulate + finalize', () => {
     expect(TERMINAL_CHATGPT_CODES).toContain(err.code)
   })
 
+  // 261225 (T794): a mid-stream error carries no HTTP status; its code (or
+  // the nested error's type) gives it one, so the provider's retry rules and
+  // the orchestrator's 429 redrive treat it like the same HTTP answer.
+  it.each([
+    [{ type: 'error', code: 'server_error', message: 'm' }, 'CHATGPT_HTTP_ERROR', 500, true],
+    [{ type: 'error', error: { type: 'server_error', code: null, message: 'm' } }, 'CHATGPT_HTTP_ERROR', 500, true],
+    [{ type: 'response.failed', response: { error: { code: 'server_is_overloaded', message: 'm' } } }, 'CHATGPT_UNAVAILABLE', 503, true],
+    [{ type: 'response.failed', response: { error: { code: 'rate_limit_exceeded', message: 'm' } } }, 'CHATGPT_RATE_LIMITED', 429, true],
+    [{ type: 'response.failed', response: { error: { code: 'invalid_prompt', message: 'm' } } }, 'CHATGPT_HTTP_ERROR', undefined, false],
+    [{ type: 'error', code: 'usage_limit_exceeded', message: 'm' }, 'CHATGPT_USAGE_LIMIT', undefined, false],
+  ])('a mid-stream %j maps to its status', (ev, code, status, retryable) => {
+    const { acc } = run([...textEvents('partial').slice(0, -1), ev])
+    let err
+    try { finalizeResponses(acc) } catch (e) { err = e }
+    expect(err.code).toBe(code)
+    expect(err.status).toBe(status)
+    expect(err.retryable).toBe(retryable)
+    expect(err.phase).toBe('stream')
+  })
+
   it('response.incomplete keeps what arrived as max_tokens', () => {
     const { acc } = run([
       ...textEvents('cut short').slice(0, -1),
@@ -366,6 +386,56 @@ describe('streamResponses', () => {
     expect(onChunk.mock.calls.length).toBeGreaterThan(1)
     expect(deltas.join('')).toBe('hi there')
     expect(r.text).toBe('hi there')
+  })
+
+  // 261225 (T794): how a stream that is cut off ends.
+  const bodyFetch = (read) => vi.fn(async () => ({ ok: true, status: 200, headers: { get: () => null }, body: { getReader: () => ({ read, cancel: async () => {} }) } }))
+  const half = new TextEncoder().encode(sse(textEvents('half a').slice(0, -1)))
+
+  it('a body that ends quietly after the caller aborted is an AbortError, not an interrupted stream', async () => {
+    const ac = new AbortController()
+    let n = 0
+    const fetchImpl = bodyFetch(async () => {
+      n++
+      if (n === 1) return { done: false, value: half }
+      ac.abort()
+      return { done: true, value: undefined }
+    })
+    await expect(streamResponses({ fetchImpl, url: 'u', token: 't', body: {}, signal: ac.signal })).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('a body that ends with no terminal event is the retryable CHATGPT_STREAM_INTERRUPTED', async () => {
+    let n = 0
+    const fetchImpl = bodyFetch(async () => (n++ === 0 ? { done: false, value: half } : { done: true, value: undefined }))
+    await expect(streamResponses({ fetchImpl, url: 'u', token: 't', body: {} })).rejects.toMatchObject({ code: 'CHATGPT_STREAM_INTERRUPTED', retryable: true })
+  })
+
+  it('a dropped connection (TypeError while reading) is the retryable CHATGPT_CONNECTION_FAILED', async () => {
+    let n = 0
+    const fetchImpl = bodyFetch(async () => {
+      if (n++ === 0) return { done: false, value: half }
+      throw new TypeError('terminated')
+    })
+    const err = await streamResponses({ fetchImpl, url: 'u', token: 't', body: {} }).catch((e) => e)
+    expect(err).toMatchObject({ code: 'CHATGPT_CONNECTION_FAILED', retryable: true })
+    expect(err.cause).toBeInstanceOf(TypeError)
+    expect(err.message).toMatch(/terminated/)
+  })
+
+  it('a fetch that fails before an answer (fetch failed) is CHATGPT_CONNECTION_FAILED; an aborted one stays an abort', async () => {
+    const failing = vi.fn(async () => { throw new TypeError('fetch failed') })
+    await expect(streamResponses({ fetchImpl: failing, url: 'u', token: 't', body: {} })).rejects.toMatchObject({ code: 'CHATGPT_CONNECTION_FAILED' })
+    const ac = new AbortController()
+    ac.abort()
+    const aborted = vi.fn(async () => { throw new TypeError('fetch failed') })
+    await expect(streamResponses({ fetchImpl: aborted, url: 'u', token: 't', body: {}, signal: ac.signal })).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('an error thrown by a sink is not mistaken for a dropped connection', async () => {
+    const { fetchImpl } = streamFetch(sse(textEvents('hi there')))
+    const err = await streamResponses({ fetchImpl, url: 'u', token: 't', body: {}, onTextDelta: () => { throw new TypeError('sink bug') } }).catch((e) => e)
+    expect(err).toBeInstanceOf(TypeError)
+    expect(err.code).toBeUndefined()
   })
 
   it('turns a non-OK answer into a classified error', async () => {

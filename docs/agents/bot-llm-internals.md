@@ -84,6 +84,21 @@ paused, and any line on the resumed half of a `pause_turn` (it goes out
 after the response). A stale fight turn whose line already went out gets
 `STALE_TURN_TEXT_SAID` (the player heard it), and a death while the turn
 is being written does not hold the player line its early say answered.
+The ChatGPT plan (261225, T794): `responsesWire.finalizeResponses` already
+refused a stream with no `response.completed` / `response.incomplete`
+(CHATGPT_STREAM_INTERRUPTED), but nothing retried it, a mid-stream
+`error` / `response.failed` had no status (server_error was final, a rate
+limit skipped the 429 redrive), and a dropped connection was a raw
+`TypeError: terminated`. Now: a mid-stream error gets the status its code
+stands for (`STREAM_ERROR_STATUS`: server_error 500, server_is_overloaded
+503, rate_limit_exceeded 429, timeout 504; a terminal plan code still
+wins), a failed or dropped connection is CHATGPT_CONNECTION_FAILED, a body
+that ends quietly after the abort is an AbortError, and `chatgptProvider`
+gives `retryable` errors (those, 408 / 429 / 5xx) two rescue retries with
+the anthropicClient sleeps, replaying a line already spoken onto the retry.
+`chatgptProvider.streamEnd.test.js` pins it on real fetch against a local
+SSE server. Main's chat / voice ChatGPT path (`chatgptResponses.ts`) gets
+the wire changes but no rescue retry.
 
 **Claims ahead of the action (261120, pass 59).** A say() sent with a world
 action is heard before the action runs, but Haiku writes the action call
