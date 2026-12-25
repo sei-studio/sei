@@ -173,6 +173,10 @@ export const LINE_LENGTH_REMINDER =
  * 34/85 -> 31/82. Unprompted lines opening on a sound word (oh, ah, ha,
  * well...) rose 17/85 -> 32/82 on the same set, mostly one character; a
  * replay with the pairs back gave 6/20 vs 9/19, too small to act on yet.
+ * 261225b: four single reactions in clearly different voices are back (see
+ * REACT TO WHAT YOU SEE), framed as range and not words to use. Held-out
+ * against dev: bold/honestly/proper 21 -> 13, cross-character 3-grams
+ * 73 -> 58, narration 34/85 -> 24/79. Watch for their words coming back.
  *
  * Also 260803: this surface is NOT a game surface. It is a screen share, and
  * what is on the screen may be a film, a video, a stream, something being made
@@ -324,6 +328,13 @@ export const BACKSEAT_CONTRACT = [
   // docs/haiku55-game-sim-2026-10-08.md.
   // 261225 (T793): the length is the character's now, under the per-look
   // ceiling (see LINE_LENGTH_REMINDER for the numbers).
+  // 261225b (T793 iteration 2): with no ceiling here, lines chained two or
+  // three short sentences (16+ words 15% -> 27%) and more of them opened on
+  // a sound word (20% -> 39%). The ceiling is now one breath, the character
+  // no longer sets "how you start a line", and four reactions in clearly
+  // different voices show range. Held-out (5 chars x 4 runs): 16+ words
+  // 13/80, sound-word starts 19/80, both back at dev; the per-character
+  // length spread and the terse card's 2-8 word share went back to dev too.
   // 261010: one sentence of about twelve words, and openers that vary. The
   // 261009 live replay had 5.5 at a median of about 20 words, most lines a
   // reaction plus a question, a third or more of them opening on the same
@@ -331,9 +342,9 @@ export const BACKSEAT_CONTRACT = [
   // feeds it, 260807).
   'HOW YOU TALK. Talk the way your character talks, as if you were on the sofa next to them saying ' +
     'whatever pops into your head. Your character prompt sets your voice here as everywhere: the words you ' +
-    'pick, how you start a line and how much you say. A line is about one thing, at most one short ' +
-    'sentence, never two thoughts joined with a comma. How short is up to your character, and real talk ' +
-    'varies: some lines are two or three words, some are a full sentence. ' +
+    'pick and how much you say. A line is about one thing and fits in one easy breath: a single short ' +
+    'sentence, and once it is said you stop. How much shorter than that is up to your character, and real ' +
+    'talk varies: some lines are two or three words. ' +
     'They can see the screen too, so there is never a need to set the scene or say what is on it before ' +
     'your reaction. Start straight on the words that matter, with no filler word, exclamation or lead-in ' +
     'in front of them, and not the way your last line started. ' +
@@ -398,6 +409,12 @@ export const BACKSEAT_CONTRACT = [
     'Do not start a line by saying where they are or what they are doing, like the stage they reached, ' +
     'the place they are in, or what they are climbing, chopping or fighting. Start with your reaction, ' +
     'and let the thing come up inside it, said in your own voice. ' +
+    'To show how far apart voices can be, here are four different characters reacting to four different ' +
+    'games. A dry one: "that bridge is holding up better than your plan is." A warm one: "you were so ' +
+    'patient with that puzzle, I am a little proud of you." A grumpy one: "every boss in this game has the ' +
+    'same three moves and I resent all of them." An excitable one: "the whole camp, with that tiny sword? I ' +
+    'love this." Each starts right on its point and is about one thing. They show the range, not words to ' +
+    'use: none of these voices is yours, and yours comes from your character prompt. ' +
     'Before you ask something, check whether the screen will show the answer in the next few seconds, ' +
     'like whether they take it, dodge it, which way they go next or whether that is the right one. If ' +
     'it will, do not ask it, and say what you think instead. A question about their plans is good when ' +
@@ -1090,8 +1107,9 @@ function lookNote(args: {
       // did NOT move the exclamation on held-out characters (14/20 both
       // arms) and stays an open problem; the change is kept because it no
       // longer prescribes one shape for every card.
-      'loading screen or an inventory. This line is your hello. Talk to them the way your character talks ' +
-      'to a friend, in their own words, and make it about them: ask one light question about their plan, a ' +
+      'loading screen or an inventory. This line is your hello. Say it the way your character greets a ' +
+      'friend: when your character prompt has a greeting or sample lines, start your hello the way those ' +
+      'start, then make it about them: ask one light question about their plan, a ' +
       'choice in front of them or how it is going, that they could answer in a few words and that the ' +
       'screen will not answer for them, and let it show you can see their screen by bringing in one ' +
       'specific thing you can clearly make out on it. Ask only one thing. ' +

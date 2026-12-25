@@ -507,7 +507,7 @@ describe('the length rule on every look (261008)', () => {
     // 261225 (T793): no fixed "words of reaction" shape (26/28 openers began
     // with the same exclamation); the hello is in the character's own words.
     expect(START_LENGTH_REMINDER).toMatch(/two short sentences at most, under fifteen words/);
-    expect(start).toContain('Talk to them the way your character talks to a friend, in their own words');
+    expect(start).toContain('Say it the way your character greets a friend');
     expect(START_LENGTH_REMINDER).not.toMatch(/[—–;]/);
     // 261009: "under twenty words" left Haiku 5.5 at a median of 30. The
     // reason (spoken over their game) plus a low number is what moved it.
@@ -551,10 +551,10 @@ describe('Haiku 5.5 tuning (261010)', () => {
   it('asks for one short sentence and a varied opener', () => {
     // 261225 (T793): the length inside one short sentence is the character's,
     // so the card's own line length is not overruled by one fixed number.
-    expect(BACKSEAT_CONTRACT).toContain('A line is about one thing, at most one short sentence,');
+    expect(BACKSEAT_CONTRACT).toContain('A line is about one thing and fits in one easy breath');
     expect(BACKSEAT_CONTRACT).not.toContain('about twelve words at most');
     expect(BACKSEAT_CONTRACT).toContain('Your character prompt sets your voice here as everywhere');
-    expect(BACKSEAT_CONTRACT).toContain('never two thoughts joined with a comma');
+    expect(BACKSEAT_CONTRACT).toContain('a single short sentence, and once it is said you stop');
     expect(LINE_LENGTH_REMINDER).toContain('How long it is within that comes from your character');
     expect(BACKSEAT_CONTRACT).toContain('no filler word, exclamation or lead-in');
     expect(LINE_LENGTH_REMINDER).toContain('not the way your last line started');
@@ -739,6 +739,7 @@ describe('heard a few seconds late (261010)', () => {
     // up their one quippy voice (shared stock phrases across four characters
     // in the 12-24 nightly), the same thing the 260806 removal recorded.
     expect(BACKSEAT_CONTRACT).not.toContain('Here are a few pairs');
+    expect(BACKSEAT_CONTRACT).toContain('none of these voices is yours');
     expect(BACKSEAT_CONTRACT).toContain('let the thing come up inside it, said in your own voice');
     expect(BACKSEAT_CONTRACT).not.toMatch(/[—–]/);
     expect(LINE_LENGTH_REMINDER).toContain('not any number, label or counter');
