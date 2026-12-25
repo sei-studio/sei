@@ -180,9 +180,12 @@ describe('what she is told she cannot do', () => {
       const text = capabilityParagraph(v)
       expect(text).toMatch(/looking after animals \(petting, milking, shearing, feeding\)/)
       expect(text).toMatch(/donating to the community center or the museum/)
-      expect(text).toMatch(/riding the bus, the minecart or the boat/)
+      // T797: the bus names the desert trip.
+      expect(text).toMatch(/travelling by bus, minecart or boat, which includes any trip to the desert/)
       // T724: the limits that are a villager or a place, where she decides.
-      expect(text).toMatch(/talking with villagers and giving them gifts \(give\(\) hands things to the player only\)/)
+      // T797: messages and questions count as talking, and no answer reaches her.
+      expect(text).toMatch(/talking with villagers, which covers passing on a message, asking them something and giving them a gift \(you cannot speak with villagers or hear them, and your say\(\) lines reach the player only, so a villager's answer or reaction never reaches you; give\(\) hands things to the player only\)/)
+      expect(text).toMatch(/How one of these went is something only the player can tell you\./)
       expect(text).toMatch(/going into a festival/)
       expect(text).toMatch(/Agreeing to one would be a promise you cannot keep/)
       expect(text).not.toMatch(/\{player_jobs\}|\{handoff\}|\u2014/)

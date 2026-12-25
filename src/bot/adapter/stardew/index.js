@@ -7,7 +7,7 @@
 import { ADAPTER_INTERFACE_VERSION } from '../../brain/types.js'
 import { commandTimeouts } from './client.js'
 import { createStardewRegistry } from './registry.js'
-import { createSnapshotComposer } from './observers/snapshot.js'
+import { createSnapshotComposer, createNightWatch } from './observers/snapshot.js'
 import { wireStardewEvents } from './fsmWires.js'
 import { createDashboardTelemetry } from './dashboard/telemetry.js'
 import { createProgressionFlags, getProgression } from './observers/progression.js'
@@ -39,6 +39,8 @@ export function createStardewAdapter({ client, config, botUsername, logger = con
 
   /** The newest observation pushed by the mod (or fetched on demand). */
   let latestObs = null
+  // T797: the last sighting of each night, from every observation, for the morning's overnight line.
+  const nightWatch = createNightWatch()
   /** Save summary from the welcome / save frames (world identity). */
   let save = client.welcome?.hello?.save ?? null
   let _attachDispose = null
@@ -49,7 +51,7 @@ export function createStardewAdapter({ client, config, botUsername, logger = con
   // mine level, cleared / foraged / harvested / fished / bought), fed by
   // every observation and every verb result.
   const latches = createProgressionFlags()
-  const onObs = (f) => { if (f?.obs) { latestObs = f.obs; latches.observe(f.obs) } }
+  const onObs = (f) => { if (f?.obs) { latestObs = f.obs; latches.observe(f.obs); nightWatch.observe(f.obs) } }
   const onSave = (f) => { if (f) save = { ...f } }
   const onWelcome = (f) => { if (f?.hello?.save) save = f.hello.save }
   client.on('obs', onObs)
@@ -117,7 +119,7 @@ export function createStardewAdapter({ client, config, botUsername, logger = con
     },
 
     // ── Perception + prompt blocks ────────────────────────────────────
-    createSnapshotComposer: () => createSnapshotComposer({ getObs: () => latestObs, getModVersion: modVersion, getAskedAlong: () => errand.askedBy(latestObs) }),
+    createSnapshotComposer: () => createSnapshotComposer({ getObs: () => latestObs, getModVersion: modVersion, getAskedAlong: () => errand.along(latestObs), nightWatch }),
     /** The newest observation (tests + telemetry). */
     getLatestObservation: () => latestObs,
     /** Ask the mod for a fresh observation now (the first turn after spawn). */
@@ -152,6 +154,7 @@ export function createStardewAdapter({ client, config, botUsername, logger = con
         // Read live: the dashboard's reactive/proactive switch mutates it.
         getProactiveness: () => config.persona?.proactiveness ?? 1,
         getModVersion: modVersion,
+        onPlayerLine: (who) => errand.notePlayerLine(who),
       })
     },
     /**
