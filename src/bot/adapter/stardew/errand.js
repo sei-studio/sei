@@ -117,7 +117,7 @@ export function createErrandHold({ now = () => Date.now(), windowMs = INVITE_WIN
   function leaveTail() {
     refusals += 1
     return refusals === 1
-      ? 'If you want to go, you can ask them once, and go when they say yes.'
+      ? 'If you have not asked yet and want to go, you can ask them once, and go when they say yes.'
       : 'They will tell you when it is time to go back.'
   }
 

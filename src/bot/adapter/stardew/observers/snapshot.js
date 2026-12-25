@@ -253,7 +253,7 @@ function placeName(location) {
  * 12-25 neutral test heard "ladder's east of you, we go up now" on a mine
  * level whose ladder was only labelled "ladder", so the line says "down".
  */
-export const LADDERS_HEAD = 'ladders down (each one leads deeper; you leave the mines by following the player out)'
+export const LADDERS_HEAD = 'ladders down (each one leads deeper and none of them goes up; to leave the mines, follow the player out)'
 export function ladderWords(kind, level = null) {
   if (/shaft/i.test(String(kind ?? ''))) return 'shaft down (drops you several levels)'
   return level != null ? `ladder down to level ${level + 1}` : 'ladder down'

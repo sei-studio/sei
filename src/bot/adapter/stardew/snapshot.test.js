@@ -245,7 +245,7 @@ describe('stardew snapshot composer', () => {
     const o = { ...obs(), location: 'UndergroundMine14', locationKind: 'mine' }
     o.tiles = { ...o.tiles, ladders: [{ handle: '#45', x: o.x + 6, y: o.y, kind: 'ladder', dist: 6 }, { handle: '#46', x: o.x, y: o.y + 3, kind: 'shaft', dist: 3 }] }
     const text = composeSnapshot(o, {})
-    expect(text).toMatch(/^ {2}ladders down \(each one leads deeper; you leave the mines by following the player out\): #45 ladder down to level 15 \(east of you\) \[\d+,\d+\]; #46 shaft down \(drops you several levels\)/m)
-    expect(text).not.toMatch(/\bup\b.*#45/)
+    expect(text).toMatch(/^ {2}ladders down \(each one leads deeper and none of them goes up; to leave the mines, follow the player out\): #45 ladder down to level 15 \(east of you\) \[\d+,\d+\]; #46 shaft down \(drops you several levels\)/m)
+    expect(text).not.toMatch(/#45 ladder(?! down)/)
   })
 })

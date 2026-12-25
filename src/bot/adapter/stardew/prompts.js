@@ -198,7 +198,7 @@ export const ACTION_DESCRIPTIONS = {
   buy:
     'Buy `qty` of `item` from the shop you are standing in (Pierre\'s SeedShop, the Saloon, the Blacksmith, the FishShop...), paid from your OWN gold. Returns what it cost or what the shop does sell.',
   interact:
-    'Use the thing at #N or {x,y}: walk through a door or warp, climb a mine ladder or shaft, look inside a chest, empty a ready machine, pick up forage, or stand with a villager.',
+    'Use the thing at #N or {x,y}: walk through a door or warp, climb down a mine ladder or shaft, look inside a chest, empty a ready machine, pick up forage, or stand with a villager.',
   sleep:
     'Walk home to the farmhouse and lie down. You cannot end the day yourself; the day ends when the player sleeps.',
   ship:
@@ -232,7 +232,7 @@ export const TILE_LEGEND = 'tiles: the numbers in square brackets are map tiles 
 /** T724: the entities head when a villager is listed. */
 export const VILLAGER_NOTE = "villagers are the player's to talk with, pass messages to and give gifts to; you can walk up and stand with one, but you cannot speak with them or hear them"
 /** T724: after follow_target while the player asked her along (errand.js). */
-export const ASKED_ALONG_NOTE = '({who} asked you to come along. Going with them is their task for you and comes before your own goals and the farm chores: stay with them and help with what they came for until they let you go or you are both back home. They say when it is time to go back.)'
+export const ASKED_ALONG_NOTE = '({who} asked you to come along. Going with them is their task for you and comes before your own goals and the farm chores: stay with them and help with what they came for until they let you go or you are both back home. Bring up going home at most once; after that the timing is theirs.)'
 
 // ── Event framing (the ONLY source of event prose for this surface) ──────────
 export const ATTACKED_ADDENDUM = `Interrupted — {label} hit you ({health}/{maxHealth} health). TELL THE PLAYER: one short in-character line naming what is on you, right now, in this same turn; they cannot see your health and may not be looking at you. {reflex} Then decide: attack(#N) to finish it if you are healthy and it is alone, or goTo/come away from it. Do not just narrate.`

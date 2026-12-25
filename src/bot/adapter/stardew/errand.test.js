@@ -167,7 +167,7 @@ describe('errand hold through the adapter', () => {
 
     const text = adapter.createSnapshotComposer().next({})
     expect(text).toMatch(/^follow_target: Mika \(Mika asked you to come along\. Going with them is their task for you and comes before your own goals and the farm chores/m)
-    expect(text).toMatch(/They say when it is time to go back\.\)$/m)
+    expect(text).toMatch(/Bring up going home at most once; after that the timing is theirs\.\)$/m)
     expect(text).not.toMatch(/ask them first/)
     // The farm's work reads as for later, without the hint that walks her home.
     expect(text).toMatch(/^farm chores for when you are back home \(you are out with the player now\): 12 dry crops on the farm; 1 crop ready to harvest on the farm/m)
