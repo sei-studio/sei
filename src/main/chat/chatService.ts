@@ -1352,7 +1352,8 @@ async function sendChatMessageImpl(
         if (!replyTimingSent) {
           replyTimingSent = true;
           // 261215 (T696): lineSentAt = the first sentence is done and its row written.
-          speech.replyTiming = { llmStartAt, firstTokenAt, lineSentAt: Date.now() };
+          // 261225 (T796): path, so a Backseat-path sample says whose stamps it carries.
+          speech.replyTiming = { path: 'app', llmStartAt, firstTokenAt, lineSentAt: Date.now() };
         }
         deps.emitReply?.(args.characterId, msg, speech);
         prevSpoken = b;

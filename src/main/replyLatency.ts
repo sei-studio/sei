@@ -46,6 +46,16 @@
  *     `stt_local_queued`; and `stt_provider` (STT_PROVIDERS: whose text won).
  *     261222 (T774): `stt_upload_format` (flac | wav, the cloud leg's body)
  *     and `stt_flac_fallback` (a FLAC route sent this clip as WAV).
+ *     261225 (T796, O5), see lib/voice/replyClock.ts: `line_from`
+ *     (VOICE_LINE_FROM, every voice path: whose main stamps the first queued
+ *     line carried; on a backseat sample 'app' means another companion on the
+ *     call answered first and the llm_* phases are its own), and Backseat's
+ *     `turn_in_flight` (VOICE_TURN_IN_FLIGHT: what its loop was running when
+ *     the tick arrived), `seen_note_ms` (offset: the private look note closed
+ *     in the stream), `llm_model_ms` (DURATION: model time between the tick
+ *     reaching main and the first line's push) + count `llm_calls`, and
+ *     `screen_stt_flush` (SCREEN_STT_FLUSHES) + `screen_stt_flush_ms`
+ *     (DURATION) for the screen-audio flush before the tick is sent.
  *   - minecraft, and chat on the in_game path (261126, O5): BOT_PHASE_KEYS +
  *     `busy_at_line`, timed in the bot from the player line (see below).
  *   - chat, app path only (261125, O5): CHAT_PHASE_KEYS, ms from the
@@ -85,7 +95,7 @@
  */
 import { z } from 'zod';
 import { loadAnalytics } from './lazyAnalytics';
-import { STT_PROVIDERS, STT_UPLOAD_FORMATS } from '../shared/ipc';
+import { SPOKEN_REPLY_PATHS, SPOKEN_TURN_IN_FLIGHT, STT_PROVIDERS, STT_UPLOAD_FORMATS } from '../shared/ipc';
 
 export const REPLY_LATENCY_EVENT = 'reply_latency';
 
@@ -134,6 +144,10 @@ export const VOICE_PHASE_KEYS = [
   'stt_cloud_setup_ms',
   'stt_cloud_upstream_ms',
   'stt_audio_ms',
+  // 261225 (T796), backseat: an offset, then two DURATIONS (replyClock.ts).
+  'seen_note_ms',
+  'llm_model_ms',
+  'screen_stt_flush_ms',
 ] as const;
 export type VoicePhaseKey = (typeof VOICE_PHASE_KEYS)[number];
 export type VoicePhases = Partial<Record<VoicePhaseKey, number>>;
@@ -152,6 +166,8 @@ export const VOICE_COUNT_KEYS = [
   // 261218 (T715): the cloud STT upload and the local Whisper queue.
   'stt_upload_bytes',
   'stt_local_queued',
+  // 261225 (T796), backseat: LLM requests started before the first line.
+  'llm_calls',
 ] as const;
 export type VoiceCountKey = (typeof VOICE_COUNT_KEYS)[number];
 export type VoiceCounts = Partial<Record<VoiceCountKey, number>>;
@@ -261,6 +277,10 @@ export interface ReplyLatencySample {
    * FLAC route fell back to WAV for this clip. */
   sttUploadFormat?: (typeof STT_UPLOAD_FORMATS)[number];
   sttFlacFallback?: boolean;
+  /** 261225 (T796), voice only (see VOICE_LINE_FROM). */
+  lineFrom?: (typeof VOICE_LINE_FROM)[number];
+  turnInFlight?: (typeof VOICE_TURN_IN_FLIGHT)[number];
+  screenSttFlush?: (typeof SCREEN_STT_FLUSHES)[number];
   /** 261216, bot-timed turns only (see BOT_REPLY_KINDS). */
   replyKind?: (typeof BOT_REPLY_KINDS)[number];
   addressed?: (typeof BOT_ADDRESSED)[number];
@@ -271,6 +291,15 @@ export interface ReplyLatencySample {
   sayEarlySkip?: (typeof BOT_SAY_EARLY_SKIPS)[number];
 }
 export const VOICE_ABORT_CAUSES = ['next_utterance', 'call_reset', 'call_end'] as const;
+/**
+ * 261225 (T796), voice (lib/voice/replyClock.ts): whose main stamps the
+ * turn's first queued line carried ('none' = no stamps), what Backseat's loop
+ * was running when the player's tick arrived, and how its screen-audio flush
+ * ended.
+ */
+export const VOICE_LINE_FROM = [...SPOKEN_REPLY_PATHS, 'none'] as const;
+export const VOICE_TURN_IN_FLIGHT = SPOKEN_TURN_IN_FLIGHT;
+export const SCREEN_STT_FLUSHES = ['skipped', 'settled', 'timeout'] as const;
 /** 261218 (T715), voice: whose transcript the turn used (renderer sttTiming.ts). */
 export { STT_PROVIDERS };
 /**
@@ -370,6 +399,15 @@ export function replyLatencyProps(s: ReplyLatencySample): Record<string, string 
     props.stt_upload_format = s.sttUploadFormat;
   }
   if (s.surface === 'voice' && typeof s.sttFlacFallback === 'boolean') props.stt_flac_fallback = s.sttFlacFallback;
+  if (s.surface === 'voice') {
+    if (s.lineFrom && (VOICE_LINE_FROM as readonly string[]).includes(s.lineFrom)) props.line_from = s.lineFrom;
+    if (s.turnInFlight && (VOICE_TURN_IN_FLIGHT as readonly string[]).includes(s.turnInFlight)) {
+      props.turn_in_flight = s.turnInFlight;
+    }
+    if (s.screenSttFlush && (SCREEN_STT_FLUSHES as readonly string[]).includes(s.screenSttFlush)) {
+      props.screen_stt_flush = s.screenSttFlush;
+    }
+  }
   if (s.outcome === 'aborted' && s.abortCause) props.abort_cause = s.abortCause;
   if (s.outcome === 'aborted' && s.abortStage) props.abort_stage = s.abortStage;
   return props;
@@ -439,6 +477,13 @@ const RendererSampleSchema = z.object({
   stt_cloud_setup_ms: PhaseSchema,
   stt_cloud_upstream_ms: PhaseSchema,
   stt_audio_ms: PhaseSchema,
+  seen_note_ms: PhaseSchema,
+  llm_model_ms: PhaseSchema,
+  screen_stt_flush_ms: PhaseSchema,
+  llm_calls: CountSchema,
+  line_from: z.enum(VOICE_LINE_FROM).optional().catch(undefined),
+  turn_in_flight: z.enum(VOICE_TURN_IN_FLIGHT).optional().catch(undefined),
+  screen_stt_flush: z.enum(SCREEN_STT_FLUSHES).optional().catch(undefined),
   stt_upload_bytes: CountSchema,
   stt_local_queued: CountSchema,
   stt_provider: z.enum(STT_PROVIDERS).optional().catch(undefined),
@@ -478,6 +523,9 @@ export function sanitizeRendererReplyLatency(raw: unknown): ReplyLatencySample |
     ...(d.stt_provider ? { sttProvider: d.stt_provider } : {}),
     ...(d.stt_upload_format ? { sttUploadFormat: d.stt_upload_format } : {}),
     ...(d.stt_flac_fallback !== undefined ? { sttFlacFallback: d.stt_flac_fallback } : {}),
+    ...(d.line_from ? { lineFrom: d.line_from } : {}),
+    ...(d.turn_in_flight ? { turnInFlight: d.turn_in_flight } : {}),
+    ...(d.screen_stt_flush ? { screenSttFlush: d.screen_stt_flush } : {}),
     ...(d.outcome === 'aborted' && d.abort_cause ? { abortCause: d.abort_cause } : {}),
     ...(d.outcome === 'aborted' && d.abort_stage ? { abortStage: d.abort_stage } : {}),
   };

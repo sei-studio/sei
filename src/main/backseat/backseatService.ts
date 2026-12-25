@@ -37,7 +37,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type Anthropic from '@anthropic-ai/sdk';
-import type { ChatMessage, SpokenLineContext, SpokenReplyTiming } from '../../shared/ipc';
+import type { ChatMessage, SpokenLineContext, SpokenReplyTiming, SpokenTurnInFlight } from '../../shared/ipc';
 import { byokQuotaKindFromMessage } from '../../shared/byokQuota';
 import {
   clipFpsOf,
@@ -994,13 +994,43 @@ async function honorRemember(
  */
 const turnTimings = new WeakMap<AbortController, SpokenReplyTiming>();
 const lineTimings = new WeakMap<Session, { turnTag: string; timing: SpokenReplyTiming }>();
+/**
+ * 261225 (T796, O5): every LLM request a timed turn makes (the reply's own
+ * call, a web lookup's follow-up, the control intent check), as wall-clock
+ * spans, so the first line can say how many went out before it and how long
+ * the model held the player (llm_calls / llm_model_ms, as on the bot and
+ * typed chat). Keyed by the turn's timing object; never sent as is.
+ */
+const modelSpans = new WeakMap<SpokenReplyTiming, Array<{ start: number; end?: number }>>();
+
+/** Run one LLM request of a timed turn, recording its span. Untimed turns
+ *  (`timing` undefined) just run it. Observation only. */
+function timeModelCall<T>(timing: SpokenReplyTiming | undefined, call: () => Promise<T>): Promise<T> {
+  if (!timing) return call();
+  const span: { start: number; end?: number } = { start: Date.now() };
+  const spans = modelSpans.get(timing) ?? [];
+  spans.push(span);
+  modelSpans.set(timing, spans);
+  const p = call();
+  // Registered before the caller's own await, so the end is stamped first.
+  const done = (): void => {
+    span.end = Date.now();
+  };
+  p.then(done, done);
+  return p;
+}
 
 /** The timing for the first line of turn `turnTag`, once (with lineSentAt). */
 function takeLineTiming(s: Session, turnTag: string): SpokenReplyTiming | undefined {
   const t = lineTimings.get(s);
   if (!t || t.turnTag !== turnTag) return undefined;
   lineTimings.delete(s);
-  return { ...t.timing, lineSentAt: Date.now() };
+  const lineSentAt = Date.now();
+  // 261225 (T796): the calls already started, and their time up to this push
+  // (a streamed line goes out while its own call is still in flight).
+  const spans = (modelSpans.get(t.timing) ?? []).filter((sp) => sp.start <= lineSentAt);
+  const llmModelMs = spans.reduce((n, sp) => n + Math.max(0, Math.min(sp.end ?? lineSentAt, lineSentAt) - sp.start), 0);
+  return { ...t.timing, lineSentAt, llmCalls: spans.length, llmModelMs };
 }
 
 /**
@@ -1077,6 +1107,9 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
     return gap.busy ? 'busy' : 'dropped';
   }
 
+  // 261225 (T796): what the player's line found running (reply_latency
+  // turn_in_flight); read before the preempt below clears it.
+  const inFlightAtTick: SpokenTurnInFlight = !s.inflight ? 'none' : s.inflightKind === 'user' ? 'player' : 'screen';
   if (s.inflight) {
     const running = s.inflightKind ?? 'idle';
     // 261204: a newer player line also takes over from an older one still
@@ -1120,7 +1153,7 @@ export async function handleTick(tick: BackseatTick): Promise<BackseatTickOutcom
   s.inflightKind = tick.kind;
   s.inflightBig = isBigEvent(tick);
   s.inflightGridAt = tick.grid ? tick.capturedAt : null;
-  if (isUser && tick.mic) turnTimings.set(ctrl, { tickAt: receivedAt });
+  if (isUser && tick.mic) turnTimings.set(ctrl, { path: 'backseat', tickAt: receivedAt, turnInFlight: inFlightAtTick });
   // 261010: the line will be spoken about 1.5 s from now; warm TTS meanwhile.
   if (requireDeps().isCallActive?.(s.characterId) === true) requireDeps().prewarmSpeech?.();
   const spokeBefore = s.lastSpokeAt;
@@ -1386,6 +1419,8 @@ async function followUpWebLookup(p: {
   ctrl: AbortController;
   /** Speak the first response's text now, before the client lookup runs. */
   onLead: (text: string) => void;
+  /** 261225 (T796): reply_latency's model-span recorder (timeModelCall). */
+  timeCall?: <T>(call: () => Promise<T>) => Promise<T>;
 }): Promise<LlmResult> {
   const { res, s } = p;
   const webUses = res.content.filter(
@@ -1425,14 +1460,16 @@ async function followUpWebLookup(p: {
   } else {
     slog(s, 'web search paused the turn; resuming once');
   }
-  const next = await p.llm.call({
-    maxTokens: 400,
-    system: p.system,
-    tools: p.tools,
-    messages,
-    timeoutMs: CHAT_TIMEOUT_MS,
-    signal: p.ctrl.signal,
-  });
+  const callNext = (): Promise<LlmResult> =>
+    p.llm.call({
+      maxTokens: 400,
+      system: p.system,
+      tools: p.tools,
+      messages,
+      timeoutMs: CHAT_TIMEOUT_MS,
+      signal: p.ctrl.signal,
+    });
+  const next = await (p.timeCall ? p.timeCall(callNext) : callNext());
   // Client lookup: the first response's text was already spoken through
   // onLead, so only its non-web tool calls stay (the caller still honors
   // them). A resumed server search keeps the whole first response: its text
@@ -1754,6 +1791,9 @@ async function runTurn(
           const close = seenHead.indexOf(SEEN_CLOSE);
           if (close < 0) return;
           pastSeen = true;
+          // 261225 (T796): reply_latency seen_note_ms (observation only).
+          const t = turnTimings.get(ctrl);
+          if (t && t.seenClosedAt === undefined) t.seenClosedAt = Date.now();
           delta = seenHead.slice(close + SEEN_CLOSE.length);
           if (!delta) return;
         }
@@ -1785,43 +1825,45 @@ async function runTurn(
     timing.llmStartAt = Date.now();
     lineTimings.set(s, { turnTag, timing });
   }
-  const first = await llm.call({
-    // One short line. A cap this low is itself a register control: it is
-    // hard to write a paragraph in 100 tokens (backseatMaxTokens; 160 until
-    // 261008, when Haiku 5.5 ran 30-47 words a line). 260804: a tick the player
-    // SPOKE gets room for a real answer, because this is now the only turn
-    // they get — the director routes their utterance here rather than running
-    // a second, screenless one alongside it.
-    maxTokens: backseatMaxTokens(tick.kind),
-    system,
-    tools,
-    messages,
-    // 261023: the opening look gets one attempt at a shorter budget; the
-    // renderer takes a failed one again with a fresh grid (START_LOOK_TIMEOUT_MS).
-    ...(tick.kind === 'start'
-      ? { timeoutMs: START_LOOK_TIMEOUT_MS, maxRetries: 0 }
-      : { timeoutMs: CHAT_TIMEOUT_MS }),
-    signal: ctrl.signal,
-    ...(onTextDelta
-      ? {
-          onTextDelta,
-          onFirstToken: () => {
-            if (timing && timing.firstTokenAt === undefined) timing.firstTokenAt = Date.now();
-          },
-        }
-      : {}),
-    ...(webSearchOffered
-      ? {
-          onContentBlock: (b: Anthropic.Messages.ContentBlock) => {
-            if (b.type === 'server_tool_use' && !streamed.some((x) => x.type === 'server_tool_use')) {
-              const lead = replyTextOf(streamed, '\n');
-              if (lead) speakLead(lead, streamed);
-            }
-            streamed.push(b);
-          },
-        }
-      : {}),
-  });
+  const first = await timeModelCall(timing, () =>
+    llm.call({
+      // One short line. A cap this low is itself a register control: it is
+      // hard to write a paragraph in 100 tokens (backseatMaxTokens; 160 until
+      // 261008, when Haiku 5.5 ran 30-47 words a line). 260804: a tick the player
+      // SPOKE gets room for a real answer, because this is now the only turn
+      // they get — the director routes their utterance here rather than running
+      // a second, screenless one alongside it.
+      maxTokens: backseatMaxTokens(tick.kind),
+      system,
+      tools,
+      messages,
+      // 261023: the opening look gets one attempt at a shorter budget; the
+      // renderer takes a failed one again with a fresh grid (START_LOOK_TIMEOUT_MS).
+      ...(tick.kind === 'start'
+        ? { timeoutMs: START_LOOK_TIMEOUT_MS, maxRetries: 0 }
+        : { timeoutMs: CHAT_TIMEOUT_MS }),
+      signal: ctrl.signal,
+      ...(onTextDelta
+        ? {
+            onTextDelta,
+            onFirstToken: () => {
+              if (timing && timing.firstTokenAt === undefined) timing.firstTokenAt = Date.now();
+            },
+          }
+        : {}),
+      ...(webSearchOffered
+        ? {
+            onContentBlock: (b: Anthropic.Messages.ContentBlock) => {
+              if (b.type === 'server_tool_use' && !streamed.some((x) => x.type === 'server_tool_use')) {
+                const lead = replyTextOf(streamed, '\n');
+                if (lead) speakLead(lead, streamed);
+              }
+              streamed.push(b);
+            },
+          }
+        : {}),
+    }),
+  );
   if (timing) {
     // The whole reply generated (261220: with streaming, the first line can
     // go out before this, and its stamps then end at firstTokenAt).
@@ -1835,6 +1877,7 @@ async function runTurn(
   // 260929: a game session's lookup (web tools) gets exactly one follow-up.
   const res = await followUpWebLookup({
     s, llm, system, tools, messages, res: first, ctrl,
+    timeCall: (call) => timeModelCall(timing, call),
     onLead: (text) => speakLead(text, first.content),
   });
   if (ctrl.signal.aborted || s.inflight !== ctrl) return;
@@ -1878,7 +1921,9 @@ async function runTurn(
     const { checkControlIntent } = await import('../computerUse/actSession');
     const d = await s.control.decide(
       { tickKind: tick.kind, userText: tick.text, call, confirmedThisTurn: opts.confirmedThisTurn, mic: tick.mic },
-      checkControlIntent,
+      // 261225 (T796): the intent check is an LLM request of this turn too.
+      (utterance: string, goal: string, signal: AbortSignal) =>
+        timeModelCall(timing, () => checkControlIntent(utterance, goal, signal)),
       ctrl.signal,
     );
     if (ctrl.signal.aborted || s.inflight !== ctrl) return;

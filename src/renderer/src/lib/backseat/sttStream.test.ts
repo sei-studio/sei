@@ -87,6 +87,36 @@ describe('createSttStream job pacing', () => {
     stt.stop();
   });
 
+  // 261225 (T796): reply_latency's screen_stt_flush. Observation only.
+  it('tells a flush that settled from one that ran out its bound', async () => {
+    const { createSttStream } = await import('./sttStream');
+    const stt = createSttStream({ language: 'en' });
+    const w = FakeWorker.last!;
+    w.reply({ type: 'ready' });
+    await feed(stt, 3_100);
+    expect(w.jobs()).toHaveLength(1);
+    await feed(stt, 600); // a tail piles up behind the job in flight
+    // A job in flight that answers inside the bound: the tail goes after it,
+    // and that answer settles the flush.
+    const how: string[] = [];
+    const settled = stt.tickTranscript(400, (h) => how.push(h));
+    w.reply({ type: 'transcript', id: w.jobs()[0].id, text: 'first' });
+    expect(w.jobs()).toHaveLength(2);
+    w.reply({ type: 'transcript', id: w.jobs()[1].id, text: 'tail' });
+    await expect(settled).resolves.toContain('tail');
+    expect(how).toEqual(['settled']);
+    // A job that does not answer in time: the bound runs out.
+    await feed(stt, 3_100);
+    const timedOut = stt.tickTranscript(400, (h) => how.push(h));
+    await vi.advanceTimersByTimeAsync(400);
+    await timedOut;
+    expect(how).toEqual(['settled', 'timeout']);
+    // No wait asked for: nothing reported.
+    await stt.tickTranscript(0, (h) => how.push(h));
+    expect(how).toEqual(['settled', 'timeout']);
+    stt.stop();
+  });
+
   it('a job past the ceiling replaces the wedged worker, and the stream carries on', async () => {
     const { createSttStream } = await import('./sttStream');
     const stt = createSttStream({ language: 'ja' });

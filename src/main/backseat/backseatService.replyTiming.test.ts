@@ -16,6 +16,11 @@ const h = vi.hoisted(() => ({
   modelMs: 0,
   rowMs: 0,
   reply: 'first line. second line.',
+  // 261225 (T796): a streaming stub (deltas of 4 chars, deltaMs apart) and a
+  // gate that holds a call open until released.
+  streaming: false,
+  deltaMs: 0,
+  gate: null as Promise<void> | null,
 }));
 
 vi.mock('electron', () => ({ app: { isPackaged: true, getPath: () => '/tmp' } }));
@@ -31,7 +36,20 @@ vi.mock('../llm', () => ({
   buildLlmProvider: async () => ({
     kind: 'anthropic',
     model: 'test',
-    call: async () => {
+    get streaming() {
+      return h.streaming;
+    },
+    call: async (p: { onTextDelta?: (d: string) => void; onFirstToken?: () => void }) => {
+      if (h.gate) await h.gate;
+      if (p.onTextDelta) {
+        p.onFirstToken?.();
+        for (let i = 0; i < h.reply.length; i += 4) {
+          p.onTextDelta(h.reply.slice(i, i + 4));
+          // Let a pushed line's row write and push run mid-stream.
+          for (let k = 0; k < 10; k++) await new Promise((r) => setTimeout(r, 0));
+          vi.setSystemTime(Date.now() + h.deltaMs);
+        }
+      }
       // The model's time on the wall clock the stamps are taken from.
       vi.setSystemTime(Date.now() + h.modelMs);
       return {
@@ -102,6 +120,10 @@ describe('backseat reply_latency stamps (261215, T696)', () => {
     h.pushed.length = 0;
     h.modelMs = 0;
     h.rowMs = 0;
+    h.streaming = false;
+    h.deltaMs = 0;
+    h.gate = null;
+    h.reply = 'first line. second line.';
     onCall = true;
     initBackseatService({
       pushChatMessage: (_c, m, speech) => {
@@ -150,6 +172,74 @@ describe('backseat reply_latency stamps (261215, T696)', () => {
     expect(t.imageCount).toBe(2);
     expect(t.imageBytes).toBe(GRID.length + NOW_IMG.length);
     expect(t).toMatchObject({ inputTokens: 2100, cacheReadTokens: 9800, outputTokens: 41 });
+    // 261225 (T796): whose stamps, nothing was running, one call that held
+    // the player for its whole 1800 ms; no stream, so no look-note stamp.
+    expect(t).toMatchObject({ path: 'backseat', turnInFlight: 'none', llmCalls: 1, llmModelMs: 1800 });
+    expect(t.seenClosedAt).toBeUndefined();
+  });
+
+  // 261225 (T796, O5).
+  it('a streamed reply: the look note and first sentence are stamped mid-call, model time ends at the push', async () => {
+    await startBackseat(CH, 'window:1:0', 'Game', 'voice');
+    await flush();
+    h.pushed.length = 0;
+    now += 60_000;
+    vi.setSystemTime(now);
+    h.streaming = true;
+    h.deltaMs = 10;
+    h.modelMs = 300; // after the last delta: the tail of the reply
+    h.reply = '<seen>a bridge, two archers</seen> Hold that shield up. Then push left.';
+    expect(await tick({ kind: 'user', text: 'what now', mic: { ttsGapMs: null } })).toBe('spoke');
+    await flush();
+    const lines = companion();
+    expect(lines.map((l) => l.m.text)).toEqual(['Hold that shield up.', 'Then push left.']);
+    const t = lines[0].speech!.replyTiming!;
+    expect(t.path).toBe('backseat');
+    // The order the stream passes through: request, first token, the note
+    // closed, the first sentence pushed, and only then the whole response.
+    expect(t.firstTokenAt).toBe(t.llmStartAt);
+    expect(t.seenClosedAt! - t.firstTokenAt!).toBeGreaterThan(0);
+    expect(t.lineSentAt! - t.seenClosedAt!).toBeGreaterThan(0);
+    expect(t.llmResponseAt).toBeUndefined(); // the line went out before it
+    // The call was still in flight at the push: its time up to the push.
+    expect(t.llmCalls).toBe(1);
+    expect(t.llmModelMs).toBe(t.lineSentAt! - t.llmStartAt!);
+  });
+
+  it('turn_in_flight: a screen look the player cuts into, and their own earlier line', async () => {
+    await startBackseat(CH, 'window:1:0', 'Game', 'voice');
+    await flush();
+    h.pushed.length = 0;
+    now += 60_000;
+    vi.setSystemTime(now);
+    let release!: () => void;
+    h.gate = new Promise<void>((r) => (release = r));
+    const idle = tick({ kind: 'idle' });
+    await flush();
+    h.gate = null;
+    const user = tick({ kind: 'user', text: 'wait what', mic: { ttsGapMs: null } });
+    release();
+    expect(await user).toBe('spoke');
+    await idle;
+    await flush();
+    const first = companion().find((l) => l.speech?.replyTiming);
+    expect(first?.speech?.replyTiming?.turnInFlight).toBe('screen');
+
+    h.pushed.length = 0;
+    now += 60_000;
+    vi.setSystemTime(now);
+    h.gate = new Promise<void>((r) => (release = r));
+    const older = tick({ kind: 'user', text: 'so', mic: { ttsGapMs: null } });
+    await flush();
+    h.gate = null;
+    const newer = tick({ kind: 'user', text: 'what do I do here', mic: { ttsGapMs: null } });
+    release();
+    expect(await newer).toBe('spoke');
+    await older;
+    await flush();
+    const timed = companion().filter((l) => l.speech?.replyTiming);
+    expect(timed).toHaveLength(1);
+    expect(timed[0].speech?.replyTiming?.turnInFlight).toBe('player');
   });
 
   it('typed lines, screen looks and a share outside a call carry no stamps', async () => {

@@ -1162,7 +1162,38 @@ export interface SpokenReplyTiming {
   inputTokens?: number;
   cacheReadTokens?: number;
   outputTokens?: number;
+  /**
+   * 261225 (T796, O5): which reply path stamped this line ('app' = the app's
+   * voice turn, chatService; 'backseat' = a Backseat turn answering the
+   * player's spoken tick). A Backseat-path utterance's clock stops at the
+   * first audible line from ANY companion on the call, so this says whose
+   * stamps the sample carries (reply_latency `line_from`).
+   */
+  path?: SpokenReplyPath;
+  /** 261225 (T796), Backseat only: the private look note (<seen>) closed in
+   *  the streamed reply; the spoken line starts after it. */
+  seenClosedAt?: number;
+  /** 261225 (T796), Backseat only: LLM requests the turn started before this
+   *  line was pushed (the reply's own call, a web lookup's follow-up, the
+   *  control intent check). A COUNT. */
+  llmCalls?: number;
+  /** 261225 (T796), Backseat only: total ms an LLM call of the turn was in
+   *  flight between the tick's arrival and this line's push. A DURATION, not
+   *  a wall-clock stamp. */
+  llmModelMs?: number;
+  /** 261225 (T796), Backseat only: what Backseat's loop was running when the
+   *  player's tick arrived (a running turn is preempted by it): 'none',
+   *  'screen' (an unprompted look: idle, jolt/event, the opening look) or
+   *  'player' (the answer to an earlier line). */
+  turnInFlight?: SpokenTurnInFlight;
 }
+
+/** 261225 (T796): SpokenReplyTiming.path. */
+export const SPOKEN_REPLY_PATHS = ['app', 'backseat'] as const;
+export type SpokenReplyPath = (typeof SPOKEN_REPLY_PATHS)[number];
+/** 261225 (T796): SpokenReplyTiming.turnInFlight. */
+export const SPOKEN_TURN_IN_FLIGHT = ['none', 'screen', 'player'] as const;
+export type SpokenTurnInFlight = (typeof SPOKEN_TURN_IN_FLIGHT)[number];
 
 /**
  * What the guided first moment offers first (260926, 261023). Backseat (a

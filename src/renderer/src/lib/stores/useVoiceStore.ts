@@ -49,6 +49,7 @@ import { useDataStore } from './useDataStore';
 import { useBackseatStore, backseatCapture } from './useBackseatStore';
 import { backseatReasonForCallEnd, type CallEndReason } from '@shared/callEndReasons';
 import { createStaleGate } from '../backseat/staleGate';
+import type { UserTickStage } from '../backseat/captureController';
 import { setAnswerProbe } from '../backseat/answerProbe';
 import { voicePitchRate } from '@shared/voicePitch';
 import type { VoiceTtsNoticePush } from '@shared/ipc';
@@ -380,7 +381,11 @@ const replyClock = createVoiceReplyClock({
           ? ` frames=${sample.frames_ms ?? '-'} tick_sent=${sample.tick_sent_ms ?? '-'} ` +
             `tick_received=${sample.tick_received_ms ?? '-'} llm_response=${sample.llm_response_ms ?? '-'} ` +
             `line_sent=${sample.line_sent_ms ?? '-'} images=${sample.image_count ?? '-'}/${sample.image_bytes_total ?? '-'}B ` +
-            `tokens=${sample.input_tokens ?? '-'}+${sample.cache_read_tokens ?? '-'}cached/${sample.output_tokens ?? '-'}out`
+            `tokens=${sample.input_tokens ?? '-'}+${sample.cache_read_tokens ?? '-'}cached/${sample.output_tokens ?? '-'}out ` +
+            // 261225 (T796)
+            `seen_note=${sample.seen_note_ms ?? '-'} model=${sample.llm_model_ms ?? '-'}ms/${sample.llm_calls ?? '-'}calls ` +
+            `from=${sample.line_from ?? '-'} in_flight=${sample.turn_in_flight ?? '-'} ` +
+            `flush=${sample.screen_stt_flush ?? '-'}/${sample.screen_stt_flush_ms ?? '-'}ms`
           : ` line_sent=${sample.line_sent_ms ?? '-'}`) +
         // 261218 (T715): where speech_end_to_final went (sttTiming.ts).
         ` | endpoint=${sample.endpoint_wait_ms ?? '-'} stt_wait=${sample.stt_wait_ms ?? '-'} ` +
@@ -1998,8 +2003,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         const t1 = span?.t1 ?? now;
         const ttsGapMs = companionAudioGapMs(audibleLines, t0, t1);
         // 261215 (T696): the grid and send points time this turn (replyClock.ts).
-        const onStage = (st: 'frames' | 'sent'): void =>
+        // 261225 (T796): 'sent' also says how the screen-audio flush ended.
+        const onStage: UserTickStage = (st, flush) => {
           replyClock.stage(mySeq, st === 'frames' ? 'frames_ms' : 'tick_sent_ms');
+          if (flush) replyClock.screenFlush(mySeq, flush.how, flush.ms);
+        };
         void capture.sendUserTick(text, { ttsGapMs, t0, t1 }, undefined, onStage).catch(() => {
           /* a dropped tick is a missed answer, never a broken call */
         });
