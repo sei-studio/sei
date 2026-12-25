@@ -7,7 +7,7 @@
 
 import { getInFlightLineForSnapshot } from '../../../brain/inflight.js'
 import { modHoldsFollow, modHasChores, modReachesAnywhere } from '../modVersion.js'
-import { isHomeMap } from '../errand.js'
+import { isHomeMap, mapWords, playerMapOf } from '../errand.js'
 import { TILE_LEGEND, VILLAGER_NOTE, ASKED_ALONG_NOTE } from '../prompts.js'
 
 const MAX_INV = 20
@@ -248,6 +248,18 @@ function placeName(location) {
 }
 
 /**
+ * T797: the mod lists only the ladders and shafts that lead down (Buildings
+ * tiles 173 / 174; interact climbs to the next level or drops several). The
+ * 12-25 neutral test heard "ladder's east of you, we go up now" on a mine
+ * level whose ladder was only labelled "ladder", so the line says "down".
+ */
+export const LADDERS_HEAD = 'ladders down (each one leads deeper; you leave the mines by following the player out)'
+export function ladderWords(kind, level = null) {
+  if (/shaft/i.test(String(kind ?? ''))) return 'shaft down (drops you several levels)'
+  return level != null ? `ladder down to level ${level + 1}` : 'ladder down'
+}
+
+/**
  * The owner line when the player is on another map. Three cases need more
  * than "call follow or come": a festival or cutscene stage (nothing reaches
  * it), and a map with no walking route (the mines), where an older mod's come
@@ -320,7 +332,7 @@ export function composeSnapshot(obs, opts = {}) {
   if (Array.isArray(t.forage) && t.forage.length) lines.push(`  forage: ${tileList(t.forage, (r) => `${r.handle} ${r.name} ${at(r.x, r.y, me)}`)}`)
   if (Array.isArray(t.chests) && t.chests.length) lines.push(`  chests: ${tileList(t.chests, (r) => `${r.handle} chest (${n(r.items)} items) ${at(r.x, r.y, me)}`)}`)
   if (Array.isArray(t.machines) && t.machines.length) lines.push(`  machines: ${tileList(t.machines, (r) => `${r.handle} ${r.name}${r.ready ? ' READY' : n(r.minutes) > 0 ? ` (${r.minutes} min)` : ' (empty)'} ${at(r.x, r.y, me)}`)}`)
-  if (Array.isArray(t.ladders) && t.ladders.length) lines.push(`  ladders: ${tileList(t.ladders, (r) => `${r.handle} ${r.kind} ${at(r.x, r.y, me)}`)}`)
+  if (Array.isArray(t.ladders) && t.ladders.length) lines.push(`  ${LADDERS_HEAD}: ${tileList(t.ladders, (r) => `${r.handle} ${ladderWords(r.kind, myLevel)} ${at(r.x, r.y, me)}`)}`)
 
   // The whole farm and the host (mod `farm` / `host`, 260910): the 8-tile
   // scan cannot say what the farm's next job is from inside the house.
@@ -383,23 +395,59 @@ function dayKey(obs) {
   return `${obs.season} ${n(obs.day)} ${n(obs.year, 1)}`
 }
 
+/** Stardew's clock: 2600 is 2 AM. Times after midnight below 600 are read the same way. */
+function atOrPast2am(time) {
+  const t = Number(time)
+  if (!Number.isFinite(t)) return false
+  return t >= 2600 || (t >= 200 && t < 600)
+}
+
+/** Where someone was, the way the player would say it ("in the mines, level 14", "on the farm"). */
+export function whereWords(location) {
+  const loc = String(location ?? '')
+  if (!loc) return null
+  if (mineLevelOf(loc) != null) return `in ${placeName(loc)}`
+  if (/^Farm$/i.test(loc)) return 'on the farm'
+  if (/^FarmHouse$/i.test(loc)) return 'in the farmhouse'
+  if (isHomeMap(loc)) return `at home on the farm (${loc})`
+  return `in ${mapWords(loc)}`
+}
+
 /**
  * The gold that changed between the last snapshot of one day and the first
  * of the next, as one plain line, or null when nothing did (T724). The
  * 261219 neutral test passed out at 2 AM (620g -> 558g on the player line)
  * and asked "did i lose anything?": 5 of 8 answered "nothing lost", since
  * nothing she read said what the number was the night before.
- * @param {{ player: number|null, own: number }} before
+ *
+ * T797 (261225): after a 2 AM pass-out in the mines the 12-25 test heard
+ * "we made it home" in 4/8 and "no gold lost" first in 2/8, since the line
+ * said what the gold did but not where the night ended. When the player was
+ * still up at 2 AM, or lost gold overnight (only passing out costs gold at
+ * night), the line now opens with where they passed out and where she was.
+ * @param {{ player: number|null, own: number, time?: number|null, playerAt?: string|null, meAt?: string|null }} before
  * @param {{ player: number|null, own: number }} after
  */
 export function overnightLine(before, after) {
   const parts = []
+  let head = null
+  const goldDown = before.player != null && after.player != null && after.player < before.player
+  const passedOut = atOrPast2am(before.time) || goldDown
+  const theirs = whereWords(before.playerAt)
+  if (passedOut && theirs) {
+    const mine = whereWords(before.meAt)
+    const you = !mine ? '' : mine === theirs ? ', and you were there too' : `, while you were ${mine}`
+    head = `the player stayed up past 2 AM and passed out ${theirs}${you}. They woke up in bed at home this morning.`
+  }
   const diff = (a, b) => (b < a ? `${a - b}g less` : `${b - a}g more`)
   if (before.player != null && after.player != null && before.player !== after.player) {
     parts.push(`the player's gold went from ${before.player}g last night to ${after.player}g this morning (${diff(before.player, after.player)})`)
   }
   if (before.own !== after.own) parts.push(`your gold went from ${before.own}g to ${after.own}g (${diff(before.own, after.own)})`)
-  return parts.length ? parts.join('; ') : null
+  if (!head) return parts.length ? parts.join('; ') : null
+  if (!parts.length) return `${head} Their gold did not change.`
+  const rest = parts.join('; ')
+  return `${head} ${rest[0].toUpperCase()}${rest.slice(1)}`
 }
 
 /**
@@ -428,7 +476,7 @@ export function createSnapshotComposer({ getObs, getModVersion = () => null, get
       const obs = getObs()
       if (obs) {
         const day = dayKey(obs)
-        const gold = { player: obs.host ? n(obs.host.money) : null, own: n(obs.gold) }
+        const gold = { player: obs.host ? n(obs.host.money) : null, own: n(obs.gold), time: n(obs.time, null), playerAt: playerMapOf(obs), meAt: obs.location ?? null }
         if (lastDay && day && day !== lastDay && lastGold) {
           const line = overnightLine(lastGold, gold)
           overnight = line ? { day, line } : null

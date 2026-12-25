@@ -97,10 +97,10 @@ function mentions(text, name) {
 /**
  * @param {ReturnType<import('./client.js').createStardewClient>} client
  * @param {import('../../brain/types.js').AdapterHandlers} handlers
- * @param {{ botName: string, companions?: () => string[], logger?: object }} opts
+ * @param {{ botName: string, companions?: () => string[], logger?: object, onPlayerLine?: ((who: string) => void)|null }} opts
  * @returns {() => void} dispose
  */
-export function wireStardewEvents(client, handlers, { botName, companions = () => [], logger = console, getProactiveness = () => 2, getModVersion = () => null, now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+export function wireStardewEvents(client, handlers, { botName, companions = () => [], logger = console, getProactiveness = () => 2, getModVersion = () => null, onPlayerLine = null, now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   if (!client) throw new Error('wireStardewEvents: client required')
   if (!handlers) throw new Error('wireStardewEvents: handlers required')
   const known = new Map() // farmerId -> username
@@ -116,6 +116,12 @@ export function wireStardewEvents(client, handlers, { botName, companions = () =
     const comps = (companions() ?? []).map((c) => String(c).toLowerCase())
     const fromCompanion = comps.includes(from.toLowerCase())
     const addressedToSibling = !mentions(text, botName) && comps.some((c) => mentions(text, c))
+    // T797: the errand hold reads when the player last spoke to her (never
+    // what they said), so a follow she starts on a later turn of her own
+    // still counts as her answer to them.
+    if (!fromCompanion && !addressedToSibling) {
+      try { onPlayerLine?.(from) } catch {}
+    }
     handlers.onChat?.({
       username: from,
       text,

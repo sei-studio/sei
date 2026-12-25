@@ -183,7 +183,7 @@ describe('stardew snapshot composer', () => {
   })
 
   it('marks villagers as the player\'s to talk with and gift, where she reads their names', () => {
-    expect(composeSnapshot(obs(), {})).toMatch(/^nearby entities \(villagers are the player's to talk with and give gifts to; you can walk up and stand with one\):$/m)
+    expect(composeSnapshot(obs(), {})).toMatch(/^nearby entities \(villagers are the player's to talk with, pass messages to and give gifts to; you can walk up and stand with one, but you cannot speak with them or hear them\):$/m)
     const o = obs()
     o.entities = o.entities.filter((e) => e.kind !== 'villager')
     expect(composeSnapshot(o, {})).toMatch(/^nearby entities:$/m)
@@ -215,10 +215,37 @@ describe('stardew snapshot composer', () => {
     const c = createSnapshotComposer({ getObs: () => cur })
     expect(c.next()).not.toMatch(/^overnight:/m)
     cur = { ...cur, day: 6, time: 600, host: { name: 'Ouen', money: 558 } }
-    expect(c.next()).toMatch(/^overnight: the player's gold went from 620g last night to 558g this morning \(62g less\)$/m)
+    expect(c.next()).toMatch(/^overnight: the player stayed up past 2 AM and passed out on the farm, and you were there too\. They woke up in bed at home this morning\. The player's gold went from 620g last night to 558g this morning \(62g less\)$/m)
     cur = { ...cur, time: 1130 }
     expect(c.next()).toMatch(/^overnight:/m)
     cur = { ...cur, time: 1200 }
     expect(c.next()).not.toMatch(/^overnight:/m)
+  })
+
+  it('T797: says where the player passed out, mines or farm, before the gold', () => {
+    const mines = { player: 1460, own: 500, time: 2600, playerAt: 'UndergroundMine14', meAt: 'UndergroundMine14' }
+    expect(overnightLine(mines, { player: 1314, own: 500 })).toBe("the player stayed up past 2 AM and passed out in the mines, level 14, and you were there too. They woke up in bed at home this morning. The player's gold went from 1460g last night to 1314g this morning (146g less)")
+    // Seen last at 1:50 AM: the gold they lost overnight says they passed out.
+    const farm = { player: 620, own: 500, time: 2550, playerAt: 'Farm', meAt: 'FarmHouse' }
+    expect(overnightLine(farm, { player: 558, own: 500 })).toBe("the player stayed up past 2 AM and passed out on the farm, while you were in the farmhouse. They woke up in bed at home this morning. The player's gold went from 620g last night to 558g this morning (62g less)")
+    // Went to bed before 2 AM and the bin paid out: the old line, no pass-out.
+    const bed = { player: 620, own: 500, time: 2300, playerAt: 'FarmHouse', meAt: 'FarmHouse' }
+    expect(overnightLine(bed, { player: 900, own: 500 })).toBe("the player's gold went from 620g last night to 900g this morning (280g more)")
+    expect(overnightLine(bed, { player: 620, own: 500 })).toBe(null)
+    // Through the composer: the player's map comes from the player line of the last snapshot.
+    const base = obs()
+    let cur = { ...base, location: 'UndergroundMine14', locationKind: 'mine', season: 'spring', day: 9, time: 2550, host: { name: 'Ouen', money: 1460 }, player: { ...base.player, location: 'UndergroundMine14', sameLocation: true } }
+    const c = createSnapshotComposer({ getObs: () => cur })
+    c.next()
+    cur = { ...cur, location: 'FarmHouse', locationKind: 'farmhouse', day: 10, time: 600, host: { name: 'Ouen', money: 1314 }, player: { ...base.player, location: 'FarmHouse', sameLocation: true } }
+    expect(c.next()).toMatch(/^overnight: the player stayed up past 2 AM and passed out in the mines, level 14, and you were there too\. .*\(146g less\)$/m)
+  })
+
+  it('T797: mine ladders read as going down', () => {
+    const o = { ...obs(), location: 'UndergroundMine14', locationKind: 'mine' }
+    o.tiles = { ...o.tiles, ladders: [{ handle: '#45', x: o.x + 6, y: o.y, kind: 'ladder', dist: 6 }, { handle: '#46', x: o.x, y: o.y + 3, kind: 'shaft', dist: 3 }] }
+    const text = composeSnapshot(o, {})
+    expect(text).toMatch(/^ {2}ladders down \(each one leads deeper; you leave the mines by following the player out\): #45 ladder down to level 15 \(east of you\) \[\d+,\d+\]; #46 shaft down \(drops you several levels\)/m)
+    expect(text).not.toMatch(/\bup\b.*#45/)
   })
 })

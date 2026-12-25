@@ -152,6 +152,7 @@ export function createStardewAdapter({ client, config, botUsername, logger = con
         // Read live: the dashboard's reactive/proactive switch mutates it.
         getProactiveness: () => config.persona?.proactiveness ?? 1,
         getModVersion: modVersion,
+        onPlayerLine: (who) => errand.notePlayerLine(who),
       })
     },
     /**

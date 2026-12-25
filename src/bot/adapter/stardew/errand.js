@@ -17,6 +17,16 @@
 // result tells her to stay or ask first. Anything the player asks for on
 // their own turn runs as before, and an unfollow or a trip the player sent
 // her on ends the hold. Nothing here reads the player's words.
+//
+// 261225 (T797): the 12-25 neutral test asked "wanna walk down to the beach
+// with me?". She often answered with a chore first and called follow on a
+// later turn of her own (an action_complete continuation), so the hold never
+// armed in 3/8 runs and she walked home mid-errand in 2 of them. Now a follow
+// she starts within INVITE_WINDOW_MS of the player's last line to her also
+// arms it: the player spoke, and her answer, on whichever turn it lands, was
+// to go with them. Only the timing of the player's line is read, never its
+// words. The same test saw her ask to go home up to 5 times in one shop
+// visit: the hold text now offers asking once, on the first refusal only.
 
 /** Farm buildings and the farm itself: "home" for the hold. */
 export function isHomeMap(name, kind = null) {
@@ -63,24 +73,52 @@ export function mapWords(name) {
   return MAP_WORDS[n] ?? n
 }
 
+/** How long after the player's last line a follow she starts herself still counts as her answer to it. */
+export const INVITE_WINDOW_MS = 60_000
+
 /**
+ * @param {{ now?: () => number, windowMs?: number }} [opts]
  * @returns {{
  *   check(name: string, args: object, ctx: object, obs: object|null): string|null,
  *   note(name: string, args: object, ctx: object, result: string, obs: object|null): void,
+ *   notePlayerLine(who?: string|null): void,
  *   askedBy(obs: object|null): string|null,
  *   reset(): void,
  * }}
  */
-export function createErrandHold() {
+export function createErrandHold({ now = () => Date.now(), windowMs = INVITE_WINDOW_MS } = {}) {
   /** The player who asked her along, or null. */
   let asked = null
+  /** The player's last line to her: when, and who said it. */
+  let lastLine = null
+  /** Refusals since the hold armed; only the first one offers asking to leave. */
+  let refusals = 0
+
+  function arm(who) {
+    if (asked !== who) refusals = 0
+    asked = who
+  }
+  function clear() { asked = null; refusals = 0 }
 
   function askedBy(obs) {
     if (!asked) return null
     // The mod stopped following (an older mod ends it on a trip, a despawn):
     // the request is over as far as the body is concerned.
-    if (obs && !obs.follow) { asked = null; return null }
+    if (obs && !obs.follow) { clear(); return null }
     return asked
+  }
+
+  /** True when the player spoke to her recently enough that a follow now answers them. */
+  function answersPlayer() {
+    return !!lastLine && now() - lastLine.at <= windowMs
+  }
+
+  /** The tail of a refusal: the first one offers asking once, later ones do not. */
+  function leaveTail() {
+    refusals += 1
+    return refusals === 1
+      ? 'If you want to go, you can ask them once, and go when they say yes.'
+      : 'They will tell you when it is time to go back.'
   }
 
   return {
@@ -92,28 +130,40 @@ export function createErrandHold() {
       if (!theirs) return null
       if (name === 'unfollow') {
         if (isHomeMap(theirs)) return null
-        return `still following: ${who} asked you to come along to ${mapWords(theirs)} and has not let you go yet. Stay with them and help with what they came for. If you want to leave, ask them first, and go once they say yes.`
+        return `still following: ${who} asked you to come along to ${mapWords(theirs)} and has not let you go yet. Stay with them and help with what they came for. ${leaveTail()}`
       }
       const dest = destinationOf(name, args)
       if (!dest || sameMap(dest, theirs)) return null
-      return `not started: ${who} asked you to come along and is in ${mapWords(theirs)}, and this would take you to ${mapWords(dest)} on your own. The farm work waits until they let you go or you are both back. If you want to go, ask them first, and go once they say yes.`
+      return `not started: ${who} asked you to come along and is in ${mapWords(theirs)}, and this would take you to ${mapWords(dest)} on your own. The farm work waits until they let you go or you are both back. ${leaveTail()}`
     },
     note(name, args, ctx, result, obs) {
       const ok = !/^(failed|aborted|paused|not started|still following)/i.test(String(result ?? ''))
       if (!ok) return
       if (name === 'follow') {
-        if (ctx?.playerTurn === true) asked = String(args?.player || obs?.player?.name || 'the player')
+        // On the player's turn, or on a later turn of her own soon after
+        // they spoke: either way the follow is her answer to them.
+        if (ctx?.playerTurn === true || answersPlayer()) {
+          arm(String(args?.player || lastLine?.who || obs?.player?.name || 'the player'))
+        }
         return
       }
-      if (name === 'unfollow') { asked = null; return }
+      if (name === 'unfollow') { clear(); return }
       // The player sent her somewhere else on their own turn: they let her go.
       if (ctx?.playerTurn === true && asked) {
         const dest = destinationOf(name, args)
         const theirs = playerMapOf(obs)
-        if (dest && theirs && !sameMap(dest, theirs)) asked = null
+        if (dest && theirs && !sameMap(dest, theirs)) clear()
       }
     },
+    /**
+     * The player said something to her (a chat line from a player, not a
+     * sibling companion). Only the time and the speaker are kept.
+     * @param {string|null} [who]
+     */
+    notePlayerLine(who = null) {
+      lastLine = { at: now(), who: who ? String(who) : null }
+    },
     askedBy,
-    reset() { asked = null },
+    reset() { clear(); lastLine = null },
   }
 }

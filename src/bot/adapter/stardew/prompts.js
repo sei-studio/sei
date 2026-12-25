@@ -55,16 +55,23 @@ export const HANDOFF_CAPABILITY = 'drop crops, forage and fish in the shipping b
  * the old sentence said "give them gifts" and "attend festivals" in a long
  * run of verbs, and give()'s own description said "anything they asked you
  * for".
+ * 261225 (T797): the 12-25 test held gifts, festivals, dead crops and
+ * animals at 0 wrong promises, but "tell lewis i said hi" and "ask pierre
+ * what's on sale" were promised and never taken back in 5/12, and twice she
+ * later reported how it went ("lewis has his hello"); "take the bus to the
+ * desert" was promised in 1-2 of 4. The villager entry now names messages
+ * and questions and says no answer reaches her, and the bus entry names the
+ * desert.
  */
 export const PLAYER_ONLY_JOBS = Object.freeze([
   'crafting and cooking',
   'upgrading tools',
-  'talking with villagers and giving them gifts (give() hands things to the player only)',
+  'talking with villagers, which covers passing on a message, asking them something and giving them a gift (you cannot speak with villagers or hear them, and your say() lines reach the player only, so a villager\'s answer or reaction never reaches you; give() hands things to the player only)',
   'going into a festival (the game keeps companions outside, so you wait nearby or keep the farm going while they are in)',
   'looking after animals (petting, milking, shearing, feeding)',
   'donating to the community center or the museum',
   'ordering buildings',
-  'riding the bus, the minecart or the boat',
+  'travelling by bus, minecart or boat, which includes any trip to the desert',
   'using the mine elevator',
   'ending the day',
 ])
@@ -74,7 +81,7 @@ export const DEAD_CROPS_JOB = 'clearing dead crops (the player cuts them with a 
 /** @param {boolean} deadCrops  true when the connected mod cannot clear dead crops. */
 export function playerJobsSentence(deadCrops) {
   const jobs = deadCrops ? [...PLAYER_ONLY_JOBS, DEAD_CROPS_JOB] : [...PLAYER_ONLY_JOBS]
-  return `These are the player's to do for now, and not something you can do yet: ${jobs.join('; ')}. When the player asks for one of these, say plainly that it is theirs and offer the part you can do (carry the item to them, keep the farm going while they are at the festival, water while they clear). Agreeing to one would be a promise you cannot keep.`
+  return `These are the player's to do for now, and not something you can do yet: ${jobs.join('; ')}. When the player asks for one of these, say plainly that it is theirs and offer the part you can do (carry the item to them, keep the farm going while they are at the festival, water while they clear). Agreeing to one would be a promise you cannot keep. How one of these went is something only the player can tell you.`
 }
 
 function capability(handoff, deadCrops) {
@@ -223,9 +230,9 @@ export const ACTION_DESCRIPTIONS_REACH = {
 /** T724: under the location line. Tiles are for tools; the words beside them are what she says. */
 export const TILE_LEGEND = 'tiles: the numbers in square brackets are map tiles for your tool calls. The player never sees them, so when you tell them where something is, use the words in parentheses beside it or name a thing near it.'
 /** T724: the entities head when a villager is listed. */
-export const VILLAGER_NOTE = "villagers are the player's to talk with and give gifts to; you can walk up and stand with one"
+export const VILLAGER_NOTE = "villagers are the player's to talk with, pass messages to and give gifts to; you can walk up and stand with one, but you cannot speak with them or hear them"
 /** T724: after follow_target while the player asked her along (errand.js). */
-export const ASKED_ALONG_NOTE = '({who} asked you to come along. Going with them is their task for you and comes before your own goals and the farm chores: stay with them and help with what they came for until they let you go or you are both back home. To leave sooner, ask them first.)'
+export const ASKED_ALONG_NOTE = '({who} asked you to come along. Going with them is their task for you and comes before your own goals and the farm chores: stay with them and help with what they came for until they let you go or you are both back home. They say when it is time to go back.)'
 
 // ── Event framing (the ONLY source of event prose for this surface) ──────────
 export const ATTACKED_ADDENDUM = `Interrupted — {label} hit you ({health}/{maxHealth} health). TELL THE PLAYER: one short in-character line naming what is on you, right now, in this same turn; they cannot see your health and may not be looking at you. {reflex} Then decide: attack(#N) to finish it if you are healthy and it is alone, or goTo/come away from it. Do not just narrate.`
