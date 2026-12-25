@@ -504,7 +504,10 @@ describe('the length rule on every look (261008)', () => {
     const start = tickNote({ ...base, kind: 'start' });
     expect(start.endsWith(`Do not mention this note. ${SEEN_NOTE_REMINDER} ${START_LENGTH_REMINDER}]`)).toBe(true);
     // 261220: the hello carries a reaction and an easy question, still short.
-    expect(START_LENGTH_REMINDER).toMatch(/a few words of reaction and a short question/);
+    // 261225 (T793): no fixed "words of reaction" shape (26/28 openers began
+    // with the same exclamation); the hello is in the character's own words.
+    expect(START_LENGTH_REMINDER).toMatch(/two short sentences at most, under fifteen words/);
+    expect(start).toContain('Talk to them the way your character talks to a friend, in their own words');
     expect(START_LENGTH_REMINDER).not.toMatch(/[—–;]/);
     // 261009: "under twenty words" left Haiku 5.5 at a median of 30. The
     // reason (spoken over their game) plus a low number is what moved it.
@@ -546,8 +549,13 @@ describe('Haiku 5.5 tuning (261010)', () => {
   const base = { secondsSinceLastLine: 30, sourceName: 'Game' } as const;
 
   it('asks for one short sentence and a varied opener', () => {
-    expect(BACKSEAT_CONTRACT).toContain('one short sentence about one thing, about twelve words at most');
-    expect(BACKSEAT_CONTRACT).toContain('not two thoughts joined with a comma');
+    // 261225 (T793): the length inside one short sentence is the character's,
+    // so the card's own line length is not overruled by one fixed number.
+    expect(BACKSEAT_CONTRACT).toContain('A line is about one thing, at most one short sentence,');
+    expect(BACKSEAT_CONTRACT).not.toContain('about twelve words at most');
+    expect(BACKSEAT_CONTRACT).toContain('Your character prompt sets your voice here as everywhere');
+    expect(BACKSEAT_CONTRACT).toContain('never two thoughts joined with a comma');
+    expect(LINE_LENGTH_REMINDER).toContain('How long it is within that comes from your character');
     expect(BACKSEAT_CONTRACT).toContain('no filler word, exclamation or lead-in');
     expect(LINE_LENGTH_REMINDER).toContain('not the way your last line started');
   });
@@ -571,7 +579,7 @@ describe('Haiku 5.5 tuning (261010)', () => {
     expect(n).toContain('This look always gets a line');
     expect(n).toContain('This line is your hello');
     // 261220: it shows she sees their screen and gives them one easy thing to answer.
-    expect(n).toContain('one specific thing on the screen that you can clearly make out');
+    expect(n).toContain('one specific thing you can clearly make out on it');
     expect(n).toContain('one light question');
     expect(n).toContain('Ask only one thing');
     expect(n).not.toMatch(/[—–]/);
@@ -727,13 +735,14 @@ describe('heard a few seconds late (261010)', () => {
   it('keeps most lines statements and leads with her take, not the screen', () => {
     expect(BACKSEAT_CONTRACT).toContain('Most of your lines are one of those and do not ask anything.');
     expect(BACKSEAT_CONTRACT).toContain('Do not start a line by saying where they are or what they are doing');
-    // The example pairs come from games outside the replay set: lines from
-    // the replay footage itself were copied nearly word for word (261010).
-    expect(BACKSEAT_CONTRACT).toContain('each from a different game');
-    expect(BACKSEAT_CONTRACT).toContain('Do not reuse their words or their endings');
+    // 261225 (T793): the example pairs are gone again. Every character took
+    // up their one quippy voice (shared stock phrases across four characters
+    // in the 12-24 nightly), the same thing the 260806 removal recorded.
+    expect(BACKSEAT_CONTRACT).not.toContain('Here are a few pairs');
+    expect(BACKSEAT_CONTRACT).toContain('let the thing come up inside it, said in your own voice');
     expect(BACKSEAT_CONTRACT).not.toMatch(/[—–]/);
     expect(LINE_LENGTH_REMINDER).toContain('not any number, label or counter');
-    expect(LINE_LENGTH_REMINDER).toContain('A sound like wait or ooh in front of a description is still a description.');
+    expect(LINE_LENGTH_REMINDER).toContain('with no filler word or lead-in in front');
     expect(
       tickNote({ secondsSinceLastLine: 30, sourceName: 'Game', kind: 'jolt', joltReason: 'color' }),
     ).toContain('say what you think of where they are instead');

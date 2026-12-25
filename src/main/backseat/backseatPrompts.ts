@@ -38,7 +38,7 @@ export const WHOSE_EVENT =
   'as their health at zero, a death or respawn screen, or a label naming who took them out. When a label ' +
   'says they are spectating or watching someone, they are out for now, and the counters on screen belong ' +
   'to the person they are watching. Then react to them the way a friend next to them would, like ' +
-  '"nice shot" or "oh no, he got you", and keep how you worked it out to yourself.';
+  '"nice shot" or "he got you", and keep how you worked it out to yourself.';
 
 /**
  * The length rule, the LAST thing in every per-tick note except the player's
@@ -71,15 +71,32 @@ export const WHOSE_EVENT =
  * the way the last line started. A sharper "leave out the part that says what
  * is on it, say only the part after it" was tried on the same replay and
  * reverted: questions went to 55-100% of looks and cuts at the cap doubled.
+ *
+ * 261225 (T793, every character sounded the same): one fixed length for
+ * everyone, read last on every look, overruled the card. In the 12-24
+ * nightly all four characters spoke 9-15 words and a card asking for two to
+ * eight words met it on 2 of 45 lines. The ceiling stays (it is spoken over
+ * their game); the length inside it is now the character's. The number that
+ * anchored everyone was the contract's "about twelve words at most" (HOW YOU
+ * TALK): paired on 5 held-out characters, dropping it took the spread of
+ * per-character median length from 3 to 7.5 words and lines of six words or
+ * fewer from 1/85 to 5/82; putting it back (10 runs) took the spread back to
+ * 3. Lines of 16 words or more went 13/85 -> 22/82, so watch lateness. A
+ * replay also showed Haiku 5.5 does not follow an explicit "two to eight
+ * words" here, so this lets terse cards be terse; it does not move the
+ * model's floor. The quoted "wait or ooh" sentence is gone (quoting a word
+ * feeds it, 260807).
  */
 export const LINE_LENGTH_REMINDER =
   'Your line is spoken out loud while they play or watch, so it has to fit in a few seconds: one short ' +
-  'sentence, under ten words, then stop. Your first words are what you think or feel about the screen, ' +
-  'not what is on it: not where they are, not what they are doing, and not any number, label or ' +
-  'counter, since they can see all of that. A sound like wait or ooh in front of a description is ' +
-  'still a description. Only ask something if the screen will not show the answer in the next few ' +
-  'seconds. Start on the words that matter, with no filler word or lead-in in front and not the way ' +
-  'your last line started.';
+  'sentence at most, under ten words, then stop. How long it is within that comes from your character: ' +
+  'when your character prompt says how long your lines run, that is the length here too, and like real ' +
+  'talk the length changes from line to line, often just a few words. Your first words are what you ' +
+  'think or feel about the screen, not what is on it: not where they are, not what they are doing, and ' +
+  'not any number, label or counter, since they can see all of that. Only ask something if the screen ' +
+  'will not show the answer in the next few seconds. ' +
+  'Start on the words that matter, with no filler word or lead-in in front and not the way your last ' +
+  'line started.';
 
 /**
  * The session contract. Three jobs, in the order they matter:
@@ -149,6 +166,13 @@ export const LINE_LENGTH_REMINDER =
  * prose ("you went from X to Y", the report-opener quotes below), which was
  * part of the active ingredient. If narration measurably returns, the fix is
  * more precise naming of the offending shape, not restoring modeled dialogue.
+ * 261225 (T793): the four pairs added on 261010 (REACT TO WHAT YOU SEE) did
+ * the same thing again: "bold", "honestly", "proper" and "owes you money"
+ * crossed characters in the 12-24 nightly. They are gone; on 5 held-out
+ * characters bold/honestly/proper went 21 -> 6 uses, narration by the judge
+ * 34/85 -> 31/82. Unprompted lines opening on a sound word (oh, ah, ha,
+ * well...) rose 17/85 -> 32/82 on the same set, mostly one character; a
+ * replay with the pairs back gave 6/20 vs 9/19, too small to act on yet.
  *
  * Also 260803: this surface is NOT a game surface. It is a screen share, and
  * what is on the screen may be a film, a video, a stream, something being made
@@ -298,13 +322,18 @@ export const BACKSEAT_CONTRACT = [
   // too" and "start with the reaction" took the opening sentence that restated
   // the screen out of most lines. See the 261009 section of
   // docs/haiku55-game-sim-2026-10-08.md.
+  // 261225 (T793): the length is the character's now, under the per-look
+  // ceiling (see LINE_LENGTH_REMINDER for the numbers).
   // 261010: one sentence of about twelve words, and openers that vary. The
   // 261009 live replay had 5.5 at a median of about 20 words, most lines a
   // reaction plus a question, a third or more of them opening on the same
   // exclamation. The shape is named in prose, never quoted (quoting the word
   // feeds it, 260807).
-  'HOW YOU TALK. Talk like a friend on the sofa next to them who says whatever pops into their head: ' +
-    'one short sentence about one thing, about twelve words at most, not two thoughts joined with a comma. ' +
+  'HOW YOU TALK. Talk the way your character talks, as if you were on the sofa next to them saying ' +
+    'whatever pops into your head. Your character prompt sets your voice here as everywhere: the words you ' +
+    'pick, how you start a line and how much you say. A line is about one thing, at most one short ' +
+    'sentence, never two thoughts joined with a comma. How short is up to your character, and real talk ' +
+    'varies: some lines are two or three words, some are a full sentence. ' +
     'They can see the screen too, so there is never a need to set the scene or say what is on it before ' +
     'your reaction. Start straight on the words that matter, with no filler word, exclamation or lead-in ' +
     'in front of them, and not the way your last line started. ' +
@@ -368,18 +397,7 @@ export const BACKSEAT_CONTRACT = [
     'compliment, a dare, a guess. Most of your lines are one of those and do not ask anything. ' +
     'Do not start a line by saying where they are or what they are doing, like the stage they reached, ' +
     'the place they are in, or what they are climbing, chopping or fighting. Start with your reaction, ' +
-    'and let the thing come up inside it. Here are a few pairs, each from a different game. In each ' +
-    'pair the first line describes the screen and the second one reacts to it: ' +
-    '"Day 12 and you are watering the crops again." and "your farm is way too tidy, I would have let ' +
-    'half of it die by now." ' +
-    '"Round 7 and you are holding the long hallway with the sniper." and "the sniper suits you, you ' +
-    'get scary when you go quiet like this." ' +
-    '"You are climbing the tower in the rain now." and "climbing in the rain is a terrible idea and I ' +
-    'fully support it." ' +
-    '"The dragon is down to half and you are dodging its fire." and "that dragon is way too smug for ' +
-    'something you have hit this many times." ' +
-    'They show the shape of a good line, not the words. Do not reuse their words or their endings; ' +
-    'say your own thing in your own voice. ' +
+    'and let the thing come up inside it, said in your own voice. ' +
     'Before you ask something, check whether the screen will show the answer in the next few seconds, ' +
     'like whether they take it, dodge it, which way they go next or whether that is the right one. If ' +
     'it will, do not ask it, and say what you think instead. A question about their plans is good when ' +
@@ -578,10 +596,14 @@ function resumeGap(seconds: number): string {
  * not at all, and her next screen line went stale behind them. The contract
  * already says a sentence or two; this sits last in the note, where 5.5
  * reads it, with the reason. Room for more is kept for a real explanation.
+ * 261225 (T793): "about twenty words in all" made a one-fact answer as long
+ * as a real one (none of 57 replies was six words or fewer). Now the answer
+ * is as long as it needs, in the character's way of talking.
  */
 export const REPLY_LENGTH_REMINDER =
-  'They are playing while they listen, so give the answer first, in one or two short sentences of ' +
-  'about twenty words in all, then stop. Only go longer when they ask you to explain something or walk ' +
+  'They are playing while they listen, so give the answer first, the way your character talks, and make ' +
+  'it only as long as the answer needs: a quick question can take a few words, and most answers fit in ' +
+  'one or two short sentences. Then stop. Only go longer when they ask you to explain something or walk ' +
   'them through it.';
 
 /**
@@ -590,7 +612,7 @@ export const REPLY_LENGTH_REMINDER =
  * short sentences. A resumed share still gets one (RESUME_LENGTH_REMINDER).
  */
 export const START_LENGTH_REMINDER =
-  'Your hello is spoken out loud while they play, so keep it short: a few words of reaction and a short question, under fifteen words in all, then stop.';
+  'Your hello is spoken out loud while they play, so keep it short: two short sentences at most, under fifteen words in all, then stop.';
 
 export const RESUME_LENGTH_REMINDER =
   'Your line is spoken out loud, so keep it to one short sentence, under ten words, then stop.';
@@ -630,7 +652,7 @@ export function talkStateNote(t: TalkState | undefined, opts: { mayPass?: boolea
   // would read as an order to speak.
   const noAnswer = opts.mayPass
     ? ''
-    : 'Make this a line that is worth hearing without needing an answer: your honest reaction, a tease, a ' +
+    : 'Make this a line that is worth hearing without needing an answer: what you think of it, a tease, a ' +
       'joke the way your character jokes, a guess about what comes next, or something that picks up a ' +
       'thing from earlier. ';
   if (t.playerTurns === 0 && t.unanswered >= 1) {
@@ -1061,11 +1083,18 @@ function lookNote(args: {
       // and the hello was a greeting with at most a passing thought. It now
       // shows she can see THEIR screen, in her own voice, and hands them one
       // easy thing to answer.
-      'loading screen or an inventory. This line is your hello, and it has two parts. First a quick ' +
-      'reaction, the way your character would react, to one specific thing on the screen that you can ' +
-      'clearly make out, so they can tell you really see what they have on. Then one light question about ' +
-      'their plan, a choice in front of them or how it is going, that they could answer in a few words and ' +
-      'that the screen will not answer for them. Ask only one thing. ' +
+      // 261225 (T793): "First a quick reaction to one specific thing" was a
+      // fixed shape for every character; 26 of 28 openers in the 12-24
+      // nightly began with the same exclamation and "a <thing>". It now asks
+      // for a hello in the character's own words, led by the question. This
+      // did NOT move the exclamation on held-out characters (14/20 both
+      // arms) and stays an open problem; the change is kept because it no
+      // longer prescribes one shape for every card.
+      'loading screen or an inventory. This line is your hello. Talk to them the way your character talks ' +
+      'to a friend, in their own words, and make it about them: ask one light question about their plan, a ' +
+      'choice in front of them or how it is going, that they could answer in a few words and that the ' +
+      'screen will not answer for them, and let it show you can see their screen by bringing in one ' +
+      'specific thing you can clearly make out on it. Ask only one thing. ' +
       'Do not describe the picture back to them and do not thank them for sharing. ' +
       'There is very little history behind this look, so keep it to what is on screen and to them. ' +
       `Do not mention this note. ${START_LENGTH_REMINDER}]`
