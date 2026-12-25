@@ -18,6 +18,7 @@ import { MC_RANGE_VARS } from './mcVersions';
 import { PROVIDER_REGION_COPY, PROVIDER_REGION_FALLBACK_NAME, providerFromRegionMessage } from '@shared/providerRegion';
 import { BYOK_QUOTA_COPY, byokQuotaKindFromMessage, byokQuotaLine } from '@shared/byokQuota';
 import { errorMessageOf, stripIpcWrapper } from '@shared/ipcError';
+import { resetsDaily } from '@shared/freePlayReset';
 
 /**
  * Plain-English error copy. Verbatim from UI-SPEC §"Plain-English error copy".
@@ -85,6 +86,8 @@ export const ERROR_COPY: Record<ErrorClass, string> = {
   SKIN_FILE_INVALID: "That doesn't look like a Minecraft skin PNG. Skins must be 64×64 pixels.",
   SKIN_SERVER_PORT_TAKEN: "Sei couldn't reserve a local port for serving skins. Restart Sei and try again.",
   WIZARD_PERMISSION_DENIED: "Sei doesn't have permission to write to your Minecraft folder. Grant access and try again.",
+  // The 3-day wording (paid plans). Free accounts on daily windows get
+  // CLOUD_CREDITS_DEPLETED_DAILY through errorCopyText (261224).
   CLOUD_CREDITS_DEPLETED: "You've used your credits for now. They reset every 3 days. Upgrade or top up in Playtime, or switch to your own API key there.",
   DAILY_LIMIT_REACHED: "Too many requests right now. Wait a little and try again.",
   // 261207 (T643a): the persona moderation popup explains it; this is the
@@ -144,16 +147,28 @@ export const ERROR_COPY: Record<ErrorClass, string> = {
   SMAPI_ANTIVIRUS_SUSPECTED: "SMAPI was installed, but your antivirus most likely removed it. Allow StardewModdingAPI.exe in your antivirus, then run the setup again. In Windows Security: Virus & threat protection, Protection history, pick the item, then Allow on device.",
 };
 
+/** CLOUD_CREDITS_DEPLETED for an account whose allowance resets daily (261224: free). */
+export const CLOUD_CREDITS_DEPLETED_DAILY =
+  "You've used your credits for now. They reset every day. Upgrade or top up in Playtime, or switch to your own API key there.";
+
 /**
  * The translated copy for an error class, with every placeholder the table
  * uses filled in (today the Minecraft version range). Prefer this over a bare
  * `t(ERROR_COPY[cls])`, which would render `{recommended}` literally.
+ *
+ * `opts.periodDays` is the credits store's `period_days` (the account's current
+ * allowance window). 1 picks the daily wording of CLOUD_CREDITS_DEPLETED;
+ * anything else, or unknown, keeps the 3-day wording.
  */
 export function errorCopyText(
   cls: ErrorClass,
   tr: (en: string, params?: Record<string, string | number>) => string = t,
   message?: string,
+  opts?: { periodDays?: number | null },
 ): string {
+  if (cls === 'CLOUD_CREDITS_DEPLETED' && resetsDaily(opts?.periodDays)) {
+    return tr(CLOUD_CREDITS_DEPLETED_DAILY);
+  }
   if (cls === 'PROVIDER_REGION_UNSUPPORTED') {
     const name = providerFromRegionMessage(message) ?? PROVIDER_REGION_FALLBACK_NAME;
     return tr(PROVIDER_REGION_COPY, { provider: name === PROVIDER_REGION_FALLBACK_NAME ? tr(name) : name });

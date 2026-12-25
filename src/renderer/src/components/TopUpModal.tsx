@@ -21,6 +21,7 @@
 import React from 'react';
 import { useT } from '../lib/i18n';
 import { useCreditsStore } from '../lib/stores/useCreditsStore';
+import { resetsDaily } from '@shared/freePlayReset';
 import { Button } from './Button';
 import { ModalShell, ModalFooter } from './ModalShell';
 import { PlanButton } from './PlanButton';
@@ -41,6 +42,7 @@ export function TopUpModal({ onClose, onProceed }: TopUpModalProps): React.React
   const t = useT();
   const checkoutStatus = useCreditsStore((s) => s.checkoutStatus);
   const packages = useCreditsStore((s) => s.topUpPackages);
+  const periodDays = useCreditsStore((s) => s.period_days);
   const busy = checkoutStatus !== 'idle';
 
   const handleBuy = (kind: string): void => {
@@ -54,9 +56,14 @@ export function TopUpModal({ onClose, onProceed }: TopUpModalProps): React.React
     // from there. ESC and the footer button dismiss it.
     <ModalShell title={t('Buy extra credits')} width={440} tier="stacked" onClose={onClose}>
       <p className={styles.body}>
-        {t(
-          "Extra credits do not expire and do not reset. Your companions use your plan's 3-day allowance first, then these.",
-        )}
+        {/* 261224: free accounts on daily windows read "daily allowance". */}
+        {resetsDaily(periodDays)
+          ? t(
+              "Extra credits do not expire and do not reset. Your companions use your plan's daily allowance first, then these.",
+            )
+          : t(
+              "Extra credits do not expire and do not reset. Your companions use your plan's 3-day allowance first, then these.",
+            )}
       </p>
 
       <div className={styles.packs}>

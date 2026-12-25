@@ -23,7 +23,9 @@ if (import.meta.env.DEV && w && w.sei == null && new URLSearchParams(w.location.
   const chatMode = (params.get('dashshot') ?? '').startsWith('chat');
   // ?dashshot=creditwall (260926): the credit wall surfaces (usage-limit
   // popup, Credits screen callout, Draw! paused card, free-play-back banner)
-  // over a fixture plan snapshot that is at the wall with the reset 3 days out.
+  // over a fixture plan snapshot that is at the wall with the reset 3 days out
+  // (no period_days, so the copy reads as a 3-day window; free accounts on
+  // daily windows since 261224 see "tomorrow at <time>" instead).
   // Add &lang=zh for the Chinese copy.
   const creditWallMode = (params.get('dashshot') ?? '') === 'creditwall' || (params.get('dashshot') ?? '') === 'mcprofile';
   // ?dashshot=roblox (260929): the backseat game tile flow. The lookups call

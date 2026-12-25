@@ -32,6 +32,8 @@ import {
 } from '../../shared/chatAttachments';
 import { classifyUsageLimit, raiseUsageLimitPopup } from './usageLimit';
 import { personaCloudAllowed } from '../cloud/personaModeration';
+import { lastAllowancePeriodDays } from '../cloud/allowanceWindow';
+import { resetsDaily } from '../../shared/freePlayReset';
 import type { PersonaSurface } from '../../shared/personaModeration';
 import {
   buildSystemBlocks,
@@ -2542,7 +2544,11 @@ function blockedReason(errorClass: string): string {
     case 'INVALID_API_KEY':
       return 'no working API key is saved; the player needs to add one in Settings';
     case 'CLOUD_CREDITS_DEPLETED':
-      return 'the playtime credits are used up until the next reset (they reset every 3 days)';
+      // 261224: free accounts on daily windows reset every day, paid plans
+      // every 3 days (period_days from the last my_plan read; unknown = 3).
+      return resetsDaily(lastAllowancePeriodDays())
+        ? 'the playtime credits are used up until the next reset (they reset every day)'
+        : 'the playtime credits are used up until the next reset (they reset every 3 days)';
     case 'DAILY_LIMIT_REACHED':
       return 'the daily play limit was reached';
     case 'OLLAMA_NOT_RUNNING':

@@ -261,6 +261,11 @@ interface CreditsState {
   over_limit: boolean;
   /** ISO timestamp the plan allowance rolls over. Empty before the first seed. */
   resets_at: string;
+  /**
+   * 261224: length of the current allowance window in days (1 = free daily
+   * windows, 3 = paid / before the switch). null = unknown, read as 3 days.
+   */
+  period_days: number | null;
   /** The non-expiring top up bucket, in credits. Both 0 when never topped up. */
   extra_credits_used: number;
   extra_credits_total: number;
@@ -430,6 +435,7 @@ const INITIAL: Omit<CreditsState, 'unsubStatus' | 'unsubHardStop' | 'unsubFocus'
   usage_pct: 0,
   over_limit: false,
   resets_at: '',
+  period_days: null,
   extra_credits_used: 0,
   extra_credits_total: 0,
   renews_at: null,
@@ -460,6 +466,7 @@ function fromStatus(status: CreditsStatus): Partial<CreditsState> {
     usage_pct: status.usage_pct,
     over_limit: status.over_limit,
     resets_at: status.resets_at,
+    period_days: status.period_days ?? null,
     extra_credits_used: status.extra_credits_used,
     extra_credits_total: status.extra_credits_total,
     renews_at: status.renews_at,

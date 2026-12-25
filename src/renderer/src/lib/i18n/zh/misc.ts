@@ -59,6 +59,8 @@ export const ZH_MISC: Record<string, string> = {
     '无法下载这个游戏所需的文件。请检查网络连接，然后再次点击「一起玩」。',
   "You've used your credits for now. They reset every 3 days. Upgrade or top up in Playtime, or switch to your own API key there.":
     "当前额度已用完，额度每3天重置一次。你可以在「游玩时长」中升级或充值，或在那里切换为自己的 API 密钥。",
+  "You've used your credits for now. They reset every day. Upgrade or top up in Playtime, or switch to your own API key there.":
+    "当前额度已用完，额度每天重置一次。你可以在「游玩时长」中升级或充值，或在那里切换为自己的 API 密钥。",
   'Too many requests right now. Wait a little and try again.': '当前请求过多。请稍等片刻再试。',
   "Sei can't reach Ollama. Start the Ollama app, check the Ollama address in Settings, then press Launch again.":
     'Sei 连接不到 Ollama。请启动 Ollama 应用，并在设置中检查 Ollama 地址，然后再次点击启动。',

@@ -2087,7 +2087,11 @@ export interface CreditsStatus {
   usage_pct: number;
   /** Allowance exhausted AND no extra credits left. Drives the hard stop. */
   over_limit: boolean;
-  /** ISO timestamp the plan allowance rolls over (every 3 days since 261218; 7 before). */
+  /**
+   * ISO timestamp the plan allowance rolls over: the end of the current window
+   * (3 days for paid plans since 261218, 7 before; 1 day for free accounts once
+   * their daily windows are live, 261224).
+   */
   resets_at: string;
   /** Top up bucket, in credits (not µ$). Both 0 when never topped up. */
   extra_credits_used: number;
@@ -2114,6 +2118,13 @@ export interface CreditsStatus {
    */
   allowance_micro?: number;
   allowance_used_micro?: number;
+  /**
+   * 261224: length of the current allowance window in days (my_plan.period_days):
+   * 1 for free accounts on daily windows, 3 otherwise. Drives the "resets every
+   * day / every 3 days" copy (resetsDaily in shared/freePlayReset). Absent when
+   * signed out or when the view predates the column, which reads as 3 days.
+   */
+  period_days?: number;
   /**
    * Whether the once-per-account feedback reward is still claimable, read from
    * `usage_periods.feedback_reset_at` (null there = unclaimed). `null` here

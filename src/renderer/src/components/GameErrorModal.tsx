@@ -14,6 +14,7 @@ import { Button } from './Button';
 import { ModalShell, ModalFooter } from './ModalShell';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { useDataStore } from '../lib/stores/useDataStore';
+import { useCreditsStore } from '../lib/stores/useCreditsStore';
 import { attemptSummon } from '../lib/summonFlow';
 import { botGameName } from '../lib/gameLaunch';
 import { ERROR_COPY, errorCopyText, userFacingDetail, userFacingError } from '../lib/errors';
@@ -32,7 +33,8 @@ export function GameErrorModal({ game, characterId, error, message }: GameErrorM
   const rawName = useDataStore((s) => s.characters.find((c) => c.id === characterId)?.name ?? null);
   const name = rawName ?? t('Your companion');
   const gameName = botGameName(game);
-  const copy = ERROR_COPY[error] ? errorCopyText(error, t, message) : userFacingError(message);
+  const periodDays = useCreditsStore((s) => s.period_days);
+  const copy = ERROR_COPY[error] ? errorCopyText(error, t, message, { periodDays }) : userFacingError(message);
   // The bot's own line under the copy, only when it reads as a sentence for
   // people (a socket error or stack is dropped, 261119).
   const hint = userFacingDetail((message ?? '').replace(/^[A-Z][A-Z0-9_]+:\s*/, ''));

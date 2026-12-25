@@ -42,6 +42,7 @@
 
 import React from 'react';
 import { useDataStore } from '../../lib/stores/useDataStore';
+import { useCreditsStore } from '../../lib/stores/useCreditsStore';
 import { attemptSummon, stopSummonNow } from '../../lib/summonFlow';
 import { requestGameLaunch } from '../../lib/gameLaunch';
 import { errorCopyText } from '../../lib/errors';
@@ -155,7 +156,9 @@ export function McLaunchPanel({ characterId }: McLaunchPanelProps): React.ReactE
   // "Start Minecraft" shortcut and the one open-to-LAN line in the meantime.
   const waiting = isWaitingForWorld(summon);
   const resetLine = useResetLine();
-  const failCopy = summon?.kind === 'error' ? errorCopyText(summon.error, t, summon.message) : null;
+  const periodDays = useCreditsStore((s) => s.period_days);
+  const failCopy =
+    summon?.kind === 'error' ? errorCopyText(summon.error, t, summon.message, { periodDays }) : null;
   // 260926: the pre-flight credit gate's refusal also says when free play
   // comes back (the same line as the usage-limit popup).
   const failReason =

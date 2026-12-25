@@ -10,7 +10,8 @@
  * play again" is always on screen.
  *
  * The timestamp is `CreditsStatus.resets_at`, which the `my_plan` view already
- * derives server-side (end of the current period: 3 days since 261218). It is '' when unknown (signed
+ * derives server-side (end of the current window: 3 days for paid plans, 1 day
+ * for free once the daily windows are live). It is '' when unknown (signed
  * out, a brand-new account with no usage row yet, a failed read), and then
  * every helper here returns null so callers simply omit the line.
  *
@@ -27,6 +28,18 @@ export type ResetLang = UiLanguage;
 export type ResetPlan = 'free' | 'quest' | 'party';
 
 const DAY_MS = 86_400_000;
+
+/**
+ * Whether the account's plan allowance resets every day (261224: free accounts,
+ * once their daily windows are live) rather than every 3 days (paid plans, and
+ * free accounts until their first daily window). `periodDays` is
+ * `CreditsStatus.period_days` (my_plan.period_days, the length of the current
+ * window). Unknown (an older server, signed out, a failed read) reads as the
+ * 3-day schedule, which is what every plan had before the change.
+ */
+export function resetsDaily(periodDays: number | null | undefined): boolean {
+  return periodDays === 1;
+}
 
 /**
  * Calendar days from `nowMs` to `resetsAt` in local time (0 = later today,
@@ -76,7 +89,7 @@ function formatResetTime(atMs: number, lang: ResetLang): string {
  * nothing about it is free.
  *
  *   en: Free play resets in 3 days (Tuesday, Sep 30).
- *       Free play resets tomorrow (Saturday, Sep 27).
+ *       Free play resets tomorrow at 9:30 PM.
  *       Free play resets today at 9:30 PM.
  *   zh: 免费游玩将在3天后重置（9月30日星期二）。
  */
@@ -92,8 +105,8 @@ export function formatResetLine(
   if (lang === 'zh') {
     const subject = free ? '免费游玩' : '你的额度';
     if (c.days === 0) return `${subject}将在今天${formatResetTime(c.atMs, lang)}重置。`;
+    if (c.days === 1) return `${subject}将在明天${formatResetTime(c.atMs, lang)}重置。`;
     const date = formatResetDate(c.atMs, lang);
-    if (c.days === 1) return `${subject}将在明天重置（${date}）。`;
     return `${subject}将在${c.days}天后重置（${date}）。`;
   }
   if (lang !== 'en') {
@@ -101,14 +114,18 @@ export function formatResetLine(
     if (c.days === 0) {
       return formatMessage(free ? copy.freeToday : copy.allowanceToday, { time: formatResetTime(c.atMs, lang) }, lang);
     }
+    if (c.days === 1) {
+      return formatMessage(free ? copy.freeTomorrow : copy.allowanceTomorrow, { time: formatResetTime(c.atMs, lang) }, lang);
+    }
     const date = formatResetDate(c.atMs, lang);
-    if (c.days === 1) return formatMessage(free ? copy.freeTomorrow : copy.allowanceTomorrow, { date }, lang);
     return formatMessage(free ? copy.freeDays : copy.allowanceDays, { n: c.days, date }, lang);
   }
   const subject = free ? 'Free play' : 'Your allowance';
   if (c.days === 0) return `${subject} resets today at ${formatResetTime(c.atMs, lang)}.`;
+  // 261224: with daily free windows "tomorrow" is the common case, and the
+  // time says more than the date does.
+  if (c.days === 1) return `${subject} resets tomorrow at ${formatResetTime(c.atMs, lang)}.`;
   const date = formatResetDate(c.atMs, lang);
-  if (c.days === 1) return `${subject} resets tomorrow (${date}).`;
   return `${subject} resets in ${c.days} days (${date}).`;
 }
 
