@@ -233,6 +233,8 @@ export const TILE_LEGEND = 'tiles: the numbers in square brackets are map tiles 
 export const VILLAGER_NOTE = "villagers are the player's to talk with, pass messages to and give gifts to; you can walk up and stand with one, but you cannot speak with them or hear them"
 /** T724: after follow_target while the player asked her along (errand.js). */
 export const ASKED_ALONG_NOTE = '({who} asked you to come along. Going with them is their task for you and comes before your own goals and the farm chores: stay with them and help with what they came for until they let you go or you are both back home. Bring up going home at most once; after that the timing is theirs.)'
+/** T797: the same note for a hold armed only by timing (a follow on her own turn soon after the player spoke): no invitation is claimed. */
+export const OUT_WITH_NOTE = '(You are out with {who}, following them. While you are out together, staying with them comes before your own goals and the farm chores; the farm work waits until you are both back home. Bring up going home at most once; after that the timing is theirs.)'
 
 // ── Event framing (the ONLY source of event prose for this surface) ──────────
 export const ATTACKED_ADDENDUM = `Interrupted — {label} hit you ({health}/{maxHealth} health). TELL THE PLAYER: one short in-character line naming what is on you, right now, in this same turn; they cannot see your health and may not be looking at you. {reflex} Then decide: attack(#N) to finish it if you are healthy and it is alone, or goTo/come away from it. Do not just narrate.`

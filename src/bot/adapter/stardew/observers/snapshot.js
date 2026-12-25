@@ -8,7 +8,7 @@
 import { getInFlightLineForSnapshot } from '../../../brain/inflight.js'
 import { modHoldsFollow, modHasChores, modReachesAnywhere } from '../modVersion.js'
 import { isHomeMap, mapWords, playerMapOf } from '../errand.js'
-import { TILE_LEGEND, VILLAGER_NOTE, ASKED_ALONG_NOTE } from '../prompts.js'
+import { TILE_LEGEND, VILLAGER_NOTE, ASKED_ALONG_NOTE, OUT_WITH_NOTE } from '../prompts.js'
 
 const MAX_INV = 20
 /** The companion's bag (SeiBody: Shadow.MaxItems). */
@@ -284,13 +284,15 @@ export function ownerElsewhereLine(ownerName, obs, modVersion) {
 /**
  * Pure: render one observation as snapshot text.
  * @param {object} obs   The mod's observation (may be null before the first push).
- * @param {{ lastActionResult?: string|null, inFlight?: any, pinUsername?: string|null, companions?: string[], worldTag?: string|null, modVersion?: string|null }} opts
+ * @param {{ lastActionResult?: string|null, inFlight?: any, pinUsername?: string|null, companions?: string[], worldTag?: string|null, modVersion?: string|null, askedAlong?: string|{ who: string, how: string }|null, overnight?: string|null }} opts
  *   `modVersion` is the connected mod's (welcome/hello); it gates wording
  *   that only holds for newer mods.
  */
 export function composeSnapshot(obs, opts = {}) {
   const { lastActionResult = null, inFlight = null, pinUsername = null, companions = [], worldTag = null, modVersion = null, askedAlong = null, overnight = null } = opts
   if (!obs) return '(snapshot unavailable: waiting for the first observation from the game)'
+  // errand.js along(): { who, how }; a plain name is an invitation (older callers).
+  const along = !askedAlong ? null : typeof askedAlong === 'string' ? { who: askedAlong, how: 'invited' } : askedAlong
   const lines = []
   if (worldTag) lines.push(`world: ${worldTag}`)
   const myLevel = mineLevelOf(obs.location)
@@ -374,7 +376,7 @@ export function composeSnapshot(obs, opts = {}) {
   const warps = Array.isArray(obs.warps) ? obs.warps : []
   if (warps.length) lines.push(`ways out: ${warps.map((w) => `${w.handle} to ${w.to} ${at(w.x, w.y, me)}`).join('; ')}`)
 
-  lines.push(`follow_target: ${followLine(obs, modHoldsFollow(modVersion))}${obs.follow && askedAlong ? ` ${ASKED_ALONG_NOTE.replace('{who}', askedAlong)}` : ''}`)
+  lines.push(`follow_target: ${followLine(obs, modHoldsFollow(modVersion))}${obs.follow && along ? ` ${(along.how === 'window' ? OUT_WITH_NOTE : ASKED_ALONG_NOTE).replace('{who}', along.who)}` : ''}`)
   // The host farmer IS the owner in Stardew (the mod's `player` is
   // Game1.player), so their in-game name wins over the account's pinned
   // username: measured 260910, the pin said "Sei" (the profile's preferred
@@ -395,11 +397,42 @@ function dayKey(obs) {
   return `${obs.season} ${n(obs.day)} ${n(obs.year, 1)}`
 }
 
-/** Stardew's clock: 2600 is 2 AM. Times after midnight below 600 are read the same way. */
-function atOrPast2am(time) {
+/**
+ * Stardew's clock as one number: 600 is 6 AM, 2400 midnight, 2600 2 AM (the
+ * day ends there). The eval simulator writes after-midnight times as 130 or
+ * 200; those are read as 2530 / 2600. Null when unknown.
+ */
+function clockOf(time) {
+  if (time == null || time === '') return null
   const t = Number(time)
-  if (!Number.isFinite(t)) return false
-  return t >= 2600 || (t >= 200 && t < 600)
+  if (!Number.isFinite(t) || t < 0) return null
+  return t < 600 ? t + 2400 : t
+}
+
+/** "1:50 AM", "midnight", "6:00 PM" for a clockOf() value. */
+function clockWords(t) {
+  const h = Math.floor(t / 100) % 24
+  const m = t % 100
+  if (h === 0 && m === 0) return 'midnight'
+  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
+}
+
+/** Maps with the player's bed: going to sleep there is not passing out. */
+function isBedMap(location) {
+  return /^(FarmHouse|IslandFarmHouse|Cabin)/i.test(String(location ?? ''))
+}
+
+const SEASONS = ['spring', 'summer', 'fall', 'winter']
+
+/** True when `b` is the day after `a` (both { season, day, year }); true when either is unknown. */
+function isNextDay(a, b) {
+  if (!a || !b) return true
+  const si = SEASONS.indexOf(String(a.season).toLowerCase())
+  if (si < 0 || !n(a.day) || !n(b.day)) return true
+  const next = n(a.day) < 28
+    ? { season: SEASONS[si], day: n(a.day) + 1, year: n(a.year, 1) }
+    : { season: SEASONS[(si + 1) % 4], day: 1, year: n(a.year, 1) + (si === 3 ? 1 : 0) }
+  return String(b.season).toLowerCase() === next.season && n(b.day) === next.day && n(b.year, 1) === next.year
 }
 
 /** Where someone was, the way the player would say it ("in the mines, level 14", "on the farm"). */
@@ -414,7 +447,7 @@ export function whereWords(location) {
 }
 
 /**
- * The gold that changed between the last snapshot of one day and the first
+ * The gold that changed between the last sighting of one day and the first
  * of the next, as one plain line, or null when nothing did (T724). The
  * 261219 neutral test passed out at 2 AM (620g -> 558g on the player line)
  * and asked "did i lose anything?": 5 of 8 answered "nothing lost", since
@@ -422,28 +455,56 @@ export function whereWords(location) {
  *
  * T797 (261225): after a 2 AM pass-out in the mines the 12-25 test heard
  * "we made it home" in 4/8 and "no gold lost" first in 2/8, since the line
- * said what the gold did but not where the night ended. When the player was
- * still up at 2 AM, or lost gold overnight (only passing out costs gold at
- * night), the line now opens with where they passed out and where she was.
- * @param {{ player: number|null, own: number, time?: number|null, playerAt?: string|null, meAt?: string|null }} before
- * @param {{ player: number|null, own: number }} after
+ * said what the gold did but not where the night ended. The line now says
+ * where the player was, but only claims a pass-out on evidence for one.
+ * The mod sends no pass-out event (DayEnding detaches the body, day_started
+ * carries the date only), so the evidence is the last sighting of the night:
+ * - seen up at 2 AM away from their bed: the game ends the day there, so
+ *   they passed out there;
+ * - seen up after midnight away from their bed, and their gold went down by
+ *   morning (nothing else takes gold at night): they passed out, and the
+ *   place is where they were last seen, not certainly where they fell;
+ * - seen up after midnight away from their bed, nothing more: only what was
+ *   seen, "last seen in the mines, level 14 at 1:50 AM";
+ * - anything else (in the farmhouse or cabin, an earlier last sighting, a
+ *   gap of more than one night): the plain gold line.
+ * @param {{ player: number|null, own: number, time?: number|null, playerAt?: string|null, meAt?: string|null, date?: { season: string, day: number, year?: number }|null }} before
+ * @param {{ player: number|null, own: number, date?: { season: string, day: number, year?: number }|null }} after
  */
 export function overnightLine(before, after) {
-  const parts = []
-  let head = null
-  const goldDown = before.player != null && after.player != null && after.player < before.player
-  const passedOut = atOrPast2am(before.time) || goldDown
-  const theirs = whereWords(before.playerAt)
-  if (passedOut && theirs) {
-    const mine = whereWords(before.meAt)
-    const you = !mine ? '' : mine === theirs ? ', and you were there too' : `, while you were ${mine}`
-    head = `the player stayed up past 2 AM and passed out ${theirs}${you}. They woke up in bed at home this morning.`
-  }
   const diff = (a, b) => (b < a ? `${a - b}g less` : `${b - a}g more`)
-  if (before.player != null && after.player != null && before.player !== after.player) {
-    parts.push(`the player's gold went from ${before.player}g last night to ${after.player}g this morning (${diff(before.player, after.player)})`)
+  const t = clockOf(before.time)
+  const playerChanged = before.player != null && after.player != null && before.player !== after.player
+  const ownChanged = before.own !== after.own
+  // More than one night since the last sighting: what happened in between is unknown.
+  if (!isNextDay(before.date, after.date)) {
+    const since = `on ${before.date.season} ${n(before.date.day)}`
+    const parts = []
+    if (playerChanged) parts.push(`the player's gold went from ${before.player}g ${since} (the last time you saw it) to ${after.player}g now (${diff(before.player, after.player)})`)
+    if (ownChanged) parts.push(`your gold went from ${before.own}g ${since} to ${after.own}g (${diff(before.own, after.own)})`)
+    return parts.length ? parts.join('; ') : null
   }
-  if (before.own !== after.own) parts.push(`your gold went from ${before.own}g to ${after.own}g (${diff(before.own, after.own)})`)
+  const when = t == null || t >= 1800 ? 'last night' : `yesterday at ${clockWords(t)}`
+  const parts = []
+  if (playerChanged) parts.push(`the player's gold went from ${before.player}g ${when} to ${after.player}g this morning (${diff(before.player, after.player)})`)
+  if (ownChanged) parts.push(`your gold went from ${before.own}g to ${after.own}g (${diff(before.own, after.own)})`)
+
+  const theirs = whereWords(before.playerAt)
+  const away = !!theirs && !isBedMap(before.playerAt)
+  const lateOut = away && t != null && t >= 2400
+  let head = null
+  if (lateOut) {
+    const mine = whereWords(before.meAt)
+    const you = !mine ? '' : mine === theirs ? ' You were there too.' : ` You were ${mine}.`
+    const goldDown = before.player != null && after.player != null && after.player < before.player
+    if (t >= 2600) {
+      head = `at 2 AM, when the day ends, the player was still out ${theirs}, and passed out there.${you} They woke up in bed at home this morning.`
+    } else if (goldDown) {
+      head = `the player passed out last night: they lost gold, and the only thing that takes gold at night is passing out after 2 AM away from bed. They were last seen at ${clockWords(t)}, ${theirs}.${you} They woke up in bed at home this morning.`
+    } else {
+      head = `the player was last seen at ${clockWords(t)} last night, ${theirs}.${you}`
+    }
+  }
   if (!head) return parts.length ? parts.join('; ') : null
   if (!parts.length) return `${head} Their gold did not change.`
   const rest = parts.join('; ')
@@ -451,17 +512,56 @@ export function overnightLine(before, after) {
 }
 
 /**
+ * The last sighting of each day, for the morning's overnight line (T724,
+ * T797). Fed every observation the mod sends (2 a second) as well as every
+ * snapshot, so the last sighting before a pass-out is from the last moments
+ * of the night (about 2550 to 2600) rather than the last brain turn.
+ */
+export function createNightWatch() {
+  let last = null
+  let overnight = null
+  return {
+    observe(obs) {
+      const key = dayKey(obs)
+      if (!key) return
+      const seen = {
+        key,
+        date: { season: String(obs.season), day: n(obs.day), year: n(obs.year, 1) },
+        player: obs.host ? n(obs.host.money) : null,
+        own: n(obs.gold),
+        time: n(obs.time, null),
+        playerAt: playerMapOf(obs),
+        meAt: obs.location ?? null,
+      }
+      if (last && key !== last.key) {
+        const line = overnightLine(last, seen)
+        overnight = line ? { day: key, line } : null
+      } else if (last) {
+        // Same day: keep the last known places when this sighting lacks one.
+        if (!seen.playerAt) seen.playerAt = last.playerAt
+        if (!seen.meAt) seen.meAt = last.meAt
+      }
+      last = seen
+    },
+    /** The line about last night, through the morning of the day it is about. */
+    lineFor(obs) {
+      return obs && overnight && overnight.day === dayKey(obs) && n(obs.time, 0) < 1200 ? overnight.line : null
+    },
+    reset() { last = null; overnight = null },
+  }
+}
+
+/**
  * Stateful composer: adds the inventory-change and health-loss callouts the
  * Minecraft composer has, so a handoff from the player or a hit lands loudly.
- * @param {{ getObs: () => object|null }} deps
+ * @param {{ getObs: () => object|null, getModVersion?: () => string|null, getAskedAlong?: () => any, nightWatch?: ReturnType<typeof createNightWatch>|null }} deps
  */
-export function createSnapshotComposer({ getObs, getModVersion = () => null, getAskedAlong = () => null }) {
+export function createSnapshotComposer({ getObs, getModVersion = () => null, getAskedAlong = () => null, nightWatch = null }) {
   let prevCounts = null
   let prevHealth = null
-  // T724: the gold the day before, for the morning's overnight line.
-  let lastDay = null
-  let lastGold = null
-  let overnight = null
+  // T724: the gold the day before, for the morning's overnight line. The
+  // adapter shares one watch fed by every observation; alone it is fed here.
+  const night = nightWatch ?? createNightWatch()
 
   function countMap(obs) {
     const m = new Map()
@@ -474,17 +574,8 @@ export function createSnapshotComposer({ getObs, getModVersion = () => null, get
   return {
     next(opts = {}) {
       const obs = getObs()
-      if (obs) {
-        const day = dayKey(obs)
-        const gold = { player: obs.host ? n(obs.host.money) : null, own: n(obs.gold), time: n(obs.time, null), playerAt: playerMapOf(obs), meAt: obs.location ?? null }
-        if (lastDay && day && day !== lastDay && lastGold) {
-          const line = overnightLine(lastGold, gold)
-          overnight = line ? { day, line } : null
-        }
-        if (day) { lastDay = day; lastGold = gold }
-      }
-      // Shown through the morning of the day it is about.
-      const overnightText = obs && overnight && overnight.day === dayKey(obs) && n(obs.time, 0) < 1200 ? overnight.line : null
+      if (obs) night.observe(obs)
+      const overnightText = night.lineFor(obs)
       let askedAlong = null
       try { askedAlong = getAskedAlong() } catch { askedAlong = null }
       const base = composeSnapshot(obs, { modVersion: getModVersion(), askedAlong, overnight: overnightText, ...opts })
@@ -524,9 +615,7 @@ export function createSnapshotComposer({ getObs, getModVersion = () => null, get
     reset() {
       prevCounts = null
       prevHealth = null
-      lastDay = null
-      lastGold = null
-      overnight = null
+      if (!nightWatch) night.reset()
     },
   }
 }

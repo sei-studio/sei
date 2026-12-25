@@ -99,11 +99,45 @@ describe('errand hold (pure)', () => {
     // Later, at the beach: her own trip home to ship is held.
     t += 100_000
     const beach = inShop({ location: 'Beach', locationKind: 'outdoors', player: { name: 'Mika', location: 'Beach', sameLocation: true } })
-    expect(h.check('ship', {}, OWN, beach)).toMatch(/^not started: Mika asked you to come along and is in Beach/)
+    // Armed by timing only: nothing says Mika asked, so nothing claims it.
+    const held = h.check('ship', {}, OWN, beach)
+    expect(held).toMatch(/^not started: you are out with Mika, who is in Beach, and this would take you to the farm on your own/)
+    expect(held).not.toMatch(/asked you|let you go/)
+    expect(h.check('unfollow', {}, OWN, beach)).toMatch(/^still following: you are out with Mika in Beach\./)
+    expect(h.check('unfollow', {}, OWN, beach)).not.toMatch(/asked you|let you go/)
+    expect(h.along(beach)).toEqual({ who: 'Mika', how: 'window' })
     // The player lets her go: anything on their turn runs, and a trip they send her on ends it.
     expect(h.check('ship', {}, PLAYER, beach)).toBe(null)
     h.note('ship', {}, PLAYER, 'shipped 3 Parsnip', beach)
     expect(h.askedBy(beach)).toBe(null)
+  })
+
+  it('T797: a follow on the player\'s turn upgrades a window hold to an invitation, never the other way', () => {
+    let t = 0
+    const h = createErrandHold({ now: () => t })
+    const obs = inShop()
+    h.notePlayerLine('Mika')
+    h.note('follow', {}, OWN, 'following Mika', obs)
+    expect(h.along(obs)).toEqual({ who: 'Mika', how: 'window' })
+    h.note('follow', { player: 'Mika' }, PLAYER, 'following Mika', obs)
+    expect(h.along(obs)).toEqual({ who: 'Mika', how: 'invited' })
+    t += 10_000
+    h.note('follow', {}, OWN, 'following Mika', obs)
+    expect(h.along(obs)).toEqual({ who: 'Mika', how: 'invited' })
+    expect(h.check('ship', {}, OWN, obs)).toMatch(/^not started: Mika asked you to come along/)
+  })
+
+  it('T797: a come toward the same player keeps the hold (the follow goes on)', () => {
+    const h = createErrandHold()
+    const obs = inShop()
+    h.note('follow', { player: 'Mika' }, PLAYER, 'following Mika', obs)
+    // Her own come, and one the player asked for: neither ends the follow in
+    // the mod (only unfollow clears it), so the hold stays.
+    expect(h.check('come', { player: 'Mika' }, OWN, obs)).toBe(null)
+    h.note('come', { player: 'Mika' }, OWN, 'next to Mika', obs)
+    h.note('come', { player: 'Mika' }, PLAYER, 'next to Mika', obs)
+    expect(h.askedBy(obs)).toBe('Mika')
+    expect(h.check('ship', {}, OWN, obs)).toMatch(/^not started: Mika asked you to come along/)
   })
 
   it('T797: only the first refusal offers asking to leave', () => {
@@ -203,7 +237,11 @@ describe('errand hold through the adapter', () => {
     for (let i = 0; i < 50 && !chats.length; i++) await new Promise((r) => setTimeout(r, 10))
     expect(chats.length).toBe(1)
     expect(await adapter.executeAction('follow', { player: 'Mika' }, { playerTurn: false })).toMatch(/following Mika/)
-    expect(await adapter.executeAction('water', { scope: 'farm' }, { playerTurn: false })).toMatch(/^not started: Mika asked you to come along/)
+    expect(await adapter.executeAction('water', { scope: 'farm' }, { playerTurn: false })).toMatch(/^not started: you are out with Mika/)
+    // The snapshot says she is out with them, not that they asked her along.
+    const text = adapter.createSnapshotComposer().next({})
+    expect(text).toMatch(/^follow_target: Mika \(You are out with Mika, following them\./m)
+    expect(text).not.toMatch(/asked you to come along/)
     adapter.detach()
   })
 })

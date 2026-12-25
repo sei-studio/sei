@@ -27,6 +27,12 @@
 // to go with them. Only the timing of the player's line is read, never its
 // words. The same test saw her ask to go home up to 5 times in one shop
 // visit: the hold text now offers asking once, on the first refusal only.
+// A hold armed only by that window never says the player asked her along
+// (they may just have said good morning): its note and refusals say she is
+// out with them, which is all that is known. It holds her own trips the same
+// way, since the walk home mid-errand is the same failure either way. A
+// `come` does not end the follow (the mod clears FollowTarget only on
+// unfollow), so the hold stays through one.
 
 /** Farm buildings and the farm itself: "home" for the hold. */
 export function isHomeMap(name, kind = null) {
@@ -83,22 +89,27 @@ export const INVITE_WINDOW_MS = 60_000
  *   note(name: string, args: object, ctx: object, result: string, obs: object|null): void,
  *   notePlayerLine(who?: string|null): void,
  *   askedBy(obs: object|null): string|null,
+ *   along(obs: object|null): { who: string, how: 'invited'|'window' }|null,
  *   reset(): void,
  * }}
  */
 export function createErrandHold({ now = () => Date.now(), windowMs = INVITE_WINDOW_MS } = {}) {
   /** The player who asked her along, or null. */
   let asked = null
+  /** How the hold armed: 'invited' (a follow on the player's turn) or 'window' (her own turn, soon after they spoke). */
+  let how = null
   /** The player's last line to her: when, and who said it. */
   let lastLine = null
   /** Refusals since the hold armed; only the first one offers asking to leave. */
   let refusals = 0
 
-  function arm(who) {
-    if (asked !== who) refusals = 0
+  function arm(who, kind) {
+    if (asked !== who) { refusals = 0; how = null }
     asked = who
+    // An invitation stays one; a window hold becomes one on a player-turn follow.
+    if (how !== 'invited') how = kind
   }
-  function clear() { asked = null; refusals = 0 }
+  function clear() { asked = null; how = null; refusals = 0 }
 
   function askedBy(obs) {
     if (!asked) return null
@@ -130,10 +141,12 @@ export function createErrandHold({ now = () => Date.now(), windowMs = INVITE_WIN
       if (!theirs) return null
       if (name === 'unfollow') {
         if (isHomeMap(theirs)) return null
+        if (how === 'window') return `still following: you are out with ${who} in ${mapWords(theirs)}. Stay with them for now and help with what they are doing. ${leaveTail()}`
         return `still following: ${who} asked you to come along to ${mapWords(theirs)} and has not let you go yet. Stay with them and help with what they came for. ${leaveTail()}`
       }
       const dest = destinationOf(name, args)
       if (!dest || sameMap(dest, theirs)) return null
+      if (how === 'window') return `not started: you are out with ${who}, who is in ${mapWords(theirs)}, and this would take you to ${mapWords(dest)} on your own. The farm work waits until you are both back. ${leaveTail()}`
       return `not started: ${who} asked you to come along and is in ${mapWords(theirs)}, and this would take you to ${mapWords(dest)} on your own. The farm work waits until they let you go or you are both back. ${leaveTail()}`
     },
     note(name, args, ctx, result, obs) {
@@ -143,7 +156,7 @@ export function createErrandHold({ now = () => Date.now(), windowMs = INVITE_WIN
         // On the player's turn, or on a later turn of her own soon after
         // they spoke: either way the follow is her answer to them.
         if (ctx?.playerTurn === true || answersPlayer()) {
-          arm(String(args?.player || lastLine?.who || obs?.player?.name || 'the player'))
+          arm(String(args?.player || lastLine?.who || obs?.player?.name || 'the player'), ctx?.playerTurn === true ? 'invited' : 'window')
         }
         return
       }
@@ -164,6 +177,11 @@ export function createErrandHold({ now = () => Date.now(), windowMs = INVITE_WIN
       lastLine = { at: now(), who: who ? String(who) : null }
     },
     askedBy,
+    /** Who she is out with and how the hold armed, or null. */
+    along(obs) {
+      const who = askedBy(obs)
+      return who ? { who, how: how ?? 'invited' } : null
+    },
     reset() { clear(); lastLine = null },
   }
 }

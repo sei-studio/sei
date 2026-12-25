@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { composeSnapshot, createSnapshotComposer, followLine, farmChores, hostActivity, forecastWord, placeWords, overnightLine } from './observers/snapshot.js'
+import { composeSnapshot, createSnapshotComposer, followLine, farmChores, hostActivity, forecastWord, placeWords, overnightLine, createNightWatch } from './observers/snapshot.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const obs = () => JSON.parse(readFileSync(path.join(HERE, 'fixtures', 'obs-farm.json'), 'utf8'))
@@ -211,34 +211,82 @@ describe('stardew snapshot composer', () => {
     expect(overnightLine({ player: 620, own: 500 }, { player: 558, own: 500 })).toBe("the player's gold went from 620g last night to 558g this morning (62g less)")
     expect(overnightLine({ player: 620, own: 500 }, { player: 620, own: 500 })).toBe(null)
     expect(overnightLine({ player: 100, own: 500 }, { player: 310, own: 450 })).toBe("the player's gold went from 100g last night to 310g this morning (210g more); your gold went from 500g to 450g (50g less)")
+    // Last seen on the farm at 1:50 AM, gold down by morning: a pass-out, and the place is where they were last seen.
     let cur = { ...obs(), season: 'spring', day: 5, time: 2550, host: { name: 'Ouen', money: 620 } }
     const c = createSnapshotComposer({ getObs: () => cur })
     expect(c.next()).not.toMatch(/^overnight:/m)
     cur = { ...cur, day: 6, time: 600, host: { name: 'Ouen', money: 558 } }
-    expect(c.next()).toMatch(/^overnight: the player stayed up past 2 AM and passed out on the farm, and you were there too\. They woke up in bed at home this morning\. The player's gold went from 620g last night to 558g this morning \(62g less\)$/m)
+    expect(c.next()).toMatch(/^overnight: the player passed out last night: they lost gold, and the only thing that takes gold at night is passing out after 2 AM away from bed\. They were last seen at 1:50 AM, on the farm\. You were there too\. They woke up in bed at home this morning\. The player's gold went from 620g last night to 558g this morning \(62g less\)$/m)
     cur = { ...cur, time: 1130 }
     expect(c.next()).toMatch(/^overnight:/m)
     cur = { ...cur, time: 1200 }
     expect(c.next()).not.toMatch(/^overnight:/m)
   })
 
-  it('T797: says where the player passed out, mines or farm, before the gold', () => {
-    const mines = { player: 1460, own: 500, time: 2600, playerAt: 'UndergroundMine14', meAt: 'UndergroundMine14' }
-    expect(overnightLine(mines, { player: 1314, own: 500 })).toBe("the player stayed up past 2 AM and passed out in the mines, level 14, and you were there too. They woke up in bed at home this morning. The player's gold went from 1460g last night to 1314g this morning (146g less)")
-    // Seen last at 1:50 AM: the gold they lost overnight says they passed out.
-    const farm = { player: 620, own: 500, time: 2550, playerAt: 'Farm', meAt: 'FarmHouse' }
-    expect(overnightLine(farm, { player: 558, own: 500 })).toBe("the player stayed up past 2 AM and passed out on the farm, while you were in the farmhouse. They woke up in bed at home this morning. The player's gold went from 620g last night to 558g this morning (62g less)")
-    // Went to bed before 2 AM and the bin paid out: the old line, no pass-out.
-    const bed = { player: 620, own: 500, time: 2300, playerAt: 'FarmHouse', meAt: 'FarmHouse' }
-    expect(overnightLine(bed, { player: 900, own: 500 })).toBe("the player's gold went from 620g last night to 900g this morning (280g more)")
-    expect(overnightLine(bed, { player: 620, own: 500 })).toBe(null)
-    // Through the composer: the player's map comes from the player line of the last snapshot.
-    const base = obs()
-    let cur = { ...base, location: 'UndergroundMine14', locationKind: 'mine', season: 'spring', day: 9, time: 2550, host: { name: 'Ouen', money: 1460 }, player: { ...base.player, location: 'UndergroundMine14', sameLocation: true } }
-    const c = createSnapshotComposer({ getObs: () => cur })
-    c.next()
-    cur = { ...cur, location: 'FarmHouse', locationKind: 'farmhouse', day: 10, time: 600, host: { name: 'Ouen', money: 1314 }, player: { ...base.player, location: 'FarmHouse', sameLocation: true } }
-    expect(c.next()).toMatch(/^overnight: the player stayed up past 2 AM and passed out in the mines, level 14, and you were there too\. .*\(146g less\)$/m)
+  describe('T797: the overnight line claims a pass-out only on evidence', () => {
+    const after = (player, own = 500) => ({ player, own, date: { season: 'spring', day: 10, year: 1 } })
+    const night = (over) => ({ own: 500, date: { season: 'spring', day: 9, year: 1 }, ...over })
+
+    it('noon shopping, then a normal night: the plain gold line, dated to when it was seen', () => {
+      // The review's case: a gold drop alone said "passed out in Pierre's shop".
+      const line = overnightLine({ player: 2000, own: 0, time: 1200, playerAt: 'SeedShop', meAt: 'Farm' }, { player: 1500, own: 0 })
+      expect(line).toBe("the player's gold went from 2000g yesterday at 12:00 PM to 1500g this morning (500g less)")
+      expect(line).not.toMatch(/passed out|last seen/)
+    })
+
+    it('late-night shopping and a gold drop, then sleep in the farmhouse: no pass-out', () => {
+      expect(overnightLine(night({ player: 2000, time: 2450, playerAt: 'FarmHouse', meAt: 'FarmHouse' }), after(1500))).toBe("the player's gold went from 2000g last night to 1500g this morning (500g less)")
+      // A cabin (farmhand) is a bed map too, and so is the island farmhouse.
+      expect(overnightLine(night({ player: 2000, time: 2600, playerAt: 'Cabin1', meAt: 'Farm' }), after(1500))).not.toMatch(/passed out|last seen/)
+      expect(overnightLine(night({ player: 2000, time: 2600, playerAt: 'IslandFarmHouse', meAt: 'Farm' }), after(2000))).toBe(null)
+    })
+
+    it('a real-clock pass-out in the mines: seen there at 2 AM, or at 1:50 AM with the gold gone', () => {
+      const at2 = night({ player: 1460, time: 2600, playerAt: 'UndergroundMine14', meAt: 'UndergroundMine14' })
+      expect(overnightLine(at2, after(1314))).toBe("at 2 AM, when the day ends, the player was still out in the mines, level 14, and passed out there. You were there too. They woke up in bed at home this morning. The player's gold went from 1460g last night to 1314g this morning (146g less)")
+      const at150 = night({ player: 1460, time: 2550, playerAt: 'UndergroundMine14', meAt: 'Farm' })
+      expect(overnightLine(at150, after(1314))).toBe("the player passed out last night: they lost gold, and the only thing that takes gold at night is passing out after 2 AM away from bed. They were last seen at 1:50 AM, in the mines, level 14. You were on the farm. They woke up in bed at home this morning. The player's gold went from 1460g last night to 1314g this morning (146g less)")
+      // The simulator's after-midnight clock (150 = 1:50 AM, 200 = 2 AM) reads the same.
+      expect(overnightLine({ ...at150, time: 150 }, after(1314))).toBe(overnightLine(at150, after(1314)))
+      expect(overnightLine({ ...at2, time: 200 }, after(1314))).toBe(overnightLine(at2, after(1314)))
+    })
+
+    it('a pass-out with no gold change: claimed only when seen out at 2 AM, else only what was seen', () => {
+      expect(overnightLine(night({ player: 0, time: 2600, playerAt: 'Town', meAt: 'Town' }), after(0))).toBe('at 2 AM, when the day ends, the player was still out in Town, and passed out there. You were there too. They woke up in bed at home this morning. Their gold did not change.')
+      const seen = overnightLine(night({ player: 800, time: 2450, playerAt: 'UndergroundMine14', meAt: 'Farm' }), after(800))
+      expect(seen).toBe('the player was last seen at 12:50 AM last night, in the mines, level 14. You were on the farm. Their gold did not change.')
+      expect(seen).not.toMatch(/passed out/)
+      // Out before midnight, nothing changed: nothing to say.
+      expect(overnightLine(night({ player: 800, time: 2300, playerAt: 'Town', meAt: 'Farm' }), after(800))).toBe(null)
+    })
+
+    it('a gap of more than one night: only the gold, dated, and no claim about the night', () => {
+      const line = overnightLine(night({ player: 1460, time: 2600, playerAt: 'UndergroundMine14', meAt: 'UndergroundMine14' }), { player: 1314, own: 500, date: { season: 'spring', day: 12, year: 1 } })
+      expect(line).toBe("the player's gold went from 1460g on spring 9 (the last time you saw it) to 1314g now (146g less)")
+      // Season and year rollovers still count as the next day.
+      const winter28 = { player: 900, own: 500, time: 2600, playerAt: 'Town', meAt: 'Town', date: { season: 'winter', day: 28, year: 1 } }
+      expect(overnightLine(winter28, { player: 810, own: 500, date: { season: 'spring', day: 1, year: 2 } })).toMatch(/^at 2 AM, when the day ends/)
+    })
+
+    it('shipping raises the shared gold on the night of a pass-out: the pass-out from the 2 AM sighting, the gold as it is', () => {
+      const line = overnightLine(night({ player: 1460, time: 2600, playerAt: 'UndergroundMine14', meAt: 'UndergroundMine14' }), after(1900))
+      expect(line).toBe("at 2 AM, when the day ends, the player was still out in the mines, level 14, and passed out there. You were there too. They woke up in bed at home this morning. The player's gold went from 1460g last night to 1900g this morning (440g more)")
+      // Seen at 1:50 AM with the gold up: no pass-out claimed, only the sighting.
+      expect(overnightLine(night({ player: 1460, time: 2550, playerAt: 'UndergroundMine14', meAt: 'UndergroundMine14' }), after(1900))).toBe("the player was last seen at 1:50 AM last night, in the mines, level 14. You were there too. The player's gold went from 1460g last night to 1900g this morning (440g more)")
+    })
+
+    it('through the composer and a shared watch fed by every observation', () => {
+      const base = obs()
+      const watch = createNightWatch()
+      let cur = { ...base, location: 'UndergroundMine14', locationKind: 'mine', season: 'spring', day: 9, time: 2400, host: { name: 'Ouen', money: 1460 }, player: { ...base.player, location: 'UndergroundMine14', sameLocation: true } }
+      const c = createSnapshotComposer({ getObs: () => cur, nightWatch: watch })
+      c.next()
+      // The brain's last turn was at midnight; the mod kept observing to 2 AM.
+      watch.observe({ ...cur, time: 2550 })
+      watch.observe({ ...cur, time: 2600 })
+      cur = { ...cur, location: 'FarmHouse', locationKind: 'farmhouse', day: 10, time: 600, host: { name: 'Ouen', money: 1314 }, player: { ...base.player, location: 'FarmHouse', sameLocation: true } }
+      expect(c.next()).toMatch(/^overnight: at 2 AM, when the day ends, the player was still out in the mines, level 14, and passed out there\. You were there too\. .*\(146g less\)$/m)
+    })
   })
 
   it('T797: mine ladders read as going down', () => {
