@@ -65,7 +65,7 @@ describe('voice reply clock', () => {
     advance(1000);
     c.audible();
     expect(samples).toEqual([
-      { surface: 'voice', path: 'app', turn: 1, ms: 2400, outcome: 'replied', line_queued_ms: 1800 },
+      { surface: 'voice', path: 'app', turn: 1, ms: 2400, outcome: 'replied', line_queued_ms: 1800, line_from: 'none' },
       { surface: 'voice', path: 'app', turn: 2, ms: 1000, outcome: 'replied' },
     ]);
     expect(timers).toHaveLength(0);
@@ -189,6 +189,7 @@ describe('voice reply clock', () => {
           llm_request_ms: 12,
           llm_first_token_ms: 1100,
           line_queued_ms: 1600,
+          line_from: 'none',
           tts_first_chunk_ms: 2100,
         },
       ]);
@@ -238,6 +239,7 @@ describe('voice reply clock', () => {
           llm_response_ms: 2600,
           line_sent_ms: 2690,
           line_queued_ms: 2730,
+          line_from: 'none',
           tts_first_chunk_ms: 3430,
           image_count: 3,
           image_bytes_total: 412_000,
@@ -262,6 +264,90 @@ describe('voice reply clock', () => {
       expect([...order].sort((a, b) => a - b)).toEqual(order);
     });
 
+    // 261225 (T796): whose stamps, what was in flight, model time, the
+    // look note and the screen-audio flush.
+    it('a streamed backseat turn: line_from, turn_in_flight, seen note, model time and the flush', () => {
+      const c = make();
+      const wall = (): number => t + WALL_OFFSET;
+      c.utterance(4, 'backseat', wall() - 1200);
+      const dispatched = wall();
+      advance(60);
+      c.stage(4, 'frames_ms');
+      advance(348);
+      c.stage(4, 'tick_sent_ms');
+      c.screenFlush(4, 'timeout', 401);
+      c.screenFlush(4, 'settled', 5); // first report kept
+      c.screenFlush(3, 'skipped', 0); // another turn's report is ignored
+      advance(1112);
+      const firstAudio = c.lineQueued({
+        path: 'backseat',
+        turnInFlight: 'screen',
+        tickAt: dispatched + 411,
+        llmStartAt: dispatched + 426,
+        firstTokenAt: dispatched + 1146,
+        seenClosedAt: dispatched + 1390,
+        lineSentAt: dispatched + 1518,
+        llmCalls: 1,
+        llmModelMs: 1092,
+      });
+      advance(252);
+      firstAudio!();
+      advance(61);
+      c.audible();
+      expect(samples).toEqual([
+        {
+          surface: 'voice',
+          path: 'backseat',
+          turn: 1,
+          ms: 1833,
+          outcome: 'replied',
+          speech_end_to_final_ms: 1200,
+          frames_ms: 60,
+          tick_sent_ms: 408,
+          screen_stt_flush_ms: 401,
+          tick_received_ms: 411,
+          llm_request_ms: 426,
+          llm_first_token_ms: 1146,
+          seen_note_ms: 1390,
+          line_sent_ms: 1518,
+          line_queued_ms: 1520,
+          tts_first_chunk_ms: 1772,
+          llm_model_ms: 1092,
+          llm_calls: 1,
+          line_from: 'backseat',
+          turn_in_flight: 'screen',
+          screen_stt_flush: 'timeout',
+        },
+      ]);
+    });
+
+    it("another companion's app line answering first is labelled, and junk T796 values drop", () => {
+      const c = make();
+      c.utterance(1, 'backseat');
+      const dispatched = t + WALL_OFFSET;
+      advance(1700);
+      c.lineQueued({
+        path: 'app',
+        llmStartAt: dispatched + 22,
+        firstTokenAt: dispatched + 1100,
+        llmCalls: -1,
+        llmModelMs: Number.NaN,
+        turnInFlight: 'busy' as never,
+      });
+      c.audible();
+      expect(samples[0]).toEqual({
+        surface: 'voice',
+        path: 'backseat',
+        turn: 1,
+        ms: 1700,
+        outcome: 'replied',
+        llm_request_ms: 22,
+        llm_first_token_ms: 1100,
+        line_queued_ms: 1700,
+        line_from: 'app',
+      });
+    });
+
     it('junk counts and stamps from before the dispatch are left out', () => {
       const c = make();
       c.utterance(1, 'backseat');
@@ -276,6 +362,7 @@ describe('voice reply clock', () => {
         ms: 900,
         outcome: 'replied',
         line_queued_ms: 900,
+        line_from: 'none',
         output_tokens: 12,
       });
     });
@@ -297,7 +384,7 @@ describe('voice reply clock', () => {
       advance(200);
       expect(c.lineQueued({ llmStartAt: t + WALL_OFFSET, firstTokenAt: t + WALL_OFFSET })).toBeNull();
       c.audible();
-      expect(samples[0]).toEqual({ surface: 'voice', path: 'app', turn: 1, ms: 1200, outcome: 'replied', line_queued_ms: 1000 });
+      expect(samples[0]).toEqual({ surface: 'voice', path: 'app', turn: 1, ms: 1200, outcome: 'replied', line_queued_ms: 1000, line_from: 'none' });
     });
 
     it('stamps from before the dispatch (a stale line, a stepped clock) are dropped, not zeroed', () => {
@@ -307,7 +394,7 @@ describe('voice reply clock', () => {
       advance(400);
       c.lineQueued({ llmStartAt: before, firstTokenAt: Number.NaN });
       c.audible();
-      expect(samples[0]).toEqual({ surface: 'voice', path: 'app', turn: 1, ms: 400, outcome: 'replied', line_queued_ms: 400 });
+      expect(samples[0]).toEqual({ surface: 'voice', path: 'app', turn: 1, ms: 400, outcome: 'replied', line_queued_ms: 400, line_from: 'none' });
     });
 
     it('an aborted turn keeps the phases it reached', () => {
@@ -330,6 +417,7 @@ describe('voice reply clock', () => {
         llm_request_ms: 10,
         llm_first_token_ms: 1200,
         line_queued_ms: 1500,
+        line_from: 'none',
       });
       c.audible();
       expect(samples[1]).toEqual({ surface: 'voice', path: 'app', turn: 2, ms: 0, outcome: 'replied' });

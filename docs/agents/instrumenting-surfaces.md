@@ -558,6 +558,37 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   player line (a tick with `mic`), matched on the turn tag
   (`takeLineTiming` in backseatService.ts); the renderer's two come from
   `sendUserTick`'s `onStage` into `replyClock.stage`.
+  Since 261220 Backseat streams its reply (sentence by sentence after the
+  private look note), so a streamed turn has `llm_first_token_ms` and its
+  first line can go out before `llm_response_ms` (then absent).
+  Backseat split, part 2 (261225, T796): `ms` on `path: 'backseat'` is the
+  same clock as every voice path: `dispatchUserTurn` (the player's STT final
+  dispatched) to the first AUDIBLE sample of any non-ambient companion clip
+  on the call. Every sample is a player's spoken line by construction (her
+  own screen lines never start or stop it), so no trigger field is needed;
+  instead: `line_from` (every voice path; `backseat` | `app` | `none`: whose
+  main stamps the first queued line carried. `app` on a backseat sample =
+  another companion on the call answered first, and the llm_* phases are
+  its own; `none` = no stamps, e.g. an in-game line, the opening look, an
+  older turn's line). Before 0.7.5-beta Backseat stamped nothing, so the few
+  0.7.3/0.7.4 backseat samples with an `llm_request_ms` of ~25 ms were that
+  `app` case, not Backseat's request. `turn_in_flight` (`none` | `screen` |
+  `player`): what Backseat's loop was running when main got the tick (a
+  running turn is preempted). `seen_note_ms` (offset; streamed turns): the
+  private look note closed in the stream, so `seen_note_ms -
+  llm_first_token_ms` is the note and `line_sent_ms - seen_note_ms` the first
+  sentence. `llm_model_ms` (DURATION) and count `llm_calls`: LLM requests of
+  the turn (its own call, a web lookup's follow-up, the control intent
+  check) and their in-flight time between the tick reaching main and the
+  first line's push, as on the bot and typed chat (`timeModelCall` in
+  backseatService.ts). `screen_stt_flush` (`skipped` | `settled` |
+  `timeout`) and `screen_stt_flush_ms` (DURATION): the screen-audio
+  transcript flush that runs beside the composite and holds the tick
+  (USER_STT_FLUSH_WAIT_MS, 400 ms); `tick_sent_ms - frames_ms` > 0 is that
+  flush outlasting the composite. Offline:
+  `SEI_LATENCY_HARNESS=1 npx vitest run src/main/backseat/backseatLatency.harness.test.ts --reporter=verbose`
+  (the real turn and reply clock against a streaming stub model; prints
+  main's share and a sample event).
   End-of-speech split (261218, T715; every voice path, app, in_game and
   backseat; DURATIONS, not offsets; `lib/voice/sttTiming.ts`): the
   utterance carries a `SpeechTiming` from dictation.ts on its span.

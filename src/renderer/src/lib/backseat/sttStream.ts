@@ -68,8 +68,11 @@ export interface SttStream {
   /** Bounded flush, then the transcript window a tick should carry.
    *  Resolves '' when there is no audio, no speech, or no model yet. */
   /** `maxWaitMs` (261213) bounds the flush below STT_FLUSH_WAIT_MS; 0 reads
-   *  what is already transcribed without waiting. */
-  tickTranscript(maxWaitMs?: number): Promise<string>;
+   *  what is already transcribed without waiting. `onWait` (261225, T796,
+   *  reply_latency only) hears how a flush that did wait ended: 'settled'
+   *  (the tail was judged, or there was nothing to judge) or 'timeout' (the
+   *  bound ran out first). Not called when no wait was asked for. */
+  tickTranscript(maxWaitMs?: number, onWait?: (how: 'settled' | 'timeout') => void): Promise<string>;
   /** Echo gate (260807): every segment overlapping [t0, t1], joined. Reads
    *  what has been chewed so far — no flush, no cap; the gate compares words,
    *  it does not ship them to a model. */
@@ -311,19 +314,31 @@ export function createSttStream(opts: { language?: string } = {}): SttStream {
       maybeDispatch(false);
     },
 
-    async tickTranscript(maxWaitMs: number = STT_FLUSH_WAIT_MS): Promise<string> {
+    async tickTranscript(
+      maxWaitMs: number = STT_FLUSH_WAIT_MS,
+      onWait?: (how: 'settled' | 'timeout') => void,
+    ): Promise<string> {
       // Bounded wait: let the current job finish and the tail go through, but
       // never hold a tick longer than STT_FLUSH_WAIT_MS past its trigger.
       const waitMs = Math.max(0, Math.min(maxWaitMs, STT_FLUSH_WAIT_MS));
+      const report = (how: 'settled' | 'timeout'): void => {
+        try {
+          onWait?.(how);
+        } catch {
+          /* telemetry never holds a tick */
+        }
+      };
       if (waitMs > 0) await new Promise<void>((resolve) => {
         const waiter = (): void => {
           clearTimeout(timer);
+          report('settled');
           resolve();
         };
         // On timeout the waiter leaves the list too: with one job allowed in
         // flight, a slow Whisper can hold the list open for a long time.
         const timer = setTimeout(() => {
           settleWaiters = settleWaiters.filter((w) => w !== waiter);
+          report('timeout');
           resolve();
         }, waitMs);
         settleWaiters.push(waiter);

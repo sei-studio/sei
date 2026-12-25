@@ -857,7 +857,9 @@ The design and its measurements are committed at
   Analytics: `reply_latency` (surface voice) now has `path: 'backseat'` for
   an utterance answered by the sharer, and her screen lines no longer stop
   or time that clock (they used to count as the reply). No llm_* phases on
-  that path (backseat lines carry no `replyTiming`). The look rate, the
+  that path (backseat lines carry no `replyTiming`; since 261215 they do,
+  and 261225 added line_from / turn_in_flight / seen_note_ms / llm_model_ms /
+  screen_stt_flush, see instrumenting-surfaces.md). The look rate, the
   always-speaks rule and the prompts are unchanged.
 
 - **Fresh pictures and event reactions (261213, branch

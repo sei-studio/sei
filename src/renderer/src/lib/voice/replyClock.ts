@@ -73,9 +73,36 @@
  * 261222 (T774): stt_upload_format (flac | wav) and stt_flac_fallback, so
  * stt_cloud_upstream_ms can be compared by upload format.
  * Read at the dispatch, so a losing leg that had not answered yet is absent.
+ *
+ * 261225 (T796, O5): what a Backseat sample could not say yet.
+ *   - line_from (every voice path): whose main stamps the turn's first queued
+ *     line carried: 'backseat' (the Backseat turn answering this utterance),
+ *     'app' (an app-path voice turn: on a Backseat-path sample, ANOTHER
+ *     companion on the call answered first, and every llm_* phase is that
+ *     companion's) or 'none' (no stamps: an in-game line, the opening look, a
+ *     line from an older turn). Backseat stamped nothing before 0.7.5-beta,
+ *     so the ~2% of 0.7.3/0.7.4 Backseat samples with llm_request_ms (p50
+ *     ~25 ms, all with llm_first_token_ms) were this 'app' case.
+ *   - turn_in_flight (backseat): what Backseat's loop was running when the
+ *     player's tick reached main: 'none', 'screen' (an unprompted look, which
+ *     the tick preempted) or 'player' (the answer to their previous line).
+ *     Every reply_latency sample is a player's spoken line by construction;
+ *     unprompted screen lines never start or stop the clock (261204).
+ *   - seen_note_ms (backseat, streamed replies): the private look note closed
+ *     in the stream. The spoken line is written after it, so
+ *     seen_note_ms - llm_first_token_ms is the note and line_sent_ms -
+ *     seen_note_ms the first sentence (plus its chat row).
+ *   - llm_model_ms (backseat): a DURATION, total ms an LLM request of the
+ *     turn was in flight between main getting the tick and pushing the first
+ *     line; llm_calls (a count): how many had started by then (a web lookup's
+ *     follow-up or the control intent check add to the reply's own call).
+ *   - screen_stt_flush (backseat) 'skipped' | 'settled' | 'timeout' and
+ *     screen_stt_flush_ms (a DURATION): the screen-audio transcript flush
+ *     that runs beside the composite before the tick is sent
+ *     (USER_STT_FLUSH_WAIT_MS bounds it).
  */
 import { speechPhasesOf, type SpeechCounts, type SpeechPhases, type SpeechTiming, type SttProvider } from './sttTiming';
-import type { SttUploadFormat } from '../../../../shared/ipc';
+import type { SpokenReplyPath, SpokenTurnInFlight, SttUploadFormat } from '../../../../shared/ipc';
 
 export type VoiceReplyOutcome = 'replied' | 'silent' | 'error' | 'aborted';
 export type VoiceReplyPath = 'app' | 'in_game' | 'backseat';
@@ -101,6 +128,10 @@ export interface VoiceReplyPhases {
   tick_received_ms?: number;
   llm_response_ms?: number;
   line_sent_ms?: number;
+  /** 261225 (T796), see the header. */
+  seen_note_ms?: number;
+  llm_model_ms?: number;
+  screen_stt_flush_ms?: number;
 }
 
 /** 261215 (T696): request size and usage for the turn's first line (see the header). */
@@ -110,7 +141,14 @@ export interface VoiceReplyCounts {
   input_tokens?: number;
   cache_read_tokens?: number;
   output_tokens?: number;
+  /** 261225 (T796): LLM requests started before the first line (see the header). */
+  llm_calls?: number;
 }
+
+/** 261225 (T796): whose stamps the first queued line carried ('none' = no stamps). */
+export type VoiceLineFrom = SpokenReplyPath | 'none';
+/** 261225 (T796): how a Backseat tick's screen-audio flush ended. */
+export type ScreenSttFlush = 'skipped' | 'settled' | 'timeout';
 
 /** 261215 (T696): the points the renderer stamps itself on a Backseat turn. */
 export type VoiceRendererStage = 'frames_ms' | 'tick_sent_ms';
@@ -129,6 +167,10 @@ export interface VoiceReplySample extends VoiceReplyPhases, VoiceReplyCounts, Sp
   outcome: VoiceReplyOutcome;
   abort_cause?: VoiceAbortCause;
   abort_stage?: VoiceAbortStage;
+  /** 261225 (T796), see the header. */
+  line_from?: VoiceLineFrom;
+  turn_in_flight?: SpokenTurnInFlight;
+  screen_stt_flush?: ScreenSttFlush;
 }
 
 /** Main's wall-clock stamps for the send that produced a line (SpokenLineContext.replyTiming). */
@@ -144,6 +186,12 @@ export interface VoiceLineTiming {
   inputTokens?: number;
   cacheReadTokens?: number;
   outputTokens?: number;
+  /** 261225 (T796), see SpokenReplyTiming. */
+  path?: SpokenReplyPath;
+  seenClosedAt?: number;
+  llmCalls?: number;
+  llmModelMs?: number;
+  turnInFlight?: SpokenTurnInFlight;
 }
 
 /** No audible reply by now: the turn is over (in-game replies get up to ~22s). */
@@ -174,6 +222,8 @@ export interface VoiceReplyClock {
   lineQueued(timing?: VoiceLineTiming): (() => void) | null;
   /** 261215 (T696): turn `seq` reached a renderer-side point (first stamp kept). */
   stage(seq: number, key: VoiceRendererStage): void;
+  /** 261225 (T796): how turn `seq`'s screen-audio flush ended (first report kept). */
+  screenFlush(seq: number, how: ScreenSttFlush, ms: number): void;
   /** A companion clip produced its first audible sample. */
   audible(): void;
   /** Every off-game send for turn `seq` returned. */
@@ -196,6 +246,10 @@ interface Pending {
   timers: unknown[];
   phases: VoiceReplyPhases;
   counts: VoiceReplyCounts;
+  /** 261225 (T796): enums (see the header). */
+  lineFrom?: VoiceLineFrom;
+  turnInFlight?: SpokenTurnInFlight;
+  screenFlush?: ScreenSttFlush;
   /** 261218 (T715): snapshotted at the dispatch. */
   speech: ReturnType<typeof speechPhasesOf>;
 }
@@ -242,6 +296,9 @@ export function createVoiceReplyClock(deps: VoiceReplyClockDeps): VoiceReplyCloc
         ...(p.speech.provider ? { stt_provider: p.speech.provider } : {}),
         ...(p.speech.uploadFormat ? { stt_upload_format: p.speech.uploadFormat } : {}),
         ...(p.speech.flacFallback !== undefined ? { stt_flac_fallback: p.speech.flacFallback } : {}),
+        ...(p.lineFrom ? { line_from: p.lineFrom } : {}),
+        ...(p.turnInFlight ? { turn_in_flight: p.turnInFlight } : {}),
+        ...(p.screenFlush ? { screen_stt_flush: p.screenFlush } : {}),
       });
     } catch {
       /* telemetry never breaks a call */
@@ -309,6 +366,8 @@ export function createVoiceReplyClock(deps: VoiceReplyClockDeps): VoiceReplyCloc
         ['tick_received_ms', timing?.tickAt],
         ['llm_response_ms', timing?.llmResponseAt],
         ['line_sent_ms', timing?.lineSentAt],
+        // 261225 (T796)
+        ['seen_note_ms', timing?.seenClosedAt],
       ];
       for (const [k, at] of fromMain) {
         const v = offset(at, p.wall0);
@@ -320,11 +379,18 @@ export function createVoiceReplyClock(deps: VoiceReplyClockDeps): VoiceReplyCloc
         ['input_tokens', timing?.inputTokens],
         ['cache_read_tokens', timing?.cacheReadTokens],
         ['output_tokens', timing?.outputTokens],
+        ['llm_calls', timing?.llmCalls],
       ];
       for (const [k, n] of counts) {
         const v = count(n);
         if (v !== undefined) p.counts[k] = v;
       }
+      // 261225 (T796): a duration (not an offset), and whose stamps these are.
+      const modelMs = count(typeof timing?.llmModelMs === 'number' ? Math.round(timing.llmModelMs) : undefined);
+      if (modelMs !== undefined) p.phases.llm_model_ms = modelMs;
+      p.lineFrom = timing?.path === 'app' || timing?.path === 'backseat' ? timing.path : 'none';
+      const inFlight = timing?.turnInFlight;
+      if (inFlight === 'none' || inFlight === 'screen' || inFlight === 'player') p.turnInFlight = inFlight;
       let fired = false;
       return () => {
         if (fired || pending !== p) return;
@@ -336,6 +402,12 @@ export function createVoiceReplyClock(deps: VoiceReplyClockDeps): VoiceReplyCloc
       const p = pending;
       if (!p || p.seq !== seq || p.phases[key] !== undefined) return;
       p.phases[key] = Math.max(0, Math.round(deps.now() - p.t0));
+    },
+    screenFlush(seq, how, ms) {
+      const p = pending;
+      if (!p || p.seq !== seq || p.screenFlush !== undefined) return;
+      p.screenFlush = how;
+      if (Number.isFinite(ms) && ms >= 0) p.phases.screen_stt_flush_ms = Math.round(ms);
     },
     audible() {
       resolve('replied');

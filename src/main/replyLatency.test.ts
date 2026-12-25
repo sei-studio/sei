@@ -254,6 +254,66 @@ describe('sanitizeRendererReplyLatency', () => {
     expect(REPLY_MS_MAX).toBeLessThan(912_000);
   });
 
+  // 261225 (T796): whose stamps, what was in flight, model time and calls,
+  // the screen-audio flush, the look note.
+  it('keeps the T796 backseat fields end to end; bad enums and values drop alone', () => {
+    const raw = {
+      surface: 'voice',
+      path: 'backseat',
+      turn: 1,
+      ms: 1840,
+      outcome: 'replied',
+      frames_ms: 60,
+      tick_sent_ms: 408,
+      tick_received_ms: 411,
+      llm_request_ms: 426,
+      llm_first_token_ms: 1146,
+      seen_note_ms: 1390,
+      line_sent_ms: 1518,
+      line_queued_ms: 1520,
+      tts_first_chunk_ms: 1772,
+      llm_model_ms: 1092,
+      screen_stt_flush_ms: 401,
+      llm_calls: 1,
+      line_from: 'backseat',
+      turn_in_flight: 'screen',
+      screen_stt_flush: 'timeout',
+    };
+    const sample = sanitizeRendererReplyLatency(raw)!;
+    expect(sample).toMatchObject({ lineFrom: 'backseat', turnInFlight: 'screen', screenSttFlush: 'timeout' });
+    expect(sample.counts).toEqual({ llm_calls: 1 });
+    const capture = vi.fn();
+    recordReplyLatency(sample, capture);
+    const { surface: _s, path: _p, turn: _t, outcome: _o, ...rest } = raw;
+    expect(capture).toHaveBeenCalledWith(REPLY_LATENCY_EVENT, {
+      ...rest,
+      surface: 'voice',
+      path: 'backseat',
+      outcome: 'replied',
+      turn_index_bucket: 'first',
+      sample_rate: 1,
+    });
+    const bad = sanitizeRendererReplyLatency({
+      ...raw,
+      line_from: 'bot',
+      turn_in_flight: 'busy',
+      screen_stt_flush: 'slow',
+      llm_calls: 1.5,
+      llm_model_ms: -3,
+    })!;
+    expect(bad).not.toHaveProperty('lineFrom');
+    expect(bad).not.toHaveProperty('turnInFlight');
+    expect(bad).not.toHaveProperty('screenSttFlush');
+    expect(bad).not.toHaveProperty('counts');
+    expect(bad.phases).not.toHaveProperty('llm_model_ms');
+    expect(bad.phases).toMatchObject({ seen_note_ms: 1390, screen_stt_flush_ms: 401 });
+    // The enums never ride a non-voice sample.
+    const chat = replyLatencyProps({ surface: 'chat', path: 'app', turn: 1, ms: 5, outcome: 'replied', lineFrom: 'app', turnInFlight: 'none', screenSttFlush: 'settled' });
+    expect(chat).not.toHaveProperty('line_from');
+    expect(chat).not.toHaveProperty('turn_in_flight');
+    expect(chat).not.toHaveProperty('screen_stt_flush');
+  });
+
   it('a bad count drops only itself; counts never ride on non-voice samples', () => {
     const s = sanitizeRendererReplyLatency({
       surface: 'voice',
@@ -324,9 +384,10 @@ describe('parseBotReplyLatency', () => {
     // Routed app chat (chat / in_game) is bot-timed too.
     const routed = replyLatencyProps(parseBotReplyLatency({ ...raw, origin: 'app' })!)!;
     expect(routed).toMatchObject({ surface: 'chat', path: 'in_game', llm_request_ms: 40, busy_at_line: 'action' });
-    // A bot key never rides a voice or app-chat sample.
-    const voice = replyLatencyProps({ surface: 'voice', path: 'app', turn: 1, ms: 2000, outcome: 'replied', phases: { llm_model_ms: 9 } as never, busyAtLine: 'idle' });
-    expect(voice).not.toHaveProperty('llm_model_ms');
+    // A bot key never rides a voice or app-chat sample (261225: llm_model_ms
+    // is a voice key too since T796, so dispatch_ms stands in).
+    const voice = replyLatencyProps({ surface: 'voice', path: 'app', turn: 1, ms: 2000, outcome: 'replied', phases: { dispatch_ms: 9 } as never, busyAtLine: 'idle' });
+    expect(voice).not.toHaveProperty('dispatch_ms');
     expect(voice).not.toHaveProperty('busy_at_line');
   });
 

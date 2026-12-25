@@ -113,6 +113,20 @@ interface Grid {
   dropped: number;
 }
 
+/**
+ * 261225 (T796, reply_latency): how the screen-audio flush beside a player
+ * tick's composite ended. 'skipped' = the screen transcript already covered
+ * the end of their utterance, so nothing was waited for; 'settled' = the tail
+ * was judged inside the bound; 'timeout' = USER_STT_FLUSH_WAIT_MS ran out
+ * first (the tick went with what the ring had). `ms` = how long it took.
+ */
+export interface UserTickFlush {
+  how: 'skipped' | 'settled' | 'timeout';
+  ms: number;
+}
+/** sendUserTick's observation hook ('sent' carries the flush). */
+export type UserTickStage = (stage: 'frames' | 'sent', flush?: UserTickFlush) => void;
+
 export interface CaptureHandle {
   /**
    * The shared stream, for the preview in the call window (260803). Handing the
@@ -143,12 +157,14 @@ export interface CaptureHandle {
    * 261213e: a missing grid no longer stops it (userTickGrid).
    * `onStage` (261215, T696): observation only, for reply_latency: 'frames'
    * when the grid composite came back, 'sent' when the tick goes to main.
+   * 261225 (T796): 'sent' also carries how the screen-audio flush that ran
+   * beside the composite ended (UserTickFlush).
    */
   sendUserTick: (
     text: string,
     mic?: { ttsGapMs: number | null; t0: number; t1: number },
     lineId?: string,
-    onStage?: (stage: 'frames' | 'sent') => void,
+    onStage?: UserTickStage,
   ) => Promise<boolean>;
   /**
    * The companion just said something. Push the scheduled look back a full
@@ -1486,7 +1502,7 @@ export async function startCapture(
     text: string,
     mic: { ttsGapMs: number | null; t0: number; t1: number } | undefined,
     lineId: string | undefined,
-    stage: (st: 'frames' | 'sent') => void,
+    stage: UserTickStage,
   ): Promise<boolean> => {
     // 261213 (QA R1): the grid is composited NOW, so its newest frame is
     // the screen as they finish. Its oldest frame reaches back to when they
@@ -1499,6 +1515,9 @@ export async function startCapture(
     // their utterance, and never longer than USER_STT_FLUSH_WAIT_MS; it runs
     // alongside the composite rather than ahead of it.
     const flushMs = mic && stt.judgedThrough() >= mic.t1 ? 0 : USER_STT_FLUSH_WAIT_MS;
+    // 261225 (T796): how that flush ended and how long it took (observation only).
+    const flushStart = performance.now();
+    let flush: UserTickFlush = { how: flushMs === 0 ? 'skipped' : 'settled', ms: 0 };
     const [grid, transcript] = await Promise.all([
       composite(anchorAt, null, true).then((g) => {
         stage('frames');
@@ -1506,9 +1525,15 @@ export async function startCapture(
       }),
       (async (): Promise<string | undefined> => {
         try {
-          return (await stt.tickTranscript(flushMs)) || undefined;
+          return (
+            (await stt.tickTranscript(flushMs, (how) => {
+              flush = { how, ms: 0 };
+            })) || undefined
+          );
         } catch {
           return undefined;
+        } finally {
+          flush = { how: flush.how, ms: Math.max(0, Math.round(performance.now() - flushStart)) };
         }
       })(),
     ]);
@@ -1544,7 +1569,7 @@ export async function startCapture(
         }
       : undefined;
     if (stopped) return false;
-    stage('sent');
+    stage('sent', flush);
     const out = await sendTick('user', sendGrid, {
       text,
       ...(sendGrid.nowUrl ? { gridNow: sendGrid.nowUrl } : {}),
@@ -1627,11 +1652,11 @@ export async function startCapture(
       text: string,
       mic?: { ttsGapMs: number | null; t0: number; t1: number },
       lineId?: string,
-      onStage?: (stage: 'frames' | 'sent') => void,
+      onStage?: UserTickStage,
     ) => {
-      const stage = (st: 'frames' | 'sent'): void => {
+      const stage: UserTickStage = (st, flush) => {
         try {
-          onStage?.(st);
+          onStage?.(st, flush);
         } catch {
           /* telemetry never breaks a turn */
         }
