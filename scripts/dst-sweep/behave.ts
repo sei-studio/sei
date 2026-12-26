@@ -209,7 +209,7 @@ function fireReturn(caves: boolean): Scene {
       if (caves) await toCaves(r, false);
       r.con(campfireAt);
       if (!caves) await night(r);
-      r.con('BH_RING("flint",5,11,16)'); await sleep(1500);
+      r.con('BH_RING("flint",5,18,23)'); await sleep(1500);
       const i0 = r.probes.length;
       const res = await r.act('gather', { item: 'flint', count: 3 }, 60_000); await r.tick();
       let done = false; void r.act('goTo', { x: at(r).px, z: at(r).pz, range: 2 }, 25_000).then(() => { done = true; });
