@@ -521,11 +521,59 @@ function limitReconnects(connect) {
   }
 }
 
+/**
+ * A target host as undici's SOCKS5 handshake can encode it: an IPv6 address
+ * written as all eight groups (undici 7.25.0 misplaces the groups after a
+ * "::" and reads no dotted IPv4 tail). Names and IPv4 pass through. Throws on
+ * what a SOCKS5 request cannot carry, such as a zone id.
+ * @param {string} hostname  IPv6 may be bracketed
+ */
+export function socks5Host(hostname) {
+  const h = hostname.replace(/^\[|\]$/g, '')
+  if (!h.includes(':')) return h
+  let short
+  try {
+    // The URL parser checks the address and turns a dotted tail into hex.
+    short = new URL(`http://[${h}]/`).hostname.slice(1, -1)
+  } catch {
+    throw new Error(`address ${hostname} cannot be sent to a SOCKS5 proxy`)
+  }
+  const [head, tail] = short.split('::').map((part) => (part ? part.split(':') : []))
+  if (!tail) return short
+  return [...head, ...Array(8 - head.length - tail.length).fill('0'), ...tail].join(':')
+}
+
+/**
+ * The agent for a SOCKS5 proxy (261227, T825). undici's Socks5ProxyAgent is
+ * used for the SOCKS5 handshake and undici's Agent does the pooling, as on
+ * the other routes. TLS runs inside the tunnel the way ProxyAgent does it.
+ * @param {string} uri
+ * @returns {import('undici').Dispatcher}
+ */
+function makeSocks5Agent(uri) {
+  const { Agent, Socks5ProxyAgent, buildConnector } = /** @type {typeof import('undici')} */ (undiciLoaded)
+  const socks = /** @type {any} */ (new Socks5ProxyAgent(uri))
+  const connectTls = buildConnector({})
+  return new Agent({
+    connect: (opts, callback) => {
+      const https = opts.protocol === 'https:'
+      // A throw here reaches undici's Client, which fails the request with it.
+      socks.createSocks5Connection(socks5Host(opts.hostname), Number(opts.port) || (https ? 443 : 80)).then(
+        (/** @type {import('node:net').Socket} */ socket) => {
+          if (https) connectTls({ ...opts, httpSocket: socket }, callback)
+          else callback(null, socket)
+        },
+        (/** @type {Error} */ err) => callback(err, null),
+      )
+    },
+  })
+}
+
 /** @param {string} uri */
 function defaultMakeAgent(uri) {
   // dispatchVia loads undici before the first call.
-  const { Pool, ProxyAgent, Socks5ProxyAgent } = /** @type {typeof import('undici')} */ (undiciLoaded)
-  if (uri.startsWith('socks5://')) return new Socks5ProxyAgent(uri)
+  const { Pool, ProxyAgent } = /** @type {typeof import('undici')} */ (undiciLoaded)
+  if (uri.startsWith('socks5://')) return makeSocks5Agent(uri)
   return new ProxyAgent({
     uri,
     // The pool ProxyAgent makes per target by default, with its connector limited.
