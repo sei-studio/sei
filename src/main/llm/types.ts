@@ -71,6 +71,13 @@ export interface LlmCallParams {
   maxRetries?: number;
   signal?: AbortSignal;
   /**
+   * 261226 (T815): false turns off the one extra try after an answer that is
+   * empty at the token limit (the Settings connection test, whose 1-token
+   * limit is meant to run out). Default on. The Anthropic and ChatGPT-plan
+   * adapters never retry this way.
+   */
+  retryEmpty?: boolean;
+  /**
    * Streaming text sink. Anthropic: SDK stream text_delta events (awaited, in
    * order). OpenAI-compat: SSE deltas. Gemini/Ollama (non-streaming v1): one
    * call with the whole text when the response lands.

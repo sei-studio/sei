@@ -928,6 +928,16 @@ no minidump upload. `initCrashReporting()` runs first in whenReady:
 - Crash-free sessions per version: `~/suisei/reports/retention-2026-10-05-
   queries/crashfree.mjs`.
 
+**`llm_empty_at_limit` (261226, T815, `src/main/llm/emptyReply.ts`).** An
+own-key or Ollama answer that was empty because the token limit ran out (hidden
+thinking), after its one extra try: `provider_kind`, `empty_model_family`,
+`max_tokens` (the caller's visible budget), `room` (tokens added for the second
+try), `recovered`. At most 20 per app run. `recovered: false` is a turn where
+she stayed silent (typed chat shows "..."). Main only: Minecraft logs it. Before
+this event the class was hidden in reply_latency `silent` and, for typed chat,
+in `replied`. Same date: reply_latency `input_tokens` no longer includes cached
+tokens off Anthropic.
+
 **`installer_first_launch` fires once per install (260926).** It carries
 `platform`, `arch`, `os_version`, `packaged`, `arm64_translation`, and on macOS
 `in_applications`, `translocated` and a coarse `app_location` enum

@@ -62,7 +62,7 @@ describe('retired Gemini ids', () => {
       llm: { provider: 'gemini', providers: { gemini: { api_key: 'gk', model: 'gemini-2.5-flash' } } },
     }, { fetchImpl })
     await p.call({ systemBlocks: [], messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] })
-    expect(fetchImpl.mock.calls[0][0]).toContain(`/models/${GEMINI_REPLACEMENT_MODEL}:generateContent`)
+    expect(fetchImpl.mock.calls.find((c) => c[1]?.method !== 'GET')[0]).toContain(`/models/${GEMINI_REPLACEMENT_MODEL}:generateContent`)
     expect(p.model).toBe(GEMINI_REPLACEMENT_MODEL)
   })
 })
@@ -166,7 +166,7 @@ describe('OpenAI reasoning request shape', () => {
       const fetchImpl = okJson(reply)
       const p = createLlmProvider({ anthropic, llm: { provider: kind, providers: { [kind]: { api_key: 'k', model } } } }, { fetchImpl })
       await p.call({ systemBlocks: [], messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }], maxTokens: 200 })
-      return JSON.parse(fetchImpl.mock.calls[0][1].body)
+      return JSON.parse(fetchImpl.mock.calls.find((c) => c[1]?.method !== 'GET')[1].body)
     }
     const g5 = await bodyFor('openai', 'gpt-5-mini')
     expect(g5.max_tokens).toBeUndefined()

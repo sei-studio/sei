@@ -10,6 +10,18 @@ import { modelVision } from '../../shared/llmCatalog';
 import type { LlmCallParams, LlmProvider, LlmResult } from './types';
 import { requestDeadline, timeoutOr } from './timeout';
 import {
+  callWithEmptyRetry,
+  geminiVariants,
+  isEmptyAtLimit,
+  loadThinkingFacts,
+  noteAnswer,
+  sendVariants,
+  thinkingKey,
+  thinkingUsage,
+} from '../../bot/brain/llm/thinkingBudget.js';
+import { charCapFor } from './chatgptResponses';
+import { reportEmptyAtLimit } from './emptyReply';
+import {
   anthropicToGeminiContents,
   anthropicToolsToGeminiTools,
   flattenSystem,
@@ -34,15 +46,25 @@ export function createGeminiProvider(opts: {
   const baseUrl = opts.baseUrl ?? DEFAULT_BASE_URL;
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch;
 
+  const key = thinkingKey(KIND, baseUrl, model);
+
   async function call(p: LlmCallParams): Promise<LlmResult> {
+    // 261226 (T815): Gemini charges hidden thinking against maxOutputTokens
+    // (3.x models think by default), so ask for the least thinking the model
+    // takes, leave room for it, and ask once more when nothing came back.
+    await loadThinkingFacts({ kind: KIND, baseUrl, model, apiKey, fetchImpl, signal: p.signal });
+    const res = await callWithEmptyRetry((prevRoom) => attempt(p, prevRoom), {
+      signal: p.signal,
+      retryEmpty: p.retryEmpty,
+      onEmpty: (e) => reportEmptyAtLimit(KIND, model, p.maxTokens, e),
+    });
+    if (p.onTextDelta && res.text) await p.onTextDelta(res.text);
+    return res;
+  }
+
+  async function attempt(p: LlmCallParams, prevRoom: number | null): Promise<{ res: LlmResult; room: number }> {
     const systemText = flattenSystem(p.system);
-    const body: Record<string, unknown> = {
-      contents: anthropicToGeminiContents(p.messages),
-      generationConfig: {
-        maxOutputTokens: p.maxTokens,
-        ...(p.stopSequences?.length ? { stopSequences: p.stopSequences } : {}),
-      },
-    };
+    const body: Record<string, unknown> = { contents: anthropicToGeminiContents(p.messages) };
     if (systemText) body.systemInstruction = { parts: [{ text: systemText }] };
     const tools = anthropicToolsToGeminiTools(p.tools);
     if (tools) body.tools = tools;
@@ -60,25 +82,39 @@ export function createGeminiProvider(opts: {
     }
     const timeoutMs = p.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const deadline = requestDeadline(controller, timeoutMs);
-    let resp: Response;
+    let sent: Awaited<ReturnType<typeof sendVariants>>;
     try {
-      resp = await fetchImpl(
-        `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(body),
-          signal: controller.signal,
-        },
-      );
+      sent = await sendVariants({
+        key,
+        kind: KIND,
+        variants: geminiVariants({ baseUrl, model, maxTokens: p.maxTokens, prevRoom }),
+        // Gemini also answers 400 to a bad key; only a refusal that is about
+        // thinking moves on to the next setting.
+        mayFallBack: (t) => /think|budget|maxOutputTokens|max_output_tokens/i.test(t),
+        send: (v) =>
+          fetchImpl(`${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              ...body,
+              generationConfig: {
+                ...v.fields,
+                ...(p.stopSequences?.length ? { stopSequences: p.stopSequences } : {}),
+              },
+            }),
+            signal: controller.signal,
+          }),
+      });
     } catch (err) {
       throw timeoutOr(err, deadline, p.signal, 'gemini', timeoutMs);
     } finally {
       deadline.clear();
       if (p.signal) p.signal.removeEventListener('abort', onParentAbort);
     }
+    const resp = sent.resp as Response;
+    const { room } = sent.variant;
     if (!resp.ok) {
-      const text = await resp.text().catch(() => '');
+      const text = sent.errText ?? (await resp.text().catch(() => ''));
       throw new Error(`gemini API ${resp.status}: ${text.slice(0, 500)}`);
     }
     const data = (await resp.json()) as {
@@ -93,9 +129,12 @@ export function createGeminiProvider(opts: {
         text = '';
       }
     }
+    // A limit above the caller's budget is room for thinking, not for a
+    // longer reply: keep the visible text at the budget.
+    const over = room > 0 && text.length > charCapFor(p.maxTokens);
+    if (over) text = text.slice(0, charCapFor(p.maxTokens));
     const trimmed = text.trim();
-    if (p.onTextDelta && trimmed) await p.onTextDelta(trimmed);
-    return {
+    const res: LlmResult = {
       content: synthesizeContent(trimmed, toolUses),
       toolUses,
       text: trimmed,
@@ -103,8 +142,18 @@ export function createGeminiProvider(opts: {
       stopReason:
         toolUses.length > 0
           ? 'tool_use'
-          : normalizeGeminiStopReason(data?.candidates?.[0]?.finishReason),
+          : over
+            ? 'max_tokens'
+            : normalizeGeminiStopReason(data?.candidates?.[0]?.finishReason),
     };
+    const spent = thinkingUsage(data?.usageMetadata);
+    noteAnswer(key, {
+      thought: spent.reasoning > 0,
+      total: spent.total,
+      limit: p.maxTokens + room,
+      empty: isEmptyAtLimit(res),
+    });
+    return { res, room };
   }
 
   return {

@@ -9,6 +9,28 @@ budgets and prefill, so every request builder runs
 `applyAnthropicModelDefaults` (`src/bot/brain/llm/anthropicModelDefaults.js`),
 which sends `thinking: {type: 'disabled'}` and strips those fields (261008).
 
+**Hidden thinking on every other provider (261226, T815).** Most APIs charge
+hidden thinking to the token limit, so a thinking model can use up a 200-token
+turn before its first word: HTTP 200, no text, finish reason `length`, and she
+is silent (gpt-6-luna over OpenRouter; qwen3 on Ollama before). `brain/llm/
+thinkingBudget.js` owns this for the bot adapters and main's (`src/main/llm`):
+- What a model allows comes from the provider's own model info, asked once per
+  app run and never waited on for more than 1.2 s (OpenRouter `/model/<id>`,
+  xAI `/models/<id>` `capabilities.reasoning_effort`, Gemini `thinking`), not
+  from its name. Thinking is turned off where it can be, else set to the lowest
+  effort with room on top (minimal 1024, low or unknown 4096).
+- Everything else learns from its answers: thinking seen = room from the next
+  call on, unless the output ran past the limit (thinking is not charged there).
+- An answer still empty at the limit is asked for ONCE more with more room
+  (`callWithEmptyRetry`); not after an abort, for a tool call, a cut-off line
+  or an empty `stop`. `retryEmpty: false` opts out (Settings test).
+- An added field must never break a call: `sendVariants` steps down to the
+  plain request on a 400/422 and remembers it. Add new provider settings there.
+- A limit above the caller's budget is for thinking only: main cuts the visible
+  text at the caller's budget (`charCapFor`).
+Main reports each case as `llm_empty_at_limit`; the bot only logs it. ChatGPT
+plan sends no limit and Anthropic turns thinking off, so neither is involved.
+
 **Closed, Zod-typed action registry.** The LLM never writes code or raw
 coordinates — it calls registered tools only.
 

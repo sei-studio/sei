@@ -14,6 +14,9 @@ import { modelVision } from '../../shared/llmCatalog';
 import type { LlmCallParams, LlmProvider, LlmResult, LlmToolUse } from './types';
 import { requestDeadline, timeoutOr } from './timeout';
 import { chooseOllamaContext, estimateOllamaPromptSections, estimateOllamaPromptTokens } from './ollamaContext';
+import { callWithEmptyRetry, isEmptyAtLimit, noteAnswer, ollamaRoom, thinkingKey } from '../../bot/brain/llm/thinkingBudget.js';
+import { charCapFor } from './chatgptResponses';
+import { reportEmptyAtLimit } from './emptyReply';
 import { extractTextToolCalls, ollamaToolArguments, parseOllamaChatBody } from './ollamaResponse';
 import {
   anthropicToOllamaMessages,
@@ -150,6 +153,22 @@ export function createOllamaProvider(opts: {
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch;
 
   async function call(p: LlmCallParams): Promise<LlmResult> {
+    // 261226 (T815): `think: false` below is not obeyed by every model
+    // (gpt-oss has no off setting). One that still spends the whole budget on
+    // thinking is asked once more with room for it, and starts with that room
+    // from its next turn on.
+    const res = await callWithEmptyRetry((prevRoom) => attempt(p, prevRoom), {
+      signal: p.signal,
+      retryEmpty: p.retryEmpty,
+      onEmpty: (e) => reportEmptyAtLimit(KIND, model, p.maxTokens, e),
+    });
+    if (p.onTextDelta && res.text) await p.onTextDelta(res.text);
+    return res;
+  }
+
+  async function attempt(p: LlmCallParams, prevRoom: number | null): Promise<{ res: LlmResult; room: number }> {
+    const room = ollamaRoom({ baseUrl, model, prevRoom });
+    const limit = p.maxTokens + room;
     let systemText = flattenSystem(p.system);
     if (p.toolChoice) systemText += forcedToolPromptNote(p.toolChoice.name);
     const tools = anthropicToolsToOpenAITools(p.tools);
@@ -176,7 +195,7 @@ export function createOllamaProvider(opts: {
       // instruct), so it is sent unconditionally.
       think: false,
       options: {
-        num_predict: p.maxTokens,
+        num_predict: limit,
         ...(p.stopSequences?.length ? { stop: p.stopSequences } : {}),
       },
     };
@@ -191,7 +210,7 @@ export function createOllamaProvider(opts: {
     // it Ollama runs a 4096-token window and silently drops the front of any
     // longer prompt: the system prompt and persona.
     const promptTokens = estimateOllamaPromptTokens(body as { messages?: unknown[]; tools?: unknown[] });
-    const ctx = await chooseOllamaContext({ baseUrl, model, promptTokens, maxTokens: p.maxTokens, fetchImpl });
+    const ctx = await chooseOllamaContext({ baseUrl, model, promptTokens, maxTokens: limit, fetchImpl });
     (body.options as Record<string, unknown>).num_ctx = ctx.numCtx;
     const startedAt = Date.now();
     const send = (): Promise<Response> =>
@@ -317,15 +336,28 @@ export function createOllamaProvider(opts: {
     // the image count, and Ollama's own counts and durations. A prompt_eval
     // far below the estimate means Ollama reused a cached prefix.
     console.log(ollamaContextLogLine(model, ctx, promptTokens, estimateOllamaPromptSections(body as { messages?: unknown[]; tools?: unknown[] }), data, Date.now() - startedAt));
+    // The extra room is for thinking, not for a longer reply.
+    const over = room > 0 && text.length > charCapFor(p.maxTokens);
+    if (over) text = text.slice(0, charCapFor(p.maxTokens));
     const trimmed = text.trim();
-    if (p.onTextDelta && trimmed) await p.onTextDelta(trimmed);
-    return {
+    const res: LlmResult = {
       content: synthesizeContent(trimmed, toolUses),
       toolUses,
       text: trimmed,
       usage: normalizeOllamaUsage(data),
-      stopReason: toolUses.length > 0 ? 'tool_use' : normalizeOllamaStopReason(data.done_reason),
+      stopReason: toolUses.length > 0 ? 'tool_use' : over ? 'max_tokens' : normalizeOllamaStopReason(data.done_reason),
     };
+    // Only a model that thinks anyway gets room: an answer that is empty at
+    // the limit without any thinking is retried, but nothing is learned.
+    if (msg.thinking.trim()) {
+      noteAnswer(thinkingKey(KIND, baseUrl, model), {
+        thought: true,
+        total: data.eval_count ?? 0,
+        limit,
+        empty: isEmptyAtLimit(res),
+      });
+    }
+    return { res, room };
   }
 
   return {

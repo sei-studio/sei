@@ -403,10 +403,11 @@ describe('gemini provider call', () => {
       tools: [{ name: 'go', description: 'move', input_schema: { type: 'object', properties: {} } }],
       messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
     })
-    const url = fetchImpl.mock.calls[0][0]
+    // The model info (a GET) is asked first (261226).
+    const [url, init] = fetchImpl.mock.calls.find((c) => c[1]?.method !== 'GET')
     expect(url).toContain('generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent')
     expect(url).toContain('key=gk')
-    const body = JSON.parse(fetchImpl.mock.calls[0][1].body)
+    const body = JSON.parse(init.body)
     expect(body.systemInstruction).toEqual({ parts: [{ text: 'sys' }] })
     expect(body.tools[0].functionDeclarations[0].name).toBe('go')
     expect(out.text).toBe('hello')

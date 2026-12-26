@@ -19,7 +19,17 @@ import {
   anthropicToolsToOpenAITools,
   openAIResponseToAnthropic,
 } from './messageMappers.js'
-import { openaiTokenFields } from './openaiReasoning.js'
+import {
+  callWithEmptyRetry,
+  compatVariants,
+  hasReasoningText,
+  isEmptyAtLimit,
+  loadThinkingFacts,
+  noteAnswer,
+  sendVariants,
+  thinkingKey,
+  thinkingUsage,
+} from './thinkingBudget.js'
 
 const CAPABILITIES_BY_KIND = {
   openai:     { vision: true,  cached: true,  local: false },
@@ -73,7 +83,8 @@ const DEEPSEEK_EXTRA_BODY = { thinking: { type: 'disabled' } }
 // whatever the caller asked for. A stalled request must never be fast-retried
 // — it just re-enters the queue. This provider has no retry loop (one fetch
 // per call; the orchestrator treats a timeout as a failed turn), which is the
-// required behavior — do not add one for deepseek.
+// required behavior — do not add one for deepseek. (callWithEmptyRetry is not
+// one: it re-asks only after a COMPLETED answer that was empty at the limit.)
 const DEEPSEEK_TIMEOUT_FLOOR_MS = 60_000
 
 export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetchImpl = globalThis.fetch } = {}) {
@@ -86,15 +97,26 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
   if (!baseURL) throw new Error(`openai-compat provider '${kind}': baseURL missing`)
   if (!apiKey)  throw new Error(`openai-compat provider '${kind}': api_key missing in llm.providers.${kind}.api_key`)
 
-  async function call({ systemBlocks, tools, messages, signal, timeoutMs, maxTokens = 1024 }) {
+  const key = thinkingKey(kind, baseURL, model)
+  // Ask what the model does with thinking now, so the first turn need not wait.
+  void loadThinkingFacts({ kind, baseUrl: baseURL, model, apiKey, fetchImpl, waitMs: 0 })
+
+  async function call(req) {
+    await loadThinkingFacts({ kind, baseUrl: baseURL, model, apiKey, fetchImpl, signal: req.signal })
+    // 261226 (T815): an answer that is empty at the token limit (all of it
+    // hidden thinking) is asked for once more with more room.
+    return callWithEmptyRetry((prevRoom) => attempt(req, prevRoom), {
+      signal: req.signal,
+      onEmpty: (e) => console.warn(
+        `[sei/llm] ${kind} ${model}: empty reply at the token limit; second try ${e.recovered ? 'answered' : 'was empty too'}`,
+      ),
+    })
+  }
+
+  async function attempt({ systemBlocks, tools, messages, signal, timeoutMs, maxTokens = 1024 }, prevRoom) {
     const systemText = flattenSystemBlocks(systemBlocks)
     const body = {
       model,
-      // 261221 (T759): OpenAI reasoning models (gpt-5*, o-series) 400 on
-      // max_tokens; they get max_completion_tokens with reasoning headroom and
-      // a low reasoning_effort (openaiReasoning.js). Everything else keeps
-      // max_tokens. This adapter never sends `stop`.
-      ...openaiTokenFields(kind, model, maxTokens).fields,
       messages: anthropicToOpenAIMessages(messages, systemText),
       // DeepSeek V4: disable thinking mode (reasoning_content round-trip is
       // not implementable over plain OpenAI-compat; see constant above).
@@ -119,27 +141,46 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
       ? Math.max(requestedTimeoutMs, DEEPSEEK_TIMEOUT_FLOOR_MS)
       : requestedTimeoutMs
     const timer = setTimeout(() => controller.abort(), effectiveTimeoutMs)
-    let resp
+    let sent
     try {
-      resp = await fetchImpl(`${baseURL}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'authorization': `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal,
+      sent = await sendVariants({
+        key,
+        kind,
+        // Token limit, least thinking and room for it, per model
+        // (thinkingBudget.js; OpenAI's own reasoning models get
+        // max_completion_tokens, openaiReasoning.js). This adapter never
+        // sends `stop`.
+        variants: compatVariants({ kind, baseUrl: baseURL, model, maxTokens, prevRoom }),
+        tight: prevRoom === null,
+        send: (v) => fetchImpl(`${baseURL}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'authorization': `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({ ...body, ...v.fields }),
+          signal: controller.signal,
+        }),
       })
     } finally {
       clearTimeout(timer)
       if (signal) signal.removeEventListener('abort', onParentAbort)
     }
+    const { resp, variant } = sent
     if (!resp.ok) {
-      const text = await resp.text().catch(() => '')
+      const text = sent.errText ?? await resp.text().catch(() => '')
       throw new Error(`${kind} API ${resp.status}: ${text.slice(0, 500)}`)
     }
     const data = await resp.json()
-    return openAIResponseToAnthropic(data)
+    const res = openAIResponseToAnthropic(data)
+    const spent = thinkingUsage(data?.usage)
+    noteAnswer(key, {
+      thought: spent.reasoning > 0 || hasReasoningText(data?.choices?.[0]?.message),
+      total: spent.total,
+      limit: maxTokens + variant.room,
+      empty: isEmptyAtLimit(res),
+    })
+    return { res, room: variant.room }
   }
 
   // System-block builder (parity with anthropicClient.buildCachedSystem). No

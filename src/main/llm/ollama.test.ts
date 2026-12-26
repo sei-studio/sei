@@ -101,8 +101,10 @@ describe('createOllamaProvider', () => {
     const p = createOllamaProvider({ model: 'qwen3:1.7b', fetchImpl: fetchImpl as unknown as typeof fetch });
     const res = await p.call(params);
     expect(res.text).toBe('');
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0][0])).toContain('empty reply');
+    // Both tries (261226: an empty answer at the limit is asked once more).
+    const lines = warn.mock.calls.map((c) => String(c[0]));
+    expect(lines.filter((l) => l.includes('chars of thinking'))).toHaveLength(2);
+    expect(lines.at(-1)).toContain('was empty too');
   });
 
   it('does not warn on a normal reply', async () => {

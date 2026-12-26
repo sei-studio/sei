@@ -174,7 +174,8 @@ export function testCallParams(provider: ProviderKind): LlmCallParams {
       timeoutMs: LIST_TIMEOUT_MS,
     };
   }
-  return { maxTokens: 1, messages: [{ role: 'user', content: 'hi' }], timeoutMs: LIST_TIMEOUT_MS };
+  // retryEmpty off: one token is meant to run out, the answer is not read.
+  return { maxTokens: 1, messages: [{ role: 'user', content: 'hi' }], timeoutMs: LIST_TIMEOUT_MS, retryEmpty: false };
 }
 
 export async function testProvider(provider: ProviderKind, model: string): Promise<TestResult> {

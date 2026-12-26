@@ -125,7 +125,8 @@ describe('buildRequestBody: Grok (xAI)', () => {
     });
     const res = await prov.call(p);
     const calls = fetchImpl.mock.calls as unknown as Array<[string, { body: string }]>;
-    const sent = JSON.parse(calls[0][1].body) as Record<string, unknown>;
+    // xAI's model info (a GET) is asked first (261226).
+    const sent = JSON.parse(calls.find((c) => c[1].body)![1].body) as Record<string, unknown>;
     expect(sent).toEqual(exact('grok-4', false));
     expect(res.text).toBe('hey there.');
   });
@@ -156,7 +157,8 @@ describe('buildRequestBody: Grok (xAI)', () => {
     const deltas: string[] = [];
     const res = await prov.call({ ...p, onTextDelta: (t) => { deltas.push(t); } });
     const calls = fetchImpl.mock.calls as unknown as Array<[string, { body: string }]>;
-    const sent = JSON.parse(calls[0][1].body) as Record<string, unknown>;
+    // xAI's model info (a GET) is asked first (261226).
+    const sent = JSON.parse(calls.find((c) => c[1].body)![1].body) as Record<string, unknown>;
     expect(sent).toEqual(exact('grok-4.20-0309-reasoning', true));
     expect(deltas.join('')).toBe('hey there.');
     expect(res.text).toBe('hey there.');

@@ -9,6 +9,7 @@ import {
   anthropicToOllamaMessages,
   anthropicToolsToOpenAITools,
 } from './messageMappers.js'
+import { callWithEmptyRetry, isEmptyAtLimit, noteAnswer, ollamaRoom, thinkingKey } from './thinkingBudget.js'
 import { chooseOllamaContext, estimateOllamaPromptSections, estimateOllamaPromptTokens, ollamaContextLogLine } from './ollamaContext.js'
 
 /**
@@ -105,7 +106,21 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
     return capabilities.vision
   })
 
-  async function call({ systemBlocks, tools, messages, signal, timeoutMs, maxTokens = 1024 }) {
+  // 261226 (T815): a model that thinks despite `think: false` (gpt-oss has no
+  // off setting) and spends the whole budget on it is asked once more with
+  // room for it (thinkingBudget.js), and keeps that room afterwards.
+  async function call(req) {
+    return callWithEmptyRetry((prevRoom) => attempt(req, prevRoom), {
+      signal: req.signal,
+      onEmpty: (e) => console.warn(
+        `[sei/llm] ollama ${model}: empty reply at the token limit; second try ${e.recovered ? 'answered' : 'was empty too'}`,
+      ),
+    })
+  }
+
+  async function attempt({ systemBlocks, tools, messages, signal, timeoutMs, maxTokens: visibleTokens = 1024 }, prevRoom) {
+    const room = ollamaRoom({ baseUrl: baseURL, model, prevRoom })
+    const maxTokens = visibleTokens + room
     const systemText = flattenSystemBlocks(systemBlocks)
     // Native /api/chat message shape (string content + `images`, OBJECT tool
     // arguments). NOT the OpenAI mapper: its array content and JSON-string
@@ -182,7 +197,16 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
     const data = await resp.json()
     // sei#64: local diagnostics, sizes and timings only (see main's ollama.ts).
     console.log(ollamaContextLogLine(model, ctx, promptTokens, estimateOllamaPromptSections(body), data, Date.now() - startedAt))
-    return ollamaResponseToAnthropic(data)
+    const res = ollamaResponseToAnthropic(data)
+    if (typeof data?.message?.thinking === 'string' && data.message.thinking.trim()) {
+      noteAnswer(thinkingKey('ollama', baseURL, model), {
+        thought: true,
+        total: data.eval_count ?? 0,
+        limit: maxTokens,
+        empty: isEmptyAtLimit(res),
+      })
+    }
+    return { res, room }
   }
 
   // sei#64: no "Available actions:" prose copy of the tool list here, unlike

@@ -24,7 +24,19 @@ import type { ProviderKind } from '../../shared/llmCatalog';
 import { DEEPSEEK_EXTRA_BODY, FIRST_TOKEN_TIMEOUT_FLOOR_MS, modelVision } from '../../shared/llmCatalog';
 import type { LlmCallParams, LlmProvider, LlmResult, LlmToolUse } from './types';
 import { requestDeadline, timeoutOr } from './timeout';
-import { openaiTokenFields } from '../../bot/brain/llm/openaiReasoning.js';
+import {
+  callWithEmptyRetry,
+  compatVariants,
+  hasReasoningText,
+  isEmptyAtLimit,
+  loadThinkingFacts,
+  noteAnswer,
+  sendVariants,
+  thinkingKey,
+  thinkingUsage,
+  type TokenVariant,
+} from '../../bot/brain/llm/thinkingBudget.js';
+import { reportEmptyAtLimit } from './emptyReply';
 import { applyStopSequences, charCapFor, createStreamGate } from './chatgptResponses';
 import {
   anthropicToOpenAIMessages,
@@ -46,12 +58,17 @@ export function effectiveTimeoutMs(kind: ProviderKind, requested: number | undef
   return Math.max(requested ?? DEFAULT_TIMEOUT_MS, FIRST_TOKEN_TIMEOUT_FLOOR_MS[kind] ?? 0);
 }
 
-/** Request body for one call. Exported for tests (deepseek extra body, stop mapping). */
+/**
+ * Request body for one call. `tok` is the token / thinking part, one of
+ * compatVariants() (default: its first choice with nothing known about the
+ * model). Exported for tests (deepseek extra body, stop mapping).
+ */
 export function buildRequestBody(
   kind: ProviderKind,
   model: string,
   p: LlmCallParams,
   stream: boolean,
+  tok: TokenVariant = compatVariants({ kind, baseUrl: '', model, maxTokens: p.maxTokens })[0],
 ): Record<string, unknown> {
   let systemText = flattenSystem(p.system);
   // Forced tool_choice rides the request AND the prompt: the note costs
@@ -63,7 +80,8 @@ export function buildRequestBody(
   // Their stop sequences are applied on our side instead (call()).
   // 261222 (T776): so are xAI's: Grok's reasoning models 400 on `stop`
   // (providerRejectsStop in openaiReasoning.js).
-  const tok = openaiTokenFields(kind, model, p.maxTokens);
+  // 261226 (T815): `tok` also carries the least-thinking setting and the room
+  // for hidden thinking on the other providers (bot/brain/llm/thinkingBudget.js).
   const body: Record<string, unknown> = {
     model,
     ...tok.fields,
@@ -83,6 +101,8 @@ interface SseState {
   toolBuf: Map<number, { id?: string; name?: string; args: string }>;
   finishReason: string | null;
   usage: unknown;
+  /** A delta carried hidden thinking (never shown, never spoken). */
+  thought?: boolean;
 }
 
 /**
@@ -100,6 +120,7 @@ export function foldSseChunk(state: SseState, chunk: unknown): string | null {
   if (choice.finish_reason) state.finishReason = choice.finish_reason;
   const delta = choice.delta;
   if (!delta) return null;
+  if (hasReasoningText(delta)) state.thought = true;
   for (const tc of (delta.tool_calls as Array<Record<string, unknown>> | undefined) ?? []) {
     const index = typeof tc.index === 'number' ? tc.index : 0;
     const buf = state.toolBuf.get(index) ?? { args: '' };
@@ -136,17 +157,21 @@ export function createOpenAICompatProvider(opts: {
 }): LlmProvider {
   const { kind, apiKey, baseUrl, model } = opts;
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch;
+  const key = thinkingKey(kind, baseUrl, model);
 
   async function call(p: LlmCallParams): Promise<LlmResult> {
+    await loadThinkingFacts({ kind, baseUrl, model, apiKey, fetchImpl, signal: p.signal });
+    // 261226 (T815): an answer that came back empty at the token limit (all
+    // of it hidden thinking) is asked for once more with more room.
+    return callWithEmptyRetry((prevRoom) => attempt(p, prevRoom), {
+      signal: p.signal,
+      retryEmpty: p.retryEmpty,
+      onEmpty: (e) => reportEmptyAtLimit(kind, model, p.maxTokens, e),
+    });
+  }
+
+  async function attempt(p: LlmCallParams, prevRoom: number | null): Promise<{ res: LlmResult; room: number }> {
     const wantStream = typeof p.onTextDelta === 'function';
-    const body = buildRequestBody(kind, model, p, wantStream);
-    // A reasoning model (or any Grok model) got no `stop`, and an OpenAI
-    // reasoning model a budget above maxTokens (its reasoning headroom): cut
-    // the visible text on our side, the same gate
-    // the ChatGPT-plan path uses, so a fabricated "\nPlayer:" line is never
-    // shown or spoken and a voice line stays near its budget.
-    const clientStops = !('stop' in body) && !!p.stopSequences?.length;
-    const clientCap = 'max_completion_tokens' in body ? charCapFor(p.maxTokens) : Infinity;
     const timeoutMs = effectiveTimeoutMs(kind, p.timeoutMs);
 
     const controller = new AbortController();
@@ -159,17 +184,33 @@ export function createOpenAICompatProvider(opts: {
     const rearm = (): void => deadline.rearm();
 
     try {
-      const resp = await fetchImpl(`${baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal,
+      const sent = await sendVariants({
+        key,
+        kind,
+        variants: compatVariants({ kind, baseUrl, model, maxTokens: p.maxTokens, prevRoom }),
+        tight: prevRoom === null,
+        send: (v) =>
+          fetchImpl(`${baseUrl}/chat/completions`, {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+            },
+            body: JSON.stringify(buildRequestBody(kind, model, p, wantStream, v)),
+            signal: controller.signal,
+          }),
       });
+      const resp = sent.resp as Response;
+      const { room, allowsStop } = sent.variant;
+      // A reasoning model (or any Grok model) got no `stop`, and a model that
+      // thinks a limit above maxTokens (room for the thinking): cut the
+      // visible text on our side, the same gate the ChatGPT-plan path uses, so
+      // a fabricated "\nPlayer:" line is never shown or spoken and a voice
+      // line stays near its budget.
+      const clientStops = !allowsStop && !!p.stopSequences?.length;
+      const clientCap = room > 0 ? charCapFor(p.maxTokens) : Infinity;
       if (!resp.ok) {
-        const text = await resp.text().catch(() => '');
+        const text = sent.errText ?? (await resp.text().catch(() => ''));
         throw new Error(`${kind} API ${resp.status}: ${text.slice(0, 500)}`);
       }
 
@@ -177,6 +218,8 @@ export function createOpenAICompatProvider(opts: {
       let toolUses: LlmToolUse[];
       let usage: LlmResult['usage'];
       let stopReason: string | null;
+      let rawUsage: unknown;
+      let thought = false;
 
       if (wantStream && resp.body) {
         const state: SseState = { text: '', toolBuf: new Map(), finishReason: null, usage: null };
@@ -190,11 +233,14 @@ export function createOpenAICompatProvider(opts: {
                 stops: clientStops ? p.stopSequences : undefined,
                 maxChars: clientCap,
                 forward: (d) => p.onTextDelta!(d),
-                // Keep reading: tool_call deltas may still follow the text.
+                // A stop cut keeps reading: tool_call deltas may still follow
+                // the text. A length cut ends the stream below.
                 onCut: () => {},
               })
             : null;
-        for (;;) {
+        // Past the visible budget the turn is over, as it would be at the
+        // provider's own limit: do not wait for (or pay for) the rest.
+        while (gate?.cut !== 'length') {
           const { done, value } = await reader.read();
           if (done) break;
           rearm();
@@ -220,11 +266,14 @@ export function createOpenAICompatProvider(opts: {
             }
           }
         }
+        if (gate?.cut === 'length') controller.abort();
         if (gate) await gate.flush();
         text = gate ? gate.text : state.text;
         if (gate?.cut === 'stop') state.finishReason = 'stop';
         else if (gate?.cut === 'length') state.finishReason = 'length';
         toolUses = drainSseToolCalls(state);
+        rawUsage = state.usage;
+        thought = state.thought === true;
         usage = normalizeOpenAIUsage(state.usage);
         stopReason = normalizeOpenAIStopReason(state.finishReason);
       } else {
@@ -237,8 +286,14 @@ export function createOpenAICompatProvider(opts: {
         text = typeof msg.content === 'string' ? msg.content : '';
         if (clientStops) text = applyStopSequences(text, p.stopSequences).text;
         toolUses = openAIToolCallsToUses(msg.tool_calls);
+        rawUsage = data?.usage;
+        thought = hasReasoningText(msg);
         usage = normalizeOpenAIUsage(data?.usage);
         stopReason = normalizeOpenAIStopReason(choice?.finish_reason);
+        if (text.length > clientCap) {
+          text = text.slice(0, clientCap);
+          stopReason = 'max_tokens';
+        }
         // Non-streaming with a delta sink (should not happen here, but keep
         // the contract: the sink always sees the text).
         if (p.onTextDelta && text) await p.onTextDelta(text);
@@ -256,13 +311,21 @@ export function createOpenAICompatProvider(opts: {
       }
 
       const trimmed = text.trim();
-      return {
+      const res: LlmResult = {
         content: synthesizeContent(trimmed, toolUses),
         toolUses,
         text: trimmed,
         usage,
         stopReason: toolUses.length > 0 && stopReason === null ? 'tool_use' : stopReason,
       };
+      const spent = thinkingUsage(rawUsage);
+      noteAnswer(key, {
+        thought: thought || spent.reasoning > 0,
+        total: spent.total,
+        limit: p.maxTokens + room,
+        empty: isEmptyAtLimit(res),
+      });
+      return { res, room };
     } catch (err) {
       throw timeoutOr(err, deadline, p.signal, kind, timeoutMs);
     } finally {
