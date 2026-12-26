@@ -58,4 +58,10 @@ describe('renderCharacterLife', () => {
   it('leaves the work line out when the sheet has no job', () => {
     expect(renderCharacterLife('Tamsin', { occupation: '', backstory: FLAT })).not.toContain('Your work');
   });
+
+  it('closes by keeping the player\'s job apart from hers', () => {
+    const last = renderCharacterLife('Tamsin', { occupation: 'chart keeper', backstory: FLAT }).split('\n').at(-1)!;
+    expect(last).toContain('they mean their own job');
+    expect(last).toContain('If they have not told you what they do, you do not know it yet');
+  });
 });

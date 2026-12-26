@@ -91,6 +91,7 @@ import { accountSwitchingError, beginSessionStart, trackScopedWrite } from '../p
 import { playSummaryText } from '../chat/playSummary';
 import { readKnowledgeForPrompt } from '../knowledge/knowledgeStore';
 import { companionLanguageFor } from '../companionLanguage';
+import { characterLife } from '../../shared/characterLife';
 import { appendMemory, humanizeMemoryStamps, withoutForgetNote } from '../../bot/brain/memory/memoryLog.js';
 import * as chatStore from '../chat/chatStore';
 import { classifyUsageLimit, raiseUsageLimitPopup } from '../chat/usageLimit';
@@ -1542,9 +1543,17 @@ async function runTurn(
   const llm = await buildLlmProvider();
   s.backend = { cloud: llm.backend === 'cloud-proxy', kind: llm.kind };
   const tools = sessionTools(s, llm.kind);
+  // A character pinned to a language speaks it on EVERY surface, so this
+  // reads the pin first and falls back to the auto-detected conversation
+  // language, the same as chat, voice, chess and Draw!.
+  // 261116: the player's language by default (companionLanguage).
+  const lang = companionLanguageFor(character, config);
   const system = buildSystemBlocks({
     persona: character.persona,
     name: character.name,
+    // T806c: her job and backstory, only on the player's own companions
+    // (the same rule as chatService prepareChatTurn).
+    life: lang.adopted ? null : characterLife(character),
     preferredName: config.preferred_name ?? '',
     proactiveness: BACKSEAT_PROACTIVENESS,
     punctuation:
@@ -1560,14 +1569,8 @@ async function runTurn(
     allowSilence: false,
     // 261010: the reply text is the line; there is no say() tool here.
     voiceSpeech: 'text',
-    // A character pinned to a language speaks it on EVERY surface, so this
-    // reads the pin first and falls back to the auto-detected conversation
-    // language, the same as chat, voice, chess and Draw!.
-    ...(() => {
-      // 261116: the player's language by default (companionLanguage).
-      const lang = companionLanguageFor(character, config);
-      return { language: lang.language, adoptedLanguage: lang.adopted };
-    })(),
+    language: lang.language,
+    adoptedLanguage: lang.adopted,
     // 261010: the notes are about the player's real life, not the screen.
     memoryNote: BACKSEAT_MEMORY_NOTE,
     // 261102: the minute clock rides after the last breakpoint, at the end

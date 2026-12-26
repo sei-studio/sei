@@ -894,12 +894,13 @@ async function prepareChatTurn(
   const roomLine = room ? roomPromptLine(room, { includeTime: !tailClock }) : undefined;
   const world: WorldTruth = 'world' in opts ? await opts.world : opts;
   const lang = companionLanguageFor(character, config);
-  // T806b (261226): the companion's job and backstory, for every text turn in
-  // the chat thread. Only on her player's own companions: persona moderation
+  // T806b (261226): the companion's job and backstory, for typed chat and
+  // calls (T806c). Only on her player's own companions: persona moderation
   // does not read the sheet, so a World companion's stays out of the prompt.
-  // Calls and WorldLink lines run without it until they are tried with it.
-  const textChat = opts.voiceCall !== true && opts.persona?.surface !== 'worldlink';
-  const life = textChat && !lang.adopted ? characterLife(character) : null;
+  // A WorldLink line is one short remark nobody asked a question for, and it
+  // read the same with and without this, so it runs without.
+  const worldlink = opts.persona?.surface === 'worldlink';
+  const life = worldlink || lang.adopted ? null : characterLife(character);
   const system = buildSystemBlocks({
     persona: character.persona,
     name: character.name,
