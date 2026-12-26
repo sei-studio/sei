@@ -1,7 +1,7 @@
 /**
  * Typed chat + the fresh LAN pass end to end (261213, O5 chat latency): the
  * real watchLan drives ChatDeps exactly as ipc.ts chat:send and index.ts wire
- * it (lanReady = checkNow({ skipKnownSilent: true }), getLanState = the
+ * it (lanReady = checkForChat(), getLanState = the
  * watcher's last pushed state), so the world line the model reads and the
  * lan_check_ms stamp are checked on the real path. Only the socket table and
  * the status ping are faked (a silent listener = a ping that times out).
@@ -87,7 +87,7 @@ async function typedTurn(watcher: ReturnType<typeof startWatcher>): Promise<{ sy
     getLanState: watcher.getLanState,
     summon: vi.fn(async () => undefined),
     leaveGame: vi.fn(),
-    lanReady: watcher.w.checkNow({ skipKnownSilent: true }).catch(() => undefined),
+    lanReady: watcher.w.checkForChat(),
     markPhase: (k) => marks.set(k, Math.round(performance.now() - t0)),
   };
   await sendChatMessage({ characterId: CHAR, text: 'is my world open?' }, deps);
@@ -118,10 +118,12 @@ describe('typed chat world truth with the fast LAN pass (261213)', () => {
   it('world closed: the prompt says closed, lan_check_ms is stamped, and the silent listener no longer holds the turn', async () => {
     const watcher = startWatcher();
     try {
-      // First turn of the session: the listener is not known yet, so it waits as before.
+      // First turn of the session: the listener is not known yet, so it gets the short grace.
       const first = await typedTurn(watcher);
       expect(first.system).toContain(CLOSED_LINE);
-      expect(first.marks.get('lan_check_ms')).toBeGreaterThanOrEqual(PING_MS - 20);
+      expect(first.marks.get('lan_check_ms')).toBeGreaterThanOrEqual(90);
+      expect(first.marks.get('lan_check_ms')).toBeLessThan(PING_MS - 20);
+      await new Promise((r) => setTimeout(r, PING_MS));
       // The watcher's own first poll and that pass both timed out on it: known silent.
       const next = await typedTurn(watcher);
       expect(next.system).toContain(CLOSED_LINE);

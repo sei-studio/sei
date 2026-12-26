@@ -63,6 +63,9 @@ export interface FallbackSnapshot {
 
 export interface WinLanFallback {
   candidates(ctx: FallbackContext): FallbackSnapshot;
+  /** 261226 (T810): the latest process list, at most `maxAgeMs` old, had no
+   *  Java process, so no Minecraft world can be open. False when unknown. */
+  noJava(maxAgeMs: number): boolean;
   /** The watcher found a world; `source` is its primary source. */
   noteFound(source: LanSource): void;
   /** Resolves when no refresh is running (tests). */
@@ -75,6 +78,7 @@ export function createWinLanFallback(deps: WinFallbackDeps): WinLanFallback {
   let inflight: Promise<void> | null = null;
   let lastRunAt = -Infinity;
   let java: FallbackSnapshot['java'] = 'unknown';
+  let noJavaAt = -Infinity;
   let pidKey = '';
   let pidKeyListed = '';
   let cached: ListeningPort[] = [];
@@ -100,6 +104,7 @@ export function createWinLanFallback(deps: WinFallbackDeps): WinLanFallback {
       : STATELESS_INTERVAL_MS;
 
   const refresh = async (ctx: FallbackContext): Promise<void> => {
+    const askedAt = deps.now();
     let pids: number[];
     try {
       pids = await deps.javaPids();
@@ -113,6 +118,7 @@ export function createWinLanFallback(deps: WinFallbackDeps): WinLanFallback {
     if (stopped) return;
     if (pids.length === 0) {
       java = 'none';
+      noJavaAt = askedAt;
       pidKey = '';
       cached = [];
       emptyRuns = 0;
@@ -174,6 +180,7 @@ export function createWinLanFallback(deps: WinFallbackDeps): WinLanFallback {
         beaconActive: beacon != null,
       };
     },
+    noJava: (maxAgeMs) => java === 'none' && deps.now() - noJavaAt <= maxAgeMs,
     noteFound(source: LanSource): void {
       if (source === 'netstat') netstatProven = true;
       if (source === 'stateless_enum') foundViaStateless = true;

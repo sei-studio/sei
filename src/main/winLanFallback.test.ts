@@ -48,6 +48,33 @@ describe('winLanFallback', () => {
     expect(snap).toMatchObject({ java: 'none', lists: [], pending: false });
   });
 
+  it('noJava (261226): only while the last process list had none and is recent', async () => {
+    let pids: number[] = [];
+    let broken = false;
+    const h = harness({
+      javaPids: vi.fn(async () => {
+        if (broken) throw new Error('tasklist');
+        return pids;
+      }),
+    });
+    expect(h.fb.noJava(13_000)).toBe(false); // not checked yet
+    await h.poll();
+    expect(h.fb.noJava(13_000)).toBe(true);
+    h.advance(13_001);
+    expect(h.fb.noJava(13_000)).toBe(false); // too old
+    pids = [17240];
+    await h.poll();
+    expect(h.fb.noJava(13_000)).toBe(false); // Minecraft started
+    pids = [];
+    h.advance(60_000);
+    await h.poll();
+    expect(h.fb.noJava(13_000)).toBe(true);
+    broken = true;
+    h.advance(STATELESS_INTERVAL_MS);
+    await h.poll();
+    expect(h.fb.noJava(13_000)).toBe(false); // unknown
+  });
+
   it('broken-state Java listener: lists it as stateless_enum and starts the beacon', async () => {
     const h = harness({
       statelessEnum: vi.fn(async () => ({ ports: [{ port: 63711, pid: 17240, command: 'javaw.exe' }], brokenStateSeen: true })),

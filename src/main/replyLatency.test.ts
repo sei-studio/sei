@@ -487,6 +487,19 @@ describe('startChatReplyClock', () => {
   });
 });
 
+describe('lan_check_reason (261226, T810)', () => {
+  it('is sent for an app-path chat turn only', () => {
+    const samples: ReplyLatencySample[] = [];
+    const c = startChatReplyClock({ turn: 1, startedAt: 0, now: () => 5, record: (s) => samples.push(s) });
+    c.lanWait('no_java');
+    c.settle({ replies: [{}] });
+    expect(samples[0].lanWait).toBe('no_java');
+    expect(replyLatencyProps(samples[0])).toMatchObject({ surface: 'chat', lan_check_reason: 'no_java' });
+    expect(replyLatencyProps({ ...samples[0], path: 'in_game' })).not.toHaveProperty('lan_check_reason');
+    expect(replyLatencyProps({ surface: 'chat', path: 'app', turn: 1, ms: 1, outcome: 'replied' })).not.toHaveProperty('lan_check_reason');
+  });
+});
+
 describe('chat phases (261125, O5)', () => {
   function clock(turn = 1) {
     let t = 10_000;

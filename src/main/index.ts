@@ -1896,13 +1896,9 @@ async function bootstrap(): Promise<void> {
     // the player often messages seconds after clicking "Open to LAN", inside
     // the 2s poll window, and the stale 'closed' had Marv insisting an open
     // world was "not broadcasting".
-    // 261213 (O5 chat latency): skipKnownSilent. With no world open this pass
-    // waited out the 700 ms ping timeout of a listener that never answers
-    // (lan_check_ms p50 740 ms on Windows); such a listener, once known, is
-    // still pinged but no longer waited for. Java-owned ports always are.
-    refreshLanState: async () => {
-      try { await minecraftModule.watcher.checkNow({ skipKnownSilent: true }); } catch { /* best-effort */ }
-    },
+    // 261226 (T810): it waits only for what could be a world, not for every
+    // silent port on the machine (lanWatcher.ts checkForChat).
+    refreshLanState: () => minecraftModule.checkForChat(),
     // 260703: like refreshLanState but RETURNS the fresh state — backs the
     // `lan:check-now` channel the summon click awaits. checkNow's emit path
     // also refreshes latestLanState as a side effect, so the getLanPort() the

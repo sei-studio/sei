@@ -93,15 +93,19 @@ export interface WatchLanOptions {
   now?: () => number;
 }
 
-export interface CheckNowOptions {
-  /**
-   * 261213 (O5 chat latency): do not wait out the ping timeout of a KNOWN
-   * SILENT listener (see silentListener below). Their pings still go out and
-   * an answer still counts if it lands while the pass is running. Used by the
-   * typed-chat pass; the summon click's pass waits for everything as before.
-   */
-  skipKnownSilent?: boolean;
-}
+/**
+ * 261226 (T810): why a typed message's world check took as long as it did
+ * (`checkForChat`; reply_latency `lan_check_reason`).
+ *   - quick:        done within CHAT_BUDGET_MS
+ *   - no_java:      cut off there: no Java process runs, so no world can be open
+ *   - list_failed:  the OS port listing failed (it has its own 4 s timeout)
+ *   - port_silent:  waited on a port that did not answer
+ *   - slow_listing: the OS port listing alone took longer than the budget
+ *   - world_host:   a world was found and its client details were read
+ *   - other:        none of these (a busy machine)
+ */
+export const LAN_WAITS = ['quick', 'no_java', 'list_failed', 'port_silent', 'slow_listing', 'world_host', 'other'] as const;
+export type LanWait = (typeof LAN_WAITS)[number];
 
 /** `lan_world_found` props, shape only. */
 export function lanFoundProps(meta: LanFoundMeta): Record<string, string | boolean> {
@@ -195,13 +199,43 @@ const OPEN_MISS_TOLERANCE = 2;
  * timed out SILENT_STREAK passes in a row, the last within SILENT_TTL_MS
  * (the 2 s poll keeps refreshing it), never answered as Minecraft, and the OS
  * named its owner as a non-Java process no fallback source pointed at
- * (lanSources.isNamedNonJava). Java-owned ports, hinted ports, unnamed ones
- * (tasklist broken) and pid-less rows are always waited for, so a lagging
- * LAN world (a Java port) is never skipped.
+ * (lanSources.isNamedNonJava). A Java-owned, hinted or unnamed port could be
+ * a lagging LAN world, so its streak must also have lasted
+ * MAYBE_WORLD_SILENT_MS (261226; such a port used to be waited for forever,
+ * which cost every message 700 ms while a Java process that is not a world
+ * listened). Pid-less rows are always waited for.
  */
 const SILENT_STREAK = 2;
+const MAYBE_WORLD_SILENT_MS = 8_000;
 const SILENT_TTL_MS = 10_000;
 const SILENT_MAX_ENTRIES = 256;
+
+/**
+ * The rest of typed chat's wait (261226, T810). Beta machines still waited
+ * after the silent memory: a port that times out only now and then, or that
+ * keeps moving, never becomes known silent, and the port listing alone takes
+ * 350-450 ms on some.
+ *   - A port owned by a named non-Java process that never answered as
+ *     Minecraft gets CHAT_GRACE_MS, not the full ping timeout. Loopback
+ *     answers in a few ms, and the 2 s poll still gives it the full timeout.
+ *   - Past CHAT_BUDGET_MS the message goes on without the pass if Windows'
+ *     process list showed no Java process within NO_JAVA_MAX_AGE_MS: Minecraft
+ *     cannot start and open a world in that time.
+ * Everything that could be a world is waited for as before.
+ */
+const CHAT_GRACE_MS = 100;
+const CHAT_BUDGET_MS = 150;
+const NO_JAVA_MAX_AGE_MS = 13_000; // winLanFallback checks every 10 s, on the 2 s poll
+
+/** One pass: its option and what it met (261226, T810). */
+interface Pass {
+  /** Typed chat: do not wait out ports that are not a world. Their pings
+   *  still go out, and an answer that lands during the pass still counts. */
+  forChat?: boolean;
+  listMs?: number;
+  worldSeen?: boolean;
+  portSilent?: boolean;
+}
 
 export function watchLan({
   onUpdate,
@@ -221,7 +255,13 @@ export function watchLan({
    * the cached state + renderer pill refresh as a side effect. ~60-100ms on a
    * healthy system (one lsof + loopback pings).
    */
-  checkNow: (opts?: CheckNowOptions) => Promise<LanState>;
+  checkNow: () => Promise<LanState>;
+  /**
+   * 261226 (T810): the world check behind a typed message: a checkNow pass
+   * that waits only for what could be a world (see CHAT_GRACE_MS). Resolves
+   * once the emitted state is the one to use, with why it took that long.
+   */
+  checkForChat: () => Promise<LanWait>;
 } {
   let stopped = false;
   let inFlight = false;
@@ -244,50 +284,65 @@ export function watchLan({
   const HOST_CACHE_MAX = 32;
   // Silent-listener memory, keyed `${pid}:${port}` (see SILENT_STREAK). Fed
   // by every pass's pings, background and fresh alike.
-  const silence = new Map<string, { streak: number; lastAt: number; answered: boolean }>();
+  const silence = new Map<string, { streak: number; since: number; lastAt: number; answered: boolean }>();
   const silentKey = (c: LanCandidate): string | null => (c.pid == null ? null : `${c.pid}:${c.port}`);
   const noteSilence = (key: string | null, outcome: 'answered' | 'timeout' | 'failed'): void => {
     if (key == null) return;
     let e = silence.get(key);
     if (!e) {
       if (silence.size >= SILENT_MAX_ENTRIES) silence.clear();
-      e = { streak: 0, lastAt: 0, answered: false };
+      e = { streak: 0, since: 0, lastAt: 0, answered: false };
       silence.set(key, e);
     }
     if (outcome === 'answered') {
       e.answered = true;
       e.streak = 0;
     } else if (outcome === 'timeout') {
-      e.streak += 1;
       e.lastAt = now();
+      if (e.streak === 0) e.since = e.lastAt;
+      e.streak += 1;
     } else {
       e.streak = 0;
     }
   };
-  const knownSilent = (c: LanCandidate): boolean => {
-    if (!isNamedNonJava(c)) return false;
+  const silenceOf = (c: LanCandidate) => {
     const key = silentKey(c);
-    const e = key == null ? undefined : silence.get(key);
-    return !!e && !e.answered && e.streak >= SILENT_STREAK && now() - e.lastAt <= SILENT_TTL_MS;
+    return key == null ? undefined : silence.get(key);
+  };
+  const knownSilent = (c: LanCandidate): boolean => {
+    const e = silenceOf(c);
+    if (!e || e.answered || e.streak < SILENT_STREAK || now() - e.lastAt > SILENT_TTL_MS) return false;
+    return isNamedNonJava(c) || now() - e.since >= MAYBE_WORLD_SILENT_MS;
   };
   /** Ping the candidates tier by tier, recording who stays silent. */
-  const verify = (cands: readonly LanCandidate[], skipKnownSilent: boolean) => {
+  const verify = (cands: readonly LanCandidate[], pass: Pass) => {
     const byPort = new Map(cands.map((c) => [c.port, c] as const));
     const tracked: PingFn = (port) => {
       const c = byPort.get(port);
       const key = c ? silentKey(c) : null;
-      return ping(port).then(
+      const waitedFor = !(pass.forChat && c && knownSilent(c));
+      const answer = ping(port).then(
         (status) => {
           noteSilence(key, 'answered');
+          pass.worldSeen = true;
           return status;
         },
         (err: unknown) => {
           noteSilence(key, isPingTimeout(err) ? 'timeout' : 'failed');
+          if (waitedFor && isPingTimeout(err)) pass.portSilent = true;
           throw err;
         },
       );
+      if (!pass.forChat || !waitedFor || !c || key == null || !isNamedNonJava(c) || silenceOf(c)?.answered) return answer;
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pass.portSilent = true;
+          reject(new Error('LAN_CHAT_GRACE'));
+        }, CHAT_GRACE_MS);
+        answer.then(resolve, reject).finally(() => clearTimeout(timer));
+      });
     };
-    return verifyCandidates(pingTiers(cands), tracked, skipKnownSilent ? { abandonable: knownSilent } : {});
+    return verifyCandidates(pingTiers(cands), tracked, pass.forChat ? { abandonable: knownSilent } : {});
   };
 
   const hostFor = async (world: { status: McStatus; pid: number | null }): Promise<LanHost> => {
@@ -361,7 +416,8 @@ export function watchLan({
    *      for ports netstat did not list, pinged the same way.
    * Every port is verified by the status ping before it is reported.
    */
-  const runCheck = async (skipKnownSilent = false): Promise<LanState> => {
+  const runCheck = async (pass: Pass = {}): Promise<LanState> => {
+    const startedAt = now();
     let ports: ListeningPort[] = [];
     let primaryFailed = false;
     try {
@@ -369,15 +425,16 @@ export function watchLan({
     } catch {
       primaryFailed = true;
     }
+    pass.listMs = now() - startedAt;
     const primary = mergeCandidates([{ source: primarySource, ports }]);
-    let world = primaryFailed ? null : await verify(primary, skipKnownSilent);
+    let world = primaryFailed ? null : await verify(primary, pass);
     let snap: ReturnType<WinLanFallback['candidates']> | null = null;
     let extra: LanCandidate[] = [];
     if (!world && win) {
       snap = win.candidates({ primaryFailed, primaryListenerCount: ports.length });
       const listed = new Set(primary.map((c) => c.port));
       extra = mergeCandidates(snap.lists).filter((c) => !listed.has(c.port));
-      world = await verify(extra, skipKnownSilent);
+      world = await verify(extra, pass);
     }
     if (!world) {
       setLanDiagnosis({
@@ -429,6 +486,50 @@ export function watchLan({
     }
   };
 
+  const checkNow = async (pass: Pass): Promise<LanState> => {
+    if (stopped) return lastEmitted ?? { kind: 'closed' };
+    // Deliberately ignores `inFlight` — a concurrent scheduled poll is
+    // harmless (both are read-only), and the caller needs an answer now.
+    const next = await runCheck(pass);
+    // UNDAMPED on purpose (260703): checkNow is a deliberate user-action-time
+    // ground-truth read (chat turn, summon click), so it must NOT be held back
+    // by the background poll's open→closed hysteresis (emitDamped). Broadcast
+    // the fresh result straight through `emit` and reset `missStreak` so a
+    // just-observed 'closed' immediately refreshes latestLanState + the pill —
+    // a stale 'open' would summon into a dead world (connection error) instead
+    // of showing the "open your world" modal. A false 'closed' at click time is
+    // self-healing: the next poll flips back to 'open' and the LanModal
+    // auto-resumes the pending summon.
+    if (!stopped) {
+      missStreak = 0;
+      emit(next);
+    }
+    // Return the RAW fresh result: for the asking caller, a just-observed
+    // 'closed' is the truth even while any prior damped broadcast held 'open'.
+    return next;
+  };
+
+  const checkForChat = async (): Promise<LanWait> => {
+    const startedAt = now();
+    const pass: Pass = { forChat: true };
+    const own = checkNow(pass).catch((): LanState => ({ kind: 'unavailable' }));
+    if (lastEmitted?.kind !== 'open' && win?.noJava(NO_JAVA_MAX_AGE_MS)) {
+      let timer: NodeJS.Timeout | undefined;
+      const budget = new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), CHAT_BUDGET_MS);
+      });
+      const first = await Promise.race([own, budget]);
+      clearTimeout(timer);
+      if (first === null && !pass.worldSeen) return 'no_java';
+    }
+    const state = await own;
+    if (now() - startedAt <= CHAT_BUDGET_MS) return 'quick';
+    if (state.kind === 'unavailable') return 'list_failed';
+    if (pass.portSilent) return 'port_silent';
+    if ((pass.listMs ?? 0) > CHAT_BUDGET_MS) return 'slow_listing';
+    return state.kind === 'open' ? 'world_host' : 'other';
+  };
+
   // Fire immediately, then on a fixed cadence for the session.
   void poll();
   timer = setInterval(() => void poll(), POLL_INTERVAL_MS);
@@ -442,27 +543,7 @@ export function watchLan({
         timer = null;
       }
     },
-    checkNow: async (opts?: CheckNowOptions): Promise<LanState> => {
-      if (stopped) return lastEmitted ?? { kind: 'closed' };
-      // Deliberately ignores `inFlight` — a concurrent scheduled poll is
-      // harmless (both are read-only), and the caller needs an answer now.
-      const next = await runCheck(opts?.skipKnownSilent === true);
-      // UNDAMPED on purpose (260703): checkNow is a deliberate user-action-time
-      // ground-truth read (chat turn, summon click), so it must NOT be held back
-      // by the background poll's open→closed hysteresis (emitDamped). Broadcast
-      // the fresh result straight through `emit` and reset `missStreak` so a
-      // just-observed 'closed' immediately refreshes latestLanState + the pill —
-      // a stale 'open' would summon into a dead world (connection error) instead
-      // of showing the "open your world" modal. A false 'closed' at click time is
-      // self-healing: the next poll flips back to 'open' and the LanModal
-      // auto-resumes the pending summon.
-      if (!stopped) {
-        missStreak = 0;
-        emit(next);
-      }
-      // Return the RAW fresh result: for the asking caller, a just-observed
-      // 'closed' is the truth even while any prior damped broadcast held 'open'.
-      return next;
-    },
+    checkNow: () => checkNow({}),
+    checkForChat,
   };
 }
