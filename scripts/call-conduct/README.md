@@ -94,8 +94,8 @@ d, e and f together, no cached input at all (left) and 70% cached (right):
 | openrouter:deepseek/deepseek-v4-flash | 0.5 | 1.6 | 6.6 |
 | openrouter:anthropic/claude-haiku-5.5 | 0.5 / 0.2 | 1.9 / 0.7 | 7.4 / 2.9 |
 
-Real runs outside a game (2026-12-26) cost $0.0053 a request on grok-4.3, $0.0002
-on gpt-6-luna and $0.016 on grok-4.7. grok-4.7 thought for up to 2,750 tokens
+Real runs outside a game (2026-12-26) cost $0.0055 a request on grok-4.3, $0.0002
+on gpt-6-luna and $0.020 on grok-4.7. grok-4.7 thought for up to 2,750 tokens
 and took 18 to 44 seconds a reply.
 
 Thinking tokens are a guess in that table. Grading adds about $0.0003 a scene
