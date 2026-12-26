@@ -952,7 +952,7 @@ end
 -- the player. Slower monsters (spiders) are still run from: that works.
 -- So is a pack: while one bites she cannot step out of the next one's bite,
 -- and standing among three hounds killed her in 6 fights of 7 where running
--- from them did in 3 of 6 (behave.ts hound3-flee, 261226).
+-- from them did in 6 of 12 (behave.ts hound3-flee, 261227).
 local STAND_MAX = 2
 local STAND_MAX_HURT = 1
 -- And so is anything her fists would take minutes to bring down: a tallbird
@@ -975,31 +975,36 @@ local function lives(v)
         and v.components.health ~= nil and not v.components.health:IsDead()
 end
 
---- Is monster `v` after her: going for her now, or a few seconds ago?
+--- Is monster `v` after her, and is it after her or a player: going for them
+--- now, or a few seconds ago?
 local function after(inst, v)
     local s, now = inst.sei, GetTime()
-    s.pursuers = s.pursuers or {}
-    if v.components.combat.target == inst then
-        s.pursuers[v] = now
-        return true
-    end
-    return v.components.combat.target == nil and s.pursuers[v] ~= nil and now - s.pursuers[v] < PURSUE_S
+    s.pursuers, s.pack = s.pursuers or {}, s.pack or {}
+    local t = v.components.combat.target
+    if t == inst then s.pursuers[v] = now end
+    if t ~= nil and (t == inst or t:HasTag("player")) then s.pack[v] = now end
+    local function lately(seen) return seen[v] ~= nil and now - seen[v] < PURSUE_S end
+    return t == inst or (t == nil and lately(s.pursuers)), lately(s.pack)
 end
 
---- The nearest monster after her that outruns her, or nil, and how many
---- there are (a big one counts as a pack).
+--- The nearest monster after her that outruns her, or nil, and how many are
+--- after her or a player close by (a big one counts as a pack). The one biting
+--- the player this moment is on her in the next.
 function Reflexes.Pursuer(inst)
     if inst.sei == nil then return nil end
-    for v in pairs(inst.sei.pursuers or {}) do
-        if not lives(v) then inst.sei.pursuers[v] = nil end
+    for _, seen in ipairs({ inst.sei.pursuers or {}, inst.sei.pack or {} }) do
+        for v in pairs(seen) do
+            if not lives(v) then seen[v] = nil end
+        end
     end
     local x, y, z = inst.Transform:GetWorldPosition()
     local best, bestd, n = nil, math.huge, 0
     for _, v in ipairs(TheSim:FindEntities(x, y, z, PURSUE_DIST, { "_combat", "hostile" }, { "INLIMBO", "player", "companion" })) do
-        if lives(v) and after(inst, v) and Reflexes.Outpaces(v, inst) then
-            n = n + ((v.components.health.maxhealth or 0) > STAND_FOE_HP and STAND_MAX + 1 or 1)
+        if lives(v) and Reflexes.Outpaces(v, inst) then
+            local hers, near = after(inst, v)
+            if near then n = n + ((v.components.health.maxhealth or 0) > STAND_FOE_HP and STAND_MAX + 1 or 1) end
             local d = Util.DistXZ(inst, v)
-            if d < bestd then best, bestd = v, d end
+            if hers and d < bestd then best, bestd = v, d end
         end
     end
     return best, n

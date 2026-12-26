@@ -67,6 +67,14 @@ S.it("two hounds she stands against while well, one while hurt, and never three"
     S.eq(node(3, 0.2), "LowHealthRunAway", "three, hurt")
 end)
 
+S.it("one of the pack biting the player still counts", function()
+    local brain, body = scene({ away = 3 })
+    S.Ent("hound", 2, 1, { tags = { "_combat", "hostile" }, speed = 10 }).components.combat.target = body
+    S.Ent("hound", 2, 2, { tags = { "_combat", "hostile" }, speed = 10 }).components.combat.target = body.sei.follow
+    body.sei.flee = S.now + 6
+    S.eq(S.Decide(brain), "Flee", "node")
+end)
+
 S.it("something big that outruns her is not stood against", function()
     local brain, body = scene({ mob = "tallbird", speed = 7, max = 400, away = 3 })
     body.sei.flee = S.now + 6
