@@ -9,7 +9,9 @@ import { createAnthropicClient } from '../anthropicClient.js'
 // web_search. Chat and Backseat offer it as a tool (webTools.js webToolsFor);
 // the game bot runs it as a nested lookup behind search(query, line)
 // (webTools.js runServerSearch, 261003c).
-const CAPABILITIES = { vision: true, cached: true, local: false, serverWebSearch: true }
+// streams (261227, T820): game turns stream, so the client itself can tell a
+// slow answer from a stuck call and gives the slow one more time.
+const CAPABILITIES = { vision: true, cached: true, local: false, serverWebSearch: true, streams: true }
 
 export function createAnthropicProvider(config) {
   const client = createAnthropicClient(config)

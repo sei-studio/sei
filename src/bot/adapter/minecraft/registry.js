@@ -450,6 +450,13 @@ export function normalizeExploreOrientation(v) {
   return EXPLORE_ALIASES[k] ?? k
 }
 
+/**
+ * 261227 (T820): the actions that only look something up or show what is in
+ * something. Everything else changes the world, her things or where she goes.
+ * Keep it in step when an action is registered below.
+ */
+export const LOOKUP_ACTIONS = Object.freeze(['find', 'look', 'readSign', 'openContainer', 'openFurnace'])
+
 export function createDefaultRegistry({ visionEnabled = false } = {}) {
   const registry = createRegistry()
 

@@ -14,7 +14,7 @@ import { MINECRAFT_BASELINE, SESSION_END_CLAUSE, ACTION_STUCK_NUDGE_VISION, ACTI
 import { prefilterToolBatch, postProcessToolBatch } from './toolBatch.js'
 import { classifyConnectError } from './errors.js'
 import { createDashboardTelemetry } from './dashboard/telemetry.js'
-import { createDefaultRegistry } from './registry.js'
+import { createDefaultRegistry, LOOKUP_ACTIONS } from './registry.js'
 import { sessionActionStats, classifyActionOutcome } from '../../brain/actionStats.js'
 import { RESULT_CHECK_ACTIONS, bagCounts, checkActionResult } from './observers/resultCheck.js'
 import { createSnapshotComposer } from './observers/snapshot.js'
@@ -295,6 +295,7 @@ export function createMinecraftAdapter({ bot, config, visionEnabled = false, act
     // progress.
     progressActions: (name, args) => name === 'build' || name === 'gather' || name === 'shelter' || (name === 'dig' && !!args?.to),
     visionActions: ['look'],
+    lookupActions: LOOKUP_ACTIONS,
     prefilterToolBatch,
     // 261019 (pass 18): attackEntity again on the fight already running
     // tops it up instead of restarting it (behaviors/attack.js).

@@ -156,8 +156,9 @@ describe('260611 zombie-loop regression', () => {
     // No redrive yet (window not elapsed)…
     const before = reenqueued.filter(([ev]) => ev === 'sei:chat_received').length
     expect(before).toBe(0)
-    // …after retry_after (15s) + pad, the original chat is re-enqueued.
-    await vi.advanceTimersByTimeAsync(16_000)
+    // …after retry_after (15s) + pad (spread up to a quarter longer, never
+    // shorter: 261227, T820), the original chat is re-enqueued.
+    await vi.advanceTimersByTimeAsync(20_000)
     const redriven = reenqueued.filter(([ev]) => ev === 'sei:chat_received')
     expect(redriven.length).toBe(1)
     expect(redriven[0][1].text).toBe('thank you. it is my lifelong work')
