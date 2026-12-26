@@ -17,12 +17,12 @@ import { sei } from '../../lib/ipcClient';
 import { joinSentences } from '@shared/uiLanguage';
 import { uiLanguage, useT } from '../../lib/i18n';
 import { useWizardStore } from '../../lib/stores/useWizardStore';
-import { useMcSetupStore, selectReadyVersion } from './useMcSetupStore';
+import { useMcSetupStore, selectStartVersion } from './useMcSetupStore';
 
 type TFunction = (en: string, params?: Record<string, string | number>) => string;
 
 /**
- * The version of the newest Sei-ready profile on this machine, or null.
+ * The version of the newest Sei profile Start Minecraft can open, or null.
  * `known` is false until the first install scan answers (one is started if
  * nobody has scanned yet).
  */
@@ -41,7 +41,7 @@ export function useSeiProfile(): { known: boolean; version: string | null } {
     if (wasOpen.current && !wizardOpen) void scan();
     wasOpen.current = wizardOpen;
   }, [wizardOpen, scan]);
-  return { known: installs != null, version: selectReadyVersion(installs, supportedVersions) };
+  return { known: installs != null, version: selectStartVersion(installs, supportedVersions) };
 }
 
 export interface StartNote {
@@ -85,6 +85,10 @@ export function startMinecraftNote(t: TFunction, res: StartMinecraftResult, othe
   }
   if (res.reason === 'no_profile') {
     return { tone: 'warn', text: t('No Sei profile found. Use Set up Sei profile first.') };
+  }
+  if (res.reason === 'launcher_open') {
+    // It does not list the Sei profile until it has been closed once (T821).
+    return { tone: 'warn', text: t('Close the Minecraft Launcher, then press Start Minecraft again.') };
   }
   return notOpenedNote(
     t,

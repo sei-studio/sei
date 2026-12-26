@@ -45,6 +45,7 @@ export const RU: Record<string, string> = {
   "The Minecraft Launcher is opening with \"{profile}\" selected. Press Play.": "Minecraft Launcher открывается с выбранным профилем «{profile}». Нажми «Играть».",
   "The Minecraft Launcher is already open. Pick \"{profile}\" next to Play, then press Play.": "Minecraft Launcher уже открыт. Выбери «{profile}» рядом с кнопкой «Играть», затем нажми «Играть».",
   "No Sei profile found. Use Set up Sei profile first.": "Профиль Sei не найден. Сначала нажми «Настроить профиль Sei».",
+  "Close the Minecraft Launcher, then press Start Minecraft again.": "Закрой Minecraft Launcher, затем снова нажми «Запустить Minecraft».",
   "Could not open the Minecraft Launcher. Open it yourself, pick \"{profile}\" next to Play, and press Play.": "Не удалось открыть Minecraft Launcher. Открой Minecraft Launcher, выбери «{profile}» рядом с кнопкой «Играть» и нажми «Играть».",
   "Didn't see the launcher? Open the Minecraft Launcher, pick \"{profile}\" next to Play, and press Play.": "Лаунчер не появился? Открой Minecraft Launcher, выбери «{profile}» рядом с кнопкой «Играть» и нажми «Играть».",
   "Could not open the Minecraft Launcher. Open it yourself and pick the Sei profile next to Play.": "Не удалось открыть Minecraft Launcher. Открой Minecraft Launcher и выбери профиль Sei рядом с кнопкой «Играть».",

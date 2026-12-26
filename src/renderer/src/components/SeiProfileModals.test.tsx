@@ -129,11 +129,13 @@ describe('startMinecraftNote', () => {
       startMinecraftNote(t, { ok: false, reason: 'no_profile' }),
       startMinecraftNote(t, { ok: false, reason: 'no_launcher', profileName: 'Sei 26.1' }),
       startMinecraftNote(t, { ok: false, reason: 'launch_failed' }),
+      startMinecraftNote(t, { ok: false, reason: 'launcher_open', profileName: 'Sei 26.1' }),
     ];
     expect(lines[0]).toEqual({ tone: 'ok', text: 'The Minecraft Launcher is opening with "Sei 26.1" selected. Press Play.' });
     expect(lines[1].text).toContain('already open');
     expect(lines[2].tone).toBe('warn');
     expect(lines[3].text).toContain('pick "Sei 26.1" next to Play');
+    expect(lines[5]).toEqual({ tone: 'warn', text: 'Close the Minecraft Launcher, then press Start Minecraft again.' });
     for (const l of lines) {
       expect(l.text).not.toMatch(/\{\w+\}/);
       expect(l.text).not.toContain('—');

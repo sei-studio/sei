@@ -46,6 +46,7 @@ import {
   upsertSeiProfile,
   writeProfilesFile,
 } from './launcherProfiles';
+import { launcherPids, noteEntryAdded } from './launcherProcess';
 import { findBundledJava } from './mcInstallScan';
 import { paths } from './paths';
 import type { McInstall } from '../shared/ipc';
@@ -600,12 +601,17 @@ export async function writeSeiLauncherProfile(opts: {
   profileName: string;
   gameDir: string;
   now?: Date;
+  /** Write only these files (default: every profile file in `mcDir`). */
+  files?: string[];
+  /** Launcher processes running now (default: ask the system). */
+  launcherPids?: () => Promise<number[]>;
 }): Promise<{ files: string[]; key: string }> {
   const now = opts.now ?? new Date();
-  let files = await existingProfileFiles(opts.mcDir);
+  let files = opts.files ?? (await existingProfileFiles(opts.mcDir));
   if (files.length === 0) files = [path.join(opts.mcDir, LAUNCHER_PROFILE_FILES[0])];
   const written: string[] = [];
   let key = '';
+  let added = false;
   const errors: string[] = [];
   for (const file of files) {
     try {
@@ -621,6 +627,7 @@ export async function writeSeiLauncherProfile(opts: {
       await writeProfilesFile(file, res.doc);
       written.push(file);
       key ||= res.key;
+      added ||= res.added;
     } catch (err) {
       errors.push(`${path.basename(file)}: ${(err as Error).message}`);
       logger.warn(`fabricInstaller: could not write ${file}: ${(err as Error).message}`);
@@ -629,6 +636,9 @@ export async function writeSeiLauncherProfile(opts: {
   if (written.length === 0) {
     throw new Error(`FABRIC_INSTALL_FAILED: could not write the launcher profile (${errors.join('; ')})`);
   }
+  // T821: a launcher that is open right now does not know a new entry and will
+  // drop it on its next save; Start Minecraft reads this to say so.
+  if (added) noteEntryAdded(opts.mcVersion, await (opts.launcherPids ?? launcherPids)());
   return { files: written, key };
 }
 

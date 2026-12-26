@@ -45,6 +45,7 @@ export const JA: Record<string, string> = {
   "The Minecraft Launcher is opening with \"{profile}\" selected. Press Play.": "「{profile}」を選択した状態でMinecraft Launcherを開いています。「プレイ」を押してください。",
   "The Minecraft Launcher is already open. Pick \"{profile}\" next to Play, then press Play.": "Minecraft Launcherはすでに開いています。「プレイ」の横で「{profile}」を選んでから「プレイ」を押してください。",
   "No Sei profile found. Use Set up Sei profile first.": "Seiの起動構成が見つかりません。先に「Seiの起動構成を設定」を使ってください。",
+  "Close the Minecraft Launcher, then press Start Minecraft again.": "Minecraft Launcherを閉じてから、もう一度「Minecraftを起動」を押してください。",
   "Could not open the Minecraft Launcher. Open it yourself, pick \"{profile}\" next to Play, and press Play.": "Minecraft Launcherを開けませんでした。自分で開いて、「プレイ」の横で「{profile}」を選び、「プレイ」を押してください。",
   "Didn't see the launcher? Open the Minecraft Launcher, pick \"{profile}\" next to Play, and press Play.": "ランチャーが出てきませんか？Minecraft Launcherを開いて、「プレイ」の横で「{profile}」を選び、「プレイ」を押してください。",
   "Could not open the Minecraft Launcher. Open it yourself and pick the Sei profile next to Play.": "Minecraft Launcherを開けませんでした。自分で開いて、「プレイ」の横でSeiの起動構成を選んでください。",

@@ -1062,6 +1062,25 @@ the analytics:track handler, so no path, username or free text can ride.
   `discovery` class and `win_state0`, see minecraft-setup-wizard.md),
   `other_launcher` (T813: "I use another launcher" pressed on the
   nothing-found step; ok only).
+- `start_minecraft` (T821): fails with `MC_START_NO_PROFILE`,
+  `MC_START_LAUNCHER_OPEN` (the launcher was open when Sei added the profile,
+  so the player is asked to close it), `MC_START_NO_LAUNCHER` or
+  `MC_START_LAUNCH_FAILED`. Extras, on ok and fail:
+  - `missing`: which parts of the setup were gone at the press, comma-joined
+    from a fixed list (`START_MISSING_PARTS`), absent when none was:
+    `mc_folder`, `profile_file`, `profile_file_unreadable`, `profile_entry`,
+    `profile_entry_one_file` (the Store or the standalone file lost it, the
+    other has it), `profile_edited` (the player changed the Sei entry),
+    `profile_file_read_only`, `write_failed`, `version_folder`, `game_folder`,
+    `skin_mod`. Part names only, never a path or a version. Match one value
+    with `has(splitByChar(',', properties.missing), 'skin_mod')`.
+  - `restored`: only with `missing`; true = Start wrote the entry back. So
+    lost entries = `missing` has `profile_entry`, not the count of
+    `MC_START_NO_PROFILE`, which only counts the ones Start could not repair.
+  - `launcher_open`: the official launcher was running at the press.
+  - `launcher_at_setup`: it was running when Sei added the entry. Absent when
+    that was in an earlier app session. `profile_entry` with this true is
+    what the "open launcher saved its older list" theory predicts.
   World detection itself sends `lan_world_found` (which source found it).
 - Stardew steps: `find_game` (scan, once per distinct answer),
   `choose_folder`, `smapi_download`, `smapi_run`, `mod_copy`, `mod_silent`

@@ -12,7 +12,7 @@
  */
 import { create } from 'zustand';
 import type { McInstall, McScanExtras } from '@shared/ipc';
-import { anyMcInstallReady } from '@shared/mcSetup';
+import { anyMcInstallReady, startableMcVersion } from '@shared/mcSetup';
 import { sei } from '../../lib/ipcClient';
 
 export interface McSetupStoreState {
@@ -101,4 +101,9 @@ export const useMcSetupStore = create<McSetupStoreState>((set, get) => ({
 export function selectReadyVersion(installs: McInstall[] | null, supported: readonly string[]): string | null {
   if (!installs) return null;
   return anyMcInstallReady(installs, supported);
+}
+
+/** The version Start Minecraft can open, or null. See startableMcVersion. */
+export function selectStartVersion(installs: McInstall[] | null, supported: readonly string[]): string | null {
+  return installs ? startableMcVersion(installs, supported) : null;
 }

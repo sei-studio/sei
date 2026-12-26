@@ -28,6 +28,7 @@ export const IT: Record<string, string> = {
   "The Minecraft Launcher is opening with \"{profile}\" selected. Press Play.": "Il launcher di Minecraft si sta aprendo con il profilo «{profile}» selezionato. Premi Gioca.",
   "The Minecraft Launcher is already open. Pick \"{profile}\" next to Play, then press Play.": "Il launcher di Minecraft è già aperto. Seleziona «{profile}» accanto a Gioca, poi premi Gioca.",
   "No Sei profile found. Use Set up Sei profile first.": "Nessun profilo Sei trovato. Usa prima Configura il profilo Sei.",
+  "Close the Minecraft Launcher, then press Start Minecraft again.": "Chiudi il launcher di Minecraft, poi premi di nuovo Avvia Minecraft.",
   "Could not open the Minecraft Launcher. Open it yourself, pick \"{profile}\" next to Play, and press Play.": "Impossibile aprire il launcher di Minecraft. Aprilo, seleziona «{profile}» accanto a Gioca e premi Gioca.",
   "Didn't see the launcher? Open the Minecraft Launcher, pick \"{profile}\" next to Play, and press Play.": "Non vedi il launcher? Apri il launcher di Minecraft, seleziona «{profile}» accanto a Gioca e premi Gioca.",
   "Could not open the Minecraft Launcher. Open it yourself and pick the Sei profile next to Play.": "Impossibile aprire il launcher di Minecraft. Aprilo e seleziona il profilo Sei accanto a Gioca.",
