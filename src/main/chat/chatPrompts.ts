@@ -37,10 +37,17 @@ import { audioTagDirective } from '../voice/audioTags';
 import { FACE_PROMPT } from '../../bot/brain/faceExpressions.js';
 import { renderGamesDirective, GAME_CATALOG, type GameCatalogEntry } from '../../shared/games';
 import { LOOK_TOOL } from '../seilink/roomContext';
+import { renderCharacterLife, type CharacterLife } from '../../shared/characterLife';
 
 export interface BuildSystemArgs {
   persona: Persona;
   name: string;
+  /**
+   * T806b: the job and backstory off a generated companion's sheet, rendered
+   * right after the card. Static per character, so it rides the cached persona
+   * block. Typed chat only for now (prepareChatTurn); absent/null = no block.
+   */
+  life?: CharacterLife | null;
   preferredName: string;
   /** Proactiveness tier for the chat directive. 260725: no longer a
    *  per-character dial — callers pass a surface constant (chat and chess
@@ -404,6 +411,7 @@ export function buildSystemBlocks(args: BuildSystemArgs): SystemBlock[] {
       { userName: args.preferredName },
     ),
   ];
+  if (args.life) personaParts.push(renderCharacterLife(args.name, args.life));
   if (args.preferredName) personaParts.push(`The player's name is ${args.preferredName}.`);
   if (args.adoptedLanguage) {
     const note = renderAdoptedLanguageNote(args.language ?? 'en');
