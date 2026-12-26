@@ -368,7 +368,10 @@ end
 local function attacking(inst)
     if inst.sei == nil or inst.sei.paused then return false end
     local cmd = inst.sei.cmd
-    return cmd ~= nil and cmd.kind == "attack" or foeOf(inst) ~= nil
+    if cmd ~= nil and cmd.kind == "attack" or foeOf(inst) ~= nil then return true end
+    -- The fight is over: the next one starts with a fresh leash.
+    inst.sei.leashing, inst.sei.leashOff = nil, nil
+    return false
 end
 
 -- Beside the player with something on her that outruns her: the retreats
@@ -465,6 +468,7 @@ function SeiBrain:OnStart()
             -- external brain can narrate it (sei:attacked kind 'reflex').
             local now = GetTime()
             local danger = shouldRunAway(inst)
+            inst.sei.runs = danger or (fleeing(inst) and not needsLight(inst))
             if danger and now - self.lastLowHealthReport > 12 then
                 self.lastLowHealthReport = now
                 local h = hostileNear(inst, RUN_AWAY_DIST)

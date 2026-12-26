@@ -1190,12 +1190,18 @@ function Commands.Tick(inst)
         -- at low health or the dark has it. That is no missing path.
         local now = GetTime()
         local held = now - (cmd.state.walkedAt or cmd.startedAt or now) > 1
-        if held then cmd.state.heldS = (cmd.state.heldS or 0) + now - (cmd.state.tickAt or now) end
+        if held then
+            local s = now - (cmd.state.tickAt or now)
+            cmd.state.heldS = (cmd.state.heldS or 0) + s
+            if inst.sei.runs then cmd.state.ranS = (cmd.state.ranS or 0) + s end
+        end
         cmd.state.tickAt = now
         if now > cmd.state.deadline then
             inst.components.locomotor:Stop()
             if held or (cmd.state.heldS or 0) > (cmd.timeoutS or 30) / 3 then
-                Commands.Finish(inst, cmd, false, "not there yet: your body was busy getting out of danger, and it is still " .. Util.Round1(d) .. " away")
+                Commands.Finish(inst, cmd, false, "not there yet: your body was busy "
+                    .. ((cmd.state.ranS or 0) > (cmd.state.heldS or 0) / 2 and "getting out of danger" or "with something more urgent")
+                    .. ", and the place is still " .. Util.Round1(d) .. " away")
                 return
             end
             Commands.Finish(inst, cmd, false, "cant_reach: still " .. Util.Round1(d) .. " away after " .. (cmd.timeoutS or 30) .. "s")

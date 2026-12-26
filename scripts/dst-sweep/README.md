@@ -143,8 +143,11 @@ stands still and does not fight unless the scene says so. `end_d` is how far
 from that player she ends, `end_target` and `end_sg` whom she is still
 fighting and what her body is doing then. `won` in a scene with a second
 player or a walking one is counted by her kills. `-walk`: the player walks on
-45 during the fight. `hound-other2`: a second player 13 away has two hounds
-on them. `stop-*`: an attack order, stopped after three hits. `*-goto`: sent
-away in the fight and watched for ten seconds after she arrives.
-`pack-*`: an order given while she runs from three spiders. `hound-wait`: told
-to wait 30 from the player, with a hound on her. `*fire-return`: a job outside a campfire's light, then back to the fire.
+45 during the fight. `hound-other2`: a second player 13 away has two hounds on
+them. `stop-*`: an attack order, stopped after three hits. `*-goto`: sent away
+in the fight and watched for ten seconds after she arrives. `*-stroll`: the
+player walks on for 30 s with one monster on her (`far` = the farthest she
+fell behind, `caught_up` = jumps by the catch-up). `pack-*`: an order given
+while she runs from three spiders. `hound-wait`: told to wait 30 from the
+player, with a hound on her. `*fire-return`: a job outside a campfire's light,
+then back to the fire.

@@ -976,7 +976,8 @@ end
 -- anyway (seibrain's FOLLOW_MAX). Without it one of five spiders kept her
 -- while the player walked on (review of T814).
 local LEASH_FOLLOW = 14
--- No nearer for this long: water in between. She fights where she is for a
+-- On the spot for this long on the way: water in between. (Not "no nearer":
+-- a player who walks on is not getting nearer either.) She fights where she is for a
 -- while, except from LEASH_CATCHUP on, where the catch-up (sei/leader.lua)
 -- brings her over.
 local LEASH_STUCK_S = 4
@@ -1006,9 +1007,12 @@ function Reflexes.FightLeash(inst)
     end
     local d, now = math.sqrt(inst:GetDistanceSqToInst(f)), GetTime()
     if not sei.leashing and d > far and now >= (sei.leashOff or 0) then
-        sei.leashing, sei.leashBest, sei.leashAt = true, d, now
+        sei.leashing, sei.leashX, sei.leashAt = true, nil, now
     end
-    if sei.leashing and d < sei.leashBest - 1 then sei.leashBest, sei.leashAt = d, now end
+    local x, _, z = inst.Transform:GetWorldPosition()
+    if sei.leashing and (sei.leashX == nil or (x - sei.leashX) ^ 2 + (z - sei.leashZ) ^ 2 > 4) then
+        sei.leashX, sei.leashZ, sei.leashAt = x, z, now
+    end
     if sei.leashing and d < LEASH_CATCHUP and now - sei.leashAt > LEASH_STUCK_S then
         sei.leashing, sei.leashOff = nil, now + LEASH_OFF_S
     end

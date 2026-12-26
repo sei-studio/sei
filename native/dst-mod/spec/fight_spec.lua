@@ -396,7 +396,17 @@ S.it("a goto that never got the body does not say there is no way", function()
         S.now = S.now + 0.5
     end
     S.eq(body.sei.cmd, nil, "ended")
-    S.eq(tostring(body.sei.lastResult):match("^not there yet: your body was busy getting out of danger"), "not there yet: your body was busy getting out of danger", "result")
+    S.eq(tostring(body.sei.lastResult):match("^not there yet: your body was busy getting out of danger, and the place is still"), "not there yet: your body was busy getting out of danger, and the place is still", "result")
+    -- Kept by something else (a light, a meal): it does not say danger.
+    S.Reset()
+    brain, body = scene({})
+    S.ents[2].components.combat.target = nil
+    S.Send(body, { kind = "goto", x = 40, z = 0 })
+    for _ = 1, 64 do
+        body.tick()
+        S.now = S.now + 0.5
+    end
+    S.eq(tostring(body.sei.lastResult):match("^not there yet: your body was busy with something more urgent"), "not there yet: your body was busy with something more urgent", "kept by something else")
     -- Walking with no way through still does.
     S.Reset()
     brain, body = scene({})
@@ -443,6 +453,52 @@ S.it("water between her and the player: a slow monster does not keep her there",
     -- Too near for the catch-up: she fights instead of pushing at the shore.
     local _, seen = shore(1, 20)
     S.eq((seen.Attack or 0) > 60, true, "20 away, fights")
+end)
+
+local function step(e, to, v, stop)
+    local dx, dz = to.x - e.x, to.z - e.z
+    local d = math.sqrt(dx * dx + dz * dz)
+    if d > stop then e.x, e.z = e.x + dx / d * v * 0.25, e.z + dz / d * v * 0.25 end
+end
+--- `secs` with everybody moving: the player walks on at her speed, the mob
+--- comes after her and bites. Returns the farthest she fell behind.
+local function walk(brain, body, mob, speed, secs)
+    local p, far, bite = body.sei.follow, 0, 0
+    for i = 1, secs * 4 do
+        p.z = p.z + 6 * 0.25
+        step(mob, body, speed, 1.5)
+        if S.now >= bite and (mob.x - body.x) ^ 2 + (mob.z - body.z) ^ 2 < 6 then hit(body, mob); bite = S.now + 3 end
+        if i % 2 == 0 then body.tick() end
+        local node = S.Decide(brain)
+        if node == "Attack" then step(body, mob, 6, 1.5) elseif node ~= "StandStill" then step(body, p, 6, 4) end
+        far = math.max(far, math.sqrt((p.x - body.x) ^ 2 + (p.z - body.z) ^ 2))
+        S.now = S.now + 0.25
+    end
+    return far
+end
+
+S.it("the player walks on for 30 s with one monster on her: she keeps up", function()
+    for prefab, speed in pairs({ spider = 5, hound = 10 }) do
+        S.Reset()
+        local brain, body, mob = scene({ mob = prefab, speed = speed, away = 4 })
+        local far = walk(brain, body, mob, speed, 30)
+        S.eq(far < 16 or far, true, prefab)
+        S.eq(far > 11 or far, true, prefab .. ": she was on the leash")
+    end
+end)
+
+S.it("a fight that ended on the way to the player leaves nothing for the next", function()
+    local brain, body, mob = scene({ mob = "spider", speed = 5, away = 16 })
+    hit(body, mob)
+    body.tick()
+    S.eq(S.Decide(brain), "FightNearPlayer", "the first")
+    mob.valid, body.components.combat.target = false, nil
+    for _ = 1, 120 do body.tick(); S.Decide(brain); S.now = S.now + 0.5 end
+    local two = S.Ent("spider", body.x + 1, body.z, { tags = { "_combat", "hostile" }, speed = 5 })
+    two.components.combat.target = body
+    hit(body, two)
+    body.tick()
+    S.eq(S.Decide(brain), "FightNearPlayer", "a minute later")
 end)
 
 S.it("toward a ghost or a player on a boat she does not break off a spider fight", function()

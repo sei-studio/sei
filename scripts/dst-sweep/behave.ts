@@ -53,6 +53,12 @@ const HELPERS = [
       if TheWorld.Map:IsPassableAtPoint(tx,0,tz) then local e=SpawnPrefab(prefab); e.Transform:SetPosition(tx,0,tz); e.sw_spawned=true; made=made+1 end end; SW.out("ring",{n=made}) end)`,
   `rawset(_G,"BH_ROUTE",function(len) local s=SW.find("${HOST}"); local x,_,z=s.Transform:GetWorldPosition(); local far,fa=0,0; for k=0,15 do local a=k*math.pi/8; local d=4; while d<=len and TheWorld.Map:IsPassableAtPoint(x+d*math.cos(a),0,z+d*math.sin(a)) do d=d+4 end; if d>far then far=d; fa=a end end; rawset(_G,"BH_DIR",fa); SW.out("route",{far=far}) end)`,
   `rawset(_G,"BH_STEP",function(d) local s=SW.find("${HOST}"); local x,_,z=s.Transform:GetWorldPosition(); local tx,tz=x+d*math.cos(BH_DIR),z+d*math.sin(BH_DIR); if TheWorld.Map:IsPassableAtPoint(tx,0,tz) then s.Physics:Teleport(tx,0,tz) end end)`,
+  // The stand-in walks on at a survivor's speed (6 a second), turning only where the next 12 are not land; reports how far she fell behind.
+  `rawset(_G,"BH_WALK",function(secs) local p=SW.find("${HOST}"); local b=SW.body(); local a=BH_DIR; local t0=GetTime(); local w={walked=0,far=0,jumps=0}; local lx,lz; if p.bhwalk~=nil then p.bhwalk:Cancel() end;
+    local function clear(x,z,c) for d=2,12,2 do if not TheWorld.Map:IsPassableAtPoint(x+d*math.cos(c),0,z+d*math.sin(c)) then return false end end; return true end;
+    p.bhwalk=p:DoPeriodicTask(0.1,function() local x,_,z=p.Transform:GetWorldPosition(); local bx,_,bz=b.Transform:GetWorldPosition(); if lx~=nil and (bx-lx)^2+(bz-lz)^2>16 then w.jumps=w.jumps+1 end; lx,lz=bx,bz; w.far=math.max(w.far,math.sqrt((bx-x)^2+(bz-z)^2));
+      if GetTime()-t0>=secs then p.bhwalk:Cancel(); p.bhwalk=nil; w.secs=GetTime()-t0; SW.out("walked",w); return end;
+      for k=0,8 do local c=nil; if clear(x,z,a+k*math.pi/8) then c=a+k*math.pi/8 elseif clear(x,z,a-k*math.pi/8) then c=a-k*math.pi/8 end; if c~=nil then a=c; p.Physics:Teleport(x+0.6*math.cos(a),0,z+0.6*math.sin(a)); w.walked=w.walked+0.6; return end end end) end)`,
   `rawset(_G,"BH_PGIVE",function(prefab) local p=SW.find("${HOST}"); local it=SpawnPrefab(prefab); p.components.inventory:Equip(it); pcall(function() require("sei/reflexes").WakeItemLights(it) end) end)`,
   // The stand-in swings at whatever is on her or on it, as a player beside her would (weapon or fists).
   `rawset(_G,"BH_HELP",function(on) local p=SW.find("${HOST}"); if p.bhtask~=nil then p.bhtask:Cancel(); p.bhtask=nil end; if on then p.bhtask=p:DoPeriodicTask(0.6,function() local x,_,z=p.Transform:GetWorldPosition(); for _,e in ipairs(TheSim:FindEntities(x,0,z,4,{"_combat","hostile"},{"INLIMBO","player","companion"})) do if e.sw_spawned and not e.components.health:IsDead() then e.components.combat:GetAttacked(p,20,nil); break end end end) end end)`,
@@ -176,6 +182,26 @@ function hiker(mob = 'hound', unfollow = false): Scene {
       Object.assign(r.m, {
         secs, result: res.slice(0, 80), left: +off(a0).toFixed(0), hp_end: l?.hp, died: !!f.find((p) => p.dead),
         back_at_it_unbitten: !!again && (!bite || again.t < bite.t), bitten_after: !!bite, max_off: +Math.max(...f.map(off)).toFixed(0), end_d: +(l?.d ?? -1).toFixed(0), mobs_left: l?.hs?.length ?? 0,
+      });
+    },
+  };
+}
+
+/** The player walks on for 30 s with one monster on her: how far does she fall behind? */
+function stroll(mob: string): Scene {
+  return {
+    async run(r) {
+      r.con(`BH_SPAWN("${mob}",1,5,"b")`);
+      await r.watch(12_000, (p) => (p?.bh?.dmg ?? 0) + (p?.bh?.hits ?? 0) > 0);
+      r.con('BH_ROUTE(60)'); await sleep(300);
+      const i0 = r.probes.length; const walked = r.c.ask(r.shard, 'walked', 'BH_WALK(30)', 40_000);
+      let done = false; void walked.then(() => { done = true; });
+      await r.watch(40_000, () => done); const w = await walked;
+      const mid = at(r); await r.watch(15_000, (p) => (p?.d ?? 99) < 6);
+      const f = r.probes.slice(i0).filter((p) => p.bh); const l = f[f.length - 1];
+      Object.assign(r.m, {
+        walk_secs: +(w?.secs ?? -1).toFixed(0), walked: +(w?.walked ?? -1).toFixed(0), far: +(w?.far ?? -1).toFixed(0), caught_up: w?.jumps ?? -1,
+        d_at_stop: +(mid?.d ?? -1).toFixed(0), end_d: +(l?.d ?? -1).toFixed(0), hits: l?.bh.hits, kills: l?.bh.kills, dmg: Math.round(l?.bh.dmg ?? 0), hp_end: Math.round(l?.hp ?? 0), died: !!f.find((p) => p.dead),
       });
     },
   };
@@ -311,6 +337,8 @@ const SCENES: Record<string, Scene> = {
   'spider-goto': hiker('spider', true),
   'hound-torch': fight({ policy: 'flee', bag: [['torch', 2]], night: true }),
   'hound-other2': fight({ policy: 'flee', other: 2 }),
+  'hound-stroll': stroll('hound'),
+  'spider-stroll': stroll('spider'),
   'pack-attack': packOrder('attack'),
   'pack-come': packOrder('come'),
   'pack-attack-near': packOrder('attack', 3),

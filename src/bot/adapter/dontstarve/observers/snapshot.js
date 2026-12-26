@@ -16,7 +16,7 @@ const BUCKET_CAP = 6
 const INV_CAP = 20
 /** Farther than this from the player she follows, the follow line says who walked away. */
 const APART_DIST = 12
-/** This far from where she was waiting, without a job: something drove her off. */
+/** This far from where she was waiting, without a job: a fight took her off. */
 const LEFT_SPOT_DIST = 10
 
 const BUCKETS = [
@@ -205,7 +205,7 @@ export function createSnapshotComposer({
       else if (!followLabel) {
         const w = state.waitAt, off = w ? Math.hypot(self.x - w.x, self.z - w.z) : 0
         followNote = off > LEFT_SPOT_DIST
-          ? `you were waiting at ${Math.round(w.x)},${Math.round(w.z)}, and your body went ${Math.round(off)}m from there to get out of danger; goTo takes you back`
+          ? `you were waiting at ${Math.round(w.x)},${Math.round(w.z)}, and you are now ${Math.round(off)}m from there; goTo takes you back`
           : 'you stay where you are when players walk off; follow makes you go with them again'
       }
       // T814: the body follows from the moment it spawns. Asked to "wait

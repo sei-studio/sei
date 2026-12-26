@@ -304,7 +304,7 @@ describe('DST snapshot: backpack, full bag, stations (helper 0.3.5)', () => {
     const WAITS = 'nobody (you stay where you are when players walk off; follow makes you go with them again)'
     expect(line({ x: 3 })).toBe(WAITS)
     expect(line({ x: 6, cmd: 'c1', attacking: true })).toBe(WAITS)
-    expect(line({ x: 33 })).toBe('nobody (you were waiting at 3,0, and your body went 30m from there to get out of danger; goTo takes you back)')
+    expect(line({ x: 33 })).toBe('nobody (you were waiting at 3,0, and you are now 30m from there; goTo takes you back)')
     // She walked somewhere on a job: that is where she waits now.
     expect(line({ x: 20, cmd: 'c2' })).toBe(WAITS)
     expect(line({ x: 3 })).toBe(WAITS)
