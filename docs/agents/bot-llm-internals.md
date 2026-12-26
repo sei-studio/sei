@@ -489,6 +489,39 @@ from build skip it). Fakes for placement tests must behave like mineflayer
 (placeBlock watches only the cell beyond the face): see `place.t785.test.js`.
 Repro: `scripts/quality-eval/slab-repro.mjs`.
 
+**placeBlock near a player, and a walk keeps its line (261221, T757).** "Put
+the table down here" from more than about 4 blocks away was goTo, then
+placeBlock on the walk's arrival turn, and that turn carried only the
+hand-over note for older asks: the table went down on 4 of 8 arrivals (12-20
+trend night, o4 class-2 report M2). (1) `placeBlock {block, near:"<player>"}`
+walks over first with give's walk (`giveWalk`, give's `resolveRecipient` for
+the name), then places on an open cell within 3 blocks of them, at most one
+level off their feet, never in their own column (`findSpotsNearPlayer`; the
+column is also kept out of the fallbacks). With nothing open beside them it
+falls back to the usual spot search beside her and the result says it is
+not beside them. A player not seen or a walk that ends more than 5 blocks off
+places nothing. The success result says "next to where X was standing" (past
+tense, so it stays true in the history). With `against` as well (261226,
+T805), an aim within 3 blocks of the player goes first (a slab on the slab
+beside them); any other aim gives way to `near` and the result adds T785's
+"That is not where you aimed it". `aimsAtPlayer` ignores the `near`
+key, so the place is not a walk-only ask and does not mark every open task
+started. (2) `walkPurpose` in the orchestrator: a player-line turn whose only
+new world action is a goTo to the player (or a completion turn that brought
+back put-off lines and answered them that way) stamps that walk with the
+line(s); the walk's arrival turn leads with `NUDGES.arrivedFor`, and the
+hand-over note follows as "You are also carrying ...". The lead appears only
+when the turn also carries the hand-over note or put-off lines, so a plain
+"come here" arrival is unchanged. Any other walk or work that starts drops
+the stamp; a stop or clearGoal on a later line drops it; a later line that
+re-issues the walk keeps the earlier line too. Tests:
+`place.near.test.js`, `walkPurpose.t757.test.js`.
+A turn's say() still goes out before its action starts (T789, and after the
+response before that), so a "it's down by you" line can come before a
+placeBlock that then fails; with `near` that gap includes the walk. The
+failure comes back on the completion turn, which is where she can correct it
+(walkPurpose.t757.test.js, T805).
+
 **Where things are, in words (261114, pass 55).** She used to read raw
 coordinates out in chat ("already got one down at 174,70,-2 lol", "found iron
 at 206,66,0"), because the numbers were the only location she had. Every

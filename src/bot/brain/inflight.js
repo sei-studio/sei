@@ -176,6 +176,12 @@ export function getInFlightLineForSnapshot(entry, now = Date.now(), opts = {}) {
       : `, handing ${n}${entry.args.item} to ${to}. Nothing is handed over until the toss lands`
     suffix = `${walking}, so stopping it keeps them with you. They are meant for ${to}, so do not count them toward anything of yours`
   }
+  // T757 (261221): placeBlock near a player walks over first. Like give's
+  // line above, it says the block is not down yet, so a "hows it going"
+  // during the walk does not get "table's down".
+  if (!suffix && entry.name === 'placeBlock' && typeof entry.args?.near === 'string' && entry.args.near.trim() && typeof entry.args?.block === 'string') {
+    suffix = `, putting ${entry.args.block} down next to ${entry.args.near.trim()} (walking over first when they are more than a few blocks away). It is not placed until the result says placed`
+  }
   // 261203 (pass 73): say which way round a follow is. On "follow me" she
   // said "leading the way, try to keep up" while follow() ran, and the line
   // here was a bare "follow()" that never said she is the one behind.

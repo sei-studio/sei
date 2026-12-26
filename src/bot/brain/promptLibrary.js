@@ -275,7 +275,7 @@ export const ACTION_DESCRIPTIONS = {
     'Walk a short hop (default 16) to load new terrain when goTo fails or find comes up empty; `{orientation:"north|south|east|west|forward|left|right"}` or `{angle}`.',
 
   placeBlock:
-    'Place one block beside you (`{block}`); optionally aim it with `against`. To put it on top of a block that is already down (a slab on a slab, a block on a block), give that block\'s position as `against`; without it the block goes on the ground. Use build for multi-cell shapes.',
+    'Place one block beside you (`{block}`); optionally aim it with `against`. To put it on top of a block that is already down (a slab on a slab, a block on a block), give that block\'s position as `against`; without it the block goes on the ground. To put it down next to a player, add `near:"<their name>"`: it walks over to them first when they are more than a few blocks away, then places it beside them, never in the spot they stand on. Use build for multi-cell shapes.',
 
   equip:
     'Equip an item: `{item, destination?:"hand"|"off-hand"}`. Armor goes to its own slot. Better armor you get is put on automatically.',
@@ -1319,7 +1319,11 @@ export const NUDGES = {
   // in her bag. It quotes nothing: in live play she keeps working while she
   // chats, so the lines she "acted on" include small talk, and a quoted list
   // read as orders. It names both outcomes so a call-off holds.
-  arrivedAsks: ({ who }) => `You are next to ${who || 'the player'} now. Look back at what they asked you for: anything they still want that you are carrying reaches them only through give, and anything they called off stays with you.`,
+  // T757 (261221): `purpose`: the arrival turn leads with arrivedFor, so
+  // this one comes second and does not say where she is again.
+  arrivedAsks: ({ who, purpose = false }) => purpose
+    ? 'Also look back at what else they asked you for: anything they still want that you are carrying reaches them only through give, and anything they called off stays with you.'
+    : `You are next to ${who || 'the player'} now. Look back at what they asked you for: anything they still want that you are carrying reaches them only through give, and anything they called off stays with you.`,
 
   // 261102 (quality pass 37): the same arrival turn when the brain knows what
   // she fetched for which line (orchestrator carriedAsks). The general note
@@ -1334,7 +1338,25 @@ export const NUDGES = {
   // she went for logs with the coal still in her bag. Not on every arrival:
   // "give it before anything new" there had her hand over the cobblestone
   // she got while answering "hows it going" (probe come_here_busy 2/5).
-  arrivedCarrying: ({ who, asks, newer = false }) => `You are next to ${who || 'the player'} now. You are carrying ${carriedList(asks)}. Anything there they still want reaches them only through give, and anything they called off stays with you.${newer ? ' If they still want it, give it before you start anything they asked for since.' : ''}`,
+  // T757 (261221): `purpose`: second after arrivedFor. The `newer` line then
+  // keeps the hand-over in the same turn as what she walked over for, so it
+  // waits for that and nothing else.
+  arrivedCarrying: ({ who, asks, newer = false, purpose = false }) => purpose
+    ? `You are also carrying ${carriedList(asks)}. Anything there they still want reaches them only through give, and anything they called off stays with you.${newer ? ' If they still want it, give it in this same turn, before you start anything else they asked for since.' : ''}`
+    : `You are next to ${who || 'the player'} now. You are carrying ${carriedList(asks)}. Anything there they still want reaches them only through give, and anything they called off stays with you.${newer ? ' If they still want it, give it before you start anything they asked for since.' : ''}`,
+
+  // T757 (261221): the arrival turn of a walk she took in answer to a
+  // player's line (orchestrator walkPurpose), first on that turn. The 12-20
+  // trend night had "put the table down here" answered with a goTo, and the
+  // arrival turn carried only the hand-over note for older lines ("give it
+  // before anything they asked for since"): she placed the table on 4 of 8
+  // arrivals and handed over logs instead (o4 class-2 report, M2). lines:
+  // the player's lines the walk answered, oldest first.
+  arrivedFor: ({ who, lines }) => {
+    const quoted = (Array.isArray(lines) ? lines : [lines]).map((l) => clipNote(l, 200)).filter(Boolean).map((l) => `"${l}"`)
+    const said = quoted.length > 1 ? `${quoted.slice(0, -1).join(', ')} and then ${quoted[quoted.length - 1]}` : quoted[0]
+    return `You are next to ${who || 'the player'} now. You walked over because they said ${said}. If they asked you to do something once you got here, do it now, unless they called it off since.`
+  },
 
   // 261102 (quality pass 37): a snapshot line while she carries what she set
   // off to hand over (a walk or follow toward the player with it in her bag).

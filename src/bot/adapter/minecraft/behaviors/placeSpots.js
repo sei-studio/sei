@@ -198,3 +198,35 @@ export function findOpenStandSpot(bot, { radius = 8, minSpots = 2 } = {}) {
   }
   return null
 }
+
+// T757 (261221): how far from the player a spot for placeBlock's `near`
+// may be (horizontal, block centre to where they stand).
+export const NEAR_PLAYER_MAX = 3
+
+/**
+ * T757 (261221): the spots beside a player that she can place in from where
+ * she stands, best first, for placeBlock's `near` ("put the table down
+ * here"). A spot is within NEAR_PLAYER_MAX of the player and at most one
+ * block above or below their feet. Never a cell their body is in (checkPlaceCell
+ * leaves those out), and never their own column: not their feet or head, not
+ * the block they stand on, not the air over them. Water is left out; a dry
+ * spot beside her is the fallback (place.js). Empty when there is none.
+ */
+export function findSpotsNearPlayer(bot, playerPos, { radius = 4 } = {}) {
+  if (!playerPos || ![playerPos.x, playerPos.y, playerPos.z].every(Number.isFinite)) return []
+  const px = Math.floor(playerPos.x), pz = Math.floor(playerPos.z), py = Math.floor(playerPos.y + 0.01)
+  const out = []
+  for (const s of findPlaceSpots(bot, { radius, dryOnly: true })) {
+    const { cell } = s
+    if (cell.x === px && cell.z === pz) continue
+    const h = Math.hypot(cell.x + 0.5 - playerPos.x, cell.z + 0.5 - playerPos.z)
+    if (h > NEAR_PLAYER_MAX) continue
+    const dy = Math.abs(cell.y - py)
+    if (dy > 1) continue
+    // Next to them on their own level first; her own cost (a spot easy to
+    // reach from her eyes) only breaks ties.
+    const cost = Math.abs(h - 1.3) + dy + (s.kind === 'plant' ? 0.2 : 0) + s.cost * 0.1
+    out.push({ ...s, cost })
+  }
+  return out.sort((a, b) => a.cost - b.cost)
+}

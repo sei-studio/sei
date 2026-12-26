@@ -1249,6 +1249,20 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   // asks are not delivered by it ("forget the logs, just meet me").
   let openAsks = []
   const OPEN_ASK_MS = config?.memory?.open_ask_note_ms ?? 300_000
+  // T757 (261221): the player's line a walk to the player answers. A turn on
+  // a player's line whose only new world action is a goTo to them arms it
+  // (noteWalkPurpose), the goTo's start takes it (bindWalkPurpose), and that
+  // walk's arrival turn leads with the line (arrivalAskText, NUDGES.arrivedFor)
+  // ahead of the hand-over note for older lines. Before, the arrival turn
+  // never named the line the walk was for: "put the table down here" from
+  // afar was placed on 4 of 8 arrivals (o4 class-2 report, M2). Any other
+  // walk or work that starts drops it, so it is only ever shown on the walk
+  // it was for; a stop or a clearGoal on a later line drops it too.
+  let walkPurpose = null
+  let walkPurposeArm = null
+  const WALK_PURPOSE_ARM_MS = 15_000
+  const WALK_PURPOSE_MS = 300_000
+  const WALK_PURPOSE_MAX = 3
   const OPEN_ASK_MAX = 3
   // A line answered only with a walk gets the items of the next action that
   // brings some in, if it starts this soon after.
@@ -1328,10 +1342,12 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   // house with me later?").
   let lastActionStartAt = null
   let lastActionEndAt = null
+  // T757: placeBlock's `near` names where the block goes; the place is not
+  // a walk to the player and does not serve every open task.
   const aimsAtPlayer = (args) => {
     if (!args || typeof args !== 'object') return false
     const names = new Set(playerNames().map((n) => String(n).toLowerCase()))
-    return Object.values(args).some((v) => typeof v === 'string' && names.has(v.trim().toLowerCase()))
+    return Object.entries(args).some(([k, v]) => k !== 'near' && typeof v === 'string' && names.has(v.trim().toLowerCase()))
   }
   // pass 32: see openAsks.
   function noteOpenAsk(line, who, uses, loopId = null, running = null) {
@@ -1490,27 +1506,81 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   // pass 38: `deferred`: a line she answered during the walk without
   // starting it (handleActionComplete's replyDeferred).
   function arrivalAskText(data, { deferred = false } = {}) {
-    if (!openAsks.length || data?.aborted || data?.name !== 'goTo') return ''
+    if (data?.aborted || data?.name !== 'goTo') return ''
     if (!Object.values(data?.input ?? {}).some(isOwnerName)) return ''
+    // T757: the line this walk was for, shown once, on its own arrival.
+    const purpose = takeWalkPurpose()
     if (!/^reached\b/.test(String(data?.result ?? ''))) return ''
+    // Name the player she reached, not the newest asker (a teammate or a
+    // second human may have spoken last).
+    const who = config?.player_display_name || config?.player_username || null
+    // The line leads only when this turn carries something that could pull
+    // her off it: the hand-over note, lines she put off during the walk, or
+    // the walk was for put-off lines a completion note brought back (not in
+    // her recent turns as the player's own line). A plain "come here"
+    // arrival stays as it was.
+    const lead = purpose && (deferred || purpose.fromNote || arrivalHandOverText(who, { deferred, purpose: false }, { peek: true }))
+    const handOver = arrivalHandOverText(who, { deferred, purpose: !!lead })
+    return [lead ? NUDGES.arrivedFor({ who, lines: purpose.lines }) : '', handOver].filter(Boolean).join(' ')
+  }
+  function arrivalHandOverText(who, { deferred, purpose }, { peek = false } = {}) {
+    if (!openAsks.length) return ''
     // A held player task has its own note (taskNoteText). A cleared one does
     // not stop this note: the coal asked for before a called-off log run
     // still has to be handed over (errands-02-B, pass 32 compare).
     if (taskHolds.size) return ''
     openAsks = openAsks.filter((a) => Date.now() - a.at < OPEN_ASK_MS)
     if (!openAsks.some((a) => !a.toPlayer && !a.unnamed)) return ''
-    // Name the player she reached, not the newest asker (a teammate or a
-    // second human may have spoken last).
-    const who = config?.player_display_name || config?.player_username || null
+    if (peek) return true
     // pass 37: name what she carries for which line, when it is known.
     const asks = carriedAsks()
     if (asks.length) {
       // pass 38: they asked for something else since (see arrivedCarrying).
       const since = Math.min(...asks.map((a) => a.at))
       const newer = deferred || playerTasks.some((t) => taskNotStarted(t) && taskSetAt.get(t.key) > since)
-      return NUDGES.arrivedCarrying({ who, asks, newer })
+      return NUDGES.arrivedCarrying({ who, asks, newer, purpose })
     }
-    return NUDGES.arrivedAsks({ who })
+    return NUDGES.arrivedAsks({ who, purpose })
+  }
+  // T757: see walkPurpose. Called on a player-line turn (not a group-call
+  // line) with that line, and on a completion turn with the put-off lines it
+  // brought back (NUDGES.deferredReplies). `stops`: the turn stopped her or
+  // cleared a goal.
+  function noteWalkPurpose(lines, who, { newTools, stops, loopId, fromNote = false }) {
+    const texts = (Array.isArray(lines) ? lines : [lines]).map((l) => String(l ?? '').trim()).filter(Boolean)
+    const walks = texts.length > 0 && newTools.length > 0 && newTools.some(walksToOwner) &&
+      newTools.every((u) => walksToOwner(u) || STATIONARY_ACTIONS.has(u.name))
+    if (walks) {
+      // A new walk on a later line ("hurry up") while the first one still
+      // runs keeps the first line as well.
+      const cur = inflight.current()
+      const prior = !stops && walkPurpose && cur && walksToOwner({ name: cur.name, input: cur.args }) ? walkPurpose.lines : []
+      walkPurposeArm = { lines: [...prior.filter((l) => !texts.includes(l)), ...texts].slice(-WALK_PURPOSE_MAX), who: who ?? null, at: Date.now(), loopId, fromNote: fromNote || (!!prior.length && walkPurpose?.fromNote === true) }
+      return
+    }
+    if (stops) {
+      if (walkPurpose || walkPurposeArm) logger.info?.('[sei/orch] walk purpose cleared: stop or clearGoal on a player line')
+      walkPurpose = null
+      walkPurposeArm = null
+    }
+  }
+  // T757: a world action starts (startLongRunner). A goTo to the player takes
+  // the purpose armed for it on this loop; anything else drops it.
+  function bindWalkPurpose(name, args) {
+    if (walksToOwner({ name, input: args })) {
+      const arm = walkPurposeArm
+      const fresh = arm && Date.now() - arm.at < WALK_PURPOSE_ARM_MS && (arm.loopId == null || arm.loopId === (currentLoop?.id ?? arm.loopId))
+      walkPurpose = fresh ? { lines: arm.lines, who: arm.who, at: Date.now(), fromNote: arm.fromNote === true } : null
+      if (walkPurpose) logger.info?.(`[sei/orch] walk purpose set: ${walkPurpose.lines.length} line(s)`)
+    } else {
+      walkPurpose = null
+    }
+    walkPurposeArm = null
+  }
+  function takeWalkPurpose() {
+    const p = walkPurpose && Date.now() - walkPurpose.at < WALK_PURPOSE_MS && walkPurpose.lines?.length ? walkPurpose : null
+    walkPurpose = null
+    return p
   }
   function noteTaskStarted(name, args) {
     if (ACTION_VERB_SKIP.has(name)) return
@@ -3320,6 +3390,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       }
       if (!(walksOrFollowsOwner(name, args) && carryLive)) deferredCarry = null
     }
+    if (!ACTION_VERB_SKIP.has(name) && !STATIONARY_ACTIONS.has(name)) bindWalkPurpose(name, args)
     releaseTaskHolds(name, args)
     noteTaskStarted(name, args)
     const handle = inflight.start({ name, args })
@@ -5531,6 +5602,8 @@ function maybeWarnByteCap(loop, warned) {
       // the walk's own completion turn.
       if (replyDeferred?.length) deferredCarry = { lines: [...replyDeferred], loopId: loop.id }
       else if (!deferredCarry?.viaWalk) deferredCarry = null
+      // T757: a walk to the player on this turn is for these lines (walkPurpose).
+      loop._walkLinesShown = replyDeferred?.length ? [...replyDeferred] : null
       if (replyDeferred?.length) eventText = `${eventText}\n\n${replyHeld ? NUDGES.heldReplies(replyDeferred) : NUDGES.deferredReplies(replyDeferred)}`
       // 261020 (pass 20): her fresh line, so the result turn does not say it again.
       else if (!pendingInterrupt) eventText += resultRepeatsTail(loop)
@@ -6511,6 +6584,8 @@ function maybeWarnByteCap(loop, warned) {
           if (hasStop) closeAsksOnStop(loop.inFlight ?? inflight.current(), newSuspendingTools.length > 0)
           if (newSuspendingTools.length > 0) noteOpenAsk(line, loop._lastPlayerLine.who, newSuspendingTools, loop.id, loop.inFlight ?? inflight.current())
           if (!hasStop) noteNamedWork(line)
+          // T757: the line a walk to them answers (see walkPurpose).
+          noteWalkPurpose([line], loop._lastPlayerLine.who, { newTools: newSuspendingTools, stops: hasStop || !!loop._clearOnLine, loopId: loop.id })
         }
         // 261018 (pass 15): her own choice to stop or unfollow in answer to
         // this line leaves the stay note for later turns (see stayNote). Not
@@ -6628,6 +6703,13 @@ function maybeWarnByteCap(loop, warned) {
         }
         return
       }
+
+      // T757: a completion turn that brought back lines she had put off and
+      // answered them with a walk to the player: the walk is for those lines.
+      if (!_p1Trigger && Array.isArray(loop._walkLinesShown) && loop._walkLinesShown.length) {
+        noteWalkPurpose(loop._walkLinesShown, null, { newTools: newSuspendingTools, stops: hasStop, loopId: loop.id, fromNote: true })
+      }
+      loop._walkLinesShown = null
 
       // 261016 (pass 9c): a bare stop line from the player ("actually stop",
       // "ok stop") answered with only words ("ok ok stopping") is a stop

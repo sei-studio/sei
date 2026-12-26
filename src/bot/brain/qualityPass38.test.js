@@ -159,6 +159,10 @@ const arrivalCalls = (provider) => provider.calls.filter((c) => /reached Steve/.
 const OWN = 'hand-over: you set off toward Steve'
 const ANSWERED = 'hand-over: you are walking to Steve'
 const FIRST = 'If they still want it, give it before you start anything they asked for since.'
+// T757: the arrival of a walk that answered a line of theirs.
+const LEAD = (l) => `You are next to Steve now. You walked over because they said \\"${l}\\". If they asked you to do something once you got here, do it now, unless they called it off since.`
+const ALSO = 'You are also carrying'
+const FIRST_WITH_PURPOSE = 'If they still want it, give it in this same turn, before you start anything else they asked for since.'
 const lastSnapshot = (call) => {
   const m = call?.messages?.at(-1)
   return Array.isArray(m?.content) ? m.content.map((c) => c.text ?? '').join('\n') : String(m?.content ?? '')
@@ -186,7 +190,8 @@ describe('orchestrator: a status line answered with a walk to the player (errand
     await flush()
     await drain()
     const arrival = allText(arrivalCalls(provider).at(-1))
-    expect(arrival).toContain(CARRYING)
+    // T757: the line the walk answered leads, the hand-over comes second.
+    expect(arrival).toContain(`${LEAD('hows it going')} ${ALSO}`)
     expect(arrival).toContain('coal×6')
     // The give closed the coal ask: no hand-over line after it.
     expect(lastSnapshot(provider.calls.at(-1))).not.toContain('hand-over:')
@@ -209,7 +214,10 @@ describe('orchestrator: a status line answered with a walk to the player (errand
     await drain()
     const arrival = allText(arrivalCalls(provider).at(-1))
     expect(arrival).toContain('coal×6')
-    expect(arrival).toContain(FIRST)
+    // T757: second after the walk's own line, and in the same turn as it.
+    expect(arrival).toContain(LEAD('hows it going'))
+    expect(arrival).toContain(FIRST_WITH_PURPOSE)
+    expect(arrival).not.toContain(FIRST)
   })
 
   it('an arrival with nothing asked since keeps the plain note', async () => {
@@ -228,6 +236,7 @@ describe('orchestrator: a status line answered with a walk to the player (errand
     const arrival = allText(arrivalCalls(provider).at(-1))
     expect(arrival).toContain('coal×6')
     expect(arrival).not.toContain(FIRST)
+    expect(arrival).not.toContain(FIRST_WITH_PURPOSE)
   })
 
   it('her own walk back keeps the pass-37 line', async () => {
