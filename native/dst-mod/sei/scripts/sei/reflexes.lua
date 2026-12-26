@@ -379,6 +379,20 @@ function Reflexes.NeedsLight(inst)
     return true
 end
 
+--- Does the light habit still have to wait before its next try? A wait set
+--- while she was lit only spaces out the checks that find nothing to do. Once
+--- a job takes her out of the light it would hold her own torch back for up
+--- to a second, and in that second the walk back to the light won: she
+--- stepped out, turned round, and never got to the job, with two torches in
+--- the bag (DST nightly 261226: about 60 s at the edge of the player's
+--- light). Without a job the wait stands: following the player back into
+--- their light is what saves her torches.
+function Reflexes.LightWaits(inst, now, onJob)
+    local s = inst.sei
+    if s.lightNext == nil or now >= s.lightNext then return false end
+    return not (onJob and s.lightIdle and Reflexes.NeedsLight(inst))
+end
+
 --- The nearest awake, burning light that is not the body's own, within
 --- radius: where the seek-light node walks. A player's ghost glows but
 --- lights nobody: standing beside one at night kept the seek-light node

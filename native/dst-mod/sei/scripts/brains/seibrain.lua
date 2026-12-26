@@ -193,18 +193,23 @@ end
 -- lightNext is the earliest time the light habit may try again. Every
 -- attempt sets it, including one that returned no action (it equipped a
 -- carried light, or there is nothing to do but walk to a light), so a step
--- that changes nothing cannot repeat every frame.
+-- that changes nothing cannot repeat every frame. lightIdle marks a wait set
+-- while she was lit: work that takes her out of the light ends it at once
+-- (Reflexes.LightWaits).
 local function lightStep(inst)
     if inst.sg ~= nil and inst.sg:HasStateTag("busy") then return nil end
     local now = GetTime()
-    if inst.sei.lightNext ~= nil and now < inst.sei.lightNext then return nil end
+    local onJob = inst.sei.cmd ~= nil and not Commands.KeepingUp(inst.sei.cmd)
+    if Reflexes.LightWaits(inst, now, onJob) then return nil end
     local b, picking
+    inst.sei.lightIdle = nil
     if Reflexes.NeedsLight(inst) then
         b, picking = Reflexes.LightAction(inst, LIGHT_SEE_DIST)
         inst.sei.lightNext = now + (picking and LIGHT_PICK_RETRY_S or LIGHT_RETRY_S)
     else
         b = Reflexes.DuskPrep(inst, LIGHT_SEE_DIST)
         inst.sei.lightNext = now + (b ~= nil and LIGHT_RETRY_S or LIGHT_IDLE_RETRY_S)
+        inst.sei.lightIdle = b == nil
     end
     return b
 end
