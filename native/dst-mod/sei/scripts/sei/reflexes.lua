@@ -529,12 +529,33 @@ function Reflexes.DuskPrep(inst, seeDist)
     return nil
 end
 
---- Put a torch away while it is not needed (day, dusk, a full-moon night).
---- Crafting auto-equips into an empty hand, so this also stows the torch
---- the dusk habit makes. A torch the LLM equipped stays. Called from the
---- brain tick.
-function Reflexes.StowDayTorch(inst)
-    if dark() then return end
+-- In the dark: how close to a burning fire whose light reaches her
+-- (Reflexes.LitByOthers; she stands 5 or 6 from it when the player sits
+-- there), and how long, before the torch goes back in the bag. A job on the
+-- edge of the light would otherwise take it out and put it away at every
+-- step.
+local STOW_FIRE_DIST = 10
+local STOW_FIRE_S = 2
+
+--- In the light of a fire for a moment now, with no fight on? A player's torch
+--- does not count: it walks off with them.
+local function settledByFire(inst)
+    local s, c = inst.sei, inst.components.combat
+    if s == nil then return false end
+    if (c ~= nil and c.target ~= nil) or Reflexes.BurningFire(inst, STOW_FIRE_DIST) == nil or not Reflexes.LitByOthers(inst) then
+        s.byFireAt = nil
+        return false
+    end
+    s.byFireAt = s.byFireAt or GetTime()
+    return GetTime() - s.byFireAt >= STOW_FIRE_S
+end
+
+--- Put a torch away while it is not needed (day, dusk, a full-moon night, and
+--- in the dark beside a fire). Crafting auto-equips into an empty hand, so this
+--- also stows the torch the dusk habit makes. A torch the LLM equipped stays.
+--- Called from the brain tick.
+function Reflexes.StowTorch(inst)
+    if dark() and not settledByFire(inst) then return end
     local h = hands(inst)
     if h == nil or not h:HasTag("lighter") then return end
     if Reflexes.CommandHeld(inst, EQUIPSLOTS.HANDS) ~= nil then return end

@@ -487,7 +487,7 @@ function SeiBrain:OnStart()
                 Events.Post("survival", { what = "dark", phase = TheWorld.state.phase })
             end
             if inst.sei ~= nil and not inst.sei.paused then
-                Reflexes.StowDayTorch(inst)
+                Reflexes.StowTorch(inst)
                 -- Is the fight she is in still one (an order ends its own)?
                 if inst.sei.cmd == nil or inst.sei.cmd.kind ~= "attack" then Reflexes.Foe(inst) end
                 self:Defend(now)

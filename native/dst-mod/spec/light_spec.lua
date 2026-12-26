@@ -56,4 +56,29 @@ S.it("by day on the surface nothing is lit", function()
     S.eq(body.components.inventory.equipslots.hands, nil, "in hand")
 end)
 
+S.it("back at a campfire in the dark, the torch is put away; beside a player's torch it is not", function()
+    local function handAfter(o)
+        S.Reset()
+        local _, body = besideLitPlayer(nil)
+        local bag = body.components.inventory
+        function bag:Unequip(slot) local it = self.equipslots[slot]; self.equipslots[slot] = nil; return it end
+        function bag:GiveItem(it) self.items[#self.items + 1] = it end
+        bag:Equip(bag.items[1])
+        if o.fire then
+            local fire = S.Ent("campfire", 6, 0, { tags = { "campfire" } })
+            fire.components.burnable = { IsBurning = function() return true end }
+        end
+        if o.model then require("sei/reflexes").Hold(body, (function() local t = bag.equipslots.hands; t.components.equippable.equipslot = "hands"; return t end)()) end
+        S.light = o.light or 1
+        body.tick()
+        local first = bag.equipslots.hands ~= nil
+        for _ = 1, 6 do S.now = S.now + 0.5; body.tick() end
+        return (first and "" or "at once, ") .. (bag.equipslots.hands ~= nil and "in hand" or "put away")
+    end
+    S.eq(handAfter({ fire = true }), "put away", "fire")
+    S.eq(handAfter({}), "in hand", "player's torch")
+    S.eq(handAfter({ fire = true, light = 0 }), "in hand", "a fire that lights nothing here")
+    S.eq(handAfter({ fire = true, model = true }), "in hand", "she was told to hold it")
+end)
+
 S.Done()
