@@ -1046,6 +1046,33 @@ the prompt lists what dropped (or says nothing did) and how far away.
 a torch, or neither (then: stay beside the player's light). Also: `goTo`
 the pinned player by name out of view goes by userid like `come`.
 
+**Nightly 261226 fixes (T814, helper 0.3.9).** (1) Her body follows until
+the `unfollow` call, and nothing said so: the follow line, the tool text and
+the unfollow result now do. (2) `Reflexes.StandAgainst`: beside the player
+(within 12), a monster that is after her AND outruns her (hounds) is fought
+instead of run from, at any health and also during a `flee`; running from it
+only led round in circles (0 of 10 unarmed hound fights won). At most two of
+them, one below the flee threshold: a pack is still run from, and so are big
+ones (over 300 health), slower monsters, and everything when no helpful
+player is near or fighting back is off. `SeiFight` (seibrain) is
+ChaseAndAttack plus `Reflexes.StepBack`: unarmed, or below half health, she
+steps out of a bite that has started and goes back in after it.
+`Reflexes.Foe` remembers the target, which the game's attack state clears
+after every punch. `SeiBrain:FightBack` makes "fight back when hit" true
+without an attack order (hostile monsters, no giants, not on a goTo, not
+below the flee threshold; bitten by one of a pack while unarmed or hurt she
+runs as after a `flee`). A `goTo` ends the fight: she goes. The `retreat`
+event carries `stand`. (3) The "new / lost" line counts equipped items as
+carried. (4) `Reflexes.LightWaits`: the pause between light checks does not
+hold when a job takes her out of somebody else's light, so her own torch is
+out before the walk back to the light starts; without a job she still walks
+back and saves it. (5) In the caves without a light, the arrival, darkness-
+hit and respawn turns say the way out is up. (6) The follow line says which
+of the two walked away (`trackTogether` / `movedApart`, protocol.js). Specs
+in plain Lua 5.1 load the real brain with a stubbed game (`native/dst-
+mod/spec`, run by `luaSpecs.test.js`); how often a behaviour works out in
+the real game is measured with `scripts/dst-sweep/behave.ts`.
+
 **Credits:** every reused project is in `CREDITS.md` (linked from the README
 License section) with its license (user decision 7); copied code carries a header
 credit and `native/<mod>/THIRD_PARTY_NOTICES.md`.
