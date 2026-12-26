@@ -1103,6 +1103,20 @@ built for the loop itself.
 
 ---
 
+## Late, out of date or missing answers: the test (T820, 261227)
+
+`src/bot/brain/lateAnswer.test.js` plays 265 short scenes (what she is doing,
+when the player speaks, what they say, how slow or broken the model is) on the
+real queue, orchestrator and Anthropic client with a stubbed model, game and
+clock, each with realistic typing on and off. It measures from the player's
+line to `adapter.chat`, not to the decision, so the typing wait counts. The
+model stub answers sensibly from what it is shown; a failure is the bot's.
+Cells that fail today are in `scripts/late-answer/known.mjs` by cause; a fix
+turns them red until they are taken off. `LATE_ANSWER_TABLE=1` prints the
+measured times and counts the faults apart: held by the typing delay, first
+turn without words, never answered after a failed or cut call.
+Not covered: real model wording, the other games, the voice renderer.
+
 ## Walks and dig reach (Minecraft skills)
 
 - **A walk does not end where its goal says.** mineflayer-pathfinder checks

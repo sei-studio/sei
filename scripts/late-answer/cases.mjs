@@ -1,0 +1,127 @@
+// T820: the cells of the late-answer test (see world.mjs).
+//
+// A cell: what she is doing (`action`), when the player speaks (`when`), what
+// they say (`says`) and how slow the model is from then on (`model`, ms).
+//
+// when:  first     0.5 s after the action starts
+//        mid       8 s in, with 10 s or more to go
+//        last      0.8 s before it ends
+//        after     0.3 s after it ended
+//        inflight  during a model call (the 30 s silent check-in), mid-action
+//        firstTurn during her greeting, right after she joins
+//        idle      nothing running, no call in flight (8 s after a small job)
+
+/** How long each action lasts when nobody interrupts it. */
+const LASTS = { gather: 30_000, goTo: 22_000, follow: null, craft: 3_000, give: 4_000, fight: 20_000, build: 40_000, search: 8_000 }
+const SHORT = ['craft', 'give'] // over in seconds: no "10 s or more left"
+const ALL = Object.keys(LASTS).filter((a) => a !== 'search')
+const secs = (ms) => `${ms / 1000}s`
+
+function cell({ action = null, when, says, model = 1000, fault = null, completion = null, voice = false, app = false, hit = false, hitTalk = false, quiet = null, callLimit, gap = 1200, lasts }) {
+  const list = Array.isArray(says) ? says : [says]
+  const id = [voice ? 'voice' : app ? 'app' : 'text', action ?? 'none', when, list.length > 2 ? `${list.length}x${list[0]}` : list.join('+'), secs(model), fault, callLimit && 'callLimit', hit && (hitTalk ? 'hit-talks-of-it' : 'hit'), quiet && `no-words${quiet.calls > 1 ? `-x${quiet.calls}` : ''}: ${quiet.does}${lasts ? ` (${secs(lasts)} job)` : ''}`, completion && `then-${completion}`].filter(Boolean).join(' ')
+  return { id, action, when, says: list, model, fault, completion, voice, app, hit, hitTalk, quiet, callLimit, gap, lasts: lasts ?? (when === 'inflight' ? 60_000 : LASTS[action]) }
+}
+
+export const CELLS = []
+const add = (c) => CELLS.push(cell(c))
+
+// 1. A question, over every action and moment.
+for (const action of ALL) {
+  const moments = action === 'follow' ? ['first', 'mid'] : SHORT.includes(action) ? ['first', 'last', 'after'] : ['first', 'mid', 'last', 'after']
+  for (const when of moments) for (const model of [1000, 3000, 8000]) add({ action, when, says: 'question', model })
+  // 13 s is over the 12 s call budget, so the moment does not matter.
+  add({ action, when: SHORT.includes(action) ? 'first' : 'mid', says: 'question', model: 13_000 })
+}
+// 2. The other kinds of line, once per action.
+for (const action of ALL) {
+  const when = SHORT.includes(action) ? 'first' : 'mid'
+  for (const says of ['order', 'stop', 'chatter']) for (const model of [1000, 3000]) add({ action, when, says, model })
+}
+for (const says of ['order', 'stop', 'chatter']) add({ action: 'gather', when: 'mid', says, model: 8000 })
+// 3. While a model call is in flight.
+for (const says of ['question', 'order', 'stop', 'chatter']) for (const model of [1000, 3000, 8000]) add({ action: 'gather', when: 'inflight', says, model })
+// 4. Two quick lines, 1.2 s apart.
+for (const says of [['question', 'question'], ['order', 'question'], ['question', 'stop']]) {
+  for (const model of [1000, 3000, 8000]) add({ action: 'gather', when: 'mid', says, model })
+}
+add({ action: 'craft', when: 'first', says: ['question', 'question'] })
+// 5. The first turn, and nothing going on.
+for (const model of [1000, 3000, 8000, 13_000]) {
+  add({ when: 'firstTurn', says: 'question', model })
+  add({ when: 'idle', says: 'question', model })
+}
+for (const says of ['order', 'chatter']) add({ when: 'firstTurn', says })
+// 6. One failed call, one call that times out; then a normal one.
+for (const fault of ['error', 'timeout']) {
+  for (const action of ALL) add({ action, when: SHORT.includes(action) ? 'first' : 'mid', says: 'question', fault })
+  add({ action: 'gather', when: 'mid', says: 'order', fault })
+  add({ when: 'firstTurn', says: 'question', fault })
+}
+// 7. The action ends while the answer is being written, and the turn after
+// that says nothing (12-14 neutral test: no reply at all in 4 of 4 on 8da22920).
+for (const completion of ['silent', 'acts', 'endLoop', 'fails']) add({ action: 'gather', when: 'last', says: 'question', completion })
+// 8. The same on a voice call.
+for (const when of ['first', 'mid', 'last', 'after', 'inflight']) for (const model of [1000, 3000, 8000]) add({ voice: true, action: 'gather', when, says: 'question', model })
+for (const when of ['first', 'last']) add({ voice: true, action: 'craft', when, says: 'question' })
+for (const model of [1000, 3000]) {
+  for (const says of ['order', 'stop', 'chatter', ['question', 'question']]) add({ voice: true, action: 'gather', when: 'mid', says, model })
+  add({ voice: true, when: 'firstTurn', says: 'question', model })
+}
+for (const fault of ['error', 'timeout']) add({ voice: true, action: 'gather', when: 'mid', says: 'question', fault })
+add({ voice: true, action: 'gather', when: 'mid', says: 'question', model: 13_000 })
+
+// 9. The call that should answer fails for good: two timeouts, a 503, or the
+// client's own limit on calls per minute. Also a 429, which has its own retry.
+for (const fault of ['timeoutTwice', '503', '429']) {
+  add({ action: 'gather', when: 'mid', says: 'question', fault, lasts: 60_000 })
+  add({ action: 'gather', when: 'inflight', says: 'question', fault, lasts: 90_000 })
+  add({ when: 'idle', says: 'question', fault })
+}
+add({ action: 'gather', when: 'mid', says: 'order', fault: 'timeoutTwice', lasts: 60_000 })
+add({ action: 'gather', when: 'mid', says: 'stop', fault: 'timeoutTwice', lasts: 60_000 })
+// 30 calls a minute in the app. Two here, so the greeting and the first
+// request use it up.
+add({ action: 'gather', when: 'mid', says: 'question', callLimit: 2, lasts: 60_000 })
+// 10. A zombie hits her while she writes. `hitTalk`: the model does what the
+// hit turn asks (say something about the zombie) and leaves the question.
+for (const model of [1000, 3000, 8000]) add({ action: 'gather', when: 'mid', says: 'question', model, hit: true })
+for (const model of [1000, 3000]) add({ action: 'gather', when: 'mid', says: 'question', model, hit: true, hitTalk: true, lasts: 60_000 })
+add({ when: 'idle', says: 'question', model: 3000, hit: true, hitTalk: true })
+// 11. During a web search (8 s, the line 1 s in).
+for (const says of ['question', 'order', 'stop']) add({ action: 'search', when: 'mid', says })
+for (const model of [3000, 8000]) add({ action: 'search', when: 'mid', says: 'question', model })
+// 12. Five lines, 1.5 s apart.
+for (const model of [1000, 3000, 8000]) add({ action: 'gather', when: 'mid', says: Array(5).fill('question'), model, gap: 1500 })
+// 13. Typed in the Sei app while she plays.
+for (const when of ['mid', 'inflight']) for (const model of [1000, 3000]) add({ app: true, action: 'gather', when, says: 'question', model })
+add({ app: true, when: 'firstTurn', says: 'question' })
+add({ app: true, when: 'idle', says: 'question' })
+// 14. Her first turn after the line has no say() in it. In a 25 s job (17 s
+// left, over before the first silent check-in at 30 s) and in a 60 s one.
+const NO_WORDS = ['new action', 'same action', 'action and end_loop', 'remember', 'end_loop', 'nothing']
+for (const does of NO_WORDS) {
+  for (const lasts of [25_000, 60_000]) add({ action: 'gather', when: 'mid', says: 'question', quiet: { calls: 1, does }, lasts })
+  add({ action: 'gather', when: 'mid', says: 'question', model: 3000, quiet: { calls: 1, does }, lasts: 25_000 })
+}
+for (const does of ['new action', 'nothing']) add({ action: 'gather', when: 'mid', says: 'question', quiet: { calls: 2, does }, lasts: 60_000 })
+for (const does of ['remember', 'end_loop', 'nothing']) add({ when: 'idle', says: 'question', quiet: { calls: 1, does } })
+add({ when: 'idle', says: 'question', quiet: { calls: 2, does: 'nothing' } })
+add({ when: 'firstTurn', says: 'question', quiet: { calls: 1, does: 'nothing' } })
+
+/** What the table groups by. */
+export function groupOf(c) {
+  if (c.voice) return 'voice'
+  if (c.app) return 'typed in the app'
+  if (c.hit) return 'hit while writing'
+  if (c.quiet) return 'first turn without words'
+  if (c.action === 'search') return 'during a search'
+  if (c.callLimit) return 'local call limit'
+  if (c.says.length > 2) return 'five quick lines'
+  if (c.completion) return 'silent completion turn'
+  if (c.fault) return c.fault
+  if (c.model > 12_000) return 'model over budget'
+  if (c.says.length > 1) return 'two quick lines'
+  if (['firstTurn', 'idle', 'inflight'].includes(c.when)) return c.when
+  return `${c.says[0]}, ${c.when}`
+}
