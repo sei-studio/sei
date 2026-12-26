@@ -121,3 +121,33 @@ node scripts/quality-eval/trend.mjs                    # one night (real compani
 node scripts/quality-eval/trend.mjs --dry-run --reps 1 --rounds 1   # stub brain, no model calls
 node scripts/quality-eval/trend.mjs --score <run or scorecard dir> --out <dir>   # rescore, no server
 ```
+
+## Answer score: did he see an answer written after he spoke, and when
+
+The trend's class 1 and class 27 cannot see "she answers only after the action,
+late, out of date, or not at all": they count any later chat line, also one
+written before he spoke, and any world action, and they stop at his next line.
+`lib/answerScore.mjs` measures that complaint on its own, from saved logs, with
+its own version (`ANSWER_SCORER_VERSION`). It changes no trend number.
+
+```bash
+node scripts/quality-eval/answerScore.mjs <run dir> [...]          # any folder holding sessions, $0, seconds
+node scripts/quality-eval/answerScore.mjs <run dir> --only /load/  # one set
+node scripts/quality-eval/answerScore.mjs <run dir> --only /freeplay/ --all-lines
+```
+
+- **An answer** is a chat line whose model request started after his line, timed
+  when it leaves for chat (after the typing wait), or a matching action that did
+  not fail. What the logs cannot decide goes to `unknown`, printed beside the rate.
+- **Why:** each wait is split into to request, asked again (held, aborted, said
+  nothing), model, typing, sending. The table then takes each part away, and
+  keeps each part alone, to show which one the bad moments hang on. That is
+  arithmetic on the recorded times, not a rerun.
+- **Quote load and conversation rates apart.** The load script sends lines 1.5 to
+  5 s apart, which inflates "older line shown first".
+- **The load set hardly produces "after the action, 10 s+ left".** A 0% there says
+  nothing about free play. Free-play lines carry no "needs a reply" mark: only
+  questions are scored unless `--all-lines`.
+- **Read before quoting:** `two answers` and `action cut` are candidates. Use
+  `--moments FILE` to list every line with its text (private, never in the repo).
+
