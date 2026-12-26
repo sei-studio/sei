@@ -182,19 +182,23 @@ function hiker(mob = 'hound', unfollow = false): Scene {
 }
 
 /** An order given while she runs from three spiders (nobody else's idea: a bite started the run). */
-function packOrder(kind: 'attack' | 'come'): Scene {
+function packOrder(kind: 'attack' | 'come' | 'go', away = 20): Scene {
   return {
     async run(r) {
       r.con('BH_ROUTE(26)'); await sleep(400);
-      r.con(`local p=SW.find("${HOST}"); local x,_,z=p.Transform:GetWorldPosition(); local b=SW.body(); b.sei.follow=nil; b.Physics:Teleport(x+20*math.cos(BH_DIR),0,z+20*math.sin(BH_DIR))`);
+      r.con(`local p=SW.find("${HOST}"); local x,_,z=p.Transform:GetWorldPosition(); local b=SW.body(); b.sei.follow=nil; b.Physics:Teleport(x+${away}*math.cos(BH_DIR),0,z+${away}*math.sin(BH_DIR))`);
       await sleep(600);
       r.con('BH_SPAWN("spider",3,5,"b")');
       await r.watch(15_000, (p) => !!p?.flee);
-      // The run goes to the player: ask at once, while they are still apart.
+      // Ask at once: far from the player she is on her way to them, beside them
+      // she runs round and the pack stays close.
       const h0 = at(r); r.m.running = !!h0.flee; r.m.from_d = +h0.d.toFixed(0);
       const t0 = Date.now(); const i0 = r.probes.length; let res = '';
       if (kind === 'come') res = await r.act('goTo', { x: +h0.px.toFixed(1), z: +h0.pz.toFixed(1), range: 3 }, 35_000);
-      else {
+      else if (kind === 'go') {
+        const a = (await r.c.ask(r.shard, 'dir', 'SW.out("dir",{a=BH_DIR})', 2500))?.a ?? 0;
+        res = await r.act('goTo', { x: Math.round(h0.px + 24 * Math.cos(a)), z: Math.round(h0.pz + 24 * Math.sin(a)), range: 3 }, 35_000);
+      } else {
         const guid = (await r.c.ask(r.shard, 'foe', 'local b=SW.body(); local x,_,z=b.Transform:GetWorldPosition(); local e=TheSim:FindEntities(x,0,z,25,{"spider"})[1]; SW.out("foe",{g=e and e.GUID})', 2500))?.g;
         const p = r.s.rt.link.send({ kind: 'attack', guid }); let done = false; void p.then(() => { done = true; });
         await r.watch(30_000, () => done); res = String(await p);
@@ -309,6 +313,8 @@ const SCENES: Record<string, Scene> = {
   'hound-other2': fight({ policy: 'flee', other: 2 }),
   'pack-attack': packOrder('attack'),
   'pack-come': packOrder('come'),
+  'pack-attack-near': packOrder('attack', 3),
+  'pack-go-near': packOrder('go', 3),
   'hound-wait': fight({ policy: 'idle', away: 30, unfollow: true }),
   'stop-pig': stopped('pigman', false),
   'stop-hound': stopped('hound', true),
