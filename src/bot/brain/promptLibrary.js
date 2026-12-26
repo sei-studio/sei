@@ -1272,6 +1272,10 @@ export const NUDGES = {
       : 'They said this while you were still talking, which cut your line off.'
     return `${what} Their words may be about your talking, not about what you are doing. If they only wanted you to stop talking, keep doing what you were doing, and stop your action only if they want it stopped.`
   },
+  // 261227 (T820): their line again, after the turn that should have answered
+  // it failed or was cut (owedLine.js). `spokeSince`: she said something in
+  // between (about a hit, or on her own), which may already cover it.
+  owedLine: ({ agoSec, spokeSince }) => `They said this about ${agoSec} seconds ago and your turn on it was cut off before you could answer.${spokeSince ? ' You have said something since then. If that already answers them, end the turn without say().' : ''}`,
   replyWhileIdle: `No action is running right now, so a reply on its own starts nothing. If you tell them you are doing something, start it with its action in this same turn.`,
 
   // 261016 (quality pass 9c): appended to the completion turn of an action

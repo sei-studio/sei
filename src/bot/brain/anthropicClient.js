@@ -127,6 +127,10 @@ function buildSdkOptions(config) {
 // inside the budget we were going to spend anyway.
 const MAX_RESCUE_RETRIES = 2
 const RETRY_MIN_REMAINING_MS = 2_500
+// 261227 (T820): past its time limit a streamed answer may go on while its
+// events come at most this far apart, and up to this many times the limit.
+const SLOW_GAP_MS = 6_000
+const SLOW_TOTAL_FACTOR = 2
 // Default sleep before rescue attempt N (when the server sends no
 // Retry-After): 500ms catches a connection blip / single dropped response;
 // 1.5s rides out a short origin restart (a Fly machine cycles in ~1-2s).
@@ -289,7 +293,23 @@ export function createAnthropicClient(config) {
       if (signal.aborted) onExternalAbort()
       else signal.addEventListener('abort', onExternalAbort, { once: true })
     }
-    const deadline = setTimeout(() => { timedOut = true; ctrl.abort() }, budgetMs)
+    // 261227 (T820): slow is not stuck. A streamed answer that is still coming
+    // in at the limit may finish: cutting it and starting over at the same
+    // limit gave a 13 s model no answer at all. It goes on while events keep
+    // arriving (SLOW_GAP_MS), up to twice the limit in all, which is what the
+    // cut and its one retry took before. A call that has sent nothing, or went
+    // quiet, is cut at the limit as before. Pings do not count: they come on a
+    // stalled answer too.
+    let lastEventAt = null
+    const onDeadline = () => {
+      const now = Date.now()
+      const until = lastEventAt === null ? 0 : Math.min(lastEventAt + SLOW_GAP_MS, startedAt + budgetMs * SLOW_TOTAL_FACTOR)
+      if (until > now) { deadline = setTimeout(onDeadline, until - now); return }
+      timedOut = true
+      ctrl.abort()
+    }
+    const startedAt = Date.now()
+    let deadline = setTimeout(onDeadline, budgetMs)
 
     // 260724: the say() line handed to onSay is already in the player's ear.
     // 260725: rather than making every later failure terminal (which dropped
@@ -351,6 +371,7 @@ export function createAnthropicClient(config) {
      * if extended thinking is ever enabled on a voice turn.
      */
     async function streamOnce(reqOpts) {
+      lastEventAt = null // an attempt that failed says nothing about this one
       const stream = await sdk.messages.create({ ...req, stream: true }, reqOpts)
       const content = []
       let usage = {}
@@ -364,6 +385,7 @@ export function createAnthropicClient(config) {
       try {
       for await (const ev of stream) {
         reading = false
+        if (ev.type !== 'ping') lastEventAt = Date.now()
         if (ev.type === 'message_start') {
           usage = { ...(ev.message?.usage ?? {}) }
         } else if (ev.type === 'content_block_start') {
@@ -419,7 +441,6 @@ export function createAnthropicClient(config) {
       return { content, usage, stop_reason: stopReason }
     }
 
-    const startedAt = Date.now()
     try {
       // Attempt loop: an optional 404 vision-path reroute plus up to
       // MAX_RESCUE_RETRIES transient-failure retries, ALL under the SAME
@@ -466,7 +487,7 @@ export function createAnthropicClient(config) {
           // (previously a slow call was invisible: a [haiku?] with no
           // [haiku!]).
           if (timedOut) {
-            logHaikuError({ elapsedMs, name: 'TimeoutError', message: `exceeded ${budgetMs}ms call budget` })
+            logHaikuError({ elapsedMs, name: 'TimeoutError', message: `exceeded ${budgetMs}ms call budget${lastEventAt === null ? '' : ' (answer had started)'}` })
             const e = new Error(`anthropic call exceeded ${budgetMs}ms budget`)
             e.name = 'AbortError'
             e.isTimeout = true

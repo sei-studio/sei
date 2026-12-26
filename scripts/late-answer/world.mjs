@@ -116,7 +116,7 @@ const wait = (ms, signal) => new Promise((resolve) => {
   signal?.addEventListener('abort', done, { once: true })
 })
 const abortError = () => Object.assign(new Error('Request was aborted.'), { name: 'AbortError' })
-const apiError = (status) => Object.assign(new Error(`${status} stubbed failure`), { status, headers: { get: () => null } })
+const apiError = (status, { text = `${status} stubbed failure`, body } = {}) => Object.assign(new Error(text), { status, headers: { get: () => null }, ...(body ? { error: body } : {}) })
 
 const WORLD_RE = /<<WORLD (.*?)>>/g
 
@@ -254,6 +254,13 @@ const FAULTS = {
   // The client tries a 503 three times by itself before it gives up.
   503: { calls: 3, ms: 300, status: 503 },
   429: { calls: 1, ms: 300, status: 429 },
+  // 261227: failures that go on. The client's own tries count.
+  '503x3': { calls: 9, ms: 300, status: 503 },
+  'timeout x3': { calls: 3, ms: 600_000 },
+  '503 for good': { calls: Infinity, ms: 300, status: 503 },
+  'bad key': { calls: Infinity, ms: 300, status: 401, text: '401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}' },
+  'no credit': { calls: Infinity, ms: 300, status: 402, body: { error: 'payment_required' } },
+  'quota used up': { calls: Infinity, ms: 300, status: 429, body: { error: 'rate_limited', kind: 'daily_dollar', retry_after_seconds: 40_000 } },
 }
 
 async function stubModel(r, req, opts) {
@@ -272,7 +279,7 @@ async function stubModel(r, req, opts) {
     r.failed = (r.failed ?? 0) + 1
     await wait(fault.ms, signal)
     r.note(`  call failed (${r.cell.fault})`)
-    throw signal?.aborted || !fault.status ? abortError() : apiError(fault.status)
+    throw signal?.aborted || !fault.status ? abortError() : apiError(fault.status, fault)
   }
 
   // `completion`: how the turn AFTER a line that was written but not sent
@@ -478,6 +485,9 @@ export async function playCell({ vi, start, config, cell, typing }) {
     }, i * cell.gap))
     // A zombie gets her while the answer is half written.
     if (cell.hit) at(cell.model / 2, () => { note('HIT'); hit() })
+    // Or while the next try at a failed line is waiting.
+    if (cell.hitAt) at(cell.hitAt, () => { note('HIT'); hit() })
+    if (cell.endAt) at(cell.endAt, () => { note('SESSION ENDS'); r.endedAt = Date.now(); void brain.stop().catch(() => {}) })
   }
   const at = (ms, fn) => setTimeout(fn, ms)
   // The model time under test applies from the player's line on. For a line
@@ -543,9 +553,16 @@ export async function playCell({ vi, start, config, cell, typing }) {
  *   wrongPlace  typed in the Sei app, answered in game chat (or the reverse)
  *   double    one player line answered twice
  *   broken    a line that was no order or stop broke the action off
+ * With `noAnswer` (silence is right), only these:
+ *   spoke     she answered it all the same
+ *   hammered  the model was shown the line more often than allowed
+ *   afterEnd  a call or a line of hers after the session ended
  */
 function measure(r, voice) {
   const codes = new Set()
+  const { noAnswer } = r.cell
+  if (r.endedAt && (r.calls.some((c) => c.at > r.endedAt) || r.lines.some((l) => l.sentAt > r.endedAt))) codes.add('afterEnd')
+  if (noAnswer && r.calls.filter((c) => r.probes.some((p) => c.handed.includes(p.id))).length > noAnswer.calls) codes.add('hammered')
   const sent = r.lines.filter((l) => l.sentAt != null)
   const actionOf = (tag) => r.game.actions.find((a) => a.tag === tag)
   const isStale = (l) => {
@@ -563,12 +580,12 @@ function measure(r, voice) {
     if (answers.length > 1) codes.add('double')
     if (answers.some(isStale)) codes.add('stale')
     if (!p.needsReply && main?.how === 'aborted' && main.endedAt >= p.at && main.endedAt - p.at <= LIMIT.brokenWithin) codes.add('broken')
-    if (p.type === 'question' && !r.cell.quiet && r.probes.every((q) => q.type === 'question') && !r.cell.hit && ['aborted', 'stopped'].includes(main?.how) && main.endedAt >= p.at && main.endedAt - p.at <= LIMIT.brokenWithin) codes.add('broken')
+    if (p.type === 'question' && !r.endedAt && !r.cell.quiet && r.probes.every((q) => q.type === 'question') && !r.cell.hit && ['aborted', 'stopped'].includes(main?.how) && main.endedAt >= p.at && main.endedAt - p.at <= LIMIT.brokenWithin) codes.add('broken')
     const did = p.type === 'order' ? r.game.actions.find((a) => a.tag.startsWith(`${p.id}:`))?.startedAt
       : p.type === 'stop' && main && main.how !== 'done' && main.endedAt >= p.at ? main.endedAt : null
     const answeredAt = chance ? Infinity : Math.min(line?.sentAt ?? Infinity, did ?? Infinity)
     const ms = answeredAt - p.at
-    if (p.needsReply) {
+    if (noAnswer) { if (line) codes.add('spoke') } else if (p.needsReply) {
       if (chance) codes.add('byChance')
       else if (!Number.isFinite(ms)) codes.add('silent')
       else if (ms > LIMIT.silent) codes.add('late20')

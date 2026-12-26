@@ -17,10 +17,10 @@ const SHORT = ['craft', 'give'] // over in seconds: no "10 s or more left"
 const ALL = Object.keys(LASTS).filter((a) => a !== 'search')
 const secs = (ms) => `${ms / 1000}s`
 
-function cell({ action = null, when, says, model = 1000, fault = null, completion = null, voice = false, app = false, hit = false, hitTalk = false, quiet = null, callLimit, gap = 1200, lasts }) {
+function cell({ action = null, when, says, model = 1000, fault = null, completion = null, voice = false, app = false, hit = false, hitTalk = false, quiet = null, callLimit, gap = 1200, lasts, hitAt = null, endAt = null, endsAfter = null, noAnswer = null }) {
   const list = Array.isArray(says) ? says : [says]
-  const id = [voice ? 'voice' : app ? 'app' : 'text', action ?? 'none', when, list.length > 2 ? `${list.length}x${list[0]}` : list.join('+'), secs(model), fault, callLimit && 'callLimit', hit && (hitTalk ? 'hit-talks-of-it' : 'hit'), quiet && `no-words${quiet.calls > 1 ? `-x${quiet.calls}` : ''}: ${quiet.does}${lasts ? ` (${secs(lasts)} job)` : ''}`, completion && `then-${completion}`].filter(Boolean).join(' ')
-  return { id, action, when, says: list, model, fault, completion, voice, app, hit, hitTalk, quiet, callLimit, gap, lasts: lasts ?? (when === 'inflight' ? 60_000 : LASTS[action]) }
+  const id = [voice ? 'voice' : app ? 'app' : 'text', action ?? 'none', when, list.length > 2 ? `${list.length}x${list[0]}` : list.join('+'), secs(model), fault, callLimit && 'callLimit', hit && (hitTalk ? 'hit-talks-of-it' : 'hit'), hitAt && `hit-at-${secs(hitAt)}${hitTalk ? '-talks-of-it' : ''}`, endsAfter && `action-ends-at-${secs(endsAfter)}`, endAt && `session-ends-at-${secs(endAt)}`, quiet && `no-words${quiet.calls === Infinity ? '-ever' : quiet.calls > 1 ? `-x${quiet.calls}` : ''}: ${quiet.does}${lasts ? ` (${secs(lasts)} job)` : ''}`, completion && `then-${completion}`].filter(Boolean).join(' ')
+  return { id, action, when, says: list, model, fault, completion, voice, app, hit, hitTalk, quiet, callLimit, gap, hitAt, endAt, endsAfter, noAnswer, lasts: endsAfter ? 8000 + endsAfter : lasts ?? (when === 'inflight' ? 60_000 : LASTS[action]) }
 }
 
 export const CELLS = []
@@ -109,8 +109,35 @@ for (const does of ['remember', 'end_loop', 'nothing']) add({ when: 'idle', says
 add({ when: 'idle', says: 'question', quiet: { calls: 2, does: 'nothing' } })
 add({ when: 'firstTurn', says: 'question', quiet: { calls: 1, does: 'nothing' } })
 
+// 15. A line that is still owed (brain/owedLine.js). The answering call fails
+// with a 503 (about 2.9 s after the line, all three tries of the client), and
+// the next try is due 1 s later. In that second: the action ends, the player
+// says something else, a zombie hits her, or the session ends. Then errors
+// that last. `noAnswer`: silence is right here, and no more than `calls`
+// model calls may be shown the line.
+for (const model of [1000, 3000]) {
+  add({ action: 'gather', when: 'mid', says: 'question', model, fault: '503', endsAfter: 3400 })
+  add({ action: 'gather', when: 'mid', says: ['question', 'question'], model, gap: 3400, fault: '503', lasts: 60_000 })
+  add({ action: 'gather', when: 'mid', says: ['question', 'stop'], model, gap: 3400, fault: '503', lasts: 60_000 })
+  add({ action: 'gather', when: 'mid', says: 'question', model, fault: '503', hitAt: 3400, lasts: 60_000 })
+  add({ action: 'gather', when: 'mid', says: 'question', model, fault: '503', hitAt: 3400, hitTalk: true, lasts: 60_000 })
+}
+add({ action: 'gather', when: 'mid', says: 'question', fault: '503', endAt: 3400, lasts: 60_000, noAnswer: { calls: 3 } })
+for (const fault of ['503x3', 'timeout x3']) add({ action: 'gather', when: 'mid', says: 'question', fault, lasts: 90_000 })
+// Never works again: four tries (three calls each), then she leaves it.
+add({ when: 'idle', says: 'question', fault: '503 for good', noAnswer: { calls: 12 } })
+for (const fault of ['bad key', 'no credit']) add({ when: 'idle', says: 'question', fault, noAnswer: { calls: 1 } })
+// The client itself tries every 429 three times before it reports it.
+add({ when: 'idle', says: 'question', fault: 'quota used up', noAnswer: { calls: 3 } })
+// She read it and chose to say nothing: at once, and after a failed call.
+add({ when: 'idle', says: 'question', quiet: { calls: Infinity, does: 'end_loop' }, noAnswer: { calls: 1 } })
+add({ when: 'idle', says: 'question', quiet: { calls: Infinity, does: 'end_loop' }, fault: '503', noAnswer: { calls: 4 } })
+for (const fault of ['503', 'timeoutTwice']) add({ voice: true, action: 'gather', when: 'mid', says: 'question', fault, lasts: 60_000 })
+
 /** What the table groups by. */
 export function groupOf(c) {
+  if (c.noAnswer) return 'silence is right'
+  if (c.hitAt || (c.fault && (c.says.length > 1 || c.endsAfter))) return 'while the next try waits'
   if (c.voice) return 'voice'
   if (c.app) return 'typed in the app'
   if (c.hit) return 'hit while writing'

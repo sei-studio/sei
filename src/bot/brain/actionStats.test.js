@@ -231,7 +231,8 @@ describe('llmMetaFromConfig', () => {
 
 describe('reply_latency samples (261106)', () => {
   // 261126: every sample carries its LLM counts, zero when no call ran.
-  const NO_LLM = { llm_calls: 0, llm_aborted: 0, llm_rate_limited: 0 }
+  // 261227: and its tries at the line, one when nothing failed.
+  const NO_LLM = { llm_calls: 0, llm_aborted: 0, llm_rate_limited: 0, attempts: 1 }
   function withSink() {
     const c = clock()
     const s = createActionStats({ now: c.now })
@@ -268,6 +269,44 @@ describe('reply_latency samples (261106)', () => {
     c.advance(100)
     s.noteActionStarted()
     expect(out[2]).not.toHaveProperty('say_emit')
+  })
+
+  it('attempts and owed_end (261227, T820): tries at a line, and why it was given up', () => {
+    const { c, s, out } = withSink()
+    // Two failed tries, then an answer: no reason on a replied line.
+    s.notePlayerChat()
+    s.noteLineOwed({ failed: true })
+    s.noteLineOwed({ failed: true })
+    s.noteReply()
+    expect(out[0]).toMatchObject({ outcome: 'replied', attempts: 3 })
+    expect(out[0]).not.toHaveProperty('owed_end')
+    // Given up. A made up reason is ignored.
+    s.notePlayerChat()
+    s.noteLineOwed({ failed: true })
+    s.noteLineOwed({ end: 'attempts' })
+    s.noteLineOwed({ end: 'made up' })
+    c.advance(40_000)
+    s.snapshot()
+    expect(out[1]).toMatchObject({ outcome: 'silent', attempts: 1, owed_end: 'attempts' })
+    // A newer line replaces the older one only.
+    s.notePlayerChat()
+    c.advance(1000)
+    s.notePlayerChat()
+    s.noteLineOwed({ end: 'replaced', older: true })
+    s.noteLineOwed({ failed: true })
+    s.noteLineOwed({ end: 'declined' })
+    s.notePlayerChat()
+    s.noteLineOwed({ end: 'replaced', older: true })
+    s.noteLineOwed({ failed: true })
+    c.advance(40_000)
+    s.snapshot()
+    expect(out.slice(2).map((x) => [x.attempts, x.owed_end])).toEqual([[2, 'still_trying'], [2, 'still_trying'], [1, 'still_trying']])
+    // Nothing happened to it: one try, no reason.
+    s.notePlayerChat()
+    c.advance(40_000)
+    s.snapshot()
+    expect(out[5]).toMatchObject({ outcome: 'silent', attempts: 1 })
+    expect(out[5]).not.toHaveProperty('owed_end')
   })
 
   it('a say() answers the oldest waiting line, numbered per origin', () => {
@@ -368,6 +407,7 @@ describe('reply_latency samples (261106)', () => {
       llm_calls: 2,
       llm_aborted: 1,
       llm_rate_limited: 0,
+      attempts: 1,
       busy_at_line: 'llm',
     }])
   })

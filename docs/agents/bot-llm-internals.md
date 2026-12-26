@@ -1105,7 +1105,7 @@ built for the loop itself.
 
 ## Late, out of date or missing answers: the test (T820, 261227)
 
-`src/bot/brain/lateAnswer.test.js` plays 265 short scenes (what she is doing,
+`src/bot/brain/lateAnswer.test.js` plays 286 short scenes (what she is doing,
 when the player speaks, what they say, how slow or broken the model is) on the
 real queue, orchestrator and Anthropic client with a stubbed model, game and
 clock, each with realistic typing on and off. It measures from the player's
@@ -1114,8 +1114,49 @@ model stub answers sensibly from what it is shown; a failure is the bot's.
 Cells that fail today are in `scripts/late-answer/known.mjs` by cause; a fix
 turns them red until they are taken off. `LATE_ANSWER_TABLE=1` prints the
 measured times and counts the faults apart: held by the typing delay, first
-turn without words, never answered after a failed or cut call.
+turn without words, never answered after a failed or cut call. Scenes with
+`noAnswer` are the opposite: silence is right, and the model may be shown the
+line only so often.
 Not covered: real model wording, the other games, the voice renderer.
+
+### Owed lines: a failed call does not drop the player's line (261227)
+
+`brain/owedLine.js` holds ONE record, the newest player line without an
+answer; the glue is around `noteOwedTurn` in orchestrator.js.
+
+- **Opened** when a turn is about to call the model with a new player line
+  (`loop._lastPlayerLine`). An older open line goes into the new record, so
+  one try covers both and there is no backlog.
+- **Closed** by any say() that reaches chat from the loop that was handed the
+  line (not from a turn about a hit), by a whole turn without words
+  (`declined`; the unanswered-line nudge runs first as before), by a newer
+  line, stop, pause, a terminal error, or 60 s of age.
+- **Tried again** when the turn's call failed: 1, 4 and 8 s later (a 429 waits
+  as long as the server says; no try starts while the local call limit is
+  empty). It is queued as an ordinary player line, so it has a fresh snapshot,
+  leaves the running action alone and passes the settled-turn check. The
+  WeakMap `owedRetries` marks these events: they never cut a running call, wait
+  while a loop is between actions, and are dropped once the line is closed.
+  While one is due, idle ticks and silent check-ins are skipped.
+- A mid-action turn whose call failed keeps its loop while a try is due.
+  Before, the loop ended, the action ran on unwatched and "stop" found
+  nothing to stop.
+- **Errors another try cannot change** (`canRecover`: 4xx other than 408, 429
+  and an expired Sei login) close the record. The messages for them are
+  unchanged.
+- **After a hit** the try still comes when she already answered in the turn
+  about the hit; the note under the line (`NUDGES.owedLine`) says so and lets
+  her end the turn.
+- Not owed: lines on a group call and teammates' lines.
+
+**Slow is not stuck.** `anthropicClient.js`: at the time limit (12 s) a
+streamed answer that is still coming in goes on while its events are at most
+`SLOW_GAP_MS` (6 s) apart, up to twice the limit. A call that has sent nothing
+is cut at the limit as before. Providers without `capabilities.streams` cannot
+tell, so there every try after a timed-out one gets twice the time. The one
+retry inside a turn now swaps in the current snapshot (`refreshSnapshot`).
+OpenAI-compatible and Gemini timeouts are marked `isTimeout` and their HTTP
+errors carry `.status`; without that a timeout looked like a player preempt.
 
 ## Walks and dig reach (Minecraft skills)
 

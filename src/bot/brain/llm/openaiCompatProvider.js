@@ -20,6 +20,7 @@ import {
   openAIResponseToAnthropic,
 } from './messageMappers.js'
 import { openaiTokenFields } from './openaiReasoning.js'
+import { callTimeoutError } from './callTimeout.js'
 
 const CAPABILITIES_BY_KIND = {
   openai:     { vision: true,  cached: true,  local: false },
@@ -118,7 +119,8 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
     const effectiveTimeoutMs = kind === 'deepseek'
       ? Math.max(requestedTimeoutMs, DEEPSEEK_TIMEOUT_FLOOR_MS)
       : requestedTimeoutMs
-    const timer = setTimeout(() => controller.abort(), effectiveTimeoutMs)
+    let timedOut = false
+    const timer = setTimeout(() => { timedOut = true; controller.abort() }, effectiveTimeoutMs)
     let resp
     try {
       resp = await fetchImpl(`${baseURL}/chat/completions`, {
@@ -130,13 +132,15 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
         body: JSON.stringify(body),
         signal: controller.signal,
       })
+    } catch (err) {
+      throw timedOut && !signal?.aborted ? callTimeoutError(kind, effectiveTimeoutMs) : err
     } finally {
       clearTimeout(timer)
       if (signal) signal.removeEventListener('abort', onParentAbort)
     }
     if (!resp.ok) {
       const text = await resp.text().catch(() => '')
-      throw new Error(`${kind} API ${resp.status}: ${text.slice(0, 500)}`)
+      throw Object.assign(new Error(`${kind} API ${resp.status}: ${text.slice(0, 500)}`), { status: resp.status, headers: resp.headers })
     }
     const data = await resp.json()
     return openAIResponseToAnthropic(data)

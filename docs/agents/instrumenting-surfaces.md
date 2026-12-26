@@ -679,6 +679,25 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   `stream` share of replied say() samples on cloud/anthropic; compare `ms`
   before and after the release, since `llm_model_ms` changes meaning for
   `stream` samples (it now ends at the say).
+  Owed lines (261227, T820), bot samples: `attempts` (count, on every
+  sample, at least 1) is the tries at the line that failed or were cut by a
+  hit, plus the one that got through if one did (a timed-out call and its retry in the same turn count as two; a call
+  restarted because the player spoke again does not count, that is
+  `llm_aborted`; the client's own quick 5xx retries do not either).
+  `owed_end` (closed set, only when `outcome` is not `replied`; absent when
+  nothing is known) is why no answer came: `declined` (a whole turn ran on
+  the line and she said nothing: her choice), `replaced` (they said
+  something newer first, answered together with it), `attempts` (all tries
+  failed: the first turn and 3 more), `expired` (older than 60 s),
+  `terminal` (an error no later try can change: bad key, no credit, own
+  quota, refused request), `stopped` (session ended or paused),
+  `still_trying` (a try failed and the next one was due when the sample went
+  out at 20 s, so she may have answered later). A failed call used to be
+  plain `silent` / `error`; for the fault itself watch `attempts > 1`
+  samples: the share with `outcome = 'replied'` is the success signal, and
+  `owed_end` `attempts`, `expired` and `still_trying` the part still
+  unanswered. The
+  fields are in brain/actionStats.js OWED_ENDS and brain/owedLine.js.
   Voice in game, "waited with no audio": there is no separate flag, and
   none is needed since 0.7.4-beta.2. An in-game voice turn that ends
   `aborted` played no audio by definition, and its `ms` is the time from the

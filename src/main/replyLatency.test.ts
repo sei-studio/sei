@@ -432,6 +432,21 @@ describe('parseBotReplyLatency', () => {
     expect(voice).not.toHaveProperty('say_ready_ms');
   });
 
+  it('carries attempts and owed_end on bot samples (261227, T820); junk drops alone', () => {
+    const base = { type: 'reply-latency', origin: 'game', turn: 1, ms: 21_000, outcome: 'silent' };
+    for (const end of ['declined', 'replaced', 'attempts', 'expired', 'terminal', 'stopped', 'still_trying']) {
+      expect(replyLatencyProps(parseBotReplyLatency({ ...base, attempts: 4, owed_end: end })!)!).toMatchObject({ attempts: 4, owed_end: end });
+    }
+    const replied = replyLatencyProps(parseBotReplyLatency({ ...base, outcome: 'replied', via: 'say', attempts: 2, owed_end: 'attempts' })!)!;
+    expect(replied.attempts).toBe(2);
+    expect(replied).not.toHaveProperty('owed_end');
+    const junk = replyLatencyProps(parseBotReplyLatency({ ...base, attempts: 0, owed_end: 'gave up on "hi"' })!)!;
+    expect(junk.outcome).toBe('silent');
+    for (const k of ['attempts', 'owed_end']) expect(junk).not.toHaveProperty(k);
+    const voice = replyLatencyProps({ surface: 'voice', path: 'in_game', turn: 1, ms: 900, outcome: 'aborted', attempts: 2, owedEnd: 'stopped' });
+    for (const k of ['attempts', 'owed_end']) expect(voice).not.toHaveProperty(k);
+  });
+
   it('rejects anything malformed', () => {
     expect(parseBotReplyLatency({ type: 'reply-latency', origin: 'x', turn: 1, ms: 1, outcome: 'replied' })).toBeNull();
     expect(parseBotReplyLatency({ type: 'session-digest' })).toBeNull();

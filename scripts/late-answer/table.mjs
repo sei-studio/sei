@@ -26,7 +26,7 @@ export function faultOf(r, twin) {
   if (r.codes.every((c) => ['wrongPlace', 'double', 'broken'].includes(c))) return 'other'
   return r.typing && twin && !twin.codes.length ? 'typing' : 'slow'
 }
-const CODES = ['late', 'late20', 'lateStop', 'after', 'stale', 'staleAck', 'silent', 'byChance', 'wrongPlace', 'double', 'broken']
+const CODES = ['late', 'late20', 'lateStop', 'after', 'stale', 'staleAck', 'silent', 'byChance', 'wrongPlace', 'double', 'broken', 'spoke', 'hammered', 'afterEnd']
 const s = (ms) => (ms == null ? '-' : (ms / 1000).toFixed(1))
 
 /** "4.3 (1.0)": seconds to the line she sent, and to when it was ready. */
@@ -34,7 +34,7 @@ function times(r) {
   if (!r) return ''
   return r.probes.map((p) => {
     if (!p.type) return ''
-    if (p.lineMs == null && p.didMs == null) return p.type === 'chatter' ? 'quiet' : 'never'
+    if (p.lineMs == null && p.didMs == null) return p.type === 'chatter' || r.cell.noAnswer ? 'quiet' : 'never'
     const line = `${s(p.lineMs)} (${s(p.readyMs)})${p.chance ? ` by ${p.why}` : ''}`
     return p.didMs != null ? `${line} acts ${s(p.didMs)}` : line
   }).join(', ')
