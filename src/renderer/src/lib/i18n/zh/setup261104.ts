@@ -15,4 +15,9 @@ export const ZH_SETUP_261104: Record<string, string> = {
   "The Minecraft Launcher is installed, but Java Edition hasn't been played on this computer yet.": "Minecraft 启动器已安装，但这台电脑上还没有玩过 Java 版。",
   "Open the Minecraft Launcher, choose Minecraft: Java Edition, and press Play once. Then check again.": "打开 Minecraft 启动器，选择 Minecraft: Java Edition，点击一次「开始游戏」。然后重新检查。",
   "Open Minecraft Launcher": "打开 Minecraft 启动器",
+  "Another launcher works too.": "其他启动器也可以。",
+  "Another launcher works too. Open your world there and follow the same steps.": "其他启动器也可以。在那里打开你的世界，然后按同样的步骤操作。",
+  "Using another launcher? Open your world there and choose Open to LAN.": "在用其他启动器？在那里打开你的世界，然后选择「对局域网开放」。",
+  "Playing Java Edition in another launcher? That works too. Open your world there and choose Open to LAN.": "在其他启动器里玩 Java 版？也可以。在那里打开你的世界，然后选择「对局域网开放」。",
+  "I use another launcher": "我用其他启动器",
 };

@@ -64,6 +64,23 @@ DETECTION ONLY: Sei cannot write its Fabric profile there, so the step says
 so, offers Launch (the bot joins any LAN world on a supported version) and
 points skins at the official launcher.
 
+**A launcher Sei does not know (T813).** The scan only knows the launchers
+above, but the bot joins a Java world open to LAN from any of them. So:
+- Nothing found: the step says another launcher works and has a quiet
+  "I use another launcher" link (`UserConfig.mc_other_launcher`, kept across
+  restarts). Pressing it, or having a world open, counts the step as done,
+  drops the Sei-profile step (`javaUnseen` in McSteps.tsx) and offers
+  Launch. The open world also does this on the Bedrock-only and
+  launcher-only answers; the link does not show there. Once a scan finds
+  `.minecraft`, normal setup is back and the flag is ignored.
+- The searching window, the waiting line and the failed Start Minecraft note
+  each say it once, in their own words. A visible failed note already says
+  it (`StartNote.otherLauncher`), so the line next to it steps aside.
+- Not in the Forge and unsupported-version windows (`otherLauncher: false`):
+  there the open world is the problem, and the line would send them back.
+- Copy rule: say "another launcher", never a name, and only for Java
+  Edition. Forge, NeoForge, Bedrock and other computers are not covered.
+
 
 ## LAN world detection (lanWatcher, 260624 / 261107)
 

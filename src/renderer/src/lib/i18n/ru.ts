@@ -2671,4 +2671,9 @@ export const RU: Record<string, string> = {
   "[the free on-device voice couldn't download, try again later]": "[не удалось скачать бесплатный голос на устройстве, попробуйте позже]",
   "[there's no free on-device voice for this language yet, add an ElevenLabs key in Playtime]": "[для этого языка пока нет бесплатного голоса на устройстве, добавьте ключ ElevenLabs в Playtime]",
   "[on-device voice ready]": "[голос на устройстве готов]",
+  "Another launcher works too.": "Другой лаунчер тоже подойдёт.",
+  "Another launcher works too. Open your world there and follow the same steps.": "Другой лаунчер тоже подойдёт. Открой в нём свой мир и сделай те же шаги.",
+  "Using another launcher? Open your world there and choose Open to LAN.": "Используешь другой лаунчер? Открой в нём свой мир и выбери «Открыть для сети».",
+  "Playing Java Edition in another launcher? That works too. Open your world there and choose Open to LAN.": "Играешь в Java Edition через другой лаунчер? Это тоже подойдёт. Открой в нём свой мир и выбери «Открыть для сети».",
+  "I use another launcher": "У меня другой лаунчер",
 };

@@ -205,6 +205,11 @@ export function McSetupModal({ tab: initialTab, searching }: McSetupModalProps):
               </li>
             ))}
           </ol>
+          {action.note?.otherLauncher ? null : (
+            <p className={styles.hint}>
+              {t('Another launcher works too. Open your world there and follow the same steps.')}
+            </p>
+          )}
           <p className={styles.hint}>
             {t('Your world needs a supported Minecraft Java version. Sei supports versions up to {latest}.', {
               latest: LATEST_SUPPORTED,
