@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { CHARACTERS, type ProbeCharacter } from './characters';
 import { HELD_SCENES } from './scenes.held';
-import { CORE, SCENES, type Scene } from './scenes';
+import { CORE, SCENES, SMALL, type Scene } from './scenes';
 
 export interface Job { scene: Scene; ch: ProbeCharacter; rep: number }
 
@@ -12,10 +12,12 @@ export function jobs(surface: 'app' | 'game'): Job[] {
   const extra = env.PROBE_SCENES ? (JSON.parse(readFileSync(env.PROBE_SCENES, 'utf8')) as Scene[]) : [];
   const all = env.PROBE_HELD === '1' ? HELD_SCENES : [...SCENES, ...extra];
   const only = list(env.PROBE_ONLY);
+  const set = env.PROBE_SET || 'full';
+  if (!['full', 'core', 'small'].includes(set)) throw new Error(`PROBE_SET=${set} is not one of full, core, small`);
   const scenes = all.filter((s) =>
     (surface === 'game' ? !s.typed : s.kind !== 'task') &&
     (!only.length || only.includes(s.id) || only.includes(`kind:${s.kind}`)) &&
-    (env.PROBE_SET !== 'core' || CORE.includes(s.id)));
+    (set === 'full' || (set === 'small' ? SMALL : CORE).includes(s.id)));
   const names = list(env.PROBE_CHARS);
   const cast = env.PROBE_CAST ? (JSON.parse(readFileSync(env.PROBE_CAST, 'utf8')) as ProbeCharacter[]) : CHARACTERS;
   const chars = names.length ? cast.filter((c) => names.includes(c.key)) : cast;
@@ -31,7 +33,7 @@ export function jobs(surface: 'app' | 'game'): Job[] {
 /** <PROBE_OUT>/<label>.<surface>-<arm>.<model>.h<hour>.json */
 export function runName(surface: 'app' | 'game'): string {
   const e = process.env;
-  const arm = e.PROBE_ARM && e.PROBE_ARM !== 'src' ? e.PROBE_ARM : e.PROBE_TREE ? e.PROBE_TREE.replace(/\/+$/, '').split('/').pop() : 'src';
+  const arm = e.PROBE_NAME ? e.PROBE_NAME : e.PROBE_ARM && e.PROBE_ARM !== 'src' ? e.PROBE_ARM : e.PROBE_TREE ? e.PROBE_TREE.replace(/\/+$/, '').split('/').pop() : 'src';
   const model = (e.PROBE_MODEL ?? 'cloud').replace(/[^\w.-]+/g, '_') + (e.PROBE_EFFORT ? `-${e.PROBE_EFFORT}` : '');
   return `${e.PROBE_LABEL ?? 'run'}.${surface}-${arm}.${model}.h${e.PROBE_HOUR ?? new Date().getHours()}${e.PROBE_HELD === '1' ? '.held' : ''}.json`;
 }

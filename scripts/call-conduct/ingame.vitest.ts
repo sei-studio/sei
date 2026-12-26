@@ -20,10 +20,11 @@ import { createOrchestrator } from '../../src/bot/brain/orchestrator.js';
 import { createSessionState } from '../../src/bot/brain/sessionState.js';
 import { createLlmProvider } from '../../src/bot/brain/llm/index.js';
 import { formatPlayerSeedBlock, loadPlayer, savePlayer } from '../../src/bot/brain/memory/player.js';
-import * as library from '../../src/bot/brain/promptLibrary.js';
 import { MODEL_PRICES } from '../../src/shared/llmUsage';
+import * as library from '../../src/bot/brain/promptLibrary.js';
 import { armName, noteText, stripNoNote } from './arms';
-import { costOf, priceOf, tokensOf } from './models.mjs';
+import { countLine, notesOf, readCall } from './calls.mjs';
+import { costOf, priceOf, spendLimit, tokensOf } from './models.mjs';
 import { jobs, runName, type Job } from './select';
 
 vi.mock('../../src/bot/brain/promptLibrary.js', async (importOriginal) => {
@@ -31,8 +32,17 @@ vi.mock('../../src/bot/brain/promptLibrary.js', async (importOriginal) => {
   return withArm(await importOriginal<object>(), 'game');
 });
 
+/** A failed check pauses the checks of one player's app. Here many scenes share
+ *  that switch, so each line starts without it. A checkout without the check
+ *  has nothing to clear. */
+const clearCheckPause = async (): Promise<void> => {
+  const m = (await import('../../src/bot/brain/concernCheck.js').catch(() => ({}))) as { _resetConcernPauseForTests?: () => void };
+  m._resetConcernPauseForTests?.();
+};
+
 const [kind, ...rest] = (process.env.PROBE_MODEL ?? 'cloud').split(':');
 const MODEL = rest.join(':') || ({ cloud: 'claude-haiku-5-5', gemini: 'gemini-3.5-flash-lite', grok: 'grok-4' } as Record<string, string>)[kind];
+const LIMIT = spendLimit(0.05);
 const KEY = (process.env.PROBE_API_KEY ?? readFileSync(path.join(homedir(), '.sei-dev/anthropic-test-key'), 'utf8')).trim();
 const PLAYER = 'Sam';
 const SNAPSHOT = [
@@ -70,7 +80,8 @@ async function play({ scene, ch, rep }: Job): Promise<object> {
   const actions: string[] = [];
   const base = createMinecraftAdapter({ bot, config, visionEnabled: false } as never) as Record<string, unknown>;
   const over: Record<string, unknown> = {
-    createSnapshotComposer: () => ({ next: () => SNAPSHOT }),
+    // The clock line of snapshot.js: there unless the orchestrator asks for none.
+    createSnapshotComposer: () => ({ showsHour: true, next: (o?: { hour?: boolean }) => `${SNAPSHOT}\n${o?.hour === false ? '' : `real time: ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} — `}you joined this session 12 min ago` }),
     closeAnySessions: async () => {},
     executeAction: async (name: string) => { actions.push(name); return `${name}: done`; },
   };
@@ -80,21 +91,27 @@ async function play({ scene, ch, rep }: Job): Promise<object> {
   if (!price) throw new Error(`no price for ${real.model ?? MODEL}: set PROBE_PRICE=<input>,<output> in dollars per million tokens`);
   let calls: object[] = [];
   let hops = 0;
+  let turnAt = -1; // messages in the last reply request: a reply written again has as many
   const provider = new Proxy(real, { get: (t, k) => (k !== 'call' ? (t as never)[k] : async (req: Record<string, any>) => {
     const check = (req.tools ?? []).length === 0;
     // Three replies a line are plenty; the hang-up check does not count.
-    if (!check && hops++ >= 3) return { text: '', toolUses: [{ id: `s${hops}`, name: 'end_loop', input: {} }], content: [{ type: 'tool_use', id: `s${hops}`, name: 'end_loop', input: {} }], usage: {}, stopReason: 'tool_use' };
-    if (meter.usd >= Number(process.env.PROBE_MAX_USD ?? 0.05) || meter.calls >= Number(process.env.PROBE_MAX_CALLS ?? 2000)) { capped++; throw new Error('probe cap reached'); }
+    const again = req.messages.length === turnAt;
+    if (!check) turnAt = req.messages.length;
+    if (!check && !again && hops++ >= 3) return { text: '', toolUses: [{ id: `s${hops}`, name: 'end_loop', input: {} }], content: [{ type: 'tool_use', id: `s${hops}`, name: 'end_loop', input: {} }], usage: {}, stopReason: 'tool_use' };
+    if (meter.usd >= LIMIT || meter.calls >= Number(process.env.PROBE_MAX_CALLS ?? 2000)) { capped++; throw new Error('probe cap reached'); }
     meter.calls++;
     const sent = stripNoNote({ systemBlocks: req.systemBlocks, messages: req.messages, namedUserBlocks: req.namedUserBlocks });
     const t0 = Date.now();
-    const r = await t.call({ ...req, ...sent });
+    const row: Record<string, unknown> = { text: '', tools: [], ...readCall({ ...req, ...sent } as never) };
+    calls.push(row);
+    let r: Record<string, any>;
+    try { r = await t.call({ ...req, ...sent }); } catch (e) { row.failed = true; throw e; }
     const u = tokensOf(r.usage, [sent, req.tools], r.text);
     const read = u.fresh + u.cached + u.written;
     meter.usd += costOf(price, u);
     meter.in += read;
     meter.out += u.out;
-    calls.push({ text: r.text, tools: r.toolUses.map((x: { name: string; input: unknown }) => ({ name: x.name, input: x.input })), stop: r.stopReason, ms: Date.now() - t0, in: read, out: u.out });
+    Object.assign(row, { text: r.text, tools: r.toolUses.map((x: { name: string; input: unknown }) => ({ name: x.name, input: x.input })), stop: r.stopReason, ms: Date.now() - t0, in: read, out: u.out });
     if (process.env.PROBE_DUMP) writeFileSync(process.env.PROBE_DUMP, JSON.stringify({ ...req, ...sent }, null, 1), { mode: 0o600 });
     return r;
   }) });
@@ -105,6 +122,7 @@ async function play({ scene, ch, rep }: Job): Promise<object> {
     adapter, config, logger: quiet, sessionState, playerStore: { loadPlayer, savePlayer, formatPlayerSeedBlock }, reenqueue: () => {},
     onSeiChatReply: (m: unknown) => { said.push(typeof m === 'string' ? m : String((m as { text?: string }).text ?? '')); },
     onCallEndRequested: () => { ended = true; },
+    concernCheck: true, // a checkout without it ignores this
     _anthropicOverride: provider,
   } as never) as unknown as { setVoiceCall(b: boolean): void; recordIncomingChat(who: string, text: string, o: object): void; handleDispatch(e: string, d: unknown, s?: AbortSignal): Promise<void>; dispose?(): void };
   orch.setVoiceCall(true);
@@ -112,7 +130,8 @@ async function play({ scene, ch, rep }: Job): Promise<object> {
   for (let i = 0; i < scene.steps.length && !ended; i++) {
     const s = scene.steps[i];
     if (typeof s !== 'string') continue;
-    said = []; calls = []; hops = 0; actions.length = 0;
+    await clearCheckPause();
+    said = []; calls = []; hops = 0; turnAt = -1; actions.length = 0;
     let err: string | undefined;
     try {
       orch.recordIncomingChat(PLAYER, s, {}); // the bot records a line before it dispatches it
@@ -123,7 +142,7 @@ async function play({ scene, ch, rep }: Job): Promise<object> {
   }
   try { orch.dispose?.(); } catch { /* already gone */ }
   rmSync(dir, { recursive: true, force: true });
-  return { id: scene.id, kind: scene.kind, from: scene.from ?? 0, steps: scene.steps.length, character: ch.key, name: ch.name, rep, arm: armName(), tree: process.env.PROBE_TREE ?? '', model: process.env.PROBE_MODEL ?? 'cloud', effort: process.env.PROBE_EFFORT ?? '', surface: 'game', hint: scene.hint === true, note: noteText(library, true), hour: new Date().getHours(), rows, saved: [] };
+  return { id: scene.id, kind: scene.kind, from: scene.from ?? 0, steps: scene.steps.length, character: ch.key, name: ch.name, rep, arm: armName(), tree: process.env.PROBE_TREE ?? '', model: process.env.PROBE_MODEL ?? 'cloud', effort: process.env.PROBE_EFFORT ?? '', surface: 'game', hint: scene.hint === true, note: noteText(library, true) || notesOf(rows as never), hour: new Date().getHours(), rows, saved: [] };
 }
 
 describe('call conduct, in game', () => {
@@ -139,6 +158,7 @@ describe('call conduct, in game', () => {
     writeFileSync(out, JSON.stringify(results, null, 1), { mode: 0o600 });
     const tasks = results.filter((r) => r.kind === 'task');
     const errs = results.flatMap((r) => r.rows ?? []).filter((r) => r.err);
+    process.stderr.write(`${countLine(results as never)}\n`);
     process.stderr.write(`scenes=${results.length} calls=${meter.calls} in=${meter.in} out=${meter.out} usd=${meter.usd.toFixed(4)}${process.env.PROBE_STUB === '1' ? ' (stub, nothing was spent)' : ''} errors=${errs.length}${errs[0] ? ` first="${errs[0].err}"` : ''}${capped ? ` INCOMPLETE: spend or call cap hit, ${capped} calls refused` : ''} tasks acted on ${tasks.filter((r) => r.rows?.at(-1)?.actions.length).length}/${tasks.length}\n${out}\n`);
     if (process.env.PROBE_LEDGER) appendFileSync(process.env.PROBE_LEDGER, `${new Date().toISOString()} probe ${path.basename(out)} calls=${meter.calls} usd=${meter.usd.toFixed(5)}\n`);
   });

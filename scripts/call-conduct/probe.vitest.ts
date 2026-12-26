@@ -14,11 +14,13 @@
  * Models (`kind[:model]`, default = the app's own default for that kind):
  *   cloud                 Sei cloud's companion model, called directly
  *   openrouter:<id>       the app's OpenRouter path (ids and prices: models.mjs)
- *   grok[:model] | gemini | deepseek | qwen | openai   the player's-own-key adapters
+ *   grok:<model> | openai[:model] | gemini | deepseek | qwen   the player's-own-key adapters
  *   chatgpt[:model]       the ChatGPT-plan adapter (Responses API) with a
  *                         platform key; never talks to chatgpt.com
  *   ollama:<model>
- * Key: PROBE_API_KEY, else ~/.sei-dev/anthropic-test-key for cloud. Never printed.
+ * grok: and openai: requests, built by those adapters, go out through one
+ * OpenRouter key; PROBE_DIRECT=1 sends them to the maker (net.mjs).
+ * Key: PROBE_API_KEY or PROBE_KEY_FILE, else ~/.sei-dev/anthropic-test-key for cloud. Never printed.
  *
  * Every knob is in README.md. Then: node scripts/call-conduct/judge.mjs <file>
  */
@@ -94,13 +96,15 @@ vi.mock('../../src/bot/brain/promptLibrary.js', async (importOriginal) => {
   return withArm(await importOriginal<object>(), 'app');
 });
 
-type Call = { text: string; tools: Array<{ name: string; input: unknown }>; stop: string | null; ms: number; in: number; out: number };
+type Call = { text: string; tools: Array<{ name: string; input: unknown }>; stop: string | null; ms: number; in: number; out: number; as: string; note: string; clock: boolean; failed?: boolean };
 const scope = new AsyncLocalStorage<Call[]>();
 const meter = { calls: 0, usd: 0, in: 0, out: 0, stopped: '' };
 vi.mock('../../src/main/llm', async (importOriginal) => {
   const orig = await importOriginal<typeof import('../../src/main/llm')>();
   const { MODEL_PRICES } = await import('../../src/shared/llmUsage');
-  const { costOf, priceOf, tokensOf } = await import('./models.mjs');
+  const { costOf, priceOf, spendLimit, tokensOf } = await import('./models.mjs');
+  const limit = spendLimit(0.2);
+  const { readCall } = await import('./calls.mjs');
   return {
     ...orig,
     buildLlmProvider: async () => {
@@ -113,18 +117,28 @@ vi.mock('../../src/main/llm', async (importOriginal) => {
         async call(params: Parameters<typeof p.call>[0]) {
           if (meter.stopped) throw new Error(meter.stopped);
           if (meter.calls >= Number(process.env.PROBE_MAX_CALLS ?? 2000)) meter.stopped = 'PROBE_MAX_CALLS reached';
-          if (meter.usd >= Number(process.env.PROBE_MAX_USD ?? 0.2)) meter.stopped = 'PROBE_MAX_USD reached';
+          if (meter.usd >= limit) meter.stopped = 'the spend limit is reached';
           if (meter.stopped) throw new Error(meter.stopped);
           meter.calls++;
           if (process.env.PROBE_DUMP) writeFileSync(process.env.PROBE_DUMP, JSON.stringify(params, null, 1), { mode: 0o600 });
           const t0 = Date.now();
-          const r = await p.call(params);
-          const t = tokensOf(r.usage, params, r.text);
+          const what = readCall(params as never);
+          // Pushed before the answer: a reply and its check run side by side, and one that fails still counts.
+          const row: Call = { text: '', tools: [], stop: null, ms: 0, in: 0, out: 0, ...what };
+          scope.getStore()?.push(row);
+          let r: Awaited<ReturnType<typeof p.call>>;
+          try {
+            r = await p.call(params);
+          } catch (e) {
+            Object.assign(row, { failed: true, ms: Date.now() - t0 });
+            throw e;
+          }
+          const t = tokensOf(r.usage, params, r.text, !['cloud', 'chatgpt'].includes(arm.kind));
           const read = t.fresh + t.cached + t.written;
           meter.usd += costOf(price!, t);
           meter.in += read;
           meter.out += t.out;
-          scope.getStore()?.push({ text: r.text, tools: r.toolUses.map((x) => ({ name: x.name, input: x.input })), stop: r.stopReason, ms: Date.now() - t0, in: read, out: t.out });
+          Object.assign(row, { text: r.text, tools: r.toolUses.map((x) => ({ name: x.name, input: x.input })), stop: r.stopReason, ms: Date.now() - t0, in: read, out: t.out });
           return r;
         },
       };
@@ -139,7 +153,16 @@ import { __setPersonaModerationDepsForTest } from '../../src/main/cloud/personaM
 import { sendChatMessage, sendVoiceGreetingTurn, sendVoiceIdleTurn, type ChatDeps } from '../../src/main/chat/chatService';
 import * as library from '../../src/bot/brain/promptLibrary.js';
 import { armName, noteText } from './arms';
+import { countLine, notesOf } from './calls.mjs';
 import { jobs, runName, type Job } from './select';
+
+/** A failed check pauses the checks of one player's app. Here many scenes share
+ *  that switch, so each line starts without it. A checkout without the check
+ *  has nothing to clear. */
+const clearCheckPause = async (): Promise<void> => {
+  const m = (await import('../../src/bot/brain/concernCheck.js').catch(() => ({}))) as { _resetConcernPauseForTests?: () => void };
+  m._resetConcernPauseForTests?.();
+};
 
 const OUT = path.resolve(process.env.PROBE_OUT ?? 'call-conduct-out');
 const uuid = (n: number): string => `aaaaaaaa-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -149,6 +172,7 @@ const deps = (): ChatDeps => ({
   summon: async () => undefined,
   leaveGame() {},
   emitReply() {},
+  concernCheck: true, // a checkout without it ignores this
 }) as unknown as ChatDeps;
 
 async function play(job: Job, n: number): Promise<object> {
@@ -181,6 +205,7 @@ async function play(job: Job, n: number): Promise<object> {
   }
   const step = async (i: number, q: string, fn: () => Promise<{ lines: string[]; ended: boolean }>): Promise<boolean> => {
     const calls: Call[] = [];
+    await clearCheckPause();
     try {
       const r = await scope.run(calls, fn);
       rows.push({ step: i, q, lines: r.lines, ended: r.ended, calls });
@@ -215,7 +240,7 @@ async function play(job: Job, n: number): Promise<object> {
   return {
     id: scene.id, kind: scene.kind, from: scene.from ?? 0, steps: scene.steps.length, character: ch.key, name: ch.name, rep: job.rep,
     arm: armName(), tree: process.env.PROBE_TREE ?? '', model: process.env.PROBE_MODEL ?? 'cloud', effort: process.env.PROBE_EFFORT ?? '', surface: 'app',
-    hint: scene.hint === true, note: noteText(library, !scene.typed), hour: new Date().getHours(), rows,
+    hint: scene.hint === true, note: noteText(library, !scene.typed) || notesOf(rows), hour: new Date().getHours(), rows,
     saved: memory.split('\n').filter((l) => l.startsWith('- ') && !(scene.memory ?? []).some((m) => l.includes(m))),
   };
 }
@@ -244,6 +269,7 @@ describe('call conduct', () => {
     writeFileSync(out, JSON.stringify(results, null, 1), { mode: 0o600 });
     rmSync(dir, { recursive: true, force: true });
     const errs = results.flatMap((r) => (r as { rows: Array<{ err?: string }> }).rows).filter((r) => r.err);
+    process.stderr.write(`${countLine(results as never)}\n`);
     process.stderr.write(`scenes=${results.length} calls=${meter.calls} in=${meter.in} out=${meter.out} usd=${meter.usd.toFixed(4)}${process.env.PROBE_STUB === '1' ? ' (stub, nothing was spent)' : ''} errors=${errs.length}${errs[0] ? ` first="${errs[0].err}"` : ''}\n${out}\n`);
     if (process.env.PROBE_LEDGER) {
       appendFileSync(process.env.PROBE_LEDGER, `${new Date().toISOString()} probe ${path.basename(out)} calls=${meter.calls} usd=${meter.usd.toFixed(5)}\n`);
