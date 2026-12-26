@@ -46,6 +46,7 @@ import type { PopupAction } from './popupActions';
 import type { BackseatEndReasonArg, BackseatStartTrigger, CallEndReason, CaptureFailDetail } from './callEndReasons';
 import type { CallInterruptCounts } from './callInterrupts';
 import type { CallConnectTiming } from './callConnect';
+import type { RendererCallStage } from './callStages';
 import type { PersonaAppealResult, PersonaBlockedEvent, PersonaCheckResult, PersonaLabelState } from './personaModeration';
 import type { FishAudioResult, FishFailureReason, FishOverrideResult } from './fishVoices';
 import type { TtsProvider } from './ttsEngine';
@@ -3199,6 +3200,8 @@ export interface RendererApi {
      *  voice_call_ended (shared/callConnect.ts). */
     connect?: CallConnectTiming;
   }): Promise<void>;
+  /** A step of the call start, kept on disk for crash reports (261226). */
+  voiceCallStage(stage: RendererCallStage): void;
   /**
    * The call pipeline just went LIVE — ask the companion to speak first (like
    * greeting on spawn). In-game sessions get a {type:'voice-call-greet'} port
@@ -4572,6 +4575,8 @@ export const IpcChannel = {
     sttPrewarm: 'voice:stt-prewarm',
     /** Invoke: open/hang-up a voice call ({characterId, active, connectedMs?}). */
     callState: 'voice:call-state',
+    /** Send: a step of the call start was reached (shared/callStages.ts). */
+    callStage: 'voice:call-stage',
     /** Invoke: the call went live — companion should greet first (characterId). */
     greet: 'voice:greet',
     /** Invoke: on a group call, one companion reacts to another's spoken line. */

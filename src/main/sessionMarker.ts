@@ -32,6 +32,9 @@
  */
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { CALL_STAGE_PAIRS, isCallStage } from '../shared/callStages';
+import type { CallTrail } from './callTrail';
+import type { MainWatch } from './mainWatchdog';
 
 export const SESSION_MARKER_FILE = 'session.json';
 
@@ -69,6 +72,8 @@ export interface SessionMarker {
   renderer_unresponsive?: boolean;
   /** The last app_crash kind this session reported, if any. */
   crash_kind?: string | null;
+  /** The open voice call's steps so far (261226, callTrail.ts); absent = no call. */
+  call?: CallTrail | null;
   /** When the quit started (before-quit). */
   closing_at?: number;
   /** When the clean quit / shutdown was recorded. */
@@ -149,7 +154,7 @@ export function writeMarker(file: string, marker: SessionMarker): boolean {
  */
 export interface SessionMarkerHandle {
   open(): void;
-  update(patch: Partial<Pick<SessionMarker, 'surface' | 'renderer_unresponsive' | 'crash_kind'>>, now?: number): void;
+  update(patch: Partial<Pick<SessionMarker, 'surface' | 'renderer_unresponsive' | 'crash_kind' | 'call'>>, now?: number): void;
   closing(now?: number): void;
   close(state: EndState, now?: number): void;
   current(): SessionMarker;
@@ -236,8 +241,67 @@ export function recordFailedStart(
   });
 }
 
+/** analytics.sanitize() cuts strings at 200 characters, from the END, which
+ * here is the part that matters. */
+const TRAIL_CHARS = 200;
+
+/** `dial:0 greet:14 ...`: the dial, then as many of the newest steps as fit. */
+function trailText(steps: CallTrail['steps']): string {
+  const [first, ...rest] = steps.map(([stage, ms]) => `${stage}:${Math.round(ms)}`);
+  while (rest.length > 1 && [first, ...rest].join(' ').length > TRAIL_CHARS) rest.shift();
+  return [first, ...rest].join(' ');
+}
+
+/** Steps that began and whose `_ready` never came: `overlay_open mic_open`. */
+function pendingSteps(steps: CallTrail['steps']): string {
+  const pending = new Set<string>();
+  for (const [stage] of steps) {
+    const partner = CALL_STAGE_PAIRS[stage];
+    if (partner) pending.delete(partner);
+    else if (Object.values(CALL_STAGE_PAIRS).includes(stage)) pending.add(stage);
+  }
+  return [...pending].join(' ').slice(0, TRAIL_CHARS);
+}
+
+/**
+ * The open call's part of `app_unclean_exit` (261226, T804): which step the
+ * call had reached and whether main was still running. Empty when no call was
+ * open. Steps outside the vocabulary are dropped, so the file cannot put
+ * anything else into the event.
+ */
+export function callExitProps(marker: SessionMarker, watch: MainWatch | null): Record<string, string | number | boolean> {
+  const call = marker.call;
+  if (!call || typeof call.at !== 'number' || !Array.isArray(call.steps)) return {};
+  const steps = call.steps.filter(
+    (s): s is CallTrail['steps'][number] => Array.isArray(s) && isCallStage(s[0]) && Number.isFinite(s[1]),
+  );
+  const last = steps.at(-1);
+  if (!last) return {};
+  // A file from another session, or an earlier call of this one, says nothing.
+  const w = watch && watch.session_id === marker.session_id && watch.call_at === call.at ? watch : null;
+  return {
+    prev_call_stage: last[0],
+    prev_call_stage_ms: Math.round(last[1]),
+    prev_call_trail: trailText(steps),
+    // 'none' = every step that began had finished.
+    prev_call_pending: pendingSteps(steps) || 'none',
+    prev_main_watched: w !== null,
+    ...(w
+      ? {
+          prev_call_alive_ms: Math.max(0, Math.round(w.at - call.at)),
+          prev_main_block_ms: Math.round(w.block_ms),
+          prev_main_block_max_ms: Math.round(w.max_block_ms),
+          prev_watchdog_late_ms: Math.max(0, Math.round(w.late_ms)),
+        }
+      : {}),
+  };
+}
+
 /** The `app_unclean_exit` props for a previous session that ended badly (isBadExit). Shape only. */
-export function uncleanExitProps(marker: SessionMarker): Record<string, string | number | boolean | null> {
+export function uncleanExitProps(
+  marker: SessionMarker,
+  watch: MainWatch | null = null,
+): Record<string, string | number | boolean | null> {
   return {
     prev_exit: PREV_EXIT[marker.state],
     prev_session_id: marker.session_id,
@@ -254,5 +318,6 @@ export function uncleanExitProps(marker: SessionMarker): Record<string, string |
     ...(marker.state === 'closing' && typeof marker.closing_at === 'number'
       ? { prev_quit_wait_ms: Math.max(0, Math.round(marker.last_beat_at - marker.closing_at)) }
       : {}),
+    ...callExitProps(marker, watch),
   };
 }

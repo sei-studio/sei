@@ -67,6 +67,8 @@ import {
   type PreviousSession,
 } from './sessionMarker';
 import { noteQuitReason, sessionEndQuitReason } from './quitReason';
+import { connectCallTrail, type CallTrail } from './callTrail';
+import { MAIN_WATCH_FILE, readWatchFile, startMainWatchdog } from './mainWatchdog';
 
 /** At most this many crash/error/hang events per process, whatever happens. */
 export const CRASH_EVENT_CAP = 20;
@@ -84,6 +86,8 @@ export interface CrashReporterDeps {
   crashDir: string;
   /** `<userData>/session.json`. */
   markerFile: string;
+  /** `<userData>/main-watch.json` (mainWatchdog.ts). */
+  watchFile?: string;
   version: string;
   channel: string;
   packaged: boolean;
@@ -124,6 +128,8 @@ export interface CrashReporter {
   /** A window closed; a hang still open on it ends unrecovered. */
   onWindowClosed(windowKey: number): void;
   noteSurface(surface: string): void;
+  /** The open call's steps (callTrail.ts); null once no call is open. */
+  noteCall(call: CallTrail | null): void;
   heartbeat(): void;
   /** A quit started (before-quit); `close('closed')` follows once it finished. */
   closing(): void;
@@ -229,7 +235,8 @@ export function createCrashReporter(deps: CrashReporterDeps): CrashReporter {
   // The previous session died open, hung on quit or failed to start: say so
   // now, from this launch.
   if (isBadExit(previous.prevExit) && previous.marker) {
-    const props = uncleanExitProps(previous.marker);
+    const watch = deps.watchFile ? readWatchFile(deps.watchFile) : null;
+    const props = uncleanExitProps(previous.marker, watch);
     appendCrashLog(deps.crashDir, {
       kind: previous.prevExit === 'unclean' ? 'unclean_exit' : previous.prevExit,
       process: 'main',
@@ -241,6 +248,8 @@ export function createCrashReporter(deps: CrashReporterDeps): CrashReporter {
         prev_surface: props.prev_surface as string,
         prev_renderer_unresponsive: props.prev_renderer_unresponsive as boolean,
         prev_crash_kind: (props.prev_crash_kind as string | null) ?? undefined,
+        prev_call_trail: (props.prev_call_trail as string | undefined) ?? undefined,
+        prev_main_block_ms: (props.prev_main_block_ms as number | undefined) ?? undefined,
       },
     });
     try {
@@ -357,6 +366,9 @@ export function createCrashReporter(deps: CrashReporterDeps): CrashReporter {
     noteSurface(s) {
       marker.update({ surface: s }, now());
     },
+    noteCall(call) {
+      marker.update({ call }, now());
+    },
     heartbeat() {
       marker.update({}, now());
     },
@@ -422,6 +434,7 @@ function initInner(): void {
   const r = createCrashReporter({
     crashDir: path.join(paths.logsDir(), 'crash'),
     markerFile: path.join(userData, SESSION_MARKER_FILE),
+    watchFile: path.join(userData, MAIN_WATCH_FILE),
     version,
     channel,
     packaged,
@@ -436,6 +449,12 @@ function initInner(): void {
   });
   reporter = r;
   const seam = linkBootGuard(r);
+  // 261226 (T804): a call's steps, and a watchdog on this thread while one is open.
+  connectCallTrail({
+    save: (call) => r.noteCall(call),
+    watch: (callAt) =>
+      startMainWatchdog({ file: path.join(userData, MAIN_WATCH_FILE), sessionId: processSessionId(), callAt }),
+  });
 
   // The surface in use, mirrored into the marker so an unclean exit says
   // what the player was doing. analytics owns the vocabulary.
