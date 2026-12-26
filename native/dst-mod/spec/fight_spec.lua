@@ -199,4 +199,191 @@ S.it("a spider's bite is not stepped out of", function()
     S.eq(duringBite({ mob = "spider", speed = 3 }), "fights", "spider")
 end)
 
+-- ── when a fight ends (review of T814) ──────────────────────────────────────
+
+local function more(body, prefab, n, o)
+    for i = 1, n do
+        local e = S.Ent(prefab, o and o.x or -2, (o and o.z or 0) + i * 0.3,
+            { tags = o and o.tags or { "_combat", "hostile" }, speed = o and o.speed or (prefab == "hound" and 10 or 3), max = o and o.max })
+        e.components.combat.target = o and o.target or body
+    end
+end
+
+S.it("stop, or another job, ends the fight an attack order began", function()
+    local function after(cmd)
+        S.Reset()
+        local brain, body, mob = scene({ mob = "beefalo", speed = 7, tags = { "_combat" }, max = 1000, away = 3 })
+        mob.components.combat.target = nil
+        S.Send(body, { kind = "attack", guid = mob.GUID })
+        S.eq(S.Decide(brain), "Attack", "ordered")
+        S.Send(body, cmd)
+        S.eq(body.components.combat.target, nil, cmd.kind .. ": target")
+        S.now = S.now + 0.5
+        body.tick()
+        return S.Decide(brain)
+    end
+    S.eq(after({ kind = "stop" }), "Follow", "stop")
+    S.eq(after({ kind = "goto", x = 30, z = 0, range = 2 }), "GoTo", "goto")
+    S.eq(after({ kind = "action", name = "CHOP", guid = 1 }) ~= "Attack", true, "a job")
+end)
+
+S.it("after a stop she still answers a hound that is on her", function()
+    local brain, body, mob = scene({ away = 3 })
+    S.Send(body, { kind = "attack", guid = mob.GUID })
+    S.Send(body, { kind = "stop" })
+    body.tick()
+    S.eq(S.Decide(brain), "Attack", "node")
+end)
+
+S.it("a goto in a fight lasts: the monster she left is not gone back to until it hits her again", function()
+    local brain, body, mob = scene({ mob = "spider", speed = 3, away = 3 })
+    hit(body, mob)
+    body.tick()
+    S.eq(S.Decide(brain), "Attack", "bitten")
+    S.Send(body, { kind = "goto", x = 0, z = 0, range = 2 })
+    S.eq(S.Decide(brain), "GoTo", "on the way")
+    body.tick()
+    S.eq(body.sei.cmd, nil, "arrived")
+    S.now = S.now + 0.5
+    body.tick()
+    S.eq(S.Decide(brain), "Follow", "there")
+    hit(body, mob)
+    body.tick()
+    S.eq(S.Decide(brain), "Attack", "bitten again")
+end)
+
+S.it("the player walks away from a spider fight: she goes after them", function()
+    local brain, body, mob = scene({ mob = "spider", speed = 3, away = 9 })
+    hit(body, mob)
+    body.tick()
+    S.eq(S.Decide(brain), "Attack", "near")
+    body.sei.follow.z = 40
+    S.eq(S.Decide(brain), "FightNearPlayer", "far")
+    -- An ordered hunt is hers to finish.
+    S.Send(body, { kind = "attack", guid = mob.GUID })
+    S.eq(S.Decide(brain), "Attack", "ordered")
+end)
+
+S.it("a monster that has turned to something else is let go", function()
+    local brain, body, mob = scene({ mob = "spider", speed = 3, away = 9 })
+    hit(body, mob)
+    body.tick()
+    mob.components.combat.target = S.Ent("pigman", 5, 5, {})
+    S.eq(S.Decide(brain), "Follow", "node")
+    S.eq(body.components.combat.target, nil, "target")
+end)
+
+S.it("a monster that lost interest is let go after a few seconds, not at once", function()
+    local brain, body, mob = scene({ mob = "spider", speed = 3, away = 9 })
+    hit(body, mob)
+    body.tick()
+    S.Decide(brain)
+    mob.components.combat.target = nil
+    S.now = S.now + 1
+    S.eq(S.Decide(brain), "Attack", "one second")
+    S.now = S.now + 6
+    S.eq(S.Decide(brain), "Follow", "later")
+end)
+
+S.it("the low-health retreat ends the fight: she does not turn round once the spider is 10 away", function()
+    local brain, body, mob = scene({ mob = "spider", speed = 3, away = 9, hp = 0.2 })
+    body.components.combat.target = mob
+    hit(body, mob)
+    body.tick()
+    S.eq(body.components.combat.target, nil, "target")
+    mob.x = 12
+    body.tick()
+    S.eq(S.Decide(brain), "Follow", "node")
+end)
+
+S.it("hurt, with idle spiders between her and the player: she goes round them to the player", function()
+    local body, mob
+    local function node(o)
+        S.Reset()
+        local brain
+        brain, body, mob = scene({ mob = "spider", speed = 3, away = 40, hp = 0.2 })
+        mob.components.combat.target = nil
+        mob.x, mob.z = o.x or 0, o.z or 9
+        TheWorld.Map.IsPassableAtPoint = o.land or function() return true end
+        return S.Decide(brain)
+    end
+    S.eq(node({}), "LowHealthGoRound", "in the way")
+    -- Walking that way does not come nearer than it stands now.
+    local x, z = require("sei/reflexes").WayRound(body, mob)
+    S.eq(x ^ 2 + (z - 9) ^ 2 >= 81, true, "keeps off it")
+    S.eq(node({ land = function(_, px) return px > 0 end }), "LowHealthGoRound", "water on one side")
+    S.eq(node({ land = function() return false end }), "LowHealthRunAway", "water on both")
+    S.eq(node({ z = 5 }), "LowHealthRunAway", "close by")
+    S.eq(node({ x = 9, z = 0 }), "LowHealthToPlayer", "not in the way")
+end)
+
+S.it("bitten by one of five spiders she runs; by one of two she hits back", function()
+    local function node(n)
+        S.Reset()
+        local brain, body, mob = scene({ mob = "spider", speed = 3, away = 3 })
+        more(body, "spider", n - 1)
+        hit(body, mob)
+        body.tick()
+        return S.Decide(brain)
+    end
+    S.eq(node(2), "Attack", "two")
+    S.eq(node(5), "Flee", "five")
+end)
+
+S.it("she keeps running while the pack is close behind her, and no longer", function()
+    local function later(gone, cmd)
+        S.Reset()
+        local brain, body, mob = scene({ mob = "spider", speed = 3, away = 3 })
+        more(body, "spider", 2)
+        hit(body, mob)
+        for _ = 1, 18 do
+            body.tick()
+            S.now = S.now + 0.5
+        end
+        if gone then
+            for _, e in pairs(S.ents) do if e.prefab == "spider" then e.x = 14 end end
+        end
+        if cmd ~= nil then S.Send(body, cmd) end
+        for _ = 1, 6 do
+            body.tick()
+            S.now = S.now + 0.5
+        end
+        return S.Decide(brain)
+    end
+    S.eq(later(false), "Flee", "close")
+    S.eq(later(true), "Follow", "left behind")
+    S.eq(later(false, { kind = "stop" }), "Follow", "told to stop")
+end)
+
+S.it("hounds on another player do not count, nor does a shadow creature", function()
+    local function node(prefab, o)
+        S.Reset()
+        local brain, body = scene({ away = 3 })
+        o.target = S.Ent("wilson", 13, 0, { tags = { "player", "_combat" } })
+        o.x = 11
+        more(body, prefab, 2, o)
+        body.sei.flee = S.now + 6
+        return S.Decide(brain)
+    end
+    S.eq(node("hound", {}), "Attack", "two hounds on somebody 13 away")
+    S.eq(node("terrorbeak", { tags = { "_combat", "hostile", "shadowcreature" }, speed = 7, max = 400 }), "Attack", "terrorbeak")
+    -- Not even when it is after the player she is with.
+    S.Reset()
+    local brain, body = scene({ away = 3 })
+    more(body, "terrorbeak", 1, { tags = { "_combat", "hostile", "shadowcreature" }, speed = 7, max = 400, target = body.sei.follow })
+    body.sei.flee = S.now + 6
+    S.eq(S.Decide(brain), "Attack", "terrorbeak on her player")
+end)
+
+S.it("at low health one hound with spiders on her too is not stood against", function()
+    local brain, body = scene({ away = 3, hp = 0.2 })
+    more(body, "spider", 5)
+    S.eq(S.Decide(brain), "LowHealthRunAway", "node")
+end)
+
+S.it("a torch in her hand is no weapon to trade blows with", function()
+    local torch = S.Item("torch", "hands", { damage = 17, tags = { "lighter" } })
+    S.eq(duringBite({ away = 3, hand = torch }), "steps back", "hound")
+end)
+
 S.Done()

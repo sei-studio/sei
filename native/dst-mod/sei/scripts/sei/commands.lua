@@ -73,6 +73,12 @@ function Commands.Finish(inst, cmd, ok, text)
     if inst.sei == nil or inst.sei.cmd ~= cmd then return end
     inst.sei.cmd = nil
     inst.sei.lastResult = text
+    -- Done, given up, stopped or replaced: the fight it ordered is over. The
+    -- target used to stay, and she kept hitting (review of T814). A monster
+    -- that is still on her is answered as any other (seibrain FightBack).
+    if cmd.kind == "attack" then Reflexes.EndFight(inst) end
+    -- What bit her on the way she was sent away from: not gone back to.
+    if cmd.kind == "goto" then Reflexes.EndFight(inst, true) end
     if cmd.state ~= nil and cmd.state.onDeath ~= nil then
         local target = cmd.state.deathTarget
         if target ~= nil and target:IsValid() then pcall(function() inst:RemoveEventCallback("death", cmd.state.onDeath, target) end) end
@@ -847,7 +853,8 @@ local function dispatch(inst, cmd)
         result(cmd.id, true, "said")
     elseif kind == "stop" then
         cancelCurrent(inst, "stopped")
-        inst.sei.flee, inst.sei.foe = nil, nil
+        inst.sei.flee = nil
+        Reflexes.EndFight(inst)
         if cmd.unfollow then inst.sei.follow = nil end
         result(cmd.id, true, "stopped")
     elseif kind == "despawn" then
@@ -915,6 +922,7 @@ local function dispatch(inst, cmd)
             result(cmd.id, false, "nobody to walk to")
         else
             slot(inst, cmd)
+            Reflexes.EndFight(inst)
             cmd.timeoutS = cmd.timeoutS or 30
             cmd.state.deadline = GetTime() + cmd.timeoutS
             cmd.targetEnt = target
@@ -939,8 +947,7 @@ local function dispatch(inst, cmd)
         end
     elseif kind == "flee" then
         cancelCurrent(inst, "fleeing")
-        inst.sei.foe = nil
-        inst.components.combat:SetTarget(nil)
+        Reflexes.EndFight(inst)
         inst.sei.flee = GetTime() + (cmd.seconds or 6)
         result(cmd.id, true, fleeText(inst))
     elseif kind == "build" and quickCraft(inst, cmd) then

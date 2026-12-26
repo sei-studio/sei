@@ -93,6 +93,8 @@ function S.Ent(prefab, x, z, o)
     e.components.health = { currenthealth = 100 * hp, maxhealth = o.max or 150, GetPercent = function() return hp end, IsDead = function() return hp <= 0 end }
     e.components.combat = { target = nil, SetTarget = function(self, t) self.target = t end, CanTarget = function() return true end,
         InCooldown = function() return false end, ValidateTarget = function() end }
+    function e:ListenForEvent() end
+    function e:RemoveEventCallback() end
     S.ents[#S.ents + 1] = e
     return e
 end
@@ -179,6 +181,7 @@ end
 function S.Reset()
     S.now, S.light, S.ents, S.posted, S.err = S.now + 1000, 0, {}, {}, nil
     TheWorld.state.phase, TheWorld.tags = "day", {}
+    Ents = S.ents
     TheWorld.Map = { IsPassableAtPoint = function() return true end }
 end
 

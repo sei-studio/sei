@@ -893,10 +893,39 @@ function Reflexes.RescueLeader(inst, threat)
         local hd = math.sqrt((hx - bx) ^ 2 + (hz - bz) ^ 2)
         if hd > 0 and hd < d then
             local dot = ((lx - bx) * (hx - bx) + (lz - bz) * (hz - bz)) / (d * hd)
-            if dot > 0.8 then return nil end
+            if dot > 0.8 then return nil, f end
         end
     end
     return f
+end
+
+-- Closer than this to the monster in the way she runs straight from it: with a
+-- spider 5 behind her the turn let it catch up and bite.
+local ROUND_MIN = 8
+local ROUND_STEP = 6
+
+--- A slower monster stands between her and the player she would run to
+--- (RescueLeader): the next step of the way round it, as x, z, or nil. Without
+--- it she stood off 40 away for good, hurt, turning back at each step toward
+--- the player with three idle spiders in between (behave.ts spider3-walk).
+function Reflexes.WayRound(inst, threat)
+    local free, f = Reflexes.RescueLeader(inst, threat)
+    if free ~= nil or f == nil then return nil end
+    local bx, _, bz = inst.Transform:GetWorldPosition()
+    local lx, _, lz = f.Transform:GetWorldPosition()
+    local hx, _, hz = threat.Transform:GetWorldPosition()
+    local ux, uz = hx - bx, hz - bz
+    local hd = math.sqrt(ux * ux + uz * uz)
+    if hd < ROUND_MIN then return nil end
+    ux, uz = ux / hd, uz / hd
+    -- Sideways, on the player's side of it, and a little outward; the other
+    -- side when that is water.
+    local side = ux * (lz - bz) - uz * (lx - bx) >= 0 and 1 or -1
+    for _, k in ipairs({ side, -side }) do
+        local x, z = bx + ROUND_STEP * (-uz * k - 0.3 * ux), bz + ROUND_STEP * (ux * k - 0.3 * uz)
+        if TheWorld.Map:IsPassableAtPoint(x, 0, z) then return x, z end
+    end
+    return nil
 end
 
 -- A fight with something that is after HER and outruns her pulls her
@@ -915,10 +944,17 @@ local LEASH_ARMED_HP = 0.5
 local function armedAndWell(inst)
     local inv = inst.components.inventory
     local hand = inv ~= nil and inv:GetEquippedItem(EQUIPSLOTS.HANDS) or nil
-    if hand == nil or hand.components.weapon == nil then return false end
+    -- A torch hits for half of what a spear does: nothing to trade blows with.
+    if hand == nil or hand.components.weapon == nil or isLightItem(hand) then return false end
     local h = inst.components.health
     return h == nil or h:GetPercent() > LEASH_ARMED_HP
 end
+
+-- Any other fight she was not sent into ends up beside the player as well once
+-- they are this far away: the distance at which she would walk after them
+-- anyway (seibrain's FOLLOW_MAX). Without it one of five spiders kept her
+-- while the player walked on (review of T814).
+local LEASH_FOLLOW = 14
 
 --- The player to fight beside, or nil (fight where she is).
 function Reflexes.FightLeash(inst)
@@ -926,17 +962,20 @@ function Reflexes.FightLeash(inst)
     if sei == nil then return nil end
     local c = inst.components.combat
     local t = c ~= nil and c.target or nil
-    -- Only a monster that outruns her: a slower one is fought where it is
-    -- (spiders), as before.
-    local after = t ~= nil and t:IsValid() and not t:HasTag("player") and t.components.combat ~= nil and t.components.combat.target == inst
-        and Reflexes.Outpaces(t, inst)
-    local f = after and not armedAndWell(inst) and Reflexes.HelpfulLeader(inst) or nil
+    local f, far = nil, LEASH_FAR
+    if t ~= nil and t:IsValid() and not t:HasTag("player") and t.components.combat ~= nil then
+        if t.components.combat.target == inst and Reflexes.Outpaces(t, inst) then
+            if not armedAndWell(inst) then f = Reflexes.HelpfulLeader(inst) end
+        elseif not (sei.cmd ~= nil and sei.cmd.kind == "attack") and sei.follow ~= nil and sei.follow:IsValid() then
+            f, far = sei.follow, LEASH_FOLLOW
+        end
+    end
     if f == nil then
         sei.leashing = nil
         return nil
     end
     local d = math.sqrt(inst:GetDistanceSqToInst(f))
-    if not sei.leashing and d > LEASH_FAR then sei.leashing = true end
+    if not sei.leashing and d > far then sei.leashing = true end
     if sei.leashing and d <= LEASH_NEAR then sei.leashing = nil end
     return sei.leashing and f or nil
 end
@@ -949,7 +988,8 @@ end
 -- unarmed hound fights won (DST nightly 261226). So there she stays and
 -- fights, stepping out of its bite and hitting back in between, whether the
 -- fight came from an order, from being hit, or from a flee that has reached
--- the player. Slower monsters (spiders) are still run from: that works.
+-- the player. Slower monsters (spiders) are still run from: that works. They
+-- count all the same: a hound among five spiders is a pack.
 -- So is a pack: while one bites she cannot step out of the next one's bite,
 -- and standing among three hounds killed her in 6 fights of 7 where running
 -- from them did in 6 of 12 (behave.ts hound3-flee, 261227).
@@ -975,52 +1015,61 @@ local function lives(v)
         and v.components.health ~= nil and not v.components.health:IsDead()
 end
 
---- Is monster `v` after her, and is it after her or a player: going for them
+--- Is monster `v` after her, and is it after her or `leader`: going for them
 --- now, or a few seconds ago?
-local function after(inst, v)
+local function after(inst, v, leader)
     local s, now = inst.sei, GetTime()
     s.pursuers, s.pack = s.pursuers or {}, s.pack or {}
     local t = v.components.combat.target
     if t == inst then s.pursuers[v] = now end
-    if t ~= nil and (t == inst or t:HasTag("player")) then s.pack[v] = now end
+    if t ~= nil and (t == inst or t == leader) then s.pack[v] = now end
     local function lately(seen) return seen[v] ~= nil and now - seen[v] < PURSUE_S end
     return t == inst or (t == nil and lately(s.pursuers)), lately(s.pack)
 end
 
---- The nearest monster after her that outruns her, or nil, and how many are
---- after her or a player close by (a big one counts as a pack). The one biting
---- the player this moment is on her in the next.
+-- Shadow creatures are after an insane player and nobody else can touch them.
+local NOT_PURSUERS = { "INLIMBO", "player", "companion", "shadowcreature" }
+
+--- The nearest monster after her that outruns her, or nil, and how many
+--- monsters of any speed are after her or the player she is with (a big one
+--- counts as a pack). The one biting that player this moment is on her in the
+--- next; what is after somebody else is not hers to count.
 function Reflexes.Pursuer(inst)
-    if inst.sei == nil then return nil end
+    if inst.sei == nil then return nil, 0 end
     for _, seen in ipairs({ inst.sei.pursuers or {}, inst.sei.pack or {} }) do
         for v in pairs(seen) do
             if not lives(v) then seen[v] = nil end
         end
     end
+    local leader = Reflexes.HelpfulLeader(inst)
     local x, y, z = inst.Transform:GetWorldPosition()
     local best, bestd, n = nil, math.huge, 0
-    for _, v in ipairs(TheSim:FindEntities(x, y, z, PURSUE_DIST, { "_combat", "hostile" }, { "INLIMBO", "player", "companion" })) do
-        if lives(v) and Reflexes.Outpaces(v, inst) then
-            local hers, near = after(inst, v)
+    for _, v in ipairs(TheSim:FindEntities(x, y, z, PURSUE_DIST, { "_combat", "hostile" }, NOT_PURSUERS)) do
+        if lives(v) then
+            local hers, near = after(inst, v, leader)
             if near then n = n + ((v.components.health.maxhealth or 0) > STAND_FOE_HP and STAND_MAX + 1 or 1) end
             local d = Util.DistXZ(inst, v)
-            if hers and d < bestd then best, bestd = v, d end
+            if hers and d < bestd and Reflexes.Outpaces(v, inst) then best, bestd = v, d end
         end
     end
     return best, n
 end
 
+--- Too hurt to fight on: below the share of health at which she retreats.
+local function tooHurt(inst)
+    local h = inst.components.health
+    return h ~= nil and h:GetPercent() <= Survivors.FleeHealthPct(inst.sei.prefab)
+end
+
 --- The monster she would stand against beside the player rather than run
---- from, or nil: it is after her and outruns her, and there are at most two of
---- them (one when her health is low), none of them big. Not with fighting back
---- turned off.
+--- from, or nil: it is after her and outruns her, and at most two monsters are
+--- on her and that player (one when her health is low), none of them big. Not
+--- with fighting back turned off.
 function Reflexes.WouldStand(inst)
     local sei = inst.sei
     if sei == nil or not sei.fight then return nil end
     local v, n = Reflexes.Pursuer(inst)
-    local h = inst.components.health
-    local hurt = h ~= nil and h:GetPercent() <= Survivors.FleeHealthPct(sei.prefab)
-    return n <= (hurt and STAND_MAX_HURT or STAND_MAX) and v or nil
+    return n <= (tooHurt(inst) and STAND_MAX_HURT or STAND_MAX) and v or nil
 end
 
 --- The same, when she is beside that player now.
@@ -1028,6 +1077,15 @@ function Reflexes.StandAgainst(inst)
     local f = inst.sei ~= nil and Reflexes.HelpfulLeader(inst) or nil
     if f == nil or inst:GetDistanceSqToInst(f) > RESCUE_LEAVE * RESCUE_LEAVE then return nil end
     return Reflexes.WouldStand(inst)
+end
+
+--- Is a monster within `dist` after her right now?
+function Reflexes.Hunted(inst, dist)
+    local x, y, z = inst.Transform:GetWorldPosition()
+    for _, v in ipairs(TheSim:FindEntities(x, y, z, dist, { "_combat", "hostile" }, NOT_PURSUERS)) do
+        if lives(v) and v.components.combat.target == inst then return true end
+    end
+    return false
 end
 
 --- More of them after her than she stands against, and she is not armed and
@@ -1039,33 +1097,52 @@ function Reflexes.Outnumbered(inst)
 end
 
 --- What hit her just now and is still close, when it is a monster she can
---- answer: a hostile one, not a giant.
+--- answer: a hostile one, not a giant, that has not turned to something else.
+--- Hits from before she was sent elsewhere (Reflexes.EndFight) are settled.
 function Reflexes.HitBy(inst)
     local c = inst.components.combat
     local v = c ~= nil and c.lastattacker or nil
-    if not lives(v) or GetTime() - (c.lastwasattackedtime or 0) > PURSUE_S then return nil end
+    local when = c ~= nil and c.lastwasattackedtime or 0
+    if not lives(v) or GetTime() - when > PURSUE_S or when <= (inst.sei.settled or 0) or tooHurt(inst) then return nil end
     if v:HasTag("player") or v:HasTag("companion") or not v:HasTag("hostile") or v:HasTag("epic") or v:HasTag("shadowcreature") then return nil end
+    local at = v.components.combat.target
+    if at ~= nil and at ~= inst and not isPlayer(at) then return nil end
     if Util.DistXZ(inst, v) > PURSUE_DIST or not c:CanTarget(v) then return nil end
     return v
 end
 
---- Who she is fighting: her target, or the one she had. The game's own
---- attack state clears the target after every single punch; until the next
---- brain tick put it back she stood there, up to half a second a punch.
+--- She lets go of whoever she was fighting. `settled`: also of what has hit
+--- her so far; it takes a new hit to start again (a walk she was sent on).
+function Reflexes.EndFight(inst, settled)
+    local sei, c = inst.sei, inst.components.combat
+    if sei == nil then return end
+    sei.foe = nil
+    if settled then sei.settled = GetTime() end
+    if c ~= nil and c.target ~= nil then c:SetTarget(nil) end
+end
+
+--- Who she is fighting without an order: her target, or the one she had. The
+--- game's own attack state clears the target after every single punch; until
+--- the next brain tick put it back she stood there, up to half a second a
+--- punch. The fight is over, and the target let go, when the monster has been
+--- after neither her nor a player for a few seconds, or when her health calls
+--- for the retreat and she does not make a stand: with the target kept she
+--- turned back to it each time she had got 10 away (review of T814).
 function Reflexes.Foe(inst)
     local sei, c = inst.sei, inst.components.combat
     if sei == nil or c == nil then return nil end
     local t = c.target
-    if t ~= nil and t:IsValid() then
-        sei.foe = not t:HasTag("player") and t or nil
-        return sei.foe
+    if t ~= nil and t:HasTag("player") then return nil end
+    local foe = t or sei.foe
+    if foe == nil then return nil end
+    if lives(foe) and c:CanTarget(foe) and Util.DistXZ(inst, foe) <= PURSUE_DIST
+        and (not tooHurt(inst) or Reflexes.StandAgainst(inst) ~= nil) then
+        local at, now = foe.components.combat.target, GetTime()
+        if foe ~= sei.foe or at == inst or isPlayer(at) then sei.foeAt = now end
+        sei.foe = foe
+        if at == nil and now - sei.foeAt < PURSUE_S or at == inst or isPlayer(at) then return foe end
     end
-    local foe = sei.foe
-    if foe ~= nil and lives(foe) and c:CanTarget(foe) and Util.DistXZ(inst, foe) <= PURSUE_DIST then
-        local at = foe.components.combat.target
-        if after(inst, foe) or isPlayer(at) then return foe end
-    end
-    sei.foe = nil
+    Reflexes.EndFight(inst)
     return nil
 end
 
