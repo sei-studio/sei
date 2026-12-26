@@ -100,6 +100,20 @@ the anthropicClient sleeps, replaying a line already spoken onto the retry.
 SSE server. Main's chat / voice ChatGPT path (`chatgptResponses.ts`) gets
 the wire changes but no rescue retry.
 
+**Second opinion on the player's line (261226, T812).**
+`src/bot/brain/concernCheck.js`, shared by chat/calls (`chatService.ts`,
+`deps.concernCheck`) and the game brain (`createOrchestrator({ concernCheck })`).
+Each player line also goes, alone and without the character, to the same model:
+DANGER, SAD, TALK or UNSURE. The answer picks one bracketed note at the end of
+the player's turn. The reply is drafted meanwhile as if the answer were TALK;
+any other answer aborts the draft and writes the reply again. An error, or an
+answer later than `CONCERN_GRACE_MS` after the draft, writes it again with NO
+note. Rules when touching it: nothing of a draft may be shown, spoken or run
+before `hold()` resolves true; a missing answer never becomes TALK; the answer
+goes to no analytics (the game's local prompt log prints it like any call). Off for Ollama (one request at a time),
+group calls in the game, companion-to-companion and idle turns, and Backseat.
+Measure with `scripts/call-conduct` (`PROBE_NO_CHECK=1` is the before).
+
 **Claims ahead of the action (261120, pass 59).** A say() sent with a world
 action is heard before the action runs, but Haiku writes the action call
 first and the say() after it in the same generation, so the line often

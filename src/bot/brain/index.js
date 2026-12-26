@@ -242,6 +242,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
 
   // ── Orchestrator ────────────────────────────────────────────────────
   const orchestrator = createOrchestrator({
+    concernCheck: true,
     adapter, config, logger,
     sessionState, playerStore,
     reenqueue,

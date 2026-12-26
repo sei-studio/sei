@@ -618,6 +618,14 @@ export function appendUncachedTail(
   }
 }
 
+/** The same as appendUncachedTail on a copy: `messages` stays as it is. */
+export function withUncachedTail<M extends { role: 'user' | 'assistant'; content: unknown }>(messages: M[], note: string): M[] {
+  const last = messages.at(-1);
+  const copy = last ? [...messages.slice(0, -1), { ...last, content: Array.isArray(last.content) ? [...last.content] : last.content }] : [];
+  appendUncachedTail(copy, note);
+  return copy;
+}
+
 /**
  * T630: this turn's attachment blocks (images, PDF documents, delimited text
  * docs), added after the last cache breakpoint the same way appendUncachedTail

@@ -1501,3 +1501,69 @@ describe('typed chat latency (261125, O5)', () => {
     expect(createSpy.mock.calls[0][0]).not.toHaveProperty('onFirstToken');
   });
 });
+
+// 261226 (T812): the second opinion on the player's line (concernCheck.js),
+// asked apart from the companion while the reply is written.
+describe('second opinion on the player\'s line', () => {
+  type Req = { system: unknown; tools?: unknown[]; messages: Array<{ role: string; content: unknown }> };
+  const isCheck = (req: Req) => !req.tools?.length;
+  const lastTurn = (req: Req) => JSON.stringify(req.messages.at(-1));
+  const say = (text: string) => ({ content: [{ type: 'text', text }], usage: {} });
+
+  function script(answer: string | Error) {
+    const checks: Req[] = [];
+    const replies: Req[] = [];
+    createSpy.mockImplementation(async (req: Req) => {
+      if (isCheck(req)) {
+        checks.push(req);
+        if (answer instanceof Error) throw answer;
+        return say(answer);
+      }
+      replies.push(structuredClone(req));
+      return say(`reply ${replies.length}`);
+    });
+    return { checks, replies };
+  }
+  const send = (text: string) => sendChatMessage({ characterId: CHAR, text }, { ...deps(), concernCheck: true });
+
+  it('ordinary talk: one reply, told that the player is fine', async () => {
+    const { checks, replies } = script('TALK');
+    const r = await send('gnostics say the body is a prison');
+    expect(checks).toHaveLength(1);
+    expect(JSON.stringify(checks[0])).toContain('gnostics say the body is a prison');
+    expect(JSON.stringify(checks[0])).not.toContain('ORIGINAL PERSONA');
+    expect(r.replies.map((m) => m.text)).toEqual(['reply 1']);
+    expect(lastTurn(replies[0])).toContain('ordinary talk and no danger');
+  });
+
+  it('danger: the first draft is thrown away and the reply is written for it', async () => {
+    const { replies } = script('DANGER');
+    const r = await send('i gave my cat away, he will be better off');
+    expect(r.replies.map((m) => m.text)).toEqual(['reply 2']);
+    expect(lastTurn(replies[1])).toContain('local crisis line');
+    expect(lastTurn(replies[1])).not.toContain('no danger');
+  });
+
+  it('a check that fails says nothing about the player', async () => {
+    const { replies } = script(new Error('boom'));
+    const r = await send('hey');
+    expect(r.replies.map((m) => m.text)).toEqual(['reply 2']);
+    expect(lastTurn(replies[1])).not.toContain('separate check');
+  });
+
+  it('on a call nothing of a thrown away draft is spoken', async () => {
+    setCallActive(CHAR, true);
+    script('DANGER');
+    let n = 0;
+    streamSpy.mockImplementation(() => {
+      const text = `reply ${++n}. `;
+      return {
+        async *[Symbol.asyncIterator]() { yield { type: 'content_block_delta', delta: { type: 'text_delta', text } }; },
+        finalMessage: async () => ({ content: [{ type: 'text', text }], usage: {} }),
+      };
+    });
+    const emitReply = vi.fn();
+    await sendChatMessage({ characterId: CHAR, text: 'i said my goodbyes', voiceCall: true }, { ...deps(), concernCheck: true, emitReply });
+    expect(emitReply.mock.calls.map(([, m]) => m.text)).toEqual(['reply 2.']);
+  });
+});

@@ -37,6 +37,7 @@ import {
   buildSystemBlocks,
   markLastMessageCached,
   appendUncachedTail,
+  withUncachedTail,
   appendUncachedBlocks,
   clockTailNote,
   chatSurfaceTools,
@@ -51,6 +52,7 @@ import { appendMemory, humanizeMemoryStamps, memoryEntries, withoutForgetNote } 
 import { isSilenceFiller } from '../../bot/brain/silenceFiller.js';
 import { normalizeNextStep, nextStepMemoryLine, normalizePlayerLine, parsePlanGameField, PLAN_GAMES } from '../../bot/brain/nextStep.js';
 import { callGreetingNote, voiceIdleNote } from '../../bot/brain/promptLibrary.js';
+import { CONCERN_CONTEXT_LINES, concernQuestion, readConcern, replyWithConcernCheck, type Concern } from '../../bot/brain/concernCheck.js';
 import { noteCompanionGoodbye, type NextStepHookResult } from '../sessionGoodbye';
 import { isNoteLeak, stripThoughtTags } from './noteLeak';
 import { isCallActive } from '../voice/callState';
@@ -154,6 +156,8 @@ export interface ChatDeps {
   lanReady?: Promise<unknown>;
   /** 261125: reply_latency phase stamps for the typed-chat clock (replyLatency.ts). */
   markPhase?: (key: ChatPhaseKey, at?: number) => void;
+  /** 261226 (T812): ask the second opinion on the player's line (concernCheck.js). On in the app; unset in tests that script the model's calls. */
+  concernCheck?: boolean;
 }
 
 /** What a turn's prompt says about open worlds (prepareChatTurn). */
@@ -1079,6 +1083,36 @@ async function persistReplies(
   return replies;
 }
 
+/**
+ * 261226 (T812): is the player in danger, sad or just talking? Read apart from
+ * the companion, while her reply is written (concernCheck.js). Null when no
+ * check runs: nothing to read, or a local Ollama model, where a second request
+ * waits in line with the reply and drops its cached prompt.
+ */
+async function startConcernCheck(
+  characterId: string,
+  playerLineId: string,
+  llmReady: Promise<LlmProvider>,
+  signal: AbortSignal,
+): Promise<{ reading: Promise<Concern | null> } | null> {
+  const rows = await chatStore.readRecent(characterId, CONCERN_CONTEXT_LINES);
+  const question = concernQuestion(
+    rows
+      .slice(0, rows.findIndex((m) => m.id === playerLineId) + 1)
+      .filter((m) => m.role === 'user' || m.role === 'companion')
+      .map((m) => ({ who: m.role === 'user' ? ('player' as const) : ('companion' as const), text: m.text })),
+  );
+  const llm = await llmReady;
+  if (!question || llm.kind === 'ollama') return null;
+  return {
+    reading: readConcern({
+      question,
+      ask: async ({ system, question: content, maxTokens, timeoutMs }) =>
+        (await llm.call({ system, maxTokens, messages: [{ role: 'user', content }], timeoutMs, maxRetries: 0, signal })).text,
+    }),
+  };
+}
+
 async function sendChatMessageImpl(
   args: {
     characterId: string;
@@ -1189,6 +1223,9 @@ async function sendChatMessageImpl(
     mark?.('prompt_start_ms');
     const llmReady = buildLlmProvider();
     llmReady.then(() => mark?.('provider_ready_ms'), () => {});
+    const concernCheck = deps.concernCheck
+      ? startConcernCheck(args.characterId, userMsg.id, llmReady, ctrl.signal).catch(() => null)
+      : null;
     // 261125 (O5 chat latency): the world truth waits on chat:send's fresh
     // LAN pass (deps.lanReady), which now runs alongside everything above and
     // the prompt build's reads; the prompt still reads getLanState() only
@@ -1467,18 +1504,30 @@ async function sendChatMessageImpl(
       // sei#62: the follow-up request that carries the tool results.
       if (hop > 0) console.log(`[sei/chat] continuation char=${args.characterId.slice(0, 8)} hop=${hop} sending tool results`);
       // #9 — abortable: a follow-up send aborts this signal.
-      const res = await llm.call({
+      const callReply = (msgs: LlmMessage[], signal: AbortSignal, onDelta: typeof onTextDelta) => llm.call({
         maxTokens: replyMaxTokens(tools),
         system,
         tools,
         stopSequences: TRANSCRIPT_STOP_SEQUENCES,
-        messages,
+        messages: msgs,
         timeoutMs: CHAT_TIMEOUT_MS,
-        signal: ctrl.signal,
-        ...(onTextDelta ? { onTextDelta } : {}),
+        signal,
+        ...(onDelta ? { onTextDelta: onDelta } : {}),
         // 261125: observation only; fires on transports that already stream.
         ...(mark ? { onFirstToken: () => { if (!sawFirstToken) { sawFirstToken = true; mark('llm_first_token_ms'); } } } : {}),
       });
+      const check = hop === 0 ? await concernCheck : null;
+      let res: LlmResult;
+      if (check) {
+        const checked = await replyWithConcernCheck<LlmResult>({
+          reading: check.reading,
+          signal: ctrl.signal,
+          reply: ({ note, signal, hold }) =>
+            callReply(withUncachedTail(messages, note), signal, onTextDelta && (async (d) => { if (await hold()) await onTextDelta(d); })),
+        });
+        appendUncachedTail(messages, checked.note);
+        res = checked.result;
+      } else res = await callReply(messages, ctrl.signal, onTextDelta);
       mark?.('llm_response_ms');
       if (isStreaming) {
         // This hop's trailing partial (a final sentence with no boundary punct,
