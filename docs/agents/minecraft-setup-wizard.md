@@ -81,6 +81,28 @@ above, but the bot joins a Java world open to LAN from any of them. So:
 - Copy rule: say "another launcher", never a name, and only for Java
   Edition. Forge, NeoForge, Bedrock and other computers are not covered.
 
+## Start Minecraft and a lost Sei profile (T821)
+
+23 players finished the setup and then got "No Sei profile found" from Start.
+Likely, not proven on a real machine: the launcher was open during the setup.
+It reads its profile file at startup and later saves its own list over it.
+
+- **Start is not only offered after a scan.** The setup's last step offers it
+  from the setup result, and the launch panel stops scanning once it is ready.
+- **Start writes a lost entry back** (`src/main/seiProfileRepair.ts`), only on
+  a press, only for the version asked for, and only when the Fabric folder,
+  game folder and skin mod are all there. It adds that one entry. A changed
+  Sei entry, an unparseable file and a read-only file are left alone. Never
+  call it from the scan or at boot: a deleted profile would come back.
+- **An entry added while the launcher is open does not show in it.**
+  `launcherProcess.ts` remembers the launcher's process ids at the write. While
+  one of them still runs, Start answers `launcher_open` ("Close the Minecraft
+  Launcher, then press Start Minecraft again."); it asks once per launcher process, and the
+  next press opens the launcher as usual even if it still runs (a Mac keeps it
+  running after its window is closed). A launcher started later has read the entry.
+- **Ready is not the same as startable.** `anyMcInstallReady` counts a
+  CurseForge pack (the companion can join it, so Launch stays).
+  `startableMcVersion` decides Start Minecraft: official launcher only.
 
 ## LAN world detection (lanWatcher, 260624 / 261107)
 

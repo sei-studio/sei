@@ -319,7 +319,7 @@ function InstallingStep(): React.ReactElement {
       <div role="status" aria-live="polite">
         <p>
           {t(
-            "Downloading Fabric Loader and CustomSkinLoader. Don't close Minecraft if it's open.",
+            "Downloading Fabric Loader and CustomSkinLoader.",
           )}
         </p>
         <InstallProgressList

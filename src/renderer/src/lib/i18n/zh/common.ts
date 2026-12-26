@@ -49,6 +49,7 @@ export const ZH_COMMON: Record<string, string> = {
   'The Minecraft Launcher is already open. Pick "{profile}" next to Play, then press Play.':
     'Minecraft 启动器已经打开。请在「开始游戏」旁选择「{profile}」，然后点击「开始游戏」。',
   'No Sei profile found. Use Set up Sei profile first.': '没有找到 Sei 配置。请先点击「设置 Sei 配置」。',
+  'Close the Minecraft Launcher, then press Start Minecraft again.': '请关闭 Minecraft 启动器，然后再次点击「打开 Minecraft」。',
   'Could not open the Minecraft Launcher. Open it yourself, pick "{profile}" next to Play, and press Play.':
     '无法打开 Minecraft 启动器。请手动打开它，在「开始游戏」旁选择「{profile}」，然后点击「开始游戏」。',
   'Didn\'t see the launcher? Open the Minecraft Launcher, pick "{profile}" next to Play, and press Play.':

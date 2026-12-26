@@ -43,7 +43,7 @@ import { useDataStore } from '../../lib/stores/useDataStore';
 import { useWizardStore } from '../../lib/stores/useWizardStore';
 import { SearchingLine, type SetupStep, type StepSkin } from '../games/SetupStepper';
 import { trackSetupStep } from '../../lib/setupTelemetry';
-import { useMcSetupStore, selectReadyVersion } from './useMcSetupStore';
+import { useMcSetupStore, selectReadyVersion, selectStartVersion } from './useMcSetupStore';
 import { useFirewallHint, useStartMinecraft } from './useStartMinecraft';
 
 const POLL_MS = 10_000;
@@ -119,6 +119,8 @@ export function useMcSetupSteps(skin: StepSkin): McSetup {
   const firewallHint = useFirewallHint();
 
   const readyVersion = selectReadyVersion(installs, supportedVersions);
+  // A ready CurseForge pack starts from its own app, not from this button.
+  const startVersion = selectStartVersion(installs, supportedVersions);
   const found = installs == null ? null : installs.length > 0;
   // 261104: why the scan found no usable Java install, best first.
   const scanFound = installs == null ? null : mcScanFound(installs, extras);
@@ -249,9 +251,9 @@ export function useMcSetupSteps(skin: StepSkin): McSetup {
         ))}
         <span className={skin.sub}>{t('Your world needs a supported Minecraft Java version. Sei supports versions up to {latest}.', { latest: LATEST_SUPPORTED })}</span>
         {firewallHint ? <span className={skin.sub}>{firewallHint}</span> : null}
-        {installDone ? (
+        {startVersion ? (
           <div className={skin.actions}>
-            <Button kind="primary" disabled={launcher.busy} onClick={() => void launcher.start(readyVersion)}>
+            <Button kind="primary" disabled={launcher.busy} onClick={() => void launcher.start(startVersion)}>
               {t('Start Minecraft')}
             </Button>
           </div>

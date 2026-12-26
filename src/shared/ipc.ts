@@ -37,6 +37,7 @@ import type {
   UserPreferencesPatch,
 } from './characterSchema';
 import type { ErrorClass } from './errorClasses';
+import type { StartMissingPart } from './setupTelemetry';
 import type { OverlayPointerSample } from './overlayPointer';
 import type { UiLanguage } from './uiLanguage';
 import type { ChatgptSignInResult, ChatgptSignOutResult, ChatgptStatus } from './chatgptPlan';
@@ -1444,8 +1445,17 @@ export type MinecraftLauncherKind = 'mac' | 'windows' | 'windows-store';
  * launcher (lastUsed = now) and the launcher was opened. The player still
  * presses Play. `alreadyOpen`: the launcher was running, so it keeps its own
  * selection and the player has to pick the profile next to Play.
+ *
+ * `missing` / `restored` / `launcherAtSetup` (T821) are for analytics: which
+ * parts of the setup were gone at the press, whether the entry was written
+ * back, and whether the launcher was open when Sei added the entry (absent
+ * when that was not in this app session).
  */
-export type StartMinecraftResult =
+export type StartMinecraftResult = {
+  missing?: StartMissingPart[];
+  restored?: boolean;
+  launcherAtSetup?: boolean;
+} & (
   | {
       ok: true;
       profileName: string;
@@ -1455,11 +1465,18 @@ export type StartMinecraftResult =
     }
   | {
       ok: false;
-      /** no_profile: no Sei-ready profile. no_launcher / launch_failed: the profile is selected but the launcher did not open. */
-      reason: 'no_profile' | 'no_launcher' | 'launch_failed';
+      /**
+       * no_profile: no Sei-ready profile. no_launcher / launch_failed: the
+       * profile is selected but the launcher did not open. launcher_open: the
+       * launcher was open when the profile was added, so it does not list it
+       * until it is closed and opened again.
+       */
+      reason: 'no_profile' | 'no_launcher' | 'launch_failed' | 'launcher_open';
       profileName?: string;
       detail?: string;
-    };
+      alreadyOpen?: boolean;
+    }
+);
 
 /** Per-install install result returned from runWizardInstall. */
 export interface WizardInstallResult {

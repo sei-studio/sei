@@ -67,10 +67,11 @@ async function mockStores(opts: Opts): Promise<void> {
   vi.resetModules();
   vi.doMock('minecraft-protocol/src/version.js', () => ({ supportedVersions: SUPPORTED }));
   const setup = { installs: opts.installs, extras: opts.extras ?? null, scanning: false, dismissed: opts.dismissed ?? false, otherLauncher: opts.otherLauncher ?? false, scan: vi.fn(), hydrate: vi.fn(), dismiss: vi.fn(), setOtherLauncher: vi.fn() };
-  const { selectReadyVersion } = await import('./useMcSetupStore');
+  const { selectReadyVersion, selectStartVersion } = await import('./useMcSetupStore');
   vi.doMock('./useMcSetupStore', () => ({
     useMcSetupStore: Object.assign((selector: (s: typeof setup) => unknown) => selector(setup), { getState: () => setup }),
     selectReadyVersion,
+    selectStartVersion,
   }));
   vi.doMock('../../lib/stores/useWizardStore', () => ({
     useWizardStore: (selector: (s: { open: boolean; openWizard: () => void }) => unknown) => selector({ open: false, openWizard: vi.fn() }),
@@ -205,7 +206,7 @@ describe('useMcSetupSteps + McLaunchPanel', () => {
   // 260929 (R1b): with a Sei-ready install the world step and the panel offer
   // Start Minecraft; not before setup, and not once a world is open.
   it('Test 10: Start Minecraft appears once a Sei profile exists and no world is open', async () => {
-    const ready = { ...VANILLA, loader: 'fabric' as const, fabric_mc_versions: ['1.21.4'], csl_installed: true };
+    const ready = { ...VANILLA, loader: 'fabric' as const, fabric_mc_versions: ['1.21.4'], csl_installed: true, sei_ready_versions: ['1.21.4'] };
     const steps = await renderSteps({ installs: [ready] });
     expect(steps).toContain('data-step="world"');
     expect(steps).toContain('>Start Minecraft<');
@@ -215,6 +216,18 @@ describe('useMcSetupSteps + McLaunchPanel', () => {
     expect(await renderPanel({ installs: [ready], lanOpen: true, lanVersion: '1.21.4' })).not.toContain('Start Minecraft');
     expect(await renderPanel({ installs: [VANILLA] })).not.toContain('Start Minecraft');
     expect(await renderPanel({ installs: [VANILLA], dismissed: true })).not.toContain('Start Minecraft');
+  });
+
+  // T821: Start selects a profile in the official launcher, so a CurseForge
+  // pack alone never offers it. Launch must stay: the companion joins the pack.
+  it('Test 10b: a ready CurseForge pack offers Launch, not Start Minecraft', async () => {
+    const pack: McInstall = { ...VANILLA, id: 'c', kind: 'curseforge', label: 'Pack', loader: 'fabric', csl_installed: true, fabric_mc_versions: undefined };
+    for (const installs of [[pack], [VANILLA, pack]]) {
+      expect(await renderSteps({ installs })).not.toContain('Start Minecraft');
+      const panel = await renderPanel({ installs });
+      expect(panel).not.toContain('Start Minecraft');
+      expect(panel).toContain('>Launch<');
+    }
   });
 
   // 261104: why no Java install was found, and what Sei can do about it.
