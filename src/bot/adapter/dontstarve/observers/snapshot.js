@@ -164,7 +164,10 @@ export function createSnapshotComposer({
       lines.push(`equipped: ${eq.length ? eq.join(' ') : 'nothing'}`)
       const body = getBodyState() || {}
       const followEnt = self.follow != null ? state.ents.get(self.follow) : null
-      const followLabel = body.followLabel ?? (followEnt ? (followEnt.name ?? followEnt.prefab) : null)
+      // 0.3.8+ always reports the follow target, so none there means the body
+      // follows nobody (the player left the world), whatever was asked last.
+      const followLabel = self.keepsUp && self.follow == null ? null
+        : body.followLabel ?? (followEnt ? (followEnt.name ?? followEnt.prefab) : null)
       // A command outranks following in the body (seibrain.lua), so a player
       // who walks on while she works can be far away while this still names
       // them (261104 eval: 82m, with nothing in the prompt saying so).
@@ -173,7 +176,10 @@ export function createSnapshotComposer({
       const howFar = self.followDist != null ? `${Math.round(self.followDist)}m away` : `over ${PERCEPTION_RADIUS}m away`
       const followFar = self.keepingUp
         ? ` (${self.followDist != null ? `${Math.round(self.followDist)}m away` : 'walking off'}: they walked off, so your job is on hold while you catch up; it carries on once you are beside them)`
-        : !far ? ''
+        // T814: the body follows from the moment it spawns. Asked to "wait
+        // here", she said she would and never called unfollow, because
+        // nothing said her body would walk after them (0 of 5 stayed).
+        : !far ? (followLabel ? ' (your body walks after them whenever they move, also while you talk; unfollow makes you stay where you are)' : ' (you stay where you are when players walk off; follow makes you go with them again)')
           : self.keepsUp && !self.cmdFirst ? ` (${howFar}, out of sight)`
             : ` (${howFar}, out of sight: while another command runs you stay behind)`
       lines.push(`follow: ${followLabel ?? 'nobody'}${followFar} | fight back when hit: ${body.fight === false ? 'off' : 'on'}${self.target != null ? ` | fighting: ${state.ents.get(self.target)?.prefab ?? 'something'}` : ''}`)

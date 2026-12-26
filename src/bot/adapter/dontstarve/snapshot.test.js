@@ -25,7 +25,7 @@ describe('DST snapshot composer', () => {
     expect(text).toContain('IN THE DARK')
     expect(text).toContain('inventory (4): axe, log x4, berries x3, twigs x2')
     expect(text).toContain('equipped: hands=axe')
-    expect(text).toContain('follow: Steve | fight back when hit: on')
+    expect(text).toMatch(/follow: Steve \(your body walks after them whenever they move[^)]*\) \| fight back when hit: on/)
     expect(text).toMatch(/players: Steve #\d+ \(/)
     expect(text).toMatch(/threats: spider #\d+ \([\d.]+m, 100% hp\)/)
     expect(text).toMatch(/choppable: evergreen #\d+/)
@@ -126,6 +126,24 @@ describe('DST snapshot composer', () => {
     st3.apply(f3)
     const c3 = createSnapshotComposer({ state: st3, handles: createHandleRegistry(), getBodyState: () => ({ fight: true, followLabel: 'Steve' }) })
     expect(c3.next({})).not.toContain('out of sight')
+  })
+
+  it('T814: the follow line says what the body does when the player walks off, following or not', () => {
+    const mk = (self, followLabel) => {
+      const st = createObservationState()
+      const f = createFakeMod({ botPort: 1, token: 'x' }).frame(true)
+      Object.assign(f.self, self)
+      st.apply(f)
+      const text = createSnapshotComposer({ state: st, handles: createHandleRegistry(), getBodyState: () => ({ fight: true, followLabel }) }).next({})
+      return /follow: (.*?) \| fight back/.exec(text)[1]
+    }
+    expect(mk({ followd: 4, keepup: false }, 'Steve')).toBe('Steve (your body walks after them whenever they move, also while you talk; unfollow makes you stay where you are)')
+    const stay = mk({ follow: undefined, followd: undefined, keepup: false }, null)
+    expect(stay).toBe('nobody (you stay where you are when players walk off; follow makes you go with them again)')
+    // The one she followed left the world: the body follows nobody, whatever was asked last.
+    expect(mk({ follow: undefined, followd: undefined, keepup: false }, 'Steve')).toBe(stay)
+    // An older helper does not say whom it follows when it has no target: trust what was asked.
+    expect(mk({ follow: undefined }, 'Steve')).toMatch(/^Steve \(your body walks after them/)
   })
 })
 

@@ -74,6 +74,8 @@ describe('DST prompts', () => {
     expect(describeAction('give', true, true)).toMatch(/ghost can only take a telltale heart/)
     expect(describeAction('chop', true, true)).not.toMatch(/telltale/)
     expect(describeAction('goTo', true)).toBe(ACTION_DESCRIPTIONS.goTo)
+    // T814: following is on from the start, so waiting is the unfollow call.
+    expect(describeAction('unfollow', true, true, true, true)).toMatch(/goes with them on its own until you call this.*wait or stay.*Call follow to go with them again/)
   })
 
   it('words alert hints as information, not orders', () => {

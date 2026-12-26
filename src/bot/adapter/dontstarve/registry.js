@@ -61,6 +61,9 @@ export function gatherSource(prefab) {
   return GATHER_SOURCE[prefab] ?? null
 }
 
+/** What unfollow says to the model (the helper answers "stopped following"). */
+const UNFOLLOWED = 'you stay where you are now, also when the player walks off; call follow when it is time to go with them again'
+
 const Target = z.string().min(1).describe('an entity handle like "#4" from the snapshot, or a name like "evergreen"')
 
 /**
@@ -205,7 +208,8 @@ export function createDefaultRegistry({ link }) {
 
   registry.register('unfollow', z.object({}), async (_args, _bot, cfg) => {
     link.body.followLabel = null
-    return link.send({ kind: 'unfollow' }, execOpts(cfg))
+    const r = await link.send({ kind: 'unfollow' }, execOpts(cfg))
+    return r === 'stopped following' ? UNFOLLOWED : r
   })
 
   registry.register('gather', z.object({ item: z.string().min(1), count: z.number().int().min(1).max(40).default(4) }), async (args, _bot, cfg) => {
