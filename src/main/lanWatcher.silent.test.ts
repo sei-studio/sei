@@ -73,6 +73,9 @@ const mcWorld = (motd: string) =>
 const SHORT_PING_MS = 500;
 const WAITED = SHORT_PING_MS - 50;
 const QUICK = 200;
+/** Typed chat's shorter wait for a port owned by a non-Java process (261226). */
+const GRACE = 90;
+const NO_WAIT = 80;
 
 function watcher(rows: () => ListeningPort[], now?: () => number, pingMs: number | null = SHORT_PING_MS) {
   const states: LanState[] = [];
@@ -85,7 +88,15 @@ function watcher(rows: () => ListeningPort[], now?: () => number, pingMs: number
     platform: 'linux',
     ...(now ? { now } : {}),
   });
+  shown.set(w, states);
   return { w, states };
+}
+
+/** One typed message's check, and the state its prompt then reads. */
+const shown = new WeakMap<ReturnType<typeof watchLan>, LanState[]>();
+async function chat(w: ReturnType<typeof watchLan>): Promise<LanState> {
+  await w.checkForChat();
+  return shown.get(w)!.at(-1)!;
 }
 
 async function timed<T>(fn: () => Promise<T>): Promise<{ v: T; ms: number }> {
@@ -112,7 +123,7 @@ describe('typed-chat LAN pass and silent listeners (261213)', () => {
     try {
       const before = await timed(() => w.checkNow()); // first sight: waited out, as before
       const plain = await timed(() => w.checkNow()); // the summon click's pass: unchanged
-      const fast = await timed(() => w.checkNow({ skipKnownSilent: true }));
+      const fast = await timed(() => chat(w));
       console.log(`[lan pass] silent listener, no world: full ${before.ms}ms / ${plain.ms}ms, chat pass ${fast.ms}ms`);
       expect(before.v.kind).toBe('closed');
       expect(plain.v.kind).toBe('closed');
@@ -135,7 +146,7 @@ describe('typed-chat LAN pass and silent listeners (261213)', () => {
       // "Open to LAN" clicked: a new Java-owned port appears in the socket table.
       const world = await mcWorld('New World');
       rows.push({ port: world, pid: 17240, command: 'javaw.exe' });
-      const fast = await timed(() => w.checkNow({ skipKnownSilent: true }));
+      const fast = await timed(() => chat(w));
       expect(fast.v).toMatchObject({ kind: 'open', port: world, motd: 'New World' });
       expect(states.at(-1)).toMatchObject({ kind: 'open', port: world });
       expect(fast.ms).toBeLessThan(QUICK);
@@ -152,42 +163,45 @@ describe('typed-chat LAN pass and silent listeners (261213)', () => {
       await prime(w);
       const world = await mcWorld('Custom Server');
       rows.push({ port: world, pid: 3000, command: 'server.exe' });
-      expect(await w.checkNow({ skipKnownSilent: true })).toMatchObject({ kind: 'open', port: world });
+      expect(await chat(w)).toMatchObject({ kind: 'open', port: world });
     } finally {
       w.stop();
     }
   });
 
-  it('a silent JAVA port (a lagging world) is always waited for', async () => {
+  it.each([
+    ['a Java port (it could be a lagging world)', 'javaw.exe'],
+    ['an unnamed owner (tasklist broken)', ''],
+  ])('%s is waited for until it has been silent for 8 s', async (_n, command) => {
     const silent = await silentListener();
-    const { w } = watcher(() => [{ port: silent, pid: 17240, command: 'javaw.exe' }]);
+    let clock = 1_000_000;
+    const { w } = watcher(() => [{ port: silent, pid: 17240, command }], () => clock);
     try {
       await prime(w);
-      const fast = await timed(() => w.checkNow({ skipKnownSilent: true }));
-      expect(fast.v.kind).toBe('closed');
-      expect(fast.ms).toBeGreaterThanOrEqual(WAITED);
+      clock += 7_000;
+      expect((await timed(() => chat(w))).ms).toBeGreaterThanOrEqual(WAITED);
+      clock += 1_500;
+      expect((await timed(() => chat(w))).ms).toBeLessThan(QUICK);
     } finally {
       w.stop();
     }
   });
 
-  it('an unnamed owner (tasklist broken) or a pid-less row is always waited for', async () => {
-    const a = await silentListener();
+  it('a pid-less row is always waited for', async () => {
     const b = await silentListener();
-    const { w } = watcher(() => [
-      { port: a, pid: 1196, command: '' },
-      { port: b, pid: null, command: 'svchost.exe' },
-    ]);
+    let clock = 1_000_000;
+    const { w } = watcher(() => [{ port: b, pid: null, command: 'svchost.exe' }], () => clock);
     try {
       await prime(w);
-      const fast = await timed(() => w.checkNow({ skipKnownSilent: true }));
+      clock += 9_000;
+      const fast = await timed(() => chat(w));
       expect(fast.ms).toBeGreaterThanOrEqual(WAITED);
     } finally {
       w.stop();
     }
   });
 
-  it('one timeout is not enough, and the memory expires', async () => {
+  it('one timeout is not enough, and the memory expires: a short wait then, not the full timeout', async () => {
     const silent = await silentListener();
     let clock = 1_000_000;
     let listed = false; // hide the port from the watcher's own first poll
@@ -195,13 +209,15 @@ describe('typed-chat LAN pass and silent listeners (261213)', () => {
     listed = true;
     try {
       await w.checkNow(); // one timeout
-      expect((await timed(() => w.checkNow({ skipKnownSilent: true }))).ms).toBeGreaterThanOrEqual(WAITED);
-      // That pass timed out on it too: two in a row, known silent.
-      const fast = await timed(() => w.checkNow({ skipKnownSilent: true }));
+      const once = await timed(() => chat(w));
+      expect(once.ms).toBeGreaterThanOrEqual(GRACE);
+      expect(once.ms).toBeLessThan(WAITED);
+      await w.checkNow(); // two in a row: known silent
+      const fast = await timed(() => chat(w));
       expect(fast.v.kind).toBe('closed');
-      expect(fast.ms).toBeLessThan(QUICK);
+      expect(fast.ms).toBeLessThan(NO_WAIT);
       clock += 10_001; // nothing re-confirmed it within the TTL
-      expect((await timed(() => w.checkNow({ skipKnownSilent: true }))).ms).toBeGreaterThanOrEqual(WAITED);
+      expect((await timed(() => chat(w))).ms).toBeGreaterThanOrEqual(GRACE);
     } finally {
       w.stop();
     }
@@ -222,7 +238,7 @@ describe('typed-chat LAN pass and silent listeners (261213)', () => {
       expect((await w.checkNow()).kind).toBe('open');
       answer = false;
       await prime(w);
-      const fast = await timed(() => w.checkNow({ skipKnownSilent: true }));
+      const fast = await timed(() => chat(w));
       expect(fast.ms).toBeGreaterThanOrEqual(WAITED);
     } finally {
       w.stop();
@@ -232,7 +248,7 @@ describe('typed-chat LAN pass and silent listeners (261213)', () => {
   it('no listener at all: closed at once', async () => {
     const { w } = watcher(() => []);
     try {
-      const fast = await timed(() => w.checkNow({ skipKnownSilent: true }));
+      const fast = await timed(() => chat(w));
       expect(fast.v.kind).toBe('closed');
       expect(fast.ms).toBeLessThan(100);
     } finally {

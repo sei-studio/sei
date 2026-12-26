@@ -100,10 +100,20 @@ Silent listeners (261213, O5 chat latency): a listener that accepts the
 connection and then never answers (common on Windows) holds a no-world pass
 for the whole 700 ms ping timeout. The watcher remembers them per pid:port
 (two timeouts in a row, the last within 10 s, never answered as Minecraft,
-owner named as a non-Java process, no fallback hint), and
-`checkNow({ skipKnownSilent: true })` still pings them but stops waiting
-once every other candidate in the tier has failed. Only the typed-chat /
-first-greeting pass (`refreshLanState`) uses it; the summon click
-(`lan:check-now`), the supervisor's world wait and the 2s poll wait for
-every port as before. Java ports, unnamed owners and pid-less rows are
-never skipped, so a lagging world is not missed.
+owner named as a non-Java process, no fallback hint; since 261226 a Java,
+hinted or unnamed port also counts once it has been silent for 8 s), and
+`checkForChat` still pings them but stops waiting once every other candidate
+in the tier has failed. Only the typed-chat / first-greeting pass
+(`refreshLanState`) uses it; the summon click (`lan:check-now`), the
+supervisor's world wait and the 2s poll wait for every port as before. A port
+that ever answered as Minecraft and a pid-less row are never skipped, so a
+lagging world is not missed.
+
+`checkForChat` also (261226, T810): a port owned by a named non-Java process
+that never answered gets 100 ms, not 700; and past 150 ms the message goes on
+without the pass when Windows' process list (`winLanFallback.noJava`, at most
+13 s old) has no Java process, so a slow netstat does not hold it. With a Java
+process running, or on macOS, the listing is always waited for: a world may
+have just opened. The process list is not refreshed once netstat has found a
+world in this app session, so there the listing is waited for too.
+`reply_latency` says why a check was slow (`lan_check_reason`).

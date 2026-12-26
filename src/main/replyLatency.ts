@@ -95,6 +95,7 @@
  */
 import { z } from 'zod';
 import { loadAnalytics } from './lazyAnalytics';
+import type { LanWait } from './lanWatcher';
 import { SPOKEN_REPLY_PATHS, SPOKEN_TURN_IN_FLIGHT, STT_PROVIDERS, STT_UPLOAD_FORMATS } from '../shared/ipc';
 
 export const REPLY_LATENCY_EVENT = 'reply_latency';
@@ -264,6 +265,8 @@ export interface ReplyLatencySample {
    * (CHAT_PHASE_KEYS) or a bot-timed turn (BOT_PHASE_KEYS).
    */
   phases?: VoicePhases | ChatPhases | BotPhases;
+  /** 261226 (T810), app-path chat only: why the world check took its time (lanWatcher.ts LAN_WAITS). */
+  lanWait?: LanWait;
   /** Voice only (261215): VOICE_COUNT_KEYS. */
   counts?: VoiceCounts;
   /** Bot-timed turns only: what the brain was doing when the line came in. */
@@ -368,6 +371,7 @@ export function replyLatencyProps(s: ReplyLatencySample): Record<string, string 
       if (typeof v === 'number' && Number.isFinite(v) && v >= 0) props[k] = clampMs(v);
     }
   }
+  if (s.surface === 'chat' && s.path === 'app' && s.lanWait) props.lan_check_reason = s.lanWait;
   if (s.surface === 'voice' && s.counts) {
     const counts = s.counts as Record<string, number | undefined>;
     for (const k of VOICE_COUNT_KEYS) {
@@ -600,6 +604,8 @@ export interface ChatReplyClock {
    * player saw.
    */
   mark(key: ChatPhaseKey, at?: number): void;
+  /** Why the turn's world check took its time (261226, T810). */
+  lanWait(why: LanWait): void;
   /** The turn ended: the send's result or rejection. */
   settle(result: { replies: unknown[]; routed?: boolean } | null, err?: unknown): void;
 }
@@ -619,6 +625,7 @@ export function startChatReplyClock(opts: {
   const record = opts.record ?? ((s: ReplyLatencySample) => recordReplyLatency(s));
   let done = false;
   const phases: ChatPhases = {};
+  let lanWait: LanWait | undefined;
   const finish = (outcome: ReplyOutcome): void => {
     if (done) return;
     done = true;
@@ -629,6 +636,7 @@ export function startChatReplyClock(opts: {
       ms: now() - opts.startedAt,
       outcome,
       ...(Object.keys(phases).length ? { phases: { ...phases } } : {}),
+      ...(lanWait ? { lanWait } : {}),
     });
   };
   return {
@@ -641,6 +649,9 @@ export function startChatReplyClock(opts: {
       }
       const t = at ?? now();
       if (Number.isFinite(t)) phases[key] = Math.max(0, t - opts.startedAt);
+    },
+    lanWait: (why) => {
+      lanWait = why;
     },
     settle: (result, err) => {
       if (done) return;
