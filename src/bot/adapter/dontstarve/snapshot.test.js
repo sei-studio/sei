@@ -145,6 +145,36 @@ describe('DST snapshot composer', () => {
     // An older helper does not say whom it follows when it has no target: trust what was asked.
     expect(mk({ follow: undefined }, 'Steve')).toMatch(/^Steve \(your body walks after them/)
   })
+
+  it('T814: once they are apart, the follow line says which of the two walked away', () => {
+    const LEADER = 2001
+    // Each frame: where she and the player are. The player is only listed within 24.
+    const line = (frames, self = {}) => {
+      const st = createObservationState()
+      const mod = createFakeMod({ botPort: 1, token: 'x' })
+      for (const [x, lx] of frames) {
+        const f = mod.frame(true)
+        const d = Math.abs(lx - x)
+        Object.assign(f.self, { x, z: 0, follow: LEADER, followd: d, keepup: false }, self)
+        f.ents = d <= 24 ? [{ g: LEADER, p: 'wendy', n: 'Steve', x: lx - x, z: 0, f: ['player'] }] : []
+        st.apply(f)
+      }
+      const text = createSnapshotComposer({ state: st, handles: createHandleRegistry(), getBodyState: () => ({ fight: true, followLabel: 'Steve' }) }).next({})
+      return /follow: (.*?) \| fight back/.exec(text)[1]
+    }
+    // She went off on a job; the player has not moved (seen, then out of sight).
+    expect(line([[0, 4], [-10, 4], [-15, 4]])).toMatch(/^Steve \(19m away: you walked away from them, and they are still about where you left them; your body walks after them/)
+    expect(line([[0, 4], [-20, 4], [-45, 4]])).toBe('Steve (49m away, out of sight: you walked away from them, and they are still about where you left them)')
+    expect(line([[0, 4], [-45, 4]], { cmdfirst: true })).toBe('Steve (49m away, out of sight: you walked away from them, and they are still about where you left them; while another command runs you stay behind)')
+    // The player walked off and she did not.
+    expect(line([[0, 4], [0, 34]])).toBe('Steve (34m away, out of sight: they walked away, you stayed about where you were)')
+    // Both walked: neither is blamed.
+    expect(line([[0, 4], [20, 50]])).toBe('Steve (30m away, out of sight)')
+    // Back together, then apart again: only the last parting counts.
+    expect(line([[0, 4], [-45, 4], [2, 4], [2, 40]])).toMatch(/they walked away/)
+    // Never seen together (Play pressed far from the player): no claim.
+    expect(line([[0, 40]])).toBe('Steve (40m away, out of sight)')
+  })
 })
 
 describe('DST snapshot: backpack, full bag, stations (helper 0.3.5)', () => {

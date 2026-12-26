@@ -18,6 +18,8 @@ export const HEARTBEAT_LOSS_MS = 10_000
 export const CMD_RESULT_TIMEOUT_MS = 95_000
 /** Perception radius the mod scans (mirrors perception.lua RADIUS). */
 export const PERCEPTION_RADIUS = 24
+/** This close to the player she follows counts as being with them (they are 4 apart when she follows). */
+const TOGETHER_DIST = 6
 
 /** Event kinds the mod POSTs to /event. */
 export const EVENT_KINDS = Object.freeze([
@@ -56,6 +58,7 @@ export function createObservationState() {
     //           activity?, activityTarget?, hold?, hungerPct?, sanityPct? }
     ents: new Map(),
     truncated: false,
+    together: null, // where she and the player she follows stood when last side by side
   }
 
   function normalizeItem(raw) {
@@ -180,7 +183,37 @@ export function createObservationState() {
     state.hasFull = state.hasFull || full
     state.lastAt = now
     state.truncated = frame.truncated === true
+    trackTogether()
     return true
+  }
+
+  /** Remember where both stood when she was last beside the player she follows. */
+  function trackTogether() {
+    const { self, together } = state
+    if (self.follow == null || self.followDist == null) { state.together = null; return }
+    const leader = state.ents.get(self.follow)
+    if (self.followDist <= TOGETHER_DIST && leader) {
+      state.together = { follow: self.follow, x: self.x, z: self.z, lx: leader.x, lz: leader.z }
+    } else if (together && together.follow !== self.follow) {
+      state.together = null
+    }
+  }
+
+  /**
+   * How far she and the player she follows have each moved since they were
+   * last side by side (T814: "you wandered off" when only she had walked).
+   * Out of sight the player's position is not reported, so theirs is then
+   * the least they can have moved given the distance between the two.
+   * @returns {{you: number, they: number} | null}
+   */
+  function movedApart() {
+    const { self, together: t } = state
+    if (!self || !t || self.follow !== t.follow || self.followDist == null) return null
+    const leader = state.ents.get(self.follow)
+    return {
+      you: Math.hypot(self.x - t.x, self.z - t.z),
+      they: leader ? Math.hypot(leader.x - t.lx, leader.z - t.lz) : Math.abs(self.followDist - Math.hypot(self.x - t.lx, self.z - t.lz)),
+    }
   }
 
   /** Distance from the body to an entity (XZ plane). */
@@ -229,11 +262,12 @@ export function createObservationState() {
     get world() { return state.world },
     get ents() { return state.ents },
     get truncated() { return state.truncated },
-    apply, distTo, nearby, findInventory, carried,
+    apply, distTo, nearby, movedApart, findInventory, carried,
     reset() {
       state.ents.clear()
       state.self = null
       state.world = null
+      state.together = null
       state.hasFull = false
       state.seq = 0
     },
