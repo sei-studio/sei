@@ -89,7 +89,8 @@ describe('registerStardew', () => {
     expect(GAME_SETTINGS_SECTIONS.map((s) => s.game)).toContain('stardew');
     const { summonFlows } = await import('../../lib/summonFlow');
     expect(summonFlows.stardew.attempt).toBeDefined();
-  });
+    // The first import pulls in most of the renderer: 5 s is too short on a busy machine.
+  }, 30_000);
 
   it('the summon flow parks the attempt behind the setup modal when the mod is not installed', async () => {
     (globalThis as unknown as { window: { sei: { stardewInstallState: unknown } } }).window.sei.stardewInstallState = vi.fn(async () => installState({ modInstalled: false, ready: false }));
