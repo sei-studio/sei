@@ -142,6 +142,9 @@ describe('DST snapshot composer', () => {
     expect(stay).toBe('nobody (you stay where you are when players walk off; follow makes you go with them again)')
     // The one she followed left the world: the body follows nobody, whatever was asked last.
     expect(mk({ follow: undefined, followd: undefined, keepup: false }, 'Steve')).toBe(stay)
+    // On a job the body does not simply walk after them (review of T814).
+    expect(mk({ followd: 4, keepup: false, cmd: 'c1', cmdfirst: true }, 'Steve')).toBe('Steve (while your job runs you stay with it, and after it your body walks after them; unfollow makes you stay where you are)')
+    expect(mk({ followd: 4, keepup: false, cmd: 'c1', cmdfirst: false }, 'Steve')).toBe('Steve (when they walk off, your body leaves the job and goes with them; unfollow makes you stay where you are)')
     // An older helper does not say whom it follows when it has no target: trust what was asked.
     expect(mk({ follow: undefined }, 'Steve')).toMatch(/^Steve \(your body walks after them/)
   })
@@ -164,14 +167,17 @@ describe('DST snapshot composer', () => {
     }
     // She went off on a job; the player has not moved (seen, then out of sight).
     expect(line([[0, 4], [-10, 4], [-15, 4]])).toMatch(/^Steve \(19m away: you walked away from them, and they are still about where you left them; your body walks after them/)
-    expect(line([[0, 4], [-20, 4], [-45, 4]])).toBe('Steve (49m away, out of sight: you walked away from them, and they are still about where you left them)')
-    expect(line([[0, 4], [-45, 4]], { cmdfirst: true })).toBe('Steve (49m away, out of sight: you walked away from them, and they are still about where you left them; while another command runs you stay behind)')
+    expect(line([[0, 4], [-20, 4], [-45, 4]])).toBe('Steve (49m away, out of sight: you have come 45m from where you two were last together)')
+    expect(line([[0, 4], [-45, 4]], { cmdfirst: true })).toBe('Steve (49m away, out of sight: you have come 45m from where you two were last together; while another command runs you stay behind)')
     // The player walked off and she did not.
-    expect(line([[0, 4], [0, 34]])).toBe('Steve (34m away, out of sight: they walked away, you stayed about where you were)')
-    // Both walked: neither is blamed.
-    expect(line([[0, 4], [20, 50]])).toBe('Steve (30m away, out of sight)')
+    expect(line([[0, 4], [0, 20]])).toMatch(/^Steve \(20m away: they walked away, you stayed about where you were; /)
+    expect(line([[0, 4], [0, 34]])).toBe('Steve (34m away, out of sight: you are still about where you two were last together)')
+    // Both walked: neither is blamed, in sight or out of it (review of T814:
+    // 45 one way and 44 another read as "they are still where you left them").
+    expect(line([[0, 4], [-9, 13]])).toMatch(/^Steve \(your body walks/)
+    expect(line([[0, 4], [20, 50]])).toBe('Steve (30m away, out of sight: you have come 20m from where you two were last together)')
     // Back together, then apart again: only the last parting counts.
-    expect(line([[0, 4], [-45, 4], [2, 4], [2, 40]])).toMatch(/they walked away/)
+    expect(line([[0, 4], [-45, 4], [2, 4], [2, 40]])).toMatch(/you are still about where you two were last together/)
     // Never seen together (Play pressed far from the player): no claim.
     expect(line([[0, 40]])).toBe('Steve (40m away, out of sight)')
   })

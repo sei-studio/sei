@@ -202,9 +202,8 @@ export function createObservationState() {
   /**
    * How far she and the player she follows have each moved since they were
    * last side by side (T814: "you wandered off" when only she had walked).
-   * Out of sight the player's position is not reported, so theirs is then
-   * the least they can have moved given the distance between the two.
-   * @returns {{you: number, they: number} | null}
+   * Out of sight the player's position is not reported, and `they` is null.
+   * @returns {{you: number, they: number | null} | null}
    */
   function movedApart() {
     const { self, together: t } = state
@@ -212,7 +211,7 @@ export function createObservationState() {
     const leader = state.ents.get(self.follow)
     return {
       you: Math.hypot(self.x - t.x, self.z - t.z),
-      they: leader ? Math.hypot(leader.x - t.lx, leader.z - t.lz) : Math.abs(self.followDist - Math.hypot(self.x - t.lx, self.z - t.lz)),
+      they: leader ? Math.hypot(leader.x - t.lx, leader.z - t.lz) : null,
     }
   }
 

@@ -141,14 +141,20 @@ export const ACTION_DESCRIPTIONS_KEEPUP = {
   flee: 'Get away from nearby hostiles for a few seconds. Your body runs to the player you follow when they are close and the monster is not between you, and away from the monster otherwise; the result says which. Do not goTo during the flee, it pulls against it. Some monsters (hounds) run faster than you, so running does not lose them.',
 }
 
+/** Helper 0.3.9+ (modVersion.js STAND_MIN_MOD): beside the player, flee can mean a stand. */
+export const FLEE_STAND = 'Get away from nearby hostiles for a few seconds. Your body runs to the player you follow when they are close and the monster is not between you, and away from the monster otherwise. Some monsters (hounds) run faster than you, so running does not lose them: beside the player, with only one or two monsters on you, your body stays and fights the fast one there. The result says what it does. Do not goTo during the flee, it pulls against it.'
+
 /**
  * @param {string} name
  * @param {boolean} [hasCaps]  does the connected helper run mod 0.3.0+?
  * @param {boolean} [ghostRevive]  does it run 0.3.4+ (a give revives a ghost)?
  * @param {boolean} [stations]  does it run 0.3.5+ (see ACTION_DESCRIPTIONS_STATIONS)?
+ * @param {boolean} [keepUp]  does it run 0.3.8+ (see ACTION_DESCRIPTIONS_KEEPUP)?
+ * @param {boolean} [stand]  does it run 0.3.9+ (see FLEE_STAND)?
  */
-export function describeAction(name, hasCaps = false, ghostRevive = false, stations = false, keepUp = false) {
-  const text = (keepUp && ACTION_DESCRIPTIONS_KEEPUP[name])
+export function describeAction(name, hasCaps = false, ghostRevive = false, stations = false, keepUp = false, stand = false) {
+  const text = (stand && name === 'flee' && FLEE_STAND)
+    || (keepUp && ACTION_DESCRIPTIONS_KEEPUP[name])
     || (stations && ACTION_DESCRIPTIONS_STATIONS[name])
     || ((hasCaps ? ACTION_DESCRIPTIONS_CAPS : ACTION_DESCRIPTIONS)[name] ?? '')
   return name === 'give' && text && ghostRevive ? text + GIVE_GHOST_NOTE : text
@@ -211,7 +217,7 @@ export const DARK_HIT_ADDENDUM = 'Interrupted: the darkness hit you ({hp}). That
 // proposed to leave): she looked for grass where hardly any grows, because
 // no text said that the surface has it or that the way up is close. Only
 // for a body in the caves with no light and not enough for a torch.
-export const CAVES_GO_UP = 'Grass is hard to find down here and easy to find up on the surface. The way out is the stairs back up, and your body goes up with {player} when they take them. So if neither of you has a light, suggest going back up together to make torches first.'
+export const CAVES_GO_UP = 'There is usually plenty of grass and twigs for torches up on the surface, and the way out is the stairs back up. While you follow {player}, your body goes up with them when they take the stairs. So if neither of you has a light, suggest going back up together to make torches first.'
 
 /** The torch sentence of DARK_HIT_ADDENDUM, from what she carries. */
 export function darkHitNeed(need, caps) {
