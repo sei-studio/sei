@@ -377,14 +377,44 @@ export function resolvePrefs(
   return { profile, cloudIsNewer, hasCompleted: localDone || cloudDone };
 }
 
-/** Trim a paragraph down to its first `maxSentences` sentences / `maxChars`. */
-function condense(text: string, maxSentences: number, maxChars: number): string {
-  const clean = String(text ?? '').replace(/\s+/g, ' ').trim();
-  if (!clean) return '';
-  const sentences = clean.match(/[^.!?]+[.!?]+/g) ?? [clean];
-  let out = sentences.slice(0, maxSentences).join(' ').trim();
-  if (out.length > maxChars) out = out.slice(0, maxChars).trimEnd() + '…';
-  return out;
+/**
+ * Longest backstory folded into the persona source (T806, 261226). The sheet
+ * prompt asks for 150-300 words (up to about 2,000 characters), so a normal
+ * backstory passes whole; this only bounds a runaway one.
+ */
+const BACKSTORY_MAX = 2400;
+/** Clip lengths for the appearance summary's two prose fields. */
+const APPEARANCE_OVERALL_MAX = 240;
+const APPEARANCE_OUTFIT_MAX = 280;
+
+/** Terminal punctuation plus any closing quote/bracket, at a real text gap. */
+const SENTENCE_END = /[.!?]+["'”’)\]]*(?=\s|$)/g;
+
+function sentenceEnds(text: string): number[] {
+  return [...text.matchAll(SENTENCE_END)].map((m) => m.index + m[0].length);
+}
+
+/**
+ * Collapse whitespace and trim a paragraph to its first `maxSentences`
+ * sentences / `maxChars`. Text that fits comes back whole. Text that does not
+ * ends on a sentence when that keeps at least two thirds of `maxChars`, else
+ * after a whole word with an ellipsis. Only text without spaces (Chinese, one
+ * huge token) is cut at the raw length. Exported for unit tests.
+ */
+export function condense(text: string, maxSentences: number, maxChars: number): string {
+  let out = String(text ?? '').replace(/\s+/g, ' ').trim();
+  const ends = sentenceEnds(out);
+  if (ends.length > maxSentences) out = out.slice(0, ends[maxSentences - 1]);
+  if (out.length <= maxChars) return out;
+
+  const minKeep = Math.floor((maxChars * 2) / 3);
+  const lastEnd = sentenceEnds(out).filter((end) => end <= maxChars).pop() ?? 0;
+  if (lastEnd >= minKeep) return out.slice(0, lastEnd);
+  // One character is left for the ellipsis.
+  const lastSpace = out.lastIndexOf(' ', maxChars - 1);
+  const head = lastSpace >= minKeep ? out.slice(0, lastSpace) : out.slice(0, maxChars - 1);
+  // Drop dangling punctuation, and half of a split emoji.
+  return head.replace(/[\s,;:\uD800-\uDBFF]+$/, '') + '…';
 }
 
 type Sheet = {
@@ -440,8 +470,8 @@ function buildAppearanceSummary(appearance: Record<string, unknown> | null | und
     Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0) : [];
   const sentence = (s: string): string => (s === '' || /[.…]$/.test(s) ? s : `${s}.`);
 
-  const overall = condense(str(a.overall), 1, 160);
-  const outfit = condense(str(a.outfit), 2, 280);
+  const overall = condense(str(a.overall), 1, APPEARANCE_OVERALL_MAX);
+  const outfit = condense(str(a.outfit), 2, APPEARANCE_OUTFIT_MAX);
   const hair = str(a.hair);
   const eyes = str(a.eyes);
   const heightBuild = [str(a.height), str(a.build)].filter(Boolean).join(', ');
@@ -463,7 +493,7 @@ function buildAppearanceSummary(appearance: Record<string, unknown> | null | und
 /**
  * Compose the persona `source` blurb the expander consumes — a compact readable
  * paragraph (NOT raw JSON) covering identity, personality, voice, appearance
- * (incl. outfit), and a condensed backstory.
+ * (incl. outfit), and the whole backstory (bounded by BACKSTORY_MAX).
  */
 export function buildPersonaBlurb(sheet: Sheet): string {
   const p = sheet.personality;
@@ -471,6 +501,7 @@ export function buildPersonaBlurb(sheet: Sheet): string {
   const species = sheet.species_detail || sheet.background;
   const appearanceSummary = buildAppearanceSummary(sheet.appearance);
   const playerDynamic = String(sheet.player_dynamic ?? '').trim();
+  const backstory = condense(sheet.backstory, Infinity, BACKSTORY_MAX);
   const lines = [
     `${sheet.name}, ${species}, age ${ageBit}.`,
     `Tone: ${sheet.personality.tone}`,
@@ -486,7 +517,8 @@ export function buildPersonaBlurb(sheet: Sheet): string {
       ? ['Texting style: ends every sentence with a period, flat and deliberate, even in relaxed chat.']
       : []),
     ...(appearanceSummary ? [`Appearance: ${appearanceSummary}`] : []),
-    `Backstory: ${condense(sheet.backstory, 4, 600)}`,
+    // Whole on purpose (T806): the end of a backstory is often who they are now.
+    ...(backstory ? [`Backstory: ${backstory}`] : []),
   ];
   return lines.join('\n');
 }
@@ -1481,7 +1513,7 @@ export function buildRegenPortraitPrompt(
     }
   }
   const clip = (v: unknown): string =>
-    typeof v === 'string' ? condense(v.replace(/\s+/g, ' ').trim(), 6, REGEN_FALLBACK_TEXT_MAX) : '';
+    typeof v === 'string' ? condense(v, 6, REGEN_FALLBACK_TEXT_MAX) : '';
   const description = clip(character.description);
   // The expanded persona is the LLM-facing prompt (long, rule-heavy); the
   // user's own source blurb describes the character far better per token.

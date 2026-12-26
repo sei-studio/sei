@@ -354,6 +354,13 @@ describe('buildRegenPortraitPrompt', () => {
     expect(r!.prompt).toContain('ink-stained fingers');
     expect(r!.prompt).toContain('One character, medium shot from the waist up.');
   });
+  it('clips a long hand-written persona on a sentence, or else after a whole word', () => {
+    const promptFor = (source: string): string =>
+      buildRegenPortraitPrompt(makeChar({ description: null, persona: { source, expanded: '' } }))!.prompt;
+    const sentence = 'Keeps bees on the harbour roof and names every queen after a storm that has not happened yet this year. ';
+    expect(promptFor(sentence.repeat(6) + sentence)).toContain('not happened yet this year. One character');
+    expect(promptFor(`Keeps${' harbour'.repeat(100)}`)).toMatch(/ harbour…\. One character/);
+  });
   it('returns null when there is nothing to describe', () => {
     expect(buildRegenPortraitPrompt(makeChar({ name: ' ', description: null, persona: { source: '', expanded: '' } }))).toBeNull();
   });

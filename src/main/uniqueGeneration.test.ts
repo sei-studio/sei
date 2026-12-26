@@ -20,6 +20,7 @@ import {
   resolveDynamic,
   mergePrefsPatch,
   buildPersonaBlurb,
+  condense,
   buildDescription,
   computeCropWindow,
   estimateCharacterBBox,
@@ -352,6 +353,51 @@ describe('buildPersonaBlurb / buildDescription', () => {
     expect(blurb.indexOf('Appearance:')).toBeLessThan(blurb.indexOf('Backstory:'));
   });
 
+  // T806: the backstory used to be cut at 4 sentences / 600 characters.
+  const backstoryOf = (sheet: Parameters<typeof buildPersonaBlurb>[0]): string | undefined =>
+    /^Backstory: (.*)$/m.exec(buildPersonaBlurb(sheet))?.[1];
+  const FILLER = 'Every autumn the ferry brought one more stranger who needed a bed and a story. ';
+
+  it('carries a long backstory whole, including its last sentence', () => {
+    const ending = 'These days Mirelle runs the lamp shop by the old bridge.';
+    const backstory = FILLER.repeat(16) + ending;
+    expect(backstory.length).toBeGreaterThan(1200);
+    expect(backstoryOf({ ...SAMPLE_SHEET, backstory })).toBe(backstory);
+  });
+
+  it('leaves a short backstory unchanged and flattens paragraphs onto one line', () => {
+    expect(backstoryOf(SAMPLE_SHEET)).toBe(SAMPLE_SHEET.backstory);
+    expect(backstoryOf({ ...SAMPLE_SHEET, backstory: 'She left home.\n\nShe never looked back.' })).toBe(
+      'She left home. She never looked back.',
+    );
+  });
+
+  it('ends a runaway backstory on a sentence within the safety cap', () => {
+    const out = backstoryOf({ ...SAMPLE_SHEET, backstory: FILLER.repeat(60) })!;
+    expect(out.length).toBeLessThanOrEqual(2400);
+    expect(out.length).toBeGreaterThan(2400 - FILLER.length - 1);
+    expect(out.endsWith('a bed and a story.')).toBe(true);
+  });
+
+  it('omits the Backstory line when the sheet has none', () => {
+    for (const backstory of ['', '   ', undefined, null]) {
+      const blurb = buildPersonaBlurb({ ...SAMPLE_SHEET, backstory: backstory as unknown as string });
+      expect(blurb).not.toContain('Backstory');
+      expect(blurb).not.toMatch(/undefined|null/);
+      expect(blurb).toContain('Voice: speaks in short, vivid images');
+    }
+  });
+
+  it('never cuts the appearance clips inside a word', () => {
+    const overall = 'A broad-shouldered courier who ' + 'rides hard downhill and '.repeat(20) + 'laughs';
+    const outfit = 'A canvas jacket with ' + 'mismatched brass buttons and '.repeat(20) + 'patches';
+    const blurb = buildPersonaBlurb({ ...SAMPLE_SHEET, appearance: { overall, outfit } });
+    const m = /Appearance: (.*)… Wears: (.*)…$/m.exec(blurb)!;
+    for (const [clip, full] of [[m[1], overall], [m[2], outfit]] as const) {
+      expect(full.startsWith(`${clip} `)).toBe(true);
+    }
+  });
+
   it('is a one-sentence identity summary that never leaks the backstory', () => {
     const desc = buildDescription(SAMPLE_SHEET);
     // species_detail is trimmed to its leading noun phrase ("wood elf", not
@@ -540,5 +586,36 @@ describe('estimateCharacterBBox (focus-energy detector)', () => {
     // Checkerboard everywhere → peak energy ≈ median energy → separation gate.
     const g = raster((x, y) => ((x + y) % 2 === 0 ? 40 : 210));
     expect(estimateCharacterBBox(g, w, h, 1)).toBeNull();
+  });
+});
+
+describe('condense', () => {
+  it('returns text that fits unchanged, with single spaces between sentences', () => {
+    expect(condense('One.  Two!\nThree?', 5, 100)).toBe('One. Two! Three?');
+    expect(condense('No final stop here', 1, 100)).toBe('No final stop here');
+    expect(condense('A stop. Then a trailing bit', 3, 100)).toBe('A stop. Then a trailing bit');
+  });
+
+  it('keeps the first maxSentences, with closing quotes and decimals intact', () => {
+    expect(condense('She is 5.5 feet tall. She waves.', 1, 100)).toBe('She is 5.5 feet tall.');
+    expect(condense('He said "not today." Then he left. The end.', 1, 100)).toBe('He said "not today."');
+  });
+
+  it('prefers a sentence end, but not one that throws most of the text away', () => {
+    expect(condense('Aaaa bbbb cccc dddd. Eeee ffff gggg.', 9, 25)).toBe('Aaaa bbbb cccc dddd.');
+    expect(condense('Hi. Aaaa bbbb cccc dddd, eeee ffff gggg.', 9, 25)).toBe('Hi. Aaaa bbbb cccc dddd…');
+  });
+
+  it('never exceeds maxChars, and bounds text without spaces', () => {
+    for (let max = 6; max < 60; max++) {
+      expect(condense('Hi. Aaaa bbbb cccc dddd, eeee ffff gggg hhhh iiii.', 9, max).length).toBeLessThanOrEqual(max);
+    }
+    expect(condense('字'.repeat(50), 9, 20)).toBe('字'.repeat(19) + '…');
+    expect(condense('😀'.repeat(20), 9, 20)).toBe('😀'.repeat(9) + '…');
+  });
+
+  it('handles missing text', () => {
+    expect(condense('', 4, 100)).toBe('');
+    expect(condense(undefined as unknown as string, 4, 100)).toBe('');
   });
 });
