@@ -87,6 +87,22 @@ closed session itself ends as `bot_session_ended` reason `world_closed` with
 `LAN_NOT_OPEN` ends are unchanged. Tests set `worldWaitMs: 0` for the old
 immediate refusal.
 
+Two more on a Minecraft `world_wait_ended` (T813, `worldWaitCauseProps` in
+`src/main/launcherSeen.ts`), for the players who never open a world:
+- `launcher_seen`: launchers running at some point of the wait, as ids from
+  a fixed list, sorted and comma-joined (`official`, `curseforge`, `lunar`,
+  `prism`, `multimc`, `modrinth`, `atlauncher`, `dawn` (was Feather),
+  `badlion`, `gdlauncher`, `ftb`, `technic`, `labymod`, `tlauncher`,
+  `sklauncher`), `unrecognised` (only Java ran), or `none`. Match with
+  "contains", not "equals". Never a process name or a path. It reads the
+  `tasklist` output Sei already takes and starts no listing of its own, so
+  it is Windows only, and missing when nothing was read during the wait
+  (netstat finds worlds by itself in that session). Seen is not used: some
+  launchers start with Windows and sit in the tray. The process names were
+  not checked on Windows; a wrong one reads `unrecognised`.
+- `discovery`: main's reason for finding no world at the moment the wait
+  ended, the same classes as `lan_wait` below. Only when no world opened.
+
 **Why a Minecraft body dropped (261111, 261205).** `mc_session_actions`
 counts post-spawn drops: `body_drops`, `body_rejoins`, `drop_<class>`
 (`dropClassFor` in connect.js: kick / keepalive / socket / reset / other;
@@ -1043,7 +1059,9 @@ the analytics:track handler, so no path, username or free text can ride.
   wizard progress stream, `observeWizardProgress`), `start_minecraft`,
   `open_launcher`, `lan_wait` (McSetupModal searching mode; `ended`:
   world_open / closed / skin_setup / left; a fail also carries main's
-  `discovery` class and `win_state0`, see minecraft-setup-wizard.md).
+  `discovery` class and `win_state0`, see minecraft-setup-wizard.md),
+  `other_launcher` (T813: "I use another launcher" pressed on the
+  nothing-found step; ok only).
   World detection itself sends `lan_world_found` (which source found it).
 - Stardew steps: `find_game` (scan, once per distinct answer),
   `choose_folder`, `smapi_download`, `smapi_run`, `mod_copy`, `mod_silent`
