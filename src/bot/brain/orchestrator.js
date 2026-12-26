@@ -57,6 +57,7 @@ import {
   SETTLED_TURN_SAY_RESULT,
 } from './prompts.js'
 import { CALL_LEFT_OPEN_NOTE, HANG_UP_TIMEOUT_MS, callStaysOpenNote, checkHangUp } from './hangUpCheck.js'
+import { concernQuestion, readConcern, replyWithConcernCheck } from './concernCheck.js'
 import { normalizeNextStep, nextStepMemoryLine, normalizePlayerLine, parsePlanGameField, PLAN_GAMES } from './nextStep.js'
 import { buildAnthropicTools } from './schemaBridge.js'
 import { createInflightTracker, describeArgs } from './inflight.js'
@@ -1030,8 +1031,11 @@ export async function composeSeedBlocks({
  *   (sei:loop_terminal at P2.5, sei:attacked at P0) back through the
  *   priority queue. Required when the brain runs in production; defaults
  *   to a no-op for test harnesses.
+ * @param {boolean} [opts.concernCheck] ask the second opinion on each player
+ *   line (concernCheck.js); on in production (brain/index.js), off for test
+ *   harnesses that script the model's calls.
  */
-export function createOrchestrator({ adapter, config, logger = console, sessionState = null, playerStore = null, reenqueue = () => {}, onTerminalError = null, onAuthExpired = null, onSeiChatReply = null, onQuitRequested = null, onCallEndRequested = null, onHangUpDeclined = null, onAction = null, onFace = null, _anthropicOverride = null, _webSessionOverride = null }) {
+export function createOrchestrator({ adapter, config, logger = console, sessionState = null, playerStore = null, reenqueue = () => {}, onTerminalError = null, onAuthExpired = null, onSeiChatReply = null, onQuitRequested = null, onCallEndRequested = null, onHangUpDeclined = null, onAction = null, onFace = null, concernCheck = false, _anthropicOverride = null, _webSessionOverride = null }) {
   if (!adapter) throw new Error('createOrchestrator: adapter required')
   // Game-adapters M0 (260908): contract v2 members with Minecraft defaults.
   // Every game-flavored string or name the brain used to hardcode is read
@@ -7363,6 +7367,63 @@ function maybeWarnByteCap(loop, warned) {
     }
   }
 
+  // 261226 (T812): is the player in danger, sad or just talking? Read apart
+  // from the companion while her reply is written (concernCheck.js), once per
+  // player line. Not on a group call, where the line may be meant for someone
+  // else, nor on a local Ollama model, where a second request waits in line
+  // with the reply and drops its cached prompt.
+  function startConcernCheck(loop, signal) {
+    const line = loop._lastPlayerLine
+    if (!concernCheck || !line || line.concernRead || loop._groupVoiceLine || config.llm?.provider === 'ollama') return null
+    const { playerLines, selfLines } = convoMemory.recentChat._internal
+    const heard = playerLines.filter((l) => !l.companion)
+    const last = heard.at(-1)
+    const question = last && concernQuestion([
+      ...heard.map((l) => ({ at: l.at, who: 'player', text: l.text })),
+      ...selfLines.filter((l) => l.at < last.at).map((l) => ({ at: l.at, who: 'companion', text: l.text })),
+    ].sort((a, b) => a.at - b.at))
+    if (!question) return null
+    line.concernRead = true
+    return readConcern({
+      question,
+      ask: async ({ system, question: text, maxTokens, timeoutMs }) => (await anthropic.call({
+        systemBlocks: [{ type: 'text', text: system }],
+        tools: [],
+        messages: [{ role: 'user', content: [{ type: 'text', text }] }],
+        maxTokens,
+        timeoutMs,
+        signal,
+      })).text,
+    })
+  }
+
+  // The payload's user turns are copies (loop.js), so this leaves the loop alone.
+  function withLastNote(payload, note) {
+    if (note) payload.at(-1).content.push({ type: 'text', text: note })
+    return payload
+  }
+
+  // The turn's call with the check's note as the last block of the player's
+  // turn. Only the note that was used stays in the loop.
+  async function replyWithNote(loop, { reading, signal, onSay, callTurn }) {
+    let talk = false
+    void reading.then((c) => { talk = c === 'TALK' })
+    const { note, result } = await replyWithConcernCheck({
+      reading,
+      signal,
+      // A draft's line is spoken early only once the check has cleared it;
+      // otherwise it goes out after the response, as without early speech.
+      reply: ({ note, signal: s }) => callTurn({
+        note,
+        signal: s,
+        onSay: onSay && ((...a) => (s !== signal && (!talk || s.aborted) ? false : onSay(...a))),
+      }),
+    })
+    const turn = loop._internal.messages.at(-1)
+    if (note && turn?.role === 'user') turn.content.push({ type: 'text', name: 'concern', text: note })
+    return result
+  }
+
   // ─── Personality call (single seam, single Anthropic combined turn) ──
   async function callPersonality(loop, signal) {
     if (!personalityBucket.tryAcquire()) {
@@ -7480,10 +7541,10 @@ function maybeWarnByteCap(loop, warned) {
     let callAborted = false
     let callFailed = false
     try {
-      const resp = await anthropic.call({
+      const callTurn = ({ signal, onSay, note = '' }) => anthropic.call({
       systemBlocks: cachedSystemBlocks,
       tools: combinedToolsFor(),
-      messages: loop.buildAnthropicPayload(),
+      messages: withLastNote(loop.buildAnthropicPayload(), note),
       namedUserBlocks: loop._internal.messages,
       signal,
       timeoutMs: callTimeoutMs,
@@ -7501,6 +7562,8 @@ function maybeWarnByteCap(loop, warned) {
       // 260725: replaying a say() this turn already spoke (timeout retry).
       ...(loop._replaySay ? { spokenSay: { id: loop._replaySay.id, text: loop._replaySay.text } } : {}),
       })
+      const reading = loop._replaySay ? null : startConcernCheck(loop, signal)
+      const resp = reading ? await replyWithNote(loop, { reading, signal, onSay, callTurn }) : await callTurn({ signal, onSay })
       // VIS-02 delivery guard: a successful call delivered the full loop
       // history — including any attached-but-unconfirmed frame.
       loop._undeliveredFrame = null

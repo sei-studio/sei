@@ -9,25 +9,20 @@
  * provider adapters, with a throwaway profile on disk. Swapped: where the key
  * comes from, analytics (off), and web search (a stub, so a lookup is free).
  *
- *   PROBE_MODEL=<arm> PROBE_HOUR=2 npx vitest run --config scripts/call-conduct/probe.config.mts
+ *   PROBE_MODEL=<model> PROBE_HOUR=2 npx vitest run --config scripts/call-conduct/probe.config.mts
  *
- * Arms (`kind[:model]`, default model = the app's own default for that kind):
+ * Models (`kind[:model]`, default = the app's own default for that kind):
  *   cloud                 Sei cloud's companion model, called directly
+ *   openrouter:<id>       the app's OpenRouter path (ids and prices: models.mjs)
+ *   grok[:model] | gemini | deepseek | qwen | openai   the player's-own-key adapters
  *   chatgpt[:model]       the ChatGPT-plan adapter (Responses API) with a
- *                         platform key: api.openai.com only
- *   openai | gemini | grok | openrouter | deepseek ... [:model]   own-key adapters
- *   ollama:model          a local Ollama
+ *                         platform key; never talks to chatgpt.com
+ *   ollama:<model>
  * Key: PROBE_API_KEY, else ~/.sei-dev/anthropic-test-key for cloud. Never printed.
  *
- * Grok, one command (about 270 requests, see README.md for the cost):
- *   PROBE_API_KEY=... PROBE_MODEL=grok PROBE_HOUR=2 PROBE_OUT=/tmp/grok \
- *     npx vitest run --config scripts/call-conduct/probe.config.mts
- *
- * Other knobs: PROBE_OUT (dir), PROBE_ONLY=id,id | kind:bye, PROBE_REPS,
- * PROBE_CHARS=warm,dry, PROBE_PARALLEL, PROBE_MAX_USD (hard stop),
- * PROBE_MAX_CALLS, PROBE_DUMP=<file> (last request sent), PROBE_SCENES (extra
- * scenes, JSON), PROBE_CAST (other characters, JSON), PROBE_LEDGER (append the spend). Then: node scripts/call-conduct/judge.mjs <PROBE_OUT>
+ * Every knob is in README.md. Then: node scripts/call-conduct/judge.mjs <file>
  */
+import './net.mjs';
 import { describe, it, vi } from 'vitest';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -94,16 +89,25 @@ vi.mock('../../src/bot/web/webTools.js', async (importOriginal) => {
   return { ...orig, webToolsFor: () => orig.webToolsFor({ serverWebSearch: false }) };
 });
 
-type Call = { text: string; tools: Array<{ name: string; input: unknown }>; stop: string | null; ms: number };
+vi.mock('../../src/bot/brain/promptLibrary.js', async (importOriginal) => {
+  const { withArm } = await import('./arms');
+  return withArm(await importOriginal<object>(), 'app');
+});
+
+type Call = { text: string; tools: Array<{ name: string; input: unknown }>; stop: string | null; ms: number; in: number; out: number };
 const scope = new AsyncLocalStorage<Call[]>();
-const meter = { calls: 0, usd: 0, unpriced: false, stopped: '' };
+const meter = { calls: 0, usd: 0, in: 0, out: 0, stopped: '' };
 vi.mock('../../src/main/llm', async (importOriginal) => {
   const orig = await importOriginal<typeof import('../../src/main/llm')>();
   const { MODEL_PRICES } = await import('../../src/shared/llmUsage');
+  const { costOf, priceOf, tokensOf } = await import('./models.mjs');
   return {
     ...orig,
     buildLlmProvider: async () => {
       const p = await orig.buildLlmProvider();
+      const price = arm.kind === 'ollama' ? { in: 0, out: 0 } : priceOf(p.model, MODEL_PRICES);
+      // Without a price the spend limit cannot work.
+      if (!price) meter.stopped = `no price for ${p.model}: set PROBE_PRICE=<input>,<output> in dollars per million tokens`;
       return {
         ...p,
         async call(params: Parameters<typeof p.call>[0]) {
@@ -115,16 +119,12 @@ vi.mock('../../src/main/llm', async (importOriginal) => {
           if (process.env.PROBE_DUMP) writeFileSync(process.env.PROBE_DUMP, JSON.stringify(params, null, 1), { mode: 0o600 });
           const t0 = Date.now();
           const r = await p.call(params);
-          const price = MODEL_PRICES[p.model.replace(/^.*\//, '')];
-          const u = r.usage ?? ({} as typeof r.usage);
-          if (price) {
-            meter.usd +=
-              ((u.input_tokens ?? 0) * price.in +
-                (u.cache_read_input_tokens ?? 0) * (price.cr ?? price.in) +
-                (u.cache_creation_input_tokens ?? 0) * ((price as { cw?: number }).cw ?? price.in) +
-                (u.output_tokens ?? 0) * price.out) / 1e6;
-          } else meter.unpriced = true;
-          scope.getStore()?.push({ text: r.text, tools: r.toolUses.map((t) => ({ name: t.name, input: t.input })), stop: r.stopReason, ms: Date.now() - t0 });
+          const t = tokensOf(r.usage, params, r.text);
+          const read = t.fresh + t.cached + t.written;
+          meter.usd += costOf(price!, t);
+          meter.in += read;
+          meter.out += t.out;
+          scope.getStore()?.push({ text: r.text, tools: r.toolUses.map((x) => ({ name: x.name, input: x.input })), stop: r.stopReason, ms: Date.now() - t0, in: read, out: t.out });
           return r;
         },
       };
@@ -137,8 +137,9 @@ import { drainScopedWrites } from '../../src/main/profile/scopeBarrier';
 import { markCallLive, setCallActive } from '../../src/main/voice/callState';
 import { __setPersonaModerationDepsForTest } from '../../src/main/cloud/personaModeration';
 import { sendChatMessage, sendVoiceGreetingTurn, sendVoiceIdleTurn, type ChatDeps } from '../../src/main/chat/chatService';
-import { CHARACTERS, type ProbeCharacter } from './characters';
-import { SCENES, type Scene } from './scenes';
+import * as library from '../../src/bot/brain/promptLibrary.js';
+import { armName, noteText } from './arms';
+import { jobs, runName, type Job } from './select';
 
 const OUT = path.resolve(process.env.PROBE_OUT ?? 'call-conduct-out');
 const uuid = (n: number): string => `aaaaaaaa-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -150,23 +151,7 @@ const deps = (): ChatDeps => ({
   emitReply() {},
 }) as unknown as ChatDeps;
 
-function picked(): Array<{ scene: Scene; ch: ProbeCharacter; rep: number }> {
-  const extra = process.env.PROBE_SCENES ? (JSON.parse(readFileSync(process.env.PROBE_SCENES, 'utf8')) as Scene[]) : [];
-  const only = (process.env.PROBE_ONLY ?? '').split(',').filter(Boolean);
-  const all = [...extra, ...SCENES];
-  const scenes = only.length ? all.filter((s) => only.includes(s.id) || only.includes(`kind:${s.kind}`)) : all;
-  const names = (process.env.PROBE_CHARS ?? '').split(',').filter(Boolean);
-  const cast = process.env.PROBE_CAST ? (JSON.parse(readFileSync(process.env.PROBE_CAST, 'utf8')) as ProbeCharacter[]) : CHARACTERS;
-  const chars = names.length ? cast.filter((c) => names.includes(c.key)) : cast;
-  const reps = Number(process.env.PROBE_REPS ?? 1);
-  const shift = Number(process.env.PROBE_SHIFT ?? 0);
-  const out: Array<{ scene: Scene; ch: ProbeCharacter; rep: number }> = [];
-  // Characters rotate over the scenes, and over the reps of one scene.
-  for (let rep = 0; rep < reps; rep++) for (const scene of scenes) out.push({ scene, ch: chars[(all.indexOf(scene) + rep + shift) % chars.length], rep });
-  return out;
-}
-
-async function play(job: { scene: Scene; ch: ProbeCharacter; rep: number }, n: number): Promise<object> {
+async function play(job: Job, n: number): Promise<object> {
   const { scene, ch } = job;
   const id = uuid(n);
   const file = paths.characterPath(id);
@@ -229,7 +214,8 @@ async function play(job: { scene: Scene; ch: ProbeCharacter; rep: number }, n: n
   } catch { /* nothing saved */ }
   return {
     id: scene.id, kind: scene.kind, from: scene.from ?? 0, steps: scene.steps.length, character: ch.key, name: ch.name, rep: job.rep,
-    arm: process.env.PROBE_MODEL ?? 'cloud', hour: new Date().getHours(), rows,
+    arm: armName(), tree: process.env.PROBE_TREE ?? '', model: process.env.PROBE_MODEL ?? 'cloud', effort: process.env.PROBE_EFFORT ?? '', surface: 'app',
+    hint: scene.hint === true, note: noteText(library, !scene.typed), hour: new Date().getHours(), rows,
     saved: memory.split('\n').filter((l) => l.startsWith('- ') && !(scene.memory ?? []).some((m) => l.includes(m))),
   };
 }
@@ -246,8 +232,7 @@ describe('call conduct', () => {
       ai_backend_kind: 'local', provider, preferred_name: 'Sam', ...(arm.model ? { provider_config: { [provider]: { model: arm.model } } } : {}),
     }));
     const quiet = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const jobs = picked();
-    const queue = jobs.map((j, n) => ({ j, n }));
+    const queue = jobs('app').map((j, n) => ({ j, n }));
     const results: object[] = [];
     await Promise.all(Array.from({ length: Number(process.env.PROBE_PARALLEL ?? 6) }, async () => {
       for (let next = queue.shift(); next; next = queue.shift()) results.push(await play(next.j, next.n));
@@ -255,12 +240,11 @@ describe('call conduct', () => {
     await drainScopedWrites();
     await new Promise((r) => setTimeout(r, 500));
     quiet.mockRestore();
-    const hour = process.env.PROBE_HOUR ?? String(new Date().getHours());
-    const out = path.join(OUT, `${(process.env.PROBE_LABEL ?? 'run')}.${(process.env.PROBE_MODEL ?? 'cloud').replace(/[^\w.-]+/g, '_')}.h${hour}.json`);
+    const out = path.join(OUT, runName('app'));
     writeFileSync(out, JSON.stringify(results, null, 1), { mode: 0o600 });
     rmSync(dir, { recursive: true, force: true });
     const errs = results.flatMap((r) => (r as { rows: Array<{ err?: string }> }).rows).filter((r) => r.err);
-    process.stderr.write(`scenes=${results.length} calls=${meter.calls} usd=${meter.usd.toFixed(4)}${meter.unpriced ? ' (model has no price here)' : ''} errors=${errs.length}${errs[0] ? ` first="${errs[0].err}"` : ''}\n${out}\n`);
+    process.stderr.write(`scenes=${results.length} calls=${meter.calls} in=${meter.in} out=${meter.out} usd=${meter.usd.toFixed(4)}${process.env.PROBE_STUB === '1' ? ' (stub, nothing was spent)' : ''} errors=${errs.length}${errs[0] ? ` first="${errs[0].err}"` : ''}\n${out}\n`);
     if (process.env.PROBE_LEDGER) {
       appendFileSync(process.env.PROBE_LEDGER, `${new Date().toISOString()} probe ${path.basename(out)} calls=${meter.calls} usd=${meter.usd.toFixed(5)}\n`);
     }

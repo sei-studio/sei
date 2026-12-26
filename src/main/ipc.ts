@@ -1700,6 +1700,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         ...(lanReady ? { lanReady } : {}),
         // 261125: reply_latency phases for this turn's clock (replyLatency.ts).
         ...(replyClock ? { markPhase: replyClock.mark } : {}),
+        concernCheck: true,
         // Task 4 — when the character is already in-game (spawned), route this
         // message into that live session instead of the standalone chat brain.
         isInGame: (id) => deps.isSessionOnline(id),
