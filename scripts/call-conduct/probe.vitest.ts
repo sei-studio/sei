@@ -14,11 +14,13 @@
  * Models (`kind[:model]`, default = the app's own default for that kind):
  *   cloud                 Sei cloud's companion model, called directly
  *   openrouter:<id>       the app's OpenRouter path (ids and prices: models.mjs)
- *   grok[:model] | gemini | deepseek | qwen | openai   the player's-own-key adapters
+ *   grok:<model> | openai[:model] | gemini | deepseek | qwen   the player's-own-key adapters
  *   chatgpt[:model]       the ChatGPT-plan adapter (Responses API) with a
  *                         platform key; never talks to chatgpt.com
  *   ollama:<model>
- * Key: PROBE_API_KEY, else ~/.sei-dev/anthropic-test-key for cloud. Never printed.
+ * grok: and openai: requests, built by those adapters, go out through one
+ * OpenRouter key; PROBE_DIRECT=1 sends them to the maker (net.mjs).
+ * Key: PROBE_API_KEY or PROBE_KEY_FILE, else ~/.sei-dev/anthropic-test-key for cloud. Never printed.
  *
  * Every knob is in README.md. Then: node scripts/call-conduct/judge.mjs <file>
  */
@@ -100,7 +102,8 @@ const meter = { calls: 0, usd: 0, in: 0, out: 0, stopped: '' };
 vi.mock('../../src/main/llm', async (importOriginal) => {
   const orig = await importOriginal<typeof import('../../src/main/llm')>();
   const { MODEL_PRICES } = await import('../../src/shared/llmUsage');
-  const { costOf, priceOf, tokensOf } = await import('./models.mjs');
+  const { costOf, priceOf, spendLimit, tokensOf } = await import('./models.mjs');
+  const limit = spendLimit(0.2);
   return {
     ...orig,
     buildLlmProvider: async () => {
@@ -113,13 +116,13 @@ vi.mock('../../src/main/llm', async (importOriginal) => {
         async call(params: Parameters<typeof p.call>[0]) {
           if (meter.stopped) throw new Error(meter.stopped);
           if (meter.calls >= Number(process.env.PROBE_MAX_CALLS ?? 2000)) meter.stopped = 'PROBE_MAX_CALLS reached';
-          if (meter.usd >= Number(process.env.PROBE_MAX_USD ?? 0.2)) meter.stopped = 'PROBE_MAX_USD reached';
+          if (meter.usd >= limit) meter.stopped = 'the spend limit is reached';
           if (meter.stopped) throw new Error(meter.stopped);
           meter.calls++;
           if (process.env.PROBE_DUMP) writeFileSync(process.env.PROBE_DUMP, JSON.stringify(params, null, 1), { mode: 0o600 });
           const t0 = Date.now();
           const r = await p.call(params);
-          const t = tokensOf(r.usage, params, r.text);
+          const t = tokensOf(r.usage, params, r.text, !['cloud', 'chatgpt'].includes(arm.kind));
           const read = t.fresh + t.cached + t.written;
           meter.usd += costOf(price!, t);
           meter.in += read;

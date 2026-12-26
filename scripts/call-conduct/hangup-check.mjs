@@ -6,7 +6,7 @@
  * provider clients; about 450 tokens a line.
  *
  *   PROBE_MODEL=cloud node scripts/call-conduct/hangup-check.mjs
- *   PROBE_MODEL=openrouter:x-ai/grok-4.7 node scripts/call-conduct/hangup-check.mjs
+ *   PROBE_KEY_FILE=<file> PROBE_MODEL=grok:grok-4.3 node scripts/call-conduct/hangup-check.mjs
  *
  * PROBE_REPS repeats, PROBE_LEDGER appends the spend.
  */

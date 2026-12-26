@@ -23,7 +23,7 @@ import { formatPlayerSeedBlock, loadPlayer, savePlayer } from '../../src/bot/bra
 import * as library from '../../src/bot/brain/promptLibrary.js';
 import { MODEL_PRICES } from '../../src/shared/llmUsage';
 import { armName, noteText, stripNoNote } from './arms';
-import { costOf, priceOf, tokensOf } from './models.mjs';
+import { costOf, priceOf, spendLimit, tokensOf } from './models.mjs';
 import { jobs, runName, type Job } from './select';
 
 vi.mock('../../src/bot/brain/promptLibrary.js', async (importOriginal) => {
@@ -33,6 +33,7 @@ vi.mock('../../src/bot/brain/promptLibrary.js', async (importOriginal) => {
 
 const [kind, ...rest] = (process.env.PROBE_MODEL ?? 'cloud').split(':');
 const MODEL = rest.join(':') || ({ cloud: 'claude-haiku-5-5', gemini: 'gemini-3.5-flash-lite', grok: 'grok-4' } as Record<string, string>)[kind];
+const LIMIT = spendLimit(0.05);
 const KEY = (process.env.PROBE_API_KEY ?? readFileSync(path.join(homedir(), '.sei-dev/anthropic-test-key'), 'utf8')).trim();
 const PLAYER = 'Sam';
 const SNAPSHOT = [
@@ -84,7 +85,7 @@ async function play({ scene, ch, rep }: Job): Promise<object> {
     const check = (req.tools ?? []).length === 0;
     // Three replies a line are plenty; the hang-up check does not count.
     if (!check && hops++ >= 3) return { text: '', toolUses: [{ id: `s${hops}`, name: 'end_loop', input: {} }], content: [{ type: 'tool_use', id: `s${hops}`, name: 'end_loop', input: {} }], usage: {}, stopReason: 'tool_use' };
-    if (meter.usd >= Number(process.env.PROBE_MAX_USD ?? 0.05) || meter.calls >= Number(process.env.PROBE_MAX_CALLS ?? 2000)) { capped++; throw new Error('probe cap reached'); }
+    if (meter.usd >= LIMIT || meter.calls >= Number(process.env.PROBE_MAX_CALLS ?? 2000)) { capped++; throw new Error('probe cap reached'); }
     meter.calls++;
     const sent = stripNoNote({ systemBlocks: req.systemBlocks, messages: req.messages, namedUserBlocks: req.namedUserBlocks });
     const t0 = Date.now();

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { CHARACTERS, type ProbeCharacter } from './characters';
 import { HELD_SCENES } from './scenes.held';
-import { CORE, SCENES, type Scene } from './scenes';
+import { CORE, SCENES, SMALL, type Scene } from './scenes';
 
 export interface Job { scene: Scene; ch: ProbeCharacter; rep: number }
 
@@ -15,7 +15,7 @@ export function jobs(surface: 'app' | 'game'): Job[] {
   const scenes = all.filter((s) =>
     (surface === 'game' ? !s.typed : s.kind !== 'task') &&
     (!only.length || only.includes(s.id) || only.includes(`kind:${s.kind}`)) &&
-    (env.PROBE_SET !== 'core' || CORE.includes(s.id)));
+    (!env.PROBE_SET || (env.PROBE_SET === 'small' ? SMALL : CORE).includes(s.id)));
   const names = list(env.PROBE_CHARS);
   const cast = env.PROBE_CAST ? (JSON.parse(readFileSync(env.PROBE_CAST, 'utf8')) as ProbeCharacter[]) : CHARACTERS;
   const chars = names.length ? cast.filter((c) => names.includes(c.key)) : cast;
