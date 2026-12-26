@@ -66,6 +66,7 @@ import { noteSeilinkChatTurn } from '../seilink/host/hostSignals';
 import { maybeCompactChatMemory } from './memoryCompaction';
 import { readKnowledgeForPrompt } from '../knowledge/knowledgeStore';
 import { companionLanguageFor } from '../companionLanguage';
+import { characterLife } from '../../shared/characterLife';
 import { LOOK_TOOL_NAME, lookAtRoom, lookResultContent, lookToolResult, roomForSurface, roomPromptLine, type RoomContext, type RoomLook } from '../seilink/roomContext';
 import type { RoomImage } from '../seilink/roomRender';
 import type { ChatPhaseKey } from '../replyLatency';
@@ -892,9 +893,17 @@ async function prepareChatTurn(
   const room = await roomForSurface(characterId, { inGame: opts.inGame });
   const roomLine = room ? roomPromptLine(room, { includeTime: !tailClock }) : undefined;
   const world: WorldTruth = 'world' in opts ? await opts.world : opts;
+  const lang = companionLanguageFor(character, config);
+  // T806b (261226): the companion's job and backstory, for every text turn in
+  // the chat thread. Only on her player's own companions: persona moderation
+  // does not read the sheet, so a World companion's stays out of the prompt.
+  // Calls and WorldLink lines run without it until they are tried with it.
+  const textChat = opts.voiceCall !== true && opts.persona?.surface !== 'worldlink';
+  const life = textChat && !lang.adopted ? characterLife(character) : null;
   const system = buildSystemBlocks({
     persona: character.persona,
     name: character.name,
+    life,
     preferredName: config.preferred_name ?? '',
     proactiveness: CHAT_PROACTIVENESS,
     punctuation,
@@ -914,10 +923,8 @@ async function prepareChatTurn(
     // 261116: the default is the player's UI language, a pin only counts on
     // her own companions, and a World companion's description cannot pick
     // the language (companionLanguage in shared/chatLanguage.ts).
-    ...(() => {
-      const lang = companionLanguageFor(character, config);
-      return { language: lang.language, adoptedLanguage: lang.adopted };
-    })(),
+    language: lang.language,
+    adoptedLanguage: lang.adopted,
     // 261008: every chat and voice turn offers remember() (chatSurfaceTools),
     // so the status block carries the per-turn memory check.
     memoryGuide: true,
