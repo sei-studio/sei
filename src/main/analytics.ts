@@ -385,7 +385,7 @@ export function analyticsChannel(): ReleaseChannel {
  * bundled defaults was invisible. Cached rather than read per event because
  * commonProps() is synchronous and config is a locked file read; refreshed by
  * setUiLanguage() from the config:save IPC handler, which is the only path
- * either UI writes it through.
+ * either UI writes it through, and by noteProfileSwitched().
  */
 let uiLanguage = 'en';
 
@@ -397,6 +397,32 @@ export function setUiLanguage(lang: string | undefined | null): void {
 /** Refresh the cached onboarded flag from a profile's preferred_name. */
 export function setProfileOnboarded(preferredName: string | undefined | null): void {
   profileOnboarded = typeof preferredName === 'string' && preferredName.trim() !== '';
+}
+
+/**
+ * A profile that allows analytics became active while an opted-out account is
+ * still the identified one: capture stays off until identifyUser / resetUser
+ * moves on, so nothing is sent under the opted-out account's id.
+ */
+let optInOnIdentityChange = false;
+
+function applyDeferredOptIn(): void {
+  if (!optInOnIdentityChange) return;
+  optInOnIdentityChange = false;
+  optedOut = false;
+}
+
+/**
+ * 261226 (T816): another profile just became active; these are its settings.
+ * Both used to keep the previous profile's value until the next launch, so an
+ * account that had opted out was measured after signing in from a profile
+ * that had not, and `ui_language` named a language the app was no longer in.
+ */
+export function noteProfileSwitched(cfg: { ui_language?: string; analytics_opt_out?: boolean }): void {
+  setUiLanguage(cfg.ui_language);
+  const next = cfg.analytics_opt_out === true;
+  optInOnIdentityChange = optedOut && !next && signedInUserId !== null;
+  if (!optInOnIdentityChange) optedOut = next;
 }
 
 /** Re-read it from the active profile's config (after a scope switch). Never throws. */
@@ -822,6 +848,7 @@ export function identifyUser(userId: string): void {
     planTier = null;
     lastPlanSnapshot = null;
   }
+  if (signedInUserId !== userId) applyDeferredOptIn();
   signedInUserId = userId;
   if (!client || optedOut) return;
   try {
@@ -848,6 +875,7 @@ export function identifyUser(userId: string): void {
 
 /** Detach from the signed-in account (sign-out) — revert to the anonymous id. */
 export function resetUser(): void {
+  applyDeferredOptIn();
   signedInUserId = null;
   planTier = null;
   lastPlanSnapshot = null;
@@ -867,6 +895,7 @@ export async function getAnalyticsOptOut(): Promise<boolean> {
 /** Persist + apply the opt-out flag. When opting out, capture() stops at once. */
 export async function setAnalyticsOptOut(optOut: boolean): Promise<void> {
   optedOut = optOut;
+  optInOnIdentityChange = false;
   try {
     await updateConfig((cfg) => ({ ...cfg, analytics_opt_out: optOut }));
   } catch (err) {

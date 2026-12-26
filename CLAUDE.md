@@ -258,6 +258,11 @@ languages from `src/shared/addedLanguageCopy.ts`.
   (Russian needs one/few/many). Never build a count by joining words.
 - System locale: zh-* to zh, every pt-* (pt-PT included) to pt-BR, every
   es-* to the neutral `es`, everything else English (`uiLanguageForLocale`).
+- `ui_language` is per profile, and signing in moves to another profile.
+  `src/main/profile/carrySettings.ts` gives a profile without one the
+  signed-out profile's language (sign-in) or the system one (sign-out, account
+  to account), and carries an analytics opt-out. Any other setting made before
+  signing in is not carried.
 - Fonts: under a ja or zh UI, `--sans` puts the OS CJK face FIRST
   (`--sans-ja` / `--sans-zh` in tokens.css, `html:lang()` rules), so Latin
   inside a label ("ChatGPTログイン") uses the CJK face's own Latin instead of
