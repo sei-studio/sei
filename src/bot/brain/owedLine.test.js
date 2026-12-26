@@ -149,6 +149,23 @@ describe('owedLine', () => {
     expect(sent).toHaveLength(1)
   })
 
+  it('only a 429 gets the third extra try and the longer age', () => {
+    const play = (...errs) => {
+      const { owed, sent, ends } = make({ random: () => 0, rateLimitWaitMs: () => 30_000 })
+      const rec = open(owed)
+      for (const e of errs) {
+        owed.failed(e)
+        vi.advanceTimersByTime(31_000)
+        if (owed.current) owed.taken(rec)
+      }
+      return [sent.length, ends()]
+    }
+    expect(play(err(429), err(429), err(429), err(429))).toEqual([3, ['attempts']])
+    expect(play(err(429), err(503), err(503))).toEqual([2, ['attempts']])
+    // 62 s old by then.
+    expect(play(err(429), err(429), Object.assign(new Error('t'), { isTimeout: true }))[0]).toBe(2)
+  })
+
   it('a quota answer that may be a short limit gets one more try', () => {
     const { owed, sent, ends } = make({ llmKind: () => 'gemini', rateLimitWaitMs: () => 2000 })
     const quota = err(429, 'gemini API 429: You exceeded your current quota, please check your plan and billing details.')

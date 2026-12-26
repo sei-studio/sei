@@ -226,6 +226,8 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
       noteGiven: (h) => handOvers.gave(h),
       noteReceived: (gains) => handOvers.received(gains),
       lastSelf: () => selfLines.length > 0 ? selfLines[selfLines.length - 1] : null,
+      /** Her own lines after `ms`, oldest first. */
+      selfSince: (ms) => selfLines.filter((l) => l.at > ms).map((l) => l.text),
       // 260730: the pair of these two answers "has the player said anything
       // since I last spoke?", which is what separates a reply from talking to
       // yourself. See shouldSuppressIdleSay in orchestrator.js.

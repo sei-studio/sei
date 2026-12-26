@@ -17,10 +17,10 @@ const SHORT = ['craft', 'give'] // over in seconds: no "10 s or more left"
 const ALL = Object.keys(LASTS).filter((a) => a !== 'search')
 const secs = (ms) => `${ms / 1000}s`
 
-function cell({ action = null, when, says, model = 1000, fault = null, completion = null, voice = false, app = false, hit = false, hitTalk = false, quiet = null, callLimit, gap = 1200, lasts, hitAt = null, endAt = null, endsAfter = null, noAnswer = null, does = null, later = false }) {
+function cell({ action = null, when, says, model = 1000, fault = null, completion = null, voice = false, app = false, hit = false, hitTalk = false, quiet = null, callLimit, gap = 1200, lasts, hitAt = null, endAt = null, endsAfter = null, noAnswer = null, does = null, later = false, watch }) {
   const list = Array.isArray(says) ? says : [says]
   const id = [voice ? 'voice' : app ? 'app' : 'text', action ?? 'none', when, list.length > 2 ? `${list.length}x${list[0]}` : list.join('+'), secs(model), fault, callLimit && 'callLimit', hit && (hitTalk ? 'hit-talks-of-it' : 'hit'), hitAt && `hit-at-${secs(hitAt)}${hitTalk ? '-talks-of-it' : ''}`, endsAfter && `action-ends-at-${secs(endsAfter)}`, endAt && `session-ends-at-${secs(endAt)}`, quiet && `no-words${quiet.calls === Infinity ? '-ever' : quiet.calls > 1 ? `-x${quiet.calls}` : ''}: ${quiet.does}${lasts ? ` (${secs(lasts)} job)` : ''}`, completion && `then-${completion}`, later && 'on-the-next-call', does && `model-${does}`].filter(Boolean).join(' ')
-  return { id, action, when, says: list, model, fault, completion, voice, app, hit, hitTalk, quiet, callLimit, gap, hitAt, endAt, endsAfter, noAnswer, model_does: does, later, lasts: endsAfter ? 8000 + endsAfter : lasts ?? (when === 'inflight' ? 60_000 : LASTS[action]) }
+  return { id, action, when, says: list, model, fault, completion, voice, app, hit, hitTalk, quiet, callLimit, gap, hitAt, endAt, endsAfter, noAnswer, model_does: does, later, watch, lasts: endsAfter ? 8000 + endsAfter : lasts ?? (when === 'inflight' ? 60_000 : LASTS[action]) }
 }
 
 export const CELLS = []
@@ -123,6 +123,8 @@ for (const model of [1000, 3000]) {
   add({ action: 'gather', when: 'mid', says: 'question', model, fault: '503', hitAt: 3400, hitTalk: true, lasts: 60_000 })
 }
 add({ action: 'gather', when: 'mid', says: 'question', fault: '503', endAt: 3400, lasts: 60_000, noAnswer: { calls: 3 } })
+add({ when: 'idle', says: 'question', fault: '429 for 58s', watch: 80_000 })
+add({ action: 'gather', when: 'mid', says: 'question', fault: '429 for 58s', lasts: 120_000, watch: 80_000 })
 for (const fault of ['503 for 10s', 'timeout x3']) add({ action: 'gather', when: 'mid', says: 'question', fault, lasts: 90_000 })
 // Never works again: three requests in the first call, one in each of the two
 // tries after it, then she leaves it.

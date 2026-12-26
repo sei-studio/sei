@@ -230,6 +230,9 @@
  * @property {string[]}                                                    [visionActions]
  *   Tools withheld from the model unless the provider is a VLM and Looking is
  *   not 'off'. Default `['look']`.
+ * @property {string[]}                                                    [lookupActions]
+ *   Actions that only look something up (find, readSign). Running one is not
+ *   yet doing what the player asked for (owedLine.js `acted`). Default: none.
  * @property {string[]}                                                    [wikiHosts]
  *   Game wikis (hosts listed in src/bot/web/webTools.js GAME_WIKIS) that
  *   every search() asks directly, whether or not the query names the game.

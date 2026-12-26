@@ -34,6 +34,13 @@ export const OWED_FAILED_WAITS_MS = Object.freeze([1_000, 8_000])
  * and 37 s when every call is simply stuck.
  */
 export const OWED_MAX_AGE_MS = 45_000
+/**
+ * The same after a 429. The server says when it takes calls again, up to 30 s
+ * at a time, and a full minute's window takes two or three such waits. These
+ * waits are the only thing that gets longer: they end it after three extra
+ * tries, however few or many of the calls failed.
+ */
+export const OWED_LIMITED_MAX_AGE_MS = 120_000
 /** Look again this soon when a try cannot start yet (no call left in the local limit, a loop between actions). */
 export const OWED_RECHECK_MS = 1_000
 /** Gemini words a per-minute limit like a used-up quota. One more try, this much later. */
@@ -67,13 +74,16 @@ export function canRecover(err) {
 export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () => 'anthropic', note = () => {}, logger = {}, random = Math.random }) {
   // retries: extra tries used. failures: calls that failed. acted: a turn on
   // the line started a game action (or stopped one) without a word.
-  /** @type {null | { lines: {text: string, at: number}[], data: object, at: number, retries: number, failures: number, acted: boolean, timer: any, queued: boolean }} */
+  // limited: the last call for it was refused with a 429.
+  /** @type {null | { lines: {text: string, at: number}[], data: object, at: number, retries: number, failures: number, acted: boolean, limited: boolean, timer: any, queued: boolean }} */
   let open = null
 
   const drop = () => {
     if (open?.timer) clearTimeout(open.timer)
     open = null
   }
+
+  const tooOld = (rec, at) => at - rec.at > (rec.limited ? OWED_LIMITED_MAX_AGE_MS : OWED_MAX_AGE_MS)
 
   function giveUp(end, { older = false } = {}) {
     if (!open) return
@@ -86,7 +96,7 @@ export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () =>
     // What they asked for is done or under way. Handing the line over again
     // would present it as new, and she would do it twice.
     if (rec.acted) return giveUp('acted')
-    if (Date.now() + ms - rec.at > OWED_MAX_AGE_MS) return giveUp('expired')
+    if (tooOld(rec, Date.now() + ms)) return giveUp('expired')
     rec.queued = false
     rec.timer = setTimeout(() => {
       rec.timer = null
@@ -105,7 +115,7 @@ export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () =>
     /** Everything still unanswered, as it goes into the next try. */
     text: (rec) => rec.lines.map((l) => l.text).join('\n'),
     /** Too old to answer now? Asked again when a queued try really starts. */
-    expired: (rec) => Date.now() - rec.at > OWED_MAX_AGE_MS,
+    expired: (rec) => tooOld(rec, Date.now()),
 
     /**
      * A turn was handed a new player line. `carry`: not new after all, the
@@ -122,7 +132,7 @@ export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () =>
       const at = carry?.at ?? now
       open = {
         lines: [...before, { text, at }], data, at,
-        retries: carry?.retries ?? 0, failures: carry?.failures ?? 0, acted: carry?.acted ?? false,
+        retries: carry?.retries ?? 0, failures: carry?.failures ?? 0, acted: carry?.acted ?? false, limited: carry?.limited ?? false,
         timer: null, queued: false,
       }
       return open
@@ -131,7 +141,7 @@ export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () =>
     release() {
       const rec = open
       drop()
-      return rec && { at: rec.at, retries: rec.retries, failures: rec.failures, acted: rec.acted }
+      return rec && { at: rec.at, retries: rec.retries, failures: rec.failures, acted: rec.acted, limited: rec.limited }
     },
     /** A turn took the queued try. */
     taken(rec) { rec.queued = false },
@@ -152,14 +162,15 @@ export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () =>
       try { note({ failed: true }) } catch {}
       // No error: a hit cut the call, or it never left (the local limit).
       if (err) rec.failures += 1
+      rec.limited = Number(err?.status) === 429
       if (!canRecover(err)) return giveUp('terminal')
       const softQuota = !!err && err.isTimeout !== true && byokQuotaVerdict(err, llmKind()) === 'soft'
       if (softQuota && rec.retries > 0) return giveUp('terminal')
       if (rec.acted) return giveUp('acted')
-      if (rec.retries >= OWED_WAITS_MS.length || rec.failures > OWED_FAILED_WAITS_MS.length) return giveUp('attempts')
+      if (rec.retries >= OWED_WAITS_MS.length || (!rec.limited && rec.failures > OWED_FAILED_WAITS_MS.length)) return giveUp('attempts')
       let ms = err ? spreadWait(OWED_FAILED_WAITS_MS[Math.min(rec.retries, OWED_FAILED_WAITS_MS.length - 1)], random) : OWED_WAITS_MS[rec.retries]
       // The server's own wait is a floor, so it is only spread upwards.
-      if (Number(err?.status) === 429) ms = Math.max(ms, Math.round(rateLimitWaitMs(err) * (1 + random() * 0.25)))
+      if (rec.limited) ms = Math.max(ms, Math.round(rateLimitWaitMs(err) * (1 + random() * 0.25)))
       if (softQuota) ms = Math.max(ms, OWED_SOFT_QUOTA_WAIT_MS)
       rec.retries += 1
       logger.info?.(`[sei/orch] player line not answered, trying again in ${ms}ms (try ${rec.retries}, failed calls ${rec.failures})`)

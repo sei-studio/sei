@@ -690,8 +690,8 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   stopped an action on it without a word and the call that should have added
   the word failed; not tried again, or she would do it twice), `replaced`
   (they said something newer first, answered together with it), `attempts`
-  (three failed calls, or cut by a hit four times), `expired` (older than
-  45 s when the next try was due),
+  (three failed calls, or cut by a hit or refused with a 429 four times),
+  `expired` (older than 45 s when the next try was due, 120 s after a 429),
   `terminal` (an error no later try can change: bad key, no credit, own
   quota, refused request), `stopped` (session ended or paused),
   `still_trying` (a try failed and the next one was due when the sample went

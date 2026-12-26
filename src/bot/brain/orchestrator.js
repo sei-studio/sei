@@ -2469,11 +2469,11 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   /** What the retry turn adds under their line. */
   function owedRetryNote(rec) {
     if (!rec) return null
-    let last = null
-    try { last = convoMemory.recentChat.lastSelf?.() ?? null } catch { last = null }
-    const spokeSince = Number.isFinite(last?.at) && last.at > rec.at
-    const ran = inflight.recent().filter((h) => h.startedAt >= rec.at).map((h) => taskLabel(h.name, h.args)).slice(-3).join(', ')
-    return { spokeSince, text: NUDGES.owedLine({ agoSec: Math.max(1, Math.round((Date.now() - rec.at) / 1000)), spokeSince, ran }) }
+    let said = []
+    try { said = convoMemory.recentChat.selfSince?.(rec.at) ?? [] } catch { said = [] }
+    // A lookup is left out: its result went with the turn that failed.
+    const ran = inflight.recent().filter((h) => h.startedAt >= rec.at && !caps.lookupActions.has(h.name)).map((h) => taskLabel(h.name, h.args)).slice(-3).join(', ')
+    return { spokeSince: said.length > 0, text: NUDGES.owedLine({ agoSec: Math.max(1, Math.round((Date.now() - rec.at) / 1000)), said, ran }) }
   }
 
   function maybeScheduleRateLimitRedrive(loop, err, override = null) {
@@ -3019,7 +3019,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     unseenNews = unseenNews.filter((n) => now - n.at < NEWS_KEEP_MS)
     if (!unseenNews.length) return ''
     const ago = Math.max(1, Math.round((now - unseenNews[0].at) / 1000))
-    return `from up to ${ago} seconds ago, in a turn of yours that was cut off (you have not reacted to it yet):\n${unseenNews.map((n) => n.text).join('\n')}`
+    return `from up to ${ago} seconds ago, in a turn of yours that was cut off:\n${unseenNews.map((n) => n.text).join('\n')}`
   }
   function snapshotText({ playerRequestOwed = false, deferredShown = [] } = {}) {
     _lastSnapshotAt = Date.now()
@@ -6678,7 +6678,16 @@ function maybeWarnByteCap(loop, warned) {
       if (actingTools.length > 0) loop._worldActed = true
       // 261227 (T820): she acted on their line without a word. If the call
       // that should add the word fails, the line is not handed over again.
-      if ((actingTools.length > 0 || hasStop) && loopOwes(loop) && (loop._currentIterationTrigger ?? loop._triggerEvent) !== 'sei:attacked') owed.current.acted = true
+      // Only a turn that was handed the line counts, or the one that follows
+      // its lookup (find, then dig): in a turn about an action of her own that
+      // finished meanwhile, her next job says nothing about their question.
+      if (loopOwes(loop) && (actingTools.length > 0 || hasStop)) {
+        const trigger = loop._currentIterationTrigger ?? loop._triggerEvent
+        const onTheLine = trigger === 'sei:chat_received' || trigger === 'player_chat' || loop._lookedUpFor === owed.current
+        const lookup = !hasStop && actingTools.every((u) => caps.lookupActions.has(u.name))
+        if (onTheLine && !lookup) owed.current.acted = true
+        loop._lookedUpFor = onTheLine && lookup ? owed.current : null
+      }
       // 261018 (pass 17): whether this turn only talked. The last turn's
       // value decides the idle hold at teardown (see _lastLoopTalkOnly).
       loop._lastTurnTalkOnly = saySpokenThisTurn && actingTools.length === 0 && !hasStop
@@ -7710,12 +7719,17 @@ function maybeWarnByteCap(loop, warned) {
       // VIS-02 delivery guard: a successful call delivered the full loop
       // history — including any attached-but-unconfirmed frame.
       loop._undeliveredFrame = null
+      // The snapshot too: a next call without a new one shows no news.
       unseenNews = []
+      shownNews = []
+      loop._timedOutMs = 0
       // 260611: a successful call resets the rate-limit redrive budget.
       _redriveStreak = 0
       return resp
     } catch (err) {
-      unseenNews = newsShown
+      // A line she got out before the call failed was said with the news in
+      // view. (_replaySay: that line is older than this call's snapshot.)
+      unseenNews = loop._earlySay?.result?.emitted && !loop._replaySay ? [] : newsShown
       // 261011: LLM error telemetry by class (brain/actionStats.js). A preempt
       // abort is not an error; a wall-clock budget timeout is.
       try {

@@ -1105,7 +1105,7 @@ built for the loop itself.
 
 ## Late, out of date or missing answers: the test (T820, 261227)
 
-`src/bot/brain/lateAnswer.test.js` plays 694 short scenes (what she is doing,
+`src/bot/brain/lateAnswer.test.js` plays 696 short scenes (what she is doing,
 when the player speaks, what they say, how slow or broken the model is) on the
 real queue, orchestrator and Anthropic client with a stubbed model, game and
 clock, each with realistic typing on and off. It measures from the player's
@@ -1145,7 +1145,8 @@ answer; the glue is around `noteOwedTurn` in orchestrator.js.
   three times by themselves, the other providers never do).
   So a service that is down gets 5 requests per line, before the owed line it
   was 3. After a hit cut it: 1, 4 and 8 s. A 429 waits as long as the server
-  says; no try starts while the local call limit is empty.
+  says (30 s at most, up to a quarter longer) and gets three extra tries within
+  `OWED_LIMITED_MAX_AGE_MS` (120 s): two such waits often pass 45 s. No try starts while the local call limit is empty.
   It is queued as an ordinary player line, so it has a fresh snapshot,
   leaves the running action alone and passes the settled-turn check. The
   WeakMap `owedRetries` marks these events: they never cut a running call, wait
@@ -1156,6 +1157,11 @@ answer; the glue is around `noteOwedTurn` in orchestrator.js.
   started or stopped something and said nothing, then the next call failed).
   A retry presents the line as new, and she would hand over the iron twice.
   A model cannot be trusted to notice: the action is in the ended loop.
+  Two things do not count. A turn that was not handed the line: her own next
+  job after an action finished (the note lists what she ran). And an action
+  that only looks something up, `LOOKUP_ACTIONS` next to the Minecraft registry
+  (`lookupActions` of the adapter; the other games have none); the turn that
+  follows such a lookup does count.
 - A mid-action turn whose call failed keeps its loop. Before, the loop ended,
   the action ran on unwatched and "stop" found nothing to stop.
 - **Errors another try cannot change** (`canRecover`: 4xx other than 408, 429
@@ -1163,16 +1169,21 @@ answer; the glue is around `noteOwedTurn` in orchestrator.js.
   unchanged.
 - **After a hit** the try still comes when she already answered in the turn
   about the hit; the code cannot tell whether that line was the answer. The
-  note under the line (`NUDGES.owedLine`) says so and lets her end the turn;
+  note under the line (`NUDGES.owedLine`) quotes what she has said since (the
+  newest three lines, 120 characters each) and lets her end the turn;
   `loop._answerOptional` then takes out every "answer with say()" and the
   unanswered-line nudge. It also lists what she ran since the line.
 - **One-time news is kept.** A snapshot reports a gift, a hit or a kill once.
   Each composer has `news()` (those lines of its last snapshot); when the call
   that was shown them did not get through, `snapshotText` adds them to the
   next one with their age, until a call gets through (2 minutes, 6 lines).
+  Not when her line went out before the call failed: she said it with the news
+  in view.
   A new one-time line in a composer must be pushed to `news` too.
 - The death hold re-sends a line itself; its age and tries go along
   (`owedCarry`).
+- Known: actions queued after the line came in can hold the retry back past
+  45 s, and it is dropped (as before the owed line).
 - Not owed: lines on a group call, teammates' lines, and text Sei queues as a
   player line (`ownPrompt: true` on the event: the voice call greeting).
 

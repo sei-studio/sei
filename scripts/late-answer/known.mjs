@@ -169,7 +169,7 @@ export const KNOWN = [
   },
   {
     cause: 'failedLong', fault: 'slow',
-    reason: 'The line is tried again until a call gets through (261227, owedLine.js), but what failed before took too long: 12 s for each stuck call, the wait for the local call limit to refill, a service that is down for 10 s.',
+    reason: 'The line is tried again until a call gets through (261227, owedLine.js), but what failed before took too long: 12 s for each stuck call, the wait for the local call limit to refill, a service that is down for 10 s, a limit on calls per minute that has 58 s left.',
     both: {
       'text gather mid question 1s timeoutTwice': 'late20',
       'text gather inflight question 1s timeoutTwice': 'late20',
@@ -179,6 +179,8 @@ export const KNOWN = [
       'text gather mid stop 1s timeoutTwice': 'late20,lateStop',
       'text gather mid question 1s callLimit': 'late',
       'text gather mid question 1s 503 for 10s': 'late',
+      'text gather mid question 1s 429 for 58s': 'late20',
+      'text none idle question 1s 429 for 58s': 'late20',
     },
   },
   {

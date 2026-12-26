@@ -291,6 +291,8 @@ const FAULTS = {
   // 261227: failures that go on. The client's own tries count. `lasts`: down
   // for this long after the line, however often it is asked.
   '503 for 10s': { calls: Infinity, lasts: 10_000, ms: 300, status: 503 },
+  // The limit on calls per minute has 58 s left, and the server says so.
+  '429 for 58s': { calls: Infinity, lasts: 58_000, ms: 300, status: 429, tellsRest: true },
   'timeout x3': { calls: 3, ms: 600_000 },
   '503 for good': { calls: Infinity, ms: 300, status: 503 },
   'bad key': { calls: Infinity, ms: 300, status: 401, text: '401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}' },
@@ -319,7 +321,7 @@ async function stubModel(r, req, opts) {
     r.failed = (r.failed ?? 0) + 1
     await wait(fault.ms, signal)
     r.note(`  call failed (${r.cell.fault})`)
-    throw signal?.aborted || !fault.status ? abortError() : apiError(fault.status, fault)
+    throw signal?.aborted || !fault.status ? abortError() : apiError(fault.status, fault.tellsRest ? { body: { error: 'rate_limited', retry_after_seconds: Math.ceil((r.probes[0].at + fault.lasts - Date.now()) / 1000) } } : fault)
   }
 
   // `completion`: how the turn AFTER a line that was written but not sent
@@ -565,7 +567,7 @@ export async function playCell({ vi, start, config, cell, typing }) {
     // "Idle" is 8 s after a small job, so the line under test is not her first
     // one after the greeting (that one has rules of its own).
     else { const a = cell.action ?? 'craft'; at(12_000, () => say('order', 'setup', SETUP_TEXT[a], a === 'search' ? null : a)) }
-    const over = () => r.probes.length === cell.says.length && Date.now() - r.probes[r.probes.length - 1].at >= WATCH_MS
+    const over = () => r.probes.length === cell.says.length && Date.now() - r.probes[r.probes.length - 1].at >= (cell.watch ?? WATCH_MS)
     await runUntil(vi, over, T0 + 180_000)
     if (r.probes.length !== cell.says.length) throw new Error(`late-answer stub: the line under test was never said\n${r.trace.join('\n')}`)
     return measure(r, voice)

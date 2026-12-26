@@ -9,6 +9,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { z } from 'zod'
 import { Vec3 } from 'vec3'
 import { createOrchestrator, _setTickIntervalForTests } from './orchestrator.js'
+import { createDefaultRegistry, LOOKUP_ACTIONS } from '../adapter/minecraft/registry.js'
+import { NUDGES } from './promptLibrary.js'
 import { createOllamaProvider } from './llm/ollamaProvider.js'
 import { createSnapshotComposer as minecraftSnapshot } from '../adapter/minecraft/observers/snapshot.js'
 import { createSnapshotComposer as stardewSnapshot } from '../adapter/stardew/observers/snapshot.js'
@@ -32,7 +34,7 @@ const lastTurn = (messages) => {
 }
 
 /** @param script one answer, error or function per call; the last one repeats */
-function setup(script, { composer = { next: () => 'WORLD' }, actions = [], exec = async () => 'done', override, provider = 'openai' } = {}) {
+function setup(script, { composer = { next: () => 'WORLD' }, actions = [], exec = async () => 'done', override, provider = 'openai', lookups = [] } = {}) {
   _setTickIntervalForTests(10_000_000)
   const calls = []
   const queued = []
@@ -40,7 +42,7 @@ function setup(script, { composer = { next: () => 'WORLD' }, actions = [], exec 
   const terminal = []
   const orch = createOrchestrator({
     adapter: {
-      listActions: () => actions, getActionSchema: () => z.object({}).passthrough(), getActionDescription: (n) => n,
+      lookupActions: lookups, listActions: () => actions, getActionSchema: () => z.object({}).passthrough(), getActionDescription: (n) => n,
       capabilityParagraph: () => 'caps', worldPrimer: () => 'world', actionRules: () => 'rules', eventAddendum: () => '',
       createSnapshotComposer: () => composer,
       chat, closeAnySessions: async () => {}, executeAction: exec,
@@ -58,7 +60,7 @@ function setup(script, { composer = { next: () => 'WORLD' }, actions = [], exec 
       capabilities: { vision: false, cached: false, local: false },
       buildCachedSystem: (b) => b, setAuthToken() {}, setBackend() {},
       async call(args) {
-        calls.push({ at: Date.now(), timeoutMs: args.timeoutMs, maxRetries: args.maxRetries, last: lastTurn(args.messages) })
+        calls.push({ at: Date.now(), timeoutMs: args.timeoutMs, slowLimitMs: args.slowLimitMs, maxRetries: args.maxRetries, last: lastTurn(args.messages) })
         const s = script[Math.min(calls.length, script.length) - 1]
         const r = typeof s === 'function' ? await s(args) : s
         if (r instanceof Error) throw r
@@ -94,7 +96,7 @@ beforeEach(() => { vi.useFakeTimers(); vi.spyOn(Math, 'random').mockReturnValue(
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 
 describe('she has spoken since the line (a hit turn answered it)', () => {
-  const NOTE = 'You have said something since then'
+  const NOTE = 'Since then you have said: "ow, and yeah it is birch"'
   for (const [how, quiet] of [['with words of her own only', { text: 'i already said birch', toolUses: [] }], ['with end_loop', END], ['with an action only', turn(tu('mine'))]]) {
     it(`the retry may end ${how}, and no nudge follows`, async () => {
       const t = setup([cut, say('ow, and yeah it is birch'), quiet, END], { actions: ['mine'] })
@@ -110,6 +112,12 @@ describe('she has spoken since the line (a hit turn answered it)', () => {
     })
   }
 
+  it('her own words are quoted as hers, short, the newest three', () => {
+    const note = NUDGES.owedLine({ agoSec: 4, said: ['one', 'two', `so "birch"\n${'very '.repeat(60)}nice`, 'four'] })
+    expect(note).toMatch(/ Since then you have said: "two" and "so 'birch' very very [^"]*\.\.\." and "four"\. If that already answers them/)
+    expect(note.length).toBeLessThan(450)
+  })
+
   it('the same while an action runs', async () => {
     let done
     const t = setup([turn(tu('say', { text: 'on it' }), tu('mine')), timeout(), timeout(), say('ow'), { text: 'said it', toolUses: [] }], {
@@ -121,7 +129,7 @@ describe('she has spoken since the line (a hit turn answered it)', () => {
     // Something else made her speak before the retry.
     await t.orch.handleDispatch('sei:attacked', { attackerKind: 'mob', attackerLabel: 'zombie', attacker: { id: 5 }, health: 18 })
     await t.run(3000)
-    const retry = t.calls.find((c) => c.last.includes(NOTE))
+    const retry = t.calls.find((c) => c.last.includes('Since then you have said: "ow"'))
     expect(retry.last).toContain("You're currently: mine")
     expect(retry.last).not.toContain('also answer with one short say()')
     expect(retry.last).not.toContain('Either way, also call say()')
@@ -171,6 +179,60 @@ describe('an order she carried out without a word', () => {
     await t.lineCutByHit('give me 5 iron')
     await t.run(5000)
     expect(t.calls.at(-1).last).toMatch(/Since they said it you have run: give iron_ingot\. If that is what they asked for, do not run it again\./)
+  })
+})
+
+describe('a turn that does not carry out their line', () => {
+  /** She mines, they ask, that call fails, and mining ends before the retry. */
+  async function ownNextJob(script) {
+    const ends = []
+    const t = setup([turn(tu('mine')), down(), ...script], { actions: ['mine', 'place'], exec: () => new Promise((r) => { ends.push(() => r('ok')) }) })
+    await t.orch.handleDispatch('sei:idle', {})
+    await t.run(500)
+    await t.line('whats your favorite wood')
+    await t.run(250)
+    ends.shift()()
+    return { ...t, finish: () => ends.shift()?.() }
+  }
+
+  it('her own next job does not close it: the second failed call is tried again', async () => {
+    const t = await ownNextJob([turn(tu('place')), down(), say('birch!'), END])
+    await t.run(30_000)
+    expect(t.said()).toEqual(['birch!'])
+    // Told what she ran since, in case that was what they asked for.
+    expect(t.calls.at(-1).last).toContain('you have run: place')
+  })
+
+  it('nor do several jobs in a row: the retry comes after them', async () => {
+    const t = await ownNextJob([turn(tu('place'), tu('mine')), END, say('birch!'), END])
+    await t.run(5000)
+    t.finish()
+    await t.run(5000)
+    t.finish()
+    await t.run(10_000)
+    expect(t.said()).toEqual(['birch!'])
+  })
+
+  for (const [tool, order] of [['readSign', 'what does that sign say'], ['find', 'any iron near here'], ['openContainer', 'whats in the chest']]) {
+    it(`${tool} only looks something up: she still tells them after a failed call`, async () => {
+      const t = setup([turn(tu(tool)), down(), say('it says keep out'), END], { actions: [tool], lookups: LOOKUP_ACTIONS })
+      await t.line(order)
+      await t.run(30_000)
+      expect(t.said()).toEqual(['it says keep out'])
+      expect(t.calls.at(-1).last).not.toContain('you have run')
+    })
+  }
+
+  it('what she does right after her lookup is for them, so it is done once', async () => {
+    const ran = []
+    const t = setup([turn(tu('find')), turn(tu('give')), down(), turn(tu('give')), END], { actions: ['find', 'give'], lookups: LOOKUP_ACTIONS, exec: async (n) => { ran.push(n); return 'ok' } })
+    await t.line('give me 5 iron')
+    await t.run(60_000)
+    expect(ran).toEqual(['find', 'give'])
+  })
+
+  it('every lookup in the list is a real Minecraft action', () => {
+    expect(createDefaultRegistry({ visionEnabled: true }).list()).toEqual(expect.arrayContaining([...LOOKUP_ACTIONS]))
   })
 })
 
@@ -249,6 +311,33 @@ describe('one-time news in a snapshot whose call failed', () => {
   }
 })
 
+describe('news she has already seen', () => {
+  /** A snapshot with a gift in it once. */
+  const gift = () => {
+    let news = []
+    let given = false
+    return { news: () => news, next: () => { news = given ? [] : ['JUST CHANGED: +1 diamond']; given = true; return ['WORLD', ...news].join('\n') } }
+  }
+  it('is not told again when a later call of the same turn fails', async () => {
+    const t = setup([{ text: 'nice, a diamond', toolUses: [] }, down(), say('thanks'), END], { composer: gift() })
+    await t.line('here, a present')
+    await t.run(10_000)
+    expect(t.said()).toEqual(['thanks'])
+    expect(t.calls[0].last).toContain('+1 diamond')
+    expect(t.calls[2].last).not.toContain('+1 diamond')
+  })
+  it('is not told again when her line about it went out before the timeout', async () => {
+    const early = ({ onSay }) => { onSay('ooh thanks for the diamond', 's1', { prior: [] }); return timeout() }
+    const t = setup([early, timeout(), END], { composer: gift() })
+    await t.line('here, a present')
+    await t.run(10_000)
+    await t.orch.handleDispatch('sei:idle', {})
+    expect(t.said()).toEqual(['ooh thanks for the diamond'])
+    expect(t.calls.length).toBeGreaterThan(2)
+    for (const c of t.calls.slice(1)) expect(c.last).not.toContain('+1 diamond')
+  })
+})
+
 describe('actions queued behind the running one', () => {
   it('all run before the retry', async () => {
     const ran = []
@@ -291,6 +380,37 @@ describe('how often and how long', () => {
     expect(t.calls.map((c) => c.timeoutMs)).toEqual([12_000, 24_000, 12_000])
     const last = t.calls.at(-1)
     expect(last.at + last.timeoutMs - t.calls[0].at).toBeLessThanOrEqual(57_000)
+  })
+
+  it('a rate limit with a minute left on it: waited out, as before', async () => {
+    const t0 = Date.now()
+    const limited = () => {
+      const left = 58_000 - (Date.now() - t0)
+      return left > 0 ? Object.assign(new Error('429'), { status: 429, error: { retry_after_seconds: Math.ceil(left / 1000) } }) : say('birch!')
+    }
+    const t = setup([limited])
+    await t.line('whats your favorite wood')
+    await t.run(120_000)
+    expect(t.said()).toEqual(['birch!'])
+    expect(t.calls).toHaveLength(3)
+  })
+
+  it('a rate limit that does not end: three more tries', async () => {
+    const t = setup([Object.assign(new Error('429'), { status: 429, error: { retry_after_seconds: 60 } })])
+    await t.line('whats your favorite wood')
+    await t.run(300_000)
+    expect(t.calls).toHaveLength(4)
+  })
+
+  it('a slow call that ran out does not shorten the later ones once one got through', async () => {
+    const slow = ({ slowLimitMs }) => new Promise((_, rej) => setTimeout(() => rej(timeout()), slowLimitMs))
+    const ends = []
+    const t = setup([slow, turn(tu('mine')), END], { actions: ['mine'], exec: () => new Promise((r) => { ends.push(() => r('ok')) }) })
+    void t.orch.handleDispatch('sei:idle', { reason: 'tick' })
+    await t.run(26_000)
+    ends.shift()()
+    await t.run(2000)
+    expect(t.calls.map((c) => c.slowLimitMs)).toEqual([24_000, 12_000, 24_000])
   })
 
   it('a turn of her own: 12 s and once more 24 s', async () => {
