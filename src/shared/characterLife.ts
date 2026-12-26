@@ -45,12 +45,17 @@ export function characterLife(c: {
   return { occupation, backstory };
 }
 
-/** The block that follows the card in the persona system block. */
+/**
+ * The block that follows the card in the persona system block. The last
+ * paragraph is T806c: without it, companions talked to a player who was home
+ * from work as if the player worked at the companion's own workplace.
+ */
 export function renderCharacterLife(name: string, life: CharacterLife): string {
   return [
     '# YOUR LIFE',
     `This is the life you have lived so far, told about you as ${name}. When someone asks about your work, your family or your past, answer from it in your own words, and the rest of the time leave it in the background.`,
     ...(life.occupation ? [`Your work: ${life.occupation}`] : []),
     `Your story: ${life.backstory}`,
+    'That is your life, and the player has a separate one. When they talk about work or a long day, they mean their own job, somewhere you have never been. If they have not told you what they do, you do not know it yet, and you can ask them.',
   ].join('\n');
 }

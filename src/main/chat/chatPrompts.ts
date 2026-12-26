@@ -45,7 +45,8 @@ export interface BuildSystemArgs {
   /**
    * T806b: the job and backstory off a generated companion's sheet, rendered
    * right after the card. Static per character, so it rides the cached persona
-   * block. Typed chat only for now (prepareChatTurn); absent/null = no block.
+   * block. Typed chat, calls (prepareChatTurn) and Backseat pass it (T806c);
+   * absent/null = no block.
    */
   life?: CharacterLife | null;
   preferredName: string;
