@@ -93,6 +93,10 @@ stays in Settings > Account because it is an account setting).
   dropped), summarizes 7 days and the calendar month, and decides the alert
   (`shouldFireSpendAlert`). A model with no price shows tokens, never $0.
   Ollama is free; the ChatGPT plan is never priced.
+- `LlmUsage.input_tokens` in main EXCLUDES cached tokens on every provider, as
+  Anthropic reports it. Until 261226 (T815) the OpenAI-shaped and Gemini
+  mappers left them in, so main's cached input was priced twice (older ledger
+  days keep the old numbers). The mappers now go through `normalizeUsage`.
 - `main/usage/llmUsageLedger.ts`: one `llm-usage.json` per profile (per-day,
   per provider|model totals, 62 days kept). Writes are serialized and
   registered with `trackScopedWrite` (tests that remove the profile dir must

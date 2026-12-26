@@ -5,6 +5,7 @@
  * synthesized content, and the forced-tool JSON fallback parse.
  */
 import { describe, it, expect } from 'vitest';
+import { normalizeUsage } from '../../shared/llmUsage';
 import {
   anthropicToGeminiContents,
   anthropicToOllamaMessages,
@@ -16,6 +17,7 @@ import {
   normalizeGeminiStopReason,
   normalizeOllamaStopReason,
   normalizeOpenAIStopReason,
+  normalizeGeminiUsage,
   normalizeOpenAIUsage,
   openAIToolCallsToUses,
   parseToolJsonFallback,
@@ -179,10 +181,25 @@ describe('stop/usage normalization', () => {
     expect(normalizeOllamaStopReason('stop')).toBe('end_turn');
   });
 
-  it('normalizes OpenAI usage to the anthropic key names', () => {
+  // 261226 (T815): `input_tokens` excludes cached tokens, as on Anthropic. It
+  // used to include them, and the usage ledger then priced them twice.
+  it('normalizes OpenAI usage to the anthropic key names, cached input counted once', () => {
     expect(
       normalizeOpenAIUsage({ prompt_tokens: 10, completion_tokens: 3, prompt_tokens_details: { cached_tokens: 8 } }),
-    ).toEqual({ input_tokens: 10, output_tokens: 3, cache_read_input_tokens: 8, cache_creation_input_tokens: 0 });
+    ).toEqual({ input_tokens: 2, output_tokens: 3, cache_read_input_tokens: 8, cache_creation_input_tokens: 0 });
+    // DeepSeek names its cache hits differently.
+    expect(normalizeOpenAIUsage({ prompt_tokens: 10, completion_tokens: 3, prompt_cache_hit_tokens: 4 })).toMatchObject({
+      input_tokens: 6,
+      cache_read_input_tokens: 4,
+    });
+    expect(normalizeOpenAIUsage(null)).toMatchObject({ input_tokens: 0, output_tokens: 0 });
+  });
+
+  it('prices one request the same from main and from the raw answer (the bot)', () => {
+    const raw = { prompt_tokens: 5000, completion_tokens: 50, prompt_tokens_details: { cached_tokens: 4000 } };
+    expect(normalizeUsage(normalizeOpenAIUsage(raw))).toEqual(normalizeUsage(raw));
+    const gem = { promptTokenCount: 5000, candidatesTokenCount: 50, thoughtsTokenCount: 30, cachedContentTokenCount: 4000 };
+    expect(normalizeUsage(normalizeGeminiUsage(gem))).toEqual(normalizeUsage(gem));
   });
 });
 

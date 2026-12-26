@@ -16,6 +16,7 @@
 import { randomUUID } from 'node:crypto';
 import { rememberThoughtSignature, thoughtSignaturesFor } from '../../bot/brain/llm/geminiThoughtSignatures.js';
 import type Anthropic from '@anthropic-ai/sdk';
+import { normalizeUsage } from '../../shared/llmUsage';
 import type { LlmMessage, LlmToolDef, LlmToolUse, LlmUsage } from './types';
 
 // ── Anthropic system → flat system string ─────────────────────────────────
@@ -247,32 +248,28 @@ export function normalizeOllamaStopReason(doneReason: string | null | undefined)
 }
 
 // ── usage normalization ───────────────────────────────────────────────────
-export function normalizeOpenAIUsage(usage: unknown): LlmUsage {
-  const u = (usage ?? {}) as {
-    prompt_tokens?: number;
-    completion_tokens?: number;
-    prompt_tokens_details?: { cached_tokens?: number };
-  };
+// LlmUsage has the Anthropic meaning: input_tokens EXCLUDES cached tokens.
+// OpenAI-shaped and Gemini answers INCLUDE them in the prompt count, so until
+// 261226 (T815) a cached token was counted twice in the usage ledger (full
+// price as input, then again as a cache read) and Gemini's thinking tokens not
+// at all. shared/llmUsage.ts normalizeUsage already knew every raw shape (the
+// bot reports raw usage), so main uses the same function.
+function toLlmUsage(raw: unknown): LlmUsage {
+  const u = normalizeUsage(raw);
   return {
-    input_tokens: u.prompt_tokens ?? 0,
-    output_tokens: u.completion_tokens ?? 0,
-    cache_read_input_tokens: u.prompt_tokens_details?.cached_tokens ?? 0,
-    cache_creation_input_tokens: 0,
+    input_tokens: u?.input ?? 0,
+    output_tokens: u?.output ?? 0,
+    cache_read_input_tokens: u?.cacheRead ?? 0,
+    cache_creation_input_tokens: u?.cacheWrite ?? 0,
   };
 }
 
+export function normalizeOpenAIUsage(usage: unknown): LlmUsage {
+  return toLlmUsage(usage);
+}
+
 export function normalizeGeminiUsage(usageMetadata: unknown): LlmUsage {
-  const u = (usageMetadata ?? {}) as {
-    promptTokenCount?: number;
-    candidatesTokenCount?: number;
-    cachedContentTokenCount?: number;
-  };
-  return {
-    input_tokens: u.promptTokenCount ?? 0,
-    output_tokens: u.candidatesTokenCount ?? 0,
-    cache_read_input_tokens: u.cachedContentTokenCount ?? 0,
-    cache_creation_input_tokens: 0,
-  };
+  return toLlmUsage(usageMetadata);
 }
 
 export function normalizeOllamaUsage(data: unknown): LlmUsage {
