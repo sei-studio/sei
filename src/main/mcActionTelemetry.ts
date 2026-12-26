@@ -112,6 +112,10 @@ const COUNTER_KEYS = [
   'player_tasks_open_at_end',
   'player_tasks_no_action_60s',
   'player_tasks_not_started_60s',
+  // 261221 (T756): the bot's deferred-line ledger (actionStats noteDeferredLine).
+  'orders_deferred',
+  'orders_deferred_shown',
+  'orders_dropped_unseen',
   // 261216: place/craft/give success claims checked against her bag
   // (bot adapter/minecraft/observers/resultCheck.js).
   'action_result_checked_place',

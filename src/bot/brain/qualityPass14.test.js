@@ -127,7 +127,7 @@ describe('deferred player lines come back together', () => {
     await flush()
     await orch.handleDispatch('sei:chat_received', line('whats ur favorite block'))
     await flush()
-    expect(orch.currentLoop?._replyDeferred).toEqual(['get me like 8 logs, i wanna build a dock', 'whats ur favorite block'])
+    expect(orch._internal.deferredLines({ unshown: true })).toEqual(['get me like 8 logs, i wanna build a dock', 'whats ur favorite block'])
     running.gather('gathered 8/8 stone')
     await flush()
     snapshotOpts.length = 0

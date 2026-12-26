@@ -316,6 +316,14 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
       player_tasks_superseded: 0,
       player_tasks_no_action_60s: 0,
       player_tasks_not_started_60s: 0,
+      // 261221 (T756): player lines she answered in words while busy (the
+      // deferred-line ledger in orchestrator.js), how many came back to her
+      // on a later turn, and how many were dropped before she saw them again
+      // (older than 5 min, or past the ledger's hard ceiling). The last one
+      // should stay at 0.
+      orders_deferred: 0,
+      orders_deferred_shown: 0,
+      orders_dropped_unseen: 0,
       // 261216: place/craft/give results checked against the bag.
       action_result_checked_place: 0,
       action_result_checked_craft: 0,
@@ -676,6 +684,16 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
     },
     /** 261112: she stopped her action (stop or unfollow) in answer to a cut-in line. Once per line. */
     noteInterruptStop() { bump('voice_interrupt_stops') },
+    /**
+     * 261221 (T756): the deferred-line ledger. `kind`: 'deferred' (a line
+     * went in), 'shown' (it came back to her for the first time),
+     * 'dropped_unseen' (it left before she saw it again).
+     */
+    noteDeferredLine(kind) {
+      if (kind === 'deferred') bump('orders_deferred')
+      else if (kind === 'shown') bump('orders_deferred_shown')
+      else if (kind === 'dropped_unseen') bump('orders_dropped_unseen')
+    },
     /**
      * The bot spoke (say() reached chat or the call). 261216: `sent: false`
      * = the say() was held back (a repeat of her last line, or the

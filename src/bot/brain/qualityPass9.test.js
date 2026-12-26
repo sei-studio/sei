@@ -379,7 +379,7 @@ describe('orchestrator: a new order during an action', () => {
     const { orch, provider, running, drain } = await midSetup('dig here instead', turn(say('s2', 'ok'), { id: 'a2', name: 'dig', input: {} }), {
       after: [turn(say('s3', 'done'))],
     })
-    expect(orch.currentLoop?._replyDeferred ?? null).toBeNull()
+    expect(orch._internal.deferredLines()).toEqual([])
     running.dig('dug 1')
     await flush()
     await drain()
