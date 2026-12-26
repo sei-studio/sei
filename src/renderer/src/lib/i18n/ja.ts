@@ -2677,4 +2677,10 @@ export const JA: Record<string, string> = {
   "Using another launcher? Open your world there and choose Open to LAN.": "ほかのランチャーを使っていますか？そちらでワールドを開いて、「LANに公開」を選んでください。",
   "Playing Java Edition in another launcher? That works too. Open your world there and choose Open to LAN.": "ほかのランチャーでJava Editionを遊んでいますか？それでも大丈夫です。そちらでワールドを開いて、「LANに公開」を選んでください。",
   "I use another launcher": "ほかのランチャーを使っています",
+  // T822: My keys waits for the key, and the way back to Sei.
+  "You stay on {name} until your key is saved.": "キーが保存されるまで、{name}のまま使えます。",
+  "i can't reply: Playtime is set to My keys, but no key is saved yet. add one there, or switch back to Sei.": "返事ができません。「プレイ時間」が「自分のキー」になっていますが、キーがまだ保存されていません。そこでキーを追加するか、Seiに戻してください。",
+  "i can't reply: no API key is saved yet. add one in Playtime, or sign in to use Sei.": "返事ができません。APIキーがまだ保存されていません。「プレイ時間」で追加するか、サインインしてSeiを使ってください。",
+  "You're back on Sei. Send your message again.": "Seiに戻りました。メッセージをもう一度送ってください。",
+  "Playtime is set to My keys, but no key is saved yet. Add one in Playtime to play together.": "「プレイ時間」が「自分のキー」になっていますが、キーがまだ保存されていません。いっしょに遊ぶには「プレイ時間」でキーを追加してください。",
 };

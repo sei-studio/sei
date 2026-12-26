@@ -64,6 +64,9 @@
  *                    adds its quiet failure notice. The toggle shows only
  *                    with &backend=local (on Sei cloud read-aloud would use
  *                    Sei's cloud voices, so it is hidden, 261207)
+ *     &nokey=1       (chat, T822; with &backend=local) every send fails with
+ *                    no key saved: the line and its way back to Sei;
+ *                    &signedout=1 for the same without an account
  *     &novision=1    (chat, T630) the active model cannot see images
  *
  * The World tab and a profile opened from World: ?dashshot=screen&screen=world|worldprofile
@@ -308,6 +311,14 @@ function seed(): void {
       // Your DST pick for a companion in your library (the Overview's games).
       dst_survivor: who === 'own' ? {} : { [SUI]: { prefab: 'willow' } },
     }),
+    ...(params.get('nokey') === '1'
+      ? {
+          proxyConfigure: async () => ({ ok: true }),
+          chatSend: async () => {
+            throw new Error("Error invoking remote method 'chat:send': Error: LOCAL_NO_API_KEY: no key is saved");
+          },
+        }
+      : {}),
     seilinkAvailability: async () => seilinkAvailability,
     seilinkLoginItemGet: async () => loginItemState ?? { supported: false, enabled: false, needsApproval: false, decided: false },
     seilinkLoginItemSet: async (enabled: boolean) => ({ ...(loginItemState ?? { supported: true, needsApproval: false }), enabled, decided: true }),
@@ -430,7 +441,7 @@ function seed(): void {
     }
   }
   // A signed-in cloud account: the common case.
-  useAuthStore.setState({
+  if (params.get('signedout') !== '1') useAuthStore.setState({
     state: {
       kind: 'signed_in',
       user: { id: '8c41e2d7-5b9a-4f3e-a1c6-2d7e9f0b4a18', email: 'robin@example.com', emailVerified: true, createdAt: '2026-09-20T10:00:00Z' },

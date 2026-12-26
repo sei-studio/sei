@@ -109,6 +109,7 @@ if (import.meta.env.DEV && w && w.sei == null && new URLSearchParams(w.location.
   // (default cloud), &gpt=connected|none|limited (the ChatGPT sign-in; default
   // connected on setup=chatgpt), &voice=sei|device|elevenlabs|fish,
   // &provider=<kind> on mykeys (default anthropic), &nokey=1, &alert=1.
+  // &refuse=1 (T822): the provider refuses every key.
   const playtimeMode = (params.get('dashshot') ?? '') === 'playtime';
   const ptSetup = params.get('setup') === 'chatgpt' || params.get('setup') === 'mykeys' ? params.get('setup') : 'cloud';
   const ptGpt = params.get('gpt') ?? (ptSetup === 'chatgpt' ? 'connected' : 'none');
@@ -143,6 +144,7 @@ if (import.meta.env.DEV && w && w.sei == null && new URLSearchParams(w.location.
       { id: 'gpt-6-mini', label: 'GPT-6 mini' },
     ],
   };
+  let ptHasKey = !params.has('nokey');
   const ptDays = (() => {
     const replies = [12, 18, 9, 25, 16, 30, 10];
     const spend = [0.41, 0.62, 0.18, 0.84, 0.73, 1.12, 0.21];
@@ -468,8 +470,10 @@ if (import.meta.env.DEV && w && w.sei == null && new URLSearchParams(w.location.
             ai_backend_kind: ptConfig.ai_backend_kind,
             feedback_reward_available: false,
           }),
-          hasApiKey: async () => !params.has('nokey'),
-          saveApiKey: async () => undefined,
+          hasApiKey: async () => ptHasKey,
+          saveApiKey: async (key: string) => {
+            ptHasKey = key !== '';
+          },
           voiceElevenKeyStatus: async () => ({ present: params.get('key') === '1' }),
           voiceFishKeyStatus: async () => ({ present: params.get('fishkey') === '1' }),
           voiceFishKeySet: async () => undefined,
@@ -484,6 +488,8 @@ if (import.meta.env.DEV && w && w.sei == null && new URLSearchParams(w.location.
           llmListModels: async (provider: string) =>
             provider === 'chatgpt'
               ? { models: ptGptStatus.models.map((m) => ({ id: m.id, label: m.label, vision: 'yes' })) }
+              : params.has('refuse')
+              ? { models: [], error: 'unauthorized' }
               : {
                   models: [
                     { id: 'claude-haiku-5-5', vision: 'yes' },

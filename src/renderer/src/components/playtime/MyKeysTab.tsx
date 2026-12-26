@@ -2,7 +2,8 @@
  * Playtime > My keys (261110, product call 261110; mocks 04 and 05; the
  * mocks call it "Local").
  *
- * Not in use: one line and "Switch to my keys".
+ * Not in use: one line and "Switch to my keys". With no key saved that opens
+ * MyKeysSetup in its place (T822): the switch waits for the key.
  * In use: Brain (provider, model, the saved key masked with Change key: the
  * BYOK rows that used to live in Settings > AI), what this week and this
  * month cost, the spend per day, the monthly alert, and Voice.
@@ -30,6 +31,7 @@ import { Button } from '../Button';
 import { ProviderSelect, type Provider } from '../ProviderSelect';
 import { TextField } from '../TextField';
 import { Toggle } from '../Toggle';
+import { MyKeysSetup, type MyKeysSetupProps } from './MyKeysSetup';
 import { ModelSelect, Row, SpendChart } from './PlaytimeParts';
 import { VoicePanel } from './VoicePanel';
 import styles from '../../screens/PlaytimeScreen.module.css';
@@ -49,10 +51,13 @@ export interface MyKeysTabProps {
   persist: (fn: (c: UserConfig) => UserConfig) => Promise<boolean>;
   signedIn: boolean;
   onSwitch: () => void;
+  /** Set while the player is adding the key that the switch waits for. */
+  setup: MyKeysSetupProps | null;
 }
 
-export function MyKeysTab({ active, cfg, persist, signedIn, onSwitch }: MyKeysTabProps): React.ReactElement {
+export function MyKeysTab({ active, cfg, persist, signedIn, onSwitch, setup }: MyKeysTabProps): React.ReactElement {
   const t = useT();
+  if (!active && setup) return <MyKeysSetup {...setup} />;
   if (!active) {
     return (
       <div className={styles.invite} data-testid="mykeys-invite">

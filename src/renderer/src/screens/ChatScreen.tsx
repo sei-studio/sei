@@ -33,7 +33,7 @@ import { useT, uiLanguage, uiLocale } from '../lib/i18n';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { resolvedScheme } from '../lib/theme';
 import { useDataStore } from '../lib/stores/useDataStore';
-import { useChatStore } from '../lib/stores/useChatStore';
+import { NO_KEY_ROW_PREFIX, useChatStore } from '../lib/stores/useChatStore';
 import { useChessStore, isChessOpen, isChessReplayOpen } from '../lib/stores/useChessStore';
 import { useVoiceStore } from '../lib/stores/useVoiceStore';
 import { useBackseatStore, backseatCapture } from '../lib/stores/useBackseatStore';
@@ -43,6 +43,7 @@ import { useMcDashboardStore } from '../lib/stores/useMcDashboardStore';
 import { getGameSurface } from '../lib/gameSurfaces';
 import { botGameName } from '../lib/gameLaunch';
 import { GameSurface } from '../components/GameSurface';
+import { BackToSeiOffer } from '../components/BackToSeiOffer';
 import { ChatTopBar } from '../components/ChatTopBar';
 import { sei } from '../lib/ipcClient';
 import { noteComposerTyping } from '../lib/chatPrewarm';
@@ -998,6 +999,15 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
               </div>
             ) : null;
 
+            // T822: no key saved on My keys: one tap back to Sei, on the newest
+            // row only (an older one has been answered since).
+            const backOffer =
+              i === arr.length - 1 && m.id.startsWith(NO_KEY_ROW_PREFIX) ? (
+                <div className={styles.rowOffer} data-testid="back-to-sei">
+                  <BackToSeiOffer surface="chat" lineClassName={styles.rowOfferLine} />
+                </div>
+              ) : null;
+
             const row = isLead ? (
               <div className={styles.rowLead}>
                 {/* Quoted reply spans the full row ABOVE the avatar (Discord-style)
@@ -1040,6 +1050,7 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
                   {m.text ? <div className={styles.msgText}>{m.text}</div> : null}
                   {m.attachments?.length ? <MessageAttachments items={m.attachments} /> : null}
                   {m.clip ? <ClipCard clip={m.clip} /> : null}
+                  {backOffer}
                 </div>
                 {rowActions(m)}
               </div>
@@ -1050,6 +1061,7 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
                   {m.text}
                   {m.attachments?.length ? <MessageAttachments items={m.attachments} /> : null}
                   {m.clip ? <ClipCard clip={m.clip} /> : null}
+                  {backOffer}
                 </div>
                 {rowActions(m)}
               </div>

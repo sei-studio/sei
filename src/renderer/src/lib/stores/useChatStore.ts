@@ -24,6 +24,7 @@ import { useDataStore } from './useDataStore';
 import { useUiStore } from './useUiStore';
 import { useFirstMomentStore } from './useFirstMomentStore';
 import { useChatgptStore } from './useChatgptStore';
+import { useAuthStore } from './useAuthStore';
 import { useBackseatStore, backseatCapture } from './useBackseatStore';
 import {
   notifyCompanionText,
@@ -196,10 +197,19 @@ export function isChatgptPlanError(err: unknown): boolean {
   );
 }
 
+/** Row id prefix of the no-key line: ChatScreen puts the way back to Sei under it (T822). */
+export const NO_KEY_ROW_PREFIX = 'local-err-nokey-';
+
+function signedIn(): boolean {
+  return useAuthStore.getState().state.kind === 'signed_in';
+}
+
 /** The companion line shown when a chat turn fails for real. */
 export function chatFailureLine(err: unknown): string {
   if (isLocalNoApiKey(err)) {
-    return "i can't reply: you're in local mode but no API key is saved. add one in Playtime, or switch to managed billing.";
+    return signedIn()
+      ? t("i can't reply: Playtime is set to My keys, but no key is saved yet. add one there, or switch back to Sei.")
+      : t("i can't reply: no API key is saved yet. add one in Playtime, or sign in to use Sei.");
   }
   if (isLlmTimeout(err)) {
     return 'sorry, the model took too long to answer. try again, or pick a faster model in Playtime.';
@@ -869,7 +879,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       const latched = /CHATGPT_(AUTH_REJECTED|REQUEST_REJECTED)/.exec(String((err as { message?: string })?.message ?? err));
       if (latched) useChatgptStore.getState().openBlockDialog(`CHATGPT_${latched[1]}`);
       const fallback: ChatMessage = {
-        id: `local-err-${Date.now()}`,
+        id: `${isLocalNoApiKey(err) ? NO_KEY_ROW_PREFIX : 'local-err-'}${Date.now()}`,
         role: 'companion',
         text: chatFailureLine(err),
         ts: Date.now(),

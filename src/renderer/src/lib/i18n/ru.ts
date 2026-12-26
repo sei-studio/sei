@@ -2677,4 +2677,10 @@ export const RU: Record<string, string> = {
   "Using another launcher? Open your world there and choose Open to LAN.": "Используешь другой лаунчер? Открой в нём свой мир и выбери «Открыть для сети».",
   "Playing Java Edition in another launcher? That works too. Open your world there and choose Open to LAN.": "Играешь в Java Edition через другой лаунчер? Это тоже подойдёт. Открой в нём свой мир и выбери «Открыть для сети».",
   "I use another launcher": "У меня другой лаунчер",
+  // T822: My keys waits for the key, and the way back to Sei.
+  "You stay on {name} until your key is saved.": "Пока ключ не сохранён, всё работает через {name}.",
+  "i can't reply: Playtime is set to My keys, but no key is saved yet. add one there, or switch back to Sei.": "не могу ответить: в разделе «Игровое время» выбраны «Мои ключи», но ключ ещё не сохранён. добавь его там или вернись на Sei.",
+  "i can't reply: no API key is saved yet. add one in Playtime, or sign in to use Sei.": "не могу ответить: API-ключ ещё не сохранён. добавь его в разделе «Игровое время» или войди в аккаунт, чтобы играть через Sei.",
+  "You're back on Sei. Send your message again.": "Ты снова на Sei. Отправь сообщение ещё раз.",
+  "Playtime is set to My keys, but no key is saved yet. Add one in Playtime to play together.": "В разделе «Игровое время» выбраны «Мои ключи», но ключ ещё не сохранён. Добавь его там, чтобы играть вместе.",
 };

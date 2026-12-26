@@ -12,7 +12,7 @@ stays in Settings > Account because it is an account setting).
 |---|---|---|---|
 | Sei | `ai_backend_kind: 'cloud-proxy'` | one line + Switch to Sei (sign-in first when signed out) + Manage billing for paid plans | `SeiPlanTab` (CreditsScreen.tsx: usage, plans, billing) + the optional ElevenLabs key row |
 | ChatGPT | `local` + `provider: 'chatgpt'` | one line + the official Continue with ChatGPT button (`ChatgptPlanSettings compact`) | Brain: Using ChatGPT plan, model, Disconnect, our count of plan replies this week with 7-day bars, Manage usage (chatgpt.com). Voice panel |
-| My keys | `local` + any other provider | one line + Switch to my keys | Brain: provider, model, masked key. This week / This month spend, spend per day, the monthly alert. Voice panel |
+| My keys | `local` + any other provider | one line + Switch to my keys; with no key saved that opens the key setup (`MyKeysSetup`) in its place | Brain: provider, model, masked key. This week / This month spend, spend per day, the monthly alert. Voice panel |
 
 - The page opens on `view.tab` when a deep link set it, else on
   `playtimeTabForSetup(backend, provider)` (`lib/playtimeTabs.ts`). An unknown
@@ -20,8 +20,30 @@ stays in Settings > Account because it is an account setting).
 - Every switch goes through `SwitchBackendConfirmModal` (one heads-up line,
   plus the renew note for a paid Sei plan). `applySwitch` in PlaytimeScreen
   is the only switch path: ChatGPT sets the provider first, then
-  `proxyConfigure('local')`; My keys off the ChatGPT plan resets the provider
-  to anthropic and clears the key slot; Sei is `proxyConfigure('cloud-proxy')`.
+  `proxyConfigure('local')`; My keys is below; Sei is
+  `proxyConfigure('cloud-proxy')`.
+- **My keys waits for something that can answer (261227, T822).** Before,
+  the button went local with no key saved: a free player at the credit wall
+  who then left had a companion that could not answer, and was no longer on
+  Sei when free play came back. Rules in `lib/ownKeySwitch.ts`:
+  - Signed in, or on the ChatGPT plan (`keyComesFirst`): with no usable key
+    (`ownKeyReady`; Ollama needs none, a key left in the slot under the
+    ChatGPT plan does not count) the button opens `MyKeysSetup`. Sei or the
+    plan keeps answering, and nothing is written, until Save & switch.
+    Save & switch has no confirm modal; the setup shows the same notes
+    (`useSwitchNotes`: device voice download, plan renewal).
+  - `readyOwnKey` order: key saved, key checked (`probeOwnKey`, the onboarding
+    check), provider stored, then the backend. A refused key or an unsupported
+    region changes nothing: a key just typed is dropped, one saved earlier is
+    kept. No answer from the provider (offline, timeout, quota, 5xx) is not a
+    refusal and switches.
+  - Signed out and not on the ChatGPT plan: nothing else can answer, so the
+    button switches at once as before.
+- **The way back (T822).** `BackToSeiOffer` ("Switch to Sei", signed in only)
+  sits under the no-key failure: the newest chat row (`NO_KEY_ROW_PREFIX`) and
+  the three launch panels (summon error class `LOCAL_NO_API_KEY`). One tap, no
+  confirm, never automatic: the player did pick My keys. Going back to Sei
+  also clears the automatic-launch block that failure left (`summonGuard`).
 - Deep links: the credit wall (`HardStopModal`) goes to `tab: 'chatgpt'` or
   `'mykeys'`; the plan offer, the startup popup action and the usage-limit
   popup go to `tab: 'chatgpt', useChatgptPlan: true` (the one-shot intent,
@@ -239,6 +261,8 @@ All through `sei.track`; `main/analytics.ts` files them under the `credits` surf
 |---|---|---|
 | `playtime_tab_viewed` | `tab`, `is_active_setup` | a tab is shown (once per tab and setup) |
 | `playtime_backend_switch` | `from`, `to`, `result` (`ok` / `failed` / `cancelled`) | a switch finishes or the confirm is cancelled |
+| `own_key_setup` | `step` (`opened` / `refused` / `left`), `reason` (refused: `rejected` / `region`) | the My keys key setup (T822). `left` = Cancel, another tab or page; an app quit sends nothing, so "left without a key" = `opened` with no later `playtime_backend_switch {to: mykeys, result: ok}` |
+| `no_key_back_to_sei` | `surface` (`chat` / `game`), `result` (`ok` / `failed`) | the way back was tapped. Out of: `surface_error` `no_api_key` and `summon_failed` `LOCAL_NO_API_KEY` |
 | `chatgpt_usage_link_clicked` | | Manage usage on the ChatGPT tab |
 | `chatgpt_plan_connected` | `renewal`, `enable_plan`, `plan_enabled`, `prior_failures` (0-5, this run), `retried_issued_client`, `via` (`account_link` / `plain`) | main: a plan connect (`chatgpt:sign-in`) succeeded |
 | `chatgpt_plan_sign_in_failed` | `reason`, `detail` (shape-only code), `failure_class` (`signInFailureClass`), `grant_hint` / `first_grant_hint` (`grantHintOf` class of the token error's description, or `none`), same funnel props | main: a plan connect failed (not on cancel). Success rate = connected / (connected + failed) |
@@ -263,7 +287,12 @@ All through `sei.track`; `main/analytics.ts` files them under the `credits` surf
 - Screenshots: `?dashshot=playtime` (`components/DevPlaytimeShot.tsx`) with
   `&setup=sei|chatgpt|mykeys`, `&tab=`, `&gpt=` (ChatGPT state), `&voice=`,
   `&engine=`, `&key=`, `&alert=`, `&banner=1`, `&signedout=1`,
-  `&part=settings`, `&lang=`.
+  `&part=settings`, `&lang=`, `&nokey=1` (no key saved), `&refuse=1` (every
+  key refused). The no-key failure: `?dashshot=screen&screen=chat&backend=local&nokey=1`
+  and `?dashshot=mclaunch|dstlaunch|stardewlaunch&nokey=1`. All are shots in
+  `scripts/playtime-shots.mjs` (`mykeys-setup*`, `nokey-*`).
 - Tests: `shared/llmUsage.test.ts`, `main/usage/llmUsageLedger.test.ts`,
+  `screens/PlaytimeScreen.ownKey.test.tsx` (the real switch handlers, no DOM:
+  `lib/flatRender.testutil.ts`), `components/BackToSeiOffer.test.tsx`,
   `lib/playtimeTabs.test.ts`, `lib/playtimeDeepLinks.test.ts`, and the
   moved contracts in `screens/SettingsScreen.test.tsx`.
