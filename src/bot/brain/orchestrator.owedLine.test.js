@@ -57,8 +57,8 @@ function setup(script, { capabilities = {} } = {}) {
   return { orch, calls, said, run, line }
 }
 
-beforeEach(() => { vi.useFakeTimers() })
-afterEach(() => { vi.useRealTimers() })
+beforeEach(() => { vi.useFakeTimers(); vi.spyOn(Math, 'random').mockReturnValue(0.5) })
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 
 describe('owed player line, provider without streaming', () => {
   it('gives every try after a timed-out one twice the time, with the game as it is then', async () => {

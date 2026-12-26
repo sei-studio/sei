@@ -169,7 +169,7 @@ export const KNOWN = [
   },
   {
     cause: 'failedLong', fault: 'slow',
-    reason: 'The line is tried again until a call gets through (261227, owedLine.js), but what failed before took too long: 12 s for each stuck call, the wait for the local call limit to refill, three failures in a row.',
+    reason: 'The line is tried again until a call gets through (261227, owedLine.js), but what failed before took too long: 12 s for each stuck call, the wait for the local call limit to refill, a service that is down for 10 s.',
     both: {
       'text gather mid question 1s timeoutTwice': 'late20',
       'text gather inflight question 1s timeoutTwice': 'late20',
@@ -178,8 +178,33 @@ export const KNOWN = [
       'text gather mid order 1s timeoutTwice': 'late20',
       'text gather mid stop 1s timeoutTwice': 'late20,lateStop',
       'text gather mid question 1s callLimit': 'late',
-      'text gather mid question 1s 503x3': 'late20',
-      'text gather mid question 1s timeout x3': 'late20',
+      'text gather mid question 1s 503 for 10s': 'late',
+    },
+  },
+  {
+    cause: 'givenUp', fault: 'failedCall',
+    reason: 'Three failed calls in a row (12 s each) end it: a fourth would answer a line that is over 45 s old and add calls to a service that is down (OWED_FAILED_WAITS_MS, OWED_MAX_AGE_MS).',
+    both: { 'text gather mid question 1s timeout x3': 'silent' },
+  },
+  {
+    cause: 'ignoresNote', fault: 'other',
+    reason: 'A hit cut the answer, the hit turn answered the line all the same, and the retry tells her that she has spoken since and may end there. A model that ignores that answers again. Whether the line in between was the answer or only about the hit, the code cannot tell, so the retry is not dropped.',
+    both: Object.fromEntries(['question', 'order', 'orderGive'].flatMap((says) => [`text none idle ${says}`, `text gather mid ${says}`]).map((id) => [`${id} 1s hit model-ignores`, 'double'])),
+  },
+  {
+    cause: 'actsAfterHit', fault: 'noWords',
+    reason: 'She spoke about the hit, then takes the retry (which leaves it to her whether that was the answer) only to do something. There is no nudge after that retry, so a question waits for whatever comes next. Before 261227 there was no retry at all, with the same result.',
+    both: {
+      'text none idle question 1s hit-talks-of-it on-the-next-call model-acts': 'byChance',
+      'text gather mid question 1s hit-talks-of-it on-the-next-call model-acts': 'byChance',
+    },
+    on: {
+      'text none idle question 1s hit-talks-of-it model-acts': 'silent',
+      'text gather mid question 1s hit-talks-of-it model-acts': 'silent',
+    },
+    off: {
+      'text none idle question 1s hit-talks-of-it model-acts': 'byChance',
+      'text gather mid question 1s hit-talks-of-it model-acts': 'byChance',
     },
   },
   {

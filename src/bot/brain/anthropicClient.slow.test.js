@@ -33,11 +33,11 @@ const streamAt = (times, type = 'content_block_delta') => async (_req, { signal 
     },
   }
 }
-async function run() {
+async function run(opts = {}) {
   const client = createAnthropicClient({ anthropic: { model: 'claude-haiku-4-5', timeout_ms: 12_000, cloudMode: { baseURL: 'https://stub.invalid', authToken: 't' } } })
   const t0 = Date.now()
   let out = null
-  client.call({ systemBlocks: [], tools: [], messages: [{ role: 'user', content: 'hi' }], onSay: () => true })
+  client.call({ systemBlocks: [], tools: [], messages: [{ role: 'user', content: 'hi' }], onSay: () => true, ...opts })
     .then(() => { out = { ok: true, ms: Date.now() - t0 } }, (e) => { out = { ok: false, timeout: e.isTimeout === true, ms: Date.now() - t0 } })
   await vi.advanceTimersByTimeAsync(60_000)
   return out
@@ -68,5 +68,16 @@ describe('anthropicClient time limit', () => {
   it('pings do not count as an answer coming in', async () => {
     play = streamAt(Array.from({ length: 40 }, (_, i) => 1000 + i * 1000), 'ping')
     expect(await run()).toEqual({ ok: false, timeout: true, ms: 12_000 })
+  })
+  it('takes a lower end for a slow answer, and fewer tries, from the caller', async () => {
+    play = streamAt(Array.from({ length: 40 }, (_, i) => 1000 + i * 1000))
+    expect(await run({ slowLimitMs: 12_000 })).toEqual({ ok: false, timeout: true, ms: 12_000 })
+    expect(await run({ slowLimitMs: 15_000 })).toEqual({ ok: false, timeout: true, ms: 15_000 })
+    let asked = 0
+    play = async () => { asked += 1; throw Object.assign(new Error('503'), { status: 503, headers: { get: () => null } }) }
+    await run()
+    expect(asked).toBe(3)
+    await run({ maxRetries: 0 })
+    expect(asked).toBe(4)
   })
 })

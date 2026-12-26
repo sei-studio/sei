@@ -307,6 +307,12 @@ describe('reply_latency samples (261106)', () => {
     s.snapshot()
     expect(out[5]).toMatchObject({ outcome: 'silent', attempts: 1 })
     expect(out[5]).not.toHaveProperty('owed_end')
+    s.notePlayerChat()
+    s.noteLineOwed({ failed: true })
+    s.noteLineOwed({ end: 'acted' })
+    c.advance(40_000)
+    s.snapshot()
+    expect(out[6]).toMatchObject({ outcome: 'silent', owed_end: 'acted' })
   })
 
   it('a say() answers the oldest waiting line, numbered per origin', () => {

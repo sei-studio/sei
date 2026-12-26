@@ -330,7 +330,7 @@ export const BOT_SAY_EARLY_SKIPS = ['death', 'line_before', 'no_text', 'settled'
  * 261227 (T820), bot-timed turns with no answer: how the line ended (bot
  * actionStats.js OWED_ENDS, where each value is explained).
  */
-export const BOT_OWED_ENDS = ['declined', 'replaced', 'attempts', 'expired', 'terminal', 'stopped', 'still_trying'] as const;
+export const BOT_OWED_ENDS = ['declined', 'acted', 'replaced', 'attempts', 'expired', 'terminal', 'stopped', 'still_trying'] as const;
 export const VOICE_ABORT_STAGES = ['before_line', 'line_queued'] as const;
 
 function clampMs(v: number): number {

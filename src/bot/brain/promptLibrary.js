@@ -1274,8 +1274,10 @@ export const NUDGES = {
   },
   // 261227 (T820): their line again, after the turn that should have answered
   // it failed or was cut (owedLine.js). `spokeSince`: she said something in
-  // between (about a hit, or on her own), which may already cover it.
-  owedLine: ({ agoSec, spokeSince }) => `They said this about ${agoSec} seconds ago and your turn on it was cut off before you could answer.${spokeSince ? ' You have said something since then. If that already answers them, end the turn without say().' : ''}`,
+  // between (about a hit, or on her own), which may already cover it; the
+  // caller leaves out every "answer with say()" then. `ran`: what she did in
+  // between, so an order is not carried out twice.
+  owedLine: ({ agoSec, spokeSince, ran = '' }) => `They said this about ${agoSec} seconds ago and your turn on it was cut off before you could answer.${spokeSince ? ' You have said something since then. If that already answers them, call end_loop and leave it at that. If it does not, answer them now with one short say().' : ''}${ran ? ` Since they said it you have run: ${ran}. If that is what they asked for, do not run it again.` : ''}`,
   replyWhileIdle: `No action is running right now, so a reply on its own starts nothing. If you tell them you are doing something, start it with its action in this same turn.`,
 
   // 261016 (quality pass 9c): appended to the completion turn of an action

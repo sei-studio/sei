@@ -613,6 +613,8 @@ export async function start({ config, adapter, logger = console, onTerminalError
           addressed: true,
           playerSpoke: true,
           seiChat: true,
+          // 261227 (T820): not the player's words, so never tried again as theirs.
+          ownPrompt: true,
         })
       } catch (err) {
         logger.warn?.(`[sei/brain] deliverVoiceCallGreeting enqueue failed: ${err.message}`)

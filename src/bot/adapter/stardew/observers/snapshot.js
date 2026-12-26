@@ -559,6 +559,9 @@ export function createNightWatch() {
 export function createSnapshotComposer({ getObs, getModVersion = () => null, getAskedAlong = () => null, nightWatch = null }) {
   let prevCounts = null
   let prevHealth = null
+  // 261227 (T820): the lines of the last snapshot that report a change once.
+  // A turn whose model call failed hands them on (orchestrator unseenNews).
+  let news = []
   // T724: the gold the day before, for the morning's overnight line. The
   // adapter shares one watch fed by every observation; alone it is fed here.
   const night = nightWatch ?? createNightWatch()
@@ -572,7 +575,9 @@ export function createSnapshotComposer({ getObs, getModVersion = () => null, get
   }
 
   return {
+    news: () => news,
     next(opts = {}) {
+      news = []
       const obs = getObs()
       if (obs) night.observe(obs)
       const overnightText = night.lineFor(obs)
@@ -600,12 +605,14 @@ export function createSnapshotComposer({ getObs, getModVersion = () => null, get
       const lines = base.split('\n')
       if (changes.length) {
         const line = `*** INVENTORY JUST CHANGED ***: ${changes.slice(0, 8).join(', ')}  <- items entered or left your inventory since last tick (a job finished, the player handed you something, or you ate/used it). React to it if it matters.`
+        news.push(line)
         const i = lines.findIndex((l) => l.startsWith('inventory ('))
         if (i >= 0) lines.splice(i + 1, 0, line)
         else lines.push(line)
       }
       if (hpLoss) {
         const line = `recent_events: health -${hpLoss}`
+        news.push(line)
         const i = lines.findIndex((l) => l.startsWith('last_action_result:'))
         if (i >= 0) lines.splice(i + 1, 0, line)
         else lines.push(line)

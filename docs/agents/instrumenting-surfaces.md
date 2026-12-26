@@ -686,16 +686,19 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   `llm_aborted`; the client's own quick 5xx retries do not either).
   `owed_end` (closed set, only when `outcome` is not `replied`; absent when
   nothing is known) is why no answer came: `declined` (a whole turn ran on
-  the line and she said nothing: her choice), `replaced` (they said
-  something newer first, answered together with it), `attempts` (all tries
-  failed: the first turn and 3 more), `expired` (older than 60 s),
+  the line and she said nothing: her choice), `acted` (she started or
+  stopped an action on it without a word and the call that should have added
+  the word failed; not tried again, or she would do it twice), `replaced`
+  (they said something newer first, answered together with it), `attempts`
+  (three failed calls, or cut by a hit four times), `expired` (older than
+  45 s when the next try was due),
   `terminal` (an error no later try can change: bad key, no credit, own
   quota, refused request), `stopped` (session ended or paused),
   `still_trying` (a try failed and the next one was due when the sample went
   out at 20 s, so she may have answered later). A failed call used to be
   plain `silent` / `error`; for the fault itself watch `attempts > 1`
   samples: the share with `outcome = 'replied'` is the success signal, and
-  `owed_end` `attempts`, `expired` and `still_trying` the part still
+  `owed_end` `attempts`, `acted`, `expired` and `still_trying` the part still
   unanswered. The
   fields are in brain/actionStats.js OWED_ENDS and brain/owedLine.js.
   Voice in game, "waited with no audio": there is no separate flag, and

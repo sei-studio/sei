@@ -44,6 +44,7 @@ const PLAYER_TEXT = {
   question5: 'what should we name this place',
   order: 'please come over here to me',
   orderGather: 'please go and get some wood',
+  orderGive: 'please give me the iron you have',
   stop: 'stop',
   chatter: 'haha nice one',
 }
@@ -198,6 +199,9 @@ function decide(r, req, turn) {
     return l
   }
   const n = () => { r.count += 1; return r.count + 2 }
+  const does = r.cell.model_does
+  const asked = turn.handed.length ? r.playerLines.filter((p) => turn.handed.includes(p.id) && p.id !== 'setup').pop() : null
+  if (does && asked) return behave(r, req, { does, asked, turn, last: promptText(req, { lastOnly: true }), answered: answered.has(asked.id), line, n })
   const now = state.running ?? state.following
   const lastEnded = state.ended[state.ended.length - 1] ?? null
 
@@ -213,7 +217,9 @@ function decide(r, req, turn) {
   if (stop) {
     return { line: line(`ok i am leaving it there, that makes ${n()} stops`, null), tools: [state.running || !state.following ? { name: 'stop', input: {} } : { name: 'unfollow', input: { tag: 'unfollow' } }] }
   }
-  const order = open.filter((p) => p.work).pop()
+  // An order she carried out without a word is still open, but not to do again.
+  const has = (p) => [now, ...state.ended].some((a) => a?.tag === `${p.id}:${p.work}` && a.how !== 'aborted')
+  const order = open.filter((p) => p.work && !has(p)).pop()
   if (order) {
     const tag = `${order.id}:${order.work}`
     return { line: line(START_LINE[order.work](n()), { is: 'running', tag }), tools: [{ name: TOOL[order.work], input: { tag } }] }
@@ -236,6 +242,34 @@ function decide(r, req, turn) {
   return { line: null, tools: [{ name: 'end_loop', input: {} }] }
 }
 
+/**
+ * Models that are less sensible than decide(), on a turn that hands them the
+ * player's line (every other turn is decide()'s). In a hit turn decide() also
+ * answers a line it can still see, so its retry meets a line that has an
+ * answer already.
+ *   follows     does what the turn says to the letter: answers again when it
+ *               is told to answer, and ends the way a note allows it to
+ *   ignores     answers and acts on every line it is handed, note or no note
+ *   acts        acts and says nothing; says something only when nudged
+ *   talks+acts  answers and always acts too, and leaves an answered line alone
+ * None of them does an order again while the conversation it is shown has its
+ * own call for it: only a line that is handed over as if it were new is.
+ */
+function behave(r, req, { does, asked, turn, last, answered, line, n }) {
+  const tag = `${asked.id}:${asked.work}`
+  const act = asked.work ? { name: TOOL[asked.work], input: { tag } } : { name: 'goTo', input: { tag: 'own:goTo' } }
+  const speak = () => line(asked.work ? START_LINE[asked.work](n()) : `well that is ${n()} times you asked me now`, null, [asked.id])
+  const did = !!asked.work && (req.messages ?? []).some((m) => m.role === 'assistant' && Array.isArray(m.content) && m.content.some((b) => b?.type === 'tool_use' && b.input?.tag === tag))
+  const endLoop = { line: null, tools: [{ name: 'end_loop', input: {} }] }
+  if (does === 'acts') return turn.why === 'nudge' ? { line: speak(), tools: [] } : did ? endLoop : { line: null, tools: [act] }
+  if (does === 'ignores') return { line: speak(), tools: turn.why === 'nudge' || did ? [] : [act] }
+  if (does === 'talks+acts') return answered ? endLoop : { line: speak(), tools: turn.why === 'nudge' || did ? [] : [act] }
+  const mayEnd = /If that already answers them, (call end_loop|end the turn without say\(\))/.exec(last)
+  if (answered && mayEnd) return mayEnd[1] === 'call end_loop' ? endLoop : { line: null, tools: [] }
+  const ranIt = /you have run: ([^.]*)\./.exec(last)?.[1].includes(TOOL[asked.work] ?? '-')
+  return { line: speak(), tools: asked.work && turn.why !== 'nudge' && !ranIt && !did ? [act] : [] }
+}
+
 /** What a turn without words does instead of answering. */
 const QUIET_TOOLS = {
   nothing: [],
@@ -254,8 +288,9 @@ const FAULTS = {
   // The client tries a 503 three times by itself before it gives up.
   503: { calls: 3, ms: 300, status: 503 },
   429: { calls: 1, ms: 300, status: 429 },
-  // 261227: failures that go on. The client's own tries count.
-  '503x3': { calls: 9, ms: 300, status: 503 },
+  // 261227: failures that go on. The client's own tries count. `lasts`: down
+  // for this long after the line, however often it is asked.
+  '503 for 10s': { calls: Infinity, lasts: 10_000, ms: 300, status: 503 },
   'timeout x3': { calls: 3, ms: 600_000 },
   '503 for good': { calls: Infinity, ms: 300, status: 503 },
   'bad key': { calls: Infinity, ms: 300, status: 401, text: '401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}' },
@@ -275,7 +310,12 @@ async function stubModel(r, req, opts) {
 
   // The first call or calls after the line fail.
   const fault = FAULTS[r.cell.fault]
-  if (fault && r.probes.length && (r.failed ?? 0) < fault.calls) {
+  // `later`: the call after the first one that got through, so the one that
+  // should add the words to a silent action.
+  const got = r.calls.some((c) => c.end != null && r.probes.some((p) => c.handed.includes(p.id)))
+  const due = r.probes.length > 0 && (!r.cell.later || got)
+  if (r.cell.hit && r.cell.later && got && !r.hitDone) { r.hitDone = true; setTimeout(() => { r.note('HIT'); r.hit() }, ms / 2) }
+  if (fault && due && (r.failed ?? 0) < fault.calls && startedAt - r.probes[0].at < (fault.lasts ?? Infinity)) {
     r.failed = (r.failed ?? 0) + 1
     await wait(fault.ms, signal)
     r.note(`  call failed (${r.cell.fault})`)
@@ -369,7 +409,7 @@ function makeGame(r) {
     if (name === 'follow') { game.following = a; return Promise.resolve('now following newb') }
     game.running = a
     return new Promise((resolve, reject) => {
-      const dur = a.tag.startsWith('setup:') ? r.cell.lasts ?? 3000 : 20_000
+      const dur = a.tag.startsWith('setup:') ? r.cell.lasts ?? 3000 : name === 'give' ? 500 : 20_000
       const t = setTimeout(() => { end(a, 'done'); resolve(`finished ${name}`) }, dur)
       ctx?.signal?.addEventListener('abort', () => { clearTimeout(t); end(a, 'aborted'); reject(abortError()) }, { once: true })
     })
@@ -427,6 +467,8 @@ export async function playCell({ vi, start, config, cell, typing }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sei-late-answer-'))
   const voice = cell.voice === true
   const T0 = Date.UTC(2026, 0, 1)
+  // The waits between tries are spread at random; here always the middle.
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
   vi.useFakeTimers({ now: T0, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'Date'] })
   const r = { cell, lines: [], playerLines: [], probes: [], calls: [], seq: 0, count: 0, greeted: false, slowFrom: Infinity, trace: [], unknownLines: [] }
   r.note = (s) => note(s)
@@ -479,12 +521,12 @@ export async function playCell({ vi, start, config, cell, typing }) {
   }
   const sayProbes = () => {
     cell.says.forEach((type, i) => setTimeout(() => {
-      const work = type === 'order' ? (cell.action === 'goTo' ? 'gather' : 'goTo') : null
+      const work = type === 'order' ? (cell.action === 'goTo' ? 'gather' : 'goTo') : type === 'orderGive' ? 'give' : null
       const text = work === 'gather' ? PLAYER_TEXT.orderGather : type === 'question' && i > 0 ? PLAYER_TEXT[`question${i + 1}`] : PLAYER_TEXT[type]
       r.probes.push(say(type, `probe${i}`, text, work))
     }, i * cell.gap))
     // A zombie gets her while the answer is half written.
-    if (cell.hit) at(cell.model / 2, () => { note('HIT'); hit() })
+    if (cell.hit && !cell.later) at(cell.model / 2, () => { note('HIT'); hit() })
     // Or while the next try at a failed line is waiting.
     if (cell.hitAt) at(cell.hitAt, () => { note('HIT'); hit() })
     if (cell.endAt) at(cell.endAt, () => { note('SESSION ENDS'); r.endedAt = Date.now(); void brain.stop().catch(() => {}) })
@@ -496,6 +538,7 @@ export async function playCell({ vi, start, config, cell, typing }) {
 
   let hits = null
   const hit = () => h.onAttacked({ attackerKind: 'mob', attackerLabel: 'zombie', attacker: { id: 7 }, health: 18 })
+  r.hit = hit
   r.onActionStart = (a) => {
     note(`start ${a.kind} (${a.tag})`)
     if (!a.tag.startsWith('setup:')) return
@@ -533,6 +576,7 @@ export async function playCell({ vi, start, config, cell, typing }) {
     run = null
     vi.clearAllTimers()
     vi.useRealTimers()
+    random.mockRestore()
     fs.rmSync(dir, { recursive: true, force: true })
   }
 }
@@ -553,6 +597,8 @@ export async function playCell({ vi, start, config, cell, typing }) {
  *   wrongPlace  typed in the Sei app, answered in game chat (or the reverse)
  *   double    one player line answered twice
  *   broken    a line that was no order or stop broke the action off
+ *   repeated  what one line asked for was started twice (and not because a
+ *             hit had broken it off)
  * With `noAnswer` (silence is right), only these:
  *   spoke     she answered it all the same
  *   hammered  the model was shown the line more often than allowed
@@ -581,12 +627,14 @@ function measure(r, voice) {
     if (answers.some(isStale)) codes.add('stale')
     if (!p.needsReply && main?.how === 'aborted' && main.endedAt >= p.at && main.endedAt - p.at <= LIMIT.brokenWithin) codes.add('broken')
     if (p.type === 'question' && !r.endedAt && !r.cell.quiet && r.probes.every((q) => q.type === 'question') && !r.cell.hit && ['aborted', 'stopped'].includes(main?.how) && main.endedAt >= p.at && main.endedAt - p.at <= LIMIT.brokenWithin) codes.add('broken')
-    const did = p.type === 'order' ? r.game.actions.find((a) => a.tag.startsWith(`${p.id}:`))?.startedAt
+    const runs = r.game.actions.filter((a) => a.tag.startsWith(`${p.id}:`))
+    if (runs.slice(0, -1).some((a) => a.how !== 'aborted')) codes.add('repeated')
+    const did = p.work ? r.game.actions.find((a) => a.tag.startsWith(`${p.id}:`))?.startedAt
       : p.type === 'stop' && main && main.how !== 'done' && main.endedAt >= p.at ? main.endedAt : null
-    const answeredAt = chance ? Infinity : Math.min(line?.sentAt ?? Infinity, did ?? Infinity)
+    const answeredAt = Math.min((chance ? null : line?.sentAt) ?? Infinity, did ?? Infinity)
     const ms = answeredAt - p.at
     if (noAnswer) { if (line) codes.add('spoke') } else if (p.needsReply) {
-      if (chance) codes.add('byChance')
+      if (chance && !Number.isFinite(ms)) codes.add('byChance')
       else if (!Number.isFinite(ms)) codes.add('silent')
       else if (ms > LIMIT.silent) codes.add('late20')
       else if (ms > (voice ? LIMIT.voice : LIMIT.text)) codes.add('late')
@@ -615,5 +663,9 @@ function measure(r, voice) {
     }
   })
   if (sent.some((l) => isStale(l) && !r.probes.some((p) => l.answers.includes(p.id)))) codes.add('staleAck')
+  // The scenes with a less sensible model are about these only: how long an
+  // answer takes is measured with the sensible one, and breaking the action
+  // off is such a model's own choice.
+  if (r.cell.model_does) for (const c of codes) if (!['silent', 'byChance', 'double', 'repeated'].includes(c)) codes.delete(c)
   return { codes: [...codes].sort(), probes, unknownLines: r.unknownLines, calls: r.calls.length, trace: r.trace }
 }

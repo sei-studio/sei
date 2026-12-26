@@ -434,7 +434,7 @@ describe('parseBotReplyLatency', () => {
 
   it('carries attempts and owed_end on bot samples (261227, T820); junk drops alone', () => {
     const base = { type: 'reply-latency', origin: 'game', turn: 1, ms: 21_000, outcome: 'silent' };
-    for (const end of ['declined', 'replaced', 'attempts', 'expired', 'terminal', 'stopped', 'still_trying']) {
+    for (const end of ['declined', 'acted', 'replaced', 'attempts', 'expired', 'terminal', 'stopped', 'still_trying']) {
       expect(replyLatencyProps(parseBotReplyLatency({ ...base, attempts: 4, owed_end: end })!)!).toMatchObject({ attempts: 4, owed_end: end });
     }
     const replied = replyLatencyProps(parseBotReplyLatency({ ...base, outcome: 'replied', via: 'say', attempts: 2, owed_end: 'attempts' })!)!;

@@ -68,6 +68,8 @@ export const SAY_EARLY_SKIPS = Object.freeze(['death', 'line_before', 'no_text',
  * 261227 (T820): how a line with no answer in the window ended (`owed_end`,
  * on silent / error / aborted samples only; brain/owedLine.js).
  *   declined      a whole turn ran on it and she said nothing
+ *   acted         she did something about it without a word, and the call that
+ *                 should have added the word failed
  *   replaced      the player said something newer first
  *   attempts      every try failed
  *   expired       too old to try again
@@ -76,7 +78,7 @@ export const SAY_EARLY_SKIPS = Object.freeze(['death', 'line_before', 'no_text',
  *   still_trying  a call for it failed and another try was due when the
  *                 sample went out, so she may have answered later
  */
-export const OWED_ENDS = Object.freeze(['declined', 'replaced', 'attempts', 'expired', 'terminal', 'stopped', 'still_trying'])
+export const OWED_ENDS = Object.freeze(['declined', 'acted', 'replaced', 'attempts', 'expired', 'terminal', 'stopped', 'still_trying'])
 /** 261216: who a typed line was for (see notePlayerChat). */
 export const ADDRESSED_KINDS = Object.freeze(['named', 'direct', 'only_companion', 'no'])
 /** 261216: closed line shapes (brain/lineShape.js). */

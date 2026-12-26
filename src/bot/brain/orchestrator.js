@@ -78,7 +78,7 @@ import { createWorldRegistry } from './memory/worlds.js'
 import { resolveAdapterCaps } from './adapterDefaults.js'
 import { createWebSession, electronFetchProvider, botWebTools, isWebTool, runServerSearch } from '../web/webTools.js'
 import { sessionActionStats } from './actionStats.js'
-import { createOwedLine } from './owedLine.js'
+import { createOwedLine, canRecover, OWED_MAX_AGE_MS } from './owedLine.js'
 import { sessionDigest } from './sessionDigest.js'
 import { linkGoalToSpine, linkFinished } from './goalLink.js'
 import { rejoinKind } from './rejoin.js'
@@ -2383,6 +2383,11 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   // player line; `owedRetries` marks those events, which are not new lines:
   // they never cut a running call and are dropped once she has answered.
   const owedRetries = new WeakMap()
+  /** Event data of a line the death hold sends again -> its age and tries so far. */
+  const owedCarry = new WeakMap()
+  /** Texts Sei wrote and queued as a player line (the voice call greeting). Never owed. */
+  const ownPrompts = new Set()
+  const noteOwnPrompt = (data) => { if (data?.ownPrompt === true) ownPrompts.add(String(data.text ?? '').trim()) }
   const owed = createOwedLine({
     send: (rec) => {
       const data = { ...rec.data, text: owed.text(rec), message: owed.text(rec) }
@@ -2415,10 +2420,15 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   // an ask they keep repeating) only ends an older one.
   function noteOwedTurn(loop) {
     loop._owedTurn = 'failed' // until the response says otherwise
+    loop._owedTimeout = null
     loop._owedHandled = false
     const line = loop._lastPlayerLine
     if (!line?.text?.trim() || line.owedNoted) return
     line.owedNoted = true
+    let text = line.text
+    for (const p of ownPrompts) text = text.replace(p, '')
+    text = text.trim()
+    if (!text) return
     const retry = loop._owedRetryOf ?? null
     loop._owedRetryOf = null
     if (loop._groupVoiceLine || loop._noReplyOwed) return owed.giveUp('replaced', { older: true })
@@ -2432,7 +2442,10 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       ...(voiceCallActive ? { voice: true } : {}),
       ...(line.interrupted ? { interrupted: true } : {}),
     }
-    loop._owes = owed.openLine({ text: line.text, data: own })
+    const sent = fresh ? trig : loop._deliveringLine?.data
+    const carry = (sent && owedCarry.get(sent)) || null
+    if (carry) owedCarry.delete(sent)
+    loop._owes = owed.openLine({ text, data: own, carry })
   }
 
   // The turn is over. Called after every runIterations, whether it returned or
@@ -2442,25 +2455,25 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     if (!loopOwes(loop)) return
     if (loop._owedTurn === 'failed') loop._owedHandled = true
     if (_halted) return owed.giveUp('terminal')
-    if (loop._owedTurn === 'failed') owed.failed(err)
+    if (loop._owedTurn === 'failed') owed.failed(err ?? loop._owedTimeout)
     else if (loop._owedTurn === 'declined') owed.giveUp('declined')
   }
 
-  /** The death hold re-sends this line itself, as a new one. */
-  function dropOwedCopy(text) {
+  /** The death hold re-sends this line itself. Its age and tries go with it. */
+  function dropOwedCopy(data) {
     const rec = owed.current
-    if (rec && (text === owed.text(rec) || text === rec.lines[rec.lines.length - 1].text)) owed.answered()
+    const text = String(data?.text ?? data?.message ?? '').trim()
+    if (rec && (text === owed.text(rec) || text === rec.lines[rec.lines.length - 1].text)) owedCarry.set(data, owed.release())
   }
 
   /** What the retry turn adds under their line. */
   function owedRetryNote(rec) {
-    if (!rec) return ''
+    if (!rec) return null
     let last = null
     try { last = convoMemory.recentChat.lastSelf?.() ?? null } catch { last = null }
-    return NUDGES.owedLine({
-      agoSec: Math.max(1, Math.round((Date.now() - rec.at) / 1000)),
-      spokeSince: Number.isFinite(last?.at) && last.at > rec.at,
-    })
+    const spokeSince = Number.isFinite(last?.at) && last.at > rec.at
+    const ran = inflight.recent().filter((h) => h.startedAt >= rec.at).map((h) => taskLabel(h.name, h.args)).slice(-3).join(', ')
+    return { spokeSince, text: NUDGES.owedLine({ agoSec: Math.max(1, Math.round((Date.now() - rec.at) / 1000)), spokeSince, ran }) }
   }
 
   function maybeScheduleRateLimitRedrive(loop, err, override = null) {
@@ -2993,6 +3006,21 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   // 261111 (pass 51): when the last snapshot was composed, i.e. what the
   // next model call sees (caps.staleTurn compares against it).
   let _lastSnapshotAt = 0
+  // 261227 (T820): a snapshot reports a gift, a hit or a kill once, and only
+  // the newest snapshot of a turn is sent. When the call that was shown one
+  // did not get through, its report goes into the next snapshot, with its age.
+  const NEWS_KEEP_MS = 120_000
+  const NEWS_MAX = 6
+  /** @type {{text: string, at: number}[]} reports no answered call has seen */
+  let unseenNews = []
+  /** The reports in the newest snapshot. */
+  let shownNews = []
+  function unseenNewsText(now) {
+    unseenNews = unseenNews.filter((n) => now - n.at < NEWS_KEEP_MS)
+    if (!unseenNews.length) return ''
+    const ago = Math.max(1, Math.round((now - unseenNews[0].at) / 1000))
+    return `from up to ${ago} seconds ago, in a turn of yours that was cut off (you have not reacted to it yet):\n${unseenNews.map((n) => n.text).join('\n')}`
+  }
   function snapshotText({ playerRequestOwed = false, deferredShown = [] } = {}) {
     _lastSnapshotAt = Date.now()
     // 260725: the pause contract says NO Minecraft context reaches the model
@@ -3051,8 +3079,11 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       })
       if (typeof text === 'string') _repeatsContext.snapshot = text
       if (typeof text !== 'string') return text
+      const missed = unseenNewsText(_lastSnapshotAt)
+      const fresh = (snapshotComposer.news?.() ?? []).map((t) => ({ text: t, at: _lastSnapshotAt }))
+      shownNews = [...unseenNews, ...fresh].slice(-NEWS_MAX)
       const tasks = taskNoteText()
-      return [text, note, tasks, delivery, deferred].filter(Boolean).join('\n')
+      return [text, missed, note, tasks, delivery, deferred].filter(Boolean).join('\n')
     } catch (err) {
       logger.warn(`[sei/orch] composeSnapshot failed: ${err.message}`)
       return '(snapshot unavailable)'
@@ -3171,7 +3202,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     return playerLabel(name)
   }
 
-  function interruptTurnText(loop, chatText, who = null, teammate = false, unanswered = false, cutIn = null) {
+  function interruptTurnText(loop, chatText, who = null, teammate = false, unanswered = false, cutIn = null, answerOptional = false) {
     // 260921: "mid-action" only when something is actually running.
     // extractPriorTask returns the last tool call in the history whether or
     // not it has finished, so a line that landed BETWEEN actions (the gather
@@ -3211,6 +3242,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
         loop._lastPlayerLine = teammate ? null : { text: String(chatText), who: who ?? null, at: Date.now(), ...(cutIn ? { interrupted: true } : {}) }
         loop._unansweredRetried = false
         loop._unansweredNudgeText = null
+        loop._answerOptional = answerOptional
       }
       // 260708 (thought-leak fix): mid-call with a roster (or on a teammate's
       // call line), this line takes yield-allowed framing, so a silent end is
@@ -3266,7 +3298,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       peers: companions,
       fromTeammate: teammate === true,
       ownAction,
-      replyOptional,
+      replyOptional: replyOptional || answerOptional,
     })) + crossedTail + (humanLine ? heartbeatNowTail() + ownRepeatsTail(crossed ? 'greeted' : 'reply') : '') +
       (repeatAsk ? `\n\n${repeatAsk.note}` : '') +
       // 261112: their line cut her off mid-line (see cutInOf).
@@ -3601,6 +3633,7 @@ function maybeWarnByteCap(loop, warned) {
       }
     }
 
+    noteOwnPrompt(data)
     // 261227 (T820): another try at a line she has not answered (owedLine.js).
     const owedRetry = (data && typeof data === 'object' && owedRetries.get(data)) || null
     if (owedRetry) {
@@ -3610,10 +3643,15 @@ function maybeWarnByteCap(loop, warned) {
       }
       // Between two actions, or one just finished: its turn comes first and
       // may answer the line. Never cut anything for a retry.
-      if (currentLoop && !currentLoop._terminated && !currentLoop.isTerminal && (!currentLoop.inFlight || currentLoop._llmCallInFlight)) {
+      // Nor drop actions that wait behind the running one: a mid-action turn
+      // answers their tool calls with "not started".
+      if (drainRun || (currentLoop && !currentLoop._terminated && !currentLoop.isTerminal &&
+          (!currentLoop.inFlight || currentLoop._llmCallInFlight || currentLoop._pendingToolUses?.length))) {
         owed.later(owedRetry)
         return
       }
+      // It can sit in the queue (a paused game, a long turn before it).
+      if (owed.expired(owedRetry)) { owed.giveUp('expired'); return }
       owed.taken(owedRetry)
       owedRetries.delete(data) // from here on an ordinary player line
     }
@@ -3772,7 +3810,7 @@ function maybeWarnByteCap(loop, warned) {
           tickLoop._deliveringLine = delivering
           tickLoop._owedRetryOf = owedRetry
           try {
-            await handleActionTick(tickLoop, { playerMessage: String(chatText), who, teammate: isTeammateVoiceChat, seiChat: data?.seiChat === true, cutIn: cutInOf(data), owedNote: owedRetryNote(owedRetry) })
+            await handleActionTick(tickLoop, { playerMessage: String(chatText), who, teammate: isTeammateVoiceChat, seiChat: data?.seiChat === true, cutIn: cutInOf(data), owed: owedRetryNote(owedRetry) })
           } finally {
             if (tickLoop._deliveringLine === delivering) tickLoop._deliveringLine = null
             // The turn never got to a model call.
@@ -4062,8 +4100,13 @@ function maybeWarnByteCap(loop, warned) {
         // reply sentence (the one a crossed hello takes), no ACK_LINE, no
         // "Answer it with say()", and no unanswered-line retry.
         const repeatAsk = (plainReply && !fromTeammate) ? repeatedAskFor(speakerName) : null
-        const replyOptional = repeatAsk?.replyOptional === true
-        if (replyOptional) loop._noReplyOwed = true
+        const owedNote = owedRetryNote(owedRetry)
+        // 261227 (T820): she has spoken since this line, so this retry of it
+        // may end without a word. Not _noReplyOwed: a real reply is still due
+        // when that was about something else, so the line stays owed.
+        loop._answerOptional = owedNote?.spokeSince === true
+        if (repeatAsk?.replyOptional === true) loop._noReplyOwed = true
+        const replyOptional = repeatAsk?.replyOptional === true || loop._answerOptional
         // 261124 (pass 63): a line that answers her own fresh turn may only
         // acknowledge it. The let-off moves from ACK_LINE to the end of the
         // block, right under their line, so "Answer it with say()" no longer
@@ -4128,7 +4171,7 @@ function maybeWarnByteCap(loop, warned) {
           // 150 player-line samples silent that way, 0 with this sentence).
           (plainReply && !replyOptional ? `\n${ackMayEnd ? ACK_ANSWER_TAIL : 'Answer it with say().'}${idleNow ? ` ${NUDGES.replyWhileIdle}` : ''}` : '') +
           (replyOptional && idleNow ? `\n${NUDGES.replyWhileIdle}` : '') +
-          (owedRetry ? `\n${owedRetryNote(owedRetry)}` : '')
+          (owedNote ? `\n${owedNote.text}` : '')
         eventText = `Event: ${event}${eventAddendum}`
       } else {
         eventText = `Event: ${event}\nData: ${formatEventData(event, data)}${eventAddendum}`
@@ -5808,7 +5851,7 @@ function maybeWarnByteCap(loop, warned) {
     const tickEventText = attackText != null
       ? attackText
       : playerMessage != null
-      ? interruptTurnText(loop, playerMessage, who, teammate, unanswered, data?.cutIn ?? null) + (data?.owedNote ? `\n\n${data.owedNote}` : '')
+      ? interruptTurnText(loop, playerMessage, who, teammate, unanswered, data?.cutIn ?? null, data?.owed?.spokeSince === true) + (data?.owed ? `\n\n${data.owed.text}` : '')
       : withGreetingHint(NUDGES.actionTurn({
           action,
           stopTool: stopToolForAction(action),
@@ -5950,6 +5993,7 @@ function maybeWarnByteCap(loop, warned) {
     } catch (err) {
       loop._midActionAttackIsHit = false
       logger.error?.(`[sei/orch] action_tick continuation failed: ${err && err.message}`)
+      const onTheirLine = loopOwes(loop)
       owedAfterTurn(loop, err)
       // A tick that was carrying a player message must not drop it on a rate
       // limit — redrive the MESSAGE (not the loop's stale originating
@@ -5966,11 +6010,11 @@ function maybeWarnByteCap(loop, warned) {
           },
         })
       }
-      // 261227 (T820): her action still runs and the line in this turn is
-      // tried again. Ending the loop here would leave the action running with
-      // nobody watching it: a "stop" in the meantime found nothing to stop,
-      // and its result was lost. Kept suspended, as after a timed-out call.
-      if (loopOwes(loop) && owed.waiting && loop.inFlight && !loop._terminated) return
+      // 261227 (T820): her action still runs. Ending the loop here would leave
+      // it running with nobody watching: a "stop" in the meantime found
+      // nothing to stop, and its result was lost. Kept suspended, as after a
+      // timed-out call.
+      if (onTheirLine && canRecover(err) && loop.inFlight && !loop._terminated) return
       terminateLoop(loop, `error: ${err && err.message}`)
     }
     if (loop._terminated) {
@@ -5999,6 +6043,9 @@ function maybeWarnByteCap(loop, warned) {
     const e = loop._currentIterationTrigger ?? loop._triggerEvent
     if (e !== 'player_chat' && e !== 'sei:chat_received') return null
     if (loop._groupVoiceLine || loop._noReplyOwed || loop._spokeThisLoop || loop._unansweredRetried) return null
+    // 261227 (T820): she has spoken since the line, and its retry left it to
+    // her whether that was the answer (owedRetryNote).
+    if (loop._answerOptional) return null
     const line = loop._lastPlayerLine
     if (!line?.text) return null
     return unansweredNudgeText(line)
@@ -6226,7 +6273,10 @@ function maybeWarnByteCap(loop, warned) {
           }
           return
         }
-        const is402 = err && (err.status === 402 || err?.error?.type === 'payment_required')
+        // 261227 (T820): Ollama has its own accounts. Its 402 (a cloud model
+        // over that account's plan) is not the Sei wall below, and a local
+        // model can be picked instead, so the session stays.
+        const is402 = err && llmKind !== 'ollama' && (err.status === 402 || err?.error?.type === 'payment_required')
         if (is402) {
           _halted = true
           if (typeof onTerminalError === 'function') {
@@ -6626,6 +6676,9 @@ function maybeWarnByteCap(loop, warned) {
       const continued = continuedToolUses(loop, actingTools, hasStop)
       const newSuspendingTools = actingTools.filter(u => !continued.has(u.id))
       if (actingTools.length > 0) loop._worldActed = true
+      // 261227 (T820): she acted on their line without a word. If the call
+      // that should add the word fails, the line is not handed over again.
+      if ((actingTools.length > 0 || hasStop) && loopOwes(loop) && (loop._currentIterationTrigger ?? loop._triggerEvent) !== 'sei:attacked') owed.current.acted = true
       // 261018 (pass 17): whether this turn only talked. The last turn's
       // value decides the idle hold at teardown (see _lastLoopTalkOnly).
       loop._lastTurnTalkOnly = saySpokenThisTurn && actingTools.length === 0 && !hasStop
@@ -7496,6 +7549,7 @@ function maybeWarnByteCap(loop, warned) {
       logger.warn('[sei/orch] Rate limit hit — dropping personality call')
       // 261126 (O5): counted, so a silent reply can be traced to it.
       try { sessionActionStats.noteLlmRateLimited() } catch {}
+      unseenNews = shownNews
       return null
     }
     const budget = config.anthropic.thinking_budget_tokens ?? 0
@@ -7539,12 +7593,25 @@ function maybeWarnByteCap(loop, warned) {
     // limit (it lets a moving answer finish, anthropicClient SLOW_*), so a
     // stuck call is never waited on longer. One that does not stream gets
     // twice the time on every try after the first.
+    // Both longer limits have an end: a turn's two calls take at most three
+    // times the normal limit together (12 + 24 s), so a turn that already
+    // waited 24 s on a stream tries again at 12 s. And past OWED_MAX_AGE_MS
+    // an owed line gets no more than the normal limit.
     const slowMayBeCut = anthropic?.capabilities?.streams !== true &&
       ((loop._timeoutRetries ?? 0) > 0 || (loopOwes(loop) && owed.current.retries > 0))
     const baseTimeoutMs = loop._undeliveredFrame
       ? Math.max(config.anthropic.timeout_ms, 20_000)
       : config.anthropic.timeout_ms
-    const callTimeoutMs = baseTimeoutMs * (slowMayBeCut ? 2 : 1)
+    const slowLimitMs = Math.max(baseTimeoutMs, Math.min(
+      baseTimeoutMs * 2,
+      baseTimeoutMs * 3 - (loop._timedOutMs ?? 0),
+      loopOwes(loop) ? owed.current.at + OWED_MAX_AGE_MS - Date.now() : Infinity,
+    ))
+    const callTimeoutMs = slowMayBeCut ? slowLimitMs : baseTimeoutMs
+    // The client tries a 5xx three times inside one call. A line that already
+    // had a failed call gets one request per call: the service is down, and
+    // three tries of three requests each would only add to it.
+    const oneRequest = loopOwes(loop) && owed.current.failures > 0
     // 260724 voice latency: on a live call, stream the turn and speak the
     // say() line the moment its tool-call JSON completes — TTS starts while
     // the rest of the turn (remaining scratchpad, world-action calls) is
@@ -7614,6 +7681,8 @@ function maybeWarnByteCap(loop, warned) {
     try { callStat = sessionActionStats.noteLlmCallStart() } catch {}
     let callAborted = false
     let callFailed = false
+    const newsShown = shownNews
+    const callStartedAt = Date.now()
     try {
       const resp = await anthropic.call({
       systemBlocks: cachedSystemBlocks,
@@ -7622,6 +7691,8 @@ function maybeWarnByteCap(loop, warned) {
       namedUserBlocks: loop._internal.messages,
       signal,
       timeoutMs: callTimeoutMs,
+      slowLimitMs,
+      ...(oneRequest ? { maxRetries: 0 } : {}),
       // Small private scratchpad so the model can recap state, plan, and
       // debug failures WITHOUT polluting in-game chat. Text blocks stay
       // reserved for deliberate in-character speech to the player.
@@ -7639,10 +7710,12 @@ function maybeWarnByteCap(loop, warned) {
       // VIS-02 delivery guard: a successful call delivered the full loop
       // history — including any attached-but-unconfirmed frame.
       loop._undeliveredFrame = null
+      unseenNews = []
       // 260611: a successful call resets the rate-limit redrive budget.
       _redriveStreak = 0
       return resp
     } catch (err) {
+      unseenNews = newsShown
       // 261011: LLM error telemetry by class (brain/actionStats.js). A preempt
       // abort is not an error; a wall-clock budget timeout is.
       try {
@@ -7650,6 +7723,10 @@ function maybeWarnByteCap(loop, warned) {
           sessionActionStats.noteLlmError(err)
         }
       } catch {}
+      if (err?.isTimeout === true) {
+        loop._timedOutMs = Date.now() - callStartedAt
+        loop._owedTimeout = err // runIterations ends the turn on it without throwing
+      }
       if (err?.isTimeout === true || err?.name === 'AbortError' || signal?.aborted) callAborted = true
       else callFailed = true
       throw err
@@ -7684,6 +7761,7 @@ function maybeWarnByteCap(loop, warned) {
   function handlePreempt(event, data) {
     // 261227 (T820): another try at an old line waits for the running call.
     if (owedRetries.has(data)) return false
+    noteOwnPrompt(data)
     const loop = currentLoop
     // Only act when an LLM call is actually parking the dispatch thread. When
     // the loop is suspended on a long-runner (no call in flight), the FSM is
@@ -7820,14 +7898,14 @@ function maybeWarnByteCap(loop, warned) {
       if (trigText && trig?.playerSpoke === true && classifyChatEvent(loop._triggerEvent, trig).isPlayerChat) {
         loop._respondedOnce = true
         deathHeld.push({ event: loop._triggerEvent, data: trig })
-        dropOwedCopy(trigText)
+        dropOwedCopy(trig)
         logger.info?.(`[sei/orch] unanswered player line held until the death turn (loop=${loop.id})`)
       }
     }
     // Same for a line delivered mid-action whose reply was being written.
     if (loop && loop._deliveringLine) {
       deathHeld.push(loop._deliveringLine)
-      dropOwedCopy(String(loop._deliveringLine.data?.text ?? '').trim())
+      dropOwedCopy(loop._deliveringLine.data)
       loop._deliveringLine = null
       logger.info?.(`[sei/orch] mid-action player line held until the death turn (loop=${loop.id})`)
     }

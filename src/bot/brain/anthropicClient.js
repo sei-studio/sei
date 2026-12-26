@@ -226,6 +226,8 @@ export function createAnthropicClient(config) {
    * @param {{role:'user'|'assistant',content:string|Array<any>}[]} req.messages — content may be a `ContentBlockParam[]` (text blocks, tool_use, tool_result). The SDK union accepts both `string` and block-array shapes; Loop.buildAnthropicPayload() emits the block-array form.
    * @param {AbortSignal} [req.signal]
    * @param {number} [req.timeoutMs]
+   * @param {number} [req.slowLimitMs]  the most time a streamed answer that is still coming in may take (default: twice timeoutMs)
+   * @param {number} [req.maxRetries]  rescue retries after a transient failure (default MAX_RESCUE_RETRIES)
    * @param {number} [req.maxTokens]
    * @param {Array<{role:string, content:Array<{type:string, name?:string, text?:string}>}>} [req.namedUserBlocks] Canonical pre-strip messages array carrying `name` fields on text blocks; used by log.js for cache-prefix hash elision. Logger-only; not sent to API.
    * @param {string} [req.path] Per-call SDK request path override. Used ONLY by the post-explicit-`visualize` turn to hit the proxy `/vision/v1/messages` vision-cap gate (15-02, VIS-07/D-09), and ONLY in cloud-proxy mode (BYOK/local providers never set it — D-11). When undefined the SDK uses its built-in `/v1/messages`.
@@ -234,7 +236,7 @@ export function createAnthropicClient(config) {
    * @param {{id:string,text:string}} [req.spokenSay] A say() line the caller ALREADY delivered to the player in an earlier attempt of this same turn (the orchestrator's timeout retry). Suppresses `onSay` for this call and collapses every say block in the response down to this one — same tool_use id, same text the player heard — so the caller's early-say bookkeeping still pairs up and the bot never repeats itself. call() sets this for itself on its own rescue retries.
    * @returns {Promise<{toolUses:Array<{id:string,name:string,input:any}>, text:string, usage:object, stopReason:string}>}
    */
-  async function call({ systemBlocks, tools, messages, signal, timeoutMs, maxTokens = 1024, namedUserBlocks, thinking, path, model: modelOverride, onSay, spokenSay }) {
+  async function call({ systemBlocks, tools, messages, signal, timeoutMs, maxTokens = 1024, namedUserBlocks, thinking, path, model: modelOverride, onSay, spokenSay, slowLimitMs = Infinity, maxRetries = MAX_RESCUE_RETRIES }) {
     logHaikuQuery({ messages, tools, systemBlocks, namedUserBlocks })
     // Breakpoint budget is 4 (Anthropic hard limit): the system tail carries
     // one and the seed turn two (cuboid grammar + heartbeat). The fourth is
@@ -303,7 +305,7 @@ export function createAnthropicClient(config) {
     let lastEventAt = null
     const onDeadline = () => {
       const now = Date.now()
-      const until = lastEventAt === null ? 0 : Math.min(lastEventAt + SLOW_GAP_MS, startedAt + budgetMs * SLOW_TOTAL_FACTOR)
+      const until = lastEventAt === null ? 0 : Math.min(lastEventAt + SLOW_GAP_MS, startedAt + Math.min(budgetMs * SLOW_TOTAL_FACTOR, slowLimitMs))
       if (until > now) { deadline = setTimeout(onDeadline, until - now); return }
       timedOut = true
       ctrl.abort()
@@ -527,7 +529,7 @@ export function createAnthropicClient(config) {
           // honors the server's Retry-After but hard-caps it: a denied early
           // retry is a cheap rejection; a long obedient sleep is a dead bot.
           const remainingMs = budgetMs - (Date.now() - startedAt)
-          if (rescueRetries < MAX_RESCUE_RETRIES && isRetryableError(err) && remainingMs > RETRY_MIN_REMAINING_MS) {
+          if (rescueRetries < maxRetries && isRetryableError(err) && remainingMs > RETRY_MIN_REMAINING_MS) {
             const sleepMs = Math.max(100, Math.min(
               retryAfterMsFrom(err) ?? RETRY_SLEEP_DEFAULTS_MS[rescueRetries],
               RETRY_SLEEP_CAP_MS,
@@ -537,7 +539,7 @@ export function createAnthropicClient(config) {
             logHaikuError({
               elapsedMs,
               name: err?.name ?? 'Error',
-              message: `${err?.message ?? String(err)} — retry ${rescueRetries}/${MAX_RESCUE_RETRIES} in ${sleepMs}ms`,
+              message: `${err?.message ?? String(err)} — retry ${rescueRetries}/${maxRetries} in ${sleepMs}ms`,
               status: err?.status,
             })
             await abortableSleep(sleepMs, ctrl.signal)

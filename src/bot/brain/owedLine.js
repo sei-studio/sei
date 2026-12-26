@@ -19,14 +19,28 @@ import { byokQuotaVerdict } from './llm/quotaRefusal.js'
 import { TERMINAL_CHATGPT_CODES } from './llm/responsesWire.js'
 import { isModelUnavailableError } from './llm/modelRefusal.js'
 
-/** Wait before each new try. Its length is the number of extra tries. */
+/** Wait before each new try. Its length is the most extra tries a line gets (a hit can cut several in a row). */
 export const OWED_WAITS_MS = Object.freeze([1_000, 4_000, 8_000])
-/** A line this old is not tried again: the talk has moved on. */
-export const OWED_MAX_AGE_MS = 60_000
+/**
+ * After a call that FAILED (an error or a timeout, not a hit) the waits grow
+ * faster and there are fewer of them: the first call plus one per entry here,
+ * so three failed calls end it. Each wait is spread (spreadWait), so sessions
+ * that failed together do not all come back together.
+ */
+export const OWED_FAILED_WAITS_MS = Object.freeze([1_000, 8_000])
+/**
+ * No try starts, and no call gets its longer limit, past this age: the talk
+ * has moved on. With the normal 12 s call limit a line takes at most 57 s,
+ * and 37 s when every call is simply stuck.
+ */
+export const OWED_MAX_AGE_MS = 45_000
 /** Look again this soon when a try cannot start yet (no call left in the local limit, a loop between actions). */
 export const OWED_RECHECK_MS = 1_000
 /** Gemini words a per-minute limit like a used-up quota. One more try, this much later. */
 export const OWED_SOFT_QUOTA_WAIT_MS = 10_000
+
+/** 75% to 125% of the wait. */
+export const spreadWait = (ms, random = Math.random) => Math.round(ms * (0.75 + random() * 0.5))
 
 /** Can the same request work a few seconds later? A bad key, no credit or a rejected request cannot. */
 export function canRecover(err) {
@@ -48,9 +62,12 @@ export function canRecover(err) {
  * @param {() => string} [o.llmKind]
  * @param {(what: {failed?: true, end?: string, older?: boolean}) => void} [o.note]  telemetry
  * @param {{info?: Function}} [o.logger]
+ * @param {() => number} [o.random]
  */
-export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () => 'anthropic', note = () => {}, logger = {} }) {
-  /** @type {null | { lines: {text: string, at: number}[], data: object, at: number, retries: number, timer: any, queued: boolean }} */
+export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () => 'anthropic', note = () => {}, logger = {}, random = Math.random }) {
+  // retries: extra tries used. failures: calls that failed. acted: a turn on
+  // the line started a game action (or stopped one) without a word.
+  /** @type {null | { lines: {text: string, at: number}[], data: object, at: number, retries: number, failures: number, acted: boolean, timer: any, queued: boolean }} */
   let open = null
 
   const drop = () => {
@@ -66,6 +83,9 @@ export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () =>
   }
 
   function wait(rec, ms) {
+    // What they asked for is done or under way. Handing the line over again
+    // would present it as new, and she would do it twice.
+    if (rec.acted) return giveUp('acted')
     if (Date.now() + ms - rec.at > OWED_MAX_AGE_MS) return giveUp('expired')
     rec.queued = false
     rec.timer = setTimeout(() => {
@@ -84,18 +104,34 @@ export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () =>
     get waiting() { return !!open && (open.timer !== null || open.queued) },
     /** Everything still unanswered, as it goes into the next try. */
     text: (rec) => rec.lines.map((l) => l.text).join('\n'),
+    /** Too old to answer now? Asked again when a queued try really starts. */
+    expired: (rec) => Date.now() - rec.at > OWED_MAX_AGE_MS,
 
-    /** A turn was handed a new player line. */
-    openLine({ text, data }) {
+    /**
+     * A turn was handed a new player line. `carry`: not new after all, the
+     * death hold sends it again (release), so its age and tries go on.
+     */
+    openLine({ text, data, carry = null }) {
       const now = Date.now()
       // An older line nobody answered goes with the new one, as it does when
       // two lines land during one call (pendingInterrupt).
       const has = text.split('\n')
-      const before = open ? open.lines.filter((l) => !has.includes(l.text) && now - l.at < OWED_MAX_AGE_MS) : []
+      const before = open && !open.acted ? open.lines.filter((l) => !has.includes(l.text) && now - l.at < OWED_MAX_AGE_MS) : []
       if (open) { try { note({ end: 'replaced', older: true }) } catch {} }
       drop()
-      open = { lines: [...before, { text, at: now }], data, at: now, retries: 0, timer: null, queued: false }
+      const at = carry?.at ?? now
+      open = {
+        lines: [...before, { text, at }], data, at,
+        retries: carry?.retries ?? 0, failures: carry?.failures ?? 0, acted: carry?.acted ?? false,
+        timer: null, queued: false,
+      }
       return open
+    },
+    /** Someone else sends the line again (the death hold). Returns what openLine needs to go on from here. */
+    release() {
+      const rec = open
+      drop()
+      return rec && { at: rec.at, retries: rec.retries, failures: rec.failures, acted: rec.acted }
     },
     /** A turn took the queued try. */
     taken(rec) { rec.queued = false },
@@ -104,22 +140,29 @@ export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () =>
     /** A line of hers went out. */
     answered: drop,
     giveUp,
-    /** One call for it failed. */
-    noteFailed() { try { note({ failed: true }) } catch {} },
+    /** One call for it failed, and the same turn tries again. */
+    noteFailed() {
+      if (open) open.failures += 1
+      try { note({ failed: true }) } catch {}
+    },
     /** The turn ended and the line has no answer. */
     failed(err = null) {
       const rec = open
       if (!rec || rec.timer || rec.queued) return
       try { note({ failed: true }) } catch {}
+      // No error: a hit cut the call, or it never left (the local limit).
+      if (err) rec.failures += 1
       if (!canRecover(err)) return giveUp('terminal')
       const softQuota = !!err && err.isTimeout !== true && byokQuotaVerdict(err, llmKind()) === 'soft'
       if (softQuota && rec.retries > 0) return giveUp('terminal')
-      if (rec.retries >= OWED_WAITS_MS.length) return giveUp('attempts')
-      let ms = OWED_WAITS_MS[rec.retries]
-      if (Number(err?.status) === 429) ms = Math.max(ms, rateLimitWaitMs(err))
+      if (rec.acted) return giveUp('acted')
+      if (rec.retries >= OWED_WAITS_MS.length || rec.failures > OWED_FAILED_WAITS_MS.length) return giveUp('attempts')
+      let ms = err ? spreadWait(OWED_FAILED_WAITS_MS[Math.min(rec.retries, OWED_FAILED_WAITS_MS.length - 1)], random) : OWED_WAITS_MS[rec.retries]
+      // The server's own wait is a floor, so it is only spread upwards.
+      if (Number(err?.status) === 429) ms = Math.max(ms, Math.round(rateLimitWaitMs(err) * (1 + random() * 0.25)))
       if (softQuota) ms = Math.max(ms, OWED_SOFT_QUOTA_WAIT_MS)
       rec.retries += 1
-      logger.info?.(`[sei/orch] player line not answered, trying again in ${ms}ms (${rec.retries}/${OWED_WAITS_MS.length})`)
+      logger.info?.(`[sei/orch] player line not answered, trying again in ${ms}ms (try ${rec.retries}, failed calls ${rec.failures})`)
       wait(rec, ms)
     },
   }

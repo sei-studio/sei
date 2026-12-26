@@ -1,7 +1,7 @@
 // 261227 (T820): when a player line without an answer is tried again, and
 // when it is given up. The whole path is in lateAnswer.test.js.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { createOwedLine, canRecover, OWED_WAITS_MS, OWED_MAX_AGE_MS, OWED_SOFT_QUOTA_WAIT_MS } from './owedLine.js'
+import { createOwedLine, canRecover, OWED_WAITS_MS, OWED_FAILED_WAITS_MS, OWED_MAX_AGE_MS, spreadWait, OWED_SOFT_QUOTA_WAIT_MS } from './owedLine.js'
 
 const err = (status, message = `${status}`, extra = {}) => Object.assign(new Error(message), { status, ...extra })
 
@@ -10,7 +10,7 @@ function make(over = {}) {
   const notes = []
   const owed = createOwedLine({
     send: (rec) => sent.push(owed.text(rec)), canCall: () => true, rateLimitWaitMs: () => 15_500,
-    note: (n) => notes.push(n), ...over,
+    note: (n) => notes.push(n), random: () => 0.5, ...over,
   })
   return { owed, sent, notes, ends: () => notes.filter((n) => n.end).map((n) => n.end) }
 }
@@ -20,11 +20,11 @@ beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { vi.useRealTimers() })
 
 describe('owedLine', () => {
-  it('tries again with growing waits, then gives up', () => {
+  for (const [what, waits, e] of [['failed', OWED_FAILED_WAITS_MS, err(503)], ['cut by a hit', OWED_WAITS_MS, null]]) it(`${what}: tries again with growing waits, then gives up`, () => {
     const { owed, sent, ends } = make()
     const rec = open(owed)
-    for (const [i, ms] of OWED_WAITS_MS.entries()) {
-      owed.failed(err(503))
+    for (const [i, ms] of waits.entries()) {
+      owed.failed(e)
       expect(owed.waiting).toBe(true)
       vi.advanceTimersByTime(ms - 1)
       expect(sent).toHaveLength(i)
@@ -32,9 +32,62 @@ describe('owedLine', () => {
       expect(sent).toHaveLength(i + 1)
       owed.taken(rec)
     }
-    owed.failed(err(503))
+    owed.failed(e)
     expect(owed.current).toBeNull()
     expect(ends()).toEqual(['attempts'])
+  })
+
+  it('spreads the waits after a failure, and a server wait only upwards', () => {
+    expect([0, 0.5, 1].map((r) => spreadWait(8000, () => r))).toEqual([6000, 8000, 10_000])
+    const due = (e, random) => {
+      const { owed, sent } = make({ random: () => random })
+      open(owed)
+      owed.failed(e)
+      let ms = 0
+      while (!sent.length) { vi.advanceTimersByTime(10); ms += 10 }
+      return ms
+    }
+    expect([0, 0.99].map((r) => due(err(503), r))).toEqual([750, 1250])
+    expect(due(err(429), 0)).toBe(15_500)
+    expect(due(err(429), 0.99)).toBeGreaterThan(19_000)
+  })
+
+  it('a timed-out call and its retry in the same turn count as two failures', () => {
+    const { owed, sent, ends } = make()
+    const rec = open(owed)
+    owed.noteFailed()
+    owed.failed(Object.assign(new Error('t'), { isTimeout: true }))
+    vi.advanceTimersByTime(1000)
+    expect(sent).toHaveLength(1)
+    owed.taken(rec)
+    owed.failed(Object.assign(new Error('t'), { isTimeout: true }))
+    expect(ends()).toEqual(['attempts'])
+  })
+
+  it('a line she acted on is not handed over again, alone or with a newer one', () => {
+    const { owed, sent, ends } = make()
+    open(owed, 'give me the iron').acted = true
+    owed.failed(err(503))
+    expect(ends()).toEqual(['acted'])
+    open(owed, 'give me the iron').acted = true
+    expect(owed.text(open(owed, 'thanks'))).toBe('thanks')
+    vi.advanceTimersByTime(60_000)
+    expect(sent).toEqual([])
+  })
+
+  it('a line the death hold sends again keeps its age and its tries', () => {
+    const { owed } = make()
+    open(owed)
+    owed.failed(err(503))
+    vi.advanceTimersByTime(500)
+    const carry = owed.release()
+    expect(owed.current).toBeNull()
+    vi.advanceTimersByTime(5000)
+    const rec = owed.openLine({ text: 'how is it going', data: {}, carry })
+    expect(rec).toMatchObject({ retries: 1, failures: 1, at: Date.now() - 5500 })
+    expect(owed.expired(rec)).toBe(false)
+    vi.advanceTimersByTime(OWED_MAX_AGE_MS)
+    expect(owed.expired(rec)).toBe(true)
   })
 
   it('an answer during the wait cancels the try', () => {
@@ -87,7 +140,7 @@ describe('owedLine', () => {
   })
 
   it('a 429 waits as long as the server asks', () => {
-    const { owed, sent } = make()
+    const { owed, sent } = make({ random: () => 0 })
     open(owed)
     owed.failed(err(429))
     vi.advanceTimersByTime(15_400)

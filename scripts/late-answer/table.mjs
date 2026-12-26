@@ -1,5 +1,5 @@
 // T820: the late-answer results as text. The faults are counted apart.
-import { groupOf } from './cases.mjs'
+import { BEHAVIOURS, groupOf } from './cases.mjs'
 import { causeOf } from './known.mjs'
 
 /**
@@ -10,23 +10,24 @@ import { causeOf } from './known.mjs'
  *   failedCall  never answered: the call that should answer failed or was cut
  *   slow        late or out of date with no typing wait either (slow model,
  *               calls thrown away and started again, a stop that waits)
- *   other       answered in the wrong chat, answered twice, action broken off
+ *   other       answered in the wrong chat, answered or done twice, action
+ *               broken off
  */
 export const FAULTS = {
   typing: 'held by the typing delay',
   noWords: 'first turn without words',
   failedCall: 'never answered, call failed or cut',
   slow: 'late without the typing delay too',
-  other: 'wrong chat, double, broken off',
+  other: 'wrong chat, twice, broken off',
 }
 export function faultOf(r, twin) {
   if (!r?.codes.length) return ''
   if (r.probes.some((p) => p.noWords)) return 'noWords'
   if (r.codes.some((c) => c === 'silent' || c === 'byChance')) return 'failedCall'
-  if (r.codes.every((c) => ['wrongPlace', 'double', 'broken'].includes(c))) return 'other'
+  if (r.codes.every((c) => ['wrongPlace', 'double', 'broken', 'repeated'].includes(c))) return 'other'
   return r.typing && twin && !twin.codes.length ? 'typing' : 'slow'
 }
-const CODES = ['late', 'late20', 'lateStop', 'after', 'stale', 'staleAck', 'silent', 'byChance', 'wrongPlace', 'double', 'broken', 'spoke', 'hammered', 'afterEnd']
+const CODES = ['late', 'late20', 'lateStop', 'after', 'stale', 'staleAck', 'silent', 'byChance', 'wrongPlace', 'double', 'broken', 'repeated', 'spoke', 'hammered', 'afterEnd']
 const s = (ms) => (ms == null ? '-' : (ms / 1000).toFixed(1))
 
 /** "4.3 (1.0)": seconds to the line she sent, and to when it was ready. */
@@ -76,6 +77,23 @@ export function renderTable(results, { trace = false } = {}) {
   line('older line landed first (no fail)', (r) => r.probes.some((p) => p.crossed))
   out.push('')
   for (const code of CODES) line(`  ${code}`, (r) => r.codes.includes(code))
+  // The less sensible models: runs, and how many of them go wrong each way.
+  const bad = results.filter((r) => r.cell.model_does)
+  if (bad.length) {
+    const BW = [14, 34, 6, 16, 16, 16]
+    out.push('', pad(['MODEL', 'trouble', 'runs', 'never answered', 'answered twice', 'done twice'], BW))
+    for (const does of BEHAVIOURS) {
+      const kinds = new Map()
+      for (const r of bad.filter((x) => x.cell.model_does === does)) {
+        const k = [r.cell.fault ?? (r.cell.hit ? (r.cell.hitTalk ? 'hit, talks of it' : 'hit, answers too') : 'none'), r.cell.later && 'next call'].filter(Boolean).join(', ')
+        kinds.set(k, [...(kinds.get(k) ?? []), r])
+      }
+      for (const [k, rs] of kinds) {
+        const n = (...cs) => rs.filter((r) => cs.some((c) => r.codes.includes(c))).length
+        out.push(pad([does, k, rs.length, n('silent', 'byChance'), n('double'), n('repeated')], BW))
+      }
+    }
+  }
   if (trace) for (const r of results) out.push('', `-- ${r.cell.id}, typing ${r.typing ? 'on' : 'off'}`, ...r.trace)
   return out.join('\n')
 }
