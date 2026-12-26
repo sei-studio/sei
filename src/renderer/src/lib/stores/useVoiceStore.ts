@@ -116,6 +116,7 @@ import { warm as warmPitchBus } from '../voice/pitchBus';
 import { isPermissionRefusal, micPreflight } from '../permissions/permissionFlow';
 import { callSetupFailureProps } from '../voice/callSetupFailure';
 import { createCallConnectClock } from '../voice/connectClock';
+import { callStage } from '../voice/callStage';
 import type { CallConnectTiming } from '@shared/callConnect';
 import { userChatLanguage } from '@shared/chatLanguage';
 
@@ -2432,7 +2433,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           // the mic hearing these words back is her, not the player.
           if (text) noteAudibleLine(text);
           if (!isAmbientClip(cid, text)) replyClock.audible();
-          if (connectClock.audible()) logConnectTiming();
+          if (connectClock.audible()) {
+            logConnectTiming();
+            callStage('first_audio');
+          }
           dictation?.armBargeGrace();
         },
       );
@@ -2630,6 +2634,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         speaking: () => get().userSpeaking,
         enabled: () => useBackseatStore.getState().sharingFor !== null,
       });
+      // Breadcrumbs (261226): the local model and the mic start together here.
+      if (policy.localModel === 'eager') callStage('stt_local');
+      callStage('mic_open');
       try {
         dictation = await createDictation({
           language: chatLanguage,
@@ -2662,7 +2669,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           // Output path settled — safe to schedule the ring (see ringNow).
           onMicReady: () => {
             window.clearTimeout(ringFallback);
-            if (session === mySession) connectClock.mark('mic_open_ms');
+            if (session === mySession) {
+              connectClock.mark('mic_open_ms');
+              callStage('mic_ready');
+            }
             ringNow();
           },
           // Mode matrix (sttPolicy.ts): cloud users without the local-fallback
@@ -2805,6 +2815,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         return;
       }
       connectClock.mark('stt_ready_ms');
+      callStage('stt_ready');
       dictation.setMuted(useUiStore.getState().callMuted);
 
       // Stay OUTGOING (ringing, no stopwatch) until the min ring has elapsed AND
@@ -2824,6 +2835,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       }
 
       // Connected: the stopwatch starts HERE, the moment we are actually ready.
+      callStage('live');
       connectClock.connected({ minRingMs: MIN_RING_MS, greetingTimedOut: pendingCompanionLines.length === 0 });
       const now = Date.now();
       liveSince.set(characterId, now);

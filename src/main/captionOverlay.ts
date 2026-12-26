@@ -20,6 +20,7 @@
 import { BrowserWindow, screen } from 'electron';
 import { IpcChannel, type CallOverlayState } from '../shared/ipc';
 import { loadConfig, updateConfig } from './configStore';
+import { noteCallStage } from './callTrail';
 
 interface OverlayConfig {
   preloadPath: string;
@@ -168,6 +169,7 @@ function ensureWindow(): BrowserWindow | null {
   if (win && !win.isDestroyed()) return win;
   if (!cfg) return null;
 
+  noteCallStage('caption_open');
   const w = new BrowserWindow({
     ...desiredBounds(),
     show: false,
@@ -227,6 +229,7 @@ function ensureWindow(): BrowserWindow | null {
     pushState();
     pushEditState();
     w.showInactive();
+    noteCallStage('caption_shown');
   };
   w.once('ready-to-show', reveal);
   w.webContents.once('did-finish-load', reveal);
@@ -236,6 +239,7 @@ function ensureWindow(): BrowserWindow | null {
   });
 
   win = w;
+  noteCallStage('caption_ready');
   return w;
 }
 

@@ -49,6 +49,7 @@ import { seilinkAvailability } from './seilink/gate';
 import { roomSource } from './seilink/roomStore';
 import { isAnalyticsActive, shutdownAnalytics, capture, captureAppQuit, noteSurface } from './analytics';
 import { reportOnboardingAbandoned } from './onboardingFunnel';
+import { noteCallStage } from './callTrail';
 import { initCrashReporting, appOpenedCrashProps, markStartFailed } from './crashReporting';
 import { installMainSystemProxy } from './systemProxy';
 import { notePreGateFailure, clearSummonBlock, clearSummonBlocksOfClass } from './summonGuard';
@@ -2010,12 +2011,14 @@ async function bootstrap(): Promise<void> {
     // (and spoken by the renderer's TTS hook).
     greetVoiceCall: (id, peers = []) => {
       noteSurface('voice'); // 261005: app_quit.last_surface
+      noteCallStage('greet'); // 261226: the call's breadcrumbs (callTrail.ts)
       yieldToNewSession(id);
       noteNewSessionForQuit(id); // 261013 (T120)
       // A solo in-game session greets over the port (say() routes to the call).
       // On a group call we always run the standalone greeting turn so the joiner
       // can name the room — the in-game greet path has no group framing.
       if (peers.length === 0 && onlineIds.has(id) && supervisor?.greetVoiceCall(id)) {
+        noteCallStage('greet_ready'); // handed to the game's bot: main waits for nothing
         // 261013 (T119): a new session, so the Home card stops offering the
         // plan (the game's own first greeting was already told about it).
         // 261020: a plan for a different game was not, so it stays open.
@@ -2045,6 +2048,7 @@ async function bootstrap(): Promise<void> {
           // its first line as replyTiming (voice_call_ended connect phases).
           const timing: { llmStartAt?: number } = {};
           const replies = await sendVoiceGreetingTurn(id, peers, { plan, timing });
+          noteCallStage('greet_ready');
           // The greeting is spoken, so each line carries its place in the reply
           // for TTS conditioning (260729): first line no `prev`, last no `more`.
           replies.forEach((r, i) =>

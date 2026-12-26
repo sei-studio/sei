@@ -49,6 +49,8 @@ import { BACKSEAT_START_TRIGGERS, CALL_END_REASONS } from '../shared/callEndReas
 import { DEVICE_VOICE_TRIGGERS, type DeviceVoiceTrigger } from '../shared/deviceVoice';
 import type { CallInterruptCounts } from '../shared/callInterrupts';
 import { sanitizeCallConnect, type CallConnectTiming } from '../shared/callConnect';
+import { RENDERER_CALL_STAGES } from '../shared/callStages';
+import { beginCallTrail, noteCallStage } from './callTrail';
 import type { FishAudioResult, FishOverrideResult } from '../shared/fishVoices';
 import { CharacterSchema, UserConfigSchema, UserPreferencesSchema, MAX_COMPANION_SLOTS, type Character, type UserConfig } from '../shared/characterSchema';
 import { SHOWN_PROVIDERS, GRANDFATHERED_PROVIDERS, type ProviderKind } from '../shared/llmCatalog';
@@ -1890,12 +1892,14 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     // no bitmaps (zero-size thumbnails cost nothing, see shareLabel.ts).
     const opts = z.object({ thumbnails: z.boolean().optional() }).optional().parse(optsRaw);
     const thumbs = opts?.thumbnails !== false;
+    if (thumbs) noteCallStage('share_list');
     const { desktopCapturer } = await import('electron');
     const sources = await desktopCapturer.getSources({
       types: ['window', 'screen'],
       thumbnailSize: thumbs ? { width: 320, height: 180 } : { width: 0, height: 0 },
       fetchWindowIcons: thumbs,
     });
+    if (thumbs) noteCallStage('share_list_ready');
     return sources
       // Sei's own windows are never useful to share and sharing the picker
       // itself produces an infinite hall of mirrors.
@@ -2550,6 +2554,13 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     },
   );
 
+  // 261226 (T804): the renderer's steps of a call start, for the trail an
+  // unclean exit reports. Closed vocabulary; anything else is dropped.
+  ipcMain.on(IpcChannel.voice.callStage, (_event, raw: unknown) => {
+    const stage = z.enum(RENDERER_CALL_STAGES).safeParse(raw);
+    if (stage.success) noteCallStage(stage.data);
+  });
+
   ipcMain.handle(IpcChannel.voice.callState, async (_event, argsRaw: unknown): Promise<void> => {
     const args = z
       .object({
@@ -2589,6 +2600,15 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         connect: z.unknown().optional(),
       })
       .parse(argsRaw);
+    // 261226 (T804): first of all, before anything below can stall.
+    if (args.active && !args.live) {
+      beginCallTrail();
+      void import('./callOverlay')
+        .then((m) => {
+          if (m.callOverlayOpen()) noteCallStage('overlay_up');
+        })
+        .catch(() => {});
+    }
     // The state transition and its account-switch cases live in callState
     // (applyCallReport, 260926); this handler applies the side effects.
     // 261207 (T643a): a call with a flagged character on cloud is refused as

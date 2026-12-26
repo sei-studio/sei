@@ -39,6 +39,7 @@ import { SPEECH_PACKS, type SpeechPackId } from './packs';
 import { packModelDir, packReady } from './packStore';
 import { sentenceCaseSttText } from './sentenceCase';
 import { loadAnalytics } from '../lazyAnalytics';
+import { noteCallStage } from '../callTrail';
 import {
   classifySpeechRuntimeFailure,
   probeSpeechRuntime,
@@ -71,7 +72,11 @@ async function loadSherpa(): Promise<SherpaModule> {
   // local voice line failed with SPEECH_RUNTIME_FAILED (260915, v0.6.1).
   const req = bundleRequire();
   try {
+    // Synchronous: the OS loads (and an antivirus may scan) the native libraries
+    // on this thread, so the call's trail brackets it (261226, T804).
+    noteCallStage('local_voice_load');
     sherpa = req('sherpa-onnx-node');
+    noteCallStage('local_voice_ready');
     return sherpa;
   } catch (err) {
     const loadMessage = (err as Error)?.message ?? String(err);

@@ -887,6 +887,33 @@ no minidump upload. `initCrashReporting()` runs first in whenReady:
   Companion-bot exits are left to `summon_failed`/`bot_session_failed`.
   Installing the process handlers replaces Electron's error dialog: the app
   keeps running, as it did after the dialog.
+- **Calls leave a trail (261226, T804).** While a voice call is open, each step
+  of its start (`src/shared/callStages.ts`, a closed list) is written to
+  session.json as it happens (`src/main/callTrail.ts`), and a worker thread
+  watches main's own thread and keeps `<userData>/main-watch.json` current
+  (`src/main/mainWatchdog.ts`; main cannot report its own freeze). When that
+  session ended badly WITH a call open, `app_unclean_exit` also carries
+  `prev_call_stage`, `prev_call_stage_ms`, `prev_call_trail`
+  (`dial:0 greet:14 mic_open:60 ...`, ms since the dial; the newest steps when
+  it would pass analytics' 200 characters), `prev_call_pending` (steps that began
+  and never finished, or `none`), `prev_main_watched`,
+  and with a watch file `prev_call_alive_ms`, `prev_main_block_ms`,
+  `prev_main_block_max_ms`, `prev_watchdog_late_ms`. How to read it:
+  - `prev_main_block_ms` large: main was frozen when it was killed. The
+    newest step in `prev_call_pending` is the suspect. `greet` there is weak
+    evidence: it waits on the LLM, so it is pending for seconds on any call. Steps the
+    renderer reports (`mic_*`, `stt_*`, `live`, `share_capture*`) travel
+    through main, so once main is stuck they stop arriving: a missing one is
+    not proof that the renderer never got there.
+  - `prev_main_block_ms` 0 with `prev_call_alive_ms` near the end: main was
+    running. The process crashed, or a window or the GPU hung and the player
+    killed Sei.
+  - `prev_watchdog_late_ms` in the seconds: the whole machine was starved (or
+    slept during the call), so the block may be a symptom.
+  - `prev_main_watched` false: no file for this call (the worker could not
+    start or write). It says nothing about main.
+  A new step that can hang: add a pair to `CALL_STAGES` + `CALL_STAGE_PAIRS` and call
+  `noteCallStage` (main) or `callStage` (renderer).
 - `<userData>/logs/crash/crash.log` holds the scrubbed message + stack
   (`crashLog.ts`, redact() + the player's names), rotated to `crash.1.log` at
   256 KB, 8 KB per entry, 5 repeats per signature. A subdirectory, so

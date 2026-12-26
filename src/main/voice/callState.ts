@@ -10,6 +10,7 @@
  * Deliberately not persisted: a call cannot outlive the renderer that is
  * playing its audio, so process restart == every call ended.
  */
+import { beginCallTrail, endCallTrail } from '../callTrail';
 
 const activeCalls = new Set<string>();
 /** When each character's call last ended (ms epoch), kept briefly so a reply the
@@ -51,6 +52,7 @@ const UNREPORTED_TTL_MS = 60_000;
 export function setCallActive(characterId: string, active: boolean): void {
   if (active) {
     activeCalls.add(characterId);
+    beginCallTrail(); // no-op when the IPC handler already did
     endedCalls.delete(characterId);
     liveSince.delete(characterId);
     closedByMain.delete(characterId);
@@ -59,6 +61,7 @@ export function setCallActive(characterId: string, active: boolean): void {
     endedCalls.set(characterId, Date.now());
     liveSince.delete(characterId);
   }
+  if (activeCalls.size === 0) endCallTrail();
 }
 
 /**
@@ -107,6 +110,7 @@ export function closeAllCallsFromMain(): Array<{ characterId: string; connectedM
   activeCalls.clear();
   liveSince.clear();
   unreported.clear();
+  endCallTrail();
   return closed;
 }
 
@@ -228,4 +232,5 @@ export function clearAllCalls(): void {
   // must not swallow a later call (closedByMain) or post one (unreported).
   closedByMain.clear();
   unreported.clear();
+  endCallTrail();
 }

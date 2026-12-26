@@ -41,6 +41,7 @@
 import { BrowserWindow, screen, app } from 'electron';
 import { IpcChannel, type AvatarCamera, type CallOverlayState } from '../shared/ipc';
 import { loadConfig, updateConfig } from './configStore';
+import { noteCallStage } from './callTrail';
 import {
   samplePointer,
   shouldPushPointer,
@@ -279,6 +280,7 @@ function ensureWindow(): BrowserWindow | null {
   if (overlayWin && !overlayWin.isDestroyed()) return overlayWin;
   if (!cfg) return null;
 
+  noteCallStage('overlay_open');
   const win = new BrowserWindow({
     width: 220,
     height: tileSize + PAD_TOP,
@@ -384,6 +386,7 @@ function ensureWindow(): BrowserWindow | null {
     revealed = true;
     pushState();
     win.showInactive();
+    noteCallStage('overlay_shown');
     // showInactive on an all-workspaces panel can itself trigger the demotion;
     // re-assert foreground once more after the window is actually on screen.
     keepAppForeground();
@@ -396,7 +399,13 @@ function ensureWindow(): BrowserWindow | null {
   });
 
   overlayWin = win;
+  noteCallStage('overlay_ready');
   return win;
+}
+
+/** Whether the overlay window exists right now (a call's first breadcrumb). */
+export function callOverlayOpen(): boolean {
+  return !!overlayWin && !overlayWin.isDestroyed();
 }
 
 /**

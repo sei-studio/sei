@@ -20,6 +20,7 @@
  */
 
 import { sei } from '../ipcClient';
+import { callStage } from '../voice/callStage';
 import {
   BUFFER_MS,
   CLIP_MS,
@@ -573,6 +574,7 @@ export async function startCapture(
   // narrowing cannot see.
   const probe: { minimized: Promise<MinimizedState> | null } = { minimized: null };
   let opened: OpenedCapture<{ stream: MediaStream; audioSource: AudioSource }>;
+  callStage('share_capture');
   try {
     opened = await openWithRetry(
       { id: requestedId, name: requestedName },
@@ -581,6 +583,7 @@ export async function startCapture(
         probe.minimized = probeMinimized(requestedId);
       },
     );
+    callStage('share_capture_ready');
   } catch (err) {
     if (err instanceof CaptureStartError && err.retry !== 'none') {
       const detail: CaptureFailDetail = {

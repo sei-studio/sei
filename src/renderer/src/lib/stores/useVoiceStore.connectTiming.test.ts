@@ -51,6 +51,7 @@ vi.mock('../voice/dictation', async (importOriginal) => ({
 const DIAL_WALL = 1_800_000_000_000;
 
 let callState: ReturnType<typeof vi.fn>;
+let callStage: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   vi.resetModules();
@@ -59,10 +60,12 @@ beforeEach(() => {
   h.micDelayMs = 300;
   h.sttDelayMs = 50;
   callState = vi.fn(async () => {});
+  callStage = vi.fn();
   const sei = new Proxy(
     {
       platform: 'linux',
       voiceCallSetActive: callState,
+      voiceCallStage: callStage,
       voiceGreet: vi.fn(async () => {}),
       getConfig: vi.fn(async () => ({ ai_backend_kind: 'cloud-proxy' })),
       voiceElevenKeyStatus: vi.fn(async () => ({ present: false })),
@@ -126,6 +129,8 @@ describe('call connect timing through startCall (261127, T563)', () => {
     expect((c.opener_queued_ms as number) - (c.connect_ms as number)).toBe(1000);
     expect(c.first_line_ms as number).toBeGreaterThan(c.opener_queued_ms as number);
     expect(c.mic_permission_ms as number).toBeLessThanOrEqual(c.setup_reads_ms as number);
+    // 261226 (T804): the same call's breadcrumbs, in the order they happened.
+    expect(callStage.mock.calls.map((m) => m[0])).toEqual(['mic_open', 'mic_ready', 'stt_ready', 'live', 'first_audio']);
   });
 
   it('a slow greeting holds the connect and is named as the gate', async () => {
