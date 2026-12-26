@@ -283,8 +283,8 @@ describe('sei#64: the clock rides the tail on a local Ollama turn', () => {
       expect(sys(reqs[0])).toContain('The current date and time is the "now" stamp at the end of the latest message.');
       expect(sys(reqs[0])).not.toMatch(/The current date and time is \w{3} \d/);
       const lastUser = (r: ChatReq) => String(r.messages[r.messages.length - 1].content);
-      expect(lastUser(reqs[0])).toMatch(/hi there\n\n\[now: \w{3} 22 Dec 2026, 10:00\]\n\[They are fine[^\n]*\]$/);
-      expect(lastUser(reqs[1])).toMatch(/how was your day\n\n\[now: \w{3} 22 Dec 2026, 10:07\]\n\[They are fine[^\n]*\]$/);
+      expect(lastUser(reqs[0])).toMatch(/hi there\n\n\[now: \w{3} 22 Dec 2026, 10:00\]$/);
+      expect(lastUser(reqs[1])).toMatch(/how was your day\n\n\[now: \w{3} 22 Dec 2026, 10:07\]$/);
       // The earlier turn goes back without its stamp: history stays byte-stable.
       expect(reqs[1].messages.slice(1, -1).map((m) => String(m.content)).join('\n')).not.toContain('[now:');
     } finally {

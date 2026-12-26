@@ -66,7 +66,6 @@ import { sendChatMessage, launchMatchesPrompt, sendLaunchFailedTurn, sendVoiceId
 import { setCallActive } from '../voice/callState';
 import { readAll as chatStoreRead, appendMessage } from './chatStore';
 import { consumeGoodbye, takeHangUpProps, _resetGoodbyeNotes } from '../sessionGoodbye';
-import { playerIsFineNote } from '../../bot/brain/promptLibrary.js';
 import { buildChatSdk } from './sdk';
 
 const CHAR = '55555555-5555-4555-8555-555555555555';
@@ -712,16 +711,6 @@ describe('the hang-up check on a call turn', () => {
     await say('oh wait, one more thing');
     expect(consumeGoodbye(CHAR, 'call').companionEnded).toBe(false);
     expect(takeHangUpProps(CHAR)).toEqual({ hangup_declined: 0, hangup_resumed: 1 });
-  });
-
-  it('the player-is-fine note rides last; only a call gets the goodbye cue', async () => {
-    createSpy.mockResolvedValue({ content: [{ type: 'text', text: 'hm' }] });
-    await say('are ghosts real');
-    await sendChatMessage({ characterId: CHAR, text: 'are ghosts real' }, deps());
-    const last = createSpy.mock.calls.map((c) => JSON.stringify((c[0] as Req).messages.at(-1)));
-    expect(last[0]).toContain(JSON.stringify(playerIsFineNote({ onCall: true })).slice(1, -1));
-    expect(last[1]).toContain(JSON.stringify(playerIsFineNote()).slice(1, -1));
-    expect(last[1]).not.toContain('end_call');
   });
 });
 

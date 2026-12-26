@@ -129,8 +129,6 @@ describe('260708 group-voice framing', () => {
     // 261101 (pass 34): the acknowledgement let-off is a plain-reply rule.
     expect(prompt).not.toContain('needs no answer: skip say() this turn')
     expect(prompt).not.toContain('NOT in the game')
-    // 261226 (T812): the line may be meant for the other one, so no nudge to answer it.
-    expect(prompt).not.toContain('They are fine')
   })
 
   it('a solo-call voice line keeps the mandatory reply', async () => {

@@ -21,7 +21,6 @@ import { createChainTracker } from './chains.js'
 import { createLoop } from './loop.js'
 import {
   UNIVERSAL_BASELINE,
-  playerIsFineNote,
   VOICE_CALL_PRIMER,
   PERSONALITY_TOOL_DESCRIPTIONS,
   adaptNudges,
@@ -3995,9 +3994,6 @@ function maybeWarnByteCap(loop, warned) {
               (fromTeammate ? '' : MEMORY_GOAL_TAIL)) +
           (fromTeammate ? '' : goodbyeNotStartedTail()) +
           `\n\nTheir line, ${lineSpeaker}: ${lineText}` +
-          // 261226 (T812): right under their line, where it is read with it. Not
-          // in a group call: there the line may be meant for someone else.
-          (fromTeammate || groupVoice ? '' : `\n${playerIsFineNote({ onCall: isVoiceLine })}`) +
           (cutIn ? `\n${NUDGES.cutOff(cutIn.line)}` : '') +
           (repeatAsk ? `\n${repeatAsk.note}` : '') +
           // Said again right under the line. Ending the block on the line

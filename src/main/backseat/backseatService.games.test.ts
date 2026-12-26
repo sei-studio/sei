@@ -12,7 +12,6 @@
  *   - the text before a server search is spoken while the response streams;
  *   - an ordinary share is unchanged (no game block, no web tools).
  */
-import { playerIsFineNote } from '../../bot/brain/promptLibrary.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MIN_SPEAK_GAP_MS, type BackseatTick } from '../../shared/backseatIpc';
 
@@ -247,8 +246,7 @@ describe('a backseat session started from a game tile', () => {
     };
     expect(lastText(0).endsWith('\n[now: test]')).toBe(true);
     // A spoken tick: the player's words, then the stamp.
-    // 261226 (T812): their line, then the player-is-fine note, then the clock.
-    expect(lastText(1).endsWith(`how do i get a house\n${playerIsFineNote()}\n[now: test]`)).toBe(true);
+    expect(lastText(1).endsWith('how do i get a house\n[now: test]')).toBe(true);
   });
 
   it('runs a client search() once, speaking the lead before the lookup and the answer after', async () => {
