@@ -527,8 +527,9 @@ export async function callWithEmptyRetry(variantsFor, attempt, { signal, retryEm
     second = await attempt(larger)
   } catch (err) {
     // Refused, busy or too slow: the first answer stands, with what it cost.
-    // Only a cancel or a problem with the key is reported as one.
-    if (signal?.aborted || / API 40[123]:/.test(String(err?.message ?? ''))) throw err
+    // Only a cancel or a refused key is reported as one. Not a 402: the key may
+    // still pay for normal requests, and an empty one shows on the next turn.
+    if (signal?.aborted || / API 40[13]:/.test(String(err?.message ?? ''))) throw err
     onEmpty?.({ recovered: false, room: larger[0].room })
     return first.res
   }

@@ -429,6 +429,47 @@ describe('second review', () => {
     expect(s.sent.map((b) => b.max_tokens)).toEqual([4296, 200, 4296]);
   });
 
+  it('R1. a balance that only pays for normal requests keeps the first answer; an empty one shows on the next turn', async () => {
+    const afford = (n: number): Response => json(402, { error: { code: 402, message: `This request requires more credits, or fewer max_tokens. You can only afford ${n}.` } });
+    const cfg = { anthropic: { timeout_ms: 5000 }, llm: { provider: 'openrouter', providers: { openrouter: { api_key: 'k', model: 'x/t' } } } };
+    const req = { systemBlocks: [], tools: [], messages: [{ role: 'user', content: 'x' }], maxTokens: 1024 };
+    for (const mk of [
+      (f: typeof fetch) => () => createLlmProvider(cfg, { fetchImpl: f }).call(req),
+      (f: typeof fetch) => () => compat(f, 'openrouter', 'x/t', OR).call({ ...turn, maxTokens: 1024 }),
+    ]) {
+      resetThinkingState();
+      let left = 1500;
+      const s = fetcher((b) => (b.max_tokens > left ? afford(left) : answer('', 'length', 1024)), mustThink);
+      const go = mk(s.f);
+      expect(await go()).toMatchObject({ text: '' });
+      expect(s.sent.map((b) => b.max_tokens)).toEqual([5120, 1024, 5120]);
+      left = 0;
+      await expect(go()).rejects.toThrow('402');
+    }
+  });
+
+  it('R3. a second try cut off while speaking returns what was said', async () => {
+    let n = 0;
+    const f = (async (_u: string, i: { method: string; signal: AbortSignal }) => {
+      if (i.method === 'GET') return json(404, {});
+      n += 1;
+      if (n === 1) return stream([[0, { choices: [{ delta: { reasoning: 'hm' }, finish_reason: 'length' }] }]], i.signal);
+      let sent = false;
+      return new Response(new ReadableStream({
+        pull(c) {
+          if (sent) return c.error(new TypeError('terminated'));
+          sent = true;
+          c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(text('I am here. And'))}\n\n`));
+        },
+      }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const heard: string[] = [];
+    const r = await compat(f).call({ ...turn, onTextDelta: (d) => void heard.push(d) });
+    expect(heard.join('')).toBe('I am here. And');
+    expect(r).toMatchObject({ text: 'I am here. And', stopReason: 'max_tokens' });
+    expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).toContain('answered');
+  });
+
   it('N8. a Gemini prompt that is too long is final on the first request', async () => {
     const s = fetcher(() => json(400, { error: { code: 400, message: 'The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).' } }), () => json(200, { thinking: true }));
     await expect(createGeminiProvider({ apiKey: 'k', model: 'gemini-3.8-flash', fetchImpl: s.f }).call(turn)).rejects.toThrow('input token count');

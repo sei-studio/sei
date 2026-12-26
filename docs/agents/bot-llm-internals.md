@@ -28,7 +28,10 @@ thinkingBudget.js` owns this for the bot adapters and main's (`src/main/llm`):
 - An answer still empty at the limit is asked for ONCE more with more room
   (`callWithEmptyRetry`); not after an abort, for a tool call, a cut-off line,
   an empty `stop`, or when no larger limit is left. If that try is refused or
-  times out, the first answer stands; a cancel or a key problem is thrown. `retryEmpty: false` opts out (Settings test).
+  times out, the first answer stands; a cancel or a refused key (401, 403) is
+  thrown. `retryEmpty: false` opts out (Settings test).
+- Known leftover: while a refused size is remembered, a model that must think
+  gets no room, so after one token 429 it can be silent for up to 15 minutes.
 - An added field must never break a call: `sendVariants` steps down to the
   plain request on a 400/422 and remembers it for 15 minutes. It does not look
   for the setting's name: Gemini may only say "Request contains an invalid

@@ -272,6 +272,9 @@ export function createOpenAICompatProvider(opts: {
             value = chunk.value;
           } catch (err) {
             clearTimeout(readOn);
+            // A second try that drops while it is speaking ends there too:
+            // what was said is the answer.
+            overtime ||= variants[0].prevRoom !== undefined && passed > 0;
             if (overtime && !p.signal?.aborted) break;
             throw err;
           }
