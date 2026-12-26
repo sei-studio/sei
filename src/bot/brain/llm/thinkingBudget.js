@@ -429,6 +429,7 @@ const atLimit = (stopReason) => /^(length|max_tokens)$/i.test(String(stopReason 
  * @param {{ res: any, thought: boolean, total: number, limit: number }} o  limit: the token limit that was sent
  */
 export function noteAnswer(key, { res, thought, total, limit }) {
+  if (limit < 16) return // the 1-token connection test in Settings
   // More tokens than the limit allows: thinking is free of the limit here.
   if (thought && total > limit + 32) stateFor(key).counted = false
   else if (isEmptyAtLimit(res) || (thought && atLimit(res.stopReason))) stateFor(key).counted = true

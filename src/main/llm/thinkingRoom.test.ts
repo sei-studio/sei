@@ -81,6 +81,17 @@ describe('1. servers that count the requested limit', () => {
     expect(s.sent.map((b) => b.max_tokens)).toEqual([200, 200, 200]);
   });
 
+  it('the 1-token connection test in Settings teaches nothing', async () => {
+    const spentOne = json(200, {
+      choices: [{ message: { content: '', reasoning: 'x' }, finish_reason: 'length' }],
+      usage: { prompt_tokens: 9, completion_tokens: 1, completion_tokens_details: { reasoning_tokens: 1 } },
+    });
+    const s = fetcher((b) => (b.max_tokens === 1 ? spentOne : answer('hi', 'stop', 60)));
+    await compat(s.f).call({ ...turn, maxTokens: 1, retryEmpty: false });
+    await compat(s.f).call(turn);
+    expect(s.sent.map((b) => b.max_tokens)).toEqual([1, 200]);
+  });
+
   it.each([
     [413, 'Request too large for model `openai/gpt-oss-120b` on tokens per minute (TPM): Limit 8000, Requested 9200, please reduce your message size'],
     [429, 'Rate limit reached for model `openai/gpt-oss-120b` on tokens per minute (TPM): Limit 8000, Used 4000, Requested 4500. Try again in 3s.'],
