@@ -298,6 +298,14 @@ export interface LlmListModelsResult {
   error?: string;
 }
 
+/**
+ * llm:check-key (T823): can this key answer? 'no_credit', 'rejected' and
+ * 'region' are the provider's own words; 'maybe_rejected' is a 401 web page,
+ * which a firewall can send too; 'unreachable' is no answer from the
+ * provider. Any other trouble is 'ok': it is not about the key.
+ */
+export type OwnKeyVerdict = 'ok' | 'no_credit' | 'rejected' | 'maybe_rejected' | 'region' | 'unreachable';
+
 /** llm:test — a 1-token probe through the main-process provider layer. */
 export type LlmTestResult = { ok: true; latencyMs: number } | { ok: false; error: string };
 
@@ -654,7 +662,7 @@ export interface ChatMessage {
    * 261220 (T727): set on a TRANSIENT row main pushes (never persisted) to
    * report a failure the player has to fix, today the backseat's own-key
    * quota refusal. The renderer replaces `text` with its translated line and
-   * shows it at most once per window (byokQuotaNotice.ts).
+   * keeps it once in the thread (useChatStore withStandingRow, T823).
    * 261220 (T730): also why a backseat look failed (BACKSEAT_FAILED,
    * shared/backseatFailure.ts); same treatment.
    */
@@ -2546,8 +2554,12 @@ export interface RendererApi {
    */
   configProfileState(): Promise<ProfileSetupState>;
   saveConfig(config: UserConfig): Promise<void>;
-  saveApiKey(plaintext: string): Promise<void>;
+  /** `provider`: whose key it is, so it is never sent to another one. '' clears the slot. */
+  saveApiKey(plaintext: string, provider?: string): Promise<void>;
+  /** Whether a key is saved that the provider in use may be sent. */
   hasApiKey(): Promise<boolean>;
+  /** The provider the saved key belongs to; null with none, or when unknown (saved by an older version). */
+  apiKeyProvider(): Promise<string | null>;
 
   // --- Product analytics (260707) ---
   /**
@@ -3812,6 +3824,8 @@ export interface RendererApi {
    * provider+model with a 1-token completion through the main LLM layer.
    */
   llmListModels(provider: string): Promise<LlmListModelsResult>;
+  /** Can this key answer? `key` = one just typed (checked, not saved); else the saved one. */
+  llmCheckKey(provider: string, key?: string): Promise<OwnKeyVerdict>;
   llmTest(provider: string, model: string): Promise<LlmTestResult>;
   /**
    * 261017 (issue #46): "Continue with ChatGPT" (the ChatGPT plan provider).
@@ -4300,6 +4314,7 @@ export const IpcChannel = {
   },
   llm: {
     listModels: 'llm:list-models',
+    checkKey: 'llm:check-key',
     test: 'llm:test',
     capability: 'llm:capability',
     capabilityGet: 'llm:capability-get',
@@ -4399,6 +4414,7 @@ export const IpcChannel = {
     save: 'config:save',
     saveApiKey: 'config:save-api-key',
     hasApiKey: 'config:has-api-key',
+    apiKeyProvider: 'config:api-key-provider',
     // T283: whether a profile with no name was set up before (not a new user).
     profileState: 'config:profile-state',
   },

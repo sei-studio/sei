@@ -11,6 +11,7 @@
  */
 import { safeStorage } from 'electron';
 import { readFile, writeFile, access, mkdir, unlink, rename } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { paths, getActiveScope, SCOPE_LOCAL } from './paths';
 import { loadConfig, updateConfig } from './configStore';
@@ -21,8 +22,13 @@ import type { UserConfig } from '../shared/characterSchema';
  * Note: We use raw fs.writeFile (with a tmp+rename to keep it atomic) instead
  * of the brain's atomicWrite helper because that helper writes utf8 strings —
  * the encrypted blob is binary and must be written as Buffer.
+ *
+ * T823: `provider` says whose key it is. The slot holds one key, and before
+ * this nothing recorded the vendor, so a key saved for one provider could be
+ * sent to another later. A key saved without it (older versions) has no known
+ * owner and is used as before.
  */
-export async function saveApiKey(plaintext: string): Promise<void> {
+export async function saveApiKey(plaintext: string, provider?: string): Promise<void> {
   if (!safeStorage.isEncryptionAvailable()) {
     throw new Error('KEYCHAIN_UNAVAILABLE');
   }
@@ -37,6 +43,29 @@ export async function saveApiKey(plaintext: string): Promise<void> {
     try { await unlink(tmp); } catch {}
     throw err;
   }
+  await unlink(ownerPath()).catch(() => undefined);
+  if (provider) await writeFile(ownerPath(), JSON.stringify({ provider, blob: blobHash(buf) }), 'utf8');
+}
+
+/** Whose key the slot holds, beside it. Tied to that exact blob, so it can never describe another key. */
+const ownerPath = (): string => `${paths.apiKeyPath()}.owner`;
+const blobHash = (buf: Buffer): string => createHash('sha256').update(buf).digest('hex');
+
+/** The provider the saved key belongs to; null with no key, or one whose owner is not known. */
+export async function apiKeyProvider(): Promise<string | null> {
+  try {
+    const [blob, raw] = await Promise.all([readFile(paths.apiKeyPath()), readFile(ownerPath(), 'utf8')]);
+    const owner = JSON.parse(raw) as { provider?: unknown; blob?: unknown };
+    return typeof owner.provider === 'string' && owner.blob === blobHash(blob) ? owner.provider : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True when the saved key is known to belong to another provider than `provider` (default: the one in use). */
+async function isOthersKey(provider?: string): Promise<boolean> {
+  const owner = await apiKeyProvider();
+  return owner !== null && owner !== (provider ?? (await loadConfig()).provider ?? 'anthropic');
 }
 
 /**
@@ -52,11 +81,17 @@ export async function clearApiKey(): Promise<void> {
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
   }
+  await unlink(ownerPath()).catch(() => undefined);
 }
 
-export async function hasApiKey(): Promise<boolean> {
-  try { await access(paths.apiKeyPath()); return true; }
-  catch { return false; }
+/** Whether any key is saved, whoever it belongs to: a player who saved one chose their own keys. */
+async function anyKeySaved(): Promise<boolean> {
+  return access(paths.apiKeyPath()).then(() => true, () => false);
+}
+
+/** Whether a key is saved that `provider` (default: the one in use) may be sent. */
+export async function hasApiKey(provider?: string): Promise<boolean> {
+  return (await anyKeySaved()) && !(await isOthersKey(provider));
 }
 
 /**
@@ -64,7 +99,8 @@ export async function hasApiKey(): Promise<boolean> {
  * or decrypt fails (e.g., user is locked out of Keychain). Caller maps to
  * the `KEYCHAIN_LOCKED` ErrorClass.
  */
-export async function loadApiKey(): Promise<string> {
+export async function loadApiKey(provider?: string): Promise<string> {
+  if (await isOthersKey(provider)) throw new Error('LOCAL_NO_API_KEY: the saved API key belongs to another provider.');
   const buf = await readFile(paths.apiKeyPath());
   return safeStorage.decryptString(buf);
 }
@@ -192,7 +228,7 @@ export async function applyCloudDefaultForSignIn(): Promise<void> {
   const scope = getActiveScope();
   const cfg = await loadConfig();
   if (cfg.ai_backend_kind_source === 'user') return; // explicit choice — keep it
-  if ((cfg.ai_backend_kind ?? 'local') === 'local' && (await hasApiKey())) return; // legacy BYOK
+  if ((cfg.ai_backend_kind ?? 'local') === 'local' && (await anyKeySaved())) return; // legacy BYOK
   if (cfg.ai_backend_kind === 'cloud-proxy') return; // already there — no write
   await writeCloudDefault(scope);
 }
@@ -248,6 +284,6 @@ export async function ensureCloudDefaultForSignedIn(preloaded?: UserConfig): Pro
   const cfg = preloaded ?? (await loadConfig());
   if ((cfg.ai_backend_kind ?? 'local') !== 'local') return; // already cloud-proxy
   if (cfg.ai_backend_kind_source === 'user') return; // explicit choice — never override it
-  if (await hasApiKey()) return; // a real BYOK choice — never override it
+  if (await anyKeySaved()) return; // a real BYOK choice — never override it
   await writeCloudDefault(scope);
 }

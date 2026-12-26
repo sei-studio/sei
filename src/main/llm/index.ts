@@ -27,6 +27,10 @@ import {
 } from '../../shared/llmCatalog';
 import type { UserConfig } from '../../shared/characterSchema';
 import { getAiBackendKind, hasApiKey, loadApiKey } from '../apiKeyStore';
+import { isKeyRefusedError, MODERATION_RE } from '../../bot/brain/llm/keyRefusal.js';
+import { tagOwnKeyFailure, type OwnKeyTagReason } from '../../shared/ownKeyFailure';
+import { isWebPageAnswer } from './webPage';
+import { surfaceErrorClass } from '../surfaceErrorClass';
 import { loadConfig } from '../configStore';
 import { createAnthropicProvider } from './anthropic';
 import { createOpenAICompatProvider, effectiveTimeoutMs as openaiCompatTimeoutMs } from './openaiCompat';
@@ -96,8 +100,10 @@ export async function localProviderKind(): Promise<ProviderKind> {
 export async function buildLocalProviderFor(
   kind: ProviderKind,
   modelOverride?: string,
+  /** A key to try instead of the saved one (checkKey.ts). */
+  typedKey?: string,
 ): Promise<LlmProvider> {
-  return withProviderRefusals(kind, await buildLocalProviderRaw(kind, modelOverride));
+  return withProviderRefusals(kind, await buildLocalProviderRaw(kind, modelOverride, typedKey));
 }
 
 /**
@@ -134,22 +140,56 @@ export function withProviderRefusals(kind: ProviderKind, provider: LlmProvider):
         return await call(params);
       } catch (err) {
         if (isProviderRegionRefusal(err)) throw providerRegionError(kind, err);
-        if (quotaApplies && byokQuotaVerdict(err, kind) !== null) throw byokQuotaError(kind, err);
+        // `soft` is Gemini's per-minute limit in billing words: a rate limit
+        // (T823), tagged so its class does not read the word "billing".
+        const quota = quotaApplies ? byokQuotaVerdict(err, kind) : null;
+        if (quota === 'hard') throw byokQuotaError(kind, err);
+        if (quota === 'soft') throw tagOwnKeyFailure(err, kind, 'rate_limited');
         // 261221 (T759): the picked model is missing or retired. Tagged so the
         // renderer says "pick another model" and a call does not retry it.
         // Ollama keeps OLLAMA_MODEL_MISSING; the ChatGPT plan falls back on
         // its own (resolveChatgptModel).
         if (quotaApplies && isModelUnavailableError(err)) throw modelUnavailableError(kind, err);
-        throw err;
+        // T823: what else went wrong with the player's own key, so the
+        // renderer can name it. The error itself is kept (status, code, cause).
+        const reason = quotaApplies ? ownKeyReason(err) : null;
+        throw reason ? tagOwnKeyFailure(err, kind, reason) : err;
       }
     },
   };
 }
 
+/**
+ * T823: the player-facing reason for a failed own-key call. A connection
+ * failure has none: another backend would not answer either.
+ */
+export function ownKeyReason(err: unknown): OwnKeyTagReason | null {
+  if (isKeyRefusedError(err)) return 'refused';
+  if (isWebPageAnswer(err)) return 'web_page';
+  const cls = surfaceErrorClass(err);
+  switch (cls) {
+    // A 403 that is not about the key: a model it may not use.
+    case 'auth':
+      return MODERATION_RE.test(String((err as { message?: unknown })?.message ?? err)) ? 'bad_request' : 'not_found';
+    case 'context_length':
+    case 'tools_unsupported':
+    case 'request_too_large':
+    case 'bad_request':
+      return 'bad_request';
+    case 'not_found':
+    case 'rate_limited':
+    case 'timeout':
+    case 'server_error':
+      return cls;
+    default:
+      return null;
+  }
+}
+
 /** @deprecated 261220: kept for callers of the region-only name. */
 export const withRegionRefusal = withProviderRefusals;
 
-async function buildLocalProviderRaw(kind: ProviderKind, modelOverride?: string): Promise<LlmProvider> {
+async function buildLocalProviderRaw(kind: ProviderKind, modelOverride?: string, typedKey?: string): Promise<LlmProvider> {
   if (kind === 'anthropic') {
     // The exact current BYOK path (or cloud, if that is what the backend says
     // — buildChatSdk reads it fresh; callers on this branch are local).
@@ -175,12 +215,12 @@ async function buildLocalProviderRaw(kind: ProviderKind, modelOverride?: string)
   }
   // Every remaining provider needs the BYOK key. Missing → the same visible
   // failure class as Anthropic BYOK (never a silent cloud fallback).
-  if (!(await hasApiKey())) {
+  if (!typedKey && !(await hasApiKey(kind))) {
     throw new Error(
       `${LOCAL_NO_API_KEY}: Local mode is on but no API key is saved. Add your API key in Settings, or switch to managed billing.`,
     );
   }
-  const apiKey = await loadApiKey();
+  const apiKey = typedKey ?? (await loadApiKey(kind));
   if (kind === 'gemini') {
     return createGeminiProvider({ apiKey, model, ...(entry.base_url ? { baseUrl: entry.base_url } : {}) });
   }

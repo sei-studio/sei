@@ -67,6 +67,8 @@ function errorEndReason(status: Extract<BotStatus, { kind: 'error' }>): SessionE
     case 'CHATGPT_USAGE_LIMIT':
     case 'BYOK_QUOTA':
       return 'rate_limited';
+    case 'INVALID_API_KEY':
+      return 'error';
     case 'MODDED_HOST_REJECTED':
     case 'ONLINE_MODE_REJECTED':
       return 'kicked';

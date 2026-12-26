@@ -109,7 +109,7 @@ if (import.meta.env.DEV && w && w.sei == null && new URLSearchParams(w.location.
   // (default cloud), &gpt=connected|none|limited (the ChatGPT sign-in; default
   // connected on setup=chatgpt), &voice=sei|device|elevenlabs|fish,
   // &provider=<kind> on mykeys (default anthropic), &nokey=1, &alert=1.
-  // &refuse=1 (T822): the provider refuses every key.
+  // &refuse=rejected|no_credit|unreachable|region (T822, T823): what the key check says.
   const playtimeMode = (params.get('dashshot') ?? '') === 'playtime';
   const ptSetup = params.get('setup') === 'chatgpt' || params.get('setup') === 'mykeys' ? params.get('setup') : 'cloud';
   const ptGpt = params.get('gpt') ?? (ptSetup === 'chatgpt' ? 'connected' : 'none');
@@ -471,6 +471,8 @@ if (import.meta.env.DEV && w && w.sei == null && new URLSearchParams(w.location.
             feedback_reward_available: false,
           }),
           hasApiKey: async () => ptHasKey,
+          apiKeyProvider: async () => (ptHasKey ? 'anthropic' : null),
+          llmCheckKey: async () => (params.get('refuse') || 'ok') as import('@shared/ipc').OwnKeyVerdict,
           saveApiKey: async (key: string) => {
             ptHasKey = key !== '';
           },
@@ -488,8 +490,6 @@ if (import.meta.env.DEV && w && w.sei == null && new URLSearchParams(w.location.
           llmListModels: async (provider: string) =>
             provider === 'chatgpt'
               ? { models: ptGptStatus.models.map((m) => ({ id: m.id, label: m.label, vision: 'yes' })) }
-              : params.has('refuse')
-              ? { models: [], error: 'unauthorized' }
               : {
                   models: [
                     { id: 'claude-haiku-5-5', vision: 'yes' },

@@ -52,6 +52,7 @@
  * provider body's code / status fields (bot/brain/llm/modelRefusal.js), then
  * from the wording.
  */
+import { ownKeyFailureOf, stripOwnKeyTag } from '../shared/ownKeyFailure';
 import { isModelUnavailableError } from '../bot/brain/llm/modelRefusal.js';
 
 export type SurfaceErrorClass =
@@ -122,7 +123,8 @@ function collectMessages(err: unknown): string {
     if (e.message != null) parts.push(String(e.message));
     cur = e.cause;
   }
-  return parts.join(' | ').toLowerCase();
+  // T823: the renderer's tag is not the provider's words; the class must not change with it.
+  return stripOwnKeyTag(parts.join(' | ')).toLowerCase();
 }
 
 /**
@@ -194,6 +196,8 @@ export function surfaceErrorClass(err: unknown): SurfaceErrorClass {
   if (msg.includes('local_no_api_key')) return 'no_api_key';
   // 261220 (T727): own-key quota / billing, tagged by the BYOK wrapper.
   if (e?.code === 'BYOK_QUOTA' || /\bbyok_quota\b/.test(msg)) return 'byok_quota';
+  // T823: a per-minute limit in billing words (Gemini), told apart by the wrapper.
+  if (ownKeyFailureOf(err)?.reason === 'rate_limited') return 'rate_limited';
   // 261221 (T759): the picked model is missing or retired, tagged by the BYOK wrapper.
   if (e?.code === 'MODEL_NOT_FOUND' || /\bmodel_not_found\[/.test(msg)) return 'model_not_found';
   // 261010: main/llm/ollama.ts tags these two setup failures.

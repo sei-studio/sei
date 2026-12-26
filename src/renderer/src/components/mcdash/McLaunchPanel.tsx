@@ -44,7 +44,7 @@ import React from 'react';
 import { useDataStore } from '../../lib/stores/useDataStore';
 import { attemptSummon, stopSummonNow } from '../../lib/summonFlow';
 import { requestGameLaunch } from '../../lib/gameLaunch';
-import { errorCopyText } from '../../lib/errors';
+import { errorCopyText, ownKeyErrorReason } from '../../lib/errors';
 import { BackToSeiOffer } from '../BackToSeiOffer';
 import { connectingLabel, isWaitingForWorld } from '../../lib/summonProgress';
 import { MC_RANGE_VARS, mcVersionSpanList, worldTooNewForSei } from '../../lib/mcVersions';
@@ -156,8 +156,8 @@ export function McLaunchPanel({ characterId }: McLaunchPanelProps): React.ReactE
   // "Start Minecraft" shortcut and the one open-to-LAN line in the meantime.
   const waiting = isWaitingForWorld(summon);
   const resetLine = useResetLine();
-  // T822: a launch refused for a missing key offers the way back to Sei.
-  const noKey = summon?.kind === 'error' && summon.error === 'LOCAL_NO_API_KEY' && !summon.transient;
+  // T822, T823: a launch or session the player's own key stopped offers the way back to Sei.
+  const ownKeyReason = summon?.kind === 'error' && !summon.transient ? ownKeyErrorReason(summon.error) : null;
   const failCopy = summon?.kind === 'error' ? errorCopyText(summon.error, t, summon.message) : null;
   // 260926: the pre-flight credit gate's refusal also says when free play
   // comes back (the same line as the usage-limit popup).
@@ -290,9 +290,10 @@ export function McLaunchPanel({ characterId }: McLaunchPanelProps): React.ReactE
             {versionsLink}
           </p>
         )}
-        {noKey ? (
+        {ownKeyReason ? (
           <BackToSeiOffer
             surface="game"
+            reason={ownKeyReason}
             lineClassName={styles.failLine}
             onSwitched={() => useDataStore.getState().setStatus({ kind: 'idle', characterId })}
           />

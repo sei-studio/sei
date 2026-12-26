@@ -27,23 +27,62 @@ stays in Settings > Account because it is an account setting).
   who then left had a companion that could not answer, and was no longer on
   Sei when free play came back. Rules in `lib/ownKeySwitch.ts`:
   - Signed in, or on the ChatGPT plan (`keyComesFirst`): with no usable key
-    (`ownKeyReady`; Ollama needs none, a key left in the slot under the
+    (`savedKeyProvider`; Ollama needs none, a key left in the slot under the
     ChatGPT plan does not count) the button opens `MyKeysSetup`. Sei or the
     plan keeps answering, and nothing is written, until Save & switch.
     Save & switch has no confirm modal; the setup shows the same notes
     (`useSwitchNotes`: device voice download, plan renewal).
-  - `readyOwnKey` order: key saved, key checked (`probeOwnKey`, the onboarding
-    check), provider stored, then the backend. A refused key or an unsupported
-    region changes nothing: a key just typed is dropped, one saved earlier is
-    kept. No answer from the provider (offline, timeout, quota, 5xx) is not a
-    refusal and switches.
+  - `readyOwnKey` order (T823): key checked, key saved, provider stored, then
+    the backend. The check is `llm:check-key` (`main/llm/checkKey.ts`): the
+    model list and a one-token chat at once, with the typed key, which is not
+    saved for it. It stops the switch on `rejected`, `region`, `no_credit`,
+    `maybe_rejected` (a 401 that is a web page: Perplexity or a firewall) and
+    `unreachable` (no connection, nothing in 10 s, a web page, or 403 for both
+    requests); every other answer (a list this key may not read, 404, 429,
+    5xx) means `ok`. The chat asks the picked model, which a working key may
+    not have, so a 401/403 there is `ok` when the list worked (never on
+    OpenRouter for a 401: it lists for anyone). A 403 counts as a refused key
+    only when its body says the key is dead (`keyRefusal.js`). The setup says
+    why in one line (`keyNotTakenText`), and "Switch anyway" (`mayGoAnyway`)
+    goes on for `no_credit`, `maybe_rejected` and `unreachable`, which the
+    check can get wrong. A key typed for those is kept for its provider when
+    no other key is saved.
+  - Cancel, another tab or leaving the page drops a running check (`attempt`
+    in PlaytimeScreen); it then switches nothing.
+  - "Change key" on My keys runs the same check first; the old key stays until
+    the new one is taken.
+  - A key stays with its provider: `api_key.bin.owner` records whose it is, and
+    `hasApiKey` / `loadApiKey` treat another provider's key as none. No record
+    (a key saved by an older version) works as before. The sign-in and boot
+    cloud defaults ask whether ANY key is saved, so nobody is moved to Sei
+    because the key is another provider's.
   - Signed out and not on the ChatGPT plan: nothing else can answer, so the
     button switches at once as before.
-- **The way back (T822).** `BackToSeiOffer` ("Switch to Sei", signed in only)
-  sits under the no-key failure: the newest chat row (`NO_KEY_ROW_PREFIX`) and
-  the three launch panels (summon error class `LOCAL_NO_API_KEY`). One tap, no
-  confirm, never automatic: the player did pick My keys. Going back to Sei
-  also clears the automatic-launch block that failure left (`summonGuard`).
+- **The way back (T822, T823).** `BackToSeiOffer` ("Switch to Sei", signed in
+  only) sits under an own-key failure: the newest chat row
+  (`OWN_KEY_ROW_PREFIX`) and the three launch panels (`ownKeyErrorReason` in
+  `lib/errors.ts`). One tap, no confirm, never automatic: the player did pick
+  My keys. Going back to Sei also clears the automatic-launch block a no-key
+  or Ollama failure left (`summonGuard`).
+- **Own-key failures in chat (T823).** `shared/ownKeyFailure.ts` is the one
+  list. Main tags a failed own-key call `OWN_KEY_FAILED[<kind>:<reason>]` from
+  the typed error (`withProviderRefusals`); `surfaceErrorClass` strips the tag,
+  so `surface_error` classes did not change. No key, no credit, a refused key
+  and a missing model are named at once; a refused request on the second
+  failure in a row, a rate limit, timeout or provider error on the third
+  (`OWN_KEY_NAMED_AFTER`), and "try again" until then. A named line stands once
+  per chat and moves under the newest message on every failure, so no message
+  goes unanswered and none repeats. On a call it is the call's status line
+  until she next speaks (an answer or an idle nudge). These rows have no Reply
+  button (`isAppRow`): a reply would send our text as her words. A web page
+  in place of the provider's answer (login page, firewall) is `web_page`,
+  named at once (`main/llm/webPage.ts`). A 403 that is not about the key is
+  `not_found`: the model picked is not open to it. Chat on an own Anthropic
+  key always runs Haiku whatever is picked (`main/chat/sdk.ts`; games use the
+  pick), so its lines name Haiku instead of saying to pick another model.
+  In a game, a key refused three times over at least a minute, with no answer
+  in between, stops the session with `INVALID_API_KEY`
+  (`bot/brain/llm/keyRefusal.js`).
 - Deep links: the credit wall (`HardStopModal`) goes to `tab: 'chatgpt'` or
   `'mykeys'`; the plan offer, the startup popup action and the usage-limit
   popup go to `tab: 'chatgpt', useChatgptPlan: true` (the one-shot intent,
@@ -72,11 +111,14 @@ stays in Settings > Account because it is an account setting).
   `BYOK_QUOTA[<kind>]` (detector: `bot/brain/llm/quotaRefusal.js`). It is
   `byok_quota` in `surface_error` (never the cloud `payment_required`), the
   Playtime key test token `byok_quota`, and one line, "Your {provider} key is
-  out of quota or credits. ...", in chat (once per 10 min per character and
-  provider, `lib/byokQuotaNotice.ts`), as the call's status line (no
+  out of quota or credits. ...", in chat (the standing own-key line, T823;
+  `shared/ownKeyFailure.ts`), as the call's status line (no
   Reconnecting retry), and in the thread for backseat (a transient `notice`
   row). The game bot stops with ErrorClass `BYOK_QUOTA` only on a `hard`
   verdict: a Gemini quota 429 without `limit: 0` may be a per-minute limit.
+  That `soft` verdict is a rate limit everywhere else too since T823 (tag
+  `rate_limited`, `surface_error` `rate_limited`, key test `http_429`), so
+  `byok_quota` counts from before it include Gemini's per-minute limits.
   A Sei cloud answer is never tagged: the cloud provider is not wrapped, a
   provider whose client is the proxy (`ChatSdk.backend`, stamped on the
   Anthropic provider) is passed through, and the proxy's own shapes
@@ -261,8 +303,8 @@ All through `sei.track`; `main/analytics.ts` files them under the `credits` surf
 |---|---|---|
 | `playtime_tab_viewed` | `tab`, `is_active_setup` | a tab is shown (once per tab and setup) |
 | `playtime_backend_switch` | `from`, `to`, `result` (`ok` / `failed` / `cancelled`) | a switch finishes or the confirm is cancelled |
-| `own_key_setup` | `step` (`opened` / `refused` / `left`), `reason` (refused: `rejected` / `region`) | the My keys key setup (T822). `left` = Cancel, another tab or page; an app quit sends nothing, so "left without a key" = `opened` with no later `playtime_backend_switch {to: mykeys, result: ok}` |
-| `no_key_back_to_sei` | `surface` (`chat` / `game`), `result` (`ok` / `failed`) | the way back was tapped. Out of: `surface_error` `no_api_key` and `summon_failed` `LOCAL_NO_API_KEY` |
+| `own_key_setup` | `step` (`opened` / `refused` / `anyway` / `left`), `reason` (refused: `rejected` / `region` / `no_credit` / `maybe_rejected` / `unreachable`; anyway: the last three) | the My keys key setup (T822, T823). `anyway` = switched despite the check. `left` = Cancel, another tab or page; an app quit sends nothing, so "left without a key" = `opened` with no later `playtime_backend_switch {to: mykeys, result: ok}` |
+| `no_key_back_to_sei` | `surface` (`chat` / `game`), `reason` (`OwnKeyReason`: `no_key` / `no_credit` / `refused` / `web_page` / `model` / `not_found` / `bad_request` / `rate_limited` / `timeout` / `server_error` / `ollama` / `region`; absent before T823, when it was always no key), `result` (`ok` / `failed`) | the way back was tapped after any own-key failure (T823). Out of: `surface_error` of the matching class and `summon_failed` |
 | `chatgpt_usage_link_clicked` | | Manage usage on the ChatGPT tab |
 | `chatgpt_plan_connected` | `renewal`, `enable_plan`, `plan_enabled`, `prior_failures` (0-5, this run), `retried_issued_client`, `via` (`account_link` / `plain`) | main: a plan connect (`chatgpt:sign-in`) succeeded |
 | `chatgpt_plan_sign_in_failed` | `reason`, `detail` (shape-only code), `failure_class` (`signInFailureClass`), `grant_hint` / `first_grant_hint` (`grantHintOf` class of the token error's description, or `none`), same funnel props | main: a plan connect failed (not on cancel). Success rate = connected / (connected + failed) |
@@ -287,8 +329,8 @@ All through `sei.track`; `main/analytics.ts` files them under the `credits` surf
 - Screenshots: `?dashshot=playtime` (`components/DevPlaytimeShot.tsx`) with
   `&setup=sei|chatgpt|mykeys`, `&tab=`, `&gpt=` (ChatGPT state), `&voice=`,
   `&engine=`, `&key=`, `&alert=`, `&banner=1`, `&signedout=1`,
-  `&part=settings`, `&lang=`, `&nokey=1` (no key saved), `&refuse=1` (every
-  key refused). The no-key failure: `?dashshot=screen&screen=chat&backend=local&nokey=1`
+  `&part=settings`, `&lang=`, `&nokey=1` (no key saved), `&refuse=rejected|no_credit|unreachable|region`
+  (what the key check says). The no-key failure: `?dashshot=screen&screen=chat&backend=local&nokey=1`
   and `?dashshot=mclaunch|dstlaunch|stardewlaunch&nokey=1`. All are shots in
   `scripts/playtime-shots.mjs` (`mykeys-setup*`, `nokey-*`).
 - Tests: `shared/llmUsage.test.ts`, `main/usage/llmUsageLedger.test.ts`,
