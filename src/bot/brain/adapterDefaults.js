@@ -32,6 +32,8 @@ export const ADAPTER_DEFAULTS = Object.freeze({
     || name === 'gather'
     || (name === 'dig' && !!(args && args.to)),
   visionActions: Object.freeze(['look']),
+  // 261227 (T820): no action counts as only looking something up.
+  lookupActions: Object.freeze([]),
   // 260910: the game wikis every search() also asks directly, whether or not
   // the query names the game (src/bot/web/webTools.js GAME_WIKIS hosts).
   wikiHosts: Object.freeze(['minecraft.wiki']),
@@ -131,6 +133,7 @@ export function resolveAdapterCaps(adapter, config) {
     backgroundActions: { ...pick('backgroundActions') },
     isProgressAction,
     visionActions: new Set(pick('visionActions')),
+    lookupActions: new Set(pick('lookupActions')),
     prefilterToolBatch: pick('prefilterToolBatch'),
     postProcessToolBatch: pick('postProcessToolBatch'),
     continueRunningAction: pick('continueRunningAction'),

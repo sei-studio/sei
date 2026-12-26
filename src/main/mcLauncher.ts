@@ -9,6 +9,12 @@
  * the result says so (`alreadyOpen`) so the UI can tell the player which
  * profile to pick next to Play.
  *
+ * T821: an entry that is gone while the rest of the setup is still on disk is
+ * written back first (seiProfileRepair.ts). A launcher that was already open
+ * when Sei added the entry does not list it and drops it on its next save, so
+ * then the first press answers `launcher_open`: the player closes it and presses
+ * again. A second press goes on even if it still runs.
+ *
  * Launchers:
  *   - macOS: Minecraft.app in /Applications or ~/Applications, then the
  *     bundle id as a last resort. Always launched with `/usr/bin/open -a` /
@@ -31,15 +37,20 @@ import { supportedVersions } from 'minecraft-protocol/src/version.js';
 import { compareMcVersions } from '../shared/mcSetup';
 import type { MinecraftLauncherKind, OpenLauncherResult, StartMinecraftResult } from '../shared/ipc';
 import {
+  isReadOnly,
   LAUNCHER_PROFILE_FILES,
   listFabricProfiles,
   markProfileSelected,
   readProfilesFile,
   writeProfilesFile,
+  samePath,
+  seiGameDirFor,
   type LauncherProfilesDoc,
   type SeiProfileRef,
 } from './launcherProfiles';
+import { askedToClose, entryAddedWhileOpen, launcherPids, launcherPredatesEntry, tasklistLauncherPids } from './launcherProcess';
 import { detectCustomSkinLoader, vanillaPaths } from './mcInstallScan';
+import { repairSeiProfile, type SeiProfileRepair } from './seiProfileRepair';
 
 const execFile = promisify(execFileCb);
 
@@ -223,11 +234,15 @@ export async function findSeiProfile(
   return all.sort(rank)[0];
 }
 
-/** Stamp lastUsed = now on the profile in every file that has it. */
+/**
+ * Stamp lastUsed = now on the profile in every file that has it. A read-only
+ * file is left alone: the rename would replace it with a writable one.
+ */
 export async function selectSeiProfile(found: FoundSeiProfile, now = new Date()): Promise<number> {
   let n = 0;
   for (const { file, key } of found.files) {
     try {
+      if (await isReadOnly(file)) continue;
       const doc = await readProfilesFile(file);
       if (!doc || !markProfileSelected(doc, key, now)) continue;
       await writeProfilesFile(file, doc);
@@ -239,30 +254,9 @@ export async function selectSeiProfile(found: FoundSeiProfile, now = new Date())
   return n;
 }
 
-/** Best-effort: is a Minecraft Launcher process running? False when unsure. */
-export async function isLauncherRunning(platform: NodeJS.Platform = process.platform): Promise<boolean> {
-  try {
-    if (platform === 'darwin') {
-      await execFile('pgrep', ['-f', 'Minecraft( Launcher)?\\.app/Contents/MacOS/'], { timeout: PROBE_TIMEOUT_MS });
-      return true; // pgrep exits 0 only on a match
-    }
-    if (platform === 'win32') {
-      const { stdout } = await execFile('tasklist', ['/FO', 'CSV', '/NH'], {
-        timeout: PROBE_TIMEOUT_MS,
-        windowsHide: true,
-        maxBuffer: 4 * 1024 * 1024,
-      });
-      return tasklistHasLauncher(stdout);
-    }
-  } catch {
-    /* no match, or the probe is unavailable */
-  }
-  return false;
-}
-
 /** `tasklist /FO CSV /NH` output contains a launcher process. */
 export function tasklistHasLauncher(csv: string): boolean {
-  return /^"(MinecraftLauncher|Minecraft)\.exe"/im.test(csv);
+  return tasklistLauncherPids(csv).length > 0;
 }
 
 /**
@@ -381,11 +375,30 @@ export async function openMinecraftLauncher(
 export interface StartMinecraftDeps {
   env?: LauncherEnv;
   mcDir?: string | null;
-  isRunning?: () => Promise<boolean>;
+  /** Process ids of the running launcher. */
+  launcherPids?: () => Promise<number[]>;
   open?: (c: LauncherCandidate) => Promise<void>;
   supported?: readonly string[];
   hasSkinMod?: (modsDir: string) => Promise<boolean>;
   now?: Date;
+}
+
+type StartFacts = Pick<StartMinecraftResult, 'missing' | 'restored' | 'launcherAtSetup'>;
+
+function factsAboutLauncher(mcVersion: string | undefined): StartFacts {
+  const open = mcVersion ? entryAddedWhileOpen(mcVersion) : null;
+  return open == null ? {} : { launcherAtSetup: open };
+}
+
+/**
+ * A profile was found, but not quite the one to start: it is another version
+ * than the press asked for, or it is Sei's own and one of the launcher files
+ * does not have it (the Store and the standalone launcher keep separate
+ * lists). A Fabric profile of the player's own with the skin mod is left as is.
+ */
+function needsRepair(found: FoundSeiProfile, mcDir: string, requested: string | undefined): boolean {
+  if (requested && found.mcVersion !== requested) return true;
+  return found.files.length < LAUNCHER_PROFILE_FILES.length && samePath(found.gameDir, seiGameDirFor(mcDir, found.mcVersion));
 }
 
 /** Select the Sei profile and open the launcher. Never throws. */
@@ -404,19 +417,45 @@ export async function startMinecraft(
         }
       }
     }
-    const found = mcDir
-      ? await findSeiProfile(mcDir, { preferred: args.mcVersion, supported: deps.supported, hasSkinMod: deps.hasSkinMod })
-      : null;
-    if (!found) return { ok: false, reason: 'no_profile' };
+    if (!mcDir) return { ok: false, reason: 'no_profile', missing: ['mc_folder'] };
 
-    // Order the launchers before selecting: writing the profile files moves
-    // their mtimes, which is what the Windows ordering reads.
+    // Order the launchers before anything is written: writing the profile
+    // files moves their mtimes, which is what the Windows ordering reads.
     const candidates = await launcherCandidates(env, mcDir);
-    const alreadyOpen = await (deps.isRunning ?? (() => isLauncherRunning(env.platform)))();
+    const pids = await (deps.launcherPids ?? (() => launcherPids(env.platform)))();
+    const alreadyOpen = pids.length > 0;
+    const supported = deps.supported ?? supportedVersions;
+    const hasSkinMod = deps.hasSkinMod ?? (async (dir: string) => (await detectCustomSkinLoader(dir)).installed);
+
+    const find = (dir: string) => findSeiProfile(dir, { preferred: args.mcVersion, supported, hasSkinMod });
+    let found = await find(mcDir);
+    let repair: SeiProfileRepair | null = null;
+    if (!found || needsRepair(found, mcDir, args.mcVersion)) {
+      repair = await repairSeiProfile(mcDir, {
+        requested: args.mcVersion ?? found?.mcVersion,
+        supported,
+        hasSkinMod,
+        launcherPids: pids,
+        now: deps.now,
+      });
+      if (repair.restored) found = await find(mcDir);
+    }
+    const facts: StartFacts = {
+      ...(repair?.missing.length ? { missing: repair.missing, restored: repair.restored } : {}),
+      ...factsAboutLauncher(repair?.mcVersion ?? found?.mcVersion ?? args.mcVersion),
+    };
+    if (!found) return { ok: false, reason: 'no_profile', alreadyOpen, ...facts };
     await selectSeiProfile(found, deps.now);
 
+    // Asked once per launcher process, never twice: a Mac keeps the launcher
+    // running after its window is closed, and that the launcher drops the entry
+    // is likely, not proven. The next press opens it as usual.
+    if (launcherPredatesEntry(found.mcVersion, pids) && !askedToClose(found.mcVersion, pids)) {
+      return { ok: false, reason: 'launcher_open', profileName: found.name, alreadyOpen, ...facts };
+    }
+
     if (candidates.length === 0) {
-      return { ok: false, reason: 'no_launcher', profileName: found.name };
+      return { ok: false, reason: 'no_launcher', profileName: found.name, alreadyOpen, ...facts };
     }
     const open = deps.open ?? openCandidate;
     const errors: string[] = [];
@@ -424,13 +463,13 @@ export async function startMinecraft(
       try {
         await open(c);
         logger.info(`mcLauncher: opened ${c.kind} launcher (${c.via}) with profile '${found.name}'`);
-        return { ok: true, profileName: found.name, mcVersion: found.mcVersion, launcher: c.kind, alreadyOpen };
+        return { ok: true, profileName: found.name, mcVersion: found.mcVersion, launcher: c.kind, alreadyOpen, ...facts };
       } catch (err) {
         errors.push(`${c.kind}/${c.via}: ${(err as Error).message}`);
       }
     }
     logger.warn(`mcLauncher: could not open a launcher: ${errors.join('; ')}`);
-    return { ok: false, reason: 'launch_failed', profileName: found.name, detail: errors.join('; ') };
+    return { ok: false, reason: 'launch_failed', profileName: found.name, detail: errors.join('; '), alreadyOpen, ...facts };
   } catch (err) {
     logger.warn(`mcLauncher: startMinecraft failed: ${(err as Error).message}`);
     return { ok: false, reason: 'launch_failed', detail: (err as Error).message };

@@ -15,6 +15,7 @@
  *   3. Initialize a brand-new profile (mkdir + seed the bundled default
  *      characters, idempotent per-profile) so a fresh account looks like a
  *      fresh install rather than an empty void.
+ *      The app language and an analytics opt-out come along (carrySettings.ts).
  *   4. Push `app:scope-changed` so the renderer re-bootstraps (reload config +
  *      characters, route to onboarding when the new profile has no
  *      mc_username, else home).
@@ -27,6 +28,7 @@ import { paths, setActiveScope, getActiveScope, SCOPE_LOCAL } from '../paths';
 import { IpcChannel, type ScopeChangedEvent } from '../../shared/ipc';
 import type { BotSupervisorType } from '../botSupervisor';
 import { beginScopeSwitch, noteScopeChanged, trackScopedWrite } from './scopeBarrier';
+import { carrySettingsInto, readLeavingSettings } from './carrySettings';
 
 let supervisorRef: BotSupervisorType | null = null;
 let getMainWindowRef: () => BrowserWindow | null = () => null;
@@ -149,6 +151,9 @@ async function runScopeSwitch(userId: string | null, restored: boolean): Promise
     console.warn(`[sei] profileScope: ending the old account's sessions failed: ${(err as Error).message}`);
   }
 
+  // 1.5 (261226, T816) What the old profile set, for step 3.2.
+  const leaving = await withinStepTimeout('reading the old profile', readLeavingSettings(), {});
+
   // 2. Re-point every profile-scoped path at the new account's bucket.
   setActiveScope(nextScope);
   noteScopeChanged();
@@ -156,6 +161,17 @@ async function runScopeSwitch(userId: string | null, restored: boolean): Promise
 
   // 3. Initialize a brand-new profile (returning accounts / 'local' no-op here).
   await ensureProfileInitialized();
+
+  // 3.2 (261226, T816) Settle the new profile's app language and analytics
+  //     opt-out, and tell analytics about both. Before the network steps and
+  //     the push below: the renderer takes its language from the config it
+  //     reloads then. Bounded; a write still running past the bound is waited
+  //     for by the next switch (trackScopedWrite).
+  await withinStepTimeout(
+    'carrying settings over',
+    trackScopedWrite(carrySettingsInto(nextScope, leaving, reason)),
+    undefined,
+  );
 
   // 3.5 Cross-device hydration (item 4). On sign-in to an existing account from
   //     a fresh device, the local profile is empty even though the account has

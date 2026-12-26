@@ -49,8 +49,21 @@
 // silenzio; niente is the Italian "(nothing)", and the Russian stems
 // (тишин- / молч- / ничего) sit in the lead-in group because \b is ASCII-only.
 
-export const SILENCE_FILLER_RE =
-  /^\s*[([*]+\s*(?:nothing|(?:(?:stay(?:s|ing)?\s+(?:silent|quiet)|remain(?:s|ing)?\s+(?:silent|quiet)|say(?:s|ing)?\s+nothing|no\s+(?:reply|response|comment)|nada|rien|niente)\b|[^)\]]{0,12}(?:sil[eê]n[a-z]*|沉默|无言|沈黙|無言|침묵|조용|тишин|молч|ничего))[^)\]]*)\s*[)\]*.!]*\s*$/i
+//
+// 261227: an asterisk aside ends at its closing asterisk. "*long silence* okay
+// then" used to match to the end of the line, so the real words after the
+// aside were dropped. Inside a bracket an asterisk is still part of the aside.
+
+const PLAIN_MARKER =
+  '(?:stay(?:s|ing)?\\s+(?:silent|quiet)|remain(?:s|ing)?\\s+(?:silent|quiet)|say(?:s|ing)?\\s+nothing|no\\s+(?:reply|response|comment)|nada|rien|niente)\\b'
+const STEM_MARKER = '(?:sil[eê]n[a-z]*|沉默|无言|沈黙|無言|침묵|조용|тишин|молч|ничего)'
+/** The aside's text, where `inside` is any character that does not close it. */
+const aside = (inside) => `(?:nothing|(?:${PLAIN_MARKER}|${inside}{0,12}${STEM_MARKER})${inside}*)`
+
+export const SILENCE_FILLER_RE = new RegExp(
+  `^\\s*(?:\\**[(\\[][(\\[*]*\\s*${aside('[^)\\]]')}|\\*+\\s*${aside('[^)\\]*]')})\\s*[)\\]*.!]*\\s*$`,
+  'i',
+)
 
 /** True when the reply is the silence sentinel (any tolerated variant): the
  * caller must treat it as no message at all — no persist, no push, no TTS. */

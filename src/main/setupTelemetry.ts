@@ -168,10 +168,16 @@ export function trackMcScan(
 
 /** Start Minecraft's answer (wizard:start-minecraft): did a launcher open? */
 export function trackStartMinecraft(res: StartMinecraftResult, sink: SetupSink = trackSetupStep): void {
+  // T821: what was gone at the press, on a success too (then it was written back).
+  const facts = {
+    ...(res.missing?.length ? { missing: res.missing, restored: res.restored === true } : {}),
+    ...(res.alreadyOpen != null ? { launcher_open: res.alreadyOpen } : {}),
+    ...(res.launcherAtSetup != null ? { launcher_at_setup: res.launcherAtSetup } : {}),
+  };
   if (res.ok) {
-    sink({ game: 'minecraft', step: 'start_minecraft', outcome: 'ok', store: res.launcher });
+    sink({ game: 'minecraft', step: 'start_minecraft', outcome: 'ok', store: res.launcher, ...facts });
   } else {
-    sink({ game: 'minecraft', step: 'start_minecraft', outcome: 'fail', error_code: `MC_START_${res.reason.toUpperCase()}`, store: 'none' });
+    sink({ game: 'minecraft', step: 'start_minecraft', outcome: 'fail', error_code: `MC_START_${res.reason.toUpperCase()}`, store: 'none', ...facts });
   }
 }
 

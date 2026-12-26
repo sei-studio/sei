@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { McInstall, WizardProgressEvent } from '../shared/ipc';
-import type { SetupStepInput } from '../shared/setupTelemetry';
+import { setupStepProps, type SetupStepInput } from '../shared/setupTelemetry';
 import {
   createDedupedSink,
   observeWizardProgress,
@@ -95,9 +95,23 @@ describe('trackStartMinecraft', () => {
     trackStartMinecraft({ ok: true, profileName: 'Sei 1.21.4', mcVersion: '1.21.4', launcher: 'windows-store', alreadyOpen: false }, sink);
     trackStartMinecraft({ ok: false, reason: 'no_launcher', profileName: 'Sei 1.21.4' }, sink);
     expect(events).toEqual([
-      { game: 'minecraft', step: 'start_minecraft', outcome: 'ok', store: 'windows-store' },
+      { game: 'minecraft', step: 'start_minecraft', outcome: 'ok', store: 'windows-store', launcher_open: false },
       { game: 'minecraft', step: 'start_minecraft', outcome: 'fail', error_code: 'MC_START_NO_LAUNCHER', store: 'none' },
     ]);
+  });
+});
+
+describe('trackStartMinecraft: what was missing (T821)', () => {
+  it('sends the parts on a fail and on a repaired success, from the fixed list only', () => {
+    const { sink, events } = recorder();
+    trackStartMinecraft({ ok: false, reason: 'no_profile', missing: ['skin_mod', 'profile_entry'], restored: false, alreadyOpen: true, launcherAtSetup: true }, sink);
+    trackStartMinecraft({ ok: true, profileName: 'Sei 26.1', mcVersion: '26.1', launcher: 'windows', alreadyOpen: false, missing: ['profile_entry'], restored: true }, sink);
+    expect(events.map((e) => setupStepProps(e))).toEqual([
+      { game: 'minecraft', step: 'start_minecraft', outcome: 'fail', error_code: 'MC_START_NO_PROFILE', store: 'none', missing: 'profile_entry,skin_mod', restored: false, launcher_open: true, launcher_at_setup: true },
+      { game: 'minecraft', step: 'start_minecraft', outcome: 'ok', store: 'windows', missing: 'profile_entry', restored: true, launcher_open: false },
+    ]);
+    const leaky = setupStepProps({ game: 'minecraft', step: 'start_minecraft', outcome: 'fail', missing: ['C:\\Users\\bob\\.minecraft'] });
+    expect(leaky).not.toHaveProperty('missing');
   });
 });
 

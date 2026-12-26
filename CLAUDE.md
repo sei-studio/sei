@@ -240,7 +240,7 @@ src/
     legalVersions.ts    ToS/privacy version pins
 ```
 
-### UI languages (260730 zh, 261104 ja, ru, pt-BR, es)
+### UI languages (260730 zh, 261104 ja, ru, pt-BR, es, then it)
 
 The app UI language is `UserConfig.ui_language`, listed once in
 `src/shared/uiLanguage.ts` (`UI_LANGUAGES`, native names, BCP 47 tags,
@@ -251,13 +251,18 @@ The app UI language is `UserConfig.ui_language`, listed once in
 Windows update window, the Velopack splash, the free-play reset notice, the
 macOS DST grant panel) keeps en and zh inline and takes the four 261104
 languages from `src/shared/addedLanguageCopy.ts`.
-- **A new English string needs all five translations.**
+- **A new English string needs all six translations.**
   `dictionaries.test.ts` fails on a missing key, an empty value, an em dash,
   a "friend" word, or a placeholder that differs from the English key.
 - Plurals: write `{n, plural, one {...} few {...} many {...} other {...}}`
   (Russian needs one/few/many). Never build a count by joining words.
 - System locale: zh-* to zh, every pt-* (pt-PT included) to pt-BR, every
   es-* to the neutral `es`, everything else English (`uiLanguageForLocale`).
+- `ui_language` is per profile, and signing in moves to another profile.
+  `src/main/profile/carrySettings.ts` gives a profile without one the
+  signed-out profile's language (sign-in) or the system one (sign-out, account
+  to account), and carries an analytics opt-out. Any other setting made before
+  signing in is not carried.
 - Fonts: under a ja or zh UI, `--sans` puts the OS CJK face FIRST
   (`--sans-ja` / `--sans-zh` in tokens.css, `html:lang()` rules), so Latin
   inside a label ("ChatGPTログイン") uses the CJK face's own Latin instead of

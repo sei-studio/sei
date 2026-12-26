@@ -9,6 +9,7 @@ import {
   geminiResponseToAnthropic,
 } from './messageMappers.js'
 import { GEMINI_REPLACEMENT_MODEL, mapRetiredModel } from './modelRetirement.js'
+import { callTimeoutError } from './callTimeout.js'
 
 const CAPABILITIES = { vision: true, cached: true, local: false }
 
@@ -41,7 +42,9 @@ export function createGeminiProvider(config, { fetchImpl = globalThis.fetch } = 
       if (signal.aborted) controller.abort()
       else signal.addEventListener('abort', onParentAbort, { once: true })
     }
-    const timer = setTimeout(() => controller.abort(), timeoutMs ?? defaultTimeoutMs)
+    const budgetMs = timeoutMs ?? defaultTimeoutMs
+    let timedOut = false
+    const timer = setTimeout(() => { timedOut = true; controller.abort() }, budgetMs)
     let resp
     try {
       resp = await fetchImpl(`${baseURL}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
@@ -50,13 +53,15 @@ export function createGeminiProvider(config, { fetchImpl = globalThis.fetch } = 
         body: JSON.stringify(body),
         signal: controller.signal,
       })
+    } catch (err) {
+      throw timedOut && !signal?.aborted ? callTimeoutError('gemini', budgetMs) : err
     } finally {
       clearTimeout(timer)
       if (signal) signal.removeEventListener('abort', onParentAbort)
     }
     if (!resp.ok) {
       const text = await resp.text().catch(() => '')
-      throw new Error(`gemini API ${resp.status}: ${text.slice(0, 500)}`)
+      throw Object.assign(new Error(`gemini API ${resp.status}: ${text.slice(0, 500)}`), { status: resp.status, headers: resp.headers })
     }
     const data = await resp.json()
     return geminiResponseToAnthropic(data)

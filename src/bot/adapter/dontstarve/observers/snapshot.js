@@ -79,6 +79,9 @@ export function createSnapshotComposer({
 }) {
   let prevHp = null
   let prevInv = null
+  // 261227 (T820): the lines of the last snapshot that report a change once.
+  // A turn whose model call failed hands them on (orchestrator unseenNews).
+  let news = []
 
   function entityLine(e, withHp = false) {
     const d = state.distTo(e)
@@ -134,7 +137,9 @@ export function createSnapshotComposer({
   }
 
   return {
+    news: () => news,
     next(opts = {}) {
+      news = []
       const self = state.self
       const world = state.world
       if (!self || !world) return '(snapshot unavailable: no observation from the world yet)'
@@ -161,7 +166,8 @@ export function createSnapshotComposer({
       if (self.hasPack) lines.push(`backpack (${pack.length}): ${pack.length ? pack.slice(0, INV_CAP).map(itemLine).join(', ') : 'empty'}`)
       const carried = [...self.inv, ...pack, ...Object.values(self.equip)]
       const changes = invDelta(carried)
-      if (changes.length) lines.push(`*** INVENTORY JUST CHANGED ***: ${changes.join(', ')}`)
+      if (changes.length) news.push(`*** INVENTORY JUST CHANGED ***: ${changes.join(', ')}`)
+      lines.push(...news)
       const eq = Object.entries(self.equip).map(([slot, it]) => `${slot}=${it.prefab}`)
       lines.push(`equipped: ${eq.length ? eq.join(' ') : 'nothing'}`)
       const body = getBodyState() || {}
@@ -204,7 +210,11 @@ export function createSnapshotComposer({
         followNote = `${howFar}, out of sight${why ? `: ${why}` : ''}`
       }
       lines.push(`follow: ${followLabel ?? 'nobody'} (${followNote}) | fight back when hit: ${body.fight === false ? 'off' : 'on'}${self.target != null ? ` | fighting: ${state.ents.get(self.target)?.prefab ?? 'something'}` : ''}`)
-      if (prevHp != null && self.hp < prevHp - 0.5) lines.push(`recent_events: health -${Math.round(prevHp - self.hp)}`)
+      if (prevHp != null && self.hp < prevHp - 0.5) {
+        const hurt = `recent_events: health -${Math.round(prevHp - self.hp)}`
+        news.push(hurt)
+        lines.push(hurt)
+      }
       const habits = getHabits() ?? []
       if (habits.length) lines.push(`your_habits (done on your own lately): ${habits.join('; ')}`)
       const alerts = computeAlerts(state)

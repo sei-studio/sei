@@ -195,6 +195,15 @@ describe('a streamed ChatGPT call that does not reach response.completed (real f
     expect(requests).toBe(3)
   })
 
+  it('sends one request when the caller says so (another try at an owed player line, T820)', async () => {
+    modes = ['close', 'ok']
+    const p = provider()
+    const { err } = await settle(p.call({ ...REQ, maxRetries: 0 }))
+    p.dispose()
+    expect(err?.code).toBe('CHATGPT_STREAM_INTERRUPTED')
+    expect(requests).toBe(1)
+  })
+
   it('a dropped connection that keeps dropping fails as CHATGPT_CONNECTION_FAILED with the cause kept', async () => {
     modes = ['drop', 'drop', 'drop']
     const p = provider()

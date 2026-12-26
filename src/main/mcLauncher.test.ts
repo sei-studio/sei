@@ -254,7 +254,7 @@ describe('startMinecraft', () => {
     await writeProfiles('launcher_profiles_microsoft_store.json', { 'sei-26.1': entry }, { selectedProfile: 'mine' });
     const open = vi.fn(async () => undefined);
     const now = new Date('2026-09-29T12:00:00.000Z');
-    const res = await startMinecraft({}, { env: macEnv(), mcDir, open, isRunning: async () => false, supported: SUPPORTED, now });
+    const res = await startMinecraft({}, { env: macEnv(), mcDir, open, launcherPids: async () => [], supported: SUPPORTED, now });
     expect(res).toEqual({ ok: true, profileName: 'Sei 26.1', mcVersion: '26.1', launcher: 'mac', alreadyOpen: false });
     expect(open).toHaveBeenCalledWith({ kind: 'mac', via: 'path', target: '/Applications/Minecraft.app' });
 
@@ -270,15 +270,15 @@ describe('startMinecraft', () => {
     const g = path.join(mcDir, 'sei', '26.1');
     await withSkinMod(g);
     await writeProfiles('launcher_profiles.json', { s: { name: 'Sei 26.1', lastVersionId: 'fabric-loader-0.19.5-26.1', gameDir: g } });
-    const res = await startMinecraft({}, { env: macEnv(), mcDir, open: async () => undefined, isRunning: async () => true, supported: SUPPORTED });
+    const res = await startMinecraft({}, { env: macEnv(), mcDir, open: async () => undefined, launcherPids: async () => [1], supported: SUPPORTED });
     expect(res).toMatchObject({ ok: true, alreadyOpen: true });
   });
 
   it('no Sei profile: nothing opens', async () => {
     await writeProfiles('launcher_profiles.json', {});
     const open = vi.fn();
-    const res = await startMinecraft({}, { env: macEnv(), mcDir, open, isRunning: async () => false, supported: SUPPORTED });
-    expect(res).toEqual({ ok: false, reason: 'no_profile' });
+    const res = await startMinecraft({}, { env: macEnv(), mcDir, open, launcherPids: async () => [], supported: SUPPORTED });
+    expect(res).toMatchObject({ ok: false, reason: 'no_profile' });
     expect(open).not.toHaveBeenCalled();
   });
 
@@ -289,7 +289,7 @@ describe('startMinecraft', () => {
     const open = vi.fn(async () => {
       throw new Error('boom');
     });
-    const res = await startMinecraft({}, { env: macEnv(), mcDir, open, isRunning: async () => false, supported: SUPPORTED });
+    const res = await startMinecraft({}, { env: macEnv(), mcDir, open, launcherPids: async () => [], supported: SUPPORTED });
     expect(open).toHaveBeenCalledTimes(2);
     expect(res).toMatchObject({ ok: false, reason: 'launch_failed', profileName: 'Sei 26.1' });
   });
@@ -298,8 +298,8 @@ describe('startMinecraft', () => {
     const g = path.join(mcDir, 'sei', '26.1');
     await withSkinMod(g);
     await writeProfiles('launcher_profiles.json', { s: { name: 'Sei 26.1', lastVersionId: 'fabric-loader-0.19.5-26.1', gameDir: g } });
-    const res = await startMinecraft({}, { env: env('win32', []), mcDir, isRunning: async () => false, supported: SUPPORTED });
-    expect(res).toEqual({ ok: false, reason: 'no_launcher', profileName: 'Sei 26.1' });
+    const res = await startMinecraft({}, { env: env('win32', []), mcDir, launcherPids: async () => [], supported: SUPPORTED });
+    expect(res).toMatchObject({ ok: false, reason: 'no_launcher', profileName: 'Sei 26.1' });
     expect((await readJson('launcher_profiles.json')).profiles.s.lastUsed).toMatch(/^\d{4}-/);
   });
 });

@@ -274,6 +274,7 @@ export function McLaunchPanel({ characterId }: McLaunchPanelProps): React.ReactE
         ) : waiting ? (
           <p className={styles.versionLine} role="status" data-slot="mc-world-wait">
             {t('Waiting for your world...')} {t('Press Esc and choose Open to LAN.')}
+            {showStart && launcher.note?.otherLauncher ? null : <> {t('Another launcher works too.')}</>}
           </p>
         ) : worldTooNew ? (
           <p className={styles.failLine} role="status">

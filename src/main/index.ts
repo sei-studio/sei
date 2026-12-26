@@ -58,6 +58,7 @@ import { createBotSupervisor, SUMMON_CANCELLED } from './botSupervisor';
 import { registerGameModule, getGameModule, listGameModules } from './games';
 import { createMinecraftGameModule } from './games/minecraft';
 import { hostProcessState, lastLanWorldPid } from './lanWatcher';
+import { worldWaitCauseProps } from './launcherSeen';
 import { createDontStarveGameModule } from './games/dontstarve';
 import { createStardewGameModule } from './games/stardew';
 import type { GameId, WorldState, WorldStates } from '../shared/gameIpc';
@@ -1649,6 +1650,7 @@ async function bootstrap(): Promise<void> {
         wait_bucket: worldWaitBucket(ev.waitMs),
         ...(ev.errorClass ? { error_class: ev.errorClass } : {}),
         ...restartProps,
+        ...worldWaitCauseProps(ev),
       });
     },
     onSummonFailure: (info) => {

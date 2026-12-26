@@ -12,7 +12,7 @@
  */
 import { create } from 'zustand';
 import type { McInstall, McScanExtras } from '@shared/ipc';
-import { anyMcInstallReady } from '@shared/mcSetup';
+import { anyMcInstallReady, startableMcVersion } from '@shared/mcSetup';
 import { sei } from '../../lib/ipcClient';
 
 export interface McSetupStoreState {
@@ -23,10 +23,25 @@ export interface McSetupStoreState {
   scanning: boolean;
   /** Hydrated from UserConfig; null until read. */
   dismissed: boolean | null;
+  /** The player said they play from another launcher (UserConfig.mc_other_launcher). */
+  otherLauncher: boolean;
   scan: () => Promise<void>;
   hydrate: () => Promise<void>;
   /** "Do not show again": persists the flag, then hides the step. */
   dismiss: () => Promise<void>;
+  /** "I use another launcher": persists the flag, so the panel offers Launch. */
+  setOtherLauncher: () => Promise<void>;
+}
+
+/** Read fresh right before writing: config:save takes the WHOLE config, and a
+ *  stale copy would roll back whatever Settings wrote meanwhile. */
+async function saveFlag(flag: 'mc_setup_dismissed' | 'mc_other_launcher'): Promise<void> {
+  try {
+    const cfg = await sei.getConfig();
+    await sei.saveConfig({ ...cfg, [flag]: true });
+  } catch {
+    /* the choice stays for this session either way */
+  }
 }
 
 export const useMcSetupStore = create<McSetupStoreState>((set, get) => ({
@@ -34,6 +49,7 @@ export const useMcSetupStore = create<McSetupStoreState>((set, get) => ({
   extras: null,
   scanning: false,
   dismissed: null,
+  otherLauncher: false,
 
   scan: async () => {
     if (get().scanning) return;
@@ -64,7 +80,7 @@ export const useMcSetupStore = create<McSetupStoreState>((set, get) => ({
   hydrate: async () => {
     try {
       const cfg = await sei.getConfig();
-      set({ dismissed: cfg.mc_setup_dismissed === true });
+      set({ dismissed: cfg.mc_setup_dismissed === true, otherLauncher: cfg.mc_other_launcher === true });
     } catch {
       set((s) => ({ dismissed: s.dismissed ?? false }));
     }
@@ -72,14 +88,12 @@ export const useMcSetupStore = create<McSetupStoreState>((set, get) => ({
 
   dismiss: async () => {
     set({ dismissed: true });
-    try {
-      // Read fresh right before writing: config:save takes the WHOLE config,
-      // and a stale copy would roll back whatever Settings wrote meanwhile.
-      const cfg = await sei.getConfig();
-      await sei.saveConfig({ ...cfg, mc_setup_dismissed: true });
-    } catch {
-      /* the step stays hidden for this session either way */
-    }
+    await saveFlag('mc_setup_dismissed');
+  },
+
+  setOtherLauncher: async () => {
+    set({ otherLauncher: true });
+    await saveFlag('mc_other_launcher');
   },
 }));
 
@@ -87,4 +101,9 @@ export const useMcSetupStore = create<McSetupStoreState>((set, get) => ({
 export function selectReadyVersion(installs: McInstall[] | null, supported: readonly string[]): string | null {
   if (!installs) return null;
   return anyMcInstallReady(installs, supported);
+}
+
+/** The version Start Minecraft can open, or null. See startableMcVersion. */
+export function selectStartVersion(installs: McInstall[] | null, supported: readonly string[]): string | null {
+  return installs ? startableMcVersion(installs, supported) : null;
 }

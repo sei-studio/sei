@@ -13,6 +13,7 @@
  * available so the watcher can ping likely Minecraft (java) ports first.
  */
 import { execFile } from 'node:child_process';
+import { noteProcessNames } from './launcherSeen';
 
 export interface ListeningPort {
   port: number;
@@ -120,6 +121,7 @@ async function winFillCommands(ports: ListeningPort[]): Promise<void> {
   if (unseen.length && !winTasklistBroken) {
     try {
       const names = parseTasklist(await run('tasklist', ['/fo', 'csv', '/nh']));
+      noteProcessNames(names.values());
       // Cache '' for pids tasklist didn't list so they aren't re-queried.
       for (const pid of unseen) winPidCommand.set(pid, names.get(pid) ?? '');
     } catch {
@@ -177,6 +179,7 @@ export function isJavaCommand(command: string): boolean {
  */
 export async function winJavaPids(): Promise<number[]> {
   const names = parseTasklist(await run('tasklist', ['/fo', 'csv', '/nh']));
+  noteProcessNames(names.values());
   const pids: number[] = [];
   for (const [pid, name] of names) {
     winPidCommand.set(pid, name);
