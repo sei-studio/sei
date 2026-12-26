@@ -11,7 +11,10 @@
  * dashboard; the other two show one line and the switch. Every switch goes
  * through SwitchBackendConfirmModal (a one-line heads-up), then the same
  * calls Settings used: provider first, then proxyConfigure, then a credits
- * refresh so the rail and the hard-stop surfaces follow.
+ * refresh so the rail and the hard-stop surfaces follow. The exception is My
+ * keys with no key saved (T822): its setup takes the key first and switches
+ * from there, so Sei or the ChatGPT plan keeps answering until then
+ * (lib/ownKeySwitch.ts).
  *
  * All AI and model config moved here from Settings (mock 06): the backend
  * switch, the ChatGPT plan rows, the BYOK provider / key / model rows and
@@ -27,13 +30,17 @@ import { useCreditsStore } from '../lib/stores/useCreditsStore';
 import { useChatgptStore } from '../lib/stores/useChatgptStore';
 import { useUsageStore } from '../lib/stores/useUsageStore';
 import { chatgptPlanIntentStep } from '../lib/chatgptPlanIntent';
+import { isKeylessProvider, keyComesFirst, ownKeyReady, probeOwnKey } from '../lib/ownKeySwitch';
 import { PLAYTIME_TABS, isActiveSetupTab, playtimeTabForSetup, type PlaytimeTab } from '../lib/playtimeTabs';
 import { Button } from '../components/Button';
 import { SignInModal } from '../components/SignInModal';
 import { SwitchBackendConfirmModal } from '../components/SwitchBackendConfirmModal';
 import { ChatgptTab } from '../components/playtime/ChatgptTab';
 import { MyKeysTab } from '../components/playtime/MyKeysTab';
+import { llmErrorText } from '../components/playtime/PlaytimeParts';
+import type { Provider } from '../components/ProviderSelect';
 import { CloudVoiceAdvanced } from '../components/playtime/CloudVoiceAdvanced';
+import { PROVIDER_REGION_TOKEN } from '@shared/providerRegion';
 import { SeiPlanTab } from './CreditsScreen';
 import styles from './PlaytimeScreen.module.css';
 
@@ -113,6 +120,7 @@ export function PlaytimeScreen(): React.ReactElement {
   }, [tab, setupTab]);
   const pickTab = (next: PlaytimeTab): void => {
     setTab(next);
+    setKeySetup(null);
     const v = useUiStore.getState().view;
     if (v.kind === 'credits' && v.tab && v.tab !== next) useUiStore.setState({ view: { ...v, tab: next } });
   };
@@ -131,9 +139,62 @@ export function PlaytimeScreen(): React.ReactElement {
   const [pendingSwitch, setPendingSwitch] = useState<PlaytimeTab | null>(null);
   const [signInOpen, setSignInOpen] = useState(false);
   const [seiAfterSignIn, setSeiAfterSignIn] = useState(false);
+  // T822: My keys is waiting for a key; Sei or the ChatGPT plan still runs.
+  const [keySetup, setKeySetup] = useState<{ provider: Provider; error: string | null } | null>(null);
+  const keySetupDone = useRef(false);
+  const keySetupOpen = keySetup !== null && tab === 'mykeys' && !activeHere;
+  useEffect(() => {
+    if (!keySetupOpen) return;
+    keySetupDone.current = false;
+    sei.track('own_key_setup', { step: 'opened' });
+    // Closed by Cancel, another tab or leaving the page. An app quit sends no
+    // 'left', so "left without a key" = 'opened' with no later ok switch.
+    return () => {
+      if (!keySetupDone.current) sei.track('own_key_setup', { step: 'left' });
+    };
+  }, [keySetupOpen]);
+
+  /**
+   * Get My keys ready to answer, before anything leaves Sei or the ChatGPT
+   * plan: save the typed key, check it, then store the provider. False when
+   * the provider refuses the key: nothing was switched and the setup says so.
+   */
+  const readyOwnKey = useCallback(
+    async (base: UserConfig, typed: { provider: Provider; key: string } | undefined): Promise<boolean> => {
+      const provider = typed?.provider ?? ((base.provider ?? 'anthropic') as Provider);
+      const keyless = isKeylessProvider(provider);
+      // The key goes in before the provider: nothing reads it while Sei or
+      // the ChatGPT plan answers, so a failure on the way breaks nothing.
+      if (typed?.key) await sei.saveApiKey(typed.key);
+      if (!keyless) {
+        const verdict = await probeOwnKey(provider);
+        if (verdict === 'rejected' || verdict === 'region') {
+          // Drop a refused key just typed (a saved one is the player's to
+          // change), or the next try would take it for a working one.
+          if (typed?.key) await sei.saveApiKey('').catch(() => undefined);
+          sei.track('own_key_setup', { step: 'refused', reason: verdict });
+          const token = verdict === 'region' ? PROVIDER_REGION_TOKEN : 'unauthorized';
+          setKeySetup({ provider, error: llmErrorText(token, provider, t) });
+          return false;
+        }
+      }
+      // Before the provider is stored: leaving the ChatGPT plan, that write is
+      // already the switch and closes the setup.
+      keySetupDone.current = true;
+      if (provider !== (base.provider ?? 'anthropic')) {
+        const ok = await persist((c) => ({ ...c, provider, provider_config: c.provider_config ?? {} }));
+        // The slot holds one key and no vendor: clear it when the provider it
+        // was typed for did not stick, and when the new one needs none.
+        if (!ok || keyless) await sei.saveApiKey('').catch(() => undefined);
+        if (!ok) throw new Error('save failed');
+      }
+      return true;
+    },
+    [persist, t],
+  );
 
   const applySwitch = useCallback(
-    async (target: PlaytimeTab): Promise<void> => {
+    async (target: PlaytimeTab, typed?: { provider: Provider; key: string }): Promise<void> => {
       const from = setupTab ?? 'unknown';
       try {
         const base = cfgRef.current ?? (await reloadCfg());
@@ -147,13 +208,7 @@ export function PlaytimeScreen(): React.ReactElement {
           }
           if (backend !== 'local') await sei.proxyConfigure('local');
         } else if (target === 'mykeys') {
-          if (base.provider === 'chatgpt') {
-            // Off the ChatGPT plan: the key slot may hold another vendor's
-            // key, so it is cleared with the provider change (Settings rule).
-            const ok = await persist((c) => ({ ...c, provider: 'anthropic', provider_config: c.provider_config ?? {} }));
-            if (!ok) throw new Error('save failed');
-            await sei.saveApiKey('').catch(() => undefined);
-          }
+          if (keyComesFirst(signedIn, base.provider) && !(await readyOwnKey(base, typed))) return;
           if (backend !== 'local') await sei.proxyConfigure('local');
         } else {
           const r = await sei.proxyConfigure('cloud-proxy');
@@ -174,15 +229,17 @@ export function PlaytimeScreen(): React.ReactElement {
             .catch(() => undefined);
         }
         setError(null);
+        setKeySetup(null);
         setTab(target);
       } catch (err) {
+        keySetupDone.current = false;
         // eslint-disable-next-line no-console
         console.error('[Playtime] switch failed', err);
         sei.track('playtime_backend_switch', { from, to: target, result: 'failed' });
         setError(t("Couldn't switch. Try again."));
       }
     },
-    [backend, persist, reloadCfg, setupTab, t],
+    [backend, persist, readyOwnKey, reloadCfg, setupTab, signedIn, t],
   );
 
   const askSwitch = (target: PlaytimeTab): void => {
@@ -193,6 +250,20 @@ export function PlaytimeScreen(): React.ReactElement {
       return;
     }
     setPendingSwitch(target);
+  };
+
+  // T822: with a working setup to lose and no key to answer with, the switch
+  // waits in the setup; a saved key (or Ollama) goes straight to the confirm.
+  const askOwnKey = async (): Promise<void> => {
+    const provider = cfg?.provider ?? null;
+    if (keyComesFirst(signedIn, provider)) {
+      const hasKey = await sei.hasApiKey().catch(() => false);
+      if (!ownKeyReady(provider, hasKey)) {
+        setKeySetup({ provider: (provider === 'chatgpt' ? null : provider) ?? 'anthropic', error: null });
+        return;
+      }
+    }
+    askSwitch('mykeys');
   };
 
   // A sign-in started by "Switch to Sei" completes the switch.
@@ -298,7 +369,18 @@ export function PlaytimeScreen(): React.ReactElement {
             cfg={cfg}
             persist={persist}
             signedIn={signedIn}
-            onSwitch={() => askSwitch('mykeys')}
+            onSwitch={() => void askOwnKey()}
+            setup={
+              keySetup
+                ? {
+                    initialProvider: keySetup.provider,
+                    running: setupTab === 'chatgpt' ? 'ChatGPT' : 'Sei',
+                    error: keySetup.error,
+                    onSubmit: (provider, key) => applySwitch('mykeys', { provider, key }),
+                    onCancel: () => setKeySetup(null),
+                  }
+                : null
+            }
           />
         ) : null}
       </div>

@@ -14,6 +14,9 @@ export type ErrorClass =
   | 'BOT_START_TIMEOUT'
   | 'LAN_NOT_OPEN'
   | 'INVALID_API_KEY'
+  // T822: My keys is in use and no key is saved (INVALID_API_KEY says the
+  // provider rejected one). The launch panels offer the way back to Sei.
+  | 'LOCAL_NO_API_KEY'
   | 'RATE_LIMITED'
   | 'NETWORK_OFFLINE'
   | 'BOT_CRASH'
@@ -129,6 +132,7 @@ export const ALL_ERROR_CLASSES: readonly ErrorClass[] = Object.freeze([
   'BOT_START_TIMEOUT',
   'LAN_NOT_OPEN',
   'INVALID_API_KEY',
+  'LOCAL_NO_API_KEY',
   'RATE_LIMITED',
   'NETWORK_OFFLINE',
   'BOT_CRASH',

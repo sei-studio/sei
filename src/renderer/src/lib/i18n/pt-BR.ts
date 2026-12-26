@@ -2676,4 +2676,10 @@ export const PT_BR: Record<string, string> = {
   "Using another launcher? Open your world there and choose Open to LAN.": "Usa outro launcher? Abra seu mundo por lá e escolha Abrir para LAN.",
   "Playing Java Edition in another launcher? That works too. Open your world there and choose Open to LAN.": "Joga a Java Edition em outro launcher? Também funciona. Abra seu mundo por lá e escolha Abrir para LAN.",
   "I use another launcher": "Uso outro launcher",
+  // T822: My keys waits for the key, and the way back to Sei.
+  "You stay on {name} until your key is saved.": "Você continua no {name} até sua chave ser salva.",
+  "i can't reply: Playtime is set to My keys, but no key is saved yet. add one there, or switch back to Sei.": "não consigo responder: o Tempo de jogo está em Minhas chaves, mas nenhuma chave foi salva ainda. adicione uma lá, ou volte para o Sei.",
+  "i can't reply: no API key is saved yet. add one in Playtime, or sign in to use Sei.": "não consigo responder: nenhuma chave de API foi salva ainda. adicione uma em Tempo de jogo, ou entre na sua conta para usar o Sei.",
+  "You're back on Sei. Send your message again.": "Você voltou para o Sei. Envie sua mensagem de novo.",
+  "Playtime is set to My keys, but no key is saved yet. Add one in Playtime to play together.": "O Tempo de jogo está em Minhas chaves, mas nenhuma chave foi salva ainda. Adicione uma em Tempo de jogo para jogarem juntos.",
 };

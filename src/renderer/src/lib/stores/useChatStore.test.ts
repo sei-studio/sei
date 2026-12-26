@@ -265,7 +265,7 @@ describe('useChatStore.send: model timeout vs user cancel (260926)', () => {
     const { chatFailureLine, isLlmTimeout } = await import('./useChatStore');
     expect(isLlmTimeout(ipcError('LlmTimeoutError: LLM_TIMEOUT: x'))).toBe(true);
     expect(isLlmTimeout(ipcError('Error: CHAT_ABORTED'))).toBe(false);
-    expect(chatFailureLine(ipcError('Error: LOCAL_NO_API_KEY'))).toMatch(/no API key/);
+    expect(chatFailureLine(ipcError('Error: LOCAL_NO_API_KEY'))).toMatch(/no API key is saved/);
     expect(chatFailureLine(ipcError('Error: 500 upstream'))).toMatch(/couldn't reply/);
   });
 

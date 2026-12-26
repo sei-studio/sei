@@ -622,6 +622,7 @@ export function surfaceForEvent(event: string): string | null {
   // 261110 Playtime page (docs/agents/playtime.md).
   if (
     event.startsWith('playtime_') ||
+    event === 'own_key_setup' ||
     event === 'chatgpt_usage_link_clicked' ||
     event === 'voice_trial_state' ||
     event.startsWith('spend_alert_')

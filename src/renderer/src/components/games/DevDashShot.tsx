@@ -13,6 +13,7 @@
  *                                                  waiting for its world; &nolauncher=1: Start Minecraft fails)
  *     http://localhost:5173/?dashshot=dstlaunch    the Don't Starve Together launch panel
  *     http://localhost:5173/?dashshot=stardewlaunch  the Stardew Valley launch panel
+ *                                                  (&nokey=1 on any launch panel: refused, no key saved, T822)
  *     http://localhost:5173/?dashshot=creditwall&part=modal|credits|draw|banner  the credit wall surfaces (DevCreditWallShot)
  *     http://localhost:5173/?dashshot=personamod&part=save|block&reason=...  the persona moderation popup (DevPersonaModShot, 261207)
  *     http://localhost:5173/?dashshot=roblox&part=picker|intro|pick|share|waiting  the Roblox backseat tile flow (DevRobloxShot)
@@ -55,6 +56,8 @@ import type { StardewDashboardSnapshot } from '@shared/stardewIpc';
 import type { GenericGameDashboardSnapshot } from '@shared/gameIpc';
 import { useMcDashboardStore } from '../../lib/stores/useMcDashboardStore';
 import { useDataStore } from '../../lib/stores/useDataStore';
+import { useAuthStore } from '../../lib/stores/useAuthStore';
+import { useCreditsStore } from '../../lib/stores/useCreditsStore';
 import { DstDashboardPanel } from '../dontstarve/DstDashboardPanel';
 import { StardewDashboardPanel } from '../stardew/StardewDashboardPanel';
 import { McLaunchPanel } from '../mcdash/McLaunchPanel';
@@ -272,6 +275,19 @@ function seed(): void {
         summons: { ...s.summons, [DST_ID]: { kind: 'connecting', characterId: DST_ID, stage: 'waiting_world' } },
       }));
     }
+  }
+  // T822: any launch panel refused because no key is saved (&signedout=1).
+  if (which.endsWith('launch') && params.has('nokey')) {
+    if (!params.has('signedout')) {
+      useAuthStore.getState()._setState({
+        kind: 'signed_in',
+        user: { id: 'dev-user', email: 'robin@example.com', emailVerified: true, createdAt: '2026-01-01T00:00:00Z' },
+      });
+    }
+    useCreditsStore.setState({ ai_backend_kind: 'local' });
+    useDataStore.setState((s) => ({
+      summons: { ...s.summons, [DST_ID]: { kind: 'error', characterId: DST_ID, error: 'LOCAL_NO_API_KEY', message: '' } },
+    }));
   }
   if (params.get('dashshot') === 'chatfirst') {
     if (params.has('lan')) useDataStore.setState({ lan: { kind: 'open', port: 25565, motd: 'My World', lastSeenAt: Date.now() } });

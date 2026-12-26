@@ -60,4 +60,10 @@ export const ZH_PLAYTIME_261110: Record<string, string> = {
   "[the free on-device voice couldn't download, try again later]": "[免费的本机语音下载失败，请稍后再试]",
   "[there's no free on-device voice for this language yet, add an ElevenLabs key in Playtime]": "[这个语言还没有免费的本机语音，可以在 Playtime 里添加 ElevenLabs 密钥]",
   "[on-device voice ready]": "[本机语音已就绪]",
+  // T822: My keys waits for the key, and the way back to Sei.
+  "You stay on {name} until your key is saved.": "保存密钥之前，仍会使用 {name}。",
+  "i can't reply: Playtime is set to My keys, but no key is saved yet. add one there, or switch back to Sei.": "我没法回复：「游玩时长」里选的是「我的密钥」，但还没有保存密钥。请在那里添加密钥，或切换回 Sei。",
+  "i can't reply: no API key is saved yet. add one in Playtime, or sign in to use Sei.": "我没法回复：还没有保存 API 密钥。请在「游玩时长」中添加，或登录后使用 Sei。",
+  "You're back on Sei. Send your message again.": "已切换回 Sei。请再发一次消息。",
+  "Playtime is set to My keys, but no key is saved yet. Add one in Playtime to play together.": "「游玩时长」里选的是「我的密钥」，但还没有保存密钥。请在「游玩时长」中添加密钥，再一起玩。",
 };

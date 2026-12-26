@@ -34,25 +34,14 @@ export interface SwitchBackendConfirmModalProps {
   onConfirm: () => Promise<void>;
 }
 
-export function SwitchBackendConfirmModal({
-  direction,
-  via,
-  onCancel,
-  onConfirm,
-}: SwitchBackendConfirmModalProps): React.ReactElement {
+/**
+ * What else a switch does, one line each: the free on-device voice it
+ * downloads, and a paid Sei plan that keeps renewing. Shared with the My keys
+ * setup (T822), which switches without this modal.
+ */
+export function useSwitchNotes(direction: 'cloud-proxy' | 'local', via?: 'chatgpt'): string[] {
   const t = useT();
-  const [submitting, setSubmitting] = useState(false);
-
-  const handleConfirm = async (): Promise<void> => {
-    if (submitting) return;
-    setSubmitting(true);
-    try {
-      await onConfirm();
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
+  const plan = useCreditsStore((s) => s.plan);
   const toCloud = direction === 'cloud-proxy';
   const toChatgpt = !toCloud && via === 'chatgpt';
   // 261221 (T753): moving off the cloud with no voice of their own (no
@@ -80,9 +69,38 @@ export function SwitchBackendConfirmModal({
       live = false;
     };
   }, [toCloud, toChatgpt]);
+  const notes: string[] = [];
+  if (deviceVoiceMb !== null) {
+    notes.push(t('A free on-device voice ({mb} MB) downloads too, so they can talk.', { mb: deviceVoiceMb }));
+  }
+  if (!toCloud && plan !== 'free') notes.push(t('Your Sei plan keeps renewing until you cancel it.'));
+  return notes;
+}
+
+export function SwitchBackendConfirmModal({
+  direction,
+  via,
+  onCancel,
+  onConfirm,
+}: SwitchBackendConfirmModalProps): React.ReactElement {
+  const t = useT();
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleConfirm = async (): Promise<void> => {
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      await onConfirm();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const toCloud = direction === 'cloud-proxy';
+  const toChatgpt = !toCloud && via === 'chatgpt';
   // 261110 (Playtime tabs): one short heads-up line, no paragraph. A paying
   // subscriber moving off the cloud also hears that the plan keeps renewing.
-  const plan = useCreditsStore((s) => s.plan);
+  const notes = useSwitchNotes(direction, via);
   const title = toCloud
     ? t('Switch to Sei?')
     : toChatgpt
@@ -93,9 +111,6 @@ export function SwitchBackendConfirmModal({
     : toChatgpt
       ? t('Your companions will think with ChatGPT.')
       : t('Your companions will think with your own key or model.');
-  const renewNote = !toCloud && plan !== 'free' ? t('Your Sei plan keeps renewing until you cancel it.') : null;
-  const voiceNote =
-    deviceVoiceMb !== null ? t('A free on-device voice ({mb} MB) downloads too, so they can talk.', { mb: deviceVoiceMb }) : null;
   const ctaLabel = submitting
     ? t('Switching…')
     : toCloud
@@ -112,8 +127,11 @@ export function SwitchBackendConfirmModal({
       scrimClose={!submitting}
     >
       <p className={styles.body}>{line}</p>
-      {voiceNote ? <p className={styles.body}>{voiceNote}</p> : null}
-      {renewNote ? <p className={styles.body}>{renewNote}</p> : null}
+      {notes.map((note) => (
+        <p key={note} className={styles.body}>
+          {note}
+        </p>
+      ))}
       <ModalFooter>
         <Button kind="quiet" size="md" onClick={onCancel} disabled={submitting}>
           {t('Cancel')}

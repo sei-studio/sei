@@ -4989,6 +4989,12 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     // cached backend kind current (every writer does; see apiKeyStore).
     await setAiBackendKind(parsed.kind);
     trackAnalytics('backend_selected', { backend: parsed.kind });
+    // T822: back on Sei the missing key no longer matters, so a launch from
+    // chat or a call need not wait out the no-key block.
+    if (parsed.kind === 'cloud-proxy') {
+      const { clearSummonBlocksOfClass } = await import('./summonGuard');
+      clearSummonBlocksOfClass('LOCAL_NO_API_KEY');
+    }
     // WR-05 follow-up: apply the new routing to the RUNNING bot immediately so
     // the swap doesn't wait for a manual stop+re-summon. No-op when idle (the
     // next summon reads ai_backend_kind fresh). switchBackend surfaces its own

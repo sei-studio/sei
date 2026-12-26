@@ -34,6 +34,7 @@ export const ERROR_COPY: Record<ErrorClass, string> = {
   BOT_START_TIMEOUT: "Couldn't finish joining your world in time. Press Launch to try again.",
   LAN_NOT_OPEN: "We can't see an open LAN world. In Minecraft, press Esc, choose Open to LAN, then click Start LAN World.",
   INVALID_API_KEY: "Your Anthropic API key was rejected. Open Settings → re-run onboarding to paste a fresh key.",
+  LOCAL_NO_API_KEY: "Playtime is set to My keys, but no key is saved yet. Add one in Playtime to play together.",
   RATE_LIMITED: "Anthropic is throttling requests. Wait a minute and try again.",
   NETWORK_OFFLINE: "No internet connection. Reconnect and try again.",
   // 260916: the button this sits under says Launch, not Summon, and "stopped
