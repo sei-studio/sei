@@ -83,6 +83,8 @@ function Events.Attach(inst)
             -- 0.3.8: it runs at least as fast as she does, so running from
             -- it does not end the fight (a hound: 10 against her 6).
             faster = attacker ~= nil and not attacker:HasTag("player") and require("sei/reflexes").Outpaces(attacker, inst) or nil,
+            -- 0.3.9: how many monsters are on her and the player she is with.
+            onher = select(2, require("sei/reflexes").Pursuer(inst)),
         })
     end)
     listen("death", function(_, data)

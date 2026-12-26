@@ -82,7 +82,7 @@ export function createDontStarveAdapter({ link, config, respawning }) {
     worldPrimer: () => worldPrimer(dst.survivorBrief),
     capabilityParagraph: () => capabilityParagraph(hasCaps()),
     actionRules: () => actionRules(hasCaps()),
-    eventAddendum: (event, data) => eventAddendum(event, data, { hasCaps: hasCaps(), keepUp: modVersionAtLeast(link.modVersion, KEEPUP_MIN_MOD) }),
+    eventAddendum: (event, data) => eventAddendum(event, data, { hasCaps: hasCaps(), keepUp: modVersionAtLeast(link.modVersion, KEEPUP_MIN_MOD), stand: modVersionAtLeast(link.modVersion, STAND_MIN_MOD) }),
     /** The DST spine (observers/progression.js) for the heartbeat frontier. */
     getProgression: () => getProgression(link.state, latches),
 

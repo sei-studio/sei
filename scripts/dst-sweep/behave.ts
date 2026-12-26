@@ -181,6 +181,31 @@ function hiker(mob = 'hound', unfollow = false): Scene {
   };
 }
 
+/** An order given while she runs from three spiders (nobody else's idea: a bite started the run). */
+function packOrder(kind: 'attack' | 'come'): Scene {
+  return {
+    async run(r) {
+      r.con('BH_ROUTE(26)'); await sleep(400);
+      r.con(`local p=SW.find("${HOST}"); local x,_,z=p.Transform:GetWorldPosition(); local b=SW.body(); b.sei.follow=nil; b.Physics:Teleport(x+20*math.cos(BH_DIR),0,z+20*math.sin(BH_DIR))`);
+      await sleep(600);
+      r.con('BH_SPAWN("spider",3,5,"b")');
+      await r.watch(15_000, (p) => !!p?.flee);
+      // The run goes to the player: ask at once, while they are still apart.
+      const h0 = at(r); r.m.running = !!h0.flee; r.m.from_d = +h0.d.toFixed(0);
+      const t0 = Date.now(); const i0 = r.probes.length; let res = '';
+      if (kind === 'come') res = await r.act('goTo', { x: +h0.px.toFixed(1), z: +h0.pz.toFixed(1), range: 3 }, 35_000);
+      else {
+        const guid = (await r.c.ask(r.shard, 'foe', 'local b=SW.body(); local x,_,z=b.Transform:GetWorldPosition(); local e=TheSim:FindEntities(x,0,z,25,{"spider"})[1]; SW.out("foe",{g=e and e.GUID})', 2500))?.g;
+        const p = r.s.rt.link.send({ kind: 'attack', guid }); let done = false; void p.then(() => { done = true; });
+        await r.watch(30_000, () => done); res = String(await p);
+      }
+      r.m.secs = +((Date.now() - t0) / 1000).toFixed(1); await r.tick();
+      const f = r.probes.slice(i0).filter((p) => p.bh); const l = f[f.length - 1] ?? h0;
+      Object.assign(r.m, { result: res.slice(0, 90), hits: l.bh.hits - h0.bh.hits, kills: l.bh.kills, dmg: Math.round(l.bh.dmg - h0.bh.dmg), hp_end: Math.round(l.hp), died: !!f.find((p) => p.dead), end_d: +(l.d ?? -1).toFixed(0) });
+    },
+  };
+}
+
 /** Told to attack, then stopped, the way an interrupt stops the running call. */
 function stopped(mob: string, provoked: boolean): Scene {
   return {
@@ -282,6 +307,9 @@ const SCENES: Record<string, Scene> = {
   'spider-goto': hiker('spider', true),
   'hound-torch': fight({ policy: 'flee', bag: [['torch', 2]], night: true }),
   'hound-other2': fight({ policy: 'flee', other: 2 }),
+  'pack-attack': packOrder('attack'),
+  'pack-come': packOrder('come'),
+  'hound-wait': fight({ policy: 'idle', away: 30, unfollow: true }),
   'stop-pig': stopped('pigman', false),
   'stop-hound': stopped('hound', true),
   'spider-flee': fight({ mob: 'spider', dist: 9, policy: 'flee' }),

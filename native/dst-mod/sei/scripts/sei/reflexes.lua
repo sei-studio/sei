@@ -976,6 +976,12 @@ end
 -- anyway (seibrain's FOLLOW_MAX). Without it one of five spiders kept her
 -- while the player walked on (review of T814).
 local LEASH_FOLLOW = 14
+-- No nearer for this long: water in between. She fights where she is for a
+-- while, except from LEASH_CATCHUP on, where the catch-up (sei/leader.lua)
+-- brings her over.
+local LEASH_STUCK_S = 4
+local LEASH_OFF_S = 15
+local LEASH_CATCHUP = 30
 
 --- The player to fight beside, or nil (fight where she is).
 function Reflexes.FightLeash(inst)
@@ -983,11 +989,14 @@ function Reflexes.FightLeash(inst)
     if sei == nil then return nil end
     local c = inst.components.combat
     local t = c ~= nil and c.target or nil
+    local ordered = sei.cmd ~= nil and sei.cmd.kind == "attack"
     local f, far = nil, LEASH_FAR
     if t ~= nil and t:IsValid() and not t:HasTag("player") and t.components.combat ~= nil then
         if t.components.combat.target == inst and Reflexes.Outpaces(t, inst) then
             if not armedAndWell(inst) then f = Reflexes.HelpfulLeader(inst) end
-        elseif not (sei.cmd ~= nil and sei.cmd.kind == "attack") and sei.follow ~= nil and sei.follow:IsValid() then
+            -- Told to wait somewhere: one enemy she fights there.
+            if f ~= nil and sei.follow == nil and not ordered and select(2, Reflexes.Pursuer(inst)) <= 1 then f = nil end
+        elseif not ordered and sei.follow ~= nil and Reflexes.HelpfulLeader(inst) == sei.follow then
             f, far = sei.follow, LEASH_FOLLOW
         end
     end
@@ -995,8 +1004,14 @@ function Reflexes.FightLeash(inst)
         sei.leashing = nil
         return nil
     end
-    local d = math.sqrt(inst:GetDistanceSqToInst(f))
-    if not sei.leashing and d > far then sei.leashing = true end
+    local d, now = math.sqrt(inst:GetDistanceSqToInst(f)), GetTime()
+    if not sei.leashing and d > far and now >= (sei.leashOff or 0) then
+        sei.leashing, sei.leashBest, sei.leashAt = true, d, now
+    end
+    if sei.leashing and d < sei.leashBest - 1 then sei.leashBest, sei.leashAt = d, now end
+    if sei.leashing and d < LEASH_CATCHUP and now - sei.leashAt > LEASH_STUCK_S then
+        sei.leashing, sei.leashOff = nil, now + LEASH_OFF_S
+    end
     if sei.leashing and d <= LEASH_NEAR then sei.leashing = nil end
     return sei.leashing and f or nil
 end

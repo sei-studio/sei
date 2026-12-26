@@ -16,6 +16,8 @@ const BUCKET_CAP = 6
 const INV_CAP = 20
 /** Farther than this from the player she follows, the follow line says who walked away. */
 const APART_DIST = 12
+/** This far from where she was waiting, without a job: something drove her off. */
+const LEFT_SPOT_DIST = 10
 
 const BUCKETS = [
   { key: 'players', label: 'players', test: (e) => e.flags.includes('player') && !e.flags.includes('companion') },
@@ -188,23 +190,28 @@ export function createSnapshotComposer({
       // reported, so then the line only says what she did herself.
       const m = self.followDist != null && self.followDist > APART_DIST ? state.movedApart() : null
       const who = !m ? null
-        : m.they == null ? (m.you >= APART_DIST / 2 ? `you have come ${Math.round(m.you)}m from where you two were last together` : 'you are still about where you two were last together')
+        : m.they == null ? (m.you >= APART_DIST / 2 ? m.theyMoved ? null : `you have come ${Math.round(m.you)}m from where you two were last together` : 'you are still about where you two were last together')
           : m.you >= APART_DIST / 2 && m.they <= m.you / 3 ? 'you walked away from them, and they are still about where you left them'
             : m.they >= APART_DIST / 2 && m.you <= m.they / 3 ? 'they walked away, you stayed about where you were'
               : null
       // What the body does when they walk now: a job may outrank following
       // (goto, build, attack) or give way to it (gather, chop, mine, pick).
       const stays = self.cmd != null && (!self.keepsUp || self.cmdFirst)
-      const moves = stays ? 'while your job runs you stay with it, and after it your body walks after them'
+      const moves = stays ? 'your body stays with your job and goes after them once it is done'
         : self.cmd != null ? 'when they walk off, your body leaves the job and goes with them'
-          : 'your body walks after them whenever they move, also while you talk'
+          : 'your body goes after them when they walk off'
       let followNote
       if (self.keepingUp) followNote = `${self.followDist != null ? `${Math.round(self.followDist)}m away` : 'walking off'}: they walked off, so your job is on hold while you catch up; it carries on once you are beside them`
-      else if (!followLabel) followNote = 'you stay where you are when players walk off; follow makes you go with them again'
+      else if (!followLabel) {
+        const w = state.waitAt, off = w ? Math.hypot(self.x - w.x, self.z - w.z) : 0
+        followNote = off > LEFT_SPOT_DIST
+          ? `you were waiting at ${Math.round(w.x)},${Math.round(w.z)}, and your body went ${Math.round(off)}m from there to get out of danger; goTo takes you back`
+          : 'you stay where you are when players walk off; follow makes you go with them again'
+      }
       // T814: the body follows from the moment it spawns. Asked to "wait
       // here", she said she would and never called unfollow, because
       // nothing said her body would walk after them (0 of 5 stayed).
-      else if (!far) followNote = `${who ? `${howFar}: ${who}; ` : ''}${moves}; unfollow makes you stay where you are`
+      else if (!far) followNote = who ? `${howFar}: ${who}; ${moves}` : `${moves}, until you call unfollow`
       else {
         const why = [who, self.keepsUp && !self.cmdFirst ? null : 'while another command runs you stay behind'].filter(Boolean).join('; ')
         followNote = `${howFar}, out of sight${why ? `: ${why}` : ''}`

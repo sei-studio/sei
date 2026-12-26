@@ -146,4 +146,5 @@ player or a walking one is counted by her kills. `-walk`: the player walks on
 45 during the fight. `hound-other2`: a second player 13 away has two hounds
 on them. `stop-*`: an attack order, stopped after three hits. `*-goto`: sent
 away in the fight and watched for ten seconds after she arrives.
-`*fire-return`: a job outside a campfire's light, then back to the fire.
+`pack-*`: an order given while she runs from three spiders. `hound-wait`: told
+to wait 30 from the player, with a hound on her. `*fire-return`: a job outside a campfire's light, then back to the fire.

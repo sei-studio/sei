@@ -221,6 +221,18 @@ describe('T767: what dropped, fight facts, and the 0.3.8 flee/follow wording', (
     plain(fin)
     plain(eventAddendum('sei:death', { ...base, detail: { dropped: [{ item: 'torch', qty: 1 }] } }))
   })
+  it('T814: a 0.3.9 hit says what her body does, and nothing of a stand with three on her', () => {
+    const hit = (onHer) => eventAddendum('sei:attacked', { attackerLabel: 'hound', attackerKind: 'mob', healthPct: 0.6, faster: true, onHer }, { hasCaps: true, keepUp: true, stand: true })
+    expect(hit(1)).toMatch(/your body hits back on its own, or runs to the player when there are too many of them/)
+    expect(hit(1)).not.toMatch(/reflexes are already hitting back/)
+    expect(hit(2)).toMatch(/Standing your ground or getting to the player is what ends it/)
+    expect(hit(3)).toMatch(/Getting to the player is what ends it/)
+    expect(hit(3)).not.toMatch(/standing your ground/i)
+    const low = eventAddendum('sei:attacked', { attackerLabel: 'hound', attackerKind: 'reflex', survivalKind: 'critical_retreat', retreatTo: 'Mika', faster: true }, { hasCaps: true, keepUp: true, stand: true })
+    expect(low).not.toMatch(/standing your ground/i)
+    plain(hit(3))
+  })
+
   it('a 0.3.8 hit carries the facts: faster threat, no weapon, axe makings', () => {
     const t = eventAddendum('sei:attacked', { attackerLabel: 'hound', attackerKind: 'mob', healthPct: 0.6, faster: true, weapon: { armed: false, axeMakings: true } }, { hasCaps: true, keepUp: true })
     expect(t).toMatch(/The hound runs as fast as you or faster, so running away does not shake it/)

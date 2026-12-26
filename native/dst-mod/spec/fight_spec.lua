@@ -2,6 +2,10 @@
 -- Run: cd native/dst-mod && LUA_PATH="sei/scripts/?.lua;spec/?.lua" lua5.1 spec/fight_spec.lua
 local S = require("stubs")
 
+-- The catch-up writes to the game's log; the runner here reads every line.
+local say = print
+print = function(line, ...) if not tostring(line):match("^%[sei%] caught up") then say(line, ...) end end
+
 --- She, `away` from the player she follows, with a monster on her.
 local function scene(o)
     o = o or {}
@@ -353,6 +357,119 @@ S.it("she keeps running while the pack is close behind her, and no longer", func
     S.eq(later(false), "Flee", "close")
     S.eq(later(true), "Follow", "left behind")
     S.eq(later(false, { kind = "stop" }), "Follow", "told to stop")
+end)
+
+S.it("an order to attack or to go somewhere ends the run from a pack, and a bite does not start it again", function()
+    local function under(prefab, order)
+        S.Reset()
+        local speed = prefab == "hound" and 10 or 3
+        local brain, body, mob = scene({ mob = prefab, speed = speed, away = 30 })
+        more(body, prefab, 2)
+        hit(body, mob)
+        body.tick()
+        S.eq(S.Decide(brain), "FleeToPlayer", "bitten")
+        S.Send(body, order == "attack" and { kind = "attack", guid = mob.GUID } or { kind = "goto", x = 0, z = 30 })
+        local seen
+        for i = 1, 12 do
+            hit(body, mob)
+            body.tick()
+            local node = S.Decide(brain)
+            seen = seen == nil and node or seen == node and node or "a change to " .. node
+            body.x = i % 2
+            S.now = S.now + 0.5
+        end
+        S.eq(body.sei.cmd ~= nil, true, prefab .. ": the order stands")
+        return seen
+    end
+    S.eq(under("spider", "attack"), "Attack", "attack")
+    S.eq(under("spider", "goto"), "GoTo", "spiders, goto")
+    S.eq(under("hound", "goto"), "GoTo", "hounds, goto")
+end)
+
+S.it("a goto that never got the body does not say there is no way", function()
+    local brain, body = scene({ away = 3, hp = 0.2 })
+    more(body, "spider", 3)
+    S.Send(body, { kind = "goto", x = 40, z = 0 })
+    for _ = 1, 64 do
+        body.tick()
+        S.eq(S.Decide(brain) ~= "GoTo", true, "the retreat has the body")
+        S.now = S.now + 0.5
+    end
+    S.eq(body.sei.cmd, nil, "ended")
+    S.eq(tostring(body.sei.lastResult):match("^not there yet: your body was busy getting out of danger"), "not there yet: your body was busy getting out of danger", "result")
+    -- Walking with no way through still does.
+    S.Reset()
+    brain, body = scene({})
+    S.ents[2].components.combat.target = nil
+    S.Send(body, { kind = "goto", x = 40, z = 0 })
+    for _ = 1, 12 do
+        body.tick()
+        S.Decide(brain)
+        S.now = S.now + 0.5
+    end
+    S.eq(tostring(body.sei.lastResult):match("^cant_reach"), "cant_reach", "no way")
+end)
+
+--- `n` spiders biting her, the player `away` across water: when she is brought
+--- over (seconds, or nil within a minute), and how often each node had the body.
+local function shore(n, away)
+    S.Reset()
+    FindWalkableOffset = function() return Vector3(4, 0, 0) end
+    local brain, body, mob = scene({ mob = "spider", speed = 3, away = away })
+    more(body, "spider", n - 1)
+    local p, seen = body.sei.follow, {}
+    p.Transform.GetRotation = function() return 0 end
+    p.GetPosition = function() return setmetatable({}, { __add = function(_, b) return Vector3(b.x, 0, away + b.z) end }) end
+    body.Transform.SetPosition = function(_, x, _, z) body.x, body.z = x, z end
+    body.sg.GoToState = function() end
+    for i = 1, 120 do
+        hit(body, mob)
+        body.tick()
+        local node = S.Decide(brain)
+        seen[node] = (seen[node] or 0) + 1
+        for _, e in ipairs(S.posted) do
+            if e.kind == "caughtup" then return i / 2, seen end
+        end
+        S.now = S.now + 0.5
+    end
+    return nil, seen
+end
+
+S.it("water between her and the player: a slow monster does not keep her there", function()
+    for _, n in ipairs({ 1, 3 }) do
+        local t = shore(n, 40)
+        S.eq(t ~= nil and t <= 12, true, n .. " spiders, caught up")
+    end
+    -- Too near for the catch-up: she fights instead of pushing at the shore.
+    local _, seen = shore(1, 20)
+    S.eq((seen.Attack or 0) > 60, true, "20 away, fights")
+end)
+
+S.it("toward a ghost or a player on a boat she does not break off a spider fight", function()
+    for _, what in ipairs({ "ghost", "boat" }) do
+        S.Reset()
+        local brain, body, mob = scene({ mob = "spider", speed = 3, away = 25 })
+        if what == "ghost" then body.sei.follow.tags.playerghost = true
+        else body.sei.follow.GetCurrentPlatform = function() return {} end end
+        hit(body, mob)
+        body.tick()
+        S.eq(S.Decide(brain), "Attack", what)
+    end
+end)
+
+S.it("told to wait, she fights one hound where she is, and goes to the player from more", function()
+    local function node(n)
+        S.Reset()
+        local brain, body, mob = scene({ away = 30 })
+        body.sei.ally, body.sei.follow = body.sei.follow, nil
+        more(body, "hound", n - 1)
+        hit(body, mob)
+        body.tick()
+        return S.Decide(brain)
+    end
+    S.eq(node(1), "Attack", "one")
+    S.eq(node(2), "FightNearPlayer", "two")
+    S.eq(node(3), "FleeToPlayer", "three")
 end)
 
 S.it("hounds on another player do not count, nor does a shadow creature", function()

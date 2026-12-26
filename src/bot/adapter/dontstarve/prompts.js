@@ -172,7 +172,11 @@ export const LOOP_END_TEXT = '\n\nLOOP END. You finished a step. CHECK YOUR HEAR
 export const ATTACKED_ADDENDUM_MOB = 'Interrupted: {label} hit you ({hp}). TELL THE PLAYER: one short in-character line naming what is on you, right now, in this same turn. They cannot see your health and may not be looking at you; a fight you go quiet through is a fight they never knew happened. Then decide: your reflexes are already hitting back if you can, but you do NOT have to take this fight. If you are low, outnumbered, or it is night, call flee() and goTo the player or a fire, and ask for help if you want it.'
 // Helper 0.3.8: flee runs to the player itself, so no goTo on top of it.
 export const ATTACKED_ADDENDUM_MOB_KEEPUP = 'Interrupted: {label} hit you ({hp}). TELL THE PLAYER: one short in-character line naming what is on you, right now, in this same turn. They cannot see your health and may not be looking at you; a fight you go quiet through is a fight they never knew happened. Then decide: your reflexes are already hitting back if you can, but you do NOT have to take this fight. If you are low, outnumbered, or it is night, call flee() (your body runs to the player when they are close) and ask for help if you want it.{facts}'
+/** Helper 0.3.9+: what her body does about it by itself (seibrain FightBack). */
+export const ATTACKED_ADDENDUM_MOB_STAND = ATTACKED_ADDENDUM_MOB_KEEPUP.replace('your reflexes are already hitting back if you can, but', 'your body hits back on its own, or runs to the player when there are too many of them, but')
 export const FACT_FASTER = ' The {label} runs as fast as you or faster, so running away does not shake it; it keeps after you and bites while you run. Standing your ground or getting to the player is what ends it.'
+/** The same with three or more on her, or on the run already: no stand. */
+export const FACT_FASTER_RUN = ' The {label} runs as fast as you or faster, so running away does not shake it; it keeps after you and bites while you run. Getting to the player is what ends it.'
 export const FACT_AXE_MAKINGS = ' You hold no weapon, but you carry a twig and a flint: craft(axe) makes an axe right away, even mid-fight, and your body fights with it.'
 export const ATTACKED_ADDENDUM_PLAYER = 'Interrupted: {label} hit you. You will not hit back (you never attack players). Respond in character: ask what that was for, or laugh it off, and get some distance if it continues.'
 // Helper 0.3.8: the body runs to the player instead of away (T767; a goTo
@@ -276,9 +280,9 @@ function droppedText(d, at) {
 }
 
 /** T767: the fight facts after a hit or a retreat (fsmWires: faster, weapon). */
-function fightFacts(data, label) {
+function fightFacts(data, label, run = Number(data?.onHer) > 2) {
   let out = ''
-  if (data?.faster === true) out += fill(FACT_FASTER, { label })
+  if (data?.faster === true) out += fill(run ? FACT_FASTER_RUN : FACT_FASTER, { label })
   // Only the makings, never a bare "no weapon": that line tipped spider
   // fights she wins with her fists into flee() (T767 fix run 2: 1 kill in 4
   // against 5/6 in the nightly).
@@ -319,8 +323,8 @@ function movedAddendum(data) {
  * The adapter's eventAddendum: the ONLY source of DST event prose.
  * @param {string} event
  * @param {any} data
- * @param {{ hasCaps?: boolean, keepUp?: boolean }} [opts]  hasCaps: the helper runs mod 0.3.0+;
- *   keepUp: 0.3.8+ (flee runs to the player, hits carry fight facts)
+ * @param {{ hasCaps?: boolean, keepUp?: boolean, stand?: boolean }} [opts]  hasCaps: the helper runs mod 0.3.0+;
+ *   keepUp: 0.3.8+ (flee runs to the player, hits carry fight facts); stand: 0.3.9+
  */
 export function eventAddendum(event, data, opts = {}) {
   const caps = opts?.hasCaps === true
@@ -361,7 +365,7 @@ export function eventAddendum(event, data, opts = {}) {
       if (data?.survivalKind === 'hostrevived') return fill(HOST_REVIVED_ADDENDUM, { player: data?.player || 'the player' })
       if (opts?.keepUp === true && typeof data?.retreatTo === 'string' && data.retreatTo) {
         if (data.stand === true) return fill(SURVIVAL_STAND, { label, to: data.retreatTo, facts: fightFacts({ ...data, faster: false }, label) })
-        return fill(SURVIVAL_RETREAT_TO, { label, to: data.retreatTo, facts: fightFacts(data, label) })
+        return fill(SURVIVAL_RETREAT_TO, { label, to: data.retreatTo, facts: fightFacts(data, label, opts.stand === true) })
       }
       return fill(SURVIVAL_RETREAT, { label })
     }
@@ -372,7 +376,7 @@ export function eventAddendum(event, data, opts = {}) {
       const up = data?.caves === true && short ? `${fill(CAVES_GO_UP, { player: 'the player' })} ` : ''
       return fill(DARK_HIT_ADDENDUM, { hp, need: darkHitNeed(data?.torchNeed, caps), up })
     }
-    if (opts?.keepUp === true) return fill(ATTACKED_ADDENDUM_MOB_KEEPUP, { label, hp, facts: fightFacts(data, label) })
+    if (opts?.keepUp === true) return fill(opts.stand === true ? ATTACKED_ADDENDUM_MOB_STAND : ATTACKED_ADDENDUM_MOB_KEEPUP, { label, hp, facts: fightFacts(data, label) })
     return fill(ATTACKED_ADDENDUM_MOB, { label, hp })
   }
   if (event === 'sei:enterdark') return fill(ENTER_DARK_ADDENDUM, { phase: data?.phase ?? 'night' })

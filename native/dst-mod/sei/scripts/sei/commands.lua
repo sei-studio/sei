@@ -846,6 +846,13 @@ local function quickCraft(inst, cmd)
     return true
 end
 
+--- An order to fight or to go somewhere ends a run from a pack that a bite
+--- began on its own (seibrain FightBack); while the order runs no bite starts
+--- it again.
+local function endPackRun(inst)
+    if inst.sei.fromPack then inst.sei.flee, inst.sei.fromPack = nil, nil end
+end
+
 local function dispatch(inst, cmd)
     local kind = cmd.kind
     if kind == "say" then
@@ -922,6 +929,7 @@ local function dispatch(inst, cmd)
             result(cmd.id, false, "nobody to walk to")
         else
             slot(inst, cmd)
+            endPackRun(inst)
             Reflexes.EndFight(inst)
             cmd.timeoutS = cmd.timeoutS or 30
             cmd.state.deadline = GetTime() + cmd.timeoutS
@@ -935,6 +943,7 @@ local function dispatch(inst, cmd)
             result(cmd.id, false, "will not attack a player")
         else
             slot(inst, cmd)
+            endPackRun(inst)
             cmd.timeoutS = 25
             cmd.state.deadline = GetTime() + cmd.timeoutS
             cmd.label = cmd.label or target.prefab
@@ -1177,13 +1186,23 @@ function Commands.Tick(inst)
             Commands.Finish(inst, cmd, true, "arrived (" .. Util.Round1(d) .. " away)")
             return
         end
-        if GetTime() > cmd.state.deadline then
+        -- The walk node has not had the body for a moment: a flee, the retreat
+        -- at low health or the dark has it. That is no missing path.
+        local now = GetTime()
+        local held = now - (cmd.state.walkedAt or cmd.startedAt or now) > 1
+        if held then cmd.state.heldS = (cmd.state.heldS or 0) + now - (cmd.state.tickAt or now) end
+        cmd.state.tickAt = now
+        if now > cmd.state.deadline then
             inst.components.locomotor:Stop()
+            if held or (cmd.state.heldS or 0) > (cmd.timeoutS or 30) / 3 then
+                Commands.Finish(inst, cmd, false, "not there yet: your body was busy getting out of danger, and it is still " .. Util.Round1(d) .. " away")
+                return
+            end
             Commands.Finish(inst, cmd, false, "cant_reach: still " .. Util.Round1(d) .. " away after " .. (cmd.timeoutS or 30) .. "s")
             return
         end
         local x, _, z = inst.Transform:GetWorldPosition()
-        if inst.sg ~= nil and inst.sg:HasStateTag("waking") then
+        if held or inst.sg ~= nil and inst.sg:HasStateTag("waking") then
             cmd.state.still = 0
         elseif cmd.state.lastX ~= nil and math.abs(cmd.state.lastX - x) < 0.05 and math.abs(cmd.state.lastZ - z) < 0.05 then
             cmd.state.still = (cmd.state.still or 0) + 1

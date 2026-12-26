@@ -90,6 +90,7 @@ function SeiGoTo:Visit()
         self.cmd = nil
         return
     end
+    cmd.state.walkedAt = GetTime()
     if self.cmd ~= cmd then
         self.cmd = cmd
         local loco = self.inst.components.locomotor
@@ -380,7 +381,7 @@ end
 -- walking to (or standing in) a light it found, warming at a fire. The
 -- leader catch-up waits for it (sei/leader.lua).
 local function reflexHolds(inst)
-    if shouldRunAway(inst) or fleeing(inst) then return true end
+    if shouldRunAway(inst) or (fleeing(inst) and not inst.sei.fromPack) then return true end
     if needsLight(inst) and seekLightTarget(inst) ~= nil then return true end
     if inst.IsFreezing ~= nil and inst:IsFreezing() and warmFireTarget(inst) ~= nil then return true end
     return false

@@ -112,6 +112,8 @@ export function wireLinkEvents(link, handlers, opts) {
       // T767 (helper 0.3.8): it outruns her; whether she holds a weapon or
       // carries the makings of one. Facts for the fight-or-run call.
       ...(!dark && !p.isplayer && p.faster === true ? { faster: true } : {}),
+      // helper 0.3.9: how many monsters are on her.
+      ...(!dark && !p.isplayer && typeof p.onher === 'number' ? { onHer: p.onher } : {}),
       ...(!dark && !p.isplayer ? { weapon: weaponFacts(state) } : {}),
     })
   })
