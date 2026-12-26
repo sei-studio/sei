@@ -537,12 +537,15 @@ const TURN_RETRY_DELAYS_MS = [1_500, 3_000, 6_000];
 let reconnectingCount = 0;
 /** Companions that said goodbye and are about to leave the call, with when. */
 const remoteEnds = new Map<string, number>();
-let remoteQuietSince: number | null = null;
+/** When the goodbye had played out, and when the player was last heard after it. */
+let remotePlayedAt: number | null = null;
+let remoteHeardAt = 0;
 let remoteEndTimer: number | null = null;
 /** Nobody is leaving (any more): the player went on talking, or the call ended. */
 function cancelRemoteEnds(): void {
   remoteEnds.clear();
-  remoteQuietSince = null;
+  remotePlayedAt = null;
+  remoteHeardAt = 0;
   if (remoteEndTimer !== null) window.clearInterval(remoteEndTimer);
   remoteEndTimer = null;
 }
@@ -789,6 +792,16 @@ const wait = (ms: number): Promise<void> => new Promise((r) => window.setTimeout
  * out AND this much quiet has followed it, so the player can go on talking
  * (261226, T812; it was 0.7 s, and talking did not stop it). */
 const REMOTE_END_QUIET_MS = 3000;
+/** ...and this much after a sound that turned out to be no words. */
+const REMOTE_END_AFTER_NOISE_MS = 1000;
+/** Speech that is still being transcribed counts as the player talking, for
+ * this long after they stopped: longer than the slowest pass that still
+ * delivers words (dictation.ts CLOUD_ONLY_TIMEOUT_MS plus the echo check). */
+const REMOTE_END_STT_MAX_MS = 15_000;
+/** With no words from the player by then, the goodbye ends the call whatever
+ * the mic hears: a game or a TV never leaves it a quiet moment. One whole
+ * utterance (dictation.ts MAX_UTTERANCE_MS) and its transcription fit. */
+const REMOTE_END_HELD_MAX_MS = 35_000;
 /** Audio that never reports finished counts as played out after this long. */
 const REMOTE_END_MAX_PLAY_MS = 12_000;
 const REMOTE_END_TICK_MS = 250;
@@ -1011,14 +1024,15 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
   });
 
   /** A companion said goodbye (end_call): the call, or in a group just that
-   * companion, ends after the goodbye has played and a quiet moment. The player
-   * making any sound restarts the quiet, and a player line, spoken or typed,
-   * calls the hang-up off (cancelRemoteEnds via noteCallActivity). */
+   * companion, ends after the goodbye has played and a quiet moment. Not while
+   * the player is talking or their words are being transcribed, and a player
+   * line, spoken or typed, calls the hang-up off (cancelRemoteEnds via
+   * noteCallActivity). */
   function requestRemoteEnd(characterId: string): void {
     if (!get().participants.includes(characterId) || remoteEnds.has(characterId)) return;
     remoteEnds.set(characterId, Date.now());
     if (remoteEndTimer === null) {
-      remoteQuietSince = null;
+      remoteHeardAt = Date.now(); // a line said just before this may still be transcribing
       remoteEndTimer = window.setInterval(remoteEndTick, REMOTE_END_TICK_MS);
     }
   }
@@ -1030,12 +1044,17 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     if (!remoteEnds.size) return cancelRemoteEnds();
     const asked = Math.max(...remoteEnds.values());
     const playing = (pendingTts > 0 || (queue?.speaking() ?? false)) && now - asked < REMOTE_END_MAX_PLAY_MS;
-    if (playing || s.userSpeaking) {
-      remoteQuietSince = null;
+    if (s.userSpeaking) remoteHeardAt = now;
+    if (playing) {
+      remotePlayedAt = null;
       return;
     }
-    remoteQuietSince ??= now;
-    if (now - remoteQuietSince < REMOTE_END_QUIET_MS) return;
+    remotePlayedAt ??= now;
+    const held =
+      s.userSpeaking ||
+      now - remoteHeardAt < REMOTE_END_AFTER_NOISE_MS ||
+      ((dictation?.wordsPending() ?? false) && now - remoteHeardAt < REMOTE_END_STT_MAX_MS);
+    if (now - remotePlayedAt < (held ? REMOTE_END_HELD_MAX_MS : REMOTE_END_QUIET_MS)) return;
     const leaving = [...remoteEnds.keys()];
     cancelRemoteEnds();
     for (const id of leaving) {
@@ -1745,7 +1764,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       s.userSpeaking ||
       turnCapture !== null ||
       companionTurnsInFlight > 0;
-    const busy = s.status !== 'live' || busyConversation || idleNudgeInFlight;
+    const busy = s.status !== 'live' || busyConversation || idleNudgeInFlight || remoteEnds.size > 0;
     if (busy) {
       // The conversation is doing something: restart the quiet stretch and give
       // it a fresh randomly-sampled target ("x is sampled every turn"). Real

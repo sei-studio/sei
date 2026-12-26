@@ -14,7 +14,7 @@ import { appendFileSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { ConfigSchema } from '../../src/bot/config.js'
 import { createLlmProvider } from '../../src/bot/brain/llm/index.js'
-import { playerWantsToHangUp } from '../../src/bot/brain/hangUpCheck.js'
+import { checkHangUp } from '../../src/bot/brain/hangUpCheck.js'
 
 const P = (text) => ({ who: 'player', text })
 const C = (text) => ({ who: 'companion', text })
@@ -49,11 +49,14 @@ const llm = createLlmProvider(ConfigSchema.parse({
   anthropic: { api_key: key, ...(cloud ? { model } : {}) }, ...(cloud ? {} : { llm: { provider: kind, providers: { [kind]: { api_key: key, ...(model ? { model } : {}) } } } }),
 }))
 let calls = 0; let input = 0; let output = 0; let failed = 0
+const took = []
 const ask = async ({ system, question, maxTokens }) => {
   calls++
+  const t0 = performance.now()
   try {
     const r = await llm.call({ systemBlocks: [{ type: 'text', text: system }], tools: [], messages: [{ role: 'user', content: [{ type: 'text', text: question }] }], maxTokens, timeoutMs: 30_000 })
     input += r.usage?.input_tokens ?? 0; output += r.usage?.output_tokens ?? 0
+    took.push(Math.round(performance.now() - t0))
     if (!r.text?.trim()) failed++
     return r.text
   } catch (e) { failed++; console.error(String(e?.message ?? e).slice(0, 200)); throw e }
@@ -66,10 +69,12 @@ for (const [name, set, want] of [['goodbyes that end the call', LEAVING, true], 
   let ok = 0; const wrong = []
   const jobs = Array.from({ length: reps }, () => set).flat()
   for (let i = 0; i < jobs.length; i += 6) {
-    await Promise.all(jobs.slice(i, i + 6).map(async (lines) => { if ((await playerWantsToHangUp({ lines, ask })) === want) ok++; else wrong.push(lines.at(-1).text) }))
+    await Promise.all(jobs.slice(i, i + 6).map(async (lines) => { const v = await checkHangUp({ lines, ask, timeoutMs: 30_000 }); if ((v === 'end') === want) ok++; else wrong.push(`${lines.at(-1).text} (${v})`) }))
   }
   log(`${name}: ${ok}/${jobs.length}${wrong.length ? `  wrong: ${wrong.join(' | ')}` : ''}`)
 }
+took.sort((a, b) => a - b)
+log(`answer time ms: median ${took[took.length >> 1]}, p90 ${took[Math.floor(took.length * 0.9)]}, max ${took.at(-1)} (the app waits 4000 in a game, 10000 outside)`)
 const price = { cloud: [0.1, 0.5], gemini: [0.3, 2.5], grok: [3, 15] }[kind]
 const usd = price ? (input * price[0] + output * price[1]) / 1e6 : 0
 log(`calls=${calls} empty or failed=${failed} in=${input} out=${output}${price ? ` usd=${usd.toFixed(4)}` : ''}`)

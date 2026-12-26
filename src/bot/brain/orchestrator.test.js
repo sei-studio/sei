@@ -1340,18 +1340,28 @@ describe('the in-game hang-up check', () => {
 
   it.each([
     ['STAY', [{ text: 'STAY', toolUses: [] }, DONE], {}],
-    ['no answer', [{ text: '', toolUses: [] }, DONE], {}],
     ['nothing the player said on this call', [DONE], { record: false }],
   ])('%s keeps the call open and the farewell unsaid', async (_n, script, opts) => {
     const r = await turn(script, opts)
     expect(r.onCallEndRequested).not.toHaveBeenCalled()
-    expect(r.onHangUpDeclined).toHaveBeenCalledTimes(1)
+    expect(r.onHangUpDeclined).toHaveBeenCalledWith({ unanswered: false })
     expect(r.spoken.join(' ')).not.toContain('bye then')
+    expect(JSON.stringify(r.calls.at(-1).messages)).toContain('has not said they want it to end. Carry on')
   })
 
-  it('a failed check keeps the call open', async () => {
-    const r = await turn([() => { throw Object.assign(new Error('nope'), { status: 400 }) }, DONE])
+  it.each([
+    ['no answer', { text: '', toolUses: [] }],
+    ['a failed check', () => { throw Object.assign(new Error('nope'), { status: 400 }) }],
+  ])('%s leaves the call open, and the player still hears the farewell', async (_n, check) => {
+    const r = await turn([check, DONE], { line: 'night sui' })
     expect(r.onCallEndRequested).not.toHaveBeenCalled()
-    expect(r.onHangUpDeclined).toHaveBeenCalledTimes(1)
+    expect(r.onHangUpDeclined).toHaveBeenCalledWith({ unanswered: true })
+    expect(r.spoken).toEqual(['okay, bye then'])
+  })
+
+  it('a second end_call() about the same line is not asked about again', async () => {
+    const r = await turn([{ text: 'STAY', toolUses: [] }, { ...FAREWELL, toolUses: [{ ...FAREWELL.toolUses[0], id: 'e2' }] }, DONE])
+    expect(r.calls.filter((c) => c.tools.length === 0)).toHaveLength(1)
+    expect(r.onCallEndRequested).not.toHaveBeenCalled()
   })
 })

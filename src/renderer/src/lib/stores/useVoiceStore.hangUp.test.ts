@@ -1,13 +1,15 @@
 /**
  * The companion's goodbye through the REAL useVoiceStore (261226, T812): the
  * call stays open until the goodbye has played and 3 s of quiet have followed,
- * and a player who goes on talking or typing keeps it. Mic, recognition, audio
+ * not while the player is talking or being transcribed, and a player who goes
+ * on talking or typing keeps it. Mic, recognition, audio
  * queue and call sounds are stubbed.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   playing: false,
+  wordsPending: false,
   ended: null as null | ((p: { characterId: string }) => void),
   dictation: null as null | { onSpeechActive?: (active: boolean) => void; onUtterance?: (text: string) => void },
 }));
@@ -39,7 +41,7 @@ vi.mock('../voice/dictation', async (importOriginal) => ({
   createDictation: async (opts: NonNullable<typeof h.dictation> & { onMicReady?: () => void }) => {
     h.dictation = opts;
     opts.onMicReady?.();
-    return anything();
+    return new Proxy({}, { get: (_t, k) => (k === 'then' ? undefined : k === 'wordsPending' ? () => h.wordsPending : anything()) });
   },
 }));
 
@@ -51,6 +53,7 @@ beforeEach(() => {
   vi.resetModules();
   vi.useFakeTimers({ now: DIAL_WALL, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
   h.playing = false;
+  h.wordsPending = false;
   callState = vi.fn(async () => {});
   const sei = new Proxy(
     {
@@ -119,23 +122,75 @@ describe('a companion goodbye (T812)', () => {
     await vi.advanceTimersByTimeAsync(6000);
     expect(ended()).toBeUndefined();
     h.dictation?.onSpeechActive?.(false);
-    await vi.advanceTimersByTimeAsync(1500);
+    await vi.advanceTimersByTimeAsync(500);
     h.dictation?.onUtterance?.('oh wait, one more thing');
     await vi.advanceTimersByTimeAsync(8000);
     expect(ended()).toBeUndefined();
     expect(store.getState().status).toBe('live');
   });
 
-  it('a noise that was no words only restarts the quiet', async () => {
-    await liveCall();
+  it('speech that is still being transcribed counts as the player talking', async () => {
+    const store = await liveCall();
     h.ended?.({ characterId: 'sui' });
     await vi.advanceTimersByTimeAsync(2000);
     h.dictation?.onSpeechActive?.(true);
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(1000);
+    h.wordsPending = true;
     h.dictation?.onSpeechActive?.(false);
-    await vi.advanceTimersByTimeAsync(2500);
+    await vi.advanceTimersByTimeAsync(8000); // a slow recognizer
     expect(ended()).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(1200);
+    h.dictation?.onUtterance?.('oh wait, one more thing');
+    h.wordsPending = false;
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(ended()).toBeUndefined();
+    expect(store.getState().status).toBe('live');
+  });
+
+  it('counts a line that was already being transcribed when she hung up', async () => {
+    await liveCall();
+    h.wordsPending = true;
+    h.ended?.({ characterId: 'sui' });
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(ended()).toBeUndefined();
+    h.wordsPending = false; // no words after all
+    await vi.advanceTimersByTimeAsync(500);
+    expect(ended()).toMatchObject({ reason: 'companion_hangup' });
+  });
+
+  it('a transcription that never comes back does not hold the call', async () => {
+    await liveCall();
+    h.ended?.({ characterId: 'sui' });
+    await vi.advanceTimersByTimeAsync(1000);
+    h.dictation?.onSpeechActive?.(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    h.wordsPending = true;
+    h.dictation?.onSpeechActive?.(false);
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(ended()).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(ended()).toMatchObject({ reason: 'companion_hangup' });
+  });
+
+  it('nor does a game or a TV that never leaves the mic quiet', async () => {
+    await liveCall();
+    h.ended?.({ characterId: 'sui' });
+    h.dictation?.onSpeechActive?.(true);
+    await vi.advanceTimersByTimeAsync(34_000);
+    expect(ended()).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(ended()).toMatchObject({ reason: 'companion_hangup' });
+  });
+
+  it('a noise that was no words holds it for a moment only', async () => {
+    await liveCall();
+    h.ended?.({ characterId: 'sui' });
+    await vi.advanceTimersByTimeAsync(2500);
+    h.dictation?.onSpeechActive?.(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    h.dictation?.onSpeechActive?.(false);
+    await vi.advanceTimersByTimeAsync(700);
+    expect(ended()).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(700);
     expect(ended()).toMatchObject({ reason: 'companion_hangup' });
   });
 

@@ -644,7 +644,7 @@ describe('silence-by-convention + idle nudge (260707)', () => {
     expect(result).toEqual({ messages: [expect.objectContaining({ text: 'still here, take your time' })] });
     expect(createSpy).toHaveBeenCalledTimes(1); // no tool loop on a nudge
     expect(consumeGoodbye(CHAR, 'call')).toEqual({ companionEnded: false, nextStepHook: false });
-    expect(takeHangUpProps(CHAR)).toEqual({ hangup_declined: 1, hangup_resumed: 0 });
+    expect(takeHangUpProps(CHAR)).toEqual({ hangup_declined: 1, hangup_unanswered: 0, hangup_resumed: 0 });
   });
 });
 
@@ -678,19 +678,57 @@ describe('the hang-up check on a call turn', () => {
     expect(consumeGoodbye(CHAR, 'call').companionEnded).toBe(true);
   });
 
+  it('a goodbye said too soon is taken back in the same turn', async () => {
+    // The streamed path, as on a real call: the goodbye has been heard by now.
+    const spoken = (text: string, end = false) => ({
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'content_block_delta', delta: { type: 'text_delta', text } };
+      },
+      finalMessage: async () => ({ ...goodbyeTurn(text), ...(end ? {} : { content: [{ type: 'text', text }] }), usage: {} }),
+    });
+    streamSpy.mockReturnValueOnce(spoken('okay, bye then.', true)).mockReturnValueOnce(spoken('wait, no. demons, right.'));
+    createSpy.mockResolvedValueOnce({ content: [{ type: 'text', text: 'STAY' }] });
+    const heard: string[] = [];
+    const r = await sendChatMessage(
+      { characterId: CHAR, text: 'do you think demons run the government', voiceCall: true, voicePeers: [] },
+      { ...deps(), emitReply: (_id, m) => { heard.push(m.text); } },
+    );
+    expect(r.endCall).not.toBe(true);
+    expect(heard.join(' ')).toBe('okay, bye then. wait, no. demons, right.');
+    expect(JSON.stringify((streamSpy.mock.calls[1][0] as Req).messages)).toContain('take it back in a few words');
+    expect(consumeGoodbye(CHAR, 'call').companionEnded).toBe(false);
+    expect(takeHangUpProps(CHAR)).toEqual({ hangup_declined: 1, hangup_unanswered: 0, hangup_resumed: 0 });
+  });
+
+  it('is asked once a turn: a second end_call() neither asks again nor adds a line', async () => {
+    createSpy
+      .mockResolvedValueOnce(goodbyeTurn('okay, bye then.'))
+      .mockResolvedValueOnce({ content: [{ type: 'text', text: 'STAY' }] })
+      .mockResolvedValueOnce(goodbyeTurn('fine, bye.'));
+    const r = await say('do you think demons run the government');
+    expect(r.endCall).not.toBe(true);
+    expect(createSpy).toHaveBeenCalledTimes(3);
+    expect(takeHangUpProps(CHAR).hangup_declined).toBe(1);
+  });
+
   it.each([
-    ['says the player is still talking', () => Promise.resolve({ content: [{ type: 'text', text: 'STAY' }] })],
     ['answers nothing', () => Promise.resolve({ content: [] })],
     ['answers something else', () => Promise.resolve({ content: [{ type: 'text', text: 'It could END or STAY.' }] })],
     ['fails', () => Promise.reject(Object.assign(new Error('bad request'), { status: 400 }))],
-  ])('keeps the call open when the check %s', async (_name, answer) => {
-    createSpy.mockResolvedValueOnce(goodbyeTurn('you should talk to someone.')).mockImplementationOnce(answer);
-    const r = await say('do you think demons run the government');
+  ])('the goodbye stands and the call stays open when the check %s', async (_name, answer) => {
+    createSpy.mockResolvedValueOnce(goodbyeTurn()).mockImplementationOnce(answer);
+    const r = await say('ok good night');
     expect(r.endCall).not.toBe(true);
-    expect(r.replies.map((m) => m.text)).toEqual(['you should talk to someone.']);
-    expect(createSpy).toHaveBeenCalledTimes(2); // she has spoken, so no second answer
+    expect(r.replies.map((m) => m.text)).toEqual(['okay, night!']);
+    expect(createSpy).toHaveBeenCalledTimes(2); // nothing after a goodbye
     expect(consumeGoodbye(CHAR, 'call').companionEnded).toBe(false);
-    expect(takeHangUpProps(CHAR)).toEqual({ hangup_declined: 1, hangup_resumed: 0 });
+    // And no quiet-call line until the player speaks again.
+    expect(await sendVoiceIdleTurn(CHAR, 40, [])).toEqual({ messages: [] });
+    expect(createSpy).toHaveBeenCalledTimes(2);
+    createSpy.mockResolvedValue({ content: [{ type: 'text', text: 'hm?' }] });
+    await say('actually');
+    expect((await sendVoiceIdleTurn(CHAR, 40, [])).messages).toHaveLength(1);
+    expect(takeHangUpProps(CHAR)).toEqual({ hangup_declined: 0, hangup_unanswered: 1, hangup_resumed: 0 });
   });
 
   it('a declined hang-up with nothing said yet goes on to answer the player', async () => {
@@ -710,7 +748,7 @@ describe('the hang-up check on a call turn', () => {
     createSpy.mockResolvedValueOnce({ content: [{ type: 'text', text: 'sure, what is it' }] });
     await say('oh wait, one more thing');
     expect(consumeGoodbye(CHAR, 'call').companionEnded).toBe(false);
-    expect(takeHangUpProps(CHAR)).toEqual({ hangup_declined: 0, hangup_resumed: 1 });
+    expect(takeHangUpProps(CHAR)).toEqual({ hangup_declined: 0, hangup_unanswered: 0, hangup_resumed: 1 });
   });
 });
 

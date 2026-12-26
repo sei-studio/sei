@@ -54,6 +54,9 @@ export interface Dictation {
   armBargeGrace(): void;
   /** True once the mic level shows live speech (drives the UI level dot). */
   speechActive(): boolean;
+  /** 261226 (T812): speech was heard and what it says is not known yet: still
+   *  being spoken, transcribed, held for a continuation or echo-checked. */
+  wordsPending(): boolean;
   /** 261127: Settings > Microphone sensitivity changed mid-call
    *  (micGateScale): applies from the next frame. */
   setGateScale(scale: number): void;
@@ -849,6 +852,8 @@ export async function createDictation(opts: {
   /** Delivery registry for ARBITRATED results, keyed by the id postTranscribe
    * returns — deleting an id (cancelEager) drops the eventual result. */
   const inflight = new Map<number, (text: string, trace?: SttTrace) => void>();
+  /** Finished transcripts waiting for the echo gate's answer (wordsPending). */
+  let echoChecks = 0;
   /** Resolvers for raw local-worker passes (internal to the arbiter path). */
   const localWaiters = new Map<number, (text: string) => void>();
 
@@ -1371,10 +1376,13 @@ export async function createDictation(opts: {
     // A barge still open is judged as one (two-token minimum for her own
     // words, not three): its text decides whether her line is destroyed.
     const purpose = barge ? 'barge' : 'utterance';
-    void Promise.resolve(check({ text, t0, t1, envelope: env, purpose })).then(
-      finish,
-      () => finish(false),
-    );
+    echoChecks++;
+    void Promise.resolve(check({ text, t0, t1, envelope: env, purpose }))
+      .catch(() => false)
+      .then((echo) => {
+        echoChecks--;
+        finish(echo);
+      });
   }
 
   function flushUtterance(): void {
@@ -2068,6 +2076,7 @@ export async function createDictation(opts: {
       if (inSpeech && !suspect) flushUtterance();
     },
     speechActive: () => inSpeech,
+    wordsPending: () => inSpeech || inflight.size > 0 || holdTimers.size > 0 || echoChecks > 0,
     setGateScale(scale) {
       gateScale = clampGateScale(scale);
     },

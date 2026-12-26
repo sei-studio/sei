@@ -9,6 +9,8 @@ import {
   goodbyeGame,
   goodbyePlanPlace,
   noteHangUpDeclined,
+  noteHangUpUnanswered,
+  goodbyeStands,
   notePlayerStillOnCall,
   takeHangUpProps,
 } from './sessionGoodbye';
@@ -85,9 +87,20 @@ describe('hang-ups that did not end the call (T812)', () => {
     notePlayerStillOnCall('sui');
     notePlayerStillOnCall('sui'); // an ordinary line: nothing pending
     expect(consumeGoodbye('sui', 'call', 1).companionEnded).toBe(false);
-    expect(takeHangUpProps('marv')).toEqual({ hangup_declined: 0, hangup_resumed: 0 });
-    expect(takeHangUpProps('sui')).toEqual({ hangup_declined: 2, hangup_resumed: 1 });
-    expect(takeHangUpProps('sui')).toEqual({ hangup_declined: 0, hangup_resumed: 0 });
+    expect(takeHangUpProps('marv')).toEqual({ hangup_declined: 0, hangup_unanswered: 0, hangup_resumed: 0 });
+    expect(takeHangUpProps('sui')).toEqual({ hangup_declined: 2, hangup_unanswered: 0, hangup_resumed: 1 });
+    expect(takeHangUpProps('sui')).toEqual({ hangup_declined: 0, hangup_unanswered: 0, hangup_resumed: 0 });
+  });
+
+  it('a goodbye nobody could check stands until the player speaks or the call ends', () => {
+    noteHangUpUnanswered('sui');
+    expect(goodbyeStands('sui')).toBe(true);
+    expect(goodbyeStands('marv')).toBe(false);
+    notePlayerStillOnCall('sui');
+    expect(goodbyeStands('sui')).toBe(false);
+    noteHangUpUnanswered('sui');
+    expect(takeHangUpProps('sui')).toEqual({ hangup_declined: 0, hangup_unanswered: 2, hangup_resumed: 0 });
+    expect(goodbyeStands('sui')).toBe(false);
   });
 
   it('leaves a goodbye from a game alone', () => {

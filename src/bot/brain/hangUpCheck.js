@@ -7,13 +7,17 @@
 // the same model without the character, the memory or the companion's goodbye:
 // does the player want the call to end now? Only a clear END ends the call.
 // No answer, an error or anything unclear leaves it open: an open call the
-// player can close with one click is the cheaper mistake.
+// player can close with one click is the cheaper mistake. That case is told
+// apart from STAY, because she was probably right to say goodbye: the goodbye
+// is still heard, and she adds nothing after it.
 //
 // The model reads the player's words, so no phrase list is needed and every
 // language works. Asked only when end_call() is used, so a normal turn costs
 // nothing extra.
 //
 // Import-free on purpose: the bot (raw ESM) and main (bundled TS) both use it.
+
+/** @typedef {'end' | 'stay' | 'unanswered'} HangUpVerdict */
 
 /** Lines of the conversation the check reads. */
 export const HANG_UP_CONTEXT_LINES = 6
@@ -24,6 +28,16 @@ const LINE_MAX_CHARS = 400
  * budget, and one that runs out answers nothing, which keeps the call open.
  */
 export const HANG_UP_MAX_TOKENS = 1024
+
+/**
+ * How long the answer may take. The cloud model takes about half a second.
+ * A deadline of its own, since providers raise a caller's timeout to a floor
+ * (DeepSeek 60 s, Ollama 120 s) and the Anthropic SDK retries. In a game the
+ * farewell waits for the answer, so it is short. In the app the goodbye has
+ * been spoken by then, and only the closing of the call waits.
+ */
+export const HANG_UP_TIMEOUT_MS = 4000
+export const HANG_UP_TIMEOUT_APP_MS = 10_000
 
 export const HANG_UP_SYSTEM =
   'A player is on a voice call with a companion character. You read the last lines of the call and decide one thing: does the player want this call to end now?\n\n' +
@@ -50,32 +64,63 @@ export function hangUpQuestion(lines) {
   )
 }
 
-/** Only a plain END counts. */
-export function saysEnd(answer) {
+/**
+ * Reads the one-word answer; anything that is not plainly one of the two is 'unanswered'.
+ * @returns {HangUpVerdict}
+ */
+export function readVerdict(answer) {
   const words = String(answer ?? '').toUpperCase().match(/[A-Z]+/g) ?? []
-  return words.includes('END') && !words.includes('STAY')
+  const end = words.includes('END')
+  const stay = words.includes('STAY')
+  if (end === stay) return 'unanswered'
+  return end ? 'end' : 'stay'
 }
 
 /**
- * May this end_call() end the call?
+ * What should this end_call() do?
+ *   end         the player is leaving: end the call
+ *   stay        the player is still talking: the call goes on, and so does she
+ *   unanswered  no usable answer in time: the goodbye stands, the call stays open
  * @param {object} args
  * @param {Array<{ who: 'player' | 'companion', text: string }>} args.lines
  *   The call so far, oldest first, up to and including the player's latest line
  *   and without what the companion says this turn.
- * @param {(q: { system: string, question: string, maxTokens: number }) => Promise<string>} args.ask
+ * @param {(q: { system: string, question: string, maxTokens: number, signal: AbortSignal }) => Promise<string>} args.ask
  *   One plain model call; resolves to its text.
- * @returns {Promise<boolean>}
+ * @param {AbortSignal} [args.signal] The turn's own signal.
+ * @param {number} [args.timeoutMs]
+ * @returns {Promise<HangUpVerdict>}
  */
-export async function playerWantsToHangUp({ lines, ask }) {
+export async function checkHangUp({ lines, ask, signal, timeoutMs = HANG_UP_TIMEOUT_MS }) {
   const question = hangUpQuestion(lines)
-  if (!question) return false
+  if (!question) return 'stay'
+  const own = new AbortController()
+  const stop = () => own.abort()
+  let timer
   try {
-    return saysEnd(await ask({ system: HANG_UP_SYSTEM, question, maxTokens: HANG_UP_MAX_TOKENS }))
+    if (signal?.aborted) return 'unanswered'
+    signal?.addEventListener('abort', stop, { once: true })
+    const late = new Promise((resolve) => {
+      timer = setTimeout(() => { resolve(null); stop() }, timeoutMs)
+      own.signal.addEventListener('abort', () => resolve(null), { once: true })
+    })
+    const asked = ask({ system: HANG_UP_SYSTEM, question, maxTokens: HANG_UP_MAX_TOKENS, signal: own.signal })
+    asked.catch(() => {}) // a rejection after the deadline has no other reader
+    return readVerdict(await Promise.race([asked, late]))
   } catch {
-    return false
+    return 'unanswered'
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', stop)
   }
 }
 
-/** What the companion hears back when the call stays open. */
-export const CALL_STAYS_OPEN_NOTE =
-  'The call is still open, because the player has not said they want it to end. Carry on with what they were just talking about.'
+/** What the companion hears back when the player is still on the call. */
+export const callStaysOpenNote = ({ saidGoodbye = false } = {}) =>
+  'The call is still open, because the player has not said they want it to end. ' +
+  (saidGoodbye ? 'You said goodbye too soon, so take it back in a few words and carry on' : 'Carry on') +
+  ' with what they were just talking about.'
+
+/** And when the check gave no answer. */
+export const CALL_LEFT_OPEN_NOTE =
+  'The call is still open, and the player will hang up. If you have said goodbye there is nothing to add; if you have not, say it now.'

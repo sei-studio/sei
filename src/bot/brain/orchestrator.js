@@ -56,7 +56,7 @@ import {
   STALE_TURN_TOOL_RESULT,
   SETTLED_TURN_SAY_RESULT,
 } from './prompts.js'
-import { CALL_STAYS_OPEN_NOTE, playerWantsToHangUp } from './hangUpCheck.js'
+import { CALL_LEFT_OPEN_NOTE, HANG_UP_TIMEOUT_MS, callStaysOpenNote, checkHangUp } from './hangUpCheck.js'
 import { normalizeNextStep, nextStepMemoryLine, normalizePlayerLine, parsePlanGameField, PLAN_GAMES } from './nextStep.js'
 import { buildAnthropicTools } from './schemaBridge.js'
 import { createInflightTracker, describeArgs } from './inflight.js'
@@ -2150,6 +2150,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   // launch reply) with no race against the post-spawn {type:'voice-call'} message.
   let voiceCallActive = config?._seiVoiceCallActive === true
   let voiceCallSince = 0 // when this call opened (0 = before this bot started)
+  let hangUpAnswer = null // { line, verdict }: the last hang-up check (hangUpVerdict)
   // 260725: play/pause. True while the player has the in-app pause engaged.
   // Flipped by setGamePaused (port {type:'game-pause'} → brain.setGamePaused,
   // which ALSO holds the FSM queue so no further game events dispatch). While
@@ -4512,29 +4513,34 @@ function maybeWarnByteCap(loop, warned) {
     logger.debug?.(`[sei/orch] terminateLoop loop=${loop.id} reason=${reason}`)
   }
 
-  // 261226 (T812): may end_call() end the call? Reads the call up to the
+  // 261226 (T812): what should this end_call() do? Reads the call up to the
   // player's latest line (hangUpCheck.js), so an idle turn can only end it
-  // when the last thing the player said was a goodbye.
-  async function hangUpAllowed(signal) {
+  // when the last thing the player said was a goodbye. One question per player
+  // line: a second end_call() about the same line gets the same answer.
+  async function hangUpVerdict(signal) {
     const { playerLines, selfLines } = convoMemory.recentChat._internal
     const heard = playerLines.filter((l) => !l.companion && l.at >= voiceCallSince)
     const last = heard.at(-1)
-    if (!last) return false
+    if (!last) return 'stay'
+    if (hangUpAnswer?.line === last) return hangUpAnswer.verdict
     const lines = [
       ...heard.map((l) => ({ at: l.at, who: 'player', text: l.text })),
       ...selfLines.filter((l) => l.at >= voiceCallSince && l.at < last.at).map((l) => ({ at: l.at, who: 'companion', text: l.text })),
     ].sort((a, b) => a.at - b.at)
-    return playerWantsToHangUp({
+    const verdict = await checkHangUp({
       lines,
-      ask: async ({ system, question, maxTokens }) => (await anthropic.call({
+      signal,
+      ask: async ({ system, question, maxTokens, signal: own }) => (await anthropic.call({
         systemBlocks: [{ type: 'text', text: system }],
         tools: [],
         messages: [{ role: 'user', content: [{ type: 'text', text: question }] }],
         maxTokens,
-        signal,
-        timeoutMs: config.anthropic.timeout_ms,
+        signal: own,
+        timeoutMs: HANG_UP_TIMEOUT_MS,
       })).text,
     })
+    if (!signal?.aborted) hangUpAnswer = { line: last, verdict }
+    return verdict
   }
 
   // 261008: a goodbye tool's optional next_time hook (retention fix 2(c)).
@@ -4696,17 +4702,27 @@ function maybeWarnByteCap(loop, warned) {
         return { result: { type: 'tool_result', tool_use_id: use.id, content: 'no voice call is open — nothing to hang up', is_error: true }, terminate: false }
       }
       // 261226 (T812): she does not decide alone that the call is over. Checked
-      // before the farewell is spoken, so a declined one is never heard.
-      if (!(await hangUpAllowed(loop?.abortController?.signal))) {
+      // before the farewell is spoken, so one that comes too soon is not heard.
+      const verdict = await hangUpVerdict(loop?.abortController?.signal)
+      if (loop?.abortController?.signal?.aborted) {
+        // The player spoke (or the loop ended) while the check ran.
+        return { result: { type: 'tool_result', tool_use_id: use.id, content: 'interrupted, the call is still open', is_error: false }, terminate: false }
+      }
+      if (verdict === 'stay') {
         lastActionResult = 'end_call: the player is still on the call'
-        try { onHangUpDeclined?.() } catch {}
-        return { result: { type: 'tool_result', tool_use_id: use.id, content: CALL_STAYS_OPEN_NOTE, is_error: false }, terminate: false }
+        try { onHangUpDeclined?.({ unanswered: false }) } catch {}
+        return { result: { type: 'tool_result', tool_use_id: use.id, content: callStaysOpenNote({ saidGoodbye: loop?._saySpokenThisIteration === true }), is_error: false }, terminate: false }
       }
       const farewell = String(use.input?.farewell ?? '').trim()
       // Only speak the farewell if the model didn't already say() a goodbye in
       // this same response — otherwise the two lines double up (260706).
       if (farewell && !loop._saySpokenThisIteration) {
         try { _emitSayLine(loop, farewell) } catch {}
+      }
+      if (verdict === 'unanswered') {
+        lastActionResult = 'end_call: said goodbye, the call is still open'
+        try { onHangUpDeclined?.({ unanswered: true }) } catch {}
+        return { result: { type: 'tool_result', tool_use_id: use.id, content: CALL_LEFT_OPEN_NOTE, is_error: false }, terminate: false }
       }
       lastActionResult = 'ended call'
       const next = await saveNextStep(use.input?.next_time, use.input?.next_time_for_player, use.input?.next_time_game, { call: true })

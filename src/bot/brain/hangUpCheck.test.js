@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { HANG_UP_CONTEXT_LINES, hangUpQuestion, playerWantsToHangUp, saysEnd } from './hangUpCheck.js'
+import { HANG_UP_CONTEXT_LINES, HANG_UP_TIMEOUT_MS, callStaysOpenNote, checkHangUp, hangUpQuestion, readVerdict } from './hangUpCheck.js'
 
 const player = (text) => ({ who: 'player', text })
 const companion = (text) => ({ who: 'companion', text })
@@ -19,16 +19,40 @@ describe('hangUpCheck (T812)', () => {
     expect(hangUpQuestion([player('  ')])).toBeNull()
   })
 
-  it('only a plain END counts', () => {
-    for (const yes of ['END', 'end', ' END.\n', '**END**']) expect(saysEnd(yes), yes).toBe(true)
-    for (const no of ['STAY', '', null, undefined, 'END or STAY', 'weekend', 'they will be back']) expect(saysEnd(no), String(no)).toBe(false)
+  it('reads one plain word; anything else is no answer', () => {
+    for (const yes of ['END', 'end', ' END.\n', '**END**']) expect(readVerdict(yes), yes).toBe('end')
+    for (const no of ['STAY', 'stay.', '**STAY**']) expect(readVerdict(no), no).toBe('stay')
+    for (const odd of ['', null, undefined, 'END or STAY', 'weekend', 'they will be back']) expect(readVerdict(odd), String(odd)).toBe('unanswered')
   })
 
-  it('stays open without asking when there is nothing to judge, and when asking fails', async () => {
+  it('stays without asking when the player said nothing', async () => {
     const ask = vi.fn(async () => 'END')
-    expect(await playerWantsToHangUp({ lines: [companion('bye')], ask })).toBe(false)
+    expect(await checkHangUp({ lines: [companion('bye')], ask })).toBe('stay')
     expect(ask).not.toHaveBeenCalled()
-    expect(await playerWantsToHangUp({ lines: [player('bye')], ask })).toBe(true)
-    expect(await playerWantsToHangUp({ lines: [player('bye')], ask: async () => { throw new Error('offline') } })).toBe(false)
+    expect(await checkHangUp({ lines: [player('bye')], ask })).toBe('end')
+  })
+
+  it('a failed, late or cancelled question is no answer, and the call behind it is stopped', async () => {
+    expect(await checkHangUp({ lines: [player('bye')], ask: async () => { throw new Error('offline') } })).toBe('unanswered')
+    vi.useFakeTimers()
+    try {
+      let seen
+      const never = ({ signal }) => { seen = signal; return new Promise(() => {}) }
+      const late = checkHangUp({ lines: [player('bye')], ask: never })
+      await vi.advanceTimersByTimeAsync(HANG_UP_TIMEOUT_MS)
+      expect(await late).toBe('unanswered')
+      expect(seen.aborted).toBe(true)
+      const turn = new AbortController()
+      const cancelled = checkHangUp({ lines: [player('bye')], ask: never, signal: turn.signal })
+      turn.abort()
+      expect(await cancelled).toBe('unanswered')
+      expect(seen.aborted).toBe(true)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('only a goodbye that was heard is taken back', () => {
+    expect(callStaysOpenNote({ saidGoodbye: true })).toContain('take it back')
+    expect(callStaysOpenNote()).not.toContain('goodbye')
   })
 })

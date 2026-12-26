@@ -103,12 +103,13 @@ async function rig(): Promise<{
   answerStt: (pass: CloudPass) => void;
   answerGate: (echo: boolean) => void;
   passes: number;
+  pending: () => boolean;
   heard: Array<{ text: string; span?: Span }>;
 }> {
   const sttWaiters: Array<(p: CloudPass) => void> = [];
   const gateWaiters: Array<(echo: boolean) => void> = [];
   const r = { passes: 0, heard: [] } as unknown as Awaited<ReturnType<typeof rig>>;
-  await createDictation({
+  const d = await createDictation({
     localModel: 'none',
     cloudTranscribe: () => {
       r.passes += 1;
@@ -131,6 +132,7 @@ async function rig(): Promise<{
   r.talk = (frames) => {
     for (let i = 0; i < frames; i += 1) r.feed(vowel(FRAME, 0.05, i * FRAME));
   };
+  r.pending = () => d.wordsPending();
   r.answerStt = (pass) => sttWaiters.shift()?.(pass);
   r.answerGate = (echo) => gateWaiters.shift()?.(echo);
   return r;
@@ -196,5 +198,39 @@ describe('end-of-speech split through dictation (261218)', () => {
     expect(phases.endpoint_wait_ms).toBe(256);
     expect(phases.stt_wait_ms).toBe(0);
     expect(SPEECH_SUM_KEYS.reduce((n, k) => n + (phases[k] ?? 0), 0)).toBe(dispatchAt - span.speechEnd!);
+  });
+});
+
+// 261226 (T812): a companion's goodbye does not end the call meanwhile.
+describe('words still on their way', () => {
+  it('counts speech from its first frame until its words are delivered', async () => {
+    const r = await rig();
+    r.quiet(20);
+    expect(r.pending()).toBe(false);
+    r.talk(8);
+    expect(r.pending()).toBe(true);
+    r.quiet(8); // the utterance has closed
+    await settle();
+    expect(r.pending()).toBe(true); // transcribing
+    r.answerStt({ text: 'oh wait', timing: TIMING } as unknown as CloudPass);
+    await settle();
+    expect(r.heard).toEqual([]);
+    expect(r.pending()).toBe(true); // at the echo gate
+    r.answerGate(false);
+    await settle();
+    expect(r.heard.map((h) => h.text)).toEqual(['oh wait']);
+    expect(r.pending()).toBe(false);
+  });
+
+  it('and stops counting when the sound was no words', async () => {
+    const r = await rig();
+    r.quiet(20);
+    r.talk(8);
+    r.quiet(8);
+    await settle();
+    r.answerStt({ text: '', timing: TIMING } as unknown as CloudPass);
+    await settle();
+    expect(r.heard).toEqual([]);
+    expect(r.pending()).toBe(false);
   });
 });
