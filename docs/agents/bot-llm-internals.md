@@ -104,15 +104,34 @@ the wire changes but no rescue retry.
 `src/bot/brain/concernCheck.js`, shared by chat/calls (`chatService.ts`,
 `deps.concernCheck`) and the game brain (`createOrchestrator({ concernCheck })`).
 Each player line also goes, alone and without the character, to the same model:
-DANGER, SAD, TALK or UNSURE. The answer picks one bracketed note at the end of
-the player's turn. The reply is drafted meanwhile as if the answer were TALK;
-any other answer aborts the draft and writes the reply again. An error, or an
-answer later than `CONCERN_GRACE_MS` after the draft, writes it again with NO
-note. Rules when touching it: nothing of a draft may be shown, spoken or run
-before `hold()` resolves true; a missing answer never becomes TALK; the answer
-goes to no analytics (the game's local prompt log prints it like any call). Off for Ollama (one request at a time),
-group calls in the game, companion-to-companion and idle turns, and Backseat.
-Measure with `scripts/call-conduct` (`PROBE_NO_CHECK=1` is the before).
+DANGER, SAD, TALK or UNSURE, plus TIME when the answer needs the time of day
+and BYE when the player is leaving. The answer picks one bracketed note at the
+end of the player's turn. The reply is drafted meanwhile as if the answer were
+plain TALK; any other answer throws the draft away and writes the reply again.
+An error, an empty answer (a model whose thinking used up the 1024 tokens), or
+one later than `CONCERN_GRACE_MS` after the draft, writes it
+again with NO note and with the hour, as if there were no check; after an error
+no check runs for `CONCERN_PAUSE_MS`, so an own key that is out of requests is
+not asked three times a line.
+TIME: the hour is in no prompt here (`BuildSystemArgs.dateOnly` in chat and
+calls, `hoursHidden` in the game) and rides the note of a line that needs it,
+never beside DANGER. A line with no check gets it too.
+BYE: on a call, a reply that only said goodbye still goes to `hangUpCheck.js`,
+which decides. The same when she called `end_call()` in a draft that was thrown
+away (`keepDraft`). After DANGER nothing ends the call.
+`HANG_UP_CUE` (promptLibrary.js, '' switches it off) rides every player line on
+a call, with a note, without one and while checks pause, but not beside DANGER.
+One line gets one check, one hang-up question and one take-back: a goodbye the
+hang-up check refuses is taken back in the next hop, which asks nothing again.
+In the game `_takeBackOwed` keeps the loop alive for that hop, since say() and
+end_call() alone would end it.
+Rules when touching it: nothing of a draft may be shown, spoken or run before
+`hold()` resolves true; a missing answer never becomes TALK; the answer goes to
+no analytics (the game's local prompt log prints it like any call).
+Off for Ollama (one request at a time; the clock stays in its prompt), group
+calls in the game, companion-to-companion and idle turns, and Backseat.
+Measure with `scripts/call-conduct`: `concern-check.mjs` asks the question alone
+(run it after any change to its wording), `arm.mjs` compares whole versions.
 
 **Claims ahead of the action (261120, pass 59).** A say() sent with a world
 action is heard before the action runs, but Haiku writes the action call

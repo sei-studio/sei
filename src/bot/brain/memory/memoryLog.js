@@ -42,9 +42,12 @@ const STAMP_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'S
  * note surfaced as a days-old thread) and lands evening notes on the wrong
  * day. So at READ time entry stamps are rendered in the same local format as
  * the clock: "- [11 Jul 2026, 09:23] ...". Non-ISO bracket lines (the
- * truncation marker, world headers) pass through untouched.
+ * truncation marker, world headers) pass through untouched. `dateOnly`
+ * (261226, chat surface) leaves the hour out: "- [11 Jul 2026] ...".
+ * @param {string} text
+ * @param {{ dateOnly?: boolean }} [opts]
  */
-export function humanizeMemoryStamps(text) {
+export function humanizeMemoryStamps(text, { dateOnly = false } = {}) {
   return String(text ?? '').replace(
     /^(- \[)(\d{4}-\d{2}-\d{2}T[0-9:.]+Z)(\])/gm,
     (full, open, iso, close) => {
@@ -52,7 +55,7 @@ export function humanizeMemoryStamps(text) {
       if (Number.isNaN(d.getTime())) return full
       const hh = String(d.getHours()).padStart(2, '0')
       const mm = String(d.getMinutes()).padStart(2, '0')
-      return `${open}${d.getDate()} ${STAMP_MONTHS[d.getMonth()]} ${d.getFullYear()}, ${hh}:${mm}${close}`
+      return `${open}${d.getDate()} ${STAMP_MONTHS[d.getMonth()]} ${d.getFullYear()}${dateOnly ? '' : `, ${hh}:${mm}`}${close}`
     },
   )
 }
@@ -368,9 +371,9 @@ export async function readMemoryFull(filePath) {
  * Read memory, but cap the body at `budgetBytes` by dropping oldest entries
  * from the display (file on disk is untouched). The header is always preserved.
  */
-export async function readMemoryForSeed(filePath, budgetBytes) {
+export async function readMemoryForSeed(filePath, budgetBytes, { dateOnly = false } = {}) {
   const full = await readMemoryFull(filePath)
-  if (Buffer.byteLength(full, 'utf8') <= budgetBytes) return humanizeMemoryStamps(full)
+  if (Buffer.byteLength(full, 'utf8') <= budgetBytes) return humanizeMemoryStamps(full, { dateOnly })
 
   const lines = full.split('\n')
   // Header ends at the first entry line OR world marker (whichever comes first).
@@ -400,7 +403,7 @@ export async function readMemoryForSeed(filePath, budgetBytes) {
       kept.unshift(lines[i])
       room -= b
     }
-    return humanizeMemoryStamps([trunc, ...kept].join('\n'))
+    return humanizeMemoryStamps([trunc, ...kept].join('\n'), { dateOnly })
   }
 
   // Section markers (worlds, the app section) carry essential context: each
@@ -441,5 +444,5 @@ export async function readMemoryForSeed(filePath, budgetBytes) {
   for (let i = 0; i < body.length; i++) {
     if (keep.has(i)) out.push(body[i])
   }
-  return humanizeMemoryStamps(out.join('\n') + '\n')
+  return humanizeMemoryStamps(out.join('\n') + '\n', { dateOnly })
 }

@@ -69,3 +69,12 @@ describe('snapshot while attackEntity runs (261106)', () => {
     expect(snap).not.toMatch(/zombie @6,61,0/)
   })
 })
+
+// 261226 (T812): the player's clock is left out unless the line needs it.
+it('hour: false leaves the clock out and keeps the session length', () => {
+  const started = { sessionStartedAtMs: Date.now() - 5 * 60_000 }
+  expect(composeSnapshot(riverBot(), started)).toMatch(/real time: .+ — you joined this session 5 min ago/)
+  const without = composeSnapshot(riverBot(), { ...started, hour: false })
+  expect(without).toContain('\nyou joined this session 5 min ago')
+  expect(without).not.toContain('real time')
+})

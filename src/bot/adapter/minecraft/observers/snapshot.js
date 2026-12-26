@@ -348,13 +348,14 @@ const ENTITY_RADIUS = 64
  * Side effect: replaces the targeting handle table with the #N entries from this snapshot.
  *
  * @param {import('mineflayer').Bot} bot
- * @param {{ lastActionResult?:string, inFlight?:{name:string,args:any,startedAt:number}|null, pinUsername?:string|null, companions?:string[], worldTag?:string|null, sessionStartedAtMs?:number }} [opts]
+ * @param {{ lastActionResult?:string, inFlight?:{name:string,args:any,startedAt:number}|null, pinUsername?:string|null, companions?:string[], worldTag?:string|null, sessionStartedAtMs?:number, hour?:boolean }} [opts]
+ *   hour: false leaves the player's own clock out (261226, T812: brain/concernCheck.js).
  * @returns {string}
  */
 export function composeSnapshot(bot, opts = {}) {
   // NB: `world` (the import) is the world-observer fn; the per-world tag comes
   // in as `worldTag` to avoid shadowing it.
-  const { lastActionResult, inFlight, pinUsername, worldTag, sessionStartedAtMs } = opts
+  const { lastActionResult, inFlight, pinUsername, worldTag, sessionStartedAtMs, hour = true } = opts
   // 260618: other AI companions in a multi-bot session. Pinned like the owner
   // (always visible with coords) and labeled "(companion)" so the model can see
   // and coordinate with its teammates instead of confusing them for the human.
@@ -429,7 +430,7 @@ export function composeSnapshot(bot, opts = {}) {
   if (typeof sessionStartedAtMs === 'number') {
     const mins = Math.floor((Date.now() - sessionStartedAtMs) / 60_000)
     const clock = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-    lines.push(`real time: ${clock} — you joined this session ${mins < 1 ? 'under a minute' : `${mins} min`} ago`)
+    lines.push(`${hour ? `real time: ${clock} — ` : ''}you joined this session ${mins < 1 ? 'under a minute' : `${mins} min`} ago`)
   }
 
   // Vitals
@@ -1034,6 +1035,8 @@ export function createSnapshotComposer({ bot }) {
   }
 
   return {
+    /** The snapshot carries the player's own clock unless next() gets hour: false. */
+    showsHour: true,
     next(opts = {}) {
       const base = composeSnapshot(bot, { ...opts, sessionStartedAtMs })
       // 261111: worn armor and the off hand count as hers, so putting a piece

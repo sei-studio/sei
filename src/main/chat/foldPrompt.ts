@@ -40,17 +40,36 @@ export function formatChatTimestamp(ts: number): string {
   return `${d.getDate()} ${months[d.getMonth()]} ${hh}:${mm}`;
 }
 
+/** The same stamp without the hour: "3 Jul". */
+export function formatChatDate(ts: number): string {
+  return formatChatTimestamp(ts).replace(/ \S+$/, '');
+}
+
+const HOUR_MS = 3_600_000;
+
+/** "about 5 hours" or "3 days" between two times, '' for less than an hour. */
+export function pauseText(fromMs: number, toMs: number): string {
+  const hours = Math.round((toMs - fromMs) / HOUR_MS);
+  if (!(toMs - fromMs >= HOUR_MS)) return '';
+  if (hours < 24) return `about ${hours} ${hours === 1 ? 'hour' : 'hours'}`;
+  const days = Math.round(hours / 24);
+  return `${days} ${days === 1 ? 'day' : 'days'}`;
+}
+
 const FOLD_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 /**
- * The fold's own stamp, "Sat 24 Oct 16:45" (261024). The weekday is what lets
+ * The fold's own stamp, "Sat 24 Oct" (261024). The weekday is what lets
  * the summarizer turn "tomorrow" or "next Thursday" into the right date:
  * without it the model had to work out the weekday of a bare "24 Oct" itself,
  * and in the summary-model eval (scripts/summary-model-eval.ts) both Sonnet 5
  * and Haiku 5.5 dated a "Wednesday" or a "next Thursday" a day off.
+ * 261226 (T812): no hour. With it, every sampled summary of a late talk kept
+ * "around 2:46am" or "up past 2am" (4 of 4, 0 of 4 without), and the next
+ * conversation opened on it.
  */
 export function formatFoldTimestamp(ts: number): string {
-  return `${FOLD_DAYS[new Date(ts).getDay()]} ${formatChatTimestamp(ts)}`;
+  return `${FOLD_DAYS[new Date(ts).getDay()]} ${formatChatDate(ts)}`;
 }
 
 /**

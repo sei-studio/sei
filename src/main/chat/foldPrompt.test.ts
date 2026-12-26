@@ -13,7 +13,9 @@ import {
   buildFoldUserText,
   extractRememberTag,
   extractSummaryTag,
+  formatFoldTimestamp,
   isNothingFact,
+  pauseText,
 } from './foldPrompt';
 
 describe('extractSummaryTag', () => {
@@ -66,7 +68,7 @@ describe('buildFoldTranscript', () => {
       { role: 'companion', text: 'hey' },
     ]);
     const lines = out.split('\n');
-    expect(lines[0]).toBe('Player (Fri 3 Jul 10:34): hi');
+    expect(lines[0]).toBe('Player (Fri 3 Jul): hi');
     expect(lines[1]).toBe('You: hey');
   });
 
@@ -75,7 +77,7 @@ describe('buildFoldTranscript', () => {
       { role: 'user', text: '(Marv, on the call): i hate spiders', ts: new Date(2026, 9, 16, 18, 20).getTime() },
       { role: 'user', text: 'same honestly' },
     ]);
-    expect(out.split('\n')).toEqual(['Marv (Fri 16 Oct 18:20): i hate spiders', 'Player: same honestly']);
+    expect(out.split('\n')).toEqual(['Marv (Fri 16 Oct): i hate spiders', 'Player: same honestly']);
   });
 });
 
@@ -129,5 +131,15 @@ describe('nothing-lines in the fold facts', () => {
     for (const l of ['Alex works at the city library now', 'No longer at the bakery: Alex works at the library']) {
       expect(isNothingFact(l)).toBe(false);
     }
+  });
+});
+
+describe('fold stamps (261226, T812)', () => {
+  it('carry the weekday and date, no hour', () => {
+    expect(formatFoldTimestamp(new Date('2026-12-26T02:46:00').getTime())).toBe('Sat 26 Dec');
+  });
+  it('pauseText is empty under an hour, then hours, then days', () => {
+    const h = 3_600_000;
+    expect([h - 1, h, 5.2 * h, 23 * h, 26 * h, 72 * h].map((ms) => pauseText(0, ms))).toEqual(['', 'about 1 hour', 'about 5 hours', 'about 23 hours', '1 day', '3 days']);
   });
 });

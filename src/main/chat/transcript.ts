@@ -5,7 +5,7 @@
  * modules; chatService re-exports toMessages for its existing importers.
  */
 import type { ChatMessage } from '../../shared/ipc';
-import { formatChatTimestamp } from './foldPrompt';
+import { formatChatDate, formatChatTimestamp, pauseText } from './foldPrompt';
 import { playStoryText } from './playSummary';
 import { attachmentNote } from '../../shared/chatAttachments';
 
@@ -129,7 +129,13 @@ export function lookupMarker(lookup: ChatMessage['lookup']): string | null {
  */
 export function toMessages(
   history: ChatMessage[],
-  opts: { appendOnly?: boolean; memorySavedAt?: readonly (number | SavedNote)[] } = {},
+  opts: {
+    appendOnly?: boolean;
+    memorySavedAt?: readonly (number | SavedNote)[];
+    /** 261226 (T812): stamp rows with the date and any long pause, and leave
+     *  the hour out (chatPrompts.ts BuildSystemArgs.dateOnly). */
+    dateStamps?: boolean;
+  } = {},
 ): Array<{ role: 'user' | 'assistant'; content: unknown }> {
   const appendOnly = opts.appendOnly === true;
   // 261201 (pass 71): when a memory note was saved between two player
@@ -147,6 +153,12 @@ export function toMessages(
     .map((e): SavedNote => (typeof e === 'number' ? { at: e } : e))
     .filter((e) => Number.isFinite(e.at));
   let prevUserTs: number | null = null;
+  let prevTs: number | null = null;
+  const stamp = (ts: number): string => {
+    if (opts.dateStamps !== true) return formatChatTimestamp(ts);
+    const pause = prevTs === null ? '' : pauseText(prevTs, ts);
+    return `${formatChatDate(ts)}${pause ? `, ${pause} later` : ''}`;
+  };
   // Adds `text` to a message as a new row: a fresh block in appendOnly mode,
   // a "\n"-joined string otherwise. False when the message cannot take it.
   const appendRow = (msg: { content: unknown }, text: string): boolean => {
@@ -177,13 +189,13 @@ export function toMessages(
       // chat right after a game knows the creeper took the roof.
       role = 'user';
       const story = playStoryText(m.event);
-      content = `[${formatChatTimestamp(m.ts)}] [Shared history: ${m.text} You were there together in the world — treat it as something you actually did, not a plan.${story ? ` ${story}` : ''}]`;
+      content = `[${stamp(m.ts)}] [Shared history: ${m.text} You were there together in the world — treat it as something you actually did, not a plan.${story ? ` ${story}` : ''}]`;
     } else if (m.role === 'system' && m.event?.kind === 'call') {
       // A finished voice call is shared history the same way a play session is
       // (260705): without it, a later turn only sees the transcript lines and
       // may not realize they were spoken on a real call.
       role = 'user';
-      content = `[${formatChatTimestamp(m.ts)}] [Shared history: ${m.text} That was a real voice call you were both on — treat it as a conversation you actually had.]`;
+      content = `[${stamp(m.ts)}] [Shared history: ${m.text} That was a real voice call you were both on — treat it as a conversation you actually had.]`;
     } else if (m.role === 'system') {
       // Other system rows (e.g. "joined your world") are UI-only; skip them so
       // they don't pollute the model's turn-taking.
@@ -223,9 +235,10 @@ export function toMessages(
       // 260703: stamp USER messages with their send time so the model can feel
       // gaps (overnight silence vs rapid-fire). Assistant turns stay unstamped —
       // stamping the model's own prior output teaches it to emit timestamps.
-      if (role === 'user') content = `[${formatChatTimestamp(m.ts)}] ${content}`;
+      if (role === 'user') content = `[${stamp(m.ts)}] ${content}`;
     }
     if (role === 'user' && Number.isFinite(m.ts)) prevUserTs = m.ts;
+    if (Number.isFinite(m.ts)) prevTs = m.ts;
     // Merge consecutive same-role turns. An interrupted turn (#9) leaves a user
     // message with no reply, and play rows arrive as user rows, so the transcript
     // can hold two user turns in a row; Anthropic requires strict alternation, so

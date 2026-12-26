@@ -51,10 +51,10 @@ import type { UserConfig } from '../../shared/characterSchema';
 import { appendMemory, humanizeMemoryStamps, memoryEntries, withoutForgetNote } from '../../bot/brain/memory/memoryLog.js';
 import { isSilenceFiller } from '../../bot/brain/silenceFiller.js';
 import { normalizeNextStep, nextStepMemoryLine, normalizePlayerLine, parsePlanGameField, PLAN_GAMES } from '../../bot/brain/nextStep.js';
-import { callGreetingNote, voiceIdleNote } from '../../bot/brain/promptLibrary.js';
+import { HANG_UP_CUE, callGreetingNote, voiceIdleNote } from '../../bot/brain/promptLibrary.js';
 import { goodbyeStands, noteCompanionGoodbye, noteHangUpDeclined, noteHangUpUnanswered, notePlayerStillOnCall, type NextStepHookResult } from '../sessionGoodbye';
 import { CALL_LEFT_OPEN_NOTE, HANG_UP_CONTEXT_LINES, HANG_UP_TIMEOUT_APP_MS, callStaysOpenNote, checkHangUp, type HangUpVerdict } from '../../bot/brain/hangUpCheck.js';
-import { CONCERN_CONTEXT_LINES, concernQuestion, readConcern, replyWithConcernCheck, type Concern } from '../../bot/brain/concernCheck.js';
+import { CONCERN_CONTEXT_LINES, concernCheckPaused, concernNote, concernQuestion, hangUpMissed, readConcern, replyWithConcernCheck, type ConcernReading } from '../../bot/brain/concernCheck.js';
 import { isNoteLeak, stripThoughtTags } from './noteLeak';
 import { isCallActive } from '../voice/callState';
 import { splitReplyParts, type ReplyPart } from './replyParts';
@@ -64,6 +64,7 @@ import { facesEnabled } from '../facepack/facepackDev';
 import { facePaletteForCharacterName } from '../facepack/facepackStore';
 import { readChatContext, foldIfDue } from './continuity';
 import { toMessages, voiceWindowStart } from './transcript';
+import { pauseText } from './foldPrompt';
 import { scopedTurnCurrent, withScopedTurn } from '../profile/scopeBarrier';
 import { noteSeilinkChatTurn } from '../seilink/host/hostSignals';
 import { maybeCompactChatMemory } from './memoryCompaction';
@@ -470,7 +471,7 @@ async function readMemoryTail(characterId: string): Promise<{ text: string; save
     // stamps and the entry text) marks the transcript where a note was saved,
     // quoting it (toMessages).
     // withoutForgetNote: chat offers no forget() (pass 72).
-    return { text: withoutForgetNote(humanizeMemoryStamps(tail)), savedAt: memoryEntries(tail) };
+    return { text: withoutForgetNote(humanizeMemoryStamps(tail, { dateOnly: true })), savedAt: memoryEntries(tail) };
   } catch {
     return { text: '', savedAt: [] };
   }
@@ -912,12 +913,18 @@ async function prepareChatTurn(
   // sits before the transcript, the minute changed between nearly every two
   // turns, so Ollama could not reuse its cached prefix past that point and
   // processed the whole conversation again on the player's GPU every turn.
-  const tailClock = opts.voiceCall === true || usesLocalOllama(config);
+  // 261226 (T812): elsewhere typed chat and calls see the date only, and the
+  // hour on a line that needs it (BuildSystemArgs.dateOnly), so their status
+  // block holds all day. A WorldLink line is one remark about her room that
+  // nobody asked for, so it keeps the clock.
+  const worldlink = opts.persona?.surface === 'worldlink';
+  const tailClock = usesLocalOllama(config);
+  const dateOnly = !worldlink && !tailClock;
   // 261104 SeiLink: where she is, only when she has a room and is not in a
-  // game. With the clock in the tail an auto time of day stays out of the
-  // status block too (the clock stamp carries it; see roomPromptLine).
+  // game. Where the hour is left out or rides the tail, an auto time of day
+  // stays out of the status block too (see roomPromptLine).
   const room = await roomForSurface(characterId, { inGame: opts.inGame });
-  const roomLine = room ? roomPromptLine(room, { includeTime: !tailClock }) : undefined;
+  const roomLine = room ? roomPromptLine(room, { includeTime: !tailClock && !dateOnly }) : undefined;
   const world: WorldTruth = 'world' in opts ? await opts.world : opts;
   const lang = companionLanguageFor(character, config);
   // T806b (261226): the companion's job and backstory, for typed chat and
@@ -925,7 +932,6 @@ async function prepareChatTurn(
   // does not read the sheet, so a World companion's stays out of the prompt.
   // A WorldLink line is one short remark nobody asked a question for, and it
   // read the same with and without this, so it runs without.
-  const worldlink = opts.persona?.surface === 'worldlink';
   const life = worldlink || lang.adopted ? null : characterLife(character);
   const system = buildSystemBlocks({
     persona: character.persona,
@@ -958,9 +964,7 @@ async function prepareChatTurn(
     // 261020: every chat and voice turn offers web search (chatTools), so the
     // status block carries the search check too.
     searchGuide: true,
-    // 261024: on a call the clock rides after the last cache breakpoint (see
-    // clockNote below), so a minute rollover no longer re-writes the cached
-    // transcript. sei#64: on a local Ollama model too (tailClock above).
+    dateOnly,
     clockInTail: tailClock,
     // 261028 facepack pilot: dev flag only (unpackaged + SEI_FACEPACK_DIR).
     faceGuide: facesEnabled(),
@@ -973,13 +977,15 @@ async function prepareChatTurn(
   const windowed = opts.recentCap
     ? history.slice(voiceWindowStart(history, base ?? 0, opts.recentCap, VOICE_WINDOW_STEP))
     : history;
-  const messages = toMessages(windowed, { memorySavedAt });
-  // Voice calls (and sei#64 local Ollama turns) append this after
-  // markLastMessageCached (appendUncachedTail). Every caller appends it.
-  const clockNote = tailClock ? clockTailNote() : '';
+  const messages = toMessages(windowed, { memorySavedAt, dateStamps: dateOnly });
+  // Every caller appends this after markLastMessageCached (appendUncachedTail).
+  // Without the hour, a turn the player's own line does not lead (a greeting,
+  // a quiet-call line) learns here how long ago the two of you last talked.
+  const pause = dateOnly && windowed.length ? pauseText(windowed[windowed.length - 1].ts, Date.now()) : '';
+  const clockNote = tailClock ? clockTailNote() : pause ? `[${pause} since the last message]` : '';
   // sei#64: whether quit_game means anything this turn (chatTools).
   const inGameOrJoining = opts.inGame || world.waitingForWorld === true;
-  return { character, config, system, messages, punctuation, clockNote, facePalette, room, inGameOrJoining };
+  return { character, config, system, messages, punctuation, clockNote, facePalette, room, inGameOrJoining, dateOnly };
 }
 
 /**
@@ -1108,15 +1114,16 @@ async function persistReplies(
 /**
  * 261226 (T812): is the player in danger, sad or just talking? Read apart from
  * the companion, while her reply is written (concernCheck.js). Null when no
- * check runs: nothing to read, or a local Ollama model, where a second request
- * waits in line with the reply and drops its cached prompt.
+ * check runs: nothing to read, a check that failed a moment ago, or a local
+ * Ollama model, where a second request waits in line with the reply and drops
+ * its cached prompt.
  */
 async function startConcernCheck(
   characterId: string,
   playerLineId: string,
   llmReady: Promise<LlmProvider>,
   signal: AbortSignal,
-): Promise<{ reading: Promise<Concern | null> } | null> {
+): Promise<{ reading: Promise<ConcernReading | null> } | null> {
   const rows = await chatStore.readRecent(characterId, CONCERN_CONTEXT_LINES);
   const question = concernQuestion(
     rows
@@ -1125,10 +1132,11 @@ async function startConcernCheck(
       .map((m) => ({ who: m.role === 'user' ? ('player' as const) : ('companion' as const), text: m.text })),
   );
   const llm = await llmReady;
-  if (!question || llm.kind === 'ollama') return null;
+  if (!question || llm.kind === 'ollama' || concernCheckPaused()) return null;
   return {
     reading: readConcern({
       question,
+      signal,
       ask: async ({ system, question: content, maxTokens, timeoutMs }) =>
         (await llm.call({ system, maxTokens, messages: [{ role: 'user', content }], timeoutMs, maxRetries: 0, signal })).text,
     }),
@@ -1447,6 +1455,8 @@ async function sendChatMessageImpl(
     let hangUp: HangUpVerdict | null = null;
     /** The call stays open and she has nothing more to add. */
     let hangUpDone = false;
+    /** On a call: the check says the player is leaving, and the draft it threw away. */
+    let missedHangUp: { leaving: boolean; draft: Promise<LlmResult | null> } | null = null;
     // Set when the model logged off (quit) this turn — pairs with endCallRequested
     // for the double-goodbye guard below.
     let quitCalled = false;
@@ -1544,17 +1554,27 @@ async function sendChatMessageImpl(
         ...(mark ? { onFirstToken: () => { if (!sawFirstToken) { sawFirstToken = true; mark('llm_first_token_ms'); } } } : {}),
       });
       const check = hop === 0 ? await concernCheck : null;
+      /** 261226 (T812): the hour, for a line that needs it (BuildSystemArgs.dateOnly), and the goodbye cue on a call. */
+      const extra = hop > 0 ? {} : { clock: prep.dateOnly ? clockTailNote() : '', cue: args.voiceCall === true ? HANG_UP_CUE : '' };
       let res: LlmResult;
       if (check) {
         const checked = await replyWithConcernCheck<LlmResult>({
           reading: check.reading,
           signal: ctrl.signal,
+          extra,
+          keepDraft: args.voiceCall === true,
           reply: ({ note, signal, hold }) =>
             callReply(withUncachedTail(messages, note), signal, onTextDelta && (async (d) => { if (await hold()) await onTextDelta(d); })),
         });
         appendUncachedTail(messages, checked.note);
         res = checked.result;
-      } else res = await callReply(messages, ctrl.signal, onTextDelta);
+        // She is never let off the call while the player may be in danger.
+        if (checked.reading?.concern === 'DANGER') hangUp = 'stay';
+        else if (args.voiceCall === true) missedHangUp = { leaving: hangUpMissed(checked.reading, false), draft: checked.dropped };
+      } else {
+        appendUncachedTail(messages, concernNote(null, extra));
+        res = await callReply(messages, ctrl.signal, onTextDelta);
+      }
       mark?.('llm_response_ms');
       if (isStreaming) {
         // This hop's trailing partial (a final sentence with no boundary punct,
@@ -1868,6 +1888,20 @@ async function sendChatMessageImpl(
       if (answeredBeforeTools && decorateClean && decorateOps <= 1 && toolUses.every((b) => NO_FOLLOW_UP_TOOLS.has(b.name) || b.name === DECORATE_TOOL_NAME)) break;
     }
 
+    // 261226 (T812): a goodbye is not lost because she only said it, or because
+    // the draft she hung up in was thrown away. The same question decides.
+    if (missedHangUp && hangUp === null && !launchCalled && (isStreaming ? streamedReplies.length > 0 : Boolean(replyText.trim()))) {
+      const { leaving, draft } = missedHangUp;
+      const drafted = (await draft)?.toolUses.find((t) => t.name === 'end_call');
+      if (leaving || drafted) {
+        hangUp = await hangUpVerdict(args.characterId, userMsg.id, llm, ctrl.signal);
+        if (hangUp === 'end' && !ctrl.signal.aborted) {
+          endCallRequested = true;
+          noteCompanionGoodbye(args.characterId, 'call', await honorNextStep(args.characterId, drafted?.input));
+        } else if (hangUp === 'unanswered') noteHangUpUnanswered(args.characterId);
+      }
+    }
+
     // #9 — if a newer send arrived (or we were aborted) while this turn ran,
     // drop the reply rather than append a stale one.
     if (ctrl.signal.aborted || superseded()) {
@@ -1999,7 +2033,7 @@ async function sendLaunchFailedTurnImpl(
   // Any steering thoughts queued for this character ride this turn too, as a
   // second user-side aside (drained so they never persist).
   foldUserNote(messages, renderThoughtNote(drainThoughts(characterId)));
-  // sei#64: the tail clock (local Ollama; '' otherwise, so a no-op on cloud).
+  // The pause since the last message, or the tail clock on local Ollama.
   appendUncachedTail(messages, prep.clockNote);
 
   const llm = await buildLlmProvider();
@@ -2082,7 +2116,7 @@ async function sendFirstMeetingTurnImpl(
     // The transcript is empty, so messages is empty: the drained thought becomes
     // the (only) user message, satisfying Anthropic's "first message is user".
     foldUserNote(messages, renderThoughtNote(drainThoughts(characterId)));
-    // sei#64: the tail clock (local Ollama; '' otherwise, so a no-op on cloud).
+    // The pause since the last message, or the tail clock on local Ollama.
     appendUncachedTail(messages, prep.clockNote);
 
     // Register in the per-character `inflight` slot (like sendVoiceGreetingTurn)

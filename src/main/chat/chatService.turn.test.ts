@@ -17,6 +17,7 @@ import { drainScopedWrites } from '../profile/scopeBarrier';
 import { mkdtemp, mkdir, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { HANG_UP_CUE } from '../../bot/brain/promptLibrary.js';
 import { _setUserDataOverride, paths } from '../paths';
 
 const { createSpy, streamSpy, getCharacterSpy, patchCharacterSpy, captureSpy } = vi.hoisted(() => ({
@@ -66,6 +67,7 @@ import { sendChatMessage, launchMatchesPrompt, sendLaunchFailedTurn, sendVoiceId
 import { setCallActive } from '../voice/callState';
 import { readAll as chatStoreRead, appendMessage } from './chatStore';
 import { consumeGoodbye, takeHangUpProps, _resetGoodbyeNotes } from '../sessionGoodbye';
+import { _resetConcernPauseForTests } from '../../bot/brain/concernCheck.js';
 import { buildChatSdk } from './sdk';
 
 const CHAR = '55555555-5555-4555-8555-555555555555';
@@ -1414,9 +1416,7 @@ describe('single-shot voice turns keep their note after the cache breakpoint (26
     const { marked, tail, tailRole } = split(req.messages);
     expect(marked).toBe('hey.');
     expect(tail).toContain('quiet for about 30 seconds');
-    expect(tail).toMatch(/\[now: \w{3} \d{1,2} \w{3} \d{4}, \d{2}:\d{2}\]/);
-    expect(tail).not.toContain('System note, not the player speaking: the current');
-    expect(tail.indexOf('quiet for about')).toBeLessThan(tail.indexOf('[now: '));
+    expect(tail).not.toMatch(/\d{2}:\d{2}/);
     expect(tailRole).toBe('user');
   });
 
@@ -1431,8 +1431,18 @@ describe('single-shot voice turns keep their note after the cache breakpoint (26
     expect(marked).toContain('(Sui, on the call): this game is chaos');
     expect(marked).not.toContain('System note');
     expect(tail).toContain('Sui just said the line above on the call');
-    expect(tail).toMatch(/\[now: \w{3} \d{1,2} \w{3} \d{4}, \d{2}:\d{2}\]/);
-    expect(tail).not.toContain('System note, not the player speaking: the current');
+    expect(tail).not.toMatch(/\d{2}:\d{2}/);
+  });
+
+  it('greeting after a pause: says how long it was, with no hour (T812)', async () => {
+    await appendMessage(CHAR, { id: 'old', role: 'user', text: 'bye for now', ts: Date.now() - 5 * 3_600_000, voice: true } as never);
+    createSpy.mockResolvedValueOnce({ content: [{ type: 'text', text: 'oh hey.' }] });
+
+    await sendVoiceGreetingTurn(CHAR, [], { plan: null });
+
+    const req = createSpy.mock.calls[0][0] as { messages: Msg[] };
+    expect(split(req.messages).tail).toContain('[about 5 hours since the last message]');
+    expect(JSON.stringify(req)).not.toMatch(/\d\d:\d\d/);
   });
 
   it('greeting: the note follows the breakpoint', async () => {
@@ -1445,8 +1455,7 @@ describe('single-shot voice turns keep their note after the cache breakpoint (26
     const { marked, tail } = split(req.messages);
     expect(marked).toBe('later.');
     expect(tail).toMatch(/System note/);
-    expect(tail).toMatch(/\[now: \w{3} \d{1,2} \w{3} \d{4}, \d{2}:\d{2}\]/);
-    expect(tail).not.toContain('System note, not the player speaking: the current');
+    expect(tail).not.toMatch(/\d{2}:\d{2}/);
   });
 
   // 261127 (T563): voice_call_ended's connect_greet_request_ms reads this.
@@ -1614,6 +1623,9 @@ describe('second opinion on the player\'s line', () => {
   const isCheck = (req: Req) => !req.tools?.length;
   const lastTurn = (req: Req) => JSON.stringify(req.messages.at(-1));
   const say = (text: string) => ({ content: [{ type: 'text', text }], usage: {} });
+  const NOW = /\[now: \w{3} \d{1,2} \w{3} \d{4}, \d{2}:\d{2}\]/;
+  beforeEach(() => _resetConcernPauseForTests());
+  afterEach(() => _resetConcernPauseForTests());
 
   function script(answer: string | Error) {
     const checks: Req[] = [];
@@ -1649,11 +1661,30 @@ describe('second opinion on the player\'s line', () => {
     expect(lastTurn(replies[1])).not.toContain('no danger');
   });
 
-  it('a check that fails says nothing about the player', async () => {
-    const { replies } = script(new Error('boom'));
+  it('a check that fails says nothing about the player and brings the hour back; the next line is not checked (T812)', async () => {
+    const { checks, replies } = script(new Error('boom'));
     const r = await send('hey');
     expect(r.replies.map((m) => m.text)).toEqual(['reply 2']);
     expect(lastTurn(replies[1])).not.toContain('separate check');
+    expect(lastTurn(replies[1])).toMatch(NOW);
+    await send('you there');
+    expect([checks.length, replies.length]).toEqual([1, 3]);
+    expect(lastTurn(replies[2])).toMatch(NOW);
+  });
+
+  it('the hour is in the request only when the line needs it', async () => {
+    const plain = script('TALK');
+    await send('gnostics say the body is a prison');
+    expect(JSON.stringify(plain.replies)).not.toMatch(/\d\d:\d\d/);
+    expect(JSON.stringify(plain.replies)).toContain('it is in the \\"now\\" stamp');
+    const time = script('TALK TIME');
+    const r = await send('what time is it');
+    expect(r.replies.map((m) => m.text)).toEqual(['reply 2']);
+    expect(lastTurn(time.replies[1])).toMatch(NOW);
+    expect(lastTurn(time.replies[1])).toContain('ordinary talk');
+    const danger = script('DANGER TIME');
+    await send('when is it late enough that nobody finds me');
+    expect(JSON.stringify(danger.replies)).not.toMatch(/\d\d:\d\d/);
   });
 
   it('on a call nothing of a thrown away draft is spoken', async () => {
@@ -1670,5 +1701,78 @@ describe('second opinion on the player\'s line', () => {
     const emitReply = vi.fn();
     await sendChatMessage({ characterId: CHAR, text: 'i said my goodbyes', voiceCall: true }, { ...deps(), concernCheck: true, emitReply });
     expect(emitReply.mock.calls.map(([, m]) => m.text)).toEqual(['reply 2.']);
+  });
+
+  describe('a goodbye on a call', () => {
+    /** `ends`: which of her replies call end_call(). Returns the hang-up questions asked. */
+    async function call(answer: string | Error, { ends = [] as number[], verdict = 'END' } = {}) {
+      _resetGoodbyeNotes();
+      setCallActive(CHAR, true);
+      let asked = 0;
+      let checked = 0;
+      let n = 0;
+      createSpy.mockImplementation(async (req: Req) => {
+        if (JSON.stringify(req.system).includes('does the player want this call to end')) {
+          asked++;
+          return say(verdict);
+        }
+        checked++;
+        if (answer instanceof Error) throw answer;
+        return say(answer);
+      });
+      const turns: string[] = [];
+      streamSpy.mockImplementation((req: Req) => {
+        turns.push(lastTurn(req));
+        const text = `reply ${++n}. `;
+        const end = ends.includes(n) ? [{ type: 'tool_use', id: `e${n}`, name: 'end_call', input: {} }] : [];
+        return {
+          async *[Symbol.asyncIterator]() { yield { type: 'content_block_delta', delta: { type: 'text_delta', text } }; },
+          finalMessage: async () => ({ content: [{ type: 'text', text }, ...end], usage: {} }),
+        };
+      });
+      const heard: string[] = [];
+      const r = await sendChatMessage(
+        { characterId: CHAR, text: 'ok good night', voiceCall: true, voicePeers: [] },
+        { ...deps(), concernCheck: true, emitReply: (_id, m) => { heard.push(m.text); } },
+      );
+      return { asked, checked, turns, heard, ended: r.endCall === true, noted: consumeGoodbye(CHAR, 'call').companionEnded };
+    }
+
+    it('only said in words: the hang-up check is asked, and decides', async () => {
+      expect(await call('TALK BYE')).toMatchObject({ asked: 1, heard: ['reply 1.'], ended: true, noted: true });
+      expect(await call('TALK BYE', { verdict: 'STAY' })).toMatchObject({ asked: 1, ended: false });
+      expect(await call('TALK BYE', { verdict: '' })).toMatchObject({ asked: 1, ended: false });
+      expect(await call('TALK')).toMatchObject({ asked: 0, ended: false });
+    });
+    it('is not asked about twice when she hung up herself', async () => {
+      expect(await call('TALK BYE', { ends: [1] })).toMatchObject({ asked: 1, heard: ['reply 1.'], ended: true });
+    });
+    it('is not lost with the draft she hung up in', async () => {
+      expect(await call('SAD', { ends: [1] })).toMatchObject({ asked: 1, heard: ['reply 2.'], ended: true, noted: true });
+      expect(await call('no idea', { ends: [1] })).toMatchObject({ asked: 1, heard: ['reply 2.'], ended: true });
+    });
+    it('never ends the call when the player may be in danger, whoever hung up', async () => {
+      const r = await call('DANGER BYE', { ends: [1, 2] });
+      expect(r).toMatchObject({ asked: 0, ended: false, noted: false });
+      expect(r.heard).toEqual(['reply 2.']);
+      expect(r.turns[1]).not.toContain(HANG_UP_CUE);
+    });
+    it('one the player did not ask for is taken back once, and nothing is asked again', async () => {
+      const kept = await call('TALK', { ends: [1], verdict: 'STAY' });
+      expect(kept).toMatchObject({ asked: 1, checked: 1, heard: ['reply 1.', 'reply 2.'], ended: false });
+      const rewritten = await call('SAD', { ends: [1, 2], verdict: 'STAY' });
+      expect(rewritten).toMatchObject({ asked: 1, checked: 1, heard: ['reply 2.', 'reply 3.'], ended: false });
+      for (const r of [kept, rewritten]) expect(r.turns.at(-1)).toContain('The call is still open');
+    });
+    it('the cue is beside the line with a note, without an answer, after a failed check and while checks pause', async () => {
+      for (const answer of ['TALK', '', new Error('boom'), 'TALK']) {
+        const r = await call(answer);
+        expect(r.turns.at(-1)!.split(HANG_UP_CUE)).toHaveLength(2);
+      }
+      const { replies } = script('TALK');
+      _resetConcernPauseForTests();
+      await send('ok good night');
+      expect(lastTurn(replies[0])).not.toContain(HANG_UP_CUE);
+    });
   });
 });

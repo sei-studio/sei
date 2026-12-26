@@ -21,6 +21,7 @@ import { createChainTracker } from './chains.js'
 import { createLoop } from './loop.js'
 import {
   UNIVERSAL_BASELINE,
+  HANG_UP_CUE,
   VOICE_CALL_PRIMER,
   PERSONALITY_TOOL_DESCRIPTIONS,
   adaptNudges,
@@ -57,7 +58,7 @@ import {
   SETTLED_TURN_SAY_RESULT,
 } from './prompts.js'
 import { CALL_LEFT_OPEN_NOTE, HANG_UP_TIMEOUT_MS, callStaysOpenNote, checkHangUp } from './hangUpCheck.js'
-import { concernQuestion, readConcern, replyWithConcernCheck } from './concernCheck.js'
+import { concernCheckPaused, concernNote, concernQuestion, hangUpMissed, readConcern, replyWithConcernCheck } from './concernCheck.js'
 import { normalizeNextStep, nextStepMemoryLine, normalizePlayerLine, parsePlanGameField, PLAN_GAMES } from './nextStep.js'
 import { buildAnthropicTools } from './schemaBridge.js'
 import { createInflightTracker, describeArgs } from './inflight.js'
@@ -780,6 +781,8 @@ export async function composeSeedBlocks({
   // heartbeat and says that memories and the app chat span every game while
   // a different game's plans are not tasks here. Omitted = no game lines.
   gameName = null,
+  // 261226 (T812): memories and chat lines carry the date and no hour (hoursHidden).
+  dateOnly = false,
   logger = console,
 }) {
   const player = sessionState.playerData()
@@ -818,6 +821,7 @@ export async function composeSeedBlocks({
       const memoryText = await readMemoryForSeed(
         config.memory.memory_md_path,
         config.memory.seed_memory_budget_bytes ?? 8192,
+        { dateOnly },
       )
       if (memoryText && memoryText.length > 0) {
         // 260616: lead the memory block with a reference cue. These are the
@@ -895,12 +899,15 @@ export async function composeSeedBlocks({
         // 260703: stamp each line with its send time so the bot can feel the
         // gap between the chat and now ("hop on" said overnight vs just now).
         const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-        const stamp = (ts) => {
+        const stamp = (ts, prev) => {
           if (typeof ts !== 'number' || !Number.isFinite(ts)) return ''
           const d = new Date(ts)
           const hh = String(d.getHours()).padStart(2, '0')
           const mm = String(d.getMinutes()).padStart(2, '0')
-          return ` (${d.getDate()} ${months[d.getMonth()]} ${hh}:${mm})`
+          if (!dateOnly) return ` (${d.getDate()} ${months[d.getMonth()]} ${hh}:${mm})`
+          // Without the hour, a long pause on one day is said in words; the dates show a longer one.
+          const pause = Math.round((ts - prev) / 3_600_000)
+          return ` (${d.getDate()} ${months[d.getMonth()]}${pause >= 1 && pause < 24 ? `, about ${pause} hour${pause === 1 ? '' : 's'} later` : ''})`
         }
         // 261113: a 'session' row is a finished game session with what
         // happened in it (main chat/continuityCore.ts launchContinuityFrom).
@@ -912,7 +919,7 @@ export async function composeSeedBlocks({
         const rows = cont.recent.filter(
           (m) => m && typeof m.text === 'string' && !(m.role === 'session' && extraSessions-- > 0),
         )
-        const lines = rows.map((m) => `${who(m.role)}${stamp(m.ts)}: ${m.text}`).join('\n')
+        const lines = rows.map((m, i) => `${who(m.role)}${stamp(m.ts, rows[i - 1]?.ts)}: ${m.text}`).join('\n')
         if (lines) {
           parts.push(
             rows.some((m) => m.role === 'session')
@@ -1717,6 +1724,9 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   // and injects a `recent_events:` line with inventory/kill/hp deltas since
   // the prior snapshot for this orchestrator instance.
   const snapshotComposer = adapter.createSnapshotComposer()
+  // 261226 (T812): with the check on the player's line, the hour is shown only
+  // for a line that needs it (concernCheck.js), as in chat.
+  const hoursHidden = concernCheck && config.llm?.provider !== 'ollama'
   // Conversation memory (260505-iqo): split player/self recentChat sub-buffers
   // and a loopHistory ring of completed-loop summaries. Injected into the seed
   // user turn so the LLM has cross-loop continuity (short replies like "yes" /
@@ -2917,6 +2927,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       // 261112 (pass 53): lines she put off while busy.
       const deferred = deferredNoteText(deferredShown)
       const text = snapshotComposer.next({
+        hour: !hoursHidden,
         lastActionResult,
         inFlight: inflight.current(),
         // 261014: lets the composer tell her own haul from a gift.
@@ -4126,6 +4137,7 @@ function maybeWarnByteCap(loop, warned) {
           lineNotStarted: goalLineNotStarted,
           voiceCall: voiceCallActive,
           gameName: caps.gameName,
+          dateOnly: hoursHidden,
           logger,
         })
       } catch (err) {
@@ -4707,6 +4719,8 @@ function maybeWarnByteCap(loop, warned) {
       }
       // 261226 (T812): she does not decide alone that the call is over. Checked
       // before the farewell is spoken, so one that comes too soon is not heard.
+      if (loop) loop._missedHangUp = null // she hung up herself
+      const asked = hangUpAnswer
       const verdict = await hangUpVerdict(loop?.abortController?.signal)
       if (loop?.abortController?.signal?.aborted) {
         // The player spoke (or the loop ended) while the check ran.
@@ -4715,6 +4729,9 @@ function maybeWarnByteCap(loop, warned) {
       if (verdict === 'stay') {
         lastActionResult = 'end_call: the player is still on the call'
         try { onHangUpDeclined?.({ unanswered: false }) } catch {}
+        // Her goodbye is out, so she gets one more call to take it back. Not when
+        // this line was settled before: what she just said is enough then.
+        if (loop?._saySpokenThisIteration && hangUpAnswer !== asked) loop._takeBackOwed = true
         return { result: { type: 'tool_result', tool_use_id: use.id, content: callStaysOpenNote({ saidGoodbye: loop?._saySpokenThisIteration === true }), is_error: false }, terminate: false }
       }
       const farewell = String(use.input?.farewell ?? '').trim()
@@ -4728,9 +4745,7 @@ function maybeWarnByteCap(loop, warned) {
         try { onHangUpDeclined?.({ unanswered: true }) } catch {}
         return { result: { type: 'tool_result', tool_use_id: use.id, content: CALL_LEFT_OPEN_NOTE, is_error: false }, terminate: false }
       }
-      lastActionResult = 'ended call'
-      const next = await saveNextStep(use.input?.next_time, use.input?.next_time_for_player, use.input?.next_time_game, { call: true })
-      try { onCallEndRequested?.({ nextStepHook: next.hook, nextStepLine: next.line, nextStepGame: next.game }) } catch (err) { logger.warn?.(`[sei/orch] onCallEndRequested failed: ${err?.message ?? err}`) }
+      await endCall(use.input)
       return { result: { type: 'tool_result', tool_use_id: use.id, content: 'call ended — you are still in the game', is_error: false }, terminate: false }
     }
     if (use.name === 'say') {
@@ -6327,6 +6342,7 @@ function maybeWarnByteCap(loop, warned) {
       const sayResults = emitSayCalls(loop, settledLine ? toolUses.filter((u) => !settledSayIds.has(u.id)) : toolUses)
       const spokeNow = sayResults.size > 0 || loop._searchLineSpoken === true
       if (sayResults.size > 0) loop._saidThisLoop = true
+      if (sayResults.size > 0 && loop._missedHangUp) await hangUpIfMissed(loop, toolUses, signal)
       for (const id of settledSayIds) sayResults.set(id, { type: 'tool_result', tool_use_id: id, content: SETTLED_TURN_SAY_RESULT, is_error: false })
       try { sessionActionStats.noteLlmTurn({ said: spokeNow }) } catch {}
       // 261214 (pass 84): a held line still owes the player an answer
@@ -7162,6 +7178,12 @@ function maybeWarnByteCap(loop, warned) {
         logger.info?.(`[sei/orch] player line answered with a memory write only — one more call for the reply (loop=${loop.id})`)
         continue
       }
+      // 261226 (T812): say() and end_call() start nothing, so the loop would end
+      // here on a goodbye the player did not ask for (callStaysOpenNote).
+      if (loop._takeBackOwed) {
+        loop._takeBackOwed = false
+        continue
+      }
       if (!continueLoop) return
     }
   }
@@ -7371,10 +7393,10 @@ function maybeWarnByteCap(loop, warned) {
   // from the companion while her reply is written (concernCheck.js), once per
   // player line. Not on a group call, where the line may be meant for someone
   // else, nor on a local Ollama model, where a second request waits in line
-  // with the reply and drops its cached prompt.
+  // with the reply and drops its cached prompt, nor right after a check that
+  // failed. Null when no check runs.
   function startConcernCheck(loop, signal) {
-    const line = loop._lastPlayerLine
-    if (!concernCheck || !line || line.concernRead || loop._groupVoiceLine || config.llm?.provider === 'ollama') return null
+    if (!hoursHidden || loop._groupVoiceLine || concernCheckPaused()) return null
     const { playerLines, selfLines } = convoMemory.recentChat._internal
     const heard = playerLines.filter((l) => !l.companion)
     const last = heard.at(-1)
@@ -7383,9 +7405,9 @@ function maybeWarnByteCap(loop, warned) {
       ...selfLines.filter((l) => l.at < last.at).map((l) => ({ at: l.at, who: 'companion', text: l.text })),
     ].sort((a, b) => a.at - b.at))
     if (!question) return null
-    line.concernRead = true
     return readConcern({
       question,
+      signal,
       ask: async ({ system, question: text, maxTokens, timeoutMs }) => (await anthropic.call({
         systemBlocks: [{ type: 'text', text: system }],
         tools: [],
@@ -7405,23 +7427,54 @@ function maybeWarnByteCap(loop, warned) {
 
   // The turn's call with the check's note as the last block of the player's
   // turn. Only the note that was used stays in the loop.
-  async function replyWithNote(loop, { reading, signal, onSay, callTurn }) {
-    let talk = false
-    void reading.then((c) => { talk = c === 'TALK' })
-    const { note, result } = await replyWithConcernCheck({
+  async function replyWithNote(loop, { reading, signal, onSay, callTurn, extra }) {
+    const { note, result, reading: found, dropped } = await replyWithConcernCheck({
       reading,
       signal,
+      extra,
+      keepDraft: voiceCallActive,
       // A draft's line is spoken early only once the check has cleared it;
       // otherwise it goes out after the response, as without early speech.
-      reply: ({ note, signal: s }) => callTurn({
+      reply: ({ note, signal: s, cleared }) => callTurn({
         note,
         signal: s,
-        onSay: onSay && ((...a) => (s !== signal && (!talk || s.aborted) ? false : onSay(...a))),
+        onSay: onSay && ((...a) => (cleared() && !s.aborted ? onSay(...a) : false)),
       }),
     })
+    keepNote(loop, note)
+    if (voiceCallActive) {
+      // She is never let off the call while the player may be in danger.
+      const heard = convoMemory.recentChat._internal.playerLines.filter((l) => !l.companion).at(-1)
+      if (found?.concern === 'DANGER') hangUpAnswer = { line: heard, verdict: 'stay' }
+      else loop._missedHangUp = { leaving: hangUpMissed(found, false), dropped }
+    }
+    return result
+  }
+
+  function keepNote(loop, note) {
     const turn = loop._internal.messages.at(-1)
     if (note && turn?.role === 'user') turn.content.push({ type: 'text', name: 'concern', text: note })
-    return result
+  }
+
+  // 261226 (T812): a goodbye is not lost because she only said it, or because
+  // the draft she hung up in was thrown away. hangUpCheck.js still decides.
+  // Runs after her line is out, so the call closes behind it.
+  async function hangUpIfMissed(loop, toolUses, signal) {
+    const missed = loop._missedHangUp
+    loop._missedHangUp = null
+    if (!missed || !voiceCallActive || toolUses.some((u) => u.name === 'end_call' || u.name === 'quit')) return
+    const drafted = (await missed.dropped)?.toolUses?.find((u) => u.name === 'end_call')
+    if (!missed.leaving && !drafted) return
+    const verdict = await hangUpVerdict(signal)
+    if (signal?.aborted) return
+    if (verdict === 'end') await endCall(drafted?.input)
+    else if (verdict === 'unanswered') try { onHangUpDeclined?.({ unanswered: true }) } catch {}
+  }
+
+  async function endCall(input) {
+    lastActionResult = 'ended call'
+    const next = await saveNextStep(input?.next_time, input?.next_time_for_player, input?.next_time_game, { call: true })
+    try { onCallEndRequested?.({ nextStepHook: next.hook, nextStepLine: next.line, nextStepGame: next.game }) } catch (err) { logger.warn?.(`[sei/orch] onCallEndRequested failed: ${err?.message ?? err}`) }
   }
 
   // ─── Personality call (single seam, single Anthropic combined turn) ──
@@ -7562,8 +7615,27 @@ function maybeWarnByteCap(loop, warned) {
       // 260725: replaying a say() this turn already spoke (timeout retry).
       ...(loop._replaySay ? { spokenSay: { id: loop._replaySay.id, text: loop._replaySay.text } } : {}),
       })
-      const reading = loop._replaySay ? null : startConcernCheck(loop, signal)
-      const resp = reading ? await replyWithNote(loop, { reading, signal, onSay, callTurn }) : await callTurn({ signal, onSay })
+      // Once per player line, on the first call that answers it.
+      const line = loop._replaySay || loop._lastPlayerLine?.concernRead ? null : loop._lastPlayerLine
+      let resp
+      if (line) {
+        line.concernRead = true
+        loop._missedHangUp = null
+        // The hour the snapshot leaves out, for a line that needs it.
+        const clock = hoursHidden && snapshotComposer.showsHour
+          ? `[real time: ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}]`
+          : ''
+        const extra = { clock, cue: voiceCallActive && !loop._groupVoiceLine ? HANG_UP_CUE : '' }
+        const reading = startConcernCheck(loop, signal)
+        try {
+          if (!reading) keepNote(loop, concernNote(null, extra))
+          resp = reading ? await replyWithNote(loop, { reading, signal, onSay, callTurn, extra }) : await callTurn({ signal, onSay })
+        } catch (err) {
+          // The retry after a timeout asks again, so its reply is not written blind.
+          if (reading) line.concernRead = false
+          throw err
+        }
+      } else resp = await callTurn({ signal, onSay })
       // VIS-02 delivery guard: a successful call delivered the full loop
       // history — including any attached-but-unconfirmed frame.
       loop._undeliveredFrame = null

@@ -110,6 +110,13 @@ You can see the game. So can they. Do not describe the state of it back to them,
 export const VOICE_CALL_SAY_FIRST =
   'The player is waiting on a live line, so answer fast: keep any private text output to a few words at most, and when you speak, make say() the FIRST tool call of the turn, before any other tool.'
 
+/**
+ * 261226 (T812): rides the player's line on a call, next to what they said.
+ * In tests on the cloud model she hung up after a goodbye 10 times in 16
+ * without it and 8 in 8 with it. '' switches it off.
+ */
+export const HANG_UP_CUE = '[When they say goodbye, say it back and call end_call().]'
+
 /** Everything in the voice-call primer except how the line is delivered (261010). */
 export const VOICE_CALL_PRIMER_BASE =
   'You are on a LIVE VOICE CALL with the player right now, talking out loud in real time, like a phone call. ' +

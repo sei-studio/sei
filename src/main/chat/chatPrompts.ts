@@ -220,6 +220,20 @@ export interface BuildSystemArgs {
    */
   clockInTail?: boolean;
   /**
+   * 261226 (T812): the status block gives today's date and no hour, and the
+   * transcript stamps carry none either (toMessages `dateStamps`). The caller
+   * appends clockTailNote() to a line that needs the time, which the separate
+   * check on the player's line says (concernCheck.js), or that no check read.
+   * With the hour in view at 2 am, companions treated odd talk as a sign the
+   * player was unwell and named the hour in about half of their replies.
+   * Measured on the eight scenes that drew the most of it
+   * (scripts/call-conduct, Haiku 5.5): needless concern in 72 of 117 replies
+   * with the hour anywhere in the prompt (every turn, once and rounded, or
+   * only on the first line) and 37 of 117 without it. Set by chatService for
+   * typed chat and calls, except on a local Ollama model, which gets no check.
+   */
+  dateOnly?: boolean;
+  /**
    * 261008: the chat surface offers CHAT_REMEMBER_TOOL, so the status block
    * ends with CHAT_MEMORY_CHECK. Set by chatService only: backseat,
    * chess and Draw! offer the plain REMEMBER_TOOL under their own contracts.
@@ -333,6 +347,11 @@ export function clockNow(): string {
   return formatNow();
 }
 
+/** "Friday, 3 July 2026" for a status block without the hour (dateOnly). */
+function formatToday(): string {
+  return new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+}
+
 /** "Fri 3 Jul 2026, 10:34" — current local time for the per-turn status block. */
 function formatNow(): string {
   const d = new Date();
@@ -389,7 +408,9 @@ export function buildSystemBlocks(args: BuildSystemArgs): SystemBlock[] {
         : // sei#62 (261207): described in words. The quoted example ("[3 Jul
           // 10:34]") was copied into replies by small local models, once as
           // the whole reply, like the lookup note CHAT_BASELINE used to quote.
-          'Each player message starts with the date and time it was sent. ' +
+          (args.dateOnly
+            ? 'Each player message starts with the date it was sent, and after a long pause also with how long the pause was. '
+            : 'Each player message starts with the date and time it was sent. ') +
           'Use it to notice gaps: a new day or a long silence deserves acknowledgment, not mid-conversation continuity. ' +
           'Your replies never include timestamps.\n\n' +
           // What the two of you can play (260730). Static text, injected the
@@ -511,7 +532,9 @@ export function buildSystemBlocks(args: BuildSystemArgs): SystemBlock[] {
         // session when the caller provides it — a live clock here re-bills the
         // surface's whole cached tool thread on every minute rollover.
         `The current date and time is ${args.pinnedClock ?? formatNow()}.`
-      : (args.clockInTail
+      : (args.dateOnly
+          ? `Today is ${formatToday()}. When the time of day matters for your answer, it is in the "now" stamp at the end of the latest message.\n`
+          : args.clockInTail
           ? 'The current date and time is the "now" stamp at the end of the latest message.\n'
           : `The current date and time is ${formatNow()}.\n`) +
         (args.roomLine ? `${args.roomLine}\n` : '') +

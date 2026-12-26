@@ -618,6 +618,20 @@ describe('composeSeedBlocks — game scope (261020)', () => {
     expect(t).toContain('last chat line')
   })
 
+  it('dateOnly: no hour in the handoff, and a long pause is still told (261226, T812)', async () => {
+    const a = args()
+    const noon = new Date(2026, 5, 3, 12, 0).getTime()
+    a.config._seiContinuity = { recent: [
+      { role: 'user', text: 'morning', ts: noon - 5 * 3_600_000 },
+      { role: 'companion', text: 'hey you', ts: noon - 5 * 3_600_000 },
+      { role: 'user', text: 'back', ts: noon },
+    ] }
+    expect(text(await composeSeedBlocks(a), 'chat_continuity')).toMatch(/\d\d:\d\d/)
+    const t = text(await composeSeedBlocks({ ...a, dateOnly: true }), 'chat_continuity')
+    expect(t).not.toMatch(/\d\d:\d\d/)
+    expect(t).toMatch(/Player \(3 \w+, about 5 hours later\): back/)
+  })
+
   it('keeps the texting lead and header when there is no session row', async () => {
     const t = text(await composeSeedBlocks(args()), 'chat_continuity')
     expect(t).toMatch(/^You were texting with the player in the app/)
