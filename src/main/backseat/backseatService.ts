@@ -84,6 +84,7 @@ import {
 } from './turnFailure';
 import type { BackseatFailReason } from '../../shared/backseatFailure';
 import { buildSystemBlocks, clockTailNote, markMessageCached, REMEMBER_TOOL } from '../chat/chatPrompts';
+import { playerIsFineNote } from '../../bot/brain/promptLibrary.js';
 import { toMessages, isSilenceFiller, splitReply } from '../chat/chatService';
 import { isNoteLeak, stripThoughtTags } from '../chat/noteLeak';
 import { readChatContext, foldIfDue } from '../chat/continuity';
@@ -1692,7 +1693,7 @@ async function runTurn(
     {
       type: 'text',
       text:
-        `${tick.kind === 'user' ? `${note}\n\n${tick.text ?? ''}` : note}\n${clockTailNote()}` +
+        `${tick.kind === 'user' ? `${note}\n\n${tick.text ?? ''}\n${playerIsFineNote()}` : note}\n${clockTailNote()}` +
         (notesBlock ? `\n${shareMinuteNote(s.notes, Date.now())}` : ''),
     },
   ];

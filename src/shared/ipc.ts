@@ -3236,8 +3236,7 @@ export interface RendererApi {
    * `quietSeconds` — give `characterId` a chance to start a topic. Returns the
    * spoken lines in `messages`; empty when it chose silence, when the call had
    * already ended, or when a real turn was in flight (the nudge never preempts
-   * one). `endCall: true` means the model hung up on this nudge: speak
-   * `messages` (the goodbye) first, then run the companion-hang-up path.
+   * one). A nudge can never end the call.
    */
   voiceIdleNudge(args: {
     characterId: string;
@@ -3250,7 +3249,7 @@ export interface RendererApi {
      * follow-up. At most one per question.
      */
     awaitingAnswer?: boolean;
-  }): Promise<{ messages: ChatMessage[]; endCall?: boolean }>;
+  }): Promise<{ messages: ChatMessage[] }>;
   /**
    * Subscribe to main-initiated call hang-ups: the companion called
    * end_call() (from in-game or from the idle chat brain). The renderer

@@ -535,10 +535,17 @@ const TURN_RETRY_DELAYS_MS = [1_500, 3_000, 6_000];
 /** How many retry waits are showing "Reconnecting…" right now (a group
  * broadcast can have several). State flag = count > 0. */
 let reconnectingCount = 0;
-/** Solo companion hang-up (end_call): end as soon as queued speech finishes. */
-let remoteEndAt: number | null = null;
-let remoteDrainedAt: number | null = null;
-let remoteEndTimers: number[] = [];
+/** Companions that said goodbye and are about to leave the call, with when. */
+const remoteEnds = new Map<string, number>();
+let remoteQuietSince: number | null = null;
+let remoteEndTimer: number | null = null;
+/** Nobody is leaving (any more): the player went on talking, or the call ended. */
+function cancelRemoteEnds(): void {
+  remoteEnds.clear();
+  remoteQuietSince = null;
+  if (remoteEndTimer !== null) window.clearInterval(remoteEndTimer);
+  remoteEndTimer = null;
+}
 /** Call dressing (260705): ring while dialing, comfort-noise bed while live. */
 let stopRing: StopFn | null = null;
 let stopAmbience: StopFn | null = null;
@@ -778,10 +785,13 @@ function pitchRateOf(characterId: string): number {
 
 const wait = (ms: number): Promise<void> => new Promise((r) => window.setTimeout(r, ms));
 
-/** Solo companion hang-up must not clip the goodbye (see the single-call notes). */
-const REMOTE_END_GRACE_MS = 1800;
-const REMOTE_END_TAIL_MS = 700;
-const REMOTE_END_MAX_WAIT_MS = 12_000;
+/** After a companion's goodbye the call stays open until the goodbye has played
+ * out AND this much quiet has followed it, so the player can go on talking
+ * (261226, T812; it was 0.7 s, and talking did not stop it). */
+const REMOTE_END_QUIET_MS = 3000;
+/** Audio that never reports finished counts as played out after this long. */
+const REMOTE_END_MAX_PLAY_MS = 12_000;
+const REMOTE_END_TICK_MS = 250;
 /** Dial theater: let the ring play at least this long before the companion picks
  * up. 260706: 3000 → 1300. 3s of ring was the single largest fixed delay before
  * the first word; the greeting LLM call now runs DURING the ring (see startCall),
@@ -1000,52 +1010,45 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     }
   });
 
-  /** Solo companion hang-up: end once nothing is left to say. */
-  function maybeFinishRemoteEnd(): void {
-    if (remoteEndAt === null) return;
-    const s = get();
-    if (!s.callCharacterId) {
-      remoteEndAt = null;
-      remoteDrainedAt = null;
-      return;
-    }
-    const waited = Date.now() - remoteEndAt;
-    const drained = pendingTts === 0 && !(queue?.speaking() ?? false);
-    if (!drained) {
-      remoteDrainedAt = null;
-    } else if (remoteDrainedAt === null) {
-      remoteDrainedAt = Date.now();
-      remoteEndTimers.push(window.setTimeout(maybeFinishRemoteEnd, REMOTE_END_TAIL_MS + 30));
-    }
-    const tailDone = drained && remoteDrainedAt !== null && Date.now() - remoteDrainedAt >= REMOTE_END_TAIL_MS;
-    if ((tailDone && waited >= REMOTE_END_GRACE_MS) || waited >= REMOTE_END_MAX_WAIT_MS) {
-      remoteEndAt = null;
-      remoteDrainedAt = null;
-      const characterId = s.callCharacterId;
-      get().endCall('companion_hangup');
-      const ui = useUiStore.getState();
-      if (ui.view.kind === 'voice-call' && ui.view.characterId === characterId) {
-        ui.navigate({ kind: 'chat', characterId });
-      }
+  /** A companion said goodbye (end_call): the call, or in a group just that
+   * companion, ends after the goodbye has played and a quiet moment. The player
+   * making any sound restarts the quiet, and a player line, spoken or typed,
+   * calls the hang-up off (cancelRemoteEnds via noteCallActivity). */
+  function requestRemoteEnd(characterId: string): void {
+    if (!get().participants.includes(characterId) || remoteEnds.has(characterId)) return;
+    remoteEnds.set(characterId, Date.now());
+    if (remoteEndTimer === null) {
+      remoteQuietSince = null;
+      remoteEndTimer = window.setInterval(remoteEndTick, REMOTE_END_TICK_MS);
     }
   }
 
-  /** A companion asked to hang up (end_call). Solo call → drain then end the
-   * call; group call → drop just that companion once its goodbye has played. */
-  function requestRemoteEnd(characterId: string): void {
+  function remoteEndTick(): void {
+    const now = Date.now();
     const s = get();
-    if (!s.participants.includes(characterId)) return;
-    if (s.participants.length > 1) {
-      // Let the goodbye clip (already queued) play, then remove just this one.
-      remoteEndTimers.push(
-        window.setTimeout(() => get().removeParticipant(characterId, 'companion_hangup'), REMOTE_END_GRACE_MS + REMOTE_END_TAIL_MS),
-      );
+    for (const id of remoteEnds.keys()) if (!s.participants.includes(id)) remoteEnds.delete(id);
+    if (!remoteEnds.size) return cancelRemoteEnds();
+    const asked = Math.max(...remoteEnds.values());
+    const playing = (pendingTts > 0 || (queue?.speaking() ?? false)) && now - asked < REMOTE_END_MAX_PLAY_MS;
+    if (playing || s.userSpeaking) {
+      remoteQuietSince = null;
       return;
     }
-    if (remoteEndAt !== null) return;
-    remoteEndAt = Date.now();
-    remoteEndTimers.push(window.setTimeout(maybeFinishRemoteEnd, REMOTE_END_GRACE_MS + 50));
-    remoteEndTimers.push(window.setTimeout(maybeFinishRemoteEnd, REMOTE_END_MAX_WAIT_MS + 50));
+    remoteQuietSince ??= now;
+    if (now - remoteQuietSince < REMOTE_END_QUIET_MS) return;
+    const leaving = [...remoteEnds.keys()];
+    cancelRemoteEnds();
+    for (const id of leaving) {
+      if (get().participants.length > 1) {
+        get().removeParticipant(id, 'companion_hangup');
+        continue;
+      }
+      get().endCall('companion_hangup');
+      const ui = useUiStore.getState();
+      if (ui.view.kind === 'voice-call' && ui.view.characterId === id) {
+        ui.navigate({ kind: 'chat', characterId: id });
+      }
+    }
   }
 
   /** 261121 (T507): a line that could not be voiced still reaches the
@@ -1281,7 +1284,6 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     const settleTts = (): void => {
       if (session !== mySession) return;
       pendingTts = Math.max(0, pendingTts - 1);
-      maybeFinishRemoteEnd();
     };
 
     // `turn` is queue bookkeeping (drop a superseded turn's unplayed lines),
@@ -1777,8 +1779,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // 261023: nor the companion watching the screen. Backseat is her loop:
     // its idle looks already break the quiet, with the screen in view. A
     // nudge here ran a second, screenless turn alongside it, so she talked
-    // over her own commentary about something unrelated to the game, and the
-    // nudge's end_call could hang up the call in the middle of the share.
+    // over her own commentary about something unrelated to the game.
     const eligible = idleNudgeEligible(s.participants, summons, useBackseatStore.getState().sharingFor);
     idleNudgeInFlight = true;
     connectClock.closeOpener(); // a nudged line is not the opener
@@ -1809,10 +1810,6 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           more: i < nudgeLines.length - 1,
         });
       }
-      // The nudge turn hung up (end_call). Same path as the send() endCall flag
-      // and the voice:call-ended push: the goodbye lines just queued above get
-      // to finish playing before the companion (or the whole call) drops.
-      if (result?.endCall) requestRemoteEnd(speakerId);
     } finally {
       idleNudgeInFlight = false;
       // The next quiet stretch starts now, with a fresh target. A quiet outcome
@@ -1859,6 +1856,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
   }
 
   function noteCallActivity(): void {
+    cancelRemoteEnds(); // a goodbye the player talked past no longer ends the call
     inactivityLastActivityAt = Date.now();
     if (inactivityPromptAt !== null || get().inactivityPrompt) {
       inactivityPromptAt = null;
@@ -2131,7 +2129,6 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       if (push.error) handle.error(push.error);
       else handle.end();
       pendingTts = Math.max(0, pendingTts - 1);
-      maybeFinishRemoteEnd();
     }
   }
 
@@ -2294,8 +2291,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       replyClock.reset();
       pendingTts = 0;
       dropPendingCompanionLines();
-      remoteEndAt = null;
-      remoteDrainedAt = null;
+      cancelRemoteEnds();
       ttsStreams.clear();
       ttsOrphans.clear();
       directorSendSeq.clear();
@@ -2411,7 +2407,6 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           dictation?.setHold(speaking);
           // Echo gate: playback stopped, so every open audible window closes.
           if (!speaking) closeAudibleLines();
-          if (!speaking) maybeFinishRemoteEnd();
         },
         (cid, text) => {
           if (session !== mySession) return;
@@ -2981,10 +2976,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       lastReactorId = null;
       pendingTts = 0;
       dropPendingCompanionLines();
-      remoteEndAt = null;
-      remoteDrainedAt = null;
-      for (const t of remoteEndTimers) window.clearTimeout(t);
-      remoteEndTimers = [];
+      cancelRemoteEnds();
       silenceDressing();
       if (participants.length) playHangupChime();
       ttsStreams.clear();
@@ -3089,7 +3081,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
 /**
  * Chess reveal gating (260710): whether the call's speech pipeline is fully
  * drained — no TTS fetch in flight AND nothing playing. Same predicate the
- * solo hang-up drain uses (maybeFinishRemoteEnd). Module-level because
+ * companion hang-up uses (remoteEndTick). Module-level because
  * pendingTts / queue are non-reactive session internals; poll it (the chess
  * useAiMoveReveal hook does) rather than subscribing.
  */

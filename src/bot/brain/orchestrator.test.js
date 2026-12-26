@@ -1169,12 +1169,14 @@ describe('next_time hook on goodbye tools (261008)', () => {
     const config = makeConfig()
     const provider = makeProvider([
       { text: '', toolUses: [{ id: 'e1', name: 'end_call', input: { farewell: 'night, village hunt tomorrow', next_time: 'find a village for beds', next_time_game: 'Minecraft' } }] },
+      { text: 'END', toolUses: [] }, // the hang-up check (T812)
       { text: '', toolUses: [] },
     ])
     const onCallEndRequested = vi.fn()
     const { adapter } = makeAdapter()
     const orch = createOrchestrator({ adapter, config, reenqueue: () => {}, onCallEndRequested, _anthropicOverride: provider })
     orch.setVoiceCall(true)
+    orch.recordIncomingChat('Sam', 'night sui', {})
     await orch.handleDispatch('sei:chat_received', { ...chat('night sui'), voice: true })
 
     const md = await fs.readFile(config.memory.memory_md_path, 'utf8')
@@ -1206,12 +1208,14 @@ describe('next_time hook on goodbye tools (261008)', () => {
     const config = makeConfig()
     const provider = makeProvider([
       { text: '', toolUses: [{ id: 'e1', name: 'end_call', input: { farewell: 'night, good luck', next_time: 'ask how the interview went', next_time_game: 'none' } }] },
+      { text: 'END', toolUses: [] }, // the hang-up check (T812)
       { text: '', toolUses: [] },
     ])
     const onCallEndRequested = vi.fn()
     const { adapter } = makeAdapter()
     const orch = createOrchestrator({ adapter, config, reenqueue: () => {}, onCallEndRequested, _anthropicOverride: provider })
     orch.setVoiceCall(true)
+    orch.recordIncomingChat('Sam', 'night sui', {})
     await orch.handleDispatch('sei:chat_received', { ...chat('night sui'), voice: true })
     const md = await fs.readFile(config.memory.memory_md_path, 'utf8')
     expect(md).toContain('Plan for next time: ask how the interview went')
@@ -1225,12 +1229,14 @@ describe('next_time hook on goodbye tools (261008)', () => {
     const config = makeConfig()
     const provider = makeProvider([
       { text: '', toolUses: [{ id: 'e1', name: 'end_call', input: { farewell: 'night', next_time: 'ask how the interview went' } }] },
+      { text: 'END', toolUses: [] }, // the hang-up check (T812)
       { text: '', toolUses: [] },
     ])
     const onCallEndRequested = vi.fn()
     const { adapter } = makeAdapter()
     const orch = createOrchestrator({ adapter, config, reenqueue: () => {}, onCallEndRequested, _anthropicOverride: provider })
     orch.setVoiceCall(true)
+    orch.recordIncomingChat('Sam', 'night sui', {})
     await orch.handleDispatch('sei:chat_received', { ...chat('night sui'), voice: true })
     const md = await fs.readFile(config.memory.memory_md_path, 'utf8')
     expect(md).toContain('Plan for next time: ask how the interview went')
@@ -1294,5 +1300,58 @@ describe('next_time hook on goodbye tools (261008)', () => {
     expect(turn).toContain('FIRST CONTACT')
     expect(turn).not.toContain('you can bring it up if it fits')
     expect(turn).not.toContain('to pick up next time')
+  })
+})
+
+// 261226 (T812): in game too, end_call() ends the call only when the player's
+// own words did. The check runs before the farewell is spoken.
+describe('the in-game hang-up check', () => {
+  const FAREWELL = { text: '', toolUses: [{ id: 'e1', name: 'end_call', input: { farewell: 'okay, bye then', next_time: 'finish the roof' } }] }
+  async function turn(script, { line = 'do you think demons run the government', record = true } = {}) {
+    _setTickIntervalForTests(10_000_000)
+    const provider = makeProvider([FAREWELL, ...script])
+    const calls = []
+    const call = provider.call
+    provider.call = async (a) => { calls.push(a); return call.call(provider, a) }
+    const spoken = []
+    const onCallEndRequested = vi.fn()
+    const onHangUpDeclined = vi.fn()
+    const { adapter } = makeAdapter()
+    const config = makeConfig()
+    const orch = createOrchestrator({
+      adapter, config, reenqueue: () => {}, onCallEndRequested, onHangUpDeclined, _anthropicOverride: provider,
+      onSeiChatReply: (m) => spoken.push(typeof m === 'string' ? m : m.text),
+    })
+    orch.setVoiceCall(true)
+    if (record) orch.recordIncomingChat('Sam', line, {})
+    await orch.handleDispatch('sei:chat_received', { ...chat(line), voice: true })
+    return { calls, spoken, onCallEndRequested, onHangUpDeclined }
+  }
+  const DONE = { text: '', toolUses: [] }
+
+  it('a goodbye ends the call, with the farewell spoken', async () => {
+    const r = await turn([{ text: 'END', toolUses: [] }, DONE], { line: 'night sui' })
+    expect(r.onCallEndRequested).toHaveBeenCalledTimes(1)
+    expect(r.onHangUpDeclined).not.toHaveBeenCalled()
+    expect(r.spoken.join(' ')).toContain('okay, bye then')
+    expect(JSON.stringify(r.calls[1].messages)).toContain('Player: night sui')
+    expect(r.calls[1].tools).toEqual([])
+  })
+
+  it.each([
+    ['STAY', [{ text: 'STAY', toolUses: [] }, DONE], {}],
+    ['no answer', [{ text: '', toolUses: [] }, DONE], {}],
+    ['nothing the player said on this call', [DONE], { record: false }],
+  ])('%s keeps the call open and the farewell unsaid', async (_n, script, opts) => {
+    const r = await turn(script, opts)
+    expect(r.onCallEndRequested).not.toHaveBeenCalled()
+    expect(r.onHangUpDeclined).toHaveBeenCalledTimes(1)
+    expect(r.spoken.join(' ')).not.toContain('bye then')
+  })
+
+  it('a failed check keeps the call open', async () => {
+    const r = await turn([() => { throw Object.assign(new Error('nope'), { status: 400 }) }, DONE])
+    expect(r.onCallEndRequested).not.toHaveBeenCalled()
+    expect(r.onHangUpDeclined).toHaveBeenCalledTimes(1)
   })
 })

@@ -18,7 +18,6 @@ import {
   wasCallRecentlyActive,
   clearAllCalls,
   applyCallReport,
-  endCallFromCompanion,
   liveCallsNow,
 } from './callState';
 
@@ -41,13 +40,6 @@ describe('liveCallsNow (T120 app-quit record)', () => {
     expect(liveCallsNow()).toEqual([{ characterId: 'sui', connectedMs: 5 * 60_000 }]);
     expect(isCallActive('sui')).toBe(true);
     expect(isCallActive('lyra')).toBe(true);
-  });
-
-  it('a call the companion hung up is not live', () => {
-    setCallActive('sui', true);
-    markCallLive('sui');
-    endCallFromCompanion('sui');
-    expect(liveCallsNow()).toEqual([]);
   });
 });
 
@@ -202,41 +194,5 @@ describe('applyCallReport (voice:call-state composition)', () => {
     expect(wasClosedByMain('sui')).toBe(true);
     clearAllCalls();
     expect(wasClosedByMain('sui')).toBe(false);
-  });
-});
-
-describe('companion hang-up racing an account switch', () => {
-  it('a switch in the goodbye gap closes the call in the old account, and the report is dropped', () => {
-    applyCallReport({ characterId: 'sui', active: true });
-    applyCallReport({ characterId: 'sui', active: true, live: true });
-    vi.advanceTimersByTime(20_000);
-    endCallFromCompanion('sui'); // end_call: renderer still speaking the goodbye
-    expect(isCallActive('sui')).toBe(false);
-    vi.advanceTimersByTime(1_500);
-    // The switch lands before the renderer's report.
-    expect(closeAllCallsFromMain()).toEqual([{ characterId: 'sui', connectedMs: 20_000 }]);
-    expect(applyCallReport({ characterId: 'sui', active: false, connectedMs: 21_400 })).toEqual({
-      voiceCall: null,
-      endedMs: null,
-      stamp: false,
-    });
-  });
-
-  it('without a switch the renderer report posts the row as usual', () => {
-    applyCallReport({ characterId: 'sui', active: true });
-    applyCallReport({ characterId: 'sui', active: true, live: true });
-    vi.advanceTimersByTime(20_000);
-    endCallFromCompanion('sui');
-    expect(applyCallReport({ characterId: 'sui', active: false, connectedMs: 21_000 }).endedMs).toBe(21_000);
-    // The report consumed the pending entry: a later switch has nothing to close.
-    expect(closeAllCallsFromMain()).toEqual([]);
-  });
-
-  it('a pending companion hang-up older than its TTL is not closed again', () => {
-    applyCallReport({ characterId: 'sui', active: true });
-    applyCallReport({ characterId: 'sui', active: true, live: true });
-    endCallFromCompanion('sui');
-    vi.advanceTimersByTime(61_000);
-    expect(closeAllCallsFromMain()).toEqual([]);
   });
 });

@@ -2649,8 +2649,6 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
 
   // Idle conversation starter (260707): the renderer's call-idle timer asks one
   // companion to break a long quiet stretch (or stay silent via "(silence)").
-  // Passes { messages, endCall } through as-is: endCall means the model hung up
-  // on the nudge, and the renderer speaks `messages` then ends the call.
   ipcMain.handle(IpcChannel.voice.idleNudge, async (_event, argsRaw: unknown) => {
     const args = z
       .object({

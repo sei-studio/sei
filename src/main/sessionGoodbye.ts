@@ -101,6 +101,36 @@ export function goodbyePlanPlace(
   return { surface: 'game', game: session.game };
 }
 
+/**
+ * 261226 (T812): hang-ups that did not end the call, counted per open call for
+ * voice_call_ended. `declined`: end_call() was used but the player had not
+ * ended the call (hangUpCheck.js). `resumed`: the goodbye was said, and the
+ * player went on talking before the call closed.
+ */
+const heldOpen = new Map<string, { declined: number; resumed: number }>();
+
+function bumpHeldOpen(characterId: string, k: 'declined' | 'resumed'): void {
+  const c = heldOpen.get(characterId) ?? { declined: 0, resumed: 0 };
+  c[k] += 1;
+  heldOpen.set(characterId, c);
+}
+
+export function noteHangUpDeclined(characterId: string): void {
+  bumpHeldOpen(characterId, 'declined');
+}
+
+/** The player said something on the call: a goodbye still waiting to end it no longer does. */
+export function notePlayerStillOnCall(characterId: string): void {
+  if (notes.delete(key(characterId, 'call'))) bumpHeldOpen(characterId, 'resumed');
+}
+
+/** `voice_call_ended` props for those counts; the count starts over for the next call. */
+export function takeHangUpProps(characterId: string): { hangup_declined: number; hangup_resumed: number } {
+  const c = heldOpen.get(characterId);
+  heldOpen.delete(characterId);
+  return { hangup_declined: c?.declined ?? 0, hangup_resumed: c?.resumed ?? 0 };
+}
+
 /** Read and forget the note for a session that just ended. */
 export function consumeGoodbye(characterId: string, surface: GoodbyeSurface, now: number = Date.now()): GoodbyeNote {
   const k = key(characterId, surface);
@@ -130,4 +160,5 @@ export function callEndHookProps(
 /** Tests only. */
 export function _resetGoodbyeNotes(): void {
   notes.clear();
+  heldOpen.clear();
 }

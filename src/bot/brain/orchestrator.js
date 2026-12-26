@@ -21,6 +21,7 @@ import { createChainTracker } from './chains.js'
 import { createLoop } from './loop.js'
 import {
   UNIVERSAL_BASELINE,
+  playerIsFineNote,
   VOICE_CALL_PRIMER,
   PERSONALITY_TOOL_DESCRIPTIONS,
   adaptNudges,
@@ -56,6 +57,7 @@ import {
   STALE_TURN_TOOL_RESULT,
   SETTLED_TURN_SAY_RESULT,
 } from './prompts.js'
+import { CALL_STAYS_OPEN_NOTE, playerWantsToHangUp } from './hangUpCheck.js'
 import { normalizeNextStep, nextStepMemoryLine, normalizePlayerLine, parsePlanGameField, PLAN_GAMES } from './nextStep.js'
 import { buildAnthropicTools } from './schemaBridge.js'
 import { createInflightTracker, describeArgs } from './inflight.js'
@@ -1030,7 +1032,7 @@ export async function composeSeedBlocks({
  *   priority queue. Required when the brain runs in production; defaults
  *   to a no-op for test harnesses.
  */
-export function createOrchestrator({ adapter, config, logger = console, sessionState = null, playerStore = null, reenqueue = () => {}, onTerminalError = null, onAuthExpired = null, onSeiChatReply = null, onQuitRequested = null, onCallEndRequested = null, onAction = null, onFace = null, _anthropicOverride = null, _webSessionOverride = null }) {
+export function createOrchestrator({ adapter, config, logger = console, sessionState = null, playerStore = null, reenqueue = () => {}, onTerminalError = null, onAuthExpired = null, onSeiChatReply = null, onQuitRequested = null, onCallEndRequested = null, onHangUpDeclined = null, onAction = null, onFace = null, _anthropicOverride = null, _webSessionOverride = null }) {
   if (!adapter) throw new Error('createOrchestrator: adapter required')
   // Game-adapters M0 (260908): contract v2 members with Minecraft defaults.
   // Every game-flavored string or name the brain used to hardcode is read
@@ -2148,6 +2150,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   // then skips the cold FIRST CONTACT greeting (which would double the standalone
   // launch reply) with no race against the post-spawn {type:'voice-call'} message.
   let voiceCallActive = config?._seiVoiceCallActive === true
+  let voiceCallSince = 0 // when this call opened (0 = before this bot started)
   // 260725: play/pause. True while the player has the in-app pause engaged.
   // Flipped by setGamePaused (port {type:'game-pause'} → brain.setGamePaused,
   // which ALSO holds the FSM queue so no further game events dispatch). While
@@ -2533,7 +2536,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       name: 'end_call',
       description:
         'Hang up the live voice call with the player. Only meaningful while a voice call is open; if none is, this does nothing. ' +
-        'Use it when the conversation is clearly over or the player asks you to hang up. You stay in the game; only the call ends. ' +
+        'Use it when the player says goodbye or asks you to hang up. You stay in the game; only the call ends. ' +
         'If the player wants you to stop playing while you talk, call quit_game() instead; the call keeps going after you leave the game. ' +
         'Put your goodbye in the `farewell` field. It is spoken into the call for you as it ends, so do NOT also call say(). ' +
         'You cannot start calls, only end them. ' + NEXT_TIME_OWN_PLAN,
@@ -3992,6 +3995,9 @@ function maybeWarnByteCap(loop, warned) {
               (fromTeammate ? '' : MEMORY_GOAL_TAIL)) +
           (fromTeammate ? '' : goodbyeNotStartedTail()) +
           `\n\nTheir line, ${lineSpeaker}: ${lineText}` +
+          // 261226 (T812): right under their line, where it is read with it. Not
+          // in a group call: there the line may be meant for someone else.
+          (fromTeammate || groupVoice ? '' : `\n${playerIsFineNote({ onCall: isVoiceLine })}`) +
           (cutIn ? `\n${NUDGES.cutOff(cutIn.line)}` : '') +
           (repeatAsk ? `\n${repeatAsk.note}` : '') +
           // Said again right under the line. Ending the block on the line
@@ -4510,6 +4516,31 @@ function maybeWarnByteCap(loop, warned) {
     logger.debug?.(`[sei/orch] terminateLoop loop=${loop.id} reason=${reason}`)
   }
 
+  // 261226 (T812): may end_call() end the call? Reads the call up to the
+  // player's latest line (hangUpCheck.js), so an idle turn can only end it
+  // when the last thing the player said was a goodbye.
+  async function hangUpAllowed(signal) {
+    const { playerLines, selfLines } = convoMemory.recentChat._internal
+    const heard = playerLines.filter((l) => !l.companion && l.at >= voiceCallSince)
+    const last = heard.at(-1)
+    if (!last) return false
+    const lines = [
+      ...heard.map((l) => ({ at: l.at, who: 'player', text: l.text })),
+      ...selfLines.filter((l) => l.at >= voiceCallSince && l.at < last.at).map((l) => ({ at: l.at, who: 'companion', text: l.text })),
+    ].sort((a, b) => a.at - b.at)
+    return playerWantsToHangUp({
+      lines,
+      ask: async ({ system, question, maxTokens }) => (await anthropic.call({
+        systemBlocks: [{ type: 'text', text: system }],
+        tools: [],
+        messages: [{ role: 'user', content: [{ type: 'text', text: question }] }],
+        maxTokens,
+        signal,
+        timeoutMs: config.anthropic.timeout_ms,
+      })).text,
+    })
+  }
+
   // 261008: a goodbye tool's optional next_time hook (retention fix 2(c)).
   // Saved to MEMORY.md as one entry so the next session's greeting, on any
   // surface, reads it back like any memory. Returns whether the model gave
@@ -4667,6 +4698,13 @@ function maybeWarnByteCap(loop, warned) {
       if (!voiceCallActive) {
         lastActionResult = 'end_call: no call open'
         return { result: { type: 'tool_result', tool_use_id: use.id, content: 'no voice call is open — nothing to hang up', is_error: true }, terminate: false }
+      }
+      // 261226 (T812): she does not decide alone that the call is over. Checked
+      // before the farewell is spoken, so a declined one is never heard.
+      if (!(await hangUpAllowed(loop?.abortController?.signal))) {
+        lastActionResult = 'end_call: the player is still on the call'
+        try { onHangUpDeclined?.() } catch {}
+        return { result: { type: 'tool_result', tool_use_id: use.id, content: CALL_STAYS_OPEN_NOTE, is_error: false }, terminate: false }
       }
       const farewell = String(use.input?.farewell ?? '').trim()
       // Only speak the farewell if the model didn't already say() a goodbye in
@@ -7754,7 +7792,10 @@ function maybeWarnByteCap(loop, warned) {
      * player opens or hangs up a call. See the voiceCallActive declaration
      * for the two effects.
      */
-    setVoiceCall: (active) => { voiceCallActive = active === true },
+    setVoiceCall: (active) => {
+      if (active === true && !voiceCallActive) voiceCallSince = Date.now()
+      voiceCallActive = active === true
+    },
     /**
      * 260725 play/pause. Engaging: capture what is mid-flight (for the resume
      * tick), freeze the world (abortActive kills the live loop + long-runner),

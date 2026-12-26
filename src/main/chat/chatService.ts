@@ -50,8 +50,9 @@ import type { UserConfig } from '../../shared/characterSchema';
 import { appendMemory, humanizeMemoryStamps, memoryEntries, withoutForgetNote } from '../../bot/brain/memory/memoryLog.js';
 import { isSilenceFiller } from '../../bot/brain/silenceFiller.js';
 import { normalizeNextStep, nextStepMemoryLine, normalizePlayerLine, parsePlanGameField, PLAN_GAMES } from '../../bot/brain/nextStep.js';
-import { callGreetingNote, voiceIdleNote } from '../../bot/brain/promptLibrary.js';
-import { noteCompanionGoodbye, type NextStepHookResult } from '../sessionGoodbye';
+import { callGreetingNote, voiceIdleNote, playerIsFineNote } from '../../bot/brain/promptLibrary.js';
+import { noteCompanionGoodbye, noteHangUpDeclined, notePlayerStillOnCall, type NextStepHookResult } from '../sessionGoodbye';
+import { CALL_STAYS_OPEN_NOTE, HANG_UP_CONTEXT_LINES, playerWantsToHangUp } from '../../bot/brain/hangUpCheck.js';
 import { isNoteLeak, stripThoughtTags } from './noteLeak';
 import { isCallActive } from '../voice/callState';
 import { splitReplyParts, type ReplyPart } from './replyParts';
@@ -496,6 +497,25 @@ async function honorRememberCalls(characterId: string, content: Anthropic.Messag
   // fold, so without this hook their remember() writes would never trigger
   // the chat-side compaction check. Fire-and-forget, cheap under threshold.
   if (appended) void maybeCompactChatMemory(characterId).catch(() => {});
+}
+
+/**
+ * 261226 (T812): may this turn's end_call() end the call? The companion does
+ * not decide that alone; see hangUpCheck.js. Reads the thread up to the
+ * player's line this turn answers, so her own goodbye is not evidence.
+ */
+async function hangUpAllowed(characterId: string, playerLineId: string, llm: LlmProvider, signal: AbortSignal): Promise<boolean> {
+  const rows = await chatStore.readRecent(characterId, HANG_UP_CONTEXT_LINES * 4);
+  const at = rows.findIndex((m) => m.id === playerLineId);
+  const lines = rows
+    .slice(0, at + 1)
+    .filter((m) => m.role === 'user' || m.role === 'companion')
+    .map((m) => ({ who: m.role === 'user' ? ('player' as const) : ('companion' as const), text: m.text }));
+  return playerWantsToHangUp({
+    lines,
+    ask: async ({ system, question, maxTokens }) =>
+      (await llm.call({ system, maxTokens, messages: [{ role: 'user', content: question }], timeoutMs: CHAT_TIMEOUT_MS, signal })).text,
+  });
 }
 
 /**
@@ -1136,6 +1156,7 @@ async function sendChatMessageImpl(
       ...(args.voiceCall === true && args.typed === true ? { typed: true } : {}),
     };
     await appendTurnRow(args.characterId, userMsg);
+    if (args.voiceCall === true) notePlayerStillOnCall(args.characterId);
 
     // Task 4 — if the companion is live in-game, route this message INTO that
     // session (same brain + prompt cache) instead of the standalone chat brain,
@@ -1236,7 +1257,7 @@ async function sendChatMessageImpl(
     // 261105 SeiLink: room edits she did not react to ride once, here too (roomChangeNote.ts).
     // 261105 (T336): with her room editor open, the decorating-together note (what changed since her last turn).
     const editorNote = prep.room ? editorTurnNote(args.characterId, { now: Date.now(), onCall: args.voiceCall === true }) : '';
-    appendUncachedTail(messages, roomChangeTurnNote(args.characterId, prep.room), editorNote, prep.clockNote);
+    appendUncachedTail(messages, roomChangeTurnNote(args.characterId, prep.room), editorNote, prep.clockNote, playerIsFineNote({ onCall: args.voiceCall === true }));
     mark?.('prompt_built_ms');
     const llm = await llmReady;
     // T630: this turn's attachments, after the cache breakpoint. Capability is
@@ -1383,6 +1404,8 @@ async function sendChatMessageImpl(
     // Voice calls (260705) — the model called end_call(): returned to the
     // renderer, which speaks the goodbye replies first, then hangs up.
     let endCallRequested = false;
+    /** end_call() was used but the player had not ended the call (hangUpAllowed). */
+    let hangUpDeclined = false;
     // Set when the model logged off (quit) this turn — pairs with endCallRequested
     // for the double-goodbye guard below.
     let quitCalled = false;
@@ -1658,12 +1681,19 @@ async function sendChatMessageImpl(
         } else if (toolUse.name === 'end_call') {
           // Voice calls (260705) — hang up. The actual teardown is renderer-side
           // (it must finish speaking the goodbye first), so just flag the result.
-          endCallRequested = true;
-          noteCompanionGoodbye(args.characterId, 'call', await honorNextStep(args.characterId, toolUse.input));
-          note =
-            'You are hanging up the call — it ends right after this turn. ' +
-            'If you have not said goodbye yet, say it now (it is still spoken aloud). ' +
-            'The player can still reach you in text chat afterward.';
+          // 261226 (T812): only when the player's own words end the call.
+          if (await hangUpAllowed(args.characterId, userMsg.id, llm, ctrl.signal)) {
+            endCallRequested = true;
+            noteCompanionGoodbye(args.characterId, 'call', await honorNextStep(args.characterId, toolUse.input));
+            note =
+              'You are hanging up the call — it ends right after this turn. ' +
+              'If you have not said goodbye yet, say it now (it is still spoken aloud). ' +
+              'The player can still reach you in text chat afterward.';
+          } else {
+            hangUpDeclined = true;
+            noteHangUpDeclined(args.characterId);
+            note = CALL_STAYS_OPEN_NOTE;
+          }
         } else if (toolUse.name === 'remember') {
           // Voice calls (260707) — same MEMORY.md the game brain writes, so what
           // the player shares on a call carries into future sessions everywhere.
@@ -1742,7 +1772,9 @@ async function sendChatMessageImpl(
       // (the goodbye still needs to land) or a relaunch is pending (quit+launch
       // "log off and hop back in" needs its follow-up "hopping back in" line).
       const spokeThisTurn = isStreaming ? streamedReplies.length > 0 : Boolean(replyText.trim());
-      if ((endCallRequested || quitCalled) && spokeThisTurn && !launchCalled) break;
+      // A declined hang-up that already spoke ends the turn too: another hop
+      // would only answer the same line twice.
+      if ((endCallRequested || quitCalled || hangUpDeclined) && spokeThisTurn && !launchCalled) break;
 
       // 261020: the "answered" guard. The memory check asks for remember()
       // "after your reply", so the usual shape is reply text plus remember()
@@ -2290,9 +2322,9 @@ async function sendCompanionVoiceTurnImpl(
  * supersedes IT, and the renderer additionally drops the reply if the player
  * spoke while it generated.
  *
- * Returns `{ messages, endCall }`: the spoken lines, plus `endCall: true` when
- * the model hung up this turn (end_call). The renderer speaks `messages` (the
- * goodbye) first, then runs its companion-hang-up path.
+ * Returns `{ messages }`, the spoken lines. A quiet player has not said
+ * goodbye, so end_call() does nothing here (261226, T812): the tool is offered
+ * only to keep the tool list, and so the prompt cache, the same on every turn.
  */
 async function sendVoiceIdleTurnImpl(
   characterId: string,
@@ -2302,7 +2334,7 @@ async function sendVoiceIdleTurnImpl(
    * sendCompanionVoiceTurn) — an idle nudge that says "i'll hop in" must
    * actually join instead of hanging. */
   opts: { openWorldDetected?: boolean; waitingForWorld?: boolean; onLaunch?: () => void; awaitingAnswer?: boolean } = {},
-): Promise<{ messages: ChatMessage[]; endCall?: boolean }> {
+): Promise<{ messages: ChatMessage[] }> {
   // The nudge can race a hang-up (the renderer timer fires as the call ends).
   // Without this guard the turn still runs a full paid LLM round-trip and
   // persists a voice-flagged line that is never spoken anywhere.
@@ -2356,30 +2388,23 @@ async function sendVoiceIdleTurnImpl(
     const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return { messages: [] };
     await honorRememberCalls(characterId, res.content);
-    // No tool loop runs here, so honor end_call by flagging it for the caller:
-    // "well, I'll let you go, bye" must actually hang up, not just be spoken
-    // while later nudges keep firing. 260708: launch() is now honored too (via
-    // opts.onLaunch, gated on a live open world by the caller) — a nudge turn
-    // that says "i'll hop in" used to just hang. quit_game() stays unhonored
-    // (the tool list is kept identical for prompt-cache warmth).
+    // 260708: launch() is honored (via opts.onLaunch, gated on a live open
+    // world by the caller) — a nudge turn that says "i'll hop in" used to just
+    // hang. quit_game() and end_call() are not.
     if (opts.onLaunch && res.content.some((b) => b.type === 'tool_use' && b.name === 'launch')) {
       try { opts.onLaunch(); } catch { /* best-effort — the reply still lands */ }
     }
-    const endCallUse = res.content.find((b) => b.type === 'tool_use' && b.name === 'end_call');
-    const endCall = endCallUse !== undefined;
-    if (endCallUse && endCallUse.type === 'tool_use') {
-      noteCompanionGoodbye(characterId, 'call', await honorNextStep(characterId, endCallUse.input));
-    }
+    if (res.content.some((b) => b.type === 'tool_use' && b.name === 'end_call')) noteHangUpDeclined(characterId);
     const rememberCalled = res.content.some((b) => b.type === 'tool_use' && b.name === 'remember');
     const replyText = textOf(res.content);
-    if (!replyText) return { messages: [], ...(endCall ? { endCall: true } : {}) };
+    if (!replyText) return { messages: [] };
     const spoken = await persistReplies(characterId, replyText, prep.punctuation, {
       voice: true,
       rememberCalled,
       truncated: res.stopReason === 'max_tokens',
       local: llm.backend === 'local',
     });
-    return { messages: spoken, ...(endCall ? { endCall: true } : {}) };
+    return { messages: spoken };
   } catch (err) {
     if (!isAbortError(err)) {
       void raiseUsageLimitPopup(err, 'voice', characterId);

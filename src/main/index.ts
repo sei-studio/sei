@@ -65,7 +65,7 @@ import { isCallActive, wasCallRecentlyActive, activeCallIds, clearAllCalls, live
 import { initCallOverlay, closeCallOverlay } from './callOverlay';
 import { trackScopedWrite, drainScopedWrites, isAccountTeardownActive, isScopeSwitchPending, onScopeSwitchStart } from './profile/scopeBarrier';
 import { sessionEndProps, isSessionFailure, type SessionEndProps } from './sessionEnd';
-import { consumeGoodbye, gameEndHookProps, callEndHookProps, goodbyePlanPlace } from './sessionGoodbye';
+import { consumeGoodbye, gameEndHookProps, callEndHookProps, goodbyePlanPlace, takeHangUpProps } from './sessionGoodbye';
 import { callInterruptProps } from '../shared/callInterrupts';
 import { callConnectProps } from '../shared/callConnect';
 import { takeCallVoiceProps } from './voice/callVoiceRoute';
@@ -747,18 +747,11 @@ async function emitCallSession(characterId: string, durationMs: number): Promise
   });
 }
 
-/** Voice calls (260705): the companion hung up (end_call) — clear main-side
- *  call state and tell the renderer, which finishes speaking the goodbye then
- *  tears the call down (and reports connectedMs back for the call-log row). */
+/** Voice calls (260705): the companion hung up (end_call). The renderer speaks
+ *  the goodbye, leaves the call open for a moment, then ends it and reports.
+ *  261226 (T812): until that report the call is still open here too, since the
+ *  player may keep talking, and those lines are call lines. */
 function endVoiceCallFromCompanion(characterId: string): void {
-  void (async () => {
-    try {
-      // 260926: remembered until the renderer's report posts the row, so an
-      // account switch in between can still close it in the right account.
-      const { endCallFromCompanion } = await import('./voice/callState');
-      endCallFromCompanion(characterId);
-    } catch { /* state module unavailable — renderer teardown still proceeds */ }
-  })();
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send(IpcChannel.voice.callEnded, { characterId });
   }
@@ -1973,6 +1966,8 @@ async function bootstrap(): Promise<void> {
         // 261023: why it ended (callEndReasons.ts), from the renderer's report.
         reason,
         ...callEndHookProps(goodbye),
+        // 261226 (T812): goodbyes of hers that did not end the call.
+        ...takeHangUpProps(id),
         // 261030: duck / cut / echo-rejected / manual interrupt counts. Only
         // the renderer's hang-up carries them; a call main closes itself (quit,
         // account switch) has none and leaves them out rather than send zeros.

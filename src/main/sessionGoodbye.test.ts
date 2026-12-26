@@ -8,6 +8,9 @@ import {
   _resetGoodbyeNotes,
   goodbyeGame,
   goodbyePlanPlace,
+  noteHangUpDeclined,
+  notePlayerStillOnCall,
+  takeHangUpProps,
 } from './sessionGoodbye';
 
 beforeEach(() => _resetGoodbyeNotes());
@@ -71,5 +74,25 @@ describe('goodbye plan game (261020 review)', () => {
     expect(goodbyePlanPlace({ surface: 'call' }, 'minecraft')).toEqual({ surface: 'game', game: 'minecraft' });
     expect(goodbyePlanPlace({ surface: 'call' }, 'none')).toEqual({ surface: 'call' });
     expect(goodbyePlanPlace({ surface: 'call' }, undefined)).toEqual({ surface: 'call' });
+  });
+});
+
+describe('hang-ups that did not end the call (T812)', () => {
+  it('counts declined and taken-back ones per call, then starts clean', () => {
+    noteHangUpDeclined('sui');
+    noteHangUpDeclined('sui');
+    noteCompanionGoodbye('sui', 'call', true, 0);
+    notePlayerStillOnCall('sui');
+    notePlayerStillOnCall('sui'); // an ordinary line: nothing pending
+    expect(consumeGoodbye('sui', 'call', 1).companionEnded).toBe(false);
+    expect(takeHangUpProps('marv')).toEqual({ hangup_declined: 0, hangup_resumed: 0 });
+    expect(takeHangUpProps('sui')).toEqual({ hangup_declined: 2, hangup_resumed: 1 });
+    expect(takeHangUpProps('sui')).toEqual({ hangup_declined: 0, hangup_resumed: 0 });
+  });
+
+  it('leaves a goodbye from a game alone', () => {
+    noteCompanionGoodbye('sui', 'game', true, 0);
+    notePlayerStillOnCall('sui');
+    expect(consumeGoodbye('sui', 'game', 1).companionEnded).toBe(true);
   });
 });
