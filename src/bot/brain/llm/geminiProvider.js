@@ -35,14 +35,14 @@ export function createGeminiProvider(config, { fetchImpl = globalThis.fetch } = 
 
   if (!apiKey) throw new Error(`gemini provider: api_key missing in llm.providers.gemini.api_key`)
 
-  const key = thinkingKey('gemini', baseURL, model)
+  const key = thinkingKey('gemini', baseURL, model, apiKey)
   void loadThinkingFacts({ kind: 'gemini', baseUrl: baseURL, model, apiKey, fetchImpl, waitMs: 0 })
 
   // 261226 (T815): Gemini charges hidden thinking against maxOutputTokens; see
   // thinkingBudget.js for the levels tried, the room and the one extra try.
   async function call(req) {
     await loadThinkingFacts({ kind: 'gemini', baseUrl: baseURL, model, apiKey, fetchImpl, signal: req.signal })
-    const variantsFor = (prevRoom) => geminiVariants({ baseUrl: baseURL, model, maxTokens: req.maxTokens ?? 1024, prevRoom })
+    const variantsFor = (prevRoom) => geminiVariants({ baseUrl: baseURL, model, maxTokens: req.maxTokens ?? 1024, prevRoom, apiKey })
     return callWithEmptyRetry(variantsFor, (variants) => attempt(req, variants), {
       signal: req.signal,
       onEmpty: (e) => console.warn(

@@ -17,8 +17,8 @@
  *     and this adapter never retries anything).
  *
  * Timeout semantics: the timer is armed at max(caller timeout, per-provider
- * floor) and RE-ARMED on every received chunk once text or a tool call
- * has started, so it acts as a first-token/idle timeout rather than cutting off a healthy long stream.
+ * floor) and RE-ARMED on every received chunk, except while the model is
+ * only thinking, so it acts as a first-token/idle timeout rather than cutting off a healthy long stream.
  */
 import type { ProviderKind } from '../../shared/llmCatalog';
 import { DEEPSEEK_EXTRA_BODY, FIRST_TOKEN_TIMEOUT_FLOOR_MS, modelVision } from '../../shared/llmCatalog';
@@ -141,6 +141,10 @@ export function foldSseChunk(state: SseState, chunk: unknown): string | null {
   return null;
 }
 
+const isJson = (s: string): boolean => {
+  try { JSON.parse(s); return true; } catch { return false; }
+};
+
 /** Drain the buffered tool_call deltas into LlmToolUse[]. Exported for tests. */
 export function drainSseToolCalls(state: SseState): LlmToolUse[] {
   const calls = [...state.toolBuf.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => ({
@@ -160,14 +164,14 @@ export function createOpenAICompatProvider(opts: {
 }): LlmProvider {
   const { kind, apiKey, baseUrl, model } = opts;
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch;
-  const key = thinkingKey(kind, baseUrl, model);
+  const key = thinkingKey(kind, baseUrl, model, apiKey);
 
   async function call(p: LlmCallParams): Promise<LlmResult> {
     await loadThinkingFacts({ kind, baseUrl, model, apiKey, fetchImpl, signal: p.signal });
     // 261226 (T815): an answer that came back empty at the token limit (all
     // of it hidden thinking) is asked for once more with more room.
     return callWithEmptyRetry(
-      (prevRoom) => compatVariants({ kind, baseUrl, model, maxTokens: p.maxTokens, prevRoom }),
+      (prevRoom) => compatVariants({ kind, baseUrl, model, maxTokens: p.maxTokens, prevRoom, apiKey }),
       (variants) => attempt(p, variants),
       {
         signal: p.signal,
@@ -242,7 +246,7 @@ export function createOpenAICompatProvider(opts: {
         const forward = async (d: string): Promise<void> => {
           passedTokens += estimateTokens(d);
           if (room > 0 && passedTokens > p.maxTokens) {
-            readOn ??= setTimeout(() => {
+            if (!p.longThinking) readOn ??= setTimeout(() => {
               overtime = true;
               controller.abort();
             }, PAST_BUDGET_MS);
@@ -292,10 +296,10 @@ export function createOpenAICompatProvider(opts: {
               else await forward(delta);
             }
           }
-          // Before the first text or tool call the deadline is a total one:
-          // hidden thinking (and OpenRouter's keepalives during it) arrives in
-          // chunks that would otherwise extend it for as long as it lasts.
-          if (sawText || state.toolBuf.size > 0 || p.longThinking) rearm();
+          // Any chunk extends the deadline (the keep-alives of a queued
+          // request too), except while the model is only thinking: that has a
+          // total time limit.
+          if (!state.thought || sawText || state.toolBuf.size > 0 || p.longThinking) rearm();
         }
         if (gate) await gate.flush();
         clearTimeout(readOn);
@@ -303,6 +307,8 @@ export function createOpenAICompatProvider(opts: {
         else if (overtime) state.finishReason = 'length';
         text = visibleText(gate ? gate.text : state.text, { stopReason: state.finishReason, maxTokens: p.maxTokens, room });
         if (text.length > passed) await p.onTextDelta!(text.slice(passed));
+        // Cut off by us: a tool call that was still arriving is not one.
+        if (overtime) for (const [i, t] of state.toolBuf) if (!isJson(t.args)) state.toolBuf.delete(i);
         toolUses = drainSseToolCalls(state);
         rawUsage = state.usage;
         thought = state.thought === true;

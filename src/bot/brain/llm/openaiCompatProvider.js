@@ -97,7 +97,7 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
   if (!baseURL) throw new Error(`openai-compat provider '${kind}': baseURL missing`)
   if (!apiKey)  throw new Error(`openai-compat provider '${kind}': api_key missing in llm.providers.${kind}.api_key`)
 
-  const key = thinkingKey(kind, baseURL, model)
+  const key = thinkingKey(kind, baseURL, model, apiKey)
   // Ask what the model does with thinking now, so the first turn need not wait.
   void loadThinkingFacts({ kind, baseUrl: baseURL, model, apiKey, fetchImpl, waitMs: 0 })
 
@@ -105,7 +105,7 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
     await loadThinkingFacts({ kind, baseUrl: baseURL, model, apiKey, fetchImpl, signal: req.signal })
     // 261226 (T815): an answer that is empty at the token limit (all of it
     // hidden thinking) is asked for once more with more room.
-    const variantsFor = (prevRoom) => compatVariants({ kind, baseUrl: baseURL, model, maxTokens: req.maxTokens ?? 1024, prevRoom })
+    const variantsFor = (prevRoom) => compatVariants({ kind, baseUrl: baseURL, model, maxTokens: req.maxTokens ?? 1024, prevRoom, apiKey })
     return callWithEmptyRetry(variantsFor, (variants) => attempt(req, variants), {
       signal: req.signal,
       onEmpty: (e) => console.warn(

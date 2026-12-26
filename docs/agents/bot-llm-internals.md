@@ -22,22 +22,25 @@ thinkingBudget.js` owns this for the bot adapters and main's (`src/main/llm`):
 - Everything else gets room only after an answer that thought and ended AT the
   limit. Never give room for thinking alone: Groq counts the requested limit
   against tokens per minute, so 4096 extra locks an 8k key out for good. A 413,
-  a 429 about tokens, or a 402 about balance resends once without the room.
+  a 429 about tokens, or a 402 about balance resends once without the room; the
+  first two are remembered for 15 minutes even if the resend fails. All of this
+  is per API key (a short hash of it, `thinkingKey`).
 - An answer still empty at the limit is asked for ONCE more with more room
   (`callWithEmptyRetry`); not after an abort, for a tool call, a cut-off line,
-  an empty `stop`, or when no larger limit is left. If that try is refused, the
-  first answer stands. `retryEmpty: false` opts out (Settings test).
+  an empty `stop`, or when no larger limit is left. If that try is refused or
+  times out, the first answer stands; a cancel or a key problem is thrown. `retryEmpty: false` opts out (Settings test).
 - An added field must never break a call: `sendVariants` steps down to the
   plain request on a 400/422 and remembers it for 15 minutes. It does not look
   for the setting's name: Gemini may only say "Request contains an invalid
   argument." Add new provider settings there.
 - A limit above the caller's budget is for thinking only: an answer that ran
-  into it is cut back to the budget (`visibleText`, 4 ASCII characters or 1 other
-  character per token); one that finished on its own is kept whole. A stream
+  into it is cut back to the budget (`visibleText`, 4 ASCII characters, 2 of another
+  alphabet or 1 Chinese, Japanese or Korean character per token); one that finished on its own is kept whole. A stream
   holds text past the budget back and reads on up to 8 s, because tool calls and
-  usage come after the text.
-- On a stream the timeout is a total one until the first text or tool call
-  (thinking chunks do not extend it), except with `longThinking` (card writer).
+  usage come after the text; a tool call still incomplete then is dropped.
+- On a stream every chunk extends the timeout, a queued request's keep-alives
+  too (DeepSeek, OpenRouter), except chunks of thinking alone. `longThinking`
+  (card writer) lifts that and the 8 s limit.
 Main reports each case as `llm_empty_at_limit`; the bot only logs it. ChatGPT
 plan sends no limit and Anthropic turns thinking off, so neither is involved.
 

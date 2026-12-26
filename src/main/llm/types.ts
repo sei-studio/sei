@@ -79,7 +79,8 @@ export interface LlmCallParams {
   retryEmpty?: boolean;
   /**
    * A long written answer (a character card): on a stream, hidden thinking may
-   * run past timeoutMs as long as chunks keep coming. Off for spoken replies.
+   * run past timeoutMs as long as chunks keep coming, and text past the token
+   * budget is waited for without a limit. Off for spoken replies.
    */
   longThinking?: boolean;
   /**

@@ -22,11 +22,12 @@
 // server that counts the requested limit (Groq's tokens per minute,
 // OpenRouter's balance) and refuses the room gets the request without it.
 //
-// Pure and dependency-free apart from the injected fetch: the bot adapters and
+// No I/O apart from the injected fetch: the bot adapters and
 // main's (src/main/llm) share it. Every prompt still asks for a short reply;
 // an answer that ran into the larger limit is cut back to the caller's own
 // budget (visibleText), so the added room cannot become a longer spoken line.
 
+import { createHash } from 'node:crypto'
 import { byokQuotaVerdict } from './quotaRefusal.js'
 import { isProviderRegionRefusal } from './regionRefusal.js'
 import { isModelUnavailableError } from './modelRefusal.js'
@@ -63,7 +64,7 @@ const REFUSED_MS = 15 * 60_000
  * @typedef {{
  *   facts: ThinkingFacts | null, factsAt: number, factsFailedAt: number,
  *   inflight: Promise<void> | null, waited: boolean,
- *   counted: boolean | null, refused: Map<string, number>, roomCap: { max: number, until: number } | null,
+ *   counted: boolean | null, countedUntil: number, refused: Map<string, number>, roomCap: { max: number, until: number } | null,
  * }} ModelState
  */
 
@@ -75,16 +76,21 @@ export function resetThinkingState() {
   states.clear()
 }
 
-/** One provider + address + model. Module level: main builds a provider per call. */
-export function thinkingKey(kind, baseUrl, model) {
-  return `${kind}|${baseUrl ?? ''}|${model}`
+/**
+ * One provider + address + model + API key. Module level: main builds a
+ * provider per call. The key counts because a token limit or a balance is the
+ * key's; only a short hash of it is kept.
+ */
+export function thinkingKey(kind, baseUrl, model, apiKey = '') {
+  const account = apiKey ? createHash('sha256').update(apiKey).digest('hex').slice(0, 8) : ''
+  return `${kind}|${baseUrl ?? ''}|${model}|${account}`
 }
 
 /** @returns {ModelState} */
 function stateFor(key) {
   let s = states.get(key)
   if (!s) {
-    s = { facts: null, factsAt: 0, factsFailedAt: 0, inflight: null, waited: false, counted: null, refused: new Map(), roomCap: null }
+    s = { facts: null, factsAt: 0, factsFailedAt: 0, inflight: null, waited: false, counted: null, countedUntil: 0, refused: new Map(), roomCap: null }
     states.set(key, s)
   }
   return s
@@ -161,7 +167,7 @@ function geminiFacts(json) {
 export async function loadThinkingFacts({ kind, baseUrl, model, apiKey = '', fetchImpl, signal, waitMs = FACTS_WAIT_MS, now = Date.now() }) {
   const req = factsRequest({ kind, baseUrl, model, apiKey })
   if (!req) return
-  const s = stateFor(thinkingKey(kind, baseUrl, model))
+  const s = stateFor(thinkingKey(kind, baseUrl, model, apiKey))
   const fresh = s.factsAt > 0 && now - s.factsAt < FACTS_TTL_MS
   const recentlyFailed = s.factsFailedAt > 0 && now - s.factsFailedAt < FACTS_RETRY_MS
   if (!s.inflight && !fresh && !recentlyFailed) {
@@ -225,7 +231,7 @@ function clampRoom(visible, room, maxOut) {
   return typeof maxOut === 'number' && maxOut > 0 ? Math.max(0, Math.min(room, maxOut - visible)) : room
 }
 
-const learnedRoom = (s, unit) => (s.counted === true ? unit : 0)
+const learnedRoom = (s, unit) => (s.counted === true && s.countedUntil > Date.now() ? unit : 0)
 
 function usable(s, variants) {
   const left = variants.filter((v) => !isRefused(s, v.name))
@@ -234,11 +240,11 @@ function usable(s, variants) {
 
 /**
  * Token fields for a /chat/completions request, best first.
- * @param {{ kind: string, baseUrl: string, model: string, maxTokens?: number, prevRoom?: number | null }} o
+ * @param {{ kind: string, baseUrl: string, model: string, maxTokens?: number, prevRoom?: number | null, apiKey?: string }} o
  * @returns {TokenVariant[]}
  */
-export function compatVariants({ kind, baseUrl, model, maxTokens, prevRoom = null }) {
-  const s = stateFor(thinkingKey(kind, baseUrl, model))
+export function compatVariants({ kind, baseUrl, model, maxTokens, prevRoom = null, apiKey }) {
+  const s = stateFor(thinkingKey(kind, baseUrl, model, apiKey))
   const visible = typeof maxTokens === 'number' && maxTokens > 0 ? maxTokens : 1024
   const allowsStop = !providerRejectsStop(kind)
 
@@ -290,11 +296,11 @@ export function compatVariants({ kind, baseUrl, model, maxTokens, prevRoom = nul
  * WHETHER a model thinks but not how low it goes, so the levels are tried
  * lowest first and a refused one is remembered: at most one round of quick
  * 400s per model and app run. Gemini 2.x takes a budget instead of a level.
- * @param {{ baseUrl: string, model: string, maxTokens: number, prevRoom?: number | null }} o
+ * @param {{ baseUrl: string, model: string, maxTokens: number, prevRoom?: number | null, apiKey?: string }} o
  * @returns {TokenVariant[]}
  */
-export function geminiVariants({ baseUrl, model, maxTokens, prevRoom = null }) {
-  const s = stateFor(thinkingKey('gemini', baseUrl, model))
+export function geminiVariants({ baseUrl, model, maxTokens, prevRoom = null, apiKey }) {
+  const s = stateFor(thinkingKey('gemini', baseUrl, model, apiKey))
   const f = s.facts
   const v = (name, planned, thinkingConfig) => {
     const room = clampRoom(maxTokens, roomFor(s, planned, prevRoom, DEFAULT_ROOM), f?.maxOut)
@@ -339,9 +345,12 @@ function refusedForSize(status, text) {
 /**
  * Send the first variant the provider accepts. A 400/422 moves on to the next,
  * plainer one, unless it is about the key, its quota, the region or the model.
- * A refusal for size sends the same variant once without the added room. What
- * was refused is remembered (REFUSED_MS) only once a smaller request went
- * through; on a second try the first one was that request.
+ * A refused setting is remembered (REFUSED_MS) once a plainer request went
+ * through.
+ *
+ * A refusal for size sends the same variant once without the added room, and
+ * is remembered whether or not that goes through: a key that used up its
+ * minute refuses both. Not for a 402, a balance can be topped up any moment.
  * @param {{
  *   key: string,
  *   variants: TokenVariant[],
@@ -352,40 +361,36 @@ function refusedForSize(status, text) {
  */
 export async function sendVariants({ key, variants, kind, send }) {
   const s = stateFor(key)
-  const until = () => Date.now() + REFUSED_MS
   const refused = []
-  let tooLarge = false
   const queue = [...variants]
   for (;;) {
     const variant = /** @type {TokenVariant} */ (queue.shift())
     const resp = await send(variant)
     if (resp.ok) {
-      for (const name of refused) s.refused.set(name, until())
-      if (tooLarge) s.roomCap = { max: 0, until: until() }
-      if (refused.length || tooLarge) {
-        console.warn(`[sei] ${kind}: the model refused ${[...refused, ...(tooLarge ? ['the larger limit'] : [])].join(', ')}; using ${variant.name}`)
-      }
+      for (const name of refused) s.refused.set(name, Date.now() + REFUSED_MS)
+      if (refused.length) console.warn(`[sei] ${kind}: the model refused ${refused.join(', ')}; using ${variant.name}`)
       return { resp, variant, errText: null }
     }
     if (![400, 402, 413, 422, 429].includes(resp.status)) return { resp, variant, errText: null }
     const errText = String(await Promise.resolve(resp.text()).catch(() => ''))
     const last = { resp, variant, errText }
     const forSize = refusedForSize(resp.status, errText)
-    if (typeof variant.prevRoom === 'number' && (forSize || (resp.status !== 429 && queue.length === 0))) {
-      s.roomCap = { max: variant.prevRoom, until: until() }
-      return last
-    }
-    if (forSize) {
-      if (!(variant.room > 0 && 'max_tokens' in variant.fields)) return last
-      tooLarge = true
+    // On a second try only the limit is new, so any refusal is about the limit.
+    const again = typeof variant.prevRoom === 'number' && (forSize || queue.length === 0)
+    if (again || (forSize && variant.room > 0 && 'max_tokens' in variant.fields)) {
+      if (forSize ? resp.status !== 402 : resp.status === 400 || resp.status === 422) {
+        s.roomCap = { max: variant.prevRoom ?? 0, until: Date.now() + REFUSED_MS }
+        console.warn(`[sei] ${kind}: the larger token limit was refused (HTTP ${resp.status})`)
+      }
+      if (again) return last
       queue.unshift({ ...variant, room: 0, fields: { ...variant.fields, max_tokens: Number(variant.fields.max_tokens) - variant.room } })
       continue
     }
     const err = new Error(`${kind} API ${resp.status}: ${errText.slice(0, 500)}`)
     const final =
       (resp.status !== 400 && resp.status !== 422) ||
-      // Gemini answers 400 to a bad key.
-      /api[ _]?key/i.test(errText) ||
+      // Gemini answers 400 to a bad key and to a prompt that is too long.
+      /api[ _]?key|input token count/i.test(errText) ||
       byokQuotaVerdict(err, kind) !== null || isProviderRegionRefusal(err) || isModelUnavailableError(err)
     if (final || queue.length === 0) return last
     refused.push(variant.name)
@@ -431,17 +436,29 @@ const atLimit = (stopReason) => /^(length|max_tokens)$/i.test(String(stopReason 
 export function noteAnswer(key, { res, thought, total, limit }) {
   if (limit < 16) return // the 1-token connection test in Settings
   // More tokens than the limit allows: thinking is free of the limit here.
-  if (thought && total > limit + 32) stateFor(key).counted = false
-  else if (isEmptyAtLimit(res) || (thought && atLimit(res.stopReason))) stateFor(key).counted = true
+  const s = stateFor(key)
+  if (thought && total > limit + 32) s.counted = false
+  else if (isEmptyAtLimit(res) || (thought && atLimit(res.stopReason))) {
+    s.counted = true
+    // Learned while a setting was refused (thinking could not be turned down):
+    // forget it when that setting is tried again.
+    const lapse = Math.max(...s.refused.values())
+    s.countedUntil = lapse > Date.now() ? lapse : Infinity
+  }
 }
 
 // ── The visible text ──────────────────────────────────────────────────────
 
-/** Rough tokens of a text: 4 ASCII characters each, any other character one. */
+/** Rough tokens per character: ASCII 1/4, other alphabets 1/2, Chinese, Japanese, Korean and emoji halves 1. */
+const tokensAt = (text, i) => {
+  const c = text.charCodeAt(i)
+  return c < 128 ? 0.25 : c < 0x2e80 ? 0.5 : 1
+}
+
 export function estimateTokens(text) {
-  let ascii = 0
-  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) < 128) ascii++
-  return ascii / 4 + (text.length - ascii)
+  let n = 0
+  for (let i = 0; i < text.length; i++) n += tokensAt(text, i)
+  return n
 }
 
 /**
@@ -453,7 +470,7 @@ export function visibleText(text, { stopReason, maxTokens, room }) {
   if (!(room > 0) || !atLimit(stopReason)) return text
   let used = 0
   for (let i = 0; i < text.length; i++) {
-    used += text.charCodeAt(i) < 128 ? 0.25 : 1
+    used += tokensAt(text, i)
     if (used > maxTokens) return text.slice(0, /[\uD800-\uDBFF]/.test(text[i - 1] ?? '') ? i - 1 : i)
   }
   return text
@@ -509,9 +526,9 @@ export async function callWithEmptyRetry(variantsFor, attempt, { signal, retryEm
   try {
     second = await attempt(larger)
   } catch (err) {
-    // Refused or busy: the first answer stands, with what it cost. A cancel,
-    // a timeout or a key problem is reported as one.
-    if (signal?.aborted || !/ API (400|413|422|429|5\d\d):/.test(String(err?.message ?? ''))) throw err
+    // Refused, busy or too slow: the first answer stands, with what it cost.
+    // Only a cancel or a problem with the key is reported as one.
+    if (signal?.aborted || / API 40[123]:/.test(String(err?.message ?? ''))) throw err
     onEmpty?.({ recovered: false, room: larger[0].room })
     return first.res
   }
