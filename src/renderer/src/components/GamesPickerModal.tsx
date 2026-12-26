@@ -17,11 +17,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { useDataStore } from '../lib/stores/useDataStore';
+import { useBackseatStore } from '../lib/stores/useBackseatStore';
 import { attemptSummon } from '../lib/summonFlow';
-import { openGame, requestGameLaunch, isBotGame, type LaunchGameId } from '../lib/gameLaunch';
+import { launchBackseat, openGame, requestGameLaunch, isBotGame, type LaunchGameId } from '../lib/gameLaunch';
 import { GAMES, type GameDef } from '../lib/games';
 import { visionBlocked, visionGateReason } from '../lib/visionGate';
 import { isBackseatGameId } from '@shared/backseatGames';
+import type { KnownGameMatch } from '@shared/knownGame';
 import { MCBlock, GamepadIcon, InfoIcon, PlusIcon } from './icons';
 import { FeedbackModal } from './FeedbackModal';
 import { useT } from '../lib/i18n';
@@ -261,14 +263,9 @@ export function GamesPickerModal({ characterId }: GamesPickerModalProps): React.
         </div>
       ) : null}
       {suggestOpen ? (
-        <FeedbackModal
-          title={t('Suggest a game')}
-          framing=""
-          fieldLabel={t('Game')}
-          placeholder={t('What game should we add?')}
-          doneNote={t('In the meantime, Backseat already works with any game on your screen.')}
+        <SuggestGameForm
+          characterId={characterId}
           onClose={() => setSuggestOpen(false)}
-          form="suggest_game"
           // 261109 (T379): the typed game is one we have. Leave the form and
           // open that tile's own path, as if it had been clicked. A tile the
           // model locks (vision) leaves the picker showing why.
@@ -280,5 +277,54 @@ export function GamesPickerModal({ characterId }: GamesPickerModalProps): React.
         />
       ) : null}
     </div>
+  );
+}
+
+/**
+ * The "Suggest a game" form over the picker: FeedbackModal with its two hints
+ * (a game we have, or Backseat for one we do not). Exported for tests.
+ */
+export function SuggestGameForm({
+  characterId,
+  onClose,
+  onKnownGame,
+}: {
+  characterId: string;
+  onClose: () => void;
+  onKnownGame: (match: KnownGameMatch) => void;
+}): React.ReactElement {
+  const t = useT();
+  const closeModal = useUiStore((s) => s.closeModal);
+  const visionLocked = visionBlocked(useUiStore((s) => s.llmVision));
+  const llmModel = useUiStore((s) => s.llmModel);
+  // Already watching this player's screen, or waiting for a game's window to
+  // share (which the call controls count as sharing too): nothing to offer.
+  const inBackseat = useBackseatStore(
+    (s) =>
+      !!s.active[characterId] || s.sharingFor === characterId || s.watch?.characterId === characterId,
+  );
+  return (
+    <FeedbackModal
+      title={t('Suggest a game')}
+      framing=""
+      fieldLabel={t('Game')}
+      placeholder={t('What game should we add?')}
+      doneNote={t('In the meantime, Backseat already works with any game on your screen.')}
+      onClose={onClose}
+      form="suggest_game"
+      onKnownGame={onKnownGame}
+      backseat={
+        inBackseat
+          ? undefined
+          : {
+              lockedReason: visionLocked ? visionGateReason(t, 'backseat', llmModel) : null,
+              // The form lives inside the picker, so this closes both.
+              start: () => {
+                closeModal();
+                launchBackseat(characterId);
+              },
+            }
+      }
+    />
   );
 }

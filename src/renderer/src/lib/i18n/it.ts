@@ -1997,6 +1997,8 @@ export const IT: Record<string, string> = {
   "Open Minecraft Launcher": "Apri launcher di Minecraft",
   "Not happy with the look?": "Non ti convince il suo aspetto?",
   "{game} already works in Sei": "{game} funziona già in Sei",
+  "Backseat works with any game on your screen": "Backseat funziona con qualsiasi gioco sullo schermo",
+  "Share your screen": "Condividi lo schermo",
   "Furniture": "Arredi",
   // 261119: WorldLink Misc (wallpaper widgets) and Lighting.
   "System": "Sistema",

@@ -18,6 +18,13 @@
  * Analytics: `suggest_game_hint_shown {game}` once per game per form,
  * `suggest_game_hint_clicked {game, has_query}`, and the submit events carry
  * `form` + `game_hint_shown` (main, feedbackSubmit.ts). Never the text.
+ *
+ * 261226 (T803): with `backseat` (Suggest a game again), a game we do NOT have
+ * gets the same row, pointing at Backseat, which covers any game on screen.
+ * Most people who sent a suggestion had never started it, and the line on the
+ * confirmation came too late. A known game wins. Same two events with
+ * `game: 'backseat_any'`; the submit events carry it apart from the known-game
+ * flag, as `backseat_hint_shown`.
  */
 
 import React, { useEffect, useRef, useState } from 'react';
@@ -56,12 +63,21 @@ export interface FeedbackModalProps {
   /** Turns on the "already works in Sei" hint (Suggest a game): opens the
    *  matched game. The caller closes this form. */
   onKnownGame?: (match: KnownGameMatch) => void;
+  /** Turns on the Backseat row for a typed game we do not have (Suggest a
+   *  game). `start` closes this form and starts Backseat. With `lockedReason`
+   *  (the model cannot see images) the row says why and the button is off. */
+  backseat?: { start: () => void; lockedReason: string | null };
   /** Analytics: which form this is (sent with the submit events). */
   form?: 'suggest_game';
 }
 
 /** Typing pause before the hint follows the text. */
 export const GAME_HINT_DEBOUNCE_MS = 350;
+
+/** Fewest non-space characters before the Backseat row shows. */
+export const BACKSEAT_HINT_MIN_CHARS = 3;
+/** The Backseat row's fixed `game` value in the hint events. */
+const BACKSEAT_HINT_GAME = 'backseat_any';
 
 export function FeedbackModal({
   onClose,
@@ -71,6 +87,7 @@ export function FeedbackModal({
   placeholder = 'What should we improve?',
   doneNote,
   onKnownGame,
+  backseat,
   form,
 }: FeedbackModalProps): React.ReactElement {
   const t = useT();
@@ -91,11 +108,12 @@ export function FeedbackModal({
   // The hint follows the text after a short pause; a restored draft is
   // checked at once.
   const [hintText, setHintText] = useState(body);
+  const hintsOn = !!(onKnownGame || backseat);
   useEffect(() => {
-    if (!onKnownGame) return;
+    if (!hintsOn) return;
     const id = window.setTimeout(() => setHintText(body), GAME_HINT_DEBOUNCE_MS);
     return () => window.clearTimeout(id);
-  }, [body, onKnownGame]);
+  }, [body, hintsOn]);
   const knownGame = onKnownGame ? matchKnownGame(hintText) : null;
   const hintedGames = useRef(new Set<string>());
   const knownGameId = knownGame?.gameId;
@@ -104,6 +122,20 @@ export function FeedbackModal({
     hintedGames.current.add(knownGameId);
     sei.track('suggest_game_hint_shown', { game: knownGameId });
   }, [knownGameId]);
+
+  const showBackseat =
+    !!backseat && !knownGame && [...hintText.replace(/\s/g, '')].length >= BACKSEAT_HINT_MIN_CHARS;
+  const backseatLocked = !!backseat?.lockedReason;
+  // `seen`: the row was up in either state, so the confirmation does not bring
+  // Backseat up again. `offered`: it could be used, which is what gets counted.
+  const backseatRow = useRef({ seen: false, offered: false });
+  useEffect(() => {
+    if (!showBackseat) return;
+    backseatRow.current.seen = true;
+    if (backseatLocked || backseatRow.current.offered) return;
+    backseatRow.current.offered = true;
+    sei.track('suggest_game_hint_shown', { game: BACKSEAT_HINT_GAME });
+  }, [showBackseat, backseatLocked]);
 
   const canSubmit = body.trim().length > 0 && !submitting;
 
@@ -117,7 +149,13 @@ export function FeedbackModal({
       const res = await sei.feedbackSubmit({
         body: body.trim(),
         ...(trimmedEmail ? { email: trimmedEmail } : {}),
-        ...(form ? { form, gameHintShown: hintedGames.current.size > 0 } : {}),
+        ...(form
+          ? {
+              form,
+              gameHintShown: hintedGames.current.size > 0,
+              backseatHintShown: backseatRow.current.offered,
+            }
+          : {}),
       });
       if (res.ok) {
         clearFeedbackDraft(draftKey);
@@ -132,7 +170,9 @@ export function FeedbackModal({
     }
   };
 
-  if (done) return <FeedbackSent onClose={onClose} note={doneNote} />;
+  if (done) {
+    return <FeedbackSent onClose={onClose} note={backseatRow.current.seen ? undefined : doneNote} />;
+  }
 
   return (
     <ModalShell title={t(title)} onClose={onClose} scrimClose width={440}>
@@ -180,6 +220,27 @@ export function FeedbackModal({
                 }}
               >
                 {t('Play {game}', { game: t(knownGame.name) })}
+              </Button>
+            </div>
+          ) : showBackseat && backseat ? (
+            <div className={styles.gameHint} role="status">
+              <span className={styles.gameHintText}>
+                {backseat.lockedReason ?? t('Backseat works with any game on your screen')}
+              </span>
+              <Button
+                kind="secondary"
+                size="sm"
+                type="button"
+                disabled={backseatLocked}
+                onClick={() => {
+                  sei.track('suggest_game_hint_clicked', {
+                    game: BACKSEAT_HINT_GAME,
+                    has_query: false,
+                  });
+                  backseat.start();
+                }}
+              >
+                {t('Share your screen')}
               </Button>
             </div>
           ) : null}

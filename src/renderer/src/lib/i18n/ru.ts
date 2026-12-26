@@ -2473,6 +2473,8 @@ export const RU: Record<string, string> = {
   "Contact support": "Связаться с поддержкой",
   // ── suggest-a-game hint (261109) ──
   "{game} already works in Sei": "{game} уже работает в Sei",
+  "Backseat works with any game on your screen": "Backseat работает с любой игрой на твоём экране",
+  "Share your screen": "Показать экран",
   // ── profile Overview + one-page settings (product call 261110) ──
   "Companion profile": "Профиль компаньона",
   "Custom image": "Своё изображение",

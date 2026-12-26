@@ -195,4 +195,7 @@ export const ZH_GAMES: Record<string, string> = {
   'Open {game} and its window will show up here.': '打开 {game}，它的窗口就会出现在这里。',
   // Suggest-a-game hint (261109)
   '{game} already works in Sei': '{game} 已经可以在 Sei 里玩了',
+  // The same row for a game we do not have (261226)
+  'Backseat works with any game on your screen': 'Backseat 可以陪你玩屏幕上的任何游戏',
+  'Share your screen': '共享屏幕',
 };
