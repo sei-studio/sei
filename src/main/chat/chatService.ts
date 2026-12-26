@@ -50,7 +50,7 @@ import type { UserConfig } from '../../shared/characterSchema';
 import { appendMemory, humanizeMemoryStamps, memoryEntries, withoutForgetNote } from '../../bot/brain/memory/memoryLog.js';
 import { isSilenceFiller } from '../../bot/brain/silenceFiller.js';
 import { normalizeNextStep, nextStepMemoryLine, normalizePlayerLine, parsePlanGameField, PLAN_GAMES } from '../../bot/brain/nextStep.js';
-import { callGreetingNote, voiceIdleNote } from '../../bot/brain/promptLibrary.js';
+import { callGreetingNote, voiceIdleNote, playerIsFineNote } from '../../bot/brain/promptLibrary.js';
 import { goodbyeStands, noteCompanionGoodbye, noteHangUpDeclined, noteHangUpUnanswered, notePlayerStillOnCall, type NextStepHookResult } from '../sessionGoodbye';
 import { CALL_LEFT_OPEN_NOTE, HANG_UP_CONTEXT_LINES, HANG_UP_TIMEOUT_APP_MS, callStaysOpenNote, checkHangUp, type HangUpVerdict } from '../../bot/brain/hangUpCheck.js';
 import { isNoteLeak, stripThoughtTags } from './noteLeak';
@@ -1259,7 +1259,7 @@ async function sendChatMessageImpl(
     // 261105 SeiLink: room edits she did not react to ride once, here too (roomChangeNote.ts).
     // 261105 (T336): with her room editor open, the decorating-together note (what changed since her last turn).
     const editorNote = prep.room ? editorTurnNote(args.characterId, { now: Date.now(), onCall: args.voiceCall === true }) : '';
-    appendUncachedTail(messages, roomChangeTurnNote(args.characterId, prep.room), editorNote, prep.clockNote);
+    appendUncachedTail(messages, roomChangeTurnNote(args.characterId, prep.room), editorNote, prep.clockNote, playerIsFineNote({ onCall: args.voiceCall === true }));
     mark?.('prompt_built_ms');
     const llm = await llmReady;
     // T630: this turn's attachments, after the cache breakpoint. Capability is

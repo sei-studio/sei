@@ -10,6 +10,7 @@ export {
   // Surface baselines (separately editable; BASELINE_INSTRUCTIONS composes the
   // universal + minecraft halves into the cached system block [0]).
   UNIVERSAL_BASELINE,
+  playerIsFineNote,
   CHAT_BASELINE,
   MINECRAFT_BASELINE,
   BASELINE_INSTRUCTIONS,
