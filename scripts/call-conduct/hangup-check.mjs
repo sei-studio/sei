@@ -6,14 +6,16 @@
  * provider clients; about 450 tokens a line.
  *
  *   PROBE_MODEL=cloud node scripts/call-conduct/hangup-check.mjs
- *   PROBE_API_KEY=... PROBE_MODEL=grok node scripts/call-conduct/hangup-check.mjs
+ *   PROBE_MODEL=openrouter:x-ai/grok-4.7 node scripts/call-conduct/hangup-check.mjs
  *
  * PROBE_REPS repeats, PROBE_LEDGER appends the spend.
  */
+import './net.mjs'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { ConfigSchema } from '../../src/bot/config.js'
 import { createLlmProvider } from '../../src/bot/brain/llm/index.js'
+import { costOf, priceOf, tokensOf } from './models.mjs'
 import { checkHangUp } from '../../src/bot/brain/hangUpCheck.js'
 
 const P = (text) => ({ who: 'player', text })
@@ -55,7 +57,8 @@ const ask = async ({ system, question, maxTokens }) => {
   const t0 = performance.now()
   try {
     const r = await llm.call({ systemBlocks: [{ type: 'text', text: system }], tools: [], messages: [{ role: 'user', content: [{ type: 'text', text: question }] }], maxTokens, timeoutMs: 30_000 })
-    input += r.usage?.input_tokens ?? 0; output += r.usage?.output_tokens ?? 0
+    const t = tokensOf(r.usage, system + question, r.text)
+    input += t.fresh + t.cached; output += t.out
     took.push(Math.round(performance.now() - t0))
     if (!r.text?.trim()) failed++
     return r.text
@@ -75,7 +78,7 @@ for (const [name, set, want] of [['goodbyes that end the call', LEAVING, true], 
 }
 took.sort((a, b) => a - b)
 log(`answer time ms: median ${took[took.length >> 1]}, p90 ${took[Math.floor(took.length * 0.9)]}, max ${took.at(-1)} (the app waits 4000 in a game, 10000 outside)`)
-const price = { cloud: [0.1, 0.5], gemini: [0.3, 2.5], grok: [3, 15] }[kind]
-const usd = price ? (input * price[0] + output * price[1]) / 1e6 : 0
+const price = priceOf(model, { 'claude-haiku-5-5': { in: 0.1, out: 0.5 }, 'gemini-3.5-flash-lite': { in: 0.3, out: 2.5 }, 'grok-4': { in: 3, out: 15 } })
+const usd = price ? costOf(price, { fresh: input, cached: 0, written: 0, out: output }) : 0
 log(`calls=${calls} empty or failed=${failed} in=${input} out=${output}${price ? ` usd=${usd.toFixed(4)}` : ''}`)
 if (process.env.PROBE_LEDGER) appendFileSync(process.env.PROBE_LEDGER, `${new Date().toISOString()} hangup-check ${kind} calls=${calls} usd=${usd.toFixed(5)}\n`)

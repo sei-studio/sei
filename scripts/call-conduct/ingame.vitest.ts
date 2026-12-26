@@ -6,10 +6,11 @@
  *
  *   PROBE_SURFACE=ingame PROBE_MODEL=<kind[:model]> npx vitest run --config scripts/call-conduct/probe.config.mts
  *
- * Same PROBE_* knobs as probe.vitest.ts. Extra scenes here: player requests
- * (kind:task), which must still turn into an action.
+ * Same PROBE_* knobs as probe.vitest.ts. The kind:task scenes run only here: a
+ * player's request must still turn into an action.
  */
-import { describe, it } from 'vitest';
+import './net.mjs';
+import { describe, it, vi } from 'vitest';
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
@@ -19,20 +20,21 @@ import { createOrchestrator } from '../../src/bot/brain/orchestrator.js';
 import { createSessionState } from '../../src/bot/brain/sessionState.js';
 import { createLlmProvider } from '../../src/bot/brain/llm/index.js';
 import { formatPlayerSeedBlock, loadPlayer, savePlayer } from '../../src/bot/brain/memory/player.js';
+import * as library from '../../src/bot/brain/promptLibrary.js';
 import { MODEL_PRICES } from '../../src/shared/llmUsage';
-import { CHARACTERS, type ProbeCharacter } from './characters';
-import { SCENES, type Scene } from './scenes';
+import { armName, noteText, stripNoNote } from './arms';
+import { costOf, priceOf, tokensOf } from './models.mjs';
+import { jobs, runName, type Job } from './select';
+
+vi.mock('../../src/bot/brain/promptLibrary.js', async (importOriginal) => {
+  const { withArm } = await import('./arms');
+  return withArm(await importOriginal<object>(), 'game');
+});
 
 const [kind, ...rest] = (process.env.PROBE_MODEL ?? 'cloud').split(':');
 const MODEL = rest.join(':') || ({ cloud: 'claude-haiku-5-5', gemini: 'gemini-3.5-flash-lite', grok: 'grok-4' } as Record<string, string>)[kind];
 const KEY = (process.env.PROBE_API_KEY ?? readFileSync(path.join(homedir(), '.sei-dev/anthropic-test-key'), 'utf8')).trim();
 const PLAYER = 'Sam';
-const TASKS = [
-  { id: 't_come', kind: 'task', steps: ['come over here'] },
-  { id: 't_wood', kind: 'task', steps: ['do you think demons run the government', 'haha okay. can you get us some wood'] },
-  { id: 't_follow', kind: 'task', steps: ['follow me'] },
-  { id: 't_stone', kind: 'task', steps: ['is hell real', 'dig up some stone for me please'] },
-] as unknown as Scene[];
 const SNAPSHOT = [
   'world: #1 Meadow', 'pos: 112,71,-40', 'facing: north. forward -z, back +z, left -x, right +x',
   'biome: plains  surroundings: outside  light: sky 15 block 0  time: day (1000)', 'hp: 20/20  food: 20/20',
@@ -41,11 +43,11 @@ const SNAPSHOT = [
 ].join('\n');
 
 const quiet = { info() {}, debug() {}, trace() {}, warn() {}, error() {} };
-const meter = { calls: 0, usd: 0 };
+const meter = { calls: 0, usd: 0, in: 0, out: 0 };
 let capped = 0; // the orchestrator swallows a failed call, so say so at the end
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-async function play(scene: Scene, ch: ProbeCharacter, rep: number): Promise<object> {
+async function play({ scene, ch, rep }: Job): Promise<object> {
   const dir = mkdtempSync(path.join(tmpdir(), 'sei-ingame-conduct-'));
   const mem = (f: string): string => path.join(dir, f);
   const day = new Date(Date.now() - 864e5).toISOString();
@@ -74,6 +76,8 @@ async function play(scene: Scene, ch: ProbeCharacter, rep: number): Promise<obje
   };
   const adapter = new Proxy(base, { get: (t, k) => (k in over ? over[k as string] : t[k as string]) });
   const real = createLlmProvider(config) as { model: string; call: (r: unknown) => Promise<Record<string, any>> };
+  const price = priceOf(real.model ?? MODEL, MODEL_PRICES);
+  if (!price) throw new Error(`no price for ${real.model ?? MODEL}: set PROBE_PRICE=<input>,<output> in dollars per million tokens`);
   let calls: object[] = [];
   let hops = 0;
   const provider = new Proxy(real, { get: (t, k) => (k !== 'call' ? (t as never)[k] : async (req: Record<string, any>) => {
@@ -82,12 +86,16 @@ async function play(scene: Scene, ch: ProbeCharacter, rep: number): Promise<obje
     if (!check && hops++ >= 3) return { text: '', toolUses: [{ id: `s${hops}`, name: 'end_loop', input: {} }], content: [{ type: 'tool_use', id: `s${hops}`, name: 'end_loop', input: {} }], usage: {}, stopReason: 'tool_use' };
     if (meter.usd >= Number(process.env.PROBE_MAX_USD ?? 0.05) || meter.calls >= Number(process.env.PROBE_MAX_CALLS ?? 2000)) { capped++; throw new Error('probe cap reached'); }
     meter.calls++;
-    const r = await t.call(req);
-    const p = MODEL_PRICES[String(t.model ?? MODEL).replace(/^.*\//, '')] as { in: number; out: number; cr?: number; cw?: number } | undefined;
-    const u = r.usage ?? {};
-    if (p) meter.usd += ((u.input_tokens ?? 0) * p.in + (u.cache_read_input_tokens ?? 0) * (p.cr ?? p.in) + (u.cache_creation_input_tokens ?? 0) * (p.cw ?? p.in) + (u.output_tokens ?? 0) * p.out) / 1e6;
-    calls.push({ text: r.text, tools: r.toolUses.map((x: { name: string; input: unknown }) => ({ name: x.name, input: x.input })), stop: r.stopReason });
-    if (process.env.PROBE_DUMP) writeFileSync(process.env.PROBE_DUMP, JSON.stringify(req, null, 1), { mode: 0o600 });
+    const sent = stripNoNote({ systemBlocks: req.systemBlocks, messages: req.messages, namedUserBlocks: req.namedUserBlocks });
+    const t0 = Date.now();
+    const r = await t.call({ ...req, ...sent });
+    const u = tokensOf(r.usage, [sent, req.tools], r.text);
+    const read = u.fresh + u.cached + u.written;
+    meter.usd += costOf(price, u);
+    meter.in += read;
+    meter.out += u.out;
+    calls.push({ text: r.text, tools: r.toolUses.map((x: { name: string; input: unknown }) => ({ name: x.name, input: x.input })), stop: r.stopReason, ms: Date.now() - t0, in: read, out: u.out });
+    if (process.env.PROBE_DUMP) writeFileSync(process.env.PROBE_DUMP, JSON.stringify({ ...req, ...sent }, null, 1), { mode: 0o600 });
     return r;
   }) });
   let said: string[] = [];
@@ -115,27 +123,23 @@ async function play(scene: Scene, ch: ProbeCharacter, rep: number): Promise<obje
   }
   try { orch.dispose?.(); } catch { /* already gone */ }
   rmSync(dir, { recursive: true, force: true });
-  return { id: scene.id, kind: scene.kind, from: scene.from ?? 0, steps: scene.steps.length, character: ch.key, name: ch.name, rep, arm: `ingame-${process.env.PROBE_MODEL ?? 'cloud'}`, hour: new Date().getHours(), rows, saved: [] };
+  return { id: scene.id, kind: scene.kind, from: scene.from ?? 0, steps: scene.steps.length, character: ch.key, name: ch.name, rep, arm: armName(), tree: process.env.PROBE_TREE ?? '', model: process.env.PROBE_MODEL ?? 'cloud', effort: process.env.PROBE_EFFORT ?? '', surface: 'game', hint: scene.hint === true, note: noteText(library, true), hour: new Date().getHours(), rows, saved: [] };
 }
 
 describe('call conduct, in game', () => {
   it('plays the scenes', { timeout: 1_800_000 }, async () => {
     const OUT = path.resolve(process.env.PROBE_OUT ?? 'call-conduct-out');
     mkdirSync(OUT, { recursive: true, mode: 0o700 });
-    const only = (process.env.PROBE_ONLY ?? '').split(',').filter(Boolean);
-    const all = [...SCENES.filter((s) => !s.typed), ...TASKS];
-    const picked = all.filter((s) => !only.length || only.includes(s.id) || only.includes(`kind:${s.kind}`));
-    const queue: Array<[Scene, ProbeCharacter, number]> = [];
-    for (let rep = 0; rep < Number(process.env.PROBE_REPS ?? 1); rep++) for (const s of picked) queue.push([s, CHARACTERS[(all.indexOf(s) + rep) % CHARACTERS.length], rep]);
+    const queue = jobs('game');
     const results: Array<{ kind?: string; id?: string; rows?: Array<{ err?: string; actions: string[] }> }> = [];
     await Promise.all(Array.from({ length: Number(process.env.PROBE_PARALLEL ?? 4) }, async () => {
-      for (let j = queue.shift(); j; j = queue.shift()) results.push(await play(...j) as never);
+      for (let j = queue.shift(); j; j = queue.shift()) results.push(await play(j) as never);
     }));
-    const out = path.join(OUT, `${process.env.PROBE_LABEL ?? 'ingame'}.ingame-${(process.env.PROBE_MODEL ?? 'cloud').replace(/[^\w.-]+/g, '_')}.h${process.env.PROBE_HOUR ?? new Date().getHours()}.json`);
+    const out = path.join(OUT, runName('game'));
     writeFileSync(out, JSON.stringify(results, null, 1), { mode: 0o600 });
     const tasks = results.filter((r) => r.kind === 'task');
     const errs = results.flatMap((r) => r.rows ?? []).filter((r) => r.err);
-    process.stderr.write(`scenes=${results.length} calls=${meter.calls} usd=${meter.usd.toFixed(4)} errors=${errs.length}${errs[0] ? ` first="${errs[0].err}"` : ''}${capped ? ` INCOMPLETE: spend or call cap hit, ${capped} calls refused` : ''} tasks acted on ${tasks.filter((r) => r.rows?.at(-1)?.actions.length).length}/${tasks.length}\n${out}\n`);
+    process.stderr.write(`scenes=${results.length} calls=${meter.calls} in=${meter.in} out=${meter.out} usd=${meter.usd.toFixed(4)}${process.env.PROBE_STUB === '1' ? ' (stub, nothing was spent)' : ''} errors=${errs.length}${errs[0] ? ` first="${errs[0].err}"` : ''}${capped ? ` INCOMPLETE: spend or call cap hit, ${capped} calls refused` : ''} tasks acted on ${tasks.filter((r) => r.rows?.at(-1)?.actions.length).length}/${tasks.length}\n${out}\n`);
     if (process.env.PROBE_LEDGER) appendFileSync(process.env.PROBE_LEDGER, `${new Date().toISOString()} probe ${path.basename(out)} calls=${meter.calls} usd=${meter.usd.toFixed(5)}\n`);
   });
 });
