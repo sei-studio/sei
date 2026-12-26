@@ -104,7 +104,7 @@ describe('createOllamaProvider', () => {
     // Both tries (261226: an empty answer at the limit is asked once more).
     const lines = warn.mock.calls.map((c) => String(c[0]));
     expect(lines.filter((l) => l.includes('chars of thinking'))).toHaveLength(2);
-    expect(lines.at(-1)).toContain('was empty too');
+    expect(lines.at(-1)).toContain('did not help');
   });
 
   it('does not warn on a normal reply', async () => {

@@ -932,7 +932,7 @@ no minidump upload. `initCrashReporting()` runs first in whenReady:
 own-key or Ollama answer that was empty because the token limit ran out (hidden
 thinking), after its one extra try: `provider_kind`, `empty_model_family`,
 `max_tokens` (the caller's visible budget), `room` (tokens added for the second
-try), `recovered`. At most 20 per app run. `recovered: false` is a turn where
+try, 0 = no larger limit was left so there was none), `recovered`. At most 20 per app run. `recovered: false` is a turn where
 she stayed silent (typed chat shows "..."). Main only: Minecraft logs it. Before
 this event the class was hidden in reply_latency `silent` and, for typed chat,
 in `replied`. Same date: reply_latency `input_tokens` no longer includes cached

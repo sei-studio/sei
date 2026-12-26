@@ -11,19 +11,21 @@
 //  1. Ask for the least thinking the model allows, and leave room for what is
 //     left on top of the visible budget. What a model allows comes from the
 //     provider's own model info (OpenRouter, xAI, Gemini), never from its name.
-//  2. Learn from answers: a model that thought anyway gets the room from its
-//     next call on (this app run only).
+//  2. Learn from answers: a model whose thinking ended an answer at the limit
+//     gets the room from its next call on (this app run only).
 //  3. An answer that is still empty at the limit is asked for once more with
 //     more room (callWithEmptyRetry).
 //
 // None of the extra settings may break a call: the request is a list of
 // variants, and a 400/422 falls through to the next, plainer one
-// (sendVariants). The last variant is the request Sei sent before this file.
+// (sendVariants). The last variant is the request Sei sent before this file. A
+// server that counts the requested limit (Groq's tokens per minute,
+// OpenRouter's balance) and refuses the room gets the request without it.
 //
 // Pure and dependency-free apart from the injected fetch: the bot adapters and
 // main's (src/main/llm) share it. Every prompt still asks for a short reply;
-// the adapters cut the visible text at the caller's own budget whenever they
-// send a larger limit, so the added room cannot become a longer spoken line.
+// an answer that ran into the larger limit is cut back to the caller's own
+// budget (visibleText), so the added room cannot become a longer spoken line.
 
 import { byokQuotaVerdict } from './quotaRefusal.js'
 import { isProviderRegionRefusal } from './regionRefusal.js'
@@ -42,6 +44,8 @@ export const FACTS_WAIT_MS = 1_200
 const FACTS_TIMEOUT_MS = 8_000
 const FACTS_TTL_MS = 12 * 3_600_000
 const FACTS_RETRY_MS = 5 * 60_000
+/** A refusal can come from one upstream of several, or a busy minute: ask again after this. */
+const REFUSED_MS = 15 * 60_000
 
 /**
  * @typedef {{
@@ -52,13 +56,14 @@ const FACTS_RETRY_MS = 5 * 60_000
  * }} ThinkingFacts
  * `thinks`: thinks when a request says nothing (null = the provider did not say).
  *
- * @typedef {{ name: string, fields: Record<string, unknown>, allowsStop: boolean, room: number }} TokenVariant
- * `room` = tokens added on top of the caller's visible budget.
+ * @typedef {{ name: string, fields: Record<string, unknown>, allowsStop: boolean, room: number, prevRoom?: number }} TokenVariant
+ * `room` = tokens added on top of the caller's visible budget; `prevRoom` = the
+ * room of the empty first try, on a second one.
  *
  * @typedef {{
  *   facts: ThinkingFacts | null, factsAt: number, factsFailedAt: number,
  *   inflight: Promise<void> | null, waited: boolean,
- *   counted: boolean | null, refused: Set<string>,
+ *   counted: boolean | null, refused: Map<string, number>, roomCap: { max: number, until: number } | null,
  * }} ModelState
  */
 
@@ -79,7 +84,7 @@ export function thinkingKey(kind, baseUrl, model) {
 function stateFor(key) {
   let s = states.get(key)
   if (!s) {
-    s = { facts: null, factsAt: 0, factsFailedAt: 0, inflight: null, waited: false, counted: null, refused: new Set() }
+    s = { facts: null, factsAt: 0, factsFailedAt: 0, inflight: null, waited: false, counted: null, refused: new Map(), roomCap: null }
     states.set(key, s)
   }
   return s
@@ -110,12 +115,15 @@ function factsRequest({ kind, baseUrl, model, apiKey }) {
   return null
 }
 
+/** The provider answered and said nothing about thinking: as final as any answer. */
+const NO_DETAILS = { thinks: null, canDisable: null, efforts: null, maxOut: null }
+
 const stringList = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : null)
 
 /** @returns {ThinkingFacts | null} */
 function openrouterFacts(json) {
   const d = json?.data
-  if (!d || typeof d !== 'object') return null
+  if (!d || typeof d !== 'object') return NO_DETAILS
   const maxOut = typeof d.top_provider?.max_completion_tokens === 'number' ? d.top_provider.max_completion_tokens : null
   const r = d.reasoning
   // No `reasoning` block: OpenRouter lists no thinking for this model.
@@ -134,13 +142,13 @@ function openrouterFacts(json) {
 /** @returns {ThinkingFacts | null} */
 function xaiFacts(json) {
   const efforts = stringList(json?.capabilities?.reasoning_effort)
-  if (!efforts || efforts.length === 0) return null
+  if (!efforts || efforts.length === 0) return NO_DETAILS
   return { thinks: true, canDisable: efforts.includes('none'), efforts, maxOut: null }
 }
 
 /** @returns {ThinkingFacts | null} */
 function geminiFacts(json) {
-  if (typeof json?.thinking !== 'boolean') return null
+  if (typeof json?.thinking !== 'boolean') return NO_DETAILS
   const maxOut = typeof json.outputTokenLimit === 'number' ? json.outputTokenLimit : null
   return { thinks: json.thinking, canDisable: null, efforts: null, maxOut }
 }
@@ -173,10 +181,11 @@ export async function loadThinkingFacts({ kind, baseUrl, model, apiKey = '', fet
   await Promise.race([
     s.inflight,
     new Promise((resolve) => {
-      timer = setTimeout(() => { s.waited = true; resolve(undefined) }, waitMs)
+      timer = setTimeout(() => resolve(undefined), waitMs)
     }),
   ])
   clearTimeout(timer)
+  s.waited = true
 }
 
 async function fetchFacts(req, fetchImpl) {
@@ -185,6 +194,7 @@ async function fetchFacts(req, fetchImpl) {
   timer.unref?.()
   try {
     const resp = await fetchImpl(req.url, { method: 'GET', headers: req.headers, signal: controller.signal })
+    if (resp?.status === 404) return NO_DETAILS
     if (!resp?.ok) return null
     return req.parse(await resp.json())
   } catch {
@@ -203,9 +213,12 @@ function lowestEffort(efforts) {
 
 // ── The request variants ──────────────────────────────────────────────────
 
+const isRefused = (s, name) => (s.refused.get(name) ?? 0) > Date.now()
+
 /** Room for this try: the planned or learned room, doubled on a second try. */
-function roomFor(planned, prevRoom, unit) {
-  return typeof prevRoom === 'number' ? Math.max(unit, prevRoom * 2) : planned
+function roomFor(s, planned, prevRoom, unit) {
+  const room = typeof prevRoom === 'number' ? Math.max(unit, prevRoom * 2) : planned
+  return s.roomCap && s.roomCap.until > Date.now() ? Math.min(room, s.roomCap.max) : room
 }
 
 function clampRoom(visible, room, maxOut) {
@@ -215,7 +228,7 @@ function clampRoom(visible, room, maxOut) {
 const learnedRoom = (s, unit) => (s.counted === true ? unit : 0)
 
 function usable(s, variants) {
-  const left = variants.filter((v) => !s.refused.has(v.name))
+  const left = variants.filter((v) => !isRefused(s, v.name))
   return left.length ? left : variants.slice(-1)
 }
 
@@ -233,7 +246,7 @@ export function compatVariants({ kind, baseUrl, model, maxTokens, prevRoom = nul
   const oa = openaiTokenFields(kind, model, maxTokens)
   if (oa.reasoning) {
     const planned = Number(oa.fields.max_completion_tokens) - visible
-    const room = roomFor(planned, prevRoom, DEFAULT_ROOM)
+    const room = roomFor(s, planned, prevRoom, DEFAULT_ROOM)
     const limit = { max_completion_tokens: visible + room }
     return usable(s, [
       { name: 'effort', fields: { ...limit, reasoning_effort: oa.fields.reasoning_effort }, allowsStop: false, room },
@@ -263,7 +276,7 @@ export function compatVariants({ kind, baseUrl, model, maxTokens, prevRoom = nul
     // does not say which models think, so the documented switch is always sent.
     extra = { enable_thinking: false }
   }
-  const room = clampRoom(visible, roomFor(planned, prevRoom, DEFAULT_ROOM), f?.maxOut)
+  const room = clampRoom(visible, roomFor(s, planned, prevRoom, DEFAULT_ROOM), f?.maxOut)
   const roomy = { max_tokens: visible + room }
   const variants = []
   if (Object.keys(extra).length) variants.push({ name: 'effort', fields: { ...roomy, ...extra }, allowsStop, room })
@@ -284,7 +297,7 @@ export function geminiVariants({ baseUrl, model, maxTokens, prevRoom = null }) {
   const s = stateFor(thinkingKey('gemini', baseUrl, model))
   const f = s.facts
   const v = (name, planned, thinkingConfig) => {
-    const room = clampRoom(maxTokens, roomFor(planned, prevRoom, DEFAULT_ROOM), f?.maxOut)
+    const room = clampRoom(maxTokens, roomFor(s, planned, prevRoom, DEFAULT_ROOM), f?.maxOut)
     return {
       name,
       fields: { maxOutputTokens: maxTokens + room, ...(thinkingConfig ? { thinkingConfig } : {}) },
@@ -299,65 +312,82 @@ export function geminiVariants({ baseUrl, model, maxTokens, prevRoom = null }) {
     v('minimal', THINKING_ROOM.minimal, { thinkingLevel: 'MINIMAL' }),
     v('low', THINKING_ROOM.low, { thinkingLevel: 'LOW' }),
   ]
-  // Off was accepted; room is still learned if the model thinks anyway.
   const off = v('off', learnedRoom(s, DEFAULT_ROOM), { thinkingBudget: 0 })
-  const order = /gemini-2/.test(model) ? [off] : [...levels, off]
+  const order = /gemini-2/.test(model) ? [off] : levels
   return usable(s, [...order, v('limit', DEFAULT_ROOM), plain])
 }
 
 /**
  * num_predict room for Ollama, where `think: false` is always sent.
  * @param {{ baseUrl: string, model: string, prevRoom?: number | null }} o
+ * @returns {{ room: number }[]}
  */
-export function ollamaRoom({ baseUrl, model, prevRoom = null }) {
+export function ollamaVariants({ baseUrl, model, prevRoom = null }) {
   const s = stateFor(thinkingKey('ollama', baseUrl, model))
-  return roomFor(learnedRoom(s, OLLAMA_ROOM), prevRoom, OLLAMA_ROOM)
+  return [{ room: roomFor(s, learnedRoom(s, OLLAMA_ROOM), prevRoom, OLLAMA_ROOM) }]
+}
+
+/** The request was refused for its size: the limit it asked for counts here. */
+function refusedForSize(status, text) {
+  return (
+    status === 413 ||
+    (status === 429 && /tokens per (minute|day)|\bTP[MD]\b|too large|max_tokens/i.test(text)) ||
+    (status === 402 && /fewer max_tokens|can only afford/i.test(text))
+  )
 }
 
 /**
- * Send the first variant the provider accepts. Only a 400/422 that could be
- * about the request's shape moves on to the next; an out-of-quota key, a
- * refused region or a missing model is final. A variant is remembered as
- * refused only once a plainer one was accepted.
- *
- * OpenRouter reserves the whole token limit against the balance, so on a
- * nearly empty key the added room alone can be a 402 ("fewer max_tokens ...
- * can only afford"). `tight` sends that request once more without the room;
- * the second try (callWithEmptyRetry) leaves it off, and the player is told
- * about the credits instead.
- * @template T
+ * Send the first variant the provider accepts. A 400/422 moves on to the next,
+ * plainer one, unless it is about the key, its quota, the region or the model.
+ * A refusal for size sends the same variant once without the added room. What
+ * was refused is remembered (REFUSED_MS) only once a smaller request went
+ * through; on a second try the first one was that request.
  * @param {{
  *   key: string,
  *   variants: TokenVariant[],
  *   kind: string,
  *   send: (v: TokenVariant) => Promise<any>,
- *   mayFallBack?: (errorText: string) => boolean,
- *   tight?: boolean,
  * }} o
  * @returns {Promise<{ resp: any, variant: TokenVariant, errText: string | null }>}
  */
-export async function sendVariants({ key, variants, kind, send, mayFallBack = () => true, tight = false }) {
+export async function sendVariants({ key, variants, kind, send }) {
+  const s = stateFor(key)
+  const until = () => Date.now() + REFUSED_MS
   const refused = []
-  for (let i = 0; ; i++) {
-    const variant = variants[i]
+  let tooLarge = false
+  const queue = [...variants]
+  for (;;) {
+    const variant = /** @type {TokenVariant} */ (queue.shift())
     const resp = await send(variant)
     if (resp.ok) {
-      for (const name of refused) stateFor(key).refused.add(name)
-      if (refused.length) console.warn(`[sei] ${kind}: the model refused ${refused.join(', ')}; using ${variant.name}`)
+      for (const name of refused) s.refused.set(name, until())
+      if (tooLarge) s.roomCap = { max: 0, until: until() }
+      if (refused.length || tooLarge) {
+        console.warn(`[sei] ${kind}: the model refused ${[...refused, ...(tooLarge ? ['the larger limit'] : [])].join(', ')}; using ${variant.name}`)
+      }
       return { resp, variant, errText: null }
     }
-    if (tight && resp.status === 402 && variant.room > 0 && 'max_tokens' in variant.fields) {
-      const errText = String(await Promise.resolve(resp.text()).catch(() => ''))
-      if (!/fewer max_tokens|can only afford/i.test(errText)) return { resp, variant, errText }
-      const small = { ...variant, room: 0, fields: { ...variant.fields, max_tokens: Number(variant.fields.max_tokens) - variant.room } }
-      return { resp: await send(small), variant: small, errText: null }
+    if (![400, 402, 413, 422, 429].includes(resp.status)) return { resp, variant, errText: null }
+    const errText = String(await Promise.resolve(resp.text()).catch(() => ''))
+    const last = { resp, variant, errText }
+    const forSize = refusedForSize(resp.status, errText)
+    if (typeof variant.prevRoom === 'number' && (forSize || (resp.status !== 429 && queue.length === 0))) {
+      s.roomCap = { max: variant.prevRoom, until: until() }
+      return last
     }
-    if ((resp.status !== 400 && resp.status !== 422) || i >= variants.length - 1) return { resp, variant, errText: null }
-    const errText = await Promise.resolve(resp.text()).catch(() => '')
-    const err = new Error(`${kind} API ${resp.status}: ${String(errText).slice(0, 500)}`)
+    if (forSize) {
+      if (!(variant.room > 0 && 'max_tokens' in variant.fields)) return last
+      tooLarge = true
+      queue.unshift({ ...variant, room: 0, fields: { ...variant.fields, max_tokens: Number(variant.fields.max_tokens) - variant.room } })
+      continue
+    }
+    const err = new Error(`${kind} API ${resp.status}: ${errText.slice(0, 500)}`)
     const final =
-      byokQuotaVerdict(err, kind) !== null || isProviderRegionRefusal(err) || isModelUnavailableError(err) || !mayFallBack(String(errText))
-    if (final) return { resp, variant, errText: String(errText) }
+      (resp.status !== 400 && resp.status !== 422) ||
+      // Gemini answers 400 to a bad key.
+      /api[ _]?key/i.test(errText) ||
+      byokQuotaVerdict(err, kind) !== null || isProviderRegionRefusal(err) || isModelUnavailableError(err)
+    if (final || queue.length === 0) return last
     refused.push(variant.name)
   }
 }
@@ -383,23 +413,49 @@ export function thinkingUsage(usage) {
   }
   const reasoning = num(usage?.completion_tokens_details?.reasoning_tokens)
   const completion = num(usage?.completion_tokens)
-  // xAI reports thinking beside completion_tokens, everyone else inside it.
-  return { reasoning, total: reasoning > completion ? completion + reasoning : completion }
+  // xAI reports thinking beside completion_tokens, everyone else inside it;
+  // total_tokens says which.
+  return { reasoning, total: reasoning > 0 ? Math.max(completion, num(usage?.total_tokens) - num(usage?.prompt_tokens)) : completion }
+}
+
+const atLimit = (stopReason) => /^(length|max_tokens)$/i.test(String(stopReason ?? ''))
+
+/**
+ * Remember whether this model's thinking uses up the limit. Only an answer
+ * that ended AT the limit shows that it needs room; one that thought and still
+ * finished does not (261226 review: room after any thinking locked Groq's
+ * tokens-per-minute keys out).
+ * @param {string} key
+ * @param {{ res: any, thought: boolean, total: number, limit: number }} o  limit: the token limit that was sent
+ */
+export function noteAnswer(key, { res, thought, total, limit }) {
+  // More tokens than the limit allows: thinking is free of the limit here.
+  if (thought && total > limit + 32) stateFor(key).counted = false
+  else if (isEmptyAtLimit(res) || (thought && atLimit(res.stopReason))) stateFor(key).counted = true
+}
+
+// ── The visible text ──────────────────────────────────────────────────────
+
+/** Rough tokens of a text: 4 ASCII characters each, any other character one. */
+export function estimateTokens(text) {
+  let ascii = 0
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) < 128) ascii++
+  return ascii / 4 + (text.length - ascii)
 }
 
 /**
- * Remember whether this model's thinking is charged against the limit.
- * @param {string} key
- * @param {{ thought: boolean, total: number, limit: number, empty: boolean }} o
- *   limit: the token limit that was sent; empty: nothing came back at the limit
+ * The part of an answer to keep. One that ran into a limit with thinking room
+ * in it is cut back to the caller's budget; one that finished on its own (or
+ * had no room) is kept whole. Never splits a surrogate pair.
  */
-export function noteAnswer(key, { thought, total, limit, empty }) {
-  if (!thought && !empty) return
-  const s = stateFor(key)
-  if (empty) s.counted = true
-  // More tokens than the limit allows: thinking is free of the limit here.
-  else if (total > limit + 32) s.counted = false
-  else if (s.counted === null) s.counted = true
+export function visibleText(text, { stopReason, maxTokens, room }) {
+  if (!(room > 0) || !atLimit(stopReason)) return text
+  let used = 0
+  for (let i = 0; i < text.length; i++) {
+    used += text.charCodeAt(i) < 128 ? 0.25 : 1
+    if (used > maxTokens) return text.slice(0, /[\uD800-\uDBFF]/.test(text[i - 1] ?? '') ? i - 1 : i)
+  }
+  return text
 }
 
 // ── Layer 3: one more try ─────────────────────────────────────────────────
@@ -410,7 +466,7 @@ export function isEmptyAtLimit(res) {
     !!res &&
     !(typeof res.text === 'string' && res.text.trim()) &&
     !(res.toolUses?.length > 0) &&
-    /^(length|max_tokens)$/i.test(String(res.stopReason ?? ''))
+    atLimit(res.stopReason)
   )
 }
 
@@ -428,25 +484,34 @@ export function sumUsage(a, b) {
 }
 
 /**
- * Run `attempt`, and once more with more room when the answer is empty at the
- * limit. Not when the caller moved on (signal) or opted out, and never a third
- * time. Usage covers both tries: both were billed.
+ * Run `attempt` with the request variants, and once more with more room when
+ * the answer is empty at the limit. Not when the caller moved on (signal) or
+ * opted out, not when no larger limit is left to send, and never a third time.
+ * Usage covers both tries: both were billed.
  * @template {{ text: string, toolUses: any[], stopReason: any, usage: any }} R
- * @param {(prevRoom: number | null) => Promise<{ res: R, room: number }>} attempt
+ * @template {{ room: number }} V
+ * @param {(prevRoom: number | null) => V[]} variantsFor  `prevRoom`: the room of the empty try, null on the first
+ * @param {(variants: V[]) => Promise<{ res: R, room: number }>} attempt
  * @param {{ signal?: AbortSignal, retryEmpty?: boolean, onEmpty?: (e: { recovered: boolean, room: number }) => void }} [o]
+ *   onEmpty's `room`: the room of the second try, 0 when there was none
  * @returns {Promise<R>}
  */
-export async function callWithEmptyRetry(attempt, { signal, retryEmpty = true, onEmpty } = {}) {
-  const first = await attempt(null)
+export async function callWithEmptyRetry(variantsFor, attempt, { signal, retryEmpty = true, onEmpty } = {}) {
+  const first = await attempt(variantsFor(null))
   if (!isEmptyAtLimit(first.res) || !retryEmpty || signal?.aborted) return first.res
+  const larger = variantsFor(first.room).filter((v) => v.room > first.room).map((v) => ({ ...v, prevRoom: first.room }))
+  if (larger.length === 0) {
+    onEmpty?.({ recovered: false, room: 0 })
+    return first.res
+  }
   let second
   try {
-    second = await attempt(first.room)
+    second = await attempt(larger)
   } catch (err) {
-    // The provider refused the larger request: the first answer stands. A
-    // cancel or a real failure is reported as one.
-    if (signal?.aborted || !/ API (400|422):/.test(String(err?.message ?? ''))) throw err
-    onEmpty?.({ recovered: false, room: first.room })
+    // Refused or busy: the first answer stands, with what it cost. A cancel,
+    // a timeout or a key problem is reported as one.
+    if (signal?.aborted || !/ API (400|413|422|429|5\d\d):/.test(String(err?.message ?? ''))) throw err
+    onEmpty?.({ recovered: false, room: larger[0].room })
     return first.res
   }
   second.res.usage = sumUsage(first.res.usage, second.res.usage)

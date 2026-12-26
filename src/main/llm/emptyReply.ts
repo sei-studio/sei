@@ -21,7 +21,7 @@ export function reportEmptyAtLimit(
 ): void {
   console.warn(
     `[sei] ${kind} ${model}: empty reply at the token limit (visible budget ${maxTokens}); ` +
-      `second try with ${e.room} more tokens ${e.recovered ? 'answered' : 'was empty too'}`,
+      (e.room > 0 ? `second try with ${e.room} more tokens ${e.recovered ? 'answered' : 'did not help'}` : 'no larger limit left to try'),
   );
   if (sent >= MAX_EVENTS) return;
   sent += 1;

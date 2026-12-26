@@ -77,9 +77,15 @@ export function normalizeUsage(raw: unknown): UsageTokens | null {
   }
   if ('prompt_tokens' in u || 'completion_tokens' in u) {
     const cached = n(details('prompt_tokens_details').cached_tokens) || n(u.prompt_cache_hit_tokens);
+    // xAI reports thinking beside completion_tokens (9 + 110 of total 151
+    // with a 32-token prompt), everyone else inside it; total_tokens says which.
+    const output =
+      n(details('completion_tokens_details').reasoning_tokens) > 0
+        ? Math.max(n(u.completion_tokens), n(u.total_tokens) - n(u.prompt_tokens))
+        : n(u.completion_tokens);
     return {
       input: Math.max(0, n(u.prompt_tokens) - cached),
-      output: n(u.completion_tokens),
+      output,
       cacheRead: cached,
       cacheWrite: 0,
     };

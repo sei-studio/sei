@@ -11,12 +11,12 @@ import {
 import {
   callWithEmptyRetry,
   geminiVariants,
-  isEmptyAtLimit,
   loadThinkingFacts,
   noteAnswer,
   sendVariants,
   thinkingKey,
   thinkingUsage,
+  visibleText,
 } from './thinkingBudget.js'
 import { GEMINI_REPLACEMENT_MODEL, mapRetiredModel } from './modelRetirement.js'
 
@@ -42,15 +42,16 @@ export function createGeminiProvider(config, { fetchImpl = globalThis.fetch } = 
   // thinkingBudget.js for the levels tried, the room and the one extra try.
   async function call(req) {
     await loadThinkingFacts({ kind: 'gemini', baseUrl: baseURL, model, apiKey, fetchImpl, signal: req.signal })
-    return callWithEmptyRetry((prevRoom) => attempt(req, prevRoom), {
+    const variantsFor = (prevRoom) => geminiVariants({ baseUrl: baseURL, model, maxTokens: req.maxTokens ?? 1024, prevRoom })
+    return callWithEmptyRetry(variantsFor, (variants) => attempt(req, variants), {
       signal: req.signal,
       onEmpty: (e) => console.warn(
-        `[sei/llm] gemini ${model}: empty reply at the token limit; second try ${e.recovered ? 'answered' : 'was empty too'}`,
+        `[sei/llm] gemini ${model}: empty reply at the token limit; ${e.room > 0 ? 'the second try' : 'no larger limit left, so no second try'}${e.recovered ? ' answered' : ' did not help'}`,
       ),
     })
   }
 
-  async function attempt({ systemBlocks, tools, messages, signal, timeoutMs, maxTokens = 1024 }, prevRoom) {
+  async function attempt({ systemBlocks, tools, messages, signal, timeoutMs, maxTokens = 1024 }, variants) {
     const systemText = flattenSystemBlocks(systemBlocks)
     const body = { contents: anthropicToGeminiContents(messages) }
     if (systemText) body.systemInstruction = { parts: [{ text: systemText }] }
@@ -69,10 +70,7 @@ export function createGeminiProvider(config, { fetchImpl = globalThis.fetch } = 
       sent = await sendVariants({
         key,
         kind: 'gemini',
-        variants: geminiVariants({ baseUrl: baseURL, model, maxTokens, prevRoom }),
-        // Gemini also answers 400 to a bad key; only a refusal about thinking
-        // moves on to the next setting.
-        mayFallBack: (t) => /think|budget|maxOutputTokens|max_output_tokens/i.test(t),
+        variants,
         send: (v) => fetchImpl(`${baseURL}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -91,13 +89,9 @@ export function createGeminiProvider(config, { fetchImpl = globalThis.fetch } = 
     }
     const data = await resp.json()
     const res = geminiResponseToAnthropic(data)
+    res.text = visibleText(res.text ?? '', { stopReason: res.stopReason, maxTokens, room: variant.room })
     const spent = thinkingUsage(data?.usageMetadata)
-    noteAnswer(key, {
-      thought: spent.reasoning > 0,
-      total: spent.total,
-      limit: maxTokens + variant.room,
-      empty: isEmptyAtLimit(res),
-    })
+    noteAnswer(key, { res, thought: spent.reasoning > 0, total: spent.total, limit: maxTokens + variant.room })
     return { res, room: variant.room }
   }
 

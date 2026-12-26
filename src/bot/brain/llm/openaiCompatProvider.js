@@ -23,12 +23,12 @@ import {
   callWithEmptyRetry,
   compatVariants,
   hasReasoningText,
-  isEmptyAtLimit,
   loadThinkingFacts,
   noteAnswer,
   sendVariants,
   thinkingKey,
   thinkingUsage,
+  visibleText,
 } from './thinkingBudget.js'
 
 const CAPABILITIES_BY_KIND = {
@@ -105,15 +105,16 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
     await loadThinkingFacts({ kind, baseUrl: baseURL, model, apiKey, fetchImpl, signal: req.signal })
     // 261226 (T815): an answer that is empty at the token limit (all of it
     // hidden thinking) is asked for once more with more room.
-    return callWithEmptyRetry((prevRoom) => attempt(req, prevRoom), {
+    const variantsFor = (prevRoom) => compatVariants({ kind, baseUrl: baseURL, model, maxTokens: req.maxTokens ?? 1024, prevRoom })
+    return callWithEmptyRetry(variantsFor, (variants) => attempt(req, variants), {
       signal: req.signal,
       onEmpty: (e) => console.warn(
-        `[sei/llm] ${kind} ${model}: empty reply at the token limit; second try ${e.recovered ? 'answered' : 'was empty too'}`,
+        `[sei/llm] ${kind} ${model}: empty reply at the token limit; ${e.room > 0 ? 'the second try' : 'no larger limit left, so no second try'}${e.recovered ? ' answered' : ' did not help'}`,
       ),
     })
   }
 
-  async function attempt({ systemBlocks, tools, messages, signal, timeoutMs, maxTokens = 1024 }, prevRoom) {
+  async function attempt({ systemBlocks, tools, messages, signal, timeoutMs, maxTokens = 1024 }, variants) {
     const systemText = flattenSystemBlocks(systemBlocks)
     const body = {
       model,
@@ -150,8 +151,7 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
         // (thinkingBudget.js; OpenAI's own reasoning models get
         // max_completion_tokens, openaiReasoning.js). This adapter never
         // sends `stop`.
-        variants: compatVariants({ kind, baseUrl: baseURL, model, maxTokens, prevRoom }),
-        tight: prevRoom === null,
+        variants,
         send: (v) => fetchImpl(`${baseURL}/chat/completions`, {
           method: 'POST',
           headers: {
@@ -173,12 +173,13 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
     }
     const data = await resp.json()
     const res = openAIResponseToAnthropic(data)
+    res.text = visibleText(res.text ?? '', { stopReason: res.stopReason, maxTokens, room: variant.room })
     const spent = thinkingUsage(data?.usage)
     noteAnswer(key, {
+      res,
       thought: spent.reasoning > 0 || hasReasoningText(data?.choices?.[0]?.message),
       total: spent.total,
       limit: maxTokens + variant.room,
-      empty: isEmptyAtLimit(res),
     })
     return { res, room: variant.room }
   }

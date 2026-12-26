@@ -17,8 +17,8 @@
  *     and this adapter never retries anything).
  *
  * Timeout semantics: the timer is armed at max(caller timeout, per-provider
- * floor) and RE-ARMED on every received chunk while streaming, so it acts as
- * a first-token/idle timeout rather than cutting off a healthy long stream.
+ * floor) and RE-ARMED on every received chunk once text or a tool call
+ * has started, so it acts as a first-token/idle timeout rather than cutting off a healthy long stream.
  */
 import type { ProviderKind } from '../../shared/llmCatalog';
 import { DEEPSEEK_EXTRA_BODY, FIRST_TOKEN_TIMEOUT_FLOOR_MS, modelVision } from '../../shared/llmCatalog';
@@ -27,17 +27,18 @@ import { requestDeadline, timeoutOr } from './timeout';
 import {
   callWithEmptyRetry,
   compatVariants,
+  estimateTokens,
   hasReasoningText,
-  isEmptyAtLimit,
   loadThinkingFacts,
   noteAnswer,
   sendVariants,
   thinkingKey,
   thinkingUsage,
+  visibleText,
   type TokenVariant,
 } from '../../bot/brain/llm/thinkingBudget.js';
 import { reportEmptyAtLimit } from './emptyReply';
-import { applyStopSequences, charCapFor, createStreamGate } from './chatgptResponses';
+import { applyStopSequences, createStreamGate } from './chatgptResponses';
 import {
   anthropicToOpenAIMessages,
   anthropicToolsToOpenAITools,
@@ -52,6 +53,8 @@ import {
 } from './messageMappers';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+/** How long a stream is read on past the visible budget (a tool call, the usage block). */
+const PAST_BUDGET_MS = 8_000;
 
 /** Effective wall/idle timeout for one request. Exported for tests. */
 export function effectiveTimeoutMs(kind: ProviderKind, requested: number | undefined): number {
@@ -163,14 +166,18 @@ export function createOpenAICompatProvider(opts: {
     await loadThinkingFacts({ kind, baseUrl, model, apiKey, fetchImpl, signal: p.signal });
     // 261226 (T815): an answer that came back empty at the token limit (all
     // of it hidden thinking) is asked for once more with more room.
-    return callWithEmptyRetry((prevRoom) => attempt(p, prevRoom), {
-      signal: p.signal,
-      retryEmpty: p.retryEmpty,
-      onEmpty: (e) => reportEmptyAtLimit(kind, model, p.maxTokens, e),
-    });
+    return callWithEmptyRetry(
+      (prevRoom) => compatVariants({ kind, baseUrl, model, maxTokens: p.maxTokens, prevRoom }),
+      (variants) => attempt(p, variants),
+      {
+        signal: p.signal,
+        retryEmpty: p.retryEmpty,
+        onEmpty: (e) => reportEmptyAtLimit(kind, model, p.maxTokens, e),
+      },
+    );
   }
 
-  async function attempt(p: LlmCallParams, prevRoom: number | null): Promise<{ res: LlmResult; room: number }> {
+  async function attempt(p: LlmCallParams, variants: TokenVariant[]): Promise<{ res: LlmResult; room: number }> {
     const wantStream = typeof p.onTextDelta === 'function';
     const timeoutMs = effectiveTimeoutMs(kind, p.timeoutMs);
 
@@ -187,8 +194,7 @@ export function createOpenAICompatProvider(opts: {
       const sent = await sendVariants({
         key,
         kind,
-        variants: compatVariants({ kind, baseUrl, model, maxTokens: p.maxTokens, prevRoom }),
-        tight: prevRoom === null,
+        variants,
         send: (v) =>
           fetchImpl(`${baseUrl}/chat/completions`, {
             method: 'POST',
@@ -202,13 +208,10 @@ export function createOpenAICompatProvider(opts: {
       });
       const resp = sent.resp as Response;
       const { room, allowsStop } = sent.variant;
-      // A reasoning model (or any Grok model) got no `stop`, and a model that
-      // thinks a limit above maxTokens (room for the thinking): cut the
-      // visible text on our side, the same gate the ChatGPT-plan path uses, so
-      // a fabricated "\nPlayer:" line is never shown or spoken and a voice
-      // line stays near its budget.
+      // A reasoning model (or any Grok model) got no `stop`: cut at the stop
+      // sequence on our side, the same gate the ChatGPT-plan path uses, so a
+      // fabricated "\nPlayer:" line is never shown or spoken.
       const clientStops = !allowsStop && !!p.stopSequences?.length;
-      const clientCap = room > 0 ? charCapFor(p.maxTokens) : Infinity;
       if (!resp.ok) {
         const text = sent.errText ?? (await resp.text().catch(() => ''));
         throw new Error(`${kind} API ${resp.status}: ${text.slice(0, 500)}`);
@@ -227,23 +230,47 @@ export function createOpenAICompatProvider(opts: {
         const decoder = new TextDecoder();
         let buf = '';
         let sawText = false;
-        const gate =
-          clientStops || clientCap !== Infinity
-            ? createStreamGate({
-                stops: clientStops ? p.stopSequences : undefined,
-                maxChars: clientCap,
-                forward: (d) => p.onTextDelta!(d),
-                // A stop cut keeps reading: tool_call deltas may still follow
-                // the text. A length cut ends the stream below.
-                onCut: () => {},
-              })
-            : null;
-        // Past the visible budget the turn is over, as it would be at the
-        // provider's own limit: do not wait for (or pay for) the rest.
-        while (gate?.cut !== 'length') {
-          const { done, value } = await reader.read();
-          if (done) break;
-          rearm();
+        // The limit may carry room for thinking on top of the caller's
+        // budget. Text past the budget is held back until the answer ends:
+        // one that finished on its own is passed on whole, one that did not
+        // is cut (visibleText). Tool calls and usage still follow, so keep
+        // reading, but not for long.
+        let passed = 0;
+        let passedTokens = 0;
+        let readOn: ReturnType<typeof setTimeout> | undefined;
+        let overtime = false;
+        const forward = async (d: string): Promise<void> => {
+          passedTokens += estimateTokens(d);
+          if (room > 0 && passedTokens > p.maxTokens) {
+            readOn ??= setTimeout(() => {
+              overtime = true;
+              controller.abort();
+            }, PAST_BUDGET_MS);
+            return;
+          }
+          passed += d.length;
+          await p.onTextDelta!(d);
+        };
+        const gate = clientStops
+          ? createStreamGate({
+              stops: p.stopSequences,
+              maxChars: Infinity,
+              forward,
+              // Keep reading: tool_call deltas may still follow the text.
+              onCut: () => {},
+            })
+          : null;
+        for (;;) {
+          let value: Uint8Array | undefined;
+          try {
+            const chunk = await reader.read();
+            if (chunk.done) break;
+            value = chunk.value;
+          } catch (err) {
+            clearTimeout(readOn);
+            if (overtime && !p.signal?.aborted) break;
+            throw err;
+          }
           buf += decoder.decode(value, { stream: true });
           // SSE events are newline-delimited `data: {...}` lines.
           let nl: number;
@@ -262,15 +289,20 @@ export function createOpenAICompatProvider(opts: {
             }
             if (delta) {
               if (gate) await gate.push(delta);
-              else await p.onTextDelta!(delta);
+              else await forward(delta);
             }
           }
+          // Before the first text or tool call the deadline is a total one:
+          // hidden thinking (and OpenRouter's keepalives during it) arrives in
+          // chunks that would otherwise extend it for as long as it lasts.
+          if (sawText || state.toolBuf.size > 0 || p.longThinking) rearm();
         }
-        if (gate?.cut === 'length') controller.abort();
         if (gate) await gate.flush();
-        text = gate ? gate.text : state.text;
+        clearTimeout(readOn);
         if (gate?.cut === 'stop') state.finishReason = 'stop';
-        else if (gate?.cut === 'length') state.finishReason = 'length';
+        else if (overtime) state.finishReason = 'length';
+        text = visibleText(gate ? gate.text : state.text, { stopReason: state.finishReason, maxTokens: p.maxTokens, room });
+        if (text.length > passed) await p.onTextDelta!(text.slice(passed));
         toolUses = drainSseToolCalls(state);
         rawUsage = state.usage;
         thought = state.thought === true;
@@ -290,10 +322,7 @@ export function createOpenAICompatProvider(opts: {
         thought = hasReasoningText(msg);
         usage = normalizeOpenAIUsage(data?.usage);
         stopReason = normalizeOpenAIStopReason(choice?.finish_reason);
-        if (text.length > clientCap) {
-          text = text.slice(0, clientCap);
-          stopReason = 'max_tokens';
-        }
+        text = visibleText(text, { stopReason, maxTokens: p.maxTokens, room });
         // Non-streaming with a delta sink (should not happen here, but keep
         // the contract: the sink always sees the text).
         if (p.onTextDelta && text) await p.onTextDelta(text);
@@ -319,12 +348,7 @@ export function createOpenAICompatProvider(opts: {
         stopReason: toolUses.length > 0 && stopReason === null ? 'tool_use' : stopReason,
       };
       const spent = thinkingUsage(rawUsage);
-      noteAnswer(key, {
-        thought: thought || spent.reasoning > 0,
-        total: spent.total,
-        limit: p.maxTokens + room,
-        empty: isEmptyAtLimit(res),
-      });
+      noteAnswer(key, { res, thought: thought || spent.reasoning > 0, total: spent.total, limit: p.maxTokens + room });
       return { res, room };
     } catch (err) {
       throw timeoutOr(err, deadline, p.signal, kind, timeoutMs);

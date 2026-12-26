@@ -149,7 +149,7 @@ describe('OpenRouter', () => {
     const info = {
       data: { reasoning: { mandatory: true, default_enabled: true, supported_efforts: ['high', 'medium', 'low'], default_effort: 'high' } },
     };
-    const ramble = 'word '.repeat(2000);
+    const ramble = 'word '.repeat(5000); // runs into the larger limit
     const s = server({ info, think: (b) => (effortOf(b) === 'low' ? 900 : 5000), reply: ramble });
     const deltas: string[] = [];
     const res = await provider(s, 'openrouter', 'google/gemini-3.8-flash').call({ ...turn, onTextDelta: (d) => void deltas.push(d) });

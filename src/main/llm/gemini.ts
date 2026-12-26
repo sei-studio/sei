@@ -12,14 +12,14 @@ import { requestDeadline, timeoutOr } from './timeout';
 import {
   callWithEmptyRetry,
   geminiVariants,
-  isEmptyAtLimit,
   loadThinkingFacts,
   noteAnswer,
   sendVariants,
   thinkingKey,
   thinkingUsage,
+  visibleText,
+  type TokenVariant,
 } from '../../bot/brain/llm/thinkingBudget.js';
-import { charCapFor } from './chatgptResponses';
 import { reportEmptyAtLimit } from './emptyReply';
 import {
   anthropicToGeminiContents,
@@ -53,16 +53,20 @@ export function createGeminiProvider(opts: {
     // (3.x models think by default), so ask for the least thinking the model
     // takes, leave room for it, and ask once more when nothing came back.
     await loadThinkingFacts({ kind: KIND, baseUrl, model, apiKey, fetchImpl, signal: p.signal });
-    const res = await callWithEmptyRetry((prevRoom) => attempt(p, prevRoom), {
-      signal: p.signal,
-      retryEmpty: p.retryEmpty,
-      onEmpty: (e) => reportEmptyAtLimit(KIND, model, p.maxTokens, e),
-    });
+    const res = await callWithEmptyRetry(
+      (prevRoom) => geminiVariants({ baseUrl, model, maxTokens: p.maxTokens, prevRoom }),
+      (variants) => attempt(p, variants),
+      {
+        signal: p.signal,
+        retryEmpty: p.retryEmpty,
+        onEmpty: (e) => reportEmptyAtLimit(KIND, model, p.maxTokens, e),
+      },
+    );
     if (p.onTextDelta && res.text) await p.onTextDelta(res.text);
     return res;
   }
 
-  async function attempt(p: LlmCallParams, prevRoom: number | null): Promise<{ res: LlmResult; room: number }> {
+  async function attempt(p: LlmCallParams, variants: TokenVariant[]): Promise<{ res: LlmResult; room: number }> {
     const systemText = flattenSystem(p.system);
     const body: Record<string, unknown> = { contents: anthropicToGeminiContents(p.messages) };
     if (systemText) body.systemInstruction = { parts: [{ text: systemText }] };
@@ -87,10 +91,7 @@ export function createGeminiProvider(opts: {
       sent = await sendVariants({
         key,
         kind: KIND,
-        variants: geminiVariants({ baseUrl, model, maxTokens: p.maxTokens, prevRoom }),
-        // Gemini also answers 400 to a bad key; only a refusal that is about
-        // thinking moves on to the next setting.
-        mayFallBack: (t) => /think|budget|maxOutputTokens|max_output_tokens/i.test(t),
+        variants,
         send: (v) =>
           fetchImpl(`${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
             method: 'POST',
@@ -122,6 +123,8 @@ export function createGeminiProvider(opts: {
       usageMetadata?: unknown;
     };
     let { text, toolUses } = geminiPartsToResult(data);
+    const finish = normalizeGeminiStopReason(data?.candidates?.[0]?.finishReason);
+    text = visibleText(text, { stopReason: finish, maxTokens: p.maxTokens, room });
     if (p.toolChoice && toolUses.length === 0 && text) {
       const input = parseToolJsonFallback(text);
       if (input) {
@@ -129,30 +132,16 @@ export function createGeminiProvider(opts: {
         text = '';
       }
     }
-    // A limit above the caller's budget is room for thinking, not for a
-    // longer reply: keep the visible text at the budget.
-    const over = room > 0 && text.length > charCapFor(p.maxTokens);
-    if (over) text = text.slice(0, charCapFor(p.maxTokens));
     const trimmed = text.trim();
     const res: LlmResult = {
       content: synthesizeContent(trimmed, toolUses),
       toolUses,
       text: trimmed,
       usage: normalizeGeminiUsage(data?.usageMetadata),
-      stopReason:
-        toolUses.length > 0
-          ? 'tool_use'
-          : over
-            ? 'max_tokens'
-            : normalizeGeminiStopReason(data?.candidates?.[0]?.finishReason),
+      stopReason: toolUses.length > 0 ? 'tool_use' : finish,
     };
     const spent = thinkingUsage(data?.usageMetadata);
-    noteAnswer(key, {
-      thought: spent.reasoning > 0,
-      total: spent.total,
-      limit: p.maxTokens + room,
-      empty: isEmptyAtLimit(res),
-    });
+    noteAnswer(key, { res, thought: spent.reasoning > 0, total: spent.total, limit: p.maxTokens + room });
     return { res, room };
   }
 

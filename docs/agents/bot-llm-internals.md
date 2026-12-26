@@ -19,15 +19,25 @@ thinkingBudget.js` owns this for the bot adapters and main's (`src/main/llm`):
   xAI `/models/<id>` `capabilities.reasoning_effort`, Gemini `thinking`), not
   from its name. Thinking is turned off where it can be, else set to the lowest
   effort with room on top (minimal 1024, low or unknown 4096).
-- Everything else learns from its answers: thinking seen = room from the next
-  call on, unless the output ran past the limit (thinking is not charged there).
+- Everything else gets room only after an answer that thought and ended AT the
+  limit. Never give room for thinking alone: Groq counts the requested limit
+  against tokens per minute, so 4096 extra locks an 8k key out for good. A 413,
+  a 429 about tokens, or a 402 about balance resends once without the room.
 - An answer still empty at the limit is asked for ONCE more with more room
-  (`callWithEmptyRetry`); not after an abort, for a tool call, a cut-off line
-  or an empty `stop`. `retryEmpty: false` opts out (Settings test).
+  (`callWithEmptyRetry`); not after an abort, for a tool call, a cut-off line,
+  an empty `stop`, or when no larger limit is left. If that try is refused, the
+  first answer stands. `retryEmpty: false` opts out (Settings test).
 - An added field must never break a call: `sendVariants` steps down to the
-  plain request on a 400/422 and remembers it. Add new provider settings there.
-- A limit above the caller's budget is for thinking only: main cuts the visible
-  text at the caller's budget (`charCapFor`).
+  plain request on a 400/422 and remembers it for 15 minutes. It does not look
+  for the setting's name: Gemini may only say "Request contains an invalid
+  argument." Add new provider settings there.
+- A limit above the caller's budget is for thinking only: an answer that ran
+  into it is cut back to the budget (`visibleText`, 4 ASCII characters or 1 other
+  character per token); one that finished on its own is kept whole. A stream
+  holds text past the budget back and reads on up to 8 s, because tool calls and
+  usage come after the text.
+- On a stream the timeout is a total one until the first text or tool call
+  (thinking chunks do not extend it), except with `longThinking` (card writer).
 Main reports each case as `llm_empty_at_limit`; the bot only logs it. ChatGPT
 plan sends no limit and Anthropic turns thinking off, so neither is involved.
 

@@ -78,6 +78,11 @@ export interface LlmCallParams {
    */
   retryEmpty?: boolean;
   /**
+   * A long written answer (a character card): on a stream, hidden thinking may
+   * run past timeoutMs as long as chunks keep coming. Off for spoken replies.
+   */
+  longThinking?: boolean;
+  /**
    * Streaming text sink. Anthropic: SDK stream text_delta events (awaited, in
    * order). OpenAI-compat: SSE deltas. Gemini/Ollama (non-streaming v1): one
    * call with the whole text when the response lands.

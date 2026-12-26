@@ -9,7 +9,7 @@ import {
   anthropicToOllamaMessages,
   anthropicToolsToOpenAITools,
 } from './messageMappers.js'
-import { callWithEmptyRetry, isEmptyAtLimit, noteAnswer, ollamaRoom, thinkingKey } from './thinkingBudget.js'
+import { callWithEmptyRetry, noteAnswer, ollamaVariants, thinkingKey, visibleText } from './thinkingBudget.js'
 import { chooseOllamaContext, estimateOllamaPromptSections, estimateOllamaPromptTokens, ollamaContextLogLine } from './ollamaContext.js'
 
 /**
@@ -110,16 +110,16 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
   // off setting) and spends the whole budget on it is asked once more with
   // room for it (thinkingBudget.js), and keeps that room afterwards.
   async function call(req) {
-    return callWithEmptyRetry((prevRoom) => attempt(req, prevRoom), {
+    const variantsFor = (prevRoom) => ollamaVariants({ baseUrl: baseURL, model, prevRoom })
+    return callWithEmptyRetry(variantsFor, ([v]) => attempt(req, v.room), {
       signal: req.signal,
       onEmpty: (e) => console.warn(
-        `[sei/llm] ollama ${model}: empty reply at the token limit; second try ${e.recovered ? 'answered' : 'was empty too'}`,
+        `[sei/llm] ollama ${model}: empty reply at the token limit; the second try ${e.recovered ? 'answered' : 'did not help'}`,
       ),
     })
   }
 
-  async function attempt({ systemBlocks, tools, messages, signal, timeoutMs, maxTokens: visibleTokens = 1024 }, prevRoom) {
-    const room = ollamaRoom({ baseUrl: baseURL, model, prevRoom })
+  async function attempt({ systemBlocks, tools, messages, signal, timeoutMs, maxTokens: visibleTokens = 1024 }, room) {
     const maxTokens = visibleTokens + room
     const systemText = flattenSystemBlocks(systemBlocks)
     // Native /api/chat message shape (string content + `images`, OBJECT tool
@@ -198,13 +198,9 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
     // sei#64: local diagnostics, sizes and timings only (see main's ollama.ts).
     console.log(ollamaContextLogLine(model, ctx, promptTokens, estimateOllamaPromptSections(body), data, Date.now() - startedAt))
     const res = ollamaResponseToAnthropic(data)
+    res.text = visibleText(res.text, { stopReason: res.stopReason, maxTokens: visibleTokens, room })
     if (typeof data?.message?.thinking === 'string' && data.message.thinking.trim()) {
-      noteAnswer(thinkingKey('ollama', baseURL, model), {
-        thought: true,
-        total: data.eval_count ?? 0,
-        limit: maxTokens,
-        empty: isEmptyAtLimit(res),
-      })
+      noteAnswer(thinkingKey('ollama', baseURL, model), { res, thought: true, total: data.eval_count ?? 0, limit: maxTokens })
     }
     return { res, room }
   }
