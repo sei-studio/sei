@@ -40,6 +40,8 @@ export const MC_SETUP_STEPS = [
   'start_minecraft',
   /** Open the launcher without a Sei profile (the no-Java notes). */
   'open_launcher',
+  /** The player pressed "I use another launcher" on the nothing-found step (ok only). */
+  'other_launcher',
   /** The "searching for your world" screen of a blocked summon. */
   'lan_wait',
 ] as const;

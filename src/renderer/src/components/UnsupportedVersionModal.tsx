@@ -95,7 +95,7 @@ export function UnsupportedVersionModal({
   // Keep the <strong> around the name: translate with the {name} placeholder
   // intact, then split on it and re-insert the styled node.
   const [joinBefore, joinAfter] = t("{name} couldn't join.").split('{name}');
-  const action = useSeiProfileAction({ onBeforeSetup: closeModal });
+  const action = useSeiProfileAction({ onBeforeSetup: closeModal, otherLauncher: false });
   const steps = [STEP_QUIT, action.ready ? STEP_START : STEP_SETUP, STEP_LAN];
   return (
     <ModalShell

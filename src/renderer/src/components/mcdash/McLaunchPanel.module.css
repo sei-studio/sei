@@ -266,6 +266,8 @@
   padding: 0;
   font-family: var(--mc-font);
   font-size: 12px;
+  /* Room for the underline: a button clips it at its own box (T813). */
+  line-height: 1.5;
   color: var(--mc-gui-muted);
   text-decoration: underline;
   text-underline-offset: 3px;

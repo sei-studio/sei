@@ -14,7 +14,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { supportedVersions } from 'minecraft-protocol/src/version.js';
 import type { StartMinecraftResult } from '@shared/ipc';
 import { sei } from '../../lib/ipcClient';
-import { useT } from '../../lib/i18n';
+import { joinSentences } from '@shared/uiLanguage';
+import { uiLanguage, useT } from '../../lib/i18n';
 import { useWizardStore } from '../../lib/stores/useWizardStore';
 import { useMcSetupStore, selectReadyVersion } from './useMcSetupStore';
 
@@ -46,10 +47,27 @@ export function useSeiProfile(): { known: boolean; version: string | null } {
 export interface StartNote {
   tone: 'ok' | 'warn';
   text: string;
+  /** The text already says another launcher works, so the surface does not repeat it. */
+  otherLauncher?: true;
+}
+
+/**
+ * The Minecraft Launcher did not open: also give a player who plays from
+ * another launcher a way on (T813). `otherLauncher: false` leaves it out, for
+ * the surfaces where the open world itself is the problem (Forge, a version
+ * Sei cannot join) and "open your world there" would send them back to it.
+ */
+function notOpenedNote(t: TFunction, text: string, otherLauncher: boolean): StartNote {
+  if (!otherLauncher) return { tone: 'warn', text };
+  return {
+    tone: 'warn',
+    text: joinSentences(uiLanguage(), text, t('Using another launcher? Open your world there and choose Open to LAN.')),
+    otherLauncher: true,
+  };
 }
 
 /** What to tell the player after a Start Minecraft press. */
-export function startMinecraftNote(t: TFunction, res: StartMinecraftResult): StartNote {
+export function startMinecraftNote(t: TFunction, res: StartMinecraftResult, otherLauncher = true): StartNote {
   if (res.ok) {
     return res.alreadyOpen
       ? {
@@ -68,14 +86,15 @@ export function startMinecraftNote(t: TFunction, res: StartMinecraftResult): Sta
   if (res.reason === 'no_profile') {
     return { tone: 'warn', text: t('No Sei profile found. Use Set up Sei profile first.') };
   }
-  return {
-    tone: 'warn',
-    text: res.profileName
+  return notOpenedNote(
+    t,
+    res.profileName
       ? t('Could not open the Minecraft Launcher. Open it yourself, pick "{profile}" next to Play, and press Play.', {
           profile: res.profileName,
         })
       : t('Could not open the Minecraft Launcher. Open it yourself and pick the Sei profile next to Play.'),
-  };
+    otherLauncher,
+  );
 }
 
 /**
@@ -88,13 +107,14 @@ export function startMinecraftNote(t: TFunction, res: StartMinecraftResult): Sta
 export const LAUNCHER_CHECK_MS: readonly number[] = [20_000, 40_000, 60_000, 90_000, 120_000];
 
 /** The hint once the launcher is gone without a game (see LAUNCHER_CHECK_MS). */
-export function launcherGoneNote(t: TFunction, profileName: string): StartNote {
-  return {
-    tone: 'warn',
-    text: t('Didn\'t see the launcher? Open the Minecraft Launcher, pick "{profile}" next to Play, and press Play.', {
+export function launcherGoneNote(t: TFunction, profileName: string, otherLauncher = true): StartNote {
+  return notOpenedNote(
+    t,
+    t('Didn\'t see the launcher? Open the Minecraft Launcher, pick "{profile}" next to Play, and press Play.', {
       profile: profileName,
     }),
-  };
+    otherLauncher,
+  );
 }
 
 /**
@@ -140,7 +160,7 @@ export function watchLauncher(
 }
 
 /** Press handler + the note to show under the button. */
-export function useStartMinecraft(): {
+export function useStartMinecraft(otherLauncher = true): {
   busy: boolean;
   note: StartNote | null;
   start: (mcVersion?: string | null) => Promise<void>;
@@ -158,10 +178,10 @@ export function useStartMinecraft(): {
   useEffect(() => {
     if (!watching) return;
     return watchLauncher(sei.minecraftRunning, {
-      gone: () => setNote(launcherGoneNote(tRef.current, watching.profile)),
+      gone: () => setNote(launcherGoneNote(tRef.current, watching.profile, otherLauncher)),
       timeout: () => setNote(null),
     });
-  }, [watching]);
+  }, [watching, otherLauncher]);
   const start = useCallback(
     async (mcVersion?: string | null) => {
       setBusy(true);
@@ -169,18 +189,18 @@ export function useStartMinecraft(): {
       setWatching(null);
       try {
         const res = await sei.startMinecraft(mcVersion ? { mcVersion } : {});
-        setNote(startMinecraftNote(t, res));
+        setNote(startMinecraftNote(t, res, otherLauncher));
         if (res.ok) setWatching({ profile: res.profileName });
         // The scan and main disagreed about the profile: re-scan so the
         // button turns back into Set up Sei profile.
         if (!res.ok && res.reason === 'no_profile') void scan();
       } catch {
-        setNote(startMinecraftNote(t, { ok: false, reason: 'launch_failed' }));
+        setNote(startMinecraftNote(t, { ok: false, reason: 'launch_failed' }, otherLauncher));
       } finally {
         setBusy(false);
       }
     },
-    [t, scan],
+    [t, scan, otherLauncher],
   );
   return { busy, note, start };
 }
@@ -220,10 +240,12 @@ export function useSeiProfileAction(opts: {
   /** Start this version's Sei profile (default: the newest ready one). */
   mcVersion?: string | null;
   onBeforeSetup?: () => void;
+  /** False: a failed press does not offer another launcher (see notOpenedNote). */
+  otherLauncher?: boolean;
 } = {}): SeiProfileAction {
   const t = useT();
   const profile = useSeiProfile();
-  const { busy, note, start } = useStartMinecraft();
+  const { busy, note, start } = useStartMinecraft(opts.otherLauncher);
   const openSetup = useOpenSeiProfileSetup();
   const ready = profile.version != null;
   return {

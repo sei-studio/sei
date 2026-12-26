@@ -143,13 +143,46 @@ describe('startMinecraftNote', () => {
   });
 });
 
+// T813: the failed press is not a dead end for a player on another launcher.
+describe('another launcher, in the notes', () => {
+  const LINE = 'Using another launcher? Open your world there and choose Open to LAN.';
+  const failed = { ok: false, reason: 'no_launcher', profileName: 'Sei 26.1' } as const;
+
+  it('ends every failed start, and only those', () => {
+    expect(startMinecraftNote(t, failed).text).toBe(
+      `Could not open the Minecraft Launcher. Open it yourself, pick "Sei 26.1" next to Play, and press Play. ${LINE}`,
+    );
+    expect(startMinecraftNote(t, { ok: false, reason: 'launch_failed' }).text).toContain(LINE);
+    for (const alreadyOpen of [false, true]) {
+      const ok = startMinecraftNote(t, { ok: true, profileName: 'Sei 26.1', mcVersion: '26.1', launcher: 'mac', alreadyOpen });
+      expect(ok.text).not.toContain('another launcher');
+    }
+    expect(startMinecraftNote(t, { ok: false, reason: 'no_profile' }).text).not.toContain('another launcher');
+  });
+
+  it('is left out where the open world itself is the problem (Forge, version)', () => {
+    expect(startMinecraftNote(t, failed, false).text).not.toContain('another launcher');
+    expect(launcherGoneNote(t, 'Sei 26.1', false).text).not.toContain('another launcher');
+    for (const f of ['UnsupportedVersionModal.tsx', 'LanHostWarningModal.tsx']) {
+      expect(readFileSync(resolve(__dirname, f), 'utf8')).toMatch(/useSeiProfileAction\(\{[^}]*otherLauncher: false/);
+    }
+  });
+
+  it('joins without a space in Chinese', () => {
+    useLangStore.getState().setLang('zh');
+    expect(startMinecraftNote(t, failed).text).toMatch(/「开始游戏」。在用其他启动器？/);
+    useLangStore.getState().setLang('en');
+  });
+});
+
 describe('launcherGoneNote', () => {
   it('tells the player to open the launcher themselves, in en and zh', () => {
     useLangStore.getState().setLang('en');
     const en = launcherGoneNote(t, 'Sei 26.1');
     expect(en).toEqual({
       tone: 'warn',
-      text: 'Didn\'t see the launcher? Open the Minecraft Launcher, pick "Sei 26.1" next to Play, and press Play.',
+      text: 'Didn\'t see the launcher? Open the Minecraft Launcher, pick "Sei 26.1" next to Play, and press Play. Using another launcher? Open your world there and choose Open to LAN.',
+      otherLauncher: true,
     });
     useLangStore.getState().setLang('zh');
     const zh = launcherGoneNote(t, 'Sei 26.1').text;

@@ -953,6 +953,13 @@ export const UserConfigSchema = z.object({
    */
   mc_setup_dismissed: z.boolean().optional(),
   /**
+   * The player said they play Minecraft Java from another launcher (T813):
+   * "I use another launcher" on the launch panel's "nothing found" step. The
+   * panel then offers Launch although the scan found no Java install. Ignored
+   * once a scan finds one. Written by the renderer through config:save.
+   */
+  mc_other_launcher: z.boolean().optional(),
+  /**
    * In-flight tutorial (260730). The post-onboarding tour used to be
    * deliberately unpersisted, which meant a mid-tour quit silently dropped
    * the rest of the tour AND the one-shot unique-reveal "say hello" page.

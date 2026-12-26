@@ -9,6 +9,8 @@
  *     http://localhost:5173/?dashshot=dontstarve   one panel, full viewport
  *     http://localhost:5173/?dashshot=stardew
  *     http://localhost:5173/?dashshot=mclaunch     the Minecraft launch panel (add &ready=1 for the set-up state)
+ *                                                  (&nomc=1: nothing found; &lan=1: a world open; &waiting=1: a summon
+ *                                                  waiting for its world; &nolauncher=1: Start Minecraft fails)
  *     http://localhost:5173/?dashshot=dstlaunch    the Don't Starve Together launch panel
  *     http://localhost:5173/?dashshot=stardewlaunch  the Stardew Valley launch panel
  *     http://localhost:5173/?dashshot=creditwall&part=modal|credits|draw|banner  the credit wall surfaces (DevCreditWallShot)
@@ -261,6 +263,15 @@ function seed(): void {
           last_chatted: new Date(now - [20, 50, 90][i] * 3_600_000).toISOString(),
         })) as unknown as ReturnType<typeof useDataStore.getState>['characters'],
     });
+  }
+  // ?dashshot=mclaunch (T813): an open world, or a summon waiting for one.
+  if (which === 'mclaunch') {
+    if (params.has('lan')) useDataStore.setState({ lan: { kind: 'open', port: 25565, motd: 'My World', lastSeenAt: Date.now() } });
+    if (params.has('waiting')) {
+      useDataStore.setState((s) => ({
+        summons: { ...s.summons, [DST_ID]: { kind: 'connecting', characterId: DST_ID, stage: 'waiting_world' } },
+      }));
+    }
   }
   if (params.get('dashshot') === 'chatfirst') {
     if (params.has('lan')) useDataStore.setState({ lan: { kind: 'open', port: 25565, motd: 'My World', lastSeenAt: Date.now() } });

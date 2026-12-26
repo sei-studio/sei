@@ -2671,4 +2671,9 @@ export const JA: Record<string, string> = {
   "[the free on-device voice couldn't download, try again later]": "[無料のデバイス内ボイスをダウンロードできませんでした。しばらくしてからもう一度お試しください]",
   "[there's no free on-device voice for this language yet, add an ElevenLabs key in Playtime]": "[この言語の無料デバイス内ボイスはまだありません。PlaytimeでElevenLabsキーを追加できます]",
   "[on-device voice ready]": "[デバイス内ボイスの準備ができました]",
+  "Another launcher works too.": "ほかのランチャーでも大丈夫です。",
+  "Another launcher works too. Open your world there and follow the same steps.": "ほかのランチャーでも大丈夫です。そちらでワールドを開いて、同じ手順で進めてください。",
+  "Using another launcher? Open your world there and choose Open to LAN.": "ほかのランチャーを使っていますか？そちらでワールドを開いて、「LANに公開」を選んでください。",
+  "Playing Java Edition in another launcher? That works too. Open your world there and choose Open to LAN.": "ほかのランチャーでJava Editionを遊んでいますか？それでも大丈夫です。そちらでワールドを開いて、「LANに公開」を選んでください。",
+  "I use another launcher": "ほかのランチャーを使っています",
 };

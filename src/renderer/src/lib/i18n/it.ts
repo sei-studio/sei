@@ -2470,4 +2470,9 @@ export const IT: Record<string, string> = {
   "[the free on-device voice couldn't download, try again later]": "[impossibile scaricare la voce gratuita sul dispositivo, riprova più tardi]",
   "[there's no free on-device voice for this language yet, add an ElevenLabs key in Playtime]": "[non c'è ancora una voce gratuita sul dispositivo per questa lingua, aggiungi una chiave ElevenLabs in Playtime]",
   "[on-device voice ready]": "[voce sul dispositivo pronta]",
+  "Another launcher works too.": "Va bene anche un altro launcher.",
+  "Another launcher works too. Open your world there and follow the same steps.": "Va bene anche un altro launcher. Apri il tuo mondo da lì e segui gli stessi passaggi.",
+  "Using another launcher? Open your world there and choose Open to LAN.": "Usi un altro launcher? Apri il tuo mondo da lì e scegli Apri in LAN.",
+  "Playing Java Edition in another launcher? That works too. Open your world there and choose Open to LAN.": "Giochi a Java Edition da un altro launcher? Va bene lo stesso. Apri il tuo mondo da lì e scegli Apri in LAN.",
+  "I use another launcher": "Uso un altro launcher",
 };
