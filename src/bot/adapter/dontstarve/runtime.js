@@ -44,6 +44,7 @@ import { classifyConnectError } from './errors.js'
 import { createObservationState, createHandleRegistry, CMD_HOLD_MS, CMD_RESULT_TIMEOUT_MS, HEARTBEAT_LOSS_MS } from './protocol.js'
 import { modHasCaps, modVersionAtLeast, ALIVE_PING_MIN_MOD } from './modVersion.js'
 import { isDarknessHit } from './darkness.js'
+import { lightFacts } from './danger.js'
 import { createRespawnPolicy, describeDeathCause, sanitizeDeathCause, MAX_RESPAWNS, QUICK_DEATH_MS } from './respawn.js'
 import { createWorldPause } from './worldPause.js'
 
@@ -772,6 +773,8 @@ export async function createRuntime(config, hooks) {
             // far that spot is from the fresh body.
             dropped: Array.isArray(death.carried) ? death.carried : null,
             ...(here != null ? { dropDist: here } : {}),
+            // T814: back in the caves; with no light the death turn says how to leave.
+            ...(detail?.outcome === 'respawned' && link.state.world?.caves ? { caves: true, light: lightFacts(link.state) } : {}),
             respawns: policy.respawns,
             respawnsLeft: policy.respawnsLeft,
             player: link.playerName(),

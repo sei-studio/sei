@@ -268,6 +268,25 @@ describe('T767: the moved turn says what light she has in the caves', () => {
     expect(t).not.toMatch(/while they have a light/)
     expect(t).not.toMatch(/[—–]|\{\w+\}/)
   })
+  it('T814: with no light in the caves, the turn says the way out; with one it does not', () => {
+    const UP = /easy to find up on the surface\. The way out is the stairs back up, and your body goes up with (Mika|the player) when they take them\. So if neither of you has a light, suggest going back up together/
+    const none = { hasLight: false, torchMakings: false, needGrass: 2, needTwigs: 1 }
+    const lit = { hasLight: true, torchMakings: false, needGrass: 2, needTwigs: 2 }
+    const makings = { hasLight: false, torchMakings: true, needGrass: 0, needTwigs: 0 }
+    expect(moved(none)).toMatch(UP)
+    for (const l of [lit, makings, null]) expect(moved(l)).not.toMatch(/stairs|surface/)
+    // Charlie's hit: only in the caves, and only while short of a torch.
+    const hit = (caves, grass) => eventAddendum('sei:attacked', { attackerKind: 'mob', attackerLabel: 'the darkness', darkness: true, healthPct: 0.5, caves, torchNeed: { grass, twigs: 0, haveGrass: 2 - grass, haveTwigs: 2 } }, { hasCaps: true, keepUp: true })
+    expect(hit(true, 2)).toMatch(UP)
+    expect(hit(true, 0)).not.toMatch(/surface/)
+    expect(hit(false, 2)).not.toMatch(/surface/)
+    // Back in a fresh body down there.
+    const back = (detail) => eventAddendum('sei:death', { detail: { outcome: 'respawned', player: 'Mika', dropped: [], ...detail } })
+    expect(back({ caves: true, light: none })).toMatch(UP)
+    expect(back({ caves: true, light: lit })).not.toMatch(/surface/)
+    expect(back({})).not.toMatch(/surface|caves/)
+    for (const t of [moved(none), hit(true, 2), back({ caves: true, light: none })]) expect(t).not.toMatch(/[—–]|\{\w+\}|  /)
+  })
   it('a light, or the makings, or no observation', () => {
     expect(moved({ hasLight: true, torchMakings: false, needGrass: 2, needTwigs: 2 })).toMatch(/You carry a light/)
     expect(moved({ hasLight: false, torchMakings: true, needGrass: 0, needTwigs: 0 })).toMatch(/makes and lights one/)

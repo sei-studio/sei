@@ -202,7 +202,13 @@ function alertHint(key) {
 // 261104: Charlie's hit (darkness.js). The generic monster text told her to
 // flee, which does nothing in the dark and cancelled the gather that would
 // have made her torch.
-export const DARK_HIT_ADDENDUM = 'Interrupted: the darkness hit you ({hp}). That is Charlie: it hits again every few seconds while you stand in the dark, and running from it does not help. Only light stops it. {need}Say one short line so the player knows.'
+export const DARK_HIT_ADDENDUM = 'Interrupted: the darkness hit you ({hp}). That is Charlie: it hits again every few seconds while you stand in the dark, and running from it does not help. Only light stops it. {need}{up}Say one short line so the player knows.'
+
+// T814 (nightly 261226: 5 of 9 died in the caves with no light, none of them
+// proposed to leave): she looked for grass where hardly any grows, because
+// no text said that the surface has it or that the way up is close. Only
+// for a body in the caves with no light and not enough for a torch.
+export const CAVES_GO_UP = 'Grass is hard to find down here and easy to find up on the surface. The way out is the stairs back up, and your body goes up with {player} when they take them. So if neither of you has a light, suggest going back up together to make torches first.'
 
 /** The torch sentence of DARK_HIT_ADDENDUM, from what she carries. */
 export function darkHitNeed(need, caps) {
@@ -218,6 +224,8 @@ export function darkHitNeed(need, caps) {
 }
 
 export const ENTER_DARK_ADDENDUM = 'You just stepped into darkness ({phase}). If you have no torch lit, that is deadly in seconds: lightFire(), craft(torch) + equip(torch), or goTo a fire, this turn.'
+/** T814: back from the dead in the caves, with nothing to light her. */
+export const RESPAWNED_DARK_NONE = ' You are still down in the caves, and you have no light. ' + CAVES_GO_UP
 /**
  * 261212: she followed the host through stairs or a sinkhole (runtime
  * `bodymoved`). Not a death and not an emergency: one natural line.
@@ -227,7 +235,7 @@ export const MOVED_DARK = ' It is dark down here, so stay close to a light.'
 // T767: what she has for the dark (fsmWires lightFacts, from the new body).
 export const MOVED_DARK_LIT = ' It is dark down here. You carry a light and your body keeps it in hand in the dark.'
 export const MOVED_DARK_MAKINGS = ' It is dark down here. You carry no light, but you have the grass and twigs for a torch, and your body makes and lights one when it gets dark around you.'
-export const MOVED_DARK_NONE = ' It is dark down here and you have no light and not enough for a torch (it takes 2 grass and 2 twigs; you are short {short}). In the dark the darkness kills you within seconds. Tell {player} you have no light, and ask whether they have one; if they do, stay right beside them.'
+export const MOVED_DARK_NONE = ' It is dark down here and you have no light and not enough for a torch (it takes 2 grass and 2 twigs; you are short {short}). In the dark the darkness kills you within seconds. Tell {player} you have no light, and ask whether they have one; if they do, stay right beside them. ' + CAVES_GO_UP
 // 261212 (mod 0.3.4, sei/leader.lua): she fell far behind (a wormhole, a
 // boat, a ride) and her body found its way back to the player.
 export const CAUGHT_UP_ADDENDUM = 'You fell far behind {player} and just caught up with them again; they are close by now. If it fits, say one short line to {player} about it in your own voice, then carry on with what you two were doing.'
@@ -237,7 +245,7 @@ export const HOST_REVIVED_ADDENDUM = '{player} is alive again. Say one short lin
 export const DEATH_ADDENDUM = 'You DIED{cause}. In Don\'t Starve Together an ownerless survivor does not come back as a ghost the player can revive, so this is the end of your body for now.{dropped} React in character in ONE short say() line (the player will need to summon you again), and if this session left something worth keeping, call remember() in the same turn.'
 // 261104: Sei brings her back (runtime.js + respawn.js). The line is hers,
 // so the prompt gives the facts and the job, never a line to copy.
-export const DEATH_RESPAWNED_ADDENDUM = 'You DIED{cause} and you just came back in a fresh body next to {player}: health, hunger and sanity start fresh and you start with nothing.{dropped}{left} Tell {player} about dying and coming back in ONE short say() line, in your own voice, the way you would really react, not a status report. Call remember() in the same turn with what killed you and what you will do differently so it does not happen again (for example staying in the light at night).{fetch}'
+export const DEATH_RESPAWNED_ADDENDUM = 'You DIED{cause} and you just came back in a fresh body next to {player}: health, hunger and sanity start fresh and you start with nothing.{dropped}{left}{dark} Tell {player} about dying and coming back in ONE short say() line, in your own voice, the way you would really react, not a status report. Call remember() in the same turn with what killed you and what you will do differently so it does not happen again (for example staying in the light at night).{fetch}'
 export const DEATH_FINAL_ADDENDUM = 'You DIED{cause}, and this time you are not coming back this session: {why}.{dropped} Say ONE short goodbye to {player} with say(), in your own voice (they can summon you again from Sei later). Call remember() in the same turn with what killed you, and anything else from this session worth keeping.'
 
 // T767: what actually dropped (the runtime's last living observation). The
@@ -349,7 +357,11 @@ export function eventAddendum(event, data, opts = {}) {
     }
     if (kind === 'player') return fill(ATTACKED_ADDENDUM_PLAYER, { label })
     const hp = data?.healthPct != null ? `${Math.round(data.healthPct * 100)}% health left` : 'you took damage'
-    if (data?.darkness === true) return fill(DARK_HIT_ADDENDUM, { hp, need: darkHitNeed(data?.torchNeed, caps) })
+    if (data?.darkness === true) {
+      const short = data?.torchNeed && ((Number(data.torchNeed.grass) || 0) > 0 || (Number(data.torchNeed.twigs) || 0) > 0)
+      const up = data?.caves === true && short ? `${fill(CAVES_GO_UP, { player: 'the player' })} ` : ''
+      return fill(DARK_HIT_ADDENDUM, { hp, need: darkHitNeed(data?.torchNeed, caps), up })
+    }
     if (opts?.keepUp === true) return fill(ATTACKED_ADDENDUM_MOB_KEEPUP, { label, hp, facts: fightFacts(data, label) })
     return fill(ATTACKED_ADDENDUM_MOB, { label, hp })
   }
@@ -370,7 +382,8 @@ export function eventAddendum(event, data, opts = {}) {
         : leftN <= 0 ? ' That was your last comeback this session: die again and you are out until the player summons you again.'
           : leftN === 1 ? ' You can come back like this once more this session.'
             : ''
-      return fill(DEATH_RESPAWNED_ADDENDUM, { cause, player, left, ...droppedText(d, at) })
+      const dark = d.caves === true && d.light && !d.light.hasLight && !d.light.torchMakings ? fill(RESPAWNED_DARK_NONE, { player }) : ''
+      return fill(DEATH_RESPAWNED_ADDENDUM, { cause, player, left, dark, ...droppedText(d, at) })
     }
     if (d?.outcome === 'final') {
       const n = Number(d.respawns)

@@ -108,7 +108,7 @@ export function wireLinkEvents(link, handlers, opts) {
       pvp: false,
       healthPct: typeof p.healthpct === 'number' ? p.healthpct : null,
       damage: typeof p.damage === 'number' ? p.damage : null,
-      ...(dark ? { darkness: true, torchNeed: torchShortfall(state) } : {}),
+      ...(dark ? { darkness: true, torchNeed: torchShortfall(state), caves: state?.world?.caves === true } : {}),
       // T767 (helper 0.3.8): it outruns her; whether she holds a weapon or
       // carries the makings of one. Facts for the fight-or-run call.
       ...(!dark && !p.isplayer && p.faster === true ? { faster: true } : {}),

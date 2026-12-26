@@ -125,6 +125,14 @@ describe('DST fsm wires: a hit by the darkness', () => {
     })
   })
 
+  it('says whether the darkness hit her down in the caves (T814)', () => {
+    for (const caves of [true, false]) {
+      const { link, handlers } = setup({ hasCaps: true, state: { ...state, world: { ...state.world, caves } } })
+      link.emit('attacked', { attacker: null, label: 'darkness', stimuli: 'darkness', healthpct: 0.3 })
+      expect(handlers.onAttacked.mock.calls[0][0].caves).toBe(caves)
+    }
+  })
+
   it('an older helper\'s "something" in the dark reads the same; a hound does not', () => {
     const { link, handlers } = setup({ hasCaps: true, state })
     link.emit('attacked', { label: 'something', healthpct: 0.3 })
