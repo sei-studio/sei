@@ -174,6 +174,35 @@ describe('DST snapshot: backpack, full bag, stations (helper 0.3.5)', () => {
     expect(text).not.toMatch(/-\d+ log/)
   })
 
+  it('T814: what she puts on or takes off is not a change; what breaks, burns out or falls off is', () => {
+    const inv = (...ps) => ps.map((p, i) => ({ g: 100 + i, p, q: 1, f: [] }))
+    const eq = (o) => Object.fromEntries(Object.entries(o).map(([slot, p], i) => [slot, { g: 200 + i, p, q: 1, f: ['equip'] }]))
+    // One composer over a list of [bag, equipped, backpack] states: the change line of each step.
+    const steps = (...list) => {
+      const st = createObservationState()
+      const mod = createFakeMod({ botPort: 1, token: 'x' })
+      const composer = createSnapshotComposer({ state: st, handles: createHandleRegistry(), dst: { prefab: 'wilson' } })
+      return list.map(([bag, worn, pack]) => {
+        const f = mod.frame(true)
+        f.self.inv = inv(...bag)
+        f.self.equip = eq(worn)
+        if (pack) f.self.pack = inv(...pack)
+        st.apply(f)
+        return /INVENTORY JUST CHANGED \*\*\*: (.*)/.exec(composer.next({}))?.[1] ?? null
+      }).slice(1)
+    }
+    // Equip, unequip, swap a torch for a spear, armour and hat on.
+    expect(steps([['spear', 'torch'], {}], [['torch'], { hands: 'spear' }], [['spear', 'torch'], {}])).toEqual([null, null])
+    expect(steps([['spear'], { hands: 'torch' }], [['torch'], { hands: 'spear' }])).toEqual([null])
+    expect(steps([['armorwood', 'footballhat'], {}], [[], { body: 'armorwood', head: 'footballhat' }])).toEqual([null])
+    // The tool in her hand breaks; armour wears through; crafted straight into her hand.
+    expect(steps([['log'], { hands: 'axe' }], [['log'], {}])).toEqual(['-1 axe'])
+    expect(steps([[], { body: 'armorgrass' }], [[], {}])).toEqual(['-1 armorgrass'])
+    expect(steps([['twigs', 'flint'], {}], [[], { hands: 'axe' }])).toEqual(['+1 axe, -1 twigs, -1 flint'])
+    // A backpack put on from the ground brings what is in it; dropped again, both go.
+    expect(steps([[], {}], [[], { body: 'backpack' }, ['log']], [[], {}])).toEqual(['+1 log, +1 backpack', '-1 log, -1 backpack'])
+  })
+
   it('shows a crock pot as a station with its state', () => {
     const { composer } = compose((f) => {
       f.ents.push({ g: 7001, p: 'cookpot', x: 2, z: 0, f: ['stewer', 'container', 'structure'], c: 3 })

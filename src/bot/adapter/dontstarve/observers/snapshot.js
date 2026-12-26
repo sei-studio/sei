@@ -108,9 +108,10 @@ export function createSnapshotComposer({
 
   function invDelta(curr) {
     if (!prevInv) return []
-    // Summed per kind: two stacks of logs are one number, and the bag and
-    // the backpack count together (an item that only moved between them is
-    // not a change).
+    // Summed per kind: two stacks of logs are one number, and the bag, the
+    // backpack and what she wears or holds count together (an item that only
+    // moved between them is not a change). Equipping used to read as "-1
+    // spear", and she told the player her spear had snapped (T814).
     const total = (list) => {
       const m = new Map()
       for (const i of list) m.set(i.prefab, (m.get(i.prefab) ?? 0) + i.qty)
@@ -156,7 +157,7 @@ export function createSnapshotComposer({
       lines.push(`inventory (${self.inv.length}${full}): ${inv.length ? inv.join(', ') : 'empty'}`)
       const pack = self.pack ?? []
       if (self.hasPack) lines.push(`backpack (${pack.length}): ${pack.length ? pack.slice(0, INV_CAP).map(itemLine).join(', ') : 'empty'}`)
-      const carried = [...self.inv, ...pack]
+      const carried = [...self.inv, ...pack, ...Object.values(self.equip)]
       const changes = invDelta(carried)
       if (changes.length) lines.push(`*** INVENTORY JUST CHANGED ***: ${changes.join(', ')}`)
       const eq = Object.entries(self.equip).map(([slot, it]) => `${slot}=${it.prefab}`)
