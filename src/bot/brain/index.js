@@ -130,7 +130,7 @@ export function deathEventFacts(evt, deathText = null) {
   }
 }
 
-export async function start({ config, adapter, logger = console, onTerminalError = null, onAuthExpired = null, onSeiChatReply = null, onQuitRequested = null, onCallEndRequested = null, onAction = null, onFace = null }) {
+export async function start({ config, adapter, logger = console, onTerminalError = null, onAuthExpired = null, onSeiChatReply = null, onQuitRequested = null, onCallEndRequested = null, onHangUpDeclined = null, onAction = null, onFace = null }) {
   assertAdapter(adapter)
 
   // ── Memory layer ────────────────────────────────────────────────────
@@ -254,6 +254,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
     // Voice calls (260705) — how to honor an end_call() tool call (hang up the
     // player's call without leaving the game).
     onCallEndRequested,
+    onHangUpDeclined,
     // Party redesign §2/§5 — current world-action verb emitter (or null clear).
     onAction,
     // 261028 facepack pilot: say() `expression` cue (dev flag only).

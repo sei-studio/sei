@@ -39,16 +39,6 @@ const liveSince = new Map<string, number>();
 const closedByMain = new Map<string, number>();
 const CLOSED_BY_MAIN_TTL_MS = 60_000;
 
-/**
- * Calls the COMPANION hung up (end_call) whose renderer report has not arrived
- * yet: the renderer finishes speaking the goodbye first, and only its report
- * posts the call row. An account switch in that gap closes these too, or the
- * late report would write the row into the incoming account. Value: how long
- * the call was live when it ended (null = never connected) and when.
- */
-const unreported = new Map<string, { connectedMs: number | null; endedAt: number }>();
-const UNREPORTED_TTL_MS = 60_000;
-
 export function setCallActive(characterId: string, active: boolean): void {
   if (active) {
     activeCalls.add(characterId);
@@ -56,24 +46,11 @@ export function setCallActive(characterId: string, active: boolean): void {
     endedCalls.delete(characterId);
     liveSince.delete(characterId);
     closedByMain.delete(characterId);
-    unreported.delete(characterId);
   } else if (activeCalls.delete(characterId)) {
     endedCalls.set(characterId, Date.now());
     liveSince.delete(characterId);
   }
   if (activeCalls.size === 0) endCallTrail();
-}
-
-/**
- * The companion hung up (index.ts endVoiceCallFromCompanion). Ends the call
- * like setCallActive(false) and remembers it until the renderer reports.
- */
-export function endCallFromCompanion(characterId: string): void {
-  if (!activeCalls.has(characterId)) return;
-  const now = Date.now();
-  const since = liveSince.get(characterId);
-  unreported.set(characterId, { connectedMs: since === undefined ? null : Math.max(0, now - since), endedAt: now });
-  setCallActive(characterId, false);
 }
 
 /**
@@ -88,8 +65,8 @@ export function markCallLive(characterId: string): void {
 }
 
 /**
- * Close every open call from main (account switch, 260926), plus every call
- * the companion ended whose report is still pending. Returns each with how
+ * Close every open call from main (account switch, 260926). A call the
+ * companion is hanging up is still open until the renderer reports. Returns each with how
  * long it was live, null when it never connected (the renderer's own rule:
  * an unconnected call leaves no row and no event).
  */
@@ -102,14 +79,8 @@ export function closeAllCallsFromMain(): Array<{ characterId: string; connectedM
     endedCalls.set(id, now);
     closedByMain.set(id, now);
   }
-  for (const [id, { connectedMs, endedAt }] of unreported) {
-    if (now - endedAt > UNREPORTED_TTL_MS) continue;
-    closed.push({ characterId: id, connectedMs });
-    closedByMain.set(id, now);
-  }
   activeCalls.clear();
   liveSince.clear();
-  unreported.clear();
   endCallTrail();
   return closed;
 }
@@ -177,7 +148,6 @@ export function applyCallReport(r: {
     if (r.live) markCallLive(id);
     return { voiceCall: true, endedMs: null, stamp: true };
   }
-  unreported.delete(id);
   if (consumeClosedByMain(id)) return NO_EFFECTS;
   setCallActive(id, false);
   const endedMs = typeof r.connectedMs === 'number' && r.connectedMs > 0 ? r.connectedMs : null;
@@ -229,8 +199,7 @@ export function clearAllCalls(): void {
   activeCalls.clear();
   liveSince.clear();
   // The renderer is gone: no report is coming for these, and a stale entry
-  // must not swallow a later call (closedByMain) or post one (unreported).
+  // must not swallow a later call.
   closedByMain.clear();
-  unreported.clear();
   endCallTrail();
 }

@@ -60,7 +60,7 @@ import { loadConfig as loadUserConfig } from './configStore'; // UserConfig for 
 import { paths } from './paths';
 import { createLogRouter, type LogRouter } from './logRouter';
 import { bootPhaseProps, fabricSyncProps, type SummonFailureInfo, type SummonPhase } from './diagnostics';
-import { goodbyeGame, noteCompanionGoodbye } from './sessionGoodbye';
+import { goodbyeGame, noteCompanionGoodbye, noteHangUpDeclined, noteHangUpUnanswered } from './sessionGoodbye';
 import { facesEnabled } from './facepack/facepackDev';
 import { emitFaceCue } from './facepack/faceEvents';
 import { resolveExpression, type FacePalette } from '../bot/brain/faceExpressions.js';
@@ -1791,6 +1791,13 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
           game: goodbyeGame(end.nextStepGame) ?? null,
         });
         opts.onCallEndRequested?.(characterId);
+        return;
+      }
+      // 261226 (T812): an end_call() that left the call open. Only counted.
+      // Not a BotStatus event.
+      if ((data as { type?: string }).type === 'call-end-declined') {
+        if ((data as { unanswered?: unknown }).unanswered === true) noteHangUpUnanswered(characterId);
+        else noteHangUpDeclined(characterId);
         return;
       }
       // Party redesign §2/§5: current world action. `name` set = a world-acting

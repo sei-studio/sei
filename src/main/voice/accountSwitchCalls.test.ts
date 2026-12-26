@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { endCallsForAccountSwitch, type AccountSwitchCallDeps } from './accountSwitchCalls';
-import { applyCallReport, clearAllCalls, isCallActive, endCallFromCompanion } from './callState';
+import { applyCallReport, clearAllCalls, isCallActive } from './callState';
 import { pendingScopedWrites, drainScopedWrites, _resetScopeBarrierForTests } from '../profile/scopeBarrier';
 
 let order: string[];
@@ -92,18 +92,6 @@ describe('endCallsForAccountSwitch', () => {
     expect(d.capture).not.toHaveBeenCalled();
     expect(d.emitCallSession).not.toHaveBeenCalled();
     expect(pendingScopedWrites()).toBe(0);
-  });
-
-  it('includes a companion hang-up whose renderer report is still pending', async () => {
-    openLive('sui', 12_000);
-    endCallFromCompanion('sui');
-    const d = deps();
-    const done = endCallsForAccountSwitch('account_switch', d);
-    expect(d.emitCallSession).toHaveBeenCalledWith('sui', 12_000);
-    release!();
-    await done;
-    // The renderer's late report is swallowed.
-    expect(applyCallReport({ characterId: 'sui', active: false, connectedMs: 12_500 }).endedMs).toBeNull();
   });
 
   it('no calls: nothing happens, not even the overlay', async () => {

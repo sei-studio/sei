@@ -379,7 +379,7 @@ export function buildSystemBlocks(args: BuildSystemArgs): SystemBlock[] {
               // 260725: Marv answered "Okay, bye." with (silence) and the call sat
               // open in dead air until the player gave up and hung up. A farewell
               // is the one line that must never be left hanging.
-              'One exception: when the player is saying goodbye or ending the call, never reply with (silence). Say a short goodbye back, and if the conversation is clearly over, hang up with end_call.\n\n')
+              'One exception: when the player is saying goodbye or ending the call, never reply with (silence). Say a short goodbye back and hang up with end_call in the same turn.\n\n')
         : '') +
       (inGroupCall ? `[group call] ${groupCallNote(args.voicePeers as string[])}\n\n` : '') +
       `${UNIVERSAL_BASELINE}\n\n${isGame ? GAME_SURFACE_BASELINE : CHAT_BASELINE}\n\n` +
@@ -742,7 +742,7 @@ export const END_CALL_TOOL = {
   name: 'end_call',
   description:
     'Hang up the live voice call with the player. ' +
-    'Use it when the conversation is clearly over or the player asks you to hang up. ' +
+    'Use it when the player says goodbye or asks you to hang up. ' +
     'Say a short goodbye in the same turn; it is spoken aloud before the call ends. ' +
     NEXT_TIME_GOODBYE +
     ' ' +

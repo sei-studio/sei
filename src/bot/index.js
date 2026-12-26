@@ -161,6 +161,7 @@ export async function start(config, hooks = {}) {
       ...(typeof info?.nextStepLine === 'string' && info.nextStepLine ? { nextStepLine: info.nextStepLine } : {}),
       ...(info?.nextStepHook === true && typeof info?.nextStepGame === 'string' ? { nextStepGame: info.nextStepGame } : {}),
     }),
+    onHangUpDeclined: ({ unanswered } = {}) => emitLifecycle({ type: 'call-end-declined', unanswered: unanswered === true }),
   })
 
   _runtime = await mod.createRuntime(config, {

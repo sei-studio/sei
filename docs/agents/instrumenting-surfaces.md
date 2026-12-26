@@ -183,6 +183,19 @@ them. A player Stop, player hang-up or world close has no companion goodbye
 and reports `false`; a hook set by the goodbye adds `next_step_source:
 'companion'`.
 
+**A companion's hang-up is checked (261226, T812).** `end_call()` ends a call
+only when a second one-word question to the same model (`src/bot/brain/hangUpCheck.js`,
+no persona, no memory, not her goodbye) says the player's own last line ends it.
+STAY: she takes the goodbye back and carries on. No usable answer in time (4 s in
+a game, 10 s outside, or an error): the goodbye is heard, the call stays open and
+she is quiet until the player speaks. A greeting, a quiet-call nudge or another
+companion's line can never end one. After an honored goodbye the renderer waits
+for the audio plus 3 s of quiet (`remoteEndTick`); speech being spoken or
+transcribed holds it, a player line cancels it. `voice_call_ended` counts these,
+with no text: `hangup_declined` (STAY), `hangup_unanswered` (no usable answer) and
+`hangup_resumed` (the player went on after a goodbye). The test harness is
+`scripts/call-conduct/`.
+
 **Player-ended sessions get the same hook (261011).** Most sessions end with
 the player (Stop, closing the world, hanging up), so main runs ONE small
 background call after teardown (`src/main/playerEndNextStep.ts`, system text

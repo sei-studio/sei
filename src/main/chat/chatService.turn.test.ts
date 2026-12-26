@@ -65,7 +65,7 @@ import { chatRowHidden, type LanHost, type SpokenLineContext } from '../../share
 import { sendChatMessage, launchMatchesPrompt, sendLaunchFailedTurn, sendVoiceIdleTurn, sendCompanionVoiceTurn, sendVoiceGreetingTurn, cancelInflightTurn, CHAT_ABORTED } from './chatService';
 import { setCallActive } from '../voice/callState';
 import { readAll as chatStoreRead, appendMessage } from './chatStore';
-import { consumeGoodbye, _resetGoodbyeNotes } from '../sessionGoodbye';
+import { consumeGoodbye, takeHangUpProps, _resetGoodbyeNotes } from '../sessionGoodbye';
 import { buildChatSdk } from './sdk';
 
 const CHAR = '55555555-5555-4555-8555-555555555555';
@@ -629,21 +629,126 @@ describe('silence-by-convention + idle nudge (260707)', () => {
     expect(JSON.stringify(req.messages)).toContain('quiet for about 42 seconds');
   });
 
-  it('idle nudge surfaces end_call: the goodbye is returned AND endCall is flagged', async () => {
+  it('a quiet turn cannot end the call: end_call there is counted and nothing else (T812)', async () => {
+    _resetGoodbyeNotes();
     setCallActive(CHAR, true);
     createSpy.mockResolvedValueOnce({
       content: [
-        { type: 'text', text: "well, i'll let you go!" },
-        { type: 'tool_use', id: 'tu_end', name: 'end_call', input: {} },
+        { type: 'text', text: 'still here, take your time' },
+        { type: 'tool_use', id: 'tu_end', name: 'end_call', input: { next_time: 'finish the roof' } },
       ],
     });
 
     const result = await sendVoiceIdleTurn(CHAR, 90, []);
 
-    expect(result.endCall).toBe(true);
-    // The spoken goodbye still comes back so the renderer can speak it first.
-    expect(result.messages.map((m) => m.text)).toEqual(["well, i'll let you go!"]);
+    expect(result).toEqual({ messages: [expect.objectContaining({ text: 'still here, take your time' })] });
     expect(createSpy).toHaveBeenCalledTimes(1); // no tool loop on a nudge
+    expect(consumeGoodbye(CHAR, 'call')).toEqual({ companionEnded: false, nextStepHook: false });
+    expect(takeHangUpProps(CHAR)).toEqual({ hangup_declined: 1, hangup_unanswered: 0, hangup_resumed: 0 });
+  });
+});
+
+// 261226 (T812): she says end_call(), the player's own words decide.
+describe('the hang-up check on a call turn', () => {
+  const goodbyeTurn = (text = 'okay, night!') => ({
+    content: [
+      { type: 'text', text },
+      { type: 'tool_use', id: 'tu_end', name: 'end_call', input: {} },
+    ],
+  });
+  const say = (text: string) => sendChatMessage({ characterId: CHAR, text, voiceCall: true, voicePeers: [] }, deps());
+  type Req = { system?: unknown; tools?: unknown[]; messages: Array<{ content: unknown }> };
+
+  beforeEach(() => {
+    _resetGoodbyeNotes();
+    setCallActive(CHAR, true);
+  });
+
+  it('ends the call when the check says the player is leaving', async () => {
+    createSpy.mockResolvedValueOnce(goodbyeTurn()).mockResolvedValueOnce({ content: [{ type: 'text', text: 'END' }] });
+    const r = await say('ok good night');
+    expect(r.endCall).toBe(true);
+    expect(r.replies.map((m) => m.text)).toEqual(['okay, night!']);
+    expect(createSpy).toHaveBeenCalledTimes(2);
+    // The question carries the player's line, not her goodbye, and no tools.
+    const check = createSpy.mock.calls[1][0] as Req;
+    expect(JSON.stringify(check.messages)).toContain('ok good night');
+    expect(JSON.stringify(check.messages)).not.toContain('okay, night!');
+    expect(check.tools ?? []).toEqual([]);
+    expect(consumeGoodbye(CHAR, 'call').companionEnded).toBe(true);
+  });
+
+  it('a goodbye said too soon is taken back in the same turn', async () => {
+    // The streamed path, as on a real call: the goodbye has been heard by now.
+    const spoken = (text: string, end = false) => ({
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'content_block_delta', delta: { type: 'text_delta', text } };
+      },
+      finalMessage: async () => ({ ...goodbyeTurn(text), ...(end ? {} : { content: [{ type: 'text', text }] }), usage: {} }),
+    });
+    streamSpy.mockReturnValueOnce(spoken('okay, bye then.', true)).mockReturnValueOnce(spoken('wait, no. demons, right.'));
+    createSpy.mockResolvedValueOnce({ content: [{ type: 'text', text: 'STAY' }] });
+    const heard: string[] = [];
+    const r = await sendChatMessage(
+      { characterId: CHAR, text: 'do you think demons run the government', voiceCall: true, voicePeers: [] },
+      { ...deps(), emitReply: (_id, m) => { heard.push(m.text); } },
+    );
+    expect(r.endCall).not.toBe(true);
+    expect(heard.join(' ')).toBe('okay, bye then. wait, no. demons, right.');
+    expect(JSON.stringify((streamSpy.mock.calls[1][0] as Req).messages)).toContain('take it back in a few words');
+    expect(consumeGoodbye(CHAR, 'call').companionEnded).toBe(false);
+    expect(takeHangUpProps(CHAR)).toEqual({ hangup_declined: 1, hangup_unanswered: 0, hangup_resumed: 0 });
+  });
+
+  it('is asked once a turn: a second end_call() neither asks again nor adds a line', async () => {
+    createSpy
+      .mockResolvedValueOnce(goodbyeTurn('okay, bye then.'))
+      .mockResolvedValueOnce({ content: [{ type: 'text', text: 'STAY' }] })
+      .mockResolvedValueOnce(goodbyeTurn('fine, bye.'));
+    const r = await say('do you think demons run the government');
+    expect(r.endCall).not.toBe(true);
+    expect(createSpy).toHaveBeenCalledTimes(3);
+    expect(takeHangUpProps(CHAR).hangup_declined).toBe(1);
+  });
+
+  it.each([
+    ['answers nothing', () => Promise.resolve({ content: [] })],
+    ['answers something else', () => Promise.resolve({ content: [{ type: 'text', text: 'It could END or STAY.' }] })],
+    ['fails', () => Promise.reject(Object.assign(new Error('bad request'), { status: 400 }))],
+  ])('the goodbye stands and the call stays open when the check %s', async (_name, answer) => {
+    createSpy.mockResolvedValueOnce(goodbyeTurn()).mockImplementationOnce(answer);
+    const r = await say('ok good night');
+    expect(r.endCall).not.toBe(true);
+    expect(r.replies.map((m) => m.text)).toEqual(['okay, night!']);
+    expect(createSpy).toHaveBeenCalledTimes(2); // nothing after a goodbye
+    expect(consumeGoodbye(CHAR, 'call').companionEnded).toBe(false);
+    // And no quiet-call line until the player speaks again.
+    expect(await sendVoiceIdleTurn(CHAR, 40, [])).toEqual({ messages: [] });
+    expect(createSpy).toHaveBeenCalledTimes(2);
+    createSpy.mockResolvedValue({ content: [{ type: 'text', text: 'hm?' }] });
+    await say('actually');
+    expect((await sendVoiceIdleTurn(CHAR, 40, [])).messages).toHaveLength(1);
+    expect(takeHangUpProps(CHAR)).toEqual({ hangup_declined: 0, hangup_unanswered: 1, hangup_resumed: 0 });
+  });
+
+  it('a declined hang-up with nothing said yet goes on to answer the player', async () => {
+    createSpy
+      .mockResolvedValueOnce({ content: [{ type: 'tool_use', id: 'tu_end', name: 'end_call', input: {} }] })
+      .mockResolvedValueOnce({ content: [{ type: 'text', text: 'STAY' }] })
+      .mockResolvedValueOnce({ content: [{ type: 'text', text: 'no, just tired people' }] });
+    const r = await say('do you think demons run the government');
+    expect(r.endCall).not.toBe(true);
+    expect(r.replies.map((m) => m.text)).toEqual(['no, just tired people']);
+    expect(JSON.stringify((createSpy.mock.calls[2][0] as Req).messages)).toContain('The call is still open');
+  });
+
+  it('a player who talks on after the goodbye takes it back', async () => {
+    createSpy.mockResolvedValueOnce(goodbyeTurn()).mockResolvedValueOnce({ content: [{ type: 'text', text: 'END' }] });
+    await say('ok good night');
+    createSpy.mockResolvedValueOnce({ content: [{ type: 'text', text: 'sure, what is it' }] });
+    await say('oh wait, one more thing');
+    expect(consumeGoodbye(CHAR, 'call').companionEnded).toBe(false);
+    expect(takeHangUpProps(CHAR)).toEqual({ hangup_declined: 0, hangup_unanswered: 0, hangup_resumed: 1 });
   });
 });
 
@@ -672,8 +777,8 @@ describe('end_call next_time_game (261020 review)', () => {
         { type: 'text', text: 'ok bye, copper next time' },
         { type: 'tool_use', id: 'tu_end', name: 'end_call', input: { next_time: 'get copper for the lighthouse', next_time_game: 'Minecraft' } },
       ],
-    });
-    await sendVoiceIdleTurn(CHAR, 90, []);
+    }).mockResolvedValueOnce({ content: [{ type: 'text', text: 'END' }] });
+    await sendChatMessage({ characterId: CHAR, text: 'gotta go, bye', voiceCall: true, voicePeers: [] }, deps());
     const mem = await readFile(path.join(paths.memoryDir(CHAR), 'MEMORY.md'), 'utf8');
     expect(mem).toContain('Plan for next time in Minecraft: get copper for the lighthouse');
     expect(consumeGoodbye(CHAR, 'call').nextStepGame).toBe('minecraft');
@@ -686,8 +791,8 @@ describe('end_call next_time_game (261020 review)', () => {
         { type: 'text', text: 'bye, good luck' },
         { type: 'tool_use', id: 'tu_end', name: 'end_call', input: { next_time: 'ask how the interview went' } },
       ],
-    });
-    await sendVoiceIdleTurn(CHAR, 90, []);
+    }).mockResolvedValueOnce({ content: [{ type: 'text', text: 'END' }] });
+    await sendChatMessage({ characterId: CHAR, text: 'gotta go, bye', voiceCall: true, voicePeers: [] }, deps());
     const mem = await readFile(path.join(paths.memoryDir(CHAR), 'MEMORY.md'), 'utf8');
     expect(mem).toContain('Plan for next time: ask how the interview went');
     const note = consumeGoodbye(CHAR, 'call');
