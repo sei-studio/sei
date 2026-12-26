@@ -183,14 +183,14 @@ Command kinds (`sei/commands.lua` dispatch):
 | kind | fields | slot | result text (examples) |
 |---|---|---|---|
 | `say` | `text`, `announce?` | immediate | `said` |
-| `stop` | `unfollow?` | immediate | `stopped` |
+| `stop` | `unfollow?` | immediate; 0.3.9: ends the fight an attack order began (so does any other end of the order), but a monster still on her is answered while fight-back is on | `stopped` |
 | `pause` | `paused` | immediate | `paused` / `resumed` |
 | `fight` | `enabled` | immediate | `will fight back when hit` |
 | `follow` | `guid` or `userid`, `dist?` | immediate | `following Steve`. 0.3.8+: while following, a `gather` goes on hold when the player walks off (self `keepup: true`, Follow runs) and carries on beside them (during the hold Follow closes to within 6 instead of 14; the hold ends after 20 s, or at the command's 90 s cap; the result says `X kept walking` only when the player moved during the hold); self `cmdfirst: true` while a command that outranks Follow runs (goto, build, attack...); a chop/mine/pick/pickup ends with `stopped <verb>: <name> walked off, so you went with them ...` |
 | `unfollow` | | immediate | `stopped following` |
 | `equip` | `guid` (inventory item) | immediate | `equipped axe` |
 | `drop` | `guid` | immediate | `dropped log` |
-| `goto` | `guid` or `x`,`z`; `range?` | slotted (goto node) | `arrived (1.8 away)` / `cant_reach: ...` |
+| `goto` | `guid` or `x`,`z`; `range?` | slotted (goto node); 0.3.9: also leaves a fight, until something hits her again after it | `arrived (1.8 away)` / `cant_reach: ...` |
 | `attack` | `guid`, `label?`, `pvp?` | slotted (ChaseAndAttack) | `killed spider` / `gave up the fight ...` |
 | `flee` | `seconds?` | immediate (RunAway for N s; 0.3.8: to the player she follows when they can help; 0.3.9: beside them, a monster that outruns her is fought instead) | `running from danger`, `running to X`, `you are beside X already; the hound ... your body stays here and fights it` |
 | `action` | `name` (CHOP/MINE/PICK/PICKUP/EAT/COOK/SLEEPIN/...), `target?`, `invobject?`, `pos?`, `recipe?` | slotted (DoAction) | `chop done: evergreen` / `could not pick ...` / (0.3.0, CHOP/MINE/DIG/HAMMER) `cannot chop without an axe: ...` / `too dark to chop here: ...` |

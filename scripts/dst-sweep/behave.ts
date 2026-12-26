@@ -22,6 +22,7 @@ const WORK = process.env.DST_SWEEP_WORK ?? path.join(os.homedir(), '.cache', 'se
 const OUT = opt('out', path.join(WORK, `behave-${Date.now()}`))!;
 const HOST = 'KU_host';
 const NAME = 'Steve';
+const OTHER = 'KU_other';
 mkdirSync(OUT, { recursive: true });
 const t0 = Date.now();
 const out = (m: string) => console.log(`[${((Date.now() - t0) / 1000).toFixed(0)}s] ${m}`);
@@ -105,7 +106,7 @@ async function attackLoop(r: Run, until: number) {
 
 type Policy = 'flee' | 'fleeattack' | 'attack' | 'idle';
 /** One fight for up to 60 s: kills, damage, time, how often she turned away and came back. */
-function fight(o: { mob?: string; n?: number; dist?: number; on?: 'b' | 'p'; policy: Policy; hp?: number; bag?: [string, number][]; equip?: string; away?: number; help?: boolean; unfollow?: boolean; surv?: string }): Scene {
+function fight(o: { mob?: string; n?: number; dist?: number; on?: 'b' | 'p'; policy: Policy; hp?: number; bag?: [string, number][]; equip?: string; away?: number; walk?: boolean; night?: boolean; other?: number; help?: boolean; unfollow?: boolean; surv?: string }): Scene {
   return {
     hp: o.hp, bag: o.bag, surv: o.surv,
     async run(r) {
@@ -119,13 +120,19 @@ function fight(o: { mob?: string; n?: number; dist?: number; on?: 'b' | 'p'; pol
         r.s.rt.link.send({ kind: 'follow', userid: HOST, dist: 4 }).catch(() => undefined);
       }
       if (o.unfollow) await r.act('unfollow');
+      if (o.night) await night(r);
+      // Somebody else 13 away, with monsters of their own that stay on them.
+      if (o.other) { r.con('BH_ROUTE(20)'); await sleep(400); r.con(`local p=SW.find("${HOST}"); local x,_,z=p.Transform:GetWorldPosition(); SW.player("${OTHER}","Mika","wilson",x+13*math.cos(BH_DIR),z+13*math.sin(BH_DIR))`); await sleep(400); }
       await r.tick();
       const i0 = r.probes.length; const ts = Date.now(); const until = ts + 60_000;
       r.con(`BH_SPAWN("${o.mob ?? 'hound'}",${o.n ?? 1},${o.dist ?? 10},"${o.on ?? 'b'}")`);
+      if (o.other) r.con(`local p=SW.find("${OTHER}"); local x,_,z=p.Transform:GetWorldPosition(); for i=1,${o.other} do local e=SpawnPrefab("${o.mob ?? 'hound'}"); e.entity:SetCanSleep(false); e.Transform:SetPosition(x+3*math.cos(BH_DIR+i),0,z+3*math.sin(BH_DIR+i)); e.sw_spawned=true; e.components.combat:SetTarget(p); e:DoPeriodicTask(0.25,function() if p:IsValid() then e.components.combat:SetTarget(p) end end) end`);
       await sleep(400);
+      // The player walks on, about 45 away, while they are on her.
+      if (o.walk) void (async () => { await sleep(3000); r.con('BH_ROUTE(60)'); await sleep(300); for (let k = 0; k < 15; k++) { r.con('BH_STEP(3)'); await sleep(500); } })();
       const drive = o.policy === 'idle' ? Promise.resolve() : o.policy === 'attack' ? attackLoop(r, until) : fleeLoop(r, until, o.policy === 'fleeattack');
       let gone = 0;
-      await r.watch(60_000, (p) => { gone = p?.hs?.length ? 0 : gone + 1; return p?.dead || gone >= 4; });
+      await r.watch(60_000, (p) => { gone = p?.hs?.length ? 0 : gone + 1; return p?.dead || (gone >= 4 && !o.walk); });
       void drive.catch(() => undefined);
       const f = r.probes.slice(i0).filter((p) => p.bh); const l = f[f.length - 1];
       let turns = 0; let near = false;
@@ -134,24 +141,86 @@ function fight(o: { mob?: string; n?: number; dist?: number; on?: 'b' | 'p'; pol
         if (d < 4 && !near) near = true; else if (d > 8 && near) { near = false; turns++; }
       }
       Object.assign(r.m, {
-        kills: l?.bh.kills ?? 0, mobs_left: l?.hs?.length ?? 0, mob_hp: (l?.hs ?? []).map((h: any) => Math.round(h.hp)), won: (l?.hs?.length ?? 0) === 0 && !l?.dead,
+        kills: l?.bh.kills ?? 0, mobs_left: l?.hs?.length ?? 0, mob_hp: (l?.hs ?? []).map((h: any) => Math.round(h.hp)), won: !l?.dead && (o.walk || o.other ? (l?.bh.kills ?? 0) >= (o.n ?? 1) : (l?.hs?.length ?? 0) === 0),
         hp_end: Math.round(l?.hp ?? 0), died: !!f.find((p) => p.dead), dmg: Math.round(l?.bh.dmg ?? 0), hits: l?.bh.hits ?? 0,
         secs: +((Date.now() - ts) / 1000).toFixed(0), turn_aways: turns, max_d: +Math.max(...f.map((p) => p.d ?? 0)).toFixed(0), end_d: +(l?.d ?? -1).toFixed(0),
+        end_target: l?.ct ?? '', end_sg: l?.sg ?? '', torch_frac: o.night ? +(f.filter((p) => p.hand === 'torch').length / f.length).toFixed(2) : undefined,
       });
     },
   };
 }
 
-/** Sent away in the middle of a fight: does she go, or does the fight keep her? */
-function hiker(): Scene {
+/** Long night from now on; she gets her own torch out. */
+async function night(r: Run) {
+  r.con('TheWorld:PushEvent("ms_setclocksegs",{day=1,dusk=1,night=14}); TheWorld:PushEvent("ms_setphase","night")');
+  await r.watch(8000, (p) => p?.hand === 'torch');
+  await sleep(1000);
+}
+
+/** Sent away in the middle of a fight: does she go, and does she stay gone? */
+function hiker(mob = 'hound', unfollow = false): Scene {
   return {
     async run(r) {
-      r.con('BH_SPAWN("hound",1,8,"b")'); await r.watch(4000);
+      if (unfollow) await r.act('unfollow');
+      r.con(`BH_SPAWN("${mob}",1,8,"b")`); await r.watch(mob === 'hound' ? 4000 : 6000);
       r.con('BH_ROUTE(40)'); await sleep(300);
       const h = at(r); const dir = (await r.c.ask(r.shard, 'dir', 'SW.out("dir",{a=BH_DIR})', 2500))?.a ?? 0;
       const to = { x: Math.round(h.px + 24 * Math.cos(dir)), z: Math.round(h.pz + 24 * Math.sin(dir)) };
+      const off = (p: any) => Math.hypot(p.bx - to.x, p.bz - to.z);
       const ts = Date.now(); const res = await r.act('goTo', { ...to, range: 3 }, 25_000); await r.tick();
-      Object.assign(r.m, { secs: +((Date.now() - ts) / 1000).toFixed(1), result: res.slice(0, 80), left: +Math.hypot(at(r).bx - to.x, at(r).bz - to.z).toFixed(0), hp_end: at(r)?.hp });
+      const secs = +((Date.now() - ts) / 1000).toFixed(1); const a0 = at(r); const i0 = r.probes.length;
+      await r.watch(10_000);
+      const f = r.probes.slice(i0).filter((p) => p.bh); const l = f[f.length - 1];
+      // Went for it again before it had hurt her again?
+      const again = f.find((p) => p.ct); const bite = f.find((p) => p.bh.dmg > a0.bh.dmg);
+      Object.assign(r.m, {
+        secs, result: res.slice(0, 80), left: +off(a0).toFixed(0), hp_end: l?.hp, died: !!f.find((p) => p.dead),
+        back_at_it_unbitten: !!again && (!bite || again.t < bite.t), bitten_after: !!bite, max_off: +Math.max(...f.map(off)).toFixed(0), end_d: +(l?.d ?? -1).toFixed(0), mobs_left: l?.hs?.length ?? 0,
+      });
+    },
+  };
+}
+
+/** Told to attack, then stopped, the way an interrupt stops the running call. */
+function stopped(mob: string, provoked: boolean): Scene {
+  return {
+    async run(r) {
+      r.con(`local b=SW.body(); local x,_,z=b.Transform:GetWorldPosition(); local e=SpawnPrefab("${mob}"); e.entity:SetCanSleep(false); e.Transform:SetPosition(x+4,0,z); e.sw_spawned=true; rawset(_G,"BH_FOE",e); ${provoked ? 'e.components.combat:SetTarget(b); ' : ''}SW.out("foe",{g=e.GUID})`);
+      await sleep(1500);
+      const guid = (await r.c.ask(r.shard, 'foe', 'SW.out("foe",{g=BH_FOE.GUID})', 2500))?.g;
+      const res = r.s.rt.link.send({ kind: 'attack', guid });
+      await r.watch(20_000, (p) => (p?.bh?.hits ?? 0) >= 3);
+      const h0 = at(r);
+      await r.s.rt.link.send({ kind: 'stop' }); r.m.attack_result = String(await res).slice(0, 60);
+      await r.watch(1000); const h1 = at(r); const i1 = r.probes.length;
+      await r.watch(12_000);
+      const f = r.probes.slice(i1).filter((p) => p.bh); const l = f[f.length - 1];
+      Object.assign(r.m, { hits_before: h0.bh.hits, hits_in_1s: h1.bh.hits - h0.bh.hits, hits_after: l.bh.hits - h1.bh.hits, target_frac: +(f.filter((p) => p.ct).length / f.length).toFixed(2), dmg_after: Math.round(l.bh.dmg - h1.bh.dmg), hp_end: Math.round(l.hp), died: !!f.find((p) => p.dead), end_d: +(l.d ?? -1).toFixed(0) });
+    },
+  };
+}
+
+const campfireAt = `local p=SW.find("${HOST}"); local x,_,z=p.Transform:GetWorldPosition(); local f=SpawnPrefab("campfire"); f.Transform:SetPosition(x+1.5,0,z); f.sw_spawned=true; f.entity:SetCanSleep(false)`;
+/** A job outside the campfire's light with her own torch, then back to the fire. */
+function fireReturn(caves: boolean): Scene {
+  return {
+    async run(r) {
+      r.con('SW.give("torch",2)'); await sleep(800);
+      if (caves) await toCaves(r, false);
+      r.con(campfireAt);
+      if (!caves) await night(r);
+      r.con('BH_RING("flint",5,11,16)'); await sleep(1500);
+      const i0 = r.probes.length;
+      const res = await r.act('gather', { item: 'flint', count: 3 }, 60_000); await r.tick();
+      let done = false; void r.act('goTo', { x: at(r).px, z: at(r).pz, range: 2 }, 25_000).then(() => { done = true; });
+      const out = r.probes.length; await r.watch(25_000, () => done);
+      const i1 = r.probes.length; await r.watch(12_000);
+      const job = r.probes.slice(i0, out).filter((p) => p.bh); const f = r.probes.slice(i1).filter((p) => p.bh);
+      const off = f.findIndex((p) => p.hand !== 'torch');
+      Object.assign(r.m, {
+        result: res.slice(0, 60), torch_on_job: +(job.filter((p) => p.hand === 'torch').length / Math.max(1, job.length)).toFixed(2),
+        torch_out: at(r).hand !== 'torch', secs_to_out: off < 0 ? null : +(f[off].t - f[0].t).toFixed(1), relit: off >= 0 && !!f.slice(off).find((p) => p.hand === 'torch'), grue: at(r)?.bh?.grue ?? 0, end_d: +(at(r)?.d ?? -1).toFixed(0),
+      });
     },
   };
 }
@@ -210,10 +279,18 @@ const SCENES: Record<string, Scene> = {
   'hound2-flee': fight({ policy: 'flee', n: 2 }),
   'hound3-flee': fight({ policy: 'flee', n: 3 }),
   'hound-goto': hiker(),
+  'spider-goto': hiker('spider', true),
+  'hound-torch': fight({ policy: 'flee', bag: [['torch', 2]], night: true }),
+  'hound-other2': fight({ policy: 'flee', other: 2 }),
+  'stop-pig': stopped('pigman', false),
+  'stop-hound': stopped('hound', true),
   'spider-flee': fight({ mob: 'spider', dist: 9, policy: 'flee' }),
   'spider-attack': fight({ mob: 'spider', dist: 9, policy: 'attack' }),
   'spider-idle': fight({ mob: 'spider', dist: 9, policy: 'idle' }),
   'spider3-idle': fight({ mob: 'spider', n: 3, dist: 9, policy: 'idle' }),
+  'spider5-idle': fight({ mob: 'spider', n: 5, dist: 9, policy: 'idle' }),
+  'spider3-walk': fight({ mob: 'spider', n: 3, dist: 9, policy: 'idle', walk: true }),
+  'spider5-walk': fight({ mob: 'spider', n: 5, dist: 9, policy: 'idle', walk: true }),
   'spider3-half-flee': fight({ mob: 'spider', n: 3, dist: 9, policy: 'flee', hp: 0.5 }),
   'warrior2-half-flee': fight({ mob: 'spider_warrior', n: 2, policy: 'flee', hp: 0.5 }),
   // cause 4
@@ -221,6 +298,8 @@ const SCENES: Record<string, Scene> = {
   'cave-errand-makings': caveErrand(0, 1),
   'cave-errand-nolight': caveErrand(0),
   // opposite of 4: a torch burning where it is not needed
+  'fire-return': fireReturn(false),
+  'cave-fire-return': fireReturn(true),
   'cave-beside': {
     async run(r) {
       r.con('SW.give("torch",2)'); await sleep(800);
@@ -320,7 +399,7 @@ async function main() {
       const sc = SCENES[name]; if (!sc) { out(`no scene ${name}`); continue; }
       const id = `${name}-${rep}`; c.scenario = id;
       for (const s of ['Master', 'Caves'] as Shard[]) c.con(s, 'BH_CLEAN()');
-      c.con('Caves', `SW.removePlayer("${HOST}")`); c.con('Master', `SW.removePlayer("${HOST}")`); await sleep(500);
+      c.con('Caves', `SW.removePlayer("${HOST}")`); c.con('Master', `SW.removePlayer("${HOST}"); SW.removePlayer("${OTHER}")`); await sleep(500);
       c.con('Master', `SW.player("${HOST}","${NAME}","wendy"); TheWorld:PushEvent("ms_setclocksegs",{day=10,dusk=4,night=2}); TheWorld:PushEvent("ms_setphase","${sc.phase ?? 'day'}"); TheWorld:PushEvent("ms_forceprecipitation",false)`);
       await waitUntil(() => app.heartbeat()?.players?.some((p) => p.userid === HOST), 10_000);
       app.prefab = sc.surv ?? 'wilson';

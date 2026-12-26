@@ -139,4 +139,11 @@ npx tsx scripts/dst-sweep/behave.ts --seed <seed> --out /tmp/before \
 Scene names are the keys of `SCENES`. Each run adds a row to
 `<out>/rows.jsonl`; `<scene>-<n>.probes.jsonl` holds a reading every half
 second and `<scene>-<n>.txt` the calls and their results. The stand-in player
-stands still and does not fight unless the scene says so.
+stands still and does not fight unless the scene says so. `end_d` is how far
+from that player she ends, `end_target` and `end_sg` whom she is still
+fighting and what her body is doing then. `won` in a scene with a second
+player or a walking one is counted by her kills. `-walk`: the player walks on
+45 during the fight. `hound-other2`: a second player 13 away has two hounds
+on them. `stop-*`: an attack order, stopped after three hits. `*-goto`: sent
+away in the fight and watched for ten seconds after she arrives.
+`*fire-return`: a job outside a campfire's light, then back to the fire.
