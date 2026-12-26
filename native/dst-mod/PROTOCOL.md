@@ -192,7 +192,7 @@ Command kinds (`sei/commands.lua` dispatch):
 | `drop` | `guid` | immediate | `dropped log` |
 | `goto` | `guid` or `x`,`z`; `range?` | slotted (goto node) | `arrived (1.8 away)` / `cant_reach: ...` |
 | `attack` | `guid`, `label?`, `pvp?` | slotted (ChaseAndAttack) | `killed spider` / `gave up the fight ...` |
-| `flee` | `seconds?` | immediate (RunAway for N s) | `running from danger` |
+| `flee` | `seconds?` | immediate (RunAway for N s; 0.3.8: to the player she follows when they can help; 0.3.9: beside them, a monster that outruns her is fought instead) | `running from danger`, `running to X`, `you are beside X already; the hound ... your body stays here and fights it` |
 | `action` | `name` (CHOP/MINE/PICK/PICKUP/EAT/COOK/SLEEPIN/...), `target?`, `invobject?`, `pos?`, `recipe?` | slotted (DoAction) | `chop done: evergreen` / `could not pick ...` / (0.3.0, CHOP/MINE/DIG/HAMMER) `cannot chop without an axe: ...` / `too dark to chop here: ...` |
 | `gather` | `prefab`, `count`, `source?` (CHOP/MINE/plant prefab) | slotted loop | `gathered 4 twigs` |
 | `build` | `recipe`, `pos?` | slotted (learn at a prototyper if needed) | `built campfire` / `missing ingredients for ...` |
@@ -239,7 +239,7 @@ result is `replaced by <kind>`). Every slotted command has a deadline
 | `enterdark` / `enterlight` | `phase?` |
 | `actionfailed` | `action`, `reason` |
 | `phase` | `phase`, `day` (world phase change) |
-| `survival` | `what` (`retreat` / `dark` / `ate`), `threat?`, `healthpct?`, `phase?`, `item?`, `hunger?` (the safety layer acted). Mod 0.3.0 habits add: `light` + `did` (`prepared` / `crafted` / `equipped` / `built` / `stowed`) + `item`; `fuel` + `item`, `fire`; `equip` + `items[]`, `target?`; `heal` + `item`, `healthpct`; `defend` + `threat`, `guid`, `player`, `userid`. 0.3.8: `retreat` adds `to` (the player the body runs to; absent = away from the threat) and `faster` |
+| `survival` | `what` (`retreat` / `dark` / `ate`), `threat?`, `healthpct?`, `phase?`, `item?`, `hunger?` (the safety layer acted). Mod 0.3.0 habits add: `light` + `did` (`prepared` / `crafted` / `equipped` / `built` / `stowed`) + `item`; `fuel` + `item`, `fire`; `equip` + `items[]`, `target?`; `heal` + `item`, `healthpct`; `defend` + `threat`, `guid`, `player`, `userid`. 0.3.8: `retreat` adds `to` (the player the body runs to; absent = away from the threat) and `faster`. 0.3.9: `stand` (true when she is beside that player already and fights there, because the threat outruns her) |
 
 Response: `{}`.
 

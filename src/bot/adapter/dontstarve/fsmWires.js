@@ -149,6 +149,8 @@ export function wireLinkEvents(link, handlers, opts) {
       // from the threat), and whether the threat outruns her.
       ...(what === 'retreat' && typeof p.to === 'string' && p.to ? { retreatTo: p.to } : {}),
       ...(what === 'retreat' && p.faster === true ? { faster: true } : {}),
+      // helper 0.3.9: beside that player already, standing and fighting.
+      ...(what === 'retreat' && p.stand === true ? { stand: true } : {}),
       ...(what === 'retreat' ? { weapon: weaponFacts(opts?.state?.()) } : {}),
       count: 1,
     })

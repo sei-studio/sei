@@ -781,7 +781,8 @@ end
 
 --- 0.3.8: what the flee command does, in words: toward the player she
 --- follows or away (seibrain's flee nodes decide the same way), and whether
---- the threat can be outrun at all.
+--- the threat can be outrun at all. 0.3.9: and that beside the player she
+--- turns and fights what she cannot outrun (Reflexes.StandAgainst).
 local function fleeText(inst)
     local x, y, z = inst.Transform:GetWorldPosition()
     local threat, td = nil, math.huge
@@ -795,6 +796,16 @@ local function fleeText(inst)
     local text = leader ~= nil and ("running to " .. (leader.name or "the player")) or "running from danger"
     if threat ~= nil and Reflexes.Outpaces(threat, inst) then
         text = text .. "; the " .. threat.prefab .. " runs as fast as you or faster, so it keeps after you while you run"
+        if Reflexes.WouldStand(inst) ~= nil then
+            local by = Reflexes.HelpfulLeader(inst)
+            local name = by ~= nil and (by.name or "the player") or nil
+            if leader ~= nil then
+                text = text .. ", and beside " .. name .. " your body turns and fights it"
+            elseif Reflexes.StandAgainst(inst) ~= nil then
+                text = "you are beside " .. name .. " already; the " .. threat.prefab
+                    .. " runs as fast as you or faster, so your body stays here and fights it"
+            end
+        end
     end
     return text
 end
@@ -836,7 +847,7 @@ local function dispatch(inst, cmd)
         result(cmd.id, true, "said")
     elseif kind == "stop" then
         cancelCurrent(inst, "stopped")
-        inst.sei.flee = nil
+        inst.sei.flee, inst.sei.foe = nil, nil
         if cmd.unfollow then inst.sei.follow = nil end
         result(cmd.id, true, "stopped")
     elseif kind == "despawn" then
@@ -928,6 +939,8 @@ local function dispatch(inst, cmd)
         end
     elseif kind == "flee" then
         cancelCurrent(inst, "fleeing")
+        inst.sei.foe = nil
+        inst.components.combat:SetTarget(nil)
         inst.sei.flee = GetTime() + (cmd.seconds or 6)
         result(cmd.id, true, fleeText(inst))
     elseif kind == "build" and quickCraft(inst, cmd) then

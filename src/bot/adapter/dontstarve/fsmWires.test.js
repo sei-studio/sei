@@ -165,5 +165,8 @@ describe('T767: fight facts on hits and retreats (helper 0.3.8)', () => {
     expect(handlers.onAttacked.mock.calls[0][0]).toMatchObject({ survivalKind: 'critical_retreat', retreatTo: 'Mika', faster: true, weapon: { armed: false, axeMakings: true } })
     link.emit('survival', { what: 'retreat', threat: 'hound', healthpct: 0.2 })
     expect(handlers.onAttacked.mock.calls[1][0].retreatTo).toBeUndefined()
+    expect(handlers.onAttacked.mock.calls[0][0].stand).toBeUndefined()
+    link.emit('survival', { what: 'retreat', threat: 'hound', healthpct: 0.2, to: 'Mika', faster: true, stand: true })
+    expect(handlers.onAttacked.mock.calls[2][0]).toMatchObject({ retreatTo: 'Mika', stand: true })
   })
 })

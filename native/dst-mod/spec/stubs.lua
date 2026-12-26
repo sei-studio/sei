@@ -47,11 +47,14 @@ function ChaseAndAttack:Visit() self.visited = (self.visited or 0) + 1; self.sta
 for _, b in ipairs({ "wander", "follow", "runaway", "chaseandattack", "doaction", "panic", "standstill" }) do
     package.loaded["behaviours/" .. b] = true
 end
-package.loaded["sei/net"] = { ReportError = function(m) S.err = S.err or m end, Post = function() end }
+package.loaded["sei/net"] = { ReportError = function(m) S.err = S.err or m end, Post = function() end,
+    IsConfigured = function() return true end,
+    Get = function(_, _, done) done({ cmds = S.cmds or {} }, true) end }
 package.loaded["sei/events"] = { Post = function(kind, data) S.posted[#S.posted + 1] = { kind = kind, data = data } end }
 package.loaded["sei/speak"] = {}
 
-TheWorld = { state = { phase = "day", isfullmoon = false, timeinphase = 0 }, tags = {}, HasTag = function(self, t) return self.tags[t] == true end }
+TheWorld = { state = { phase = "day", isfullmoon = false, timeinphase = 0 }, tags = {}, HasTag = function(self, t) return self.tags[t] == true end,
+    DoTaskInTime = function() return { Cancel = function() end } end }
 TheSim = {
     GetLightAtPoint = function() return S.light end,
     FindEntities = function(_, x, _, z, r, must, no)
@@ -87,7 +90,7 @@ function S.Ent(prefab, x, z, o)
     e.components.locomotor = { GetRunSpeed = function() return o.speed or 0 end, Stop = function(self) self.ran = nil end,
         GoToPoint = function(self, pt) self.ran = pt end, RunInDirection = function(self, a) self.ran = a end }
     local hp = o.hp or 1
-    e.components.health = { currenthealth = 100 * hp, GetPercent = function() return hp end, IsDead = function() return hp <= 0 end }
+    e.components.health = { currenthealth = 100 * hp, maxhealth = o.max or 150, GetPercent = function() return hp end, IsDead = function() return hp <= 0 end }
     e.components.combat = { target = nil, SetTarget = function(self, t) self.target = t end, CanTarget = function() return true end,
         InCooldown = function() return false end, ValidateTarget = function() end }
     S.ents[#S.ents + 1] = e
@@ -113,6 +116,8 @@ function S.Body(o)
     e.components.inventory = bag
     e.components.hunger = { GetPercent = function() return 1 end }
     function e:IsFreezing() return false end
+    function e:DoTaskInTime() return { Cancel = function() end } end
+    function e:ClearBufferedAction() end
     function e:DoPeriodicTask(_, fn) self.tick = fn; return { Cancel = function() end } end
     e.sei = { prefab = "wilson", fight = true }
     return e
@@ -156,6 +161,18 @@ function S.Start(body)
     local brain = require("brains/seibrain")(body)
     brain:OnStart()
     return brain
+end
+
+--- Send the body a command as the app does; the text of its result.
+function S.Send(body, cmd)
+    local Commands = require("sei/commands")
+    cmd.id, S.cmds = "c", { cmd }
+    Commands.Start(body)
+    Commands.Poll()
+    for i = #S.posted, 1, -1 do
+        local d = S.posted[i].data
+        if S.posted[i].kind == "result" and d.id == "c" then return d.text end
+    end
 end
 
 --- A new moment: everything from the last spec is gone.

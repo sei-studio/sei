@@ -172,6 +172,9 @@ export const ATTACKED_ADDENDUM_PLAYER = 'Interrupted: {label} hit you. You will 
 // Helper 0.3.8: the body runs to the player instead of away (T767; a goTo
 // the player on top of a backing-away body is what pulled her to and fro).
 export const SURVIVAL_RETREAT_TO = 'Heads up: your health is LOW and {label} is near, so your body is AUTOMATICALLY running to {to} to survive; you do not need to move, and a goTo now pulls against it. Do NOT fight at this health. Warn {to} in ONE short in-character line (you are hurt and coming to them), eat something that heals if you carry it, and ask for help.{facts}'
+// Helper 0.3.9: beside the player, with something on her that outruns her,
+// the body stops running and fights there (T814).
+export const SURVIVAL_STAND = 'Heads up: your health is LOW and {label} is on you. It runs as fast as you or faster, so your body stays beside {to} and AUTOMATICALLY fights it there, stepping out of its bites; you do not need to move. Warn {to} in ONE short in-character line (you are hurt and it is still on you), ask them to hit it with you, and eat something that heals if you carry it.{facts}'
 export const SURVIVAL_RETREAT = 'Heads up: your health is LOW and {label} is near, so your body is AUTOMATICALLY backing away to survive; you do not need to move manually. Do NOT fight at this health. Warn the player in ONE short in-character line (you are hurt and pulling back), then make the call: goTo the player or a fire, eat something that heals, and ask for help if you need it.'
 export const SURVIVAL_DARK = 'Heads up: it is {phase} and you are in the dark with no light. Your body is AUTOMATICALLY walking toward the nearest light, but if there is none, the darkness will kill you within seconds. Act NOW in the same turn: lightFire() if you carry logs and grass, or craft(torch) and equip it (2 grass + 2 twigs), or goTo the player if they have a fire. Say one short line so the player knows.'
 export const SURVIVAL_ATE = 'Note: you were hungry and ate {item} from your inventory on reflex. No need to mention it unless it matters.'
@@ -351,6 +354,7 @@ export function eventAddendum(event, data, opts = {}) {
       if (data?.survivalKind === 'hostghost') return fill(HOST_GHOST_ADDENDUM, { player: data?.player || 'the player' })
       if (data?.survivalKind === 'hostrevived') return fill(HOST_REVIVED_ADDENDUM, { player: data?.player || 'the player' })
       if (opts?.keepUp === true && typeof data?.retreatTo === 'string' && data.retreatTo) {
+        if (data.stand === true) return fill(SURVIVAL_STAND, { label, to: data.retreatTo, facts: fightFacts({ ...data, faster: false }, label) })
         return fill(SURVIVAL_RETREAT_TO, { label, to: data.retreatTo, facts: fightFacts(data, label) })
       }
       return fill(SURVIVAL_RETREAT, { label })

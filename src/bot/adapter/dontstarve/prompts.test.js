@@ -249,6 +249,14 @@ describe('T767: what dropped, fight facts, and the 0.3.8 flee/follow wording', (
     const away = eventAddendum('sei:attacked', { attackerLabel: 'hound', attackerKind: 'reflex', survivalKind: 'critical_retreat' }, { hasCaps: true, keepUp: true })
     expect(away).toMatch(/backing away/)
   })
+  it('T814: low on health beside the player with a hound on her, the text says the body stands and fights', () => {
+    const t = eventAddendum('sei:attacked', { attackerLabel: 'hound', attackerKind: 'reflex', survivalKind: 'critical_retreat', retreatTo: 'Mika', faster: true, stand: true, weapon: { armed: false, axeMakings: true } }, { hasCaps: true, keepUp: true })
+    expect(t).toMatch(/your body stays beside Mika and AUTOMATICALLY fights it there/)
+    expect(t).toMatch(/craft\(axe\)/)
+    expect(t).not.toMatch(/Do NOT fight|running to/)
+    expect(t.match(/as fast as you/g)).toHaveLength(1)
+    plain(t)
+  })
   it('describes follow and flee by what a 0.3.8 body does', async () => {
     const { ACTION_DESCRIPTIONS_KEEPUP } = await import('./prompts.js')
     expect(describeAction('follow', true, true, true, true)).toMatch(/your body stops and goes with them/)
