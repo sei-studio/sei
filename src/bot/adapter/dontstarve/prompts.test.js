@@ -74,6 +74,8 @@ describe('DST prompts', () => {
     expect(describeAction('give', true, true)).toMatch(/ghost can only take a telltale heart/)
     expect(describeAction('chop', true, true)).not.toMatch(/telltale/)
     expect(describeAction('goTo', true)).toBe(ACTION_DESCRIPTIONS.goTo)
+    // T814: following is on from the start, so waiting is the unfollow call.
+    expect(describeAction('unfollow', true, true, true, true)).toMatch(/goes with them on its own until you call this.*wait or stay.*Call follow to go with them again/)
   })
 
   it('words alert hints as information, not orders', () => {
@@ -219,6 +221,18 @@ describe('T767: what dropped, fight facts, and the 0.3.8 flee/follow wording', (
     plain(fin)
     plain(eventAddendum('sei:death', { ...base, detail: { dropped: [{ item: 'torch', qty: 1 }] } }))
   })
+  it('T814: a 0.3.9 hit says what her body does, and nothing of a stand with three on her', () => {
+    const hit = (onHer) => eventAddendum('sei:attacked', { attackerLabel: 'hound', attackerKind: 'mob', healthPct: 0.6, faster: true, onHer }, { hasCaps: true, keepUp: true, stand: true })
+    expect(hit(1)).toMatch(/your body hits back on its own, or runs to the player when there are too many of them/)
+    expect(hit(1)).not.toMatch(/reflexes are already hitting back/)
+    expect(hit(2)).toMatch(/Standing your ground or getting to the player is what ends it/)
+    expect(hit(3)).toMatch(/Getting to the player is what ends it/)
+    expect(hit(3)).not.toMatch(/standing your ground/i)
+    const low = eventAddendum('sei:attacked', { attackerLabel: 'hound', attackerKind: 'reflex', survivalKind: 'critical_retreat', retreatTo: 'Mika', faster: true }, { hasCaps: true, keepUp: true, stand: true })
+    expect(low).not.toMatch(/standing your ground/i)
+    plain(hit(3))
+  })
+
   it('a 0.3.8 hit carries the facts: faster threat, no weapon, axe makings', () => {
     const t = eventAddendum('sei:attacked', { attackerLabel: 'hound', attackerKind: 'mob', healthPct: 0.6, faster: true, weapon: { armed: false, axeMakings: true } }, { hasCaps: true, keepUp: true })
     expect(t).toMatch(/The hound runs as fast as you or faster, so running away does not shake it/)
@@ -247,11 +261,23 @@ describe('T767: what dropped, fight facts, and the 0.3.8 flee/follow wording', (
     const away = eventAddendum('sei:attacked', { attackerLabel: 'hound', attackerKind: 'reflex', survivalKind: 'critical_retreat' }, { hasCaps: true, keepUp: true })
     expect(away).toMatch(/backing away/)
   })
+  it('T814: low on health beside the player with a hound on her, the text says the body stands and fights', () => {
+    const t = eventAddendum('sei:attacked', { attackerLabel: 'hound', attackerKind: 'reflex', survivalKind: 'critical_retreat', retreatTo: 'Mika', faster: true, stand: true, weapon: { armed: false, axeMakings: true } }, { hasCaps: true, keepUp: true })
+    expect(t).toMatch(/your body stays beside Mika and AUTOMATICALLY fights it there/)
+    expect(t).toMatch(/craft\(axe\)/)
+    expect(t).not.toMatch(/Do NOT fight|running to/)
+    expect(t.match(/as fast as you/g)).toHaveLength(1)
+    plain(t)
+  })
   it('describes follow and flee by what a 0.3.8 body does', async () => {
     const { ACTION_DESCRIPTIONS_KEEPUP } = await import('./prompts.js')
     expect(describeAction('follow', true, true, true, true)).toMatch(/your body stops and goes with them/)
     expect(describeAction('follow', true, true, true, false)).toMatch(/Persists through other actions/)
     expect(describeAction('flee', true, true, true, true)).toMatch(/runs to the player you follow/)
+    expect(describeAction('flee', true, true, true, true)).not.toMatch(/stays and fights/)
+    // 0.3.9: beside the player, with only one or two on her, it is a stand.
+    expect(describeAction('flee', true, true, true, true, true)).toMatch(/only one or two monsters on you, your body stays and fights the fast one there/)
+    plain(describeAction('flee', true, true, true, true, true))
     expect(describeAction('cook', true, true, true, true)).toContain('crock pot')
     for (const text of Object.values(ACTION_DESCRIPTIONS_KEEPUP)) plain(text)
   })
@@ -265,6 +291,25 @@ describe('T767: the moved turn says what light she has in the caves', () => {
     expect(t).toMatch(/Tell Mika you have no light, and ask whether they have one; if they do, stay right beside them\./)
     expect(t).not.toMatch(/while they have a light/)
     expect(t).not.toMatch(/[—–]|\{\w+\}/)
+  })
+  it('T814: with no light in the caves, the turn says the way out; with one it does not', () => {
+    const UP = /plenty of grass and twigs for torches up on the surface, and the way out is the stairs back up\. While you follow (Mika|the player), your body goes up with them when they take the stairs\. So if neither of you has a light, suggest going back up together/
+    const none = { hasLight: false, torchMakings: false, needGrass: 2, needTwigs: 1 }
+    const lit = { hasLight: true, torchMakings: false, needGrass: 2, needTwigs: 2 }
+    const makings = { hasLight: false, torchMakings: true, needGrass: 0, needTwigs: 0 }
+    expect(moved(none)).toMatch(UP)
+    for (const l of [lit, makings, null]) expect(moved(l)).not.toMatch(/stairs|surface/)
+    // Charlie's hit: only in the caves, and only while short of a torch.
+    const hit = (caves, grass) => eventAddendum('sei:attacked', { attackerKind: 'mob', attackerLabel: 'the darkness', darkness: true, healthPct: 0.5, caves, torchNeed: { grass, twigs: 0, haveGrass: 2 - grass, haveTwigs: 2 } }, { hasCaps: true, keepUp: true })
+    expect(hit(true, 2)).toMatch(UP)
+    expect(hit(true, 0)).not.toMatch(/surface/)
+    expect(hit(false, 2)).not.toMatch(/surface/)
+    // Back in a fresh body down there.
+    const back = (detail) => eventAddendum('sei:death', { detail: { outcome: 'respawned', player: 'Mika', dropped: [], ...detail } })
+    expect(back({ caves: true, light: none })).toMatch(UP)
+    expect(back({ caves: true, light: lit })).not.toMatch(/surface/)
+    expect(back({})).not.toMatch(/surface|caves/)
+    for (const t of [moved(none), hit(true, 2), back({ caves: true, light: none })]) expect(t).not.toMatch(/[—–]|\{\w+\}|  /)
   })
   it('a light, or the makings, or no observation', () => {
     expect(moved({ hasLight: true, torchMakings: false, needGrass: 2, needTwigs: 2 })).toMatch(/You carry a light/)

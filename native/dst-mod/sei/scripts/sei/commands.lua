@@ -73,6 +73,12 @@ function Commands.Finish(inst, cmd, ok, text)
     if inst.sei == nil or inst.sei.cmd ~= cmd then return end
     inst.sei.cmd = nil
     inst.sei.lastResult = text
+    -- Done, given up, stopped or replaced: the fight it ordered is over. The
+    -- target used to stay, and she kept hitting (review of T814). A monster
+    -- that is still on her is answered as any other (seibrain FightBack).
+    if cmd.kind == "attack" then Reflexes.EndFight(inst) end
+    -- What bit her on the way she was sent away from: not gone back to.
+    if cmd.kind == "goto" then Reflexes.EndFight(inst, true) end
     if cmd.state ~= nil and cmd.state.onDeath ~= nil then
         local target = cmd.state.deathTarget
         if target ~= nil and target:IsValid() then pcall(function() inst:RemoveEventCallback("death", cmd.state.onDeath, target) end) end
@@ -781,7 +787,8 @@ end
 
 --- 0.3.8: what the flee command does, in words: toward the player she
 --- follows or away (seibrain's flee nodes decide the same way), and whether
---- the threat can be outrun at all.
+--- the threat can be outrun at all. 0.3.9: and that beside the player she
+--- turns and fights what she cannot outrun (Reflexes.StandAgainst).
 local function fleeText(inst)
     local x, y, z = inst.Transform:GetWorldPosition()
     local threat, td = nil, math.huge
@@ -795,6 +802,16 @@ local function fleeText(inst)
     local text = leader ~= nil and ("running to " .. (leader.name or "the player")) or "running from danger"
     if threat ~= nil and Reflexes.Outpaces(threat, inst) then
         text = text .. "; the " .. threat.prefab .. " runs as fast as you or faster, so it keeps after you while you run"
+        if Reflexes.WouldStand(inst) ~= nil then
+            local by = Reflexes.HelpfulLeader(inst)
+            local name = by ~= nil and (by.name or "the player") or nil
+            if leader ~= nil then
+                text = text .. ", and beside " .. name .. " your body turns and fights it"
+            elseif Reflexes.StandAgainst(inst) ~= nil then
+                text = "you are beside " .. name .. " already; the " .. threat.prefab
+                    .. " runs as fast as you or faster, so your body stays here and fights it"
+            end
+        end
     end
     return text
 end
@@ -829,6 +846,13 @@ local function quickCraft(inst, cmd)
     return true
 end
 
+--- An order to fight or to go somewhere ends a run from a pack that a bite
+--- began on its own (seibrain FightBack); while the order runs no bite starts
+--- it again.
+local function endPackRun(inst)
+    if inst.sei.fromPack then inst.sei.flee, inst.sei.fromPack = nil, nil end
+end
+
 local function dispatch(inst, cmd)
     local kind = cmd.kind
     if kind == "say" then
@@ -837,6 +861,7 @@ local function dispatch(inst, cmd)
     elseif kind == "stop" then
         cancelCurrent(inst, "stopped")
         inst.sei.flee = nil
+        Reflexes.EndFight(inst)
         if cmd.unfollow then inst.sei.follow = nil end
         result(cmd.id, true, "stopped")
     elseif kind == "despawn" then
@@ -904,6 +929,8 @@ local function dispatch(inst, cmd)
             result(cmd.id, false, "nobody to walk to")
         else
             slot(inst, cmd)
+            endPackRun(inst)
+            Reflexes.EndFight(inst)
             cmd.timeoutS = cmd.timeoutS or 30
             cmd.state.deadline = GetTime() + cmd.timeoutS
             cmd.targetEnt = target
@@ -916,6 +943,7 @@ local function dispatch(inst, cmd)
             result(cmd.id, false, "will not attack a player")
         else
             slot(inst, cmd)
+            endPackRun(inst)
             cmd.timeoutS = 25
             cmd.state.deadline = GetTime() + cmd.timeoutS
             cmd.label = cmd.label or target.prefab
@@ -928,6 +956,7 @@ local function dispatch(inst, cmd)
         end
     elseif kind == "flee" then
         cancelCurrent(inst, "fleeing")
+        Reflexes.EndFight(inst)
         inst.sei.flee = GetTime() + (cmd.seconds or 6)
         result(cmd.id, true, fleeText(inst))
     elseif kind == "build" and quickCraft(inst, cmd) then
@@ -1157,13 +1186,29 @@ function Commands.Tick(inst)
             Commands.Finish(inst, cmd, true, "arrived (" .. Util.Round1(d) .. " away)")
             return
         end
-        if GetTime() > cmd.state.deadline then
+        -- The walk node has not had the body for a moment: a flee, the retreat
+        -- at low health or the dark has it. That is no missing path.
+        local now = GetTime()
+        local held = now - (cmd.state.walkedAt or cmd.startedAt or now) > 1
+        if held then
+            local s = now - (cmd.state.tickAt or now)
+            cmd.state.heldS = (cmd.state.heldS or 0) + s
+            if inst.sei.runs then cmd.state.ranS = (cmd.state.ranS or 0) + s end
+        end
+        cmd.state.tickAt = now
+        if now > cmd.state.deadline then
             inst.components.locomotor:Stop()
+            if held or (cmd.state.heldS or 0) > (cmd.timeoutS or 30) / 3 then
+                Commands.Finish(inst, cmd, false, "not there yet: your body was busy "
+                    .. ((cmd.state.ranS or 0) > (cmd.state.heldS or 0) / 2 and "getting out of danger" or "with something more urgent")
+                    .. ", and the place is still " .. Util.Round1(d) .. " away")
+                return
+            end
             Commands.Finish(inst, cmd, false, "cant_reach: still " .. Util.Round1(d) .. " away after " .. (cmd.timeoutS or 30) .. "s")
             return
         end
         local x, _, z = inst.Transform:GetWorldPosition()
-        if inst.sg ~= nil and inst.sg:HasStateTag("waking") then
+        if held or inst.sg ~= nil and inst.sg:HasStateTag("waking") then
             cmd.state.still = 0
         elseif cmd.state.lastX ~= nil and math.abs(cmd.state.lastX - x) < 0.05 and math.abs(cmd.state.lastZ - z) < 0.05 then
             cmd.state.still = (cmd.state.still or 0) + 1

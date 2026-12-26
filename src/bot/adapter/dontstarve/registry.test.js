@@ -165,6 +165,9 @@ describe('DST registry', () => {
     expect(await reg.execute('drop', { item: 'twigs' }, null, {})).toBe('ok:drop')
     expect(await reg.execute('unfollow', {}, null, {})).toBe('ok:unfollow')
     expect(link.body.followLabel).toBeNull()
+    // T814: the helper's "stopped following" says little; the result says what it means for her body.
+    link.send.mockResolvedValueOnce('stopped following')
+    expect(await reg.execute('unfollow', {}, null, {})).toMatch(/you stay where you are now.*call follow when it is time to go with them again/)
     // The abort signal rides through to the link.
     const ac = new AbortController()
     await reg.execute('goTo', { x: 0, z: 0 }, null, { signal: ac.signal })

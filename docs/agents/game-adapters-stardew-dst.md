@@ -1046,6 +1046,49 @@ the prompt lists what dropped (or says nothing did) and how far away.
 a torch, or neither (then: stay beside the player's light). Also: `goTo`
 the pinned player by name out of view goes by userid like `come`.
 
+**Nightly 261226 fixes (T814, helper 0.3.9).** (1) Her body follows until
+the `unfollow` call, and nothing said so: the follow line, the tool text and
+the unfollow result now do. (2) `Reflexes.StandAgainst`: beside the player
+(within 12), a monster that is after her AND outruns her (hounds) is fought
+instead of run from, at any health and also during a `flee`; running from it
+only led round in circles (0 of 10 unarmed hound fights won). At most two
+monsters of any speed may be on her and that player, one below the flee
+threshold: a pack is still run from, and so are big ones (over 300 health),
+slower monsters, and everything when no helpful player is near or fighting
+back is off. `SeiFight` (seibrain) is ChaseAndAttack plus
+`Reflexes.StepBack`: unarmed, or below half health, she steps out of a bite
+that has started and goes back in after it. `Reflexes.Foe` remembers the
+target, which the game's attack state clears after every punch.
+`SeiBrain:FightBack` makes "fight back when hit" true without an attack
+order (hostile monsters, no giants, not on a goTo, not below the flee
+threshold; bitten by one of a pack, slower ones included, while unarmed or
+hurt she runs as after a `flee`, for as long as one of them is close behind
+her or until an `attack` or `goTo` order; a torch does not count as armed).
+What ends a fight without an order: nobody after her or a player for 4 s,
+health below the flee threshold, a `goTo` (which also settles the bites so
+far), or the player 14 away (`FightLeash`: it goes on beside them if they
+still follow her). The target of an attack order goes with the order,
+whatever ends it. The app sends `stop` on every interrupt of a running call,
+so after a stop she still answers a monster that is on her. Running to the
+player with a slower monster standing in the way, hurt or fleeing, she goes
+round it (`Reflexes.WayRound`). The way to a player across water gives up
+once she has not moved for 4 s (she fights where she is) or, from 30 on,
+ends in the leader catch-up. Told to wait, she fights a single monster on
+the spot, and the follow line says so when something drove her off it. The
+`retreat` event carries `stand`. (3) The "new / lost" line counts equipped
+items as carried. (4) `Reflexes.LightWaits`: the pause between light checks
+does not hold when a job takes her out of somebody else's light, so her own
+torch is out before the walk back to the light starts; without a job she
+still walks back and saves it. (5) In the caves without a light, the
+arrival, darkness-hit and respawn turns say the way out is up. A torch goes
+back in the bag after 2 s in a fire's light, at night and in the caves too
+(`StowTorch`). (6) The follow line says which of the two walked away while
+the player is in view, and out of view only what she did (`trackTogether` /
+`movedApart`, protocol.js). Specs in plain Lua 5.1 load the real brain with
+a stubbed game (`native/dst-mod/spec`, run by `luaSpecs.test.js`); how often
+a behaviour works out in the real game is measured with
+`scripts/dst-sweep/behave.ts`.
+
 **Credits:** every reused project is in `CREDITS.md` (linked from the README
 License section) with its license (user decision 7); copied code carries a header
 credit and `native/<mod>/THIRD_PARTY_NOTICES.md`.

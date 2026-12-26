@@ -125,6 +125,14 @@ describe('DST fsm wires: a hit by the darkness', () => {
     })
   })
 
+  it('says whether the darkness hit her down in the caves (T814)', () => {
+    for (const caves of [true, false]) {
+      const { link, handlers } = setup({ hasCaps: true, state: { ...state, world: { ...state.world, caves } } })
+      link.emit('attacked', { attacker: null, label: 'darkness', stimuli: 'darkness', healthpct: 0.3 })
+      expect(handlers.onAttacked.mock.calls[0][0].caves).toBe(caves)
+    }
+  })
+
   it('an older helper\'s "something" in the dark reads the same; a hound does not', () => {
     const { link, handlers } = setup({ hasCaps: true, state })
     link.emit('attacked', { label: 'something', healthpct: 0.3 })
@@ -157,5 +165,8 @@ describe('T767: fight facts on hits and retreats (helper 0.3.8)', () => {
     expect(handlers.onAttacked.mock.calls[0][0]).toMatchObject({ survivalKind: 'critical_retreat', retreatTo: 'Mika', faster: true, weapon: { armed: false, axeMakings: true } })
     link.emit('survival', { what: 'retreat', threat: 'hound', healthpct: 0.2 })
     expect(handlers.onAttacked.mock.calls[1][0].retreatTo).toBeUndefined()
+    expect(handlers.onAttacked.mock.calls[0][0].stand).toBeUndefined()
+    link.emit('survival', { what: 'retreat', threat: 'hound', healthpct: 0.2, to: 'Mika', faster: true, stand: true })
+    expect(handlers.onAttacked.mock.calls[2][0]).toMatchObject({ retreatTo: 'Mika', stand: true })
   })
 })

@@ -14,6 +14,10 @@ import { computeAlerts } from './alerts.js'
 
 const BUCKET_CAP = 6
 const INV_CAP = 20
+/** Farther than this from the player she follows, the follow line says who walked away. */
+const APART_DIST = 12
+/** This far from where she was waiting, without a job: a fight took her off. */
+const LEFT_SPOT_DIST = 10
 
 const BUCKETS = [
   { key: 'players', label: 'players', test: (e) => e.flags.includes('player') && !e.flags.includes('companion') },
@@ -111,9 +115,10 @@ export function createSnapshotComposer({
 
   function invDelta(curr) {
     if (!prevInv) return []
-    // Summed per kind: two stacks of logs are one number, and the bag and
-    // the backpack count together (an item that only moved between them is
-    // not a change).
+    // Summed per kind: two stacks of logs are one number, and the bag, the
+    // backpack and what she wears or holds count together (an item that only
+    // moved between them is not a change). Equipping used to read as "-1
+    // spear", and she told the player her spear had snapped (T814).
     const total = (list) => {
       const m = new Map()
       for (const i of list) m.set(i.prefab, (m.get(i.prefab) ?? 0) + i.qty)
@@ -161,7 +166,7 @@ export function createSnapshotComposer({
       lines.push(`inventory (${self.inv.length}${full}): ${inv.length ? inv.join(', ') : 'empty'}`)
       const pack = self.pack ?? []
       if (self.hasPack) lines.push(`backpack (${pack.length}): ${pack.length ? pack.slice(0, INV_CAP).map(itemLine).join(', ') : 'empty'}`)
-      const carried = [...self.inv, ...pack]
+      const carried = [...self.inv, ...pack, ...Object.values(self.equip)]
       const changes = invDelta(carried)
       if (changes.length) news.push(`*** INVENTORY JUST CHANGED ***: ${changes.join(', ')}`)
       lines.push(...news)
@@ -169,19 +174,49 @@ export function createSnapshotComposer({
       lines.push(`equipped: ${eq.length ? eq.join(' ') : 'nothing'}`)
       const body = getBodyState() || {}
       const followEnt = self.follow != null ? state.ents.get(self.follow) : null
-      const followLabel = body.followLabel ?? (followEnt ? (followEnt.name ?? followEnt.prefab) : null)
+      // 0.3.8+ always reports the follow target, so none there means the body
+      // follows nobody (the player left the world), whatever was asked last.
+      const followLabel = self.keepsUp && self.follow == null ? null
+        : body.followLabel ?? (followEnt ? (followEnt.name ?? followEnt.prefab) : null)
       // A command outranks following in the body (seibrain.lua), so a player
       // who walks on while she works can be far away while this still names
       // them (261104 eval: 82m, with nothing in the prompt saying so).
       // Helper 0.3.8 keeps up: a gather goes on hold when they walk off.
       const far = self.follow != null && (self.followDist != null ? self.followDist > PERCEPTION_RADIUS : !followEnt)
       const howFar = self.followDist != null ? `${Math.round(self.followDist)}m away` : `over ${PERCEPTION_RADIUS}m away`
-      const followFar = self.keepingUp
-        ? ` (${self.followDist != null ? `${Math.round(self.followDist)}m away` : 'walking off'}: they walked off, so your job is on hold while you catch up; it carries on once you are beside them)`
-        : !far ? ''
-          : self.keepsUp && !self.cmdFirst ? ` (${howFar}, out of sight)`
-            : ` (${howFar}, out of sight: while another command runs you stay behind)`
-      lines.push(`follow: ${followLabel ?? 'nobody'}${followFar} | fight back when hit: ${body.fight === false ? 'off' : 'on'}${self.target != null ? ` | fighting: ${state.ents.get(self.target)?.prefab ?? 'something'}` : ''}`)
+      // T814: which of the two walked away. "Out of sight" alone read as the
+      // player leaving, and she told them "you wandered off" from 50m away
+      // when they had not moved. Out of sight the player's position is not
+      // reported, so then the line only says what she did herself.
+      const m = self.followDist != null && self.followDist > APART_DIST ? state.movedApart() : null
+      const who = !m ? null
+        : m.they == null ? (m.you >= APART_DIST / 2 ? m.theyMoved ? null : `you have come ${Math.round(m.you)}m from where you two were last together` : 'you are still about where you two were last together')
+          : m.you >= APART_DIST / 2 && m.they <= m.you / 3 ? 'you walked away from them, and they are still about where you left them'
+            : m.they >= APART_DIST / 2 && m.you <= m.they / 3 ? 'they walked away, you stayed about where you were'
+              : null
+      // What the body does when they walk now: a job may outrank following
+      // (goto, build, attack) or give way to it (gather, chop, mine, pick).
+      const stays = self.cmd != null && (!self.keepsUp || self.cmdFirst)
+      const moves = stays ? 'your body stays with your job and goes after them once it is done'
+        : self.cmd != null ? 'when they walk off, your body leaves the job and goes with them'
+          : 'your body goes after them when they walk off'
+      let followNote
+      if (self.keepingUp) followNote = `${self.followDist != null ? `${Math.round(self.followDist)}m away` : 'walking off'}: they walked off, so your job is on hold while you catch up; it carries on once you are beside them`
+      else if (!followLabel) {
+        const w = state.waitAt, off = w ? Math.hypot(self.x - w.x, self.z - w.z) : 0
+        followNote = off > LEFT_SPOT_DIST
+          ? `you were waiting at ${Math.round(w.x)},${Math.round(w.z)}, and you are now ${Math.round(off)}m from there; goTo takes you back`
+          : 'you stay where you are when players walk off; follow makes you go with them again'
+      }
+      // T814: the body follows from the moment it spawns. Asked to "wait
+      // here", she said she would and never called unfollow, because
+      // nothing said her body would walk after them (0 of 5 stayed).
+      else if (!far) followNote = who ? `${howFar}: ${who}; ${moves}` : `${moves}, until you call unfollow`
+      else {
+        const why = [who, self.keepsUp && !self.cmdFirst ? null : 'while another command runs you stay behind'].filter(Boolean).join('; ')
+        followNote = `${howFar}, out of sight${why ? `: ${why}` : ''}`
+      }
+      lines.push(`follow: ${followLabel ?? 'nobody'} (${followNote}) | fight back when hit: ${body.fight === false ? 'off' : 'on'}${self.target != null ? ` | fighting: ${state.ents.get(self.target)?.prefab ?? 'something'}` : ''}`)
       if (prevHp != null && self.hp < prevHp - 0.5) {
         const hurt = `recent_events: health -${Math.round(prevHp - self.hp)}`
         news.push(hurt)
