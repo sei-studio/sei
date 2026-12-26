@@ -81,7 +81,7 @@ function config() {
   }
 }
 
-function makeProvider(script) {
+function makeProvider(script, { early = false, settleFirst = false, onEarly = () => {} } = {}) {
   let i = 0
   const calls = []
   return {
@@ -93,7 +93,15 @@ function makeProvider(script) {
       calls.push(args)
       const r = script[Math.min(i, script.length - 1)]
       i += 1
-      return typeof r === 'function' ? r(args) : r
+      const out = typeof r === 'function' ? r(args) : r
+      if (early) {
+        if (settleFirst) await flush()
+        // T789: like the streaming client, offer the say() as its block closes.
+        const at = (out?.toolUses ?? []).findIndex((u) => u.name === 'say')
+        if (at >= 0) onEarly(args.onSay?.(out.toolUses[at].input.text, out.toolUses[at].id, { input: out.toolUses[at].input, prior: out.toolUses.slice(0, at) }))
+        await new Promise((res) => setTimeout(res, 5))
+      }
+      return out
     },
   }
 }
@@ -106,10 +114,10 @@ const line = (text) => ({ text, username: 'Steve', playerSpoke: true, ts: Date.n
 const DRAINED = new Set(['sei:action_complete', 'sei:chat_received', 'sei:action_tick'])
 const flush = () => new Promise((r) => setTimeout(r, 5))
 
-function setup(script, adapterOpts) {
+function setup(script, adapterOpts, providerOpts) {
   _setTickIntervalForTests(10_000_000)
   const queue = []
-  const provider = makeProvider(script)
+  const provider = makeProvider(script, providerOpts)
   const adapter = makeAdapter(adapterOpts)
   const orch = createOrchestrator({
     adapter, config: config(),
@@ -318,5 +326,66 @@ describe('orchestrator: a walk to the player keeps the line it was for (T757)', 
     await flush(); await drain()
     await arrive()
     expect(lastArrival(provider)).toContain(lead('set that table down near me'))
+  })
+})
+
+// 261226 (T805): the line of a turn goes out while the turn is still being
+// written (T789), so before the walk or the place it announces has started.
+// What must hold: the walk still keeps its line, and a place near the player
+// that fails comes back to her on a completion turn that says nothing was
+// placed, after a line that said it was going down.
+describe('early say with a walk or a place near the player (T805)', () => {
+  const said = (adapter) => adapter.chat.mock.calls.map((c) => c[0])
+
+  it('an early line does not lose the walk\'s purpose, and is said once', async () => {
+    const took = []
+    const { send, provider, adapter, arrive } = setup([
+      turn(say('s0', 'on it'), act('a1', 'gather', { name: 'coal_ore', count: 6 })),
+      turn(act('e1', 'end_loop')),
+      turn(say('s1', 'coming over'), act('w1', 'goTo', { player: 'Steve' })),
+      turn(say('s2', 'going down now'), act('p1', 'placeBlock', { block: 'crafting_table' })),
+      turn(act('e2', 'end_loop')),
+    ], { inv: { coal: 6, crafting_table: 1 }, held: new Set(['goTo']) }, { early: true, onEarly: (v) => took.push(v) })
+    await send('grab me some coal and bring it back here')
+    await send(TABLE)
+    expect(said(adapter)).toEqual(['on it', 'coming over'])
+    await arrive()
+    expect(took).toEqual([true, true, true])
+    expect(allText(arrivalCalls(provider)[0])).toContain(`${lead(TABLE)} You are also carrying coal×6`)
+    expect(said(adapter)).toEqual(['on it', 'coming over', 'going down now'])
+  })
+
+  it('a place near them that fails after the early line: the next turn reads the failure and answers it', async () => {
+    const FAIL = 'could not get to Steve (9.0m away), so nothing was placed; the crafting_table is still in your inventory. The walk ended: cant_reach.'
+    const { send, drain, provider, adapter } = setup([
+      turn(say('s1', 'table is down by you'), act('p1', 'placeBlock', { block: 'crafting_table', near: 'Steve' })),
+      turn(say('s2', 'wait, could not get to you')),
+      turn(act('e1', 'end_loop')),
+    ], { inv: { crafting_table: 1 }, held: new Set(['placeBlock']) }, { early: true })
+    await send(TABLE)
+    // The claim is out while the place has not finished (as before T789).
+    expect(said(adapter)).toEqual(['table is down by you'])
+    expect(provider.calls).toHaveLength(1)
+    adapter.finish('placeBlock', FAIL)
+    await flush()
+    await drain()
+    expect(allText(provider.calls[1])).toContain(json(FAIL))
+    expect(said(adapter)).toEqual(['table is down by you', 'wait, could not get to you'])
+  })
+
+  it('a line about the place written while it runs is not sent early once the place has settled', async () => {
+    const took = []
+    const fx = setup([
+      turn(say('s1', 'on it'), act('p1', 'placeBlock', { block: 'crafting_table', near: 'Steve' })),
+      () => { fx.adapter.finish('placeBlock', 'could not get to Steve (9.0m away), so nothing was placed'); return turn(say('s2', 'yep it is down')) },
+      turn(say('s3', 'could not get to you')),
+      turn(act('e1', 'end_loop')),
+    ], { inv: { crafting_table: 1 }, held: new Set(['placeBlock']) }, { early: true, settleFirst: true, onEarly: (v) => took.push(v) })
+    await fx.send(TABLE)
+    await fx.send('is it down?')
+    await fx.drain()
+    expect(took.slice(0, 2)).toEqual([true, false])
+    expect(said(fx.adapter)).not.toContain('yep it is down')
+    expect(said(fx.adapter)).toContain('could not get to you')
   })
 })

@@ -188,6 +188,61 @@ describe('a block that lands near one of its kind says it is not on top of it', 
   })
 })
 
+// 261226 (T805): `near` (T757) and `against` (T785) in one call. An aim beside
+// the player meets both; any other aim gives way to `near` and is told.
+describe('near and against together', () => {
+  const withPlayer = (w, x, z = 0.5) => {
+    const ent = { type: 'player', username: 'Alex', position: new Vec3(x, 64, z), width: 0.6, height: 1.8 }
+    w.bot.players = { Alex: { username: 'Alex', entity: ent } }
+    w.bot.entities = { 7: ent }
+    return w
+  }
+  const slabAt = (x, z = 0) => ({ [key({ x, y: 64, z })]: { name: 'oak_slab', type: 'bottom' } })
+  const put = (w, args) => placeBlockAction({ block: 'oak_slab', near: 'Alex', ...args }, w.bot, CFG, { goTo: vi.fn() })
+
+  it('a slab beside the player: the two halves join, one slab spent, both facts in the result', async () => {
+    const ref = { x: 2, y: 64, z: 0 }
+    const w = withPlayer(world({ item: 'oak_slab', cells: slabAt(2) }), 3.5)
+    expect(await put(w, { against: ref })).toBe('placed oak_slab on top of the oak_slab that was there: the two halves joined into one full block (a double slab), next to where Alex was standing')
+    expect(w.cellAt(ref).type).toBe('double')
+    expect(w.inv.counts.get('oak_slab')).toBe(3)
+  })
+
+  it('an aim away from the player: it goes beside them, and says it is not where she aimed', async () => {
+    const ref = { x: -3, y: 64, z: 0 }
+    const w = withPlayer(world({ item: 'oak_slab', cells: slabAt(-3) }), 3.5)
+    const r = await put(w, { against: ref })
+    expect(r).toMatch(/^placed oak_slab on grass_block.*, next to where Alex was standing\. That is not where you aimed it: the spot on top of the oak_slab at -3,64,0 is not next to Alex$/)
+    expect(w.cellAt(ref).type).toBe('bottom')
+  })
+
+  it('an aim under the player: never their own column', async () => {
+    const ref = { x: 2, y: 63, z: 0 }
+    const w = withPlayer(world({ item: 'oak_slab' }), 2.5)
+    const r = await put(w, { against: ref })
+    expect(r).toMatch(/, next to where Alex was standing\. That is not where you aimed it: the spot on top of the grass_block at 2,63,0 is where Alex was standing$/)
+    expect(w.cellAt({ x: 2, y: 64, z: 0 }).name).toBe('air')
+  })
+
+  it('a merge the server refuses goes beside the player and is not called stacked', async () => {
+    const ref = { x: 2, y: 64, z: 0 }
+    const w = withPlayer(world({ item: 'oak_slab', cells: slabAt(2) }), 3.5)
+    let first = true
+    const send = w.bot._genericPlace.getMockImplementation()
+    w.bot._genericPlace.mockImplementation(async (r, f, o) => { if (first) { first = false; return } return send(r, f, o) })
+    const r = await put(w, { against: ref })
+    expect(r).toMatch(/not on top of it, next to where Alex was standing\. That is not where you aimed it: the spot on top of the oak_slab at 2,64,0 did not take it$/)
+    expect(w.cellAt(ref).type).toBe('bottom')
+  })
+
+  it('near without against, a slab already there: says it is not on top of it', async () => {
+    const w = withPlayer(world({ item: 'oak_slab', cells: slabAt(2) }), 3.5)
+    const r = await put(w, {})
+    expect(r).toMatch(/the oak_slab that was already there, not on top of it, next to where Alex was standing$/)
+    expect(r).not.toMatch(/That is not where/)
+  })
+})
+
 describe('helpers', () => {
   it('mergesInto: same kind, open face only', () => {
     const up = { x: 0, y: 1, z: 0 }, down = { x: 0, y: -1, z: 0 }, side = { x: 1, y: 0, z: 0 }
