@@ -176,10 +176,10 @@ describe('the launcher was open during the setup', () => {
     expect((await readDoc()).profiles.mine).toEqual(MINE);
   });
 
-  it('asked twice with the same launcher still running: brings its window up', async () => {
+  it('asks once per launcher: the next press goes on even if it still runs', async () => {
     await setUp('26.1', [100]);
     await start('26.1', [100]);
-    expect(await start('26.1', [100])).toMatchObject({ reason: 'launcher_open' });
+    expect(await start('26.1', [100])).toMatchObject({ ok: true, alreadyOpen: true, profileName: 'Sei 26.1' });
     expect(opened).toEqual(['/Applications/Minecraft.app']);
   });
 

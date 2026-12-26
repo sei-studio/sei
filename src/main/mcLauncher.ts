@@ -12,7 +12,8 @@
  * T821: an entry that is gone while the rest of the setup is still on disk is
  * written back first (seiProfileRepair.ts). A launcher that was already open
  * when Sei added the entry does not list it and drops it on its next save, so
- * then the answer is `launcher_open`: the player closes it and presses again.
+ * then the first press answers `launcher_open`: the player closes it and presses
+ * again. A second press goes on even if it still runs.
  *
  * Launchers:
  *   - macOS: Minecraft.app in /Applications or ~/Applications, then the
@@ -446,12 +447,10 @@ export async function startMinecraft(
     if (!found) return { ok: false, reason: 'no_profile', alreadyOpen, ...facts };
     await selectSeiProfile(found, deps.now);
 
-    if (launcherPredatesEntry(found.mcVersion, pids)) {
-      // Asked once already and it still runs: its window may be hidden, so
-      // bring it up for the player to close.
-      if (askedToClose(found.mcVersion, pids) && candidates.length > 0) {
-        await (deps.open ?? openCandidate)(candidates[0]).catch(() => {});
-      }
+    // Asked once per launcher process, never twice: a Mac keeps the launcher
+    // running after its window is closed, and that the launcher drops the entry
+    // is likely, not proven. The next press opens it as usual.
+    if (launcherPredatesEntry(found.mcVersion, pids) && !askedToClose(found.mcVersion, pids)) {
       return { ok: false, reason: 'launcher_open', profileName: found.name, alreadyOpen, ...facts };
     }
 

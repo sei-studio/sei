@@ -97,8 +97,9 @@ It reads its profile file at startup and later saves its own list over it.
 - **An entry added while the launcher is open does not show in it.**
   `launcherProcess.ts` remembers the launcher's process ids at the write. While
   one of them still runs, Start answers `launcher_open` ("Close the Minecraft
-  Launcher, then press Start Minecraft again."); a second press also brings the
-  launcher's window up. A launcher started later has read the entry.
+  Launcher, then press Start Minecraft again."); it asks once per launcher process, and the
+  next press opens the launcher as usual even if it still runs (a Mac keeps it
+  running after its window is closed). A launcher started later has read the entry.
 - **Ready is not the same as startable.** `anyMcInstallReady` counts a
   CurseForge pack (the companion can join it, so Launch stays).
   `startableMcVersion` decides Start Minecraft: official launcher only.

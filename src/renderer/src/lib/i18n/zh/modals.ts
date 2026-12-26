@@ -484,8 +484,8 @@ export const ZH_MODALS: Record<string, string> = {
   'Sei profiles already in your launcher: {versions}. Picking another version adds one more; your own profiles are not changed.': '启动器里已有的 Sei 配置：{versions}。选择其他版本会再添加一个；你自己的配置不会被改动。',
   'Adds a separate "Sei {version}" profile to your launcher. Your own profiles are not changed.': '会在你的启动器里添加一个单独的“Sei {version}”配置。你自己的配置不会被改动。',
   'Setting up your installs': '正在设置你的安装',
-  "Downloading Fabric Loader and CustomSkinLoader. Don't close Minecraft if it's open.":
-    '正在下载 Fabric Loader 和 CustomSkinLoader。如果 Minecraft 已打开，请不要关闭它。',
+  "Downloading Fabric Loader and CustomSkinLoader.":
+    '正在下载 Fabric Loader 和 CustomSkinLoader。',
   "One install couldn't finish": '有一个安装未能完成',
   'Continue anyway': '仍然继续',
   '{name} hit an error: {message}. The other installs are ready. You can re-run setup for this one later from Settings.':

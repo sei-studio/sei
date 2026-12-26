@@ -1130,7 +1130,7 @@ export const ES: Record<string, string> = {
   "Sei profiles already in your launcher: {versions}. Picking another version adds one more; your own profiles are not changed.": "Perfiles de Sei que ya tienes en el launcher: {versions}. Si eliges otra versión, se añade uno más; tus propios perfiles no cambian.",
   "Adds a separate \"Sei {version}\" profile to your launcher. Your own profiles are not changed.": "Añade un perfil aparte, «Sei {version}», a tu launcher. Tus propios perfiles no cambian.",
   "Setting up your installs": "Preparando tus instalaciones",
-  "Downloading Fabric Loader and CustomSkinLoader. Don't close Minecraft if it's open.": "Descargando Fabric Loader y CustomSkinLoader. No cierres Minecraft si lo tienes abierto.",
+  "Downloading Fabric Loader and CustomSkinLoader.": "Descargando Fabric Loader y CustomSkinLoader.",
   "One install couldn't finish": "Una instalación no pudo terminar",
   "Continue anyway": "Continuar igual",
   "{name} hit an error: {message}. The other installs are ready. You can re-run setup for this one later from Settings.": "{name} dio un error: {message}. Las demás instalaciones están listas. Puedes repetir la configuración de esta más tarde desde Ajustes.",

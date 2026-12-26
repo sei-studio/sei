@@ -1130,7 +1130,7 @@ export const JA: Record<string, string> = {
   "Sei profiles already in your launcher: {versions}. Picking another version adds one more; your own profiles are not changed.": "ランチャーにすでにあるSei起動構成：{versions}。別のバージョンを選ぶともう1つ追加されます。自分の起動構成は変更されません。",
   "Adds a separate \"Sei {version}\" profile to your launcher. Your own profiles are not changed.": "ランチャーに「Sei {version}」という専用の起動構成を追加します。自分の起動構成は変更されません。",
   "Setting up your installs": "インストールを設定中",
-  "Downloading Fabric Loader and CustomSkinLoader. Don't close Minecraft if it's open.": "Fabric LoaderとCustomSkinLoaderをダウンロードしています。Minecraftを開いている場合は閉じないでください。",
+  "Downloading Fabric Loader and CustomSkinLoader.": "Fabric LoaderとCustomSkinLoaderをダウンロードしています。",
   "One install couldn't finish": "1件のインストールが完了しませんでした",
   "Continue anyway": "このまま続ける",
   "{name} hit an error: {message}. The other installs are ready. You can re-run setup for this one later from Settings.": "{name}でエラーが発生しました：{message}。他のインストールは準備できています。これだけ後から「設定」でやり直せます。",
