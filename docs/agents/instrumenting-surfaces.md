@@ -516,7 +516,14 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   across that build. Through 0.7.3 a Windows no-world pass still held
   ~700 ms on a listener that never answers (lan_check_ms p50 740 ms); since
   261213 the chat pass skips known silent listeners (lanWatcher.ts), so
-  lan_check_ms drops again across that build. Offline measurement:
+  lan_check_ms drops again across that build. 261226 (T810): what was left
+  on the 0.7.5 betas was slow port listings (some machines a steady
+  350-450 ms) and ports the silent memory never held on to (one machine
+  alternating 60 / 770 ms), so the pass now waits only for what could be a
+  world (lanWatcher.ts `checkForChat`) and `lan_check_reason` (`LAN_WAITS`,
+  app path only) says why it took its time: `quick` (within 150 ms),
+  `no_java` (cut off at 150 ms, Windows has no Java process), `slow_listing`,
+  `port_silent`, `world_host`, `list_failed`, `other`. Offline measurement:
   `SEI_LATENCY_HARNESS=1 npx vitest run src/main/chat/chatLatency.harness.test.ts`
   (add `HARNESS_KEEPALIVE=1` for the connection-reuse case).
 - voice (renderer, `lib/voice/replyClock.ts`, wired in `useVoiceStore`):

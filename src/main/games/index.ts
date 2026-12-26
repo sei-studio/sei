@@ -24,11 +24,8 @@ export interface GameWatcher {
   start(opts: { onUpdate: (state: WorldState) => void }): void;
   /**
    * One fresh detection pass right now (also feeds onUpdate on change).
-   * `skipKnownSilent` (261213, Minecraft only, others ignore it): the typed
-   * chat pass, which need not wait out listeners known to never answer
-   * (lanWatcher.ts CheckNowOptions).
    */
-  checkNow(opts?: { skipKnownSilent?: boolean }): Promise<WorldState>;
+  checkNow(): Promise<WorldState>;
   stop(): void;
 }
 

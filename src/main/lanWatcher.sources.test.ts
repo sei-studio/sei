@@ -35,6 +35,7 @@ function fakeFallback(snap: Partial<FallbackSnapshot>) {
       beaconActive: false,
       ...snap,
     })),
+    noJava: () => false,
     noteFound: vi.fn((_source: LanSource) => undefined),
     idle: async () => undefined,
     stop: vi.fn(() => undefined),

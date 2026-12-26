@@ -116,6 +116,7 @@ import {
 } from './capNotices';
 import { observeOnboardingEvent } from './onboardingFunnel';
 import { getLanDiagnosis } from './lanSources';
+import type { LanWait } from './lanWatcher';
 import { sanitizeRendererSetupProps, trackMcScan, trackOpenLauncher, trackStardewScan, trackStartMinecraft } from './setupTelemetry';
 import { GAME_SETUP_EVENT } from '../shared/setupTelemetry';
 import { isSeilinkRendererEvent, sanitizeSeilinkTrack } from '../shared/seilinkTelemetry';
@@ -219,9 +220,10 @@ export interface IpcHandlerDeps {
    * getLanState reads. Awaited at the top of chat:send so the companion's
    * world-open answer reflects live truth instead of an up-to-2s-stale poll
    * (the player often messages seconds after clicking "Open to LAN").
-   * Optional — absent means chat answers from the cached poll.
+   * Optional — absent means chat answers from the cached poll. Resolves to
+   * why it took as long as it did (reply_latency `lan_check_reason`).
    */
-  refreshLanState?: () => Promise<void>;
+  refreshLanState?: () => Promise<LanWait | null>;
   /**
    * 260703: like {@link refreshLanState} but RETURNS the fresh LanState. Backs
    * the `lan:check-now` invoke channel — the renderer's summon click awaits it
@@ -1651,12 +1653,12 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     // overlaps the transcript write, the prompt reads and the provider build
     // instead of running in front of them. A routed (in-game) send never
     // reads it, so it no longer waits for it either.
-    // 261213: the pass behind refreshLanState skips waiting on listeners known
-    // to never answer (lanWatcher.ts SILENT_STREAK), which held it ~700 ms.
+    // 261226 (T810): refreshLanState waits only for ports that could be a
+    // world (lanWatcher.ts checkForChat).
     const lanReady = inCall
       ? undefined
       : (async () => {
-          try { await deps.refreshLanState?.(); } catch { /* chat proceeds on cache */ }
+          try { return await deps.refreshLanState?.(); } catch { return null; /* chat proceeds on cache */ }
         })();
     // Analytics (260801): the ONLY chat-session choke point. Everything routed
     // above this line belongs to another surface that emits its own timed
@@ -1669,7 +1671,11 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     if (!inCall) {
       const { noteChatMessage } = await import('./chat/chatSession');
       const turn = noteChatMessage(args.characterId);
-      if (turn > 0) replyClock = startChatReplyClock({ turn, startedAt: sentAt });
+      if (turn > 0) {
+        const clock = startChatReplyClock({ turn, startedAt: sentAt });
+        replyClock = clock;
+        void lanReady?.then((why) => why && clock.lanWait(why));
+      }
     }
     const turnPromise = sendChatMessage(
       // voiceCall (260705): while a call is open the reply is spoken aloud, so

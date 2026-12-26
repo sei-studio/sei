@@ -7,7 +7,7 @@
 import { effectiveMcUsername, type Character } from '../../../shared/characterSchema';
 import type { LanState } from '../../../shared/ipc';
 import type { WorldState, MinecraftJoinTarget } from '../../../shared/gameIpc';
-import { watchLan } from '../../lanWatcher';
+import { watchLan, type LanWait } from '../../lanWatcher';
 import type { GameModule, GameJoinContext } from '../index';
 
 /**
@@ -19,7 +19,12 @@ export const SKIN_PREPARE_WAIT_MS = 75_000;
 
 const tag = (lan: LanState): WorldState => ({ game: 'minecraft', ...lan });
 
-export function createMinecraftGameModule(): GameModule {
+export interface MinecraftGameModule extends GameModule {
+  /** A typed message's world check (lanWatcher.ts checkForChat). Null before the watcher starts. */
+  checkForChat(): Promise<LanWait | null>;
+}
+
+export function createMinecraftGameModule(): MinecraftGameModule {
   let latest: LanState = { kind: 'closed' };
   let handle: ReturnType<typeof watchLan> | null = null;
   return {
@@ -40,10 +45,10 @@ export function createMinecraftGameModule(): GameModule {
           staleMs: 3000,
         });
       },
-      async checkNow(opts) {
+      async checkNow() {
         // checkNow's emit path also refreshes `latest` (via onUpdate) when the
         // state changed; return the raw fresh read regardless.
-        const fresh = await handle?.checkNow(opts);
+        const fresh = await handle?.checkNow();
         if (fresh) latest = fresh;
         return tag(latest);
       },
@@ -52,6 +57,7 @@ export function createMinecraftGameModule(): GameModule {
         handle = null;
       },
     },
+    checkForChat: async () => (await handle?.checkForChat()) ?? null,
     getWorldState: () => tag(latest),
     getJoinTarget(ctx: GameJoinContext): MinecraftJoinTarget | null {
       if (latest.kind !== 'open') return null;
