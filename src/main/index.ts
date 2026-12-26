@@ -2018,6 +2018,7 @@ async function bootstrap(): Promise<void> {
       // On a group call we always run the standalone greeting turn so the joiner
       // can name the room — the in-game greet path has no group framing.
       if (peers.length === 0 && onlineIds.has(id) && supervisor?.greetVoiceCall(id)) {
+        noteCallStage('greet_ready'); // handed to the game's bot: main waits for nothing
         // 261013 (T119): a new session, so the Home card stops offering the
         // plan (the game's own first greeting was already told about it).
         // 261020: a plan for a different game was not, so it stays open.

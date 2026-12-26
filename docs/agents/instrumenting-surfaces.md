@@ -900,7 +900,8 @@ no minidump upload. `initCrashReporting()` runs first in whenReady:
   and with a watch file `prev_call_alive_ms`, `prev_main_block_ms`,
   `prev_main_block_max_ms`, `prev_watchdog_late_ms`. How to read it:
   - `prev_main_block_ms` large: main was frozen when it was killed. The
-    newest step in `prev_call_pending` is the suspect. Steps the
+    newest step in `prev_call_pending` is the suspect. `greet` there is weak
+    evidence: it waits on the LLM, so it is pending for seconds on any call. Steps the
     renderer reports (`mic_*`, `stt_*`, `live`, `share_capture*`) travel
     through main, so once main is stuck they stop arriving: a missing one is
     not proof that the renderer never got there.
