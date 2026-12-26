@@ -96,6 +96,15 @@ export const PROXY_RESOLVE_TIMEOUT_MS = 3_000
 /** How long a proxy that refused a connection is skipped. */
 export const PROXY_DEAD_MS = 60_000
 
+/** Pauses before asking again when a proxy closed the connection instead of
+ * answering CONNECT (a VPN client restarting does that for a moment). One
+ * attempt more than there are pauses, then the request fails or moves on. */
+export const PROXY_CLOSED_RETRY_MS = [250, 1_000]
+
+/** Connect errors after which undici's Client connects again at once, with no
+ * limit and no pause, instead of failing the request (client.js onError). */
+const UNDICI_RECONNECT_CODES = new Set(['UND_ERR_SOCKET', 'UND_ERR_INFO'])
+
 /** Errors that mean the proxy's own socket could not be opened: the request
  * moves on and the proxy is skipped for PROXY_DEAD_MS. In tunnel mode the
  * target is resolved and dialled by the proxy, so these codes on our side are
@@ -130,6 +139,10 @@ const TLS_ERROR_RE = /^ERR_(TLS|SSL)_/
  * caller abort also has), so it is told apart by its message. */
 const TUNNEL_STATUS_RE = /^Proxy response \(\d+\) !== 200 when HTTP Tunneling/
 
+/** undici's Socks5ProxyAgent gives up after 5 s on a proxy that closed or went
+ * quiet during the handshake, with a plain Error that has no code. */
+const SOCKS5_TIMEOUT_RE = /^SOCKS5 (authentication|connection) timeout$/
+
 /**
  * How a proxy failure that landed before the request started is handled:
  * 'dead' = move on and skip the proxy for a while, 'next' = move this request
@@ -147,6 +160,8 @@ export function proxyFailureKind(err) {
       if (code === 'UND_ERR_ABORTED' && TUNNEL_STATUS_RE.test(String(/** @type {{ message?: unknown }} */ (cur).message))) {
         return 'next'
       }
+    } else if (SOCKS5_TIMEOUT_RE.test(String(/** @type {{ message?: unknown }} */ (cur).message))) {
+      return 'next'
     }
     cur = /** @type {{ cause?: unknown }} */ (cur).cause
   }
@@ -479,10 +494,89 @@ function errorCode(err) {
   return /** @type {any} */ (err)?.code ?? /** @type {any} */ (err)?.cause?.code ?? 'error'
 }
 
+/**
+ * Wrap a ProxyAgent tunnel connector so a proxy that closes the connection
+ * without answering CONNECT ends the request (261227, T824). undici reports
+ * that close as UND_ERR_SOCKET, and its Client takes any UND_ERR_SOCKET from
+ * a connector as "connect again now": thousands of attempts a second at a
+ * full core, and it went on after the caller had aborted, because an aborted
+ * request leaves the queue only once a connection opens. Asking again is safe
+ * (nothing of the request was sent), so it is asked a few times with pauses,
+ * then fails as ECONNRESET, what a proxy that resets already gives.
+ * @param {(opts: any, cb: (err: any, socket?: any) => void) => void} connect
+ * @returns {(opts: any, cb: (err: any, socket?: any) => void) => void}
+ */
+function limitReconnects(connect) {
+  return (opts, callback) => {
+    let failures = 0
+    const attempt = () =>
+      connect(opts, (err, socket) => {
+        if (!UNDICI_RECONNECT_CODES.has(err?.code)) return callback(err, socket)
+        const pause = PROXY_CLOSED_RETRY_MS[failures++]
+        if (pause !== undefined) return void setTimeout(attempt, pause)
+        const gaveUp = new Error('proxy closed the connection before opening a tunnel', { cause: err })
+        callback(Object.assign(gaveUp, { code: 'ECONNRESET' }))
+      })
+    attempt()
+  }
+}
+
+/**
+ * A target host as undici's SOCKS5 handshake can encode it: an IPv6 address
+ * written as all eight groups (undici 7.25.0 misplaces the groups after a
+ * "::" and reads no dotted IPv4 tail). Names and IPv4 pass through. Throws on
+ * what a SOCKS5 request cannot carry, such as a zone id.
+ * @param {string} hostname  IPv6 may be bracketed
+ */
+export function socks5Host(hostname) {
+  const h = hostname.replace(/^\[|\]$/g, '')
+  if (!h.includes(':')) return h
+  let short
+  try {
+    // The URL parser checks the address and turns a dotted tail into hex.
+    short = new URL(`http://[${h}]/`).hostname.slice(1, -1)
+  } catch {
+    throw new Error(`address ${hostname} cannot be sent to a SOCKS5 proxy`)
+  }
+  const [head, tail] = short.split('::').map((part) => (part ? part.split(':') : []))
+  if (!tail) return short
+  return [...head, ...Array(8 - head.length - tail.length).fill('0'), ...tail].join(':')
+}
+
+/**
+ * The agent for a SOCKS5 proxy (261227, T825). undici's Socks5ProxyAgent is
+ * used for the SOCKS5 handshake and undici's Agent does the pooling, as on
+ * the other routes. TLS runs inside the tunnel the way ProxyAgent does it.
+ * @param {string} uri
+ * @returns {import('undici').Dispatcher}
+ */
+function makeSocks5Agent(uri) {
+  const { Agent, Socks5ProxyAgent, buildConnector } = /** @type {typeof import('undici')} */ (undiciLoaded)
+  const socks = /** @type {any} */ (new Socks5ProxyAgent(uri))
+  const connectTls = buildConnector({})
+  return new Agent({
+    connect: (opts, callback) => {
+      const https = opts.protocol === 'https:'
+      // A throw here reaches undici's Client, which fails the request with it.
+      socks.createSocks5Connection(socks5Host(opts.hostname), Number(opts.port) || (https ? 443 : 80)).then(
+        (/** @type {import('node:net').Socket} */ socket) => {
+          if (https) connectTls({ ...opts, httpSocket: socket }, callback)
+          else callback(null, socket)
+        },
+        (/** @type {Error} */ err) => callback(err, null),
+      )
+    },
+  })
+}
+
 /** @param {string} uri */
 function defaultMakeAgent(uri) {
   // dispatchVia loads undici before the first call.
-  const { ProxyAgent, Socks5ProxyAgent } = /** @type {typeof import('undici')} */ (undiciLoaded)
-  if (uri.startsWith('socks5://')) return new Socks5ProxyAgent(uri)
-  return new ProxyAgent({ uri })
+  const { Pool, ProxyAgent } = /** @type {typeof import('undici')} */ (undiciLoaded)
+  if (uri.startsWith('socks5://')) return makeSocks5Agent(uri)
+  return new ProxyAgent({
+    uri,
+    // The pool ProxyAgent makes per target by default, with its connector limited.
+    factory: (origin, /** @type {any} */ opts) => new Pool(origin, { ...opts, connect: limitReconnects(opts.connect) }),
+  })
 }
