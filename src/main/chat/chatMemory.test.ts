@@ -40,7 +40,7 @@ function blocks(over: Record<string, unknown> = {}) {
 describe('chatSurfaceTools', () => {
   it('offers remember on typed chat, without end_call', () => {
     const names = chatSurfaceTools(false, WEB).map((t) => (t as { name: string }).name);
-    expect(names).toEqual(['launch', 'quit_game', 'remember', 'search']);
+    expect(names).toEqual(['launch', 'quit_game', 'remember', 'clock', 'search']);
     expect(chatSurfaceTools(false, WEB)).toContain(CHAT_REMEMBER_TOOL);
   });
 

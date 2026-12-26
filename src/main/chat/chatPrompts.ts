@@ -220,6 +220,19 @@ export interface BuildSystemArgs {
    */
   clockInTail?: boolean;
   /**
+   * 261226 (T812): the caller offers CLOCK_TOOL, so the status block gives
+   * today's date and no hour, and the transcript stamps carry none either
+   * (toMessages `dateStamps`). With the hour in view at 2 am, companions
+   * treated odd talk as a sign the player was unwell and named the hour in
+   * about half of their replies. Measured on the eight scenes that drew
+   * the most of it (scripts/call-conduct, Haiku 5.5): needless concern in 72
+   * of 117 replies with the hour anywhere in the prompt (every turn, once and
+   * rounded, or only on the first line) and 37 of 117 without it. Taking out
+   * the self-harm sentence or the memory check instead changed nothing.
+   * Set by chatService for typed chat and calls.
+   */
+  clockTool?: boolean;
+  /**
    * 261008: the chat surface offers CHAT_REMEMBER_TOOL, so the status block
    * ends with CHAT_MEMORY_CHECK. Set by chatService only: backseat,
    * chess and Draw! offer the plain REMEMBER_TOOL under their own contracts.
@@ -333,6 +346,11 @@ export function clockNow(): string {
   return formatNow();
 }
 
+/** "Friday, 3 July 2026" for a status block without the hour (clockTool). */
+function formatToday(): string {
+  return new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+}
+
 /** "Fri 3 Jul 2026, 10:34" — current local time for the per-turn status block. */
 function formatNow(): string {
   const d = new Date();
@@ -389,7 +407,9 @@ export function buildSystemBlocks(args: BuildSystemArgs): SystemBlock[] {
         : // sei#62 (261207): described in words. The quoted example ("[3 Jul
           // 10:34]") was copied into replies by small local models, once as
           // the whole reply, like the lookup note CHAT_BASELINE used to quote.
-          'Each player message starts with the date and time it was sent. ' +
+          (args.clockTool
+            ? 'Each player message starts with the date it was sent, and after a long pause also with how long the pause was. '
+            : 'Each player message starts with the date and time it was sent. ') +
           'Use it to notice gaps: a new day or a long silence deserves acknowledgment, not mid-conversation continuity. ' +
           'Your replies never include timestamps.\n\n' +
           // What the two of you can play (260730). Static text, injected the
@@ -511,7 +531,9 @@ export function buildSystemBlocks(args: BuildSystemArgs): SystemBlock[] {
         // session when the caller provides it — a live clock here re-bills the
         // surface's whole cached tool thread on every minute rollover.
         `The current date and time is ${args.pinnedClock ?? formatNow()}.`
-      : (args.clockInTail
+      : (args.clockTool
+          ? `Today is ${formatToday()}. You can look at the clock with clock() when the player asks what time it is or you need the time for a plan.\n`
+          : args.clockInTail
           ? 'The current date and time is the "now" stamp at the end of the latest message.\n'
           : `The current date and time is ${formatNow()}.\n`) +
         (args.roomLine ? `${args.roomLine}\n` : '') +
@@ -834,6 +856,19 @@ export const CHAT_REMEMBER_TOOL = {
   input_schema: REMEMBER_TOOL.input_schema,
 };
 
+/** 261226 (T812): the hour, on request (BuildSystemArgs.clockTool). */
+export const CLOCK_TOOL = {
+  name: 'clock',
+  description: 'See the current date and time where the player is.',
+  input_schema: { type: 'object' as const, properties: {}, required: [] as string[] },
+};
+export const CLOCK_TOOL_NAME = CLOCK_TOOL.name;
+
+/** The clock() result. */
+export function clockResult(): string {
+  return `It is ${formatNow()}.`;
+}
+
 /**
  * The chat surface's tool list, in the order the model sees it. One place so
  * chatService (every text and voice turn kind) and the remember() eval
@@ -844,13 +879,13 @@ export function chatSurfaceTools<T>(
   voice: boolean,
   web: T[],
   room = false,
-): Array<T | typeof LAUNCH_TOOL | typeof CHAT_REMEMBER_TOOL | typeof END_CALL_TOOL | typeof LOOK_TOOL> {
+): Array<T | typeof LAUNCH_TOOL | typeof CHAT_REMEMBER_TOOL | typeof END_CALL_TOOL | typeof CLOCK_TOOL | typeof LOOK_TOOL> {
   // 261104 SeiLink: look() only when she has a room (roomContext.ts). It sits
   // before the web tools so a room/no-room flip changes the tail of the list.
   const look = room ? [LOOK_TOOL] : [];
   return voice
-    ? [LAUNCH_TOOL, QUIT_TOOL, END_CALL_TOOL, CHAT_REMEMBER_TOOL, ...look, ...web]
-    : [LAUNCH_TOOL, QUIT_TOOL, CHAT_REMEMBER_TOOL, ...look, ...web];
+    ? [LAUNCH_TOOL, QUIT_TOOL, END_CALL_TOOL, CHAT_REMEMBER_TOOL, ...look, CLOCK_TOOL, ...web]
+    : [LAUNCH_TOOL, QUIT_TOOL, CHAT_REMEMBER_TOOL, ...look, CLOCK_TOOL, ...web];
 }
 
 // Silence on voice calls (260707): there is deliberately NO silence tool.

@@ -257,3 +257,31 @@ describe('lookupMarker', () => {
     expect(flat.match(/came back here/g)).toHaveLength(1);
   });
 });
+
+// 261226 (T812): typed chat and calls send no hour (BuildSystemArgs.clockTool).
+describe('toMessages dateStamps', () => {
+  const at = (s: string): number => new Date(s).getTime();
+  const rows: ChatMessage[] = [
+    { id: '1', role: 'user', text: 'hey', ts: at('2026-12-26T02:10:00') },
+    { id: '2', role: 'companion', text: 'hi', ts: at('2026-12-26T02:11:00') },
+    { id: '3', role: 'user', text: 'still here', ts: at('2026-12-26T03:05:00') },
+    { id: '4', role: 'companion', text: 'good', ts: at('2026-12-26T03:06:00') },
+    { id: '5', role: 'user', text: 'back', ts: at('2026-12-26T08:00:00') },
+    { id: '6', role: 'companion', text: 'morning', ts: at('2026-12-26T08:01:00') },
+    { id: '7', role: 'user', text: 'long time', ts: at('2026-12-29T09:00:00') },
+  ];
+  const said = (opts?: Parameters<typeof toMessages>[1]): string[] =>
+    toMessages(rows, opts).filter((m) => m.role === 'user').map((m) => String(m.content));
+
+  it('stamps the date, and the pause once it is an hour or longer', () => {
+    expect(said({ dateStamps: true })).toEqual([
+      '[26 Dec] hey',
+      '[26 Dec] still here',
+      '[26 Dec, about 5 hours later] back',
+      '[29 Dec, 3 days later] long time',
+    ]);
+  });
+  it('keeps the time stamps for every other caller', () => {
+    expect(said()[0]).toBe('[26 Dec 02:10] hey');
+  });
+});

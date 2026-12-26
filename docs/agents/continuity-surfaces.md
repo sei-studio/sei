@@ -13,6 +13,12 @@ had it from the start. The contract is three things.
    `summary` + `history` (`readChatContext`) and `knowledge`
    (`readKnowledgeForPrompt`) into `buildSystemBlocks`. Whole-game constants go
    in `extraStable` so they ride inside the cached region.
+   Typed chat and calls send no hour anywhere (261226, T812): `clockTool` puts
+   the date in the status block and offers `clock()`, `toMessages` gets
+   `dateStamps`, memory and fold stamps carry the date only. With the hour in
+   view at night, companions read odd talk as a sign the player was unwell, so
+   do not add a line with the time to those requests. The other surfaces still
+   send it.
 2. **OUT, long-term** — offer `REMEMBER_TOOL` (`src/main/chat/chatPrompts.ts`)
    on the surface's turns, so the character can write to the same per-character
    `MEMORY.md` that chat, voice and the bot share. A surface outside a game

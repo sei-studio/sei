@@ -263,7 +263,7 @@ describe('sendChatMessage on Ollama: the web tool round trip (sei#62)', () => {
   });
 });
 
-describe('sei#64: the clock rides the tail on a local Ollama turn', () => {
+describe('sei#64: the system prompt holds from turn to turn on a local Ollama model', () => {
   it('keeps the system prompt identical across turns minutes apart and stamps only the latest message', async () => {
     const cfg = vi.mocked(loadConfig);
     cfg.mockImplementation(async () => ({ preferred_name: 'Player', ai_backend_kind: 'local', provider: 'ollama' }) as never);
@@ -280,13 +280,12 @@ describe('sei#64: the clock rides the tail on a local Ollama turn', () => {
       expect(reqs[0].messages[0].role).toBe('system');
       // Same system text both turns, so Ollama can reuse the cached prefix past it.
       expect(sys(reqs[1])).toBe(sys(reqs[0]));
-      expect(sys(reqs[0])).toContain('The current date and time is the "now" stamp at the end of the latest message.');
-      expect(sys(reqs[0])).not.toMatch(/The current date and time is \w{3} \d/);
+      expect(sys(reqs[0])).toContain('Today is Tuesday, 22 December 2026.');
+      expect(sys(reqs[0])).not.toContain('The current date and time is');
       const lastUser = (r: ChatReq) => String(r.messages[r.messages.length - 1].content);
-      expect(lastUser(reqs[0])).toMatch(/hi there\n\n\[now: \w{3} 22 Dec 2026, 10:00\]$/);
-      expect(lastUser(reqs[1])).toMatch(/how was your day\n\n\[now: \w{3} 22 Dec 2026, 10:07\]$/);
-      // The earlier turn goes back without its stamp: history stays byte-stable.
-      expect(reqs[1].messages.slice(1, -1).map((m) => String(m.content)).join('\n')).not.toContain('[now:');
+      expect(lastUser(reqs[0])).toMatch(/\[22 Dec\] hi there$/);
+      expect(lastUser(reqs[1])).toMatch(/\[22 Dec\] how was your day$/);
+      expect(JSON.stringify(reqs[1])).not.toMatch(/\d\d:\d\d/);
     } finally {
       vi.useRealTimers();
       cfg.mockImplementation(async () => ({ preferred_name: 'Player' }) as never);

@@ -1,9 +1,8 @@
 /**
  * 261104 SeiLink: the room line and look() on the chat surfaces.
  *
- * Pins where the line goes per surface (typed chat: place + time in the
- * status block; a call: place only, the time stays in the uncached clock
- * stamp), that games and companions without a room get neither the line nor
+ * Pins where the line goes per surface (typed chat and calls: place only in
+ * the status block, no time of day, T812), that games and companions without a room get neither the line nor
  * the tool, and that look() answers with the list plus a picture beside the
  * tool_result, on the typed hop loop and on the single-shot voice turns.
  */
@@ -109,25 +108,25 @@ afterEach(async () => {
 });
 
 describe('room line placement', () => {
-  it('typed chat: place and time in the status block, look() offered', async () => {
+  it('typed chat: place in the status block, look() offered', async () => {
     createSpy.mockResolvedValueOnce({ content: [{ type: 'text', text: 'in my room, why' }] });
     await sendChatMessage({ characterId: CHAR, text: 'where are you?' }, deps());
     const r = req(0);
-    // The fixture pins night; the line keeps the time only when the clock agrees.
     expect(statusBlock(r)).toContain("You're in your bedroom.");
     expect(r.system.slice(0, -1).map((b) => b.text).join('\n')).not.toContain("You're in your bedroom");
     expect(toolNames(r)).toContain('look');
     expect(toolNames(r).indexOf('look')).toBe(toolNames(r).indexOf('remember') + 1);
   });
 
-  it('typed chat with a clock-following room carries the time word', async () => {
+  it('typed chat with a clock-following room says the place without a time of day', async () => {
     setRoomSource(autoRoomSource());
     createSpy.mockResolvedValueOnce({ content: [{ type: 'text', text: 'here' }] });
     await sendChatMessage({ characterId: CHAR, text: 'where are you?' }, deps());
-    expect(statusBlock(req(0))).toMatch(/You're in your bedroom\. It's (daytime|night|dusk|dawn)\.\n/);
+    expect(statusBlock(req(0))).toContain("You're in your bedroom.\n");
+    expect(statusBlock(req(0))).not.toMatch(TIME_WORDS);
   });
 
-  it('voice call: place only in the cached status block, the clock stays in the tail', async () => {
+  it('voice call: place only in the cached status block, no clock anywhere', async () => {
     setRoomSource(autoRoomSource());
     setCallActive(CHAR, true);
     createSpy.mockResolvedValueOnce({ content: [{ type: 'text', text: 'my room' }] });
@@ -135,7 +134,7 @@ describe('room line placement', () => {
     const r = req(0);
     expect(statusBlock(r)).toContain("You're in your bedroom.\n");
     expect(statusBlock(r)).not.toMatch(TIME_WORDS);
-    expect(JSON.stringify(r.messages[r.messages.length - 1].content)).toContain('[now: ');
+    expect(JSON.stringify(r.messages[r.messages.length - 1].content)).not.toContain('[now: ');
     expect(toolNames(r)).toContain('look');
   });
 
@@ -156,7 +155,7 @@ describe('room line placement', () => {
     createSpy.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] });
     await sendChatMessage({ characterId: CHAR, text: 'hi' }, deps());
     expect(statusBlock(req(0))).not.toContain('bedroom');
-    expect(toolNames(req(0))).toEqual(['launch', 'quit_game', 'remember', 'web_search', 'visit']);
+    expect(toolNames(req(0))).toEqual(['launch', 'quit_game', 'remember', 'clock', 'web_search', 'visit']);
   });
 
   it('every voice turn kind sends the same tool list while she has a room', async () => {

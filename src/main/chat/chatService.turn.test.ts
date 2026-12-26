@@ -1309,9 +1309,7 @@ describe('single-shot voice turns keep their note after the cache breakpoint (26
     const { marked, tail, tailRole } = split(req.messages);
     expect(marked).toBe('hey.');
     expect(tail).toContain('quiet for about 30 seconds');
-    expect(tail).toMatch(/\[now: \w{3} \d{1,2} \w{3} \d{4}, \d{2}:\d{2}\]/);
-    expect(tail).not.toContain('System note, not the player speaking: the current');
-    expect(tail.indexOf('quiet for about')).toBeLessThan(tail.indexOf('[now: '));
+    expect(tail).not.toMatch(/\d{2}:\d{2}/);
     expect(tailRole).toBe('user');
   });
 
@@ -1326,8 +1324,46 @@ describe('single-shot voice turns keep their note after the cache breakpoint (26
     expect(marked).toContain('(Sui, on the call): this game is chaos');
     expect(marked).not.toContain('System note');
     expect(tail).toContain('Sui just said the line above on the call');
-    expect(tail).toMatch(/\[now: \w{3} \d{1,2} \w{3} \d{4}, \d{2}:\d{2}\]/);
-    expect(tail).not.toContain('System note, not the player speaking: the current');
+    expect(tail).not.toMatch(/\d{2}:\d{2}/);
+  });
+
+  it('greeting after a pause: says how long it was, with no hour (T812)', async () => {
+    await appendMessage(CHAR, { id: 'old', role: 'user', text: 'bye for now', ts: Date.now() - 5 * 3_600_000, voice: true } as never);
+    createSpy.mockResolvedValueOnce({ content: [{ type: 'text', text: 'oh hey.' }] });
+
+    await sendVoiceGreetingTurn(CHAR, [], { plan: null });
+
+    const req = createSpy.mock.calls[0][0] as { messages: Msg[] };
+    expect(split(req.messages).tail).toContain('[about 5 hours since the last message]');
+    expect(JSON.stringify(req)).not.toMatch(/\d\d:\d\d/);
+  });
+
+  it('clock() on a typed turn: no hour in the request, and the answer gets the time (T812)', async () => {
+    let first = '';
+    createSpy
+      .mockImplementationOnce(async (req: unknown) => {
+        first = JSON.stringify(req);
+        return { content: [{ type: 'text', text: 'let me look' }, { type: 'tool_use', id: 'c1', name: 'clock', input: {} }] };
+      })
+      .mockResolvedValueOnce({ content: [{ type: 'text', text: 'almost three' }] });
+
+    const res = await sendChatMessage({ characterId: CHAR, text: 'what time is it' }, deps());
+
+    expect(first).toContain('You can look at the clock with clock()');
+    expect(first).not.toMatch(/\d\d:\d\d/);
+    expect(JSON.stringify(createSpy.mock.calls[1][0])).toMatch(/It is \w{3} \d{1,2} \w{3} \d{4}, \d{2}:\d{2}\./);
+    expect(res.replies.map((r) => (typeof r === 'string' ? r : (r as { text: string }).text)).join(' ')).toBe('almost three');
+  });
+
+  it('clock() on a greeting is answered in the follow-up (T812)', async () => {
+    createSpy
+      .mockResolvedValueOnce({ content: [{ type: 'tool_use', id: 'c1', name: 'clock', input: {} }] })
+      .mockResolvedValueOnce({ content: [{ type: 'text', text: 'oh hey, up late' }] });
+
+    await sendVoiceGreetingTurn(CHAR, [], { plan: null });
+
+    expect(createSpy).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(createSpy.mock.calls[1][0])).toMatch(/It is \w{3} \d{1,2} \w{3} \d{4}, \d{2}:\d{2}\./);
   });
 
   it('greeting: the note follows the breakpoint', async () => {
@@ -1340,8 +1376,7 @@ describe('single-shot voice turns keep their note after the cache breakpoint (26
     const { marked, tail } = split(req.messages);
     expect(marked).toBe('later.');
     expect(tail).toMatch(/System note/);
-    expect(tail).toMatch(/\[now: \w{3} \d{1,2} \w{3} \d{4}, \d{2}:\d{2}\]/);
-    expect(tail).not.toContain('System note, not the player speaking: the current');
+    expect(tail).not.toMatch(/\d{2}:\d{2}/);
   });
 
   // 261127 (T563): voice_call_ended's connect_greet_request_ms reads this.

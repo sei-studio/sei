@@ -42,9 +42,12 @@ const STAMP_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'S
  * note surfaced as a days-old thread) and lands evening notes on the wrong
  * day. So at READ time entry stamps are rendered in the same local format as
  * the clock: "- [11 Jul 2026, 09:23] ...". Non-ISO bracket lines (the
- * truncation marker, world headers) pass through untouched.
+ * truncation marker, world headers) pass through untouched. `dateOnly`
+ * (261226, chat surface) leaves the hour out: "- [11 Jul 2026] ...".
+ * @param {string} text
+ * @param {{ dateOnly?: boolean }} [opts]
  */
-export function humanizeMemoryStamps(text) {
+export function humanizeMemoryStamps(text, { dateOnly = false } = {}) {
   return String(text ?? '').replace(
     /^(- \[)(\d{4}-\d{2}-\d{2}T[0-9:.]+Z)(\])/gm,
     (full, open, iso, close) => {
@@ -52,7 +55,7 @@ export function humanizeMemoryStamps(text) {
       if (Number.isNaN(d.getTime())) return full
       const hh = String(d.getHours()).padStart(2, '0')
       const mm = String(d.getMinutes()).padStart(2, '0')
-      return `${open}${d.getDate()} ${STAMP_MONTHS[d.getMonth()]} ${d.getFullYear()}, ${hh}:${mm}${close}`
+      return `${open}${d.getDate()} ${STAMP_MONTHS[d.getMonth()]} ${d.getFullYear()}${dateOnly ? '' : `, ${hh}:${mm}`}${close}`
     },
   )
 }

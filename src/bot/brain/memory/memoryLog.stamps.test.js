@@ -33,6 +33,11 @@ describe('humanizeMemoryStamps', () => {
     expect(out).toBe(`- [${localStamp(iso)}] they are packing for LA\n`)
   })
 
+  it('leaves the hour out with dateOnly', () => {
+    const iso = '2026-07-11T09:23:45.123Z'
+    expect(humanizeMemoryStamps(`- [${iso}] packing\n`, { dateOnly: true })).toBe(`- [${localStamp(iso).split(',')[0]}] packing\n`)
+  })
+
   it('leaves the truncation marker, world headers, and non-ISO brackets alone', () => {
     const doc =
       '# Memory\n' +

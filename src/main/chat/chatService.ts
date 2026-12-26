@@ -39,6 +39,8 @@ import {
   appendUncachedTail,
   appendUncachedBlocks,
   clockTailNote,
+  clockResult,
+  CLOCK_TOOL_NAME,
   chatSurfaceTools,
   QUIT_TOOL,
   SELF_LAUNCH_GAMES,
@@ -61,6 +63,7 @@ import { facesEnabled } from '../facepack/facepackDev';
 import { facePaletteForCharacterName } from '../facepack/facepackStore';
 import { readChatContext, foldIfDue } from './continuity';
 import { toMessages, voiceWindowStart } from './transcript';
+import { pauseText } from './foldPrompt';
 import { scopedTurnCurrent, withScopedTurn } from '../profile/scopeBarrier';
 import { noteSeilinkChatTurn } from '../seilink/host/hostSignals';
 import { maybeCompactChatMemory } from './memoryCompaction';
@@ -321,7 +324,7 @@ async function followUpWebTools(p: {
   room?: RoomContext | null;
 }): Promise<LlmResult> {
   const { res } = p;
-  const isFollowUpTool = (name: string): boolean => isWebTool(name) || name === LOOK_TOOL_NAME || name === DECORATE_TOOL_NAME;
+  const isFollowUpTool = (name: string): boolean => isWebTool(name) || name === LOOK_TOOL_NAME || name === DECORATE_TOOL_NAME || name === CLOCK_TOOL_NAME;
   const hasWebUse = res.content.some((b) => b.type === 'tool_use' && isFollowUpTool(b.name));
   const paused = res.stopReason === 'pause_turn';
   if (!hasWebUse && !paused) return res;
@@ -340,6 +343,8 @@ async function followUpWebTools(p: {
         if (look.image) lookImageSent = true;
         results.push(r.result);
         if (r.sibling) images.push(r.sibling);
+      } else if (b.name === CLOCK_TOOL_NAME) {
+        results.push({ type: 'tool_result', tool_use_id: b.id, content: clockResult() });
       } else if (b.name === DECORATE_TOOL_NAME) {
         // 261105 (T336): her room edits on a call turn while the editor is open.
         results.push({ type: 'tool_result', tool_use_id: b.id, content: runDecorate(p.characterId, b.input, { now: Date.now(), surface: 'call' }).text });
@@ -465,7 +470,7 @@ async function readMemoryTail(characterId: string): Promise<{ text: string; save
     // stamps and the entry text) marks the transcript where a note was saved,
     // quoting it (toMessages).
     // withoutForgetNote: chat offers no forget() (pass 72).
-    return { text: withoutForgetNote(humanizeMemoryStamps(tail)), savedAt: memoryEntries(tail) };
+    return { text: withoutForgetNote(humanizeMemoryStamps(tail, { dateOnly: true })), savedAt: memoryEntries(tail) };
   } catch {
     return { text: '', savedAt: [] };
   }
@@ -886,12 +891,18 @@ async function prepareChatTurn(
   // sits before the transcript, the minute changed between nearly every two
   // turns, so Ollama could not reuse its cached prefix past that point and
   // processed the whole conversation again on the player's GPU every turn.
-  const tailClock = opts.voiceCall === true || usesLocalOllama(config);
+  // 261226 (T812): that is now a WorldLink line only. Typed chat and calls see
+  // no hour at all, only the date, and read the time with clock() (see
+  // BuildSystemArgs.clockTool), so their status block holds all day. A
+  // WorldLink line is one remark about her room with no tool result to wait
+  // for, so it keeps the clock.
+  const worldlink = opts.persona?.surface === 'worldlink';
+  const tailClock = worldlink && usesLocalOllama(config);
   // 261104 SeiLink: where she is, only when she has a room and is not in a
-  // game. With the clock in the tail an auto time of day stays out of the
-  // status block too (the clock stamp carries it; see roomPromptLine).
+  // game. Where the hour is left out or rides the tail, an auto time of day
+  // stays out of the status block too (see roomPromptLine).
   const room = await roomForSurface(characterId, { inGame: opts.inGame });
-  const roomLine = room ? roomPromptLine(room, { includeTime: !tailClock }) : undefined;
+  const roomLine = room ? roomPromptLine(room, { includeTime: worldlink && !tailClock }) : undefined;
   const world: WorldTruth = 'world' in opts ? await opts.world : opts;
   const lang = companionLanguageFor(character, config);
   // T806b (261226): the companion's job and backstory, for typed chat and
@@ -899,7 +910,6 @@ async function prepareChatTurn(
   // does not read the sheet, so a World companion's stays out of the prompt.
   // A WorldLink line is one short remark nobody asked a question for, and it
   // read the same with and without this, so it runs without.
-  const worldlink = opts.persona?.surface === 'worldlink';
   const life = worldlink || lang.adopted ? null : characterLife(character);
   const system = buildSystemBlocks({
     persona: character.persona,
@@ -932,9 +942,7 @@ async function prepareChatTurn(
     // 261020: every chat and voice turn offers web search (chatTools), so the
     // status block carries the search check too.
     searchGuide: true,
-    // 261024: on a call the clock rides after the last cache breakpoint (see
-    // clockNote below), so a minute rollover no longer re-writes the cached
-    // transcript. sei#64: on a local Ollama model too (tailClock above).
+    clockTool: !worldlink,
     clockInTail: tailClock,
     // 261028 facepack pilot: dev flag only (unpackaged + SEI_FACEPACK_DIR).
     faceGuide: facesEnabled(),
@@ -947,10 +955,12 @@ async function prepareChatTurn(
   const windowed = opts.recentCap
     ? history.slice(voiceWindowStart(history, base ?? 0, opts.recentCap, VOICE_WINDOW_STEP))
     : history;
-  const messages = toMessages(windowed, { memorySavedAt });
-  // Voice calls (and sei#64 local Ollama turns) append this after
-  // markLastMessageCached (appendUncachedTail). Every caller appends it.
-  const clockNote = tailClock ? clockTailNote() : '';
+  const messages = toMessages(windowed, { memorySavedAt, dateStamps: !worldlink });
+  // Every caller appends this after markLastMessageCached (appendUncachedTail).
+  // Without the hour, a turn the player's own line does not lead (a greeting,
+  // a quiet-call line) learns here how long ago the two of you last talked.
+  const pause = worldlink || !windowed.length ? '' : pauseText(windowed[windowed.length - 1].ts, Date.now());
+  const clockNote = tailClock ? clockTailNote() : pause ? `[${pause} since the last message]` : '';
   // sei#64: whether quit_game means anything this turn (chatTools).
   const inGameOrJoining = opts.inGame || world.waitingForWorld === true;
   return { character, config, system, messages, punctuation, clockNote, facePalette, room, inGameOrJoining };
@@ -1620,6 +1630,8 @@ async function sendChatMessageImpl(
             `[sei/chat] decorate char=${args.characterId.slice(0, 8)} mode=${r.result?.mode ?? '-'} ops=${r.result?.ops.length ?? 0} rejected=${r.result?.rejected.length ?? 0}`,
           );
           note = r.text;
+        } else if (toolUse.name === CLOCK_TOOL_NAME) {
+          note = clockResult();
         } else if (toolUse.name === 'launch') {
           launchCalled = true;
           const game = String((toolUse.input as { game?: string })?.game ?? 'minecraft');
@@ -1906,7 +1918,7 @@ async function sendLaunchFailedTurnImpl(
   // Any steering thoughts queued for this character ride this turn too, as a
   // second user-side aside (drained so they never persist).
   foldUserNote(messages, renderThoughtNote(drainThoughts(characterId)));
-  // sei#64: the tail clock (local Ollama; '' otherwise, so a no-op on cloud).
+  // The pause since the last message, '' for a short one.
   appendUncachedTail(messages, prep.clockNote);
 
   const llm = await buildLlmProvider();
@@ -1989,7 +2001,7 @@ async function sendFirstMeetingTurnImpl(
     // The transcript is empty, so messages is empty: the drained thought becomes
     // the (only) user message, satisfying Anthropic's "first message is user".
     foldUserNote(messages, renderThoughtNote(drainThoughts(characterId)));
-    // sei#64: the tail clock (local Ollama; '' otherwise, so a no-op on cloud).
+    // The pause since the last message, '' for a short one.
     appendUncachedTail(messages, prep.clockNote);
 
     // Register in the per-character `inflight` slot (like sendVoiceGreetingTurn)
