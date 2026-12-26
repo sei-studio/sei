@@ -22,7 +22,8 @@ vi.mock('electron', () => ({
 }));
 
 import { _setUserDataOverride, setActiveScope } from './paths';
-import { saveApiKey, loadApiKey, hasApiKey, clearApiKey } from './apiKeyStore';
+import { saveApiKey, loadApiKey, hasApiKey, clearApiKey, apiKeyProvider } from './apiKeyStore';
+import { updateConfig } from './configStore';
 
 let tmp: string;
 
@@ -52,5 +53,44 @@ describe('clearApiKey (W10)', () => {
     expect(await hasApiKey()).toBe(false);
     await expect(clearApiKey()).resolves.toBeUndefined();
     expect(await hasApiKey()).toBe(false);
+  });
+});
+
+// T823: an OpenAI key left behind by a quit during the check was later sent
+// to Anthropic, because the slot did not say whose key it held.
+describe('a key stays with its provider', () => {
+  const use = (provider: string) => updateConfig((c) => ({ ...c, provider: provider as never }));
+
+  it('is there for its own provider only', async () => {
+    await use('anthropic');
+    await saveApiKey('sk-openai', 'openai');
+    expect(await apiKeyProvider()).toBe('openai');
+    expect(await hasApiKey()).toBe(false);
+    await expect(loadApiKey()).rejects.toThrow(/LOCAL_NO_API_KEY/);
+    expect(await hasApiKey('openai')).toBe(true);
+    await use('openai');
+    expect(await hasApiKey()).toBe(true);
+    expect(await loadApiKey()).toBe('sk-openai');
+  });
+
+  it('one saved by an older version (no owner) works as before, whatever the provider', async () => {
+    await saveApiKey('sk-openai', 'openai');
+    await saveApiKey('sk-old'); // the older version's write: the owner on disk is not its owner
+    await use('gemini');
+    expect(await apiKeyProvider()).toBeNull();
+    expect(await hasApiKey()).toBe(true);
+    expect(await loadApiKey()).toBe('sk-old');
+  });
+
+  it('an owner record never outlives its key', async () => {
+    const { paths } = await import('./paths');
+    const { writeFile } = await import('node:fs/promises');
+    await saveApiKey('sk-openai', 'openai');
+    // An older version writes only the key file.
+    await writeFile(paths.apiKeyPath(), Buffer.from('sk-new'));
+    expect(await apiKeyProvider()).toBeNull();
+    expect(await loadApiKey('anthropic')).toBe('sk-new');
+    await clearApiKey();
+    expect(await apiKeyProvider()).toBeNull();
   });
 });

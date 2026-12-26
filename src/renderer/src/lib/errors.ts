@@ -16,6 +16,7 @@ import type { ErrorClass } from '@shared/errorClasses';
 import { t } from './i18n';
 import { MC_RANGE_VARS } from './mcVersions';
 import { PROVIDER_REGION_COPY, PROVIDER_REGION_FALLBACK_NAME, providerFromRegionMessage } from '@shared/providerRegion';
+import { OWN_KEY_COPY, ownKeyFailureOf, ownKeyLine, type OwnKeyReason } from '@shared/ownKeyFailure';
 import { BYOK_QUOTA_COPY, byokQuotaKindFromMessage, byokQuotaLine } from '@shared/byokQuota';
 import { errorMessageOf, stripIpcWrapper } from '@shared/ipcError';
 
@@ -33,7 +34,8 @@ export const ERROR_COPY: Record<ErrorClass, string> = {
   // later on the same world), so lead with it.
   BOT_START_TIMEOUT: "Couldn't finish joining your world in time. Press Launch to try again.",
   LAN_NOT_OPEN: "We can't see an open LAN world. In Minecraft, press Esc, choose Open to LAN, then click Start LAN World.",
-  INVALID_API_KEY: "Your Anthropic API key was rejected. Open Settings → re-run onboarding to paste a fresh key.",
+  // T823: any provider, named by errorCopyText from the tagged message.
+  INVALID_API_KEY: OWN_KEY_COPY.refused,
   LOCAL_NO_API_KEY: "Playtime is set to My keys, but no key is saved yet. Add one in Playtime to play together.",
   RATE_LIMITED: "Anthropic is throttling requests. Wait a minute and try again.",
   NETWORK_OFFLINE: "No internet connection. Reconnect and try again.",
@@ -160,7 +162,22 @@ export function errorCopyText(
     return tr(PROVIDER_REGION_COPY, { provider: name === PROVIDER_REGION_FALLBACK_NAME ? tr(name) : name });
   }
   if (cls === 'BYOK_QUOTA') return byokQuotaLine(tr, byokQuotaKindFromMessage(message));
+  if (cls === 'INVALID_API_KEY') return ownKeyLine(tr, 'refused', ownKeyFailureOf(message ?? '')?.kind ?? '');
   return tr(ERROR_COPY[cls] ?? ERROR_COPY.BOT_CRASH, MC_RANGE_VARS);
+}
+
+/**
+ * T823: the own-key reason behind a failed launch or a session that stopped,
+ * or null when going back to Sei would not help. The panels show "Switch to
+ * Sei" for these.
+ */
+export function ownKeyErrorReason(cls: ErrorClass): OwnKeyReason | null {
+  if (cls === 'LOCAL_NO_API_KEY') return 'no_key';
+  if (cls === 'BYOK_QUOTA') return 'no_credit';
+  if (cls === 'INVALID_API_KEY') return 'refused';
+  if (cls === 'PROVIDER_REGION_UNSUPPORTED') return 'region';
+  if (cls === 'OLLAMA_NOT_RUNNING' || cls === 'OLLAMA_MODEL_MISSING' || cls === 'OLLAMA_MODEL_NO_TOOLS') return 'ollama';
+  return null;
 }
 
 /**
@@ -313,7 +330,7 @@ export function classifyRendererError(err: unknown): { class: ErrorClass; copy: 
     return { class: 'KEYCHAIN_LOCKED', copy: t(ERROR_COPY.KEYCHAIN_LOCKED) };
   }
   if (/invalid.*api.*key|401|unauthorized|x-api-key/i.test(lower)) {
-    return { class: 'INVALID_API_KEY', copy: t(ERROR_COPY.INVALID_API_KEY) };
+    return { class: 'INVALID_API_KEY', copy: errorCopyText('INVALID_API_KEY') };
   }
   if (/429|rate.?limit|throttl/i.test(lower)) {
     return { class: 'RATE_LIMITED', copy: t(ERROR_COPY.RATE_LIMITED) };

@@ -52,6 +52,7 @@
  * provider body's code / status fields (bot/brain/llm/modelRefusal.js), then
  * from the wording.
  */
+import { stripOwnKeyTag } from '../shared/ownKeyFailure';
 import { isModelUnavailableError } from '../bot/brain/llm/modelRefusal.js';
 
 export type SurfaceErrorClass =
@@ -122,7 +123,8 @@ function collectMessages(err: unknown): string {
     if (e.message != null) parts.push(String(e.message));
     cur = e.cause;
   }
-  return parts.join(' | ').toLowerCase();
+  // T823: the renderer's tag is not the provider's words; the class must not change with it.
+  return stripOwnKeyTag(parts.join(' | ')).toLowerCase();
 }
 
 /**

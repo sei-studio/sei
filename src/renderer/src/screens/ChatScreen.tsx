@@ -33,7 +33,7 @@ import { useT, uiLanguage, uiLocale } from '../lib/i18n';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { resolvedScheme } from '../lib/theme';
 import { useDataStore } from '../lib/stores/useDataStore';
-import { NO_KEY_ROW_PREFIX, useChatStore } from '../lib/stores/useChatStore';
+import { ownKeyRowReason, useChatStore } from '../lib/stores/useChatStore';
 import { useChessStore, isChessOpen, isChessReplayOpen } from '../lib/stores/useChessStore';
 import { useVoiceStore } from '../lib/stores/useVoiceStore';
 import { useBackseatStore, backseatCapture } from '../lib/stores/useBackseatStore';
@@ -999,12 +999,13 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
               </div>
             ) : null;
 
-            // T822: no key saved on My keys: one tap back to Sei, on the newest
-            // row only (an older one has been answered since).
+            // T822, T823: My keys cannot answer: one tap back to Sei, on the
+            // newest row only (an older one has been answered since).
+            const ownKeyReason = i === arr.length - 1 ? ownKeyRowReason(m.id) : null;
             const backOffer =
-              i === arr.length - 1 && m.id.startsWith(NO_KEY_ROW_PREFIX) ? (
+              ownKeyReason ? (
                 <div className={styles.rowOffer} data-testid="back-to-sei">
-                  <BackToSeiOffer surface="chat" lineClassName={styles.rowOfferLine} />
+                  <BackToSeiOffer surface="chat" reason={ownKeyReason} lineClassName={styles.rowOfferLine} />
                 </div>
               ) : null;
 

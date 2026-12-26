@@ -20,6 +20,8 @@ export interface FlatRender {
   settle: () => Promise<void>;
   /** Props of the first element of this component type, or null. */
   find: <P>(type: React.FunctionComponent<P>) => P | null;
+  /** Props of every element of this component type, in order. */
+  findAll: <P>(type: React.FunctionComponent<P>) => P[];
   unmount: () => void;
 }
 
@@ -100,6 +102,18 @@ export function flatRender(component: () => React.ReactNode): FlatRender {
         return walk((node.props as { children?: unknown }).children);
       };
       return walk(tree) as never;
+    },
+    findAll: (type) => {
+      const hits: unknown[] = [];
+      const walk = (node: unknown): void => {
+        if (Array.isArray(node)) node.forEach(walk);
+        else if (React.isValidElement(node)) {
+          if (node.type === type) hits.push(node.props);
+          else walk((node.props as { children?: unknown }).children);
+        }
+      };
+      walk(tree);
+      return hits as never;
     },
     unmount: () => {
       for (const s of slots) s.cleanup?.();

@@ -51,7 +51,7 @@ const SHOTS = {
   // T822: pressing the switch with no key saved (then: a refused key, a key
   // that works, a provider that needs none, from the ChatGPT plan).
   'mykeys-setup': 'setup=cloud&tab=mykeys&nokey=1',
-  'mykeys-setup-refused': 'setup=cloud&tab=mykeys&nokey=1&refuse=1',
+  'mykeys-setup-refused': 'setup=cloud&tab=mykeys&nokey=1&refuse=rejected',
   'mykeys-setup-saved': 'setup=cloud&tab=mykeys&nokey=1',
   'mykeys-setup-ollama': 'setup=cloud&tab=mykeys&nokey=1',
   'mykeys-setup-chatgpt': 'setup=chatgpt&tab=mykeys&nokey=1',

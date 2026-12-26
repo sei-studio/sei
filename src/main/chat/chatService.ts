@@ -1856,6 +1856,9 @@ async function sendChatMessageImpl(
         captureSurfaceError('chat', surfaceErrorClass(err), args.characterId);
       } catch { /* analytics is never load-bearing */ }
     })();
+    // T823: out of Sei playtime (an own key's 402 arrives as BYOK_QUOTA). Typed,
+    // so the chat line says that and not "try again in a moment".
+    if (classifyUsageLimit(err) === 'depleted') throw new Error('CLOUD_CREDITS_DEPLETED', { cause: err });
     throw err;
   } finally {
     // Only clear the map if we're still the current turn (a superseding send

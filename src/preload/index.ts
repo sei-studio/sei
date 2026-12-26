@@ -160,8 +160,9 @@ const api: RendererApi = {
   getConfig: () => ipcRenderer.invoke(IpcChannel.config.get),
   configProfileState: () => ipcRenderer.invoke(IpcChannel.config.profileState),
   saveConfig: (c) => ipcRenderer.invoke(IpcChannel.config.save, c),
-  saveApiKey: (plaintext) => ipcRenderer.invoke(IpcChannel.config.saveApiKey, plaintext),
+  saveApiKey: (plaintext, provider) => ipcRenderer.invoke(IpcChannel.config.saveApiKey, plaintext, provider),
   hasApiKey: () => ipcRenderer.invoke(IpcChannel.config.hasApiKey),
+  apiKeyProvider: () => ipcRenderer.invoke(IpcChannel.config.apiKeyProvider),
 
   // Product analytics (260707) — track is fire-and-forget (send, not invoke).
   track: (event, props) => ipcRenderer.send(IpcChannel.analytics.track, { event, props }),
@@ -755,6 +756,7 @@ const api: RendererApi = {
     return () => ipcRenderer.off(IpcChannel.chatgpt.statusChanged, handler);
   },
   llmListModels: (provider: string) => ipcRenderer.invoke(IpcChannel.llm.listModels, { provider }),
+  llmCheckKey: (provider: string, key?: string) => ipcRenderer.invoke(IpcChannel.llm.checkKey, { provider, key }),
   llmTest: (provider: string, model: string) =>
     ipcRenderer.invoke(IpcChannel.llm.test, { provider, model }),
   getLlmCapability: () => ipcRenderer.invoke(IpcChannel.llm.capabilityGet),

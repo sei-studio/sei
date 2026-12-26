@@ -1,9 +1,9 @@
 /**
  * 261220 (T727): an own key out of quota / credits. Every turn fails the same
- * way, so the line ("Your Gemini key is out of quota or credits. ...") lands
- * once per window per character, never on every failed turn; on a live call
+ * way, so the line ("Your Gemini key is out of quota or credits. ...") stands
+ * once per character under the newest message (T823); on a live call
  * it is the call's status line instead of a "Reconnecting…" retry loop; a
- * backseat notice push goes through the same gate.
+ * backseat notice push is the same line.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { ChatMessage } from '@shared/ipc';
@@ -57,30 +57,6 @@ describe('own-key quota line (T727)', { timeout: 30_000 }, () => {
     expect(chatFailureLine(GEMINI_QUOTA)).not.toMatch(/—/);
   });
 
-  it('shows once per window per character, not on every failed turn', async () => {
-    const store = await loadStore();
-    await store.getState().send('c1', 'hello?');
-    expect(companionTexts(store.getState().messages.c1)).toEqual([GEMINI_LINE]);
-    expect(store.getState().awaiting.c1).toBe(false);
-
-    // Two more failed turns a few minutes later: no new line, indicator cleared.
-    now += 3 * 60_000;
-    await store.getState().send('c1', 'you there?');
-    now += 3 * 60_000;
-    await store.getState().send('c1', 'hello??');
-    expect(companionTexts(store.getState().messages.c1)).toEqual([GEMINI_LINE]);
-    expect(store.getState().awaiting.c1).toBe(false);
-
-    // Another character gets its own line.
-    await store.getState().send('c2', 'hi');
-    expect(companionTexts(store.getState().messages.c2)).toEqual([GEMINI_LINE]);
-
-    // After the window it is shown again.
-    now += 10 * 60_000;
-    await store.getState().send('c1', 'still broken?');
-    expect(companionTexts(store.getState().messages.c1)).toEqual([GEMINI_LINE, GEMINI_LINE]);
-  });
-
   it('on a live call: becomes the call status line, no retry loop', async () => {
     const { registerVoiceHooks } = await import('../voice/voiceBridge');
     const onTurnFailed = vi.fn(() => true);
@@ -104,7 +80,7 @@ describe('own-key quota line (T727)', { timeout: 30_000 }, () => {
     expect(companionTexts(store.getState().messages.c1)).toEqual([GEMINI_LINE]);
   });
 
-  it('a backseat notice push is translated and goes through the same gate', async () => {
+  it('a backseat notice push is translated, and is the same standing line', async () => {
     const store = await loadStore();
     const notice = (id: string): ChatMessage => ({
       id,
@@ -118,23 +94,11 @@ describe('own-key quota line (T727)', { timeout: 30_000 }, () => {
     expect(companionTexts(store.getState().messages.c1)).toEqual([
       'Your OpenAI key is out of quota or credits. Check your OpenAI plan and billing, or switch to Sei in Playtime.',
     ]);
-    // A chat turn right after, on the same provider, adds nothing more.
+    // A chat turn right after moves it under the new message.
     (window as unknown as { sei: { chatSend: unknown } }).sei.chatSend = vi.fn(async () => {
       throw ipcError('Error: BYOK_QUOTA[openai]: x');
     });
     await store.getState().send('c1', 'hi');
     expect(companionTexts(store.getState().messages.c1)).toHaveLength(1);
-  });
-});
-
-describe('claimByokQuotaNotice', () => {
-  it('claims once per window per key, and resets', async () => {
-    const { claimByokQuotaNotice, resetByokQuotaNotices, BYOK_QUOTA_NOTICE_WINDOW_MS } = await import('../byokQuotaNotice');
-    expect(claimByokQuotaNotice('a', 0)).toBe(true);
-    expect(claimByokQuotaNotice('a', BYOK_QUOTA_NOTICE_WINDOW_MS - 1)).toBe(false);
-    expect(claimByokQuotaNotice('b', 1)).toBe(true);
-    expect(claimByokQuotaNotice('a', BYOK_QUOTA_NOTICE_WINDOW_MS)).toBe(true);
-    resetByokQuotaNotices();
-    expect(claimByokQuotaNotice('a', BYOK_QUOTA_NOTICE_WINDOW_MS + 1)).toBe(true);
   });
 });

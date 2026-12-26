@@ -1659,6 +1659,12 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             if (!directorSendFailed.delete(speakerId)) break;
             if (attempt >= TURN_RETRY_DELAYS_MS.length) {
               replyClock.failed(mySeq);
+              // T823: the retries ran out, so say it instead of going quiet.
+              // Gone at her next line.
+              if (mySeq === directorSeq && get().status === 'live' && !get().callNotice) {
+                callNoticeUntilSpoken = t('Something went wrong. Try again.');
+                set({ callNotice: callNoticeUntilSpoken });
+              }
               break;
             }
             if (mySeq !== directorSeq || get().status !== 'live' || !get().participants.includes(speakerId)) break;

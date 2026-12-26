@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   dictations: [] as Array<{ stop: ReturnType<typeof vi.fn> }>,
+  mic: null as Record<string, (...a: unknown[]) => void> | null,
 }));
 
 /** Any method, any depth: the dictation surface the store pokes. */
@@ -42,6 +43,7 @@ vi.mock('../voice/dictation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../voice/dictation')>()),
   // The mic opens ~300ms into the boot; the returned session owns it.
   createDictation: async (opts: { onMicReady?: () => void }) => {
+    h.mic = opts as never;
     await new Promise((r) => setTimeout(r, 300));
     opts.onMicReady?.();
     await new Promise((r) => setTimeout(r, 50));
@@ -120,5 +122,31 @@ describe('call notice cleared by her next line (T730)', { timeout: 30_000 }, () 
     bridge.notifyCallNotice('x', 'quota');
     bridge.notifyCompanionText('x', 'hello', ctx);
     expect(useVoiceStore.getState().callNotice).toBe('quota');
+  });
+});
+
+describe('a turn that keeps failing (T823)', { timeout: 30_000 }, () => {
+  it('says so once the retries run out, until her next line', async () => {
+    const send = vi.fn(async () => {
+      throw new Error("Error invoking remote method 'chat:send': Error: fetch failed");
+    });
+    (window as unknown as { sei: Record<string, unknown> }).sei.chatSend = send;
+    const { useVoiceStore } = await import('./useVoiceStore');
+    const { notifyCompanionText } = await import('../voice/voiceBridge');
+    const dial = useVoiceStore.getState().startCall('x');
+    await vi.advanceTimersByTimeAsync(900);
+    notifyCompanionText('x', 'oh hey, you called.', {} as never);
+    await vi.advanceTimersByTimeAsync(5000);
+    await dial;
+    h.mic!.onUtterance('what should we build next then', undefined as never);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(send).toHaveBeenCalled();
+    expect(useVoiceStore.getState()).toMatchObject({ status: 'live', reconnecting: true, callNotice: '' });
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(send).toHaveBeenCalledTimes(4);
+    expect(useVoiceStore.getState()).toMatchObject({ reconnecting: false, callNotice: 'Something went wrong. Try again.' });
+    notifyCompanionText('x', 'sorry, back now', {} as never);
+    expect(useVoiceStore.getState().callNotice).toBe('');
+    useVoiceStore.getState().endCall('user_hangup');
   });
 });

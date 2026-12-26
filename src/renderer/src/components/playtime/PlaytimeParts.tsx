@@ -6,10 +6,10 @@
  */
 import React, { useEffect, useState } from 'react';
 import { PROVIDER_REGION_COPY, PROVIDER_REGION_FALLBACK_NAME, PROVIDER_REGION_TOKEN, regionProviderLabel } from '@shared/providerRegion';
-import { BYOK_QUOTA_TOKEN, byokQuotaLine } from '@shared/byokQuota';
+import { BYOK_QUOTA_TOKEN, byokQuotaLine, byokQuotaProviderName } from '@shared/byokQuota';
 import { MODEL_NOT_FOUND_TEST_COPY, MODEL_NOT_FOUND_TOKEN } from '@shared/modelUnavailable';
 import { formatTokens, formatUsd, type UsageDayPoint } from '@shared/llmUsage';
-import type { LlmListModelsResult } from '@shared/ipc';
+import type { LlmListModelsResult, OwnKeyVerdict } from '@shared/ipc';
 import { sei } from '../../lib/ipcClient';
 import { uiLocale, useT } from '../../lib/i18n';
 import type { Provider } from '../ProviderSelect';
@@ -123,6 +123,36 @@ export function SpendChart(props: { days: UsageDayPoint[] }): React.ReactElement
       </div>
     </div>
   );
+}
+
+/**
+ * Why a key was not taken (T823), one line. `running`: what keeps answering
+ * ('Sei' or 'ChatGPT', never translated); null when changing the key on My
+ * keys, where the saved one stays.
+ */
+export function keyNotTakenText(
+  verdict: Exclude<OwnKeyVerdict, 'ok'>,
+  provider: Provider,
+  running: string | null,
+  t: Translate,
+): string {
+  if (verdict === 'region') return llmErrorText(PROVIDER_REGION_TOKEN, provider, t);
+  const p = { provider: byokQuotaProviderName(provider) ?? regionProviderLabel(provider), name: running ?? '' };
+  if (verdict === 'rejected') {
+    return running
+      ? t("{provider} refused the key, so you're still on {name}. Check it and try again.", p)
+      : t('{provider} refused the key, so it was not saved. Check it and try again.', { provider: p.provider });
+  }
+  if (verdict === 'no_credit') {
+    return running
+      ? t("Your {provider} key has no credit, so you're still on {name}. Add credit and try again.", p)
+      : t('This {provider} key has no credit, so it was not saved. Add credit and try again.', { provider: p.provider });
+  }
+  return running
+    ? t("Couldn't check the key with {provider}, so you're still on {name}. Check your connection and try again.", p)
+    : t("Couldn't check the key with {provider}, so it was not saved. Check your connection and try again.", {
+        provider: p.provider,
+      });
 }
 
 /** Human line for a typed llm error token (moved from Settings, 261110). */

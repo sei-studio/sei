@@ -418,6 +418,30 @@ describe('daily play limit (daily_dollar 429)', () => {
     expect(onTerminalError).not.toHaveBeenCalled()
   })
 
+  // T823: a refused own key left her standing in the world mute.
+  it('BYOK: a key refused twice in a row halts with the provider named; one refusal does not', async () => {
+    const run = async (script) => {
+      const { adapter } = makeAdapter()
+      const onTerminalError = vi.fn()
+      const config = makeConfig()
+      config.llm.provider = 'openai'
+      const orch = createOrchestrator({
+        adapter, config, reenqueue: () => {}, onTerminalError, _anthropicOverride: makeProvider(script),
+      })
+      for (const _ of script) await Promise.resolve(orch.handleDispatch('sei:chat_received', chat('hi'))).catch(() => {})
+      return onTerminalError
+    }
+    const refused = () => {
+      throw new Error('openai API 401: {"error":{"message":"Incorrect API key provided","code":"invalid_api_key"}}')
+    }
+    const stopped = await run([refused, refused])
+    expect(stopped).toHaveBeenCalledTimes(1)
+    expect(stopped.mock.calls[0][0]).toMatchObject({ error: 'INVALID_API_KEY', message: expect.stringMatching(/^OWN_KEY_FAILED\[openai:refused\]/) })
+    const fine = { text: 'fine', toolUses: [] }
+    // Ends on a good answer: the script repeats its last entry.
+    expect(await run([refused, fine, refused, fine])).not.toHaveBeenCalled()
+  })
+
   it('cloud mode: a 402 is the Sei wall, never BYOK_QUOTA', async () => {
     const { adapter } = makeAdapter()
     const onTerminalError = vi.fn()

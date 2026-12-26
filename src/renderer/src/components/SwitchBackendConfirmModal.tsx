@@ -11,7 +11,8 @@
  * the renewal note for a paying subscriber leaving the cloud).
  *
  * Renders through ModalShell; reversible action → primary CTA (not destructive).
- * Esc / scrim-click cancel are suppressed while the switch is in flight.
+ * Esc / scrim-click cancel are suppressed while the switch is in flight, but
+ * not while the player's key is still being checked (T823).
  */
 import React, { useEffect, useState } from 'react';
 import { useT } from '../lib/i18n';
@@ -30,6 +31,8 @@ export interface SwitchBackendConfirmModalProps {
    * ChatGPT plan", so the copy talks about the ChatGPT plan, not an API key.
    */
   via?: 'chatgpt';
+  /** The key is being checked: nothing has switched yet, so Cancel still works. */
+  checking?: boolean;
   onCancel: () => void;
   onConfirm: () => Promise<void>;
 }
@@ -80,6 +83,7 @@ export function useSwitchNotes(direction: 'cloud-proxy' | 'local', via?: 'chatgp
 export function SwitchBackendConfirmModal({
   direction,
   via,
+  checking = false,
   onCancel,
   onConfirm,
 }: SwitchBackendConfirmModalProps): React.ReactElement {
@@ -96,6 +100,7 @@ export function SwitchBackendConfirmModal({
     }
   };
 
+  const locked = submitting && !checking;
   const toCloud = direction === 'cloud-proxy';
   const toChatgpt = !toCloud && via === 'chatgpt';
   // 261110 (Playtime tabs): one short heads-up line, no paragraph. A paying
@@ -112,7 +117,9 @@ export function SwitchBackendConfirmModal({
       ? t('Your companions will think with ChatGPT.')
       : t('Your companions will think with your own key or model.');
   const ctaLabel = submitting
-    ? t('Switching…')
+    ? checking
+      ? t('Checking…')
+      : t('Switching…')
     : toCloud
       ? t('Switch to Sei')
       : toChatgpt
@@ -123,8 +130,8 @@ export function SwitchBackendConfirmModal({
     <ModalShell
       title={title}
       onClose={onCancel}
-      escClose={!submitting}
-      scrimClose={!submitting}
+      escClose={!locked}
+      scrimClose={!locked}
     >
       <p className={styles.body}>{line}</p>
       {notes.map((note) => (
@@ -133,7 +140,7 @@ export function SwitchBackendConfirmModal({
         </p>
       ))}
       <ModalFooter>
-        <Button kind="quiet" size="md" onClick={onCancel} disabled={submitting}>
+        <Button kind="quiet" size="md" onClick={onCancel} disabled={locked}>
           {t('Cancel')}
         </Button>
         <Button kind="primary" size="md" onClick={handleConfirm} disabled={submitting}>

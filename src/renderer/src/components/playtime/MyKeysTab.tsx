@@ -12,7 +12,7 @@
  * per-model price table (shared/llmUsage.ts). A model with no price shows
  * tokens instead. The alert only warns (one line), it never blocks.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { UserConfig } from '@shared/characterSchema';
 import { DEFAULT_MODELS } from '@shared/llmCatalog';
 import {
@@ -26,13 +26,14 @@ import {
 } from '@shared/llmUsage';
 import { sei } from '../../lib/ipcClient';
 import { useT } from '../../lib/i18n';
+import { checkOwnKey, mayGoAnyway } from '../../lib/ownKeySwitch';
 import { useUsageStore } from '../../lib/stores/useUsageStore';
 import { Button } from '../Button';
 import { ProviderSelect, type Provider } from '../ProviderSelect';
 import { TextField } from '../TextField';
 import { Toggle } from '../Toggle';
 import { MyKeysSetup, type MyKeysSetupProps } from './MyKeysSetup';
-import { ModelSelect, Row, SpendChart } from './PlaytimeParts';
+import { ModelSelect, Row, SpendChart, keyNotTakenText } from './PlaytimeParts';
 import { VoicePanel } from './VoicePanel';
 import styles from '../../screens/PlaytimeScreen.module.css';
 
@@ -78,7 +79,8 @@ export function MyKeysTab({ active, cfg, persist, signedIn, onSwitch, setup }: M
   );
 }
 
-function BrainSection({
+/** Exported for its test. */
+export function BrainSection({
   cfg,
   persist,
 }: {
@@ -92,6 +94,17 @@ function BrainSection({
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
+  // T823: a new key is checked before it replaces the saved one. Cancel, a
+  // provider change or leaving drops the check, and its answer with it.
+  const [checking, setChecking] = useState(false);
+  const [anyway, setAnyway] = useState(false);
+  const attempt = useRef(0);
+  const dropCheck = (): void => {
+    attempt.current += 1;
+    setChecking(false);
+    setAnyway(false);
+  };
+  useEffect(() => () => void (attempt.current += 1), []);
   const keyless = provider === 'ollama';
 
   useEffect(() => {
@@ -128,6 +141,7 @@ function BrainSection({
   // Settings rule since ui-A1). Ollama needs no key.
   const onChangeProvider = async (next: Provider): Promise<void> => {
     if (next === provider || next === 'chatgpt') return;
+    dropCheck();
     const ok = await persist((c) => ({ ...c, provider: next, provider_config: c.provider_config ?? {} }));
     if (!ok) return;
     try {
@@ -141,14 +155,29 @@ function BrainSection({
     setError(null);
   };
 
-  const onSaveKey = async (): Promise<void> => {
+  const onSaveKey = async (unchecked = false): Promise<void> => {
+    if (checking) return;
     const trimmed = draft.trim();
+    setAnyway(false);
     if (!trimmed) {
       setError(t('API key cannot be empty.'));
       return;
     }
+    if (!unchecked) {
+      const mine = ++attempt.current;
+      setChecking(true);
+      setError(null);
+      const verdict = await checkOwnKey(provider, trimmed);
+      if (mine !== attempt.current) return;
+      setChecking(false);
+      if (verdict !== 'ok') {
+        setError(keyNotTakenText(verdict, provider, null, t));
+        setAnyway(mayGoAnyway(verdict));
+        return;
+      }
+    }
     try {
-      await sei.saveApiKey(trimmed);
+      await sei.saveApiKey(trimmed, provider);
       setHasKey(await sei.hasApiKey());
       setDraft('');
       setEditing(false);
@@ -172,20 +201,29 @@ function BrainSection({
             <span className={styles.editor}>
               <TextField
                 value={draft}
-                onChange={setDraft}
+                onChange={(v) => {
+                  setDraft(v);
+                  setAnyway(false);
+                }}
                 type="password"
                 placeholder="sk-…"
                 autoFocus
                 onEnter={() => void onSaveKey()}
                 aria-label={t('API key')}
               />
-              <Button kind="primary" size="sm" onClick={() => void onSaveKey()}>
-                {t('Save')}
+              <Button kind="primary" size="sm" disabled={checking} onClick={() => void onSaveKey()}>
+                {checking ? t('Checking…') : t('Save')}
               </Button>
+              {anyway ? (
+                <Button kind="quiet" size="sm" onClick={() => void onSaveKey(true)}>
+                  {t('Save anyway')}
+                </Button>
+              ) : null}
               <Button
                 kind="quiet"
                 size="sm"
                 onClick={() => {
+                  dropCheck();
                   setDraft('');
                   setEditing(false);
                   setError(null);

@@ -23,11 +23,13 @@ import { loadConfig } from '../configStore';
 import { buildLocalProviderFor, resolveLocalModel } from './index';
 import { isProviderRegionRefusal } from '../../bot/brain/llm/regionRefusal.js';
 import { PROVIDER_REGION_TOKEN } from '../../shared/providerRegion';
-import { isByokQuotaError } from '../../bot/brain/llm/quotaRefusal.js';
+import { byokQuotaVerdict, isByokQuotaError } from '../../bot/brain/llm/quotaRefusal.js';
 import { BYOK_QUOTA_TOKEN } from '../../shared/byokQuota';
 import { isRetiredModel } from '../../bot/brain/llm/modelRetirement.js';
 import { MODEL_NOT_FOUND_CODE } from '../../bot/brain/llm/modelRefusal.js';
 import { MODEL_NOT_FOUND_TOKEN } from '../../shared/modelUnavailable';
+import { isKeyRefusedError } from '../../bot/brain/llm/keyRefusal.js';
+import { surfaceErrorClass } from '../surfaceErrorClass';
 import type { LlmCallParams } from './types';
 import { ollamaModelVision } from './ollamaCapabilities';
 import { applyAnthropicModelDefaults } from '../../bot/brain/llm/anthropicModelDefaults.js';
@@ -44,7 +46,10 @@ export interface ListModelsResult {
   models: ListedModel[];
   error?: string;
 }
-export type TestResult = { ok: true; latencyMs: number } | { ok: false; error: string };
+export type TestResult =
+  | { ok: true; latencyMs: number }
+  /** `soft`: a quota answer that may be a per-minute limit (Gemini words both the same). */
+  | { ok: false; error: string; soft?: true };
 
 export function typedError(err: unknown): string {
   const e = err as { name?: string; message?: string; code?: unknown };
@@ -63,6 +68,12 @@ export function typedError(err: unknown): string {
   // (tagged by the BYOK wrapper in ./index.ts).
   if (e?.code === MODEL_NOT_FOUND_CODE) return MODEL_NOT_FOUND_TOKEN;
   if (e?.name === 'AbortError' || /abort/i.test(msg)) return 'timeout';
+  // T823: a bad key can come back as a 400 (Gemini, xAI), and the SDK's
+  // "Connection error." / "Request timed out." carry no status at all.
+  if (isKeyRefusedError(err)) return 'unauthorized';
+  const cls = surfaceErrorClass(err);
+  if (cls === 'timeout') return 'timeout';
+  if (cls === 'network' || cls === 'connection_refused' || cls === 'tls') return 'network';
   const status = /\b(\d{3})\b/.exec(msg)?.[1];
   if (status === '401' || status === '403') return 'unauthorized';
   if (status) return `http_${status}`;
@@ -101,7 +112,13 @@ async function providerBaseUrl(provider: ProviderKind): Promise<string | undefin
   }
 }
 
-export async function listProviderModels(provider: ProviderKind): Promise<ListModelsResult> {
+/** The key to ask with: one the player just typed, else the saved one. */
+async function keyFor(provider: ProviderKind, typedKey?: string): Promise<string | null> {
+  if (typedKey) return typedKey;
+  return (await hasApiKey(provider)) ? await loadApiKey(provider) : null;
+}
+
+export async function listProviderModels(provider: ProviderKind, typedKey?: string): Promise<ListModelsResult> {
   try {
     let ids: string[] = [];
     if (provider === 'chatgpt') {
@@ -122,8 +139,8 @@ export async function listProviderModels(provider: ProviderKind): Promise<ListMo
       const models = await Promise.all(ids.map(async (id) => ({ id, vision: await ollamaModelVision(base, id) })));
       return { models };
     } else if (provider === 'gemini') {
-      if (!(await hasApiKey())) return { models: [], error: 'no_api_key' };
-      const key = await loadApiKey();
+      const key = await keyFor(provider, typedKey);
+      if (!key) return { models: [], error: 'no_api_key' };
       const data = (await fetchJson(
         `https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key=${encodeURIComponent(key)}`,
         {},
@@ -135,8 +152,8 @@ export async function listProviderModels(provider: ProviderKind): Promise<ListMo
         // users (gemini-2.5-flash, -flash-lite, -pro answer 404); hide them.
         .filter((id) => Boolean(id) && !isRetiredModel('gemini', id));
     } else if (provider === 'anthropic') {
-      if (!(await hasApiKey())) return { models: [], error: 'no_api_key' };
-      const key = await loadApiKey();
+      const key = await keyFor(provider, typedKey);
+      if (!key) return { models: [], error: 'no_api_key' };
       const data = (await fetchJson('https://api.anthropic.com/v1/models?limit=100', {
         'x-api-key': key,
         'anthropic-version': '2023-06-01',
@@ -144,8 +161,8 @@ export async function listProviderModels(provider: ProviderKind): Promise<ListMo
       ids = (data?.data ?? []).map((m) => m?.id ?? '').filter(Boolean);
     } else {
       // The OpenAI-compatible family.
-      if (!(await hasApiKey())) return { models: [], error: 'no_api_key' };
-      const key = await loadApiKey();
+      const key = await keyFor(provider, typedKey);
+      if (!key) return { models: [], error: 'no_api_key' };
       const base = await providerBaseUrl(provider);
       if (!base) return { models: [], error: 'unknown' };
       const data = (await fetchJson(`${base}/models`, { authorization: `Bearer ${key}` })) as {
@@ -177,14 +194,15 @@ export function testCallParams(provider: ProviderKind): LlmCallParams {
   return { maxTokens: 1, messages: [{ role: 'user', content: 'hi' }], timeoutMs: LIST_TIMEOUT_MS };
 }
 
-export async function testProvider(provider: ProviderKind, model: string): Promise<TestResult> {
+export async function testProvider(provider: ProviderKind, model: string, typedKey?: string): Promise<TestResult> {
   try {
     if (provider === 'anthropic') {
       // Direct 1-token probe with the BYOK key (maxRetries 0 so a bad key
       // answers fast). The chat path proper still rides buildChatSdk.
-      if (!(await hasApiKey())) return { ok: false, error: 'no_api_key' };
+      const apiKey = await keyFor(provider, typedKey);
+      if (!apiKey) return { ok: false, error: 'no_api_key' };
       const { default: AnthropicSdk } = await import('@anthropic-ai/sdk');
-      const client = new AnthropicSdk({ apiKey: await loadApiKey(), maxRetries: 0 });
+      const client = new AnthropicSdk({ apiKey, maxRetries: 0 });
       const t0 = Date.now();
       // Same request rules as every surface (Haiku 5: thinking disabled), so
       // the 1-token probe tests what the app will actually send.
@@ -197,13 +215,15 @@ export async function testProvider(provider: ProviderKind, model: string): Promi
       return { ok: true, latencyMs: Date.now() - t0 };
     }
     const cfg = await loadConfig();
-    const p = await buildLocalProviderFor(provider, model || resolveLocalModel(cfg, provider));
+    const p = await buildLocalProviderFor(provider, model || resolveLocalModel(cfg, provider), typedKey);
     const t0 = Date.now();
     await p.call(testCallParams(provider));
     return { ok: true, latencyMs: Date.now() - t0 };
   } catch (err) {
     const msg = String((err as Error)?.message ?? err ?? '');
     if (msg.includes('LOCAL_NO_API_KEY')) return { ok: false, error: 'no_api_key' };
-    return { ok: false, error: typedError(err) };
+    // Tagged as BYOK_QUOTA by the wrapper: the provider's own answer is the cause.
+    const soft = byokQuotaVerdict((err as { cause?: unknown })?.cause ?? err, provider) === 'soft';
+    return { ok: false, error: typedError(err), ...(soft ? { soft: true as const } : {}) };
   }
 }

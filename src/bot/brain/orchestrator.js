@@ -13,6 +13,7 @@ import { createLlmProvider } from './llm/index.js'
 import { applyLlmSwitch } from '../llmInit.js'
 import { TERMINAL_CHATGPT_CODES } from './llm/responsesWire.js'
 import { isProviderRegionRefusal, providerRegionError, PROVIDER_REGION_CODE } from './llm/regionRefusal.js'
+import { isKeyRefusedError, keyRefusedMessage, KEY_REFUSED_CODE, KEY_REFUSED_LIMIT } from './llm/keyRefusal.js'
 import { byokQuotaVerdict, byokQuotaError, BYOK_QUOTA_CODE } from './llm/quotaRefusal.js'
 import { VISION_MESSAGES_PATH } from './anthropicClient.js'
 import { createTokenBucket } from './rateLimiter.js'
@@ -1093,6 +1094,8 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   // 'error' that onTerminalError emits — this is just defense in depth in
   // case the bot survives long enough to see more events first.
   let _halted = false
+  // T823: refused-key answers in a row (own key only).
+  let _keyRefusals = 0
   // 260513-wkd: _anthropicOverride is a verify-harness seam. The harness
   // (scripts/verify-260513-wkd.mjs) needs to drive a scripted sequence of
   // Haiku responses without hitting the real API. Production callers leave
@@ -6273,6 +6276,23 @@ function maybeWarnByteCap(loop, warned) {
           }
           return
         }
+        // T823: the player's own key is refused. It stays refused until they
+        // change it, and she only stood there mute: stop with the reason.
+        if (!config.anthropic?.cloudMode && !proxyWall && llmKind !== 'chatgpt' && llmKind !== 'ollama' && isKeyRefusedError(err)) {
+          _keyRefusals += 1
+          if (_keyRefusals >= KEY_REFUSED_LIMIT) {
+            _halted = true
+            logger.warn?.(`[sei/orch] ${llmKind} refused the API key (stopping the session)`)
+            if (typeof onTerminalError === 'function') {
+              try {
+                onTerminalError({ error: KEY_REFUSED_CODE, message: keyRefusedMessage(llmKind) })
+              } catch (cbErr) {
+                logger.warn?.(`[sei/orch] onTerminalError callback threw: ${cbErr && cbErr.message}`)
+              }
+            }
+            return
+          }
+        }
         // 261227 (T820): Ollama has its own accounts. Its 402 (a cloud model
         // over that account's plan) is not the Sei wall below, and a local
         // model can be picked instead, so the session stays.
@@ -6368,6 +6388,7 @@ function maybeWarnByteCap(loop, warned) {
         // Rate-limited; bail.
         return
       }
+      _keyRefusals = 0
       // 261019 (pass 19): she died while this turn was being written. Its
       // lines and actions were planned by the body that died, so none of it
       // runs; the death turn speaks for her.
