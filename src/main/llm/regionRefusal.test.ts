@@ -71,6 +71,8 @@ describe('typedError (llm:test / llm:list-models token)', () => {
 
   it('auth failures keep reading as unauthorized', () => {
     expect(typedError(new Error('openai API 401: invalid_api_key'))).toBe('unauthorized');
-    expect(typedError(new Error('list 403: Forbidden'))).toBe('unauthorized');
+    expect(typedError(new Error('gemini API 403: {"error":{"message":"Your API key was reported as leaked."}}'))).toBe('unauthorized');
+    // T823: a bare 403 is as often a firewall or a model the key may not use.
+    expect(typedError(new Error('list 403: Forbidden'))).toBe('http_403');
   });
 });

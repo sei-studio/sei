@@ -33,7 +33,7 @@ import { useT, uiLanguage, uiLocale } from '../lib/i18n';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { resolvedScheme } from '../lib/theme';
 import { useDataStore } from '../lib/stores/useDataStore';
-import { ownKeyRowReason, useChatStore } from '../lib/stores/useChatStore';
+import { isAppRow, ownKeyRowReason, useChatStore } from '../lib/stores/useChatStore';
 import { useChessStore, isChessOpen, isChessReplayOpen } from '../lib/stores/useChessStore';
 import { useVoiceStore } from '../lib/stores/useVoiceStore';
 import { useBackseatStore, backseatCapture } from '../lib/stores/useBackseatStore';
@@ -556,16 +556,18 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
       >
         <CopyIcon size={15} />
       </button>
-      <button
-        type="button"
-        className={styles.rowActionBtn}
-        onClick={() => onReply(m)}
-        aria-label={t('Reply')}
-        data-tip={t('Reply')}
-        data-tip-edge="right"
-      >
-        <ReplyIcon size={15} />
-      </button>
+      {isAppRow(m) ? null : (
+        <button
+          type="button"
+          className={styles.rowActionBtn}
+          onClick={() => onReply(m)}
+          aria-label={t('Reply')}
+          data-tip={t('Reply')}
+          data-tip-edge="right"
+        >
+          <ReplyIcon size={15} />
+        </button>
+      )}
     </div>
   );
 

@@ -62,7 +62,11 @@ const LASTING: Array<[string, string, RegExp]> = [
   ['no credit', 'BYOK_QUOTA[openai]: Your API key is out of quota or credits.', /^Your OpenAI key is out of quota or credits\./],
   ['refused key', 'OWN_KEY_FAILED[openai:refused]: openai API 401: {"error":{}}', /^OpenAI refused your key\./],
   ['model missing', 'MODEL_NOT_FOUND[gemini]: The model picked in Playtime is not available.', /^The model picked in Playtime isn't available\./],
+  ['a web page in between', 'OWN_KEY_FAILED[openai:web_page]: openai API 403: <html>', /^A web page answered instead of OpenAI\./],
   ['not found', 'OWN_KEY_FAILED[openrouter:not_found]: openrouter API 404: {}', /^OpenRouter can't answer with the model picked in Playtime\./],
+  // Chat on an own Anthropic key always runs the companion model, so picking another one changes nothing.
+  ['model not allowed, Anthropic', 'OWN_KEY_FAILED[anthropic:not_found]: 403 {}', /^Your Anthropic key can't use Claude Haiku 5\.5, the model chat runs on\. Allow it in your Anthropic console, or switch to Sei in Playtime\.$/],
+  ['model missing, Anthropic', 'MODEL_NOT_FOUND[anthropic]: The model picked in Playtime is not available.', /^Your Anthropic key can't use Claude Haiku 5\.5/],
   ['Ollama is off', 'OLLAMA_UNREACHABLE: http://localhost:11434', /can't reach Ollama/],
 ];
 
@@ -82,6 +86,23 @@ describe('failures that do not clear by themselves', { timeout: 30_000 }, () => 
       expect(rows(s).filter((m) => m.role === 'user').map((m) => m.text)).toEqual(['hello?', 'you there?', 'hello??']);
     });
   }
+
+  it('the Haiku name in the Anthropic line is the model chat runs on', async () => {
+    const { COMPANION_MODEL } = await import('@shared/llmCatalog');
+    expect(COMPANION_MODEL).toBe('claude-haiku-5-5');
+  });
+
+  it('our own rows cannot be replied to, so their text never reaches the model as her words', async () => {
+    const { isAppRow } = await import('./useChatStore');
+    const s = await loadStore();
+    for (const message of ['BYOK_QUOTA[openai]: x', 'fetch failed', 'CLOUD_CREDITS_DEPLETED']) {
+      fail = () => ipcError(message);
+      expect(isAppRow(await say(s, 'hi'))).toBe(true);
+    }
+    fail = () => null;
+    expect(isAppRow(await say(s, 'hi'))).toBe(false);
+    expect(isAppRow(rows(s).find((m) => m.role === 'user')!)).toBe(false);
+  });
 
   it('a new reason replaces the old line, and a reply after the fix is untouched', async () => {
     const s = await loadStore();
@@ -120,7 +141,8 @@ describe('failures that do not clear by themselves', { timeout: 30_000 }, () => 
     for (const [, message, line] of LASTING) {
       fail = () => ipcError(message);
       await say(s, 'hello?');
-      expect(onCallNotice.mock.lastCall).toEqual(['c1', expect.stringMatching(line)]);
+      // Gone again once she speaks: the key works.
+      expect(onCallNotice.mock.lastCall).toEqual(['c1', expect.stringMatching(line), { untilSpoken: true }]);
     }
     expect(onTurnFailed).not.toHaveBeenCalled();
   });
@@ -179,6 +201,11 @@ describe('failures that clear by themselves', { timeout: 30_000 }, () => {
     const second = await say(s, 'hello?');
     expect(second.text).toMatch(/^Mistral keeps refusing these messages\./);
     expect(offersSei(second)).toBe(true);
+    fail = () => ipcError('OWN_KEY_FAILED[anthropic:bad_request]: x');
+    await say(s, 'hello?', 'c2');
+    expect((await say(s, 'hello?', 'c2')).text).toBe(
+      'Anthropic keeps refusing these messages. Try again later, or switch to Sei in Playtime.',
+    );
   });
 });
 

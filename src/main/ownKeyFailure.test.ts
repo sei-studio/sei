@@ -22,10 +22,26 @@ const { ownKeyFailureOf } = await import('../shared/ownKeyFailure');
 
 const params = { maxTokens: 50, system: 'sys', messages: [{ role: 'user' as const, content: 'hi' }] };
 const reply = (status: number, body: unknown) => async (): Promise<Response> =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  typeof body === 'string'
+    ? new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8' } })
+    : new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const thrown = async (p: Promise<unknown>): Promise<unknown> => p.then(() => null, (e: unknown) => e);
 
-type Kind = 'openai' | 'grok' | 'openrouter' | 'gemini' | 'anthropic';
+type Kind = 'openai' | 'grok' | 'openrouter' | 'gemini' | 'anthropic' | 'qwen' | 'fireworks' | 'groq';
+/** Bodies vendors document for one cause each; shared by the chat and key-check tables. */
+const CLOUDFLARE = '<!DOCTYPE html><html><head><title>Attention Required! | Cloudflare</title></head><body>Sorry, you have been blocked</body></html>';
+const LOGIN_PAGE = '<html><head><title>Hotel Wi-Fi</title></head><body>Sign in to continue</body></html>';
+const GEMINI_MINUTE = { error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'You exceeded your current quota, please check your plan and billing details. Quota exceeded for metric: generate_content_free_tier_requests, limit: 10' } };
+const XAI_SPENT = { code: 'Some resource has been exhausted', error: 'Your team 5f1 has either used all available credits or reached its monthly spending limit. To continue making API requests, please purchase more credits or raise your spending limit.' };
+const XAI_NEW_TEAM = { code: 'The caller does not have permission to execute the specified operation', error: "Your newly created team doesn't have any credits or licenses yet. You can purchase those on https://console.x.ai." };
+const OPENAI_BILLING = { error: { message: 'Your account is not active, please check your billing details on our website.', type: 'billing_not_active', code: 'billing_not_active' } };
+const QWEN_ARREARS = { error: { code: 'Arrearage', message: 'Access denied, please make sure your account is in good standing.' } };
+const QWEN_FREE_TIER = { error: { code: 'AllocationQuota.FreeTierOnly', message: "The free tier of the model has been exhausted. If you wish to continue access the model on a paid basis, please disable the 'use free tier only' mode." } };
+const FIREWORKS_SUSPENDED = { error: { message: 'Account me-1 is suspended, possibly due to reaching the monthly spending limit or failure to pay past invoices.' } };
+const ANTHROPIC_DISABLED = { type: 'error', error: { type: 'invalid_request_error', message: 'This organization has been disabled.' } };
+const ANTHROPIC_MODEL = { type: 'error', error: { type: 'permission_error', message: 'Your API key does not have permission to use the specified resource.' } };
+const GROQ_BLOCKED = { error: { message: 'The model `x` is blocked at the project level. Please have a project admin enable this model.', type: 'permissions_error', code: 'model_permission_blocked_project' } };
+const OR_MODERATION = { error: { message: 'x requires moderation', metadata: { reasons: ['x'], flagged_input: 'my invalid api key' } } };
 function provider(kind: Kind, status: number, body: unknown): LlmProvider {
   const fetchImpl = reply(status, body) as unknown as typeof fetch;
   if (kind === 'gemini') return createGeminiProvider({ apiKey: 'k', model: 'm', fetchImpl });
@@ -53,12 +69,38 @@ describe('own-key failures carry their reason', () => {
     ['openai', 500, { error: { message: 'boom' } }, 'server_error', 'server_error'],
     ['openai', 402, { error: { message: 'Insufficient Balance' } }, 'no_credit', 'byok_quota'],
     ['openai', 404, { error: { message: 'no such model', code: 'model_not_found' } }, 'model', 'model_not_found'],
+    // A per-minute limit in billing words: not an empty account.
+    ['gemini', 429, GEMINI_MINUTE, 'rate_limited', 'rate_limited'],
+    // Keys that pass the check and cannot answer: the real cause, at once.
+    ['grok', 429, XAI_SPENT, 'no_credit', 'byok_quota'],
+    ['grok', 403, XAI_NEW_TEAM, 'no_credit', 'byok_quota'],
+    ['openai', 429, OPENAI_BILLING, 'no_credit', 'byok_quota'],
+    ['openrouter', 403, { error: { message: 'Key limit exceeded (total limit). Manage it using https://openrouter.ai/settings/keys', code: 403 } }, 'no_credit', 'byok_quota'],
+    ['qwen', 400, QWEN_ARREARS, 'no_credit', 'byok_quota'],
+    ['fireworks', 412, FIREWORKS_SUSPENDED, 'no_credit', 'byok_quota'],
+    ['anthropic', 402, { type: 'error', error: { type: 'billing_error', message: 'There is an issue with your billing.' } }, 'no_credit', 'byok_quota'],
+    ['anthropic', 400, ANTHROPIC_DISABLED, 'refused', 'bad_request'],
+    ['gemini', 403, { error: { code: 403, message: 'Your API key was reported as leaked. Please use another API key.', status: 'PERMISSION_DENIED' } }, 'refused', 'auth'],
+    ['gemini', 403, { error: { code: 403, message: "Permission denied: Consumer 'api_key:AIza' has been suspended.", status: 'PERMISSION_DENIED' } }, 'refused', 'auth'],
+    ['openai', 200, LOGIN_PAGE, 'web_page', 'bad_response'],
+    ['gemini', 200, LOGIN_PAGE, 'web_page', 'bad_response'],
+    ['openai', 403, CLOUDFLARE, 'web_page', 'auth'],
+    // The model, not the key.
+    ['anthropic', 403, ANTHROPIC_MODEL, 'not_found', 'auth'],
+    ['groq', 403, GROQ_BLOCKED, 'not_found', 'auth'],
+    ['qwen', 403, QWEN_FREE_TIER, 'not_found', 'auth'],
+    ['openai', 401, { error: { message: 'key not allowed to access model. This key can only access models=[a]', type: 'key_model_access_denied', code: '401' } }, 'not_found', 'auth'],
   ])('%s %i', async (kind, status, body, reason, cls) => {
     const before = surfaceErrorClass(await thrown(provider(kind, status, body).call(params)));
     const err = await thrown(withProviderRefusals(kind, provider(kind, status, body)).call(params));
     expect(ownKeyFailureOf(`Error invoking remote method 'chat:send': ${String(err)}`)?.reason ?? null).toBe(reason);
     expect(surfaceErrorClass(err)).toBe(cls);
-    if (reason !== 'no_credit' && reason !== 'model') expect(before).toBe(cls);
+    if (reason !== 'no_credit' && reason !== 'model' && body !== GEMINI_MINUTE) expect(before).toBe(cls);
+  });
+
+  it('a login page does not pass for an empty reply on a streamed (call) turn', async () => {
+    const p = withProviderRefusals('openai', provider('openai', 200, LOGIN_PAGE));
+    expect(ownKeyFailureOf(await thrown(p.call({ ...params, onTextDelta: () => undefined })))?.reason).toBe('web_page');
   });
 
   it('a connection failure, a cancel and a cloud answer carry none', async () => {
@@ -136,6 +178,47 @@ describe('the key check', () => {
   ])('lets them switch: %s', async (_name, set) => {
     await set();
     expect(await checkOwnKey('openai', 'k')).toBe('ok');
+  });
+
+  // The review's working keys (T823): in, or a way in ("Switch anyway"), never a dead end.
+  const listed = reply(200, { data: [{ id: 'm' }], models: [] });
+  it.each<[string, Kind, () => Promise<Response>, () => Promise<Response>, string]>([
+    ['Groq: the default model is blocked for the project', 'groq', reply(403, GROQ_BLOCKED), listed, 'ok'],
+    ['xAI: no access to the default model', 'grok', reply(403, { error: 'The API key does not have access to this model.' }), listed, 'ok'],
+    ["Qwen: the default model's free quota is used up", 'qwen', reply(403, QWEN_FREE_TIER), listed, 'ok'],
+    ['Qwen: no access to the default model', 'qwen', reply(403, { error: { code: 'Model.AccessDenied', message: 'Model access denied.' } }), listed, 'ok'],
+    ['Anthropic: no Haiku', 'anthropic', reply(403, ANTHROPIC_MODEL), listed, 'ok'],
+    ['OpenRouter: moderation', 'openrouter', reply(403, OR_MODERATION), listed, 'ok'],
+    ['a gateway that answers 401 for the model', 'openai', reply(401, { error: { message: 'key not allowed to access model' } }), listed, 'ok'],
+    ['a 401 although the list works', 'openai', reply(401, { message: 'Unauthorized' }), listed, 'ok'],
+    ['a firewall page for the chat only', 'openai', reply(403, CLOUDFLARE), listed, 'ok'],
+    ['a firewall page for everything', 'openai', reply(403, CLOUDFLARE), reply(403, CLOUDFLARE), 'unreachable'],
+    ['a login page for everything', 'openai', reply(200, LOGIN_PAGE), reply(200, LOGIN_PAGE), 'unreachable'],
+    ['an Anthropic login page', 'anthropic', reply(200, LOGIN_PAGE), reply(200, LOGIN_PAGE), 'unreachable'],
+    ['a 401 page', 'openai', reply(401, LOGIN_PAGE), reply(401, LOGIN_PAGE), 'maybe_rejected'],
+    ['403 for the model and for the list', 'grok', reply(403, { error: 'no access' }), reply(403, { error: 'no access' }), 'unreachable'],
+  ])('a working key is never a dead end: %s', async (_name, kind, c, l, verdict) => {
+    chat = c;
+    list = l;
+    expect(await checkOwnKey(kind, 'k')).toBe(verdict);
+  });
+
+  it.each<[string, Kind, () => Promise<Response>, string]>([
+    ['OpenAI', 'openai', reply(401, { error: { message: 'Incorrect API key provided' } }), 'rejected'],
+    ['Mistral-style', 'openai', reply(401, { message: 'Unauthorized' }), 'rejected'],
+    ['Anthropic', 'anthropic', reply(401, { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } }), 'rejected'],
+    ['Gemini, leaked', 'gemini', reply(403, { error: { code: 403, message: 'Your API key was reported as leaked. Please use another API key.', status: 'PERMISSION_DENIED' } }), 'rejected'],
+    ['xAI, a team without credits', 'grok', reply(403, XAI_NEW_TEAM), 'no_credit'],
+    ['xAI, credits used up', 'grok', reply(429, XAI_SPENT), 'no_credit'],
+    ['OpenAI, billing off', 'openai', reply(429, OPENAI_BILLING), 'no_credit'],
+  ])('a dead key still stops: %s', async (_name, kind, answer, verdict) => {
+    chat = list = answer;
+    expect(await checkOwnKey(kind, 'k')).toBe(verdict);
+  });
+
+  it('OpenRouter lists for anyone, so a refused key stays refused there', async () => {
+    chat = reply(401, { error: { message: 'User not found.', code: 401 } });
+    expect(await checkOwnKey('openrouter', 'k')).toBe('rejected');
   });
 
   it('Gemini says "quota" for a per-minute limit too: only an empty or used-up key is no credit', async () => {

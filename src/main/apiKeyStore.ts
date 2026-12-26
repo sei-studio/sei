@@ -84,11 +84,14 @@ export async function clearApiKey(): Promise<void> {
   await unlink(ownerPath()).catch(() => undefined);
 }
 
+/** Whether any key is saved, whoever it belongs to: a player who saved one chose their own keys. */
+async function anyKeySaved(): Promise<boolean> {
+  return access(paths.apiKeyPath()).then(() => true, () => false);
+}
+
 /** Whether a key is saved that `provider` (default: the one in use) may be sent. */
 export async function hasApiKey(provider?: string): Promise<boolean> {
-  try { await access(paths.apiKeyPath()); }
-  catch { return false; }
-  return !(await isOthersKey(provider));
+  return (await anyKeySaved()) && !(await isOthersKey(provider));
 }
 
 /**
@@ -225,7 +228,7 @@ export async function applyCloudDefaultForSignIn(): Promise<void> {
   const scope = getActiveScope();
   const cfg = await loadConfig();
   if (cfg.ai_backend_kind_source === 'user') return; // explicit choice — keep it
-  if ((cfg.ai_backend_kind ?? 'local') === 'local' && (await hasApiKey())) return; // legacy BYOK
+  if ((cfg.ai_backend_kind ?? 'local') === 'local' && (await anyKeySaved())) return; // legacy BYOK
   if (cfg.ai_backend_kind === 'cloud-proxy') return; // already there — no write
   await writeCloudDefault(scope);
 }
@@ -281,6 +284,6 @@ export async function ensureCloudDefaultForSignedIn(preloaded?: UserConfig): Pro
   const cfg = preloaded ?? (await loadConfig());
   if ((cfg.ai_backend_kind ?? 'local') !== 'local') return; // already cloud-proxy
   if (cfg.ai_backend_kind_source === 'user') return; // explicit choice — never override it
-  if (await hasApiKey()) return; // a real BYOK choice — never override it
+  if (await anyKeySaved()) return; // a real BYOK choice — never override it
   await writeCloudDefault(scope);
 }

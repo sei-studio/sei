@@ -23,13 +23,14 @@ import { loadConfig } from '../configStore';
 import { buildLocalProviderFor, resolveLocalModel } from './index';
 import { isProviderRegionRefusal } from '../../bot/brain/llm/regionRefusal.js';
 import { PROVIDER_REGION_TOKEN } from '../../shared/providerRegion';
-import { byokQuotaVerdict, isByokQuotaError } from '../../bot/brain/llm/quotaRefusal.js';
+import { byokQuotaVerdict } from '../../bot/brain/llm/quotaRefusal.js';
 import { BYOK_QUOTA_TOKEN } from '../../shared/byokQuota';
 import { isRetiredModel } from '../../bot/brain/llm/modelRetirement.js';
 import { MODEL_NOT_FOUND_CODE } from '../../bot/brain/llm/modelRefusal.js';
 import { MODEL_NOT_FOUND_TOKEN } from '../../shared/modelUnavailable';
 import { isKeyRefusedError } from '../../bot/brain/llm/keyRefusal.js';
 import { surfaceErrorClass } from '../surfaceErrorClass';
+import { isWebPageAnswer, webPageError } from './webPage';
 import type { LlmCallParams } from './types';
 import { ollamaModelVision } from './ollamaCapabilities';
 import { applyAnthropicModelDefaults } from '../../bot/brain/llm/anthropicModelDefaults.js';
@@ -48,8 +49,8 @@ export interface ListModelsResult {
 }
 export type TestResult =
   | { ok: true; latencyMs: number }
-  /** `soft`: a quota answer that may be a per-minute limit (Gemini words both the same). */
-  | { ok: false; error: string; soft?: true };
+  /** `page`: a web page answered, not the provider's API. */
+  | { ok: false; error: string; page?: true };
 
 export function typedError(err: unknown): string {
   const e = err as { name?: string; message?: string; code?: unknown };
@@ -63,7 +64,9 @@ export function typedError(err: unknown): string {
   if (typeof e?.code === 'string' && e.code.startsWith('CHATGPT_')) return e.code.toLowerCase();
   // 261220 (T727): the key works but is out of quota / credits / billing.
   // Only local keys are tested here, never the Sei cloud.
-  if (isByokQuotaError(err)) return BYOK_QUOTA_TOKEN;
+  // A `soft` answer (Gemini's per-minute limit) is a rate limit (T823).
+  const quota = byokQuotaVerdict(err);
+  if (quota) return quota === 'soft' ? 'http_429' : BYOK_QUOTA_TOKEN;
   // 261221 (T759): the key works, the picked model is missing or retired
   // (tagged by the BYOK wrapper in ./index.ts).
   if (e?.code === MODEL_NOT_FOUND_CODE) return MODEL_NOT_FOUND_TOKEN;
@@ -71,11 +74,13 @@ export function typedError(err: unknown): string {
   // T823: a bad key can come back as a 400 (Gemini, xAI), and the SDK's
   // "Connection error." / "Request timed out." carry no status at all.
   if (isKeyRefusedError(err)) return 'unauthorized';
+  if (isWebPageAnswer(err)) return 'network';
   const cls = surfaceErrorClass(err);
   if (cls === 'timeout') return 'timeout';
   if (cls === 'network' || cls === 'connection_refused' || cls === 'tls') return 'network';
+  // A 403 that is not about the key (a model it may not use, a firewall)
+  // stays 'http_403': the key can still work.
   const status = /\b(\d{3})\b/.exec(msg)?.[1];
-  if (status === '401' || status === '403') return 'unauthorized';
   if (status) return `http_${status}`;
   if (/fetch failed|network|ENOTFOUND|ECONNREFUSED|EAI_AGAIN/i.test(msg)) return 'network';
   return 'unknown';
@@ -211,7 +216,9 @@ export async function testProvider(provider: ProviderKind, model: string, typedK
         max_tokens: 1,
         messages: [{ role: 'user', content: 'hi' }],
       }) as unknown as Anthropic.MessageCreateParamsNonStreaming;
-      await client.messages.create(body, { timeout: LIST_TIMEOUT_MS });
+      const res: unknown = await client.messages.create(body, { timeout: LIST_TIMEOUT_MS });
+      // The SDK hands a non-JSON 200 back as its text.
+      if (typeof res === 'string') throw webPageError();
       return { ok: true, latencyMs: Date.now() - t0 };
     }
     const cfg = await loadConfig();
@@ -222,8 +229,6 @@ export async function testProvider(provider: ProviderKind, model: string, typedK
   } catch (err) {
     const msg = String((err as Error)?.message ?? err ?? '');
     if (msg.includes('LOCAL_NO_API_KEY')) return { ok: false, error: 'no_api_key' };
-    // Tagged as BYOK_QUOTA by the wrapper: the provider's own answer is the cause.
-    const soft = byokQuotaVerdict((err as { cause?: unknown })?.cause ?? err, provider) === 'soft';
-    return { ok: false, error: typedError(err), ...(soft ? { soft: true as const } : {}) };
+    return { ok: false, error: typedError(err), ...(isWebPageAnswer(err) ? { page: true as const } : {}) };
   }
 }

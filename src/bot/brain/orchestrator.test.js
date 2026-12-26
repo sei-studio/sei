@@ -419,27 +419,43 @@ describe('daily play limit (daily_dollar 429)', () => {
   })
 
   // T823: a refused own key left her standing in the world mute.
-  it('BYOK: a key refused twice in a row halts with the provider named; one refusal does not', async () => {
-    const run = async (script) => {
+  it('BYOK: a key refused for a minute with no answer in between halts with the provider named', async () => {
+    let now = 1_000_000
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    const run = async (kind, steps) => {
       const { adapter } = makeAdapter()
       const onTerminalError = vi.fn()
       const config = makeConfig()
-      config.llm.provider = 'openai'
+      config.llm.provider = kind
       const orch = createOrchestrator({
-        adapter, config, reenqueue: () => {}, onTerminalError, _anthropicOverride: makeProvider(script),
+        adapter, config, reenqueue: () => {}, onTerminalError, _anthropicOverride: makeProvider(steps.map(([, step]) => step)),
       })
-      for (const _ of script) await Promise.resolve(orch.handleDispatch('sei:chat_received', chat('hi'))).catch(() => {})
+      for (const [wait] of steps) {
+        now += wait
+        await Promise.resolve(orch.handleDispatch('sei:chat_received', chat('hi'))).catch(() => {})
+      }
       return onTerminalError
     }
-    const refused = () => {
-      throw new Error('openai API 401: {"error":{"message":"Incorrect API key provided","code":"invalid_api_key"}}')
-    }
-    const stopped = await run([refused, refused])
-    expect(stopped).toHaveBeenCalledTimes(1)
-    expect(stopped.mock.calls[0][0]).toMatchObject({ error: 'INVALID_API_KEY', message: expect.stringMatching(/^OWN_KEY_FAILED\[openai:refused\]/) })
+    const failing = (message) => () => { throw new Error(message) }
+    const refused = failing('openai API 401: {"error":{"message":"Incorrect API key provided","code":"invalid_api_key"}}')
+    const noModel = failing('403 {"type":"error","error":{"type":"permission_error","message":"Your API key does not have permission to use the specified resource."}}')
+    const slow = failing('openai API 500: {}')
     const fine = { text: 'fine', toolUses: [] }
-    // Ends on a good answer: the script repeats its last entry.
-    expect(await run([refused, fine, refused, fine])).not.toHaveBeenCalled()
+    try {
+      const stopped = await run('openai', [[0, refused], [20_000, refused], [20_000, slow], [20_000, refused]])
+      expect(stopped).toHaveBeenCalledTimes(1)
+      expect(stopped.mock.calls[0][0]).toMatchObject({ error: 'INVALID_API_KEY', message: expect.stringMatching(/^OWN_KEY_FAILED\[openai:refused\]/) })
+      // A hiccup: any number of refusals within a few seconds.
+      expect(await run('openai', [[0, refused], [500, refused], [500, refused], [500, refused], [500, fine]])).not.toHaveBeenCalled()
+      // She answered in between: the count starts over.
+      expect(await run('openai', [[0, refused], [40_000, refused], [1000, fine], [40_000, refused], [1000, refused], [1000, fine]])).not.toHaveBeenCalled()
+      // Two far apart are not enough either.
+      expect(await run('openai', [[0, refused], [600_000, refused], [1000, fine]])).not.toHaveBeenCalled()
+      // The model is not allowed: not about the key.
+      expect(await run('anthropic', [[0, noModel], [40_000, noModel], [40_000, noModel], [40_000, noModel]])).not.toHaveBeenCalled()
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it('cloud mode: a 402 is the Sei wall, never BYOK_QUOTA', async () => {

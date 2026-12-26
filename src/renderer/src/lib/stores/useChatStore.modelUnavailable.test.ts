@@ -83,7 +83,7 @@ describe('model unavailable line (T759)', { timeout: 30_000 }, () => {
     const store = await loadStore();
     await store.getState().send('c1', 'hello?');
     expect(onTurnFailed).not.toHaveBeenCalled();
-    expect(onCallNotice).toHaveBeenCalledWith('c1', LINE);
+    expect(onCallNotice).toHaveBeenCalledWith('c1', LINE, { untilSpoken: true });
     expect(chatSend).toHaveBeenCalledTimes(1);
   });
 

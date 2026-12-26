@@ -138,7 +138,7 @@ export function keyNotTakenText(
 ): string {
   if (verdict === 'region') return llmErrorText(PROVIDER_REGION_TOKEN, provider, t);
   const p = { provider: byokQuotaProviderName(provider) ?? regionProviderLabel(provider), name: running ?? '' };
-  if (verdict === 'rejected') {
+  if (verdict === 'rejected' || verdict === 'maybe_rejected') {
     return running
       ? t("{provider} refused the key, so you're still on {name}. Check it and try again.", p)
       : t('{provider} refused the key, so it was not saved. Check it and try again.', { provider: p.provider });

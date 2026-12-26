@@ -27,8 +27,9 @@ import {
 } from '../../shared/llmCatalog';
 import type { UserConfig } from '../../shared/characterSchema';
 import { getAiBackendKind, hasApiKey, loadApiKey } from '../apiKeyStore';
-import { isKeyRefusedError } from '../../bot/brain/llm/keyRefusal.js';
+import { isKeyRefusedError, MODERATION_RE } from '../../bot/brain/llm/keyRefusal.js';
 import { tagOwnKeyFailure, type OwnKeyTagReason } from '../../shared/ownKeyFailure';
+import { isWebPageAnswer } from './webPage';
 import { surfaceErrorClass } from '../surfaceErrorClass';
 import { loadConfig } from '../configStore';
 import { createAnthropicProvider } from './anthropic';
@@ -139,7 +140,11 @@ export function withProviderRefusals(kind: ProviderKind, provider: LlmProvider):
         return await call(params);
       } catch (err) {
         if (isProviderRegionRefusal(err)) throw providerRegionError(kind, err);
-        if (quotaApplies && byokQuotaVerdict(err, kind) !== null) throw byokQuotaError(kind, err);
+        // `soft` is Gemini's per-minute limit in billing words: a rate limit
+        // (T823), tagged so its class does not read the word "billing".
+        const quota = quotaApplies ? byokQuotaVerdict(err, kind) : null;
+        if (quota === 'hard') throw byokQuotaError(kind, err);
+        if (quota === 'soft') throw tagOwnKeyFailure(err, kind, 'rate_limited');
         // 261221 (T759): the picked model is missing or retired. Tagged so the
         // renderer says "pick another model" and a call does not retry it.
         // Ollama keeps OLLAMA_MODEL_MISSING; the ChatGPT plan falls back on
@@ -160,10 +165,12 @@ export function withProviderRefusals(kind: ProviderKind, provider: LlmProvider):
  */
 export function ownKeyReason(err: unknown): OwnKeyTagReason | null {
   if (isKeyRefusedError(err)) return 'refused';
+  if (isWebPageAnswer(err)) return 'web_page';
   const cls = surfaceErrorClass(err);
   switch (cls) {
-    // A 403 that is not about the key (a firewall, OpenRouter's moderation).
+    // A 403 that is not about the key: a model it may not use.
     case 'auth':
+      return MODERATION_RE.test(String((err as { message?: unknown })?.message ?? err)) ? 'bad_request' : 'not_found';
     case 'context_length':
     case 'tools_unsupported':
     case 'request_too_large':

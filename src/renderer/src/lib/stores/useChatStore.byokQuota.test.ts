@@ -76,7 +76,7 @@ describe('own-key quota line (T727)', { timeout: 30_000 }, () => {
     expect(onTurnFailed).not.toHaveBeenCalled();
     // The status line is set on every failure (it is one state, not a row).
     expect(onCallNotice).toHaveBeenCalledTimes(2);
-    expect(onCallNotice).toHaveBeenCalledWith('c1', GEMINI_LINE);
+    expect(onCallNotice).toHaveBeenCalledWith('c1', GEMINI_LINE, { untilSpoken: true });
     expect(companionTexts(store.getState().messages.c1)).toEqual([GEMINI_LINE]);
   });
 

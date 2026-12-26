@@ -13,7 +13,7 @@ import { createLlmProvider } from './llm/index.js'
 import { applyLlmSwitch } from '../llmInit.js'
 import { TERMINAL_CHATGPT_CODES } from './llm/responsesWire.js'
 import { isProviderRegionRefusal, providerRegionError, PROVIDER_REGION_CODE } from './llm/regionRefusal.js'
-import { isKeyRefusedError, keyRefusedMessage, KEY_REFUSED_CODE, KEY_REFUSED_LIMIT } from './llm/keyRefusal.js'
+import { isKeyRefusedError, keyRefusedMessage, KEY_REFUSED_CODE, KEY_REFUSED_LIMIT, KEY_REFUSED_SPAN_MS } from './llm/keyRefusal.js'
 import { byokQuotaVerdict, byokQuotaError, BYOK_QUOTA_CODE } from './llm/quotaRefusal.js'
 import { VISION_MESSAGES_PATH } from './anthropicClient.js'
 import { createTokenBucket } from './rateLimiter.js'
@@ -1096,6 +1096,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   let _halted = false
   // T823: refused-key answers in a row (own key only).
   let _keyRefusals = 0
+  let _keyRefusedSince = 0
   // 260513-wkd: _anthropicOverride is a verify-harness seam. The harness
   // (scripts/verify-260513-wkd.mjs) needs to drive a scripted sequence of
   // Haiku responses without hitting the real API. Production callers leave
@@ -6279,8 +6280,9 @@ function maybeWarnByteCap(loop, warned) {
         // T823: the player's own key is refused. It stays refused until they
         // change it, and she only stood there mute: stop with the reason.
         if (!config.anthropic?.cloudMode && !proxyWall && llmKind !== 'chatgpt' && llmKind !== 'ollama' && isKeyRefusedError(err)) {
+          if (_keyRefusals === 0) _keyRefusedSince = Date.now()
           _keyRefusals += 1
-          if (_keyRefusals >= KEY_REFUSED_LIMIT) {
+          if (_keyRefusals >= KEY_REFUSED_LIMIT && Date.now() - _keyRefusedSince >= KEY_REFUSED_SPAN_MS) {
             _halted = true
             logger.warn?.(`[sei/orch] ${llmKind} refused the API key (stopping the session)`)
             if (typeof onTerminalError === 'function') {

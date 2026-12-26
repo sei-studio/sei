@@ -15,10 +15,10 @@ vi.mock('electron', () => ({
   safeStorage: { isEncryptionAvailable: () => false, encryptString: () => Buffer.alloc(0), decryptString: () => '' },
 }));
 
-const sdk = vi.hoisted(() => ({ backend: 'local' as 'local' | 'cloud-proxy' | undefined }));
+const sdk = vi.hoisted(() => ({ backend: 'local' as 'local' | 'cloud-proxy' | undefined, answer: {} as unknown }));
 vi.mock('./chat/sdk', async (orig) => ({
   ...(await orig<typeof import('./chat/sdk')>()),
-  buildChatSdk: async () => ({ client: { messages: { create: async () => ({}) } }, model: 'm', backend: sdk.backend }),
+  buildChatSdk: async () => ({ client: { messages: { create: async () => sdk.answer } }, model: 'm', backend: sdk.backend }),
 }));
 
 const { withProviderRefusals } = await import('./llm/index');
@@ -190,6 +190,14 @@ describe('byok_quota: own-key quota refusals (T727)', () => {
     expect((await createAnthropicProvider('cloud-proxy')).backend).toBe('cloud-proxy');
   });
 
+  it('T823: a login page the SDK hands back as text is a failure, not an empty reply', async () => {
+    sdk.answer = '<html><body>Sign in</body></html>';
+    const err = await errorOf(withProviderRefusals('anthropic', await createAnthropicProvider('local')).call(params));
+    sdk.answer = {};
+    expect(String(err)).toMatch(/OWN_KEY_FAILED\[anthropic:web_page\]/);
+    expect(surfaceErrorClass(err)).toBe('bad_response');
+  });
+
   it('ChatGPT-plan and Ollama answers keep their own handling', async () => {
     const chatgpt = Object.assign(new Error('CHATGPT_USAGE_LIMIT: ChatGPT plan usage limit reached'), { code: 'CHATGPT_USAGE_LIMIT' });
     await expect(withProviderRefusals('chatgpt', failing('chatgpt', chatgpt)).call(params as never)).rejects.toBe(chatgpt);
@@ -197,6 +205,8 @@ describe('byok_quota: own-key quota refusals (T727)', () => {
 
   it('the Playtime key test reads a quota refusal as its own token', () => {
     expect(typedError(new Error(`gemini API 429: ${JSON.stringify(GEMINI_QUOTA)}`))).toBe('byok_quota');
+    // Gemini's per-minute limit in the same words is a rate limit.
+    expect(typedError(new Error('gemini API 429: {"error":{"message":"You exceeded your current quota, please check your plan and billing details."}}'))).toBe('http_429');
     expect(typedError(new Error('openai API 429: {"error":{"message":"Rate limit reached","code":"rate_limit_exceeded"}}'))).toBe('http_429');
   });
 });

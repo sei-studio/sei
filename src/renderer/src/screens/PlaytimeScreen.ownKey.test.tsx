@@ -169,6 +169,7 @@ describe('My keys with no key saved', () => {
   for (const [verdict, line] of [
     ['no_credit', /^Your OpenAI key has no credit, so you're still on Sei\./],
     ['unreachable', /^Couldn't check the key with OpenAI, so you're still on Sei\./],
+    ['maybe_rejected', /^OpenAI refused the key, so you're still on Sei\./],
   ] as const) {
     it(`${verdict}: still on Sei, the line says why, the key is kept and one press tries again`, async () => {
       main.verdict = verdict;

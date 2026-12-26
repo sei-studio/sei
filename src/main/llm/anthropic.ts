@@ -21,6 +21,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { buildChatSdk } from '../chat/sdk';
 import type { LlmBackend, LlmCallParams, LlmProvider, LlmResult, LlmToolUse } from './types';
 import { textOfContent } from './messageMappers';
+import { webPageError } from './webPage';
 import { applyAnthropicModelDefaults } from '../../bot/brain/llm/anthropicModelDefaults.js';
 import { applyPromptBudget, describeBudgetReport } from '../../bot/brain/llm/promptBudget.js';
 
@@ -37,6 +38,8 @@ interface StreamLike extends AsyncIterable<unknown> {
 }
 
 function toResult(res: { content: unknown[]; usage?: unknown; stop_reason?: string | null }): LlmResult {
+  // The SDK hands a non-JSON 200 (a login page) back as its text.
+  if (typeof res === 'string') throw webPageError();
   const content = (res.content ?? []) as Anthropic.Messages.ContentBlock[];
   const toolUses: LlmToolUse[] = [];
   for (const b of content) {
