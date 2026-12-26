@@ -11,7 +11,9 @@
  *
  * 261109: the Suggest-a-game form adds `form: 'suggest_game'` and
  * `game_hint_shown` (did its "already works in Sei" hint show before the
- * send) to both events. Other forms send neither, as before. These two are
+ * send) to both events. 261226: and `backseat_hint_shown`, the row offering
+ * Backseat for a game we do not have; `game_hint_shown` stays known games
+ * only. Other forms send none of these, as before. They are
  * analytics only: proxyClient.feedbackSubmit builds the proxy body itself
  * and never forwards them.
  *
@@ -24,6 +26,7 @@ export interface FeedbackArgs {
   claimReward?: boolean;
   form?: 'suggest_game';
   gameHintShown?: boolean;
+  backseatHintShown?: boolean;
 }
 
 export type FeedbackResult =
@@ -38,7 +41,11 @@ export interface FeedbackDeps {
 export async function submitFeedbackTracked(args: FeedbackArgs, deps: FeedbackDeps): Promise<FeedbackResult> {
   const rewardClaim = args.claimReward === true;
   const formProps: Record<string, string | boolean> = args.form
-    ? { form: args.form, game_hint_shown: args.gameHintShown === true }
+    ? {
+        form: args.form,
+        game_hint_shown: args.gameHintShown === true,
+        backseat_hint_shown: args.backseatHintShown === true,
+      }
     : {};
   let res: FeedbackResult;
   try {

@@ -224,6 +224,18 @@ export function requestGameLaunch(
   });
 }
 
+/**
+ * Start Backseat for a companion with no game named (261226: shared by the
+ * first-moment card and the Suggest-a-game hint). Same gate as every game,
+ * then the share-screen picker the chat header's Backseat button opens, which
+ * owns the Screen Recording step and starts the call.
+ */
+export function launchBackseat(characterId: string): void {
+  requestGameLaunch(characterId, { id: 'backseat', name: t('Screen share') }, () =>
+    useUiStore.getState().openModal({ kind: 'share-screen', characterId }),
+  );
+}
+
 /** Confirm: end the previous game via its normal path, then run the launch. */
 export async function confirmCrossLaunch(
   characterId: string,

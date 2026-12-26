@@ -18,11 +18,10 @@
 import React, { useEffect } from 'react';
 import { useFirstMomentStore } from '../lib/stores/useFirstMomentStore';
 import { firstMomentButtons, type FirstMomentAction } from '../lib/firstMoment';
-import { openGame, requestGameLaunch } from '../lib/gameLaunch';
+import { launchBackseat, openGame, requestGameLaunch } from '../lib/gameLaunch';
 import { startOrOpenCall } from '../lib/callLaunch';
-import { useUiStore } from '../lib/stores/useUiStore';
 import { BackseatIcon, PhoneIcon } from './icons';
-import { t as tNow, useT } from '../lib/i18n';
+import { useT } from '../lib/i18n';
 import styles from './FirstMomentCard.module.css';
 
 /** Same renderer-relative art as the picker tiles (lib/games.ts). */
@@ -34,9 +33,7 @@ const ART: Record<'chess' | 'minecraft', string> = {
 export function runFirstMomentAction(characterId: string, action: FirstMomentAction): void {
   useFirstMomentStore.getState().act(action);
   if (action === 'backseat') {
-    requestGameLaunch(characterId, { id: 'backseat', name: tNow('Screen share') }, () =>
-      useUiStore.getState().openModal({ kind: 'share-screen', characterId }),
-    );
+    launchBackseat(characterId);
   } else if (action === 'chess' || action === 'minecraft') {
     const name = action === 'chess' ? 'Chess' : 'Minecraft';
     requestGameLaunch(characterId, { id: action, name }, () => openGame(characterId, action));

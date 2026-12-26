@@ -2297,6 +2297,8 @@ export const FeedbackSubmitArgsSchema = z.object({
    *  (Suggest a game) whether the "already works in Sei" hint showed. */
   form: z.enum(['suggest_game']).optional(),
   gameHintShown: z.boolean().optional(),
+  /** 261226: same form, whether the Backseat row (a game we do not have) showed. */
+  backseatHintShown: z.boolean().optional(),
 });
 
 /**
@@ -3698,6 +3700,7 @@ export interface RendererApi {
     claimReward?: boolean;
     form?: 'suggest_game';
     gameHintShown?: boolean;
+    backseatHintShown?: boolean;
   }) => Promise<
     | { ok: true; usage_reset: boolean; already_claimed: boolean }
     | { ok: false; code: string; status?: number; reason?: string }

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { FeedbackSubmitArgsSchema } from '../shared/ipc';
 import { submitFeedbackTracked } from './feedbackSubmit';
 
 // 260926: feedback_submitted used to fire on every call. 12 events against 5
@@ -56,6 +57,7 @@ describe('submitFeedbackTracked', () => {
       reward_claim: false,
       form: 'suggest_game',
       game_hint_shown: true,
+      backseat_hint_shown: false,
     });
     const track2 = vi.fn();
     await submitFeedbackTracked(
@@ -69,6 +71,29 @@ describe('submitFeedbackTracked', () => {
       reward_claim: false,
       form: 'suggest_game',
       game_hint_shown: false,
+      backseat_hint_shown: false,
     });
+  });
+
+  // 261226: the Backseat row is its own flag; game_hint_shown stays known games.
+  it('reports the Backseat hint apart from the known-game hint', async () => {
+    const track = vi.fn();
+    const args = FeedbackSubmitArgsSchema.parse({
+      body: 'valheim',
+      form: 'suggest_game',
+      gameHintShown: false,
+      backseatHintShown: true,
+    });
+    await submitFeedbackTracked(args, {
+      submit: async () => ({ ok: true, usage_reset: false, already_claimed: false }),
+      track,
+    });
+    expect(track).toHaveBeenCalledWith('feedback_submitted', {
+      reward_claim: false,
+      form: 'suggest_game',
+      game_hint_shown: false,
+      backseat_hint_shown: true,
+    });
+    expect(JSON.stringify(track.mock.calls)).not.toContain('valheim');
   });
 });

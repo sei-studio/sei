@@ -436,7 +436,15 @@ The design and its measurements are committed at
   `suggest_game_hint_shown {game}` once per game per form,
   `suggest_game_hint_clicked {game, has_query}`, and `feedback_submitted` /
   `feedback_failed` from this form carry `form: 'suggest_game'` and
-  `game_hint_shown`. New names a player types belong in the catalog's
+  `game_hint_shown`. **A game we do not have (261226, T803)** gets the same
+  row from 3 non-space characters on: "Backseat works with any game on your
+  screen" + "Share your screen", which closes the picker and runs
+  `launchBackseat` (gameLaunch.ts: the cross-launch gate, then the share-screen
+  picker). A known game wins; nothing shows while she is already watching; a
+  model without vision gets the reason and a disabled button (not counted as
+  shown). Same events with `game: 'backseat_any'`, and the submit events carry
+  `backseat_hint_shown` on its own, so `game_hint_shown` still means a known
+  game. New names a player types belong in the catalog's
   `aliases`, never in a phrase list.
 - **THERE IS ONE CONVERSATION, NOT TWO (260804).** While a companion is sharing,
   `dispatchUserTurn` routes the player's utterance to `capture.sendUserTick`
