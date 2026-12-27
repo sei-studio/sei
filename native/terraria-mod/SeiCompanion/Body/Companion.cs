@@ -63,6 +63,8 @@ namespace SeiCompanion.Body
 		private int _followFails;
 		private Point _followTarget;
 		private readonly PlayerGround _playerGround = new();
+		/// <summary>She had her starting tools in this world (kept in the world file).</summary>
+		public bool Kitted;
 		private bool _fightHadLegs;
 
 		public Companion(Session session, string name, Appearance look, string ownerName, Bag bag)

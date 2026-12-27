@@ -118,6 +118,45 @@ internal static class Program
 		c.Walker.Excuse();
 	}
 
+	/// <summary>120 ticks of work on G (a tree: reach 3, stand within 2), from S. `each` as in Walks. want: Arrived = done, Failed = she gave up; never from out of reach.</summary>
+	private static void Works(string name, Func<int, int, Companion, bool> each, Walker.St want, int mostWalking, params string[] rows)
+	{
+		var raw = new Grid(rows);
+		var (sx, sy) = raw.Find('S');
+		var (gx, gy) = raw.Find('G');
+		var g = new Grid(rows.Select(r => r.Replace('S', '.').Replace('G', '.')).ToArray());
+		WorldTiles.Instance.Map = g;
+		var c = new Companion { Trace = new List<string>() };
+		c.Npc.position = new Microsoft.Xna.Framework.Vector2(sx * 16, (sy + 1) * 16 - c.Npc.height);
+		bool Reach(int x, int y) => Math.Abs(x - gx) <= 3 && Math.Abs(y - gy) <= 3;
+		var spot = new WorkSpot();
+		spot.Set(c, Reach, (x, y) => Math.Abs(x - gx) <= 2 && Math.Abs(y - gy) <= 1, (x, y) => Math.Abs(x - gx) + Math.Abs(y - gy));
+		var st = Walker.St.Running;
+		int done = 0, away = 0, walked = 0;
+		bool fought = false;
+		for (int t = 0; t < 60 * 60 && done < 120 && st != Walker.St.Failed; t++)
+		{
+			c.Npc.Sense(g);
+			bool fight = each?.Invoke(t, done, c) == true;
+			if (fought && !fight) FightOver(c);
+			fought = fight;
+			if (!fight)
+			{
+				st = spot.Tick(c);
+				if (st == Walker.St.Running && done > 0) walked++;
+				if (st == Walker.St.Arrived) { done++; if (!Reach(Motor.FeetX(c.Npc), Motor.FeetY(c.Npc))) away++; }
+			}
+			if (c.Motor.Active)
+			{
+				c.Motor.Tick(c.Npc, out _, out bool stuck);
+				if (stuck) c.Walker.NoteStuck();
+			}
+			else if (!fight) Motor.Brake(c.Npc);
+			c.Npc.Move(g, c.Motor.DropTicks > 0);
+		}
+		Check(name, away == 0 && walked <= mostWalking && (want == Walker.St.Failed ? st == want : done >= 120), $"{done} ticks of work, {away} of them from out of reach, {walked} walking back, {st}");
+	}
+
 	private static void Rules()
 	{
 		// Engages(aggressive, tiles to her, tiles to the player, she is trailing them); GoesAfter(aggressive, she sees it, ticks out of reach)
@@ -197,8 +236,37 @@ internal static class Program
 		Walks("a wall is still a wall", null, false, wall, wall, wall, wall, wall, wall, wall, ".S" + wide(".", 18) + "##" + wide(".", 8) + "G" + wide(".", 29), wide("#", 60));
 	}
 
+	private static void Working()
+	{
+		string wide(string s, int n) => string.Concat(Enumerable.Repeat(s, n));
+		string air = wide(".", 60);
+		string[] flat = { air, air, air, air, air, air, ".S" + wide(".", 25) + "G" + wide(".", 32), wide("#", 60) };
+		// A fight: from the 40th tick of work she is driven `dir` for `n` ticks.
+		Func<int, int, Companion, bool> Driven(float dir, int n)
+		{
+			int from = -1;
+			return (t, done, c) =>
+			{
+				if (from < 0 && done == 40) from = t;
+				if (from < 0 || t >= from + n) return false;
+				c.Motor.Stop();
+				c.Motor.Steer(c.Npc, dir);
+				return true;
+			};
+		}
+		Works("work in peace: no walking once she is there", null, Walker.St.Arrived, 0, flat);
+		Works("a fight took her ten tiles off: she walks back first", Driven(-100f, 70), Walker.St.Arrived, 300, flat);
+		Works("the same, off to the other side", Driven(100f, 70), Walker.St.Arrived, 300, flat);
+		Works("a nudge that leaves her in reach: she works on", Driven(100f, 6), Walker.St.Arrived, 0, flat);
+		Works("driven down a step of four: she climbs back", Driven(-100f, 70), Walker.St.Arrived, 600,
+			air, air, air, air, air, air, wide(".", 24) + "SG" + wide(".", 34), wide(".", 20) + wide("#", 40), wide(".", 20) + wide("#", 40), wide(".", 20) + wide("#", 40), wide(".", 20) + wide("#", 40), wide("#", 60));
+		Works("driven into a hole she cannot leave: she stops", Driven(-100f, 90), Walker.St.Failed, 60 * 60,
+			new[] { air, air, air, air, air, air, wide(".", 24) + "SG" + wide(".", 34) }.Concat(Enumerable.Repeat(wide("#", 14) + wide(".", 6) + wide("#", 40), 9)).Append(wide("#", 60)).ToArray());
+	}
+
 	private static int Main()
 	{
+		Working();
 		Rules();
 		Walking();
 		Case("flat walk", true,

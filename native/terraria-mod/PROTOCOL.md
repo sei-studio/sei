@@ -26,7 +26,7 @@ Every request is answered by `{t:"result", id, ok, detail, ...}`.
 |---|---|---|
 | `ping` | | answered at once |
 | `spawn` | `name`, `appearance?`, `owner?`, `characterId?` | result carries `{name, npc, x, y, hp, maxHp, role}`; on failure `error` is `NO_WORLD`, `NOT_HOST`, `NAME_TAKEN` or `NO_SLOT` |
-| `despawn` | | her bag and what she wears are kept in the world file, under `characterId` when she has one (a rename keeps them) and under her name otherwise. With nothing kept (new in this world, or gone with an empty bag before it was saved) she starts with a new player's copper shortsword, pickaxe and axe |
+| `despawn` | | her bag and what she wears are kept in the world file, under `characterId` when she has one (a rename keeps them) and under her name otherwise. The first time a character is in a world she gets a new player's copper shortsword, pickaxe and axe, each only if she has nothing of that kind. Once per character and world, remembered in the world file: tools the player takes stay taken, and the verbs say which one she lacks |
 | `observe` | | result carries `obs` (below) |
 | `say` | `text` | a chat line as `<Name> text` |
 | `pause` | `paused` | freezes the body (reflexes too) |
@@ -84,7 +84,8 @@ than 25 tiles (what a player survives), and she picks nothing up through a wall.
 The reflexes run without a verb: she fights by her stance (standing where her
 weapon reaches the enemy and it does not touch her; on "defensive" she does not
 go after one behind a wall, and after 4 s she lets one be that she cannot get
-to; what is on her she fights however far the player is), drinks a healing
+to; what is on her she fights however far the player is; no hit through a wall,
+as for a player), drinks a healing
 potion below 40% health (60 s cooldown) and backs away from a close enemy
 below 25% when she has none. Her health comes back by itself at the rate of a
 player with the same maximum: slowly, from 5 s after the last hit, faster the

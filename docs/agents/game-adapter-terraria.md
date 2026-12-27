@@ -60,6 +60,9 @@ pieces follow the same shape.
   `Body/Reflex.cs`) with their cases in `NavTests`: whom she fights by herself,
   when she stops going after an enemy she cannot get to, and where to walk while
   the player is in the air. Add the failing case there first.
+- A verb that works on a spot (`chop`, `mine`, `place`) stands there through
+  `Body/WorkSpot.cs`: thrown off it, she walks back or gives up, and nothing
+  happens from a distance.
 - A fight borrows the legs. `Companion.Tick` stops the leftover path when it
   hands them back and calls `Walker.Excuse()`, so fights do not use up a
   walk's tries.

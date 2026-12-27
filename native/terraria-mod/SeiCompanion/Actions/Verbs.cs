@@ -749,7 +749,7 @@ namespace SeiCompanion.Actions
 		private int _unreachable;
 		private int _unreachableInARow;
 		private readonly Dictionary<int, int> _got = new();
-		private bool _walking;
+		private readonly WorkSpot _spot = new();
 		private readonly bool _theirs;
 		private readonly Built.Left _left = new();
 		private bool _full;
@@ -835,15 +835,10 @@ namespace SeiCompanion.Actions
 		{
 			_cur = NextTarget(c);
 			_damage = 0;
-			_walking = false;
 			if (_cur == null) return Done(c, _mined == 0 && _left.Count == 0 ? (_area != null ? "nothing mineable in that area" : $"no exposed {(_anyOre ? "ore" : WorldOps.TileTypeName(_tile))} within 35 tiles. To dig into the ground, give an area (x, y, width, height)") : null);
 			var t = _cur.Value;
-			if (!InReach(c.TileX, c.TileY, t))
-			{
-				_walking = true;
-				c.Walker.Begin((x, y) => InReach(x, y, t) && !(x == t.X && y >= t.Y - 2 && y <= t.Y),
-					(x, y) => Math.Abs(x - t.X) + Math.Abs(y - t.Y), 5000);
-			}
+			_spot.Set(c, (x, y) => InReach(x, y, t), (x, y) => InReach(x, y, t) && !(x == t.X && y >= t.Y - 2 && y <= t.Y),
+				(x, y) => Math.Abs(x - t.X) + Math.Abs(y - t.Y));
 			return null;
 		}
 
@@ -875,20 +870,15 @@ namespace SeiCompanion.Actions
 			if (_cur == null) return Done(c, null);
 			var t = _cur.Value;
 			if (!WorldTiles.Mineable(t.X, t.Y) || _area == null && !Matches(t.X, t.Y)) return Advance(c);
-			if (_walking)
+			var st = _spot.Tick(c);
+			if (st == Walker.St.Running) return null;
+			if (st == Walker.St.Failed)
 			{
-				var st = c.Walker.Tick(c);
-				if (st == Walker.St.Running) return null;
-				if (st == Walker.St.Failed)
-				{
-					_unreachable++;
-					_skip.Add(((long)t.X << 32) | (uint)t.Y);
-					if (++_unreachableInARow >= 3) return Done(c, $"could not reach any ({c.Walker.Fail})");
-					return Advance(c);
-				}
-				_walking = false;
+				_unreachable++;
+				_skip.Add(((long)t.X << 32) | (uint)t.Y);
+				if (++_unreachableInARow >= 3) return Done(c, $"could not reach any ({c.Walker.Fail})");
+				return Advance(c);
 			}
-			if (!InReach(c.TileX, c.TileY, t)) { _walking = false; return Advance(c); }
 			var me = c.Npc;
 			me.direction = me.spriteDirection = t.X * 16 + 8 >= me.Center.X ? 1 : -1;
 			if (_cool > 0) { _cool--; return null; }
@@ -934,7 +924,7 @@ namespace SeiCompanion.Actions
 		private readonly int _count;
 		private Point? _cur;
 		private int _damage, _cool, _chopped, _fails;
-		private bool _walking;
+		private readonly WorkSpot _spot = new();
 		private readonly HashSet<long> _skip = new();
 		private readonly Dictionary<int, int> _got = new();
 		private readonly bool _theirs;
@@ -1007,8 +997,9 @@ namespace SeiCompanion.Actions
 		{
 			var t = _cur.Value;
 			_damage = 0;
-			_walking = true;
-			c.Walker.Begin((x, y) => Math.Abs(x - t.X) <= 2 && Math.Abs(y - t.Y) <= 1, (x, y) => Math.Abs(x - t.X) + Math.Abs(y - t.Y), 5000);
+			if (c.Trace != null) c.Note($"tree ({t.X},{t.Y}) picked");
+			_spot.Set(c, (x, y) => Math.Abs(x - t.X) <= 3 && Math.Abs(y - t.Y) <= 3,
+				(x, y) => Math.Abs(x - t.X) <= 2 && Math.Abs(y - t.Y) <= 1, (x, y) => Math.Abs(x - t.X) + Math.Abs(y - t.Y));
 		}
 
 		private string Got() => string.Join(", ", _got.Select(kv => $"{ItemNames.Name(kv.Key)} x{kv.Value}"));
@@ -1033,6 +1024,7 @@ namespace SeiCompanion.Actions
 		private JobResult? GiveUpOn(Companion c, Point t, string why)
 		{
 			_skip.Add(((long)t.X << 32) | (uint)t.Y);
+			if (c.Trace != null) c.Note($"tree ({t.X},{t.Y}) given up: {why}");
 			if (++_fails < 3 && _x == null) return Next(c);
 			return _chopped > 0 ? Ok($"{SoFar()}; {why}") : Fail(why);
 		}
@@ -1041,16 +1033,9 @@ namespace SeiCompanion.Actions
 		{
 			var t = _cur.Value;
 			if (!IsTreeTile(t.X, t.Y)) return Next(c);
-			if (_walking)
-			{
-				var st = c.Walker.Tick(c);
-				if (st == Walker.St.Running) return null;
-				if (st == Walker.St.Failed)
-				{
-					return GiveUpOn(c, t, $"could not reach the tree at ({t.X},{t.Y}) ({c.Walker.Fail})");
-				}
-				_walking = false;
-			}
+			var st = _spot.Tick(c);
+			if (st == Walker.St.Running) return null;
+			if (st == Walker.St.Failed) return GiveUpOn(c, t, $"could not reach the tree at ({t.X},{t.Y}) ({c.Walker.Fail})");
 			var me = c.Npc;
 			me.direction = me.spriteDirection = t.X * 16 + 8 >= me.Center.X ? 1 : -1;
 			if (_cool > 0) { _cool--; return null; }
@@ -1075,7 +1060,7 @@ namespace SeiCompanion.Actions
 		private readonly int _type;
 		private readonly Queue<Point> _tiles = new();
 		private Point? _cur;
-		private bool _walking;
+		private readonly WorkSpot _spot = new();
 		private int _placed, _failed;
 		private string _lastWhy;
 		private int _cool;
@@ -1100,12 +1085,8 @@ namespace SeiCompanion.Actions
 			if (_tiles.Count == 0) return Finish();
 			_cur = _tiles.Dequeue();
 			var t = _cur.Value;
-			if (!InReach(c.TileX, c.TileY, t))
-			{
-				_walking = true;
-				c.Walker.Begin((x, y) => InReach(x, y, t) && !(Math.Abs(x - t.X) <= 0 && y - 2 <= t.Y && t.Y <= y + 1),
-					(x, y) => Math.Abs(x - t.X) + Math.Abs(y - t.Y), 5000);
-			}
+			_spot.Set(c, (x, y) => InReach(x, y, t), (x, y) => InReach(x, y, t) && !(Math.Abs(x - t.X) <= 0 && y - 2 <= t.Y && t.Y <= y + 1),
+				(x, y) => Math.Abs(x - t.X) + Math.Abs(y - t.Y));
 			return null;
 		}
 
@@ -1122,13 +1103,9 @@ namespace SeiCompanion.Actions
 		{
 			if (_cur == null) return Finish();
 			var t = _cur.Value;
-			if (_walking)
-			{
-				var st = c.Walker.Tick(c);
-				if (st == Walker.St.Running) return null;
-				_walking = false;
-				if (st == Walker.St.Failed) { _failed++; _lastWhy = "out of reach"; return NextTile(c); }
-			}
+			var st = _spot.Tick(c);
+			if (st == Walker.St.Running) return null;
+			if (st == Walker.St.Failed) { _failed++; _lastWhy = "out of reach"; return NextTile(c); }
 			if (_cool > 0) { _cool--; return null; }
 			var it = c.Bag.Find(i => i.type == _type);
 			if (it == null) { _lastWhy = $"ran out of {ItemNames.Name(_type)}"; _failed += _tiles.Count + 1; _tiles.Clear(); return Finish(); }

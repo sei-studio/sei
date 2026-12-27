@@ -113,6 +113,9 @@ namespace SeiCompanion.Dev
 					if (Main.tile[x, y].HasTile && TileID.Sets.IsATreeTrunk[Main.tile[x, y].TileType]) { s.SendResult(id, true, "a tree is already there"); return; }
 					var below = Main.tile[x, y + 1];
 					if (!below.HasTile) { s.SendResult(id, false, "no ground"); return; }
+					// Grass and flowers in the spot keep a sapling out, and a tree wants fit ground beside it too.
+					if (Main.tile[x, y].HasTile && Main.tileCut[Main.tile[x, y].TileType]) WorldGen.KillTile(x, y, noItem: true);
+					foreach (int gx in new[] { x - 1, x + 1 }) if (Main.tile[gx, y + 1].HasTile && Main.tile[gx, y + 1].TileType == TileID.Dirt) { var g = Main.tile[gx, y + 1]; g.TileType = TileID.Grass; }
 					below.TileType = TileID.Grass;
 					bool ok = false;
 					for (int i = 0; i < 20 && !ok; i++)
@@ -137,6 +140,26 @@ namespace SeiCompanion.Dev
 					}
 					if (Main.netMode == NetmodeID.Server) NetMessage.SendTileSquare(-1, x - 2, y - 30, 5, 32);
 					s.SendResult(id, ok, ok ? $"tree at ({x},{y})" : $"the tree did not grow (ground {Main.tile[x, y + 1].TileType}, here {(Main.tile[x, y].HasTile ? Main.tile[x, y].TileType : -1)})");
+					return;
+				}
+				case "devTrees":
+				{
+					// Every tree the chop verb would look at from here, and what keeps her from it.
+					if (c?.Npc == null) { s.SendResult(id, false, "not spawned"); return; }
+					int cx = c.TileX, cy = c.TileY;
+					var trees = new List<string>();
+					for (int x = cx - 30; x <= cx + 30; x++)
+						for (int y = cy - 30; y <= cy + 30; y++)
+						{
+							if (!Actions.ChopJob.IsTreeBase(x, y)) continue;
+							string why = Math.Abs(y - cy) > 12 ? "higher or lower than she looks (12)" : PlacedTiles.ByPlayer(x, y) ? "planted by the player" : null;
+							int spots = 0;
+							for (int sx = x - 2; sx <= x + 2; sx++) for (int sy = y - 1; sy <= y + 1; sy++) if (Nav.Standable(WorldTiles.Instance, sx, sy)) spots++;
+							bool Way(int nodes) { Nav.Find(WorldTiles.Instance, cx, cy, (px, py) => Math.Abs(px - x) <= 2 && Math.Abs(py - y) <= 1, (px, py) => Math.Abs(px - x) + Math.Abs(py - y), out bool ok, nodes); return ok; }
+							if (why == null) why = spots == 0 ? "nowhere to stand by it" : Way(5000) ? "reachable" : Way(60000) ? "reachable, but the search stops too early" : "no way to it";
+							trees.Add($"({x},{y}) {TileID.Search.GetName(Main.tile[x, y].TileType)} on {TileID.Search.GetName(Main.tile[x, y + 1].TileType)}: {why}");
+						}
+					s.SendResult(id, true, $"{trees.Count} trees", new Dictionary<string, object> { ["trees"] = trees });
 					return;
 				}
 				case "devStrip":

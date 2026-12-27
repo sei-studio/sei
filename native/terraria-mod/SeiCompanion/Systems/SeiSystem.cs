@@ -40,6 +40,8 @@ namespace SeiCompanion.Systems
 			public List<Item> Items = new();
 			/// <summary>Where in Items the worn head, body and leg armor and the equipped weapon are; -1 for none.</summary>
 			public int[] Worn = { -1, -1, -1, -1 };
+			/// <summary>She had her starting tools in this world.</summary>
+			public bool Kitted;
 
 			public static StoredBag Of(Companion c, bool copy)
 			{
@@ -48,6 +50,7 @@ namespace SeiCompanion.Systems
 				{
 					Id = c.CharacterId,
 					Name = c.Name,
+					Kitted = c.Kitted,
 					Worn = new[] { c.Armor[0], c.Armor[1], c.Armor[2], c.EquippedWeapon }.Select(w => w == null ? -1 : items.IndexOf(w)).ToArray(),
 					Items = copy ? items.Select(i => i.Clone()).ToList() : items,
 				};
@@ -283,8 +286,15 @@ namespace SeiCompanion.Systems
 				for (int i = 0; i < 3; i++) c.Armor[i] = At(stored.Worn[i]);
 				c.EquippedWeapon = At(stored.Worn[3]);
 			}
-			// New in this world: what every new character of the game starts with (Player.DropItems_GetDefaults).
-			else foreach (int t in new[] { ItemID.CopperShortsword, ItemID.CopperPickaxe, ItemID.CopperAxe }) c.Bag.Add(t, 1);
+			if (stored?.Kitted != true)
+			{
+				// What every new character of the game starts with (Player.DropItems_GetDefaults), once in each
+				// world. After that her tools are hers to lose: whoever took them knows, and she says what she lacks.
+				if (!c.Bag.Items.Any(i => i.damage > 0 && i.pick <= 0 && i.axe <= 0 && i.ammo <= 0)) c.Bag.Add(ItemID.CopperShortsword, 1);
+				if (c.Bag.BestPickaxe() == null) c.Bag.Add(ItemID.CopperPickaxe, 1);
+				if (c.Bag.BestAxe() == null) c.Bag.Add(ItemID.CopperAxe, 1);
+			}
+			c.Kitted = true;
 			string err = c.CreateBody();
 			if (err != null) return err;
 			lock (Bag.Gate)
@@ -381,12 +391,13 @@ namespace SeiCompanion.Systems
 			// Single player autosaves on another thread: copy first, with nothing changing meanwhile.
 			List<StoredBag> all;
 			lock (Bag.Gate)
-				all = StoredBags.Select(b => new StoredBag { Id = b.Id, Name = b.Name, Worn = b.Worn, Items = b.Items.Select(i => i.Clone()).ToList() })
-					.Concat(BySession.Values.Select(c => StoredBag.Of(c, copy: true))).Where(b => b.Items.Count > 0).ToList();
+				all = StoredBags.Select(b => new StoredBag { Id = b.Id, Name = b.Name, Kitted = b.Kitted, Worn = b.Worn, Items = b.Items.Select(i => i.Clone()).ToList() })
+					.Concat(BySession.Values.Select(c => StoredBag.Of(c, copy: true))).Where(b => b.Items.Count > 0 || b.Kitted).ToList();
 			var list = all.Select(b =>
 			{
 				var t = new TagCompound { ["name"] = b.Name, ["items"] = b.Items.Select(ItemIO.Save).ToList(), ["worn"] = b.Worn };
 				if (b.Id != null) t["id"] = b.Id;
+				if (b.Kitted) t["kitted"] = true;
 				return t;
 			}).ToList();
 			if (list.Count > 0) tag["bags"] = list;
@@ -405,6 +416,7 @@ namespace SeiCompanion.Systems
 				{
 					Id = t.ContainsKey("id") ? t.GetString("id") : null,
 					Name = name,
+					Kitted = t.ContainsKey("kitted"),
 					Items = t.GetList<TagCompound>("items").Select(ItemIO.Load).Where(i => i != null && !i.IsAir).ToList(),
 					Worn = worn.Length == 4 ? worn : new[] { -1, -1, -1, -1 },
 				});

@@ -5,18 +5,22 @@
 //   node scripts/terraria-player-bench.mjs --link <save>/SeiCompanion/link.json
 //        --seed <any label> [--n 5] [--only kit,air,...] [--json out.json] [--verbose]
 //
-//   kit    her bag in a world she is new in, and a tree felled with it
+//   kit    her bag in a world she is new in, a tree felled with it, and no
+//          second set of tools once the player took the first
 //   air    following a player who jumps, flies or crosses a pit; come and give
 //          to one who jumps, and to one who stays up in the air
 //   apart  the player 60 tiles away while something bites her
 //   wall   an enemy sealed in behind a wall while the player walks off; a door
-//          with a zombie outside at night, and one inside with her
+//          with a zombie outside at night, and one inside with her; no hit
+//          through a wall between them
 //   high   an enemy in sight on a ledge she cannot get up to, the player walks off
 //   two    two enemies at once, one on each side, while she follows
-//   work   chopping and digging at night with a zombie every few seconds
+//   work   chopping and digging at night with a zombie every few seconds, and
+//          thrown far off in the middle: nothing falls while she is out of reach
 //   ways   goTo through a pond, up and down platforms, over a pit
 //   stop   the player calls it off on the way and in the middle of a jump
-//   trees  chop at random places of the world as it is, every miss with its path
+//   trees  chop at random places of the world as it is. Every miss names its
+//          cause: what devTrees sees from her spot, and the job's own trace
 //
 // Scenes are built on a levelled strip at spawn: use a throwaway world. Runs on
 // an older mod too (same frames), so old and new can be compared by seed.
@@ -93,7 +97,12 @@ for (let i = 0; i < N; i++) {
       const r = await L.cmd('chop', { count: 1 }), wood = count(await bag(), 'Wood')
       return { r, bad: () => [!['Copper Shortsword', 'Copper Pickaxe', 'Copper Axe'].every((t) => count(b, t) === 1) && `starts with: ${b.join(', ') || 'nothing'}`, wood < 1 && 'no wood'] }
     })
-    for (const e of await bag()) await L.dev('devTake', { item: String(e).replace(/ x\d+$/, '') })
+    for (const reload of [false, true]) {
+      for (const e of await bag()) await L.dev('devTake', { item: String(e).replace(/ x\d+$/, '') })
+      await L.send({ t: 'despawn' }); if (reload) await L.dev('devSaveLoad')
+      await L.send({ t: 'spawn', name: 'Newcomer', characterId: `new-${SEED}-${i}` }); await L.cmd('unfollow')
+      await watch('kit', `the player took everything, ${reload ? 'the world closed and opened' : 'she left and came back'}`, async () => { const now = await bag(), r = await L.cmd('chop', { count: 1 }); return { r, bad: () => [now.length > 0 && `has again: ${now.join(', ')}`, !/no axe/.test(r.detail) && 'does not say what she lacks'] } })
+    }
     await L.send({ t: 'despawn' }); await L.send({ t: 'spawn', name: 'Bench' })
   }
   if (ONLY.includes('air')) {
@@ -125,6 +134,15 @@ for (let i = 0; i < N; i++) {
     await set(x - 2, G - 4, x + 2, G, 'Stone Block'); await set(x - 1, G - 3, x + 1, G, 'none')
     await L.cmd('follow'); await spawnAt('Zombie', x)
     await watch('wall', 'a zombie walled in 5 tiles away, the player walks off', async () => { await wait(60); await anchor(SX + dir * 30); await wait(480); return { bad: (s) => [!near(s.me, SX + dir * 30) && `stayed at (${s.me.x},${s.me.y})`] } })
+    for (const wall of [true, false]) {
+      await clean(); await give(['Iron Broadsword']); await L.cmd('equip', { item: 'Iron Broadsword' })
+      // A pen two wide right beside her; `wall` false leaves her side of it open.
+      const a = SX + dir * 2
+      await set(Math.min(a, a + dir * 3), G - 3, Math.max(a, a + dir * 3), G, 'Stone Block'); await set(Math.min(a + dir, a + dir * 2), G - 2, Math.max(a + dir, a + dir * 2), G, 'none')
+      if (!wall) await set(a, G - 2, a, G, 'none')
+      await L.dev('devTeleport', { x: SX + dir, y: G, exact: true })
+      await watch('wall', wall ? 'a zombie right behind a wall' : 'the same without the wall', async () => { await spawnAt('Zombie', a + dir); await wait(400, async () => !(await pinned())); return { bad: (s) => [wall ? s.hits > 0 && `hit it through the wall ${s.hits} times` : s.hits < 1 && 'did not hit it'] } })
+    }
     for (const inside of [false, true]) {
       await clean(); await give(['Copper Shortsword']); await L.cmd('equip', { item: 'Copper Shortsword' })
       const x0 = SX - 6, x1 = SX + 6, door = dir > 0 ? x1 : x0
@@ -159,6 +177,25 @@ for (let i = 0; i < N; i++) {
       return { r, bad: () => [!r.ok && FALSE_STUCK.test(r.detail) && 'gave up on a way that is there', !r.ok && !died && 'not done'] }
     })
   }
+  if (ONLY.includes('work')) for (const what of ['chop', 'mine', 'place']) {
+    await clean(); await give(['Copper Axe'], ['Copper Pickaxe'], ['Stone Block', 40])
+    const x = SX + dir * 8
+    if (what === 'chop') for (let k = 0; k < 6; k++) if ((await L.dev('devTree', { x })).ok) break
+    if (what === 'mine') await set(Math.min(x, x + dir * 3), G - 1, Math.max(x, x + dir * 3), G, 'Stone Block')
+    await watch('work', `${what}, thrown 20 tiles off in the middle`, async () => {
+      let done = false, far = 0
+      const args = { chop: { count: 1 }, mine: { x: Math.min(x, x + dir * 3), y: G - 1, width: 4, height: 2 }, place: { item: 'Stone Block', x: Math.min(x, x + dir * 13), y: G, width: 14 } }[what]
+      const p = L.cmd(what, args).then((r) => { done = true; return r })
+      await wait(900, async () => { const me = await L.self(); return done || Math.abs(me.x - x) <= 5 }); await wait(20)
+      const left = async () => { const b = await bag(); return what === 'place' ? -count(b, 'Stone Block') : count(b, what === 'chop' ? 'Wood' : 'Stone Block') }
+      const early = done
+      await L.dev('devTeleport', { x: x - dir * 20, y: G, exact: true })
+      let had = await left()
+      await wait(5400, async () => { const a = await L.self(), now = await left(), b = await L.self(); if (now > had && Math.max((a.x - x) * dir, (b.x - x) * dir) < -8) far++; had = now; return done })
+      const r = await p
+      return { r, bad: () => [early && 'scene: done before she was thrown off', far > 0 && `worked from a distance ${far} times`, !r.ok && 'did not finish'] }
+    })
+  }
   const ways = {
     pond: async () => { const a = SX + dir * 6, x0 = Math.min(a, a + dir * 10); await set(x0, G + 1, x0 + 10, G + 4, 'none', 'water'); return [SX + dir * 22, G] },
     'platforms up': async () => { for (const h of [5, 10, 15]) await set(SX + dir * 6 - 2, G + 1 - h, SX + dir * 6 + 2, G + 1 - h, 'Wood Platform'); return [SX + dir * 6, G - 15] },
@@ -184,7 +221,12 @@ for (let i = 0; i < N; i++) {
     await L.cmd('unfollow'); await night(false); await L.dev('devClear'); await L.dev('devClearItems'); await L.dev('devHp', { hp: 9999 })
     for (const e of await bag()) await L.dev('devTake', { item: String(e).replace(/ x\d+$/, '') })
     await give(['Copper Axe']); await stand(x, y)
-    await watch('trees', `chop 2 at ${x},${y}`, async () => { const r = await L.cmd('chop', { count: 2 }), wood = count(await bag(), 'Wood'); return { r, bad: () => [!r.ok && !/no trees?\b/i.test(r.detail) && 'did not fell them', r.ok && wood < 2 && 'left the wood'] } })
+    const seen = await L.dev('devTrees'), trees = seen.trees ?? [`not told: ${seen.detail}`], can = trees.filter((t) => t.endsWith(': reachable')).length
+    await watch('trees', `chop 2 at ${x},${y}`, async () => { const r = await L.cmd('chop', { count: 2 }), wood = count(await bag(), 'Wood'); return { r, bad: () => [(can > 0 || !seen.trees) && !r.ok && 'did not fell any', can > 1 && !/^chopped 2/.test(r.detail) && 'did not fell both', /^chopped/.test(r.detail) && wood < 2 && 'left the wood'] } })
+    // One line for each try, good or bad: how many trees there were, and what was wrong with the others.
+    const last = results.at(-1); last.trees = trees
+    const why = {}; for (const t of trees) { const w = t.split(': ').slice(1).join(': '); why[w] = (why[w] ?? 0) + 1 }
+    console.log(`     trees at ${x},${y}: ${Object.entries(why).map(([w, n]) => `${n} ${w}`).join(', ') || 'none in 30 tiles'} -> "${last.detail}"${(last.trace ?? []).filter((l) => / tree \(/.test(l)).map((l) => `\n       ${l}`).join('')}`)
   }
 }
 const sum = {}

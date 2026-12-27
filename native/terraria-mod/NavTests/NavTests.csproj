@@ -19,6 +19,7 @@
     <Compile Include="../SeiCompanion/Body/Reflex.cs" Link="Reflex.cs" />
     <Compile Include="../SeiCompanion/Body/Walker.cs" Link="Walker.cs" />
     <Compile Include="../SeiCompanion/Body/Motor.cs" Link="Motor.cs" />
+    <Compile Include="../SeiCompanion/Body/WorkSpot.cs" Link="WorkSpot.cs" />
     <Compile Include="Stubs.cs" />
     <Compile Include="Program.cs" />
   </ItemGroup>

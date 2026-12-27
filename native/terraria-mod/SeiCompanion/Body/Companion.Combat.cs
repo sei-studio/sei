@@ -231,7 +231,7 @@ namespace SeiCompanion.Body
 				int reach = MeleeReach(w);
 				int dir = t.Center.X >= me.Center.X ? 1 : -1;
 				var box = new Rectangle(dir > 0 ? (int)me.Center.X : (int)me.Center.X - reach, (int)me.position.Y - 12, reach, me.height + 24);
-				if (!box.Intersects(t.Hitbox)) return;
+				if (!box.Intersects(t.Hitbox) || !t.noTileCollide && !ArmReaches(me, t, dir)) return;
 				int dmg = w?.damage ?? 4;
 				float kb = w?.knockBack ?? 1f;
 				bool crit = Main.rand.Next(100) < (w?.crit ?? 0) + 4;
@@ -289,6 +289,21 @@ namespace SeiCompanion.Body
 				SwingTicks = Math.Max(10, w.useAnimation);
 				me.netUpdate = true;
 			}
+		}
+
+		/// <summary>
+		/// No hit through a wall. The game's own rule for a player's swords and
+		/// shortswords (Player.CanHit): only what passes through tiles itself is hit
+		/// through them.
+		/// </summary>
+		private static bool ArmReaches(NPC me, NPC t, int dir)
+		{
+			var side = me.Center + new Vector2(dir * me.width / 2, 0f);
+			var head = side + new Vector2(0f, -me.height / 3f);
+			return Collision.CanHit(me.position, me.width, me.height, t.position, t.width, t.height)
+				|| Collision.CanHitLine(head, 0, 0, t.Center + new Vector2(0f, -t.height / 3), 0, 0)
+				|| Collision.CanHitLine(head, 0, 0, t.Center, 0, 0)
+				|| Collision.CanHitLine(side, 0, 0, t.Center + new Vector2(0f, t.height / 3), 0, 0);
 		}
 
 		private void Strike(NPC t, int dmg, int dir, bool crit, float kb, DamageClass cls, int owner)

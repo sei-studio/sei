@@ -172,8 +172,11 @@ const SCENARIOS = {
   },
   async chop() {
     await dev('devGive', { item: 'Copper Axe', count: 1 })
-    await dev('devTree', { x: SPAWN.x + 5 }) // earlier runs chopped the near ones
+    const tree = await dev('devTree', { x: SPAWN.x + 5 }) // earlier runs chopped the near ones
+    const seen = await dev('devTrees')
     const r = await cmd('chop', {}, 60_000)
+    // A miss names its cause: did the scene get its tree, and what did she have to choose from?
+    if (!r.ok) console.log(`  chop missed: ${r.detail} | scene: ${tree.detail} | in 30 tiles: ${(seen.trees ?? [seen.detail]).join('; ') || 'no tree'}`)
     return { text: resultText(r) }
   },
   async use() {
