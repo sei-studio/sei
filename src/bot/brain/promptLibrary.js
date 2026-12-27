@@ -1279,6 +1279,13 @@ export const NUDGES = {
       : 'They said this while you were still talking, which cut your line off.'
     return `${what} Their words may be about your talking, not about what you are doing. If they only wanted you to stop talking, keep doing what you were doing, and stop your action only if they want it stopped.`
   },
+  // 261227 (T820): their line again, after the turn that should have answered
+  // it failed or was cut (owedLine.js). `said`: her own lines in between
+  // (about a hit, or on her own), which may already cover it. Quoted, so she
+  // sees whether they do; the newest three, each cut to a readable length. The
+  // caller leaves out every "answer with say()" then. `ran`: what she did in
+  // between, so an order is not carried out twice.
+  owedLine: ({ agoSec, said = [], ran = '' }) => `They said this about ${agoSec} seconds ago and your turn on it was cut off before you could answer.${said.length ? ` Since then you have said: ${said.slice(-3).map((t) => `"${clipNote(t, 120).replaceAll('"', "'")}"`).join(' and ')}. If that already answers them, call end_loop and leave it at that. If it does not, answer them now with one short say().` : ''}${ran ? ` Since they said it you have run: ${ran}. If that is what they asked for, do not run it again.` : ''}`,
   replyWhileIdle: `No action is running right now, so a reply on its own starts nothing. If you tell them you are doing something, start it with its action in this same turn.`,
 
   // 261016 (quality pass 9c): appended to the completion turn of an action

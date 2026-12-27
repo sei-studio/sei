@@ -12,6 +12,9 @@
  * everywhere ui_language is read, so English systems need no write at all;
  * writing 'en' would masquerade as an explicit choice.)
  *
+ * The boot step covers only the profile active at launch. A sign-in moves to
+ * another one mid-session; profile/carrySettings.ts settles its language.
+ *
  * Only the PRIMARY system language counts, as it did for zh: a Korean system
  * with Chinese second stays English.
  *
@@ -33,17 +36,23 @@ export function detectUiLanguage(
   return uiLanguageForLocale(systemLanguages[0]);
 }
 
+/**
+ * The UI language of this computer, or null for "stay English".
+ * getPreferredSystemLanguages() reflects the OS-level ordered list;
+ * app.getLocale() is Chromium's resolved single locale and serves as the
+ * fallback on platforms where the list comes back empty.
+ */
+export function systemUiLanguage(): UiLanguage | null {
+  const langs = app.getPreferredSystemLanguages?.() ?? [];
+  return detectUiLanguage(undefined, langs.length > 0 ? langs : [app.getLocale()]);
+}
+
 /** Boot step: detect and persist. Best-effort, never throws. */
 export async function applyLocaleDetection(preloaded?: UserConfig): Promise<void> {
   try {
     // T723: the boot passes the config it read once (bootMigrations.ts).
     const cfg = preloaded ?? (await loadConfig());
-    // getPreferredSystemLanguages() reflects the OS-level ordered list;
-    // app.getLocale() is Chromium's resolved single locale and serves as the
-    // fallback on platforms where the list comes back empty.
-    const langs = app.getPreferredSystemLanguages?.() ?? [];
-    const effective = langs.length > 0 ? langs : [app.getLocale()];
-    const detected = detectUiLanguage(cfg.ui_language, effective);
+    const detected = cfg.ui_language === undefined ? systemUiLanguage() : null;
     if (detected) {
       // Re-check inside the locked write: a Settings choice that landed
       // between the read and here wins.

@@ -177,7 +177,7 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
       if (resp.status === 404 && /model[^\n]{0,120}not found|try pulling/i.test(text)) {
         throw codedError(OLLAMA_MODEL_MISSING, `Ollama has no model named ${model}`)
       }
-      throw new Error(`ollama API ${resp.status}: ${text.slice(0, 500)}`)
+      throw Object.assign(new Error(`ollama API ${resp.status}: ${text.slice(0, 500)}`), { status: resp.status })
     }
     const data = await resp.json()
     // sei#64: local diagnostics, sizes and timings only (see main's ollama.ts).

@@ -1965,7 +1965,7 @@ async function sendChatMessageImpl(
   } catch (err) {
     // Usage limit (260730): a 402/429 from the proxy raises the HardStopModal
     // instead of hiding behind the generic "sorry" fallback.
-    void raiseUsageLimitPopup(err, args.voiceCall === true ? 'voice' : 'chat', args.characterId);
+    const wall = raiseUsageLimitPopup(err, args.voiceCall === true ? 'voice' : 'chat', args.characterId);
     // Interrupt/supersede surfaces as a typed sentinel so the renderer can tell
     // it apart from a real failure (and NOT show the "sorry" fallback).
     if (isAbortError(err) || ctrl.signal.aborted || superseded()) {
@@ -1983,6 +1983,9 @@ async function sendChatMessageImpl(
         captureSurfaceError('chat', surfaceErrorClass(err), args.characterId);
       } catch { /* analytics is never load-bearing */ }
     })();
+    // T823: out of Sei playtime (null on an own key, whatever it answered).
+    // Typed, so the chat line says that and not "try again in a moment".
+    if ((await wall) === 'depleted') throw new Error('CLOUD_CREDITS_DEPLETED', { cause: err });
     throw err;
   } finally {
     // Only clear the map if we're still the current turn (a superseding send

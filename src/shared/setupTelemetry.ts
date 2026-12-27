@@ -40,6 +40,8 @@ export const MC_SETUP_STEPS = [
   'start_minecraft',
   /** Open the launcher without a Sei profile (the no-Java notes). */
   'open_launcher',
+  /** The player pressed "I use another launcher" on the nothing-found step (ok only). */
+  'other_launcher',
   /** The "searching for your world" screen of a blocked summon. */
   'lan_wait',
 ] as const;
@@ -139,6 +141,36 @@ const LAN_DISCOVERY_CLASSES: readonly LanDiscoveryClass[] = [
   'unverified',
 ];
 
+/**
+ * start_minecraft only (T821): the parts of a finished setup that were not
+ * there when Start Minecraft was pressed. Names of parts, never of files.
+ */
+export const START_MISSING_PARTS = [
+  /** No .minecraft folder. */
+  'mc_folder',
+  /** Neither launcher profile file exists. */
+  'profile_file',
+  /** A profile file exists but cannot be read or parsed. */
+  'profile_file_unreadable',
+  /** The profile files have no Sei entry for this version. */
+  'profile_entry',
+  /** One of the two profile files (standalone, Store) lost the entry; the other has it. */
+  'profile_entry_one_file',
+  /** The Sei entry is there but no longer runs Sei's Fabric version in Sei's folder. */
+  'profile_edited',
+  /** The entry was gone and the file is read-only, so it was not written back. */
+  'profile_file_read_only',
+  /** Writing the entry back failed. */
+  'write_failed',
+  /** versions/fabric-loader-... is gone or broken. */
+  'version_folder',
+  /** The Sei game folder for this version is gone. */
+  'game_folder',
+  /** The game folder is there, the skin mod is not. */
+  'skin_mod',
+] as const;
+export type StartMissingPart = (typeof START_MISSING_PARTS)[number];
+
 export interface SetupStepInput {
   game: SetupGame;
   step: SetupStep;
@@ -160,6 +192,14 @@ export interface SetupStepInput {
   version_ok?: boolean | null;
   /** lan_wait fail: the watcher's no-world class (main stamps it). */
   discovery?: LanDiscoveryClass | null;
+  /** start_minecraft: parts of the setup that were gone at the press. */
+  missing?: readonly string[] | null;
+  /** start_minecraft, with `missing`: the launcher entry was written back. */
+  restored?: boolean | null;
+  /** start_minecraft: the launcher was running at the press. */
+  launcher_open?: boolean | null;
+  /** start_minecraft: the launcher was running when Sei added the entry (this app session only). */
+  launcher_at_setup?: boolean | null;
   /** lan_wait fail: Windows showed the broken listener state (issue #52). */
   win_state0?: boolean | null;
 }
@@ -201,6 +241,13 @@ export function setupStepProps(input: SetupStepInput): Record<string, string | n
   if (input.version_ok != null) out.version_ok = input.version_ok === true;
   if (input.discovery != null && LAN_DISCOVERY_CLASSES.includes(input.discovery)) out.discovery = input.discovery;
   if (input.win_state0 != null) out.win_state0 = input.win_state0 === true;
+  if (input.missing != null) {
+    const parts = START_MISSING_PARTS.filter((p) => input.missing!.includes(p));
+    if (parts.length) out.missing = parts.join(',');
+  }
+  if (input.restored != null) out.restored = input.restored === true;
+  if (input.launcher_open != null) out.launcher_open = input.launcher_open === true;
+  if (input.launcher_at_setup != null) out.launcher_at_setup = input.launcher_at_setup === true;
   return out;
 }
 

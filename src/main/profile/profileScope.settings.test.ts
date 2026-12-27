@@ -1,0 +1,316 @@
+/**
+ * 261226 (T816): what a profile switch carries over. A new player onboards in
+ * the 'local' profile and signs in part way through, which moves to an empty
+ * account profile: the language the app was in (and a privacy opt-out) must
+ * come along, before the renderer is told to reload. Runs the real switch.
+ */
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+const { system, captureSpy, identifySpy, failConfigWrites } = vi.hoisted(() => {
+  // Tests run unpackaged, which sends nothing without this (analyticsContext.ts).
+  process.env.SEI_ANALYTICS_DEV = '1';
+  return {
+    system: { languages: ['ru-RU'] as string[] },
+    captureSpy: vi.fn(),
+    identifySpy: vi.fn(),
+    failConfigWrites: { on: false, hang: false },
+  };
+});
+
+vi.mock('electron', () => ({
+  app: {
+    isPackaged: false,
+    getVersion: () => '9.9.9',
+    getPath: (_k: string) => tmpdir(),
+    getPreferredSystemLanguages: () => system.languages,
+    getLocale: () => system.languages[0] ?? 'en-US',
+  },
+}));
+vi.mock('posthog-node', () => ({
+  PostHog: class {
+    capture = captureSpy;
+    alias = vi.fn();
+    identify = identifySpy;
+    shutdown = vi.fn(async () => {});
+  },
+}));
+vi.mock('../cloud/cloudCharacterClient', async (orig) => ({
+  ...(await orig<typeof import('../cloud/cloudCharacterClient')>()),
+  fetchMyProfileName: async () => null,
+}));
+vi.mock('../cloud/cacheOnDemand', async (orig) => ({
+  ...(await orig<typeof import('../cloud/cacheOnDemand')>()),
+  cacheMyCloudCharacters: async () => undefined,
+}));
+vi.mock('../configStore', async (orig) => {
+  const m = await orig<typeof import('../configStore')>();
+  return {
+    ...m,
+    updateConfig: (...args: Parameters<typeof m.updateConfig>) => {
+      if (failConfigWrites.on) return Promise.reject(new Error('ENOSPC'));
+      // The carried settings are the first write of a sign-in.
+      if (failConfigWrites.hang) {
+        failConfigWrites.hang = false;
+        return new Promise<never>(() => {});
+      }
+      return m.updateConfig(...args);
+    },
+  };
+});
+
+import { _setUserDataOverride, getActiveScope, profileRootFor, setActiveScope } from '../paths';
+import { IpcChannel } from '../../shared/ipc';
+import { initProfileScope, switchScopeForAuth, _resetForTests } from './profileScope';
+import { _resetScopeBarrierForTests } from './scopeBarrier';
+import { capture, identifyUser, initAnalytics, resetUser, setAnalyticsOptOut } from '../analytics';
+import { applyLocaleDetection } from '../localeDetect';
+
+const ANN = 'bbf5b66f-2f0f-4918-a953-a2cf66d5a586';
+const BOB = 'e4511df2-fd20-470b-9131-f8f9968e1c01';
+
+let tmp: string;
+/** The new profile's config as the renderer would read it on each scope push. */
+let seenAtPush: Array<Record<string, unknown>>;
+
+const configFile = (scope: string): string => path.join(profileRootFor(scope), 'config.json');
+
+async function seed(scope: string, config: Record<string, unknown>): Promise<void> {
+  await mkdir(profileRootFor(scope), { recursive: true });
+  await writeFile(configFile(scope), JSON.stringify(config), 'utf8');
+}
+
+async function saved(scope: string): Promise<Record<string, unknown>> {
+  try {
+    return JSON.parse(await readFile(configFile(scope), 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+function lastEvent(name: string): { distinctId: string; properties: Record<string, unknown> } | undefined {
+  return captureSpy.mock.calls.map((c) => c[0]).filter((e) => e.event === name).pop();
+}
+
+beforeAll(async () => {
+  // The move imports most of main; load it here, not inside a test's bound.
+  await Promise.all([import('../ipc'), import('../migration'), import('../llm/capability'), import('../apiKeyStore')]);
+}, 60_000);
+
+beforeEach(async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  tmp = await mkdtemp(path.join(tmpdir(), 'sei-scope-settings-'));
+  _setUserDataOverride(tmp);
+  setActiveScope('local');
+  system.languages = ['ru-RU'];
+  failConfigWrites.on = false;
+  failConfigWrites.hang = false;
+  captureSpy.mockClear();
+  identifySpy.mockClear();
+  resetUser();
+  seenAtPush = [];
+  const send = (channel: string): void => {
+    if (channel !== IpcChannel.app.scopeChanged) return;
+    try {
+      seenAtPush.push(JSON.parse(readFileSync(configFile(getActiveScope()), 'utf8')));
+    } catch {
+      seenAtPush.push({});
+    }
+  };
+  initProfileScope({
+    supervisor: { stop: vi.fn(async () => {}) } as unknown as Parameters<typeof initProfileScope>[0]['supervisor'],
+    getMainWindow: () => ({ isDestroyed: () => false, webContents: { send } }) as unknown as Electron.BrowserWindow,
+    stepTimeoutMs: 2_000,
+  });
+});
+
+afterEach(async () => {
+  failConfigWrites.on = false;
+  failConfigWrites.hang = false;
+  _resetForTests();
+  _resetScopeBarrierForTests(); // a hung write would hold the next test's switch
+  _setUserDataOverride(null);
+  setActiveScope('local');
+  vi.restoreAllMocks();
+  await rm(tmp, { recursive: true, force: true });
+});
+
+describe('the app language across a profile switch', { timeout: 20_000 }, () => {
+  it('a new Russian player who signs up stays in Russian (detected at first launch)', async () => {
+    await applyLocaleDetection(); // the first launch, signed out
+    expect((await saved('local')).ui_language).toBe('ru');
+    await switchScopeForAuth(ANN);
+    expect(seenAtPush).toHaveLength(1);
+    expect(seenAtPush[0].ui_language).toBe('ru');
+  });
+
+  it('a language picked on the onboarding globe comes along, not the system one', async () => {
+    await seed('local', { ui_language: 'es' });
+    await switchScopeForAuth(ANN);
+    expect(seenAtPush[0].ui_language).toBe('es');
+  });
+
+  it('English picked by hand on a Russian system stays English, also after a restart', async () => {
+    await seed('local', { ui_language: 'en' });
+    await switchScopeForAuth(ANN);
+    expect(seenAtPush[0].ui_language).toBe('en');
+    await applyLocaleDetection(); // the next launch, on the account profile
+    expect((await saved(ANN)).ui_language).toBe('en');
+  });
+
+  it('no choice in the profile being left: the system language', async () => {
+    await switchScopeForAuth(ANN);
+    expect(seenAtPush[0].ui_language).toBe('ru');
+  });
+
+  it('writes nothing on an English system with no choice (absent, not an explicit en)', async () => {
+    system.languages = ['en-US'];
+    await switchScopeForAuth(ANN);
+    expect(seenAtPush[0]).not.toHaveProperty('ui_language');
+  });
+
+  it.each(['en', 'ja'])('never overwrites the language the account profile already has (%s)', async (has) => {
+    await seed('local', { ui_language: 'ru' });
+    await seed(ANN, { ui_language: has, preferred_name: 'Ann' });
+    await switchScopeForAuth(ANN);
+    expect(seenAtPush[0].ui_language).toBe(has);
+    expect((await saved(ANN)).preferred_name).toBe('Ann');
+  });
+
+  it('a session restored after boot landed on local gets it too', async () => {
+    await seed('local', { ui_language: 'ru' });
+    await seed(ANN, { preferred_name: 'Ann' });
+    await switchScopeForAuth(ANN, { restored: true });
+    expect(seenAtPush[0].ui_language).toBe('ru');
+  });
+
+  it('account to account: the other person\'s language does not follow', async () => {
+    system.languages = ['es-MX'];
+    await seed(ANN, { ui_language: 'ja' });
+    setActiveScope(ANN);
+    await switchScopeForAuth(BOB);
+    expect(seenAtPush[0].ui_language).toBe('es');
+    expect((await saved(ANN)).ui_language).toBe('ja');
+  });
+
+  it('account to account through a sign-out: the first account\'s language does not follow', async () => {
+    system.languages = ['es-MX'];
+    await seed(ANN, { ui_language: 'ja' });
+    setActiveScope(ANN);
+    await switchScopeForAuth(null);
+    await switchScopeForAuth(BOB);
+    expect(seenAtPush.map((c) => c.ui_language)).toEqual(['es', 'es']);
+  });
+
+  it('sign-out returns to the language of the signed-out profile', async () => {
+    await seed('local', { ui_language: 'ru' });
+    await seed(ANN, { ui_language: 'ja' });
+    setActiveScope(ANN);
+    await switchScopeForAuth(null);
+    expect(seenAtPush[0].ui_language).toBe('ru');
+  });
+
+  it('a config that cannot be written does not stop the sign-in', async () => {
+    await seed('local', { ui_language: 'ru' });
+    failConfigWrites.on = true;
+    await switchScopeForAuth(ANN);
+    expect(getActiveScope()).toBe(ANN);
+    expect(seenAtPush).toHaveLength(1);
+  });
+
+  it('a config write that never returns does not hold the sign-in', async () => {
+    await seed('local', { ui_language: 'ru' });
+    failConfigWrites.hang = true;
+    await switchScopeForAuth(ANN);
+    expect(failConfigWrites.hang).toBe(false); // it was reached
+    expect(getActiveScope()).toBe(ANN);
+    expect(seenAtPush).toHaveLength(1);
+  });
+});
+
+describe('analytics across a profile switch', { timeout: 20_000 }, () => {
+  beforeEach(async () => {
+    await initAnalytics();
+    captureSpy.mockClear();
+  });
+
+  it('ui_language follows the active profile', async () => {
+    await seed('local', { ui_language: 'ru' });
+    await seed(ANN, { ui_language: 'ja' });
+    await switchScopeForAuth(ANN);
+    capture('probe');
+    expect(lastEvent('probe')?.properties.ui_language).toBe('ja');
+    await switchScopeForAuth(null);
+    capture('probe');
+    expect(lastEvent('probe')?.properties.ui_language).toBe('ru');
+  });
+
+  it('an opt-out made before signing in holds in the account, on disk and at once', async () => {
+    await setAnalyticsOptOut(true);
+    await switchScopeForAuth(ANN);
+    expect(seenAtPush[0].analytics_opt_out).toBe(true);
+    identifyUser(ANN);
+    capture('probe');
+    expect(captureSpy).not.toHaveBeenCalled();
+    expect(identifySpy).not.toHaveBeenCalled();
+    await initAnalytics(); // the next launch
+    capture('probe');
+    expect(captureSpy).not.toHaveBeenCalled();
+  });
+
+  it('an account that opted out is not measured after signing in from a profile that did not', async () => {
+    await seed(ANN, { analytics_opt_out: true });
+    await switchScopeForAuth(ANN);
+    identifyUser(ANN);
+    capture('signed_in');
+    expect(captureSpy).not.toHaveBeenCalled();
+    expect(identifySpy).not.toHaveBeenCalled();
+  });
+
+  it('an account with its own answer keeps it (accepted the privacy policy)', async () => {
+    await setAnalyticsOptOut(true);
+    await seed(ANN, { analytics_opt_out: false });
+    await switchScopeForAuth(ANN);
+    expect(seenAtPush[0].analytics_opt_out).toBe(false);
+    capture('probe');
+    expect(lastEvent('probe')).toBeDefined();
+  });
+
+  it('signing out of an opted-out account does not start measuring again', async () => {
+    await seed('local', { analytics_opt_out: false });
+    await seed(ANN, { analytics_opt_out: true });
+    await switchScopeForAuth(ANN);
+    identifyUser(ANN);
+    await switchScopeForAuth(null);
+    capture('signed_out');
+    resetUser();
+    capture('probe');
+    expect(captureSpy).not.toHaveBeenCalled();
+    expect((await saved('local')).analytics_opt_out).toBe(true);
+  });
+
+  it('account to account: the opt-out stays with its owner, and nothing is sent under their id', async () => {
+    await seed(ANN, { analytics_opt_out: true });
+    await switchScopeForAuth(ANN);
+    identifyUser(ANN);
+    await switchScopeForAuth(BOB);
+    capture('probe'); // still attributed to Ann until the new sign-in is identified
+    expect(captureSpy).not.toHaveBeenCalled();
+    identifyUser(BOB);
+    capture('probe');
+    expect(lastEvent('probe')?.distinctId).toBe(BOB);
+    expect(await saved(BOB)).not.toHaveProperty('analytics_opt_out');
+  });
+
+  it('an opt-out still applies when the new profile cannot be written', async () => {
+    await setAnalyticsOptOut(true);
+    failConfigWrites.on = true;
+    await switchScopeForAuth(ANN);
+    capture('probe');
+    expect(captureSpy).not.toHaveBeenCalled();
+  });
+});

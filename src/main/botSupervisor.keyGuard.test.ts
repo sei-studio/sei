@@ -82,7 +82,7 @@ describe('local-mode key guard (W10)', () => {
     const sup = makeSupervisor();
     await expect(sup.summon(A)).rejects.toThrow(/LOCAL_NO_API_KEY/);
     expect(sendStatusSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'error', error: 'INVALID_API_KEY', characterId: A }),
+      expect.objectContaining({ kind: 'error', error: 'LOCAL_NO_API_KEY', characterId: A }),
     );
   });
 
@@ -90,11 +90,11 @@ describe('local-mode key guard (W10)', () => {
     loadConfigSpy.mockResolvedValue({ provider: 'ollama' });
     const sup = makeSupervisor();
     await expect(sup.summon(A)).rejects.toThrow('PREFERRED_NAME_MISSING');
-    // The key guard never fired: no INVALID_API_KEY status, hasApiKey unasked.
+    // The key guard never fired: no LOCAL_NO_API_KEY status, hasApiKey unasked.
     expect(hasApiKeySpy).not.toHaveBeenCalled();
     const errorStatuses = sendStatusSpy.mock.calls
       .map(([s]) => s as { error?: string })
-      .filter((s) => s.error === 'INVALID_API_KEY');
+      .filter((s) => s.error === 'LOCAL_NO_API_KEY');
     expect(errorStatuses).toEqual([]);
   });
 

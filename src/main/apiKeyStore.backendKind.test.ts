@@ -9,7 +9,8 @@
  * session shipped stamped backend:'local'.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -22,6 +23,7 @@ import { _setUserDataOverride, setActiveScope } from './paths';
 import {
   setAiBackendKind,
   getAiBackendKind,
+  hasApiKey,
   applyCloudDefaultForSignIn,
   ensureCloudDefaultForSignedIn,
   onAiBackendKindChanged,
@@ -75,6 +77,22 @@ describe('onAiBackendKindChanged', () => {
     setActiveScope('11111111-1111-4111-8111-111111111111');
     await ensureCloudDefaultForSignedIn();
     expect(seen).toEqual(['cloud-proxy']);
+  });
+
+  it("T823: a key saved for another provider still says My keys, at boot and at sign-in", async () => {
+    // ChatGPT plan in use, an OpenAI key kept in the slot, no recorded choice.
+    setActiveScope('22222222-2222-4222-8222-222222222222');
+    const { paths } = await import('./paths');
+    const { updateConfig } = await import('./configStore');
+    await updateConfig((c) => ({ ...c, provider: 'chatgpt' }));
+    await writeFile(paths.apiKeyPath(), 'x');
+    const blob = createHash('sha256').update('x').digest('hex');
+    await writeFile(`${paths.apiKeyPath()}.owner`, JSON.stringify({ provider: 'openai', blob }));
+    expect(await hasApiKey()).toBe(false);
+    await ensureCloudDefaultForSignedIn();
+    await applyCloudDefaultForSignIn();
+    expect(await getAiBackendKind()).toBe('local');
+    expect(seen).toEqual([]);
   });
 
   it('260929: a switch while the sign-in default is checking writes it to the profile it read', async () => {

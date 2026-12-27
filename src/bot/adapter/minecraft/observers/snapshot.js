@@ -930,6 +930,9 @@ export function createSnapshotComposer({ bot }) {
   let prevInventory = null
   let prevHp = null
   let prevTickAt = null
+  // 261227 (T820): the lines of the last snapshot that report a change once.
+  // A turn whose model call failed hands them on (orchestrator unseenNews).
+  let news = []
   // 261014 follow-up: a death since the last snapshot. The respawn snapshot
   // must not blame the dropped inventory on the action that was running.
   let diedSinceTick = false
@@ -1037,7 +1040,9 @@ export function createSnapshotComposer({ bot }) {
   return {
     /** The snapshot carries the player's own clock unless next() gets hour: false. */
     showsHour: true,
+    news: () => news,
     next(opts = {}) {
+      news = []
       const base = composeSnapshot(bot, { ...opts, sessionStartedAtMs })
       // 261111: worn armor and the off hand count as hers, so putting a piece
       // on (by hand or automatically, behaviors/armor.js) is not a loss, and a
@@ -1079,6 +1084,7 @@ export function createSnapshotComposer({ bot }) {
       // count ("3 so far, plus the two i just got").
       if (own.length > 0) {
         const ownLine = `since last tick your own ${ownNames.join(' and ')} changed your inventory: ${own.join(', ')} (already counted on the inventory line above)`
+        news.push(ownLine)
         const i = invIdx()
         if (i >= 0) lines.splice(i + 1, 0, ownLine)
         else lines.unshift(ownLine)
@@ -1088,6 +1094,7 @@ export function createSnapshotComposer({ bot }) {
       // her own haul.
       if (dropsCapped.length > 0) {
         const dropLine = `since last tick you picked up what the ${joinAnd(dropMobs)} that died dropped: ${dropsCapped.join(', ')} (already counted on the inventory line above)`
+        news.push(dropLine)
         const i = invIdx()
         if (i >= 0) lines.splice(i + 1 + (own.length > 0 ? 1 : 0), 0, dropLine)
         else lines.unshift(dropLine)
@@ -1096,6 +1103,7 @@ export function createSnapshotComposer({ bot }) {
       // 261128 (pass 68): what she picked up off the ground, quiet too.
       if (groundCapped.length > 0) {
         const groundLine = `since last tick you picked up off the ground: ${groundCapped.join(', ')} (already counted on the inventory line above)`
+        news.push(groundLine)
         const i = invIdx()
         if (i >= 0) lines.splice(i + 1 + (own.length > 0 ? 1 : 0) + (dropsCapped.length > 0 ? 1 : 0), 0, groundLine)
         else lines.unshift(groundLine)
@@ -1106,6 +1114,7 @@ export function createSnapshotComposer({ bot }) {
       // drop is impossible to miss, and it knows to act on what just arrived.
       if (inv.length > 0) {
         const invLine = `*** INVENTORY JUST CHANGED ***: ${inv.join(', ')}  <- items entered or left your inventory since last tick (the player handed you something, you picked it up, or you used/dropped it). React to it: equip a new tool, eat new food, build with new blocks. If you were waiting on something you asked for, this is it arriving.`
+        news.push(invLine)
         const i = invIdx()
         if (i >= 0) lines.splice(i + 1 + (own.length > 0 ? 1 : 0) + (dropsCapped.length > 0 ? 1 : 0) + (groundCapped.length > 0 ? 1 : 0), 0, invLine)
         else lines.unshift(invLine)
@@ -1114,6 +1123,7 @@ export function createSnapshotComposer({ bot }) {
       // Deaths + hp loss stay in the quieter recent_events line near the bottom.
       if (other.length > 0) {
         const line = `recent_events: ${other.join('; ')}`
+        news.push(line)
         const idx = lines.findIndex(l => l.startsWith('last_action_result:'))
         if (idx >= 0) lines.splice(idx + 1, 0, line)
         else lines.push(line)

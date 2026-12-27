@@ -118,3 +118,36 @@ next one restarts the cluster from its last save.
   event the game pushes and `SW.arrive` puts the stand-in on the other shard.
 - Port 27424 only: with Sei open on the same machine the app answers the
   heartbeats instead of the sweep.
+
+## Body behaviour, many times (`behave.ts`)
+
+The sweep asks "does it work"; `behave.ts` asks "how often, and at what
+cost". It plays one short scene many times (a hound or spiders on her, an
+errand out of the player's light, a player walking off) while a script makes
+the tool calls a model would make, and measures her body from the console:
+kills, damage taken, how often she turned away, seconds with a torch burning.
+No model, no cost. For numbers before and after a helper change, run the
+same plan twice, once with `--mod <old helper dir>`.
+
+```
+npx tsx scripts/dst-sweep/behave.ts --seed <seed> --out /tmp/after \
+  --plan hound-flee:5,hound-spear:5,cave-errand:5
+npx tsx scripts/dst-sweep/behave.ts --seed <seed> --out /tmp/before \
+  --plan hound-flee:5,hound-spear:5,cave-errand:5 --mod /path/to/older/helper
+```
+
+Scene names are the keys of `SCENES`. Each run adds a row to
+`<out>/rows.jsonl`; `<scene>-<n>.probes.jsonl` holds a reading every half
+second and `<scene>-<n>.txt` the calls and their results. The stand-in player
+stands still and does not fight unless the scene says so. `end_d` is how far
+from that player she ends, `end_target` and `end_sg` whom she is still
+fighting and what her body is doing then. `won` in a scene with a second
+player or a walking one is counted by her kills. `-walk`: the player walks on
+45 during the fight. `hound-other2`: a second player 13 away has two hounds on
+them. `stop-*`: an attack order, stopped after three hits. `*-goto`: sent away
+in the fight and watched for ten seconds after she arrives. `*-stroll`: the
+player walks on for 30 s with one monster on her (`far` = the farthest she
+fell behind, `caught_up` = jumps by the catch-up). `pack-*`: an order given
+while she runs from three spiders. `hound-wait`: told to wait 30 from the
+player, with a hound on her. `*fire-return`: a job outside a campfire's light,
+then back to the fire.

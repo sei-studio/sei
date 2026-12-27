@@ -48,14 +48,17 @@ local function busy(inst, reflex)
     -- A job on hold while she catches up (Commands.KeepUp) is not an order
     -- holding her where she is.
     if sei.paused or (sei.cmd ~= nil and not (sei.cmd.state ~= nil and sei.cmd.state.keepUp ~= nil)) then return true end
-    if sei.flee ~= nil and GetTime() < sei.flee then return true end
+    -- Nor is a run from a pack toward a player she cannot walk to.
+    if sei.flee ~= nil and GetTime() < sei.flee and not sei.fromPack then return true end
     -- A survival reflex holds the body (running from a fight on low health,
     -- walking to a light, warming at a fire): a teleport would undo it and
     -- the reflex would walk back, every cooldown (review 261212).
     if reflex ~= nil and reflex(inst) then return true end
     if inst.components.health ~= nil and inst.components.health:IsDead() then return true end
     local c = inst.components.combat
-    if c ~= nil and c.target ~= nil then return true end
+    -- Fighting where she is; on her way to the player with something behind
+    -- her (Reflexes.FightLeash), she may be stuck at water.
+    if c ~= nil and c.target ~= nil and not sei.leashing then return true end
     if inst.sg ~= nil and (inst.sg:HasStateTag("sleeping") or inst.sg:HasStateTag("dead") or inst.sg:HasStateTag("jumping")) then
         return true
     end

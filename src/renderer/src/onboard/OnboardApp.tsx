@@ -1553,7 +1553,7 @@ function LocalSetupPanel(props: {
     setBusy(true);
     setError(null);
     try {
-      if (key.trim()) await sei.saveApiKey(key.trim());
+      if (key.trim()) await sei.saveApiKey(key.trim(), provider);
       skipGenRef.current = false;
       const verdict = await probeKey();
       if (verdict === 'ok') {

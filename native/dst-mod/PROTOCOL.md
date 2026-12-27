@@ -125,7 +125,7 @@ body (`x`, `z` = dx, dz, one decimal); the bot stores them absolute.
     "temp": 21.5, "moist": 0, "freezing": false, "overheating": false,
     "inlight": true, "busy": false, "dead": false,
     "target": null, "follow": 100123, "cmd": "<current command id or null>",
-    "keepup": false, "cmdfirst": false,
+    "keepup": false, "cmdfirst": false, "attacking": true,
     "inv": [{ "g": 3001, "p": "axe", "q": 1, "f": ["equip", "tool"], "s": 0.9 }],
     "equip": { "hands": { "g": 3001, "p": "axe", "q": 1, "f": ["equip", "tool"] } }
   },
@@ -183,16 +183,16 @@ Command kinds (`sei/commands.lua` dispatch):
 | kind | fields | slot | result text (examples) |
 |---|---|---|---|
 | `say` | `text`, `announce?` | immediate | `said` |
-| `stop` | `unfollow?` | immediate | `stopped` |
+| `stop` | `unfollow?` | immediate; 0.3.9: ends the fight an attack order began (so does any other end of the order), but a monster still on her is answered while fight-back is on | `stopped` |
 | `pause` | `paused` | immediate | `paused` / `resumed` |
 | `fight` | `enabled` | immediate | `will fight back when hit` |
 | `follow` | `guid` or `userid`, `dist?` | immediate | `following Steve`. 0.3.8+: while following, a `gather` goes on hold when the player walks off (self `keepup: true`, Follow runs) and carries on beside them (during the hold Follow closes to within 6 instead of 14; the hold ends after 20 s, or at the command's 90 s cap; the result says `X kept walking` only when the player moved during the hold); self `cmdfirst: true` while a command that outranks Follow runs (goto, build, attack...); a chop/mine/pick/pickup ends with `stopped <verb>: <name> walked off, so you went with them ...` |
 | `unfollow` | | immediate | `stopped following` |
 | `equip` | `guid` (inventory item) | immediate | `equipped axe` |
 | `drop` | `guid` | immediate | `dropped log` |
-| `goto` | `guid` or `x`,`z`; `range?` | slotted (goto node) | `arrived (1.8 away)` / `cant_reach: ...` |
+| `goto` | `guid` or `x`,`z`; `range?` | slotted (goto node); 0.3.9: also leaves a fight, until something hits her again after it, and ends a run from a pack that a bite began (as `attack` does) | `arrived (1.8 away)` / `cant_reach: ...`; 0.3.9: `not there yet: ...` when a reflex kept the body |
 | `attack` | `guid`, `label?`, `pvp?` | slotted (ChaseAndAttack) | `killed spider` / `gave up the fight ...` |
-| `flee` | `seconds?` | immediate (RunAway for N s) | `running from danger` |
+| `flee` | `seconds?` | immediate (RunAway for N s; 0.3.8: to the player she follows when they can help; 0.3.9: beside them, a monster that outruns her is fought instead) | `running from danger`, `running to X`, `you are beside X already; the hound ... your body stays here and fights it` |
 | `action` | `name` (CHOP/MINE/PICK/PICKUP/EAT/COOK/SLEEPIN/...), `target?`, `invobject?`, `pos?`, `recipe?` | slotted (DoAction) | `chop done: evergreen` / `could not pick ...` / (0.3.0, CHOP/MINE/DIG/HAMMER) `cannot chop without an axe: ...` / `too dark to chop here: ...` |
 | `gather` | `prefab`, `count`, `source?` (CHOP/MINE/plant prefab) | slotted loop | `gathered 4 twigs` |
 | `build` | `recipe`, `pos?` | slotted (learn at a prototyper if needed) | `built campfire` / `missing ingredients for ...` |
@@ -234,12 +234,12 @@ result is `replaced by <kind>`). Every slotted command has a deadline
 | `leaderghost` | 0.3.4+: `player`, `userid`, `ghost` (the player it follows turned into a ghost, or came back) |
 | `result` | `id`, `ok`, `text` (answers a command) |
 | `chat` | `userid`, `name`, `prefab`, `text`, `whisper` (player chat via `Networking_Say`; the body's own lines are skipped) |
-| `attacked` | `attacker` (guid), `label`, `isplayer`, `damage`, `health`, `healthpct`; 0.3.8+: `faster` (true when the attacker runs at least as fast as she does) |
+| `attacked` | `attacker` (guid), `label`, `isplayer`, `damage`, `health`, `healthpct`; 0.3.8+: `faster` (true when the attacker runs at least as fast as she does); 0.3.9: `onher` (how many monsters are on her and the player she is with, a big one counts as three) |
 | `death` | `x`, `z`, `cause?`, `afflicter?` |
 | `enterdark` / `enterlight` | `phase?` |
 | `actionfailed` | `action`, `reason` |
 | `phase` | `phase`, `day` (world phase change) |
-| `survival` | `what` (`retreat` / `dark` / `ate`), `threat?`, `healthpct?`, `phase?`, `item?`, `hunger?` (the safety layer acted). Mod 0.3.0 habits add: `light` + `did` (`prepared` / `crafted` / `equipped` / `built` / `stowed`) + `item`; `fuel` + `item`, `fire`; `equip` + `items[]`, `target?`; `heal` + `item`, `healthpct`; `defend` + `threat`, `guid`, `player`, `userid`. 0.3.8: `retreat` adds `to` (the player the body runs to; absent = away from the threat) and `faster` |
+| `survival` | `what` (`retreat` / `dark` / `ate`), `threat?`, `healthpct?`, `phase?`, `item?`, `hunger?` (the safety layer acted). Mod 0.3.0 habits add: `light` + `did` (`prepared` / `crafted` / `equipped` / `built` / `stowed`) + `item`; `fuel` + `item`, `fire`; `equip` + `items[]`, `target?`; `heal` + `item`, `healthpct`; `defend` + `threat`, `guid`, `player`, `userid`. 0.3.8: `retreat` adds `to` (the player the body runs to; absent = away from the threat) and `faster`. 0.3.9: `stand` (true when she is beside that player already and fights there, because the threat outruns her) |
 
 Response: `{}`.
 

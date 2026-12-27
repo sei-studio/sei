@@ -22,7 +22,8 @@ import { useDataStore } from '../../lib/stores/useDataStore';
 import { attemptSummon, stopSummonNow } from '../../lib/summonFlow';
 import { isWaitingForWorld } from '../../lib/summonProgress';
 import { requestGameLaunch } from '../../lib/gameLaunch';
-import { errorCopyText } from '../../lib/errors';
+import { errorCopyText, ownKeyErrorReason } from '../../lib/errors';
+import { BackToSeiOffer } from '../BackToSeiOffer';
 import { useT } from '../../lib/i18n';
 import { GamePackCard } from '../games/GamePackCard';
 import { SetupStepper, useSetupWindow, type StepButtonProps, type StepSkin, type StepperSkin } from '../games/SetupStepper';
@@ -79,6 +80,8 @@ export function StardewLaunchPanel({ characterId }: StardewLaunchPanelProps): Re
   const waiting = isWaitingForWorld(summon);
   // 261220: errorCopyText fills {provider} (BYOK_QUOTA, region refusal) from the message.
   const summonFail = summon?.kind === 'error' ? errorCopyText(summon.error, t, summon.message) : null;
+  // T822, T823: a launch or session the player's own key stopped offers the way back to Sei.
+  const ownKeyReason = summon?.kind === 'error' && !summon.transient ? ownKeyErrorReason(summon.error) : null;
   const inGameName = character ? effectiveStardewName(character) : '';
 
   const summonNow = (): void => {
@@ -117,6 +120,14 @@ export function StardewLaunchPanel({ characterId }: StardewLaunchPanelProps): Re
         {inGameName && setup.complete ? <p className={styles.nameLine}>{t('In game as {name}', { name: inGameName })}</p> : null}
         {summonFail ? (
           <p className={styles.failLine} role="alert">{summonFail}</p>
+        ) : null}
+        {ownKeyReason ? (
+          <BackToSeiOffer
+            surface="game"
+            reason={ownKeyReason}
+            lineClassName={styles.failLine}
+            onSwitched={() => useDataStore.getState().setStatus({ kind: 'idle', characterId })}
+          />
         ) : null}
         {setup.complete && win.mode === null ? (
           <button type="button" className={styles.helpLink} onClick={win.openHelp}>

@@ -66,7 +66,7 @@ describe('model unavailable line (T759)', { timeout: 30_000 }, () => {
     expect(chatFailureLine(new Error('gemini API 500: boom'))).toMatch(/^sorry, i couldn't reply/);
   });
 
-  it('typed chat: one line per window, typing indicator cleared', async () => {
+  it('typed chat: one line, under the newest message, typing indicator cleared', async () => {
     const store = await loadStore();
     await store.getState().send('c1', 'hello?');
     expect(companionTexts(store.getState().messages.c1)).toEqual([LINE]);
@@ -74,6 +74,7 @@ describe('model unavailable line (T759)', { timeout: 30_000 }, () => {
     now += 60_000;
     await store.getState().send('c1', 'hello??');
     expect(companionTexts(store.getState().messages.c1)).toEqual([LINE]);
+    expect(store.getState().messages.c1.at(-1)!.text).toBe(LINE);
     expect(store.getState().awaiting.c1).toBe(false);
   });
 
@@ -82,7 +83,7 @@ describe('model unavailable line (T759)', { timeout: 30_000 }, () => {
     const store = await loadStore();
     await store.getState().send('c1', 'hello?');
     expect(onTurnFailed).not.toHaveBeenCalled();
-    expect(onCallNotice).toHaveBeenCalledWith('c1', LINE);
+    expect(onCallNotice).toHaveBeenCalledWith('c1', LINE, { untilSpoken: true });
     expect(chatSend).toHaveBeenCalledTimes(1);
   });
 

@@ -125,10 +125,20 @@ describe('a held line still gets the player an answer (pass 84)', () => {
     expect(w.replies()).toEqual(['almost got it'])
   })
 
-  it('S6: the completion call fails -> the held line', async () => {
+  // 261227 (T820): this used to say the held line, which describes the craft as
+  // still going. The player's line is tried again about a second later instead
+  // (owedLine.js), from the game as it is then.
+  it('S6: the completion call fails -> a new try, not the held line', async () => {
     const w = world()
-    w.make([START, midFinishing(w, [say('s1', 'almost got it')]), () => { throw new Error('boom 500') }, NOTHING])
-    await w.player('make a furnace'); await w.player('how is it going?'); await w.drain(); await sleep(30); await w.drain()
+    w.make([START, midFinishing(w, [say('s1', 'almost got it')]), () => { throw new Error('boom 500') }, { text: '', toolUses: [say('s2', 'furnace is done')] }, NOTHING])
+    await w.player('make a furnace'); await w.player('how is it going?'); await w.drain(); await sleep(1500); await w.drain()
+    expect(w.replies()).toEqual(['furnace is done'])
+  })
+
+  it('S6: the completion call fails for good -> the held line', async () => {
+    const w = world()
+    w.make([START, midFinishing(w, [say('s1', 'almost got it')]), () => { throw Object.assign(new Error('400 bad request'), { status: 400 }) }, NOTHING])
+    await w.player('make a furnace'); await w.player('how is it going?'); await w.drain(); await sleep(1500); await w.drain()
     expect(w.replies()).toEqual(['almost got it'])
   })
 

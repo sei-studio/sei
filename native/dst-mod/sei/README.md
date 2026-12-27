@@ -191,6 +191,23 @@ followed), and a faster monster that is after her is
 fought beside that player instead of chased across the map.
 A weapon, armor or torch crafted with danger near is made on the spot.
 
+### Standing her ground, her torch in time (0.3.9)
+
+Beside the player, a monster that is after her and runs faster than she does
+(a hound) is fought instead of run from, also at low health and during a flee
+command: she stays near the player, steps out of its bites while she is
+unarmed or hurt, and hits back in between. Slower monsters, packs of three or
+more and big ones (over 300 health) are still run from, and one standing
+between her and the player is gone round. Bitten by a hostile monster with
+nothing else to do, she hits back without an order (not at giants, and not at
+one of a pack while she is unarmed or hurt: then she runs). She lets go of
+such a fight when the monster turns away, when her health is low, when she is
+sent somewhere, and once the player is well away. Stopping or replacing an
+attack order ends the fight it began; a monster that is still on her is
+answered. A job that leads out of the player's light takes her own torch out
+at once, and it goes back in the bag when she stands in the light of a fire
+again.
+
 ### Everyday sequences (0.3.5)
 
 Found by driving her real verbs through day-1-to-base sequences in the

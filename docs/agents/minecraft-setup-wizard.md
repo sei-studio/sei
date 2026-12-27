@@ -64,6 +64,45 @@ DETECTION ONLY: Sei cannot write its Fabric profile there, so the step says
 so, offers Launch (the bot joins any LAN world on a supported version) and
 points skins at the official launcher.
 
+**A launcher Sei does not know (T813).** The scan only knows the launchers
+above, but the bot joins a Java world open to LAN from any of them. So:
+- Nothing found: the step says another launcher works and has a quiet
+  "I use another launcher" link (`UserConfig.mc_other_launcher`, kept across
+  restarts). Pressing it, or having a world open, counts the step as done,
+  drops the Sei-profile step (`javaUnseen` in McSteps.tsx) and offers
+  Launch. The open world also does this on the Bedrock-only and
+  launcher-only answers; the link does not show there. Once a scan finds
+  `.minecraft`, normal setup is back and the flag is ignored.
+- The searching window, the waiting line and the failed Start Minecraft note
+  each say it once, in their own words. A visible failed note already says
+  it (`StartNote.otherLauncher`), so the line next to it steps aside.
+- Not in the Forge and unsupported-version windows (`otherLauncher: false`):
+  there the open world is the problem, and the line would send them back.
+- Copy rule: say "another launcher", never a name, and only for Java
+  Edition. Forge, NeoForge, Bedrock and other computers are not covered.
+
+## Start Minecraft and a lost Sei profile (T821)
+
+23 players finished the setup and then got "No Sei profile found" from Start.
+Likely, not proven on a real machine: the launcher was open during the setup.
+It reads its profile file at startup and later saves its own list over it.
+
+- **Start is not only offered after a scan.** The setup's last step offers it
+  from the setup result, and the launch panel stops scanning once it is ready.
+- **Start writes a lost entry back** (`src/main/seiProfileRepair.ts`), only on
+  a press, only for the version asked for, and only when the Fabric folder,
+  game folder and skin mod are all there. It adds that one entry. A changed
+  Sei entry, an unparseable file and a read-only file are left alone. Never
+  call it from the scan or at boot: a deleted profile would come back.
+- **An entry added while the launcher is open does not show in it.**
+  `launcherProcess.ts` remembers the launcher's process ids at the write. While
+  one of them still runs, Start answers `launcher_open` ("Close the Minecraft
+  Launcher, then press Start Minecraft again."); it asks once per launcher process, and the
+  next press opens the launcher as usual even if it still runs (a Mac keeps it
+  running after its window is closed). A launcher started later has read the entry.
+- **Ready is not the same as startable.** `anyMcInstallReady` counts a
+  CurseForge pack (the companion can join it, so Launch stays).
+  `startableMcVersion` decides Start Minecraft: official launcher only.
 
 ## LAN world detection (lanWatcher, 260624 / 261107)
 

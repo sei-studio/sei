@@ -251,3 +251,28 @@ describe('normalizePersonaDashes', () => {
     expect(normalizePersonaDashes('Plain text - with a hyphen.')).toBe('Plain text - with a hyphen.');
   });
 });
+
+describe("whose limit it is (T823)", () => {
+  const failingWith = (err: Error) => () => ({ messages: { create: async () => { throw err; } } });
+  const run = (err: Error, cloud: boolean): Promise<string> =>
+    expandPersona({
+      name: 'Pip',
+      source: 'a small fox',
+      ...(cloud ? { cloudMode: { baseURL: 'http://proxy', authToken: 'jwt' } } : { apiKey: 'sk' }),
+      _clientFactory: failingWith(err),
+    } as never).then(() => '', (e: Error) => e.message);
+
+  it("Sei's own daily cap is the daily-limit screen", async () => {
+    expect(await run(Object.assign(new Error('429 {"error":"rate_limited","kind":"persona_daily"}'), { status: 429 }), true)).toMatch(/daily_limit_reached/);
+  });
+
+  it.each([
+    ['429', Object.assign(new Error('429 {"type":"error","error":{"type":"rate_limit_error"}}'), { status: 429 })],
+    ['a tagged 429', new Error('OWN_KEY_FAILED[openai:rate_limited]: openai API 429: {}')],
+    ['a tagged 503', new Error('OWN_KEY_FAILED[openai:rate_limited]: openai API 503: overloaded')],
+  ])('an own key that answers %s is not', async (_name, err) => {
+    const msg = await run(err, false);
+    expect(msg).toMatch(/^persona expansion failed: /);
+    expect(msg).not.toMatch(/daily_limit_reached/);
+  });
+});

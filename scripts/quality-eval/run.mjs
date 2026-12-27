@@ -26,6 +26,7 @@ import { judgeSessions } from './judge.mjs'
 import { writeReport } from './report.mjs'
 import { readRow, mcName } from './lib/character.mjs'
 import { playerSystem, playerAsk, repeatedBit, redoNote, stillRepeats } from './lib/playerBrain.mjs'
+import { recordPlayer } from './lib/worldRecorder.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repo = path.resolve(here, '..', '..')
@@ -171,6 +172,7 @@ export async function runSession(sc, sessDir, opts = {}) {
   await sleep(1500)
 
   const pbot = await connectPlayer()
+  recordPlayer(pbot, { file: path.join(sessDir, 'player.world.jsonl') })
   rec({ kind: 'player_join', username: PLAYER })
   // opts.characterFile: the card this session plays (the scorecard's rotating
   // characters, or arm B's --char-b card); default QE_CHARACTER / sui.json.

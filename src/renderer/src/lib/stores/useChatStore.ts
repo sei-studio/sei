@@ -13,17 +13,20 @@
  */
 
 import { providerFromRegionMessage } from '@shared/providerRegion';
-import { byokQuotaKindFromMessage, byokQuotaLine } from '@shared/byokQuota';
-import { MODEL_UNAVAILABLE_COPY, isModelUnavailableMessage } from '@shared/modelUnavailable';
-import { BACKSEAT_FAIL_COPY, isBackseatFailReason } from '@shared/backseatFailure';
-import { t } from '../i18n';
-import { claimByokQuotaNotice } from '../byokQuotaNotice';
+import { byokQuotaLine } from '@shared/byokQuota';
+import { MODEL_UNAVAILABLE_COPY } from '@shared/modelUnavailable';
+import { BACKSEAT_FAIL_COPY, isBackseatFailReason, type BackseatFailReason } from '@shared/backseatFailure';
+import { OWN_KEY_COPY, OWN_KEY_NAMED_AFTER, ownKeyFailureOf, ownKeyLine, type OwnKeyReason } from '@shared/ownKeyFailure';
+import { joinSentences } from '@shared/uiLanguage';
+import { t, uiLanguage } from '../i18n';
+import { currentResetLine } from '../useResetLine';
 import { create } from 'zustand';
 import { sei } from '../ipcClient';
 import { useDataStore } from './useDataStore';
 import { useUiStore } from './useUiStore';
 import { useFirstMomentStore } from './useFirstMomentStore';
 import { useChatgptStore } from './useChatgptStore';
+import { useAuthStore } from './useAuthStore';
 import { useBackseatStore, backseatCapture } from './useBackseatStore';
 import {
   notifyCompanionText,
@@ -158,33 +161,6 @@ function isChatAbort(err: unknown): boolean {
 }
 
 /**
- * 260703 hard guard surface: main's buildChatSdk throws a LOCAL_NO_API_KEY-
- * prefixed error when the profile is in local (BYOK) mode with no saved key —
- * local mode NEVER falls back to the cloud JWT, so the failure must be told to
- * the user plainly instead of hiding behind the generic "sorry" line.
- */
-function isLocalNoApiKey(err: unknown): boolean {
-  return /LOCAL_NO_API_KEY/.test(String((err as { message?: string })?.message ?? err));
-}
-
-/**
- * 260926: a local/BYOK provider hit its own request deadline
- * (main/llm/timeout.ts). Used to arrive as an abort and vanish silently.
- */
-export function isLlmTimeout(err: unknown): boolean {
-  return /LLM_TIMEOUT/.test(String((err as { message?: string })?.message ?? err));
-}
-
-/**
- * 261010: Ollama is not running, or the picked model is not pulled (tagged in
- * main/llm/ollama.ts). A retry cannot fix either, so these get their own line
- * like LOCAL_NO_API_KEY instead of a voice-call retry.
- */
-export function isOllamaSetupError(err: unknown): boolean {
-  return /OLLAMA_UNREACHABLE|OLLAMA_MODEL_MISSING/.test(String((err as { message?: string })?.message ?? err));
-}
-
-/**
  * 261017 (issue #46): a ChatGPT-plan answer a retry cannot change (usage
  * limit, signed out, plan use off, account not eligible, sign-in or request
  * rejected). Main also raises
@@ -196,12 +172,81 @@ export function isChatgptPlanError(err: unknown): boolean {
   );
 }
 
-/** The companion line shown when a chat turn fails for real. */
-export function chatFailureLine(err: unknown): string {
-  if (isLocalNoApiKey(err)) {
-    return "i can't reply: you're in local mode but no API key is saved. add one in Playtime, or switch to managed billing.";
+/**
+ * T823: the own-key failure rows. Each is `<prefix><reason>-<time>`; ChatScreen
+ * puts "Switch to Sei" under the newest one.
+ */
+export const OWN_KEY_ROW_PREFIX = 'local-err-ownkey-';
+/** Other standing reasons that are shown one at a time, without the button. */
+const STANDING_ROW_PREFIXES = [OWN_KEY_ROW_PREFIX, 'local-err-backseat-', 'local-err-allowance-'];
+
+/** The reason in an own-key row's id, or null for any other row. */
+export function ownKeyRowReason(id: string): string | null {
+  if (!id.startsWith(OWN_KEY_ROW_PREFIX)) return null;
+  return id.slice(OWN_KEY_ROW_PREFIX.length).replace(/-[^-]*$/, '');
+}
+
+/**
+ * T823: every failed message has its reason right under it, and the reason
+ * stands once: the line moves down to the newest message instead of being
+ * added again. (It used to be added once per ten minutes, and the messages in
+ * between got nothing.) Already the last thing shown, it stays: a screen look
+ * that fails every few seconds adds no rows.
+ */
+function withStandingRow(list: ChatMessage[], row: ChatMessage): ChatMessage[] {
+  const last = list.filter((m) => !chatRowHidden(m)).at(-1);
+  if (last && last.text === row.text && last.id.startsWith('local-err-')) return list;
+  return [...list.filter((m) => !STANDING_ROW_PREFIXES.some((p) => m.id.startsWith(p))), row];
+}
+
+/** Own-key failures in a row per character, for the ones named only when they persist. */
+const ownKeyStreak: Record<string, { reason: OwnKeyReason; count: number }> = {};
+/** On a call the retries ("Reconnecting…") are one utterance, so they get one more. */
+const CALL_NAMED_AFTER = 4;
+
+/**
+ * Counts this failure and returns its reason once it is to be named (which is
+ * the first time for one that does not clear by itself), else null.
+ */
+function namedOwnKeyReason(characterId: string, err: unknown): OwnKeyReason | null {
+  const f = ownKeyFailureOf(err);
+  if (!f) {
+    delete ownKeyStreak[characterId];
+    return null;
   }
-  if (isLlmTimeout(err)) {
+  const prev = ownKeyStreak[characterId];
+  const count = prev?.reason === f.reason ? prev.count + 1 : 1;
+  ownKeyStreak[characterId] = { reason: f.reason, count };
+  let after = OWN_KEY_NAMED_AFTER[f.reason];
+  if (after > 2 && isVoiceCallActive(characterId)) after = CALL_NAMED_AFTER;
+  return count >= after ? f.reason : null;
+}
+
+/** Out of Sei playtime: main raises the popup; the chat line says it too. */
+const isAllowanceSpent = (err: unknown): boolean =>
+  /CLOUD_CREDITS_DEPLETED/.test(String((err as { message?: string })?.message ?? err));
+
+/** "You've used your allowance for now. Free play resets in 3 days (...)." */
+export function allowanceSpentLine(): string {
+  return joinSentences(uiLanguage(), t("You've used your allowance for now."), currentResetLine() ?? '');
+}
+
+function signedIn(): boolean {
+  return useAuthStore.getState().state.kind === 'signed_in';
+}
+
+/**
+ * The companion line shown when a chat turn fails for real. `named`: the
+ * failure keeps happening, so say what it is (OWN_KEY_NAMED_AFTER).
+ */
+export function chatFailureLine(err: unknown, named = true): string {
+  const own = ownKeyFailureOf(err);
+  if (own?.reason === 'no_key') {
+    return signedIn()
+      ? t("i can't reply: Playtime is set to My keys, but no key is saved yet. add one there, or switch back to Sei.")
+      : t("i can't reply: no API key is saved yet. add one in Playtime, or sign in to use Sei.");
+  }
+  if (own?.reason === 'timeout') {
     return 'sorry, the model took too long to answer. try again, or pick a faster model in Playtime.';
   }
   // 261010: local Ollama setup problems, tagged in main/llm/ollama.ts.
@@ -218,11 +263,15 @@ export function chatFailureLine(err: unknown): string {
   if (regionProvider) return `${regionProvider} does not support your region.`;
   // 261220 (T727): the player's own key is out of quota or credits (tagged
   // in main/llm/index.ts withProviderRefusals). Translated, names the provider.
-  const quotaKind = byokQuotaKindFromMessage(msg);
-  if (quotaKind !== null) return byokQuotaLine(t, quotaKind);
+  if (own?.reason === 'no_credit') return byokQuotaLine(t, own.kind);
   // 261221 (T759): the provider does not serve the picked model (a retired
   // Gemini id, an OpenAI model_not_found). Tagged in main/llm/index.ts.
-  if (isModelUnavailableMessage(msg)) return t(MODEL_UNAVAILABLE_COPY);
+  if (own?.reason === 'model') {
+    return own.kind === 'anthropic' ? ownKeyLine(t, 'not_found', own.kind) : t(MODEL_UNAVAILABLE_COPY);
+  }
+  // T823: the other own-key failures main tags.
+  if (own && named && own.reason in OWN_KEY_COPY) return ownKeyLine(t, own.reason as keyof typeof OWN_KEY_COPY, own.kind);
+  if (isAllowanceSpent(err)) return allowanceSpentLine();
   // 261017 (issue #46): ChatGPT plan, tagged in bot/brain/llm/responsesWire.js.
   if (/CHATGPT_USAGE_LIMIT/.test(msg)) {
     return "i can't reply: your ChatGPT plan's usage limit is reached. check Manage usage in ChatGPT, or pick another AI option in Playtime.";
@@ -245,50 +294,40 @@ export function chatFailureLine(err: unknown): string {
   return "sorry, i couldn't reply just now. try again in a moment?";
 }
 
-/**
- * 261220 (T727): the own-key quota line for a character, from any surface
- * (a failed chat or voice turn, a backseat push). On a live call it becomes
- * the call's status line (always: it is one state, not a new row). In the
- * chat thread it is appended at most once per window per character and
- * provider (byokQuotaNotice.ts). Returns the bubble to append, or null.
- */
-export function byokQuotaNotice(characterId: string, kind: string, now: number = Date.now()): ChatMessage | null {
-  const line = byokQuotaLine(t, kind);
-  notifyCallNotice(characterId, line);
-  if (!claimByokQuotaNotice(`${characterId}:${kind}`, now)) return null;
-  // `local-err-` ids are app copy: never read aloud (chatBroadcast) or persisted.
-  return { id: `local-err-quota-${now}`, role: 'companion', text: line, ts: now };
+/** One of our own rows (a failure line), not her words: it cannot be replied to. */
+export const isAppRow = (m: Pick<ChatMessage, 'id'>): boolean => m.id.startsWith('local-err-');
+
+/** A failure row. `local-err-` ids are app copy: never read aloud (chatBroadcast) or persisted. */
+function failureRow(idPart: string, text: string, now: number = Date.now()): ChatMessage {
+  return { id: `local-err-${idPart}-${now}`, role: 'companion', text, ts: now };
 }
 
-/**
- * 261221 (T759): the "pick another model" line for a character. Like the
- * quota line: on a live call it becomes the call's status line (a retry asks
- * for the same model, so there is no "Reconnecting…" loop); in the thread it
- * is appended at most once per window per character. Returns the bubble to
- * append, or null.
- */
-export function modelUnavailableNotice(characterId: string, now: number = Date.now()): ChatMessage | null {
-  const line = t(MODEL_UNAVAILABLE_COPY);
-  notifyCallNotice(characterId, line);
-  if (!claimByokQuotaNotice(`${characterId}:model_unavailable`, now)) return null;
-  // `local-err-` ids are app copy: never read aloud (chatBroadcast) or persisted.
-  return { id: `local-err-model-${now}`, role: 'companion', text: line, ts: now };
-}
+/** The own-key reason behind a failed screen look, where Sei would answer instead. */
+const BACKSEAT_OWN_KEY: Partial<Record<BackseatFailReason, OwnKeyReason>> = {
+  no_api_key: 'no_key',
+  auth: 'refused',
+  model_missing: 'model',
+  ollama_unreachable: 'ollama',
+  ollama_model_missing: 'ollama',
+};
 
 /**
- * 261220 (T730): the line for a failed backseat look (shared/backseatFailure.ts).
- * On a live call it is the call's status line until she next speaks; in the
- * thread it is appended at most once per window per character and reason
- * (the same once-per-window gate as the quota line). Returns the bubble to
- * append, or null.
+ * 261220 (T727, T730): main's screen sharing reports a failed look as a notice
+ * (never persisted). On a live call it is the call's status line; in the
+ * thread it is the standing row. null when the push is not a known notice.
  */
-export function backseatFailNotice(characterId: string, reason: unknown, now: number = Date.now()): ChatMessage | null {
-  if (!isBackseatFailReason(reason)) return null;
-  const line = t(BACKSEAT_FAIL_COPY[reason]);
+function noticeRow(characterId: string, notice: NonNullable<ChatMessage['notice']>): ChatMessage | null {
+  if (notice.code === 'BYOK_QUOTA') {
+    const line = byokQuotaLine(t, notice.provider);
+    notifyCallNotice(characterId, line, { untilSpoken: true });
+    return failureRow('ownkey-no_credit', line);
+  }
+  if (notice.code !== 'BACKSEAT_FAILED' || !isBackseatFailReason(notice.reason)) return null;
+  const line = t(BACKSEAT_FAIL_COPY[notice.reason]);
+  // Until she next speaks: a look that failed can start working again.
   notifyCallNotice(characterId, line, { untilSpoken: true });
-  if (!claimByokQuotaNotice(`${characterId}:backseat:${reason}`, now)) return null;
-  // `local-err-` ids are app copy: never read aloud (chatBroadcast) or persisted.
-  return { id: `local-err-backseat-${now}`, role: 'companion', text: line, ts: now };
+  const own = BACKSEAT_OWN_KEY[notice.reason];
+  return failureRow(own ? `ownkey-${own}` : `backseat-${notice.reason}`, line);
 }
 
 /** Small pause between multi-message replies so they arrive one at a time. Used
@@ -385,17 +424,15 @@ export const useChatStore = create<ChatState>((set, get) => {
     };
 
     offChatMessage = sei.onChatMessage?.(({ characterId, message, speech }) => {
-      // 261220 (T727): main's backseat reports an own-key quota failure as a
-      // notice row (never persisted). The line is translated and gated here.
-      if (message.notice?.code === 'BYOK_QUOTA') {
-        const row = byokQuotaNotice(characterId, message.notice.provider);
-        if (row) revealPushed(characterId, { ...row, id: message.id });
-        return;
-      }
-      // 261220 (T730): why a backseat look failed, same treatment.
-      if (message.notice?.code === 'BACKSEAT_FAILED') {
-        const row = backseatFailNotice(characterId, message.notice.reason);
-        if (row) revealPushed(characterId, { ...row, id: message.id });
+      // 261220 (T727, T730): why a screen look failed.
+      if (message.notice) {
+        const row = noticeRow(characterId, message.notice);
+        if (row) {
+          set((s) => ({
+            messages: { ...s.messages, [characterId]: withStandingRow(s.messages[characterId] ?? [], row) },
+            awaiting: { ...s.awaiting, [characterId]: (pushPending[characterId] ?? 0) > 0 || turnHold[characterId] !== undefined },
+          }));
+        }
         return;
       }
       // System rows ("joined your world", play/call records) are UI facts, not
@@ -740,6 +777,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       const result = await replyPromise;
       // A newer send superseded us mid-flight — it owns the reply + awaiting now.
       if (!isCurrent()) return result;
+      delete ownKeyStreak[characterId];
       // 261207 (T643a): refused on cloud, the persona is flagged. Main stored
       // nothing and pushed the popup; take back the optimistic bubble.
       if (result.blocked) {
@@ -831,31 +869,23 @@ export const useChatStore = create<ChatState>((set, get) => {
       // retry cannot conjure a missing API key. Neither do model timeouts
       // (260926): the local deadline is 120s, so a retry is two more silent
       // minutes on the same model.
-      // 261220 (T727): an own key out of quota. A retry cannot fix it, so no
-      // "Reconnecting…" loop on a call: the call shows the line as its status
-      // and the thread gets it once per window (byokQuotaNotice), not on
-      // every failed turn.
-      const quotaKind = byokQuotaKindFromMessage(String((err as { message?: string })?.message ?? err));
-      if (quotaKind !== null) {
-        const row = byokQuotaNotice(characterId, quotaKind);
+      // T823: nor does anything a retry cannot change about the player's own
+      // key, or about spent playtime: the reason becomes the call's status
+      // line and the standing row in the thread.
+      const named = namedOwnKeyReason(characterId, err);
+      const spent = isAllowanceSpent(err);
+      if (named || spent) {
+        const line = chatFailureLine(err);
+        // Until she next speaks: then the call works again.
+        notifyCallNotice(characterId, line, { untilSpoken: true });
+        const row = failureRow(named ? `ownkey-${named}` : 'allowance', line);
         put((s) => ({
-          ...(row ? { messages: appendMessage(s.messages, characterId, row) } : {}),
+          messages: { ...s.messages, [characterId]: withStandingRow(s.messages[characterId] ?? [], row) },
           awaiting: { ...s.awaiting, [characterId]: false },
         }));
         return null;
       }
-      // 261221 (T759): the picked model is missing or retired. Same handling
-      // as the quota line: no call retry (it would ask for the same model
-      // four times per spoken line), one status line, one bubble per window.
-      if (isModelUnavailableMessage(err)) {
-        const row = modelUnavailableNotice(characterId);
-        put((s) => ({
-          ...(row ? { messages: appendMessage(s.messages, characterId, row) } : {}),
-          awaiting: { ...s.awaiting, [characterId]: false },
-        }));
-        return null;
-      }
-      if (!isLocalNoApiKey(err) && !isLlmTimeout(err) && !isOllamaSetupError(err) && !isChatgptPlanError(err) && !providerFromRegionMessage(err) && notifyTurnFailed(characterId)) {
+      if (ownKeyFailureOf(err)?.reason !== 'timeout' && !isChatgptPlanError(err) && notifyTurnFailed(characterId)) {
         put((s) => ({ awaiting: { ...s.awaiting, [characterId]: false } }));
         return null;
       }
@@ -871,7 +901,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       const fallback: ChatMessage = {
         id: `local-err-${Date.now()}`,
         role: 'companion',
-        text: chatFailureLine(err),
+        text: chatFailureLine(err, false),
         ts: Date.now(),
       };
       put((s) => ({
@@ -898,6 +928,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     for (const k of Object.keys(pushQueue)) delete pushQueue[k];
     for (const k of Object.keys(pushPending)) delete pushPending[k];
     for (const k of Object.keys(turnHold)) delete turnHold[k];
+    for (const k of Object.keys(ownKeyStreak)) delete ownKeyStreak[k];
     set({
       messages: {},
       awaiting: {},

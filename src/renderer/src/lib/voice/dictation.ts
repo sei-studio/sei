@@ -1376,8 +1376,19 @@ export async function createDictation(opts: {
     // A barge still open is judged as one (two-token minimum for her own
     // words, not three): its text decides whether her line is destroyed.
     const purpose = barge ? 'barge' : 'utterance';
+    const speechEnd = timing?.speechEnd;
     echoChecks++;
-    void Promise.resolve(check({ text, t0, t1, envelope: env, purpose }))
+    void Promise.resolve(
+      check({
+        text,
+        t0,
+        t1,
+        ...(speechEnd !== undefined ? { speechEnd } : {}),
+        leakDb: dbOf(holdResidue) - dbOf(noiseFloor),
+        envelope: env,
+        purpose,
+      }),
+    )
       .catch(() => false)
       .then((echo) => {
         echoChecks--;

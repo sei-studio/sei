@@ -27,13 +27,19 @@
 //    low to access the Anthropic API."
 //  - OpenRouter: HTTP 402 "This request requires more credits". DeepSeek:
 //    HTTP 402 "Insufficient Balance". Any other BYOK 402.
+//  - T823, an account that cannot pay in other words: Anthropic 402
+//    `billing_error`; OpenAI 429 `billing_not_active`; xAI 429 "used all
+//    available credits or reached its monthly spending limit" and 403 "team
+//    doesn't have any credits or licenses yet"; OpenRouter 403 "Key limit
+//    exceeded"; Qwen 400 `Arrearage`; Fireworks 412 "Account x is suspended
+//    ... monthly spending limit".
 
 /** Tag main and the bot put on an own-key quota refusal they rethrow. */
 export const BYOK_QUOTA_CODE = 'BYOK_QUOTA'
 
 // Wording that means the account cannot pay for more requests right now.
 const HARD_RE =
-  /insufficient_quota|credit balance|requires more credits|insufficient[ _](credits?|balance|funds)|out of credits|billing[ _]hard[ _]limit|limit: 0\b|perday/
+  /insufficient_quota|credit balance|requires more credits|insufficient[ _](credits?|balance|funds)|out of credits|billing[ _]hard[ _]limit|limit: 0\b|perday|billing_error|billing_not_active|used all available credits|spending limit|have any credits|key limit exceeded|arrearage|past invoices/
 // The Sei proxy's own answers: the credit wall (402 {"type":"error","error":
 // {"type":"payment_required"}} or {"error":"payment_required"}) and its rate
 // gate ({"error":"rate_limited","kind":...}). Never an own-key answer, even

@@ -5,8 +5,6 @@ export const ZH_MISC: Record<string, string> = {
     '未能及时加入你的世界。请再次点击启动重试。',
   "We can't see an open LAN world. In Minecraft, press Esc, choose Open to LAN, then click Start LAN World.":
     '没有检测到开放的局域网世界。在 Minecraft 中按 Esc，选择「对局域网开放」，然后点击「创建局域网世界」。',
-  'Your Anthropic API key was rejected. Open Settings → re-run onboarding to paste a fresh key.':
-    '你的 Anthropic API 密钥被拒绝。请打开设置，重新运行引导流程并粘贴新的密钥。',
   'Anthropic is throttling requests. Wait a minute and try again.':
     'Anthropic 正在限流请求。请稍等一分钟再试。',
   'No internet connection. Reconnect and try again.': '没有网络连接。请重新联网后再试。',

@@ -262,21 +262,18 @@ describe('useChatStore.send: model timeout vs user cancel (260926)', () => {
   });
 
   it('chatFailureLine keeps its other cases apart', async () => {
-    const { chatFailureLine, isLlmTimeout } = await import('./useChatStore');
-    expect(isLlmTimeout(ipcError('LlmTimeoutError: LLM_TIMEOUT: x'))).toBe(true);
-    expect(isLlmTimeout(ipcError('Error: CHAT_ABORTED'))).toBe(false);
-    expect(chatFailureLine(ipcError('Error: LOCAL_NO_API_KEY'))).toMatch(/no API key/);
+    const { chatFailureLine } = await import('./useChatStore');
+    expect(chatFailureLine(ipcError('LlmTimeoutError: LLM_TIMEOUT: x'))).toMatch(/took too long/);
+    expect(chatFailureLine(ipcError('Error: LOCAL_NO_API_KEY'))).toMatch(/no API key is saved/);
     expect(chatFailureLine(ipcError('Error: 500 upstream'))).toMatch(/couldn't reply/);
   });
 
   it('chatFailureLine names the Ollama setup problem (261010)', async () => {
-    const { chatFailureLine, isOllamaSetupError } = await import('./useChatStore');
+    const { chatFailureLine } = await import('./useChatStore');
     const down = ipcError("Error: OLLAMA_UNREACHABLE: couldn't reach Ollama at http://localhost:11434 (connect ECONNREFUSED)");
     const missing = ipcError('Error: OLLAMA_MODEL_MISSING: Ollama has no model named qwen3:14b.');
     expect(chatFailureLine(down)).toMatch(/can't reach Ollama/);
     expect(chatFailureLine(missing)).toMatch(/doesn't have the model/);
-    expect(isOllamaSetupError(down) && isOllamaSetupError(missing)).toBe(true);
-    expect(isOllamaSetupError(ipcError('Error: 500 upstream'))).toBe(false);
   });
 
   it('chatFailureLine names the provider that refused the region (261103)', async () => {

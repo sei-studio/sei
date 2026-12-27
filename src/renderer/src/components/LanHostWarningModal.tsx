@@ -108,7 +108,7 @@ function richText(text: string, nodes: Record<string, React.ReactNode>): React.R
 function ForgeHostBlocked({ characterId, host }: { characterId: string; host: LanHost }): React.ReactElement {
   const t = useT();
   const closeModal = useUiStore((s) => s.closeModal);
-  const action = useSeiProfileAction({ onBeforeSetup: closeModal });
+  const action = useSeiProfileAction({ onBeforeSetup: closeModal, otherLauncher: false });
   const forgeSteps = [FORGE_STEP_QUIT, action.ready ? FORGE_STEP_START : FORGE_STEP_SETUP, FORGE_STEP_LAN];
   const rawName = useDataStore((s) => s.characters.find((c) => c.id === characterId)?.name ?? null);
   const name = rawName ?? t('Your companion');

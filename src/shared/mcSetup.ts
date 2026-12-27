@@ -18,6 +18,7 @@
  */
 
 export interface McSetupInstallLike {
+  kind?: 'vanilla' | 'curseforge' | 'lunar';
   loader: 'fabric' | 'forge' | null;
   csl_installed: boolean;
   /** Absent on records from a main older than this field: fall back to `loader`. */
@@ -69,6 +70,18 @@ export function anyMcInstallReady(installs: readonly McSetupInstallLike[], suppo
     if (v) return v;
   }
   return null;
+}
+
+/**
+ * The version Start Minecraft can open on this machine (newest), or null
+ * (T821). Narrower than "ready": Start selects a profile in the official
+ * launcher's own file, so only a vanilla install whose launcher file names a
+ * ready profile counts. A CurseForge pack with the skin mod is ready (the
+ * companion can join it) but starts from the CurseForge app.
+ */
+export function startableMcVersion(installs: readonly McSetupInstallLike[], supported: readonly string[]): string | null {
+  const vanilla = installs.filter((i) => i.kind === 'vanilla' && Array.isArray(i.sei_ready_versions));
+  return anyMcInstallReady(vanilla, supported);
 }
 
 /** Fabric Loader's current builds need Minecraft 1.14 or newer. */

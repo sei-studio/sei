@@ -55,6 +55,9 @@ export const ALIVE_PING_MIN_MOD = '0.3.7'
  */
 export const KEEPUP_MIN_MOD = '0.3.8'
 
+/** Mod 0.3.9 (T814): beside the player she fights a hound that is on her, also during a flee. */
+export const STAND_MIN_MOD = '0.3.9'
+
 /** Does this mod run the 0.3.0 capability set (see CAPS_MIN_MOD)? */
 export function modHasCaps(version) {
   return modVersionAtLeast(version, CAPS_MIN_MOD)

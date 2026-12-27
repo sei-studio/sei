@@ -894,6 +894,8 @@ export const RENDERER_SETTABLE_KEYS: readonly (keyof UserConfig)[] = [
   'web_search_api_key',
   // 260909: "don't show again" on the Minecraft setup step (useMcSetupStore).
   'mc_setup_dismissed',
+  // T813: "I use another launcher" on the Minecraft setup step (useMcSetupStore).
+  'mc_other_launcher',
   // 261110: Playtime > My keys > "Alert me at $N a month".
   'spend_alert_enabled',
   'spend_alert_usd',

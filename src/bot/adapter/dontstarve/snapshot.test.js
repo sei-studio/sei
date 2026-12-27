@@ -25,7 +25,7 @@ describe('DST snapshot composer', () => {
     expect(text).toContain('IN THE DARK')
     expect(text).toContain('inventory (4): axe, log x4, berries x3, twigs x2')
     expect(text).toContain('equipped: hands=axe')
-    expect(text).toContain('follow: Steve | fight back when hit: on')
+    expect(text).toMatch(/follow: Steve \(your body goes after them when they walk off, until you call unfollow\) \| fight back when hit: on/)
     expect(text).toMatch(/players: Steve #\d+ \(/)
     expect(text).toMatch(/threats: spider #\d+ \([\d.]+m, 100% hp\)/)
     expect(text).toMatch(/choppable: evergreen #\d+/)
@@ -127,6 +127,63 @@ describe('DST snapshot composer', () => {
     const c3 = createSnapshotComposer({ state: st3, handles: createHandleRegistry(), getBodyState: () => ({ fight: true, followLabel: 'Steve' }) })
     expect(c3.next({})).not.toContain('out of sight')
   })
+
+  it('T814: the follow line says what the body does when the player walks off, following or not', () => {
+    const mk = (self, followLabel) => {
+      const st = createObservationState()
+      const f = createFakeMod({ botPort: 1, token: 'x' }).frame(true)
+      Object.assign(f.self, self)
+      st.apply(f)
+      const text = createSnapshotComposer({ state: st, handles: createHandleRegistry(), getBodyState: () => ({ fight: true, followLabel }) }).next({})
+      return /follow: (.*?) \| fight back/.exec(text)[1]
+    }
+    expect(mk({ followd: 4, keepup: false }, 'Steve')).toBe('Steve (your body goes after them when they walk off, until you call unfollow)')
+    const stay = mk({ follow: undefined, followd: undefined, keepup: false }, null)
+    expect(stay).toBe('nobody (you stay where you are when players walk off; follow makes you go with them again)')
+    // The one she followed left the world: the body follows nobody, whatever was asked last.
+    expect(mk({ follow: undefined, followd: undefined, keepup: false }, 'Steve')).toBe(stay)
+    // On a job the body does not simply walk after them (review of T814).
+    expect(mk({ followd: 4, keepup: false, cmd: 'c1', cmdfirst: true }, 'Steve')).toBe('Steve (your body stays with your job and goes after them once it is done, until you call unfollow)')
+    expect(mk({ followd: 4, keepup: false, cmd: 'c1', cmdfirst: false }, 'Steve')).toBe('Steve (when they walk off, your body leaves the job and goes with them, until you call unfollow)')
+    // An older helper does not say whom it follows when it has no target: trust what was asked.
+    expect(mk({ follow: undefined }, 'Steve')).toMatch(/^Steve \(your body goes after them/)
+  })
+
+  it('T814: once they are apart, the follow line says which of the two walked away', () => {
+    const LEADER = 2001
+    // Each frame: where she and the player are. The player is only listed within 24.
+    const line = (frames, self = {}) => {
+      const st = createObservationState()
+      const mod = createFakeMod({ botPort: 1, token: 'x' })
+      for (const [x, lx] of frames) {
+        const f = mod.frame(true)
+        const d = Math.abs(lx - x)
+        Object.assign(f.self, { x, z: 0, follow: LEADER, followd: d, keepup: false }, self)
+        f.ents = d <= 24 ? [{ g: LEADER, p: 'wendy', n: 'Steve', x: lx - x, z: 0, f: ['player'] }] : []
+        st.apply(f)
+      }
+      const text = createSnapshotComposer({ state: st, handles: createHandleRegistry(), getBodyState: () => ({ fight: true, followLabel: 'Steve' }) }).next({})
+      return /follow: (.*?) \| fight back/.exec(text)[1]
+    }
+    // She went off on a job; the player has not moved (seen, then out of sight).
+    expect(line([[0, 4], [-10, 4], [-15, 4]])).toMatch(/^Steve \(19m away: you walked away from them, and they are still about where you left them; your body goes after them when they walk off\)$/)
+    expect(line([[0, 4], [-20, 4], [-45, 4]])).toBe('Steve (49m away, out of sight: you have come 45m from where you two were last together)')
+    expect(line([[0, 4], [-45, 4]], { cmdfirst: true })).toBe('Steve (49m away, out of sight: you have come 45m from where you two were last together; while another command runs you stay behind)')
+    // The player walked off and she did not.
+    expect(line([[0, 4], [0, 20]])).toMatch(/^Steve \(20m away: they walked away, you stayed about where you were; /)
+    expect(line([[0, 4], [0, 34]])).toBe('Steve (34m away, out of sight: you are still about where you two were last together)')
+    // Both walked: neither is blamed, in sight or out of it (review of T814:
+    // 45 one way and 44 another read as "they are still where you left them").
+    expect(line([[0, 4], [-9, 13]])).toMatch(/^Steve \(your body goes/)
+    expect(line([[0, 4], [20, 50]])).toBe('Steve (30m away, out of sight: you have come 20m from where you two were last together)')
+    // She trailed after a player who was walking when last seen: no "you have come 80m".
+    expect(line([[0, 4], [5, 20], [40, 60], [80, 120]])).toBe('Steve (40m away, out of sight)')
+    // Back together, then apart again: only the last parting counts.
+    expect(line([[0, 4], [-45, 4], [2, 4], [2, 40]])).toMatch(/you are still about where you two were last together/)
+    expect(line([[0, 4], [5, 20], [18, 22], [-30, 22]])).toBe('Steve (52m away, out of sight: you have come 48m from where you two were last together)')
+    // Never seen together (Play pressed far from the player): no claim.
+    expect(line([[0, 40]])).toBe('Steve (40m away, out of sight)')
+  })
 })
 
 describe('DST snapshot: backpack, full bag, stations (helper 0.3.5)', () => {
@@ -174,6 +231,35 @@ describe('DST snapshot: backpack, full bag, stations (helper 0.3.5)', () => {
     expect(text).not.toMatch(/-\d+ log/)
   })
 
+  it('T814: what she puts on or takes off is not a change; what breaks, burns out or falls off is', () => {
+    const inv = (...ps) => ps.map((p, i) => ({ g: 100 + i, p, q: 1, f: [] }))
+    const eq = (o) => Object.fromEntries(Object.entries(o).map(([slot, p], i) => [slot, { g: 200 + i, p, q: 1, f: ['equip'] }]))
+    // One composer over a list of [bag, equipped, backpack] states: the change line of each step.
+    const steps = (...list) => {
+      const st = createObservationState()
+      const mod = createFakeMod({ botPort: 1, token: 'x' })
+      const composer = createSnapshotComposer({ state: st, handles: createHandleRegistry(), dst: { prefab: 'wilson' } })
+      return list.map(([bag, worn, pack]) => {
+        const f = mod.frame(true)
+        f.self.inv = inv(...bag)
+        f.self.equip = eq(worn)
+        if (pack) f.self.pack = inv(...pack)
+        st.apply(f)
+        return /INVENTORY JUST CHANGED \*\*\*: (.*)/.exec(composer.next({}))?.[1] ?? null
+      }).slice(1)
+    }
+    // Equip, unequip, swap a torch for a spear, armour and hat on.
+    expect(steps([['spear', 'torch'], {}], [['torch'], { hands: 'spear' }], [['spear', 'torch'], {}])).toEqual([null, null])
+    expect(steps([['spear'], { hands: 'torch' }], [['torch'], { hands: 'spear' }])).toEqual([null])
+    expect(steps([['armorwood', 'footballhat'], {}], [[], { body: 'armorwood', head: 'footballhat' }])).toEqual([null])
+    // The tool in her hand breaks; armour wears through; crafted straight into her hand.
+    expect(steps([['log'], { hands: 'axe' }], [['log'], {}])).toEqual(['-1 axe'])
+    expect(steps([[], { body: 'armorgrass' }], [[], {}])).toEqual(['-1 armorgrass'])
+    expect(steps([['twigs', 'flint'], {}], [[], { hands: 'axe' }])).toEqual(['+1 axe, -1 twigs, -1 flint'])
+    // A backpack put on from the ground brings what is in it; dropped again, both go.
+    expect(steps([[], {}], [[], { body: 'backpack' }, ['log']], [[], {}])).toEqual(['+1 log, +1 backpack', '-1 log, -1 backpack'])
+  })
+
   it('shows a crock pot as a station with its state', () => {
     const { composer } = compose((f) => {
       f.ents.push({ g: 7001, p: 'cookpot', x: 2, z: 0, f: ['stewer', 'container', 'structure'], c: 3 })
@@ -203,5 +289,24 @@ describe('DST snapshot: backpack, full bag, stations (helper 0.3.5)', () => {
     // goto, build, attack still outrank following: she does stay behind.
     expect(mk({ follow: 99999, followd: 40, keepup: false, cmdfirst: true }))
       .toContain('follow: Steve (40m away, out of sight: while another command runs you stay behind) | fight back')
+  })
+
+  it('T814: told to wait, she reads it when a fight took her off the spot', () => {
+    const st = createObservationState()
+    const mod = createFakeMod({ botPort: 1, token: 'x' })
+    const line = (self) => {
+      const f = mod.frame(true)
+      Object.assign(f.self, { z: 0, follow: undefined, followd: undefined, keepup: false }, self)
+      st.apply(f)
+      const text = createSnapshotComposer({ state: st, handles: createHandleRegistry(), getBodyState: () => ({ fight: true, followLabel: null }) }).next({})
+      return /follow: (.*?) \| fight back/.exec(text)[1]
+    }
+    const WAITS = 'nobody (you stay where you are when players walk off; follow makes you go with them again)'
+    expect(line({ x: 3 })).toBe(WAITS)
+    expect(line({ x: 6, cmd: 'c1', attacking: true })).toBe(WAITS)
+    expect(line({ x: 33 })).toBe('nobody (you were waiting at 3,0, and you are now 30m from there; goTo takes you back)')
+    // She walked somewhere on a job: that is where she waits now.
+    expect(line({ x: 20, cmd: 'c2' })).toBe(WAITS)
+    expect(line({ x: 3 })).toBe(WAITS)
   })
 })

@@ -18,6 +18,7 @@
  */
 import { surfaceErrorClass } from '../surfaceErrorClass';
 import { byokQuotaKindFromMessage } from '../../shared/byokQuota';
+import { ownKeyFailureOf } from '../../shared/ownKeyFailure';
 import type { BackseatFailReason } from '../../shared/backseatFailure';
 
 export interface TurnFailVerdict {
@@ -82,9 +83,12 @@ export function classifyTurnFailure(err: unknown, backend: TurnBackend): TurnFai
   if (cls === 'no_api_key') return { reason: 'no_api_key', hard: true };
   // Before the status classes: OpenRouter says it with a 404, OpenAI with a 400.
   if (IMAGE_UNSUPPORTED_RE.test(msg)) return { reason: 'no_vision', hard: true };
-  if (cls === 'auth') return { reason: 'auth', hard: true };
+  // T823: a 403 the wrapper read as something else (a model this key may not
+  // use, a firewall page) is not a refused key.
+  const own = ownKeyFailureOf(msg)?.reason;
+  if (own === 'refused' || (cls === 'auth' && !own)) return { reason: 'auth', hard: true };
   if (cls === 'model_not_found') return { reason: ollama ? 'ollama_model_missing' : 'model_missing', hard: true };
-  if (cls === 'not_found') return { reason: ollama ? 'ollama_model_missing' : 'model_missing', hard: true };
+  if (cls === 'not_found' || own === 'not_found') return { reason: ollama ? 'ollama_model_missing' : 'model_missing', hard: true };
   if (cls === 'connection_refused' && ollama) return { reason: 'ollama_unreachable', hard: true };
   if (cls === 'timeout') return { reason: 'slow', hard: false };
   return { reason: 'provider_error', hard: false };

@@ -87,6 +87,22 @@ closed session itself ends as `bot_session_ended` reason `world_closed` with
 `LAN_NOT_OPEN` ends are unchanged. Tests set `worldWaitMs: 0` for the old
 immediate refusal.
 
+Two more on a Minecraft `world_wait_ended` (T813, `worldWaitCauseProps` in
+`src/main/launcherSeen.ts`), for the players who never open a world:
+- `launcher_seen`: launchers running at some point of the wait, as ids from
+  a fixed list, sorted and comma-joined (`official`, `curseforge`, `lunar`,
+  `prism`, `multimc`, `modrinth`, `atlauncher`, `dawn` (was Feather),
+  `badlion`, `gdlauncher`, `ftb`, `technic`, `labymod`, `tlauncher`,
+  `sklauncher`), `unrecognised` (only Java ran), or `none`. Match with
+  "contains", not "equals". Never a process name or a path. It reads the
+  `tasklist` output Sei already takes and starts no listing of its own, so
+  it is Windows only, and missing when nothing was read during the wait
+  (netstat finds worlds by itself in that session). Seen is not used: some
+  launchers start with Windows and sit in the tray. The process names were
+  not checked on Windows; a wrong one reads `unrecognised`.
+- `discovery`: main's reason for finding no world at the moment the wait
+  ended, the same classes as `lan_wait` below. Only when no world opened.
+
 **Why a Minecraft body dropped (261111, 261205).** `mc_session_actions`
 counts post-spawn drops: `body_drops`, `body_rejoins`, `drop_<class>`
 (`dropClassFor` in connect.js: kick / keepalive / socket / reset / other;
@@ -692,6 +708,28 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   `stream` share of replied say() samples on cloud/anthropic; compare `ms`
   before and after the release, since `llm_model_ms` changes meaning for
   `stream` samples (it now ends at the say).
+  Owed lines (261227, T820), bot samples: `attempts` (count, on every
+  sample, at least 1) is the tries at the line that failed or were cut by a
+  hit, plus the one that got through if one did (a timed-out call and its retry in the same turn count as two; a call
+  restarted because the player spoke again does not count, that is
+  `llm_aborted`; the client's own quick 5xx retries do not either).
+  `owed_end` (closed set, only when `outcome` is not `replied`; absent when
+  nothing is known) is why no answer came: `declined` (a whole turn ran on
+  the line and she said nothing: her choice), `acted` (she started or
+  stopped an action on it without a word and the call that should have added
+  the word failed; not tried again, or she would do it twice), `replaced`
+  (they said something newer first, answered together with it), `attempts`
+  (three failed calls, or cut by a hit or refused with a 429 four times),
+  `expired` (older than 45 s when the next try was due, 120 s after a 429),
+  `terminal` (an error no later try can change: bad key, no credit, own
+  quota, refused request), `stopped` (session ended or paused),
+  `still_trying` (a try failed and the next one was due when the sample went
+  out at 20 s, so she may have answered later). A failed call used to be
+  plain `silent` / `error`; for the fault itself watch `attempts > 1`
+  samples: the share with `outcome = 'replied'` is the success signal, and
+  `owed_end` `attempts`, `acted`, `expired` and `still_trying` the part still
+  unanswered. The
+  fields are in brain/actionStats.js OWED_ENDS and brain/owedLine.js.
   Voice in game, "waited with no audio": there is no separate flag, and
   none is needed since 0.7.4-beta.2. An in-game voice turn that ends
   `aborted` played no audio by definition, and its `ms` is the time from the
@@ -707,6 +745,34 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   with a 1 s stub, steady replies are 1.02-1.05 s (client 16-20 ms).
 No model call and no tokens are added; dev launches send nothing (the
 initAnalytics channel gate).
+
+**Lines the echo gate judged, `mic_echo_line` (261227, T837).** One event per
+finished player line on a call (never a barge fragment, those are
+`interrupt_echo_rejected`) that had enough of her words, or of the share's
+sound, to be taken for the speakers. `verdict`: `dropped` (thrown away) or
+`kept` (her words, but the speech ended at least `ECHO_TAIL_MS` after her
+voice did, so it is the player). `source`: `own` | `screen` (dropped only).
+`words` (characters in Chinese and Japanese), `overlap_pct` (share of them in
+the reference), `her_playing` (she was still audible at the check),
+`cut` (her line was cut short by speech that might be the player; the times
+then count from the pause that speech made),
+`start_ms` / `end_ms` (from the end of her voice to the line's start and its
+last voiced frame; the start is stamped up to 0.4 s early, so it can be
+negative), `leak_db` (the mic's level over the room while she last spoke. Read
+it only where `cut` is false: near 0 = she does not reach the mic, so a drop
+there is a mistake. Where `cut` is true the player's own voice is in it: 13 to
+21 on the bench's headphones, which leak nothing),
+`output` (`headset` | `speakers` | `unknown`, from the system's device name
+read on the machine and never sent; most Windows PCs call a headset on the
+front jack "Speakers", so prefer `leak_db`), `share`, `said_again` (the player
+started another line within 5 s). Never the words. At most 40 a call.
+Rebuilt in main from closed enums (`shared/micEchoLine.ts`). Success signal:
+`dropped` + `own` + `said_again` per voice call falls. Alarms: `kept` with
+`cut` false, a high `leak_db` and `end_ms` just over 500 is her own voice
+getting through on a late speaker (`ECHO_TAIL_MS`). `dropped` with `cut` true
+is either her own echo cutting her off (no `said_again`), or a player who
+talked over her in her own words and was not heard (`said_again`, more so on a
+`headset`). `kept` with `cut` true is something said after the cut.
 
 **Call connect timing on `voice_call_ended` (261127, O5 speed, T563).**
 reply_latency starts at the first utterance, so nothing timed the dial. The
@@ -1056,7 +1122,28 @@ the analytics:track handler, so no path, username or free text can ride.
   wizard progress stream, `observeWizardProgress`), `start_minecraft`,
   `open_launcher`, `lan_wait` (McSetupModal searching mode; `ended`:
   world_open / closed / skin_setup / left; a fail also carries main's
-  `discovery` class and `win_state0`, see minecraft-setup-wizard.md).
+  `discovery` class and `win_state0`, see minecraft-setup-wizard.md),
+  `other_launcher` (T813: "I use another launcher" pressed on the
+  nothing-found step; ok only).
+- `start_minecraft` (T821): fails with `MC_START_NO_PROFILE`,
+  `MC_START_LAUNCHER_OPEN` (the launcher was open when Sei added the profile,
+  so the player is asked to close it), `MC_START_NO_LAUNCHER` or
+  `MC_START_LAUNCH_FAILED`. Extras, on ok and fail:
+  - `missing`: which parts of the setup were gone at the press, comma-joined
+    from a fixed list (`START_MISSING_PARTS`), absent when none was:
+    `mc_folder`, `profile_file`, `profile_file_unreadable`, `profile_entry`,
+    `profile_entry_one_file` (the Store or the standalone file lost it, the
+    other has it), `profile_edited` (the player changed the Sei entry),
+    `profile_file_read_only`, `write_failed`, `version_folder`, `game_folder`,
+    `skin_mod`. Part names only, never a path or a version. Match one value
+    with `has(splitByChar(',', properties.missing), 'skin_mod')`.
+  - `restored`: only with `missing`; true = Start wrote the entry back. So
+    lost entries = `missing` has `profile_entry`, not the count of
+    `MC_START_NO_PROFILE`, which only counts the ones Start could not repair.
+  - `launcher_open`: the official launcher was running at the press.
+  - `launcher_at_setup`: it was running when Sei added the entry. Absent when
+    that was in an earlier app session. `profile_entry` with this true is
+    what the "open launcher saved its older list" theory predicts.
   World detection itself sends `lan_world_found` (which source found it).
 - Stardew steps: `find_game` (scan, once per distinct answer),
   `choose_folder`, `smapi_download`, `smapi_run`, `mod_copy`, `mod_silent`

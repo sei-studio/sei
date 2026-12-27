@@ -58,12 +58,12 @@ export async function buildChatSdk(): Promise<ChatSdk> {
   }
   // local (BYOK): the ONLY credential this branch may use is the on-disk key.
   // Missing key → typed, user-visible error (never a silent cloud fallback).
-  if (!(await hasApiKey())) {
+  if (!(await hasApiKey('anthropic'))) {
     throw new Error(
       `${LOCAL_NO_API_KEY}: Local mode is on but no API key is saved. Add your API key in Settings, or switch to managed billing.`,
     );
   }
-  const apiKey = await loadApiKey();
+  const apiKey = await loadApiKey('anthropic');
   const { default: AnthropicSdk } = await import('@anthropic-ai/sdk');
   const client = new AnthropicSdk({ apiKey, maxRetries: 1 });
   return { client, model: CHAT_MODEL, backend: 'local' };

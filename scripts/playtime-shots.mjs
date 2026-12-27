@@ -5,6 +5,7 @@
  *   node scripts/playtime-shots.mjs [--out playtime-shots] [--prefix name-]
  *                                   [--shots sei,chatgpt,...] [--size 1280x800]
  *                                   [--query '<extra params>'] [--full 1]
+ *                                   (--query 'lang=zh' for another language)
  *
  * Same machinery as profile-shots.mjs: the renderer's Vite dev server and
  * Chrome through playwright, opening the `?dashshot=playtime` harness
@@ -47,6 +48,21 @@ const SHOTS = {
   'mykeys-fish': 'setup=mykeys&voice=fish',
   'mykeys-inactive': 'setup=cloud&tab=mykeys',
   'mykeys-ollama': 'setup=mykeys&provider=ollama',
+  // T822: pressing the switch with no key saved (then: a refused key, a key
+  // that works, a provider that needs none, from the ChatGPT plan).
+  'mykeys-setup': 'setup=cloud&tab=mykeys&nokey=1',
+  'mykeys-setup-refused': 'setup=cloud&tab=mykeys&nokey=1&refuse=rejected',
+  'mykeys-setup-saved': 'setup=cloud&tab=mykeys&nokey=1',
+  'mykeys-setup-ollama': 'setup=cloud&tab=mykeys&nokey=1',
+  'mykeys-setup-chatgpt': 'setup=chatgpt&tab=mykeys&nokey=1',
+  'mykeys-confirm': 'setup=cloud&tab=mykeys',
+  // T822: the no-key failure and its way back to Sei, in chat and at launch.
+  'nokey-chat': 'dashshot=screen&screen=chat&backend=local&nokey=1',
+  'nokey-chat-back': 'dashshot=screen&screen=chat&backend=local&nokey=1',
+  'nokey-chat-signedout': 'dashshot=screen&screen=chat&backend=local&nokey=1&signedout=1',
+  'nokey-mc': 'dashshot=mclaunch&nokey=1&ready=1',
+  'nokey-dst': 'dashshot=dstlaunch&nokey=1',
+  'nokey-stardew': 'dashshot=stardewlaunch&nokey=1',
   banner: 'setup=mykeys&alert=1&banner=1',
   settings: 'setup=cloud&part=settings',
   'mykeys-zh': 'setup=mykeys&alert=1&lang=zh',
@@ -59,6 +75,42 @@ const CLICKS = {
   'sei-advanced-fish': ADVANCED,
   'sei-advanced-zh': ADVANCED,
   'sei-advanced-ru': ADVANCED,
+};
+/** T822 flows: open the setup, and for some type a key and submit it. */
+const openSetup = async (page) => {
+  await page.click('[data-testid="mykeys-invite"] button');
+  await page.waitForTimeout(500);
+};
+const typeKey = async (page) => {
+  await openSetup(page);
+  await page.fill('[data-testid="mykeys-setup"] input[type="password"]', 'sk-example-key');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(700);
+};
+const sendChat = async (page) => {
+  await page.locator('textarea').last().fill('hey, are you there?');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(2500);
+};
+const FLOWS = {
+  'mykeys-setup': openSetup,
+  'mykeys-setup-refused': typeKey,
+  'mykeys-setup-saved': typeKey,
+  'mykeys-setup-chatgpt': openSetup,
+  'mykeys-confirm': openSetup,
+  'nokey-chat': sendChat,
+  'nokey-chat-signedout': sendChat,
+  'nokey-chat-back': async (page) => {
+    await sendChat(page);
+    await page.click('[data-testid="back-to-sei"] button');
+    await page.waitForTimeout(500);
+  },
+  'mykeys-setup-ollama': async (page) => {
+    await openSetup(page);
+    await page.click('[data-testid="mykeys-setup"] [aria-haspopup="listbox"]');
+    await page.locator('[role="option"]', { hasText: 'Ollama' }).click();
+    await page.waitForTimeout(300);
+  },
 };
 const names = arg('shots', Object.keys(SHOTS).join(',')).split(',');
 
@@ -91,9 +143,9 @@ async function main() {
         console.log(`unknown shot ${name}`);
         continue;
       }
-      const url = `${viteUrl}/?dashshot=playtime&${q}${QUERY ? `&${QUERY}` : ''}`;
+      const url = `${viteUrl}/?${q.startsWith('dashshot=') ? '' : 'dashshot=playtime&'}${q}${QUERY ? `&${QUERY}` : ''}`;
       await page.goto(url, { waitUntil: 'load' });
-      await page.waitForSelector('main h1, main h2, main h3', { timeout: 60_000 }).catch(() => console.log(`${name}: no page title`));
+      await page.waitForSelector('h1, h2, h3, textarea', { timeout: 60_000 }).catch(() => console.log(`${name}: no page title`));
       // Let the page's open animation, the portrait and the rows' reads settle.
       await page.waitForTimeout(1600);
       if (CLICKS[name]) {
@@ -101,6 +153,7 @@ async function main() {
         await page.mouse.move(0, 0);
         await page.waitForTimeout(500);
       }
+      if (FLOWS[name]) await FLOWS[name](page).catch((e) => console.log(`${name}: flow failed: ${e.message.slice(0, 160)}`));
       const file = path.join(OUT, `${PREFIX}${name}.png`);
       if (FULL) {
         // Grow the viewport to the scrolled body's height so nothing is cut.

@@ -87,7 +87,7 @@ export const ACTION_DESCRIPTIONS = {
   goTo: 'Walk to a target: an entity handle (`target:"#4"`) or coordinates (`x`, `z`). Stops within `range` (default 2.5). Returns "arrived" or "cant_reach ...".',
   come: 'Walk to the player and stop next to them (one trip; use follow to keep trailing them).',
   follow: 'Go with the player (or a named player) wherever they walk, a few steps behind them. They lead the way and you come after them. Persists through other actions and stops only on unfollow.',
-  unfollow: 'Stop trailing; hold position.',
+  unfollow: 'Stay where you are when the player walks off. Your body goes with them on its own until you call this, so call it when they ask you to wait or stay somewhere, or when you say you will. Call follow to go with them again.',
   gather: 'Gather `count` of an item by name (twigs, cutgrass, log, rocks, flint, berries, carrot, ...): picks it up from the ground, picks plants, chops trees or mines boulders as needed until done or nothing is left nearby. One call is the whole job.',
   chop: 'Chop a tree (`target` handle or name) with your axe until it falls. Equip an axe first; chopping bare-handed does nothing.',
   mine: 'Mine a boulder or rock (`target`) with your pickaxe until it breaks.',
@@ -141,14 +141,20 @@ export const ACTION_DESCRIPTIONS_KEEPUP = {
   flee: 'Get away from nearby hostiles for a few seconds. Your body runs to the player you follow when they are close and the monster is not between you, and away from the monster otherwise; the result says which. Do not goTo during the flee, it pulls against it. Some monsters (hounds) run faster than you, so running does not lose them.',
 }
 
+/** Helper 0.3.9+ (modVersion.js STAND_MIN_MOD): beside the player, flee can mean a stand. */
+export const FLEE_STAND = 'Get away from nearby hostiles for a few seconds. Your body runs to the player you follow when they are close and the monster is not between you, and away from the monster otherwise. Some monsters (hounds) run faster than you, so running does not lose them: beside the player, with only one or two monsters on you, your body stays and fights the fast one there. The result says what it does. Do not goTo during the flee, it pulls against it.'
+
 /**
  * @param {string} name
  * @param {boolean} [hasCaps]  does the connected helper run mod 0.3.0+?
  * @param {boolean} [ghostRevive]  does it run 0.3.4+ (a give revives a ghost)?
  * @param {boolean} [stations]  does it run 0.3.5+ (see ACTION_DESCRIPTIONS_STATIONS)?
+ * @param {boolean} [keepUp]  does it run 0.3.8+ (see ACTION_DESCRIPTIONS_KEEPUP)?
+ * @param {boolean} [stand]  does it run 0.3.9+ (see FLEE_STAND)?
  */
-export function describeAction(name, hasCaps = false, ghostRevive = false, stations = false, keepUp = false) {
-  const text = (keepUp && ACTION_DESCRIPTIONS_KEEPUP[name])
+export function describeAction(name, hasCaps = false, ghostRevive = false, stations = false, keepUp = false, stand = false) {
+  const text = (stand && name === 'flee' && FLEE_STAND)
+    || (keepUp && ACTION_DESCRIPTIONS_KEEPUP[name])
     || (stations && ACTION_DESCRIPTIONS_STATIONS[name])
     || ((hasCaps ? ACTION_DESCRIPTIONS_CAPS : ACTION_DESCRIPTIONS)[name] ?? '')
   return name === 'give' && text && ghostRevive ? text + GIVE_GHOST_NOTE : text
@@ -166,12 +172,19 @@ export const LOOP_END_TEXT = '\n\nLOOP END. You finished a step. CHECK YOUR HEAR
 export const ATTACKED_ADDENDUM_MOB = 'Interrupted: {label} hit you ({hp}). TELL THE PLAYER: one short in-character line naming what is on you, right now, in this same turn. They cannot see your health and may not be looking at you; a fight you go quiet through is a fight they never knew happened. Then decide: your reflexes are already hitting back if you can, but you do NOT have to take this fight. If you are low, outnumbered, or it is night, call flee() and goTo the player or a fire, and ask for help if you want it.'
 // Helper 0.3.8: flee runs to the player itself, so no goTo on top of it.
 export const ATTACKED_ADDENDUM_MOB_KEEPUP = 'Interrupted: {label} hit you ({hp}). TELL THE PLAYER: one short in-character line naming what is on you, right now, in this same turn. They cannot see your health and may not be looking at you; a fight you go quiet through is a fight they never knew happened. Then decide: your reflexes are already hitting back if you can, but you do NOT have to take this fight. If you are low, outnumbered, or it is night, call flee() (your body runs to the player when they are close) and ask for help if you want it.{facts}'
+/** Helper 0.3.9+: what her body does about it by itself (seibrain FightBack). */
+export const ATTACKED_ADDENDUM_MOB_STAND = ATTACKED_ADDENDUM_MOB_KEEPUP.replace('your reflexes are already hitting back if you can, but', 'your body hits back on its own, or runs to the player when there are too many of them, but')
 export const FACT_FASTER = ' The {label} runs as fast as you or faster, so running away does not shake it; it keeps after you and bites while you run. Standing your ground or getting to the player is what ends it.'
+/** The same with three or more on her, or on the run already: no stand. */
+export const FACT_FASTER_RUN = ' The {label} runs as fast as you or faster, so running away does not shake it; it keeps after you and bites while you run. Getting to the player is what ends it.'
 export const FACT_AXE_MAKINGS = ' You hold no weapon, but you carry a twig and a flint: craft(axe) makes an axe right away, even mid-fight, and your body fights with it.'
 export const ATTACKED_ADDENDUM_PLAYER = 'Interrupted: {label} hit you. You will not hit back (you never attack players). Respond in character: ask what that was for, or laugh it off, and get some distance if it continues.'
 // Helper 0.3.8: the body runs to the player instead of away (T767; a goTo
 // the player on top of a backing-away body is what pulled her to and fro).
 export const SURVIVAL_RETREAT_TO = 'Heads up: your health is LOW and {label} is near, so your body is AUTOMATICALLY running to {to} to survive; you do not need to move, and a goTo now pulls against it. Do NOT fight at this health. Warn {to} in ONE short in-character line (you are hurt and coming to them), eat something that heals if you carry it, and ask for help.{facts}'
+// Helper 0.3.9: beside the player, with something on her that outruns her,
+// the body stops running and fights there (T814).
+export const SURVIVAL_STAND = 'Heads up: your health is LOW and {label} is on you. It runs as fast as you or faster, so your body stays beside {to} and AUTOMATICALLY fights it there, stepping out of its bites; you do not need to move. Warn {to} in ONE short in-character line (you are hurt and it is still on you), ask them to hit it with you, and eat something that heals if you carry it.{facts}'
 export const SURVIVAL_RETREAT = 'Heads up: your health is LOW and {label} is near, so your body is AUTOMATICALLY backing away to survive; you do not need to move manually. Do NOT fight at this health. Warn the player in ONE short in-character line (you are hurt and pulling back), then make the call: goTo the player or a fire, eat something that heals, and ask for help if you need it.'
 export const SURVIVAL_DARK = 'Heads up: it is {phase} and you are in the dark with no light. Your body is AUTOMATICALLY walking toward the nearest light, but if there is none, the darkness will kill you within seconds. Act NOW in the same turn: lightFire() if you carry logs and grass, or craft(torch) and equip it (2 grass + 2 twigs), or goTo the player if they have a fire. Say one short line so the player knows.'
 export const SURVIVAL_ATE = 'Note: you were hungry and ate {item} from your inventory on reflex. No need to mention it unless it matters.'
@@ -202,7 +215,13 @@ function alertHint(key) {
 // 261104: Charlie's hit (darkness.js). The generic monster text told her to
 // flee, which does nothing in the dark and cancelled the gather that would
 // have made her torch.
-export const DARK_HIT_ADDENDUM = 'Interrupted: the darkness hit you ({hp}). That is Charlie: it hits again every few seconds while you stand in the dark, and running from it does not help. Only light stops it. {need}Say one short line so the player knows.'
+export const DARK_HIT_ADDENDUM = 'Interrupted: the darkness hit you ({hp}). That is Charlie: it hits again every few seconds while you stand in the dark, and running from it does not help. Only light stops it. {need}{up}Say one short line so the player knows.'
+
+// T814 (nightly 261226: 5 of 9 died in the caves with no light, none of them
+// proposed to leave): she looked for grass where hardly any grows, because
+// no text said that the surface has it or that the way up is close. Only
+// for a body in the caves with no light and not enough for a torch.
+export const CAVES_GO_UP = 'There is usually plenty of grass and twigs for torches up on the surface, and the way out is the stairs back up. While you follow {player}, your body goes up with them when they take the stairs. So if neither of you has a light, suggest going back up together to make torches first.'
 
 /** The torch sentence of DARK_HIT_ADDENDUM, from what she carries. */
 export function darkHitNeed(need, caps) {
@@ -218,6 +237,8 @@ export function darkHitNeed(need, caps) {
 }
 
 export const ENTER_DARK_ADDENDUM = 'You just stepped into darkness ({phase}). If you have no torch lit, that is deadly in seconds: lightFire(), craft(torch) + equip(torch), or goTo a fire, this turn.'
+/** T814: back from the dead in the caves, with nothing to light her. */
+export const RESPAWNED_DARK_NONE = ' You are still down in the caves, and you have no light. ' + CAVES_GO_UP
 /**
  * 261212: she followed the host through stairs or a sinkhole (runtime
  * `bodymoved`). Not a death and not an emergency: one natural line.
@@ -227,7 +248,7 @@ export const MOVED_DARK = ' It is dark down here, so stay close to a light.'
 // T767: what she has for the dark (fsmWires lightFacts, from the new body).
 export const MOVED_DARK_LIT = ' It is dark down here. You carry a light and your body keeps it in hand in the dark.'
 export const MOVED_DARK_MAKINGS = ' It is dark down here. You carry no light, but you have the grass and twigs for a torch, and your body makes and lights one when it gets dark around you.'
-export const MOVED_DARK_NONE = ' It is dark down here and you have no light and not enough for a torch (it takes 2 grass and 2 twigs; you are short {short}). In the dark the darkness kills you within seconds. Tell {player} you have no light, and ask whether they have one; if they do, stay right beside them.'
+export const MOVED_DARK_NONE = ' It is dark down here and you have no light and not enough for a torch (it takes 2 grass and 2 twigs; you are short {short}). In the dark the darkness kills you within seconds. Tell {player} you have no light, and ask whether they have one; if they do, stay right beside them. ' + CAVES_GO_UP
 // 261212 (mod 0.3.4, sei/leader.lua): she fell far behind (a wormhole, a
 // boat, a ride) and her body found its way back to the player.
 export const CAUGHT_UP_ADDENDUM = 'You fell far behind {player} and just caught up with them again; they are close by now. If it fits, say one short line to {player} about it in your own voice, then carry on with what you two were doing.'
@@ -237,7 +258,7 @@ export const HOST_REVIVED_ADDENDUM = '{player} is alive again. Say one short lin
 export const DEATH_ADDENDUM = 'You DIED{cause}. In Don\'t Starve Together an ownerless survivor does not come back as a ghost the player can revive, so this is the end of your body for now.{dropped} React in character in ONE short say() line (the player will need to summon you again), and if this session left something worth keeping, call remember() in the same turn.'
 // 261104: Sei brings her back (runtime.js + respawn.js). The line is hers,
 // so the prompt gives the facts and the job, never a line to copy.
-export const DEATH_RESPAWNED_ADDENDUM = 'You DIED{cause} and you just came back in a fresh body next to {player}: health, hunger and sanity start fresh and you start with nothing.{dropped}{left} Tell {player} about dying and coming back in ONE short say() line, in your own voice, the way you would really react, not a status report. Call remember() in the same turn with what killed you and what you will do differently so it does not happen again (for example staying in the light at night).{fetch}'
+export const DEATH_RESPAWNED_ADDENDUM = 'You DIED{cause} and you just came back in a fresh body next to {player}: health, hunger and sanity start fresh and you start with nothing.{dropped}{left}{dark} Tell {player} about dying and coming back in ONE short say() line, in your own voice, the way you would really react, not a status report. Call remember() in the same turn with what killed you and what you will do differently so it does not happen again (for example staying in the light at night).{fetch}'
 export const DEATH_FINAL_ADDENDUM = 'You DIED{cause}, and this time you are not coming back this session: {why}.{dropped} Say ONE short goodbye to {player} with say(), in your own voice (they can summon you again from Sei later). Call remember() in the same turn with what killed you, and anything else from this session worth keeping.'
 
 // T767: what actually dropped (the runtime's last living observation). The
@@ -259,9 +280,9 @@ function droppedText(d, at) {
 }
 
 /** T767: the fight facts after a hit or a retreat (fsmWires: faster, weapon). */
-function fightFacts(data, label) {
+function fightFacts(data, label, run = Number(data?.onHer) > 2) {
   let out = ''
-  if (data?.faster === true) out += fill(FACT_FASTER, { label })
+  if (data?.faster === true) out += fill(run ? FACT_FASTER_RUN : FACT_FASTER, { label })
   // Only the makings, never a bare "no weapon": that line tipped spider
   // fights she wins with her fists into flee() (T767 fix run 2: 1 kill in 4
   // against 5/6 in the nightly).
@@ -302,8 +323,8 @@ function movedAddendum(data) {
  * The adapter's eventAddendum: the ONLY source of DST event prose.
  * @param {string} event
  * @param {any} data
- * @param {{ hasCaps?: boolean, keepUp?: boolean }} [opts]  hasCaps: the helper runs mod 0.3.0+;
- *   keepUp: 0.3.8+ (flee runs to the player, hits carry fight facts)
+ * @param {{ hasCaps?: boolean, keepUp?: boolean, stand?: boolean }} [opts]  hasCaps: the helper runs mod 0.3.0+;
+ *   keepUp: 0.3.8+ (flee runs to the player, hits carry fight facts); stand: 0.3.9+
  */
 export function eventAddendum(event, data, opts = {}) {
   const caps = opts?.hasCaps === true
@@ -343,14 +364,19 @@ export function eventAddendum(event, data, opts = {}) {
       if (data?.survivalKind === 'hostghost') return fill(HOST_GHOST_ADDENDUM, { player: data?.player || 'the player' })
       if (data?.survivalKind === 'hostrevived') return fill(HOST_REVIVED_ADDENDUM, { player: data?.player || 'the player' })
       if (opts?.keepUp === true && typeof data?.retreatTo === 'string' && data.retreatTo) {
-        return fill(SURVIVAL_RETREAT_TO, { label, to: data.retreatTo, facts: fightFacts(data, label) })
+        if (data.stand === true) return fill(SURVIVAL_STAND, { label, to: data.retreatTo, facts: fightFacts({ ...data, faster: false }, label) })
+        return fill(SURVIVAL_RETREAT_TO, { label, to: data.retreatTo, facts: fightFacts(data, label, opts.stand === true) })
       }
       return fill(SURVIVAL_RETREAT, { label })
     }
     if (kind === 'player') return fill(ATTACKED_ADDENDUM_PLAYER, { label })
     const hp = data?.healthPct != null ? `${Math.round(data.healthPct * 100)}% health left` : 'you took damage'
-    if (data?.darkness === true) return fill(DARK_HIT_ADDENDUM, { hp, need: darkHitNeed(data?.torchNeed, caps) })
-    if (opts?.keepUp === true) return fill(ATTACKED_ADDENDUM_MOB_KEEPUP, { label, hp, facts: fightFacts(data, label) })
+    if (data?.darkness === true) {
+      const short = data?.torchNeed && ((Number(data.torchNeed.grass) || 0) > 0 || (Number(data.torchNeed.twigs) || 0) > 0)
+      const up = data?.caves === true && short ? `${fill(CAVES_GO_UP, { player: 'the player' })} ` : ''
+      return fill(DARK_HIT_ADDENDUM, { hp, need: darkHitNeed(data?.torchNeed, caps), up })
+    }
+    if (opts?.keepUp === true) return fill(opts.stand === true ? ATTACKED_ADDENDUM_MOB_STAND : ATTACKED_ADDENDUM_MOB_KEEPUP, { label, hp, facts: fightFacts(data, label) })
     return fill(ATTACKED_ADDENDUM_MOB, { label, hp })
   }
   if (event === 'sei:enterdark') return fill(ENTER_DARK_ADDENDUM, { phase: data?.phase ?? 'night' })
@@ -370,7 +396,8 @@ export function eventAddendum(event, data, opts = {}) {
         : leftN <= 0 ? ' That was your last comeback this session: die again and you are out until the player summons you again.'
           : leftN === 1 ? ' You can come back like this once more this session.'
             : ''
-      return fill(DEATH_RESPAWNED_ADDENDUM, { cause, player, left, ...droppedText(d, at) })
+      const dark = d.caves === true && d.light && !d.light.hasLight && !d.light.torchMakings ? fill(RESPAWNED_DARK_NONE, { player }) : ''
+      return fill(DEATH_RESPAWNED_ADDENDUM, { cause, player, left, dark, ...droppedText(d, at) })
     }
     if (d?.outcome === 'final') {
       const n = Number(d.respawns)

@@ -25,7 +25,8 @@
 import React, { useEffect } from 'react';
 import { DST_SURVIVORS, dstSurvivor } from '@shared/dstSurvivors';
 import { useT } from '../../lib/i18n';
-import { errorCopyText } from '../../lib/errors';
+import { errorCopyText, ownKeyErrorReason } from '../../lib/errors';
+import { BackToSeiOffer } from '../BackToSeiOffer';
 import { attemptSummon, stopSummonNow } from '../../lib/summonFlow';
 import { isWaitingForWorld } from '../../lib/summonProgress';
 import { requestGameLaunch } from '../../lib/gameLaunch';
@@ -111,6 +112,8 @@ export function DstLaunchPanel({ characterId }: DstLaunchPanelProps): React.Reac
   const waiting = isWaitingForWorld(summon);
   // 261220: errorCopyText fills {provider} (BYOK_QUOTA, region refusal) from the message.
   const failReason = summon?.kind === 'error' ? errorCopyText(summon.error, t, summon.message) : null;
+  // T822, T823: a launch or session the player's own key stopped offers the way back to Sei.
+  const ownKeyReason = summon?.kind === 'error' && !summon.transient ? ownKeyErrorReason(summon.error) : null;
   // `worlds.dontstarve` is typed as the whole WorldState union; narrow on game.
   const dstWorld = world && world.game === 'dontstarve' ? world : null;
   const worldOpen = dstWorld?.kind === 'open';
@@ -164,6 +167,14 @@ export function DstLaunchPanel({ characterId }: DstLaunchPanelProps): React.Reac
         ) : null}
         {failReason ? (
           <p className={styles.failLine} role="alert">{failReason}</p>
+        ) : null}
+        {ownKeyReason ? (
+          <BackToSeiOffer
+            surface="game"
+            reason={ownKeyReason}
+            lineClassName={styles.failLine}
+            onSwitched={() => useDataStore.getState().setStatus({ kind: 'idle', characterId })}
+          />
         ) : null}
         {setup.complete && win.mode === null ? (
           <button type="button" className={styles.helpLink} onClick={win.openHelp}>
