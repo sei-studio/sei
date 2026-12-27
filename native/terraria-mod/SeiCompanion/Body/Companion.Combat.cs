@@ -153,13 +153,12 @@ namespace SeiCompanion.Body
 			if (Job != null && Focus < 0 && d > 7 * 16) return false; // self-defence only interrupts a chore up close
 			bool melee = kind == WeaponKind.Melee;
 			bool los = Collision.CanHitLine(me.position, me.width, me.height, t.position, t.width, t.height);
-			float wantDist = melee ? 1.2f * 16 : 14 * 16;
+			float wantDist = melee ? MeleeReach(w) + t.width / 2f : 14 * 16;
 			if (d <= wantDist && los)
 			{
 				Motor.Stop();
 				me.direction = me.spriteDirection = t.Center.X >= me.Center.X ? 1 : -1;
-				if (melee) Motor.Steer(me, (t.Center.X - me.Center.X) * 0.5f);
-				else Motor.Brake(me);
+				KeepDistance(me, t, melee ? MeleeReach(w) : 5 * 16, closeIn: melee);
 				// Hop at a target above her.
 				if (melee && Motor.OnGround(me) && t.Bottom.Y < me.position.Y && Math.Abs(t.Center.X - me.Center.X) < 40) me.velocity.Y = -Motor.JumpVelocity(me, 2);
 				return true;
@@ -179,13 +178,51 @@ namespace SeiCompanion.Body
 			return true;
 		}
 
+		private static int MeleeReach(Item w) => w == null ? 20 : w.useStyle == ItemUseStyleID.Rapier ? 40 : (int)(Math.Max(w.width, w.height) * Math.Max(1f, w.scale)) + 6;
+
+		/// <summary>
+		/// Touching an enemy is what hurts, so she stands where the weapon still
+		/// reaches it and it does not reach her: closer when it is too far (not
+		/// with a bow or a wand), a step back when it comes on, unless there is a
+		/// wall, a drop, lava or another enemy behind her.
+		/// </summary>
+		private void KeepDistance(NPC me, NPC t, int reach, bool closeIn)
+		{
+			float dx = t.Center.X - me.Center.X;
+			int side = dx >= 0 ? 1 : -1;
+			float gap = Math.Abs(dx) - (t.width + me.width) / 2f, hold = reach - me.width / 2f - 8;
+			if (gap > hold && closeIn) Motor.Steer(me, dx);
+			else if (gap > hold - 8 || EnemyAt(me, -side, 3 * 16) || !StepAway(me, -side, run: false)) Motor.Brake(me);
+			me.direction = me.spriteDirection = side;
+		}
+
+		private bool EnemyAt(NPC me, int dir, float px)
+		{
+			for (int i = 0; i < Main.maxNPCs; i++)
+			{
+				if (!ValidEnemy(i)) continue;
+				float dx = (Main.npc[i].Center.X - me.Center.X) * dir;
+				if (dx > 0 && dx - Main.npc[i].width / 2f < px && Math.Abs(Main.npc[i].Center.Y - me.Center.Y) < 4 * 16) return true;
+			}
+			return false;
+		}
+
+		/// <summary>One tick of backing off toward dir. False, and no move, when that way is a wall, a drop or lava.</summary>
+		private bool StepAway(NPC me, int dir, bool run)
+		{
+			if (!Nav.CanBackOff(WorldTiles.Instance, Motor.FeetX(me), Motor.FeetY(me), dir)) return false;
+			Motor.Steer(me, dir * 400f, forceRun: run);
+			if (Motor.OnGround(me) && me.collideX) me.velocity.Y = -Motor.JumpVelocity(me, 1);
+			return true;
+		}
+
 		private void TryAttack(NPC me, NPC t, Item w, WeaponKind kind)
 		{
 			if (AttackCooldown > 0) return;
 			int owner = OwnerIndex;
 			if (kind == WeaponKind.Melee)
 			{
-				int reach = w == null ? 20 : w.useStyle == ItemUseStyleID.Rapier ? 40 : (int)(Math.Max(w.width, w.height) * Math.Max(1f, w.scale)) + 6;
+				int reach = MeleeReach(w);
 				int dir = t.Center.X >= me.Center.X ? 1 : -1;
 				var box = new Rectangle(dir > 0 ? (int)me.Center.X : (int)me.Center.X - reach, (int)me.position.Y - 12, reach, me.height + 24);
 				if (!box.Intersects(t.Hitbox)) return;
@@ -254,6 +291,7 @@ namespace SeiCompanion.Body
 			bool wasAlive = t.life > 0;
 			string name = t.GivenOrTypeName;
 			t.SimpleStrikeNPC(dmg, dir, crit, kb, cls, damageVariation: true);
+			if (Trace != null) Note($"hit {name}#{t.whoAmI} for {dmg}, {Math.Max(0, t.life)} left {Around(Npc)}");
 			if (wasAlive && (!t.active || t.life <= 0)) { Kills++; LastKill = name; }
 		}
 
@@ -265,8 +303,7 @@ namespace SeiCompanion.Body
 			if (th < 0) { _retreat = 0; return false; }
 			var t = Main.npc[th];
 			Motor.Stop();
-			Motor.Steer(me, me.Center.X >= t.Center.X ? 400f : -400f, forceRun: true);
-			if (Motor.OnGround(me) && me.collideX) me.velocity.Y = -Motor.JumpVelocity(me, 2);
+			if (!StepAway(me, me.Center.X >= t.Center.X ? 1 : -1, run: true)) { _retreat = 0; return false; } // cornered: fight on
 			return true;
 		}
 
@@ -339,6 +376,7 @@ namespace SeiCompanion.Body
 			_lastHurtTick = _ticks;
 			string by = NearestHostileName(me);
 			if (by != null) LastAttackerName = by;
+			if (Trace != null) Note($"hurt -{amount} hp={me.life} by {by} {Around(me)}");
 			_pendingDamage += amount;
 			if (_ticks - _lastDamagedSent < 90) return;
 			_lastDamagedSent = _ticks;
@@ -350,6 +388,19 @@ namespace SeiCompanion.Body
 				["maxHp"] = me.lifeMax,
 			});
 			_pendingDamage = 0;
+		}
+
+		/// <summary>Trace: the enemies within 8 tiles, as side and pixels between the two hitboxes.</summary>
+		private string Around(NPC me)
+		{
+			var l = new List<string>();
+			for (int i = 0; i < Main.maxNPCs; i++)
+				if (ValidEnemy(i) && Vector2.Distance(Main.npc[i].Center, me.Center) < 8 * 16)
+				{
+					float dx = Main.npc[i].Center.X - me.Center.X;
+					l.Add($"{(dx > 0 ? "+" : "-")}{Math.Abs(dx) - (Main.npc[i].width + me.width) / 2f:0}");
+				}
+			return $"[{string.Join(" ", l)}]{(_retreat > 0 ? " retreating" : "")}";
 		}
 
 		private static string NearestHostileName(NPC me)
