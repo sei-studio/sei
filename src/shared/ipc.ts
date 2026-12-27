@@ -651,6 +651,8 @@ export interface ChatMessage {
    * model only: `recap`, the companion's own short recap from the session-end
    * call, or, when there is none, `lines`, the last few lines said in the game
    * (chat/playSummary.ts playStory). The renderer shows `text` either way.
+   * A finished board game (Four in a Row, Fleet Battle) carries `result`, who
+   * won and how in one sentence, for the model only.
    */
   event?:
     | {
@@ -660,6 +662,7 @@ export interface ChatMessage {
         chess?: ChessReplayData;
         recap?: string;
         lines?: Array<{ who: 'player' | 'you' | 'other'; text: string }>;
+        result?: string;
       }
     | { kind: 'call'; durationMs: number };
   /**

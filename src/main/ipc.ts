@@ -1799,6 +1799,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   });
   ipcMain.handle(IpcChannel.chess.rematch, async (_event, idArg: unknown) => {
     const id = IdSchema.parse(idArg);
+    if (!(await personaCloudAllowed(id, 'minigame'))) throw personaFlaggedError();
     const chess = await import('./chess/chessService');
     return await chess.rematch(id);
   });
@@ -1941,11 +1942,13 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   });
   ipcMain.handle(IpcChannel.CONNECT4.rematch, async (_event, idArg: unknown) => {
     const id = IdSchema.parse(idArg);
+    if (!(await personaCloudAllowed(id, 'minigame'))) throw personaFlaggedError();
     const { rematch } = await import('./connect4/connect4Service');
     return await rematch(id);
   });
   ipcMain.handle(IpcChannel.CONNECT4.retry, async (_event, idArg: unknown) => {
     const id = IdSchema.parse(idArg);
+    if (!(await personaCloudAllowed(id, 'minigame'))) throw personaFlaggedError();
     const { retryAiTurn } = await import('./connect4/connect4Service');
     return await retryAiTurn(id);
   });
@@ -2008,11 +2011,13 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   });
   ipcMain.handle(IpcChannel.BATTLESHIP.rematch, async (_event, idArg: unknown) => {
     const id = IdSchema.parse(idArg);
+    if (!(await personaCloudAllowed(id, 'minigame'))) throw personaFlaggedError();
     const { rematch } = await import('./battleship/battleshipService');
     return await rematch(id);
   });
   ipcMain.handle(IpcChannel.BATTLESHIP.retry, async (_event, idArg: unknown) => {
     const id = IdSchema.parse(idArg);
+    if (!(await personaCloudAllowed(id, 'minigame'))) throw personaFlaggedError();
     const { retryAiTurn } = await import('./battleship/battleshipService');
     return await retryAiTurn(id);
   });

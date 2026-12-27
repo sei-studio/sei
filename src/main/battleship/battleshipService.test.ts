@@ -415,6 +415,8 @@ describe('Fleet Battle shots', () => {
     expect(calls).toHaveLength(1);
     await playerMove(CHAR, 9, 8);
     await waitFor(() => state().aiShots === 2 && state().turn === 'player' && !state().aiThinking);
+    // The comment is written after the turn has passed (T829).
+    await waitFor(() => seen.length === 3);
     expect(calls).toHaveLength(3);
     const ask = JSON.stringify(calls[2].messages[calls[2].messages.length - 1]);
     expect(ask).toContain('I just sank your destroyer');

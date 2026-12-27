@@ -55,6 +55,9 @@ import { createPriorityQueue, Priority } from '../../bot/brain/fsm.js';
 import {
   runBoardTurn,
   runWithAttempts,
+  TurnClock,
+  sayComment,
+  dropComment,
   alreadyMovedResult,
   SAY_PROPERTY,
   chatReplyRule,
@@ -126,6 +129,9 @@ interface Session {
   turnCtrl: AbortController | null;
   /** The game-over reaction's LLM call (aborted when the session goes away). */
   reactionCtrl: AbortController | null;
+  /** The comment on its last move, still being written (sayComment). */
+  commentCtrl: AbortController | null;
+  commentSeq: number;
   /** Bumped when the game ends: every turn begun before is stale. */
   turnSeq: number;
   /** Bumped per character move turn: a move applies only on the current one. */
@@ -158,6 +164,9 @@ interface Session {
     failedTurns: number;
     retryClicks: number;
     chatReplies: number;
+    /** Comments on its own moves that were said / dropped because the board moved on. */
+    comments: number;
+    commentsDropped: number;
   };
 }
 
@@ -280,6 +289,8 @@ export async function startCONNECT4(
     lastActivityAt: Date.now(),
     turnCtrl: null,
     reactionCtrl: null,
+    commentCtrl: null,
+    commentSeq: 0,
     turnSeq: 0,
     moveToken: 0,
     appliedToken: 0,
@@ -294,7 +305,7 @@ export async function startCONNECT4(
     queue: null,
     chatBuffer: [],
     firstMoveSent: false,
-    stats: { llmMoves: 0, retries: 0, illegal: 0, failedTurns: 0, retryClicks: 0, chatReplies: 0 },
+    stats: { llmMoves: 0, retries: 0, illegal: 0, failedTurns: 0, retryClicks: 0, chatReplies: 0, comments: 0, commentsDropped: 0 },
   };
   s.queue = createPriorityQueue({
     idleFallbackMs: NO_IDLE_MS,
@@ -340,6 +351,7 @@ export async function playerMove(
   if (row === -1) {
     return { ok: false, error: 'column full', state: snapshot(s) };
   }
+  dropComment(s); // about the board before this move
   applyMove(s, column, row, s.playerColor, 'player');
   noteFirstMove(s, 'player');
   const result = resultAfter(s);
@@ -410,6 +422,9 @@ export async function handlePlayerChat(args: {
     ...(args.replyTo ? { replyTo: args.replyTo } : {}),
     ...(args.voiceCall ? { voice: true } : {}),
   };
+  // Whatever they say comes first: she answers it instead of finishing a
+  // comment on her last move.
+  dropComment(s);
   await chatStore.appendMessage(s.characterId, userMsg);
   s.lastActivityAt = Date.now();
   s.spoke = true;
@@ -458,7 +473,9 @@ async function dispatchMove(s: Session, token: number): Promise<void> {
   const seq = s.turnSeq;
   if (!moveTurnLive(s, token, seq)) return;
   const voiceCall = isCallActive(s.characterId);
+  const clock = new TurnClock();
   const outcome = await runWithAttempts({
+    clock,
     isLive: () => moveTurnLive(s, token, seq),
     onUsageLimit: (err) => raiseUsageLimitPopup(err, 'connect4', s.characterId),
     onAttemptError: (i, err, cls) => {
@@ -481,6 +498,7 @@ async function dispatchMove(s: Session, token: number): Promise<void> {
           gameLog: s.gameLog,
           clock: s.clock,
           tools: CONNECT4_TOOLS,
+          turnClock: clock,
           voiceCall,
           maxHops: MAX_HOPS,
           maxTokens: MAX_TOKENS,
@@ -519,13 +537,15 @@ async function dispatchMove(s: Session, token: number): Promise<void> {
     for (const m of outcome.result.spoken) s.recentLines.push(m.text);
     s.recentLines = s.recentLines.slice(-RECENT_LINES);
     // The move was applied inside the tool call; the turn passes (or the
-    // game ends) only now, after its table talk landed.
+    // game ends) now, and only then is a comment on the move written.
     s.aiThinking = false;
     const result = resultAfter(s);
     if (result) endSession(s, result);
     else {
       s.turn = s.playerColor;
       push(s);
+      const comment = outcome.result.comment;
+      if (comment) sayComment(s, comment, () => s.status === 'active' && sessions.get(s.characterId) === s, RECENT_LINES);
     }
     return;
   }
@@ -588,8 +608,8 @@ async function onMoveTool(s: Session, tu: BoardToolUse, token: number, seq: numb
       s.appliedToken = token;
       noteFirstMove(s, 'ai');
       // The piece shows at once, but the turn stays the character's until the
-      // runner returns (a reaction line lands first): flipping it here made
-      // the runner's own stale check fire, dropping the talk and the move count.
+      // runner returns (at once): flipping it here made the runner's own stale
+      // check fire, dropping the move count.
       push(s);
       return {
         // By name (T573): the reaction facts under it say "you" for the player.
@@ -809,6 +829,7 @@ async function dispatchChat(s: Session): Promise<void> {
  * a game that is gone.
  */
 function dropSession(s: Session): void {
+  dropComment(s);
   try { s.reactionCtrl?.abort(); } catch { /* already done */ }
   s.reactionCtrl = null;
   if (sessions.get(s.characterId) === s) sessions.delete(s.characterId);
@@ -846,6 +867,7 @@ function endSession(
   // only fail again.
   const quiet = s.creditQuiet || turnFailureNeedsSetup(s.aiTurnFailed);
   s.turnSeq++;
+  dropComment(s);
   try { s.turnCtrl?.abort(); } catch { /* already done */ }
   s.turnCtrl = null;
   s.aiThinking = false;
@@ -874,10 +896,24 @@ function endSession(
     failed_turns: s.stats.failedTurns,
     retry_clicks: s.stats.retryClicks,
     chat_replies: s.stats.chatReplies,
+    comments: s.stats.comments,
+    comments_dropped: s.stats.commentsDropped,
     spoke: s.spoke,
     reason: opts?.reason ?? result.reason,
     outcome,
   });
+
+  // No "next time" check at the end of a board game; say so, like chess.
+  void (async () => {
+    try {
+      const { capture: cap } = await loadAnalytics();
+      const { reportNextStepNotRun } = await import('../playerEndNextStep');
+      reportNextStepNotRun(
+        { characterId: s.characterId, surface: 'connect4', outcome: 'not_covered', endReason: opts?.reason ?? result.reason, durationMs },
+        cap,
+      );
+    } catch { /* analytics is never load-bearing */ }
+  })();
 
   // Continuity OUT: one play row (when anything happened), then the fold.
   if (result.reason !== 'abandoned' || s.history.length > 0 || s.spoke) {
@@ -896,7 +932,7 @@ function endSession(
         role: 'system',
         text: playSummaryText(name, zh ? CONNECT4_GAME_NAME_ZH : CONNECT4_GAME_NAME, durationMs, zh ? 'zh' : undefined),
         ts: Date.now(),
-        event: { kind: 'play', game: CONNECT4_GAME_NAME, durationMs },
+        event: { kind: 'play', game: CONNECT4_GAME_NAME, durationMs, result: resultText(s, result) },
       };
       try {
         await chatStore.appendMessage(s.characterId, ev);
@@ -911,6 +947,20 @@ function endSession(
   if (!opts?.silent && !quiet && result.reason !== 'abandoned') {
     void runGameOverTurn(s).catch(() => {});
   }
+}
+
+/**
+ * How the game ended, one sentence for the model on the play row (T829): with
+ * only "You and Sui played Four in a Row" she had nothing to go on when asked
+ * "who won?" later, and a game-over line that failed took the result with it.
+ * By name: the row's own "You" is the player.
+ */
+export function resultText(s: Pick<Session, 'names' | 'playerColor'>, result: CONNECT4Result): string {
+  const { player, me } = s.names;
+  if (result.reason === 'abandoned') return 'Nobody won; the game was left before it was finished.';
+  if (result.winner === null) return 'It was a draw: the board filled up with no four in a row.';
+  const [won, lost] = result.winner === s.playerColor ? [player, me] : [me, player];
+  return result.reason === 'resign' ? `${lost} gave up, so ${won} won.` : `${won} won against ${lost} with four in a row.`;
 }
 
 async function runGameOverTurn(s: Session): Promise<void> {

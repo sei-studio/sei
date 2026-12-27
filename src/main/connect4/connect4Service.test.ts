@@ -508,6 +508,8 @@ describe('Four in a Row turns', () => {
       await playerMove(CHAR, col);
     }
     await waitFor(() => aiPieces(state()) === 3 && state().turn === 'r' && !state().aiThinking);
+    // The comment is written after the turn has passed (T829).
+    await waitFor(() => seen.length === 4);
     // Quiet positions: one call each. After the third: red can win in 4, yellow in 7.
     expect(calls).toHaveLength(4);
     const ask = JSON.stringify(calls[3].messages[calls[3].messages.length - 1]);

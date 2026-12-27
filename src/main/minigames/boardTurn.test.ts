@@ -10,7 +10,10 @@ vi.mock('../configStore', () => ({ loadConfig: vi.fn(async () => ({})) }));
 
 import {
   runWithAttempts,
-  attemptBudgetMs,
+  turnLimits,
+  TurnClock,
+  TURN_MS,
+  MIN_ATTEMPT_MS,
   alreadyMovedResult,
   BoardTurnTimeout,
   MOVE_ATTEMPTS,
@@ -126,10 +129,53 @@ describe('runWithAttempts', () => {
   });
 });
 
-describe('attemptBudgetMs', () => {
-  it('is 90s for hosted providers and twice the cold-load floor for Ollama', () => {
-    expect(attemptBudgetMs({ kind: 'anthropic' })).toBe(90_000);
-    expect(attemptBudgetMs({ kind: 'ollama' })).toBeGreaterThanOrEqual(240_000);
+describe('turnLimits and TurnClock (T829)', () => {
+  it('one turn is under a minute on cloud and on an own key, whatever the provider', () => {
+    expect(turnLimits({ kind: 'anthropic', backend: 'cloud-proxy' })).toEqual({ callMs: 20_000, turnMs: 55_000, quietMs: null });
+    expect(turnLimits({ kind: 'openai', backend: 'local' })).toEqual({ callMs: 30_000, turnMs: 55_000, quietMs: null });
+  });
+
+  it('a local model that has not answered yet gets longer to load, and is watched for output', () => {
+    expect(turnLimits({ kind: 'ollama', backend: 'local' })).toEqual({ callMs: 240_000, turnMs: 240_000, quietMs: 120_000 });
+  });
+
+  it('no further attempt starts without room for one', async () => {
+    vi.useFakeTimers({ now: 1_000_000, toFake: ['Date'] });
+    try {
+      const clock = new TurnClock();
+      let tries = 0;
+      const out = await runWithAttempts({
+        clock,
+        attempt: async () => {
+          tries++;
+          vi.setSystemTime(Date.now() + (TURN_MS - MIN_ATTEMPT_MS) + 1);
+          throw new BoardTurnTimeout(1);
+        },
+        isLive: () => true,
+        onUsageLimit: async () => null,
+        sleep: async () => {},
+      });
+      expect(tries).toBe(1);
+      expect(out).toMatchObject({ kind: 'failed', failure: { reason: 'timeout', attempts: 1 } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a persona refusal is final: no second try, no wall popup', async () => {
+    let tries = 0;
+    const onUsageLimit = vi.fn(async () => null);
+    const out = await runWithAttempts({
+      attempt: async () => {
+        tries++;
+        throw new Error('CLOUD_PERSONA_FLAGGED: no');
+      },
+      isLive: () => true,
+      onUsageLimit,
+      sleep: async () => {},
+    });
+    expect(tries).toBe(1);
+    expect(out).toMatchObject({ kind: 'failed', failure: { attempts: 1 } });
   });
 });
 

@@ -68,6 +68,9 @@ import { createPriorityQueue, Priority } from '../../bot/brain/fsm.js';
 import {
   runBoardTurn,
   runWithAttempts,
+  TurnClock,
+  sayComment,
+  dropComment,
   alreadyMovedResult,
   SAY_PROPERTY,
   chatReplyRule,
@@ -144,6 +147,9 @@ interface Session {
   turnCtrl: AbortController | null;
   /** The game-over reaction's LLM call (aborted when the session goes away). */
   reactionCtrl: AbortController | null;
+  /** The comment on its last move, still being written (sayComment). */
+  commentCtrl: AbortController | null;
+  commentSeq: number;
   /** Bumped when the game ends: every turn begun before is stale. */
   turnSeq: number;
   /** Bumped per character turn (placement or shot). */
@@ -176,6 +182,9 @@ interface Session {
     failedTurns: number;
     retryClicks: number;
     chatReplies: number;
+    /** Comments on its own moves that were said / dropped because the board moved on. */
+    comments: number;
+    commentsDropped: number;
   };
 }
 
@@ -286,6 +295,14 @@ export async function startBATTLESHIP(
   if (d.isSummoned(characterId)) {
     throw new Error(`${BATTLESHIP_ERR_MC_ACTIVE}: disconnect the Minecraft session to play ${BATTLESHIP_GAME_NAME}`);
   }
+  // Read once per game, before the session checks so nothing awaits between
+  // them and sessions.set (two starts at once made two games, one of them
+  // never ended); a failed read only costs the names (the turn's own
+  // config read still fails the turn, see the placement tests).
+  const names = {
+    player: await playerNameOf().catch(() => 'the player'),
+    me: (await getCharacter(characterId).catch(() => null))?.name || 'you',
+  };
   const existing = sessions.get(characterId);
   if (existing && existing.status !== 'ended') {
     return snapshot(existing);
@@ -297,12 +314,6 @@ export async function startBATTLESHIP(
 
   const playerStarts = opts?.playerStarts ?? true;
   const rand = randomOverride ?? Math.random;
-  // Read once per game; a failed read only costs the names (the turn's own
-  // config read still fails the turn, see the placement tests).
-  const names = {
-    player: await playerNameOf().catch(() => 'the player'),
-    me: (await getCharacter(characterId).catch(() => null))?.name || 'you',
-  };
   const s: Session = {
     gameId: randomUUID(),
     characterId,
@@ -324,6 +335,8 @@ export async function startBATTLESHIP(
     lastActivityAt: Date.now(),
     turnCtrl: null,
     reactionCtrl: null,
+    commentCtrl: null,
+    commentSeq: 0,
     turnSeq: 0,
     moveToken: 0,
     appliedToken: 0,
@@ -340,7 +353,7 @@ export async function startBATTLESHIP(
     placeLean: placementLean(rand),
     openingLean: openingLean(rand),
     firstMoveSent: false,
-    stats: { llmMoves: 0, retries: 0, illegal: 0, failedTurns: 0, retryClicks: 0, chatReplies: 0 },
+    stats: { llmMoves: 0, retries: 0, illegal: 0, failedTurns: 0, retryClicks: 0, chatReplies: 0, comments: 0, commentsDropped: 0 },
   };
   s.queue = createPriorityQueue({
     idleFallbackMs: NO_IDLE_MS,
@@ -415,6 +428,7 @@ export async function playerMove(
   if (s.aiVisibleGrid.cells[row][col] !== 'empty') {
     return { ok: false, error: 'already fired there', state: snapshot(s) };
   }
+  dropComment(s); // about the board before this shot
   applyShot(s, 'player', row, col);
   noteFirstMove(s, 'player');
   if (allShipsSunk(s.aiGrid)) {
@@ -488,6 +502,9 @@ export async function handlePlayerChat(args: {
     ...(args.replyTo ? { replyTo: args.replyTo } : {}),
     ...(args.voiceCall ? { voice: true } : {}),
   };
+  // Whatever they say comes first: she answers it instead of finishing a
+  // comment on her last move.
+  dropComment(s);
   await chatStore.appendMessage(s.characterId, userMsg);
   s.lastActivityAt = Date.now();
   s.spoke = true;
@@ -556,7 +573,9 @@ async function dispatchAiTurn(s: Session, token: number): Promise<void> {
   if (!kind || !aiTurnLive(s, token, seq, kind)) return;
   const voiceCall = isCallActive(s.characterId);
   const live = (): boolean => aiTurnLive(s, token, seq, kind);
+  const clock = new TurnClock();
   const outcome = await runWithAttempts({
+    clock,
     isLive: live,
     onUsageLimit: (err) => raiseUsageLimitPopup(err, 'battleship', s.characterId),
     onAttemptError: (i, err, cls) => {
@@ -579,6 +598,7 @@ async function dispatchAiTurn(s: Session, token: number): Promise<void> {
           gameLog: s.gameLog,
           clock: s.clock,
           tools: BATTLESHIP_TOOLS,
+          turnClock: clock,
           voiceCall,
           maxHops: MAX_HOPS,
           maxTokens: kind === 'place' ? PLACE_MAX_TOKENS : SHOT_MAX_TOKENS,
@@ -632,6 +652,8 @@ async function dispatchAiTurn(s: Session, token: number): Promise<void> {
     } else {
       s.turn = 'player';
       push(s);
+      const comment = outcome.result.comment;
+      if (comment) sayComment(s, comment, () => s.status === 'active' && sessions.get(s.characterId) === s, RECENT_LINES);
     }
     return;
   }
@@ -729,8 +751,8 @@ async function onFireTool(s: Session, tu: BoardToolUse, live: () => boolean): Pr
       const shot = applyShot(s, 'ai', cell.row, cell.col);
       s.appliedToken = s.moveToken; // live() held: this is the turn's token
       noteFirstMove(s, 'ai');
-      // The shot shows at once; the turn passes only after the runner returns
-      // (a reaction line lands first), see dispatchAiTurn.
+      // The shot shows at once; the turn passes when the runner returns, right
+      // after this, see dispatchAiTurn.
       push(s);
       const name = battleshipCellName(cell.row, cell.col);
       const last = allShipsSunk(s.playerGrid);
@@ -867,6 +889,7 @@ async function dispatchChat(s: Session): Promise<void> {
  * a game that is gone.
  */
 function dropSession(s: Session): void {
+  dropComment(s);
   try { s.reactionCtrl?.abort(); } catch { /* already done */ }
   s.reactionCtrl = null;
   if (sessions.get(s.characterId) === s) sessions.delete(s.characterId);
@@ -905,6 +928,7 @@ function endSession(
   const quiet = s.creditQuiet || turnFailureNeedsSetup(s.aiTurnFailed);
   const phase = s.status;
   s.turnSeq++;
+  dropComment(s);
   try { s.turnCtrl?.abort(); } catch { /* already done */ }
   s.turnCtrl = null;
   s.aiThinking = false;
@@ -929,11 +953,25 @@ function endSession(
     failed_turns: s.stats.failedTurns,
     retry_clicks: s.stats.retryClicks,
     chat_replies: s.stats.chatReplies,
+    comments: s.stats.comments,
+    comments_dropped: s.stats.commentsDropped,
     spoke: s.spoke,
     ended_in: phase,
     reason: opts?.reason ?? result.reason,
     outcome: result.reason === 'abandoned' ? 'abandoned' : result.winner ?? 'draw',
   });
+
+  // No "next time" check at the end of a board game; say so, like chess.
+  void (async () => {
+    try {
+      const { capture: cap } = await loadAnalytics();
+      const { reportNextStepNotRun } = await import('../playerEndNextStep');
+      reportNextStepNotRun(
+        { characterId: s.characterId, surface: 'battleship', outcome: 'not_covered', endReason: opts?.reason ?? result.reason, durationMs },
+        cap,
+      );
+    } catch { /* analytics is never load-bearing */ }
+  })();
 
   if (result.reason !== 'abandoned' || s.history.length > 0 || s.spoke) {
     void trackScopedWrite((async () => {
@@ -951,7 +989,7 @@ function endSession(
         role: 'system',
         text: playSummaryText(name, zh ? BATTLESHIP_GAME_NAME_ZH : BATTLESHIP_GAME_NAME, durationMs, zh ? 'zh' : undefined),
         ts: Date.now(),
-        event: { kind: 'play', game: BATTLESHIP_GAME_NAME, durationMs },
+        event: { kind: 'play', game: BATTLESHIP_GAME_NAME, durationMs, result: resultText(s, result) },
       };
       try {
         await chatStore.appendMessage(s.characterId, ev);
@@ -964,6 +1002,21 @@ function endSession(
   if (!opts?.silent && !quiet && result.reason !== 'abandoned') {
     void runGameOverTurn(s).catch(() => {});
   }
+}
+
+/**
+ * How the game ended, one sentence for the model on the play row (T829): with
+ * only "You and Sui played Fleet Battle" she had nothing to go on when asked
+ * "who won?" later, and a game-over line that failed took the result with it.
+ * By name: the row's own "You" is the player.
+ */
+export function resultText(s: Pick<Session, 'names' | 'aiGrid' | 'playerGrid'>, result: BATTLESHIPResult): string {
+  const { player, me } = s.names;
+  if (result.reason === 'abandoned' || !result.winner) return 'Nobody won; the game was left before it was finished.';
+  const [won, lost, grid] = result.winner === 'player' ? [player, me, s.playerGrid] : [me, player, s.aiGrid];
+  if (result.reason === 'resign') return `${lost} gave up, so ${won} won.`;
+  const left = grid.ships.filter((x) => !x.sunk).length;
+  return `${won} won by sinking all five of ${lost}'s ships, with ${left} of ${won}'s own still afloat.`;
 }
 
 async function runGameOverTurn(s: Session): Promise<void> {

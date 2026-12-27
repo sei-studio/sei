@@ -39,6 +39,17 @@
  *     its plain text said out loud. Only on those moves, so the extra call
  *     is bounded (at most 5 a Fleet Battle game; the threat moves of a Four
  *     in a Row game), not one per turn.
+ *   - the turn never waits for that comment (T829). It used to: her shot was
+ *     on the board and the player still could not fire until the line came
+ *     back, up to 30s on a slow connection. The runner now returns as soon as
+ *     the move lands and hands the comment back as `result.comment`; the game
+ *     passes the turn and then runs it (sayComment). It was written for the
+ *     board right after her move, so it is said only while that board stands:
+ *     the player's next move, a line from the player or the end of the game
+ *     drops it (dropComment).
+ *   - on Sei cloud every turn asks the persona gate first (T829), so a player
+ *     who started on their own key and switched to Sei mid-game is checked
+ *     before the next call is made there.
  *
  * The runner never decides a move. A tool call the game rejects goes back to
  * the model as an error tool_result so it can correct itself; a turn that
@@ -72,10 +83,12 @@ import {
   TRANSCRIPT_STOP_SEQUENCES,
 } from '../chat/chatService';
 import * as chatStore from '../chat/chatStore';
+import { personaCloudAllowed, personaFlaggedError } from '../cloud/personaModeration';
 import { appendMemory, humanizeMemoryStamps, withoutForgetNote } from '../../bot/brain/memory/memoryLog.js';
 import { companionLanguageFor } from '../companionLanguage';
 import { surfaceErrorClass, type SurfaceErrorClass } from '../surfaceErrorClass';
 import type { MinigameTurnFailReason, MinigameTurnFailure } from '../../shared/minigameTurn';
+import { PERSONA_FLAGGED_TOKEN } from '../../shared/personaModeration';
 import { ownKeyFailureOf, type OwnKeyFailure } from '../../shared/ownKeyFailure';
 import { stripSpeakerTag } from './speakerTag';
 
@@ -146,7 +159,20 @@ export interface BoardTurnArgs {
   pushChatMessage: (characterId: string, message: ChatMessage) => void;
   /** Test seam: the provider to use (defaults to buildLlmProvider()). */
   provider?: LlmProvider;
+  /**
+   * One character turn's clock, shared by its attempts (runWithAttempts), so
+   * the wait before "couldn't move" is bounded as a whole. Absent = this call
+   * is the whole turn (chat replies, the game-over line).
+   */
+  turnClock?: TurnClock;
 }
+
+/** Run the comment on a move that already landed. Resolves to the lines said. */
+export type BoardComment = (o: {
+  /** True once the board or the talk moved on: nothing (more) is said. */
+  isStale: () => boolean;
+  registerAbort: (ctrl: AbortController, done: boolean) => void;
+}) => Promise<ChatMessage[]>;
 
 export interface BoardTurnResult {
   moved: boolean;
@@ -159,6 +185,8 @@ export interface BoardTurnResult {
   noToolHops: number;
   /** The last rejection note, for the next attempt's turn block. */
   lastRejection: string | null;
+  /** The move landed on a moment worth a word: the call that writes it, not made yet. */
+  comment?: BoardComment | null;
 }
 
 /**
@@ -192,16 +220,74 @@ export function alreadyMovedResult(): BoardTurnResult {
 }
 
 /**
- * Wall-clock budget for one attempt at a turn: chess's 90s, or twice the
- * provider's own per-call floor when that is longer (Ollama's is 120s for a
- * cold local load, so a local model gets 240s instead of being cut off).
+ * How long the player looks at "is thinking" before "couldn't move" with a Try
+ * again (T829). It was 30s a call, 90s an attempt and 3 attempts: 4.5 minutes
+ * on cloud, 12 on Ollama. Now ONE clock runs over all attempts of a turn:
+ *   - Sei cloud and remote own keys: TURN_MS for the whole turn. A cloud call
+ *     that has said nothing for CLOUD_CALL_MS is retried inside it (her turns
+ *     answer in 2 to 5s), an own key keeps the 30s a slower model may need.
+ *   - Ollama: it goes on for as long as the model keeps writing (up to
+ *     LOCAL_TURN_MS), and stops after LOCAL_QUIET_MS without any output. A
+ *     model that has not answered lately (LOCAL_WARM_MS, Ollama's own unload
+ *     time) first loads and reads the whole prompt, which writes nothing, so
+ *     that one wait may take LOCAL_COLD_QUIET_MS.
  */
-export const ATTEMPT_BUDGET_MS = 90_000;
-export function attemptBudgetMs(llm: Pick<LlmProvider, 'kind'>): number {
-  return Math.max(ATTEMPT_BUDGET_MS, providerTimeoutMs(llm, CHAT_TIMEOUT_MS) * 2);
+export const TURN_MS = 55_000;
+export const CLOUD_CALL_MS = 20_000;
+export const LOCAL_TURN_MS = 240_000;
+export const LOCAL_QUIET_MS = 60_000;
+export const LOCAL_COLD_QUIET_MS = 120_000;
+export const LOCAL_WARM_MS = 5 * 60_000;
+/** A chat reply on cloud or an own key: one try, no board waiting on it. */
+export const CHAT_REPLY_MS = 30_000;
+/** No new attempt with less than this left on the turn's clock. */
+export const MIN_ATTEMPT_MS = 8_000;
+
+export interface TurnLimits {
+  /** Timeout of one model call. */
+  callMs: number;
+  /** The whole turn, every attempt together. */
+  turnMs: number;
+  /** Local model: give up after this long without output (null = not watched). */
+  quietMs: number | null;
 }
 
-/** Error thrown when an attempt runs past its wall-clock budget. */
+/** When a local model last answered a board turn in this app run. */
+let localAnsweredAt = 0;
+
+export function turnLimits(llm: Pick<LlmProvider, 'kind' | 'backend'>, now: number = Date.now()): TurnLimits {
+  if (llm.kind === 'ollama') {
+    const warm = localAnsweredAt > 0 && now - localAnsweredAt < LOCAL_WARM_MS;
+    return { callMs: LOCAL_TURN_MS, turnMs: LOCAL_TURN_MS, quietMs: warm ? LOCAL_QUIET_MS : LOCAL_COLD_QUIET_MS };
+  }
+  return { callMs: llm.backend === 'cloud-proxy' ? CLOUD_CALL_MS : CHAT_TIMEOUT_MS, turnMs: TURN_MS, quietMs: null };
+}
+
+/** The clock of one character turn, started when the turn is. */
+export class TurnClock {
+  readonly startedAt = Date.now();
+  private limits: TurnLimits | null = null;
+  private gaveUp = false;
+
+  /** The limits of the provider this attempt runs on. */
+  use(limits: TurnLimits): void {
+    this.limits = limits;
+  }
+  /** What is left of the turn in ms (never below 1). */
+  left(): number {
+    return Math.max(1, this.startedAt + (this.limits?.turnMs ?? TURN_MS) - Date.now());
+  }
+  /** A quiet local model: another try would only wait as long again. */
+  giveUp(): void {
+    this.gaveUp = true;
+  }
+  /** Room for another attempt after a pause of `pauseMs`. */
+  canRetry(pauseMs = 0): boolean {
+    return !this.gaveUp && this.left() - pauseMs >= MIN_ATTEMPT_MS;
+  }
+}
+
+/** Error thrown when a turn runs past its time (turnLimits). */
 export class BoardTurnTimeout extends Error {
   constructor(ms: number) {
     super(`board turn timed out after ${ms}ms`);
@@ -402,23 +488,37 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
   foldUserNote(messages, `(game) ${a.turnBlock}`);
 
   const llm = a.provider ?? (await buildLlmProvider());
-  const budget = attemptBudgetMs(llm);
+  const limits = turnLimits(llm);
+  const clock = a.turnClock ?? new TurnClock();
+  clock.use(limits);
+  const budget = a.kind === 'chat-reply' && limits.quietMs === null ? CHAT_REPLY_MS : clock.left();
   const ctrl = new AbortController();
   a.registerAbort(ctrl, false);
   let timedOut = false;
   let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+  let quietTimer: ReturnType<typeof setTimeout> | null = null;
   // The abort alone is not a deadline: a provider call that ignores the signal
   // would never settle. Every call is raced against this.
+  let expire: (ms: number) => void = () => {};
   const deadline = new Promise<never>((_, reject) => {
-    deadlineTimer = setTimeout(() => {
+    expire = (ms) => {
       // Mark first: the abort wakes stale(), which must read it as a timeout
       // (retried), not as the turn being superseded.
       timedOut = true;
       try { ctrl.abort(); } catch { /* already done */ }
-      reject(new BoardTurnTimeout(budget));
-    }, budget);
+      reject(new BoardTurnTimeout(ms));
+    };
+    deadlineTimer = setTimeout(() => expire(budget), budget);
   });
   deadline.catch(() => { /* observed through the race below */ });
+  // A local model's silence (turnLimits): re-armed by every bit of output.
+  const watchQuiet = (ms: number | null): void => {
+    if (quietTimer) clearTimeout(quietTimer);
+    quietTimer = ms === null ? null : setTimeout(() => {
+      clock.giveUp();
+      expire(ms);
+    }, ms);
+  };
   const stale = (): boolean => a.isStale() || (ctrl.signal.aborted && !timedOut);
 
   // Move/place turns: plain text is the model's private scratch space; only
@@ -434,12 +534,14 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
     a.pushChatMessage(a.characterId, msg);
     spoken.push(msg);
   };
-  const speak = async (text: string): Promise<void> => {
+  // `gone` (comments): checked before every part, so a board that moved on
+  // stops the line there.
+  const speak = async (text: string, gone: () => boolean = () => false): Promise<void> => {
     for (const raw of splitReply(text, punctuation)) {
       // "Sui: nice one": the chat log's own format, copied into the line (T775).
       const part = stripSpeakerTag(raw, character.name);
       if (!part || isSilenceFiller(part)) continue;
-      if (partsNow >= maxParts) continue;
+      if (partsNow >= maxParts || gone()) continue;
       partsNow++;
       await persist({
         id: randomUUID(),
@@ -451,6 +553,56 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
     }
   };
 
+  // The reaction hop (T568): the move landed on a moment worth a word (a
+  // sink, a chance to make four), and the model now sees the result as checked
+  // facts in the tool_result. One call, only on those moves; its plain text is
+  // said out loud, and nothing it calls does anything. A failure only loses
+  // the line: the move already landed.
+  const comment: BoardComment = async (o) => {
+    const own = new AbortController();
+    const ms = providerTimeoutMs(llm, CHAT_TIMEOUT_MS);
+    const timer = setTimeout(() => own.abort(), ms);
+    const gone = (): boolean => own.signal.aborted || o.isStale();
+    o.registerAbort(own, false);
+    const before = spoken.length;
+    try {
+      const cut = new Promise<null>((resolve) => own.signal.addEventListener('abort', () => resolve(null), { once: true }));
+      const res = await Promise.race([
+        llm.call({
+          maxTokens: REACTION_MAX_TOKENS,
+          system,
+          tools: a.tools as never,
+          stopSequences: TRANSCRIPT_STOP_SEQUENCES,
+          messages,
+          timeoutMs: ms,
+          // Not worth a second try: by then the board has moved on.
+          maxRetries: 0,
+          signal: own.signal,
+        }),
+        cut,
+      ]);
+      if (!res || gone()) return [];
+      const u = res.usage;
+      console.log(
+        `[sei/${a.surface}] turn char=${a.characterId.slice(0, 8)} kind=${a.kind} reaction ` +
+          `in=${u?.input_tokens ?? '?'} out=${u?.output_tokens ?? '?'} cacheRead=${u?.cache_read_input_tokens ?? 0}`,
+      );
+      const line = res.content
+        .filter((b): b is Anthropic.Messages.TextBlock => b.type === 'text')
+        .map((b) => b.text)
+        .join('\n')
+        .trim();
+      partsNow = 0;
+      if (line) await speak(line, gone);
+    } catch (err) {
+      if (!gone()) console.warn(`[sei/${a.surface}] comment on the move failed: ${(err as Error)?.message ?? err}`);
+    } finally {
+      clearTimeout(timer);
+      o.registerAbort(own, true);
+    }
+    return spoken.slice(before);
+  };
+
   let moved = false;
   let reaction: string | null = null;
   let hops = 0;
@@ -459,9 +611,17 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
   let lastRejection: string | null = null;
 
   try {
+    // A game can outlive a backend switch: asked on every turn (a stored
+    // verdict answers at once), so no call reaches Sei cloud for a persona
+    // that may not use it, whichever way the turn started.
+    if (llm.backend === 'cloud-proxy') {
+      const allowed = await Promise.race([personaCloudAllowed(a.characterId, 'minigame'), deadline]);
+      if (!allowed) throw personaFlaggedError();
+    }
     for (let hop = 0; hop < a.maxHops && !stale(); hop++) {
       hops = hop + 1;
       let res: Awaited<ReturnType<LlmProvider['call']>>;
+      watchQuiet(limits.quietMs);
       try {
         res = await Promise.race([
           llm.call({
@@ -470,15 +630,19 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
             tools: a.tools as never,
             stopSequences: TRANSCRIPT_STOP_SEQUENCES,
             messages,
-            timeoutMs: CHAT_TIMEOUT_MS,
+            timeoutMs: limits.callMs,
             signal: ctrl.signal,
+            ...(limits.quietMs !== null ? { onProgress: () => watchQuiet(LOCAL_QUIET_MS) } : {}),
           }),
           deadline,
         ]);
       } catch (err) {
         if (err instanceof BoardTurnTimeout) timedOut = true;
         throw err;
+      } finally {
+        watchQuiet(null);
       }
+      if (limits.quietMs !== null) localAnsweredAt = Date.now();
       const u = res.usage;
       console.log(
         `[sei/${a.surface}] turn char=${a.characterId.slice(0, 8)} kind=${a.kind} hop=${hop} ` +
@@ -567,51 +731,12 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
       }
     }
 
-    // The reaction hop (T568): the move landed on a moment worth a word (a
-    // sink, a chance to make four), and the model now sees the result as
-    // checked facts in the tool_result. One call, only on those moves; its
-    // plain text is said out loud, and nothing it calls does anything.
-    if (moved && reaction && !stale()) {
-      hops++;
-      const res = await Promise.race([
-        llm.call({
-          maxTokens: REACTION_MAX_TOKENS,
-          system,
-          tools: a.tools as never,
-          stopSequences: TRANSCRIPT_STOP_SEQUENCES,
-          messages,
-          timeoutMs: CHAT_TIMEOUT_MS,
-          signal: ctrl.signal,
-        }),
-        deadline,
-      ]).catch((err) => {
-        // The move already landed: a failed reaction only loses the line.
-        if (err instanceof BoardTurnTimeout) timedOut = true;
-        console.warn(`[sei/${a.surface}] reaction hop failed: ${(err as Error)?.message ?? err}`);
-        return null;
-      });
-      if (res && !stale()) {
-        const u = res.usage;
-        console.log(
-          `[sei/${a.surface}] turn char=${a.characterId.slice(0, 8)} kind=${a.kind} reaction ` +
-            `in=${u?.input_tokens ?? '?'} out=${u?.output_tokens ?? '?'} cacheRead=${u?.cache_read_input_tokens ?? 0}`,
-        );
-        const line = res.content
-          .filter((b): b is Anthropic.Messages.TextBlock => b.type === 'text')
-          .map((b) => b.text)
-          .join('\n')
-          .trim();
-        partsNow = 0;
-        if (line) await speak(line);
-      }
-    }
-
     if (a.isStale()) {
       const e = new Error(CHAT_ABORTED);
       e.name = 'AbortError';
       throw e;
     }
-    return { moved, spoken, hops, illegal, noToolHops, lastRejection };
+    return { moved, spoken, hops, illegal, noToolHops, lastRejection, comment: moved && reaction ? comment : null };
   } catch (err) {
     if (!timedOut && (ctrl.signal.aborted || a.isStale())) {
       const e = new Error(CHAT_ABORTED);
@@ -621,6 +746,7 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
     throw err;
   } finally {
     if (deadlineTimer) clearTimeout(deadlineTimer);
+    watchQuiet(null);
     a.registerAbort(ctrl, true);
   }
 }
@@ -647,6 +773,52 @@ async function rememberNote(characterId: string, input: unknown): Promise<ToolOu
   }
 }
 
+// ── the comment on a move, after the turn has passed ─────────────────────────
+
+/** The session fields the comment runs on (both games' sessions have them). */
+export interface CommentHost {
+  commentCtrl: AbortController | null;
+  /** Bumped to drop a comment: a comment is said only under its own number. */
+  commentSeq: number;
+  spoke: boolean;
+  talkedLastMove: boolean;
+  recentLines: string[];
+  stats: { comments: number; commentsDropped: number };
+}
+
+/**
+ * The board or the talk moved on (the player moved or said something, the game
+ * ended): a comment still being written is about a board that is gone, so it
+ * is not said. No-op when none is running.
+ */
+export function dropComment(s: CommentHost): void {
+  s.commentSeq++;
+  if (!s.commentCtrl) return;
+  s.stats.commentsDropped++;
+  try { s.commentCtrl.abort(); } catch { /* already done */ }
+  s.commentCtrl = null;
+}
+
+/** Say the comment on the move that just landed. The turn has already passed. */
+export function sayComment(s: CommentHost, comment: BoardComment, isLive: () => boolean, recentMax: number): void {
+  const seq = ++s.commentSeq;
+  void comment({
+    isStale: () => s.commentSeq !== seq || !isLive(),
+    registerAbort: (ctrl, done) => {
+      if (!done) s.commentCtrl = ctrl;
+      else if (s.commentCtrl === ctrl) s.commentCtrl = null;
+    },
+  })
+    .then((said) => {
+      if (!said.length) return;
+      s.stats.comments++;
+      s.spoke = true;
+      s.talkedLastMove = true;
+      s.recentLines = [...s.recentLines, ...said.map((m) => m.text)].slice(-recentMax);
+    })
+    .catch(() => { /* the line is lost, never the move */ });
+}
+
 // ── attempts: retry, then a clear failed state (never an engine move) ────────
 
 /** Attempts per character turn before the game stops in the failed state. */
@@ -668,6 +840,10 @@ const FATAL_CLASSES = new Set<SurfaceErrorClass>([
   'request_too_large',
   'out_of_memory',
 ]);
+
+function isPersonaRefusal(err: unknown): boolean {
+  return String((err as Error | null)?.message ?? '').startsWith(PERSONA_FLAGGED_TOKEN);
+}
 
 export type AttemptOutcome =
   | {
@@ -701,6 +877,8 @@ export interface AttemptArgs {
   onAttemptError?: (index: number, err: unknown, errorClass: SurfaceErrorClass) => void;
   sleep?: (ms: number) => Promise<void>;
   maxAttempts?: number;
+  /** The turn's clock: no further attempt once it has no room for one. */
+  clock?: TurnClock;
 }
 
 /**
@@ -716,8 +894,11 @@ export async function runWithAttempts(p: AttemptArgs): Promise<AttemptOutcome> {
   let lastReason: MinigameTurnFailReason = 'no_move';
   let lastClass: SurfaceErrorClass | null = null;
   let ownKey: OwnKeyFailure | null = null;
+  let tried = 0;
   for (let i = 0; i < max; i++) {
     if (!p.isLive()) return { kind: 'aborted' };
+    if (i > 0 && p.clock && !p.clock.canRetry()) break;
+    tried = i + 1;
     try {
       const result = await p.attempt(i, retryNote);
       illegal += result.illegal;
@@ -738,6 +919,11 @@ export async function runWithAttempts(p: AttemptArgs): Promise<AttemptOutcome> {
       const cls = surfaceErrorClass(err);
       lastClass = cls;
       p.onAttemptError?.(i, err, cls);
+      // Refused, not failed: the popup already said why, and asking again
+      // would only raise it again.
+      if (isPersonaRefusal(err)) {
+        return { kind: 'failed', failure: { reason: 'auth', attempts: i + 1 }, errorClass: cls, illegal };
+      }
       const limited = await p.onUsageLimit(err);
       if (limited) {
         return {
@@ -763,14 +949,16 @@ export async function runWithAttempts(p: AttemptArgs): Promise<AttemptOutcome> {
       lastReason = err instanceof BoardTurnTimeout || cls === 'timeout' ? 'timeout' : 'provider_error';
       retryNote = null;
       if (i + 1 < max) {
-        await sleep(RETRY_BACKOFF_MS[Math.min(i, RETRY_BACKOFF_MS.length - 1)]);
+        const pause = RETRY_BACKOFF_MS[Math.min(i, RETRY_BACKOFF_MS.length - 1)];
+        if (p.clock && !p.clock.canRetry(pause)) break;
+        await sleep(pause);
       }
     }
   }
   if (!p.isLive()) return { kind: 'aborted' };
   return {
     kind: 'failed',
-    failure: { reason: lastReason, attempts: max, ...(ownKey ? { ownKey } : {}) },
+    failure: { reason: lastReason, attempts: tried, ...(ownKey ? { ownKey } : {}) },
     errorClass: lastClass,
     illegal,
   };
