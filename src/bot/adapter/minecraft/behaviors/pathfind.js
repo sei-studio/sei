@@ -59,6 +59,35 @@ export function protectBuiltBlocks(bot, m) {
 }
 
 /**
+ * 261227 (T840): what a block placed on the way costs a walk, in blocks
+ * walked. The pathfinder's own 1 made a tower next to a staircase the shorter
+ * way, and that now really gets built (see the jump-place patch in
+ * patches/README.md), leaving pillars and bridges all over the player's land.
+ */
+export const WALK_PLACE_COST = 5
+/** The trail digs cheaply (digCost 1), so at 5 it would rather cut a ramp. */
+export const FOLLOW_PLACE_COST = 3
+/** Extra for a block set on or against a build: only when nothing else goes. */
+export const BUILT_PLACE_COST = 30
+const SIDES = [[0, -1, 0], [0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]
+
+/** Walks place few blocks, and next to a build only as the last way. */
+export function placeSparingly(bot, m, cost = WALK_PLACE_COST) {
+  m.placeCost = cost
+  m.exclusionAreasPlace?.push?.((block) => {
+    const p = block?.position
+    if (!p) return 0
+    for (const [dx, dy, dz] of SIDES) {
+      let name = null
+      try { name = bot.blockAt(p.offset(dx, dy, dz), false)?.name } catch {}
+      if (name && BUILT_BLOCK.test(name)) return BUILT_PLACE_COST
+    }
+    return 0
+  })
+  return m
+}
+
+/**
  * The Movements every companion walk uses (goTo, follow, attack pursuit).
  *
  * 261011 quality pass 2: sprinting is OFF. The pathfinder's sprint-jump
@@ -97,6 +126,7 @@ export function companionMovements(bot, opts = {}) {
   m.digCost = 8
   m.maxDropDown = 4
   protectBuiltBlocks(bot, m)
+  placeSparingly(bot, m)
   if (!opts.portals) avoidPortals(bot, m)
   // 261212: doors and gates are walked through, not walls (doors.js).
   passDoors(bot, m)

@@ -14,7 +14,9 @@
 
 import { describe, it, expect, vi } from 'vitest'
 import { createRequire } from 'module'
-import { goTo } from './pathfind.js'
+import { Vec3 } from 'vec3'
+import { goTo, companionMovements, WALK_PLACE_COST, FOLLOW_PLACE_COST, BUILT_PLACE_COST } from './pathfind.js'
+import { followMovements } from './follow.js'
 
 const require = createRequire(import.meta.url)
 const VERSION = '1.21.1'
@@ -397,5 +399,27 @@ describe('goTo after an interruption (261019)', () => {
     const p = goTo(bot, 20, 0, 0, 2, 5000)
     calls[0].reject(named('PathStopped'))
     expect(await p).toBe('reached')
+  })
+})
+
+describe('blocks a walk leaves behind (T840)', () => {
+  const at = (names) => (p) => ({ name: names[`${p.x},${p.y},${p.z}`] ?? 'air', position: p })
+
+  it('makes a placed block cost more than a few steps, for goTo and for the trail', () => {
+    const bot = { ...makeBot(), blockAt: () => null }
+    expect(companionMovements(bot).placeCost).toBe(WALK_PLACE_COST)
+    expect(followMovements(bot).placeCost).toBe(FOLLOW_PLACE_COST)
+    expect(FOLLOW_PLACE_COST).toBeGreaterThan(1)
+  })
+
+  it('puts a block on or against a build only as the last way', () => {
+    const bot = { ...makeBot(), blockAt: at({ '5,64,0': 'oak_planks', '0,63,0': 'dirt' }) }
+    for (const m of [companionMovements(bot), followMovements(bot)]) {
+      const cost = (x, y, z) => m.exclusionPlace({ position: new Vec3(x, y, z) })
+      expect(cost(4, 64, 0)).toBe(BUILT_PLACE_COST)
+      expect(cost(5, 65, 0)).toBe(BUILT_PLACE_COST)
+      expect(cost(0, 64, 0)).toBe(0)
+    }
+    expect(BUILT_PLACE_COST).toBeLessThan(100) // 100 would rule it out, and leave her in a cellar
   })
 })

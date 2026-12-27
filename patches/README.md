@@ -82,3 +82,28 @@ a 26.3 server. `patch-package` can be dropped from devDependencies when this fol
 The bot joins 26.2 / 26.3, but the setup wizard still builds its Fabric + CustomSkinLoader profile
 for 26.1 (`WIZARD_MAX_MC` in `src/shared/mcSetup.ts`): no CustomSkinLoader build lists 26.3 yet,
 and 26.2 only has the 15.x line. Raise the cap separately, after testing a CSL build in game.
+
+## Climbing on her own blocks (added 2026-12-27, T840)
+
+A walk that has to go up without a step jumps and puts a block under itself (the pathfinder's
+`getMoveUp`). On a real server that cost more than 5 s a block. Two Sei-only causes and patches:
+
+- `mineflayer-pathfinder+2.4.5`, `index.js`: the block went out when her feet were above the
+  BOTTOM of the cell it goes in (`placingBlock.y + 1 < y`). The server refuses a block in a cell
+  she is standing in, so nearly every one was refused. It now waits until her feet are above the
+  TOP of the new block, in this tick's position and in the last one sent (the server has only that
+  one), with the block already in hand and her head down. Also: only in the column she stands in;
+  a step she cannot reach with a jump is planned again; a finished place no longer touches the
+  one after it (a path reset used to leave both running); a node with work to do no longer makes
+  the walk skip the node before it.
+- `mineflayer+4.38.0`, `lib/plugins/place_block.js`: vanilla answers every place with the state
+  of the cell, accepted or not. `placeBlock` ignored an "unchanged" answer and waited out its 5 s.
+  It now rejects 100 ms after one, with `err.placeRefused = true`, unless the change still comes.
+- `mineflayer-pathfinder+2.4.5`: a cell the server refused three times is left out of plans for a
+  minute (`bot.pathfinder.isPlaceRefused`), so a protected area does not get a place every second.
+  `lib/movements.js` also asks `exclusionPlace` about the cell a bridge block goes in, not the one
+  above it.
+
+Covered by `src/bot/adapter/minecraft/behaviors/climbPlace.t840.test.js`, which runs the real
+plugins. A worktree whose `node_modules` was installed before this patch fails it: run `npm ci`
+or `npx patch-package` there.

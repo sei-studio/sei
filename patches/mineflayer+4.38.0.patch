@@ -269,6 +269,70 @@ index cecae69..34e4b52 100644
      }
  
      // After death/respawn, delay the forced position_look response.
+diff --git a/node_modules/mineflayer/lib/plugins/place_block.js b/node_modules/mineflayer/lib/plugins/place_block.js
+index fdaec6b..44767cc 100644
+--- a/node_modules/mineflayer/lib/plugins/place_block.js
++++ b/node_modules/mineflayer/lib/plugins/place_block.js
+@@ -1,8 +1,43 @@
+-const { onceWithCleanup } = require('../promise_utils')
+-
+ module.exports = inject
+ 
++const PLACE_TIMEOUT_MS = 5000
++// Sei: how long after a "nothing changed here" answer a real change may still
++// arrive (the answer to an earlier try at the same cell comes first).
++const REFUSED_GRACE_MS = 100
++
+ function inject (bot) {
++  // Resolves with [oldBlock, newBlock] when the cell changes. Sei: the server
++  // answers every place with the state of the cell. When that is what the cell
++  // already held, the place was refused: reject then, instead of waiting out
++  // the timeout for a change that will not come.
++  function placeAnswer (dest) {
++    return new Promise((resolve, reject) => {
++      const event = `blockUpdate:${dest}`
++      const timeoutError = new Error(`Event ${event} did not fire within timeout of ${PLACE_TIMEOUT_MS}ms`)
++      let refusedTimer = null
++      const finish = (settle, value) => {
++        clearTimeout(timer)
++        clearTimeout(refusedTimer)
++        bot.removeListener(event, onUpdate)
++        settle(value)
++      }
++      const onUpdate = (oldBlock, newBlock) => {
++        // oldBlock and newBlock will both be null when the world unloads
++        if (!oldBlock || !newBlock || oldBlock.type !== newBlock.type) {
++          finish(resolve, [oldBlock, newBlock])
++        } else if (oldBlock.stateId === newBlock.stateId && !refusedTimer) {
++          refusedTimer = setTimeout(() => {
++            const err = new Error(`No block has been placed : the server refused it, the block is still ${newBlock.name}`)
++            err.placeRefused = true
++            finish(reject, err)
++          }, REFUSED_GRACE_MS)
++        }
++      }
++      const timer = setTimeout(() => finish(reject, timeoutError), PLACE_TIMEOUT_MS)
++      bot.on(event, onUpdate)
++    })
++  }
++
+   async function placeBlockWithOptions (referenceBlock, faceVector, options) {
+     const dest = referenceBlock.position.plus(faceVector)
+     let oldBlock = bot.blockAt(dest)
+@@ -10,12 +45,7 @@ function inject (bot) {
+ 
+     let newBlock = bot.blockAt(dest)
+     if (oldBlock.type === newBlock.type) {
+-      [oldBlock, newBlock] = await onceWithCleanup(bot, `blockUpdate:${dest}`, {
+-        timeout: 5000,
+-        // Condition to wait to receive block update actually changing the block type, in case the bot receives block updates with no changes
+-        // oldBlock and newBlock will both be null when the world unloads
+-        checkCondition: (oldBlock, newBlock) => !oldBlock || !newBlock || oldBlock.type !== newBlock.type
+-      })
++      [oldBlock, newBlock] = await placeAnswer(dest)
+     }
+ 
+     // blockUpdate emits (null, null) when the world unloads
 diff --git a/node_modules/mineflayer/lib/version.js b/node_modules/mineflayer/lib/version.js
 index 7cfaa69..f4054dd 100644
 --- a/node_modules/mineflayer/lib/version.js
