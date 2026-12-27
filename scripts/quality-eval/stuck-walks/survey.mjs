@@ -24,7 +24,14 @@ async function tour(bot, visit) {
     let got = null
     while (Date.now() - t0 < 60000 && !(got = readBox(bot, tile))) await sleep(500)
     if (!got) throw new Error(`chunks near ${x},${z} never came`)
-    if (visit) visit(tile, got); else await sleep(500)
+    if (visit) { visit(tile, got); continue }
+    // Fresh ground is still moving: water runs out of new springs. Stay until
+    // nothing has changed for 8 s, or the clean copy is not what a trial meets.
+    for (let same = Date.now(), end = Date.now() + 90000; Date.now() - same < 8000 && Date.now() < end;) {
+      await sleep(1000)
+      const now = readBox(bot, tile)
+      if (!now || Buffer.compare(Buffer.from(now.buffer), Buffer.from(got.buffer))) { got = now ?? got; same = Date.now() }
+    }
   }
 }
 async function pass(visit) {

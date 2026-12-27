@@ -3,7 +3,7 @@
 // same world, and copied back (block for block, no block updates) after each
 // trial. The proof does not use that copy: the client's own view of the box is
 // compared cell by cell with the map survey.mjs wrote from the clean world.
-import { cmds, query } from '../lib/server.mjs'
+import { cmds, query, serverCtl } from '../lib/server.mjs'
 import { readBox, diffBox, indexIn } from './worldMap.mjs'
 
 export const FAR = 4096 // blocks east: where the clean copies live
@@ -35,13 +35,14 @@ async function clone(b, fromDx, toDx) {
   if (!/Successfully cloned|No blocks were cloned/.test(out)) throw new Error(`clone failed: ${out.slice(0, 200) || 'no answer'}`)
 }
 
-export async function forceLoad(b) {
+export async function forceLoad(b, { tries = 60 } = {}) {
   for (const dx of [0, FAR]) {
     await cmds([`forceload add ${chunks(b, dx)}`])
     for (let i = 0; ; i++) {
-      const out = await query(`execute if loaded ${b.x0 + dx} ${b.y0} ${b.z0} if loaded ${b.x1 + dx} ${b.y0} ${b.z1}`, { expect: /Test (passed|failed)/ })
+      const out = await query(`execute if loaded ${b.x0 + dx} ${b.y0} ${b.z0} if loaded ${b.x1 + dx} ${b.y0} ${b.z1} if loaded ${b.x0 + dx} ${b.y0} ${b.z1} if loaded ${b.x1 + dx} ${b.y0} ${b.z0}`, { expect: /Test (passed|failed)/ })
       if (/passed/.test(out)) break
-      if (i > 60) throw new Error('forced chunks never loaded')
+      if (!out) serverCtl('status').startsWith('running') || (() => { throw new Error('the server is gone') })()
+      if (i > tries) throw new Error('forced chunks never loaded')
       await sleep(500)
     }
   }

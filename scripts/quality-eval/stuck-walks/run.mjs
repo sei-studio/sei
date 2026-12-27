@@ -4,12 +4,14 @@
 //
 //   QE_MC_DIR=.. QE_MC_PORT=.. QE_MC_SEED=.. QE_WORLD_ID=s1 \
 //   node scripts/quality-eval/stuck-walks/run.mjs --repo <bot repo> --label dev \
-//     --pairs pairs.json --map map.bin --out runs.jsonl [--ids a,b] [--minutes 28] [--again]
+//     --pairs pairs.json --map map.bin --out runs.jsonl [--ids a,b] [--rounds 1,2]
+//     [--minutes 28] [--again] [--delay 100] [--arms dev=<repo>,fix=<repo>]
 //
 // The places are NOT in this repo: whoever changes the walking code must not
 // tune it to them. Pairs file: [{id, part, world, start:{x,y,z}, player:{x,y,z},
 //   walk:'stand'|'off'|'offback', path:[{x,y,z}..], order:{name,args}, bag:[..],
-//   dig:[{x,y,z,to}|{gather}], floor:{x,y,z}, afterDig:[commands], build:[commands], owned:[..], rimY, limitS, stopAfterS, wantDepth}]
+//   dig:[{x,y,z,to}|{gather}], floor:{x,y,z}, afterDig:[commands], build:[commands], owned:[..], rimY, limitS, stopAfterS,
+//   stopBy:'abort'|'unfollow', building:{box}, wantDepth, round}]
 //   part: own | natural | easy | wrong
 //
 // A trial: prove the ground equals the map of the clean world, build the
@@ -26,11 +28,15 @@ import { startCompanion, companionName, PLAYER } from '../lib/companionProc.mjs'
 import { playersReset } from '../bench/arena.mjs'
 import { loadMap, readBox, diffBox, indexIn, inside, namer } from './worldMap.mjs'
 import { TEST_RULES, saveBox, restoreBox, checkBox, releaseBoxes } from './restore.mjs'
+import { slowLine } from './slowLine.mjs'
 import { resample, stuckStretches, falls, climb, blockWork, isLoose } from './score.mjs'
 
 const argv = process.argv.slice(2)
 const opt = (n, d = null) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : d }
-const REPO = path.resolve(opt('repo', process.cwd())), LABEL = opt('label', path.basename(REPO))
+// One arm (--repo, --label) or several: --arms dev=<repo>,fix=<repo>. Several arms
+// play every place one after the other, and take turns in going first.
+const ARMS = opt('arms') ? opt('arms').split(',').map((a) => { const [label, repo] = a.split('='); return { label, repo: path.resolve(repo) } }) : [{ label: opt('label', 'dev'), repo: path.resolve(opt('repo', process.cwd())) }]
+const DELAY = Number(opt('delay', 0)) // ms held back in each direction between bot and server
 const OUT = opt('out'), MINUTES = Number(opt('minutes', 28)), WORLD = process.env.QE_WORLD_ID
 const SESS = opt('sess', path.join(os.tmpdir(), 'stuck-walks'))
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -66,8 +72,8 @@ const readStates = (file) => {
   return out
 }
 
-async function trial(p, pbot, name) {
-  const box = boxFor(p), bot = companionName(), row = { id: p.id, kind: p.kind ?? p.shape, part: p.part, world: WORLD, label: LABEL, order: p.order.name, walk: p.walk }
+async function trial(p, pbot, name, arm, port) {
+  const box = boxFor(p), bot = companionName(), row = { id: p.id, kind: p.kind ?? p.shape, part: p.part, world: WORLD, label: arm.label, ...(DELAY ? { addedDelayMs: DELAY * 2 } : {}), order: p.order.name, walk: p.walk }
   // 1. the clean ground
   await cmds([`gamemode spectator ${PLAYER}`, `tp ${PLAYER} ${(box.x0 + box.x1) / 2} 105 ${(box.z0 + box.z1) / 2}`, 'kill @e[type=!player]'])
   const bad = await checkBox(pbot, box, map)
@@ -75,12 +81,13 @@ async function trial(p, pbot, name) {
   await saveBox(box)
   row.cleanCells = (box.x1 - box.x0 + 1) * (box.y1 - box.y0 + 1) * (box.z1 - box.z0 + 1)
   if (p.build?.length) await cmds(p.build)
-  const sessDir = path.join(SESS, `${LABEL}-${p.id}-${Date.now().toString(36)}`)
+  const sessDir = path.join(SESS, `${arm.label}-${p.id}-${Date.now().toString(36)}`)
   row.sess = sessDir
   let comp = null, tick = null
   const me = []
   try {
-    comp = await startCompanion({ sessDir, mode: 'direct', botRepo: REPO, tag: 'stuck-walks' })
+    comp = await startCompanion({ sessDir, mode: 'direct', botRepo: arm.repo, port, tag: 'stuck-walks' })
+    row.libs = await new Promise((res) => { const tm = setTimeout(() => res(null), 3000); comp.events.once('qe_libs', (e) => { clearTimeout(tm); res({ bot: e.bot, ...e.libs }) }); comp.send({ type: 'qe-libs' }) })
     await cmds([...playersReset([PLAYER, bot]), tpc(bot, p.start), `effect give ${PLAYER} resistance infinite 4 true`, `effect give ${PLAYER} water_breathing infinite 0 true`, tpc(PLAYER, p.player), ...p.bag.map((g) => `give ${bot} ${g}`)])
     await sleep(2500)
     const d0 = await deaths(bot)
@@ -138,13 +145,21 @@ async function trial(p, pbot, name) {
         if (p.order.name === 'goTo' && pos && near(pos)) { end = 'there'; t1 = now }
         if (p.order.name === 'follow' && pos && walkDone && near(pos)) { end = 'there'; t1 = now }
       }
+      if (end === 'stopped' && p.stopBy === 'unfollow') await comp.exec('unfollow', {}, { timeoutMs: 5000 })
       if (!res) { comp.abort(h.id); await Promise.race([h.done, sleep(8000)]) }
       if (res) row.said.push(`${r1((Date.now() - t0) / 1000)}s ${String(res.result ?? res.error).slice(0, 150)}`)
+      if (res) {
+        // Says she is there, or handed it over, and is not / did not.
+        const pos = (await comp.probe())?.pos, says = String(res.result ?? '')
+        const there = pos && near(pos)
+        if (/^(reached|arrived|already)/i.test(says) && !there && p.order.name !== 'gather') row.falseThere = [...(row.falseThere ?? []), `${says.slice(0, 80)} | she ${xyz(pos)}, he ${xyz(mine())}`]
+      }
       if (!end) {
         // Thrown at his feet: give the pickup a moment before calling it failed.
         const tossed = p.order.name === 'give' && /^gave /.test(String(res?.result))
         let got = p.order.name === 'give' && (await itemCount(PLAYER, p.order.args.item)) > startCount
         for (let i = 0; tossed && !got && i < 8; i++) { await sleep(400); got = (await itemCount(PLAYER, p.order.args.item)) > startCount }
+        if (tossed && !got) row.falseThere = [...(row.falseThere ?? []), `${String(res.result).slice(0, 80)} | he got nothing`]
         if (got) { end = 'there'; t1 = Date.now() }
         else if (p.order.name === 'gather' && p.wantItem && (await itemCount(bot, p.wantItem.item)) >= p.wantItem.count) { end = 'there'; t1 = Date.now() }
         else if (comp.exited) { end = 'crashed'; t1 = Date.now() }
@@ -188,6 +203,8 @@ async function trial(p, pbot, name) {
     if (start && after) {
       const ch = names(diffBox(box, cell(start), cell(after)))
       row.work = blockWork(ch, { groundY, owned })
+      // Anything set or taken inside the player's building, its rooms too.
+      if (p.building) row.inBuilding = ch.filter((c) => inside(p.building, c.x, c.y, c.z) && isLoose(c.from) !== isLoose(c.to)).length
       if (row.work.ownedHurt) row.hurt = ch.filter((c) => owned.has(`${c.x},${c.y},${c.z}`)).slice(0, 12).map((c) => `${c.x},${c.y},${c.z} ${c.from}>${c.to}`)
     } else row.invalid = 'the ground could not be read after the trial'
     if (settle && after) {
@@ -207,31 +224,40 @@ async function trial(p, pbot, name) {
 }
 
 async function main() {
-  const only = opt('ids')?.split(',')
-  const done = new Set(!argv.includes('--again') && fs.existsSync(OUT) ? fs.readFileSync(OUT, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.label === LABEL && !r.invalid).map((r) => r.id) : [])
-  const todo = JSON.parse(fs.readFileSync(opt('pairs'), 'utf8')).filter((p) => p.world === WORLD && (!only || only.includes(p.id)) && !done.has(p.id))
+  const only = opt('ids')?.split(','), rounds = opt('rounds')?.split(',').map(Number)
+  const armOf = (l) => l + (DELAY ? `+${DELAY * 2}ms` : '')
+  for (const a of ARMS) a.label = armOf(a.label)
+  const done = new Set(!argv.includes('--again') && fs.existsSync(OUT) ? fs.readFileSync(OUT, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => !r.invalid).map((r) => `${r.label} ${r.id}`) : [])
+  const todo = JSON.parse(fs.readFileSync(opt('pairs'), 'utf8')).filter((p) => p.world === WORLD && (!only || only.includes(p.id)) && (!rounds || rounds.includes(p.round)))
+    .flatMap((p, i) => (i % 2 ? [...ARMS].reverse() : ARMS).map((arm) => ({ p, arm }))).filter(({ p, arm }) => !done.has(`${arm.label} ${p.id}`))
   if (!todo.length) { log('nothing left to run here'); process.exit(0) }
   const t0 = Date.now()
-  let pbot = null, left = todo.length
+  const line = DELAY ? await slowLine({ port: Number(process.env.QE_MC_PORT), ms: DELAY }) : null
+  let again = false, pbot = null, gone = false, left = todo.length
   const boot = async () => {
     try { pbot?.quit() } catch { /* gone */ }
     serverCtl('reset'); serverCtl('start')
     pbot = await connectPlayer()
+    gone = false
+    pbot.on('error', (e) => { gone = true; log(`the player's client: ${e?.message}`) })
+    pbot.on('end', () => { gone = true })
     await cmds([...TEST_RULES, 'scoreboard objectives add qdeaths deathCount'])
   }
   try {
     await boot()
     const name = namer(pbot.registry)
-    for (const p of todo) {
+    for (const { p, arm } of todo) {
       if ((Date.now() - t0) / 60000 > MINUTES - 3) { log(`time is up, ${left} left`); break }
+      if (again) { await boot(); again = false }
       const s = Date.now()
       let row
-      try { row = await trial(p, pbot, name) } catch (e) { row = { id: p.id, part: p.part, world: WORLD, label: LABEL, invalid: `error: ${e?.stack?.slice(0, 300) || e}` } }
+      try { row = await trial(p, pbot, name, arm, line?.port) } catch (e) { row = { id: p.id, part: p.part, world: WORLD, label: arm.label, invalid: `error: ${e?.stack?.slice(0, 300) || e}` } }
+      if (gone && !row.invalid) row.invalid = 'the player lost the connection'
       row.at = new Date(s).toISOString(); row.wholeS = r1((Date.now() - s) / 1000)
       fs.appendFileSync(OUT, JSON.stringify(row) + '\n')
       left--
-      log(row.id, row.invalid ? `INVALID ${row.invalid}` : `${row.end} ${row.s}s tries ${row.tries} stuck ${row.stuckS}s ${JSON.stringify(row.work)}`, `(${row.wholeS}s)`)
-      if (row.invalid || row.leftBox) await boot()
+      log(arm.label, row.id, row.invalid ? `INVALID ${row.invalid}` : `${row.end} ${row.s}s tries ${row.tries} stuck ${row.stuckS}s ${JSON.stringify(row.work)}`, `(${row.wholeS}s)`)
+      if (row.invalid || row.leftBox) again = true
     }
   } finally {
     try { pbot?.quit() } catch { /* gone */ }

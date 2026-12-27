@@ -48,6 +48,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createRequire } from 'node:module'
+import { createHash } from 'node:crypto'
 import { parseSnapshot, parseSensed, makeSnapshotGate } from './snapshot.mjs'
 import { recordWorld } from './lib/worldRecorder.mjs'
 
@@ -244,6 +245,7 @@ process.stdin.on('data', (chunk) => {
       else if (msg.type === 'qe-exec') qeExec(msg)
       else if (msg.type === 'qe-abort') qeRunning.get(msg.id)?.abort()
       else if (msg.type === 'qe-probe') qeProbe(msg)
+      else if (msg.type === 'qe-libs') emit({ kind: 'qe_libs', bot: path.join(repo, 'src', 'bot'), libs: loadedLibs() })
       else botPort.send(msg)
     } catch {}
   }
@@ -264,6 +266,20 @@ try {
   const orig = mineflayer.createBot
   mineflayer.createBot = (...a) => { mcBot = orig(...a); if (process.env.QE_PATH_TRACE) tracePathfinder(mcBot); if (worldFile) recordWorld(mcBot, { file: worldFile, player, onWarn: (text) => emit({ kind: 'qe_warn', text }) }); return mcBot }
 } catch (e) { emit({ kind: 'qe_warn', text: `mineflayer capture failed: ${e?.message}` }) }
+
+// Which library files this process really loaded (two arms of a compare may
+// each have their own node_modules): asked for with {"type":"qe-libs"}.
+function loadedLibs() {
+  const names = ['mineflayer', 'mineflayer-pathfinder', 'prismarine-physics', 'minecraft-protocol']
+  const files = Object.keys(createRequire(path.join(repo, 'package.json')).cache ?? {})
+  return Object.fromEntries(names.map((n) => {
+    const own = files.filter((f) => f.includes(`/node_modules/${n}/`))
+    const dirs = [...new Set(own.map((f) => f.slice(0, f.lastIndexOf(`/node_modules/${n}/`) + `/node_modules/${n}/`.length)))]
+    const h = createHash('sha256')
+    for (const f of own.sort()) h.update(fs.readFileSync(f))
+    return [n, { dirs, files: own.length, sha: h.digest('hex').slice(0, 12) }]
+  }))
+}
 
 // QE_PATH_TRACE=1: log the pathfinder's own events (plans, resets, stops) and
 // where the body is, for pathing repros (pass83-repro.mjs).
