@@ -65,12 +65,15 @@ const TILES: Record<string, { image?: string; description: (companionName: strin
         { name },
       ),
   },
-  // Main-side minigames (261127): no tile art yet, copy only.
+  // Main-side minigames (261127). The art is each game's own 3D board, taken
+  // from the running game (261227); the picker and the return tile both use it.
   CONNECT4: {
+    image: './img/game-connect4.jpg',
     description: (name) =>
       t('Drop your pieces and line up four in a row before {name} does.', { name }),
   },
   BATTLESHIP: {
+    image: './img/game-battleship.jpg',
     description: (name) =>
       t('Hide your fleet, then take turns firing at {name}\'s. Sink all five ships first to win.', { name }),
   },
