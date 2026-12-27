@@ -194,10 +194,12 @@ export function nextBomb(prev: KtaneSheet): KtaneSheet {
 }
 
 /** A fact that can only be about a bomb in front of the player (strikes and solved can be a late word about the last one). */
-function describesNewBomb(prev: KtaneSheet, input: BombNotesInput, serial: string | null): boolean {
+function describesNewBomb(prev: KtaneSheet, input: BombNotesInput, serial: string | null, bomb: string | null): boolean {
   if (input.solved === true || input.solved === 'true' || (serial && serial === prev.serial)) return false;
+  if (serial !== null) return true;
+  // The ending said again with its facts ("defused, two batteries, one strike").
+  if (bomb === 'defused' || bomb === 'exploded') return false;
   return (
-    serial !== null ||
     cleanInt(input.batteries, 0, 20) !== null ||
     cleanIndicators(input.indicators) !== null ||
     cleanPorts(input.ports) !== null ||
@@ -206,15 +208,19 @@ function describesNewBomb(prev: KtaneSheet, input: BombNotesInput, serial: strin
   );
 }
 
+/** No bomb is described, played and over in less: until then an ending or a "new" is a late word about the last one. */
+const BOMB_MIN_MS = 60_000;
+
 /**
- * Apply one bomb_notes() call. Pure; never throws on bad input.
+ * Apply one bomb_notes() call. Pure; never throws on bad input. `bombAgeMs` is
+ * how long the bomb on the sheet has been the current one.
  *
  * When a bomb ends (261227): the sheet is marked and kept for the panel, and
  * the first fact after that starts a clean one, because the companion often
  * does not say bomb: 'new'. What still belongs to the finished bomb (its
  * outcome again, a last strike or solve, its own serial number) stays on it.
  */
-export function applyBombNotes(prev: KtaneSheet, input: BombNotesInput): ApplyResult {
+export function applyBombNotes(prev: KtaneSheet, input: BombNotesInput, bombAgeMs = 0): ApplyResult {
   let sheet: KtaneSheet = { ...prev, solved: [...prev.solved] };
   delete sheet.autoStarted;
   const changed: string[] = [];
@@ -224,20 +230,21 @@ export function applyBombNotes(prev: KtaneSheet, input: BombNotesInput): ApplyRe
 
   const bomb = typeof input.bomb === 'string' ? input.bomb.toLowerCase() : null;
   const serial = cleanSerial(input.serial);
+  const justStarted = prev.autoStarted === true && bombAgeMs < BOMB_MIN_MS;
   if (bomb === 'new') {
-    const late = prev.autoStarted === true && (!serial || serial === prev.serial);
+    const late = justStarted && (!serial || serial === prev.serial);
     if (!late && nextBomb(prev) !== prev) {
       // A fresh bomb: everything about the old one is gone.
       outcome = 'new';
       sheet = emptySheet(prev.bomb + 1);
       changed.push('bomb');
     }
-  } else if (prev.ended !== null && describesNewBomb(prev, input, serial)) {
+  } else if (prev.ended !== null && describesNewBomb(prev, input, serial, bomb)) {
     outcome = 'new';
     sheet = { ...emptySheet(prev.bomb + 1), autoStarted: true };
     changed.push('bomb');
   } else if (bomb === 'defused' || bomb === 'exploded') {
-    const late = prev.ended === null && (prev.autoStarted === true || (prev.bomb > 1 && isUntouched(prev)));
+    const late = prev.ended === null && (justStarted || (prev.bomb > 1 && isUntouched(prev)));
     if (!late && prev.ended !== bomb) {
       if (prev.ended === null) outcome = bomb;
       else corrected = bomb;

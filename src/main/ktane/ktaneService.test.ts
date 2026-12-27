@@ -216,6 +216,24 @@ describe('ktane session', () => {
     expect(events('ktane_bomb_ended')[0]).toMatchObject({ outcome: 'exploded', bomb: 1, strikes: 2 });
   });
 
+  it('the same ending twice is one bomb with its facts, and two when a bomb was played in between', async () => {
+    vi.useFakeTimers();
+    await startKtaneSession('sui');
+    applyKtaneNotes('sui', { serial: 'AB3CD4' });
+    vi.advanceTimersByTime(240_000);
+    applyKtaneNotes('sui', { bomb: 'defused', batteries: 2, strikes: 1 });
+    applyKtaneNotes('sui', { bomb: 'defused', batteries: 2, strikes: 1 });
+    expect(getKtaneState('sui')!.sheet).toMatchObject({ bomb: 1, ended: 'defused' });
+    expect(getKtaneState('sui')!.totals).toMatchObject({ bombs: 1, defused: 1, strikes: 1 });
+    applyKtaneNotes('sui', { serial: 'KX7ZQ2' });
+    vi.advanceTimersByTime(180_000);
+    applyKtaneNotes('sui', { bomb: 'defused' });
+    expect(getKtaneState('sui')!.totals).toMatchObject({ bombs: 2, defused: 2 });
+    vi.useRealTimers();
+    await flush();
+    expect(events('ktane_bomb_ended').map((e) => [e.bomb, e.bomb_ms])).toEqual([[1, 240_000], [2, 180_000]]);
+  });
+
   it('correcting the outcome moves the count and sends no second event', async () => {
     await startKtaneSession('sui');
     applyKtaneNotes('sui', { serial: 'AB3CD4', bomb: 'defused' });

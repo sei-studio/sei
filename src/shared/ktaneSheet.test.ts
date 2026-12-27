@@ -186,6 +186,38 @@ describe('a finished bomb (261227)', () => {
     expect(applyBombNotes(fresh, { bomb: 'new' })).toMatchObject({ outcome: null, sheet: { bomb: 2 } });
   });
 
+  it('the ending said again with facts stays on the finished bomb', () => {
+    const facts = { batteries: 2, strikes: 1, ports: ['parallel'], module: 'keypad', memo: 'all done' };
+    for (const bomb of ['defused', 'exploded']) {
+      const once = applyBombNotes(played(), { bomb, ...facts });
+      expect(once.outcome).toBe(bomb);
+      const twice = applyBombNotes(once.sheet, { bomb, ...facts });
+      expect(twice).toMatchObject({ outcome: null, corrected: null, sheet: { bomb: 1, ended: bomb } });
+      // And the next bomb still starts clean after it.
+      expect(applyBombNotes(twice.sheet, { serial: 'KX7ZQ2' })).toMatchObject({
+        outcome: 'new',
+        sheet: { bomb: 2, serial: 'KX7ZQ2', batteries: null, ports: null, strikes: 0, module: null },
+      });
+    }
+    // The other ending with facts is a correction, not a bomb of its own.
+    expect(applyBombNotes(done(), { bomb: 'exploded', ...facts })).toMatchObject({ outcome: null, corrected: 'exploded', sheet: { bomb: 1 } });
+  });
+
+  it('a second bomb that ends the same way is counted', () => {
+    // Its serial, then nothing noted until it is over some minutes later.
+    const next = applyBombNotes(done(), { serial: 'KX7ZQ2', batteries: 1 }).sheet;
+    expect(applyBombNotes(next, { bomb: 'defused' }, 180_000)).toMatchObject({ outcome: 'defused', sheet: { bomb: 2, ended: 'defused' } });
+    expect(applyBombNotes(next, { bomb: 'new' }, 180_000)).toMatchObject({ outcome: 'new', sheet: { bomb: 3, serial: null } });
+    // The same words in the next breath are about the first one.
+    expect(applyBombNotes(next, { bomb: 'defused' }, 15_000)).toMatchObject({ outcome: null, sheet: { bomb: 2, ended: null } });
+    // Another serial is another bomb even with the old ending still on the call.
+    // The ending is not taken: marking a running bomb over would lose its facts.
+    expect(applyBombNotes(done(), { bomb: 'defused', serial: 'KX7ZQ2' })).toMatchObject({
+      outcome: 'new',
+      sheet: { bomb: 2, serial: 'KX7ZQ2', ended: null, batteries: null },
+    });
+  });
+
   it('a running bomb still ends, and is still replaced on "new"', () => {
     let s = applyBombNotes(done(), { serial: 'KX7ZQ2' }).sheet;
     s = applyBombNotes(s, { batteries: 1 }).sheet;

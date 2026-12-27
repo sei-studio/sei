@@ -197,7 +197,7 @@ function noteBombStarted(s: Session): void {
 export function applyKtaneNotes(characterId: string, input: unknown): string {
   const s = sessions.get(characterId);
   if (!s) return 'There is no bomb session right now; nothing was noted.';
-  const r = applyBombNotes(s.sheet, (input ?? {}) as BombNotesInput);
+  const r = applyBombNotes(s.sheet, (input ?? {}) as BombNotesInput, Date.now() - s.bombStartedAt);
   s.notesCalls += 1;
   s.lastActivityAt = Date.now();
   const prev = s.sheet;
