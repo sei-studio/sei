@@ -396,7 +396,7 @@ export const RU: Record<string, string> = {
   // ── screens-b ──
   "Realistic typing": "Живой набор текста",
   "About realistic typing": "О живом наборе текста",
-  "Pauses to read your message, then paces typing to a human speed, in chat and in-game. Off replies instantly.": "Компаньон делает паузу, будто читает сообщение, и печатает в человеческом темпе: и в чате, и в игре. Если выключить, ответ приходит сразу.",
+  "Pauses to read your message, then paces typing to a human speed. In a game this only happens in calm moments: mid-task or in danger, the reply comes at once. Off replies instantly.": "Компаньон делает паузу, будто читает сообщение, и печатает в человеческом темпе. В игре так только в спокойные моменты: если он занят или в опасности, ответ приходит сразу. Если выключить, ответ всегда приходит сразу.",
   "Developer console": "Консоль разработчика",
   "About the developer console": "О консоли разработчика",
   "Useful for debugging skin and bot issues.": "Пригодится, чтобы разбираться с проблемами скинов и бота.",

@@ -396,7 +396,7 @@ export const JA: Record<string, string> = {
   // ── screens-b ──
   "Realistic typing": "リアルな入力",
   "About realistic typing": "リアルな入力について",
-  "Pauses to read your message, then paces typing to a human speed, in chat and in-game. Off replies instantly.": "メッセージを読む間を取ってから、人間らしい速さで入力します。チャットでもゲーム内でも同じです。オフならすぐ返信します。",
+  "Pauses to read your message, then paces typing to a human speed. In a game this only happens in calm moments: mid-task or in danger, the reply comes at once. Off replies instantly.": "メッセージを読む間を取ってから、人間らしい速さで入力します。ゲーム内では落ち着いているときだけで、作業中や危険なときはすぐ返信します。オフなら常にすぐ返信します。",
   "Developer console": "開発者コンソール",
   "About the developer console": "開発者コンソールについて",
   "Useful for debugging skin and bot issues.": "スキンやボットの不具合を調べるときに便利です。",

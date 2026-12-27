@@ -302,7 +302,7 @@ export const IT: Record<string, string> = {
   "Appearance": "Aspetto",
   "Realistic typing": "Scrittura realistica",
   "About realistic typing": "Informazioni sulla scrittura realistica",
-  "Pauses to read your message, then paces typing to a human speed, in chat and in-game. Off replies instantly.": "Fa una pausa per leggere il tuo messaggio e poi scrive a velocità umana, in chat e nel gioco. Se disattivata, risponde subito.",
+  "Pauses to read your message, then paces typing to a human speed. In a game this only happens in calm moments: mid-task or in danger, the reply comes at once. Off replies instantly.": "Fa una pausa per leggere il tuo messaggio e poi scrive a velocità umana. Nel gioco lo fa solo nei momenti tranquilli: se è occupato o in pericolo, risponde subito. Se disattivata, risponde sempre subito.",
   "Developer console": "Console sviluppatori",
   "About the developer console": "Informazioni sulla console sviluppatori",
   "Useful for debugging skin and bot issues.": "Utile per diagnosticare problemi con skin e bot.",

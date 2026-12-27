@@ -12,7 +12,7 @@
 // and the Sei app's chat never reach this code.
 
 /**
- * The open product choice (261227), one of:
+ * Product call 261227: A. The other two stay here to compare against. One of:
  *   'when_calm'  A: at once while she is busy or either of them is in trouble
  *                (see `busyNow` in orchestrator.js), the full typing feel when
  *                they hang out. A line already waiting goes out within 250 ms

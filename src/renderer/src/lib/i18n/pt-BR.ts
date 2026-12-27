@@ -396,7 +396,7 @@ export const PT_BR: Record<string, string> = {
   // ── screens-b ──
   "Realistic typing": "Digitação realista",
   "About realistic typing": "Sobre a digitação realista",
-  "Pauses to read your message, then paces typing to a human speed, in chat and in-game. Off replies instantly.": "Dá uma pausa para ler sua mensagem e digita em ritmo humano, no chat e no jogo. Desligado, responde na hora.",
+  "Pauses to read your message, then paces typing to a human speed. In a game this only happens in calm moments: mid-task or in danger, the reply comes at once. Off replies instantly.": "Dá uma pausa para ler sua mensagem e digita em ritmo humano. No jogo, só nos momentos calmos: no meio de uma tarefa ou em perigo, responde na hora. Desligado, sempre responde na hora.",
   "Developer console": "Console de desenvolvedor",
   "About the developer console": "Sobre o console de desenvolvedor",
   "Useful for debugging skin and bot issues.": "Útil para investigar problemas de skin e do bot.",
