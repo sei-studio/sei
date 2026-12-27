@@ -271,15 +271,6 @@ describe('analytics across a profile switch', { timeout: 20_000 }, () => {
     expect(identifySpy).not.toHaveBeenCalled();
   });
 
-  it('an account that says on keeps it when it is not known who switched analytics off, or when', async () => {
-    await seed('local', { analytics_opt_out: true });
-    await seed(ANN, { analytics_opt_out: false });
-    await switchScopeForAuth(ANN);
-    expect(seenAtPush[0].analytics_opt_out).toBe(false);
-    capture('probe');
-    expect(lastEvent('probe')).toBeDefined();
-  });
-
   it('signing out of an opted-out account does not start measuring again', async () => {
     await seed('local', { analytics_opt_out: false });
     await seed(ANN, { analytics_opt_out: true });
@@ -390,6 +381,26 @@ describe('analytics turned off before signing in stays off', { timeout: 20_000 }
     expect(lastEvent('probe')).toBeDefined();
   });
 
+  it('an opt-out from a version that did not date it is the no of the player', async () => {
+    await seed('local', { analytics_opt_out: true });
+    await seed(ANN, { analytics_opt_out: false });
+    await switchScopeForAuth(ANN);
+    expect(seenAtPush[0].analytics_opt_out).toBe(true);
+    nothingSent(ANN);
+    await reenableAnalyticsOnConsent();
+    await initAnalytics();
+    nothingSent(ANN);
+  });
+
+  it('that undated no is older than any dated choice: switched on in the account, it stays on', async () => {
+    await seed('local', { analytics_opt_out: true });
+    setActiveScope(ANN);
+    await setAnalyticsOptOut(false);
+    setActiveScope('local');
+    await switchScopeForAuth(ANN);
+    expect((await saved(ANN)).analytics_opt_out).toBe(false);
+  });
+
   it('switched on in the account, then Agree on newer terms: signing out and in leaves it on', async () => {
     await setAnalyticsOptOut(true);
     await switchScopeForAuth(ANN);
@@ -401,6 +412,18 @@ describe('analytics turned off before signing in stays off', { timeout: 20_000 }
     expect((await saved(ANN)).analytics_opt_out).toBe(false);
     capture('probe');
     expect(lastEvent('probe')).toBeDefined();
+  });
+
+  it('switched off while signed out after a sign-out had left one behind: it is the player who said no', async () => {
+    await seed(BOB, { analytics_opt_out: false });
+    await seed(ANN, { analytics_opt_out: true });
+    setActiveScope(ANN);
+    await initAnalytics();
+    await switchScopeForAuth(null); // leaves Ann's behind
+    await setAnalyticsOptOut(false);
+    await setAnalyticsOptOut(true);
+    await switchScopeForAuth(BOB);
+    nothingSent(BOB);
   });
 
   it("another account's opt-out, left behind by its sign-out, does not switch this one off", async () => {

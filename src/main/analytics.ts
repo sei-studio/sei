@@ -899,7 +899,12 @@ export async function setAnalyticsOptOut(optOut: boolean): Promise<void> {
   optInOnIdentityChange = false;
   try {
     const at = new Date().toISOString();
-    await updateConfig((cfg) => ({ ...cfg, analytics_opt_out: optOut, analytics_choice_at: at }));
+    await updateConfig((cfg) => ({
+      ...cfg,
+      analytics_opt_out: optOut,
+      analytics_choice_at: at,
+      analytics_opt_out_left_behind: undefined,
+    }));
   } catch (err) {
     logger.warn(`analytics: persist opt-out failed: ${(err as Error).message}`);
   }

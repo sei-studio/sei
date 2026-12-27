@@ -307,6 +307,7 @@ const IDENTITY_STRING_KEYS = [
 ] as const;
 const IDENTITY_BOOL_KEYS = [
   'analytics_opt_out',
+  'analytics_opt_out_left_behind',
   'advanced_updates',
   'has_been_welcomed',
   'added_defaults_backfilled',
@@ -807,6 +808,7 @@ export const RESET_KEEP_KEYS: readonly (keyof UserConfig)[] = [
   'dynamics_granted',
   'analytics_opt_out',
   'analytics_choice_at',
+  'analytics_opt_out_left_behind',
   'analytics_install_id',
 ];
 
@@ -938,6 +940,7 @@ export const MAIN_OWNED_KEYS: readonly (keyof UserConfig)[] = [
   'dynamics_granted', // uniqueGeneration.ts
   'analytics_opt_out', // analytics.ts (own IPC)
   'analytics_choice_at', // analytics.ts, with the switch
+  'analytics_opt_out_left_behind', // profile/carrySettings.ts, cleared by the switch
   'analytics_install_id', // analytics.ts
   'total_playtime_ms', // addPlaytimeMs at session end
   'total_playtime_backfilled', // backfillTotalPlaytimeOnce

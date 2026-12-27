@@ -1181,6 +1181,12 @@ export const UserConfigSchema = z.object({
    */
   analytics_choice_at: z.string().optional(),
   /**
+   * 261227: true when `analytics_opt_out` here is an account's, left behind by
+   * its sign-out (carrySettings.ts). It may be another person's, so it does not
+   * switch off the next account that is on. Cleared by the switch.
+   */
+  analytics_opt_out_left_behind: z.boolean().optional(),
+  /**
    * 260707 analytics: stable, per-profile anonymous install identifier used as
    * the PostHog `distinctId` for local (never-signed-in) users. A random UUID
    * minted lazily on first analytics init (configStore.updateConfig) and never

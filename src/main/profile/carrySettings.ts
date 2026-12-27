@@ -19,7 +19,10 @@ import type { ScopeChangedEvent } from '../../shared/ipc';
 import type { UserConfig } from '../../shared/characterSchema';
 import type { UiLanguage } from '../../shared/uiLanguage';
 
-type Settings = Pick<UserConfig, 'ui_language' | 'analytics_opt_out' | 'analytics_choice_at'>;
+type Settings = Pick<
+  UserConfig,
+  'ui_language' | 'analytics_opt_out' | 'analytics_choice_at' | 'analytics_opt_out_left_behind'
+>;
 
 /**
  * Pure: the new profile's settings after the move, from what it has, what the
@@ -38,8 +41,11 @@ type Settings = Pick<UserConfig, 'ui_language' | 'analytics_opt_out' | 'analytic
  *     when the player switched analytics off while signed out (product call
  *     261227), unless they used the account's own switch later than that. "On"
  *     by itself proves nothing: accepting the terms writes it too. An opt-out
- *     that a sign-out left behind (no `analytics_choice_at`) may be another
- *     person's and does not change an account that says "on".
+ *     without a date is from a version before the date and so older than any
+ *     dated choice, but it is still their no. (Betas 3 to 5 could leave one
+ *     behind on sign-out without a mark; that reads as a no as well.) An
+ *     opt-out marked `analytics_opt_out_left_behind` may be another person's
+ *     and does not change an account that says "on".
  *   - Signing out keeps it whatever the signed-out profile says, because this
  *     device's signed-out events count towards the last account (analytics.ts
  *     identifyUser).
@@ -57,15 +63,18 @@ export function carriedSettings(
     if (language) out.ui_language = language;
   }
   if (leaving.analytics_opt_out === true && current.analytics_opt_out !== true) {
-    const switchedOffAt = leaving.analytics_choice_at;
+    const ownNo = leaving.analytics_opt_out_left_behind !== true;
     const carry =
       reason === 'sign-out' ||
       (reason === 'sign-in' &&
         (current.analytics_opt_out === undefined ||
-          (switchedOffAt !== undefined && switchedOffAt > (current.analytics_choice_at ?? ''))));
+          (ownNo &&
+            (current.analytics_choice_at === undefined ||
+              (leaving.analytics_choice_at ?? '') > current.analytics_choice_at))));
     if (carry) {
       out.analytics_opt_out = true;
       out.analytics_choice_at = undefined; // carried, not chosen in this profile
+      if (reason === 'sign-out') out.analytics_opt_out_left_behind = true;
     }
   }
   return out;
@@ -80,6 +89,7 @@ export async function readLeavingSettings(): Promise<Settings> {
       ui_language: cfg.ui_language,
       analytics_opt_out: cfg.analytics_opt_out,
       analytics_choice_at: cfg.analytics_choice_at,
+      analytics_opt_out_left_behind: cfg.analytics_opt_out_left_behind,
     };
   } catch (err) {
     console.warn(`[sei] carrySettings: reading the old profile failed: ${(err as Error).message}`);
