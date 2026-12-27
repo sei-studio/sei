@@ -119,6 +119,60 @@ describe('createReplyGate', () => {
     expect(g.stats).toEqual({ kept: 2, droppedRepeats: 1, capped: true });
   });
 
+  // 261227: KTANE. "Hit the red one" a second time is the next step, not a loop.
+  describe('steps (a bomb turn)', () => {
+    const run = (units: string[], hops: string[][] = []): string[] => {
+      const g = createReplyGate({ steps: true });
+      const out = units.filter((u) => g.admit(u));
+      for (const h of hops) {
+        g.nextHop();
+        out.push(...h.filter((u) => g.admit(u)));
+      }
+      return out;
+    };
+
+    it('keeps a repeated instruction, wherever it comes back', () => {
+      const simon = ['Hit the red one.', 'Hit the blue one.', 'Hit the red one.'];
+      expect(run(simon)).toEqual(simon);
+      const twice = ['Press position two.', 'Press position two.'];
+      expect(run(twice)).toEqual(twice);
+      const five = Array.from({ length: 5 }, () => 'Hit the yellow button.');
+      expect(run(five)).toEqual(five);
+    });
+
+    it('stops a runaway loop: no sentence more than five times', () => {
+      const loop = Array.from({ length: 30 }, (_, i) => (i % 2 ? 'Cut the second wire.' : 'Wait, let me look.'));
+      expect(run(loop)).toHaveLength(10);
+    });
+
+    it('a second model call that starts by saying the first one again is only heard once', () => {
+      expect(run(['Okay.', 'Hit the red one.'], [['Okay.', 'Hit the red one.', 'Hit the blue one.', 'Hit the red one.']])).toEqual([
+        'Okay.',
+        'Hit the red one.',
+        'Hit the blue one.',
+        'Hit the red one.',
+      ]);
+      // The whole reply sent twice.
+      expect(run(['Cut the third wire.', 'Tell me when it is done.'], [['Cut the third wire.', 'Tell me when it is done.']])).toHaveLength(2);
+      // It moved on, so a repeat later in the second call is a step.
+      expect(run(['Hit the red one.'], [['Now the blue one.', 'Hit the red one.']])).toHaveLength(3);
+    });
+
+    it('outside a bomb turn the second call is judged as before', () => {
+      const g = createReplyGate();
+      expect(g.admit('Hit the red one.')).toBe(true);
+      g.nextHop();
+      expect(g.admit('Hit the blue one.')).toBe(true);
+      expect(g.admit('Hit the red one.')).toBe(false);
+    });
+
+    it('tidyReply keeps the steps too', () => {
+      const text = 'Press position two. Press position three. Press position two.';
+      expect(tidyReply(text, { steps: true }).text).toBe(text);
+      expect(tidyReply(text).text).toBe('Press position two. Press position three.');
+    });
+  });
+
   it('never caps without a limit', () => {
     const g = createReplyGate();
     for (let i = 0; i < 50; i++) expect(g.admit(`sentence number ${i} here.`)).toBe(true);

@@ -606,14 +606,26 @@ export { splitReplyParts, type ReplyPart };
  * Nothing legitimate is removed from a well-behaved reply: no repeats, no
  * truncation, under the cap = the text comes back unchanged. Exported for
  * testing.
+ *
+ * `steps` (261227): a KTANE turn, where "Hit the red one. Hit the blue one.
+ * Hit the red one." is three presses and the repeat is the point. A sentence
+ * may then come back up to STEP_MAX_COPIES times (Simon Says and Memory have
+ * five stages), which still ends a runaway loop. What is dropped is a second
+ * model call that opens by saying the first one's lines again in the same
+ * order, the one double reply that can be told from a real step.
  */
 export const LOCAL_VOICE_MAX_SENTENCES = 4;
+/** The same cap on a KTANE turn: a five-step order plus its lead-in fits. */
+export const LOCAL_VOICE_MAX_STEP_SENTENCES = 12;
 const REPEAT_MIN_KEY_CHARS = 12;
+const STEP_MAX_COPIES = 5;
 const TERMINATED_RE = /[.!?。！？…]["'”’)\]]*$/;
 
 export interface ReplyGate {
   /** true = keep this sentence; false = drop it (a verbatim repeat, or over the cap). */
   admit(unit: string): boolean;
+  /** The next model call of the same reply starts (after a tool round trip). */
+  nextHop(): void;
   readonly stats: { kept: number; droppedRepeats: number; capped: boolean };
 }
 
@@ -623,27 +635,47 @@ export interface ReplyGate {
  * extracted (a spoken bubble cannot be taken back, so the decision has to be
  * made before the emit); tidyReply feeds it the whole text at once.
  */
-export function createReplyGate(opts: { maxSentences?: number } = {}): ReplyGate {
-  const seen = new Set<string>();
+export function createReplyGate(opts: { maxSentences?: number; steps?: boolean } = {}): ReplyGate {
+  const seen = new Map<string, number>();
+  const maxCopies = opts.steps ? STEP_MAX_COPIES : 1;
+  /** Steps only: what the last model call said, and how far this one has said it again. */
+  let prevHop: string[] = [];
+  let thisHop: string[] = [];
+  let echoAt = -1;
   const stats = { kept: 0, droppedRepeats: 0, capped: false };
   return {
     stats,
+    nextHop(): void {
+      if (thisHop.length) prevHop = thisHop;
+      thisHop = [];
+      echoAt = opts.steps && prevHop.length ? 0 : -1;
+    },
     admit(unit: string): boolean {
       if (opts.maxSentences !== undefined && stats.kept >= opts.maxSentences) {
         stats.capped = true;
         return false;
       }
       const key = unit.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+      if (echoAt >= 0) {
+        if (key === prevHop[echoAt]) {
+          echoAt = echoAt + 1 < prevHop.length ? echoAt + 1 : -1;
+          stats.droppedRepeats++;
+          return false;
+        }
+        echoAt = -1;
+      }
       // A Han character carries about a word, so it counts double toward the
       // interjection exemption: "你好呀，今天想干嘛？" is a full sentence.
       const weight = key.length + (key.match(/\p{Script=Han}/gu)?.length ?? 0);
       if (weight >= REPEAT_MIN_KEY_CHARS) {
-        if (seen.has(key)) {
+        const copies = seen.get(key) ?? 0;
+        if (copies >= maxCopies) {
           stats.droppedRepeats++;
           return false;
         }
-        seen.add(key);
+        seen.set(key, copies + 1);
       }
+      thisHop.push(key);
       stats.kept++;
       return true;
     },
@@ -662,9 +694,9 @@ function joinUnits(units: string[]): string {
 
 export function tidyReply(
   text: string,
-  opts: { truncated?: boolean; maxSentences?: number } = {},
+  opts: { truncated?: boolean; maxSentences?: number; steps?: boolean } = {},
 ): { text: string; droppedRepeats: number; droppedTail: boolean; capped: boolean } {
-  const gate = createReplyGate({ maxSentences: opts.maxSentences });
+  const gate = createReplyGate({ maxSentences: opts.maxSentences, steps: opts.steps });
   // Per line: the admitted units, plus the line verbatim when nothing in it
   // was dropped, so an untouched line is reproduced byte for byte instead of
   // being re-joined (CJK sentences carry no space after 。！？).
@@ -1048,9 +1080,12 @@ async function persistReplies(
   // Loop/cut-off guard first (tidyReply): repeated sentences and a max_tokens
   // half-sentence never reach a bubble or TTS. The spoken-line cap applies
   // only to a LOCAL model on a call; typed chat and cloud voice are untouched.
+  // 261227: a KTANE turn keeps its repeated steps (createReplyGate).
+  const steps = isKtaneActive(characterId);
   const tidy = tidyReply(replyText, {
     truncated: opts?.truncated === true,
-    ...(opts?.voice && opts?.local ? { maxSentences: LOCAL_VOICE_MAX_SENTENCES } : {}),
+    ...(steps ? { steps } : {}),
+    ...(opts?.voice && opts?.local ? { maxSentences: steps ? LOCAL_VOICE_MAX_STEP_SENTENCES : LOCAL_VOICE_MAX_SENTENCES } : {}),
   });
   if (tidy.droppedRepeats || tidy.droppedTail || tidy.capped) {
     console.log(
@@ -1306,9 +1341,11 @@ async function sendChatMessageImpl(
     // repeat drop and the local-model spoken-line cap, decided per sentence as
     // it is extracted, because on a call the bubble is spoken the instant it
     // exists. The blocking path gets the same via tidyReply in persistReplies.
-    const gate = createReplyGate(
-      isVoice && llm.backend === 'local' ? { maxSentences: LOCAL_VOICE_MAX_SENTENCES } : {},
-    );
+    const steps = isKtaneActive(args.characterId); // 261227: repeated steps are kept
+    const gate = createReplyGate({
+      steps,
+      ...(isVoice && llm.backend === 'local' ? { maxSentences: steps ? LOCAL_VOICE_MAX_STEP_SENTENCES : LOCAL_VOICE_MAX_SENTENCES } : {}),
+    });
     let streamBuf = '';
     /** A sub-threshold sentence waiting to ride out with the next one. */
     let shortLeadIn = '';
@@ -1443,6 +1480,7 @@ async function sendChatMessageImpl(
     };
 
     for (let hop = 0; hop < MAX_HOPS; hop++) {
+      if (hop > 0) gate.nextHop();
       /** Streamed lines emitted before this hop (the "answered" guard below). */
       const streamedBeforeHop = streamedReplies.length;
       // Hard cap kept low so a reply can't ratchet into paragraphs. Each turn

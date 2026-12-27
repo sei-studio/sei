@@ -91,6 +91,57 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+/** One streamed model response: the text arrives in a few deltas. */
+function streamed(text: string, extra: unknown[] = [], stop_reason = 'end_turn') {
+  const content = [...(text ? [{ type: 'text', text }] : []), ...extra];
+  return {
+    async *[Symbol.asyncIterator]() {
+      for (const d of text.match(/.{1,9}/gs) ?? []) yield { type: 'content_block_delta', delta: { type: 'text_delta', text: d } };
+    },
+    finalMessage: async () => ({ content, stop_reason }),
+  };
+}
+
+/** The lines a streamed call turn speaks, in order. */
+async function spoken(text = 'it flashes red, blue, red'): Promise<string[]> {
+  const lines: string[] = [];
+  await sendChatMessage({ characterId: CHAR, text, voiceCall: true }, deps({ emitReply: (_id, m) => void lines.push(m.text) }));
+  return lines;
+}
+
+describe('a repeated step in her reply (261227)', () => {
+  const SIMON = 'Hit the red one. Hit the blue one. Hit the red one.';
+
+  it('is spoken every time during a bomb, streamed on a call', async () => {
+    await startKtaneSession(CHAR, 'panel', { onCall: true });
+    streamSpy.mockReturnValueOnce(streamed(SIMON));
+    expect(await spoken()).toEqual(['Hit the red one.', 'Hit the blue one.', 'Hit the red one.']);
+  });
+
+  it('is kept in a typed reply and in the turns that do not stream', async () => {
+    await startKtaneSession(CHAR, 'panel');
+    createSpy.mockResolvedValue({ content: [{ type: 'text', text: SIMON }] });
+    const typed = await sendChatMessage({ characterId: CHAR, text: 'red, blue, red' }, deps());
+    expect(typed.replies.map((m) => m.text).join(' ').match(/red one/g)).toHaveLength(2);
+    setCallActive(CHAR, true);
+    const greet = await sendVoiceGreetingTurn(CHAR, []);
+    expect(greet.map((m) => m.text).join(' ').match(/red one/g)).toHaveLength(2);
+  });
+
+  it('a second model call that says the same line again is heard once', async () => {
+    await startKtaneSession(CHAR, 'panel', { onCall: true });
+    const look = { type: 'tool_use', id: 'tu_s', name: 'search', input: { query: 'ktane' } };
+    streamSpy.mockReturnValueOnce(streamed('Cut the third wire.', [look], 'tool_use'));
+    streamSpy.mockReturnValueOnce(streamed('Cut the third wire. Tell me when it is done.'));
+    expect(await spoken('three wires')).toEqual(['Cut the third wire.', 'Tell me when it is done.']);
+  });
+
+  it('is still dropped with no bomb on', async () => {
+    streamSpy.mockReturnValueOnce(streamed(SIMON));
+    expect(await spoken()).toEqual(['Hit the red one.', 'Hit the blue one.']);
+  });
+});
+
 describe('KTANE expert mode on her turns', () => {
   it('nothing changes without a session', async () => {
     createSpy.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] });
