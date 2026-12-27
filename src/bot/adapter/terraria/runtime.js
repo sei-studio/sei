@@ -12,9 +12,9 @@ import { classifyConnectError } from './errors.js'
 import { protocolSupported } from './modVersion.js'
 import { createTerrariaStats } from './stats.js'
 
-/** How often the session counters go up the port while they change. */
 /** A world held this long also drops the dispatch in flight (its verb is frozen with the world). */
 export const WORLD_HOLD_ABORT_MS = 45_000
+/** How often the session counters go up the port while they change. */
 export const STATS_EVERY_MS = 30_000
 
 /** Terraria shows names as typed; the mod trims to 20 characters and drops control characters. */
@@ -48,6 +48,7 @@ export function adapterConfigFrom({ joinTarget, botUsername }) {
     port: joinTarget?.port ?? undefined,
     token: joinTarget?.token ?? '',
     username: botUsername,
+    ...(typeof joinTarget?.characterId === 'string' && joinTarget.characterId ? { character_id: joinTarget.characterId } : {}),
     ...(typeof joinTarget?.owner === 'string' && joinTarget.owner ? { owner: joinTarget.owner } : {}),
   }
 }
@@ -66,6 +67,8 @@ export function checkJoinTarget(joinTarget) {
 
 export const MAX_CONNECT_ATTEMPTS = 3
 export const MAX_RECONNECT_ATTEMPTS = 3
+/** A rejoined link that held this long was a good one: the tries start over. Shorter, and it is still the same trouble. */
+export const RECONNECT_OK_MS = 60_000
 export const REPORT_MARGIN_MS = 3_000
 export const MIN_CONNECT_TIMEOUT_MS = 5_000
 export const DEFAULT_CONNECT_TIMEOUT_MS = 20_000
@@ -107,6 +110,7 @@ export async function createRuntime(config, hooks) {
   } = hooks
   const tc = config.adapter.terraria
   const reconnectDelayMs = tc.reconnect_delay_ms ?? 3000
+  const reconnectOkMs = tc.reconnect_ok_ms ?? RECONNECT_OK_MS
 
   let _client = null
   let _adapter = null
@@ -116,6 +120,7 @@ export async function createRuntime(config, hooks) {
   let _stopped = false
   let _readyFired = false
   let _attempts = 0
+  let _upSince = 0
   let _reconnectTimer = null
   let _spawnedName = null
   // One counter set per summon, across reconnects (shape only, stats.js).
@@ -245,6 +250,7 @@ export async function createRuntime(config, hooks) {
       const spawnFrame = { t: 'spawn', name: tc.username }
       if (tc.appearance) spawnFrame.appearance = tc.appearance
       if (tc.owner) spawnFrame.owner = tc.owner
+      if (tc.character_id) spawnFrame.characterId = tc.character_id
       result = await client.request(spawnFrame, { timeoutMs: remaining })
     } catch (err) {
       throw new Error(`BOT_START_TIMEOUT: The Terraria mod answered but the companion did not appear in time (${err?.message ?? err}). Make sure you are in a world (not the menu) and try again.`)
@@ -267,6 +273,7 @@ export async function createRuntime(config, hooks) {
       return
     }
     _brain = brain
+    _upSince = Date.now()
     try { onBrainReady(brain) } catch (err) { logger.warn(`onBrainReady hook threw: ${err && err.message}`) }
     try { _adapter.signalSpawned?.() } catch (err) { logger.warn(`signalSpawned threw: ${err && err.message}`) }
 
@@ -304,6 +311,8 @@ export async function createRuntime(config, hooks) {
         fail(`GAME_WORLD_NOT_OPEN: Lost the world (${reason}). Enter your world in Terraria and press Launch again.`, { endReason: 'world_closed' })
         return
       }
+      if (_upSince && Date.now() - _upSince >= reconnectOkMs) _attempts = 0
+      _upSince = 0
       _attempts += 1
       if (_attempts > MAX_RECONNECT_ATTEMPTS) {
         _stopped = true

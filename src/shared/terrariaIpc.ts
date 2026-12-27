@@ -60,6 +60,8 @@ export interface TerrariaJoinTarget {
   token: string;
   label: string | null;
   uniqueId: string | null;
+  /** Which character this is: her bag in the world is kept under it, not only under her name. */
+  characterId?: string;
   /** The player the companion spawns beside (the only player in single player). */
   owner?: string;
   /** Player-renderer look: `{hair, skinVariant, hairColor, ...}`, colours as #rrggbb. */

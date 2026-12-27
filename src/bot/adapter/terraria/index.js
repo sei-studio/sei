@@ -58,8 +58,11 @@ export function createTerrariaAdapter({ client, config, botUsername, logger = co
   const registry = createTerrariaRegistry({
     send: async (name, args, { signal, onProgress } = {}) => {
       const id = nextId()
+      let done = '' // "mined 3/5": a stopped job must not read as if nothing happened
       const onFrame = (f) => {
-        if (f?.id !== id || typeof onProgress !== 'function') return
+        if (f?.id !== id) return
+        if (/^(mined|chopped|placed|picked up) /.test(String(f.text))) done = String(f.text)
+        if (typeof onProgress !== 'function') return
         const p = progressFromText(f.text)
         if (p) { try { onProgress(p) } catch {} }
       }
@@ -68,8 +71,8 @@ export function createTerrariaAdapter({ client, config, botUsername, logger = co
       try {
         result = await client.request({ id, t: 'cmd', name, args }, { ...commandTimeouts(name, args), signal })
       } catch (err) {
-        if (signal?.aborted || /aborted/.test(String(err?.message))) return 'aborted'
-        return `failed: ${err?.message ?? err}`
+        if (signal?.aborted || /aborted/.test(String(err?.message))) return done ? `aborted; before that I ${done}` : 'aborted'
+        return `failed: ${err?.message ?? err}${done ? `; before that I ${done}` : ''}`
       } finally {
         client.off('progress', onFrame)
       }

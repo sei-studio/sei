@@ -33,6 +33,13 @@ describe('terraria snapshot', () => {
     expect(composeSnapshot(obs)).toContain('on the ground: Wood x7 (3 tiles), Gold Bar x5 (4 tiles, the player dropped it)')
   })
 
+  it('names what companions who are away left in the world, and nothing when there is none', () => {
+    const obs = fixture()
+    expect(composeSnapshot(obs)).not.toContain('who are away')
+    obs.leftBehind = [{ name: 'Lyra', items: ['Wood x40', 'Gold Bar x5'], more: 3 }, { name: 'Mira', items: ['Torch'], more: 0 }]
+    expect(composeSnapshot(obs)).toContain('bags of companions who are away: Lyra (Wood x40, Gold Bar x5 and 3 more); Mira (Torch)')
+  })
+
   it('handles no observation, an absent body, knock-out and a missing owner', () => {
     expect(composeSnapshot(null)).toMatch(/waiting for the first observation/)
     const absent = fixture(); absent.self.absent = true

@@ -8,10 +8,10 @@ import { createStardewClient, fetchHello, nextId } from '../stardew/client.js'
 
 export { fetchHello, nextId }
 
-/** The mod's own job timeout is 90s (60s for place, 45s for craft); this only catches a dead link. */
+/** The mod's own job timeout is at most 120s (mine, chop) and says what was done; this only catches a dead link. */
 export const COMMAND_TIMEOUT_MS = 150_000
 /** A walk reports progress rarely; anything else that goes quiet this long is stuck. */
-export const COMMAND_IDLE_TIMEOUT_MS = 120_000
+export const COMMAND_IDLE_TIMEOUT_MS = 135_000
 
 /** The timeouts for one `cmd` frame. */
 export function commandTimeouts() {

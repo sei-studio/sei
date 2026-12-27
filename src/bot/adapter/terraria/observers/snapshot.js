@@ -60,6 +60,9 @@ export function composeSnapshot(obs, opts = {}) {
   const bag = arr(obs.bag)
   lines.push(`bag: ${bag.length ? bag.join(', ') : '(empty)'}`)
 
+  const left = arr(obs.leftBehind)
+  if (left.length) lines.push(`bags of companions who are away: ${left.map((b) => `${b.name} (${arr(b.items).join(', ')}${n(b.more) > 0 ? ` and ${n(b.more)} more` : ''})`).join('; ')}`)
+
   const events = arr(obs.events)
   lines.push(`time: ${obs.time ?? '?'} (${obs.day === false ? 'night' : 'day'})${events.length ? `  events: ${events.join(', ')}` : ''}`)
 

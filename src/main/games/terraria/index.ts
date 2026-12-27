@@ -307,13 +307,13 @@ export function createTerrariaGameModule(overrides: Partial<TerrariaModuleDeps> 
       try {
         const lookup = deps.appearanceFor ?? (async (id: string) => (await import('../stardew/appearance')).appearanceForSummon(id));
         const resolved = await lookup(characterId);
-        if (resolved.source === 'default') return null;
+        if (resolved.source === 'default') return { characterId };
         const { terrariaAppearanceFrom } = await import('./appearance');
         const appearance = terrariaAppearanceFrom(resolved.appearance);
-        return Object.keys(appearance).length ? { appearance } : null;
+        return { characterId, ...(Object.keys(appearance).length ? { appearance } : {}) };
       } catch (err) {
         logger.warn(`[sei/terraria] appearance lookup failed (default look): ${(err as Error).message}`);
-        return null;
+        return { characterId };
       }
     },
     install,

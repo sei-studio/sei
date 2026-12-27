@@ -217,6 +217,9 @@ export const TerrariaAdapterSchema = z.object({
   // The player the companion spawns beside and follows first (in-game name).
   owner: z.string().max(32).optional(),
   reconnect_delay_ms: z.number().int().min(0).default(3000),
+  reconnect_ok_ms: z.number().int().min(0).optional(),
+  // Which character this is: the mod keeps her bag under it, so a rename does not lose it.
+  character_id: z.string().max(64).optional(),
   // Looks for the player renderer (skin, hair, colors), clamped by the mod.
   // Loose on purpose: a malformed block is dropped, never fatal to a summon.
   appearance: z.record(z.string(), z.union([z.number(), z.string()])).optional().catch(undefined),

@@ -354,6 +354,7 @@ describe('terraria game module', () => {
     expect((await mod.watcher.checkNow()).kind).toBe('open');
     expect(mod.getJoinTarget({} as never)).toEqual({ port, token: link.token, label: 'SeiSpike', uniqueId: 'd8967c12-0000-4121-bda2-207c9a551c95', owner: 'Ouen' });
     expect(await mod.prepareJoin!({ characterId: 'c1', character: {} as never })).toEqual({
+      characterId: 'c1',
       appearance: { skinColor: '#f5c8a8', hairColor: '#ffffff', eyeColor: '#000000', pantsColor: '#333333' },
     });
     const launched = await mod.runLaunch();
@@ -372,7 +373,7 @@ describe('terraria game module', () => {
 
   it('skips the default look', async () => {
     const mod = createTerrariaGameModule({ env: await env(), openExternal: async () => {}, appearanceFor: async () => ({ appearance: {} as never, source: 'default' }) });
-    expect(await mod.prepareJoin!({ characterId: 'c1', character: {} as never })).toBeNull();
+    expect(await mod.prepareJoin!({ characterId: 'c1', character: {} as never })).toEqual({ characterId: 'c1' });
   });
 });
 

@@ -15,6 +15,10 @@ describe('terraria stats', () => {
     expect(classifyTerrariaResult('failed: could not reach Gold Bar at (4,5) (not there after 45s)')).toBe('timeout')
     expect(classifyTerrariaResult('failed: no Gold Bar on the ground within 20 tiles')).toBe('target_not_found')
     expect(classifyTerrariaResult('failed: I left Gold Bar x5 (the player dropped it). If the player says I can have it, take it with theirs true')).toBe('refused')
+    expect(classifyTerrariaResult('failed: left 9 alone that look built, not natural ((12,30): a player put it there). If the player says that is fine, mine with theirs true')).toBe('left_alone')
+    expect(classifyTerrariaResult('aborted; before that I mined 3/5')).toBe('aborted')
+    expect(classifyTerrariaResult('failed: superseded by goTo; before that I mined 3 blocks')).not.toBeNull()
+    expect(classifyTerrariaResult('mined 3 of 9 blocks (got Dirt Block x3); then ran out of time after 120s')).toBeNull()
     expect(classifyTerrariaResult('failed: I am already at full health (100/100)')).toBe('refused')
   })
 

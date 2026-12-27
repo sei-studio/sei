@@ -6,7 +6,7 @@
 // no item names beyond the verb, no coordinates, no chat.
 
 export const FAIL_CLASSES = Object.freeze([
-  'no_path', 'missing_materials', 'no_tool', 'target_not_found', 'timeout', 'aborted', 'knocked_out', 'refused', 'error',
+  'no_path', 'missing_materials', 'no_tool', 'target_not_found', 'timeout', 'aborted', 'knocked_out', 'left_alone', 'refused', 'error',
 ])
 
 export const REFLEX_KINDS = Object.freeze(['fight', 'healed', 'retreat', 'low_health', 'knocked_out'])
@@ -21,13 +21,14 @@ export const ALERT_KINDS = Object.freeze(['boss_spawn', 'boss_defeated', 'invasi
  */
 export function classifyTerrariaResult(text) {
   const s = String(text ?? '').trim().toLowerCase()
-  if (!s.startsWith('failed:') && s !== 'aborted' && !s.startsWith('paused:')) return null
-  if (s === 'aborted' || s.startsWith('paused:') || /superseded|cancelled|stopped by/.test(s)) return 'aborted'
+  if (!s.startsWith('failed:') && !s.startsWith('aborted') && !s.startsWith('paused:')) return null
+  if (/^(failed: )?aborted/.test(s) || s.startsWith('paused:') || /superseded|cancelled|stopped by/.test(s)) return 'aborted'
   if (/knocked out/.test(s)) return 'knocked_out'
   if (/timed out|gave up after|still walking after|still up after|for 20s|made no progress|not there after/.test(s)) return 'timeout'
+  if (/(mine|chop|place) with theirs true/.test(s)) return 'left_alone'
   if (/no way to get there|could not reach|stuck|no room/.test(s)) return 'no_path'
   if (/i have no (axe|pickaxe|weapon)/.test(s)) return 'no_tool'
-  if (/cannot craft|missing |i have no |no longer have|i have to stand next to/.test(s)) return 'missing_materials'
+  if (/cannot craft|missing |left no |i have no |no longer have|i have to stand next to/.test(s)) return 'missing_materials'
   if (/no player|nobody|no tree|no exposed|nothing |there is no |the items are gone|on the ground within|left; stopped|do not know/.test(s)) return 'target_not_found'
   if (/error|exception/.test(s)) return 'error'
   return 'refused'

@@ -32,6 +32,16 @@ describe('terraria registry', () => {
     expect(ok('craft', { item: 'Wooden Arrow', count: 250 })).toBe(true)
     expect(ok('craft', { item: 'Wooden Arrow', count: 251 })).toBe(false)
     expect(ok('give', { item: 'Wood', count: 0 })).toBe(false)
+    expect(ok('take', { from: 'Lyra' })).toBe(true)
+  })
+
+  it('carries the player\'s yes for what they built all the way to the mod', () => {
+    // zod drops unknown keys, so a verb without `theirs` would lose it silently.
+    for (const [name, args] of [['mine', { block: 'Wood' }], ['chop', {}], ['place', { item: 'Wood', x: 1, y: 2 }], ['take', { item: 'Wood' }]]) {
+      expect(VERB_SCHEMAS[name].parse({ ...args, theirs: true }).theirs, name).toBe(true)
+      expect(VERB_SCHEMAS[name].parse(args).theirs, name).toBeUndefined()
+      expect(ACTION_DESCRIPTIONS[name], name).toContain('`theirs`')
+    }
   })
 
   it('sends one frame per call with the target as #N and passes the signal and progress', async () => {

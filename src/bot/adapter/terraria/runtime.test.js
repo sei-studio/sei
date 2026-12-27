@@ -59,6 +59,7 @@ describe('terraria runtime helpers', () => {
     expect(botUsernameFor({})).toBe('Sei')
     expect(adapterConfigFrom({ joinTarget: { port: 1, token: 't' }, botUsername: 'Sui' })).toEqual({ host: 'localhost', port: 1, token: 't', username: 'Sui' })
     expect(adapterConfigFrom({ joinTarget: { port: 1, token: 't', owner: 'Ouen', appearance: { hair: 2 } }, botUsername: 'Sui' })).toMatchObject({ owner: 'Ouen', appearance: { hair: 2 } })
+    expect(adapterConfigFrom({ joinTarget: { port: 1, token: 't', characterId: 'c1' }, botUsername: 'Sui' })).toMatchObject({ character_id: 'c1' })
     expect(checkJoinTarget(null)?.error).toBe('GAME_WORLD_NOT_OPEN')
     expect(checkJoinTarget({ port: 1 })?.error).toBe('GAME_WORLD_NOT_OPEN')
     expect(checkJoinTarget({ port: 1, token: 't' })).toBeNull()
@@ -127,7 +128,7 @@ describe('terraria runtime against the fake mod', () => {
     expect(mod.state.frames.some((f) => f.t === 'despawn')).toBe(true)
   })
 
-  it('aborting a running verb sends cancel and resolves "aborted"', async () => {
+  it('aborting a running verb sends cancel and resolves "aborted" with what was done', async () => {
     mod = createFakeTerrariaMod({ commandDelayMs: 500 })
     const port = await mod.ready
     const { hooks } = hooksWith()
@@ -136,7 +137,7 @@ describe('terraria runtime against the fake mod', () => {
     const p = handle.adapter.executeAction('chop', {}, { signal: ctrl.signal })
     await wait(50)
     ctrl.abort()
-    expect(await p).toBe('aborted')
+    expect(await p).toBe('aborted; before that I chopped 1/5')
     await until(() => mod.state.frames.some((f) => f.t === 'cancel'))
     await handle.stop()
   })
@@ -189,6 +190,59 @@ describe('terraria runtime against the fake mod', () => {
     expect(hooks.onError).not.toHaveBeenCalled()
     expect(hooks.onConnected).toHaveBeenCalledTimes(1)
     expect(mod.state.frames.filter((f) => f.t === 'spawn')).toHaveLength(2)
+    await handle.stop()
+  })
+
+  const dropTimes = async (n, okMs) => {
+    mod = createFakeTerrariaMod({ obsHz: 0 })
+    const port = await mod.ready
+    const { hooks } = hooksWith()
+    const cfg = configFor(port)
+    cfg.adapter.terraria.reconnect_ok_ms = okMs
+    const handle = await createRuntime(cfg, hooks)
+    for (let k = 1; k <= n && !hooks.onError.mock.calls.length; k++) {
+      await wait(40)
+      mod.dropClients()
+      await until(() => hooks.onBrainReady.mock.calls.length > k || hooks.onError.mock.calls.length, 4000)
+    }
+    await handle.stop()
+    return hooks
+  }
+
+  it('starts the tries over after a rejoin that held, however many drops a session sees', async () => {
+    const hooks = await dropTimes(6, 20)
+    expect(hooks.onError).not.toHaveBeenCalled()
+    expect(hooks.onBrainReady).toHaveBeenCalledTimes(7)
+  })
+
+  it('a link that drops again right after every rejoin still ends', async () => {
+    const hooks = await dropTimes(6, 60_000)
+    expect(hooks.onError).toHaveBeenCalledTimes(1)
+  })
+
+  it('tells the mod which character this is, so her bag is found under a new name', async () => {
+    mod = createFakeTerrariaMod({ obsHz: 0 })
+    const port = await mod.ready
+    const { hooks } = hooksWith()
+    const handle = await createRuntime(configFor(port, 'test-token', { characterId: 'c1' }), hooks)
+    expect(mod.state.frames.find((f) => f.t === 'spawn')).toMatchObject({ name: 'Sui', characterId: 'c1' })
+    await handle.stop()
+  })
+
+  it('a verb stopped half-way says what was already done; one stopped before that says nothing', async () => {
+    mod = createFakeTerrariaMod({ obsHz: 0, commandDelayMs: 5000 })
+    const port = await mod.ready
+    const { hooks } = hooksWith()
+    const handle = await createRuntime(configFor(port), hooks)
+    const stop = async (name, args) => {
+      const ctl = new AbortController()
+      const p = handle.adapter.executeAction(name, args, { signal: ctl.signal })
+      await wait(120)
+      ctl.abort()
+      return p
+    }
+    expect(await stop('mine', { block: 'Dirt Block', count: 5 })).toBe('aborted; before that I mined 1/5')
+    expect(await stop('goTo', { x: 1, y: 2 })).toBe('aborted')
     await handle.stop()
   })
 
