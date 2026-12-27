@@ -4,6 +4,8 @@
  * swallowing it (a Rematch that did nothing).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BATTLESHIP_ERR_MC_ACTIVE } from '@shared/battleshipIpc';
+import { CONNECT4_ERR_MC_ACTIVE } from '@shared/connect4Ipc';
 import { startErrorText } from './startError';
 
 const en = (s: string, p?: Record<string, string | number>): string =>
@@ -16,8 +18,8 @@ describe('startErrorText', () => {
     expect(say("Error invoking remote method 'BATTLESHIP:rematch': Error: CLOUD_PERSONA_FLAGGED: refused")).toBe(
       'Cloud is not available for this character.',
     );
-    expect(say('BATTLESHIP_MC_SESSION_ACTIVE: disconnect the Minecraft session')).toBe('Sui is in Minecraft');
-    expect(say('CONNECT4_MC_SESSION_ACTIVE: disconnect the Minecraft session')).toBe('Sui is in Minecraft');
+    expect(say(`${BATTLESHIP_ERR_MC_ACTIVE}: disconnect the Minecraft session`)).toBe('Sui is in Minecraft');
+    expect(say(`${CONNECT4_ERR_MC_ACTIVE}: disconnect the Minecraft session`)).toBe('Sui is in Minecraft');
     expect(say('Fleet Battle is not available in this build yet.')).toBe('Not in this build.');
     expect(say('ACCOUNT_SWITCHING: the account is changing')).toBe("The game couldn't start. Try again in a moment.");
   });
