@@ -1,7 +1,8 @@
 /**
  * Anima face sets (261105): a companion's baked facepack, made in the cloud
- * from her portrait the first time SeiLink opens for her (sei-proxy
- * /anima/v1/*, baked on Modal), then kept on disk. See src/main/anima/.
+ * from her portrait the first time she is used in SeiLink (her desktop room
+ * starting, or the room editor; sei-proxy /anima/v1/*, baked on Modal), then
+ * kept on disk. See src/main/anima/.
  *
  * Shared between main and the renderer: the pack id shape, and the small
  * status the renderer shows ("Preparing {name}'s look...").
@@ -58,10 +59,14 @@ export interface AnimaStatus {
   failure?: AnimaFailure;
 }
 
-/** What opened SeiLink for her (analytics only). */
-export type AnimaTrigger = 'move_in_sheet' | 'editor' | 'host_start' | 'host_restore' | 'portrait_changed';
+/**
+ * What needs her look (analytics only). 261227: the move-in sheet is not one
+ * any more (`move_in_sheet` in older builds): a bake is paid for, and she may
+ * never move in.
+ */
+export type AnimaTrigger = 'editor' | 'host_start' | 'host_restore' | 'portrait_changed';
 
-export const ANIMA_TRIGGERS: readonly AnimaTrigger[] = ['move_in_sheet', 'editor', 'host_start', 'host_restore', 'portrait_changed'];
+export const ANIMA_TRIGGERS: readonly AnimaTrigger[] = ['editor', 'host_start', 'host_restore', 'portrait_changed'];
 
 /**
  * The avatar kinds RoomAvatar can show (RoomAvatarKind), for the `shown` analytics event.

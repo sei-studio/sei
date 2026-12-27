@@ -1,15 +1,18 @@
 /**
  * Anima client (261105): her face set, baked in the cloud the first time
- * SeiLink opens for her, then kept on disk.
+ * she is used in SeiLink, then kept on disk.
  *
- * Product feedback (msg 1607): the bake starts only when the user opens SeiLink (the
- * move-in sheet, the room editor, or her desktop room starting), never at
- * app start, so people who never use SeiLink cost nothing. It runs in the
- * background while the user sets up the room.
+ * The bake starts only when her look is needed: her desktop room starting
+ * (or being restored), or the room editor, which shows her. Never at app
+ * start for anyone else, and since 261227 not when the move-in sheet opens
+ * either: 38% of the bakes it started were never shown. The wait is the
+ * intro's status lines or the desktop's waiting line.
  *
  * prepare(characterId, trigger):
  *   1. Her pack is on disk and her portrait has not changed since the last
  *      check (and that check is under CHECK_TTL_MS old): ready, no network.
+ *      An older check with the same portrait: ready at once too, and asked
+ *      again behind it (she must not wait for a look she has).
  *   2. Offline, or signed out (no Sei session): nothing. The fallback avatar
  *      (portrait cutout, silhouette) stays. BYOK/local-model users with a Sei
  *      account still get a bake: it goes through sei-proxy on their Sei auth.
@@ -42,13 +45,9 @@
  * so the intro can pace its status lines on the real pipeline.
  *
  * Download only what is needed (261124, product call 261124, storage egress):
- *   - The move-in sheet starts her bake but downloads nothing (`fetch` false):
- *     half the sheets were dismissed, and a third of the people who saw one
- *     never moved anyone in, yet each open downloaded a 5-45 MB pack. The
- *     pack (or cut-out) is downloaded once she really needs it: her desktop
- *     host starts or is restored, or the room editor opens. A sheet run still
- *     polling when the host starts is upgraded in place. A character that
- *     already has a look on disk keeps it current from any trigger.
+ *   - Nothing is asked or downloaded before she is used (see above). From
+ *     261124 to 261227 the move-in sheet asked for a bake without downloading
+ *     it (phase `held`).
  *   - One download per archive at a time: a second run for the same pack (a
  *     portrait or avatar change restarting her run mid-download) waits for
  *     the first instead of downloading it again.
@@ -78,8 +77,6 @@ export const PRUNE_DELAY_MS = 120_000;
 export const PORTRAIT_RECHECK_MS = [20_000, 90_000, 240_000] as const;
 /** The newest pack encoding this build reads (261124: 2 = AVIF frames). Sent on request and status. */
 export const ANIMA_PACK_FORMAT = 2;
-/** Triggers that mean she is on screen now and needs her look on disk. */
-const FETCH_TRIGGERS: ReadonlySet<AnimaTrigger> = new Set<AnimaTrigger>(['editor', 'host_start', 'host_restore']);
 
 export type ProxyState = 'none' | 'queued' | 'running' | 'ready' | 'no_pack' | 'failed' | 'deferred' | 'unavailable';
 
@@ -151,8 +148,6 @@ interface Run {
   recheck: number;
   /** The library avatar this run bakes (avatar_id), or null for the card image. */
   avatarId: string | null;
-  /** 261124: download the pack when it is ready. False: bake only (the move-in sheet), until a fetch trigger upgrades the run. */
-  fetch: boolean;
   /** 261129: when the proxy first answered (null until then), and when it said ready (for request_ms / bake_ms). */
   answeredAt: number | null;
   landedAt: number | null;
@@ -161,12 +156,11 @@ interface Run {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * 261129 (T581): how often a run that downloads (she is on screen, waiting
- * for her look) polls while bakes usually land. Server side (7 days to
+ * 261129 (T581): how often a run (she is on screen, waiting for her look)
+ * polls while bakes usually land. Server side (7 days to
  * 261129) a cut-out lands 25-38 s after the request (p10-p90) and a face set
  * 56-97 s, so the 4 s poll added 2 s on average (up to 4 s) to every first
- * look. Bake-only runs (the move-in sheet) keep 4 s: nothing is waiting on
- * them, and the proxy allows 400 status reads an hour.
+ * look. The proxy allows 400 status reads an hour.
  */
 export const FAST_POLL_MS = 2_000;
 export const FAST_POLL_FROM_MS = 20_000;
@@ -175,8 +169,8 @@ const FAST_POLL_UNTIL_MS = 120_000;
 // A bake takes about 50-70 s, so poll every 4 s for the first 2 minutes to show it as soon
 // as it lands, then back off for slow or queued bakes (15 s for the next 150 s, then 45 s).
 // By time since the run started (until 261129 by poll count, which came to the same times).
-function pollDelay(elapsedMs: number, fast: boolean): number {
-  if (elapsedMs < FAST_POLL_UNTIL_MS) return fast && elapsedMs >= FAST_POLL_FROM_MS ? FAST_POLL_MS : 4_000;
+function pollDelay(elapsedMs: number): number {
+  if (elapsedMs < FAST_POLL_UNTIL_MS) return elapsedMs >= FAST_POLL_FROM_MS ? FAST_POLL_MS : 4_000;
   if (elapsedMs < FAST_POLL_UNTIL_MS + 10 * 15_000) return 15_000;
   return 45_000;
 }
@@ -193,8 +187,6 @@ export class AnimaClient {
   private readonly stages = new Map<string, { stage: AnimaStage; failure?: AnimaFailure }>();
   /** Once per app run: (phase|character|...) keys already sent. */
   private readonly sent = new Set<string>();
-  /** 261124: characters a fetch trigger asked for this run (their look is needed on disk). */
-  private readonly wanted = new Set<string>();
   /** 261124: archive downloads in flight, by sha256 (a second run for the same pack waits for the first). */
   private readonly downloads = new Map<string, Promise<number>>();
   private pruned: Promise<number> | null = null;
@@ -216,16 +208,10 @@ export class AnimaClient {
     return this.d.store.packIdFor(characterId);
   }
 
-  /** SeiLink opened for her. Never throws; resolves once the first answer is handled. */
+  /** Her look is needed. Never throws; resolves once the first answer is handled. */
   async prepare(characterId: string, trigger: AnimaTrigger): Promise<AnimaStatus> {
     if (!UUID_RE.test(characterId)) return this.status(characterId);
-    if (FETCH_TRIGGERS.has(trigger)) this.wanted.add(characterId);
-    const live = this.runs.get(characterId);
-    if (live) {
-      // A sheet run still baking: she is needed now, so it downloads when ready.
-      if (this.wanted.has(characterId)) live.fetch = true;
-      return this.status(characterId);
-    }
+    if (this.runs.has(characterId)) return this.status(characterId);
     // Synchronously, before the first await: a caller that reads status() right after sees this run, not the last one's end.
     this.setStage(characterId, 'checking');
     try {
@@ -248,6 +234,9 @@ export class AnimaClient {
         this.once(`ready|${characterId}`, { phase: 'ready', trigger, from_cache: true, source: 'disk', wait_ms: 0 });
         return this.status(characterId);
       }
+      // 261227: only the check is old: her look is on disk and still of this portrait, so nothing waits for the answer
+      // (the desktop would hold her behind its waiting line). A new portrait does wait for its new look.
+      if (packId && entry?.portrait_ref === ref) this.setUi(characterId, 'ready');
       if (!this.d.online()) {
         this.once(`skipped|offline|${characterId}`, { phase: 'skipped', reason: 'offline', trigger });
         if (packId) this.setUi(characterId, 'ready');
@@ -266,8 +255,6 @@ export class AnimaClient {
         oldPortraitHash: trigger === 'portrait_changed' ? (entry?.portrait_hash ?? cut?.portrait_hash ?? null) : null,
         recheck: 0,
         avatarId,
-        // A look already on disk is kept current from any trigger; else only a fetch trigger downloads.
-        fetch: this.wanted.has(characterId) || !!entry || !!cut,
         answeredAt: null,
         landedAt: null,
       };
@@ -365,7 +352,6 @@ export class AnimaClient {
     for (const id of [...this.runs.keys()]) this.stop(id);
     this.ui.clear();
     this.stages.clear();
-    this.wanted.clear();
   }
 
   private stop(characterId: string): void {
@@ -422,7 +408,7 @@ export class AnimaClient {
 
   private schedulePoll(characterId: string, run: Run, ref: string | null): void {
     run.polls++;
-    this.schedule(characterId, run, pollDelay(this.d.now() - run.startedAt, run.fetch), ref);
+    this.schedule(characterId, run, pollDelay(this.d.now() - run.startedAt), ref);
   }
 
   /** 261129: where a run's wait went (request_ms, bake_ms, polls), for `ready` and `cutout`. */
@@ -500,7 +486,6 @@ export class AnimaClient {
         trigger: run.trigger,
         state: reply.state,
         created: reply.created === true,
-        fetch: run.fetch,
         // 261129: the first answer's round trip (the proxy queues the bake and wakes a worker before it answers).
         request_ms: run.answeredAt - run.startedAt,
       });
@@ -530,7 +515,6 @@ export class AnimaClient {
           this.schedule(characterId, run, PORTRAIT_RECHECK_MS[run.recheck], ref);
           return;
         }
-        if (!run.fetch) return this.hold(characterId, run, reply.pack?.bytes ?? null);
         run.landedAt = this.d.now();
         await this.install(characterId, run, reply, ref);
         return;
@@ -546,7 +530,6 @@ export class AnimaClient {
           return;
         }
         if (reply.state === 'no_pack' && reply.cutout) {
-          if (!run.fetch) return this.hold(characterId, run, reply.cutout.bytes ?? null);
           run.landedAt = this.d.now();
           await this.installCutout(characterId, run, reply, ref);
           return;
@@ -577,30 +560,6 @@ export class AnimaClient {
         return;
       }
     }
-    this.finish(characterId, run);
-  }
-
-  /**
-   * 261124: a bake-only run (the move-in sheet) found her look ready in the
-   * cloud. Nothing is downloaded; a fetch trigger (her host starting, the
-   * editor) asks again and downloads it. The stage goes back to none, as if
-   * never asked: nothing is on its way.
-   */
-  private hold(characterId: string, run: Run, bytes: number | null): void {
-    this.once(`held|${characterId}`, {
-      phase: 'held',
-      trigger: run.trigger,
-      wait_ms: this.d.now() - run.startedAt,
-      ...(typeof bytes === 'number' && bytes > 0 ? { skipped_bytes: bytes } : {}),
-    });
-    if (this.stages.delete(characterId)) {
-      try {
-        this.d.onProgress?.(this.status(characterId));
-      } catch {
-        /* a closed window */
-      }
-    }
-    this.settleUi(characterId, run);
     this.finish(characterId, run);
   }
 

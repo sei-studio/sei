@@ -14,7 +14,9 @@
  *  - three short lines on what moving in means (wallpaper, pauses when
  *    covered, click her to chat, the dock);
  *  - 261116: no "Preparing {name}'s look" line here any more (product call
- *    261116); her face set still starts baking when the sheet opens.
+ *    261116). 261227: opening it asks for nothing: her face set bakes when
+ *    her host starts (38% of the bakes this sheet started were never shown),
+ *    and the intro or the desktop's waiting line carries the wait.
  *  - Move in: saves the plain background when it is her first, then starts the
  *    host. Main swaps out whoever lived there (one companion at a time).
  *
@@ -41,7 +43,6 @@ import { useT } from '../../lib/i18n';
 import { Button } from '../Button';
 import { ModalShell, ModalFooter } from '../ModalShell';
 import { moveInFailed } from '../../lib/seilink/moveIn';
-import { useAnimaLook } from '../../lib/seilink/useAnimaLook';
 import { SEILINK_MOVEIN_SHEET_EVENT, WORLDLINK_CUSTOM_IMAGE_NOTICE_EVENT, type MoveInAction, type MoveInFail, type MoveInReason } from '@shared/seilinkTelemetry';
 import type { SeilinkEntrySource } from '@shared/seilinkIntroTelemetry';
 import { startSeilinkHost } from '../../lib/seilink/seilinkFlow';
@@ -137,10 +138,6 @@ export function MoveInSheet({ characterId, name, otherName, reason, entry, onClo
   const [saved, setSaved] = useState<{ saved: boolean; preset: RoomPresetId } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // 261105: SeiLink opened for her: her face set gets ready in the background while she moves in.
-  // 261116 (product call 261116): the sheet no longer says so (no "Preparing her look" line here);
-  // the first-link intro's status lines carry the wait.
-  useAnimaLook(characterId, 'move_in_sheet');
   // Analytics (261105), shape only: shown once loaded, then confirmed, failed (once per class) or dismissed.
   const openedAt = useRef(Date.now());
   const sent = useRef(new Set<string>());
