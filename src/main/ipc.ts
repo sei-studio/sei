@@ -1652,7 +1652,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       if (connect4.isCONNECT4Active(args.characterId)) {
         const handled = await connect4.handlePlayerChat({
           characterId: args.characterId,
-          text: args.text,
+          text: routedText,
           replyTo: args.replyTo,
           voiceCall: inCall,
         });
@@ -1662,7 +1662,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       if (battleship.isBATTLESHIPActive(args.characterId)) {
         const handled = await battleship.handlePlayerChat({
           characterId: args.characterId,
-          text: args.text,
+          text: routedText,
           replyTo: args.replyTo,
           voiceCall: inCall,
         });
@@ -1920,6 +1920,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const args = z
       .object({ characterId: IdSchema, playerColor: z.enum(['r', 'y', 'random']).optional() })
       .parse(argsRaw);
+    if (!(await personaCloudAllowed(args.characterId, 'minigame'))) throw personaFlaggedError();
     const { startCONNECT4 } = await import('./connect4/connect4Service');
     return await startCONNECT4(args.characterId, { playerColor: args.playerColor });
   });
@@ -1962,6 +1963,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         playerStarts: z.boolean().optional(),
       })
       .parse(argsRaw);
+    if (!(await personaCloudAllowed(args.characterId, 'minigame'))) throw personaFlaggedError();
     const { startBATTLESHIP } = await import('./battleship/battleshipService');
     return await startBATTLESHIP(args.characterId, {
       playerStarts: args.playerStarts,
@@ -5385,7 +5387,8 @@ export function emitPersonaBlocked(ev: PersonaBlockedEvent): void {
 
 /**
  * 261207 (T643a): end every main-side session of a character whose persona
- * was just refused on cloud: the game bot, chess, Draw! and a backseat share.
+ * was just refused on cloud: the game bot, chess, Draw!, Four in a Row, Fleet
+ * Battle and a backseat share.
  * A voice call is the renderer's to end (it owns the mic and the TTS queue),
  * which it does off the same push. Never throws.
  */
@@ -5400,6 +5403,14 @@ async function endPersonaFlaggedSessions(deps: Pick<IpcHandlerDeps, 'supervisor'
   try {
     const draw = await import('./draw/drawService');
     if (draw.isDrawActive(id)) await draw.endDraw(id);
+  } catch { /* best-effort */ }
+  try {
+    const connect4 = await import('./connect4/connect4Service');
+    if (connect4.isCONNECT4Active(id)) await connect4.endCONNECT4(id);
+  } catch { /* best-effort */ }
+  try {
+    const battleship = await import('./battleship/battleshipService');
+    if (battleship.isBATTLESHIPActive(id)) await battleship.endBATTLESHIP(id);
   } catch { /* best-effort */ }
   try {
     const backseat = await import('./backseat/backseatService');

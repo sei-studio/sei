@@ -888,6 +888,10 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
                 ? t('Chess replay')
                 : chessOpen
                 ? t('Chess')
+                : connect4Open
+                ? t('Four in a Row')
+                : BATTLESHIPOpen
+                ? t('Fleet Battle')
                 : surfaceGame === 'minecraft'
                   ? (mcDashOpen ? t('Minecraft dashboard') : t('Minecraft'))
                   : (mcDashOpen ? t('{game} dashboard', { game: gameSurfaceName }) : gameSurfaceName)

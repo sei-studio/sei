@@ -23,7 +23,7 @@ export type UsageLimitReason = 'depleted' | 'rate_limited';
 
 function personaSurfaceFor(surface: CreditWallSurface): PersonaSurface {
   if (surface === 'voice') return 'call';
-  if (surface === 'chess' || surface === 'draw') return 'minigame';
+  if (surface === 'chess' || surface === 'draw' || surface === 'connect4' || surface === 'battleship') return 'minigame';
   if (surface === 'backseat') return 'backseat';
   if (surface === 'game') return 'game';
   return 'chat';

@@ -706,6 +706,12 @@ export function App(): React.ReactElement {
       try {
         if (useDrawStore.getState().games[ev.characterId]) void useDrawStore.getState().end(ev.characterId);
       } catch { /* keep going */ }
+      try {
+        if (useConnect4Store.getState().games[ev.characterId]) void useConnect4Store.getState().end(ev.characterId);
+      } catch { /* keep going */ }
+      try {
+        if (useBattleshipStore.getState().games[ev.characterId]) void useBattleshipStore.getState().end(ev.characterId);
+      } catch { /* keep going */ }
     });
   }, []);
 
