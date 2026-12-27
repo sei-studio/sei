@@ -131,7 +131,7 @@ function systemFor(ch: EvalChar, oldContract: string | null): ReturnType<typeof 
   return systemCache.get(k)!;
 }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const TOOLS: any[] = [...(chatSurfaceTools(true, webToolsFor({ serverWebSearch: true })) as any[]), BOMB_NOTES_TOOL];
+const TOOLS: any[] = [...(chatSurfaceTools(true, webToolsFor({ serverWebSearch: true }) as any) as any[]), BOMB_NOTES_TOOL];
 
 export type Line = ['user' | 'assistant', string];
 
