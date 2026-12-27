@@ -99,6 +99,8 @@ stays in Settings > Account because it is an account setting).
     not in the table shows no price.
   - A stored model Anthropic has retired runs the default
     (`modelRetirement.js`), as for Gemini.
+  A stored `claude-haiku-4-5`, the setup default until 261008, is unset once per
+  profile (`CONFIG_MIGRATIONS` v2 in configStore.ts); picked again, it stays.
 - Deep links: the credit wall (`HardStopModal`) goes to `tab: 'chatgpt'` or
   `'mykeys'`; the plan offer, the startup popup action and the usage-limit
   popup go to `tab: 'chatgpt', useChatgptPlan: true` (the one-shot intent,

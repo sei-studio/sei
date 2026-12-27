@@ -64,7 +64,7 @@ export const DEFAULT_CONFIG: UserConfig = UserConfigSchema.parse({});
 // Logs and recovery events carry kinds and key names only, never values.
 
 /** Current config schema version. Bump with a new entry in CONFIG_MIGRATIONS. */
-export const CONFIG_SCHEMA_VERSION = 1;
+export const CONFIG_SCHEMA_VERSION = 2;
 
 /**
  * Upgrade steps, applied in order to a raw config whose schema_version is
@@ -77,7 +77,22 @@ export const CONFIG_MIGRATIONS: ReadonlyArray<{
 }> = [
   // v1 (261031): introduces schema_version itself. No data change.
   { version: 1, up: (raw) => raw },
+  { version: 2, up: dropOldDefaultHaiku },
 ];
+
+/**
+ * v2 (product call 261227): `claude-haiku-4-5` was the setup default until
+ * 261008, so it is stored for people who never picked a model, and an own
+ * Anthropic key now talks with the stored one. Unset it once, which means the
+ * default. A pick made after that is saved with this version and stays. The
+ * dated id is left alone: only the live model list offers it, so it was picked.
+ */
+function dropOldDefaultHaiku(raw: Record<string, unknown>): Record<string, unknown> {
+  const pc = raw.provider_config;
+  if (!isPlainObject(pc) || !isPlainObject(pc.anthropic) || pc.anthropic.model !== 'claude-haiku-4-5') return raw;
+  const { model: _old, ...rest } = pc.anthropic;
+  return { ...raw, provider_config: { ...pc, anthropic: rest } };
+}
 
 export const CONFIG_BACKUP_SUFFIX = '.bak';
 export const QUARANTINE_PREFIX = 'config.corrupt-';
