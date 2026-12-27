@@ -48,6 +48,7 @@ import {
 import { isWebTool, webToolsFor, splitTextAroundServerSearch, replyTextOf, mergeFollowUpContent } from '../../bot/web/webTools.js';
 import { getChatWebSession, resolveWebSearchSettings } from '../llm/webSearchSettings';
 import type { LlmCallParams, LlmMessage, LlmProvider, LlmResult, LlmToolDef } from '../llm/types';
+import { noteEmptyAnswer } from '../llm/emptyAnswer';
 import type { UserConfig } from '../../shared/characterSchema';
 import { appendMemory, humanizeMemoryStamps, memoryEntries, withoutForgetNote } from '../../bot/brain/memory/memoryLog.js';
 import { isSilenceFiller } from '../../bot/brain/silenceFiller.js';
@@ -1522,6 +1523,7 @@ async function sendChatMessageImpl(
         messages.push({ role: 'assistant', content: res.content });
         continue;
       }
+      noteEmptyAnswer('chat', res, args.characterId, streamedReplies.length === 0 && !replyText);
       const text = textOf(res.content);
       if (text) {
         replyText = text;
