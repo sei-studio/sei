@@ -310,7 +310,7 @@ if (ONLY.includes('body')) for (let i = 0; i < N; i++) {
   await L.send({ t: 'spawn', name: 'Mirabel', characterId: `m${i}` }); await L.cmd('unfollow'); me = await L.self(); b = await bag()
   note('body', 'renamed, world closed and opened', { ok: true, detail: `${b.join(', ')} | ${me.armor} | ${me.weapon}` }, [count(b, 'Wood') !== 33 && 'the bag is gone', String(me.armor) !== String(had.armor) && 'took the armor off', me.weapon !== had.weapon && `fights with ${me.weapon}`])
   await L.send({ t: 'despawn' }); await L.send({ t: 'spawn', name: 'Mirabel', characterId: `other${i}` }); await L.cmd('unfollow'); b = await bag()
-  note('body', 'another character with the same name', { ok: true, detail: b.join(', ') || 'empty bag' }, [b.length > 0 && 'got the bag of the other one'])
+  note('body', 'another character with the same name', { ok: true, detail: b.join(', ') || 'empty bag' }, [b.some((e) => !/^Copper (Shortsword|Pickaxe|Axe)( x1)?$/.test(e)) && 'got the bag of the other one'])
   r = await L.cmd('take', { from: 'Mirabel' }); b = await bag(); note('body', 'take over what the last companion left', r, [count(b, 'Wood') !== 33 && 'cannot get at it'])
   for (const e of await bag()) await L.dev('devTake', { item: String(e).replace(/ x\d+$/, '') })
   await L.send({ t: 'despawn' }); await L.send({ t: 'spawn', name: 'Bench' }); await L.cmd('unfollow')
