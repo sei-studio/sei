@@ -606,6 +606,21 @@ The design and its measurements are committed at
   interrupt to utterance end while a wrong commit destroys her line. The
   contract's identity rule ("a person on screen is never the player", pinned)
   is the prompt-side backstop, not the fix.
+  Quick answers (261227, T837; every call, not only a share): check (1)
+  compares a line with everything she said up to 1.5 s before it, so an
+  answer in her own words right after her question was thrown away too, on
+  headphones as well. A finished line is now hers only if its last voiced
+  frame (`MicEchoInfo.speechEnd`) is less than `ECHO_TAIL_MS` (500 ms) after
+  her playback ended; the end and not the start, because a slow speaker's
+  tail and a fast answer both start right after she stops. After a confirmed
+  cut her playback ended at the duck, which had already paused her
+  (`pausedAt`); the words that made the cut used to be thrown away then. Barge
+  fragments are judged as before: an answer that starts in the last ~0.2 s of
+  her clip (its silent tail) is one, and can still be lost. The same rule on
+  them was tried and let her voice cut her off half as often again. `scripts/echo-bench` runs the real store, queue and
+  dictation on audio in a simulated room and counts both mistakes: run it
+  before touching the constant. Field signal: `mic_echo_line`
+  (instrumenting-surfaces.md).
 - **Session log rides the bot log pipeline (260728).** `backseatLog.ts` mirrors
   chessLog: every diagnostic goes through `slog()` to BOTH the terminal and a
   per-session logRouter (`backseat-<characterId>-<ts>.log` + batched IPC into

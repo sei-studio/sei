@@ -733,6 +733,27 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
 No model call and no tokens are added; dev launches send nothing (the
 initAnalytics channel gate).
 
+**Lines the echo gate judged, `mic_echo_line` (261227, T837).** One event per
+finished player line on a call (never a barge fragment, those are
+`interrupt_echo_rejected`) that had enough of her words, or of the share's
+sound, to be taken for the speakers. `verdict`: `dropped` (thrown away) or
+`kept` (her words, but the speech ended at least `ECHO_TAIL_MS` after her
+voice did, so it is the player). `source`: `own` | `screen` (dropped only).
+`words` (characters in Chinese and Japanese), `overlap_pct` (share of them in
+the reference), `her_playing` (she was still audible at the check),
+`start_ms` / `end_ms` (from the end of her voice to the line's start and its
+last voiced frame; the start is stamped up to 0.4 s early, so it can be
+negative), `leak_db` (her level over the room in the mic while she last
+spoke; near 0 = she does not reach the mic, so a drop there is a mistake),
+`output` (`headset` | `speakers` | `unknown`, from the system's device name
+read on the machine and never sent; most Windows PCs call a headset on the
+front jack "Speakers", so prefer `leak_db`), `share`, `said_again` (the player
+started another line within 5 s). Never the words. At most 40 a call.
+Rebuilt in main from closed enums (`shared/micEchoLine.ts`). Success signal:
+`dropped` + `own` + `said_again` per voice call falls. Alarm: `kept` with a
+high `leak_db` and `end_ms` just over 500 is her own voice getting through;
+then raise `ECHO_TAIL_MS`.
+
 **Call connect timing on `voice_call_ended` (261127, O5 speed, T563).**
 reply_latency starts at the first utterance, so nothing timed the dial. The
 dialed companion's `voice_call_ended` now carries, as integer ms from the
