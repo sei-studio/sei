@@ -8,7 +8,8 @@
 // models think unless told not to, some cannot be told, and most answer 400
 // to settings an older one takes. Source, read 2026-12-27:
 // platform.claude.com/docs, the model migration guide and the thinking and
-// effort pages. Checked with stubs only (pickedAnthropicModel.test.js).
+// effort pages. Tested with stubs (pickedAnthropicModel.test.js); Sonnet 5.6 and
+// Opus 5.6 also against the API (scripts/own-key-picked-probe.vitest.ts).
 //
 //   Haiku 5.x                     thinking disabled (anthropicModelDefaults.js)
 //   Haiku 4.5, Opus/Sonnet 4.x    no thinking unless asked: nothing to add
