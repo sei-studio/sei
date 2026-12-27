@@ -14,6 +14,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { z } from 'zod'
+import { CONCERN_SYSTEM } from '../../src/bot/brain/concernCheck.js'
 
 // Real clocks, taken before any fake timer is installed.
 const realSetImmediate = globalThis.setImmediate
@@ -305,6 +306,14 @@ async function stubModel(r, req, opts) {
   const startedAt = Date.now()
   const tested = startedAt >= r.slowFrom
   const ms = tested ? r.cell.model : SETUP_MODEL_MS
+  // The check on the player's line (concernCheck.js, T812) goes out beside the
+  // reply. It has a one-word answer, so it is there by the reply's first byte.
+  // The faults below are for replies: a check that fails is not covered here.
+  if (JSON.stringify(req.system ?? '').includes(CONCERN_SYSTEM.slice(0, 60))) {
+    await wait(Math.round(ms * 0.6), signal)
+    if (signal?.aborted) throw abortError()
+    return { content: [{ type: 'text', text: 'TALK' }], usage: { input_tokens: 100, output_tokens: 2 }, stop_reason: 'end_turn' }
+  }
   const read = readTurn(r, req)
   const call = { at: startedAt, why: read.why, handed: read.handed, end: null, said: null }
   r.calls.push(call)

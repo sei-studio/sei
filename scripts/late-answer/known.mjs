@@ -241,11 +241,9 @@ export const KNOWN = [
   },
   {
     cause: 'silentTwice', fault: 'noWords',
-    reason: 'Two turns in a row without words. The nudge runs once per line, so after the second the line waits for whatever comes next.',
+    reason: 'Two turns in a row without words, the second with an action. The nudge runs once per line, and the last call that has to use say() (T812) is only for a line she did not act on, so this one waits for whatever comes next.',
     both: {
       'text gather mid question 1s no-words-x2: new action (60s job)': 'late20',
-      'text gather mid question 1s no-words-x2: nothing (60s job)': 'byChance',
-      'text none idle question 1s no-words-x2: nothing': 'byChance',
     },
   },
   {
