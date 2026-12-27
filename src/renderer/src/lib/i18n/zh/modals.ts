@@ -577,6 +577,8 @@ export const ZH_MODALS: Record<string, string> = {
   'Buy extra credits': '购买额外积分',
   "Extra credits do not expire and do not reset. Your companions use your plan's 3-day allowance first, then these.":
     "额外积分不会过期也不会重置。你的伙伴会先使用套餐每3天的额度，然后再使用这些积分。",
+  "Extra credits do not expire and do not reset. Your companions use your plan's daily allowance first, then these.":
+    "额外积分不会过期也不会重置。你的伙伴会先使用套餐每天的额度，然后再使用这些积分。",
   'Buy for {price}': '{price} 购买',
 
   // ── UnsupportedVersionModal ──

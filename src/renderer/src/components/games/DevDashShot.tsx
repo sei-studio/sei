@@ -14,6 +14,7 @@
  *     http://localhost:5173/?dashshot=dstlaunch    the Don't Starve Together launch panel
  *     http://localhost:5173/?dashshot=stardewlaunch  the Stardew Valley launch panel
  *                                                  (&nokey=1 on any launch panel: refused, no key saved, T822)
+ *                                                  (&depleted=1: refused at the credit wall; &period=1|3 its window)
  *     http://localhost:5173/?dashshot=creditwall&part=modal|credits|draw|banner  the credit wall surfaces (DevCreditWallShot)
  *     http://localhost:5173/?dashshot=personamod&part=save|block&reason=...  the persona moderation popup (DevPersonaModShot, 261207)
  *     http://localhost:5173/?dashshot=roblox&part=picker|intro|pick|share|waiting  the Roblox backseat tile flow (DevRobloxShot)
@@ -287,6 +288,17 @@ function seed(): void {
     useCreditsStore.setState({ ai_backend_kind: 'local' });
     useDataStore.setState((s) => ({
       summons: { ...s.summons, [DST_ID]: { kind: 'error', characterId: DST_ID, error: 'LOCAL_NO_API_KEY', message: '' } },
+    }));
+  }
+  // Any launch panel refused at the credit wall; &period=1 is an account on daily windows.
+  if (which.endsWith('launch') && params.has('depleted')) {
+    const daily = params.get('period') === '1';
+    useCreditsStore.setState({
+      period_days: Number(params.get('period')) || null,
+      resets_at: new Date(Date.now() + (daily ? 20 * 3_600_000 : 3 * 86_400_000)).toISOString(),
+    });
+    useDataStore.setState((s) => ({
+      summons: { ...s.summons, [DST_ID]: { kind: 'error', characterId: DST_ID, error: 'CLOUD_CREDITS_DEPLETED', message: '' } },
     }));
   }
   if (params.get('dashshot') === 'chatfirst') {
