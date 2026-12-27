@@ -155,7 +155,9 @@ export function ChessBoard({ characterId }: ChessBoardProps): React.ReactElement
   useEffect(() => {
     if (!pendingPromotion) return;
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setUi(characterId, { pendingPromotion: null });
+      if (e.key !== 'Escape') return;
+      e.preventDefault(); // the press is used up: it does not also leave fullscreen
+      setUi(characterId, { pendingPromotion: null });
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

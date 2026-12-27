@@ -16,6 +16,10 @@ State is `useUiStore.gameFullscreen`, and the rule for any NEW game surface is:
   hidden after the game is gone;
 - games hosted in the chat screen's game area get it for free through
   `GameSurface`; a full-page game route (Draw!) mounts `GameChromeRow` itself;
+- Escape leaves it (T829, `lib/escapeFullscreen.ts`, wired in `GameChromeRow`),
+  unless a dialog is open or a handler used the press. **A surface that gives
+  Escape a meaning of its own must call `preventDefault()`** (a held ship, the
+  chess promotion picker), or the same press also leaves fullscreen;
 - a full-page game route hides the chat by virtue of being a route, so it
   keeps the IconRail by DEFAULT and only drops it in fullscreen. Do not add the
   route to `railHidden` — that is for onboarding-style ritual surfaces.
