@@ -2,8 +2,9 @@ import pkg from 'mineflayer-pathfinder'
 import { Vec3 } from 'vec3'
 import { sessionActionStats } from '../../../brain/actionStats.js'
 import { climbOut, escapeUp, pitInfo, MIN_PIT_DEPTH } from './climbOut.js'
-import { goTo, protectBuiltBlocks, avoidPortals } from './pathfind.js'
+import { goTo, protectBuiltBlocks, avoidPortals, workSparingly } from './pathfind.js'
 import { passDoors } from './doors.js'
+import { swimToShore, inDeepWater, targetInWater } from './swimOut.js'
 import { PORTAL_BLOCKS, portalAt, classifyLoss, nextStep, DEATH_RECENT_MS, PORTAL_WALK_MS, PORTAL_WAIT_MS, LAST_SEEN_WALK_MS } from './ownerTrail.js'
 const { pathfinder, Movements, goals } = pkg
 
@@ -19,6 +20,8 @@ export function followMovements(bot) {
   m.allowSprinting = false
   // 261016: the trail tunnels after the player, but not through a build.
   protectBuiltBlocks(bot, m)
+  // 261227: and changes few blocks on the way, fewest around a build.
+  workSparingly(bot, m)
   // 261212: trailing past a portal must not carry her through it.
   avoidPortals(bot, m)
   // 261212: and it goes through doors and gates after the player (doors.js).
@@ -73,9 +76,58 @@ let _climbFailedAt = 0
 // 261019: startFollow({keepMovements}) left another walk's movements in place.
 let _movementsOwed = false
 
+// 261227 (T840): the trail's own swim out of deep water, the one goTo has
+// (swimOut.js). The pathfinder has no move up through water, so a trail that
+// ended up in a lake or a river stayed there for minutes while the player
+// stood on the bank. Only once the trail stopped getting closer: swimming
+// along behind the player at the surface works, and is left alone.
+let _swim = null // null | AbortController of the swim in progress
+let _wet = null // null | { best, at }: nearest she has been to the player in this water, and when
+const WET_CLOSER_M = 0.5
+const WET_STALL_MS = 2000
+// After a swim that got her nowhere (no bank in reach, stuck).
+const SWIM_RETRY_MS = 15000
+let _swimFailedAt = 0
+// A swim that got her ashore and left her stuck in the same water again did
+// not help either: the same pause, and then another bank. Without that she
+// swam to the same bank and fell back in, over and over.
+const SAME_WATER_M = 8
+const BANK_FORGET_MS = 60000
+let _swam = null // null | { from, landing, at }: the last swim that ended on a bank
+let _spentBanks = [] // landings in this water that did not get her to the player
+
+function cancelSwim() {
+  if (_swim) { try { _swim.abort() } catch {} }
+  _swim = null
+  _wet = null
+}
+
+/** Stop the trail's hand-steered step: the climb or the swim in progress. */
 function cancelClimb() {
   if (_climb) { try { _climb.abort() } catch {} }
   _climb = null
+  cancelSwim()
+}
+
+const samePlace = (bot, pos) => bot.entity.position.distanceTo(pos) <= SAME_WATER_M
+
+/** The player is in the water too, or sits in a boat on it. */
+const playerAfloat = (bot, ent) => targetInWater(bot, ent.position) ||
+  (ent.vehicle != null && targetInWater(bot, ent.position.offset(0, -1, 0)))
+
+/** A dig that is not the trail's own. */
+const otherWork = (bot) => !!bot.targetDigBlock && !bot.pathfinder?.isMining?.()
+
+/** The trail (not another walk) has her in deep water and gets no closer. */
+function stalledInWater(bot, ent) {
+  const goal = bot.pathfinder?.goal
+  const trails = goal instanceof goals.GoalFollow && goal.entity === ent
+  if (!trails || otherWork(bot) || !inDeepWater(bot) || playerAfloat(bot, ent)) { _wet = null; return false }
+  const dist = bot.entity.position.distanceTo(ent.position)
+  const now = Date.now()
+  if (!_wet || dist < _wet.best - WET_CLOSER_M) { _wet = { best: dist, at: now }; return false }
+  if (_swam && (now - _swam.at > BANK_FORGET_MS || !samePlace(bot, _swam.from))) { _swam = null; _spentBanks = [] }
+  return now - _wet.at >= WET_STALL_MS && now - Math.max(_swimFailedAt, _swam?.at ?? 0) >= SWIM_RETRY_MS
 }
 
 // 261212 (MC mechanics sweep): a followed player who left her view (portal,
@@ -411,6 +463,9 @@ export function setFollowTarget(t) {
   _lastProgressAt = Date.now()
   cancelClimb()
   _climbFailedAt = 0
+  _swimFailedAt = 0
+  _swam = null
+  _spentBanks = []
   // 261212 review: the same player again (they walked into a portal and
   // said "follow me", the model called follow(them)) keeps what she knows
   // about how they left and the catch-up already on its way. Rebuilding it
@@ -521,6 +576,8 @@ export function startFollow(bot, config, { keepMovements = false, logger = null 
     const ent = resolveTargetEntity()
     const me = bot?.entity
     if (!me) return // self not loaded
+    // The swim ashore is for the player she sees, and a retreat has the body.
+    if (_swim && (!ent || _stepOut || bot._seiReflexActive || bot._seiSurvivalActive || bot._seiCriticalRetreat)) cancelSwim()
     if (!ent) {
       // 261212: the followed player is out of view: catch up (ownerTrail.js).
       if (_target.kind === 'player') {
@@ -557,11 +614,41 @@ export function startFollow(bot, config, { keepMovements = false, logger = null 
     // stagger is meant to let play out. The window is ~350ms; the next tick resumes.
     const staggering = bot._seiStaggerUntil != null && Date.now() < bot._seiStaggerUntil
     const holding = bot._seiHoldPosition > 0
-    const yielding = bot._seiReflexActive || bot._seiSurvivalActive || bot._seiCriticalRetreat || holding || staggering
+    // 261227: a swim to a drop (pickup, dig) steers by hand: no trail against it.
+    const swimming = bot._seiSwim != null && !_swim
+    const yielding = bot._seiReflexActive || bot._seiSurvivalActive || bot._seiCriticalRetreat || holding || staggering || swimming
+    if (yielding) _wet = null
     if (_climb) {
       // A reflex or survival takeover owns the body: drop the climb, the
       // next tick starts a fresh one if she is still in the hole.
       if (yielding) cancelClimb()
+      return
+    }
+    if (_swim) {
+      // A walk or a dig that started meanwhile has the body.
+      if (yielding || bot.pathfinder.goal || otherWork(bot)) cancelClimb()
+      return
+    }
+    if (!yielding && stalledInWater(bot, ent)) {
+      const ctl = new AbortController()
+      _swim = ctl
+      const from = me.position.clone()
+      if (_swam?.landing) _spentBanks = [..._spentBanks, _swam.landing]
+      try { bot.pathfinder.setGoal(null) } catch {}
+      swimToShore(bot, ent.position, { signal: ctl.signal, avoid: _spentBanks })
+        .then((r) => {
+          if (_swim !== ctl) return
+          if (r?.status === 'ashore') _swam = { from, landing: r.landing ?? null, at: Date.now() }
+          else if (r?.status !== 'aborted') _swimFailedAt = Date.now()
+        })
+        .catch(() => { _swimFailedAt = Date.now() })
+        .finally(() => {
+          if (_swim !== ctl) return
+          _swim = null
+          _wet = null
+          _lastProgressAt = Date.now()
+          _stuck = null
+        })
       return
     }
     // 261015: in a 1x1 shaft with the target above the rim, climb out first.
@@ -600,7 +687,14 @@ export function startFollow(bot, config, { keepMovements = false, logger = null 
         return
       }
     }
-    if (!bot.pathfinder.isMoving() && !yielding) {
+    // 261227 (T840): a plan spread over several ticks has no path yet while no
+    // spot nearer to the player has turned up. Installing the goal again threw
+    // that plan away every second, so a long one (up onto a platform) never
+    // finished. A plan for another entity is stale: replace it.
+    const planned = bot.pathfinder.goal
+    const planning = bot.pathfinder.isPlanning?.() === true &&
+      !(planned instanceof goals.GoalFollow && planned.entity !== ent)
+    if (!bot.pathfinder.isMoving() && !planning && !yielding) {
       if (_movementsOwed) {
         _movementsOwed = false
         try { bot.pathfinder.setMovements(followMovements(bot)) } catch {}
