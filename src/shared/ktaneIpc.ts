@@ -34,8 +34,5 @@ export interface KtaneState {
 /** ktaneStart rejects with this while a screen share runs (261227). */
 export const KTANE_ERR_SHARING = 'KTANE_SCREEN_SHARED';
 
-/** What opened the session (analytics shape only). */
-export type KtaneStartSource = 'picker' | 'panel';
-
 /** Why a session ended (analytics shape only). */
-export type KtaneEndReason = 'user_end' | 'idle' | 'app_quit' | 'account_switch' | 'replaced';
+export type KtaneEndReason = 'user_end' | 'idle' | 'app_quit' | 'account_switch' | 'replaced' | 'persona_flagged';

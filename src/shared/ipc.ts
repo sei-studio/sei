@@ -54,8 +54,8 @@ import type { TtsProvider } from './ttsEngine';
 import type { DeviceVoiceStatus, DeviceVoiceTrigger } from './deviceVoice';
 export type { ErrorClass } from './errorClasses';
 import type { ChessGameState, ChessDownloadProgress, ChessReplayData } from './chessIpc';
-import type { KtaneStartSource, KtaneState } from './ktaneIpc';
-export type { KtaneEndReason, KtaneStartSource, KtaneState } from './ktaneIpc';
+import type { KtaneState } from './ktaneIpc';
+export type { KtaneEndReason, KtaneState } from './ktaneIpc';
 export type { ChessGameState, ChessDownloadProgress, ChessReplayData } from './chessIpc';
 import type {
   DrawAiStroke,
@@ -2926,7 +2926,7 @@ export interface RendererApi {
   /** The panel opened (funnel event); returns the live session, if any. */
   ktaneOpen(characterId: string): Promise<KtaneState | null>;
   /** Start expert mode for this character (no-op when already on). */
-  ktaneStart(characterId: string, source: KtaneStartSource, onCall: boolean): Promise<KtaneState>;
+  ktaneStart(characterId: string, onCall: boolean): Promise<KtaneState>;
   /** The player started another bomb: clears the companion's notes. */
   ktaneNewBomb(characterId: string): Promise<KtaneState | null>;
   /** End expert mode (play row + ktane_session_ended). */

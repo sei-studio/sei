@@ -37,6 +37,7 @@ vi.mock('../chat/chatStore', () => ({
 }));
 
 import {
+  KTANE_HANGUP_IDLE_MS,
   KTANE_IDLE_MS,
   __resetKtaneForTests,
   applyKtaneNotes,
@@ -52,6 +53,7 @@ import {
   ktaneToolFor,
   ktaneTurnNote,
   newKtaneBomb,
+  noteKtaneCallEnded,
   noteKtaneTurn,
   startKtaneSession,
 } from './ktaneService';
@@ -91,6 +93,13 @@ describe('ktane contract', () => {
     expect(items).toMatchObject({ type: 'object', required: ['label', 'lit'], properties: { lit: { type: 'boolean' } } });
   });
 
+  it('fits typed play too, and says what to do about a note that got lost', () => {
+    expect(KTANE_CONTRACT).not.toContain('This is a voice call');
+    expect(KTANE_CONTRACT).toContain('On a call each reply is a spoken line');
+    expect(KTANE_CONTRACT).toContain('in chat it is a short message');
+    expect(KTANE_CONTRACT).toContain('missing something the player already told you');
+  });
+
   it('says a lone "you" can be an answer or noise', () => {
     expect(KTANE_CONTRACT).toContain('If you just asked for a word and get only "you", take it as the word.');
   });
@@ -107,7 +116,7 @@ describe('ktane session', () => {
   });
 
   it('a session adds the manual, the tool, the note, and thinking', async () => {
-    await startKtaneSession('sui', 'panel', { onCall: true });
+    await startKtaneSession('sui', { onCall: true });
     expect(ktaneStableFor('sui')).toContain('# BOMB DEFUSAL SESSION');
     expect(ktaneStableFor('sui')).toContain('# BOMB DEFUSAL MANUAL');
     expect(ktaneToolFor('sui')?.name).toBe('bomb_notes');
@@ -122,13 +131,13 @@ describe('ktane session', () => {
     expect(ktaneLlmOptions('lyra', CLAUDE)).toBeNull();
     expect(ktaneToolFor('lyra')).toBeNull();
     await flush();
-    expect(events('ktane_session_started')).toEqual([{ character_id: 'sui', source: 'panel', on_call: true }]);
+    expect(events('ktane_session_started')).toEqual([{ character_id: 'sui', on_call: true }]);
     expect(pushed.at(-1)?.active).toBe(true);
   });
 
   it('tells the panel when the model answers without thinking, and follows a model switch (261227)', async () => {
     initKtaneService({ pushState: (s) => pushed.push(s), pushChatMessage: () => {}, activeModel: async () => ({ kind: 'ollama', model: 'llama3.1' }) });
-    expect((await startKtaneSession('sui', 'panel')).modelThinks).toBe(false);
+    expect((await startKtaneSession('sui')).modelThinks).toBe(false);
     pushed.length = 0;
     ktaneLlmOptions('sui', { kind: 'ollama', model: 'llama3.1' });
     expect(pushed).toHaveLength(0);
@@ -138,23 +147,23 @@ describe('ktane session', () => {
 
   it('starts even when the model cannot be read', async () => {
     initKtaneService({ pushState: () => {}, pushChatMessage: () => {}, activeModel: async () => { throw new Error('no config'); } });
-    expect((await startKtaneSession('sui', 'panel')).modelThinks).toBe(true);
+    expect((await startKtaneSession('sui')).modelThinks).toBe(true);
   });
 
   it('does not start while the screen is shared, and says it is on while it runs (261227)', async () => {
     let sharing = true;
     initKtaneService({ pushState: (s) => pushed.push(s), pushChatMessage: () => {}, isSharing: () => sharing });
-    await expect(startKtaneSession('sui', 'panel')).rejects.toThrow(KTANE_ERR_SHARING);
+    await expect(startKtaneSession('sui')).rejects.toThrow(KTANE_ERR_SHARING);
     expect(isAnyKtaneLive()).toBe(false);
     sharing = false;
-    await startKtaneSession('sui', 'panel');
+    await startKtaneSession('sui');
     expect(isAnyKtaneLive()).toBe(true);
   });
 
   it('a second start returns the live session', async () => {
-    const a = await startKtaneSession('sui', 'panel');
+    const a = await startKtaneSession('sui');
     applyKtaneNotes('sui', { serial: 'AB1CD2' });
-    const b = await startKtaneSession('sui', 'picker');
+    const b = await startKtaneSession('sui');
     expect(b.startedAt).toBe(a.startedAt);
     expect(b.sheet.serial).toBe('AB1CD2');
     await flush();
@@ -162,7 +171,7 @@ describe('ktane session', () => {
   });
 
   it('notes update the sheet and the totals, and a finished bomb is captured', async () => {
-    await startKtaneSession('sui', 'panel');
+    await startKtaneSession('sui');
     applyKtaneNotes('sui', { serial: 'AB1CD2', module: 'wires' });
     applyKtaneNotes('sui', { solved: true, strikes: 1 });
     applyKtaneNotesFromContent('sui', [
@@ -187,7 +196,7 @@ describe('ktane session', () => {
   });
 
   it('a bomb that is over: one outcome event, a clean next bomb, and the counts follow (261227)', async () => {
-    await startKtaneSession('sui', 'panel');
+    await startKtaneSession('sui');
     applyKtaneNotes('sui', { serial: 'AB3CD4', strikes: 2 });
     applyKtaneNotes('sui', { bomb: 'exploded' });
     applyKtaneNotes('sui', { bomb: 'exploded' });
@@ -208,7 +217,7 @@ describe('ktane session', () => {
   });
 
   it('correcting the outcome moves the count and sends no second event', async () => {
-    await startKtaneSession('sui', 'panel');
+    await startKtaneSession('sui');
     applyKtaneNotes('sui', { serial: 'AB3CD4', bomb: 'defused' });
     applyKtaneNotes('sui', { bomb: 'exploded' });
     expect(getKtaneState('sui')!.totals).toMatchObject({ bombs: 1, defused: 0, exploded: 1 });
@@ -217,7 +226,7 @@ describe('ktane session', () => {
   });
 
   it('the end event carries duration and shape only; a played session writes one play row', async () => {
-    await startKtaneSession('sui', 'picker');
+    await startKtaneSession('sui');
     applyKtaneNotes('sui', { serial: 'AB1CD2' });
     noteKtaneTurn('sui', { voice: true, firstLineMs: 1800, thinking: true });
     noteKtaneTurn('sui', { voice: true, firstLineMs: 2600, thinking: true });
@@ -234,7 +243,6 @@ describe('ktane session', () => {
     expect(ended).toMatchObject({
       character_id: 'sui',
       reason: 'user_end',
-      source: 'picker',
       bombs: 1,
       turns: 4,
       voice_turns: 3,
@@ -264,7 +272,7 @@ describe('ktane session', () => {
   }, 60_000);
 
   it('a session with no turns writes no play row', async () => {
-    await startKtaneSession('sui', 'panel');
+    await startKtaneSession('sui');
     await endKtaneSession('sui', 'user_end');
     await flush();
     expect(events('ktane_session_ended')).toHaveLength(1);
@@ -273,7 +281,7 @@ describe('ktane session', () => {
 
   it('ends itself after the idle window, timed to the last turn', async () => {
     vi.useFakeTimers();
-    await startKtaneSession('sui', 'panel');
+    await startKtaneSession('sui');
     vi.advanceTimersByTime(60_000);
     noteKtaneTurn('sui', { voice: true, firstLineMs: 2000, thinking: true });
     vi.advanceTimersByTime(KTANE_IDLE_MS - 1);
@@ -287,9 +295,33 @@ describe('ktane session', () => {
   });
 });
 
+describe('after the call hangs up (261227)', () => {
+  it('ends much sooner than an open panel, unless they call again', async () => {
+    vi.useFakeTimers();
+    await startKtaneSession('sui');
+    noteKtaneTurn('sui', { voice: true, firstLineMs: 2000, thinking: true });
+    noteKtaneCallEnded('sui');
+    vi.advanceTimersByTime(KTANE_HANGUP_IDLE_MS - 1);
+    expect(isKtaneActive('sui')).toBe(true);
+    // Typed chat afterwards does not bring the long window back; a new call does.
+    noteKtaneTurn('sui', { voice: false, firstLineMs: 2000, thinking: true });
+    vi.advanceTimersByTime(KTANE_HANGUP_IDLE_MS - 1);
+    noteKtaneTurn('sui', { voice: true, firstLineMs: 2000, thinking: true });
+    vi.advanceTimersByTime(KTANE_IDLE_MS - 1);
+    expect(isKtaneActive('sui')).toBe(true);
+    noteKtaneCallEnded('sui');
+    vi.advanceTimersByTime(KTANE_HANGUP_IDLE_MS);
+    expect(isKtaneActive('sui')).toBe(false);
+  });
+
+  it('a hang-up without a session does nothing', () => {
+    expect(() => noteKtaneCallEnded('sui')).not.toThrow();
+  });
+});
+
 describe('a group call (261227)', () => {
   it('a companion on the call with the expert is told who has the manual; nobody else is', async () => {
-    await startKtaneSession('sui', 'panel'); // getCharacter names everyone Sui here
+    await startKtaneSession('sui'); // getCharacter names everyone Sui here
     const note = ktaneTurnNote('marv', ['Sui']);
     expect(note).toContain('Sui has the bomb manual and you do not');
     expect(note).not.toContain('[your bomb notes');
@@ -306,8 +338,8 @@ describe('a group call (261227)', () => {
   });
 
   it('starting with someone else ends the first session: one bomb, one expert', async () => {
-    await startKtaneSession('sui', 'panel');
-    await startKtaneSession('lyra', 'panel');
+    await startKtaneSession('sui');
+    await startKtaneSession('lyra');
     expect(isKtaneActive('sui')).toBe(false);
     expect(isKtaneActive('lyra')).toBe(true);
     await flush();
@@ -317,7 +349,7 @@ describe('a group call (261227)', () => {
 
 describe('ktane across an account switch', () => {
   it('endAllKtane ends every session with the reason and tracks the rows', async () => {
-    await startKtaneSession('sui', 'panel');
+    await startKtaneSession('sui');
     noteKtaneTurn('sui', { voice: true, firstLineMs: 1000, thinking: true });
     const ending = endAllKtane('account_switch');
     expect(pendingScopedWrites()).toBe(1);
@@ -329,14 +361,14 @@ describe('ktane across an account switch', () => {
 
   it('refuses a start while a switch runs, and unwinds one that straddles it', async () => {
     const release = beginScopeSwitch();
-    await expect(startKtaneSession('sui', 'panel')).rejects.toMatchObject({ code: ACCOUNT_SWITCHING });
+    await expect(startKtaneSession('sui')).rejects.toMatchObject({ code: ACCOUNT_SWITCHING });
     release();
 
     let late: (() => void) | null = null;
     h.onGetCharacter = () => {
       late = beginScopeSwitch();
     };
-    await expect(startKtaneSession('sui', 'panel')).rejects.toMatchObject({ code: ACCOUNT_SWITCHING });
+    await expect(startKtaneSession('sui')).rejects.toMatchObject({ code: ACCOUNT_SWITCHING });
     (late as (() => void) | null)?.();
     expect(isKtaneActive('sui')).toBe(false);
   });

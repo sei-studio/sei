@@ -73,7 +73,7 @@ export function KtanePanelView({ characterId, name, session, starting, error, on
   const t = useT();
 
   const begin = async (withCall: boolean): Promise<void> => {
-    const ok = await useKtaneStore.getState().start(characterId, 'panel', onCall);
+    const ok = await useKtaneStore.getState().start(characterId, onCall);
     if (ok && withCall && !onCall) startOrOpenCall(characterId);
   };
 
@@ -151,6 +151,9 @@ export function KtanePanelView({ characterId, name, session, starting, error, on
   );
 }
 
+/** The manual's module ids as words ("whos_on_first"). */
+const moduleWords = (id: string): string => id.replace(/_/g, ' ');
+
 function NotesGrid({ sheet }: { sheet: KtaneSheet }): React.ReactElement {
   const t = useT();
   const unknown = t('not asked yet');
@@ -168,8 +171,8 @@ function NotesGrid({ sheet }: { sheet: KtaneSheet }): React.ReactElement {
     ],
     [t('Ports'), sheet.ports === null ? unknown : sheet.ports.length ? sheet.ports.join(', ') : none],
     [t('Strikes'), String(sheet.strikes)],
-    [t('Working on'), sheet.module ?? none],
-    [t('Solved'), sheet.solved.length ? sheet.solved.join(', ') : none],
+    [t('Working on'), sheet.module ? moduleWords(sheet.module) : none],
+    [t('Solved'), sheet.solved.length ? sheet.solved.map(moduleWords).join(', ') : none],
   ];
   return (
     <dl className={styles.grid}>

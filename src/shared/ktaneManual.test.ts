@@ -135,6 +135,7 @@ describe('renderKtaneManual', () => {
     }
     // 261227: a spoken "oh" is a zero (the letters O and Y are not in the unmodified game).
     expect(m).toContain('never uses the letters O and Y, so a spoken "oh" is the digit zero');
+    expect(m).toContain('has to be in that position when the timer on it reaches zero');
     expect(m.length).toBeLessThan(24_000);
     expect(m).not.toContain('—');
   });

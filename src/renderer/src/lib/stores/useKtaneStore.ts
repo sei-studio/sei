@@ -7,14 +7,14 @@
  * Contract: src/shared/ktaneIpc.ts.
  */
 import { create } from 'zustand';
-import { KTANE_ERR_SHARING, type KtaneStartSource, type KtaneState } from '@shared/ktaneIpc';
+import { KTANE_ERR_SHARING, type KtaneState } from '@shared/ktaneIpc';
 import { userFacingError } from '../errors';
 import { t } from '../i18n';
 
 /** Narrow view of the ktane members on window.sei (an older preload lacks them). */
 interface KtaneApi {
   ktaneOpen(characterId: string): Promise<KtaneState | null>;
-  ktaneStart(characterId: string, source: KtaneStartSource, onCall: boolean): Promise<KtaneState>;
+  ktaneStart(characterId: string, onCall: boolean): Promise<KtaneState>;
   ktaneNewBomb(characterId: string): Promise<KtaneState | null>;
   ktaneEnd(characterId: string): Promise<void>;
   onKtaneState(cb: (s: KtaneState) => void): () => void;
@@ -33,7 +33,7 @@ export interface KtaneStoreState {
   error: Record<string, string | null>;
 
   openPanel: (characterId: string) => Promise<void>;
-  start: (characterId: string, source: KtaneStartSource, onCall: boolean) => Promise<boolean>;
+  start: (characterId: string, onCall: boolean) => Promise<boolean>;
   newBomb: (characterId: string) => Promise<void>;
   /** End the session (if any) and close the panel. */
   end: (characterId: string) => Promise<void>;
@@ -89,12 +89,12 @@ export const useKtaneStore = create<KtaneStoreState>((set, get) => {
       }
     },
 
-    start: async (characterId, source, onCall) => {
+    start: async (characterId, onCall) => {
       const api = ktaneApi();
       if (!api.ktaneStart || get().starting[characterId]) return false;
       set((s) => ({ starting: { ...s.starting, [characterId]: true } }));
       try {
-        applyState(await api.ktaneStart(characterId, source, onCall));
+        applyState(await api.ktaneStart(characterId, onCall));
         set((s) => ({ error: { ...s.error, [characterId]: null } }));
         return true;
       } catch (err) {

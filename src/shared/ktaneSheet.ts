@@ -303,19 +303,11 @@ export function renderSheetNote(s: KtaneSheet): string {
       `The next bomb has its own serial number, batteries, indicators and ports, and starts with no strikes, so ask for them again.`
     );
   }
-  const serial = s.serial
-    ? `${s.serial} (last digit ${lastDigit(s.serial) ?? '?'}, ${/[AEIOU]/.test(s.serial) ? 'has a vowel' : 'no vowel'})`
-    : 'not asked yet';
   const lines = [
-    `[your bomb notes, bomb ${s.bomb}] serial: ${serial}. batteries: ${yesNoUnknown(s.batteries, String)}. ` +
+    `[your bomb notes, bomb ${s.bomb}] serial: ${s.serial ?? 'not asked yet'}. batteries: ${yesNoUnknown(s.batteries, String)}. ` +
       `indicators: ${yesNoUnknown(s.indicators, (l) => (l.length ? l.map((i) => (i.lit === null ? `${i.label} (lit or unlit not known)` : `${i.lit ? 'lit' : 'unlit'} ${i.label}`)).join(', ') : 'none'))}. ` +
       `ports: ${yesNoUnknown(s.ports, (p) => (p.length ? p.join(', ') : 'none'))}. strikes: ${s.strikes}.`,
     `working on: ${s.module ?? 'nothing yet'}${s.memo ? `. your notes: ${s.memo}` : ''}. solved: ${s.solved.length ? s.solved.join(', ') : 'none'}.`,
   ];
   return lines.join('\n');
-}
-
-export function lastDigit(serial: string): number | null {
-  const d = serial.match(/\d(?=\D*$)/);
-  return d ? Number(d[0]) : null;
 }

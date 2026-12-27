@@ -113,13 +113,13 @@ describe('a repeated step in her reply (261227)', () => {
   const SIMON = 'Hit the red one. Hit the blue one. Hit the red one.';
 
   it('is spoken every time during a bomb, streamed on a call', async () => {
-    await startKtaneSession(CHAR, 'panel', { onCall: true });
+    await startKtaneSession(CHAR, { onCall: true });
     streamSpy.mockReturnValueOnce(streamed(SIMON));
     expect(await spoken()).toEqual(['Hit the red one.', 'Hit the blue one.', 'Hit the red one.']);
   });
 
   it('is kept in a typed reply and in the turns that do not stream', async () => {
-    await startKtaneSession(CHAR, 'panel');
+    await startKtaneSession(CHAR);
     createSpy.mockResolvedValue({ content: [{ type: 'text', text: SIMON }] });
     const typed = await sendChatMessage({ characterId: CHAR, text: 'red, blue, red' }, deps());
     expect(typed.replies.map((m) => m.text).join(' ').match(/red one/g)).toHaveLength(2);
@@ -129,7 +129,7 @@ describe('a repeated step in her reply (261227)', () => {
   });
 
   it('a second model call that says the same line again is heard once', async () => {
-    await startKtaneSession(CHAR, 'panel', { onCall: true });
+    await startKtaneSession(CHAR, { onCall: true });
     const look = { type: 'tool_use', id: 'tu_s', name: 'search', input: { query: 'ktane' } };
     streamSpy.mockReturnValueOnce(streamed('Cut the third wire.', [look], 'tool_use'));
     streamSpy.mockReturnValueOnce(streamed('Cut the third wire. Tell me when it is done.'));
@@ -147,7 +147,7 @@ describe('a group call with a bomb on (261227)', () => {
   afterEach(() => setCallActive(MARV, false));
 
   it('the companion without the manual is told so on every call turn and gets no tool; idle chatter waits', async () => {
-    await startKtaneSession(CHAR, 'panel', { onCall: true }); // Sui
+    await startKtaneSession(CHAR, { onCall: true }); // Sui
     getCharacterSpy.mockImplementation(async (id: string) => ({ id, name: id === MARV ? 'Marv' : 'Sui', persona: { source: 's', expanded: 'P' }, metadata: {} }));
     setCallActive(CHAR, true);
     setCallActive(MARV, true);
@@ -171,7 +171,7 @@ describe('a turn that thought and said nothing (261227)', () => {
   const EMPTY = { stop_reason: 'max_tokens', content: [{ type: 'thinking', thinking: 'the maze...', signature: 's' }] };
 
   it('is asked once more without thinking, typed and on a call', async () => {
-    await startKtaneSession(CHAR, 'panel');
+    await startKtaneSession(CHAR);
     createSpy.mockResolvedValueOnce(EMPTY).mockResolvedValueOnce({ content: [{ type: 'text', text: 'go up, then right' }] });
     const r = await sendChatMessage({ characterId: CHAR, text: 'circle at 1 2' }, deps());
     expect(r.replies.map((m) => m.text).join(' ')).toContain('go up, then right');
@@ -183,7 +183,7 @@ describe('a turn that thought and said nothing (261227)', () => {
   });
 
   it('only once, and a chosen silence is left alone', async () => {
-    await startKtaneSession(CHAR, 'panel');
+    await startKtaneSession(CHAR);
     streamSpy.mockImplementation(() => ({ ...streamed(''), finalMessage: async () => EMPTY }));
     expect(await spoken()).toEqual([]);
     expect(streamSpy).toHaveBeenCalledTimes(2);
@@ -211,7 +211,7 @@ describe('KTANE expert mode on her turns', () => {
   });
 
   it('a session adds the manual, the notes and thinking; the tool rides last on every turn kind', async () => {
-    await startKtaneSession(CHAR, 'panel', { onCall: true });
+    await startKtaneSession(CHAR, { onCall: true });
     setCallActive(CHAR, true);
     createSpy.mockResolvedValue({ content: [{ type: 'text', text: 'what is the serial number?' }] });
 
@@ -231,7 +231,7 @@ describe('KTANE expert mode on her turns', () => {
   });
 
   it('idle chatter is skipped while a bomb is on', async () => {
-    await startKtaneSession(CHAR, 'panel', { onCall: true });
+    await startKtaneSession(CHAR, { onCall: true });
     setCallActive(CHAR, true);
     const res = await sendVoiceIdleTurn(CHAR, 30, []);
     expect(res.messages).toEqual([]);
@@ -239,7 +239,7 @@ describe('KTANE expert mode on her turns', () => {
   });
 
   it('a line plus notes ends the turn in one call and fills her notes', async () => {
-    await startKtaneSession(CHAR, 'panel');
+    await startKtaneSession(CHAR);
     createSpy.mockResolvedValueOnce({
       stop_reason: 'tool_use',
       content: [
@@ -255,7 +255,7 @@ describe('KTANE expert mode on her turns', () => {
   });
 
   it('notes with no line get one more hop for the line', async () => {
-    await startKtaneSession(CHAR, 'panel');
+    await startKtaneSession(CHAR);
     createSpy.mockResolvedValueOnce({
       stop_reason: 'tool_use',
       content: [{ type: 'tool_use', id: 'tu_n', name: 'bomb_notes', input: { module: 'wires', memo: '4 wires' } }],

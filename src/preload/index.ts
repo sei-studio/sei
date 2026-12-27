@@ -227,7 +227,7 @@ const api: RendererApi = {
     ipcRenderer.invoke(IpcChannel.draw.saveGallery, { characterId, pngDataUrl }),
   drawEnd: (characterId) => ipcRenderer.invoke(IpcChannel.draw.end, characterId),
   ktaneOpen: (characterId) => ipcRenderer.invoke(IpcChannel.ktane.open, characterId),
-  ktaneStart: (characterId, source, onCall) => ipcRenderer.invoke(IpcChannel.ktane.start, { characterId, source, onCall }),
+  ktaneStart: (characterId, onCall) => ipcRenderer.invoke(IpcChannel.ktane.start, { characterId, onCall }),
   ktaneNewBomb: (characterId) => ipcRenderer.invoke(IpcChannel.ktane.newBomb, characterId),
   ktaneEnd: (characterId) => ipcRenderer.invoke(IpcChannel.ktane.end, characterId),
   ktaneGetState: (characterId) => ipcRenderer.invoke(IpcChannel.ktane.getState, characterId),

@@ -4,7 +4,7 @@
  * the module/new-bomb resets, and the note read back to it every turn.
  */
 import { describe, expect, it } from 'vitest';
-import { applyBombNotes, emptySheet, lastDigit, renderSheetNote, type KtaneSheet } from './ktaneSheet';
+import { applyBombNotes, emptySheet, renderSheetNote, type KtaneSheet } from './ktaneSheet';
 
 describe('applyBombNotes', () => {
   it('records edgework and reports which fields changed', () => {
@@ -210,15 +210,11 @@ describe('renderSheetNote', () => {
     }).sheet;
     const note = renderSheetNote(s);
     expect(note).toContain('[your bomb notes, bomb 1]');
-    expect(note).toContain('AL5QF2 (last digit 2, has a vowel)');
+    // 261227: she reads the vowel and the last digit off it herself.
+    expect(note).toContain('serial: AL5QF2. batteries: 1.');
+    expect(note).not.toMatch(/vowel|last digit/);
     expect(note).toContain('lit FRK');
     expect(note).toContain('working on: button. your notes: blue abort');
     expect(note).toContain('ports: not asked yet');
-  });
-
-  it('lastDigit takes the last digit anywhere in the serial', () => {
-    expect(lastDigit('AL5QF2')).toBe(2);
-    expect(lastDigit('7BCDEF')).toBe(7);
-    expect(lastDigit('ABCDEF')).toBeNull();
   });
 });

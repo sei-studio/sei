@@ -28,7 +28,7 @@ import { playSummaryText } from '../chat/playSummary';
 import { accountSwitchingError, beginSessionStart, trackScopedWrite } from '../profile/scopeBarrier';
 import { loadAnalytics } from '../lazyAnalytics';
 import { applyBombNotes, emptySheet, nextBomb, type BombNotesInput, type KtaneSheet, type KtaneSessionTotals } from '../../shared/ktaneSheet';
-import { KTANE_ERR_SHARING, type KtaneEndReason, type KtaneStartSource, type KtaneState } from '../../shared/ktaneIpc';
+import { KTANE_ERR_SHARING, type KtaneEndReason, type KtaneState } from '../../shared/ktaneIpc';
 import { setKtaneLive } from './ktaneLive';
 import { ktaneCallShape, type KtaneCallShape } from './ktaneModel';
 import type { ChatMessage } from '../../shared/ipc';
@@ -49,6 +49,11 @@ export const KTANE_GAME_NAME = 'Keep Talking and Nobody Explodes';
  * a panel left open overnight is not an eight-hour bomb.
  */
 export const KTANE_IDLE_MS = 20 * 60_000;
+/**
+ * The same after a hang-up (261227). A bomb played on a call is over with the
+ * call, and until the session ends every chat turn carries the manual and thinks.
+ */
+export const KTANE_HANGUP_IDLE_MS = 3 * 60_000;
 
 export interface KtaneDeps {
   pushState: (state: KtaneState) => void;
@@ -71,7 +76,8 @@ interface Session {
   /** When the current bomb started (for ktane_bomb_ended). */
   bombStartedAt: number;
   totals: KtaneSessionTotals;
-  source: KtaneStartSource;
+  /** The call this was played on hung up and nobody has called again. */
+  hungUp: boolean;
   turns: number;
   voiceTurns: number;
   failedTurns: number;
@@ -120,7 +126,7 @@ function capture(event: string, props: Record<string, unknown>): void {
 
 function armIdle(s: Session): void {
   if (s.idleTimer) clearTimeout(s.idleTimer);
-  s.idleTimer = setTimeout(() => void endKtaneSession(s.characterId, 'idle'), KTANE_IDLE_MS);
+  s.idleTimer = setTimeout(() => void endKtaneSession(s.characterId, 'idle'), s.hungUp ? KTANE_HANGUP_IDLE_MS : KTANE_IDLE_MS);
   (s.idleTimer as { unref?: () => void }).unref?.();
 }
 
@@ -239,7 +245,10 @@ export function noteKtaneTurn(
   const s = sessions.get(characterId);
   if (!s) return;
   s.turns += 1;
-  if (t.voice) s.voiceTurns += 1;
+  if (t.voice) {
+    s.voiceTurns += 1;
+    s.hungUp = false;
+  }
   if (t.thinking) s.thinkingTurns += 1;
   s.lastActivityAt = Date.now();
   armIdle(s);
@@ -257,6 +266,14 @@ export function noteKtaneTurn(
   }
 }
 
+/** The call with this companion ended (ipc.ts, voice:call-state). */
+export function noteKtaneCallEnded(characterId: string): void {
+  const s = sessions.get(characterId);
+  if (!s) return;
+  s.hungUp = true;
+  armIdle(s);
+}
+
 // ── Lifecycle ───────────────────────────────────────────────────────────────
 
 /** The panel was opened (funnel step before a start). */
@@ -264,7 +281,7 @@ export function noteKtanePanelOpened(characterId: string): void {
   capture('ktane_panel_opened', { character_id: characterId, live: sessions.has(characterId) });
 }
 
-export async function startKtaneSession(characterId: string, source: KtaneStartSource, opts: { onCall?: boolean } = {}): Promise<KtaneState> {
+export async function startKtaneSession(characterId: string, opts: { onCall?: boolean } = {}): Promise<KtaneState> {
   const existing = sessions.get(characterId);
   if (existing) return stateOf(existing);
   // 260926: no session may start across an account switch (scopeBarrier).
@@ -289,7 +306,7 @@ export async function startKtaneSession(characterId: string, source: KtaneStartS
     sheet: emptySheet(1),
     bombStartedAt: now,
     totals: { bombs: 1, defused: 0, exploded: 0, modulesSolved: 0, strikes: 0 },
-    source,
+    hungUp: false,
     turns: 0,
     voiceTurns: 0,
     failedTurns: 0,
@@ -304,7 +321,7 @@ export async function startKtaneSession(characterId: string, source: KtaneStartS
   setKtaneLive(characterId, true);
   armIdle(s);
   push(s);
-  capture('ktane_session_started', { character_id: characterId, source, on_call: opts.onCall === true });
+  capture('ktane_session_started', { character_id: characterId, on_call: opts.onCall === true });
   return stateOf(s);
 }
 
@@ -346,7 +363,6 @@ export function endKtaneSession(characterId: string, reason: KtaneEndReason): Pr
     character_id: characterId,
     duration_ms: durationMs,
     reason,
-    source: s.source,
     bombs: s.totals.bombs,
     defused: s.totals.defused,
     exploded: s.totals.exploded,

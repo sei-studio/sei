@@ -94,6 +94,7 @@ import {
   sendPersonaAppeal,
   setPersonaBlockedHandler,
 } from './cloud/personaModeration';
+import { endPersonaFlaggedSessions } from './personaFlaggedSessions';
 import { NO_PERSONA_LABEL, type PersonaAppealResult, type PersonaBlockedEvent, type PersonaLabelState } from '../shared/personaModeration';
 import { FIRST_VIEW_EVENT, firstViewProps } from './startupMarks';
 import {
@@ -1744,10 +1745,10 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   });
   ipcMain.handle(IpcChannel.ktane.start, async (_event, argsRaw: unknown) => {
     const args = z
-      .object({ characterId: IdSchema, source: z.enum(['picker', 'panel']), onCall: z.boolean() })
+      .object({ characterId: IdSchema, onCall: z.boolean() })
       .parse(argsRaw);
     const ktane = await import('./ktane/ktaneService');
-    return await ktane.startKtaneSession(args.characterId, args.source, { onCall: args.onCall });
+    return await ktane.startKtaneSession(args.characterId, { onCall: args.onCall });
   });
   ipcMain.handle(IpcChannel.ktane.newBomb, async (_event, idArg: unknown) => {
     const id = IdSchema.parse(idArg);
@@ -2661,6 +2662,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const { applyCallReport } = await import('./voice/callState');
     const fx = applyCallReport(args);
     if (fx.voiceCall !== null) deps.supervisor.setVoiceCall(args.characterId, fx.voiceCall);
+    if (fx.voiceCall === false) (await import('./ktane/ktaneService')).noteKtaneCallEnded(args.characterId);
     if (fx.endedMs !== null) {
       deps.notifyCallEnded?.(
         args.characterId,
@@ -5274,30 +5276,6 @@ export function emitPersonaBlocked(ev: PersonaBlockedEvent): void {
   for (const w of BrowserWindow.getAllWindows()) {
     if (!w.isDestroyed()) w.webContents.send(IpcChannel.moderation.personaBlocked, ev);
   }
-}
-
-/**
- * 261207 (T643a): end every main-side session of a character whose persona
- * was just refused on cloud: the game bot, chess, Draw! and a backseat share.
- * A voice call is the renderer's to end (it owns the mic and the TTS queue),
- * which it does off the same push. Never throws.
- */
-async function endPersonaFlaggedSessions(deps: Pick<IpcHandlerDeps, 'supervisor'>, id: string): Promise<void> {
-  try {
-    if (deps.supervisor.isActive(id)) await deps.supervisor.stop(id, 'persona_flagged');
-  } catch { /* best-effort */ }
-  try {
-    const chess = await import('./chess/chessService');
-    if (chess.isChessActive(id)) await chess.endChess(id);
-  } catch { /* best-effort */ }
-  try {
-    const draw = await import('./draw/drawService');
-    if (draw.isDrawActive(id)) await draw.endDraw(id);
-  } catch { /* best-effort */ }
-  try {
-    const backseat = await import('./backseat/backseatService');
-    if (backseat.getBackseatState(id)) await backseat.endBackseat(id, 'persona_flagged');
-  } catch { /* best-effort */ }
 }
 
 /**

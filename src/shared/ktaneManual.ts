@@ -435,7 +435,7 @@ function renderPasswords(): string {
 export const NEEDY_RULES = `## Needy modules (a small two-digit timer on top; they cannot be solved, only kept from running out, or they cause a strike)
 Venting Gas: a screen asks a question. "VENT GAS?" press Y. "DETONATE?" press N.
 Capacitor Discharge: hold the lever down to drain it before the bar fills.
-Knobs: twelve LEDs in two rows of six. Turn the knob (positions relative to the "UP" label, which may be rotated) to match. 1 = lit, 0 = off, top row / bottom row:
+Knobs: twelve LEDs in two rows of six. Turn the knob (positions relative to the "UP" label, which may be rotated) to match; it has to be in that position when the timer on it reaches zero. 1 = lit, 0 = off, top row / bottom row:
  UP: 001011/111101 or 101010/011011
  DOWN: 011001/111101 or 101010/010001
  LEFT: 000010/100111 or 000010/000110

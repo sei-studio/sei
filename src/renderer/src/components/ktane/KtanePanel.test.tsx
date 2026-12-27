@@ -57,4 +57,10 @@ describe('KtanePanel', () => {
     expect(modelNoteDue(live({}, { modelThinks: false, startedAt: 9 }), store)).toBe(false); // the next one
     expect(modelNoteDue(null, store)).toBe(false);
   });
+
+  it('shows module names as words', () => {
+    const out = html(live({ module: 'whos_on_first', solved: ['wire_sequence', 'wires'] }));
+    expect(out).toContain('whos on first');
+    expect(out).toContain('wire sequence, wires');
+  });
 });

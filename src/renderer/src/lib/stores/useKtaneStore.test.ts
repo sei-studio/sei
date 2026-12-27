@@ -12,7 +12,7 @@ describe('useKtaneStore.start', () => {
   it('asks to stop the share when main refuses because the screen is shared', async () => {
     const { useKtaneStore } = await import('./useKtaneStore');
     ktaneStart.mockRejectedValueOnce(new Error("Error invoking remote method 'ktane:start': Error: KTANE_SCREEN_SHARED"));
-    await expect(useKtaneStore.getState().start('sui', 'panel', true)).resolves.toBe(false);
+    await expect(useKtaneStore.getState().start('sui', true)).resolves.toBe(false);
     expect(useKtaneStore.getState().error.sui).toBe('Stop sharing your screen first. The expert is not supposed to see the bomb.');
   }, 30_000);
 });
