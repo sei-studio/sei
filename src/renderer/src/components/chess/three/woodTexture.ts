@@ -8,6 +8,7 @@
  */
 
 import * as THREE from 'three';
+import { textureContext } from '../../tabletop/textureCanvas';
 
 /** Tiny deterministic PRNG (mulberry32) so the grain is stable. */
 function mulberry32(seed: number): () => number {
@@ -40,7 +41,7 @@ export function makeWoodTexture(spec: WoodSpec): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
-  const ctx = canvas.getContext('2d');
+  const ctx = textureContext(canvas);
   const rnd = mulberry32(spec.seed ?? 7);
   const freq = spec.frequency ?? 0.055;
   const phase = rnd() * Math.PI * 2;

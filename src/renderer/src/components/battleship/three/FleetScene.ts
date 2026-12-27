@@ -36,6 +36,7 @@ import {
   type BATTLESHIPShipName,
 } from '@shared/battleshipIpc';
 import { makeWoodTexture } from '../../chess/three/woodTexture';
+import { textureContext } from '../../tabletop/textureCanvas';
 import { TabletopStage, easeOut, easeOutBack, endFraming, smooth } from '../../tabletop/TabletopStage';
 import { roundedRect } from '../../connect4/three/Connect4Scene';
 import { OpenSea, SEA_LEVEL, openSeaEnvironment } from './openSea';
@@ -1168,7 +1169,7 @@ export class FleetScene {
     const canvas = document.createElement('canvas');
     canvas.width = 1024;
     canvas.height = 1024;
-    const ctx = canvas.getContext('2d');
+    const ctx = textureContext(canvas);
     if (ctx) {
       const size = canvas.width;
       ctx.fillStyle = C_MARK_INK;

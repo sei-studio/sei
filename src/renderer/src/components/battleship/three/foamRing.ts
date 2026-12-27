@@ -7,6 +7,7 @@
  */
 
 import * as THREE from 'three';
+import { textureContext } from '../../tabletop/textureCanvas';
 import type { TabletopStage } from '../../tabletop/TabletopStage';
 
 const PX_PER_UNIT = 96;
@@ -61,7 +62,7 @@ function ringTexture(w: number, h: number, seed: number): { tex: THREE.CanvasTex
   const canvas = document.createElement('canvas');
   canvas.width = Math.ceil(pw * PX_PER_UNIT);
   canvas.height = Math.ceil(ph * PX_PER_UNIT);
-  const ctx = canvas.getContext('2d');
+  const ctx = textureContext(canvas);
   const tex = new THREE.CanvasTexture(canvas);
   if (!ctx) return { tex, pw, ph };
   const cx = canvas.width / 2;
