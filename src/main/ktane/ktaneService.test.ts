@@ -172,7 +172,7 @@ describe('ktane session', () => {
     });
     expect(typeof ended.duration_ms).toBe('number');
     // 261107: every session end says whether the next-step check ran.
-    await vi.waitFor(() => expect(events('next_step_checked')).toHaveLength(1));
+    await vi.waitFor(() => expect(events('next_step_checked')).toHaveLength(1), { timeout: 30_000 }); // cold import
     expect(events('next_step_checked')[0]).toMatchObject({ surface: 'ktane', outcome: 'not_covered', end_reason: 'user_end', reached_model: false });
     // Shape only: nothing the player or the companion said.
     expect(JSON.stringify(ended)).not.toContain('AB1CD2');
@@ -185,7 +185,7 @@ describe('ktane session', () => {
     await endKtaneSession('sui', 'user_end');
     await flush();
     expect(events('ktane_session_ended')).toHaveLength(1);
-  });
+  }, 60_000);
 
   it('a session with no turns writes no play row', async () => {
     await startKtaneSession('sui', 'panel');
