@@ -3277,7 +3277,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     return playerLabel(name)
   }
 
-  function interruptTurnText(loop, chatText, who = null, teammate = false, unanswered = false, cutIn = null, answerOptional = false) {
+  function interruptTurnText(loop, chatText, who = null, teammate = false, unanswered = false, cutIn = null, answerOptional = false, owedText = '') {
     // 260921: "mid-action" only when something is actually running.
     // extractPriorTask returns the last tool call in the history whether or
     // not it has finished, so a line that landed BETWEEN actions (the gather
@@ -3383,15 +3383,18 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     })) + crossedTail + (humanLine ? heartbeatNowTail() + ownRepeatsTail(crossed ? 'greeted' : 'reply') : '') +
       (repeatAsk ? `\n\n${repeatAsk.note}` : '') +
       // 261112: their line cut her off mid-line (see cutInOf).
-      (humanLine && cutIn && !unanswered ? `\n\n${NUDGES.cutOff(cutIn.line)}` : '')
-    // 261227: once a newer line is in, this turn keeps who said what (and that
-    // it was asked twice, or cut her off); see loop.noteTurnText.
+      (humanLine && cutIn && !unanswered ? `\n\n${NUDGES.cutOff(cutIn.line)}` : '') +
+      (owedText ? `\n\n${owedText}` : '')
+    // 261227: once she has answered it and a newer line is in, this turn keeps
+    // who said what (and that it cut her off); see loop.noteTurnText. What
+    // says the line still waits (`unansweredLead`, `owedText`) goes: it does
+    // not any more. That they asked twice shows in the lines themselves.
     if (chatText && String(chatText).trim()) {
       loop?.noteTurnText?.({
         kind: 'line',
         conversation: !!convo,
         text,
-        past: `${unansweredLead}${speaker ? `${speaker} ` : ''}${voiceCallActive ? 'said on the voice call' : 'said'}: "${chatText}"` +
+        past: `${speaker ? `${speaker} ` : ''}${voiceCallActive ? 'said on the voice call' : 'said'}: "${chatText}"` +
           (humanLine && cutIn && !unanswered ? `\n${NUDGES.cutOff(cutIn.line)}` : ''),
       })
     }
@@ -5952,7 +5955,7 @@ function maybeWarnByteCap(loop, warned) {
     const tickEventText = attackText != null
       ? attackText
       : playerMessage != null
-      ? interruptTurnText(loop, playerMessage, who, teammate, unanswered, data?.cutIn ?? null, data?.owed?.spokeSince === true) + (data?.owed ? `\n\n${data.owed.text}` : '')
+      ? interruptTurnText(loop, playerMessage, who, teammate, unanswered, data?.cutIn ?? null, data?.owed?.spokeSince === true, data?.owed?.text)
       : withGreetingHint(NUDGES.actionTurn({
           action,
           stopTool: stopToolForAction(action),
