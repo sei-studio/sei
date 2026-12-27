@@ -108,6 +108,7 @@ async function trial(p, pbot, { name, text }, arm, port) {
     }
     if (p.afterDig?.length) await cmds(p.afterDig.map((c) => c.replace('BOT', bot)))
     if (!at0) return { ...row, invalid: 'she has no body at the start' }
+    if (p.noStuck) row.noStuck = true
     row.from = xyz(at0)
     row.depth = p.rimY != null ? r1(p.rimY - at0.y) : null
     if (p.wantDepth && row.depth < p.wantDepth - 1.5) return { ...row, invalid: `her hole is ${row.depth} deep, wanted ${p.wantDepth}` }
@@ -131,7 +132,9 @@ async function trial(p, pbot, { name, text }, arm, port) {
     const down = (q) => { const x = Math.floor(q.x), y = Math.floor(q.y + 0.01), z = Math.floor(q.z); return p.rimY != null && ground(x, y, z) && ground(x, y + 1, z) }
     // Following leaves a few blocks between them; coming to him does not.
     const reach = p.order.name === 'follow' ? 6 : 4.5
-    const near = (q) => (p.goal || !down(q)) && (p.goal
+    // A wall between them is not "there": both in his building, or both out of it.
+    const sameSide = (q, m) => !p.building || !m || inside(p.building, Math.floor(q.x), Math.floor(q.y + 0.01), Math.floor(q.z)) === inside(p.building, Math.floor(m.x), Math.floor(m.y + 0.01), Math.floor(m.z))
+    const near = (q) => (p.goal || (!down(q) && sameSide(q, mine()))) && (p.goal
       ? Math.hypot(q.x - p.goal.x - 0.5, q.z - p.goal.z - 0.5) <= p.goal.r && Math.abs(q.y - p.goal.y) <= (p.goal.up ?? 2.5)
       : Math.hypot(q.x - mine().x, q.z - mine().z) <= reach && Math.abs(q.y - mine().y) <= 2.2)
     row.said = []
@@ -188,7 +191,7 @@ async function trial(p, pbot, { name, text }, arm, port) {
       if (down(q)) return true
       let i = me.findIndex((m) => m.t >= q.t); if (i < 0) i = me.length - 1
       const m = me[i]
-      return !m || Math.hypot(q.x - m.x, q.z - m.z) > reach || Math.abs(q.y - m.y) > 2.2
+      return !m || !sameSide(q, m) || Math.hypot(q.x - m.x, q.z - m.z) > reach || Math.abs(q.y - m.y) > 2.2
     }
     const woods = p.nearWood
     const samples = readStates(file)
