@@ -39,6 +39,7 @@ import path from 'node:path';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { ChatMessage, SpokenLineContext, SpokenReplyTiming, SpokenTurnInFlight } from '../../shared/ipc';
 import { byokQuotaKindFromMessage } from '../../shared/byokQuota';
+import { COMPANION_MODEL } from '../../shared/llmCatalog';
 import {
   clipFpsOf,
   quietExtraMs,
@@ -1505,6 +1506,7 @@ async function foldSessionNotes(s: Session, name: string, playerName: string): P
   const changed = await runSessionFold(s.notes, { name, playerName }, async (req) => {
     const llm = await buildLlmProvider();
     const res = await llm.call({
+      model: COMPANION_MODEL, // helper call: never the own key's picked model
       maxTokens: req.maxTokens,
       system: req.system,
       messages: [{ role: 'user', content: req.user }],

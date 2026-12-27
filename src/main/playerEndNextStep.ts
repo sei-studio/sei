@@ -60,6 +60,7 @@ import { normalizeNextStep, nextStepMemoryLine, normalizePlayerLine } from '../b
 import { PLAYER_END_NEXT_STEP_SYSTEM, PLAYER_END_RECAP_ADDENDUM } from '../bot/brain/promptLibrary.js';
 import { gameDisplayName, gameIdFromName, nameInSentence } from '../shared/homeNextStep';
 import { GAME_IDS, isGameId, type GameId } from '../shared/gameIpc';
+import { COMPANION_MODEL } from '../shared/llmCatalog';
 
 /** 261107: 'chat' = a text-chat session (chatNextStep.ts). */
 export type NextStepSurface = 'game' | 'call' | 'backseat' | 'chat';
@@ -732,6 +733,7 @@ export async function runSessionEnd(
           });
           reachedModel = true;
           const res = await provider!.call({
+            model: COMPANION_MODEL, // helper call: never the own key's picked model
             maxTokens: input.recap ? PLAYER_END_RECAP_MAX_TOKENS : PLAYER_END_MAX_TOKENS,
             system: prompt.system,
             messages: [{ role: 'user', content: prompt.user }],

@@ -23,6 +23,7 @@ import type { LlmBackend, LlmCallParams, LlmProvider, LlmResult, LlmToolUse } fr
 import { textOfContent } from './messageMappers';
 import { webPageError } from './webPage';
 import { applyAnthropicModelDefaults } from '../../bot/brain/llm/anthropicModelDefaults.js';
+import { applyPickedModelRules } from '../../bot/brain/llm/pickedAnthropicModel.js';
 import { applyPromptBudget, describeBudgetReport } from '../../bot/brain/llm/promptBudget.js';
 
 type ClientLike = {
@@ -73,15 +74,17 @@ export function applyModelDefaults(params: Record<string, unknown>): Record<stri
   return applyAnthropicModelDefaults(params) as Record<string, unknown>;
 }
 
-export async function createAnthropicProvider(backend: LlmBackend): Promise<LlmProvider> {
+export async function createAnthropicProvider(backend: LlmBackend, picked?: string): Promise<LlmProvider> {
   // Fresh per build (every call site already rebuilds per turn), so a
   // cloud<->local switch or JWT rotation is picked up exactly as before.
   const sdk = await buildChatSdk();
-  const { client, model } = sdk;
+  const { client } = sdk;
   // 261220 (T727): the backend of the client actually built wins over the
   // caller's guess (buildChatSdk reads the config again; a switch in between
   // used to leave a cloud client behind a provider labelled 'local').
   const actualBackend: LlmBackend = sdk.backend ?? backend;
+  // Product call 261227: an own key answers with the model picked in Playtime.
+  const model = (actualBackend === 'local' && picked) || sdk.model;
   const c = client as unknown as ClientLike;
 
   async function call(p: LlmCallParams): Promise<LlmResult> {
@@ -98,7 +101,10 @@ export async function createAnthropicProvider(backend: LlmBackend): Promise<LlmP
     if (p.toolChoice !== undefined) params.tool_choice = p.toolChoice;
     if (p.stopSequences !== undefined) params.stop_sequences = p.stopSequences;
     if (p.anthropicExtra) Object.assign(params, p.anthropicExtra);
-    applyModelDefaults(params);
+    // An own key's picked model gets the rules of that model. A call that
+    // names its own model (helpers) and Sei cloud keep the companion rules.
+    if (actualBackend === 'local' && p.model === undefined) applyPickedModelRules(params);
+    else applyModelDefaults(params);
     const budget = applyPromptBudget(params);
     if (budget) console.warn(describeBudgetReport(budget, 'main'));
     const opts: Record<string, unknown> = {};

@@ -77,12 +77,28 @@ stays in Settings > Account because it is an account setting).
   button (`isAppRow`): a reply would send our text as her words. A web page
   in place of the provider's answer (login page, firewall) is `web_page`,
   named at once (`main/llm/webPage.ts`). A 403 that is not about the key is
-  `not_found`: the model picked is not open to it. Chat on an own Anthropic
-  key always runs Haiku whatever is picked (`main/chat/sdk.ts`; games use the
-  pick), so its lines name Haiku instead of saying to pick another model.
+  `not_found`: the model picked is not open to it.
   In a game, a key refused three times over at least a minute, with no answer
   in between, stops the session with `INVALID_API_KEY`
   (`bot/brain/llm/keyRefusal.js`).
+- **The picked Claude model (261227).** On an own Anthropic key, everything she
+  says or does runs the model picked in My keys: chat, calls, screen looks,
+  chess, Draw!, and the games as before. Sei cloud ignores the pick.
+  - Background helpers name their own model and never run the pick: folds,
+    screen-share notes, the after-game check, the chess profile, the Draw!
+    guess check, the DST survivor and Stardew look, a new character's sheet
+    (all `COMPANION_MODEL`), and memory and knowledge compaction and persona
+    expansion (Sonnet 5, as before). A new helper must pass `model:`, or it
+    runs on the person's most expensive pick.
+  - `bot/brain/llm/pickedAnthropicModel.js` fits the request to the model
+    (thinking, effort, room in max_tokens, forced tools, stale thinking
+    blocks), for main and the bot. A new Claude model needs a look there and a
+    line in `MODEL_PRICES`.
+  - Prices next to each model come from `MODEL_PRICES` with
+    `ANTHROPIC_PRICES_DATE` (`shared/llmUsage.ts`), exact ids only; a model
+    not in the table shows no price.
+  - A stored model Anthropic has retired runs the default
+    (`modelRetirement.js`), as for Gemini.
 - Deep links: the credit wall (`HardStopModal`) goes to `tab: 'chatgpt'` or
   `'mykeys'`; the plan offer, the startup popup action and the usage-limit
   popup go to `tab: 'chatgpt', useChatgptPlan: true` (the one-shot intent,

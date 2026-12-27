@@ -68,8 +68,9 @@ export const ZH_PLAYTIME_261110: Record<string, string> = {
   "Playtime is set to My keys, but no key is saved yet. Add one in Playtime to play together.": "「游玩时长」里选的是「我的密钥」，但还没有保存密钥。请在「游玩时长」中添加密钥，再一起玩。",
   "{provider} refused your key. Check the key in Playtime, or switch to Sei there.": "{provider} 拒绝了你的密钥。请在「游玩时长」中检查密钥，或在那里切换到 Sei。",
   "{provider} can't answer with the model picked in Playtime. Pick another model there, or switch to Sei.": "{provider} 无法用「游玩时长」里选的模型回复。请在那里换一个模型，或切换到 Sei。",
-  "Your Anthropic key can't use {model}, the model chat runs on. Allow it in your Anthropic console, or switch to Sei in Playtime.": "你的 Anthropic 密钥无法使用聊天所用的模型 {model}。请在 Anthropic 控制台中允许它，或在「游玩时长」中切换到 Sei。",
-  "{provider} keeps refusing these messages. Try again later, or switch to Sei in Playtime.": "{provider} 一直拒绝这些消息。请稍后再试，或在「游玩时长」中切换到 Sei。",
+  // 261227: the price next to each Claude model.
+  "Your companions talk with the model you pick. Anthropic charges your key {in} per million tokens read and {out} per million written (price on {date}).": "你的伙伴会用你选的模型说话。Anthropic 会向你的密钥收费：每读取一百万个 token {in}，每写出一百万个 token {out}（{date} 的价格）。",
+  "Your companions talk with the model you pick, and Anthropic charges your key for it.": "你的伙伴会用你选的模型说话，费用由 Anthropic 向你的密钥收取。",
   "{provider} keeps refusing these messages. Pick another model in Playtime, or switch to Sei there.": "{provider} 一直拒绝这些消息。请在「游玩时长」中换一个模型，或在那里切换到 Sei。",
   "{provider} keeps limiting your key. Wait a while, or switch to Sei in Playtime.": "{provider} 一直在限制你的密钥。请过一阵再试，或在「游玩时长」中切换到 Sei。",
   "{provider} keeps having problems. Try again later, or switch to Sei in Playtime.": "{provider} 一直出问题。请稍后再试，或在「游玩时长」中切换到 Sei。",

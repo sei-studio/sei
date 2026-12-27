@@ -79,7 +79,8 @@ export function longPromptTierFor(model) {
  */
 export function contextLimitFor(model) {
   if (typeof model !== 'string') return null
-  if (/^claude-(?:haiku|sonnet|opus)-5(?:[-.]|$)/.test(model)) return 1_000_000
+  if (/^claude-(?:haiku|sonnet|opus|fable|mythos)-5(?:[-.]|$)/.test(model)) return 1_000_000
+  if (/^claude-(?:opus-4-[678]|sonnet-4-6)(?:[-.]|$)/.test(model)) return 1_000_000
   if (/^claude-haiku-4-5(?:[-.]|$)/.test(model)) return 200_000
   return null
 }

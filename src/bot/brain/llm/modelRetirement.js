@@ -15,11 +15,21 @@
 // The Playtime model list hides the same ids (src/main/llm/listModels.ts).
 //
 // Pure and dependency-free so the bot (raw ESM), main (bundled) and the tests
-// share one table. The replacement mirrors DEFAULT_MODELS.gemini in
-// src/shared/llmCatalog.ts (src/bot/llmCatalogSync.test.js pins the two).
+// share one table. The replacements mirror DEFAULT_MODELS in
+// src/shared/llmCatalog.ts (src/bot/llmCatalogSync.test.js pins them).
+//
+// 261227: Anthropic ids too. Until then app chat ran Haiku whatever was
+// picked, so a stored Claude 3 / Sonnet 4.5 did no harm there; now that chat
+// runs the pick, it would answer 404. List: Anthropic's model deprecations
+// page, read 2026-12-27. Claude Opus 4.5 follows on 2027-01-22.
 
 /** The model a retired Gemini id runs as. Mirrors DEFAULT_MODELS.gemini. */
 export const GEMINI_REPLACEMENT_MODEL = 'gemini-3.5-flash-lite'
+
+/** The model a retired Claude id runs as. Mirrors DEFAULT_MODELS.anthropic. */
+export const ANTHROPIC_REPLACEMENT_MODEL = 'claude-haiku-5-5'
+
+const RETIRED_ANTHROPIC_RE = /^claude-(?:instant|[123])(?:[-.]|$)|^claude-(?:sonnet-4(?:-[05])?|opus-4(?:-[01])?)(?:-\d{8})?$/i
 
 // Every Gemini 1.0 / 1.5 / 2.0 / 2.5 id (chat, -lite, -pro, dated previews,
 // -latest suffixes, and the 2.5 TTS / image / audio variants, which cannot
@@ -27,14 +37,14 @@ export const GEMINI_REPLACEMENT_MODEL = 'gemini-3.5-flash-lite'
 const RETIRED_GEMINI_RE = /^(?:models\/)?gemini-(?:1\.0|1\.5|2\.0|2\.5)(?:-|$)|^(?:models\/)?gemini-pro(?:-vision)?$/i
 
 /**
- * True when `model` is a retired id for provider `kind`. Only Gemini has a
- * table today.
+ * True when `model` is a retired id for provider `kind` (Gemini, Anthropic).
  * @param {string | null | undefined} kind
  * @param {string | null | undefined} model
  */
 export function isRetiredModel(kind, model) {
-  if (kind !== 'gemini' || typeof model !== 'string') return false
-  return RETIRED_GEMINI_RE.test(model.trim())
+  if (typeof model !== 'string') return false
+  if (kind === 'gemini') return RETIRED_GEMINI_RE.test(model.trim())
+  return kind === 'anthropic' && RETIRED_ANTHROPIC_RE.test(model.trim())
 }
 
 /**
@@ -46,7 +56,9 @@ export function isRetiredModel(kind, model) {
  * @returns {{ model: string, retiredFrom: string | null }}
  */
 export function resolveRetiredModel(kind, model) {
-  if (isRetiredModel(kind, model)) return { model: GEMINI_REPLACEMENT_MODEL, retiredFrom: model }
+  if (isRetiredModel(kind, model)) {
+    return { model: kind === 'anthropic' ? ANTHROPIC_REPLACEMENT_MODEL : GEMINI_REPLACEMENT_MODEL, retiredFrom: model }
+  }
   return { model, retiredFrom: null }
 }
 

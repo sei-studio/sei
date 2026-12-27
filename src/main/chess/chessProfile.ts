@@ -12,6 +12,7 @@ import { getCharacter, patchCharacter } from '../characterStore';
 import { CHAT_TIMEOUT_MS } from '../chat/sdk';
 import { buildLlmProvider } from '../llm';
 import { fillPersonaPlaceholders } from '../../bot/brain/personaPlaceholders.js';
+import { COMPANION_MODEL } from '../../shared/llmCatalog';
 
 export const ChessProfileSchema = z.object({
   elo: z.number().int().min(400).max(2000),
@@ -76,6 +77,7 @@ export async function getOrCreateChessProfile(characterId: string): Promise<Ches
     // (OpenAI function form, Gemini mode ANY) and falls back to parsing
     // tool-shaped JSON out of the text for providers without support.
     const res = await llm.call({
+      model: COMPANION_MODEL, // helper call: never the own key's picked model
       maxTokens: 300,
       system:
         'You map a game companion character description to a chess-playing profile. ' +

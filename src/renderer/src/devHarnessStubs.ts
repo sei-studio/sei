@@ -495,9 +495,13 @@ if (import.meta.env.DEV && w && w.sei == null && new URLSearchParams(w.location.
               ? { models: ptGptStatus.models.map((m) => ({ id: m.id, label: m.label, vision: 'yes' })) }
               : {
                   models: [
+                    { id: 'claude-opus-5-6', vision: 'yes' },
+                    { id: 'claude-sonnet-5-6', vision: 'yes' },
+                    { id: 'claude-fable-5-2', vision: 'yes' },
                     { id: 'claude-haiku-5-5', vision: 'yes' },
                     { id: 'claude-sonnet-5', vision: 'yes' },
-                    { id: 'claude-opus-5-5', vision: 'yes' },
+                    { id: 'claude-opus-4-5-20251101', vision: 'yes' },
+                    { id: 'claude-haiku-4-5-20251001', vision: 'yes' },
                   ],
                 },
           onSpendAlert: (cb: (e: { limitUsd: number; spendMonthUsd: number }) => void) => {

@@ -12,7 +12,9 @@ import {
   formatUsd,
   normalizeUsage,
   parseLedger,
+  pickerPriceFor,
   priceFor,
+  priceUsd,
   shouldFireSpendAlert,
   summarizeUsage,
   type UsageLedger,
@@ -51,6 +53,42 @@ describe('normalizeUsage', () => {
     expect(normalizeUsage(null)).toBeNull();
     expect(normalizeUsage({})).toBeNull();
     expect(normalizeUsage({ input_tokens: 'x', output_tokens: -3 })).toEqual(T(0, 0, 0, 0));
+  });
+});
+
+describe('the price next to a Claude model in the picker', () => {
+  it('knows every model Anthropic serves on the date of the table', () => {
+    for (const [id, inUsd, outUsd] of [
+      ['claude-haiku-5-5', '$0.10', '$0.50'],
+      ['claude-haiku-4-5-20251001', '$1', '$5'],
+      ['claude-sonnet-5-6', '$2', '$10'],
+      ['claude-sonnet-5-5', '$2', '$10'],
+      ['claude-sonnet-5', '$2', '$10'],
+      ['claude-sonnet-4-6', '$3', '$15'],
+      ['claude-opus-5-6', '$4', '$20'],
+      ['claude-opus-5-5', '$4', '$20'],
+      ['claude-opus-5', '$5', '$25'],
+      ['claude-opus-4-8', '$5', '$25'],
+      ['claude-opus-4-7', '$5', '$25'],
+      ['claude-opus-4-6', '$5', '$25'],
+      ['claude-opus-4-5-20251101', '$5', '$25'],
+      ['claude-fable-5-2', '$8', '$40'],
+      ['claude-fable-5-1', '$10', '$50'],
+      ['claude-fable-5', '$10', '$50'],
+      ['claude-mythos-5-2', '$8', '$40'],
+      ['claude-mythos-5-1', '$10', '$50'],
+      ['claude-mythos-5', '$10', '$50'],
+    ]) {
+      const p = pickerPriceFor('anthropic', id);
+      expect(p && [priceUsd(p.in), priceUsd(p.out)], id).toEqual([inUsd, outUsd]);
+    }
+  });
+
+  it('shows no price for a model it does not know, or another provider', () => {
+    // priceFor() guesses from the prefix, which is fine for an estimate only.
+    expect(priceFor('anthropic', 'claude-opus-5-9')).not.toBeNull();
+    expect(pickerPriceFor('anthropic', 'claude-opus-5-9')).toBeNull();
+    expect(pickerPriceFor('openai', 'gpt-5-mini')).toBeNull();
   });
 });
 

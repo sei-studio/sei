@@ -45,6 +45,7 @@ import type {
   PortraitRegenResult,
   UniqueGender,
 } from '../shared/ipc';
+import { COMPANION_MODEL } from '../shared/llmCatalog';
 import type {
   Character,
   CompanionDynamic,
@@ -1210,6 +1211,7 @@ async function castSoulLocal(args: {
   const provider = await buildLlmProvider();
   const llm = async ({ system, user, maxTokens }: { system: string; user: string; maxTokens?: number }): Promise<string> => {
     const r = await provider.call({
+      model: COMPANION_MODEL, // helper call: never the own key's picked model
       system,
       messages: [{ role: 'user', content: user }],
       maxTokens: maxTokens ?? 4096,
