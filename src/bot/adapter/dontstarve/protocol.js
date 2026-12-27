@@ -18,6 +18,8 @@ export const HEARTBEAT_LOSS_MS = 10_000
 export const CMD_RESULT_TIMEOUT_MS = 95_000
 /** Perception radius the mod scans (mirrors perception.lua RADIUS). */
 export const PERCEPTION_RADIUS = 24
+/** This close to the player she follows counts as being with them (they are 4 apart when she follows). */
+const TOGETHER_DIST = 6
 
 /** Event kinds the mod POSTs to /event. */
 export const EVENT_KINDS = Object.freeze([
@@ -56,6 +58,8 @@ export function createObservationState() {
     //           activity?, activityTarget?, hold?, hungerPct?, sanityPct? }
     ents: new Map(),
     truncated: false,
+    together: null, // where she and the player she follows stood when last side by side
+    waitAt: null, // where she stood when she stopped following (told to wait)
   }
 
   function normalizeItem(raw) {
@@ -100,6 +104,7 @@ export function createObservationState() {
       // helper 0.3.2: distance to the follow target, also past the perception radius.
       followDist: typeof raw.followd === 'number' ? raw.followd : null,
       cmd: typeof raw.cmd === 'string' ? raw.cmd : null,
+      attacking: raw.attacking === true,
       // helper 0.3.8: her job is on hold while she catches up with the
       // player she follows. Always sent by 0.3.8+, so its presence also
       // says the body keeps up (snapshot words the follow line by it).
@@ -180,7 +185,44 @@ export function createObservationState() {
     state.hasFull = state.hasFull || full
     state.lastAt = now
     state.truncated = frame.truncated === true
+    trackTogether()
     return true
+  }
+
+  /** Remember where both stood when she was last beside the player she follows. */
+  function trackTogether() {
+    const { self, together } = state
+    // Any job but a fight means she left the spot herself.
+    if (self.follow != null || (self.cmd != null && !self.attacking)) state.waitAt = null
+    else state.waitAt ??= { x: self.x, z: self.z }
+    if (self.follow == null || self.followDist == null) { state.together = null; return }
+    const leader = state.ents.get(self.follow)
+    if (self.followDist <= TOGETHER_DIST && leader) {
+      state.together = { follow: self.follow, x: self.x, z: self.z, lx: leader.x, lz: leader.z }
+    } else if (together && together.follow !== self.follow) {
+      state.together = null
+    } else if (together && leader) {
+      const m = movedApart()
+      together.theyMoved = m.they > 3 && m.they > m.you / 3
+    }
+  }
+
+  /**
+   * How far she and the player she follows have each moved since they were
+   * last side by side (T814: "you wandered off" when only she had walked).
+   * Out of sight the player's position is not reported, and `they` is null;
+   * `theyMoved`: they were walking too when last seen.
+   * @returns {{you: number, they: number | null, theyMoved: boolean} | null}
+   */
+  function movedApart() {
+    const { self, together: t } = state
+    if (!self || !t || self.follow !== t.follow || self.followDist == null) return null
+    const leader = state.ents.get(self.follow)
+    return {
+      you: Math.hypot(self.x - t.x, self.z - t.z),
+      they: leader ? Math.hypot(leader.x - t.lx, leader.z - t.lz) : null,
+      theyMoved: t.theyMoved === true,
+    }
   }
 
   /** Distance from the body to an entity (XZ plane). */
@@ -229,11 +271,14 @@ export function createObservationState() {
     get world() { return state.world },
     get ents() { return state.ents },
     get truncated() { return state.truncated },
-    apply, distTo, nearby, findInventory, carried,
+    get waitAt() { return state.waitAt },
+    apply, distTo, nearby, movedApart, findInventory, carried,
     reset() {
       state.ents.clear()
       state.self = null
       state.world = null
+      state.together = null
+      state.waitAt = null
       state.hasFull = false
       state.seq = 0
     },

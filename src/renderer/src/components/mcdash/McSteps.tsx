@@ -7,7 +7,10 @@
  * part is done.
  *
  *   1. Minecraft Java is installed (the same install scan the skin wizard
- *      runs). Not found: a Get Minecraft link + Check again.
+ *      runs). Not found: a Get Minecraft link + Check again, and (T813)
+ *      "I use another launcher". Saying so, or an open world (which proves
+ *      Java runs here), counts the step as done, drops step 2 (Sei cannot
+ *      set up a launcher it did not find) and lets the panel offer Launch.
  *   2. A Sei-ready Minecraft: Fabric for a version Sei can join, as a
  *      separate "Sei" profile in the launcher, plus the companion-skin mod.
  *      One button runs the existing wizard. The step is offered until an
@@ -39,7 +42,8 @@ import { sei } from '../../lib/ipcClient';
 import { useDataStore } from '../../lib/stores/useDataStore';
 import { useWizardStore } from '../../lib/stores/useWizardStore';
 import { SearchingLine, type SetupStep, type StepSkin } from '../games/SetupStepper';
-import { useMcSetupStore, selectReadyVersion } from './useMcSetupStore';
+import { trackSetupStep } from '../../lib/setupTelemetry';
+import { useMcSetupStore, selectReadyVersion, selectStartVersion } from './useMcSetupStore';
 import { useFirewallHint, useStartMinecraft } from './useStartMinecraft';
 
 const POLL_MS = 10_000;
@@ -57,6 +61,10 @@ const LAN_STEPS: readonly string[] = [
   'Press ESC, then choose Open to LAN.',
   'Click Start LAN World.',
 ];
+
+/** The nothing-found step's way out for a launcher Sei does not know (T813). */
+const OTHER_LAUNCHER_LINE =
+  'Playing Java Edition in another launcher? That works too. Open your world there and choose Open to LAN.';
 
 /** Third-party launcher names, as their makers write them (not translated). */
 export const OTHER_LAUNCHER_NAMES: Record<McOtherLauncher, string> = {
@@ -97,6 +105,8 @@ export function useMcSetupSteps(skin: StepSkin): McSetup {
   const installs = useMcSetupStore((s) => s.installs);
   const extras = useMcSetupStore((s) => s.extras);
   const dismissed = useMcSetupStore((s) => s.dismissed);
+  const otherLauncher = useMcSetupStore((s) => s.otherLauncher);
+  const setOtherLauncher = useMcSetupStore((s) => s.setOtherLauncher);
   const scan = useMcSetupStore((s) => s.scan);
   const hydrate = useMcSetupStore((s) => s.hydrate);
   const dismiss = useMcSetupStore((s) => s.dismiss);
@@ -109,16 +119,21 @@ export function useMcSetupSteps(skin: StepSkin): McSetup {
   const firewallHint = useFirewallHint();
 
   const readyVersion = selectReadyVersion(installs, supportedVersions);
+  // A ready CurseForge pack starts from its own app, not from this button.
+  const startVersion = selectStartVersion(installs, supportedVersions);
   const found = installs == null ? null : installs.length > 0;
   // 261104: why the scan found no usable Java install, best first.
   const scanFound = installs == null ? null : mcScanFound(installs, extras);
   // Java lives in a launcher Sei cannot set up: the companion still joins a
   // LAN world from it, so the panel may offer Launch.
   const javaElsewhere = scanFound === 'other_launcher';
+  // T813: the scan found no Java, but a world is open or the player says they
+  // play from a launcher Sei does not know. Joining does not need the scan.
+  const javaUnseen = found === false && !javaElsewhere && (worldOpen || otherLauncher);
   const otherNames = extras ? otherLauncherList(extras.others.map((o) => o.launcher)) : '';
   const installDone = readyVersion != null;
   // Hidden once dismissed, unless it has since become true (a cheap positive).
-  const showInstallStep = installDone || dismissed !== true;
+  const showInstallStep = !javaUnseen && (installDone || dismissed !== true);
 
   useEffect(() => {
     void hydrate();
@@ -134,13 +149,18 @@ export function useMcSetupSteps(skin: StepSkin): McSetup {
     return () => clearInterval(id);
   }, [scan, installDone, wizardOpen]);
 
+  const onOtherLauncher = (): void => {
+    trackSetupStep({ game: 'minecraft', step: 'other_launcher', outcome: 'ok' });
+    void setOtherLauncher();
+  };
+
   const steps: SetupStep[] = [
     {
       id: 'game',
       title: t('Minecraft Java Edition'),
       // Java in another launcher stays not done so the window opens on this
       // note (what Sei can and cannot do there); `complete` still offers Launch.
-      done: found === true,
+      done: found === true || javaUnseen,
       body:
         found === null ? (
           <span>{t('Looking for Minecraft on this computer...')}</span>
@@ -150,6 +170,16 @@ export function useMcSetupSteps(skin: StepSkin): McSetup {
           <span>
             {t("Minecraft Java found in {launcher}. Sei can't add its setup there, but your companion can still join: open a world there on a version up to {latest} and choose Open to LAN.", { launcher: otherNames, latest: LATEST_SUPPORTED })}
           </span>
+        ) : javaUnseen && worldOpen ? (
+          <span>{t('Your world is open to LAN.')}</span>
+        ) : javaUnseen ? (
+          <>
+            <span>{t(OTHER_LAUNCHER_LINE)}</span>
+            <div className={skin.actions}>
+              <Button kind="quiet" onClick={() => void sei.openExternal(GET_MINECRAFT_URL)}>{t('Get Minecraft')}</Button>
+              <Button kind="quiet" onClick={() => void scan()}>{t('Check again')}</Button>
+            </div>
+          </>
         ) : scanFound === 'bedrock_only' || scanFound === 'launcher_only' ? (
           <>
             <span>
@@ -169,6 +199,10 @@ export function useMcSetupSteps(skin: StepSkin): McSetup {
             <div className={skin.actions}>
               <Button kind="primary" onClick={() => void sei.openExternal(GET_MINECRAFT_URL)}>{t('Get Minecraft')}</Button>
               <Button kind="quiet" onClick={() => void scan()}>{t('Check again')}</Button>
+            </div>
+            <span className={skin.sub}>{t(OTHER_LAUNCHER_LINE)}</span>
+            <div className={skin.actions}>
+              <button type="button" className={skin.link} onClick={onOtherLauncher}>{t('I use another launcher')}</button>
             </div>
           </>
         ),
@@ -217,22 +251,22 @@ export function useMcSetupSteps(skin: StepSkin): McSetup {
         ))}
         <span className={skin.sub}>{t('Your world needs a supported Minecraft Java version. Sei supports versions up to {latest}.', { latest: LATEST_SUPPORTED })}</span>
         {firewallHint ? <span className={skin.sub}>{firewallHint}</span> : null}
-        {installDone ? (
+        {startVersion ? (
           <div className={skin.actions}>
-            <Button kind="primary" disabled={launcher.busy} onClick={() => void launcher.start(readyVersion)}>
+            <Button kind="primary" disabled={launcher.busy} onClick={() => void launcher.start(startVersion)}>
               {t('Start Minecraft')}
             </Button>
           </div>
         ) : null}
         {launcher.note ? <span className={skin.sub} role="status">{launcher.note.text}</span> : null}
-        {found || javaElsewhere ? <SearchingLine label={t('Waiting for your world...')} className={skin.sub} /> : null}
+        {found || javaElsewhere || javaUnseen ? <SearchingLine label={t('Waiting for your world...')} className={skin.sub} /> : null}
       </>
     ),
   });
 
   return {
     steps,
-    complete: (found === true && (installDone || dismissed === true)) || javaElsewhere,
+    complete: (found === true && (installDone || dismissed === true)) || javaElsewhere || javaUnseen,
     allDone: steps.every((s) => s.done),
     known: installs != null,
   };

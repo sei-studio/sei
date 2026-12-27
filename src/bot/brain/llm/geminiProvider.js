@@ -19,6 +19,7 @@ import {
   visibleText,
 } from './thinkingBudget.js'
 import { GEMINI_REPLACEMENT_MODEL, mapRetiredModel } from './modelRetirement.js'
+import { callTimeoutError } from './callTimeout.js'
 
 const CAPABILITIES = { vision: true, cached: true, local: false }
 
@@ -45,6 +46,7 @@ export function createGeminiProvider(config, { fetchImpl = globalThis.fetch } = 
     const variantsFor = (prevRoom) => geminiVariants({ baseUrl: baseURL, model, maxTokens: req.maxTokens ?? 1024, prevRoom, apiKey })
     return callWithEmptyRetry(variantsFor, (variants) => attempt(req, variants), {
       signal: req.signal,
+      retryEmpty: req.maxRetries !== 0,
       onEmpty: (e) => console.warn(
         `[sei/llm] gemini ${model}: empty reply at the token limit; ${e.room > 0 ? 'the second try' : 'no larger limit left, so no second try'}${e.recovered ? ' answered' : ' did not help'}`,
       ),
@@ -64,7 +66,9 @@ export function createGeminiProvider(config, { fetchImpl = globalThis.fetch } = 
       if (signal.aborted) controller.abort()
       else signal.addEventListener('abort', onParentAbort, { once: true })
     }
-    const timer = setTimeout(() => controller.abort(), timeoutMs ?? defaultTimeoutMs)
+    const budgetMs = timeoutMs ?? defaultTimeoutMs
+    let timedOut = false
+    const timer = setTimeout(() => { timedOut = true; controller.abort() }, budgetMs)
     let sent
     try {
       sent = await sendVariants({
@@ -78,6 +82,8 @@ export function createGeminiProvider(config, { fetchImpl = globalThis.fetch } = 
           signal: controller.signal,
         }),
       })
+    } catch (err) {
+      throw timedOut && !signal?.aborted ? callTimeoutError('gemini', budgetMs) : err
     } finally {
       clearTimeout(timer)
       if (signal) signal.removeEventListener('abort', onParentAbort)
@@ -85,7 +91,7 @@ export function createGeminiProvider(config, { fetchImpl = globalThis.fetch } = 
     const { resp, variant } = sent
     if (!resp.ok) {
       const text = sent.errText ?? await resp.text().catch(() => '')
-      throw new Error(`gemini API ${resp.status}: ${text.slice(0, 500)}`)
+      throw Object.assign(new Error(`gemini API ${resp.status}: ${text.slice(0, 500)}`), { status: resp.status, headers: resp.headers })
     }
     const data = await resp.json()
     const res = geminiResponseToAnthropic(data)

@@ -22,4 +22,16 @@ describe('isSilenceFiller', () => {
     expect(isSilenceFiller('ничего себе, классно')).toBe(false)
     expect(isSilenceFiller('niente male')).toBe(false)
   })
+
+  it('drops an asterisk aside that is the whole line', () => {
+    for (const line of ['*silence*', '**silence**', '*long silence*', '*stays silent, looking away.*', '*(silence)*', '(*silence*)', '*молчит*', '*沉默*', '(staying silent, *nods*)', '*silence*.', '(silence', '*silence']) {
+      expect(isSilenceFiller(line), line).toBe(true)
+    }
+  })
+
+  it('keeps the words after an asterisk aside', () => {
+    for (const line of ['*long silence* okay then', '*Silencio*, que se despierta el bebe', '*silently judging you* that is your plan?', '*silent* mode is on', '*молчит* я тебя слышу', '*沉默* 你回来了', '*stays quiet* ... fine, you win', 'it was *silent* in there']) {
+      expect(isSilenceFiller(line), line).toBe(false)
+    }
+  })
 })

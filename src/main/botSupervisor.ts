@@ -1206,8 +1206,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       // JWT. A missing key fails HERE — visibly, before any fork — instead of
       // surfacing as an opaque ENOENT-flavored BOT_CRASH (or worse, a summon
       // that quietly rode the signed-in user's Supabase token through the
-      // paid proxy). INVALID_API_KEY is the closest ERROR_COPY class; the
-      // explicit message tells the user exactly which state they're in.
+      // paid proxy).
       //
       // 260817 (china-compat W10): ollama is the one KEYLESS local provider
       // (plain local HTTP; the wizard saves no key for it, and both the main
@@ -1221,7 +1220,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
         if (!(await hasApiKey())) {
           const message =
             'Local mode is on but no API key is saved. Add your API key in Settings, or switch to managed billing.';
-          sendStatus({ kind: 'error', error: 'INVALID_API_KEY', message, characterId });
+          sendStatus({ kind: 'error', error: 'LOCAL_NO_API_KEY', message, characterId });
           throw new Error(`LOCAL_NO_API_KEY: ${message}`);
         }
         // GUI-05: loadApiKey can throw KEYCHAIN_UNAVAILABLE / decrypt errors when
@@ -2581,7 +2580,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       const keylessProvider = ['ollama', 'chatgpt'].includes(userCfg?.provider ?? 'anthropic');
       if (!keylessProvider) {
         try {
-          // 260703: a MISSING key gets the same clear INVALID_API_KEY surface as
+          // 260703: a MISSING key gets the same clear LOCAL_NO_API_KEY surface as
           // a cold summon (see _summon) instead of an ENOENT that classifies as
           // an opaque BOT_CRASH. The SDK still flips to BYOK below either way.
           if (!(await hasApiKey())) {
@@ -2626,7 +2625,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
             : String(keyError);
           const ec = keyErrorClass
             ?? (message.startsWith('LOCAL_NO_API_KEY')
-              ? ('INVALID_API_KEY' as const)
+              ? ('LOCAL_NO_API_KEY' as const)
               : classifyChildError(keyError));
           // ADVISORY, not terminal: this session STAYS LIVE — the bot remains
           // connected in-world and just 401s on its next LLM call. Flag

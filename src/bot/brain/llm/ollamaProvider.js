@@ -113,6 +113,7 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
     const variantsFor = (prevRoom) => ollamaVariants({ baseUrl: baseURL, model, prevRoom })
     return callWithEmptyRetry(variantsFor, ([v]) => attempt(req, v.room), {
       signal: req.signal,
+      retryEmpty: req.maxRetries !== 0,
       onEmpty: (e) => console.warn(
         `[sei/llm] ollama ${model}: empty reply at the token limit; the second try ${e.recovered ? 'answered' : 'did not help'}`,
       ),
@@ -192,7 +193,7 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
       if (resp.status === 404 && /model[^\n]{0,120}not found|try pulling/i.test(text)) {
         throw codedError(OLLAMA_MODEL_MISSING, `Ollama has no model named ${model}`)
       }
-      throw new Error(`ollama API ${resp.status}: ${text.slice(0, 500)}`)
+      throw Object.assign(new Error(`ollama API ${resp.status}: ${text.slice(0, 500)}`), { status: resp.status })
     }
     const data = await resp.json()
     // sei#64: local diagnostics, sizes and timings only (see main's ollama.ts).

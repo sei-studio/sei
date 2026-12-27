@@ -18,7 +18,7 @@
  * so every write goes through atomicWrite (tmp + rename) and keeps every
  * field Sei does not understand.
  */
-import { promises as fs } from 'node:fs';
+import { constants as fsConstants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from '../bot/brain/storage/atomicWrite.js';
 import { SEI_PROFILE_ICON } from './seiProfileIcon';
@@ -55,12 +55,17 @@ export function seiGameDirFor(mcDir: string, mcVersion: string): string {
   return path.join(mcDir, 'sei', mcVersion);
 }
 
-function samePath(a: string, b: string): boolean {
+export function samePath(a: string, b: string): boolean {
   const na = path.resolve(a).replace(/[\\/]+$/, '');
   const nb = path.resolve(b).replace(/[\\/]+$/, '');
   return process.platform === 'win32' || process.platform === 'darwin'
     ? na.toLowerCase() === nb.toLowerCase()
     : na === nb;
+}
+
+/** `profiles` is the key -> profile object the launcher writes. */
+export function isProfileMap(v: unknown): v is Record<string, LauncherProfile> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
 }
 
 /** Resolve a profile's gameDir the way the launcher does (absent = mcDir). */
@@ -87,16 +92,15 @@ export interface UpsertSeiProfileOpts {
  *   1. an existing profile whose gameDir is this Sei game dir (Sei owns it,
  *      whatever key an older Sei or the Fabric installer gave it);
  *   2. `sei-<mcVersion>`.
+ * `added`: the entry was not there before.
  * Profiles Sei does not own are never renamed or repointed (the old
  * installer path renamed every `fabric-loader-*` profile on a key miss).
  */
 export function upsertSeiProfile(
   doc: LauncherProfilesDoc,
   opts: UpsertSeiProfileOpts,
-): { doc: LauncherProfilesDoc; key: string } {
-  if (!doc.profiles || typeof doc.profiles !== 'object' || Array.isArray(doc.profiles)) {
-    doc.profiles = {};
-  }
+): { doc: LauncherProfilesDoc; key: string; added: boolean } {
+  if (!isProfileMap(doc.profiles)) doc.profiles = {};
   const profiles = doc.profiles;
   let key: string | undefined;
   for (const [k, p] of Object.entries(profiles)) {
@@ -116,6 +120,7 @@ export function upsertSeiProfile(
   }
   key ??= `sei-${opts.mcVersion}`;
   const nowIso = opts.now.toISOString();
+  const added = !(key in profiles);
   const prev = profiles[key] && typeof profiles[key] === 'object' ? profiles[key] : {};
   profiles[key] = {
     ...prev,
@@ -128,7 +133,7 @@ export function upsertSeiProfile(
     gameDir: opts.gameDir,
   };
   if (typeof doc.selectedProfile === 'string') doc.selectedProfile = key;
-  return { doc, key };
+  return { doc, key, added };
 }
 
 /**
@@ -193,12 +198,28 @@ export function listFabricProfiles(doc: LauncherProfilesDoc, mcDir: string): Sei
   return out;
 }
 
+/** Waits before a file that could not be read or parsed is read again. */
+const READ_RETRY_DELAYS_MS = [100, 200];
+
 /**
  * Read one launcher profile file. Returns null when the file is missing;
  * throws when it exists but is not a JSON object (never overwrite a file we
- * could not parse).
+ * could not parse). A failed read is tried again twice: a launcher that is
+ * writing the file at that moment leaves it locked or half written.
  */
 export async function readProfilesFile(file: string): Promise<LauncherProfilesDoc | null> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await readProfilesFileOnce(file);
+    } catch (err) {
+      const delay = READ_RETRY_DELAYS_MS[attempt];
+      if (delay == null) throw err;
+      await new Promise((r) => setTimeout(r, delay));
+    }
+  }
+}
+
+async function readProfilesFileOnce(file: string): Promise<LauncherProfilesDoc | null> {
   let raw: string;
   try {
     raw = await fs.readFile(file, 'utf8');
@@ -212,6 +233,11 @@ export async function readProfilesFile(file: string): Promise<LauncherProfilesDo
     throw new Error(`${path.basename(file)} is not a JSON object`);
   }
   return parsed as LauncherProfilesDoc;
+}
+
+/** An existing file the player (or a tool) locked against changes. */
+export async function isReadOnly(file: string): Promise<boolean> {
+  return fs.access(file, fsConstants.W_OK).then(() => false, () => true);
 }
 
 /** Rename errors Windows raises while another process (launcher, antivirus) has the file open. */

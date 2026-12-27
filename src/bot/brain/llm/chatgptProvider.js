@@ -50,7 +50,9 @@ export const CHATGPT_DEFAULT_MODEL = 'gpt-6-luna'
 // a say()-only turn, so the action never ran (8 of 9 off order lines). With
 // this flag the orchestrator sends those outputs back once and lets the
 // model take its next step (see talkOnlyNextStepFor in orchestrator.js).
-const CAPABILITIES = { vision: true, cached: true, local: false, toolSteps: true }
+// streams (261227, T820): its time limit restarts on every chunk, so a slow
+// answer is never cut and a second try needs no longer limit.
+const CAPABILITIES = { vision: true, cached: true, local: false, toolSteps: true, streams: true }
 
 // 261225 (T794): rescue retries for a transient failure (a stream that ended
 // with no terminal event, a dropped or refused connection, a mid-stream
@@ -118,7 +120,7 @@ export function createChatgptProvider(config, { fetchImpl = globalThis.fetch, ur
     return token
   }
 
-  async function call({ systemBlocks, tools, messages, signal, timeoutMs, onSay, spokenSay, namedUserBlocks }) {
+  async function call({ systemBlocks, tools, messages, signal, timeoutMs, onSay, spokenSay, namedUserBlocks, maxRetries = MAX_RESCUE_RETRIES }) {
     // Same [haiku?]/[haiku!]/[haiku✗] turn log as anthropicClient, so the
     // LogsBar, the quality-eval harness (snapshots, usage, scratchpad) and
     // post-mortems read a ChatGPT session the same way.
@@ -214,13 +216,13 @@ export function createChatgptProvider(config, { fetchImpl = globalThis.fetch, ur
         } catch (err) {
           // A timeout or a preempt is never retried here (the outer catch
           // types it); neither is a terminal plan answer.
-          if (timedOut || ctrl.signal.aborted || rescueRetries >= MAX_RESCUE_RETRIES || !isRetryableChatgptError(err)) throw err
+          if (timedOut || ctrl.signal.aborted || rescueRetries >= maxRetries || !isRetryableChatgptError(err)) throw err
           const sleepMs = RETRY_SLEEP_MS[rescueRetries]
           rescueRetries++
           logHaikuError({
             elapsedMs: now() - startedAt,
             name: err?.code || err?.name || 'Error',
-            message: `${err?.message ?? String(err)}, retry ${rescueRetries}/${MAX_RESCUE_RETRIES} in ${sleepMs}ms`,
+            message: `${err?.message ?? String(err)}, retry ${rescueRetries}/${maxRetries} in ${sleepMs}ms`,
             status: err?.httpStatus,
           })
           await abortableSleep(sleepMs, ctrl.signal)

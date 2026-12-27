@@ -108,10 +108,12 @@ export function wireLinkEvents(link, handlers, opts) {
       pvp: false,
       healthPct: typeof p.healthpct === 'number' ? p.healthpct : null,
       damage: typeof p.damage === 'number' ? p.damage : null,
-      ...(dark ? { darkness: true, torchNeed: torchShortfall(state) } : {}),
+      ...(dark ? { darkness: true, torchNeed: torchShortfall(state), caves: state?.world?.caves === true } : {}),
       // T767 (helper 0.3.8): it outruns her; whether she holds a weapon or
       // carries the makings of one. Facts for the fight-or-run call.
       ...(!dark && !p.isplayer && p.faster === true ? { faster: true } : {}),
+      // helper 0.3.9: how many monsters are on her.
+      ...(!dark && !p.isplayer && typeof p.onher === 'number' ? { onHer: p.onher } : {}),
       ...(!dark && !p.isplayer ? { weapon: weaponFacts(state) } : {}),
     })
   })
@@ -149,6 +151,8 @@ export function wireLinkEvents(link, handlers, opts) {
       // from the threat), and whether the threat outruns her.
       ...(what === 'retreat' && typeof p.to === 'string' && p.to ? { retreatTo: p.to } : {}),
       ...(what === 'retreat' && p.faster === true ? { faster: true } : {}),
+      // helper 0.3.9: beside that player already, standing and fighting.
+      ...(what === 'retreat' && p.stand === true ? { stand: true } : {}),
       ...(what === 'retreat' ? { weapon: weaponFacts(opts?.state?.()) } : {}),
       count: 1,
     })

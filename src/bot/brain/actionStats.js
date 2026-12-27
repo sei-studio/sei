@@ -64,6 +64,21 @@ export const SAY_EMITS = Object.freeze(['stream', 'response'])
  * about settled meanwhile (pass 84), a fight tool before it was stale.
  */
 export const SAY_EARLY_SKIPS = Object.freeze(['death', 'line_before', 'no_text', 'settled', 'stale'])
+/**
+ * 261227 (T820): how a line with no answer in the window ended (`owed_end`,
+ * on silent / error / aborted samples only; brain/owedLine.js).
+ *   declined      a whole turn ran on it and she said nothing
+ *   acted         she did something about it without a word, and the call that
+ *                 should have added the word failed
+ *   replaced      the player said something newer first
+ *   attempts      every try failed
+ *   expired       too old to try again
+ *   terminal      an error no later try can change (key, credit, quota)
+ *   stopped       the session ended or the game was paused
+ *   still_trying  a call for it failed and another try was due when the
+ *                 sample went out, so she may have answered later
+ */
+export const OWED_ENDS = Object.freeze(['declined', 'acted', 'replaced', 'attempts', 'expired', 'terminal', 'stopped', 'still_trying'])
 /** 261216: who a typed line was for (see notePlayerChat). */
 export const ADDRESSED_KINDS = Object.freeze(['named', 'direct', 'only_companion', 'no'])
 /** 261216: closed line shapes (brain/lineShape.js). */
@@ -206,6 +221,8 @@ function emptyAction() {
  *   llm_aborted?: number, llm_rate_limited?: number, busy_at_line?: BusyAtLine,
  *   say_ready_ms?: number, say_emit?: 'stream'|'response',
  *   say_early_skip?: 'death'|'line_before'|'no_text'|'settled'|'stale',
+ *   attempts?: number,
+ *   owed_end?: 'declined'|'replaced'|'attempts'|'expired'|'terminal'|'stopped'|'still_trying',
  *   reply_kind?: 'say'|'action_same_turn'|'action_later'|'say_suppressed',
  *   addressed?: 'named'|'direct'|'only_companion'|'no', other_humans?: boolean,
  *   line_shape?: 'question'|'short_ack'|'yes_no'|'other' }} ReplyLatencySample
@@ -405,6 +422,12 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
     if (p.addressed) sample.addressed = p.addressed
     if (typeof p.otherHumans === 'boolean') sample.other_humans = p.otherHumans
     if (p.shape) sample.line_shape = p.shape
+    // 261227 (T820): tries at the line, the failed ones and the one that got
+    // through, if any.
+    const end = outcome === 'replied' ? null : p.owedEnd ?? (p.failedTries ? 'still_trying' : null)
+    if (end) sample.owed_end = end
+    const gotThrough = outcome === 'replied' || end === 'declined'
+    sample.attempts = Math.max(1, (p.failedTries ?? 0) + (gotThrough ? 1 : 0))
     try { latencySink(sample) } catch {}
   }
 
@@ -690,6 +713,18 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
     noteSayReady() {
       const t = now()
       for (const p of pendingChats) { p.sayReadyAt = t; p.sayEarlySkip = undefined }
+    },
+    /**
+     * 261227 (T820), from brain/owedLine.js: a call for the waiting line
+     * failed, or the line was given up (OWED_ENDS). `older`: not the newest
+     * line, which is the one that replaced it.
+     */
+    noteLineOwed({ failed = false, end, older = false } = {}) {
+      const lines = older ? pendingChats.slice(0, -1) : pendingChats
+      for (const p of lines) {
+        if (failed) { p.failedTries = (p.failedTries ?? 0) + 1; p.owedEnd = undefined }
+        if (OWED_ENDS.includes(end)) p.owedEnd = end
+      }
     },
     /** 261224 (T789): that ready line was not sent early (SAY_EARLY_SKIPS). */
     noteSayEarlySkip(reason) {

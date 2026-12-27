@@ -127,6 +127,10 @@ function buildSdkOptions(config) {
 // inside the budget we were going to spend anyway.
 const MAX_RESCUE_RETRIES = 2
 const RETRY_MIN_REMAINING_MS = 2_500
+// 261227 (T820): past its time limit a streamed answer may go on while its
+// events come at most this far apart, and up to this many times the limit.
+const SLOW_GAP_MS = 6_000
+const SLOW_TOTAL_FACTOR = 2
 // Default sleep before rescue attempt N (when the server sends no
 // Retry-After): 500ms catches a connection blip / single dropped response;
 // 1.5s rides out a short origin restart (a Fly machine cycles in ~1-2s).
@@ -222,6 +226,8 @@ export function createAnthropicClient(config) {
    * @param {{role:'user'|'assistant',content:string|Array<any>}[]} req.messages — content may be a `ContentBlockParam[]` (text blocks, tool_use, tool_result). The SDK union accepts both `string` and block-array shapes; Loop.buildAnthropicPayload() emits the block-array form.
    * @param {AbortSignal} [req.signal]
    * @param {number} [req.timeoutMs]
+   * @param {number} [req.slowLimitMs]  the most time a streamed answer that is still coming in may take (default: twice timeoutMs)
+   * @param {number} [req.maxRetries]  rescue retries after a transient failure (default MAX_RESCUE_RETRIES)
    * @param {number} [req.maxTokens]
    * @param {Array<{role:string, content:Array<{type:string, name?:string, text?:string}>}>} [req.namedUserBlocks] Canonical pre-strip messages array carrying `name` fields on text blocks; used by log.js for cache-prefix hash elision. Logger-only; not sent to API.
    * @param {string} [req.path] Per-call SDK request path override. Used ONLY by the post-explicit-`visualize` turn to hit the proxy `/vision/v1/messages` vision-cap gate (15-02, VIS-07/D-09), and ONLY in cloud-proxy mode (BYOK/local providers never set it — D-11). When undefined the SDK uses its built-in `/v1/messages`.
@@ -230,7 +236,7 @@ export function createAnthropicClient(config) {
    * @param {{id:string,text:string}} [req.spokenSay] A say() line the caller ALREADY delivered to the player in an earlier attempt of this same turn (the orchestrator's timeout retry). Suppresses `onSay` for this call and collapses every say block in the response down to this one — same tool_use id, same text the player heard — so the caller's early-say bookkeeping still pairs up and the bot never repeats itself. call() sets this for itself on its own rescue retries.
    * @returns {Promise<{toolUses:Array<{id:string,name:string,input:any}>, text:string, usage:object, stopReason:string}>}
    */
-  async function call({ systemBlocks, tools, messages, signal, timeoutMs, maxTokens = 1024, namedUserBlocks, thinking, path, model: modelOverride, onSay, spokenSay }) {
+  async function call({ systemBlocks, tools, messages, signal, timeoutMs, maxTokens = 1024, namedUserBlocks, thinking, path, model: modelOverride, onSay, spokenSay, slowLimitMs = Infinity, maxRetries = MAX_RESCUE_RETRIES }) {
     logHaikuQuery({ messages, tools, systemBlocks, namedUserBlocks })
     // Breakpoint budget is 4 (Anthropic hard limit): the system tail carries
     // one and the seed turn two (cuboid grammar + heartbeat). The fourth is
@@ -289,7 +295,23 @@ export function createAnthropicClient(config) {
       if (signal.aborted) onExternalAbort()
       else signal.addEventListener('abort', onExternalAbort, { once: true })
     }
-    const deadline = setTimeout(() => { timedOut = true; ctrl.abort() }, budgetMs)
+    // 261227 (T820): slow is not stuck. A streamed answer that is still coming
+    // in at the limit may finish: cutting it and starting over at the same
+    // limit gave a 13 s model no answer at all. It goes on while events keep
+    // arriving (SLOW_GAP_MS), up to twice the limit in all, which is what the
+    // cut and its one retry took before. A call that has sent nothing, or went
+    // quiet, is cut at the limit as before. Pings do not count: they come on a
+    // stalled answer too.
+    let lastEventAt = null
+    const onDeadline = () => {
+      const now = Date.now()
+      const until = lastEventAt === null ? 0 : Math.min(lastEventAt + SLOW_GAP_MS, startedAt + Math.min(budgetMs * SLOW_TOTAL_FACTOR, slowLimitMs))
+      if (until > now) { deadline = setTimeout(onDeadline, until - now); return }
+      timedOut = true
+      ctrl.abort()
+    }
+    const startedAt = Date.now()
+    let deadline = setTimeout(onDeadline, budgetMs)
 
     // 260724: the say() line handed to onSay is already in the player's ear.
     // 260725: rather than making every later failure terminal (which dropped
@@ -351,6 +373,7 @@ export function createAnthropicClient(config) {
      * if extended thinking is ever enabled on a voice turn.
      */
     async function streamOnce(reqOpts) {
+      lastEventAt = null // an attempt that failed says nothing about this one
       const stream = await sdk.messages.create({ ...req, stream: true }, reqOpts)
       const content = []
       let usage = {}
@@ -364,6 +387,7 @@ export function createAnthropicClient(config) {
       try {
       for await (const ev of stream) {
         reading = false
+        if (ev.type !== 'ping') lastEventAt = Date.now()
         if (ev.type === 'message_start') {
           usage = { ...(ev.message?.usage ?? {}) }
         } else if (ev.type === 'content_block_start') {
@@ -419,7 +443,6 @@ export function createAnthropicClient(config) {
       return { content, usage, stop_reason: stopReason }
     }
 
-    const startedAt = Date.now()
     try {
       // Attempt loop: an optional 404 vision-path reroute plus up to
       // MAX_RESCUE_RETRIES transient-failure retries, ALL under the SAME
@@ -466,7 +489,7 @@ export function createAnthropicClient(config) {
           // (previously a slow call was invisible: a [haiku?] with no
           // [haiku!]).
           if (timedOut) {
-            logHaikuError({ elapsedMs, name: 'TimeoutError', message: `exceeded ${budgetMs}ms call budget` })
+            logHaikuError({ elapsedMs, name: 'TimeoutError', message: `exceeded ${budgetMs}ms call budget${lastEventAt === null ? '' : ' (answer had started)'}` })
             const e = new Error(`anthropic call exceeded ${budgetMs}ms budget`)
             e.name = 'AbortError'
             e.isTimeout = true
@@ -506,7 +529,7 @@ export function createAnthropicClient(config) {
           // honors the server's Retry-After but hard-caps it: a denied early
           // retry is a cheap rejection; a long obedient sleep is a dead bot.
           const remainingMs = budgetMs - (Date.now() - startedAt)
-          if (rescueRetries < MAX_RESCUE_RETRIES && isRetryableError(err) && remainingMs > RETRY_MIN_REMAINING_MS) {
+          if (rescueRetries < maxRetries && isRetryableError(err) && remainingMs > RETRY_MIN_REMAINING_MS) {
             const sleepMs = Math.max(100, Math.min(
               retryAfterMsFrom(err) ?? RETRY_SLEEP_DEFAULTS_MS[rescueRetries],
               RETRY_SLEEP_CAP_MS,
@@ -516,7 +539,7 @@ export function createAnthropicClient(config) {
             logHaikuError({
               elapsedMs,
               name: err?.name ?? 'Error',
-              message: `${err?.message ?? String(err)} — retry ${rescueRetries}/${MAX_RESCUE_RETRIES} in ${sleepMs}ms`,
+              message: `${err?.message ?? String(err)} — retry ${rescueRetries}/${maxRetries} in ${sleepMs}ms`,
               status: err?.status,
             })
             await abortableSleep(sleepMs, ctrl.signal)

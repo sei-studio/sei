@@ -3827,7 +3827,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       })();
     }
   });
-  ipcMain.handle(IpcChannel.config.saveApiKey, async (_event, plaintextArg: unknown): Promise<void> => {
+  ipcMain.handle(IpcChannel.config.saveApiKey, async (_event, plaintextArg: unknown, providerArg: unknown): Promise<void> => {
     // '' means CLEAR (260817, china-compat W10). SettingsScreen has always
     // called saveApiKey('') on a provider switch, but the old min(1) schema
     // rejected it and the renderer's best-effort catch swallowed the throw —
@@ -3840,7 +3840,11 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       await clearApiKey();
       return;
     }
-    await saveApiKey(plaintext);
+    await saveApiKey(plaintext, z.string().max(24).optional().parse(providerArg));
+  });
+  ipcMain.handle(IpcChannel.config.apiKeyProvider, async (): Promise<string | null> => {
+    const { apiKeyProvider } = await import('./apiKeyStore');
+    return await apiKeyProvider();
   });
   ipcMain.handle(IpcChannel.config.hasApiKey, async (): Promise<boolean> => {
     return await hasApiKey();
@@ -3858,6 +3862,11 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const { provider } = LlmProviderArgSchema.parse(argsRaw);
     const { listProviderModels } = await import('./llm/listModels');
     return await listProviderModels(provider);
+  });
+  ipcMain.handle(IpcChannel.llm.checkKey, async (_event, argsRaw: unknown) => {
+    const args = LlmProviderArgSchema.extend({ key: z.string().max(1000).optional() }).parse(argsRaw);
+    const { checkOwnKey } = await import('./llm/checkKey');
+    return await checkOwnKey(args.provider, args.key);
   });
   ipcMain.handle(IpcChannel.llm.test, async (_event, argsRaw: unknown) => {
     const args = LlmProviderArgSchema.extend({ model: z.string().max(200).default('') }).parse(argsRaw);
@@ -4989,6 +4998,14 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     // cached backend kind current (every writer does; see apiKeyStore).
     await setAiBackendKind(parsed.kind);
     trackAnalytics('backend_selected', { backend: parsed.kind });
+    // T822, T823: back on Sei the player's own key or Ollama no longer matters,
+    // so a launch from chat or a call need not wait out that block.
+    if (parsed.kind === 'cloud-proxy') {
+      const { clearSummonBlocksOfClass } = await import('./summonGuard');
+      for (const cls of ['LOCAL_NO_API_KEY', 'OLLAMA_NOT_RUNNING', 'OLLAMA_MODEL_MISSING', 'OLLAMA_MODEL_NO_TOOLS']) {
+        clearSummonBlocksOfClass(cls);
+      }
+    }
     // WR-05 follow-up: apply the new routing to the RUNNING bot immediately so
     // the swap doesn't wait for a manual stop+re-summon. No-op when idle (the
     // next summon reads ai_backend_kind fresh). switchBackend surfaces its own

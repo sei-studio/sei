@@ -240,7 +240,7 @@ src/
     legalVersions.ts    ToS/privacy version pins
 ```
 
-### UI languages (260730 zh, 261104 ja, ru, pt-BR, es)
+### UI languages (260730 zh, 261104 ja, ru, pt-BR, es, then it)
 
 The app UI language is `UserConfig.ui_language`, listed once in
 `src/shared/uiLanguage.ts` (`UI_LANGUAGES`, native names, BCP 47 tags,
@@ -251,7 +251,7 @@ The app UI language is `UserConfig.ui_language`, listed once in
 Windows update window, the Velopack splash, the free-play reset notice, the
 macOS DST grant panel) keeps en and zh inline and takes the four 261104
 languages from `src/shared/addedLanguageCopy.ts`.
-- **A new English string needs all five translations.**
+- **A new English string needs all six translations.**
   `dictionaries.test.ts` fails on a missing key, an empty value, an em dash,
   a "friend" word, or a placeholder that differs from the English key.
 - Plurals: write `{n, plural, one {...} few {...} many {...} other {...}}`

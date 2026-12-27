@@ -46,24 +46,15 @@ const NO_KEY = "Your companion can't see your screen: no API key is saved. Add o
 
 // The first test cold-imports the chat store (over 5 s on a loaded machine).
 describe('backseat failure notice (T730)', { timeout: 30_000 }, () => {
-  it('turns the reason into its line, once per window per reason', async () => {
+  it('turns the reason into its line, standing once', async () => {
     const store = await loadStore();
     pushHandler({ characterId: 'c1', message: notice('local-err-backseat-1', 'no_api_key') });
     pushHandler({ characterId: 'c1', message: notice('local-err-backseat-2', 'no_api_key') });
     expect(companionTexts(store.getState().messages.c1)).toEqual([NO_KEY]);
-    // A different reason is its own line.
+    // A different reason takes its place.
     pushHandler({ characterId: 'c1', message: notice('local-err-backseat-3', 'ollama_unreachable') });
     expect(companionTexts(store.getState().messages.c1)).toEqual([
-      NO_KEY,
       "Sei can't reach Ollama. Start the Ollama app, then share your screen again.",
-    ]);
-    // After the window it is shown again.
-    now += 10 * 60_000;
-    pushHandler({ characterId: 'c1', message: notice('local-err-backseat-4', 'no_api_key') });
-    expect(companionTexts(store.getState().messages.c1)).toEqual([
-      NO_KEY,
-      "Sei can't reach Ollama. Start the Ollama app, then share your screen again.",
-      NO_KEY,
     ]);
   });
 

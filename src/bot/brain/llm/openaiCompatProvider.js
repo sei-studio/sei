@@ -30,6 +30,7 @@ import {
   thinkingUsage,
   visibleText,
 } from './thinkingBudget.js'
+import { callTimeoutError } from './callTimeout.js'
 
 const CAPABILITIES_BY_KIND = {
   openai:     { vision: true,  cached: true,  local: false },
@@ -108,6 +109,7 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
     const variantsFor = (prevRoom) => compatVariants({ kind, baseUrl: baseURL, model, maxTokens: req.maxTokens ?? 1024, prevRoom, apiKey })
     return callWithEmptyRetry(variantsFor, (variants) => attempt(req, variants), {
       signal: req.signal,
+      retryEmpty: req.maxRetries !== 0,
       onEmpty: (e) => console.warn(
         `[sei/llm] ${kind} ${model}: empty reply at the token limit; ${e.room > 0 ? 'the second try' : 'no larger limit left, so no second try'}${e.recovered ? ' answered' : ' did not help'}`,
       ),
@@ -141,7 +143,8 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
     const effectiveTimeoutMs = kind === 'deepseek'
       ? Math.max(requestedTimeoutMs, DEEPSEEK_TIMEOUT_FLOOR_MS)
       : requestedTimeoutMs
-    const timer = setTimeout(() => controller.abort(), effectiveTimeoutMs)
+    let timedOut = false
+    const timer = setTimeout(() => { timedOut = true; controller.abort() }, effectiveTimeoutMs)
     let sent
     try {
       sent = await sendVariants({
@@ -162,6 +165,8 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
           signal: controller.signal,
         }),
       })
+    } catch (err) {
+      throw timedOut && !signal?.aborted ? callTimeoutError(kind, effectiveTimeoutMs) : err
     } finally {
       clearTimeout(timer)
       if (signal) signal.removeEventListener('abort', onParentAbort)
@@ -169,7 +174,7 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
     const { resp, variant } = sent
     if (!resp.ok) {
       const text = sent.errText ?? await resp.text().catch(() => '')
-      throw new Error(`${kind} API ${resp.status}: ${text.slice(0, 500)}`)
+      throw Object.assign(new Error(`${kind} API ${resp.status}: ${text.slice(0, 500)}`), { status: resp.status, headers: resp.headers })
     }
     const data = await resp.json()
     const res = openAIResponseToAnthropic(data)

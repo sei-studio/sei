@@ -33,7 +33,7 @@ import { useT, uiLanguage, uiLocale } from '../lib/i18n';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { resolvedScheme } from '../lib/theme';
 import { useDataStore } from '../lib/stores/useDataStore';
-import { useChatStore } from '../lib/stores/useChatStore';
+import { isAppRow, ownKeyRowReason, useChatStore } from '../lib/stores/useChatStore';
 import { useChessStore, isChessOpen, isChessReplayOpen } from '../lib/stores/useChessStore';
 import { useVoiceStore } from '../lib/stores/useVoiceStore';
 import { useBackseatStore, backseatCapture } from '../lib/stores/useBackseatStore';
@@ -43,6 +43,7 @@ import { useMcDashboardStore } from '../lib/stores/useMcDashboardStore';
 import { getGameSurface } from '../lib/gameSurfaces';
 import { botGameName } from '../lib/gameLaunch';
 import { GameSurface } from '../components/GameSurface';
+import { BackToSeiOffer } from '../components/BackToSeiOffer';
 import { ChatTopBar } from '../components/ChatTopBar';
 import { sei } from '../lib/ipcClient';
 import { noteComposerTyping } from '../lib/chatPrewarm';
@@ -555,16 +556,18 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
       >
         <CopyIcon size={15} />
       </button>
-      <button
-        type="button"
-        className={styles.rowActionBtn}
-        onClick={() => onReply(m)}
-        aria-label={t('Reply')}
-        data-tip={t('Reply')}
-        data-tip-edge="right"
-      >
-        <ReplyIcon size={15} />
-      </button>
+      {isAppRow(m) ? null : (
+        <button
+          type="button"
+          className={styles.rowActionBtn}
+          onClick={() => onReply(m)}
+          aria-label={t('Reply')}
+          data-tip={t('Reply')}
+          data-tip-edge="right"
+        >
+          <ReplyIcon size={15} />
+        </button>
+      )}
     </div>
   );
 
@@ -998,6 +1001,16 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
               </div>
             ) : null;
 
+            // T822, T823: My keys cannot answer: one tap back to Sei, on the
+            // newest row only (an older one has been answered since).
+            const ownKeyReason = i === arr.length - 1 ? ownKeyRowReason(m.id) : null;
+            const backOffer =
+              ownKeyReason ? (
+                <div className={styles.rowOffer} data-testid="back-to-sei">
+                  <BackToSeiOffer surface="chat" reason={ownKeyReason} lineClassName={styles.rowOfferLine} />
+                </div>
+              ) : null;
+
             const row = isLead ? (
               <div className={styles.rowLead}>
                 {/* Quoted reply spans the full row ABOVE the avatar (Discord-style)
@@ -1040,6 +1053,7 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
                   {m.text ? <div className={styles.msgText}>{m.text}</div> : null}
                   {m.attachments?.length ? <MessageAttachments items={m.attachments} /> : null}
                   {m.clip ? <ClipCard clip={m.clip} /> : null}
+                  {backOffer}
                 </div>
                 {rowActions(m)}
               </div>
@@ -1050,6 +1064,7 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
                   {m.text}
                   {m.attachments?.length ? <MessageAttachments items={m.attachments} /> : null}
                   {m.clip ? <ClipCard clip={m.clip} /> : null}
+                  {backOffer}
                 </div>
                 {rowActions(m)}
               </div>

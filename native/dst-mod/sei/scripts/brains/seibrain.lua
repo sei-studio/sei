@@ -60,6 +60,10 @@ local WARM_SAFE_DIST = 3
 local FUEL_RADIUS = 10
 local DEFEND_MARGIN = 0.1
 local DEFEND_REPORT_S = 15
+-- How long one bite of a pack keeps her running, and how much longer while it
+-- is still close behind her (SeiBrain:FightBack).
+local PACK_FLEE_S = 6
+local PACK_FLEE_MORE_S = 2
 -- Retry gaps so a habit that cannot finish (no valid spot, no path) does not
 -- spin every frame.
 local LIGHT_RETRY_S = 4
@@ -86,6 +90,7 @@ function SeiGoTo:Visit()
         self.cmd = nil
         return
     end
+    cmd.state.walkedAt = GetTime()
     if self.cmd ~= cmd then
         self.cmd = cmd
         local loco = self.inst.components.locomotor
@@ -150,6 +155,56 @@ function SeiSeekLight:Visit()
     self:Sleep(0.5)
 end
 
+-- ── custom node: fight ──────────────────────────────────────────────────────
+--
+-- ChaseAndAttack on whoever Reflexes.Foe names, plus stepping out of a bite
+-- (Reflexes.StepBack, 0.3.9). Looks about every other frame, because a hound's
+-- bite lands half a second after it starts.
+
+local SeiFight = Class(ChaseAndAttack, function(self, inst, foe)
+    ChaseAndAttack._ctor(self, inst, 20, 30)
+    self.foe = foe
+end)
+
+function SeiFight:Visit()
+    local inst, combat = self.inst, self.inst.components.combat
+    local foe = self.foe(inst)
+    if foe ~= nil and combat.target ~= foe then combat:SetTarget(foe) end
+    local away = foe ~= nil and Reflexes.StepBack(inst, foe) or nil
+    if away ~= nil then
+        inst.components.locomotor:RunInDirection(away)
+        self.stepping = true
+        self.startruntime = nil
+        self.status = RUNNING
+    else
+        if self.stepping then
+            self.stepping = nil
+            inst.components.locomotor:Stop()
+        end
+        ChaseAndAttack.Visit(self)
+    end
+    if self.status == RUNNING then self:Sleep(0.06) end
+end
+
+-- ── custom node: round a monster that stands in the way ────────────────────
+
+local SeiGoRound = Class(BehaviourNode, function(self, inst, way)
+    BehaviourNode._ctor(self, "SeiGoRound")
+    self.inst = inst
+    self.way = way
+end)
+
+function SeiGoRound:Visit()
+    local x, z = self.way(self.inst)
+    if x == nil then
+        self.status = FAILED
+        return
+    end
+    self.inst.components.locomotor:GoToPoint(Vector3(x, 0, z), nil, true)
+    self.status = RUNNING
+    self:Sleep(0.25)
+end
+
 -- ── predicates ──────────────────────────────────────────────────────────────
 
 local function survivorOf(inst)
@@ -193,18 +248,23 @@ end
 -- lightNext is the earliest time the light habit may try again. Every
 -- attempt sets it, including one that returned no action (it equipped a
 -- carried light, or there is nothing to do but walk to a light), so a step
--- that changes nothing cannot repeat every frame.
+-- that changes nothing cannot repeat every frame. lightIdle marks a wait set
+-- while she was lit: work that takes her out of the light ends it at once
+-- (Reflexes.LightWaits).
 local function lightStep(inst)
     if inst.sg ~= nil and inst.sg:HasStateTag("busy") then return nil end
     local now = GetTime()
-    if inst.sei.lightNext ~= nil and now < inst.sei.lightNext then return nil end
+    local onJob = inst.sei.cmd ~= nil and not Commands.KeepingUp(inst.sei.cmd)
+    if Reflexes.LightWaits(inst, now, onJob) then return nil end
     local b, picking
+    inst.sei.lightIdle = nil
     if Reflexes.NeedsLight(inst) then
         b, picking = Reflexes.LightAction(inst, LIGHT_SEE_DIST)
         inst.sei.lightNext = now + (picking and LIGHT_PICK_RETRY_S or LIGHT_RETRY_S)
     else
         b = Reflexes.DuskPrep(inst, LIGHT_SEE_DIST)
         inst.sei.lightNext = now + (b ~= nil and LIGHT_RETRY_S or LIGHT_IDLE_RETRY_S)
+        inst.sei.lightIdle = b == nil
     end
     return b
 end
@@ -286,26 +346,45 @@ local function rescueTarget(inst)
     return Reflexes.RescueLeader(inst, hostileNear(inst, RUN_AWAY_DIST))
 end
 
+local function wayRound(inst)
+    return Reflexes.WayRound(inst, hostileNear(inst, RUN_AWAY_DIST))
+end
+
 local function besideRescuer(inst, leader)
     return Util.DistXZ(inst, leader) <= 4
+end
+
+-- Who the fight node fights: the target of an attack order, else whoever
+-- she stands against beside the player, else the fight she is in.
+local function foeOf(inst)
+    if inst.sei == nil or inst.sei.paused then return nil end
+    local cmd = inst.sei.cmd
+    if cmd ~= nil and cmd.kind == "attack" then return cmd.state.deathTarget end
+    -- Sent somewhere in the middle of a fight: she goes.
+    if not inst.sei.fight or (cmd ~= nil and cmd.kind == "goto") then return nil end
+    return Reflexes.Foe(inst) or Reflexes.StandAgainst(inst)
 end
 
 local function attacking(inst)
     if inst.sei == nil or inst.sei.paused then return false end
     local cmd = inst.sei.cmd
-    if cmd ~= nil and cmd.kind == "attack" then return true end
-    if inst.sei.fight and inst.components.combat ~= nil and inst.components.combat.target ~= nil then
-        local t = inst.components.combat.target
-        return t:IsValid() and not t:HasTag("player")
-    end
+    if cmd ~= nil and cmd.kind == "attack" or foeOf(inst) ~= nil then return true end
+    -- The fight is over: the next one starts with a fresh leash.
+    inst.sei.leashing, inst.sei.leashOff = nil, nil
     return false
+end
+
+-- Beside the player with something on her that outruns her: the retreats
+-- below the player's side have nowhere to go, so the fight has the body.
+local function standing(inst)
+    return Reflexes.StandAgainst(inst) ~= nil
 end
 
 -- A survival reflex is holding the body where it is: running from a fight,
 -- walking to (or standing in) a light it found, warming at a fire. The
 -- leader catch-up waits for it (sei/leader.lua).
 local function reflexHolds(inst)
-    if shouldRunAway(inst) or fleeing(inst) then return true end
+    if shouldRunAway(inst) or (fleeing(inst) and not inst.sei.fromPack) then return true end
     if needsLight(inst) and seekLightTarget(inst) ~= nil then return true end
     if inst.IsFreezing ~= nil and inst:IsFreezing() and warmFireTarget(inst) ~= nil then return true end
     return false
@@ -389,14 +468,19 @@ function SeiBrain:OnStart()
             -- external brain can narrate it (sei:attacked kind 'reflex').
             local now = GetTime()
             local danger = shouldRunAway(inst)
+            inst.sei.runs = danger or (fleeing(inst) and not needsLight(inst))
             if danger and now - self.lastLowHealthReport > 12 then
                 self.lastLowHealthReport = now
                 local h = hostileNear(inst, RUN_AWAY_DIST)
                 local to = Reflexes.RescueLeader(inst, h)
+                -- 0.3.9: beside the player already, and it outruns her: she
+                -- stays there and fights.
+                local foe = Reflexes.StandAgainst(inst)
+                if foe ~= nil then to = Reflexes.HelpfulLeader(inst) end
                 -- 0.3.8: where the body is going (to the player, or away),
                 -- and whether the threat runs at least as fast as she does.
-                Events.Post("survival", { what = "retreat", threat = h and h.prefab or "hostiles", healthpct = Util.Round1(healthPct(inst)),
-                    to = to ~= nil and (to.name or "") or nil, faster = Reflexes.Outpaces(h, inst) })
+                Events.Post("survival", { what = "retreat", threat = foe and foe.prefab or h and h.prefab or "hostiles", healthpct = Util.Round1(healthPct(inst)),
+                    to = to ~= nil and (to.name or "") or nil, faster = Reflexes.Outpaces(foe or h, inst), stand = foe ~= nil or nil })
             end
             if not danger and not fleeing(inst) then Reflexes.ClearRescue(inst) end
             -- Keep the fires near the body burning visibly even when no
@@ -408,8 +492,11 @@ function SeiBrain:OnStart()
                 Events.Post("survival", { what = "dark", phase = TheWorld.state.phase })
             end
             if inst.sei ~= nil and not inst.sei.paused then
-                Reflexes.StowDayTorch(inst)
+                Reflexes.StowTorch(inst)
+                -- Is the fight she is in still one (an order ends its own)?
+                if inst.sei.cmd == nil or inst.sei.cmd.kind ~= "attack" then Reflexes.Foe(inst) end
                 self:Defend(now)
+                self:FightBack()
                 -- Keep up with the leader (wormholes, boats, rides) and
                 -- notice them turning into a ghost (261212).
                 Leader.Tick(inst, self.leader, now, reflexHolds)
@@ -430,7 +517,8 @@ function SeiBrain:OnStart()
         WhileNode(function() return onFire(inst) end, "OnFire", Panic(inst)),
         WhileNode(function() return shouldRunAway(inst) and rescueTarget(inst) ~= nil end, "LowHealthToPlayer",
             SeiSeekLight(inst, "RunToPlayer", rescueTarget, besideRescuer)),
-        WhileNode(function() return shouldRunAway(inst) end, "LowHealthRunAway",
+        WhileNode(function() return shouldRunAway(inst) and wayRound(inst) ~= nil end, "LowHealthGoRound", SeiGoRound(inst, wayRound)),
+        WhileNode(function() return shouldRunAway(inst) and not standing(inst) end, "LowHealthRunAway",
             RunAway(inst, function(guy) return guy:HasTag("_combat") and guy:HasTag("hostile") and not guy:HasTag("player") end, RUN_AWAY_DIST, STOP_RUN_AWAY_DIST)),
         -- asleep in a tent or bedroll: leave her be (see sleepingIn)
         WhileNode(function() return sleepingIn(inst) end, "Asleep", ActionNode(function() end)),
@@ -442,13 +530,15 @@ function SeiBrain:OnStart()
         -- 2. flee (explicit)
         WhileNode(function() return fleeing(inst) and rescueTarget(inst) ~= nil end, "FleeToPlayer",
             SeiSeekLight(inst, "FleeToPlayer", rescueTarget, besideRescuer)),
-        WhileNode(function() return fleeing(inst) end, "Flee",
+        WhileNode(function() return fleeing(inst) and wayRound(inst) ~= nil end, "FleeGoRound", SeiGoRound(inst, wayRound)),
+        WhileNode(function() return fleeing(inst) and not standing(inst) end, "Flee",
             RunAway(inst, function(guy) return guy:HasTag("_combat") and not guy:HasTag("player") and not guy:HasTag("companion") end, 14, 20)),
-        -- 3. attack / fight back; a monster after her is fought near the
-        --    player she follows (0.3.8, Reflexes.FightLeash)
+        -- 3. attack / fight back; a monster after her, and any fight without
+        --    an order once the player is well away, is fought near the player
+        --    she follows (0.3.8, 0.3.9, Reflexes.FightLeash)
         WhileNode(function() return attacking(inst) and Reflexes.FightLeash(inst) ~= nil end, "FightNearPlayer",
             SeiSeekLight(inst, "FightNearPlayer", Reflexes.FightLeash, function(i, l) return Util.DistXZ(i, l) <= 5 end)),
-        WhileNode(function() return attacking(inst) end, "Attack", ChaseAndAttack(inst, 20, 30)),
+        WhileNode(function() return attacking(inst) end, "Attack", SeiFight(inst, foeOf)),
         -- 4. tend a fire running low (dusk/night)
         DoAction(inst, function() return fuelStep(inst) end, "Fuel", true),
         -- 5. goto
@@ -484,6 +574,34 @@ function SeiBrain:Defend(now)
         Events.Post("survival", { what = "defend", threat = threat.prefab, guid = threat.GUID,
             player = victim ~= nil and (victim.name or victim.prefab) or "", userid = victim ~= nil and victim.userid or "" })
     end
+end
+
+--- Hit by a monster with nothing else to fight: hit back ("fight back when
+--- hit", which the snapshot has always said; until 0.3.9 the body stood there
+--- and took the bites until an attack order came). A walk she was sent on
+--- goes on, and below the flee threshold (Reflexes.HitBy) the retreat has the
+--- body.
+function SeiBrain:FightBack()
+    local inst, sei = self.inst, self.inst.sei
+    if not fleeing(inst) then
+        sei.fromPack = nil
+    elseif sei.fromPack and sei.flee - GetTime() < PACK_FLEE_MORE_S and Reflexes.Hunted(inst, RUN_AWAY_DIST) and Reflexes.Outnumbered(inst) then
+        -- Else she turned back to the player through the pack behind her
+        -- (behave.ts spider3-walk).
+        sei.flee = GetTime() + PACK_FLEE_MORE_S
+    end
+    if not sei.fight or fleeing(inst) or inst.components.combat == nil then return end
+    if inst.components.combat.target ~= nil then return end
+    if sei.cmd ~= nil and (sei.cmd.kind == "attack" or sei.cmd.kind == "goto") then return end
+    local v = Reflexes.HitBy(inst)
+    if v == nil then return end
+    -- A pack: keep moving, to the player and around them, as after a flee
+    -- command.
+    if Reflexes.Outnumbered(inst) then
+        sei.flee, sei.foe, sei.fromPack = GetTime() + PACK_FLEE_S, nil, true
+        return
+    end
+    inst.components.combat:SetTarget(v)
 end
 
 function SeiBrain:OnStop()

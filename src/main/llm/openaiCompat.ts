@@ -23,6 +23,7 @@
 import type { ProviderKind } from '../../shared/llmCatalog';
 import { DEEPSEEK_EXTRA_BODY, FIRST_TOKEN_TIMEOUT_FLOOR_MS, modelVision } from '../../shared/llmCatalog';
 import type { LlmCallParams, LlmProvider, LlmResult, LlmToolUse } from './types';
+import { webPageError } from './webPage';
 import { requestDeadline, timeoutOr } from './timeout';
 import {
   callWithEmptyRetry,
@@ -220,6 +221,8 @@ export function createOpenAICompatProvider(opts: {
         const text = sent.errText ?? (await resp.text().catch(() => ''));
         throw new Error(`${kind} API ${resp.status}: ${text.slice(0, 500)}`);
       }
+      // A streamed read would skip every line of a login page and end empty.
+      if (/^text\/html\b/i.test(resp.headers?.get?.('content-type') ?? '')) throw webPageError();
 
       let text: string;
       let toolUses: LlmToolUse[];

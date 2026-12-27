@@ -290,6 +290,20 @@
   word-break: break-word;
 }
 
+/* T822: the way back to Sei under a no-key line. */
+.rowOffer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-top: var(--space-xs);
+}
+
+.rowOfferLine {
+  font-family: var(--sans);
+  font-size: 13px;
+  color: var(--text);
+}
+
 /* Change #9 — per-message copy / reply cluster, revealed on row hover, pinned
  * to the right of the row. Sharp hairline surface chip (Summoning Terminal). */
 .rowActions {

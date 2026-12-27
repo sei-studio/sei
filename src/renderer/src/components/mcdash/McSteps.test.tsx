@@ -57,6 +57,8 @@ interface Opts {
   dismissed?: boolean;
   lanOpen?: boolean;
   lanVersion?: string;
+  /** UserConfig.mc_other_launcher: "I use another launcher" was pressed. */
+  otherLauncher?: boolean;
   /** The companion c1's summon status (default: none). */
   summon?: unknown;
 }
@@ -64,11 +66,12 @@ interface Opts {
 async function mockStores(opts: Opts): Promise<void> {
   vi.resetModules();
   vi.doMock('minecraft-protocol/src/version.js', () => ({ supportedVersions: SUPPORTED }));
-  const setup = { installs: opts.installs, extras: opts.extras ?? null, scanning: false, dismissed: opts.dismissed ?? false, scan: vi.fn(), hydrate: vi.fn(), dismiss: vi.fn() };
-  const { selectReadyVersion } = await import('./useMcSetupStore');
+  const setup = { installs: opts.installs, extras: opts.extras ?? null, scanning: false, dismissed: opts.dismissed ?? false, otherLauncher: opts.otherLauncher ?? false, scan: vi.fn(), hydrate: vi.fn(), dismiss: vi.fn(), setOtherLauncher: vi.fn() };
+  const { selectReadyVersion, selectStartVersion } = await import('./useMcSetupStore');
   vi.doMock('./useMcSetupStore', () => ({
     useMcSetupStore: Object.assign((selector: (s: typeof setup) => unknown) => selector(setup), { getState: () => setup }),
     selectReadyVersion,
+    selectStartVersion,
   }));
   vi.doMock('../../lib/stores/useWizardStore', () => ({
     useWizardStore: (selector: (s: { open: boolean; openWizard: () => void }) => unknown) => selector({ open: false, openWizard: vi.fn() }),
@@ -203,7 +206,7 @@ describe('useMcSetupSteps + McLaunchPanel', () => {
   // 260929 (R1b): with a Sei-ready install the world step and the panel offer
   // Start Minecraft; not before setup, and not once a world is open.
   it('Test 10: Start Minecraft appears once a Sei profile exists and no world is open', async () => {
-    const ready = { ...VANILLA, loader: 'fabric' as const, fabric_mc_versions: ['1.21.4'], csl_installed: true };
+    const ready = { ...VANILLA, loader: 'fabric' as const, fabric_mc_versions: ['1.21.4'], csl_installed: true, sei_ready_versions: ['1.21.4'] };
     const steps = await renderSteps({ installs: [ready] });
     expect(steps).toContain('data-step="world"');
     expect(steps).toContain('>Start Minecraft<');
@@ -213,6 +216,18 @@ describe('useMcSetupSteps + McLaunchPanel', () => {
     expect(await renderPanel({ installs: [ready], lanOpen: true, lanVersion: '1.21.4' })).not.toContain('Start Minecraft');
     expect(await renderPanel({ installs: [VANILLA] })).not.toContain('Start Minecraft');
     expect(await renderPanel({ installs: [VANILLA], dismissed: true })).not.toContain('Start Minecraft');
+  });
+
+  // T821: Start selects a profile in the official launcher, so a CurseForge
+  // pack alone never offers it. Launch must stay: the companion joins the pack.
+  it('Test 10b: a ready CurseForge pack offers Launch, not Start Minecraft', async () => {
+    const pack: McInstall = { ...VANILLA, id: 'c', kind: 'curseforge', label: 'Pack', loader: 'fabric', csl_installed: true, fabric_mc_versions: undefined };
+    for (const installs of [[pack], [VANILLA, pack]]) {
+      expect(await renderSteps({ installs })).not.toContain('Start Minecraft');
+      const panel = await renderPanel({ installs });
+      expect(panel).not.toContain('Start Minecraft');
+      expect(panel).toContain('>Launch<');
+    }
   });
 
   // 261104: why no Java install was found, and what Sei can do about it.
@@ -256,11 +271,77 @@ describe('useMcSetupSteps + McLaunchPanel', () => {
     const big = panel.match(/<button[^>]*>Stop waiting<\/button>/)?.[0] ?? '';
     expect(big).not.toBe('');
     expect(big).not.toContain('disabled');
-    expect(panel).toContain('Waiting for your world... Press Esc and choose Open to LAN.');
+    expect(panel).toContain('Waiting for your world... Press Esc and choose Open to LAN. Another launcher works too.');
     // Still joining (not waiting): the label stays a disabled progress line.
     const joining = await renderPanel({ installs: [ready], summon: { kind: 'connecting', characterId: 'c1', stage: 'joining' } });
     expect(joining).toMatch(/<button[^>]*disabled[^>]*>Joining your world\.\.\.<\/button>/);
     expect(joining).not.toContain('Stop waiting');
+    expect(joining).not.toContain('Another launcher works too.');
+  });
+
+  // T813: nothing found is not the end for a player on another launcher.
+  it('Test 14: nothing found and no world: the way out is offered, Launch is not', async () => {
+    const steps = await renderSteps({ installs: [] });
+    expect(steps).toContain('Playing Java Edition in another launcher? That works too.');
+    expect(steps).toMatch(/<button[^>]*class="link"[^>]*>I use another launcher<\/button>/);
+    expect(steps).toContain('data-complete="false"');
+    expect(steps).toContain('data-count="3"');
+    // Not on the notes that already know better, nor when Java is there.
+    for (const opts of [
+      { installs: [], extras: { others: [], bedrock: true, launcherInstalled: true } },
+      { installs: [], extras: { others: [], bedrock: false, launcherInstalled: true } },
+      { installs: [], extras: { others: [{ launcher: 'prism', label: 'A', mc_version: null, loader: null }], bedrock: false, launcherInstalled: false } },
+      { installs: [VANILLA] },
+    ] satisfies Opts[]) {
+      expect(await renderSteps(opts)).not.toContain('I use another launcher');
+    }
+  });
+
+  it('Test 15: nothing found with a world open: Launch, and no step left', async () => {
+    for (const bedrock of [false, true]) {
+      const opts: Opts = { installs: [], extras: { others: [], bedrock, launcherInstalled: false }, lanOpen: true };
+      const steps = await renderSteps(opts);
+      expect(steps).toContain('data-complete="true"');
+      expect(steps).toContain('data-count="2"');
+      expect(steps).toContain('Your world is open to LAN.');
+      expect(steps).not.toContain('Install Minecraft Java Edition');
+      const panel = await renderPanel(opts);
+      expect(panel).toMatch(/<button[^>]*>Launch<\/button>/);
+      expect(panel).not.toContain('>Set up<');
+    }
+  });
+
+  it('Test 16: "I use another launcher": the world step is next and Launch is on', async () => {
+    const steps = await renderSteps({ installs: [], otherLauncher: true });
+    expect(steps).toContain('data-step="world"');
+    expect(steps).toContain('Waiting for your world...');
+    expect(steps).toContain('data-complete="true"');
+    expect(await renderPanel({ installs: [], otherLauncher: true })).toContain('>Launch<');
+    // A Java install found later is set up as usual: the flag no longer counts.
+    const found = await renderSteps({ installs: [VANILLA], otherLauncher: true });
+    expect(found).toContain('data-step="install"');
+    expect(found).toContain('data-complete="false"');
+    // A world open does not skip that setup either (unchanged).
+    expect(await renderSteps({ installs: [VANILLA], lanOpen: true })).toContain('data-complete="false"');
+  });
+
+  it('Test 17: the store keeps the choice, in the config too', async () => {
+    vi.resetModules();
+    vi.doUnmock('./useMcSetupStore');
+    let cfg: Record<string, unknown> = { tts_engine: 'x' };
+    const bridge = (globalThis as unknown as { window: { sei: Record<string, unknown> } }).window.sei;
+    bridge.getConfig = vi.fn(async () => cfg);
+    bridge.saveConfig = vi.fn(async (next: Record<string, unknown>) => void (cfg = next));
+    const { useMcSetupStore } = await import('./useMcSetupStore');
+    await useMcSetupStore.getState().hydrate();
+    expect(useMcSetupStore.getState().otherLauncher).toBe(false);
+    await useMcSetupStore.getState().setOtherLauncher();
+    expect(cfg).toEqual({ tts_engine: 'x', mc_other_launcher: true });
+    await useMcSetupStore.getState().dismiss();
+    expect(cfg).toEqual({ tts_engine: 'x', mc_other_launcher: true, mc_setup_dismissed: true });
+    useMcSetupStore.setState({ otherLauncher: false });
+    await useMcSetupStore.getState().hydrate();
+    expect(useMcSetupStore.getState().otherLauncher).toBe(true);
   });
 
   it('Test 8: every t() key has a zh entry and no em dash', async () => {

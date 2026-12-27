@@ -1408,6 +1408,12 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       .finally(settleTts);
   }
 
+  /** She has a line again, so a notice that was there until then goes. */
+  function clearSpokenNotice(): void {
+    if (callNoticeUntilSpoken !== null && get().callNotice === callNoticeUntilSpoken) set({ callNotice: '' });
+    callNoticeUntilSpoken = null;
+  }
+
   /** Speak one companion line on the live call and run the director's capture
    * bookkeeping for it. `originSeq` is the directorSeq current when this line's
    * generation was dispatched (see speakerOriginSeq) — only a CURRENT-origin
@@ -1659,6 +1665,12 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             if (!directorSendFailed.delete(speakerId)) break;
             if (attempt >= TURN_RETRY_DELAYS_MS.length) {
               replyClock.failed(mySeq);
+              // T823: the retries ran out, so say it instead of going quiet.
+              // Gone at her next line.
+              if (mySeq === directorSeq && get().status === 'live' && !get().callNotice) {
+                callNoticeUntilSpoken = t('Something went wrong. Try again.');
+                set({ callNotice: callNoticeUntilSpoken });
+              }
               break;
             }
             if (mySeq !== directorSeq || get().status !== 'live' || !get().participants.includes(speakerId)) break;
@@ -1801,6 +1813,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       if (session !== mySession || mySeq !== directorSeq) return; // superseded while generating
       if (get().status !== 'live' || !get().participants.includes(speakerId)) return;
       const nudgeLines = (result?.messages ?? []).filter((r) => r.text);
+      if (nudgeLines.length) clearSpokenNotice();
       for (let i = 0; i < nudgeLines.length; i++) {
         // Group calls: capture opens so the room hears it and may react.
         spoke = true;
@@ -2060,10 +2073,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     onCompanionText: (characterId, text, ctx) => {
       const s = get();
       if (!s.participants.includes(characterId)) return;
-      if (callNoticeUntilSpoken !== null) {
-        if (s.callNotice === callNoticeUntilSpoken) set({ callNotice: '' });
-        callNoticeUntilSpoken = null;
-      }
+      clearSpokenNotice();
       // Date the line to its turn: the seq current when this speaker's
       // generation was dispatched (armTurnCapture / voiceGreet recorded it). No
       // record = a generation the renderer never dispatched (an in-world say()

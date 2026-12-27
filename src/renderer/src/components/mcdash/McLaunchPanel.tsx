@@ -44,7 +44,8 @@ import React from 'react';
 import { useDataStore } from '../../lib/stores/useDataStore';
 import { attemptSummon, stopSummonNow } from '../../lib/summonFlow';
 import { requestGameLaunch } from '../../lib/gameLaunch';
-import { errorCopyText } from '../../lib/errors';
+import { errorCopyText, ownKeyErrorReason } from '../../lib/errors';
+import { BackToSeiOffer } from '../BackToSeiOffer';
 import { connectingLabel, isWaitingForWorld } from '../../lib/summonProgress';
 import { MC_RANGE_VARS, mcVersionSpanList, worldTooNewForSei } from '../../lib/mcVersions';
 import { GamePackCard } from '../games/GamePackCard';
@@ -155,6 +156,8 @@ export function McLaunchPanel({ characterId }: McLaunchPanelProps): React.ReactE
   // "Start Minecraft" shortcut and the one open-to-LAN line in the meantime.
   const waiting = isWaitingForWorld(summon);
   const resetLine = useResetLine();
+  // T822, T823: a launch or session the player's own key stopped offers the way back to Sei.
+  const ownKeyReason = summon?.kind === 'error' && !summon.transient ? ownKeyErrorReason(summon.error) : null;
   const failCopy = summon?.kind === 'error' ? errorCopyText(summon.error, t, summon.message) : null;
   // 260926: the pre-flight credit gate's refusal also says when free play
   // comes back (the same line as the usage-limit popup).
@@ -274,6 +277,7 @@ export function McLaunchPanel({ characterId }: McLaunchPanelProps): React.ReactE
         ) : waiting ? (
           <p className={styles.versionLine} role="status" data-slot="mc-world-wait">
             {t('Waiting for your world...')} {t('Press Esc and choose Open to LAN.')}
+            {showStart && launcher.note?.otherLauncher ? null : <> {t('Another launcher works too.')}</>}
           </p>
         ) : worldTooNew ? (
           <p className={styles.failLine} role="status">
@@ -286,6 +290,14 @@ export function McLaunchPanel({ characterId }: McLaunchPanelProps): React.ReactE
             {versionsLink}
           </p>
         )}
+        {ownKeyReason ? (
+          <BackToSeiOffer
+            surface="game"
+            reason={ownKeyReason}
+            lineClassName={styles.failLine}
+            onSwitched={() => useDataStore.getState().setStatus({ kind: 'idle', characterId })}
+          />
+        ) : null}
         {setup.complete && win.mode === null ? (
           <button type="button" className={styles.helpLink} onClick={win.openHelp}>
             {t('How do I set up launch?')}

@@ -35,6 +35,16 @@ describe('classifyTurnFailure (T730)', () => {
     });
   });
 
+  it('T823: a 403 that is not about the key is not "refused", and a dead account is', () => {
+    expect(classifyTurnFailure(err('OWN_KEY_FAILED[openai:not_found]: openai API 403: {"error":{"message":"The model `x` is blocked at the project level."}}'), OPENAI)?.reason).toBe('model_missing');
+    expect(classifyTurnFailure(err('OWN_KEY_FAILED[openai:web_page]: openai API 403: <!DOCTYPE html>'), OPENAI)?.reason).toBe('provider_error');
+    expect(classifyTurnFailure(err('OWN_KEY_FAILED[anthropic:refused]: 400 This organization has been disabled.'), OPENAI)).toEqual({ reason: 'auth', hard: true });
+  });
+
+  it('a Gemini per-minute limit is a passing error, not an empty account', () => {
+    expect(classifyTurnFailure(err('OWN_KEY_FAILED[gemini:rate_limited]: gemini API 429: {"error":{"message":"You exceeded your current quota, please check your plan and billing details."}}'), GEMINI)).toEqual({ reason: 'provider_error', hard: false });
+  });
+
   it('a model that cannot take images is a hard no_vision, ahead of the 404/400 class', () => {
     expect(
       classifyTurnFailure(err('openrouter API 404: {"error":{"message":"No endpoints found that support image input"}}'), OPENROUTER),

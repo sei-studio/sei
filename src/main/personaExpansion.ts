@@ -508,8 +508,9 @@ export async function expandPersona(input: ExpandPersonaInput): Promise<ExpandPe
     const msg = (err instanceof Error) ? err.message : String(err);
     // Daily persona-expansion cap (proxy persona_daily 429). Throw a STABLE
     // sentinel the renderer pattern-matches to show the "come back tomorrow"
-    // modal instead of the raw SDK error string.
-    if (status === 429 || /rate_limited|persona_daily/i.test(msg)) {
+    // modal instead of the raw SDK error string. Cloud only: an own key's
+    // limit is the provider's (T823).
+    if (cloudMode && (status === 429 || /rate_limited|persona_daily/i.test(msg))) {
       throw new Error('persona expansion failed: daily_limit_reached');
     }
     throw new Error(`persona expansion failed: ${msg}`);

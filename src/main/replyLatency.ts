@@ -292,6 +292,9 @@ export interface ReplyLatencySample {
   /** 261224 (T789), bot-timed say() replies only (see BOT_SAY_EMITS). */
   sayEmit?: (typeof BOT_SAY_EMITS)[number];
   sayEarlySkip?: (typeof BOT_SAY_EARLY_SKIPS)[number];
+  /** 261227 (T820), bot-timed turns only: tries at the line, and why it was given up (BOT_OWED_ENDS). */
+  attempts?: number;
+  owedEnd?: (typeof BOT_OWED_ENDS)[number];
 }
 export const VOICE_ABORT_CAUSES = ['next_utterance', 'call_reset', 'call_end'] as const;
 /**
@@ -323,6 +326,11 @@ export const BOT_LINE_SHAPES = ['question', 'short_ack', 'yes_no', 'other'] as c
  */
 export const BOT_SAY_EMITS = ['stream', 'response'] as const;
 export const BOT_SAY_EARLY_SKIPS = ['death', 'line_before', 'no_text', 'settled', 'stale'] as const;
+/**
+ * 261227 (T820), bot-timed turns with no answer: how the line ended (bot
+ * actionStats.js OWED_ENDS, where each value is explained).
+ */
+export const BOT_OWED_ENDS = ['declined', 'acted', 'replaced', 'attempts', 'expired', 'terminal', 'stopped', 'still_trying'] as const;
 export const VOICE_ABORT_STAGES = ['before_line', 'line_queued'] as const;
 
 function clampMs(v: number): number {
@@ -395,6 +403,8 @@ export function replyLatencyProps(s: ReplyLatencySample): Record<string, string 
         props.say_early_skip = s.sayEarlySkip;
       }
     }
+    if (typeof s.attempts === 'number' && Number.isInteger(s.attempts) && s.attempts >= 1 && s.attempts <= COUNT_MAX) props.attempts = s.attempts;
+    if (s.outcome !== 'replied' && s.owedEnd && (BOT_OWED_ENDS as readonly string[]).includes(s.owedEnd)) props.owed_end = s.owedEnd;
   }
   if (s.surface === 'voice' && s.sttProvider && (STT_PROVIDERS as readonly string[]).includes(s.sttProvider)) {
     props.stt_provider = s.sttProvider;
@@ -563,6 +573,9 @@ const BotSampleSchema = z.object({
   // 261224 (T789): early say success / fallback class.
   say_emit: z.enum(BOT_SAY_EMITS).optional().catch(undefined),
   say_early_skip: z.enum(BOT_SAY_EARLY_SKIPS).optional().catch(undefined),
+  // 261227 (T820): tries at the line, and why it was given up.
+  attempts: z.number().int().min(1).max(COUNT_MAX).optional().catch(undefined),
+  owed_end: z.enum(BOT_OWED_ENDS).optional().catch(undefined),
 });
 
 export function parseBotReplyLatency(raw: unknown): ReplyLatencySample | null {
@@ -583,6 +596,8 @@ export function parseBotReplyLatency(raw: unknown): ReplyLatencySample | null {
     ...(d.line_shape ? { lineShape: d.line_shape } : {}),
     ...(d.outcome === 'replied' && d.say_emit ? { sayEmit: d.say_emit } : {}),
     ...(d.outcome === 'replied' && d.say_emit === 'response' && d.say_early_skip ? { sayEarlySkip: d.say_early_skip } : {}),
+    ...(d.attempts !== undefined ? { attempts: d.attempts } : {}),
+    ...(d.outcome !== 'replied' && d.owed_end ? { owedEnd: d.owed_end } : {}),
   };
   // A chat typed in the app and answered by the live game session is still a
   // chat-surface wait (the reply shows in the chat window); its path says who

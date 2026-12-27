@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, beforeEach } from 'vitest'
 import http from 'node:http'
 import net from 'node:net'
 import { Agent, ProxyAgent, Dispatcher, errors as undiciErrors } from 'undici'
@@ -10,6 +10,7 @@ import {
   SystemProxyDispatcher,
   isProxyConnectError,
   proxyFailureKind,
+  PROXY_CLOSED_RETRY_MS,
 } from './proxyDispatcher.js'
 
 describe('proxyChainFromPac', () => {
@@ -57,6 +58,9 @@ describe('proxyFailureKind', () => {
     expect(proxyFailureKind(coded('ERR_SSL_WRONG_VERSION_NUMBER'))).toBe('next')
     expect(proxyFailureKind(coded('DEPTH_ZERO_SELF_SIGNED_CERT'))).toBe('next')
     expect(proxyFailureKind(coded('UND_ERR_SOCKS5_AUTH_FAILED'))).toBe('next')
+    // undici's Socks5ProxyAgent handshake timeouts carry no code.
+    expect(proxyFailureKind(new Error('SOCKS5 authentication timeout'))).toBe('next')
+    expect(proxyFailureKind(new TypeError('fetch failed', { cause: new Error('SOCKS5 connection timeout') }))).toBe('next')
   })
 
   it('leaves a caller abort and other errors with the caller', () => {
@@ -498,4 +502,195 @@ describe('SystemProxyDispatcher with the built-in fetch', () => {
     expect(res.status).toBe(200)
     await res.text()
   })
+})
+
+// 261227 (T824): undici's Client connects again at once, without limit, when a
+// connector reports UND_ERR_SOCKET, which is what ProxyAgent reports for a
+// proxy that closes the connection without answering CONNECT. One request made
+// thousands of connections a second, and went on after its caller aborted.
+describe('a proxy that closes connections without answering', () => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+  const GAVE_UP_MS = PROXY_CLOSED_RETRY_MS.reduce((a, b) => a + b, 0)
+  const CAP = PROXY_CLOSED_RETRY_MS.length + 1
+  let h
+  let d
+  let p
+  let directCalls
+  let direct
+
+  beforeEach(async () => {
+    h = await harness()
+    directCalls = 0
+    direct = mappedDirect(h.targetPort)
+    const dispatch = direct.dispatch.bind(direct)
+    direct.dispatch = (o, hd) => {
+      directCalls++
+      return dispatch(o, hd)
+    }
+  })
+  afterEach(async () => {
+    // destroy, not close: an endless reconnect never lets close() finish.
+    await Promise.race([d?.destroy(), sleep(500)])
+    await p?.close()
+    await h.close()
+    d = p = undefined
+  })
+
+  /**
+   * A TCP server on loopback. `behave(socket, n)` gets every connection until
+   * `up` is true; after that connections are piped to the working proxy.
+   */
+  async function flakyProxy(behave) {
+    const sockets = new Set()
+    const state = { attempts: 0, up: false, port: 0, close: async () => {} }
+    const livePort = Number(/:(\d+);/.exec(h.proxyPac)[1])
+    const srv = net.createServer((socket) => {
+      state.attempts++
+      sockets.add(socket)
+      socket.on('error', () => {})
+      socket.on('close', () => sockets.delete(socket))
+      if (!state.up) return void behave(socket, state.attempts)
+      const upstream = net.connect(livePort, '127.0.0.1')
+      upstream.on('error', () => socket.destroy())
+      socket.on('close', () => upstream.destroy())
+      socket.pipe(upstream).pipe(socket)
+    })
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+    state.port = srv.address().port
+    state.close = () => {
+      for (const s of sockets) s.destroy()
+      return new Promise((r) => srv.close(r))
+    }
+    return state
+  }
+
+  const closesOnConnect = (s) => s.end()
+  const closesAfterConnectRequest = (s) => s.once('data', () => s.end())
+  const codeOf = (err) => err?.cause?.code ?? err?.code ?? err?.name
+
+  for (const [name, behave] of [
+    ['at once', closesOnConnect],
+    ['after CONNECT was sent', closesAfterConnectRequest],
+    ['in the middle of its answer', (s) => s.once('data', () => s.end('HTTP/1.1 20'))],
+  ]) {
+    for (const scheme of ['http', 'https']) {
+      it(`fails an ${scheme} request after a few attempts when it closes ${name}`, async () => {
+        p = await flakyProxy(behave)
+        d = new SystemProxyDispatcher({ resolve: () => `PROXY 127.0.0.1:${p.port}`, direct })
+        const t0 = Date.now()
+        const err = await fetch(`${scheme}://blocked.invalid:${h.targetPort}/`, {
+          dispatcher: d,
+          signal: AbortSignal.timeout(3_000),
+        }).catch((e) => e)
+        expect(codeOf(err)).toBe('ECONNRESET')
+        expect(Date.now() - t0).toBeLessThan(2_500)
+        expect(p.attempts).toBe(CAP)
+        // A reset tunnel never sends the player DIRECT, nor marks the VPN dead.
+        expect(directCalls).toBe(0)
+        expect(d.isDead(`http://127.0.0.1:${p.port}`)).toBe(false)
+      })
+    }
+  }
+
+  it('stops connecting after the caller aborted', async () => {
+    p = await flakyProxy(closesAfterConnectRequest)
+    d = new SystemProxyDispatcher({ resolve: () => `PROXY 127.0.0.1:${p.port}`, direct })
+    await expect(fetch(`${h.url}/`, { dispatcher: d, signal: AbortSignal.timeout(100) })).rejects.toThrow()
+    await sleep(GAVE_UP_MS + 300)
+    const settled = p.attempts
+    expect(settled).toBeLessThanOrEqual(CAP)
+    await sleep(500)
+    expect(p.attempts).toBe(settled)
+  })
+
+  it('moves the request to the next proxy, and to DIRECT when the answer names it', async () => {
+    p = await flakyProxy(closesOnConnect)
+    d = new SystemProxyDispatcher({ resolve: () => `PROXY 127.0.0.1:${p.port}; ${h.proxyPac}`, direct })
+    const viaNext = await fetch(`${h.url}/`, { dispatcher: d, signal: AbortSignal.timeout(3_000) })
+    expect(await viaNext.text()).toMatch(/^hello/)
+    expect(h.connects).toHaveLength(1)
+    expect(directCalls).toBe(0)
+
+    await d.destroy()
+    d = new SystemProxyDispatcher({ resolve: () => `PROXY 127.0.0.1:${p.port}; DIRECT`, direct })
+    const viaDirect = await fetch(`${h.url}/`, { dispatcher: d, signal: AbortSignal.timeout(3_000) })
+    expect(await viaDirect.text()).toMatch(/^hello/)
+    expect(directCalls).toBe(1)
+  })
+
+  it('carries a request over a short outage, and works at once after a longer one', async () => {
+    p = await flakyProxy(closesOnConnect)
+    d = new SystemProxyDispatcher({ resolve: () => `PROXY 127.0.0.1:${p.port}`, direct })
+    setTimeout(() => (p.up = true), 600)
+    const res = await fetch(`${h.url}/`, { dispatcher: d, signal: AbortSignal.timeout(3_000) })
+    expect(await res.text()).toMatch(/^hello/)
+
+    await d.destroy()
+    p.up = false
+    d = new SystemProxyDispatcher({ resolve: () => `PROXY 127.0.0.1:${p.port}`, direct })
+    await expect(fetch(`${h.url}/`, { dispatcher: d, signal: AbortSignal.timeout(3_000) })).rejects.toThrow()
+    p.up = true
+    const t0 = Date.now()
+    const after = await fetch(`${h.url}/`, { dispatcher: d, signal: AbortSignal.timeout(3_000) })
+    expect(await after.text()).toMatch(/^hello/)
+    expect(Date.now() - t0).toBeLessThan(500)
+    expect(directCalls).toBe(0)
+  })
+
+  it('waits for a proxy that is slow to answer, on one connection', async () => {
+    p = await flakyProxy((s) =>
+      s.once('data', () =>
+        setTimeout(() => {
+          s.write('HTTP/1.1 200 OK\r\n\r\n')
+          const up = net.connect(h.targetPort, '127.0.0.1')
+          up.on('error', () => s.destroy())
+          s.pipe(up).pipe(s)
+        }, 2_000),
+      ),
+    )
+    d = new SystemProxyDispatcher({ resolve: () => `PROXY 127.0.0.1:${p.port}`, direct })
+    const res = await fetch(`${h.url}/`, { dispatcher: d, signal: AbortSignal.timeout(4_000) })
+    expect(await res.text()).toMatch(/^hello/)
+    expect(p.attempts).toBe(1)
+  })
+
+  it('leaves a long streaming reply through the proxy alone', async () => {
+    const streamer = http.createServer((_req, res) => {
+      let n = 0
+      const t = setInterval(() => {
+        res.write(`data: ${n++}\n`)
+        if (n === 25) {
+          clearInterval(t)
+          res.end()
+        }
+      }, 100)
+    })
+    await new Promise((r) => streamer.listen(0, '127.0.0.1', r))
+    p = await flakyProxy((s) =>
+      s.once('data', () => {
+        s.write('HTTP/1.1 200 OK\r\n\r\n')
+        const up = net.connect(streamer.address().port, '127.0.0.1')
+        up.on('error', () => s.destroy())
+        s.pipe(up).pipe(s)
+      }),
+    )
+    try {
+      d = new SystemProxyDispatcher({ resolve: () => `PROXY 127.0.0.1:${p.port}`, direct })
+      const text = await (await fetch(`${h.url}/`, { dispatcher: d })).text()
+      expect(text.trim().split('\n')).toEqual(Array.from({ length: 25 }, (_, i) => `data: ${i}`))
+      expect(p.attempts).toBe(1)
+    } finally {
+      await d.destroy()
+      await new Promise((r) => streamer.close(r))
+    }
+  })
+
+  it('moves past a SOCKS5 proxy that closes during the handshake', async () => {
+    p = await flakyProxy(closesOnConnect)
+    d = new SystemProxyDispatcher({ resolve: () => `SOCKS5 127.0.0.1:${p.port}; ${h.proxyPac}`, direct })
+    const res = await fetch(`${h.url}/`, { dispatcher: d, signal: AbortSignal.timeout(8_000) })
+    expect(await res.text()).toMatch(/^hello/)
+    expect(p.attempts).toBe(1)
+    expect(directCalls).toBe(0)
+  }, 10_000)
 })
