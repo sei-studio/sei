@@ -22,12 +22,12 @@ import { useConnect4Store } from '../../lib/stores/useConnect4Store';
 import { useDataStore } from '../../lib/stores/useDataStore';
 import { requestGameLaunch } from '../../lib/gameLaunch';
 import { useT } from '../../lib/i18n';
-import { ERROR_COPY } from '../../lib/errors';
 import { Button } from '../Button';
 import { FlagIcon } from '../icons';
 import type { CONNECT4GameState, CONNECT4Result } from '@shared/connect4Ipc';
 import { Connect4Board3D } from './Connect4Board3D';
 import { SceneBoundary, SceneFailedNotice } from '../tabletop/SceneGuard';
+import { startErrorText } from '../tabletop/startError';
 import hud from '../tabletop/TabletopHud.module.css';
 
 export interface CONNECT4PanelProps {
@@ -113,14 +113,7 @@ export function CONNECT4Panel({ characterId }: CONNECT4PanelProps): React.ReactE
     try {
       await start(characterId, choice);
     } catch (err) {
-      const msg = String((err as { message?: string })?.message ?? err);
-      if (/not available in this build/.test(msg)) {
-        setStartErr(t('Four in a Row is not available in this build yet.'));
-      } else if (/CLOUD_PERSONA_FLAGGED/.test(msg)) {
-        setStartErr(t(ERROR_COPY.CLOUD_PERSONA_FLAGGED));
-      } else {
-        setStartErr(t("The game couldn't start. Try again in a moment."));
-      }
+      setStartErr(startErrorText(err, name, t('Four in a Row is not available in this build yet.'), t));
     }
   };
 

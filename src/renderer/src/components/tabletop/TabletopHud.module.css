@@ -538,7 +538,18 @@
 
 .resultActions {
   display: flex;
+  align-items: center;
   gap: var(--space-sm);
+}
+
+/* Why the rematch did not start (on the result card's own background). */
+.resultError {
+  margin: 0;
+  max-width: 220px;
+  font-family: var(--sans);
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--red-strong);
 }
 
 /* ── Launch screen over the live scene ─────────────────────────────────── */

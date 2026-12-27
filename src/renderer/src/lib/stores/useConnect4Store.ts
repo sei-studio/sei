@@ -56,6 +56,7 @@ export interface ForzaStoreState {
   /** Player drop in a column. Returns main's verdict; state applies either way. */
   move: (characterId: string, column: number) => Promise<boolean>;
   resign: (characterId: string) => Promise<void>;
+  /** New game against the same character. Throws when it is refused, like start. */
   rematch: (characterId: string) => Promise<void>;
   /** Run the character's failed turn again (the Try again button). */
   retry: (characterId: string) => Promise<void>;
@@ -166,12 +167,8 @@ export const useConnect4Store = create<ForzaStoreState>((set, get) => {
 
     rematch: async (characterId) => {
       const fn = connect4Api().CONNECT4Rematch;
-      if (!fn) return;
-      try {
-        applyState(await fn(characterId));
-      } catch {
-        /* next push reconciles */
-      }
+      if (!fn) throw new Error(t(NOT_AVAILABLE));
+      applyState(await fn(characterId));
     },
 
     retry: async (characterId) => {

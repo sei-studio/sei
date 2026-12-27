@@ -28,12 +28,12 @@ import { useBattleshipStore } from '../../lib/stores/useBattleshipStore';
 import { useDataStore } from '../../lib/stores/useDataStore';
 import { requestGameLaunch } from '../../lib/gameLaunch';
 import { useT } from '../../lib/i18n';
-import { ERROR_COPY } from '../../lib/errors';
 import { Button } from '../Button';
 import { FlagIcon } from '../icons';
 import type { BATTLESHIPResult } from '@shared/battleshipIpc';
 import { FleetBoard3D } from './FleetBoard3D';
 import { SceneBoundary, SceneFailedNotice } from '../tabletop/SceneGuard';
+import { startErrorText } from '../tabletop/startError';
 import hud from '../tabletop/TabletopHud.module.css';
 
 export interface BattleshipPanelProps {
@@ -109,14 +109,19 @@ export function BattleshipPanel({ characterId }: BattleshipPanelProps): React.Re
     try {
       await start(characterId);
     } catch (err) {
-      const msg = String((err as { message?: string })?.message ?? err);
-      if (/not available in this build/.test(msg)) {
-        setStartErr(t('Fleet Battle is not available in this build yet.'));
-      } else if (/CLOUD_PERSONA_FLAGGED/.test(msg)) {
-        setStartErr(t(ERROR_COPY.CLOUD_PERSONA_FLAGGED));
-      } else {
-        setStartErr(t("The game couldn't start. Try again in a moment."));
-      }
+      setStartErr(startErrorText(err, name, t('Fleet Battle is not available in this build yet.'), t));
+    }
+  };
+
+  const doRematch = async (): Promise<void> => {
+    setStartErr(null);
+    setRematching(true);
+    try {
+      await rematch(characterId);
+    } catch (err) {
+      setStartErr(startErrorText(err, name, t('Fleet Battle is not available in this build yet.'), t));
+    } finally {
+      setRematching(false);
     }
   };
 
@@ -214,14 +219,18 @@ export function BattleshipPanel({ characterId }: BattleshipPanelProps): React.Re
                   <div className={hud.resultDetail}>{result.detail}</div>
                 </div>
                 <div className={hud.resultActions}>
+                  {startErr ? (
+                    <p className={hud.resultError} role="alert">
+                      {startErr}
+                    </p>
+                  ) : null}
                   <Button
                     kind="accent"
                     size="md"
                     disabled={rematching}
-                    onClick={() => {
-                      setRematching(true);
-                      void rematch(characterId).finally(() => setRematching(false));
-                    }}
+                    onClick={() =>
+                      requestGameLaunch(characterId, { id: 'BATTLESHIP', name: t('Fleet Battle') }, () => void doRematch())
+                    }
                   >
                     {rematching ? t('Starting…') : t('Rematch')}
                   </Button>

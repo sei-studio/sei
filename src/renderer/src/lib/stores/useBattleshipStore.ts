@@ -64,7 +64,10 @@ export interface BATTLESHIPStoreState {
   /** Confirm the fleet drawn during placement (`null` = random) and start the battle. */
   placeFleet: (characterId: string, ships: BATTLESHIPPlacement[] | null) => Promise<boolean>;
   resign: (characterId: string) => Promise<void>;
-  /** New game against the same character (main alternates who fires first). */
+  /**
+   * New game against the same character (main alternates who fires first).
+   * Throws when it is refused, like start: the panel says why.
+   */
   rematch: (characterId: string) => Promise<void>;
   /** Run the character's failed turn again (placement or shot). */
   retry: (characterId: string) => Promise<void>;
@@ -184,12 +187,8 @@ export const useBattleshipStore = create<BATTLESHIPStoreState>((set, get) => {
 
     rematch: async (characterId) => {
       const fn = BATTLESHIPApi().BATTLESHIPRematch;
-      if (!fn) return;
-      try {
-        applyState(await fn(characterId));
-      } catch {
-        /* next push reconciles */
-      }
+      if (!fn) throw new Error(t(NOT_AVAILABLE));
+      applyState(await fn(characterId));
     },
 
     retry: async (characterId) => {
