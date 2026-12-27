@@ -411,12 +411,12 @@ export function gameNoteRule(player: string, me: string): string {
   // rest of the same note, against a system prompt where "you" is always her.
   return (
     `Each of your turns ends with a "(game)" note that only you see. The app writes it from the real game ` +
-    `state: the board and the facts it worked out. It calls both sides by name: ${sidesText({ player, me })}` +
-    `. "${player}'s shots" and "${player}'s pieces" belong to ${player}, and "${me}'s" are your own. When you ` +
-    `speak to ${player}, ${me}'s become "my" and ${player}'s become "your". ${player} never sees the note and ` +
-    'never writes it, so it is not a message from them and nothing to comment on. Trust it over your own count ' +
-    `of the grid, which can slip. ${player}'s own messages run the other way: when ${player} says "you", that is ` +
-    `you, ${me}, and "my" is ${player}'s. Before you tell ${player} something they said is wrong, read it that way ` +
+    `state: the board and the facts it worked out. It calls both sides by name: ${sidesText({ player, me })}. ` +
+    `Anything called ${player}'s belongs to ${player}, and anything called ${me}'s is your own. When you speak to ` +
+    `${player}, ${me}'s becomes "my" and ${player}'s becomes "your". ${player} never sees the note and never writes it, ` +
+    'so it is not a message from them and nothing to comment on. Trust it over your own count of the grid, which ' +
+    `can slip. ${player}'s own messages run the other way: when ${player} says "you", that is you, ${me}, and "my" ` +
+    `is ${player}'s. Before you tell ${player} something they said is wrong, read it that way ` +
     'and check it again.'
   );
 }
