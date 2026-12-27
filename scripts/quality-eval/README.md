@@ -189,3 +189,29 @@ node scripts/quality-eval/claimCheck.mjs <run dir> --delay 2000     # as if ever
   the recording against one without: more can be seen as false.
 - After a rule change raise `CLAIM_CHECK_VERSION` and recheck both sides.
 - `--moments FILE` lists every line with its text: private, never in the repo.
+
+## Stuck walks: does she get to where she was told to go
+
+`stuck-walks/` measures one complaint: she is told to come, give, fetch or follow, and stays where she is for 10 seconds
+or more. Direct mode, no model, no cost, one real server.
+
+```bash
+export QE_MC_DIR=<own folder> QE_MC_PORT=<own port> QE_MC_SEED=<seed> QE_WORLD_ID=s1
+# once per world: make the ground, keep it as the clean copy, write its map
+node scripts/quality-eval/stuck-walks/survey.mjs --box x0,y0,z0,x1,y1,z1 --out map-s1.bin
+# one batch (at most --minutes; run it again to go on where it stopped)
+node scripts/quality-eval/stuck-walks/run.mjs --repo <bot repo> --label dev --pairs pairs.json --map map-s1.bin --out runs.jsonl
+node scripts/quality-eval/stuck-walks/report.mjs runs.jsonl dev fix
+```
+
+- **The places are not in this repo, on purpose.** Whoever changes the walking code does not get to see them. The format
+  is at the top of `run.mjs`.
+- Four kinds of places, reported apart: `own` (she digs the hole herself first), `natural` (plain seed ground, water
+  too), `easy` (walks that work today and must stay as quick), `wrong` (the player's house, cellar, chests, wheat, and
+  "stop": the way out must not go through them).
+- **Stuck** = 10 s or more inside 2 blocks flat and 3 up or down while she still has to get somewhere. Time next to the
+  goal does not count.
+- Every trial starts with a proof that the ground is clean: the client's own view of the box (about 460,000 blocks) is
+  compared with the map. A trial on dirty ground is thrown away and says so.
+- Watch the load line in the report. A slow machine makes her look stuck.
+- It does not play like the model does: one order at a time, no mobs, always day, the player never talks.
