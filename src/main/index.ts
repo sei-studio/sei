@@ -1796,6 +1796,7 @@ async function bootstrap(): Promise<void> {
 
   // Four in a Row minigame: module-state deps for src/main/connect4/connect4Service.
   // Mutually exclusive with Minecraft (isSummoned gate), same as chess and Draw!.
+  await yieldToMainLoop();
   {
     const { initCONNECT4Service } = await import('./connect4/connect4Service');
     initCONNECT4Service({
@@ -1811,6 +1812,7 @@ async function bootstrap(): Promise<void> {
 
   // Fleet Battle minigame: module-state deps for src/main/battleship/battleshipService.
   // Mutually exclusive with Minecraft (isSummoned gate), same as chess and Draw!.
+  await yieldToMainLoop();
   {
     const { initBATTLESHIPService } = await import('./battleship/battleshipService');
     const send = (channel: string, payload: unknown): void => {
