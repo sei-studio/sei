@@ -59,31 +59,55 @@ export function protectBuiltBlocks(bot, m) {
 }
 
 /**
- * 261227 (T840): what a block placed on the way costs a walk, in blocks
- * walked. The pathfinder's own 1 made a tower next to a staircase the shorter
- * way, and that now really gets built (see the jump-place patch in
- * patches/README.md), leaving pillars and bridges all over the player's land.
+ * 261227 (T840): a step that places or breaks blocks costs this many times
+ * what the pathfinder charges for it. At its own price a tower next to a
+ * staircase was the shorter way, and that now really gets built (see the
+ * jump-place patch in patches/README.md), leaving pillars and bridges all over
+ * the player's land. Both kinds go up together: with only placing dearer she
+ * dug through walls and posts she used to climb. Every bit more makes a way
+ * that does need blocks slower to plan, so it is no higher than it has to be.
  */
-export const WALK_PLACE_COST = 5
-/** The trail digs cheaply (digCost 1), so at 5 it would rather cut a ramp. */
-export const FOLLOW_PLACE_COST = 3
-/** Extra for a block set on or against a build: only when nothing else goes. */
-export const BUILT_PLACE_COST = 30
+export const BLOCK_WORK_FACTOR = 1.75
+/** After a plan that took too long: this long at the pathfinder's own price. */
+const QUICK_PLANS_MS = 30_000
+/** Extra for a block placed or broken on or against a build: the last way. */
+export const BUILT_WORK_COST = 30
 const SIDES = [[0, -1, 0], [0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]
 
-/** Walks place few blocks, and next to a build only as the last way. */
-export function placeSparingly(bot, m, cost = WALK_PLACE_COST) {
-  m.placeCost = cost
-  m.exclusionAreasPlace?.push?.((block) => {
+/** Walks place and break few blocks, and next to a build only as the last way. */
+export function workSparingly(bot, m, factor = BLOCK_WORK_FACTOR) {
+  const nearBuild = (block) => {
     const p = block?.position
     if (!p) return 0
     for (const [dx, dy, dz] of SIDES) {
       let name = null
       try { name = bot.blockAt(p.offset(dx, dy, dz), false)?.name } catch {}
-      if (name && BUILT_BLOCK.test(name)) return BUILT_PLACE_COST
+      if (name && BUILT_BLOCK.test(name)) return BUILT_WORK_COST
     }
     return 0
-  })
+  }
+  m.exclusionAreasPlace?.push?.(nearBuild)
+  m.exclusionAreasBreak?.push?.(nearBuild)
+  if (typeof m.getNeighbors !== 'function') return m
+  // The pathfinder asks for this when a plan is not done after a few seconds
+  // (a high wall around her, on a slow computer). Its own price finds the way
+  // it always found, and beats walking off on half a plan.
+  let quickUntil = 0
+  m.planQuickly = () => {
+    if (Date.now() < quickUntil) return false
+    quickUntil = Date.now() + QUICK_PLANS_MS
+    return true
+  }
+  const steps = m.getNeighbors.bind(m)
+  m.getNeighbors = (node) => {
+    const out = steps(node)
+    if (Date.now() < quickUntil) return out
+    for (const n of out) {
+      // (Opening a door or gate is in toPlace too, marked useOne.)
+      if (n.toBreak.length > 0 || n.toPlace.some((b) => !b.useOne)) n.cost *= factor
+    }
+    return out
+  }
   return m
 }
 
@@ -126,7 +150,7 @@ export function companionMovements(bot, opts = {}) {
   m.digCost = 8
   m.maxDropDown = 4
   protectBuiltBlocks(bot, m)
-  placeSparingly(bot, m)
+  workSparingly(bot, m)
   if (!opts.portals) avoidPortals(bot, m)
   // 261212: doors and gates are walked through, not walls (doors.js).
   passDoors(bot, m)

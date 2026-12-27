@@ -15,7 +15,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { createRequire } from 'module'
 import { Vec3 } from 'vec3'
-import { goTo, companionMovements, WALK_PLACE_COST, FOLLOW_PLACE_COST, BUILT_PLACE_COST } from './pathfind.js'
+import { goTo, companionMovements, workSparingly, BLOCK_WORK_FACTOR, BUILT_WORK_COST } from './pathfind.js'
 import { followMovements } from './follow.js'
 
 const require = createRequire(import.meta.url)
@@ -402,24 +402,114 @@ describe('goTo after an interruption (261019)', () => {
   })
 })
 
-describe('blocks a walk leaves behind (T840)', () => {
+describe('blocks a walk places or breaks (T840)', () => {
   const at = (names) => (p) => ({ name: names[`${p.x},${p.y},${p.z}`] ?? 'air', position: p })
+  const Block = require('prismarine-block')(VERSION)
+  const { Movements, goals, pathfinder } = require('mineflayer-pathfinder')
+  const { EventEmitter } = require('events')
 
-  it('makes a placed block cost more than a few steps, for goTo and for the trail', () => {
-    const bot = { ...makeBot(), blockAt: () => null }
-    expect(companionMovements(bot).placeCost).toBe(WALK_PLACE_COST)
-    expect(followMovements(bot).placeCost).toBe(FOLLOW_PLACE_COST)
-    expect(FOLLOW_PLACE_COST).toBeGreaterThan(1)
+  /** A bot that can plan in a made-up world: `name(x, y, z)` is the block there. */
+  function planner(name, items = ['dirt']) {
+    const bot = new EventEmitter()
+    const mc = require('minecraft-data')(VERSION)
+    const seen = new Map()
+    Object.assign(bot, {
+      registry: mc, version: VERSION, supportFeature: mc.supportFeature, entities: {}, game: { minY: 0, height: 128 },
+      entity: { position: new Vec3(0.5, 64, 0.5), onGround: true, effects: {}, attributes: {}, height: 1.8 },
+      inventory: { items: () => items.map((n) => ({ type: mc.itemsByName[n].id, name: n, count: 64 })) },
+      clearControlStates: () => {},
+      blockAt: (p) => {
+        const k = `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`
+        if (!seen.has(k)) {
+          const b = Block.fromStateId(mc.blocksByName[name(...k.split(',').map(Number))].defaultState, 1)
+          b.position = p.floored()
+          seen.set(k, b)
+        }
+        return seen.get(k)
+      },
+    })
+    bot.world = { getBlock: bot.blockAt }
+    pathfinder(bot)
+    return bot
+  }
+  function plan(bot, m, goal) {
+    bot.pathfinder.setMovements(m)
+    const { path, status } = bot.pathfinder.getPathFromTo(m, bot.entity.position, goal, { timeout: 60000, tickTimeout: 60000 }).next().value.result
+    return {
+      status,
+      placed: path.reduce((n, s) => n + s.toPlace.length, 0),
+      broken: path.flatMap((s) => s.toBreak).map((p) => bot.blockAt(p).name),
+    }
+  }
+  /** What dev planned with: the same walk without workSparingly. */
+  function plain(bot, make) {
+    const m = make(bot)
+    m.planQuickly()
+    m.exclusionAreasPlace = []
+    m.exclusionAreasBreak = []
+    return m
+  }
+  const ground = (y) => (y >= 64 ? 'air' : y === 63 ? 'grass_block' : 'stone')
+
+  it('takes the steps a few blocks away instead of a tower', () => {
+    // a ledge three up, with stairs cut into it six blocks to the side
+    const ledge = (x, y, z) => (x >= 4 && y >= 64 && y < 67 ? 'stone'
+      : x === 3 && z >= 3 && z < 6 && y >= 64 && y < 64 + (z - 2) ? 'stone' : ground(y))
+    const bot = planner(ledge)
+    const goal = new goals.GoalNear(6, 67, 0, 1)
+    for (const make of [companionMovements, followMovements]) {
+      expect(plan(bot, plain(bot, make), goal).placed).toBeGreaterThan(0)
+      expect(plan(bot, make(bot), goal)).toMatchObject({ status: 'success', placed: 0, broken: [] })
+    }
   })
 
-  it('puts a block on or against a build only as the last way', () => {
+  it('breaks no more of a player\'s cobblestone, logs or field than before', () => {
+    for (const mat of ['cobblestone', 'oak_log']) {
+      for (const tool of [null, 'iron_pickaxe', 'iron_axe']) {
+        for (const high of [2, 4]) {
+          const wall = (x, y, z) => (x === 3 && Math.abs(z) <= 12 && y >= 64 && y < 64 + high ? mat
+            : y === 63 && x >= 5 && x <= 7 ? 'farmland' : ground(y))
+          const bot = planner(wall, tool ? ['dirt', tool] : ['dirt'])
+          const goal = new goals.GoalNear(6, 64, 0, 1)
+          for (const make of [companionMovements, followMovements]) {
+            const theirs = (r) => r.broken.filter((n) => n === mat || n === 'farmland').length
+            const now = plan(bot, make(bot), goal)
+            expect(now.status).toBe('success')
+            expect(theirs(now), `${mat} ${high} high, ${tool}, ${make.name}`).toBeLessThanOrEqual(theirs(plan(bot, plain(bot, make), goal)))
+          }
+        }
+      }
+    }
+  }, 120_000)
+
+  it('charges placing and breaking the same extra, and a door nothing', () => {
+    const bot = { ...makeBot(), blockAt: () => null }
+    for (const make of [companionMovements, followMovements]) {
+      const m = make(bot)
+      const steps = (extra) => [{ cost: 10, toPlace: [], toBreak: [], ...extra }]
+      const cost = (extra) => {
+        const own = Object.create(Movements.prototype)
+        own.getNeighbors = () => steps(extra)
+        return workSparingly(bot, own).getNeighbors({})[0].cost
+      }
+      expect(typeof m.planQuickly).toBe('function')
+      expect(cost({})).toBe(10)
+      expect(cost({ toPlace: [{ useOne: true }] })).toBe(10)
+      expect(cost({ toPlace: [{}] })).toBe(10 * BLOCK_WORK_FACTOR)
+      expect(cost({ toBreak: [{}] })).toBe(10 * BLOCK_WORK_FACTOR)
+    }
+  })
+
+  it('changes blocks on or against a build only as the last way', () => {
     const bot = { ...makeBot(), blockAt: at({ '5,64,0': 'oak_planks', '0,63,0': 'dirt' }) }
     for (const m of [companionMovements(bot), followMovements(bot)]) {
-      const cost = (x, y, z) => m.exclusionPlace({ position: new Vec3(x, y, z) })
-      expect(cost(4, 64, 0)).toBe(BUILT_PLACE_COST)
-      expect(cost(5, 65, 0)).toBe(BUILT_PLACE_COST)
-      expect(cost(0, 64, 0)).toBe(0)
+      for (const what of ['exclusionPlace', 'exclusionBreak']) {
+        const cost = (x, y, z) => m[what]({ position: new Vec3(x, y, z) })
+        expect(cost(4, 64, 0)).toBe(BUILT_WORK_COST)
+        expect(cost(5, 65, 0)).toBe(BUILT_WORK_COST)
+        expect(cost(0, 64, 0)).toBe(0)
+      }
     }
-    expect(BUILT_PLACE_COST).toBeLessThan(100) // 100 would rule it out, and leave her in a cellar
+    expect(BUILT_WORK_COST).toBeLessThan(100) // 100 would rule it out, and leave her in a cellar
   })
 })

@@ -270,10 +270,10 @@ index cecae69..34e4b52 100644
  
      // After death/respawn, delay the forced position_look response.
 diff --git a/node_modules/mineflayer/lib/plugins/place_block.js b/node_modules/mineflayer/lib/plugins/place_block.js
-index fdaec6b..44767cc 100644
+index fdaec6b..10f8853 100644
 --- a/node_modules/mineflayer/lib/plugins/place_block.js
 +++ b/node_modules/mineflayer/lib/plugins/place_block.js
-@@ -1,8 +1,43 @@
+@@ -1,8 +1,47 @@
 -const { onceWithCleanup } = require('../promise_utils')
 -
  module.exports = inject
@@ -284,6 +284,10 @@ index fdaec6b..44767cc 100644
 +const REFUSED_GRACE_MS = 100
 +
  function inject (bot) {
++  // Sei: with a slow connection the answer to an earlier dig or place in the
++  // same cell can come in a round trip after this one went out.
++  const refusedGrace = () => Math.min(1000, Math.max(REFUSED_GRACE_MS, 1.5 * (bot.player?.ping || 0)))
++
 +  // Resolves with [oldBlock, newBlock] when the cell changes. Sei: the server
 +  // answers every place with the state of the cell. When that is what the cell
 +  // already held, the place was refused: reject then, instead of waiting out
@@ -308,7 +312,7 @@ index fdaec6b..44767cc 100644
 +            const err = new Error(`No block has been placed : the server refused it, the block is still ${newBlock.name}`)
 +            err.placeRefused = true
 +            finish(reject, err)
-+          }, REFUSED_GRACE_MS)
++          }, refusedGrace())
 +        }
 +      }
 +      const timer = setTimeout(() => finish(reject, timeoutError), PLACE_TIMEOUT_MS)
@@ -319,7 +323,7 @@ index fdaec6b..44767cc 100644
    async function placeBlockWithOptions (referenceBlock, faceVector, options) {
      const dest = referenceBlock.position.plus(faceVector)
      let oldBlock = bot.blockAt(dest)
-@@ -10,12 +45,7 @@ function inject (bot) {
+@@ -10,12 +49,7 @@ function inject (bot) {
  
      let newBlock = bot.blockAt(dest)
      if (oldBlock.type === newBlock.type) {

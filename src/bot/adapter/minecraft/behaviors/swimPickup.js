@@ -23,6 +23,7 @@
 
 import { Vec3 } from 'vec3'
 import { isWaterBlock, lowOnAir, surfaceForAir, setDiving } from './air.js'
+import { takeSwim } from './swimOut.js'
 
 const AIR_NAMES = new Set(['air', 'cave_air', 'void_air'])
 const HURTS = /lava|fire|magma|cactus|berry_bush|powder_snow/
@@ -184,8 +185,10 @@ export async function swimToDrop(bot, e, opts = {}) {
   }
   try { bot.pathfinder?.setGoal?.(null) } catch {}
   bot._seiGazeHold = (bot._seiGazeHold ?? 0) + 1
+  const swim = takeSwim(bot)
   try {
     while (true) {
+      if (!swim.mine()) { driving = false; return out('aborted') }
       if (signal?.aborted) return out('aborted')
       if (!alive()) return out('gone')
       if (arrive?.()) return out('arrived')
@@ -255,6 +258,7 @@ export async function swimToDrop(bot, e, opts = {}) {
   } finally {
     dive(false)
     if (driving) release()
+    swim.done()
     bot._seiGazeHold = Math.max(0, (bot._seiGazeHold ?? 1) - 1)
   }
 }

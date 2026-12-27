@@ -8,7 +8,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { Vec3 } from 'vec3'
 
 const goTo = vi.fn()
-vi.mock('./pathfind.js', () => ({ goTo: (...a) => goTo(...a), protectBuiltBlocks: (b, m) => m, avoidPortals: () => {}, placeSparingly: (b, m) => m, FOLLOW_PLACE_COST: 3 }))
+vi.mock('./pathfind.js', () => ({ goTo: (...a) => goTo(...a), protectBuiltBlocks: (b, m) => m, avoidPortals: () => {}, workSparingly: (b, m) => m }))
 vi.mock('./climbOut.js', () => ({ climbOut: vi.fn(), escapeUp: vi.fn(), pitInfo: () => null, MIN_PIT_DEPTH: 2 }))
 vi.mock('mineflayer-pathfinder', () => {
   class GoalFollow { constructor(entity, range) { this.entity = entity; this.range = range } }

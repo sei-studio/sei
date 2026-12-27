@@ -96,9 +96,19 @@ A walk that has to go up without a step jumps and puts a block under itself (the
   a step she cannot reach with a jump is planned again; a finished place no longer touches the
   one after it (a path reset used to leave both running); a node with work to do no longer makes
   the walk skip the node before it.
+- Same file and `lib/goto.js`, planning that takes several ticks (a platform or an overhang over her
+  head, 40 ms of planning a tick): `goto` took an unfinished plan with an empty path for the end of
+  the walk, and the trail put its goal back every second and so threw the plan away
+  (`bot.pathfinder.isPlanning` now tells it to wait). She walks on an unfinished plan but places and
+  breaks nothing for it in its first 3 s. Her own placed block no longer starts the plan over (one
+  plan per tower, not one per block); any other change on the way still does. After 2.5 s the
+  planner asks the movements for a quicker way (`planQuickly`, see `workSparingly` in `pathfind.js`).
+- The crouch at an edge is released once she walks on, also when the block it was for was dropped by
+  a path reset and refused later.
 - `mineflayer+4.38.0`, `lib/plugins/place_block.js`: vanilla answers every place with the state
   of the cell, accepted or not. `placeBlock` ignored an "unchanged" answer and waited out its 5 s.
-  It now rejects 100 ms after one, with `err.placeRefused = true`, unless the change still comes.
+  It now rejects 100 ms after one (1.5 times her ping when that is more), with
+  `err.placeRefused = true`, unless the change still comes.
 - `mineflayer-pathfinder+2.4.5`: a cell the server refused three times is left out of plans for a
   minute (`bot.pathfinder.isPlaceRefused`), so a protected area does not get a place every second.
   `lib/movements.js` also asks `exclusionPlace` about the cell a bridge block goes in, not the one

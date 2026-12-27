@@ -1,8 +1,8 @@
 diff --git a/node_modules/mineflayer-pathfinder/index.js b/node_modules/mineflayer-pathfinder/index.js
-index b38bd30..8f4d349 100644
+index b38bd30..3901bfa 100644
 --- a/node_modules/mineflayer-pathfinder/index.js
 +++ b/node_modules/mineflayer-pathfinder/index.js
-@@ -34,7 +34,31 @@ function inject (bot) {
+@@ -34,7 +34,33 @@ function inject (bot) {
    const lockEquipItem = new Lock()
    const lockUseBlock = new Lock()
  
@@ -11,6 +11,8 @@ index b38bd30..8f4d349 100644
 +  // the planner leaves such a cell alone for a while.
 +  let lastTickY = -Infinity
 +  const JUMP_PLACE_MS = 2500
++  const PLAN_FIRST_MS = 3000
++  const PLAN_SWITCH_MS = 2500
 +  const JUMP_REACH = 1.25
 +  const REFUSED_TRIES = 3
 +  const REFUSED_MS = 60000
@@ -34,7 +36,50 @@ index b38bd30..8f4d349 100644
  
    bot.pathfinder.thinkTimeout = 5000 // ms
    bot.pathfinder.tickTimeout = 40 // ms, amount of thinking per tick (max 50 ms)
-@@ -163,7 +187,10 @@ function inject (bot) {
+@@ -120,6 +146,20 @@ function inject (bot) {
+     bot.removeAllListeners('diggingCompleted', detectDiggingStopped)
+   }
+ 
++  // Sei: the crouch at an edge ends with the block it was for. A path reset
++  // that keeps the controls (the player moved on) can drop that block first.
++  let crouched = false
++  function crouch () {
++    crouched = true
++    bot.setControlState('sneak', true)
++  }
++  function standUp () {
++    if (!crouched) return
++    crouched = false
++    bot.setControlState('sneak', false)
++    bot.setControlState('back', false)
++  }
++
+   function resetPath (reason, clearStates = true) {
+     if (!stopPathing && path.length > 0) bot.emit('path_reset', reason)
+     path = []
+@@ -135,7 +175,10 @@ function inject (bot) {
+     lockPlaceBlock.release()
+     lockUseBlock.release()
+     stateMovements.clearCollisionIndex()
+-    if (clearStates) bot.clearControlStates()
++    if (clearStates) {
++      bot.clearControlStates()
++      crouched = false
++    }
+     if (stopPathing) return stop()
+   }
+ 
+@@ -154,6 +197,9 @@ function inject (bot) {
+   bot.pathfinder.isMoving = () => path.length > 0
+   bot.pathfinder.isMining = () => digging
+   bot.pathfinder.isBuilding = () => placing
++  // Sei: a plan spread over several ticks is not finished yet. isMoving() is
++  // false meanwhile when no spot nearer to the goal has turned up.
++  bot.pathfinder.isPlanning = () => astarContext != null && astartTimedout
+ 
+   bot.pathfinder.goto = (goal) => {
+     return gotoUtil(bot, goal)
+@@ -163,7 +209,10 @@ function inject (bot) {
      stopPathing = true
    }
  
@@ -46,7 +91,7 @@ index b38bd30..8f4d349 100644
  
    function postProcessPath (path) {
      for (let i = 0; i < path.length; i++) {
-@@ -228,7 +255,10 @@ function inject (bot) {
+@@ -228,7 +277,10 @@ function inject (bot) {
        const n2 = path[minI + 1]
        const d2 = bot.entity.position.distanceSquared(n2)
        const d12 = n1.distanceSquared(n2)
@@ -58,14 +103,82 @@ index b38bd30..8f4d349 100644
      }
  
      path.splice(0, minI)
-@@ -538,38 +568,81 @@ function inject (bot) {
+@@ -366,7 +418,7 @@ function inject (bot) {
+     // While the bot is not in the right position rotate the view and press back while crouching
+     if (bot.entity.position.distanceTo(refBlock.clone().offset(edge.x + 0.5, 1, edge.z + 0.5)) > 0.4) {
+       bot.lookAt(bot.entity.position.offset(viewVector.x, viewVector.y, viewVector.z), allowInstantTurn)
+-      bot.setControlState('sneak', true)
++      crouch()
+       bot.setControlState('back', true)
+       return false
+     }
+@@ -395,8 +447,18 @@ function inject (bot) {
+     fullStop()
+   }
+ 
++  // Sei: the block she is placing right now, as the plan has it. That is no
++  // reason to plan the rest of the way again: on a tower or a bridge that was
++  // one whole plan for every block.
++  function isOwnBlock (block) {
++    const b = placingBlock
++    return !!(placing && b?.sent && !b.useOne && !bot.pathfinder.isPlanning() && block.boundingBox === 'block' &&
++      block.position.x === b.x + b.dx && block.position.y === b.y + b.dy && block.position.z === b.z + b.dz)
++  }
++
+   bot.on('blockUpdate', (oldBlock, newBlock) => {
+     if (!oldBlock || !newBlock) return
++    if (isOwnBlock(newBlock)) return
+     if (isPositionNearPath(oldBlock.position, path) && oldBlock.type !== newBlock.type) {
+       resetPath('block_updated', false)
+     }
+@@ -439,6 +501,13 @@ function inject (bot) {
+       }
+     }
+ 
++    // Sei: the movements can have a second, quicker way to plan for when the
++    // first takes too long (workSparingly in pathfind.js).
++    if (bot.pathfinder.isPlanning() && performance.now() - astarContext.startTime > PLAN_SWITCH_MS &&
++        stateMovements?.planQuickly?.()) {
++      resetPath('replan')
++    }
++
+     if (astarContext && astartTimedout) {
+       const results = astarContext.compute()
+       results.path = postProcessPath(results.path)
+@@ -473,12 +542,25 @@ function inject (bot) {
+     }
+ 
+     if (path.length === 0) {
++      standUp()
+       return
+     }
+ 
+     let nextPoint = path[0]
+     const p = bot.entity.position
+ 
++    // Sei: an unfinished plan only leads to the nearest spot found so far. She
++    // may walk there, but no block is placed or broken for it: the finished plan
++    // often goes another way, and each change of the world starts the plan over.
++    // (A very long plan does get to work after a while, or it would run out.)
++    if (bot.pathfinder.isPlanning() && !digging && !placing &&
++        (nextPoint.toBreak.length > 0 || nextPoint.toPlace.length > 0) &&
++        performance.now() - astarContext.startTime < PLAN_FIRST_MS) {
++      for (const c of ['forward', 'jump', 'sprint']) bot.setControlState(c, false)
++      lastNodeTime = performance.now()
++      return
++    }
++
+     // Handle digging
+     if (digging || nextPoint.toBreak.length > 0) {
+       if (!digging && bot.entity.onGround) {
+@@ -538,41 +620,89 @@ function inject (bot) {
        if (bot.pathfinder.LOSWhenPlacingBlocks && placingBlock.y === bot.entity.position.floored().y - 1 && placingBlock.dy === 0) {
          if (!moveToEdge(new Vec3(placingBlock.x, placingBlock.y, placingBlock.z), new Vec3(placingBlock.dx, 0, placingBlock.dz))) return
        }
 -      let canPlace = true
 -      if (placingBlock.jump) {
-+      // Sei: the callbacks below belong to this block only. A path reset (every
-+      // placed block causes one) can start the next one while they are pending.
++      // Sei: the callbacks below belong to this block only. A path reset can
++      // start the next one while they are pending.
 +      const job = placingBlock
 +      const isCurrent = () => placing && placingBlock === job
 +      if (job.sent) return
@@ -141,7 +254,7 @@ index b38bd30..8f4d349 100644
 +          const refBlock = bot.blockAt(new Vec3(job.x, job.y, job.z), false)
 +          if (!lockPlaceBlock.tryAcquire()) return
 +          if (interactableBlocks.includes(refBlock.name)) {
-+            bot.setControlState('sneak', true)
++            crouch()
 +          }
 +          const face = new Vec3(job.dx, job.dy, job.dz)
 +          job.sent = true
@@ -152,7 +265,8 @@ index b38bd30..8f4d349 100644
 +            .then(function () {
 +              refusedPlaces.delete(cellKey(refBlock.position.plus(face)))
 +              // Dont release Sneak if the block placement was not successful
-+              bot.setControlState('sneak', false)
++              // Sei: (nor when the next block has her crouching at its own edge)
++              if (isCurrent() || !placing) bot.setControlState('sneak', false)
 +              if (bot.pathfinder.LOSWhenPlacingBlocks && job.returnPos) returningPos = job.returnPos.clone()
 +            })
 +            .catch(err => {
@@ -164,12 +278,33 @@ index b38bd30..8f4d349 100644
 +              lockPlaceBlock.release()
 +              placing = false
 +              lastNodeTime = performance.now()
++              // Sei: the steps after a block get their exact spots only now
++              // that it is there (see postProcessPath).
++              path = postProcessPath(path)
 +            })
 +        })
 +        .catch(_ignoreError => {})
        return
      }
  
++    standUp()
+     let dx = nextPoint.x - p.x
+     const dy = nextPoint.y - p.y
+     let dz = nextPoint.z - p.z
+diff --git a/node_modules/mineflayer-pathfinder/lib/goto.js b/node_modules/mineflayer-pathfinder/lib/goto.js
+index 0b8b9de..adb9308 100644
+--- a/node_modules/mineflayer-pathfinder/lib/goto.js
++++ b/node_modules/mineflayer-pathfinder/lib/goto.js
+@@ -20,6 +20,9 @@ function goto (bot, goal) {
+     }
+ 
+     function noPathListener (results) {
++      // Sei: still planning. An empty path only says that no spot nearer to the
++      // goal has turned up yet, not that the walk is over.
++      if (results.status === 'partial') return
+       if (results.path.length === 0) {
+         cleanup()
+       } else if (results.status === 'noPath') {
 diff --git a/node_modules/mineflayer-pathfinder/lib/movements.js b/node_modules/mineflayer-pathfinder/lib/movements.js
 index a7e3505..55b09f4 100644
 --- a/node_modules/mineflayer-pathfinder/lib/movements.js
