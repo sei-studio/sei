@@ -4,6 +4,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { Vec3 } from 'vec3'
 import { inDeepWater, waterDepth, targetInWater, findShore, swimToShore, deepWaterLine, deepWaterAt } from './swimOut.js'
+import { swimToDrop } from './swimPickup.js'
 
 /**
  * A river: water fills x in [0, 9], all z, from the bed (y=56) up to y=61.
@@ -202,5 +203,55 @@ describe('deepWaterAt', () => {
   it('is false with no position or no world', () => {
     expect(deepWaterAt(bot, null)).toBe(false)
     expect(deepWaterAt({}, new Vec3(4.5, 59, 0.5))).toBe(false)
+  })
+})
+
+describe('one hand on the wheel (T840)', () => {
+  it('waits while a retreat has the body', async () => {
+    const { bot, name } = river()
+    const step = physicsSleep(bot, name)
+    let polls = 0
+    bot._seiCriticalRetreat = true
+    const r = await swimToShore(bot, null, {
+      sleep: async () => {
+        if (++polls === 20) {
+          expect(bot.controls.forward).not.toBe(true)
+          bot._seiCriticalRetreat = false
+        }
+        await step()
+      },
+    })
+    expect(r.status).toBe('ashore')
+  })
+
+  it('gives way to a swim that starts later, and leaves its keys alone', async () => {
+    const { bot, name } = river()
+    const step = physicsSleep(bot, name)
+    const drop = { position: new Vec3(2.5, 58, 6.5), isValid: true }
+    let later = null
+    let polls = 0
+    const r = await swimToShore(bot, null, {
+      sleep: async () => {
+        await step()
+        if (++polls === 3) later = swimToDrop(bot, drop, { sleep: step, arrive: () => bot.entity.position.z > 4 })
+      },
+    })
+    expect(r.status).toBe('aborted')
+    expect(bot.controls.forward).toBe(true)
+    expect((await later).status).toBe('arrived')
+    expect(bot._seiSwim).toBe(null)
+  })
+
+  it('picks another bank than the ones it is told to avoid, and none when there is no other', () => {
+    const both = river({ lowBankWest: true }).bot
+    const first = findShore(both, { x: 14, y: 62, z: 0 }).landing
+    expect(first.x).toBe(10)
+    expect(findShore(both, { x: 14, y: 62, z: 0 }, { avoid: [first] }).landing).not.toMatchObject(first)
+    const small = river({ lowBankWest: true })
+    // a pond four long: every landing is close to one of the two banks
+    const pond = small.bot.blockAt
+    small.bot.blockAt = (p) => (Math.abs(p.z) > 1 ? { name: 'obsidian', position: p, boundingBox: 'block' } : pond(p))
+    expect(findShore(small.bot, null, { avoid: [{ x: 10, y: 62, z: 0 }] }).landing.x).toBe(-1)
+    expect(findShore(small.bot, null, { avoid: [{ x: 10, y: 62, z: 0 }, { x: -1, y: 62, z: 0 }] })).toBe(null)
   })
 })

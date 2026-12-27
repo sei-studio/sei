@@ -82,3 +82,38 @@ a 26.3 server. `patch-package` can be dropped from devDependencies when this fol
 The bot joins 26.2 / 26.3, but the setup wizard still builds its Fabric + CustomSkinLoader profile
 for 26.1 (`WIZARD_MAX_MC` in `src/shared/mcSetup.ts`): no CustomSkinLoader build lists 26.3 yet,
 and 26.2 only has the 15.x line. Raise the cap separately, after testing a CSL build in game.
+
+## Climbing on her own blocks (added 2026-12-27, T840)
+
+A walk that has to go up without a step jumps and puts a block under itself (the pathfinder's
+`getMoveUp`). On a real server that cost more than 5 s a block. Two Sei-only causes and patches:
+
+- `mineflayer-pathfinder+2.4.5`, `index.js`: the block went out when her feet were above the
+  BOTTOM of the cell it goes in (`placingBlock.y + 1 < y`). The server refuses a block in a cell
+  she is standing in, so nearly every one was refused. It now waits until her feet are above the
+  TOP of the new block, in this tick's position and in the last one sent (the server has only that
+  one), with the block already in hand and her head down. Also: only in the column she stands in;
+  a step she cannot reach with a jump is planned again; a finished place no longer touches the
+  one after it (a path reset used to leave both running); a node with work to do no longer makes
+  the walk skip the node before it.
+- Same file and `lib/goto.js`, planning that takes several ticks (a platform or an overhang over her
+  head, 40 ms of planning a tick): `goto` took an unfinished plan with an empty path for the end of
+  the walk, and the trail put its goal back every second and so threw the plan away
+  (`bot.pathfinder.isPlanning` now tells it to wait). She walks on an unfinished plan but places and
+  breaks nothing for it in its first 3 s. Her own placed block no longer starts the plan over (one
+  plan per tower, not one per block); any other change on the way still does. After 2.5 s the
+  planner asks the movements for a quicker way (`planQuickly`, see `workSparingly` in `pathfind.js`).
+- The crouch at an edge is released once she walks on, also when the block it was for was dropped by
+  a path reset and refused later.
+- `mineflayer+4.38.0`, `lib/plugins/place_block.js`: vanilla answers every place with the state
+  of the cell, accepted or not. `placeBlock` ignored an "unchanged" answer and waited out its 5 s.
+  It now rejects 100 ms after one (1.5 times her ping when that is more), with
+  `err.placeRefused = true`, unless the change still comes.
+- `mineflayer-pathfinder+2.4.5`: a cell the server refused three times is left out of plans for a
+  minute (`bot.pathfinder.isPlaceRefused`), so a protected area does not get a place every second.
+  `lib/movements.js` also asks `exclusionPlace` about the cell a bridge block goes in, not the one
+  above it.
+
+Covered by `src/bot/adapter/minecraft/behaviors/climbPlace.t840.test.js`, which runs the real
+plugins. A worktree whose `node_modules` was installed before this patch fails it: run `npm ci`
+or `npx patch-package` there.
