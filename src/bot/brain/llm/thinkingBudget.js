@@ -8,9 +8,12 @@
 // OpenRouter (261226) and qwen3 on Ollama (260915).
 //
 // Three layers, in order:
-//  1. Ask for the least thinking the model allows, and leave room for what is
-//     left on top of the visible budget. What a model allows comes from the
-//     provider's own model info (OpenRouter, xAI, Gemini), never from its name.
+//  1. A model that thinks by default gets room for it on top of the visible
+//     budget, and is asked for `low` effort where its info lists that. Thinking
+//     is never turned off here, nor set to `minimal`: with `none`, gpt-6-luna
+//     hung up the call unasked in 6 of 40 turns, with `low` or its default in
+//     none (261227). What a model does comes from the provider's own model
+//     info (OpenRouter, xAI, Gemini), never from its name.
 //  2. Learn from answers: a model whose thinking ended an answer at the limit
 //     gets the room from its next call on (this app run only).
 //  3. An answer that is still empty at the limit is asked for once more with
@@ -33,9 +36,7 @@ import { isProviderRegionRefusal } from './regionRefusal.js'
 import { isModelUnavailableError } from './modelRefusal.js'
 import { openaiTokenFields, providerRejectsStop } from './openaiReasoning.js'
 
-/** Thinking room on top of the visible budget, by the effort asked for. */
-export const THINKING_ROOM = { none: 0, minimal: 1024, low: 4096 }
-/** Room when the effort is unknown, and the least a second try adds. */
+/** Thinking room on top of the visible budget, and the least a second try adds. */
 export const DEFAULT_ROOM = 4096
 /** A local model pays for thinking in wall time on the player's machine. */
 export const OLLAMA_ROOM = 2048
@@ -51,11 +52,11 @@ const REFUSED_MS = 15 * 60_000
 /**
  * @typedef {{
  *   thinks: boolean | null,
- *   canDisable: boolean | null,
- *   efforts: string[] | null,
+ *   hasLow: boolean,
  *   maxOut: number | null,
  * }} ThinkingFacts
  * `thinks`: thinks when a request says nothing (null = the provider did not say).
+ * `hasLow`: `low` effort is a level of this model, and not more than its default.
  *
  * @typedef {{ name: string, fields: Record<string, unknown>, allowsStop: boolean, room: number, prevRoom?: number }} TokenVariant
  * `room` = tokens added on top of the caller's visible budget; `prevRoom` = the
@@ -64,7 +65,7 @@ const REFUSED_MS = 15 * 60_000
  * @typedef {{
  *   facts: ThinkingFacts | null, factsAt: number, factsFailedAt: number,
  *   inflight: Promise<void> | null, waited: boolean,
- *   counted: boolean | null, countedUntil: number, refused: Map<string, number>, roomCap: { max: number, until: number } | null,
+ *   counted: boolean | null, refused: Map<string, number>, roomCap: { max: number, until: number } | null,
  * }} ModelState
  */
 
@@ -90,7 +91,7 @@ export function thinkingKey(kind, baseUrl, model, apiKey = '') {
 function stateFor(key) {
   let s = states.get(key)
   if (!s) {
-    s = { facts: null, factsAt: 0, factsFailedAt: 0, inflight: null, waited: false, counted: null, countedUntil: 0, refused: new Map(), roomCap: null }
+    s = { facts: null, factsAt: 0, factsFailedAt: 0, inflight: null, waited: false, counted: null, refused: new Map(), roomCap: null }
     states.set(key, s)
   }
   return s
@@ -122,9 +123,9 @@ function factsRequest({ kind, baseUrl, model, apiKey }) {
 }
 
 /** The provider answered and said nothing about thinking: as final as any answer. */
-const NO_DETAILS = { thinks: null, canDisable: null, efforts: null, maxOut: null }
+const NO_DETAILS = { thinks: null, hasLow: false, maxOut: null }
 
-const stringList = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : null)
+const listed = (v, x) => Array.isArray(v) && v.includes(x)
 
 /** @returns {ThinkingFacts | null} */
 function openrouterFacts(json) {
@@ -133,30 +134,29 @@ function openrouterFacts(json) {
   const maxOut = typeof d.top_provider?.max_completion_tokens === 'number' ? d.top_provider.max_completion_tokens : null
   const r = d.reasoning
   // No `reasoning` block: OpenRouter lists no thinking for this model.
-  if (!r || typeof r !== 'object') return { thinks: null, canDisable: null, efforts: null, maxOut }
-  const efforts = stringList(r.supported_efforts)
-  const mandatory = r.mandatory === true
-  const thinks = mandatory || r.default_enabled === true
+  if (!r || typeof r !== 'object') return { thinks: null, hasLow: false, maxOut }
+  const thinks = r.mandatory === true || r.default_enabled === true
     ? true
     : r.default_enabled === false
       ? false
       // Not said, but it has a default effort other than none (claude-haiku-5.5).
       : typeof r.default_effort === 'string' ? r.default_effort !== 'none' : null
-  return { thinks, canDisable: !mandatory, efforts, maxOut }
+  const hasLow = listed(r.supported_efforts, 'low') && r.default_effort !== 'minimal'
+  return { thinks, hasLow, maxOut }
 }
 
 /** @returns {ThinkingFacts | null} */
 function xaiFacts(json) {
-  const efforts = stringList(json?.capabilities?.reasoning_effort)
-  if (!efforts || efforts.length === 0) return NO_DETAILS
-  return { thinks: true, canDisable: efforts.includes('none'), efforts, maxOut: null }
+  const efforts = json?.capabilities?.reasoning_effort
+  if (!Array.isArray(efforts) || efforts.length === 0) return NO_DETAILS
+  return { thinks: true, hasLow: listed(efforts, 'low'), maxOut: null }
 }
 
 /** @returns {ThinkingFacts | null} */
 function geminiFacts(json) {
   if (typeof json?.thinking !== 'boolean') return NO_DETAILS
   const maxOut = typeof json.outputTokenLimit === 'number' ? json.outputTokenLimit : null
-  return { thinks: json.thinking, canDisable: null, efforts: null, maxOut }
+  return { thinks: json.thinking, hasLow: false, maxOut }
 }
 
 /**
@@ -210,13 +210,6 @@ async function fetchFacts(req, fetchImpl) {
   }
 }
 
-const EFFORT_ORDER = ['none', 'minimal', 'low']
-
-/** The lowest effort the model lists, or null when it lists none we would ask for. */
-function lowestEffort(efforts) {
-  return EFFORT_ORDER.find((e) => efforts?.includes(e)) ?? null
-}
-
 // ── The request variants ──────────────────────────────────────────────────
 
 const isRefused = (s, name) => (s.refused.get(name) ?? 0) > Date.now()
@@ -231,7 +224,10 @@ function clampRoom(visible, room, maxOut) {
   return typeof maxOut === 'number' && maxOut > 0 ? Math.max(0, Math.min(room, maxOut - visible)) : room
 }
 
-const learnedRoom = (s, unit) => (s.counted === true && s.countedUntil > Date.now() ? unit : 0)
+/** Smaller limits (the 1-token connection test in Settings) are meant to run out: no room, nothing learned. */
+const MIN_LIMIT = 16
+
+const learnedRoom = (s, unit) => (s.counted === true ? unit : 0)
 
 function usable(s, variants) {
   const left = variants.filter((v) => !isRefused(s, v.name))
@@ -260,67 +256,41 @@ export function compatVariants({ kind, baseUrl, model, maxTokens, prevRoom = nul
     ])
   }
 
-  /** @type {Record<string, unknown>} */
-  let extra = {}
-  let planned = learnedRoom(s, DEFAULT_ROOM)
+  const plain = { name: 'plain', fields: { max_tokens: maxTokens }, allowsStop, room: 0 }
+  if (visible < MIN_LIMIT) return [plain]
   const f = s.facts
-  if (kind === 'openrouter' && f?.thinks) {
-    // `none` / enabled:false is a 400 on a model that must think.
-    const effort = lowestEffort(f.efforts?.filter((e) => e !== 'none') ?? null)
-    if (f.canDisable) extra = { reasoning: f.efforts?.includes('none') ? { effort: 'none' } : { enabled: false } }
-    else if (effort) extra = { reasoning: { effort } }
-    // A model that cannot stop thinking needs room from its first call, unless
-    // its answers showed that thinking is not charged against the limit.
-    if (!f.canDisable && s.counted !== false) {
-      planned = Math.max(planned, effort ? THINKING_ROOM[effort] : DEFAULT_ROOM)
-    }
-  } else if (kind === 'grok' && f?.thinks) {
-    const effort = lowestEffort(f.efforts)
-    if (effort) extra = { reasoning_effort: effort }
-  } else if (kind === 'qwen') {
-    // DashScope: thinking is on by default from Qwen 3.5 on. Its model list
-    // does not say which models think, so the documented switch is always sent.
-    extra = { enable_thinking: false }
-  }
+  // A model that thinks by default needs the room from its first call, unless
+  // its answers showed that thinking is not charged against the limit.
+  // DeepSeek (thinking off in both adapters), Qwen, Groq and the other servers
+  // do not say what a model does: they get room once an answer needed it.
+  const planned = f?.thinks && s.counted !== false ? DEFAULT_ROOM : learnedRoom(s, DEFAULT_ROOM)
+  /** @type {Record<string, unknown> | null} */
+  const effort = !f?.thinks || !f.hasLow ? null : kind === 'grok' ? { reasoning_effort: 'low' } : { reasoning: { effort: 'low' } }
   const room = clampRoom(visible, roomFor(s, planned, prevRoom, DEFAULT_ROOM), f?.maxOut)
   const roomy = { max_tokens: visible + room }
   const variants = []
-  if (Object.keys(extra).length) variants.push({ name: 'effort', fields: { ...roomy, ...extra }, allowsStop, room })
+  if (effort) variants.push({ name: 'effort', fields: { ...roomy, ...effort }, allowsStop, room })
   if (room > 0) variants.push({ name: 'limit', fields: roomy, allowsStop, room })
-  variants.push({ name: 'plain', fields: { max_tokens: maxTokens }, allowsStop, room: 0 })
+  variants.push(plain)
   return usable(s, variants)
 }
 
 /**
  * generationConfig token fields for Gemini, best first. The model info says
- * WHETHER a model thinks but not how low it goes, so the levels are tried
- * lowest first and a refused one is remembered: at most one round of quick
- * 400s per model and app run. Gemini 2.x takes a budget instead of a level.
+ * WHETHER a model thinks, not its levels or its default, so the default stays
+ * and only room is added: LOW would make gemini-3.5-flash-lite (Sei's default,
+ * minimal by itself) think more and answer later.
  * @param {{ baseUrl: string, model: string, maxTokens: number, prevRoom?: number | null, apiKey?: string }} o
  * @returns {TokenVariant[]}
  */
 export function geminiVariants({ baseUrl, model, maxTokens, prevRoom = null, apiKey }) {
   const s = stateFor(thinkingKey('gemini', baseUrl, model, apiKey))
   const f = s.facts
-  const v = (name, planned, thinkingConfig) => {
-    const room = clampRoom(maxTokens, roomFor(s, planned, prevRoom, DEFAULT_ROOM), f?.maxOut)
-    return {
-      name,
-      fields: { maxOutputTokens: maxTokens + room, ...(thinkingConfig ? { thinkingConfig } : {}) },
-      allowsStop: true,
-      room,
-    }
-  }
   const plain = { name: 'plain', fields: { maxOutputTokens: maxTokens }, allowsStop: true, room: 0 }
-  if (f?.thinks === false) return [plain]
-  if (!f?.thinks) return usable(s, s.counted === true || prevRoom !== null ? [v('limit', DEFAULT_ROOM), plain] : [plain])
-  const levels = [
-    v('minimal', THINKING_ROOM.minimal, { thinkingLevel: 'MINIMAL' }),
-    v('low', THINKING_ROOM.low, { thinkingLevel: 'LOW' }),
-  ]
-  const off = v('off', learnedRoom(s, DEFAULT_ROOM), { thinkingBudget: 0 })
-  const order = /gemini-2/.test(model) ? [off] : levels
-  return usable(s, [...order, v('limit', DEFAULT_ROOM), plain])
+  if (f?.thinks === false || maxTokens < MIN_LIMIT) return [plain]
+  const planned = f?.thinks ? DEFAULT_ROOM : learnedRoom(s, DEFAULT_ROOM)
+  const room = clampRoom(maxTokens, roomFor(s, planned, prevRoom, DEFAULT_ROOM), f?.maxOut)
+  return usable(s, room > 0 ? [{ name: 'limit', fields: { maxOutputTokens: maxTokens + room }, allowsStop: true, room }, plain] : [plain])
 }
 
 /**
@@ -434,16 +404,12 @@ const atLimit = (stopReason) => /^(length|max_tokens)$/i.test(String(stopReason 
  * @param {{ res: any, thought: boolean, total: number, limit: number }} o  limit: the token limit that was sent
  */
 export function noteAnswer(key, { res, thought, total, limit }) {
-  if (limit < 16) return // the 1-token connection test in Settings
+  if (limit < MIN_LIMIT) return
   // More tokens than the limit allows: thinking is free of the limit here.
   const s = stateFor(key)
   if (thought && total > limit + 32) s.counted = false
   else if (isEmptyAtLimit(res) || (thought && atLimit(res.stopReason))) {
     s.counted = true
-    // Learned while a setting was refused (thinking could not be turned down):
-    // forget it when that setting is tried again.
-    const lapse = Math.max(...s.refused.values())
-    s.countedUntil = lapse > Date.now() ? lapse : Infinity
   }
 }
 

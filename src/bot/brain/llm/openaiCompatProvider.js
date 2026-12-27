@@ -150,7 +150,7 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
       sent = await sendVariants({
         key,
         kind,
-        // Token limit, least thinking and room for it, per model
+        // Token limit, low thinking and room for it, per model
         // (thinkingBudget.js; OpenAI's own reasoning models get
         // max_completion_tokens, openaiReasoning.js). This adapter never
         // sends `stop`.

@@ -441,15 +441,17 @@ describe('second review', () => {
     expect(r.v?.text).toHaveLength(1200);
   });
 
-  it('N6. room learned while a setting was refused ends with the refusal', async () => {
+  it('N6. a refused setting is asked for again later', async () => {
     const c = clock();
     const info = (): Response => json(200, { data: { reasoning: { default_enabled: true, supported_efforts: ['none', 'low'] } } });
     const s = fetcher((b, n) => (n === 1 ? json(400, { error: { message: 'Provider returned error' } }) : b.reasoning || b.max_tokens > 1000 ? answer('hi', 'stop') : answer('', 'length', 200)), info);
     const p = compat(s.f, 'openrouter', 'x/t', OR);
     await p.call(turn);
+    await p.call(turn);
     c.now += hour;
     await p.call(turn);
-    expect(s.sent.at(-1)).toMatchObject({ max_tokens: 200, reasoning: { effort: 'none' } });
+    expect(s.sent.map((b) => b.reasoning?.effort)).toEqual(['low', undefined, undefined, 'low']);
+    expect(s.sent.every((b) => b.max_tokens === 4296)).toBe(true);
   });
 
   it('N7. a new key starts fresh, and no key is kept or logged', async () => {

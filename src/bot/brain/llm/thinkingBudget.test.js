@@ -16,18 +16,18 @@ beforeEach(() => {
 })
 
 describe('bot adapters', () => {
-  it('OpenRouter: asks at creation, turns thinking off, one request', async () => {
+  it('OpenRouter: asks at creation, low effort and room, one request', async () => {
     const sent = []
     const fetchImpl = async (url, init) => {
       if (init.method === 'GET') return json(200, { data: { reasoning: { mandatory: false, default_enabled: true, supported_efforts: ['low', 'none'] } } })
       const b = JSON.parse(init.body)
       sent.push(b)
-      return json(200, b.reasoning?.effort === 'none' ? say(5) : empty(300))
+      return json(200, b.reasoning?.effort === 'low' && b.max_tokens > 1000 ? say(400) : empty(b.max_tokens))
     }
     const r = await createLlmProvider(cfg('openrouter', 'openai/gpt-6-luna'), { fetchImpl }).call(req)
     expect(r.toolUses[0].name).toBe('say')
     expect(sent).toHaveLength(1)
-    expect(sent[0].max_tokens).toBe(300)
+    expect(sent[0].max_tokens).toBe(4396)
   })
 
   it('unknown server: second try with room, both tries metered, learned', async () => {
@@ -45,18 +45,18 @@ describe('bot adapters', () => {
     expect(limits).toEqual([300, 4396, 4396])
   })
 
-  it('Gemini: a level the model refuses falls to the next', async () => {
+  it('Gemini: the default of the model with room; a refused size falls to the plain request', async () => {
     const sent = []
     const fetchImpl = async (_u, init) => {
       if (init.method === 'GET') return json(200, { thinking: true })
       const g = JSON.parse(init.body).generationConfig
       sent.push(g)
-      if (g.thinkingConfig?.thinkingLevel === 'MINIMAL') return json(400, { error: { message: 'Thinking level MINIMAL is not supported for this model.' } })
+      if (g.maxOutputTokens > 1000) return json(400, { error: { message: 'Request contains an invalid argument.' } })
       return json(200, { candidates: [{ content: { parts: [{ functionCall: { name: 'say', args: {} } }] }, finishReason: 'STOP' }] })
     }
     const r = await createLlmProvider(cfg('gemini', 'gemini-3.8-flash'), { fetchImpl }).call(req)
     expect(r.toolUses[0].name).toBe('say')
-    expect(sent.map((g) => g.thinkingConfig?.thinkingLevel)).toEqual(['MINIMAL', 'LOW'])
+    expect(sent).toEqual([{ maxOutputTokens: 4396 }, { maxOutputTokens: 300 }])
   })
 
   it('a preempt during the first try stops there', async () => {

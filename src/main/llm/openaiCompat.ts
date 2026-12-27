@@ -84,7 +84,7 @@ export function buildRequestBody(
   // Their stop sequences are applied on our side instead (call()).
   // 261222 (T776): so are xAI's: Grok's reasoning models 400 on `stop`
   // (providerRejectsStop in openaiReasoning.js).
-  // 261226 (T815): `tok` also carries the least-thinking setting and the room
+  // 261226 (T815): `tok` also carries the low-thinking setting and the room
   // for hidden thinking on the other providers (bot/brain/llm/thinkingBudget.js).
   const body: Record<string, unknown> = {
     model,

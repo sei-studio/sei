@@ -118,7 +118,7 @@ const LUNA = {
     },
   },
 };
-const lunaThinks = (b: Body): number => (effortOf(b) === 'none' ? 0 : 300);
+const lunaThinks = (b: Body): number => (effortOf(b) === 'low' ? 150 : 300);
 
 beforeEach(() => {
   resetThinkingState();
@@ -127,14 +127,14 @@ beforeEach(() => {
 });
 
 describe('OpenRouter', () => {
-  it('turns thinking off where the model allows it: one request, a reply, same limit', async () => {
+  it('a model that could turn thinking off thinks at low, with room: one request, a reply', async () => {
     const s = server({ info: LUNA, think: lunaThinks });
     const deltas: string[] = [];
     const res = await provider(s).call({ ...turn, onTextDelta: (d) => void deltas.push(d) });
     expect(res.text).toBe("yes, still here with you");
     expect(deltas.join('')).toBe(res.text);
     expect(s.sent).toHaveLength(1);
-    expect(s.sent[0]).toMatchObject({ max_tokens: 200, reasoning: { effort: 'none' } });
+    expect(s.sent[0]).toMatchObject({ max_tokens: 4296, reasoning: { effort: 'low' } });
     expect(s.infos).toEqual([`${OR}/model/openai/gpt-6-luna`]);
   });
 
@@ -145,7 +145,7 @@ describe('OpenRouter', () => {
     expect(s.infos).toHaveLength(1);
   });
 
-  it('a model that must think: lowest effort, room on top, visible text kept at the budget', async () => {
+  it('a model that must think: low effort, room on top, visible text kept at the budget', async () => {
     const info = {
       data: { reasoning: { mandatory: true, default_enabled: true, supported_efforts: ['high', 'medium', 'low'], default_effort: 'high' } },
     };
@@ -280,12 +280,13 @@ describe('a refused setting never breaks a call', () => {
     expect(s.sent.map((b) => 'reasoning' in b)).toEqual([true, false, false]);
   });
 
-  it('Qwen: enable_thinking off by default, dropped for a model that refuses it', async () => {
-    const s = server({ think: () => 0, refuse: (b) => ('enable_thinking' in b ? 'parameter.enable_thinking must be true' : null) });
+  it('Qwen does not say what a model does: its own default, a second try with room, then room at once', async () => {
+    const s = server({ think: () => 900 });
     const p = provider(s, 'qwen', 'qwen3.7-max', 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1');
     expect((await p.call(turn)).text).not.toBe('');
     await p.call(turn);
-    expect(s.sent.map((b) => b.enable_thinking)).toEqual([false, undefined, undefined]);
+    expect(s.sent.map((b) => b.max_tokens)).toEqual([200, 4296, 4296]);
+    expect(s.sent.some((b) => 'enable_thinking' in b)).toBe(false);
   });
 
   it('OpenAI: reasoning_effort refused by a newer model keeps max_completion_tokens', async () => {
@@ -301,10 +302,10 @@ describe('a refused setting never breaks a call', () => {
     const s = server({ info: LUNA, think: lunaThinks, refuse: () => (broken ? 'context too long' : null) });
     const p = provider(s);
     await expect(p.call(turn)).rejects.toThrow('openrouter API 400');
-    expect(s.sent).toHaveLength(2);
+    expect(s.sent.map((b) => b.max_tokens)).toEqual([4296, 4296, 200]);
     broken = false;
     await p.call(turn);
-    expect(effortOf(s.sent[2])).toBe('none');
+    expect(effortOf(s.sent[3])).toBe('low');
   });
 
   it('OpenRouter balance too low for the added room: the same request without it', async () => {
@@ -330,11 +331,11 @@ describe('a refused setting never breaks a call', () => {
 
 describe('Grok on its own API', () => {
   const X = 'https://api.x.ai/v1';
-  it('sends the lowest effort xAI lists for the model, and never `stop`', async () => {
+  it('asks for low where xAI lists it, with room, and never sends `stop`', async () => {
     const s = server({ info: { id: 'grok-4.7', capabilities: { reasoning_effort: ['low', 'medium', 'high', 'xhigh'] } }, think: () => 900, counts: false });
     await provider(s, 'grok', 'grok-4.7', X).call({ ...turn, stopSequences: ['\nPlayer:'] });
     expect(s.infos).toEqual([`${X}/models/grok-4.7`]);
-    expect(s.sent[0]).toMatchObject({ max_tokens: 200, reasoning_effort: 'low' });
+    expect(s.sent[0]).toMatchObject({ max_tokens: 4296, reasoning_effort: 'low' });
     expect(s.sent[0]).not.toHaveProperty('stop');
   });
 
@@ -366,24 +367,13 @@ describe('Gemini', () => {
   }
   const call = (g: { fetchImpl: typeof fetch }, model: string) => createGeminiProvider({ apiKey: 'k', model, fetchImpl: g.fetchImpl }).call(turn);
 
-  it('takes the lowest level the model accepts, with room, and remembers it', async () => {
-    const g = gemini({ thinking: true, levels: ['{"thinkingLevel":"LOW"}', 'default'], think: 700 });
-    expect((await call(g, 'gemini-3.8-flash')).text).toBe('yes, right here');
-    expect((await call(g, 'gemini-3.8-flash')).text).toBe('yes, right here');
-    expect(g.sent).toEqual([
-      { maxOutputTokens: 1224, thinkingConfig: { thinkingLevel: 'MINIMAL' } },
-      { maxOutputTokens: 4296, thinkingConfig: { thinkingLevel: 'LOW' } },
-      { maxOutputTokens: 4296, thinkingConfig: { thinkingLevel: 'LOW' } },
-    ]);
-  });
-
-  it('2.x uses a budget of 0; a model that cannot stop thinking gets room only', async () => {
-    const flash = gemini({ thinking: true, levels: ['{"thinkingBudget":0}', 'default'], think: 0 });
-    await call(flash, 'gemini-2.5-flash-lite');
-    expect(flash.sent).toEqual([{ maxOutputTokens: 200, thinkingConfig: { thinkingBudget: 0 } }]);
-    const pro = gemini({ thinking: true, levels: ['default'], think: 900 });
-    expect((await call(pro, 'gemini-2.5-pro')).text).not.toBe('');
-    expect(pro.sent.at(-1)).toEqual({ maxOutputTokens: 4296 });
+  it('keeps the default of the model and adds room, 2.x too', async () => {
+    const g = gemini({ thinking: true, levels: ['default'], think: 700 });
+    for (const model of ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-pro']) {
+      expect((await call(g, model)).text).toBe('yes, right here');
+      expect(g.sent.pop()).toEqual({ maxOutputTokens: 4296 });
+    }
+    expect(g.sent).toEqual([]);
   });
 
   it('a model that does not think, and a bad key, behave as before', async () => {
@@ -396,7 +386,7 @@ describe('Gemini', () => {
   });
 
   it('counts thinking as output and cached input once', async () => {
-    const g = gemini({ thinking: true, levels: ['{"thinkingLevel":"MINIMAL"}'], think: 40 });
+    const g = gemini({ thinking: true, levels: ['default'], think: 40 });
     expect((await call(g, 'gemini-3.5-flash-lite')).usage).toMatchObject({ input_tokens: 30, output_tokens: 45, cache_read_input_tokens: 20 });
   });
 });

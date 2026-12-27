@@ -50,8 +50,8 @@ export function createGeminiProvider(opts: {
 
   async function call(p: LlmCallParams): Promise<LlmResult> {
     // 261226 (T815): Gemini charges hidden thinking against maxOutputTokens
-    // (3.x models think by default), so ask for the least thinking the model
-    // takes, leave room for it, and ask once more when nothing came back.
+    // (3.x models think by default), so leave room for it, and ask once
+    // more when nothing came back.
     await loadThinkingFacts({ kind: KIND, baseUrl, model, apiKey, fetchImpl, signal: p.signal });
     const res = await callWithEmptyRetry(
       (prevRoom) => geminiVariants({ baseUrl, model, maxTokens: p.maxTokens, prevRoom, apiKey }),

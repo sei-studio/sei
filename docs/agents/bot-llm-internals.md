@@ -17,8 +17,14 @@ thinkingBudget.js` owns this for the bot adapters and main's (`src/main/llm`):
 - What a model allows comes from the provider's own model info, asked once per
   app run and never waited on for more than 1.2 s (OpenRouter `/model/<id>`,
   xAI `/models/<id>` `capabilities.reasoning_effort`, Gemini `thinking`), not
-  from its name. Thinking is turned off where it can be, else set to the lowest
-  effort with room on top (minimal 1024, low or unknown 4096).
+  from its name. A model that thinks by default gets 4096 tokens of room, and
+  `low` effort where it lists that level; else it keeps its own default (Gemini
+  direct always: its info lists no levels, and `LOW` would raise flash-lite,
+  which is minimal by itself). This code never turns thinking off and never
+  asks for `minimal`. Where it was off or minimal before T815 (Ollama and DeepSeek off, OpenAI's older models
+  minimal) that stays. `thinkingRequests.test.ts` lists every provider's
+  request; a provider that says nothing (Qwen, Groq and the rest) gets the
+  plain one and learns from the first answer.
 - Turning thinking OFF makes tool use worse (measured 261227, gpt-6-luna over
   OpenRouter, 40 voice turns where nobody ends the call): `none` hung up unasked
   in 6, the model's default and `low` in 0. With `none` 10 of 40 replies were a
@@ -35,7 +41,7 @@ thinkingBudget.js` owns this for the bot adapters and main's (`src/main/llm`):
   an empty `stop`, or when no larger limit is left. If that try is refused or
   times out, the first answer stands; a cancel or a refused key (401, 403) is
   thrown. `retryEmpty: false` opts out (Settings test).
-- Known leftover: while a refused size is remembered, a model that must think
+- Known leftover: while a refused size is remembered, a model that thinks
   gets no room, so after one token 429 it can be silent for up to 15 minutes.
 - An added field must never break a call: `sendVariants` steps down to the
   plain request on a 400/422 and remembers it for 15 minutes. It does not look
