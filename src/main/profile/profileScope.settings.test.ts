@@ -390,6 +390,19 @@ describe('analytics turned off before signing in stays off', { timeout: 20_000 }
     expect(lastEvent('probe')).toBeDefined();
   });
 
+  it('switched on in the account, then Agree on newer terms: signing out and in leaves it on', async () => {
+    await setAnalyticsOptOut(true);
+    await switchScopeForAuth(ANN);
+    await new Promise((r) => setTimeout(r, 5));
+    await setAnalyticsOptOut(false);
+    await reenableAnalyticsOnConsent();
+    await switchScopeForAuth(null);
+    await switchScopeForAuth(ANN);
+    expect((await saved(ANN)).analytics_opt_out).toBe(false);
+    capture('probe');
+    expect(lastEvent('probe')).toBeDefined();
+  });
+
   it("another account's opt-out, left behind by its sign-out, does not switch this one off", async () => {
     await seed(BOB, { analytics_opt_out: false });
     await seed(ANN, { analytics_opt_out: true });

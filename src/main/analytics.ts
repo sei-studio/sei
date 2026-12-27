@@ -915,14 +915,15 @@ export async function setAnalyticsOptOut(optOut: boolean): Promise<void> {
  *
  * Product call 261227: an opt-out the player did not make in this account
  * (carried in from before signing in, or saved before `analytics_choice_at`
- * existed) stays. Must be called ONLY from an
+ * existed) stays. When analytics is on already nothing is written, so an "on"
+ * the player chose keeps its date (carrySettings.ts reads it). Must be called ONLY from an
  * actual acceptance event (the tos:accept IPC handler after recordAcceptance
  * succeeds), never at launch. Never throws.
  */
 export async function reenableAnalyticsOnConsent(): Promise<void> {
   try {
     const next = await updateConfig((cfg) =>
-      cfg.analytics_opt_out === true && !cfg.analytics_choice_at
+      cfg.analytics_opt_out === false || (cfg.analytics_opt_out === true && !cfg.analytics_choice_at)
         ? cfg
         : { ...cfg, analytics_opt_out: false, analytics_choice_at: undefined },
     );
