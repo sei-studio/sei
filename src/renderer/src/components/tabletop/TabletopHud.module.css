@@ -68,6 +68,9 @@
   /* The water video's mean color, shown until its first frame. The sea is
      deep blue, so labels use the dark-scene cream ink. */
   --scene-room: #256c9c;
+  /* The app's blue accent vanishes on blue water ("Try again", the thinking
+     shimmer), so the sea takes the float rope's yellow. */
+  --scene-accent: #ffdc7a;
 }
 
 /* The placement hint is small mono text over moving water: brighter ink and a

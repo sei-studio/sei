@@ -345,7 +345,8 @@ export class Connect4Scene {
       this.thinking = { color, col, x: cellX(col), nextAt: performance.now() + 700 };
       this.thinkGhost.material = this.ghostMats[color];
       this.thinkGhost.position.set(cellX(col), GHOST_Y, 0);
-      this.thinkGhost.visible = !this.stage.ambientDisabled;
+      // Shown by ambientTick, which never runs where the drift is off.
+      this.thinkGhost.visible = !this.stage.ambientDisabled && !this.anyFalling();
     }
     this.stage.wake();
     this.stage.invalidate();
@@ -627,6 +628,12 @@ export class Connect4Scene {
     return moving;
   }
 
+  /** Some disc is still on its way down. */
+  private anyFalling(): boolean {
+    for (const d of this.discs.values()) if (d.fall) return true;
+    return false;
+  }
+
   /** Throttled ambient tier: the thinking ghost and the win glow pulse. */
   private ambientTick(now: number): boolean {
     let alive = false;
@@ -642,6 +649,9 @@ export class Connect4Scene {
       const tx = cellX(th.col);
       th.x += (tx - th.x) * 0.18;
       this.thinkGhost.position.set(th.x, GHOST_Y + Math.sin(now / 380) * 0.06, 0);
+      // The player's disc is still dropping from the same height: wait for it
+      // to land, or the two discs sit inside each other over the column.
+      this.thinkGhost.visible = !this.anyFalling();
     }
     if (this.win) {
       alive = true;
