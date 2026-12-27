@@ -27,6 +27,8 @@ const state = vi.hoisted(() => ({
   /** 261119: her anima stage (her look), and who listens for changes. */
   animaStage: 'unavailable' as string,
   animaListeners: [] as Array<(id: string) => void>,
+  /** 261227: who asked for her look, [character, trigger]. */
+  prepared: [] as Array<[string, string]>,
 }));
 
 vi.mock('electron', () => ({
@@ -118,7 +120,7 @@ vi.mock('../../lazyAnalytics', () => ({
 }));
 vi.mock('../../anima/animaRuntime', () => ({
   anima: {
-    prepare: async () => undefined,
+    prepare: async (id: string, trigger: string) => void state.prepared.push([id, trigger]),
     reset: () => {},
     noteShown: () => {},
     cutoutFor: async () => null,
@@ -151,6 +153,7 @@ describe('seilink host start / stop / restore', () => {
     state.events = [];
     state.received = [];
     state.animaStage = 'unavailable';
+    state.prepared = [];
     host.initSeilinkHost({ pushStatus: () => {}, openChat: () => {} });
   });
   afterEach(async () => {
@@ -311,6 +314,22 @@ describe('seilink host start / stop / restore', () => {
     for (const cb of state.animaListeners) cb(SUI);
     await settle(20);
     expect(modes()).toEqual(['wait', 'enter']);
+  });
+
+  it('261227: her look is asked for when her room starts or is restored, not when a start is refused', async () => {
+    await host.startSeilinkHost(SUI);
+    await settle();
+    expect(state.prepared).toEqual([[SUI, 'host_start']]);
+    await host.stopSeilinkHost('user_stop');
+    await settle(20);
+    state.prepared = [];
+    state.config = { seilink_moved_in: { character_id: LYRA, moved_in_at: 1 } };
+    await host.restoreSeilinkHost();
+    await settle();
+    expect(state.prepared).toEqual([[LYRA, 'host_restore']]);
+    state.prepared = [];
+    await expect(host.startSeilinkHost('../evil')).rejects.toThrow('SEILINK_BAD_ID');
+    expect(state.prepared).toEqual([]);
   });
 
   it('261119: a switch-in is a switch; a restore of a ready look is just there', async () => {
