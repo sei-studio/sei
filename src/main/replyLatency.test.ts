@@ -278,10 +278,12 @@ describe('sanitizeRendererReplyLatency', () => {
       llm_model_ms: 1092,
       screen_stt_flush_ms: 401,
       screen_stt_lead_ms: 1100,
+      own_voice_wait_ms: 640,
       llm_calls: 1,
       line_from: 'backseat',
       turn_in_flight: 'screen',
       screen_stt_flush: 'timeout',
+      own_voice_wait_on: 'comment',
     };
     const sample = sanitizeRendererReplyLatency(raw)!;
     expect(sample).toMatchObject({ lineFrom: 'backseat', turnInFlight: 'screen', screenSttFlush: 'timeout' });
@@ -302,12 +304,14 @@ describe('sanitizeRendererReplyLatency', () => {
       line_from: 'bot',
       turn_in_flight: 'busy',
       screen_stt_flush: 'slow',
+      own_voice_wait_on: 'nice shot',
       llm_calls: 1.5,
       llm_model_ms: -3,
     })!;
     expect(bad).not.toHaveProperty('lineFrom');
     expect(bad).not.toHaveProperty('turnInFlight');
     expect(bad).not.toHaveProperty('screenSttFlush');
+    expect(bad).not.toHaveProperty('ownVoiceWaitOn');
     expect(bad).not.toHaveProperty('counts');
     expect(bad.phases).not.toHaveProperty('llm_model_ms');
     expect(bad.phases).toMatchObject({ seen_note_ms: 1390, screen_stt_flush_ms: 401 });

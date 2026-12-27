@@ -425,3 +425,73 @@ describe('voice reply clock', () => {
     });
   });
 });
+
+describe('own_voice_wait (261228, T843)', () => {
+  /** A companion line, as useVoiceStore queues one. */
+  const line = (c: ReturnType<typeof make>) => c.clip(c.lineQueued() !== null);
+
+  it('the wait of the first line, and what it waited behind', () => {
+    const c = make();
+    c.utterance(1, 'backseat');
+    advance(3_000);
+    const first = line(c);
+    const second = line(c);
+    advance(5_000);
+    first({ ms: 4_200.4, behind: 'answer' });
+    c.audible();
+    second({ ms: 9_000, behind: 'answer' });
+    c.audible();
+    c.utterance(2, 'backseat');
+    advance(2_000);
+    line(c)({ ms: 0 });
+    c.audible();
+    expect(samples).toEqual([
+      expect.objectContaining({ turn: 1, ms: 8_000, outcome: 'replied', own_voice_wait_ms: 4_200, own_voice_wait_on: 'answer' }),
+      expect.objectContaining({ turn: 2, ms: 2_000, outcome: 'replied', own_voice_wait_ms: 0 }),
+    ]);
+    expect(samples[1]).not.toHaveProperty('own_voice_wait_on');
+  });
+
+  it("the next sentence of an older answer ends ms as before; the answer's own wait is still sent", () => {
+    const c = make();
+    c.utterance(1, 'backseat');
+    const a1 = line(c);
+    const a2 = line(c);
+    a1({ ms: 0 });
+    c.audible();
+    c.utterance(2, 'backseat');
+    advance(300);
+    a2({ ms: 0 });
+    c.audible();
+    expect(samples).toHaveLength(1);
+    advance(2_700);
+    const b = line(c);
+    advance(1_000);
+    b({ ms: 800, behind: 'answer' });
+    c.audible();
+    expect(samples).toHaveLength(2);
+    expect(samples[1]).toEqual({
+      surface: 'voice', path: 'backseat', turn: 2, ms: 300, outcome: 'replied', own_voice_wait_ms: 800, own_voice_wait_on: 'answer',
+    });
+    expect(timers).toEqual([]);
+  });
+
+  it('...and is sent as it was when that answer never comes', () => {
+    for (const finish of ['next', 'end', 'give_up'] as const) {
+      samples = [];
+      timers = [];
+      const c = make();
+      c.utterance(1, 'backseat');
+      const a2 = line(c);
+      c.audible();
+      c.utterance(2, 'backseat');
+      advance(300);
+      a2({ ms: 0 });
+      c.audible();
+      if (finish === 'next') c.utterance(3, 'backseat');
+      else if (finish === 'end') c.end();
+      else advance(VOICE_REPLY_GIVE_UP_MS);
+      expect(samples[1], finish).toEqual({ surface: 'voice', path: 'backseat', turn: 2, ms: 300, outcome: 'replied' });
+    }
+  });
+});

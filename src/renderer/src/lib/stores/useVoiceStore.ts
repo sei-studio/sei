@@ -461,7 +461,8 @@ const replyClock = createVoiceReplyClock({
       `[sei/voice] reply_latency turn=${sample.turn} ${sample.outcome} ms=${sample.ms} ` +
         `speech_end_to_final=${sample.speech_end_to_final_ms ?? '-'} llm_request=${sample.llm_request_ms ?? '-'} ` +
         `llm_first_token=${sample.llm_first_token_ms ?? '-'} line_queued=${sample.line_queued_ms ?? '-'} ` +
-        `tts_first_chunk=${sample.tts_first_chunk_ms ?? '-'}` +
+        `tts_first_chunk=${sample.tts_first_chunk_ms ?? '-'} ` +
+        `own_voice_wait=${sample.own_voice_wait_ms ?? '-'}/${sample.own_voice_wait_on ?? '-'}` +
         (sample.path === 'backseat'
           ? ` frames=${sample.frames_ms ?? '-'} tick_sent=${sample.tick_sent_ms ?? '-'} ` +
             `tick_received=${sample.tick_received_ms ?? '-'} llm_response=${sample.llm_response_ms ?? '-'} ` +
@@ -1273,6 +1274,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // carries main's LLM stamps on ctx.replyTiming); see replyClock.ts.
     if (ambient) noteAmbientClip(characterId, text);
     const firstAudio = ambient ? null : replyClock.lineQueued(ctx.replyTiming);
+    // 261228 (T843): which turn this clip answers, and how long it waited.
+    const onHeard = ambient ? undefined : replyClock.clip(firstAudio !== null);
     connectClock.mark('opener_tts_ms'); // unless a prefetch already asked
     connectClock.mark('opener_queued_ms'); // only the call's first line counts
     // Caption is set when this clip reaches the playhead (see the audio queue's
@@ -1411,6 +1414,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         turn,
         ...(cutIn ? { cutIn: true } : {}),
         ...(unprompted ? { unprompted: true } : {}),
+        ...(onHeard ? { onHeard } : {}),
         onDone: lineDone,
         stale: atPlayhead,
         onError: (error) => failLine(String((error as Error)?.message ?? '')),
@@ -1422,6 +1426,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         turn,
         ...(cutIn ? { cutIn: true } : {}),
         ...(unprompted ? { unprompted: true } : {}),
+        ...(onHeard ? { onHeard } : {}),
         onDone: lineDone,
         ...(atPlayhead ? { stale: atPlayhead } : {}),
         // A Fish line that falls back to the Fast voices arrives as one WAV,
@@ -1473,6 +1478,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       turn,
       ...(cutIn ? { cutIn: true } : {}),
       ...(unprompted ? { unprompted: true } : {}),
+      ...(onHeard ? { onHeard } : {}),
       onDone: lineDone,
       ...(atPlayhead ? { stale: atPlayhead } : {}),
     });

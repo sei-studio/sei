@@ -611,7 +611,16 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   flush outlasting the composite. `screen_stt_lead_ms` (261228, T843;
   DURATION): how long before the tick the pass covering the player's speech
   had started, absent when none had; `timeout` with a flush of ~0 ms means
-  that pass had used up its wait, so the tick left without it. Offline:
+  that pass had used up its wait, so the tick left without it.
+  `own_voice_wait_ms` (261228, T843; every voice path; DURATION, 0 = none):
+  the turn's first line had its audio and waited in the queue behind another
+  clip; `own_voice_wait_on` (`answer` | `comment` | `other`): what was playing
+  then (her answer to an earlier line or her opening, a line she said on her
+  own, another companion). It is time she was talking, not silence, and it is
+  inside `ms` when `line_queued_ms` is there. An answered sample WITHOUT
+  `line_queued_ms` ended on the next sentence of an older answer, so its `ms`
+  is too short; it still gets the wait of its own answer (and is sent then,
+  so `timestamp - ms` is not its dispatch). Offline:
   `SEI_LATENCY_HARNESS=1 npx vitest run src/main/backseat/backseatLatency.harness.test.ts --reporter=verbose`
   (the real turn and reply clock against a streaming stub model; prints
   main's share and a sample event).

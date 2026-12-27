@@ -29,6 +29,7 @@ const h = vi.hoisted(() => ({
   queue: null as unknown,
   capture: null as unknown,
   config: {} as object,
+  clips: [] as Array<{ text?: string; onHeard?: (w: { ms: number; behind?: string }) => void }>,
 }));
 
 function anything(): unknown {
@@ -40,7 +41,10 @@ vi.mock('../voice/audioQueue', () => ({
     h.queue = { playhead, audible };
     return {
       enqueue: () => {},
-      enqueueStream: () => ({ push: () => {}, end: () => {}, fail: () => {} }),
+      enqueueStream: (_id: string, text?: string, _rate?: number, opts?: { onHeard?: (w: { ms: number }) => void }) => {
+        h.clips.push({ text, onHeard: opts?.onHeard });
+        return { push: () => {}, end: () => {}, fail: () => {} };
+      },
       speaking: () => false,
       clear: () => playhead(false, null),
       duck: () => {},
@@ -77,6 +81,7 @@ let track: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   vi.resetModules();
   h.capture = null;
+  h.clips = [];
   h.config = { ai_backend_kind: 'cloud-proxy' };
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.useFakeTimers({
@@ -367,6 +372,34 @@ describe("the screen's sound beside the player's words (261228, T843)", () => {
       h.config = config;
       const c = await liveCall();
       expect(c.dictation.onSpeechPause !== undefined, JSON.stringify(config)).toBe(on);
+      c.end();
+      await vi.advanceTimersByTimeAsync(2_000);
+    }
+  }, 60_000);
+});
+
+describe('how long her answer waited behind her own voice (261228, T843)', () => {
+  it('every voice route reports it on the turn it answers; her own remarks do not', async () => {
+    for (const [route, config, text] of [
+      ['stream', { ai_backend_kind: 'cloud-proxy' }, 'That one is the hollow star, on the left.'],
+      ['clip', { ai_backend_kind: 'cloud-proxy' }, 'The left one.'],
+      ['kokoro', { ai_backend_kind: 'local', tts_engine: 'local', local_tts_model: 'kokoro' }, 'The left one.'],
+    ] as const) {
+      h.config = config;
+      const c = await liveCall();
+      const queue = h.queue as QueueCallbacks;
+      const { notifyCompanionText } = await import('../voice/voiceBridge');
+      const at = Date.now();
+      c.dictation.onUtterance('which one is it', { t0: at - 1_500, t1: at });
+      h.clips = [];
+      notifyCompanionText('x', 'Nice shot.', { turn: 'A', ambientCapturedAt: Date.now() });
+      notifyCompanionText('x', text, { turn: 'B' });
+      const own = h.clips.find((k) => k.text === text)!;
+      expect(h.clips.find((k) => k.text === 'Nice shot.')?.onHeard, route).toBeUndefined();
+      own.onHeard!({ ms: 1_234, behind: 'comment' });
+      queue.audible('x', text);
+      const sent = track.mock.calls.filter((k) => k[0] === 'reply_latency').map((k) => k[1]);
+      expect(sent.at(-1), route).toMatchObject({ outcome: 'replied', own_voice_wait_ms: 1_234, own_voice_wait_on: 'comment' });
       c.end();
       await vi.advanceTimersByTimeAsync(2_000);
     }
