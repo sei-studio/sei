@@ -4,10 +4,12 @@
 //
 //   node scripts/terraria-night-bench.mjs --link <save>/SeiCompanion/link.json
 //        --seed <any label> [--n 12] [--kit starter,archer,firstNight] [--stance aggressive,defensive]
-//        [--wave together,apart] [--foes "Zombie,Demon Eye,Blue Slime"] [--potions 0] [--secs 60] [--speed 6] [--try i,j] [--json out.json]
+//        [--wave together,apart] [--foes "Zombie,Demon Eye,Blue Slime"] [--potions 0] [--secs 60] [--react 0] [--speed 6] [--try i,j] [--json out.json]
 //
 // The same seed gives the same spots, sides and distances. A stand-in for the
 // player stays at the spot, so "far" is how far from them the fight took her.
+// --react: ticks (60 a second) before she steps back from an enemy that is too
+// close, the one number that decides how strong she is (0 = at once, the default).
 // Needs `devCommands` and `headlessTick`; use a throwaway world.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { connect, rng } from './terraria-nav-bench.mjs'
@@ -31,6 +33,7 @@ const sp = await L.send({ t: 'spawn', name: 'Bench' })
 if (!sp.ok) { console.error('spawn refused', sp.detail); process.exit(1) }
 const [SX] = (await L.dev('devState')).spawn
 await L.dev('devSpeed', { n: Number(opt('--speed', 6)) })
+if (opt('--react', null) != null) console.log('react:', (await L.dev('devReflex', { stepBackAfter: Number(opt('--react', 0)) })).detail)
 const surf = async (x) => (await L.dev('devSurface', { x })).y
 const observe = async () => (await L.send({ t: 'observe' })).obs
 const ticks = async () => (await L.dev('devState')).ticks
