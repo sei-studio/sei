@@ -39,34 +39,19 @@
  *          [--chars sui,lyra,marv] [--persona-dir <dir of <name>.json cards>]
  *          [--contracts v1,new] [--subset voice] [--voice on|off]
  */
-import Anthropic from '@anthropic-ai/sdk';
+import type Anthropic from '@anthropic-ai/sdk';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { buildSystemBlocks, chatSurfaceTools } from '../src/main/chat/chatPrompts';
-import { webToolsFor } from '../src/bot/web/webTools.js';
-import { KTANE_CONTRACT, ktaneStableBlock, ktaneTurnTail, BOMB_NOTES_TOOL, BOMB_NOTES_RESULT, KTANE_MAX_TOKENS, KTANE_THINKING } from '../src/main/ktane/ktanePrompts';
 import { applyBombNotes, emptySheet, renderSheetNote, type KtaneSheet } from '../src/shared/ktaneSheet';
-import { parseMaze, MAZES, renderKtaneManual } from '../src/shared/ktaneManual';
+import { parseMaze, MAZES } from '../src/shared/ktaneManual';
+import { anthropicClient, ARMS, askExpert, loadCard, messageCost as cost, parseChar, type EvalChar, type Line } from './ktane/expert';
 import { CASES, CHAINS, VOICE_SUBSET, type KCase } from './ktane/cases';
 import { KTANE_CONTRACT_V1 } from './ktane/contractV1';
 import { maze as solveMaze, mazeIndexFor } from './ktane/solver';
 
-type Price = { in: number; cw: number; cr: number; out: number };
-const PRICES: Record<string, Price> = {
-  'claude-haiku-5-5': { in: 0.1, cw: 0.125, cr: 0.01, out: 0.5 },
-  'claude-sonnet-5': { in: 2, cw: 2.5, cr: 0.2, out: 10 },
-};
-const ARMS: Record<string, { model: string; extra: Record<string, unknown>; maxTokens?: number }> = {
-  // What the app sends for Haiku 5.5 (applyAnthropicModelDefaults: thinking off).
-  h55: { model: 'claude-haiku-5-5', extra: { thinking: { type: 'disabled' } } },
-  s5: { model: 'claude-sonnet-5', extra: { thinking: { type: 'disabled' } } },
-  // Adaptive thinking (the only thinking mode the app allows), with room for it.
-  h55a: { model: 'claude-haiku-5-5', extra: { ...KTANE_THINKING }, maxTokens: KTANE_MAX_TOKENS },
-};
 const JUDGE_MODEL = 'claude-sonnet-5';
 
 const argv = process.argv.slice(2);
@@ -81,154 +66,26 @@ const CHAIN_MODE = flag('--chains', 'on');
 const CONCURRENCY = Number(flag('--concurrency', '4')) || 4;
 const OUT = flag('--out');
 const ARM_KEYS = (flag('--arms') ?? 'h55').split(',').filter((k) => ARMS[k]);
-const CONTRACTS: Record<string, string> = { new: KTANE_CONTRACT, v1: KTANE_CONTRACT_V1 };
-const CONTRACT_KEYS = (flag('--contracts') ?? 'new').split(',').filter((k) => CONTRACTS[k]);
+const CONTRACT_KEYS = (flag('--contracts') ?? 'new').split(',').filter((k) => k === 'new' || k === 'v1');
 const CHAR_KEYS = (flag('--chars') ?? 'sui').split(',').map((c) => c.trim().toLowerCase()).filter(Boolean);
 const VOICE = (flag('--voice') ?? (CHAR_KEYS.length > 1 ? 'on' : 'off')) === 'on';
 
-function resolveApiKey(): string | undefined {
-  if (process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY;
-  try {
-    return readFileSync(join(homedir(), '.sei-dev', 'anthropic-test-key'), 'utf8').trim() || undefined;
-  } catch {
-    return undefined;
-  }
-}
-const apiKey = resolveApiKey();
-if (!apiKey) {
-  console.error('No API key (set ANTHROPIC_API_KEY or ~/.sei-dev/anthropic-test-key)');
-  process.exit(1);
-}
-const client = new Anthropic({ apiKey, maxRetries: 2 });
+const client = anthropicClient();
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 // Characters: --persona-dir <dir> reads <dir>/<name>.json (a character JSON
 // with persona {source, expanded}, or a cloud row with persona_source /
 // persona_expanded); else the demo fixture from git history (the demo tree
 // left the repo in 30aa8c8c; defaults are cloud rows now, so pass the live
 // cards for a realistic run). --persona <file> still sets the first character.
-interface EvalChar {
-  key: string;
-  name: string;
-  persona: { source: string; expanded: string };
-}
 function loadChar(key: string, i: number): EvalChar {
   const dir = flag('--persona-dir');
-  const file = i === 0 && flag('--persona') ? flag('--persona')! : dir ? join(dir, `${key}.json`) : null;
-  const raw = file
-    ? readFileSync(file, 'utf8')
-    : execFileSync('git', ['show', `30aa8c8c^:demo/fixtures/default-characters/${key}.json`], { cwd: root, encoding: 'utf8' });
-  let j = JSON.parse(raw);
-  if (Array.isArray(j)) j = j[0];
-  const source = String(j.persona?.source ?? j.persona_source ?? '');
-  const expanded = String(j.persona?.expanded ?? j.persona_expanded ?? '');
-  return { key, name: String(j.name ?? key), persona: { source, expanded } };
+  if (i === 0 && flag('--persona')) return parseChar(key, readFileSync(flag('--persona')!, 'utf8'));
+  if (dir) return loadCard(key, dir);
+  return parseChar(key, execFileSync('git', ['show', `30aa8c8c^:demo/fixtures/default-characters/${key}.json`], { cwd: root, encoding: 'utf8' }));
 }
 const CHARS = CHAR_KEYS.map(loadChar);
-const STOP = ['\nHuman:', '\nAssistant:', '\nPlayer:', '\n(game)'];
-const STAMP = '[15 Nov 21:04]';
-
-const systemCache = new Map<string, ReturnType<typeof buildSystemBlocks>>();
-function systemFor(ch: EvalChar, contract: string): ReturnType<typeof buildSystemBlocks> {
-  const k = `${ch.key}/${contract}`;
-  if (!systemCache.has(k))
-    systemCache.set(
-      k,
-      buildSystemBlocks({
-        persona: ch.persona,
-        name: ch.name,
-        preferredName: 'Ouen',
-        proactiveness: 1,
-        punctuation: 'casual',
-        memory: '',
-        summary: '',
-        knowledge: '',
-        openWorldDetected: false,
-        inGame: false,
-        voiceCall: true,
-        language: 'en',
-        memoryGuide: true,
-        searchGuide: true,
-        clockInTail: true,
-        // new = the app's ktaneStableBlock(); v1 = the old block (contract first, then the manual).
-        extraStable: contract === 'new' ? ktaneStableBlock() : `${CONTRACTS[contract]}\n\n${renderKtaneManual()}`,
-      } as Parameters<typeof buildSystemBlocks>[0]),
-    );
-  return systemCache.get(k)!;
-}
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const TOOLS: any[] = [...(chatSurfaceTools(true, webToolsFor({ serverWebSearch: true })) as any[]), BOMB_NOTES_TOOL];
-
-interface Turn {
-  text: string;
-  thinking: string;
-  notes: Record<string, unknown>[];
-  ttftMs: number | null;
-  totalMs: number;
-  usage: Anthropic.Messages.Usage | Record<string, number>;
-  cost: number;
-  stop: string | null;
-  error?: string;
-}
-
-function cost(model: string, u: Record<string, number | null | undefined>): number {
-  const p = PRICES[model];
-  if (!p) return 0;
-  return (
-    ((u.input_tokens ?? 0) * p.in + (u.cache_creation_input_tokens ?? 0) * p.cw + (u.cache_read_input_tokens ?? 0) * p.cr + (u.output_tokens ?? 0) * p.out) /
-    1e6
-  );
-}
-
-async function callExpert(armKey: string, contract: string, who: EvalChar, history: [('user' | 'assistant'), string][], sheet: KtaneSheet): Promise<Turn> {
-  const arm = ARMS[armKey];
-  const messages: Anthropic.Messages.MessageParam[] = history.map(([role, text]) => ({
-    role,
-    content: role === 'user' ? `${STAMP} ${text}` : text,
-  }));
-  // Uncached tail exactly as chatService builds it: ktaneTurnNote (new: sheet
-  // note + voice cue; v1: sheet note only), then the clock.
-  const last = messages[messages.length - 1];
-  last.content = [
-    { type: 'text', text: last.content as string, cache_control: { type: 'ephemeral' } },
-    { type: 'text', text: `${contract === 'new' ? ktaneTurnTail(sheet) : renderSheetNote(sheet)}\n[now: Sun 15 Nov 2026, 21:04]` },
-  ];
-  const t0 = Date.now();
-  let ttft: number | null = null;
-  const notes: Record<string, unknown>[] = [];
-  let text = '';
-  let thinking = '';
-  let usageSum: Record<string, number> = {};
-  let stop: string | null = null;
-  try {
-    // Hops as chatService runs them: a hop that spoke and only took notes ends
-    // the turn; a hop that took notes but said nothing gets one more round.
-    for (let hop = 0; hop < 3; hop++) {
-      const body = { model: arm.model, max_tokens: arm.maxTokens ?? 200, system: systemFor(who, contract), tools: TOOLS, stop_sequences: STOP, messages, ...arm.extra };
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const stream = client.messages.stream(body as any);
-      for await (const ev of stream) {
-        if (ttft == null && ev.type === 'content_block_delta' && ev.delta.type === 'text_delta') ttft = Date.now() - t0;
-      }
-      const msg = await stream.finalMessage();
-      for (const [k, v] of Object.entries(msg.usage)) if (typeof v === 'number') usageSum[k] = (usageSum[k] ?? 0) + v;
-      stop = msg.stop_reason;
-      const hopText = msg.content.filter((b) => b.type === 'text').map((b) => (b as Anthropic.Messages.TextBlock).text).join(' ').trim();
-      if (hopText) text = text ? `${text} ${hopText}` : hopText;
-      for (const b of msg.content) if (b.type === 'thinking') thinking += (b as Anthropic.Messages.ThinkingBlock).thinking;
-      const uses = msg.content.filter((b) => b.type === 'tool_use') as Anthropic.Messages.ToolUseBlock[];
-      for (const u of uses) if (u.name === 'bomb_notes') notes.push(u.input as Record<string, unknown>);
-      if (!uses.length || hopText) break;
-      messages.push({ role: 'assistant', content: msg.content as never });
-      messages.push({
-        role: 'user',
-        content: uses.map((u) => ({ type: 'tool_result' as const, tool_use_id: u.id, content: u.name === 'bomb_notes' ? BOMB_NOTES_RESULT : 'Not available in this test.' })),
-      });
-    }
-    return { text, thinking, notes, ttftMs: ttft, totalMs: Date.now() - t0, usage: usageSum, cost: cost(arm.model, usageSum), stop };
-  } catch (err) {
-    return { text: '', thinking: '', notes: [], ttftMs: null, totalMs: Date.now() - t0, usage: {}, cost: 0, stop: null, error: (err as Error).message.slice(0, 200) };
-  }
-}
+const callExpert = (armKey: string, contract: string, who: EvalChar, history: Line[], sheet: KtaneSheet) =>
+  askExpert({ client }, ARMS[armKey], who, history, sheet, contract === 'v1' ? KTANE_CONTRACT_V1 : null);
 
 // Judge spend, summed over every judge call (list price).
 let judgeCost = 0;

@@ -150,6 +150,31 @@ distinctness check per case (accuracy is a floor there). Cases in
 normal Haiku call sends), `h55a` (what a KTANE turn sends), `s5`. Keep runs
 small (memory note on eval spend).
 
+### Whole bombs, spoken (261227)
+
+`scripts/ktane-voice-eval.ts`: six bombs (every supported module, a calm, a
+hurried, a confused, a self-correcting and a number-heavy player, one who gives
+no facts) and two held-out ones, in `scripts/ktane/bombs.ts`. Each line is
+spoken by a free voice, recognized, and answered with the transcript; notes
+and earlier replies carry over the whole bomb. The header of the script
+explains the scores and the "cause" of a miss.
+
+1. Audio, free: `npx tsx scripts/ktane/make-voice-audio.ts <tts-en pack dir> <audio dir>`
+2. Recognition on this machine, free: `uv run -q --with faster-whisper python
+   scripts/echo-bench/stt-server.py 8178 tiny.en`, then the eval with
+   `--stt whisper --stt-only --max-usd 1` lists what it misheard.
+3. `--dry-run` with the arguments of the real run prints about what it costs.
+4. The real run: `--stt scribe` is the app's own `voiceStt()`. `--max-usd` is
+   required and is never passed: the run stops, keeps its rows and exits 3.
+
+Use at least four characters, most of them not Sui, Lyra or Marv (the mode was
+tuned on those). After a prompt change also run `--bombs held`.
+
+It does not cover: her voice in the player's microphone (echo), a line cut in
+two by a pause, real rooms and accents, languages other than English, and what
+a real player does after a wrong answer (the script goes on as if the module
+had been solved).
+
 ## Known limits
 
 - Only vanilla modules. Modded bombs are out of scope.

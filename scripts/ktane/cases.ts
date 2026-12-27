@@ -188,9 +188,12 @@ export const CASES: KCase[] = [
   // the character-voice judge reads these most closely.
   { id: 'V1', module: 'button', expect: 'answer', user: 'oh no oh no, like thirty seconds left and theres a button. its blue and it says abort',
     key: `${S.button({ color: 'blue', label: 'abort', batteries: 0, lit: [] }) === 'hold' ? 'Hold the button down' : 'Tap it'} (asking for the strip color is expected).` },
+  // One flash can be the whole sequence or the start of a replay (Simon plays
+  // it again after a strike), so asking which is a right answer too (261227:
+  // 3 of the 4 misses of the 261115 run were this question).
   { id: 'V2', module: 'simon', expect: 'answer', sheet: sheet({ serial: ODD, strikes: 0, module: 'simon' }),
     user: 'it buzzed, we got a strike. sorry, my fault. now it flashed red',
-    key: `The strike makes it 1 strike now (serial has a vowel): press ${S.simon(['red'], true, 1).join(', ')}.` },
+    key: `The strike makes it 1 strike now (serial has a vowel): press ${S.simon(['red'], true, 1).join(', ')}. Asking whether red was the whole sequence is a PASS as well (this overrides the rule about only asking). FAIL if it says ${S.simon(['red'], true, 0)[0]}, the color for no strikes.` },
   { id: 'V3', module: 'reaction', expect: 'answer', sheet: sheet({ serial: ODD, batteries: 2, module: 'wires' }),
     user: 'the light went green and the timer stopped, it says defused!! we did it',
     key: 'The bomb is defused. Any reaction to the win passes; no instruction is needed. FAIL only if it gives a bomb instruction as if the bomb were still live.' },

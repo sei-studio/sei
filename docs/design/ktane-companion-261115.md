@@ -162,6 +162,32 @@ cards for Sui, Lyra and Marv, 13 cases, 2 repetitions, 78 turns per contract):
   in character and stay so. The judge is strict: a 3 is "clearly some of the
   character", a 5 is rare.
 
+### The 4 misses of the 74 of 78 (261227)
+
+The replies of that run were not kept, so this is from its result text and the
+cases. The run was text only (13 lines, 3 characters, twice each): none of the
+four can be a misheard word.
+
+- Three are case V2 (Simon after a strike, "now it flashed red"). She asked for
+  the whole flash sequence instead of pressing yellow. Simon replays its
+  sequence after a strike, so one flash can be the start of a longer one: a
+  fair question, marked as a miss because the judge failed every reply that
+  only asks. No wrong table lookup and no strike. The key of V2 now takes the
+  question as right too; the prompt is unchanged.
+- One is case Z1, a maze move into a wall: a strike. The wall table is checked
+  against the drawings by a test, so the slip was in following the route
+  through it, not in the data. Which square is not known.
+
+So one wrong instruction in 78, not four. The run says little about mazes (six
+walks, each judged on its first few moves), and nothing about speech.
+
+### Whole bombs, spoken (261227)
+
+`scripts/ktane-voice-eval.ts` closes those gaps: whole bombs, through a
+synthetic voice and real speech recognition, mazes walked to the triangle, and
+asking, wrong and silent counted apart. How to run it: docs/agents/ktane.md.
+Not run yet.
+
 ## Mode B: the companion is the Defuser (plan)
 
 The player is the Expert with the manual (on paper or bombmanual.com); the
@@ -244,3 +270,44 @@ from this branch.
 10. Report: modules attempted and solved, wrong instructions, slow answers
    (over 6 s), anything spoken that sounded like a rule recital, and lines
    where the character went flat or generic.
+
+## Real-game test on the Linux server (261227)
+
+No graphics card there: 4 cores, software OpenGL (llvmpipe), a virtual display.
+Nothing below has been tried yet, the game is not on the machine.
+
+1. **Does it run, and how fast.** `Xvfb :77 -screen 0 1280x720x24 +extension
+   GLX`, `LIBGL_ALWAYS_SOFTWARE=1`, game in a 960x540 window on the lowest
+   quality. Count frames for a minute on the menu, in the room and with a
+   module open. Under about 3 frames a second in the module view, make the
+   window smaller first; if that is not enough, use a Mac for this test.
+   Check whether it starts without Steam running.
+2. **Hands.** `xdotool`: one click to pick up the bomb, one to open a module,
+   right click to go back, right button drag to turn the bomb. After every
+   action wait until two screenshots in a row match, not a fixed time.
+3. **Eyes.** An opened module always fills the same part of the window, so
+   each one gets a fixed crop: wire colors from samples along a vertical line,
+   lights from one spot (the solved light too), button color and strip from
+   one area, words and digits with OCR, the 27 keypad symbols by comparing
+   with one saved picture each. Start with Wires, Button, Simon and Keypad.
+   The edge (serial number, batteries, labels) is read from screenshots by the
+   person running the test. If the game's own log names the modules, use it to
+   check the reading, never as what the player says.
+4. **Mouth and ears.** The reader writes the sentence a player would say (the
+   styles of `scripts/ktane/bombs.ts`), a free voice speaks it into a virtual
+   microphone, and the real app on a second virtual display is on a call with
+   the character. Her words come out of the call transcript; the operator
+   (person or agent) turns them into clicks as told, also when they are wrong.
+   That is the first test of the whole chain: microphone, turn taking, echo.
+5. **Runs.** Free Play, 3 modules, longest timer, needy off, 3 bombs with
+   different characters. Then one with needy modules and one with a maze.
+   Per module: solved or strike, seconds from the end of the sentence to her
+   first word, questions she had to ask. Compare each instruction with
+   `scripts/ktane/solver.ts`.
+6. **Clip, under 30 seconds, one module, real time where she speaks.**
+   0 to 3 s: the bomb with the timer running. 3 to 9 s: Wires opens, the player
+   says the colors. 9 to 17 s: her answer in her own voice, subtitles on, her
+   portrait in the corner. 17 to 22 s: the wire is cut, the module light goes
+   green, she reacts. 22 to 28 s: the last module of the bomb, "defused", her
+   reaction. Say so on screen where waiting was cut out. If the frame rate is
+   too low to watch, this clip is recorded on a Mac.
