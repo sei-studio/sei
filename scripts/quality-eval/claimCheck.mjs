@@ -24,7 +24,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { loadRecord } from './lib/claimRecord.mjs'
 import { checkSession, CLAIM_CHECK_VERSION } from './lib/claimCheck.mjs'
-import { METRICS, ACTIVITIES, countSession, clusterRate, pairSessions, compareRates, sessionsNeeded, simulatePower } from './lib/claimStats.mjs'
+import { METRICS, ACTIVITIES, countSession, clusterRate, pairSessions, compareRates, sessionsNeeded, simulatePower, MIN_CLEAR } from './lib/claimStats.mjs'
 
 const USAGE = 'usage: node scripts/quality-eval/claimCheck.mjs <run dir> [...] | --compare A B  [--only combat_night] [--arm A] [--each] [--power] [--delay MS] [--json FILE] [--moments FILE]'
 const argv = process.argv.slice(2)
@@ -59,7 +59,7 @@ function checkSet(spec) {
   const [root, arm] = m && !fs.existsSync(spec) ? [m[1], m[2]] : [spec, opts.arm]
   const dir = path.resolve(root)
   const found = sessionsIn(dir).filter((d) => (!arm || path.basename(d).endsWith(`-${arm}`)) && (!only || only.some((o) => path.relative(path.dirname(dir), d).includes(o))))
-  if (!found.length) { console.error(`no sessions in ${spec}`); process.exit(1) }
+  if (!found.length) { console.error(`no sessions in ${spec}`); if (opts.compare) process.exit(1) }
   return found.map((d) => {
     const rec = loadRecord(d)
     const lines = checkSession(rec, { delayMs })
@@ -67,7 +67,7 @@ function checkSet(spec) {
     const scene = rec.meta.scenario ?? path.basename(d).replace(/-\d\d.*$/, '')
     const who = rec.meta.characterId ?? rec.meta.companion ?? ''
     const rep = /-(\d\d)(?:-|$)/.exec(path.basename(d))?.[1] ?? rec.meta.rep ?? ''
-    return { dir: d, key: `${scene}|${rep}|${who}`, scene, lines, hasWorld: rec.hasWorld }
+    return { dir: d, key: `${scene}|${rep}|${who}`, scene, lines, loose: rec.loose, hasWorld: rec.hasWorld }
   })
 }
 
@@ -81,6 +81,8 @@ function summary(name, sessions) {
   const foreign = shown.filter((l) => l.foreign).length, read = shown.filter((l) => l.claims.length).length
   console.log(`\n${name}: ${sessions.length} sessions, ${shown.length} lines shown (${all.length - shown.length} written but never shown)`)
   console.log(`  read: ${read} lines hold a claim this tool can check (${pct(read / shown.length)}); ${shown.length - read - foreign} have none it can read; ${foreign} not in English (not checked)`)
+  const loose = sessions.reduce((n, s) => n + s.loose, 0)
+  if (loose) console.log(`  left out: ${loose} chat messages with no model turn in the log (stub or local brain, or a line sent by code)`)
   const w = sessions.filter((s) => s.hasWorld).length
   console.log(`  world recording: ${w}/${sessions.length} sessions${w < sessions.length ? ' (without it, more is unknown when shown)' : ''}`)
   const out = { sessions: sessions.length, shown: shown.length, read, foreign, rates: {} }
@@ -106,7 +108,7 @@ function summary(name, sessions) {
   if (Object.values(out.rates).some((r) => r.few)) console.log('  * few sessions, or none/all: the range is only a rough floor')
   return out
 }
-const TYPE_NAMES = { hp: 'health', count: 'item counts', have: 'has/holds', placed: 'placed/built', made: 'made/done', almost: 'almost done', working: 'cooking/craft', gave: 'gave you', mobdead: 'mob is dead', safe: 'nothing near', mobon: 'mob on us', fight: 'fighting it', died: 'who died', hurt: 'got hit', near: 'with you', dist: 'how far/where', sight: 'sees/no X', doing: 'doing X now' }
+const TYPE_NAMES = { hp: 'health', count: 'item counts', have: 'has/holds', placed: 'placed/built', made: 'made/done', almost: 'almost done', togo: 'more to go', working: 'cooking/craft', gave: 'gave you', mobdead: 'mob is dead', safe: 'nothing near', mobon: 'mob on us', fight: 'fighting it', died: 'who died', hurt: 'got hit', near: 'with you', dist: 'how far/where', sight: 'sees/no X', doing: 'doing X now' }
 
 const json = { version: CLAIM_CHECK_VERSION, delayMs }
 if (delayMs) console.log(`judged as if every line had come ${delayMs} ms ${delayMs > 0 ? 'later' : 'earlier'}`)
@@ -125,20 +127,24 @@ if (opts.compare) {
     const pts = (x) => (Number.isFinite(x) ? `${x > 0 ? '+' : ''}${(100 * x).toFixed(1)}` : 'n/a')
     console.log(`  ${pad(d.label, 34)}${pad(pct(r.pA), 8)}${pad(pct(r.pB), 8)}${pad(`${pts(r.diff)} points (${pts(r.lo)} to ${pts(r.hi)})${r.clear ? ' CLEAR' : ''}`, 36)}${Number.isFinite(r.smallest) ? `${(100 * r.smallest).toFixed(1)} points${r.pA > 0 ? `, ${Math.round((100 * r.smallest) / r.pA)}% of A` : ''}` : 'n/a'}`)
   }
+  const wa = a.filter((s) => s.hasWorld).length / a.length, wb = b.filter((s) => s.hasWorld).length / b.length
+  if (Math.abs(wa - wb) > 0.1) console.log('  WARNING: one side has the world recording and the other does not. It alone moves what can be seen as false: do not read this as a change in her.')
+  if (Math.min(a.length, b.length) < MIN_CLEAR) console.log(`  Fewer than ${MIN_CLEAR} sessions a side: nothing is marked CLEAR, the ranges are too narrow to trust.`)
   console.log('  CLEAR = the 95% range leaves out no change. Not clear is not "the same": see the last column.')
 } else {
   const sessions = dirs.flatMap(checkSet)
+  if (!sessions.length) process.exit(1)
   json.all = summary(dirs.length === 1 ? dirs[0] : `${dirs.length} run sets`, sessions)
   if (opts.power) {
     console.log('\nSessions per side to see a rate fall by half (caught 4 times in 5, 95%)')
-    console.log(`  ${pad('scene', 22)}${pad('sessions', 10)}${pad('checked lines', 15)}${pad('delay kind', 24)}${pad('false when shown', 24)}`)
+    console.log(`  ${pad('scene', 22)}${pad('sessions', 10)}${pad('checked lines', 15)}${pad('delay kind', 24)}${pad('delay or late news', 24)}false when shown`)
     const scenes = Map.groupBy(sessions, (s) => s.scene)
     json.power = {}
     const row = (name, ss) => {
-      const d = sessionsNeeded(counted(ss, 'delay')), f = sessionsNeeded(counted(ss, 'falseShown'))
-      json.power[name] = { delay: d, falseShown: f }
+      const d = sessionsNeeded(counted(ss, 'delay')), l = sessionsNeeded(counted(ss, 'delayOrLate')), f = sessionsNeeded(counted(ss, 'falseShown'))
+      json.power[name] = { delay: d, delayOrLate: l, falseShown: f }
       const say = (x) => (x.need ? `${pct(x.p)}: ${x.need} a side` : `${pct(x.p)}: too few to say`)
-      console.log(`  ${pad(name, 22)}${pad(ss.length, 10)}${pad(d.n ? (d.n / ss.length).toFixed(1) + ' each' : '-', 15)}${pad(say(d), 24)}${say(f)}`)
+      console.log(`  ${pad(name, 22)}${pad(ss.length, 10)}${pad(d.n ? (d.n / ss.length).toFixed(1) + ' each' : '-', 15)}${pad(say(d), 24)}${pad(say(l), 24)}${say(f)}`)
       return d
     }
     for (const [name, ss] of [...scenes].sort((x, y) => y[1].length - x[1].length)) row(name, ss)

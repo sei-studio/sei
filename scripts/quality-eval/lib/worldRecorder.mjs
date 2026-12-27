@@ -18,6 +18,7 @@ import { HOSTILE, WATCHED_BLOCK } from './claimRecord.mjs'
 
 export const TICK_MS = 250
 export const HOLD_MS = 2000
+const SLOW_MS = 100
 const MOB_RANGE = 40, ITEM_RANGE = 24, BLOCK_RANGE = 16, BLOCK_EVERY_MS = 1000
 
 const r1 = (n) => Math.round(n * 10) / 10
@@ -40,12 +41,41 @@ function droppedItem(e) {
   return null
 }
 
-/** Watched blocks (tables, furnaces, beds, chests, doors, torches, slabs) within 16 blocks. */
-function watched(bot) {
-  const ids = (bot.__qeWatchIds ??= Object.values(bot.registry?.blocksByName ?? {}).filter((b) => WATCHED_BLOCK.test(b.name)).map((b) => b.id))
-  if (!ids.length || !bot.findBlocks) return []
-  return bot.findBlocks({ matching: ids, maxDistance: BLOCK_RANGE, count: 24 }).map((p) => ({ name: bot.blockAt(p, false)?.name ?? null, n: 1, pos: { x: p.x, y: p.y, z: p.z } })).filter((b) => b.name)
+/**
+ * Watched blocks (tables, furnaces, beds, chests, doors, torches, slabs) within
+ * 16 blocks. Reads the section storage itself: bot.findBlocks builds a Block for
+ * every cell of every section it cannot rule out (all-air ones too) and held the
+ * companion's process for 0.7 s a call, which delays the very lines measured.
+ */
+export function watchedBlocks(bot) {
+  const p = bot.entity?.position, getColumn = bot.world?.getColumn
+  if (!p || !getColumn || !bot.registry?.blocksByName) return []
+  let ids = WATCHED_STATES.get(bot.registry)
+  if (!ids) {
+    ids = new Map()
+    for (const b of Object.values(bot.registry.blocksByName)) if (WATCHED_BLOCK.test(b.name)) for (let s = b.minStateId; s <= b.maxStateId; s++) ids.set(s, b.name)
+    WATCHED_STATES.set(bot.registry, ids)
+  }
+  const out = [], [px, py, pz] = [p.x, p.y, p.z].map(Math.floor), R = BLOCK_RANGE
+  for (let cx = (px - R) >> 4; cx <= (px + R) >> 4; cx++) for (let cz = (pz - R) >> 4; cz <= (pz + R) >> 4; cz++) {
+    const col = getColumn.call(bot.world, cx, cz)
+    if (!col?.sections) continue
+    const minY = col.minY ?? 0
+    for (let sy = (py - R - minY) >> 4; sy <= (py + R - minY) >> 4; sy++) {
+      const data = col.sections[sy]?.data
+      if (!data?.get || data.value !== undefined || (data.palette && !data.palette.some((s) => ids.has(s)))) continue
+      for (let i = 0; i < 4096; i++) {
+        const name = ids.get(data.get(i))
+        if (!name) continue
+        const pos = { x: cx * 16 + (i & 15), y: minY + sy * 16 + (i >> 8), z: cz * 16 + ((i >> 4) & 15) }
+        if (Math.hypot(pos.x - px, pos.y - py, pos.z - pz) <= R) out.push({ name, n: 1, pos })
+      }
+    }
+  }
+  const d = (b) => Math.hypot(b.pos.x - px, b.pos.y - py, b.pos.z - pz)
+  return out.sort((a, b) => d(a) - d(b)).slice(0, 24)
 }
+const WATCHED_STATES = new WeakMap()
 
 /** One state of the world around the companion, or null before it has a body. */
 export function stateOf(bot, player, blocks = []) {
@@ -61,17 +91,20 @@ export function stateOf(bot, player, blocks = []) {
   return { pos: at(me), hp: typeof bot.health === 'number' ? r1(bot.health) : null, food: bot.food ?? null, inv: bagOf(bot), held: bot.heldItem?.name ?? null, blocks, mobs, items, player: owner }
 }
 
-function writer(file, make, { tickMs = TICK_MS, holdMs = HOLD_MS, onWarn = () => {} } = {}) {
-  let last = '', lastT = 0, warned = false, n = 0, busy = 0
+function writer(file, kind, make, { tickMs = TICK_MS, holdMs = HOLD_MS, onWarn = () => {} } = {}) {
+  let last = '', lastT = 0, warned = false, n = 0, busy = 0, slow = 0
   const tick = () => {
     const t = Date.now()
     try {
       const s = make(t)
       if (!s) return
       const body = JSON.stringify(s)
-      if (body !== last || t - lastT >= holdMs) { fs.appendFileSync(file, `{"kind":${JSON.stringify(s.kind ?? 'state')},"t":${t},${body.slice(1)}\n`); last = body; lastT = t; n++ }
+      if (body !== last || t - lastT >= holdMs) { fs.appendFileSync(file, `{"kind":${JSON.stringify(kind)},"t":${t},${body.slice(1)}\n`); last = body; lastT = t; n++ }
     } catch (e) { if (!warned) { warned = true; onWarn(`world recorder: ${e?.message}`) } }
-    busy += Date.now() - t
+    const took = Date.now() - t
+    busy += took
+    // It runs in the companion's process: a slow look would hold her up too.
+    if (took > SLOW_MS && ++slow === 5) onWarn(`world recorder: 5 looks took over ${SLOW_MS} ms (last ${took}), her timing in this run is not clean`)
   }
   const h = setInterval(tick, tickMs)
   h.unref?.()
@@ -81,8 +114,8 @@ function writer(file, make, { tickMs = TICK_MS, holdMs = HOLD_MS, onWarn = () =>
 /** Record the companion's world to file until its connection ends. */
 export function recordWorld(bot, { file, player, ...opts }) {
   let blocks = [], blocksT = 0
-  const w = writer(file, (t) => {
-    if (t - blocksT >= BLOCK_EVERY_MS && bot.entity) { blocksT = t; blocks = watched(bot) }
+  const w = writer(file, 'state', (t) => {
+    if (t - blocksT >= BLOCK_EVERY_MS && bot.entity) { blocksT = t; blocks = watchedBlocks(bot) }
     const s = stateOf(bot, player, blocks)
     // Dead: no state, so nothing is read as "has an empty bag".
     return s && s.hp !== 0 ? s : null
@@ -93,7 +126,7 @@ export function recordWorld(bot, { file, player, ...opts }) {
 
 /** Record what the test player carries, from its own client. */
 export function recordPlayer(bot, { file, ...opts }) {
-  const w = writer(file, () => (bot.entity ? { kind: 'player', hp: typeof bot.health === 'number' ? r1(bot.health) : null, inv: bagOf(bot) } : null), opts)
+  const w = writer(file, 'player', () => (bot.entity ? { hp: typeof bot.health === 'number' ? r1(bot.health) : null, inv: bagOf(bot) } : null), opts)
   bot.once?.('end', () => w.stop())
   return w
 }

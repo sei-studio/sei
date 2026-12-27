@@ -7,7 +7,7 @@ import { parseClaims } from './claimParse.mjs'
 import { loadRecord, notEnglish } from './claimRecord.mjs'
 import { checkSession } from './claimCheck.mjs'
 import { countSession, clusterRate, pairSessions, compareRates, sessionsNeeded, simulatePower } from './claimStats.mjs'
-import { recordWorld, stateOf } from './worldRecorder.mjs'
+import { recordWorld, stateOf, watchedBlocks } from './worldRecorder.mjs'
 
 const T0 = Date.UTC(2026, 10, 24, 8, 0, 0)
 const made = []
@@ -149,6 +149,8 @@ describe('numbers', () => {
   it('no errors is not a range of no width', () => { const r = clusterRate([[0, 10], [0, 10]]); expect(r.hi).toBeGreaterThan(0.1) })
   it('the same set against itself shows nothing, a halved one shows with enough sessions', () => {
     expect(compareRates(S, S).clear).toBe(false)
+    const few = (k) => Array.from({ length: 4 }, () => [k, 10])
+    expect(compareRates(few(5), few(1), { paired: true }).clear).toBe(false) // four pairs decide nothing
     const need = sessionsNeeded(S).need
     const few = { trials: 100, draws: 150 }
     expect(simulatePower(S, need, few)).toBeGreaterThan(0.6)
@@ -170,12 +172,18 @@ describe('numbers', () => {
 
 describe('world recorder', () => {
   const v = (x, y, z) => ({ x, y, z, distanceTo(o) { return Math.hypot(x - o.x, y - o.y, z - o.z) } })
+  // Section 8 is y 64 to 79: dirt, with a furnace at 1, 66, 3.
+  const section = { data: { palette: [80, 71], get: (n) => (n === ((2 << 8) | (3 << 4) | 1) ? 71 : 80) } }
   const bot = () => ({
     entity: { position: v(0, 64, 0) }, health: 12.34, food: 20, heldItem: { name: 'stone_sword' },
     inventory: { items: () => [{ name: 'dirt', count: 4 }, { name: 'dirt', count: 3 }], slots: [] },
-    registry: { entitiesByName: { player: { metadataKeys: ['x', 'health'] } }, blocksByName: { furnace: { id: 7, name: 'furnace' }, dirt: { id: 8, name: 'dirt' } } },
-    findBlocks: ({ matching }) => (matching.includes(7) ? [v(1, 64, 1)] : []), blockAt: () => ({ name: 'furnace' }),
+    registry: { entitiesByName: { player: { metadataKeys: ['x', 'health'] } }, blocksByName: { furnace: { id: 7, name: 'furnace', minStateId: 70, maxStateId: 71 }, dirt: { id: 8, name: 'dirt', minStateId: 80, maxStateId: 80 } } },
+    world: { getColumn: (x, z) => (x || z ? null : { minY: -64, sections: Array.from({ length: 24 }, (_, i) => (i === 8 ? section : { data: { value: 0, get: () => { throw new Error('an all-air section needs no look') } } })) }) },
     entities: { 1: { id: 1, type: 'hostile', name: 'zombie', position: v(3, 64, 0) }, 2: { id: 2, type: 'player', username: 'Alex', position: v(5, 64, 0), metadata: [0, 9] }, 3: { id: 3, type: 'animal', name: 'cow', position: v(1, 64, 0) }, 4: { id: 4, name: 'item', position: v(2, 64, 0), getDroppedItem: () => ({ name: 'bread', count: 2 }) } },
+  })
+  it('finds the watched blocks near her, by place, without building every block', () => {
+    expect(watchedBlocks(bot())).toEqual([{ name: 'furnace', n: 1, pos: { x: 1, y: 66, z: 3 } }])
+    expect(watchedBlocks({ entity: { position: v(0, 64, 0) } })).toEqual([])
   })
   it('writes what she has, who is near and what lies there', () => {
     expect(stateOf(bot(), 'Alex')).toMatchObject({ hp: 12.3, inv: { dirt: 7 }, held: 'stone_sword', mobs: [{ name: 'zombie', id: 1 }], items: [{ name: 'bread', n: 2 }], player: { hp: 9 } })

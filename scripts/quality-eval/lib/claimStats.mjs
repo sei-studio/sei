@@ -58,6 +58,9 @@ export function pairSessions(as, bs) {
   return { pairs, loneA, loneB: [...take.values()].flat() }
 }
 
+/** Fewer sessions than this a side: drawing them again makes the range too narrow to call anything. */
+export const MIN_CLEAR = 8
+
 /**
  * B minus A for one metric, 95% range, and the smallest true change this
  * comparison would have caught 4 times in 5. Pairs are drawn together; without
@@ -75,7 +78,7 @@ export function compareRates(a, b, { paired = false, draws = DRAWS, seed = 11 } 
   const m = xs.reduce((s, x) => s + x, 0) / xs.length
   const se = Math.sqrt(xs.reduce((s, x) => s + (x - m) ** 2, 0) / Math.max(1, xs.length - 1))
   const none = !(se > 0)
-  return { pA, pB, diff: pB - pA, lo: none ? NaN : quantile(xs, 0.025), hi: none ? NaN : quantile(xs, 0.975), se, smallest: none ? NaN : (Z95 + Z80) * se, clear: !none && (quantile(xs, 0.025) > 0 || quantile(xs, 0.975) < 0) }
+  return { pA, pB, diff: pB - pA, lo: none ? NaN : quantile(xs, 0.025), hi: none ? NaN : quantile(xs, 0.975), se, smallest: none ? NaN : (Z95 + Z80) * se, few: Math.min(a.length, b.length) < MIN_CLEAR, clear: !none && Math.min(a.length, b.length) >= MIN_CLEAR && (quantile(xs, 0.025) > 0 || quantile(xs, 0.975) < 0) }
 }
 
 /**

@@ -231,7 +231,7 @@ export function loadRecord(dir) {
       prevSay = text
     }
   }
-  return { dir, meta, bot, player, start, end, samples, prompts, actions, deaths, playerDeaths, mobDeaths, lines, hasWorld: world.length > 0, world, bags, gives: setupGives(playerEv, bot, player) }
+  return { dir, meta, bot, player, start, end, samples, prompts, actions, deaths, playerDeaths, mobDeaths, lines, loose: chat.filter((o) => !o.used).length, hasWorld: world.length > 0, world, bags, gives: setupGives(playerEv, bot, player) }
 }
 
 /** Items the script or scenario handed out through server commands. */
