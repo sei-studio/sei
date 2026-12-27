@@ -653,6 +653,22 @@ that ran at the wrong time. The pieces, all in `src/bot/brain/` and pinned in
   (`loop.supersedeSeedConversation`, pass 58): with both copies a mid-loop
   reply showed her recent lines twice over and reused a bit she had just made
   far more often than a fresh loop did. The canonical messages keep them.
+- **A turn's one-off text leaves the history once a newer one is in**
+  (`loop.noteTurnText`, 261227). Every mid-loop player line used to leave its
+  whole transcript and its answering instructions in the loop for good. Now the
+  newest line's text stays whole (also on the action turns after it) and an
+  older one reads as `player (Alex) said: "..."`; an older check-in reads as
+  `Check-in, 30s into gather ...`. The turn being answered is never shortened.
+  Because only one transcript is left, it reaches back to where the loop's
+  first one began (`formatConversationBlock({ since })`). A new text of this
+  kind has to be registered where it is composed, with a `past` that keeps
+  every fact in it.
+- **Cache markers (261227).** The loop marks the block right before the last
+  turn's snapshot, the client marks the last assistant turn (what stays valid
+  when the turn after it is shortened), and the seed has two. At most four fit
+  a request, so on those calls the system tail's marker goes
+  (`fitCacheMarkers`). Nothing before the last assistant turn may change
+  between two calls except through `noteTurnText`, or the stored part is lost.
 - **"MID-ACTION, KEEP GOING" only when something is running.**
   `extractPriorTask` returns the last tool call whether or not it finished, so a
   line that landed between actions was told an action was still running. The

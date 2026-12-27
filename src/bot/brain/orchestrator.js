@@ -3334,7 +3334,12 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     // block already ends on the line being delivered.
     let convo = null
     if (chatText && String(chatText).trim() && !teammate) {
-      try { convo = convoMemory.recentChat.formatConversationBlock() } catch {}
+      // 261227: the older copies leave the payload (loop.noteTurnText), so
+      // this one reaches back to where the loop's first one began.
+      try {
+        loop._convoSince ??= convoMemory.recentChat.conversationStart()
+        convo = convoMemory.recentChat.formatConversationBlock({ since: loop._convoSince })
+      } catch {}
     }
     // 261118 (pass 58): this copy is the newest, so the seed's transcript
     // and own-lines note leave the payload (loop.supersedeSeedConversation).
@@ -3357,13 +3362,14 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     const repeatAsk = (humanLine && !crossed && !voiceCallActive) ? repeatedAskFor(who) : null
     const replyOptional = repeatAsk?.replyOptional === true
     if (replyOptional) loop._noReplyOwed = true
-    return convoLead + unansweredLead + withGreetingHint(NUDGES.actionTurn({
+    const speaker = speakerForTurn(who, teammate)
+    const text = convoLead + unansweredLead + withGreetingHint(NUDGES.actionTurn({
       action,
       stopTool: stopToolForAction(action),
       playerLine: chatText ?? '',
       // 260925: the human is named by role ("player (Sei) said"), since their
       // chosen name can be the app's or a companion's (see playerLabel).
-      who: speakerForTurn(who, teammate),
+      who: speaker,
       visionOff: _visionMode() === 'off',
       // 260708: while a call is live, player lines are voice and (with a
       // roster) take the group-addressing framing instead of mandatory-reply.
@@ -3378,6 +3384,18 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       (repeatAsk ? `\n\n${repeatAsk.note}` : '') +
       // 261112: their line cut her off mid-line (see cutInOf).
       (humanLine && cutIn && !unanswered ? `\n\n${NUDGES.cutOff(cutIn.line)}` : '')
+    // 261227: once a newer line is in, this turn keeps who said what (and that
+    // it was asked twice, or cut her off); see loop.noteTurnText.
+    if (chatText && String(chatText).trim()) {
+      loop?.noteTurnText?.({
+        kind: 'line',
+        conversation: !!convo,
+        text,
+        past: `${unansweredLead}${speaker ? `${speaker} ` : ''}${voiceCallActive ? 'said on the voice call' : 'said'}: "${chatText}"` +
+          (humanLine && cutIn && !unanswered ? `\n${NUDGES.cutOff(cutIn.line)}` : ''),
+      })
+    }
+    return text
   }
 
   // 261023 (pass 25): NUDGES.goodbyeNotStarted for a player line that opens a
@@ -4247,6 +4265,13 @@ function maybeWarnByteCap(loop, warned) {
           (plainReply && !replyOptional ? `\n${ackMayEnd ? ACK_ANSWER_TAIL : 'Answer it with say().'}${idleNow ? ` ${NUDGES.replyWhileIdle}` : ''}` : '') +
           (replyOptional && idleNow ? `\n${NUDGES.replyWhileIdle}` : '') +
           (owedNote ? `\n${owedNote.text}` : '')
+        // 261227: the same for the line that opened the loop.
+        loop.noteTurnText?.({
+          kind: 'line',
+          conversation: true,
+          text: playerMessageText,
+          past: `Their line, ${lineSpeaker}: ${lineText}` + (cutIn ? `\n${NUDGES.cutOff(cutIn.line)}` : ''),
+        })
         eventText = `Event: ${event}${eventAddendum}`
       } else {
         eventText = `Event: ${event}\nData: ${formatEventData(event, data)}${eventAddendum}`
@@ -5937,6 +5962,14 @@ function maybeWarnByteCap(loop, warned) {
           proactiveness: config?.persona?.proactiveness ?? 1,
           waitingAsk: tickWaitingAsk,
         })) + ownRepeatsTail('checkin')
+    if (attackText == null && playerMessage == null) {
+      loop.noteTurnText?.({
+        kind: 'checkin',
+        text: tickEventText,
+        past: `Check-in, ${elapsedSec}s into ${action || 'your action'}.` +
+          (tickWaitingAsk?.text ? ` ${tickWaitingAsk.who || 'the player'} asked you: "${tickWaitingAsk.text}", and it was still waiting.` : ''),
+      })
+    }
 
     // Set the iteration trigger BEFORE the haiku call so the R1-R4 gate keeps
     // the loop alive on a text-only response. A carried player message is

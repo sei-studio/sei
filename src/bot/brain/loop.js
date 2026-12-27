@@ -7,6 +7,7 @@
  *   appendToolResults(results, { snapshot, eventText })
  *   demoteOlderImages()        -> replace stale image blocks with a text stub (image cap)
  *   supersedeSeedConversation() -> drop the seed's conversation + own-lines note from payloads
+ *   noteTurnText({ text, past, kind, conversation }) -> how a turn's text reads once a newer one of its kind is in
  *   buildAnthropicPayload()    -> SDK-safe array (no `name` field on text blocks)
  *   iterationCount             -> number of user turns (seed counts as 0)
  *   abortController            -> shared signal for the entire loop
@@ -24,6 +25,9 @@
  *         to the "strip if not last" rule.
  *       - once supersedeSeedConversation() ran, the seed's
  *         `recent_conversation` and `own_repeats` blocks are skipped too.
+ *       - a text registered with noteTurnText is sent in its short form once
+ *         a newer one of the same kind is in the history and its turn is not
+ *         the last user turn (261227).
  *   • Tool_result blocks pass through unchanged.
  *   • The block right before the last user turn's snapshot gets a
  *     `cache_control` marker (261227): everything up to it is sent again on
@@ -43,6 +47,8 @@ let _loopId = 1
 
 // The seed blocks a mid-loop conversation replaces (supersedeSeedConversation).
 const SEED_SUPERSEDED_BLOCKS = new Set(['recent_conversation', 'own_repeats'])
+// The blocks a text registered with noteTurnText can sit in.
+const TURN_TEXT_BLOCKS = new Set(['event', 'player_message'])
 
 /**
  * @param {object} opts
@@ -81,6 +87,9 @@ export function createLoop({ iterationCap, logger = console, speakReminder = nul
   // mid-loop "thanks" replies with both copies and 56% with only the newest
   // (pass58-probe thanks_owe), the same as a fresh loop.
   let seedConversationSuperseded = false
+  // 261227: texts written for one turn, oldest first (noteTurnText).
+  /** @type {Array<{text:string, past:string, kind:'line'|'checkin', conversation:boolean, blk?:object}>} */
+  const turnTexts = []
 
   function appendUserTurn(blocks, { seed = false } = {}) {
     if (!Array.isArray(blocks)) throw new Error('appendUserTurn: blocks must be an array')
@@ -154,6 +163,54 @@ export function createLoop({ iterationCap, logger = console, speakReminder = nul
     }
   }
 
+  /**
+   * 261227: a player line that lands mid-loop brings the whole conversation
+   * and the instructions for answering it, and a check-in its own. Every one
+   * of them stayed in the history, so ten lines in, the loop carried ten
+   * conversations and ten copies of the same instructions. Once a newer one
+   * is in, the older reads as `past`: what happened (who said what, which
+   * check-in), nothing else.
+   *
+   *   text          the text as the turn carries it (its block may hold more)
+   *   past          what it reads as afterwards
+   *   kind          'line' (someone's line) or 'checkin'
+   *   conversation  it carries the conversation: only a newer text that also
+   *                 does replaces it
+   *
+   * The newest line text always stays whole, however many turns ago it came,
+   * and nothing in the turn being answered is ever shortened. A text that is
+   * not found in the history word for word is left alone.
+   */
+  function noteTurnText({ text, past, kind, conversation = false } = {}) {
+    if (typeof text !== 'string' || !text || typeof past !== 'string' || !past.trim()) return
+    if (past.length >= text.length) return
+    turnTexts.push({ text, past, kind: kind === 'checkin' ? 'checkin' : 'line', conversation: conversation === true })
+  }
+
+  /** The registered texts to send short, by the block that holds them. */
+  function pastTexts() {
+    for (const t of turnTexts) {
+      if (t.blk) continue
+      // The same words twice are two blocks, oldest first.
+      const taken = new Set(turnTexts.filter((o) => o.text === t.text).map((o) => o.blk))
+      for (const m of messages) {
+        if (m.role !== 'user') continue
+        t.blk = m.content.find((b) => b?.type === 'text' && TURN_TEXT_BLOCKS.has(b.name) && !taken.has(b) && b.text.includes(t.text))
+        if (t.blk) break
+      }
+    }
+    const byBlock = new Map()
+    const sent = turnTexts.filter((t) => t.blk)
+    sent.forEach((t, i) => {
+      const newer = sent.slice(i + 1)
+      const replaced = t.kind === 'checkin'
+        ? newer.length > 0
+        : newer.some((n) => n.kind === 'line' && (!t.conversation || n.conversation))
+      if (replaced) byBlock.set(t.blk, [...(byBlock.get(t.blk) ?? []), t])
+    })
+    return byBlock
+  }
+
   function buildAnthropicPayload() {
     // Find the index of the last user turn (snapshot stays only on this one).
     let lastUserIdx = -1
@@ -161,6 +218,7 @@ export function createLoop({ iterationCap, logger = console, speakReminder = nul
       if (messages[i].role === 'user') { lastUserIdx = i; break }
     }
 
+    const past = turnTexts.length > 1 ? pastTexts() : null
     const out = []
     for (let i = 0; i < messages.length; i++) {
       const turn = messages[i]
@@ -184,7 +242,10 @@ export function createLoop({ iterationCap, logger = console, speakReminder = nul
           if (turn.seed && seedConversationSuperseded && SEED_SUPERSEDED_BLOCKS.has(blk.name)) continue
           // Strip the `name` field — Anthropic SDK schema has no `name` on text blocks.
           const { name: _omit, ...rest } = blk
-          newContent.push({ ...rest })
+          const short = i !== lastUserIdx ? past?.get(blk) : null
+          newContent.push(short
+            ? { ...rest, text: short.reduce((s, t) => s.replace(t.text, () => t.past), rest.text) }
+            : { ...rest })
           continue
         }
         // Unknown block type — pass through deep-cloned.
@@ -221,6 +282,7 @@ export function createLoop({ iterationCap, logger = console, speakReminder = nul
     appendToolResults,
     demoteOlderImages,
     supersedeSeedConversation,
+    noteTurnText,
     buildAnthropicPayload,
     byteSize,
     get iterationCount() { return iterationCount },
