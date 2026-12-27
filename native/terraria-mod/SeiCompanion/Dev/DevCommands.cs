@@ -154,8 +154,8 @@ namespace SeiCompanion.Dev
 					if (a.ContainsKey("retreatAt")) c.RetreatAt = Math.Clamp(Json.Int(a, "retreatAt", 25), 0, 90) / 100f;
 					c.RetreatEvery = Math.Clamp(Json.Int(a, "retreatEvery", c.RetreatEvery), 30, 60 * 60);
 					c.RetreatTicks = Math.Clamp(Json.Int(a, "retreatTicks", c.RetreatTicks), 30, 60 * 30);
-					c.StepBackAfter = Math.Clamp(Json.Int(a, "stepBackAfter", c.StepBackAfter), 0, 60 * 60);
-					s.SendResult(id, true, $"retreat below {(int)(c.RetreatAt * 100)}% for {c.RetreatTicks} ticks, every {c.RetreatEvery}");
+					c.Caution = Math.Clamp(Json.Int(a, "caution", (int)(c.Caution * 100)), 0, 100) / 100f;
+					s.SendResult(id, true, $"retreat below {(int)(c.RetreatAt * 100)}% for {c.RetreatTicks} ticks, every {c.RetreatEvery}, caution {(int)(c.Caution * 100)}%");
 					return;
 				}
 				case "devChat":

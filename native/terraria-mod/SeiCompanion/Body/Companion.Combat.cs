@@ -50,9 +50,8 @@ namespace SeiCompanion.Body
 		public float RetreatAt = 0.25f;
 		/// <summary>Ticks between retreats, and how long one lasts.</summary>
 		public int RetreatEvery = 60 * 10, RetreatTicks = 150;
-		/// <summary>Ticks an enemy is already too close before she steps back (0 = at once; a person needs some time to see it).</summary>
-		public int StepBackAfter = 0;
-		private int _tooClose;
+		/// <summary>How well she keeps an enemy at her weapon's length: 1 = right at the edge, 0 = she walks into it and trades blows.</summary>
+		public float Caution = 1f;
 
 		public static WeaponKind KindOf(Item i)
 		{
@@ -193,10 +192,9 @@ namespace SeiCompanion.Body
 		{
 			float dx = t.Center.X - me.Center.X;
 			int side = dx >= 0 ? 1 : -1;
-			float gap = Math.Abs(dx) - (t.width + me.width) / 2f, hold = reach - me.width / 2f - 8;
-			if (gap > hold - 8) _tooClose = 0;
+			float gap = Math.Abs(dx) - (t.width + me.width) / 2f, hold = MathHelper.Lerp(-me.width, reach - me.width / 2f - 8, Caution);
 			if (gap > hold && closeIn) Motor.Steer(me, dx);
-			else if (gap > hold - 8 || ++_tooClose <= StepBackAfter || EnemyAt(me, -side, 3 * 16) || !StepAway(me, -side, run: false)) Motor.Brake(me);
+			else if (gap > hold - 8 || EnemyAt(me, -side, 3 * 16) || !StepAway(me, -side, run: false)) Motor.Brake(me);
 			me.direction = me.spriteDirection = side;
 		}
 
