@@ -747,7 +747,8 @@ export const UserConfigSchema = z.object({
    * message length at a fast-reader speed), then keeps the indicator up for a
    * stretch proportional to each reply bubble at a fast-typist speed. The same
    * pacing is bridged to the in-game Minecraft bot (botSupervisor →
-   * config.realistic_typing). Off makes replies appear as soon as the model
+   * config.realistic_typing), which sends at once while she or the player is
+   * busy (bot/brain/typingPolicy.js). Off makes replies appear as soon as the model
    * returns. Default on for a more human feel; `.optional().default(true)`
    * keeps existing config.json files (which lack the field) on the new default.
    */

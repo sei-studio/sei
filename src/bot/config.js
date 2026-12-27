@@ -246,7 +246,9 @@ const ConfigObjectSchema = z.object({
   // UserConfig.realistic_typing by botSupervisor). When true, the bot pauses to
   // "read" the player's message (scaled to its length) before replying, then
   // staggers the say() line as if typing it (scaled to the say length) — the
-  // same pacing as the in-app chat. Default true; the CLI/standalone path
+  // same pacing as the in-app chat. 261227: only while they are hanging out; a
+  // line goes out at once when she or the player is busy (typingPolicy.js).
+  // Default true; the CLI/standalone path
   // inherits it when config.json omits the field.
   realistic_typing: z.boolean().default(true),
   // 260709: conversation language (bridged from UserConfig.chat_language by

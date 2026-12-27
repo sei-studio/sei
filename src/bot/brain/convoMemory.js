@@ -134,12 +134,13 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
   }
 
   // Called when the line is DECIDED, not when the paced chat send fires: with
-  // realistic typing a line reaches the socket 1-6s after the turn that wrote
+  // realistic typing a calm line reaches the socket 1-7s after the turn that wrote
   // it, and a turn composed inside that gap did not know the line existed
   // (260921: a question answered twice, two different answers, 8s apart).
   //
   // 261017 (quality pass 11): `sentAt` is when the line reaches the player
-  // (the paced send). `at` stays the decision time, which the say() gates,
+  // (the paced send); the caller moves it on the returned entry when a waiting
+  // line goes out earlier or later (chatOutbox.js, 261227). `at` stays the decision time, which the say() gates,
   // the greeting check and ownRepeats' turn grouping key on; the transcript
   // is ordered by sentAt. Ordered by decision time, a line the player typed
   // while hers was still being typed sat AFTER it, so their "hey" read as a
@@ -158,6 +159,9 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
     if (opts?.started === true) entry.started = true
     pushRing(selfLines, entry, RECENT_CHAT_CAPACITY)
     tap('you', line)
+    // 261227: the outbox corrects `sentAt` when the line goes out earlier or
+    // later than planned.
+    return entry
   }
 
   function formatPlayerBlock() {

@@ -31,6 +31,12 @@ const SPEECH_CHARS_PER_S = 15
 export const STALE_GRACE_MS = 500
 /** Limits from the audit (TEST-AUDIT.md section 6). */
 export const LIMIT = { text: 10_000, voice: 6_000, stop: 3_000, silent: 20_000, brokenWithin: 15_000, longLeft: 10_000 }
+/** Two different lines of hers this close together read as one burst. */
+export const BURST_MS = 1000
+/** In a calm chat a line that follows her decision this fast is not "typed". */
+export const TYPED_MIN_MS = 300
+/** A line that waits when things get busy has this long to come out. */
+export const RELEASE_MS = 500
 /** How long a run goes on after the last line of the player. */
 const WATCH_MS = 45_000
 
@@ -72,6 +78,13 @@ const RUNNING_LINE = {
   give: (n) => `still walking your coal over, ${n} blocks left to go`,
   fight: (n) => `still swinging at it, it took ${n} hits off me already`,
   build: (n) => `still on the walls, ${n} blocks placed and more to go`,
+}
+// `fact` cells (cases.mjs, 17): a thing in the world that changes by itself.
+// `sight` is one nobody warns her about, in a calm chat.
+const FACT_LINE = {
+  count: (n, v) => `still chopping, ${v} logs in my bag and ${n} trees around`,
+  mob: (n) => `kind of busy with this zombie, ${n} swings in so far`,
+  sight: (n) => `there is a cow right next to us, ${n} steps away`,
 }
 const START_LINE = {
   gather: (n) => `on it, heading for the trees now, back with ${n} logs`,
@@ -151,6 +164,8 @@ function saidInPrompt(req) {
   return out
 }
 
+/** The separate chat messages a line of hers is split into. */
+const partsOf = (text) => text.split(/(?<=[.?!])\s+/)
 /** Is this player line in the text? ("stop" alone is all over the prompt.) */
 const shows = (text, p) => (p.type === 'stop' ? /"stop"|: stop$/m.test(text) : text.includes(p.text))
 
@@ -188,7 +203,7 @@ function decide(r, req, turn) {
   const reported = new Set()
   const said = new Set(saidInPrompt(req))
   for (const l of r.lines) {
-    if (!said.has(l.text) && !text.includes(l.text)) continue
+    if (!said.has(l.text) && !partsOf(l.text).every((x) => text.includes(x))) continue
     for (const id of l.answers) answered.add(id)
     if (l.claim?.is === 'done') reported.add(l.claim.tag)
   }
@@ -225,6 +240,10 @@ function decide(r, req, turn) {
     return { line: line(START_LINE[order.work](n()), { is: 'running', tag }), tools: [{ name: TOOL[order.work], input: { tag } }] }
   }
   if (open.length) {
+    const { fact, parts, shortAfter } = r.cell
+    if (fact && state.fact) return { line: line(FACT_LINE[fact](n(), state.fact), { is: 'fact', value: state.fact }), tools: [] }
+    if (shortAfter && r.lines.some((l) => l.answers.includes('probe0'))) return { line: line(`yep ${n()}`, null), tools: [] }
+    if (parts) return { line: line(`oh i was just wondering about that one! nothing much going on over here! ${n()} things on my mind`, null), tools: [] }
     const l = now
       ? line(RUNNING_LINE[now.kind](n()), { is: 'running', tag: now.tag })
       : lastEnded?.how === 'done'
@@ -398,6 +417,7 @@ function makeGame(r) {
     r.onActionEnd?.(a)
   }
   game.stateText = () => `<<WORLD ${JSON.stringify({
+    ...(r.cell.fact ? { fact: r.fact } : {}),
     running: brief(game.running), following: brief(game.following),
     ended: game.actions.filter((a) => a.endedAt != null).slice(-3).map((a) => ({ ...brief(a), how: a.how })),
   })}>>`
@@ -434,6 +454,8 @@ function makeAdapter(r) {
     closeAnySessions: async () => {},
     executeAction: (name, args, ctx) => r.game.execute(name, args, ctx),
     attach: (h) => { handlers = h },
+    // As in observers/pressing.js.
+    pressing: () => (r.game.following ? 'following' : null),
     supportsAutoEat: false, supportsFollow: false,
     botUsername: 'Lyra',
     getKnownPlayers: () => ({}),
@@ -472,7 +494,7 @@ export async function playCell({ vi, start, config, cell, typing }) {
   // The waits between tries are spread at random; here always the middle.
   const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
   vi.useFakeTimers({ now: T0, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'Date'] })
-  const r = { cell, lines: [], playerLines: [], probes: [], calls: [], seq: 0, count: 0, greeted: false, slowFrom: Infinity, trace: [], unknownLines: [] }
+  const r = { cell, typing, lines: [], playerLines: [], probes: [], calls: [], seq: 0, count: 0, greeted: false, slowFrom: Infinity, trace: [], unknownLines: [], fact: null, factChangedAt: null, sentLog: [] }
   r.note = (s) => note(s)
   const t = () => ((Date.now() - T0) / 1000).toFixed(2)
   const note = (s) => r.trace.push(`${t()} ${s}`)
@@ -484,7 +506,17 @@ export async function playCell({ vi, start, config, cell, typing }) {
   let playing = { until: 0, text: '' }
   const landed = (l, at, place) => { l.sentAt = at; l.place = place; note(`HER ${place} ${((at - Date.now()) / 1000).toFixed(1) > 0 ? '(audio soon) ' : ''}${l.text}`) }
   const find = (text) => r.lines.find((l) => l.sentAt == null && l.text === text)
-  r.sent = (text) => { const l = find(text); if (l) landed(l, Date.now(), 'game'); else { r.unknownLines.push(text); note(`HER? ${text}`) } }
+  // In the game a line of several sentences comes as several messages.
+  r.sent = (text) => {
+    const open = (l) => partsOf(l.text).findIndex((x, i) => x === text && !r.sentLog.some((m) => m.line === l && m.part === i))
+    const l = r.lines.find((x) => open(x) >= 0)
+    if (l) {
+      const part = open(l)
+      r.sentLog.push({ line: l, part, at: Date.now() })
+      if (l.sentAt == null) landed(l, Date.now(), 'game')
+      else note(`HER ... ${text}`)
+    } else { r.unknownLines.push(text); note(`HER? ${text}`) }
+  }
   const voiceReply = (msg) => {
     const text = typeof msg === 'string' ? msg : (msg?.text ?? '')
     const l = find(text)
@@ -530,13 +562,19 @@ export async function playCell({ vi, start, config, cell, typing }) {
     // A zombie gets her while the answer is half written.
     if (cell.hit && !cell.later) at(cell.model / 2, () => { note('HIT'); hit() })
     // Or while the next try at a failed line is waiting.
+    // The fact changes by itself (`change`: ms after the player's line).
+    if (cell.fact) at(cell.change, () => { r.fact = cell.fact === 'count' ? r.fact + 1 : null; r.factChangedAt = Date.now(); note(`FACT ${cell.fact} is now ${r.fact}`) })
     if (cell.hitAt) at(cell.hitAt, () => { note('HIT'); hit() })
     if (cell.endAt) at(cell.endAt, () => { note('SESSION ENDS'); r.endedAt = Date.now(); void brain.stop().catch(() => {}) })
   }
   const at = (ms, fn) => setTimeout(fn, ms)
   // The model time under test applies from the player's line on. For a line
   // that lands during a call, that call has it too.
-  const probeIn = (ms) => { r.slowFrom = Date.now() + ms - (cell.when === 'inflight' ? 1000 : 0); at(ms, sayProbes) }
+  const probeIn = (ms) => {
+    // The mob is there, and has hit her, from 2 s before the line.
+    if (cell.fact) at(Math.max(0, ms - 2000), () => { r.fact = 3; if (cell.fact === 'mob') { note('HIT'); hit() } })
+    r.slowFrom = Date.now() + ms - (cell.when === 'inflight' ? 1000 : 0); at(ms, sayProbes)
+  }
 
   let hits = null
   const hit = () => h.onAttacked({ attackerKind: 'mob', attackerLabel: 'zombie', attacker: { id: 7 }, health: 18 })
@@ -558,6 +596,8 @@ export async function playCell({ vi, start, config, cell, typing }) {
     if (a.kind === 'fight') clearInterval(hits)
     if (a.tag.startsWith('setup:') && cell.when === 'after' && a.how === 'done') probeIn(300)
     if (a.tag.startsWith('setup:') && cell.when === 'idle') probeIn(8000)
+    // Long enough after it that nothing she did is recent any more.
+    if (a.tag.startsWith('setup:') && cell.when === 'calm') probeIn(27_000)
   }
 
   try {
@@ -601,6 +641,9 @@ export async function playCell({ vi, start, config, cell, typing }) {
  *   broken    a line that was no order or stop broke the action off
  *   repeated  what one line asked for was started twice (and not because a
  *             hit had broken it off)
+ *   swapped   an older line of hers, or part of one, was shown after a newer one
+ *   held      a line was waiting when a hit came, and still waited after it
+ *   notTyped  a calm chat, realistic typing on, and her line came at once
  * With `noAnswer` (silence is right), only these:
  *   spoke     she answered it all the same
  *   hammered  the model was shown the line more often than allowed
@@ -614,6 +657,7 @@ function measure(r, voice) {
   const sent = r.lines.filter((l) => l.sentAt != null)
   const actionOf = (tag) => r.game.actions.find((a) => a.tag === tag)
   const isStale = (l) => {
+    if (l.claim?.is === 'fact') return r.factChangedAt != null && l.requestedAt < r.factChangedAt && l.sentAt - r.factChangedAt > STALE_GRACE_MS
     if (l.claim?.is !== 'running') return false
     const a = actionOf(l.claim.tag)
     return !!a && a.endedAt != null && l.sentAt - a.endedAt > STALE_GRACE_MS
@@ -661,13 +705,22 @@ function measure(r, voice) {
       endMs: main?.endedAt != null ? main.endedAt - p.at : null,
       end: main?.how ?? null,
       // A line she wrote before the player spoke, landing ahead of the answer.
+      staleFor: line && isStale(line) ? line.sentAt - (r.factChangedAt ?? actionOf(line.claim.tag).endedAt) : null,
       crossed: sent.some((l) => l.requestedAt < p.at && l.sentAt > p.at && l.sentAt < (line?.sentAt ?? Infinity)),
     }
   })
   if (sent.some((l) => isStale(l) && !r.probes.some((p) => l.answers.includes(p.id)))) codes.add('staleAck')
+  // The order she decided on them, against the order they were shown.
+  const place = (m) => [m.line.readyAt, m.part]
+  const log = r.sentLog.filter((m) => m.line.readyAt != null)
+  if (log.some((m, i) => i > 0 && ((a, b) => a[0] > b[0] || (a[0] === b[0] && a[1] > b[1]))(place(log[i - 1]), place(m)))) codes.add('swapped')
+  const hitAt = r.cell.hitAt != null && r.cell.when === 'calm' ? r.probes[0].at + r.cell.hitAt : null
+  if (hitAt && log.some((m) => m.part === 0 && m.line.readyAt < hitAt && m.at > hitAt + RELEASE_MS)) codes.add('held')
+  if (r.cell.when === 'calm' && r.typing && !r.cell.fact && !hitAt && r.probes.length === 1 && log.some((m) => m.part === 0 && m.line.answers.includes('probe0') && m.at - m.line.readyAt < TYPED_MIN_MS)) codes.add('notTyped')
+  const bursts = log.filter((m, i) => i > 0 && m.line !== log[i - 1].line && m.at - log[i - 1].at < BURST_MS).length
   // The scenes with a less sensible model are about these only: how long an
   // answer takes is measured with the sensible one, and breaking the action
   // off is such a model's own choice.
   if (r.cell.model_does) for (const c of codes) if (!['silent', 'byChance', 'double', 'repeated'].includes(c)) codes.delete(c)
-  return { codes: [...codes].sort(), probes, unknownLines: r.unknownLines, calls: r.calls.length, trace: r.trace }
+  return { codes: [...codes].sort(), probes, unknownLines: r.unknownLines, calls: r.calls.length, ownCalls: r.calls.filter((c) => ['idle turn', 'check-in'].includes(c.why)).length, lines: sent.length, bursts, waits: log.filter((m) => m.part === 0).map((m) => m.at - m.line.readyAt), trace: r.trace }
 }

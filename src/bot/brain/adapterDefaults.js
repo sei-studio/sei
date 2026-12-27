@@ -53,6 +53,11 @@ export const ADAPTER_DEFAULTS = Object.freeze({
   // 261204 (pass 74): whether the mob a hit / defend / heads-up event is
   // about has died or left her view. Needs entity state; default: never.
   attackerGone: () => false,
+  // 261227: why the moment is pressing for her or the player although no
+  // action of hers runs (a mob close by, low health), or null. Her lines then
+  // skip their typing wait (brain/typingPolicy.js). Default: unknown, so only
+  // what the brain sees itself counts (actions, hits and alerts).
+  pressing: () => null,
   // The actions whose run IS the answer to being hit: a hit that lands while
   // one runs never tears it down (handlePreempt).
   fightActions: Object.freeze(['attackEntity']),
@@ -140,6 +145,7 @@ export function resolveAdapterCaps(adapter, config) {
     sameFight: pick('sameFight'),
     staleTurn: pick('staleTurn'),
     attackerGone: pick('attackerGone'),
+    pressing: pick('pressing'),
     fightActions: new Set(pick('fightActions')),
     handOverResult: pick('handOverResult'),
     handOverDetail: pick('handOverDetail'),

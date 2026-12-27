@@ -9,52 +9,27 @@
 
 export const KNOWN = [
   {
-    cause: 'typing', fault: 'typing',
-    reason: 'The line is ready in time, and true when written, then waits about 4 s (2 to 7) for realistic typing. Nothing looks at it again before it is sent (emitChatMessages). Passes with typing off.',
+    cause: 'calmFact', fault: 'typing',
+    reason: 'A calm chat: the line waits to be typed (typingPolicy.js), and what it is about changes meanwhile with nothing to tell her. The price of keeping the typing feel at all. Passes with typing off.',
     on: {
-      'text gather first question 8s': 'late',
-      'text gather mid question 8s': 'late',
-      'text gather last question 3s': 'late',
-      'text gather after question 8s': 'late',
-      'text goTo first question 8s': 'late',
-      'text goTo mid question 8s': 'late',
-      'text goTo last question 3s': 'late',
-      'text goTo after question 8s': 'late',
-      'text follow first question 8s': 'late',
-      'text follow mid question 8s': 'late',
-      'text craft first question 1s': 'stale',
-      'text craft after question 8s': 'late',
-      'text give first question 1s': 'stale',
-      'text give first question 3s': 'stale',
-      'text give after question 8s': 'late',
-      'text fight first question 8s': 'late',
-      'text fight mid question 8s': 'after,late',
-      'text fight after question 8s': 'late',
-      'text build first question 8s': 'late',
-      'text build mid question 8s': 'late',
-      'text build after question 8s': 'late',
-      'text craft first order 1s': 'staleAck',
-      'text craft first stop 1s': 'staleAck',
-      'text give first order 1s': 'staleAck',
-      'text give first stop 1s': 'staleAck',
-      'text gather inflight question 8s': 'late',
-      'text gather mid question+question 8s': 'late',
-      'text gather mid order+question 8s': 'late',
-      'text gather mid question+stop 1s': 'stale',
-      'text craft first question+question 1s': 'stale',
+      'text none calm question 1s sight-changes-at-2s': 'stale',
+      'text none calm question 1s sight-changes-at-3s': 'stale',
+      'text none calm question 1s sight-changes-at-4s': 'stale',
+    },
+  },
+  {
+    cause: 'calmSlow', fault: 'typing',
+    reason: 'A calm chat and an 8 s model call: in time by itself, over 10 s with the typing wait on top.',
+    on: {
       'text none firstTurn question 8s': 'late',
       'text none idle question 8s': 'late',
-      'text craft first question 1s error': 'stale',
-      'text give first question 1s error': 'stale',
-      'text search mid question 1s': 'late',
-      'text search mid stop 1s': 'late',
-      'text gather mid 5xquestion 3s': 'late',
     },
   },
   {
     cause: 'timeoutOnce', fault: 'slow',
-    reason: 'A timed-out call costs its full 12 s before the one retry. (goTo with typing on: the answer is true when written, then waits for realistic typing while the walk ends.)',
+    reason: 'A timed-out call costs its full 12 s before the one retry.',
     both: {
+      'text goTo mid question 1s timeout': 'late',
       'text gather mid question 1s timeout': 'late',
       'text follow mid question 1s timeout': 'late',
       'text craft first question 1s timeout': 'late',
@@ -65,12 +40,6 @@ export const KNOWN = [
       'text none firstTurn question 1s timeout': 'late',
       'voice gather mid question 1s timeout': 'late',
     },
-    on: {
-      'text goTo mid question 1s timeout': 'after,late,stale',
-    },
-    off: {
-      'text goTo mid question 1s timeout': 'late',
-    },
   },
   {
     cause: 'heldTwice', fault: 'slow',
@@ -78,20 +47,14 @@ export const KNOWN = [
     both: {
       'text craft first question 8s': 'late',
       'text craft last question 8s': 'late',
+      'text gather last question 8s': 'late',
+      'text goTo last question 8s': 'late',
       'text give first question 8s': 'late',
       'text give last question 8s': 'late',
       'text fight last question 8s': 'late',
       'text build last question 8s': 'late',
       'voice gather last question 3s': 'late',
       'voice gather last question 8s': 'late',
-    },
-    on: {
-      'text gather last question 8s': 'late20',
-      'text goTo last question 8s': 'late20',
-    },
-    off: {
-      'text gather last question 8s': 'late',
-      'text goTo last question 8s': 'late',
     },
   },
   {
@@ -124,13 +87,9 @@ export const KNOWN = [
       'text gather inflight stop 3s': 'lateStop',
       'text gather inflight stop 8s': 'lateStop',
       'text gather mid question+stop 3s': 'lateStop',
-      'voice gather mid stop 3s': 'lateStop',
-    },
-    on: {
-      'text gather mid question+stop 8s': 'late,lateStop',
-    },
-    off: {
       'text gather mid question+stop 8s': 'lateStop',
+      'text gather mid question+stop 3s 503': 'lateStop',
+      'voice gather mid stop 3s': 'lateStop',
     },
   },
   {
@@ -152,10 +111,11 @@ export const KNOWN = [
   },
   {
     cause: 'overBudget', fault: 'slow',
-    reason: 'A 13 s model gets its answer out (261227, before that it was cut at 12 s twice and dropped), but 13 s alone is over the 10 s limit. With an action that ends meanwhile the answer is written twice (heldTwice). goTo with typing on: true when written, then typed until after the walk ended.',
+    reason: 'A 13 s model gets its answer out (261227, before that it was cut at 12 s twice and dropped), but 13 s alone is over the 10 s limit. With an action that ends meanwhile the answer is written twice (heldTwice).',
     both: {
       'text gather mid question 13s': 'late',
       'text follow mid question 13s': 'late',
+      'text goTo mid question 13s': 'late',
       'text craft first question 13s': 'late20',
       'text give first question 13s': 'late20',
       'text fight mid question 13s': 'after,late20',
@@ -164,8 +124,6 @@ export const KNOWN = [
       'text none idle question 13s': 'late',
       'voice gather mid question 13s': 'late',
     },
-    on: { 'text goTo mid question 13s': 'after,late,stale' },
-    off: { 'text goTo mid question 13s': 'late' },
   },
   {
     cause: 'failedLong', fault: 'slow',
@@ -210,31 +168,11 @@ export const KNOWN = [
     },
   },
   {
-    cause: 'typingAfterFailure', fault: 'typing',
-    reason: 'A failed or cut call, then a 3 s model, then realistic typing: just over 10 s together. In time with typing off (the "stop" is not: it waits for a whole 3 s call).',
-    on: {
-      'text gather mid question 3s 503 action-ends-at-3.4s': 'late',
-      'text gather mid question+question 3s 503': 'late',
-      'text gather mid question+stop 3s 503': 'late,lateStop',
-      'text gather mid question 3s 503 hit-at-3.4s': 'late',
-      'text gather mid question 3s 503 hit-at-3.4s-talks-of-it': 'late',
-      'text gather mid question 3s hit-talks-of-it': 'late',
-      'text none idle question 3s hit-talks-of-it': 'late',
-    },
-    off: { 'text gather mid question+stop 3s 503': 'lateStop' },
-  },
-  {
     cause: 'endLoop', fault: 'noWords',
     reason: 'Her first turn calls end_loop and says nothing. The unanswered-line nudge skips a turn with end_loop, so the line waits for whatever comes next: the action finishing, a check-in or an idle turn.',
     both: {
       'text gather mid question 1s no-words: end_loop (60s job)': 'byChance',
       'text none idle question 1s no-words: end_loop': 'byChance',
-    },
-    on: {
-      'text gather mid question 1s no-words: end_loop (25s job)': 'after,late20',
-      'text gather mid question 3s no-words: end_loop (25s job)': 'after,late20',
-    },
-    off: {
       'text gather mid question 1s no-words: end_loop (25s job)': 'after,late',
       'text gather mid question 3s no-words: end_loop (25s job)': 'after,late',
     },
@@ -246,17 +184,6 @@ export const KNOWN = [
       'text gather mid question 1s no-words-x2: new action (60s job)': 'late20',
       'text gather mid question 1s no-words-x2: nothing (60s job)': 'byChance',
       'text none idle question 1s no-words-x2: nothing': 'byChance',
-    },
-  },
-  {
-    cause: 'twoCalls', fault: 'noWords',
-    reason: 'Her first turn acts or thinks and says nothing. The nudge runs at once, but that is a second model call, and with the typing wait on top it is over 10 s.',
-    on: {
-      'text gather mid question 3s no-words: new action (25s job)': 'late',
-      'text gather mid question 3s no-words: same action (25s job)': 'late',
-      'text gather mid question 3s no-words: action and end_loop (25s job)': 'late',
-      'text gather mid question 3s no-words: remember (25s job)': 'late',
-      'text gather mid question 3s no-words: nothing (25s job)': 'late',
     },
   },
   {

@@ -263,6 +263,13 @@
  *   when not loaded) and whether her follow is on them. A line they keep
  *   saying while she is already by their side owes no reply (ownRepeats.js
  *   repeatedAskTurn). Default: unknown (the reply stays owed).
+ * @property {() => string | null} [pressing]
+ *   261227: why the moment is pressing for her or the player although no
+ *   action of hers runs (Minecraft: a hostile mob within 16 blocks of either,
+ *   low health of either, a follow), or null. Her lines then skip their typing
+ *   wait (typingPolicy.js). Asked for each line and every 250 ms while one
+ *   waits, so keep it cheap. Default: null (only actions, hits and alerts
+ *   count).
  * @property {(running: {name: string, input?: any}, use: {id: string, name: string, input?: any}) => string | null} [continueRunningAction]
  *   Asked for each world tool in a batch while an action is running (not
  *   when the batch calls stop). A string means the call is the SAME work as

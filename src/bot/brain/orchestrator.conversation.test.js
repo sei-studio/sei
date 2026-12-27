@@ -413,6 +413,63 @@ describe('what she said is visible to her next turn the moment it is decided', (
   })
 })
 
+// 261227 (T820, T827): who waits for the typing and who does not
+// (typingPolicy.js). The timings are played in lateAnswer.test.js.
+describe('realistic typing, busy and calm', () => {
+  const setup = (script, { realistic = true, ...caps } = {}) => {
+    _setTickIntervalForTests(10_000_000)
+    vi.useFakeTimers()
+    const log = []
+    const adapter = {
+      ...makeAdapter({ executeAction: (name) => { log.push(`start ${name}`); return new Promise(() => {}) } }),
+      chat: vi.fn((t) => log.push(`chat ${t}`)),
+      ...caps,
+    }
+    return { log, ...makeOrch({ adapter, script, config: makeConfig({ realistic_typing: realistic }) }) }
+  }
+  const talk = (text) => ({ text: '', toolUses: [say('t1', text), { id: 'e1', name: 'end_loop', input: {} }] })
+
+  it('a line in the turn that starts an action goes out at once, ahead of the action', async () => {
+    const { orch, log } = setup([{ text: '', toolUses: [say('t1', 'on my way'), { id: 'g1', name: 'goTo', input: {} }] }])
+    await orch.handleDispatch('sei:chat_received', chat('come here'))
+    expect(log).toEqual(['chat on my way', 'start goTo'])
+  })
+
+  it('a calm line waits, and goes out when a hit comes in', async () => {
+    const { orch, log } = setup([talk('such a quiet morning out here')])
+    await orch.handleDispatch('sei:chat_received', chat('hey'))
+    await vi.advanceTimersByTimeAsync(500)
+    expect(log).toEqual([])
+    orch.recordGameEvent('attacked', { attackerLabel: 'zombie' })
+    expect(log).toEqual(['chat such a quiet morning out here'])
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(log.length).toBe(1)
+  })
+
+  it('a pressing moment in the game skips the wait, and one that cannot be read counts as pressing', async () => {
+    for (const pressing of [() => 'low health', () => { throw new Error('no entity') }]) {
+      const { orch, log } = setup([talk('such a quiet morning out here')], { pressing })
+      await orch.handleDispatch('sei:chat_received', chat('hey'))
+      expect(log).toEqual(['chat such a quiet morning out here'])
+    }
+  })
+
+  it('a companion line does not hurry her, the player line does', async () => {
+    const { orch, log } = setup([talk('such a quiet morning out here')])
+    await orch.handleDispatch('sei:chat_received', chat('hey'))
+    orch.recordIncomingChat('Rin', 'hi both', { companion: true })
+    expect(log).toEqual([])
+    orch.recordIncomingChat('newb', 'so')
+    expect(log.length).toBe(1)
+  })
+
+  it('with the switch off nothing waits', async () => {
+    const { orch, log } = setup([talk('such a quiet morning out here')], { realistic: false })
+    await orch.handleDispatch('sei:chat_received', chat('hey'))
+    expect(log.length).toBe(1)
+  })
+})
+
 describe('a web lookup outlives the loop that made it', () => {
   it('carries the finding into the next loop\'s seed', async () => {
     _setTickIntervalForTests(10_000_000)
