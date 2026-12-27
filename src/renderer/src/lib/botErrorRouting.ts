@@ -85,6 +85,7 @@ export const BOT_ERROR_ROUTES: Record<GameId, Partial<Record<ErrorClass, Route>>
     DST_DANGEROUS_SPOT: genericRoute,
     DST_WORLD_PAUSED: genericRoute,
   },
+  factorio: GENERIC_ROUTES,
 };
 
 /**

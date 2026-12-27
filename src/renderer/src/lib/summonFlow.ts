@@ -243,6 +243,7 @@ export const summonFlows: Record<GameId, SummonFlow> = {
   minecraft: minecraftFlow,
   stardew: makeDefaultSummonFlow('stardew'),
   dontstarve: makeDefaultSummonFlow('dontstarve'),
+  factorio: makeDefaultSummonFlow('factorio'),
 };
 
 /** Replace a game's flow (the game agents' seam). */

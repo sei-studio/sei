@@ -61,6 +61,7 @@ import { hostProcessState, lastLanWorldPid } from './lanWatcher';
 import { worldWaitCauseProps } from './launcherSeen';
 import { createDontStarveGameModule } from './games/dontstarve';
 import { createStardewGameModule } from './games/stardew';
+import { createFactorioGameModule } from './games/factorio';
 import type { GameId, WorldState, WorldStates } from '../shared/gameIpc';
 import { isCallActive, wasCallRecentlyActive, activeCallIds, clearAllCalls, liveCallsNow } from './voice/callState';
 import { initCallOverlay, closeCallOverlay } from './callOverlay';
@@ -140,6 +141,7 @@ import {
 import { createMcSessionReporter } from './mcActionTelemetry';
 import { createDstLivesReporter } from './games/dontstarve/sessionLives';
 import { createPlaySpans, waitingSpanEnd } from './playSpan';
+import { createFactorioStatsReporter } from './factorioSessionStats';
 import { IpcChannel, lanHostWarning, forgeHostBlock, FORGE_HOST_BLOCKED, type LanState, type BotStatus, type LogBatch, type WizardProgressEvent, type ExpansionProgressEvent, type GenProgressEvent, type VisionCapability, type ChatMessage, type SpokenLineContext } from '../shared/ipc';
 // bootstrap()'s pre-window steps (261201, launch speed). Static on purpose so
 // bootstrap reaches createMainWindow without yielding to the event loop; see
@@ -216,6 +218,9 @@ registerGameModule(dontstarveModule);
 // Registering does not light the picker tile (GAME_CATALOG.available flips
 // after the live checklist).
 registerGameModule(createStardewGameModule({ logger }));
+// Factorio (261113): install + launch with the Sei link + hello watcher.
+// GAME_CATALOG keeps the tile unlit until the live checklist passes.
+registerGameModule(createFactorioGameModule());
 let watchersRunning = false;
 let supervisor: ReturnType<typeof createBotSupervisor> | null = null;
 // Loopback HTTP server serving persona skin PNGs to
@@ -656,6 +661,8 @@ const mcSessionReporter = createMcSessionReporter(capture);
 const dstLivesReporter = createDstLivesReporter();
 // 261213 (T684): a DST session spans world-closed rejoins and pauses (playSpan.ts).
 const playSpans = createPlaySpans();
+// 261113: Factorio verb / reflex counters, folded into bot_session_ended.
+const factorioStatsReporter = createFactorioStatsReporter();
 /** 260926: boot-phase props of the last summon-ready, consumed by the first-online capture. */
 const pendingBootProps = new Map<string, Record<string, number | string | null>>();
 
@@ -799,6 +806,7 @@ function closePlaySession(id: string, end: SessionEndProps, failed: boolean): vo
   // Taken before the live check so a session that never went live leaves
   // nothing behind for the next one.
   const lastLives = dstLivesReporter.take(id);
+  const factorioStats = factorioStatsReporter.take(id);
   const started = playStartedAt.get(id);
   if (started === undefined) return;
   playStartedAt.delete(id);
@@ -851,6 +859,8 @@ function closePlaySession(id: string, end: SessionEndProps, failed: boolean): vo
     ...(started.game === 'dontstarve' ? dstLives : {}),
     // 261213: rejoins, world_closed_count, paused_ms, pauses, link_silent.
     ...(started.game === 'dontstarve' ? span.props : {}),
+    // 261113: fct_* verb / failure-class / reflex counts (shape only).
+    ...(started.game === 'factorio' ? factorioStats : {}),
     ...end,
     // 261008: did the companion's goodbye set up a next session (retention).
     ...gameEndHookProps(goodbye),
@@ -1564,6 +1574,7 @@ async function bootstrap(): Promise<void> {
     onActionStats: (characterId, stats) => mcSessionReporter.stats(characterId, stats),
     onDstLives: (characterId, raw) => dstLivesReporter.note(characterId, raw),
     onDstSession: (characterId, raw) => playSpans.note(characterId, raw),
+    onFactorioStats: (characterId, raw) => factorioStatsReporter.note(characterId, raw),
     // 261011: the session's recent conversation, kept in memory for the
     // player-end next-step check (never sent to analytics).
     onSessionDigest: (id, raw) => {

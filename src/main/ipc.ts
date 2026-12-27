@@ -44,6 +44,7 @@ import {
 import { GAME_IDS, isGameId, type GameId, type WorldState, type WorldStates } from '../shared/gameIpc';
 import type { HomeNextStep } from '../shared/homeNextStep';
 import { UI_LANGUAGES, normalizeUiLanguage, uiLocaleTag } from '../shared/uiLanguage';
+import { registerFactorioIpc } from './games/factorio/ipc';
 import { localTtsModel } from '../shared/ttsEngine';
 import { BACKSEAT_START_TRIGGERS, CALL_END_REASONS } from '../shared/callEndReasons';
 import { DEVICE_VOICE_TRIGGERS, type DeviceVoiceTrigger } from '../shared/deviceVoice';
@@ -2342,7 +2343,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   // with GamePackState (zod strips undeclared keys silently).
   // Every game with a pack (src/shared/gamePacks.ts); the renderer's pack
   // card asks for each GAME_ID at boot.
-  const GameIdSchema = z.enum(['minecraft', 'stardew', 'dontstarve']);
+  const GameIdSchema = z.enum(['minecraft', 'stardew', 'dontstarve', 'factorio']);
   let gamePackPushWired = false;
   const wireGamePackPush = async (): Promise<void> => {
     if (gamePackPushWired) return;
@@ -2435,6 +2436,9 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const { setSurvivor } = await import('./games/dontstarve/survivorPick');
     return setSurvivor(args.characterId, args.prefab);
   });
+
+  // ── Factorio setup / install / launch (261113, games/factorio/ipc.ts) ────
+  registerFactorioIpc(ipcMain, { worldCheckNow: deps.worldCheckNow });
 
   // ── Stardew Valley install / launch (game-adapters M1, 260908) ───────────
   // src/main/games/stardew: detection is a fresh pass each call (cheap: a
