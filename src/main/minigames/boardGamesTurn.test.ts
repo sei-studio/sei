@@ -349,23 +349,23 @@ describe.each(GAMES)('$name: how long "is thinking" can last', (g) => {
     script(g);
     await g.open();
     await waitFor(g.mine);
-    await g.move(0); // one answered turn: the model is loaded
+    await g.move(0);
     await waitFor(g.mine);
     reply = () => new Promise<Reply>(() => {});
     calls = [];
     vi.useFakeTimers({ now: Date.now(), toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     await g.move(1);
     for (let i = 0; i < 200 && !calls.length; i++) await flush(5);
-    // Writing: well past a minute, still thinking.
-    for (let s = 0; s < 150; s += 10) {
+    // Silent while it reads the prompt, then writing: past two minutes, still thinking.
+    await advance(100_000);
+    for (let s = 0; s < 50; s += 10) {
       await advance(10_000);
       calls[0].onProgress!();
     }
     expect(g.state()!.aiTurnFailed ?? null).toBeNull();
-    // Then silent: a minute, and no second try on a model that went quiet.
+    // Then silent: until its limit, and no second try on a model that went quiet.
     const s = await thinkingS(300);
-    expect(s).toBeGreaterThanOrEqual(58);
-    expect(s).toBeLessThanOrEqual(61);
+    expect(s).toBeLessThanOrEqual(121);
     expect(calls).toHaveLength(1);
   });
 });

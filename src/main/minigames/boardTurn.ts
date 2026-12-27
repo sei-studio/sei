@@ -227,17 +227,16 @@ export function alreadyMovedResult(): BoardTurnResult {
  *     that has said nothing for CLOUD_CALL_MS is retried inside it (her turns
  *     answer in 2 to 5s), an own key keeps the 30s a slower model may need.
  *   - Ollama: it goes on for as long as the model keeps writing (up to
- *     LOCAL_TURN_MS), and stops after LOCAL_QUIET_MS without any output. A
- *     model that has not answered lately (LOCAL_WARM_MS, Ollama's own unload
- *     time) first loads and reads the whole prompt, which writes nothing, so
- *     that one wait may take LOCAL_COLD_QUIET_MS.
+ *     LOCAL_TURN_MS), and stops after LOCAL_QUIET_MS without any output. Quiet
+ *     is not the same as stuck there: loading the model and reading the prompt
+ *     write nothing, and Ollama holds a tool call back until it is complete
+ *     (checked on 0.40.2), so a slow PC placing its fleet looks silent for as
+ *     long as the call takes. That is why this is two minutes, not one.
  */
 export const TURN_MS = 55_000;
 export const CLOUD_CALL_MS = 20_000;
 export const LOCAL_TURN_MS = 240_000;
-export const LOCAL_QUIET_MS = 60_000;
-export const LOCAL_COLD_QUIET_MS = 120_000;
-export const LOCAL_WARM_MS = 5 * 60_000;
+export const LOCAL_QUIET_MS = 120_000;
 /** A chat reply on cloud or an own key: one try, no board waiting on it. */
 export const CHAT_REPLY_MS = 30_000;
 /** No new attempt with less than this left on the turn's clock. */
@@ -252,13 +251,9 @@ export interface TurnLimits {
   quietMs: number | null;
 }
 
-/** When a local model last answered a board turn in this app run. */
-let localAnsweredAt = 0;
-
-export function turnLimits(llm: Pick<LlmProvider, 'kind' | 'backend'>, now: number = Date.now()): TurnLimits {
+export function turnLimits(llm: Pick<LlmProvider, 'kind' | 'backend'>): TurnLimits {
   if (llm.kind === 'ollama') {
-    const warm = localAnsweredAt > 0 && now - localAnsweredAt < LOCAL_WARM_MS;
-    return { callMs: LOCAL_TURN_MS, turnMs: LOCAL_TURN_MS, quietMs: warm ? LOCAL_QUIET_MS : LOCAL_COLD_QUIET_MS };
+    return { callMs: LOCAL_TURN_MS, turnMs: LOCAL_TURN_MS, quietMs: LOCAL_QUIET_MS };
   }
   return { callMs: llm.backend === 'cloud-proxy' ? CLOUD_CALL_MS : CHAT_TIMEOUT_MS, turnMs: TURN_MS, quietMs: null };
 }
@@ -642,7 +637,6 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
       } finally {
         watchQuiet(null);
       }
-      if (limits.quietMs !== null) localAnsweredAt = Date.now();
       const u = res.usage;
       console.log(
         `[sei/${a.surface}] turn char=${a.characterId.slice(0, 8)} kind=${a.kind} hop=${hop} ` +

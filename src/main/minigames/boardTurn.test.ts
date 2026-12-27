@@ -135,7 +135,7 @@ describe('turnLimits and TurnClock (T829)', () => {
     expect(turnLimits({ kind: 'openai', backend: 'local' })).toEqual({ callMs: 30_000, turnMs: 55_000, quietMs: null });
   });
 
-  it('a local model that has not answered yet gets longer to load, and is watched for output', () => {
+  it('a local model is watched for output, and two silent minutes are not yet stuck', () => {
     expect(turnLimits({ kind: 'ollama', backend: 'local' })).toEqual({ callMs: 240_000, turnMs: 240_000, quietMs: 120_000 });
   });
 
