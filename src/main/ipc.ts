@@ -50,6 +50,7 @@ import { DEVICE_VOICE_TRIGGERS, type DeviceVoiceTrigger } from '../shared/device
 import type { CallInterruptCounts } from '../shared/callInterrupts';
 import { sanitizeCallConnect, type CallConnectTiming } from '../shared/callConnect';
 import { RENDERER_CALL_STAGES } from '../shared/callStages';
+import { MIC_ECHO_LINE_EVENT, sanitizeMicEchoLine } from '../shared/micEchoLine';
 import { beginCallTrail, noteCallStage } from './callTrail';
 import type { FishAudioResult, FishOverrideResult } from '../shared/fishVoices';
 import { CharacterSchema, UserConfigSchema, UserPreferencesSchema, MAX_COMPANION_SLOTS, type Character, type UserConfig } from '../shared/characterSchema';
@@ -4000,6 +4001,13 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
           .map(([k, v]) => `${k.replace(/^renderer_/, '').replace(/_ms$/, '')}=${String(v)}`);
         console.log(`[sei] startup: renderer ${String(fv.renderer_ms ?? '?')}ms: ${phases.join(' ')}`);
         trackAnalytics(event, fv);
+        return;
+      }
+      // 261227 (T837): a line the voice echo gate judged, rebuilt from closed
+      // enums and numbers (micEchoLine.ts).
+      if (event === MIC_ECHO_LINE_EVENT) {
+        const line = sanitizeMicEchoLine(props);
+        if (line) trackAnalytics(event, line);
         return;
       }
       // 261104: setup steps are rebuilt from closed enums (shape only).

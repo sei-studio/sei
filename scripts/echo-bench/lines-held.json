@@ -1,0 +1,80 @@
+[
+ {
+  "id": "map",
+  "pre": "Got the map open.",
+  "her": "Are we heading to the harbor or up to the old watchtower?",
+  "answers": [
+   "the old watchtower",
+   "up to the old watchtower",
+   "heading to the harbor"
+  ],
+  "other": [
+   "give me a second here"
+  ]
+ },
+ {
+  "id": "potion",
+  "pre": "Low on health, huh?",
+  "her": "You have a healing potion, a speed potion, and one bottle of milk.",
+  "answers": [
+   "the healing potion",
+   "one bottle of milk",
+   "a speed potion"
+  ],
+  "other": [
+   "my hands are full"
+  ]
+ },
+ {
+  "id": "color",
+  "pre": "So pretty.",
+  "her": "Which color for the banner, dark purple or bright orange?",
+  "answers": [
+   "dark purple",
+   "the bright orange one",
+   "bright orange for the banner"
+  ],
+  "other": [
+   "I never thought about that"
+  ]
+ },
+ {
+  "id": "dog",
+  "pre": "Look at him go!",
+  "her": "Do you want to keep the small brown dog or the big white one?",
+  "answers": [
+   "keep the small brown dog",
+   "the big white one",
+   "the small brown one"
+  ],
+  "other": [
+   "my mom would be mad"
+  ]
+ },
+ {
+  "id": "race",
+  "pre": "Nice drift.",
+  "her": "You were in second place until the last corner, right?",
+  "answers": [
+   "until the last corner",
+   "in second place",
+   "right until the last corner"
+  ],
+  "other": [
+   "that blue shell got me"
+  ]
+ },
+ {
+  "id": "food",
+  "pre": "I am starving.",
+  "her": "Would you rather have cold pizza or a grilled cheese sandwich?",
+  "answers": [
+   "a grilled cheese sandwich",
+   "I'd rather have cold pizza",
+   "cold pizza"
+  ],
+  "other": [
+   "neither of those honestly"
+  ]
+ }
+]
