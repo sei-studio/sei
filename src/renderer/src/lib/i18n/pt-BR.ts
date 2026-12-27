@@ -2702,7 +2702,7 @@ export const PT_BR: Record<string, string> = {
 
   // Terraria launch surface (261113)
   "A world open": "Um mundo aberto",
-  "Add the Sei mod. Your companion joins your world through it.": "Adicione o mod da Sei. É por ele que seu companheiro entra no seu mundo.",
+  "Add the Sei mod. Your companion joins your world through it.": "Adicione o mod do Sei. É por ele que seu companheiro entra no seu mundo.",
   "Close tModLoader first if it is open.": "Feche o tModLoader antes, se ele estiver aberto.",
   "Couldn't start tModLoader.": "Não foi possível iniciar o tModLoader.",
   "Install tModLoader from Steam. It is free for everyone who owns Terraria. Then check again.": "Instale o tModLoader pela Steam. Ele é grátis para quem tem Terraria. Depois, verifique de novo.",
@@ -2714,9 +2714,13 @@ export const PT_BR: Record<string, string> = {
   "Start tModLoader": "Iniciar o tModLoader",
   "Start tModLoader from here or from Steam.": "Inicie o tModLoader por aqui ou pela Steam.",
   "Starting tModLoader...": "Iniciando o tModLoader...",
-  "The Sei mod is in tModLoader (v{version}).": "O mod da Sei está no tModLoader (v{version}).",
+  "Finish the steps above first.": "Conclua os passos acima primeiro.",
+  "Add the Sei mod": "Adicionar o mod do Sei",
+  "The Sei mod": "O mod do Sei",
+  "Couldn't add the Sei mod.": "Não foi possível adicionar o mod do Sei.",
+  "The Sei mod is in tModLoader (v{version}).": "O mod do Sei está no tModLoader (v{version}).",
   "You joined someone else's server. Your companion can only join a world this computer runs.": "Você entrou no servidor de outra pessoa. Seu companheiro só entra em mundos rodando neste computador.",
   "Your world is open.": "Seu mundo está aberto.",
   "tModLoader is installed.": "O tModLoader está instalado.",
-  "tModLoader is running with the Sei mod.": "O tModLoader está rodando com o mod da Sei.",
+  "tModLoader is running with the Sei mod.": "O tModLoader está rodando com o mod do Sei.",
 };

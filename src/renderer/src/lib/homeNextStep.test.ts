@@ -13,7 +13,7 @@ const navigate = vi.fn();
 
 vi.mock('./ipcClient', () => ({ sei: { track: (...a: unknown[]) => track(...a) } }));
 vi.mock('./gameLaunch', () => ({
-  isBotGame: (id: unknown) => id === 'minecraft' || id === 'stardew' || id === 'dontstarve',
+  isBotGame: (id: unknown) => id === 'minecraft' || id === 'stardew' || id === 'dontstarve' || id === 'terraria',
   botGameName: (g: string) => ({ minecraft: 'Minecraft', stardew: 'Stardew Valley', dontstarve: "Don't Starve Together" })[g] ?? g,
   requestGameLaunch: (...a: Parameters<typeof requestGameLaunch>) => requestGameLaunch(...a),
   openGame: (...a: unknown[]) => openGame(...a),
@@ -90,6 +90,8 @@ describe('nextStepTarget + label', () => {
     expect(nextStepTarget(step({ surface: 'chat', game: null }))).toEqual({ kind: 'chat' });
     expect(nextStepTarget(step({ surface: null, game: null }))).toEqual({ kind: 'picker' });
     expect(nextStepTarget(step({ surface: 'game', game: 'chess' }))).toEqual({ kind: 'picker' });
+    // Still a coming-soon tile: no launch panel. Drop this line when it goes live.
+    expect(nextStepTarget(step({ surface: 'game', game: 'terraria' }))).toEqual({ kind: 'picker' });
   });
 
   it('labels', () => {

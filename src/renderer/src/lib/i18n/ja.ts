@@ -2702,7 +2702,7 @@ export const JA: Record<string, string> = {
 
   // Terraria launch surface (261113)
   "A world open": "ワールドを開く",
-  "Add the Sei mod. Your companion joins your world through it.": "Seiモッドを追加しましょう。相棒はこのモッドを通してあなたのワールドに参加します。",
+  "Add the Sei mod. Your companion joins your world through it.": "SeiのMODを追加しましょう。相棒はこのモッドを通してあなたのワールドに参加します。",
   "Close tModLoader first if it is open.": "tModLoaderが開いている場合は、先に閉じてください。",
   "Couldn't start tModLoader.": "tModLoaderを起動できませんでした。",
   "Install tModLoader from Steam. It is free for everyone who owns Terraria. Then check again.": "SteamからtModLoaderをインストールしてください。Terrariaを持っていれば無料です。そのあと、もう一度確認してください。",
@@ -2714,9 +2714,13 @@ export const JA: Record<string, string> = {
   "Start tModLoader": "tModLoaderを起動する",
   "Start tModLoader from here or from Steam.": "ここかSteamからtModLoaderを起動してください。",
   "Starting tModLoader...": "tModLoaderを起動しています…",
-  "The Sei mod is in tModLoader (v{version}).": "SeiモッドはtModLoaderに入っています（v{version}）。",
+  "Finish the steps above first.": "先に上のステップを済ませてください。",
+  "Add the Sei mod": "SeiのMODを追加",
+  "The Sei mod": "SeiのMOD",
+  "Couldn't add the Sei mod.": "SeiのMODを追加できませんでした。",
+  "The Sei mod is in tModLoader (v{version}).": "SeiのMODはtModLoaderに入っています（v{version}）。",
   "You joined someone else's server. Your companion can only join a world this computer runs.": "ほかの人のサーバーに参加しています。相棒が参加できるのは、このPCで動いているワールドだけです。",
   "Your world is open.": "ワールドが開いています。",
   "tModLoader is installed.": "tModLoaderはインストール済みです。",
-  "tModLoader is running with the Sei mod.": "tModLoaderがSeiモッド付きで動いています。",
+  "tModLoader is running with the Sei mod.": "tModLoaderがSeiのMOD付きで動いています。",
 };

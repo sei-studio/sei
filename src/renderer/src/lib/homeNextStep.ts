@@ -27,6 +27,7 @@
  */
 import type { HomeNextStep } from '@shared/homeNextStep';
 import type { GameId } from '@shared/gameIpc';
+import { GAME_CATALOG } from '@shared/games';
 import { backseatGame, isBackseatGameId } from '@shared/backseatGames';
 import { botGameName, isBotGame, openGame, requestGameLaunch } from './gameLaunch';
 import { startOrOpenCall } from './callLaunch';
@@ -41,9 +42,15 @@ export type NextStepTarget =
   | { kind: 'chat' }
   | { kind: 'picker' };
 
+function isAvailable(game: GameId): boolean {
+  return GAME_CATALOG.find((g) => g.id === game)?.available !== false;
+}
+
 /** What the card's button opens for this step. */
 export function nextStepTarget(step: HomeNextStep): NextStepTarget {
-  if (step.surface === 'game' && isBotGame(step.game)) return { kind: 'game', game: step.game };
+  // 261227: a plan can name a bot game that is still a coming-soon tile (Terraria);
+  // that one opens the picker, never a launch panel.
+  if (step.surface === 'game' && isBotGame(step.game) && isAvailable(step.game)) return { kind: 'game', game: step.game };
   if (step.surface === 'backseat') {
     if (isBackseatGameId(step.game)) return { kind: 'backseat', gameId: step.game as string };
     return { kind: 'call' };
