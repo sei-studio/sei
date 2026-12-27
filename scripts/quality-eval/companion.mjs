@@ -299,8 +299,20 @@ let qeFollowLabel = null
 import(pathToFileURL(path.join(repo, 'src', 'bot', 'adapter', 'minecraft', 'behaviors', 'follow.js')).href)
   .then((m) => { qeFollowLabel = m.getFollowTargetLabel }).catch(() => {})
 
+// QE_PATH_LOG=1: every path search with its goal, result and way, so that a refused walk can be replayed.
+let pathsOf = null
+function watchPaths(b) {
+  if (!process.env.QE_PATH_LOG || !b || pathsOf === b) return
+  pathsOf = b
+  const at = () => { const p = b.entity?.position; return p ? [p.x, p.y, p.z].map((n) => Math.round(n * 100) / 100) : null }
+  b.on('goal_updated', (g, dynamic) => emit({ kind: 'qe_goal', at: at(), goal: g ? { type: g.constructor?.name, ...Object.fromEntries(Object.entries(g).filter(([, v]) => typeof v === 'number')) } : null, dynamic: !!dynamic }))
+  b.on('path_reset', (why) => emit({ kind: 'qe_path_reset', at: at(), why }))
+  b.on('path_update', (r) => emit({ kind: 'qe_path', at: at(), status: r.status, cost: r.cost, ms: r.time, visited: r.visitedNodes, path: (r.path ?? []).slice(0, 60).map((n) => [n.x, n.y, n.z, n.toBreak?.length ?? 0, n.toPlace?.length ?? 0]) }))
+}
+
 function qeProbe(msg) {
   const b = mcBot
+  watchPaths(b)
   const inv = {}
   try { for (const it of b?.inventory?.items?.() ?? []) inv[it.name] = (inv[it.name] || 0) + it.count } catch {}
   const p = b?.entity?.position
