@@ -695,6 +695,23 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   `stream` share of replied say() samples on cloud/anthropic; compare `ms`
   before and after the release, since `llm_model_ms` changes meaning for
   `stream` samples (it now ends at the say).
+  Typing wait (261227, T820), bot samples, only on answers that were shown in
+  the game's own chat (never a call or the app): `typing_sent` is how the line
+  got there: `waited` (the whole realistic typing wait, the calm chat),
+  `at_once` (no wait, she was busy), `released` (it was waiting and something
+  made it go out early) or `off` (the player switched realistic typing off).
+  `typing_reason` (`at_once` and `released` only; closed set, BUSY_REASONS in
+  brain/typingPolicy.js): `action`, `errand` (this turn or its loop started
+  something), `threat`, `just_acted`, `low_health`, `player_low_health`,
+  `following`, `dying`, `player_line` (`released` only: they typed again),
+  `unknown`. An answer streamed ahead of its own action reads `released` +
+  `errand` after a few hundred ms. `typing_wait_ms` is a DURATION from her
+  decision to the first message in chat and is NOT part of `ms`: what the
+  player waited is `ms + typing_wait_ms`. The sample goes out when the line is
+  shown; one still waiting when the session ends has none of the three. The
+  signal: the share of `waited` among samples that are not `off` (does calm
+  typing still happen), and `typing_wait_ms` of `at_once` (should be ~0).
+  Lines she starts herself are not player turns and carry nothing.
   Owed lines (261227, T820), bot samples: `attempts` (count, on every
   sample, at least 1) is the tries at the line that failed or were cut by a
   hit, plus the one that got through if one did (a timed-out call and its retry in the same turn count as two; a call

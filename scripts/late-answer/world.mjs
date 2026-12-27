@@ -493,7 +493,7 @@ export async function playCell({ vi, start, config, cell, typing }) {
   const T0 = Date.UTC(2026, 0, 1)
   // The waits between tries are spread at random; here always the middle.
   const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
-  vi.useFakeTimers({ now: T0, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'Date'] })
+  vi.useFakeTimers({ now: T0, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'Date', 'performance'] })
   const r = { cell, typing, lines: [], playerLines: [], probes: [], calls: [], seq: 0, count: 0, greeted: false, slowFrom: Infinity, trace: [], unknownLines: [], fact: null, factChangedAt: null, sentLog: [] }
   r.note = (s) => note(s)
   const t = () => ((Date.now() - T0) / 1000).toFixed(2)

@@ -60,7 +60,7 @@ import {
 import { normalizeNextStep, nextStepMemoryLine, normalizePlayerLine, parsePlanGameField, PLAN_GAMES } from './nextStep.js'
 import { buildAnthropicTools } from './schemaBridge.js'
 import { createInflightTracker, describeArgs } from './inflight.js'
-import { TYPING_POLICY, BUSY_TAIL_MS, typingLeadMs, releasesWhenBusy } from './typingPolicy.js'
+import { TYPING_POLICY, BUSY_TAIL_MS, typingLeadMs, releasesWhenBusy, typingSent } from './typingPolicy.js'
 import { createChatOutbox } from './chatOutbox.js'
 import { createConvoMemory, playerLabel } from './convoMemory.js'
 import { answersOwnLine, lineLeftUnanswered, ownRepeatsNote, recentOwnTurns, repeatedAskTurn } from './ownRepeats.js'
@@ -501,6 +501,9 @@ const HOLDABLE_TURN_TOOLS = new Set(['say', 'end_loop', 'remember', 'forget'])
 // stop, a goal, a web search), so its line does not wait to be "typed". A
 // goodbye is no hurry: quit_game itself waits until it has been sent.
 const isBusyTool = (name) => !HOLDABLE_TURN_TOOLS.has(name) && name !== 'quit_game' && name !== 'end_call'
+// 261227: a line from a turn about one of these goes ahead of what is still
+// unsent (chatOutbox.js).
+const URGENT_TRIGGERS = new Set(['sei:attacked', 'sei:death'])
 
 // System prompt assembly: combined BASELINE_INSTRUCTIONS (game-agnostic,
 // brain/prompts.js) + adapter.actionRules() (game-specific, adapter/prompts.js).
@@ -1830,7 +1833,12 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   // actually said is told so; it is said once, on that line only.
   let _firstContactAt = 0
   let _greetNoteDone = false
-  // Only a line typed while her hello was still on its way counts as crossed.
+  // Only a line within this long of her deciding on the hello counts. That is
+  // wider than "still on its way": a hello that goes out at once (she starts
+  // working in the same turn) counts as crossed too, and the note then has the
+  // order wrong. Left as it is on purpose (261227): the note is also what
+  // stops a second greeting after a plain "hey" (promptLibrary greetCrossed),
+  // so narrowing it needs its own wording and a test with a real model.
   // Without a bound, a player who stayed silent and said "hey" minutes later
   // was told her (long delivered) hello already answered it, with the reply
   // retry switched off, so they got no answer.
@@ -1874,23 +1882,29 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       logChatOut(msg)
       try { adapter.chat(msg) } catch {}
     },
-    isBusy: () => releasesWhenBusy(TYPING_POLICY) && !!busyNow(),
+    isBusy: () => (releasesWhenBusy(TYPING_POLICY) ? busyNow() : null),
   })
   // 261227: when she last did something (a turn with a tool that is more than
   // talk, or the end of its loop), and when the last hit, threat or alert came
-  // in, on her or on the player.
-  let _lastActedAt = 0
-  let _lastThreatAt = 0
+  // in, on her or on the player. Monotonic ms, so a jump of the wall clock
+  // cannot keep her "busy".
+  let _lastActedAt = -Infinity
+  let _lastThreatAt = -Infinity
 
   /**
    * 261227: why a line of hers must not wait for its "typing", or null when
    * they are just hanging out. Only facts the bot has, never the wording of a
-   * line. When it cannot tell, she counts as busy.
+   * line. When it cannot tell, she counts as busy. A follow is an action that
+   * runs until it is ended, so it is busy from start to end. What the player
+   * does with their own hands (mining, building) is not seen.
+   * @returns {string|null} one of BUSY_REASONS (typingPolicy.js)
    */
   function busyNow() {
     try {
-      const now = Date.now()
-      const recent = (at) => at > 0 && now - at < BUSY_TAIL_MS
+      const now = performance.now()
+      const recent = (at) => now - at < BUSY_TAIL_MS
+      const wallNow = Date.now()
+      const recentWall = (at) => wallNow >= at && wallNow - at < BUSY_TAIL_MS
       if (deathPending) return 'dying'
       if (inflight.current()) return 'action'
       const loop = currentLoop
@@ -1898,7 +1912,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       const trigger = loop?._currentIterationTrigger ?? loop?._triggerEvent
       if (trigger === 'sei:attacked' || trigger === 'sei:death') return 'threat'
       if (recent(_lastThreatAt)) return 'threat'
-      if (recent(_lastActedAt) || inflight.recent().some((a) => recent(a.endedAt))) return 'just acted'
+      if (recent(_lastActedAt) || inflight.recent().some((a) => recentWall(a.endedAt))) return 'just_acted'
       return caps.pressing() || null
     } catch (err) {
       logger.debug?.(`[sei/orch] busyNow failed: ${err?.message ?? err}`)
@@ -1907,16 +1921,16 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   }
 
   /** Things got busy (or the player spoke): a waiting line goes out now. */
-  function releaseChat() {
-    if (releasesWhenBusy(TYPING_POLICY)) chatOutbox.release()
+  function releaseChat(reason) {
+    if (config.realistic_typing && releasesWhenBusy(TYPING_POLICY)) chatOutbox.release(reason)
   }
 
   /** This turn does more than talk: from here to the end of its loop, and a
    *  little longer, she is busy. */
   function noteActed(loop) {
     if (loop) loop._acted = true
-    _lastActedAt = Date.now()
-    releaseChat()
+    _lastActedAt = performance.now()
+    releaseChat('errand')
   }
 
   // 261011: the last finished loop said something and started no world action.
@@ -1931,7 +1945,10 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   // between messages rides on top. 261227: all lines share one outbox, so they
   // keep their order, and a waiting line goes out as soon as things get busy:
   // a world action no longer starts while the words about it are still held.
-  function emitChatMessages(line, leadMs = 0, { started = false } = {}) {
+  // `urgent`: this line goes ahead of unsent parts of an older one. With the
+  // switch off every line keeps its own times, as it always did. `onShown`:
+  // see chatOutbox.push.
+  function emitChatMessages(line, leadMs = 0, { started = false, urgent = false, onShown = null } = {}) {
     const msgs = splitChatMessages(line, config.persona?.punctuation)
     chatOutbox.push(msgs.map((msgRaw, i) => {
       // Minecraft's chat packet caps at 256 chars (a vanilla server kicks on
@@ -1951,7 +1968,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       // The record follows when the line is really shown (it can wait behind
       // an older one, or go out early).
       return { text: msg, onDue: (at) => { if (entry) entry.sentAt = Math.max(entry.at, at) } }
-    }), leadMs)
+    }), leadMs, { urgent, independent: !config.realistic_typing, onShown })
   }
 
   // 260616: chat_mode 'full' surfaces the private scratchpad to chat with a
@@ -2053,7 +2070,12 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
         content: 'not sent — you already said something and they have not answered yet. Stay quiet and let them come back to you, or do something useful instead of talking.',
       }
     }
-    try { sessionActionStats.noteReply({ emit }) } catch {}
+    // Task 4 / voice-call mode: this line goes to the app, not in-world (below).
+    const toApp = (voiceCallActive || loop._triggerData?.seiChat || loop._seiChatFolded === true) && typeof onSeiChatReply === 'function'
+    // 261227: an in-world line's reply_latency sample also says how the line
+    // waited, so it goes out when the line is shown.
+    let shownSample = null
+    try { shownSample = sessionActionStats.noteReply({ emit, hold: !toApp }) } catch {}
     // 260703: track per-loop speech so a player-message loop can refuse to
     // end silently (see the end_loop deferral in the dispatch predicates).
     loop._spokeThisLoop = true
@@ -2074,7 +2096,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     // Voice-call mode extends this to EVERY say() line, whatever triggered the
     // turn: while a call is live, speech goes to the player's ear (TTS via the
     // chat surface) and in-game chat stays silent — that's the mode's contract.
-    if ((voiceCallActive || loop._triggerData?.seiChat || loop._seiChatFolded === true) && typeof onSeiChatReply === 'function') {
+    if (toApp) {
       // 260705: same texting-style split as in-world chat, so the app surface
       // obeys the character's punctuation register too (previously the whole
       // line shipped as one bubble with its periods intact). Sent in order,
@@ -2114,10 +2136,22 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     // is 0 and only the typing stagger applies. Off → 0 (unchanged instant send).
     // 261227: and 0 while she or the player is busy (typingPolicy.js). Older
     // lines still waiting then go first.
-    const busy = !!busyNow()
-    if (busy) releaseChat()
-    const leadMs = typingLeadMs({ policy: TYPING_POLICY, realistic: config.realistic_typing, busy, heard: loop?._triggerData?.text, line })
-    emitChatMessages(line, leadMs, { started: startedLine })
+    // A line from a turn about a hit or a death goes first instead: "creeper"
+    // does not queue behind the rest of small talk. By the trigger, never by
+    // what the line says.
+    const busy = busyNow()
+    const urgent = URGENT_TRIGGERS.has(loop._currentIterationTrigger ?? loop._triggerEvent)
+    if (busy && !urgent) releaseChat(busy)
+    const leadMs = typingLeadMs({ policy: TYPING_POLICY, realistic: config.realistic_typing, busy: !!busy, heard: loop?._triggerData?.text, line })
+    emitChatMessages(line, leadMs, {
+      started: startedLine,
+      urgent,
+      onShown: ({ waitMs, released }) => shownSample?.({
+        ...typingSent({ realistic: config.realistic_typing, leadMs, busy, released }),
+        typing_wait_ms: waitMs,
+      }),
+    })
+    if (busy && urgent) releaseChat(busy)
     lastActionResult = 'said'
     return { emitted: true, content: 'said' + repeatNote }
   }
@@ -4647,7 +4681,7 @@ function maybeWarnByteCap(loop, warned) {
       logger.warn?.(`[sei/orch] sei:loop_terminal re-enqueue failed: ${err.message}`)
     }
     currentLoop = null
-    if (loop._acted) _lastActedAt = Date.now()
+    if (loop._acted) _lastActedAt = performance.now()
     // Party redesign §2/§5: the loop drained back to idle — clear any lingering
     // action verb so the presence line doesn't stick on the last tool. A fresh
     // loop (pendingAttack re-fire below) will re-emit its own verb on dispatch.
@@ -8047,7 +8081,7 @@ function maybeWarnByteCap(loop, warned) {
     // so she never "types" on at an older line while the player has moved on.
     recordIncomingChat: (who, text, opts) => {
       convoMemory.recentChat.pushPlayer(who, text, opts)
-      if (opts?.companion !== true) releaseChat()
+      if (opts?.companion !== true) releaseChat('player_line')
     },
     /**
      * 261014 (pass 7b): record something that happened in the game, for the
@@ -8060,7 +8094,7 @@ function maybeWarnByteCap(loop, warned) {
      *                    day); only the fact is recorded (gameEventFact)
      */
     recordGameEvent: (kind, data) => {
-      if (kind === 'attacked') { _lastThreatAt = Date.now(); releaseChat() }
+      if (kind === 'attacked') { _lastThreatAt = performance.now(); releaseChat('threat') }
       try {
         if (kind === 'attacked') {
           const ev = describeAttackEvent(data)

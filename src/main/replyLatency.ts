@@ -233,6 +233,9 @@ export type ChatPhases = Partial<Record<ChatPhaseKey, number>>;
  *                            timed out (preempt restarts, timeout retries)
  *   - `llm_rate_limited`     COUNT of calls the bot's client-side rate limit
  *                            dropped in the wait (no request went out)
+ *   - `typing_wait_ms`       (261227) DURATION, not an offset, and not part of
+ *                            `ms`: from her decision to the line in the
+ *                            in-game chat. See BOT_TYPING_SENT.
  * plus `busy_at_line` (BOT_BUSY_AT_LINE): what the brain was doing when the
  * line came in.
  */
@@ -246,6 +249,7 @@ export const BOT_PHASE_KEYS = [
   'llm_calls',
   'llm_aborted',
   'llm_rate_limited',
+  'typing_wait_ms',
 ] as const;
 export type BotPhaseKey = (typeof BOT_PHASE_KEYS)[number];
 export type BotPhases = Partial<Record<BotPhaseKey, number>>;
@@ -295,6 +299,9 @@ export interface ReplyLatencySample {
   /** 261227 (T820), bot-timed turns only: tries at the line, and why it was given up (BOT_OWED_ENDS). */
   attempts?: number;
   owedEnd?: (typeof BOT_OWED_ENDS)[number];
+  /** 261227, bot-timed say() replies shown in the game's chat (see BOT_TYPING_SENT). */
+  typingSent?: (typeof BOT_TYPING_SENT)[number];
+  typingReason?: (typeof BOT_TYPING_REASONS)[number];
 }
 export const VOICE_ABORT_CAUSES = ['next_utterance', 'call_reset', 'call_end'] as const;
 /**
@@ -331,6 +338,13 @@ export const BOT_SAY_EARLY_SKIPS = ['death', 'line_before', 'no_text', 'settled'
  * actionStats.js OWED_ENDS, where each value is explained).
  */
 export const BOT_OWED_ENDS = ['declined', 'acted', 'replaced', 'attempts', 'expired', 'terminal', 'stopped', 'still_trying'] as const;
+/**
+ * 261227, bot-timed say() replies in the game's chat: how the line waited for
+ * "realistic typing" (bot typingPolicy.js TYPING_SENT and BUSY_REASONS, where
+ * each value is explained). `waited` = the calm typing feel.
+ */
+export const BOT_TYPING_SENT = ['off', 'at_once', 'waited', 'released'] as const;
+export const BOT_TYPING_REASONS = ['dying', 'action', 'errand', 'threat', 'just_acted', 'low_health', 'player_low_health', 'following', 'unknown', 'player_line'] as const;
 export const VOICE_ABORT_STAGES = ['before_line', 'line_queued'] as const;
 
 function clampMs(v: number): number {
@@ -401,6 +415,12 @@ export function replyLatencyProps(s: ReplyLatencySample): Record<string, string 
       props.say_emit = s.sayEmit;
       if (s.sayEmit === 'response' && s.sayEarlySkip && (BOT_SAY_EARLY_SKIPS as readonly string[]).includes(s.sayEarlySkip)) {
         props.say_early_skip = s.sayEarlySkip;
+      }
+    }
+    if (s.outcome === 'replied' && s.typingSent && (BOT_TYPING_SENT as readonly string[]).includes(s.typingSent)) {
+      props.typing_sent = s.typingSent;
+      if ((s.typingSent === 'at_once' || s.typingSent === 'released') && s.typingReason && (BOT_TYPING_REASONS as readonly string[]).includes(s.typingReason)) {
+        props.typing_reason = s.typingReason;
       }
     }
     if (typeof s.attempts === 'number' && Number.isInteger(s.attempts) && s.attempts >= 1 && s.attempts <= COUNT_MAX) props.attempts = s.attempts;
@@ -576,6 +596,10 @@ const BotSampleSchema = z.object({
   // 261227 (T820): tries at the line, and why it was given up.
   attempts: z.number().int().min(1).max(COUNT_MAX).optional().catch(undefined),
   owed_end: z.enum(BOT_OWED_ENDS).optional().catch(undefined),
+  // 261227: how the line waited to be typed.
+  typing_wait_ms: PhaseSchema,
+  typing_sent: z.enum(BOT_TYPING_SENT).optional().catch(undefined),
+  typing_reason: z.enum(BOT_TYPING_REASONS).optional().catch(undefined),
 });
 
 export function parseBotReplyLatency(raw: unknown): ReplyLatencySample | null {
@@ -598,6 +622,8 @@ export function parseBotReplyLatency(raw: unknown): ReplyLatencySample | null {
     ...(d.outcome === 'replied' && d.say_emit === 'response' && d.say_early_skip ? { sayEarlySkip: d.say_early_skip } : {}),
     ...(d.attempts !== undefined ? { attempts: d.attempts } : {}),
     ...(d.outcome !== 'replied' && d.owed_end ? { owedEnd: d.owed_end } : {}),
+    ...(d.typing_sent ? { typingSent: d.typing_sent } : {}),
+    ...(d.typing_reason ? { typingReason: d.typing_reason } : {}),
   };
   // A chat typed in the app and answered by the live game session is still a
   // chat-surface wait (the reply shows in the chat window); its path says who

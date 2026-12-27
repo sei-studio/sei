@@ -13,9 +13,11 @@
 
 /**
  * The open product choice (261227), one of:
- *   'when_calm'  A: at once while she or the player is busy (see `busyNow` in
- *                orchestrator.js), the full typing feel when they hang out. A
- *                line already waiting goes out the moment things get busy.
+ *   'when_calm'  A: at once while she is busy or either of them is in trouble
+ *                (see `busyNow` in orchestrator.js), the full typing feel when
+ *                they hang out. A line already waiting goes out within 250 ms
+ *                of things getting busy. In the December evals 97% of her
+ *                lines were busy ones, so in play this is close to 'never'.
  *   'shorter'    B: every line waits, busy or not, but a third as long and
  *                1.5 s at most.
  *   'never'      C: always at once.
@@ -57,7 +59,7 @@ export function readingDelayMs(text) {
  * @param {object} a
  * @param {'when_calm'|'shorter'|'never'} [a.policy]
  * @param {boolean} a.realistic  the user's switch; off = no wait anywhere
- * @param {boolean} a.busy       she or the player is busy (or it is unclear)
+ * @param {boolean} a.busy       busyNow() gave a reason
  * @param {string} [a.heard]     the player's line she is reading, if any
  * @param {string} a.line        her line
  */
@@ -66,6 +68,35 @@ export function typingLeadMs({ policy = TYPING_POLICY, realistic, busy, heard, l
   const full = readingDelayMs(heard) + typingDelayMs(line)
   if (policy === 'shorter') return Math.min(SHORTER_MAX_MS, Math.round(full * SHORTER_SHARE))
   return busy ? 0 : full
+}
+
+/**
+ * Why a line did not (or no longer) wait, for reply_latency. Closed set.
+ *   dying, action (one runs, a follow too), errand (this loop used a tool that
+ *   is more than talk), threat (hit, threat or alert in the last 10 s, or a
+ *   hostile mob near), just_acted (10 s after an action), low_health,
+ *   player_low_health, following (target still set, no action running),
+ *   unknown (the check failed); player_line: only for a line that was already
+ *   waiting when the player typed.
+ */
+export const BUSY_REASONS = Object.freeze(['dying', 'action', 'errand', 'threat', 'just_acted', 'low_health', 'player_low_health', 'following', 'unknown', 'player_line'])
+
+/**
+ * How a line was sent, for reply_latency (brain/actionStats.js).
+ *   off       the user switched realistic typing off
+ *   at_once   no wait: busy (`typing_reason`), or a policy that never waits
+ *   waited    its whole typing wait
+ *   released  it waited, and went out before its time (`typing_reason`)
+ */
+export const TYPING_SENT = Object.freeze(['off', 'at_once', 'waited', 'released'])
+export function typingSent({ realistic, leadMs, busy, released }) {
+  if (!realistic) return { typing_sent: 'off' }
+  if (leadMs > 0 && !released) return { typing_sent: 'waited' }
+  const why = leadMs > 0 ? released : busy
+  return {
+    typing_sent: leadMs > 0 ? 'released' : 'at_once',
+    ...(why ? { typing_reason: BUSY_REASONS.includes(why) ? why : 'unknown' } : {}),
+  }
 }
 
 /** Does a line that is already waiting go out when things get busy? */

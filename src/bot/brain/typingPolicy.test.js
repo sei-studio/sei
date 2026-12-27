@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { TYPING_POLICY, SHORTER_MAX_MS, typingDelayMs, readingDelayMs, typingLeadMs, releasesWhenBusy } from './typingPolicy.js'
+import { BUSY_REASONS, TYPING_SENT, typingSent, TYPING_POLICY, SHORTER_MAX_MS, typingDelayMs, readingDelayMs, typingLeadMs, releasesWhenBusy } from './typingPolicy.js'
 
 const heard = 'can you see any iron around here'
 const line = 'just the two of us and a cow so far, i will keep looking'
@@ -25,6 +25,18 @@ describe('typingLeadMs', () => {
 
   it('"never" does not wait', () => {
     expect(lead({ policy: 'never' })).toBe(0)
+  })
+
+  it('names how a line was sent, in a closed set', () => {
+    const s = (o) => typingSent({ realistic: true, leadMs: 0, busy: null, released: null, ...o })
+    expect(s({ realistic: false, busy: 'action' })).toEqual({ typing_sent: 'off' })
+    expect(s({ busy: 'action' })).toEqual({ typing_sent: 'at_once', typing_reason: 'action' })
+    expect(s({})).toEqual({ typing_sent: 'at_once' })
+    expect(s({ leadMs: 4000 })).toEqual({ typing_sent: 'waited' })
+    expect(s({ leadMs: 4000, released: 'player_line' })).toEqual({ typing_sent: 'released', typing_reason: 'player_line' })
+    // An adapter's own word never leaves the bot.
+    expect(s({ busy: 'near bob' })).toEqual({ typing_sent: 'at_once', typing_reason: 'unknown' })
+    expect([...TYPING_SENT, ...BUSY_REASONS].every((x) => /^[a-z_]+$/.test(x))).toBe(true)
   })
 
   it('does not wait under any policy with the realistic typing switch off', () => {

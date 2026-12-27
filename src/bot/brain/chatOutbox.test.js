@@ -10,7 +10,7 @@ describe('chatOutbox', () => {
     t0 = Date.now()
     sent = []
     busy = false
-    box = createChatOutbox({ send: (text) => sent.push([text, Date.now() - t0]), isBusy: () => busy })
+    box = createChatOutbox({ send: (text) => sent.push([text, Date.now() - t0]), isBusy: () => (busy ? 'action' : null) })
   })
   afterEach(() => vi.useRealTimers())
 
@@ -85,6 +85,94 @@ describe('chatOutbox', () => {
     expect(box.deadline() - t0).toBe(2100)
     await run(5000)
     expect(sent).toEqual([['a1', 1000], ['a2', 1550], ['b', 2100]])
+  })
+
+  // The wall clock moves (after sleep, or set by hand), the timers do not.
+  for (const [name, jump] of [['back', -600_000], ['forward', 600_000]]) {
+    it(`a clock jump ${name} neither mutes nor hurries her: with a line waiting`, async () => {
+      const wall = {}
+      const rel = createChatOutbox({ send: (text) => sent.push(text) })
+      rel.push([{ text: 'a', onDue: (at) => { wall.a = at } }], 4000)
+      await run(1000)
+      vi.setSystemTime(Date.now() + jump)
+      await run(2990)
+      expect(sent).toEqual([])
+      expect(rel.deadline() - Date.now()).toBe(10)
+      await run(10)
+      expect(sent).toEqual(['a'])
+      // Recorded in the time that everything after the jump is recorded in.
+      expect(wall.a).toBe(Date.now())
+      rel.push(line('b'), 0)
+      await run(MESSAGE_GAP_MS)
+      expect(sent).toEqual(['a', 'b'])
+    })
+
+    it(`a clock jump ${name} neither mutes nor hurries her: with none waiting`, async () => {
+      const got = []
+      const rel = createChatOutbox({ send: (text) => got.push(text) })
+      rel.push(line('a'), 1000)
+      await run(5000)
+      vi.setSystemTime(Date.now() + jump)
+      rel.push(line('b'), 1000)
+      expect(rel.deadline() - Date.now()).toBe(1000)
+      await run(999)
+      expect(got).toEqual(['a'])
+      await run(1)
+      expect(got).toEqual(['a', 'b'])
+      rel.push(line('c'), 4000)
+      await run(1000)
+      rel.release()
+      expect(got).toEqual(['a', 'b', 'c'])
+    })
+  }
+
+  it('an urgent line goes ahead of unsent parts, and they follow it', async () => {
+    box.push(line('a1', 'a2', 'a3'))
+    await run(300)
+    box.push(line('u1', 'u2'), 0, { urgent: true })
+    expect(sent).toEqual([['a1', 0], ['u1', 300]])
+    // A second one does not cut into the first.
+    box.push(line('v'), 0, { urgent: true })
+    await run(5000)
+    expect(sent.slice(2)).toEqual([['u2', 850], ['v', 1400], ['a2', 1950], ['a3', 2500]])
+  })
+
+  it('an urgent line with a wait of its own does not hold up what is due before it', async () => {
+    box.push(line('a1', 'a2', 'a3', 'a4'))
+    box.push(line('u'), 1000, { urgent: true })
+    await run(5000)
+    expect(sent).toEqual([['a1', 0], ['a2', 550], ['u', 1100], ['a3', 1650], ['a4', 2200]])
+  })
+
+  it('independent lines keep their own times', async () => {
+    box.push(line('a1', 'a2', 'a3'), 0, { independent: true })
+    await run(300)
+    box.push(line('b1', 'b2'), 0, { independent: true, urgent: true })
+    await run(5000)
+    expect(sent).toEqual([['a1', 0], ['b1', 300], ['a2', 550], ['b2', 850], ['a3', 1100]])
+  })
+
+  it('says once how the line was sent', async () => {
+    const shown = []
+    const onShown = (s) => shown.push(s)
+    box.push(line('a1', 'a2'), 2000, { onShown })
+    await run(5000)
+    box.push(line('b1', 'b2'), 4000, { onShown })
+    await run(1000)
+    box.release('player_line')
+    await run(5000)
+    box.push(line('c'), 4000, { onShown })
+    busy = true
+    await run(5000)
+    box.push(line('d'), 0, { onShown })
+    box.push([], 0, { onShown })
+    expect(shown).toEqual([
+      { waitMs: 2000, released: null },
+      { waitMs: 1000, released: 'player_line' },
+      { waitMs: BUSY_CHECK_MS, released: 'action' },
+      { waitMs: 0, released: null },
+      { waitMs: 0, released: null },
+    ])
   })
 
   it('goes on after a send that throws', async () => {

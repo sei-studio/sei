@@ -265,8 +265,9 @@
  *   repeatedAskTurn). Default: unknown (the reply stays owed).
  * @property {() => string | null} [pressing]
  *   261227: why the moment is pressing for her or the player although no
- *   action of hers runs (Minecraft: a hostile mob within 16 blocks of either,
- *   low health of either, a follow), or null. Her lines then skip their typing
+ *   action of hers runs, one of BUSY_REASONS (typingPolicy.js), or null.
+ *   Minecraft: a hostile mob within 16 blocks and 6 up or down of either, low
+ *   health of either, a follow target still set. Her lines then skip their typing
  *   wait (typingPolicy.js). Asked for each line and every 250 ms while one
  *   waits, so keep it cheap. Default: null (only actions, hits and alerts
  *   count).
