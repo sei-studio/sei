@@ -35,4 +35,4 @@ export interface KtaneState {
 export const KTANE_ERR_SHARING = 'KTANE_SCREEN_SHARED';
 
 /** Why a session ended (analytics shape only). */
-export type KtaneEndReason = 'user_end' | 'idle' | 'app_quit' | 'account_switch' | 'replaced' | 'persona_flagged';
+export type KtaneEndReason = 'user_end' | 'idle' | 'app_quit' | 'account_switch' | 'replaced' | 'persona_flagged' | 'character_deleted';

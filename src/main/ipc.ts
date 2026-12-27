@@ -1145,6 +1145,8 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     if (deps.supervisor.isActive(id)) {
       throw new Error('Cannot delete the currently summoned character. Stop first.');
     }
+    // 261227: her bomb session (KTANE) goes with her.
+    await (await import('./ktane/ktaneService')).endKtaneSession(id, 'character_deleted');
     if (char.is_default) {
       // Defaults are bundled (D-22) and never actually leave the disk —
       // 260703 procgen: Home visibility for defaults is OPT-IN via

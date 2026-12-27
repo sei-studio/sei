@@ -164,9 +164,10 @@ export function ktaneTurnNote(characterId: string, peers?: readonly string[]): s
   return expert ? ktaneBystanderNote(expert.name) : '';
 }
 
-/** A bomb session is on for this companion or for someone on the call with her. */
+/** A bomb is running (not over and waiting for the next) with this companion or with someone on the call with her. */
 export function isBombOnCall(characterId: string, peers?: readonly string[]): boolean {
-  return sessions.has(characterId) || expertAmong(peers) !== undefined;
+  const s = sessions.get(characterId) ?? expertAmong(peers);
+  return s !== undefined && s.sheet.ended === null;
 }
 
 export function ktaneToolFor(characterId: string): LlmToolDef | null {
@@ -348,6 +349,7 @@ export function newKtaneBomb(characterId: string): KtaneState | null {
     noteBombStarted(s);
   }
   s.lastActivityAt = Date.now();
+  armIdle(s);
   push(s);
   return stateOf(s);
 }
@@ -395,7 +397,8 @@ export function endKtaneSession(characterId: string, reason: KtaneEndReason): Pr
   void import('../playerEndNextStep')
     .then((m) => m.reportNextStepNotRun({ characterId, surface: 'ktane', outcome: 'not_covered', endReason: reason, durationMs }, capture))
     .catch(() => {});
-  if (!s.turns) return Promise.resolve();
+  // A deleted character has no thread to write to.
+  if (!s.turns || reason === 'character_deleted') return Promise.resolve();
   return trackScopedWrite(writePlayRow(characterId, durationMs));
 }
 

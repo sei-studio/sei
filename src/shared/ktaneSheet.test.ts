@@ -74,6 +74,23 @@ describe('applyBombNotes', () => {
     expect(serial('...')).toBeNull();
   });
 
+  it('a zero written as the word is one character', () => {
+    for (const said of ['A L 5 oh F 2', 'AL5-Oh-F2', 'a l 5 zero f 2']) {
+      expect(applyBombNotes(emptySheet(), { serial: said }).sheet.serial, said).toBe('AL50F2');
+    }
+    expect(applyBombNotes(emptySheet(), { serial: 'HA5HF2' }).sheet.serial).toBe('HA5HF2');
+  });
+
+  it('"new" sent again with the serial already written down does not wipe the bomb', () => {
+    const one = applyBombNotes(emptySheet(), { bomb: 'defused' }).sheet;
+    let s = applyBombNotes(one, { bomb: 'new', serial: 'KX7ZQ2' }).sheet;
+    s = applyBombNotes(s, { batteries: 3 }).sheet;
+    expect(applyBombNotes(s, { bomb: 'new', serial: 'KX7ZQ2', ports: [] })).toMatchObject({
+      outcome: null,
+      sheet: { bomb: 2, serial: 'KX7ZQ2', batteries: 3, ports: [] },
+    });
+  });
+
   it('an empty list means "none", which differs from not asked', () => {
     const r = applyBombNotes(emptySheet(), { indicators: [], ports: [] });
     expect(r.sheet.indicators).toEqual([]);

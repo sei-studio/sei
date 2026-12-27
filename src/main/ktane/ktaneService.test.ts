@@ -376,6 +376,46 @@ describe('after the call hangs up (261227)', () => {
   });
 });
 
+describe('small lifecycle gaps (261227, second review)', () => {
+  it('"New bomb" gives the full window again', async () => {
+    vi.useFakeTimers();
+    await startKtaneSession('sui');
+    vi.advanceTimersByTime(KTANE_IDLE_MS - 1_000);
+    newKtaneBomb('sui');
+    vi.advanceTimersByTime(KTANE_IDLE_MS - 1);
+    expect(isKtaneActive('sui')).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(isKtaneActive('sui')).toBe(false);
+  });
+
+  it('between two bombs she may start a topic again; on a running one she may not', async () => {
+    await startKtaneSession('sui');
+    expect(isBombOnCall('sui')).toBe(true);
+    applyKtaneNotes('sui', { serial: 'AB3CD4' });
+    applyKtaneNotes('sui', { bomb: 'defused' });
+    expect(isBombOnCall('sui')).toBe(false);
+    expect(isBombOnCall('marv', ['Sui'])).toBe(false);
+    applyKtaneNotes('sui', { serial: 'KX7ZQ2' });
+    expect(isBombOnCall('sui')).toBe(true);
+    expect(isBombOnCall('marv', ['Sui'])).toBe(true);
+  });
+
+  it('a deleted character: the session ends, and no play row is written to a thread that goes away', async () => {
+    await startKtaneSession('sui');
+    noteKtaneTurn('sui', { voice: false, firstLineMs: 2000, thinking: true });
+    await endKtaneSession('sui', 'character_deleted');
+    await flush();
+    expect(isKtaneActive('sui')).toBe(false);
+    expect(events('ktane_session_ended')[0]).toMatchObject({ reason: 'character_deleted', turns: 1 });
+    expect(h.rows).toHaveLength(0);
+    const { readFile } = await import('node:fs/promises');
+    const src = await readFile(new URL('../ipc.ts', import.meta.url), 'utf8');
+    const del = src.slice(src.indexOf('IpcChannel.chars.delete,'), src.indexOf('IpcChannel.chars.restoreDefault,'));
+    expect(del.indexOf("endKtaneSession(id, 'character_deleted')")).toBeGreaterThan(0);
+    expect(del.indexOf("endKtaneSession(id, 'character_deleted')")).toBeLessThan(del.indexOf('await deleteCharacter(id)'));
+  });
+});
+
 describe('a group call (261227)', () => {
   it('a companion on the call with the expert is told who has the manual; nobody else is', async () => {
     await startKtaneSession('sui'); // getCharacter names everyone Sui here

@@ -168,11 +168,12 @@ function cleanIndicators(v: unknown): KtaneIndicator[] | null {
 
 /**
  * Letters and digits only. The letter O is read as a zero: the unmodified game
- * never puts an O in a serial number, and a zero is often said as "oh".
+ * never puts an O in a serial number, and a zero is often said as "oh" (which
+ * can also arrive as the word).
  */
 function cleanSerial(v: unknown): string | null {
   if (typeof v !== 'string') return null;
-  return v.toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').slice(0, 12) || null;
+  return v.toUpperCase().replace(/\b(OH|ZERO)\b/g, '0').replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').slice(0, 12) || null;
 }
 
 function cleanPorts(v: unknown): string[] | null {
@@ -232,7 +233,9 @@ export function applyBombNotes(prev: KtaneSheet, input: BombNotesInput, bombAgeM
   const serial = cleanSerial(input.serial);
   const justStarted = prev.autoStarted === true && bombAgeMs < BOMB_MIN_MS;
   if (bomb === 'new') {
-    const late = justStarted && (!serial || serial === prev.serial);
+    // The serial number she already wrote down is this bomb, said again.
+    const same = prev.ended === null && serial !== null && serial === prev.serial;
+    const late = same || (justStarted && !serial);
     if (!late && nextBomb(prev) !== prev) {
       // A fresh bomb: everything about the old one is gone.
       outcome = 'new';
