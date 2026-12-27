@@ -325,7 +325,7 @@ function inlineLabelAt(label: string, value: string, ownLine: ReadonlySet<string
 /**
  * "Minecraft, Stardew Valley or Don't Starve Together" for the prompt's
  * {games}. 261113: only games the catalog lists as available, so a bot game
- * that is still a coming-soon tile (Terraria) is not offered as a plan's game.
+ * that is not out yet (Terraria) is not offered as a plan's game.
  */
 function gameList(): string {
   const names = GAME_IDS.filter((id) => GAME_CATALOG.find((g) => g.id === id)?.available !== false).map(gameDisplayName);

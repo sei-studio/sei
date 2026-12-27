@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { GAME_CATALOG, renderGamesDirective } from './games';
+import { GAME_CATALOG, isGameHidden, renderGamesDirective } from './games';
 
 describe('game catalog', () => {
   it('names every playable game and marks who opens it', () => {
@@ -19,7 +19,7 @@ describe('game catalog', () => {
 
   it('names coming-soon games but marks them unavailable', () => {
     const text = renderGamesDirective();
-    const soon = GAME_CATALOG.filter((x) => !x.available);
+    const soon = GAME_CATALOG.filter((x) => !x.available && !isGameHidden(x));
     expect(soon.length).toBeGreaterThan(0);
     for (const g of soon) expect(text).toContain(g.name);
     expect(text).toMatch(/Not out yet/);
@@ -44,7 +44,6 @@ describe('game catalog', () => {
     // call. If this grows, it is because someone started describing games.
     const text = renderGamesDirective();
     expect(text.split('\n')).toHaveLength(5);
-    // 420 (261113): room for Terraria in the coming-soon line.
-    expect(text.length).toBeLessThan(420);
+    expect(text.length).toBeLessThan(400);
   });
 });

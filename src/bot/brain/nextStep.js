@@ -85,6 +85,13 @@ const PLAN_GAME_ALIASES = Object.freeze({
   terraria: ['terraria', 'tmodloader'],
 })
 
+/**
+ * Bot games nobody is told of yet (isGameHidden in src/shared/games.ts; a test
+ * checks this list against it). An answer that names one is read like the name
+ * of any game Sei does not have.
+ */
+const HIDDEN_PLAN_GAMES = new Set(['terraria'])
+
 /** Lowercase words, apostrophes dropped ("Don't" -> "dont"), no leading "the". */
 function gameWords(s) {
   return s
@@ -112,7 +119,7 @@ export function parsePlanGameField(raw) {
   // A trailing aside does not change the game: "Minecraft (the lighthouse)".
   const words = gameWords(v.replace(/\s*\([^)]*\)\s*$/, ''))
   for (const [id, aliases] of Object.entries(PLAN_GAME_ALIASES)) {
-    if (aliases.includes(words)) return /** @type {any} */ (id)
+    if (aliases.includes(words)) return HIDDEN_PLAN_GAMES.has(id) ? null : /** @type {any} */ (id)
   }
   return null
 }

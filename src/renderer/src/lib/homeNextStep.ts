@@ -48,7 +48,7 @@ function isAvailable(game: GameId): boolean {
 
 /** What the card's button opens for this step. */
 export function nextStepTarget(step: HomeNextStep): NextStepTarget {
-  // 261227: a plan can name a bot game that is still a coming-soon tile (Terraria);
+  // 261227: a plan can name a bot game that is not out yet (Terraria);
   // that one opens the picker, never a launch panel.
   if (step.surface === 'game' && isBotGame(step.game) && isAvailable(step.game)) return { kind: 'game', game: step.game };
   if (step.surface === 'backseat') {

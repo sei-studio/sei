@@ -9,7 +9,7 @@
  */
 
 import { isGameId, type GameId } from './gameIpc';
-import { GAME_CATALOG } from './games';
+import { GAME_CATALOG, isGameHidden } from './games';
 
 /** Where a plan was made. Same values as playerEndNextStep's NextStepSurface. */
 export type HomeNextStepSurface = 'game' | 'call' | 'backseat' | 'chat';
@@ -58,13 +58,14 @@ function squash(s: string): string {
  * "Don't Starve Together") as its id, or null when it names none of them.
  * Used for the game a plan's memory line names and for the player-end
  * check's `game:` answer, so a value with extra words around one game name
- * ("Minecraft.") still reads; one naming two games reads as none.
+ * ("Minecraft.") still reads; one naming two games reads as none. A hidden
+ * game (isGameHidden) reads as none too: no plan of the player's is for it.
  */
 export function gameIdFromName(name: string | null | undefined): GameId | null {
   const n = squash(String(name ?? ''));
   if (!n) return null;
-  if (isGameId(n)) return n;
-  const games = GAME_CATALOG.filter((g) => isGameId(g.id));
+  const games = GAME_CATALOG.filter((g) => isGameId(g.id) && !isGameHidden(g));
+  if (isGameId(n)) return games.some((g) => g.id === n) ? n : null;
   const exact = games.find((g) => squash(g.name) === n);
   if (exact && isGameId(exact.id)) return exact.id;
   const hits = games.filter((g) => n.includes(squash(g.name)) || n.includes(g.id));

@@ -6,8 +6,8 @@
  *   - the setup modal body    -> TerrariaSetupBody (the four setup steps)
  *   - the summon flow         -> setup gate, then the default world gate
  *
- * Terraria is `available: false` in the shared catalog, so the picker shows
- * a coming-soon tile and nothing here is reachable from it yet.
+ * Terraria is hidden in the shared catalog (isGameHidden), so the picker has
+ * no tile for it and nothing here is reachable from it yet.
  */
 import { getGameSurface, registerGameSurface } from '../../lib/gameSurfaces';
 import { registerSummonFlow, makeDefaultSummonFlow } from '../../lib/summonFlow';

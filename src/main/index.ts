@@ -219,7 +219,7 @@ registerGameModule(dontstarveModule);
 // after the live checklist).
 registerGameModule(createStardewGameModule({ logger }));
 // Terraria (261113): sideloaded tModLoader mod + Steam launch + hello watcher.
-// GAME_CATALOG keeps the tile unlit until the live checklist passes.
+// GAME_CATALOG keeps the game hidden until the live checklist passes.
 registerGameModule(createTerrariaGameModule({ logger }));
 let watchersRunning = false;
 let supervisor: ReturnType<typeof createBotSupervisor> | null = null;
