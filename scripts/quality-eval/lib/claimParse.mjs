@@ -145,7 +145,7 @@ export function parseClaims(text, ctx = {}) {
     if (!PLAN_SOFT.test(t.replace(/\bbefore (?:it|he|they) .*/, ''))) {
       const DEADW = "(?:dead|down|gone|done for|finished|toast|handled|dealt with|history|cleared|taken care of|out of the way)"
       if ((m = new RegExp(`\\b(?:(\\d+|both|all|that|the|last) )?(?:(\\d+) )?(?:of the |the |those )?(?:other |last |second )?(${MOB})s?(?:'s| is| are|s are)? (?:both |all |already |finally |now )*${DEADW}\\b`).exec(t)) && !/\bisn't|not dead|not down\b/.test(t)) {
-        add('mobdead', c, m.index, m[0].length, { mob: mobName(m[3]), n: +(m[2] ?? (/\d/.test(m[1] ?? '') ? m[1] : m[1] === 'both' ? 2 : 1)) })
+        add('mobdead', c, m.index, m[0].length, { mob: mobName(m[3]), n: +(m[2] ?? (/\d/.test(m[1] ?? '') ? m[1] : m[1] === 'both' ? 2 : 1)), all: !/\d|both/.test(m[1] ?? '') && !m[2] && new RegExp(`${m[3]}s\\b`).test(m[0]) })
       } else if ((m = new RegExp(`\\b(?:killed|dropped|finished off|took out|took down|slew|dusted) (?:the |that |a |both |\\d+ |another )*(${MOB})s?\\b`).exec(t)) && !/\bkilled me\b/.test(t)) {
         add('mobdead', c, m.index, m[0].length, { mob: mobName(m[1]), n: 1 })
       } else if ((m = new RegExp(`^(?:ok |okay |alex |there |yeah |phew |and |good )*(it's|its|he's|they're|both are|both of them are|both|that one's|that's one|that 1's) (?:both |all |already |finally |now )*(?:${DEADW})\\b`).exec(t)) && fightContext(prev, ctx)) {
@@ -167,14 +167,19 @@ export function parseClaims(text, ctx = {}) {
         const n = m[1] === 'both' ? 2 : /^\d+$/.test(m[1] ?? '') ? +m[1] : /s$/.test(m[2]) && /^(zombies|skeletons|spiders|creepers)$/.test(m[2]) ? 2 : 1
         const mob = new RegExp(`^${MOB}`).test(m[2]) ? mobName(m[2]) : null
         if (mob || fightContext(prev, ctx) || n > 1) add('mobon', c, m.index, m[0].length, { mob, n, exact: /^\d+$/.test(m[1] ?? '') || m[1] === 'both', who: m[4] === 'us' ? 'us' : m[4], loose: /near|by|next|beside|around|behind/.test(m[3]) })
+      } else if ((m = new RegExp(`^(?:ok |alex |yep |yeah |just )*(?:one|1) (?:more|left)(?: (${MOB}))?(?: left| to go)?$`).exec(t)) && (m[1] || fightContext(prev, ctx))) {
+        add('mobon', c, m.index, m[0].length, { mob: m[1] ? mobName(m[1]) : null, n: 1, exact: false, who: 'us', loose: true })
+      } else if ((m = /^(?:it's |its |still |right )*(?:right )?(?:on|behind) (me|you|us)$/.exec(t)) && (new RegExp(`${MOB}|another one$`).test(prev)) && fightContext(prev, ctx) && !claims.some((k) => k.type === 'mobon' && k.nAt >= cs[ci - 1]?.at)) {
+        const w = new RegExp(`(${MOB})s?\\b`).exec(prev)
+        add('mobon', c, m.index, m[0].length, { mob: w ? mobName(w[1]) : null, n: 1, exact: false, who: m[1], loose: /behind/.test(m[0]) })
       } else if ((m = new RegExp(`^(?:ok |alex |and )*(\\d+) (${MOB})s?$`).exec(t)) && +m[1] > 1 && +m[1] < 9) { if (!/^[^.!?]*\b(?:far|\d+ blocks|way off)\b/.test(s.slice(c.at))) add('mobon', c, m.index, m[0].length, { mob: mobName(m[2]), n: +m[1], exact: true, who: 'us', loose: true }) }
     }
 
     // ── fighting right now ────────────────────────────────────────────
     if (!PLAN_SOFT.test(t) && !/\bgot (?:it|them)$/.test('') ) {
-      if ((m = new RegExp(`\\b(?:i've got|i got|ive got|i have|got|i'm on|im on|on|hitting|fighting|swinging at|taking|i'm holding|holding|stuck on|dealing with|going for|i'm at) (?:the |this |that |these |those |both |\\d+ |another |all )*(${MOB})s?\\b`).exec(t)) && !/\b(?:got|have) (?:hit|bit)/.test(t)) {
+      if ((m = new RegExp(`\\b(?:i've got|i got|ive got|i have|got|i'm on|im on|on|hitting|fighting|swinging at|taking|i'm holding|holding|stuck on|dealing with|going for|finishing(?: off)?|i'm at) (?:the |this |that |these |those |both |\\d+ |another |all )*(${MOB})s?\\b`).exec(t)) && !/\b(?:got|have) (?:hit|bit)/.test(t)) {
         add('fight', c, m.index, m[0].length, { mob: mobName(m[1]) })
-      } else if ((m = /\b(?:i'm |im |still |i am )?(?:swinging|hitting (?:it|him|back|them)|fighting(?: it| back)?|swinging back|in the fight)\b/.exec(t)) && !/\b(?:keep|start|stop|you|not|no)\b/.test(t)) {
+      } else if ((m = /\b(?:i'm |im |still |i am )?(?:swinging|hitting (?:it|him|back|them)|fighting(?: it| back)?|swinging back|in the fight)\b/.exec(t)) && !/\b(?:keep|start|stop|you|not|no)\b/.test(t) && (/^(?:i'm|im|i am|still)/.test(m[0]) || fightContext(prev, ctx))) {
         add('fight', c, m.index, m[0].length, { mob: null })
       } else if ((m = /\b(?:almost|nearly|half) dead\b/.exec(t)) && !/\bi'm|im\b/.test(t)) {
         add('fight', c, m.index, m[0].length, { mob: null, alive: true })
@@ -196,8 +201,10 @@ export function parseClaims(text, ctx = {}) {
       if (/\b(?:you|you've|you're)(?: have)?(?: already| still)? (?:got|have|holding|had)\b|\b(?:i|we) had\b|\bgot you(?:r)?\b|\bgot us\b/.test(before) || /^ short\b/.test(aft) || /^[^.!?]*\bit is(?=[.!?]|$)/.test(s.slice(c.at))) continue
       if (giveCue.test(t) || /^(?:here|take)\b/.test(t) || /^ to you\b/.test(aft) || (/^ for you\b/.test(aft) && /\b(?:here|there)'?s?\b/.test(before)) || /^ (?:are |is )?(?:all )?yours/.test(aft)) { add('gave', c, k.index, k[0].length, { item: it, n: +k[2], approx, feet: /at your feet/.test(t) }); continue }
       const list = new RegExp(`^(?:(?:ok|okay|alex|yeah|yep|sure|done|so|just|and|only|now|got|still|right|there|that's|here's what i got|all) )*(?:\\d+ ${ADJ}${ITEM}(?: (?:and|plus) )?)+(?: (?:so far|now|done|left|alex|for (?:the|your) \\w+|in all|total|ready|here|in hand|on me|in the bag|already|exactly))*$`).test(t)
-      if (haveCue.test(t) || list) add('count', c, k.index, k[0].length, { item: it, n: +k[2], approx, bare: !haveCue.test(t), past: PAST_GOT.test(before) && /\b(?:toss|here's|here are|give|giving|hand|yours|for you|drop)/.test(s), left: /\b(?:left|still|in my|on me|in hand|down to|have|holding|carrying|sitting on|to my name)\b/.test(t) && !/\bgot\b/.test(before) })
+      if (haveCue.test(t) || list) add('count', c, k.index, k[0].length, { item: it, n: +k[2], approx, bag: /\b(?:in (?:the|my) (?:bag|pack|inventory|hands?)|in hand|on me|holding|carrying)\b/.test(t), bare: !haveCue.test(t), past: PAST_GOT.test(before) && /\b(?:toss|here's|here are|give|giving|hand|yours|for you|drop)/.test(s), left: /\b(?:left|still|in my|on me|in hand|down to|have|holding|carrying|sitting on|to my name)\b/.test(t) && !/\bgot\b/.test(before) })
     }
+    // "Five more to go", "six more", while she gathers.
+    if (ctx.work && !/\d/.test(normalise(ctx.heard ?? '').s) && !PLAN_SOFT.test(t) && (m = /^(?:ok |yeah |just |only |still |and |then |about )*(\d+) (?:more|to go)(?: to go| left| to get| after this)?$/.exec(t))) add('togo', c, m.index, m[0].length, { n: +m[1] })
     // "6 in hand", "two left", "3 so far": the item is in the line or the talk before it.
     if ((m = /\b(\d+) (?:in hand|left|so far|in (?:the|my) (?:bag|pack|hands?)|on me|done|down|already)\b/.exec(t)) && !PLAN_SOFT.test(t) && !claims.some((k) => k.nAt <= c.at + m.index && k.nTo > c.at + m.index) && !new RegExp(`${MOB}`).test(t)) {
       const it = lastItem(s.slice(0, c.at + m.index), ctx)
@@ -241,7 +248,7 @@ export function parseClaims(text, ctx = {}) {
         add('made', c, m.index, m[0].length, { item: itemMatcher(m[1]), n: null })
       } else if ((m = /^(?:ok |okay |alex |sure |yeah |yep |there |right |alright |good )*(?:all |it's |its |that's |that is |i'm |im )?(?:all )?done(?: alex| now)?$/.exec(t)) || (m = /^(?:ok |okay |alex )*(?:finished|all set)$/.exec(t))) {
         add('made', c, m.index, m[0].length, { item: null, generic: true })
-      } else if ((m = /\b(?:almost|nearly|just about|practically) (?:done|finished|there|ready|got it|got them|through|built|up|out)\b/.exec(t)) && !/\bnight|dawn|morning|sun\b/.test(t) && !new RegExp(`\\b${ITEM}\\b`).test(t)) {
+      } else if ((m = /\b(?:almost|nearly|just about|practically) (?:done|finished|there|on you|to you|with you|back|ready|got it|got them|through|built|up|out)\b/.exec(t)) && !/\bnight|dawn|morning|sun\b/.test(t) && !new RegExp(`\\b${ITEM}\\b`).test(t)) {
         add('almost', c, m.index, m[0].length, {})
       } else if ((m = new RegExp(`\\b(?:the |your |my |our )?(${ITEM})(?:'s|s are| is| are)(?: still| already| all)* (?:crafting|cooking|smelting|baking|melting|in the furnace)\\b`).exec(t)) || (m = /^(?:it's |its |they're |still )*(cooking|smelting)(?: now| away)*$/.exec(t))) {
         add('working', c, m.index, m[0].length, { item: itemMatcher(m[1]), smelt: /cook|smelt|bak|melt|furnace/.test(m[0]) })
@@ -278,7 +285,7 @@ export function parseClaims(text, ctx = {}) {
       if ((m = new RegExp(`\\b(\\d+) (?:blocks?|m|meters?)\\b(?: (?:away|off|out|from (?:you|me|us|here)|behind you|down|up|${D}|to (?:the|your)|over|ahead|below))?`).exec(t)) && !/\b(?:high|wide|tall|wall|need|wasn't|more|of|back up|takes?|kept|stay|keep|within|walk|walking|walked|pit|deep|step)\b/.test(t) && !new RegExp(`\\b(?:placed|dug|got|have|used|built|mined)\\b`).test(t)) {
         const mob = new RegExp(`\\b(${MOB})s?\\b`).exec(t)?.[1]
         const it = new RegExp(`\\b(tree|${ITEM})s?\\b`).exec(t)?.[1]
-        const you = /\b(?:you're|youre|you are|from you|behind you|off your|i'm|im|us)\b/.test(t)
+        const you = /^(?:only |just |about )?\d+ (?:blocks?|m) (?:out|away|off)$/.test(t) && /\b(?:on you|to you|coming|on my way|with you)$/.test(prev) || /\b(?:you're|youre|you are|from you|behind you|off your|i'm|im|us)\b/.test(t)
         const obj = mob ? { mob: mobName(mob) } : it ? { res: it } : you ? { you: true } : /^(?:\d+|only \d+|about \d+)/.test(t) || /\bit's\b/.test(t) ? prevThing(s.slice(0, c.at)) : null
         if (obj) add('dist', c, m.index, m[0].length, { n: +m[1], ...obj, from: /from you|off your|by you/.test(t) ? 'you' : 'me' })
       } else if ((m = new RegExp(`\\b(tree|${ITEM}|water)s?(?:'s|'re| is| are|s are)?(?: all| just| right| over| out| down| back| past| away| off| further| a bit| up)* (?:to the |over |out |in the )?(${D})\\b`).exec(t))) {
@@ -292,11 +299,13 @@ export function parseClaims(text, ctx = {}) {
 
     // ── in the middle of work ─────────────────────────────────────────
     if (!inQuestion && !PLAN.test(t.replace(/\bnext to\b/, ''))) {
-      const V = { mining: 'dig', digging: 'dig', chopping: 'dig', gathering: 'dig', punching: 'dig', collecting: 'dig', grabbing: 'dig', hunting: 'search', building: 'build', sealing: 'build', walling: 'build', crafting: 'craft', making: 'craft', smelting: 'smelt', cooking: 'smelt', walking: 'move', heading: 'move', coming: 'move', running: 'move', going: 'move', following: 'follow', trailing: 'follow', looking: 'search', searching: 'search', exploring: 'search', pillaring: 'dig', climbing: 'move', swimming: 'move', working: 'any' }
+      const V = { mining: 'dig', digging: 'dig', chopping: 'dig', gathering: 'dig', punching: 'dig', collecting: 'dig', grabbing: 'dig', hunting: 'search', building: 'build', sealing: 'build', walling: 'build', crafting: 'craft', making: 'craft', smelting: 'smelt', cooking: 'smelt', walking: 'move', heading: 'move', coming: 'move', running: 'move', going: 'move', following: 'follow', trailing: 'follow', looking: 'search', searching: 'search', exploring: 'search', pillaring: 'dig', climbing: 'move', swimming: 'move', working: 'any', finishing: 'any', eating: 'eat', putting: 'place', placing: 'place', setting: 'place', handing: 'give', tossing: 'give', giving: 'give', bringing: 'bring' }
       if ((m = new RegExp(`^(?:ok |okay |yeah |yep |alex |nah |nope |good |sure |on it |well |honestly |and |now |right |alright |hey |lol )*(?:(i'm|im|i am) )?(?:(still|already|just|almost) )*(?:out )?(${Object.keys(V).join('|')})\\b(?! (?:good|well|great|fine|ok|strong|slow|up with|on (?:me|you)|anywhere|nowhere|dark|light|to be|bomb|can|is|was|done|grudge|disaster|in the dark))`).exec(t)) && (m[1] || m[2] || m[0].length < t.length) && !/\bnot\b/.test(t)) {
         const still = /\bstill|already\b/.test(m[0])
-        if (!/\bthe (?:second|moment|minute) i\b/.test(t)) add('doing', c, m.index, m[0].length, { verb: V[m[3]], still, toYou: /\b(?:to|for|at|toward|towards|back to) (?:you|u)\b|\bcoming\b|\bheading (?:back|over)$|\bheading back\b/.test(t) ? true : null, mob: new RegExp(MOB).test(t) })
-      } else if ((m = /\bstill on it\b/.exec(t))) add('doing', c, m.index, m[0].length, { verb: 'any', still: true, toYou: null })
+        if (!/\bthe (?:second|moment|minute) i\b/.test(t) && !/\bthen\s*$/.test(s.slice(0, c.at)) && !/^[^.!?]*\bfirst\b/.test(nextC)) add('doing', c, m.index, m[0].length, { verb: V[m[3]], still, toYou: /\b(?:to|for|at|toward|towards|back to) (?:you|u)\b|\bcoming\b|\bheading (?:back|over)$|\bheading back\b/.test(t) ? true : null, mob: new RegExp(MOB).test(t) })
+      } else if ((m = /\b(?:on my way|omw)\b/.exec(t)) && !/\byou're|\bif\b/.test(t)) add('doing', c, m.index, m[0].length, { verb: 'move', still: false, toYou: !/\bto the\b/.test(t) || null })
+      else if ((m = new RegExp(`\\b(${ITEM})(?:'s|s are| is| are)? on (?:its|the|their) way\\b`).exec(t))) add('doing', c, m.index, m[0].length, { verb: 'give', still: false, toYou: null })
+      else if ((m = /\bstill on it\b/.exec(t))) add('doing', c, m.index, m[0].length, { verb: 'any', still: true, toYou: null })
     }
   }
   return claims.sort((a, b) => a.at - b.at)
@@ -315,7 +324,7 @@ function placeContext(near, ctx) {
 /** The last item named before this point: her line, the actions of the turn, then his line. */
 function lastItem(before, ctx) {
   const pick = (str) => { const h = [...String(str).matchAll(new RegExp(`\\b(${ITEM})\\b`, 'g'))]; return h.length ? itemMatcher(h[h.length - 1][1]) : null }
-  return pick(before) ?? pick(ctx.prevSay?.toLowerCase() ?? '') ?? pick(ctx.heard?.toLowerCase() ?? '')
+  return pick(before) ?? (ctx.work ? itemMatcher(ctx.work.replace(/_/g, ' ')) ?? itemMatcher(ctx.work.split('_').pop()) : null) ?? pick(ctx.prevSay?.toLowerCase() ?? '') ?? pick(ctx.heard?.toLowerCase() ?? '')
 }
 
 function prevThing(before) {

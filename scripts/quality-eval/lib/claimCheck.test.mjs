@@ -120,6 +120,24 @@ describe('truth at decision and when shown', () => {
   })
 })
 
+describe('work she speaks of', () => {
+  const placed = [{ t: 2100, kind: 'action_call', name: 'placeBlock', args: { block: 'furnace' } }, { t: 3000, kind: 'action_result', action: 'placeBlock', result: 'placed furnace on stone' }]
+  const inv = 'furnace\u00d71'
+  it('"putting it down now", shown after it is down, is late news and not false', () => {
+    const line = (shown) => check({ steps: [{ ask: 1000, text: 'putting it down now', shown, state: { inv } }], then: [[1900, { inv }], [3200, {}], [9000, {}]], events: placed.map((e) => ({ ...e })) })[0]
+    expect(line(2500)).toMatchObject({ whenShown: 'true', late: false })
+    expect(line(8000)).toMatchObject({ whenShown: 'true', late: true, kind: null })
+  })
+  const gather = [{ t: 200, kind: 'action_call', name: 'gather', args: { name: 'oak_log', count: 8 } }, { t: 5000, kind: 'action_result', action: 'gather', result: 'gathered 8/8 oak_log' }]
+  const doing = 'gather(oak_log) started=1.0s ago \u2014 picked up 3 of the 8 oak_log asked for so far, 5 to go'
+  it('"still chopping" and "5 more to go" are false once the gather is over', () => {
+    const go = (text) => check({ steps: [{ ask: 1000, text, shown: 8000, state: { doing } }], then: [[1900, { doing }], [7000, {}], [9000, {}]], events: gather.map((e) => ({ ...e })) })[0]
+    expect(go('still chopping')).toMatchObject({ atDecision: 'true', whenShown: 'false', kind: 'delay' })
+    expect(go('five more to go')).toMatchObject({ atDecision: 'true', whenShown: 'false', kind: 'delay' })
+  })
+  it('a step for later is not work now', () => expect(types("one more log, then i'm coming to you")).not.toContain('doing'))
+})
+
 describe('numbers', () => {
   const S = Array.from({ length: 30 }, (_, i) => [i % 3 === 0 ? 3 : 0, 10])
   it('ranges are over sessions, so clumped errors give a wider one', () => {

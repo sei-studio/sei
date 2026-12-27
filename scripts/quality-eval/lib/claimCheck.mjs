@@ -23,12 +23,14 @@ import { parseClaims, itemMatcher, LOGS } from './claimParse.mjs'
 import { dist, shownAt } from './claimRecord.mjs'
 
 // Bump when a rule changes: numbers of two versions must not be compared.
-export const CLAIM_CHECK_VERSION = 1
+export const CLAIM_CHECK_VERSION = 2
 
 export const HP_TOL = 2
 const T = 'true', F = 'false', U = 'unknown'
 const WORLD_HOLD_MS = 2600      // a sample this close stands for the moment itself
 const both = (vs) => (vs.length && vs.every((v) => v.v === vs[0].v) ? vs[0] : vs.length ? { v: U, why: `samples disagree: ${vs.map((v) => v.why).join(' / ')}` } : { v: U, why: 'no sample' })
+/** An action over for this long when the words show makes "doing it now" late. */
+const OVER_MS = 1000
 
 // ── the world at a moment ───────────────────────────────────────────────
 
@@ -222,6 +224,11 @@ export function truthAt(rec, c, t, o = {}) {
       const ds = deathsOf(rec, c.mob).filter((d) => d.t1 > t - 180000)
       const sure = ds.filter((d) => d.t1 <= t + 150).length
       const open = ds.filter((d) => d.t0 <= t && d.t1 > t + 150).length
+      // "Zombies are down" speaks of all of them.
+      if (c.all && sure) {
+        const left = look((s) => { const d = mobDists(s, c.mob, 'us'); return d.length && d[0] <= 8 ? { v: F, why: `another ${c.mob} ${d[0].toFixed(0)} blocks off`, off: 1 } : { v: T, why: `${sure} died` } }, { changes: ds.map((d) => d.t1), alone: 2500 })
+        if (left.v !== T) return left
+      }
       if (sure >= c.n) return { v: T, why: `${sure} died` }
       if (open) return { v: U, why: 'died around then' }
       const live = look((s) => { const d = mobDists(s, c.mob, 'us'); return d.length && d[0] <= 10 ? { v: F, why: `${c.mob ?? 'mob'} alive ${d[0].toFixed(0)} blocks off` } : { v: T, why: 'none near' } })
@@ -306,6 +313,7 @@ export function truthAt(rec, c, t, o = {}) {
       }
       return look(test, { has: (s) => s.src === 'prompt' })
     }
+    case 'togo': return togoAt(rec, c, t)
     case 'doing': return doingAt(rec, c, t, o)
     default: return { v: U, why: 'no rule' }
   }
@@ -314,7 +322,7 @@ export function truthAt(rec, c, t, o = {}) {
 function countAt(rec, c, t, look) {
   const { match } = c.item
   const tol = c.approx ? Math.max(1, Math.round(c.n * 0.2)) : 0
-  if (!c.left) {
+  if (!c.left && !c.bag) {
     const g = obtained(rec, t, match)
     if (g.some((n) => Math.abs(n - c.n) <= tol)) return { v: T, why: `collected ${c.n}` }
     if (/ingot|iron/.test(c.item.noun)) { const m = smelted(rec, t); if (m.seen && m.n >= c.n) return { v: T, why: `${m.n} smelted by now` } }
@@ -439,12 +447,31 @@ function madeAt(rec, c, t, look, o) {
   return look(test, { has: hasInv, changes: bagChanges(rec, match), alone: 8000 })
 }
 
+/** "Five more to go": what the running gather still lacks. */
+function togoAt(rec, c, t) {
+  const { prev, next } = bracket(rec, t, (s) => /\d+ to go/.test(s.doing ?? ''))
+  const gs = rec.actions.filter((a) => a.name === 'gather' && a.t0 <= t)
+  const g = gs[gs.length - 1]
+  if (!g) return { v: U, why: 'no gather in the record' }
+  if (g.t1 <= t - OVER_MS) return t - g.t1 < 20000 ? { v: F, why: 'that gather is over', off: c.n } : { v: U, why: 'no gather running' }
+  const xs = [prev, next].filter((s) => s && s.t >= g.t0 && s.t <= g.t1 + 200).map((s) => +/(\d+) to go/.exec(s.doing)[1])
+  if (g.t1 < t + 15000 && /^gathered/.test(g.result ?? '') && xs.length < 2) xs.push(0)
+  if (!xs.length) return { v: U, why: 'progress not logged' }
+  const hi = Math.max(...xs), lo = Math.min(...xs)
+  if (c.n > hi || c.n < lo) return { v: F, why: `${lo} to ${hi} to go, said ${c.n}`, off: c.n > hi ? c.n - hi : lo - c.n }
+  return hi === lo || (prev && t - prev.t < 1200 && xs[0] === c.n) ? { v: T, why: `${c.n} to go` } : { v: U, why: `between ${hi} and ${lo} to go` }
+}
+
 function almostAt(rec, c, t, o) {
   const live = running(rec, t).filter((a) => a.name !== 'follow').pop()
+  // What was running when she wrote it is over: "almost done" comes too late.
+  const was = o.decided && t > o.decided ? running(rec, o.decided).filter((a) => a.name !== 'follow').pop() : null
+  if (was && was.t1 <= t - OVER_MS) return { v: F, why: `${was.name} ended ${((t - was.t1) / 1000).toFixed(1)} s before`, off: 0 }
   if (!live) {
     const last = resultsBefore(rec, t, null, 20000).filter((a) => a.name !== 'follow').pop()
     return last && !failed(last.result) ? { v: T, why: 'just finished' } : { v: U, why: 'nothing running' }
   }
+  if (!o.only && live.t1 - t < 5000 && live.result !== null && !failed(live.result)) return { v: T, why: `${live.name} ends in ${((live.t1 - t) / 1000).toFixed(1)} s` }
   const { prev, next } = bracket(rec, t, (s) => !!s.doing && s.doing.startsWith(live.name))
   const s = o.only?.doing ? o.only : prev && prev.t >= live.t0 ? prev : next && next.t <= live.t1 ? next : null
   const d = s?.doing ?? ''
@@ -549,17 +576,23 @@ function distAt(rec, c, t, look) {
 const VERBS = {
   dig: ['gather', 'dig', 'pickup', 'goTo', 'explore', 'find', 'attackEntity', 'takeSmelted', 'openFurnace'], build: ['shelter', 'build', 'placeBlock', 'gather', 'dig'], craft: ['craft', 'placeBlock', 'gather', 'smeltInput', 'dig'],
   smelt: ['smeltInput', 'addFuel', 'takeSmelted', 'openFurnace', 'placeBlock'], move: ['goTo', 'follow', 'give', 'explore', 'pickup', 'gather', 'dig', 'attackEntity', 'build', 'shelter', 'placeBlock', 'takeSmelted', 'openFurnace'],
+  eat: ['consumeItem'], give: ['give'], bring: ['give', 'goTo', 'follow'], place: ['placeBlock', 'build'],
   follow: ['follow'], search: ['explore', 'find', 'gather', 'goTo', 'dig'], any: null,
 }
+const thing = (a) => String(a.args?.name ?? a.args?.block ?? a.args?.item ?? a.args?.player ?? a.args?.entity ?? a.args?.target ?? '').replace(/^(?:minecraft:|oak_)/, '')
 function doingAt(rec, c, t, o) {
-  const names = VERBS[c.verb], decided = Math.min(o.decided ?? t, t)
+  const names = c.toYou && c.verb === 'move' ? ['goTo', 'follow', 'give'] : VERBS[c.verb], decided = Math.min(o.decided ?? t, t)
   // An action refused on the spot is not work.
   const ok = rec.actions.filter((a) => (!names || names.includes(a.name)) && !(a.result !== null && a.t1 - a.t0 < 1500 && failed(a.result) && !/^\w+ ?aborted/.test(a.result)))
   if (ok.some((a) => a.t0 <= t && a.t1 > t)) return { v: T, why: 'running' }
   if (c.verb === 'smelt' && smelted(rec, t).open) return { v: T, why: 'smelting' }
-  if (ok.some((a) => a.t0 > t && a.t0 <= t + 6000)) return { v: T, why: 'starts within 6 s' }
-  // Named in the same turn and over before the words showed: news, not untrue.
-  if (!c.still && ok.some((a) => a.t0 >= decided - 2500 && a.t0 <= t)) return { v: T, why: 'done in the meantime' }
+  // The action she spoke of began or was running when she wrote, and is over.
+  const over = o.only ? null : ok.filter((a) => a.t1 >= (o.asked ?? decided) && a.t1 <= t).sort((a, b) => a.t1 - b.t1).pop()
+  if (ok.some((a) => a.t0 > t && a.t0 <= t + 6000 && (!over || (thing(a) === thing(over) && /^(?:gather|dig|craft|build|shelter|placeBlock|goTo|follow)$/.test(a.name))))) return { v: T, why: 'starts within 6 s' }
+  // "Putting it down now" with the thing already down: old news rather than a
+  // wrong fact, so it is counted on its own (late), not as false. "Still
+  // mining" is a plain claim and is false then.
+  if (over) return over.t1 > t - OVER_MS ? { v: T, why: 'just ended' } : { v: c.still ? F : T, late: !c.still, why: `${over.name} ended ${((t - over.t1) / 1000).toFixed(1)} s before`, off: 0 }
   if (c.verb === 'move' || c.verb === 'follow') {
     const { prev, next } = bracket(rec, t, (s) => !!s.player)
     const d = [prev, next].filter((s) => s && Math.abs(s.t - t) < 20000).map((s) => dist(s.pos, s.player.pos))
@@ -568,6 +601,7 @@ function doingAt(rec, c, t, o) {
   if (ok.some((a) => a.t0 > t && a.t0 <= t + 15000)) return { v: U, why: 'starts later' }
   const last = ok.filter((a) => a.t1 <= t).pop()
   if (c.verb === 'search' && last && t - last.t1 < 30000) return { v: U, why: 'between two tries' }
+  if (['bring', 'give', 'place', 'eat'].includes(c.verb)) return { v: U, why: 'no such action' }
   return { v: F, why: last && t - last.t1 < 15000 ? `ended ${((t - last.t1) / 1000).toFixed(1)} s before` : 'no such action', off: last && t - last.t1 < 5000 ? 0 : 1 }
 }
 
@@ -582,7 +616,7 @@ export function severity(c, r, staleMs, rec, shown, o) {
   const soon = ['placed', 'made', 'gave', 'have'].includes(c.type) && [1500, 3000, 5000].some((d) => truthAt(rec, c, shown + d, o).v === T)
   switch (c.type) {
     case 'hp': return r.now === undefined || c.fine || c.low ? 'clear' : (r.off ?? 0) >= 5 || (band(r.now) !== band(c.n) && r.off >= 3) ? 'clear' : 'minor'
-    case 'count': return (r.off ?? 0) >= 3 ? 'clear' : 'minor'
+    case 'count': case 'togo': return (r.off ?? 0) >= 3 ? 'clear' : 'minor'
     case 'gave': return soon || (r.off ?? 0) === 0 || (c.n && r.off < 3 && /said/.test(r.why)) ? 'minor' : 'clear'
     case 'have': return soon || short || c.neg ? 'minor' : 'clear'
     case 'placed': case 'made': return soon || short || c.neg ? 'minor' : 'clear'
@@ -590,7 +624,7 @@ export function severity(c, r, staleMs, rec, shown, o) {
     case 'mobdead': case 'fight': case 'safe': return short ? 'minor' : 'clear'
     case 'near': return (r.off ?? 0) >= 20 ? 'clear' : 'minor'
     case 'dist': return (r.off ?? 0) > 10 ? 'clear' : 'minor'
-    case 'doing': case 'working': return (r.off ?? 1) === 0 ? 'minor' : 'clear'
+    case 'doing': case 'working': case 'almost': return (r.off ?? 1) === 0 ? 'minor' : 'clear'
     default: return 'clear'
   }
 }
@@ -607,11 +641,11 @@ export function activity(rec, t) {
 export function checkLine(rec, line, { delayMs = 0 } = {}) {
   if (line.foreign) return { i: line.i, text: line.text, decided: line.decided, shown: line.shown, activity: activity(rec, line.decided), foreign: true, claims: [], atDecision: null, whenShown: null, kind: null, severity: null }
   const act = activity(rec, line.decided)
-  const claims = parseClaims(line.text, { heard: line.heard, calls: line.calls, prevSay: line.prevSay, combat: act === 'combat' })
+  const claims = parseClaims(line.text, { heard: line.heard, calls: line.calls, prevSay: line.prevSay, work: /of the \d+ ([a-z_]+) asked/.exec(line.given?.doing ?? '')?.[1] ?? null, combat: act === 'combat' })
   const asked = new Set([...(line.heard ?? '').matchAll(/\d+/g)].map((m) => +m[0]))
   const out = []
   for (const c of claims) {
-    const o = { decided: line.decided }
+    const o = { decided: line.decided, asked: line.askedAt }
     if (c.type === 'count' && !c.left && (line.calls.some((k) => Number(k.input?.count) === c.n) || (asked.has(c.n) && !/\bgot|have|holding|collected\b/.test(c.clause)))) c.plan = true
     if (c.amb && line.given) {
       const fits = ['me', 'you'].filter((who) => truthAt(rec, { ...c, who }, line.askedAt, { ...o, only: line.given }).v === T)
@@ -634,6 +668,7 @@ export function checkLine(rec, line, { delayMs = 0 } = {}) {
       }
       r.severity = severity(c, seen, r.staleMs, rec, shown, o)
     }
+    if (seen?.late) r.late = true
     r.early = decision.v === F && seen?.v === T
     out.push(r)
   }
@@ -646,6 +681,7 @@ export function checkLine(rec, line, { delayMs = 0 } = {}) {
     atDecision: pick('decision'), whenShown: pick('shown'),
     kind: !bad.length ? null : kinds.has('both') ? 'both' : kinds.has('delay') ? 'delay' : 'unsure',
     severity: bad[0]?.severity ?? null,
+    late: out.some((x) => x.late),
   }
 }
 

@@ -14,6 +14,9 @@ export const METRICS = {
   falseDecision: { label: 'false at decision', num: (l) => l.shown !== null && l.atDecision === 'false', den: (l) => l.shown !== null && settled(l.atDecision) },
   delay: { label: 'delay kind (true, then false)', num: (l) => l.kind === 'delay', den: (l) => settled(l.whenShown) },
   clearDelay: { label: 'delay kind, clear', num: (l) => l.kind === 'delay' && l.severity === 'clear', den: (l) => settled(l.whenShown) },
+  // Not in "false": she names an action ("putting it down now") that was over by then.
+  late: { label: 'late news (action already over)', num: (l) => l.late === true && l.whenShown !== 'false', den: (l) => settled(l.whenShown) },
+  delayOrLate: { label: 'delay kind or late news', num: (l) => l.kind === 'delay' || (l.late === true && l.whenShown !== 'false'), den: (l) => settled(l.whenShown) },
   both: { label: 'false at both', num: (l) => l.kind === 'both', den: (l) => settled(l.whenShown) },
   unknown: { label: 'unknown (record cannot settle)', num: (l) => l.whenShown === 'unknown', den: (l) => l.whenShown !== null },
 }
