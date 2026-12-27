@@ -245,10 +245,7 @@ export function noteKtaneTurn(
   const s = sessions.get(characterId);
   if (!s) return;
   s.turns += 1;
-  if (t.voice) {
-    s.voiceTurns += 1;
-    s.hungUp = false;
-  }
+  if (t.voice) s.voiceTurns += 1;
   if (t.thinking) s.thinkingTurns += 1;
   s.lastActivityAt = Date.now();
   armIdle(s);
@@ -266,11 +263,16 @@ export function noteKtaneTurn(
   }
 }
 
-/** The call with this companion ended (ipc.ts, voice:call-state). */
-export function noteKtaneCallEnded(characterId: string): void {
+/**
+ * A call with this companion opened or ended (ipc.ts, voice:call-state). The
+ * only thing that moves the shorter idle window: a turn does not say that a
+ * call is open, because one she was still thinking about finishes after the
+ * player has hung up.
+ */
+export function noteKtaneCallState(characterId: string, open: boolean): void {
   const s = sessions.get(characterId);
   if (!s) return;
-  s.hungUp = true;
+  s.hungUp = !open;
   armIdle(s);
 }
 

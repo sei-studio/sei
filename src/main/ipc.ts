@@ -2662,7 +2662,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const { applyCallReport } = await import('./voice/callState');
     const fx = applyCallReport(args);
     if (fx.voiceCall !== null) deps.supervisor.setVoiceCall(args.characterId, fx.voiceCall);
-    if (fx.voiceCall === false) (await import('./ktane/ktaneService')).noteKtaneCallEnded(args.characterId);
+    if (fx.voiceCall !== null) (await import('./ktane/ktaneService')).noteKtaneCallState(args.characterId, fx.voiceCall);
     if (fx.endedMs !== null) {
       deps.notifyCallEnded?.(
         args.characterId,

@@ -53,7 +53,7 @@ import {
   ktaneToolFor,
   ktaneTurnNote,
   newKtaneBomb,
-  noteKtaneCallEnded,
+  noteKtaneCallState,
   noteKtaneTurn,
   startKtaneSession,
 } from './ktaneService';
@@ -318,22 +318,36 @@ describe('after the call hangs up (261227)', () => {
     vi.useFakeTimers();
     await startKtaneSession('sui');
     noteKtaneTurn('sui', { voice: true, firstLineMs: 2000, thinking: true });
-    noteKtaneCallEnded('sui');
+    noteKtaneCallState('sui', false);
     vi.advanceTimersByTime(KTANE_HANGUP_IDLE_MS - 1);
     expect(isKtaneActive('sui')).toBe(true);
     // Typed chat afterwards does not bring the long window back; a new call does.
     noteKtaneTurn('sui', { voice: false, firstLineMs: 2000, thinking: true });
     vi.advanceTimersByTime(KTANE_HANGUP_IDLE_MS - 1);
-    noteKtaneTurn('sui', { voice: true, firstLineMs: 2000, thinking: true });
+    // From the moment it opens, before anyone has said anything on it.
+    noteKtaneCallState('sui', true);
     vi.advanceTimersByTime(KTANE_IDLE_MS - 1);
     expect(isKtaneActive('sui')).toBe(true);
-    noteKtaneCallEnded('sui');
+    noteKtaneCallState('sui', false);
     vi.advanceTimersByTime(KTANE_HANGUP_IDLE_MS);
     expect(isKtaneActive('sui')).toBe(false);
   });
 
+  it('a reply she was still thinking about at the hang-up does not bring the long window back', async () => {
+    vi.useFakeTimers();
+    await startKtaneSession('sui', { onCall: true });
+    noteKtaneTurn('sui', { voice: true, firstLineMs: 2000, thinking: true });
+    noteKtaneCallState('sui', false);
+    vi.advanceTimersByTime(20_000);
+    noteKtaneTurn('sui', { voice: true, firstLineMs: 21_000, thinking: true });
+    vi.advanceTimersByTime(KTANE_HANGUP_IDLE_MS - 1);
+    expect(isKtaneActive('sui')).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(isKtaneActive('sui')).toBe(false);
+  });
+
   it('a hang-up without a session does nothing', () => {
-    expect(() => noteKtaneCallEnded('sui')).not.toThrow();
+    expect(() => noteKtaneCallState('sui', false)).not.toThrow();
   });
 });
 
