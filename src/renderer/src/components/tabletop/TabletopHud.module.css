@@ -78,6 +78,11 @@
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 8px rgba(0, 0, 0, 0.55);
 }
 
+/* The launch hint sits over the grid lines there: full ink. */
+.openSea .launchHint {
+  color: var(--scene-ink);
+}
+
 .stage {
   position: relative;
   flex: 1;
@@ -317,6 +322,11 @@
 /* A label that starts at its anchor (beside a harbor slot), vertically centred. */
 .sceneLabelStart {
   transform: translate(0, -50%);
+  /* A long ship name reaches the light wooden pier in a small panel: tight
+     spacing and a solid shadow keep it readable there. */
+  letter-spacing: 0.03em;
+  color: var(--scene-ink);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95), 0 0 5px rgba(0, 0, 0, 0.8);
 }
 
 .hudTopLeft {
@@ -383,6 +393,9 @@
 /* ── Top-right action cluster (placement: rotate / random / start) ─────── */
 .hudTopRight {
   position: absolute;
+  /* Over the canvas: the open sea positions it (openSea.ts), and a positioned
+     canvas paints over a sibling without a z-index. */
+  z-index: 2;
   top: var(--space-sm);
   right: var(--space-sm);
   display: flex;
