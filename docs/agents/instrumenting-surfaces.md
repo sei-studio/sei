@@ -87,6 +87,37 @@ closed session itself ends as `bot_session_ended` reason `world_closed` with
 `LAN_NOT_OPEN` ends are unchanged. Tests set `worldWaitMs: 0` for the old
 immediate refusal.
 
+**Minecraft skins made per launch (261227).** `skin_generation`
+(`skinGeneration.ts`) is sent once per image REQUEST that went out. A launch
+that needed no skin, was refused, or had nothing to send (signed out, no
+portrait, not the owner) sends nothing. Props: `character_id`, `trigger`
+(`launch` / `button`), `image_made` (the proxy answered with an image, used or
+not: count this for paid skins), `outcome` (`generated`, `failed`,
+`insufficient_credits`, `daily_limit`, or `superseded` = the player changed
+the skin meanwhile and the image was dropped), `gen_ms`, `game_client`. An
+image lost on the way back to the app reads `failed` with `image_made: false`.
+
+- **Skins per launch attempt** = `skin_generation` with `trigger = 'launch'`
+  and `image_made`, over the player's own Minecraft launches. Those are
+  `character_summoned` + `summon_failed` (without `summon_phase =
+  'mid_session'`) + `world_wait_ended` with `trigger = 'summon'` and
+  `outcome = 'cancelled'`, minus every not-cancelled `world_wait_ended` with
+  `trigger = 'world_closed'` (automatic rejoins, which fire the first two
+  again). Not in it: an app quit while the setup window or the wait is open.
+- **Skins nobody used** = the same events with no Minecraft
+  `character_summoned` for that `character_id` within the hour.
+- **Was the skin there at the join** = `character_summoned.skin_at_join`
+  (Minecraft only): `final`, `making`, `simple` (painted placeholder, nothing
+  running) or `none`. A painted skin whose image could not be used reads
+  `final` later: its marker is cleared so it is not sent again.
+- **What became of `making`** = that run's `game_client`: `waiting` = the
+  game's skin request was held and got the result (with `outcome: generated`
+  her real skin came seconds after she did); `gave_up` = the hold ran out and
+  she wears the painted skin until Minecraft restarts; `none` = the game had no
+  request open when the run ended. That is NOT "no skin": the game asked a
+  moment after the run ended and got the finished skin, or it never asks (the
+  world's host has no skin mod), or it left while waiting.
+
 Two more on a Minecraft `world_wait_ended` (T813, `worldWaitCauseProps` in
 `src/main/launcherSeen.ts`), for the players who never open a world:
 - `launcher_seen`: launchers running at some point of the wait, as ids from

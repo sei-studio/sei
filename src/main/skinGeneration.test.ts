@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   session: { access_token: 'jwt-1', user: { id: 'user-1' } } as null | { access_token: string; user: { id: string } },
   /** What img2skin's panel branch says about the atlas. */
   panelValid: true,
+  events: [] as Array<{ name: string; props: unknown }>,
   img2skinCalls: [] as Array<{ branch: string; variant: string; mockAtlas: string | null }>,
 }));
 
@@ -35,6 +36,16 @@ vi.mock('./characterStore', () => ({
   saveCharacter: vi.fn(async (c: Character) => {
     h.chars.set(c.id, structuredClone(c));
   }),
+  patchCharacter: vi.fn(async (id: string, update: (c: Character) => Character) => {
+    const c = h.chars.get(id);
+    if (!c) return null;
+    const next = structuredClone(update(structuredClone(c)));
+    h.chars.set(id, next);
+    return structuredClone(next);
+  }),
+}));
+vi.mock('./lazyAnalytics', () => ({
+  loadAnalytics: async () => ({ capture: (name: string, props: unknown) => h.events.push({ name, props }) }),
 }));
 vi.mock('./cloud/syncQueue', () => ({ enqueueUpsert: vi.fn(async () => {}) }));
 vi.mock('./auth/supabaseClient', () => ({
@@ -51,11 +62,16 @@ vi.mock('img2skin/src/pipeline.js', () => ({
   ),
 }));
 
+import { applyPng, removePng } from './skinStore';
 import {
   ensureMinecraftSkin,
   generateSkinForCharacter,
   paintFallbackSkin,
   skinVariantOf,
+  skinProgress,
+  runningSkin,
+  skinAtJoin,
+  noteSkinClient,
   _resetSkinGenerationForTests,
 } from './skinGeneration';
 
@@ -161,6 +177,7 @@ beforeEach(async () => {
   h.session = { access_token: 'jwt-1', user: { id: 'user-1' } };
   h.panelValid = true;
   h.img2skinCalls = [];
+  h.events = [];
   calls = [];
   skinAnswer = () => okPanel();
   _resetSkinGenerationForTests();
@@ -181,7 +198,7 @@ afterEach(async () => {
   await rm(h.root, { recursive: true, force: true }).catch(() => {});
 });
 
-describe('ensureMinecraftSkin (launch panel / launch)', () => {
+describe('ensureMinecraftSkin (Minecraft launch)', () => {
   it('does nothing for a character without the pending marker', async () => {
     h.chars.set(ID, mkChar({ metadata: {} }));
     const res = await ensureMinecraftSkin(ID);
@@ -206,7 +223,7 @@ describe('ensureMinecraftSkin (launch panel / launch)', () => {
     expect(bytes.equals(png(2))).toBe(true);
   });
 
-  it('charges once per character: a second open (or launch) makes no call', async () => {
+  it('charges once per character: a second launch makes no call', async () => {
     h.chars.set(ID, mkChar());
     await ensureMinecraftSkin(ID);
     const again = await ensureMinecraftSkin(ID);
@@ -214,7 +231,7 @@ describe('ensureMinecraftSkin (launch panel / launch)', () => {
     expect(skinCalls()).toHaveLength(1);
   });
 
-  it('a panel open and a launch at the same time share one call', async () => {
+  it('the Launch press and the summon behind it share one call', async () => {
     h.chars.set(ID, mkChar());
     const [a, b] = await Promise.all([ensureMinecraftSkin(ID), ensureMinecraftSkin(ID)]);
     expect(a.outcome).toBe('generated');
@@ -343,6 +360,185 @@ describe('generateSkinForCharacter (the profile button)', () => {
     await generateSkinForCharacter(ID);
     expect((await ensureMinecraftSkin(ID)).outcome).toBe('skipped');
     expect(skinCalls()).toHaveLength(1);
+  });
+});
+
+describe('what a launch, a join and an open panel see (261227)', () => {
+  const ID2 = '660e8400-e29b-41d4-a716-446655440000';
+  /** Hold every skin answer until released, one release per call. */
+  function gate(): { release: (r?: Response) => void } {
+    const waiting: Array<(r: Response) => void> = [];
+    skinAnswer = () => new Promise<Response>((r) => waiting.push(r)) as unknown as Response;
+    return { release: (r) => waiting.shift()!(r ?? okPanel()) };
+  }
+
+  it('asking for progress (an open panel) never makes a call', async () => {
+    h.chars.set(ID, mkChar());
+    for (let i = 0; i < 3; i++) expect((await skinProgress(ID)).outcome).toBe('skipped');
+    expect(calls).toHaveLength(0);
+    expect(stored().metadata.skin_pending).toBe(true);
+    expect(skinAtJoin(stored())).toBe('simple');
+    expect(h.events).toHaveLength(0);
+  });
+
+  it('a join right behind the launch sees the run at once; progress reports its result', async () => {
+    h.chars.set(ID, mkChar());
+    const g = gate();
+    const launch = ensureMinecraftSkin(ID);
+    // No await in between: the game can ask in the same tick.
+    expect(runningSkin(ID)).not.toBeNull();
+    expect(skinAtJoin(stored())).toBe('making');
+    const seen = skinProgress(ID);
+    await vi.waitFor(() => expect(skinCalls()).toHaveLength(1));
+    g.release();
+    expect((await seen).outcome).toBe('generated');
+    expect((await launch).outcome).toBe('generated');
+    expect(runningSkin(ID)).toBeNull();
+    expect(skinAtJoin(mkChar())).toBe('final'); // even from the launch's old snapshot
+  });
+
+  it('a failure stays readable for a panel opened later, and is not retried by a second launch', async () => {
+    h.chars.set(ID, mkChar());
+    skinAnswer = () => new Response('{}', { status: 502 });
+    await ensureMinecraftSkin(ID);
+    expect((await ensureMinecraftSkin(ID)).outcome).toBe('skipped');
+    expect((await skinProgress(ID)).outcome).toBe('failed');
+    expect(skinAtJoin(stored())).toBe('simple');
+    expect(skinCalls()).toHaveLength(1);
+  });
+
+  it('two companions launched together: one call each, neither waits for the other', async () => {
+    await writeFile(path.join(h.root, 'portraits', `${ID2}.png`), png(5));
+    h.chars.set(ID, mkChar());
+    h.chars.set(ID2, mkChar({ id: ID2, name: 'Rin' }));
+    const g = gate();
+    // The second launch comes while the first is running, not in the same tick:
+    // vitest hands one of two simultaneous importers of a mocked module the
+    // real one.
+    const first = ensureMinecraftSkin(ID);
+    await vi.waitFor(() => expect(skinCalls()).toHaveLength(1));
+    const all = [first, ensureMinecraftSkin(ID2), ensureMinecraftSkin(ID), ensureMinecraftSkin(ID2)];
+    await vi.waitFor(() => expect(skinCalls()).toHaveLength(2));
+    g.release();
+    g.release(new Response('{}', { status: 502 }));
+    expect((await Promise.all(all)).map((r) => r.outcome)).toEqual(['generated', 'failed', 'generated', 'failed']);
+    expect(skinCalls()).toHaveLength(2);
+  });
+
+  it('the button pressed during a launch joins its run; pressed during a launch with nothing to do, it still generates', async () => {
+    h.chars.set(ID, mkChar());
+    const g = gate();
+    const launch = ensureMinecraftSkin(ID);
+    const press = generateSkinForCharacter(ID);
+    await vi.waitFor(() => expect(skinCalls()).toHaveLength(1));
+    g.release();
+    expect((await press).outcome).toBe('generated');
+    await launch;
+    expect(skinCalls()).toHaveLength(1);
+
+    skinAnswer = () => okPanel();
+    void ensureMinecraftSkin(ID); // skin already made: checks and skips
+    expect((await generateSkinForCharacter(ID)).outcome).toBe('generated');
+    expect(skinCalls()).toHaveLength(2);
+  });
+
+  it('skin_generation: one event per run, with its trigger and whether the game was waiting', async () => {
+    h.chars.set(ID, mkChar());
+    const g = gate();
+    const launch = ensureMinecraftSkin(ID);
+    await vi.waitFor(() => expect(skinCalls()).toHaveLength(1));
+    noteSkinClient(ID, 'waiting');
+    g.release();
+    await launch;
+    await ensureMinecraftSkin(ID); // skipped: no event
+    skinAnswer = () => new Response('{}', { status: 402 });
+    await generateSkinForCharacter(ID);
+    await vi.waitFor(() => expect(h.events).toHaveLength(2));
+    expect(h.events).toEqual([
+      { name: 'skin_generation', props: { character_id: ID, trigger: 'launch', outcome: 'generated', image_made: true, gen_ms: expect.any(Number), game_client: 'waiting' } },
+      { name: 'skin_generation', props: { character_id: ID, trigger: 'button', outcome: 'insufficient_credits', image_made: false, gen_ms: expect.any(Number), game_client: 'none' } },
+    ]);
+  });
+});
+
+describe('review fixes (261228)', () => {
+  /** Hold the skin answer until released. */
+  function hold(): () => void {
+    let go!: (r: Response) => void;
+    skinAnswer = () => new Promise<Response>((r) => (go = r)) as unknown as Response;
+    return () => go(okPanel());
+  }
+  const skinFile = (): Promise<Buffer> => readFile(path.join(h.root, 'skins', `${ID}.png`));
+
+  it('a skin the player uploads while a launch makes one stays, and the image is reported as not used', async () => {
+    h.chars.set(ID, mkChar());
+    const release = hold();
+    const launch = ensureMinecraftSkin(ID);
+    await vi.waitFor(() => expect(skinCalls()).toHaveLength(1));
+    await applyPng({ personaId: ID, pngBytes: png(77), source: 'upload' });
+    const mine = stored().skin.png_sha256;
+    // Her own skin is ready: the game must not be held for one that will be dropped.
+    expect(runningSkin(ID, stored())).toBeNull();
+    expect(runningSkin(ID, mkChar())).not.toBeNull();
+    release();
+    expect((await launch).outcome).toBe('skipped');
+    expect(stored().skin.png_sha256).toBe(mine);
+    expect((await skinFile()).equals(png(77))).toBe(true);
+    expect(confirmCalls().map((c) => c.body)).toEqual([{ charge_id: CHARGE_ID, used: false }]);
+    await vi.waitFor(() => expect(h.events).toHaveLength(1));
+    expect(h.events[0].props).toMatchObject({ trigger: 'launch', outcome: 'superseded', image_made: true });
+  });
+
+  it('a skin the player removes meanwhile stays removed', async () => {
+    h.chars.set(ID, mkChar());
+    const release = hold();
+    const launch = ensureMinecraftSkin(ID);
+    await vi.waitFor(() => expect(skinCalls()).toHaveLength(1));
+    await removePng(ID);
+    release();
+    await launch;
+    expect(stored().skin.source).toBe('none');
+    await expect(skinFile()).rejects.toThrow();
+  });
+
+  it('the profile button still replaces a skin the player uploaded', async () => {
+    h.chars.set(ID, mkChar({ metadata: {} }));
+    expect((await generateSkinForCharacter(ID)).outcome).toBe('generated');
+    expect((await skinFile()).equals(png(2))).toBe(true);
+  });
+
+  it('a launch while signed out or without a portrait does not use up the one automatic try, and sends no event', async () => {
+    h.chars.set(ID, mkChar());
+    h.session = null;
+    expect((await ensureMinecraftSkin(ID)).outcome).toBe('not_signed_in');
+    h.session = { access_token: 'jwt-1', user: { id: 'user-1' } };
+    const portrait = path.join(h.root, 'portraits', `${ID}.png`);
+    await rm(portrait);
+    expect((await ensureMinecraftSkin(ID)).outcome).toBe('no_portrait');
+    await writeFile(portrait, png(5));
+    expect((await ensureMinecraftSkin(ID)).outcome).toBe('generated');
+    await vi.waitFor(() => expect(h.events.length).toBeGreaterThan(0));
+    expect(h.events.map((e) => (e.props as { outcome: string }).outcome)).toEqual(['generated']);
+  });
+
+  it('a parked launch that would be refused makes no call and leaves the try for a later launch', async () => {
+    h.chars.set(ID, mkChar());
+    expect((await ensureMinecraftSkin(ID, async () => false)).outcome).toBe('skipped');
+    expect(
+      (await ensureMinecraftSkin(ID, async () => {
+        throw new Error('config unreadable');
+      })).outcome,
+    ).toBe('skipped');
+    expect(calls).toHaveLength(0);
+    expect((await ensureMinecraftSkin(ID, async () => true)).outcome).toBe('generated');
+    expect(skinCalls()).toHaveLength(1);
+  });
+
+  it('the launch check is not asked when there is nothing to make', async () => {
+    h.chars.set(ID, mkChar({ metadata: {} }));
+    const mayLaunch = vi.fn(async () => true);
+    await ensureMinecraftSkin(ID, mayLaunch);
+    expect(mayLaunch).not.toHaveBeenCalled();
   });
 });
 
