@@ -63,10 +63,8 @@ import {
   chatReplyRule,
   TEACHING_LEAD,
   SPOKEN_NOW,
-  FACTS_WIN,
   gameNoteRule,
   gameNames,
-  sidesText,
   unansweredNote,
   type BoardToolUse,
   type BoardTurnKind,
@@ -633,7 +631,6 @@ export function fourLineWords(
 ): string {
   const next = board.map((r) => r.slice());
   next[row][col] = color;
-  const rowName = (r: number): string => (r === ROWS - 1 ? 'the bottom row' : `row ${ROWS - r} from the bottom`);
   const dirs: Array<[number, number]> = [[0, 1], [1, 0], [1, 1], [1, -1]];
   for (const [dr, dc] of dirs) {
     const cells: Array<[number, number]> = [[row, col]];
@@ -715,44 +712,87 @@ export function reactionText(
   sides: Connect4Sides,
 ): string | null {
   const playerColor: CONNECT4Color = sides.ai === 'r' ? 'y' : 'r';
-  const theirs = winningColumns(board, playerColor);
-  const mine = winningColumns(board, sides.ai);
-  if (theirs.length === 0 && mine.length === 0) return null;
+  if (winningColumns(board, playerColor).length === 0 && winningColumns(board, sides.ai).length === 0) return null;
   const P = sides.player;
-  const cols = (cs: number[], color: CONNECT4Color): string =>
-    cs.map((c) => `column ${c + 1} (four ${fourLineWords(board, dropRow(board, c), c, color)})`).join(' or ');
-  const facts: string[] = [];
-  if (theirs.length) {
-    facts.push(
-      `- ${P} can win right now: one more of ${P}'s own pieces in ${cols(theirs, playerColor)} makes four. That is ${P}'s win ` +
-        'to take, not a line to block.',
-    );
-  }
-  if (mine.length) {
-    facts.push(
-      // Names on both sides (T573): with "you can only block one of them"
-      // Sui read her own double threat as the player's ("you've got three
-      // spots to win and i can only block one") one move before winning.
-      `- ${sides.me} can win next move: one more of ${sides.me}'s pieces in ${cols(mine, sides.ai)} makes four` +
-        (mine.length > 1 ? `; ${P} can only block one of them.` : `, unless ${P} blocks it now.`),
-    );
-  }
   return [
-    `Your piece is on the board and it is ${P}'s move. Checked facts about the board now, both sides by name ` +
-      `(${sidesText(sides)}; ${P} is ${colorName(playerColor)}, ${sides.me} is ${colorName(sides.ai)}):`,
-    ...facts,
+    `Your piece is on the board and it is ${P}'s move. What you see now:`,
+    `- ${standingText(board, playerColor, sides)}`,
     // T573: "otherwise you play to win" alone still had characters tell the
     // opponent where to win in games nobody was being taught ("oh no... you
     // can drop in column 2 and win"), and the facts' own words came out as
     // the line ("the app says you can win in column 6 now", skill runs).
-    'This is a moment you can say one short line about, in your own voice and your own words (never "the app" ' +
-      'or "the facts"). If they asked you to teach them, showing them the space that wins or the one they must ' +
-      'block is the most useful tip there is. Otherwise you are playing to win, and nobody playing to win tells ' +
-      'the other side where they can win or where to block: react the way you would (worry, bluff, gloat, needle ' +
-      'them) without naming a column, or stay quiet. Do not repeat ' +
+    'This is a moment you can say one short line about, in your own voice and your own words. If ' +
+      `${P} asked you to teach the game, showing ${P} the space that wins or the one to block is the most useful tip ` +
+      'there is. Otherwise you are playing to win, and nobody playing to win tells ' +
+      'the other side where they can win or where to block: react the way you would (worry, bluff, gloat, needle) ' +
+      'without naming a column, or stay quiet. Do not repeat ' +
       'what you said with your move. Everything you write now is said out loud exactly as written, so write only ' +
       'the words you say, or nothing at all.',
   ].join('\n');
+}
+
+/**
+ * Where the game stands, for the side to move, in one or two sentences (T829):
+ * who can make four with the next piece, which column stops it, and when
+ * nothing does. The spaces were in the note, what they add up to was not, and
+ * that is what she got wrong: "two threats at once, annoying but not winning
+ * yet" (it was won), "you have one move to stop me" (no move could), "block
+ * the one in column 2" with column 6 open as well.
+ * It looks one piece ahead for each side and says nothing about plans further
+ * out. The same on her turn and on the player's; the move stays her own.
+ */
+export function standingText(
+  board: ReadonlyArray<ReadonlyArray<CONNECT4Color | null>>,
+  toMove: CONNECT4Color,
+  sides: Connect4Sides,
+): string {
+  const other: CONNECT4Color = toMove === 'r' ? 'y' : 'r';
+  const P = sides.player;
+  const Cap = P.charAt(0).toUpperCase() + P.slice(1);
+  const her = toMove === sides.ai;
+  const four = (c: number, color: CONNECT4Color): string =>
+    `column ${c + 1} (four ${fourLineWords(board, dropRow(board, c), c, color)})`;
+  const mine = winningColumns(board, toMove);
+  const theirs = winningColumns(board, other);
+  const after = (c: number): (CONNECT4Color | null)[][] => {
+    const next = board.map((row) => row.slice());
+    next[dropRow(board, c)][c] = toMove;
+    return next;
+  };
+  if (mine.length) {
+    return (
+      `${her ? 'You can' : `${Cap} can`} win right now with the next piece, in ${mine.map((c) => four(c, toMove)).join(' or ')}.` +
+      (theirs.length ? ` If not, ${her ? `${P} can` : 'you can'} make four next, in ${theirs.map((c) => four(c, other)).join(' or ')}.` : '')
+    );
+  }
+  if (theirs.length > 1) {
+    return (
+      `${her ? `${Cap} wins` : 'You win'} on the next move whatever ${her ? 'you do' : `${P} does`}: ` +
+      `${theirs.map((c) => four(c, other)).join(' and ')} are both open, and one piece can block only one of them.`
+    );
+  }
+  if (theirs.length === 1) {
+    const c = theirs[0];
+    const then = winningColumns(after(c), other);
+    const threat = `${her ? `${Cap} makes` : 'You make'} four next in ${four(c, other)} unless ${her ? 'your' : `${P}'s`} piece goes into column ${c + 1} now.`;
+    return then.length
+      ? `${threat} And after that block ${her ? P : 'you'} can make four in column ${then[0] + 1}, so ${her ? `${P} wins` : 'you win'} either way.`
+      : `${threat} Only column ${c + 1} stops it.`;
+  }
+  const open = Array.from({ length: COLS }, (_, c) => c).filter((c) => dropRow(board, c) !== -1);
+  const losing = open.filter((c) => winningColumns(after(c), other).length > 0);
+  if (open.length && losing.length === open.length) {
+    return (
+      `Nobody can make four with the next piece, but every column still open lets ${her ? P : 'you'} make four right after it, ` +
+      `so ${her ? `${P} is winning` : 'you are winning'}.`
+    );
+  }
+  return (
+    'Nobody can make four with the next piece.' +
+    (losing.length
+      ? ` ${her ? 'If your piece' : `If ${P}'s piece`} goes into column ${losing.map((c) => c + 1).join(' or ')}, ${her ? `${P} makes` : 'you make'} four on top of it.`
+      : '')
+  );
 }
 
 async function dispatchChat(s: Session): Promise<void> {
@@ -991,6 +1031,11 @@ function requireActive(id: string): Session {
   return s;
 }
 
+/** A row the way a player counts it: from the bottom up. */
+function rowName(r: number): string {
+  return r === ROWS - 1 ? 'the bottom row' : `row ${ROWS - r} from the bottom`;
+}
+
 /** First empty row from the bottom in `column`, or -1 when full. */
 export function dropRow(board: ReadonlyArray<ReadonlyArray<CONNECT4Color | null>>, column: number): number {
   for (let r = ROWS - 1; r >= 0; r--) {
@@ -1031,195 +1076,122 @@ export interface Connect4Sides {
   me: string;
 }
 
-/** A side by name with its colour: "Ren (red)". */
-function sideName(color: CONNECT4Color, sides: Connect4Sides): string {
-  return `${color === sides.ai ? sides.me : sides.player} (${colorName(color)})`;
-}
-
 /**
- * Chat-reply turns: each side's lines of two or more, in words. With the
- * grid and the column stacks alone Haiku 5.5 misread lines whenever a
- * beginner asked what to watch for (4 of 4 characters, T567 probe: "red has
- * three across the bottom in columns 3 and 4"). Chat only: move turns read
- * the board themselves, so this never plays a move for it.
+ * One side's lines of two or more, longest first, in words. With the grid and
+ * the column stacks alone Haiku 5.5 misread lines whenever a beginner asked
+ * what to watch for (T567 probe: "red has three across the bottom in columns
+ * 3 and 4"). A line that cannot become four any more is listed only as the
+ * longest one, and the free ends are named: told a line of two had room, Adanna
+ * said "with room on both sides" with her own piece on one of them (T829).
  */
-export function linesText(
-  board: ReadonlyArray<ReadonlyArray<CONNECT4Color | null>>,
-  sides: Connect4Sides,
-  /** 'move': her own move turn, plain owner labels and no advice for the player. */
-  mode: 'chat' | 'move' = 'chat',
-): string {
+export function linesText(board: ReadonlyArray<ReadonlyArray<CONNECT4Color | null>>, color: CONNECT4Color): string {
   const dirs: Array<[number, number]> = [[0, 1], [-1, 0], [-1, 1], [1, 1]];
-  const parts: string[] = [];
-  for (const color of [sides.ai, sides.ai === 'r' ? 'y' : 'r'] as CONNECT4Color[]) {
-    const other: CONNECT4Color = color === 'r' ? 'y' : 'r';
-    const found: string[] = [];
-    for (const [dr, dc] of dirs) {
-      for (let r = 0; r < ROWS; r++) {
-        for (let c = 0; c < COLS; c++) {
-          if (board[r][c] !== color) continue;
-          // Only from the start of a run.
-          const pr = r - dr;
-          const pc = c - dc;
-          if (pr >= 0 && pr < ROWS && pc >= 0 && pc < COLS && board[pr][pc] === color) continue;
-          let n = 1;
-          while (board[r + dr * n]?.[c + dc * n] === color) n++;
-          if (n < 2) continue;
-          // Room: some four cells along this line hold the run and no
-          // piece of the other side.
-          let room = false;
-          for (let k = n - WIN; k <= 0 && !room; k++) {
-            room = Array.from({ length: WIN }, (_, i) => board[r + dr * (k + i)]?.[c + dc * (k + i)]).every(
-              (x) => x !== undefined && x !== other,
-            );
-          }
-          const row = (rr: number): string => (rr === ROWS - 1 ? 'the bottom row' : `row ${ROWS - rr} from the bottom`);
-          const endCol = c + dc * (n - 1) + 1;
-          found.push(
-            (dr === -1 && dc === 0
-              ? `${n} stacked in column ${c + 1}`
-              : dr === 0
-                ? `${n} across ${row(r)}, columns ${c + 1} to ${endCol}`
-                : `${n} on a diagonal going ${dr === -1 ? 'up' : 'down'} from column ${c + 1} to ${endCol}`) +
-              (n >= WIN ? '' : room ? ' (room to make four)' : ' (blocked, cannot become four)'),
+  const other: CONNECT4Color = color === 'r' ? 'y' : 'r';
+  const found: Array<{ n: number; text: string; room: boolean }> = [];
+  for (const [dr, dc] of dirs) {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        // Only from the start of a run.
+        if (board[r][c] !== color || board[r - dr]?.[c - dc] === color) continue;
+        let n = 1;
+        while (board[r + dr * n]?.[c + dc * n] === color) n++;
+        if (n < 2) continue;
+        // Room: some four cells along this line hold the run and no piece of
+        // the other side.
+        let room = false;
+        for (let k = n - WIN; k <= 0 && !room; k++) {
+          room = Array.from({ length: WIN }, (_, i) => board[r + dr * (k + i)]?.[c + dc * (k + i)]).every(
+            (x) => x !== undefined && x !== other,
           );
         }
+        const [er, ec] = [r + dr * (n - 1), c + dc * (n - 1)];
+        const where =
+          dr === -1 && dc === 0
+            ? `${n} stacked in column ${c + 1}`
+            : dr === 0
+              ? `${n} across ${rowName(r)}, columns ${c + 1} to ${ec + 1}`
+              : `${n} on a diagonal, from column ${c + 1} on ${rowName(r)} to column ${ec + 1} on ${rowName(er)}`;
+        const free = [[r - dr, c - dc], [er + dr, ec + dc]].filter(([rr, cc]) => board[rr]?.[cc] === null).map(([, cc]) => cc + 1);
+        found.push({
+          n,
+          room,
+          text: `${where} (${
+            !room
+              ? 'blocked, cannot become four'
+              : dr === -1 && dc === 0
+                ? 'can still become four'
+                : `can still become four, free ${free.length > 1 ? `on both sides, columns ${free.join(' and ')}` : `on one side only, column ${free[0]}`}`
+          })`,
+        });
       }
     }
-    // Labelled by what each side means to the player: asked "what should i
-    // watch out for?", replies kept telling the red player to block red's
-    // own diagonal when the lines were only labelled by owner (T567 probe).
-    // T568: written as the answer to "what should i watch out for?". With
-    // only "no two in a line yet" under her own lines, characters reached
-    // for the player's lines and called them the threat.
-    if (mode === 'move') {
-      const owner = color === sides.ai ? sides.me : sides.player;
-      parts.push(`- ${owner}'s ${colorName(color)} lines of two or more: ${found.join('; ') || 'none'}.`);
-      continue;
-    }
-    parts.push(
-      color === sides.ai
-        ? `- What ${sides.player} has to watch out for, ${sides.me}'s ${colorName(color)} lines: ` +
-            `${found.join('; ') || `none yet, ${sides.me} has no two in a line, so ${sides.player} has nothing to block`}.`
-        : `- ${sides.player}'s own ${colorName(color)} lines, for ${sides.player} to build on and never to block: ${found.join('; ') || 'no two in a line yet'}.`,
-    );
   }
-  return parts.join('\n');
+  if (found.length === 0) return 'no two in a line yet';
+  found.sort((a, b) => b.n - a.n || Number(b.room) - Number(a.room));
+  return `the longest is ${[found[0], ...found.slice(1).filter((f) => f.room)].map((f) => f.text).join('; ')}`;
 }
 
 /**
- * Chat-reply turns: every empty space that would complete four for a side,
- * and whether it can be played now (it is the lowest empty space of its
- * column). Chat only, like linesText.
+ * The empty spaces that would complete four for a side but cannot be played
+ * yet, because the column has to fill up to them first. A strong player sees
+ * these at a glance; Haiku 5.5 reading the grid dropped pieces under the
+ * player's winning space in most lost games (T568 skill runs). What can be
+ * played right now is in standingText.
  */
-export function fourChancesText(
+export function laterFoursText(
   board: ReadonlyArray<ReadonlyArray<CONNECT4Color | null>>,
+  color: CONNECT4Color,
   sides: Connect4Sides,
-  /**
-   * 'move' (T573): her own move turn. The same spaces in plain facts, with
-   * what a piece in that column does now, and no advice to the player. A
-   * strong player sees these at a glance; Haiku 5.5 reading the grid missed
-   * one-move blocks and dropped pieces under the player's winning space in
-   * most lost games (T568 skill runs).
-   */
-  mode: 'chat' | 'move' = 'chat',
 ): string {
+  const her = color === sides.ai;
+  const P = sides.player;
   const parts: string[] = [];
-  const theirColor: CONNECT4Color = sides.ai === 'r' ? 'y' : 'r';
-  // Move turns (T573): the spaces a piece can take right now come first, then
-  // the ones a column still has to fill up to. With the playable one listed
-  // like the others, Haiku 5.5 missed that one-move block in 3 of 8 Chen Wei
-  // games: its scratch re-read the grid and settled on another column.
-  const nowParts: string[] = [];
-  const theirNow: number[] = [];
-  // Her own wins first on her move turn; the player's chances first in chat.
-  for (const color of mode === 'move' ? [sides.ai, theirColor] : [theirColor, sides.ai]) {
-    for (let c = 0; c < COLS; c++) {
-      for (let r = ROWS - 1; r >= 0; r--) {
-        if (board[r][c] !== null) continue;
-        const next = board.map((row) => row.slice());
-        next[r][c] = color;
-        if (!isWinningPiece(next, r, c)) continue;
-        const now = r === ROWS - 1 || board[r + 1][c] !== null;
-        if (mode === 'move') {
-          const mine = color === sides.ai;
-          const P = sides.player;
-          const I = sides.me;
-          const rowWords = r === ROWS - 1 ? 'the bottom row' : `row ${ROWS - r} from the bottom`;
-          if (now) {
-            if (!mine) theirNow.push(c + 1);
-            nowParts.push(
-              mine
-                ? `${sideName(color, sides)} can make four right now: ${I}'s piece in column ${c + 1} lands on ${rowWords} and wins ` +
-                    `(four ${fourLineWords(board, r, c, color)})`
-                : `${sideName(color, sides)} can make four with ${P}'s next piece in column ${c + 1} (it lands on ${rowWords}, four ` +
-                    `${fourLineWords(board, r, c, color)}): unless ${I}'s piece goes into column ${c + 1} now, ${P} wins ` +
-                    'on the next move',
-            );
-            continue;
-          }
-          // The space just under it is the next one that column takes.
-          const underIsNext = r + 1 === ROWS - 1 || board[r + 2][c] !== null;
-          parts.push(
-            `${sideName(color, sides)} would make four at column ${c + 1}, ${rowWords} (four ` +
-              `${fourLineWords(board, r, c, color)}), once that column fills up to it` +
-              (underIsNext
-                ? mine
-                  ? `; the next piece in column ${c + 1} fills the space just under it: if ${P} plays there, ${I} can ` +
-                    `make four on top of it, and if ${I} plays there, ${P} can block it`
-                  : `; the next piece in column ${c + 1} fills the space just under it: if ${I} plays there, ${P} can ` +
-                    `make four on top of it, and if ${P} plays there, ${I} can block it`
-                : ''),
-          );
-          continue;
-        }
-        parts.push(
-          now
-            ? `${sideName(color, sides)} can make four right now in column ${c + 1}` +
-                (color === sides.ai ? `, so ${sides.player} has to block it there now` : `, ${sides.player}'s win to take, not a line to block`)
-            : `${sideName(color, sides)} would make four in column ${c + 1}, row ${ROWS - r} from the bottom, once ` +
-                'that column fills up to it' +
-                // T568: asked about such a line, Marv said "block column 5
-                // now", the move that filled the space under his own four.
-                (color === sides.ai
-                  ? `; the piece that fills the space just under it gives it to ${sides.me}, so ${sides.player} does not want to be the one who puts it there`
-                  : `; the piece that fills the space just under it gives it to ${sides.player}`),
-        );
-      }
-    }
-  }
-  if (mode === 'move') {
-    if (theirNow.length > 1) {
-      nowParts.push(
-        `${sides.player} has ${theirNow.length} spaces to make four next move (columns ${theirNow.join(' and ')}), and ${sides.me}'s one piece can fill only one of them`,
+  for (let c = 0; c < COLS; c++) {
+    for (let r = ROWS - 2; r >= 0; r--) {
+      if (board[r][c] !== null || board[r + 1][c] !== null) continue;
+      const next = board.map((row) => row.slice());
+      next[r][c] = color;
+      if (!isWinningPiece(next, r, c)) continue;
+      // The space just under it is the next one that column takes.
+      const underIsNext = r + 1 === ROWS - 1 || board[r + 2][c] !== null;
+      parts.push(
+        `column ${c + 1}, ${rowName(r)} (four ${fourLineWords(board, r, c, color)})` +
+          (underIsNext
+            ? `, the space right above the next piece in column ${c + 1}: ` +
+              (her
+                ? `if ${P} plays there you make four on top, if you play there ${P} can block it`
+                : `if you play there ${P} makes four on top, if ${P} plays there you can block it`)
+            : ''),
       );
     }
-    const all = [...nowParts, ...parts];
-    return all.length
-      ? `- Spaces that would make four: ${all.join('; ')}.`
-      : '- Spaces that would make four: none, neither side has three lined up with an open fourth space.';
   }
-  return parts.length
-    ? `- Chances to make four: ${parts.join('; ')}.`
-    : '- Chances to make four: none, nobody has three lined up with an open fourth space.';
+  return parts.join('; ') || 'none';
 }
 
-/** The chat-reply facts: who is who, the lines, the chances to make four. */
-export function connect4ChatFacts(
+/**
+ * The note's view of the board, one text for move turns and chat replies: seen
+ * from her chair ("you" is always her, the player is named), where the game
+ * stands first, then her pieces and the player's in two parts that do not mix
+ * (T829, see Fleet Battle's tableText).
+ */
+export function tableText(
   board: ReadonlyArray<ReadonlyArray<CONNECT4Color | null>>,
+  toMove: CONNECT4Color,
   sides: Connect4Sides,
 ): string {
   const P = sides.player;
+  const Cap = P.charAt(0).toUpperCase() + P.slice(1);
+  const theirs: CONNECT4Color = sides.ai === 'r' ? 'y' : 'r';
   return [
-    `Checked facts, both sides by name (${sidesText(sides)}). ` +
-      `Anything you say about the board has to match them. ${FACTS_WIN}`,
-    // Chances first (T568): with the lines first, Eris answered "do you have
-    // a win coming?" with "Yes, I have a win coming. Column 7 ... block it"
-    // when column 7 was the player's own win.
-    fourChancesText(board, sides),
-    linesText(board, sides),
-    `${P} plays ${colorName(sides.ai === 'r' ? 'y' : 'r')}, so a tip for ${P} never says to block a ` +
-      `${colorName(sides.ai === 'r' ? 'y' : 'r')} line.`,
+    `- ${standingText(board, toMove, sides)}`,
+    '',
+    `YOUR PIECES (${colorName(sides.ai)})`,
+    `- Your lines: ${linesText(board, sides.ai)}.`,
+    `- Spaces that make four for you once the column fills up to them: ${laterFoursText(board, sides.ai, sides)}.`,
+    '',
+    `${P.toUpperCase()}'S PIECES (${colorName(theirs)})`,
+    `- ${Cap}'s lines: ${linesText(board, theirs)}.`,
+    `- Spaces that make four for ${P} once the column fills up to them: ${laterFoursText(board, theirs, sides)}.`,
   ].join('\n');
 }
 
@@ -1375,12 +1347,12 @@ function lastLineText(s: Session): string {
   return (last && winningLineText(s.board, last.row, last.column)) ?? 'four in a row';
 }
 
-/** Each column from the bottom up as whose piece it is, by name. */
-function columnsByName(s: Session): string {
+/** Each column from the bottom up as whose piece it is. */
+function columnsText(s: Session): string {
   const ai = aiColorOf(s);
   return Array.from({ length: COLS }, (_, col) => {
     const stack: string[] = [];
-    for (let r = ROWS - 1; r >= 0 && s.board[r][col] !== null; r--) stack.push(s.board[r][col] === ai ? s.names.me : s.names.player);
+    for (let r = ROWS - 1; r >= 0 && s.board[r][col] !== null; r--) stack.push(s.board[r][col] === ai ? 'yours' : `${s.names.player}'s`);
     return `column ${col + 1}: ${stack.length ? stack.join(', ') : 'empty'}${stack.length === ROWS ? ' (full)' : ''}`;
   }).join('; ');
 }
@@ -1395,61 +1367,27 @@ function turnBlock(
   const ai = aiColorOf(s);
   const lines: string[] = [];
   const { player: P, me: M } = s.names;
+  const Cap = P.charAt(0).toUpperCase() + P.slice(1);
   const sides: Connect4Sides = { ai, player: P, me: M };
-  // A chat reply names both sides instead of "you" / "they": asked "what
-  // should i watch for?", every character answered from its own seat ("red
-  // can extend it, column 5 blocks that line") to the red player (T567 probe).
-  if (kind === 'chat-reply') {
-    // No grid on a chat reply, the board only in the words she says it to
-    // the player (T568). With the R/Y grid, asked "what should i watch out
-    // for?", 3 of 4 characters told the red player to block red's own
-    // diagonal ("red has room to finish that one, block it"): they read the
-    // grid from their own seat. Fleet Battle's chat facts got who-is-who
-    // right once its grids went (T567).
-    lines.push(
-      `${P} is ${colorName(s.playerColor)} and ${M} is ${colorName(ai)}. The board column by column, from the ` +
-        `bottom up, each piece by whose it is: ${columnsByName(s)}.`,
-    );
-  } else if (kind === 'move') {
-    // One way to say whose is what from the first line to the last (T829),
-    // the same as Fleet Battle: both sides by name, "you" only ever her. T573
-    // had put the turn in the words her say is spoken in ("you" is the
-    // player), after her says told the player "you stacked two" for her own
-    // pieces. The lines and the spaces that make four are checked, so the say
-    // has the truth to stand on and the move has what a strong player sees at
-    // a glance. Facts only: the column is still her own call.
-    const pieceKey = (c: CONNECT4Color): string => `${c === 'r' ? 'R' : 'Y'} = ${c === ai ? M : P}'s ${colorName(c)} pieces`;
-    lines.push(`Checked facts, both sides by name (${sidesText(s.names)}).`);
-    lines.push(`The board, top row first (${pieceKey('r')}, ${pieceKey('y')}, . = empty; a piece falls to the lowest empty space of its column):`);
-    lines.push(boardText(s));
+  if (kind !== 'game-over') {
+    // No grid on a chat reply (T568): with the R/Y grid, asked "what should i
+    // watch out for?", 3 of 4 characters told the red player to block red's
+    // own diagonal.
+    lines.push(`What you see on the table. Your pieces are ${colorName(ai)}, ${P}'s are ${colorName(s.playerColor)}.`);
+    if (kind === 'move') {
+      lines.push(
+        `Top row first (${ai === 'r' ? 'R' : 'Y'} = yours, ${ai === 'r' ? 'Y' : 'R'} = ${P}'s, . = empty; a piece falls to the lowest empty space of its column):`,
+        boardText(s),
+      );
+    }
     // Stacks are what a player reads first; Haiku 5.5 misread them from the
     // grid alone (claimed wins that were not there).
-    lines.push(`- Each column from the bottom up: ${columnsByName(s)}.`);
-  }
-  const last = s.history[s.history.length - 1];
-  if (last) {
-    const where = `column ${last.column + 1}, ${last.row === ROWS - 1 ? 'on the bottom row' : `row ${ROWS - last.row} from the bottom`}`;
-    if (kind === 'move') {
-      lines.push(`- ${last.color === ai ? M : P}'s last piece went into ${where}. Pieces played: ${s.moves} of 42.`);
-    } else {
-      const who = last.color === ai ? M : P;
-      lines.push(`Last move: ${who} dropped in ${where}. Pieces played: ${s.moves} of 42.`);
-    }
+    lines.push(`- Each column from the bottom up: ${columnsText(s)}. Every column that is not full takes a piece.`);
+    const last = s.history[s.history.length - 1];
+    if (last) lines.push(`- The last piece was ${last.color === ai ? 'yours' : `${P}'s`}: column ${last.column + 1}, ${rowName(last.row)}. ${s.moves} of 42 played.`);
+    lines.push(tableText(s.board, s.turn, sides), '');
   }
   if (kind === 'move') {
-    lines.push(linesText(s.board, sides, 'move'));
-    const open = legalColumns(s).map((c) => c + 1);
-    lines.push(`- Open columns: ${open.join(', ')}.`);
-    // Last, next to "It is YOUR move" (T573): the line read before choosing.
-    lines.push(fourChancesText(s.board, sides, 'move'));
-    const mineUnder = underWinColumns(s.board, s.playerColor).map((c) => c + 1);
-    const theirsUnder = underWinColumns(s.board, ai).map((c) => c + 1);
-    if (mineUnder.length) {
-      lines.push(`- Columns where ${M}'s next piece would let ${P} make four right on top of it: ${mineUnder.join(', ')}.`);
-    }
-    if (theirsUnder.length) {
-      lines.push(`- Columns where ${P}'s next piece would let ${M} make four right on top of it: ${theirsUnder.join(', ')}.`);
-    }
     lines.push(`It is YOUR move, ${M}.`);
     if (retryNote) lines.push(retryNote);
     if (s.recentLines.length) {
@@ -1464,18 +1402,13 @@ function turnBlock(
     // 4" while it was the player's move (261128 eval).
     lines.push(
       s.turn === ai && s.aiTurnFailed
-        ? 'Whose turn: yours, but your last try to move did not work, so no move is coming until they press Try ' +
-            'again. If they ask, say your move failed and they can press Try again.'
+        ? `It is your move, but your last try did not work, so no move is coming until ${P} presses Try again. If ` +
+            `${P} asks, say your move failed and Try again starts it over.`
         : s.turn === ai
-          ? 'Whose turn: yours. You move in your own turn right after this reply, so do not say which column.'
-          : 'Whose turn: theirs. You do not move until they do.',
+          ? 'It is your move. You make it in your own turn right after this reply, so do not say which column.'
+          : `It is ${P}'s move. You do not move until ${P} does.`,
     );
-    lines.push(connect4ChatFacts(s.board, sides));
-    // T568: told "col 6 is full" (it had two spaces left), Sui agreed and
-    // took back a correct tip.
-    const full = Array.from({ length: COLS }, (_, c) => c).filter((c) => s.board[0][c] !== null).map((c) => c + 1);
-    lines.push(`- Full columns: ${full.join(', ') || 'none'}; every other column still takes a piece.`);
-    lines.push(`${unansweredNote(playerLines)} Answer them in text, or say nothing.`);
+    lines.push(`${unansweredNote(playerLines, s.names)} Answer in text, or say nothing.`);
     lines.push(SPOKEN_NOW);
   } else if (kind === 'game-over' && s.result) {
     const r = s.result;

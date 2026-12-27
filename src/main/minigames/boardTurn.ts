@@ -334,16 +334,20 @@ const QUOTE_LINES = 3;
  * thread, and it often found its own move talk instead. Starts with
  * "They just said" (the eval harness keys chat-reply turns on it).
  */
-export function unansweredNote(texts: ReadonlyArray<string>): string {
+export function unansweredNote(texts: ReadonlyArray<string>, { player, me }: { player: string; me: string }): string {
+  const Player = player.charAt(0).toUpperCase() + player.slice(1);
   const quoted = texts
     .map((t) => t.replace(/\s+/g, ' ').trim())
     .filter(Boolean)
     .slice(-QUOTE_LINES)
     .map((t) => `"${truncate(t, QUOTE_MAX)}"`);
-  if (quoted.length === 0) return 'They just said something.';
+  if (quoted.length === 0) return `${Player} just said something to you.`;
   return (
-    `They just said to you: ${quoted.join(', then ')}. You have not answered ${quoted.length > 1 ? 'these' : 'this'} ` +
-    'yet. Talk to them as "you", not about them.'
+    `${Player} just said to you: ${quoted.join(', then ')}. You have not answered ${quoted.length > 1 ? 'these' : 'this'} ` +
+    // T829: half the wrong lines of 18 real games answered a question, and most
+    // of those had the owners turned round ("how many of your ships did i sink?").
+    `yet. In ${player}'s words "you" is you, ${me}, and "I" is ${player}. In your answer "my" is what is yours and ` +
+    `"your" is what is ${player}'s.`
   );
 }
 
@@ -378,17 +382,6 @@ export const TEACHING_LEAD =
   'talking, never a manual.';
 
 /**
- * Chat-reply facts outrank the player (T568). A beginner said "C7 is a miss"
- * about a cell nobody had fired at; Lyra agreed ("C7 is out") against her own
- * facts list and the player lost the ship for 31 shots.
- */
-export const FACTS_WIN =
-  'These facts are always right. They are new and can misremember the board: when they say something about it ' +
-  'that these facts show is wrong (a cell they never fired at, a line that is not there), do not go along with ' +
-  'it, tell them kindly and in your own way what really happened. When they have it right, say so. Say it as ' +
-  'what you know, never as facts, a list or the app.';
-
-/**
  * The contract line that says what the "(game)" note closing each turn is
  * (T573). The note is in the user turn, so with nothing in the system prompt
  * vouching for it the characters took it for something the player pasted:
@@ -406,18 +399,20 @@ export const FACTS_WIN =
  * T573 teaching game were such corrections.
  */
 export function gameNoteRule(player: string, me: string): string {
-  // T829: the note calls both sides by name from its first line to its last.
-  // It used to say "you" for the player in the facts and "you" for her in the
-  // rest of the same note, against a system prompt where "you" is always her.
+  // T829: "what you see when you look at the table". In 1 of 8 Fleet Battle
+  // shot turns of 18 real games her private working-out called the note a
+  // mess, fake or not meant for her, and five lines told the player so. In it
+  // "you" is her, as everywhere in this prompt, and the player is named.
   return (
-    `Each of your turns ends with a "(game)" note that only you see. The app writes it from the real game ` +
-    `state: the board and the facts it worked out. It calls both sides by name: ${sidesText({ player, me })}. ` +
-    `Anything called ${player}'s belongs to ${player}, and anything called ${me}'s is your own. When you speak to ` +
-    `${player}, ${me}'s becomes "my" and ${player}'s becomes "your". ${player} never sees the note and never writes it, ` +
-    'so it is not a message from them and nothing to comment on. Trust it over your own count of the grid, which ' +
-    `can slip. ${player}'s own messages run the other way: when ${player} says "you", that is you, ${me}, and "my" ` +
-    `is ${player}'s. Before you tell ${player} something they said is wrong, read it that way ` +
-    'and check it again.'
+    `Each of your turns ends with a "(game)" note. It is what you see when you look at the table: both sides of the ` +
+    `game, exactly as they are. Only you see it, ${player} did not write it, and there is nothing to say about it. Take ` +
+    'it the way you would take a look at the board, and trust it over your own count. ' +
+    `In the note "you" and "your" are you, ${me}, and ${player} is called by name. Out loud to ${player} it turns ` +
+    `round: what is yours is "my", and what is ${player}'s is "your". ` +
+    `Whatever you say about the game is what you see there. ${player} may remember the board wrong: when something ` +
+    `${player} says does not match what you see (a cell never fired at, a line that is not there), do not go along ` +
+    'with it, say kindly and in your own way what really happened. When it does match, say so. ' +
+    'If the app turns a call of yours down, make another one; nobody else saw it, so there is nothing to say about it.'
   );
 }
 
@@ -430,11 +425,6 @@ export async function gameNames(characterId: string): Promise<{ player: string; 
   const me = (await getCharacter(characterId).catch(() => null))?.name?.trim() || 'the companion';
   const player = ((await loadConfig().catch(() => null))?.preferred_name ?? '').trim();
   return { me, player: player && player.toLowerCase() !== me.toLowerCase() ? player : 'the player' };
-}
-
-/** The first words of a facts note: who the two names are. */
-export function sidesText(names: { player: string; me: string }): string {
-  return `${names.me} is you` + (names.player === 'the player' ? '' : `, ${names.player} is the player`);
 }
 
 /**

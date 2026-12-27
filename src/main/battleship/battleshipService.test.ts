@@ -67,11 +67,11 @@ import {
   getBATTLESHIPState,
   __setBattleshipTestHooks,
   __resetBattleshipForTests,
-  openHitsText,
   openHitRuns,
   firedCellsText,
   roomCellsText,
-  chatFactsText,
+  tableText,
+  scoreText,
   shipLineText,
   placementLean,
   openingLean,
@@ -419,25 +419,27 @@ describe('Fleet Battle shots', () => {
     await waitFor(() => seen.length === 3);
     expect(calls).toHaveLength(3);
     const ask = JSON.stringify(calls[2].messages[calls[2].messages.length - 1]);
-    expect(ask).toContain("Sui just sank Player's destroyer");
-    expect(ask).toContain("- Player's ships: 4 of 5 afloat (");
+    expect(ask).toContain("Your shot sank Player's destroyer.");
+    expect(ask).toContain("- You are ahead: you sank 1 ship of Player's, and Player sank 0 ships of yours.");
+    expect(ask).toContain("- Player's ships: 4 of 5 afloat: ");
     // T577: the sunk count as a number and the sunk ship's line.
-    expect(ask).toMatch(/; 1 of 5 sunk, Sui sank it: destroyer \([A-J]\d+ to [A-J]\d+, (across row [A-J]|down column \d+)\)\./);
-    expect(ask).toContain("- Sui's ships: 5 of 5 afloat (");
+    expect(ask).toMatch(/You sank 1 of them: destroyer \([A-J]\d+ to [A-J]\d+, (across row [A-J]|down column \d+)\)\./);
+    expect(ask).toContain('- Your ships: 5 of 5 afloat: ');
     expect(calls[2].maxTokens).toBeLessThan(calls[1].maxTokens);
     const turn = JSON.stringify(calls[1].messages[calls[1].messages.length - 1]);
-    // One way to say who did what for the whole shot turn (T829): by name.
-    expect(turn).toContain('Checked facts, both sides by name (Sui is you, Player is the player).');
-    expect(JSON.stringify(calls[1].system)).toContain('ends with a \\"(game)\\" note that only you see');
-    // The player's own lines say "you" for her (T573).
-    expect(JSON.stringify(calls[1].system)).toContain('own messages run the other way');
-    expect(turn).toContain("- Player's ships: 5 of 5 afloat (");
-    expect(turn).toContain('none sunk yet');
-    expect(turn).not.toContain('Their ships you sank');
-    expect(turn).not.toContain('your hit');
-    expect(turn).toMatch(/- Sui's shots at Player's board: \d+ shots?, .*newest first: hit/);
-    expect(turn).toMatch(/- Player's shots at Sui's board: \d+ shots?, .*newest first: J9 (miss|hit|sank Sui's)/);
-    expect(turn).toContain("Sui's hits on Player's ships still afloat: A2 alone");
+    // The table from her chair, in two parts (T829).
+    const sys = JSON.stringify(calls[1].system);
+    expect(sys).toContain('Each of your turns ends with a \\"(game)\\" note.');
+    expect(sys).toContain('what you see when you look at the table');
+    expect(sys).toContain('Out loud to Player it turns round');
+    expect(sys).toContain('is hidden from Player');
+    expect(turn).toContain('YOUR FLEET, the one Player shoots at.');
+    expect(turn).toContain("PLAYER'S FLEET, the one you shoot at.");
+    expect(turn).toContain("- Player's ships: 5 of 5 afloat: ");
+    expect(turn).toContain('You sank none of them yet.');
+    expect(turn).toContain("- You fired 1 shot at Player's fleet: 1 hit, 0 misses. Your last shot: a hit.");
+    expect(turn).toMatch(/Player's last shot: J9, (a miss|a hit|it sank your)/);
+    expect(turn).toContain("- Your open hits, on a ship of Player's that still floats: A2 alone");
     expect(turn).toContain('never this shot');
     // Each say before its own shot, the reaction after the sink.
     expect(seen).toEqual([
@@ -495,7 +497,7 @@ describe('Fleet Battle shots', () => {
     const rows = block.split('\\n').filter((l) => /^[A-J]  /.test(l));
     expect(rows).toHaveLength(10);
     expect(rows.join('')).not.toMatch(/S/);
-    expect(block).toContain("Player's board, the one Sui shoots at");
+    expect(block).toContain("The board with Player's fleet");
     expect(block).not.toContain('Your own board');
   });
 
@@ -662,40 +664,34 @@ const gridRows = (json: string): string[] => json.split('\\n').filter((l) => /^[
 const REN = { player: 'Ren', me: 'Sui' };
 
 describe('Fleet Battle prompt facts', () => {
-  it('open hits list only unsunk hits, each with the neighbours not fired at', () => {
+  it('open hits are runs of unsunk hits, each with the neighbours not fired at', () => {
     const g = gridWith({ A2: 'hit', A1: 'miss', E5: 'hit', E6: 'hit', E4: 'miss', H8: 'sunk', H9: 'sunk' });
-    expect(openHitsText(g, REN)).toBe(
-      "Sui's hits on Ren's ships still afloat: A2 alone (next to it, not fired at yet: B2, A3); " +
-        'E5 to E6, 2 hits in a line across row E (the ends of the line not fired at yet: E7).',
-    );
-    // "Every ship I hit is sunk" only when one is (T829).
-    const sunk = gridWith({ H8: 'sunk', C3: 'miss' });
-    sunk.ships = [{ name: 'destroyer', size: 2, sunk: true, cells: [] }] as never;
-    expect(openHitsText(sunk, REN)).toContain("none (every ship of Ren's that Sui hit is sunk)");
-    expect(openHitsText(gridWith({ C3: 'miss' }), REN)).toContain('none, Sui has not hit a ship yet');
+    expect(openHitRuns(g)).toEqual([
+      'A2 alone (next to it, not fired at yet: B2, A3)',
+      'E5 to E6, 2 hits in a line across row E (the ends of the line not fired at yet: E7)',
+    ]);
+    expect(openHitRuns(gridWith({ C3: 'miss' }))).toEqual([]);
     // A line down a column, and one closed at both ends (more than one ship).
-    expect(openHitsText(gridWith({ B3: 'hit', C3: 'hit', D3: 'hit' }), REN)).toBe(
-      "Sui's hits on Ren's ships still afloat: B3 to D3, 3 hits in a line down column 3 (the ends of the line not fired at yet: A3, E3).",
-    );
-    expect(openHitsText(gridWith({ A1: 'hit', A2: 'hit', A3: 'miss' }), REN)).toContain(
+    expect(openHitRuns(gridWith({ B3: 'hit', C3: 'hit', D3: 'hit' }))).toEqual([
+      'B3 to D3, 3 hits in a line down column 3 (the ends of the line not fired at yet: A3, E3)',
+    ]);
+    expect(openHitRuns(gridWith({ A1: 'hit', A2: 'hit', A3: 'miss' }))[0]).toContain(
       'A1 to A2, 2 hits in a line across row A (both ends of the line are already fired at or off the board, so ' +
         'these hits are more than one ship side by side; next to them, not fired at yet: B1, B2)',
     );
-    expect(openHitsText(gridWith({ C3: 'hit', C4: 'hit', D4: 'hit' }), REN)).toContain(
+    expect(openHitRuns(gridWith({ C3: 'hit', C4: 'hit', D4: 'hit' }))[0]).toContain(
       'C3, C4, D4, touching but not in one straight line, so more than one ship',
     );
   });
 
   it('the fired set is listed, and past half the board the open cells instead', () => {
-    expect(firedCellsText(gridWith({}), 'Sui')).toBe('');
-    expect(firedCellsText(gridWith({ C3: 'miss', A1: 'hit', J10: 'sunk' }), 'Sui')).toBe(
-      'Cells Sui already fired at (never again): A1, C3, J10.',
+    expect(firedCellsText(gridWith({}))).toBe('');
+    expect(firedCellsText(gridWith({ C3: 'miss', A1: 'hit', J10: 'sunk' }))).toBe(
+      'Cells you already fired at (never again): A1, C3, J10.',
     );
     const marks: Record<string, 'miss'> = {};
     for (let r = 0; r < 10; r++) for (let c = 0; c < 10; c++) if (!(r === 9 && c >= 7)) marks[battleshipCellName(r, c)] = 'miss';
-    expect(firedCellsText(gridWith(marks), 'Sui')).toBe(
-      'Sui fired at 97 cells. The only cells Sui has not fired at: J8, J9, J10.',
-    );
+    expect(firedCellsText(gridWith(marks))).toBe('The only cells you have not fired at: J8, J9, J10.');
   });
 
   it('room cells: only the cells not fired at where the smallest ship afloat still fits (T573)', () => {
@@ -704,92 +700,77 @@ describe('Fleet Battle prompt facts', () => {
     // A1 is walled in by misses at A2 and B1: no room for a destroyer there.
     const g = gridWith({ A2: 'miss', B1: 'miss' });
     g.ships = [afloat('destroyer', 2), sunk];
-    expect(roomCellsText(g, REN)).toContain("Ren's smallest ship still afloat is the destroyer (2 cells)");
-    expect(roomCellsText(g, REN)).toContain('1 cell Sui has not fired at is boxed in with no room for one');
-    expect(roomCellsText(g, REN)).not.toMatch(/room: A1,/);
-    expect(roomCellsText(g, REN)).toMatch(/room: A3, A4,/);
+    expect(roomCellsText(g, 'Ren')).toMatch(/^Ren's smallest ship still afloat is the destroyer \(2 cells\)\. .*room for it: A3, A4,/);
     // Every open cell still has room: nothing to say.
     const open = gridWith({ C3: 'miss' });
     open.ships = [afloat('destroyer', 2)];
-    expect(roomCellsText(open, REN)).toBe('');
+    expect(roomCellsText(open, 'Ren')).toBe('');
     // A cruiser needs three in a line: A1 and A2 next to a miss at A3 and B1, B2 misses.
     const c = gridWith({ A3: 'miss', B1: 'miss', B2: 'miss' });
     c.ships = [afloat('cruiser', 3)];
-    expect(roomCellsText(c, REN)).toContain('2 cells Sui has not fired at are boxed in');
+    expect(roomCellsText(c, 'Ren')).toMatch(/room for it: A4,/);
   });
 
-  it('per-row shot facts name the ship a hit belonged to once it has sunk (T578)', () => {
-    const bs: BATTLESHIPShip = { name: 'battleship', size: 3, cells: [{ row: 5, col: 1 }, { row: 6, col: 1 }, { row: 7, col: 1 }], sunk: true };
-    const text = chatFactsText({
-      player: 'Ren',
-      me: 'Sui',
-      theirShips: [],
-      yourShips: [bs, { name: 'cruiser', size: 2, cells: [{ row: 0, col: 0 }, { row: 0, col: 1 }], sunk: false }],
-      history: [
-        { by: 'player', row: 5, col: 1, hit: true, sunkShip: null },
-        { by: 'player', row: 0, col: 0, hit: true, sunkShip: null },
-        { by: 'player', row: 6, col: 1, hit: true, sunkShip: null },
-        { by: 'player', row: 7, col: 1, hit: true, sunkShip: 'battleship' },
-      ],
-      turn: 'player',
-      theirOpenHits: ['A1'],
-    });
-    expect(text).toContain(
-      "by row: row A: A1 hit; row F: F2 hit (Sui's battleship, sunk since); row G: G2 hit (Sui's battleship, sunk since); row H: H2 sank Sui's battleship.",
-    );
-  });
-
-  it('chat facts say who sank what and the last shots from its own side', () => {
+  describe('the table she sees (T829)', () => {
     const ship = (name: BATTLESHIPShip['name'], sunk: boolean, cells: BATTLESHIPShip['cells'] = []): BATTLESHIPShip => ({ name, size: 2, cells, sunk });
-    const text = chatFactsText({
-      player: 'Ren',
-      me: 'Sui',
-      theirShips: [ship('carrier', false), ship('destroyer', true, [{ row: 1, col: 1 }, { row: 1, col: 2 }])],
-      yourShips: [ship('battleship', true, [{ row: 5, col: 4 }, { row: 6, col: 4 }]), ship('cruiser', false)],
-      history: [
-        { by: 'ai', row: 0, col: 0, hit: false, sunkShip: null },
-        { by: 'player', row: 4, col: 4, hit: true, sunkShip: null },
-        { by: 'ai', row: 1, col: 1, hit: true, sunkShip: null },
-        { by: 'ai', row: 1, col: 2, hit: true, sunkShip: 'destroyer' },
-        { by: 'player', row: 5, col: 4, hit: true, sunkShip: 'battleship' },
-      ],
-      turn: 'ai',
-      theirOpenHits: ['E5'],
-      theirOpenNext: ['D5', 'E4', 'E6'],
+    const table = () => {
+      const playerGrid = gridWith({ A1: 'miss', B2: 'sunk', B3: 'sunk', E8: 'hit', F8: 'hit' });
+      playerGrid.ships = [ship('carrier', false), ship('destroyer', true, [{ row: 1, col: 1 }, { row: 1, col: 2 }])];
+      const aiGrid = gridWith({ E5: 'hit', F5: 'sunk', G5: 'sunk', J1: 'miss' });
+      aiGrid.ships = [ship('battleship', true, [{ row: 5, col: 4 }, { row: 6, col: 4 }]), ship('cruiser', false)];
+      const shot = (by: 'player' | 'ai', cell: string, hit: boolean, sunkShip: BATTLESHIPShip['name'] | null = null) => ({
+        by, row: cell.charCodeAt(0) - 65, col: Number(cell.slice(1)) - 1, hit, sunkShip,
+      });
+      return {
+        names: REN,
+        playerGrid,
+        aiGrid,
+        history: [
+          shot('ai', 'A1', false), shot('player', 'J1', false), shot('ai', 'B2', true), shot('player', 'E5', true),
+          shot('ai', 'B3', true, 'destroyer'), shot('player', 'F5', true), shot('ai', 'E8', true),
+          shot('player', 'G5', true, 'battleship'), shot('ai', 'F8', true),
+        ],
+      };
+    };
+
+    it('is in two parts, her fleet and the player\'s, with counts, last shots and who is ahead', () => {
+      const [head, mine, theirs, ...rest] = tableText(table(), 'chat').split('\n\n');
+      expect(rest).toHaveLength(0);
+      expect(head).toContain("- It is even: you sank 1 ship of Ren's, and Ren sank 1 ship of yours.");
+      expect(mine).toMatch(/^YOUR FLEET, the one Ren shoots at\. Ren cannot see where your ships are\./);
+      expect(mine).toContain('- Your ships: 1 of 2 afloat: cruiser (2 cells). Ren sank 1 of them: battleship (F5 to G5, down column 5).');
+      expect(mine).toContain('- Ren fired 4 shots at your fleet: 3 hits, 1 miss. Ren\'s last shot: G5, it sank your battleship. Before that: F5, a hit; E5, a hit.');
+      expect(mine).toContain("- Ren's open hits, on a ship of yours that still floats: E5 alone (next to it, not fired at yet: D5, E4, E6).");
+      expect(mine).toContain("- All of Ren's shots: misses J1; open hits E5; cells of your sunk ships F5, G5.");
+      expect(theirs).toMatch(/^REN'S FLEET, the one you shoot at\./);
+      expect(theirs).toContain("- Ren's ships: 1 of 2 afloat: carrier (2 cells). You sank 1 of them: destroyer (B2 to B3, across row B).");
+      expect(theirs).toContain("- You fired 5 shots at Ren's fleet: 4 hits, 1 miss. Your last shot: a hit. Before that: a hit; it sank Ren's destroyer.");
+      // Her open hits are the X marks on the player's own board (T573).
+      expect(theirs).toContain("- Your open hits, on a ship of Ren's that still floats: E8 to F8, 2 hits in a line down column 8 (the ends of the line not fired at yet: D8, G8). They are on Ren's own board, where Ren never shoots.");
+      // Her own misses are never given with their cell (T567): she tipped the player toward them.
+      expect(theirs).not.toMatch(/\bA1\b/);
+      expect(gridRows(JSON.stringify(theirs))).toHaveLength(0);
     });
-    expect(text).toContain('both sides by name (Sui is you, Ren is the player)');
-    expect(text).toContain('These facts are always right.');
-    // T577: sunk counted as a number, each sunk ship with its line, the sizes afloat.
-    expect(text).toContain("- Sui's ships, the ones Ren shoots at: 1 of 2 sunk (Ren sank it): battleship (F5 to G5, down column 5); 1 of 2 still afloat: cruiser 2.");
-    expect(text).toContain("- Ren's ships, the ones Sui shoots at: 1 of 2 sunk (Sui sank it): destroyer (B2 to B3, across row B); 1 of 2 still afloat: carrier 2.");
-    expect(text).toContain("- Ren's shots at Sui's board: 2 shots, 2 hits, 0 misses. The last ones, newest first: F5 sank Sui's battleship, E5 hit.");
-    expect(text).toContain("- Sui's shots at Ren's board: 3 shots, 2 hits, 1 miss. The last ones, newest first: sank Ren's destroyer, hit, miss.");
-    expect(text).not.toMatch(/A1/); // its own shot cells are left out (a sunk ship's line is on show to both)
-    expect(text).toContain(
-      "- Ren's hits on Sui's ships still afloat: E5 (which ship it is stays hidden until it sinks). " +
-        'Next to them, not fired at yet: D5, E4, E6.',
-    );
-    // T577: every shot of the player's with its result, by row.
-    expect(text).toContain("- Every shot Ren fired at Sui's board (2), by row: row E: E5 hit; row F: F5 sank Sui's battleship.");
-    expect(text).toContain("- Next shot: Sui's.");
-    // Its own open hits as the X marks on the player's own board (T573).
-    const mine = chatFactsText({ player: 'Ren', me: 'Sui', theirShips: [], yourShips: [], history: [], turn: 'player', theirOpenHits: [], myOpenHits: ['E8', 'F8'] });
-    expect(mine).toContain("- Sui's hits on Ren's ships still afloat, marked on Ren's fleet, the board with Ren's own ships: E8, F8. They are Sui's hits, and never a cell for Ren to fire at (Ren fires at Sui's board).");
-    expect(mine).toContain("Sui's hits on Ren's board are never a tip");
-    expect(chatFactsText({ player: 'Ren', me: 'Sui', theirShips: [], yourShips: [], history: [], turn: 'player', theirOpenHits: [], myOpenHits: [] })).toContain("- Sui's hits on Ren's ships still afloat: none.");
-    // Runs with their direction (T573): "the three X's in your column E" for E2-E4.
-    const runs = openHitRuns(gridWith({ E2: 'hit', E3: 'hit', E4: 'hit' }));
-    expect(runs).toEqual(['E2 to E4, 3 hits in a line across row E (the ends of the line not fired at yet: E1, E5)']);
-    const withRuns = chatFactsText({ player: 'Ren', me: 'Sui', theirShips: [], yourShips: [], history: [], turn: 'player', theirOpenHits: ['E2', 'E3', 'E4'], theirOpenRuns: runs, myOpenHits: ['E2', 'E3', 'E4'], myOpenRuns: runs });
-    expect(withRuns).toContain("- Ren's hits on Sui's ships still afloat: E2 to E4, 3 hits in a line across row E");
-    expect(withRuns).toContain("marked on Ren's fleet, the board with Ren's own ships: E2 to E4, 3 hits in a line across row E");
-    const none = chatFactsText({ player: 'Ren', me: 'Sui', theirShips: [], yourShips: [], history: [], turn: 'player', theirOpenHits: [] });
-    expect(none).toContain("- Sui's ships, the ones Ren shoots at: none sunk yet, all 5 afloat.");
-    expect(none).toContain("- Ren's ships, the ones Sui shoots at: none sunk yet, all 5 afloat.");
-    expect(none).toContain("- Ren's shots at Sui's board: 0 shots, 0 hits, 0 misses. The last ones, newest first: none yet.");
-    expect(none).toContain("- Ren's hits on Sui's ships still afloat: none.");
-    expect(none).toContain('- Cells Ren already fired at: none yet.');
-    expect(none).toContain("- Next shot: Ren's.");
+
+    it('a shot turn adds the grid and the fired cells, and never where her own ships float', () => {
+      const text = tableText(table(), 'move');
+      expect(gridRows(JSON.stringify(text))).toHaveLength(10);
+      expect(text).toContain('- Cells you already fired at (never again): A1, B2, B3, E8, F8.');
+      expect(text).not.toContain("All of Ren's shots");
+    });
+
+    it('says who is ahead for each side, and fits the start of a game', () => {
+      const t = table();
+      t.aiGrid.ships[0].sunk = false;
+      expect(scoreText(t)).toBe("You are ahead: you sank 1 ship of Ren's, and Ren sank 0 ships of yours.");
+      const u = table();
+      u.playerGrid.ships[1].sunk = false;
+      expect(scoreText(u)).toBe("Ren is ahead: you sank 0 ships of Ren's, and Ren sank 1 ship of yours.");
+      const start = tableText({ names: REN, playerGrid: gridWith({}), aiGrid: gridWith({}), history: [] }, 'chat');
+      expect(start).toContain('- Ren has not fired yet.');
+      expect(start).toContain('- You have not fired yet.');
+      expect(start).not.toContain('All of');
+    });
   });
 
   it('a ship is named by its line: a row is a letter, a column a number (T577)', () => {
@@ -833,10 +814,10 @@ describe('Fleet Battle turns after the 261128 eval', () => {
     // No grids on a chat reply (T567): the facts are the board.
     expect(gridRows(block)).toHaveLength(0);
     expect(block).not.toContain('Their ships you sank');
-    expect(block).toContain('Checked facts');
-    expect(block).toContain("- Sui's ships, the ones Player shoots at: none sunk yet, all 5 afloat.");
-    expect(block).toContain("- Next shot: Player's.");
-    expect(block).toContain('They just said to you: \\"where are your ships?\\"');
+    expect(block).toContain('What you see on the table');
+    expect(block).toMatch(/- Your ships: 5 of 5 afloat: .*Player sank none of them yet\./);
+    expect(block).toContain("The next shot is Player's.");
+    expect(block).toContain('Player just said to you: \\"where are your ships?\\"');
   });
 
   it("chat facts carry the player's open hits on its board", async () => {
@@ -848,10 +829,9 @@ describe('Fleet Battle turns after the 261128 eval', () => {
     await handlePlayerChat({ characterId: CHAR, text: 'where next?' });
     const block = lastUserText(calls[0]);
     // As runs with their direction and open ends (T573), like her own on a move turn.
-    expect(block).toContain("- Player's hits on Sui's ships still afloat: A1 alone (next to it, not fired at yet: ");
-    expect(block).toContain('(which ship it is stays hidden until it sinks).');
-    expect(block).toContain("- Player's shots at Sui's board: 1 shot, 1 hit, 0 misses. The last ones, newest first: A1 hit.");
-    expect(block).toContain("- Sui's shots at Player's board: 1 shot, 0 hits, 1 miss. The last ones, newest first: miss.");
+    expect(block).toContain("- Player's open hits, on a ship of yours that still floats: A1 alone (next to it, not fired at yet: ");
+    expect(block).toContain("- Player fired 1 shot at your fleet: 1 hit, 0 misses. Player's last shot: A1, a hit.");
+    expect(block).toContain("- You fired 1 shot at Player's fleet: 0 hits, 1 miss. Your last shot: a miss.");
     expect(block).toContain('Everything you write now is said out loud');
   });
 
@@ -860,7 +840,7 @@ describe('Fleet Battle turns after the 261128 eval', () => {
     const gate = new Promise<void>((r) => (release = r));
     reply = async (p) => {
       if (isPlaceTurn(p)) return { content: [toolUse('place_fleet', AI_FLEET)] };
-      if (lastUserText(p).includes('They just said to you')) return { content: [text('sure, watch me')] };
+      if (lastUserText(p).includes('Player just said to you')) return { content: [text('sure, watch me')] };
       await gate;
       return { content: [toolUse('fire', { cell: 'J10', say: 'here goes' })] };
     };
@@ -871,11 +851,11 @@ describe('Fleet Battle turns after the 261128 eval', () => {
     release();
     const res = await chat;
     expect(res?.replies.map((m) => m.text)).toEqual(['sure, watch me']);
-    const chatCall = calls.find((c) => lastUserText(c).includes('They just said to you'))!;
+    const chatCall = calls.find((c) => lastUserText(c).includes('Player just said to you'))!;
     const msgs = chatCall.messages as Array<{ role: string; content: unknown }>;
     const last = JSON.stringify(msgs[msgs.length - 1]);
     expect(last).toContain('can you teach me?');
-    expect(last.indexOf('can you teach me?')).toBeLessThan(last.indexOf('Checked facts'));
+    expect(last.indexOf('can you teach me?')).toBeLessThan(last.indexOf('What you see on the table'));
     // In time order the line sat before the shot and before "here goes".
     const whole = JSON.stringify(msgs);
     // Its own shot in the log: named, no cell (T567).
@@ -894,17 +874,17 @@ describe('Fleet Battle turns after the 261128 eval', () => {
     await waitFor(() => state().turn === 'player' && !state().aiThinking);
     const first = lastUserText(calls[calls.length - 1]);
     expect(first).toContain('This is your first shot of the game. Pick a cell somewhere in the top left');
-    expect(first).not.toContain("Sui's hits on Player's ships still afloat");
+    expect(first).toContain("- Your open hits, on a ship of Player's that still floats: none.");
     await playerMove(CHAR, 9, 9);
     await waitFor(() => state().turn === 'player' && !state().aiThinking);
     const second = lastUserText(calls[calls.length - 1]);
     expect(second).not.toContain('first shot of the game');
-    expect(second).toContain("- Sui's hits on Player's ships still afloat: A2 alone (next to it, not fired at yet: B2, A1, A3).");
-    expect(second).toContain('- Cells Sui already fired at (never again): A2.');
+    expect(second).toContain("- Your open hits, on a ship of Player's that still floats: A2 alone (next to it, not fired at yet: B2, A1, A3).");
+    expect(second).toContain('- Cells you already fired at (never again): A2.');
     expect(state().aiShots).toBe(2); // C9 was its own call, nothing chosen for it
   });
 
-  it('both sides are named from the first fact to the last, "you" is only ever her (T829)', async () => {
+  it('in every fact "you" is always her and the player is always named (T829)', async () => {
     shots = ['A2', 'B2', 'C9'];
     await startBattle();
     for (const col of [0, 1, 9]) {
@@ -920,8 +900,8 @@ describe('Fleet Battle turns after the 261128 eval', () => {
     for (const block of [shot, chat]) {
       const facts = block.split('\n').filter((l) => l.startsWith('- '));
       expect(facts.length).toBeGreaterThan(6);
-      expect(facts.join('\n')).not.toMatch(/\b(I|my|mine|me|you|your|yours)\b/i);
-      expect(block).toContain('(Sui is you, Player is the player)');
+      expect(facts.join('\n')).not.toMatch(/\b(I|my|mine|me|they|their|theirs|them \()\b/i);
+      expect(facts.join('\n')).not.toContain('Sui');
     }
   });
 
@@ -930,8 +910,8 @@ describe('Fleet Battle turns after the 261128 eval', () => {
     try {
       await startBattle({ playerStarts: false });
       await waitFor(() => state().turn === 'player' && !state().aiThinking);
-      expect(lastUserText(calls[calls.length - 1])).toContain('both sides by name (Sui is you).');
-      expect(lastUserText(calls[calls.length - 1])).toContain("- the player's shots at Sui's board: 0 shots");
+      expect(lastUserText(calls[calls.length - 1])).toContain("THE PLAYER'S FLEET, the one you shoot at.");
+      expect(lastUserText(calls[calls.length - 1])).toContain('- The player has not fired yet.');
     } finally {
       vi.mocked(loadConfig).mockImplementation(async () => ({ preferred_name: 'Player' }) as never);
     }

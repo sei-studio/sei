@@ -217,16 +217,17 @@ describe('chat-reply thread and quoting (261128 eval: chat sent during her move 
     expect(thread.map((m) => m.id)).toEqual(['game-200-0', 'c1', 'p1', 'p2']);
   });
 
-  it('quotes the unanswered line(s) and asks to talk to them, not about them', () => {
-    const one = unansweredNote(['  can you   teach me?  ']);
-    expect(one).toMatch(/^They just said to you: "can you teach me\?"\. You have not answered this yet\./);
-    expect(one).toContain('Talk to them as "you", not about them.');
-    const many = unansweredNote(['a', 'b', 'c', 'd']);
+  it('quotes the unanswered line(s) and says whose "you" and "I" are in them', () => {
+    const names = { player: 'Ren', me: 'Sui' };
+    const one = unansweredNote(['  can you   teach me?  '], names);
+    expect(one).toMatch(/^Ren just said to you: "can you teach me\?"\. You have not answered this yet\./);
+    expect(one).toContain('In Ren\'s words "you" is you, Sui, and "I" is Ren.');
+    const many = unansweredNote(['a', 'b', 'c', 'd'], names);
     expect(many).toContain('"b", then "c", then "d"');
     expect(many).not.toContain('"a"');
     expect(many).toContain('answered these yet');
-    expect(unansweredNote(['x'.repeat(400)])).toContain(`"${'x'.repeat(280)}..."`);
-    expect(unansweredNote([])).toBe('They just said something.');
+    expect(unansweredNote(['x'.repeat(400)], names)).toContain(`"${'x'.repeat(280)}..."`);
+    expect(unansweredNote([], { player: 'the player', me: 'Sui' })).toBe('The player just said something to you.');
   });
 
   it('the longer help replies are on (product call 261128); off keeps one short line', () => {
