@@ -11,6 +11,12 @@
 // effort pages. Tested with stubs (pickedAnthropicModel.test.js); Sonnet 5.6 and
 // Opus 5.6 also against the API (scripts/own-key-picked-probe.vitest.ts).
 //
+// The docs say longer notes between tool calls can come back as thinking blocks
+// that are empty unless `display: 'updates'` is asked for (a summary, not her
+// words). Not asked for: on Sonnet 5.6 and Opus 5.6 her line before a first tool
+// call came back as text, also at 4 to 5 sentences (261227). After a tool result
+// it was not checked.
+//
 //   Haiku 5.x                     thinking disabled (anthropicModelDefaults.js)
 //   Haiku 4.5, Opus/Sonnet 4.x    no thinking unless asked: nothing to add
 //   Sonnet 5                      thinking disabled

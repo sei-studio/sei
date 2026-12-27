@@ -3,7 +3,8 @@
  * for their own Anthropic key (261227). The rules in
  * src/bot/brain/llm/pickedAnthropicModel.js were written from Anthropic's docs
  * and tested with stubs only; this asks the API itself, two calls a model:
- * a reply with a tool on offer, and the turn after a tool call.
+ * a reply with a tool on offer, and the turn after a tool call. An answer that
+ * is only a tool call is a problem here: these turns ask for a line of hers.
  *
  *   npx tsx scripts/own-key-model-check.ts          prints the price, no calls
  *   npx tsx scripts/own-key-model-check.ts --run    makes the calls
@@ -61,7 +62,7 @@ for (const model of models) {
     const t0 = Date.now();
     try {
       const res = (await client.messages.create(build(model, messages) as never, { timeout: 30_000 })) as unknown as {
-        content: Array<{ type: string; id?: string; text?: string }>;
+        content: Array<{ type: string; id?: string; text?: string; thinking?: string }>;
         stop_reason: string;
         usage: { output_tokens: number };
       };
@@ -69,9 +70,9 @@ for (const model of models) {
       if (u) spent += costUsd(u, pickerPriceFor('anthropic', model)!);
       const text = res.content.map((b) => b.text ?? '').join(' ').trim();
       const uses = res.content.filter((b) => b.type === 'tool_use');
-      const ok = (text || uses.length > 0) && res.stop_reason !== 'max_tokens' && res.stop_reason !== 'refusal';
+      const ok = text !== '' && res.stop_reason !== 'max_tokens' && res.stop_reason !== 'refusal';
       if (!ok) failed++;
-      console.log(`${ok ? 'ok  ' : 'BAD '} ${model} (${step}) ${Date.now() - t0}ms out=${res.usage.output_tokens} stop=${res.stop_reason} [${res.content.map((b) => b.type).join(', ')}] ${text.slice(0, 160)}`);
+      console.log(`${ok ? 'ok  ' : text ? 'BAD ' : 'MUTE'} ${model} (${step}) ${Date.now() - t0}ms out=${res.usage.output_tokens} stop=${res.stop_reason} [${res.content.map((b) => `${b.type}(${(b.text ?? b.thinking ?? '').length})`).join(', ')}]`);
       if (step === 'reply') {
         // The tool turn, made up when she did not call it, so both shapes are asked.
         const content = uses.length ? res.content : [...res.content, { type: 'tool_use', id: 'toolu_check1', name: 'remember', input: { text: 'x' } }];
