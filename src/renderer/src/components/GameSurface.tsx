@@ -51,6 +51,7 @@ import { pickPalette } from '../lib/portraitPalettes';
 import { PixelPortrait } from './PixelPortrait';
 import { BackIcon, FullscreenIcon, ExitFullscreenIcon, PhoneIcon, UserIcon } from './icons';
 import { CallControls } from './call/CallControls';
+import { MicNoSignal } from './call/MicNoSignal';
 import { ModalShell, ModalFooter } from './ModalShell';
 import { Button } from './Button';
 import { useT } from '../lib/i18n';
@@ -214,6 +215,13 @@ export function GameChromeRow({
           ×
         </button>
       </div>
+
+      {/* Above the strip and not hover-revealed: it is there to be seen. */}
+      {callActive ? (
+        <div className={styles.callNotice}>
+          <MicNoSignal />
+        </div>
+      ) : null}
 
       {confirmOpen ? (
         <ModalShell title={t('End game')} onClose={() => setConfirmOpen(false)} scrimClose>

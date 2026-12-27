@@ -115,10 +115,32 @@ const SETS: Record<string, { conds: Cond[]; gaps: number[]; kinds: Trial['kind']
   },
   // From the slowest Bluetooth speakers to AirPlay.
   late: {
-    conds: [500, 600, 1000, 2000].flatMap((d) => [spk(-34, d, 0.35), spk(-26, d, 0.35)]),
+    conds: [500, 600, 1000, 1500, 2000].flatMap((d) => [spk(-34, d, 0.35), spk(-26, d, 0.35)]),
     gaps: [0],
     kinds: ['none'],
     perCell: 24,
+  },
+  // The same with noise in the room, and in a livelier one (T847).
+  lateNoise: {
+    conds: [1000, 2000].flatMap((d) => [spk(-20, d, 0.8), ...noisy([spk(-26, d, 0.35)], NOISES, [-42], -1500)]),
+    gaps: [0],
+    kinds: ['none'],
+    perCell: 12,
+  },
+  // Answers on late speakers, counted from when the player hears her stop.
+  lateQuick: {
+    conds: [600, 1000, 1500, 2000].map((d) => spk(-30, d, 0.35)),
+    gaps: [0, 200, 500, 1000],
+    kinds: ['answer'],
+    perCell: 12,
+  },
+  // What could be mistaken for a late speaker: a player who always answers
+  // after the same time, a second voice, music; nothing of her in the mic.
+  fooled: {
+    conds: [phones, ...noisy([phones], ['tv', 'music'], [-38], -2500, 5000)],
+    gaps: [800],
+    kinds: ['answer'],
+    perCell: 36,
   },
   // Nobody answers, but the room is not silent: noise from the end of her
   // line, from inside it, and louder from well inside it. It is misread more,
@@ -341,6 +363,13 @@ class FakeContext {
     return { gain: { value: 0 }, connect: () => {}, disconnect: () => {} };
   }
 }
+/** playbackReference.ts reads a clip's loudness from its bytes. */
+class FakeDecoder {
+  async decodeAudioData(b: ArrayBuffer): Promise<{ getChannelData: () => Float32Array }> {
+    const p = pcm(index[new Uint32Array(b)[0]]);
+    return { getChannelData: () => p };
+  }
+}
 class FakeWorkletNode {
   port = { onmessage: null as ((e: { data: unknown }) => void) | null };
   constructor() {
@@ -449,7 +478,12 @@ async function runCall(cond: Cond, trials: Array<Trial & { her: Clip; preClip: C
     now: 1_800_000_000_000,
     toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'],
   });
-  vi.spyOn(console, 'log').mockImplementation(() => {});
+  // What the app measured the speakers' delay to be, the last time it said so.
+  let delayMs: number | null = null;
+  vi.spyOn(console, 'log').mockImplementation((line: unknown) => {
+    const m = /speaker_delay ms=(\d+)/.exec(String(line));
+    if (m) delayMs = Number(m[1]);
+  });
   sim.now = 0;
   sim.speaker = new Float32Array(RATE * (40 + trials.length * 22));
   sim.playing.clear();
@@ -487,6 +521,7 @@ async function runCall(cond: Cond, trials: Array<Trial & { her: Clip; preClip: C
   vi.stubGlobal('Audio', FakeAudio);
   vi.stubGlobal('AudioContext', FakeContext);
   vi.stubGlobal('AudioWorkletNode', FakeWorkletNode);
+  vi.stubGlobal('OfflineAudioContext', FakeDecoder);
   vi.stubGlobal('navigator', {
     language: 'en-US',
     mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop: () => {} }] }) },
@@ -614,6 +649,7 @@ async function runCall(cond: Cond, trials: Array<Trial & { her: Clip; preClip: C
     const checks: Array<Record<string, unknown>> = [];
     let soundEnd = 0; // her last sound at the element, samples
     let clipEnd = 0;
+    let sayEndMs = 0;
     player = null;
     nz = null;
     const epoch = Date.now() - sim.now / 16;
@@ -634,6 +670,7 @@ async function runCall(cond: Cond, trials: Array<Trial & { her: Clip; preClip: C
       lastHer = c.text;
       const end = at + c.voiceEndMs * 16;
       clipEnd = (at + c.ms * 16) / 16 + PAD_MS;
+      if (tr.say) sayEndMs = end / 16 + cond.delay + tr.gap + tr.say.voiceEndMs - tr.say.voiceStartMs;
       if (tr.say) player = { clip: tr.say, at: Math.round(end + (cond.delay + tr.gap - tr.say.voiceStartMs) * 16) };
       if (cond.nz) nz = { pcm: roomNoise(cond.nz, tr.her, rnd), at: Math.round(end + (cond.delay + cond.nz.from) * 16) };
       if (cond.stallMs) stallFrom = Math.round(end - (cond.stallMs - 200) * 16);
@@ -662,11 +699,16 @@ async function runCall(cond: Cond, trials: Array<Trial & { her: Clip; preClip: C
     }
     rows.push({
       finished: endedAt > 0,
+      nth: rows.length, // how far into the call
+      delayMs,
       set: SET, cond: cond.name, kind: tr.kind, gap: tr.gap, pre: tr.pre, id: tr.her.id, her: tr.her.text,
       herSid: tr.her.sid, say: tr.say?.text ?? null, saySid: tr.say?.sid ?? null, sayMs: tr.say ? tr.say.voiceEndMs - tr.say.voiceStartMs : 0,
       // Her last sound at the mic, relative to the clip's reported end.
       soundEnd: soundEnd ? Math.round(soundEnd / 16 + cond.delay - zero) : null,
       checks, heard: heard.map((x) => x.text),
+      // When each was sent, and when the player's last word was over.
+      heardAt: heard.map((x) => Math.round(x.at - epoch - zero)),
+      sayEnd: player ? Math.round(sayEndMs - zero) : null,
     });
     player = null;
     stallFrom = -1;

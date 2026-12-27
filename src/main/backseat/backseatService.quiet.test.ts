@@ -140,6 +140,18 @@ describe('backseat backoff while nobody answers (261103)', () => {
     vi.useRealTimers();
   });
 
+  it('an idle look carries the silent-mic note only when its tick does (261228)', async () => {
+    await startBackseat(CH, 'window:1:0', 'Some Window', 'voice');
+    await flush();
+    h.notes.length = 0;
+    advance(60_000);
+    await handleTick({ characterId: CH, kind: 'idle', grid: 'data:image/jpeg;base64,AAAA', capturedAt: now, frameAges: [0], micSilent: true });
+    await flush();
+    advance(10 * 60_000);
+    await ambientLine();
+    expect(h.notes.map((n) => n.includes('no sound is coming from the player'))).toEqual([true, false]);
+  });
+
   it('a look refused or used up by thinking is counted, a quiet one is not (261227)', async () => {
     await startBackseat(CH, 'window:1:0', 'Some Window', 'voice');
     await flush();

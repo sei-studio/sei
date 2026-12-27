@@ -27,6 +27,7 @@
  */
 import * as defaultPitchBus from './pitchBus';
 import { tapClipLevel } from './avatarLevelTap';
+import type { PlaybackReference } from './playbackReference';
 
 export interface TtsStreamHandle {
   /** Append encoded audio/mpeg bytes as they arrive. */
@@ -281,6 +282,8 @@ export function createAudioQueue(
    */
   onAudible?: (characterId: string, text?: string) => void,
   pitchBus: PitchBus = defaultPitchBus,
+  /** 261227 (T847): follows each clip to measure how late the speakers are. */
+  reference?: PlaybackReference,
 ): AudioQueue {
   const pending: Item[] = [];
   let current: HTMLAudioElement | null = null;
@@ -393,9 +396,12 @@ export function createAudioQueue(
     // Avatar lip sync (260804): sample this clip's level for the overlay.
     // After applyPitch on purpose — the tap reuses the shifter's source node.
     const detachTap = tapClipLevel(el, characterId);
+    const ref = reference?.(el);
+    ref?.audio([buf]);
     current = el;
     currentDone = onDone;
     currentCleanup = () => {
+      ref?.stop();
       detachTap?.();
       detachPitch?.();
       URL.revokeObjectURL(url);
@@ -516,6 +522,14 @@ export function createAudioQueue(
     current = el;
     let sb: SourceBuffer | null = null;
     const backlog: ArrayBuffer[] = [...item.chunks];
+    const ref = reference?.(el);
+    /** The clip so far, for `ref`; null once handed over. */
+    let arrived: ArrayBuffer[] | null = ref ? [...item.chunks] : null;
+    const giveRef = (): void => {
+      if (arrived?.length) ref?.audio(arrived);
+      arrived = null;
+    };
+    if (item.ended || item.failed) giveRef();
     item.chunks = [];
     let srcEnded = false;
     let silencePadded = false;
@@ -587,11 +601,17 @@ export function createAudioQueue(
 
     item.onChunk = (c) => {
       backlog.push(c);
+      arrived?.push(c);
       pump();
     };
-    item.onEnd = () => pump();
+    item.onEnd = () => {
+      giveRef();
+      pump();
+    };
 
     currentCleanup = () => {
+      giveRef(); // cut before all of it was here
+      ref?.stop();
       item.onChunk = null;
       item.onEnd = null;
       item.dropped = true;
