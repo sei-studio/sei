@@ -76,7 +76,7 @@ const RU: Dict = {
   'Column {c}': 'Столбец {c}',
   'Column {c} is full': 'Столбец {c} заполнен',
   'Hide your fleet, then take turns firing.': 'Спрячь свой флот, потом стреляйте по очереди.',
-  'Drag ships onto your waters. Click one to turn it.': 'Перетащи корабли в свои воды. Щелчок по кораблю поворачивает его.',
+  'Drag ships onto your waters. Click one to turn it.': 'Перетащи корабли в свои воды. Щёлкни по кораблю, чтобы повернуть.',
   'Fleet setup. Keys 1 to 5 pick a ship, arrows move it, R rotates, Enter places it.': 'Расстановка флота. Клавиши 1-5 выбирают корабль, стрелки двигают, R поворачивает, Enter ставит.',
   'Fleet Battle board. Arrow keys aim at the enemy waters, Enter fires.': 'Поле «Битвы флотов». Стрелки наводят на воды противника, Enter стреляет.',
   'Your fleet': 'Твой флот',

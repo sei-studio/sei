@@ -847,10 +847,10 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
     applySplitPx(clampSplitPx(cur + (e.key === 'ArrowDown' ? SPLIT_KEY_STEP_PX : -SPLIT_KEY_STEP_PX), total), total);
   };
   // Dragged split, clamped so a later window resize can't starve either side.
-  // Applied only on the open, non-expanded split: the class rules keep owning
-  // the closed (0) and expanded (100%) heights.
+  // Applied only while the chat shows: the class rules keep owning the closed
+  // (0) and full (100%: expanded or fullscreen) heights.
   const gameAreaStyle: React.CSSProperties | undefined =
-    gameOpen && !gameExpanded && gameSplit !== null
+    gameOpen && !chatHidden && gameSplit !== null
       ? {
           height: `clamp(${SPLIT_MIN_GAME_PX}px, ${gameSplit}%, calc(100% - ${SPLIT_COLLAPSE_CHAT_PX}px))`,
         }

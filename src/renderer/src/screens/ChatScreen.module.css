@@ -959,6 +959,12 @@
   overflow: hidden;
 }
 
+/* With the game at full height, 3px of the split handle's hit zone hang past
+ * the bottom; unclipped they made <main> scroll and show a scrollbar strip. */
+.gameOpen .mainCol {
+  overflow: clip;
+}
+
 /* While a game is open the presence panel is force-collapsed (defined after
  * `.presOpen .presPanel` on purpose: equal specificity, later rule wins). */
 .gameOpen .presPanel {

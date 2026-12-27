@@ -41,6 +41,10 @@ preload bridge but no renderer surface calls it.
   (96px) of chat left snaps into the existing expanded state (the same one
   the "V" toggles) instead of leaving a sliver, and dragging back up leaves
   it. The old 220px chat floor is gone.
+- With the chat hidden (expanded or fullscreen) a dragged split is not applied,
+  and `.mainCol` clips the handle's hit zone. Before 261227 fullscreen kept the
+  dragged height with chat below it, and 3px of hit zone past the bottom gave
+  `<main>` a scrollbar (a grey strip on the right).
 - The composer dock is IN-FLOW below the message list, not floating over it.
   The floating dock's window-coloured band went transparent over a custom app
   background, so the conversation showed under and beside the message box;
