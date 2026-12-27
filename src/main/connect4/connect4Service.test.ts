@@ -515,20 +515,20 @@ describe('Four in a Row turns', () => {
     expect(calls).toHaveLength(4);
     const ask = JSON.stringify(calls[3].messages[calls[3].messages.length - 1]);
     expect(ask).toContain("Player can win right now with the next piece, in column 4 (four across the bottom row, columns 1 to 4).");
-    expect(ask).toContain("Sui can win next move: one more of Sui's pieces in column 7 (four up column 7) makes four");
-    expect(ask).toContain('Checked facts about the board now');
+    expect(ask).toContain('If not, you can make four next, in column 7 (four up column 7).');
+    expect(ask).toContain('What you see now:');
     expect(ask).not.toContain('Facts the app');
     // The move turn gives their last piece by name.
     const turn = JSON.stringify(calls[2].messages[calls[2].messages.length - 1]);
-    expect(turn).toContain("Player's last piece went into column 3, on the bottom row");
+    expect(turn).toContain("The last piece was Player's: column 3, the bottom row.");
     expect(turn).toContain('never this move');
     // T573: the move turn has the spaces that make four and the lines, in the same frame.
-    expect(JSON.stringify(calls[1].messages)).toContain('Spaces that would make four: none');
+    expect(JSON.stringify(calls[1].messages)).toContain('- Nobody can make four with the next piece.');
     expect(turn).toContain(
-      "Player (red) can make four with Player's next piece in column 4 (it lands on the bottom row, four across the bottom row, columns 1 to 4): unless Sui's piece goes into column 4 now, Player wins on the next move",
+      "- Player makes four next in column 4 (four across the bottom row, columns 1 to 4) unless your piece goes into column 4 now. Only column 4 stops it.",
     );
-    expect(turn).toContain("Player's red lines of two or more: 3 across the bottom row, columns 1 to 3 (room to make four)");
-    expect(turn).toContain("Sui's yellow lines of two or more: 2 stacked in column 7 (room to make four)");
+    expect(turn).toContain("- Player's lines: the longest is 3 across the bottom row, columns 1 to 3 (can still become four, free on one side only, column 4)");
+    expect(turn).toContain('- Your lines: the longest is 2 stacked in column 7 (can still become four)');
     const third = JSON.stringify(calls[2].messages);
     expect(third).toContain('(game) Move 5: Player dropped a red piece in column 3 (the bottom row).');
     expect(third).toContain('(game) Move 4: Sui dropped a yellow piece in column 7 (row 2 from the bottom).');

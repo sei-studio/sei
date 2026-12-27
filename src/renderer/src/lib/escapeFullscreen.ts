@@ -16,6 +16,6 @@ export function listenForEscape(target: Window, leave: () => void): () => void {
       if (!e.defaultPrevented) leave();
     }, 0);
   };
-  target.addEventListener('keydown', onKey, true);
-  return () => target.removeEventListener('keydown', onKey, true);
+  target.addEventListener('keydown', onKey, { capture: true });
+  return () => target.removeEventListener('keydown', onKey, { capture: true });
 }
