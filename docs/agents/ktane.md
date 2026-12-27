@@ -56,10 +56,14 @@ not a separate turn runner.
   - `bomb_notes` is in `NO_FOLLOW_UP_TOOLS`: a hop that already spoke and only
     took notes ends the turn (one model call per line). Notes with no line get
     one more hop with `BOMB_NOTES_RESULT`.
-  - Idle call chatter is skipped while a session is on, for everyone on the call.
+  - Idle call chatter is skipped while a bomb is running, for everyone on the
+    call. It comes back once she has noted how the bomb ended.
   - The reply gate keeps repeated sentences (`createReplyGate({steps})`): in
-    Simon Says or Memory a repeat is a step. A second model call that opens
-    with the lines already said has those dropped.
+    Simon Says, Memory or a maze a repeat is a step. The same sentence may
+    come 20 times (the longest shortest maze route is 34 squares, 12 in one
+    direction), which still ends a runaway loop. A local model on a call may
+    say 40 sentences. A second model call that opens with the lines already
+    said has those dropped.
   - `chat:send` skips `noteChatMessage` while a session is on (the KTANE
     session is the surface, not a chat session).
 - Renderer: `components/ktane/KtanePanel.tsx` (intro, Start call / Type
@@ -74,11 +78,25 @@ not a separate turn runner.
 - **Short answers.** "You" and single letters are junk to the speech filters
   and answers to her. `isBombOn` (useKtaneStore) switches `shortAnswers` on in
   the dictation, the local Whisper filter and `isJunkTranscript`. A "you" from
-  local Whisper waits for the cloud transcript, and a very short one never
-  cuts her off.
+  local Whisper waits for the cloud transcript. One letter, one digit or "you"
+  said over her line never cuts her off, because her own voice off the speakers
+  comes back as exactly that. It goes to her when her line has finished, or in
+  front of what the player says next (`keepAnswer` in dictation.ts). Out of a
+  blip with no voice after it, "you" is dropped, and so is a letter that is in
+  the line she is saying.
+- **Answers in her own words.** "The filled star or the hollow star?" "The
+  hollow star." The echo gate drops words that match her line, so during a bomb
+  it only compares speech that began while she was audible, up to 100 ms after
+  the clip really ended (`micEchoCheck`, `AudibleLine.endedAt`,
+  `MicEchoInfo.onset`). Calls with no bomb keep the wider window.
 - **A finished bomb.** The sheet is marked `ended` and the next bomb fact
   starts a clean one. A late correction of the outcome changes the totals, not
-  the running bomb (`applyBombNotes`).
+  the running bomb (`applyBombNotes`). An ending said again with facts stays on
+  the finished bomb unless it names another serial number. In the first minute
+  of a bomb an ending is a late word about the last one; after that it counts.
+- **A bomb whose end nobody noted.** Another serial number (both six long, at
+  least four edits apart) after a minute or more starts a clean sheet. Anything
+  closer is the same serial put right and keeps the sheet.
 - **No screen share.** Backseat has its own turns without the manual, and an
   expert who sees the bomb is not playing the game. A share is refused while a
   session is on and a session while a share is on (`ktaneLive.ts`,
@@ -96,7 +114,7 @@ not a separate turn runner.
 - `ktane_session_started` {on_call}
 - `ktane_first_reply` {first_line_ms, voice} once per session
 - `ktane_bomb_ended` {outcome: defused|exploded, bomb, modules_solved, strikes, bomb_ms}
-- `ktane_session_ended` {duration_ms, reason: user_end|idle|app_quit|account_switch|replaced|persona_flagged,
+- `ktane_session_ended` {duration_ms, reason: user_end|idle|app_quit|account_switch|replaced|persona_flagged|character_deleted,
   bombs, defused, exploded, modules_solved, strikes, turns, voice_turns,
   thinking_turns, notes_calls, silent_turns, failed_turns, last_error_class?,
   first_line_p50_ms?, first_line_p90_ms?}
@@ -111,9 +129,13 @@ repo branch `feat/ktane-surface` adds `ktane_session_ended` to
 `beginSessionStart` / `stillValid` on start, `endAllKtane` in
 `endAccountSessions` and `endGameSurfacesForQuit`, the play row through
 `trackScopedWrite` then `foldIfDue`, renderer `resetForScope` in
-`endLiveSurfaces`. Idle end after 20 minutes without a turn (3 after the call
-hung up), timed to the last turn. `personaFlaggedSessions.ts` ends it when the
-character is refused on cloud. A session with no turns writes no play row.
+`endLiveSurfaces`. Idle end after 20 minutes without a turn, timed to the last
+turn, and 3 minutes once the call has hung up or the window has closed,
+reloaded or crashed (`noteKtaneCallState`, `noteKtaneWindowGone`). Only a new
+call or opening the panel brings the 20 back; a reply that finishes after the
+hang-up does not. `personaFlaggedSessions.ts` ends it when the character is
+refused on cloud, and deleting the character ends it (`character_deleted`). A
+session with no turns writes no play row.
 
 ## Eval
 
@@ -132,8 +154,14 @@ small (memory note on eval spend).
 - Only vanilla modules. Modded bombs are out of scope.
 - The licence question (Steel Crate Games) is open.
 - Speech recognition gets no word hints for colors, letters or symbol names.
-- A bomb whose end was never noted, followed by a new serial number without
-  `bomb: 'new'`, keeps the other old facts.
+- A bomb whose end was never noted, followed by batteries or a module but no
+  serial number, keeps the old facts. A serial number misheard so badly that
+  four of six characters change starts a clean sheet when it is put right after
+  the first minute: she asks for the batteries again, and the strike count is
+  back to zero until the player says it.
+- An answer in her own words that starts while she is still audible is dropped
+  as echo.
+- A phantom "you" from local Whisper still counts as somebody being there.
 - 2 to 5 s of thinking before the first word on a call.
 - Outcomes in analytics are what the companion noted.
 - KTANE call lines are stored as ordinary voice rows in the transcript.

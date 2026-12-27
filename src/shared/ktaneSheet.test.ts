@@ -235,6 +235,26 @@ describe('a finished bomb (261227)', () => {
     });
   });
 
+  it('another serial number minutes later is another bomb, though nobody said the last one was over', () => {
+    const r = applyBombNotes(played(), { serial: 'ZX1QF7' }, 300_000);
+    expect(r.outcome).toBe('new');
+    expect(r.sheet).toMatchObject({ bomb: 2, serial: 'ZX1QF7', batteries: null, indicators: null, ports: null, strikes: 0, module: null, ended: null });
+    // The late word about the old one does not end it.
+    expect(applyBombNotes(r.sheet, { bomb: 'exploded' }, 10_000)).toMatchObject({ outcome: null, sheet: { bomb: 2, ended: null } });
+  });
+
+  it('a serial number put right keeps everything else, whenever it happens', () => {
+    // One letter, three letters, one heard twice and one missed, a part of it.
+    for (const serial of ['AB3CT4', 'EP3TD4', 'AAB3C4', 'AB3', 'AB3CD44']) {
+      const r = applyBombNotes(played(), { serial }, 300_000);
+      expect(r.outcome, serial).toBeNull();
+      expect(r.sheet, serial).toMatchObject({ bomb: 1, serial, batteries: 2, strikes: 2, module: 'keypad' });
+    }
+    // Any change at all in the first minute, and a serial that comes with the ending.
+    expect(applyBombNotes(played(), { serial: 'ZX1QF7' }, 30_000)).toMatchObject({ outcome: null, sheet: { bomb: 1, batteries: 2 } });
+    expect(applyBombNotes(played(), { bomb: 'defused', serial: 'ZX1QF7' }, 300_000)).toMatchObject({ outcome: 'defused', sheet: { bomb: 1 } });
+  });
+
   it('a running bomb still ends, and is still replaced on "new"', () => {
     let s = applyBombNotes(done(), { serial: 'KX7ZQ2' }).sheet;
     s = applyBombNotes(s, { batteries: 1 }).sheet;

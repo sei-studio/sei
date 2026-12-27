@@ -209,6 +209,28 @@ function describesNewBomb(prev: KtaneSheet, input: BombNotesInput, serial: strin
   );
 }
 
+/** How many characters have to be changed, added or dropped to turn one into the other. */
+function editDistance(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) {
+      next.push(Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)));
+    }
+    row = next;
+  }
+  return row[b.length];
+}
+
+/**
+ * Two whole serial numbers with little in common: another bomb, though nobody
+ * said the last one was over. One to three characters apart, or not six long,
+ * is the same serial read or heard better.
+ */
+function isAnotherSerial(before: string | null, after: string | null): boolean {
+  return before?.length === 6 && after?.length === 6 && editDistance(before, after) >= 4;
+}
+
 /** No bomb is described, played and over in less: until then an ending or a "new" is a late word about the last one. */
 const BOMB_MIN_MS = 60_000;
 
@@ -242,7 +264,11 @@ export function applyBombNotes(prev: KtaneSheet, input: BombNotesInput, bombAgeM
       sheet = emptySheet(prev.bomb + 1);
       changed.push('bomb');
     }
-  } else if (prev.ended !== null && describesNewBomb(prev, input, serial, bomb)) {
+  } else if (
+    prev.ended !== null
+      ? describesNewBomb(prev, input, serial, bomb)
+      : bomb === null && bombAgeMs >= BOMB_MIN_MS && isAnotherSerial(prev.serial, serial)
+  ) {
     outcome = 'new';
     sheet = { ...emptySheet(prev.bomb + 1), autoStarted: true };
     changed.push('bomb');
