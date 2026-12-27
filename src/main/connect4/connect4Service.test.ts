@@ -239,8 +239,8 @@ describe('Four in a Row turns', () => {
     // column, in the frame her say is spoken in (T573).
     const block = JSON.stringify(calls[0].messages);
     expect(block).toContain('row 1  R . . . . . .');
-    expect(block).toContain('Each column from the bottom up: column 1: yours; column 2: empty');
-    expect(block).toContain('R = your red pieces, Y = my yellow pieces');
+    expect(block).toContain('Each column from the bottom up: column 1: Player; column 2: empty');
+    expect(block).toContain("R = Player's red pieces, Y = Sui's yellow pieces");
     await waitFor(() => chatPushed.find((m) => m.role === 'companion' && m.text === 'Bold opening'));
     // Plain text on a move turn is private working-out, never said.
     expect(chatPushed.filter((m) => m.role === 'companion').map((m) => m.text)).toEqual(['Bold opening']);
@@ -513,21 +513,21 @@ describe('Four in a Row turns', () => {
     // Quiet positions: one call each. After the third: red can win in 4, yellow in 7.
     expect(calls).toHaveLength(4);
     const ask = JSON.stringify(calls[3].messages[calls[3].messages.length - 1]);
-    expect(ask).toContain('can win right now: one more of your own pieces in column 4 (four across the bottom row, columns 1 to 4) makes four');
-    expect(ask).toContain(', can win next move: one more of my pieces in column 7 (four up column 7) makes four');
+    expect(ask).toContain("Player can win right now: one more of Player's own pieces in column 4 (four across the bottom row, columns 1 to 4) makes four");
+    expect(ask).toContain("Sui can win next move: one more of Sui's pieces in column 7 (four up column 7) makes four");
     expect(ask).toContain('Checked facts about the board now');
     expect(ask).not.toContain('Facts the app');
-    // The move turn gives their last piece in the words she says it in.
+    // The move turn gives their last piece by name.
     const turn = JSON.stringify(calls[2].messages[calls[2].messages.length - 1]);
-    expect(turn).toContain('Your last piece went into column 3, on the bottom row');
+    expect(turn).toContain("Player's last piece went into column 3, on the bottom row");
     expect(turn).toContain('never this move');
     // T573: the move turn has the spaces that make four and the lines, in the same frame.
     expect(JSON.stringify(calls[1].messages)).toContain('Spaces that would make four: none');
     expect(turn).toContain(
-      'you (Player, red) can make four with your next piece in column 4 (it lands on the bottom row, four across the bottom row, columns 1 to 4): unless my piece goes into column 4 now, you win on your next move',
+      "Player (red) can make four with Player's next piece in column 4 (it lands on the bottom row, four across the bottom row, columns 1 to 4): unless Sui's piece goes into column 4 now, Player wins on the next move",
     );
-    expect(turn).toContain('Your red lines of two or more: 3 across the bottom row, columns 1 to 3 (room to make four)');
-    expect(turn).toContain('My yellow lines of two or more: 2 stacked in column 7 (room to make four)');
+    expect(turn).toContain("Player's red lines of two or more: 3 across the bottom row, columns 1 to 3 (room to make four)");
+    expect(turn).toContain("Sui's yellow lines of two or more: 2 stacked in column 7 (room to make four)");
     const third = JSON.stringify(calls[2].messages);
     expect(third).toContain('(game) Move 5: Player dropped a red piece in column 3 (the bottom row).');
     expect(third).toContain('(game) Move 4: Sui dropped a yellow piece in column 7 (row 2 from the bottom).');
@@ -556,9 +556,25 @@ describe('Four in a Row turns', () => {
     expect(winningColumns(twoWay, 'y')).toEqual([3]);
     const t = reactionText(twoWay, sides)!;
     expect(t).toContain(
-      'can win next move: one more of my pieces in column 4 (four across the bottom row, columns 4 to 7) makes four, unless you, ',
+      "Sui can win next move: one more of Sui's pieces in column 4 (four across the bottom row, columns 4 to 7) makes four, unless Ren blocks it now.",
     );
-    expect(t).not.toContain('You, Ren, can win');
+    expect(t).not.toContain('Ren can win');
+  });
+
+  it('both sides are named from the first fact to the last, "you" is only ever her (T829)', () => {
+    const B = (rows: string[]) =>
+      rows.map((r) => r.split(' ').map((x) => (x === '.' ? null : x === 'R' ? 'r' : 'y'))) as Array<Array<'r' | 'y' | null>>;
+    const sides = { ai: 'y' as const, player: 'Ren', me: 'Sui' };
+    const boards = [
+      B(['. . . . . . .', '. . . . . . .', '. . . . R . .', '. . . R Y . .', '. . R R Y . .', '. . R Y Y . .']),
+      B(['. . . . . . .', '. . . . . . .', '. . . . . . .', '. . . . . . .', '. . . . . . .', '. R R . Y Y Y']),
+      B(['. . . . . . .', '. . . . . . .', '. . . . . . .', '. . . . . . .', '. . . . . . .', '. . . . . . .']),
+    ];
+    for (const b of boards) {
+      const facts = [linesText(b, sides), linesText(b, sides, 'move'), fourChancesText(b, sides), fourChancesText(b, sides, 'move')];
+      const reaction = (reactionText(b, sides) ?? '').split('\n').filter((l) => l.startsWith('- '));
+      expect([...facts, ...reaction].join('\n')).not.toMatch(/\b(I|my|mine|me|us|you|your|yours)\b/i);
+    }
   });
 
   it('move-turn chances: playable spaces first, each with its line of four, and a double threat counted (T573)', () => {
@@ -579,7 +595,7 @@ describe('Four in a Row turns', () => {
     const later = t.indexOf('would make four at column 6, row 5 from the bottom');
     expect(now).toBeGreaterThan(-1);
     expect(later).toBeGreaterThan(now);
-    expect(t).toContain('unless my piece goes into column 2 now, you win on your next move');
+    expect(t).toContain("unless Chen Wei's piece goes into column 2 now, Ren wins on the next move");
     expect(fourLineWords(diag, 5, 1, 'r')).toBe('on a diagonal from column 2 on the bottom row up to column 5 on row 4 from the bottom');
     const fork = B([
       '. . . . . . .',
@@ -600,7 +616,7 @@ describe('Four in a Row turns', () => {
     ]);
     expect(underWinColumns(under, 'r')).toEqual([5]);
     expect(fourChancesText(fork, sides, 'move')).toContain(
-      'you have 2 spaces to make four next move (columns 1 and 5), and my one piece can fill only one of them',
+      "Ren has 2 spaces to make four next move (columns 1 and 5), and Chen Wei's one piece can fill only one of them",
     );
   });
 
@@ -715,18 +731,18 @@ describe('Four in a Row chat facts (lines, chances to make four)', () => {
     expect(lines).toContain('2 stacked in column 4 (blocked, cannot become four)');
     expect(lines).toContain('2 on a diagonal going down from column 4 to 5 (room to make four)');
     expect(lines).toContain(
-      '- Your own red lines, yours to build on and never to block: 2 across the bottom row, columns 4 to 5 (blocked, cannot become four)',
+      "- Ren's own red lines, for Ren to build on and never to block: 2 across the bottom row, columns 4 to 5 (blocked, cannot become four)",
     );
     expect(lines).toContain(
-      '- What you have to watch out for, my yellow lines: none yet, I have no two in a line, so nothing of mine to block.',
+      "- What Ren has to watch out for, Sui's yellow lines: none yet, Sui has no two in a line, so Ren has nothing to block.",
     );
     // Hers first: the answer to "what should i watch out for?".
-    expect(lines.indexOf('watch out for')).toBeLessThan(lines.indexOf('Your own red lines'));
+    expect(lines.indexOf('watch out for')).toBeLessThan(lines.indexOf("Ren's own red lines"));
     expect(fourChancesText(board, sides)).toBe(
       '- Chances to make four: none, nobody has three lined up with an open fourth space.',
     );
     const facts = connect4ChatFacts(board, sides);
-    expect(facts).toContain('written the way you say them to Ren ("you" is Ren, "I" and "my" are you, Sui)');
+    expect(facts).toContain('both sides by name (Sui is you, Ren is the player)');
     expect(facts).toContain('Ren plays red, so a tip for Ren never says to block a red line.');
     expect(facts.indexOf('Chances to make four')).toBeLessThan(facts.indexOf('watch out for'));
   });
@@ -741,8 +757,8 @@ describe('Four in a Row chat facts (lines, chances to make four)', () => {
       '. R R R Y Y .',
     ]);
     const chances = fourChancesText(board, sides);
-    expect(chances).toContain('you (red) can make four right now in column 1, your win to take, not a line to block');
-    expect(chances).not.toContain('I (yellow)');
+    expect(chances).toContain("Ren (red) can make four right now in column 1, Ren's win to take, not a line to block");
+    expect(chances).not.toContain('Sui (yellow)');
     const lines = linesText(board, sides);
     expect(lines).toContain('3 across the bottom row, columns 2 to 4 (room to make four)');
     expect(lines).toContain('2 on a diagonal going up from column 3 to 4 (room to make four)');
@@ -757,11 +773,11 @@ describe('Four in a Row chat facts (lines, chances to make four)', () => {
       ]),
       sides,
     );
-    expect(later).toContain('you (red) would make four in column 5, row 4 from the bottom, once that column fills up to it');
+    expect(later).toContain('Ren (red) would make four in column 5, row 4 from the bottom, once that column fills up to it');
     const hers = fourChancesText(
       B(['. . . . . . .', '. . . . . . .', '. . . . . . .', '. . . . . . .', '. . . . . . .', 'R R . Y Y Y .']),
       sides,
     );
-    expect(hers).toContain('I (yellow) can make four right now in column 7, so you have to block it there now');
+    expect(hers).toContain('Sui (yellow) can make four right now in column 7, so Ren has to block it there now');
   });
 });

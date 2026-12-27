@@ -78,6 +78,8 @@ import {
   SPOKEN_NOW,
   FACTS_WIN,
   gameNoteRule,
+  gameNames,
+  sidesText,
   unansweredNote,
   type BoardToolUse,
   type BoardTurnArgs,
@@ -299,10 +301,7 @@ export async function startBATTLESHIP(
   // them and sessions.set (two starts at once made two games, one of them
   // never ended); a failed read only costs the names (the turn's own
   // config read still fails the turn, see the placement tests).
-  const names = {
-    player: await playerNameOf().catch(() => 'the player'),
-    me: (await getCharacter(characterId).catch(() => null))?.name || 'you',
-  };
+  const names = await gameNames(characterId);
   const existing = sessions.get(characterId);
   if (existing && existing.status !== 'ended') {
     return snapshot(existing);
@@ -785,15 +784,15 @@ async function onFireTool(s: Session, tu: BoardToolUse, live: () => boolean): Pr
  */
 export function sinkReactionText(s: Pick<Session, 'names' | 'playerGrid' | 'aiGrid'>, ship: string): string {
   const P = s.names.player;
+  const M = s.names.me;
   // T573: the fleets by name too. With counts alone the line still miscounted
   // ("that's two down for you" with three, "one left and it's a submarine or
   // a destroyer" after she had sunk the destroyer).
   return [
-    `Checked facts, written the way you say them to ${P} ("you" is ${P}, "I" and "my" are you): I just ` +
-      `sank your ${ship}, so the ship that went down is ${P}'s and I am the one who sank it.`,
-    `- Your ships: ${fleetCountText(s.playerGrid, 'I')}.`,
-    `- My ships: ${fleetCountText(s.aiGrid, 'you')}.`,
-    `- Your shot is next.`,
+    `Checked facts, both sides by name (${sidesText(s.names)}): ${M} just sank ${P}'s ${ship}.`,
+    `- ${P}'s ships: ${fleetCountText(s.playerGrid, M)}.`,
+    `- ${M}'s ships: ${fleetCountText(s.aiGrid, P)}.`,
+    `- Next shot: ${P}'s.`,
     'This is a moment you can say one short line about, in your own voice and your own words (never "the app" ' +
       'or "the facts"). Do not repeat what you said with your shot, and never say where your own ships are. ' +
       'Everything you write now is said out loud exactly as written, so write only the words you say, or nothing at all.',
@@ -1027,7 +1026,7 @@ async function runGameOverTurn(s: Session): Promise<void> {
     characterId: s.characterId,
     kind: 'game-over',
     contract: await contractBlock(s),
-    turnBlock: s.result ? gameOverBlock(s, s.result, await playerNameOf()) : turnBlock(s, 'game-over', null),
+    turnBlock: s.result ? gameOverBlock(s, s.result, s.names.player) : turnBlock(s, 'game-over', null),
     gameLog: s.gameLog,
     clock: s.clock,
     tools: BATTLESHIP_TOOLS,
@@ -1210,9 +1209,8 @@ async function contractBlock(s: Session): Promise<string> {
       'last shot instead of table talk.',
     `Write only your own lines, never lines for ${playerName}, and no bracketed stage directions. ` +
       `Lines starting with "(game)" come from the app, never from them. The move lines name both sides ` +
-      `("${playerName} fired at F5 on ${me}'s board"), and in them ${me} is you: when ` +
-      `${playerName} sinks ${me}'s cruiser, you say "my cruiser", and ${playerName}'s ships are "your" ships when ` +
-      `you talk to ${playerName}. ` +
+      `("${playerName} fired at F5 on ${me}'s board"), and in them ${me} is you: when ${playerName} sinks ` +
+      `${me}'s cruiser, you say "you sank my cruiser". ` +
       'The app tells you whose turn it is.',
     gameNoteRule(playerName, me),
     'Save something with remember() only if it is about them as a person, not the game itself.',
@@ -1241,11 +1239,11 @@ function gridText(grid: BATTLESHIPGrid, showShips: boolean): string {
 
 /**
  * A fleet counted for the facts (T573): "3 of 5 afloat (carrier 5, cruiser 3,
- * destroyer 2); battleship, submarine sunk, I sank them". Counts and the
+ * destroyer 2); 2 of 5 sunk, Sui sank them: battleship (...)". Counts and the
  * sizes still afloat are given, never left to her: "still two ships each"
  * with one each, "you still need two more" with three left (T568 games).
  */
-export function fleetCountText(grid: Pick<BATTLESHIPGrid, 'ships'>, sinker: 'I' | 'you'): string {
+export function fleetCountText(grid: Pick<BATTLESHIPGrid, 'ships'>, sinker: string): string {
   const afloat = grid.ships.filter((sh) => !sh.sunk);
   const sunk = grid.ships.filter((sh) => sh.sunk);
   const total = grid.ships.length || 5;
@@ -1302,14 +1300,15 @@ const fired = (c: string): boolean => c === 'hit' || c === 'miss' || c === 'sunk
  * still the model's own fire() call. Haiku 5.5 lost track of open hits late
  * in a game (261128 eval).
  */
-export function openHitsText(grid: BATTLESHIPGrid): string {
+export function openHitsText(grid: BATTLESHIPGrid, { player, me }: Session['names']): string {
   const parts = openHitRuns(grid);
-  if (parts.length) return `My hits on your ships still afloat: ${parts.join('; ')}.`;
-  // "Every ship I hit is sunk" only when one is (T829): before her first hit
-  // it read as a sunk ship that was not there.
+  const what = `${me}'s hits on ${player}'s ships still afloat`;
+  if (parts.length) return `${what}: ${parts.join('; ')}.`;
+  // "Every ship hit is sunk" only when one is (T829): before her first hit it
+  // read as a sunk ship that was not there.
   return grid.ships.some((sh) => sh.sunk)
-    ? 'My hits on your ships still afloat: none (every ship of yours I hit is sunk).'
-    : 'My hits on your ships still afloat: none, I have not hit a ship yet.';
+    ? `${what}: none (every ship of ${player}'s that ${me} hit is sunk).`
+    : `${what}: none, ${me} has not hit a ship yet.`;
 }
 
 /**
@@ -1403,14 +1402,14 @@ export function openHitNeighbours(grid: BATTLESHIPGrid): string[] {
  * the cells fired at, or past half the board the cells still open). Haiku
  * 5.5 re-fired old cells up to 48 times a game reading the grid alone.
  */
-export function firedCellsText(grid: BATTLESHIPGrid): string {
+export function firedCellsText(grid: BATTLESHIPGrid, me: string): string {
   const done = cellsWhere(grid, fired);
   if (done.length === 0) return '';
   if (done.length <= (ROWS * COLS) / 2) {
-    return `Cells I already fired at (never again): ${done.join(', ')}.`;
+    return `Cells ${me} already fired at (never again): ${done.join(', ')}.`;
   }
   const open = cellsWhere(grid, (c) => !fired(c));
-  return `I fired at ${done.length} cells. The only cells I have not fired at: ${open.join(', ')}.`;
+  return `${me} fired at ${done.length} cells. The only cells ${me} has not fired at: ${open.join(', ')}.`;
 }
 
 /**
@@ -1422,7 +1421,7 @@ export function firedCellsText(grid: BATTLESHIPGrid): string {
  * many of them single cells walled in by misses. '' when every cell not
  * fired at still has room.
  */
-export function roomCellsText(grid: BATTLESHIPGrid): string {
+export function roomCellsText(grid: BATTLESHIPGrid, { player, me }: Session['names']): string {
   const afloat = grid.ships.filter((sh) => !sh.sunk);
   if (afloat.length === 0) return '';
   const smallest = afloat.reduce((a, b) => (b.size < a.size ? b : a));
@@ -1451,8 +1450,8 @@ export function roomCellsText(grid: BATTLESHIPGrid): string {
   if (room.length === open.length) return '';
   const boxed = open.length - room.length;
   return (
-    `Your smallest ship still afloat is your ${smallest.name} (${L} cells), so a ship of yours can only sit where ` +
-    `${L} cells in a line are not misses or sunk ships. ${boxed} cell${boxed === 1 ? '' : 's'} I have not fired at ` +
+    `${player}'s smallest ship still afloat is the ${smallest.name} (${L} cells), so a ship of ${player}'s can only sit where ` +
+    `${L} cells in a line are not misses or sunk ships. ${boxed} cell${boxed === 1 ? '' : 's'} ${me} has not fired at ` +
     `${boxed === 1 ? 'is' : 'are'} boxed in with no room for one; the cells not fired at that still have room: ` +
     `${room.length ? room.join(', ') : 'none'}.`
   );
@@ -1478,7 +1477,7 @@ function shotCountText(history: ReadonlyArray<BATTLESHIPShotRecord>, by: 'player
   return `${n(shots.length, 'shot', 'shots')}, ${n(hits, 'hit', 'hits')}, ${n(shots.length - hits, 'miss', 'misses')}`;
 }
 
-/** One side's last shots, newest first: "C5 miss, H7 sank my cruiser, H8 hit". */
+/** One side's last shots, newest first: "C5 miss, H7 sank Sui's cruiser, H8 hit". */
 function lastShotsText(
   history: ReadonlyArray<BATTLESHIPShotRecord>,
   by: 'player' | 'ai',
@@ -1490,8 +1489,7 @@ function lastShotsText(
 }
 
 /**
- * Chat-reply turns: the board as checked facts, written the way the
- * character says them TO the player ("you" = the player, "my" = its own).
+ * Chat-reply turns: the board as checked facts.
  * With two grids alone Haiku 5.5 mixed up whose board was whose ("that's a
  * miss on my side, you still have no sunk ship" right after the player sank
  * its battleship, 261128 eval). Probes of the wording, 6-8 replies each to
@@ -1502,11 +1500,14 @@ function lastShotsText(
  * player toward its OWN hits or flipped a sink. This version (its shots as
  * hit/miss/sank only, the player's open hits named) was clean in 5/8 and
  * never cited one of its own cells (eval branch, probe-bs-facts.eval.ts).
+ * T829: the speaking frame is gone. Facts are by name only, on shot turns and
+ * chat alike, and the contract says how names become "my" and "your" when she
+ * speaks. (T577 tried names once, in this block and the shot turn's, and saw
+ * more owner flips: 10 against 3 in about 230 lines. Not settled; measure.)
  * T567: that speaking frame still flipped sinks across characters (3 of 4
  * replies: "You sank nothing. I sank my own destroyer", "They sank my
  * destroyer, not you"): "You sank: ..." reads as the model's own "you".
- * Now every fact names both sides, the character included, and the
- * pronoun swap is one instruction at the top.
+ * Then every fact named both sides and the pronoun swap was one instruction.
  */
 export function chatFactsText(f: {
   player: string;
@@ -1562,25 +1563,25 @@ export function chatFactsText(f: {
   // bare "F2 hit" read as an open hit ("your open hits are on row F and row
   // H ... my cruiser, which is still floating", Sui, with that battleship sunk).
   const rowShotText = (h: BATTLESHIPShotRecord): string => {
-    if (!h.hit || h.sunkShip) return shotText(h, 'my', true);
+    if (!h.hit || h.sunkShip) return shotText(h, `${M}'s`, true);
     const ship = f.yourShips.find((sh) => sh.cells.some((c) => c.row === h.row && c.col === h.col));
-    return ship?.sunk ? `${battleshipCellName(h.row, h.col)} hit (my ${ship.name}, sunk since)` : shotText(h, 'my', true);
+    return ship?.sunk ? `${battleshipCellName(h.row, h.col)} hit (${M}'s ${ship.name}, sunk since)` : shotText(h, `${M}'s`, true);
   };
   const shotsByRow = [...byRow.entries()]
     .map(([r, hs]) => `row ${String.fromCharCode(65 + r)}: ${hs.map(rowShotText).join(', ')}`)
     .join('; ');
   return [
-    `Checked facts, written the way you say them to ${P} ("you" is ${P}, "I" and "my" are you, ${M}). ` +
+    `Checked facts, both sides by name (${sidesText({ player: P, me: M })}). ` +
       `Anything you say about the game has to match them. ${FACTS_WIN}`,
     // Owner first (T568): "You sank: ..." / "I sank: ..." still came out
     // flipped in 3 of 4 replies ("you haven't sunk anything of mine yet"
     // right after "you sank my destroyer").
-    `- My ships, the ones you shoot at: ${fleetWords(f.yourShips, 'you')}.`,
-    `- Your ships, the ones I shoot at: ${fleetWords(f.theirShips, 'I')}.`,
-    `- Your shots at my board: ${shotCountText(f.history, 'player')}. The last ones, newest first: ${lastShotsText(f.history, 'player', 'my', true)}.`,
+    `- ${M}'s ships, the ones ${P} shoots at: ${fleetWords(f.yourShips, P)}.`,
+    `- ${P}'s ships, the ones ${M} shoots at: ${fleetWords(f.theirShips, M)}.`,
+    `- ${P}'s shots at ${M}'s board: ${shotCountText(f.history, 'player')}. The last ones, newest first: ${lastShotsText(f.history, 'player', `${M}'s`, true)}.`,
     // No cells for its own shots: with them it kept tipping the player
     // toward its own hits on the player's board (probes v2 to v7).
-    `- My shots at your board: ${shotCountText(f.history, 'ai')}. The last ones, newest first: ${lastShotsText(f.history, 'ai', 'your', false)}.`,
+    `- ${M}'s shots at ${P}'s board: ${shotCountText(f.history, 'ai')}. The last ones, newest first: ${lastShotsText(f.history, 'ai', `${P}'s`, false)}.`,
     // The cells of its open hits after all (T573), as marks on the player's
     // OWN board: the player sees them there and asks about them ("are the
     // x's on e8 to h8 one ship?"), and without the cells every character
@@ -1592,26 +1593,26 @@ export function chatFactsText(f: {
     ...(f.myOpenHits
       ? [
           f.myOpenHits.length
-            ? `- My hits on your ships still afloat, marked on your fleet, the board with your own ships (not the board you shoot at): ${(f.myOpenRuns?.length ? f.myOpenRuns : f.myOpenHits).join(f.myOpenRuns?.length ? '; ' : ', ')}. ` +
-              'They are my hits on your ships, not yours, and never a cell for you to fire at (you fire at my board).'
-            : '- My hits on your ships still afloat: none.',
+            ? `- ${M}'s hits on ${P}'s ships still afloat, marked on ${P}'s fleet, the board with ${P}'s own ships: ${(f.myOpenRuns?.length ? f.myOpenRuns : f.myOpenHits).join(f.myOpenRuns?.length ? '; ' : ', ')}. ` +
+              `They are ${M}'s hits, and never a cell for ${P} to fire at (${P} fires at ${M}'s board).`
+            : `- ${M}'s hits on ${P}'s ships still afloat: none.`,
         ]
       : []),
     f.theirOpenRuns?.length
-      ? `- Your hits on my ships that are still afloat: ${f.theirOpenRuns.join('; ')} (which ship it is stays hidden until it sinks).`
-      : `- Your hits on my ships that are still afloat: ${f.theirOpenHits.join(', ') || 'none'}` +
+      ? `- ${P}'s hits on ${M}'s ships still afloat: ${f.theirOpenRuns.join('; ')} (which ship it is stays hidden until it sinks).`
+      : `- ${P}'s hits on ${M}'s ships still afloat: ${f.theirOpenHits.join(', ') || 'none'}` +
       (f.theirOpenHits.length
         ? ` (which ship it is stays hidden until it sinks). Next to them, not fired at yet: ${(f.theirOpenNext ?? []).join(', ') || 'none'}.`
         : '.'),
     playerShots.length
-      ? `- Every shot you fired at my board (${playerShots.length}), by row: ${shotsByRow}.`
-      : '- Cells you already fired at: none yet.',
-    `- Next shot: ${f.turn === 'ai' ? 'mine' : 'yours'}.`,
+      ? `- Every shot ${P} fired at ${M}'s board (${playerShots.length}), by row: ${shotsByRow}.`
+      : `- Cells ${P} already fired at: none yet.`,
+    `- Next shot: ${f.turn === 'ai' ? M : P}'s.`,
     `A tip for ${P} about where to shoot is only about ${P}'s own open hits above and the cells next to them; ` +
       'with none, there is no cell to tip.' +
       // Her own cells are back in (T573) and she tipped toward them once
       // ("keep shooting along column 1, down to C1" on the player's own board).
-      (f.myOpenHits?.length ? ` My hits on ${P}'s board are never a tip: ${P} cannot fire at their own board.` : ''),
+      (f.myOpenHits?.length ? ` ${M}'s hits on ${P}'s board are never a tip: ${P} cannot fire at their own board.` : ''),
   ].join('\n');
 }
 
@@ -1715,27 +1716,22 @@ function turnBlock(
     // its destroyer, "you've got two hits lined up on F3 and F4" for its own
     // hits (T567 probe, 4 of 4 characters).
   } else {
-    // T573: the whole shot turn in ONE frame, the one her say is spoken in.
-    // Before, the grid legends were from her seat ("X your hit", "Your own
-    // board ... # your sunk ship") and the line under them from the
-    // player's ("you sank my submarine"), side by side in one block; 49 of
-    // the Fleet Battle wrong claims in T568 full games were in says, most of
-    // them a flipped owner ("your submarine went down fast" to the player who
-    // sank hers, "you hit something" for her own hit). Every fact is now
-    // said to the player, the fleets come with their counts and the sizes
-    // still afloat, and her own ship cells are left out (they were only ever
-    // a way to give them away). Facts only: the cell is still her own call.
+    // One way to say who did what from the first line to the last (T829):
+    // both sides by name, and "you" only ever her, as in the system prompt.
+    // T573 had put the whole turn in the words her say is spoken in ("you" is
+    // the player), after grid legends from her seat and facts from the
+    // player's had stood side by side; but the instructions under the facts
+    // still said "you" for her, and in most of the 37 wrong claims of the T578
+    // replays the right fact was there with its owner swapped. The fleets come
+    // with their counts and sizes afloat, and her own ship cells are left out
+    // (they were only ever a way to give them away). Facts only: the cell is
+    // still her own call.
     const P = s.names.player;
     const M = s.names.me;
     lines.push(
-      `Checked facts, written the way you say them to ${P} ("you" and "your" are ${P}; "I", "me" and ` +
-        `"my" are you, ${M}).`,
-    );
-    lines.push(
-      // Named, not "Your board": she read "Your board" as her own and said the
-      // note had "me firing at my own board" (T573, 3 of 3 Sui games).
-      `${P}'s board, the one I (${M}) shoot at ("." I have not fired there, "o" my miss, "X" my hit on a ship of yours ` +
-        `still afloat, "#" a ship of yours I sank):`,
+      `Checked facts, both sides by name (${sidesText(s.names)}).`,
+      `${P}'s board, the one ${M} shoots at ("." not fired at yet, "o" ${M} missed, "X" ${M} hit a ship of ${P}'s ` +
+        `still afloat, "#" a ship of ${P}'s that ${M} sank):`,
     );
     lines.push(gridText(s.playerGrid, false));
     // Both sides counted, and the last few results of each (T829): with only
@@ -1743,17 +1739,17 @@ function turnBlock(
     // the player's shots only: with its own shot cells in the talk it tipped
     // the player toward its own hits (T567).
     lines.push(
-      `- Your shots at my board: ${shotCountText(s.history, 'player')}. The last ones, newest first: ${lastShotsText(s.history, 'player', 'my', true)}.`,
-      `- My shots at your board: ${shotCountText(s.history, 'ai')}. The last ones, newest first: ${lastShotsText(s.history, 'ai', 'your', false)}.`,
+      `- ${P}'s shots at ${M}'s board: ${shotCountText(s.history, 'player')}. The last ones, newest first: ${lastShotsText(s.history, 'player', `${M}'s`, true)}.`,
+      `- ${M}'s shots at ${P}'s board: ${shotCountText(s.history, 'ai')}. The last ones, newest first: ${lastShotsText(s.history, 'ai', `${P}'s`, false)}.`,
     );
-    lines.push(`- Your ships (${P}'s): ${fleetCountText(s.playerGrid, 'I')}.`);
-    lines.push(`- My ships (${M}'s): ${fleetCountText(s.aiGrid, 'you')}.`);
+    lines.push(`- ${P}'s ships: ${fleetCountText(s.playerGrid, M)}.`);
+    lines.push(`- ${M}'s ships: ${fleetCountText(s.aiGrid, P)}.`);
     // As runs with their row or column (T577): with bare cells ("A2, A3,
     // A4") Sui's says called them "your A column" and "column F" (3 of 4
     // T577 baseline games).
     const openOnMine = openHitRuns(s.aiGrid);
     lines.push(
-      `- Your hits on my ships still afloat: ${openOnMine.join('; ') || 'none'}.`,
+      `- ${P}'s hits on ${M}'s ships still afloat: ${openOnMine.join('; ') || 'none'}.`,
     );
   }
 
@@ -1766,13 +1762,12 @@ function turnBlock(
     if (retryNote) lines.push(retryNote);
   } else if (kind === 'move') {
     if (s.aiShots > 0) {
-      lines.push(`- ${openHitsText(s.playerGrid)}`);
-      const done = firedCellsText(s.playerGrid);
+      lines.push(`- ${openHitsText(s.playerGrid, s.names)}`);
+      const done = firedCellsText(s.playerGrid, s.names.me);
       if (done) lines.push(`- ${done}`);
-      const room = roomCellsText(s.playerGrid);
+      const room = roomCellsText(s.playerGrid, s.names);
       if (room) lines.push(`- ${room}`);
     }
-    lines.push(`(End of the facts. Below, "you" is you again, ${s.names.me}.)`);
     lines.push(`It is YOUR shot, ${s.names.me}.`);
     if (s.aiShots === 0) lines.push(s.openingLean);
     if (retryNote) lines.push(retryNote);
@@ -1790,7 +1785,7 @@ function turnBlock(
       lines.push(
         chatFactsText({
           player: opts.player ?? 'the player',
-          me: opts.me ?? 'you',
+          me: opts.me ?? 'the companion',
           theirShips: s.playerGrid.ships,
           yourShips: s.aiGrid.ships,
           history: s.history,

@@ -406,14 +406,35 @@ export const FACTS_WIN =
  * T573 teaching game were such corrections.
  */
 export function gameNoteRule(player: string, me: string): string {
+  // T829: the note calls both sides by name from its first line to its last.
+  // It used to say "you" for the player in the facts and "you" for her in the
+  // rest of the same note, against a system prompt where "you" is always her.
   return (
     `Each of your turns ends with a "(game)" note that only you see. The app writes it from the real game ` +
-    `state: the board and the facts it worked out, written the way you would say them to ${player} ("you" is ` +
-    `${player}, "I" and "my" are you, ${me}). ${player} never sees it and never writes it, so it is not a ` +
-    'message from them and nothing to comment on. Trust it over your own count of the grid, which can slip. ' +
-    `${player}'s own messages run the other way: when ${player} says "you", that is you, ${me}, and "my" is ` +
-    `${player}'s. Before you tell ${player} something they said is wrong, read it that way and check it again.`
+    `state: the board and the facts it worked out. It calls both sides by name: ${sidesText({ player, me })}` +
+    `. "${player}'s shots" and "${player}'s pieces" belong to ${player}, and "${me}'s" are your own. When you ` +
+    `speak to ${player}, ${me}'s become "my" and ${player}'s become "your". ${player} never sees the note and ` +
+    'never writes it, so it is not a message from them and nothing to comment on. Trust it over your own count ' +
+    `of the grid, which can slip. ${player}'s own messages run the other way: when ${player} says "you", that is ` +
+    `you, ${me}, and "my" is ${player}'s. Before you tell ${player} something they said is wrong, read it that way ` +
+    'and check it again.'
   );
+}
+
+/**
+ * The two names a game uses for its sides, in the move log and in every fact.
+ * They have to differ: a player with the character's own name would make
+ * "Sui's ships" both fleets.
+ */
+export async function gameNames(characterId: string): Promise<{ player: string; me: string }> {
+  const me = (await getCharacter(characterId).catch(() => null))?.name?.trim() || 'the companion';
+  const player = ((await loadConfig().catch(() => null))?.preferred_name ?? '').trim();
+  return { me, player: player && player.toLowerCase() !== me.toLowerCase() ? player : 'the player' };
+}
+
+/** The first words of a facts note: who the two names are. */
+export function sidesText(names: { player: string; me: string }): string {
+  return `${names.me} is you` + (names.player === 'the player' ? '' : `, ${names.player} is the player`);
 }
 
 /**
