@@ -235,6 +235,9 @@ export const LLM_PROVIDER_KINDS = [
   'cerebras', 'perplexity', 'chatgpt',
 ]
 
+/** The model of every Sei cloud session, and of an own Anthropic key with nothing picked. */
+export const ANTHROPIC_DEFAULT_MODEL = 'claude-haiku-5-5'
+
 const ConfigObjectSchema = z.object({
   // chat_mode: 'chat' (default) — only `say()` lines reach Minecraft chat.
   // 'full' — assistant `text` (private scratch) ALSO reaches chat with a
@@ -514,9 +517,6 @@ function hoistLegacyWorldLabel(raw) {
   const { lan_motd, ...rest } = raw
   return { ...rest, world_label: lan_motd }
 }
-
-/** The model of every Sei cloud session, and of an own Anthropic key with nothing picked. */
-export const ANTHROPIC_DEFAULT_MODEL = 'claude-haiku-5-5'
 
 export const ConfigSchema = z.preprocess(hoistLegacyWorldLabel, ConfigObjectSchema)
 
