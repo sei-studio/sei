@@ -3,6 +3,7 @@ import { logHaikuQuery, logHaikuResponse, logHaikuError } from './log.js'
 import { applyAnthropicModelDefaults } from './llm/anthropicModelDefaults.js'
 import { applyPickedModelRules } from './llm/pickedAnthropicModel.js'
 import { applyPromptBudget, describeBudgetReport } from './llm/promptBudget.js'
+import { promptVariant } from './promptVariant.js'
 
 /**
  * Per-call URL path for the proxy's explicit-vision route (15-02, VIS-07/D-09).
@@ -617,6 +618,12 @@ export function createAnthropicClient(config) {
     // Server tools (web_search) carry no description; the model knows them
     // from the tool list itself, so the prose copy skips them.
     const described = tools.filter(t => t.description)
+    // T848 comparison (promptVariant.js): the tools array alone.
+    if (promptVariant().toolListOnce && described.length && staticBlocks.length) {
+      return staticBlocks.map((text, i) => (i === staticBlocks.length - 1
+        ? { type: 'text', text, cache_control: { type: 'ephemeral' } }
+        : { type: 'text', text }))
+    }
     const toolBlock = described.length
       ? `Available actions:\n` + described.map(t => `- ${t.name}: ${t.description}`).join('\n')
       : 'No actions available.'
