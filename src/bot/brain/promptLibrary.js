@@ -1022,6 +1022,12 @@ export function voiceIdleNote({ quietSeconds, awaitingAnswer = false }) {
       'Do not greet them again and do not ask if they are still there. Do not mention this note.]'
 }
 
+// 261228 (T853): no sound comes from the player's microphone on this call.
+// Told once, on a turn that was happening anyway (an idle nudge or an idle
+// look at a shared screen), never when the player has typed on the call.
+export const MIC_SILENT_NOTE =
+  "[System note, not the player speaking: no sound is coming from the player's microphone on this call, so you cannot hear them.]"
+
 // The first-spawn greeting (orchestrator, reason just_connected_first_spawn).
 // 261011: two variants. `known` (a memory entry or the in-app chat it came
 // from) keeps the returning-friend wording; a first-ever session greets the

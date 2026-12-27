@@ -517,7 +517,7 @@ export function CallOverlay(): React.ReactElement | null {
             <button
               type="button"
               className={`${styles.chromeBtn} ${state.muted ? styles.chromeBtnToggled : ''}`}
-              title={state.muted ? t('Unmute') : t('Mute')}
+              title={state.micSilent ? t('No sound is coming from your microphone.') : state.muted ? t('Unmute') : t('Mute')}
               aria-label={state.muted ? t('Unmute') : t('Mute')}
               aria-pressed={state.muted === true}
               onClick={() => void sei.avatarOverlayMuteToggle?.().catch(() => {})}
@@ -540,6 +540,7 @@ export function CallOverlay(): React.ReactElement | null {
                   />
                 ) : null}
               </svg>
+              {state.micSilent ? <span className={styles.chromeBtnDot} aria-hidden="true" /> : null}
             </button>
           )}
 

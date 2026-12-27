@@ -796,6 +796,30 @@ with `end_ms` of 500 to 2500 and a high `leak_db` fall on calls with
 `speaker_delay_applied`. Health: `matches` near 0 over many `checks` is normal
 on headphones and with a good echo canceller.
 
+**The player's mic on `voice_call_ended` (261228, T853).** Some players on a
+call are never heard; these say why. `mic_frames`
+(`none|some`), `mic_peak` (loudest frame outside her own lines: `zero`,
+`very_low` under 0.003, `below_gate` under 0.012, `speech`), `mic_segments`
+(the level opened speech) / `mic_transcripts` (came back with words) /
+`mic_lines_sent` (reached a companion), `mic_device`
+(`default|picked|fallback`), `mic_opened` (false: the device was gone at the
+end), `mic_reopened`, `mic_muted_pct`, `mic_in_app_mute` (presses of mute),
+`mic_probe` (`none|silent|signal|failed`: the unprocessed 2 s listen),
+`mic_hint` (`none|no_signal`, the line that was shown), `mic_hint_action`
+(`none|checked|just_listening|device_picked`, the last one),
+`mic_heard_after_hint`, `mic_told` (this companion was told once) and
+`mic_quiet` (the "too quiet" line WOULD have been shown; nothing is shown
+yet). Per companion from its own start, group joiners included; only the
+renderer's hang-up carries them, so a call main closed has none. Counted in
+`lib/voice/micHealth.ts`, rebuilt in main from closed lists
+(`shared/callMic.ts`): no audio, words or device names. Success signal: of the
+calls with `mic_hint = no_signal`, the share with `mic_heard_after_hint`
+rises. Alarms: `mic_probe = failed` is common (the listen cannot run on some
+systems, so the line never shows), or `just_listening` outnumbers `checked`
+and `device_picked` (the line reaches people whose mic is fine, for example
+one behind a noise gate that outputs zeros). Muted people: `mic_in_app_mute`
+over 0 with a high `mic_muted_pct`.
+
 **Call connect timing on `voice_call_ended` (261127, O5 speed, T563).**
 reply_latency starts at the first utterance, so nothing timed the dial. The
 dialed companion's `voice_call_ended` now carries, as integer ms from the

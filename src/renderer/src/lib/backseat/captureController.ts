@@ -65,6 +65,7 @@ import { createPlayerFloor, playheadHoldMs, screenLineGivesWay } from './playerF
 import { createAnswerHold, type HeldMoment } from './answerHold';
 import { createTickOutcomes, type TickOutcomeResult } from './tickOutcomes';
 import { answerLeftMs } from './answerProbe';
+import { giveBackMicSilentNote, takeMicSilentNote } from '../voice/callMic';
 import {
   captureSourceKind,
   CaptureStartError,
@@ -1019,6 +1020,7 @@ export async function startCapture(
       lineId?: string;
       followUpS?: number;
       tickId?: string;
+      micSilent?: boolean;
     } = {},
   ): Promise<BackseatTickOutcome | undefined> => {
     if (stopped) return undefined;
@@ -1415,7 +1417,13 @@ export async function startCapture(
             console.log('[backseat] idle look dropped: the player started talking');
             return;
           }
-          await sendTick('idle', grid, { transcript });
+          const note = takeMicSilentNote(characterId);
+          if (note.micSilent) {
+            // Main skips many idle looks (her gap floor); such a look told her nothing.
+            void sendLook('idle', grid, { transcript, ...note }).then((o) => {
+              if (o === 'dropped' || o === 'busy' || o === 'failed') giveBackMicSilentNote(characterId);
+            });
+          } else await sendTick('idle', grid, { transcript });
         } catch {
           /* a missed look is a missed comment, never a broken session */
         } finally {

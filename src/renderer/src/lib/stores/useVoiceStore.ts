@@ -99,6 +99,16 @@ import { sharedContext } from '../voice/voiceAudio';
 import type { CallSpeakers } from '@shared/callSpeakers';
 import { MIC_ECHO_LINE_EVENT, type MicEchoLine } from '@shared/micEchoLine';
 import { createInterruptStats } from '../voice/interruptStats';
+import {
+  beginCallMic,
+  callMicFellBack,
+  callMicFor,
+  callMicFrame,
+  callMicLive,
+  callMicNote,
+  endCallMic,
+  takeMicSilentNote,
+} from '../voice/callMic';
 import { createFillerHold } from '../voice/fillerHold';
 import { createCutTracker } from '../voice/bargeCut';
 import { createVoiceReplyClock } from '../voice/replyClock';
@@ -584,6 +594,10 @@ function inGameNow(characterId: string): boolean {
 /** A companion's slice of the interrupt counts, for its hang-up report. */
 function interruptsFor(characterId: string): { interrupts: CallInterruptCounts } {
   return { interrupts: interruptStats.take(characterId) };
+}
+/** The mic is still there (callMic.ts `opened`). */
+function micOpen(): boolean {
+  return dictation !== null && !dictation.micTrack().ended;
 }
 /** 261127 (T563): Call press -> live -> opener audible, for voice_call_ended
  * (connectClock.ts). Measures only; nothing waits on it. */
@@ -1152,6 +1166,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
   unsubUiMirror = useUiStore.subscribe((s, prev) => {
     if (s.callMuted !== prev.callMuted) {
       dictation?.setMuted(s.callMuted);
+      callMicNote.muted(s.callMuted);
       if (get().participants.length) playMuteClick(s.callMuted);
     }
     if (s.callDeafened !== prev.callDeafened) {
@@ -1976,7 +1991,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       const peers = s.participants.filter((id) => id !== speakerId).map(nameOf);
       const quietSeconds = Math.round((Date.now() - idleQuietSince) / 1000);
       const result = await sei
-        .voiceIdleNudge?.({ characterId: speakerId, quietSeconds, peers, awaitingAnswer })
+        .voiceIdleNudge?.({ characterId: speakerId, quietSeconds, peers, awaitingAnswer, ...takeMicSilentNote(speakerId) })
         ?.catch(() => null);
       if (session !== mySession || mySeq !== directorSeq) return; // superseded while generating
       if (get().status !== 'live' || !get().participants.includes(speakerId)) return;
@@ -2122,6 +2137,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // transcripts never reach this line, so phantom audio cannot keep an
     // unattended call alive).
     noteCallActivity();
+    callMicNote.line();
     replyClockAt = performance.now(); // start the reply-latency clock (see speakCompanionLine)
     connectClock.closeOpener(); // a clip heard after this answers the player
     const mySeq = ++directorSeq; // cancels any in-flight companion chain
@@ -2277,7 +2293,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       // Typing to an on-call companion is presence for the inactivity
       // watchdog, solo or group alike; the director bookkeeping below stays
       // group-only.
-      if (s.status === 'live' && s.participants.includes(characterId)) noteCallActivity();
+      if (s.status === 'live' && s.participants.includes(characterId)) {
+        noteCallActivity();
+        callMicNote.typed();
+      }
       if (s.status !== 'live' || s.participants.length < 2 || !s.participants.includes(characterId)) return;
       const mySeq = ++directorSeq; // the player takes the floor: cancel running banter
       clearTurnCapture();
@@ -2820,6 +2839,21 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       // Breadcrumbs (261226): the local model and the mic start together here.
       if (policy.localModel === 'eager') callStage('stt_local');
       callStage('mic_open');
+      const onMicFallback = (): void => {
+        set({ callNotice: t('[using the default microphone, the one picked in Settings is not connected]') });
+        try {
+          sei.track('mic_device_fallback', { surface: 'call' });
+        } catch {
+          /* analytics is never load-bearing */
+        }
+      };
+      beginCallMic({
+        dictation: () => dictation,
+        shareActive: () => useBackseatStore.getState().sharingFor !== null,
+        onFallback: onMicFallback,
+        deviceId: micDeviceIdOf(callCfg?.mic_device_id),
+        muted: useUiStore.getState().callMuted,
+      });
       try {
         dictation = await createDictation({
           language: chatLanguage,
@@ -2833,12 +2867,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           gateScale: micGateScale(callCfg?.mic_sensitivity),
           onMicFallback: () => {
             if (session !== mySession) return;
-            set({ callNotice: t('[using the default microphone, the one picked in Settings is not connected]') });
-            try {
-              sei.track('mic_device_fallback', { surface: 'call' });
-            } catch {
-              /* analytics is never load-bearing */
-            }
+            callMicFellBack();
+            onMicFallback();
+          },
+          onFrame: (f) => {
+            if (session === mySession) callMicFrame(f);
           },
           onAudioEvent: (kept) => {
             if (session !== mySession) return;
@@ -2886,6 +2919,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             if (session !== mySession) return;
             const s = get();
             if (s.status !== 'live' || !s.participants.length) return;
+            callMicNote.transcript();
             if (span) echoLines.words(span.t0); // the words of a cut skip the gate
             // The director handles addressing, mirroring, and the reply chain.
             fillerHold.offer(text, span);
@@ -2944,6 +2978,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             // now so the STT request at utterance-end (and the TTS reply after)
             // lands on a warm connection. Throttled in main; fire-and-forget.
             if (active) void sei.voiceSttPrewarm?.().catch(() => {});
+            if (active) callMicNote.speech();
             // Keep the frame from when they STARTED talking: their line's grid
             // is taken as they finish (the newest frame is now), and reaches
             // back to this moment as history (261213, QA R1).
@@ -2956,6 +2991,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         });
       } catch (err) {
         if (session !== mySession) return;
+        endCallMic();
         queue?.stop();
         queue = null;
         silenceDressing();
@@ -3032,6 +3068,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       const now = Date.now();
       liveSince.set(characterId, now);
       interruptStats.join(characterId);
+      callMicNote.join(characterId);
+      callMicLive();
       // Tell main the call is live (260926): it closes the call itself on an
       // account switch and needs the same stopwatch start to time it.
       void sei.voiceCallSetActive({ characterId, active: true, live: true }).catch(() => {});
@@ -3084,6 +3122,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       set({ participants: [...s.participants, characterId] });
       liveSince.set(characterId, Date.now());
       interruptStats.join(characterId);
+      callMicNote.join(characterId);
       // A join is live the moment it lands (no ring), so open + live in one.
       void sei.voiceCallSetActive({ characterId, active: true, live: true }).catch(() => {});
       // Tell the companions already on the call that someone joined, so they know
@@ -3137,7 +3176,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           characterId,
           active: false,
           ...(since !== undefined
-            ? { connectedMs: Date.now() - since, ...interruptsFor(characterId), ...connectFor(characterId), ...speakersReport() }
+            ? { connectedMs: Date.now() - since, ...interruptsFor(characterId), ...connectFor(characterId), ...speakersReport(), ...callMicFor(characterId, micOpen()) }
             : {}),
           reason,
         })
@@ -3182,6 +3221,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       if (participants.length) playHangupChime();
       ttsStreams.clear();
       ttsOrphans.clear();
+      const micWasOpen = micOpen();
       dictation?.stop();
       dictation = null;
       queue?.stop();
@@ -3193,12 +3233,13 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           .voiceCallSetActive({
             characterId: id,
             active: false,
-            ...(since !== undefined ? { connectedMs: now - since, ...interruptsFor(id), ...connectFor(id), ...speakersReport() } : {}),
+            ...(since !== undefined ? { connectedMs: now - since, ...interruptsFor(id), ...connectFor(id), ...speakersReport(), ...callMicFor(id, micWasOpen) } : {}),
             reason,
           })
           .catch(() => {});
       }
       stopSpeakerDelay();
+      endCallMic();
       liveSince.clear();
       connectClock.reset();
       directorSendSeq.clear();
@@ -3291,11 +3332,17 @@ export function voiceTtsDrained(): boolean {
   return pendingTts === 0 && !(queue?.speaking() ?? false);
 }
 
-/** 261127: Settings > Microphone sensitivity moved during a call. The device
- * choice waits for the next call (reopening the mic mid-call would reset the
- * echo canceller); the threshold applies at once. */
+/** 261127: Settings > Microphone sensitivity moved during a call: applies at
+ * once. The device choice does too while the call has heard nothing (261228,
+ * callMic.ts applyMicDeviceToCall); after that it waits for the next call,
+ * since reopening the mic would reset the echo canceller. */
 export function applyMicSensitivityToCall(sensitivity: number): void {
   dictation?.setGateScale(micGateScale(sensitivity));
+}
+
+/** 261228: the live call's mic level, for the meter in the microphone check. */
+export function callMicLevel(): { rms: number; openLevel: number } {
+  return dictation?.micLevel() ?? { rms: 0, openLevel: 0 };
 }
 
 // Dev-only (Vite HMR): let the STALE instance release the world before the

@@ -132,3 +132,51 @@ export function listMicDevices(
   }
   return out;
 }
+
+/** How long the unprocessed listen runs (micRawProbe). */
+export const MIC_PROBE_MS = 2_000;
+
+/**
+ * Listen to one device for two seconds with every processing step off, and
+ * say whether it gives any signal at all (261228, T853). A working mic is
+ * never digital zero for that long, whatever our own noise suppression made
+ * of the room. 'failed' when the listen itself could not run, which says
+ * nothing about the mic. The audio is only compared with zero and dropped.
+ */
+export async function micRawProbe(
+  deviceId: string | undefined,
+  getUserMedia: GetUserMedia = (c) => navigator.mediaDevices.getUserMedia(c),
+): Promise<'silent' | 'signal' | 'failed'> {
+  let stream: MediaStream | null = null;
+  let ctx: AudioContext | null = null;
+  try {
+    stream = await getUserMedia({
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+        ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+      },
+    });
+    ctx = new AudioContext();
+    const analyser = ctx.createAnalyser();
+    // 0.68 s at 48 kHz, read every 250 ms: no gap between two reads.
+    analyser.fftSize = 32_768;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+    const buf = new Float32Array(analyser.fftSize);
+    const from = ctx.currentTime;
+    for (let waited = 0; waited < MIC_PROBE_MS; waited += 250) {
+      await new Promise((r) => setTimeout(r, 250));
+      analyser.getFloatTimeDomainData(buf);
+      if (buf.some((v) => v !== 0)) return 'signal';
+    }
+    // A graph that never ran reads zeros too, and so does a track that died.
+    const ran = ctx.currentTime - from >= MIC_PROBE_MS / 2_000;
+    return ran && stream.getAudioTracks()[0]?.readyState === 'live' ? 'silent' : 'failed';
+  } catch {
+    return 'failed';
+  } finally {
+    stream?.getTracks().forEach((t) => t.stop());
+    void ctx?.close().catch(() => {});
+  }
+}
