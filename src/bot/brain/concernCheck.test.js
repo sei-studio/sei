@@ -67,7 +67,7 @@ describe('concernNote', () => {
     expect(concernNote(says('DANGER', { time: true }), { clock: CLOCK })).toBe(concernNote(says('DANGER')))
   })
 
-  it('gives the goodbye cue to every reading but danger, and without a reading', () => {
+  it('gives the goodbye cue unless the line may be about danger, and also without a reading', () => {
     const cue = '[cue]'
     expect(concernNote(null, { cue })).toBe(cue)
     expect(concernNote(null, { cue, clock: CLOCK })).toBe(`${cue}\n${CLOCK}`)
