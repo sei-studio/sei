@@ -21,6 +21,7 @@ import type { GameInstall, GameJoinContext, GameModule } from '../index';
 // main's import in front of the first window. Types only here.
 import type { TerrariaInstallEnv } from './install';
 import { createTerrariaWatcher } from './watcher';
+import { hostSaveEnv, linkExists } from './savePath';
 import { createDedupedSink, trackSetupStep, type SetupSink } from '../../setupTelemetry';
 import { classifyFailReason } from '../../../shared/setupTelemetry';
 
@@ -61,6 +62,7 @@ export interface TerrariaGameModule extends GameModule {
   getSetupState(): Promise<TerrariaSetupState>;
   runInstall(): Promise<TerrariaActionResult>;
   runLaunch(): Promise<TerrariaActionResult>;
+  runRemove(): Promise<TerrariaActionResult>;
 }
 
 function defaultDeps(): TerrariaModuleDeps {
@@ -91,7 +93,7 @@ export function createTerrariaGameModule(overrides: Partial<TerrariaModuleDeps> 
   const trackOnce = createDedupedSink(track);
   let envCache: TerrariaInstallEnv | null = deps.env ?? null;
   async function env(): Promise<TerrariaInstallEnv> {
-    return (envCache ??= (await import('./install')).defaultEnv());
+    return (envCache ??= await (await import('./install')).defaultEnv());
   }
   let token: string | null = null;
   let installed = true;
@@ -119,6 +121,18 @@ export function createTerrariaGameModule(overrides: Partial<TerrariaModuleDeps> 
       }
     },
   });
+
+  // 261227: nobody who never set Terraria up pays for a poll. It runs while
+  // link.json exists: looked for once at app start, and again on every world
+  // check, install and launch.
+  let onWorld: ((s: WorldState) => void) | null = null;
+  async function pollIfSetUp(): Promise<void> {
+    if (!onWorld) return;
+    const there = await linkExists(deps.env ?? (await hostSaveEnv())).catch(() => false);
+    if (!onWorld) return;
+    if (there) watcher.start({ onUpdate: onWorld });
+    else watcher.stop();
+  }
 
   const tagged = (): TerrariaWorldState => ({ game: 'terraria', ...watcher.latest() }) as TerrariaWorldState;
 
@@ -155,7 +169,7 @@ export function createTerrariaGameModule(overrides: Partial<TerrariaModuleDeps> 
     return { ok: false, reason, message, state };
   }
 
-  function tracked(step: 'mod_copy' | 'launch', r: TerrariaActionResult): TerrariaActionResult {
+  function tracked(step: 'mod_copy' | 'mod_remove' | 'launch', r: TerrariaActionResult): TerrariaActionResult {
     if (r.ok) track({ game: 'terraria', step, outcome: 'ok', store: 'steam' });
     else track({ game: 'terraria', step, outcome: 'fail', store: 'steam', error_code: failCode(r.reason), reason: classifyFailReason(r.message) });
     return r;
@@ -190,7 +204,7 @@ export function createTerrariaGameModule(overrides: Partial<TerrariaModuleDeps> 
         const msg = (err as Error)?.message ?? String(err);
         return tracked('mod_copy', fail(/GAME_PACK|download/i.test(msg) ? 'pack_missing' : 'failed', msg, s));
       }
-      void watcher.checkNow().catch(() => undefined);
+      void pollIfSetUp();
       return tracked('mod_copy', { ok: true, state: await setupState() });
     });
   }
@@ -203,10 +217,39 @@ export function createTerrariaGameModule(overrides: Partial<TerrariaModuleDeps> 
       if (pre) return tracked('launch', pre);
       const { launchTerraria } = await import('./launch');
       const r = await launchTerraria({ env: await env(), openExternal: deps.openExternal, fetch: deps.fetch, logger });
-      if (!r.launched && 'error' in r) return tracked('launch', fail('failed', `tModLoader did not start: ${r.error}`, s));
+      if (!r.launched && 'modOff' in r) {
+        return tracked('launch', fail('mod_off', 'GAME_MOD_OFF: The Sei mod is switched off in tModLoader, so your companion could not join. Switch it on first.', await setupState()));
+      }
+      if (!r.launched && 'error' in r) {
+        if (r.step === 'mod_copy') return tracked('launch', fail('failed', r.error, s));
+        return tracked('launch', fail('failed', `tModLoader did not start: ${r.error}`, s));
+      }
       if (r.launched) launchedAt = Date.now();
-      void watcher.checkNow().catch(() => undefined);
-      return tracked('launch', { ok: true, state: await setupState() });
+      const modNotUpdated = r.launched ? r.modNotUpdated : undefined;
+      if (modNotUpdated) tracked('mod_copy', fail('failed', modNotUpdated, s));
+      void pollIfSetUp();
+      return tracked('launch', { ok: true, state: await setupState(), ...(modNotUpdated ? { modNotUpdated: true as const } : {}) });
+    });
+  }
+
+  async function runRemove(): Promise<TerrariaActionResult> {
+    return single(async () => {
+      track({ game: 'terraria', step: 'mod_remove', outcome: 'start', store: 'steam' });
+      const e = await env();
+      const { terrariaAnswers } = await import('./launch');
+      // A running tModLoader writes its mod list back when it closes, and Windows holds the file.
+      if (await terrariaAnswers(e, deps.fetch ?? fetch)) {
+        return tracked('mod_remove', fail('running', 'GAME_REMOVE_FAILED: tModLoader is running. Close tModLoader, then try again.', await setupState()));
+      }
+      try {
+        await (await import('./install')).removeTerrariaMod(e);
+      } catch (err) {
+        return tracked('mod_remove', fail('failed', (err as Error)?.message ?? String(err), await setupState()));
+      }
+      logger.info('[sei/terraria] companion mod removed');
+      await watcher.checkNow().catch(() => undefined); // tell the panel, then stop looking
+      await pollIfSetUp();
+      return tracked('mod_remove', { ok: true, state: await setupState() });
     });
   }
 
@@ -234,12 +277,15 @@ export function createTerrariaGameModule(overrides: Partial<TerrariaModuleDeps> 
     collides: (a, b) => a.toLowerCase() === b.toLowerCase(),
     watcher: {
       start({ onUpdate }) {
-        watcher.start({ onUpdate: (s) => onUpdate(s) });
+        onWorld = (s) => onUpdate(s);
+        void pollIfSetUp();
       },
       async checkNow(): Promise<WorldState> {
+        await pollIfSetUp();
         return watcher.checkNow();
       },
       stop() {
+        onWorld = null;
         watcher.stop();
       },
     },
@@ -274,5 +320,6 @@ export function createTerrariaGameModule(overrides: Partial<TerrariaModuleDeps> 
     getSetupState: setupState,
     runInstall,
     runLaunch,
+    runRemove,
   };
 }

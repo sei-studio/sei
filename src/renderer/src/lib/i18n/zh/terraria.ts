@@ -24,5 +24,12 @@ export const ZH_TERRARIA: Record<string, string> = {
   "You joined someone else's server. Your companion can only join a world this computer runs.": "你加入的是别人的服务器。伙伴只能加入这台电脑运行的世界。",
   "Your world is open.": "你的世界已打开。",
   "tModLoader is installed.": "已安装 tModLoader。",
+  "The Sei mod is switched off in tModLoader. Your companion joins your world through it.": "Sei 模组在 tModLoader 中被关闭了。伙伴会通过它加入你的世界。",
+  "Switch it on": "打开它",
+  "Couldn't update the Sei mod. Your companion uses the older one for now.": "无法更新 Sei 模组。伙伴暂时使用旧版本。",
+  "Remove the Sei mod": "移除 Sei 模组",
+  "Couldn't remove the Sei mod.": "无法移除 Sei 模组。",
+  "Close tModLoader first, then try again.": "请先关闭 tModLoader，然后再试一次。",
+  "Your worlds, your characters and your other mods stay as they are.": "你的世界、角色和其他模组都会保持原样。",
   "tModLoader is running with the Sei mod.": "tModLoader 正在运行，并已载入 Sei 模组。",
 };

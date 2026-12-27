@@ -2521,5 +2521,12 @@ export const IT: Record<string, string> = {
   "You joined someone else's server. Your companion can only join a world this computer runs.": "Sei entrato nel server di un'altra persona. Il tuo compagno può entrare solo in un mondo avviato su questo computer.",
   "Your world is open.": "Il tuo mondo è aperto.",
   "tModLoader is installed.": "tModLoader è installato.",
+  "The Sei mod is switched off in tModLoader. Your companion joins your world through it.": "La mod di Sei è disattivata in tModLoader. Il tuo compagno entra nel tuo mondo tramite la mod.",
+  "Switch it on": "Attivala",
+  "Couldn't update the Sei mod. Your companion uses the older one for now.": "Impossibile aggiornare la mod di Sei. Per ora il tuo compagno usa quella precedente.",
+  "Remove the Sei mod": "Rimuovi la mod di Sei",
+  "Couldn't remove the Sei mod.": "Impossibile rimuovere la mod di Sei.",
+  "Close tModLoader first, then try again.": "Chiudi prima tModLoader, poi riprova.",
+  "Your worlds, your characters and your other mods stay as they are.": "I tuoi mondi, i tuoi personaggi e le altre mod restano come sono.",
   "tModLoader is running with the Sei mod.": "tModLoader è in esecuzione con la mod di Sei.",
 };

@@ -2425,6 +2425,8 @@ export interface RendererApi {
   terrariaInstall(): Promise<TerrariaActionResult>;
   /** Install or update the mod as needed, then start tModLoader through Steam. */
   terrariaLaunch(): Promise<TerrariaActionResult>;
+  /** Take the mod out of tModLoader again (the mod file, its line in the mod list and the link). */
+  terrariaRemove(): Promise<TerrariaActionResult>;
 
   // Character CRUD
   listCharacters(): Promise<Character[]>;

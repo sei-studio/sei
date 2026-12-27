@@ -2722,5 +2722,12 @@ export const RU: Record<string, string> = {
   "You joined someone else's server. Your companion can only join a world this computer runs.": "Вы зашли на чужой сервер. Компаньон может зайти только в мир, запущенный на этом компьютере.",
   "Your world is open.": "Ваш мир открыт.",
   "tModLoader is installed.": "tModLoader установлен.",
+  "The Sei mod is switched off in tModLoader. Your companion joins your world through it.": "Мод Sei выключен в tModLoader. Через него компаньон заходит в ваш мир.",
+  "Switch it on": "Включить",
+  "Couldn't update the Sei mod. Your companion uses the older one for now.": "Не удалось обновить мод Sei. Пока компаньон использует прежний.",
+  "Remove the Sei mod": "Убрать мод Sei",
+  "Couldn't remove the Sei mod.": "Не удалось убрать мод Sei.",
+  "Close tModLoader first, then try again.": "Сначала закройте tModLoader, затем попробуйте снова.",
+  "Your worlds, your characters and your other mods stay as they are.": "Ваши миры, персонажи и другие моды останутся как есть.",
   "tModLoader is running with the Sei mod.": "tModLoader работает с модом Sei.",
 };

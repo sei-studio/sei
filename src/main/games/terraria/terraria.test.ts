@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,14 +7,16 @@ import {
   compareVersions,
   detectTerraria,
   installTerrariaMod,
+  parseEnabledMods,
   parseLink,
   paths,
   readTmodHeader,
+  removeTerrariaMod,
   steamAppsInLibraries,
   tmlSaveDir,
-  withModEnabled,
   type TerrariaInstallEnv,
 } from './install';
+import { hostSaveEnv } from './savePath';
 import { stateFromHellos, createTerrariaWatcher } from './watcher';
 import { terrariaAppearanceFrom } from './appearance';
 import { launchTerraria, TML_STEAM_URL } from './launch';
@@ -60,11 +62,27 @@ describe('terraria install helpers', () => {
     expect(steamAppsInLibraries('garbage {', [105600]).size).toBe(0);
     expect(compareVersions('0.1.10', '0.1.9')).toBeGreaterThan(0);
     expect(compareVersions('0.1.0', '0.1')).toBe(0);
-    expect(withModEnabled('["CalamityMod"]')).toEqual(['CalamityMod', 'SeiCompanion']);
-    expect(withModEnabled('["SeiCompanion"]')).toEqual(['SeiCompanion']);
-    expect(withModEnabled('not json')).toEqual(['SeiCompanion']);
+    expect(parseEnabledMods('["CalamityMod"]')).toEqual(['CalamityMod']);
+    expect(parseEnabledMods('\uFEFF["CalamityMod"]\r\n')).toEqual(['CalamityMod']);
+    // tModLoader reads no file, an empty one and "null" as no mods; so does Sei.
+    for (const none of [null, '', ' \n', 'null', '[]']) expect(parseEnabledMods(none)).toEqual([]);
+    for (const bad of ['not json', '["Calam', '{"a":1}', '["CalamityMod", 3]']) expect(parseEnabledMods(bad)).toBeNull();
     expect(parseLink('{"port":27460,"token":"0123456789abcdef0123"}')).toEqual({ port: 27460, token: '0123456789abcdef0123' });
     expect(parseLink('{"port":27460,"token":"short"}')).toBeNull();
+  });
+
+  it('asks Windows for the Documents folder, which OneDrive moves (261227)', async () => {
+    const moved = async (): Promise<string> => 'C:\\Users\\you\\OneDrive\\Documents';
+    expect(tmlSaveDir(await hostSaveEnv('win32', moved))).toBe('C:\\Users\\you\\OneDrive\\Documents\\My Games\\Terraria\\tModLoader');
+    // Windows did not answer: the usual place.
+    const e = await hostSaveEnv('win32', async () => { throw new Error('no'); });
+    expect(tmlSaveDir({ ...e, home: 'C:\\Users\\you' })).toBe('C:\\Users\\you\\Documents\\My Games\\Terraria\\tModLoader');
+    // tModLoader does not use Documents on the other two, and asking a Mac for it is a privacy prompt.
+    let asked = 0;
+    for (const os of ['darwin', 'linux'] as const) {
+      expect((await hostSaveEnv(os, async () => { asked++; return '/elsewhere'; })).documents).toBeUndefined();
+    }
+    expect(asked).toBe(0);
   });
 
   it('reads the checked-in .tmod header', async () => {
@@ -90,6 +108,73 @@ describe('terraria install helpers', () => {
     const again = await installTerrariaMod(e);
     expect(again.upgraded).toBe(false);
     expect(again.link.token).toBe(r.link.token);
+  });
+
+  it("replaces a build with the same version and other bytes, and keeps a newer one (261227)", async () => {
+    const e = await env();
+    await installTerrariaMod(e);
+    const file = paths.tmod(tmlSaveDir(e));
+    const good = await readFile(file);
+    const v = readTmodHeader(good)!.version;
+    const other = Buffer.from(good);
+    other[other.length - 1] ^= 0xff;
+    await writeFile(file, other);
+    expect(await installTerrariaMod(e)).toMatchObject({ upgraded: true, from: v, to: v });
+    expect((await readFile(file)).equals(good)).toBe(true);
+    // Same length version string, higher: from a newer Sei. Not downgraded.
+    const newer = Buffer.from(good);
+    const at = newer.indexOf(Buffer.from(v, 'latin1'));
+    newer.write(`9${v.slice(1)}`, at, 'latin1');
+    await writeFile(file, newer);
+    expect(await installTerrariaMod(e)).toMatchObject({ upgraded: false, to: `9${v.slice(1)}` });
+    expect((await readFile(file)).equals(newer)).toBe(true);
+    // A cut-off file has no version to read and is replaced.
+    await writeFile(file, good.subarray(0, 100));
+    expect((await installTerrariaMod(e)).upgraded).toBe(true);
+  });
+
+  it("leaves a mod list it cannot read alone and copies nothing (261227)", async () => {
+    const e = await env();
+    const saveDir = tmlSaveDir(e);
+    await mkdir(paths.mods(saveDir), { recursive: true });
+    await writeFile(paths.enabled(saveDir), '["CalamityMod", "Magic');
+    await expect(installTerrariaMod(e)).rejects.toThrow(/enabled\.json.*Manage Mods/);
+    expect(await readFile(paths.enabled(saveDir), 'utf8')).toBe('["CalamityMod", "Magic');
+    expect(await readdir(paths.mods(saveDir))).toEqual(['enabled.json']);
+  });
+
+  it('keeps the list from before its change beside it, and no temp file (261227)', async () => {
+    const e = await env();
+    const saveDir = tmlSaveDir(e);
+    await mkdir(paths.mods(saveDir), { recursive: true });
+    const theirs = '[\r\n  "CalamityMod",\r\n  "MagicStorage"\r\n]';
+    await writeFile(paths.enabled(saveDir), theirs);
+    await installTerrariaMod(e);
+    expect(await readFile(paths.enabledBackup(saveDir), 'utf8')).toBe(theirs);
+    await installTerrariaMod(e); // nothing to change: the backup is still the player's own
+    expect(await readFile(paths.enabledBackup(saveDir), 'utf8')).toBe(theirs);
+    expect((await readdir(paths.mods(saveDir))).sort()).toEqual(['SeiCompanion.tmod', 'enabled.json', 'enabled.json.sei-backup']);
+  });
+
+  it('takes all three files out again and leaves the other mods (261227)', async () => {
+    const e = await env();
+    const saveDir = tmlSaveDir(e);
+    await mkdir(paths.mods(saveDir), { recursive: true });
+    await writeFile(paths.enabled(saveDir), '["CalamityMod"]');
+    await writeFile(path.join(paths.mods(saveDir), 'CalamityMod.tmod'), 'x');
+    await installTerrariaMod(e);
+    await removeTerrariaMod(e);
+    expect(await detectTerraria(e)).toMatchObject({ modInstalled: false, modEnabled: false, linked: false });
+    expect(JSON.parse(await readFile(paths.enabled(saveDir), 'utf8'))).toEqual(['CalamityMod']);
+    expect((await readdir(paths.mods(saveDir))).sort()).toEqual(['CalamityMod.tmod', 'enabled.json', 'enabled.json.sei-backup']);
+    expect(await readdir(saveDir)).toEqual(['Mods']);
+    await removeTerrariaMod(e); // again: nothing to do, no error
+    // A damaged list is left as it is; the mod still goes.
+    await installTerrariaMod(e);
+    await writeFile(paths.enabled(saveDir), '["Calam');
+    await removeTerrariaMod(e);
+    expect(await readFile(paths.enabled(saveDir), 'utf8')).toBe('["Calam');
+    expect((await detectTerraria(e)).modInstalled).toBe(false);
   });
 
   it('says when Steam has no tModLoader, and when it cannot tell', async () => {
@@ -154,6 +239,78 @@ describe('terraria launch', () => {
     const r2 = await launchTerraria({ env: e, openExternal: async (u) => void opened.push(u), fetch: async () => new Response(JSON.stringify({ mod: 'SeiCompanion', version: '0.1.0', protocol: 1, game: 'terraria', port: 27460, role: 'single', world: { loaded: false } })) });
     expect(r2).toEqual({ launched: false, alreadyRunning: true });
     expect(opened).toHaveLength(1);
+  });
+});
+
+describe('terraria launch and the player\'s own choices (261227)', () => {
+  const closed: typeof fetch = () => Promise.reject(new Error('closed'));
+
+  it('does not switch a mod back on that the player switched off, or bring back one they deleted', async () => {
+    const e = await env();
+    const saveDir = tmlSaveDir(e);
+    const opened: string[] = [];
+    const go = () => launchTerraria({ env: e, openExternal: async (u) => void opened.push(u), fetch: closed });
+    await installTerrariaMod(e);
+    await writeFile(paths.enabled(saveDir), '["CalamityMod"]');
+    expect(await go()).toEqual({ launched: false, modOff: true });
+    expect(await readFile(paths.enabled(saveDir), 'utf8')).toBe('["CalamityMod"]');
+    await writeFile(paths.enabled(saveDir), '["CalamityMod","SeiCompanion"]');
+    await rm(paths.tmod(saveDir));
+    expect(await go()).toEqual({ launched: false, modOff: true });
+    expect((await detectTerraria(e)).modInstalled).toBe(false);
+    expect(opened).toEqual([]);
+    // Asked for with the button, it is on again and starts.
+    await installTerrariaMod(e);
+    expect(await go()).toEqual({ launched: true });
+  });
+
+  it('starts with the mod that is in when the update fails, and says so; with none in it does not start', async () => {
+    const e = await env();
+    await installTerrariaMod(e);
+    const events: SetupStepInput[] = [];
+    const opened: string[] = [];
+    const broken = { ...e, getPackRoot: async () => path.join(e.home, 'no-pack') };
+    const m = createTerrariaGameModule({ env: broken, fetch: closed, openExternal: async (u) => void opened.push(u), track: (i) => void events.push(i), packStateRoot: async () => null });
+    expect(await m.runLaunch()).toMatchObject({ ok: true, modNotUpdated: true });
+    expect(events.map((x) => `${x.step}:${x.outcome}`)).toEqual(expect.arrayContaining(['mod_copy:fail', 'launch:ok']));
+    expect(await m.runRemove()).toMatchObject({ ok: true, state: { modInstalled: false, modEnabled: false, linked: false } });
+    expect(await m.runLaunch()).toMatchObject({ ok: false, reason: 'failed' });
+    expect(opened).toHaveLength(1);
+  });
+
+  it('does not take the mod out from under a running game', async () => {
+    const e = await env();
+    await installTerrariaMod(e);
+    const up: typeof fetch = async () => new Response(JSON.stringify({ mod: 'SeiCompanion', version: '0.1.0', protocol: 1, game: 'terraria', port: 27460, role: 'single', world: { loaded: false } }));
+    const m = createTerrariaGameModule({ env: e, fetch: up, openExternal: async () => {}, track: () => {}, packStateRoot: async () => null });
+    expect(await m.runRemove()).toMatchObject({ ok: false, reason: 'running' });
+    expect((await detectTerraria(e)).modInstalled).toBe(true);
+  });
+});
+
+describe('terraria watcher at app start (261227)', () => {
+  it('polls only where the mod was set up, and from the moment it is', async () => {
+    const e = await env();
+    let probes = 0;
+    const seen: string[] = [];
+    const m = createTerrariaGameModule({
+      env: e, intervalMs: 20, openExternal: async () => {}, track: () => {}, packStateRoot: async () => null,
+      fetch: () => { probes++; return Promise.reject(new Error('closed')); },
+    });
+    const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+    m.watcher.start({ onUpdate: (s) => void seen.push(s.kind) });
+    closers.push(async () => m.watcher.stop());
+    await wait(150);
+    expect([probes, seen]).toEqual([0, []]); // not even a state is pushed
+    await m.runInstall();
+    await wait(150);
+    expect(probes).toBeGreaterThan(5);
+    await m.runRemove();
+    expect(seen.at(-1)).toBe('not_installed');
+    await wait(60);
+    const after = probes;
+    await wait(150);
+    expect(probes).toBe(after);
   });
 });
 

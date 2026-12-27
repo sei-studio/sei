@@ -65,6 +65,8 @@ export const TERRARIA_SETUP_STEPS = [
   'find_game',
   /** The companion mod copied into the tModLoader save folder and enabled. */
   'mod_copy',
+  /** The player had Sei take the mod out again. */
+  'mod_remove',
   /** Sei asked Steam to start tModLoader. */
   'launch',
   /** The mod answered a hello with a world loaded (first per process). */

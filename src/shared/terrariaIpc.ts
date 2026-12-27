@@ -137,10 +137,12 @@ export interface TerrariaSetupState {
   linked: boolean;
 }
 
-export type TerrariaActionFailure = 'no_tml' | 'no_save_dir' | 'pack_missing' | 'failed';
+/** `mod_off`: the player switched the mod off (or deleted it) in tModLoader. `running`: tModLoader has to be closed first. */
+export type TerrariaActionFailure = 'no_tml' | 'no_save_dir' | 'pack_missing' | 'mod_off' | 'running' | 'failed';
 
 export type TerrariaActionResult =
-  | { ok: true; state: TerrariaSetupState }
+  /** `modNotUpdated`: started, but with the older mod that was already in. */
+  | { ok: true; state: TerrariaSetupState; modNotUpdated?: true }
   | { ok: false; reason: TerrariaActionFailure; message: string; state: TerrariaSetupState | null };
 
 export const TerrariaChannel = {
@@ -150,4 +152,6 @@ export const TerrariaChannel = {
   install: 'terraria:install',
   /** Invoke: () → TerrariaActionResult; installs or updates the mod as needed, then starts tModLoader through Steam. */
   launch: 'terraria:launch',
+  /** Invoke: () → TerrariaActionResult after taking the mod, its enabled.json line and link.json out again. */
+  remove: 'terraria:remove',
 } as const;

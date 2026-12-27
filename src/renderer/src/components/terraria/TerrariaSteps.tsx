@@ -4,14 +4,15 @@
  * pending summon opens (TerrariaSteps, the token-styled numbered list).
  *
  *   1. tModLoader is installed     (Sei reads the Steam library)
- *   2. the Sei mod is in           (one button: Sei copies + enables it)
+ *   2. the Sei mod is in           (one button: Sei copies + enables it; a
+ *                                   quiet one takes it out again)
  *   3. tModLoader is running       (the mod answers its hello)
  *   4. a world is open             (single player or Host and Play)
  *
  * While no world is open it polls detection every few seconds. Main's world
  * watcher (useDataStore.worlds.terraria) carries steps 3 and 4.
  */
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useT } from '../../lib/i18n';
 import { userFacingDetail } from '../../lib/errors';
 import { Button } from '../Button';
@@ -37,6 +38,7 @@ export function useTerrariaSetupSteps(skin: StepSkin): TerrariaSetup {
   const installBusy = useTerrariaStore((s) => s.installBusy);
   const launching = useTerrariaStore((s) => s.launching);
   const failure = useTerrariaStore((s) => s.failure);
+  const modNotUpdated = useTerrariaStore((s) => s.modNotUpdated);
   const refresh = useTerrariaStore((s) => s.refresh);
   const runInstall = useTerrariaStore((s) => s.runInstall);
   const launchGame = useTerrariaStore((s) => s.launchGame);
@@ -57,6 +59,8 @@ export function useTerrariaSetupSteps(skin: StepSkin): TerrariaSetup {
   // null = the Steam library could not be read: do not block on it.
   const tmlOk = running || (setup != null && setup.tmlInstalled !== false);
   const modReady = running || (setup != null && setup.modInstalled && setup.modEnabled && setup.linked);
+  // In, but the player switched it off in tModLoader: say so, never switch it on unasked.
+  const modOff = !modReady && setup != null && setup.modInstalled && !setup.modEnabled;
   const installFail = failure?.action === 'install' ? failure : null;
   const launchFail = failure?.action === 'launch' ? failure : null;
   // Main's text goes under the copy only when it reads as a sentence for
@@ -90,13 +94,21 @@ export function useTerrariaSetupSteps(skin: StepSkin): TerrariaSetup {
       title: t('The Sei mod'),
       done: modReady,
       body: modReady ? (
-        <span>{t('The Sei mod is in tModLoader (v{version}).', { version: setup?.modVersion ?? '?' })}</span>
+        <>
+          <span>{t('The Sei mod is in tModLoader (v{version}).', { version: setup?.modVersion ?? '?' })}</span>
+          <RemoveMod skin={skin} />
+        </>
       ) : (
         <>
           {installFail ? (
             <>
               <span role="alert">{t("Couldn't add the Sei mod.")}</span>
               {installDetail ? <span className={skin.sub}>{installDetail}</span> : null}
+            </>
+          ) : modOff ? (
+            <>
+              <span>{t('The Sei mod is switched off in tModLoader. Your companion joins your world through it.')}</span>
+              <span className={skin.sub}>{t('Close tModLoader first if it is open.')}</span>
             </>
           ) : (
             <>
@@ -106,9 +118,10 @@ export function useTerrariaSetupSteps(skin: StepSkin): TerrariaSetup {
           )}
           <div className={skin.actions}>
             <SkinButton kind="primary" disabled={installBusy || launching || !tmlOk} onClick={() => void runInstall()}>
-              {installFail ? t('Try again') : t('Add the Sei mod')}
+              {installFail ? t('Try again') : modOff ? t('Switch it on') : t('Add the Sei mod')}
             </SkinButton>
           </div>
+          {modOff ? <RemoveMod skin={skin} /> : null}
         </>
       ),
     },
@@ -117,7 +130,10 @@ export function useTerrariaSetupSteps(skin: StepSkin): TerrariaSetup {
       title: t('Start tModLoader'),
       done: running,
       body: running ? (
-        <span>{t('tModLoader is running with the Sei mod.')}</span>
+        <>
+          <span>{t('tModLoader is running with the Sei mod.')}</span>
+          {modNotUpdated ? <span className={skin.sub}>{t("Couldn't update the Sei mod. Your companion uses the older one for now.")}</span> : null}
+        </>
       ) : (
         <>
           <span>{t('Start tModLoader from here or from Steam.')}</span>
@@ -159,6 +175,40 @@ export function useTerrariaSetupSteps(skin: StepSkin): TerrariaSetup {
     allDone: steps.every((s) => s.done),
     known: setup != null || running,
   };
+}
+
+/** Taking the mod out again: a quiet button, one line on what it does, and a second press. */
+function RemoveMod({ skin }: { skin: StepSkin }): React.ReactElement {
+  const t = useT();
+  const [asking, setAsking] = useState(false);
+  const busy = useTerrariaStore((s) => s.installBusy || s.launching);
+  const failure = useTerrariaStore((s) => (s.failure?.action === 'remove' ? s.failure : null));
+  const removeMod = useTerrariaStore((s) => s.removeMod);
+  const { Button: SkinButton } = skin;
+  if (!asking) {
+    return (
+      <button type="button" className={skin.link} onClick={() => setAsking(true)}>{t('Remove the Sei mod')}</button>
+    );
+  }
+  const detail = failure && failure.reason !== 'running' ? detailLine(failure.message) : null;
+  return (
+    <>
+      {failure ? (
+        <>
+          <span role="alert">
+            {failure.reason === 'running' ? t('Close tModLoader first, then try again.') : t("Couldn't remove the Sei mod.")}
+          </span>
+          {detail ? <span className={skin.sub}>{detail}</span> : null}
+        </>
+      ) : (
+        <span className={skin.sub}>{t('Your worlds, your characters and your other mods stay as they are.')}</span>
+      )}
+      <div className={skin.actions}>
+        <SkinButton kind="quiet" disabled={busy} onClick={() => void removeMod()}>{t('Remove')}</SkinButton>
+        <SkinButton kind="quiet" disabled={busy} onClick={() => setAsking(false)}>{t('Cancel')}</SkinButton>
+      </div>
+    </>
+  );
 }
 
 function detailLine(message: string): string | null {

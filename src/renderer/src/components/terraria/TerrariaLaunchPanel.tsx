@@ -18,6 +18,7 @@ import { BackToSeiOffer } from '../BackToSeiOffer';
 import { Button } from '../Button';
 import { GamePackCard } from '../games/GamePackCard';
 import { DEFAULT_STEPPER_SKIN, SetupStepper, useSetupWindow, type StepButtonProps, type StepSkin } from '../games/SetupStepper';
+import { useTerrariaStore } from './useTerrariaStore';
 import { useTerrariaSetupSteps, TERRARIA_GAME_NAME as GAME_NAME } from './TerrariaSteps';
 import styles from './terraria.module.css';
 
@@ -47,6 +48,7 @@ export function TerrariaLaunchPanel({ characterId }: TerrariaLaunchPanelProps): 
   const world = useDataStore((s) => s.worlds.terraria);
   const setup = useTerrariaSetupSteps(STEP_SKIN);
   const win = useSetupWindow(setup.allDone);
+  const modNotUpdated = useTerrariaStore((s) => s.modNotUpdated);
 
   const tw = world && world.game === 'terraria' ? world : null;
   const connecting = summon?.kind === 'connecting';
@@ -87,6 +89,9 @@ export function TerrariaLaunchPanel({ characterId }: TerrariaLaunchPanelProps): 
       </Button>
       {waiting ? <p className={styles.worldLine} role="status">{t('Waiting for your world...')}</p> : null}
       {tw?.kind === 'open' ? <p className={styles.worldLine}>{t('Your world is open.')}</p> : null}
+      {modNotUpdated && win.mode === null ? (
+        <p className={styles.worldLine} role="status">{t("Couldn't update the Sei mod. Your companion uses the older one for now.")}</p>
+      ) : null}
       {failReason ? (
         <p className={styles.failLine} role="alert">{failReason}</p>
       ) : null}

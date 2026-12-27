@@ -2722,5 +2722,12 @@ export const JA: Record<string, string> = {
   "You joined someone else's server. Your companion can only join a world this computer runs.": "ほかの人のサーバーに参加しています。相棒が参加できるのは、このPCで動いているワールドだけです。",
   "Your world is open.": "ワールドが開いています。",
   "tModLoader is installed.": "tModLoaderはインストール済みです。",
+  "The Sei mod is switched off in tModLoader. Your companion joins your world through it.": "SeiのMODがtModLoaderでオフになっています。相棒はこのMODを通してあなたのワールドに参加します。",
+  "Switch it on": "オンにする",
+  "Couldn't update the Sei mod. Your companion uses the older one for now.": "SeiのMODを更新できませんでした。相棒は今のところ前のバージョンを使います。",
+  "Remove the Sei mod": "SeiのMODを外す",
+  "Couldn't remove the Sei mod.": "SeiのMODを外せませんでした。",
+  "Close tModLoader first, then try again.": "先にtModLoaderを閉じてから、もう一度お試しください。",
+  "Your worlds, your characters and your other mods stay as they are.": "ワールド、キャラクター、ほかのMODはそのまま残ります。",
   "tModLoader is running with the Sei mod.": "tModLoaderがSeiのMOD付きで動いています。",
 };

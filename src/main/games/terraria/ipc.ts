@@ -1,5 +1,5 @@
 /**
- * Terraria IPC handlers (261113): setup state, mod install, launch. Kept out
+ * Terraria IPC handlers (261113): setup state, mod install and removal, launch. Kept out
  * of the big src/main/ipc.ts so the Terraria surface is one file; that file
  * calls registerTerrariaIpc once. Everything goes through the registered
  * Terraria GameModule; the renderer never names a path.
@@ -27,6 +27,11 @@ export function registerTerrariaIpc(ipcMain: IpcMain, opts: { worldCheckNow?: (g
   });
   ipcMain.handle(TerrariaChannel.launch, async (): Promise<TerrariaActionResult> => {
     const r = await (await terrariaModule()).runLaunch();
+    nudge();
+    return r;
+  });
+  ipcMain.handle(TerrariaChannel.remove, async (): Promise<TerrariaActionResult> => {
+    const r = await (await terrariaModule()).runRemove();
     nudge();
     return r;
   });
