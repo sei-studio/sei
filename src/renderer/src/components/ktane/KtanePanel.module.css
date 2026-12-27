@@ -36,6 +36,15 @@
   max-width: 560px;
 }
 
+/* A short condition the player has to know (English game, weaker model). */
+.note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+  max-width: 560px;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;

@@ -1,0 +1,40 @@
+/**
+ * KtanePanel (261227): the lines the player has to see before and during a
+ * bomb. Rendered to markup, so no DOM is needed.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+
+vi.hoisted(() => {
+  const g = globalThis as unknown as { window?: unknown };
+  g.window = new Proxy(
+    { sei: new Proxy({}, { get: () => () => () => undefined }), localStorage: { getItem: () => null, setItem: () => undefined } },
+    { get: (t, k) => (k in t ? (t as Record<PropertyKey, unknown>)[k] : (globalThis as Record<PropertyKey, unknown>)[k]) },
+  );
+});
+
+import { KtanePanelView } from './KtanePanel';
+import { emptySheet, type KtaneSheet } from '@shared/ktaneSheet';
+import type { KtaneState } from '@shared/ktaneIpc';
+
+const live = (over: Partial<KtaneSheet> = {}, state: Partial<KtaneState> = {}): KtaneState => ({
+  characterId: 'sui',
+  active: true,
+  startedAt: 1,
+  sheet: { ...emptySheet(), ...over },
+  totals: { bombs: 1, defused: 0, exploded: 0, modulesSolved: 0, strikes: 0 },
+  ...state,
+});
+
+const html = (session: KtaneState | null): string =>
+  renderToStaticMarkup(<KtanePanelView characterId="sui" name="Sui" session={session} starting={false} error={null} onCall={false} />);
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('KtanePanel', () => {
+  it('says the game has to be in English, before the start and during the bomb', () => {
+    const line = 'Set the game&#x27;s language to English. Sui&#x27;s manual only fits the English version.';
+    expect(html(null)).toContain(line);
+    expect(html(live())).toContain(line);
+  });
+});

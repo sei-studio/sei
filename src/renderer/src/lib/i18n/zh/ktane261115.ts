@@ -5,6 +5,7 @@ export const ZH_KTANE_261115: Record<string, string> = {
   "Play the game on your screen as the Defuser. {name} has the manual but cannot see the bomb, so read out what you see.": "在你的屏幕上以拆弹者的身份玩游戏。{name} 有手册但看不到炸弹，所以请把你看到的读出来。",
   "Start call": "开始通话",
   "Type instead": "改用打字",
+  "Set the game's language to English. {name}'s manual only fits the English version.": "请把游戏语言设为英文。{name} 手里的手册只适用于英文版。",
   "{name}'s notes": "{name} 的笔记",
   "Bomb {n}": "第 {n} 颗炸弹",
   "Tell {name} what is on the bomb. Start with the serial number or the first module.": "告诉 {name} 炸弹上有什么。先说序列号或第一个模块。",

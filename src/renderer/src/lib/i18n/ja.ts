@@ -2705,6 +2705,7 @@ export const JA: Record<string, string> = {
   "Play the game on your screen as the Defuser. {name} has the manual but cannot see the bomb, so read out what you see.": "あなたの画面で処理担当としてゲームをプレイします。{name}はマニュアルを持っていますが爆弾は見えないので、見えるものを読み上げてください。",
   "Start call": "通話を始める",
   "Type instead": "文字で話す",
+  "Set the game's language to English. {name}'s manual only fits the English version.": "ゲームの言語を英語にしてください。{name}のマニュアルは英語版にしか対応していません。",
   "{name}'s notes": "{name}のメモ",
   "Bomb {n}": "爆弾 {n}",
   "Tell {name} what is on the bomb. Start with the serial number or the first module.": "爆弾に何があるか{name}に伝えましょう。まずシリアル番号か最初のモジュールから。",

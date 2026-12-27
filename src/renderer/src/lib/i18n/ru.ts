@@ -2705,6 +2705,7 @@ export const RU: Record<string, string> = {
   "Play the game on your screen as the Defuser. {name} has the manual but cannot see the bomb, so read out what you see.": "Играйте на своём экране в роли сапёра. У {name} есть инструкция, но бомбу не видно, так что читайте вслух, что видите.",
   "Start call": "Начать звонок",
   "Type instead": "Писать текстом",
+  "Set the game's language to English. {name}'s manual only fits the English version.": "Переключите язык игры на английский. Инструкция у {name} подходит только к английской версии.",
   "{name}'s notes": "Заметки: {name}",
   "Bomb {n}": "Бомба {n}",
   "Tell {name} what is on the bomb. Start with the serial number or the first module.": "{name} ждёт описания бомбы. Начните с серийного номера или первого модуля.",

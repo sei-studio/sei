@@ -2705,6 +2705,7 @@ export const ES: Record<string, string> = {
   "Play the game on your screen as the Defuser. {name} has the manual but cannot see the bomb, so read out what you see.": "Juega en tu pantalla como el Artificiero. {name} tiene el manual pero no ve la bomba, así que lee en voz alta lo que ves.",
   "Start call": "Iniciar llamada",
   "Type instead": "Escribir",
+  "Set the game's language to English. {name}'s manual only fits the English version.": "Pon el idioma del juego en inglés. El manual de {name} solo sirve para la versión en inglés.",
   "{name}'s notes": "Notas de {name}",
   "Bomb {n}": "Bomba {n}",
   "Tell {name} what is on the bomb. Start with the serial number or the first module.": "Cuéntale a {name} qué hay en la bomba. Empieza por el número de serie o el primer módulo.",

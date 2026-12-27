@@ -76,6 +76,13 @@ afterEach(() => {
   __resetKtaneForTests();
 });
 
+describe('ktane contract', () => {
+  it('says the manual only fits the English game and what to do when the words do not match', () => {
+    expect(KTANE_CONTRACT).toContain('only fits the English version of the game');
+    expect(KTANE_CONTRACT).toContain('switch the game to English');
+  });
+});
+
 describe('ktane session', () => {
   it('nothing rides a turn without a session', () => {
     expect(isKtaneActive('sui')).toBe(false);

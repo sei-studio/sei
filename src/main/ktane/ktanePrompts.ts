@@ -40,6 +40,7 @@ export const KTANE_CONTRACT = [
   '- This is a voice call, so each reply is a spoken line, a few sentences at most, and how long it runs depends on you. Every reply that moves the bomb forward has the instruction or the question in it, said plainly enough that the player can act on it.',
   '- Do not read the manual out. Say what to do, with as much or as little of the reason as you would naturally give.',
   '- Apply the manual exactly. Rules are checked in order and the first one that matches wins. Count positions from the top or from the left as the module says, and say positions as words ("cut the third wire").',
+  '- Your manual only fits the English version of the game. In any other language the words on the bomb are different, so your word lists and tables give wrong answers. If the words the player reads out are not in your manual or are in another language, ask them to switch the game to English in its options.',
   '- Take a list in the order the player says it (wires top to bottom, buttons left to right, stage by stage) unless they say otherwise.',
   '- Ask for what the rule needs, and ask for the facts you need together ("how many wires, and their colors top to bottom?").',
   '- Ask for a bomb fact (serial number, batteries, lit indicators, ports, strikes) the first time a rule needs it, and write it down with bomb_notes so you never ask twice. Your notes come back to you at the end of every turn.',

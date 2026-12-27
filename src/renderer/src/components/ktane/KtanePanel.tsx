@@ -16,6 +16,7 @@ import { sei } from '../../lib/ipcClient';
 import { useT } from '../../lib/i18n';
 import { Button } from '../Button';
 import type { KtaneSheet } from '@shared/ktaneSheet';
+import type { KtaneState } from '@shared/ktaneIpc';
 import styles from './KtanePanel.module.css';
 
 export const BOMB_MANUAL_URL = 'https://www.bombmanual.com/';
@@ -31,12 +32,26 @@ function useOnCall(characterId: string): boolean {
 }
 
 export function KtanePanel({ characterId }: KtanePanelProps): React.ReactElement {
-  const t = useT();
   const name = useDataStore((s) => s.characters.find((c) => c.id === characterId)?.name ?? '');
   const session = useKtaneStore((s) => (isKtaneLive(s, characterId) ? s.sessions[characterId] : null));
   const starting = useKtaneStore((s) => s.starting[characterId] === true);
   const error = useKtaneStore((s) => s.error[characterId] ?? null);
   const onCall = useOnCall(characterId);
+  return <KtanePanelView characterId={characterId} name={name} session={session} starting={starting} error={error} onCall={onCall} />;
+}
+
+export interface KtanePanelViewProps {
+  characterId: string;
+  name: string;
+  session: KtaneState | null;
+  starting: boolean;
+  error: string | null;
+  onCall: boolean;
+}
+
+/** The panel for one state (split from the store reads so it renders in a test). */
+export function KtanePanelView({ characterId, name, session, starting, error, onCall }: KtanePanelViewProps): React.ReactElement {
+  const t = useT();
 
   const begin = async (withCall: boolean): Promise<void> => {
     const ok = await useKtaneStore.getState().start(characterId, 'panel', onCall);
@@ -48,6 +63,11 @@ export function KtanePanel({ characterId }: KtanePanelProps): React.ReactElement
       {t('Manual by Steel Crate Games, free at bombmanual.com')}
     </button>
   );
+  // 261227: the localized games have different words and tables, not just
+  // translated text, and the manual here is the English one.
+  const englishOnly = (
+    <p className={styles.note}>{t("Set the game's language to English. {name}'s manual only fits the English version.", { name })}</p>
+  );
 
   if (!session) {
     return (
@@ -57,6 +77,7 @@ export function KtanePanel({ characterId }: KtanePanelProps): React.ReactElement
           <p className={styles.lede}>
             {t('Play the game on your screen as the Defuser. {name} has the manual but cannot see the bomb, so read out what you see.', { name })}
           </p>
+          {englishOnly}
           <div className={styles.actions}>
             <Button kind="primary" onClick={() => void begin(true)} disabled={starting}>
               {onCall ? t('Start') : t('Start call')}
@@ -84,6 +105,7 @@ export function KtanePanel({ characterId }: KtanePanelProps): React.ReactElement
       <p className={styles.lede}>
         {t('Tell {name} what is on the bomb. Start with the serial number or the first module.', { name })}
       </p>
+      {englishOnly}
       <div className={styles.actions}>
         <Button kind="soft" size="sm" onClick={() => void useKtaneStore.getState().newBomb(characterId)}>
           {t('New bomb')}
