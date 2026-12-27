@@ -862,7 +862,7 @@ export function SettingsScreen(): React.ReactElement {
               <InfoTip
                 label={t('About realistic typing')}
                 text={t(
-                  'Pauses to read your message, then paces typing to a human speed, in chat and in-game. Off replies instantly.',
+                  'Pauses to read your message, then paces typing to a human speed. In a game this only happens in calm moments: mid-task or in danger, the reply comes at once. Off replies instantly.',
                 )}
               />
             </span>

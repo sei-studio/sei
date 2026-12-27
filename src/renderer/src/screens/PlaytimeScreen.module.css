@@ -269,6 +269,11 @@
   text-overflow: ellipsis;
 }
 
+/* A Claude model with its price. */
+.selectPriced {
+  max-width: 320px;
+}
+
 .select option {
   background: var(--bg2);
   color: var(--text);

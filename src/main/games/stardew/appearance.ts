@@ -48,6 +48,7 @@ import {
   type StardewAppearance,
 } from '../../../shared/stardewAppearance';
 import type { Character, UserConfig } from '../../../shared/characterSchema';
+import { COMPANION_MODEL } from '../../../shared/llmCatalog';
 import { fillPersonaPlaceholders } from '../../../bot/brain/personaPlaceholders.js';
 import type { GameProfileRead, GameProfileWrite } from '../../cloud/gameProfileClient';
 
@@ -208,6 +209,7 @@ export async function llmDeriveAppearance(args: DeriveArgs): Promise<unknown | n
   const { CHAT_TIMEOUT_MS } = await import('../../chat/sdk');
   const llm = await buildLlmProvider();
   const res = await llm.call({
+    model: COMPANION_MODEL, // helper call: never the own key's picked model
     maxTokens: 600,
     system: APPEARANCE_SYSTEM,
     tools: [APPEARANCE_TOOL],

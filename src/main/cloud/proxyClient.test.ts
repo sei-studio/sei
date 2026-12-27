@@ -215,6 +215,30 @@ describe('creditsGet', () => {
     expect(res.allowance_used_micro).toBe(150123);
   });
 
+  // 261224: free daily windows. my_plan.period_days drives the reset copy.
+  it('passes my_plan period_days through and remembers it for main', async () => {
+    signIn();
+    state.plan = planRow({ period_days: 1 });
+
+    const { creditsGet } = await import('./proxyClient');
+    const { lastAllowancePeriodDays } = await import('./allowanceWindow');
+    const res = await creditsGet();
+    expect(res.period_days).toBe(1);
+    expect(lastAllowancePeriodDays()).toBe(1);
+  });
+
+  it('omits period_days when the view predates it, or it is not a whole number of days', async () => {
+    const { creditsGet } = await import('./proxyClient');
+    const { lastAllowancePeriodDays } = await import('./allowanceWindow');
+    for (const bad of [undefined, null, '1', 0, 1.5]) {
+      signIn();
+      state.plan = planRow(bad === undefined ? {} : { period_days: bad });
+      const res = await creditsGet();
+      expect(res).not.toHaveProperty('period_days');
+      expect(lastAllowancePeriodDays()).toBeNull();
+    }
+  });
+
   it('omits the allowance fields when the view has no such columns', async () => {
     signIn();
     state.plan = planRow();

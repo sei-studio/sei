@@ -4405,7 +4405,8 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       invalidateTosCache();
       // Privacy re-consent (260720): accepting the current Privacy version
       // (which discloses analytics + crash diagnostics) re-baselines analytics
-      // consent — clear any prior opt-out in this profile's config. Only runs
+      // consent — clear an opt-out made in this account (one made before
+      // signing in stays, 261227). Only runs
       // here, on an explicit acceptance click; a normal launch never reaches
       // this handler. Best-effort: a config-write failure must not fail the
       // legal acceptance itself.

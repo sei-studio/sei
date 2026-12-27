@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   resetCountdown,
+  resetsDaily,
   formatResetLine,
   quietCompanionNotice,
   decideFreePlayBanner,
@@ -42,11 +43,26 @@ describe('formatResetLine', () => {
 
   it('tomorrow and today', () => {
     expect(formatResetLine(iso(at(2026, 9, 27, 8)), NOW, { lang: 'en', plan: 'free' })).toBe(
-      'Free play resets tomorrow (Sunday, Sep 27).',
+      'Free play resets tomorrow at 8:00 AM.',
     );
     expect(formatResetLine(iso(at(2026, 9, 26, 21, 30)), NOW, { lang: 'en' })).toBe(
       'Free play resets today at 9:30 PM.',
     );
+  });
+
+  // 261224: daily free windows make "tomorrow" the usual answer; it now
+  // carries the time.
+  it('tomorrow carries the time in every language', () => {
+    const ms = iso(at(2026, 9, 27, 21, 30));
+    expect(formatResetLine(ms, NOW, { lang: 'en', plan: 'quest' })).toBe('Your allowance resets tomorrow at 9:30 PM.');
+    expect(formatResetLine(ms, NOW, { lang: 'zh' })).toBe('免费游玩将在明天21:30重置。');
+    expect(formatResetLine(ms, NOW, { lang: 'ja' })).toBe('無料プレイは明日の21:30にリセットされます。');
+    expect(formatResetLine(ms, NOW, { lang: 'es' })).toBe('El juego gratis se restablece mañana a las 21:30.');
+    for (const lang of ['it', 'ru', 'pt-BR'] as const) {
+      const line = formatResetLine(ms, NOW, { lang }) ?? '';
+      expect(line, lang).toMatch(/21[:.]30/);
+      expect(line, lang).not.toMatch(/[{}]/);
+    }
   });
 
   it('subscribers read their allowance, not free play', () => {
@@ -60,7 +76,7 @@ describe('formatResetLine', () => {
       '免费游玩将在4天后重置（9月30日星期三）。',
     );
     expect(formatResetLine(iso(at(2026, 9, 27, 9)), NOW, { lang: 'zh' })).toBe(
-      '免费游玩将在明天重置（9月27日星期日）。',
+      '免费游玩将在明天9:00重置。',
     );
     expect(formatResetLine(iso(at(2026, 9, 26, 21, 30)), NOW, { lang: 'zh', plan: 'party' })).toBe(
       '你的额度将在今天21:30重置。',
@@ -217,5 +233,12 @@ describe('decideFreePlayBanner', () => {
       show: false,
       store: undefined,
     });
+  });
+});
+
+describe('resetsDaily', () => {
+  it('is true only for a 1-day window; unknown reads as the 3-day schedule', () => {
+    expect(resetsDaily(1)).toBe(true);
+    for (const v of [3, 7, 0, null, undefined]) expect(resetsDaily(v)).toBe(false);
   });
 });

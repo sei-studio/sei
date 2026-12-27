@@ -48,16 +48,6 @@ export const OWN_KEY_COPY: Record<Exclude<OwnKeyTagReason, 'timeout'>, string> =
   server_error: '{provider} keeps having problems. Try again later, or switch to Sei in Playtime.',
 };
 
-/**
- * Chat on an own Anthropic key always runs COMPANION_MODEL (main/chat/sdk.ts),
- * whatever is picked in Playtime, so "pick another model" would not help.
- */
-export const ANTHROPIC_MODEL_COPY =
-  "Your Anthropic key can't use {model}, the model chat runs on. Allow it in your Anthropic console, or switch to Sei in Playtime.";
-export const ANTHROPIC_BAD_REQUEST_COPY =
-  '{provider} keeps refusing these messages. Try again later, or switch to Sei in Playtime.';
-const COMPANION_MODEL_NAME = 'Claude Haiku 5.5';
-
 export interface OwnKeyFailure {
   reason: OwnKeyReason;
   /** Provider kind ('openai', ...), '' when unknown. */
@@ -99,7 +89,5 @@ export function ownKeyLine(
   reason: keyof typeof OWN_KEY_COPY,
   kind: string,
 ): string {
-  if (kind === 'anthropic' && reason === 'not_found') return tr(ANTHROPIC_MODEL_COPY, { model: COMPANION_MODEL_NAME });
-  const copy = kind === 'anthropic' && reason === 'bad_request' ? ANTHROPIC_BAD_REQUEST_COPY : OWN_KEY_COPY[reason];
-  return tr(copy, { provider: byokQuotaProviderName(kind) ?? tr(PROVIDER_REGION_FALLBACK_NAME) });
+  return tr(OWN_KEY_COPY[reason], { provider: byokQuotaProviderName(kind) ?? tr(PROVIDER_REGION_FALLBACK_NAME) });
 }

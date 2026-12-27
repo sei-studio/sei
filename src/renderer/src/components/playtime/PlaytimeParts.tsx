@@ -12,6 +12,7 @@ import { formatTokens, formatUsd, type UsageDayPoint } from '@shared/llmUsage';
 import type { LlmListModelsResult, OwnKeyVerdict } from '@shared/ipc';
 import { sei } from '../../lib/ipcClient';
 import { uiLocale, useT } from '../../lib/i18n';
+import { modelPriceText } from '../../lib/modelPrices';
 import type { Provider } from '../ProviderSelect';
 import styles from '../../screens/PlaytimeScreen.module.css';
 
@@ -223,7 +224,7 @@ export function ModelSelect(props: {
   const blind = options.find((m) => m.id === props.value)?.vision === 'no';
   return (
     <select
-      className={styles.select}
+      className={provider === 'anthropic' ? `${styles.select} ${styles.selectPriced}` : styles.select}
       aria-label={t('Model')}
       title={blind ? t('This model cannot see images. Screen sharing and Draw! need a vision model.') : undefined}
       value={props.value}
@@ -232,7 +233,7 @@ export function ModelSelect(props: {
     >
       {options.map((m) => (
         <option key={m.id} value={m.id}>
-          {(m.label ?? m.id) + (m.vision === 'no' ? ` (${t('no vision')})` : '')}
+          {(m.label ?? m.id) + modelPriceText(provider, m.id) + (m.vision === 'no' ? ` (${t('no vision')})` : '')}
         </option>
       ))}
     </select>

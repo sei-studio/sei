@@ -64,9 +64,9 @@ const LASTING: Array<[string, string, RegExp]> = [
   ['model missing', 'MODEL_NOT_FOUND[gemini]: The model picked in Playtime is not available.', /^The model picked in Playtime isn't available\./],
   ['a web page in between', 'OWN_KEY_FAILED[openai:web_page]: openai API 403: <html>', /^A web page answered instead of OpenAI\./],
   ['not found', 'OWN_KEY_FAILED[openrouter:not_found]: openrouter API 404: {}', /^OpenRouter can't answer with the model picked in Playtime\./],
-  // Chat on an own Anthropic key always runs the companion model, so picking another one changes nothing.
-  ['model not allowed, Anthropic', 'OWN_KEY_FAILED[anthropic:not_found]: 403 {}', /^Your Anthropic key can't use Claude Haiku 5\.5, the model chat runs on\. Allow it in your Anthropic console, or switch to Sei in Playtime\.$/],
-  ['model missing, Anthropic', 'MODEL_NOT_FOUND[anthropic]: The model picked in Playtime is not available.', /^Your Anthropic key can't use Claude Haiku 5\.5/],
+  // 261227: an own Anthropic key runs the picked model, so picking another one helps there too.
+  ['model not allowed, Anthropic', 'OWN_KEY_FAILED[anthropic:not_found]: 403 {}', /^Anthropic can't answer with the model picked in Playtime\. Pick another model there/],
+  ['model missing, Anthropic', 'MODEL_NOT_FOUND[anthropic]: The model picked in Playtime is not available.', /^The model picked in Playtime isn't available\./],
   ['Ollama is off', 'OLLAMA_UNREACHABLE: http://localhost:11434', /can't reach Ollama/],
 ];
 
@@ -86,11 +86,6 @@ describe('failures that do not clear by themselves', { timeout: 30_000 }, () => 
       expect(rows(s).filter((m) => m.role === 'user').map((m) => m.text)).toEqual(['hello?', 'you there?', 'hello??']);
     });
   }
-
-  it('the Haiku name in the Anthropic line is the model chat runs on', async () => {
-    const { COMPANION_MODEL } = await import('@shared/llmCatalog');
-    expect(COMPANION_MODEL).toBe('claude-haiku-5-5');
-  });
 
   it('our own rows cannot be replied to, so their text never reaches the model as her words', async () => {
     const { isAppRow } = await import('./useChatStore');
@@ -204,7 +199,7 @@ describe('failures that clear by themselves', { timeout: 30_000 }, () => {
     fail = () => ipcError('OWN_KEY_FAILED[anthropic:bad_request]: x');
     await say(s, 'hello?', 'c2');
     expect((await say(s, 'hello?', 'c2')).text).toBe(
-      'Anthropic keeps refusing these messages. Try again later, or switch to Sei in Playtime.',
+      'Anthropic keeps refusing these messages. Pick another model in Playtime, or switch to Sei there.',
     );
   });
 });

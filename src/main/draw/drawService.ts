@@ -86,6 +86,7 @@ import { loadConfig, updateConfig } from '../configStore';
 import { getCharacter } from '../characterStore';
 import { CHAT_TIMEOUT_MS } from '../chat/sdk';
 import { activeLlmVision, buildLlmProvider, providerTimeoutMs, type LlmProvider } from '../llm';
+import { noteEmptyAnswer } from '../llm/emptyAnswer';
 import { buildSystemBlocks, clockNow, REMEMBER_TOOL } from '../chat/chatPrompts';
 import { readChatContext, foldIfDue } from '../chat/continuity';
 import { accountSwitchingError, beginSessionStart, trackScopedWrite } from '../profile/scopeBarrier';
@@ -1628,6 +1629,7 @@ async function runGuessCall(
     });
     // A guessing turn is single-shot, so a remember() here is honored inline
     // rather than answered with a tool_result.
+    noteEmptyAnswer('draw', res, s.characterId);
     await honorRememberCalls(s, res.content);
     const text = res.content
       .filter((b): b is Anthropic.TextBlock => b.type === 'text')
@@ -1696,6 +1698,7 @@ async function runTurnEndReaction(
         signal: ctrl.signal,
       });
       if (s.turnKey !== key || s.phase !== 'turn-end') return;
+      noteEmptyAnswer('draw', res, s.characterId);
       await honorRememberCalls(s, res.content);
 
       const text = res.content
@@ -2268,6 +2271,7 @@ async function runDrawCall(s: Session, key: string): Promise<boolean> {
       signal: ctrl.signal,
       onContentBlock: emitBlock,
     });
+    noteEmptyAnswer('draw', final, s.characterId);
     // Flush the held chat lines now that every pen block of the hop has been
     // pushed: their playback barriers queue behind the whole hop's strokes.
     if (s.turnKey === key && s.phase === 'drawing' && (heldLines.length > 0 || heldSlipped)) {

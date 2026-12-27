@@ -31,6 +31,7 @@ import { attemptSummon, stopSummonNow } from '../../lib/summonFlow';
 import { isWaitingForWorld } from '../../lib/summonProgress';
 import { requestGameLaunch } from '../../lib/gameLaunch';
 import { useDataStore } from '../../lib/stores/useDataStore';
+import { useCreditsStore } from '../../lib/stores/useCreditsStore';
 import { GamePackCard } from '../games/GamePackCard';
 import { SetupStepper, useSetupWindow, type StepButtonProps, type StepSkin, type StepperSkin } from '../games/SetupStepper';
 import { useDstStore } from './useDstStore';
@@ -111,7 +112,9 @@ export function DstLaunchPanel({ characterId }: DstLaunchPanelProps): React.Reac
   const connecting = summon?.kind === 'connecting';
   const waiting = isWaitingForWorld(summon);
   // 261220: errorCopyText fills {provider} (BYOK_QUOTA, region refusal) from the message.
-  const failReason = summon?.kind === 'error' ? errorCopyText(summon.error, t, summon.message) : null;
+  const periodDays = useCreditsStore((s) => s.period_days);
+  const failReason =
+    summon?.kind === 'error' ? errorCopyText(summon.error, t, summon.message, { periodDays }) : null;
   // T822, T823: a launch or session the player's own key stopped offers the way back to Sei.
   const ownKeyReason = summon?.kind === 'error' && !summon.transient ? ownKeyErrorReason(summon.error) : null;
   // `worlds.dontstarve` is typed as the whole WorldState union; narrow on game.

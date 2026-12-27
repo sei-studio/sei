@@ -20,6 +20,7 @@ import {
 import type { DstSurvivorPick } from '../../../shared/dstIpc';
 import { fillPersonaPlaceholders } from '../../../bot/brain/personaPlaceholders.js';
 import type { UserConfig } from '../../../shared/characterSchema';
+import { COMPANION_MODEL } from '../../../shared/llmCatalog';
 
 export interface SurvivorPickDeps {
   getCharacter(id: string): Promise<{ name: string; persona: { expanded: string; source?: string } } | null>;
@@ -63,6 +64,7 @@ export async function llmPick(args: { name: string; persona: string; roster: str
   const { CHAT_TIMEOUT_MS } = await import('../../chat/sdk');
   const llm = await buildLlmProvider();
   const res = await llm.call({
+    model: COMPANION_MODEL, // helper call: never the own key's picked model
     maxTokens: 300,
     system: PICK_SYSTEM,
     tools: [PICK_TOOL],

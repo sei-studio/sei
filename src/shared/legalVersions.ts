@@ -26,6 +26,7 @@
 // analytics consent: the tos:accept handler clears analytics_opt_out in the
 // active profile's config (reenableAnalyticsOnConsent in src/main/analytics.ts);
 // the Settings "Usage analytics" toggle remains the ongoing opt-out.
+// (261227: an opt-out made before signing in is not cleared.)
 // TOS_VERSION unchanged — terms.html was not touched.
 // 260801: PRIVACY bumped for three additions, all in privacy.html §1 + §3 +
 // §10 with the Effective Date moved to 2026-08-01. (1) A new "Companion
