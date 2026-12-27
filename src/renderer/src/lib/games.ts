@@ -18,7 +18,7 @@
  * caption-like names ('Suggest a game') are translated at the display site.
  */
 
-import { GAME_CATALOG } from '@shared/games';
+import { GAME_CATALOG, isGameHidden } from '@shared/games';
 import { BACKSEAT_GAMES } from '@shared/backseatGames';
 import { t } from './i18n';
 
@@ -111,7 +111,7 @@ const TILES: Record<string, { image?: string; description: (companionName: strin
 };
 
 export const GAMES: GameDef[] = [
-  ...GAME_CATALOG.map((g) => {
+  ...GAME_CATALOG.filter((g) => !isGameHidden(g)).map((g) => {
     // A game added to the shared catalog without tile copy here still renders
     // (an empty info popup), rather than crashing the picker on a missing
     // description.

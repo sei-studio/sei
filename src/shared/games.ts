@@ -27,6 +27,12 @@ export interface GameCatalogEntry {
   /** Playable today. False = a coming-soon tile / a game to mention, not offer. */
   available: boolean;
   /**
+   * 261227: while this game is not available it does not exist for players: no
+   * SOON tile, and the characters are not told about it (isGameHidden). For a
+   * finished game that is waiting for a yes; `available: true` brings it back.
+   */
+  hiddenUntilAvailable?: true;
+  /**
    * The companion can start this one ITSELF (the `launch` tool). The player
    * can open every game from the picker regardless; this is only about what
    * she can do unprompted, and the prompt has to say it or she offers to open
@@ -86,7 +92,9 @@ export const GAME_CATALOG: GameCatalogEntry[] = [
   {
     id: 'ktane',
     name: 'Keep Talking and Nobody Explodes',
-    available: true,
+    // Product call 261227: hidden until it is approved. One flip turns it on.
+    available: false,
+    hiddenUntilAvailable: true,
     aliases: ['KTANE', 'Keep Talking', '完全爆弾解除マニュアル'],
   },
   // 260929: backseat games, derived from their registry so adding one there is
@@ -105,6 +113,11 @@ export const GAME_CATALOG: GameCatalogEntry[] = [
   { id: 'focus', name: 'Focus', available: false },
 ];
 
+/** Not shown to players and not mentioned to characters (hiddenUntilAvailable). */
+export function isGameHidden(g: Pick<GameCatalogEntry, 'available' | 'hiddenUntilAvailable'>): boolean {
+  return !g.available && g.hiddenUntilAvailable === true;
+}
+
 /**
  * The # GAMES lines (chat + voice), appended to the static surface block.
  *
@@ -112,11 +125,11 @@ export const GAME_CATALOG: GameCatalogEntry[] = [
  * do", a companion that knows what is coming can answer the question it is
  * actually being asked. They are marked as not out so it never offers one.
  */
-export function renderGamesDirective(): string {
-  const named = (list: GameCatalogEntry[]): string =>
+export function renderGamesDirective(catalog: readonly GameCatalogEntry[] = GAME_CATALOG): string {
+  const named = (list: readonly GameCatalogEntry[]): string =>
     list.map((g) => g.promptName ?? g.name).join(', ');
-  const live = GAME_CATALOG.filter((g) => g.available);
-  const soon = GAME_CATALOG.filter((g) => !g.available);
+  const live = catalog.filter((g) => g.available);
+  const soon = catalog.filter((g) => !g.available && !isGameHidden(g));
   const mine = live.filter((g) => g.selfLaunch);
   const theirs = live.filter((g) => !g.selfLaunch);
   const lines = ['# GAMES', `Games you and the player can play in this app: ${named(live)}.`];
