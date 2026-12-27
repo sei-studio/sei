@@ -19,6 +19,11 @@ thinkingBudget.js` owns this for the bot adapters and main's (`src/main/llm`):
   xAI `/models/<id>` `capabilities.reasoning_effort`, Gemini `thinking`), not
   from its name. Thinking is turned off where it can be, else set to the lowest
   effort with room on top (minimal 1024, low or unknown 4096).
+- Turning thinking OFF makes tool use worse (measured 261227, gpt-6-luna over
+  OpenRouter, 40 voice turns where nobody ends the call): `none` hung up unasked
+  in 6, the model's default and `low` in 0. With `none` 10 of 40 replies were a
+  tool call without a word, with the default 0, with `low` 4. When you change a
+  thinking level, count tool calls too, not only empty replies.
 - Everything else gets room only after an answer that thought and ended AT the
   limit. Never give room for thinking alone: Groq counts the requested limit
   against tokens per minute, so 4096 extra locks an 8k key out for good. A 413,

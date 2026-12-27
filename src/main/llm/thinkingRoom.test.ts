@@ -124,6 +124,49 @@ describe('2. a stream past the visible budget', () => {
     expect(heard.join('').trim()).toBe(r.text);
   });
 
+  // The chunk shapes are from a real gpt-6-luna reply through OpenRouter
+  // (261227): text, then the call's arguments in pieces, finish `tool_calls`
+  // twice, usage in the last chunk. Only the text is made longer.
+  it('long text and then a tool call in one reply: all of the text, the whole call, one request', async () => {
+    const line = 'and then we put the third tower next to the gate, because you said two looked lonely. ';
+    const story = line.repeat(20).trim();
+    const chunk = (delta: Body, finish: string | null = null, extra: Body = {}): Body =>
+      ({ object: 'chat.completion.chunk', provider: 'OpenAI', choices: [{ index: 0, delta: { role: 'assistant', ...delta }, finish_reason: finish }], ...extra });
+    const args = (piece: string, head: Body = {}): Body => chunk({ content: null, tool_calls: [{ index: 0, ...head, function: { ...(head.id ? { name: 'remember' } : {}), arguments: piece } }] });
+    const usage = { prompt_tokens: 5161, completion_tokens: 520, total_tokens: 5681, prompt_tokens_details: { cached_tokens: 0 }, completion_tokens_details: { reasoning_tokens: 0 } };
+    const events = [
+      ': OPENROUTER PROCESSING',
+      ...story.match(/\S+\s*/g)!.map((w) => chunk({ content: w })),
+      args('', { id: 'call_1', type: 'function' }),
+      ...['', '{"', 'text', '":"', 'Robin is afraid', ' of lava caves', '."', '}'].map((x) => args(x)),
+      chunk({ content: '', reasoning: null }, 'tool_calls'),
+      chunk({ content: '' }, 'tool_calls', { usage }),
+      'data: [DONE]',
+    ].map((e) => [0, e] as [number, unknown]);
+    const limits: unknown[] = [];
+    const f = (async (_u: string, init: { method: string; body?: string; signal: AbortSignal }) => {
+      if (init.method === 'GET') return mustThink();
+      limits.push((JSON.parse(init.body!) as Body).max_tokens);
+      return stream(events, init.signal);
+    }) as unknown as typeof fetch;
+    const heard: string[] = [];
+    const r = await compat(f, 'openrouter', 'x/t', OR).call({ ...turn, onTextDelta: (d) => void heard.push(d) });
+    expect(story.length).toBeGreaterThan(1600);
+    expect(limits).toEqual([4296]);
+    expect(r.text).toBe(story);
+    expect(heard.join('')).toBe(story);
+    expect(r.toolUses).toMatchObject([{ id: 'call_1', name: 'remember', input: { text: 'Robin is afraid of lava caves.' } }]);
+    expect(r.usage).toMatchObject({ input_tokens: 5161, output_tokens: 520 });
+
+    // The game bot reads the same reply in one piece.
+    const cfg = { anthropic: { timeout_ms: 5000 }, llm: { provider: 'openrouter', providers: { openrouter: { api_key: 'k', model: 'x/t' } } } };
+    const whole = fetcher(() => answer(story, 'tool_calls', 0, { tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'remember', arguments: '{"text":"Robin is afraid of lava caves."}' } }] }), mustThink);
+    const b = await createLlmProvider(cfg as never, { fetchImpl: whole.f } as never).call({ systemBlocks: [], tools: [], messages: [{ role: 'user', content: 'hey' }], maxTokens: 200 });
+    expect(whole.sent).toHaveLength(1);
+    expect(b.text).toBe(story);
+    expect(b.toolUses).toMatchObject([{ name: 'remember', input: { text: 'Robin is afraid of lava caves.' } }]);
+  });
+
   it('does not read on for long', async () => {
     vi.useFakeTimers();
     const f = streaming([[0, text('word '.repeat(200))], ...Array.from({ length: 100 }, () => [1000, text('more ')] as [number, unknown])]);
