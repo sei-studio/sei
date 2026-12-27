@@ -47,6 +47,7 @@ import type { PopupAction } from './popupActions';
 import type { BackseatEndReasonArg, BackseatStartTrigger, CallEndReason, CaptureFailDetail } from './callEndReasons';
 import type { CallInterruptCounts } from './callInterrupts';
 import type { CallConnectTiming } from './callConnect';
+import type { CallSpeakers } from './callSpeakers';
 import type { RendererCallStage } from './callStages';
 import type { PersonaAppealResult, PersonaBlockedEvent, PersonaCheckResult, PersonaLabelState } from './personaModeration';
 import type { FishAudioResult, FishFailureReason, FishOverrideResult } from './fishVoices';
@@ -3239,6 +3240,9 @@ export interface RendererApi {
     /** Hang-up only (261127): the dialed companion's connect timing for
      *  voice_call_ended (shared/callConnect.ts). */
     connect?: CallConnectTiming;
+    /** Hang-up only (261227): how late the speakers played, for
+     *  voice_call_ended (shared/callSpeakers.ts). */
+    speakers?: CallSpeakers;
   }): Promise<void>;
   /** A step of the call start, kept on disk for crash reports (261226). */
   voiceCallStage(stage: RendererCallStage): void;

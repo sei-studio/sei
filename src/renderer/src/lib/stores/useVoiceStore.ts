@@ -78,8 +78,10 @@ import { micDeviceIdOf, micGateScale } from '../voice/micPrefs';
 import type { CloudPass, SttHint } from '../voice/sttArbiter';
 import {
   companionAudioGapMs,
+  ECHO_TAIL_MS,
   classifyScreenEcho,
   echoLineInReach,
+  echoTailMs,
   envelopeCorrelation,
   finalScreenEcho,
   MIN_ECHO_TOKENS,
@@ -91,6 +93,10 @@ import {
   type MicEchoInfo,
 } from '../voice/echoGate';
 import { createEchoLineStats, outputKindOf } from '../voice/echoLineStats';
+import { createSpeakerDelay } from '../voice/speakerDelay';
+import { createPlaybackReference } from '../voice/playbackReference';
+import { sharedContext } from '../voice/voiceAudio';
+import type { CallSpeakers } from '@shared/callSpeakers';
 import { MIC_ECHO_LINE_EVENT, type MicEchoLine } from '@shared/micEchoLine';
 import { createInterruptStats } from '../voice/interruptStats';
 import { createFillerHold } from '../voice/fillerHold';
@@ -319,19 +325,90 @@ const echoLines = createEchoLineStats((line) => {
     /* analytics is never load-bearing */
   }
 });
-/** What her voice plays from on this call; read once, at the call's start. */
+/** How late the speakers play, measured as she talks (261227, T847). */
+let speakerDelay = createSpeakerDelay();
+const playbackReference = createPlaybackReference((t, db) => speakerDelay.played(t, db));
+/** What voice_call_ended says of it: this call's, so far. */
+let speakers: { delayMs: number | null; applied: boolean; afterMs?: number; resets: number } = {
+  delayMs: null,
+  applied: false,
+  resets: 0,
+};
+let delayReadAt = 0;
+
+/** What the browser says the output's delay is. Several systems leave
+ *  Bluetooth and AirPlay out of it, so it is only reported. */
+function outputLatencyMs(): number | undefined {
+  const s = sharedContext()?.outputLatency;
+  return typeof s === 'number' && Number.isFinite(s) ? Math.round(s * 1000) : undefined;
+}
+
+/** The speakers' delay as known now, or null. */
+function readSpeakerDelay(): number | null {
+  delayReadAt = Date.now();
+  const ms = speakerDelay.delayMs();
+  if (ms === null) return null;
+  if (speakers.delayMs === null || Math.abs(ms - speakers.delayMs) > 100) {
+    console.log(`[sei/voice] speaker_delay ms=${ms} echo_tail=${echoTailMs(ms)} output_latency=${outputLatencyMs() ?? '-'}`);
+  }
+  const live = useVoiceStore.getState().liveAt;
+  speakers.afterMs ??= live ? Math.max(0, delayReadAt - live) : undefined;
+  speakers.delayMs = ms;
+  if (echoTailMs(ms) > ECHO_TAIL_MS) speakers.applied = true;
+  return ms;
+}
+
+function speakersReport(): { speakers: CallSpeakers } {
+  readSpeakerDelay();
+  const { checks, matches } = speakerDelay.counts();
+  const latency = outputLatencyMs();
+  return {
+    speakers: {
+      ...(speakers.delayMs !== null ? { delay_ms: speakers.delayMs } : {}),
+      delay_applied: speakers.applied,
+      ...(speakers.afterMs !== undefined ? { delay_after_ms: speakers.afterMs } : {}),
+      delay_checks: checks,
+      delay_matches: matches,
+      delay_resets: speakers.resets,
+      ...(latency !== undefined ? { output_latency_ms: latency } : {}),
+    },
+  };
+}
+
+/** What her voice plays from. */
 let outputKind: MicEchoLine['output'] = 'unknown';
-function readOutputKind(): void {
-  outputKind = 'unknown';
+let outputName: string | null = null;
+/** Read at the call's start, when the system's devices change, and as she
+ *  starts a turn (a changed default is not always announced). A different
+ *  device means a different delay, so measuring starts over. */
+function readOutput(): void {
   const list = navigator.mediaDevices?.enumerateDevices?.();
   // Her voice plays on the system default, which Chromium lists first with the
   // real device's name behind it ("Default - Headphones (WH-1000XM4)").
   void list
     ?.then((ds) => {
       const outs = ds.filter((d) => d.kind === 'audiooutput');
-      outputKind = outputKindOf((outs.find((d) => d.deviceId === 'default') ?? outs[0])?.label);
+      const out = outs.find((d) => d.deviceId === 'default') ?? outs[0];
+      const name = out ? `${out.label}|${out.groupId}` : null;
+      if (outputName !== null && name !== outputName) {
+        speakerDelay.reset(Date.now());
+        speakers.resets += 1;
+      }
+      outputName = name;
+      outputKind = outputKindOf(out?.label);
     })
     .catch(() => {});
+}
+
+function startSpeakerDelay(): void {
+  speakerDelay = createSpeakerDelay();
+  speakers = { delayMs: null, applied: false, resets: 0 };
+  outputKind = 'unknown';
+  outputName = null;
+  navigator.mediaDevices?.addEventListener?.('devicechange', readOutput);
+}
+function stopSpeakerDelay(): void {
+  navigator.mediaDevices?.removeEventListener?.('devicechange', readOutput);
 }
 
 function noteEchoLine(
@@ -345,6 +422,8 @@ function noteEchoLine(
   if (info.purpose !== 'utterance') return; // a barge has its own counters
   const end = info.speechEnd ?? info.t1;
   const ended = line?.t1 ?? 0;
+  const delay = readSpeakerDelay();
+  const latency = outputLatencyMs();
   echoLines.note(
     {
       verdict,
@@ -356,6 +435,9 @@ function noteEchoLine(
       ...(ended ? { start_ms: Math.round(info.t0 - ended), end_ms: Math.round(end - ended) } : {}),
       cut: line?.cut ?? false,
       ...(info.leakDb !== undefined ? { leak_db: Math.round(info.leakDb) } : {}),
+      ...(delay !== null ? { delay_ms: delay } : {}),
+      delay_applied: echoTailMs(delay) > ECHO_TAIL_MS,
+      ...(latency !== undefined ? { output_latency_ms: latency } : {}),
       share: useBackseatStore.getState().sharingFor !== null,
     },
     info.t0,
@@ -377,13 +459,15 @@ async function micEchoCheck(info: MicEchoInfo): Promise<boolean> {
   // 1. Her own voice. 261227 (T837): a finished line that went on for longer
   // after she stopped than her voice can (echoGate.ts ECHO_TAIL_MS) is the
   // player answering in her words, however much of them it repeats. Not the
-  // speech that cut her: that one is judged by its words alone.
+  // speech that cut her: that one is judged by its words alone. 261227 (T847):
+  // speakers measured to play late keep her voice in the room for longer.
+  const tailMs = echoTailMs(readSpeakerDelay());
   let kept: { line: AudibleLine; overlap: number } | null = null;
   for (const l of audibleLines) {
-    if (micTokens < minTokens || !echoLineInReach(l, info)) continue;
+    if (micTokens < minTokens || !echoLineInReach(l, info, tailMs)) continue;
     const overlap = textOverlap(text, l.text);
     if (overlap < SELF_ECHO_OVERLAP) continue;
-    if (outlastsHerVoice(l, info)) {
+    if (outlastsHerVoice(l, info, tailMs)) {
       kept = { line: l, overlap };
       continue;
     }
@@ -2385,6 +2469,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       liveSince.clear();
       interruptStats.reset();
       pausedAt = 0;
+      startSpeakerDelay();
       cutTracker.clear();
       replyClock.reset();
       pendingTts = 0;
@@ -2526,6 +2611,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           });
           // Echo gate: this exact text is now coming out of the speakers, so
           // the mic hearing these words back is her, not the player.
+          if (!audibleLines.some((l) => !l.t1)) readOutput();
           if (text) noteAudibleLine(text);
           if (!isAmbientClip(cid, text)) replyClock.audible();
           if (connectClock.audible()) {
@@ -2534,6 +2620,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           }
           dictation?.armBargeGrace();
         },
+        undefined,
+        playbackReference,
       );
       queue.setOutputMuted(useUiStore.getState().callDeafened);
       sentenceTts = createSentenceTts(queue, (request) => sei.voiceTts(request), () => session === mySession);
@@ -2767,7 +2855,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             if (session === mySession) {
               connectClock.mark('mic_open_ms');
               callStage('mic_ready');
-              readOutputKind(); // names are readable once the mic is allowed
+              readOutput(); // names are readable once the mic is allowed
             }
             ringNow();
           },
@@ -2805,6 +2893,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           // Speakers-into-the-mic filter (260807): her own leaked TTS and the
           // shared screen's audio must not become "the player said ...".
           echoCheck: micEchoCheck,
+          onMicLevel: (t, db) => {
+            if (session !== mySession) return;
+            speakerDelay.mic(t, db);
+            if (t - delayReadAt > 1_000) readSpeakerDelay();
+          },
           // Stage one (260804): something that might be the player crossed a low
           // bar. Duck, do not clear — the seq is NOT bumped and no chain is
           // cancelled, because this is retractable and half of these are a
@@ -3044,7 +3137,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           characterId,
           active: false,
           ...(since !== undefined
-            ? { connectedMs: Date.now() - since, ...interruptsFor(characterId), ...connectFor(characterId) }
+            ? { connectedMs: Date.now() - since, ...interruptsFor(characterId), ...connectFor(characterId), ...speakersReport() }
             : {}),
           reason,
         })
@@ -3100,11 +3193,12 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           .voiceCallSetActive({
             characterId: id,
             active: false,
-            ...(since !== undefined ? { connectedMs: now - since, ...interruptsFor(id), ...connectFor(id) } : {}),
+            ...(since !== undefined ? { connectedMs: now - since, ...interruptsFor(id), ...connectFor(id), ...speakersReport() } : {}),
             reason,
           })
           .catch(() => {});
       }
+      stopSpeakerDelay();
       liveSince.clear();
       connectClock.reset();
       directorSendSeq.clear();

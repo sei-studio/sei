@@ -773,10 +773,28 @@ started another line within 5 s). Never the words. At most 40 a call.
 Rebuilt in main from closed enums (`shared/micEchoLine.ts`). Success signal:
 `dropped` + `own` + `said_again` per voice call falls. Alarms: `kept` with
 `cut` false, a high `leak_db` and `end_ms` just over 500 is her own voice
-getting through on a late speaker (`ECHO_TAIL_MS`). `dropped` with `cut` true
+getting through on a late speaker (`ECHO_TAIL_MS`). Since 261227 (T847) the
+line also has `delay_ms` (how late the speakers were measured to play; absent
+until known), `delay_applied` (the hold was longer than 500 ms because of it)
+and `output_latency_ms` (what the browser claims, for comparison only).
+Alarm: `dropped` + `own` + `delay_applied` with `end_ms` over 500 and
+`said_again` is a real answer lost to a delay measured wrong, more so on a
+`headset`. `dropped` with `cut` true
 is either her own echo cutting her off (no `said_again`), or a player who
 talked over her in her own words and was not heard (`said_again`, more so on a
 `headset`). `kept` with `cut` true is something said after the cut.
+
+**Speaker delay on `voice_call_ended` (261227, T847).** `speaker_delay_ms` (the
+last one measured; absent = none), `speaker_delay_applied` (it lengthened the
+echo hold at some point in the call), `speaker_delay_after_ms` (from connect
+to the first measurement), `speaker_delay_checks` / `speaker_delay_matches`
+(2 s pieces of her voice compared, and how many matched the mic at one
+delay), `speaker_delay_resets` (the output device changed),
+`output_latency_ms`. Numbers only (`shared/callSpeakers.ts`). In a group call
+every companion's event carries the same ones. Success signal: `kept` lines
+with `end_ms` of 500 to 2500 and a high `leak_db` fall on calls with
+`speaker_delay_applied`. Health: `matches` near 0 over many `checks` is normal
+on headphones and with a good echo canceller.
 
 **Call connect timing on `voice_call_ended` (261127, O5 speed, T563).**
 reply_latency starts at the first utterance, so nothing timed the dial. The

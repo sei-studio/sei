@@ -275,6 +275,7 @@ export interface IpcHandlerDeps {
     reason: string,
     interrupts?: CallInterruptCounts,
     connect?: CallConnectTiming,
+    speakers?: unknown,
   ) => void;
   /**
    * Voice calls (260705): the call pipeline went live — make the companion
@@ -2605,6 +2606,9 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         // field by field (sanitizeCallConnect) so a bad value is dropped
         // alone and can never fail the report that posts the call row.
         connect: z.unknown().optional(),
+        // Hang-up only (261227): the speakers' delay, read the same way
+        // (callSpeakersProps).
+        speakers: z.unknown().optional(),
       })
       .parse(argsRaw);
     // 261226 (T804): first of all, before anything below can stall.
@@ -2638,6 +2642,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         args.reason ?? 'unspecified',
         args.interrupts,
         sanitizeCallConnect(args.connect),
+        args.speakers,
       );
     }
     if (!fx.stamp) return;

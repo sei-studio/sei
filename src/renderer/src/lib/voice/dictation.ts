@@ -805,6 +805,9 @@ export async function createDictation(opts: {
    * absence both mean "not echo".
    */
   echoCheck?: (info: MicEchoInfo) => boolean | Promise<boolean>;
+  /** 261227 (T847): every level of the echo gate's contour as it arrives
+   *  (~32 ms each, none while muted), for speakerDelay.ts. */
+  onMicLevel?: (t: number, db: number) => void;
   /** 261202: the player went on after a pause that had closed their
    *  utterance. 'merged': its transcript was still out, so the two parts were
    *  rejoined into one clip and one turn. 'split': the first part had already
@@ -1820,7 +1823,9 @@ export async function createDictation(opts: {
         let s2 = 0;
         for (let j = i; j < end; j += 1) s2 += frame[j] * frame[j];
         const t = now - frameMs + (end / frame.length) * frameMs;
-        pushEnv(recentEnv, t, dbOf(Math.sqrt(s2 / (end - i))), ENV_KEEP_MS);
+        const db = dbOf(Math.sqrt(s2 / (end - i)));
+        pushEnv(recentEnv, t, db, ENV_KEEP_MS);
+        opts.onMicLevel?.(t, db);
       }
     }
 
