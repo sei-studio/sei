@@ -190,6 +190,23 @@ describe('answers made of her own words (261227)', () => {
     expect(await answer(true, [ASKS, 'Take your time, look close.'], 'take your time', -1_000)).toBe(true);
   }, 60_000);
 
+  it('a letter out of a blip is hers only when the line she is saying has it', async () => {
+    const { useKtaneStore, dictation } = await liveCall();
+    useKtaneStore.setState({ sessions: { x: session('x') } });
+    const queue = h.queue as QueueCallbacks;
+    const blip = (text: string): boolean | Promise<boolean> =>
+      dictation.echoCheck!({ text, t0: Date.now() - 500, t1: Date.now(), envelope: [], purpose: 'answer' });
+    queue.playhead(true, 'x', 'Now I need the plate.');
+    queue.audible('x', 'Now I need the plate.');
+    await vi.advanceTimersByTimeAsync(3_000);
+    queue.playhead(true, 'x', 'Is there a C on it?');
+    queue.audible('x', 'Is there a C on it?');
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await blip('C')).toBe(true);
+    expect(await blip('V')).toBe(false);
+    expect(await blip('I')).toBe(false); // the sentence before, long over
+  }, 60_000);
+
   it('without a bomb nothing changes', async () => {
     expect(await answer(false, [ASKS], 'the hollow star', 250)).toBe(true);
     expect(await answer(false, [ASKS, 'Take your time.'], 'the hollow star', -1_000)).toBe(true);

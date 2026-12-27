@@ -160,7 +160,8 @@ function scribeLike(word: string, o: { invent?: string; sure?: boolean } = {}) {
 }
 
 /** micEchoCheck's first step (her own words), as useVoiceStore runs it. */
-function ownVoiceCheck(info: { text: string; purpose: 'utterance' | 'barge' }): boolean {
+function ownVoiceCheck(info: { text: string; purpose: 'utterance' | 'barge' | 'answer' }): boolean {
+  if (info.purpose === 'answer') return normalizeTokens(HER_LINE).includes(normalizeTokens(info.text)[0]);
   const min = info.purpose === 'barge' ? 2 : MIN_ECHO_TOKENS;
   return normalizeTokens(info.text).length >= min && textOverlap(info.text, HER_LINE) >= SELF_ECHO_OVERLAP;
 }
@@ -1075,15 +1076,80 @@ describe('short answers over her line (261227, bomb session)', () => {
       ...over,
     });
 
-  it('"YOU" said over the end of her question reaches her', async () => {
-    const r = await scene(true, 'YOU');
+  // Her line runs from frame 19 for 60 frames, plus the time it is paused.
+  const lineEnd = (r: SceneResult): number => 19 + 60 + r.pausedFrames - 1;
+
+  it.each(['YOU', 'C', '4'])('"%s" said over her line does not stop her, and reaches her when she has finished', async (word) => {
+    const r = await scene(true, word);
     expect(r.suspects).toBeGreaterThan(0);
-    expect(r.utterances).toEqual(['YOU']);
+    expect(r.cuts).toBe(0);
+    expect(r.utterances).toEqual([word]);
+    expect(r.utteranceAt[0]).toBeGreaterThanOrEqual(lineEnd(r));
+  });
+
+  it('a transcript that comes back after she has finished is delivered then', async () => {
+    const r = await scene(true, 'C', { lineFrames: 34, latencyFrames: 25 });
+    expect(r.cuts).toBe(0);
+    expect(r.utterances).toEqual(['C']);
+  });
+
+  it('several letters over one line arrive together', async () => {
+    const r = await scene(true, 'V', { player: (i) => ((i >= 40 && i < 46) || (i >= 58 && i < 64) ? VOICE : 0), lineFrames: 80, totalFrames: 180 });
+    expect(r.cuts).toBe(0);
+    expect(r.utterances).toEqual(['V V']);
+  });
+
+  it('a word after the letter still stops her, with the letter in front of it', async () => {
+    let now = 0;
+    const r = await scene(true, '', {
+      player: (i) => ((i >= 40 && i < 46) || (i >= 62 && i < 72) ? VOICE : 0),
+      lineFrames: 80,
+      totalFrames: 180,
+      onFrame: (i) => void (now = i),
+      stt: (audio) => (tagsIn(audio).player < 2 ? '' : now < 60 ? 'C' : 'wait, hold on'),
+    });
+    expect(r.cuts).toBe(1);
+    expect(r.utterances).toEqual(['C wait, hold on']);
+  });
+
+  it('a noise after the letter, as she finishes, does not swallow it', async () => {
+    let now = 0;
+    // Her line ends while the noise is still being heard and transcribed.
+    const r = await scene(true, '', {
+      player: (i) => ((i >= 40 && i < 46) || (i >= 92 && i < 98) ? VOICE : 0),
+      totalFrames: 200,
+      gapFrames: 200,
+      onFrame: (i) => void (now = i),
+      stt: (audio) => (tagsIn(audio).player < 2 ? '' : now < 60 ? 'C' : ''),
+    });
+    expect(r.cuts).toBe(0);
+    expect(r.utterances).toEqual(['C']);
+  });
+
+  it('a letter the player goes on from is one turn, not a letter and a turn', async () => {
+    const r = await scene(true, '', {
+      player: (i) => (i >= 45 && i < 70 ? VOICE : 0),
+      stt: (audio) => (tagsIn(audio).player >= 8 ? 'C, and then the red one' : tagsIn(audio).player >= 2 ? 'C' : ''),
+    });
+    expect(r.cuts).toBe(1);
+    expect(r.utterances).toHaveLength(1);
+    expect(r.utterances[0]).toContain('and then the red one');
   });
 
   it('outside a bomb it is still dropped, and stock phrases are dropped in both', async () => {
     expect((await scene(false, 'YOU')).utterances).toEqual([]);
     expect((await scene(true, 'Thank you.')).utterances).toEqual([]);
+  });
+
+  it('a letter in a burst waits too, unless it is in the line she is saying', async () => {
+    const burst = (word: string): Promise<SceneResult> =>
+      scene(true, word, { player: (i) => (i === 45 ? VOICE : 0), stt: shortWordLike(word) });
+    const r = await burst('C');
+    expect(r.cuts).toBe(0);
+    expect(r.utterances).toEqual(['C']);
+    expect(r.utteranceAt[0]).toBeGreaterThanOrEqual(lineEnd(r));
+    // HER_LINE opens with "I": as likely her own voice as the player's.
+    expect((await burst('I')).utterances).toEqual([]);
   });
 
   it('a burst (nothing voiced after the duck) read as "you" does not cut her', async () => {

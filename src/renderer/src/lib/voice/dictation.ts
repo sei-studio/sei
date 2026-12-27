@@ -1068,6 +1068,8 @@ export async function createDictation(opts: {
     /** The latest pass's window and contour, for delivering its answer as
      *  the player's turn the moment the barge commits. */
     passWindow?: { t0: number; t1: number; env: EnvSample[] };
+    /** 261227: a pass read only a letter (keepAnswer). */
+    lone?: LoneAnswer;
   };
   /** Running length over the lower DUCK bar, which is what opens stage one. */
   let duckRunMs = 0;
@@ -1082,8 +1084,8 @@ export async function createDictation(opts: {
    *  transcript (261031). She stays ducked meanwhile, so the wait is bounded
    *  (BARGE_ECHO_WAIT_MAX_MS from the flush): past it the duck is retracted
    *  and the transcript, when it comes, is an ordinary utterance. */
-  /** `burst` (261227): nothing voiced after the duck. A short answer ("you")
-   *  read out of one is as likely her echo or a cough (isBargeWord). */
+  /** `burst` (261227): nothing voiced after the duck. A letter read out of one
+   *  is as likely her echo or a cough (keepAnswer). */
   type BargeVerdict = { voiced: boolean; open: boolean; since: number; trig: number; burst?: boolean };
   /** A committed barge whose player kept talking: the word its pass read,
    *  held for that utterance's flush (commitTurn, orCommitted). */
@@ -1312,6 +1314,69 @@ export async function createDictation(opts: {
   }
 
   /**
+   * 261227 (bomb session): one letter, one digit or "you" said over her line.
+   * It is a real answer, but it is also what her own voice off the speakers
+   * comes back as, and the echo gate cannot judge one word. So it never stops
+   * her: it waits until she has finished and goes to her then, or in front of
+   * whatever the player says first.
+   */
+  type LoneAnswer = { text: string; t0: number; t1: number; env: EnvSample[]; burst: boolean };
+  let waiting: LoneAnswer[] = [];
+
+  function isLoneAnswer(text: string): boolean {
+    return shortAnswers() && !isBargeWord(text) && isBargeWord(text, true);
+  }
+
+  function keepAnswer(a: LoneAnswer): void {
+    const keep = (): void => {
+      waiting.push(a);
+      if (!hold) releaseAnswers();
+    };
+    if (!a.burst) {
+      keep(); // voiced after the duck, while she was paused
+      return;
+    }
+    // Nothing voiced after the duck. "you" is what STT makes of any blip, and
+    // a letter that is in the line she is saying is as likely her.
+    if (/you/i.test(a.text)) return;
+    void Promise.resolve(opts.echoCheck?.({ text: a.text, t0: a.t0, t1: a.t1, envelope: a.env, purpose: 'answer' }) ?? false).then(
+      (hers) => {
+        if (!hers) keep();
+      },
+      keep,
+    );
+  }
+
+  function takeAnswers(): string {
+    const text = waiting.map((a) => a.text.trim()).join(' ');
+    waiting = [];
+    return text;
+  }
+
+  /** She has finished (setHold), or there was no line left to wait for. Not
+   *  while the player is talking or being transcribed: it goes in front of
+   *  that, and the frame loop asks again in case nothing came of it. */
+  function releaseAnswers(): void {
+    // A microtask: hold drops from inside the queue's own callback, and what
+    // the player said to cut her off is on its way in the same tick.
+    queueMicrotask(() => {
+      if (hold || inSpeech || inflight.size || !waiting.length) return;
+      const { t0 } = waiting[0];
+      const { t1 } = waiting[waiting.length - 1];
+      opts.onUtterance(takeAnswers(), { t0, t1 });
+    });
+  }
+
+  /** What was read before a second pass, in front of what came after it. The
+   *  same letter again is one letter drawn out over both passes. */
+  function withLone(s: Suspect | null, text: string): string {
+    const first = s?.lone?.text.trim();
+    if (!first) return text;
+    const bare = (t: string): string => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+    return bare(first) === bare(text) ? text : `${first} ${text}`.trim();
+  }
+
+  /**
    * Echo-gated delivery (260807): the one place that decides BOTH halves of a
    * finished transcript — whether a pending provisional barge commits, and
    * whether the text becomes a player utterance. Before the gate these were
@@ -1343,14 +1408,20 @@ export async function createDictation(opts: {
       if (barge?.open) {
         barge.open = false;
         if (flushedBarge === barge) flushedBarge = null;
-        const word = isBargeWord(text, !barge.burst && shortAnswers());
+        const word = isBargeWord(text);
+        const lone = !echo && isLoneAnswer(text);
         if (word && !echo && barge.voiced) {
           holdBarged = true;
           opts.onBargeIn?.();
         } else {
-          if (barge.voiced) learnFalseDuck(barge.trig); // transcribed, and not the player
+          // Transcribed, and not the player.
+          if (barge.voiced && !(lone && !barge.burst)) learnFalseDuck(barge.trig);
           regraceOnResume();
           opts.onBargeAbort?.(echo && word ? 'echo' : barge.voiced ? 'no_word' : 'no_voice');
+          if (lone && barge.voiced) {
+            keepAnswer({ text, t0, t1, env, burst: barge.burst === true });
+            return;
+          }
           // 261031: this text was just judged not to be the player stopping
           // her, so it is not sent to her as their turn either ("Thank you."
           // from a cough used to cut her and then arrive as the reply prompt).
@@ -1378,12 +1449,17 @@ export async function createDictation(opts: {
       // late. It is delivered as the player's turn, but only on the same terms
       // as a commit: a word the junk filter keeps, already echo-checked as a
       // barge above (her own words condemn from two tokens, not three).
-      if (barge && !isBargeWord(text, !barge.burst && shortAnswers())) {
+      if (barge && isLoneAnswer(text)) {
+        keepAnswer({ text, t0, t1, env, burst: barge.burst === true });
+        return;
+      }
+      if (barge && !isBargeWord(text)) {
         console.log(`[sei/voice] barge: late transcript dropped, not a word — "${text.slice(0, 80)}"`);
         return;
       }
       if (timing) timing.gateDoneAt = Date.now();
-      opts.onUtterance(text, { t0, t1, ...(timing ? { speechEnd: timing.speechEnd, timing } : {}) });
+      const before = takeAnswers();
+      opts.onUtterance(before ? `${before} ${text}` : text, { t0, t1, ...(timing ? { speechEnd: timing.speechEnd, timing } : {}) });
     };
     const check = opts.echoCheck;
     // echoCleared: the echo gate already judged this exact text and window
@@ -1427,7 +1503,7 @@ export async function createDictation(opts: {
     const fallback = s ? null : committedWord;
     committedWord = null;
     const send = (text: string): void =>
-      settleDelivery(orCommitted(text, fallback), t0, t1, env, barge, false, timing, onset);
+      settleDelivery(orCommitted(withLone(s, text), fallback), t0, t1, env, barge, false, timing, onset);
     // 261127: one loud frame inside a clip of pre-roll and silence is a click
     // or a breath, never a word (MIN_LOUD_FRAMES). A barge is exempt: the
     // barge machinery decides those (its utterances start at the bar).
@@ -1482,7 +1558,10 @@ export async function createDictation(opts: {
         inflight.delete(pendingEager.id);
       }
       // A committed barge's word still reaches her (see commitTurn).
-      if (fallback) deliver('');
+      if (fallback || s?.lone) {
+        deliver('');
+        return;
+      }
       // Too short to be a word at all, so it was a transient: un-duck.
       if (barge && s) {
         barge.open = false;
@@ -1553,7 +1632,7 @@ export async function createDictation(opts: {
     }
     const text = s.passText;
     const w = s.passWindow;
-    if (text === undefined || !w || !isBargeWord(text, shortAnswers())) return;
+    if (text === undefined || !w || !isBargeWord(text)) return;
     if (s.voicedSinceAsk > 0) {
       // Still talking: the whole utterance is the turn. Its transcript can
       // come back with no word when a game buries a short phrase in seconds
@@ -1567,7 +1646,7 @@ export async function createDictation(opts: {
     // utterance is closed here so no flush transcribes the same words twice.
     s.passWaiter = undefined;
     resetUtterance();
-    settleDelivery(text, w.t0, w.t1, w.env, { voiced: true, open: false, since: s.since, trig: s.trig }, echoCleared);
+    settleDelivery(withLone(s, text), w.t0, w.t1, w.env, { voiced: true, open: false, since: s.since, trig: s.trig }, echoCleared);
   }
 
   /** The final transcript of a committed barge's utterance, or the word that
@@ -1650,6 +1729,7 @@ export async function createDictation(opts: {
       regraceOnResume();
       opts.onBargeAbort?.(why);
       resetUtterance();
+      if (s.lone) keepAnswer(s.lone);
     };
 
     s.post += 1;
@@ -1733,9 +1813,8 @@ export async function createDictation(opts: {
           }
           return;
         }
-        // A burst has nothing voiced after the duck: a short answer read out
-        // of it is as likely her echo or a cough, so it never cuts her.
-        if (!isBargeWord(text, !shortWord && shortAnswers())) {
+        if (!isBargeWord(text)) {
+          if (isLoneAnswer(text)) s.lone = { text: withLone(s, text), t0: s.lone?.t0 ?? t0, t1, env, burst: shortWord };
           // 261031: the pass read the first ~400 ms after the duck. When the
           // player only started talking after that (a false duck was already
           // up, or they took a breath first), their words are in the audio
@@ -1748,7 +1827,8 @@ export async function createDictation(opts: {
             s.since = performance.now();
             return;
           }
-          settle(false);
+          // A letter with a voice behind it was no false duck: the bar stays.
+          settle(false, 'no_word', false, !s.lone || s.lone.burst);
           return;
         }
         // A word came back — but WHOSE? Her own leaked line and the shared
@@ -1809,6 +1889,7 @@ export async function createDictation(opts: {
   captureNode.port.onmessage = (e: MessageEvent) => {
     const frame = e.data as Float32Array;
     if (!(frame instanceof Float32Array) || frame.length === 0) return;
+    if (waiting.length && !hold) releaseAnswers();
     // Before the mute check: a barge whose utterance ended keeps her paused
     // until its transcript lands, and muting right after speaking must not
     // stretch that wait past its bound.
@@ -2085,6 +2166,7 @@ export async function createDictation(opts: {
       // owns retracting a duck, and it un-ducks as it goes.
       duckRunMs = 0;
       hold = h;
+      if (!h && waiting.length) releaseAnswers();
     },
     armBargeGrace() {
       // Real audio just started. The first clip of a run gets the full window
@@ -2107,6 +2189,7 @@ export async function createDictation(opts: {
       gateScale = clampGateScale(scale);
     },
     stop() {
+      waiting = [];
       emitSpeech(false);
       try { captureNode.port.onmessage = null; } catch { /* torn down */ }
       try { captureNode.disconnect(); source.disconnect(); sink.disconnect(); } catch { /* torn down */ }

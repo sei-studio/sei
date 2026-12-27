@@ -331,6 +331,11 @@ async function micEchoCheck(info: MicEchoInfo): Promise<boolean> {
   const lines = audibleLines.filter(
     (l) => l.t0 <= t1 + 500 && (!l.t1 || l.t1 >= t0 - 1_500) && !answered(l),
   );
+  if (purpose === 'answer') {
+    const said = normalizeTokens(text);
+    const now = lines.filter((l) => !l.endedAt || l.endedAt >= t0 - 500); // not the whole reply so far
+    return now.some((l) => normalizeTokens(l.text).some((w) => said.includes(w)));
+  }
   for (const l of lines) {
     if (micTokens >= minTokens && textOverlap(text, l.text) >= SELF_ECHO_OVERLAP) {
       console.log(`[sei/voice] echo-gate: own voice off the speakers — "${text.slice(0, 60)}"`);

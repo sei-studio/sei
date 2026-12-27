@@ -62,8 +62,10 @@ export interface MicEchoInfo {
   /** The mic's own loudness contour over [t0, t1]. */
   envelope: EnvSample[];
   /** 'barge' = the ~400ms stage-two fragment; 'utterance' = a finished line.
-   * Barge decisions favor the player harder (see the callers). */
-  purpose: 'utterance' | 'barge';
+   * Barge decisions favor the player harder (see the callers). 'answer' = one
+   * letter or digit read out of a blip over her line (261227): too short to
+   * compare with a line, so the question is only whether it is in one. */
+  purpose: 'utterance' | 'barge' | 'answer';
 }
 
 /** Envelope resolution. The mic side samples 4 sub-windows per 128 ms frame;
