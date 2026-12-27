@@ -284,23 +284,30 @@ interface AudibleLine {
   t0: number;
   /** 0 while still audible. */
   t1: number;
+  /** She was stopped in it, paused by speech that might be the player: `t1` is
+   *  the pause, and that speech may still be her own echo. */
+  cut: boolean;
 }
 const audibleLines: AudibleLine[] = [];
 
 function noteAudibleLine(text: string): void {
-  audibleLines.push({ text, t0: Date.now(), t1: 0 });
+  audibleLines.push({ text, t0: Date.now(), t1: 0, cut: false });
   while (audibleLines.length > 24) audibleLines.shift();
 }
 
 /** When a possible barge-in paused her (261227, T837); 0 = not paused. If it is
  *  confirmed, her voice ended there and not when the cut came through, most of
- *  a second later: measured from the cut, the words that made it were still
- *  close enough to be thrown away as hers, so she stopped and never answered. */
+ *  a second later: measured from the cut, what the player says next in her
+ *  words would look close enough to be hers. */
 let pausedAt = 0;
 
 function closeAudibleLines(): void {
   const now = pausedAt || Date.now();
-  for (const l of audibleLines) if (!l.t1) l.t1 = now;
+  for (const l of audibleLines) {
+    if (l.t1) continue;
+    l.t1 = now;
+    l.cut = pausedAt > 0;
+  }
   pausedAt = 0;
 }
 
@@ -347,6 +354,7 @@ function noteEchoLine(
       overlap_pct: Math.round(overlap * 100),
       her_playing: audibleLines.some((l) => !l.t1),
       ...(ended ? { start_ms: Math.round(info.t0 - ended), end_ms: Math.round(end - ended) } : {}),
+      cut: line?.cut ?? false,
       ...(info.leakDb !== undefined ? { leak_db: Math.round(info.leakDb) } : {}),
       share: useBackseatStore.getState().sharingFor !== null,
     },
@@ -368,7 +376,8 @@ async function micEchoCheck(info: MicEchoInfo): Promise<boolean> {
 
   // 1. Her own voice. 261227 (T837): a finished line that went on for longer
   // after she stopped than her voice can (echoGate.ts ECHO_TAIL_MS) is the
-  // player answering in her words, however much of them it repeats.
+  // player answering in her words, however much of them it repeats. Not the
+  // speech that cut her: that one is judged by its words alone.
   let kept: { line: AudibleLine; overlap: number } | null = null;
   for (const l of audibleLines) {
     if (micTokens < minTokens || !echoLineInReach(l, info)) continue;

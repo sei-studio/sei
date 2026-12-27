@@ -614,12 +614,19 @@ The design and its measurements are committed at
   her playback ended; the end and not the start, because a slow speaker's
   tail and a fast answer both start right after she stops. After a confirmed
   cut her playback ended at the duck, which had already paused her
-  (`pausedAt`); the words that made the cut used to be thrown away then. Barge
+  (`pausedAt`). The speech that made the cut does not get this rule
+  (`AudibleLine.cut`): it may be her own echo, misread once, and after a pause
+  mid-word the rest of her sentence stays in the mic for longer than 500 ms on
+  a slow speaker or in a noisy room. So a player who cuts her with nothing but
+  three or more of her own words is still taken for her; the next thing they
+  say is not. Barge
   fragments are judged as before: an answer that starts in the last ~0.2 s of
   her clip (its silent tail) is one, and can still be lost. The same rule on
-  them was tried and let her voice cut her off half as often again. `scripts/echo-bench` runs the real store, queue and
-  dictation on audio in a simulated room and counts both mistakes: run it
-  before touching the constant. Field signal: `mic_echo_line`
+  them was tried and let her voice cut her off half as often again.
+  `scripts/echo-bench` runs the real store, queue and dictation on audio in a
+  simulated room and counts both mistakes: run it before touching the
+  constants, the `noise` sets too (without noise the bench hides the cuts her
+  own echo makes). Field signal: `mic_echo_line`
   (instrumenting-surfaces.md).
 - **Session log rides the bot log pipeline (260728).** `backseatLog.ts` mirrors
   chessLog: every diagnostic goes through `slog()` to BOTH the terminal and a

@@ -34,9 +34,13 @@ export interface MicEchoLine {
    *  in it does, so it can be negative) and -> the last voiced frame. */
   start_ms?: number;
   end_ms?: number;
-  /** How far her voice stood over the room in the mic while she last spoke,
-   *  dB. Near 0 = nothing of her reaches the mic (headphones, or an echo
-   *  canceller that removes all of it). */
+  /** The companion's line was cut short by speech that might be the player;
+   *  the times count from the pause that speech made. */
+  cut: boolean;
+  /** How far the mic stood over the room while she last spoke, dB. When `cut`
+   *  is false, near 0 = nothing of her reaches the mic (headphones, or an echo
+   *  canceller that removes all of it). When it is true, whoever cut her was
+   *  loud in the mic too, so it reads high on headphones as well. */
   leak_db?: number;
   /** A screen share was on. */
   share: boolean;
@@ -67,6 +71,7 @@ export function sanitizeMicEchoLine(raw: Record<string, unknown> | undefined): R
     words,
     overlap_pct: overlap,
     her_playing: raw.her_playing === true,
+    cut: raw.cut === true,
     share: raw.share === true,
     said_again: raw.said_again === true,
   };

@@ -62,6 +62,9 @@ interface Cond {
   stallMs?: number;
   /** A screen share is on, with game sound in the mic at this level. */
   gameDb?: number;
+  /** Something else sounds in the room: at `db`, from `from` ms after her last
+   *  sound for `dur` ms. `tv` is another voice from make-audio's lines. */
+  nz?: { kind: 'fan' | 'type' | 'tv' | 'music'; db: number; from: number; dur: number };
 }
 
 const base: Cond = { name: '', delay: 40, rt60: 0.35, leakDb: null, noiseDb: -58, playerDb: -26, sttMs: 700 };
@@ -74,6 +77,12 @@ const spk = (leakDb: number, delay: number, rt60: number): Cond => ({
   delay,
   rt60,
 });
+
+/** Her voice off a speaker, near and quiet to far and loud. */
+const ROOMS = [spk(-34, 100, 0.35), spk(-26, 200, 0.35), spk(-26, 300, 0.6), spk(-20, 400, 0.8)];
+const NOISES = ['fan', 'type', 'tv', 'music'] as const;
+const noisy = (conds: Cond[], kinds: readonly NonNullable<Cond['nz']>['kind'][], dbs: number[], from: number, dur = 3000): Cond[] =>
+  conds.flatMap((c) => kinds.flatMap((kind) => dbs.map((db) => ({ ...c, name: `${c.name}|${kind}${db}@${from}`, nz: { kind, db, from, dur } }))));
 
 type Trial = { kind: 'answer' | 'other' | 'none'; gap: number; pre: boolean };
 const SETS: Record<string, { conds: Cond[]; gaps: number[]; kinds: Trial['kind'][]; perCell: number }> = {
@@ -104,6 +113,27 @@ const SETS: Record<string, { conds: Cond[]; gaps: number[]; kinds: Trial['kind']
     kinds: ['none'],
     perCell: 24,
   },
+  // From the slowest Bluetooth speakers to AirPlay.
+  late: {
+    conds: [500, 600, 1000, 2000].flatMap((d) => [spk(-34, d, 0.35), spk(-26, d, 0.35)]),
+    gaps: [0],
+    kinds: ['none'],
+    perCell: 24,
+  },
+  // Nobody answers, but the room is not silent: noise from the end of her
+  // line, from inside it, and louder from well inside it. It is misread more,
+  // so she cuts herself off more.
+  noise: { conds: noisy(ROOMS, NOISES, [-42, -32], -100), gaps: [0], kinds: ['none'], perCell: 12 },
+  noiseUnder: { conds: noisy(ROOMS, NOISES, [-42, -32], -1500), gaps: [0], kinds: ['none'], perCell: 12 },
+  noiseLoud: {
+    conds: noisy([spk(-20, 200, 0.6), spk(-20, 300, 0.6), spk(-26, 300, 0.35)], ['type', 'tv', 'music'], [-32], -2500, 5000),
+    gaps: [0],
+    kinds: ['none'],
+    perCell: 24,
+  },
+  // Short runs of an answer after her, and over her.
+  quick: { conds: [phones, ...ROOMS.slice(0, 2)], gaps: [0, 200, 500, 1000], kinds: ['answer'], perCell: 18 },
+  over: { conds: [phones, ...ROOMS.slice(0, 2)], gaps: [-800, -300], kinds: ['answer'], perCell: 18 },
   // The renderer's main thread hangs across the end of her line, so her last
   // words are handed over late.
   stall: {
@@ -152,6 +182,49 @@ function lcg(seed: number): () => number {
     s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
     return s / 2 ** 32;
   };
+}
+
+/** A room sound, levelled like the clips (its loud half at n.db). */
+function roomNoise(n: NonNullable<Cond['nz']>, her: Clip, rnd: () => number): Float32Array {
+  const len = n.dur * 16;
+  const out = new Float32Array(len);
+  if (n.kind === 'fan') {
+    let a = 0;
+    let b = 0;
+    for (let i = 0; i < len; i += 1) {
+      const w = 2 * rnd() - 1;
+      a = 0.97 * a + 0.03 * w;
+      b = 0.7 * b + 0.3 * w;
+      out[i] = a * 3 + b * 0.5;
+    }
+  } else if (n.kind === 'type') {
+    for (let t = 0; t < len; t += Math.round((90 + 160 * rnd()) * 16)) {
+      const hit = 0.6 + 0.8 * rnd();
+      for (let k = 0; k < 900 && t + k < len; k += 1) out[t + k] += hit * (2 * rnd() - 1) * Math.exp(-k / 220);
+    }
+  } else if (n.kind === 'tv') {
+    const pool = index.filter((c) => c.kind === 'other' && c.id !== her.id);
+    for (let t = 0; t < len; ) {
+      const p = pcm(pool[Math.floor(rnd() * pool.length)]);
+      out.set(p.subarray(0, Math.min(p.length, len - t)), t);
+      t += p.length;
+    }
+  } else {
+    const roots = [220, 174.6, 261.6, 196];
+    for (let i = 0; i < len; i += 1) {
+      const f = roots[Math.floor(i / 8000) % 4];
+      const k = (i % 8000) / RATE;
+      let v = 0;
+      for (const m of [1, 1.25, 1.5, 2]) v += Math.sin((2 * Math.PI * f * m * i) / RATE);
+      out[i] = v * (0.4 + 0.6 * Math.exp(-k * 6)) + (k < 0.03 ? 2 * (2 * rnd() - 1) : 0);
+    }
+  }
+  const power: number[] = [];
+  for (let i = 0; i + FRAME <= len; i += FRAME) power.push(out.subarray(i, i + FRAME).reduce((a, x) => a + x * x, 0) / FRAME);
+  // Mean of the loud half of the frames.
+  const loud = power.sort((a, b) => b - a).slice(0, Math.ceil(power.length / 2));
+  const g = amp(n.db) / Math.sqrt(loud.reduce((a, x) => a + x, 0) / loud.length);
+  return out.map((x) => x * g);
 }
 
 /** Direct sound plus velvet-noise reverb decaying 60 dB over rt60. */
@@ -436,6 +509,7 @@ async function runCall(cond: Cond, trials: Array<Trial & { her: Clip; preClip: C
   const say = amp(cond.playerDb) / CLIP_RMS;
   const noise = amp(cond.noiseDb) * Math.sqrt(3);
   let player: { clip: Clip; at: number } | null = null;
+  let nz: { pcm: Float32Array; at: number } | null = null;
   const gameEnv: Array<{ t: number; db: number }> = [];
   let gameLevel = 0;
   let hit = 0;
@@ -469,6 +543,7 @@ async function runCall(cond: Cond, trials: Array<Trial & { her: Clip; preClip: C
       const p = pcm(player.clip);
       if (k >= 0 && k < p.length) x += say * p[k];
     }
+    if (nz && i >= nz.at && i < nz.at + nz.pcm.length) x += nz.pcm[i - nz.at];
     if (cond.gameDb !== undefined) {
       lp = lp * 0.85 + 0.15 * (2 * rnd() - 1); // dull noise bed
       x += lp * gameLevel;
@@ -540,6 +615,7 @@ async function runCall(cond: Cond, trials: Array<Trial & { her: Clip; preClip: C
     let soundEnd = 0; // her last sound at the element, samples
     let clipEnd = 0;
     player = null;
+    nz = null;
     const epoch = Date.now() - sim.now / 16;
     h.onCheck = (i, onset, echo) =>
       checks.push({
@@ -551,6 +627,7 @@ async function runCall(cond: Cond, trials: Array<Trial & { her: Clip; preClip: C
         t0: i.t0 - epoch,
         t1: i.t1 - epoch,
         quiet: quietAt,
+        leakDb: i.leakDb === undefined ? null : Math.round(i.leakDb * 10) / 10,
       });
     sim.onStart = (c, at) => {
       if (c.kind !== 'her') return;
@@ -558,6 +635,7 @@ async function runCall(cond: Cond, trials: Array<Trial & { her: Clip; preClip: C
       const end = at + c.voiceEndMs * 16;
       clipEnd = (at + c.ms * 16) / 16 + PAD_MS;
       if (tr.say) player = { clip: tr.say, at: Math.round(end + (cond.delay + tr.gap - tr.say.voiceStartMs) * 16) };
+      if (cond.nz) nz = { pcm: roomNoise(cond.nz, tr.her, rnd), at: Math.round(end + (cond.delay + cond.nz.from) * 16) };
       if (cond.stallMs) stallFrom = Math.round(end - (cond.stallMs - 200) * 16);
     };
     sim.onSound = (c, at) => {
@@ -571,7 +649,8 @@ async function runCall(cond: Cond, trials: Array<Trial & { her: Clip; preClip: C
       h.queue!.enqueue(bytesOf(tr.preClip), 'x', tr.preClip.text);
     }
     h.queue!.enqueue(bytesOf(tr.her), 'x', tr.her.text);
-    const span = tr.her.ms + (tr.pre ? tr.preClip.ms : 0) + 1200 + (tr.say ? Math.max(0, tr.gap) + tr.say.ms : 0) + cond.delay + 3200;
+    const span = tr.her.ms + (tr.pre ? tr.preClip.ms : 0) + 1200 + (tr.say ? Math.max(0, tr.gap) + tr.say.ms : 0) + cond.delay + 3200
+      + (cond.nz ? Math.max(0, cond.nz.dur + cond.nz.from - 1000) : 0);
     for (let i = 0; i < span / 128; i += 1) await tick();
     // An interrupted (ducked, then resumed) line may still be playing.
     for (let i = 0; i < 60 && sim.playing.size; i += 1) await tick();

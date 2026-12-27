@@ -141,6 +141,14 @@ export const MIN_ECHO_TOKENS = 3;
  * 700 loses 8% of the answers it saves and still does not stop that one.
  */
 export const ECHO_TAIL_MS = 500;
+/**
+ * A cut stops her at the pause a possible barge-in made, so the speech that
+ * made it was already running then: its line starts before the pause. One that
+ * starts later than this after it is new speech (the first has to end before
+ * another line can begin). On the bench the two are far apart: 198 ms or more
+ * before the pause, and 826 or more after it.
+ */
+export const CUT_SPEECH_SLACK_MS = 200;
 
 /**
  * Can `line` (0 = still audible) be what the mic heard as `info`? Timing only;
@@ -159,9 +167,21 @@ export function echoLineInReach(line: { t0: number; t1: number }, info: Pick<Mic
  * been paused since the duck) saved nearly every answer that starts in the
  * last tenths of her clip, but in the simulated rooms her own words then cut
  * her off half as often again (scripts/echo-bench, 261227).
+ *
+ * Not the speech that cut `line` either: that may be her own echo, misread
+ * once. Paused mid-word she is still loud, so with a slow speaker or a noisy
+ * room the rest of her sentence ran up to 768 ms past the pause and was sent
+ * as the player's (24 of 984 silent trials with noise, 4 without this rule).
+ * It costs answers that talk over her in her own words; those stay hers, as
+ * they were before the rule.
  */
-export function outlastsHerVoice(line: { t1: number }, info: Pick<MicEchoInfo, 'speechEnd' | 'purpose'>): boolean {
-  return info.purpose === 'utterance' && info.speechEnd !== undefined && line.t1 > 0 && info.speechEnd >= line.t1 + ECHO_TAIL_MS;
+export function outlastsHerVoice(
+  line: { t1: number; cut: boolean },
+  info: Pick<MicEchoInfo, 't0' | 'speechEnd' | 'purpose'>,
+): boolean {
+  if (info.purpose !== 'utterance' || info.speechEnd === undefined || !line.t1) return false;
+  if (line.cut && info.t0 <= line.t1 + CUT_SPEECH_SLACK_MS) return false;
+  return info.speechEnd >= line.t1 + ECHO_TAIL_MS;
 }
 
 export function dbOf(rms: number): number {

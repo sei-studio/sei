@@ -208,27 +208,51 @@ describe('an answer that repeats her words', () => {
   }, 60_000);
 });
 
-describe('an answer that cuts her off', () => {
-  it('is not thrown away once it has', async () => {
+describe('speech that cuts her off', () => {
+  // The first word was misread, so it was not her words and she was cut.
+  async function cutMidLine() {
     const c = await liveCall();
     await c.starts(ASKS);
     const duck = Date.now();
     c.dictation.onBargeSuspect();
-    await vi.advanceTimersByTimeAsync(900);
-    c.dictation.onBargeIn(); // the first word was misread, so it was not her words
-    expect(await c.heard('the hollow star', duck - 130, duck + 700)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_100);
+    c.dictation.onBargeIn();
+    return { c, duck };
+  }
+
+  // Her own echo can make that cut. Paused mid-word she is still loud, and on
+  // a slow speaker or in a noisy room the rest of her sentence ends well past
+  // 500 ms after the pause (up to 768 on the bench).
+  it('her echo that outlives the duck is not the player', async () => {
+    const { c, duck } = await cutMidLine();
+    expect(await c.heard('a hollow star', duck - 130, duck + 640)).toBe(true);
     c.end();
   }, 60_000);
 
-  it('is still her voice when it stops with the pause', async () => {
-    const c = await liveCall();
-    await c.starts(ASKS);
-    const duck = Date.now();
-    c.dictation.onBargeSuspect();
-    await vi.advanceTimersByTimeAsync(900);
-    c.dictation.onBargeIn();
-    expect(await c.heard('a hollow star', duck - 130, duck + 400)).toBe(true);
+  // This one was kept in the first version of the rule. Its times are the same
+  // as her echo's above and so are the words, so nothing here can tell them
+  // apart; answering her own voice is the worse mistake of the two.
+  it('a player who cuts her with three of her words is taken for her too', async () => {
+    const { c, duck } = await cutMidLine();
+    expect(await c.heard('the hollow star', duck - 130, duck + 700)).toBe(true);
     c.end();
+  }, 60_000);
+
+  it('the player is heard when they say more than her words', async () => {
+    const { c, duck } = await cutMidLine();
+    expect(await c.heard('wait go back to the hollow star please', duck - 130, duck + 1_600)).toBe(false);
+    c.end();
+  }, 60_000);
+
+  it('the next thing said after the cut is an answer again', async () => {
+    const { c, duck } = await cutMidLine();
+    expect(await c.heard('a hollow star', duck - 130, duck + 640)).toBe(true);
+    expect(await c.heard('the hollow star', duck + 1_400, duck + 2_000)).toBe(false);
+    c.end();
+    expect(c.events()).toMatchObject([
+      { verdict: 'dropped', cut: true, end_ms: 640 },
+      { verdict: 'kept', cut: true, start_ms: 994, end_ms: 2_000 },
+    ]);
   }, 60_000);
 
   it('a pause she came back from says nothing about when a later line ended', async () => {
@@ -275,11 +299,11 @@ describe('mic_echo_line', () => {
     c.end();
     expect(c.events()).toEqual([
       {
-        verdict: 'dropped', source: 'own', output: 'headset', words: 4, overlap_pct: 100, her_playing: false,
+        verdict: 'dropped', source: 'own', output: 'headset', words: 4, overlap_pct: 100, her_playing: false, cut: false,
         start_ms: -706, end_ms: 240, leak_db: 21, share: false, said_again: true,
       },
       {
-        verdict: 'kept', source: 'own', output: 'headset', words: 3, overlap_pct: 67, her_playing: false,
+        verdict: 'kept', source: 'own', output: 'headset', words: 3, overlap_pct: 67, her_playing: false, cut: false,
         start_ms: -156, end_ms: 950, share: false, said_again: false,
       },
     ]);

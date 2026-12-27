@@ -3,7 +3,7 @@ import { sanitizeMicEchoLine, type MicEchoLine } from '@shared/micEchoLine';
 import { createEchoLineStats, outputKindOf } from './echoLineStats';
 
 const LINE: Omit<MicEchoLine, 'said_again'> = {
-  verdict: 'dropped', source: 'own', output: 'unknown', words: 3, overlap_pct: 100, her_playing: false, share: false,
+  verdict: 'dropped', source: 'own', output: 'unknown', words: 3, overlap_pct: 100, her_playing: false, cut: false, share: false,
 };
 
 describe('echoLineStats', () => {
@@ -56,6 +56,8 @@ describe('sanitizeMicEchoLine', () => {
         ...LINE, output: 'WH-1000XM4', start_ms: 12.6, end_ms: 9e9, leak_db: Number.NaN, said_again: true, text: 'the hollow star',
       }),
     ).toEqual({ ...LINE, output: 'unknown', start_ms: 13, end_ms: 60_000, said_again: true });
+    expect(sanitizeMicEchoLine({ ...LINE, cut: true })).toMatchObject({ cut: true });
+    expect(sanitizeMicEchoLine({ ...LINE, cut: 'the hollow star' })).toMatchObject({ cut: false });
     expect(sanitizeMicEchoLine({ ...LINE, verdict: 'the hollow star' })).toBeNull();
     expect(sanitizeMicEchoLine({ ...LINE, words: 'three' })).toBeNull();
     expect(sanitizeMicEchoLine(undefined)).toBeNull();
