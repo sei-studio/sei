@@ -1173,6 +1173,14 @@ export const UserConfigSchema = z.object({
    */
   analytics_opt_out: z.boolean().optional(),
   /**
+   * 261227: when the player last used the "Usage analytics" switch in this
+   * profile (ISO time). Absent when `analytics_opt_out` was not the player's
+   * own act here: never set, written by accepting the terms, carried over from
+   * another profile, or from a version before this field. Read by
+   * profile/carrySettings.ts and analytics.ts reenableAnalyticsOnConsent.
+   */
+  analytics_choice_at: z.string().optional(),
+  /**
    * 260707 analytics: stable, per-profile anonymous install identifier used as
    * the PostHog `distinctId` for local (never-signed-in) users. A random UUID
    * minted lazily on first analytics init (configStore.updateConfig) and never

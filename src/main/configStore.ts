@@ -287,6 +287,7 @@ const IDENTITY_STRING_KEYS = [
   'ai_backend_kind_source',
   'ui_language',
   'analytics_install_id',
+  'analytics_choice_at',
   'provider',
 ] as const;
 const IDENTITY_BOOL_KEYS = [
@@ -790,6 +791,7 @@ export const RESET_KEEP_KEYS: readonly (keyof UserConfig)[] = [
   'user_profile',
   'dynamics_granted',
   'analytics_opt_out',
+  'analytics_choice_at',
   'analytics_install_id',
 ];
 
@@ -920,6 +922,7 @@ export const MAIN_OWNED_KEYS: readonly (keyof UserConfig)[] = [
   'user_profile', // prefs:save
   'dynamics_granted', // uniqueGeneration.ts
   'analytics_opt_out', // analytics.ts (own IPC)
+  'analytics_choice_at', // analytics.ts, with the switch
   'analytics_install_id', // analytics.ts
   'total_playtime_ms', // addPlaytimeMs at session end
   'total_playtime_backfilled', // backfillTotalPlaytimeOnce

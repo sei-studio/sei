@@ -19,7 +19,7 @@ import type { ScopeChangedEvent } from '../../shared/ipc';
 import type { UserConfig } from '../../shared/characterSchema';
 import type { UiLanguage } from '../../shared/uiLanguage';
 
-type Settings = Pick<UserConfig, 'ui_language' | 'analytics_opt_out'>;
+type Settings = Pick<UserConfig, 'ui_language' | 'analytics_opt_out' | 'analytics_choice_at'>;
 
 /**
  * Pure: the new profile's settings after the move, from what it has, what the
@@ -33,11 +33,17 @@ type Settings = Pick<UserConfig, 'ui_language' | 'analytics_opt_out'>;
  * it stays absent, which reads as English (writing 'en' would look like a
  * choice).
  *
- * Opt-out: only ever carried towards more privacy. Signing in keeps it unless
- * the account has its own answer. Signing out keeps it whatever the signed-out
- * profile says, because this device's signed-out events count towards the last
- * account (analytics.ts identifyUser). Account to account it stays with its
- * owner.
+ * Opt-out: only ever carried towards more privacy.
+ *   - Signing in: a new account takes it. An account that says "on" takes it
+ *     when the player switched analytics off while signed out (product call
+ *     261227), unless they used the account's own switch later than that. "On"
+ *     by itself proves nothing: accepting the terms writes it too. An opt-out
+ *     that a sign-out left behind (no `analytics_choice_at`) may be another
+ *     person's and does not change an account that says "on".
+ *   - Signing out keeps it whatever the signed-out profile says, because this
+ *     device's signed-out events count towards the last account (analytics.ts
+ *     identifyUser).
+ *   - Account to account it stays with its owner.
  */
 export function carriedSettings(
   current: Settings,
@@ -50,9 +56,16 @@ export function carriedSettings(
     const language = (reason === 'sign-in' ? leaving.ui_language : undefined) ?? systemLanguage;
     if (language) out.ui_language = language;
   }
-  if (leaving.analytics_opt_out === true) {
-    if (reason === 'sign-out' || (reason === 'sign-in' && current.analytics_opt_out === undefined)) {
+  if (leaving.analytics_opt_out === true && current.analytics_opt_out !== true) {
+    const switchedOffAt = leaving.analytics_choice_at;
+    const carry =
+      reason === 'sign-out' ||
+      (reason === 'sign-in' &&
+        (current.analytics_opt_out === undefined ||
+          (switchedOffAt !== undefined && switchedOffAt > (current.analytics_choice_at ?? ''))));
+    if (carry) {
       out.analytics_opt_out = true;
+      out.analytics_choice_at = undefined; // carried, not chosen in this profile
     }
   }
   return out;
@@ -63,7 +76,11 @@ export async function readLeavingSettings(): Promise<Settings> {
   try {
     const { loadConfig } = await import('../configStore');
     const cfg = await loadConfig();
-    return { ui_language: cfg.ui_language, analytics_opt_out: cfg.analytics_opt_out };
+    return {
+      ui_language: cfg.ui_language,
+      analytics_opt_out: cfg.analytics_opt_out,
+      analytics_choice_at: cfg.analytics_choice_at,
+    };
   } catch (err) {
     console.warn(`[sei] carrySettings: reading the old profile failed: ${(err as Error).message}`);
     return {};

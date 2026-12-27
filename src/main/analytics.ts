@@ -893,12 +893,13 @@ export async function getAnalyticsOptOut(): Promise<boolean> {
   return optedOut;
 }
 
-/** Persist + apply the opt-out flag. When opting out, capture() stops at once. */
+/** The player used the Settings switch. Persist + apply it; when opting out, capture() stops at once. */
 export async function setAnalyticsOptOut(optOut: boolean): Promise<void> {
   optedOut = optOut;
   optInOnIdentityChange = false;
   try {
-    await updateConfig((cfg) => ({ ...cfg, analytics_opt_out: optOut }));
+    const at = new Date().toISOString();
+    await updateConfig((cfg) => ({ ...cfg, analytics_opt_out: optOut, analytics_choice_at: at }));
   } catch (err) {
     logger.warn(`analytics: persist opt-out failed: ${(err as Error).message}`);
   }
@@ -910,12 +911,28 @@ export async function setAnalyticsOptOut(optOut: boolean): Promise<void> {
  * discloses product analytics + crash diagnostics, so an explicit acceptance
  * re-baselines consent: clear any prior opt-out in the same profile-scoped
  * config.json that capture() reads. The Settings "Usage analytics" toggle
- * remains the ongoing opt-out after this point. Must be called ONLY from an
+ * remains the ongoing opt-out after this point.
+ *
+ * Product call 261227: an opt-out the player did not make in this account
+ * (carried in from before signing in, or saved before `analytics_choice_at`
+ * existed) stays. Must be called ONLY from an
  * actual acceptance event (the tos:accept IPC handler after recordAcceptance
  * succeeds), never at launch. Never throws.
  */
 export async function reenableAnalyticsOnConsent(): Promise<void> {
-  await setAnalyticsOptOut(false);
+  try {
+    const next = await updateConfig((cfg) =>
+      cfg.analytics_opt_out === true && !cfg.analytics_choice_at
+        ? cfg
+        : { ...cfg, analytics_opt_out: false, analytics_choice_at: undefined },
+    );
+    if (next.analytics_opt_out === true) return;
+  } catch (err) {
+    logger.warn(`analytics: persist consent failed: ${(err as Error).message}`);
+    return; // unknown what is saved: keep what applies now
+  }
+  optedOut = false;
+  optInOnIdentityChange = false;
 }
 
 /** True while a live client exists (used to keep before-quit teardown alive to flush). */
