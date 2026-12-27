@@ -152,6 +152,36 @@ describe('ktane session', () => {
     expect(typeof bomb.bomb_ms).toBe('number');
   });
 
+  it('a bomb that is over: one outcome event, a clean next bomb, and the counts follow (261227)', async () => {
+    await startKtaneSession('sui', 'panel');
+    applyKtaneNotes('sui', { serial: 'AB3CD4', strikes: 2 });
+    applyKtaneNotes('sui', { bomb: 'exploded' });
+    applyKtaneNotes('sui', { bomb: 'exploded' });
+    expect(ktaneTurnNote('sui')).not.toContain('AB3CD4');
+    // The player starts another without pressing "New bomb".
+    applyKtaneNotes('sui', { serial: 'KX7ZQ2' });
+    applyKtaneNotes('sui', { bomb: 'new' }); // late, and must not wipe it
+    applyKtaneNotes('sui', { strikes: 1 });
+    let st = getKtaneState('sui')!;
+    expect(st.sheet).toMatchObject({ bomb: 2, serial: 'KX7ZQ2', strikes: 1, ended: null });
+    expect(st.totals).toMatchObject({ bombs: 2, exploded: 1, defused: 0, strikes: 3 });
+    // The button always starts a clean one.
+    st = newKtaneBomb('sui')!;
+    expect(st.sheet).toMatchObject({ bomb: 3, serial: null });
+    await flush();
+    expect(events('ktane_bomb_ended')).toHaveLength(1);
+    expect(events('ktane_bomb_ended')[0]).toMatchObject({ outcome: 'exploded', bomb: 1, strikes: 2 });
+  });
+
+  it('correcting the outcome moves the count and sends no second event', async () => {
+    await startKtaneSession('sui', 'panel');
+    applyKtaneNotes('sui', { serial: 'AB3CD4', bomb: 'defused' });
+    applyKtaneNotes('sui', { bomb: 'exploded' });
+    expect(getKtaneState('sui')!.totals).toMatchObject({ bombs: 1, defused: 0, exploded: 1 });
+    await flush();
+    expect(events('ktane_bomb_ended')).toHaveLength(1);
+  });
+
   it('the end event carries duration and shape only; a played session writes one play row', async () => {
     await startKtaneSession('sui', 'picker');
     applyKtaneNotes('sui', { serial: 'AB1CD2' });

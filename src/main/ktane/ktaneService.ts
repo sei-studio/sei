@@ -27,7 +27,7 @@ import * as chatStore from '../chat/chatStore';
 import { playSummaryText } from '../chat/playSummary';
 import { accountSwitchingError, beginSessionStart, trackScopedWrite } from '../profile/scopeBarrier';
 import { loadAnalytics } from '../lazyAnalytics';
-import { applyBombNotes, emptySheet, type BombNotesInput, type KtaneSheet, type KtaneSessionTotals } from '../../shared/ktaneSheet';
+import { applyBombNotes, emptySheet, nextBomb, type BombNotesInput, type KtaneSheet, type KtaneSessionTotals } from '../../shared/ktaneSheet';
 import type { KtaneEndReason, KtaneStartSource, KtaneState } from '../../shared/ktaneIpc';
 import type { ChatMessage } from '../../shared/ipc';
 import type { LlmToolDef } from '../llm/types';
@@ -153,6 +153,11 @@ export function ktaneLlmOptions(
   return { maxTokens: KTANE_MAX_TOKENS, anthropicExtra: { ...KTANE_THINKING } };
 }
 
+function noteBombStarted(s: Session): void {
+  s.totals.bombs += 1;
+  s.bombStartedAt = Date.now();
+}
+
 /** Apply one bomb_notes() call; returns the tool_result text. */
 export function applyKtaneNotes(characterId: string, input: unknown): string {
   const s = sessions.get(characterId);
@@ -162,7 +167,9 @@ export function applyKtaneNotes(characterId: string, input: unknown): string {
   s.lastActivityAt = Date.now();
   const prev = s.sheet;
   s.sheet = r.sheet;
-  if (r.changed.includes('strikes') && r.sheet.strikes > prev.strikes) s.totals.strikes += r.sheet.strikes - prev.strikes;
+  // A new bomb starts from no strikes.
+  const strikesBefore = r.outcome === 'new' ? 0 : prev.strikes;
+  if (r.sheet.strikes > strikesBefore) s.totals.strikes += r.sheet.strikes - strikesBefore;
   if (r.solvedModule) s.totals.modulesSolved += 1;
   if (r.outcome === 'defused' || r.outcome === 'exploded') {
     if (r.outcome === 'defused') s.totals.defused += 1;
@@ -176,8 +183,11 @@ export function applyKtaneNotes(characterId: string, input: unknown): string {
       bomb_ms: Date.now() - s.bombStartedAt,
     });
   } else if (r.outcome === 'new') {
-    s.totals.bombs += 1;
-    s.bombStartedAt = Date.now();
+    noteBombStarted(s);
+  } else if (r.corrected) {
+    // Already reported; only the counts for the panel and the session follow.
+    s.totals.defused += r.corrected === 'defused' ? 1 : -1;
+    s.totals.exploded += r.corrected === 'exploded' ? 1 : -1;
   }
   push(s);
   return BOMB_NOTES_RESULT;
@@ -263,7 +273,13 @@ export async function startKtaneSession(characterId: string, source: KtaneStartS
 export function newKtaneBomb(characterId: string): KtaneState | null {
   const s = sessions.get(characterId);
   if (!s) return null;
-  applyKtaneNotes(characterId, { bomb: 'new' });
+  const next = nextBomb(s.sheet);
+  if (next !== s.sheet) {
+    s.sheet = next;
+    noteBombStarted(s);
+  }
+  s.lastActivityAt = Date.now();
+  push(s);
   return stateOf(s);
 }
 

@@ -2708,6 +2708,8 @@ export const ES: Record<string, string> = {
   "Set the game's language to English. {name}'s manual only fits the English version.": "Pon el idioma del juego en inglés. El manual de {name} solo sirve para la versión en inglés.",
   "{name}'s notes": "Notas de {name}",
   "Bomb {n}": "Bomba {n}",
+  "Bomb {n}, defused": "Bomba {n}, desactivada",
+  "Bomb {n}, exploded": "Bomba {n}, explotó",
   "Tell {name} what is on the bomb. Start with the serial number or the first module.": "Cuéntale a {name} qué hay en la bomba. Empieza por el número de serie o el primer módulo.",
   "New bomb": "Nueva bomba",
   "not asked yet": "aún no preguntado",

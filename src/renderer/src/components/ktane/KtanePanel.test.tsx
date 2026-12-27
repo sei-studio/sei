@@ -37,4 +37,10 @@ describe('KtanePanel', () => {
     expect(html(null)).toContain(line);
     expect(html(live())).toContain(line);
   });
+
+  it('says how a finished bomb ended', () => {
+    expect(html(live({ ended: 'defused' }))).toContain('Bomb 1, defused');
+    expect(html(live({ ended: 'exploded', bomb: 2 }))).toContain('Bomb 2, exploded');
+    expect(html(live())).not.toContain('defused');
+  });
 });

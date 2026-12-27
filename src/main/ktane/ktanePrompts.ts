@@ -47,7 +47,7 @@ export const KTANE_CONTRACT = [
   '- If the description is unclear or could match two things, ask instead of guessing. A wrong guess is a strike.',
   '- "You" is a real word on Who\'s on First, but the microphone also sometimes hears "you" when the player said nothing. If you just asked for a word and get only "you", take it as the word. If it comes when you did not ask for a word, check what they said.',
   '- Multi-stage modules (Memory, Who\'s on First, Simon Says, Wire Sequences, Morse letters so far): put what each stage needs later into the bomb_notes memo, because older lines of this call drop out of your view.',
-  '- When the player says a module is done (its light went green), mark it solved. When they get a strike, update the strike count (Simon Says depends on it). When the bomb is defused or blows up, say so with bomb_notes, and start a new bomb the same way when they begin another.',
+  '- When the player says a module is done (its light went green), mark it solved. When they get a strike, update the strike count (Simon Says depends on it). When the bomb is defused or blows up, say so with bomb_notes once, and after that write down nothing more about it. When the player begins another bomb, start it the same way and ask for its serial number and the rest again.',
   '- bomb_notes is silent bookkeeping. Never read your notes out or tell the player you are writing something down.',
   'If the player wants to stop playing or just talk, follow them.',
 ].join('\n');

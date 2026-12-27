@@ -4,7 +4,7 @@
  * the module/new-bomb resets, and the note read back to it every turn.
  */
 import { describe, expect, it } from 'vitest';
-import { applyBombNotes, emptySheet, lastDigit, renderSheetNote } from './ktaneSheet';
+import { applyBombNotes, emptySheet, lastDigit, renderSheetNote, type KtaneSheet } from './ktaneSheet';
 
 describe('applyBombNotes', () => {
   it('records edgework and reports which fields changed', () => {
@@ -91,6 +91,74 @@ describe('applyBombNotes', () => {
     const frozen = structuredClone(prev);
     applyBombNotes(prev, { solved: true, serial: 'AA1AA1' });
     expect(prev).toEqual(frozen);
+  });
+});
+
+describe('a finished bomb (261227)', () => {
+  const played = (): KtaneSheet =>
+    applyBombNotes(emptySheet(), { serial: 'AB3CD4', batteries: 2, indicators: [], ports: ['parallel'], strikes: 2, module: 'keypad' }).sheet;
+  const done = (): KtaneSheet => applyBombNotes(played(), { bomb: 'defused', solved: true }).sheet;
+
+  it('is marked, and its facts are not read back as the next bomb\'s', () => {
+    const s = done();
+    expect(s.ended).toBe('defused');
+    expect(s.serial).toBe('AB3CD4'); // the panel still shows it
+    const note = renderSheetNote(s);
+    expect(note).toContain('bomb 1 is over: defused');
+    expect(note).not.toContain('AB3CD4');
+    expect(note).not.toContain('strikes: 2');
+  });
+
+  it('the first fact of the next bomb starts it clean, with no bomb: "new"', () => {
+    for (const fact of [{ serial: 'KX7ZQ2' }, { batteries: 2 }, { indicators: ['lit FRK'] }, { ports: [] }, { module: 'wires' }, { memo: '4 wires' }]) {
+      const r = applyBombNotes(done(), fact);
+      expect(r.outcome, JSON.stringify(fact)).toBe('new');
+      expect(r.sheet).toMatchObject({ bomb: 2, ended: null, strikes: 0, solved: [] });
+      expect(r.sheet.serial).toBe('serial' in fact ? 'KX7ZQ2' : null);
+    }
+  });
+
+  it('an outcome is reported once; the other one corrects it quietly', () => {
+    const again = applyBombNotes(done(), { bomb: 'defused' });
+    expect(again).toMatchObject({ outcome: null, corrected: null });
+    expect(again.sheet).toEqual(done());
+    const other = applyBombNotes(done(), { bomb: 'exploded' });
+    expect(other).toMatchObject({ outcome: null, corrected: 'exploded' });
+    expect(other.sheet).toMatchObject({ bomb: 1, ended: 'exploded', serial: 'AB3CD4' });
+  });
+
+  it('what is said about the finished bomb stays with it', () => {
+    for (const late of [{ strikes: 3 }, { solved: true }, { module: 'wires', solved: true }, { serial: 'AB3CD4', batteries: 3 }]) {
+      const r = applyBombNotes(done(), late);
+      expect(r.outcome, JSON.stringify(late)).toBeNull();
+      expect(r.sheet).toMatchObject({ bomb: 1, ended: 'defused', serial: 'AB3CD4' });
+    }
+  });
+
+  it('a late word about the old bomb does not wipe the one that is running', () => {
+    const next = applyBombNotes(done(), { serial: 'KX7ZQ2', batteries: 1 }).sheet;
+    for (const late of [{ bomb: 'new' }, { bomb: 'defused' }, { bomb: 'exploded' }, { bomb: 'new', serial: 'KX7ZQ2' }]) {
+      const r = applyBombNotes(next, late);
+      expect(r.outcome, JSON.stringify(late)).toBeNull();
+      expect(r.sheet).toMatchObject({ bomb: 2, ended: null, serial: 'KX7ZQ2', batteries: 1 });
+    }
+    // "new" first, then the outcome: nothing on bomb 2 yet, so it is about bomb 1.
+    const fresh = applyBombNotes(done(), { bomb: 'new' }).sheet;
+    expect(applyBombNotes(fresh, { bomb: 'exploded' })).toMatchObject({ outcome: null, sheet: { bomb: 2, ended: null } });
+    // "new" twice does not count a bomb nobody played.
+    expect(applyBombNotes(fresh, { bomb: 'new' })).toMatchObject({ outcome: null, sheet: { bomb: 2 } });
+  });
+
+  it('a running bomb still ends, and is still replaced on "new"', () => {
+    let s = applyBombNotes(done(), { serial: 'KX7ZQ2' }).sheet;
+    s = applyBombNotes(s, { batteries: 1 }).sheet;
+    expect(applyBombNotes(s, { bomb: 'exploded' })).toMatchObject({ outcome: 'exploded', sheet: { bomb: 2, ended: 'exploded' } });
+    expect(applyBombNotes(s, { bomb: 'new' })).toMatchObject({ outcome: 'new', sheet: { bomb: 3, serial: null, batteries: null } });
+    // Right after an automatic start, another serial is another bomb.
+    const auto = applyBombNotes(done(), { serial: 'KX7ZQ2', batteries: 1 }).sheet;
+    expect(applyBombNotes(auto, { bomb: 'new', serial: 'ZZ9ZZ9' })).toMatchObject({ outcome: 'new', sheet: { bomb: 3, serial: 'ZZ9ZZ9', batteries: null } });
+    // The very first bomb can end with nothing noted on it.
+    expect(applyBombNotes(emptySheet(), { bomb: 'exploded' }).outcome).toBe('exploded');
   });
 });
 

@@ -2708,6 +2708,8 @@ export const JA: Record<string, string> = {
   "Set the game's language to English. {name}'s manual only fits the English version.": "ゲームの言語を英語にしてください。{name}のマニュアルは英語版にしか対応していません。",
   "{name}'s notes": "{name}のメモ",
   "Bomb {n}": "爆弾 {n}",
+  "Bomb {n}, defused": "爆弾 {n}、解除済み",
+  "Bomb {n}, exploded": "爆弾 {n}、爆発",
   "Tell {name} what is on the bomb. Start with the serial number or the first module.": "爆弾に何があるか{name}に伝えましょう。まずシリアル番号か最初のモジュールから。",
   "New bomb": "新しい爆弾",
   "not asked yet": "まだ聞いていない",

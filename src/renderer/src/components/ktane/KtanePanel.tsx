@@ -99,7 +99,13 @@ export function KtanePanelView({ characterId, name, session, starting, error, on
     <div className={styles.panel}>
       <div className={styles.sheetHead}>
         <div className={styles.title}>{t("{name}'s notes", { name })}</div>
-        <div className={styles.bomb}>{t('Bomb {n}', { n: session.sheet.bomb })}</div>
+        <div className={styles.bomb}>
+          {session.sheet.ended === 'defused'
+            ? t('Bomb {n}, defused', { n: session.sheet.bomb })
+            : session.sheet.ended === 'exploded'
+              ? t('Bomb {n}, exploded', { n: session.sheet.bomb })
+              : t('Bomb {n}', { n: session.sheet.bomb })}
+        </div>
       </div>
       <NotesGrid sheet={session.sheet} />
       <p className={styles.lede}>

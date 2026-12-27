@@ -30,6 +30,15 @@ export interface KtaneSheet {
   memo: string | null;
   /** Modules finished on this bomb, in order. */
   solved: string[];
+  /** How this bomb ended, or null while it is running. Its facts are only for the panel then. */
+  ended: 'defused' | 'exploded' | null;
+  /**
+   * This bomb began with a fact noted after the last one ended, not with
+   * bomb: 'new'. Set until the next bomb_notes() call: a 'new' or an outcome
+   * that arrives right behind the fact is a late word about the change of
+   * bombs, not about this one.
+   */
+  autoStarted?: true;
 }
 
 export interface KtaneSessionTotals {
@@ -41,7 +50,7 @@ export interface KtaneSessionTotals {
 }
 
 export function emptySheet(bomb = 1): KtaneSheet {
-  return { bomb, serial: null, batteries: null, indicators: null, ports: null, strikes: 0, module: null, memo: null, solved: [] };
+  return { bomb, serial: null, batteries: null, indicators: null, ports: null, strikes: 0, module: null, memo: null, solved: [], ended: null };
 }
 
 /** The bomb_notes() input, as the model sends it (every field optional). */
@@ -63,8 +72,10 @@ export interface ApplyResult {
   sheet: KtaneSheet;
   /** What changed, for the tool_result and analytics (field names only). */
   changed: string[];
-  /** A bomb ended or a new one began in this call. */
+  /** A bomb ended or a new one began in this call. Said once per bomb. */
   outcome: BombOutcome | null;
+  /** The finished bomb's outcome was changed after it was reported. */
+  corrected: 'defused' | 'exploded' | null;
   /** A module was marked solved in this call. */
   solvedModule: string | null;
 }
@@ -107,6 +118,10 @@ function cleanIndicators(v: unknown): KtaneIndicator[] | null {
   return out;
 }
 
+function cleanSerial(v: unknown): string | null {
+  return cleanText(v, 12)?.toUpperCase().replace(/\s+/g, '') ?? null;
+}
+
 function cleanPorts(v: unknown): string[] | null {
   if (!Array.isArray(v)) return null;
   return v
@@ -115,27 +130,71 @@ function cleanPorts(v: unknown): string[] | null {
     .slice(0, 12);
 }
 
-/** Apply one bomb_notes() call. Pure; never throws on bad input. */
+/** Nothing is written on it: a bomb nobody has described yet. */
+function isUntouched(s: KtaneSheet): boolean {
+  return s.serial === null && s.batteries === null && s.indicators === null && s.ports === null && s.strikes === 0 && !s.module && !s.memo && !s.solved.length;
+}
+
+/** The player started another bomb from the panel. An untouched sheet is already one. */
+export function nextBomb(prev: KtaneSheet): KtaneSheet {
+  return prev.ended === null && isUntouched(prev) ? prev : emptySheet(prev.bomb + 1);
+}
+
+/** A fact that can only be about a bomb in front of the player (strikes and solved can be a late word about the last one). */
+function describesNewBomb(prev: KtaneSheet, input: BombNotesInput, serial: string | null): boolean {
+  if (input.solved === true || input.solved === 'true' || (serial && serial === prev.serial)) return false;
+  return (
+    serial !== null ||
+    cleanInt(input.batteries, 0, 20) !== null ||
+    cleanIndicators(input.indicators) !== null ||
+    cleanPorts(input.ports) !== null ||
+    cleanText(input.module, 40) !== null ||
+    cleanText(input.memo, MAX_MEMO) !== null
+  );
+}
+
+/**
+ * Apply one bomb_notes() call. Pure; never throws on bad input.
+ *
+ * When a bomb ends (261227): the sheet is marked and kept for the panel, and
+ * the first fact after that starts a clean one, because the companion often
+ * does not say bomb: 'new'. What still belongs to the finished bomb (its
+ * outcome again, a last strike or solve, its own serial number) stays on it.
+ */
 export function applyBombNotes(prev: KtaneSheet, input: BombNotesInput): ApplyResult {
   let sheet: KtaneSheet = { ...prev, solved: [...prev.solved] };
+  delete sheet.autoStarted;
   const changed: string[] = [];
   let outcome: BombOutcome | null = null;
+  let corrected: ApplyResult['corrected'] = null;
   let solvedModule: string | null = null;
 
   const bomb = typeof input.bomb === 'string' ? input.bomb.toLowerCase() : null;
-  if (bomb === 'defused' || bomb === 'exploded') {
-    outcome = bomb;
-    changed.push('bomb');
-  } else if (bomb === 'new') {
-    // A fresh bomb: everything about the old one is gone.
+  const serial = cleanSerial(input.serial);
+  if (bomb === 'new') {
+    const late = prev.autoStarted === true && (!serial || serial === prev.serial);
+    if (!late && nextBomb(prev) !== prev) {
+      // A fresh bomb: everything about the old one is gone.
+      outcome = 'new';
+      sheet = emptySheet(prev.bomb + 1);
+      changed.push('bomb');
+    }
+  } else if (prev.ended !== null && describesNewBomb(prev, input, serial)) {
     outcome = 'new';
-    sheet = emptySheet(prev.bomb + 1);
+    sheet = { ...emptySheet(prev.bomb + 1), autoStarted: true };
     changed.push('bomb');
+  } else if (bomb === 'defused' || bomb === 'exploded') {
+    const late = prev.ended === null && (prev.autoStarted === true || (prev.bomb > 1 && isUntouched(prev)));
+    if (!late && prev.ended !== bomb) {
+      if (prev.ended === null) outcome = bomb;
+      else corrected = bomb;
+      sheet.ended = bomb;
+      changed.push('bomb');
+    }
   }
 
-  const serial = cleanText(input.serial, 12);
   if (serial) {
-    sheet.serial = serial.toUpperCase().replace(/\s+/g, '');
+    sheet.serial = serial;
     changed.push('serial');
   }
   const batteries = cleanInt(input.batteries, 0, 20);
@@ -176,7 +235,7 @@ export function applyBombNotes(prev: KtaneSheet, input: BombNotesInput): ApplyRe
     sheet.memo = null;
     changed.push('solved');
   }
-  return { sheet, changed, outcome, solvedModule };
+  return { sheet, changed, outcome, corrected, solvedModule };
 }
 
 function yesNoUnknown<T>(v: T | null, render: (v: T) => string): string {
@@ -185,6 +244,12 @@ function yesNoUnknown<T>(v: T | null, render: (v: T) => string): string {
 
 /** The per-turn note: the companion's own notes, read back to it. */
 export function renderSheetNote(s: KtaneSheet): string {
+  if (s.ended) {
+    return (
+      `[your bomb notes, bomb ${s.bomb} is over: ${s.ended}] What you wrote about it no longer counts. ` +
+      `The next bomb has its own serial number, batteries, indicators and ports, and starts with no strikes, so ask for them again.`
+    );
+  }
   const serial = s.serial
     ? `${s.serial} (last digit ${lastDigit(s.serial) ?? '?'}, ${/[AEIOU]/.test(s.serial) ? 'has a vowel' : 'no vowel'})`
     : 'not asked yet';

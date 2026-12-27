@@ -2708,6 +2708,8 @@ export const RU: Record<string, string> = {
   "Set the game's language to English. {name}'s manual only fits the English version.": "Переключите язык игры на английский. Инструкция у {name} подходит только к английской версии.",
   "{name}'s notes": "Заметки: {name}",
   "Bomb {n}": "Бомба {n}",
+  "Bomb {n}, defused": "Бомба {n}, обезврежена",
+  "Bomb {n}, exploded": "Бомба {n}, взорвалась",
   "Tell {name} what is on the bomb. Start with the serial number or the first module.": "{name} ждёт описания бомбы. Начните с серийного номера или первого модуля.",
   "New bomb": "Новая бомба",
   "not asked yet": "ещё не спрашивали",
