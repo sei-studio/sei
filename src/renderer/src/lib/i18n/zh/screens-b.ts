@@ -98,8 +98,8 @@ export const ZH_SCREENS_B: Record<string, string> = {
   'Appearance': '外观',
   'Realistic typing': '拟真打字',
   'About realistic typing': '关于拟真打字',
-  'Pauses to read your message, then paces typing to a human speed, in chat and in-game. Off replies instantly.':
-    '会先停下来阅读你的消息，再以接近真人的速度打字，聊天和游戏内都生效。关闭后会立即回复。',
+  'Pauses to read your message, then paces typing to a human speed. In a game this only happens in calm moments: mid-task or in danger, the reply comes at once. Off replies instantly.':
+    '会先停下来阅读你的消息，再以接近真人的速度打字。在游戏里只有空闲时才这样：正在忙或遇到危险时会立即回复。关闭后始终立即回复。',
   'Developer console': '开发者控制台',
   'About the developer console': '关于开发者控制台',
   'Useful for debugging skin and bot issues.': '用于调试皮肤和机器人问题。',
@@ -192,6 +192,8 @@ export const ZH_SCREENS_B: Record<string, string> = {
   // ── CreditsScreen ─────────────────────────────────────────────────
   "Your plan's credits reset every 3 days. Unused ones do not carry over. Extra credits never expire.":
     "套餐额度每3天重置一次，未用完的部分不会结转。额外额度永不过期。",
+  "Your plan's credits reset every day. Unused ones do not carry over. Extra credits never expire.":
+    "套餐额度每天重置一次，未用完的部分不会结转。额外额度永不过期。",
   'Sign in to manage billing.': '请登录后管理账单。',
   'No billing to manage yet. Subscribe or top up first.': '还没有可管理的账单。请先订阅或充值。',
   'Could not open billing. Please try again.': '无法打开账单页面，请重试。',

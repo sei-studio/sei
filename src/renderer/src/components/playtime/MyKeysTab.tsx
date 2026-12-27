@@ -35,9 +35,11 @@ import { Toggle } from '../Toggle';
 import { MyKeysSetup, type MyKeysSetupProps } from './MyKeysSetup';
 import { ModelSelect, Row, SpendChart, keyNotTakenText } from './PlaytimeParts';
 import { VoicePanel } from './VoicePanel';
+import { modelPriceNote } from '../../lib/modelPrices';
 import styles from '../../screens/PlaytimeScreen.module.css';
 
-const KEY_BULLETS = 16;
+// Few, so the row has room for a model with its price in the longest language.
+const KEY_BULLETS = 6;
 const NO_CHATGPT: readonly Provider[] = ['chatgpt'];
 
 /** Splits a translated sentence around one placeholder, so a control can sit in it. */
@@ -265,6 +267,8 @@ export function BrainSection({
         <p className={`${styles.note} ${styles.noteError}`} role="alert">
           {listError}
         </p>
+      ) : provider === 'anthropic' && !editing ? (
+        <p className={styles.note}>{modelPriceNote(model, t)}</p>
       ) : null}
     </section>
   );

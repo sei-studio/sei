@@ -151,3 +151,41 @@ node scripts/quality-eval/answerScore.mjs <run dir> --only /freeplay/ --all-line
 - **Read before quoting:** `two answers` and `action cut` are candidates. Use
   `--moments FILE` to list every line with its text (private, never in the repo).
 
+
+## Claim check: is what she says about the game true
+
+Decides by code, from a saved session, whether each chat line that says
+something checkable (health, item counts, what she holds, placed, made, gave,
+"on it", mobs, distances, who died) was true when she wrote it and when the
+player saw it. No model, no server, $0. 98 sessions take about 20 seconds.
+
+```bash
+node scripts/quality-eval/claimCheck.mjs <run dir> [...]            # rates with ranges, by busy / idle / combat
+node scripts/quality-eval/claimCheck.mjs --compare <run A> <run B>  # paired by scene, repeat, character
+node scripts/quality-eval/claimCheck.mjs --compare <run>:A <run>:B  # both arms of one compare run
+node scripts/quality-eval/claimCheck.mjs <run dir> --power          # sessions needed to see a rate fall by half
+node scripts/quality-eval/claimCheck.mjs <run dir> --delay 2000     # as if every line came 2 s later: a check of the tool
+```
+
+- **Delay kind** = true when written, false when shown. **False at both** = she
+  had it wrong. **Late news** = "putting it down now" when that was over a second
+  or more before he read it. It is not counted as false; it has its own row.
+- **Unknown** = the record cannot settle it. Never guessed, always printed.
+- **Ranges** draw whole sessions again, not lines. With fewer than 8 sessions a
+  side nothing is marked CLEAR, and near 8 to 11 an unchanged rate still comes
+  out CLEAR about 1 time in 10. Use 16 or more.
+- **It finds about half of the false lines.** Measured on 170 lines never used
+  to build it (labels by one reader): 36 of its 45 "false" calls were right, and
+  7 of the 125 lines it did not call false were false. So the rates are for
+  comparing two runs, not for "she is wrong X% of the time".
+- **It reads about 57% of the lines.** The rest holds no claim, or one it has no
+  rule for (plans, reasons, opinions, "behind the hill"). Those are left out,
+  not counted as true. Lines not in English are counted and not checked.
+- **New runs record more.** `lib/worldRecorder.mjs` writes `world.jsonl` (her
+  client, 4 looks a second) and `player.world.jsonl` (the player's bag) next to
+  the events. `QE_WORLD=0` turns the first off. Runs up to 2026-12-27 have
+  neither: there, what the player carries, items on the ground, and mobs and
+  health between two of her prompts are often unknown. Do not compare a run with
+  the recording against one without: more can be seen as false.
+- After a rule change raise `CLAIM_CHECK_VERSION` and recheck both sides.
+- `--moments FILE` lists every line with its text: private, never in the repo.

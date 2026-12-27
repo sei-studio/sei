@@ -11,6 +11,8 @@
  *
  * The table of measured times:
  *   LATE_ANSWER_TABLE=1 npx vitest run src/bot/brain/lateAnswer.test.js
+ * The same for another typing policy (typingPolicy.js): add
+ *   LATE_ANSWER_POLICY=shorter   or   LATE_ANSWER_POLICY=never
  * One cell, with a second by second log:
  *   LATE_ANSWER_TABLE=1 LATE_ANSWER_ONLY='text gather mid question 8s' npx vitest run ...
  */
@@ -19,6 +21,11 @@ import { describe, it, expect, vi, afterAll } from 'vitest'
 vi.mock('@anthropic-ai/sdk', async () => ({
   default: (await import('../../../scripts/late-answer/world.mjs')).StubAnthropic,
 }))
+// LATE_ANSWER_POLICY=shorter|never: the table for the other two choices.
+vi.mock('./typingPolicy.js', async (importOriginal) => {
+  const real = await importOriginal()
+  return { ...real, TYPING_POLICY: process.env.LATE_ANSWER_POLICY || real.TYPING_POLICY }
+})
 vi.mock('./log.js', async (importOriginal) => ({
   ...(await importOriginal()),
   logHaikuQuery: () => {}, logHaikuResponse: () => {}, logHaikuError: () => {}, logChatOut: () => {}, logActionResult: () => {},
@@ -37,7 +44,7 @@ import { KNOWN, knownCodes } from '../../../scripts/late-answer/known.mjs'
 import { playCell, webStub } from '../../../scripts/late-answer/world.mjs'
 import { renderTable } from '../../../scripts/late-answer/table.mjs'
 
-const { LATE_ANSWER_TABLE: TABLE, LATE_ANSWER_ONLY: ONLY, LATE_ANSWER_JSON: JSON_OUT } = process.env
+const { LATE_ANSWER_TABLE: TABLE, LATE_ANSWER_ONLY: ONLY, LATE_ANSWER_JSON: JSON_OUT, LATE_ANSWER_POLICY: OTHER_POLICY } = process.env
 const cells = CELLS.filter((c) => !ONLY || c.id === ONLY)
 const results = []
 
@@ -61,6 +68,8 @@ for (const typing of [true, false]) {
         results.push({ cell, typing, ...r })
         // A line of hers the stub did not write means the harness is wrong.
         expect(r.unknownLines).toEqual([])
+        // known.mjs is about the policy that ships.
+        if (OTHER_POLICY) return
         const hint = !known.length ? ''
           : r.codes.length ? `\nIt fails in another way than listed (${reason}).`
             : `\nIt passes now. Take it off scripts/late-answer/known.mjs (${reason}).`

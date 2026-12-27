@@ -16,6 +16,7 @@
 //   QE_USERDATA     fresh userData dir for this session (memory lands here)
 //   QE_RAW_LOG      raw bot log file (every console line)
 //   QE_EVENTS       structured JSONL events file
+//   QE_WORLD        game state file (default: world.jsonl next to QE_EVENTS; 0 = off)
 //   QE_BOT_REPO     repo whose src/bot runs (default: this one). The paired
 //                   comparison points it at a worktree of another ref, so the
 //                   harness stays fixed while the bot code varies.
@@ -48,6 +49,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createRequire } from 'node:module'
 import { parseSnapshot, parseSensed, makeSnapshotGate } from './snapshot.mjs'
+import { recordWorld } from './lib/worldRecorder.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repo = path.resolve(process.env.QE_BOT_REPO || path.resolve(here, '..', '..'))
@@ -254,11 +256,13 @@ process.stdin.on('error', () => {})
 // the bot code loads) hands the eval the live mineflayer instance for probes
 // without touching bot code.
 let mcBot = null
+// The game state 4 times a second, for claimCheck.mjs (QE_WORLD=0: off).
+const worldFile = process.env.QE_WORLD === '0' ? null : process.env.QE_WORLD || (process.env.QE_EVENTS ? path.join(path.dirname(process.env.QE_EVENTS), 'world.jsonl') : null)
 try {
   const botRequire = createRequire(path.join(repo, 'package.json'))
   const mineflayer = botRequire('mineflayer')
   const orig = mineflayer.createBot
-  mineflayer.createBot = (...a) => { mcBot = orig(...a); if (process.env.QE_PATH_TRACE) tracePathfinder(mcBot); return mcBot }
+  mineflayer.createBot = (...a) => { mcBot = orig(...a); if (process.env.QE_PATH_TRACE) tracePathfinder(mcBot); if (worldFile) recordWorld(mcBot, { file: worldFile, player, onWarn: (text) => emit({ kind: 'qe_warn', text }) }); return mcBot }
 } catch (e) { emit({ kind: 'qe_warn', text: `mineflayer capture failed: ${e?.message}` }) }
 
 // QE_PATH_TRACE=1: log the pathfinder's own events (plans, resets, stops) and

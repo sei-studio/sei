@@ -17,10 +17,10 @@ vi.hoisted(() => {
 const { captureSpy, configState } = vi.hoisted(() => ({
   captureSpy: vi.fn(),
   // Simulated profile-scoped config.json. Starts OPTED OUT — the interesting
-  // case: a user who previously flipped the toggle off, then accepts the new
-  // privacy version.
+  // case: a user who previously flipped the toggle off in this account, then
+  // accepts the new privacy version.
   configState: {
-    cfg: { analytics_install_id: 'install-0000', analytics_opt_out: true } as Record<
+    cfg: { analytics_install_id: 'install-0000', analytics_opt_out: true, analytics_choice_at: '2026-07-01T00:00:00.000Z' } as Record<
       string,
       unknown
     >,
@@ -82,5 +82,15 @@ describe('reenableAnalyticsOnConsent (privacy acceptance re-baseline)', () => {
     await reenableAnalyticsOnConsent();
     expect(configState.cfg.analytics_opt_out).toBe(false);
     expect(await getAnalyticsOptOut()).toBe(false);
+  });
+
+  it('keeps an opt-out carried in from before signing in (261227)', async () => {
+    configState.cfg = { analytics_install_id: 'install-0000', analytics_opt_out: true };
+    expect(await getAnalyticsOptOut()).toBe(true);
+    captureSpy.mockClear();
+    await reenableAnalyticsOnConsent();
+    expect(configState.cfg.analytics_opt_out).toBe(true);
+    capture('some_event');
+    expect(captureSpy).not.toHaveBeenCalled();
   });
 });

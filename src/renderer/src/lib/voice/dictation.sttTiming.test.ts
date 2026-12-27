@@ -7,6 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDictation } from './dictation';
+import type { MicEchoInfo } from './echoGate';
 import type { CloudPass } from './sttArbiter';
 import { SPEECH_SUM_KEYS, speechPhasesOf, type SpeechTiming } from './sttTiming';
 
@@ -104,17 +105,21 @@ async function rig(): Promise<{
   answerGate: (echo: boolean) => void;
   passes: number;
   heard: Array<{ text: string; span?: Span }>;
+  asked: MicEchoInfo[];
 }> {
   const sttWaiters: Array<(p: CloudPass) => void> = [];
   const gateWaiters: Array<(echo: boolean) => void> = [];
-  const r = { passes: 0, heard: [] } as unknown as Awaited<ReturnType<typeof rig>>;
+  const r = { passes: 0, heard: [], asked: [] } as unknown as Awaited<ReturnType<typeof rig>>;
   await createDictation({
     localModel: 'none',
     cloudTranscribe: () => {
       r.passes += 1;
       return new Promise<CloudPass>((resolve) => sttWaiters.push(resolve));
     },
-    echoCheck: () => new Promise<boolean>((resolve) => gateWaiters.push(resolve)),
+    echoCheck: (info) => {
+      r.asked.push(info);
+      return new Promise<boolean>((resolve) => gateWaiters.push(resolve));
+    },
     onUtterance: (text, span) => {
       r.heard.push({ text, span });
     },
@@ -196,5 +201,34 @@ describe('end-of-speech split through dictation (261218)', () => {
     expect(phases.endpoint_wait_ms).toBe(256);
     expect(phases.stt_wait_ms).toBe(0);
     expect(SPEECH_SUM_KEYS.reduce((n, k) => n + (phases[k] ?? 0), 0)).toBe(dispatchAt - span.speechEnd!);
+  });
+
+  it('the echo gate is told when the voice ended, also when the frames came late (261227)', async () => {
+    const r = await rig();
+    r.quiet(30);
+    r.talk(8);
+    const voiceEnd = Date.now();
+    r.quiet(5);
+    r.answerStt({ text: 'the hollow star', timing: TIMING });
+    await settle();
+    expect(r.asked).toHaveLength(1);
+    expect(r.asked[0].purpose).toBe('utterance');
+    expect(r.asked[0].speechEnd).toBe(voiceEnd);
+    expect(r.asked[0].t1).toBe(voiceEnd + 640);
+    r.answerGate(false);
+    await settle();
+
+    // The app hangs for a second right after her line: the frames that waited
+    // are all handled in one go, at the end of it. Her tail must not come out
+    // of that as speech that ended a second late.
+    r.quiet(20);
+    r.talk(4);
+    const hangFrom = clock;
+    clock += 1_000 - 7 * FRAME_MS;
+    r.quiet(7);
+    r.answerStt({ text: 'or a question mark', timing: TIMING });
+    await settle();
+    expect(r.asked).toHaveLength(2);
+    expect(r.asked[1].speechEnd! - (1_700_000_000_000 + hangFrom)).toBeLessThanOrEqual(1_000 - 640);
   });
 });

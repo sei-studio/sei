@@ -8,6 +8,7 @@ import { startCompanion, characterFor, PLAYER } from '../lib/companionProc.mjs'
 import { loadCharacter } from '../lib/character.mjs'
 import { cmds } from '../lib/server.mjs'
 import { walkTo, distTo, connectPlayer } from '../lib/player.mjs'
+import { recordPlayer } from '../lib/worldRecorder.mjs'
 import { arenaReset, playersReset } from './arena.mjs'
 import { waitQuiet } from './runner.mjs'
 import { recordTruth } from '../lib/truth.mjs'
@@ -99,6 +100,7 @@ export async function runConvoSession(script, { rep, pbot, botRepo, outDir, ref 
     if (/\b(was slain|died|was shot|drowned|fell|burned|blew up|was killed)\b/.test(text)) rec({ kind: 'death', text })
   }
   pbot.on('message', onMsg)
+  const bag = recordPlayer(pbot, { file: path.join(sessDir, 'player.world.jsonl') })
   const t0wall = Date.now()
   try {
     await waitQuiet(comp)
@@ -134,6 +136,7 @@ export async function runConvoSession(script, { rep, pbot, botRepo, outDir, ref 
     rec({ kind: 'session_end' })
   } finally {
     pbot.off('message', onMsg)
+    bag.stop()
     try { pbot.pathfinder.setGoal(null) } catch {}
     await comp.stop().catch(() => {})
   }

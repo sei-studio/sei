@@ -58,7 +58,8 @@ turn's other tools while the line keeps its result. The face cue rides
 with the early line. Not changed: a preempt that aborts the call after the
 line went out drops the response (the line is in recent chat, which the
 interrupt turn carries); `chat_mode: 'full'` prints `[think]` after the
-line; realistic typing still delays the in-world send.
+line; in a calm moment realistic typing still delays the in-world send
+(see "Realistic typing: calm or busy").
 `orchestrator.earlySay.test.js` drives the real client with a timed fake
 stream. What it saves is only the generation AFTER the say block: a real
 Haiku 5.5 probe (small prompt, 4 player lines, own key) measured first
@@ -637,8 +638,8 @@ that ran at the wrong time. The pieces, all in `src/bot/brain/` and pinned in
   78 had tried prompt notes for the same lines and made them worse on
   held-out characters (more lines, more repeats and wrong state).
 - **Her lines are recorded when DECIDED, not when the paced send fires**
-  (`emitChatMessages`). With realistic typing a line reaches chat 1-6 s after
-  the turn that wrote it, and a turn composed inside that gap did not know the
+  (`emitChatMessages`). With realistic typing a calm line reaches chat 1-7 s
+  after the turn that wrote it (at once when busy, 261227), and a turn composed inside that gap did not know the
   line existed. That is how "we can sell the stone and fiber at the shipping
   bin" was followed 8 s later by "the rocks don't do much".
 - **One chronological transcript replaces the two one-sided lists**
@@ -1105,7 +1106,7 @@ built for the loop itself.
 
 ## Late, out of date or missing answers: the test (T820, 261227)
 
-`src/bot/brain/lateAnswer.test.js` plays 696 short scenes (what she is doing,
+`src/bot/brain/lateAnswer.test.js` plays 733 short scenes (what she is doing,
 when the player speaks, what they say, how slow or broken the model is) on the
 real queue, orchestrator and Anthropic client with a stubbed model, game and
 clock, each with realistic typing on and off. It measures from the player's
@@ -1123,7 +1124,53 @@ of trouble, on the first call for a line and on the one after it: `follows`
 `acts` (carries orders out without a word) and `talks+acts`. Only silence,
 `double` (answered twice) and `repeated` (an order carried out twice) count
 there. Add a new kind of failure to `TROUBLE` in cases.mjs, not as a single scene.
+Sections 17 and 18: what her line is about changes 1 to 3 s after she decided
+on it, and calm chat (it must still be typed, codes `notTyped`, `held`,
+`swapped`). `LATE_ANSWER_POLICY=shorter` or `=never` prints the table for the
+other two typing policies.
 Not covered: real model wording, the other games, the voice renderer.
+
+### Realistic typing: calm or busy (261227)
+
+In-world lines only; a voice call and the Sei app's chat never come here. The
+"Realistic typing" switch off means no wait anywhere.
+
+- **The policy** is `TYPING_POLICY` in `brain/typingPolicy.js`: `when_calm`
+  (at once while she is busy or either of them is in trouble, the full
+  reading and typing wait, 0.5 to 7.5 s, when they hang out), `shorter` (a
+  third, 1.5 s at most, always) or `never`. In the December evals 97% of her
+  lines were busy ones, so in play `when_calm` is close to `never`.
+- **Busy** is `busyNow()` in orchestrator.js, from facts and never from the
+  wording: an action runs; this loop used any tool that is more than talk; a
+  hit, threat or alert on her or the player; 10 s after either; she just died;
+  or the game's own `pressing()` (Minecraft: her health under 10 or the
+  player's at 8 or less, a hostile mob within 16 blocks and 6 up or down of
+  either, a follow target still set). An error counts as busy. Stardew Valley
+  and Don't Starve Together share the path and have no `pressing()`.
+  - A follow is busy from start to end because the follow ACTION runs until it
+    is ended, standing still included. The `following` line in pressing.js only
+    covers a follow that was interrupted while she still trails them; taking
+    it out does not make following calm.
+  - Not seen: the player mining, building or falling with their own hands, and
+    walls (a mob behind one on the same level counts).
+- **One queue** (`brain/chatOutbox.js`): lines and their parts leave in the
+  order she said them, parts 550 ms apart. A line from a hit or death turn
+  (`URGENT_TRIGGERS`, by trigger) goes ahead of unsent parts, which follow it.
+  With the switch off every message keeps its own time as before the queue.
+  Waits run on a monotonic clock, so a wall clock jump cannot mute her. A waiting line goes out at once
+  when a turn turns out to start something (early say streams the line before
+  the action's block arrives), on a hit, when the player types, or when the
+  250 ms check finds her busy. Nothing is dropped or rewritten.
+- `sentAt` and `chatOutbox.deadline()` (quit_game's wait, the reply window)
+  follow when a line moves. The say() gates key on the decision time, as
+  before.
+- **Seen after release:** `typing_sent`, `typing_reason`, `typing_wait_ms` on
+  `reply_latency` (instrumenting-surfaces.md). Answers to the player only.
+- **The crossed hello note** (`greetCrossed`) goes by when her greeting was
+  decided, so it is also given when the player already saw it. Known and left:
+  the same note stops a second greeting.
+- **Left over:** a calm line whose fact changes with nothing to tell her is
+  still shown late (three cells under `calmFact` in known.mjs).
 
 ### Owed lines: a failed call does not drop the player's line (261227)
 

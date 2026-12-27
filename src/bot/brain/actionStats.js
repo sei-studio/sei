@@ -208,6 +208,11 @@ function emptyAction() {
  *                         timed out (preempt restarts, timeout retries).
  *   - `llm_rate_limited`  COUNT of calls the client-side rate limit dropped
  *                         in the wait (no request went out; a dropped turn).
+ *   - `typing_sent`, `typing_reason`, `typing_wait_ms` (261227): how the
+ *                         answer waited to be "typed" in the in-game chat
+ *                         (typingPolicy.js TYPING_SENT, BUSY_REASONS). A
+ *                         DURATION, from her decision to the first message in
+ *                         chat; it is NOT in `ms`, which ends at the decision.
  *   - `busy_at_line`      closed enum, what the brain was doing when the line
  *                         came in: idle (no turn open), llm (a call in
  *                         flight), action (a world action running, no call),
@@ -221,7 +226,8 @@ function emptyAction() {
  *   llm_aborted?: number, llm_rate_limited?: number, busy_at_line?: BusyAtLine,
  *   say_ready_ms?: number, say_emit?: 'stream'|'response',
  *   say_early_skip?: 'death'|'line_before'|'no_text'|'settled'|'stale',
- *   attempts?: number,
+ *   attempts?: number, typing_sent?: 'off'|'at_once'|'waited'|'released',
+ *   typing_reason?: string, typing_wait_ms?: number,
  *   owed_end?: 'declined'|'replaced'|'attempts'|'expired'|'terminal'|'stopped'|'still_trying',
  *   reply_kind?: 'say'|'action_same_turn'|'action_later'|'say_suppressed',
  *   addressed?: 'named'|'direct'|'only_companion'|'no', other_humans?: boolean,
@@ -289,6 +295,13 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
   let lastLlmErrorAt = -Infinity
   /** @type {((s: ReplyLatencySample) => void) | null} */
   let latencySink = null
+  /**
+   * 261227: samples of a reply whose line is not shown yet (noteReply hold).
+   * `holding` collects them while noteReply runs.
+   * @type {Set<ReplyLatencySample[]>}
+   */
+  const held = new Set()
+  let holding = null
   let meta = {}
   let metaProvider = null
   /** 261205: kick code of the latest kicked drop (noteBodyDrop), or null. */
@@ -428,7 +441,14 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
     if (end) sample.owed_end = end
     const gotThrough = outcome === 'replied' || end === 'declined'
     sample.attempts = Math.max(1, (p.failedTries ?? 0) + (gotThrough ? 1 : 0))
+    if (holding && outcome === 'replied') { holding.push(sample); return }
     try { latencySink(sample) } catch {}
+  }
+
+  /** 261227: the line behind these samples is shown (or the session ends). */
+  function sendHeld(samples, typing) {
+    if (!held.delete(samples)) return
+    for (const s of samples) { try { latencySink?.({ ...s, ...typing }) } catch {} }
   }
 
   function bump(key, by = 1) {
@@ -703,8 +723,18 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
      * The bot spoke (say() reached chat or the call). 261216: `sent: false`
      * = the say() was held back (a repeat of her last line, or the
      * idle-chatter floor): still a reply under the old rule, not the strict one.
+     * 261227: `hold: true` = the line may wait to be typed. The reply counts
+     * now, its reply_latency samples go out when the returned function is
+     * called with the typing fields (once, when the line is shown).
      */
-    noteReply({ sent = true, emit = 'response' } = {}) { answer('say', now(), { sent: sent !== false, emit }) },
+    noteReply({ sent = true, emit = 'response', hold = false } = {}) {
+      const samples = []
+      if (hold) holding = samples
+      try { answer('say', now(), { sent: sent !== false, emit }) } finally { holding = null }
+      if (!samples.length) return () => {}
+      held.add(samples)
+      return (typing = {}) => sendHeld(samples, typing)
+    },
     /**
      * 261224 (T789): a say() block's input completed mid-stream (say_ready_ms
      * on the lines waiting now). The latest one counts: it is the line the
@@ -806,8 +836,11 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
      * The session is ending: lines still waiting (inside the unanswered
      * window) get reply_latency 'aborted'. The counters and the pending list
      * are left alone (the final action-stats snapshot still reads them).
+     * An answer still waiting to be typed is sent as replied, without the
+     * typing fields.
      */
     abandonPending() {
+      for (const samples of [...held]) sendHeld(samples, {})
       const t = now()
       sweep(t)
       for (const p of pendingChats) report(p, 'aborted', t)

@@ -180,9 +180,9 @@ per app run.
 
 | phase | When | Props | Answers |
 |---|---|---|---|
-| `requested` | the first POST /anima/v1/request for her this run | trigger `move_in_sheet`/`editor`/`host_start`/`host_restore`/`portrait_changed`, state (the proxy's first answer), created (this call queued a new bake), fetch (261124: this run downloads a ready look; false = bake only, the move-in sheet before she is chosen), request_ms (261129: the first answer's round trip; the proxy queues the bake and wakes a worker before answering) | How often WorldLink opens lead to a bake |
+| `requested` | the first POST /anima/v1/request for her this run | trigger `editor`/`host_start`/`host_restore`/`portrait_changed` (and `move_in_sheet` from builds before 261227: see below), state (the proxy's first answer), created (this call queued a new bake), fetch (builds from 261124 to 261227 only: false = bake only, the move-in sheet before she is chosen), request_ms (261129: the first answer's round trip; the proxy queues the bake and wakes a worker before answering) | How often using her in WorldLink leads to a bake |
 | `ready` | her face set is on disk and in use | trigger, from_cache (no bake was waited on), source `disk`/`cloud_cache`/`baked`, wait_ms (from the request), bytes (261124: downloaded for this look, 0 = it was on disk or another run fetched it), pack_format (`1` pack.zip WebP / `2` pack2 AVIF / `alt` a format 1 pack already on disk was kept), pack_mb?; 261129 (T581) the split of wait_ms: request_ms (first answer), bake_ms (first answer to the answer that said ready: the cloud bake plus poll lag, 0 when it was ready at once), polls (status polls this run made), download_ms? + install_ms? (only when this run downloaded: the transfer, then sha256 check + unzip + writes). Not on the `disk` fast path | How long people wait for her look; storage egress per look (sum `bytes`) |
-| `held` | 261124: a bake-only run (move-in sheet) found her look ready and did NOT download it; a later fetch trigger (her host starting, the editor) downloads it | trigger, wait_ms, skipped_bytes? (the size it would have downloaded) | Egress saved for companions people look at but never move in |
+| `held` | builds before 261227 only (nothing sends it any more). 261124: a bake-only run (move-in sheet) found her look ready and did NOT download it; a later fetch trigger (her host starting, the editor) downloads it | trigger, wait_ms, skipped_bytes? (the size it would have downloaded) | Egress saved for companions people look at but never move in |
 | `deferred` | the proxy held the bake | reason `budget`/`user_cap`, trigger, wait_ms | Budget switch and weekly cap hits |
 | `cutout` | 261118: no face to animate, but the cloud cut her figure out cleanly; the PNG is on disk and in use (instead of `no_pack`) | trigger, source `disk`/`cloud_cache`/`baked`, wait_ms, bytes (261124, as on `ready`), cutout_kb?, request_ms, bake_ms, polls, download_ms?, install_ms? (261129, as on `ready`) | How many uploaded looks get a clean figure without a face set |
 | `no_pack` | her portrait cannot become a face set or a cut-out (final for that portrait; since 261118 only an unusable picture) | trigger, wait_ms | Portraits that stay on the in-app fallback |
@@ -190,6 +190,19 @@ per app run.
 | `unavailable` | the proxy will not bake her | reason `not_configured`/`no_portrait`/`portrait_unreadable`/`moderation`/`not_found` (no cloud row)/`forbidden`, trigger | Characters that cannot get a look |
 | `skipped` | nothing was asked | reason `offline`/`signed_out`, trigger | Signed-out and offline WorldLink use |
 | `shown` | a RoomAvatar settled on a kind | avatar_kind `live2d`/`rig`/`facepack`/`cutout` (261118, the cloud cut-out)/`portrait`/`placeholder`, surface `desktop`/`editor`, anima_state `idle`/`preparing`/`ready`; for live2d (261122, `live2dManifestShape`) l2d_ids `standard`/`remapped`/`unknown`, l2d_mouth, l2d_blink (bools), l2d_gaze `eyes_head`/`eyes`/`head`/`none`, l2d_expr_usable, l2d_expr_noop (counts). Shape only, never ids or names | What people actually see; how many imported models get a mouth, blink and gaze |
+
+261227: opening the move-in sheet no longer asks for her
+look, so nothing has trigger `move_in_sheet` or phase `held` any more. When
+comparing with older builds:
+
+- `requested` counts companions who were used, not sheets opened (that is
+  `seilink_movein_sheet` action `shown`). Expect fewer `requested`, `created`
+  and `deferred`; the bakes that were for a sheet now come as `host_start`.
+- `wait_ms` on `ready` / `cutout` starts at the host start for them, so it is
+  close to what the player waits. What they waited is `seilink_entrance`
+  wait_ms (and `seilink_intro_link` for the first link), before and after.
+- `seilink_intro_link` anima_start is mostly `none` or `requesting` for a first
+  bake, no longer `queued` / `running`: nothing had started before the intro.
 
 ## Room editor
 

@@ -483,8 +483,8 @@ Shots: `scripts/seilink-host-shots.mjs --shots host-expression --facepacks ...`.
   facepack dev flag's, as in the app. `avatarShown` (analytics only) reports
   which kind RoomAvatar settled on.
 - **Her look: anima face sets (261105).** `src/main/anima/`. The first time
-  WorldLink opens for her (the move-in sheet, the room editor, her host
-  starting or being restored; never at app start for anyone else), main asks
+  she is used in WorldLink (her host starting or being restored, the room
+  editor; never at app start for anyone else), main asks
   sei-proxy `POST /anima/v1/request {character_id}` with the user's Sei JWT;
   the proxy bakes a facepack from her cloud portrait on a GPU worker
   (content-addressed by the portrait, so the defaults bake once for everyone)
@@ -502,18 +502,15 @@ Shots: `scripts/seilink-host-shots.mjs --shots host-expression --facepacks ...`.
   model users with a Sei account still get a bake (it goes through the
   proxy, not their key). The pack on disk is used without the network while
   her portrait ref (portrait_image, cloud watermark, local file size+mtime)
-  is unchanged and the last check is under 12 h old; a character save that
+  is unchanged and the last check is under 12 h old; with an older check
+  and the same portrait she is ready at once too (261227) and the re-check
+  runs behind it; a character save that
   changes it re-asks (with rechecks while the cloud row catches up).
   Renderer: `useAnimaLook(characterId, trigger)` (IPC
   `seilink:anima-prepare|status`, push `seilink:anima-changed`) drives the
-  quiet "Preparing {name}'s look…" line in the move-in sheet and the
-  editor's avatar panel. Account switch: `anima.reset()` stops every poll.
+  quiet "Preparing {name}'s look…" line in the editor's avatar panel. Account switch: `anima.reset()` stops every poll.
 - **Download only what is needed (261124, storage egress, product call
-  261124).** The move-in sheet is bake only: it starts her bake so it is
-  done by the time she moves in, but a ready look is downloaded only for a
-  fetch trigger (`editor`, `host_start`, `host_restore`) or when she already
-  has a look on disk (an update of a look in use). A bake-only run that finds
-  her ready sends `seilink_anima` phase `held` and leaves the stage at none.
+  261124).** Nothing is asked or downloaded before she is used.
   Two runs for the same pack share one download (`fetchOnce`). Packs that no
   character points at any more are kept as spares (newest 4, 30 days, 200 MB;
   `SPARE_PACKS` in animaPacks.ts), so switching her avatar or portrait back
@@ -525,6 +522,24 @@ Shots: `scripts/seilink-host-shots.mjs --shots host-expression --facepacks ...`.
   `isSafePackPath` accepts `.avif`; the renderer serves it as `image/avif`
   (Chromium decodes it). 0.7.0 and older never send pack_format and keep
   getting pack.zip.
+
+- **Who starts a bake (261227).** A bake is paid GPU time (about $0.07 a face
+  set in December 2026, and 35 to 41% of that month's 505 bakes were never
+  shown). The move-in sheet used to start one when it opened, a median 5 s
+  before her host started; it now asks for nothing
+  (`MoveInSheet.request.test.tsx`), so do not put a request back into a page
+  she may never move in from. What still starts one:
+
+  | trigger | from | why |
+  |---|---|---|
+  | `host_start` | `startSeilinkHost` (seilinkHost.ts) and the intro (animaLinkSource.ts), one shared request | she is on the desktop now |
+  | `host_restore` | app start, account switch | same; normally on disk already |
+  | `editor` | the room editor opening | it shows her |
+  | `portrait_changed` | her portrait or avatar changed, only if she went through one of the above | she would show her old face |
+
+  The wait is the first-link intro's lines or the desktop's waiting line
+  (`arrivalMode` `wait`): `prepare` sets the stage to `checking` before its
+  first await, so her host never sees "no look and nothing coming".
 
 ### Uploaded pictures (261116, product call 261116)
 

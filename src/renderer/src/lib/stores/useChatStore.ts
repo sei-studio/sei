@@ -266,9 +266,7 @@ export function chatFailureLine(err: unknown, named = true): string {
   if (own?.reason === 'no_credit') return byokQuotaLine(t, own.kind);
   // 261221 (T759): the provider does not serve the picked model (a retired
   // Gemini id, an OpenAI model_not_found). Tagged in main/llm/index.ts.
-  if (own?.reason === 'model') {
-    return own.kind === 'anthropic' ? ownKeyLine(t, 'not_found', own.kind) : t(MODEL_UNAVAILABLE_COPY);
-  }
+  if (own?.reason === 'model') return t(MODEL_UNAVAILABLE_COPY);
   // T823: the other own-key failures main tags.
   if (own && named && own.reason in OWN_KEY_COPY) return ownKeyLine(t, own.reason as keyof typeof OWN_KEY_COPY, own.kind);
   if (isAllowanceSpent(err)) return allowanceSpentLine();

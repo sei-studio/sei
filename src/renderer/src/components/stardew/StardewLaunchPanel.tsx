@@ -19,6 +19,7 @@
 import React from 'react';
 import { effectiveStardewName } from '../../lib/stardewName';
 import { useDataStore } from '../../lib/stores/useDataStore';
+import { useCreditsStore } from '../../lib/stores/useCreditsStore';
 import { attemptSummon, stopSummonNow } from '../../lib/summonFlow';
 import { isWaitingForWorld } from '../../lib/summonProgress';
 import { requestGameLaunch } from '../../lib/gameLaunch';
@@ -79,7 +80,9 @@ export function StardewLaunchPanel({ characterId }: StardewLaunchPanelProps): Re
   const connecting = summon?.kind === 'connecting';
   const waiting = isWaitingForWorld(summon);
   // 261220: errorCopyText fills {provider} (BYOK_QUOTA, region refusal) from the message.
-  const summonFail = summon?.kind === 'error' ? errorCopyText(summon.error, t, summon.message) : null;
+  const periodDays = useCreditsStore((s) => s.period_days);
+  const summonFail =
+    summon?.kind === 'error' ? errorCopyText(summon.error, t, summon.message, { periodDays }) : null;
   // T822, T823: a launch or session the player's own key stopped offers the way back to Sei.
   const ownKeyReason = summon?.kind === 'error' && !summon.transient ? ownKeyErrorReason(summon.error) : null;
   const inGameName = character ? effectiveStardewName(character) : '';

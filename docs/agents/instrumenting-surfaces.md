@@ -695,6 +695,23 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   `stream` share of replied say() samples on cloud/anthropic; compare `ms`
   before and after the release, since `llm_model_ms` changes meaning for
   `stream` samples (it now ends at the say).
+  Typing wait (261227, T820), bot samples, only on answers that were shown in
+  the game's own chat (never a call or the app): `typing_sent` is how the line
+  got there: `waited` (the whole realistic typing wait, the calm chat),
+  `at_once` (no wait, she was busy), `released` (it was waiting and something
+  made it go out early) or `off` (the player switched realistic typing off).
+  `typing_reason` (`at_once` and `released` only; closed set, BUSY_REASONS in
+  brain/typingPolicy.js): `action`, `errand` (this turn or its loop started
+  something), `threat`, `just_acted`, `low_health`, `player_low_health`,
+  `following`, `dying`, `player_line` (`released` only: they typed again),
+  `unknown`. An answer streamed ahead of its own action reads `released` +
+  `errand` after a few hundred ms. `typing_wait_ms` is a DURATION from her
+  decision to the first message in chat and is NOT part of `ms`: what the
+  player waited is `ms + typing_wait_ms`. The sample goes out when the line is
+  shown; one still waiting when the session ends has none of the three. The
+  signal: the share of `waited` among samples that are not `off` (does calm
+  typing still happen), and `typing_wait_ms` of `at_once` (should be ~0).
+  Lines she starts herself are not player turns and carry nothing.
   Owed lines (261227, T820), bot samples: `attempts` (count, on every
   sample, at least 1) is the tries at the line that failed or were cut by a
   hit, plus the one that got through if one did (a timed-out call and its retry in the same turn count as two; a call
@@ -732,6 +749,34 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   with a 1 s stub, steady replies are 1.02-1.05 s (client 16-20 ms).
 No model call and no tokens are added; dev launches send nothing (the
 initAnalytics channel gate).
+
+**Lines the echo gate judged, `mic_echo_line` (261227, T837).** One event per
+finished player line on a call (never a barge fragment, those are
+`interrupt_echo_rejected`) that had enough of her words, or of the share's
+sound, to be taken for the speakers. `verdict`: `dropped` (thrown away) or
+`kept` (her words, but the speech ended at least `ECHO_TAIL_MS` after her
+voice did, so it is the player). `source`: `own` | `screen` (dropped only).
+`words` (characters in Chinese and Japanese), `overlap_pct` (share of them in
+the reference), `her_playing` (she was still audible at the check),
+`cut` (her line was cut short by speech that might be the player; the times
+then count from the pause that speech made),
+`start_ms` / `end_ms` (from the end of her voice to the line's start and its
+last voiced frame; the start is stamped up to 0.4 s early, so it can be
+negative), `leak_db` (the mic's level over the room while she last spoke. Read
+it only where `cut` is false: near 0 = she does not reach the mic, so a drop
+there is a mistake. Where `cut` is true the player's own voice is in it: 13 to
+21 on the bench's headphones, which leak nothing),
+`output` (`headset` | `speakers` | `unknown`, from the system's device name
+read on the machine and never sent; most Windows PCs call a headset on the
+front jack "Speakers", so prefer `leak_db`), `share`, `said_again` (the player
+started another line within 5 s). Never the words. At most 40 a call.
+Rebuilt in main from closed enums (`shared/micEchoLine.ts`). Success signal:
+`dropped` + `own` + `said_again` per voice call falls. Alarms: `kept` with
+`cut` false, a high `leak_db` and `end_ms` just over 500 is her own voice
+getting through on a late speaker (`ECHO_TAIL_MS`). `dropped` with `cut` true
+is either her own echo cutting her off (no `said_again`), or a player who
+talked over her in her own words and was not heard (`said_again`, more so on a
+`headset`). `kept` with `cut` true is something said after the cut.
 
 **Call connect timing on `voice_call_ended` (261127, O5 speed, T563).**
 reply_latency starts at the first utterance, so nothing timed the dial. The

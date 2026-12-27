@@ -41,6 +41,7 @@ import { readAuthSnapshot } from '../lib/authBoot';
 import { createSignInScopeGate, type SignInScopeGate } from '../lib/signInScopeGate';
 import { useAuthStore } from '../lib/stores/useAuthStore';
 import { t, useT, uiLanguage } from '../lib/i18n';
+import { modelPriceNote, modelPriceText } from '../lib/modelPrices';
 import { LoginCard } from './LoginCard';
 import { OnboardScene, type SceneInstant, type SuiPose } from './OnboardScene';
 import {
@@ -1888,7 +1889,7 @@ function ModelStep(props: {
         >
           {options.map((m) => (
             <option key={m.id} value={m.id}>
-              {'label' in m && m.label ? m.label : m.id}
+              {('label' in m && m.label ? m.label : m.id) + modelPriceText(provider, m.id)}
             </option>
           ))}
         </select>
@@ -1905,6 +1906,7 @@ function ModelStep(props: {
           </p>
         </>
       )}
+      {provider === 'anthropic' && options ? <p className={styles.panelNote}>{modelPriceNote(model, tt)}</p> : null}
       {vision === 'no' ? (
         <p className={styles.panelNote}>
           {tt('This model cannot see images. Screen sharing and Draw! need a vision model.')}

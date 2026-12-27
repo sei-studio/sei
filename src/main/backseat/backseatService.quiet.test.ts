@@ -25,10 +25,12 @@ const h = vi.hoisted(() => ({
   lines: [] as Array<{ text: string; quietExtraMs?: number }>,
   notes: [] as string[],
   reply: null as null | string,
+  stop: 'end_turn',
+  errors: [] as unknown[][],
 }));
 
 vi.mock('electron', () => ({ app: { isPackaged: true, getPath: () => '/tmp' } }));
-vi.mock('../analytics', () => ({ capture: () => {}, captureSurfaceError: () => {}, surfaceErrorClass: () => 'x' }));
+vi.mock('../analytics', () => ({ capture: () => {}, captureSurfaceError: (...a: unknown[]) => void h.errors.push(a), surfaceErrorClass: () => 'x' }));
 vi.mock('../paths', () => ({ paths: { memoryDir: () => '/nonexistent/sei-test-memory' } }));
 vi.mock('../configStore', () => ({ loadConfig: async () => ({}) }));
 vi.mock('../characterStore', () => ({
@@ -46,7 +48,7 @@ vi.mock('../llm', () => ({
       const kind = /saying this/.test(text) ? 'user' : 'screen';
       h.calls.push(kind);
       h.notes.push(text);
-      return { content: [{ type: 'text', text: h.reply ?? `${kind} line` }], usage: {}, stopReason: 'end_turn' };
+      return { content: [{ type: 'text', text: h.reply ?? `${kind} line` }], usage: {}, stopReason: h.stop };
     },
   }),
 }));
@@ -136,6 +138,21 @@ describe('backseat backoff while nobody answers (261103)', () => {
   afterEach(async () => {
     await endBackseat(CH);
     vi.useRealTimers();
+  });
+
+  it('a look refused or used up by thinking is counted, a quiet one is not (261227)', async () => {
+    await startBackseat(CH, 'window:1:0', 'Some Window', 'voice');
+    await flush();
+    h.errors.length = 0;
+    h.reply = '';
+    for (const [stop, kind, cls] of [['end_turn', 'idle', null], ['refusal', 'user', 'model_refusal'], ['max_tokens', 'user', 'empty_at_limit'], ['end_turn', 'user', 'empty_reply']] as const) {
+      h.stop = stop;
+      advance(10 * 60_000);
+      await tick(kind, kind === 'user' ? 'what now?' : undefined);
+      await flush();
+      expect(h.errors.splice(0)).toEqual(cls ? [['backseat', cls, CH]] : []);
+    }
+    h.stop = 'end_turn';
   });
 
   it('keeps the normal gap for the first lines, then drops a jolt inside the grown gap', async () => {

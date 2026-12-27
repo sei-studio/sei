@@ -51,6 +51,7 @@ import { DEVICE_VOICE_TRIGGERS, type DeviceVoiceTrigger } from '../shared/device
 import type { CallInterruptCounts } from '../shared/callInterrupts';
 import { sanitizeCallConnect, type CallConnectTiming } from '../shared/callConnect';
 import { RENDERER_CALL_STAGES } from '../shared/callStages';
+import { MIC_ECHO_LINE_EVENT, sanitizeMicEchoLine } from '../shared/micEchoLine';
 import { beginCallTrail, noteCallStage } from './callTrail';
 import type { FishAudioResult, FishOverrideResult } from '../shared/fishVoices';
 import { CharacterSchema, UserConfigSchema, UserPreferencesSchema, MAX_COMPANION_SLOTS, type Character, type UserConfig } from '../shared/characterSchema';
@@ -4006,6 +4007,13 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         trackAnalytics(event, fv);
         return;
       }
+      // 261227 (T837): a line the voice echo gate judged, rebuilt from closed
+      // enums and numbers (micEchoLine.ts).
+      if (event === MIC_ECHO_LINE_EVENT) {
+        const line = sanitizeMicEchoLine(props);
+        if (line) trackAnalytics(event, line);
+        return;
+      }
       // 261104: setup steps are rebuilt from closed enums (shape only).
       // 261105: so are the SeiLink editor, move-in sheet and first-link events.
       trackAnalytics(
@@ -4401,7 +4409,8 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       invalidateTosCache();
       // Privacy re-consent (260720): accepting the current Privacy version
       // (which discloses analytics + crash diagnostics) re-baselines analytics
-      // consent — clear any prior opt-out in this profile's config. Only runs
+      // consent — clear an opt-out made in this account (one made before
+      // signing in stays, 261227). Only runs
       // here, on an explicit acceptance click; a normal launch never reaches
       // this handler. Best-effort: a config-write failure must not fail the
       // legal acceptance itself.

@@ -262,6 +262,9 @@ export const LLM_PROVIDER_KINDS = [
   'cerebras', 'perplexity', 'chatgpt',
 ]
 
+/** The model of every Sei cloud session, and of an own Anthropic key with nothing picked. */
+export const ANTHROPIC_DEFAULT_MODEL = 'claude-haiku-5-5'
+
 const ConfigObjectSchema = z.object({
   // chat_mode: 'chat' (default) — only `say()` lines reach Minecraft chat.
   // 'full' — assistant `text` (private scratch) ALSO reaches chat with a
@@ -273,7 +276,9 @@ const ConfigObjectSchema = z.object({
   // UserConfig.realistic_typing by botSupervisor). When true, the bot pauses to
   // "read" the player's message (scaled to its length) before replying, then
   // staggers the say() line as if typing it (scaled to the say length) — the
-  // same pacing as the in-app chat. Default true; the CLI/standalone path
+  // same pacing as the in-app chat. 261227: only while they are hanging out; a
+  // line goes out at once when she or the player is busy (typingPolicy.js).
+  // Default true; the CLI/standalone path
   // inherits it when config.json omits the field.
   realistic_typing: z.boolean().default(true),
   // 260709: conversation language (bridged from UserConfig.chat_language by
@@ -340,7 +345,7 @@ const ConfigObjectSchema = z.object({
     // 261008: Haiku 5.5. Mirrors src/shared/llmCatalog.ts COMPANION_MODEL
     // (llmCatalogSync.test.js keeps them equal). anthropicClient sends Haiku 5
     // requests with thinking disabled (llm/anthropicModelDefaults.js).
-    model: z.string().default('claude-haiku-5-5'),
+    model: z.string().default(ANTHROPIC_DEFAULT_MODEL),
     // 260610: 20s → 12s. This budget is the player-visible worst-case
     // silence when the backend misbehaves (healthy calls run 1-3s; a slow
     // first call with a full cache write plus anthropicClient's one capped

@@ -26,7 +26,9 @@
  *     the call itself is swallowed too, never routed to the usage popup).
  *   - One check per character at a time, and at most one per
  *     DEDUPE_WINDOW_MS: a backseat share ends with its call, and both ends
- *     would otherwise each pay for a check.
+ *     would otherwise each pay for a check. An end that was too trivial to
+ *     check does not count (261227, T836): a short share used to take the
+ *     slot and leave the long call that ended with it unchecked.
  *   - A new session for the character aborts a check still running on a
  *     LOCAL model (Ollama), so the next session never waits behind it on the
  *     same GPU. Remote checks are left to finish: they cost the next session
@@ -59,6 +61,7 @@ import { PLAYER_END_NEXT_STEP_SYSTEM, PLAYER_END_RECAP_ADDENDUM } from '../bot/b
 import { gameDisplayName, gameIdFromName, nameInSentence } from '../shared/homeNextStep';
 import { GAME_IDS, isGameId, type GameId } from '../shared/gameIpc';
 import { GAME_CATALOG } from '../shared/games';
+import { COMPANION_MODEL } from '../shared/llmCatalog';
 
 /** 261107: 'chat' = a text-chat session (chatNextStep.ts). */
 export type NextStepSurface = 'game' | 'call' | 'backseat' | 'chat';
@@ -685,6 +688,7 @@ export async function runSessionEnd(
   input: PlayerEndInput,
   deps: PlayerEndDeps,
   ctrl: AbortController = new AbortController(),
+  onWorthChecking?: () => void,
 ): Promise<SessionEndResult> {
   let recap: string | null = null;
   let facts: FactSave | null = null;
@@ -706,6 +710,7 @@ export async function runSessionEnd(
       ) {
         return 'trivial';
       }
+      onWorthChecking?.();
       if (input.skipOnFreeCloud && (await deps.freeCloud())) return 'free_cloud';
       provider = await deps.buildProvider();
       const local = provider.kind === 'ollama';
@@ -733,6 +738,7 @@ export async function runSessionEnd(
           });
           reachedModel = true;
           const res = await provider!.call({
+            model: COMPANION_MODEL, // helper call: never the own key's picked model
             maxTokens: input.recap ? PLAYER_END_RECAP_MAX_TOKENS : PLAYER_END_MAX_TOKENS,
             system: prompt.system,
             messages: [{ role: 'user', content: prompt.user }],
@@ -914,12 +920,22 @@ export function reportGoodbyePlanSaved(
 
 // ── scheduling ────────────────────────────────────────────────────────────
 
-const inflight = new Map<string, { ctrl: AbortController; local: boolean | null; always: boolean }>();
+interface InflightCheck {
+  ctrl: AbortController;
+  local: boolean | null;
+  always: boolean;
+  /** false once the session proved too trivial to check, true as soon as it did not. */
+  worth: Promise<boolean>;
+}
+
+const inflight = new Map<string, InflightCheck>();
 const lastRun = new Map<string, number>();
 
 /**
  * Start a check in the background. Never rejects. Skipped ('busy') while one
- * is running for the character or one ran inside DEDUPE_WINDOW_MS.
+ * is running for the character or one ran inside DEDUPE_WINDOW_MS; an end too
+ * trivial to check does not hold the slot, and a second end arriving while
+ * that is being decided waits for the answer (a local file read).
  * `yieldAlways` (T120, a deferred app-quit check): a new session aborts it on
  * any provider, since a plan saved after the new greeting is already stale.
  */
@@ -940,15 +956,22 @@ export function startSessionEnd(
   const { characterId } = input;
   const d = deps ?? defaultDeps();
   const now = d.now();
-  const prev = lastRun.get(characterId);
-  if (inflight.has(characterId) || (prev !== undefined && now - prev < DEDUPE_WINDOW_MS)) {
+  const busy = (): SessionEndResult => {
     // 261107: visible too (a backseat share ending with its call lands here).
     reportCheckOutcome(d.capture, input, 'busy', false);
-    return Promise.resolve({ outcome: 'busy', recap: null });
-  }
+    return { outcome: 'busy', recap: null };
+  };
+  const running = inflight.get(characterId);
+  if (running) return running.worth.then((worth) => (worth ? busy() : startSessionEnd(input, deps, opts)));
+  const prev = lastRun.get(characterId);
+  if (prev !== undefined && now - prev < DEDUPE_WINDOW_MS) return Promise.resolve(busy());
   lastRun.set(characterId, now);
   const ctrl = new AbortController();
-  const entry = { ctrl, local: null as boolean | null, always: opts.yieldAlways === true };
+  let settleWorth!: (worth: boolean) => void;
+  const worth = new Promise<boolean>((resolve) => {
+    settleWorth = resolve;
+  });
+  const entry: InflightCheck = { ctrl, local: null, always: opts.yieldAlways === true, worth };
   inflight.set(characterId, entry);
   const tracked: PlayerEndDeps = {
     ...d,
@@ -959,10 +982,16 @@ export function startSessionEnd(
     },
   };
   return d
-    .scoped(() => runSessionEnd(input, tracked, ctrl))
+    .scoped(() => runSessionEnd(input, tracked, ctrl, () => settleWorth(true)))
     .catch((): SessionEndResult => ({ outcome: 'cancelled', recap: null }))
-    .finally(() => {
-      if (inflight.get(characterId) === entry) inflight.delete(characterId);
+    .then((result) => {
+      const trivial = result.outcome === 'trivial';
+      if (inflight.get(characterId) === entry) {
+        inflight.delete(characterId);
+        if (trivial) lastRun.delete(characterId);
+      }
+      settleWorth(!trivial);
+      return result;
     });
 }
 

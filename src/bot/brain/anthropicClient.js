@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { logHaikuQuery, logHaikuResponse, logHaikuError } from './log.js'
 import { applyAnthropicModelDefaults } from './llm/anthropicModelDefaults.js'
+import { applyPickedModelRules } from './llm/pickedAnthropicModel.js'
 import { applyPromptBudget, describeBudgetReport } from './llm/promptBudget.js'
 
 /**
@@ -278,7 +279,9 @@ export function createAnthropicClient(config) {
     // sampling params and prefill. This is the one request builder for every
     // bot-process call (game brains, in-game voice, the compactor), so the
     // rules are applied here (see anthropicModelDefaults.js).
-    applyAnthropicModelDefaults(req)
+    // An own key runs the model picked in Playtime, which has rules of its own.
+    if (!config.anthropic.cloudMode && !modelOverride) applyPickedModelRules(req)
+    else applyAnthropicModelDefaults(req)
 
     // 260607: bound the TOTAL wall-clock of this call across the SDK's internal
     // retries. The SDK `timeout` is PER-ATTEMPT, so maxRetries×timeout (+backoff)
