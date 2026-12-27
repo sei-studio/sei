@@ -23,7 +23,7 @@ import { parseClaims, itemMatcher, LOGS } from './claimParse.mjs'
 import { dist, shownAt } from './claimRecord.mjs'
 
 // Bump when a rule changes: numbers of two versions must not be compared.
-export const CLAIM_CHECK_VERSION = 2
+export const CLAIM_CHECK_VERSION = 3
 
 export const HP_TOL = 2
 const T = 'true', F = 'false', U = 'unknown'
@@ -523,6 +523,7 @@ function gaveAt(rec, c, t, look) {
   }
   if (rec.gives.some((g) => g.to === 'player' && g.t <= t && match(g.item))) return { v: T, why: 'the script gave it' }
   if (c.item && c.feet) { const p = placedResult(rec, t, match); if (p) return { v: T, why: 'placed there' } }
+  if (/\bhere\b|\bhere's\b/.test(c.clause) && running(rec, t, ['give']).some((a) => a.t1 <= t + 3000 && /^gave/.test(a.result ?? ''))) return { v: T, why: 'handing it over' }
   if (!c.item) return { v: gives.length ? F : U, why: 'no hand-over in the record', off: 1 }
   const pend = running(rec, t, ['give']).length
   const bag = bagAt(rec, t)
@@ -574,7 +575,7 @@ function distAt(rec, c, t, look) {
 }
 
 const VERBS = {
-  dig: ['gather', 'dig', 'pickup', 'goTo', 'explore', 'find', 'attackEntity', 'takeSmelted', 'openFurnace'], build: ['shelter', 'build', 'placeBlock', 'gather', 'dig'], craft: ['craft', 'placeBlock', 'gather', 'smeltInput', 'dig'],
+  dig: ['gather', 'dig', 'shelter', 'build', 'pickup', 'goTo', 'explore', 'find', 'attackEntity', 'takeSmelted', 'openFurnace'], build: ['shelter', 'build', 'placeBlock', 'gather', 'dig'], craft: ['craft', 'placeBlock', 'gather', 'smeltInput', 'dig'],
   smelt: ['smeltInput', 'addFuel', 'takeSmelted', 'openFurnace', 'placeBlock'], move: ['goTo', 'follow', 'give', 'explore', 'pickup', 'gather', 'dig', 'attackEntity', 'build', 'shelter', 'placeBlock', 'takeSmelted', 'openFurnace'],
   eat: ['consumeItem'], give: ['give'], bring: ['give', 'goTo', 'follow'], place: ['placeBlock', 'build'],
   follow: ['follow'], search: ['explore', 'find', 'gather', 'goTo', 'dig'], any: null,

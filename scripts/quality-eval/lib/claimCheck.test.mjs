@@ -135,6 +135,7 @@ describe('work she speaks of', () => {
     expect(go('still chopping')).toMatchObject({ atDecision: 'true', whenShown: 'false', kind: 'delay' })
     expect(go('five more to go')).toMatchObject({ atDecision: 'true', whenShown: 'false', kind: 'delay' })
   })
+  it('what was is not a claim about now', () => { expect(types('you were at 1hp')).not.toContain('hp'); expect(types("i've got 781 of them around me")).not.toContain('mobon') })
   it('a step for later is not work now', () => expect(types("one more log, then i'm coming to you")).not.toContain('doing'))
 })
 
