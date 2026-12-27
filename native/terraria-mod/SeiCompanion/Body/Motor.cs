@@ -15,7 +15,6 @@ namespace SeiCompanion.Body
 {
 	public sealed class Motor
 	{
-		public const float Gravity = 0.3f;
 		public const int StuckTicks = 50;
 
 		public List<NavStep> Path;
@@ -58,10 +57,23 @@ namespace SeiCompanion.Body
 		}
 
 		public static int FeetX(NPC npc) => (int)(npc.Center.X / 16f);
-		public static int FeetY(NPC npc) => (int)((npc.position.Y + npc.height - 1) / 16f);
+		/// <summary>
+		/// The row the feet are in as Nav counts it: the one above what she stands on.
+		/// On a slope or a half block the feet sink into the tile that carries them.
+		/// </summary>
+		public static int FeetY(NPC npc)
+		{
+			int x = FeetX(npc), y = (int)((npc.position.Y + npc.height - 1) / 16f);
+			return OnGround(npc) && WorldTiles.Instance.Sunken(x, y) ? y - 1 : y;
+		}
 		public static bool OnGround(NPC npc) => npc.velocity.Y == 0f;
 
-		public static float JumpVelocity(int tiles) => (float)Math.Sqrt(2 * Gravity * (tiles * 16 + 12));
+		/// <summary>Take-off speed to rise this many tiles, by the pull where she is: water halves every move, the sky pulls less.</summary>
+		public static float JumpVelocity(NPC npc, int tiles)
+		{
+			float slow = !npc.wet ? 1f : npc.honeyWet ? npc.honeyMovementSpeed : npc.waterMovementSpeed;
+			return (float)Math.Sqrt(2 * npc.gravity * (tiles * 16 + 12) / slow);
+		}
 
 		/// <summary>One tick. stuck = no progress toward the current step for a while.</summary>
 		public void Tick(NPC npc, out bool arrived, out bool stuck)
@@ -93,16 +105,19 @@ namespace SeiCompanion.Body
 				{
 					Steer(npc, dxPx);
 					OpenDoorAhead(npc, Math.Sign(dxPx));
-					// A one-block lip Collision.StepUp did not take: hop it.
-					if (ground && npc.collideX && Math.Abs(dxPx) > 6f) npc.velocity.Y = -JumpVelocity(1);
+					if (s.Move == Move.Fall && ground && fy < s.Y) Center(npc, s.X, dxPx);
+					// A lip in the way: hop it, from as deep as the feet are.
+					if (ground && npc.collideX && Math.Abs(dxPx) > 6f)
+						npc.velocity.Y = -JumpVelocity(npc, Math.Clamp((int)Math.Ceiling((npc.position.Y + npc.height - (s.Y + 1) * 16 - 2) / 16f), 1, Nav.MaxJumpUp));
 					if (Math.Abs(dxPx) < 8f && fy == s.Y && ground) Index++;
 					else if (s.Move == Move.Fall && aligned && ground && fy > s.Y) Index++;
+					else if (Math.Abs(dxPx) < 8f && ground && fy > s.Y && _sinceProgress > 8) stuck = true; // dropped into a hole on the way
 					break;
 				}
 				case Move.Drop:
 				{
 					if (!aligned) Steer(npc, dxPx);
-					else npc.velocity.X *= 0.7f;
+					else { npc.velocity.X *= 0.7f; Center(npc, s.X, dxPx); }
 					if (ground && fy < s.Y) DropTicks = 10;
 					if (fy >= s.Y && ground) Index++;
 					break;
@@ -117,7 +132,7 @@ namespace SeiCompanion.Body
 						if (Math.Abs(takeoff) > 5f && fx != sx) { Steer(npc, takeoff); break; }
 						if (!ground) break;
 						int rise = sy - s.Y;
-						npc.velocity.Y = -JumpVelocity(Math.Max(1, rise + 1));
+						npc.velocity.Y = -JumpVelocity(npc, Math.Max(1, Math.Max(rise + 1, s.Up)));
 						_jumped = true;
 						// Gaps: carry speed into the jump.
 						if (rise <= 0) Steer(npc, dxPx, forceRun: true);
@@ -140,6 +155,14 @@ namespace SeiCompanion.Body
 			if (dist < _bestDist - 1f) { _bestDist = dist; _sinceProgress = 0; }
 			else if (++_sinceProgress > StuckTicks) stuck = true;
 			if (!Active) arrived = true;
+		}
+
+		/// <summary>A pixel or two off, the lip of a ledge still holds her up: line up exactly with the column to fall down.</summary>
+		private static void Center(NPC npc, int x, float dxPx)
+		{
+			if (Math.Abs(dxPx) >= 2.5f || dxPx == 0f) return;
+			npc.position.X = x * 16 + 8 - npc.width / 2f;
+			npc.velocity.X = 0f;
 		}
 
 		public void Steer(NPC npc, float dxPx, bool forceRun = false)

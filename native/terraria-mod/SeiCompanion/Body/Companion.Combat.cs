@@ -161,7 +161,7 @@ namespace SeiCompanion.Body
 				if (melee) Motor.Steer(me, (t.Center.X - me.Center.X) * 0.5f);
 				else Motor.Brake(me);
 				// Hop at a target above her.
-				if (melee && Motor.OnGround(me) && t.Bottom.Y < me.position.Y && Math.Abs(t.Center.X - me.Center.X) < 40) me.velocity.Y = -Motor.JumpVelocity(2);
+				if (melee && Motor.OnGround(me) && t.Bottom.Y < me.position.Y && Math.Abs(t.Center.X - me.Center.X) < 40) me.velocity.Y = -Motor.JumpVelocity(me, 2);
 				return true;
 			}
 			// Close in on it (re-planned every half second as it moves).
@@ -266,7 +266,7 @@ namespace SeiCompanion.Body
 			var t = Main.npc[th];
 			Motor.Stop();
 			Motor.Steer(me, me.Center.X >= t.Center.X ? 400f : -400f, forceRun: true);
-			if (Motor.OnGround(me) && me.collideX) me.velocity.Y = -Motor.JumpVelocity(2);
+			if (Motor.OnGround(me) && me.collideX) me.velocity.Y = -Motor.JumpVelocity(me, 2);
 			return true;
 		}
 

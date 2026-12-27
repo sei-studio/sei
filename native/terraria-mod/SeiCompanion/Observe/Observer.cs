@@ -209,19 +209,19 @@ namespace SeiCompanion.Observe
 
 		private static List<Dictionary<string, object>> GroundItems(NPC me)
 		{
-			var list = new List<(float d, Item it)>();
+			var list = new List<(float d, int i, Item it)>();
 			for (int i = 0; i < Main.maxItems; i++)
 			{
 				var it = Main.item[i];
 				if (!it.active || it.IsAir) continue;
 				float d = Vector2.Distance(it.Center, me.Center);
-				if (d <= 20 * 16) list.Add((d, it));
+				if (d <= 20 * 16) list.Add((d, i, it));
 			}
-			return list.OrderBy(t => t.d).Take(6).Select(t => new Dictionary<string, object>
+			return list.OrderBy(t => t.d).Take(6).Select(t =>
 			{
-				["name"] = t.it.Name,
-				["stack"] = t.it.stack,
-				["dist"] = (int)(t.d / 16f),
+				var o = new Dictionary<string, object> { ["name"] = t.it.Name, ["stack"] = t.it.stack, ["dist"] = (int)(t.d / 16f) };
+				if (Systems.DroppedItems.Theirs(t.i) is string why) o["theirs"] = why;
+				return o;
 			}).ToList();
 		}
 

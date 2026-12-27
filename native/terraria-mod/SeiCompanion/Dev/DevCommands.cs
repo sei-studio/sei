@@ -20,6 +20,15 @@
 //   devKillTile {x, y, x1?, y1?, keep?}  remove a tile or a box, no drop (undo a test's placing)
 //   devTree {x}                  grow a tree on the surface at x (replace what tests chopped)
 //   devReflex {retreatAt?, retreatEvery?, retreatTicks?}   retreat-reflex tuning for A/B runs
+//   devSpeed {n}                 world ticks per server tick on a headless server
+//   devTrace {on, every?}              start or stop recording walks; answers with what was recorded so far
+//   devDropAt {item, count, x, y, by?}   drop an item at a tile (by: "player" = as a client's throw arrives, "playerSp" = a throw in single player)
+//   devItems / devClearItems     the items on the ground; remove them all
+//   devSet {x0, y0, x1, y1, item?, liquid?}  fill a box with the tile an item places ("none" = air), or a liquid
+//   devSum {x0, y0, x1, y1}      a checksum of the tiles in a box (did anything get dug or placed?)
+//   devNav {x0, y0, x, y, tx?, ty?, nodes?}  can the path finder get from one tile to another
+//   devTile {x, y}               what one tile is
+//   devSurface {x}               feet row of the surface at x
 // Any frame may carry {companion: name} to act on another session's companion,
 // so a driver connection can steer the body a real bot session spawned.
 
@@ -159,6 +168,124 @@ namespace SeiCompanion.Dev
 					s.SendResult(id, true, "sent");
 					return;
 				}
+				case "devSpeed":
+					SeiSystem.DevSpeed = Math.Clamp(Json.Int(a, "n", 1), 1, 16);
+					s.SendResult(id, true, $"speed {SeiSystem.DevSpeed}");
+					return;
+				case "devTrace":
+				{
+					if (c == null) { s.SendResult(id, false, "not spawned"); return; }
+					var had = c.Trace ?? new List<string>();
+					c.TraceEvery = Math.Clamp(Json.Int(a, "every", 30), 1, 600);
+					c.Trace = Json.Bool(a, "on", true) ? new List<string>() : null;
+					s.SendResult(id, true, "ok", new Dictionary<string, object> { ["trace"] = had });
+					return;
+				}
+				case "devDropAt":
+				{
+					int t = ResolveItem(a);
+					if (t <= 0) { s.SendResult(id, false, "unknown item"); return; }
+					var pos = new Vector2(Json.Int(a, "x") * 16 + 8, Json.Int(a, "y") * 16 + 8);
+					string by = Json.Str(a, "by");
+					int count = Math.Max(1, Json.Int(a, "count", 1));
+					IEntitySource src = by == "player" ? new EntitySource_Sync() : new EntitySource_Misc(by == "playerSp" ? "ThrowItem" : "SeiDev");
+					int idx = Item.NewItem(src, pos, t, count);
+					if (by == "player")
+					{
+						// What MessageBuffer does to the slot after a client's drop arrived.
+						Main.item[idx].netDefaults(t);
+						Main.item[idx].stack = count;
+						Main.item[idx].active = true;
+						Main.item[idx].ownIgnore = 0;
+						Main.item[idx].ownTime = 100;
+					}
+					else if (by == "playerSp")
+					{
+						// What Player.DropSelectedItem does: its own item object goes into the slot.
+						var own = new Item(t, count) { position = Main.item[idx].position, velocity = Main.item[idx].velocity, active = true };
+						Main.item[idx] = own;
+					}
+					s.SendResult(id, true, $"dropped item #{idx}", new Dictionary<string, object> { ["item"] = idx });
+					return;
+				}
+				case "devItems":
+				{
+					var list = new List<Dictionary<string, object>>();
+					for (int i = 0; i < Main.maxItems; i++)
+					{
+						var it = Main.item[i];
+						if (it.active && !it.IsAir) list.Add(new Dictionary<string, object> { ["i"] = i, ["name"] = it.Name, ["stack"] = it.stack, ["x"] = Math.Round(it.Center.X / 16, 1), ["y"] = Math.Round(it.Center.Y / 16, 1), ["vy"] = Math.Round(it.velocity.Y, 2) });
+					}
+					s.SendResult(id, true, "ok", new Dictionary<string, object> { ["items"] = list });
+					return;
+				}
+				case "devClearItems":
+				{
+					int n = 0;
+					for (int i = 0; i < Main.maxItems; i++) if (Main.item[i].active) { Main.item[i].TurnToAir(); Main.item[i].active = false; n++; }
+					s.SendResult(id, true, $"cleared {n}");
+					return;
+				}
+				case "devSet":
+				{
+					if (!Box(a, out int x0, out int y0, out int x1, out int y1)) { s.SendResult(id, false, "bad box"); return; }
+					string item = Json.Str(a, "item"), liquid = Json.Str(a, "liquid");
+					int tile = -1, style = 0;
+					if (item != null && item != "none")
+					{
+						int t = ResolveItem(a);
+						if (t <= 0 || ContentSamples.ItemsByType[t].createTile < 0) { s.SendResult(id, false, $"{item} is not a block"); return; }
+						tile = ContentSamples.ItemsByType[t].createTile;
+						style = ContentSamples.ItemsByType[t].placeStyle;
+					}
+					int n = 0;
+					for (int y = y1; y >= y0; y--)
+						for (int x = x0; x <= x1; x++)
+						{
+							var t = Main.tile[x, y];
+							if (item != null)
+							{
+								t.ClearTile();
+								t.LiquidAmount = 0;
+								if (tile >= 0 && WorldGen.PlaceTile(x, y, tile, mute: true, forced: true, style: style)) n++;
+							}
+							if (liquid != null)
+							{
+								t.LiquidType = liquid == "lava" ? LiquidID.Lava : LiquidID.Water;
+								t.LiquidAmount = 255;
+								n++;
+							}
+						}
+					s.SendResult(id, true, $"set {n}");
+					return;
+				}
+				case "devSum":
+				{
+					if (!Box(a, out int x0, out int y0, out int x1, out int y1)) { s.SendResult(id, false, "bad box"); return; }
+					long sum = 17;
+					for (int x = x0; x <= x1; x++)
+						for (int y = y0; y <= y1; y++)
+							sum = sum * 31 + (Main.tile[x, y].HasTile && !WorldTiles.IsDoorType(Main.tile[x, y].TileType) && Main.tile[x, y].TileType != TileID.OpenDoor && Main.tileSolid[Main.tile[x, y].TileType] ? Main.tile[x, y].TileType + 1 : 0);
+					s.SendResult(id, true, sum.ToString());
+					return;
+				}
+				case "devNav":
+				{
+					int gx = Json.Int(a, "x"), gy = Json.Int(a, "y"), tx = Json.Int(a, "tx", 1), ty = Json.Int(a, "ty", 2);
+					var path = Nav.Find(WorldTiles.Instance, Json.Int(a, "x0"), Json.Int(a, "y0"),
+						(x, y) => Math.Abs(x - gx) <= tx && Math.Abs(y - gy) <= ty, (x, y) => Math.Abs(x - gx) + Math.Abs(y - gy), out bool reached, Json.Int(a, "nodes", 60000));
+					s.SendResult(id, true, "ok", new Dictionary<string, object> { ["reached"] = reached, ["steps"] = path?.Count ?? -1 });
+					return;
+				}
+				case "devTile":
+				{
+					var t = Main.tile[Json.Int(a, "x"), Json.Int(a, "y")];
+					s.SendResult(id, true, $"has={t.HasTile} type={(t.HasTile ? TileID.Search.GetName(t.TileType) : "-")} slope={t.Slope} half={t.IsHalfBlock} solid={Main.tileSolid[t.TileType]} top={Main.tileSolidTop[t.TileType]} liquid={t.LiquidAmount}/{t.LiquidType}");
+					return;
+				}
+				case "devSurface":
+					s.SendResult(id, true, "ok", new Dictionary<string, object> { ["y"] = Surface(Json.Int(a, "x")) });
+					return;
 				case "devState":
 					s.SendResult(id, true, "ok", new Dictionary<string, object>
 					{
@@ -167,6 +294,7 @@ namespace SeiCompanion.Dev
 						["headless"] = SeiMod.Config?.HeadlessTick ?? false,
 						["netMode"] = Main.netMode,
 						["spawn"] = new[] { Main.spawnTileX, Main.spawnTileY },
+						["pinned"] = Main.npc.Count(n => n.active && !n.townNPC && n.TryGetGlobalNPC<DevNPC>(out var d) && d.Pinned),
 						["surface"] = (int)Main.worldSurface,
 						["maxTiles"] = new[] { Main.maxTilesX, Main.maxTilesY },
 					});
@@ -220,7 +348,11 @@ namespace SeiCompanion.Dev
 				{
 					if (c?.Npc == null) { s.SendResult(id, false, "not spawned"); return; }
 					c.Npc.life = Math.Clamp(Json.Int(a, "hp", c.Npc.lifeMax), 1, c.Npc.lifeMax);
-					if (Json.Bool(a, "clearCooldown", false)) c.PotionCooldown = 0;
+					if (Json.Bool(a, "clearCooldown", false))
+					{
+						c.PotionCooldown = 0;
+						for (int i = NPC.maxBuffs - 1; i >= 0; i--) if (c.Npc.buffType[i] > 0) c.Npc.DelBuff(i);
+					}
 					c.Npc.netUpdate = true;
 					s.SendResult(id, true, $"hp {c.Npc.life}/{c.Npc.lifeMax}");
 					return;
@@ -245,7 +377,13 @@ namespace SeiCompanion.Dev
 				{
 					if (c?.Npc == null) { s.SendResult(id, false, "not spawned"); return; }
 					int x = Json.Int(a, "x"), y = Json.IntOrNull(a, "y") ?? Surface(Json.Int(a, "x"));
-					c.TeleportNear(new Point(x, y), "dev");
+					if (Json.Bool(a, "exact", false))
+					{
+						c.Npc.position = new Vector2(x * 16 + 8 - c.Npc.width / 2f, (y + 1) * 16 - c.Npc.height);
+						c.Npc.velocity = Vector2.Zero;
+						c.Motor.Stop();
+					}
+					else c.TeleportNear(new Point(x, y), "dev");
 					s.SendResult(id, true, $"at ({c.TileX},{c.TileY})");
 					return;
 				}
@@ -253,7 +391,7 @@ namespace SeiCompanion.Dev
 				{
 					if (c?.Npc == null) { s.SendResult(id, false, "not spawned"); return; }
 					int r = Math.Clamp(Json.Int(a, "r", 12), 3, 30);
-					s.SendResult(id, true, "ok", new Dictionary<string, object> { ["map"] = Map(c, r) });
+					s.SendResult(id, true, "ok", new Dictionary<string, object> { ["map"] = Map(c, r, Json.IntOrNull(a, "x") ?? c.TileX, Json.IntOrNull(a, "y") ?? c.TileY) });
 					return;
 				}
 				case "devFakePlayer":
@@ -319,15 +457,21 @@ namespace SeiCompanion.Dev
 			return Main.spawnTileY - 1;
 		}
 
-		private static List<string> Map(Companion c, int r)
+		private static bool Box(JsonObject a, out int x0, out int y0, out int x1, out int y1)
+		{
+			x0 = Json.Int(a, "x0"); y0 = Json.Int(a, "y0"); x1 = Json.Int(a, "x1", x0); y1 = Json.Int(a, "y1", y0);
+			return x0 > 10 && y0 > 10 && x1 >= x0 && y1 >= y0 && x1 < Main.maxTilesX - 10 && y1 < Main.maxTilesY - 10 && (x1 - x0) * (long)(y1 - y0) < 60000;
+		}
+
+		private static List<string> Map(Companion c, int r, int cx, int cy)
 		{
 			var q = WorldTiles.Instance;
 			int fx = c.TileX, fy = c.TileY;
 			var rows = new List<string>();
-			for (int y = fy - r; y <= fy + r; y++)
+			for (int y = cy - r; y <= cy + r; y++)
 			{
 				var sb = new StringBuilder();
-				for (int x = fx - r * 2; x <= fx + r * 2; x++)
+				for (int x = cx - r * 2; x <= cx + r * 2; x++)
 				{
 					char ch = '.';
 					if (!q.InWorld(x, y)) ch = ' ';
@@ -339,7 +483,7 @@ namespace SeiCompanion.Dev
 						else if (q.Platform(x, y)) ch = '=';
 						else if (ChopJob.IsTreeTile(x, y)) ch = 'T';
 						else if (t.HasTile && TileID.Sets.Ore[t.TileType]) ch = 'o';
-						else if (q.Solid(x, y)) ch = '#';
+						else if (q.Solid(x, y)) ch = t.IsHalfBlock ? '_' : t.Slope == SlopeType.Solid ? '#' : t.Slope is SlopeType.SlopeDownLeft or SlopeType.SlopeUpLeft ? '\\' : '/';
 						else if (t.LiquidAmount > 0) ch = t.LiquidType == LiquidID.Lava ? 'L' : '~';
 						if (c.DevAnchor.HasValue && (int)c.DevAnchor.Value.X == x && (int)c.DevAnchor.Value.Y == y) ch = 'A';
 					}

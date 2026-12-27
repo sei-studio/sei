@@ -11,6 +11,10 @@ describe('terraria stats', () => {
     expect(classifyTerrariaResult('failed: cannot craft Torch: missing Gel x1')).toBe('missing_materials')
     expect(classifyTerrariaResult('failed: no tree within 30 tiles')).toBe('target_not_found')
     expect(classifyTerrariaResult('failed: still walking after 90s; stopped at (1,2)')).toBe('timeout')
+    expect(classifyTerrariaResult('failed: could not reach it: (2065,177) is in mid-air, 42 tiles above me; stopped at (2064,219)')).toBe('no_path')
+    expect(classifyTerrariaResult('failed: could not reach Gold Bar at (4,5) (not there after 45s)')).toBe('timeout')
+    expect(classifyTerrariaResult('failed: no Gold Bar on the ground within 20 tiles')).toBe('target_not_found')
+    expect(classifyTerrariaResult('failed: I left Gold Bar x5 (the player dropped it). If the player says I can have it, take it with theirs true')).toBe('refused')
     expect(classifyTerrariaResult('failed: I am already at full health (100/100)')).toBe('refused')
   })
 

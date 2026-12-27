@@ -146,6 +146,9 @@ namespace SeiCompanion.Systems
 				c.Session?.SendEvent("world_paused", new Dictionary<string, object> { ["paused"] = now });
 		}
 
+		/// <summary>Dev harness: world ticks per server tick on a headless server (devSpeed).</summary>
+		public static int DevSpeed = 1;
+
 		private static void RawTick()
 		{
 			if (!Main.dedServ) return;
@@ -156,7 +159,7 @@ namespace SeiCompanion.Systems
 				try
 				{
 					_mainUpdate ??= typeof(Main).GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null, new[] { typeof(GameTime) }, null);
-					_mainUpdate?.Invoke(Main.instance, new object[] { new GameTime() });
+					for (int i = 0; i < Math.Clamp(DevSpeed, 1, 16); i++) _mainUpdate?.Invoke(Main.instance, new object[] { new GameTime() });
 				}
 				catch (Exception e)
 				{

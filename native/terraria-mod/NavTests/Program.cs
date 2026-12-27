@@ -54,6 +54,23 @@ internal static class Program
 		if (!ok) _failed++;
 	}
 
+	/// <summary>Backing off to the right without looking.</summary>
+	private static void Backs(bool want, params string[] rows)
+	{
+		var (x, y) = new Grid(rows).Find('S');
+		bool got = Nav.CanBackOff(new Grid(rows.Select(r => r.Replace('S', '.')).ToArray()), x, y, 1);
+		Console.WriteLine($"{(got == want ? "ok  " : "FAIL")} back off: {want}");
+		if (got != want) _failed++;
+	}
+
+	private static void Says(string want, params string[] rows)
+	{
+		var (x, y) = new Grid(rows).Find('S');
+		string got = Nav.Blocker(new Grid(rows.Select(r => r.Replace('S', '.')).ToArray()), x, y, 1);
+		Console.WriteLine($"{(got == want ? "ok  " : "FAIL")} in the way: {got ?? "nothing"}");
+		if (got != want) _failed++;
+	}
+
 	private static int Main()
 	{
 		Case("flat walk", true,
@@ -99,8 +116,63 @@ internal static class Program
 			"..........",
 			"..........",
 			".S........",
+			"####..####",
+			"....G.....",
+			"##########");
+		Case("a hole as wide as the body is walked over", true,
+			"..........",
+			"..........",
+			".S......G.",
+			"####.#####",
+			"####.#####");
+		Case("one too deep to climb out of is jumped", true,
+			"..........",
+			"..........",
+			"..........",
+			"..........",
+			".S......G.",
+			"####.#####",
+			"####.#####",
+			"####.#####",
+			"####.#####",
+			"####.#####",
+			"####.#####",
+			"####.#####");
+		Case("and is no way down", false,
+			"..........",
+			"..........",
+			".S........",
+			"####.#####",
+			"####.#####",
 			"####.#####",
 			"....G.....",
+			"##########");
+		Case("a fall a player would not survive", false,
+			new[] { "......", "......", ".S....", "###...", }.Concat(Enumerable.Repeat("###...", 26)).Concat(new[] { "###.G.", "######" }).ToArray());
+		Case("a fall within bounds", true,
+			new[] { "......", "......", ".S....", "###...", }.Concat(Enumerable.Repeat("###...", 20)).Concat(new[] { "###.G.", "######" }).ToArray());
+		Case("no jump over a narrow lava pool", false,
+			"..........",
+			"..........",
+			"..........",
+			"..........",
+			".S......G.",
+			"####LL####",
+			"##########");
+		Case("no jump that lands right beside lava", false,
+			"...........",
+			"...........",
+			"...........",
+			"...........",
+			".S....G....",
+			"###..##LL##",
+			"###..######",
+			"###..######");
+		Case("lava one tile past the goal does not stop a walk to it", true,
+			"..........",
+			"..........",
+			".S....G...",
+			"#######LL#",
 			"##########");
 		Case("platform: up through it and stand on it", true,
 			"..........",
@@ -144,6 +216,15 @@ internal static class Program
 			"..........",
 			".S......G.",
 			"##########");
+		Backs(true, "......", "......", "..S...", "######");
+		Backs(true, "......", "......", "......", "..S#..", "######");
+		Backs(false, "...#..", "...#..", "..S#..", "######");
+		Backs(false, "......", "......", "..S...", "###...", "###...", "###...", "###...", "###...", "###...", "###...", "######");
+		Backs(false, "......", "......", "..S...", "####LL", "######");
+		Says("lava", "......", "......", ".S....", "###LL#", "######");
+		Says("a wall", "...#", "...#", "...#", "...#", "...#", "...#", "...#", ".S.#", "####");
+		Says("a drop of more than 25 tiles", new[] { ".....", ".....", "S....", "#....", }.Concat(Enumerable.Repeat("#....", 40)).ToArray());
+		Says(null, "...........", "...........", ".S.........", "###########");
 		Console.WriteLine(_failed == 0 ? "all passed" : $"{_failed} failed");
 		return _failed == 0 ? 0 : 1;
 	}

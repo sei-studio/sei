@@ -66,7 +66,7 @@ namespace SeiCompanion.Actions
 			for (int i = 0; i < Main.maxItems; i++)
 			{
 				var it = Main.item[i];
-				if (!it.active || before.Contains(i) || !box.Intersects(it.Hitbox)) continue;
+				if (!it.active || before.Contains(i) || Systems.DroppedItems.PlayerDropped(i) || !box.Intersects(it.Hitbox)) continue;
 				int type = it.type, had = c.Bag.Count(type);
 				if (PickUp(c, i)) got.Add((type, c.Bag.Count(type) - had));
 			}

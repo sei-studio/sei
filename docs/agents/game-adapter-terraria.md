@@ -46,6 +46,13 @@ pieces follow the same shape.
   classifies those for analytics, never the model's text.
 - `src/main/games/terraria/index.ts` loads `install.ts` and `launch.ts` on
   first use (T780, launch speed). Keep them type-only imports there.
+- What a player throws down is theirs (`Systems/DroppedItems.cs`): a server sees
+  it as `EntitySource_Sync`, single player as `ThrowItem`. Never pick it up
+  unasked; the `take` verb's `theirs` is the model's way to say they were asked.
+- World quirks the legs must live with: a body can slide into a full block next
+  to an air tile that still carries an old slope (living-tree leaves), and it
+  is exactly as wide as a one-tile hole, so it walks over some and drops into
+  others. `Motor.FeetY` and `Nav.Support` cover both.
 - No generated game art in the Terraria surfaces, and no Steam Workshop
   upload: its rules bar mods that depend on outside programs. Sei sideloads.
 
@@ -58,6 +65,13 @@ pieces follow the same shape.
   is free and needs no game: `dotnet tModLoader.dll -server -nosteam
   -tmlsavedirectory <save> -world <save>/Worlds/w.wld -autocreate 1`, with
   `devCommands` and `headlessTick` true in `link.json`.
+- `node scripts/terraria-nav-bench.mjs --link <...> --seed <label>`: walking and
+  picking up on the world's own ground, the same tries for the same seed, every
+  miss with its path. `scripts/terraria-safety-bench.mjs`: the opposite (the
+  player's walls, thrown-down things, chests, lava, deep drops). Use a throwaway
+  world for both. `scripts/terraria-night-bench.mjs`: zombies at night with
+  starter gear, every hit given and taken.
+- `cd native/terraria-mod/NavTests && dotnet run`: the path finder alone.
 - `node scripts/quality-eval/terraria/probe.mjs`: the real bot and model in a
   scripted session. Paid; keep it short.
 - The dedicated server never pauses and draws nothing. Only a real client

@@ -48,7 +48,7 @@ Following rule: follow is a standing order. You trail the player until unfollow,
 
 Jobs rule: mine({block, count}) digs the nearest exposed blocks of that kind (block "ore" for any ore), mine({x, y, width, height}) digs out an area (up to 40 tiles, x,y is the top-left). chop({count}) fells the nearest trees. place({item, x, y, width, height}) fills a rectangle, bottom row first. craft({item, count}) uses what is in your bag; if it says what is missing, gather that first or ask the player. Read your bag line before you promise anything. When the player asks for something you made or found, give it to them.
 
-Stuck rule: if a walk fails twice for the same place, the way is blocked (a wall, a gap, lava). Dig through with mine, place a few blocks or platforms to climb, pick another spot, or ask the player.
+Stuck rule: if a walk fails twice for the same place, the way is blocked; the answer says by what (a wall, a drop, lava). Dig through natural ground with mine (never through something the player built), place a few blocks or platforms to climb, pick another spot, or ask the player.
 
 New player rule: the player may be new to Terraria. When they seem lost, give ONE concrete next step and take your half of it (they build the house walls, you bring the wood; they explore the cave, you watch their back). Explain a mechanic only when it matters, in one line.
 `.trim()
@@ -62,7 +62,7 @@ export const ACTION_DESCRIPTIONS = {
   stance: 'Set who you fight on your own: aggressive, defensive (default) or passive.',
   attack: 'Fight enemy #N (or the nearest hostile) until it dies or leaves. Ends with defeated, gone, or why you could not.',
   give: 'Walk to the player and drop `item` at their feet (`count`, default all of it).',
-  take: 'Pick up `item` lying on the ground within 20 tiles (omit item for everything there).',
+  take: 'Pick up `item` lying on the ground within 20 tiles (omit item for everything there). What the player threw down and what lies by a chest is theirs and stays where it is; set `theirs` true once they said you can have it, or when they throw something down for you.',
   mine: 'Dig with your pickaxe: the nearest exposed blocks of `block` ("dirt", "stone", "copper ore", or "ore" for any ore), `count` of them (default 5), or the area whose top-left is {x, y} with `width` and `height` (up to 40 tiles). Drops go in your bag.',
   place: 'Place `item` from your bag (block, wall, platform, torch, furniture, crafting station) at {x, y}, or fill `width` by `height` from there (up to 30 tiles), bottom row first.',
   chop: 'Fell the tree at {x, y} or the nearest trees, `count` of them (default 1), collecting the wood.',

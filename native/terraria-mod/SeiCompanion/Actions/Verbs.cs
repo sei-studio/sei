@@ -12,6 +12,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Xna.Framework;
 using SeiCompanion.Body;
 using SeiCompanion.Link;
+using SeiCompanion.Systems;
 using Terraria;
 using Terraria.DataStructures;
 using Terraria.ID;
@@ -179,7 +180,7 @@ namespace SeiCompanion.Actions
 						type = ItemNames.Lookup(itemName);
 						if (type <= 0) return $"I do not know an item called {itemName}";
 					}
-					job = new TakeJob(type, Json.Int(a, "count", 999));
+					job = new TakeJob(type, Json.Int(a, "count", 999), Json.Bool(a, "theirs", false));
 					return null;
 				}
 				case "mine":
@@ -346,6 +347,7 @@ namespace SeiCompanion.Actions
 		public override bool YieldsToCombat => false;
 		protected override int TimeoutTicks => 60 * 75;
 		private Point _target;
+		private string _off; // why nobody can stand at the target itself
 
 		public override JobResult? Start(Companion c)
 		{
@@ -365,8 +367,35 @@ namespace SeiCompanion.Actions
 			else t = new Point(_x, _y);
 			_target = t;
 			int tol = _npc >= 0 ? 2 : 1;
-			c.Walker.Begin((x, y) => Math.Abs(x - t.X) <= tol && Math.Abs(y - t.Y) <= 2, (x, y) => Math.Abs(x - t.X) + Math.Abs(y - t.Y), 8000);
+			_off = CannotStand(t, tol);
+			// A spot nobody can stand on: get to that column, at the height closest to it the way there allows.
+			int up = _off == null ? 2 : int.MaxValue;
+			c.Walker.Begin((x, y) => Math.Abs(x - t.X) <= tol && Math.Abs(y - t.Y) <= up, (x, y) => Math.Abs(x - t.X) + Math.Abs(y - t.Y), 8000, t);
 			return true;
+		}
+
+		private static string CannotStand(Point t, int tol)
+		{
+			var q = WorldTiles.Instance;
+			bool lava = q.Hazard(t.X, t.Y);
+			if (!lava)
+				for (int x = t.X - tol; x <= t.X + tol; x++)
+					for (int y = t.Y - 2; y <= t.Y + 2; y++)
+						if (Nav.Standable(q, x, y)) return null;
+			return lava ? "in lava" : q.Solid(t.X, t.Y) ? "inside solid ground" : Nav.BodyFits(q, t.X, t.Y) ? "in mid-air" : "too tight for me to stand in";
+		}
+
+		/// <summary>How far above or below the asked spot still counts as having gone there.</summary>
+		private const int NearEnough = 10;
+
+		private JobResult Arrived(Companion c)
+		{
+			int dy = c.TileY - _target.Y;
+			if (_off == null || Math.Abs(dy) <= 2) return Ok($"arrived at ({c.TileX},{c.TileY})");
+			string where = $"({_target.X},{_target.Y}) is {_off}, {Math.Abs(dy)} tiles {(dy > 0 ? "above" : "below")} me";
+			return Math.Abs(dy) <= NearEnough
+				? Ok($"arrived at ({c.TileX},{c.TileY}), the closest I can stand: {where}")
+				: Fail($"could not reach it: {where}; stopped at ({c.TileX},{c.TileY})");
 		}
 
 		protected override JobResult? Step(Companion c)
@@ -379,7 +408,7 @@ namespace SeiCompanion.Actions
 				if (Math.Abs(now.X - _target.X) > 3 || Math.Abs(now.Y - _target.Y) > 3) Begin(c);
 			}
 			var st = c.Walker.Tick(c);
-			if (st == Walker.St.Arrived) return Ok($"arrived at ({c.TileX},{c.TileY})");
+			if (st == Walker.St.Arrived) return Arrived(c);
 			if (st == Walker.St.Failed) return Fail($"{c.Walker.Fail}; stopped at ({c.TileX},{c.TileY})");
 			return null;
 		}
@@ -465,50 +494,122 @@ namespace SeiCompanion.Actions
 			int n = items.Sum(i => i.stack);
 			if (n == 0) return Fail($"I no longer have any {ItemNames.Name(_type)}");
 			foreach (var it in items)
-				Item.NewItem(new EntitySource_Misc("SeiCompanion"), at, it, noBroadcast: false, noGrabDelay: true);
+				Systems.DroppedItems.MarkTheirs(Item.NewItem(new EntitySource_Misc("SeiCompanion"), at, it, noBroadcast: false, noGrabDelay: true));
 			return Ok($"gave {ItemNames.Name(_type)} x{n} to {label}");
 		}
 	}
 
+	/// <summary>
+	/// Picks up what lies around. An item keeps moving after it drops, so the
+	/// walk goes to where it will come to rest and is planned again when it ends
+	/// up elsewhere. One she cannot reach is named with the reason and does not
+	/// keep her from the rest; the player's things are left alone (see DroppedItems).
+	/// </summary>
 	public sealed class TakeJob : Job
 	{
 		private readonly int _type, _count;
+		private readonly bool _theirs;
 		private int _got;
 		private readonly Dictionary<int, int> _gotBy = new();
+		private readonly HashSet<int> _skip = new();
+		private readonly HashSet<string> _left = new();
+		private string _unreached;
 		private int _current = -1;
-		private int _fails;
+		private Point _at;
+		private Vector2 _was;
+		private bool _moving;
+		private int _still;
+		private float _reach;
+		private int _arrived, _wait;
 		public const int Radius = 20;
-		public TakeJob(int type, int count) { _type = type; _count = count; }
+		private const float Grab = 2.5f * 16;
+		public TakeJob(int type, int count, bool theirs) { _type = type; _count = count; _theirs = theirs; }
 		protected override int TimeoutTicks => 60 * 45;
 
 		public override JobResult? Start(Companion c)
 		{
-			if (Next(c) < 0) return Fail(_type > 0 ? $"no {ItemNames.Name(_type)} on the ground within {Radius} tiles" : $"nothing on the ground within {Radius} tiles");
-			return null;
+			if (Next(c)) return null;
+			if (_left.Count > 0) return Fail($"I left {string.Join(", ", _left)}. If the player says I can have it, take it with theirs true");
+			return Fail((_type > 0 ? $"no {ItemNames.Name(_type)} on the ground within {Radius} tiles" : $"nothing on the ground within {Radius} tiles") + Farther(c));
 		}
 
-		private int Next(Companion c)
+		/// <summary>The nearest one she would have to walk to first, if any is still about a screen away.</summary>
+		private string Farther(Companion c)
 		{
-			var me = c.Npc;
-			int best = -1;
+			Item best = null;
+			float bd = 45 * 16;
+			for (int i = 0; i < Main.maxItems; i++)
+			{
+				float d = Vector2.Distance(Main.item[i].Center, c.Npc.Center);
+				if (d < bd && Wanted(i)) { bd = d; best = Main.item[i]; }
+			}
+			return best == null ? "" : $"; the nearest is {best.Name} at ({(int)(best.Center.X / 16)},{(int)(best.Center.Y / 16)}), {(int)(bd / 16)} tiles away";
+		}
+
+		private bool Wanted(int i)
+		{
+			var it = Main.item[i];
+			if (!it.active || it.IsAir || _type > 0 && it.type != _type || _skip.Contains(i)) return false;
+			if (_theirs) return true;
+			string why = DroppedItems.Theirs(i);
+			if (why == null) return true;
+			_left.Add($"{it.Name} x{it.stack} ({why})");
+			_skip.Add(i);
+			return false;
+		}
+
+		private bool Next(Companion c)
+		{
+			_current = -1;
 			float bd = Radius * 16;
 			for (int i = 0; i < Main.maxItems; i++)
 			{
-				var it = Main.item[i];
-				if (!it.active || it.IsAir || _type > 0 && it.type != _type) continue;
-				float d = Vector2.Distance(it.Center, me.Center);
-				if (d < bd) { bd = d; best = i; }
+				float d = Vector2.Distance(Main.item[i].Center, c.Npc.Center);
+				if (d < bd && Wanted(i)) { bd = d; _current = i; }
 			}
-			_current = best;
-			if (best >= 0)
-			{
-				int tx = (int)(Main.item[best].Center.X / 16), ty = (int)(Main.item[best].Center.Y / 16);
-				c.Walker.Begin((x, y) => Math.Abs(x - tx) <= 1 && y >= ty - 1 && y <= ty + 2, (x, y) => Math.Abs(x - tx) + Math.Abs(y - ty), 4000);
-			}
-			return best;
+			if (_current < 0) return false;
+			_reach = Grab - 6;
+			_was = Main.item[_current].position;
+			_moving = Main.item[_current].velocity.Y != 0;
+			_still = 0;
+			Head(c);
+			return true;
+		}
+
+		/// <summary>The tile an item is in, or will be once it has fallen. (One lying on a slope keeps a fall speed but stays put.)</summary>
+		private Point Rest(Item it)
+		{
+			int x = (int)(it.Center.X / 16), y = (int)(it.Center.Y / 16);
+			for (int d = 0; _moving && d < 60 && !WorldTiles.Instance.Floor(x, y + 1); d++) y++;
+			return new Point(x, y);
+		}
+
+		private void Head(Companion c)
+		{
+			var it = Main.item[_current];
+			_at = Rest(it);
+			_arrived = 0;
+			var at = new Vector2(it.Center.X, _moving ? _at.Y * 16 + 10 : it.Center.Y);
+			float reach = _reach;
+			// Her middle, standing in (x, y), within reach of it.
+			c.Walker.Begin((x, y) => Vector2.Distance(new Vector2(x * 16 + 8, (y + 1) * 16 - c.Npc.height / 2f), at) <= reach,
+				(x, y) => Math.Abs(x - _at.X) + Math.Abs(y - _at.Y), 6000, _at);
 		}
 
 		private string Summary() => string.Join(", ", _gotBy.Select(kv => $"{ItemNames.Name(kv.Key)} x{kv.Value}"));
+
+		private JobResult Done(string none)
+		{
+			string rest = (_unreached == null ? "" : $"; {_unreached}") + (_left.Count == 0 ? "" : $"; left {string.Join(", ", _left)}");
+			return _got > 0 ? Ok($"picked up {Summary()}{rest}") : Fail((_unreached ?? none) + (_left.Count == 0 ? "" : $"; left {string.Join(", ", _left)}"));
+		}
+
+		private void GiveUpOn(int i, string why)
+		{
+			var it = Main.item[i];
+			_unreached ??= $"could not reach {it.Name} at ({(int)(it.Center.X / 16)},{(int)(it.Center.Y / 16)}) ({why})";
+			_skip.Add(i);
+		}
 
 		protected override JobResult? Step(Companion c)
 		{
@@ -517,8 +618,11 @@ namespace SeiCompanion.Actions
 			for (int i = 0; i < Main.maxItems && _got < _count; i++)
 			{
 				var it = Main.item[i];
-				if (!it.active || it.IsAir || _type > 0 && it.type != _type) continue;
-				if (Vector2.Distance(it.Center, me.Center) > 2.5f * 16) continue;
+				if (!it.active || Vector2.Distance(it.Center, me.Center) > Grab || !Wanted(i)) continue;
+				// Not through a wall. Right against her there is no room for one, and a slope it lies in would count as one.
+				var near = me.Hitbox;
+				near.Inflate(8, 8);
+				if (!near.Intersects(it.Hitbox) && !Collision.CanHitLine(me.position, me.width, me.height, it.position, it.width, it.height)) continue;
 				int type = it.type, before = c.Bag.Count(type);
 				if (WorldOps.PickUp(c, i))
 				{
@@ -529,17 +633,39 @@ namespace SeiCompanion.Actions
 				else return _got > 0 ? Ok($"picked up {Summary()}; my bag is full") : Fail("my bag is full");
 			}
 			if (_got >= _count) return Ok($"picked up {Summary()}");
-			if (_current < 0 || !Main.item[_current].active)
+			if (_current < 0 || !Main.item[_current].active || _type > 0 && Main.item[_current].type != _type || !Wanted(_current)) // it may have rolled up to a chest
 			{
-				if (Next(c) < 0) return _got > 0 ? Ok($"picked up {Summary()}") : Fail("the items are gone");
+				if (!Next(c)) return Done("the items are gone");
 			}
+			var goal = Main.item[_current];
+			if (WorldTiles.Instance.Hazard(_at.X, _at.Y)) { GiveUpOn(_current, "it is in lava"); _current = -1; return null; }
+			// Still for a while: the top of a throw is slow too.
+			_still = Vector2.Distance(goal.position, _was) > 0.5f ? 0 : _still + 1;
+			_moving = goal.velocity.Y != 0 && _still < 15;
+			_was = goal.position;
+			if (Rest(goal) != _at && Motor.OnGround(me)) Head(c); // not in the middle of a jump
+			if (_wait > 0) { _wait--; return null; }
 			var st = c.Walker.Tick(c);
-			if (st == Walker.St.Failed)
+			if (st == Walker.St.Failed && _moving) _wait = 15; // still falling: look again in a moment
+			else if (st == Walker.St.Failed)
 			{
-				if (++_fails >= 3) return _got > 0 ? Ok($"picked up {Summary()}; could not reach the rest") : Fail($"could not reach the items ({c.Walker.Fail})");
-				Next(c);
+				GiveUpOn(_current, c.Walker.Fail);
+				_current = -1;
+			}
+			// Standing where it should be in reach, and it is not: get closer, then let it be.
+			else if (st == Walker.St.Arrived && !_moving && ++_arrived > 20)
+			{
+				_reach -= 10;
+				if (_reach > 8) Head(c);
+				else { GiveUpOn(_current, "it is just out of my reach"); _current = -1; }
 			}
 			return null;
+		}
+
+		protected override JobResult? Timeout(Companion c)
+		{
+			if (_current >= 0) GiveUpOn(_current, $"not there after {TimeoutTicks / 60}s");
+			return Done("the items are gone");
 		}
 	}
 

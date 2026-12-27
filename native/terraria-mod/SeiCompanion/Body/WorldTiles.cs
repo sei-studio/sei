@@ -44,6 +44,19 @@ namespace SeiCompanion.Body
 			return t.HasTile && !t.IsActuated && TileID.Sets.Platforms[t.TileType];
 		}
 
+		/// <summary>
+		/// A floor here that the feet of a body standing on it are inside of: a slope, a half
+		/// block, or a full block she slid into from the side (the game lets that happen next
+		/// to an air tile that still carries the slope of a block gone from there, which is
+		/// common at the edge of a living tree's leaves).
+		/// </summary>
+		public bool Sunken(int x, int y)
+		{
+			if (!Floor(x, y)) return false;
+			Tile t = Main.tile[x, y];
+			return Solid(x, y) || t.IsHalfBlock || t.Slope != SlopeType.Solid;
+		}
+
 		public bool Hazard(int x, int y)
 		{
 			if (!InWorld(x, y)) return true;

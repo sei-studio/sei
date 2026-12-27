@@ -28,7 +28,7 @@ export const VERB_SCHEMAS = {
   stance: z.object({ mode: z.enum(['aggressive', 'defensive', 'passive']) }),
   attack: z.object({ target: Handle.optional() }),
   give: z.object({ item: Item, count: z.number().int().min(1).max(9999).optional(), player: Player.optional() }),
-  take: z.object({ item: Item.optional(), count: z.number().int().min(1).max(9999).optional() }),
+  take: z.object({ item: Item.optional(), count: z.number().int().min(1).max(9999).optional(), theirs: z.boolean().optional() }),
   mine: z.object({
     block: z.string().min(1).max(64).optional(),
     count: z.number().int().min(1).max(30).optional(),

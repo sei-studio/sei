@@ -45,6 +45,11 @@ namespace SeiCompanion.Body
 		public bool Following;
 		public string FollowName;
 
+		/// <summary>Dev harness: what the walk decided and where the body went (devTrace); null = off.</summary>
+		public List<string> Trace;
+		public int TraceEvery = 30;
+		public void Note(string line) { if (Trace != null && Trace.Count < 400) Trace.Add($"{_ticks} ({TileX},{TileY}) {line}"); }
+
 		/// <summary>Dev harness: a point that stands in for the owner when no player is in the world.</summary>
 		public Vector2? DevAnchor;
 
@@ -280,6 +285,7 @@ namespace SeiCompanion.Body
 		public void Tick(NPC npc)
 		{
 			_ticks++;
+			if (Trace != null && _ticks % (ulong)TraceEvery == 0) Note($"px=({npc.Center.X / 16f:0.0},{(npc.position.Y + npc.height) / 16f:0.0}) v=({npc.velocity.X:0.0},{npc.velocity.Y:0.0##}){(npc.collideX ? " hitX" : "")} step={Motor.Current}");
 			npc.timeLeft = NPC.activeTime;
 			UpdateStats(npc);
 			TrackDamage(npc);
@@ -311,7 +317,7 @@ namespace SeiCompanion.Body
 			{
 				Motor.Run = Focus >= 0 || RunWanted(npc);
 				Motor.Tick(npc, out _, out bool stuck);
-				if (stuck) Walker.NoteStuck();
+				if (stuck) { Walker.NoteStuck(); Note($"stuck on {Motor.Current}"); }
 			}
 			else if (!combatMoved) Motor.Brake(npc);
 		}

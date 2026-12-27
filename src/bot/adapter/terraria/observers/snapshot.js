@@ -83,7 +83,7 @@ export function composeSnapshot(obs, opts = {}) {
   lines.push(`hostiles: ${hostiles.length ? hostiles.map((h) => `#${n(h.id)} ${h.name}${h.boss ? ' (BOSS)' : ''} ${n(h.hp)}/${n(h.maxHp)} @${n(h.x)},${n(h.y)} (${n(h.dist)} tiles)`).join('; ') : 'none close'}`)
 
   const items = arr(obs.items)
-  if (items.length) lines.push(`on the ground: ${items.map((i) => `${i.name}${n(i.stack, 1) > 1 ? ` x${n(i.stack)}` : ''} (${n(i.dist)} tiles)`).join(', ')}`)
+  if (items.length) lines.push(`on the ground: ${items.map((i) => `${i.name}${n(i.stack, 1) > 1 ? ` x${n(i.stack)}` : ''} (${n(i.dist)} tiles${i.theirs ? `, ${i.theirs}` : ''})`).join(', ')}`)
   const near = []
   const trees = arr(obs.trees)
   if (trees.length) near.push(`trees ${trees.map((t) => `@${n(t.x)},${n(t.y)}`).join(' ')}`)

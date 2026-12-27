@@ -6,7 +6,10 @@
 // A node (x, y) is the tile the feet occupy; the body fills (x, y-2..y) and
 // stands on (x, y+1). Moves: walk, step up one tile, walk off a ledge and fall,
 // drop through a platform, and jump (up to MaxJumpUp tiles high, MaxJumpAcross
-// tiles across) then land.
+// tiles across) then land. The body is as wide as a hole one tile wide: it
+// walks over those (now and then it drops in, so only over ones it can jump
+// back out of) and never plans to go down one. Falls stop at MaxFall, the depth
+// a player survives, and no jump goes over lava or lands right beside it.
 
 using System;
 using System.Collections.Generic;
@@ -34,7 +37,9 @@ namespace SeiCompanion.Body
 	{
 		public int X, Y;
 		public Move Move;
-		public NavStep(int x, int y, Move m) { X = x; Y = y; Move = m; }
+		/// <summary>Jump: how many tiles the feet have to rise to clear what is in between.</summary>
+		public int Up;
+		public NavStep(int x, int y, Move m, int up = 0) { X = x; Y = y; Move = m; Up = up; }
 		public override string ToString() => $"{Move}({X},{Y})";
 	}
 
@@ -43,7 +48,8 @@ namespace SeiCompanion.Body
 		public const int BodyHeight = 3;
 		public const int MaxJumpUp = 5;
 		public const int MaxJumpAcross = 4;
-		public const int MaxFall = 40;
+		public const int MaxFall = 25;
+		public const int MaxHole = 4;
 
 		private static bool Clear(ITileQuery q, int x, int y, bool doorsOk) =>
 			q.InWorld(x, y) && !q.Solid(x, y) && !q.Hazard(x, y) && (doorsOk || !q.Door(x, y));
@@ -55,8 +61,45 @@ namespace SeiCompanion.Body
 			return true;
 		}
 
+		/// <summary>Something holds the body up: a floor, or a shallow hole one tile wide with a floor on both sides.</summary>
+		public static bool Support(ITileQuery q, int x, int y)
+		{
+			if (!q.InWorld(x, y)) return false;
+			if (q.Floor(x, y)) return true;
+			if (!q.InWorld(x - 1, y) || !q.InWorld(x + 1, y) || !q.Floor(x - 1, y) || !q.Floor(x + 1, y)) return false;
+			for (int d = 0; d <= MaxHole; d++)
+			{
+				if (q.Hazard(x, y + d) || q.Door(x, y + d)) return false;
+				if (q.Floor(x, y + d)) return true;
+			}
+			return false;
+		}
+
 		public static bool Standable(ITileQuery q, int x, int y) =>
-			BodyFits(q, x, y) && q.InWorld(x, y + 1) && q.Floor(x, y + 1) && !q.Hazard(x, y + 1) && !q.Door(x, y + 1);
+			BodyFits(q, x, y) && Support(q, x, y + 1) && !q.Hazard(x, y + 1) && !q.Door(x, y + 1);
+
+		/// <summary>Lava within `side` columns that a body sliding on from a landing at (x, y) could end up in.</summary>
+		private static bool HazardBeside(ITileQuery q, int x, int y, int side)
+		{
+			for (int dx = -side; dx <= side; dx++)
+				for (int dy = -1; dy <= 3; dy++)
+					if (q.InWorld(x + dx, y + dy) && q.Hazard(x + dx, y + dy)) return true;
+			return false;
+		}
+
+		/// <summary>Walking right beside lava is a last resort.</summary>
+		private static float Edge(ITileQuery q, int x, int y) => HazardBeside(q, x, y, 1) ? 6f : 0f;
+
+		/// <summary>True when what lies under (x, y), before any floor, is lava.</summary>
+		private static bool HazardBelow(ITileQuery q, int x, int y)
+		{
+			for (int d = 0; d <= MaxFall && q.InWorld(x, y + d); d++)
+			{
+				if (q.Hazard(x, y + d)) return true;
+				if (q.Floor(x, y + d)) return false;
+			}
+			return false;
+		}
 
 		/// <summary>First standable feet row at or below y in column x, falling through clear cells only.</summary>
 		public static int Land(ITileQuery q, int x, int y, int maxFall = MaxFall, bool throughPlatforms = false)
@@ -65,7 +108,7 @@ namespace SeiCompanion.Body
 			{
 				int yy = y + d;
 				if (!BodyFits(q, x, yy, doorsOk: false)) return int.MinValue;
-				if (q.InWorld(x, yy + 1) && q.Floor(x, yy + 1) && !(throughPlatforms && d == 0 && q.Platform(x, yy + 1)))
+				if (Support(q, x, yy + 1) && !(throughPlatforms && d == 0 && q.Platform(x, yy + 1)))
 					return q.Hazard(x, yy + 1) ? int.MinValue : yy;
 			}
 			return int.MinValue;
@@ -78,7 +121,7 @@ namespace SeiCompanion.Body
 			public float G;
 			public long Parent;
 			public Move Move;
-			public int X, Y;
+			public int X, Y, Up;
 		}
 
 		/// <summary>
@@ -92,7 +135,10 @@ namespace SeiCompanion.Body
 			reached = false;
 			if (!Standable(q, sx, sy))
 			{
-				int land = Land(q, sx, sy);
+				// Leaning on a lip: the body is wider than its middle column.
+				if (Standable(q, sx - 1, sy)) { sx--; goto found; }
+				if (Standable(q, sx + 1, sy)) { sx++; goto found; }
+				int land = Land(q, sx, sy, maxFall: 200); // already falling: as deep as it goes
 				if (land == int.MinValue)
 				{
 					// Squeezed or mid-air over a pit: try the columns either side.
@@ -117,7 +163,7 @@ namespace SeiCompanion.Body
 			long best = start;
 			float bestH = h(sx, sy);
 			int expanded = 0;
-			var nbrs = new List<(int x, int y, Move m, float c)>(64);
+			var nbrs = new List<(int x, int y, Move m, float c, int up)>(64);
 
 			while (open.Count > 0 && expanded < maxNodes)
 			{
@@ -137,7 +183,7 @@ namespace SeiCompanion.Body
 					if (closed.Contains(nk)) continue;
 					float g = cur.G + n.c;
 					if (recs.TryGetValue(nk, out var old) && old.G <= g) continue;
-					recs[nk] = new Rec { G = g, Parent = k, Move = n.m, X = n.x, Y = n.y };
+					recs[nk] = new Rec { G = g, Parent = k, Move = n.m, X = n.x, Y = n.y, Up = n.up };
 					open.Enqueue(nk, g + h(n.x, n.y));
 				}
 			}
@@ -151,28 +197,28 @@ namespace SeiCompanion.Body
 			while (k != -1)
 			{
 				var r = recs[k];
-				if (r.Move != Move.Start) path.Add(new NavStep(r.X, r.Y, r.Move));
+				if (r.Move != Move.Start) path.Add(new NavStep(r.X, r.Y, r.Move, r.Up));
 				k = r.Parent;
 			}
 			path.Reverse();
 			return path;
 		}
 
-		public static void Neighbours(ITileQuery q, int x, int y, List<(int x, int y, Move m, float c)> outList)
+		public static void Neighbours(ITileQuery q, int x, int y, List<(int x, int y, Move m, float c, int up)> outList)
 		{
 			for (int dir = -1; dir <= 1; dir += 2)
 			{
 				int nx = x + dir;
 				bool walked = false;
 				// Walk level.
-				if (Standable(q, nx, y)) { outList.Add((nx, y, Move.Walk, 1f)); walked = true; }
+				if (Standable(q, nx, y)) { outList.Add((nx, y, Move.Walk, 1f + Edge(q, nx, y), 0)); walked = true; }
 				// Step up one (needs head room above the current column too).
-				else if (Standable(q, nx, y - 1) && Clear(q, x, y - BodyHeight, true)) { outList.Add((nx, y - 1, Move.Step, 1.4f)); walked = true; }
+				else if (Standable(q, nx, y - 1) && Clear(q, x, y - BodyHeight, true)) { outList.Add((nx, y - 1, Move.Step, 1.4f + Edge(q, nx, y - 1), 0)); walked = true; }
 				// Walk off a ledge and fall.
-				else if (BodyFits(q, nx, y) && !(q.InWorld(nx, y + 1) && q.Floor(nx, y + 1)))
+				else if (BodyFits(q, nx, y) && !Support(q, nx, y + 1))
 				{
-					int land = Land(q, nx, y + 1);
-					if (land != int.MinValue) outList.Add((nx, land, Move.Fall, 1f + (land - y) * 0.15f));
+					int land = Land(q, nx, y + 1, maxFall: MaxFall - 1);
+					if (land != int.MinValue && !HazardBeside(q, nx, land, 1)) outList.Add((nx, land, Move.Fall, 1f + (land - y) * 0.15f, 0));
 				}
 				// Jumps: rise H, slide across at the apex, then land.
 				for (int hgt = 1; hgt <= MaxJumpUp + 1; hgt++)
@@ -183,7 +229,7 @@ namespace SeiCompanion.Body
 					for (int dx = 1; dx <= MaxJumpAcross + 1; dx++)
 					{
 						int tx = x + dir * dx;
-						if (!BodyFits(q, tx, ay, doorsOk: false)) break;
+						if (!BodyFits(q, tx, ay, doorsOk: false) || HazardBelow(q, tx, ay)) break;
 						if (dx == 1 && walked && hgt <= 1) continue;
 						int land = Land(q, tx, ay, maxFall: MaxJumpUp + 8);
 						if (land == int.MinValue) continue;
@@ -197,16 +243,45 @@ namespace SeiCompanion.Body
 						// Only the lowest apex that works for this landing spot.
 						if (rise > 0 && hgt < rise) continue;
 						if (hgt > Math.Max(rise, 0) + 2) continue;
-						outList.Add((tx, land, Move.Jump, 2f + hgt * 0.4f + dx + Math.Max(0, -rise) * 0.15f));
+						if (HazardBeside(q, tx, land, 2)) continue;
+						outList.Add((tx, land, Move.Jump, 2f + hgt * 0.4f + dx + Math.Max(0, -rise) * 0.15f, hgt));
 					}
 				}
 			}
 			// Drop through a platform under the feet.
-			if (q.InWorld(x, y + 1) && q.Platform(x, y + 1))
+			if (q.InWorld(x, y + 1) && q.Platform(x, y + 1) && (q.Floor(x, y + 2) || !Support(q, x, y + 2)))
 			{
 				int land = Land(q, x, y + 1);
-				if (land != int.MinValue && land > y) outList.Add((x, land, Move.Drop, 2f + (land - y) * 0.15f));
+				if (land != int.MinValue && land > y && !HazardBeside(q, x, land, 1)) outList.Add((x, land, Move.Drop, 2f + (land - y) * 0.15f, 0));
 			}
+		}
+
+		/// <summary>Whether the next two columns toward dir can be walked without looking: no wall, no drop deeper than a jump back up, no lava.</summary>
+		public static bool CanBackOff(ITileQuery q, int x, int y, int dir)
+		{
+			for (int i = 1; i <= 2; i++)
+			{
+				x += dir;
+				if (!BodyFits(q, x, y, doorsOk: false) && !BodyFits(q, x, --y, doorsOk: false)) return false;
+				y = Land(q, x, y, maxFall: MaxJumpUp);
+				if (y == int.MinValue || HazardBeside(q, x, y, 2)) return false;
+			}
+			return true;
+		}
+
+		/// <summary>What stops a body at (x, y) from going on toward dir (-1 or 1), in a few words.</summary>
+		public static string Blocker(ITileQuery q, int x, int y, int dir)
+		{
+			for (int i = 1; i <= MaxJumpAcross + 1; i++)
+			{
+				int cx = x + dir * i;
+				if (HazardBelow(q, cx, y - 1)) return "lava";
+				int up = 0;
+				while (up <= MaxJumpUp && !BodyFits(q, cx, y - up)) up++;
+				if (up > MaxJumpUp) return "a wall";
+				if (Land(q, cx, y - up) == int.MinValue) return $"a drop of more than {MaxFall} tiles";
+			}
+			return null;
 		}
 	}
 }

@@ -27,6 +27,12 @@ describe('terraria snapshot', () => {
     expect(text.length).toBeLessThan(900)
   })
 
+  it('says which things on the ground are the player\'s', () => {
+    const obs = fixture()
+    obs.items = [{ name: 'Wood', stack: 7, dist: 3 }, { name: 'Gold Bar', stack: 5, dist: 4, theirs: 'the player dropped it' }]
+    expect(composeSnapshot(obs)).toContain('on the ground: Wood x7 (3 tiles), Gold Bar x5 (4 tiles, the player dropped it)')
+  })
+
   it('handles no observation, an absent body, knock-out and a missing owner', () => {
     expect(composeSnapshot(null)).toMatch(/waiting for the first observation/)
     const absent = fixture(); absent.self.absent = true

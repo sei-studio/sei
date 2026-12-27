@@ -49,11 +49,11 @@ Coordinates are tiles, `y` grows downward, and a position is her feet.
 | `follow` | `player?` | standing order, until `unfollow` |
 | `unfollow` | | stay where she is |
 | `come` | `player?` | walk to the player |
-| `goTo` | `x, y` or `target` | walk there |
+| `goTo` | `x, y` or `target` | walk there. A tile nobody can stand on (in the air, inside ground) means its column: `ok` when she gets within 10 rows, and the detail says so. A failure says what is in the way |
 | `stance` | `mode`: `aggressive`, `defensive`, `passive` | who she fights on her own |
 | `attack` | `target` | fight one enemy until it dies or leaves |
 | `give` | `item`, `count?`, `player?` | walk over and drop it at their feet |
-| `take` | `item`, `count?` | pick up items on the ground within 20 tiles |
+| `take` | `item?`, `count?`, `theirs?` | pick up items on the ground within 20 tiles. What a player threw down or what lies within 3 tiles of a chest is left unless `theirs` is true |
 | `mine` | `x, y, width?, height?` or `block`, `count?` | an area (up to 40 tiles) or the nearest exposed blocks of a kind (`ore` = any ore) |
 | `place` | `item`, `x, y`, `width?`, `height?` | blocks, walls, furniture, stations |
 | `chop` | `x?, y?`, `count?` | fell trees, collect the wood |
@@ -61,7 +61,11 @@ Coordinates are tiles, `y` grows downward, and a position is her feet.
 | `equip` | `item` | a weapon or a piece of armour |
 | `craft` | `item`, `count?` | walks to the station it needs; `count` is how many items |
 
-The reflexes run without a verb: she fights by her stance, drinks a healing
+Walking never digs. She does not walk through or jump over lava, nor down more
+than 25 tiles (what a player survives), and she picks nothing up through a wall.
+
+The reflexes run without a verb: she fights by her stance (standing where her
+weapon reaches the enemy and it does not touch her), drinks a healing
 potion below 40% health (60 s cooldown) and backs away from a close enemy
 below 25% when she has none.
 
@@ -99,6 +103,6 @@ world     {name, hardmode, bossesDown[]}
 place     {layer, depthFt, biomes[]}
 players   [{name, x, y, hp, maxHp, dist, dead, holding}]
 hostiles  [{id, name, x, y, hp, maxHp, dist, boss}]   (8 nearest, bosses always)
-items     [{name, stack, dist}]                     (on the ground, 20 tiles)
+items     [{name, stack, dist, theirs?}]            (on the ground, 20 tiles; theirs = why it is the player's)
 trees     [{x, y, dist}]   ores [{name, x, y, dist}]   stations ["Work Bench", "water"]
 ```
