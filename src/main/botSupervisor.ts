@@ -66,6 +66,7 @@ import { emitFaceCue } from './facepack/faceEvents';
 import { resolveExpression, type FacePalette } from '../bot/brain/faceExpressions.js';
 import { facePaletteForCharacterName } from './facepack/facepackStore';
 import { parseBotReplyLatency, recordReplyLatency } from './replyLatency';
+import { skinAtJoin } from './skinGeneration';
 import {
   WORLD_WAIT_MAX_MS,
   isWorldClosedError,
@@ -1360,6 +1361,15 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       userConfig: userCfg,
       skinServerBaseUrl: opts.getSkinServerBaseUrl(),
     };
+    // 261227: tell the module the launch is really happening, before the
+    // status that makes the renderer ask about it. Never waited for.
+    const noteLaunch = (): void => {
+      try {
+        module.onLaunch?.({ characterId });
+      } catch (err) {
+        console.warn(`[sei/supervisor] ${game} onLaunch failed (continuing): ${errText(err)}`);
+      }
+    };
     let joinTarget = module.getJoinTarget(joinCtx);
     // 261130 world wait: no world yet (or a rejoin after the live world
     // closed, whose cached state may still read open for a few seconds) waits
@@ -1372,6 +1382,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
         if (ctl.wait) return;
         ctl.wait = { startedAt: Date.now() };
         ctl.waiting = true;
+        noteLaunch();
         sendStatus({ kind: 'connecting', characterId, stage: 'waiting_world' });
         try { opts.onWorldWait?.({ phase: 'started', characterId, game, trigger: ctl.trigger }); } catch { /* analytics */ }
       };
@@ -1466,6 +1477,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     // bot a deadline already in the past. Dev resolves to the repo root
     // instantly; a cached pack costs one installed.json read. Progress rides
     // the game:pack-progress push, which is what the launch card shows.
+    noteLaunch();
     opts.sendStatus({ kind: 'connecting', characterId, game, stage: 'starting' });
     let packRoot: string;
     try {
@@ -1489,8 +1501,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     // own wait; a failure only means the join target goes out without the
     // extra fields.
     //
-    // 261027 (review): this wait can be long (Minecraft's first Gemini skin is
-    // bounded at SKIN_PREPARE_WAIT_MS, 75 s), so a stop during it cancels the
+    // 261027 (review): this wait can be long, so a stop during it cancels the
     // summon NOW instead of when the step returns. Before, _stop gave up after
     // CANCEL_SETTLE_MS and painted idle, the step then returned and re-sent
     // 'connecting' (the launch button stuck on "Starting companion..."), and a
@@ -1880,6 +1891,8 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
             ...bootPhaseProps({ attemptStartMs: startedAtMs, forkAtMs, marks: session.bootMarks ?? {} }),
             // 261203 (T615): did this join need the Fabric registry sync.
             ...(game === 'minecraft' ? fabricSyncProps(data.fabricSync) : {}),
+            // 261227: was her real Minecraft skin there when she joined.
+            ...(game === 'minecraft' ? { skin_at_join: skinAtJoin(character) } : {}),
           });
         } catch { /* diagnostics must never break a summon */ }
         // Voice calls (260705): if the player has a call open with this

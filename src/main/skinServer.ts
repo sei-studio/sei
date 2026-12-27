@@ -32,6 +32,9 @@
  *     guards live in mcAssets.ts. Misses 404 as text/plain so the renderer's
  *     <img onError> fallback (text-label slots) fires.
  *
+ *     While that character's skin is being made, a request from the game waits
+ *     for it (sendSkinWhenMade, 261227).
+ *
  * 404 strategy: returns a pre-baked transparent 1×1 PNG (with status 404 +
  * content-type image/png) for unknown usernames. Some CustomSkinLoader builds
  * retry on text/plain 404 bodies; a parseable empty PNG short-circuits the
@@ -44,7 +47,8 @@
 import http from 'node:http';
 import { stopHttpServer } from './httpServerStop';
 import { readFile } from 'node:fs/promises';
-import { readSkinPng } from './skinStore';
+import { findSkinOwner, readSkinPng } from './skinStore';
+import { anySkinRunning, noteSkinClient, runningSkin } from './skinGeneration';
 import { listCharacters } from './characterStore';
 import { parseMcAssetUrl, resolveMcAssetFile, defaultTexturesRoot } from './mcAssets';
 
@@ -72,6 +76,26 @@ export const SKIN_SERVER_PREFERRED_PORT = 54322;
  */
 export const SKIN_SERVER_DEV_PORT = 54323;
 
+/**
+ * 261227: how long the game's request waits for a skin that is being made.
+ * A launch makes the skin in the background and never waits for it, so with a
+ * world already open the companion is usually in the game a few seconds before
+ * her skin is ready. CustomSkinLoader asks for a skin ONCE per join, and the
+ * game keeps a texture by its URL until Minecraft closes, so answering with
+ * the painted placeholder would leave it on her for the rest of the day.
+ *
+ * CustomSkinLoader gives up after 10 s without a byte (setReadTimeout, 14.x
+ * and 15.x), so the wait sends the PNG signature one byte at a time: those 8
+ * bytes are the same in every PNG, whichever skin follows. She shows the
+ * game's default skin meanwhile. After SKIN_HOLD_MS she gets the skin she has.
+ */
+export const SKIN_HOLD_MS = 28_000;
+const SKIN_HOLD_BYTE_MS = 4_000;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+/** `max-age=0`: without it CustomSkinLoader reuses its copy for ten minutes. */
+const SKIN_CACHE_CONTROL = 'no-store, max-age=0';
+
 export interface SkinServer {
   /** Loopback base URL, e.g. 'http://127.0.0.1:54321'. Hand this to CustomSkinLoader's config. */
   baseUrl: string;
@@ -94,6 +118,51 @@ const NOT_FOUND_PNG_TRANSPARENT = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
   'base64',
 );
+
+/**
+ * Answer the game's request for a skin that is still being made: hold it until
+ * the generation settles (or `holdMs`), then send whatever skin she has.
+ */
+async function sendSkinWhenMade(args: {
+  res: http.ServerResponse;
+  headers: http.OutgoingHttpHeaders;
+  characterId: string;
+  username: string;
+  making: Promise<unknown>;
+  holdMs: number;
+  byteMs: number;
+}): Promise<void> {
+  const { res, characterId, making } = args;
+  let sent = 0;
+  // Never the last byte: it goes out with the image.
+  const sendByte = (): void => {
+    if (sent < PNG_SIGNATURE.length - 1) res.write(PNG_SIGNATURE.subarray(sent, ++sent));
+  };
+  noteSkinClient(characterId, 'waiting');
+  res.writeHead(200, args.headers);
+  sendByte();
+  const drip = setInterval(sendByte, args.byteMs);
+  let limit: ReturnType<typeof setTimeout> | undefined;
+  const end = await Promise.race([
+    making.then(() => 'made' as const),
+    new Promise<'late'>((resolve) => {
+      limit = setTimeout(() => resolve('late'), args.holdMs);
+    }),
+    new Promise<'left'>((resolve) => res.once('close', () => resolve('left'))),
+  ]);
+  clearInterval(drip);
+  clearTimeout(limit);
+  if (end === 'left') {
+    noteSkinClient(characterId, null);
+    return;
+  }
+  if (end === 'late') noteSkinClient(characterId, 'gave_up');
+  const png = await readSkinPng({ username: args.username, listCharacters });
+  // No skin at all: break the answer off. A body that ends early but cleanly
+  // would pass CustomSkinLoader's PNG check on the bytes already sent.
+  if (png) res.end(png.subarray(sent));
+  else res.destroy();
+}
 
 /**
  * Bind `server` to `port` on 127.0.0.1. Resolves once listening; rejects with
@@ -134,9 +203,10 @@ function listenOn(server: http.Server, port: number): Promise<void> {
  * that want an explicit port); the ephemeral fallback still applies.
  * `args.texturesRoot` overrides the /mcassets textures dir (tests); the
  * default resolves prismarine-viewer's bundled folder lazily per request.
+ * `args.skinHoldMs` / `args.skinHoldByteMs` shorten the skin wait (tests).
  */
 export async function createSkinServer(
-  args: { port?: number; texturesRoot?: string | null } = {},
+  args: { port?: number; texturesRoot?: string | null; skinHoldMs?: number; skinHoldByteMs?: number } = {},
 ): Promise<SkinServer> {
   const server = http.createServer(async (req, res) => {
     try {
@@ -192,6 +262,24 @@ export async function createSkinServer(
         return;
       }
       const username = m[1];
+      // Only the game waits: Sei's own previews (a browser user agent) show the
+      // skin she has now and refresh when it changes.
+      if (anySkinRunning() && !/^Mozilla\//.test(req.headers['user-agent'] ?? '')) {
+        const owner = await findSkinOwner({ username, listCharacters });
+        const making = owner ? runningSkin(owner.id) : null;
+        if (owner && making) {
+          await sendSkinWhenMade({
+            res,
+            headers: { ...corsHeaders, 'content-type': 'image/png', 'cache-control': SKIN_CACHE_CONTROL },
+            characterId: owner.id,
+            username,
+            making,
+            holdMs: args.skinHoldMs ?? SKIN_HOLD_MS,
+            byteMs: args.skinHoldByteMs ?? SKIN_HOLD_BYTE_MS,
+          });
+          return;
+        }
+      }
       const png = await readSkinPng({ username, listCharacters });
       if (!png) {
         res.writeHead(404, { ...corsHeaders, 'content-type': 'image/png' });
@@ -202,12 +290,16 @@ export async function createSkinServer(
         ...corsHeaders,
         'content-type': 'image/png',
         'content-length': String(png.length),
-        'cache-control': 'no-store',
+        'cache-control': SKIN_CACHE_CONTROL,
       });
       res.end(png);
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('[sei] skinServer request handler error:', err);
+      if (res.headersSent) {
+        res.destroy(); // a held skin request that failed part way
+        return;
+      }
       res.writeHead(500, { 'content-type': 'text/plain' });
       res.end('Internal Server Error');
     }

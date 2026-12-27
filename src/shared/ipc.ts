@@ -1345,7 +1345,7 @@ export interface ChatPreview {
  *  - daily_limit           the proxy's per-day skin cap (429)
  *  - failed                anything else (network, Gemini error, unusable image)
  *  - not_signed_in / no_portrait / not_allowed   nothing was attempted
- *  - skipped               ensure only: nothing to do (not pending, or already tried this run)
+ *  - skipped               ensure / progress only: nothing to do (not pending, or already tried this run)
  * Every outcome but 'generated' leaves the existing skin in place; a character
  * that had none gets the free painted skin.
  */
@@ -3426,9 +3426,16 @@ export interface RendererApi {
   /**
    * 261027: make the skin only if the character still has its creation-time
    * placeholder (metadata.skin_pending) and this app run has not tried yet.
-   * The Minecraft launch panel calls it on open. Joins a running generation.
+   * Called on a Launch press that finds no open world (main does it itself for
+   * a summon), never from only looking at the panel (product call 261227).
+   * Joins a running generation.
    */
   ensureSkin(characterId: string): Promise<SkinGenResult>;
+  /**
+   * 261227: the result of the skin generation running for this character, else
+   * this app run's last one, else 'skipped'. Never starts one.
+   */
+  skinProgress(characterId: string): Promise<SkinGenResult>;
 
   // --- Setup wizard ---
   /** Scan known Minecraft launcher + CurseForge paths on the current platform. */
@@ -4855,6 +4862,7 @@ export const IpcChannel = {
     getServerUrl: 'skin:get-server-url',
     generate: 'skin:generate',
     ensure: 'skin:ensure',
+    progress: 'skin:progress',
   },
   // Setup wizard. `cancel` crosses the IPC boundary to abort an in-flight
   // install — a renderer-local AbortController cannot reach the main-process

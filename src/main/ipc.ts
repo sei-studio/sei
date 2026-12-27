@@ -3613,9 +3613,10 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   });
 
   // 261027 lazy skins (main/skinGeneration.ts). generate = the profile's
-  // skin button (billed each press); ensure = the Minecraft launch panel
-  // opening (only for a character still on its creation placeholder). Both
-  // are single-flight per character in skinGeneration and never throw.
+  // skin button (billed each press); ensure = a Minecraft Launch press that
+  // found no open world (only for a character still on its creation
+  // placeholder); progress = the launch panel's status line, which never
+  // starts one. Single-flight per character in skinGeneration, never throw.
   ipcMain.handle(IpcChannel.skin.generate, async (_event, idArg: unknown): Promise<SkinGenResult> => {
     const id = IdSchema.parse(idArg);
     if (deps.supervisor.isActive(id)) {
@@ -3628,6 +3629,11 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const id = IdSchema.parse(idArg);
     const { ensureMinecraftSkin } = await import('./skinGeneration');
     return await ensureMinecraftSkin(id);
+  });
+  ipcMain.handle(IpcChannel.skin.progress, async (_event, idArg: unknown): Promise<SkinGenResult> => {
+    const id = IdSchema.parse(idArg);
+    const { skinProgress } = await import('./skinGeneration');
+    return await skinProgress(id);
   });
 
   ipcMain.handle(IpcChannel.skin.getServerUrl, async () => {

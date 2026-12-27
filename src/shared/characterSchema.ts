@@ -428,8 +428,8 @@ export function cloudAvatarOf(c: Pick<Character, 'metadata'>): CloudAvatarRef | 
 /**
  * 261027 lazy skins: `metadata.skin_pending === true` marks a character whose
  * Minecraft skin is still the free painted placeholder from creation. The
- * Gemini skin (a billed call) is made the first time the owner opens the
- * Minecraft launch panel or launches, or when they press the skin button
+ * Gemini skin (a billed call) is made the first time the owner launches
+ * Minecraft with it (261227), or when they press the skin button
  * (main/skinGeneration.ts). Any final skin (generated, uploaded, searched,
  * removed) clears it. Rides the cloud row with the rest of metadata.
  */

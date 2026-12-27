@@ -35,7 +35,7 @@ import { atomicWrite } from '../bot/brain/storage/atomicWrite.js';
 import { withFileLock } from '../bot/brain/storage/fileLock.js';
 import { legacyMcUsernameFromName, mcUsernameFromName } from '../bot/names.js';
 import { paths } from './paths';
-import { getCharacter, saveCharacter } from './characterStore';
+import { getCharacter, patchCharacter, saveCharacter } from './characterStore';
 import { SKIN_PENDING_KEY, type Character, type Skin, type SkinSource } from '../shared/characterSchema';
 
 /**
@@ -69,7 +69,9 @@ export async function resolveSkinPng(character: Character): Promise<Buffer | nul
 /**
  * Apply a PNG: validate magic+IHDR, write atomically, sha256-verify, patch the
  * character's skin descriptor, optionally update per-persona MC username,
- * persist via a SINGLE saveCharacter call (atomic two-field update).
+ * persist via a SINGLE patchCharacter call (atomic two-field update). A locked
+ * read-modify-write since 261227: a launch's skin can land while her session is
+ * live and stamping last_launched or playtime on the same file.
  *
  * `username` argument semantics:
  *   - undefined → leave the persisted username untouched (skin-only update)
@@ -124,9 +126,6 @@ export async function applyPng(args: {
     await atomicWrite(target, pngBytes);
   });
   const sha256 = crypto.createHash('sha256').update(pngBytes).digest('hex');
-  const character = await getCharacter(personaId);
-  if (!character) throw new Error(`applyPng: character not found '${personaId}'`);
-
   const newSkin: Skin = {
     source,
     mojang_username: source === 'username' ? mojangUsername : null,
@@ -135,30 +134,20 @@ export async function applyPng(args: {
   };
 
   // Resolve the username delta. Renderer semantics matrix is documented at the
-  // top of applyPng's docblock. CharacterSchema.parse() inside saveCharacter
+  // top of applyPng's docblock. CharacterSchema.parse() inside patchCharacter
   // re-validates the regex + length cap when we hand it the new value.
-  let nextUsername: string | null = character.username;
-  if (typeof username === 'string') {
-    const trimmed = username.trim();
-    if (trimmed === '') {
-      nextUsername = null; // explicit clear
-    } else {
-      nextUsername = trimmed; // explicit set; regex+length validated downstream
-    }
-  }
-  // null / undefined → leave character.username unchanged
-
   // SINGLE atomic write. Skin descriptor + username
   // land together so the persisted character is never half-applied.
-  await saveCharacter({
-    ...character,
-    skin: newSkin,
-    username: nextUsername,
-    metadata: withSkinPending(character.metadata, skinPending === true),
+  const character = await patchCharacter(personaId, (c) => {
+    // null / undefined → leave character.username unchanged; '' = explicit
+    // clear; anything else = explicit set (validated downstream).
+    const nextUsername = typeof username === 'string' ? username.trim() || null : c.username;
+    return { ...c, skin: newSkin, username: nextUsername, metadata: withSkinPending(c.metadata, skinPending === true) };
   });
+  if (!character) throw new Error(`applyPng: character not found '${personaId}'`);
 
   // Phase 11 — Mirror the updated character + skin bytes to cloud.
-  // saveCharacter already enqueues an upsert; we enqueue a second one here
+  // patchCharacter already enqueues an upsert; we enqueue a second one here
   // EXPLICITLY (it collapses with the first via enqueueUpsert's same-uuid
   // filter) so the cloud-mirror path is obvious at the skin call site.
   // The queue drainer re-reads <userData>/skins/<uuid>.png at drain time per
@@ -175,7 +164,7 @@ export async function applyPng(args: {
     })();
   }
 
-  return { skin: newSkin, username: nextUsername };
+  return { skin: newSkin, username: character.username };
 }
 
 /**
@@ -246,6 +235,15 @@ export async function readSkinPng(args: {
   username: string;
   listCharacters: () => Promise<Character[]>;
 }): Promise<Buffer | null> {
+  const match = await findSkinOwner(args);
+  return match ? await resolveSkinPng(match) : null;
+}
+
+/** The character an in-game name belongs to (readSkinPng's match rule). */
+export async function findSkinOwner(args: {
+  username: string;
+  listCharacters: () => Promise<Character[]>;
+}): Promise<Character | null> {
   const all = await args.listCharacters();
   // Case-insensitive comparison — MC usernames preserve case in display but
   // upstream CSL/preview consumers occasionally lowercase the slug. The skin
@@ -253,7 +251,7 @@ export async function readSkinPng(args: {
   // so this is a pure case-fold compare on the request side; the character
   // side is folded by mcUsernameFromName.
   const wantLower = args.username.toLowerCase();
-  const match =
+  return (
     all.find(
       (c) =>
         (c.username && c.username.toLowerCase() === wantLower) ||
@@ -261,7 +259,7 @@ export async function readSkinPng(args: {
     ) ??
     // Only after every current name missed: a real character named "Sofa"
     // keeps its own skin even while "Sofía" (old name Sofa) exists.
-    all.find((c) => legacyMcUsernameFromName(c.name).toLowerCase() === wantLower);
-  if (match) return await resolveSkinPng(match);
-  return null;
+    all.find((c) => legacyMcUsernameFromName(c.name).toLowerCase() === wantLower) ??
+    null
+  );
 }

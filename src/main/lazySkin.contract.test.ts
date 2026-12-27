@@ -32,6 +32,14 @@ describe('lazy skin contract', () => {
     expect(callers).toEqual([path.join('main', 'skinGeneration.ts')]);
   });
 
+  it('the renderer asks for a skin from two places: a parked Launch press and the profile button', () => {
+    const callers = sourceFiles(path.join(SRC, 'renderer'))
+      .filter((f) => /\.(ensureSkin|generateSkin)\(/.test(readFileSync(f, 'utf8')))
+      .map((f) => path.basename(f))
+      .sort();
+    expect(callers).toEqual(['SkinGenerateButton.tsx', 'summonFlow.ts']);
+  });
+
   it('the cast paints the free skin and marks the character pending', () => {
     const cast = readFileSync(path.join(SRC, 'main', 'uniqueGeneration.ts'), 'utf8');
     expect(cast).not.toMatch(/generate\/skin/);

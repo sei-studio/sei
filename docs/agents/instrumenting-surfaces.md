@@ -87,6 +87,25 @@ closed session itself ends as `bot_session_ended` reason `world_closed` with
 `LAN_NOT_OPEN` ends are unchanged. Tests set `worldWaitMs: 0` for the old
 immediate refusal.
 
+**Minecraft skins made per launch (261227).** `skin_generation`
+(`skinGeneration.ts`), one per run that got as far as trying: `character_id`,
+`trigger` (`launch` / `button`), `outcome` (`SkinGenOutcome`; `generated` = an
+image was made and used), `gen_ms`, `game_client` (the companion was already
+in the world: `waiting` = the game's skin request was held and got the
+result, `gave_up` = it was answered with the painted skin first, `none`).
+A launch that needed no skin sends nothing. `failed` can also mean an image
+was made but could not be used. Skins per launch attempt = `skin_generation`
+with trigger `launch` over Minecraft `character_summoned` + `summon_failed`
+(minus `summon_phase = 'mid_session'`); a Launch press that never found a
+world is in neither, see `world_wait_ended` and the `lan_wait` setup step
+(`setupTelemetry.ts`). Skin there at the first join =
+`character_summoned.skin_at_join` (Minecraft only): `final`, `making`,
+`simple` (painted placeholder, nothing running) or `none`. For a companion's
+first joins count `making` with `game_client: 'waiting'` as "came seconds
+later" and `making` with `gave_up` or a failed outcome as "not this Minecraft
+run". A painted skin whose image could not be used reads `final` later: the
+marker is cleared so it is not sent again.
+
 Two more on a Minecraft `world_wait_ended` (T813, `worldWaitCauseProps` in
 `src/main/launcherSeen.ts`), for the players who never open a world:
 - `launcher_seen`: launchers running at some point of the wait, as ids from
