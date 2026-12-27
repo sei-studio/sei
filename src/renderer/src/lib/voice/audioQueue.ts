@@ -294,6 +294,8 @@ export function createAudioQueue(
   let cutTimer: ReturnType<typeof setTimeout> | null = null;
   /** A clip held at the playhead by its stale check (opts.stale). */
   let holdTimer: ReturnType<typeof setTimeout> | null = null;
+  /** ...and which clip that is. It waits at the head of `pending`. */
+  let heldItem: StreamItem | null = null;
   let currentCleanup: (() => void) | null = null;
   /** The playing clip's completion report, if it asked for one. */
   let currentDone: ((completed: boolean) => void) | null = null;
@@ -669,6 +671,7 @@ export function createAudioQueue(
       current = null;
       currentMeta = null;
       currentInfo = null;
+      heldItem = item;
       onSpeakingChange(false, null);
       holdTimer = setTimeout(() => {
         holdTimer = null;
@@ -949,7 +952,15 @@ export function createAudioQueue(
         return handle;
       }
       pending.push(item);
-      if (!busy) playNext();
+      if (holdTimer !== null && pending[0] !== heldItem) {
+        // 261228 (T852): the clip held at the playhead was just retired above.
+        // Only its timer would have moved the queue on, and only for that
+        // clip, so she stayed silent until something cleared the queue. The
+        // next clip starts now (one with a stale check is asked for itself).
+        clearTimeout(holdTimer);
+        holdTimer = null;
+        playNext();
+      } else if (!busy) playNext();
       else if (item.cutIn) {
         // 261214b (QA7): a line split into parts reserves a slot per part.
         // Look again at the FIRST waiting part: asking about this part
