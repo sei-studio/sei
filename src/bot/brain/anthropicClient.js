@@ -223,6 +223,7 @@ export function createAnthropicClient(config) {
    * @param {object} req
    * @param {{type:'text',text:string,cache_control?:{type:'ephemeral'}}[]} req.systemBlocks  // last block carries cache_control (D-17/D-18)
    * @param {{name:string,description:string,input_schema:object}[]} req.tools
+   * @param {{type:'tool',name:string}} [req.toolChoice]  a tool this call has to use
    * @param {{role:'user'|'assistant',content:string|Array<any>}[]} req.messages — content may be a `ContentBlockParam[]` (text blocks, tool_use, tool_result). The SDK union accepts both `string` and block-array shapes; Loop.buildAnthropicPayload() emits the block-array form.
    * @param {AbortSignal} [req.signal]
    * @param {number} [req.timeoutMs]
@@ -236,7 +237,7 @@ export function createAnthropicClient(config) {
    * @param {{id:string,text:string}} [req.spokenSay] A say() line the caller ALREADY delivered to the player in an earlier attempt of this same turn (the orchestrator's timeout retry). Suppresses `onSay` for this call and collapses every say block in the response down to this one — same tool_use id, same text the player heard — so the caller's early-say bookkeeping still pairs up and the bot never repeats itself. call() sets this for itself on its own rescue retries.
    * @returns {Promise<{toolUses:Array<{id:string,name:string,input:any}>, text:string, usage:object, stopReason:string}>}
    */
-  async function call({ systemBlocks, tools, messages, signal, timeoutMs, maxTokens = 1024, namedUserBlocks, thinking, path, model: modelOverride, onSay, spokenSay, slowLimitMs = Infinity, maxRetries = MAX_RESCUE_RETRIES }) {
+  async function call({ systemBlocks, tools, toolChoice, messages, signal, timeoutMs, maxTokens = 1024, namedUserBlocks, thinking, path, model: modelOverride, onSay, spokenSay, slowLimitMs = Infinity, maxRetries = MAX_RESCUE_RETRIES }) {
     logHaikuQuery({ messages, tools, systemBlocks, namedUserBlocks })
     // Breakpoint budget is 4 (Anthropic hard limit): the system tail carries
     // one and the seed turn two (cuboid grammar + heartbeat). The fourth is
@@ -273,6 +274,7 @@ export function createAnthropicClient(config) {
       tools: _tools,
       messages: _messages,
     }
+    if (toolChoice) req.tool_choice = toolChoice
     if (thinking) req.thinking = thinking
     // 261008: Haiku 5 thinks by default and rejects a fixed thinking budget,
     // sampling params and prefill. This is the one request builder for every

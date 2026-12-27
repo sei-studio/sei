@@ -118,9 +118,24 @@ calls, `hoursHidden` in the game) and rides the note of a line that needs it,
 never beside DANGER. A line with no check gets it too.
 BYE: on a call, a reply that only said goodbye still goes to `hangUpCheck.js`,
 which decides. The same when she called `end_call()` in a draft that was thrown
-away (`keepDraft`). After DANGER nothing ends the call.
+away (`keepDraft`). In both cases the question shows the words she just said,
+and END also needs those to be a goodbye (261227: "I am so sleepy" was read as
+BYE and closed the call over a reply that was still asking about it). After
+DANGER and after UNSURE nothing ends the call (`keepsCallOpen`).
 `HANG_UP_CUE` (promptLibrary.js, '' switches it off) rides every player line on
-a call, with a note, without one and while checks pause, but not beside DANGER.
+a call, with a note, without one and while checks pause, but not beside DANGER
+or UNSURE.
+In the game the note goes after the player's-line block, whose last sentence
+("Answer it with say().", `replyWhileIdle`) keeps her from writing `say("...")`
+as plain text and from promising an action she does not call. So the note ends
+on that sentence again (`loop._lineClose`), or on `DANGER_SAY`, which lets one
+say() hold the question and someone to reach.
+A line she left without say(), an action or end_loop gets the existing nudge
+once and then one last call with `toolChoice: say` (`lastRetryFor`); a DANGER
+line gets that on the nudge. Her text is never read for it. A provider that
+answers 400 to the forced tool is asked again without it; DeepSeek and Ollama
+are not sent it.
+The hello prompt of a new call (`ownPrompt`) is not checked and gets no cue.
 One line gets one check, one hang-up question and one take-back: a goodbye the
 hang-up check refuses is taken back in the next hop, which asks nothing again.
 In the game `_takeBackOwed` keeps the loop alive for that hop, since say() and

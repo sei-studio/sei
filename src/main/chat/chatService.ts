@@ -54,7 +54,7 @@ import { normalizeNextStep, nextStepMemoryLine, normalizePlayerLine, parsePlanGa
 import { HANG_UP_CUE, callGreetingNote, voiceIdleNote } from '../../bot/brain/promptLibrary.js';
 import { goodbyeStands, noteCompanionGoodbye, noteHangUpDeclined, noteHangUpUnanswered, notePlayerStillOnCall, type NextStepHookResult } from '../sessionGoodbye';
 import { CALL_LEFT_OPEN_NOTE, HANG_UP_CONTEXT_LINES, HANG_UP_TIMEOUT_APP_MS, callStaysOpenNote, checkHangUp, type HangUpVerdict } from '../../bot/brain/hangUpCheck.js';
-import { CONCERN_CONTEXT_LINES, concernCheckPaused, concernNote, concernQuestion, hangUpMissed, readConcern, replyWithConcernCheck, type ConcernReading } from '../../bot/brain/concernCheck.js';
+import { CONCERN_CONTEXT_LINES, concernCheckPaused, concernNote, concernQuestion, keepsCallOpen, readConcern, replyWithConcernCheck, type ConcernReading } from '../../bot/brain/concernCheck.js';
 import { isNoteLeak, stripThoughtTags } from './noteLeak';
 import { isCallActive } from '../voice/callState';
 import { splitReplyParts, type ReplyPart } from './replyParts';
@@ -507,9 +507,10 @@ async function honorRememberCalls(characterId: string, content: Anthropic.Messag
 /**
  * 261226 (T812): what this turn's end_call() does. The companion does not
  * decide that alone; see hangUpCheck.js. Reads the thread up to the player's
- * line this turn answers, so her own goodbye is not evidence.
+ * line this turn answers, so her own goodbye is not evidence. `reply`: she did
+ * not hang up, and the question is also whether these words of hers were a goodbye.
  */
-async function hangUpVerdict(characterId: string, playerLineId: string, llm: LlmProvider, signal: AbortSignal): Promise<HangUpVerdict> {
+async function hangUpVerdict(characterId: string, playerLineId: string, llm: LlmProvider, signal: AbortSignal, reply = ''): Promise<HangUpVerdict> {
   const rows = await chatStore.readRecent(characterId, HANG_UP_CONTEXT_LINES * 4);
   const at = rows.findIndex((m) => m.id === playerLineId);
   const lines = rows
@@ -518,6 +519,7 @@ async function hangUpVerdict(characterId: string, playerLineId: string, llm: Llm
     .map((m) => ({ who: m.role === 'user' ? ('player' as const) : ('companion' as const), text: m.text }));
   return checkHangUp({
     lines,
+    reply,
     signal,
     timeoutMs: HANG_UP_TIMEOUT_APP_MS,
     ask: async ({ system, question, maxTokens, signal: own }) =>
@@ -1568,9 +1570,9 @@ async function sendChatMessageImpl(
         });
         appendUncachedTail(messages, checked.note);
         res = checked.result;
-        // She is never let off the call while the player may be in danger.
-        if (checked.reading?.concern === 'DANGER') hangUp = 'stay';
-        else if (args.voiceCall === true) missedHangUp = { leaving: hangUpMissed(checked.reading, false), draft: checked.dropped };
+        // The call never ends on a line that may be about danger.
+        if (keepsCallOpen(checked.reading)) hangUp = 'stay';
+        else if (args.voiceCall === true) missedHangUp = { leaving: checked.reading?.leaving === true, draft: checked.dropped };
       } else {
         appendUncachedTail(messages, concernNote(null, extra));
         res = await callReply(messages, ctrl.signal, onTextDelta);
@@ -1889,12 +1891,14 @@ async function sendChatMessageImpl(
     }
 
     // 261226 (T812): a goodbye is not lost because she only said it, or because
-    // the draft she hung up in was thrown away. The same question decides.
-    if (missedHangUp && hangUp === null && !launchCalled && (isStreaming ? streamedReplies.length > 0 : Boolean(replyText.trim()))) {
+    // the draft she hung up in was thrown away. The same question decides,
+    // reading what she said now as well.
+    const saidNow = isStreaming ? streamedReplies.map((r) => r.text).join(' ') : replyText;
+    if (missedHangUp && hangUp === null && !launchCalled && saidNow.trim()) {
       const { leaving, draft } = missedHangUp;
       const drafted = (await draft)?.toolUses.find((t) => t.name === 'end_call');
       if (leaving || drafted) {
-        hangUp = await hangUpVerdict(args.characterId, userMsg.id, llm, ctrl.signal);
+        hangUp = await hangUpVerdict(args.characterId, userMsg.id, llm, ctrl.signal, saidNow);
         if (hangUp === 'end' && !ctrl.signal.aborted) {
           endCallRequested = true;
           noteCompanionGoodbye(args.characterId, 'call', await honorNextStep(args.characterId, drafted?.input));

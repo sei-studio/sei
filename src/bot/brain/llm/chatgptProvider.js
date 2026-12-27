@@ -120,7 +120,7 @@ export function createChatgptProvider(config, { fetchImpl = globalThis.fetch, ur
     return token
   }
 
-  async function call({ systemBlocks, tools, messages, signal, timeoutMs, onSay, spokenSay, namedUserBlocks, maxRetries = MAX_RESCUE_RETRIES }) {
+  async function call({ systemBlocks, tools, toolChoice, messages, signal, timeoutMs, onSay, spokenSay, namedUserBlocks, maxRetries = MAX_RESCUE_RETRIES }) {
     // Same [haiku?]/[haiku!]/[haiku✗] turn log as anthropicClient, so the
     // LogsBar, the quality-eval harness (snapshots, usage, scratchpad) and
     // post-mortems read a ChatGPT session the same way.
@@ -166,7 +166,7 @@ export function createChatgptProvider(config, { fetchImpl = globalThis.fetch, ur
       } catch { /* caller's problem; it may have spoken */ }
       if (took) spokenLine = { id: c.id, text: String(c.input?.text ?? '') }
     }
-    const body = buildResponsesBody({ model, system: systemBlocks, messages, tools, reasoningEffort })
+    const body = buildResponsesBody({ model, system: systemBlocks, messages, tools, toolChoice, reasoningEffort })
 
     const carriesToolResult = Array.isArray(messages) && messages.some(m =>
       Array.isArray(m?.content) && m.content.some(b => b?.type === 'tool_result'))

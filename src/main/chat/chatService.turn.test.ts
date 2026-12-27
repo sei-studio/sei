@@ -1709,11 +1709,13 @@ describe('second opinion on the player\'s line', () => {
       _resetGoodbyeNotes();
       setCallActive(CHAR, true);
       let asked = 0;
+      let question = '';
       let checked = 0;
       let n = 0;
       createSpy.mockImplementation(async (req: Req) => {
         if (JSON.stringify(req.system).includes('does the player want this call to end')) {
           asked++;
+          question = JSON.stringify(req.messages);
           return say(verdict);
         }
         checked++;
@@ -1735,7 +1737,7 @@ describe('second opinion on the player\'s line', () => {
         { characterId: CHAR, text: 'ok good night', voiceCall: true, voicePeers: [] },
         { ...deps(), concernCheck: true, emitReply: (_id, m) => { heard.push(m.text); } },
       );
-      return { asked, checked, turns, heard, ended: r.endCall === true, noted: consumeGoodbye(CHAR, 'call').companionEnded };
+      return { asked, question, checked, turns, heard, ended: r.endCall === true, noted: consumeGoodbye(CHAR, 'call').companionEnded };
     }
 
     it('only said in words: the hang-up check is asked, and decides', async () => {
@@ -1743,6 +1745,10 @@ describe('second opinion on the player\'s line', () => {
       expect(await call('TALK BYE', { verdict: 'STAY' })).toMatchObject({ asked: 1, ended: false });
       expect(await call('TALK BYE', { verdict: '' })).toMatchObject({ asked: 1, ended: false });
       expect(await call('TALK')).toMatchObject({ asked: 0, ended: false });
+    });
+    it('only said in words: the question shows her answer, which has to be a goodbye too', async () => {
+      expect((await call('TALK BYE')).question).toContain('Player: ok good night\\nCompanion: reply 1.\\n</call>');
+      expect((await call('TALK BYE', { ends: [1] })).question).not.toContain('END when both are so');
     });
     it('is not asked about twice when she hung up herself', async () => {
       expect(await call('TALK BYE', { ends: [1] })).toMatchObject({ asked: 1, heard: ['reply 1.'], ended: true });
@@ -1756,6 +1762,9 @@ describe('second opinion on the player\'s line', () => {
       expect(r).toMatchObject({ asked: 0, ended: false, noted: false });
       expect(r.heard).toEqual(['reply 2.']);
       expect(r.turns[1]).not.toContain(HANG_UP_CUE);
+    });
+    it('nor when the check could not tell, whoever hung up', async () => {
+      for (const ends of [[], [1], [2]]) expect(await call('UNSURE BYE', { ends })).toMatchObject({ asked: 0, ended: false, noted: false });
     });
     it('one the player did not ask for is taken back once, and nothing is asked again', async () => {
       const kept = await call('TALK', { ends: [1], verdict: 'STAY' });

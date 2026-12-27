@@ -48,6 +48,14 @@ describe('anthropicClient.call on Haiku 5', () => {
     expect(createMock.mock.calls[0][0].thinking).toEqual({ type: 'disabled' })
   })
 
+  it('passes on a tool this call has to use, and none otherwise', async () => {
+    const c = createAnthropicClient(config('claude-haiku-5-5'))
+    await c.call({ ...base, toolChoice: { type: 'tool', name: 'say' } })
+    await c.call(base)
+    expect(createMock.mock.calls[0][0]).toMatchObject({ tool_choice: { type: 'tool', name: 'say' }, thinking: { type: 'disabled' } })
+    expect(createMock.mock.calls[1][0]).not.toHaveProperty('tool_choice')
+  })
+
   it('applies to the voice streaming path too', async () => {
     createMock.mockResolvedValue(streamOf([
       { type: 'message_start', message: { usage: { input_tokens: 1 } } },

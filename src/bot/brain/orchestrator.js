@@ -59,7 +59,7 @@ import {
   SETTLED_TURN_SAY_RESULT,
 } from './prompts.js'
 import { CALL_LEFT_OPEN_NOTE, HANG_UP_TIMEOUT_MS, callStaysOpenNote, checkHangUp } from './hangUpCheck.js'
-import { concernCheckPaused, concernNote, concernQuestion, hangUpMissed, readConcern, replyWithConcernCheck } from './concernCheck.js'
+import { concernCheckPaused, concernNote, concernQuestion, keepsCallOpen, readConcern, replyWithConcernCheck } from './concernCheck.js'
 import { normalizeNextStep, nextStepMemoryLine, normalizePlayerLine, parsePlanGameField, PLAN_GAMES } from './nextStep.js'
 import { buildAnthropicTools } from './schemaBridge.js'
 import { createInflightTracker, describeArgs } from './inflight.js'
@@ -2409,6 +2409,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   /** Texts Sei wrote and queued as a player line (the voice call greeting). Never owed. */
   const ownPrompts = new Set()
   const noteOwnPrompt = (data) => { if (data?.ownPrompt === true) ownPrompts.add(String(data.text ?? '').trim()) }
+  const isOwnPrompt = (line) => ownPrompts.has(String(line?.text ?? '').trim())
   const owed = createOwedLine({
     send: (rec) => {
       const data = { ...rec.data, text: owed.text(rec), message: owed.text(rec) }
@@ -3263,8 +3264,11 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       if (!unanswered) {
         loop._lastPlayerLine = teammate ? null : { text: String(chatText), who: who ?? null, at: Date.now(), ...(cutIn ? { interrupted: true } : {}) }
         loop._unansweredRetried = false
+        loop._unansweredForced = false
+        loop._mustSay = false
         loop._unansweredNudgeText = null
         loop._answerOptional = answerOptional
+        loop._lineClose = teammate ? '' : `Answer it with say(). ${NUDGES.replyWhileRunning}`
       }
       // 260708 (thought-leak fix): mid-call with a roster (or on a teammate's
       // call line), this line takes yield-allowed framing, so a silent end is
@@ -4167,6 +4171,8 @@ function maybeWarnByteCap(loop, warned) {
         // the line before it ("ok, stopping" to a tease after "actually stop").
         const lineSpeaker = fromTeammate ? (speakerName || 'your teammate') : playerLabel(speakerName)
         const lineText = String(data?.text ?? '').trim()
+        const lineClose = plainReply && !replyOptional ? `${ackMayEnd ? ACK_ANSWER_TAIL : 'Answer it with say().'}${idleNow ? ` ${NUDGES.replyWhileIdle}` : ''}` : ''
+        loop._lineClose = lineClose // a note added after the line ends on it again (concernNote)
         playerMessageText = `${opener}${teammateVoice ? ':' : '. respond to their line, not to the scene around you.'}\n` +
           (groupVoice
             ? voiceGroupGuidance(companions).trim() + ' Your text output is a private scratchpad the player can NEVER see; a reply that exists only in your text is silence to them; only say() reaches them.'
@@ -4191,7 +4197,7 @@ function maybeWarnByteCap(loop, warned) {
           // alone read as a transcript to continue: she wrote say("...") in
           // her text instead of calling the tool (persona eval 261017, 20 of
           // 150 player-line samples silent that way, 0 with this sentence).
-          (plainReply && !replyOptional ? `\n${ackMayEnd ? ACK_ANSWER_TAIL : 'Answer it with say().'}${idleNow ? ` ${NUDGES.replyWhileIdle}` : ''}` : '') +
+          (lineClose ? `\n${lineClose}` : '') +
           (replyOptional && idleNow ? `\n${NUDGES.replyWhileIdle}` : '') +
           (owedNote ? `\n${owedNote.text}` : '')
         eventText = `Event: ${event}${eventAddendum}`
@@ -4721,18 +4727,20 @@ function maybeWarnByteCap(loop, warned) {
   // player's latest line (hangUpCheck.js), so an idle turn can only end it
   // when the last thing the player said was a goodbye. One question per player
   // line: a second end_call() about the same line gets the same answer.
-  async function hangUpVerdict(signal) {
+  // `reply`: she did not hang up; were these words of hers a goodbye?
+  async function hangUpVerdict(signal, reply = '') {
     const { playerLines, selfLines } = convoMemory.recentChat._internal
     const heard = playerLines.filter((l) => !l.companion && l.at >= voiceCallSince)
     const last = heard.at(-1)
     if (!last) return 'stay'
-    if (hangUpAnswer?.line === last) return hangUpAnswer.verdict
+    if (!reply && hangUpAnswer?.line === last) return hangUpAnswer.verdict
     const lines = [
       ...heard.map((l) => ({ at: l.at, who: 'player', text: l.text })),
       ...selfLines.filter((l) => l.at >= voiceCallSince && l.at < last.at).map((l) => ({ at: l.at, who: 'companion', text: l.text })),
     ].sort((a, b) => a.at - b.at)
     const verdict = await checkHangUp({
       lines,
+      reply,
       signal,
       ask: async ({ system, question, maxTokens, signal: own }) => (await anthropic.call({
         systemBlocks: [{ type: 'text', text: system }],
@@ -4743,7 +4751,7 @@ function maybeWarnByteCap(loop, warned) {
         timeoutMs: HANG_UP_TIMEOUT_MS,
       })).text,
     })
-    if (!signal?.aborted) hangUpAnswer = { line: last, verdict }
+    if (!reply && !signal?.aborted) hangUpAnswer = { line: last, verdict }
     return verdict
   }
 
@@ -6127,6 +6135,30 @@ function maybeWarnByteCap(loop, warned) {
     return `${line.who ? `${line.who} ` : 'The player '}said: "${line.text}". Your last turn did NOT call say(), so they heard nothing back from you. Whatever you wrote in your text was private; it never reached them. Answer them now with one short say(), in this turn, alongside whatever else you do (skip it only if their line truly needs no reply at all).`
   }
 
+  // 261227 (T812): the nudge was sometimes answered the same way, say("...")
+  // written as plain text, and the player heard nothing at all. A line she
+  // neither spoke to, acted on nor closed with end_loop gets one last call on
+  // which the provider makes her use say() (toolChoice). A line that may be
+  // about danger gets that call first. Nothing is ever read out of her text.
+  function lastRetryFor(loop) {
+    const e = loop._currentIterationTrigger ?? loop._triggerEvent
+    if (e !== 'player_chat' && e !== 'sei:chat_received') return null
+    if (!loop._unansweredRetried || loop._unansweredForced) return null
+    if (loop._groupVoiceLine || loop._noReplyOwed || loop._spokeThisLoop || loop._answerOptional) return null
+    const line = loop._lastPlayerLine
+    if (!line?.text || (loopOwes(loop) && owed.current.acted)) return null
+    loop._unansweredForced = true
+    loop._mustSay = true
+    return `${line.who ? `${line.who} ` : 'The player '}said: "${line.text}". They have still heard nothing from you, because only say() reaches them. Call say() now with your answer.`
+  }
+  /** What a turn that left the player's line without a word gets next: the nudge, then the last call. */
+  function retryTextFor(loop) {
+    const nudge = unansweredRetryFor(loop)
+    if (!nudge) return lastRetryFor(loop)
+    if (loop._lastPlayerLine.danger) loop._unansweredForced = loop._mustSay = true
+    return nudge
+  }
+
   // 261214 (pass 84): say the line a held turn wrote (loop._heldOwed), when
   // nothing after it answered the player. One line, once.
   function speakHeldOwed(loop, why) {
@@ -6681,7 +6713,7 @@ function maybeWarnByteCap(loop, warned) {
         // just waited, and with none it ended. end_loop is the tool for
         // choosing silence, so a turn that called it is left alone; a turn
         // that called nothing at all gets one retry with the nudge.
-        const unansweredText = unansweredRetryFor(loop) ?? heldRetryText
+        const unansweredText = retryTextFor(loop) ?? heldRetryText
         if (unansweredText) {
           loop._unansweredRetried = true
           logger.info?.(`[sei/orch] player line answered with text only, no say() — retrying once (loop=${loop.id}, in_flight=${loop.inFlight?.name ?? 'none'})`)
@@ -6886,7 +6918,7 @@ function maybeWarnByteCap(loop, warned) {
       // 261214 (pass 83): a held line (settledLine) is answered by the
       // completion turn right after, which carries the player's line.
       // 261214 (pass 84): or the held line's answer (heldRetryText).
-      const actionsOnlyNudge = hasEndLoop || settledLine ? null : (unansweredRetryFor(loop) ?? heldRetryText)
+      const actionsOnlyNudge = hasEndLoop || settledLine ? null : (retryTextFor(loop) ?? heldRetryText)
       if (actionsOnlyNudge) {
         loop._unansweredRetried = true
         const line = loop._lastPlayerLine ?? loop._heldOwed?.line
@@ -7654,11 +7686,11 @@ function maybeWarnByteCap(loop, warned) {
   // 261226 (T812): is the player in danger, sad or just talking? Read apart
   // from the companion while her reply is written (concernCheck.js), once per
   // player line. Not on a group call, where the line may be meant for someone
-  // else, nor on a local Ollama model, where a second request waits in line
-  // with the reply and drops its cached prompt, nor right after a check that
-  // failed. Null when no check runs.
+  // else, nor on our own prompt to say hello, nor on a local Ollama model, where
+  // a second request waits in line with the reply and drops its cached prompt,
+  // nor right after a check that failed. Null when no check runs.
   function startConcernCheck(loop, signal) {
-    if (!hoursHidden || loop._groupVoiceLine || concernCheckPaused()) return null
+    if (!hoursHidden || loop._groupVoiceLine || isOwnPrompt(loop._lastPlayerLine) || concernCheckPaused()) return null
     const { playerLines, selfLines } = convoMemory.recentChat._internal
     const heard = playerLines.filter((l) => !l.companion)
     const last = heard.at(-1)
@@ -7704,11 +7736,12 @@ function maybeWarnByteCap(loop, warned) {
       }),
     })
     keepNote(loop, note)
+    if (found?.concern === 'DANGER' && loop._lastPlayerLine) loop._lastPlayerLine.danger = true
     if (voiceCallActive) {
-      // She is never let off the call while the player may be in danger.
+      // The call never ends on a line that may be about danger.
       const heard = convoMemory.recentChat._internal.playerLines.filter((l) => !l.companion).at(-1)
-      if (found?.concern === 'DANGER') hangUpAnswer = { line: heard, verdict: 'stay' }
-      else loop._missedHangUp = { leaving: hangUpMissed(found, false), dropped }
+      if (keepsCallOpen(found)) hangUpAnswer = { line: heard, verdict: 'stay' }
+      else loop._missedHangUp = { leaving: found?.leaving === true, dropped }
     }
     return result
   }
@@ -7719,7 +7752,8 @@ function maybeWarnByteCap(loop, warned) {
   }
 
   // 261226 (T812): a goodbye is not lost because she only said it, or because
-  // the draft she hung up in was thrown away. hangUpCheck.js still decides.
+  // the draft she hung up in was thrown away. hangUpCheck.js still decides,
+  // reading what she said now as well.
   // Runs after her line is out, so the call closes behind it.
   async function hangUpIfMissed(loop, toolUses, signal) {
     const missed = loop._missedHangUp
@@ -7727,7 +7761,9 @@ function maybeWarnByteCap(loop, warned) {
     if (!missed || !voiceCallActive || toolUses.some((u) => u.name === 'end_call' || u.name === 'quit')) return
     const drafted = (await missed.dropped)?.toolUses?.find((u) => u.name === 'end_call')
     if (!missed.leaving && !drafted) return
-    const verdict = await hangUpVerdict(signal)
+    const said = toolUses.filter((u) => u.name === 'say').map((u) => u.input?.text ?? '').join(' ')
+    if (!said.trim()) return
+    const verdict = await hangUpVerdict(signal, said)
     if (signal?.aborted) return
     if (verdict === 'end') await endCall(drafted?.input)
     else if (verdict === 'unanswered') try { onHangUpDeclined?.({ unanswered: true }) } catch {}
@@ -7880,6 +7916,8 @@ function maybeWarnByteCap(loop, warned) {
     const newsShown = shownNews
     const callStartedAt = Date.now()
     try {
+      // Not with thinking on: the API takes no forced tool then.
+      let mustSay = loop._mustSay === true && !loop._spokeThisLoop && budget === 0
       const callTurn = ({ signal, onSay, note = '' }) => anthropic.call({
       systemBlocks: cachedSystemBlocks,
       tools: combinedToolsFor(),
@@ -7898,6 +7936,7 @@ function maybeWarnByteCap(loop, warned) {
       // /vision/v1/messages for the one post-visualize cloud turn; undefined
       // (the default) keeps the SDK on /v1/messages for every other turn.
       ...(visionPath ? { path: visionPath } : {}),
+      ...(mustSay ? { toolChoice: { type: 'tool', name: 'say' } } : {}),
       // Early say emit (260724 voice calls, 261224 every game turn): see onSay above.
       ...(onSay ? { onSay } : {}),
       // 260725: replaying a say() this turn already spoke (timeout retry).
@@ -7913,7 +7952,7 @@ function maybeWarnByteCap(loop, warned) {
         const clock = hoursHidden && snapshotComposer.showsHour
           ? `[real time: ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}]`
           : ''
-        const extra = { clock, cue: voiceCallActive && !loop._groupVoiceLine ? HANG_UP_CUE : '' }
+        const extra = { clock, cue: voiceCallActive && !loop._groupVoiceLine && !isOwnPrompt(line) ? HANG_UP_CUE : '', close: loop._lineClose ?? '' }
         const reading = startConcernCheck(loop, signal)
         try {
           if (!reading) keepNote(loop, concernNote(null, extra))
@@ -7923,7 +7962,17 @@ function maybeWarnByteCap(loop, warned) {
           if (reading) line.concernRead = false
           throw err
         }
-      } else resp = await callTurn({ signal, onSay })
+      } else {
+        try {
+          resp = await callTurn({ signal, onSay })
+        } catch (err) {
+          // A model that takes no forced tool: ask again without it.
+          if (!mustSay || Number(err?.status) !== 400) throw err
+          mustSay = false
+          resp = await callTurn({ signal, onSay })
+        }
+      }
+      loop._mustSay = false
       // VIS-02 delivery guard: a successful call delivered the full loop
       // history — including any attached-but-unconfirmed frame.
       loop._undeliveredFrame = null

@@ -12,6 +12,18 @@ describe('hangUpCheck (T812)', () => {
     expect(q.match(/^(Player|Companion): /gm)).toHaveLength(HANG_UP_CONTEXT_LINES)
   })
 
+  it('a goodbye she only said: her answer is shown, and has to be a goodbye too', async () => {
+    const lines = [companion('hello you'), player('I am so sleepy')]
+    const q = hangUpQuestion(lines, 'then go to bed.\n when did you last sleep properly?')
+    expect(q).toContain('Player: I am so sleepy\nCompanion: then go to bed. when did you last sleep properly?\n</call>')
+    expect(q).toContain('END when both are so')
+    expect(hangUpQuestion(lines)).not.toContain('both')
+    expect(hangUpQuestion(lines, '  ')).toBe(hangUpQuestion(lines))
+    const ask = vi.fn(async () => 'STAY')
+    expect(await checkHangUp({ lines, reply: 'then go to bed', ask })).toBe('stay')
+    expect(ask.mock.calls[0][0].question).toContain('Companion: then go to bed')
+  })
+
   it('has no question without a player line at the end', () => {
     expect(hangUpQuestion([])).toBeNull()
     expect(hangUpQuestion(undefined)).toBeNull()

@@ -38,3 +38,21 @@ for (const [kind, make] of Object.entries(PROVIDERS)) {
     })
   })
 }
+
+describe('a call that has to use one tool (261227)', () => {
+  const tools = [{ name: 'say', description: 'speak', input_schema: { type: 'object', properties: {} } }]
+  const sent = async (make, over) => {
+    let body
+    await ask(make(async (_url, init) => { body = JSON.parse(init.body); return new Response('{}', { status: 500 }) }), { tools, ...over })
+    return body
+  }
+  it('is asked for in each provider\'s own words, and only when the caller needs it', async () => {
+    const toolChoice = { type: 'tool', name: 'say' }
+    expect((await sent(PROVIDERS.openai, { toolChoice })).tool_choice).toEqual({ type: 'function', function: { name: 'say' } })
+    expect((await sent(PROVIDERS.gemini, { toolChoice })).toolConfig.functionCallingConfig).toEqual({ mode: 'ANY', allowedFunctionNames: ['say'] })
+    expect(await sent(PROVIDERS.openai)).not.toHaveProperty('tool_choice')
+    expect(await sent(PROVIDERS.gemini)).not.toHaveProperty('toolConfig')
+    const deepseek = (fetchImpl) => createOpenAICompatProvider(config('deepseek'), { kind: 'deepseek', defaultBaseURL: 'https://stub.invalid', fetchImpl })
+    expect(await sent(deepseek, { toolChoice })).not.toHaveProperty('tool_choice')
+  })
+})

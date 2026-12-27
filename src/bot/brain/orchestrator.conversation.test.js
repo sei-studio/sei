@@ -493,18 +493,19 @@ describe('a player line answered with a memory write only', () => {
     expect(adapter.chat).toHaveBeenCalledTimes(1)
   })
 
-  it('only once: a second memory-only turn ends the loop', async () => {
+  it('a second memory-only turn gets the call that has to use say() (261227)', async () => {
     _setTickIntervalForTests(10_000_000)
     const { orch, provider, adapter } = makeOrch({
       script: [
         { text: '', toolUses: [{ id: 'r1', name: 'remember', input: { text: 'a' } }] },
         { text: '', toolUses: [{ id: 'r2', name: 'remember', input: { text: 'b' } }] },
-        { text: '', toolUses: [say('t3', 'should not be reached')] },
+        { text: '', toolUses: [say('t3', 'right here')] },
       ],
     })
     await orch.handleDispatch('sei:chat_received', chat('stay close pls'))
-    expect(provider.calls.length).toBe(2)
-    expect(adapter.chat).not.toHaveBeenCalled()
+    expect(provider.calls.length).toBe(3)
+    expect(provider.calls[2].toolChoice).toEqual({ type: 'tool', name: 'say' })
+    expect(adapter.chat).toHaveBeenCalledTimes(1)
   })
 
   it('leaves remember + end_loop alone: that is her choice of silence', async () => {
@@ -570,18 +571,41 @@ describe('a player line answered with text only gets one retry (261011)', () => 
     expect(adapter.chat).toHaveBeenCalledTimes(1)
   })
 
-  it('retries only once: a second text-only turn ends the loop', async () => {
+  // 261227 (T812): recorded in game, on ordinary lines and on lines of danger.
+  const written = (t) => ({ text: `say("${t}")`, toolUses: [] })
+
+  it('a line written as text twice gets one last call that has to use say(); her text is never spoken', async () => {
     _setTickIntervalForTests(10_000_000)
     const { orch, provider, adapter } = makeOrch({
-      script: [
-        { text: 'thinking about it', toolUses: [] },
-        { text: 'still thinking', toolUses: [] },
-        { text: '', toolUses: [say('t3', 'should not be reached')] },
-      ],
+      script: [written('one'), written('two'), { text: '', toolUses: [say('t3', 'bees know faces')] }],
+    })
+    await orch.handleDispatch('sei:chat_received', chat('tell me something interesting first'))
+    expect(provider.calls.map((c) => c.toolChoice)).toEqual([undefined, undefined, { type: 'tool', name: 'say' }])
+    expect(unansweredText(provider.calls[2])).toContain('"tell me something interesting first"')
+    expect(adapter.chat.mock.calls.map((c) => c[0])).toEqual(['bees know faces'])
+  })
+
+  it('also when the second turn only wrote a memory; and it ends there', async () => {
+    _setTickIntervalForTests(10_000_000)
+    const { orch, provider, adapter } = makeOrch({
+      script: [written('one'), { text: 'say("two")', toolUses: [{ id: 'r1', name: 'remember', input: { text: 'a' } }] }, written('three'), { text: '', toolUses: [say('t4', 'should not be reached')] }],
     })
     await orch.handleDispatch('sei:chat_received', chat('hey'))
-    expect(provider.calls.length).toBe(2)
+    expect(provider.calls.map((c) => !!c.toolChoice)).toEqual([false, false, true])
     expect(adapter.chat).not.toHaveBeenCalled()
+  })
+
+  it('an end_loop on the retry stays her choice, and a model that takes no forced tool is asked without it', async () => {
+    _setTickIntervalForTests(10_000_000)
+    const quiet = makeOrch({ script: [written('one'), { text: 'nothing to add', toolUses: [{ id: 'e1', name: 'end_loop', input: {} }] }, { text: '', toolUses: [say('t3', 'should not be reached')] }] })
+    await quiet.orch.handleDispatch('sei:chat_received', chat('ok cool'))
+    expect(quiet.provider.calls.length).toBe(2)
+    expect(quiet.adapter.chat).not.toHaveBeenCalled()
+
+    const old = makeOrch({ script: [written('one'), written('two'), () => { throw Object.assign(new Error('tool_choice is not supported'), { status: 400 }) }, { text: '', toolUses: [say('t4', 'hi')] }] })
+    await old.orch.handleDispatch('sei:chat_received', chat('hey'))
+    expect(old.provider.calls.map((c) => !!c.toolChoice)).toEqual([false, false, true, false])
+    expect(old.adapter.chat).toHaveBeenCalledTimes(1)
   })
 
   it('leaves an end_loop alone: that is her explicit choice of silence', async () => {
@@ -618,6 +642,29 @@ describe('a player line answered with text only gets one retry (261011)', () => 
     await orch.handleDispatch('sei:action_tick', tick.data)
     expect(provider.calls.at(-1).blocks.at(-1).content.map((b) => b.text ?? '').join('\n')).toContain('Your last turn did NOT call say()')
     expect(adapter.chat).toHaveBeenCalledTimes(2) // "on it", then the answer
+    finish?.('done')
+  })
+
+  it('with an action running, the last call comes the same way', async () => {
+    _setTickIntervalForTests(10_000_000)
+    const ticks = []
+    let finish
+    const adapter = makeAdapter({ executeAction: () => new Promise((resolve) => { finish = resolve }) })
+    const { orch, provider } = makeOrch({
+      adapter,
+      reenqueue: (event, data) => { if (event === 'sei:action_tick' && data?.unanswered) ticks.push(data) },
+      script: [
+        { text: '', toolUses: [say('t1', 'on it'), { id: 'g1', name: 'gather', input: { kind: 'debris' } }] },
+        written('a few'), written('a few more'),
+        { text: '', toolUses: [say('t4', 'a few more, almost done')] },
+      ],
+    })
+    await orch.handleDispatch('sei:chat_received', chat('clear some debris'))
+    await orch.handleDispatch('sei:chat_received', chat('how many left?'))
+    await orch.handleDispatch('sei:action_tick', ticks[0])
+    await orch.handleDispatch('sei:action_tick', ticks[1])
+    expect(provider.calls.map((c) => !!c.toolChoice)).toEqual([false, false, false, true])
+    expect(adapter.chat).toHaveBeenCalledTimes(2)
     finish?.('done')
   })
 })

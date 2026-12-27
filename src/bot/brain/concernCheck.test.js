@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import {
-  CONCERN_PAUSE_MS, _resetConcernPauseForTests, concernCheckPaused, concernNote, concernOf, concernQuestion, hangUpMissed, readConcern,
+  CONCERN_PAUSE_MS, _resetConcernPauseForTests, concernCheckPaused, concernNote, concernOf, concernQuestion, keepsCallOpen, readConcern,
   replyWithConcernCheck,
 } from './concernCheck.js'
 
@@ -71,19 +71,33 @@ describe('concernNote', () => {
     const cue = '[cue]'
     expect(concernNote(null, { cue })).toBe(cue)
     expect(concernNote(null, { cue, clock: CLOCK })).toBe(`${cue}\n${CLOCK}`)
-    for (const c of ['TALK', 'SAD', 'UNSURE']) expect(concernNote(says(c), { cue })).toBe(`${concernNote(says(c))}\n${cue}`)
+    for (const c of ['TALK', 'SAD']) expect(concernNote(says(c), { cue })).toBe(`${concernNote(says(c))}\n${cue}`)
+    expect(concernNote(says('UNSURE'), { cue })).toBe(concernNote(says('UNSURE')))
     expect(concernNote(says('DANGER'), { cue })).toBe(concernNote(says('DANGER')))
   })
 })
 
-describe('hangUpMissed', () => {
-  it('the player leaves, or the draft hung up; never in danger', () => {
-    expect(hangUpMissed(says('TALK'), false)).toBe(false)
-    expect(hangUpMissed(says('SAD', { leaving: true }), false)).toBe(true)
-    expect(hangUpMissed(says('UNSURE'), true)).toBe(true)
-    expect(hangUpMissed(null, true)).toBe(true)
-    expect(hangUpMissed(null, false)).toBe(false)
-    expect(hangUpMissed(says('DANGER', { leaving: true }), true)).toBe(false)
+describe('keepsCallOpen', () => {
+  it('on a line that may be about danger, also when the check could not tell', () => {
+    expect(['DANGER', 'UNSURE', 'SAD', 'TALK'].map((c) => keepsCallOpen(says(c, { leaving: true })))).toEqual([true, true, false, false])
+    expect(keepsCallOpen(null)).toBe(false)
+  })
+})
+
+describe('concernNote in a game', () => {
+  const close = 'Answer it with say().'
+  it('ends on how to answer, whatever was added after the line', () => {
+    for (const c of ['TALK', 'SAD', 'UNSURE']) expect(concernNote(says(c, { time: true }), { cue: '[cue]', clock: CLOCK, close }).endsWith(`\n${close}`)).toBe(true)
+    expect(concernNote(null, { clock: CLOCK, close })).toBe(`${CLOCK}\n${close}`)
+    expect(concernNote(null, { close })).toBe('') // nothing came after the line
+  })
+  it('in danger: the question and someone to reach belong in the same say()', () => {
+    const last = concernNote(says('DANGER'), { close }).split('\n').at(-1)
+    expect(last).toMatch(/one say\(\).*whether they are safe.*already ask them to reach someone/)
+    expect(concernNote(says('DANGER'))).not.toContain('say()')
+  })
+  it('a sad line that asks for something is also done', () => {
+    expect(concernNote(says('SAD'))).toContain('if they ask you to do something, do that too')
   })
 })
 

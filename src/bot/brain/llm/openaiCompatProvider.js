@@ -87,7 +87,7 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
   if (!baseURL) throw new Error(`openai-compat provider '${kind}': baseURL missing`)
   if (!apiKey)  throw new Error(`openai-compat provider '${kind}': api_key missing in llm.providers.${kind}.api_key`)
 
-  async function call({ systemBlocks, tools, messages, signal, timeoutMs, maxTokens = 1024 }) {
+  async function call({ systemBlocks, tools, toolChoice, messages, signal, timeoutMs, maxTokens = 1024 }) {
     const systemText = flattenSystemBlocks(systemBlocks)
     const body = {
       model,
@@ -103,9 +103,10 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
     }
     const t = anthropicToolsToOpenAITools(tools)
     if (t) body.tools = t
-    // NOTE: tool_choice is deliberately never sent. The default ('auto') is
-    // what every call site wants, and DeepSeek in particular misbehaves with
-    // 'required' — keep it that way.
+    // tool_choice goes out only when the caller needs one tool used (261227: a
+    // player line she twice answered in private text). The default ('auto') is
+    // what every other call wants, and DeepSeek misbehaves with a forced one.
+    if (t && toolChoice && kind !== 'deepseek') body.tool_choice = { type: 'function', function: { name: toolChoice.name } }
 
     const controller = new AbortController()
     const onParentAbort = () => controller.abort()

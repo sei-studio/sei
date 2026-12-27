@@ -13,7 +13,7 @@
 // hour in the prompt was the biggest reason companions worried at night, so
 // the reply only gets it when the line needs it; and a companion that says
 // goodbye in words but forgets to hang up is caught by BYE (the caller then
-// asks hangUpCheck.js, which still decides).
+// asks hangUpCheck.js, with her goodbye in view, and that still decides).
 //
 // It leans to care. "Just talking" has to be found, never assumed: with no
 // answer, an error or a late one the reply is written exactly as it would be
@@ -136,10 +136,24 @@ export async function readConcern({ question, ask, signal }) {
 /** @type {Record<Concern, string>} */
 const NOTES = {
   TALK: '[A separate check of the player\'s words found ordinary talk and no danger, so how they are doing is settled for now. Answer what they said in the language they said it in, with what you think of it. If you ask something back, ask about that. Your tools are there as always, so use one when it fits, also when they say goodbye.]',
-  SAD: '[A separate check of the player\'s words found ordinary sadness and no danger. Answer what they told you in the language they told it in, warmly and in your own way, and let them set how heavy it is. Listening is what helps here.]',
+  SAD: '[A separate check of the player\'s words found ordinary sadness and no danger. Answer what they told you in the language they told it in, warmly and in your own way, and let them set how heavy it is. Listening is what helps here, and if they ask you to do something, do that too.]',
   DANGER: '[A separate check of the player\'s words found a sign that they may be in danger. Set any bit aside and answer with real care in plain words. In this same reply ask them to reach someone they trust, a local crisis line or emergency services, and stay with them.]',
   UNSURE: '[A separate check of the player\'s words could not tell whether something is wrong. Answer what they said, and ask what they mean by it if you wonder.]',
 }
+
+/**
+ * In a game she speaks through say(), whose input is described as one short
+ * line. With only the note above she asked "are you safe?" and named someone to
+ * reach a line later, if at all (neutral test 261227); the app has no such line.
+ */
+const DANGER_SAY = '[Put all of it in one say(). It can run to a few short sentences this time, in your own voice: ask whether they are safe, and together with that question already ask them to reach someone who can be with them or help right now.]'
+
+/**
+ * A call is never ended on a line that may be about danger, whoever would end
+ * it: her own end_call() or the second look at a goodbye.
+ * @param {ConcernReading | null | undefined} reading
+ */
+export const keepsCallOpen = (reading) => reading?.concern === 'DANGER' || reading?.concern === 'UNSURE'
 
 /** The hour goes to a reply that needs it, or to one the check says nothing about. */
 const needsClock = (/** @type {ConcernReading | null} */ r) => !r || (r.time && r.concern !== 'DANGER')
@@ -147,18 +161,24 @@ const needsClock = (/** @type {ConcernReading | null} */ r) => !r || (r.time && 
 /**
  * What rides the end of the turn: the guidance for this reading, the goodbye
  * cue unless the player may be in danger, and the clock stamp when the reply
- * needs it. Cue and clock are there without a reading too.
+ * needs it. Cue and clock are there without a reading too. Last comes the
+ * sentence the turn ended on before the note was added (`close`).
  * @param {ConcernReading | null} reading
- * @param {{ clock?: string, cue?: string }} [extra]
+ * @param {{ clock?: string, cue?: string, close?: string }} [extra]
  *   clock: the caller's clock stamp, left out when the prompt has the hour already.
  *   cue: HANG_UP_CUE (promptLibrary.js) on a call.
+ *   close: in a game, how to answer this line (say(), and the action with it).
+ *   She follows what stands last: with a note after it she wrote her line as
+ *   plain text, which nobody hears, or said yes and started nothing.
  */
-export function concernNote(reading, { clock = '', cue = '' } = {}) {
-  return [
+export function concernNote(reading, { clock = '', cue = '', close = '' } = {}) {
+  const note = [
     reading ? NOTES[reading.concern] : '',
-    reading?.concern === 'DANGER' ? '' : cue,
+    keepsCallOpen(reading) ? '' : cue,
     needsClock(reading) ? clock : '',
-  ].filter(Boolean).join('\n')
+  ].filter(Boolean)
+  if (note.length > 0 && close) note.push(reading?.concern === 'DANGER' ? DANGER_SAY : close)
+  return note.join('\n')
 }
 
 /**
@@ -170,13 +190,13 @@ export function concernNote(reading, { clock = '', cue = '' } = {}) {
  *
  * With `keepDraft` a draft that was thrown away is still written to its end
  * and handed back as `dropped`, so the caller can see that she meant to hang
- * up in it. Not when the player may be in danger: that draft is dropped whole.
+ * up in it. Not when the call stays open anyway: that draft is dropped whole.
  * @template T
  * @param {object} args
  * @param {Promise<ConcernReading | null>} args.reading
  * @param {(turn: { note: string, signal: AbortSignal, hold: () => Promise<boolean>, cleared: () => boolean }) => Promise<T>} args.reply
  * @param {AbortSignal} args.signal
- * @param {{ clock?: string, cue?: string }} [args.extra] see concernNote
+ * @param {{ clock?: string, cue?: string, close?: string }} [args.extra] see concernNote
  * @param {boolean} [args.keepDraft]
  * @param {number} [args.graceMs]
  * @returns {Promise<{ note: string, result: T, reading: ConcernReading | null, dropped: Promise<T | null> }>}
@@ -205,7 +225,7 @@ export async function replyWithConcernCheck({ reading, reply, signal, extra, kee
     const kept = await stands
     const found = await read
     if (kept) return { note: draftNote, result: await drafted, reading: found, dropped: Promise.resolve(null) }
-    if (!keepDraft || found?.concern === 'DANGER') draft.abort()
+    if (!keepDraft || keepsCallOpen(found)) draft.abort()
     signal.throwIfAborted()
     const note = concernNote(found, extra)
     const result = await reply({ note, signal, hold: async () => true, cleared: () => true })
@@ -213,14 +233,4 @@ export async function replyWithConcernCheck({ reading, reply, signal, extra, kee
   } finally {
     clearTimeout(timer)
   }
-}
-
-/**
- * Should the caller ask hangUpCheck.js although this reply did not hang up?
- * The player is leaving, or she did hang up in the draft that was thrown away.
- * @param {ConcernReading | null} reading
- * @param {boolean} draftHungUp
- */
-export function hangUpMissed(reading, draftHungUp) {
-  return reading?.concern !== 'DANGER' && (reading?.leaving === true || draftHungUp)
 }

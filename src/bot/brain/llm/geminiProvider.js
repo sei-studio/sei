@@ -26,7 +26,7 @@ export function createGeminiProvider(config, { fetchImpl = globalThis.fetch } = 
 
   if (!apiKey) throw new Error(`gemini provider: api_key missing in llm.providers.gemini.api_key`)
 
-  async function call({ systemBlocks, tools, messages, signal, timeoutMs, maxTokens = 1024 }) {
+  async function call({ systemBlocks, tools, toolChoice, messages, signal, timeoutMs, maxTokens = 1024 }) {
     const systemText = flattenSystemBlocks(systemBlocks)
     const body = {
       contents: anthropicToGeminiContents(messages),
@@ -35,6 +35,7 @@ export function createGeminiProvider(config, { fetchImpl = globalThis.fetch } = 
     if (systemText) body.systemInstruction = { parts: [{ text: systemText }] }
     const t = anthropicToolsToGeminiTools(tools)
     if (t) body.tools = t
+    if (t && toolChoice) body.toolConfig = { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: [toolChoice.name] } }
 
     const controller = new AbortController()
     const onParentAbort = () => controller.abort()
