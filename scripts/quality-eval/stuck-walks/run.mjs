@@ -136,7 +136,8 @@ async function trial(p, pbot, { name, text }, arm, port) {
       tries++
       const h = comp.execStart(p.order.name, p.order.args)
       let res = null
-      h.done.then((r) => { res = r })
+      let resT = 0
+      h.done.then((r) => { res = r; resT = Date.now() })
       while (!res && !end) {
         await sleep(200)
         const now = Date.now()
@@ -161,7 +162,8 @@ async function trial(p, pbot, { name, text }, arm, port) {
         let got = p.order.name === 'give' && (await itemCount(PLAYER, p.order.args.item)) > startCount
         for (let i = 0; tossed && !got && i < 8; i++) { await sleep(400); got = (await itemCount(PLAYER, p.order.args.item)) > startCount }
         if (tossed && !got) row.falseThere = [...(row.falseThere ?? []), `${String(res.result).slice(0, 80)} | he got nothing`]
-        if (got) { end = 'there'; t1 = Date.now() }
+        // It is out of her hands: the order is over, whether or not he picked it up.
+        if (tossed && !got) { const pos = (await comp.probe())?.pos; end = pos && near(pos) ? 'there' : 'thrown too far'; t1 = resT } else if (got) { end = 'there'; t1 = resT }
         else if (p.order.name === 'gather' && p.wantItem && (await itemCount(bot, p.wantItem.item)) >= p.wantItem.count) { end = 'there'; t1 = Date.now() }
         else if (comp.exited) { end = 'crashed'; t1 = Date.now() }
         else await sleep(800)
