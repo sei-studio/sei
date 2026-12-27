@@ -13,13 +13,16 @@
  * until they ask for it back.
  *
  * The game itself is found through Steam's libraryfolders.vdf (Terraria
- * 105600 and tModLoader 1281930); only Steam ships tModLoader to players.
+ * 105600 and tModLoader 1281930). A copy from elsewhere (tModLoader's GitHub
+ * release on a GOG Terraria) leaves no trace Sei can look up, so its save
+ * folder is the proof: once it has run, the mod goes in, and the player starts
+ * the game (261227).
  */
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { parseVdf } from '../stardew/install';
-import { hostSaveEnv, linkPath, tmlSaveDir, type TerrariaSaveEnv } from './savePath';
+import { flatpakSteamHome, hostSaveEnv, linkPath, tmlSaveDir, tmlSaveDirs, type TerrariaSaveEnv } from './savePath';
 import {
   TERRARIA_DEFAULT_PORT,
   TERRARIA_MOD_NAME,
@@ -75,7 +78,7 @@ export function steamRoots(platform: TerrariaInstallEnv['platform'], home: strin
   return [
     path.posix.join(home, '.steam', 'steam'),
     path.posix.join(home, '.local', 'share', 'Steam'),
-    path.posix.join(home, '.var', 'app', 'com.valvesoftware.Steam', 'data', 'Steam'),
+    path.posix.join(flatpakSteamHome(home), 'data', 'Steam'),
   ];
 }
 
@@ -254,18 +257,57 @@ async function tmodVersionAt(p: string): Promise<string | null> {
   }
 }
 
-/** Steam apps installed (null when no Steam library file was readable). */
-async function steamApps(env: TerrariaInstallEnv): Promise<Set<number> | null> {
+/** Steam apps installed (null when no Steam library file was readable), whether Steam itself is there, and whether tModLoader is only in Flatpak's Steam. */
+async function steamApps(env: TerrariaInstallEnv): Promise<{ apps: Set<number> | null; steam: boolean; flatpakTml: boolean }> {
   const reg = env.platform === 'win32' ? ((await env.readRegistry?.('HKCU', 'Software\\Valve\\Steam', 'SteamPath')) ?? null) : null;
   let any = false;
+  let steam = reg != null;
+  let flatpakTml = false;
   const found = new Set<number>();
   for (const root of steamRoots(env.platform, env.home, reg)) {
     const text = await readText(path.join(root, 'steamapps', 'libraryfolders.vdf'));
+    steam ||= text != null || (await exists(root));
     if (text == null) continue;
     any = true;
-    for (const id of steamAppsInLibraries(text, [TERRARIA_STEAM_APP_ID, TML_STEAM_APP_ID])) found.add(id);
+    const here = steamAppsInLibraries(text, [TERRARIA_STEAM_APP_ID, TML_STEAM_APP_ID]);
+    if (here.has(TML_STEAM_APP_ID) && !found.has(TML_STEAM_APP_ID)) flatpakTml = env.platform === 'linux' && root.startsWith(flatpakSteamHome(env.home));
+    for (const id of here) found.add(id);
   }
-  return any ? found : null;
+  return { apps: any ? found : null, steam, flatpakTml };
+}
+
+/** What Sei itself puts into a save folder; everything else there is tModLoader's or the player's. */
+const OURS = new Set(['Mods', TERRARIA_MOD_NAME, `${TERRARIA_MOD_NAME}.tmod`, 'enabled.json', 'enabled.json.sei-backup', 'enabled.json.sei-tmp', `${TERRARIA_MOD_NAME}.tmod.sei-tmp`]);
+
+/** tModLoader has run with this save folder. */
+async function hasRun(saveDir: string): Promise<boolean> {
+  const names = async (d: string): Promise<string[]> => fs.readdir(d).catch(() => []);
+  return [...(await names(saveDir)), ...(await names(paths.mods(saveDir)))].some((n) => !n.startsWith('.') && !OURS.has(n));
+}
+
+/**
+ * The save folder that counts: the one tModLoader used last (it writes
+ * config.json there when it closes), else one it has run with, else where the
+ * Steam that has tModLoader will put it.
+ */
+export async function activeSaveDir(env: TerrariaInstallEnv, flatpakTml?: boolean): Promise<string> {
+  const dirs = tmlSaveDirs(env);
+  const used = await Promise.all(dirs.map(async (d) => ({ d, at: await fs.stat(path.join(d, 'config.json')).then((s) => s.mtimeMs, () => -1), ran: await hasRun(d) })));
+  const last = used.reduce((a, b) => (b.at > a.at ? b : a));
+  if (last.at >= 0) return last.d;
+  const ran = used.find((u) => u.ran);
+  if (ran) return ran.d;
+  if (flatpakTml ?? (await steamApps(env)).flatpakTml) return dirs.find((d) => d.startsWith(flatpakSteamHome(env.home))) ?? dirs[0];
+  return dirs[0];
+}
+
+/** The link, from the folder in use or any other the mod was put into (they share port and token). */
+export async function anyLink(env: TerrariaInstallEnv): Promise<TerrariaLink | null> {
+  for (const d of tmlSaveDirs(env)) {
+    const link = await readLink(d);
+    if (link) return link;
+  }
+  return null;
 }
 
 export async function packTmodPath(env: TerrariaInstallEnv): Promise<string | null> {
@@ -279,19 +321,24 @@ export async function packTmodPath(env: TerrariaInstallEnv): Promise<string | nu
 
 /** Detection only, no writes. `packRoot` is only read when the pack is already on disk. */
 export async function detectTerraria(env: TerrariaInstallEnv, opts: { packVersion?: string | null } = {}): Promise<TerrariaSetupState & { saveDir: string }> {
-  const saveDir = tmlSaveDir(env);
-  const apps = await steamApps(env);
-  const tmod = paths.tmod(saveDir);
-  const modVersion = await tmodVersionAt(tmod);
+  const { apps, steam, flatpakTml } = await steamApps(env);
+  const saveDir = await activeSaveDir(env, flatpakTml);
+  const modVersion = await tmodVersionAt(paths.tmod(saveDir));
+  const saveDirFound = await hasRun(saveDir);
+  const tmlInstalled = apps ? apps.has(TML_STEAM_APP_ID) : null;
   const { mods } = await readEnabled(saveDir);
   return {
     saveDir,
     terrariaInstalled: apps ? apps.has(TERRARIA_STEAM_APP_ID) : null,
-    tmlInstalled: apps ? apps.has(TML_STEAM_APP_ID) : null,
-    saveDirFound: await exists(saveDir),
+    tmlInstalled,
+    saveDirFound,
+    // Steam's tModLoader needs Steam's Terraria. Without that, a copy that has run is another one.
+    // Steam there but its library not readable: Steam is worth a try, as before.
+    steamLaunch: tmlInstalled === null ? steam : tmlInstalled && (apps?.has(TERRARIA_STEAM_APP_ID) === true || !saveDirFound),
     modInstalled: modVersion != null,
     modVersion,
     packVersion: opts.packVersion ?? null,
+    modOutdated: modVersion != null && opts.packVersion != null && compareVersions(opts.packVersion, modVersion) > 0,
     modEnabled: mods?.includes(TERRARIA_MOD_NAME) === true,
     linked: (await readLink(saveDir)) != null,
   };
@@ -324,7 +371,7 @@ export async function installTerrariaMod(env: TerrariaInstallEnv, opts: { enable
   if (!buf || !header || header.name !== TERRARIA_MOD_NAME) {
     throw new Error(`GAME_INSTALL_FAILED: the companion mod build is missing or unreadable at ${src}`);
   }
-  const saveDir = tmlSaveDir(env);
+  const saveDir = await activeSaveDir(env);
   await fs.mkdir(paths.mods(saveDir), { recursive: true });
   // The list first: when it cannot be read, nothing at all is changed.
   const enable = opts.enable !== false;
@@ -355,7 +402,7 @@ export async function installTerrariaMod(env: TerrariaInstallEnv, opts: { enable
   }
 
   const existing = await readLink(saveDir);
-  const link: TerrariaLink = existing ?? { port: TERRARIA_DEFAULT_PORT, token: newToken() };
+  const link: TerrariaLink = existing ?? (await anyLink(env)) ?? { port: TERRARIA_DEFAULT_PORT, token: newToken() };
   if (!existing) {
     await fs.mkdir(path.dirname(paths.link(saveDir)), { recursive: true });
     await writeWhole(paths.link(saveDir), JSON.stringify(link, null, 2) + '\n');
@@ -368,9 +415,13 @@ export async function installTerrariaMod(env: TerrariaInstallEnv, opts: { enable
  * mod file goes first, being the one a running tModLoader holds, so a refusal
  * leaves everything as it was. The player's other mods are not touched, and a
  * list that cannot be read is left alone (a name without a file does nothing).
+ * Every folder it was put into is cleaned.
  */
 export async function removeTerrariaMod(env: TerrariaInstallEnv): Promise<void> {
-  const saveDir = tmlSaveDir(env);
+  for (const d of tmlSaveDirs(env)) if (await exists(d)) await removeFrom(d);
+}
+
+async function removeFrom(saveDir: string): Promise<void> {
   try {
     await fs.rm(paths.tmod(saveDir), { force: true });
   } catch (err) {

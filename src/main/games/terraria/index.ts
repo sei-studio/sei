@@ -14,7 +14,7 @@
  */
 import type { Character } from '../../../shared/characterSchema';
 import type { WorldState } from '../../../shared/gameIpc';
-import type { TerrariaActionFailure, TerrariaActionResult, TerrariaJoinTarget, TerrariaSetupState, TerrariaWorldState } from '../../../shared/terrariaIpc';
+import { terrariaFound, type TerrariaActionFailure, type TerrariaActionResult, type TerrariaJoinTarget, type TerrariaSetupState, type TerrariaWorldState } from '../../../shared/terrariaIpc';
 import type { StardewAppearance } from '../../../shared/stardewAppearance';
 import type { GameInstall, GameJoinContext, GameModule } from '../index';
 // T780 (launch speed): install.ts and launch.ts load on first use, not with
@@ -91,6 +91,8 @@ export function createTerrariaGameModule(overrides: Partial<TerrariaModuleDeps> 
     }
   };
   const trackOnce = createDedupedSink(track);
+  /** Where the copy comes from, for the counters: Steam, the player's own, or not known. */
+  let store: 'steam' | 'manual' | 'unknown' = 'unknown';
   let envCache: TerrariaInstallEnv | null = deps.env ?? null;
   async function env(): Promise<TerrariaInstallEnv> {
     return (envCache ??= await (await import('./install')).defaultEnv());
@@ -102,8 +104,8 @@ export function createTerrariaGameModule(overrides: Partial<TerrariaModuleDeps> 
   let actionInFlight: Promise<TerrariaActionResult> | null = null;
 
   const getPort = async (): Promise<number | null> => {
-    const { readLink, tmlSaveDir } = await import('./install');
-    const link = await readLink(tmlSaveDir(await env())).catch(() => null);
+    const { anyLink } = await import('./install');
+    const link = await anyLink(await env()).catch(() => null);
     token = link?.token ?? null;
     installed = link != null;
     return link?.port ?? null;
@@ -141,12 +143,14 @@ export function createTerrariaGameModule(overrides: Partial<TerrariaModuleDeps> 
     const e = await env();
     const packVersion = await packModVersion({ ...e, getPackRoot: localPackRoot }).catch(() => null);
     const { saveDir: _saveDir, ...state } = await detectTerraria(e, { packVersion });
-    trackOnce('find_game', `${state.tmlInstalled}|${state.terrariaInstalled}`, {
+    const found = terrariaFound(state);
+    store = state.steamLaunch ? 'steam' : state.saveDirFound ? 'manual' : 'unknown';
+    trackOnce('find_game', `${state.tmlInstalled}|${state.terrariaInstalled}|${found}|${store}`, {
       game: 'terraria',
       step: 'find_game',
-      outcome: state.tmlInstalled === false ? 'fail' : 'ok',
-      store: 'steam',
-      ...(state.tmlInstalled === false ? { error_code: 'GAME_NOT_INSTALLED', reason: 'not_found' as const } : {}),
+      outcome: found ? 'ok' : 'fail',
+      store,
+      ...(!found ? { error_code: 'GAME_NOT_INSTALLED', reason: 'not_found' as const } : {}),
     });
     return state;
   }
@@ -170,8 +174,8 @@ export function createTerrariaGameModule(overrides: Partial<TerrariaModuleDeps> 
   }
 
   function tracked(step: 'mod_copy' | 'mod_remove' | 'launch', r: TerrariaActionResult): TerrariaActionResult {
-    if (r.ok) track({ game: 'terraria', step, outcome: 'ok', store: 'steam' });
-    else track({ game: 'terraria', step, outcome: 'fail', store: 'steam', error_code: failCode(r.reason), reason: classifyFailReason(r.message) });
+    if (r.ok) track({ game: 'terraria', step, outcome: 'ok', store });
+    else track({ game: 'terraria', step, outcome: 'fail', store, error_code: failCode(r.reason), reason: classifyFailReason(r.message) });
     return r;
   }
 
@@ -184,8 +188,8 @@ export function createTerrariaGameModule(overrides: Partial<TerrariaModuleDeps> 
   }
 
   function preflight(s: TerrariaSetupState): TerrariaActionResult | null {
-    if (s.tmlInstalled === false) {
-      return fail('no_tml', 'GAME_NOT_INSTALLED: tModLoader was not found in your Steam library. Install tModLoader from Steam (it is free with Terraria), then try again.', s);
+    if (!terrariaFound(s)) {
+      return fail('no_tml', 'GAME_NOT_INSTALLED: tModLoader was not found in your Steam library. Install tModLoader from Steam (it is free with Terraria), then try again. If you have it from somewhere else, start it once first.', s);
     }
     return null;
   }
@@ -195,7 +199,7 @@ export function createTerrariaGameModule(overrides: Partial<TerrariaModuleDeps> 
       const s = await setupState();
       const pre = preflight(s);
       if (pre) return tracked('mod_copy', pre);
-      track({ game: 'terraria', step: 'mod_copy', outcome: 'start', store: 'steam' });
+      track({ game: 'terraria', step: 'mod_copy', outcome: 'start', store });
       try {
         const { installTerrariaMod } = await import('./install');
         const r = await installTerrariaMod(await env());
@@ -211,7 +215,7 @@ export function createTerrariaGameModule(overrides: Partial<TerrariaModuleDeps> 
 
   async function runLaunch(): Promise<TerrariaActionResult> {
     return single(async () => {
-      track({ game: 'terraria', step: 'launch', outcome: 'start', store: 'steam' });
+      track({ game: 'terraria', step: 'launch', outcome: 'start', store });
       const s = await setupState();
       const pre = preflight(s);
       if (pre) return tracked('launch', pre);
@@ -225,7 +229,7 @@ export function createTerrariaGameModule(overrides: Partial<TerrariaModuleDeps> 
         return tracked('launch', fail('failed', `tModLoader did not start: ${r.error}`, s));
       }
       if (r.launched) launchedAt = Date.now();
-      const modNotUpdated = r.launched ? r.modNotUpdated : undefined;
+      const modNotUpdated = 'modNotUpdated' in r ? r.modNotUpdated : undefined;
       if (modNotUpdated) tracked('mod_copy', fail('failed', modNotUpdated, s));
       void pollIfSetUp();
       return tracked('launch', { ok: true, state: await setupState(), ...(modNotUpdated ? { modNotUpdated: true as const } : {}) });
@@ -234,7 +238,7 @@ export function createTerrariaGameModule(overrides: Partial<TerrariaModuleDeps> 
 
   async function runRemove(): Promise<TerrariaActionResult> {
     return single(async () => {
-      track({ game: 'terraria', step: 'mod_remove', outcome: 'start', store: 'steam' });
+      track({ game: 'terraria', step: 'mod_remove', outcome: 'start', store });
       const e = await env();
       const { terrariaAnswers } = await import('./launch');
       // A running tModLoader writes its mod list back when it closes, and Windows holds the file.

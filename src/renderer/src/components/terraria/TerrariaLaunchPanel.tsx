@@ -49,6 +49,7 @@ export function TerrariaLaunchPanel({ characterId }: TerrariaLaunchPanelProps): 
   const setup = useTerrariaSetupSteps(STEP_SKIN);
   const win = useSetupWindow(setup.allDone);
   const modNotUpdated = useTerrariaStore((s) => s.modNotUpdated);
+  const startsItself = useTerrariaStore((s) => s.setup != null && !s.setup.steamLaunch);
 
   const tw = world && world.game === 'terraria' ? world : null;
   const connecting = summon?.kind === 'connecting';
@@ -88,6 +89,9 @@ export function TerrariaLaunchPanel({ characterId }: TerrariaLaunchPanelProps): 
         {waiting ? t('Stop waiting') : connecting ? t('Connecting...') : showSetUp ? t('Set up') : t('Launch')}
       </Button>
       {waiting ? <p className={styles.worldLine} role="status">{t('Waiting for your world...')}</p> : null}
+      {waiting && startsItself && (tw == null || tw.kind === 'closed') ? (
+        <p className={styles.worldLine}>{t('Start tModLoader the way you usually do. Sei sees it once it is open.')}</p>
+      ) : null}
       {tw?.kind === 'open' ? <p className={styles.worldLine}>{t('Your world is open.')}</p> : null}
       {modNotUpdated && win.mode === null ? (
         <p className={styles.worldLine} role="status">{t("Couldn't update the Sei mod. Your companion uses the older one for now.")}</p>

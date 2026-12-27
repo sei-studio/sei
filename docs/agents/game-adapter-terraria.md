@@ -26,8 +26,18 @@ pieces follow the same shape.
   never build the path from the home folder) and `enabled.json` switches them
   on. That file holds the player's other mods too: `install.ts` stops when it
   cannot be read, writes through a temp file and keeps a backup. A mod the
-  player switched off stays off until they press the button for it. A GOG copy of Terraria works with
-  tModLoader but Sei only detects the Steam one.
+  player switched off stays off until they press the button for it.
+- Copies outside Steam (261227): nothing lists a tModLoader from GitHub on a
+  GOG Terraria, so a save folder with more in it than Sei's own files is the
+  proof (`saveDirFound`). `steamLaunch` false = Sei opens nothing, updates the
+  mod on request and asks the player to start the game. There are up to six
+  save folders (`savePath.ts` `tmlSaveDirs`: stable, `tModLoader-preview`, and
+  Flatpak Steam's home on Linux). The one with the newest `config.json` counts
+  (tModLoader writes it on closing, so after a switch between stable and
+  preview the first start still goes by the old one). All share one port and
+  token, and removing the mod cleans every folder. Checked on made-up folders only: no
+  GOG, preview or Flatpak install has been tried, and where Flatpak puts the
+  save folder is not from its docs.
 - `scripts/build-terraria-mod.sh` pins a tModLoader release. A mod built
   against a newer tModLoader does not load in an older one, so keep the pin at
   or below what players have, and check a new release with the bench.
@@ -100,7 +110,8 @@ pieces follow the same shape.
   world for both. `scripts/terraria-night-bench.mjs`: zombies at night with
   starter gear, every hit given and taken. `scripts/terraria-player-bench.mjs`:
   a player who jumps, flies, wanders off or calls it off half-way, enemies
-  behind walls and on ledges, work at night, water, platforms, natural trees.
+  behind walls and on ledges, work at night, water, platforms, natural trees. A tree
+  she did not fell names its cause (`devTrees`).
 - `cd native/terraria-mod/NavTests && dotnet run`: the path finder, the reflex
   rules, and the real `Walker` and `Motor` over ASCII maps with stand-ins for the
   game (`Stubs.cs`: no slopes, no doors). A pass there is not a pass in the game.

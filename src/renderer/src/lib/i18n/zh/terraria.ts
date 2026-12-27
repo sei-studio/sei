@@ -31,5 +31,10 @@ export const ZH_TERRARIA: Record<string, string> = {
   "Couldn't remove the Sei mod.": "无法移除 Sei 模组。",
   "Close tModLoader first, then try again.": "请先关闭 tModLoader，然后再试一次。",
   "Your worlds, your characters and your other mods stay as they are.": "你的世界、角色和其他模组都会保持原样。",
+  "tModLoader has run on this computer. If you removed it, install it again first.": "tModLoader 曾在这台电脑上运行过。如果你已将它移除，请先重新安装。",
   "tModLoader is running with the Sei mod.": "tModLoader 正在运行，并已载入 Sei 模组。",
+  "Terraria from GOG? Get tModLoader from its GitHub page, start it once, then check again.": "《泰拉瑞亚》来自 GOG？请从 tModLoader 的 GitHub 页面下载，启动一次，然后再检查一次。",
+  "Start tModLoader the way you usually do. Sei sees it once it is open.": "按你平时的方式启动 tModLoader。打开后 Sei 会自动发现它。",
+  "There is a newer Sei mod.": "Sei 模组有新版本。",
+  "Update the Sei mod": "更新 Sei 模组",
 };

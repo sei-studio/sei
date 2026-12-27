@@ -127,16 +127,25 @@ export interface TerrariaSetupState {
   terrariaInstalled: boolean | null;
   /** tModLoader (1281930) found in a Steam library (null = could not tell). */
   tmlInstalled: boolean | null;
-  /** tModLoader's save folder exists (it is created on the first run). */
+  /** tModLoader has run here: its save folder holds more than what Sei puts there. The proof for a copy from GOG or GitHub. */
   saveDirFound: boolean;
+  /** Sei can start it (through Steam). False: the player starts it. */
+  steamLaunch: boolean;
   modInstalled: boolean;
   modVersion: string | null;
   /** The pack's mod version (null = the pack is not downloaded yet). */
   packVersion: string | null;
+  /** The pack holds a newer mod than the one that is in. */
+  modOutdated: boolean;
   /** enabled.json lists the mod. */
   modEnabled: boolean;
   /** link.json has a port and a token. */
   linked: boolean;
+}
+
+/** tModLoader is there, or may be (Steam could not be read): nothing stands in the way of the mod. */
+export function terrariaFound(s: Pick<TerrariaSetupState, 'tmlInstalled' | 'saveDirFound'>): boolean {
+  return s.tmlInstalled !== false || s.saveDirFound;
 }
 
 /** `mod_off`: the player switched the mod off (or deleted it) in tModLoader. `running`: tModLoader has to be closed first. */

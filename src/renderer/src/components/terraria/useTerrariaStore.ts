@@ -7,7 +7,7 @@
  * Contract: src/shared/terrariaIpc.ts.
  */
 import { create } from 'zustand';
-import type { TerrariaActionFailure, TerrariaActionResult, TerrariaSetupState } from '@shared/terrariaIpc';
+import { terrariaFound, type TerrariaActionFailure, type TerrariaActionResult, type TerrariaSetupState } from '@shared/terrariaIpc';
 import { sei } from '../../lib/ipcClient';
 
 interface TerrariaApi {
@@ -50,7 +50,7 @@ interface TerrariaStoreState {
  */
 export function failureAfterRefresh(failure: TerrariaFailure | null, s: TerrariaSetupState): TerrariaFailure | null {
   if (!failure) return null;
-  if (failure.reason === 'no_tml') return s.tmlInstalled === false ? failure : null;
+  if (failure.reason === 'no_tml') return terrariaFound(s) ? null : failure;
   if (failure.reason === 'mod_off') return s.modInstalled && s.modEnabled ? null : failure;
   if (failure.action === 'remove') return s.modInstalled ? failure : null;
   if (failure.action === 'install') return s.modInstalled && s.modEnabled && s.linked ? null : failure;

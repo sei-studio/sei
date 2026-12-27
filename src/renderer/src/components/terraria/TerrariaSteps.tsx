@@ -6,7 +6,8 @@
  *   1. tModLoader is installed     (Sei reads the Steam library)
  *   2. the Sei mod is in           (one button: Sei copies + enables it; a
  *                                   quiet one takes it out again)
- *   3. tModLoader is running       (the mod answers its hello)
+ *   3. tModLoader is running       (the mod answers its hello; a copy Steam
+ *                                   does not have is the player's to start)
  *   4. a world is open             (single player or Host and Play)
  *
  * While no world is open it polls detection every few seconds. Main's world
@@ -17,6 +18,7 @@ import { useT } from '../../lib/i18n';
 import { userFacingDetail } from '../../lib/errors';
 import { Button } from '../Button';
 import { useDataStore } from '../../lib/stores/useDataStore';
+import { terrariaFound } from '@shared/terrariaIpc';
 import { SearchingLine, type SetupStep, type StepButtonProps, type StepSkin } from '../games/SetupStepper';
 import { useTerrariaStore } from './useTerrariaStore';
 import styles from './terraria.module.css';
@@ -57,7 +59,8 @@ export function useTerrariaSetupSteps(skin: StepSkin): TerrariaSetup {
   // The mod answering proves every earlier step whatever detection said.
   const running = worldOpen || tw?.kind === 'no_world' || tw?.kind === 'joined_other';
   // null = the Steam library could not be read: do not block on it.
-  const tmlOk = running || (setup != null && setup.tmlInstalled !== false);
+  const tmlOk = running || (setup != null && terrariaFound(setup));
+  const startsItself = setup != null && !setup.steamLaunch;
   const modReady = running || (setup != null && setup.modInstalled && setup.modEnabled && setup.linked);
   // In, but the player switched it off in tModLoader: say so, never switch it on unasked.
   const modOff = !modReady && setup != null && setup.modInstalled && !setup.modEnabled;
@@ -79,12 +82,15 @@ export function useTerrariaSetupSteps(skin: StepSkin): TerrariaSetup {
         ) : !tmlOk ? (
           <>
             <span>{t('Install tModLoader from Steam. It is free for everyone who owns Terraria. Then check again.')}</span>
+            <span className={skin.sub}>{t('Terraria from GOG? Get tModLoader from its GitHub page, start it once, then check again.')}</span>
             <div className={skin.actions}>
               <SkinButton kind="primary" onClick={() => void refresh()}>{t('Check again')}</SkinButton>
             </div>
           </>
-        ) : setup?.tmlInstalled === null && !running ? (
+        ) : setup?.tmlInstalled === null && !setup.saveDirFound && !running ? (
           <span>{t('Sei could not read your Steam library. If tModLoader is installed, carry on.')}</span>
+        ) : setup?.tmlInstalled !== true && !running ? (
+          <span>{t('tModLoader has run on this computer. If you removed it, install it again first.')}</span>
         ) : (
           <span>{t('tModLoader is installed.')}</span>
         ),
@@ -133,6 +139,20 @@ export function useTerrariaSetupSteps(skin: StepSkin): TerrariaSetup {
         <>
           <span>{t('tModLoader is running with the Sei mod.')}</span>
           {modNotUpdated ? <span className={skin.sub}>{t("Couldn't update the Sei mod. Your companion uses the older one for now.")}</span> : null}
+        </>
+      ) : startsItself ? (
+        <>
+          <span>{t('Start tModLoader the way you usually do. Sei sees it once it is open.')}</span>
+          {modNotUpdated ? (
+            <span className={skin.sub} role="alert">{t("Couldn't update the Sei mod. Your companion uses the older one for now.")}</span>
+          ) : setup.modOutdated ? (
+            <span className={skin.sub}>{t('There is a newer Sei mod.')} {t('Close tModLoader first if it is open.')}</span>
+          ) : null}
+          {setup.modOutdated ? (
+            <div className={skin.actions}>
+              <SkinButton kind="primary" disabled={launching || installBusy} onClick={() => void launchGame()}>{t('Update the Sei mod')}</SkinButton>
+            </div>
+          ) : null}
         </>
       ) : (
         <>

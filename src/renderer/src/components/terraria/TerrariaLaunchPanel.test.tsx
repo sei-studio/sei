@@ -17,8 +17,8 @@ import type { TerrariaSetupState } from '@shared/terrariaIpc';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 const READY: TerrariaSetupState = {
-  terrariaInstalled: true, tmlInstalled: true, saveDirFound: true,
-  modInstalled: true, modVersion: '0.1.0', packVersion: '0.1.0', modEnabled: true, linked: true,
+  terrariaInstalled: true, tmlInstalled: true, saveDirFound: true, steamLaunch: true,
+  modInstalled: true, modVersion: '0.1.0', packVersion: '0.1.0', modEnabled: true, linked: true, modOutdated: false,
 };
 const NO_MOD: TerrariaSetupState = { ...READY, modInstalled: false, modVersion: null, modEnabled: false, linked: false };
 
@@ -48,6 +48,13 @@ async function renderPanel(setup: TerrariaSetupState, summon: unknown = { kind: 
   return renderToStaticMarkup(React.createElement(TerrariaLaunchPanel, { characterId: 'c1' }));
 }
 
+/** The setup modal's list, over the stores renderPanel set. */
+async function renderSteps(setup: TerrariaSetupState): Promise<string> {
+  await renderPanel(setup);
+  const { TerrariaSteps } = await import('./TerrariaSteps');
+  return renderToStaticMarkup(React.createElement(TerrariaSteps));
+}
+
 // The first test pays for the cold import of the launch panel's module graph.
 describe('TerrariaLaunchPanel', { timeout: 60_000 }, () => {
   it('offers Set up without the mod and Launch with it', async () => {
@@ -65,6 +72,27 @@ describe('TerrariaLaunchPanel', { timeout: 60_000 }, () => {
     expect(big).not.toBe('');
     expect(big).not.toContain('disabled');
     expect(panel).toContain('Waiting for your world...');
+  });
+
+  it('a copy Steam does not have: the player starts it, no Launch tModLoader button', async () => {
+    const GOG: TerrariaSetupState = { ...READY, terrariaInstalled: false, tmlInstalled: false, steamLaunch: false };
+    const yourself = 'Start tModLoader the way you usually do.';
+    expect(await renderPanel(GOG)).toContain('>Launch<');
+    expect(await renderPanel(GOG, { kind: 'connecting', characterId: 'c1', stage: 'waiting_world' })).toContain(yourself);
+    expect(await renderPanel(READY, { kind: 'connecting', characterId: 'c1', stage: 'waiting_world' })).not.toContain(yourself);
+    const steps = await renderSteps(GOG);
+    // The folder also stays when it was removed: say what Sei knows, no more.
+    expect(steps).toContain('tModLoader has run on this computer.');
+    expect(steps).not.toContain('tModLoader is installed.');
+    expect(steps).toContain(yourself);
+    expect(steps).not.toContain('Launch tModLoader');
+    expect(steps).not.toContain('Update the Sei mod');
+    expect(await renderSteps({ ...GOG, modOutdated: true })).toContain('>Update the Sei mod<');
+    // Steam's own copy keeps its button; no copy at all says how to get one.
+    expect(await renderSteps(READY)).toContain('>Launch tModLoader<');
+    const none = await renderSteps({ ...NO_MOD, tmlInstalled: false, saveDirFound: false, steamLaunch: false });
+    expect(none).toContain('Install tModLoader from Steam.');
+    expect(none).toContain('Terraria from GOG?');
   });
 
   it('a failed summon shows copy, not the code', async () => {

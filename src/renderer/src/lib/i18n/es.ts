@@ -2732,5 +2732,10 @@ export const ES: Record<string, string> = {
   "Couldn't remove the Sei mod.": "No se pudo quitar el mod de Sei.",
   "Close tModLoader first, then try again.": "Cierra tModLoader primero y vuelve a intentarlo.",
   "Your worlds, your characters and your other mods stay as they are.": "Tus mundos, tus personajes y tus otros mods se quedan como están.",
+  "tModLoader has run on this computer. If you removed it, install it again first.": "tModLoader ya se ha usado en este equipo. Si lo quitaste, instálalo de nuevo primero.",
   "tModLoader is running with the Sei mod.": "tModLoader se está ejecutando con el mod de Sei.",
+  "Terraria from GOG? Get tModLoader from its GitHub page, start it once, then check again.": "¿Tienes Terraria de GOG? Descarga tModLoader de su página de GitHub, inícialo una vez y vuelve a comprobarlo.",
+  "Start tModLoader the way you usually do. Sei sees it once it is open.": "Inicia tModLoader como siempre. Sei lo detecta cuando esté abierto.",
+  "There is a newer Sei mod.": "Hay una versión más nueva del mod de Sei.",
+  "Update the Sei mod": "Actualizar el mod de Sei",
 };

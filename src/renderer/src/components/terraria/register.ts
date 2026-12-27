@@ -13,6 +13,7 @@ import { getGameSurface, registerGameSurface } from '../../lib/gameSurfaces';
 import { registerSummonFlow, makeDefaultSummonFlow } from '../../lib/summonFlow';
 import { registerGameSetupBody } from '../../lib/gameSetupBodies';
 import { useUiStore } from '../../lib/stores/useUiStore';
+import { terrariaFound } from '@shared/terrariaIpc';
 import { TerrariaLaunchPanel } from './TerrariaLaunchPanel';
 import { TerrariaSetupBody } from './TerrariaSetupBody';
 import { useTerrariaStore } from './useTerrariaStore';
@@ -30,7 +31,7 @@ const worldGate = makeDefaultSummonFlow('terraria');
 registerSummonFlow('terraria', {
   async attempt(id) {
     const s = await useTerrariaStore.getState().refresh();
-    const ready = s != null && s.tmlInstalled !== false && s.modInstalled && s.modEnabled && s.linked;
+    const ready = s != null && terrariaFound(s) && s.modInstalled && s.modEnabled && s.linked;
     if (s && !ready) {
       const ui = useUiStore.getState();
       const view = ui.view;

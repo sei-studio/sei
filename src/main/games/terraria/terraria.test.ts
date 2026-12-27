@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  anyLink,
   compareVersions,
   detectTerraria,
   installTerrariaMod,
@@ -16,7 +17,7 @@ import {
   tmlSaveDir,
   type TerrariaInstallEnv,
 } from './install';
-import { hostSaveEnv } from './savePath';
+import { hostSaveEnv, linkExists } from './savePath';
 import { stateFromHellos, createTerrariaWatcher } from './watcher';
 import { terrariaAppearanceFrom } from './appearance';
 import { launchTerraria, TML_STEAM_URL } from './launch';
@@ -26,7 +27,7 @@ import { FAIL_CLASSES, REFLEX_KINDS, ALERT_KINDS } from '../../../bot/adapter/te
 import { botUsernameFor } from '../../../bot/adapter/terraria/runtime.js';
 import { createFakeTerrariaMod } from '../../../../scripts/fake-terraria-mod.mjs';
 import type { SetupStepInput } from '../../../shared/setupTelemetry';
-import type { TerrariaHello } from '../../../shared/terrariaIpc';
+import { terrariaFound, type TerrariaHello } from '../../../shared/terrariaIpc';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..');
 const VDF = (apps: number[]) =>
@@ -180,6 +181,108 @@ describe('terraria install helpers', () => {
   it('says when Steam has no tModLoader, and when it cannot tell', async () => {
     expect((await detectTerraria(await env({ apps: [105600] }))).tmlInstalled).toBe(false);
     expect((await detectTerraria(await env({ apps: null }))).tmlInstalled).toBeNull();
+  });
+});
+
+describe('terraria outside Steam (261227)', () => {
+  const closed: typeof fetch = () => Promise.reject(new Error('closed'));
+  /** What tModLoader leaves behind once it has run. */
+  const ran = async (dir: string, at = 1000): Promise<string> => {
+    await mkdir(path.join(dir, 'Worlds'), { recursive: true });
+    await writeFile(path.join(dir, 'config.json'), '{}');
+    await utimes(path.join(dir, 'config.json'), at, at);
+    return dir;
+  };
+  const module = (e: TerrariaInstallEnv, opened: string[], events: SetupStepInput[] = []) =>
+    createTerrariaGameModule({ env: e, fetch: closed, openExternal: async (u) => void opened.push(u), track: (i) => void events.push(i), packStateRoot: async () => null });
+
+  for (const [what, apps] of [['Steam without Terraria', []], ['Steam with Terraria only', [105600]], ['no Steam', null]] as const) {
+    it(`takes a copy that has run here (${what}): adds the mod and never opens Steam`, async () => {
+      const e = await env({ apps: apps ? [...apps] : null });
+      await ran(tmlSaveDir(e));
+      const opened: string[] = [];
+      const events: SetupStepInput[] = [];
+      const m = module(e, opened, events);
+      const s = await m.getSetupState();
+      expect(s).toMatchObject({ saveDirFound: true, steamLaunch: false });
+      expect(terrariaFound(s)).toBe(true);
+      expect(await m.runInstall()).toMatchObject({ ok: true, state: { modInstalled: true, modEnabled: true, linked: true } });
+      expect(await m.runLaunch()).toMatchObject({ ok: true });
+      expect(opened).toEqual([]);
+      expect(events.find((x) => x.step === 'find_game')).toMatchObject({ outcome: 'ok', store: 'manual' });
+    });
+  }
+
+  it('still says no when Steam has none and tModLoader never ran, also after Sei wrote its own files', async () => {
+    const e = await env({ apps: [105600] });
+    const m = module(e, []);
+    expect(await m.runInstall()).toMatchObject({ ok: false, reason: 'no_tml', message: expect.stringMatching(/start it once/) });
+    await installTerrariaMod(e);
+    const s = await detectTerraria(e);
+    expect(s).toMatchObject({ modInstalled: true, saveDirFound: false });
+    expect(terrariaFound(s)).toBe(false);
+  });
+
+  it('still tries Steam when Steam is there but its library file cannot be read', async () => {
+    const e = await env({ apps: null });
+    await mkdir(path.join(e.home, '.local', 'share', 'Steam'), { recursive: true });
+    await ran(tmlSaveDir(e));
+    expect(await detectTerraria(e)).toMatchObject({ tmlInstalled: null, steamLaunch: true });
+  });
+
+  it('starts the Steam copy through Steam as before', async () => {
+    const e = await env();
+    await ran(tmlSaveDir(e));
+    const opened: string[] = [];
+    expect(await module(e, opened).runLaunch()).toMatchObject({ ok: true, state: { steamLaunch: true } });
+    expect(opened).toEqual([TML_STEAM_URL]);
+  });
+
+  it('brings an older mod up to date for a copy the player starts, and says when there is something to update', async () => {
+    const e = await env({ apps: null });
+    const dir = await ran(tmlSaveDir(e));
+    await installTerrariaMod(e);
+    const good = await readFile(paths.tmod(dir));
+    const v = readTmodHeader(good)!.version;
+    const old = Buffer.from(good);
+    old.write(`0.0${v.slice(3)}`, old.indexOf(Buffer.from(v, 'latin1')), 'latin1');
+    await writeFile(paths.tmod(dir), old);
+    expect(await detectTerraria(e, { packVersion: v })).toMatchObject({ modOutdated: true });
+    expect(await launchTerraria({ env: e, openExternal: async () => { throw new Error('Steam'); }, fetch: closed })).toEqual({ launched: false, startItYourself: true });
+    expect(await detectTerraria(e, { packVersion: v })).toMatchObject({ modOutdated: false, modVersion: v });
+  });
+
+  it('uses the preview folder when that is the one in use, with one token for both', async () => {
+    const e = await env();
+    const stable = await ran(tmlSaveDir(e), 1000);
+    await installTerrariaMod(e);
+    const token = parseLink(await readFile(paths.link(stable), 'utf8'))!.token;
+    const preview = await ran(path.join(path.dirname(stable), 'tModLoader-preview'), 2000);
+    expect(await detectTerraria(e)).toMatchObject({ saveDir: preview, modInstalled: false, linked: false });
+    // The stable one can still be running: its link is found all the same.
+    expect((await anyLink(e))?.token).toBe(token);
+    await installTerrariaMod(e);
+    expect(parseLink(await readFile(paths.link(preview), 'utf8'))!.token).toBe(token);
+    expect(await detectTerraria(e)).toMatchObject({ saveDir: preview, modInstalled: true, linked: true });
+    await removeTerrariaMod(e);
+    expect(await anyLink(e)).toBeNull();
+    for (const d of [stable, preview]) expect(await readdir(paths.mods(d))).not.toContain('SeiCompanion.tmod');
+  });
+
+  it("finds Flatpak Steam's folder, before and after the first run", async () => {
+    const e = await env({ apps: null });
+    const box = path.join(e.home, '.var', 'app', 'com.valvesoftware.Steam', 'data');
+    await mkdir(path.join(box, 'Steam', 'steamapps'), { recursive: true });
+    await writeFile(path.join(box, 'Steam', 'steamapps', 'libraryfolders.vdf'), VDF([105600, 1281930]));
+    const dir = path.join(box, 'Terraria', 'tModLoader');
+    expect(await detectTerraria(e)).toMatchObject({ saveDir: dir, tmlInstalled: true, steamLaunch: true, saveDirFound: false });
+    await ran(dir);
+    await installTerrariaMod(e);
+    expect(await detectTerraria(e)).toMatchObject({ saveDir: dir, modInstalled: true, saveDirFound: true });
+    expect(await linkExists(e)).toBe(true);
+    // Both kinds of Steam: the folder tModLoader used last.
+    const own = await ran(tmlSaveDir(e), 5000);
+    expect((await detectTerraria(e)).saveDir).toBe(own);
   });
 });
 

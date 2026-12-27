@@ -8,6 +8,10 @@
  *   Linux    $XDG_DATA_HOME/Terraria/tModLoader (~/.local/share/...)
  * <Documents> is the Windows known folder: OneDrive backup and the folder's
  * Location tab move it away from ~\Documents, so Windows is asked for it.
+ *
+ * Beside it, `tModLoader-preview` is the preview build's (Program.TML.cs), and
+ * Steam from Flatpak keeps the whole tree in its own home. Which one counts:
+ * install.ts activeSaveDir.
  */
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -38,13 +42,28 @@ export async function hostSaveEnv(
   };
 }
 
-/** tModLoader's save folder for this OS (Main.SavePath). */
+/** tModLoader's usual save folder for this OS (Main.SavePath). */
 export function tmlSaveDir(env: TerrariaSaveEnv): string {
-  if (env.platform === 'win32') {
-    return path.win32.join(env.documents ?? path.win32.join(env.home, 'Documents'), 'My Games', 'Terraria', 'tModLoader');
-  }
-  if (env.platform === 'darwin') return path.posix.join(env.home, 'Library', 'Application Support', 'Terraria', 'tModLoader');
-  return path.posix.join(env.xdgDataHome || path.posix.join(env.home, '.local', 'share'), 'Terraria', 'tModLoader');
+  return tmlSaveDirs(env)[0];
+}
+
+/** Steam from Flatpak: its home folder. */
+export const flatpakSteamHome = (home: string): string => path.posix.join(home, '.var', 'app', 'com.valvesoftware.Steam');
+
+/** Every folder tModLoader may keep its files in, the usual one first. */
+export function tmlSaveDirs(env: TerrariaSaveEnv): string[] {
+  const p = env.platform === 'win32' ? path.win32 : path.posix;
+  const roots =
+    env.platform === 'win32'
+      ? [p.join(env.documents ?? p.join(env.home, 'Documents'), 'My Games')]
+      : env.platform === 'darwin'
+        ? [p.join(env.home, 'Library', 'Application Support')]
+        : [
+            env.xdgDataHome || p.join(env.home, '.local', 'share'),
+            p.join(flatpakSteamHome(env.home), 'data'),
+            p.join(flatpakSteamHome(env.home), '.local', 'share'),
+          ];
+  return roots.flatMap((r) => ['tModLoader', 'tModLoader-preview'].map((d) => p.join(r, 'Terraria', d)));
 }
 
 export function linkPath(saveDir: string): string {
@@ -53,5 +72,6 @@ export function linkPath(saveDir: string): string {
 
 /** link.json is there: the mod was set up on this computer. */
 export async function linkExists(env: TerrariaSaveEnv): Promise<boolean> {
-  return fs.access(linkPath(tmlSaveDir(env))).then(() => true, () => false);
+  const there = await Promise.all(tmlSaveDirs(env).map((d) => fs.access(linkPath(d)).then(() => true, () => false)));
+  return there.includes(true);
 }

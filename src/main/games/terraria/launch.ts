@@ -9,9 +9,12 @@
  * 261227: a mod the player switched off or deleted in tModLoader is not
  * brought back here. The launch stops and says so (the setup step has the
  * button), because a world without the mod is one she cannot join.
+ *
+ * A copy Steam does not have (GOG) is the player's to start: the mod is
+ * brought up to date and Steam stays shut.
  */
 import { TML_STEAM_APP_ID, TERRARIA_PORT_SPAN } from '../../../shared/terrariaIpc';
-import { detectTerraria, installTerrariaMod, readLink, tmlSaveDir, type TerrariaInstallEnv } from './install';
+import { anyLink, detectTerraria, installTerrariaMod, type TerrariaInstallEnv } from './install';
 import { probeHello } from './watcher';
 
 export const TML_STEAM_URL = `steam://rungameid/${TML_STEAM_APP_ID}`;
@@ -27,12 +30,13 @@ export type LaunchOutcome =
   /** `modNotUpdated`: the game is starting with the mod version it had (why, as text). */
   | { launched: true; modNotUpdated?: string }
   | { launched: false; alreadyRunning: true }
+  | { launched: false; startItYourself: true; modNotUpdated?: string }
   | { launched: false; modOff: true }
   | { launched: false; error: string; step: 'mod_copy' | 'launch' };
 
 /** The mod's own hello answers: tModLoader is running with it. */
 export async function terrariaAnswers(env: TerrariaInstallEnv, fetchImpl: typeof fetch): Promise<boolean> {
-  const link = await readLink(tmlSaveDir(env));
+  const link = await anyLink(env);
   if (!link) return false;
   for (let i = 0; i < TERRARIA_PORT_SPAN; i++) if (await probeHello(link.port + i, fetchImpl, 600)) return true;
   return false;
@@ -56,6 +60,7 @@ export async function launchTerraria(deps: LaunchDeps): Promise<LaunchOutcome> {
     // the player out of their game, but they are told.
     modNotUpdated = why;
   }
+  if (!now.steamLaunch) return { launched: false, startItYourself: true, ...(modNotUpdated ? { modNotUpdated } : {}) };
   try {
     await deps.openExternal(TML_STEAM_URL);
     return { launched: true, ...(modNotUpdated ? { modNotUpdated } : {}) };
