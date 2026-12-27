@@ -131,7 +131,7 @@ export class Connect4Scene {
   private hoverCol: number | null = null;
   private hoverX = 0;
   private thinking: { color: CONNECT4Color; col: number; x: number; nextAt: number } | null = null;
-  private win: { cells: Cell[]; startedAt: number } | null = null;
+  private win: { cells: Cell[]; startedAt: number; held: boolean } | null = null;
   private columnFade = 0; // 0..1 highlight strength (eased)
   private inHand: Record<CONNECT4Color, number> = { r: 21, y: 21 };
   /** Called after the camera is re-framed (anchors moved). */
@@ -352,7 +352,7 @@ export class Connect4Scene {
     this.stage.invalidate();
   }
 
-  /** Highlight the winning discs (empty clears). */
+  /** Highlight the winning discs (empty clears), once the last one has landed. */
   setWin(cells: Cell[]): void {
     const same =
       this.win &&
@@ -360,7 +360,7 @@ export class Connect4Scene {
       this.win.cells.every((a, i) => a.r === cells[i].r && a.c === cells[i].c);
     if (same) return;
     for (const child of [...this.ringRoot.children]) this.ringRoot.remove(child);
-    this.win = cells.length ? { cells, startedAt: performance.now() } : null;
+    this.win = cells.length ? { cells, startedAt: performance.now(), held: this.anyFalling() } : null;
     for (const cell of cells) {
       const ring = new THREE.Mesh(this.ringGeo, this.ringMat);
       ring.position.set(cellX(cell.c), cellY(cell.r), FRONT_Z + 0.01);
@@ -516,7 +516,8 @@ export class Connect4Scene {
   }
 
   private applyWinMaterials(): void {
-    const winKeys = new Set(this.win?.cells.map((c) => `${c.r},${c.c}`) ?? []);
+    const cells = this.win && !this.win.held ? this.win.cells : [];
+    const winKeys = new Set(cells.map((c) => `${c.r},${c.c}`));
     for (const [key, d] of this.discs) d.mesh.material = winKeys.has(key) ? this.glowMats[d.color] : this.mats[d.color];
   }
 
@@ -580,6 +581,15 @@ export class Connect4Scene {
       d.mesh.position.y = f.y;
     }
 
+    // The winning disc is down: only now light the four.
+    if (this.win?.held && !this.anyFalling()) {
+      this.win.held = false;
+      this.win.startedAt = now;
+      this.applyWinMaterials();
+      this.stage.wake();
+      moving = true;
+    }
+
     if (this.exits.length) {
       moving = true;
       const gone: Exit[] = [];
@@ -617,7 +627,7 @@ export class Connect4Scene {
     }
 
     // Win rings pop in one after another.
-    if (this.win && !this.stage.reducedMotion) {
+    if (this.win && !this.win.held && !this.stage.reducedMotion) {
       const t = now - this.win.startedAt;
       this.ringRoot.children.forEach((ring, i) => {
         const p = THREE.MathUtils.clamp((t - 250 - i * 110) / 380, 0, 1);
@@ -653,7 +663,7 @@ export class Connect4Scene {
       // to land, or the two discs sit inside each other over the column.
       this.thinkGhost.visible = !this.anyFalling();
     }
-    if (this.win) {
+    if (this.win && !this.win.held) {
       alive = true;
       const pulse = 0.5 + 0.5 * Math.sin((now - this.win.startedAt) / 420);
       for (const m of Object.values(this.glowMats)) m.emissiveIntensity = 0.25 + 0.45 * pulse;
