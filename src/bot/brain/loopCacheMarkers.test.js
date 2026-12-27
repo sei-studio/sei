@@ -44,12 +44,16 @@ describe('cache markers', () => {
     expect(upTo(loop.buildAnthropicPayload()).startsWith(before.slice(0, -1))).toBe(true)
   })
 
-  it('fitCacheMarkers drops the system marker only when a request has more than four', () => {
+  it('fitCacheMarkers takes the seed\'s markers when a request has more than four, never the system\'s', () => {
     const c = { cache_control: { type: 'ephemeral' } }
     const system = [{ type: 'text', text: 'a' }, { type: 'text', text: 'b', ...c }]
-    const turn = (n) => [{ role: 'user', content: Array.from({ length: n }, () => ({ type: 'text', text: 'x', ...c })) }]
-    expect(fitCacheMarkers(system, turn(3))).toBe(system)
-    expect(fitCacheMarkers(system, turn(4))).toEqual([{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }])
-    expect(system[1].cache_control).toBeTruthy()
+    const seed = { role: 'user', content: [{ type: 'text', text: 's1', ...c }, { type: 'text', text: 's2', ...c }] }
+    const later = (n) => Array.from({ length: n }, () => ({ role: 'assistant', content: [{ type: 'text', text: 'x', ...c }] }))
+    const three = [seed, ...later(1)]
+    expect(fitCacheMarkers(system, three)).toBe(three)
+    const marked = (messages) => fitCacheMarkers(system, messages).map((m) => m.content.map((b) => !!b.cache_control))
+    expect(marked([seed, ...later(2)])).toEqual([[false, true], [true], [true]])
+    expect(marked([seed, ...later(3)])).toEqual([[false, false], [true], [true], [true]])
+    expect(seed.content[0].cache_control).toBeTruthy()
   })
 })
