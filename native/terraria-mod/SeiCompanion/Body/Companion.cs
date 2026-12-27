@@ -62,6 +62,8 @@ namespace SeiCompanion.Body
 		private int _followReplan;
 		private int _followFails;
 		private Point _followTarget;
+		private readonly PlayerGround _playerGround = new();
+		private bool _fightHadLegs;
 
 		public Companion(Session session, string name, Appearance look, string ownerName, Bag bag)
 		{
@@ -308,6 +310,13 @@ namespace SeiCompanion.Body
 			Regenerate(npc);
 			SurvivalReflex(npc);
 			bool combatMoved = CombatTick(npc);
+			if (_fightHadLegs && !combatMoved)
+			{
+				// Where the fight was going is not where she was going.
+				Motor.Stop();
+				Walker.Excuse();
+			}
+			_fightHadLegs = combatMoved;
 
 			if (!combatMoved)
 			{
@@ -389,17 +398,27 @@ namespace SeiCompanion.Body
 		{
 			if (!OwnerFeet(out var feet, out _)) { Motor.Brake(npc); return; }
 			int fx = Motor.FeetX(npc), fy = Motor.FeetY(npc);
-			int dx = Math.Abs(feet.X - fx), dy = Math.Abs(feet.Y - fy);
-			if (dx > 90 || dy > 60 || _followFails >= 4)
+			if (Math.Abs(feet.X - fx) > 90 || Math.Abs(feet.Y - fy) > 60)
 			{
-				TeleportNear(feet, dx > 90 || dy > 60 ? "far behind" : "no path");
+				TeleportNear(feet, "far behind");
+				_followFails = 0;
+				return;
+			}
+			// The ground they are over, not the top of their jump.
+			if (!_playerGround.Find(WorldTiles.Instance, feet.X, feet.Y, out int gx, out int gy)) { Motor.Stop(); Motor.Brake(npc); return; }
+			feet = new Point(gx, gy);
+			int dx = Math.Abs(feet.X - fx), dy = Math.Abs(feet.Y - fy);
+			if (_followFails >= 4)
+			{
+				TeleportNear(feet, "no path");
 				_followFails = 0;
 				return;
 			}
 			bool close = dx <= 4 && dy <= 3;
 			if (close && !Motor.Active) { Motor.Brake(npc); return; }
 			if (close && Motor.Active && dx <= 2) { Motor.Stop(); return; }
-			if (--_followReplan <= 0 || !Motor.Active || Math.Abs(_followTarget.X - feet.X) > 4 || Math.Abs(_followTarget.Y - feet.Y) > 3)
+			// After a miss she looks again in half a second: four of those, and she catches up by teleport.
+			if (--_followReplan <= 0 || !Motor.Active && _followFails == 0 || Math.Abs(_followTarget.X - feet.X) > 4 || Math.Abs(_followTarget.Y - feet.Y) > 3)
 			{
 				_followReplan = 45;
 				_followTarget = feet;
@@ -407,9 +426,8 @@ namespace SeiCompanion.Body
 					(x, y) => Math.Abs(x - feet.X) <= 2 && Math.Abs(y - feet.Y) <= 2,
 					(x, y) => Math.Abs(x - feet.X) + Math.Abs(y - feet.Y),
 					out bool reached, 4000);
-				if (path == null || path.Count == 0 && !reached) { _followFails++; Motor.Stop(); return; }
-				if (!reached && path.Count == 0) _followFails++;
-				else if (reached) _followFails = 0;
+				if (path == null || path.Count == 0 && !reached) { _followFails++; _followReplan = 30; Motor.Stop(); return; }
+				if (reached) _followFails = 0;
 				Motor.SetPath(path);
 			}
 			if (Walker.ConsumeStuck()) { _followFails++; _followReplan = 0; }

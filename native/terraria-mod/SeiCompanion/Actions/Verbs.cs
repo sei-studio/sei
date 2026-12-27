@@ -303,6 +303,10 @@ namespace SeiCompanion.Actions
 		private readonly string _who;
 		private Point _target;
 		private bool _begun;
+		private readonly PlayerGround _ground = new();
+		private int _below;
+		/// <summary>Higher over the spot she can get to than this (tiles) is no jump: she has not come to them.</summary>
+		private const int Overhead = 8;
 		public ComeJob(string who) { _who = who; }
 		public override bool YieldsToCombat => false;
 		protected override int TimeoutTicks => 60 * 60;
@@ -325,13 +329,25 @@ namespace SeiCompanion.Actions
 		{
 			if (!Where(c, out var feet, out string label)) return Fail($"{label ?? "the player"} is not here");
 			int fx = c.TileX, fy = c.TileY;
-			if (Math.Abs(fx - feet.X) <= 2 && Math.Abs(fy - feet.Y) <= 2 && Motor.OnGround(c.Npc)) return Ok($"came to {label}");
-			if (Math.Abs(fx - feet.X) > 120 || Math.Abs(fy - feet.Y) > 80)
+			bool far = Math.Abs(fx - feet.X) > 120 || Math.Abs(fy - feet.Y) > 80;
+			// The ground they are over, not the top of their jump.
+			var real = feet;
+			if (!far && _ground.Find(WorldTiles.Instance, feet.X, feet.Y, out int gx, out int gy)) feet = new Point(gx, gy);
+			if (Math.Abs(fx - feet.X) <= 2 && Math.Abs(fy - feet.Y) <= 2 && Motor.OnGround(c.Npc))
 			{
-				int far = Math.Max(Math.Abs(fx - feet.X), Math.Abs(fy - feet.Y));
+				int off = Math.Max(Math.Abs(real.X - feet.X), Math.Abs(real.Y - feet.Y));
+				if (off <= Overhead) return Ok($"came to {label}");
+				// Two seconds for them to come down.
+				c.Motor.Stop();
+				Motor.Brake(c.Npc);
+				return ++_below < 120 ? null : Fail($"could not reach {label}: they are off the ground, {off} tiles from the nearest spot I found to stand");
+			}
+			if (far)
+			{
+				int tiles = Math.Max(Math.Abs(fx - feet.X), Math.Abs(fy - feet.Y));
 				return c.TeleportNear(feet, "come: far")
-					? Ok($"came to {label} (warped: they were {far} tiles away)")
-					: Fail($"could not reach {label}: they are {far} tiles away and there is no spot to stand near them");
+					? Ok($"came to {label} (warped: they were {tiles} tiles away)")
+					: Fail($"could not reach {label}: they are {tiles} tiles away and there is no spot to stand near them");
 			}
 			if (!_begun || Math.Abs(_target.X - feet.X) > 3 || Math.Abs(_target.Y - feet.Y) > 3)
 			{
@@ -343,7 +359,8 @@ namespace SeiCompanion.Actions
 			var st = c.Walker.Tick(c);
 			if (st == Walker.St.Failed)
 			{
-				return c.TeleportNear(feet, "come: no path")
+				bool under = Math.Max(Math.Abs(real.X - feet.X), Math.Abs(real.Y - feet.Y)) <= Overhead;
+				return under && c.TeleportNear(feet, "come: no path")
 					? Ok($"came to {label} (warped: {c.Walker.Fail})")
 					: Fail($"could not reach {label}: {c.Walker.Fail}, and there is no spot to stand near them");
 			}

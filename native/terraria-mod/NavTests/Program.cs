@@ -1,5 +1,5 @@
 // Game-free checks for the companion's path finder (Body/Nav.cs) on ASCII maps.
-//   #  solid      =  platform      D  closed door      L  lava
+//   #  solid      =  platform      D  closed door      L  lava      ~  water
 //   S  start (feet)   G  goal (feet)   .  air
 // Exit code 0 when every case passes.
 
@@ -8,7 +8,7 @@ using System.Collections.Generic;
 using System.Linq;
 using SeiCompanion.Body;
 
-internal sealed class Grid : ITileQuery
+public sealed class Grid : ITileQuery
 {
 	private readonly string[] _rows;
 	public Grid(params string[] rows) { _rows = rows; }
@@ -21,6 +21,7 @@ internal sealed class Grid : ITileQuery
 	public bool Floor(int x, int y) => At(x, y) is '#' or '=';
 	public bool Platform(int x, int y) => At(x, y) == '=';
 	public bool Hazard(int x, int y) => At(x, y) == 'L';
+	public bool Water(int x, int y) => At(x, y) == '~';
 	public (int x, int y) Find(char c)
 	{
 		for (int y = 0; y < H; y++)
@@ -71,8 +72,135 @@ internal static class Program
 		if (got != want) _failed++;
 	}
 
+	private static void Check(string name, bool ok, string got = "")
+	{
+		Console.WriteLine($"{(ok ? "ok  " : "FAIL")} {name}{(got.Length > 0 ? ": " + got : "")}");
+		if (!ok) _failed++;
+	}
+
+	/// <summary>Walk the real Walker and Motor from S to G. `each` runs before every tick: true = a fight has the legs in this one.</summary>
+	private static void Walks(string name, Func<int, Companion, bool> each, bool wantArrive, params string[] rows)
+	{
+		var raw = new Grid(rows);
+		var (sx, sy) = raw.Find('S');
+		var (gx, gy) = raw.Find('G');
+		char under = rows.Any(r => r.Contains("~S") || r.Contains("S~")) ? '~' : '.', at = rows.Any(r => r.Contains("~G") || r.Contains("G~")) ? '~' : '.';
+		var g = new Grid(rows.Select(r => r.Replace('S', under).Replace('G', at)).ToArray());
+		WorldTiles.Instance.Map = g;
+		var c = new Companion { Trace = new List<string>() };
+		c.Npc.position = new Microsoft.Xna.Framework.Vector2(sx * 16, (sy + 1) * 16 - c.Npc.height);
+		c.Walker.Begin((x, y) => Math.Abs(x - gx) <= 1 && Math.Abs(y - gy) <= 1, (x, y) => Math.Abs(x - gx) + Math.Abs(y - gy));
+		var st = Walker.St.Running;
+		bool fought = false;
+		int t = 0;
+		for (; t < 60 * 60 && st == Walker.St.Running; t++)
+		{
+			c.Npc.Sense(g);
+			bool fight = each?.Invoke(t, c) == true;
+			if (fought && !fight) FightOver(c);
+			fought = fight;
+			if (!fight) st = c.Walker.Tick(c);
+			if (c.Motor.Active)
+			{
+				c.Motor.Tick(c.Npc, out _, out bool stuck);
+				if (stuck) c.Walker.NoteStuck();
+			}
+			else if (!fight) Motor.Brake(c.Npc);
+			c.Npc.Move(g, c.Motor.DropTicks > 0);
+		}
+		Check(name, st == Walker.St.Arrived == wantArrive, $"{st} at ({Motor.FeetX(c.Npc)},{Motor.FeetY(c.Npc)}) after {t} ticks{(c.Walker.Fail == null ? "" : ", says: " + c.Walker.Fail)}");
+	}
+
+	/// <summary>What Companion.Tick does when a fight hands the legs back.</summary>
+	private static void FightOver(Companion c)
+	{
+		c.Motor.Stop();
+		c.Walker.Excuse();
+	}
+
+	private static void Rules()
+	{
+		// Engages(aggressive, tiles to her, tiles to the player, she is trailing them); GoesAfter(aggressive, she sees it, ticks out of reach)
+		Check("fights what is close to her", Reflex.Engages(false, 5, 6, true));
+		Check("fights what is close to the player", Reflex.Engages(false, 15, 5, true));
+		Check("lets a far one be", !Reflex.Engages(false, 15, 20, true));
+		Check("aggressive goes further", Reflex.Engages(true, 15, 20, true));
+		Check("does not run off after one far from the player", !Reflex.Engages(true, 15, 40, true));
+		Check("fights back when the player is far away and she works alone", Reflex.Engages(false, 3, 60, false));
+		Check("fights back when she fell behind the player", Reflex.Engages(false, 2, 50, true));
+		Check("but catches up first when it is not on her yet", !Reflex.Engages(false, 7, 50, true));
+		Check("goes for one she sees", Reflex.GoesAfter(false, true, 0));
+		Check("stays in when it is behind a wall (defensive)", !Reflex.GoesAfter(false, false, 0));
+		Check("aggressive goes around the wall", Reflex.GoesAfter(true, false, 0));
+		Check("keeps going after one for a few seconds", Reflex.GoesAfter(false, true, 60 * 3));
+		Check("and tries again later", Reflex.GoesAfter(false, true, 60 * 9));
+		Check("stops going after one she cannot get to", !Reflex.GoesAfter(true, true, 60 * 6));
+
+		var flat = new Grid(Enumerable.Repeat("............", 14).Concat(new[] { "############" }).ToArray());
+		void Ground(string name, Grid g, int x, int y, (int, int)? want, PlayerGround p = null)
+		{
+			bool ok = (p ?? new PlayerGround()).Find(g, x, y, out int gx, out int gy);
+			Check(name, want == null ? !ok : ok && (gx, gy) == want.Value, ok ? $"({gx},{gy})" : "nowhere");
+		}
+		Ground("the player on the ground is where they stand", flat, 6, 13, (6, 13));
+		Ground("in the middle of a jump: the ground under them", flat, 6, 7, (6, 13));
+		var ledge = new Grid("......", "......", "......", "###...", "###...", "######");
+		Ground("on the very edge, their middle over air: still up there", ledge, 3, 2, (2, 2));
+		var pit = new Grid(Enumerable.Repeat("..........", 5).Concat(Enumerable.Repeat("####....##", 40)).ToArray());
+		var seen = new PlayerGround();
+		Ground("before a pit", pit, 2, 4, (2, 4), seen);
+		Ground("over a pit too deep to follow: where they last stood", pit, 6, 2, (2, 4), seen);
+		Ground("over a pit and never seen on the ground: nowhere", pit, 6, 2, null);
+	}
+
+	private static void Walking()
+	{
+		string wide(string s, int n) => string.Concat(Enumerable.Repeat(s, n));
+		string air = wide(".", 60);
+		string[] plain = { air, air, air, air, air, air, ".S" + wide(".", 50) + "G" + wide(".", 7), wide("#", 60) };
+		Walks("flat", null, true, plain);
+		Walks("eight fights on the way do not use up the tries", (t, c) =>
+		{
+			if (t < 40 || t > 40 + 8 * 60 || (t - 40) % 60 >= 45) return false;
+			c.Motor.Stop();
+			c.Motor.Steer(c.Npc, -100f); // she backs off from it
+			return true;
+		}, true, plain);
+		Walks("a fight that left a path to the enemy behind", (t, c) =>
+		{
+			if (t is < 60 or > 100) return false;
+			if (t == 60) c.Motor.SetPath(new List<NavStep> { new(1, 6, Move.Walk) });
+			return true;
+		}, true, plain);
+		Walks("hit off the path in the middle of a jump", (t, c) =>
+		{
+			if (t % 50 != 20 || t > 600) return false;
+			c.Npc.velocity = new Microsoft.Xna.Framework.Vector2(-4f, -3f);
+			c.Walker.Excuse(); // Companion.OnDamaged
+			return false;
+		}, true, air, air, air, air, air, air, ".S........................G" + wide(".", 33), wide("#", 12) + "..." + wide("#", 45), wide("#", 60));
+		Walks("stopped in the middle of a jump, then sent on", (t, c) =>
+		{
+			if (t is < 85 or > 115) return false;
+			if (t == 85) Check("  (she is in the air then)", !Motor.OnGround(c.Npc));
+			c.Motor.Stop();
+			return true;
+		}, true, air, air, air, air, air, air, ".S........................G" + wide(".", 33), wide("#", 12) + "...." + wide("#", 44), wide("#", 12) + "...." + wide("#", 44), wide("#", 60));
+		string w(int l, int n) => wide("#", l) + wide("~", n) + wide("#", 60 - l - n);
+		Walks("through a pond four deep", null, true, air, air, air, air, air, air, ".S........................G" + wide(".", 33), w(8, 12), w(8, 12), w(9, 10), w(10, 8), wide("#", 60));
+		Walks("out of a pond with a steep side", null, true, air, air, air, air, air, air, ".S........................G" + wide(".", 33), w(8, 12), w(8, 12), w(8, 12), w(8, 12), wide("#", 60));
+		Walks("out of deep water she is standing in", null, true, air, air, air, air, air, air, wide(".", 26) + "G" + wide(".", 33), w(8, 12), w(8, 12), w(8, 12), "########~~~S~~~~~~~~" + wide("#", 40), wide("#", 60));
+		Walks("up three platforms", null, true, "............", "............", "......G.....", "...======...", "............", "............", "............", "...======...", "............", "............", "............", "...======...", "............", "............", "............", ".S..........", "############");
+		Walks("down three platforms", null, true, "............", "............", ".....S......", "...======...", "............", "............", "............", "...======...", "............", "............", "............", "...======...", "............", "............", ".....G......", "############");
+		Walks("down through platforms under water", null, true, "............", "............", "............", ".....S......", "...======...", "~~~~~~~~~~~~", "~~~~~~~~~~~~", "~~~~~~~~~~~~", "...======...", "~~~~~~~~~~~~", "~~~~~~~~~~~~", "~~~~~G~~~~~~", "############");
+		string wall = wide(".", 20) + "##" + wide(".", 38);
+		Walks("a wall is still a wall", null, false, wall, wall, wall, wall, wall, wall, wall, ".S" + wide(".", 18) + "##" + wide(".", 8) + "G" + wide(".", 29), wide("#", 60));
+	}
+
 	private static int Main()
 	{
+		Rules();
+		Walking();
 		Case("flat walk", true,
 			"..........",
 			"..........",

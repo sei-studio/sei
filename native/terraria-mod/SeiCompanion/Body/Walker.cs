@@ -24,6 +24,7 @@ namespace SeiCompanion.Body
 		private bool _planned;
 		private bool _reached;
 		private bool _stuck;
+		private bool _excused;
 		private int _air;
 		private Point? _to;
 		private int _bestH = int.MaxValue;
@@ -35,6 +36,7 @@ namespace SeiCompanion.Body
 			_planned = false;
 			_replans = 0;
 			_stuck = false;
+			_excused = false;
 			_air = 0;
 			_to = null;
 			_bestH = int.MaxValue;
@@ -52,6 +54,9 @@ namespace SeiCompanion.Body
 		}
 
 		public void NoteStuck() => _stuck = true;
+
+		/// <summary>A fight took her off the path: planning again is not one more failed try.</summary>
+		public void Excuse() => _excused = true;
 
 		public bool ConsumeStuck()
 		{
@@ -75,7 +80,7 @@ namespace SeiCompanion.Body
 			if (!needPlan) return St.Running;
 			if (!Motor.OnGround(npc) && ++_air < 90) { c.Motor.Stop(); return St.Running; } // let her land first
 			_air = 0;
-			if (_planned)
+			if (_planned && !_excused)
 			{
 				// A partial path ran out, or the motor stalled: count it, unless it got closer.
 				int hNow = (int)_h(fx, fy);
@@ -83,6 +88,7 @@ namespace SeiCompanion.Body
 				else _replans++;
 			}
 			_stuck = false;
+			_excused = false;
 			if (_replans > MaxReplans)
 			{
 				Fail = $"stuck at ({fx},{fy}); could not find a way{Why(fx, fy)}";

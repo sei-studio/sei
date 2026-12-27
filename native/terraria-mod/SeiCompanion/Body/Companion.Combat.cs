@@ -42,6 +42,8 @@ namespace SeiCompanion.Body
 		private ulong _lastDamagedSent;
 		private bool _lowWarned;
 		private int _retarget;
+		private bool _sees;
+		private int _outOfReach;
 		public int Kills;
 		public string LastKill;
 		private int _retreat;
@@ -110,9 +112,6 @@ namespace SeiCompanion.Body
 			if (Stance == Stance.Passive) return -1;
 			bool hasOwner = OwnerFeet(out var of, out _);
 			Vector2 ownerPx = hasOwner ? new Vector2(of.X * 16 + 8, of.Y * 16) : me.Center;
-			float meR = Stance == Stance.Aggressive ? 22 * 16 : 9 * 16;
-			float ownR = Stance == Stance.Aggressive ? 14 * 16 : 9 * 16;
-			bool recentlyHurt = _ticks - _lastHurtTick < 300;
 			int best = -1;
 			float bestD = float.MaxValue;
 			for (int i = 0; i < Main.maxNPCs; i++)
@@ -120,16 +119,15 @@ namespace SeiCompanion.Body
 				if (!ValidEnemy(i)) continue;
 				var n = Main.npc[i];
 				float d = Vector2.Distance(n.Center, me.Center);
-				float dOwner = Vector2.Distance(n.Center, ownerPx);
-				bool inRange = d <= meR || dOwner <= ownR || recentlyHurt && d <= 5 * 16;
-				if (!inRange) continue;
-				// Do not run off after something far from the player while following.
-				if (hasOwner && dOwner > 35 * 16) continue;
-				if (d > 6 * 16 && !Collision.CanHitLine(me.position, me.width, me.height, n.position, n.width, n.height)) continue;
-				if (d < bestD) { bestD = d; best = i; }
+				if (d >= bestD) continue;
+				float? toOwner = hasOwner ? Vector2.Distance(n.Center, ownerPx) / 16f : null;
+				if (!Reflex.Engages(Stance == Stance.Aggressive, d / 16f, toOwner, Following && Job == null)) continue;
+				if (d <= 6 * 16 || Sees(me, n)) { bestD = d; best = i; }
 			}
 			return best;
 		}
+
+		private static bool Sees(NPC me, NPC n) => Collision.CanHitLine(me.position, me.width, me.height, n.position, n.width, n.height);
 
 		/// <summary>Returns true when combat moved the body this tick (the job / follow waits).</summary>
 		private bool CombatTick(NPC me)
@@ -141,8 +139,9 @@ namespace SeiCompanion.Body
 			{
 				_retarget = 10;
 				Target = PickTarget(me);
+				_sees = Target >= 0 && Sees(me, Main.npc[Target]);
 			}
-			if (Target < 0) return false;
+			if (Target < 0) { _outOfReach = 0; return false; }
 			var t = Main.npc[Target];
 			var w = Weapon;
 			var kind = w == null ? WeaponKind.Melee : KindOf(w);
@@ -154,10 +153,11 @@ namespace SeiCompanion.Body
 			if (Job != null && !Job.YieldsToCombat) return false;
 			if (Job != null && Focus < 0 && d > 7 * 16) return false; // self-defence only interrupts a chore up close
 			bool melee = kind == WeaponKind.Melee;
-			bool los = Collision.CanHitLine(me.position, me.width, me.height, t.position, t.width, t.height);
+			bool los = Sees(me, t);
 			float wantDist = melee ? MeleeReach(w) + t.width / 2f : 14 * 16;
 			if (d <= wantDist && los)
 			{
+				_outOfReach = 0;
 				Motor.Stop();
 				me.direction = me.spriteDirection = t.Center.X >= me.Center.X ? 1 : -1;
 				KeepDistance(me, t, melee ? MeleeReach(w) : 5 * 16, closeIn: melee);
@@ -165,6 +165,10 @@ namespace SeiCompanion.Body
 				if (melee && Motor.OnGround(me) && t.Bottom.Y < me.position.Y && Math.Abs(t.Center.X - me.Center.X) < 40) me.velocity.Y = -Motor.JumpVelocity(me, 2);
 				return true;
 			}
+			// `_sees` is from the last look for a target: legs that change hands every tick plan every tick.
+			bool after = Reflex.GoesAfter(Stance == Stance.Aggressive, _sees, _outOfReach);
+			if (_sees || Stance == Stance.Aggressive) _outOfReach++;
+			if (Focus < 0 && !after) return false;
 			// Close in on it (re-planned every half second as it moves).
 			int tx = (int)(t.Center.X / 16), ty = (int)((t.position.Y + t.height - 1) / 16);
 			if (!Motor.Active || _ticks % 30 == 0)
@@ -377,6 +381,7 @@ namespace SeiCompanion.Body
 		private void OnDamaged(NPC me, int amount)
 		{
 			_lastHurtTick = _ticks;
+			Walker.Excuse(); // a hit throws her off the path
 			string by = NearestHostileName(me);
 			if (by != null) LastAttackerName = by;
 			if (Trace != null) Note($"hurt -{amount} hp={me.life} by {by} {Around(me)}");

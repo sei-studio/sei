@@ -283,6 +283,8 @@ namespace SeiCompanion.Systems
 				for (int i = 0; i < 3; i++) c.Armor[i] = At(stored.Worn[i]);
 				c.EquippedWeapon = At(stored.Worn[3]);
 			}
+			// New in this world: what every new character of the game starts with (Player.DropItems_GetDefaults).
+			else foreach (int t in new[] { ItemID.CopperShortsword, ItemID.CopperPickaxe, ItemID.CopperAxe }) c.Bag.Add(t, 1);
 			string err = c.CreateBody();
 			if (err != null) return err;
 			lock (Bag.Gate)

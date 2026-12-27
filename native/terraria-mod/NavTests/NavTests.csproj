@@ -1,8 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
-    Game-free tests for SeiCompanion/Body/Nav.cs, the path finder. It only
-    talks to the world through ITileQuery, so it builds and runs on any
-    machine with the .NET SDK:
+    Game-free tests for the path finder (SeiCompanion/Body/Nav.cs), the
+    reflex rules (Reflex.cs), and the walking on top of them (Walker.cs and
+    Motor.cs against the stand-ins in Stubs.cs). Builds and runs on any machine
+    with the .NET SDK:
 
       dotnet run (project native/terraria-mod/NavTests)
   -->
@@ -15,6 +16,10 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../SeiCompanion/Body/Nav.cs" Link="Nav.cs" />
+    <Compile Include="../SeiCompanion/Body/Reflex.cs" Link="Reflex.cs" />
+    <Compile Include="../SeiCompanion/Body/Walker.cs" Link="Walker.cs" />
+    <Compile Include="../SeiCompanion/Body/Motor.cs" Link="Motor.cs" />
+    <Compile Include="Stubs.cs" />
     <Compile Include="Program.cs" />
   </ItemGroup>
 </Project>

@@ -34,6 +34,12 @@ pieces follow the same shape.
 - tModLoader still runs Terraria 1.4.4.9 (checked with v2026.10.3.1, which
   reports it) even when the Steam game is newer, so a world made in a newer
   plain Terraria may not open in it. Not checked with a real client yet.
+  The installed game it starts from is another matter: its `InstallVerifier`
+  only accepts the 1.4.5.8 executable, by file hash, Steam and GOG copies both
+  (read in the v2026.10.3.1 source). For a GOG copy, put the tModLoader folder
+  next to the game's (`../Terraria`, on Linux also `../Terraria/game`) or keep
+  the game in GOG's default folder; a path with `steamapps` in it, `-steam`, or
+  a `libsteam_api.so` in the game folder makes it expect Steam.
 - The port and token are in `<save>/SeiCompanion/link.json`. Connect to
   `localhost`, not `127.0.0.1`: on Windows the mod's `HttpListener` can only
   bind that prefix without admin rights.
@@ -50,6 +56,13 @@ pieces follow the same shape.
   classifies those for analytics, never the model's text.
 - `src/main/games/terraria/index.ts` loads `install.ts` and `launch.ts` on
   first use (T780, launch speed). Keep them type-only imports there.
+- Rules that need no game live in game-free files (`Body/Nav.cs`,
+  `Body/Reflex.cs`) with their cases in `NavTests`: whom she fights by herself,
+  when she stops going after an enemy she cannot get to, and where to walk while
+  the player is in the air. Add the failing case there first.
+- A fight borrows the legs. `Companion.Tick` stops the leftover path when it
+  hands them back and calls `Walker.Excuse()`, so fights do not use up a
+  walk's tries.
 - What a player throws down is theirs (`Systems/DroppedItems.cs`): a server sees
   it as `EntitySource_Sync`, single player as `ThrowItem`. Never pick it up
   unasked; the `take` verb's `theirs` is the model's way to say they were asked.
@@ -82,8 +95,12 @@ pieces follow the same shape.
   player's walls, thrown-down things, chests, lava, deep drops, huts and mine shafts), plus
   whether her answers are true. Use a throwaway
   world for both. `scripts/terraria-night-bench.mjs`: zombies at night with
-  starter gear, every hit given and taken.
-- `cd native/terraria-mod/NavTests && dotnet run`: the path finder alone.
+  starter gear, every hit given and taken. `scripts/terraria-player-bench.mjs`:
+  a player who jumps, flies, wanders off or calls it off half-way, enemies
+  behind walls and on ledges, work at night, water, platforms, natural trees.
+- `cd native/terraria-mod/NavTests && dotnet run`: the path finder, the reflex
+  rules, and the real `Walker` and `Motor` over ASCII maps with stand-ins for the
+  game (`Stubs.cs`: no slopes, no doors). A pass there is not a pass in the game.
 - `node scripts/quality-eval/terraria/probe.mjs`: the real bot and model in a
   scripted session. Paid; keep it short.
 - Open, for the first paid run: **a gift nobody announces** (review B10,
