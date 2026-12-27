@@ -40,6 +40,12 @@ describe('lazy skin contract', () => {
     expect(callers).toEqual(['SkinGenerateButton.tsx', 'summonFlow.ts']);
   });
 
+  it('a parked Launch press asks the supervisor before it makes a skin; the button does not', () => {
+    const ipc = readFileSync(path.join(SRC, 'main', 'ipc.ts'), 'utf8');
+    expect(ipc).toMatch(/ensureMinecraftSkin\(id, \(\) => deps\.supervisor\.canLaunch\(id\)\)/);
+    expect(ipc).toMatch(/generateSkinForCharacter\(id\)/);
+  });
+
   it('the cast paints the free skin and marks the character pending', () => {
     const cast = readFileSync(path.join(SRC, 'main', 'uniqueGeneration.ts'), 'utf8');
     expect(cast).not.toMatch(/generate\/skin/);

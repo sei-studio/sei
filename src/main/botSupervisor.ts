@@ -483,10 +483,10 @@ export interface BotSupervisorOptions {
   /**
    * 261207 (T643a) persona moderation: may this character use Sei cloud?
    * Consulted next to cloudOverLimit before forking a CLOUD bot; false =
-   * refused (the popup was already raised). Fails open. Wired to
+   * refused (the popup was already raised, unless `notify: false`). Fails open. Wired to
    * cloud/personaModeration.personaCloudAllowed; optional for tests.
    */
-  personaAllowed?: (characterId: string) => Promise<boolean>;
+  personaAllowed?: (characterId: string, how?: { notify?: boolean }) => Promise<boolean>;
   /**
    * 261207 (T643a): the proxy refused a live bot's persona (lifecycle error
    * CLOUD_PERSONA_FLAGGED). Records the verdict and raises the popup.
@@ -581,6 +581,12 @@ export interface BotSupervisor {
    * re-explaining a failed join.
    */
   isWaitingForWorld(characterId: string): boolean;
+  /**
+   * 261227: would a launch of this character pass the checks made before it
+   * looks for a world (allowance, persona, key, name, provider)? Silent: shows
+   * no popup and changes no status.
+   */
+  canLaunch(characterId: string): Promise<boolean>;
   /**
    * Task 4 — route an in-app chat message into a live game session (shared
    * brain + prompt cache). Returns false if no session is live (caller falls
@@ -1163,83 +1169,14 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     reporter.playerNames = [userCfg.mc_username, userCfg.preferred_name].filter(
       (n): n is string => typeof n === 'string' && n.trim() !== '',
     );
-    let apiKey: string = '';
-    let cloudMode: { baseURL: string; authToken: string } | undefined;
-    if (aiBackendKind === 'cloud-proxy') {
-      // The bot needs a JWT at fork time. jwtBridge calls updateJwt() on
-      // every SIGNED_IN / TOKEN_REFRESHED, so latestJwt should be populated
-      // whenever the user has an active session. A null value means the
-      // user is signed out — the proxy will 401 and the renderer's
-      // hard-stop modal flow takes over. We still fork (don't block summon
-      // on JWT presence) because the 13-14 rotation pump can push a JWT
-      // mid-session via parentPort {type:'jwt'}.
-      cloudMode = { baseURL: PROXY_BASE_URL, authToken: latestJwt ?? '' };
-
-      // Pre-flight gate (260724). Refuse to fork a cloud bot when the account
-      // is over its weekly limit with no extra credits left: otherwise the bot
-      // joins the LAN world, every proxy call 402s, and the user stares at an
-      // idle, silent companion. Surface the hard stop instead and abort the
-      // summon so nothing joins. cloudOverLimit fails OPEN (false on any error /
-      // no session / BYOK), so this never blocks a funded or own-key user. The
-      // early throw runs BEFORE the 'connecting' status below, so the model row
-      // stays idle rather than flashing a connect.
-      //
-      // This is the ONLY summon-time refusal. The old minimum-balance heuristic
-      // and the persisted daily-dollar block are both gone: the server decides,
-      // and a call that starts with any allowance left is allowed to finish.
-      if (await opts.cloudOverLimit()) {
-        logger.warn(
-          '[sei/sup] summon blocked: allowance used up with no extra credits — raising popup, not forking the bot',
-        );
-        opts.emitHardStop({ reason: 'depleted' }, { surface: 'game', trigger: 'summon_gate', game });
-        sendStatus({ kind: 'idle', characterId });
-        throw new Error('CLOUD_CREDITS_DEPLETED');
-      }
-      // 261207 (T643a): a character whose persona is flagged never plays on
-      // Sei cloud. personaAllowed raised the popup; nothing is forked.
-      if (opts.personaAllowed && !(await opts.personaAllowed(characterId))) {
-        logger.warn('[sei/sup] summon blocked: persona flagged on cloud, not forking the bot');
-        sendStatus({ kind: 'idle', characterId });
-        throw new Error('CLOUD_PERSONA_FLAGGED');
-      }
-    } else {
-      // 260703 hard guard: local (BYOK) mode must NEVER fall back to the cloud
-      // JWT. A missing key fails HERE — visibly, before any fork — instead of
-      // surfacing as an opaque ENOENT-flavored BOT_CRASH (or worse, a summon
-      // that quietly rode the signed-in user's Supabase token through the
-      // paid proxy).
-      //
-      // 260817 (china-compat W10): ollama is the one KEYLESS local provider
-      // (plain local HTTP; the wizard saves no key for it, and both the main
-      // llm layer and the bot's ollama adapter take none). Skip the guard for
-      // it — the no-cloud-fallback property still holds, because llmInit
-      // below routes the fork to the ollama provider, never the proxy.
-      const localProvider = userCfg.provider ?? 'anthropic';
-      // 261017 (issue #46): the ChatGPT plan's credential is main's OAuth
-      // session, not api_key.bin; it is resolved into llmInit below.
-      if (localProvider !== 'ollama' && localProvider !== 'chatgpt') {
-        if (!(await hasApiKey())) {
-          const message =
-            'Local mode is on but no API key is saved. Add your API key in Settings, or switch to managed billing.';
-          sendStatus({ kind: 'error', error: 'LOCAL_NO_API_KEY', message, characterId });
-          throw new Error(`LOCAL_NO_API_KEY: ${message}`);
-        }
-        // GUI-05: loadApiKey can throw KEYCHAIN_UNAVAILABLE / decrypt errors when
-        // the user is locked out of their keychain. classify before forwarding so
-        // the renderer's CharacterPage shows ERROR_COPY[KEYCHAIN_LOCKED] copy
-        // (not the raw safeStorage stack frame).
-        try {
-          apiKey = await loadApiKey();
-        } catch (err) {
-          const ec = classifyChildError(err);
-          const message = (err && typeof err === 'object' && 'message' in err)
-            ? String((err as { message: unknown }).message)
-            : String(err);
-          sendStatus({ kind: 'error', error: ec, message, characterId });
-          throw err;
-        }
-      }
+    // Every check that can refuse the launch before it looks for a world.
+    const gate = await launchGate(characterId, userCfg, aiBackendKind);
+    if (!gate.ok) {
+      gate.announce(game);
+      throw gate.error;
     }
+    const { apiKey, llmInit } = gate;
+    let cloudMode = gate.cloudMode;
 
     // UserConfig (loaded above) populates the bot's player_username /
     // player_display_name from onboarding. mc_username is no longer collected
@@ -1272,88 +1209,6 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     const companionLang = companionLanguageFor(character, userCfg);
     const chatLanguage = companionLang.language;
     const languageAdopted = companionLang.adopted;
-    // 260816 (china-compat W2): bridge the Settings LLM provider picker into
-    // the bot. UserConfig.provider + provider_config were written by Settings
-    // and read by NOTHING until now — the init payload carried no llm config,
-    // so every bot session ran Anthropic regardless of the picker. Local
-    // (BYOK) only: cloud-proxy stays on the anthropic+cloudMode path (llmInit
-    // stays undefined). The builder is SHARED with _switchBackend's local
-    // branch (260828) so a mid-session cloud→local switch carries the same
-    // provider/model/base_url the next summon would — see
-    // src/main/llmInitSection.ts for the field semantics.
-    let llmInit: LlmInitSection | undefined;
-    if (aiBackendKind === 'local') {
-      llmInit = buildLlmInitSection(userCfg, apiKey);
-      if (llmInit.provider === 'chatgpt') {
-        // 261017 (issue #46): ChatGPT plan. A fresh ACCESS token from main's
-        // session (the refresh token never leaves main) plus the account
-        // catalog's model. A paused plan, a dead sign-in or plan use turned
-        // off refuses here, before the fork, with the matching error class.
-        try {
-          const { chatgptSession } = await loadChatgptPlan();
-          llmInit = await chatgptBotInitSection(chatgptSession(), async () => {
-            // Only a model the player PICKED is passed; otherwise the
-            // account catalog's default (buildLlmInitSection would have
-            // filled the static fallback).
-            const { resolveChatgptModel } = await import('./llm');
-            const r = await resolveChatgptModel(storedProviderModel(userCfg, 'chatgpt'));
-            return { model: r.model, reasoningEffort: r.reasoningEffort, vision: r.vision === 'yes' };
-          });
-        } catch (err) {
-          const code = err instanceof ChatgptSummonError ? err.code : 'NETWORK_OFFLINE';
-          const message = err instanceof Error ? err.message : String(err);
-          logger.warn(`[sei/sup] summon blocked: ${code}: ${message}`);
-          if (
-            code === 'CHATGPT_USAGE_LIMIT' ||
-            code === 'CHATGPT_NOT_ELIGIBLE' ||
-            code === 'CHATGPT_FORBIDDEN' ||
-            code === 'CHATGPT_AUTH_REJECTED' ||
-            code === 'CHATGPT_REQUEST_REJECTED'
-          ) {
-            withChatgptSession((s) => s.reportError(err instanceof ChatgptSummonError ? { code } : err));
-          }
-          sendStatus({ kind: 'error', error: code as ErrorClass, message, characterId });
-          throw new Error(`${code}: ${message}`);
-        }
-      }
-    }
-    if (!preferred_name) {
-      // 260828: this used to send error: 'BOT_CRASH' while throwing the
-      // PREFERRED_NAME_MISSING token — the renderer then showed "Sei stopped
-      // unexpectedly. Press Summon to restart.", inviting the retry loop
-      // production analytics caught (56 identical pre-gate failures in 13
-      // minutes). Send the real class so ERROR_COPY narrates the actual fix.
-      const status: BotStatus = {
-        kind: 'error',
-        error: 'PREFERRED_NAME_MISSING',
-        message: 'Your name is missing. Re-run onboarding from Settings.',
-        characterId,
-      };
-      sendStatus(status);
-      throw new Error('PREFERRED_NAME_MISSING');
-    }
-
-    // 261010: a local Ollama model must be able to run the game brain before
-    // the bot joins. Ollama not running, a model never pulled, or a model with
-    // no tool support (gemma3, llava, qwen2.5vl, ...) used to join the world
-    // and then stand there mute for the whole session. Fails open when Ollama's
-    // answer is unclear (checkOllamaForGame).
-    if (llmInit?.provider === 'ollama') {
-      const [{ checkOllamaForGame }, { OLLAMA_DEFAULT_BASE_URL }] = await Promise.all([
-        import('./llm/ollamaCapabilities'),
-        import('./llm/ollama'),
-      ]);
-      const problem = await checkOllamaForGame(
-        llmInit.base_url ?? OLLAMA_DEFAULT_BASE_URL,
-        llmInit.model ?? '',
-      );
-      if (problem) {
-        logger.warn(`[sei/sup] summon blocked: ${problem.error}: ${problem.message}`);
-        sendStatus({ kind: 'error', error: problem.error, message: problem.message, characterId });
-        throw new Error(`${problem.error}: ${problem.message}`);
-      }
-    }
-
     // Game adapters (M0): the game module says what the bot needs to join
     // (Minecraft: the cached LAN port + MOTD; null = nothing to join). The
     // missing-target error is the module's (Minecraft: LAN_NOT_OPEN, unchanged).
@@ -2508,6 +2363,205 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     }
   }
 
+  /** launchGate's answer: what the fork needs, or a refusal nobody was told about yet. */
+  type LaunchGate =
+    | {
+        ok: true;
+        apiKey: string;
+        cloudMode: { baseURL: string; authToken: string } | undefined;
+        llmInit: LlmInitSection | undefined;
+      }
+    | { ok: false; error: unknown; announce: (game: GameId) => void };
+
+  /**
+   * The account, key and name checks a launch must pass before it looks for a
+   * world. One copy for both users (261227): `_summon` announces a refusal and
+   * throws it; `canLaunch` (`quiet`) only asks, so the paid skin a parked
+   * Launch press starts follows the same rules as the launch itself.
+   */
+  async function launchGate(
+    characterId: string,
+    userCfg: Awaited<ReturnType<typeof loadUserConfig>>,
+    aiBackendKind: AiBackendKind,
+    quiet = false,
+  ): Promise<LaunchGate> {
+    const refuse = (error: unknown, announce: (game: GameId) => void): LaunchGate => ({ ok: false, error, announce });
+    let apiKey: string = '';
+    let cloudMode: { baseURL: string; authToken: string } | undefined;
+    if (aiBackendKind === 'cloud-proxy') {
+      // The bot needs a JWT at fork time. jwtBridge calls updateJwt() on
+      // every SIGNED_IN / TOKEN_REFRESHED, so latestJwt should be populated
+      // whenever the user has an active session. A null value means the
+      // user is signed out — the proxy will 401 and the renderer's
+      // hard-stop modal flow takes over. We still fork (don't block summon
+      // on JWT presence) because the 13-14 rotation pump can push a JWT
+      // mid-session via parentPort {type:'jwt'}.
+      cloudMode = { baseURL: PROXY_BASE_URL, authToken: latestJwt ?? '' };
+
+      // Pre-flight gate (260724). Refuse to fork a cloud bot when the account
+      // is over its weekly limit with no extra credits left: otherwise the bot
+      // joins the LAN world, every proxy call 402s, and the user stares at an
+      // idle, silent companion. Surface the hard stop instead and abort the
+      // summon so nothing joins. cloudOverLimit fails OPEN (false on any error /
+      // no session / BYOK), so this never blocks a funded or own-key user. The
+      // early throw runs BEFORE the 'connecting' status below, so the model row
+      // stays idle rather than flashing a connect.
+      //
+      // This is the ONLY summon-time refusal. The old minimum-balance heuristic
+      // and the persisted daily-dollar block are both gone: the server decides,
+      // and a call that starts with any allowance left is allowed to finish.
+      if (await opts.cloudOverLimit()) {
+        return refuse(new Error('CLOUD_CREDITS_DEPLETED'), (game) => {
+          logger.warn(
+            '[sei/sup] summon blocked: allowance used up with no extra credits — raising popup, not forking the bot',
+          );
+          opts.emitHardStop({ reason: 'depleted' }, { surface: 'game', trigger: 'summon_gate', game });
+          sendStatus({ kind: 'idle', characterId });
+        });
+      }
+      // 261207 (T643a): a character whose persona is flagged never plays on
+      // Sei cloud. personaAllowed raised the popup; nothing is forked.
+      if (
+        opts.personaAllowed &&
+        !(await (quiet ? opts.personaAllowed(characterId, { notify: false }) : opts.personaAllowed(characterId)))
+      ) {
+        return refuse(new Error('CLOUD_PERSONA_FLAGGED'), () => {
+          logger.warn('[sei/sup] summon blocked: persona flagged on cloud, not forking the bot');
+          sendStatus({ kind: 'idle', characterId });
+        });
+      }
+    } else {
+      // 260703 hard guard: local (BYOK) mode must NEVER fall back to the cloud
+      // JWT. A missing key fails HERE — visibly, before any fork — instead of
+      // surfacing as an opaque ENOENT-flavored BOT_CRASH (or worse, a summon
+      // that quietly rode the signed-in user's Supabase token through the
+      // paid proxy).
+      //
+      // 260817 (china-compat W10): ollama is the one KEYLESS local provider
+      // (plain local HTTP; the wizard saves no key for it, and both the main
+      // llm layer and the bot's ollama adapter take none). Skip the guard for
+      // it — the no-cloud-fallback property still holds, because llmInit
+      // below routes the fork to the ollama provider, never the proxy.
+      const localProvider = userCfg.provider ?? 'anthropic';
+      // 261017 (issue #46): the ChatGPT plan's credential is main's OAuth
+      // session, not api_key.bin; it is resolved into llmInit below.
+      if (localProvider !== 'ollama' && localProvider !== 'chatgpt') {
+        if (!(await hasApiKey())) {
+          const message =
+            'Local mode is on but no API key is saved. Add your API key in Settings, or switch to managed billing.';
+          return refuse(new Error(`LOCAL_NO_API_KEY: ${message}`), () =>
+            sendStatus({ kind: 'error', error: 'LOCAL_NO_API_KEY', message, characterId }));
+        }
+        // GUI-05: loadApiKey can throw KEYCHAIN_UNAVAILABLE / decrypt errors when
+        // the user is locked out of their keychain. classify before forwarding so
+        // the renderer's CharacterPage shows ERROR_COPY[KEYCHAIN_LOCKED] copy
+        // (not the raw safeStorage stack frame).
+        try {
+          apiKey = await loadApiKey();
+        } catch (err) {
+          const ec = classifyChildError(err);
+          const message = (err && typeof err === 'object' && 'message' in err)
+            ? String((err as { message: unknown }).message)
+            : String(err);
+          return refuse(err, () => sendStatus({ kind: 'error', error: ec, message, characterId }));
+        }
+      }
+    }
+
+    // 260816 (china-compat W2): bridge the Settings LLM provider picker into
+    // the bot. UserConfig.provider + provider_config were written by Settings
+    // and read by NOTHING until now — the init payload carried no llm config,
+    // so every bot session ran Anthropic regardless of the picker. Local
+    // (BYOK) only: cloud-proxy stays on the anthropic+cloudMode path (llmInit
+    // stays undefined). The builder is SHARED with _switchBackend's local
+    // branch (260828) so a mid-session cloud→local switch carries the same
+    // provider/model/base_url the next summon would — see
+    // src/main/llmInitSection.ts for the field semantics.
+    let llmInit: LlmInitSection | undefined;
+    if (aiBackendKind === 'local') {
+      llmInit = buildLlmInitSection(userCfg, apiKey);
+      if (llmInit.provider === 'chatgpt') {
+        // 261017 (issue #46): ChatGPT plan. A fresh ACCESS token from main's
+        // session (the refresh token never leaves main) plus the account
+        // catalog's model. A paused plan, a dead sign-in or plan use turned
+        // off refuses here, before the fork, with the matching error class.
+        try {
+          const { chatgptSession } = await loadChatgptPlan();
+          llmInit = await chatgptBotInitSection(chatgptSession(), async () => {
+            // Only a model the player PICKED is passed; otherwise the
+            // account catalog's default (buildLlmInitSection would have
+            // filled the static fallback).
+            const { resolveChatgptModel } = await import('./llm');
+            const r = await resolveChatgptModel(storedProviderModel(userCfg, 'chatgpt'));
+            return { model: r.model, reasoningEffort: r.reasoningEffort, vision: r.vision === 'yes' };
+          });
+        } catch (err) {
+          const code = err instanceof ChatgptSummonError ? err.code : 'NETWORK_OFFLINE';
+          const message = err instanceof Error ? err.message : String(err);
+          return refuse(new Error(`${code}: ${message}`), () => {
+            logger.warn(`[sei/sup] summon blocked: ${code}: ${message}`);
+            if (
+              code === 'CHATGPT_USAGE_LIMIT' ||
+              code === 'CHATGPT_NOT_ELIGIBLE' ||
+              code === 'CHATGPT_FORBIDDEN' ||
+              code === 'CHATGPT_AUTH_REJECTED' ||
+              code === 'CHATGPT_REQUEST_REJECTED'
+            ) {
+              withChatgptSession((s) => s.reportError(err instanceof ChatgptSummonError ? { code } : err));
+            }
+            sendStatus({ kind: 'error', error: code as ErrorClass, message, characterId });
+          });
+        }
+      }
+    }
+    if (!(userCfg.preferred_name ?? '').trim()) {
+      // 260828: this used to send error: 'BOT_CRASH' while throwing the
+      // PREFERRED_NAME_MISSING token — the renderer then showed "Sei stopped
+      // unexpectedly. Press Summon to restart.", inviting the retry loop
+      // production analytics caught (56 identical pre-gate failures in 13
+      // minutes). Send the real class so ERROR_COPY narrates the actual fix.
+      const status: BotStatus = {
+        kind: 'error',
+        error: 'PREFERRED_NAME_MISSING',
+        message: 'Your name is missing. Re-run onboarding from Settings.',
+        characterId,
+      };
+      return refuse(new Error('PREFERRED_NAME_MISSING'), () => sendStatus(status));
+    }
+
+    // 261010: a local Ollama model must be able to run the game brain before
+    // the bot joins. Ollama not running, a model never pulled, or a model with
+    // no tool support (gemma3, llava, qwen2.5vl, ...) used to join the world
+    // and then stand there mute for the whole session. Fails open when Ollama's
+    // answer is unclear (checkOllamaForGame).
+    if (llmInit?.provider === 'ollama') {
+      const [{ checkOllamaForGame }, { OLLAMA_DEFAULT_BASE_URL }] = await Promise.all([
+        import('./llm/ollamaCapabilities'),
+        import('./llm/ollama'),
+      ]);
+      const problem = await checkOllamaForGame(
+        llmInit.base_url ?? OLLAMA_DEFAULT_BASE_URL,
+        llmInit.model ?? '',
+      );
+      if (problem) {
+        return refuse(new Error(`${problem.error}: ${problem.message}`), () => {
+          logger.warn(`[sei/sup] summon blocked: ${problem.error}: ${problem.message}`);
+          sendStatus({ kind: 'error', error: problem.error, message: problem.message, characterId });
+        });
+      }
+    }
+    return { ok: true, apiKey, cloudMode, llmInit };
+  }
+
+  async function canLaunch(characterId: string): Promise<boolean> {
+    try {
+      const [userCfg, kind] = [await loadUserConfig(), await getAiBackendKind()];
+      return (await launchGate(characterId, userCfg, kind, true)).ok;
+    } catch {
+      return false; // the launch would throw here too
+    }
+  }
+
   /**
    * WR-05 follow-up: live-swap the AI backend on the RUNNING bot. Posts a
    * `{type:'backend-switch'}` message that the bot forwards into the live
@@ -2775,6 +2829,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
 
   return {
     summon,
+    canLaunch,
     stop: (characterId?: string, reason: StopReason = 'user_stop') =>
       characterId ? _stop(characterId, STOP_TIMEOUT_MS, reason) : _stopAll(STOP_TIMEOUT_MS, reason),
     switchBackend: _switchBackend,

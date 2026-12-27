@@ -36,7 +36,7 @@ import { withFileLock } from '../bot/brain/storage/fileLock.js';
 import { legacyMcUsernameFromName, mcUsernameFromName } from '../bot/names.js';
 import { paths } from './paths';
 import { getCharacter, patchCharacter, saveCharacter } from './characterStore';
-import { SKIN_PENDING_KEY, type Character, type Skin, type SkinSource } from '../shared/characterSchema';
+import { SKIN_PENDING_KEY, skinPendingOf, type Character, type Skin, type SkinSource } from '../shared/characterSchema';
 
 /**
  * Read the PNG bytes that should be served for this persona, honoring its
@@ -66,6 +66,14 @@ export async function resolveSkinPng(character: Character): Promise<Buffer | nul
   return null;
 }
 
+/** applyPng({onlyWhilePending}) found the placeholder already replaced. */
+export class SkinNotPendingError extends Error {
+  constructor(personaId: string) {
+    super(`applyPng: '${personaId}' no longer has its placeholder skin`);
+    this.name = 'SkinNotPendingError';
+  }
+}
+
 /**
  * Apply a PNG: validate magic+IHDR, write atomically, sha256-verify, patch the
  * character's skin descriptor, optionally update per-persona MC username,
@@ -78,7 +86,7 @@ export async function resolveSkinPng(character: Character): Promise<Buffer | nul
  *   - null      → leave the persisted username untouched (renderer sentinel for "no change")
  *   - '' (empty string after trim) → clear the username (fall back to effectiveMcUsername: the folded persona name)
  *   - any other string → set as the per-persona MC username (CharacterSchema.parse
- *     inside saveCharacter validates the regex `^[A-Za-z0-9_]+$` + length 1-16)
+ *     inside patchCharacter validates the regex `^[A-Za-z0-9_]+$` + length 1-16)
  *
  * Defense-in-depth: we re-validate PNG bytes here even though the renderer's
  * upload dialog and the IPC schema both reject non-PNG input. Main
@@ -97,8 +105,14 @@ export async function applyPng(args: {
    * is final, so a later Minecraft launch must not replace it.
    */
   skinPending?: boolean;
+  /**
+   * 261227: apply only while `skin_pending` is still set, else throw
+   * SkinNotPendingError and change nothing (a launch's generated skin must not
+   * replace one the player chose while it was being made).
+   */
+  onlyWhilePending?: boolean;
 }): Promise<{ skin: Skin; username: string | null }> {
-  const { personaId, pngBytes, source, mojangUsername = null, username = undefined, skinPending } = args;
+  const { personaId, pngBytes, source, mojangUsername = null, username = undefined, skinPending, onlyWhilePending } = args;
   if (source !== 'upload' && source !== 'username') {
     throw new Error(`applyPng: invalid source '${source}' (must be 'upload' or 'username')`);
   }
@@ -122,9 +136,6 @@ export async function applyPng(args: {
   }
   await mkdir(paths.skinsDir(), { recursive: true });
   const target = paths.skinPngPath(personaId);
-  await withFileLock(target, async () => {
-    await atomicWrite(target, pngBytes);
-  });
   const sha256 = crypto.createHash('sha256').update(pngBytes).digest('hex');
   const newSkin: Skin = {
     source,
@@ -138,11 +149,21 @@ export async function applyPng(args: {
   // re-validates the regex + length cap when we hand it the new value.
   // SINGLE atomic write. Skin descriptor + username
   // land together so the persisted character is never half-applied.
-  const character = await patchCharacter(personaId, (c) => {
-    // null / undefined → leave character.username unchanged; '' = explicit
-    // clear; anything else = explicit set (validated downstream).
-    const nextUsername = typeof username === 'string' ? username.trim() || null : c.username;
-    return { ...c, skin: newSkin, username: nextUsername, metadata: withSkinPending(c.metadata, skinPending === true) };
+  // The skin's lock covers the check, the PNG and the descriptor, so an upload
+  // and a finishing launch skin cannot leave one's image with the other's
+  // descriptor. (patchCharacter locks the character file, a different lock.)
+  const character = await withFileLock(target, async () => {
+    if (onlyWhilePending) {
+      const current = await getCharacter(personaId);
+      if (current && !skinPendingOf(current)) throw new SkinNotPendingError(personaId);
+    }
+    await atomicWrite(target, pngBytes);
+    return await patchCharacter(personaId, (c) => {
+      // null / undefined → leave character.username unchanged; '' = explicit
+      // clear; anything else = explicit set (validated downstream).
+      const nextUsername = typeof username === 'string' ? username.trim() || null : c.username;
+      return { ...c, skin: newSkin, username: nextUsername, metadata: withSkinPending(c.metadata, skinPending === true) };
+    });
   });
   if (!character) throw new Error(`applyPng: character not found '${personaId}'`);
 
@@ -177,21 +198,24 @@ export async function applyPng(args: {
  * ENOENT which we swallow.
  */
 export async function removePng(personaId: string): Promise<Skin> {
-  const character = await getCharacter(personaId);
-  if (!character) throw new Error(`removePng: character not found '${personaId}'`);
-  try {
-    await unlink(paths.skinPngPath(personaId));
-  } catch {
-    /* ignore ENOENT — best-effort cleanup */
-  }
   const newSkin: Skin = {
     source: 'none',
     mojang_username: null,
     png_sha256: null,
     applied_at: new Date().toISOString(),
   };
-  // A removed skin is a choice too: no Gemini skin at the next launch.
-  await saveCharacter({ ...character, skin: newSkin, metadata: withSkinPending(character.metadata, false) });
+  // Same lock as applyPng: a launch's skin finishing now must see the removal.
+  await withFileLock(paths.skinPngPath(personaId), async () => {
+    const character = await getCharacter(personaId);
+    if (!character) throw new Error(`removePng: character not found '${personaId}'`);
+    try {
+      await unlink(paths.skinPngPath(personaId));
+    } catch {
+      /* ignore ENOENT — best-effort cleanup */
+    }
+    // A removed skin is a choice too: no Gemini skin at the next launch.
+    await saveCharacter({ ...character, skin: newSkin, metadata: withSkinPending(character.metadata, false) });
+  });
   return newSkin;
 }
 

@@ -841,8 +841,10 @@ every version. Only the version on display reaches the cloud.
   `portraitSrc.ts` cache-busts the canonical image after a swap.
 
 **Lazy Minecraft skins (261027, launch-only since 261227).** The Gemini skin
-(proxy `POST /generate/skin`, billed to the player's allowance or credits) is
-not made at creation, and not by looking at the launch panel either. `src/main/skinGeneration.ts` is the ONLY caller of
+(proxy `POST /generate/skin`, a paid image call for Sei) is not made at
+creation, and not by looking at the launch panel either. Players are not
+charged for skins at the moment: the proxy can bill them (below), but that
+switch (`SKIN_BILLING`) is off. `src/main/skinGeneration.ts` is the ONLY caller of
 the route (pinned by `lazySkin.contract.test.ts`).
 - **Creation** paints the free local skin (img2skin's no-LLM painter,
   `paintFallbackSkin`) and saves the character with
@@ -856,8 +858,14 @@ the route (pinned by `lazySkin.contract.test.ts`).
   window) or the summon itself (the module's fire-and-forget `onLaunch`, which
   the supervisor calls when a world wait starts and again once a world is
   there, before the pack and the fork; this covers the chat/voice `launch()`
-  tool). Owner only (`!is_default && (!owner || owner === userId)`), pending
-  only, once per character per app run, single-flight. Shared characters never
+  tool). The parked press has not been through the supervisor yet, so
+  `skin:ensure` asks `supervisor.canLaunch` first: `launchGate`, the same
+  allowance / persona / key / name / provider checks `_summon` runs, without
+  popups. Owner only (`!is_default && (!owner || owner === userId)`), pending
+  only, one image request per character per app run (a launch while signed out
+  or without a portrait sends none and does not count), single-flight. A skin
+  the player uploads or removes while it runs stays: a launch's result is
+  applied only while `skin_pending` is set (`applyPng({onlyWhilePending})`). Shared characters never
   generate: the owner's skin syncs and others download it.
 - **The launch panel only reports** (`useMinecraftSkinPrep` ->
   `skin:progress`, which never starts a run): nothing before the first launch,
@@ -870,14 +878,16 @@ the route (pinned by `lazySkin.contract.test.ts`).
   run is going (`sendSkinWhenMade`, at most `SKIN_HOLD_MS`) and answers with
   the finished skin. The companion wears Minecraft's default skin until then.
   CustomSkinLoader times out after 10 s without a byte, so the hold sends the
-  PNG signature one byte at a time. A run that fails or outlasts the hold
+  start of the PNG one byte every 5 s: the first 16 bytes (signature, header
+  chunk length and name) are the same in every PNG. That covers 75 s, as long
+  as a launch used to wait. Stopping the server ends held requests at once. A run that fails or outlasts the hold
   leaves the painted skin on until Minecraft restarts. Skins are sent with
   `max-age=0`: without it CustomSkinLoader reuses its copy for ten minutes.
   Requests with a browser user agent (Sei's previews) are never held.
 - **The profile button** (`SkinGenerateButton` under the skin preview,
   `skin:generate`): "Make Minecraft skin (uses credits)" or "Regenerate skin
   (uses credits)", a new billed call each press.
-- **Billing:** the client sends `x-sei-charge-confirm: 1`; the proxy holds the
+- **Billing (built, switched off):** the client sends `x-sei-charge-confirm: 1`; the proxy holds the
   charge and returns `x-sei-charge-id`; the client confirms `{charge_id,
   used}` at `/generate/skin/confirm`, `used: false` when img2skin could not map
   the image (no charge). 402 (`insufficient_credits`), 429 (daily cap) or a

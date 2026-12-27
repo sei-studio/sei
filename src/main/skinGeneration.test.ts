@@ -62,6 +62,7 @@ vi.mock('img2skin/src/pipeline.js', () => ({
   ),
 }));
 
+import { applyPng, removePng } from './skinStore';
 import {
   ensureMinecraftSkin,
   generateSkinForCharacter,
@@ -454,9 +455,90 @@ describe('what a launch, a join and an open panel see (261227)', () => {
     await generateSkinForCharacter(ID);
     await vi.waitFor(() => expect(h.events).toHaveLength(2));
     expect(h.events).toEqual([
-      { name: 'skin_generation', props: { character_id: ID, trigger: 'launch', outcome: 'generated', gen_ms: expect.any(Number), game_client: 'waiting' } },
-      { name: 'skin_generation', props: { character_id: ID, trigger: 'button', outcome: 'insufficient_credits', gen_ms: expect.any(Number), game_client: 'none' } },
+      { name: 'skin_generation', props: { character_id: ID, trigger: 'launch', outcome: 'generated', image_made: true, gen_ms: expect.any(Number), game_client: 'waiting' } },
+      { name: 'skin_generation', props: { character_id: ID, trigger: 'button', outcome: 'insufficient_credits', image_made: false, gen_ms: expect.any(Number), game_client: 'none' } },
     ]);
+  });
+});
+
+describe('review fixes (261228)', () => {
+  /** Hold the skin answer until released. */
+  function hold(): () => void {
+    let go!: (r: Response) => void;
+    skinAnswer = () => new Promise<Response>((r) => (go = r)) as unknown as Response;
+    return () => go(okPanel());
+  }
+  const skinFile = (): Promise<Buffer> => readFile(path.join(h.root, 'skins', `${ID}.png`));
+
+  it('a skin the player uploads while a launch makes one stays, and the image is reported as not used', async () => {
+    h.chars.set(ID, mkChar());
+    const release = hold();
+    const launch = ensureMinecraftSkin(ID);
+    await vi.waitFor(() => expect(skinCalls()).toHaveLength(1));
+    await applyPng({ personaId: ID, pngBytes: png(77), source: 'upload' });
+    const mine = stored().skin.png_sha256;
+    // Her own skin is ready: the game must not be held for one that will be dropped.
+    expect(runningSkin(ID, stored())).toBeNull();
+    expect(runningSkin(ID, mkChar())).not.toBeNull();
+    release();
+    expect((await launch).outcome).toBe('skipped');
+    expect(stored().skin.png_sha256).toBe(mine);
+    expect((await skinFile()).equals(png(77))).toBe(true);
+    expect(confirmCalls().map((c) => c.body)).toEqual([{ charge_id: CHARGE_ID, used: false }]);
+    await vi.waitFor(() => expect(h.events).toHaveLength(1));
+    expect(h.events[0].props).toMatchObject({ trigger: 'launch', outcome: 'superseded', image_made: true });
+  });
+
+  it('a skin the player removes meanwhile stays removed', async () => {
+    h.chars.set(ID, mkChar());
+    const release = hold();
+    const launch = ensureMinecraftSkin(ID);
+    await vi.waitFor(() => expect(skinCalls()).toHaveLength(1));
+    await removePng(ID);
+    release();
+    await launch;
+    expect(stored().skin.source).toBe('none');
+    await expect(skinFile()).rejects.toThrow();
+  });
+
+  it('the profile button still replaces a skin the player uploaded', async () => {
+    h.chars.set(ID, mkChar({ metadata: {} }));
+    expect((await generateSkinForCharacter(ID)).outcome).toBe('generated');
+    expect((await skinFile()).equals(png(2))).toBe(true);
+  });
+
+  it('a launch while signed out or without a portrait does not use up the one automatic try, and sends no event', async () => {
+    h.chars.set(ID, mkChar());
+    h.session = null;
+    expect((await ensureMinecraftSkin(ID)).outcome).toBe('not_signed_in');
+    h.session = { access_token: 'jwt-1', user: { id: 'user-1' } };
+    const portrait = path.join(h.root, 'portraits', `${ID}.png`);
+    await rm(portrait);
+    expect((await ensureMinecraftSkin(ID)).outcome).toBe('no_portrait');
+    await writeFile(portrait, png(5));
+    expect((await ensureMinecraftSkin(ID)).outcome).toBe('generated');
+    await vi.waitFor(() => expect(h.events.length).toBeGreaterThan(0));
+    expect(h.events.map((e) => (e.props as { outcome: string }).outcome)).toEqual(['generated']);
+  });
+
+  it('a parked launch that would be refused makes no call and leaves the try for a later launch', async () => {
+    h.chars.set(ID, mkChar());
+    expect((await ensureMinecraftSkin(ID, async () => false)).outcome).toBe('skipped');
+    expect(
+      (await ensureMinecraftSkin(ID, async () => {
+        throw new Error('config unreadable');
+      })).outcome,
+    ).toBe('skipped');
+    expect(calls).toHaveLength(0);
+    expect((await ensureMinecraftSkin(ID, async () => true)).outcome).toBe('generated');
+    expect(skinCalls()).toHaveLength(1);
+  });
+
+  it('the launch check is not asked when there is nothing to make', async () => {
+    h.chars.set(ID, mkChar({ metadata: {} }));
+    const mayLaunch = vi.fn(async () => true);
+    await ensureMinecraftSkin(ID, mayLaunch);
+    expect(mayLaunch).not.toHaveBeenCalled();
   });
 });
 

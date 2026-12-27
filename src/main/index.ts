@@ -1591,10 +1591,10 @@ async function bootstrap(): Promise<void> {
     emitHardStop: emitCreditsHardStop,
     // 261207 (T643a) persona moderation: a flagged character never forks a
     // cloud bot, and a proxy refusal mid-session raises the same popup.
-    personaAllowed: async (id) => {
+    personaAllowed: async (id, how) => {
       try {
         const { personaCloudAllowed } = await import('./cloud/personaModeration');
-        return await personaCloudAllowed(id, 'game');
+        return await personaCloudAllowed(id, 'game', how);
       } catch {
         return true;
       }

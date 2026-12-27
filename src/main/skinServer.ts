@@ -85,13 +85,19 @@ export const SKIN_SERVER_DEV_PORT = 54323;
  * the painted placeholder would leave it on her for the rest of the day.
  *
  * CustomSkinLoader gives up after 10 s without a byte (setReadTimeout, 14.x
- * and 15.x), so the wait sends the PNG signature one byte at a time: those 8
- * bytes are the same in every PNG, whichever skin follows. She shows the
- * game's default skin meanwhile. After SKIN_HOLD_MS she gets the skin she has.
+ * and 15.x), so the wait sends the start of the PNG one byte at a time. The
+ * first 16 bytes are the same in every PNG, whichever skin follows: the
+ * signature, then the length (13) and the name of the header chunk. 15 of them
+ * at 5 s apart last the whole SKIN_HOLD_MS, which is as long as a launch used
+ * to wait for the skin. She shows the game's default skin meanwhile, and after
+ * SKIN_HOLD_MS she gets the skin she has.
  */
-export const SKIN_HOLD_MS = 28_000;
-const SKIN_HOLD_BYTE_MS = 4_000;
-const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+export const SKIN_HOLD_MS = 75_000;
+const SKIN_HOLD_BYTE_MS = 5_000;
+const PNG_START = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, // signature
+  0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, // 13, "IHDR"
+]);
 
 /** `max-age=0`: without it CustomSkinLoader reuses its copy for ten minutes. */
 const SKIN_CACHE_CONTROL = 'no-store, max-age=0';
@@ -131,13 +137,18 @@ async function sendSkinWhenMade(args: {
   making: Promise<unknown>;
   holdMs: number;
   byteMs: number;
+  /** Answers being held; the server ends them when it stops. */
+  held: Set<http.ServerResponse>;
 }): Promise<void> {
   const { res, characterId, making } = args;
+  if (res.destroyed) return; // the game left before the hold began
   let sent = 0;
   // Never the last byte: it goes out with the image.
   const sendByte = (): void => {
-    if (sent < PNG_SIGNATURE.length - 1) res.write(PNG_SIGNATURE.subarray(sent, ++sent));
+    if (sent < PNG_START.length - 1) res.write(PNG_START.subarray(sent, ++sent));
   };
+  args.held.add(res);
+  res.once('close', () => args.held.delete(res));
   noteSkinClient(characterId, 'waiting');
   res.writeHead(200, args.headers);
   sendByte();
@@ -160,7 +171,7 @@ async function sendSkinWhenMade(args: {
   const png = await readSkinPng({ username: args.username, listCharacters });
   // No skin at all: break the answer off. A body that ends early but cleanly
   // would pass CustomSkinLoader's PNG check on the bytes already sent.
-  if (png) res.end(png.subarray(sent));
+  if (png?.subarray(0, sent).equals(PNG_START.subarray(0, sent))) res.end(png.subarray(sent));
   else res.destroy();
 }
 
@@ -208,6 +219,8 @@ function listenOn(server: http.Server, port: number): Promise<void> {
 export async function createSkinServer(
   args: { port?: number; texturesRoot?: string | null; skinHoldMs?: number; skinHoldByteMs?: number } = {},
 ): Promise<SkinServer> {
+  const held = new Set<http.ServerResponse>();
+  let stopping = false;
   const server = http.createServer(async (req, res) => {
     try {
       const url = req.url || '';
@@ -264,10 +277,10 @@ export async function createSkinServer(
       const username = m[1];
       // Only the game waits: Sei's own previews (a browser user agent) show the
       // skin she has now and refresh when it changes.
-      if (anySkinRunning() && !/^Mozilla\//.test(req.headers['user-agent'] ?? '')) {
+      if (!stopping && anySkinRunning() && !/^Mozilla\//.test(req.headers['user-agent'] ?? '')) {
         const owner = await findSkinOwner({ username, listCharacters });
-        const making = owner ? runningSkin(owner.id) : null;
-        if (owner && making) {
+        const making = owner ? runningSkin(owner.id, owner) : null;
+        if (owner && making && !stopping) {
           await sendSkinWhenMade({
             res,
             headers: { ...corsHeaders, 'content-type': 'image/png', 'cache-control': SKIN_CACHE_CONTROL },
@@ -276,6 +289,7 @@ export async function createSkinServer(
             making,
             holdMs: args.skinHoldMs ?? SKIN_HOLD_MS,
             byteMs: args.skinHoldByteMs ?? SKIN_HOLD_BYTE_MS,
+            held,
           });
           return;
         }
@@ -340,7 +354,12 @@ export async function createSkinServer(
   return {
     baseUrl,
     port,
-    // Bounded (261031): a keep-alive socket must not hang the quit.
-    stop: () => stopHttpServer(server),
+    // Bounded (261031): a keep-alive socket must not hang the quit. A held
+    // skin request would use up that whole bound, so it ends first.
+    stop: () => {
+      stopping = true;
+      for (const res of held) res.destroy();
+      return stopHttpServer(server);
+    },
   };
 }

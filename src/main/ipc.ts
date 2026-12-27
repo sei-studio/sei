@@ -3628,7 +3628,9 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   ipcMain.handle(IpcChannel.skin.ensure, async (_event, idArg: unknown): Promise<SkinGenResult> => {
     const id = IdSchema.parse(idArg);
     const { ensureMinecraftSkin } = await import('./skinGeneration');
-    return await ensureMinecraftSkin(id);
+    // Not summoned yet, so the supervisor's checks have not run: a launch they
+    // would refuse makes no paid skin.
+    return await ensureMinecraftSkin(id, () => deps.supervisor.canLaunch(id));
   });
   ipcMain.handle(IpcChannel.skin.progress, async (_event, idArg: unknown): Promise<SkinGenResult> => {
     const id = IdSchema.parse(idArg);

@@ -1,8 +1,9 @@
 /**
  * Minecraft skin generation (261027, lazy skins).
  *
- * A Gemini skin is one billed proxy call (POST /generate/skin, charged to the
- * player's allowance or credits by the proxy). It used to run on every
+ * A Gemini skin is one paid image call for Sei (proxy POST /generate/skin).
+ * Players are not charged for it at the moment: the proxy can bill them
+ * (below), but that switch is off. It used to run on every
  * character creation, for characters most players never take into Minecraft.
  * Now:
  *
@@ -14,16 +15,17 @@
  *     launch panel no longer does, many who opened it never tried to join):
  *     the Launch press that finds no open world (skin:ensure), and every
  *     summon that passed the supervisor's gates (the Minecraft module's
- *     onLaunch, which covers the chat and voice launch() tool too). At most
- *     once per character per app run; a character whose skin was already made
- *     is never sent again.
+ *     onLaunch, which covers the chat and voice launch() tool too). A press
+ *     the supervisor would refuse (canLaunch) starts nothing. At most one
+ *     request per character per app run; a character whose skin was already
+ *     made is never sent again, and a skin the player picks meanwhile stays.
  *   - The launch never waits for it. A companion that joins while it runs
  *     gets it anyway: the skin server holds the game's skin request until
  *     runningSkin settles (skinServer.ts).
  *   - generateSkinForCharacter is the explicit button on the profile (skin:
  *     generate), a new billed call every time it is pressed.
  *
- * Billing stays on the proxy. This client asks for confirm mode
+ * Billing, when it is on, stays on the proxy. This client asks for confirm mode
  * (x-sei-charge-confirm: 1): the proxy holds the charge, hands back its id in
  * x-sei-charge-id, and settles once we report whether the image became the
  * skin (POST /generate/skin/confirm). So an image img2skin cannot map (we then
@@ -42,7 +44,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { paths } from './paths';
 import { getCharacter, patchCharacter } from './characterStore';
-import { applyPng } from './skinStore';
+import { applyPng, SkinNotPendingError } from './skinStore';
 import { loadAnalytics } from './lazyAnalytics';
 import { skinPendingOf, type Character, type Skin } from '../shared/characterSchema';
 import type { SkinGenOutcome, SkinGenResult } from '../shared/ipc';
@@ -235,9 +237,12 @@ async function latestSkin(characterId: string): Promise<Skin | null> {
   return (await getCharacter(characterId))?.skin ?? null;
 }
 
-async function runGeneration(characterId: string): Promise<SkinGenResult> {
+async function runGeneration(characterId: string, trigger: SkinTrigger, info: RunInfo): Promise<SkinGenResult> {
   const char = await getCharacter(characterId);
   if (!char) return { outcome: 'failed', skin: null };
+  // A launch only ever replaces the creation placeholder. The player may put
+  // on (or take off) a skin of their own while it runs: that one stays.
+  const onlyWhilePending = trigger === 'launch';
   const done = (outcome: SkinGenOutcome, skin: Skin | null = char.skin): SkinGenResult => ({ outcome, skin });
 
   const session = await currentSession();
@@ -249,6 +254,10 @@ async function runGeneration(characterId: string): Promise<SkinGenResult> {
   const variant = skinVariantOf(char);
   const wasPending = skinPendingOf(char);
 
+  // From here it is a real attempt: only this uses up the launch's one
+  // automatic try, not a launch while signed out or without a portrait.
+  ensured.add(characterId);
+  info.sent = true;
   const panel = await requestPanelAtlas(image, session.jwt);
   let outcome: SkinGenOutcome;
   // Retry at a later launch only when Gemini was never reached (credits,
@@ -257,18 +266,26 @@ async function runGeneration(characterId: string): Promise<SkinGenResult> {
   let keepPending = wasPending;
   if (panel.ok) {
     keepPending = false;
+    info.imageMade = true;
     let used = false;
+    let superseded = false;
     try {
       const skin = await panelAtlasToSkin(image, panel.atlas, variant);
       if (skin) {
-        await applyPng({ personaId: characterId, pngBytes: skin, source: 'upload' });
+        await applyPng({ personaId: characterId, pngBytes: skin, source: 'upload', onlyWhilePending });
         used = true;
       }
     } catch (err) {
-      console.warn(`[sei] skin panel mapping failed for ${characterId}: ${(err as Error).message}`);
+      superseded = err instanceof SkinNotPendingError;
+      const what = superseded ? 'generated skin dropped' : 'skin panel mapping failed';
+      console.warn(`[sei] ${what} for ${characterId}: ${(err as Error).message}`);
     }
     if (panel.chargeId) await confirmCharge(panel.chargeId, used, session.jwt);
     if (used) return done('generated', await latestSkin(characterId));
+    if (superseded) {
+      info.superseded = true;
+      return done('skipped', await latestSkin(characterId));
+    }
     outcome = 'failed';
   } else {
     console.warn(`[sei] skin generation for ${characterId} did not run: ${panel.outcome} (${panel.detail})`);
@@ -281,7 +298,7 @@ async function runGeneration(characterId: string): Promise<SkinGenResult> {
   if (latest && latest.skin.source === 'none') {
     try {
       const painted = await paintFallbackSkin(image, variant);
-      await applyPng({ personaId: characterId, pngBytes: painted, source: 'upload', skinPending: keepPending });
+      await applyPng({ personaId: characterId, pngBytes: painted, source: 'upload', skinPending: keepPending, onlyWhilePending });
     } catch (err) {
       console.warn(`[sei] fallback skin paint failed for ${characterId}: ${(err as Error).message}`);
     }
@@ -310,6 +327,20 @@ async function clearPending(characterId: string): Promise<void> {
 
 /** What started a generation: a Minecraft launch, or the profile's button. */
 type SkinTrigger = 'launch' | 'button';
+/** What a run got to, for analytics and for a press that joined it. */
+interface RunInfo {
+  /** The image request went out. */
+  sent: boolean;
+  /** The proxy answered with an image (used or not). */
+  imageMade: boolean;
+  /** The player changed the skin meanwhile, so the image was dropped. */
+  superseded: boolean;
+}
+interface Run {
+  trigger: SkinTrigger;
+  info: RunInfo;
+  result: Promise<SkinGenResult>;
+}
 /**
  * The game's skin request for a companion that joined while its skin was being
  * made (skinServer.ts): 'waiting' = held right now, 'gave_up' = it was answered
@@ -322,8 +353,8 @@ export type SkinClientState = 'waiting' | 'gave_up';
  * is added synchronously, before the first await, so a launch, a join and the
  * game's skin request right behind it all see the same run.
  */
-const inflight = new Map<string, Promise<SkinGenResult>>();
-/** Characters ensureMinecraftSkin already tried this app run. */
+const inflight = new Map<string, Run>();
+/** Characters whose image request already went out this app run. */
 const ensured = new Set<string>();
 /** The last real outcome per character this app run (never 'skipped'). */
 const lastResult = new Map<string, SkinGenResult>();
@@ -332,37 +363,47 @@ const clientState = new Map<string, SkinClientState>();
 function singleFlight(
   characterId: string,
   trigger: SkinTrigger,
-  run: () => Promise<SkinGenResult>,
-): Promise<SkinGenResult> {
+  run: (info: RunInfo) => Promise<SkinGenResult>,
+): Run {
   const running = inflight.get(characterId);
   if (running) return running;
   const startedAt = Date.now();
-  const p = run()
+  const info: RunInfo = { sent: false, imageMade: false, superseded: false };
+  const result = run(info)
     .catch((err: unknown): SkinGenResult => {
       console.warn(`[sei] skin generation threw for ${characterId}: ${(err as Error).message}`);
       return { outcome: 'failed', skin: null };
     })
     .then((res) => {
-      if (res.outcome !== 'skipped') {
-        lastResult.set(characterId, res);
-        trackGeneration(characterId, trigger, res.outcome, Date.now() - startedAt);
-      }
+      if (res.outcome !== 'skipped') lastResult.set(characterId, res);
+      if (info.sent) trackGeneration(characterId, trigger, res.outcome, info, Date.now() - startedAt);
       return res;
     })
     .finally(() => {
       inflight.delete(characterId);
       clientState.delete(characterId);
     });
-  inflight.set(characterId, p);
-  return p;
+  const entry: Run = { trigger, info, result };
+  inflight.set(characterId, entry);
+  return entry;
 }
 
-/** Shape only. `game_client` says whether the companion was already in the world. */
-function trackGeneration(characterId: string, trigger: SkinTrigger, outcome: SkinGenOutcome, ms: number): void {
+/**
+ * One event per image request, so nothing is counted where none was sent.
+ * Shape only; the props are explained in docs/agents/instrumenting-surfaces.md.
+ */
+function trackGeneration(
+  characterId: string,
+  trigger: SkinTrigger,
+  outcome: SkinGenOutcome,
+  info: RunInfo,
+  ms: number,
+): void {
   const props = {
     character_id: characterId,
     trigger,
-    outcome,
+    outcome: info.superseded ? 'superseded' : outcome,
+    image_made: info.imageMade,
     gen_ms: ms,
     game_client: clientState.get(characterId) ?? 'none',
   };
@@ -373,19 +414,27 @@ function trackGeneration(characterId: string, trigger: SkinTrigger, outcome: Ski
 
 /** The profile's skin button: a new billed call each press (joins a running one). */
 export async function generateSkinForCharacter(characterId: string): Promise<SkinGenResult> {
-  ensured.add(characterId);
-  const res = await singleFlight(characterId, 'button', () => runGeneration(characterId));
+  const run = singleFlight(characterId, 'button', (info) => runGeneration(characterId, 'button', info));
+  const res = await run.result;
   // It joined a launch's check that then had nothing to do: the press still counts.
-  return res.outcome === 'skipped' ? generateSkinForCharacter(characterId) : res;
+  if (res.outcome === 'skipped' && !run.info.superseded) return generateSkinForCharacter(characterId);
+  return res;
 }
 
 /**
  * Minecraft launch: generate only while the character still has its creation
- * placeholder, at most once per app run. Never throws; callers never wait on
- * it to let the companion join.
+ * placeholder, at most one request per app run. Never throws; callers never
+ * wait on it to let the companion join.
+ *
+ * `mayLaunch` is for a launch the supervisor has not checked yet (parked, no
+ * open world): it says whether the launch would be let through at all. It runs
+ * inside the flight, so the panel's status line sees the run from the start.
  */
-export function ensureMinecraftSkin(characterId: string): Promise<SkinGenResult> {
-  return singleFlight(characterId, 'launch', async () => {
+export function ensureMinecraftSkin(
+  characterId: string,
+  mayLaunch?: () => Promise<boolean>,
+): Promise<SkinGenResult> {
+  return singleFlight(characterId, 'launch', async (info) => {
     let char: Character | null;
     try {
       char = await getCharacter(characterId);
@@ -393,10 +442,11 @@ export function ensureMinecraftSkin(characterId: string): Promise<SkinGenResult>
       char = null;
     }
     if (!char) return { outcome: 'skipped', skin: null };
-    if (!skinPendingOf(char) || ensured.has(characterId)) return { outcome: 'skipped', skin: char.skin };
-    ensured.add(characterId);
-    return await runGeneration(characterId);
-  });
+    const nothingToDo: SkinGenResult = { outcome: 'skipped', skin: char.skin };
+    if (!skinPendingOf(char) || ensured.has(characterId)) return nothingToDo;
+    if (mayLaunch && !(await mayLaunch().catch(() => false))) return nothingToDo;
+    return await runGeneration(characterId, 'launch', info);
+  }).result;
 }
 
 /**
@@ -404,12 +454,19 @@ export function ensureMinecraftSkin(characterId: string): Promise<SkinGenResult>
  * last one of this app run, else 'skipped'. Never starts one.
  */
 export async function skinProgress(characterId: string): Promise<SkinGenResult> {
-  return (await inflight.get(characterId)) ?? lastResult.get(characterId) ?? { outcome: 'skipped', skin: null };
+  return (await inflight.get(characterId)?.result) ?? lastResult.get(characterId) ?? { outcome: 'skipped', skin: null };
 }
 
-/** The generation running for this character, or null. Never rejects. */
-export function runningSkin(characterId: string): Promise<SkinGenResult> | null {
-  return inflight.get(characterId) ?? null;
+/**
+ * The generation running for this character, or null. Never rejects. With the
+ * `character` as stored now, a launch's run that can no longer apply (the
+ * player put on their own skin, or the new skin is already on) is null too.
+ */
+export function runningSkin(characterId: string, character?: Character): Promise<SkinGenResult> | null {
+  const run = inflight.get(characterId);
+  if (!run) return null;
+  if (character && run.trigger === 'launch' && !skinPendingOf(character)) return null;
+  return run.result;
 }
 
 /** Whether any generation is running (the skin server's cheap first check). */
@@ -429,7 +486,7 @@ export function noteSkinClient(characterId: string, state: SkinClientState | nul
  * running) or `none`. `character` may be the snapshot read at launch.
  */
 export function skinAtJoin(character: Character): 'final' | 'making' | 'simple' | 'none' {
-  if (inflight.has(character.id)) return 'making';
+  if (runningSkin(character.id, character)) return 'making';
   if (lastResult.get(character.id)?.outcome === 'generated') return 'final';
   if (skinPendingOf(character)) return 'simple';
   return (character.skin?.source ?? 'none') === 'none' ? 'none' : 'final';
