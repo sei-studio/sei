@@ -49,6 +49,8 @@ import {
   REJOIN_NOTE,
   nextTimeGreeting,
   MEMORY_GOAL_TAIL,
+  STANDING_RULES,
+  withoutStandingRules,
   ACK_LINE,
   ACK_LINE_ANSWER,
   ACK_ANSWER_TAIL,
@@ -57,6 +59,7 @@ import {
   STALE_TURN_TOOL_RESULT,
   SETTLED_TURN_SAY_RESULT,
 } from './prompts.js'
+import { promptVariant } from './promptVariant.js'
 import { normalizeNextStep, nextStepMemoryLine, normalizePlayerLine, parsePlanGameField, PLAN_GAMES } from './nextStep.js'
 import { buildAnthropicTools } from './schemaBridge.js'
 import { createInflightTracker, describeArgs } from './inflight.js'
@@ -774,8 +777,14 @@ export async function composeSeedBlocks({
   // heartbeat and says that memories and the app chat span every game while
   // a different game's plans are not tasks here. Omitted = no game lines.
   gameName = null,
+  // T848 comparison: the standing rules once, here (promptVariant.js).
+  rulesOnce = false,
   logger = console,
 }) {
+  if (rulesOnce) {
+    eventText = withoutStandingRules(eventText, playerMessageText)
+    recentConversationText = withoutStandingRules(recentConversationText)
+  }
   const player = sessionState.playerData()
   const seedPlayerText = playerStore.formatPlayerSeedBlock(player, config.memory.seed_player_budget_bytes)
   const cuboidGrammarText = (typeof adapter?.cuboidGrammar === 'function')
@@ -798,6 +807,12 @@ export async function composeSeedBlocks({
         { type: 'text', name: 'seed_cuboid_grammar', text: cuboidGrammarText, cache_control: { type: 'ephemeral' } },
       ]
     : [{ type: 'text', name: 'seed_player', text: seedPlayerText, cache_control: { type: 'ephemeral' } }]
+  // Above the memory and the goals: those change during a session, and what
+  // stands below them is stored again each time they do.
+  if (rulesOnce) {
+    delete blocks.at(-1).cache_control
+    blocks.push({ type: 'text', name: 'standing_rules', text: STANDING_RULES, cache_control: { type: 'ephemeral' } })
+  }
   // Voice-call mode: the player has a live call open, so every say() line is
   // spoken aloud instead of typed into chat. The primer sits at the very START
   // of the turn (per the mode's contract — it must beat UNIVERSAL_BASELINE's
@@ -3363,7 +3378,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     const replyOptional = repeatAsk?.replyOptional === true
     if (replyOptional) loop._noReplyOwed = true
     const speaker = speakerForTurn(who, teammate)
-    const text = convoLead + unansweredLead + withGreetingHint(NUDGES.actionTurn({
+    const whole = convoLead + unansweredLead + withGreetingHint(NUDGES.actionTurn({
       action,
       stopTool: stopToolForAction(action),
       playerLine: chatText ?? '',
@@ -3384,6 +3399,8 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       (repeatAsk ? `\n\n${repeatAsk.note}` : '') +
       // 261112: their line cut her off mid-line (see cutInOf).
       (humanLine && cutIn && !unanswered ? `\n\n${NUDGES.cutOff(cutIn.line)}` : '')
+    // T848 comparison: this loop's first turn has the standing rules.
+    const text = loop?._standingRules ? withoutStandingRules(whole) : whole
     // 261227: once a newer line is in, this turn keeps who said what (and that
     // it was asked twice, or cut her off); see loop.noteTurnText.
     if (chatText && String(chatText).trim()) {
@@ -4365,6 +4382,7 @@ function maybeWarnByteCap(loop, warned) {
       ])
     } else if (sessionState && playerStore) {
       let seedBlocks
+      const { rulesOnce } = promptVariant()
       // 261012: the goals and frontier, for the own_repeats note's word filter.
       _repeatsContext.frontier = progFrontierText || ''
       if (config?.memory?.heartbeat_md_path) {
@@ -4391,8 +4409,10 @@ function maybeWarnByteCap(loop, warned) {
           lineNotStarted: goalLineNotStarted,
           voiceCall: voiceCallActive,
           gameName: caps.gameName,
+          rulesOnce,
           logger,
         })
+        loop._standingRules = rulesOnce
       } catch (err) {
         logger.warn(`[sei/orch] seed-block compose failed: ${err.message}; falling back to non-seed turn`)
         seedBlocks = null

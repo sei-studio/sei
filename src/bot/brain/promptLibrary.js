@@ -1188,6 +1188,35 @@ export const MEMORY_GOAL_CUE = `When they state a preference, correction, or fac
 // (260708). Both ride together: the cue explains, the tail reminds last.
 export const MEMORY_GOAL_TAIL = ` Last check before you end the turn, about THEIR line: if it gave you a job with more than one part (going back to them or handing something over counts as a part), a number to reach, anything you will get to after what you are doing now, or anything that outlasts the action you start now, or committed you to a plan, call setGoal with all of it (for_player true) in this same turn; if it changed or called off a goal in your heartbeat, or said that goal is already done, call clearGoal on it in this same turn; if it told you something they expect you to still know later, call remember() with it in this same turn. Promising it out loud stores nothing; only those calls persist, and they ride alongside your say() and your running action without stopping either. setGoal only writes the task down, so if you are doing it now, also call its first action in this same turn. Anything you are handing over reaches them only through give, so a task that ends that way is done once give has run. If their line did neither, record nothing this turn.`
 
+// T848 comparison (promptVariant.js rulesOnce, off in the app). The two fixed
+// texts that come with every player line without being needed next to it:
+//   - the conversation header: it sits above the whole transcript, several
+//     blocks before the line, and what it asks of a reply is asked again right
+//     at the line (replyNoRestate, the own-lines note)
+//   - MEMORY_GOAL_CUE: alone it measured 0-1 of 4 (see MEMORY_GOAL_TAIL), the
+//     tail is what works, so a turn that has the tail can do without the cue
+// Everything else beside the line was put there after a measurement or a live
+// failure and stays: MEMORY_GOAL_TAIL, replyNoRestate, ACK_*, "Answer it with
+// say().", replyWhileIdle, midActionChoice, WAIT_FOR_THEM, SESSION_END_CLAUSE
+// (the quit tool's own description was not enough), CORE, SPEAK_REMINDER.
+const CONVERSATION_RULES_AT = SEED_HEADERS.conversation.indexOf('Lines marked')
+export const STANDING_RULES =
+  `WHEN A LINE FROM THE PLAYER COMES IN. ${MEMORY_GOAL_CUE}\n\n` +
+  `HOW TO READ THE CONVERSATION WITH THE PLAYER, every time you are shown it. ${SEED_HEADERS.conversation.slice(CONVERSATION_RULES_AT)}`
+export const CONVERSATION_LABEL =
+  `${SEED_HEADERS.conversation.slice(0, CONVERSATION_RULES_AT).trim()} Read it the way HOW TO READ THE CONVERSATION says.`
+
+/**
+ * A turn's text without what STANDING_RULES already told this loop. The cue
+ * goes only when the same turn ends on the tail (`tailIn`: where to look for
+ * it), so the turns that never had the tail keep it.
+ */
+export function withoutStandingRules(text, tailIn = text) {
+  if (typeof text !== 'string') return text
+  const short = text.replace(SEED_HEADERS.conversation, () => CONVERSATION_LABEL)
+  return String(tailIn ?? '').includes(MEMORY_GOAL_TAIL) ? short.replace(` ${MEMORY_GOAL_CUE}`, '') : short
+}
+
 // The mid-action check-in's "path is not working" instruction (NUDGES.actionTurn),
 // with and without a look tool. Distinct from IDLE_STUCK_NUDGE_* (the idle
 // tick's wording). Adapter-overridable via stuckNudges() (contract v2).
