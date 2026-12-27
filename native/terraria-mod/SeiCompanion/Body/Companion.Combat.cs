@@ -40,7 +40,7 @@ namespace SeiCompanion.Body
 		private ulong _lastHurtTick;
 		private int _pendingDamage;
 		private ulong _lastDamagedSent;
-		private ulong _lowWarned;
+		private bool _lowWarned;
 		private int _retarget;
 		public int Kills;
 		public string LastKill;
@@ -50,6 +50,9 @@ namespace SeiCompanion.Body
 		public float RetreatAt = 0.25f;
 		/// <summary>Ticks between retreats, and how long one lasts.</summary>
 		public int RetreatEvery = 60 * 10, RetreatTicks = 150;
+		/// <summary>Ticks an enemy is already too close before she steps back (0 = at once; a person needs some time to see it).</summary>
+		public int StepBackAfter = 0;
+		private int _tooClose;
 
 		public static WeaponKind KindOf(Item i)
 		{
@@ -191,8 +194,9 @@ namespace SeiCompanion.Body
 			float dx = t.Center.X - me.Center.X;
 			int side = dx >= 0 ? 1 : -1;
 			float gap = Math.Abs(dx) - (t.width + me.width) / 2f, hold = reach - me.width / 2f - 8;
+			if (gap > hold - 8) _tooClose = 0;
 			if (gap > hold && closeIn) Motor.Steer(me, dx);
-			else if (gap > hold - 8 || EnemyAt(me, -side, 3 * 16) || !StepAway(me, -side, run: false)) Motor.Brake(me);
+			else if (gap > hold - 8 || ++_tooClose <= StepBackAfter || EnemyAt(me, -side, 3 * 16) || !StepAway(me, -side, run: false)) Motor.Brake(me);
 			me.direction = me.spriteDirection = side;
 		}
 
@@ -324,6 +328,7 @@ namespace SeiCompanion.Body
 		private void SurvivalReflex(NPC me)
 		{
 			if (PotionCooldown > 0) PotionCooldown--;
+			if (me.life >= me.lifeMax / 2) _lowWarned = false; // well again: the next drop is news
 			if (me.life >= me.lifeMax * Math.Max(0.4f, RetreatAt)) return;
 			if (PotionCooldown <= 0 && me.life < me.lifeMax * 0.4f)
 			{
@@ -342,9 +347,9 @@ namespace SeiCompanion.Body
 				_retreat = RetreatTicks;
 				Session?.SendEvent("survival", new Dictionary<string, object> { ["kind"] = "retreating", ["hp"] = me.life, ["maxHp"] = me.lifeMax });
 			}
-			if ((_lowWarned == 0 || _ticks - _lowWarned > 60 * 30) && me.life < me.lifeMax * 0.3f)
+			if (!_lowWarned && me.life < me.lifeMax * 0.3f)
 			{
-				_lowWarned = _ticks;
+				_lowWarned = true;
 				Session?.SendEvent("survival", new Dictionary<string, object>
 				{
 					["kind"] = "low_health",

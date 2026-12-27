@@ -179,6 +179,15 @@ namespace SeiCompanion.Actions
 					{
 						type = ItemNames.Lookup(itemName);
 						if (type <= 0) return $"I do not know an item called {itemName}";
+						if (WorldOps.ForPlayers(type)) return $"{ItemNames.Name(type)} works for the player who walks into it; I cannot pick it up or use it";
+					}
+					string from = Json.Str(a, "from");
+					if (!string.IsNullOrWhiteSpace(from))
+					{
+						string err = SeiSystem.TakeOver(c, from, type, Json.Int(a, "count", 9999), out string took);
+						if (err != null) return err;
+						Answer(true, took);
+						return null;
 					}
 					job = new TakeJob(type, Json.Int(a, "count", 999), Json.Bool(a, "theirs", false));
 					return null;
@@ -193,21 +202,21 @@ namespace SeiCompanion.Actions
 					{
 						int w = Math.Clamp(Json.Int(a, "width", 1), 1, 12), hgt = Math.Clamp(Json.Int(a, "height", 1), 1, 12);
 						if (w * hgt > 40) return "an area is at most 40 tiles";
-						job = new MineJob(x.Value, y.Value, w, hgt);
+						job = new MineJob(x.Value, y.Value, w, hgt, Json.Bool(a, "theirs", false));
 						return null;
 					}
 					if (string.IsNullOrWhiteSpace(block)) return "give x and y (and width/height for an area), or a block name";
 					int tile = WorldOps.BlockType(block);
 					bool anyOre = ItemNames.Norm(block) is "ore" or "ores" or "any ore";
 					if (tile < 0 && !anyOre) return $"I do not know a block called {block}";
-					job = new MineJob(tile, anyOre, Math.Clamp(Json.Int(a, "count", 5), 1, 30));
+					job = new MineJob(tile, anyOre, Math.Clamp(Json.Int(a, "count", 5), 1, 30), Json.Bool(a, "theirs", false));
 					return null;
 				}
 				case "chop":
 				{
 					if (c.Bag.BestAxe() == null) return "I have no axe; give me one and I can chop trees";
 					int? x = Json.IntOrNull(a, "x"), y = Json.IntOrNull(a, "y");
-					job = new ChopJob(x, y, Math.Clamp(Json.Int(a, "count", 1), 1, 10));
+					job = new ChopJob(x, y, Math.Clamp(Json.Int(a, "count", 1), 1, 10), Json.Bool(a, "theirs", false));
 					return null;
 				}
 				case "place":
@@ -220,7 +229,7 @@ namespace SeiCompanion.Actions
 					if (x == null || y == null) return "give x and y";
 					int w = Math.Clamp(Json.Int(a, "width", 1), 1, 30), hgt = Math.Clamp(Json.Int(a, "height", 1), 1, 30);
 					if (w * hgt > 30) return "at most 30 tiles per call";
-					job = new PlaceJob(it.type, x.Value, y.Value, w, hgt);
+					job = new PlaceJob(it.type, x.Value, y.Value, w, hgt, Json.Bool(a, "theirs", false));
 					return null;
 				}
 				case "craft":
@@ -319,8 +328,10 @@ namespace SeiCompanion.Actions
 			if (Math.Abs(fx - feet.X) <= 2 && Math.Abs(fy - feet.Y) <= 2 && Motor.OnGround(c.Npc)) return Ok($"came to {label}");
 			if (Math.Abs(fx - feet.X) > 120 || Math.Abs(fy - feet.Y) > 80)
 			{
-				c.TeleportNear(feet, "come: far");
-				return Ok($"came to {label} (warped: they were {Math.Abs(fx - feet.X)} tiles away)");
+				int far = Math.Max(Math.Abs(fx - feet.X), Math.Abs(fy - feet.Y));
+				return c.TeleportNear(feet, "come: far")
+					? Ok($"came to {label} (warped: they were {far} tiles away)")
+					: Fail($"could not reach {label}: they are {far} tiles away and there is no spot to stand near them");
 			}
 			if (!_begun || Math.Abs(_target.X - feet.X) > 3 || Math.Abs(_target.Y - feet.Y) > 3)
 			{
@@ -332,8 +343,9 @@ namespace SeiCompanion.Actions
 			var st = c.Walker.Tick(c);
 			if (st == Walker.St.Failed)
 			{
-				c.TeleportNear(feet, "come: no path");
-				return Ok($"came to {label} (warped: {c.Walker.Fail})");
+				return c.TeleportNear(feet, "come: no path")
+					? Ok($"came to {label} (warped: {c.Walker.Fail})")
+					: Fail($"could not reach {label}: {c.Walker.Fail}, and there is no spot to stand near them");
 			}
 			return null;
 		}
@@ -473,6 +485,11 @@ namespace SeiCompanion.Actions
 		private readonly int _type, _count;
 		private readonly string _who;
 		private readonly ComeJob _walk;
+		private int _dropped, _onGround, _wait;
+		private Vector2 _at;
+		private string _to;
+		/// <summary>How long the player has to pick it up before she says it is on the ground.</summary>
+		private const int PickUpTicks = 90;
 		public GiveJob(int type, int count, string who) { _type = type; _count = count; _who = who; _walk = new ComeJob(who); }
 		public override bool YieldsToCombat => false;
 
@@ -480,9 +497,10 @@ namespace SeiCompanion.Actions
 
 		protected override JobResult? Step(Companion c)
 		{
+			if (_dropped > 0) return Handed();
 			var r = _walk.Tick(c);
 			if (r == null) return null;
-			if (!r.Value.Ok) return Fail(r.Value.Detail);
+			if (!r.Value.Ok) return Fail($"{r.Value.Detail}; I still have the {ItemNames.Name(_type)}");
 			// Arrived (or warped). Drop the stack at their feet.
 			Rectangle at;
 			string label;
@@ -493,10 +511,35 @@ namespace SeiCompanion.Actions
 			var items = c.Bag.Take(_type, _count);
 			int n = items.Sum(i => i.stack);
 			if (n == 0) return Fail($"I no longer have any {ItemNames.Name(_type)}");
+			_at = at.Center.ToVector2();
+			_onGround = OnGround();
 			foreach (var it in items)
 				Systems.DroppedItems.MarkTheirs(Item.NewItem(new EntitySource_Misc("SeiCompanion"), at, it, noBroadcast: false, noGrabDelay: true));
-			return Ok($"gave {ItemNames.Name(_type)} x{n} to {label}");
+			_dropped = n;
+			_to = label;
+			return null;
 		}
+
+		/// <summary>It counts as given once the player has it. A full inventory leaves it lying there.</summary>
+		private JobResult? Handed()
+		{
+			int left = Math.Clamp(OnGround() - _onGround, 0, _dropped);
+			if (left > 0 && ++_wait < PickUpTicks) return null;
+			string name = ItemNames.Name(_type);
+			if (left == 0) return Ok($"gave {name} x{_dropped} to {_to}");
+			string lies = $"{name} x{left} on the ground at {_to}'s feet, not picked up yet (their inventory may be full)";
+			return Ok(left == _dropped ? $"put {lies}" : $"gave {name} x{_dropped - left} to {_to}; the other {left} on the ground at their feet, not picked up yet (their inventory may be full)");
+		}
+
+		private int OnGround()
+		{
+			int n = 0;
+			for (int i = 0; i < Main.maxItems; i++)
+				if (Main.item[i].active && Main.item[i].type == _type && Vector2.Distance(Main.item[i].Center, _at) < 12 * 16) n += Main.item[i].stack;
+			return n;
+		}
+
+		public override string SoFar() => _dropped > 0 ? $"dropped {ItemNames.Name(_type)} x{_dropped} at {_to}'s feet" : null;
 	}
 
 	/// <summary>
@@ -549,7 +592,7 @@ namespace SeiCompanion.Actions
 		private bool Wanted(int i)
 		{
 			var it = Main.item[i];
-			if (!it.active || it.IsAir || _type > 0 && it.type != _type || _skip.Contains(i)) return false;
+			if (!it.active || it.IsAir || _type > 0 && it.type != _type || _skip.Contains(i) || WorldOps.ForPlayers(it.type)) return false;
 			if (_theirs) return true;
 			string why = DroppedItems.Theirs(i);
 			if (why == null) return true;
@@ -598,6 +641,8 @@ namespace SeiCompanion.Actions
 
 		private string Summary() => string.Join(", ", _gotBy.Select(kv => $"{ItemNames.Name(kv.Key)} x{kv.Value}"));
 
+		public override string SoFar() => _got > 0 ? $"picked up {Summary()}" : null;
+
 		private JobResult Done(string none)
 		{
 			string rest = (_unreached == null ? "" : $"; {_unreached}") + (_left.Count == 0 ? "" : $"; left {string.Join(", ", _left)}");
@@ -629,6 +674,7 @@ namespace SeiCompanion.Actions
 					int n = c.Bag.Count(type) - before;
 					_got += n;
 					_gotBy[type] = _gotBy.GetValueOrDefault(type) + n;
+					if (_got < _count) c.Progress($"picked up {Summary()}");
 				}
 				else return _got > 0 ? Ok($"picked up {Summary()}; my bag is full") : Fail("my bag is full");
 			}
@@ -687,18 +733,23 @@ namespace SeiCompanion.Actions
 		private int _unreachableInARow;
 		private readonly Dictionary<int, int> _got = new();
 		private bool _walking;
+		private readonly bool _theirs;
+		private readonly Built.Left _left = new();
+		private bool _full;
 		protected override int TimeoutTicks => 60 * 120;
 
-		public MineJob(int x, int y, int w, int h)
+		public MineJob(int x, int y, int w, int h, bool theirs)
 		{
+			_theirs = theirs;
 			_area = new Queue<Point>();
 			for (int yy = y; yy < y + h; yy++)
 				for (int xx = x; xx < x + w; xx++) _area.Enqueue(new Point(xx, yy));
 			_count = w * h;
 		}
 
-		public MineJob(int tile, bool anyOre, int count)
+		public MineJob(int tile, bool anyOre, int count, bool theirs)
 		{
+			_theirs = theirs;
 			_tile = tile;
 			_anyOre = anyOre;
 			_count = count;
@@ -716,30 +767,41 @@ namespace SeiCompanion.Actions
 			return false;
 		}
 
+		/// <summary>Not hers to break: noted, and passed over.</summary>
+		private bool LeaveAlone(Built built, int x, int y)
+		{
+			if (_theirs || _area != null && PlacedTiles.ByHer(x, y)) return false;
+			string why = built.Why(x, y);
+			if (why == null) return false;
+			_left.Add(x, y, why);
+			return true;
+		}
+
 		private Point? NextTarget(Companion c)
 		{
+			var built = new Built();
 			if (_area != null)
 			{
 				while (_area.Count > 0)
 				{
 					var p = _area.Dequeue();
-					if (WorldTiles.Mineable(p.X, p.Y)) return p;
+					if (WorldTiles.Mineable(p.X, p.Y) && !LeaveAlone(built, p.X, p.Y)) return p;
 				}
 				return null;
 			}
 			int fx = c.TileX, fy = c.TileY;
-			Point? best = null;
-			int bd = int.MaxValue;
+			var found = new List<(int d, Point at)>();
 			for (int dy = -30; dy <= 30; dy++)
 				for (int dx = -35; dx <= 35; dx++)
 				{
 					int x = fx + dx, y = fy + dy;
 					if (_skip.Contains(((long)x << 32) | (uint)y)) continue;
 					if (!WorldGen.InWorld(x, y, 20) || !Matches(x, y) || !WorldTiles.Exposed(x, y)) continue;
-					int d = Math.Abs(dx) + Math.Abs(dy) * 2;
-					if (d < bd) { bd = d; best = new Point(x, y); }
+					found.Add((Math.Abs(dx) + Math.Abs(dy) * 2, new Point(x, y)));
 				}
-			return best;
+			foreach (var (_, at) in found.OrderBy(f => f.d))
+				if (!LeaveAlone(built, at.X, at.Y)) return at;
+			return null;
 		}
 
 		private static bool InReach(int fx, int fy, Point t) => Math.Abs(fx - t.X) <= 3 && t.Y >= fy - 5 && t.Y <= fy + 2;
@@ -757,7 +819,7 @@ namespace SeiCompanion.Actions
 			_cur = NextTarget(c);
 			_damage = 0;
 			_walking = false;
-			if (_cur == null) return Done(c, _mined == 0 ? (_area != null ? "nothing mineable in that area" : $"no exposed {(_anyOre ? "ore" : WorldOps.TileTypeName(_tile))} within 35 tiles. To dig into the ground, give an area (x, y, width, height)") : null);
+			if (_cur == null) return Done(c, _mined == 0 && _left.Count == 0 ? (_area != null ? "nothing mineable in that area" : $"no exposed {(_anyOre ? "ore" : WorldOps.TileTypeName(_tile))} within 35 tiles. To dig into the ground, give an area (x, y, width, height)") : null);
 			var t = _cur.Value;
 			if (!InReach(c.TileX, c.TileY, t))
 			{
@@ -768,13 +830,20 @@ namespace SeiCompanion.Actions
 			return null;
 		}
 
+		public override string SoFar()
+		{
+			if (_mined == 0) return null;
+			string got = string.Join(", ", _got.Select(kv => $"{ItemNames.Name(kv.Key)} x{kv.Value}"));
+			return $"mined {_mined} block{(_mined == 1 ? "" : "s")}" + (got.Length > 0 ? $" (got {got})" : "") + (_full ? "; my bag is full, so some of it lies on the ground" : "");
+		}
+
 		private JobResult Done(Companion c, string emptyReason)
 		{
-			string got = string.Join(", ", _got.Select(kv => $"{ItemNames.Name(kv.Key)} x{kv.Value}"));
 			var parts = new List<string>();
-			if (_mined > 0) parts.Add($"mined {_mined} block{(_mined == 1 ? "" : "s")}" + (got.Length > 0 ? $" (got {got})" : ""));
+			if (_mined > 0) parts.Add(SoFar());
 			if (_tooHard > 0) parts.Add($"{_tooHard} too hard for my pickaxe ({_tooHardName})");
 			if (_unreachable > 0) parts.Add($"{_unreachable} out of reach");
+			if (_left.Count > 0 && (_area != null || _mined < _count)) parts.Add(_left.Line("mine")); // no news when she has all she was asked for
 			if (_mined == 0)
 			{
 				if (emptyReason != null) parts.Insert(0, emptyReason);
@@ -807,7 +876,7 @@ namespace SeiCompanion.Actions
 			me.direction = me.spriteDirection = t.X * 16 + 8 >= me.Center.X ? 1 : -1;
 			if (_cool > 0) { _cool--; return null; }
 			var pick = c.Bag.BestPickaxe();
-			if (pick == null) return Done(c, "I have no pickaxe any more");
+			if (pick == null) return Fail(Stopped("I have no pickaxe any more"));
 			_cool = Math.Max(6, pick.useTime);
 			c.SwingTicks = Math.Max(10, pick.useAnimation);
 			int dmg = WorldOps.PickDamage(me, t.X, t.Y, pick.pick);
@@ -829,13 +898,17 @@ namespace SeiCompanion.Actions
 			}
 			_mined++;
 			_unreachableInARow = 0;
-			foreach (var (type, stack) in WorldOps.CollectNew(c, before, new Rectangle(t.X * 16 - 48, t.Y * 16 - 48, 112, 112)))
+			foreach (var (type, stack) in WorldOps.CollectNew(c, before, new Rectangle(t.X * 16 - 48, t.Y * 16 - 48, 112, 112), ref _full))
 				_got[type] = _got.GetValueOrDefault(type) + stack;
 			c.Progress($"mined {_mined}/{_count}");
 			return Advance(c);
 		}
 
-		protected override JobResult? Timeout(Companion c) => Done(c, "ran out of time");
+		protected override JobResult? Timeout(Companion c)
+		{
+			var r = Done(c, "gave up after " + TimeoutTicks / 60 + "s");
+			return r.Ok ? Ok($"{r.Detail}; then ran out of time after {TimeoutTicks / 60}s") : r;
+		}
 	}
 
 	public sealed class ChopJob : Job
@@ -847,9 +920,12 @@ namespace SeiCompanion.Actions
 		private bool _walking;
 		private readonly HashSet<long> _skip = new();
 		private readonly Dictionary<int, int> _got = new();
+		private readonly bool _theirs;
+		private Point? _planted;
+		private bool _full;
 		protected override int TimeoutTicks => 60 * 120;
 
-		public ChopJob(int? x, int? y, int count) { _x = x; _y = y; _count = count; }
+		public ChopJob(int? x, int? y, int count, bool theirs) { _x = x; _y = y; _count = count; _theirs = theirs; }
 
 		public static bool IsTreeTile(int x, int y)
 		{
@@ -868,6 +944,14 @@ namespace SeiCompanion.Actions
 			return below.HasTile && !IsTreeTile(x, y + 1) && (Main.tileSolid[below.TileType] || Main.tileSolidTop[below.TileType]);
 		}
 
+		/// <summary>A tree the player grew from a sapling. Sakura and yellow willow grow in no world by themselves.</summary>
+		private bool Planted(int x, int y)
+		{
+			if (_theirs || !PlacedTiles.ByPlayer(x, y) && Main.tile[x, y].TileType is not (TileID.VanityTreeSakura or TileID.VanityTreeYellowWillow)) return false;
+			_planted ??= new Point(x, y);
+			return true;
+		}
+
 		private Point? FindBase(Companion c)
 		{
 			if (_x != null && _y != null && _chopped == 0)
@@ -875,7 +959,7 @@ namespace SeiCompanion.Actions
 				int x = _x.Value, y = _y.Value;
 				for (int k = 0; k < 40 && IsTreeTile(x, y); k++)
 				{
-					if (IsTreeBase(x, y)) return new Point(x, y);
+					if (IsTreeBase(x, y)) return Planted(x, y) ? null : new Point(x, y);
 					y++;
 				}
 				return null;
@@ -887,7 +971,7 @@ namespace SeiCompanion.Actions
 				for (int dy = -12; dy <= 12; dy++)
 				{
 					int x = fx + dx, y = fy + dy;
-					if (_skip.Contains(((long)x << 32) | (uint)y) || !IsTreeBase(x, y)) continue;
+					if (_skip.Contains(((long)x << 32) | (uint)y) || !IsTreeBase(x, y) || Planted(x, y)) continue;
 					int d = Math.Abs(dx) + Math.Abs(dy) * 2;
 					if (d < bd) { bd = d; best = new Point(x, y); }
 				}
@@ -897,7 +981,7 @@ namespace SeiCompanion.Actions
 		public override JobResult? Start(Companion c)
 		{
 			_cur = FindBase(c);
-			if (_cur == null) return Fail(_x != null ? $"there is no tree at ({_x},{_y})" : "no tree within 30 tiles");
+			if (_cur == null) return Fail(None());
 			BeginWalk(c);
 			return null;
 		}
@@ -912,14 +996,28 @@ namespace SeiCompanion.Actions
 
 		private string Got() => string.Join(", ", _got.Select(kv => $"{ItemNames.Name(kv.Key)} x{kv.Value}"));
 
+		private string None() => _planted is Point p
+			? $"left the tree at ({p.X},{p.Y}) standing: the player planted it. If they say that is fine, chop with theirs true"
+			: _x != null && _chopped == 0 ? $"there is no tree at ({_x},{_y})" : "no tree within 30 tiles";
+
+		public override string SoFar() => _chopped == 0 ? null
+			: $"chopped {_chopped}{(_chopped < _count ? $" of {_count}" : "")} tree{(_count == 1 ? "" : "s")}" + (_got.Count > 0 ? $" (got {Got()})" : "") + (_full ? "; my bag is full, so some of it lies on the ground" : "");
+
 		private JobResult? Next(Companion c)
 		{
-			if (_chopped >= _count) return Ok($"chopped {_chopped} tree{(_chopped == 1 ? "" : "s")}" + (_got.Count > 0 ? $" (got {Got()})" : ""));
+			if (_chopped >= _count) return Ok(SoFar());
 			_cur = FindBase(c);
-			if (_cur == null)
-				return _chopped > 0 ? Ok($"chopped {_chopped} (no more trees nearby; got {Got()})") : Fail("no tree within 30 tiles");
+			if (_cur == null) return _chopped > 0 ? Ok($"{SoFar()}; {(_planted != null ? None() : "no more trees nearby")}") : Fail(None());
 			BeginWalk(c);
 			return null;
+		}
+
+		/// <summary>This tree cannot be had: on to another one, unless three went wrong.</summary>
+		private JobResult? GiveUpOn(Companion c, Point t, string why)
+		{
+			_skip.Add(((long)t.X << 32) | (uint)t.Y);
+			if (++_fails < 3 && _x == null) return Next(c);
+			return _chopped > 0 ? Ok($"{SoFar()}; {why}") : Fail(why);
 		}
 
 		protected override JobResult? Step(Companion c)
@@ -932,9 +1030,7 @@ namespace SeiCompanion.Actions
 				if (st == Walker.St.Running) return null;
 				if (st == Walker.St.Failed)
 				{
-					_skip.Add(((long)t.X << 32) | (uint)t.Y);
-					if (++_fails >= 3) return _chopped > 0 ? Ok($"chopped {_chopped}; could not reach more trees (got {Got()})") : Fail($"could not reach a tree ({c.Walker.Fail})");
-					return Next(c);
+					return GiveUpOn(c, t, $"could not reach the tree at ({t.X},{t.Y}) ({c.Walker.Fail})");
 				}
 				_walking = false;
 			}
@@ -942,15 +1038,15 @@ namespace SeiCompanion.Actions
 			me.direction = me.spriteDirection = t.X * 16 + 8 >= me.Center.X ? 1 : -1;
 			if (_cool > 0) { _cool--; return null; }
 			var axe = c.Bag.BestAxe();
-			if (axe == null) return Fail("I have no axe any more");
+			if (axe == null) return Fail(Stopped("I have no axe any more"));
 			_cool = Math.Max(8, axe.useTime);
 			c.SwingTicks = Math.Max(10, axe.useAnimation);
 			_damage += WorldOps.AxeDamage(t.X, t.Y, axe.axe);
 			if (_damage < 100) { WorldOps.HitEffect(t.X, t.Y); return null; }
 			var before = WorldOps.ActiveItems();
-			WorldOps.Break(t.X, t.Y);
+			if (!WorldOps.Break(t.X, t.Y)) return GiveUpOn(c, t, $"the tree at ({t.X},{t.Y}) does not come down");
 			_chopped++;
-			foreach (var (type, stack) in WorldOps.CollectNew(c, before, new Rectangle(t.X * 16 - 8 * 16, t.Y * 16 - 40 * 16, 17 * 16, 43 * 16)))
+			foreach (var (type, stack) in WorldOps.CollectNew(c, before, new Rectangle(t.X * 16 - 8 * 16, t.Y * 16 - 40 * 16, 17 * 16, 43 * 16), ref _full))
 				_got[type] = _got.GetValueOrDefault(type) + stack;
 			c.Progress($"chopped {_chopped}/{_count}");
 			return Next(c);
@@ -966,11 +1062,13 @@ namespace SeiCompanion.Actions
 		private int _placed, _failed;
 		private string _lastWhy;
 		private int _cool;
+		private readonly bool _theirs;
 		protected override int TimeoutTicks => 60 * 60;
 
-		public PlaceJob(int type, int x, int y, int w, int h)
+		public PlaceJob(int type, int x, int y, int w, int h, bool theirs)
 		{
 			_type = type;
+			_theirs = theirs;
 			// Bottom row first so blocks have something to sit on.
 			for (int yy = y + h - 1; yy >= y; yy--)
 				for (int xx = x; xx < x + w; xx++) _tiles.Enqueue(new Point(xx, yy));
@@ -994,6 +1092,8 @@ namespace SeiCompanion.Actions
 			return null;
 		}
 
+		public override string SoFar() => _placed == 0 ? null : $"placed {_placed} of {_placed + _failed + _tiles.Count + (_cur == null ? 0 : 1)} {ItemNames.Name(_type)}";
+
 		private JobResult Finish()
 		{
 			string name = ItemNames.Name(_type);
@@ -1015,17 +1115,21 @@ namespace SeiCompanion.Actions
 			if (_cool > 0) { _cool--; return null; }
 			var it = c.Bag.Find(i => i.type == _type);
 			if (it == null) { _lastWhy = $"ran out of {ItemNames.Name(_type)}"; _failed += _tiles.Count + 1; _tiles.Clear(); return Finish(); }
-			string why = CanPlaceHere(c, t, it);
+			string why = CanPlaceHere(c, t, it) ?? (_theirs || it.createTile < 0 ? null : LeaveOpen(t, it));
 			if (why == null && WorldOps.PlaceTile(t.X, t.Y, it))
 			{
 				c.Bag.Consume(_type, 1);
 				_placed++;
+				c.Progress($"placed {_placed}/{_placed + _failed + _tiles.Count}");
 				c.SwingTicks = 12;
 				_cool = Math.Max(4, it.useTime / 2);
 			}
 			else { _failed++; _lastWhy = why ?? "the game refused (needs something to attach to)"; }
 			return NextTile(c);
 		}
+
+		private static string LeaveOpen(Point t, Item it) =>
+			Built.PlaceProblem(t.X, t.Y, it.createTile) is string why ? $"{why}. If the player says that is fine, place with theirs true" : null;
 
 		private static string CanPlaceHere(Companion c, Point t, Item it)
 		{
@@ -1040,6 +1144,8 @@ namespace SeiCompanion.Actions
 					if (c.Npc.Hitbox.Intersects(r)) return "I am standing there";
 					for (int i = 0; i < Main.maxPlayers; i++)
 						if (Main.player[i].active && !Main.player[i].dead && Main.player[i].Hitbox.Intersects(r)) return $"{Main.player[i].name} is standing there";
+					foreach (var npc in Main.ActiveNPCs)
+						if (npc.Hitbox.Intersects(r)) return $"{npc.GivenOrTypeName} is standing there";
 				}
 				return null;
 			}
@@ -1108,7 +1214,7 @@ namespace SeiCompanion.Actions
 			if (liquid != null) return Fail($"cannot craft {name}: I have to stand next to {liquid}");
 			string missing = MissingIngredients(c, _recipe, _times);
 			if (missing != null) return Fail($"cannot craft {name}: missing {missing}");
-			int made = 0;
+			int made = 0, spilt = 0;
 			for (int k = 0; k < _times; k++)
 			{
 				foreach (var req in _recipe.requiredItem)
@@ -1126,10 +1232,15 @@ namespace SeiCompanion.Actions
 				it.SetDefaults(_recipe.createItem.type);
 				it.stack = _recipe.createItem.stack;
 				it.Prefix(-1);
-				c.Bag.Add(it);
 				made += it.stack;
+				int left = c.Bag.Add(it);
+				if (left <= 0) continue;
+				// No room: it goes on the ground by her, as it does for a player.
+				it.stack = left;
+				spilt += left;
+				Item.NewItem(new EntitySource_Misc("SeiCompanion"), c.Npc.Hitbox, it, noBroadcast: false, noGrabDelay: true);
 			}
-			return Ok($"crafted {name} x{made}");
+			return Ok($"crafted {name} x{made}" + (spilt == 0 ? "" : $"; my bag is full, so {(spilt == made ? "it lies" : $"{spilt} of them lie")} on the ground at ({c.TileX},{c.TileY})"));
 		}
 
 		private static string ConditionProblem(Recipe r)

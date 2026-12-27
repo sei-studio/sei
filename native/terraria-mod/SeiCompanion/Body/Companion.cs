@@ -29,6 +29,8 @@ namespace SeiCompanion.Body
 		public Session Session;
 		public string SessionId;
 		public readonly string Name;
+		/// <summary>The app's id of this character, or null: her bag is hers under a new name too.</summary>
+		public string CharacterId;
 		public Appearance Look;
 		public readonly string OwnerName;
 		public readonly Bag Bag;
@@ -195,17 +197,19 @@ namespace SeiCompanion.Body
 			return null;
 		}
 
-		public void TeleportNear(Point feet, string why)
+		/// <summary>False when there is nowhere to stand near it (the player is in the air): she stays where she is.</summary>
+		public bool TeleportNear(Point feet, string why)
 		{
 			var npc = Npc;
-			if (npc == null) return;
+			if (npc == null) return false;
 			var spot = FindStandableNear(feet, 2, 8) ?? FindStandableNear(feet, 0, 20);
-			if (spot == null) return;
+			if (spot == null) return false;
 			npc.position = new Vector2(spot.Value.X * 16 + 8 - npc.width / 2f, (spot.Value.Y + 1) * 16 - npc.height);
 			npc.velocity = Vector2.Zero;
 			npc.netUpdate = true;
 			Motor.Stop();
 			SeiMod.Log?.Debug($"[Sei] {Name} caught up by teleport ({why})");
+			return true;
 		}
 
 		// ── Bridge-facing ────────────────────────────────────────────────
@@ -228,8 +232,7 @@ namespace SeiCompanion.Body
 			Paused = paused;
 			if (paused)
 			{
-				Job?.Abort(this, "paused");
-				FinishJob(false, "paused");
+				StopJob("paused");
 				Motor.Stop();
 			}
 		}
@@ -238,9 +241,15 @@ namespace SeiCompanion.Body
 		{
 			if (Job == null) return;
 			if (!string.IsNullOrEmpty(target) && target != Job.CmdId && target != Job.Name) return;
+			StopJob(reason);
+		}
+
+		/// <summary>End the running job before it is done; its result says what it had done.</summary>
+		private void StopJob(string reason)
+		{
+			if (Job == null) return;
 			Job.Abort(this, reason);
-			FinishJob(false, reason);
-			Motor.Stop();
+			FinishJob(false, Job.Stopped(reason));
 		}
 
 		public void RunCommand(string cmdId, string name, JsonObject args)
@@ -254,11 +263,7 @@ namespace SeiCompanion.Body
 			if (job == null) return; // answered inline
 			job.CmdId = cmdId;
 			job.Name = name;
-			if (Job != null)
-			{
-				Job.Abort(this, "superseded");
-				Session?.SendResult(Job.CmdId, false, $"superseded by {name}");
-			}
+			StopJob($"superseded by {name}");
 			Motor.Stop();
 			Walker.Reset();
 			Job = job;
@@ -289,6 +294,7 @@ namespace SeiCompanion.Body
 			npc.timeLeft = NPC.activeTime;
 			UpdateStats(npc);
 			TrackDamage(npc);
+			npc.friendlyRegen = 0; // the game's own +1 every 3 s for town folk, hits or not; Regenerate does a player's instead
 
 			if (KnockedTicks > 0)
 			{
@@ -299,6 +305,7 @@ namespace SeiCompanion.Body
 			}
 			if (Paused) { Motor.Brake(npc); return; }
 
+			Regenerate(npc);
 			SurvivalReflex(npc);
 			bool combatMoved = CombatTick(npc);
 
@@ -357,6 +364,27 @@ namespace SeiCompanion.Body
 			npc.defense = 2 + ArmorDefense();
 		}
 
+		private int _regen;
+
+		/// <summary>
+		/// Health comes back as it does for a player (Player.UpdateLifeRegen): not at
+		/// first, faster the longer nothing hits her, faster standing still.
+		/// </summary>
+		private void Regenerate(NPC npc)
+		{
+			ulong calm = _ticks - _lastHurtTick;
+			if (npc.life >= npc.lifeMax) { _regen = 0; return; }
+			float rate = 0;
+			foreach (int step in new[] { 300, 600, 900, 1200, 1500, 1800, 2400, 3000, 3600 }) if (calm >= (ulong)step) rate++;
+			rate *= Math.Abs(npc.velocity.X) > 0.05f ? 0.5f : 1.25f;
+			rate *= npc.lifeMax / 400f * 0.85f + 0.15f;
+			_regen += (int)Math.Round(rate);
+			if (_regen < 120) return;
+			_regen -= 120;
+			npc.life++;
+			if (_ticks % 60 < 30) npc.netUpdate = true;
+		}
+
 		private void FollowTick(NPC npc)
 		{
 			if (!OwnerFeet(out var feet, out _)) { Motor.Brake(npc); return; }
@@ -403,8 +431,7 @@ namespace SeiCompanion.Body
 			npc.velocity = Vector2.Zero;
 			npc.netUpdate = true;
 			string by = LastAttackerName ?? "something";
-			Job?.Abort(this, "knocked out");
-			FinishJob(false, "knocked out");
+			StopJob("knocked out");
 			Motor.Stop();
 			Session?.SendEvent("death", new Dictionary<string, object> { ["by"] = by, ["respawnSeconds"] = 10 });
 			ChatHelper.BroadcastChatMessage(NetworkText.FromLiteral($"{Name} was knocked out by {by}."), new Color(225, 25, 25));

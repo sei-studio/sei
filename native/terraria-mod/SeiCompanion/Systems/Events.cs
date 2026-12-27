@@ -15,7 +15,7 @@ namespace SeiCompanion.Systems
 	public static class Events
 	{
 		private static readonly Dictionary<int, (int idx, string name)> Bosses = new();
-		private static readonly Dictionary<int, ulong> LowWarned = new();
+		private static readonly HashSet<int> LowWarned = new();
 		private static readonly bool[] WasDead = new bool[256];
 		private static readonly bool[] WasActive = new bool[256];
 		private static bool _blood, _eclipse, _pumpkin, _frost, _slime, _day = true, _init;
@@ -122,12 +122,12 @@ namespace SeiCompanion.Systems
 					WasDead[i] = p.dead;
 					if (p.dead) Send("player_died", $"{p.name} died.", new Dictionary<string, object> { ["player"] = p.name });
 				}
-				if (!p.dead && p.statLifeMax2 > 0 && p.statLife < p.statLifeMax2 * 0.3f)
+				// Once per drop: again only after they were back at half.
+				if (p.dead || p.statLife >= p.statLifeMax2 / 2) LowWarned.Remove(i);
+				else if (p.statLifeMax2 > 0 && p.statLife < p.statLifeMax2 * 0.3f)
 				{
-					ulong last = LowWarned.GetValueOrDefault(i);
-					if (SeiSystem.Ticks - last > 60 * 30)
+					if (LowWarned.Add(i))
 					{
-						LowWarned[i] = SeiSystem.Ticks;
 						Send("player_low", $"{p.name} is low on health ({p.statLife}/{p.statLifeMax2}).", new Dictionary<string, object> { ["player"] = p.name, ["hp"] = p.statLife, ["maxHp"] = p.statLifeMax2 });
 					}
 				}

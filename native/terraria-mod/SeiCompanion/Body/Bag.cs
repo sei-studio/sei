@@ -16,6 +16,8 @@ namespace SeiCompanion.Body
 	public sealed class Bag
 	{
 		public const int MaxStacks = 50;
+		/// <summary>Held while a bag changes and while the world save copies the bags: single player saves on another thread.</summary>
+		public static readonly object Gate = new();
 		public List<Item> Items;
 
 		public Bag(List<Item> items) { Items = items ?? new List<Item>(); }
@@ -26,6 +28,11 @@ namespace SeiCompanion.Body
 
 		/// <summary>Add a stack; returns what did not fit (0 = all of it).</summary>
 		public int Add(Item item)
+		{
+			lock (Gate) return AddLocked(item);
+		}
+
+		private int AddLocked(Item item)
 		{
 			if (item == null || item.IsAir) return 0;
 			int left = item.stack;
@@ -57,6 +64,11 @@ namespace SeiCompanion.Body
 
 		/// <summary>Remove up to n of a type; returns the removed items (prefixes kept).</summary>
 		public List<Item> Take(int type, int n)
+		{
+			lock (Gate) return TakeLocked(type, n);
+		}
+
+		private List<Item> TakeLocked(int type, int n)
 		{
 			var outList = new List<Item>();
 			for (int k = Items.Count - 1; k >= 0 && n > 0; k--)

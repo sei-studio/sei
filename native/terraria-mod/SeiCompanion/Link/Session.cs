@@ -136,7 +136,7 @@ namespace SeiCompanion.Link
 					string name = Json.Str(root, "name", "Sei");
 					var look = Appearance.FromJson(Json.Obj(root, "appearance"));
 					string owner = Json.Str(root, "owner");
-					string err = SeiSystem.Spawn(this, name, look, owner, out var spawned);
+					string err = SeiSystem.Spawn(this, name, look, owner, Json.Str(root, "characterId"), out var spawned);
 					if (err != null)
 					{
 						SendResult(id, false, SpawnErrorText(err), new Dictionary<string, object> { ["error"] = err });

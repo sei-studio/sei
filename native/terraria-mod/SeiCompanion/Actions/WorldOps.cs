@@ -59,16 +59,20 @@ namespace SeiCompanion.Actions
 			return s;
 		}
 
-		/// <summary>Move items that appeared since `before` within the box into her bag. Returns what went in.</summary>
-		public static List<(int type, int stack)> CollectNew(Companion c, HashSet<int> before, Rectangle box)
+		/// <summary>Hearts, mana stars and the like: whoever walks into one is healed. The player needs them and she cannot use them.</summary>
+		public static bool ForPlayers(int type) => ItemID.Sets.IsAPickup[type];
+
+		/// <summary>Move items that appeared since `before` within the box into her bag. Returns what went in; `full` when some stayed on the ground for want of room.</summary>
+		public static List<(int type, int stack)> CollectNew(Companion c, HashSet<int> before, Rectangle box, ref bool full)
 		{
 			var got = new List<(int, int)>();
 			for (int i = 0; i < Main.maxItems; i++)
 			{
 				var it = Main.item[i];
-				if (!it.active || before.Contains(i) || Systems.DroppedItems.PlayerDropped(i) || !box.Intersects(it.Hitbox)) continue;
+				if (!it.active || before.Contains(i) || Systems.DroppedItems.PlayerDropped(i) || !box.Intersects(it.Hitbox) || ForPlayers(it.type)) continue;
 				int type = it.type, had = c.Bag.Count(type);
 				if (PickUp(c, i)) got.Add((type, c.Bag.Count(type) - had));
+				if (it.active) full = true;
 			}
 			return got;
 		}
@@ -111,6 +115,7 @@ namespace SeiCompanion.Actions
 				WorldGen.PlaceTile(x, y, item.createTile, false, false, -1, item.placeStyle);
 				// PlaceTile's return value is not reliable for multi-tile objects: check the tile.
 				if (!Main.tile[x, y].HasTile || Main.tile[x, y].TileType != item.createTile) return false;
+				Systems.PlacedTiles.NoteHers(x, y, item.createTile);
 				if (Main.netMode == NetmodeID.Server) NetMessage.SendData(MessageID.TileManipulation, -1, -1, null, 1, x, y, item.createTile, item.placeStyle);
 				return true;
 			}

@@ -31,8 +31,28 @@ namespace SeiCompanion.Systems
 	public class SeiSystem : ModSystem
 	{
 		private static readonly Dictionary<string, Companion> BySession = new();
-		/// <summary>Bags of companions not currently in the world, by lower-case name (saved with the world).</summary>
-		private static readonly Dictionary<string, List<Item>> StoredBags = new();
+		/// <summary>What companions who are not in the world right now left with it (saved with the world).</summary>
+		private static readonly List<StoredBag> StoredBags = new();
+
+		private sealed class StoredBag
+		{
+			public string Id, Name;
+			public List<Item> Items = new();
+			/// <summary>Where in Items the worn head, body and leg armor and the equipped weapon are; -1 for none.</summary>
+			public int[] Worn = { -1, -1, -1, -1 };
+
+			public static StoredBag Of(Companion c, bool copy)
+			{
+				var items = c.Bag.Items.Where(i => i != null && !i.IsAir).ToList();
+				return new StoredBag
+				{
+					Id = c.CharacterId,
+					Name = c.Name,
+					Worn = new[] { c.Armor[0], c.Armor[1], c.Armor[2], c.EquippedWeapon }.Select(w => w == null ? -1 : items.IndexOf(w)).ToArray(),
+					Items = copy ? items.Select(i => i.Clone()).ToList() : items,
+				};
+			}
+		}
 
 		/// <summary>Replaced whole (never mutated) so the bridge's socket threads can read it.</summary>
 		public static volatile Dictionary<string, object> WorldInfo = new() { ["loaded"] = false };
@@ -232,7 +252,7 @@ namespace SeiCompanion.Systems
 		}
 
 		// ── Spawn / despawn ───────────────────────────────────────────────
-		public static string Spawn(Session session, string name, Appearance look, string ownerName, out Companion spawned)
+		public static string Spawn(Session session, string name, Appearance look, string ownerName, string characterId, out Companion spawned)
 		{
 			spawned = null;
 			if (!_worldLoaded) return "NO_WORLD";
@@ -249,16 +269,27 @@ namespace SeiCompanion.Systems
 				BySession.Remove(kv.Key);
 				kv.Value.Session = session;
 				kv.Value.SessionId = session.Id;
+				kv.Value.CharacterId = characterId ?? kv.Value.CharacterId;
 				kv.Value.ApplyLook(look);
 				BySession[session.Id] = kv.Value;
 				spawned = kv.Value;
 				return null;
 			}
-			var bag = TakeStoredBag(name);
-			var c = new Companion(session, name, look, ownerName, bag);
+			var stored = FindStored(characterId, name);
+			var c = new Companion(session, name, look, ownerName, new Bag(stored?.Items)) { CharacterId = characterId };
+			if (stored != null)
+			{
+				Item At(int i) => i >= 0 && i < stored.Items.Count ? stored.Items[i] : null;
+				for (int i = 0; i < 3; i++) c.Armor[i] = At(stored.Worn[i]);
+				c.EquippedWeapon = At(stored.Worn[3]);
+			}
 			string err = c.CreateBody();
-			if (err != null) { StoredBags[name.ToLowerInvariant()] = bag.Items; return err; }
-			BySession[session.Id] = c;
+			if (err != null) return err;
+			lock (Bag.Gate)
+			{
+				if (stored != null) StoredBags.Remove(stored);
+				BySession[session.Id] = c;
+			}
 			spawned = c;
 			RefreshWorldInfo();
 			return null;
@@ -268,8 +299,11 @@ namespace SeiCompanion.Systems
 		{
 			var c = ForSession(sessionId);
 			if (c == null) return;
-			BySession.Remove(sessionId);
-			StoreBag(c);
+			lock (Bag.Gate)
+			{
+				BySession.Remove(sessionId);
+				StoreBag(c);
+			}
 			c.RemoveBody();
 			c.Session?.SendEvent("despawned", new Dictionary<string, object> { ["reason"] = reason });
 			RefreshWorldInfo();
@@ -286,31 +320,73 @@ namespace SeiCompanion.Systems
 		private static void StoreBag(Companion c)
 		{
 			if (c?.Bag == null) return;
-			StoredBags[c.Name.ToLowerInvariant()] = c.Bag.Items;
+			lock (Bag.Gate) StoredBags.Add(StoredBag.Of(c, copy: false));
 		}
 
-		private static Bag TakeStoredBag(string name)
+		/// <summary>
+		/// Her own bag: by her id, so a new name keeps it, else by name when either side
+		/// has no id (a world from before ids). Another character of the same name has her own.
+		/// </summary>
+		private static StoredBag FindStored(string id, string name) =>
+			StoredBags.FirstOrDefault(b => id != null && b.Id == id)
+			?? StoredBags.FirstOrDefault(b => (id == null || b.Id == null) && string.Equals(b.Name, name, StringComparison.OrdinalIgnoreCase));
+
+		/// <summary>For the observation: whose bags are in the world without them, and what is in those.</summary>
+		public static List<Dictionary<string, object>> LeftBehind() =>
+			StoredBags.Where(b => b.Items.Count > 0).TakeLast(3)
+				.Select(b => new Dictionary<string, object> { ["name"] = b.Name, ["items"] = new Bag(b.Items).Summary(6), ["more"] = Math.Max(0, b.Items.Select(i => i.type).Distinct().Count() - 6) }).ToList();
+
+		/// <summary>Move what an absent companion left (all of it, or one kind) into this one's bag. Returns an error line, or null.</summary>
+		public static string TakeOver(Companion c, string from, int type, int count, out string took)
 		{
-			string key = name.ToLowerInvariant();
-			if (StoredBags.TryGetValue(key, out var items))
+			took = null;
+			var b = StoredBags.LastOrDefault(s => s.Items.Count > 0 && string.Equals(s.Name, from.Trim(), StringComparison.OrdinalIgnoreCase));
+			if (b == null)
 			{
-				StoredBags.Remove(key);
-				return new Bag(items);
+				if (BySession.Values.Any(o => o != c && string.Equals(o.Name, from.Trim(), StringComparison.OrdinalIgnoreCase))) return $"{from} is here and has the bag; ask them";
+				var names = StoredBags.Where(s => s.Items.Count > 0).Select(s => s.Name).Distinct().ToList();
+				return $"{from} left no bag in this world" + (names.Count == 0 ? "" : $"; there is one of {string.Join(", ", names)}");
 			}
-			return new Bag(new List<Item>());
+			var got = new Dictionary<int, int>();
+			bool full = false;
+			lock (Bag.Gate)
+			{
+				foreach (var it in b.Items.ToList())
+				{
+					if (type > 0 && it.type != type || count <= 0) continue;
+					var part = it.Clone();
+					part.stack = Math.Min(it.stack, count);
+					int moved = part.stack - c.Bag.Add(part);
+					if (moved < part.stack) full = true;
+					if (moved <= 0) continue;
+					it.stack -= moved;
+					count -= moved;
+					got[it.type] = got.GetValueOrDefault(it.type) + moved;
+				}
+				// The worn list points into Items: keep it right while entries go.
+				var worn = b.Worn.Select(i => i >= 0 && i < b.Items.Count && b.Items[i].stack > 0 ? b.Items[i] : null).ToArray();
+				b.Items.RemoveAll(i => i.stack <= 0);
+				b.Worn = worn.Select(w => w == null ? -1 : b.Items.IndexOf(w)).ToArray();
+			}
+			if (got.Count == 0) return full ? "my bag is full" : $"{b.Name} left no {ItemNames.Name(type)}";
+			took = $"took from {b.Name}'s bag: {string.Join(", ", got.Select(kv => $"{ItemNames.Name(kv.Key)} x{kv.Value}"))}" + (full ? "; my bag is full, the rest stays there" : "");
+			return null;
 		}
 
 		// ── Persistence ───────────────────────────────────────────────────
 		public override void SaveWorldData(TagCompound tag)
 		{
-			var all = new Dictionary<string, List<Item>>(StoredBags);
-			foreach (var c in BySession.Values) all[c.Name.ToLowerInvariant()] = c.Bag.Items;
-			var list = new List<TagCompound>();
-			foreach (var kv in all)
+			// Single player autosaves on another thread: copy first, with nothing changing meanwhile.
+			List<StoredBag> all;
+			lock (Bag.Gate)
+				all = StoredBags.Select(b => new StoredBag { Id = b.Id, Name = b.Name, Worn = b.Worn, Items = b.Items.Select(i => i.Clone()).ToList() })
+					.Concat(BySession.Values.Select(c => StoredBag.Of(c, copy: true))).Where(b => b.Items.Count > 0).ToList();
+			var list = all.Select(b =>
 			{
-				var items = kv.Value.Where(i => i != null && !i.IsAir).Select(ItemIO.Save).ToList();
-				list.Add(new TagCompound { ["name"] = kv.Key, ["items"] = items });
-			}
+				var t = new TagCompound { ["name"] = b.Name, ["items"] = b.Items.Select(ItemIO.Save).ToList(), ["worn"] = b.Worn };
+				if (b.Id != null) t["id"] = b.Id;
+				return t;
+			}).ToList();
 			if (list.Count > 0) tag["bags"] = list;
 		}
 
@@ -322,7 +398,14 @@ namespace SeiCompanion.Systems
 			{
 				string name = t.GetString("name");
 				if (string.IsNullOrEmpty(name)) continue;
-				StoredBags[name] = t.GetList<TagCompound>("items").Select(ItemIO.Load).Where(i => i != null && !i.IsAir).ToList();
+				int[] worn = t.GetIntArray("worn");
+				StoredBags.Add(new StoredBag
+				{
+					Id = t.ContainsKey("id") ? t.GetString("id") : null,
+					Name = name,
+					Items = t.GetList<TagCompound>("items").Select(ItemIO.Load).Where(i => i != null && !i.IsAir).ToList(),
+					Worn = worn.Length == 4 ? worn : new[] { -1, -1, -1, -1 },
+				});
 			}
 		}
 	}

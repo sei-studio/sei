@@ -44,6 +44,7 @@ namespace SeiCompanion.Observe
 			};
 			o["worldPaused"] = Systems.SeiSystem.WorldPaused;
 			o["bag"] = c.Bag.Summary(24);
+			if (Systems.SeiSystem.LeftBehind() is { Count: > 0 } left) o["leftBehind"] = left;
 			o["time"] = Clock();
 			o["day"] = Main.dayTime;
 			o["events"] = WorldEvents();
@@ -213,7 +214,7 @@ namespace SeiCompanion.Observe
 			for (int i = 0; i < Main.maxItems; i++)
 			{
 				var it = Main.item[i];
-				if (!it.active || it.IsAir) continue;
+				if (!it.active || it.IsAir || WorldOps.ForPlayers(it.type)) continue;
 				float d = Vector2.Distance(it.Center, me.Center);
 				if (d <= 20 * 16) list.Add((d, i, it));
 			}

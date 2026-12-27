@@ -35,7 +35,21 @@ namespace SeiCompanion.Actions
 
 		protected abstract JobResult? Step(Companion c);
 
-		protected virtual JobResult? Timeout(Companion c) => Fail($"gave up after {TimeoutTicks / 60}s");
+		/// <summary>Test harness: the time is up on the next tick.</summary>
+		public void Expire() => Ticks = TimeoutTicks;
+
+		/// <summary>Out of time. What was done by then counts: ok when it is something.</summary>
+		protected virtual JobResult? Timeout(Companion c)
+		{
+			string done = SoFar();
+			return done == null ? Fail($"gave up after {TimeoutTicks / 60}s") : Ok($"{done}; then ran out of time after {TimeoutTicks / 60}s");
+		}
+
+		/// <summary>What is done already ("chopped 2 of 5 trees (got Wood x18)"), or null for nothing. Told when the job ends early.</summary>
+		public virtual string SoFar() => null;
+
+		/// <summary>The result line of a job that somebody or something stopped.</summary>
+		public string Stopped(string reason) => SoFar() is string done ? $"{reason}; before that I {done}" : reason;
 
 		public virtual void Abort(Companion c, string reason) { }
 

@@ -154,6 +154,7 @@ namespace SeiCompanion.Dev
 					if (a.ContainsKey("retreatAt")) c.RetreatAt = Math.Clamp(Json.Int(a, "retreatAt", 25), 0, 90) / 100f;
 					c.RetreatEvery = Math.Clamp(Json.Int(a, "retreatEvery", c.RetreatEvery), 30, 60 * 60);
 					c.RetreatTicks = Math.Clamp(Json.Int(a, "retreatTicks", c.RetreatTicks), 30, 60 * 30);
+					c.StepBackAfter = Math.Clamp(Json.Int(a, "stepBackAfter", c.StepBackAfter), 0, 60 * 60);
 					s.SendResult(id, true, $"retreat below {(int)(c.RetreatAt * 100)}% for {c.RetreatTicks} ticks, every {c.RetreatEvery}");
 					return;
 				}
@@ -257,6 +258,115 @@ namespace SeiCompanion.Dev
 							}
 						}
 					s.SendResult(id, true, $"set {n}");
+					return;
+				}
+				case "devPlaced":
+				{
+					// Blocks a player on the network places: the same bytes, through the same hook, then the game's own placing.
+					if (!Box(a, out int x0, out int y0, out int x1, out int y1)) { s.SendResult(id, false, "bad box"); return; }
+					int t = ResolveItem(a);
+					if (t <= 0 || ContentSamples.ItemsByType[t].createTile < 0) { s.SendResult(id, false, "not a block"); return; }
+					int tile = ContentSamples.ItemsByType[t].createTile, n = 0;
+					for (int y = y1; y >= y0; y--)
+						for (int x = x0; x <= x1; x++)
+						{
+							Main.tile[x, y].ClearTile();
+							var bytes = new System.IO.MemoryStream();
+							var w = new System.IO.BinaryWriter(bytes);
+							w.Write((byte)1); w.Write((short)x); w.Write((short)y); w.Write((short)tile); w.Write((byte)0);
+							bytes.Position = 0;
+							var r = new System.IO.BinaryReader(bytes);
+							byte msg = MessageID.TileManipulation;
+							Terraria.ModLoader.ModContent.GetInstance<PlacedTiles>().HijackGetData(ref msg, ref r, 0);
+							if (bytes.Position != 0) { s.SendResult(id, false, "the hook ate the message"); return; }
+							if (WorldGen.PlaceTile(x, y, tile, mute: true, forced: true)) n++;
+						}
+					s.SendResult(id, true, $"placed {n}");
+					return;
+				}
+				case "devBuiltShare":
+				{
+					// In a world nobody played in, every "looks built" is a wrong refusal, but for the game's own cabins.
+					var rnd = new Random(Json.Int(a, "seed", 1));
+					var built = new Built();
+					var of = new Dictionary<string, int[]>();
+					var why = new Dictionary<string, int>();
+					for (int n = 0, tries = 0; n < Json.Int(a, "n", 5000) && tries < 4000000; tries++)
+					{
+						int x = rnd.Next(60, Main.maxTilesX - 60), y = rnd.Next(60, Main.maxTilesY - 60);
+						if (!WorldTiles.Mineable(x, y) || !WorldTiles.Exposed(x, y) || Built.Crafted(Main.tile[x, y].TileType)) continue;
+						n++;
+						int tt = Main.tile[x, y].TileType;
+						string kind = TileID.Sets.Ore[tt] ? "ore" : y < Main.worldSurface ? "surface" : "caves";
+						if (!of.TryGetValue(kind, out var k)) of[kind] = k = new int[2];
+						k[0]++;
+						if (built.Why(x, y) is not string w) continue;
+						k[1]++;
+						if (w == "it is part of a building")
+						{
+							var walls = new HashSet<int>();
+							for (int dx = -2; dx <= 2; dx++) for (int dy = -2; dy <= 2; dy++) if (Built.HouseWall(Main.tile[x + dx, y + dy].WallType)) walls.Add(Main.tile[x + dx, y + dy].WallType);
+							w = walls.Count == 0 ? "lived-in room" : "wall " + string.Join("+", walls.OrderBy(v => v).Select(v => WallID.Search.GetName(v)));
+							w = $"{kind} {w}";
+						}
+						why[w] = why.GetValueOrDefault(w) + 1;
+					}
+					s.SendResult(id, true, string.Join("; ", of.Select(kv => $"{kv.Key} {kv.Value[1]}/{kv.Value[0]}")) + " | " + string.Join("; ", why.Select(kv => $"{kv.Key} {kv.Value}")));
+					return;
+				}
+				case "devExpire":
+					c?.Job?.Expire();
+					s.SendResult(id, c?.Job != null, c?.Job?.Name ?? "no job");
+					return;
+				case "devRefuse":
+					DevTile.Refuse = Json.Bool(a, "on");
+					s.SendResult(id, true, $"refuse {DevTile.Refuse}");
+					return;
+				case "devWall":
+				{
+					if (!Box(a, out int x0, out int y0, out int x1, out int y1)) { s.SendResult(id, false, "bad box"); return; }
+					int t = ResolveItem(a), wall = t > 0 ? ContentSamples.ItemsByType[t].createWall : Json.Int(a, "wall");
+					for (int y = y0; y <= y1; y++)
+						for (int x = x0; x <= x1; x++) { var at = Main.tile[x, y]; at.WallType = (ushort)Math.Max(0, wall); }
+					s.SendResult(id, true, $"wall {wall}");
+					return;
+				}
+				case "devPick":
+				{
+					// The player picks up what lies by them (nobody is there to do it on a headless server).
+					int t = ResolveItem(a), n = Json.Int(a, "count", 9999), got = 0;
+					for (int i = 0; i < Main.maxItems && got < n; i++)
+					{
+						var it = Main.item[i];
+						if (!it.active || it.type != t) continue;
+						int k = Math.Min(it.stack, n - got);
+						got += k;
+						it.stack -= k;
+						if (it.stack <= 0) { it.TurnToAir(); it.active = false; }
+					}
+					s.SendResult(id, true, $"picked {got}");
+					return;
+				}
+				case "devSaveLoad":
+				{
+					// What closing and opening the world does to the mod's own data.
+					var bytes = new System.IO.MemoryStream();
+					var tag = new Terraria.ModLoader.IO.TagCompound();
+					var systems = new Terraria.ModLoader.ModSystem[] { Terraria.ModLoader.ModContent.GetInstance<SeiSystem>(), Terraria.ModLoader.ModContent.GetInstance<PlacedTiles>() };
+					foreach (var m in systems) m.SaveWorldData(tag);
+					Terraria.ModLoader.IO.TagIO.ToStream(tag, bytes);
+					bytes.Position = 0;
+					foreach (var m in systems) m.ClearWorld();
+					var back = Terraria.ModLoader.IO.TagIO.FromStream(bytes);
+					foreach (var m in systems) m.LoadWorldData(back);
+					s.SendResult(id, true, $"{bytes.Length} bytes");
+					return;
+				}
+				case "devGround":
+				{
+					// How Built sorts the blocks a pickaxe can break.
+					var by = Enumerable.Range(0, TileID.Count).Where(t => Main.tileSolid[t] && !Main.tileSolidTop[t] && !Main.tileAxe[t] && !Main.tileHammer[t]).GroupBy(Built.Crafted).ToDictionary(g => g.Key, g => string.Join(" ", g.Select(t => TileID.Search.GetName(t))));
+					s.SendResult(id, true, "ok", new Dictionary<string, object> { ["ground"] = by.GetValueOrDefault(false), ["crafted"] = by.GetValueOrDefault(true) });
 					return;
 				}
 				case "devSum":
