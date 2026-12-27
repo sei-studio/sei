@@ -1108,3 +1108,12 @@ the analytics:track handler, so no path, username or free text can ride.
   `choose_folder`, `smapi_download`, `smapi_run`, `mod_copy`, `mod_silent`
   (game up 15 s with the helper silent), `farm_seen` (first open farm per
   process).
+- Terraria steps (261113, `src/main/games/terraria/index.ts`): `find_game`
+  (once per distinct answer), `mod_copy`, `launch` (fail codes
+  `TERRARIA_<REASON>`), `world_seen` (first loaded world per process,
+  `wait_ms` since Sei started tModLoader). Terraria sessions also fold flat
+  `trr_*` counters into `bot_session_ended`
+  (`src/main/games/terraria/sessionStats.ts`: verb totals, `trr_fail_<class>`,
+  `trr_reflex_<kind>`, `trr_alert_<kind>`, `trr_v_<verb>_n/_ok`), plus
+  `paused_ms` / `pauses` (a single-player world stands still while its window
+  is not in front; `duration_ms` still includes it).
