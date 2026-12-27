@@ -346,6 +346,8 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
   // time, tagged with the character it belongs to) lets the layout effect below
   // keep the viewport pinned to the same message after the prepend, instead of
   // the browser keeping scrollTop and visually teleporting to the new oldest row.
+  /** The list sits at its end (kept through a height change, see below). */
+  const atBottomRef = useRef(true);
   const prependAnchorRef = useRef<{ id: string; h: number; t: number } | null>(null);
   const maybeLoadOlder = (): void => {
     const el = listRef.current;
@@ -389,10 +391,24 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
     const toBottom = (): void => {
       el.scrollTop = el.scrollHeight;
     };
+    atBottomRef.current = true;
     toBottom();
     const r = requestAnimationFrame(toBottom);
     return () => cancelAnimationFrame(r);
   }, [messages, awaiting, characterId, loading, firstMomentReady, tutorialActive]);
+
+  // 261227: a game opening above the chat (or a return to one) shrinks the list
+  // after the pin above, which left the newest lines below the fold. A list
+  // that was at the bottom stays there while its height changes.
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      if (atBottomRef.current) el.scrollTop = el.scrollHeight;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [characterId, loading, firstMomentReady, tutorialActive]);
 
   // Scrollbar auto-hide: the thumb is transparent at rest and shows only
   // while the list is actively scrolling (data-scrolling, cleared after a
@@ -401,6 +417,7 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
   const onListScroll = (): void => {
     const el = listRef.current;
     if (!el) return;
+    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
     el.dataset.scrolling = 'true';
     if (scrollFadeTimer.current !== null) window.clearTimeout(scrollFadeTimer.current);
     scrollFadeTimer.current = window.setTimeout(() => {
