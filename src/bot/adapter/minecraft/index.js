@@ -30,6 +30,7 @@ import { wireBotEvents } from './fsmWires.js'
 import { visualizeAction } from './behaviors/visualize.js'
 import { workItemsFor, carriedCounts, itemsNamedIn } from './observers/workItems.js'
 import { playerNearby } from './observers/nearPlayer.js'
+import { pressing } from './observers/pressing.js'
 import {
   WORLD_PRIMER as MINECRAFT_PRIMER,
   describeAction,
@@ -312,6 +313,9 @@ export function createMinecraftAdapter({ bot, config, visionEnabled = false, act
     // them, for a line they keep saying while she is already by their side
     // (brain ownRepeats.js repeatedAskTurn).
     playerNearby: (name) => playerNearby(bot, name),
+    // 261227: a mob near her or the player, low health, or a follow: her lines
+    // do not wait to be "typed" then (brain/typingPolicy.js).
+    pressing: () => pressing(bot),
     fightActions: ['attackEntity'],
     postProcessToolBatch: (toolUses, results, loopState) =>
       postProcessToolBatch(toolUses, results, loopState, cantReachNudge),
