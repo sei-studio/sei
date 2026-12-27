@@ -40,6 +40,12 @@ vi.doMock('../lib/stores/useTutorialStore', () => ({
   useTutorialStore: Object.assign(<T,>(sel: (s: { active: boolean }) => T): T => sel(tutorial), { getState: () => tutorial }),
 }));
 
+let bombs: { sessions: Record<string, { active: boolean }> } = { sessions: {} };
+vi.doMock('../lib/stores/useKtaneStore', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/stores/useKtaneStore')>()),
+  useKtaneStore: Object.assign(<T,>(sel: (s: typeof bombs) => T): T => sel(bombs), { getState: () => bombs }),
+}));
+
 const { ChatTopBar } = await import('./ChatTopBar');
 const { markIntroSeen } = await import('../lib/seilink/introPref');
 const { writeTourRecord, retired, afterOffered, EMPTY_TOUR_RECORD } = await import('../lib/seilink/tourPref');
@@ -155,5 +161,21 @@ describe('ChatTopBar WorldLink tip', () => {
     const html = render();
     expect(hasTip(html)).toBe(false);
     expect(html).not.toContain('seilink-btn');
+  });
+});
+
+describe('screen share during a bomb session (261227)', () => {
+  const share = (html: string): string => html.match(/<button[^>]*backseat-btn[^>]*>/)![0];
+
+  it('is off with the reason while a bomb session is on, and on otherwise', () => {
+    bombs = { sessions: {} };
+    expect(share(render())).not.toContain('disabled=""');
+    for (const id of ['c1', 'someone-else']) {
+      bombs = { sessions: { [id]: { active: true } } };
+      const btn = share(render());
+      expect(btn, id).toContain('disabled=""');
+      expect(btn, id).toContain('End the bomb session to share your screen');
+    }
+    bombs = { sessions: {} };
   });
 });

@@ -442,7 +442,7 @@ Knobs: twelve LEDs in two rows of six. Turn the knob (positions relative to the 
  RIGHT: 101111/111010 or 101100/111010`;
 
 export const EDGEWORK = `## The bomb casing (edgework)
-Serial number: a sticker on a side. Batteries: count batteries, not holders (an AA holder has two, a D holder has one). Indicators: three-letter labels with a light that is lit or unlit (SND CLR CAR IND FRQ SIG NSA MSA TRN BOB FRK). Ports: DVI-D, Parallel, PS/2, RJ-45, Serial, Stereo RCA. Strikes show above the timer; with a strike counter the bomb explodes on the third strike, without one on the first. The timer runs faster after a strike.`;
+Serial number: a sticker on a side with six letters and digits. It never uses the letters O and Y, so a spoken "oh" is the digit zero. Batteries: count batteries, not holders (an AA holder has two, a D holder has one). Indicators: three-letter labels with a light that is lit or unlit (SND CLR CAR IND FRQ SIG NSA MSA TRN BOB FRK). Ports: DVI-D, Parallel, PS/2, RJ-45, Serial, Stereo RCA. Strikes show above the timer; with a strike counter the bomb explodes on the third strike, without one on the first. The timer runs faster after a strike.`;
 
 /** The whole compact manual, rendered once (cached in the system prompt). */
 export function renderKtaneManual(): string {

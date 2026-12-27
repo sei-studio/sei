@@ -47,6 +47,7 @@ import { useUiStore } from '../../lib/stores/useUiStore';
 import { useVoiceStore } from '../../lib/stores/useVoiceStore';
 import { useBackseatStore } from '../../lib/stores/useBackseatStore';
 import { useDataStore } from '../../lib/stores/useDataStore';
+import { anyBombOn, useKtaneStore } from '../../lib/stores/useKtaneStore';
 import {
   MicIcon,
   MicOffIcon,
@@ -126,15 +127,18 @@ export function CallControls({
     shareTarget ? s.summons[shareTarget]?.kind : undefined,
   );
   const shareMcActive = shareMcKind === 'online' || shareMcKind === 'connecting';
+  const bombOn = useKtaneStore(anyBombOn); // 261227, as in ChatTopBar
   const shareReason = sharing
     ? null
     : shareVisionBlocked
       ? visionGateReason(t, 'backseat', llmModel)
       : shareMcActive
         ? t('End the Minecraft session to share your screen')
-        : !shareTarget
-          ? t('Start a voice call to share your screen')
-          : null;
+        : bombOn
+          ? t('End the bomb session to share your screen')
+          : !shareTarget
+            ? t('Start a voice call to share your screen')
+            : null;
 
   const small = size === 'sm';
   const btn = small ? `${styles.pillBtn} ${styles.pillBtnSm}` : styles.pillBtn;
@@ -216,11 +220,11 @@ export function CallControls({
             void stopSharing('user_stop');
             return;
           }
-          if (shareVisionBlocked || shareMcActive) return;
+          if (shareVisionBlocked || shareMcActive || bombOn) return;
           if (shareTarget) openModal({ kind: 'share-screen', characterId: shareTarget });
         }}
         disabled={
-          !sharing && (!shareTarget || startingShare || shareVisionBlocked || shareMcActive)
+          !sharing && (!shareTarget || startingShare || shareVisionBlocked || shareMcActive || bombOn)
         }
         aria-pressed={sharing}
         aria-label={shareLabel}

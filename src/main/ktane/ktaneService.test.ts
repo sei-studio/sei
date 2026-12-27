@@ -45,6 +45,7 @@ import {
   endKtaneSession,
   getKtaneState,
   initKtaneService,
+  isBombOnCall,
   isKtaneActive,
   ktaneLlmOptions,
   ktaneStableFor,
@@ -54,8 +55,9 @@ import {
   noteKtaneTurn,
   startKtaneSession,
 } from './ktaneService';
-import { KTANE_CONTRACT, KTANE_TURN_CUE } from './ktanePrompts';
-import type { KtaneState } from '../../shared/ktaneIpc';
+import { BOMB_NOTES_TOOL, KTANE_CONTRACT, KTANE_TURN_CUE } from './ktanePrompts';
+import { KTANE_ERR_SHARING, type KtaneState } from '../../shared/ktaneIpc';
+import { isAnyKtaneLive } from './ktaneLive';
 import { ACCOUNT_SWITCHING, _resetScopeBarrierForTests, beginScopeSwitch, pendingScopedWrites } from '../profile/scopeBarrier';
 
 const flush = () => new Promise((r) => setTimeout(r, 15));
@@ -80,6 +82,12 @@ describe('ktane contract', () => {
   it('says the manual only fits the English game and what to do when the words do not match', () => {
     expect(KTANE_CONTRACT).toContain('only fits the English version of the game');
     expect(KTANE_CONTRACT).toContain('switch the game to English');
+  });
+
+  it('has the serial number read back, and asks for each indicator with its light', () => {
+    expect(KTANE_CONTRACT).toContain('say it back to them once');
+    const items = BOMB_NOTES_TOOL.input_schema.properties.indicators.items;
+    expect(items).toMatchObject({ type: 'object', required: ['label', 'lit'], properties: { lit: { type: 'boolean' } } });
   });
 
   it('says a lone "you" can be an answer or noise', () => {
@@ -115,6 +123,16 @@ describe('ktane session', () => {
     await flush();
     expect(events('ktane_session_started')).toEqual([{ character_id: 'sui', source: 'panel', on_call: true }]);
     expect(pushed.at(-1)?.active).toBe(true);
+  });
+
+  it('does not start while the screen is shared, and says it is on while it runs (261227)', async () => {
+    let sharing = true;
+    initKtaneService({ pushState: (s) => pushed.push(s), pushChatMessage: () => {}, isSharing: () => sharing });
+    await expect(startKtaneSession('sui', 'panel')).rejects.toThrow(KTANE_ERR_SHARING);
+    expect(isAnyKtaneLive()).toBe(false);
+    sharing = false;
+    await startKtaneSession('sui', 'panel');
+    expect(isAnyKtaneLive()).toBe(true);
   });
 
   it('a second start returns the live session', async () => {
@@ -194,6 +212,7 @@ describe('ktane session', () => {
     await ending;
     await flush();
     expect(isKtaneActive('sui')).toBe(false);
+    expect(isAnyKtaneLive()).toBe(false); // the screen can be shared again
     expect(pushed.at(-1)?.active).toBe(false);
     const [ended] = events('ktane_session_ended');
     expect(ended).toMatchObject({
@@ -252,18 +271,44 @@ describe('ktane session', () => {
   });
 });
 
+describe('a group call (261227)', () => {
+  it('a companion on the call with the expert is told who has the manual; nobody else is', async () => {
+    await startKtaneSession('sui', 'panel'); // getCharacter names everyone Sui here
+    const note = ktaneTurnNote('marv', ['Sui']);
+    expect(note).toContain('Sui has the bomb manual and you do not');
+    expect(note).not.toContain('[your bomb notes');
+    expect(ktaneTurnNote('marv', ['Lyra'])).toBe('');
+    expect(ktaneTurnNote('marv')).toBe('');
+    expect(ktaneTurnNote('sui', ['Marv'])).toContain('[your bomb notes, bomb 1]');
+    // Only the expert gets the manual and the notepad.
+    expect(ktaneStableFor('marv')).toBeUndefined();
+    expect(ktaneToolFor('marv')).toBeNull();
+    expect(isBombOnCall('marv', ['Sui'])).toBe(true);
+    expect(isBombOnCall('marv', ['Lyra'])).toBe(false);
+    await endKtaneSession('sui', 'user_end');
+    expect(ktaneTurnNote('marv', ['Sui'])).toBe('');
+  });
+
+  it('starting with someone else ends the first session: one bomb, one expert', async () => {
+    await startKtaneSession('sui', 'panel');
+    await startKtaneSession('lyra', 'panel');
+    expect(isKtaneActive('sui')).toBe(false);
+    expect(isKtaneActive('lyra')).toBe(true);
+    await flush();
+    expect(events('ktane_session_ended').map((p) => [p.character_id, p.reason])).toEqual([['sui', 'replaced']]);
+  });
+});
+
 describe('ktane across an account switch', () => {
   it('endAllKtane ends every session with the reason and tracks the rows', async () => {
     await startKtaneSession('sui', 'panel');
-    await startKtaneSession('lyra', 'panel');
     noteKtaneTurn('sui', { voice: true, firstLineMs: 1000, thinking: true });
-    noteKtaneTurn('lyra', { voice: true, firstLineMs: 1000, thinking: true });
     const ending = endAllKtane('account_switch');
-    expect(pendingScopedWrites()).toBe(2);
+    expect(pendingScopedWrites()).toBe(1);
     await ending;
     await flush();
-    expect(h.rows).toHaveLength(2);
-    expect(events('ktane_session_ended').map((p) => p.reason)).toEqual(['account_switch', 'account_switch']);
+    expect(h.rows).toHaveLength(1);
+    expect(events('ktane_session_ended').map((p) => p.reason)).toEqual(['account_switch']);
   });
 
   it('refuses a start while a switch runs, and unwinds one that straddles it', async () => {

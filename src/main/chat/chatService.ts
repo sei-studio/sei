@@ -75,6 +75,7 @@ import { callPictureDecision, DECORATE_TOOL_NAME, decorateToolFor, editorTurnNot
 import {
   applyKtaneNotes,
   applyKtaneNotesFromContent,
+  isBombOnCall,
   isKtaneActive,
   ktaneLlmOptions,
   ktaneStableFor,
@@ -1294,7 +1295,7 @@ async function sendChatMessageImpl(
     // 261105 SeiLink: room edits she did not react to ride once, here too (roomChangeNote.ts).
     // 261105 (T336): with her room editor open, the decorating-together note (what changed since her last turn).
     const editorNote = prep.room ? editorTurnNote(args.characterId, { now: Date.now(), onCall: args.voiceCall === true }) : '';
-    appendUncachedTail(messages, roomChangeTurnNote(args.characterId, prep.room), editorNote, ktaneTurnNote(args.characterId), prep.clockNote);
+    appendUncachedTail(messages, roomChangeTurnNote(args.characterId, prep.room), editorNote, ktaneTurnNote(args.characterId, args.voicePeers), prep.clockNote);
     mark?.('prompt_built_ms');
     const llm = await llmReady;
     // T630: this turn's attachments, after the cache breakpoint. Capability is
@@ -2170,7 +2171,7 @@ async function sendVoiceGreetingTurnImpl(
     // not a cacheRead" symptom). Matching them writes the tools+system prefix
     // here, during the ring, so the first spoken user reply is a fast cache READ.
     markLastMessageCached(messages);
-    appendUncachedTail(messages, note, roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', ktaneTurnNote(characterId), prep.clockNote);
+    appendUncachedTail(messages, note, roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', ktaneTurnNote(characterId, peers), prep.clockNote);
     const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining, ktaneToolFor(characterId));
     if (opts.timing) opts.timing.llmStartAt = Date.now();
     const first = await llm.call({
@@ -2320,7 +2321,7 @@ async function sendCompanionVoiceTurnImpl(
     // in before the breakpoint, every group-call reaction wrote a prefix that
     // no turn ever read back.
     markLastMessageCached(messages);
-    appendUncachedTail(messages, note, roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', ktaneTurnNote(characterId), prep.clockNote);
+    appendUncachedTail(messages, note, roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', ktaneTurnNote(characterId, ctx.peers), prep.clockNote);
 
     const llm = await buildLlmProvider();
     const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining, ktaneToolFor(characterId));
@@ -2404,8 +2405,9 @@ async function sendVoiceIdleTurnImpl(
   } catch {
     /* no backseat module: nothing to defer to */
   }
-  // 261115: no idle chatter while the player is defusing a bomb with her.
-  if (isKtaneActive(characterId)) return { messages: [] };
+  // 261115: no idle chatter while the player is defusing a bomb with her, or
+  // (261227) with someone else on this call.
+  if (isBombOnCall(characterId, peers)) return { messages: [] };
   if (inflight.has(characterId)) return { messages: [] };
   const ctrl = new AbortController();
   inflight.set(characterId, ctrl);
@@ -2427,7 +2429,7 @@ async function sendVoiceIdleTurnImpl(
     // Same warm tools+system cache prefix as every other voice turn.
     // 261024: the note rides after the breakpoint (see the companion turn).
     markLastMessageCached(messages);
-    appendUncachedTail(messages, note, roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', ktaneTurnNote(characterId), prep.clockNote);
+    appendUncachedTail(messages, note, roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', ktaneTurnNote(characterId, peers), prep.clockNote);
     const llm = await buildLlmProvider();
     const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining, ktaneToolFor(characterId));
     const first = await llm.call({

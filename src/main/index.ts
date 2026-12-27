@@ -1763,6 +1763,7 @@ async function bootstrap(): Promise<void> {
 
   // KTANE expert mode (261115): the session flag + bomb sheet; the turns are
   // ordinary chat / call turns (chatService).
+  let screenShared = (): boolean => false; // set once Backseat is up, below
   {
     const { initKtaneService } = await import('./ktane/ktaneService');
     initKtaneService({
@@ -1770,6 +1771,7 @@ async function bootstrap(): Promise<void> {
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IpcChannel.ktane.state, state);
       },
       pushChatMessage,
+      isSharing: () => screenShared(),
     });
   }
 
@@ -1779,7 +1781,8 @@ async function bootstrap(): Promise<void> {
   // harvested clip cross to main.
   await yieldToMainLoop();
   {
-    const { initBackseatService } = await import('./backseat/backseatService');
+    const { initBackseatService, isAnyBackseatActive } = await import('./backseat/backseatService');
+    screenShared = isAnyBackseatActive;
     // 260803: every push goes to the MAIN window, because there is no other
     // one. The always-on-top overlay is gone: sharing is a call feature now and
     // its capture runs in the main renderer, which already has

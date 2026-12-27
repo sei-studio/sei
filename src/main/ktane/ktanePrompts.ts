@@ -44,6 +44,7 @@ export const KTANE_CONTRACT = [
   '- Take a list in the order the player says it (wires top to bottom, buttons left to right, stage by stage) unless they say otherwise.',
   '- Ask for what the rule needs, and ask for the facts you need together ("how many wires, and their colors top to bottom?").',
   '- Ask for a bomb fact (serial number, batteries, lit indicators, ports, strikes) the first time a rule needs it, and write it down with bomb_notes so you never ask twice. Your notes come back to you at the end of every turn.',
+  '- When the player gives you the serial number, say it back to them once, because letters and digits are easy to mishear and several rules depend on it.',
   '- If the description is unclear or could match two things, ask instead of guessing. A wrong guess is a strike.',
   '- "You" is a real word on Who\'s on First, but the microphone also sometimes hears "you" when the player said nothing. If you just asked for a word and get only "you", take it as the word. If it comes when you did not ask for a word, check what they said.',
   '- Multi-stage modules (Memory, Who\'s on First, Simon Says, Wire Sequences, Morse letters so far): put what each stage needs later into the bomb_notes memo, because older lines of this call drop out of your view.',
@@ -70,6 +71,19 @@ export function ktaneStableBlock(): string {
  */
 export const KTANE_TURN_CUE =
   'Say your line as yourself: your own words, attitude and reaction to what they just said, the way you talk in any other conversation, not like a neutral expert.';
+
+/**
+ * The note for someone else on the same group call (261227). Every companion
+ * on a call answers the player, and one without the manual can name the wrong
+ * wire with confidence.
+ */
+export function ktaneBystanderNote(expertName: string): string {
+  return (
+    `[${expertName} and the player are defusing a bomb together on this call. ${expertName} has the bomb manual and you do not, ` +
+    `so leave everything about the bomb to ${expertName}: what the player reads out, and what to cut, press or turn. ` +
+    `If what was just said is about the bomb, reply with exactly (silence). You can talk about anything else as usual.]`
+  );
+}
 
 /** The uncached per-turn note while a session is on: the bomb notes, then the cue. */
 export function ktaneTurnTail(sheet: KtaneSheet): string {
@@ -101,8 +115,15 @@ export const BOMB_NOTES_TOOL = {
       batteries: { type: 'integer', description: 'Total number of batteries (not holders).' },
       indicators: {
         type: 'array',
-        items: { type: 'string' },
-        description: 'Every indicator on the bomb, like "lit FRK" or "unlit CAR". An empty list means none.',
+        items: {
+          type: 'object',
+          properties: {
+            label: { type: 'string', description: 'The three letters, like "FRK".' },
+            lit: { type: 'boolean', description: 'true when its light is on.' },
+          },
+          required: ['label', 'lit'],
+        },
+        description: 'Every indicator on the bomb and whether its light is on. An empty list means none.',
       },
       ports: { type: 'array', items: { type: 'string' }, description: 'Every port, like "parallel", "serial". An empty list means none.' },
       strikes: { type: 'integer', description: 'Current number of strikes.' },

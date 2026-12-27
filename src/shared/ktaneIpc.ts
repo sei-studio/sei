@@ -29,6 +29,9 @@ export interface KtaneState {
   totals: KtaneSessionTotals;
 }
 
+/** ktaneStart rejects with this while a screen share runs (261227). */
+export const KTANE_ERR_SHARING = 'KTANE_SCREEN_SHARED';
+
 /** What opened the session (analytics shape only). */
 export type KtaneStartSource = 'picker' | 'panel';
 

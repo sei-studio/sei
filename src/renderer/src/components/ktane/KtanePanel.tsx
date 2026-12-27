@@ -139,7 +139,7 @@ function NotesGrid({ sheet }: { sheet: KtaneSheet }): React.ReactElement {
       sheet.indicators === null
         ? unknown
         : sheet.indicators.length
-          ? sheet.indicators.map((i) => `${i.lit ? '●' : '○'} ${i.label}`).join('  ')
+          ? sheet.indicators.map((i) => `${i.lit === null ? '?' : i.lit ? '●' : '○'} ${i.label}`).join('  ')
           : none,
     ],
     [t('Ports'), sheet.ports === null ? unknown : sheet.ports.length ? sheet.ports.join(', ') : none],

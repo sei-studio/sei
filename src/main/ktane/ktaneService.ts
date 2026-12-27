@@ -28,7 +28,8 @@ import { playSummaryText } from '../chat/playSummary';
 import { accountSwitchingError, beginSessionStart, trackScopedWrite } from '../profile/scopeBarrier';
 import { loadAnalytics } from '../lazyAnalytics';
 import { applyBombNotes, emptySheet, nextBomb, type BombNotesInput, type KtaneSheet, type KtaneSessionTotals } from '../../shared/ktaneSheet';
-import type { KtaneEndReason, KtaneStartSource, KtaneState } from '../../shared/ktaneIpc';
+import { KTANE_ERR_SHARING, type KtaneEndReason, type KtaneStartSource, type KtaneState } from '../../shared/ktaneIpc';
+import { setKtaneLive } from './ktaneLive';
 import type { ChatMessage } from '../../shared/ipc';
 import type { LlmToolDef } from '../llm/types';
 import {
@@ -36,6 +37,7 @@ import {
   BOMB_NOTES_TOOL,
   KTANE_MAX_TOKENS,
   KTANE_THINKING,
+  ktaneBystanderNote,
   ktaneStableBlock,
   ktaneTurnTail,
 } from './ktanePrompts';
@@ -52,10 +54,14 @@ export const KTANE_IDLE_MS = 20 * 60_000;
 export interface KtaneDeps {
   pushState: (state: KtaneState) => void;
   pushChatMessage: (characterId: string, message: ChatMessage) => void;
+  /** 261227: the player's screen is shared (Backseat). A bomb session does not start then. */
+  isSharing?: () => boolean;
 }
 
 interface Session {
   characterId: string;
+  /** Her name, as the other companions on a call know her. */
+  name: string;
   startedAt: number;
   lastActivityAt: number;
   sheet: KtaneSheet;
@@ -130,10 +136,27 @@ export function ktaneStableFor(characterId: string): string | undefined {
   return sessions.has(characterId) ? ktaneStableBlock() : undefined;
 }
 
-/** The per-turn sheet note (uncached tail), or '' with no session. */
-export function ktaneTurnNote(characterId: string): string {
+/** The expert among the other companions on this call, by name (a call turn knows its peers by name). */
+function expertAmong(peers: readonly string[] | undefined): Session | undefined {
+  if (!peers?.length) return undefined;
+  for (const s of sessions.values()) if (peers.includes(s.name)) return s;
+  return undefined;
+}
+
+/**
+ * The per-turn note (uncached tail): the expert's own bomb notes, or for
+ * someone else on the same call who has the manual (261227). '' otherwise.
+ */
+export function ktaneTurnNote(characterId: string, peers?: readonly string[]): string {
   const s = sessions.get(characterId);
-  return s ? ktaneTurnTail(s.sheet) : '';
+  if (s) return ktaneTurnTail(s.sheet);
+  const expert = expertAmong(peers);
+  return expert ? ktaneBystanderNote(expert.name) : '';
+}
+
+/** A bomb session is on for this companion or for someone on the call with her. */
+export function isBombOnCall(characterId: string, peers?: readonly string[]): boolean {
+  return sessions.has(characterId) || expertAmong(peers) !== undefined;
 }
 
 export function ktaneToolFor(characterId: string): LlmToolDef | null {
@@ -243,9 +266,13 @@ export async function startKtaneSession(characterId: string, source: KtaneStartS
   const character = await getCharacter(characterId);
   if (!character) throw new Error('Character not found');
   if (!guard.stillValid()) throw accountSwitchingError();
+  if (deps?.isSharing?.()) throw new Error(KTANE_ERR_SHARING);
   const now = Date.now();
+  // 261227: one player, one bomb, one expert.
+  for (const id of [...sessions.keys()]) void endKtaneSession(id, 'replaced');
   const s: Session = {
     characterId,
+    name: character.name,
     startedAt: now,
     lastActivityAt: now,
     sheet: emptySheet(1),
@@ -263,6 +290,7 @@ export async function startKtaneSession(characterId: string, source: KtaneStartS
     idleTimer: null,
   };
   sessions.set(characterId, s);
+  setKtaneLive(characterId, true);
   armIdle(s);
   push(s);
   capture('ktane_session_started', { character_id: characterId, source, on_call: opts.onCall === true });
@@ -294,6 +322,7 @@ export function endKtaneSession(characterId: string, reason: KtaneEndReason): Pr
   const s = sessions.get(characterId);
   if (!s) return Promise.resolve();
   sessions.delete(characterId);
+  setKtaneLive(characterId, false);
   if (s.idleTimer) clearTimeout(s.idleTimer);
   // An idle end counts the time actually played, not the idle tail.
   const endAt = reason === 'idle' ? s.lastActivityAt : Date.now();
@@ -358,7 +387,10 @@ export function endAllKtane(reason: KtaneEndReason): Promise<void> {
 
 /** Tests only. */
 export function __resetKtaneForTests(): void {
-  for (const s of sessions.values()) if (s.idleTimer) clearTimeout(s.idleTimer);
+  for (const s of sessions.values()) {
+    if (s.idleTimer) clearTimeout(s.idleTimer);
+    setKtaneLive(s.characterId, false);
+  }
   sessions.clear();
   deps = null;
 }

@@ -209,6 +209,16 @@ describe('useBackseatStore vision-gate error mapping (china-compat W9)', () => {
  * share begun under the previous account must not come up afterwards, and a
  * session main registered for it must be ended rather than left orphaned.
  */
+describe('useBackseatStore during a bomb session (261227)', () => {
+  it('says why main refused the share', async () => {
+    const { useBackseatStore } = await loadStore();
+    backseatStartMock.mockRejectedValueOnce(new Error("Error invoking remote method 'backseat:start': Error: BACKSEAT_KTANE_SESSION_ACTIVE"));
+    await expect(useBackseatStore.getState().share('char-a', source('win-1'))).resolves.toBe(false);
+    expect(useBackseatStore.getState().error).toBe('End the bomb session to share your screen');
+    expect(startCaptureMock).not.toHaveBeenCalled();
+  });
+});
+
 describe('useBackseatStore share() across an account switch', () => {
   it('main accepted the session, then the account changed: ends it, starts no capture', async () => {
     const { useBackseatStore } = await loadStore();

@@ -1548,6 +1548,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       lastReactorId,
       // The line just spoken — if it names a peer, that peer is forced to answer.
       text: lines[lines.length - 1],
+      namedOnly: isBombOn(parts),
     });
     const reactorId = decision?.reactorId ?? null;
 

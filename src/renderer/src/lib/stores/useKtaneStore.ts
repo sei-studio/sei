@@ -7,8 +7,9 @@
  * Contract: src/shared/ktaneIpc.ts.
  */
 import { create } from 'zustand';
-import type { KtaneStartSource, KtaneState } from '@shared/ktaneIpc';
+import { KTANE_ERR_SHARING, type KtaneStartSource, type KtaneState } from '@shared/ktaneIpc';
 import { userFacingError } from '../errors';
+import { t } from '../i18n';
 
 /** Narrow view of the ktane members on window.sei (an older preload lacks them). */
 interface KtaneApi {
@@ -42,6 +43,11 @@ export interface KtaneStoreState {
 
 export function isKtaneLive(s: Pick<KtaneStoreState, 'sessions'>, characterId: string): boolean {
   return s.sessions[characterId]?.active === true;
+}
+
+/** A bomb session is on for anyone (the player has one screen and one bomb). */
+export function anyBombOn(s: Pick<KtaneStoreState, 'sessions'>): boolean {
+  return Object.values(s.sessions).some((x) => x.active);
 }
 
 /** A bomb session is on for someone on this call (or in this chat). */
@@ -92,7 +98,9 @@ export const useKtaneStore = create<KtaneStoreState>((set, get) => {
         set((s) => ({ error: { ...s.error, [characterId]: null } }));
         return true;
       } catch (err) {
-        set((s) => ({ error: { ...s.error, [characterId]: userFacingError(err) } }));
+        const sharing = String((err as Error)?.message ?? '').includes(KTANE_ERR_SHARING);
+        const line = sharing ? t('Stop sharing your screen first. The expert is not supposed to see the bomb.') : userFacingError(err);
+        set((s) => ({ error: { ...s.error, [characterId]: line } }));
         return false;
       } finally {
         set((s) => ({ starting: { ...s.starting, [characterId]: false } }));

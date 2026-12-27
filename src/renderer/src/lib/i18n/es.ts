@@ -2712,6 +2712,8 @@ export const ES: Record<string, string> = {
   "Bomb {n}, exploded": "Bomba {n}, explotó",
   "Tell {name} what is on the bomb. Start with the serial number or the first module.": "Cuéntale a {name} qué hay en la bomba. Empieza por el número de serie o el primer módulo.",
   "New bomb": "Nueva bomba",
+  "End the bomb session to share your screen": "Termina la sesión de la bomba para compartir tu pantalla",
+  "Stop sharing your screen first. The expert is not supposed to see the bomb.": "Deja de compartir la pantalla primero. El experto no debe ver la bomba.",
   "not asked yet": "aún no preguntado",
   "none": "ninguno",
   "Serial": "Número de serie",

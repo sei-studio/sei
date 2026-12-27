@@ -93,6 +93,9 @@ export function decideReaction(args: {
   depth: number;
   lastReactorId: string | null;
   text?: string;
+  /** 261227: a bomb is on. Nobody reacts on their own over an instruction; a
+   *  peer the line names still answers. */
+  namedOnly?: boolean;
   rnd?: () => number;
 }): ReactionDecision | null {
   const { speakerId, participants, depth, lastReactorId, text } = args;
@@ -105,6 +108,7 @@ export function decideReaction(args: {
     const named = addressedBy(text, others);
     if (named) return { reactorId: named.id };
   }
+  if (args.namedOnly) return null;
   return { reactorId: weightedPick(others, lastReactorId, rnd).id };
 }
 

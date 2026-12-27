@@ -39,7 +39,9 @@ import path from 'node:path';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { ChatMessage, SpokenLineContext, SpokenReplyTiming, SpokenTurnInFlight } from '../../shared/ipc';
 import { byokQuotaKindFromMessage } from '../../shared/byokQuota';
+import { isAnyKtaneLive } from '../ktane/ktaneLive';
 import {
+  BACKSEAT_ERR_KTANE_ACTIVE,
   clipFpsOf,
   quietExtraMs,
   PREV_GRID_MAX_AGE_MS,
@@ -448,6 +450,12 @@ function slog(s: Session, msg: string, warn = false): void {
   s.log.line(msg);
 }
 
+/** A share is running for anyone. */
+export function isAnyBackseatActive(): boolean {
+  for (const s of sessions.values()) if (s.state.phase !== 'ended') return true;
+  return false;
+}
+
 export function getBackseatState(characterId: string): BackseatState | null {
   return sessions.get(characterId)?.state ?? null;
 }
@@ -469,6 +477,9 @@ export async function startBackseat(
 ): Promise<BackseatState> {
   // 260926: no session may start across an account switch (scopeBarrier).
   const startGuard = beginSessionStart();
+  // 261227: a bomb session keeps the turn. Backseat runs its own turns with no
+  // manual and no notes, and seeing the bomb would end the game.
+  if (isAnyKtaneLive()) throw new Error(BACKSEAT_ERR_KTANE_ACTIVE);
   const existing = sessions.get(characterId);
   const replaced = !!existing && existing.state.phase !== 'ended';
   if (replaced) await endBackseat(characterId, 'replaced');
@@ -574,6 +585,10 @@ export async function startBackseat(
   if (!startGuard.stillValid()) {
     void log.close().catch(() => {});
     throw accountSwitchingError();
+  }
+  if (isAnyKtaneLive()) {
+    void log.close().catch(() => {});
+    throw new Error(BACKSEAT_ERR_KTANE_ACTIVE);
   }
   sessions.set(characterId, s);
   slog(s, `session start: mode=${mode}, source="${sourceName}"`);

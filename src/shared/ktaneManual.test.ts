@@ -133,6 +133,8 @@ describe('renderKtaneManual', () => {
     for (const head of ['## Wires', '## The Button', '## Keypads', '## Simon Says', "## Who's on First", '## Memory', '## Morse Code', '## Complicated Wires', '## Wire Sequences', '## Mazes', '## Passwords', '## Needy modules', '## The bomb casing']) {
       expect(m, head).toContain(head);
     }
+    // 261227: a spoken "oh" is a zero (the letters O and Y are not in the unmodified game).
+    expect(m).toContain('never uses the letters O and Y, so a spoken "oh" is the digit zero');
     expect(m.length).toBeLessThan(24_000);
     expect(m).not.toContain('—');
   });

@@ -495,7 +495,9 @@ export const useBackseatStore = create<BackseatStore>((set, get) => {
             : // Main's authoritative vision backstop (china-compat W9). The
               // entry points are gated in the renderer too, but a pending
               // share armed before a model switch can still land here.
-              msg.includes('LLM_NO_VISION')
+              msg.includes('BACKSEAT_KTANE_SESSION_ACTIVE')
+              ? t('End the bomb session to share your screen')
+              : msg.includes('LLM_NO_VISION')
               ? visionGateReason(t, 'backseat', useUiStore.getState().llmModel)
               : t('Could not start sharing. Try picking a different window.'),
         });

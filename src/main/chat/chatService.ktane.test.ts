@@ -45,7 +45,7 @@ vi.mock('../llm/webSearchSettings', () => ({
 }));
 
 import type { ChatDeps } from './chatService';
-import { sendChatMessage, sendVoiceGreetingTurn, sendVoiceIdleTurn } from './chatService';
+import { sendChatMessage, sendCompanionVoiceTurn, sendVoiceGreetingTurn, sendVoiceIdleTurn } from './chatService';
 import { setCallActive } from '../voice/callState';
 import { __resetKtaneForTests, endKtaneSession, getKtaneState, initKtaneService, startKtaneSession } from '../ktane/ktaneService';
 
@@ -139,6 +139,31 @@ describe('a repeated step in her reply (261227)', () => {
   it('is still dropped with no bomb on', async () => {
     streamSpy.mockReturnValueOnce(streamed(SIMON));
     expect(await spoken()).toEqual(['Hit the red one.', 'Hit the blue one.']);
+  });
+});
+
+describe('a group call with a bomb on (261227)', () => {
+  const MARV = '88888888-8888-4888-8888-888888888888';
+  afterEach(() => setCallActive(MARV, false));
+
+  it('the companion without the manual is told so on every call turn and gets no tool; idle chatter waits', async () => {
+    await startKtaneSession(CHAR, 'panel', { onCall: true }); // Sui
+    getCharacterSpy.mockImplementation(async (id: string) => ({ id, name: id === MARV ? 'Marv' : 'Sui', persona: { source: 's', expanded: 'P' }, metadata: {} }));
+    setCallActive(CHAR, true);
+    setCallActive(MARV, true);
+    createSpy.mockResolvedValue({ content: [{ type: 'text', text: '(silence)' }] });
+    await sendChatMessage({ characterId: MARV, text: 'four wires, red red blue yellow', voiceCall: true, voicePeers: ['Sui'] }, deps());
+    await sendVoiceGreetingTurn(MARV, ['Sui']);
+    await sendCompanionVoiceTurn(MARV, { peers: ['Sui'], speakerName: 'Sui', text: 'marv, say hi' });
+    expect(createSpy).toHaveBeenCalledTimes(3);
+    for (let i = 0; i < 3; i++) {
+      expect(lastUserText(req(i)), String(i)).toContain('Sui has the bomb manual and you do not');
+      expect(toolNames(req(i))).not.toContain('bomb_notes');
+      expect(systemText(req(i))).not.toContain('BOMB DEFUSAL');
+      expect(req(i).thinking).toBeUndefined();
+    }
+    expect((await sendVoiceIdleTurn(MARV, 30, ['Sui'])).messages).toEqual([]);
+    expect(createSpy).toHaveBeenCalledTimes(3);
   });
 });
 

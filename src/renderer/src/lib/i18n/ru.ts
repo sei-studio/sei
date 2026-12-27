@@ -2712,6 +2712,8 @@ export const RU: Record<string, string> = {
   "Bomb {n}, exploded": "Бомба {n}, взорвалась",
   "Tell {name} what is on the bomb. Start with the serial number or the first module.": "{name} ждёт описания бомбы. Начните с серийного номера или первого модуля.",
   "New bomb": "Новая бомба",
+  "End the bomb session to share your screen": "Чтобы показать экран, завершите игру с бомбой",
+  "Stop sharing your screen first. The expert is not supposed to see the bomb.": "Сначала остановите показ экрана. Эксперт не должен видеть бомбу.",
   "not asked yet": "ещё не спрашивали",
   "none": "нет",
   "Serial": "Серийный номер",

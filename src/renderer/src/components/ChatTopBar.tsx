@@ -39,6 +39,7 @@
 import React, { useEffect, useMemo } from 'react';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { useDataStore } from '../lib/stores/useDataStore';
+import { anyBombOn, useKtaneStore } from '../lib/stores/useKtaneStore';
 import { useTutorialStore } from '../lib/stores/useTutorialStore';
 import { useAuthStore } from '../lib/stores/useAuthStore';
 import {
@@ -103,12 +104,17 @@ export function ChatTopBar({ characterId, gameOpen = false }: ChatTopBarProps): 
   const llmModel = useUiStore((s) => s.llmModel);
   const summonKind = useDataStore((s) => s.summons[characterId]?.kind);
   const mcSummonActive = summonKind === 'online' || summonKind === 'connecting';
-  const backseatDisabled = backseatBlocked || mcSummonActive;
+  // 261227: so does a bomb session (KTANE), for anyone: the expert must not
+  // see the bomb, and Backseat's own turns have no manual (main refuses too).
+  const bombOn = useKtaneStore(anyBombOn);
+  const backseatDisabled = backseatBlocked || mcSummonActive || bombOn;
   const backseatReason = backseatBlocked
     ? visionGateReason(t, 'backseat', llmModel)
     : mcSummonActive
       ? t('End the Minecraft session to use Backseat')
-      : null;
+      : bombOn
+        ? t('End the bomb session to share your screen')
+        : null;
 
   // The one-time WorldLink tip (261119). Its stored flags (retired, intro
   // seen, tour finished) are re-read whenever something that can change them

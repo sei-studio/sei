@@ -12,7 +12,8 @@
 
 export interface KtaneIndicator {
   label: string;
-  lit: boolean;
+  /** null = the player named it but not whether its light is on. */
+  lit: boolean | null;
 }
 
 export interface KtaneSheet {
@@ -97,29 +98,81 @@ function cleanInt(v: unknown, lo: number, hi: number): number | null {
   return i < lo || i > hi ? null : i;
 }
 
-/** "lit FRK", "FRK lit", "unlit CAR", {label, lit}. Unknown shapes are dropped. */
-function cleanIndicators(v: unknown): KtaneIndicator[] | null {
-  if (!Array.isArray(v)) return null;
+/** The unmodified game's indicator labels (EDGEWORK in ktaneManual.ts). */
+const INDICATOR_LABELS = new Set(['SND', 'CLR', 'CAR', 'IND', 'FRQ', 'SIG', 'NSA', 'MSA', 'TRN', 'BOB', 'FRK']);
+const UNLIT_WORDS = new Set(['UNLIT', 'OFF', 'NOT', "ISN'T", 'ISNT', 'DARK', 'FALSE']);
+const LIT_WORDS = new Set(['LIT', 'ON', 'TRUE', 'BRIGHT', 'GLOWING']);
+
+/**
+ * The indicators named in a piece of text, with their lights: "lit FRK, unlit
+ * CAR", "FRK (lit) CAR not lit", "FRK: on". A word before the first label
+ * belongs to the labels after it, otherwise to the label before it. A light
+ * nobody mentioned stays null: the button rules turn on it, so "unknown" must
+ * never read as "unlit".
+ */
+function readIndicators(text: string): KtaneIndicator[] {
   const out: KtaneIndicator[] = [];
-  for (const item of v.slice(0, 12)) {
-    if (item && typeof item === 'object') {
-      const o = item as { label?: unknown; lit?: unknown };
-      const label = cleanText(o.label, 3);
-      if (label && /^[A-Za-z]{3}$/.test(label)) out.push({ label: label.toUpperCase(), lit: o.lit === true || o.lit === 'true' });
+  const words = text.toUpperCase().replace(/[\u2018\u2019]/g, "'").match(/[A-Z][A-Z']*/g) ?? [];
+  let before: boolean | null = null;
+  let leads: boolean | null = null; // does the light come before its label here?
+  let negated = false;
+  for (const w of words) {
+    if (INDICATOR_LABELS.has(w)) {
+      leads ??= before !== null;
+      out.push({ label: w, lit: leads ? before : null });
+      negated = false;
       continue;
     }
-    if (typeof item !== 'string') continue;
-    const words = item.toUpperCase().split(/[\s,:-]+/).filter(Boolean);
-    const label = words.find((w) => /^[A-Z]{3}$/.test(w) && w !== 'OFF' && w !== 'LIT');
-    if (!label) continue;
-    const lit = words.includes('LIT') && !words.includes('UNLIT');
-    out.push({ label, lit });
+    const unlit = UNLIT_WORDS.has(w);
+    if (!unlit && !LIT_WORDS.has(w)) continue;
+    // "not lit": the "lit" after a "not" says nothing new.
+    const lit = !unlit && !negated;
+    negated = unlit && w !== 'UNLIT' && w !== 'OFF';
+    const last = out[out.length - 1];
+    if (last && leads === false) last.lit = lit;
+    else before = lit;
   }
   return out;
 }
 
+/** The tool's `lit` field: a boolean, or the same thing as a word. */
+function readLit(v: unknown, label: string): boolean | null {
+  if (typeof v === 'boolean') return v;
+  if (typeof v !== 'string') return null;
+  if (/^\s*(yes|no)\b/i.test(v)) return /yes/i.test(v);
+  return readIndicators(`${v} ${label}`)[0]?.lit ?? null;
+}
+
+/** The tool's {label, lit}, or text in any shape (readIndicators). null = nothing usable was sent. */
+function cleanIndicators(v: unknown): KtaneIndicator[] | null {
+  const list = typeof v === 'string' ? [v] : v;
+  if (!Array.isArray(list)) return null;
+  if (!list.length) return [];
+  const out: KtaneIndicator[] = [];
+  let saidNone = false;
+  for (const item of list.slice(0, 12)) {
+    if (item && typeof item === 'object') {
+      const o = item as { label?: unknown; lit?: unknown };
+      const [read] = readIndicators(typeof o.label === 'string' ? o.label : '');
+      if (!read) continue;
+      const lit = readLit(o.lit, read.label);
+      out.push({ label: read.label, lit: lit ?? read.lit });
+    } else if (typeof item === 'string') {
+      const read = readIndicators(item);
+      if (!read.length && /\b(none|no|zero)\b/i.test(item)) saidNone = true;
+      out.push(...read);
+    }
+  }
+  return out.length || saidNone ? out : null;
+}
+
+/**
+ * Letters and digits only. The letter O is read as a zero: the unmodified game
+ * never puts an O in a serial number, and a zero is often said as "oh".
+ */
 function cleanSerial(v: unknown): string | null {
-  return cleanText(v, 12)?.toUpperCase().replace(/\s+/g, '') ?? null;
+  if (typeof v !== 'string') return null;
+  return v.toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').slice(0, 12) || null;
 }
 
 function cleanPorts(v: unknown): string[] | null {
@@ -255,7 +308,7 @@ export function renderSheetNote(s: KtaneSheet): string {
     : 'not asked yet';
   const lines = [
     `[your bomb notes, bomb ${s.bomb}] serial: ${serial}. batteries: ${yesNoUnknown(s.batteries, String)}. ` +
-      `indicators: ${yesNoUnknown(s.indicators, (l) => (l.length ? l.map((i) => `${i.lit ? 'lit' : 'unlit'} ${i.label}`).join(', ') : 'none'))}. ` +
+      `indicators: ${yesNoUnknown(s.indicators, (l) => (l.length ? l.map((i) => (i.lit === null ? `${i.label} (lit or unlit not known)` : `${i.lit ? 'lit' : 'unlit'} ${i.label}`)).join(', ') : 'none'))}. ` +
       `ports: ${yesNoUnknown(s.ports, (p) => (p.length ? p.join(', ') : 'none'))}. strikes: ${s.strikes}.`,
     `working on: ${s.module ?? 'nothing yet'}${s.memo ? `. your notes: ${s.memo}` : ''}. solved: ${s.solved.length ? s.solved.join(', ') : 'none'}.`,
   ];

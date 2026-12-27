@@ -118,6 +118,15 @@ describe('decideReaction', () => {
   });
 });
 
+describe('decideReaction while a bomb is on (261227)', () => {
+  it('hands the floor only to a peer the line names, so nobody talks over an instruction', () => {
+    const base = { speakerId: 'sui', participants: [SUI, MARV, LYRA], depth: 0, lastReactorId: null, rnd: () => 0 };
+    expect(decideReaction({ ...base, text: 'cut the third wire' })).not.toBeNull();
+    expect(decideReaction({ ...base, text: 'cut the third wire', namedOnly: true })).toBeNull();
+    expect(decideReaction({ ...base, text: 'marv, stop laughing', namedOnly: true })).toEqual({ reactorId: 'marv' });
+  });
+});
+
 describe('isJunkTranscript', () => {
   it('keeps spoken numbers, years, times and dates formatted as digits', () => {
     for (const text of ['2026', '2026.', '18:33', '03/11/2026', '0', '1,5', '２０２６']) {

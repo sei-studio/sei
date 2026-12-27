@@ -109,7 +109,9 @@ vi.mock('../computerUse/actSession', () => ({
   ACT_CANCELLED: 'ACT_CANCELLED',
 }));
 
-import { endAllBackseat, endBackseat, initBackseatService, startBackseat } from './backseatService';
+import { endAllBackseat, endBackseat, initBackseatService, isAnyBackseatActive, startBackseat } from './backseatService';
+import { setKtaneLive } from '../ktane/ktaneLive';
+import { BACKSEAT_ERR_KTANE_ACTIVE } from '../../shared/backseatIpc';
 import {
   pendingScopedWrites,
   beginScopeSwitch,
@@ -231,5 +233,27 @@ describe('backseat starts across an account switch', () => {
     // No session to end: an end reports nothing.
     await endBackseat('sui');
     expect(ended()).toHaveLength(0);
+  });
+});
+
+// 261227: Backseat runs its own turns, which have no bomb manual and can see
+// the bomb. A share is refused while a bomb session is on, for anyone.
+describe('a share while a bomb session is on', () => {
+  afterEach(async () => {
+    setKtaneLive('sui', false);
+    await endBackseat('sui');
+    await endBackseat('lyra');
+  });
+
+  it('is refused, and works again once the session ended', async () => {
+    _resetScopeBarrierForTests();
+    initBackseatService({ pushChatMessage: () => {}, pushState: () => {}, pushLine: () => {}, requestClip: () => {}, isCallActive: () => false });
+    setKtaneLive('sui', true);
+    await expect(startBackseat('sui', 'screen:1:0', 'Screen', 'text' as never)).rejects.toThrow(BACKSEAT_ERR_KTANE_ACTIVE);
+    await expect(startBackseat('lyra', 'screen:1:0', 'Screen', 'text' as never)).rejects.toThrow(BACKSEAT_ERR_KTANE_ACTIVE);
+    expect(isAnyBackseatActive()).toBe(false);
+    setKtaneLive('sui', false);
+    await startBackseat('sui', 'screen:1:0', 'Screen', 'text' as never);
+    expect(isAnyBackseatActive()).toBe(true);
   });
 });

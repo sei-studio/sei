@@ -965,6 +965,8 @@ export interface BackseatState {
 
 /** Typed error codes thrown by backseatStart (surface as popups, not toasts). */
 export const BACKSEAT_ERR_MC_ACTIVE = 'BACKSEAT_MC_SESSION_ACTIVE';
+/** 261227: a KTANE bomb session is on. Backseat has no manual, and the expert must not see the bomb. */
+export const BACKSEAT_ERR_KTANE_ACTIVE = 'BACKSEAT_KTANE_SESSION_ACTIVE';
 export const BACKSEAT_ERR_NO_SOURCE = 'BACKSEAT_NO_SOURCE';
 
 /**

@@ -37,6 +37,43 @@ describe('applyBombNotes', () => {
     ]);
   });
 
+  it('reads an indicator however it is written (261227)', () => {
+    const one = (v: unknown) => applyBombNotes(emptySheet(), { indicators: v }).sheet.indicators;
+    const lit = [{ label: 'FRK', lit: true }];
+    const off = [{ label: 'CAR', lit: false }];
+    for (const v of ['FRK (lit)', 'FRK lit.', 'lit FRK', 'FRK: on', 'FRK=true', 'the FRK one is lit', { label: 'FRK', lit: true }, { label: 'frk', lit: 'yes' }, { label: 'FRK', lit: 'lit' }]) {
+      expect(one([v]), JSON.stringify(v)).toEqual(lit);
+    }
+    for (const v of ['CAR off', 'not lit CAR', 'CAR not lit', "CAR isn't lit", 'unlit CAR', 'CAR: false', 'CAR (unlit)', { label: 'CAR', lit: false }, { label: 'CAR', lit: 'false' }, { label: 'unlit CAR' }]) {
+      expect(one([v]), JSON.stringify(v)).toEqual(off);
+    }
+    // Several in one string, and a plain string instead of a list.
+    const both = [...lit, ...off];
+    for (const v of [['lit FRK, unlit CAR'], ['FRK lit CAR unlit'], 'FRK lit, CAR not lit', 'lit FRK and unlit CAR']) {
+      expect(one(v), JSON.stringify(v)).toEqual(both);
+    }
+    expect(one('lit FRK, BOB')).toEqual([...lit, { label: 'BOB', lit: true }]);
+  });
+
+  it('an indicator with no word on its light is unknown, never unlit', () => {
+    const s = applyBombNotes(emptySheet(), { indicators: ['FRK', { label: 'CAR' }] }).sheet;
+    expect(s.indicators).toEqual([{ label: 'FRK', lit: null }, { label: 'CAR', lit: null }]);
+    expect(renderSheetNote(s)).toContain('FRK (lit or unlit not known), CAR (lit or unlit not known)');
+  });
+
+  it('"none" is none, and words that name no indicator are not', () => {
+    for (const v of [['none'], 'none', 'no indicators', []]) expect(applyBombNotes(emptySheet(), { indicators: v }).sheet.indicators, JSON.stringify(v)).toEqual([]);
+    for (const v of [['something odd'], 'what', ['lit']]) expect(applyBombNotes(emptySheet(), { indicators: v }).sheet.indicators, JSON.stringify(v)).toBeNull();
+  });
+
+  it('a serial number: a letter O is a zero, and spelled-out ones keep all their characters', () => {
+    const serial = (v: string) => applyBombNotes(emptySheet(), { serial: v }).sheet.serial;
+    expect(serial('OL5QF2')).toBe('0L5QF2');
+    expect(serial('A, L, 5, Q, F, 2')).toBe('AL5QF2');
+    expect(serial('a-l-5 q-f-2.')).toBe('AL5QF2');
+    expect(serial('...')).toBeNull();
+  });
+
   it('an empty list means "none", which differs from not asked', () => {
     const r = applyBombNotes(emptySheet(), { indicators: [], ports: [] });
     expect(r.sheet.indicators).toEqual([]);
@@ -46,7 +83,7 @@ describe('applyBombNotes', () => {
   });
 
   it('drops out-of-range or junk values instead of throwing', () => {
-    const r = applyBombNotes(emptySheet(), { batteries: -2, strikes: 'many', serial: 42, indicators: 'FRK', ports: 'none' });
+    const r = applyBombNotes(emptySheet(), { batteries: -2, strikes: 'many', serial: 42, indicators: 7, ports: 'none' });
     expect(r.sheet).toEqual(emptySheet());
     expect(r.changed).toEqual([]);
   });
