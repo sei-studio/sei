@@ -90,6 +90,10 @@ export function createSttArbiter(opts: {
   /** Fired once per audio-event-only cloud pass that is delivered, with the
    *  verdict. Counts only (voice_call_ended stt_laugh_kept / _dropped). */
   onAudioEvent?: (kept: boolean) => void;
+  /** 261227: a local transcript that is as likely to be silence as speech (a
+   *  bare "you" while a bomb is on). It waits for the cloud's answer outright,
+   *  like an empty one, and stands only when the cloud has none. */
+  doubtfulLocal?: (text: string) => boolean;
   /** Wall clock for the trace (tests). Default Date.now. */
   now?: () => number;
 }): (audio: Float32Array, hint?: SttHint, trace?: SttTrace) => Promise<string> {
@@ -176,6 +180,10 @@ export function createSttArbiter(opts: {
       if ((await localP) === '') {
         const late = await cloudP;
         return isPass(late) ? finish('cloud', delivered(late)) : finish('local', '');
+      }
+      if (opts.doubtfulLocal?.(await localP)) {
+        const late = await cloudP;
+        return isPass(late) ? finish('cloud', delivered(late)) : finish('local', await localP);
       }
       // Local has real words — cloud gets graceMs more, not a moment longer.
       let timer: ReturnType<typeof setTimeout> | undefined;

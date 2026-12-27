@@ -47,6 +47,7 @@ import { useDataStore } from './useDataStore';
 // turn to is already running one with the screen attached. One-way — the
 // backseat store knows nothing about calls.
 import { useBackseatStore, backseatCapture } from './useBackseatStore';
+import { isBombOn } from './useKtaneStore';
 import { backseatReasonForCallEnd, type CallEndReason } from '@shared/callEndReasons';
 import { createStaleGate } from '../backseat/staleGate';
 import type { UserTickStage } from '../backseat/captureController';
@@ -1943,7 +1944,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // "[BLANK_AUDIO]") before they become a turn: otherwise they inject lines
     // the player never said and, via supersede, delay the real reply.
     // 261213: and forget the screen moment its onset armed (QA R1).
-    if (isJunkTranscript(text)) {
+    // 261227: while a bomb session is on, "you" is a word on the bomb.
+    if (isJunkTranscript(text, { shortAnswers: isBombOn(parts) })) {
       backseatCapture()?.disarmUserGrid();
       // 261213c: and that stretch of mic activity had no words in it.
       backseatCapture()?.noteNoWords();
@@ -2650,6 +2652,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       try {
         dictation = await createDictation({
           language: chatLanguage,
+          shortAnswers: () => isBombOn(get().participants),
           burstLanguage: burstLanguageFor(
             callCfg?.chat_language,
             callCfg?.ui_language,

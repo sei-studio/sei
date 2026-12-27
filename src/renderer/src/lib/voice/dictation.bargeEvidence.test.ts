@@ -208,6 +208,8 @@ interface SceneOpts {
   /** Player speech: frame index -> level (absent = silent). */
   player?: (i: number) => number;
   playerText?: string;
+  /** createDictation's `shortAnswers` (a bomb session is on). */
+  shortAnswers?: boolean;
   /** STT round trip, in frames (~900 ms default). */
   latencyFrames?: number;
   /** Override the STT answer. An object answer carries Scribe's confidence
@@ -278,6 +280,7 @@ async function runScene(o: SceneOpts): Promise<SceneResult> {
     localModel: 'none',
     language: o.language,
     burstLanguage: o.burstLanguage,
+    shortAnswers: () => o.shortAnswers === true,
     cloudTranscribe: (audio, hint) => {
       if (process.env.DEBUG_SCENE) process.stderr.write(`#${frameNo} stt ${JSON.stringify(tagsIn(audio))} n=${audio.length / FRAME}\n`);
       res.sttCalls += 1;
@@ -1057,7 +1060,47 @@ describe('bargeVoiceBar', () => {
   });
 });
 
+describe('short answers over her line (261227, bomb session)', () => {
+  const scene = (shortAnswers: boolean, playerText: string, over: Partial<SceneOpts> = {}) =>
+    runScene({
+      share: false,
+      room: () => QUIET,
+      echo: 0.005,
+      lineFrames: 60,
+      gapFrames: 80,
+      totalFrames: 160,
+      player: (i) => (i >= 45 && i < 53 ? VOICE : 0),
+      playerText,
+      shortAnswers,
+      ...over,
+    });
+
+  it('"YOU" said over the end of her question reaches her', async () => {
+    const r = await scene(true, 'YOU');
+    expect(r.suspects).toBeGreaterThan(0);
+    expect(r.utterances).toEqual(['YOU']);
+  });
+
+  it('outside a bomb it is still dropped, and stock phrases are dropped in both', async () => {
+    expect((await scene(false, 'YOU')).utterances).toEqual([]);
+    expect((await scene(true, 'Thank you.')).utterances).toEqual([]);
+  });
+
+  it('a burst (nothing voiced after the duck) read as "you" does not cut her', async () => {
+    const r = await scene(true, 'you', { player: (i) => (i === 45 ? VOICE : 0), stt: shortWordLike('you') });
+    expect(r.cuts).toBe(0);
+    expect(r.utterances).toEqual([]);
+  });
+});
+
 describe('isBargeWord', () => {
+  it('with short answers on, takes one-letter and one-digit answers and "you"', () => {
+    for (const w of ['you', 'YOU.', 'C', 'u', '3']) {
+      expect(isBargeWord(w, true), w).toBe(true);
+      expect(isBargeWord(w), w).toBe(false);
+    }
+    for (const w of ['', 'the', 'Thank you.', 'music', '[Music]', 'hhhh']) expect(isBargeWord(w, true), w).toBe(false);
+  });
   it('needs a word the finished-utterance filter also keeps', () => {
     for (const w of ['wait', 'no', 'stop', 'hey', 'hold on', '等等']) expect(isBargeWord(w), w).toBe(true);
     for (const w of ['', 'you', 'Thank you.', 'music', 'foreign', '[Music]', '(door closes)', 'hhhh']) {

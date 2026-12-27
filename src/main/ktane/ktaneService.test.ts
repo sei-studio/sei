@@ -81,6 +81,10 @@ describe('ktane contract', () => {
     expect(KTANE_CONTRACT).toContain('only fits the English version of the game');
     expect(KTANE_CONTRACT).toContain('switch the game to English');
   });
+
+  it('says a lone "you" can be an answer or noise', () => {
+    expect(KTANE_CONTRACT).toContain('If you just asked for a word and get only "you", take it as the word.');
+  });
 });
 
 describe('ktane session', () => {

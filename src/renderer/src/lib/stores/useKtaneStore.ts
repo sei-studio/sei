@@ -44,6 +44,12 @@ export function isKtaneLive(s: Pick<KtaneStoreState, 'sessions'>, characterId: s
   return s.sessions[characterId]?.active === true;
 }
 
+/** A bomb session is on for someone on this call (or in this chat). */
+export function isBombOn(characterIds: readonly string[]): boolean {
+  const s = useKtaneStore.getState();
+  return characterIds.some((id) => isKtaneLive(s, id));
+}
+
 let offState: (() => void) | null = null;
 
 export const useKtaneStore = create<KtaneStoreState>((set, get) => {

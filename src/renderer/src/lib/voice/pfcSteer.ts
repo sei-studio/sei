@@ -117,8 +117,14 @@ export function decideReaction(args: {
  * inject lines the player never said, confuse the companion, and (via supersede)
  * delay the real reply. Kept tight so genuine short answers ("yes", "no", "hi",
  * "ok") still pass.
+ *
+ * `shortAnswers` (261227): a bomb session is on (KTANE), and the player reads
+ * words and letters off the bomb. "YOU" is a display word and a button there,
+ * and "C, C, C" is three wires going to C, so those pass. A phantom "you" can
+ * then become a turn; the companion is told it may be noise (KTANE_CONTRACT).
+ * Everything else on the list is dropped as always.
  */
-export function isJunkTranscript(raw: string): boolean {
+export function isJunkTranscript(raw: string, opts: { shortAnswers?: boolean } = {}): boolean {
   const text = raw.trim();
   if (!text) return true;
   // A fully bracketed/parenthesized utterance is a non-speech tag, not speech.
@@ -134,7 +140,10 @@ export function isJunkTranscript(raw: string): boolean {
   // Normalize to lowercase words for the pattern + stock-phrase checks.
   const lower = text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
   // A single "word" that is one letter repeated ≥3× ("hhhh", "aaaa", "mmmm").
-  if (/^([a-z])\1{2,}$/.test(lower.replace(/\s/g, ''))) return true;
+  // Spelled out with gaps ("C, C, C") it is an answer while a bomb is on.
+  const spelled = opts.shortAnswers === true && /^[a-z](\s[a-z])+$/.test(lower);
+  if (!spelled && /^([a-z])\1{2,}$/.test(lower.replace(/\s/g, ''))) return true;
+  if (opts.shortAnswers && lower === 'you') return false;
   // Known Whisper silence/echo hallucinations (whole-utterance match only, so a
   // real sentence containing one of these words is unaffected).
   const HALLUCINATIONS = new Set([

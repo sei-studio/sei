@@ -144,6 +144,17 @@ describe('isJunkTranscript', () => {
     expect(isJunkTranscript('Thanks for watching')).toBe(true);
   });
 
+  it('while a bomb is on (short answers), "you" and spelled-out letters are answers; silence phrases are not', () => {
+    for (const t of ['you', 'You.', 'YOU', 'C, C, C.', 'A A A', 'U', 'uhhh', 'uh huh', 'blank', 'nothing', 'no']) {
+      expect(isJunkTranscript(t, { shortAnswers: true }), t).toBe(false);
+    }
+    for (const t of ['Thank you.', 'music', 'Thanks for watching', 'silence', 'hhhhh', 'Mmmm.', '...', '[BLANK_AUDIO]', '(music)', '']) {
+      expect(isJunkTranscript(t, { shortAnswers: true }), t).toBe(true);
+    }
+    // Outside a bomb nothing changed.
+    for (const t of ['you', 'C, C, C.']) expect(isJunkTranscript(t), t).toBe(true);
+  });
+
   it('keeps genuine short answers', () => {
     for (const t of ['yes', 'no', 'hi', 'ok', 'sure', 'what job?', 'come here']) {
       expect(isJunkTranscript(t)).toBe(false);

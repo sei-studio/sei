@@ -492,9 +492,17 @@ export type BargeAbortReason = 'echo' | 'no_word' | 'no_voice' | 'cancelled';
 /** A word worth stopping her for: what hasSpokenWord accepts AND the junk
  *  filter every finished utterance goes through would keep (261031). Without
  *  the second half, "thank you" or "music" cut her and was then dropped
- *  before it reached her, and she went silent. */
-export function isBargeWord(text: string): boolean {
-  return hasSpokenWord(text) && !isJunkTranscript(text);
+ *  before it reached her, and she went silent. `shortAnswers` (261227): a bomb
+ *  session is on, so "you" and a single letter or digit are answers too. */
+export function isBargeWord(text: string, shortAnswers = false): boolean {
+  if (isJunkTranscript(text, { shortAnswers })) return false;
+  return hasSpokenWord(text) || (shortAnswers && isShortAnswer(text));
+}
+
+/** One letter, one digit, or "you": the answers a bomb asks for that are
+ *  otherwise too little to call speech. */
+function isShortAnswer(text: string): boolean {
+  return /^(you|[a-z]|\d)$/.test(text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''));
 }
 
 /**
@@ -785,6 +793,10 @@ export async function createDictation(opts: {
    * resolve transcript text; errors are treated as '' (the utterance falls
    * to cloud, or drops, exactly like an empty Whisper result). */
   mainTranscribe?: (audio: Float32Array) => Promise<string>;
+  /** 261227: true while the player is reading words off a bomb (KTANE), where
+   *  "you" and single letters are real answers. Asked live, per transcript.
+   *  Absent = never. */
+  shortAnswers?: () => boolean;
   /** 'none' mode only: a cloud pass produced no transcript (unavailable,
    * transport error, timeout), so an utterance was dropped with nothing to
    * fall back on. Edge-fired ONCE per dictation session — the owner uses it
@@ -1070,7 +1082,9 @@ export async function createDictation(opts: {
    *  transcript (261031). She stays ducked meanwhile, so the wait is bounded
    *  (BARGE_ECHO_WAIT_MAX_MS from the flush): past it the duck is retracted
    *  and the transcript, when it comes, is an ordinary utterance. */
-  type BargeVerdict = { voiced: boolean; open: boolean; since: number; trig: number };
+  /** `burst` (261227): nothing voiced after the duck. A short answer ("you")
+   *  read out of one is as likely her echo or a cough (isBargeWord). */
+  type BargeVerdict = { voiced: boolean; open: boolean; since: number; trig: number; burst?: boolean };
   /** A committed barge whose player kept talking: the word its pass read,
    *  held for that utterance's flush (commitTurn, orCommitted). */
   let committedWord: string | null = null;
@@ -1187,6 +1201,8 @@ export async function createDictation(opts: {
     eager = null;
   }
 
+  const shortAnswers = (): boolean => opts.shortAnswers?.() === true;
+
   function localTranscribe(audio: Float32Array): Promise<string> {
     // SenseVoice engine (260816): the local leg is a main-process sherpa call.
     // Errors resolve '' — the same shape as an empty Whisper result, so the
@@ -1204,7 +1220,7 @@ export async function createDictation(opts: {
       // With cloud STT racing, the arbiter still holds `audio` — transfer a
       // copy. Local-only keeps the old zero-copy transfer.
       const payload = opts.cloudTranscribe ? audio.slice() : audio;
-      w.postMessage({ type: 'transcribe', id, audio: payload }, [payload.buffer]);
+      w.postMessage({ type: 'transcribe', id, audio: payload, shortAnswers: shortAnswers() }, [payload.buffer]);
     });
   }
 
@@ -1222,6 +1238,9 @@ export async function createDictation(opts: {
     cloudTimeoutMs: CLOUD_ONLY_TIMEOUT_MS,
     // 261127: Scribe's bare "(laughs)" needs a voice in the clip behind it.
     acceptAudioEvent: laughHasVoice,
+    // 261227: Whisper writes "you" for silence. While it is let through, the
+    // cloud's answer decides when there is one.
+    doubtfulLocal: (text) => shortAnswers() && /^you\W*$/i.test(text.trim()),
     onAudioEvent: (kept) => {
       if (!kept) console.log('[sei/voice] stt: dropped a laugh-only transcript, no voice in the clip');
       opts.onAudioEvent?.(kept);
@@ -1318,7 +1337,7 @@ export async function createDictation(opts: {
       if (barge?.open) {
         barge.open = false;
         if (flushedBarge === barge) flushedBarge = null;
-        const word = isBargeWord(text);
+        const word = isBargeWord(text, !barge.burst && shortAnswers());
         if (word && !echo && barge.voiced) {
           holdBarged = true;
           opts.onBargeIn?.();
@@ -1353,7 +1372,7 @@ export async function createDictation(opts: {
       // late. It is delivered as the player's turn, but only on the same terms
       // as a commit: a word the junk filter keeps, already echo-checked as a
       // barge above (her own words condemn from two tokens, not three).
-      if (barge && !isBargeWord(text)) {
+      if (barge && !isBargeWord(text, !barge.burst && shortAnswers())) {
         console.log(`[sei/voice] barge: late transcript dropped, not a word — "${text.slice(0, 80)}"`);
         return;
       }
@@ -1527,7 +1546,7 @@ export async function createDictation(opts: {
     }
     const text = s.passText;
     const w = s.passWindow;
-    if (text === undefined || !w || !isBargeWord(text)) return;
+    if (text === undefined || !w || !isBargeWord(text, shortAnswers())) return;
     if (s.voicedSinceAsk > 0) {
       // Still talking: the whole utterance is the turn. Its transcript can
       // come back with no word when a game buries a short phrase in seconds
@@ -1547,7 +1566,7 @@ export async function createDictation(opts: {
   /** The final transcript of a committed barge's utterance, or the word that
    *  committed it when that transcript has no word (see commitTurn). */
   function orCommitted(text: string, word: string | null): string {
-    if (word === null || isBargeWord(text)) return text;
+    if (word === null || isBargeWord(text, shortAnswers())) return text;
     console.log(`[sei/voice] barge: utterance came back with no word, sending the word that cut her — "${word.slice(0, 40)}"`);
     return word;
   }
@@ -1555,7 +1574,13 @@ export async function createDictation(opts: {
   /** What settleDelivery needs to know about a still-open barge. */
   function bargeOf(s: Suspect | null): BargeVerdict | null {
     return s
-      ? { voiced: s.voiced >= VOICE_MIN_FRAMES || s.burst, open: true, since: performance.now(), trig: s.trig }
+      ? {
+          voiced: s.voiced >= VOICE_MIN_FRAMES || s.burst,
+          burst: s.voiced < VOICE_MIN_FRAMES,
+          open: true,
+          since: performance.now(),
+          trig: s.trig,
+        }
       : null;
   }
 
@@ -1697,11 +1722,13 @@ export async function createDictation(opts: {
           // the player's word is still unheard: deliver it as an ordinary turn
           // through the same checks a commit would face (a closed barge).
           else if (s.retracted === 'late') {
-            settleDelivery(text, t0, t1, env, { voiced: true, open: false, since: s.since, trig: s.trig });
+            settleDelivery(text, t0, t1, env, { voiced: true, open: false, since: s.since, trig: s.trig, burst: shortWord });
           }
           return;
         }
-        if (!isBargeWord(text)) {
+        // A burst has nothing voiced after the duck: a short answer read out
+        // of it is as likely her echo or a cough, so it never cuts her.
+        if (!isBargeWord(text, !shortWord && shortAnswers())) {
           // 261031: the pass read the first ~400 ms after the duck. When the
           // player only started talking after that (a false duck was already
           // up, or they took a breath first), their words are in the audio

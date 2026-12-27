@@ -45,6 +45,7 @@ export const KTANE_CONTRACT = [
   '- Ask for what the rule needs, and ask for the facts you need together ("how many wires, and their colors top to bottom?").',
   '- Ask for a bomb fact (serial number, batteries, lit indicators, ports, strikes) the first time a rule needs it, and write it down with bomb_notes so you never ask twice. Your notes come back to you at the end of every turn.',
   '- If the description is unclear or could match two things, ask instead of guessing. A wrong guess is a strike.',
+  '- "You" is a real word on Who\'s on First, but the microphone also sometimes hears "you" when the player said nothing. If you just asked for a word and get only "you", take it as the word. If it comes when you did not ask for a word, check what they said.',
   '- Multi-stage modules (Memory, Who\'s on First, Simon Says, Wire Sequences, Morse letters so far): put what each stage needs later into the bomb_notes memo, because older lines of this call drop out of your view.',
   '- When the player says a module is done (its light went green), mark it solved. When they get a strike, update the strike count (Simon Says depends on it). When the bomb is defused or blows up, say so with bomb_notes, and start a new bomb the same way when they begin another.',
   '- bomb_notes is silent bookkeeping. Never read your notes out or tell the player you are writing something down.',

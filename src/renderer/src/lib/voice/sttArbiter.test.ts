@@ -51,6 +51,19 @@ describe('createSttArbiter', () => {
     expect(Date.now() - started).toBeLessThan(500);
   });
 
+  it('a doubtful local word waits for the cloud past the grace window, and the cloud decides (261227)', async () => {
+    const make = (cloudAnswer: string | null) =>
+      createSttArbiter({
+        local: () => after(5, 'you'),
+        cloud: () => after(80, cloudAnswer),
+        graceMs: 10,
+        doubtfulLocal: (t) => t === 'you',
+      });
+    await expect(make('')(AUDIO)).resolves.toBe(''); // the cloud heard nobody
+    await expect(make('YOU')(AUDIO)).resolves.toBe('YOU');
+    await expect(make(null)(AUDIO)).resolves.toBe('you'); // no cloud answer: local stands
+  });
+
   it('cloud unavailable (null) → local, immediately once local is done', async () => {
     const t = createSttArbiter({
       local: () => after(20, 'local words'),

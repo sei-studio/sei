@@ -22,6 +22,7 @@
  */
 
 import { pipeline, env } from '@huggingface/transformers';
+import { cleanTranscript } from './whisperNoise';
 
 const MODEL_EN = 'onnx-community/whisper-tiny.en';
 const MODEL_MULTILINGUAL = 'onnx-community/whisper-base';
@@ -136,51 +137,6 @@ async function init(language: string, mirrorFirst: boolean): Promise<void> {
   throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 }
 
-/**
- * Whisper hallucinates fillers on silence/noise; drop the well-known ones.
- * The non-English entries are Whisper's notorious dataset-watermark
- * hallucinations (video-outro phrases and subtitle credits it emits on
- * silence in that decode language) — without them, quiet stretches on a call
- * produce phantom turns.
- */
-const NOISE_TRANSCRIPTS = new Set([
-  // English
-  '', 'you', 'thank you.', 'thanks for watching!', 'thank you for watching!',
-  '.', 'bye.', 'so', 'the',
-  // Chinese
-  '谢谢观看', '谢谢大家', '谢谢', '字幕由amara.org社区提供', '请订阅',
-  // Japanese
-  'ご視聴ありがとうございました', 'ありがとうございました', 'おやすみなさい',
-  'ん', 'チャンネル登録をお願いします',
-  // Korean
-  '시청해주셔서 감사합니다', '감사합니다', '구독과 좋아요 부탁드립니다',
-  // French
-  'merci', "merci d'avoir regardé", "sous-titres réalisés par la communauté d'amara.org",
-  'à bientôt',
-  // Spanish
-  'gracias', 'gracias por ver el video', 'subtítulos realizados por la comunidad de amara.org',
-  '¡gracias!',
-  // Russian, Portuguese, Italian (261116)
-  'спасибо', 'спасибо за просмотр', 'продолжение следует...', 'субтитры сделал dimatorzok',
-  'obrigado', 'obrigado por assistir', 'legendas pela comunidade amara.org',
-  'grazie', 'grazie per la visione', 'sottotitoli creati dalla comunità amara.org',
-]);
-
-function cleanTranscript(raw: string): string {
-  // Whisper annotates non-speech as bracketed/parenthesized tags — observed
-  // live: keyboard sounds → "[clicking]". Strip every such group; if nothing
-  // spoken remains, the utterance was noise, not words.
-  const text = raw
-    .replace(/\[[^\]]*\]|\([^)]*\)/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const norm = text.toLowerCase();
-  // CJK output ends in full-width punctuation ("谢谢观看。") — compare with the
-  // trailing punctuation stripped too, so the noise list stays short.
-  const bare = norm.replace(/[.。．!！?？、,，\s]+$/u, '');
-  return NOISE_TRANSCRIPTS.has(norm) || NOISE_TRANSCRIPTS.has(bare) ? '' : text;
-}
-
 self.onmessage = (e: MessageEvent) => {
   const msg = e.data as {
     type: string;
@@ -188,6 +144,8 @@ self.onmessage = (e: MessageEvent) => {
     audio?: Float32Array;
     language?: string;
     mirrorFirst?: boolean;
+    /** transcribe: keep a bare "you" (whisperNoise.ts). */
+    shortAnswers?: boolean;
   };
   if (msg.type === 'init') {
     const language =
@@ -208,7 +166,7 @@ self.onmessage = (e: MessageEvent) => {
     void asr(msg.audio, asrOptions)
       .then((out) => {
         const text = Array.isArray(out) ? out.map((o) => o.text).join(' ') : out.text;
-        self.postMessage({ type: 'transcript', id, text: cleanTranscript(text ?? '') });
+        self.postMessage({ type: 'transcript', id, text: cleanTranscript(text ?? '', msg.shortAnswers === true) });
       })
       .catch(() => self.postMessage({ type: 'transcript', id, text: '' }));
   }
