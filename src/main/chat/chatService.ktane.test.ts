@@ -136,6 +136,28 @@ describe('a repeated step in her reply (261227)', () => {
     expect(await spoken('three wires')).toEqual(['Cut the third wire.', 'Tell me when it is done.']);
   });
 
+  // The review's route: up and right in turns, six times each; and one straight on.
+  const ZIGZAG = Array.from({ length: 12 }, (_, i) => (i % 2 ? 'Move one square right.' : 'Move one square up.'));
+  const STRAIGHT = Array.from({ length: 12 }, () => 'Go one square right.');
+  const RUNAWAY = Array.from({ length: 60 }, () => 'Go one square right.');
+  const squares = (texts: string[]): number => texts.join(' ').match(/one square/g)?.length ?? 0;
+
+  it.each([
+    ['in turns', ZIGZAG, 12],
+    ['straight on', STRAIGHT, 12],
+    ['a runaway loop', RUNAWAY, 20],
+  ])('a maze route %s, streamed, typed and not streamed', async (_name, route, want) => {
+    await startKtaneSession(CHAR, { onCall: true });
+    streamSpy.mockReturnValueOnce(streamed(route.join(' ')));
+    expect(await spoken('how do I get there')).toEqual(route.slice(0, want));
+
+    createSpy.mockResolvedValue({ content: [{ type: 'text', text: route.join(' ') }] });
+    const typed = await sendChatMessage({ characterId: CHAR, text: 'how do I get there' }, deps());
+    expect(squares(typed.replies.map((m) => m.text))).toBe(want);
+    setCallActive(CHAR, true);
+    expect(squares((await sendVoiceGreetingTurn(CHAR, [])).map((m) => m.text))).toBe(want);
+  });
+
   it('is still dropped with no bomb on', async () => {
     streamSpy.mockReturnValueOnce(streamed(SIMON));
     expect(await spoken()).toEqual(['Hit the red one.', 'Hit the blue one.']);

@@ -610,16 +610,17 @@ export { splitReplyParts, type ReplyPart };
  *
  * `steps` (261227): a KTANE turn, where "Hit the red one. Hit the blue one.
  * Hit the red one." is three presses and the repeat is the point. A sentence
- * may then come back up to STEP_MAX_COPIES times (Simon Says and Memory have
- * five stages), which still ends a runaway loop. What is dropped is a second
+ * may then come back up to STEP_MAX_COPIES times: over the nine mazes the
+ * longest shortest route is 34 squares with 12 in one direction, so the limit
+ * sits above any real list and still ends a runaway loop. What is dropped is a second
  * model call that opens by saying the first one's lines again in the same
  * order, the one double reply that can be told from a real step.
  */
 export const LOCAL_VOICE_MAX_SENTENCES = 4;
-/** The same cap on a KTANE turn: a five-step order plus its lead-in fits. */
-export const LOCAL_VOICE_MAX_STEP_SENTENCES = 12;
+/** The same cap on a KTANE turn: the longest maze route, a square a sentence, fits. */
+export const LOCAL_VOICE_MAX_STEP_SENTENCES = 40;
 const REPEAT_MIN_KEY_CHARS = 12;
-const STEP_MAX_COPIES = 5;
+const STEP_MAX_COPIES = 20;
 const TERMINATED_RE = /[.!?。！？…]["'”’)\]]*$/;
 
 export interface ReplyGate {

@@ -140,9 +140,17 @@ describe('createReplyGate', () => {
       expect(run(five)).toEqual(five);
     });
 
-    it('stops a runaway loop: no sentence more than five times', () => {
-      const loop = Array.from({ length: 30 }, (_, i) => (i % 2 ? 'Cut the second wire.' : 'Wait, let me look.'));
-      expect(run(loop)).toHaveLength(10);
+    it('keeps a whole maze route, in turns or straight on', () => {
+      const zigzag = Array.from({ length: 34 }, (_, i) => (i % 2 ? 'Move one square right.' : 'Move one square up.'));
+      expect(run(zigzag)).toEqual(zigzag);
+      const straight = Array.from({ length: 12 }, () => 'Go one square right.');
+      expect(run(straight)).toEqual(straight);
+    });
+
+    it('stops a runaway loop: no sentence more than twenty times', () => {
+      expect(run(Array.from({ length: 200 }, () => 'Cut the second wire.'))).toHaveLength(20);
+      const loop = Array.from({ length: 200 }, (_, i) => (i % 2 ? 'Cut the second wire.' : 'Wait, let me look.'));
+      expect(run(loop)).toHaveLength(40);
     });
 
     it('a second model call that starts by saying the first one again is only heard once', () => {
