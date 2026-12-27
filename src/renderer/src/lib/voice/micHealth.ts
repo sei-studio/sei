@@ -1,10 +1,10 @@
 /**
  * Is the player's microphone giving this call anything (261228, T853)?
  *
- * About one in six people on longer calls is never heard, and most of them
- * never even open the speech level. The likely cause is a silent or wrong
- * default device, which looks like nothing at all to them. This decides when
- * to say so, and counts what the mic did for voice_call_ended
+ * Some players are never heard on a call, and most of those never even open
+ * the speech level. The likely cause is a silent or wrong default device,
+ * which looks like nothing at all to them. This decides when to say so, and
+ * counts what the mic did for voice_call_ended
  * (shared/callMic.ts). Pure bookkeeping on a passed-in clock; the timers, the
  * listen on the raw device and the screen live in callMic.ts.
  *
@@ -16,6 +16,11 @@
  * cannot open shows nothing. One listen and one line per opened device, so a
  * quiet listener is never asked about twice.
  *
+ * TELLING THE COMPANION takes more than that. A noise gate (Krisp, NVIDIA
+ * Broadcast) gives exact zeros on the raw device too while its owner says
+ * nothing, so she is told only once the line has stood for NOTE_AFTER_MS with
+ * no sound and no answer to it of any kind.
+ *
  * TOO QUIET (counted, not shown). Three voiced stretches of 400 ms or more
  * within a minute that stay under the speech level, while she is silent,
  * nothing is shared and nothing has opened speech in the call.
@@ -25,8 +30,11 @@ import type { CallMicReport, MicDeviceKind, MicHintAction, MicPeak, MicProbe } f
 export const NO_SIGNAL_MS = 20_000;
 /** A device change with this long without a sound opens the mic again. */
 export const FLAT_REOPEN_MS = 5_000;
-/** A gap between ticks this long is a computer that slept, not a dead mic. */
-const TICK_GAP_MS = 90_000;
+/** How long the line stands unanswered before the companion is told. */
+export const NOTE_AFTER_MS = 120_000;
+/** A gap between ticks this long is a computer that slept, not a dead mic.
+ *  The app's window is never throttled in the background (windowChrome.ts). */
+const TICK_GAP_MS = 5_000;
 const VERY_LOW_PEAK = 0.003;
 /** dictation.ts START_RMS_FLOOR: the default speech level in a quiet room. */
 const SPEECH_PEAK = 0.012;
@@ -92,8 +100,13 @@ export function createMicHealth(opts: { muted: boolean; device: MicDeviceKind; n
   let dismissed = false;
   let spoke = false;
   let heard = false;
-  let typed = false;
-  let note = false;
+  /** The player answered in a way that keeps the companion out of it. */
+  let keepQuiet = false;
+  /** Since when the line stands with no answer; null when there is nothing to
+   *  tell the companion. */
+  let standing: number | null = null;
+  /** A turn that carries the note is out. */
+  let telling = false;
   let told = false;
 
   let runMs = 0;
@@ -102,6 +115,12 @@ export function createMicHealth(opts: { muted: boolean; device: MicDeviceKind; n
   let quiet = false;
 
   const mutedMs = (now: number): number => mutedTotal + (mutedSince === null ? 0 : now - mutedSince);
+
+  /** Nothing before `now` counts as silence. */
+  function restart(now: number): void {
+    clearAt = now;
+    if (standing !== null) standing = now;
+  }
 
   function noteQuiet(f: MicFrame, now: number): void {
     const bar = Math.max(QUIET_BAR_MIN, f.noiseFloor * QUIET_OVER_FLOOR);
@@ -152,7 +171,7 @@ export function createMicHealth(opts: { muted: boolean; device: MicDeviceKind; n
       clearAt = now;
       if (!hint) return false;
       hint = false; // sound comes after all: the line is no longer true
-      note = false;
+      standing = null;
       return true;
     },
     setMuted(on: boolean, now: number): void {
@@ -165,7 +184,7 @@ export function createMicHealth(opts: { muted: boolean; device: MicDeviceKind; n
       } else {
         mutedTotal = mutedMs(now);
         mutedSince = null;
-        clearAt = now;
+        restart(now);
       }
     },
     /** The level opened speech. */
@@ -197,7 +216,7 @@ export function createMicHealth(opts: { muted: boolean; device: MicDeviceKind; n
       probed = false;
       dismissed = false;
       hint = false;
-      note = false;
+      standing = null;
     },
     /** Nothing but zeros (or nothing) for `ms`, unmuted. */
     flat: (now: number, ms: number): boolean => live && !muted && now - clearAt >= ms,
@@ -205,7 +224,7 @@ export function createMicHealth(opts: { muted: boolean; device: MicDeviceKind; n
     tick(now: number): boolean {
       const gap = now - lastTick;
       lastTick = now;
-      if (gap > TICK_GAP_MS) clearAt = now;
+      if (gap > TICK_GAP_MS) restart(now);
       if (!live || muted || probed || hint || deviceSpoke || heard) return false;
       if (now - clearAt < NO_SIGNAL_MS) return false;
       probed = true;
@@ -214,46 +233,55 @@ export function createMicHealth(opts: { muted: boolean; device: MicDeviceKind; n
     /** What the raw listen heard. True: show the line. */
     probed(result: Exclude<MicProbe, 'none'>, now: number): boolean {
       each((s) => (s.probe = result));
-      if (result !== 'silent' || muted || deviceSpoke || now - clearAt < NO_SIGNAL_MS) {
-        // Muted during the listen: the clock restarts, and so may the listen.
-        if (result === 'silent' && muted) probed = false;
+      if (muted || now - lastTick > TICK_GAP_MS) {
+        restart(now); // muted or slept during the listen: it proves nothing
+        probed = false;
         return false;
       }
+      if (result !== 'silent' || deviceSpoke || now - clearAt < NO_SIGNAL_MS) return false;
       hint = true;
-      note = !typed && !told;
+      standing = now;
       each((s) => (s.hint = true));
       return true;
     },
+    /** The raw listen was cut short (mute, another device): it may run again. */
+    unprobed(now: number): void {
+      probed = false;
+      restart(now);
+    },
+    /** An answer to the line, whichever: from here it is between the player
+     *  and their settings, and the companion stays out of it. */
     action(a: Exclude<MicHintAction, 'none'>): void {
+      standing = null;
       each((s) => {
         if (s.hint) s.action = a;
       });
       if (a !== 'just_listening') return;
       dismissed = true;
+      keepQuiet = true;
       hint = false;
-      note = false;
     },
     /** A typed line on the call: they found another way to talk, or said
      *  they are only listening. Either way she does not bring the mic up. */
     typed(): void {
-      typed = true;
-      note = false;
+      keepQuiet = true;
     },
-    /** Once a call: whether the turn about to go out may tell her. */
-    takeNote(id: string): boolean {
-      if (!note || muted) return false;
-      note = false;
+    /** Whether the turn about to go out may tell her. One at a time, and
+     *  never again after one she spoke in; settle it with noteDone. */
+    takeNote(now: number): boolean {
+      if (keepQuiet || told || telling || muted || standing === null) return false;
+      if (now - standing < NOTE_AFTER_MS) return false;
+      telling = true;
+      return true;
+    },
+    /** How that turn went. Skipped, failed, cut off or silent: she has not
+     *  said it, so a later turn may still carry it. */
+    noteDone(id: string, spoke: boolean): void {
+      telling = false;
+      if (!spoke) return;
       told = true;
       const s = slices.get(id);
       if (s) s.told = true;
-      return true;
-    },
-    /** That turn never ran: a later one may still tell her. */
-    untakeNote(id: string): void {
-      told = false;
-      note = hint && !typed;
-      const s = slices.get(id);
-      if (s) s.told = false;
     },
     /** A companion's slice, and forget it. */
     take(id: string, open: boolean, now: number): CallMicReport | undefined {

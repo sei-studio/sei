@@ -919,7 +919,7 @@ export interface BackseatTick {
    * is over (BackseatTickOutcomePush). Absent = nobody is waiting for it.
    */
   tickId?: string;
-  /** 261228 (T853): no sound comes from the player's mic (told at most once a call). */
+  /** 261228 (T853): no sound comes from the player's mic (voiceIdleNudge has the same). */
   micSilent?: boolean;
   /**
    * How old each frame in the grid is, in seconds before `capturedAt`, oldest

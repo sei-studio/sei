@@ -15,14 +15,29 @@ let ended: boolean;
 let switched: Array<string | undefined>;
 let missing: boolean;
 let refuse: boolean;
+/** ms an opening takes, and the devices that refuse; `now` is the live one. */
+let slow: Record<string, number>;
+let bad: Set<string>;
+let now: string;
+let seq: number;
+/** The raw listen: ms to open, tracks open, whether suppression stayed on. */
+let rawSlow: number;
+let rawOpen: number;
+let rawNs: boolean;
 const onFallback = vi.fn<() => void>();
 let saved: Record<string, unknown>;
 
 const dictation = {
-  micTrack: () => ({ deviceId: 'dev-a', ended }),
+  micTrack: () => ({ deviceId: now, ended }),
   switchMic: async (id: string | undefined) => {
     if (refuse) throw new DOMException('busy', 'NotReadableError');
     switched.push(id);
+    const mine = ++seq; // dictation.ts switchMic: only the latest one lands
+    const ms = slow[id ?? 'default'];
+    if (ms) await new Promise((r) => setTimeout(r, ms));
+    if (bad.has(id ?? 'default')) throw new DOMException('busy', 'NotReadableError');
+    if (mine !== seq) return { fellBack: false };
+    now = id ?? 'default';
     ended = false;
     return { fellBack: missing };
   },
@@ -39,6 +54,13 @@ beforeEach(async () => {
   switched = [];
   missing = false;
   refuse = false;
+  slow = {};
+  bad = new Set();
+  now = 'dev-a';
+  seq = 0;
+  rawSlow = 0;
+  rawOpen = 0;
+  rawNs = false;
   saved = {};
   onFallback.mockReset();
   vi.stubGlobal('window', {
@@ -61,7 +83,14 @@ beforeEach(async () => {
       getUserMedia: async (c: MediaStreamConstraints) => {
         asked.push(c);
         if (raw === 'refuse') throw new DOMException('busy', 'NotReadableError');
-        const track = { stop: () => {}, readyState: 'live' };
+        if (rawSlow) await new Promise((r) => setTimeout(r, rawSlow));
+        rawOpen += 1;
+        let open = true;
+        const track = {
+          stop: () => { if (open) rawOpen -= 1; open = false; },
+          readyState: 'live',
+          getSettings: () => ({ noiseSuppression: rawNs }),
+        };
         return { getTracks: () => [track], getAudioTracks: () => [track] };
       },
       addEventListener: (_t: string, f: () => void) => void changed.add(f),
@@ -120,6 +149,62 @@ describe('the line', () => {
     expect(report()).toMatchObject({ hint: 'none', probe });
   });
 
+  it('not when noise suppression stayed on in the listen', async () => {
+    rawNs = true;
+    call();
+    await run(60_000, 0);
+    expect(shown()).toBe(false);
+    expect(rawOpen).toBe(0);
+    expect(report()).toMatchObject({ hint: 'none', probe: 'failed' });
+  });
+
+  it.each([
+    ['the hang-up', () => m.endCallMic()],
+    ['mute', () => void m.callMicNote.muted(true)],
+    ['another device', () => void m.applyMicDeviceToCall('dev-b')],
+  ])('%s ends the raw listen at once, running or still opening', async (_n, end) => {
+    call();
+    await run(21_000, 0);
+    expect(rawOpen).toBe(1);
+    end();
+    expect(rawOpen).toBe(0);
+
+    m.endCallMic();
+    rawSlow = 500;
+    call();
+    await run(20_200, 0);
+    expect(asked).toHaveLength(2);
+    end();
+    for (let i = 0; i < 20; i += 1) {
+      await vi.advanceTimersByTimeAsync(100);
+      expect(rawOpen).toBe(0);
+    }
+    expect(shown()).toBe(false);
+  });
+
+  it('a listen cut short by mute runs again after unmute', async () => {
+    call();
+    await run(21_000, 0);
+    m.callMicNote.muted(true);
+    await run(5_000, null);
+    m.callMicNote.muted(false);
+    await run(19_000, 0);
+    expect(asked).toHaveLength(1);
+    await run(5_000, 0);
+    expect(asked).toHaveLength(2);
+    expect(shown()).toBe(true);
+  });
+
+  it('a sleep of a minute is not twenty seconds of silence', async () => {
+    call();
+    await run(3_000, 0.0006);
+    vi.setSystemTime(Date.now() + 60_000);
+    await run(15_000, 0);
+    expect(asked).toHaveLength(0);
+    await run(9_000, 0);
+    expect(shown()).toBe(true);
+  });
+
   it('is not asked again after Just listening, and is gone with the call', async () => {
     call();
     await run(24_000, 0);
@@ -140,14 +225,13 @@ describe('another input', () => {
     call();
     await run(24_000, 0);
     m.checkCallMic(true);
-    expect(m.takeMicSilentNote('x')).toEqual({ micSilent: true });
     await m.pickCallMic('dev-b');
     expect(switched).toEqual(['dev-b']);
     expect(saved).toEqual({ kept: 1, mic_device_id: 'dev-b' });
     expect(m.useCallMicStore.getState()).toMatchObject({ noSignal: false, checking: true });
     await run(1_000, 0.02);
     m.callMicNote.line();
-    expect(report()).toMatchObject({ hint: 'no_signal', hint_action: 'device_picked', heard_after_hint: true, device: 'picked', reopened: 1, told: true });
+    expect(report()).toMatchObject({ hint: 'no_signal', hint_action: 'device_picked', heard_after_hint: true, device: 'picked', reopened: 1, told: false });
   });
 
   it('a call that has heard the player keeps its mic; the pick is only saved', async () => {
@@ -202,6 +286,60 @@ describe('another input', () => {
       await plug();
     }
     expect(switched).toHaveLength(5);
+  });
+
+  it('a device change while the pick still opens leaves the pick alone', async () => {
+    call();
+    await run(24_000, 0);
+    slow = { bt: 1_500 };
+    const pick = m.pickCallMic('bt');
+    await vi.advanceTimersByTimeAsync(300);
+    await plug(); // the headset announces itself
+    await vi.advanceTimersByTimeAsync(3_000);
+    await pick;
+    expect(switched).toEqual(['bt']);
+    expect(now).toBe('bt');
+    expect(shown()).toBe(false);
+  });
+
+  it('a device change while a pick opens in vain is looked at afterwards', async () => {
+    call('dev-a');
+    await run(24_000, 0);
+    slow = { bt: 1_500 };
+    bad.add('bt');
+    const pick = m.pickCallMic('bt');
+    await vi.advanceTimersByTimeAsync(300);
+    ended = true; // and the old one is gone
+    await plug();
+    expect(switched).toEqual(['bt']);
+    await vi.advanceTimersByTimeAsync(3_000);
+    await pick;
+    expect(switched).toEqual(['bt', 'dev-a']);
+    expect(ended).toBe(false);
+  });
+
+  it('a slow refusal of an earlier pick says nothing about the later one', async () => {
+    call();
+    await run(24_000, 0);
+    slow = { a: 1_500 };
+    bad.add('a');
+    const first = m.pickCallMic('a');
+    await vi.advanceTimersByTimeAsync(300);
+    await m.pickCallMic('b');
+    await vi.advanceTimersByTimeAsync(3_000);
+    await first;
+    expect(now).toBe('b');
+    expect(m.useCallMicStore.getState().failed).toBe(false);
+  });
+
+  it('the check closes once the player is heard: its list no longer moves the call', async () => {
+    call();
+    await run(24_000, 0);
+    m.checkCallMic(true);
+    await run(1_000, 0.02);
+    expect(m.useCallMicStore.getState().checking).toBe(true); // speaking, not heard yet
+    m.callMicNote.line();
+    expect(m.useCallMicStore.getState().checking).toBe(false);
   });
 
   it('a listen on the old device says nothing about the new one', async () => {

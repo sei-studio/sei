@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { callMicProps } from '@shared/callMic';
-import { createMicHealth, type MicFrame } from './micHealth';
+import { createMicHealth, NOTE_AFTER_MS, type MicFrame } from './micHealth';
 
 const MS = 128;
 const T0 = 1_800_000_000_000;
@@ -141,12 +141,21 @@ describe('no signal', () => {
     expect(r.probes()).toBe(2);
   });
 
-  it('a computer that slept is not twenty seconds of silence', () => {
+  it.each([3_600_000, 60_000, 15_000])('a computer that slept %i ms is not twenty seconds of silence', (ms) => {
     const r = rig();
     r.run(5_000, 0.0006);
-    r.skip(3_600_000);
+    r.skip(ms);
     r.run(15_000, 0);
     expect(r.probes()).toBe(0);
+  });
+
+  it('a sleep during the raw listen proves nothing; it runs again', () => {
+    const r = rig();
+    r.run(21_000, 0);
+    r.skip(60_000);
+    expect(r.h.probed('silent', r.now())).toBe(false);
+    r.run(22_000, 0);
+    expect(r.probes()).toBe(2);
   });
 });
 
@@ -188,40 +197,76 @@ describe('telling the companion', () => {
     r.h.probed('silent', r.now());
     return r;
   };
-  it('once', () => {
+  /** The line has stood unanswered for long enough. */
+  const stood = () => {
     const r = shown();
-    expect(r.h.takeNote('x')).toBe(true);
-    expect(r.h.takeNote('x')).toBe(false);
+    r.run(NOTE_AFTER_MS, 0);
+    return r;
+  };
+  const take = (r: ReturnType<typeof rig>): boolean => r.h.takeNote(r.now());
+
+  it('only once the line has stood unanswered (a noise gate gives a quiet listener zeros too)', () => {
+    const r = shown();
+    expect(take(r)).toBe(false);
+    r.run(NOTE_AFTER_MS - 2_000, 0);
+    expect(take(r)).toBe(false);
+    r.run(2_500, 0);
+    expect(take(r)).toBe(true);
+  });
+  it('once', () => {
+    const r = stood();
+    expect(take(r)).toBe(true);
+    expect(take(r)).toBe(false); // the turn is still out
+    r.h.noteDone('x', true);
     r.h.reopened('picked', true, r.now());
     r.run(22_000, 0);
     expect(r.h.probed('silent', r.now())).toBe(true);
-    expect(r.h.takeNote('x')).toBe(false);
+    r.run(NOTE_AFTER_MS, 0);
+    expect(take(r)).toBe(false);
     expect(r.report().told).toBe(true);
   });
-  it('again when the look it went with was skipped, unless the player typed since', () => {
-    const r = shown();
-    r.h.takeNote('x');
-    r.h.untakeNote('x');
-    expect(r.h.takeNote('x')).toBe(true);
+  it('again when she did not speak in the turn it went with, unless the player typed since', () => {
+    const r = stood();
+    take(r);
+    r.h.noteDone('x', false);
+    expect(take(r)).toBe(true);
     r.h.typed();
-    r.h.untakeNote('x');
-    expect(r.h.takeNote('x')).toBe(false);
+    r.h.noteDone('x', false);
+    expect(take(r)).toBe(false);
+    expect(r.report().told).toBe(false);
   });
   it.each([
     ['nothing was shown', () => rig()],
     ['the player typed', () => { const r = shown(); r.h.typed(); return r; }],
+    ['they had typed before the line came up', () => { const r = rig(); r.h.typed(); r.run(22_000, 0); r.h.probed('silent', r.now()); return r; }],
     ['they pressed Just listening', () => { const r = shown(); r.h.action('just_listening'); return r; }],
+    ['they pressed Check microphone', () => { const r = shown(); r.h.action('checked'); return r; }],
     ['they muted', () => { const r = shown(); r.h.setMuted(true, r.now()); return r; }],
     ['sound came', () => { const r = shown(); r.run(200, 0.001); return r; }],
   ])('not when %s', (_name, make) => {
-    expect(make().h.takeNote('x')).toBe(false);
+    const r = make();
+    r.run(NOTE_AFTER_MS * 2, 0);
+    expect(take(r)).toBe(false);
   });
-  it('not when they had typed before the line came up', () => {
-    const r = rig();
-    r.h.typed();
+  it('never after Just listening, also when another picked device is silent', () => {
+    const r = shown();
+    r.h.action('just_listening');
+    r.h.reopened('picked', true, r.now());
     r.run(22_000, 0);
     expect(r.h.probed('silent', r.now())).toBe(true);
-    expect(r.h.takeNote('x')).toBe(false);
+    r.run(NOTE_AFTER_MS, 0);
+    expect(take(r)).toBe(false);
+  });
+  it('a sleep or a muted stretch does not count as standing', () => {
+    const slept = shown();
+    slept.skip(NOTE_AFTER_MS);
+    slept.run(3_000, 0);
+    expect(take(slept)).toBe(false);
+    const muted = shown();
+    muted.h.setMuted(true, muted.now());
+    muted.run(NOTE_AFTER_MS, null);
+    muted.h.setMuted(false, muted.now());
+    expect(take(muted)).toBe(false);
   });
 });
 

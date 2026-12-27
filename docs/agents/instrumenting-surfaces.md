@@ -804,10 +804,12 @@ call are never heard; these say why. `mic_frames`
 `mic_lines_sent` (reached a companion), `mic_device`
 (`default|picked|fallback`), `mic_opened` (false: the device was gone at the
 end), `mic_reopened`, `mic_muted_pct`, `mic_in_app_mute` (presses of mute),
-`mic_probe` (`none|silent|signal|failed`: the unprocessed 2 s listen),
+`mic_probe` (`none|silent|signal|failed`: the unprocessed 2 s listen; `failed` also when
+the system kept noise suppression on),
 `mic_hint` (`none|no_signal`, the line that was shown), `mic_hint_action`
 (`none|checked|just_listening|device_picked`, the last one),
-`mic_heard_after_hint`, `mic_told` (this companion was told once) and
+`mic_heard_after_hint`, `mic_told` (this companion spoke in the one turn that
+told her, at the earliest two minutes after an unanswered line) and
 `mic_quiet` (the "too quiet" line WOULD have been shown; nothing is shown
 yet). Per companion from its own start, group joiners included; only the
 renderer's hang-up carries them, so a call main closed has none. Counted in

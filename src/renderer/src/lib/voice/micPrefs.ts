@@ -141,16 +141,24 @@ export const MIC_PROBE_MS = 2_000;
  * say whether it gives any signal at all (261228, T853). A working mic is
  * never digital zero for that long, whatever our own noise suppression made
  * of the room. 'failed' when the listen itself could not run, which says
- * nothing about the mic. The audio is only compared with zero and dropped.
+ * nothing about the mic, or when noise suppression stayed on all the same:
+ * then its zeros may be a quiet room. The audio is only compared with zero
+ * and dropped. Aborting closes the device at once, also one still opening.
  */
 export async function micRawProbe(
   deviceId: string | undefined,
-  getUserMedia: GetUserMedia = (c) => navigator.mediaDevices.getUserMedia(c),
-): Promise<'silent' | 'signal' | 'failed'> {
+  signal?: AbortSignal,
+): Promise<'silent' | 'signal' | 'failed' | 'aborted'> {
   let stream: MediaStream | null = null;
   let ctx: AudioContext | null = null;
+  const close = (): void => {
+    stream?.getTracks().forEach((t) => t.stop());
+    void ctx?.close().catch(() => {});
+    ctx = null;
+  };
+  signal?.addEventListener('abort', close);
   try {
-    stream = await getUserMedia({
+    stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: false,
         noiseSuppression: false,
@@ -158,25 +166,29 @@ export async function micRawProbe(
         ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
       },
     });
-    ctx = new AudioContext();
-    const analyser = ctx.createAnalyser();
+    if (signal?.aborted) return 'aborted';
+    if (stream.getAudioTracks()[0]?.getSettings?.().noiseSuppression === true) return 'failed';
+    const graph = new AudioContext();
+    ctx = graph;
+    const analyser = graph.createAnalyser();
     // 0.68 s at 48 kHz, read every 250 ms: no gap between two reads.
     analyser.fftSize = 32_768;
-    ctx.createMediaStreamSource(stream).connect(analyser);
+    graph.createMediaStreamSource(stream).connect(analyser);
     const buf = new Float32Array(analyser.fftSize);
-    const from = ctx.currentTime;
+    const from = graph.currentTime;
     for (let waited = 0; waited < MIC_PROBE_MS; waited += 250) {
       await new Promise((r) => setTimeout(r, 250));
+      if (signal?.aborted) return 'aborted';
       analyser.getFloatTimeDomainData(buf);
       if (buf.some((v) => v !== 0)) return 'signal';
     }
     // A graph that never ran reads zeros too, and so does a track that died.
-    const ran = ctx.currentTime - from >= MIC_PROBE_MS / 2_000;
+    const ran = graph.currentTime - from >= MIC_PROBE_MS / 2_000;
     return ran && stream.getAudioTracks()[0]?.readyState === 'live' ? 'silent' : 'failed';
   } catch {
-    return 'failed';
+    return signal?.aborted ? 'aborted' : 'failed';
   } finally {
-    stream?.getTracks().forEach((t) => t.stop());
-    void ctx?.close().catch(() => {});
+    signal?.removeEventListener('abort', close);
+    close();
   }
 }

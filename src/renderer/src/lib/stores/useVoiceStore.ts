@@ -1983,6 +1983,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     if (awaitingAnswer) idleQuestionNudged = true;
     const mySeq = directorSeq;
     let spoke = false;
+    let tell: ReturnType<typeof takeMicSilentNote> | undefined;
     try {
       if (!eligible.length) return;
       // 260725: no per-character proactiveness dial anymore — any eligible
@@ -1990,8 +1991,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       const speakerId = eligible[Math.floor(Math.random() * eligible.length)];
       const peers = s.participants.filter((id) => id !== speakerId).map(nameOf);
       const quietSeconds = Math.round((Date.now() - idleQuietSince) / 1000);
+      tell = takeMicSilentNote(speakerId);
       const result = await sei
-        .voiceIdleNudge?.({ characterId: speakerId, quietSeconds, peers, awaitingAnswer, ...takeMicSilentNote(speakerId) })
+        .voiceIdleNudge?.({ characterId: speakerId, quietSeconds, peers, awaitingAnswer, ...tell.note })
         ?.catch(() => null);
       if (session !== mySession || mySeq !== directorSeq) return; // superseded while generating
       if (get().status !== 'live' || !get().participants.includes(speakerId)) return;
@@ -2010,6 +2012,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       // to finish playing before the companion (or the whole call) drops.
       if (result?.endCall) requestRemoteEnd(speakerId);
     } finally {
+      tell?.done(spoke);
       idleNudgeInFlight = false;
       // The next quiet stretch starts now, with a fresh target. A quiet outcome
       // (silence, skip, failure) grows the backoff; a spoken line resets it.

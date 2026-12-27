@@ -61,6 +61,8 @@ beforeEach(() => {
   vi.resetModules();
   h.switched = [];
   vi.spyOn(console, 'log').mockImplementation(() => {});
+  // The idle nudges come at random, growing intervals: always the shortest.
+  vi.spyOn(Math, 'random').mockReturnValue(0);
   vi.useFakeTimers({
     now: 1_800_000_000_000,
     toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'],
@@ -148,12 +150,37 @@ describe('a call whose mic gives nothing', { timeout: 120_000 }, () => {
     const c = await liveCall();
     await c.silent(25_000);
     expect(c.shown()).toBe(true);
-    await c.silent(600_000 - 30_000);
+    await c.silent(110_000);
+    expect(told()).toBe(0); // the line has not stood long enough
+    nudge.mockImplementation(async () => ({ messages: [{ role: 'companion', text: 'your mic is quiet', ts: 1 }] }));
+    await c.silent(600_000);
     expect(nudge.mock.calls.length).toBeGreaterThan(1);
     expect(told()).toBe(1);
     c.voice.getState().endCall();
     expect(ends()[0].mic).toMatchObject({ hint: 'no_signal', probe: 'silent', told: true, lines_sent: 0 });
     expect(c.shown()).toBe(false);
+  });
+
+  it.each([
+    ['main skipped it', async () => ({ messages: [] })],
+    ['it failed', async () => Promise.reject(new Error('timeout'))],
+  ])('a nudge she said nothing in has not told the player: %s', async (_n, answer) => {
+    nudge.mockImplementation(answer);
+    const c = await liveCall();
+    await c.silent(900_000);
+    expect(told()).toBeGreaterThan(1);
+    c.voice.getState().endCall();
+    expect(ends()[0].mic).toMatchObject({ hint: 'no_signal', told: false });
+  });
+
+  it('nor has one that the hang-up overtook', async () => {
+    nudge.mockImplementation((a: { micSilent?: boolean }) =>
+      a.micSilent ? new Promise(() => {}) : Promise.resolve({ messages: [] }));
+    const c = await liveCall();
+    await c.silent(600_000);
+    expect(told()).toBe(1);
+    c.voice.getState().endCall();
+    expect(ends()[0].mic).toMatchObject({ told: false });
   });
 
   it('not when the player typed on the call, or pressed Just listening', async () => {

@@ -22,7 +22,7 @@ import styles from './MicNoSignal.module.css';
 /** How often the meter reads the call's level (a frame is 128 ms). */
 const METER_MS = 100;
 
-function MicCheck(): React.ReactElement {
+function MicCheck({ focus }: { focus: boolean }): React.ReactElement {
   const t = useT();
   const failed = useCallMicStore((s) => s.failed);
   const { devices, listed } = useMicDevices();
@@ -46,6 +46,7 @@ function MicCheck(): React.ReactElement {
     <div className={styles.check}>
       <MicDeviceSelect
         devices={devices}
+        autoFocus={focus}
         value={picked && !micMissing(picked, devices, listed) ? picked : ''}
         onPick={(id) => {
           setPicked(id);
@@ -69,19 +70,23 @@ export function MicNoSignal(): React.ReactElement | null {
   const t = useT();
   const noSignal = useCallMicStore((s) => s.noSignal);
   const checking = useCallMicStore((s) => s.checking);
+  const moveFocus = useCallMicStore((s) => s.moveFocus);
   const muted = useUiStore((s) => s.callMuted);
+  useEffect(() => {
+    if (moveFocus) useCallMicStore.setState({ moveFocus: false });
+  }, [moveFocus]);
   if (muted || !(noSignal || checking)) return null;
   return (
-    <div className={`${call.fallbackPrompt} ${styles.prompt}`} role="status" data-testid="mic-no-signal">
-      {noSignal ? <p className={call.fallbackText}>{t('No sound is coming from your microphone.')}</p> : null}
+    <div className={`${call.fallbackPrompt} ${styles.prompt}`} data-testid="mic-no-signal">
+      {noSignal ? <p className={call.fallbackText} role="status">{t('No sound is coming from your microphone.')}</p> : null}
       {checking ? (
-        <MicCheck />
+        <MicCheck focus={moveFocus} />
       ) : (
         <div className={call.fallbackActions}>
           <Button kind="quiet" size="sm" onClick={justListening}>
             {t('Just listening')}
           </Button>
-          <Button kind="primary" size="sm" onClick={() => checkCallMic(true)}>
+          <Button kind="primary" size="sm" autoFocus={moveFocus} onClick={() => checkCallMic(true)}>
             {t('Check microphone')}
           </Button>
         </div>

@@ -3300,7 +3300,8 @@ export interface RendererApi {
      * follow-up. At most one per question.
      */
     awaitingAnswer?: boolean;
-    /** 261228 (T853): no sound comes from the player's mic. At most once a call. */
+    /** 261228 (T853): no sound comes from the player's mic. Sent until she has
+     *  spoken in such a turn, then never again on the call. */
     micSilent?: boolean;
   }): Promise<{ messages: ChatMessage[]; endCall?: boolean }>;
   /**

@@ -57,17 +57,21 @@ export function MicDeviceSelect({
   devices,
   value,
   onPick,
+  autoFocus,
 }: {
   devices: MicDevice[];
   /** '' is the system default. */
   value: string;
   onPick: (id: string | undefined) => void;
+  /** Take the keyboard focus when it appears. */
+  autoFocus?: boolean;
 }): React.ReactElement {
   const t = useT();
   return (
     <select
       className={`${styles.langSelect} ${mic.deviceSelect}`}
       aria-label={t('Input device')}
+      autoFocus={autoFocus}
       value={value}
       onChange={(e) => onPick(micDeviceIdOf(e.target.value))}
     >
