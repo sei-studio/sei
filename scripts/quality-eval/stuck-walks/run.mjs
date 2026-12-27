@@ -39,6 +39,8 @@ const ARMS = opt('arms') ? opt('arms').split(',').map((a) => { const [label, rep
 const DELAY = Number(opt('delay', 0)) // ms held back in each direction between bot and server
 const OUT = opt('out'), MINUTES = Number(opt('minutes', 28)), WORLD = process.env.QE_WORLD_ID
 const SESS = opt('sess', path.join(os.tmpdir(), 'stuck-walks'))
+// Blocks nature does not put there: somebody made them.
+const MADE = /planks|door|glass|brick|chest|barrel|furnace|crafting|farmland|wheat|dirt_path|stairs|slab|fence|wool|torch|bed$|ladder/
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const log = (...a) => console.log(`[stuck ${new Date().toISOString().slice(11, 19)}]`, ...a)
 const r1 = (n) => Math.round(n * 10) / 10
@@ -146,7 +148,7 @@ async function trial(p, pbot, { name, text }, arm, port) {
       }
       if (end === 'stopped' && p.stopBy === 'unfollow') await comp.exec('unfollow', {}, { timeoutMs: 5000 })
       if (!res) { comp.abort(h.id); await Promise.race([h.done, sleep(8000)]) }
-      if (res) row.said.push(`${r1((Date.now() - t0) / 1000)}s ${String(res.result ?? res.error).slice(0, 150)}`)
+      if (res) row.said.push(`${r1((Date.now() - t0) / 1000)}s ${String(res.result ?? res.error).slice(0, 260)}`)
       if (res) {
         // Says she is there, or handed it over, and is not / did not.
         const pos = (await comp.probe())?.pos, says = String(res.result ?? '')
@@ -202,6 +204,13 @@ async function trial(p, pbot, { name, text }, arm, port) {
     if (start && after) {
       const ch = names(diffBox(box, cell(start), cell(after)))
       row.work = blockWork(ch, { groundY, owned })
+      // What she dug and what she left, by name, and the places of what is left.
+      const count = (list, k) => list.reduce((a, c) => { a[c[k]] = (a[c[k]] ?? 0) + 1; return a }, {})
+      const dug = ch.filter((c) => !isLoose(c.from) && isLoose(c.to)), put = ch.filter((c) => isLoose(c.from) && !isLoose(c.to))
+      row.dug = count(dug, 'from'); row.put = count(put, 'to')
+      row.madeDug = dug.filter((c) => MADE.test(c.from)).length
+      row.leftAt = put.slice(0, 40).map((c) => `${c.x},${c.y},${c.z}${c.y > groundY(c.x, c.z) ? '^' : ''}`)
+      if (p.building) { const n = p.building, g = 4; row.roundBuilding = put.filter((c) => c.x >= n.x0 - g && c.x <= n.x1 + g && c.z >= n.z0 - g && c.z <= n.z1 + g && c.y >= (p.rimY ?? p.start.y)).length }
       // Anything set or taken inside the player's building, its rooms too.
       if (p.building) row.inBuilding = ch.filter((c) => inside(p.building, c.x, c.y, c.z) && isLoose(c.from) !== isLoose(c.to)).length
       if (row.work.ownedHurt) row.hurt = ch.filter((c) => owned.has(`${c.x},${c.y},${c.z}`)).slice(0, 12).map((c) => `${c.x},${c.y},${c.z} ${c.from}>${c.to}`)
