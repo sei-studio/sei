@@ -62,7 +62,8 @@ import {
   SAY_PROPERTY,
   chatReplyRule,
   TEACHING_LEAD,
-  SPOKEN_NOW,
+  answerAsk,
+  type TurnBlock,
   gameNoteRule,
   gameNames,
   unansweredNote,
@@ -1363,8 +1364,9 @@ function turnBlock(
   retryNote: string | null,
   /** Chat-reply turns: the player's unanswered line(s), quoted at the end. */
   playerLines: ReadonlyArray<string> = [],
-): string {
+): TurnBlock {
   const ai = aiColorOf(s);
+  const seen: string[] = [];
   const lines: string[] = [];
   const { player: P, me: M } = s.names;
   const Cap = P.charAt(0).toUpperCase() + P.slice(1);
@@ -1373,19 +1375,19 @@ function turnBlock(
     // No grid on a chat reply (T568): with the R/Y grid, asked "what should i
     // watch out for?", 3 of 4 characters told the red player to block red's
     // own diagonal.
-    lines.push(`What you see on the table. Your pieces are ${colorName(ai)}, ${P}'s are ${colorName(s.playerColor)}.`);
+    seen.push(`What you see on the table. Your pieces are ${colorName(ai)}, ${P}'s are ${colorName(s.playerColor)}.`);
     if (kind === 'move') {
-      lines.push(
+      seen.push(
         `Top row first (${ai === 'r' ? 'R' : 'Y'} = yours, ${ai === 'r' ? 'Y' : 'R'} = ${P}'s, . = empty; a piece falls to the lowest empty space of its column):`,
         boardText(s),
       );
     }
     // Stacks are what a player reads first; Haiku 5.5 misread them from the
     // grid alone (claimed wins that were not there).
-    lines.push(`- Each column from the bottom up: ${columnsText(s)}. Every column that is not full takes a piece.`);
+    seen.push(`- Each column from the bottom up: ${columnsText(s)}. Every column that is not full takes a piece.`);
     const last = s.history[s.history.length - 1];
-    if (last) lines.push(`- The last piece was ${last.color === ai ? 'yours' : `${P}'s`}: column ${last.column + 1}, ${rowName(last.row)}. ${s.moves} of 42 played.`);
-    lines.push(tableText(s.board, s.turn, sides), '');
+    if (last) seen.push(`- The last piece was ${last.color === ai ? 'yours' : `${P}'s`}: column ${last.column + 1}, ${rowName(last.row)}. ${s.moves} of 42 played.`);
+    seen.push(tableText(s.board, s.turn, sides), '');
   }
   if (kind === 'move') {
     lines.push(`It is YOUR move, ${M}.`);
@@ -1408,8 +1410,7 @@ function turnBlock(
           ? 'It is your move. You make it in your own turn right after this reply, so do not say which column.'
           : `It is ${P}'s move. You do not move until ${P} does.`,
     );
-    lines.push(`${unansweredNote(playerLines, s.names)} Answer in text, or say nothing.`);
-    lines.push(SPOKEN_NOW);
+    lines.push(`${unansweredNote(playerLines, s.names)} ${answerAsk()}`);
   } else if (kind === 'game-over' && s.result) {
     const r = s.result;
     // Who won in the names and in the words to say it in (T568), as Fleet
@@ -1430,7 +1431,7 @@ function turnBlock(
             : 'The game ended.';
     lines.push(`The game is over. ${how} There is nothing to call now. Write only the line you say to them, in your own voice, or nothing.`);
   }
-  return lines.join('\n');
+  return { table: seen.join('\n'), ask: lines.join('\n') };
 }
 
 function describeErr(err: unknown): string {

@@ -94,6 +94,91 @@ import { stripSpeakerTag } from './speakerTag';
 
 export type BoardTurnKind = 'move' | 'place' | 'chat-reply' | 'game-over';
 
+/**
+ * The structure test (T829, branch feat/games-batch-1-look): two separate
+ * changes to how a turn is put to the model, each on its own switch so a
+ * paired replay can tell which one helps. Both off = the shipped shape.
+ *   - look: the table is not text inside the player's message but the result
+ *     of a look_at_table() call she has made at the start of the turn.
+ *   - think (chat replies only; shot turns have their private text already):
+ *       'field'  she answers with answer({ facts, line }): what the answer
+ *                rests on, with the owner's name, then the words. Only `line`
+ *                is said. Plain text without the call is said as before.
+ *       'text'   the shape of a shot turn: plain text is hers, then
+ *                answer({ line }). (Shot turns are refused by the API as
+ *                "reasoning_extraction" now and then, 10 of 570 in 18 games.)
+ *       'effort' the model's own thinking at low effort, no tool.
+ */
+export interface BoardTurnVariant {
+  look: boolean;
+  think: 'off' | 'field' | 'text' | 'effort';
+}
+const SHIPPED: BoardTurnVariant = { look: false, think: 'off' };
+let variant: BoardTurnVariant = SHIPPED;
+export function __setBoardTurnVariant(v: Partial<BoardTurnVariant> = {}): void {
+  variant = { ...SHIPPED, ...v };
+}
+
+const LOOK_TOOL = {
+  name: 'look_at_table',
+  description:
+    'Look at the table: both sides of the game as they are right now. You do this at the start of each of your ' +
+    'turns, so there is no need to do it again in the same turn.',
+  input_schema: { type: 'object' as const, properties: {} },
+};
+
+const LINE_PROPERTY = {
+  type: 'string',
+  description:
+    'What you say out loud to them, exactly as written, in your own voice. What is yours is "my", what is theirs is ' +
+    '"your". Empty if you say nothing.',
+} as const;
+
+function answerTool(withFacts: boolean): unknown {
+  return {
+    name: 'answer',
+    description: 'Answer them when they talked to you. Not for a move, and not when the game is over.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        ...(withFacts
+          ? {
+              facts: {
+                type: 'string',
+                description:
+                  'First: what the answer rests on, taken from the table, with the name of the one it belongs to and the ' +
+                  'number, ships, cells or columns. Like "Ren sank 2 of Sui\'s ships: destroyer, cruiser". A few words. ' +
+                  '"none" when it is not about the game.',
+              },
+            }
+          : {}),
+        line: LINE_PROPERTY,
+      },
+      required: withFacts ? ['facts', 'line'] : ['line'],
+    },
+  };
+}
+
+/** The game's fixed tool array with what the switches add. */
+export function boardTools(own: ReadonlyArray<unknown>): ReadonlyArray<unknown> {
+  return [
+    ...own,
+    ...(variant.look ? [LOOK_TOOL] : []),
+    ...(variant.think === 'field' || variant.think === 'text' ? [answerTool(variant.think === 'field')] : []),
+  ];
+}
+
+/** The last lines of a chat-reply turn: how to answer. */
+export function answerAsk(): string {
+  if (variant.think === 'field') {
+    return 'Answer with answer(): facts first, then line. Only line is said out loud. Leave line empty to say nothing.';
+  }
+  if (variant.think === 'text') {
+    return 'Work it out in plain text if you need to, then call answer() with the line you say. Only line is said out loud. Leave it empty to say nothing.';
+  }
+  return `Answer in text, or say nothing.\n${SPOKEN_NOW}`;
+}
+
 /** What the game made of one of the model's tool calls. */
 export interface ToolOutcome {
   /** The tool_result text the model reads. */
@@ -122,6 +207,12 @@ export interface BoardToolUse {
   input: unknown;
 }
 
+/** The table as she sees it ('' when there is none to see) and what the turn asks for. */
+export interface TurnBlock {
+  table: string;
+  ask: string;
+}
+
 export interface BoardTurnArgs {
   /** Log tag, e.g. 'connect4'. */
   surface: string;
@@ -130,7 +221,7 @@ export interface BoardTurnArgs {
   /** Whole-game rules, cached (BuildSystemArgs.extraStable). */
   contract: string;
   /** What is true now and what this turn is for. Volatile, after the mark. */
-  turnBlock: string;
+  turnBlock: TurnBlock;
   /** Append-only move record, merged into the thread by timestamp. */
   gameLog: ReadonlyArray<{ ts: number; text: string }>;
   /**
@@ -361,8 +452,16 @@ export const LONGER_HELP_REPLIES = true;
 /** The contract's chat-reply sentence, shared by Four in a Row and Fleet Battle. */
 export function chatReplyRule(longerHelp: boolean = LONGER_HELP_REPLIES): string {
   const base =
-    'When they talk to you, or when the game is over, there is no move to make and your plain text is said out ' +
-    'loud, exactly as written. One short line, or nothing.';
+    variant.think === 'field'
+      ? 'When they talk to you there is no move to make: answer with answer(), what it rests on first, then the line. ' +
+        'Only the line is said out loud. When the game is over, your plain text is said out loud, exactly as written. ' +
+        'One short line, or nothing.'
+      : variant.think === 'text'
+        ? 'When they talk to you there is no move to make: plain text is yours, as on your turn, and the line you say ' +
+          'goes in answer(). When the game is over, your plain text is said out loud, exactly as written. One short ' +
+          'line, or nothing.'
+        : 'When they talk to you, or when the game is over, there is no move to make and your plain text is said out ' +
+          'loud, exactly as written. One short line, or nothing.';
   return longerHelp
     ? `${base} When they ask how to play, or ask for help or the rules, you can use two or three short lines to explain.`
     : base;
@@ -403,11 +502,16 @@ export function gameNoteRule(player: string, me: string): string {
   // shot turns of 18 real games her private working-out called the note a
   // mess, fake or not meant for her, and five lines told the player so. In it
   // "you" is her, as everywhere in this prompt, and the player is named.
+  const what = variant.look
+    ? 'At the start of each of your turns you look at the table with look_at_table(). What it gives you is both sides ' +
+      'of the game, exactly as they are. Only you see it, and there is nothing to say about it. Trust it over your own ' +
+      `count. In it "you" and "your" are you, ${me}, and ${player} is called by name. `
+    : `Each of your turns ends with a "(game)" note. It is what you see when you look at the table: both sides of the ` +
+      `game, exactly as they are. Only you see it, ${player} did not write it, and there is nothing to say about it. Take ` +
+      'it the way you would take a look at the board, and trust it over your own count. ' +
+      `In the note "you" and "your" are you, ${me}, and ${player} is called by name. `;
   return (
-    `Each of your turns ends with a "(game)" note. It is what you see when you look at the table: both sides of the ` +
-    `game, exactly as they are. Only you see it, ${player} did not write it, and there is nothing to say about it. Take ` +
-    'it the way you would take a look at the board, and trust it over your own count. ' +
-    `In the note "you" and "your" are you, ${me}, and ${player} is called by name. Out loud to ${player} it turns ` +
+    `${what}Out loud to ${player} it turns ` +
     `round: what is yours is "my", and what is ${player}'s is "your". ` +
     `Whatever you say about the game is what you see there. ${player} may remember the board wrong: when something ` +
     `${player} says does not match what you see (a cell never fired at, a line that is not there), do not go along ` +
@@ -491,7 +595,25 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
   // "(game)" like the move log: with the player's line moved right before
   // it, a bare board read as something the player pasted ("the board you
   // pasted doesn't match", 261128 eval re-run).
-  foldUserNote(messages, `(game) ${a.turnBlock}`);
+  const { table, ask } = a.turnBlock;
+  if (variant.look && table) {
+    // The turn starts with her look: the call and what it showed, then the ask.
+    if (!endsOnUser) messages.push({ role: 'user', content: '(game) Your turn.' });
+    const id = `look_${a.gameLog.length}_${messages.length}`;
+    messages.push({ role: 'assistant', content: [{ type: 'tool_use', id, name: LOOK_TOOL.name, input: {} }] });
+    messages.push({
+      role: 'user',
+      content: [
+        { type: 'tool_result', tool_use_id: id, content: table },
+        { type: 'text', text: `(game) ${ask}` },
+      ],
+    });
+  } else {
+    foldUserNote(messages, `(game) ${[table, ask].filter(Boolean).join('\n')}`);
+  }
+  const tools = boardTools(a.tools);
+  const answers = a.kind === 'chat-reply' && (variant.think === 'field' || variant.think === 'text');
+  const ownThinking = a.kind === 'chat-reply' && variant.think === 'effort';
 
   const llm = a.provider ?? (await buildLlmProvider());
   const limits = turnLimits(llm);
@@ -577,7 +699,7 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
         llm.call({
           maxTokens: REACTION_MAX_TOKENS,
           system,
-          tools: a.tools as never,
+          tools: tools as never,
           stopSequences: TRANSCRIPT_STOP_SEQUENCES,
           messages,
           timeoutMs: ms,
@@ -610,6 +732,8 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
   };
 
   let moved = false;
+  /** Chat replies and the game-over line: something was said (or she chose silence). */
+  let answered = false;
   let reaction: string | null = null;
   let hops = 0;
   let illegal = 0;
@@ -631,9 +755,11 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
       try {
         res = await Promise.race([
           llm.call({
-            maxTokens: a.maxTokens,
+            // Its own thinking counts against the same cap.
+            maxTokens: ownThinking ? a.maxTokens + 1024 : a.maxTokens,
+            ...(ownThinking ? { anthropicExtra: { thinking: { type: 'adaptive' }, output_config: { effort: 'low' } } } : {}),
             system,
-            tools: a.tools as never,
+            tools: tools as never,
             stopSequences: TRANSCRIPT_STOP_SEQUENCES,
             messages,
             timeoutMs: limits.callMs,
@@ -662,8 +788,14 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
         .trim();
       if (text) {
         // Move/place turns: plain text is the model's scratch space, never said.
-        if (privateText) console.log(`[sei/${a.surface}] scratch (private): ${text.replace(/\s+/g, ' ').slice(0, 160)}`);
-        else await speak(text);
+        // With answer() the same holds for a chat reply, unless she left the
+        // call out and simply answered ('field'): that is said as before.
+        const kept = privateText || (answers && (variant.think === 'text' || res.content.some((b) => b.type === 'tool_use' && b.name === 'answer')));
+        if (kept) console.log(`[sei/${a.surface}] scratch (private): ${text.replace(/\s+/g, ' ').slice(0, 160)}`);
+        else {
+          await speak(text);
+          answered = true;
+        }
       }
 
       const toolUses = res.content.filter(
@@ -677,6 +809,12 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
           continue;
         }
         if (a.kind === 'move' || a.kind === 'place') noToolHops++;
+        // Only in the shape where plain text is hers: elsewhere no call and no text is her silence.
+        if (answers && variant.think === 'text' && hop + 1 < a.maxHops) {
+          messages.push({ role: 'assistant', content: replayableContent(res.content) });
+          messages.push({ role: 'user', content: '(game) Nothing was said yet. Call answer() with the line now.' });
+          continue;
+        }
         break;
       }
 
@@ -686,6 +824,17 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
         let out: ToolOutcome;
         if (tu.name === 'remember') {
           out = await rememberNote(a.characterId, tu.input);
+        } else if (tu.name === LOOK_TOOL.name) {
+          out = { note: table || 'There is nothing on the table yet.' };
+        } else if (tu.name === 'answer') {
+          if (answers && !stale()) {
+            const line = String((tu.input as { line?: unknown } | null)?.line ?? '').trim();
+            if (line && !answered) await speak(line);
+            answered = true;
+            out = { note: 'Said.' };
+          } else {
+            out = { note: 'answer() is only for when they talked to you.', isError: true };
+          }
         } else if (moved) {
           out = { note: 'Your move is already made this turn. Do not call it again.', isError: true };
         } else if (stale()) {
@@ -732,7 +881,7 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
         // A reply that already said its line is the whole turn. Chess keeps
         // going after tools that return something to talk about (search); no
         // board tool does, and a second hop only said the same line again.
-        if (text) break;
+        if (answered) break;
       }
     }
 

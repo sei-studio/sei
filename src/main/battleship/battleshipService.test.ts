@@ -78,6 +78,7 @@ import {
 } from './battleshipService';
 import type { BATTLESHIPGrid, BATTLESHIPShip } from '../../shared/battleshipIpc';
 import { loadConfig } from '../configStore';
+import { __setBoardTurnVariant } from '../minigames/boardTurn';
 
 const CHAR = '55555555-5555-4555-8555-555555555555';
 let dir: string;
@@ -915,5 +916,90 @@ describe('Fleet Battle turns after the 261128 eval', () => {
     } finally {
       vi.mocked(loadConfig).mockImplementation(async () => ({ preferred_name: 'Player' }) as never);
     }
+  });
+});
+
+describe('structure test switches (T829)', () => {
+  afterEach(() => __setBoardTurnVariant());
+  const names = (p: LlmCallParams) => (p.tools ?? []).map((t) => (t as { name: string }).name);
+  const say = async (text0: string) => {
+    calls = [];
+    await handlePlayerChat({ characterId: CHAR, text: text0 });
+    return calls;
+  };
+  const heard = () => chatPushed.filter((m) => m.role === 'companion').map((m) => m.text);
+
+  it('off: no extra tools, the table is in the player turn', async () => {
+    await startBattle();
+    reply = () => ({ content: [text('hm')] });
+    const [p] = await say('who is ahead?');
+    expect(names(p)).toEqual(['fire', 'place_fleet', 'remember']);
+    expect(lastUserText(p)).toContain('What you see on the table');
+  });
+
+  it('look: the table is what her own look gave back, never in the player turn; shots work the same', async () => {
+    __setBoardTurnVariant({ look: true });
+    await startBattle();
+    await playerMove(CHAR, 0, 0);
+    await waitFor(() => state().aiShots === 1 && state().turn === 'player' && !state().aiThinking);
+    const shot = calls[calls.length - 1];
+    reply = () => ({ content: [text('hm')] });
+    const [chat] = await say('who is ahead?');
+    for (const p of [shot, chat]) {
+      const [player, look, seen] = (p.messages as Array<{ role: string; content: unknown }>).slice(-3);
+      expect(player.role).toBe('user');
+      expect(JSON.stringify(player.content)).not.toContain('What you see on the table');
+      const call = (look.content as Array<{ type: string; id: string; name: string }>)[0];
+      expect(call).toMatchObject({ type: 'tool_use', name: 'look_at_table' });
+      const [result, ask] = seen.content as Array<{ type: string; tool_use_id?: string; content?: string; text?: string }>;
+      expect(result).toMatchObject({ type: 'tool_result', tool_use_id: call.id });
+      expect(result.content).toContain('What you see on the table');
+      expect(ask.text).toMatch(/^\(game\) /);
+      expect(ask.text).not.toContain('What you see on the table');
+      expect(names(p)).toContain('look_at_table');
+      expect(JSON.stringify(p.system)).toContain('you look at the table with look_at_table()');
+    }
+  });
+
+  it('field: only the line of answer() is said, plain text without the call is still said', async () => {
+    __setBoardTurnVariant({ think: 'field' });
+    await startBattle();
+    reply = () => ({ content: [text('Kai means his own'), toolUse('answer', { facts: "Player sank 0 of Sui's ships", line: 'None of mine yet' })] });
+    const [p] = await say('how many of yours did i sink?');
+    expect(calls).toHaveLength(1);
+    expect(heard()).toEqual(['None of mine yet']);
+    expect(lastUserText(p)).toContain('Answer with answer(): facts first, then line.');
+    expect(lastUserText(p)).not.toContain('Everything you write now is said out loud');
+    const tool = (p.tools as Array<{ name: string; input_schema: { properties: object } }>).find((t) => t.name === 'answer')!;
+    expect(Object.keys(tool.input_schema.properties)).toEqual(['facts', 'line']);
+    reply = () => ({ content: [text('just a line')] });
+    await say('hello?');
+    expect(heard().at(-1)).toBe('just a line');
+    // An empty line is her silence, not a second call.
+    reply = () => ({ content: [toolUse('answer', { facts: 'none', line: '' })] });
+    expect(await say('ok')).toHaveLength(1);
+    expect(heard()).toHaveLength(2);
+  });
+
+  it('text: plain text stays hers and she is asked once more for the line', async () => {
+    __setBoardTurnVariant({ think: 'text' });
+    await startBattle();
+    let n = 0;
+    reply = () => ({ content: n++ === 0 ? [text('let me see, none sunk')] : [toolUse('answer', { line: 'None yet' })] });
+    expect(await say('how many?')).toHaveLength(2);
+    expect(heard()).toEqual(['None yet']);
+  });
+
+  it('effort: her own thinking on chat replies only, with room for it', async () => {
+    __setBoardTurnVariant({ think: 'effort' });
+    await startBattle();
+    await playerMove(CHAR, 0, 0);
+    await waitFor(() => state().aiShots === 1 && state().turn === 'player' && !state().aiThinking);
+    const shot = calls[calls.length - 1];
+    expect(shot.anthropicExtra).toBeUndefined();
+    reply = () => ({ content: [text('hm')] });
+    const [p] = await say('how many?');
+    expect(p.anthropicExtra).toEqual({ thinking: { type: 'adaptive' }, output_config: { effort: 'low' } });
+    expect(p.maxTokens).toBe(shot.maxTokens + 1024);
   });
 });

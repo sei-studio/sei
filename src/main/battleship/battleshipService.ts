@@ -75,7 +75,8 @@ import {
   SAY_PROPERTY,
   chatReplyRule,
   TEACHING_LEAD,
-  SPOKEN_NOW,
+  answerAsk,
+  type TurnBlock,
   gameNoteRule,
   gameNames,
   unansweredNote,
@@ -1020,7 +1021,7 @@ async function runGameOverTurn(s: Session): Promise<void> {
     characterId: s.characterId,
     kind: 'game-over',
     contract: await contractBlock(s),
-    turnBlock: s.result ? gameOverBlock(s, s.result, s.names.player) : turnBlock(s, 'game-over', null),
+    turnBlock: s.result ? { table: '', ask: gameOverBlock(s, s.result, s.names.player) } : turnBlock(s, 'game-over', null),
     gameLog: s.gameLog,
     clock: s.clock,
     tools: BATTLESHIP_TOOLS,
@@ -1597,8 +1598,9 @@ function turnBlock(
   retryNote: string | null,
   /** Chat-reply turns: the player's unanswered line(s), quoted at the end. */
   opts: { playerLines?: ReadonlyArray<string> } = {},
-): string {
+): TurnBlock {
   const playerLines = opts.playerLines ?? [];
+  let table = '';
   const lines: string[] = [];
   // Its own ship cells ("S") only where it needs them. On a chat reply the
   // board shows only their shots on it: Haiku 5.5 told the player where its
@@ -1619,7 +1621,7 @@ function turnBlock(
     // its destroyer, "you've got two hits lined up on F3 and F4" for its own
     // hits (T567 probe, 4 of 4 characters).
   } else {
-    lines.push(tableText(s, 'move'), '');
+    table = `${tableText(s, 'move')}\n`;
   }
 
   if (kind === 'place') {
@@ -1644,7 +1646,7 @@ function turnBlock(
     lines.push('Work it out in plain text if you need to, then call fire() with one cell you have not fired at. A say, if any, is about the shots before this one or a tip, never this shot.');
   } else if (kind === 'chat-reply') {
     if (s.status === 'active') {
-      lines.push(tableText(s, 'chat'), '');
+      table = `${tableText(s, 'chat')}\n`;
       lines.push(s.turn === 'ai' ? 'The next shot is yours.' : `The next shot is ${s.names.player}'s.`);
     }
     if (s.aiTurnFailed) {
@@ -1655,10 +1657,9 @@ function turnBlock(
     } else if (aiTurnKind(s)) {
       lines.push('Your own turn comes on its own right after this reply.');
     }
-    lines.push(`${unansweredNote(playerLines, s.names)} Answer in text, or say nothing.`);
-    lines.push(SPOKEN_NOW);
+    lines.push(`${unansweredNote(playerLines, s.names)} ${answerAsk()}`);
   }
-  return lines.join('\n');
+  return { table, ask: lines.join('\n') };
 }
 
 /**
