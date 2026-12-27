@@ -373,8 +373,10 @@ export async function resign(characterId: string): Promise<CONNECT4GameState> {
 /** New game against the same character. The player keeps their colour. */
 export async function rematch(characterId: string): Promise<CONNECT4GameState> {
   const old = sessions.get(characterId);
-  if (!old || old.status !== 'ended') throw new Error('no finished game to rematch');
-  return startCONNECT4(characterId, { playerColor: old.playerColor, rematch: true });
+  if (old && old.status !== 'ended') throw new Error('no finished game to rematch');
+  // Nothing here any more: the app closed the game itself (a persona refusal,
+  // say) while the panel still shows its end. Rematch is then a new game.
+  return startCONNECT4(characterId, { ...(old ? { playerColor: old.playerColor } : {}), rematch: true });
 }
 
 /** Try again after a failed character turn (the panel's button). */

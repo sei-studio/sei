@@ -451,8 +451,10 @@ export async function resign(characterId: string): Promise<BATTLESHIPGameState> 
 /** New game against the same character; the other side fires first this time. */
 export async function rematch(characterId: string): Promise<BATTLESHIPGameState> {
   const old = sessions.get(characterId);
-  if (!old || old.status !== 'ended') throw new Error('no finished game to rematch');
-  return startBATTLESHIP(characterId, { playerStarts: !old.playerStarts, rematch: true });
+  if (old && old.status !== 'ended') throw new Error('no finished game to rematch');
+  // Nothing here any more: the app closed the game itself (a persona refusal,
+  // say) while the panel still shows its end. Rematch is then a new game.
+  return startBATTLESHIP(characterId, { ...(old ? { playerStarts: !old.playerStarts } : {}), rematch: true });
 }
 
 /** Try again after a failed character turn (placement or shot). */

@@ -509,6 +509,16 @@ describe.each(GAMES)('$name: what a finished game leaves behind', (g) => {
     ]);
   });
 
+  it('Rematch starts a new game after the app closed the last one itself', async () => {
+    script(g);
+    await g.open();
+    await waitFor(g.mine);
+    const first = g.state()!.gameId;
+    await g.end();
+    expect(((await g.rematch()) as { gameId: string }).gameId).not.toBe(first);
+    await expect(g.rematch()).rejects.toThrow('no finished game'); // but never over a running one
+  });
+
   it('two starts at once make one game', async () => {
     script(g);
     const [a, b] = (await Promise.all([g.start(), g.start()])) as Array<{ gameId: string }>;
