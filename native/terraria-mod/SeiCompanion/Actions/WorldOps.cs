@@ -107,6 +107,7 @@ namespace SeiCompanion.Actions
 		{
 			if (item.createTile >= 0)
 			{
+				if (Main.tile[x, y].HasTile && Main.tileCut[Main.tile[x, y].TileType]) Break(x, y); // grass and flowers give way, as for a player
 				WorldGen.PlaceTile(x, y, item.createTile, false, false, -1, item.placeStyle);
 				// PlaceTile's return value is not reliable for multi-tile objects: check the tile.
 				if (!Main.tile[x, y].HasTile || Main.tile[x, y].TileType != item.createTile) return false;
