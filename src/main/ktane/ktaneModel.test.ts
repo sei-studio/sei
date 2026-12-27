@@ -25,6 +25,15 @@ describe('ktaneCallShape', () => {
     }
   });
 
+  it('a Claude model picked for an own key thinks only where thinking cannot be turned off', () => {
+    for (const model of ['claude-opus-5-6', 'claude-sonnet-5-6']) expect(ktaneCallShape({ kind: 'anthropic', model }), model).toMatchObject({ maxTokens: 3000, thinks: true });
+    for (const model of ['claude-haiku-4-5', 'claude-sonnet-4-6', 'claude-sonnet-5', 'claude-sonnet-5-5']) {
+      const shape = ktaneCallShape({ kind: 'anthropic', model });
+      expect(shape, model).toMatchObject({ maxTokens: 800, thinks: false });
+      expect(shape.anthropicExtra, model).toBeUndefined();
+    }
+  });
+
   it('says which models answer without thinking', () => {
     for (const [kind, model] of [['openai', 'gpt-5-mini'], ['chatgpt', 'gpt-5.5'], ['gemini', 'gemini-3.5-flash'], ['grok', 'grok-4'], ['openrouter', 'deepseek/deepseek-r1']]) expect(thinks(kind, model), `${kind} ${model}`).toBe(true);
     for (const [kind, model] of [['gemini', 'gemini-3.5-flash-lite'], ['grok', 'grok-4-fast-non-reasoning'], ['deepseek', 'deepseek-v4-flash'], ['ollama', 'qwen3'], ['groq', 'llama-3.3-70b-versatile'], ['openrouter', 'anthropic/claude-haiku-4.5']]) {

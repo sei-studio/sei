@@ -80,15 +80,19 @@ import type { CloudPass, SttHint } from '../voice/sttArbiter';
 import {
   companionAudioGapMs,
   classifyScreenEcho,
+  echoLineInReach,
   envelopeCorrelation,
   finalScreenEcho,
   MIN_ECHO_TOKENS,
   normalizeTokens,
+  outlastsHerVoice,
   SELF_ECHO_OVERLAP,
   stripOwnWords,
   textOverlap,
   type MicEchoInfo,
 } from '../voice/echoGate';
+import { createEchoLineStats, outputKindOf } from '../voice/echoLineStats';
+import { MIC_ECHO_LINE_EVENT, type MicEchoLine } from '@shared/micEchoLine';
 import { createInterruptStats } from '../voice/interruptStats';
 import { createFillerHold } from '../voice/fillerHold';
 import { createCutTracker } from '../voice/bargeCut';
@@ -281,71 +285,134 @@ interface AudibleLine {
   t0: number;
   /** 0 while still audible. */
   t1: number;
-  /** When this clip itself gave up the playhead, 0 until then. Earlier than
-   *  t1 inside a reply: t1 waits for the whole run of clips to stop. */
-  endedAt: number;
+  /** She was stopped in it, paused by speech that might be the player: `t1` is
+   *  the pause, and that speech may still be her own echo. */
+  cut: boolean;
 }
 const audibleLines: AudibleLine[] = [];
 
 function noteAudibleLine(text: string): void {
-  audibleLines.push({ text, t0: Date.now(), t1: 0, endedAt: 0 });
+  audibleLines.push({ text, t0: Date.now(), t1: 0, cut: false });
   while (audibleLines.length > 24) audibleLines.shift();
 }
 
+/** When a possible barge-in paused her (261227, T837); 0 = not paused. If it is
+ *  confirmed, her voice ended there and not when the cut came through, most of
+ *  a second later: measured from the cut, what the player says next in her
+ *  words would look close enough to be hers. */
+let pausedAt = 0;
+
 function closeAudibleLines(): void {
-  const now = Date.now();
-  for (const l of audibleLines) if (!l.t1) l.t1 = now;
+  const now = pausedAt || Date.now();
+  for (const l of audibleLines) {
+    if (l.t1) continue;
+    l.t1 = now;
+    l.cut = pausedAt > 0;
+  }
+  pausedAt = 0;
 }
 
-/** The playhead moved (to the next clip, or to nothing): whatever was audible
- *  has finished. */
-function endAudibleLines(): void {
-  const now = Date.now();
-  for (const l of audibleLines) if (!l.endedAt) l.endedAt = now;
+/** Lines the echo gate had an opinion about (261227, T837), content-free. */
+const echoLines = createEchoLineStats((line) => {
+  try {
+    sei.track(MIC_ECHO_LINE_EVENT, { ...line });
+  } catch {
+    /* analytics is never load-bearing */
+  }
+});
+/** What her voice plays from on this call; read once, at the call's start. */
+let outputKind: MicEchoLine['output'] = 'unknown';
+function readOutputKind(): void {
+  outputKind = 'unknown';
+  const list = navigator.mediaDevices?.enumerateDevices?.();
+  // Her voice plays on the system default, which Chromium lists first with the
+  // real device's name behind it ("Default - Headphones (WH-1000XM4)").
+  void list
+    ?.then((ds) => {
+      const outs = ds.filter((d) => d.kind === 'audiooutput');
+      outputKind = outputKindOf((outs.find((d) => d.deviceId === 'default') ?? outs[0])?.label);
+    })
+    .catch(() => {});
 }
 
-/** Her last sound reaches the mic a little after the clip ends (output
- *  buffer, the room). */
-const ECHO_TAIL_MS = 100;
+function noteEchoLine(
+  info: MicEchoInfo,
+  verdict: MicEchoLine['verdict'],
+  source: MicEchoLine['source'],
+  words: number,
+  overlap: number,
+  line: AudibleLine | undefined,
+): void {
+  if (info.purpose !== 'utterance') return; // a barge has its own counters
+  const end = info.speechEnd ?? info.t1;
+  const ended = line?.t1 ?? 0;
+  echoLines.note(
+    {
+      verdict,
+      source,
+      output: outputKind,
+      words,
+      overlap_pct: Math.round(overlap * 100),
+      her_playing: audibleLines.some((l) => !l.t1),
+      ...(ended ? { start_ms: Math.round(info.t0 - ended), end_ms: Math.round(end - ended) } : {}),
+      cut: line?.cut ?? false,
+      ...(info.leakDb !== undefined ? { leak_db: Math.round(info.leakDb) } : {}),
+      share: useBackseatStore.getState().sharingFor !== null,
+    },
+    info.t0,
+    end,
+  );
+}
+
+/** 261227: one letter or digit read out of a blip over her line, during a bomb.
+ *  Too short to compare, so it is hers when the sentence she is saying (or has
+ *  just finished) has it. Not the whole reply so far: a sentence is over when
+ *  the next one is audible. */
+function letterIsHers(info: MicEchoInfo): boolean {
+  const said = normalizeTokens(info.text);
+  return audibleLines.some((l, i) => {
+    const end = audibleLines[i + 1]?.t0 ?? l.t1;
+    return (!end || end >= info.t0 - 500) && normalizeTokens(l.text).some((w) => said.includes(w));
+  });
+}
 
 async function micEchoCheck(info: MicEchoInfo): Promise<boolean> {
   const { text, t0, t1, envelope, purpose } = info;
   const micTokens = normalizeTokens(text).length;
   if (!micTokens) return false;
+  if (purpose === 'answer') return letterIsHers(info);
   // Barge fragments are ~400ms and rarely reach three tokens; two matching
   // tokens is enough evidence to keep her line alive (a wrong abort only
   // delays the interrupt to utterance end, a wrong commit destroys the line).
   const minTokens = purpose === 'barge' ? 2 : MIN_ECHO_TOKENS;
 
-  // 1. Her own voice. Generous slack on the windows: the mic hears her a
-  // beat late, and Whisper's segment bounds are approximate.
-  // 261227: a bomb is all "is it this or that?", and the answer is her own
-  // words back ("the hollow star"). There, someone who starts talking after a
-  // line has finished playing is the player, whatever the words are; only
-  // speech that began while she was audible is compared with it.
-  const { onset } = info;
-  const answered =
-    onset !== undefined && isBombOn(useVoiceStore.getState().participants)
-      ? (l: AudibleLine): boolean => l.endedAt > 0 && onset >= l.endedAt + ECHO_TAIL_MS
-      : (): boolean => false;
-  const lines = audibleLines.filter(
-    (l) => l.t0 <= t1 + 500 && (!l.t1 || l.t1 >= t0 - 1_500) && !answered(l),
-  );
-  if (purpose === 'answer') {
-    const said = normalizeTokens(text);
-    const now = lines.filter((l) => !l.endedAt || l.endedAt >= t0 - 500); // not the whole reply so far
-    return now.some((l) => normalizeTokens(l.text).some((w) => said.includes(w)));
-  }
-  for (const l of lines) {
-    if (micTokens >= minTokens && textOverlap(text, l.text) >= SELF_ECHO_OVERLAP) {
-      console.log(`[sei/voice] echo-gate: own voice off the speakers — "${text.slice(0, 60)}"`);
-      return true;
+  if (purpose === 'utterance') echoLines.words(t0);
+
+  // 1. Her own voice. 261227 (T837): a finished line that went on for longer
+  // after she stopped than her voice can (echoGate.ts ECHO_TAIL_MS) is the
+  // player answering in her words, however much of them it repeats. Not the
+  // speech that cut her: that one is judged by its words alone.
+  let kept: { line: AudibleLine; overlap: number } | null = null;
+  for (const l of audibleLines) {
+    if (micTokens < minTokens || !echoLineInReach(l, info)) continue;
+    const overlap = textOverlap(text, l.text);
+    if (overlap < SELF_ECHO_OVERLAP) continue;
+    if (outlastsHerVoice(l, info)) {
+      kept = { line: l, overlap };
+      continue;
     }
+    console.log(`[sei/voice] echo-gate: own voice off the speakers — "${text.slice(0, 60)}"`);
+    noteEchoLine(info, 'dropped', 'own', micTokens, overlap, l);
+    return true;
   }
+  const passed = (): false => {
+    if (kept) noteEchoLine(info, 'kept', 'own', micTokens, kept.overlap, kept.line);
+    return false;
+  };
 
   // 2. The shared screen's sound.
   const cap = backseatCapture();
-  if (!cap?.echoProbe) return false;
+  if (!cap?.echoProbe) return passed();
   // 261030: a Windows loopback share records HER voice too, so her words sit
   // in the screen transcript. Step 1 just ruled this utterance is not her
   // line; her words must not then condemn it a second time as "the screen".
@@ -366,12 +433,12 @@ async function micEchoCheck(info: MicEchoInfo): Promise<boolean> {
     refHasText: probe.transcript.length > 0,
   });
   if (verdict !== 'ambiguous') {
-    if (verdict === 'echo') {
-      console.log(
-        `[sei/voice] echo-gate: screen audio (r=${corr.r.toFixed(2)} overlap=${overlap.toFixed(2)}) — "${text.slice(0, 60)}"`,
-      );
-    }
-    return verdict === 'echo';
+    if (verdict !== 'echo') return passed();
+    console.log(
+      `[sei/voice] echo-gate: screen audio (r=${corr.r.toFixed(2)} overlap=${overlap.toFixed(2)}) — "${text.slice(0, 60)}"`,
+    );
+    noteEchoLine(info, 'dropped', 'screen', micTokens, overlap, audibleLines.at(-1));
+    return true;
   }
   // The reference was live but its words are still in Whisper's throat: pull
   // the tail and let the transcript decide. Bounded (STT_FLUSH_WAIT_MS), and
@@ -385,12 +452,12 @@ async function micEchoCheck(info: MicEchoInfo): Promise<boolean> {
     micTokens,
     refHasText: again.transcript.length > 0,
   });
-  if (echo) {
-    console.log(
-      `[sei/voice] echo-gate: screen audio after flush (r=${corr.r.toFixed(2)} overlap=${o2.toFixed(2)}) — "${text.slice(0, 60)}"`,
-    );
-  }
-  return echo;
+  if (!echo) return passed();
+  console.log(
+    `[sei/voice] echo-gate: screen audio after flush (r=${corr.r.toFixed(2)} overlap=${o2.toFixed(2)}) — "${text.slice(0, 60)}"`,
+  );
+  noteEchoLine(info, 'dropped', 'screen', micTokens, o2, audibleLines.at(-1));
+  return true;
 }
 /** Session token — guards async completions from a superseded/ended call. */
 let session = 0;
@@ -2333,6 +2400,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       connectClock.start(characterId);
       liveSince.clear();
       interruptStats.reset();
+      pausedAt = 0;
       cutTracker.clear();
       replyClock.reset();
       pendingTts = 0;
@@ -2453,7 +2521,6 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           // grace window inside the hold is armed separately, below.
           dictation?.setHold(speaking);
           // Echo gate: playback stopped, so every open audible window closes.
-          endAudibleLines();
           if (!speaking) closeAudibleLines();
           if (!speaking) maybeFinishRemoteEnd();
         },
@@ -2717,6 +2784,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             if (session === mySession) {
               connectClock.mark('mic_open_ms');
               callStage('mic_ready');
+              readOutputKind(); // names are readable once the mic is allowed
             }
             ringNow();
           },
@@ -2747,6 +2815,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             if (session !== mySession) return;
             const s = get();
             if (s.status !== 'live' || !s.participants.length) return;
+            if (span) echoLines.words(span.t0); // the words of a cut skip the gate
             // The director handles addressing, mirroring, and the reply chain.
             fillerHold.offer(text, span);
           },
@@ -2761,6 +2830,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           onBargeSuspect: () => {
             if (session !== mySession) return;
             interruptStats.note('ducks');
+            pausedAt = Date.now();
             queue?.duck(true);
           },
           onNoWords: () => {
@@ -2771,6 +2841,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             if (session !== mySession) return;
             if (reason === 'echo') interruptStats.note('echo_rejected');
             else if (reason === 'no_voice' || reason === 'no_word') interruptStats.note(reason);
+            pausedAt = 0;
             queue?.duck(false);
           },
           onBargeIn: () => {
@@ -3021,6 +3092,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       if (bs.sharingFor) void bs.stopSharing(backseatReasonForCallEnd(reason));
       directorSeq++; // cancel any running companion chain (bump + clear travel together)
       replyClock.end();
+      echoLines.flush();
       clearTurnCapture();
       speakerOriginSeq.clear();
       lastReactorId = null;

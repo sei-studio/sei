@@ -33,7 +33,7 @@ import { surfaceErrorClass } from '../surfaceErrorClass';
 import { isWebPageAnswer, webPageError } from './webPage';
 import type { LlmCallParams } from './types';
 import { ollamaModelVision } from './ollamaCapabilities';
-import { applyAnthropicModelDefaults } from '../../bot/brain/llm/anthropicModelDefaults.js';
+import { applyPickedModelRules } from '../../bot/brain/llm/pickedAnthropicModel.js';
 
 const LIST_TIMEOUT_MS = 10_000;
 
@@ -209,13 +209,16 @@ export async function testProvider(provider: ProviderKind, model: string, typedK
       const { default: AnthropicSdk } = await import('@anthropic-ai/sdk');
       const client = new AnthropicSdk({ apiKey, maxRetries: 0 });
       const t0 = Date.now();
-      // Same request rules as every surface (Haiku 5: thinking disabled), so
-      // the 1-token probe tests what the app will actually send.
-      const body = applyAnthropicModelDefaults({
-        model: model || DEFAULT_MODELS.anthropic,
-        max_tokens: 1,
-        messages: [{ role: 'user', content: 'hi' }],
-      }) as unknown as Anthropic.MessageCreateParamsNonStreaming;
+      // Same request rules as the chat, so the 1-token probe tests what the
+      // app will actually send (room: false keeps it at one token).
+      const body = applyPickedModelRules(
+        {
+          model: model || DEFAULT_MODELS.anthropic,
+          max_tokens: 1,
+          messages: [{ role: 'user', content: 'hi' }],
+        },
+        { room: false },
+      ) as unknown as Anthropic.MessageCreateParamsNonStreaming;
       const res: unknown = await client.messages.create(body, { timeout: LIST_TIMEOUT_MS });
       // The SDK hands a non-JSON 200 back as its text.
       if (typeof res === 'string') throw webPageError();

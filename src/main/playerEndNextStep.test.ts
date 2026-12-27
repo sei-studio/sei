@@ -392,6 +392,49 @@ describe('never a wall, never a block', () => {
     ]);
   });
 
+  // 261227 (T836): a share that ends with its call reports first.
+  const shortShare = () => input({ surface: 'backseat', game: undefined, goalsGame: undefined, durationMs: 40_000, playerLines: 0, lines: [] });
+  const longCall = () => input({ surface: 'call', game: undefined, goalsGame: undefined });
+
+  it('a trivial share ending with its call does not take the call check (same moment)', async () => {
+    const llm = provider('finish the cabin roof');
+    const { d, events } = deps({}, llm);
+    const [share, call] = await Promise.all([startPlayerEndNextStep(shortShare(), d), startPlayerEndNextStep(longCall(), d)]);
+    expect([share, call]).toEqual(['trivial', 'saved']);
+    expect(llm.calls).toHaveLength(1);
+    expect(events.filter(([e]) => e === 'next_step_checked').map(([, p]) => [p.surface, p.outcome])).toEqual([
+      ['backseat', 'trivial'],
+      ['call', 'saved'],
+    ]);
+  });
+
+  it('nor when the call ends a few seconds later', async () => {
+    let now = 1_000_000;
+    const { d } = deps({ now: () => now });
+    expect(await startPlayerEndNextStep(shortShare(), d)).toBe('trivial');
+    now += 5_000;
+    expect(await startPlayerEndNextStep(longCall(), d)).toBe('saved');
+  });
+
+  it('three ends at once with one trivial still pay for one check', async () => {
+    const llm = provider('finish the cabin roof');
+    const { d } = deps({}, llm);
+    const r = await Promise.all([shortShare(), longCall(), longCall()].map((i) => startPlayerEndNextStep(i, d)));
+    expect(r).toEqual(['trivial', 'saved', 'busy']);
+    expect(llm.calls).toHaveLength(1);
+  });
+
+  it('a share worth checking still covers its call, and the call hears so before the model answers', async () => {
+    let answer!: (text: string) => void;
+    const llm = provider(() => new Promise<string>((resolve) => (answer = resolve)));
+    const { d } = deps({}, llm);
+    const share = startPlayerEndNextStep(input({ surface: 'backseat', game: undefined }), d);
+    expect(await startPlayerEndNextStep(longCall(), d)).toBe('busy');
+    await vi.waitFor(() => expect(llm.calls).toHaveLength(1));
+    answer('finish the cabin roof');
+    expect(await share).toBe('saved');
+  });
+
   it('a plan whose write lost its scope (account switch) is not reported as saved', async () => {
     const { d, events } = deps({ save: async () => false });
     expect(await runPlayerEndNextStep(input(), d)).toBe('none');

@@ -7,7 +7,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const { captureSpy } = vi.hoisted(() => ({ captureSpy: vi.fn() }));
 vi.mock('./analytics', () => ({ capture: captureSpy }));
 
+import { BUSY_REASONS, TYPING_SENT } from '../bot/brain/typingPolicy.js';
 import {
+  BOT_TYPING_REASONS,
+  BOT_TYPING_SENT,
   REPLY_LATENCY_EVENT,
   REPLY_MS_MAX,
   parseBotReplyLatency,
@@ -430,6 +433,21 @@ describe('parseBotReplyLatency', () => {
     const voice = replyLatencyProps({ surface: 'voice', path: 'in_game', turn: 1, ms: 900, outcome: 'replied', sayEmit: 'stream', phases: { say_ready_ms: 5 } as never });
     expect(voice).not.toHaveProperty('say_emit');
     expect(voice).not.toHaveProperty('say_ready_ms');
+  });
+
+  it('carries how a line was sent on bot samples (261227); junk drops alone', () => {
+    const base = { type: 'reply-latency', origin: 'game', turn: 1, ms: 900, outcome: 'replied', via: 'say' };
+    const props = (o: object) => replyLatencyProps(parseBotReplyLatency({ ...base, ...o })!)!;
+    expect([...BOT_TYPING_SENT]).toEqual([...TYPING_SENT]);
+    expect([...BOT_TYPING_REASONS]).toEqual([...BUSY_REASONS]);
+    expect(props({ typing_sent: 'at_once', typing_reason: 'action', typing_wait_ms: 0 })).toMatchObject({ typing_sent: 'at_once', typing_reason: 'action', typing_wait_ms: 0 });
+    expect(props({ typing_sent: 'released', typing_reason: 'player_line', typing_wait_ms: 1200 })).toMatchObject({ typing_sent: 'released', typing_reason: 'player_line', typing_wait_ms: 1200 });
+    const waited = props({ typing_sent: 'waited', typing_reason: 'action', typing_wait_ms: 3900 });
+    expect(waited).toMatchObject({ typing_sent: 'waited', typing_wait_ms: 3900 });
+    expect(waited).not.toHaveProperty('typing_reason');
+    const junk = props({ typing_sent: 'later', typing_reason: 'near bob', typing_wait_ms: -1 });
+    for (const k of ['typing_sent', 'typing_reason', 'typing_wait_ms']) expect(junk).not.toHaveProperty(k);
+    expect(props({ outcome: 'silent', via: undefined, typing_sent: 'waited' })).not.toHaveProperty('typing_sent');
   });
 
   it('carries attempts and owed_end on bot samples (261227, T820); junk drops alone', () => {

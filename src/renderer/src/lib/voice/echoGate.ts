@@ -55,10 +55,12 @@ export interface MicEchoInfo {
   /** Wall-clock bounds of the mic utterance's audio. */
   t0: number;
   t1: number;
-  /** 261227: when the voice itself opened. t0 is earlier (it takes in the
-   *  pre-roll and a margin), so it cannot say whether she was still talking
-   *  when the player started. Absent for a barge's own pass: she was. */
-  onset?: number;
+  /** 261227 (T837): wall-clock end of the last voiced frame. t1 is the moment
+   *  the turn was closed, a silence run later. Absent on a barge's own pass. */
+  speechEnd?: number;
+  /** 261227 (T837): how far her voice stood over the room in the mic while she
+   *  last spoke, dB (analytics only). */
+  leakDb?: number;
   /** The mic's own loudness contour over [t0, t1]. */
   envelope: EnvSample[];
   /** 'barge' = the ~400ms stage-two fragment; 'utterance' = a finished line.
@@ -117,6 +119,72 @@ export const SELF_ECHO_OVERLAP = 0.65;
  *  common words ("yeah", "okay") legitimately collide with anything. Callers
  *  relax this for barge fragments, which are short by construction. */
 export const MIN_ECHO_TOKENS = 3;
+
+/**
+ * How long after the end of her playback her voice can still be in the mic
+ * (261227, T837).
+ *
+ * A line used to be compared with everything she said up to 1.5 s before it,
+ * so a player who answered quickly in her own words ("the hollow star", "the
+ * blue one with the door") was thrown away as her echo, on headphones too.
+ * What her echo cannot do is outlast her: the sound still on its way when the
+ * queue reports the end is the output device's buffer plus the room, and a
+ * clip's own trailing silence comes off that. So a finished line whose last
+ * voiced frame is later than this was said by someone else.
+ *
+ * The END of the speech, not its start: a Bluetooth speaker's tail and a fast
+ * answer both start right after she stops, but the tail is over in the
+ * device's delay while three or more words take longer than that. It also
+ * holds when the app stalls, because a late frame can only be stamped late
+ * along with the end of her playback.
+ *
+ * On the bench the latest tail ended 448 ms after her playback, on a speaker
+ * 400 ms late in a live room. One 600 ms late or more gets past this. Going to
+ * 700 loses 8% of the answers it saves and still does not stop that one.
+ */
+export const ECHO_TAIL_MS = 500;
+/**
+ * A cut stops her at the pause a possible barge-in made, so the speech that
+ * made it was already running then: its line starts before the pause. One that
+ * starts later than this after it is new speech (the first has to end before
+ * another line can begin). On the bench the two are far apart: 198 ms or more
+ * before the pause, and 826 or more after it.
+ */
+export const CUT_SPEECH_SLACK_MS = 200;
+
+/**
+ * Can `line` (0 = still audible) be what the mic heard as `info`? Timing only;
+ * the words decide after this.
+ */
+export function echoLineInReach(line: { t0: number; t1: number }, info: Pick<MicEchoInfo, 't0' | 't1'>): boolean {
+  // Generous slack: the mic hears her a beat late, and an utterance's bounds
+  // are approximate.
+  return line.t0 <= info.t1 + 500 && (!line.t1 || line.t1 >= info.t0 - 1_500);
+}
+
+/**
+ * The speech went on too long after `line` stopped to be her voice.
+ *
+ * Finished lines only. The same rule on a barge's confirming pass (she has
+ * been paused since the duck) saved nearly every answer that starts in the
+ * last tenths of her clip, but in the simulated rooms her own words then cut
+ * her off half as often again (scripts/echo-bench, 261227).
+ *
+ * Not the speech that cut `line` either: that may be her own echo, misread
+ * once. Paused mid-word she is still loud, so with a slow speaker or a noisy
+ * room the rest of her sentence ran up to 768 ms past the pause and was sent
+ * as the player's (24 of 984 silent trials with noise, 4 without this rule).
+ * It costs answers that talk over her in her own words; those stay hers, as
+ * they were before the rule.
+ */
+export function outlastsHerVoice(
+  line: { t1: number; cut: boolean },
+  info: Pick<MicEchoInfo, 't0' | 'speechEnd' | 'purpose'>,
+): boolean {
+  if (info.purpose !== 'utterance' || info.speechEnd === undefined || !line.t1) return false;
+  if (line.cut && info.t0 <= line.t1 + CUT_SPEECH_SLACK_MS) return false;
+  return info.speechEnd >= line.t1 + ECHO_TAIL_MS;
+}
 
 export function dbOf(rms: number): number {
   return rms > 0 ? Math.max(ENV_FLOOR_DB, 20 * Math.log10(rms)) : ENV_FLOOR_DB;

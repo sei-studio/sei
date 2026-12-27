@@ -1148,7 +1148,6 @@ export async function createDictation(opts: {
     frames: Float32Array[];
     gap: Float32Array[];
     loudFrames: number;
-    onset: number;
     merged: boolean;
     settled: boolean;
   };
@@ -1159,9 +1158,6 @@ export async function createDictation(opts: {
   let lastEnd: { at: number; companion: boolean } | null = null;
   /** The current utterance began as a continuation of the previous one. */
   let continuing = false;
-  /** Wall clock of the frame that opened the current utterance (its first
-   *  part's, when it continues one). MicEchoInfo.onset. */
-  let onsetAt = 0;
   /** The learned hold (CONTINUE_HOLD_*): 0 until this player is heard going
    *  on after a pause that had closed their utterance. */
   let continueHoldMs = 0;
@@ -1196,7 +1192,6 @@ export async function createDictation(opts: {
     utterance = merged;
     speechMs = speechMsOf(merged);
     loudFrames += t.loudFrames;
-    onsetAt = t.onset;
     continuing = true;
     opts.onContinuation?.('merged');
   }
@@ -1398,7 +1393,6 @@ export async function createDictation(opts: {
     barge: BargeVerdict | null,
     echoCleared = false,
     timing?: SpeechTiming,
-    onset?: number,
   ): void {
     // 261218 (T715): out of the continuation hold, into the echo gate.
     if (timing) timing.sentAt = Date.now();
@@ -1472,7 +1466,18 @@ export async function createDictation(opts: {
     // A barge still open is judged as one (two-token minimum for her own
     // words, not three): its text decides whether her line is destroyed.
     const purpose = barge ? 'barge' : 'utterance';
-    void Promise.resolve(check({ text, t0, t1, ...(onset !== undefined ? { onset } : {}), envelope: env, purpose })).then(
+    const speechEnd = timing?.speechEnd;
+    void Promise.resolve(
+      check({
+        text,
+        t0,
+        t1,
+        ...(speechEnd !== undefined ? { speechEnd } : {}),
+        leakDb: dbOf(holdResidue) - dbOf(noiseFloor),
+        envelope: env,
+        purpose,
+      }),
+    ).then(
       finish,
       () => finish(false),
     );
@@ -1496,14 +1501,13 @@ export async function createDictation(opts: {
     const t1 = Date.now();
     const t0 = t1 - speechMsOf(frames) - 150;
     const env = envWindow(t0, t1);
-    const onset = onsetAt;
     // The voice ended where the closing silence run began (reply_latency).
     // 261218 (T715): t1 is also the endpoint decision (sttTiming.ts).
     const timing: SpeechTiming = { speechEnd: Math.round(t1 - silenceMs), endpointAt: t1 };
     const fallback = s ? null : committedWord;
     committedWord = null;
     const send = (text: string): void =>
-      settleDelivery(orCommitted(withLone(s, text), fallback), t0, t1, env, barge, false, timing, onset);
+      settleDelivery(orCommitted(withLone(s, text), fallback), t0, t1, env, barge, false, timing);
     // 261127: one loud frame inside a clip of pre-roll and silence is a click
     // or a breath, never a word (MIN_LOUD_FRAMES). A barge is exempt: the
     // barge machinery decides those (its utterances start at the bar).
@@ -1513,7 +1517,7 @@ export async function createDictation(opts: {
     const endAt = performance.now() - silenceMs;
     const open: Tail | null =
       !s && !fallback && !hold && !transient && speechMsOf(frames) >= MIN_UTTERANCE_MS
-        ? { frames, gap: [], loudFrames, onset, merged: false, settled: false }
+        ? { frames, gap: [], loudFrames, merged: false, settled: false }
         : null;
     tail = open;
     lastEnd = open ? { at: endAt, companion: false } : null;
@@ -1875,7 +1879,6 @@ export async function createDictation(opts: {
     speechMs = frameMs;
     silenceMs = 0;
     loudFrames = 1;
-    onsetAt = Date.now() - frameMs;
     // Both call sites push the trigger frame into preRoll BEFORE opening, so
     // preRoll already ends with it — spreading it alone is the whole
     // utterance head. Re-pushing the trigger frame here (the pre-260725 bug)
@@ -2096,7 +2099,7 @@ export async function createDictation(opts: {
             const fallback = suspect ? null : committedWord;
             suspect = null;
             resetUtterance();
-            settleDelivery(orCommitted(text, fallback), t0, t1, env, barge, false, timing, onsetAt);
+            settleDelivery(orCommitted(text, fallback), t0, t1, env, barge, false, timing);
           }
         });
         eager = e;

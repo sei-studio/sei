@@ -24,10 +24,10 @@ export function faultOf(r, twin) {
   if (!r?.codes.length) return ''
   if (r.probes.some((p) => p.noWords)) return 'noWords'
   if (r.codes.some((c) => c === 'silent' || c === 'byChance')) return 'failedCall'
-  if (r.codes.every((c) => ['wrongPlace', 'double', 'broken', 'repeated'].includes(c))) return 'other'
+  if (r.codes.every((c) => ['wrongPlace', 'double', 'broken', 'repeated', 'notTyped'].includes(c))) return 'other'
   return r.typing && twin && !twin.codes.length ? 'typing' : 'slow'
 }
-const CODES = ['late', 'late20', 'lateStop', 'after', 'stale', 'staleAck', 'silent', 'byChance', 'wrongPlace', 'double', 'broken', 'repeated', 'spoke', 'hammered', 'afterEnd']
+const CODES = ['late', 'late20', 'lateStop', 'after', 'stale', 'staleAck', 'silent', 'byChance', 'wrongPlace', 'double', 'broken', 'repeated', 'spoke', 'hammered', 'afterEnd', 'swapped', 'held', 'notTyped']
 const s = (ms) => (ms == null ? '-' : (ms / 1000).toFixed(1))
 
 /** "4.3 (1.0)": seconds to the line she sent, and to when it was ready. */
@@ -65,7 +65,7 @@ export function renderTable(results, { trace = false } = {}) {
     out.push('')
   }
   const count = (typing, f) => results.filter((r) => r.typing === typing && f(r)).length
-  const SW = [38, 12, 12]
+  const SW = [40, 12, 12]
   const line = (label, f) => out.push(pad([label, count(true, f), count(false, f)], SW))
   out.push(pad(['TOTALS (cells)', 'typing on', 'typing off'], SW))
   line('played', () => true)
@@ -77,6 +77,11 @@ export function renderTable(results, { trace = false } = {}) {
   line('older line landed first (no fail)', (r) => r.probes.some((p) => p.crossed))
   out.push('')
   for (const code of CODES) line(`  ${code}`, (r) => r.codes.includes(code))
+  const sum = (typing, f) => results.filter((r) => r.typing === typing).reduce((n, r) => n + f(r), 0)
+  const waits = (typing) => results.filter((r) => r.typing === typing).flatMap((r) => r.waits).sort((a, b) => a - b)
+  out.push('')
+  for (const [label, f] of [['model calls', (r) => r.calls], ['  of those, her own quiet check-ins', (r) => r.ownCalls], ['lines of hers', (r) => r.lines], ['two lines within 1 s', (r) => r.bursts]]) out.push(pad([label, sum(true, f), sum(false, f)], SW))
+  for (const [label, q] of [['wait before a line is shown, median s', 0.5], ['  the same, 90th percentile', 0.9]]) out.push(pad([label, ...[true, false].map((x) => { const w = waits(x); return s(w[Math.floor(w.length * q)] ?? null) })], SW))
   // The less sensible models: runs, and how many of them go wrong each way.
   const bad = results.filter((r) => r.cell.model_does)
   if (bad.length) {

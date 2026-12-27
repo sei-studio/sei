@@ -262,7 +262,8 @@ languages from `src/shared/addedLanguageCopy.ts`.
 - `ui_language` is per profile, and signing in moves to another profile.
   `src/main/profile/carrySettings.ts` gives a profile without one the
   signed-out profile's language (sign-in) or the system one (sign-out, account
-  to account), and carries an analytics opt-out. Any other setting made before
+  to account), and carries an analytics opt-out made signed out, which
+  accepting the terms does not clear (261227). Any other setting made before
   signing in is not carried.
 - Fonts: under a ja or zh UI, `--sans` puts the OS CJK face FIRST
   (`--sans-ja` / `--sans-zh` in tokens.css, `html:lang()` rules), so Latin

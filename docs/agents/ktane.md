@@ -85,10 +85,11 @@ not a separate turn runner.
   blip with no voice after it, "you" is dropped, and so is a letter that is in
   the line she is saying.
 - **Answers in her own words.** "The filled star or the hollow star?" "The
-  hollow star." The echo gate drops words that match her line, so during a bomb
-  it only compares speech that began while she was audible, up to 100 ms after
-  the clip really ended (`micEchoCheck`, `AudibleLine.endedAt`,
-  `MicEchoInfo.onset`). Calls with no bomb keep the wider window.
+  hollow star." The rule is the one every call has (T837, `outlastsHerVoice`
+  in echoGate.ts): speech that ends more than 500 ms after her voice stopped is
+  the player, whatever the words are. A bomb adds nothing to it. The only bomb
+  part of the echo gate is `letterIsHers` (useVoiceStore): one letter out of a
+  blip over her line is hers when the sentence she is saying has it.
 - **A finished bomb.** The sheet is marked `ended` and the next bomb fact
   starts a clean one. A late correction of the outcome changes the totals, not
   the running bomb (`applyBombNotes`). An ending said again with facts stays on
@@ -159,8 +160,8 @@ small (memory note on eval spend).
   four of six characters change starts a clean sheet when it is put right after
   the first minute: she asks for the batteries again, and the strike count is
   back to zero until the player says it.
-- An answer in her own words that starts while she is still audible is dropped
-  as echo.
+- An answer in her own words that starts while she is still audible, or is
+  over within half a second of her last word, is dropped as echo.
 - A phantom "you" from local Whisper still counts as somebody being there.
 - 2 to 5 s of thinking before the first word on a call.
 - Outcomes in analytics are what the companion noted.

@@ -23,7 +23,9 @@ if (import.meta.env.DEV && w && w.sei == null && new URLSearchParams(w.location.
   const chatMode = (params.get('dashshot') ?? '').startsWith('chat');
   // ?dashshot=creditwall (260926): the credit wall surfaces (usage-limit
   // popup, Credits screen callout, Draw! paused card, free-play-back banner)
-  // over a fixture plan snapshot that is at the wall with the reset 3 days out.
+  // over a fixture plan snapshot that is at the wall with the reset 3 days out
+  // (no period_days, so the copy reads as a 3-day window). &period=1 is a free
+  // account on daily windows (reset in 20 h), &period=3 says 3 days outright.
   // Add &lang=zh for the Chinese copy.
   const creditWallMode = (params.get('dashshot') ?? '') === 'creditwall' || (params.get('dashshot') ?? '') === 'mcprofile';
   // ?dashshot=roblox (260929): the backseat game tile flow. The lookups call
@@ -286,7 +288,8 @@ if (import.meta.env.DEV && w && w.sei == null && new URLSearchParams(w.location.
       plan: params.get('plan') === 'quest' || params.get('plan') === 'party' ? params.get('plan') : 'free',
       usage_pct: params.has('under') ? 40 : 100,
       over_limit: !params.has('under'),
-      resets_at: new Date(now + 3 * 86_400_000).toISOString(),
+      resets_at: new Date(now + (params.get('period') === '1' ? 20 * 3_600_000 : 3 * 86_400_000)).toISOString(),
+      ...(params.has('period') ? { period_days: Number(params.get('period')) } : {}),
       extra_credits_used: 0,
       extra_credits_total: 0,
       renews_at: null,
@@ -492,9 +495,13 @@ if (import.meta.env.DEV && w && w.sei == null && new URLSearchParams(w.location.
               ? { models: ptGptStatus.models.map((m) => ({ id: m.id, label: m.label, vision: 'yes' })) }
               : {
                   models: [
+                    { id: 'claude-opus-5-6', vision: 'yes' },
+                    { id: 'claude-sonnet-5-6', vision: 'yes' },
+                    { id: 'claude-fable-5-2', vision: 'yes' },
                     { id: 'claude-haiku-5-5', vision: 'yes' },
                     { id: 'claude-sonnet-5', vision: 'yes' },
-                    { id: 'claude-opus-5-5', vision: 'yes' },
+                    { id: 'claude-opus-4-5-20251101', vision: 'yes' },
+                    { id: 'claude-haiku-4-5-20251001', vision: 'yes' },
                   ],
                 },
           onSpendAlert: (cb: (e: { limitUsd: number; spendMonthUsd: number }) => void) => {

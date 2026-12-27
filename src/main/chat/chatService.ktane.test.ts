@@ -182,7 +182,7 @@ describe('a group call with a bomb on (261227)', () => {
       expect(lastUserText(req(i)), String(i)).toContain('Sui has the bomb manual and you do not');
       expect(toolNames(req(i))).not.toContain('bomb_notes');
       expect(systemText(req(i))).not.toContain('BOMB DEFUSAL');
-      expect(req(i).thinking).toBeUndefined();
+      expect(req(i).thinking).toEqual({ type: 'disabled' });
     }
     expect((await sendVoiceIdleTurn(MARV, 30, ['Sui'])).messages).toEqual([]);
     expect(createSpy).toHaveBeenCalledTimes(3);
@@ -198,7 +198,7 @@ describe('a turn that thought and said nothing (261227)', () => {
     const r = await sendChatMessage({ characterId: CHAR, text: 'circle at 1 2' }, deps());
     expect(r.replies.map((m) => m.text).join(' ')).toContain('go up, then right');
     expect(req(0).thinking).toEqual({ type: 'adaptive' });
-    expect(req(1).thinking).toBeUndefined();
+    expect(req(1).thinking).toEqual({ type: 'disabled' });
     expect(JSON.stringify(req(1).messages)).not.toContain('the maze...');
     streamSpy.mockReturnValueOnce({ ...streamed(''), finalMessage: async () => EMPTY }).mockReturnValueOnce(streamed('Go up, then right.'));
     expect(await spoken()).toEqual(['Go up, then right.']);
@@ -229,7 +229,7 @@ describe('KTANE expert mode on her turns', () => {
     expect(toolNames(req(0))).not.toContain('bomb_notes');
     expect(systemText(req(0))).not.toContain('BOMB DEFUSAL');
     expect(lastUserText(req(0))).not.toContain('your bomb notes');
-    expect(req(0).thinking).toBeUndefined();
+    expect(req(0).thinking).toEqual({ type: 'disabled' });
   });
 
   it('a session adds the manual, the notes and thinking; the tool rides last on every turn kind', async () => {

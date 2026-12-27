@@ -40,6 +40,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import type { ChatMessage, SpokenLineContext, SpokenReplyTiming, SpokenTurnInFlight } from '../../shared/ipc';
 import { byokQuotaKindFromMessage } from '../../shared/byokQuota';
 import { isAnyKtaneLive } from '../ktane/ktaneLive';
+import { COMPANION_MODEL } from '../../shared/llmCatalog';
 import {
   BACKSEAT_ERR_KTANE_ACTIVE,
   clipFpsOf,
@@ -118,6 +119,7 @@ import type { BackseatGameDef, BackseatGameInfo, BackseatGameSelection } from '.
 import { isWebTool, webToolsFor, replyTextOf, mergeFollowUpContent } from '../../bot/web/webTools.js';
 import { getChatWebSession, resolveWebSearchSettings } from '../llm/webSearchSettings';
 import type { LlmMessage, LlmProvider, LlmResult, LlmToolDef } from '../llm/types';
+import { noteEmptyAnswer } from '../llm/emptyAnswer';
 import { createBackseatLog, NULL_BACKSEAT_LOG, type BackseatLog } from './backseatLog';
 import { actFlagFromEnv, CONTROL_TOOL, controlCall, controlEventNote } from '../computerUse/controlTool';
 import { ControlGate, type ControlOrigin } from '../computerUse/controlPolicy';
@@ -1520,6 +1522,7 @@ async function foldSessionNotes(s: Session, name: string, playerName: string): P
   const changed = await runSessionFold(s.notes, { name, playerName }, async (req) => {
     const llm = await buildLlmProvider();
     const res = await llm.call({
+      model: COMPANION_MODEL, // helper call: never the own key's picked model
       maxTokens: req.maxTokens,
       system: req.system,
       messages: [{ role: 'user', content: req.user }],
@@ -1899,6 +1902,8 @@ async function runTurn(
     onLead: (text) => speakLead(text, first.content),
   });
   if (ctrl.signal.aborted || s.inflight !== ctrl) return;
+
+  noteEmptyAnswer('backseat', res, s.characterId, tick.kind === 'user');
 
   // The cache layout above is only worth anything if it hits, and the only way
   // to know is to read it back. cacheRead should dominate within a session;

@@ -144,11 +144,13 @@ describe('a call while a bomb session is on', () => {
 describe('answers made of her own words (261227)', () => {
   const ASKS = 'Is it the filled star, the hollow star, or the question mark?';
 
-  /** She says `lines` back to back, three seconds each, and the player starts
-   *  `gapMs` after the last one has finished (negative: over it). */
-  async function answer(bomb: boolean, lines: string[], text: string, gapMs: number): Promise<boolean> {
+  /** She says `lines` back to back, three seconds each, and the player talks
+   *  for a second from `gapMs` after the last one has finished (negative: over
+   *  it). The rule is every call's (T837, useVoiceStore.quickAnswer.test.ts);
+   *  this pins that a bomb session does not change it. */
+  async function answer(lines: string[], text: string, gapMs: number): Promise<boolean> {
     const { useVoiceStore, useKtaneStore, dictation } = await liveCall();
-    useKtaneStore.setState({ sessions: bomb ? { x: session('x') } : {} });
+    useKtaneStore.setState({ sessions: { x: session('x') } });
     const queue = h.queue as QueueCallbacks;
     for (const line of lines) {
       queue.playhead(true, 'x', line);
@@ -163,9 +165,9 @@ describe('answers made of her own words (261227)', () => {
     // The window dictation.ts reports: 150 ms of margin and two pre-roll frames early.
     const echo = await dictation.echoCheck!({
       text,
-      onset,
       t0: onset - 406,
-      t1: onset + 1_200,
+      t1: onset + 1_600,
+      speechEnd: onset + 1_000,
       envelope: [],
       purpose: 'utterance',
     });
@@ -174,20 +176,14 @@ describe('answers made of her own words (261227)', () => {
   }
 
   it('a quick answer after she has finished is the player', async () => {
-    expect(await answer(true, [ASKS], 'the hollow star', 250)).toBe(false);
-    expect(await answer(true, ['Do you cut the red one or the blue one?'], "it's the blue one", 250)).toBe(false);
-    expect(await answer(true, ['So, red then blue then red?'], 'red then blue', 400)).toBe(false);
+    expect(await answer([ASKS], 'the hollow star', 250)).toBe(false);
+    expect(await answer(['Do you cut the red one or the blue one?'], "it's the blue one", 250)).toBe(false);
+    expect(await answer(['So, red then blue then red?'], 'red then blue', 400)).toBe(false);
   }, 60_000);
 
   it('her voice is still dropped while she is audible, and in the tail of it', async () => {
-    expect(await answer(true, [ASKS], 'the hollow star', -1_200)).toBe(true);
-    expect(await answer(true, [ASKS], 'or the question mark', 40)).toBe(true);
-  }, 60_000);
-
-  it('the earlier sentence of a reply counts as finished once the next one takes over', async () => {
-    // Spoken over the second sentence, in the words of the first.
-    expect(await answer(true, [ASKS, 'Take your time.'], 'the hollow star', -1_000)).toBe(false);
-    expect(await answer(true, [ASKS, 'Take your time, look close.'], 'take your time', -1_000)).toBe(true);
+    expect(await answer([ASKS], 'the hollow star', -1_200)).toBe(true);
+    expect(await answer([ASKS], 'or the question mark', -700)).toBe(true);
   }, 60_000);
 
   it('a letter out of a blip is hers only when the line she is saying has it', async () => {
@@ -205,11 +201,6 @@ describe('answers made of her own words (261227)', () => {
     expect(await blip('C')).toBe(true);
     expect(await blip('V')).toBe(false);
     expect(await blip('I')).toBe(false); // the sentence before, long over
-  }, 60_000);
-
-  it('without a bomb nothing changes', async () => {
-    expect(await answer(false, [ASKS], 'the hollow star', 250)).toBe(true);
-    expect(await answer(false, [ASKS, 'Take your time.'], 'the hollow star', -1_000)).toBe(true);
   }, 60_000);
 });
 

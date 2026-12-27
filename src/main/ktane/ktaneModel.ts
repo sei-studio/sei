@@ -13,7 +13,9 @@
  * the per-minute limit before the reply (Groq) or refuse a request the
  * balance could not cover (OpenRouter).
  */
+import { isHaiku5Model } from '../../bot/brain/llm/anthropicModelDefaults.js';
 import { isOpenAIReasoningModel } from '../../bot/brain/llm/openaiReasoning.js';
+import { pickedModelTraits } from '../../bot/brain/llm/pickedAnthropicModel.js';
 import { KTANE_MAX_TOKENS, KTANE_THINKING } from './ktanePrompts';
 
 /** Visible room for a full answer (a keypad order, a maze route). */
@@ -40,8 +42,14 @@ export function ktaneCallShape({ kind, model }: { kind: string; model: string })
   // Room for the reasoning (which counts as output) and the answer.
   const roomy = { maxTokens: KTANE_MAX_TOKENS, retryMaxTokens: KTANE_MAX_TOKENS * 2 };
   switch (kind) {
-    case 'anthropic':
+    case 'anthropic': {
+      // A Claude model picked for an own key (T844) is asked by its own rules
+      // (applyPickedModelRules), which keep thinking only where it cannot be
+      // turned off.
+      const traits = isHaiku5Model(model) ? null : pickedModelTraits(model);
+      if (traits && traits.thinking !== 'always') return { maxTokens: ANSWER_TOKENS, thinks: false, retryMaxTokens: ANSWER_TOKENS };
       return { maxTokens: KTANE_MAX_TOKENS, anthropicExtra: { ...KTANE_THINKING }, thinks: true, retryMaxTokens: ANSWER_TOKENS };
+    }
     case 'openai':
       // The reasoning gets its own headroom on top (openaiTokenFields).
       return isOpenAIReasoningModel(model)
