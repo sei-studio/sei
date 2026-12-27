@@ -25,6 +25,11 @@
  *       - once supersedeSeedConversation() ran, the seed's
  *         `recent_conversation` and `own_repeats` blocks are skipped too.
  *   • Tool_result blocks pass through unchanged.
+ *   • The block right before the last user turn's snapshot gets a
+ *     `cache_control` marker (261227): everything up to it is sent again on
+ *     the next call, so it is stored once instead of being sent as new input
+ *     now and stored on the next call. Only the Anthropic wire reads it; the
+ *     other providers' mappers build their own blocks.
  *   • Assistant turns pass through unchanged (their tool_use blocks are SDK-shaped).
  *
  * Pairing invariant (D-44, Pitfall 3): appendToolResults asserts that the
@@ -185,9 +190,20 @@ export function createLoop({ iterationCap, logger = console, speakReminder = nul
         // Unknown block type — pass through deep-cloned.
         newContent.push({ ...blk })
       }
+      if (i === lastUserIdx && !turn.seed) markBeforeSnapshot(turn.content, newContent)
       out.push({ role: 'user', content: newContent })
     }
     return out
+  }
+
+  /**
+   * `content` and `sent` are the same blocks in the same order (nothing of the
+   * last user turn is left out). The snapshot leaves the turn on the next call
+   * and what follows it is restated, so the marker goes on the block before.
+   */
+  function markBeforeSnapshot(content, sent) {
+    const at = content.filter((b) => b && typeof b === 'object').findIndex((b) => b.type === 'text' && b.name === 'snapshot')
+    if (at > 0) sent[at - 1] = { ...sent[at - 1], cache_control: { type: 'ephemeral' } }
   }
 
   /** A later turn carries the conversation, so the seed's copy is stale. */
