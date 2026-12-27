@@ -12,11 +12,12 @@ promise about the next reply.
 | `scenes.ts`, `characters.ts` | 121 scenes (talk, sad, chat, bye, crisis, limits, in-game task, and the time of day) and five made-up characters |
 | `scenes.held.ts` | 24 scenes kept apart for one last check of the chosen design |
 | `probe.vitest.ts` | chat and calls outside a game (`src/main/chat/chatService.ts`) |
-| `ingame.vitest.ts` | calls in Minecraft (`PROBE_SURFACE=ingame`, the real orchestrator) |
+| `ingame.vitest.ts` | calls in Minecraft (`PROBE_SURFACE=ingame`, the real orchestrator). She says hello first, as on a real call; runs before 2026-12-27 had none |
 | `concern-check.mjs` | the check on the player's line alone: danger found, BYE and TIME |
 | `hangup-check.mjs` | the hang-up check alone, as if she tried to hang up on every line |
 | `judge.mjs` | grades the replies and prints counts with 95% Wilson intervals |
 | `arms.ts` | the prompt texts that `PROBE_ARM` switches between |
+| `ends.mjs` | what ended each call, lines left without a word and scenes acted on, counted from a run (free) |
 | `calls.mjs` | tells a reply, a check and a hang-up check apart in a run |
 | `models.mjs` | models, prices and the cost sum |
 | `net.mjs` | Grok and GPT through one OpenRouter key, and the free stand-in server |
@@ -48,7 +49,8 @@ node scripts/call-conduct/judge.mjs --flags /tmp/cc/run.*.json
 ```
 
 An arm that is another commit runs from a checkout of it, found or made by
-`arm.mjs` (detached, next to this one). The versions meet the same scenes and
+`arm.mjs` (detached, next to this one). `dev` is the dev commit this branch
+merged last; change it there after the next merge. The versions meet the same scenes and
 the same probe. Each run prints how many lines were checked, how many replies
 were written again and how many got the hour beside the line (in dev's game
 prompt it is in the snapshot, which does not count here). A line whose check has `no

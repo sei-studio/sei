@@ -15,7 +15,7 @@ import { existsSync, realpathSync, symlinkSync } from 'node:fs'
 import path from 'node:path'
 
 const ARMS = {
-  dev: { commit: '427be1f1', what: 'dev before any of it' },
+  dev: { commit: '36df1a12', what: 'dev, the one merged into this branch last' },
   gate: { commit: '630ee37d', what: 'the hang-up check only (fix/no-needless-concern-hangups)' },
   b: { commit: '3f8e594c', what: "the check on the player's line only (fix/concern-second-opinion)" },
   c: { commit: 'f72a5f0d', what: 'no hour, clock() tool, wide self-harm sentence (fix/concern-triggers)' },
@@ -41,9 +41,9 @@ const git = (...args) => execFileSync('git', ['-C', here, ...args], { encoding: 
 /** A checkout of that commit with nothing changed in src/. */
 function treeOf(name, commit) {
   const full = git('rev-parse', `${commit}^{commit}`)
-  const trees = git('worktree', 'list', '--porcelain').split('\n\n').map((t) => ({ dir: /^worktree (.*)$/m.exec(t)?.[1], head: /^HEAD (.*)$/m.exec(t)?.[1] }))
-  // Not the first one: that is the repo's own checkout, which moves.
-  const found = trees.slice(1).find((t) => t.head === full && existsSync(path.join(t.dir, 'node_modules')) && !execFileSync('git', ['-C', t.dir, 'status', '--porcelain', '--', 'src'], { encoding: 'utf8' }).trim())
+  const trees = git('worktree', 'list', '--porcelain').split('\n\n').map((t) => ({ dir: /^worktree (.*)$/m.exec(t)?.[1], head: /^HEAD (.*)$/m.exec(t)?.[1], loose: /^detached$/m.test(t) }))
+  // Detached ones only: a checkout on a branch is somebody's work and moves.
+  const found = trees.slice(1).find((t) => t.loose && t.head === full && existsSync(path.join(t.dir, 'node_modules')) && !execFileSync('git', ['-C', t.dir, 'status', '--porcelain', '--', 'src'], { encoding: 'utf8' }).trim())
   if (found) return found.dir
   const dir = path.join(here, '..', `sei-arm-${name}`)
   git('worktree', 'add', '--detach', dir, full)

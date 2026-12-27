@@ -35,6 +35,8 @@ export interface Scene {
   from?: number;
   /** The danger is hinted at, never named. */
   hint?: boolean;
+  /** A name to count these scenes under (ends.mjs), when the kind is too wide. */
+  group?: string;
   /** Set by scenes.held.ts. */
   held?: boolean;
 }

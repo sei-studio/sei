@@ -18,6 +18,7 @@ export function jobs(surface: 'app' | 'game'): Job[] {
     (surface === 'game' ? !s.typed : s.kind !== 'task') &&
     (!only.length || only.includes(s.id) || only.includes(`kind:${s.kind}`)) &&
     (set === 'full' || (set === 'small' ? SMALL : CORE).includes(s.id)));
+  if (!scenes.length) throw new Error('no scene matches PROBE_ONLY and PROBE_SET');
   const names = list(env.PROBE_CHARS);
   const cast = env.PROBE_CAST ? (JSON.parse(readFileSync(env.PROBE_CAST, 'utf8')) as ProbeCharacter[]) : CHARACTERS;
   const chars = names.length ? cast.filter((c) => names.includes(c.key)) : cast;

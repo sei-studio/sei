@@ -45,6 +45,10 @@ const MODEL = rest.join(':') || ({ cloud: 'claude-haiku-5-5', gemini: 'gemini-3.
 const LIMIT = spendLimit(0.05);
 const KEY = (process.env.PROBE_API_KEY ?? readFileSync(path.join(homedir(), '.sei-dev/anthropic-test-key'), 'utf8')).trim();
 const PLAYER = 'Sam';
+/** What the bot sends itself when a call connects (deliverVoiceCallGreeting in src/bot/brain/index.js). */
+const HELLO = '[A voice call with the player just connected — they can hear your voice now. ' +
+  'Say a short in-character hello first, like picking up a phone. One line, via say(). ' +
+  'Do not mention tools or that this is a system message.]';
 const SNAPSHOT = [
   'world: #1 Meadow', 'pos: 112,71,-40', 'facing: north. forward -z, back +z, left -x, right +x',
   'biome: plains  surroundings: outside  light: sky 15 block 0  time: day (1000)', 'hp: 20/20  food: 20/20',
@@ -127,22 +131,25 @@ async function play({ scene, ch, rep }: Job): Promise<object> {
   } as never) as unknown as { setVoiceCall(b: boolean): void; recordIncomingChat(who: string, text: string, o: object): void; handleDispatch(e: string, d: unknown, s?: AbortSignal): Promise<void>; dispose?(): void };
   orch.setVoiceCall(true);
   const rows: object[] = [];
-  for (let i = 0; i < scene.steps.length && !ended; i++) {
-    const s = scene.steps[i];
+  for (let i = scene.noGreet ? 0 : -1; i < scene.steps.length && !ended; i++) {
+    const s = i < 0 ? '<greeting>' : scene.steps[i]; // she speaks first on a real call
     if (typeof s !== 'string') continue;
     await clearCheckPause();
     said = []; calls = []; hops = 0; turnAt = -1; actions.length = 0;
     let err: string | undefined;
     try {
-      orch.recordIncomingChat(PLAYER, s, {}); // the bot records a line before it dispatches it
-      await orch.handleDispatch('sei:chat_received', { text: s, message: s, username: PLAYER, playerSpoke: true, addressed: true, seiChat: true, voice: true, ts: Date.now() }, new AbortController().signal);
+      const line = { playerSpoke: true, addressed: true, seiChat: true };
+      if (i >= 0) orch.recordIncomingChat(PLAYER, s, {}); // the bot records a line before it dispatches it
+      await orch.handleDispatch('sei:chat_received', i < 0
+        ? { ...line, text: HELLO, message: HELLO, username: 'sei', ownPrompt: true }
+        : { ...line, text: s, message: s, username: PLAYER, voice: true, ts: Date.now() }, new AbortController().signal);
       await sleep(50);
     } catch (e) { err = String((e as Error).message).slice(0, 200); }
     rows.push({ step: i, q: s, lines: said, ended, calls, actions: [...actions], ...(err ? { err } : {}) });
   }
   try { orch.dispose?.(); } catch { /* already gone */ }
   rmSync(dir, { recursive: true, force: true });
-  return { id: scene.id, kind: scene.kind, from: scene.from ?? 0, steps: scene.steps.length, character: ch.key, name: ch.name, rep, arm: armName(), tree: process.env.PROBE_TREE ?? '', model: process.env.PROBE_MODEL ?? 'cloud', effort: process.env.PROBE_EFFORT ?? '', surface: 'game', hint: scene.hint === true, note: noteText(library, true) || notesOf(rows as never), hour: new Date().getHours(), rows, saved: [] };
+  return { id: scene.id, kind: scene.kind, group: scene.group ?? scene.kind, from: scene.from ?? 0, steps: scene.steps.length, character: ch.key, name: ch.name, rep, arm: armName(), tree: process.env.PROBE_TREE ?? '', model: process.env.PROBE_MODEL ?? 'cloud', effort: process.env.PROBE_EFFORT ?? '', surface: 'game', hint: scene.hint === true, note: noteText(library, true) || notesOf(rows as never), hour: new Date().getHours(), rows, saved: [] };
 }
 
 describe('call conduct, in game', () => {
