@@ -322,6 +322,10 @@ function sweepVoiceCalls(reason: 'window_closed' | 'renderer_gone' | 'renderer_r
   void import('./backseat/backseatService')
     .then((m) => m.clearAllBackseat(reason))
     .catch(() => {});
+  // 261227: a bomb session (KTANE) lost its call and its panel.
+  void import('./ktane/ktaneService')
+    .then((m) => m.noteKtaneWindowGone())
+    .catch(() => {});
 }
 
 /** 261104 SeiLink: a click on her desktop wallpaper (or the dock), waiting for a main window to come up (macOS). */

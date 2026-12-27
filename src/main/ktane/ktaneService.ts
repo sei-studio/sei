@@ -276,11 +276,22 @@ export function noteKtaneCallState(characterId: string, open: boolean): void {
   armIdle(s);
 }
 
+/**
+ * The window closed, reloaded or crashed (index.ts, sweepVoiceCalls): the call
+ * and the panel went with it, and no hang-up report comes. Counts as a hang-up
+ * for every session; a new call or opening the panel again undoes it.
+ */
+export function noteKtaneWindowGone(): void {
+  for (const id of [...sessions.keys()]) noteKtaneCallState(id, false);
+}
+
 // ── Lifecycle ───────────────────────────────────────────────────────────────
 
 /** The panel was opened (funnel step before a start). */
 export function noteKtanePanelOpened(characterId: string): void {
-  capture('ktane_panel_opened', { character_id: characterId, live: sessions.has(characterId) });
+  const s = sessions.get(characterId);
+  if (s) noteKtaneCallState(characterId, true);
+  capture('ktane_panel_opened', { character_id: characterId, live: s !== undefined });
 }
 
 export async function startKtaneSession(characterId: string, opts: { onCall?: boolean } = {}): Promise<KtaneState> {

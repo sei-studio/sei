@@ -54,6 +54,8 @@ import {
   ktaneTurnNote,
   newKtaneBomb,
   noteKtaneCallState,
+  noteKtanePanelOpened,
+  noteKtaneWindowGone,
   noteKtaneTurn,
   startKtaneSession,
 } from './ktaneService';
@@ -344,6 +346,29 @@ describe('after the call hangs up (261227)', () => {
     expect(isKtaneActive('sui')).toBe(true);
     vi.advanceTimersByTime(1);
     expect(isKtaneActive('sui')).toBe(false);
+  });
+
+  it('the window closing, reloading or crashing counts as a hang-up, until the panel is open again', async () => {
+    vi.useFakeTimers();
+    await startKtaneSession('sui', { onCall: true });
+    noteKtaneWindowGone();
+    vi.advanceTimersByTime(KTANE_HANGUP_IDLE_MS - 1);
+    expect(isKtaneActive('sui')).toBe(true);
+    noteKtanePanelOpened('sui');
+    vi.advanceTimersByTime(KTANE_IDLE_MS - 1);
+    expect(isKtaneActive('sui')).toBe(true);
+    noteKtaneWindowGone();
+    vi.advanceTimersByTime(KTANE_HANGUP_IDLE_MS);
+    expect(isKtaneActive('sui')).toBe(false);
+    expect(() => noteKtaneWindowGone()).not.toThrow();
+  });
+
+  it('index.ts reports every way the window can go', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const src = await readFile(new URL('../index.ts', import.meta.url), 'utf8');
+    const sweep = src.slice(src.indexOf('function sweepVoiceCalls('));
+    expect(sweep.slice(0, sweep.indexOf('\n}\n'))).toContain('noteKtaneWindowGone()');
+    for (const why of ['window_closed', 'renderer_reload', 'renderer_gone']) expect(src).toContain(`sweepVoiceCalls('${why}')`);
   });
 
   it('a hang-up without a session does nothing', () => {
