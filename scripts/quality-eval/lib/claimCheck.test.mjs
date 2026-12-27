@@ -149,8 +149,8 @@ describe('numbers', () => {
   it('no errors is not a range of no width', () => { const r = clusterRate([[0, 10], [0, 10]]); expect(r.hi).toBeGreaterThan(0.1) })
   it('the same set against itself shows nothing, a halved one shows with enough sessions', () => {
     expect(compareRates(S, S).clear).toBe(false)
-    const few = (k) => Array.from({ length: 4 }, () => [k, 10])
-    expect(compareRates(few(5), few(1), { paired: true }).clear).toBe(false) // four pairs decide nothing
+    const four = (k) => Array.from({ length: 4 }, () => [k, 10])
+    expect(compareRates(four(5), four(1), { paired: true }).clear).toBe(false) // four pairs decide nothing
     const need = sessionsNeeded(S).need
     const few = { trials: 100, draws: 150 }
     expect(simulatePower(S, need, few)).toBeGreaterThan(0.6)
