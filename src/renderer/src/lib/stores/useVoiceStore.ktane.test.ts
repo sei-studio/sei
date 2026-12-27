@@ -85,6 +85,7 @@ const session = (characterId: string): KtaneState => ({
   active: true,
   startedAt: 1,
   sheet: emptySheet(),
+  modelThinks: true,
   totals: { bombs: 1, defused: 0, exploded: 0, modulesSolved: 0, strikes: 0 },
 });
 
@@ -124,5 +125,33 @@ describe('a call while a bomb session is on', () => {
     dictation.onUtterance('you');
     await vi.advanceTimersByTimeAsync(50);
     expect(chatSend).not.toHaveBeenCalled();
+  }, 60_000);
+});
+
+describe('a group call while a bomb session is on', () => {
+  it('nobody reacts over an instruction, unless the line names them', async () => {
+    const react = vi.fn(async () => []);
+    (window.sei as unknown as Record<string, unknown>).voiceCompanionTurn = react;
+    const { useVoiceStore, useKtaneStore } = await liveCall('x');
+    const { useDataStore } = await import('./useDataStore');
+    const { notifyCompanionText } = await import('../voice/voiceBridge');
+    useDataStore.setState({ characters: [{ id: 'x', name: 'Sui' }, { id: 'y', name: 'Marv' }] as never });
+    useVoiceStore.getState().addParticipant('y');
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(useVoiceStore.getState().participants).toEqual(['x', 'y']);
+    react.mockClear();
+
+    notifyCompanionText('x', 'Cut the third wire.');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(react).toHaveBeenCalledTimes(1); // no bomb: Marv takes the floor
+
+    react.mockClear();
+    useKtaneStore.setState({ sessions: { x: session('x') } });
+    notifyCompanionText('x', 'Cut the third wire now.');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(react).not.toHaveBeenCalled();
+    notifyCompanionText('x', 'Marv, stop laughing.');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(react).toHaveBeenCalledTimes(1);
   }, 60_000);
 });
