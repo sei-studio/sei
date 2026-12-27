@@ -315,7 +315,7 @@ const ConfigObjectSchema = z.object({
     // 261008: Haiku 5.5. Mirrors src/shared/llmCatalog.ts COMPANION_MODEL
     // (llmCatalogSync.test.js keeps them equal). anthropicClient sends Haiku 5
     // requests with thinking disabled (llm/anthropicModelDefaults.js).
-    model: z.string().default('claude-haiku-5-5'),
+    model: z.string().default(ANTHROPIC_DEFAULT_MODEL),
     // 260610: 20s → 12s. This budget is the player-visible worst-case
     // silence when the backend misbehaves (healthy calls run 1-3s; a slow
     // first call with a full cache write plus anthropicClient's one capped
@@ -514,6 +514,9 @@ function hoistLegacyWorldLabel(raw) {
   const { lan_motd, ...rest } = raw
   return { ...rest, world_label: lan_motd }
 }
+
+/** The model of every Sei cloud session, and of an own Anthropic key with nothing picked. */
+export const ANTHROPIC_DEFAULT_MODEL = 'claude-haiku-5-5'
 
 export const ConfigSchema = z.preprocess(hoistLegacyWorldLabel, ConfigObjectSchema)
 

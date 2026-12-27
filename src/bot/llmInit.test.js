@@ -172,6 +172,17 @@ describe('applyLlmSwitch', () => {
     expect(cfg.llm.providers.openai.model).toBe('gpt-5-mini')
   })
 
+  it('own key→cloud drops the picked model: Sei runs the companion model', () => {
+    for (const picked of ['claude-opus-5-6', 'claude-sonnet-5', undefined]) {
+      const cfg = localCfg({ provider: 'anthropic', ...(picked ? { model: picked } : {}), api_key: 'sk-a' })
+      applyLlmSwitch(cfg, { cloudMode: { baseURL: 'https://api.sei.gg', authToken: 'jwt' } })
+      expect(cfg.anthropic.model).toBe(cloudCfg().anthropic.model)
+      // And back to the own key: main sends the pick again.
+      applyLlmSwitch(cfg, { api_key: 'sk-a', llm: { provider: 'anthropic', model: 'claude-opus-5-6', api_key: 'sk-a' } })
+      expect(cfg.anthropic.model).toBe('claude-opus-5-6')
+    }
+  })
+
   it('anthropic target applies the model onto config.anthropic, never config.llm.providers', () => {
     const cfg = cloudCfg()
     const kind = applyLlmSwitch(cfg, {

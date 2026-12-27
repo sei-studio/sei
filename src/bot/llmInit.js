@@ -13,7 +13,7 @@
 // cloud-proxy sessions are NEVER rerouted — cloudMode always means the
 // Anthropic proxy path.
 
-import { LLM_PROVIDER_KINDS } from './config.js'
+import { ANTHROPIC_DEFAULT_MODEL, LLM_PROVIDER_KINDS } from './config.js'
 
 const nonEmpty = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null)
 
@@ -122,6 +122,9 @@ export function applyLlmSwitch(config, backend) {
       authToken: backend.cloudMode.authToken,
     }
     config.anthropic.api_key = ''
+    // The own key's picked model stays with the key: Sei's proxy refuses some
+    // models and charges the allowance many times over for others.
+    config.anthropic.model = ANTHROPIC_DEFAULT_MODEL
     if (config.llm) config.llm.provider = 'anthropic'
     return 'anthropic'
   }
