@@ -204,14 +204,17 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
   /** The spoken lines a transcript shows: the newest turns, or more (`since`). */
   function shownRows(since = null) {
     const newest = lastTurns(mergeRows(playerLines, selfLines))
-    if (!Number.isFinite(since) || !(newest[0]?.t > since)) return newest
+    if (!Number.isFinite(since) || !(newest[0]?.t >= since)) return newest
     const all = mergeRows([...olderPlayer, ...playerLines], [...olderSelf, ...selfLines])
     return all.slice(all.findIndex((l) => l.t >= since))
   }
 
-  /** When the oldest line the transcript shows now was said; null for none. */
+  /**
+   * Where the transcript shown now begins, for `since`: the oldest line and
+   * the oldest event in it (ms each, null for none).
+   */
   function conversationStart() {
-    return shownRows()[0]?.t ?? null
+    return { said: shownRows()[0]?.t ?? null, happened: events.list()[0]?.at ?? null }
   }
 
   /**
@@ -220,21 +223,23 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
    * spoken lines only; every kept event is shown, so one that happened before
    * the oldest line still shown sits at the top. null when nobody has spoken.
    *
-   * 261227: `since` (ms) reaches back past the window to the lines from then
-   * on. A loop shows only its newest transcript, so a long one passes where
-   * its first transcript began, and no line that was in view goes missing.
-   * @param {{since?: number|null}} [opts]
+   * 261227: `since` (conversationStart) reaches back past the window to the
+   * lines and events from then on. A loop shows only its newest transcript,
+   * so a long one passes where its first transcript began, and nothing that
+   * was in view goes missing.
+   * @param {{since?: {said: number|null, happened: number|null}|null}} [opts]
    */
   function formatConversationBlock({ since = null } = {}) {
     if (playerLines.length === 0 && selfLines.length === 0) return null
     const now = Date.now()
-    const spokenRows = shownRows(since)
+    const spokenRows = shownRows(since?.said)
     const spoken = spokenRows.map((l) => ({
       at: l.t, line: `[${fmtAgo(now, l.t)}] ${l.self ? 'you' : speakerLabel(l)}: ${l.text}`,
     }))
     // An event recorded in the same millisecond as a line goes after it: the
     // line was decided first (say() is emitted before the action runs).
-    const happened = events.list().map((e) => ({ at: e.at, line: `[${fmtAgo(now, e.at)}] game: ${e.text}` }))
+    // No event yet when the loop began: every one since counts.
+    const happened = events.list({ since: since ? since.happened ?? 0 : null }).map((e) => ({ at: e.at, line: `[${fmtAgo(now, e.at)}] game: ${e.text}` }))
     const all = [...spoken.map((x, i) => ({ ...x, o: 0, i })), ...happened.map((x, i) => ({ ...x, o: 1, i }))]
       .sort((a, b) => (a.at - b.at) || (a.o - b.o) || (a.i - b.i))
     // 261026 (pass 28): the hand-over line closes the record. It covers the
