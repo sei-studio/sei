@@ -49,6 +49,49 @@ function errorResponse(status: number, payload: unknown): Response {
   } as unknown as Response;
 }
 
+describe('onProgress (T829: a slow local model against a stuck one)', () => {
+  const chunks = [
+    { message: { role: 'assistant', content: 'He' }, done: false },
+    { message: { role: 'assistant', content: 'llo', tool_calls: [{ function: { name: 'play', arguments: { column: 4 } } }] }, done: false },
+    { message: { role: 'assistant', content: '' }, done: true, done_reason: 'stop', prompt_eval_count: 7, eval_count: 3 },
+  ];
+  const call = (onProgress?: () => void) => {
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_u, init) => {
+      bodies.push(JSON.parse(String((init as RequestInit).body)));
+      const enc = new TextEncoder();
+      return new Response(
+        new ReadableStream({
+          start(c) {
+            for (const x of chunks) c.enqueue(enc.encode(`${JSON.stringify(x)}\n`));
+            c.close();
+          },
+        }),
+        { status: 200 },
+      );
+    });
+    const llm = createOllamaProvider({ model: 'm' });
+    const tools = [{ name: 'play', description: 'd', input_schema: { type: 'object', properties: {} } }];
+    return llm
+      .call({ maxTokens: 10, system: 's', tools: tools as never, messages: [{ role: 'user', content: 'hi' }], ...(onProgress ? { onProgress } : {}) })
+      .then((r) => ({ r, bodies }));
+  };
+
+  it('asks for a stream, reports each piece, and returns the same reply', async () => {
+    const seen = vi.fn();
+    const { r, bodies } = await call(seen);
+    expect(bodies[0].stream).toBe(true);
+    expect(seen).toHaveBeenCalledTimes(3);
+    expect(r.text).toBe('Hello');
+    expect(r.toolUses.map((t) => [t.name, t.input])).toEqual([['play', { column: 4 }]]);
+    expect(r.usage).toMatchObject({ input_tokens: 7, output_tokens: 3 });
+  });
+
+  it('nobody else gets a stream', async () => {
+    expect((await call()).bodies[0].stream).toBe(false);
+  });
+});
+
 describe('effectiveTimeoutMs', () => {
   it('raises a cloud-sized caller timeout to the local floor', () => {
     expect(effectiveTimeoutMs(30_000)).toBe(LOCAL_TIMEOUT_FLOOR_MS);

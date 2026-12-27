@@ -140,6 +140,20 @@ export function ollamaContextLogLine(
   );
 }
 
+/** The whole body as text, reporting each chunk as it lands (NDJSON when streamed). */
+async function readWithProgress(resp: Response, onProgress: () => void): Promise<string> {
+  const reader = resp.body?.getReader?.();
+  if (!reader) return await resp.text();
+  const decoder = new TextDecoder();
+  let out = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return out + decoder.decode();
+    out += decoder.decode(value, { stream: true });
+    onProgress();
+  }
+}
+
 export function createOllamaProvider(opts: {
   model: string;
   baseUrl?: string;
@@ -160,7 +174,8 @@ export function createOllamaProvider(opts: {
     if (tools && NO_TOOLS_MODELS.has(toolsKey) && !p.toolChoice) systemText += NO_TOOLS_PROMPT_NOTE;
     const body: Record<string, unknown> = {
       model,
-      stream: false,
+      // T829: a caller that watches progress gets the same reply as a stream.
+      stream: p.onProgress !== undefined,
       // Thinking OFF (260915). Ollama turns thinking ON by default for every
       // model that supports it (qwen3, deepseek-r1, gemma4, ...) and the
       // reasoning is charged against num_predict. The chat surfaces run
@@ -212,6 +227,7 @@ export function createOllamaProvider(opts: {
     const deadline = requestDeadline(controller, timeoutMs);
     let resp: Response;
     let errText: string | null = null;
+    let streamed: string | null = null;
     try {
       resp = await send();
       // Many Ollama VISION models have no tool support (qwen2.5vl, gemma3,
@@ -235,6 +251,7 @@ export function createOllamaProvider(opts: {
           resp = await send();
         }
       }
+      if (p.onProgress && resp.ok) streamed = await readWithProgress(resp, p.onProgress);
     } catch (err) {
       const mapped = timeoutOr(err, deadline, p.signal, 'ollama', timeoutMs);
       // Connection refused / DNS / reset: say it is Ollama that is missing,
@@ -258,7 +275,7 @@ export function createOllamaProvider(opts: {
     }
     // sei#62: read the body as text and merge NDJSON chunks when the server
     // streamed anyway (tool_calls ride an early chunk, done_reason the last).
-    const data = parseOllamaChatBody(await resp.text());
+    const data = parseOllamaChatBody(streamed ?? (await resp.text()));
     const msg = data.message;
     let text = msg.content;
     // Diagnostic for the failure mode `think: false` exists to prevent: if a

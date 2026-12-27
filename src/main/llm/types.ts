@@ -93,6 +93,12 @@ export interface LlmCallParams {
    */
   onFirstToken?: () => void;
   /**
+   * T829 (board games): called for every piece of output as it is written, so
+   * a caller can tell a slow local model from a stuck one. Honored ONLY by the
+   * Ollama adapter, which then asks for a stream (the result is the same).
+   */
+  onProgress?: () => void;
+  /**
    * 260925 (backseat act spike): extra top-level request fields merged into
    * the Anthropic request as is (e.g. `thinking`, `output_config`). Honored
    * ONLY by the Anthropic adapter and only when set, so every existing call
