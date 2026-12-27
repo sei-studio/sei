@@ -2712,6 +2712,7 @@ export const JA: Record<string, string> = {
   "Bomb {n}, exploded": "爆弾 {n}、爆発",
   "Tell {name} what is on the bomb. Start with the serial number or the first module.": "爆弾に何があるか{name}に伝えましょう。まずシリアル番号か最初のモジュールから。",
   "New bomb": "新しい爆弾",
+  "Your AI model answers without thinking it through first, so {name} may get the harder modules wrong. Models that think first do better.": "お使いのAIモデルは考えてから答えるタイプではないため、難しいモジュールでは{name}が間違えることがあります。先に考えるモデルのほうが正確です。",
   "End the bomb session to share your screen": "画面を共有するには爆弾解除を終了してください",
   "Stop sharing your screen first. The expert is not supposed to see the bomb.": "先に画面共有を止めてください。解読担当は爆弾を見ない決まりです。",
   "not asked yet": "まだ聞いていない",

@@ -2712,6 +2712,7 @@ export const RU: Record<string, string> = {
   "Bomb {n}, exploded": "Бомба {n}, взорвалась",
   "Tell {name} what is on the bomb. Start with the serial number or the first module.": "{name} ждёт описания бомбы. Начните с серийного номера или первого модуля.",
   "New bomb": "Новая бомба",
+  "Your AI model answers without thinking it through first, so {name} may get the harder modules wrong. Models that think first do better.": "Ваша модель ИИ отвечает, не обдумывая ответ, поэтому на сложных модулях {name} может ошибаться. Модели, которые сначала думают, справляются лучше.",
   "End the bomb session to share your screen": "Чтобы показать экран, завершите игру с бомбой",
   "Stop sharing your screen first. The expert is not supposed to see the bomb.": "Сначала остановите показ экрана. Эксперт не должен видеть бомбу.",
   "not asked yet": "ещё не спрашивали",

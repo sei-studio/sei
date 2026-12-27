@@ -1465,8 +1465,10 @@ async function sendChatMessageImpl(
     // already flips for the primer, so this adds no extra cache churn).
     // Same list on every voice turn kind for the cache prefix (chatTools).
     const tools = chatTools(llm, args.voiceCall === true, Boolean(prep.room), decorateToolFor(args.characterId, prep.room), prep.inGameOrJoining, ktaneToolFor(args.characterId));
-    // 261115: KTANE turns think before they speak (ktanePrompts KTANE_THINKING).
-    const ktaneOpts = ktaneLlmOptions(args.characterId, llm.kind);
+    // 261115: KTANE turns think before they speak, where the provider can (ktaneModel.ts).
+    const ktaneOpts = ktaneLlmOptions(args.characterId, llm);
+    /** 261227: a bomb turn came back with thinking only; the one second try goes without. */
+    let ktaneRetried = false;
     /** 261105 (T336): decorate() changes left this turn (DECORATE_MAX_CHANGES per request). */
     let decorateLeft = DECORATE_MAX_CHANGES;
     // 260909: per-character web session (lettered results survive across
@@ -1480,7 +1482,7 @@ async function sendChatMessageImpl(
       return webSession;
     };
 
-    for (let hop = 0; hop < MAX_HOPS; hop++) {
+    for (let hop = 0; hop < MAX_HOPS + (ktaneRetried ? 1 : 0); hop++) {
       if (hop > 0) gate.nextHop();
       /** Streamed lines emitted before this hop (the "answered" guard below). */
       const streamedBeforeHop = streamedReplies.length;
@@ -1533,14 +1535,16 @@ async function sendChatMessageImpl(
       if (hop > 0) console.log(`[sei/chat] continuation char=${args.characterId.slice(0, 8)} hop=${hop} sending tool results`);
       // #9 — abortable: a follow-up send aborts this signal.
       const res = await llm.call({
-        maxTokens: ktaneOpts?.maxTokens ?? replyMaxTokens(tools),
+        maxTokens: (ktaneRetried ? ktaneOpts?.retryMaxTokens : ktaneOpts?.maxTokens) ?? replyMaxTokens(tools),
         system,
         tools,
         stopSequences: TRANSCRIPT_STOP_SEQUENCES,
         messages,
-        timeoutMs: CHAT_TIMEOUT_MS,
+        // A reply that is thought out first arrives later; not every provider streams.
+        timeoutMs: ktaneOpts?.thinks ? CHAT_TIMEOUT_MS * 2 : CHAT_TIMEOUT_MS,
         signal: ctrl.signal,
-        ...(ktaneOpts ? { anthropicExtra: ktaneOpts.anthropicExtra } : {}),
+        ...(ktaneOpts?.anthropicExtra && !ktaneRetried ? { anthropicExtra: ktaneOpts.anthropicExtra } : {}),
+        ...(ktaneOpts?.reason && !ktaneRetried ? { reason: true } : {}),
         ...(onTextDelta ? { onTextDelta } : {}),
         // 261125: observation only; fires on transports that already stream.
         ...(mark ? { onFirstToken: () => { if (!sawFirstToken) { sawFirstToken = true; mark('llm_first_token_ms'); } } } : {}),
@@ -1620,6 +1624,12 @@ async function sendChatMessageImpl(
       // or the follow-up create() 400s — so answer ALL of them, not just the
       // first.
       const toolUses = res.content.filter((b) => b.type === 'tool_use');
+      // 261227: all thinking and no line, with a countdown running.
+      if (ktaneOpts && !ktaneRetried && !toolUses.length && !text && !replyText && !streamedReplies.length) {
+        console.log(`[sei/chat] bomb turn came back empty (stop=${res.stopReason ?? '?'}), asking once more without thinking`);
+        ktaneRetried = true;
+        continue;
+      }
       if (!toolUses.length) break;
       // 260909: a line written alongside search()/visit() ("lemme check") is
       // meant to land BEFORE the lookup, the way a say() beside a dig() does
@@ -1879,7 +1889,7 @@ async function sendChatMessageImpl(
       noteKtaneTurn(args.characterId, {
         voice: isVoice,
         firstLineMs: at === null ? null : at - turnStartedAt,
-        thinking: ktaneOpts !== null,
+        thinking: ktaneOpts?.thinks === true && !ktaneRetried,
       });
     }
 

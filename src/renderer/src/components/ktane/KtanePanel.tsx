@@ -31,13 +31,31 @@ function useOnCall(characterId: string): boolean {
   );
 }
 
+const MODEL_NOTE_KEY = 'sei.ktane.modelNote';
+
+/**
+ * Whether the "your model answers without thinking first" line shows (261227):
+ * for the first session it applies to, and never again. Remembers the session
+ * it was shown in, so reopening the panel mid-bomb keeps the line.
+ */
+export function modelNoteDue(session: KtaneState | null, store: Pick<Storage, 'getItem' | 'setItem'>): boolean {
+  if (!session || session.modelThinks !== false) return false;
+  try {
+    const seen = store.getItem(MODEL_NOTE_KEY);
+    if (seen === null) store.setItem(MODEL_NOTE_KEY, String(session.startedAt));
+    return seen === null || seen === String(session.startedAt);
+  } catch {
+    return true;
+  }
+}
+
 export function KtanePanel({ characterId }: KtanePanelProps): React.ReactElement {
   const name = useDataStore((s) => s.characters.find((c) => c.id === characterId)?.name ?? '');
   const session = useKtaneStore((s) => (isKtaneLive(s, characterId) ? s.sessions[characterId] : null));
   const starting = useKtaneStore((s) => s.starting[characterId] === true);
   const error = useKtaneStore((s) => s.error[characterId] ?? null);
   const onCall = useOnCall(characterId);
-  return <KtanePanelView characterId={characterId} name={name} session={session} starting={starting} error={error} onCall={onCall} />;
+  return <KtanePanelView characterId={characterId} name={name} session={session} starting={starting} error={error} onCall={onCall} modelNote={modelNoteDue(session, window.localStorage)} />;
 }
 
 export interface KtanePanelViewProps {
@@ -47,10 +65,11 @@ export interface KtanePanelViewProps {
   starting: boolean;
   error: string | null;
   onCall: boolean;
+  modelNote?: boolean;
 }
 
 /** The panel for one state (split from the store reads so it renders in a test). */
-export function KtanePanelView({ characterId, name, session, starting, error, onCall }: KtanePanelViewProps): React.ReactElement {
+export function KtanePanelView({ characterId, name, session, starting, error, onCall, modelNote }: KtanePanelViewProps): React.ReactElement {
   const t = useT();
 
   const begin = async (withCall: boolean): Promise<void> => {
@@ -112,6 +131,11 @@ export function KtanePanelView({ characterId, name, session, starting, error, on
         {t('Tell {name} what is on the bomb. Start with the serial number or the first module.', { name })}
       </p>
       {englishOnly}
+      {modelNote ? (
+        <p className={styles.note}>
+          {t('Your AI model answers without thinking it through first, so {name} may get the harder modules wrong. Models that think first do better.', { name })}
+        </p>
+      ) : null}
       <div className={styles.actions}>
         <Button kind="soft" size="sm" onClick={() => void useKtaneStore.getState().newBomb(characterId)}>
           {t('New bomb')}

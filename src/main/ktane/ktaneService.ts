@@ -9,8 +9,8 @@
  *   - the bomb_notes tool (ktaneToolFor), answered by applyKtaneNotes,
  *   - the sheet plus a one-line voice cue after the cache breakpoint
  *     (ktaneTurnNote),
- *   - adaptive thinking on Anthropic (ktaneLlmOptions), so the companion
- *     works the manual out silently instead of out loud on the call.
+ *   - thinking where the provider can (ktaneLlmOptions, ktaneModel.ts), so the
+ *     companion works the manual out silently instead of out loud on the call.
  * So the voice stack, memory, the credit wall and the persona are the call's
  * own; this file adds only the session, its analytics and its play row.
  *
@@ -30,13 +30,12 @@ import { loadAnalytics } from '../lazyAnalytics';
 import { applyBombNotes, emptySheet, nextBomb, type BombNotesInput, type KtaneSheet, type KtaneSessionTotals } from '../../shared/ktaneSheet';
 import { KTANE_ERR_SHARING, type KtaneEndReason, type KtaneStartSource, type KtaneState } from '../../shared/ktaneIpc';
 import { setKtaneLive } from './ktaneLive';
+import { ktaneCallShape, type KtaneCallShape } from './ktaneModel';
 import type { ChatMessage } from '../../shared/ipc';
 import type { LlmToolDef } from '../llm/types';
 import {
   BOMB_NOTES_RESULT,
   BOMB_NOTES_TOOL,
-  KTANE_MAX_TOKENS,
-  KTANE_THINKING,
   ktaneBystanderNote,
   ktaneStableBlock,
   ktaneTurnTail,
@@ -56,12 +55,16 @@ export interface KtaneDeps {
   pushChatMessage: (characterId: string, message: ChatMessage) => void;
   /** 261227: the player's screen is shared (Backseat). A bomb session does not start then. */
   isSharing?: () => boolean;
+  /** 261227: the AI model the turns run on, for the panel's one-time notice. */
+  activeModel?: () => Promise<{ kind: string; model: string }>;
 }
 
 interface Session {
   characterId: string;
   /** Her name, as the other companions on a call know her. */
   name: string;
+  /** Whether her model works things out before it speaks (ktaneModel.ts). */
+  modelThinks: boolean;
   startedAt: number;
   lastActivityAt: number;
   sheet: KtaneSheet;
@@ -95,6 +98,7 @@ function stateOf(s: Session, active = true): KtaneState {
     startedAt: s.startedAt,
     sheet: { ...s.sheet, solved: [...s.sheet.solved], indicators: s.sheet.indicators ? [...s.sheet.indicators] : null },
     totals: { ...s.totals },
+    modelThinks: s.modelThinks,
   };
 }
 
@@ -164,16 +168,18 @@ export function ktaneToolFor(characterId: string): LlmToolDef | null {
 }
 
 /**
- * Options for the player's turn while a session is on: adaptive thinking and
- * room for it, on Anthropic only (other providers keep their usual call).
- * null = no session, or a provider without thinking.
+ * How the player's turn is sent while a session is on (ktaneModel.ts). null =
+ * no session. Also keeps the panel honest when the player switches models.
  */
-export function ktaneLlmOptions(
-  characterId: string,
-  llmKind: string,
-): { maxTokens: number; anthropicExtra: Record<string, unknown> } | null {
-  if (!sessions.has(characterId) || llmKind !== 'anthropic') return null;
-  return { maxTokens: KTANE_MAX_TOKENS, anthropicExtra: { ...KTANE_THINKING } };
+export function ktaneLlmOptions(characterId: string, llm: { kind: string; model: string }): KtaneCallShape | null {
+  const s = sessions.get(characterId);
+  if (!s) return null;
+  const shape = ktaneCallShape(llm);
+  if (s.modelThinks !== shape.thinks) {
+    s.modelThinks = shape.thinks;
+    push(s);
+  }
+  return shape;
 }
 
 function noteBombStarted(s: Session): void {
@@ -266,6 +272,10 @@ export async function startKtaneSession(characterId: string, source: KtaneStartS
   const character = await getCharacter(characterId);
   if (!character) throw new Error('Character not found');
   if (!guard.stillValid()) throw accountSwitchingError();
+  // Best effort: a turn corrects it (ktaneLlmOptions).
+  const model = await deps?.activeModel?.().catch(() => null);
+  if (!guard.stillValid()) throw accountSwitchingError();
+  if (sessions.has(characterId)) return stateOf(sessions.get(characterId)!);
   if (deps?.isSharing?.()) throw new Error(KTANE_ERR_SHARING);
   const now = Date.now();
   // 261227: one player, one bomb, one expert.
@@ -273,6 +283,7 @@ export async function startKtaneSession(characterId: string, source: KtaneStartS
   const s: Session = {
     characterId,
     name: character.name,
+    modelThinks: model ? ktaneCallShape(model).thinks : true,
     startedAt: now,
     lastActivityAt: now,
     sheet: emptySheet(1),

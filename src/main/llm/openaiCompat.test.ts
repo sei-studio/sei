@@ -50,6 +50,9 @@ describe('buildRequestBody', () => {
   });
 
   it('does not spread the deepseek body for other providers', () => {
+    // 261227: a caller that needs the model to work something out asks for it.
+    expect(buildRequestBody('openai', 'gpt-5-mini', { ...p, maxTokens: 800, reason: true }, false)).toMatchObject({ reasoning_effort: 'low', max_completion_tokens: 800 + 4096 });
+    expect(buildRequestBody('openai', 'gpt-4o', { ...p, reason: true }, false).reasoning_effort).toBeUndefined();
     const body = buildRequestBody('openai', 'gpt-5-mini', p, false);
     expect(body.thinking).toBeUndefined();
   });

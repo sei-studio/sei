@@ -1772,6 +1772,7 @@ async function bootstrap(): Promise<void> {
       },
       pushChatMessage,
       isSharing: () => screenShared(),
+      activeModel: async () => (await import('./llm')).activeLlmModel(),
     });
   }
 

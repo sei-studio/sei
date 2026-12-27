@@ -12,6 +12,7 @@ export const ZH_KTANE_261115: Record<string, string> = {
   "Bomb {n}, exploded": "第 {n} 颗炸弹，已爆炸",
   "Tell {name} what is on the bomb. Start with the serial number or the first module.": "告诉 {name} 炸弹上有什么。先说序列号或第一个模块。",
   "New bomb": "新炸弹",
+  "Your AI model answers without thinking it through first, so {name} may get the harder modules wrong. Models that think first do better.": "你的 AI 模型不会先思考再回答，所以遇到较难的模块时，{name} 可能会说错。会先思考的模型表现更好。",
   "End the bomb session to share your screen": "先结束拆弹，再共享屏幕",
   "Stop sharing your screen first. The expert is not supposed to see the bomb.": "先停止共享屏幕。专家不该看到炸弹。",
   "not asked yet": "还没问",

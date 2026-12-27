@@ -64,7 +64,7 @@ export function buildRequestBody(
   // Their stop sequences are applied on our side instead (call()).
   // 261222 (T776): so are xAI's: Grok's reasoning models 400 on `stop`
   // (providerRejectsStop in openaiReasoning.js).
-  const tok = openaiTokenFields(kind, model, p.maxTokens);
+  const tok = openaiTokenFields(kind, model, p.maxTokens, { reason: p.reason === true });
   const body: Record<string, unknown> = {
     model,
     ...tok.fields,

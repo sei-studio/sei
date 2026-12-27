@@ -27,6 +27,8 @@ export interface KtaneState {
   startedAt: number;
   sheet: KtaneSheet;
   totals: KtaneSessionTotals;
+  /** 261227: false = the player's own AI model answers without working things out first. */
+  modelThinks: boolean;
 }
 
 /** ktaneStart rejects with this while a screen share runs (261227). */

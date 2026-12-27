@@ -332,6 +332,19 @@ export async function activeLlmModelLabel(): Promise<string | null> {
 }
 
 /**
+ * 261227: provider kind and model of the ACTIVE backend, without building it
+ * (no key needed). `model` is '' for the ChatGPT plan's own default. Throws
+ * only if the config cannot be read.
+ */
+export async function activeLlmModel(): Promise<{ kind: string; model: string }> {
+  if ((await getAiBackendKind()) === 'cloud-proxy') return { kind: 'anthropic', model: COMPANION_MODEL };
+  const cfg = await loadConfig();
+  const kind = (cfg.provider ?? 'anthropic') as ProviderKind;
+  if (kind === 'anthropic') return { kind, model: COMPANION_MODEL };
+  return { kind, model: kind === 'chatgpt' ? (providerConfigEntry(cfg, kind).model ?? '') : resolveLocalModel(cfg, kind) };
+}
+
+/**
  * The deadline a caller should put on its OWN abort timer for one `provider`
  * request (261011). Providers apply a floor to `timeoutMs` (Ollama 120s for a
  * cold local load + full prompt eval, DeepSeek's first-token floor), but a

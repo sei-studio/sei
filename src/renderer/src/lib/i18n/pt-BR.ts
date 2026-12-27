@@ -2712,6 +2712,7 @@ export const PT_BR: Record<string, string> = {
   "Bomb {n}, exploded": "Bomba {n}, explodiu",
   "Tell {name} what is on the bomb. Start with the serial number or the first module.": "Conte para {name} o que tem na bomba. Comece pelo número de série ou pelo primeiro módulo.",
   "New bomb": "Nova bomba",
+  "Your AI model answers without thinking it through first, so {name} may get the harder modules wrong. Models that think first do better.": "Seu modelo de IA responde sem pensar antes, então {name} pode errar nos módulos mais difíceis. Modelos que pensam primeiro se saem melhor.",
   "End the bomb session to share your screen": "Encerre a sessão da bomba para compartilhar sua tela",
   "Stop sharing your screen first. The expert is not supposed to see the bomb.": "Pare de compartilhar a tela primeiro. O especialista não deve ver a bomba.",
   "not asked yet": "ainda não perguntado",

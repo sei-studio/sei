@@ -60,6 +60,7 @@ import { KTANE_ERR_SHARING, type KtaneState } from '../../shared/ktaneIpc';
 import { isAnyKtaneLive } from './ktaneLive';
 import { ACCOUNT_SWITCHING, _resetScopeBarrierForTests, beginScopeSwitch, pendingScopedWrites } from '../profile/scopeBarrier';
 
+const CLAUDE = { kind: 'anthropic', model: 'claude-haiku-5-5' };
 const flush = () => new Promise((r) => setTimeout(r, 15));
 const events = (name: string) => h.captures.filter(([e]) => e === name).map(([, p]) => p ?? {});
 let pushed: KtaneState[] = [];
@@ -101,11 +102,11 @@ describe('ktane session', () => {
     expect(ktaneStableFor('sui')).toBeUndefined();
     expect(ktaneTurnNote('sui')).toBe('');
     expect(ktaneToolFor('sui')).toBeNull();
-    expect(ktaneLlmOptions('sui', 'anthropic')).toBeNull();
+    expect(ktaneLlmOptions('sui', CLAUDE)).toBeNull();
     expect(applyKtaneNotes('sui', { serial: 'AB1CD2' })).toMatch(/no bomb session/);
   });
 
-  it('a session adds the manual, the tool, the note, and thinking on Anthropic only', async () => {
+  it('a session adds the manual, the tool, the note, and thinking', async () => {
     await startKtaneSession('sui', 'panel', { onCall: true });
     expect(ktaneStableFor('sui')).toContain('# BOMB DEFUSAL SESSION');
     expect(ktaneStableFor('sui')).toContain('# BOMB DEFUSAL MANUAL');
@@ -117,12 +118,27 @@ describe('ktane session', () => {
     const stable = ktaneStableFor('sui')!;
     expect(stable.indexOf('# BOMB DEFUSAL SESSION')).toBeGreaterThan(stable.indexOf('# BOMB DEFUSAL MANUAL'));
     expect(`${KTANE_CONTRACT}\n${KTANE_TURN_CUE}`).not.toMatch(/[\u2013\u2014]/);
-    expect(ktaneLlmOptions('sui', 'anthropic')).toEqual({ maxTokens: 3000, anthropicExtra: { thinking: { type: 'adaptive' } } });
-    expect(ktaneLlmOptions('sui', 'openai')).toBeNull();
+    expect(ktaneLlmOptions('sui', CLAUDE)).toMatchObject({ maxTokens: 3000, anthropicExtra: { thinking: { type: 'adaptive' } } });
+    expect(ktaneLlmOptions('lyra', CLAUDE)).toBeNull();
     expect(ktaneToolFor('lyra')).toBeNull();
     await flush();
     expect(events('ktane_session_started')).toEqual([{ character_id: 'sui', source: 'panel', on_call: true }]);
     expect(pushed.at(-1)?.active).toBe(true);
+  });
+
+  it('tells the panel when the model answers without thinking, and follows a model switch (261227)', async () => {
+    initKtaneService({ pushState: (s) => pushed.push(s), pushChatMessage: () => {}, activeModel: async () => ({ kind: 'ollama', model: 'llama3.1' }) });
+    expect((await startKtaneSession('sui', 'panel')).modelThinks).toBe(false);
+    pushed.length = 0;
+    ktaneLlmOptions('sui', { kind: 'ollama', model: 'llama3.1' });
+    expect(pushed).toHaveLength(0);
+    ktaneLlmOptions('sui', CLAUDE);
+    expect(pushed.at(-1)?.modelThinks).toBe(true);
+  });
+
+  it('starts even when the model cannot be read', async () => {
+    initKtaneService({ pushState: () => {}, pushChatMessage: () => {}, activeModel: async () => { throw new Error('no config'); } });
+    expect((await startKtaneSession('sui', 'panel')).modelThinks).toBe(true);
   });
 
   it('does not start while the screen is shared, and says it is on while it runs (261227)', async () => {

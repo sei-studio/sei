@@ -167,6 +167,39 @@ describe('a group call with a bomb on (261227)', () => {
   });
 });
 
+describe('a turn that thought and said nothing (261227)', () => {
+  const EMPTY = { stop_reason: 'max_tokens', content: [{ type: 'thinking', thinking: 'the maze...', signature: 's' }] };
+
+  it('is asked once more without thinking, typed and on a call', async () => {
+    await startKtaneSession(CHAR, 'panel');
+    createSpy.mockResolvedValueOnce(EMPTY).mockResolvedValueOnce({ content: [{ type: 'text', text: 'go up, then right' }] });
+    const r = await sendChatMessage({ characterId: CHAR, text: 'circle at 1 2' }, deps());
+    expect(r.replies.map((m) => m.text).join(' ')).toContain('go up, then right');
+    expect(req(0).thinking).toEqual({ type: 'adaptive' });
+    expect(req(1).thinking).toBeUndefined();
+    expect(JSON.stringify(req(1).messages)).not.toContain('the maze...');
+    streamSpy.mockReturnValueOnce({ ...streamed(''), finalMessage: async () => EMPTY }).mockReturnValueOnce(streamed('Go up, then right.'));
+    expect(await spoken()).toEqual(['Go up, then right.']);
+  });
+
+  it('only once, and a chosen silence is left alone', async () => {
+    await startKtaneSession(CHAR, 'panel');
+    streamSpy.mockImplementation(() => ({ ...streamed(''), finalMessage: async () => EMPTY }));
+    expect(await spoken()).toEqual([]);
+    expect(streamSpy).toHaveBeenCalledTimes(2);
+    streamSpy.mockReset();
+    streamSpy.mockImplementation(() => streamed('(silence)'));
+    expect(await spoken()).toEqual([]);
+    expect(streamSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('a normal turn that comes back empty is not asked again', async () => {
+    streamSpy.mockImplementation(() => ({ ...streamed(''), finalMessage: async () => EMPTY }));
+    await spoken();
+    expect(streamSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('KTANE expert mode on her turns', () => {
   it('nothing changes without a session', async () => {
     createSpy.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] });

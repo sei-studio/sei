@@ -99,6 +99,13 @@ export interface LlmCallParams {
    * site sends exactly the request it sent before. Other providers ignore it.
    */
   anthropicExtra?: Record<string, unknown>;
+  /**
+   * 261227: this turn has something to work out before it answers (a KTANE
+   * bomb turn). Honored ONLY for OpenAI's own reasoning models, which then run
+   * at `low` instead of `minimal` effort with the matching headroom. Unset, a
+   * request is what it was.
+   */
+  reason?: boolean;
 }
 
 export interface LlmResult {

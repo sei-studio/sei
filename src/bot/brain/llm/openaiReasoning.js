@@ -89,11 +89,15 @@ export function providerRejectsStop(kind) {
  * reasoning model, or any xAI model: providerRejectsStop).
  * @param {string | null | undefined} kind
  * @param {string} model
+ * `opts.reason`: the caller needs the model to work something out first (a
+ * KTANE bomb turn), so a model that would run at `minimal` runs at `low`.
  * @param {number | undefined} maxTokens
+ * @param {{ reason?: boolean }} [opts]
  * @returns {{ fields: Record<string, unknown>, allowsStop: boolean, reasoning: boolean }}
  */
-export function openaiTokenFields(kind, model, maxTokens) {
-  const effort = openaiReasoningEffort(kind, model)
+export function openaiTokenFields(kind, model, maxTokens, opts) {
+  const base = openaiReasoningEffort(kind, model)
+  const effort = base && opts?.reason ? 'low' : base
   if (!effort) return { fields: { max_tokens: maxTokens }, allowsStop: !providerRejectsStop(kind), reasoning: false }
   const visible = typeof maxTokens === 'number' && maxTokens > 0 ? maxTokens : 1024
   return {
