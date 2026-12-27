@@ -55,6 +55,10 @@ export interface MicEchoInfo {
   /** Wall-clock bounds of the mic utterance's audio. */
   t0: number;
   t1: number;
+  /** 261227: when the voice itself opened. t0 is earlier (it takes in the
+   *  pre-roll and a margin), so it cannot say whether she was still talking
+   *  when the player started. Absent for a barge's own pass: she was. */
+  onset?: number;
   /** The mic's own loudness contour over [t0, t1]. */
   envelope: EnvSample[];
   /** 'barge' = the ~400ms stage-two fragment; 'utterance' = a finished line.

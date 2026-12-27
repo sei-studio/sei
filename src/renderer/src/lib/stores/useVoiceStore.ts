@@ -281,11 +281,14 @@ interface AudibleLine {
   t0: number;
   /** 0 while still audible. */
   t1: number;
+  /** When this clip itself gave up the playhead, 0 until then. Earlier than
+   *  t1 inside a reply: t1 waits for the whole run of clips to stop. */
+  endedAt: number;
 }
 const audibleLines: AudibleLine[] = [];
 
 function noteAudibleLine(text: string): void {
-  audibleLines.push({ text, t0: Date.now(), t1: 0 });
+  audibleLines.push({ text, t0: Date.now(), t1: 0, endedAt: 0 });
   while (audibleLines.length > 24) audibleLines.shift();
 }
 
@@ -293,6 +296,17 @@ function closeAudibleLines(): void {
   const now = Date.now();
   for (const l of audibleLines) if (!l.t1) l.t1 = now;
 }
+
+/** The playhead moved (to the next clip, or to nothing): whatever was audible
+ *  has finished. */
+function endAudibleLines(): void {
+  const now = Date.now();
+  for (const l of audibleLines) if (!l.endedAt) l.endedAt = now;
+}
+
+/** Her last sound reaches the mic a little after the clip ends (output
+ *  buffer, the room). */
+const ECHO_TAIL_MS = 100;
 
 async function micEchoCheck(info: MicEchoInfo): Promise<boolean> {
   const { text, t0, t1, envelope, purpose } = info;
@@ -305,7 +319,18 @@ async function micEchoCheck(info: MicEchoInfo): Promise<boolean> {
 
   // 1. Her own voice. Generous slack on the windows: the mic hears her a
   // beat late, and Whisper's segment bounds are approximate.
-  const lines = audibleLines.filter((l) => l.t0 <= t1 + 500 && (!l.t1 || l.t1 >= t0 - 1_500));
+  // 261227: a bomb is all "is it this or that?", and the answer is her own
+  // words back ("the hollow star"). There, someone who starts talking after a
+  // line has finished playing is the player, whatever the words are; only
+  // speech that began while she was audible is compared with it.
+  const { onset } = info;
+  const answered =
+    onset !== undefined && isBombOn(useVoiceStore.getState().participants)
+      ? (l: AudibleLine): boolean => l.endedAt > 0 && onset >= l.endedAt + ECHO_TAIL_MS
+      : (): boolean => false;
+  const lines = audibleLines.filter(
+    (l) => l.t0 <= t1 + 500 && (!l.t1 || l.t1 >= t0 - 1_500) && !answered(l),
+  );
   for (const l of lines) {
     if (micTokens >= minTokens && textOverlap(text, l.text) >= SELF_ECHO_OVERLAP) {
       console.log(`[sei/voice] echo-gate: own voice off the speakers — "${text.slice(0, 60)}"`);
@@ -2423,6 +2448,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           // grace window inside the hold is armed separately, below.
           dictation?.setHold(speaking);
           // Echo gate: playback stopped, so every open audible window closes.
+          endAudibleLines();
           if (!speaking) closeAudibleLines();
           if (!speaking) maybeFinishRemoteEnd();
         },

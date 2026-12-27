@@ -8,24 +8,37 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { emptySheet } from '@shared/ktaneSheet';
 import type { KtaneState } from '@shared/ktaneIpc';
+import type { MicEchoInfo } from '../voice/echoGate';
 
-type DictationOpts = { onMicReady?: () => void; onUtterance: (t: string) => void; shortAnswers?: () => boolean };
-const h = vi.hoisted(() => ({ dictation: null as unknown }));
+type DictationOpts = {
+  onMicReady?: () => void;
+  onUtterance: (t: string) => void;
+  shortAnswers?: () => boolean;
+  echoCheck?: (info: MicEchoInfo) => boolean | Promise<boolean>;
+};
+type QueueCallbacks = {
+  playhead: (speaking: boolean, characterId: string | null, text?: string) => void;
+  audible: (characterId: string, text?: string) => void;
+};
+const h = vi.hoisted(() => ({ dictation: null as unknown, queue: null as unknown }));
 
 function anything(): unknown {
   const fn = (): unknown => anything();
   return new Proxy(fn, { get: (_t, k) => (k === 'then' ? undefined : anything()), apply: () => anything() });
 }
 vi.mock('../voice/audioQueue', () => ({
-  createAudioQueue: () => ({
-    enqueue: () => {},
-    enqueueStream: () => ({ push: () => {}, end: () => {}, fail: () => {} }),
-    speaking: () => false,
-    clear: () => {},
-    duck: () => {},
-    setOutputMuted: () => {},
-    stop: () => {},
-  }),
+  createAudioQueue: (playhead: QueueCallbacks['playhead'], audible: QueueCallbacks['audible']) => {
+    h.queue = { playhead, audible };
+    return {
+      enqueue: () => {},
+      enqueueStream: () => ({ push: () => {}, end: () => {}, fail: () => {} }),
+      speaking: () => false,
+      clear: () => {},
+      duck: () => {},
+      setOutputMuted: () => {},
+      stop: () => {},
+    };
+  },
 }));
 vi.mock('../voice/callTones', () => ({
   startRingtone: () => () => {},
@@ -125,6 +138,61 @@ describe('a call while a bomb session is on', () => {
     dictation.onUtterance('you');
     await vi.advanceTimersByTimeAsync(50);
     expect(chatSend).not.toHaveBeenCalled();
+  }, 60_000);
+});
+
+describe('answers made of her own words (261227)', () => {
+  const ASKS = 'Is it the filled star, the hollow star, or the question mark?';
+
+  /** She says `lines` back to back, three seconds each, and the player starts
+   *  `gapMs` after the last one has finished (negative: over it). */
+  async function answer(bomb: boolean, lines: string[], text: string, gapMs: number): Promise<boolean> {
+    const { useVoiceStore, useKtaneStore, dictation } = await liveCall();
+    useKtaneStore.setState({ sessions: bomb ? { x: session('x') } : {} });
+    const queue = h.queue as QueueCallbacks;
+    for (const line of lines) {
+      queue.playhead(true, 'x', line);
+      await vi.advanceTimersByTimeAsync(200);
+      queue.audible('x', line);
+      await vi.advanceTimersByTimeAsync(3_000);
+    }
+    const end = Date.now();
+    queue.playhead(false, null);
+    await vi.advanceTimersByTimeAsync(1_500);
+    const onset = end + gapMs;
+    // The window dictation.ts reports: 150 ms of margin and two pre-roll frames early.
+    const echo = await dictation.echoCheck!({
+      text,
+      onset,
+      t0: onset - 406,
+      t1: onset + 1_200,
+      envelope: [],
+      purpose: 'utterance',
+    });
+    useVoiceStore.getState().endCall();
+    return echo;
+  }
+
+  it('a quick answer after she has finished is the player', async () => {
+    expect(await answer(true, [ASKS], 'the hollow star', 250)).toBe(false);
+    expect(await answer(true, ['Do you cut the red one or the blue one?'], "it's the blue one", 250)).toBe(false);
+    expect(await answer(true, ['So, red then blue then red?'], 'red then blue', 400)).toBe(false);
+  }, 60_000);
+
+  it('her voice is still dropped while she is audible, and in the tail of it', async () => {
+    expect(await answer(true, [ASKS], 'the hollow star', -1_200)).toBe(true);
+    expect(await answer(true, [ASKS], 'or the question mark', 40)).toBe(true);
+  }, 60_000);
+
+  it('the earlier sentence of a reply counts as finished once the next one takes over', async () => {
+    // Spoken over the second sentence, in the words of the first.
+    expect(await answer(true, [ASKS, 'Take your time.'], 'the hollow star', -1_000)).toBe(false);
+    expect(await answer(true, [ASKS, 'Take your time, look close.'], 'take your time', -1_000)).toBe(true);
+  }, 60_000);
+
+  it('without a bomb nothing changes', async () => {
+    expect(await answer(false, [ASKS], 'the hollow star', 250)).toBe(true);
+    expect(await answer(false, [ASKS, 'Take your time.'], 'the hollow star', -1_000)).toBe(true);
   }, 60_000);
 });
 

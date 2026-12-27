@@ -15,6 +15,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDictation } from './dictation';
+import type { MicEchoInfo } from './echoGate';
 
 const FRAME = 2048;
 const FRAME_MS = (FRAME / 16_000) * 1000; // 128
@@ -80,12 +81,13 @@ function vowel(n: number, offset: number): Float32Array {
 
 type Pass = { samples: number; resolve: (text: string) => void };
 
-async function rig() {
+async function rig(echoCheck?: (info: MicEchoInfo) => boolean) {
   const passes: Pass[] = [];
   const turns: string[] = [];
   const continuations: string[] = [];
   const dictation = await createDictation({
     localModel: 'none',
+    echoCheck,
     cloudTranscribe: (audio) =>
       new Promise<string>((resolve) => {
         passes.push({ samples: audio.length, resolve });
@@ -201,5 +203,39 @@ describe('slow-speaker continuation (261202)', () => {
     }
     expect(r.continuations).toEqual([]);
     r.dictation.stop();
+  });
+
+  it('tells the echo gate when the voice opened, not the pre-roll (261227)', async () => {
+    const T0 = 1_800_000_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => T0 + clock);
+    const seen: MicEchoInfo[] = [];
+    const r = await rig((info) => {
+      seen.push(info);
+      return false;
+    });
+    r.pause(1_000);
+    const spoke = T0 + clock;
+    r.speak(1_000);
+    r.pause(900);
+    r.passes[0].resolve('the hollow star');
+    await settle();
+    r.pause(2_000);
+    await settle();
+    expect(seen).toHaveLength(1);
+    expect(seen[0].onset).toBe(spoke);
+    expect(seen[0].t0).toBeLessThan(spoke - 300);
+
+    // Going on after a pause: the voice opened with the first half.
+    const again = T0 + clock;
+    r.speak(1_000);
+    r.pause(900);
+    r.speak(1_000);
+    r.pause(900);
+    r.passes[r.passes.length - 1].resolve('the hollow star, no, the filled one');
+    await settle();
+    r.pause(2_000);
+    await settle();
+    expect(r.continuations).toContain('merged');
+    expect(seen[seen.length - 1].onset).toBe(again);
   });
 });
