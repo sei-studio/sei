@@ -753,6 +753,12 @@ export async function createDictation(opts: {
    * drives the "you're talking" ring on the caller's own avatar (same lit ring
    * the companions get while speaking). Edge-emitted, so it only fires on change. */
   onSpeechActive?: (active: boolean) => void;
+  /** 261228 (T843): the player stopped talking at `speechEnd` (wall clock).
+   *  `closed` false = EAGER_SILENCE_MS into a pause they may talk on after,
+   *  once per silence run and never while a barge is unconfirmed; true = the
+   *  utterance ended and is worth transcribing. A share starts reading its own
+   *  sound here, beside their words (backseat sttStream.ts flushAhead). */
+  onSpeechPause?: (speechEnd: number, closed: boolean) => void;
   /** 260709: conversation language (UserConfig.chat_language). 'en'/absent
    * keeps the English-only whisper-tiny.en; any other code loads the
    * multilingual model with that decode language pinned (whisperWorker.ts). */
@@ -1477,6 +1483,7 @@ export async function createDictation(opts: {
       }
       return;
     }
+    opts.onSpeechPause?.(timing.speechEnd, true);
     // A barge whose confirming pass is out and has seen everything but this
     // silence run: its answer is this utterance's transcript.
     const silenceRun = Math.ceil(END_SILENCE_MS / ((FRAME_SIZE / SAMPLE_RATE) * 1000)) + 1;
@@ -1995,6 +2002,7 @@ export async function createDictation(opts: {
           }
         });
         eager = e;
+        opts.onSpeechPause?.(Math.round(Date.now() - silenceMs), false);
       }
     } else {
       silenceMs = 0;

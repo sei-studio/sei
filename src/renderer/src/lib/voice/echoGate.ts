@@ -437,7 +437,10 @@ export const SHARE_VOICE_DB = -50;
  * Audible share audio that has NOT been transcribed through the end of the
  * utterance (`judgedThrough` < uttT1: no model, a timed-out flush, a wedged
  * worker) cannot be ruled out, so it counts as speech too (true): the caller
- * re-asks rather than trusting a yes it could not check. Null only when there
+ * re-asks rather than trusting a yes it could not check. `speechEnd` (261228):
+ * where their voice stopped, before the silence that closed the utterance;
+ * share audio judged that far is enough, since the word was said by then.
+ * Null only when there
  * is no share audio at all in the window. `probe` is the capture handle's
  * echoProbe-shaped read of [t0 - lead, t1].
  */
@@ -445,12 +448,13 @@ export function shareVoiceDuring(
   probe: { envelope: EnvSample[]; transcript: string; judgedThrough: number },
   uttT0: number,
   uttT1: number,
+  speechEnd: number = uttT1,
 ): boolean | null {
   const from = uttT0 - SHARE_VOICE_LEAD_MS;
   const inWindow = probe.envelope.filter((s) => s.t >= from && s.t <= uttT1);
   if (!inWindow.length) return null;
   const audible = inWindow.some((s) => s.db >= SHARE_VOICE_DB);
-  if (audible && probe.judgedThrough < uttT1) return true;
+  if (audible && probe.judgedThrough < Math.min(speechEnd, uttT1)) return true;
   const words = probe.transcript
     .replace(/\[[^\]]*\]|\([^)]*\)|[♪♫]/g, ' ')
     .trim();

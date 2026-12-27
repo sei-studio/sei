@@ -56,6 +56,8 @@
  *     reaching main and the first line's push) + count `llm_calls`, and
  *     `screen_stt_flush` (SCREEN_STT_FLUSHES) + `screen_stt_flush_ms`
  *     (DURATION) for the screen-audio flush before the tick is sent.
+ *     261228 (T843): `screen_stt_lead_ms` (DURATION), how long before the
+ *     tick that flush had started (absent = not before it).
  *   - minecraft, and chat on the in_game path (261126, O5): BOT_PHASE_KEYS +
  *     `busy_at_line`, timed in the bot from the player line (see below).
  *   - chat, app path only (261125, O5): CHAT_PHASE_KEYS, ms from the
@@ -149,6 +151,8 @@ export const VOICE_PHASE_KEYS = [
   'seen_note_ms',
   'llm_model_ms',
   'screen_stt_flush_ms',
+  // 261228 (T843)
+  'screen_stt_lead_ms',
 ] as const;
 export type VoicePhaseKey = (typeof VOICE_PHASE_KEYS)[number];
 export type VoicePhases = Partial<Record<VoicePhaseKey, number>>;
@@ -514,6 +518,7 @@ const RendererSampleSchema = z.object({
   seen_note_ms: PhaseSchema,
   llm_model_ms: PhaseSchema,
   screen_stt_flush_ms: PhaseSchema,
+  screen_stt_lead_ms: PhaseSchema,
   llm_calls: CountSchema,
   line_from: z.enum(VOICE_LINE_FROM).optional().catch(undefined),
   turn_in_flight: z.enum(VOICE_TURN_IN_FLIGHT).optional().catch(undefined),

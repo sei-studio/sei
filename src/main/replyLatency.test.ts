@@ -277,6 +277,7 @@ describe('sanitizeRendererReplyLatency', () => {
       tts_first_chunk_ms: 1772,
       llm_model_ms: 1092,
       screen_stt_flush_ms: 401,
+      screen_stt_lead_ms: 1100,
       llm_calls: 1,
       line_from: 'backseat',
       turn_in_flight: 'screen',

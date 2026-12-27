@@ -608,7 +608,10 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   `timeout`) and `screen_stt_flush_ms` (DURATION): the screen-audio
   transcript flush that runs beside the composite and holds the tick
   (USER_STT_FLUSH_WAIT_MS, 400 ms); `tick_sent_ms - frames_ms` > 0 is that
-  flush outlasting the composite. Offline:
+  flush outlasting the composite. `screen_stt_lead_ms` (261228, T843;
+  DURATION): how long before the tick the pass covering the player's speech
+  had started, absent when none had; `timeout` with a flush of ~0 ms means
+  that pass had used up its wait, so the tick left without it. Offline:
   `SEI_LATENCY_HARNESS=1 npx vitest run src/main/backseat/backseatLatency.harness.test.ts --reporter=verbose`
   (the real turn and reply clock against a streaming stub model; prints
   main's share and a sample event).

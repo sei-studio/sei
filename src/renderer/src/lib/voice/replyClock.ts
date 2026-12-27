@@ -100,6 +100,12 @@
  *     screen_stt_flush_ms (a DURATION): the screen-audio transcript flush
  *     that runs beside the composite before the tick is sent
  *     (USER_STT_FLUSH_WAIT_MS bounds it).
+ *
+ * 261228 (T843): the flush now starts when the player stops talking.
+ *   - screen_stt_lead_ms (backseat, a DURATION): how long before the tick was
+ *     built the pass covering their speech had started; absent when none had.
+ *     screen_stt_flush 'timeout' with screen_stt_flush_ms near 0 = that pass
+ *     had used up its wait already, so the tick left without it at once.
  */
 import { speechPhasesOf, type SpeechCounts, type SpeechPhases, type SpeechTiming, type SttProvider } from './sttTiming';
 import type { SpokenReplyPath, SpokenTurnInFlight, SttUploadFormat } from '../../../../shared/ipc';
@@ -132,6 +138,8 @@ export interface VoiceReplyPhases {
   seen_note_ms?: number;
   llm_model_ms?: number;
   screen_stt_flush_ms?: number;
+  /** 261228 (T843), see the header. */
+  screen_stt_lead_ms?: number;
 }
 
 /** 261215 (T696): request size and usage for the turn's first line (see the header). */
@@ -223,7 +231,7 @@ export interface VoiceReplyClock {
   /** 261215 (T696): turn `seq` reached a renderer-side point (first stamp kept). */
   stage(seq: number, key: VoiceRendererStage): void;
   /** 261225 (T796): how turn `seq`'s screen-audio flush ended (first report kept). */
-  screenFlush(seq: number, how: ScreenSttFlush, ms: number): void;
+  screenFlush(seq: number, how: ScreenSttFlush, ms: number, leadMs?: number): void;
   /** A companion clip produced its first audible sample. */
   audible(): void;
   /** Every off-game send for turn `seq` returned. */
@@ -403,11 +411,13 @@ export function createVoiceReplyClock(deps: VoiceReplyClockDeps): VoiceReplyCloc
       if (!p || p.seq !== seq || p.phases[key] !== undefined) return;
       p.phases[key] = Math.max(0, Math.round(deps.now() - p.t0));
     },
-    screenFlush(seq, how, ms) {
+    screenFlush(seq, how, ms, leadMs) {
       const p = pending;
       if (!p || p.seq !== seq || p.screenFlush !== undefined) return;
       p.screenFlush = how;
       if (Number.isFinite(ms) && ms >= 0) p.phases.screen_stt_flush_ms = Math.round(ms);
+      const lead = offset(leadMs, 0);
+      if (lead !== undefined) p.phases.screen_stt_lead_ms = lead;
     },
     audible() {
       resolve('replied');

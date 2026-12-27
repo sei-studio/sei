@@ -275,7 +275,7 @@ describe('voice reply clock', () => {
       c.stage(4, 'frames_ms');
       advance(348);
       c.stage(4, 'tick_sent_ms');
-      c.screenFlush(4, 'timeout', 401);
+      c.screenFlush(4, 'timeout', 401, 1_100);
       c.screenFlush(4, 'settled', 5); // first report kept
       c.screenFlush(3, 'skipped', 0); // another turn's report is ignored
       advance(1112);
@@ -305,6 +305,7 @@ describe('voice reply clock', () => {
           frames_ms: 60,
           tick_sent_ms: 408,
           screen_stt_flush_ms: 401,
+          screen_stt_lead_ms: 1100,
           tick_received_ms: 411,
           llm_request_ms: 426,
           llm_first_token_ms: 1146,

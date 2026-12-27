@@ -966,6 +966,22 @@ The design and its measurements are committed at
   - The user tick skips the screen STT flush when the transcript already
     covers the utterance and caps it at 400 ms otherwise
     (`USER_STT_FLUSH_WAIT_MS`), in parallel with the composite.
+  - 261228 (T843): that flush starts when the player STOPS TALKING, not when
+    their words are ready. dictation.ts `onSpeechPause` (250 ms into a silence,
+    and again when the utterance closes) -> `CaptureHandle.playerPaused` ->
+    `sttStream.flushAhead`. It transcribes a COPY of the pending audio; the
+    rolling 3 s chunk goes on unchanged and replaces the copy's text when it
+    lands. The echo gate reads the same ring, so the copy is left out of its
+    first look until a flush asks for it or the chunk itself would have been
+    read (`readable`). `playerTranscript` decides the tick's wait
+    (`waitFor`): a pass that only runs because of the head start is counted
+    from its own start; the rolling chunk keeps the whole wait unless the last
+    pass was too slow to land in it. `echoFlush(through)` settles once the
+    sound up to the end of their speech is read. Off when the window's own
+    Whisper transcribes the player (`localModel` eager + whisper): the two
+    would share the CPU. `sttStream.ahead.test.ts` compares with and without
+    it over the chunk's phase and Whisper's speed: same first look, never
+    fewer words, never a longer wait.
   - `reply_latency` aborted turns carry `abort_cause` / `abort_stage`.
   - 261213c (QA3, 17 held-out games): mic bleed. With the mic opening
     every few seconds and no words (speakers, keyboard, squad chat) she
