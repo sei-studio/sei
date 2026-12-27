@@ -58,6 +58,7 @@ import {
   type GridPos,
 } from './fleetUtil';
 import { watchWebglContext } from '../tabletop/SceneGuard';
+import { TurnFailedRow } from '../tabletop/TurnFailedRow';
 import hud from '../tabletop/TabletopHud.module.css';
 import { useWindowWatched } from '../tabletop/useWindowWatched';
 
@@ -489,9 +490,7 @@ export function FleetBoard3D({
   const aiPlacing = waiting && !aiFailed;
   const turnLabel = !game
     ? ''
-    : aiFailed
-      ? t("{name} couldn't move", { name: companionName })
-      : waiting
+    : waiting
         ? t('{name} is placing ships…', { name: companionName })
         : placing
           ? fleetReady
@@ -546,27 +545,8 @@ export function FleetBoard3D({
     >
       {showTurn ? (
         <div className={hud.topCenter}>
-          {aiFailed ? (
-            <div className={hud.turnRow}>
-              <div className={hud.turnChip} role="status">
-                {turnLabel}
-              </div>
-              {onRetry ? (
-                <button
-                  type="button"
-                  className={`${hud.sceneBtn} ${hud.retryBtn}`}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onPointerUp={(e) => e.stopPropagation()}
-                  onKeyDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onRetry();
-                  }}
-                >
-                  {t('Try again')}
-                </button>
-              ) : null}
-            </div>
+          {aiFailed && game?.aiTurnFailed ? (
+            <TurnFailedRow failure={game.aiTurnFailed} companionName={companionName} onRetry={onRetry} />
           ) : (
             <div
               className={

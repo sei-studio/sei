@@ -22,6 +22,7 @@ import { useConnect4Store } from '../../lib/stores/useConnect4Store';
 import { useDataStore } from '../../lib/stores/useDataStore';
 import { requestGameLaunch } from '../../lib/gameLaunch';
 import { useT } from '../../lib/i18n';
+import { ERROR_COPY } from '../../lib/errors';
 import { Button } from '../Button';
 import { FlagIcon } from '../icons';
 import type { CONNECT4GameState, CONNECT4Result } from '@shared/connect4Ipc';
@@ -115,6 +116,8 @@ export function CONNECT4Panel({ characterId }: CONNECT4PanelProps): React.ReactE
       const msg = String((err as { message?: string })?.message ?? err);
       if (/not available in this build/.test(msg)) {
         setStartErr(t('Four in a Row is not available in this build yet.'));
+      } else if (/CLOUD_PERSONA_FLAGGED/.test(msg)) {
+        setStartErr(t(ERROR_COPY.CLOUD_PERSONA_FLAGGED));
       } else {
         setStartErr(t("The game couldn't start. Try again in a moment."));
       }

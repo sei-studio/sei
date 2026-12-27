@@ -131,7 +131,7 @@ const ES: Dict = {
   'Yellow': 'Amarillo',
   'Column {c}': 'Columna {c}',
   'Column {c} is full': 'La columna {c} está llena',
-  'Hide your fleet, then take turns firing.': 'Esconde tu flota y luego disparad por turnos.',
+  'Hide your fleet, then take turns firing.': 'Esconde tu flota y luego disparen por turnos.',
   'Drag ships onto your waters. Click one to turn it.': 'Arrastra los barcos a tus aguas. Haz clic en uno para girarlo.',
   'Fleet setup. Keys 1 to 5 pick a ship, arrows move it, R rotates, Enter places it.': 'Despliegue de la flota. Las teclas 1 a 5 eligen un barco, las flechas lo mueven, R lo gira, Enter lo coloca.',
   'Fleet Battle board. Arrow keys aim at the enemy waters, Enter fires.': 'Tablero de Batalla de flotas. Las flechas apuntan a las aguas enemigas, Enter dispara.',

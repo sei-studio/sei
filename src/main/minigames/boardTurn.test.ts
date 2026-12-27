@@ -93,6 +93,17 @@ describe('runWithAttempts', () => {
     expect(out).toMatchObject({ kind: 'failed', failure: { reason: 'provider_error', attempts: 1 }, errorClass: 'model_not_found' });
   });
 
+  it("a spent own key stops at once and says whose key it was (T727, T823)", async () => {
+    const h = harness(async () => {
+      throw Object.assign(new Error('BYOK_QUOTA[gemini]: 429 quota exceeded'), { status: 429, code: 'BYOK_QUOTA' });
+    });
+    const out = await h.run();
+    expect(out).toMatchObject({
+      kind: 'failed',
+      failure: { reason: 'provider_error', attempts: 1, ownKey: { kind: 'gemini', reason: 'no_credit' } },
+    });
+  });
+
   it('a usage limit stops with the wall the popup reported', async () => {
     const out = await runWithAttempts({
       attempt: async () => {

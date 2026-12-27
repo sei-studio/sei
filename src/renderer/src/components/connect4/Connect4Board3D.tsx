@@ -21,6 +21,7 @@ import type { CONNECT4Color, CONNECT4GameState } from '@shared/connect4Ipc';
 import { Connect4Scene } from './three/Connect4Scene';
 import { COLS, ROWS, landingRow, winningCells, type Board } from './connect4Util';
 import { watchWebglContext } from '../tabletop/SceneGuard';
+import { TurnFailedRow } from '../tabletop/TurnFailedRow';
 import hud from '../tabletop/TabletopHud.module.css';
 import { useWindowWatched } from '../tabletop/useWindowWatched';
 
@@ -194,9 +195,7 @@ export function Connect4Board3D({
   const aiFailed = !!game && game.status === 'active' && !!game.aiTurnFailed;
   const turnLabel = !game
     ? ''
-    : aiFailed
-      ? t("{name} couldn't move", { name: companionName })
-      : game.aiThinking
+    : game.aiThinking
       ? t('{name} is thinking…', { name: companionName })
       : game.turn === game.playerColor
         ? t('Your turn')
@@ -229,25 +228,8 @@ export function Connect4Board3D({
     >
       {game && game.status === 'active' ? (
         <div className={hud.topCenter}>
-          {aiFailed ? (
-            <div className={hud.turnRow}>
-              <div className={hud.turnChip} role="status">
-                {turnLabel}
-              </div>
-              {onRetry ? (
-                <button
-                  type="button"
-                  className={`${hud.sceneBtn} ${hud.retryBtn}`}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onRetry();
-                  }}
-                >
-                  {t('Try again')}
-                </button>
-              ) : null}
-            </div>
+          {aiFailed && game?.aiTurnFailed ? (
+            <TurnFailedRow failure={game.aiTurnFailed} companionName={companionName} onRetry={onRetry} />
           ) : (
             <div
               className={

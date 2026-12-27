@@ -51,7 +51,7 @@ import {
   placementCells,
   randomFleetPlacement,
 } from '../../shared/battleshipIpc';
-import type { MinigameTurnFailure } from '../../shared/minigameTurn';
+import { turnFailureNeedsSetup, type MinigameTurnFailure } from '../../shared/minigameTurn';
 import { loadAnalytics } from '../lazyAnalytics';
 import { getCharacter } from '../characterStore';
 import { loadConfig } from '../configStore';
@@ -163,7 +163,7 @@ interface Session {
   names: { player: string; me: string };
   queue: Queue | null;
   /** Player lines waiting for ONE coalesced reply (id + text: the reply quotes them). */
-  chatBuffer: Array<{ id: string; text: string; voiceCall: boolean; resolve: (r: ChatSendResult) => void }>;
+  chatBuffer: Array<{ id: string; text: string; voiceCall: boolean; resolve: (r: ChatSendResult) => void; reject: (err: unknown) => void }>;
   /** Per-game variety nudge for the placement turn (placementLean). */
   placeLean: string;
   /** Per-game opening-region nudge for the first shot (openingLean). */
@@ -491,8 +491,8 @@ export async function handlePlayerChat(args: {
   await chatStore.appendMessage(s.characterId, userMsg);
   s.lastActivityAt = Date.now();
   s.spoke = true;
-  return await new Promise<ChatSendResult>((resolve) => {
-    s.chatBuffer.push({ id: userMsg.id, text: args.text, voiceCall: args.voiceCall === true, resolve });
+  return await new Promise<ChatSendResult>((resolve, reject) => {
+    s.chatBuffer.push({ id: userMsg.id, text: args.text, voiceCall: args.voiceCall === true, resolve, reject });
     if (!s.queue) {
       flushChatBuffer(s);
       return;
@@ -558,7 +558,7 @@ async function dispatchAiTurn(s: Session, token: number): Promise<void> {
   const live = (): boolean => aiTurnLive(s, token, seq, kind);
   const outcome = await runWithAttempts({
     isLive: live,
-    onUsageLimit: (err) => raiseUsageLimitPopup(err, 'battleship'),
+    onUsageLimit: (err) => raiseUsageLimitPopup(err, 'battleship', s.characterId),
     onAttemptError: (i, err, cls) => {
       console.error(`[sei/battleship] ${kind} turn failed (attempt ${i + 1}, ${cls}): ${describeErr(err)}`);
       captureError(s.characterId, `${kind === 'place' ? 'place' : 'move'}_turn_${cls}`);
@@ -801,6 +801,7 @@ async function dispatchChat(s: Session): Promise<void> {
   if (entries.length === 0) return;
   const voiceCall = entries.some((e) => e.voiceCall) || isCallActive(s.characterId);
   let replies: ChatMessage[] = [];
+  let failed: unknown = null;
   const seq = s.turnSeq;
   try {
     const r = await runBoardTurn({
@@ -839,8 +840,9 @@ async function dispatchChat(s: Session): Promise<void> {
     }
   } catch (err) {
     if ((err as Error)?.message !== CHAT_ABORTED) {
-      if ((await raiseUsageLimitPopup(err, 'battleship')) === 'depleted') s.creditQuiet = true;
+      if ((await raiseUsageLimitPopup(err, 'battleship', s.characterId)) === 'depleted') s.creditQuiet = true;
       console.warn(`[sei/battleship] chat reply failed: ${describeErr(err)}`);
+      failed = err;
       void (async () => {
         try {
           const { surfaceErrorClass } = await loadAnalytics();
@@ -848,6 +850,13 @@ async function dispatchChat(s: Session): Promise<void> {
         } catch { /* analytics is never load-bearing */ }
       })();
     }
+  }
+  // A reply that failed for real rejects like a chat turn does, so the chat
+  // says why (and offers the way back to Sei for a dead own key) instead of
+  // leaving the line unanswered.
+  if (failed !== null) {
+    for (const e of entries) e.reject(failed);
+    return;
   }
   for (const e of entries) e.resolve({ replies, streamed: true });
 }
@@ -891,6 +900,9 @@ function endSession(
   opts?: { silent?: boolean; reason?: string },
 ): void {
   if (s.status === 'ended') return;
+  // No key, a refused key or spent playtime: the reaction and the fold would
+  // only fail again.
+  const quiet = s.creditQuiet || turnFailureNeedsSetup(s.aiTurnFailed);
   const phase = s.status;
   s.turnSeq++;
   try { s.turnCtrl?.abort(); } catch { /* already done */ }
@@ -945,11 +957,11 @@ function endSession(
         await chatStore.appendMessage(s.characterId, ev);
         requireDeps().pushChatMessage(s.characterId, ev);
       } catch { /* best-effort */ }
-      if (!s.creditQuiet) void foldIfDue(s.characterId, personaExpanded).catch(() => {});
+      if (!quiet) void foldIfDue(s.characterId, personaExpanded).catch(() => {});
     })());
   }
 
-  if (!opts?.silent && !s.creditQuiet && result.reason !== 'abandoned') {
+  if (!opts?.silent && !quiet && result.reason !== 'abandoned') {
     void runGameOverTurn(s).catch(() => {});
   }
 }

@@ -166,6 +166,34 @@
   pointer-events: auto;
 }
 
+/* A failed turn with its reason: the turn row, the line under it, its fix. */
+.turnFailed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-xs);
+  pointer-events: auto;
+}
+
+.turnReason {
+  max-width: 46ch;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: center;
+  text-wrap: balance;
+  color: var(--scene-ink-turn);
+  text-shadow: var(--scene-text-shadow);
+}
+
+.turnFix {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xs);
+}
+
 /* Doubled class: wins over .sceneBtn's soft ink, which is declared later. */
 .sceneBtn.retryBtn {
   height: 24px;

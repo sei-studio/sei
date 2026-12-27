@@ -8,6 +8,8 @@
  * stops in this state and the panel shows "<name> couldn't move" with a
  * Try again control that runs the character's turn again.
  */
+import type { OwnKeyFailure } from './ownKeyFailure';
+
 export type MinigameTurnFailReason =
   /** Every attempt ran out of time. */
   | 'timeout'
@@ -28,4 +30,14 @@ export interface MinigameTurnFailure {
   reason: MinigameTurnFailReason;
   /** Attempts made before giving up. */
   attempts: number;
+  /**
+   * The player's OWN key or model is what failed (T823 tags). The panel then
+   * says so and offers "Switch to Sei" next to Try again.
+   */
+  ownKey?: OwnKeyFailure;
+}
+
+/** True when a retry alone cannot help: no further LLM call is worth making. */
+export function turnFailureNeedsSetup(f: MinigameTurnFailure | null): boolean {
+  return f?.reason === 'auth' || f?.reason === 'credit_wall' || f?.ownKey?.reason === 'no_credit';
 }

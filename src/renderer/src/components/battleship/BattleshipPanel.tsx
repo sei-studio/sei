@@ -28,6 +28,7 @@ import { useBattleshipStore } from '../../lib/stores/useBattleshipStore';
 import { useDataStore } from '../../lib/stores/useDataStore';
 import { requestGameLaunch } from '../../lib/gameLaunch';
 import { useT } from '../../lib/i18n';
+import { ERROR_COPY } from '../../lib/errors';
 import { Button } from '../Button';
 import { FlagIcon } from '../icons';
 import type { BATTLESHIPResult } from '@shared/battleshipIpc';
@@ -111,6 +112,8 @@ export function BattleshipPanel({ characterId }: BattleshipPanelProps): React.Re
       const msg = String((err as { message?: string })?.message ?? err);
       if (/not available in this build/.test(msg)) {
         setStartErr(t('Fleet Battle is not available in this build yet.'));
+      } else if (/CLOUD_PERSONA_FLAGGED/.test(msg)) {
+        setStartErr(t(ERROR_COPY.CLOUD_PERSONA_FLAGGED));
       } else {
         setStartErr(t("The game couldn't start. Try again in a moment."));
       }

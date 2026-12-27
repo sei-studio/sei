@@ -72,10 +72,12 @@ import {
   TRANSCRIPT_STOP_SEQUENCES,
 } from '../chat/chatService';
 import * as chatStore from '../chat/chatStore';
-import { appendMemory, humanizeMemoryStamps } from '../../bot/brain/memory/memoryLog.js';
+import { appendMemory, humanizeMemoryStamps, withoutForgetNote } from '../../bot/brain/memory/memoryLog.js';
 import { companionLanguageFor } from '../companionLanguage';
 import { surfaceErrorClass, type SurfaceErrorClass } from '../surfaceErrorClass';
 import type { MinigameTurnFailReason, MinigameTurnFailure } from '../../shared/minigameTurn';
+import { ownKeyFailureOf, type OwnKeyFailure } from '../../shared/ownKeyFailure';
+import { stripSpeakerTag } from './speakerTag';
 
 export type BoardTurnKind = 'move' | 'place' | 'chat-reply' | 'game-over';
 
@@ -211,7 +213,7 @@ export async function readMemoryTail(id: string): Promise<string> {
   try {
     const raw = await readFile(path.join(paths.memoryDir(id), 'MEMORY.md'), 'utf8');
     // Same budget and local-time stamps as chess / chatService (12000 bytes).
-    return humanizeMemoryStamps(raw.length <= 12000 ? raw : raw.slice(-12000));
+    return withoutForgetNote(humanizeMemoryStamps(raw.length <= 12000 ? raw : raw.slice(-12000)));
   } catch {
     return '';
   }
@@ -433,7 +435,9 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
     spoken.push(msg);
   };
   const speak = async (text: string): Promise<void> => {
-    for (const part of splitReply(text, punctuation)) {
+    for (const raw of splitReply(text, punctuation)) {
+      // "Sui: nice one": the chat log's own format, copied into the line (T775).
+      const part = stripSpeakerTag(raw, character.name);
       if (!part || isSilenceFiller(part)) continue;
       if (partsNow >= maxParts) continue;
       partsNow++;
@@ -656,6 +660,7 @@ const FATAL_CLASSES = new Set<SurfaceErrorClass>([
   'config',
   'auth',
   'payment_required',
+  'byok_quota',
   'model_not_found',
   'context_length',
   'tools_unsupported',
@@ -710,6 +715,7 @@ export async function runWithAttempts(p: AttemptArgs): Promise<AttemptOutcome> {
   let retryNote: string | null = null;
   let lastReason: MinigameTurnFailReason = 'no_move';
   let lastClass: SurfaceErrorClass | null = null;
+  let ownKey: OwnKeyFailure | null = null;
   for (let i = 0; i < max; i++) {
     if (!p.isLive()) return { kind: 'aborted' };
     try {
@@ -726,6 +732,7 @@ export async function runWithAttempts(p: AttemptArgs): Promise<AttemptOutcome> {
         retryNote = 'Your last try did not count: you did not make a move. Make your move now.';
       }
       lastClass = null;
+      ownKey = null;
     } catch (err) {
       if ((err as Error)?.message === CHAT_ABORTED || !p.isLive()) return { kind: 'aborted' };
       const cls = surfaceErrorClass(err);
@@ -740,10 +747,15 @@ export async function runWithAttempts(p: AttemptArgs): Promise<AttemptOutcome> {
           illegal,
         };
       }
+      ownKey = ownKeyFailureOf(err);
       if (FATAL_CLASSES.has(cls)) {
         return {
           kind: 'failed',
-          failure: { reason: cls === 'auth' || cls === 'no_api_key' ? 'auth' : 'provider_error', attempts: i + 1 },
+          failure: {
+            reason: cls === 'auth' || cls === 'no_api_key' ? 'auth' : 'provider_error',
+            attempts: i + 1,
+            ...(ownKey ? { ownKey } : {}),
+          },
           errorClass: cls,
           illegal,
         };
@@ -756,5 +768,10 @@ export async function runWithAttempts(p: AttemptArgs): Promise<AttemptOutcome> {
     }
   }
   if (!p.isLive()) return { kind: 'aborted' };
-  return { kind: 'failed', failure: { reason: lastReason, attempts: max }, errorClass: lastClass, illegal };
+  return {
+    kind: 'failed',
+    failure: { reason: lastReason, attempts: max, ...(ownKey ? { ownKey } : {}) },
+    errorClass: lastClass,
+    illegal,
+  };
 }

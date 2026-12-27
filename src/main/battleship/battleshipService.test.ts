@@ -543,6 +543,34 @@ describe('Fleet Battle shots', () => {
     expect(calls).toHaveLength(1);
   });
 
+  it('a dead own key: the failure names it, the chat says so, and resigning asks the model nothing more (T823)', async () => {
+    await startBattle();
+    chatPushed.length = 0;
+    calls = [];
+    reply = () => {
+      throw Object.assign(new Error('OWN_KEY_FAILED[openai:refused]: 401 invalid api key'), { status: 401 });
+    };
+    await playerMove(CHAR, 9, 9);
+    await waitFor(() => state().aiTurnFailed);
+    expect(state().aiTurnFailed).toEqual({ reason: 'auth', attempts: 1, ownKey: { kind: 'openai', reason: 'refused' } });
+    // Not silence: the reply rejects like any chat turn, and the chat store names the reason.
+    await expect(handlePlayerChat({ characterId: CHAR, text: 'hello?' })).rejects.toThrow(/OWN_KEY_FAILED\[openai:refused\]/);
+    calls = [];
+    await resign(CHAR);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(calls).toHaveLength(0);
+    expect(foldSpy).not.toHaveBeenCalled();
+  });
+
+  it('a line that starts with her own name tag is said without it (T775)', async () => {
+    await startBattle();
+    chatPushed.length = 0;
+    reply = () => ({ content: [toolUse('fire', { cell: 'A10', say: 'Sui: Bold opening.' })] });
+    await playerMove(CHAR, 9, 9);
+    await waitFor(() => chatPushed.find((m) => m.role === 'companion' && m.text.startsWith('Bold')));
+    expect(chatPushed.filter((m) => m.role === 'companion').map((m) => m.text)).toEqual(['Bold opening']);
+  });
+
   it('a shot the game ended under never lands', async () => {
     let release!: () => void;
     await startBattle();
