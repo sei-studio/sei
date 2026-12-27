@@ -27,7 +27,7 @@ import { connectPlayer, walkTo } from '../lib/player.mjs'
 import { startCompanion, companionName, PLAYER } from '../lib/companionProc.mjs'
 import { playersReset } from '../bench/arena.mjs'
 import { loadMap, readBox, diffBox, indexIn, inside, namer } from './worldMap.mjs'
-import { TEST_RULES, saveBox, restoreBox, checkBox, releaseBoxes } from './restore.mjs'
+import { TEST_RULES, restoreBox, stateText } from './restore.mjs'
 import { slowLine } from './slowLine.mjs'
 import { resample, stuckStretches, falls, climb, blockWork, isLoose } from './score.mjs'
 
@@ -72,13 +72,12 @@ const readStates = (file) => {
   return out
 }
 
-async function trial(p, pbot, name, arm, port) {
+async function trial(p, pbot, { name, text }, arm, port) {
   const box = boxFor(p), bot = companionName(), row = { id: p.id, kind: p.kind ?? p.shape, part: p.part, world: WORLD, label: arm.label, ...(DELAY ? { addedDelayMs: DELAY * 2 } : {}), order: p.order.name, walk: p.walk }
   // 1. the clean ground
   await cmds([`gamemode spectator ${PLAYER}`, `tp ${PLAYER} ${(box.x0 + box.x1) / 2} 105 ${(box.z0 + box.z1) / 2}`, 'kill @e[type=!player]'])
-  const bad = await checkBox(pbot, box, map)
-  if (bad.length) return { ...row, dirty: bad.length, invalid: `the ground was not clean: ${bad.slice(0, 3).map((c) => `${c.x},${c.y},${c.z} ${name(c.from)}>${name(c.to)}`).join(' ')}` }
-  await saveBox(box)
+  const bad = await restoreBox(pbot, box, map, text)
+  if (bad.length) return { ...row, dirty: bad.length, invalid: `the ground was not clean: ${bad.slice(0, 3).map((c) => (c.x == null ? JSON.stringify(c) : `${c.x},${c.y},${c.z} ${name(c.from)}>${name(c.to)}`)).join(' ')}` }
   row.cleanCells = (box.x1 - box.x0 + 1) * (box.y1 - box.y0 + 1) * (box.z1 - box.z0 + 1)
   if (p.build?.length) await cmds(p.build)
   const sessDir = path.join(SESS, `${arm.label}-${p.id}-${Date.now().toString(36)}`)
@@ -218,8 +217,9 @@ async function trial(p, pbot, name, arm, port) {
     try { pbot.pathfinder.setGoal(null) } catch { /* gone */ }
     await comp?.stop().catch(() => {})
     await cmds([`gamemode spectator ${PLAYER}`, `tp ${PLAYER} ${(box.x0 + box.x1) / 2} 105 ${(box.z0 + box.z1) / 2}`])
-    await restoreBox(box)
-    await releaseBoxes()
+    const t = Date.now()
+    row.leftDirty = (await restoreBox(pbot, box, map, text)).length
+    row.restoreS = r1((Date.now() - t) / 1000)
   }
 }
 
@@ -245,19 +245,19 @@ async function main() {
   }
   try {
     await boot()
-    const name = namer(pbot.registry)
+    const words = { name: namer(pbot.registry), text: stateText(pbot.registry) }
     for (const { p, arm } of todo) {
       if ((Date.now() - t0) / 60000 > MINUTES - 3) { log(`time is up, ${left} left`); break }
       if (again) { await boot(); again = false }
       const s = Date.now()
       let row
-      try { row = await trial(p, pbot, name, arm, line?.port) } catch (e) { row = { id: p.id, part: p.part, world: WORLD, label: arm.label, invalid: `error: ${e?.stack?.slice(0, 300) || e}` } }
+      try { row = await trial(p, pbot, words, arm, line?.port) } catch (e) { row = { id: p.id, part: p.part, world: WORLD, label: arm.label, invalid: `error: ${e?.stack?.slice(0, 300) || e}` } }
       if (gone && !row.invalid) row.invalid = 'the player lost the connection'
       row.at = new Date(s).toISOString(); row.wholeS = r1((Date.now() - s) / 1000)
       fs.appendFileSync(OUT, JSON.stringify(row) + '\n')
       left--
       log(arm.label, row.id, row.invalid ? `INVALID ${row.invalid}` : `${row.end} ${row.s}s tries ${row.tries} stuck ${row.stuckS}s ${JSON.stringify(row.work)}`, `(${row.wholeS}s)`)
-      if (row.invalid || row.leftBox) again = true
+      if (row.invalid || row.leftBox || row.leftDirty) again = true
     }
   } finally {
     try { pbot?.quit() } catch { /* gone */ }

@@ -1,12 +1,16 @@
 // scripts/quality-eval/stuck-walks/restore.mjs: put the ground of one trial
-// back and prove it. The untouched box is copied once to a far strip of the
-// same world, and copied back (block for block, no block updates) after each
-// trial. The proof does not use that copy: the client's own view of the box is
-// compared cell by cell with the map survey.mjs wrote from the clean world.
-import { cmds, query, serverCtl } from '../lib/server.mjs'
+// back and prove it. Every cell that is not what the map of the clean world
+// (survey.mjs) says is set back to the exact block state, without block
+// updates, until the client's own view of the box equals the map cell by cell.
+// Nothing else is touched: copying whole boxes back made still water at the
+// edge of the box start to run.
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { cmds } from '../lib/server.mjs'
 import { readBox, diffBox, indexIn } from './worldMap.mjs'
 
-export const FAR = 4096 // blocks east: where the clean copies live
+const require = createRequire(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'package.json'))
 export const TEST_RULES = [
   'gamerule max_block_modifications 4000000',
   'gamerule random_tick_speed 0',
@@ -25,52 +29,48 @@ export const TEST_RULES = [
   'weather clear',
 ]
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const chunks = (b, dx = 0) => `${b.x0 + dx} ${b.z0} ${b.x1 + dx} ${b.z1}`
-const corner = (b, dx = 0) => [`${b.x0 + dx} ${b.y0} ${b.z0}`, `${b.x1 + dx} ${b.y1} ${b.z1}`]
-const CLONE_ANSWER = /Successfully cloned (\d+)|No blocks were cloned|not loaded|Too many blocks|cannot overlap|Unknown or incomplete|Incorrect argument/
 
-async function clone(b, fromDx, toDx) {
-  const [a, c] = corner(b, fromDx)
-  const out = await query(`clone ${a} ${c} ${b.x0 + toDx} ${b.y0} ${b.z0} strict replace`, { timeoutMs: 20000, expect: CLONE_ANSWER })
-  if (!/Successfully cloned|No blocks were cloned/.test(out)) throw new Error(`clone failed: ${out.slice(0, 200) || 'no answer'}`)
+/** The cells of the box that are not as the map says; [{unloaded}] before the client has the chunks. */
+export function dirtOf(bot, b, map) {
+  const now = readBox(bot, b)
+  return now ? diffBox(b, map.at, (x, y, z) => now[indexIn(b, x, y, z)]) : [{ unloaded: true }]
 }
 
-export async function forceLoad(b, { tries = 60 } = {}) {
-  for (const dx of [0, FAR]) {
-    await cmds([`forceload add ${chunks(b, dx)}`])
-    for (let i = 0; ; i++) {
-      const out = await query(`execute if loaded ${b.x0 + dx} ${b.y0} ${b.z0} if loaded ${b.x1 + dx} ${b.y0} ${b.z1} if loaded ${b.x0 + dx} ${b.y0} ${b.z1} if loaded ${b.x1 + dx} ${b.y0} ${b.z0}`, { expect: /Test (passed|failed)/ })
-      if (/passed/.test(out)) break
-      if (!out) serverCtl('status').startsWith('running') || (() => { throw new Error('the server is gone') })()
-      if (i > tries) throw new Error('forced chunks never loaded')
-      await sleep(500)
+/** `stone`, `oak_door[facing=south,half=lower]` ... for a state id. */
+export function stateText(registry) {
+  const Block = require('prismarine-block')(registry), memo = new Map()
+  return (id) => {
+    if (!memo.has(id)) {
+      const b = Block.fromStateId(id, 0), p = Object.entries(b.getProperties())
+      memo.set(id, b.name + (p.length ? `[${p.map(([k, v]) => `${k}=${v}`).join(',')}]` : ''))
     }
+    return memo.get(id)
   }
 }
-export async function saveBox(b) { await forceLoad(b); await clone(b, 0, FAR) }
-export async function releaseBoxes() { await cmds(['forceload remove all']) }
 
-/** Copy the clean box back over the played one and clear what was left lying. */
-export async function restoreBox(b) {
-  await cmds(['kill @e[type=!player]'])
-  await clone(b, FAR, 0)
-  await cmds(['kill @e[type=!player]'])
+/** One fill per run of equal states along x. cells: [{x,y,z,from}] where `from` is what belongs there. */
+export function putBack(cells, text) {
+  const s = [...cells].sort((a, b) => a.y - b.y || a.z - b.z || a.x - b.x), out = []
+  for (let i = 0; i < s.length;) {
+    let j = i
+    while (j + 1 < s.length && s[j + 1].y === s[i].y && s[j + 1].z === s[i].z && s[j + 1].x === s[j].x + 1 && s[j + 1].from === s[i].from) j++
+    out.push(`fill ${s[i].x} ${s[i].y} ${s[i].z} ${s[j].x} ${s[j].y} ${s[j].z} ${text(s[i].from)} strict`)
+    i = j + 1
+  }
+  return out
 }
 
-/**
- * Compare the client's view of the box with the map of the clean world.
- * Waits for the copy to reach the client; returns the cells still different.
- */
-export async function checkBox(bot, b, map, { timeoutMs = 15000 } = {}) {
+/** Set the box back to the map. Returns the cells still wrong after `timeoutMs` ([] = clean). */
+export async function restoreBox(bot, b, map, text, { timeoutMs = 40000 } = {}) {
   const t0 = Date.now()
-  let bad = null
+  let clean = 0, bad = []
+  await cmds(['kill @e[type=!player]'])
   while (Date.now() - t0 < timeoutMs) {
-    const now = readBox(bot, b)
-    if (now) {
-      bad = diffBox(b, map.at, (x, y, z) => now[indexIn(b, x, y, z)])
-      if (!bad.length) return bad
-    }
-    await sleep(400)
+    bad = dirtOf(bot, b, map)
+    if (!bad.length) { if (++clean === 2) { await cmds(['kill @e[type=!player]']); return bad } await sleep(600); continue }
+    clean = 0
+    if (!bad[0].unloaded) await cmds(putBack(bad, text), 2)
+    await sleep(500)
   }
-  return bad ?? [{ unloaded: true }]
+  return bad.length ? bad : [{ unsettled: true }]
 }

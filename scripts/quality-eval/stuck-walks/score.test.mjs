@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { resample, stuckStretches, falls, climb, blockWork, wilson, signTest } from './score.mjs'
 import { diffBox, indexIn, sizeOf } from './worldMap.mjs'
+import { putBack, stateText } from './restore.mjs'
+import { createRequire } from 'node:module'
 
 const line = (n, at) => Array.from({ length: n }, (_, i) => ({ t: i * 250, wants: true, ...at(i) }))
 
@@ -56,5 +58,20 @@ describe('the rest', () => {
     c[indexIn(b, 1, 61, 6)] = 9
     const at = (s) => (x, y, z) => s[indexIn(b, x, y, z)]
     expect(diffBox(b, at(a), at(c))).toEqual([{ x: 1, y: 61, z: 6, from: 0, to: 9 }])
+  })
+})
+
+describe('putting the ground back', () => {
+  const reg = createRequire(import.meta.url)('prismarine-registry')('1.21.11')
+  it('names a state with its properties', () => {
+    const b = reg.blocksByName.oak_door, text = stateText(reg)
+    expect(text(reg.blocksByName.stone.defaultState)).toBe('stone')
+for (const part of [/^oak_door\[/, /facing=\w+/, /half=(upper|lower)/, /\]$/]) expect(text(b.minStateId)).toMatch(part)
+    expect(text(reg.blocksByName.grass_block.defaultState)).toBe('grass_block[snowy=false]')
+  })
+  it('one fill for each run of the same block', () => {
+    const c = (x, y, z, from) => ({ x, y, z, from })
+    expect(putBack([c(2, 60, 0, 'a'), c(1, 60, 0, 'a'), c(3, 60, 0, 'b'), c(5, 60, 0, 'b'), c(1, 61, 0, 'a')], (s) => s)).toEqual([
+      'fill 1 60 0 2 60 0 a strict', 'fill 3 60 0 3 60 0 b strict', 'fill 5 60 0 5 60 0 b strict', 'fill 1 61 0 1 61 0 a strict'])
   })
 })
