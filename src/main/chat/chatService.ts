@@ -72,6 +72,17 @@ import type { RoomImage } from '../seilink/roomRender';
 import type { ChatPhaseKey } from '../replyLatency';
 import { roomChangeTurnNote } from '../seilink/roomChangeNote';
 import { callPictureDecision, DECORATE_TOOL_NAME, decorateToolFor, editorTurnNote, notePictureSent, runDecorate } from '../seilink/editorTogether';
+import {
+  applyKtaneNotes,
+  applyKtaneNotesFromContent,
+  isKtaneActive,
+  ktaneLlmOptions,
+  ktaneStableFor,
+  ktaneToolFor,
+  ktaneTurnNote,
+  noteKtaneTurn,
+} from '../ktane/ktaneService';
+import { BOMB_NOTES_TOOL_NAME } from '../ktane/ktanePrompts';
 import { DECORATE_MAX_CHANGES } from '../../shared/seilinkDecorate';
 import * as chatStore from './chatStore';
 import {
@@ -181,7 +192,10 @@ const MAX_HOPS = 6;
  * see the "answered" guard in the hop loop. Web tools and launch() are absent
  * on purpose: their results change what the reply should say.
  */
-export const NO_FOLLOW_UP_TOOLS: ReadonlySet<string> = new Set(['remember']);
+// 261115: bomb_notes (KTANE expert mode) is bookkeeping beside the spoken
+// answer, so a hop that answered and only took notes ends the turn: one model
+// call per player line.
+export const NO_FOLLOW_UP_TOOLS: ReadonlySet<string> = new Set(['remember', BOMB_NOTES_TOOL_NAME]);
 
 /**
  * sei#62: what a web tool call looked up, for ChatMessage.lookup: the query of
@@ -238,6 +252,7 @@ function chatTools(
   room = false,
   decorate: LlmToolDef | null = null,
   inGameOrJoining = true,
+  ktane: LlmToolDef | null = null,
 ): LlmToolDef[] {
   const web = webToolsFor({ serverWebSearch: llm.kind === 'anthropic' }) as LlmToolDef[];
   // 261104 SeiLink: look() rides every turn kind while she has a room, so
@@ -251,7 +266,9 @@ function chatTools(
   // it is the longest tool here (about 600 tokens), processed on the
   // player's GPU every turn. Cloud keeps the fixed list (prompt-cache parity).
   if (llm.kind === 'ollama' && !inGameOrJoining) tools = tools.filter((t) => t.name !== QUIT_TOOL.name);
-  return decorate ? [...tools, decorate] : tools;
+  // 261115: bomb_notes rides last on every turn kind while a KTANE session is
+  // on (ktaneService.ktaneToolFor), for the same cache reason.
+  return [...tools, ...(decorate ? [decorate] : []), ...(ktane ? [ktane] : [])];
 }
 
 /**
@@ -939,6 +956,8 @@ async function prepareChatTurn(
     // 261028 facepack pilot: dev flag only (unpackaged + SEI_FACEPACK_DIR).
     faceGuide: facesEnabled(),
     roomLine,
+    // 261115: KTANE expert mode, the contract + compact manual (cached).
+    extraStable: ktaneStableFor(characterId),
   });
   // Voice: only the recent rows go to the model (VOICE_RECENT_CAP, stepped by
   // VOICE_WINDOW_STEP so the cached transcript prefix holds across turns; see
@@ -1211,6 +1230,10 @@ async function sendChatMessageImpl(
     //     model decide launch() vs. open-to-LAN instructions.
     //   inGame — usually false here (a live session routes messages in-game), but
     //     re-read so the routed-then-vanished fallback and any races tell the truth.
+    // 261115: KTANE expert mode, timed from here (the player's line is in).
+    const ktaneOn = isKtaneActive(args.characterId);
+    const turnStartedAt = Date.now();
+    let firstLineAt: number | null = null;
     const prep = await prepareChatTurn(args.characterId, {
       world,
       inGame: deps.isInGame?.(args.characterId) ?? false,
@@ -1236,7 +1259,7 @@ async function sendChatMessageImpl(
     // 261105 SeiLink: room edits she did not react to ride once, here too (roomChangeNote.ts).
     // 261105 (T336): with her room editor open, the decorating-together note (what changed since her last turn).
     const editorNote = prep.room ? editorTurnNote(args.characterId, { now: Date.now(), onCall: args.voiceCall === true }) : '';
-    appendUncachedTail(messages, roomChangeTurnNote(args.characterId, prep.room), editorNote, prep.clockNote);
+    appendUncachedTail(messages, roomChangeTurnNote(args.characterId, prep.room), editorNote, ktaneTurnNote(args.characterId), prep.clockNote);
     mark?.('prompt_built_ms');
     const llm = await llmReady;
     // T630: this turn's attachments, after the cache breakpoint. Capability is
@@ -1328,6 +1351,7 @@ async function sendChatMessageImpl(
     };
     /** `moreAfter`: text of this same reply is ALREADY known to follow. */
     const emitStreamedBubble = async (raw: string, moreAfter: boolean): Promise<void> => {
+      if (firstLineAt === null) firstLineAt = Date.now();
       // The silence-filler and peer-impersonation drops stay VOICE-scoped
       // (matching persistReplies): typed chat never prompts the "(silence)"
       // convention, so a filler-shaped line there is a real reply. Resolved up
@@ -1402,7 +1426,9 @@ async function sendChatMessageImpl(
     // end_call + remember are offered only while a call is open (block 0
     // already flips for the primer, so this adds no extra cache churn).
     // Same list on every voice turn kind for the cache prefix (chatTools).
-    const tools = chatTools(llm, args.voiceCall === true, Boolean(prep.room), decorateToolFor(args.characterId, prep.room), prep.inGameOrJoining);
+    const tools = chatTools(llm, args.voiceCall === true, Boolean(prep.room), decorateToolFor(args.characterId, prep.room), prep.inGameOrJoining, ktaneToolFor(args.characterId));
+    // 261115: KTANE turns think before they speak (ktanePrompts KTANE_THINKING).
+    const ktaneOpts = ktaneLlmOptions(args.characterId, llm.kind);
     /** 261105 (T336): decorate() changes left this turn (DECORATE_MAX_CHANGES per request). */
     let decorateLeft = DECORATE_MAX_CHANGES;
     // 260909: per-character web session (lettered results survive across
@@ -1468,13 +1494,14 @@ async function sendChatMessageImpl(
       if (hop > 0) console.log(`[sei/chat] continuation char=${args.characterId.slice(0, 8)} hop=${hop} sending tool results`);
       // #9 — abortable: a follow-up send aborts this signal.
       const res = await llm.call({
-        maxTokens: replyMaxTokens(tools),
+        maxTokens: ktaneOpts?.maxTokens ?? replyMaxTokens(tools),
         system,
         tools,
         stopSequences: TRANSCRIPT_STOP_SEQUENCES,
         messages,
         timeoutMs: CHAT_TIMEOUT_MS,
         signal: ctrl.signal,
+        ...(ktaneOpts ? { anthropicExtra: ktaneOpts.anthropicExtra } : {}),
         ...(onTextDelta ? { onTextDelta } : {}),
         // 261125: observation only; fires on transports that already stream.
         ...(mark ? { onFirstToken: () => { if (!sawFirstToken) { sawFirstToken = true; mark('llm_first_token_ms'); } } } : {}),
@@ -1620,6 +1647,9 @@ async function sendChatMessageImpl(
             `[sei/chat] decorate char=${args.characterId.slice(0, 8)} mode=${r.result?.mode ?? '-'} ops=${r.result?.ops.length ?? 0} rejected=${r.result?.rejected.length ?? 0}`,
           );
           note = r.text;
+        } else if (toolUse.name === BOMB_NOTES_TOOL_NAME) {
+          // 261115: KTANE expert mode, the companion's own bomb notes.
+          note = applyKtaneNotes(args.characterId, toolUse.input);
         } else if (toolUse.name === 'launch') {
           launchCalled = true;
           const game = String((toolUse.input as { game?: string })?.game ?? 'minecraft');
@@ -1804,6 +1834,16 @@ async function sendChatMessageImpl(
           })
         : [];
 
+    if (ktaneOn) {
+      const said = isStreaming ? streamedReplies.length > 0 : replies.length > 0;
+      const at = firstLineAt ?? (said ? Date.now() : null);
+      noteKtaneTurn(args.characterId, {
+        voice: isVoice,
+        firstLineMs: at === null ? null : at - turnStartedAt,
+        thinking: ktaneOpts !== null,
+      });
+    }
+
     // Background compaction (260702): the reply is persisted, so if 50+
     // messages have aged past the window, fold them NOW — while the player is
     // typing — rather than making some future turn (or a summon) pay for it.
@@ -1853,7 +1893,10 @@ async function sendChatMessageImpl(
     void (async () => {
       try {
         const { captureSurfaceError, surfaceErrorClass } = await import('../analytics');
-        captureSurfaceError('chat', surfaceErrorClass(err), args.characterId);
+        const errorClass = surfaceErrorClass(err);
+        captureSurfaceError('chat', errorClass, args.characterId);
+        // 261115: a failed KTANE turn counts toward the session's health.
+        noteKtaneTurn(args.characterId, { voice: args.voiceCall === true, firstLineMs: null, thinking: false, errorClass });
       } catch { /* analytics is never load-bearing */ }
     })();
     // T823: out of Sei playtime (null on an own key, whatever it answered).
@@ -2089,8 +2132,8 @@ async function sendVoiceGreetingTurnImpl(
     // not a cacheRead" symptom). Matching them writes the tools+system prefix
     // here, during the ring, so the first spoken user reply is a fast cache READ.
     markLastMessageCached(messages);
-    appendUncachedTail(messages, note, roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', prep.clockNote);
-    const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
+    appendUncachedTail(messages, note, roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', ktaneTurnNote(characterId), prep.clockNote);
+    const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining, ktaneToolFor(characterId));
     if (opts.timing) opts.timing.llmStartAt = Date.now();
     const first = await llm.call({
       maxTokens: replyMaxTokens(tools),
@@ -2106,6 +2149,7 @@ async function sendVoiceGreetingTurnImpl(
     const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return [];
     await honorRememberCalls(characterId, res.content);
+    applyKtaneNotesFromContent(characterId, res.content);
     const rememberCalled = res.content.some((b) => b.type === 'tool_use' && b.name === 'remember');
     const replyText = textOf(res.content);
     if (!replyText) return [];
@@ -2238,10 +2282,10 @@ async function sendCompanionVoiceTurnImpl(
     // in before the breakpoint, every group-call reaction wrote a prefix that
     // no turn ever read back.
     markLastMessageCached(messages);
-    appendUncachedTail(messages, note, roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', prep.clockNote);
+    appendUncachedTail(messages, note, roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', ktaneTurnNote(characterId), prep.clockNote);
 
     const llm = await buildLlmProvider();
-    const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
+    const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining, ktaneToolFor(characterId));
     const first = await llm.call({
       maxTokens: replyMaxTokens(tools),
       system,
@@ -2256,6 +2300,7 @@ async function sendCompanionVoiceTurnImpl(
     const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return [];
     await honorRememberCalls(characterId, res.content);
+    applyKtaneNotesFromContent(characterId, res.content);
     // 260708: honor launch() the same single-shot way remember() is honored —
     // the caller (ipc) gates it on a live open world and fires the summon.
     if (ctx.onLaunch && res.content.some((b) => b.type === 'tool_use' && b.name === 'launch')) {
@@ -2321,6 +2366,8 @@ async function sendVoiceIdleTurnImpl(
   } catch {
     /* no backseat module: nothing to defer to */
   }
+  // 261115: no idle chatter while the player is defusing a bomb with her.
+  if (isKtaneActive(characterId)) return { messages: [] };
   if (inflight.has(characterId)) return { messages: [] };
   const ctrl = new AbortController();
   inflight.set(characterId, ctrl);
@@ -2342,9 +2389,9 @@ async function sendVoiceIdleTurnImpl(
     // Same warm tools+system cache prefix as every other voice turn.
     // 261024: the note rides after the breakpoint (see the companion turn).
     markLastMessageCached(messages);
-    appendUncachedTail(messages, note, roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', prep.clockNote);
+    appendUncachedTail(messages, note, roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', ktaneTurnNote(characterId), prep.clockNote);
     const llm = await buildLlmProvider();
-    const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
+    const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining, ktaneToolFor(characterId));
     const first = await llm.call({
       maxTokens: replyMaxTokens(tools),
       system,
@@ -2359,6 +2406,7 @@ async function sendVoiceIdleTurnImpl(
     const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return { messages: [] };
     await honorRememberCalls(characterId, res.content);
+    applyKtaneNotesFromContent(characterId, res.content);
     // No tool loop runs here, so honor end_call by flagging it for the caller:
     // "well, I'll let you go, bye" must actually hang up, not just be spoken
     // while later nudges keep firing. 260708: launch() is now honored too (via
@@ -2662,10 +2710,10 @@ async function sendDesktopLineTurnImpl(
     // A reaction carries its own change list; a poke or an idle line takes any unseen room edits.
     if (kind === 'react') {
       if (!reactNote) return skip('error');
-      appendUncachedTail(messages, reactNote, prep.clockNote);
-    } else appendUncachedTail(messages, DESKTOP_LINE_NOTES[kind], roomChangeTurnNote(characterId, prep.room), prep.clockNote);
+      appendUncachedTail(messages, reactNote, ktaneTurnNote(characterId), prep.clockNote);
+    } else appendUncachedTail(messages, DESKTOP_LINE_NOTES[kind], roomChangeTurnNote(characterId, prep.room), ktaneTurnNote(characterId), prep.clockNote);
     const llm = await buildLlmProvider();
-    const tools = chatTools(llm, false, true, decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
+    const tools = chatTools(llm, false, true, decorateToolFor(characterId, prep.room), prep.inGameOrJoining, ktaneToolFor(characterId));
     const res = await llm.call({
       maxTokens: 120,
       system,
@@ -2677,6 +2725,7 @@ async function sendDesktopLineTurnImpl(
     });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return skip('aborted');
     await honorRememberCalls(characterId, res.content);
+    applyKtaneNotesFromContent(characterId, res.content);
     const replyText = textOf(res.content).trim();
     if (!replyText || isSilenceFiller(replyText)) return skip('silence');
     const rememberCalled = res.content.some((b) => b.type === 'tool_use' && b.name === 'remember');

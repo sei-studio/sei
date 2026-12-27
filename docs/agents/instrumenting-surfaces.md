@@ -39,7 +39,8 @@ Rules that follow from the existing implementations:
   (`public/app.js`). That is the only dashboard change needed.
 
 Current members: `bot_session_ended` (Minecraft), `chess_game_ended`,
-`voice_call_ended`, `draw_game_ended`, `backseat_ended`, `chat_session_ended`.
+`voice_call_ended`, `draw_game_ended`, `backseat_ended`, `chat_session_ended`,
+`ktane_session_ended` (KTANE expert mode, branch only; see `docs/agents/ktane.md`).
 
 **`bot_session_ended` says why (260929).** It used to carry no reason, so a
 player pressing Stop looked exactly like a kick loop, and 10 of 36 Minecraft
@@ -403,7 +404,7 @@ model was called). Now:
   (`reportNextStepNotRun`): goodbye (`saved` = it left a plan), in_game (a
   call during a game), deferred / trivial (app quit, run or not on the next
   launch), not_covered + `end_reason` (backseat ends other than the player's
-  End, game kicks / crashes / credit stops, chat idle / quit, chess, Draw!).
+  End, game kicks / crashes / credit stops, chat idle / quit, chess, Draw!, KTANE).
   Count checks with `reached_model = true` to compare with older data.
 - A companion goodbye plan also sends `next_step_saved {source:'companion'}`,
   so `next_step_saved` counts every plan source.

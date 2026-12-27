@@ -830,7 +830,7 @@ function reportCheckOutcome(
 // ── session ends that never run the check ────────────────────────────────
 
 /** Every surface a session can end on, for analytics (the check itself covers NextStepSurface). */
-export type NextStepEventSurface = NextStepSurface | 'chat' | 'chess' | 'draw';
+export type NextStepEventSurface = NextStepSurface | 'chat' | 'chess' | 'draw' | 'ktane';
 
 /**
  * Why a session end ran no check (261107, O2 reach). Sent as the
