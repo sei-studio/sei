@@ -126,10 +126,14 @@ async function trial(p, pbot, { name, text }, arm, port) {
     const walking = p.walk === 'stand' ? null : (async () => { await sleep(500); for (const q of p.path) row.playerWalked = [...(row.playerWalked ?? []), await walkTo(pbot, q, { range: 1, timeoutMs: 25000 })]; walkDone = true })()
     const file = path.join(sessDir, 'world.jsonl')
     const mine = () => { const q = pbot.entity.position; return q }
-    // Out of her hole first: standing 2 below him in it is not there.
-    const near = (q) => (p.rimY == null || q.y >= p.rimY - 1.2 || p.goal) && (p.goal
+    // Still down in her hole (or his cellar): feet and head where the clean world has solid ground. Never "there".
+    const ground = (x, y, z) => { const id = map.at(x, y, z); return id >= 0 && !isLoose(name(id)) }
+    const down = (q) => { const x = Math.floor(q.x), y = Math.floor(q.y + 0.01), z = Math.floor(q.z); return p.rimY != null && ground(x, y, z) && ground(x, y + 1, z) }
+    // Following leaves a few blocks between them; coming to him does not.
+    const reach = p.order.name === 'follow' ? 6 : 4.5
+    const near = (q) => (p.goal || !down(q)) && (p.goal
       ? Math.hypot(q.x - p.goal.x - 0.5, q.z - p.goal.z - 0.5) <= p.goal.r && Math.abs(q.y - p.goal.y) <= (p.goal.up ?? 2.5)
-      : Math.hypot(q.x - mine().x, q.z - mine().z) <= 4.5 && Math.abs(q.y - mine().y) <= 2.2)
+      : Math.hypot(q.x - mine().x, q.z - mine().z) <= reach && Math.abs(q.y - mine().y) <= 2.2)
     row.said = []
     let t1 = null, end = null, tries = 0
     while (!end) {
@@ -181,20 +185,21 @@ async function trial(p, pbot, { name, text }, arm, port) {
     // 4. the numbers
     const wantsAt = (q) => {
       if (p.goal) return !near(q)
-      if (p.rimY != null && q.y < p.rimY - 1.2) return true
+      if (down(q)) return true
       let i = me.findIndex((m) => m.t >= q.t); if (i < 0) i = me.length - 1
       const m = me[i]
-      return !m || Math.hypot(q.x - m.x, q.z - m.z) > 4.5 || Math.abs(q.y - m.y) > 2.2
+      return !m || Math.hypot(q.x - m.x, q.z - m.z) > reach || Math.abs(q.y - m.y) > 2.2
     }
     const woods = p.nearWood
     const samples = readStates(file)
+    fs.writeFileSync(path.join(sessDir, 'trial.json'), JSON.stringify({ t0, t1, at0, player: me, pair: p }))
     const rows = resample(samples, t0, t1).map((q) => ({ ...q, wants: woods ? !woods.some((w) => Math.hypot(q.x - w.x, q.z - w.z) <= 6 && q.y >= w.y - 2) : wantsAt(q) }))
     const st = stuckStretches(rows)
     row.stuck = st.length > 0
     row.stuckS = r1(st.reduce((a, s) => a + s.to - s.from, 0) / 1000)
     row.stuckAt = st.map((s) => `${r1((s.from - t0) / 1000)}-${r1((s.to - t0) / 1000)}s ${xyz(s.at)}`)
     row.arrived = end === 'there'
-    if (p.rimY != null) row.climb = climb(rows, p.rimY - 1)
+    if (p.rimY != null) row.climb = climb(rows.map((q) => ({ ...q, out: !down(q) })), p.rimY - 1)
     row.falls = falls(rows)
     row.hpLost = rows.length ? r1(Math.max(0, rows[0].hp - Math.min(...rows.map((q) => q.hp)))) : null
     row.samples = rows.length

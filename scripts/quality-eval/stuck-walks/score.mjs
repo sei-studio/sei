@@ -49,13 +49,14 @@ export function falls(rows, min = 4) {
   return n
 }
 
-/** Blocks a second from the floor of the hole to its rim. `out` false: she never got there, the rate is what she had gained. */
+/** Blocks a second from the floor of the hole to its rim. A row with `out` is
+ * past the rim on lower ground. Result `out` false: she never got there, the rate is what she had gained. */
 export function climb(rows, rimY) {
   if (!rows.length) return null
   const y0 = rows[0].y, t0 = rows[0].t
   if (rimY - y0 < 1.5) return null
-  const hit = rows.find((r) => r.y >= rimY - 0.3)
-  if (hit) return { out: true, s: (hit.t - t0) / 1000, blocks: rimY - y0, perS: (rimY - y0) / Math.max(0.25, (hit.t - t0) / 1000) }
+  const hit = rows.find((r) => r.y >= rimY - 0.3 || r.out)
+  if (hit) { const up = (hit.y >= rimY - 0.3 ? rimY : hit.y) - y0; return { out: true, s: (hit.t - t0) / 1000, blocks: up, perS: up / Math.max(0.25, (hit.t - t0) / 1000) } }
   const best = Math.max(...rows.map((r) => r.y)) - y0, s = (rows.at(-1).t - t0) / 1000
   return { out: false, s, blocks: best, perS: s ? best / s : 0 }
 }
