@@ -1,4 +1,5 @@
-import type { AudioQueue, QueueWait, TtsStreamHandle } from './audioQueue';
+import type { AudioQueue, TtsStreamHandle } from './audioQueue';
+import type { QueueWait } from './queueWait';
 
 export type SentenceRequest = { characterId: string; text: string; more?: boolean; prev?: string };
 type Request = SentenceRequest;

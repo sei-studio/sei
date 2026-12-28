@@ -119,7 +119,7 @@
  *     every value it had at that moment and is sent once this turn's own
  *     answer sounds, or the turn ends, so it can carry the wait too.
  */
-import type { QueueBlocker, QueueWait } from './audioQueue';
+import type { QueueBlocker, QueueWait } from './queueWait';
 import { speechPhasesOf, type SpeechCounts, type SpeechPhases, type SpeechTiming, type SttProvider } from './sttTiming';
 import type { SpokenReplyPath, SpokenTurnInFlight, SttUploadFormat } from '../../../../shared/ipc';
 

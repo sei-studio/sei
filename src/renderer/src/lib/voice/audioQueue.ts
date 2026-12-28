@@ -25,6 +25,7 @@
  * the clip arrives at its natural pace. The parameter name and meaning are
  * unchanged — 1 is as recorded, >1 is higher.
  */
+import type { QueueBlocker, QueueWait } from './queueWait';
 import * as defaultPitchBus from './pitchBus';
 import { tapClipLevel } from './avatarLevelTap';
 import type { PlaybackReference } from './playbackReference';
@@ -203,19 +204,6 @@ function once(fn?: (completed: boolean) => void): ((completed: boolean) => void)
   };
 }
 type Item = BufferItem | StreamItem;
-
-/**
- * 261228 (T843): what had the playhead when a clip's audio was ready:
- * 'answer' = the same companion answering the player (or her opening line),
- * 'comment' = a line she said on her own, 'other' = anything else (another
- * companion, an untracked clip).
- */
-export type QueueBlocker = 'answer' | 'comment' | 'other';
-/** How long a clip waited ready: 0 and no `behind` = it did not. */
-export interface QueueWait {
-  ms: number;
-  behind?: QueueBlocker;
-}
 
 /** 261214: a cut-in waits until the clip it cuts has played this long, so
  *  she breaks off a sentence the player has started hearing rather than
