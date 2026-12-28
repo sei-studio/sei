@@ -28,6 +28,9 @@ import { createSessionEventLog, createHandOverLedger } from './sessionEvents.js'
 
 const RECENT_CHAT_CAPACITY = 40
 const RECENT_CHAT_LINE_TRUNC = 240
+// 261227: lines per side kept behind the two rings, only for a long loop's
+// transcript (formatConversationBlock `since`).
+const OLDER_CHAT_CAPACITY = 120
 // 261012: the merged transcript shows the newest CONVERSATION_TURNS turns of
 // the combined exchange, where a player message is one turn and a run of her
 // lines with nothing from them in between is one turn. Each ring used to
@@ -58,9 +61,12 @@ export function lastTurns(merged, turns = CONVERSATION_TURNS) {
   return merged.slice(i)
 }
 
-function pushRing(arr, item, cap) {
+function pushRing(arr, item, cap, older = null) {
   arr.push(item)
-  while (arr.length > cap) arr.shift()
+  while (arr.length > cap) {
+    const gone = arr.shift()
+    older?.push(gone)
+  }
 }
 
 // 260925: a player line is labelled by ROLE first and name second. The
@@ -103,6 +109,10 @@ function fmtAgo(now, at) {
 export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}) {
   const playerLines = []
   const selfLines = []
+  // 261227: what fell off the rings above. Read by formatConversationBlock
+  // alone; everything else keeps seeing the newest RECENT_CHAT_CAPACITY.
+  const olderPlayer = []
+  const olderSelf = []
   // 261014: what happened in the game, rendered into the same transcript as
   // "game:" lines (sessionEvents.js). Never a speaker: the say() gates and
   // "has the player spoken since" read only the two rings above.
@@ -129,7 +139,8 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
       who: String(who || '?'),
       companion: opts?.companion === true,
       text: line.slice(0, RECENT_CHAT_LINE_TRUNC),
-    }, RECENT_CHAT_CAPACITY)
+    }, RECENT_CHAT_CAPACITY, olderPlayer)
+    while (olderPlayer.length > OLDER_CHAT_CAPACITY) olderPlayer.shift()
     tap(opts?.companion === true ? 'other' : 'player', line)
   }
 
@@ -157,7 +168,8 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
     // tick, loop end), not in answer to anything (ownRepeats startedTurns).
     const entry = { at, sentAt, who: String(who), text: line.slice(0, RECENT_CHAT_LINE_TRUNC) }
     if (opts?.started === true) entry.started = true
-    pushRing(selfLines, entry, RECENT_CHAT_CAPACITY)
+    pushRing(selfLines, entry, RECENT_CHAT_CAPACITY, olderSelf)
+    while (olderSelf.length > OLDER_CHAT_CAPACITY) olderSelf.shift()
     tap('you', line)
     // 261227: the outbox corrects `sentAt` when the line goes out earlier or
     // later than planned.
@@ -178,28 +190,56 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
     return `${SEED_HEADERS.selfRecent}\n${body}`
   }
 
+  /** Both sides merged, oldest first. */
+  function mergeRows(player, self) {
+    // Stable merge: equal timestamps keep the player's line first, since a
+    // reply recorded in the same millisecond still came after what it answers.
+    // Her lines go where the player saw them, at sentAt (see pushSelf).
+    return [
+      ...player.map((l, i) => ({ ...l, self: false, i, t: l.at })),
+      ...self.map((l, i) => ({ ...l, self: true, i, t: l.sentAt ?? l.at })),
+    ].sort((a, b) => (a.t - b.t) || (Number(a.self) - Number(b.self)) || (a.i - b.i))
+  }
+
+  /** The spoken lines a transcript shows: the newest turns, or more (`since`). */
+  function shownRows(since = null) {
+    const newest = lastTurns(mergeRows(playerLines, selfLines))
+    if (!Number.isFinite(since) || !(newest[0]?.t >= since)) return newest
+    const all = mergeRows([...olderPlayer, ...playerLines], [...olderSelf, ...selfLines])
+    return all.slice(all.findIndex((l) => l.t >= since))
+  }
+
+  /**
+   * Where the transcript shown now begins, for `since`: the oldest line and
+   * the oldest event in it (ms each, null for none).
+   */
+  function conversationStart() {
+    return { said: shownRows()[0]?.t ?? null, happened: events.list()[0]?.at ?? null }
+  }
+
   /**
    * Both sides as ONE exchange, oldest first, with the session's game events
    * (sessionEvents.js) in time order between the lines. The turn window counts
    * spoken lines only; every kept event is shown, so one that happened before
    * the oldest line still shown sits at the top. null when nobody has spoken.
+   *
+   * 261227: `since` (conversationStart) reaches back past the window to the
+   * lines and events from then on. A loop shows only its newest transcript,
+   * so a long one passes where its first transcript began, and nothing that
+   * was in view goes missing.
+   * @param {{since?: {said: number|null, happened: number|null}|null}} [opts]
    */
-  function formatConversationBlock() {
+  function formatConversationBlock({ since = null } = {}) {
     if (playerLines.length === 0 && selfLines.length === 0) return null
     const now = Date.now()
-    // Stable merge: equal timestamps keep the player's line first, since a
-    // reply recorded in the same millisecond still came after what it answers.
-    // Her lines go where the player saw them, at sentAt (see pushSelf).
-    const merged = [
-      ...playerLines.map((l, i) => ({ ...l, self: false, i, t: l.at })),
-      ...selfLines.map((l, i) => ({ ...l, self: true, i, t: l.sentAt ?? l.at })),
-    ].sort((a, b) => (a.t - b.t) || (Number(a.self) - Number(b.self)) || (a.i - b.i))
-    const spoken = lastTurns(merged).map((l) => ({
+    const spokenRows = shownRows(since?.said)
+    const spoken = spokenRows.map((l) => ({
       at: l.t, line: `[${fmtAgo(now, l.t)}] ${l.self ? 'you' : speakerLabel(l)}: ${l.text}`,
     }))
     // An event recorded in the same millisecond as a line goes after it: the
     // line was decided first (say() is emitted before the action runs).
-    const happened = events.list().map((e) => ({ at: e.at, line: `[${fmtAgo(now, e.at)}] game: ${e.text}` }))
+    // No event yet when the loop began: every one since counts.
+    const happened = events.list({ since: since ? since.happened ?? 0 : null }).map((e) => ({ at: e.at, line: `[${fmtAgo(now, e.at)}] game: ${e.text}` }))
     const all = [...spoken.map((x, i) => ({ ...x, o: 0, i })), ...happened.map((x, i) => ({ ...x, o: 1, i }))]
       .sort((a, b) => (a.at - b.at) || (a.o - b.o) || (a.i - b.i))
     // 261026 (pass 28): the hand-over line closes the record. It covers the
@@ -224,6 +264,7 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
       formatPlayerBlock,
       formatSelfBlock,
       formatConversationBlock,
+      conversationStart,
       pushEvent,
       // 261026 (pass 28): a give that went through, and items that came in
       // without an action of hers.

@@ -275,6 +275,8 @@ export interface IpcHandlerDeps {
     reason: string,
     interrupts?: CallInterruptCounts,
     connect?: CallConnectTiming,
+    speakers?: unknown,
+    mic?: unknown,
   ) => void;
   /**
    * Voice calls (260705): the call pipeline went live — make the companion
@@ -2011,6 +2013,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         lineId: z.string().uuid().optional(),
         // 261216 (T698): the renderer wants this tick's outcome pushed back.
         tickId: z.string().uuid().optional(),
+        micSilent: z.boolean().optional(),
       })
       .parse(tickRaw);
     const backseat = await import('./backseat/backseatService');
@@ -2605,6 +2608,12 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         // field by field (sanitizeCallConnect) so a bad value is dropped
         // alone and can never fail the report that posts the call row.
         connect: z.unknown().optional(),
+        // Hang-up only (261227): the speakers' delay, read the same way
+        // (callSpeakersProps).
+        speakers: z.unknown().optional(),
+        // Hang-up only (261228): what the mic gave, read the same way
+        // (callMicProps).
+        mic: z.unknown().optional(),
       })
       .parse(argsRaw);
     // 261226 (T804): first of all, before anything below can stall.
@@ -2638,6 +2647,8 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         args.reason ?? 'unspecified',
         args.interrupts,
         sanitizeCallConnect(args.connect),
+        args.speakers,
+        args.mic,
       );
     }
     if (!fx.stamp) return;
@@ -2665,6 +2676,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         quietSeconds: z.number().nonnegative().max(3600),
         peers: z.array(z.string()).default([]),
         awaitingAnswer: z.boolean().default(false),
+        micSilent: z.boolean().optional(),
       })
       .parse(argsRaw);
     // 261207 (T643a): unprompted, so no popup; the call-start check raised it.
@@ -2679,6 +2691,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const idleLaunchable = idleWorldOpen && blockedAutoSummon(args.characterId) === null;
     return await sendVoiceIdleTurn(args.characterId, args.quietSeconds, args.peers, {
       awaitingAnswer: args.awaitingAnswer,
+      micSilent: args.micSilent,
       openWorldDetected: idleWorldOpen,
       waitingForWorld: deps.supervisor.isWaitingForWorld?.(args.characterId) === true,
       onLaunch: idleLaunchable
@@ -2806,6 +2819,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         // overlay's mute/captions buttons; lastSpoken feeds the caption box.
         onCall: z.boolean().optional(),
         muted: z.boolean().optional(),
+        micSilent: z.boolean().optional(),
         lastSpoken: z.string().max(4000).nullable().optional(),
         lastSpokenId: z.string().max(64).nullable().optional(),
         // 261031: UI language for the overlay's button tooltips.
@@ -3613,9 +3627,10 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   });
 
   // 261027 lazy skins (main/skinGeneration.ts). generate = the profile's
-  // skin button (billed each press); ensure = the Minecraft launch panel
-  // opening (only for a character still on its creation placeholder). Both
-  // are single-flight per character in skinGeneration and never throw.
+  // skin button (billed each press); ensure = a Minecraft Launch press that
+  // found no open world (only for a character still on its creation
+  // placeholder); progress = the launch panel's status line, which never
+  // starts one. Single-flight per character in skinGeneration, never throw.
   ipcMain.handle(IpcChannel.skin.generate, async (_event, idArg: unknown): Promise<SkinGenResult> => {
     const id = IdSchema.parse(idArg);
     if (deps.supervisor.isActive(id)) {
@@ -3627,7 +3642,14 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   ipcMain.handle(IpcChannel.skin.ensure, async (_event, idArg: unknown): Promise<SkinGenResult> => {
     const id = IdSchema.parse(idArg);
     const { ensureMinecraftSkin } = await import('./skinGeneration');
-    return await ensureMinecraftSkin(id);
+    // Not summoned yet, so the supervisor's checks have not run: a launch they
+    // would refuse makes no paid skin.
+    return await ensureMinecraftSkin(id, () => deps.supervisor.canLaunch(id));
+  });
+  ipcMain.handle(IpcChannel.skin.progress, async (_event, idArg: unknown): Promise<SkinGenResult> => {
+    const id = IdSchema.parse(idArg);
+    const { skinProgress } = await import('./skinGeneration');
+    return await skinProgress(id);
   });
 
   ipcMain.handle(IpcChannel.skin.getServerUrl, async () => {

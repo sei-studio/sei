@@ -174,9 +174,9 @@ export function McLaunchPanel({ characterId }: McLaunchPanelProps): React.ReactE
   // top summon blocker by people (19 in 30 days, mostly 26.2 / 26.3) and the
   // player only learned the rule after a failed launch.
   const lan = useDataStore((s) => s.lan);
-  // 261027 lazy skins: opening this panel makes the companion's Minecraft
-  // skin if it still has the creation placeholder. Launch stays available;
-  // a launch meanwhile waits for it in main, and any failure keeps the
+  // 261227 lazy skins: launching makes the companion's Minecraft skin if it
+  // still has the creation placeholder; opening this panel does not. This
+  // line only reports it, the launch never waits, and any failure keeps the
   // free painted skin.
   const characterName = useDataStore((s) => s.characters.find((c) => c.id === characterId)?.name ?? '');
   const skinLine = skinPrepLine(useMinecraftSkinPrep(characterId), characterName, t);

@@ -653,6 +653,35 @@ that ran at the wrong time. The pieces, all in `src/bot/brain/` and pinned in
   (`loop.supersedeSeedConversation`, pass 58): with both copies a mid-loop
   reply showed her recent lines twice over and reused a bit she had just made
   far more often than a fresh loop did. The canonical messages keep them.
+- **A turn's one-off text leaves the history once a newer one is in**
+  (`loop.noteTurnText`, 261227). Every mid-loop player line used to leave its
+  whole transcript and its answering instructions in the loop for good. Now an
+  older one is sent as `player (Alex) said: "..."` and an older check-in as
+  `Check-in, 30s into gather ...`. Always whole: the turn being answered, the
+  newest line's text (also on the action turns after it), and a line she has
+  not said anything after. A turn that says a line still waits
+  (`unansweredLead`, `owedText`) loses that when it goes short, because by
+  then it is answered.
+  **When** they go short is decided in `shortenTexts`: a change makes the
+  provider store everything after it again, so it happens in batches, on a
+  player line, when little follows compared to what goes, or for free where
+  the history changes anyway or after a pause longer than the cache lives.
+  Shortening on every line made the call the player waits for the dearest one.
+  Because the newest transcript stands for the older ones, it reaches back to
+  where the loop's first one began, lines and `game:` events both
+  (`conversationStart`, `formatConversationBlock({ since })`). A new text of
+  this kind has to be registered where it is composed, with a `past` that
+  keeps every fact in it.
+- **Cache markers (261227).** The loop marks the block right before the last
+  turn's snapshot and, on a call whose history changed further up, the last
+  answer before the change (`markBeforeChange`; a marker finds what is stored
+  only about 20 blocks back). The client marks the last assistant turn, and
+  the seed has two. At most four fit a request, so the seed's give way
+  (`fitCacheMarkers`). **The system tail's marker has to stay on every call**:
+  the cloud proxy leaves the system prompt and the tools out of the per-minute
+  limit only while one of them carries a marker. Nothing before the last
+  assistant turn may change between two calls except in `shortenTexts`, or the
+  stored part is lost. `loopRequests.test.js` pins both for all three games.
 - **"MID-ACTION, KEEP GOING" only when something is running.**
   `extractPriorTask` returns the last tool call whether or not it finished, so a
   line that landed between actions was told an action was still running. The
@@ -840,9 +869,11 @@ every version. Only the version on display reaches the cloud.
   button beside the Appearance tab's picker. `bumpPortraitRef()` in
   `portraitSrc.ts` cache-busts the canonical image after a swap.
 
-**Lazy Minecraft skins (261027).** The Gemini skin (proxy `POST
-/generate/skin`, billed $0.134 to the player's allowance or credits) is no
-longer made at creation. `src/main/skinGeneration.ts` is the ONLY caller of
+**Lazy Minecraft skins (261027, launch-only since 261227).** The Gemini skin
+(proxy `POST /generate/skin`, a paid image call for Sei) is not made at
+creation, and not by looking at the launch panel either. Players are not
+charged for skins at the moment: the proxy can bill them (below), but that
+switch (`SKIN_BILLING`) is off. `src/main/skinGeneration.ts` is the ONLY caller of
 the route (pinned by `lazySkin.contract.test.ts`).
 - **Creation** paints the free local skin (img2skin's no-LLM painter,
   `paintFallbackSkin`) and saves the character with
@@ -850,18 +881,42 @@ the route (pinned by `lazySkin.contract.test.ts`).
   characterSchema; metadata rides the cloud row). `applyPng({skinPending:
   true})` keeps the marker; any other applyPng (upload, search, a generated
   skin) and `removePng` clear it.
-- **First trip to Minecraft** (`ensureMinecraftSkin`): opening the launch
-  panel (`skin:ensure`, `useMinecraftSkinPrep` shows "Making {name}'s
-  Minecraft skin...") or any Minecraft launch (the module's `prepareJoin`,
-  which also covers the chat/voice `launch()` tool, bounded by
-  `SKIN_PREPARE_WAIT_MS` 75 s and outside the summon deadline). Owner only
-  (`!is_default && (!owner || owner === userId)`), pending only, once per
-  character per app run, single-flight. Shared characters never generate:
-  the owner's skin syncs and others download it.
+- **A Minecraft launch** (`ensureMinecraftSkin`) starts it, at the first sign
+  that the player really launches: the Launch press that finds no open world
+  (`skin:ensure` from `summonFlow.ts`, the attempt is parked behind the setup
+  window) or the summon itself (the module's fire-and-forget `onLaunch`, which
+  the supervisor calls when a world wait starts and again once a world is
+  there, before the pack and the fork; this covers the chat/voice `launch()`
+  tool). The parked press has not been through the supervisor yet, so
+  `skin:ensure` asks `supervisor.canLaunch` first: `launchGate`, the same
+  allowance / persona / key / name / provider checks `_summon` runs, without
+  popups. Owner only (`!is_default && (!owner || owner === userId)`), pending
+  only, one image request per character per app run (a launch while signed out
+  or without a portrait sends none and does not count), single-flight. A skin
+  the player uploads or removes while it runs stays: a launch's result is
+  applied only while `skin_pending` is set (`applyPng({onlyWhilePending})`). Shared characters never
+  generate: the owner's skin syncs and others download it.
+- **The launch panel only reports** (`useMinecraftSkinPrep` ->
+  `skin:progress`, which never starts a run): nothing before the first launch,
+  "Making {name}'s Minecraft skin..." while one runs, then a failure line.
+- **The launch never waits for the skin; the game's skin request does.**
+  CustomSkinLoader asks for `/skins/<name>.png` once per join, and the game
+  keeps a texture by its URL until Minecraft closes, so once the painted skin
+  was served the real one cannot show before a Minecraft restart (a rejoin is
+  not enough). So `skinServer.ts` holds a game request while that character's
+  run is going (`sendSkinWhenMade`, at most `SKIN_HOLD_MS`) and answers with
+  the finished skin. The companion wears Minecraft's default skin until then.
+  CustomSkinLoader times out after 10 s without a byte, so the hold sends the
+  start of the PNG one byte every 5 s: the first 16 bytes (signature, header
+  chunk length and name) are the same in every PNG. That covers 75 s, as long
+  as a launch used to wait. Stopping the server ends held requests at once. A run that fails or outlasts the hold
+  leaves the painted skin on until Minecraft restarts. Skins are sent with
+  `max-age=0`: without it CustomSkinLoader reuses its copy for ten minutes.
+  Requests with a browser user agent (Sei's previews) are never held.
 - **The profile button** (`SkinGenerateButton` under the skin preview,
   `skin:generate`): "Make Minecraft skin (uses credits)" or "Regenerate skin
   (uses credits)", a new billed call each press.
-- **Billing:** the client sends `x-sei-charge-confirm: 1`; the proxy holds the
+- **Billing (built, switched off):** the client sends `x-sei-charge-confirm: 1`; the proxy holds the
   charge and returns `x-sei-charge-id`; the client confirms `{charge_id,
   used}` at `/generate/skin/confirm`, `used: false` when img2skin could not map
   the image (no charge). 402 (`insufficient_credits`), 429 (daily cap) or a

@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sanitizeMicEchoLine, type MicEchoLine } from '@shared/micEchoLine';
+import { callSpeakersProps } from '@shared/callSpeakers';
 import { createEchoLineStats, outputKindOf } from './echoLineStats';
 
 const LINE: Omit<MicEchoLine, 'said_again'> = {
-  verdict: 'dropped', source: 'own', output: 'unknown', words: 3, overlap_pct: 100, her_playing: false, cut: false, share: false,
+  verdict: 'dropped', source: 'own', output: 'unknown', words: 3, overlap_pct: 100, her_playing: false, cut: false,
+  delay_applied: false, share: false,
 };
 
 describe('echoLineStats', () => {
@@ -53,13 +55,26 @@ describe('sanitizeMicEchoLine', () => {
   it('rebuilds from closed enums and clamped numbers', () => {
     expect(
       sanitizeMicEchoLine({
-        ...LINE, output: 'WH-1000XM4', start_ms: 12.6, end_ms: 9e9, leak_db: Number.NaN, said_again: true, text: 'the hollow star',
+        ...LINE, output: 'WH-1000XM4', start_ms: 12.6, end_ms: 9e9, leak_db: Number.NaN, delay_ms: 1512.4, output_latency_ms: 'none', said_again: true, text: 'the hollow star',
       }),
-    ).toEqual({ ...LINE, output: 'unknown', start_ms: 13, end_ms: 60_000, said_again: true });
+    ).toEqual({ ...LINE, output: 'unknown', start_ms: 13, end_ms: 60_000, delay_ms: 1512, said_again: true });
     expect(sanitizeMicEchoLine({ ...LINE, cut: true })).toMatchObject({ cut: true });
     expect(sanitizeMicEchoLine({ ...LINE, cut: 'the hollow star' })).toMatchObject({ cut: false });
     expect(sanitizeMicEchoLine({ ...LINE, verdict: 'the hollow star' })).toBeNull();
     expect(sanitizeMicEchoLine({ ...LINE, words: 'three' })).toBeNull();
     expect(sanitizeMicEchoLine(undefined)).toBeNull();
+  });
+});
+
+describe('callSpeakersProps', () => {
+  it('keeps numbers in range under their own prefix and drops the rest alone', () => {
+    expect(
+      callSpeakersProps({
+        delay_ms: 1512.4, delay_applied: true, delay_after_ms: -1, delay_checks: 9, delay_matches: 'nine', delay_resets: 0,
+        output_latency_ms: 24, device: 'Living Room',
+      }),
+    ).toEqual({ speaker_delay_ms: 1512, speaker_delay_applied: true, speaker_delay_checks: 9, speaker_delay_resets: 0, output_latency_ms: 24 });
+    expect(callSpeakersProps(undefined)).toEqual({});
+    expect(callSpeakersProps('late')).toEqual({});
   });
 });

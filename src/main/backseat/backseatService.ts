@@ -93,6 +93,7 @@ import { playSummaryText } from '../chat/playSummary';
 import { readKnowledgeForPrompt } from '../knowledge/knowledgeStore';
 import { companionLanguageFor } from '../companionLanguage';
 import { characterLife } from '../../shared/characterLife';
+import { MIC_SILENT_NOTE } from '../../bot/brain/promptLibrary.js';
 import { appendMemory, humanizeMemoryStamps, withoutForgetNote } from '../../bot/brain/memory/memoryLog.js';
 import * as chatStore from '../chat/chatStore';
 import { classifyUsageLimit, raiseUsageLimitPopup } from '../chat/usageLimit';
@@ -1253,6 +1254,7 @@ async function prepareAndRunTurn(
   }
 
   const notes: string[] = [];
+  if (tick.micSilent) notes.push(MIC_SILENT_NOTE);
   // 260925 act: the player's line settles a pending "want me to ...?" offer
   // (controlPolicy). Only a bare yes, and only this next line, starts it. A
   // spoken yes too close to a companion's voice is asked again instead.

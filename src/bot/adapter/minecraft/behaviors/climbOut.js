@@ -8,8 +8,11 @@
 // for mineflayer-pathfinder. It plans the tower out at once (28ms), but each
 // tower step holds jump and awaits bot.placeBlock, which on this server
 // version only settles through its ~5s block-update timeout: every step logs
-// `path_reset place_error` and the block shows up right after. So the tower
-// climbs one block per ~5s, and a goTo's 12s budget buys two blocks. In the
+// `path_reset place_error`. So the tower
+// climbs one block per ~5s, and a goTo's 12s budget buys two blocks. (261227,
+// T840: the cause was the block being sent while her feet were still in the
+// cell, which the server refuses. That is patched in the pathfinder, see
+// patches/README.md; this file is still used for shafts.) In the
 // 261015 errands eval she rose y57 to y65 over three goTos (~36s), and follow
 // trailed underground for 30s. Direct-mode repro on the eval arena, shaft then
 // goTo the player 4 blocks away on the surface: 0/2 from a 4-deep shaft (she

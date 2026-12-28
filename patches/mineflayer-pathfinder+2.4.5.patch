@@ -1,0 +1,329 @@
+diff --git a/node_modules/mineflayer-pathfinder/index.js b/node_modules/mineflayer-pathfinder/index.js
+index b38bd30..3901bfa 100644
+--- a/node_modules/mineflayer-pathfinder/index.js
++++ b/node_modules/mineflayer-pathfinder/index.js
+@@ -34,7 +34,33 @@ function inject (bot) {
+   const lockEquipItem = new Lock()
+   const lockUseBlock = new Lock()
+ 
++  // Sei: the feet height at the last tick (the position the server has), and
++  // cells the server refused a block in (a protected area): after a few tries
++  // the planner leaves such a cell alone for a while.
++  let lastTickY = -Infinity
++  const JUMP_PLACE_MS = 2500
++  const PLAN_FIRST_MS = 3000
++  const PLAN_SWITCH_MS = 2500
++  const JUMP_REACH = 1.25
++  const REFUSED_TRIES = 3
++  const REFUSED_MS = 60000
++  const refusedPlaces = new Map()
++  const cellKey = (pos) => `${Math.floor(pos.x)},${Math.floor(pos.y)},${Math.floor(pos.z)}`
++  function noteRefusedPlace (pos) {
++    const key = cellKey(pos)
++    const was = refusedPlaces.get(key)
++    const now = Date.now()
++    const n = was && was.until > now ? was.n + 1 : 1
++    if (refusedPlaces.size > 64) refusedPlaces.clear()
++    refusedPlaces.set(key, { n, until: now + REFUSED_MS })
++  }
++
+   bot.pathfinder = {}
++  bot.pathfinder.isPlaceRefused = (pos) => {
++    if (refusedPlaces.size === 0) return false
++    const r = refusedPlaces.get(cellKey(pos))
++    return !!r && r.n >= REFUSED_TRIES && r.until > Date.now()
++  }
+ 
+   bot.pathfinder.thinkTimeout = 5000 // ms
+   bot.pathfinder.tickTimeout = 40 // ms, amount of thinking per tick (max 50 ms)
+@@ -120,6 +146,20 @@ function inject (bot) {
+     bot.removeAllListeners('diggingCompleted', detectDiggingStopped)
+   }
+ 
++  // Sei: the crouch at an edge ends with the block it was for. A path reset
++  // that keeps the controls (the player moved on) can drop that block first.
++  let crouched = false
++  function crouch () {
++    crouched = true
++    bot.setControlState('sneak', true)
++  }
++  function standUp () {
++    if (!crouched) return
++    crouched = false
++    bot.setControlState('sneak', false)
++    bot.setControlState('back', false)
++  }
++
+   function resetPath (reason, clearStates = true) {
+     if (!stopPathing && path.length > 0) bot.emit('path_reset', reason)
+     path = []
+@@ -135,7 +175,10 @@ function inject (bot) {
+     lockPlaceBlock.release()
+     lockUseBlock.release()
+     stateMovements.clearCollisionIndex()
+-    if (clearStates) bot.clearControlStates()
++    if (clearStates) {
++      bot.clearControlStates()
++      crouched = false
++    }
+     if (stopPathing) return stop()
+   }
+ 
+@@ -154,6 +197,9 @@ function inject (bot) {
+   bot.pathfinder.isMoving = () => path.length > 0
+   bot.pathfinder.isMining = () => digging
+   bot.pathfinder.isBuilding = () => placing
++  // Sei: a plan spread over several ticks is not finished yet. isMoving() is
++  // false meanwhile when no spot nearer to the goal has turned up.
++  bot.pathfinder.isPlanning = () => astarContext != null && astartTimedout
+ 
+   bot.pathfinder.goto = (goal) => {
+     return gotoUtil(bot, goal)
+@@ -163,7 +209,10 @@ function inject (bot) {
+     stopPathing = true
+   }
+ 
+-  bot.on('physicsTick', monitorMovement)
++  bot.on('physicsTick', () => {
++    monitorMovement()
++    lastTickY = bot.entity?.position?.y ?? -Infinity
++  })
+ 
+   function postProcessPath (path) {
+     for (let i = 0; i < path.length; i++) {
+@@ -228,7 +277,10 @@ function inject (bot) {
+       const n2 = path[minI + 1]
+       const d2 = bot.entity.position.distanceSquared(n2)
+       const d12 = n1.distanceSquared(n2)
+-      minI += d12 > d2 || reached ? 1 : 0
++      // Sei: a node with a block to dig or place is done from the one before
++      // it, so that one is only skipped once she stands there.
++      const work = n2.toBreak.length !== 0 || n2.toPlace.length !== 0
++      minI += (d12 > d2 && !work) || reached ? 1 : 0
+     }
+ 
+     path.splice(0, minI)
+@@ -366,7 +418,7 @@ function inject (bot) {
+     // While the bot is not in the right position rotate the view and press back while crouching
+     if (bot.entity.position.distanceTo(refBlock.clone().offset(edge.x + 0.5, 1, edge.z + 0.5)) > 0.4) {
+       bot.lookAt(bot.entity.position.offset(viewVector.x, viewVector.y, viewVector.z), allowInstantTurn)
+-      bot.setControlState('sneak', true)
++      crouch()
+       bot.setControlState('back', true)
+       return false
+     }
+@@ -395,8 +447,18 @@ function inject (bot) {
+     fullStop()
+   }
+ 
++  // Sei: the block she is placing right now, as the plan has it. That is no
++  // reason to plan the rest of the way again: on a tower or a bridge that was
++  // one whole plan for every block.
++  function isOwnBlock (block) {
++    const b = placingBlock
++    return !!(placing && b?.sent && !b.useOne && !bot.pathfinder.isPlanning() && block.boundingBox === 'block' &&
++      block.position.x === b.x + b.dx && block.position.y === b.y + b.dy && block.position.z === b.z + b.dz)
++  }
++
+   bot.on('blockUpdate', (oldBlock, newBlock) => {
+     if (!oldBlock || !newBlock) return
++    if (isOwnBlock(newBlock)) return
+     if (isPositionNearPath(oldBlock.position, path) && oldBlock.type !== newBlock.type) {
+       resetPath('block_updated', false)
+     }
+@@ -439,6 +501,13 @@ function inject (bot) {
+       }
+     }
+ 
++    // Sei: the movements can have a second, quicker way to plan for when the
++    // first takes too long (workSparingly in pathfind.js).
++    if (bot.pathfinder.isPlanning() && performance.now() - astarContext.startTime > PLAN_SWITCH_MS &&
++        stateMovements?.planQuickly?.()) {
++      resetPath('replan')
++    }
++
+     if (astarContext && astartTimedout) {
+       const results = astarContext.compute()
+       results.path = postProcessPath(results.path)
+@@ -473,12 +542,25 @@ function inject (bot) {
+     }
+ 
+     if (path.length === 0) {
++      standUp()
+       return
+     }
+ 
+     let nextPoint = path[0]
+     const p = bot.entity.position
+ 
++    // Sei: an unfinished plan only leads to the nearest spot found so far. She
++    // may walk there, but no block is placed or broken for it: the finished plan
++    // often goes another way, and each change of the world starts the plan over.
++    // (A very long plan does get to work after a while, or it would run out.)
++    if (bot.pathfinder.isPlanning() && !digging && !placing &&
++        (nextPoint.toBreak.length > 0 || nextPoint.toPlace.length > 0) &&
++        performance.now() - astarContext.startTime < PLAN_FIRST_MS) {
++      for (const c of ['forward', 'jump', 'sprint']) bot.setControlState(c, false)
++      lastNodeTime = performance.now()
++      return
++    }
++
+     // Handle digging
+     if (digging || nextPoint.toBreak.length > 0) {
+       if (!digging && bot.entity.onGround) {
+@@ -538,41 +620,89 @@ function inject (bot) {
+       if (bot.pathfinder.LOSWhenPlacingBlocks && placingBlock.y === bot.entity.position.floored().y - 1 && placingBlock.dy === 0) {
+         if (!moveToEdge(new Vec3(placingBlock.x, placingBlock.y, placingBlock.z), new Vec3(placingBlock.dx, 0, placingBlock.dz))) return
+       }
+-      let canPlace = true
+-      if (placingBlock.jump) {
++      // Sei: the callbacks below belong to this block only. A path reset can
++      // start the next one while they are pending.
++      const job = placingBlock
++      const isCurrent = () => placing && placingBlock === job
++      if (job.sent) return
++      if (job.jump) {
++        // Sei: only in the column she stands in, or the block goes up next to
++        // her and she runs into it.
++        if (Math.floor(p.x) !== job.x || Math.floor(p.z) !== job.z) {
++          if (bot.entity.onGround) resetPath('place_error')
++          return
++        }
++        const top = job.y + job.dy + 1
++        // Sei: a jump that cannot get her there: the step was planned while
++        // she was in the air and she came down lower, she stands on a slab, or
++        // something holds her (honey, a web, someone standing on her). Plan
++        // again instead of hopping for good.
++        job.since ??= performance.now()
++        const under = bot.entity.onGround ? bot.blockAt(new Vec3(job.x, job.y, job.z), false) : null
++        if (performance.now() - job.since > JUMP_PLACE_MS ||
++            (bot.entity.onGround && (under?.boundingBox !== 'block' || p.y + JUMP_REACH < top))) {
++          noteRefusedPlace(new Vec3(job.x + job.dx, job.y + job.dy, job.z + job.dz))
++          resetPath('place_error')
++          return
++        }
++        // Sei: have the block in hand and the head down before the feet are
++        // clear, so the place goes out the moment they are.
++        if (bot.heldItem?.type !== block.type) {
++          if (!lockEquipItem.tryAcquire()) return
++          bot.equip(block, 'hand')
++            .catch(_ignoreError => {})
++            .then(() => { if (isCurrent()) lockEquipItem.release() })
++          return
++        }
++        if (bot.entity.onGround) bot.look(bot.entity.yaw, -Math.PI / 2)
+         bot.setControlState('jump', true)
+-        canPlace = placingBlock.y + 1 < bot.entity.position.y
+-      }
+-      if (canPlace) {
+-        if (!lockEquipItem.tryAcquire()) return
+-        bot.equip(block, 'hand')
+-          .then(function () {
+-            lockEquipItem.release()
+-            const refBlock = bot.blockAt(new Vec3(placingBlock.x, placingBlock.y, placingBlock.z), false)
+-            if (!lockPlaceBlock.tryAcquire()) return
+-            if (interactableBlocks.includes(refBlock.name)) {
+-              bot.setControlState('sneak', true)
+-            }
+-            bot.placeBlock(refBlock, new Vec3(placingBlock.dx, placingBlock.dy, placingBlock.dz))
+-              .then(function () {
+-                // Dont release Sneak if the block placement was not successful
+-                bot.setControlState('sneak', false)
+-                if (bot.pathfinder.LOSWhenPlacingBlocks && placingBlock.returnPos) returningPos = placingBlock.returnPos.clone()
+-              })
+-              .catch(_ignoreError => {
+-                resetPath('place_error')
+-              })
+-              .then(() => {
+-                lockPlaceBlock.release()
+-                placing = false
+-                lastNodeTime = performance.now()
+-              })
+-          })
+-          .catch(_ignoreError => {})
++        // Sei: the server refuses a block in a cell she is standing in, so the
++        // feet must be above the TOP of the new block, in the position the
++        // server already has too (the one sent last tick).
++        if (p.y < top || lastTickY < top) return
+       }
++      if (!lockEquipItem.tryAcquire()) return
++      bot.equip(block, 'hand')
++        .then(function () {
++          if (!isCurrent()) return
++          lockEquipItem.release()
++          const refBlock = bot.blockAt(new Vec3(job.x, job.y, job.z), false)
++          if (!lockPlaceBlock.tryAcquire()) return
++          if (interactableBlocks.includes(refBlock.name)) {
++            crouch()
++          }
++          const face = new Vec3(job.dx, job.dy, job.dz)
++          job.sent = true
++          const placed = job.jump
++            ? bot._placeBlockWithOptions(refBlock, face, { swingArm: 'right', forceLook: true })
++            : bot.placeBlock(refBlock, face)
++          placed
++            .then(function () {
++              refusedPlaces.delete(cellKey(refBlock.position.plus(face)))
++              // Dont release Sneak if the block placement was not successful
++              // Sei: (nor when the next block has her crouching at its own edge)
++              if (isCurrent() || !placing) bot.setControlState('sneak', false)
++              if (bot.pathfinder.LOSWhenPlacingBlocks && job.returnPos) returningPos = job.returnPos.clone()
++            })
++            .catch(err => {
++              if (err?.placeRefused) noteRefusedPlace(refBlock.position.plus(face))
++              if (isCurrent()) resetPath('place_error')
++            })
++            .then(() => {
++              if (!isCurrent()) return
++              lockPlaceBlock.release()
++              placing = false
++              lastNodeTime = performance.now()
++              // Sei: the steps after a block get their exact spots only now
++              // that it is there (see postProcessPath).
++              path = postProcessPath(path)
++            })
++        })
++        .catch(_ignoreError => {})
+       return
+     }
+ 
++    standUp()
+     let dx = nextPoint.x - p.x
+     const dy = nextPoint.y - p.y
+     let dz = nextPoint.z - p.z
+diff --git a/node_modules/mineflayer-pathfinder/lib/goto.js b/node_modules/mineflayer-pathfinder/lib/goto.js
+index 0b8b9de..adb9308 100644
+--- a/node_modules/mineflayer-pathfinder/lib/goto.js
++++ b/node_modules/mineflayer-pathfinder/lib/goto.js
+@@ -20,6 +20,9 @@ function goto (bot, goal) {
+     }
+ 
+     function noPathListener (results) {
++      // Sei: still planning. An empty path only says that no spot nearer to the
++      // goal has turned up yet, not that the walk is over.
++      if (results.status === 'partial') return
+       if (results.path.length === 0) {
+         cleanup()
+       } else if (results.status === 'noPath') {
+diff --git a/node_modules/mineflayer-pathfinder/lib/movements.js b/node_modules/mineflayer-pathfinder/lib/movements.js
+index a7e3505..55b09f4 100644
+--- a/node_modules/mineflayer-pathfinder/lib/movements.js
++++ b/node_modules/mineflayer-pathfinder/lib/movements.js
+@@ -111,6 +111,8 @@ class Movements {
+   }
+ 
+   exclusionPlace (block) {
++    // Sei: the server keeps refusing a block here (index.js refusedPlaces)
++    if (this.bot.pathfinder?.isPlaceRefused?.(block.position)) return 100
+     if (this.exclusionAreasPlace.length === 0) return 0
+     let weight = 0
+     for (const a of this.exclusionAreasPlace) {
+@@ -379,7 +381,7 @@ class Movements {
+         cost += this.exclusionBreak(blockD)
+         toBreak.push(blockD.position)
+       }
+-      cost += this.exclusionPlace(blockC)
++      cost += this.exclusionPlace(blockD) // Sei: the cell the block goes in (was blockC, the one above it)
+       toPlace.push({ x: node.x, y: node.y - 1, z: node.z, dx: dir.x, dy: 0, dz: dir.z })
+       cost += this.placeCost // additional cost for placing a block
+     }

@@ -133,6 +133,23 @@
   gap: var(--space-sm);
 }
 
+/* The call's notice (MicNoSignal), centered over the strip. */
+.callNotice {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: var(--game-chrome-h, 56px);
+  z-index: 4;
+  display: flex;
+  justify-content: center;
+  padding: 0 var(--space-sm);
+  pointer-events: none;
+}
+
+.callNotice > * {
+  pointer-events: auto;
+}
+
 /* Participant pic (click = return to the fullscreen call). */
 .tile {
   -webkit-appearance: none;

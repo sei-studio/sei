@@ -47,6 +47,8 @@ import type { PopupAction } from './popupActions';
 import type { BackseatEndReasonArg, BackseatStartTrigger, CallEndReason, CaptureFailDetail } from './callEndReasons';
 import type { CallInterruptCounts } from './callInterrupts';
 import type { CallConnectTiming } from './callConnect';
+import type { CallSpeakers } from './callSpeakers';
+import type { CallMicReport } from './callMic';
 import type { RendererCallStage } from './callStages';
 import type { PersonaAppealResult, PersonaBlockedEvent, PersonaCheckResult, PersonaLabelState } from './personaModeration';
 import type { FishAudioResult, FishFailureReason, FishOverrideResult } from './fishVoices';
@@ -1068,6 +1070,8 @@ export interface CallOverlayState {
   onCall?: boolean;
   /** Mic mute (useUiStore.callMuted), mirrored so the overlay button lights. */
   muted?: boolean;
+  /** 261228: no sound comes from the mic; marks the mute button. */
+  micSilent?: boolean;
   /** The companion line currently/last audibly spoken (caption content). */
   lastSpoken?: string | null;
   /** Which companion said `lastSpoken`. */
@@ -1345,7 +1349,7 @@ export interface ChatPreview {
  *  - daily_limit           the proxy's per-day skin cap (429)
  *  - failed                anything else (network, Gemini error, unusable image)
  *  - not_signed_in / no_portrait / not_allowed   nothing was attempted
- *  - skipped               ensure only: nothing to do (not pending, or already tried this run)
+ *  - skipped               ensure / progress only: nothing to do (not pending, or already tried this run)
  * Every outcome but 'generated' leaves the existing skin in place; a character
  * that had none gets the free painted skin.
  */
@@ -3239,6 +3243,12 @@ export interface RendererApi {
     /** Hang-up only (261127): the dialed companion's connect timing for
      *  voice_call_ended (shared/callConnect.ts). */
     connect?: CallConnectTiming;
+    /** Hang-up only (261227): how late the speakers played, for
+     *  voice_call_ended (shared/callSpeakers.ts). */
+    speakers?: CallSpeakers;
+    /** Hang-up only (261228): what the mic gave the call, for
+     *  voice_call_ended (shared/callMic.ts). */
+    mic?: CallMicReport;
   }): Promise<void>;
   /** A step of the call start, kept on disk for crash reports (261226). */
   voiceCallStage(stage: RendererCallStage): void;
@@ -3290,6 +3300,9 @@ export interface RendererApi {
      * follow-up. At most one per question.
      */
     awaitingAnswer?: boolean;
+    /** 261228 (T853): no sound comes from the player's mic. Sent until she has
+     *  spoken in such a turn, then never again on the call. */
+    micSilent?: boolean;
   }): Promise<{ messages: ChatMessage[]; endCall?: boolean }>;
   /**
    * Subscribe to main-initiated call hang-ups: the companion called
@@ -3426,9 +3439,16 @@ export interface RendererApi {
   /**
    * 261027: make the skin only if the character still has its creation-time
    * placeholder (metadata.skin_pending) and this app run has not tried yet.
-   * The Minecraft launch panel calls it on open. Joins a running generation.
+   * Called on a Launch press that finds no open world (main does it itself for
+   * a summon), never from only looking at the panel (product call 261227).
+   * Joins a running generation.
    */
   ensureSkin(characterId: string): Promise<SkinGenResult>;
+  /**
+   * 261227: the result of the skin generation running for this character, else
+   * this app run's last one, else 'skipped'. Never starts one.
+   */
+  skinProgress(characterId: string): Promise<SkinGenResult>;
 
   // --- Setup wizard ---
   /** Scan known Minecraft launcher + CurseForge paths on the current platform. */
@@ -4855,6 +4875,7 @@ export const IpcChannel = {
     getServerUrl: 'skin:get-server-url',
     generate: 'skin:generate',
     ensure: 'skin:ensure',
+    progress: 'skin:progress',
   },
   // Setup wizard. `cancel` crosses the IPC boundary to abort an in-flight
   // install — a renderer-local AbortController cannot reach the main-process

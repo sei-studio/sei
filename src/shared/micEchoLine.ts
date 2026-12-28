@@ -42,6 +42,12 @@ export interface MicEchoLine {
    *  canceller that removes all of it). When it is true, whoever cut her was
    *  loud in the mic too, so it reads high on headphones as well. */
   leak_db?: number;
+  /** How late the speakers were measured to play (261227, T847), ms, and
+   *  whether that made the wait for her echo longer. No `delay_ms`: not known. */
+  delay_ms?: number;
+  delay_applied: boolean;
+  /** What the browser says the output's delay is, ms; for comparison only. */
+  output_latency_ms?: number;
   /** A screen share was on. */
   share: boolean;
   /** The player spoke again (words came back) within 5 s of this line. */
@@ -72,6 +78,7 @@ export function sanitizeMicEchoLine(raw: Record<string, unknown> | undefined): R
     overlap_pct: overlap,
     her_playing: raw.her_playing === true,
     cut: raw.cut === true,
+    delay_applied: raw.delay_applied === true,
     share: raw.share === true,
     said_again: raw.said_again === true,
   };
@@ -81,5 +88,9 @@ export function sanitizeMicEchoLine(raw: Record<string, unknown> | undefined): R
   }
   const leak = int(raw.leak_db, -100, 100);
   if (leak !== undefined) out.leak_db = leak;
+  for (const k of ['delay_ms', 'output_latency_ms'] as const) {
+    const v = int(raw[k], 0, 10_000);
+    if (v !== undefined) out[k] = v;
+  }
   return out;
 }

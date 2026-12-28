@@ -53,7 +53,7 @@ import type { UserConfig } from '../../shared/characterSchema';
 import { appendMemory, humanizeMemoryStamps, memoryEntries, withoutForgetNote } from '../../bot/brain/memory/memoryLog.js';
 import { isSilenceFiller } from '../../bot/brain/silenceFiller.js';
 import { normalizeNextStep, nextStepMemoryLine, normalizePlayerLine, parsePlanGameField, PLAN_GAMES } from '../../bot/brain/nextStep.js';
-import { callGreetingNote, voiceIdleNote } from '../../bot/brain/promptLibrary.js';
+import { callGreetingNote, MIC_SILENT_NOTE, voiceIdleNote } from '../../bot/brain/promptLibrary.js';
 import { noteCompanionGoodbye, type NextStepHookResult } from '../sessionGoodbye';
 import { isNoteLeak, stripThoughtTags } from './noteLeak';
 import { isCallActive } from '../voice/callState';
@@ -2308,7 +2308,7 @@ async function sendVoiceIdleTurnImpl(
   /** 260708: live LAN truth + single-shot launch honor (see
    * sendCompanionVoiceTurn) — an idle nudge that says "i'll hop in" must
    * actually join instead of hanging. */
-  opts: { openWorldDetected?: boolean; waitingForWorld?: boolean; onLaunch?: () => void; awaitingAnswer?: boolean } = {},
+  opts: { openWorldDetected?: boolean; waitingForWorld?: boolean; onLaunch?: () => void; awaitingAnswer?: boolean; micSilent?: boolean } = {},
 ): Promise<{ messages: ChatMessage[]; endCall?: boolean }> {
   // The nudge can race a hang-up (the renderer timer fires as the call ends).
   // Without this guard the turn still runs a full paid LLM round-trip and
@@ -2346,7 +2346,7 @@ async function sendVoiceIdleTurnImpl(
     // Same warm tools+system cache prefix as every other voice turn.
     // 261024: the note rides after the breakpoint (see the companion turn).
     markLastMessageCached(messages);
-    appendUncachedTail(messages, note, roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', prep.clockNote);
+    appendUncachedTail(messages, note, opts.micSilent ? MIC_SILENT_NOTE : '', roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', prep.clockNote);
     const llm = await buildLlmProvider();
     const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
     const first = await llm.call({

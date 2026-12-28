@@ -7,6 +7,7 @@
  *   appendToolResults(results, { snapshot, eventText })
  *   demoteOlderImages()        -> replace stale image blocks with a text stub (image cap)
  *   supersedeSeedConversation() -> drop the seed's conversation + own-lines note from payloads
+ *   noteTurnText({ text, past, kind, conversation }) -> how a turn's text reads once a newer one of its kind is in
  *   buildAnthropicPayload()    -> SDK-safe array (no `name` field on text blocks)
  *   iterationCount             -> number of user turns (seed counts as 0)
  *   abortController            -> shared signal for the entire loop
@@ -24,7 +25,17 @@
  *         to the "strip if not last" rule.
  *       - once supersedeSeedConversation() ran, the seed's
  *         `recent_conversation` and `own_repeats` blocks are skipped too.
+ *       - a text registered with noteTurnText is sent in its short form once
+ *         a newer one has taken its place, it has been answered, and
+ *         shortening it is worth storing what follows again (261227, see
+ *         shortenTexts). From then on it stays short.
  *   • Tool_result blocks pass through unchanged.
+ *   • The block right before the last user turn's snapshot gets a
+ *     `cache_control` marker (261227): everything up to it is sent again on
+ *     the next call, so it is stored once instead of being sent as new input
+ *     now and stored on the next call. Only the Anthropic wire reads it; the
+ *     other providers' mappers build their own blocks. (See also
+ *     markBeforeChange, for a call whose history changed further up.)
  *   • Assistant turns pass through unchanged (their tool_use blocks are SDK-shaped).
  *
  * Pairing invariant (D-44, Pitfall 3): appendToolResults asserts that the
@@ -38,6 +49,18 @@ let _loopId = 1
 
 // The seed blocks a mid-loop conversation replaces (supersedeSeedConversation).
 const SEED_SUPERSEDED_BLOCKS = new Set(['recent_conversation', 'own_repeats'])
+// The blocks a text registered with noteTurnText can sit in.
+const TURN_TEXT_BLOCKS = new Set(['event', 'player_message'])
+// A stored part of a request is dropped this long after its last use.
+const STORED_MS = 5 * 60_000
+// How old the stored point before a change may be to still count on it.
+const STORED_SAFE_MS = STORED_MS - 30_000
+// Shortening a text changes the history from there on, so what follows is
+// stored again instead of read. Worth it when that is at most this share of
+// what goes: the few calls until the next line then pay it back.
+const MAX_KEPT_SHARE = 0.5
+// Stands for an image block when sizes are compared (its data is not text).
+const IMAGE_SIZE = 1_000
 
 /**
  * @param {object} opts
@@ -76,6 +99,15 @@ export function createLoop({ iterationCap, logger = console, speakReminder = nul
   // mid-loop "thanks" replies with both copies and 56% with only the newest
   // (pass58-probe thanks_owe), the same as a fresh loop.
   let seedConversationSuperseded = false
+  // 261227: texts written for one turn, oldest first (noteTurnText).
+  /** @type {Array<{text:string, past:string, kind:'line'|'checkin', conversation:boolean, blk?:object, turn?:number, sentAt?:number, short?:boolean}>} */
+  const turnTexts = []
+  // 261227: how much of the history the last answered call sent (turns), when
+  // that was, and the first turn that reads differently since (Infinity =
+  // none). See shortenTexts.
+  let storedTurns = 0
+  let storedAt = 0
+  let changedFrom = Infinity
 
   function appendUserTurn(blocks, { seed = false } = {}) {
     if (!Array.isArray(blocks)) throw new Error('appendUserTurn: blocks must be an array')
@@ -90,6 +122,9 @@ export function createLoop({ iterationCap, logger = console, speakReminder = nul
 
   function appendAssistant(content) {
     if (!Array.isArray(content)) throw new Error('appendAssistant: content must be an array')
+    storedTurns = messages.length
+    storedAt = Date.now()
+    changedFrom = Infinity
     messages.push({ role: 'assistant', content: content.slice() })
   }
 
@@ -138,14 +173,109 @@ export function createLoop({ iterationCap, logger = console, speakReminder = nul
    * or long follow-loops accumulate dead base64 in memory.
    */
   function demoteOlderImages() {
-    for (const turn of messages) {
+    for (const [t, turn] of messages.entries()) {
       if (turn.role !== 'user') continue
       for (let i = 0; i < turn.content.length; i++) {
         const blk = turn.content[i]
         if (blk && blk.type === 'image') {
+          changedFrom = Math.min(changedFrom, t)
           turn.content[i] = { type: 'text', text: '[a picture was shown here on an earlier turn; it has been removed and is no longer visible to you]' }
         }
       }
+    }
+  }
+
+  /**
+   * 261227: a player line that lands mid-loop brings the whole conversation
+   * and the instructions for answering it, and a check-in its own. Every one
+   * of them stayed in the history, so ten lines in, the loop carried ten
+   * conversations and ten copies of the same instructions. Once a newer one
+   * is in, the older reads as `past`: what happened (who said what, which
+   * check-in), nothing else.
+   *
+   *   text          the text as the turn carries it (its block may hold more)
+   *   past          what it reads as afterwards
+   *   kind          'line' (someone's line) or 'checkin'
+   *   conversation  it carries the conversation: only a newer text that also
+   *                 does replaces it
+   *
+   * The newest line text always stays whole, however many turns ago it came,
+   * and so does one she has not said anything after: until then it is the line
+   * to answer. Nothing in the turn being answered is ever shortened. A text
+   * that is not found in the history word for word is left alone. When an
+   * older one goes short is decided in shortenTexts.
+   */
+  function noteTurnText({ text, past, kind, conversation = false } = {}) {
+    if (typeof text !== 'string' || !text || typeof past !== 'string' || !past.trim()) return
+    if (past.length >= text.length) return
+    turnTexts.push({ text, past, kind: kind === 'checkin' ? 'checkin' : 'line', conversation: conversation === true })
+  }
+
+  /** Finds the block of every registered text that is in the history by now. */
+  function locateTexts() {
+    for (const t of turnTexts) {
+      if (t.blk) continue
+      // The same words twice are two blocks, oldest first.
+      const taken = new Set(turnTexts.filter((o) => o.text === t.text).map((o) => o.blk))
+      for (const [i, m] of messages.entries()) {
+        if (m.role !== 'user') continue
+        t.blk = m.content.find((b) => b?.type === 'text' && TURN_TEXT_BLOCKS.has(b.name) && !taken.has(b) && b.text.includes(t.text))
+        if (t.blk) { t.turn = i; t.sentAt = Date.now(); break }
+      }
+    }
+    return turnTexts.filter((t) => t.blk)
+  }
+
+  const saidAfter = (turn) => messages.some((m, i) => i > turn && m.role === 'assistant' &&
+    m.content.some((b) => b?.type === 'tool_use' && b.name === 'say'))
+
+  /** Characters the turns from `from` up to `to` hold as they are sent now. */
+  function sizeOfTurns(from, to) {
+    let n = 0
+    for (let i = from; i < to; i++) {
+      for (const b of messages[i]?.content ?? []) {
+        if (!b || b.name === 'snapshot') continue
+        if (b.type === 'image') n += IMAGE_SIZE
+        else if (b.type === 'text') n += b.text?.length ?? 0
+        else n += JSON.stringify(b.input ?? b.content ?? '').length
+      }
+    }
+    for (const t of turnTexts) if (t.short && t.turn >= from && t.turn < to) n -= t.text.length - t.past.length
+    return n
+  }
+
+  /**
+   * 261227: decides which replaced texts go short on this call. The provider
+   * keeps what the last call sent and reads it back as long as not a single
+   * character of it differs, so shortening on every new line made each line
+   * store the whole loop again: the call the player waits for was the dearest
+   * and the slowest one. So it goes in batches, and between them nothing
+   * earlier changes. A batch takes the oldest text it can such that what
+   * follows it, and must be stored again, is small next to what goes
+   * (MAX_KEPT_SHARE). Where the history changes anyway (the seed's transcript
+   * left, a picture was replaced) or nothing is stored any more (a long
+   * pause), it costs nothing.
+   */
+  function shortenTexts(lastUserIdx) {
+    if (turnTexts.length < 2) return
+    const sent = locateTexts()
+    const ready = sent.filter((t, i) => {
+      if (t.short || t.turn === lastUserIdx) return false
+      const newer = sent.slice(i + 1)
+      if (t.kind === 'checkin') return newer.length > 0
+      return newer.some((n) => n.kind === 'line' && (!t.conversation || n.conversation)) && saidAfter(t.turn)
+    }).sort((x, y) => x.turn - y.turn)
+    const now = Date.now()
+    const readTo = now - storedAt >= STORED_MS ? 0 : Math.min(storedTurns, changedFrom)
+    const goes = (list) => list.reduce((n, t) => n + t.text.length - t.past.length, 0)
+    for (let i = 0; i < ready.length; i++) {
+      const batch = ready.slice(i)
+      const from = now - batch[0].sentAt < STORED_SAFE_MS ? batch[0].turn : 0
+      const again = sizeOfTurns(from, readTo) - goes(batch.filter((t) => t.turn < readTo))
+      if (again > goes(batch) * MAX_KEPT_SHARE) continue
+      for (const t of batch) t.short = true
+      changedFrom = Math.min(changedFrom, batch[0].turn)
+      return
     }
   }
 
@@ -156,6 +286,9 @@ export function createLoop({ iterationCap, logger = console, speakReminder = nul
       if (messages[i].role === 'user') { lastUserIdx = i; break }
     }
 
+    shortenTexts(lastUserIdx)
+    const past = new Map()
+    for (const t of turnTexts) if (t.short) past.set(t.blk, [...(past.get(t.blk) ?? []), t])
     const out = []
     for (let i = 0; i < messages.length; i++) {
       const turn = messages[i]
@@ -179,19 +312,54 @@ export function createLoop({ iterationCap, logger = console, speakReminder = nul
           if (turn.seed && seedConversationSuperseded && SEED_SUPERSEDED_BLOCKS.has(blk.name)) continue
           // Strip the `name` field — Anthropic SDK schema has no `name` on text blocks.
           const { name: _omit, ...rest } = blk
-          newContent.push({ ...rest })
+          const short = past.get(blk)
+          newContent.push(short
+            ? { ...rest, text: short.reduce((s, t) => s.replace(t.text, () => t.past), rest.text) }
+            : { ...rest })
           continue
         }
         // Unknown block type — pass through deep-cloned.
         newContent.push({ ...blk })
       }
+      const marked = i === lastUserIdx && !turn.seed && markBeforeSnapshot(turn.content, newContent)
       out.push({ role: 'user', content: newContent })
+      if (marked) markBeforeChange(out)
     }
     return out
   }
 
+  /**
+   * `content` and `sent` are the same blocks in the same order (nothing of the
+   * last user turn is left out). The snapshot leaves the turn on the next call
+   * and what follows it is restated, so the marker goes on the block before.
+   */
+  function markBeforeSnapshot(content, sent) {
+    const at = content.filter((b) => b && typeof b === 'object').findIndex((b) => b.type === 'text' && b.name === 'snapshot')
+    if (at <= 0) return false
+    sent[at - 1] = { ...sent[at - 1], cache_control: { type: 'ephemeral' } }
+    return true
+  }
+
+  /**
+   * On a call whose history changed further up, the part before the change is
+   * still stored, but a marker finds what is stored only a few blocks back
+   * (20). So the last answer before the change is marked: its end was stored
+   * when the turn after it was sent. It stays until the call is answered, so a
+   * cut-off call and its repeat find the same point.
+   */
+  function markBeforeChange(out) {
+    for (let i = Math.min(changedFrom, out.length) - 1; changedFrom !== Infinity && i >= 0; i--) {
+      if (out[i].role !== 'assistant') continue
+      const at = out[i].content.findLastIndex((b) => b && b.type !== 'thinking' && b.type !== 'redacted_thinking')
+      if (at < 0) continue
+      out[i].content[at] = { ...out[i].content[at], cache_control: { type: 'ephemeral' } }
+      return
+    }
+  }
+
   /** A later turn carries the conversation, so the seed's copy is stale. */
   function supersedeSeedConversation() {
+    if (!seedConversationSuperseded && messages.some((m) => m.seed && m.content.some((b) => SEED_SUPERSEDED_BLOCKS.has(b?.name)))) changedFrom = 0
     seedConversationSuperseded = true
   }
 
@@ -205,6 +373,7 @@ export function createLoop({ iterationCap, logger = console, speakReminder = nul
     appendToolResults,
     demoteOlderImages,
     supersedeSeedConversation,
+    noteTurnText,
     buildAnthropicPayload,
     byteSize,
     get iterationCount() { return iterationCount },

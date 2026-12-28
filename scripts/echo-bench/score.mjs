@@ -36,9 +36,11 @@ for (const r of rows) {
   if (!r.finished) c.cut += 1;
   const v = verdict(r);
   c[v] = (c[v] ?? 0) + 1;
+  if (v === 'kept' && r.heardAt) (c.waits ??= []).push(r.heardAt[r.heard.length - 1] - r.sayEnd);
   cells.set(key, c);
 }
 for (const [k, c] of cells) {
-  const { n, cut, ...v } = c;
-  console.log(`${k}\tn=${n}\t${Object.entries(v).sort().map(([a, b]) => `${a}=${b}`).join(' ')}${cut ? `\tshe was cut in ${cut}` : ''}`);
+  const { n, cut, waits, ...v } = c;
+  const wait = waits ? `\tlast word to sent p50 ${waits.sort((a, b) => a - b)[waits.length >> 1]} ms` : '';
+  console.log(`${k}\tn=${n}\t${Object.entries(v).sort().map(([a, b]) => `${a}=${b}`).join(' ')}${cut ? `\tshe was cut in ${cut}` : ''}${wait}`);
 }

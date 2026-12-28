@@ -628,6 +628,19 @@ The design and its measurements are committed at
   constants, the `noise` sets too (without noise the bench hides the cuts her
   own echo makes). Field signal: `mic_echo_line`
   (instrumenting-surfaces.md).
+  Late speakers (261227, T847; every call): AirPlay plays 1 to 2 s behind the
+  app, so her last words outlast the 500 ms and she answered them. The call
+  now measures the delay: `playbackReference.ts` reads the loudness of each
+  clip from its bytes (a second decode, so her audio path is untouched) and
+  `speakerDelay.ts` lays it over the mic's loudness at every delay up to 2.6 s.
+  From `LATE_SPEAKER_MS` (400 ms) on, the tail is the delay plus 450 ms;
+  below that, and until something is measured, it stays 500 ms. It takes 3 to
+  6 s of her voice, so the first line or two of a call on a late speaker are
+  not covered. A new default output starts it over. Never let words, or
+  `AudioContext.outputLatency` (it leaves out AirPlay and some Bluetooth),
+  decide the delay: too long a tail silently drops real answers. Bench sets:
+  `late`, `lateNoise`, `lateQuick`, `fooled`. DevTools line:
+  `[sei/voice] speaker_delay`.
 - **Session log rides the bot log pipeline (260728).** `backseatLog.ts` mirrors
   chessLog: every diagnostic goes through `slog()` to BOTH the terminal and a
   per-session logRouter (`backseat-<characterId>-<ts>.log` + batched IPC into

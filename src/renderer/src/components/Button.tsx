@@ -31,6 +31,8 @@ interface ButtonProps {
   style?: React.CSSProperties;
   className?: string;
   title?: string;
+  /** Take the keyboard focus when it appears (it replaced what had it). */
+  autoFocus?: boolean;
   /** Tutorial spotlight anchor (260728) — see components/tutorial. */
   'data-tutorial'?: string;
 }
@@ -67,6 +69,7 @@ export function Button({
       disabled={disabled}
       style={style}
       title={title}
+      autoFocus={rest.autoFocus}
       aria-label={rest['aria-label']}
       aria-disabled={rest['aria-disabled']}
       aria-pressed={rest['aria-pressed']}
