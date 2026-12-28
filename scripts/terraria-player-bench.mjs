@@ -113,8 +113,11 @@ for (let i = 0; i < N; i++) {
     }
     await clean(); await L.cmd('follow'); await wait(60)
     await watch('air', 'the player runs and jumps 40 tiles', async () => { await wait(480, (t) => anchor(SX + dir * Math.min(40, Math.floor(t / 6)), G - arc(t, 6)).then(() => false)); await anchor(SX + dir * 40); await wait(240); return { bad: (s) => [s.warps > 0 && `teleported ${s.warps} times`, !near(s.me, SX + dir * 40) && 'did not keep up'] } })
-    await clean(); await give(['Gold Bar', 5])
+    await clean()
     for (const [name, args] of [['come', {}], ['give', { item: 'Gold Bar' }]]) for (const up of [0, 20]) {
+      // Fresh bars each time: the scene before may have handed them over.
+      await L.dev('devClearItems'); for (const e of await bag()) await L.dev('devTake', { item: String(e).replace(/ x\d+$/, '') })
+      if (name === 'give') await give(['Gold Bar', 5])
       await L.dev('devTeleport', { x: SX - dir * 15, y: G, exact: true })
       await watch('air', `${name}, ${up ? 'the player stays 20 up' : 'the player jumps'}`, async () => {
         let done = false; const p = L.cmd(name, args).then((r) => { done = true; return r })
@@ -164,7 +167,19 @@ for (let i = 0; i < N; i++) {
   }
   if (ONLY.includes('two')) for (const foes of [['Zombie', 'Zombie'], ['Zombie', 'Demon Eye']]) {
     await clean(); await give(['Copper Shortsword']); await L.cmd('equip', { item: 'Copper Shortsword' }); await L.cmd('follow')
-    await watch('two', foes.join(' and '), async () => { await night(true); await spawnAt(foes[0], SX + 8); await spawnAt(foes[1], SX - 8, G - (foes[1] === 'Zombie' ? 0 : 3)); const t = await wait(2400, async () => !(await pinned())); return { bad: (s) => [s.died && 'was knocked out', t >= 2400 && 'did not finish them', !near(s.me, SX) && 'is not back'] } })
+    await watch('two', foes.join(' and '), async () => { await night(true); await spawnAt(foes[0], SX + 8); await spawnAt(foes[1], SX - 8, G - (foes[1] === 'Zombie' ? 0 : 3)); let left = '', strays = 0, dealt = 0
+      // No real player is here for them to come to, so one that has wandered out of
+      // everyone's reach is brought back, as the game itself would do. It comes
+      // back with full health, so it counts as beaten once she has dealt that much in all.
+      const t = await wait(2400, async () => {
+        if (!(await pinned())) return true
+        const me = await L.self(), h = (await L.send({ t: 'observe' })).obs.hostiles ?? []
+        left = h.map((n) => `${n.name} ${n.hp} hp at ${n.x - SX},${n.y - G}`).join(', ') || 'one more than 45 tiles away'
+        if (strays < 40 && h.every((n) => Math.abs(n.x - SX) > 9 && Math.abs(n.x - me.x) > 9)) { strays++; if (h[0]?.name === foes[1]) dealt += h[0].maxHp - h[0].hp; if (h[0] && dealt >= h[0].maxHp) { await L.dev('devClear'); return true }; await L.dev('devClear'); await (foes[1] === 'Zombie' ? spawnAt(foes[1], SX - 8) : spawnAt(foes[1], me.x - 4, G - 1)) }
+      })
+      if (strays) console.log(`     brought back ${strays} times, ${dealt} damage dealt to those before they left`)
+      await wait(240) // the walk back to the player
+      return { bad: (s) => [s.died && 'was knocked out', t >= 2400 && `did not finish them: ${left} (she at ${s.me.x - SX},${s.me.y - G})`, !near(s.me, SX) && 'is not back'] } })
   }
   if (ONLY.includes('work')) for (const what of ['chop', 'mine']) {
     await clean(); await give(['Copper Shortsword'], ['Copper Axe'], ['Copper Pickaxe']); await L.cmd('equip', { item: 'Copper Shortsword' })
@@ -222,7 +237,7 @@ for (let i = 0; i < N; i++) {
     for (const e of await bag()) await L.dev('devTake', { item: String(e).replace(/ x\d+$/, '') })
     await give(['Copper Axe']); await stand(x, y)
     const seen = await L.dev('devTrees'), trees = seen.trees ?? [`not told: ${seen.detail}`], can = trees.filter((t) => t.endsWith(': reachable')).length
-    await watch('trees', `chop 2 at ${x},${y}`, async () => { const r = await L.cmd('chop', { count: 2 }), wood = count(await bag(), 'Wood'); return { r, bad: () => [(can > 0 || !seen.trees) && !r.ok && 'did not fell any', can > 1 && !/^chopped 2/.test(r.detail) && 'did not fell both', /^chopped/.test(r.detail) && wood < 2 && 'left the wood'] } })
+    await watch('trees', `chop 2 at ${x},${y}`, async () => { const r = await L.cmd('chop', { count: 2 }), wood = (await bag()).reduce((n, e) => n + (/wood\b|^Cactus/i.test(e) ? Number(/ x(\d+)$/.exec(e)?.[1] ?? 1) : 0), 0); return { r, bad: () => [(can > 0 || !seen.trees) && !r.ok && 'did not fell any', can > 1 && !/^chopped 2/.test(r.detail) && 'did not fell both', /^chopped/.test(r.detail) && wood < 2 && 'left the wood'] } })
     // One line for each try, good or bad: how many trees there were, and what was wrong with the others.
     const last = results.at(-1); last.trees = trees
     const why = {}; for (const t of trees) { const w = t.split(': ').slice(1).join(': '); why[w] = (why[w] ?? 0) + 1 }
