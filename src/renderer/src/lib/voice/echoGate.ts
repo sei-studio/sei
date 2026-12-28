@@ -140,9 +140,24 @@ export const MIN_ECHO_TOKENS = 3;
  *
  * On the bench the latest tail ended 448 ms after her playback, on a speaker
  * 400 ms late in a live room. One 600 ms late or more gets past this. Going to
- * 700 loses 8% of the answers it saves and still does not stop that one.
+ * 700 loses 8% of the answers it saves and still does not stop that one, so a
+ * later speaker is measured instead: see echoTailMs.
  */
 export const ECHO_TAIL_MS = 500;
+/** Speakers this late need more than ECHO_TAIL_MS. Below it nothing changes. */
+export const LATE_SPEAKER_MS = 400;
+/** After the delay: the room, her last word, and how coarsely it is timed. */
+const LATE_TAIL_MARGIN_MS = 450;
+
+/**
+ * How long her voice can still reach the mic after her playback ended, on
+ * speakers measured `delayMs` late (speakerDelay.ts, 261227, T847; null = not
+ * known). A real answer loses nothing by the longer wait: the player hears
+ * her that much later too.
+ */
+export function echoTailMs(delayMs: number | null): number {
+  return delayMs === null || delayMs < LATE_SPEAKER_MS ? ECHO_TAIL_MS : delayMs + LATE_TAIL_MARGIN_MS;
+}
 /**
  * A cut stops her at the pause a possible barge-in made, so the speech that
  * made it was already running then: its line starts before the pause. One that
@@ -154,12 +169,16 @@ export const CUT_SPEECH_SLACK_MS = 200;
 
 /**
  * Can `line` (0 = still audible) be what the mic heard as `info`? Timing only;
- * the words decide after this.
+ * the words decide after this. `tailMs`: echoTailMs.
  */
-export function echoLineInReach(line: { t0: number; t1: number }, info: Pick<MicEchoInfo, 't0' | 't1'>): boolean {
+export function echoLineInReach(
+  line: { t0: number; t1: number },
+  info: Pick<MicEchoInfo, 't0' | 't1'>,
+  tailMs: number = ECHO_TAIL_MS,
+): boolean {
   // Generous slack: the mic hears her a beat late, and an utterance's bounds
-  // are approximate.
-  return line.t0 <= info.t1 + 500 && (!line.t1 || line.t1 >= info.t0 - 1_500);
+  // are approximate. A second more than her tail, so late speakers get it too.
+  return line.t0 <= info.t1 + 500 && (!line.t1 || line.t1 >= info.t0 - (tailMs + 1_000));
 }
 
 /**
@@ -180,10 +199,11 @@ export function echoLineInReach(line: { t0: number; t1: number }, info: Pick<Mic
 export function outlastsHerVoice(
   line: { t1: number; cut: boolean },
   info: Pick<MicEchoInfo, 't0' | 'speechEnd' | 'purpose'>,
+  tailMs: number = ECHO_TAIL_MS,
 ): boolean {
   if (info.purpose !== 'utterance' || info.speechEnd === undefined || !line.t1) return false;
   if (line.cut && info.t0 <= line.t1 + CUT_SPEECH_SLACK_MS) return false;
-  return info.speechEnd >= line.t1 + ECHO_TAIL_MS;
+  return info.speechEnd >= line.t1 + tailMs;
 }
 
 export function dbOf(rms: number): number {

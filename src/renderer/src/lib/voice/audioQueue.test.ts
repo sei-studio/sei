@@ -544,6 +544,40 @@ describe('audioQueue container sniff (261103 Fish Audio fallback)', () => {
     expect(FakeMediaSource.instances).toHaveLength(1);
   });
 
+  it('hands every clip to the speaker delay once: all of it, or what a cut left (261227, T847)', () => {
+    const followed: Array<{ el: unknown; bytes: number[][]; stopped: number }> = [];
+    const q = createAudioQueue(vi.fn(), undefined, undefined, (el) => {
+      const c = { el, bytes: [] as number[][], stopped: 0 };
+      followed.push(c);
+      return {
+        audio: (parts) => void c.bytes.push(parts.flatMap((p) => [...new Uint8Array(p)])),
+        stop: () => { c.stopped += 1; },
+      };
+    });
+    const whole = q.enqueueStream('sui', 'streamed', 1);
+    whole.push(mp3());
+    whole.push(mp3());
+    expect(followed[0]).toMatchObject({ el: FakeAudio.instances[0], bytes: [], stopped: 0 });
+    whole.end();
+    expect(followed[0].bytes).toEqual([[0xff, 0xf3, 1, 2, 0xff, 0xf3, 1, 2]]);
+    FakeAudio.instances[0].dispatch('ended');
+    expect(followed[0].stopped).toBe(1);
+    const cut = q.enqueueStream('sui', 'cut', 1);
+    cut.push(mp3());
+    q.stop();
+    cut.push(mp3());
+    expect(followed[1]).toMatchObject({ bytes: [[0xff, 0xf3, 1, 2]], stopped: 1 });
+    const p = createAudioQueue(vi.fn(), undefined, undefined, (el) => {
+      const c = { el, bytes: [] as number[][], stopped: 0 };
+      followed.push(c);
+      return { audio: (parts) => void c.bytes.push(parts.map((b) => b.byteLength)), stop: () => { c.stopped += 1; } };
+    });
+    p.enqueue(riff(), 'sui', 'one blob', 1);
+    expect(followed[2].bytes).toEqual([[8]]);
+    p.stop();
+    expect(followed[2].stopped).toBe(1);
+  });
+
   it('clear() while sniffing drops the slot; late bytes are ignored', () => {
     const onDone = vi.fn();
     const q = createAudioQueue(vi.fn());

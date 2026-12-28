@@ -774,10 +774,54 @@ started another line within 5 s). Never the words. At most 40 a call.
 Rebuilt in main from closed enums (`shared/micEchoLine.ts`). Success signal:
 `dropped` + `own` + `said_again` per voice call falls. Alarms: `kept` with
 `cut` false, a high `leak_db` and `end_ms` just over 500 is her own voice
-getting through on a late speaker (`ECHO_TAIL_MS`). `dropped` with `cut` true
+getting through on a late speaker (`ECHO_TAIL_MS`). Since 261227 (T847) the
+line also has `delay_ms` (how late the speakers were measured to play; absent
+until known), `delay_applied` (the hold was longer than 500 ms because of it)
+and `output_latency_ms` (what the browser claims, for comparison only).
+Alarm: `dropped` + `own` + `delay_applied` with `end_ms` over 500 and
+`said_again` is a real answer lost to a delay measured wrong, more so on a
+`headset`. `dropped` with `cut` true
 is either her own echo cutting her off (no `said_again`), or a player who
 talked over her in her own words and was not heard (`said_again`, more so on a
 `headset`). `kept` with `cut` true is something said after the cut.
+
+**Speaker delay on `voice_call_ended` (261227, T847).** `speaker_delay_ms` (the
+last one measured; absent = none), `speaker_delay_applied` (it lengthened the
+echo hold at some point in the call), `speaker_delay_after_ms` (from connect
+to the first measurement), `speaker_delay_checks` / `speaker_delay_matches`
+(2 s pieces of her voice compared, and how many matched the mic at one
+delay), `speaker_delay_resets` (the output device changed),
+`output_latency_ms`. Numbers only (`shared/callSpeakers.ts`). In a group call
+every companion's event carries the same ones. Success signal: `kept` lines
+with `end_ms` of 500 to 2500 and a high `leak_db` fall on calls with
+`speaker_delay_applied`. Health: `matches` near 0 over many `checks` is normal
+on headphones and with a good echo canceller.
+
+**The player's mic on `voice_call_ended` (261228, T853).** Some players on a
+call are never heard; these say why. `mic_frames`
+(`none|some`), `mic_peak` (loudest frame outside her own lines: `zero`,
+`very_low` under 0.003, `below_gate` under 0.012, `speech`), `mic_segments`
+(the level opened speech) / `mic_transcripts` (came back with words) /
+`mic_lines_sent` (reached a companion), `mic_device`
+(`default|picked|fallback`), `mic_opened` (false: the device was gone at the
+end), `mic_reopened`, `mic_muted_pct`, `mic_in_app_mute` (presses of mute),
+`mic_probe` (`none|silent|signal|failed`: the unprocessed 2 s listen; `failed` also when
+the system kept noise suppression on),
+`mic_hint` (`none|no_signal`, the line that was shown), `mic_hint_action`
+(`none|checked|just_listening|device_picked`, the last one),
+`mic_heard_after_hint`, `mic_told` (this companion spoke in the one turn that
+told her, at the earliest two minutes after an unanswered line) and
+`mic_quiet` (the "too quiet" line WOULD have been shown; nothing is shown
+yet). Per companion from its own start, group joiners included; only the
+renderer's hang-up carries them, so a call main closed has none. Counted in
+`lib/voice/micHealth.ts`, rebuilt in main from closed lists
+(`shared/callMic.ts`): no audio, words or device names. Success signal: of the
+calls with `mic_hint = no_signal`, the share with `mic_heard_after_hint`
+rises. Alarms: `mic_probe = failed` is common (the listen cannot run on some
+systems, so the line never shows), or `just_listening` outnumbers `checked`
+and `device_picked` (the line reaches people whose mic is fine, for example
+one behind a noise gate that outputs zeros). Muted people: `mic_in_app_mute`
+over 0 with a high `mic_muted_pct`.
 
 **Call connect timing on `voice_call_ended` (261127, O5 speed, T563).**
 reply_latency starts at the first utterance, so nothing timed the dial. The

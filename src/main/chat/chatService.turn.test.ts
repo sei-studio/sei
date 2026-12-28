@@ -629,6 +629,18 @@ describe('silence-by-convention + idle nudge (260707)', () => {
     expect(JSON.stringify(req.messages)).toContain('quiet for about 42 seconds');
   });
 
+  it('idle nudge says the mic gives no sound only when the call reports it (261228)', async () => {
+    setCallActive(CHAR, true);
+    const sent = async (opts?: { micSilent?: boolean }): Promise<string> => {
+      createSpy.mockResolvedValueOnce({ content: [{ type: 'text', text: '(silence)' }] });
+      await sendVoiceIdleTurn(CHAR, 42, [], opts);
+      const calls = createSpy.mock.calls;
+      return JSON.stringify((calls[calls.length - 1][0] as { messages: unknown }).messages);
+    };
+    expect(await sent({ micSilent: true })).toContain('no sound is coming from the player');
+    expect(await sent()).not.toContain('no sound is coming');
+  });
+
   it('idle nudge surfaces end_call: the goodbye is returned AND endCall is flagged', async () => {
     setCallActive(CHAR, true);
     createSpy.mockResolvedValueOnce({

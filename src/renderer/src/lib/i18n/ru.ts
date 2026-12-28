@@ -2590,6 +2590,9 @@ export const RU: Record<string, string> = {
   "How easily sound counts as you talking on a call. Turn it down if breathing, typing or background noise gets picked up. Turn it up if your companion misses quiet speech.": "Насколько легко звук считается вашей речью в звонке. Уменьшите, если микрофон ловит дыхание, клавиатуру или фоновый шум. Увеличьте, если ваш компаньон не слышит тихую речь.",
   "Sei is not allowed to use your microphone.": "Sei не разрешено использовать ваш микрофон.",
   "Could not open the microphone. Another app may be using it.": "Не удалось открыть микрофон. Возможно, его использует другое приложение.",
+  "No sound is coming from your microphone.": "С твоего микрофона не поступает звук.",
+  "Check microphone": "Проверить микрофон",
+  "Just listening": "Я просто слушаю",
   "The microphone you picked is not connected, so calls use the default one.": "Выбранный микрофон не подключен, поэтому в звонках используется микрофон по умолчанию.",
   "[using the default microphone, the one picked in Settings is not connected]": "[используется микрофон по умолчанию, выбранный в настройках не подключен]",
   // T630: chat attachments + read replies aloud.

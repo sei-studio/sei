@@ -2590,6 +2590,9 @@ export const ES: Record<string, string> = {
   "How easily sound counts as you talking on a call. Turn it down if breathing, typing or background noise gets picked up. Turn it up if your companion misses quiet speech.": "Qué tan fácil es que un sonido cuente como que hablas en una llamada. Bájala si se capta tu respiración, el teclado o el ruido de fondo. Súbela si tu compi no oye cuando hablas bajo.",
   "Sei is not allowed to use your microphone.": "Sei no tiene permiso para usar tu micrófono.",
   "Could not open the microphone. Another app may be using it.": "No se pudo abrir el micrófono. Puede que otra app lo esté usando.",
+  "No sound is coming from your microphone.": "No llega ningún sonido de tu micrófono.",
+  "Check microphone": "Revisar micrófono",
+  "Just listening": "Solo escucho",
   "The microphone you picked is not connected, so calls use the default one.": "El micrófono que elegiste no está conectado, así que las llamadas usan el predeterminado.",
   "[using the default microphone, the one picked in Settings is not connected]": "[usando el micrófono predeterminado, el elegido en Ajustes no está conectado]",
   // T630: chat attachments + read replies aloud.

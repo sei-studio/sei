@@ -300,11 +300,11 @@ describe('mic_echo_line', () => {
     expect(c.events()).toEqual([
       {
         verdict: 'dropped', source: 'own', output: 'headset', words: 4, overlap_pct: 100, her_playing: false, cut: false,
-        start_ms: -706, end_ms: 240, leak_db: 21, share: false, said_again: true,
+        start_ms: -706, end_ms: 240, leak_db: 21, delay_applied: false, share: false, said_again: true,
       },
       {
         verdict: 'kept', source: 'own', output: 'headset', words: 3, overlap_pct: 67, her_playing: false, cut: false,
-        start_ms: -156, end_ms: 950, share: false, said_again: false,
+        start_ms: -156, end_ms: 950, delay_applied: false, share: false, said_again: false,
       },
     ]);
   }, 60_000);

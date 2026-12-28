@@ -1,0 +1,21 @@
+/* The notice itself is .fallbackPrompt (VoiceCallScreen.module.css); this
+   only lets the opened check wrap under the line. */
+.prompt {
+  flex-wrap: wrap;
+}
+
+.check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-md);
+  flex: 1 1 100%;
+}
+
+.check > button {
+  margin-left: auto;
+}
+
+.failed {
+  flex-basis: 100%;
+}

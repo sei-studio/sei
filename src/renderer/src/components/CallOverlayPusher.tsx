@@ -19,6 +19,7 @@
 import { useEffect } from 'react';
 import { useVoiceStore } from '../lib/stores/useVoiceStore';
 import { useUiStore } from '../lib/stores/useUiStore';
+import { useCallMicStore } from '../lib/voice/callMic';
 import { useDataStore } from '../lib/stores/useDataStore';
 import { useChessStore } from '../lib/stores/useChessStore';
 import { useDrawStore } from '../lib/stores/useDrawStore';
@@ -55,6 +56,7 @@ export function CallOverlayPusher(): null {
   const lastSpoken = useVoiceStore((s) => s.lastSpoken);
   const lastSpokenId = useVoiceStore((s) => s.lastSpokenId);
   const callMuted = useUiStore((s) => s.callMuted);
+  const micSilent = useCallMicStore((s) => s.noSignal);
   const lang = useLangStore((s) => s.lang);
   const chessGames = useChessStore((s) => s.games);
   const drawGames = useDrawStore((s) => s.games);
@@ -135,6 +137,7 @@ export function CallOverlayPusher(): null {
         // buttons and feed the caption box.
         onCall: callActive || backseatLive,
         muted: callMuted,
+        micSilent: micSilent && !callMuted,
         lang,
         lastSpoken: lastSpoken || null,
         lastSpokenId,
@@ -161,7 +164,7 @@ export function CallOverlayPusher(): null {
         /* overlay is best-effort; a failed push never affects the app */
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [idsKey, mode, speakingId, lastSpoken, lastSpokenId, avatarPrefs, manifests, callActive, backseatLive, callMuted, lang]);
+  }, [idsKey, mode, speakingId, lastSpoken, lastSpokenId, avatarPrefs, manifests, callActive, backseatLive, callMuted, micSilent, lang]);
 
   return null;
 }

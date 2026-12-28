@@ -47,6 +47,8 @@ import type { PopupAction } from './popupActions';
 import type { BackseatEndReasonArg, BackseatStartTrigger, CallEndReason, CaptureFailDetail } from './callEndReasons';
 import type { CallInterruptCounts } from './callInterrupts';
 import type { CallConnectTiming } from './callConnect';
+import type { CallSpeakers } from './callSpeakers';
+import type { CallMicReport } from './callMic';
 import type { RendererCallStage } from './callStages';
 import type { PersonaAppealResult, PersonaBlockedEvent, PersonaCheckResult, PersonaLabelState } from './personaModeration';
 import type { FishAudioResult, FishFailureReason, FishOverrideResult } from './fishVoices';
@@ -1070,6 +1072,8 @@ export interface CallOverlayState {
   onCall?: boolean;
   /** Mic mute (useUiStore.callMuted), mirrored so the overlay button lights. */
   muted?: boolean;
+  /** 261228: no sound comes from the mic; marks the mute button. */
+  micSilent?: boolean;
   /** The companion line currently/last audibly spoken (caption content). */
   lastSpoken?: string | null;
   /** Which companion said `lastSpoken`. */
@@ -3253,6 +3257,12 @@ export interface RendererApi {
     /** Hang-up only (261127): the dialed companion's connect timing for
      *  voice_call_ended (shared/callConnect.ts). */
     connect?: CallConnectTiming;
+    /** Hang-up only (261227): how late the speakers played, for
+     *  voice_call_ended (shared/callSpeakers.ts). */
+    speakers?: CallSpeakers;
+    /** Hang-up only (261228): what the mic gave the call, for
+     *  voice_call_ended (shared/callMic.ts). */
+    mic?: CallMicReport;
   }): Promise<void>;
   /** A step of the call start, kept on disk for crash reports (261226). */
   voiceCallStage(stage: RendererCallStage): void;
@@ -3304,6 +3314,9 @@ export interface RendererApi {
      * follow-up. At most one per question.
      */
     awaitingAnswer?: boolean;
+    /** 261228 (T853): no sound comes from the player's mic. Sent until she has
+     *  spoken in such a turn, then never again on the call. */
+    micSilent?: boolean;
   }): Promise<{ messages: ChatMessage[]; endCall?: boolean }>;
   /**
    * Subscribe to main-initiated call hang-ups: the companion called
