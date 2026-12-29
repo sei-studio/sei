@@ -4,12 +4,13 @@
  * calls the chat screen makes, so history, typing pace, in-game routing and
  * error lines are the normal ones. What she says stands over her, on cream.
  */
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import type { Character } from '@shared/characterSchema';
 import { CHAT_TEXT_MAX, chatRowHidden, type ChatMessage } from '@shared/ipc';
 import { useT } from '../lib/i18n';
 import { useChatStore } from '../lib/stores/useChatStore';
-import { besideField, fieldSpot, moveTo, overSpot, useFollow, type Anchor, type Drawn } from './follow';
+import { useIslandStore } from '../lib/stores/useIslandStore';
+import { besideField, fieldSpot, freeSpot, moveTo, overSpot, useFollow, type Anchor, type Drawn, type Rect, type Side, type Size } from './follow';
 import { IslandIcon } from './IslandIcon';
 import { openCall, openChat, openPage, openPlay } from './townActions';
 import styles from './Island.module.css';
@@ -32,18 +33,41 @@ export interface QuickChatProps {
   /** Where she stands in the town. */
   anchor: Anchor;
   drawn: Drawn;
+  /** The buildings on screen now: her words stay off the roof next to her. */
+  roofs: () => readonly Rect[];
 }
 
-export function QuickChat({ who, anchor, drawn }: QuickChatProps): React.ReactElement {
+/** Narrower words fit beside a wide building. */
+const SAY_NARROW = 300;
+
+export function QuickChat({ who, anchor, drawn, roofs }: QuickChatProps): React.ReactElement {
   const t = useT();
   const load = useChatStore((s) => s.load);
   const send = useChatStore((s) => s.send);
   const messages = useChatStore((s) => s.messages[who.id]);
   const awaiting = useChatStore((s) => s.awaiting[who.id] === true);
-  const [draft, setDraft] = useState('');
+  // Kept while the box is closed: a click on the town or Escape loses nothing.
+  const draft = useIslandStore((s) => s.drafts[who.id] ?? '');
+  const setDraft = useIslandStore((s) => s.setDraft);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const sayRef = useRef<HTMLDivElement | null>(null);
   const line = latestLine(messages);
+  const side = useRef<Side>('over');
+  // Her words in both widths, measured once per line and window.
+  const measured = useRef<{ key: string; sizes: Size[] } | null>(null);
+  const sizesOf = (say: HTMLElement, town: Size): Size[] => {
+    const key = `${town.w}x${town.h}:${awaiting ? '…' : line?.text}`;
+    if (measured.current?.key !== key) {
+      const now = say.style.width;
+      const sizes = ['', `${SAY_NARROW}px`].map((w) => {
+        say.style.width = w;
+        return { w: say.offsetWidth, h: say.offsetHeight };
+      });
+      say.style.width = now;
+      measured.current = { key, sizes };
+    }
+    return measured.current.sizes;
+  };
 
   useEffect(() => {
     void load(who.id);
@@ -63,17 +87,26 @@ export function QuickChat({ who, anchor, drawn }: QuickChatProps): React.ReactEl
     moveTo(box, at.x, at.y);
     const say = sayRef.current;
     if (!say) return;
-    const words = { w: say.offsetWidth, h: say.offsetHeight };
-    const over = besideField(size, overSpot(size, words, head), words, at, field);
-    moveTo(say, over.x, over.y);
-    say.style.setProperty('--tail', `${Math.round(head.x - over.x)}px`);
+    const sizes = sizesOf(say, size);
+    const over = besideField(size, overSpot(size, sizes[0], head), sizes[0], at, field);
+    const spot = freeSpot(size, sizes, head, (head.y + foot.y) / 2, roofs(), {
+      over,
+      aside: (foot.y - head.y) * 0.4,
+      taken: { left: at.x, top: at.y, right: at.x + field.w, bottom: at.y + field.h },
+      before: side.current,
+    });
+    side.current = spot.side;
+    say.dataset.side = spot.side;
+    say.style.width = spot.size ? `${SAY_NARROW}px` : '';
+    moveTo(say, spot.x, spot.y);
+    say.style.setProperty('--tail', `${Math.round(spot.side === 'over' ? head.x - spot.x : spot.tail)}px`);
   };
   useFollow(place, drawn);
 
   const doSend = (): void => {
     const text = draft.trim();
     if (!text) return;
-    setDraft('');
+    setDraft(who.id, '');
     void send(who.id, text, undefined, undefined, { typed: true });
   };
 
@@ -102,7 +135,7 @@ export function QuickChat({ who, anchor, drawn }: QuickChatProps): React.ReactEl
             placeholder={t('Say something')}
             aria-label={t('Message {name}', { name: who.name })}
             autoFocus
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => setDraft(who.id, e.target.value)}
             onKeyDown={(e) => {
               // An input method's Enter confirms the word, it does not send.
               if (e.nativeEvent.isComposing || e.keyCode === 229) return;

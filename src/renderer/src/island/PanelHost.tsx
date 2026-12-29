@@ -9,73 +9,22 @@
  * CSS rule for the panel box: no transform, filter, contain or z-index on it.
  * Screens draw position:fixed dialogs inside themselves, and any of those
  * would trap them in the panel.
+ *
+ * When the town cannot go on (no graphics, a crash), an open panel stays as it
+ * is, with what was typed in it. Classic takes over when it closes.
  */
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useT } from '../lib/i18n';
 import { sei } from '../lib/ipcClient';
-import { useChessStore } from '../lib/stores/useChessStore';
 import { useDataStore } from '../lib/stores/useDataStore';
-import { useIslandStore } from '../lib/stores/useIslandStore';
+import { useIslandStore, type FallbackReason } from '../lib/stores/useIslandStore';
 import { useUiStore, type View } from '../lib/stores/useUiStore';
+import { useEscape } from './escape';
 import { IslandIcon } from './IslandIcon';
 import { Town } from './Town';
 import { closePanel, goBack, trackBack } from './panelNav';
-import { escapeStep, isPanel, panelLayout, placeOf, SIDE_PANEL_MIN_W } from './panelRules';
+import { isPanel, panelLayout, placeOf, SIDE_PANEL_MIN_W } from './panelRules';
 import styles from './Island.module.css';
-
-const POPOVERS = '[aria-modal="true"],[role="menu"],[role="listbox"],[role="tooltip"],[aria-expanded="true"]';
-
-function dialogOpen(): boolean {
-  const ui = useUiStore.getState();
-  if (ui.modal || ui.gameFullscreen) return true;
-  if (Object.values(useChessStore.getState().ui).some((u) => u?.pendingPromotion)) return true;
-  return document.querySelector('[aria-modal="true"]') !== null;
-}
-
-function typingText(): HTMLElement | null {
-  const el = document.activeElement;
-  if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
-    const text = !['checkbox', 'radio', 'range', 'button', 'file', 'color'].includes(el.type);
-    return text && el.value !== '' ? el : null;
-  }
-  return el instanceof HTMLElement && el.isContentEditable && el.textContent ? el : null;
-}
-
-/**
- * Escape, last in line. The app has a dozen small popovers with their own
- * window-level Escape handler, so this one looks first (capture), lets all of
- * them run, and acts only when none of them closed anything.
- */
-function useEscape(): void {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape' || e.isComposing) return;
-      const blocked = dialogOpen();
-      const typing = typingText();
-      const popovers = document.querySelectorAll(POPOVERS).length;
-      window.setTimeout(() => {
-        const handled = e.defaultPrevented || document.querySelectorAll(POPOVERS).length < popovers;
-        const ui = useUiStore.getState();
-        const island = useIslandStore.getState();
-        const place = placeOf(ui);
-        const step = escapeStep({
-          blocked: blocked || handled,
-          typing: typing !== null,
-          panel: isPanel(place),
-          bare: isPanel(place) && panelLayout(ui.view, ui.gameFullscreen, window.innerWidth) === 'bare',
-          back: island.back !== null,
-          box: island.box !== null,
-        });
-        if (step === 'blur') typing?.blur();
-        else if (step === 'close-box') island.setBox(null);
-        else if (step === 'back') goBack();
-        else if (step === 'close') closePanel();
-      }, 0);
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, []);
-}
 
 function usePanelTitle(view: View): string {
   const t = useT();
@@ -96,6 +45,21 @@ function usePanelTitle(view: View): string {
       return t('Awaken a companion');
     default:
       return name ?? '';
+  }
+}
+
+/** A crash while drawing the town ends the town, not the screen over it. */
+class TownBoundary extends React.Component<{ onGone: (reason: FallbackReason) => void; children: React.ReactNode }, { crashed: boolean }> {
+  state = { crashed: false };
+  static getDerivedStateFromError(): { crashed: boolean } {
+    return { crashed: true };
+  }
+  componentDidCatch(err: Error): void {
+    console.error('[sei] the town crashed, back to classic', err);
+    this.props.onGone('crashed');
+  }
+  render(): React.ReactNode {
+    return this.state.crashed ? null : this.props.children;
   }
 }
 
@@ -145,7 +109,18 @@ export function PanelHost({ children }: PanelHostProps): React.ReactElement {
   }, []);
 
   const open = isPanel(placeOf({ view, homeTab }));
-  const layout = open ? panelLayout(view, gameFullscreen, width) : null;
+  // Why there is no town any more, while a panel is still open.
+  const [gone, setGone] = useState<FallbackReason | null>(null);
+  const onGone = useCallback((reason: FallbackReason): void => {
+    if (isPanel(placeOf(useUiStore.getState()))) setGone(reason);
+    else useIslandStore.getState().fail(reason);
+  }, []);
+  useEffect(() => {
+    if (gone && !open) useIslandStore.getState().fail(gone);
+  }, [gone, open]);
+
+  const wanted = open ? panelLayout(view, gameFullscreen, width) : null;
+  const layout = gone && wanted === 'side' ? 'window' : wanted;
   const sideWidth = layout === 'side' ? SIDE_PANEL_MIN_W : 0;
 
   // Keyboard users land in the panel, unless the screen took focus itself.
@@ -160,7 +135,11 @@ export function PanelHost({ children }: PanelHostProps): React.ReactElement {
     <div ref={rootRef} className={styles.root}>
       {/* `inert`: with the town covered, Tab must not reach the controls behind. */}
       <div className={styles.town} inert={layout === 'window' || layout === 'bare'}>
-        <Town layout={layout} sideWidth={sideWidth} />
+        {gone ? null : (
+          <TownBoundary onGone={onGone}>
+            <Town layout={layout} sideWidth={sideWidth} onGone={onGone} />
+          </TownBoundary>
+        )}
       </div>
       {layout ? (
         <section

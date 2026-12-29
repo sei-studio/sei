@@ -36,6 +36,8 @@ interface IslandState {
   /** The one panel "Back" returns to (never more than one deep). */
   back: Place | null;
   box: IslandBox | null;
+  /** What was typed to somebody in the town and not sent, by companion. */
+  drafts: Readonly<Record<string, string>>;
   hydrate: (cfg: Pick<UserConfig, 'home_view' | 'island_rail'>) => void;
   /** Saves first, then switches: Settings remounts on the switch and re-reads config. */
   setHomeView: (v: HomeViewMode) => Promise<void>;
@@ -43,7 +45,8 @@ interface IslandState {
   fail: (reason: FallbackReason) => void;
   setBack: (v: Place | null) => void;
   setBox: (b: IslandBox | null) => void;
-  /** Account switch: boxes and the back place name the old account's people. */
+  setDraft: (characterId: string, text: string) => void;
+  /** Account switch: boxes, drafts and the back place name the old account's people. */
   resetForScope: () => void;
 }
 
@@ -70,6 +73,7 @@ export const useIslandStore = create<IslandState>((set, get) => ({
   failed: false,
   back: null,
   box: null,
+  drafts: {},
   hydrate: (cfg) => set({ homeView: homeViewOf(cfg), showRail: cfg.island_rail === true }),
   setHomeView: async (v) => {
     if (v === get().homeView && !get().failed) return;
@@ -89,7 +93,8 @@ export const useIslandStore = create<IslandState>((set, get) => ({
   },
   setBack: (v) => set({ back: v }),
   setBox: (b) => set({ box: b }),
-  resetForScope: () => set({ back: null, box: null }),
+  setDraft: (id, text) => set((s) => ({ drafts: { ...s.drafts, [id]: text } })),
+  resetForScope: () => set({ back: null, box: null, drafts: {} }),
 }));
 
 /** Pure: is the island the home right now? */

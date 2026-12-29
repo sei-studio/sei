@@ -55,6 +55,11 @@ export function panelLayout(view: View, gameFullscreen: boolean, width: number):
   return 'window';
 }
 
+/** A screen that is one form: what was typed or picked is gone when it closes. */
+export function isForm(view: View): boolean {
+  return view.kind === 'add-character';
+}
+
 function viewKey(v: View): string {
   const id = 'characterId' in v ? v.characterId : 'id' in v ? v.id : '';
   return `${v.kind}:${id ?? ''}`;
@@ -95,6 +100,8 @@ export function escapeStep(s: {
   blocked: boolean;
   /** The focused text field has text in it. */
   typing: boolean;
+  /** The screen holds input that closing it would lose. */
+  unsaved: boolean;
   panel: boolean;
   bare: boolean;
   back: boolean;
@@ -103,5 +110,6 @@ export function escapeStep(s: {
   if (s.blocked || s.bare) return 'none';
   if (s.typing) return 'blur';
   if (!s.panel) return s.box ? 'close-box' : 'none';
+  if (s.unsaved) return 'none';
   return s.back ? 'back' : 'close';
 }

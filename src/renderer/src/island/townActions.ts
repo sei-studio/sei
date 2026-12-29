@@ -66,6 +66,8 @@ export function openShare(id: string): string | null {
 export function openTerminal(partyFull: boolean): void {
   closeBox();
   if (partyFull) {
+    // The same event the classic home sends when World is opened.
+    sei.track('world_browsed');
     ui().setHomeTab('world');
     ui().navigate({ kind: 'home' });
   } else {

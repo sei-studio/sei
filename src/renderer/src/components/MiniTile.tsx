@@ -38,7 +38,7 @@ import { useDataStore } from '../lib/stores/useDataStore';
 import { useChessStore, isChessOpen, isChessReplayOpen } from '../lib/stores/useChessStore';
 import { useDrawStore } from '../lib/stores/useDrawStore';
 import { useMcDashboardStore } from '../lib/stores/useMcDashboardStore';
-import { useIslandOn } from '../lib/stores/useIslandStore';
+import { useIslandOn, useIslandStore } from '../lib/stores/useIslandStore';
 import { GAMES } from '../lib/games';
 import { PixelPortrait } from './PixelPortrait';
 import { BackIcon } from './icons';
@@ -128,6 +128,9 @@ export function MiniTile(): React.ReactElement | null {
   const drawGames = useDrawStore((s) => s.games);
   const mcLaunch = useMcDashboardStore((s) => s.launch);
   const islandOn = useIslandOn();
+  // T845: the boxes of the town (who?, a building, a quick chat) stand where
+  // the tile floats, and need the clicks. The menu is in the other corner.
+  const islandBox = useIslandStore((s) => s.box !== null && s.box.kind !== 'menu');
   const homeTab = useUiStore((s) => s.homeTab);
   const clearance = useComposerClearance(
     view.kind === 'chat' && !gameFullscreen ? view.characterId : null,
@@ -137,6 +140,7 @@ export function MiniTile(): React.ReactElement | null {
   const bottom = bareTown ? ISLAND_CONTROLS_PX : clearance;
 
   if (!TILE_VIEWS.has(view.kind)) return null;
+  if (bareTown && islandBox) return null;
   // In-app fullscreen: the game surface owns every pixel (rail, chat and top
   // bar are gone) and its chrome row already carries the call cluster.
   if (gameFullscreen) return null;

@@ -193,6 +193,11 @@
   outline: 4px solid var(--isl-blue);
 }
 
+/* Not on this computer yet: muted, like the classic card. */
+.town .face[data-cloud] > :first-child {
+  opacity: 0.55;
+}
+
 .town .slot {
   display: flex;
   align-items: center;
@@ -243,6 +248,7 @@
 
 .icons {
   display: flex;
+  gap: 8px;
 }
 
 .turn {
@@ -274,7 +280,8 @@
   display: inline-flex;
   flex-direction: column;
   align-items: center;
-  width: 96px;
+  /* Wider for a longer word (Playtime in Russian), so two labels never meet. */
+  min-width: 96px;
 }
 
 .town .ico::before {
@@ -404,6 +411,7 @@
 /* A box that stands over its building; TownBoxes.tsx moves it. */
 .anchored {
   position: absolute;
+  outline: 0;
   left: 0;
   top: 0;
   max-width: calc(100% - 2 * var(--edge));
@@ -494,6 +502,27 @@
   border: 12px solid transparent;
   border-top-color: var(--isl-cream);
   border-bottom: 0;
+}
+
+/* Beside a building instead of over it: the point is on the side she stands. */
+.say[data-side='right']::after,
+.say[data-side='left']::after {
+  top: var(--tail);
+  margin: -12px 0 0;
+  border: 12px solid transparent;
+}
+
+.say[data-side='right']::after {
+  left: auto;
+  right: 100%;
+  border-right-color: var(--isl-cream);
+  border-left: 0;
+}
+
+.say[data-side='left']::after {
+  left: 100%;
+  border-left-color: var(--isl-cream);
+  border-right: 0;
 }
 
 .say b {
