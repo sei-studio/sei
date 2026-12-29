@@ -151,7 +151,7 @@ const IslandRoot = lazy(() =>
   import('./island/IslandRoot').catch((err: unknown) => {
     console.warn('[sei] the island home did not load, back to classic', err);
     useIslandStore.getState().fail('load_failed');
-    return { default: (): React.ReactElement | null => null };
+    return { default: (_: { children: React.ReactNode }): React.ReactElement => <></> };
   }),
 );
 /** The island fills its corner of the window: no rounded edge, no scrolling. */

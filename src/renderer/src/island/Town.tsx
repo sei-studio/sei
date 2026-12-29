@@ -46,15 +46,18 @@ function useWindowShown(): boolean {
 }
 
 /** The player's name, for their own figure. */
-function usePlayerName(): string {
+function usePlayerName(onTown: boolean): string {
   const t = useT();
   const [name, setName] = useState('');
+  // Read again each time the town is back: Settings may have changed it, or
+  // another account signed in.
   useEffect(() => {
+    if (!onTown) return;
     void sei
       .getConfig()
       .then((cfg) => setName((cfg.preferred_name ?? '').trim()))
       .catch(() => {});
-  }, []);
+  }, [onTown]);
   return name || t('You');
 }
 
@@ -114,7 +117,7 @@ export function Town({ layout, sideWidth }: TownProps): React.ReactElement {
   const party = useParty();
   const quest = useQuest(party);
   const { activityOf, gameRunning, sharing } = useLive();
-  const playerName = usePlayerName();
+  const playerName = usePlayerName(layout === null);
   const shown = useWindowShown();
   const box = useIslandStore((s) => s.box);
   const setBox = useIslandStore((s) => s.setBox);

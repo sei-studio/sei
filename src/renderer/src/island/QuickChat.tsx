@@ -39,7 +39,6 @@ export function QuickChat({ who, anchor }: QuickChatProps): React.ReactElement {
   const load = useChatStore((s) => s.load);
   const send = useChatStore((s) => s.send);
   const messages = useChatStore((s) => s.messages[who.id]);
-  const loaded = useChatStore((s) => s.loaded[who.id] === true);
   const awaiting = useChatStore((s) => s.awaiting[who.id] === true);
   const [draft, setDraft] = useState('');
   const ref = useRef<HTMLDivElement | null>(null);
@@ -108,12 +107,7 @@ export function QuickChat({ who, anchor }: QuickChatProps): React.ReactElement {
             maxLength={CHAT_TEXT_MAX}
             placeholder={t('Say something')}
             aria-label={t('Message {name}', { name: who.name })}
-            disabled={!loaded}
             autoFocus
-            ref={(el) => {
-              // The field is locked until the history is there; then it is ready to type in.
-              if (el && loaded && document.activeElement === document.body) el.focus();
-            }}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               // An input method's Enter confirms the word, it does not send.

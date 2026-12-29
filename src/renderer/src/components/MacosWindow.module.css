@@ -149,6 +149,14 @@
 }
 
 
+/* T845: over the island the strip is the town's navy, so the white mark and
+   the window buttons stay readable in every theme. */
+:root[data-home-view='island'] .dragStrip.fullDivider {
+  background-color: #101f45;
+  --rail-fg: rgba(255, 255, 255, 0.8);
+  --rail-fg-strong: #ffffff;
+}
+
 /* "Sei" mark — small Rajdhani (--sans) label. */
 .titleLabel {
   font-family: var(--sans);
