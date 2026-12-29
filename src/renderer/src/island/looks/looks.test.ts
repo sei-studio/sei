@@ -6,7 +6,7 @@ import { rgb2lch } from '../figure/color';
 import { BOTTOM, EXTRA, HAIR, HAT, SHOES, TOP, type Look } from '../figure/look';
 import { STARDEW_HAIR_LEGEND, STARDEW_SHIRT_LEGEND, STARDEW_SKIN_LEGEND } from '@shared/stardewAppearance';
 import { alike, lookFor, looksFor, type Sources } from './looks';
-import { PORTRAIT_W, readPortrait } from './portrait';
+import { readPortrait, shrink } from './portrait';
 import type { Seen } from './seen';
 import { readSkin } from './skin';
 import { readStardew, type StardewRow } from './stardew';
@@ -17,14 +17,15 @@ const near = (a: string | undefined, b: string): number => (a ? Math.hypot(...rg
 const names = (l: readonly { name: string }[]): string[] => l.map((o) => o.name);
 
 /** A plain drawn portrait: a head with hair, eyes and clothes on a background. */
-async function portrait(o: { back: string; hair: string; skin: string; cloth: string; long?: boolean }): Promise<Seen> {
+async function portrait(o: { back: string; hair: string; skin: string; cloth: string; long?: boolean; eyes?: string; shade?: string }, size = 640): Promise<Seen> {
   const strands = o.long ? `<rect x="22" y="30" width="12" height="70" fill="${o.hair}"/><rect x="66" y="30" width="12" height="70" fill="${o.hair}"/>` : '';
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="288" height="288" viewBox="0 0 100 100"><rect width="100" height="100" fill="${o.back}"/>
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 100 100"><rect width="100" height="100" fill="${o.back}"/>
     <ellipse cx="50" cy="36" rx="25" ry="26" fill="${o.hair}"/><rect x="43" y="56" width="14" height="16" fill="${o.skin}"/><path d="M14 100 Q16 70 50 70 Q84 70 86 100Z" fill="${o.cloth}"/>${strands}
-    <ellipse cx="50" cy="42" rx="17" ry="20" fill="${o.skin}"/><path d="M32 34 Q50 20 68 34 L68 28 Q50 10 32 28Z" fill="${o.hair}"/>
-    <ellipse cx="43" cy="43" rx="3" ry="3.500" fill="#1c2430"/><ellipse cx="57" cy="43" rx="3" ry="3.500" fill="#1c2430"/><rect x="46" y="54" width="8" height="1.500" fill="#803030"/></svg>`;
-  const { data, info } = await sharp(Buffer.from(svg)).resize(PORTRAIT_W, PORTRAIT_W).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  return readPortrait({ data, width: info.width, height: info.height }).seen;
+    <ellipse cx="50" cy="42" rx="17" ry="20" fill="${o.skin}"/><path d="M33.500 38 A17 20 0 0 0 66.500 38Z" fill="${o.shade ?? o.skin}"/><path d="M32 34 Q50 20 68 34 L68 28 Q50 10 32 28Z" fill="${o.hair}"/>
+    <ellipse cx="43" cy="43" rx="3" ry="3.500" fill="${o.eyes ?? '#1c2430'}"/><ellipse cx="57" cy="43" rx="3" ry="3.500" fill="${o.eyes ?? '#1c2430'}"/><rect x="46" y="54" width="8" height="1.500" fill="#803030"/></svg>`;
+  const { data, info } = await sharp(Buffer.from(svg)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const pic = { data, width: info.width, height: info.height };
+  return readPortrait(shrink(pic), pic).seen;
 }
 
 describe('a portrait', () => {
@@ -39,10 +40,31 @@ describe('a portrait', () => {
     expect(near(long.skin, '#8d5a3a')).toBeLessThan(40);
     expect(long.hairLength).toBe('long');
   });
+  it('says the same at every size, and sees the eyes', async () => {
+    const o = { back: '#dfe6ee', hair: '#854d38', skin: '#edd5cc', cloth: '#c7c2be', long: true, eyes: '#3a7b97' };
+    for (const size of [96, 200, 512, 760, 1024]) {
+      const s = await portrait(o, size);
+      expect(near(s.skin, o.skin), `skin at ${size}`).toBeLessThan(25);
+      expect(near(s.hairColor, o.hair), `hair at ${size}`).toBeLessThan(25);
+      expect(near(s.eyeColor, o.eyes), `eyes at ${size}`).toBeLessThan(40);
+    }
+    expect((await portrait({ ...o, eyes: '#1c1c1c' })).eyeColor).toBeUndefined();
+  }, 30_000);
+  it('goes by the lit half of a face, not by the half in the shade', async () => {
+    const pic = (skin: string, shade: string): Promise<Seen> => portrait({ back: '#3a4450', hair: '#dfd9df', skin, cloth: '#221e21', shade });
+    expect(near((await pic('#f2cab4', '#bd8b71')).skin, '#f2cab4')).toBeLessThan(25);
+    // brown skin stays brown
+    expect(near((await pic('#a86a3d', '#7c4a2a')).skin, '#a86a3d')).toBeLessThan(40);
+  }, 30_000);
+  it('takes the shine off black hair, and leaves brown and grey alone', async () => {
+    const hair = async (c: string) => (await portrait({ back: '#dfe6ee', hair: c, skin: '#edd5cc', cloth: '#3f6fb0', long: true })).hairColor;
+    expect(near(await hair('#5e5551'), '#33302f')).toBeLessThan(25);
+    for (const c of ['#5a3c28', '#8d8a92']) expect(near(await hair(c), c), c).toBeLessThan(25);
+  }, 30_000);
   it('without a face says so, and gives the one colour there is', async () => {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect width="200" height="200" fill="#e8eef4"/><rect x="50" y="40" width="100" height="160" fill="#2a8a4a"/></svg>';
-    const { data, info } = await sharp(Buffer.from(svg)).resize(PORTRAIT_W).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-    const seen = readPortrait({ data, width: info.width, height: info.height }).seen;
+    const { data, info } = await sharp(Buffer.from(svg)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const seen = readPortrait(shrink({ data, width: info.width, height: info.height })).seen;
     expect(seen.faceless).toBe(true);
     expect(seen.hairColor).toBeUndefined();
     expect(near(seen.topColor, '#2a8a4a')).toBeLessThan(40);

@@ -10,7 +10,7 @@ import { portraitSrc } from '../../lib/portraitSrc';
 import type { Look } from '../figure/look';
 import { OWN_FIGURES } from '../people';
 import { looksFor, type Sources } from './looks';
-import { PORTRAIT_W, readPortrait } from './portrait';
+import { readPortrait, shrink } from './portrait';
 import type { Picture, Seen } from './seen';
 import { readSkin } from './skin';
 import { readStardew } from './stardew';
@@ -19,8 +19,11 @@ import { readDescription, readSheet, type Sheet } from './words';
 /** A portrait in the cloud may be slow or away; the companion should not wait outside the town for it. */
 const PICTURE_MS = 6000;
 
-/** The pixels of a picture, at `width` or as it is. Null when it cannot be loaded or read. */
-async function pixels(src: string, width?: number): Promise<Picture | null> {
+/** Bigger pictures are halved, which a browser does cleanly. */
+const MOST_PX = 1100 * 1100;
+
+/** The pixels of a picture. Null when it cannot be loaded or read. */
+async function pixels(src: string): Promise<Picture | null> {
   const img = new Image();
   img.crossOrigin = 'anonymous';
   img.decoding = 'async';
@@ -33,13 +36,16 @@ async function pixels(src: string, width?: number): Promise<Picture | null> {
     new Promise<boolean>((done) => setTimeout(() => done(false), PICTURE_MS)),
   ]);
   if (!loaded || !img.naturalWidth) return null;
-  const w = width ?? img.naturalWidth,
-    h = Math.max(1, Math.round((w * img.naturalHeight) / img.naturalWidth));
-  // A strip or a huge picture is no portrait.
-  if (h > w * 4 || w * h > 1024 * 1024) return null;
+  let w = img.naturalWidth,
+    h = img.naturalHeight;
+  // A strip is no portrait.
+  if (h > w * 4 || w > h * 4) return null;
+  while (w * h > MOST_PX) {
+    w = Math.ceil(w / 2);
+    h = Math.ceil(h / 2);
+  }
   const x = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true });
   if (!x) return null;
-  x.imageSmoothingEnabled = width !== undefined;
   x.imageSmoothingQuality = 'high';
   x.drawImage(img, 0, 0, w, h);
   try {
@@ -88,8 +94,8 @@ async function voiceOf(c: Character): Promise<'male' | 'female' | null> {
 
 async function sourcesOf(c: Character, stardew: UserConfig['stardew_appearance']): Promise<Sources> {
   const portrait = await seenIn(portraitSrc(c.portrait_image), async (src) => {
-    const p = await pixels(src, PORTRAIT_W);
-    return p && readPortrait(p).seen;
+    const p = await pixels(src);
+    return p && readPortrait(shrink(p), p).seen;
   });
   const base = c.skin.png_sha256 ? await skinServerUrl() : null;
   const skin = await seenIn(base && `${base}/skins/${encodeURIComponent(effectiveMcUsername(c))}.png?sha=${c.skin.png_sha256}`, async (src) => {

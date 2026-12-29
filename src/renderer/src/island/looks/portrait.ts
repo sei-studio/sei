@@ -9,6 +9,37 @@ import type { Picture, Seen } from './seen';
 /** The picture is read at this size. */
 export const PORTRAIT_W = 72;
 
+/**
+ * The picture `w` pixels wide, every pixel the mean of what it covers. Not left to the browser: that goes through half sizes,
+ * and what comes out is soft enough to mix skin with the hair next to it.
+ */
+export function shrink(pic: Picture, w = PORTRAIT_W): Picture {
+  const { width: from, height: tall } = pic;
+  if (from <= w) return pic;
+  const h = Math.max(1, Math.round((w * tall) / from)),
+    sum = new Float64Array(w * h * 5),
+    data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < tall; y++) {
+    const row = Math.min(h - 1, Math.floor((y * h) / tall)) * w;
+    for (let x = 0; x < from; x++) {
+      const i = (y * from + x) * 4,
+        o = (row + Math.floor((x * w) / from)) * 5,
+        seen = pic.data[i + 3];
+      sum[o] += pic.data[i] * seen;
+      sum[o + 1] += pic.data[i + 1] * seen;
+      sum[o + 2] += pic.data[i + 2] * seen;
+      sum[o + 3] += seen;
+      sum[o + 4]++;
+    }
+  }
+  for (let k = 0; k < w * h; k++) {
+    const seen = sum[k * 5 + 3];
+    for (let c = 0; c < 3; c++) data[k * 4 + c] = seen ? sum[k * 5 + c] / seen : 0;
+    data[k * 4 + 3] = seen / sum[k * 5 + 4];
+  }
+  return { data, width: w, height: h };
+}
+
 type Lab = [number, number, number];
 const labOf = (r: number, g: number, b: number): Lab => {
   const [L, C, H] = rgb2lch(r, g, b),
@@ -16,6 +47,8 @@ const labOf = (r: number, g: number, b: number): Lab => {
   return [L, C * Math.cos(h), C * Math.sin(h)];
 };
 const hexOf = ([L, a, b]: Lab): string => rgb2hex(lch2rgb(L, Math.hypot(a, b), ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360));
+/** Black hair is painted with a lot of shine: dark and without a colour of its own, it is black. */
+const unshone = (p: Lab): Lab => (p[0] > 0.3 && p[0] < 0.48 && chroma(p) < 0.025 ? [0.3, p[1], p[2]] : p);
 /** Distance that forgives light and shade: the same cloth in shadow is still the same cloth. */
 const apart = (p: Lab, q: Lab, light = 0.35): number => Math.hypot((p[0] - q[0]) * light, p[1] - q[1], p[2] - q[2]);
 const chroma = (p: Lab): number => Math.hypot(p[1], p[2]);
@@ -53,6 +86,8 @@ interface Face {
   left: number;
   right: number;
   top: number;
+  /** Where the patch the face was known by starts; the eyes are measured from here. */
+  brow: number;
   like: (i: number) => boolean;
   members: number[];
 }
@@ -101,7 +136,7 @@ function findFace(px: Lab[], map: Uint8Array, w: number, h: number): Face | null
       const f = judge(patch);
       if (f && f.score > top) {
         top = f.score;
-        best = { colour, like, members: patch, left: f.left, right: f.right, top: f.top };
+        best = { colour, like, members: patch, left: f.left, right: f.right, top: f.top, brow: f.top };
       }
     }
 
@@ -138,7 +173,24 @@ function findFace(px: Lab[], map: Uint8Array, w: number, h: number): Face | null
       return { score, left: l, right: r, top: ys[0] };
     }
   }
-  return best;
+  return best && inLight(best);
+
+  /** Half a face in the shade: the lit half is the colour of the skin, and is not hair. Blond hair over brown skin is yellower than that. */
+  function inLight(f: Face): Face {
+    if (f.colour[0] > 0.76) return f;
+    const wide = f.right - f.left,
+      hue = Math.atan2(f.colour[2], f.colour[1]),
+      lit: number[] = [];
+    for (let y = Math.max(0, Math.round(f.top - wide * 0.5)); y < Math.min(h, f.top + wide); y++)
+      for (let x = Math.round(f.left); x <= f.right; x++) {
+        const p = px[y * w + x];
+        if (map[y * w + x] !== 1 && p[0] > 0.8 && isSkinTone(p) && chroma(p) > 0.02 && Math.abs(Math.atan2(p[2], p[1]) - hue) < 0.3) lit.push(y * w + x);
+      }
+    const c = lit.length > f.members.length * 0.2 ? mainColour(lit.map((i) => px[i]), 0.5) : null;
+    if (!c) return f;
+    const like = (i: number): boolean => f.like(i) || (map[i] !== 1 && isSkinTone(px[i]) && apart(px[i], c.colour, 0.45) < 0.062);
+    return { ...f, colour: c.colour, like, members: [...f.members, ...lit.filter(like)], top: Math.min(f.top, middle(lit.map((i) => (i / w) | 0), 0.05)) };
+  }
 }
 
 export interface PortraitParts {
@@ -151,7 +203,8 @@ export interface PortraitParts {
   face: boolean;
 }
 
-export function readPortrait(pic: Picture): PortraitParts {
+/** `full`: the same picture as it came, for the eyes, which are a dot or two in the small one. */
+export function readPortrait(pic: Picture, full = pic): PortraitParts {
   const { width: w, height: h } = pic,
     N = w * h,
     map = new Uint8Array(N);
@@ -216,7 +269,7 @@ export function readPortrait(pic: Picture): PortraitParts {
   const hair = crown.length > wide ? mainColour(crown.map((i) => px[i]), 0.3) : null;
   const isHair = hair && ((j: number): boolean => apart(px[j], hair.colour, 0.28) < 0.06 && Math.abs(px[j][0] - hair.colour[0]) < 0.34);
   if (hair && isHair && hair.share > 0.3) {
-    seen.hairColor = hexOf(hair.colour);
+    seen.hairColor = hexOf(unshone(hair.colour));
     flood(crown.filter(isHair), 3, (j) => isHair(j));
     // Where it ends, on either side of the neck and in front of the shoulders. The thick strands count, not single hairs.
     const beside = (y0: number, y1: number): number => {
@@ -268,19 +321,49 @@ export function readPortrait(pic: Picture): PortraitParts {
     let n = 0,
       all = 0;
     for (let y = Math.round(h * 0.86); y < h; y++) for (let x = Math.round(w * 0.36); x < w * 0.64; x++, all++) if (isHair(at(x, y))) n++;
-    if (n > all * 0.4) seen.topColor = hexOf(hair.colour);
+    if (n > all * 0.4) seen.topColor = hexOf(unshone(hair.colour));
   }
 
-  // Eyes: colour in the band of the eyes that is neither skin nor hair nor the red of lips and cheeks.
-  const iris: Lab[] = [];
-  for (let y = Math.round(top + wide * 0.2); y < top + wide * 0.7; y++)
-    for (let x = Math.round(left + wide * 0.08); x <= right - wide * 0.08; x++) {
-      const i = at(x, y),
-        p = px[i];
-      if (map[i] === 2 || map[i] === 3 || p[0] < 0.25 || p[0] > 0.9) continue;
-      if (apart(p, skin, 0.1) > 0.055 && (!hair || apart(p, hair.colour, 0.2) > 0.05) && chroma(p) > 0.045) iris.push(p);
-    }
-  const eye = iris.length >= 4 ? mainColour(iris, 0.2) : null;
-  if (eye && eye.share > 0.35) seen.eyeColor = hexOf(eye.colour);
+  const eye = eyesIn(shrink(full, EYES_W), left / w, right / w, face.brow / w, skin, hair?.colour ?? null);
+  if (eye) seen.eyeColor = hexOf(eye);
   return { seen, map, width: w, height: h, face: true };
+}
+
+const EYES_W = 288;
+
+/**
+ * The colour both eyes share: what is in the band of the eyes and is neither skin nor hair nor the red of lips and cheeks. One eye is
+ * enough when its colour cannot be anything else of a face.
+ */
+function eyesIn(pic: Picture, left: number, right: number, top: number, skin: Lab, hair: Lab | null): Lab | null {
+  const w = pic.width,
+    wide = (right - left) * w,
+    mid = ((left + right) / 2) * w;
+  const hue = (p: Lab): number => (Math.atan2(p[2], p[1]) * 180) / Math.PI,
+    likeSkin = (p: Lab): boolean => Math.abs(((hue(p) - hue(skin) + 540) % 360) - 180) < 45,
+    // Cheeks, lids and shade are skin too; brown eyes are darker than that, amber ones stronger.
+    blush = (p: Lab): boolean => likeSkin(p) && p[0] > 0.55 && chroma(p) < 0.125;
+  const side = (x0: number, x1: number, foreign: boolean): { colour: Lab; n: number } | null => {
+    const iris: Lab[] = [];
+    for (let y = Math.round(top * w + wide * 0.15); y < Math.min(pic.height, top * w + wide * 0.75); y++)
+      for (let x = Math.round(x0); x < x1; x++) {
+        const i = (y * w + x) * 4,
+          p = labOf(pic.data[i], pic.data[i + 1], pic.data[i + 2]);
+        if (p[0] < 0.3 || p[0] > 0.88 || chroma(p) < 0.04 || blush(p) || (foreign && likeSkin(p))) continue;
+        if (apart(p, skin, 0.12) > 0.05 && (!hair || apart(p, hair, 0.2) > 0.05)) iris.push(p);
+      }
+    const c = iris.length > 6 ? mainColour(iris, 0.15) : null;
+    return c && { colour: c.colour, n: c.share * iris.length };
+  };
+  // Shade in a pale face passes for brown eyes, so any other colour is looked for first.
+  for (const foreign of [true, false]) {
+    const a = side(left * w + wide * 0.05, mid - wide * 0.05, foreign),
+      b = side(mid + wide * 0.05, right * w - wide * 0.05, foreign);
+    const best = a && (!b || a.n > b.n) ? a : b;
+    if (!best) continue;
+    if (a && b && apart(a.colour, b.colour, 0.1) < 0.06) return best.colour;
+    // Hair or a patch over the other one.
+    if (best.n > 9 && (foreign || chroma(best.colour) > 0.125)) return best.colour;
+  }
+  return null;
 }

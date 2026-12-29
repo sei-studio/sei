@@ -5,7 +5,7 @@
  * exactly 1/30 s after the one before, however long it takes to draw.
  *
  *   VITE_SEI_ISLAND=1 npm run build
- *   xvfb-run -a -s '-screen 0 1400x900x24' node scripts/island-clip.mjs --out clip.mp4 [--faces <folder with face-sui.png, face-lyra.png>] [--keep]
+ *   xvfb-run -a -s '-screen 0 1400x900x24' node scripts/island-clip.mjs --out clip.mp4 [--film tour|look] [--faces <folder with face-sui.png, face-lyra.png>] [--cast people.json] [--visit <name>] [--keep]
  *
  * Needs ffmpeg. The companion's answer comes from the stand-in model.
  */
@@ -20,6 +20,9 @@ const arg = (name, dflt) => {
 };
 const OUT = path.resolve(arg('out', 'island-clip.mp4'));
 const FACES = arg('faces', '');
+const FILM = arg('film', 'tour');
+/** { cast, faces, skins } of island-app.mjs */
+const CAST = arg('cast', '') ? JSON.parse(fs.readFileSync(arg('cast', ''), 'utf8')) : {};
 const FPS = 30;
 const LINE = 'Want to play something?';
 const ANSWER = 'Yes! I was just watching the clouds. Pick a game and I’m there.';
@@ -140,28 +143,8 @@ async function until(f, max = 6) {
 const still = () => page.evaluate(() => !document.querySelector('[data-island-paused]').islandScene.crowd.moving);
 const turned = () => page.evaluate(() => { const s = document.querySelector('[data-island-paused]').islandScene; const e = s.stats.engine; return Math.abs(e.yaw - s.target) < 0.01 && (!e.fadeSet() || e.ghost === 1); });
 
-try {
-  const faces = FACES ? { [SUI]: path.join(FACES, 'face-sui.png'), [LYRA]: path.join(FACES, 'face-lyra.png') } : {};
-  const a = await launch({ args: SOFT_GL, size: [1280, 720], hour: 14, party: [SUI, LYRA], faces, config: { home_view: 'classic', ...localModel(model) } });
-  page = a.page;
-  // The town looks at the wall clock every few minutes; the film has to know that timer, so it is opened after this.
-  await page.evaluate(() => {
-    const real = window.setInterval.bind(window);
-    window.__slow = [];
-    window.setInterval = (f, ms, ...rest) => { if (ms > 60_000) window.__slow.push(f); return real(f, ms, ...rest); };
-  });
-  await page.getByRole('button', { name: 'Settings' }).first().click();
-  await page.locator('[data-home-view-group]').getByText('Island', { exact: true }).click();
-  await page.waitForTimeout(500);
-  await page.keyboard.press('Escape');
-  await townReady(page);
-  await page.waitForTimeout(2500);
-  await page.mouse.move(at.x, at.y);
-  await page.evaluate(takeClock);
-  await frame();
-  fs.rmSync(path.join(dir, '0000.png'));
-  n = 0;
-
+/** A click on the grass, a turn, a word with Sui, the portal, the evening. */
+async function tour() {
   // At rest.
   await hold(1.4);
   // A click on the grass, and over there.
@@ -210,6 +193,97 @@ try {
   await page.evaluate(() => window.__film.hour(21));
   await move(REST, 0.8);
   await hold(3);
+}
+
+/** Open ground a step away from a companion (by name; the first one otherwise), where a click lands on it. */
+async function beside(name) {
+  const c = await page.evaluate((n) => { const l = [...document.querySelector('[data-island-paused]').islandScene.crowd.all.values()].filter((w) => !w.person.isPlayer); const w = l.find((q) => q.person.name.startsWith(n)) ?? l[0]; return [w.x, w.y]; }, name);
+  for (const far of [0.8, 1, 1.3, 1.6, 2])
+    for (let k = 0; k < 16; k++) {
+      const spot = await groundSpot(page, c[0] + Math.cos((k * Math.PI) / 8) * far, c[1] + Math.sin((k * Math.PI) / 8) * far).catch(() => null);
+      if (spot && spot[1] < 560 && (await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName === 'CANVAS', spot))) return spot;
+    }
+  throw new Error('no open ground there');
+}
+
+/** Your look, and a walk among companions who look like themselves. */
+async function look() {
+  const panel = page.locator('[data-island-panel]');
+  const tab = (name) => page.getByRole('tab', { name, exact: true });
+  const pick = (name) => page.locator('#look-choices').getByRole('radio', { name, exact: true });
+  const press = async (locator, s = 0.45) => { await move(await middle(locator), s); await click(); };
+  /** The small pictures are drawn in spare moments; the film waits for them. */
+  const drawn = () => until(() => page.evaluate(() => [...document.querySelectorAll('#look-choices canvas')].every((c) => c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some(Boolean))));
+  await hold(0.6);
+  await move(await personSpot(page, 'player'), 0.6);
+  await click();
+  await until(() => pick('Long, wavy').count());
+  await drawn();
+  await hold(0.4);
+  await press(pick('Long, wavy'));
+  await hold(0.35);
+  await press(pick('Hair color 12'));
+  await hold(0.35);
+  await press(tab('Top'));
+  await drawn();
+  await press(pick('Hoodie'));
+  await press(pick('Color 9'));
+  await hold(0.3);
+  await press(tab('Extras'));
+  await drawn();
+  await press(page.locator('#look-choices').getByRole('checkbox', { name: 'Cat ears', exact: true }));
+  await hold(0.3);
+  await press(page.getByRole('button', { name: 'Turn left' }));
+  await hold(0.25);
+  await click();
+  await hold(0.25);
+  await click();
+  await hold(0.25);
+  await click();
+  await hold(0.2);
+  await press(page.locator('[data-look-surprise]'), 0.6);
+  await hold(0.45);
+  await click();
+  await hold(0.45);
+  await click();
+  await hold(0.6);
+  await press(page.locator('[data-look-done]'), 0.6);
+  await until(async () => (await panel.count()) === 0);
+  await until(() => page.evaluate(() => { const s = document.querySelector('[data-island-paused]').islandScene; return !!s.figures.get(s.crowd.all.get('player').person.figure); }), 10);
+  await hold(0.5);
+  // Nearer, then over to somebody who has the room for it.
+  await move(await personSpot(page, 'player'), 0.6);
+  await page.mouse.wheel(0, -240);
+  await hold(0.6);
+  await move(await beside(arg('visit', '')), 0.7);
+  await click();
+  await until(still, 8);
+  await hold(0.8);
+}
+
+try {
+  const faces = FACES ? { [SUI]: path.join(FACES, 'face-sui.png'), [LYRA]: path.join(FACES, 'face-lyra.png') } : {};
+  const a = await launch({ args: SOFT_GL, size: [1280, 720], hour: 14, party: [SUI, LYRA], faces, ...CAST, config: { home_view: 'classic', ...localModel(model) } });
+  page = a.page;
+  // The town looks at the wall clock every few minutes; the film has to know that timer, so it is opened after this.
+  await page.evaluate(() => {
+    const real = window.setInterval.bind(window);
+    window.__slow = [];
+    window.setInterval = (f, ms, ...rest) => { if (ms > 60_000) window.__slow.push(f); return real(f, ms, ...rest); };
+  });
+  await page.getByRole('button', { name: 'Settings' }).first().click();
+  await page.locator('[data-home-view-group]').getByText('Island', { exact: true }).click();
+  await townReady(page);
+  // Settings moves over into a panel of the island, which takes a moment on a slow machine.
+  for (let i = 0; i < 20 && (await page.locator('[data-island-panel]').count()); i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(500); }
+  await page.waitForTimeout(2500);
+  await page.mouse.move(at.x, at.y);
+  await page.evaluate(takeClock);
+  await frame();
+  fs.rmSync(path.join(dir, '0000.png'));
+  n = 0;
+
+  await (FILM === 'look' ? look() : tour());
   await a.close();
 } catch (err) {
   console.error(err);

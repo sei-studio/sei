@@ -4,6 +4,7 @@
  * and where things are in the drawn town. No key, no network, analytics off.
  */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
@@ -66,19 +67,38 @@ export const localModel = (model) => ({
 
 /**
  * o: { config, party: ids of the companions on Home, extra: how many made-up
- * ones, faces: { id: png }, memory: { id: MEMORY.md text } }
+ * ones, faces: { id: png }, skins: { id: png }, cast: see below, memory: { id: MEMORY.md text } }
  */
 function makeProfile(configHome, o) {
   const root = path.join(configHome, PROFILE);
-  const chars = 3 + (o.extra ?? 0);
+  const chars = 3 + (o.cast?.length ?? o.extra ?? 0);
   execFileSync(path.join(HERE, 'node_modules/.bin/tsx'), [path.join(HERE, 'scripts/startup-bench/makeFixture.ts'), root, 'current', String(chars)], { stdio: 'ignore' });
   const profile = path.join(root, 'profiles/local');
   const file = path.join(profile, 'config.json');
   const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
   fs.writeFileSync(file, JSON.stringify({ ...cfg, added_world_ids: o.party ?? [SUI, LYRA, MARV], realistic_typing: false, ...o.config }));
+  // Real people instead of the made-up ones, by a list of { name, source, expanded, description, portrait, skin }.
+  const ids = JSON.parse(fs.readFileSync(path.join(profile, 'characters/index.json'), 'utf8')).order.filter((id) => ![SUI, LYRA, MARV].includes(id));
+  const faces = { ...o.faces };
+  const skins = { ...o.skins };
+  for (const [n, c] of (o.cast ?? []).entries()) {
+    const card = path.join(profile, 'characters', `${ids[n]}.json`);
+    const was = JSON.parse(fs.readFileSync(card, 'utf8'));
+    fs.writeFileSync(card, JSON.stringify({ ...was, name: c.name, persona: { ...was.persona, source: c.source, expanded: c.expanded }, metadata: { ...was.metadata, description: c.description } }));
+    if (c.portrait) faces[ids[n]] = c.portrait;
+    if (c.skin) skins[ids[n]] = c.skin;
+  }
+  for (const [id, png] of Object.entries(skins)) {
+    const card = path.join(profile, 'characters', `${id}.json`);
+    const was = JSON.parse(fs.readFileSync(card, 'utf8'));
+    const file = fs.readFileSync(png);
+    fs.mkdirSync(path.join(profile, 'skins'), { recursive: true });
+    fs.writeFileSync(path.join(profile, 'skins', `${id}.png`), file);
+    fs.writeFileSync(card, JSON.stringify({ ...was, skin: { ...was.skin, source: 'upload', png_sha256: createHash('sha256').update(file).digest('hex') } }));
+  }
   // Real pictures and a short history instead of the bench's filler bytes.
   for (const f of fs.readdirSync(path.join(profile, 'portraits'))) fs.rmSync(path.join(profile, 'portraits', f));
-  for (const [id, png] of Object.entries(o.faces ?? {})) fs.copyFileSync(png, path.join(profile, 'portraits', `${id}.png`));
+  for (const [id, png] of Object.entries(faces)) fs.copyFileSync(png, path.join(profile, 'portraits', `${id}.png`));
   for (const id of fs.readdirSync(path.join(profile, 'memory'))) {
     const rows = [
       { id: 'seed-1', role: 'user', text: 'hey, what are you up to?', ts: Date.now() - 7200_000 },

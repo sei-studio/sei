@@ -37,13 +37,15 @@ export const TABS: { id: Tab; label: string }[] = [
   { id: 'extras', label: 'Extras' },
 ];
 
-/** The part of the figure a tile shows: first row, and how many times its size. */
-export type Crop = 'head' | 'chest' | 'legs' | 'whole';
+/** The part of the figure a tile shows. */
+export type Crop = 'face' | 'head' | 'chest' | 'legs' | 'whole';
 export interface Choice {
   id: string;
   /** English, for t(). */
   label: string;
   look: Look;
+  /** The picture is of this one, where hair or a hat would hide the difference. */
+  show?: Look;
   on: boolean;
   crop: Crop;
 }
@@ -95,7 +97,24 @@ export function withExtra(look: Look, name: string): Look {
   if (have.includes(name)) return { ...look, extras: have.filter((x) => x !== name) };
   return { ...look, extras: [...have.filter((x) => extraKind(x) !== extraKind(name)), name] };
 }
-const WHOLE_EXTRAS = new Set(['Cape', 'Cloak', 'Fox ears and tail', 'Apron']);
+const EXTRA_CROP: Record<string, Crop> = {
+  Cape: 'whole',
+  Cloak: 'whole',
+  'Fox ears and tail': 'whole',
+  Apron: 'whole',
+  'Round glasses': 'face',
+  'Square glasses': 'face',
+  'Dark glasses': 'face',
+  'Eye patch': 'face',
+  'Face mask': 'face',
+  Stubble: 'face',
+  Moustache: 'face',
+  'Short beard': 'face',
+  Freckles: 'face',
+  Plaster: 'face',
+};
+/** The face on its own: short hair, nothing over it. */
+const bare = (look: Look): Look => ({ ...look, hair: 'Swept back', hat: 'None', extras: [] });
 
 /** What is to choose on a tab. Empty: the clothes in `top` cover it. */
 export function rowsOf(tab: Tab, look: Look): Row[] {
@@ -103,22 +122,24 @@ export function rowsOf(tab: Tab, look: Look): Row[] {
   switch (tab) {
     case 'body':
       return [tiles(look, 'body', BODY, 'Body', 'whole'), colours(look, 'skin', SKIN, 'Skin color', 'Skin color {n}')];
-    case 'face':
-      return [
-        tiles(look, 'face', FACE, 'Face', 'head'),
+    case 'face': {
+      const rows: Row[] = [
+        tiles(look, 'face', FACE, 'Face', 'face'),
         {
           kind: 'tiles',
           label: 'Eyebrows',
-          choices: [false, true].map((masc) => ({ id: String(masc), label: masc ? 'Thick eyebrows' : 'Thin eyebrows', look: { ...look, masc }, on: !!look.masc === masc, crop: 'head' })),
+          choices: [false, true].map((masc) => ({ id: String(masc), label: masc ? 'Thick eyebrows' : 'Thin eyebrows', look: { ...look, masc }, on: !!look.masc === masc, crop: 'face' })),
         },
         {
           kind: 'tiles',
           label: 'Mouth',
-          choices: MOUTHS.map(([mouth, label]) => ({ id: mouth, label, look: { ...look, mouth }, on: (look.mouth ?? 'smile') === mouth, crop: 'head' })),
+          choices: MOUTHS.map(([mouth, label]) => ({ id: mouth, label, look: { ...look, mouth }, on: (look.mouth ?? 'smile') === mouth, crop: 'face' })),
         },
-        tiles(look, 'eyes', EYES, 'Eyes', 'head'),
+        tiles(look, 'eyes', EYES, 'Eyes', 'face'),
         colours(look, 'eyeColor', EYEC, 'Eye color', 'Eye color {n}'),
       ];
+      return rows.map((row) => (row.kind === 'tiles' ? { ...row, choices: row.choices.map((c) => ({ ...c, show: bare(c.look) })) } : row));
+    }
     case 'hair':
       return [tiles(look, 'hair', HAIR, 'Hair', 'head'), colours(look, 'hairColor', HAIRC, 'Hair color', 'Hair color {n}')];
     case 'top':
@@ -143,7 +164,7 @@ export function rowsOf(tab: Tab, look: Look): Row[] {
           choices: EXTRA.map(({ name }) => {
             const on = name === 'None' ? !look.extras?.length : !!look.extras?.includes(name);
             // The picture shows it worn, also when a click would take it off.
-            return { id: name, label: labelOf('extras', name), look: on ? look : withExtra(look, name), on, crop: WHOLE_EXTRAS.has(name) ? 'whole' : 'head' };
+            return { id: name, label: labelOf('extras', name), look: on ? look : withExtra(look, name), on, crop: EXTRA_CROP[name] ?? 'head' };
           }),
         },
         colours(look, 'extraColor', CLOTH, 'Color', color),

@@ -32,7 +32,7 @@ describe('Your look', () => {
       if (row.kind !== 'tiles') continue;
       const seen = new Map<string, string>();
       for (const c of row.choices) {
-        const p = picture(c.look);
+        const p = picture(c.show ?? c.look);
         expect(seen.get(p), `${row.label}: ${c.id}`).toBeUndefined();
         seen.set(p, c.id);
       }

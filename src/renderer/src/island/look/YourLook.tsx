@@ -15,8 +15,14 @@ import background from './background.png';
 import { choose, rowsOf, START, surprise, TABS, type Crop, type Row, type Tab } from './maker';
 import styles from './YourLook.module.css';
 
-/** The rows of the figure a tile shows. */
-const CROPS: Record<Crop, [from: number, rows: number]> = { head: [1, 26], chest: [19, 26], legs: [22, 26], whole: [0, 48] };
+/** The part of the 32 x 48 figure a tile shows. */
+const CROPS: Record<Crop, { x: number; y: number; w: number; h: number }> = {
+  face: { x: 6, y: 11, w: 20, h: 16 },
+  head: { x: 0, y: 1, w: 32, h: 26 },
+  chest: { x: 0, y: 19, w: 32, h: 26 },
+  legs: { x: 0, y: 22, w: 32, h: 26 },
+  whole: { x: 0, y: 0, w: 32, h: 48 },
+};
 const SIDES: Dir[] = ['f', 'r', 'b', 'l'];
 const UNDO_STEPS = 100;
 /** A look nobody changed for this long is drawn for the town ahead of time. */
@@ -25,14 +31,14 @@ const REST_MS = 500;
 /** One standing figure. Keeps the last picture until the next one is there. */
 function Figure({ look, dir = 'f', crop = 'whole', className }: { look: Look; dir?: Dir; crop?: Crop; className?: string }): React.ReactElement {
   const ref = useRef<HTMLCanvasElement | null>(null);
-  const [from, rows] = CROPS[crop];
+  const { x, y, w, h } = CROPS[crop];
   useLayoutEffect(() => {
-    const show = (p: Pixels): void => ref.current?.getContext('2d')?.putImageData(new ImageData(p.data, p.width, p.height), 0, -from);
+    const show = (p: Pixels): void => ref.current?.getContext('2d')?.putImageData(new ImageData(p.data, p.width, p.height), -x, -y);
     const kept = pictureKept(look, dir);
     if (kept) return show(kept);
     return pictureSoon(look, dir, show);
-  }, [look, dir, from]);
-  return <canvas ref={ref} className={className} width={32} height={rows} data-crop={crop} aria-hidden="true" />;
+  }, [look, dir, x, y]);
+  return <canvas ref={ref} className={className} width={w} height={h} data-crop={crop} aria-hidden="true" />;
 }
 
 /** The arrow keys walk through a row of buttons; Tab leaves it. */
@@ -54,6 +60,7 @@ function Choices({ row, look, onLook }: { row: Row; look: Look; onLook: (l: Look
   const stop = Math.max(0, list.findIndex((c) => c.on));
   return (
     <div
+      data-row={row.kind}
       role={row.kind === 'tiles' && row.many ? 'group' : 'radiogroup'}
       aria-label={t(row.label)}
       className={row.kind === 'tiles' ? styles.tiles : styles.colours}
@@ -72,7 +79,7 @@ function Choices({ row, look, onLook }: { row: Row; look: Look; onLook: (l: Look
               className={styles.tile}
               onClick={() => onLook(choose(row, c, look))}
             >
-              <Figure look={c.look} crop={c.crop} />
+              <Figure look={c.show ?? c.look} crop={c.crop} />
             </button>
           ))
         : row.colours.map((c, i) => (

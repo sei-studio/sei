@@ -170,7 +170,9 @@
 }
 
 .name svg {
-  margin-left: -42px;
+  position: relative;
+  right: 14px;
+  margin-left: -28px;
   pointer-events: none;
 }
 
@@ -197,7 +199,7 @@
   color: var(--isl-dim);
 }
 
-.page .tabs button:hover {
+.page .tabs button:hover:not([aria-selected='true']) {
   background: var(--lift);
 }
 
@@ -215,7 +217,7 @@
   overflow: auto;
   display: flex;
   flex-wrap: wrap;
-  align-content: space-evenly;
+  align-content: flex-start;
   gap: 12px;
 }
 
@@ -224,10 +226,12 @@
   margin: 0;
 }
 
-/* Rows of the same size share one grid, so a short one stands next to the next. */
 .tiles {
   --n: 8;
-  display: contents;
+  flex: 0 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 
 .page .tile {
@@ -251,12 +255,18 @@
   height: 96px;
 }
 
+.tile canvas[data-crop='face'] {
+  width: 100px;
+  height: 80px;
+  margin-bottom: 12px;
+}
+
 .colours {
   flex: 0 0 100%;
   display: grid;
   grid-template-columns: repeat(16, 1fr);
   gap: 12px;
-  margin-top: 12px;
+  margin-top: 20px;
 }
 
 .page .colour {
@@ -301,6 +311,11 @@
 
   .tile canvas[data-crop='whole'] {
     width: 32px;
+    height: 48px;
+  }
+
+  .tile canvas[data-crop='face'] {
+    width: 60px;
     height: 48px;
   }
 

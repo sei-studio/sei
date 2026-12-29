@@ -50,6 +50,8 @@ const SHORT_M = ['Side part', 'Messy', 'Swept back', 'Undercut', 'Curtains'],
 const HAIR_COLOURS = ['#211d27', '#3d2a24', '#5e3d2a', '#8a5a34', '#e3b45e', '#b8442e', '#8d8a92'],
   SKINS = ['#fbe3d2', '#f6d0b1', '#eebd94', '#dca273', '#c68750', '#87502e'],
   EYES = ['#4a3428', '#8a5f34', '#5b8a4a', '#4f8fd8'],
+  /** With a portrait whose eyes could not be made out: nothing that would stand out as wrong. */
+  PLAIN_EYES = ['#4a3428', '#8a5f34', '#5a6270'],
   CLOTHES = ['#d8473f', '#ee8247', '#f2c14e', '#6fae58', '#2f7d72', '#4f8fd8', '#8a62c0', '#ec8fb1', '#a9d3ee'],
   TROUSERS = ['#2f3144', '#474c5a', '#3b4369', '#4a3a3a', '#5b4338'],
   LEATHER = ['#5b4338', '#2f3144', '#8a5a3c', '#f3efe6'];
@@ -107,7 +109,7 @@ export function lookFor(s: Sources): Look {
     face: told.face,
     skin: told.skin ?? inTheLight(head?.skin) ?? oneOf(id, 'skin', SKINS),
     eyes: told.eyes ?? oneOf(id, 'eyes', masc ? ['Calm', 'Sharp', 'Big'] : ['Big', 'Lashes', 'Calm']),
-    eyeColor: told.eyeColor ?? head?.eyeColor ?? oneOf(id, 'eye colour', EYES),
+    eyeColor: told.eyeColor ?? head?.eyeColor ?? oneOf(id, 'eye colour', drawn ? PLAIN_EYES : EYES),
     hair: told.hair ?? (spiky ? 'Spiky' : oneOf(id, 'hair', styles)),
     hairColor: told.hairColor ?? head?.hairColor ?? oneOf(id, 'hair colour', HAIR_COLOURS),
     hairColor2: told.hairColor2,
