@@ -4014,6 +4014,12 @@ export interface RendererApi {
   /** Fires on every maximize/unmaximize so the icon can swap live. */
   onWindowMaximizedChanged(cb: (isMaximized: boolean) => void): Unsubscribe;
   /**
+   * T845: false when the window is minimized or hidden, true when it is back.
+   * document.visibilityState cannot tell: backgroundThrottling is off, which
+   * keeps it 'visible' (windowChrome.ts).
+   */
+  onWindowShownChanged(cb: (shown: boolean) => void): Unsubscribe;
+  /**
    * Toggle OS fullscreen for the app window (game-surface fullscreen button,
    * 260721). Resolves with the state the window is entering, so the caller can
    * swap its enter/exit icon without a second round-trip.
@@ -4861,6 +4867,7 @@ export const IpcChannel = {
     close: 'window:close',
     isMaximized: 'window:is-maximized',
     maximizedChanged: 'window:maximized-changed', // push: main → renderer
+    shownChanged: 'window:shown-changed', // push: main → renderer (minimize/hide vs restore/show)
     fullscreenToggle: 'window:fullscreen-toggle', // game-surface fullscreen button
     isFullscreen: 'window:is-fullscreen',
     // 260728 onboarding: hide/show the mac traffic lights around the Sui scene.

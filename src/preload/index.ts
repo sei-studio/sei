@@ -878,6 +878,11 @@ const api: RendererApi = {
     ipcRenderer.on(IpcChannel.window.maximizedChanged, handler);
     return () => ipcRenderer.off(IpcChannel.window.maximizedChanged, handler);
   },
+  onWindowShownChanged(cb: (shown: boolean) => void) {
+    const handler = (_e: Electron.IpcRendererEvent, shown: boolean) => cb(shown);
+    ipcRenderer.on(IpcChannel.window.shownChanged, handler);
+    return () => ipcRenderer.off(IpcChannel.window.shownChanged, handler);
+  },
   onScopeChanged(cb: (ev: ScopeChangedEvent) => void) {
     const handler = (_e: Electron.IpcRendererEvent, ev: ScopeChangedEvent) => cb(ev);
     ipcRenderer.on(IpcChannel.app.scopeChanged, handler);

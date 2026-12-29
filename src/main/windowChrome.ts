@@ -96,6 +96,16 @@ export function createMainWindow(opts: CreateMainWindowOptions): BrowserWindow {
   win.on('maximize', () => pushMaximized(true));
   win.on('unmaximize', () => pushMaximized(false));
 
+  // T845: the island home stops drawing while nobody can see the window.
+  // The renderer cannot tell by itself (backgroundThrottling is off above).
+  const pushShown = (shown: boolean): void => {
+    if (!win.isDestroyed()) win.webContents.send(IpcChannel.window.shownChanged, shown);
+  };
+  win.on('minimize', () => pushShown(false));
+  win.on('hide', () => pushShown(false));
+  win.on('restore', () => pushShown(true));
+  win.on('show', () => pushShown(!win.isMinimized()));
+
   win.once('ready-to-show', () => {
     const reveal = (): void => {
       if (win.isDestroyed()) return;
