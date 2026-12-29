@@ -28,6 +28,7 @@ import { useDataStore } from '../lib/stores/useDataStore';
 import { applyTheme, rememberBootTheme, resolvedScheme, type ThemeMode, type ThemeName } from '../lib/theme';
 import { Button } from '../components/Button';
 import { Seg } from '../components/Seg';
+import { HomeViewGroup } from '../components/HomeViewGroup';
 import { Toggle } from '../components/Toggle';
 import { TextField } from '../components/TextField';
 import { SignOutConfirmModal } from '../components/SignOutConfirmModal';
@@ -851,6 +852,9 @@ export function SettingsScreen(): React.ReactElement {
             </>
           ) : null}
         </div>
+
+        {/* T845: classic or island home. Renders nothing in a normal build. */}
+        <HomeViewGroup onSaved={(patch) => setCfg((c) => (c ? { ...c, ...patch } : c))} />
 
         {/* ── Appearance ──────────────────────────────────────── */}
         <div className={styles.group}>

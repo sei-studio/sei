@@ -937,6 +937,14 @@ export const UserConfigSchema = z.object({
    */
   chat_read_aloud: z.boolean().optional(),
   /**
+   * T845: which home the player sees. Absent = 'classic'. 'island' only takes
+   * effect in a build made with VITE_SEI_ISLAND=1 (renderer lib/homeView.ts).
+   * `.catch`: a value from a newer build must not fail the whole config parse.
+   */
+  home_view: z.enum(['classic', 'island']).optional().catch(undefined),
+  /** T845: keep the side rail next to the island (default off). */
+  island_rail: z.boolean().optional(),
+  /**
    * Onboarding skin-setup gate. Set true when the user finishes the name/API
    * onboarding step, cleared when they finish OR skip the dedicated skin-setup
    * page. While true, the app routes to `{ kind: 'skin-setup' }` instead of home

@@ -894,6 +894,9 @@ export const RENDERER_SETTABLE_KEYS: readonly (keyof UserConfig)[] = [
   'call_backdrop',
   'chat_panel_hidden',
   'chat_read_aloud',
+  // T845: Settings > Theme > Home view (classic or island) and the island's side rail.
+  'home_view',
+  'island_rail',
   'skin_setup_pending',
   'tutorial_state',
   'has_been_welcomed',
