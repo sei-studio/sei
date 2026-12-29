@@ -25,6 +25,7 @@
  * the clip arrives at its natural pace. The parameter name and meaning are
  * unchanged — 1 is as recorded, >1 is higher.
  */
+import type { QueueBlocker, QueueWait } from './queueWait';
 import * as defaultPitchBus from './pitchBus';
 import { tapClipLevel } from './avatarLevelTap';
 import type { PlaybackReference } from './playbackReference';
@@ -106,6 +107,9 @@ export interface AudioQueue {
        *  unprompted: the rest of her answer still plays, the new line waits
        *  behind it. Absent = an answer, never cut. */
       unprompted?: boolean;
+      /** 261228 (T843, reply_latency only): this clip's first sound, told just
+       *  before onAudible, with how long it had waited ready behind another. */
+      onHeard?: (wait: QueueWait) => void;
       /** 261103: the stream may turn out to be ONE WAV clip instead of mp3
        *  (Fish Audio's Fast-voice fallback). The clip waits for its first
        *  chunk before choosing MediaSource or one Blob. */
@@ -179,6 +183,10 @@ type StreamItem = {
   cutIn: boolean;
   /** She said it on her own: a cut-in may break into it (opts.unprompted). */
   unprompted: boolean;
+  /** 261228 (T843): see enqueueStream's opts.onHeard. */
+  onHeard: ((wait: QueueWait) => void) | null;
+  /** When its audio was ready while another clip had the playhead, and whose. */
+  readyBehind: { at: number; behind: QueueBlocker } | null;
 };
 
 /** Wrap a completion callback so only its first call counts. */
@@ -293,6 +301,8 @@ export function createAudioQueue(
   /** 261215: the item at the playhead, of either kind, for answerLeftMs.
    *  `exact`: its element holds the whole clip, so its duration is final. */
   let currentInfo: { characterId: string; text?: string; unprompted: boolean; exact: boolean } | null = null;
+  /** 261228: the current clip's onHeard, bound to how long it waited. */
+  let currentHeard: (() => void) | null = null;
   /** A cut-in waiting for the current clip to have played long enough. */
   let cutTimer: ReturnType<typeof setTimeout> | null = null;
   /** A clip held at the playhead by its stale check (opts.stale). */
@@ -430,7 +440,15 @@ export function createAudioQueue(
     el.addEventListener(
       'playing',
       () => {
-        if (current === el) onAudible(characterId, text);
+        if (current !== el) return;
+        const heard = currentHeard;
+        currentHeard = null;
+        try {
+          heard?.();
+        } catch {
+          /* a report must never break playback */
+        }
+        onAudible(characterId, text);
       },
       { once: true },
     );
@@ -649,6 +667,7 @@ export function createAudioQueue(
       unprompted: item.kind === 'stream' && item.unprompted,
       exact: false,
     };
+    currentHeard = heardOf(item);
     if (item.kind === 'buffer') playBuffer(item.buf, item.characterId, item.rate, item.text);
     else if (item.dropped || (item.failed && item.chunks.length === 0)) {
       item.onDone?.(false);
@@ -663,6 +682,22 @@ export function createAudioQueue(
       if (item.stale && !ready) awaitAudio(item);
       else playStream(item);
     }
+  }
+
+  /** 261228 (T843): `item` got audio. If it is still queued, its wait starts. */
+  function noteReady(item: StreamItem): void {
+    if (!item.onHeard || item.readyBehind || !audioReady(item) || !pending.includes(item)) return;
+    const c = currentInfo;
+    const behind = !c || c.characterId !== item.characterId ? 'other' : c.unprompted ? 'comment' : 'answer';
+    item.readyBehind = { at: performance.now(), behind };
+  }
+
+  /** The report for `item`, which has just reached the playhead. */
+  function heardOf(item: Item): (() => void) | null {
+    if (item.kind !== 'stream' || !item.onHeard) return null;
+    const { onHeard, readyBehind: r } = item;
+    const wait: QueueWait = r ? { ms: performance.now() - r.at, behind: r.behind } : { ms: 0 };
+    return () => onHeard(wait);
   }
 
   /** The clip has what it needs to start: its first chunk (a whole clip for
@@ -948,16 +983,20 @@ export function createAudioQueue(
         stale: opts?.stale ?? null,
         cutIn: opts?.cutIn === true,
         unprompted: opts?.unprompted === true,
+        onHeard: opts?.onHeard ?? null,
+        readyBehind: null,
       };
       const handle: TtsStreamHandle = {
         push(chunk) {
           if (item.dropped || item.ended || item.failed) return;
           if (item.onChunk) item.onChunk(chunk);
           else item.chunks.push(chunk);
+          noteReady(item);
         },
         end() {
           if (item.dropped || item.ended || item.failed) return;
           item.ended = true;
+          noteReady(item);
           item.onEnd?.();
         },
         fail() {

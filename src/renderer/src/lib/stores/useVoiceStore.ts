@@ -523,7 +523,7 @@ async function micEchoCheck(info: MicEchoInfo): Promise<boolean> {
   // The reference was live but its words are still in Whisper's throat: pull
   // the tail and let the transcript decide. Bounded (STT_FLUSH_WAIT_MS), and
   // for a barge the companion is already ducked while this runs.
-  await cap.echoFlush();
+  await cap.echoFlush(info.speechEnd ?? t1);
   const again = cap.echoProbe(t0, t1);
   const o2 = textOverlap(text, screenWords(again.transcript));
   const echo = finalScreenEcho({
@@ -555,7 +555,8 @@ const replyClock = createVoiceReplyClock({
       `[sei/voice] reply_latency turn=${sample.turn} ${sample.outcome} ms=${sample.ms} ` +
         `speech_end_to_final=${sample.speech_end_to_final_ms ?? '-'} llm_request=${sample.llm_request_ms ?? '-'} ` +
         `llm_first_token=${sample.llm_first_token_ms ?? '-'} line_queued=${sample.line_queued_ms ?? '-'} ` +
-        `tts_first_chunk=${sample.tts_first_chunk_ms ?? '-'}` +
+        `tts_first_chunk=${sample.tts_first_chunk_ms ?? '-'} ` +
+        `own_voice_wait=${sample.own_voice_wait_ms ?? '-'}/${sample.own_voice_wait_on ?? '-'}` +
         (sample.path === 'backseat'
           ? ` frames=${sample.frames_ms ?? '-'} tick_sent=${sample.tick_sent_ms ?? '-'} ` +
             `tick_received=${sample.tick_received_ms ?? '-'} llm_response=${sample.llm_response_ms ?? '-'} ` +
@@ -564,7 +565,7 @@ const replyClock = createVoiceReplyClock({
             // 261225 (T796)
             `seen_note=${sample.seen_note_ms ?? '-'} model=${sample.llm_model_ms ?? '-'}ms/${sample.llm_calls ?? '-'}calls ` +
             `from=${sample.line_from ?? '-'} in_flight=${sample.turn_in_flight ?? '-'} ` +
-            `flush=${sample.screen_stt_flush ?? '-'}/${sample.screen_stt_flush_ms ?? '-'}ms`
+            `flush=${sample.screen_stt_flush ?? '-'}/${sample.screen_stt_flush_ms ?? '-'}ms/lead=${sample.screen_stt_lead_ms ?? '-'}`
           : ` line_sent=${sample.line_sent_ms ?? '-'}`) +
         // 261218 (T715): where speech_end_to_final went (sttTiming.ts).
         ` | endpoint=${sample.endpoint_wait_ms ?? '-'} stt_wait=${sample.stt_wait_ms ?? '-'} ` +
@@ -1372,6 +1373,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // carries main's LLM stamps on ctx.replyTiming); see replyClock.ts.
     if (ambient) noteAmbientClip(characterId, text);
     const firstAudio = ambient ? null : replyClock.lineQueued(ctx.replyTiming);
+    // 261228 (T843): which turn this clip answers, and how long it waited.
+    const onHeard = ambient ? undefined : replyClock.clip(firstAudio !== null);
     connectClock.mark('opener_tts_ms'); // unless a prefetch already asked
     connectClock.mark('opener_queued_ms'); // only the call's first line counts
     // Caption is set when this clip reaches the playhead (see the audio queue's
@@ -1510,6 +1513,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         turn,
         ...(cutIn ? { cutIn: true } : {}),
         ...(unprompted ? { unprompted: true } : {}),
+        ...(onHeard ? { onHeard } : {}),
         onDone: lineDone,
         stale: atPlayhead,
         onError: (error) => failLine(String((error as Error)?.message ?? '')),
@@ -1521,6 +1525,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         turn,
         ...(cutIn ? { cutIn: true } : {}),
         ...(unprompted ? { unprompted: true } : {}),
+        ...(onHeard ? { onHeard } : {}),
         onDone: lineDone,
         ...(atPlayhead ? { stale: atPlayhead } : {}),
         // A Fish line that falls back to the Fast voices arrives as one WAV,
@@ -1572,6 +1577,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       turn,
       ...(cutIn ? { cutIn: true } : {}),
       ...(unprompted ? { unprompted: true } : {}),
+      ...(onHeard ? { onHeard } : {}),
       onDone: lineDone,
       ...(atPlayhead ? { stale: atPlayhead } : {}),
     });
@@ -2207,9 +2213,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         // 261225 (T796): 'sent' also says how the screen-audio flush ended.
         const onStage: UserTickStage = (st, flush) => {
           replyClock.stage(mySeq, st === 'frames' ? 'frames_ms' : 'tick_sent_ms');
-          if (flush) replyClock.screenFlush(mySeq, flush.how, flush.ms);
+          if (flush) replyClock.screenFlush(mySeq, flush.how, flush.ms, flush.leadMs);
         };
-        void capture.sendUserTick(text, { ttsGapMs, t0, t1 }, undefined, onStage).catch(() => {
+        void capture.sendUserTick(text, { ttsGapMs, t0, t1, speechEnd: span?.speechEnd }, undefined, onStage).catch(() => {
           /* a dropped tick is a missed answer, never a broken call */
         });
         continue;
@@ -2991,6 +2997,16 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             backseatCapture()?.setPlayerSpeaking(speaking);
             set({ userSpeaking: speaking });
           },
+          // 261228 (T843): read the screen's sound while their words are being
+          // transcribed. Not when this window's own Whisper transcribes them:
+          // the two would share the CPU, and theirs is the one she waits for.
+          onSpeechPause:
+            policy.localModel === 'eager' && policy.localEngine === 'whisper'
+              ? undefined
+              : (speechEnd, closed) => {
+                  if (session !== mySession) return;
+                  backseatCapture()?.playerPaused(speechEnd, closed);
+                },
         });
       } catch (err) {
         if (session !== mySession) return;
