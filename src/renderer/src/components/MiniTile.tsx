@@ -38,6 +38,7 @@ import { useDataStore } from '../lib/stores/useDataStore';
 import { useChessStore, isChessOpen, isChessReplayOpen } from '../lib/stores/useChessStore';
 import { useDrawStore } from '../lib/stores/useDrawStore';
 import { useMcDashboardStore } from '../lib/stores/useMcDashboardStore';
+import { useIslandOn } from '../lib/stores/useIslandStore';
 import { GAMES } from '../lib/games';
 import { PixelPortrait } from './PixelPortrait';
 import { BackIcon } from './icons';
@@ -49,6 +50,10 @@ import styles from './MiniTile.module.css';
 const PANEL_W = 260;
 /** Margin from the window edge, and from the panel edge when pushed left. */
 const EDGE_PX = 14;
+/** T845: on the bare island the bottom-right corner holds Chat, Call and Play. */
+const ISLAND_CONTROLS_PX = 150;
+/** T845: a panel on the island ends this far from the window's edge. */
+const ISLAND_EDGE_PX = 24;
 
 /**
  * Views the tile may float over. The ritual/onboarding surfaces (loading,
@@ -122,9 +127,14 @@ export function MiniTile(): React.ReactElement | null {
   const chessState = useChessStore((s) => s);
   const drawGames = useDrawStore((s) => s.games);
   const mcLaunch = useMcDashboardStore((s) => s.launch);
-  const bottom = useComposerClearance(
+  const islandOn = useIslandOn();
+  const homeTab = useUiStore((s) => s.homeTab);
+  const clearance = useComposerClearance(
     view.kind === 'chat' && !gameFullscreen ? view.characterId : null,
   );
+
+  const bareTown = islandOn && view.kind === 'home' && homeTab === 'home';
+  const bottom = bareTown ? ISLAND_CONTROLS_PX : clearance;
 
   if (!TILE_VIEWS.has(view.kind)) return null;
   // In-app fullscreen: the game surface owns every pixel (rail, chat and top
@@ -173,7 +183,7 @@ export function MiniTile(): React.ReactElement | null {
   // on top of it. The panel force-collapses to 0 while the viewed chat hosts
   // its own game surface, so no push is needed there.
   const pushed = viewedId !== null && !chatPanelHidden && !viewedHostsGame;
-  const right = pushed ? PANEL_W + EDGE_PX : EDGE_PX;
+  const right = (pushed ? PANEL_W + EDGE_PX : EDGE_PX) + (islandOn ? ISLAND_EDGE_PX - EDGE_PX : 0);
 
   return away ? (
     <GameTile characterId={away.characterId} game={away.game} right={right} bottom={bottom} />

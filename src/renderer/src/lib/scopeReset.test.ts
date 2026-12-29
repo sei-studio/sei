@@ -126,4 +126,46 @@ describe('resetAccountScopedState', () => {
     resetAccountScopedState();
     expect(useChessStore.getState().games).toEqual({});
   });
+
+  it('T845: on the island an account switch closes every panel, Settings included', async () => {
+    vi.stubEnv('VITE_SEI_ISLAND', '1');
+    try {
+      const { useIslandStore } = await import('./stores/useIslandStore');
+      const { useUiStore } = await import('./stores/useUiStore');
+      const { handleScopeEnding, resetAccountScopedState } = await import('./scopeReset');
+      useIslandStore.setState({
+        homeView: 'island',
+        box: { kind: 'quick-chat', characterId: 'sui' },
+        back: { view: { kind: 'chat', characterId: 'sui' }, world: false },
+      });
+      const ui = useUiStore.getState();
+      ui.navigate({ kind: 'settings' });
+
+      // The dialog that caused the switch may still be finishing in Settings.
+      handleScopeEnding();
+      expect(useUiStore.getState().view).toEqual({ kind: 'settings' });
+      expect(useIslandStore.getState()).toMatchObject({ box: null, back: null });
+
+      resetAccountScopedState();
+      expect(useUiStore.getState().view).toEqual({ kind: 'home' });
+
+      // World is a panel too; sign-in and first-run screens are not touched.
+      ui.setHomeTab('world');
+      resetAccountScopedState();
+      expect(useUiStore.getState().homeTab).toBe('home');
+      ui.navigate({ kind: 'onboard' });
+      resetAccountScopedState();
+      expect(useUiStore.getState().view).toEqual({ kind: 'onboard' });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('T845: on the classic home Settings stays open over an account switch, as before', async () => {
+    const { useUiStore } = await import('./stores/useUiStore');
+    const { resetAccountScopedState } = await import('./scopeReset');
+    useUiStore.getState().navigate({ kind: 'settings' });
+    resetAccountScopedState();
+    expect(useUiStore.getState().view).toEqual({ kind: 'settings' });
+  });
 });

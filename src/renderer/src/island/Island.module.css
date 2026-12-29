@@ -1,0 +1,585 @@
+/* Island home (T845): the town, its few controls, and the panel over it.
+ *
+ * One look, from the island kit: dark navy boxes, Rajdhani 600/700 in two
+ * sizes, one blue for icons, yellow for the one main button, cream only for
+ * speech. No borders, no shadows, square corners. It does not follow the app
+ * theme; the screens inside a panel still do. */
+
+.root {
+  --navy: rgba(16, 31, 69, 0.91);
+  --navy-solid: #101f45;
+  --lift: rgba(134, 190, 255, 0.16);
+  --isl-blue: #86beff;
+  --isl-dim: #b3c3dc;
+  --isl-yellow: #f5cf2e;
+  --isl-cream: #ece7da;
+  --isl-ink: #101a2e;
+  --isl-r: 2px;
+  --edge: 24px;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--navy-solid);
+}
+
+.town,
+.head {
+  font: 600 21px/1.3 Rajdhani, 'Noto Sans', sans-serif;
+  letter-spacing: normal;
+  color: #fff;
+}
+
+/* The town is one layer: nothing in it may rise over the panel or a dialog. */
+.town {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  isolation: isolate;
+}
+
+.stage {
+  position: absolute;
+  inset: 0;
+}
+
+.canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.veil {
+  position: absolute;
+  inset: 0;
+  background: rgba(13, 28, 74, 0.8);
+}
+
+.town button,
+.head button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: var(--isl-r);
+  padding: 0;
+  cursor: pointer;
+}
+
+.town button:focus-visible,
+.head button:focus-visible {
+  outline: 3px solid var(--isl-blue);
+  outline-offset: 2px;
+}
+
+.town svg,
+.head svg {
+  display: block;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  color: var(--isl-blue);
+}
+
+/* ── Panel ─────────────────────────────────────────────────────────────
+ * Where it sits is only this block and panelRules.panelLayout. No transform,
+ * filter, contain or z-index here: screens draw fixed dialogs inside. */
+.panel {
+  position: absolute;
+  inset: 16px var(--edge) var(--edge);
+  display: flex;
+  flex-direction: column;
+  outline: 0;
+}
+
+.panel[data-layout='side'] {
+  inset: 16px var(--edge) var(--edge) auto;
+}
+
+.panel[data-layout='bare'] {
+  inset: 0;
+}
+
+.panel[data-layout='bare'] .head {
+  display: none;
+}
+
+/* At the smallest window the screens need every pixel (they are laid out for
+ * the app's minimum size, 1000 x 560, next to a 74 px rail). */
+@media (max-width: 1040px), (max-height: 660px) {
+  .panel[data-layout='window'] {
+    inset: 0;
+  }
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-height: 48px;
+  padding: 0 0 0 16px;
+  background: var(--navy-solid);
+  border-radius: var(--isl-r) var(--isl-r) 0 0;
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font: inherit;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.head .btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+}
+
+.head .btn:first-child {
+  margin-left: -16px;
+}
+
+.head .btn:hover {
+  background: var(--lift);
+}
+
+/* The same box <main> gives a screen in the classic home. */
+.body {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--window);
+}
+
+/* ── Controls on the town ───────────────────────────────────────────── */
+.party {
+  position: absolute;
+  left: var(--edge);
+  top: var(--edge);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  max-width: 60%;
+}
+
+.town .face {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  background: #c3d4ec;
+}
+
+.town .face > :first-child {
+  border-radius: var(--isl-r);
+}
+
+.town .face[data-on] {
+  outline: 4px solid var(--isl-blue);
+}
+
+.town .slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--navy);
+}
+
+.badge {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  padding: 3px;
+  background: var(--navy-solid);
+  border-radius: var(--isl-r);
+}
+
+.town .badge svg {
+  width: 18px;
+  height: 18px;
+}
+
+.update {
+  position: absolute;
+  right: var(--edge);
+  top: var(--edge);
+  width: 96px;
+}
+
+.left {
+  position: absolute;
+  left: var(--edge);
+  bottom: var(--edge);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.right {
+  position: absolute;
+  right: var(--edge);
+  bottom: var(--edge);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 16px;
+}
+
+.icons {
+  display: flex;
+}
+
+.turn {
+  position: absolute;
+  left: 50%;
+  bottom: var(--edge);
+  display: flex;
+  gap: 8px;
+  transform: translateX(-50%);
+}
+
+.town .arrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  background: var(--navy);
+}
+
+.town .arrow:hover {
+  background: var(--navy-solid);
+}
+
+/* An icon with one word, standing in the town on a turned square. */
+.town .ico {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  width: 96px;
+}
+
+.town .ico::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  top: 42px;
+  width: 62px;
+  height: 62px;
+  margin: -31px;
+  background: var(--navy);
+  border-radius: var(--isl-r);
+  transform: rotate(45deg);
+}
+
+.town .ico:hover::before {
+  background: var(--navy-solid);
+}
+
+.town .ico svg {
+  width: 44px;
+  height: 44px;
+  margin: 20px 0 11px;
+}
+
+.ico span {
+  position: relative;
+  padding: 0 10px;
+  line-height: 28px;
+  background: var(--navy-solid);
+  border-radius: var(--isl-r);
+}
+
+/* ── Boxes ──────────────────────────────────────────────────────────── */
+.menu,
+.who {
+  padding: 8px;
+  background: var(--navy);
+  border-radius: var(--isl-r);
+}
+
+.menu {
+  width: 300px;
+}
+
+.who {
+  min-width: 300px;
+  max-width: 420px;
+}
+
+.who > b {
+  display: block;
+  padding: 8px 12px;
+}
+
+.whoFaces {
+  max-height: 300px;
+  overflow: auto;
+}
+
+.town .row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 52px;
+  padding: 6px 12px;
+  text-align: left;
+}
+
+.town .row:hover {
+  background: var(--lift);
+}
+
+.row span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row small {
+  font-size: inherit;
+  color: var(--isl-dim);
+}
+
+.rowFace {
+  width: 44px;
+  height: 44px;
+  flex: none;
+}
+
+.toggle {
+  position: relative;
+  flex: none;
+  width: 56px;
+  height: 30px;
+  background: rgba(179, 195, 220, 0.35);
+  border-radius: var(--isl-r);
+}
+
+.toggle::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  width: 22px;
+  height: 22px;
+  background: #fff;
+  border-radius: var(--isl-r);
+}
+
+.toggle[data-on] {
+  background: var(--isl-blue);
+}
+
+.toggle[data-on]::after {
+  left: 30px;
+  background: var(--navy-solid);
+}
+
+/* The classic "up next" card, on the guild's own backing. */
+.guild {
+  position: absolute;
+  left: 50%;
+  top: 96px;
+  width: min(720px, calc(100% - 2 * var(--edge)));
+  transform: translateX(-50%);
+}
+
+.toast {
+  position: absolute;
+  left: 50%;
+  bottom: 96px;
+  max-width: calc(100% - 2 * var(--edge));
+  margin: 0;
+  padding: 14px 20px;
+  background: var(--navy);
+  border-radius: var(--isl-r);
+  transform: translateX(-50%);
+}
+
+/* ── Quick chat ─────────────────────────────────────────────────────── */
+.quick {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 440px;
+  pointer-events: none;
+}
+
+.sayWrap {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.say {
+  position: relative;
+  padding: 12px 20px 14px;
+  background: var(--isl-cream);
+  color: var(--isl-ink);
+  border-radius: var(--isl-r);
+  pointer-events: auto;
+}
+
+.say::after {
+  content: '';
+  position: absolute;
+  left: clamp(14px, var(--tail, 50%), calc(100% - 14px));
+  top: 100%;
+  margin-left: -12px;
+  border: 12px solid transparent;
+  border-top-color: var(--isl-cream);
+  border-bottom: 0;
+}
+
+.say b {
+  display: block;
+}
+
+.say p {
+  margin: 0;
+  max-height: 136px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 27px;
+}
+
+.dots i {
+  width: 8px;
+  height: 8px;
+  background: var(--isl-ink);
+  border-radius: var(--isl-r);
+  animation: dot 1.2s infinite;
+}
+
+.dots i:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.dots i:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.25;
+  }
+  30% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dots i {
+    animation: none;
+  }
+}
+
+.quickGap {
+  height: 88px;
+}
+
+.quickBox {
+  padding: 12px;
+  background: var(--navy);
+  border-radius: var(--isl-r);
+  pointer-events: auto;
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.field input {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  padding: 0 14px;
+  font: inherit;
+  color: #fff;
+  background: var(--lift);
+  border: 0;
+  border-radius: var(--isl-r);
+  outline: 0;
+}
+
+.field input::placeholder {
+  color: var(--isl-dim);
+}
+
+.field input:focus-visible {
+  background: rgba(134, 190, 255, 0.26);
+}
+
+.town .go {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 48px;
+  background: var(--isl-yellow);
+}
+
+.town .go:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.town .go svg {
+  color: var(--isl-ink);
+}
+
+.quickRow {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 8px;
+}
+
+.town .tool {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: 1;
+  padding: 8px 6px;
+}
+
+.town .tool:hover {
+  background: var(--lift);
+}
+
+.town .tool svg {
+  width: 34px;
+  height: 34px;
+  margin-bottom: 2px;
+}
+
+/* The grain and vignette of the classic look do not belong over the town. */
+:global(html[data-home-view='island'] .hud-overlays) {
+  display: none;
+}

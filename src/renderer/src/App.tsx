@@ -20,13 +20,14 @@
  *         (LoadingScreen 1.6s floor) + §Interaction Contracts → Theme toggle.
  */
 
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { sei } from './lib/ipcClient';
 import { profileSetUp } from './lib/profileSetUp';
 import { effectiveAvatarMode } from '@shared/characterSchema';
 import { applyTheme, clampThemeMode, rememberBootTheme, subscribeSystemTheme } from './lib/theme';
 import { useLangStore, useT } from './lib/i18n';
 import { useUiStore } from './lib/stores/useUiStore';
+import { useIslandOn, useIslandStore } from './lib/stores/useIslandStore';
 import { movedInId, useSeilinkStore } from './lib/stores/useSeilinkStore';
 import { SeilinkFlowHost } from './components/seilink/SeilinkFlowHost';
 import { introSeen } from './lib/seilink/introPref';
@@ -144,6 +145,24 @@ import type { PeekLocalProfileResult } from '../../shared/ipc';
 import { usePermissionResume } from './lib/permissions/usePermissionResume';
 import { requestComposerFocus } from './lib/composerFocus';
 
+// T845: loaded only when the island home is on, so classic never fetches it.
+// A chunk that cannot load puts classic back for this session.
+const IslandRoot = lazy(() =>
+  import('./island/IslandRoot').catch((err: unknown) => {
+    console.warn('[sei] the island home did not load, back to classic', err);
+    useIslandStore.getState().fail('load_failed');
+    return { default: (): React.ReactElement | null => null };
+  }),
+);
+/** The island fills its corner of the window: no rounded edge, no scrolling. */
+const ISLAND_MAIN_STYLE: React.CSSProperties = {
+  flex: 1,
+  minWidth: 0,
+  minHeight: 0,
+  overflow: 'hidden',
+  background: '#101f45',
+};
+
 export function App(): React.ReactElement {
   const t = useT();
   const view = useUiStore((s) => s.view);
@@ -219,6 +238,10 @@ export function App(): React.ReactElement {
   const backgroundOpacity = useUiStore((s) => s.backgroundOpacity);
   // In-app game fullscreen (260728): the mounted game surface owns this flag.
   const gameFullscreen = useUiStore((s) => s.gameFullscreen);
+  // T845: the island home. False in every normal build (lib/homeView.ts).
+  const islandOn = useIslandOn();
+  const islandRail = useIslandStore((s) => s.showRail);
+  const bareTown = useUiStore((s) => islandOn && s.view.kind === 'home' && s.homeTab === 'home');
   useEffect(() => {
     const root = document.documentElement;
     if (backgroundImage) {
@@ -754,6 +777,8 @@ export function App(): React.ReactElement {
           useUiStore.getState().setChatPanelHidden(cfg.chat_panel_hidden === true);
           // T630: read replies aloud in text chat (default off).
           useUiStore.getState().setChatReadAloud(cfg.chat_read_aloud === true);
+          // T845: classic or island home (default classic).
+          useIslandStore.getState().hydrate(cfg);
           // Product analytics opt-out (default OFF = analytics on).
           useUiStore.getState().setAnalyticsOptOut(cfg.analytics_opt_out === true);
           // Custom app background (Theme section, 260724).
@@ -1015,6 +1040,8 @@ export function App(): React.ReactElement {
           useUiStore.getState().setChatPanelHidden(cfg.chat_panel_hidden === true);
           // T630: read replies aloud in text chat (default off).
           useUiStore.getState().setChatReadAloud(cfg.chat_read_aloud === true);
+          // T845: classic or island home (default classic).
+          useIslandStore.getState().hydrate(cfg);
           // Product analytics opt-out (default OFF = analytics on). Without this
           // seed the store's `false` default made the Settings toggle show ON
           // even when the profile's config.json had analytics_opt_out: true
@@ -1297,7 +1324,38 @@ export function App(): React.ReactElement {
     // 260728 — a game surface asked for in-app fullscreen. No view test is
     // needed: the flag is set and cleared by the mounted game surface itself
     // (see useUiStore.gameFullscreen), so it cannot outlive the game.
-    gameFullscreen;
+    gameFullscreen ||
+    // T845: the island has its own controls; the rail is optional next to it.
+    (islandOn && !islandRail);
+
+  // The one screen for the current view. The classic home puts it in <main>;
+  // the island (T845) puts the same element in a panel over the town, where
+  // the bare Home view is the town itself.
+  const screen = (
+    <>
+      {view.kind === 'skin-setup' && <SkinSetupScreen />}
+      {view.kind === 'home' && !bareTown && <CharactersScreen />}
+      {view.kind === 'awaken' && <AwakenScreen />}
+      {view.kind === 'add-character' && (
+        <AddCharacterScreen importFirst={view.importFirst === true} />
+      )}
+      {/* Keyed (261124): Free a slot opens another companion's page on
+          its Danger zone, and the page reads that focus on mount. */}
+      {view.kind === 'character' && <CharacterPage key={view.id} id={view.id} />}
+      {view.kind === 'chat' && <ChatScreen characterId={view.characterId} />}
+      {view.kind === 'voice-call' && (
+        <VoiceCallScreen characterId={view.characterId} />
+      )}
+      {view.kind === 'draw' && <DrawScreen characterId={view.characterId} />}
+      {view.kind === 'settings' && <SettingsScreen />}
+      {view.kind === 'credits' && <PlaytimeScreen />}
+      {view.kind === 'receipt' && <ReceiptScreen />}
+      {view.kind === 'coming-soon' && <ComingSoonScreen />}
+      {view.kind === 'unique-reveal' && (
+        <UniqueRevealScreen characterId={view.characterId} />
+      )}
+    </>
+  );
 
   // ── Custom background (260724) ────────────────────────────────────────
   // The image (plus its brightness dim) is painted WINDOW-WIDE by
@@ -1421,29 +1479,15 @@ export function App(): React.ReactElement {
                 a lighter pocket in dark — see --elbow). Tinted translucent when
                 a custom background is active, like the rest of the chrome. */}
             <div style={elbowStyle}>
-              <main style={mainStyle}>
-                {view.kind === 'skin-setup' && <SkinSetupScreen />}
-                {view.kind === 'home' && <CharactersScreen />}
-                {view.kind === 'awaken' && <AwakenScreen />}
-                {view.kind === 'add-character' && (
-                  <AddCharacterScreen importFirst={view.importFirst === true} />
-                )}
-                {/* Keyed (261124): Free a slot opens another companion's page on
-                    its Danger zone, and the page reads that focus on mount. */}
-                {view.kind === 'character' && <CharacterPage key={view.id} id={view.id} />}
-                {view.kind === 'chat' && <ChatScreen characterId={view.characterId} />}
-                {view.kind === 'voice-call' && (
-                  <VoiceCallScreen characterId={view.characterId} />
-                )}
-                {view.kind === 'draw' && <DrawScreen characterId={view.characterId} />}
-                {view.kind === 'settings' && <SettingsScreen />}
-                {view.kind === 'credits' && <PlaytimeScreen />}
-                {view.kind === 'receipt' && <ReceiptScreen />}
-                {view.kind === 'coming-soon' && <ComingSoonScreen />}
-                {view.kind === 'unique-reveal' && (
-                  <UniqueRevealScreen characterId={view.characterId} />
-                )}
-              </main>
+              {islandOn ? (
+                <main style={ISLAND_MAIN_STYLE}>
+                  <Suspense fallback={null}>
+                    <IslandRoot>{screen}</IslandRoot>
+                  </Suspense>
+                </main>
+              ) : (
+                <main style={mainStyle}>{screen}</main>
+              )}
               {/* 260722 — the app-level call watchdog (renders nothing): the
                   auto-return-to-fullscreen-call behavior when the last game
                   surface closes. In-game call controls live in GameSurface's

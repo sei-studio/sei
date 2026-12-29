@@ -30,6 +30,7 @@ Sei is not affiliated with Mojang, Microsoft, ConcernedApe, Klei Entertainment, 
 - [PrismarineJS](https://github.com/PrismarineJS) (MIT): the broader Minecraft protocol tooling that makes this possible, including minecraft-protocol, minecraft-data, mineflayer-pathfinder, and prismarine-viewer
 - [Fabric Loader](https://github.com/FabricMC/fabric-loader) (Apache-2.0) and [CustomSkinLoader](https://github.com/xfl03/MCCustomSkinLoader) (GPL-3.0): downloaded by the Minecraft setup to give companions their skins, never bundled
 - [skinview3d](https://github.com/bs-community/skinview3d) (MIT): the 3D skin preview
+- [Phosphor Icons](https://phosphoricons.com) (MIT, Copyright (c) 2023 Phosphor Icons): the icons on the island home
 - [Stockfish](https://github.com/official-stockfish/Stockfish) via [stockfish.js](https://github.com/nmrugg/stockfish.js) (GPL-3.0): the chess engine bundled in cce-1
 - [Maia Chess](https://www.maiachess.com) by CSSLab, University of Toronto ([CSSLab/maia3](https://github.com/CSSLab/maia3), AGPL-3.0): the Maia3-5M model behind the companion's human-like chess moves, used as our ONNX export and downloaded on first game
 - [chess.js](https://github.com/jhlywa/chess.js) (BSD-2-Clause): chess rules and move validation

@@ -36,6 +36,7 @@ import { useUiStore } from '../../lib/stores/useUiStore';
 import { useVoiceStore } from '../../lib/stores/useVoiceStore';
 import { useDataStore } from '../../lib/stores/useDataStore';
 import { useChessStore, isChessOpen } from '../../lib/stores/useChessStore';
+import { isIslandOn } from '../../lib/stores/useIslandStore';
 import { useMcDashboardStore } from '../../lib/stores/useMcDashboardStore';
 import { useDrawStore, isDrawActive } from '../../lib/stores/useDrawStore';
 import { useBackseatStore } from '../../lib/stores/useBackseatStore';
@@ -83,10 +84,14 @@ export function CallMiniBar(): React.ReactElement {
   useEffect(() => {
     const was = prevGameActive.current;
     prevGameActive.current = gameActive;
+    // T845: on the island the player may be anywhere in the town when a game
+    // ends. Only a game's own screen hands over to the call; otherwise the
+    // call waits at the campfire and in its corner tile.
+    if (isIslandOn() && view.kind !== 'chat' && view.kind !== 'draw') return;
     if (was && !gameActive && awayFromCall && participants.length > 0) {
       navigate({ kind: 'voice-call', characterId: participants[0] });
     }
-  }, [gameActive, awayFromCall, participants, navigate]);
+  }, [gameActive, awayFromCall, participants, navigate, view.kind]);
 
   // Armed share → live call. 'live' and not 'connecting': the capture pipeline
   // and the call's turn loop are the same conversation (useVoiceStore routes a

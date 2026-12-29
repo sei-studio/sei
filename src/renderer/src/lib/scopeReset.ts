@@ -38,6 +38,7 @@ import { useBackseatStore } from './stores/useBackseatStore';
 import { useChessStore } from './stores/useChessStore';
 import { useDrawStore } from './stores/useDrawStore';
 import { useUiStore, type View } from './stores/useUiStore';
+import { isIslandOn, useIslandStore } from './stores/useIslandStore';
 
 /** Screens that show one character's live or private surface. */
 const ACCOUNT_SURFACE_VIEWS: ReadonlySet<View['kind']> = new Set<View['kind']>([
@@ -71,6 +72,8 @@ export function endLiveSurfaces(): void {
   try {
     const ui = useUiStore.getState();
     ui.setGameFullscreen(false);
+    // T845: a quick chat or picker in the town names the old account's people.
+    useIslandStore.getState().resetForScope();
     // navigate() also closes any open modal. Elsewhere, only a modal about
     // one of the old account's characters (games picker, share-screen, ...)
     // goes; an auth or terms modal the sign-in itself raised stays.
@@ -81,6 +84,33 @@ export function endLiveSurfaces(): void {
 
 /** Set by app:scope-ending, cleared by the scope-changed reset that follows. */
 let liveSurfacesEnded = false;
+
+/** Screens the boot, sign-in and first-run flows own; never closed from here. */
+const PRE_APP_VIEWS: ReadonlySet<View['kind']> = new Set<View['kind']>([
+  'loading',
+  'onboard',
+  'skin-setup',
+  'sui-prefs',
+  'sui-meet',
+]);
+
+/**
+ * T845: on the island every open screen is a panel, and an account switch
+ * closes it, Settings and Playtime included. Runs at scope-changed and not at
+ * scope-ending: the sign-in dialog that caused the switch may live in that
+ * screen and still be finishing. The classic home keeps the screen, as before.
+ */
+function closeIslandPanel(): void {
+  if (!isIslandOn()) return;
+  const ui = useUiStore.getState();
+  if (PRE_APP_VIEWS.has(ui.view.kind)) return;
+  const { modal } = ui;
+  ui.setHomeTab('home');
+  if (ui.view.kind !== 'home') ui.navigate({ kind: 'home' });
+  // navigate() drops the modal slot; one the sign-in itself raised stays.
+  if (modal && !('characterId' in modal)) ui.openModal(modal);
+  useIslandStore.getState().resetForScope();
+}
 
 /** The app:scope-ending handler: main has ended its sessions; drop ours. */
 export function handleScopeEnding(): void {
@@ -98,6 +128,7 @@ export function resetAccountScopedState(): void {
   // second pass is kept only for a switch whose scope-ending never arrived.
   if (!liveSurfacesEnded) endLiveSurfaces();
   liveSurfacesEnded = false;
+  closeIslandPanel();
   useChatStore.getState().resetForScope();
   useAvatarStore.getState().reset();
   useDataStore.getState().clearLogs();
