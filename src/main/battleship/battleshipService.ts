@@ -189,6 +189,8 @@ interface Session {
     /** Answers asked for twice (refused, empty or not readable), and those still missing after that. */
     asksAgain: number;
     answersLost: number;
+    /** Model calls the provider refused, of every kind. */
+    refusedCalls: number;
   };
 }
 
@@ -354,7 +356,7 @@ export async function startBATTLESHIP(
     placeLean: placementLean(rand),
     openingLean: openingLean(rand),
     firstMoveSent: false,
-    stats: { llmMoves: 0, retries: 0, illegal: 0, failedTurns: 0, retryClicks: 0, chatReplies: 0, comments: 0, commentsDropped: 0, asksAgain: 0, answersLost: 0 },
+    stats: { llmMoves: 0, retries: 0, illegal: 0, failedTurns: 0, retryClicks: 0, chatReplies: 0, comments: 0, commentsDropped: 0, asksAgain: 0, answersLost: 0, refusedCalls: 0 },
   };
   s.queue = createPriorityQueue({
     idleFallbackMs: NO_IDLE_MS,
@@ -604,6 +606,7 @@ async function dispatchAiTurn(s: Session, token: number): Promise<void> {
           maxTokens: kind === 'place' ? PLACE_MAX_TOKENS : SHOT_MAX_TOKENS,
           isStale: () => !live(),
           onTool: (tu) => (kind === 'place' ? onPlaceTool(s, tu, live) : onFireTool(s, tu, live)),
+          moveTool: kind === 'place' ? 'place_fleet' : 'fire',
           noMoveNudge:
             kind === 'place'
               ? 'Your ships are not placed yet. Call place_fleet() with all five ships now.'
@@ -611,6 +614,7 @@ async function dispatchAiTurn(s: Session, token: number): Promise<void> {
           registerAbort: (ctrl, done) => registerAbort(s, ctrl, done),
           pushChatMessage: requireDeps().pushChatMessage,
           onUnread: (what) => noteUnread(s, what),
+          onRefused: () => { s.stats.refusedCalls++; },
           provider: providerOverride,
         });
         if (r.spoken.length) s.spoke = true;
@@ -648,6 +652,7 @@ async function dispatchAiTurn(s: Session, token: number): Promise<void> {
       s.aiFleet = 'ready';
       maybeBeginBattle(s);
       push(s);
+      sayOpening(s);
     } else if (allShipsSunk(s.playerGrid)) {
       endSession(s, { winner: 'ai', reason: 'all-ships-sunk' });
     } else {
@@ -818,6 +823,56 @@ function parseFleetInput(input: unknown): BATTLESHIPPlacement[] | string {
   return out;
 }
 
+/**
+ * Her line once her fleet is down, before anyone has fired. A call of its own
+ * that never sees the layout or the part of the board she was asked to lean
+ * toward: said together with place_fleet(), the line was where her ships are
+ * ("Bottom left, that is where mine are",
+ * T829). Nothing waits for it, and it is dropped like any comment when the
+ * player speaks, shoots, or her own turn starts.
+ */
+function sayOpening(s: Session): void {
+  const live = (): boolean =>
+    s.status !== 'ended' && sessions.get(s.characterId) === s && !s.aiThinking && s.playerShots + s.aiShots === 0;
+  if (!live() || s.creditQuiet) return;
+  sayComment(
+    s,
+    async (o) => {
+      const r = await runBoardTurn({
+        surface: 'battleship',
+        characterId: s.characterId,
+        kind: 'chat-reply',
+        contract: (shape) => contractBlock(s, shape),
+        turnBlock: { table: '', ask: openingAsk(s) },
+        gameLog: s.gameLog,
+        clock: s.clock,
+        tools: BATTLESHIP_TOOLS,
+        voiceCall: isCallActive(s.characterId),
+        maxHops: 1,
+        maxTokens: SHOT_MAX_TOKENS,
+        isStale: o.isStale,
+        onTool: async () => ({ note: 'That does nothing now.', isError: true }),
+        registerAbort: o.registerAbort,
+        pushChatMessage: requireDeps().pushChatMessage,
+        onUnread: (what) => noteUnread(s, what),
+        onRefused: () => { s.stats.refusedCalls++; },
+        provider: providerOverride,
+      });
+      return r.spoken;
+    },
+    live,
+    RECENT_LINES,
+  );
+}
+
+function openingAsk(s: Session): string {
+  return (
+    `Your ships are placed and hidden. The battle has not started yet and nobody has fired; ${s.playerStarts ? s.names.player : s.names.me} ` +
+    'fires first. This is a moment to say one short line to them before the first shot, in your own voice: how you ' +
+    'feel about the game ahead, or about playing it with them.'
+  );
+}
+
 async function dispatchChat(s: Session): Promise<void> {
   const entries = s.chatBuffer.splice(0);
   if (entries.length === 0) return;
@@ -850,6 +905,7 @@ async function dispatchChat(s: Session): Promise<void> {
       registerAbort: (ctrl, done) => registerAbort(s, ctrl, done),
       pushChatMessage: requireDeps().pushChatMessage,
       onUnread: (what) => noteUnread(s, what),
+      onRefused: () => { s.stats.refusedCalls++; },
       provider: providerOverride,
     });
     replies = r.spoken;
@@ -959,6 +1015,7 @@ function endSession(
     comments_dropped: s.stats.commentsDropped,
     answers_asked_again: s.stats.asksAgain,
     answers_lost: s.stats.answersLost,
+    refused_calls: s.stats.refusedCalls,
     spoke: s.spoke,
     ended_in: phase,
     reason: opts?.reason ?? result.reason,
@@ -1044,6 +1101,7 @@ async function runGameOverTurn(s: Session): Promise<void> {
     },
     pushChatMessage: requireDeps().pushChatMessage,
     onUnread: (what) => noteUnread(s, what),
+    onRefused: () => { s.stats.refusedCalls++; },
     provider: providerOverride,
   });
   if (r.spoken.length) s.spoke = true;
@@ -1155,7 +1213,6 @@ const PLACE_FLEET_TOOL = {
           required: ['ship', 'start', 'direction'],
         },
       },
-      say: SAY_PROPERTY,
     },
     required: ['ships'],
   },
@@ -1188,9 +1245,10 @@ function contractBlock(s: Session, shape: TurnShape): string {
     'You make your own choices and you play to win. Before the battle, place your own fleet with place_fleet(). ' +
       'On your turn, call fire() with one cell you have not fired at. When you hit a ship, its other cells are next ' +
       'to that hit along a straight line, so follow it up until it sinks. That is how your turn happens; describing it does nothing.',
-    'On your turn (a shot, or placing your fleet), plain text is private: it is your own space to work out the ' +
-      'board, nobody sees it, and it does not need to be tidy. Keep it short. Anything you want to say out loud goes ' +
-      'in the say field of fire() or place_fleet().',
+    // One sentence, not "work it out": see connect4's contract (T829).
+    'On your turn (a shot, or placing your fleet), plain text is private: nobody else sees it, and one short ' +
+      'sentence about what matters on the board is plenty. Anything you want to say out loud with a shot goes in the ' +
+      'say field of fire().',
     'Table talk: talk like yourself. Groan, gloat, needle them. One short line, the length of a text message. ' +
       'Talk when something happens: their shot hit or sank one of yours, or your last shot hit. ' +
       'A quiet shot is the normal case, so leave say out unless you have something to say. The board shows ' +
@@ -1652,7 +1710,7 @@ function turnBlock(
       // talked on 3 of 4 shots and most wrong claims were in those lines.
       lines.push('You talked with your last shot, so leave say out this time.');
     }
-    lines.push('Work it out in plain text if you need to, then call fire() with one cell you have not fired at. A say, if any, is about the shots before this one or a tip, never this shot.');
+    lines.push('If it helps, note in one short sentence what matters most on the board, then call fire() with one cell you have not fired at. A say, if any, is about the shots before this one or a tip, never this shot.');
   } else if (kind === 'chat-reply') {
     if (s.status === 'active') {
       table = `${tableText(s, 'chat')}\n`;

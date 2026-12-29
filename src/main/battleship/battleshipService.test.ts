@@ -94,6 +94,10 @@ function text(t: string) {
   return { type: 'text', text: t, citations: null };
 }
 
+/** Her line after placing (sayOpening): a call of its own, kept out of `calls` so the scripts count turns. */
+const isOpening = (p: LlmCallParams): boolean =>
+  JSON.stringify(p.messages[p.messages.length - 1]).includes('one short line to them before the first shot');
+let openings: LlmCallParams[];
 const provider: LlmProvider = {
   kind: 'anthropic',
   model: 'test-model',
@@ -101,6 +105,10 @@ const provider: LlmProvider = {
   vision: 'no' as unknown as LlmProvider['vision'],
   streaming: false,
   async call(params) {
+    if (isOpening(params)) {
+      openings.push(JSON.parse(JSON.stringify(params)));
+      return { content: [], toolUses: [], text: '', usage: {}, stopReason: 'end_turn' } as unknown as LlmResult;
+    }
     calls.push(JSON.parse(JSON.stringify(params)));
     const r = await reply(params, calls.length - 1);
     return {
@@ -214,6 +222,7 @@ beforeEach(async () => {
   dir = await mkdtemp(path.join(tmpdir(), 'sei-bs-'));
   _setUserDataOverride(dir);
   chatPushed = [];
+  openings = [];
   calls = [];
   initBATTLESHIPService({
     pushState: () => {},

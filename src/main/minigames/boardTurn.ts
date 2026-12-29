@@ -281,6 +281,10 @@ export interface BoardTurnArgs {
    * For the game's counters; what she wrote is never passed on.
    */
   onUnread?: (what: 'asked_again' | 'lost') => void;
+  /** The provider refused one of this turn's calls (its comment included). For the game's counters. */
+  onRefused?: () => void;
+  /** Move/place turns: the tool the turn is about, called for by name after a refused call. */
+  moveTool?: string;
   /** Test seam: the provider to use (defaults to buildLlmProvider()). */
   provider?: LlmProvider;
   /**
@@ -314,14 +318,18 @@ export interface BoardTurnResult {
 }
 
 /**
- * The optional table-talk field of every move tool (play, fire, place_fleet).
+ * The optional table-talk field of a move (play, fire). It says who hears it:
+ * without that, lines said with a shot talked about the player as if they were
+ * not there ("Kai's shots keep missing my board", T829). place_fleet has none:
+ * with the layout in front of her, what she said was where it is.
  * On move turns plain text is private, so this is the only way a line said
  * with a move reaches the player.
  */
 export const SAY_PROPERTY = {
   type: 'string',
   description:
-    'Optional. One short line you say out loud, in your own voice, just BEFORE your move lands. Make it how you ' +
+    'Optional. One short line you say out loud to them, in your own voice, just BEFORE your move lands. What is ' +
+    'yours is "my", what is theirs is "your". Make it how you ' +
     'feel about the moves before this one (a groan, a gloat, a tease, the way you would react) or a tip, not a ' +
     'report of the board: no counting of shots, hits, pieces or ships, no saying what is left, which line or ' +
     'where, and nothing about this move (where it goes, what it blocks or sets up). Say it the way only you would, ' +
@@ -619,12 +627,13 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
     pinnedClock: a.clock,
   } as Parameters<typeof buildSystemBlocks>[0]);
 
-  const messagesFor = (sh: TurnShape): LlmMessage[] => {
+  const messagesFor = (sh: TurnShape, note = ''): LlmMessage[] => {
     const thread: LlmMessage[] = toMessages(buildGameThread(history, a.gameLog, a.unansweredIds));
     const endsOnUser = thread.length > 0 && thread[thread.length - 1].role === 'user';
     markLastMessageCached(endsOnUser ? thread.slice(0, -1) : thread);
     const { table } = a.turnBlock;
-    const ask = a.kind === 'chat-reply' ? `${a.turnBlock.ask} ${chatAsk(sh)}` : a.turnBlock.ask;
+    const asked = a.kind === 'chat-reply' ? `${a.turnBlock.ask} ${chatAsk(sh)}` : a.turnBlock.ask;
+    const ask = note ? `${asked}\n${note}` : asked;
     // "(game)" like the move log: with the player's line moved right before
     // it, a bare board read as something the player pasted ("the board you
     // pasted doesn't match", 261128 eval re-run).
@@ -752,6 +761,7 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
           `[sei/${a.surface}] turn char=${a.characterId.slice(0, 8)} kind=${a.kind} reaction ` +
             `in=${u?.input_tokens ?? '?'} out=${u?.output_tokens ?? '?'} cacheRead=${u?.cache_read_input_tokens ?? 0}`,
         );
+        if (REFUSED.test(res.stopReason ?? '')) a.onRefused?.();
         const { line } = readReply(res);
         if (line === null) {
           a.onUnread?.(last ? 'lost' : 'asked_again');
@@ -780,6 +790,8 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
   let illegal = 0;
   let noToolHops = 0;
   let lastRejection: string | null = null;
+  /** A move/place call was refused: the turn started over, and the next call must be the move. */
+  let startedOver = false;
 
   try {
     // A game can outlive a backend switch: asked on every turn (a stored
@@ -801,6 +813,7 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
             tools: tools as never,
             stopSequences: TRANSCRIPT_STOP_SEQUENCES,
             messages,
+            ...(startedOver && a.moveTool ? { toolChoice: { type: 'tool' as const, name: a.moveTool } } : {}),
             timeoutMs: limits.callMs,
             signal: ctrl.signal,
             ...(limits.quietMs !== null ? { onProgress: () => watchQuiet(LOCAL_QUIET_MS) } : {}),
@@ -821,6 +834,19 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
       if (stale()) break;
 
       const refused = REFUSED.test(res.stopReason ?? '');
+      if (refused) a.onRefused?.();
+      if (refused && privateText) {
+        // Nothing of a refused call counts, a half-written move included, and
+        // she does not see it again: with her refused working-out still in the
+        // thread every further call was refused too, without a word (T829: 38
+        // of 38). So the turn starts over as it was asked, plus what the game
+        // said about a move it turned down, and the next call is the move
+        // itself. Refused again: the attempt ends, the next one starts fresh.
+        if (startedOver) break;
+        startedOver = true;
+        messages = messagesFor(shape, lastRejection ? rejectedNote(lastRejection) : '');
+        continue;
+      }
       const toolUses = res.content.filter(
         (b): b is Anthropic.Messages.ToolUseBlock => b.type === 'tool_use',
       );
@@ -889,7 +915,7 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
             // The line said with a legal move goes out BEFORE the move lands
             // (out.apply), so it can never claim a result it did not know.
             const say = (tu.input as { say?: unknown } | null)?.say;
-            if (typeof say === 'string' && say.trim()) {
+            if (a.kind === 'move' && typeof say === 'string' && say.trim()) {
               // A line that fails to land (a chat-store write) never costs the move.
               await speak(say.trim()).catch((err) => {
                 console.warn(`[sei/${a.surface}] move line not said: ${(err as Error)?.message ?? err}`);
@@ -1084,6 +1110,11 @@ export interface AttemptArgs {
  * to the model on the next attempt; a usage limit or an auth/config problem
  * stops at once. Returns the failure instead of ever choosing a move.
  */
+/** What a fresh start of the turn says about the move the game turned down. */
+function rejectedNote(why: string): string {
+  return `Your last try did not count: ${why} Make your move now with a legal choice.`;
+}
+
 export async function runWithAttempts(p: AttemptArgs): Promise<AttemptOutcome> {
   const max = p.maxAttempts ?? MOVE_ATTEMPTS;
   const sleep = p.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
@@ -1103,9 +1134,7 @@ export async function runWithAttempts(p: AttemptArgs): Promise<AttemptOutcome> {
       if (result.moved) return { kind: 'moved', result, attempts: i + 1, illegal };
       if (result.illegal > 0) {
         lastReason = 'illegal_move';
-        retryNote =
-          `Your last try did not count: ${result.lastRejection ?? 'that move was not legal.'} ` +
-          'Make your move now with a legal choice.';
+        retryNote = rejectedNote(result.lastRejection ?? 'that move was not legal.');
       } else {
         lastReason = 'no_move';
         retryNote = 'Your last try did not count: you did not make a move. Make your move now.';

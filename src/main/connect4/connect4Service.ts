@@ -171,6 +171,8 @@ interface Session {
     /** Answers asked for twice (refused, empty or not readable), and those still missing after that. */
     asksAgain: number;
     answersLost: number;
+    /** Model calls the provider refused, of every kind. */
+    refusedCalls: number;
   };
 }
 
@@ -306,7 +308,7 @@ export async function startCONNECT4(
     queue: null,
     chatBuffer: [],
     firstMoveSent: false,
-    stats: { llmMoves: 0, retries: 0, illegal: 0, failedTurns: 0, retryClicks: 0, chatReplies: 0, comments: 0, commentsDropped: 0, asksAgain: 0, answersLost: 0 },
+    stats: { llmMoves: 0, retries: 0, illegal: 0, failedTurns: 0, retryClicks: 0, chatReplies: 0, comments: 0, commentsDropped: 0, asksAgain: 0, answersLost: 0, refusedCalls: 0 },
   };
   s.queue = createPriorityQueue({
     idleFallbackMs: NO_IDLE_MS,
@@ -504,10 +506,12 @@ async function dispatchMove(s: Session, token: number): Promise<void> {
           maxTokens: MAX_TOKENS,
           isStale: () => !moveTurnLive(s, token, seq),
           onTool: (tu) => onMoveTool(s, tu, token, seq),
+          moveTool: 'play',
           noMoveNudge: 'You have not dropped your piece yet. Call play() with the column number now.',
           registerAbort: (ctrl, done) => registerAbort(s, ctrl, done),
           pushChatMessage: requireDeps().pushChatMessage,
           onUnread: (what) => noteUnread(s, what),
+          onRefused: () => { s.stats.refusedCalls++; },
           provider: providerOverride,
         });
         if (r.spoken.length) s.spoke = true;
@@ -827,6 +831,7 @@ async function dispatchChat(s: Session): Promise<void> {
       registerAbort: (ctrl, done) => registerAbort(s, ctrl, done),
       pushChatMessage: requireDeps().pushChatMessage,
       onUnread: (what) => noteUnread(s, what),
+      onRefused: () => { s.stats.refusedCalls++; },
       provider: providerOverride,
     });
     replies = r.spoken;
@@ -940,6 +945,7 @@ function endSession(
     comments_dropped: s.stats.commentsDropped,
     answers_asked_again: s.stats.asksAgain,
     answers_lost: s.stats.answersLost,
+    refused_calls: s.stats.refusedCalls,
     spoke: s.spoke,
     reason: opts?.reason ?? result.reason,
     outcome,
@@ -1027,6 +1033,7 @@ async function runGameOverTurn(s: Session): Promise<void> {
     },
     pushChatMessage: requireDeps().pushChatMessage,
     onUnread: (what) => noteUnread(s, what),
+    onRefused: () => { s.stats.refusedCalls++; },
     provider: providerOverride,
   });
   if (r.spoken.length) s.spoke = true;
@@ -1310,8 +1317,10 @@ function contractBlock(s: Session, shape: TurnShape): string {
       'diagonally, wins. If the board fills up with no four in a row, it is a draw.',
     'You choose your own moves and you play to win: look for your own lines of three, and block theirs. ' +
       'On your turn, call play() with the column. That is how your move happens; describing it does nothing.',
-    'On your move, plain text is private: it is your own space to work out the board, nobody sees it, and it ' +
-      'does not need to be tidy. Keep it short. Anything you want to say out loud goes in the say field of play().',
+    // One sentence, not "work it out": asked to write out her working, she had
+    // turns refused as reasoning extraction (T829).
+    'On your move, plain text is private: nobody else sees it, and one short sentence about what matters on the ' +
+      'board is plenty. Anything you want to say out loud goes in the say field of play().',
     'Table talk: talk like yourself. React to their move, gloat, worry, needle them. One short line, the length of ' +
       'a text message. Most moves deserve none, so leave say out unless you have something to say. Never say which ' +
       'column you are playing or talk through your analysis: the board shows your move by itself. Your say is said ' +
@@ -1406,7 +1415,7 @@ function turnBlock(
     if (s.talkedLastMove) {
       lines.push('You talked with your last move, so leave say out this time.');
     }
-    lines.push('Work it out in plain text if you need to, then call play() with your column. A say, if any, is about the moves before this one or a tip, never this move.');
+    lines.push('If it helps, note in one short sentence what matters most on the board, then call play() with your column. A say, if any, is about the moves before this one or a tip, never this move.');
   } else if (kind === 'chat-reply') {
     // Whose turn, as a fact: Haiku 5.5 said "my move: i'm stacking up column
     // 4" while it was the player's move (261128 eval).

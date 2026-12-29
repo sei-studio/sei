@@ -68,6 +68,11 @@ let seq = 0;
 
 const tool = (name: string, input: unknown) => ({ type: 'tool_use', id: `tu_${++seq}`, name, input });
 const said = (t: string) => ({ type: 'text', text: t, citations: null });
+/** Her line after placing (sayOpening): a call of its own, kept out of `calls` so the scripts count turns. */
+const isOpening = (p: LlmCallParams): boolean =>
+  JSON.stringify(p.messages[p.messages.length - 1]).includes('one short line to them before the first shot');
+let openings: LlmCallParams[];
+let openingReply: () => Promise<Reply> | Reply;
 const provider = {
   get kind() { return kind; },
   get backend() { return backend; },
@@ -77,7 +82,8 @@ const provider = {
   streaming: false,
   async call(p: LlmCallParams) {
     calls.push({ ...JSON.parse(JSON.stringify({ ...p, signal: undefined })), signal: p.signal, onProgress: p.onProgress });
-    const r = await reply(p);
+    if (isOpening(p)) openings.push(calls.pop()!);
+    const r = await (isOpening(p) ? openingReply() : reply(p));
     return { content: r.content, toolUses: [], text: '', usage: {}, stopReason: r.stopReason ?? 'end_turn' } as unknown as LlmResult;
   },
 } as unknown as LlmProvider;
@@ -222,6 +228,8 @@ beforeEach(async () => {
   model = 'test-model';
   toolsRefused = false;
   calls = [];
+  openings = [];
+  openingReply = () => ({ content: [tool('answer', { facts: 'none', line: '' })] });
   chatPushed = [];
   captureSpy.mockReset();
   popupSpy.mockReset();
@@ -660,6 +668,7 @@ describe.each(GAMES)('$name: what an answer rests on stays with her', (g) => {
   it.each<[string, () => Reply, string[]]>([
     ['answer()', () => answer(SECRET, 'Look at that'), ['Look at that']],
     ['answer() written as text', () => ({ content: [said(`answer(facts="${SECRET}", line="Look at that")`)] }), ['Look at that']],
+    ['answer() written without its names', () => ({ content: [said(`answer("${SECRET}", "Look at that")`)] }), ['Look at that']],
     ['a plain sentence', () => ({ content: [said('Look at that')] }), ['Look at that']],
   ])('a comment after her move, given as %s: only the line', async (_n, comment, want) => {
     script(g, comment);
@@ -772,5 +781,147 @@ describe('the result in words', () => {
     expect(bs.resultText(s, { winner: 'ai', reason: 'fleet_sunk' } as never)).toBe(
       "Sui won by sinking all five of Mika's ships, with 3 of Sui's own still afloat.",
     );
+  });
+});
+
+describe.each(GAMES)('$name: a refused turn (T829)', (g) => {
+  beforeEach(() => {
+    g.init();
+    g.hooks({ provider, sleep: async () => {} });
+  });
+  const WORKING = 'Let me work through every line on the board';
+  const moveTool = g.surface === 'connect4' ? 'play' : 'fire';
+  const toolNames = (p: LlmCallParams): string[] =>
+    p.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : []) as Array<{ type: string; name?: string }>)
+      .filter((b) => b.type === 'tool_use').map((b) => b.name!);
+
+  async function turn(replies: Reply[]): Promise<void> {
+    script(g);
+    await g.open();
+    await waitFor(g.mine);
+    let n = 0;
+    reply = () => replies[Math.min(n++, replies.length - 1)];
+    calls = [];
+    await g.move(0);
+    await waitFor(() => calls.length >= replies.length);
+    await waitFor(g.mine);
+  }
+
+  it('is asked again as it was, without what she wrote, and the call is the move', async () => {
+    await turn([{ content: [said(WORKING)], stopReason: 'refusal' }, { content: [g.play(0)] }]);
+    expect(calls).toHaveLength(2);
+    expect(calls[1].messages).toEqual(calls[0].messages);
+    expect(calls[0].toolChoice).toBeUndefined();
+    expect(calls[1].toolChoice).toEqual({ type: 'tool', name: moveTool });
+    expect(g.state()!.aiTurnFailed ?? null).toBeNull();
+    await g.end();
+    expect(events(`${g.surface}_game_ended`)[0]).toMatchObject({ refused_calls: 1, failed_turns: 0 });
+  });
+
+  it('a move inside the refused call is not played', async () => {
+    const before = g.play(1);
+    await turn([{ content: [said(WORKING), before], stopReason: 'refusal' }, { content: [g.play(0)] }]);
+    expect(calls).toHaveLength(2);
+    expect(toolNames(calls[1])).not.toContain(moveTool);
+  });
+
+  it('refused twice, the next try starts fresh', async () => {
+    const no: Reply = { content: [said(WORKING)], stopReason: 'refusal' };
+    await turn([no, no, { content: [g.play(0)] }]);
+    expect(calls).toHaveLength(3);
+    expect(calls[2].toolChoice).toBeUndefined();
+    expect(JSON.stringify(calls[2].messages)).not.toContain(WORKING);
+    expect(g.state()!.aiTurnFailed ?? null).toBeNull();
+  });
+
+  it('a refused comment counts too', async () => {
+    let n = 0;
+    script(g, () => (n++ === 0 ? REFUSAL : answer('none', 'Look at that')));
+    await playToMoment(g);
+    await waitFor(() => lines().length > 0);
+    await g.end();
+    expect(events(`${g.surface}_game_ended`)[0]).toMatchObject({ refused_calls: 1 });
+  });
+
+  it('the turn asks for one short sentence at most, and a say is told who hears it', async () => {
+    await turn([{ content: [g.play(0)] }]);
+    const seen = JSON.stringify([calls[0].system, calls[0].messages[calls[0].messages.length - 1]]);
+    expect(seen).toContain('note in one short sentence what matters most on the board');
+    expect(seen).not.toMatch(/work it out|work out the board/i);
+    const t = (calls[0].tools as Array<{ name: string; input_schema: { properties: { say?: { description: string } } } }>).find((x) => x.name === moveTool)!;
+    expect(t.input_schema.properties.say!.description).toContain('One short line you say out loud to them');
+  });
+});
+
+describe('Fleet Battle: placing the fleet and the line after it (T829)', () => {
+  const g = GAMES[1];
+  beforeEach(() => {
+    g.init();
+    g.hooks({ provider, sleep: async () => {} });
+  });
+  const all = (p: LlmCallParams): string => JSON.stringify([p.system, p.messages]);
+  const place = (over: Record<string, unknown> = {}): Reply => ({ content: [tool('place_fleet', { ...AI_FLEET, ...over })] });
+
+  it('a line passed with the ships is not said, and the tool does not ask for one', async () => {
+    reply = () => place({ say: 'Top left is where mine are' });
+    await g.start();
+    await waitFor(() => openings.length === 1);
+    await settle();
+    expect(lines()).toEqual([]);
+    const t = (calls[0].tools as Array<{ name: string; input_schema: { properties: object } }>).find((x) => x.name === 'place_fleet')!;
+    expect(Object.keys(t.input_schema.properties)).toEqual(['ships']);
+  });
+
+  it('her line is asked for after it, without the layout or the area she leaned toward', async () => {
+    openingReply = () => answer('none', 'try and keep up');
+    reply = () => place();
+    await g.start();
+    await waitFor(() => lines().length > 0);
+    expect(lines()).toEqual(['try and keep up']);
+    expect(openings).toHaveLength(1);
+    expect(all(calls[0])).toContain('lean toward');
+    const first = /nobody has fired; (.+?) fires first\./.exec(all(openings[0]))![1];
+    expect(first === 'Sui').toBe(!bs.getBATTLESHIPState(CHAR)!.playerStarts);
+    expect(all(openings[0])).not.toMatch(/lean toward|start a ship from|A1|C1|E1|G1|I1/);
+  });
+
+  it('it is not said once the player has fired', async () => {
+    const d = deferred();
+    openingReply = () => d.promise;
+    script(g);
+    await g.open();
+    await waitFor(g.mine);
+    expect((await g.move(0)).ok).toBe(true);
+    d.resolve(answer('none', 'too late'));
+    await waitFor(g.mine);
+    await settle();
+    expect(lines()).toEqual([]);
+  });
+
+  it('a failed line never costs the fleet', async () => {
+    openingReply = () => { throw new Error('boom'); };
+    script(g);
+    await g.open();
+    await waitFor(g.mine);
+    expect(g.state()!.aiTurnFailed ?? null).toBeNull();
+  });
+
+  it('refused after a layout that did not count: started over with why, not with the layout', async () => {
+    const overlap = { ships: AI_FLEET.ships.map((s) => ({ ...s, start: 'A1' })) };
+    const replies: Reply[] = [
+      { content: [tool('place_fleet', overlap)] },
+      { content: [said('Row by row then')], stopReason: 'refusal' },
+      place(),
+    ];
+    let n = 0;
+    reply = () => replies[Math.min(n++, 2)];
+    await g.start();
+    await waitFor(() => openings.length === 1);
+    expect(calls).toHaveLength(3);
+    const last = JSON.stringify(calls[2].messages);
+    expect(last).toMatch(/Your last try did not count: [^"]*overlap/);
+    expect(last).not.toContain('Row by row then');
+    expect(calls[2].messages).toHaveLength(calls[0].messages.length);
+    expect(calls[2].toolChoice).toEqual({ type: 'tool', name: 'place_fleet' });
   });
 });
