@@ -23,6 +23,7 @@ const FACES = arg('faces', '');
 const FPS = 30;
 const LINE = 'Want to play something?';
 const ANSWER = 'Yes! I was just watching the clouds. Pick a game and I’m there.';
+const SHOWN = ANSWER.slice(0, -1); // a chat line loses its last full stop
 
 const dir = `${OUT}.frames`;
 fs.rmSync(dir, { recursive: true, force: true });
@@ -48,6 +49,7 @@ function takeClock() {
   window.clearTimeout = window.clearInterval = (id) => void timers.delete(id);
   // Effects written in CSS stand still too and are moved by hand.
   const seen = new WeakSet();
+  for (const an of document.getAnimations()) if (Number.isFinite(an.effect?.getComputedTiming().endTime)) { seen.add(an); an.finish(); }
   const css = (ms) => {
     for (const an of document.getAnimations()) {
       if (!seen.has(an)) { seen.add(an); an.pause(); an.currentTime = 0; continue; }
@@ -85,7 +87,7 @@ function takeClock() {
       const d = new real.D(day + now);
       d.setHours(h, 10, 0, 0);
       day = d.getTime() - now;
-      for (const t of timers.values()) if (t.every > 60_000) t.at = now;
+      for (const f of window.__slow) f();
     },
   };
 }
@@ -94,7 +96,8 @@ const model = await startModel();
 model.reply = ANSWER;
 let page;
 let n = 0;
-const at = { x: 1010, y: 640 };
+const REST = [1175, 330];
+const at = { x: REST[0], y: REST[1] };
 let down = false;
 const t0 = Date.now();
 
@@ -139,8 +142,18 @@ const turned = () => page.evaluate(() => { const s = document.querySelector('[da
 
 try {
   const faces = FACES ? { [SUI]: path.join(FACES, 'face-sui.png'), [LYRA]: path.join(FACES, 'face-lyra.png') } : {};
-  const a = await launch({ args: SOFT_GL, size: [1280, 720], hour: 14, party: [SUI, LYRA], faces, config: { home_view: 'island', ...localModel(model) } });
+  const a = await launch({ args: SOFT_GL, size: [1280, 720], hour: 14, party: [SUI, LYRA], faces, config: { home_view: 'classic', ...localModel(model) } });
   page = a.page;
+  // The town looks at the wall clock every few minutes; the film has to know that timer, so it is opened after this.
+  await page.evaluate(() => {
+    const real = window.setInterval.bind(window);
+    window.__slow = [];
+    window.setInterval = (f, ms, ...rest) => { if (ms > 60_000) window.__slow.push(f); return real(f, ms, ...rest); };
+  });
+  await page.getByRole('button', { name: 'Settings' }).first().click();
+  await page.locator('[data-home-view-group]').getByText('Island', { exact: true }).click();
+  await page.waitForTimeout(500);
+  await page.keyboard.press('Escape');
   await townReady(page);
   await page.waitForTimeout(2500);
   await page.mouse.move(at.x, at.y);
@@ -155,11 +168,11 @@ try {
   await move(await groundSpot(page, 5.75, 7.4), 0.8);
   await click();
   await hold(0.5);
-  const button = page.getByRole('button', { name: 'Turn the town left' });
+  const button = page.getByRole('button', { name: 'Turn the town right' });
   await move(await middle(button), 0.8);
   await until(still);
   await hold(0.2);
-  // One turn.
+  // One turn; from this side she still stands in the open.
   await click();
   await until(turned);
   await hold(0.4);
@@ -177,8 +190,8 @@ try {
   await hold(0.7);
   for (let i = 0; i < 100 && model.chats === asked; i++) await new Promise((r) => setTimeout(r, 100));
   open();
-  for (let i = 0; i < 100 && !(await page.getByText(ANSWER).count()); i++) await new Promise((r) => setTimeout(r, 100));
-  await until(async () => (await page.getByText(ANSWER).count()) > 0);
+  for (let i = 0; i < 100 && !(await page.getByText(SHOWN).count()); i++) await new Promise((r) => setTimeout(r, 100));
+  await until(async () => (await page.getByText(SHOWN).count()) > 0);
   await hold(2.6);
   // Through the portal.
   await page.keyboard.press('Escape');
@@ -195,8 +208,8 @@ try {
   await hold(0.5);
   // Later that day.
   await page.evaluate(() => window.__film.hour(21));
-  await move([1010, 640], 0.8);
-  await hold(2.3);
+  await move(REST, 0.8);
+  await hold(3);
   await a.close();
 } catch (err) {
   console.error(err);

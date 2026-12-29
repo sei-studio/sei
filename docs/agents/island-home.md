@@ -34,6 +34,7 @@ A second home view: a small town behind the app, with every screen as a panel on
 
 ## Checking it
 
-- `scripts/island-shots.mjs` drives the built app headless with a stand-in model: real mouse clicks on what is drawn, quick chat on a turned island, Back and Escape, account switch, counted frames while hidden, covered or in a game, memory, a party over the houses, fallback without WebGL, and screenshots. `--only <part>` runs one part.
+- `scripts/island-shots.mjs` drives the built app headless with a stand-in model: real mouse clicks on what is drawn, quick chat on a turned island, Back and Escape, account switch, counted frames while hidden, covered or in a game, memory, a party over the houses, the smallest window, fallback without WebGL, and screenshots. `--only <part>` runs one part.
+- `scripts/island-clip.mjs` films a short tour in the same app, frame by frame on a clock of its own.
 - `scripts/island-clip.mjs` films the app frame by frame on a clock of its own, for machines without a graphics card.
 - `island/scene/dev` is the scene alone in a browser.
