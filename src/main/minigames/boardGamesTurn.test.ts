@@ -111,7 +111,7 @@ function deferred(): { promise: Promise<Reply>; resolve: (r: Reply) => void } {
 
 const AI_FLEET = {
   ships: ['carrier', 'battleship', 'cruiser', 'submarine', 'destroyer'].map((ship, i) => ({
-    ship, start: `${'ACEGI'[i]}1`, direction: 'right',
+    ship, line: `row ${'ACEGI'[i]}`, cells: Array.from({ length: [5, 4, 3, 3, 2][i] }, (_, c) => `${'ACEGI'[i]}${c + 1}`),
   })),
 };
 const PLAYER_FLEET: BATTLESHIPPlacement[] = (['carrier', 'battleship', 'cruiser', 'submarine', 'destroyer'] as const).map(
@@ -1008,10 +1008,10 @@ describe('Fleet Battle: placing the fleet and the line after it (T829)', () => {
     await waitFor(() => lines().length > 0);
     expect(lines()).toEqual(['try and keep up']);
     expect(openings).toHaveLength(1);
-    expect(all(calls[0])).toContain('lean toward');
+    expect(all(calls[0])).toContain('your carrier runs');
     const first = /nobody has fired; (.+?) fires first\./.exec(all(openings[0]))![1];
     expect(first === 'Sui').toBe(!bs.getBATTLESHIPState(CHAR)!.playerStarts);
-    expect(all(openings[0])).not.toMatch(/lean toward|start a ship from|A1|C1|E1|G1|I1/);
+    expect(all(openings[0])).not.toMatch(/carrier runs|battleship runs|somewhere in|A1|C1|E1|G1|I1/);
   });
 
   it('it is not said once the player has fired', async () => {
@@ -1036,7 +1036,7 @@ describe('Fleet Battle: placing the fleet and the line after it (T829)', () => {
   });
 
   it('refused after a layout that did not count: started over with why, not with the layout', async () => {
-    const overlap = { ships: AI_FLEET.ships.map((s) => ({ ...s, start: 'A1' })) };
+    const overlap = { ships: AI_FLEET.ships.map((s) => ({ ...s, cells: AI_FLEET.ships[0].cells.slice(0, s.cells.length) })) };
     const replies: Reply[] = [
       { content: [tool('place_fleet', overlap)] },
       { content: [said('Row by row then')], stopReason: 'refusal' },

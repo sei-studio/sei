@@ -146,11 +146,11 @@ const isReactionHop = (p: LlmCallParams): boolean => lastUserText(p).includes('a
 /** The character's fleet as a place_fleet() input: rows A, C, E, G, I from column 1. */
 const AI_FLEET = {
   ships: [
-    { ship: 'carrier', start: 'A1', direction: 'right' },
-    { ship: 'battleship', start: 'C1', direction: 'right' },
-    { ship: 'cruiser', start: 'E1', direction: 'right' },
-    { ship: 'submarine', start: 'G1', direction: 'right' },
-    { ship: 'destroyer', start: 'I1', direction: 'right' },
+    { ship: 'carrier', line: 'row A', cells: ['A1', 'A2', 'A3', 'A4', 'A5'] },
+    { ship: 'battleship', line: 'row C', cells: ['C1', 'C2', 'C3', 'C4'] },
+    { ship: 'cruiser', line: 'row E', cells: ['E1', 'E2', 'E3'] },
+    { ship: 'submarine', line: 'row G', cells: ['G1', 'G2', 'G3'] },
+    { ship: 'destroyer', line: 'row I', cells: ['I1', 'I2'] },
   ],
 };
 /** Its cells, for the player's winning shots. */
@@ -294,7 +294,7 @@ describe('Fleet Battle placement', () => {
       if (!isPlaceTurn(p)) return { content: [toolUse('fire', { cell: 'J10' })] };
       placeCalls++;
       if (placeCalls === 1) {
-        const bad = { ships: AI_FLEET.ships.map((sh) => (sh.ship === 'destroyer' ? { ...sh, start: 'A4' } : sh)) };
+        const bad = { ships: AI_FLEET.ships.map((sh) => (sh.ship === 'destroyer' ? { ...sh, cells: ['A4', 'B4'] } : sh)) };
         return { content: [text('Hiding my boats.'), toolUse('place_fleet', bad, 'tu_bad')] };
       }
       return { content: [toolUse('place_fleet', AI_FLEET)] };
@@ -318,6 +318,88 @@ describe('Fleet Battle placement', () => {
     expect(state().turn).toBe('player');
     await expect(placeFleet(CHAR, PLAYER_FLEET)).rejects.toThrow();
     expect(events('battleship_fleet_placed').map((e) => e.by).sort()).toEqual(['ai', 'player']);
+  });
+
+  it('ships that are legal stand, and only the others are asked for, with their free room (T829)', async () => {
+    const swap = (over: Record<string, string[]>) => ({
+      ships: AI_FLEET.ships.map((sh) => (over[sh.ship] ? { ...sh, cells: over[sh.ship] } : sh)),
+    });
+    const inputs = [
+      swap({ submarine: ['A5', 'B5', 'C5'], destroyer: ['J10', 'K10'] }),
+      { ships: [{ ship: 'submarine', line: 'column 9', cells: ['F9', 'G9', 'H9'] }, { ship: 'destroyer', line: 'row A', cells: ['A5', 'A6'] }] },
+      { ships: [{ ship: 'destroyer', line: 'row J', cells: ['J9', 'J10'] }] },
+    ];
+    let n = 0;
+    reply = (p) =>
+      isPlaceTurn(p) ? { content: [toolUse('place_fleet', inputs[n], `tu_${n++}`)] } : { content: [toolUse('fire', { cell: 'J10' })] };
+    await startBATTLESHIP(CHAR);
+    await waitFor(() => state().aiFleet === 'ready');
+    expect(calls).toHaveLength(3);
+    const first = String(lastToolResult(calls[1]).content);
+    expect(first).toMatch(/submarine and the carrier overlap at A5/);
+    expect(first).toMatch(/destroyer's "K10" is not a cell on the board/);
+    expect(first).toContain('These ships stand where you put them: carrier A1 to A5, battleship C1 to C4, cruiser E1 to E3.');
+    expect(first).toContain('Free room for the submarine (3 cells): row A: 6 to 10; row B: 1 to 10; row C: 5 to 10;');
+    expect(first).toContain('column 1: F to J;');
+    expect(first).toMatch(/again with only the submarine and the destroyer\.$/);
+    expect(String(lastToolResult(calls[2]).content)).toMatch(/submarine F9 to H9\. .*again with only the destroyer\.$/);
+    // Every ship lies where she put it; nothing was moved or placed for her.
+    await placeFleet(CHAR, PLAYER_FLEET);
+    await resign(CHAR);
+    const at = Object.fromEntries(state().aiVisibleGrid.ships.map((sh) => [sh.name, sh.cells.map((c) => battleshipCellName(c.row, c.col)).join(' ')]));
+    expect(at).toEqual({
+      carrier: 'A1 A2 A3 A4 A5', battleship: 'C1 C2 C3 C4', cruiser: 'E1 E2 E3', submarine: 'F9 G9 H9', destroyer: 'J9 J10',
+    });
+  });
+
+  it('a new try keeps the ships that stand; one she sends again moves (T829)', async () => {
+    const bad = { ships: AI_FLEET.ships.map((sh) => (sh.ship === 'destroyer' ? { ...sh, cells: ['A4', 'B4'] } : sh)) };
+    let n = 0;
+    reply = (p) => {
+      if (!isPlaceTurn(p)) return { content: [toolUse('fire', { cell: 'J10' })] };
+      if (n++ < 4) return { content: [toolUse('place_fleet', bad, `tu_${n}`)] };
+      return { content: [toolUse('place_fleet', { ships: [{ ship: 'destroyer', line: 'row I', cells: ['I1', 'I2'] }, { ship: 'carrier', line: 'row J', cells: ['J10', 'J9', 'J8', 'J7', 'J6'] }] })] };
+    };
+    await startBATTLESHIP(CHAR);
+    await waitFor(() => state().aiFleet === 'ready');
+    expect(calls).toHaveLength(5);
+    const again = lastUserText(calls[4]);
+    expect(again).toContain('Your fleet is not whole yet. These ships stand where you put them: carrier A1 to A5');
+    expect(again).toMatch(/with only the destroyer\./);
+    expect(again).not.toContain('all five ships');
+    await placeFleet(CHAR, PLAYER_FLEET);
+    await resign(CHAR);
+    const carrier = state().aiVisibleGrid.ships.find((sh) => sh.name === 'carrier')!;
+    expect(battleshipCellName(carrier.cells[0].row, carrier.cells[0].col)).toBe('J6');
+  });
+
+  it('a whole legal fleet counts even with a stray entry; a ship listed twice does not stand', async () => {
+    const twice = { ships: [...AI_FLEET.ships, { ship: 'destroyer', line: 'row J', cells: ['J1', 'J2'] }] };
+    const stray = { ships: [...AI_FLEET.ships, { ship: 'kayak', line: 'row J', cells: ['J1'] }] };
+    let n = 0;
+    reply = (p) => (isPlaceTurn(p) ? { content: [toolUse('place_fleet', n++ ? stray : twice)] } : { content: [toolUse('fire', { cell: 'J10' })] });
+    await startBATTLESHIP(CHAR);
+    await waitFor(() => state().aiFleet === 'ready');
+    expect(calls).toHaveLength(2);
+    expect(String(lastToolResult(calls[1]).content)).toMatch(/^The destroyer is in the list more than once\. .*again with only the destroyer\.$/);
+  });
+
+  it.each([
+    [['C1', 'C2', 'C3'], /battleship has 4 cells, not 3/],
+    [['C1', 'C2', 'D2', 'E2'], /battleship does not lie straight/],
+    [['C1', 'C2', 'C4', 'C5'], /battleship does not lie straight/],
+    [['C1', 'C2', 'C3', 'x'], /battleship's "x" is not a cell on the board/],
+    [undefined, /battleship has 4 cells, not 0/],
+  ])('says why a ship cannot lie on %j', async (cells, why) => {
+    let n = 0;
+    reply = (p) =>
+      !isPlaceTurn(p)
+        ? { content: [toolUse('fire', { cell: 'J10' })] }
+        : { content: [toolUse('place_fleet', n++ ? AI_FLEET : { ships: AI_FLEET.ships.map((sh) => (sh.ship === 'battleship' ? { ...sh, cells } : sh)) })] };
+    await startBATTLESHIP(CHAR);
+    await waitFor(() => state().aiFleet === 'ready');
+    expect(String(lastToolResult(calls[1]).content)).toMatch(why);
+    expect(String(lastToolResult(calls[1]).content)).toMatch(/again with only the battleship\.$/);
   });
 
   it('no fleet from the model stops in a clear failed state; Try again places it', async () => {
@@ -790,17 +872,21 @@ describe('Fleet Battle prompt facts', () => {
   });
 
   it('the per-game nudges vary game to game and follow the injected randomness', () => {
-    const places = new Set(Array.from({ length: 300 }, () => placementLean()));
-    const regions = new Set([...places].map((t) => t.match(/lean toward (the [a-z ]+)/)![1]));
-    expect(regions.size).toBe(6);
+    const places = new Set(Array.from({ length: 2000 }, () => placementLean()));
+    const said = [...places].map((t) => /your carrier runs (across|down) somewhere in (the [a-z ]+?) \(.*your battleship runs (across|down) somewhere in (the [a-z ]+?) \(/.exec(t)!);
+    // Five parts for the carrier, four left for the battleship, both ways each.
+    expect(new Set(said.map((m) => m[2])).size).toBe(5);
+    expect(places.size).toBe(5 * 4 * 2 * 2);
+    expect(said.every((m) => m[2] !== m[4])).toBe(true);
     const openings = new Set(Array.from({ length: 300 }, () => openingLean()));
     expect(openings.size).toBe(9);
     // Deterministic for a given source; the first and last region of each list.
     expect(placementLean(() => 0)).toBe(
-      'So they cannot guess your layout, this game lean toward the top left (rows A to E, columns 1 to 5), ' +
-        'and mix ships running right and down. A few cells you could start a ship from: A1, A2, A3.',
+      'So they cannot guess your layout, this game your carrier runs across somewhere in the top left (rows A to E, columns 1 to 5) ' +
+        'and your battleship runs across somewhere in the top right (rows A to E, columns 6 to 10). ' +
+        'The other three go wherever you like on the rest of the board, some across and some down.',
     );
-    expect(placementLean(() => 0.999)).toMatch(/lean toward the whole board, spread out,.*from: J10, J9, J8\.$/);
+    expect(placementLean(() => 0.999)).toMatch(/carrier runs down somewhere in the middle .* battleship runs down somewhere in the bottom right /);
     expect(openingLean(() => 0)).toBe(
       'This is your first shot of the game. Pick a cell somewhere in the top left (rows A to C, columns 1 to 3) of their board.',
     );
@@ -813,7 +899,7 @@ describe('Fleet Battle turns after the 261128 eval', () => {
     __setBattleshipTestHooks({ provider, sleep: async () => {}, random: () => 0.999 });
     await startBattle();
     const placeCall = calls[0];
-    expect(lastUserText(placeCall)).toContain('lean toward the whole board, spread out');
+    expect(lastUserText(placeCall)).toContain('your carrier runs down somewhere in the middle');
     calls = [];
     reply = () => ({ content: [text('nice try')] });
     await handlePlayerChat({ characterId: CHAR, text: 'where are your ships?' });

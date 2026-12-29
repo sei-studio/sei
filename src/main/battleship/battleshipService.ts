@@ -4,8 +4,9 @@
  *
  * Two 10x10 grids per character (player + character), five ships each. The
  * game opens in `preparing`: the player places their fleet (placeFleet) while
- * the character places its own with ONE `place_fleet` tool call, validated by
- * the rules (fleetProblem) and retried like a move. The battle opens once both
+ * the character places its own with a `place_fleet` tool call, validated by the
+ * rules; ships that are legal stand and only the rest is asked for again
+ * (readFleet). The battle opens once both
  * fleets are ready; then the two alternate shots and the first to sink every
  * opposing ship wins.
  *
@@ -45,6 +46,9 @@ import {
   BATTLESHIP_ERR_MC_ACTIVE,
   BATTLESHIP_SHIP_NAMES,
   SHIP_SIZES,
+  BATTLESHIP_COLS,
+  BATTLESHIP_ROW_LETTERS,
+  BATTLESHIP_ROWS,
   battleshipCellName,
   fleetProblem,
   parseBattleshipCell,
@@ -172,6 +176,8 @@ interface Session {
   chatBuffer: Array<{ id: string; text: string; voiceCall: boolean; resolve: (r: ChatSendResult) => void; reject: (err: unknown) => void }>;
   /** Per-game variety nudge for the placement turn (placementLean). */
   placeLean: string;
+  /** Ships of hers that already stand while her fleet is not whole yet (readFleet). */
+  placeKept: BATTLESHIPPlacement[];
   /** Per-game opening-region nudge for the first shot (openingLean). */
   openingLean: string;
   firstMoveSent: boolean;
@@ -353,6 +359,7 @@ export async function startBATTLESHIP(
     queue: null,
     chatBuffer: [],
     placeLean: placementLean(rand),
+    placeKept: [],
     openingLean: openingLean(rand),
     firstMoveSent: false,
     stats: { llmMoves: 0, retries: 0, illegal: 0, failedTurns: 0, retryClicks: 0, chatReplies: 0, comments: 0, commentsDropped: 0, asksAgain: 0, answersLost: 0, refusedCalls: 0 },
@@ -608,7 +615,7 @@ async function dispatchAiTurn(s: Session, token: number): Promise<void> {
           moveTool: kind === 'place' ? 'place_fleet' : 'fire',
           noMoveNudge:
             kind === 'place'
-              ? 'Your ships are not placed yet. Call place_fleet() with all five ships now.'
+              ? 'Your fleet is not placed yet. Call place_fleet() now.'
               : 'You have not fired yet. Call fire() with the cell now.',
           registerAbort: (ctrl, done) => registerAbort(s, ctrl, done),
           pushChatMessage: requireDeps().pushChatMessage,
@@ -691,16 +698,15 @@ async function onPlaceTool(s: Session, tu: BoardToolUse, live: () => boolean): P
       isError: true,
     };
   }
-  const parsed = parseFleetInput(tu.input);
-  if (typeof parsed === 'string') {
-    return { note: `${parsed} Call place_fleet() again with all five ships.`, isError: true, illegal: true };
-  }
-  const problem = fleetProblem(parsed);
-  if (problem) {
-    return { note: `${problem} Call place_fleet() again with all five ships.`, isError: true, illegal: true };
-  }
   if (!live()) return { note: 'The game has moved on; this does nothing now.', isError: true };
-  applyFleet(s.aiGrid, parsed);
+  const { kept, problems } = readFleet(tu.input, s.placeKept);
+  s.placeKept = kept;
+  // A whole legal fleet counts, whatever else was in the list.
+  if (fleetProblem(kept)) {
+    return { note: [...problems, fleetRestText(kept)].join(' '), isError: true, illegal: true };
+  }
+  applyFleet(s.aiGrid, kept);
+  s.placeKept = [];
   s.appliedToken = s.moveToken; // live() held: this is the turn's token
   // aiFleet turns 'ready' (and the battle may open) only once the runner
   // returns: changing it here made the turn's own stale check fire.
@@ -831,24 +837,119 @@ export function shotReactionText(s: Pick<Session, 'names' | 'playerGrid' | 'aiGr
   ].join('\n');
 }
 
-/** place_fleet input to placements, or a plain reason it cannot be read. */
-function parseFleetInput(input: unknown): BATTLESHIPPlacement[] | string {
+/**
+ * Read a place_fleet() call onto the ships that already stand: the ships that
+ * are legal stay where she put them, and every other one comes back with its
+ * reason. A ship she sends again moves. Of two ships that cross, the one that
+ * stood first stays. Nothing is ever moved or placed for her (T829: with one
+ * reason a call and all five to send again, a new clash came in for the old
+ * one, up to 12 calls for one fleet).
+ */
+function readFleet(
+  input: unknown,
+  standing: ReadonlyArray<BATTLESHIPPlacement>,
+): { kept: BATTLESHIPPlacement[]; problems: string[] } {
   const ships = (input as { ships?: unknown } | undefined)?.ships;
-  if (!Array.isArray(ships)) return 'Send "ships" as a list of your five ships.';
-  const out: BATTLESHIPPlacement[] = [];
-  for (const raw of ships) {
-    const entry = raw as { ship?: unknown; start?: unknown; direction?: unknown } | null;
-    const name = String(entry?.ship ?? '').trim().toLowerCase() as BATTLESHIPShipName;
+  if (!Array.isArray(ships)) return { kept: [...standing], problems: ['Send "ships" as a list of your ships.'] };
+  const entries = ships.map((raw) => {
+    const e = raw as { ship?: unknown; cells?: unknown } | null;
+    return { name: String(e?.ship ?? '').trim().toLowerCase() as BATTLESHIPShipName, cells: e?.cells };
+  });
+  const kept = standing.filter((p) => !entries.some((e) => e.name === p.name));
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  for (const { name, cells } of entries) {
     if (!BATTLESHIP_SHIP_NAMES.includes(name)) {
-      return `"${String(entry?.ship)}" is not one of your ships (${BATTLESHIP_SHIP_NAMES.join(', ')}).`;
+      problems.push(`"${name}" is not one of your ships (${BATTLESHIP_SHIP_NAMES.join(', ')}).`);
+      continue;
     }
-    const start = parseBattleshipCell(entry?.start);
-    if (!start) return `The ${name}'s start "${String(entry?.start)}" is not a cell like B7.`;
-    const dir = String(entry?.direction ?? '').trim().toLowerCase();
-    if (dir !== 'right' && dir !== 'down') return `The ${name}'s direction must be "right" or "down".`;
-    out.push({ name, row: start.row, col: start.col, horizontal: dir === 'right' });
+    if (seen.has(name)) {
+      problems.push(`The ${name} is in the list more than once.`);
+      const at = kept.findIndex((p) => p.name === name);
+      if (at >= 0) kept.splice(at, 1);
+      continue;
+    }
+    seen.add(name);
+    const p = placementFromCells(name, cells);
+    if (typeof p === 'string') {
+      problems.push(p);
+      continue;
+    }
+    const mine = placementCells(p);
+    const clash = kept
+      .flatMap((o) => placementCells(o).map((c) => ({ ...c, name: o.name })))
+      .find((o) => mine.some((c) => c.row === o.row && c.col === o.col));
+    if (clash) {
+      problems.push(`The ${name} and the ${clash.name} overlap at ${battleshipCellName(clash.row, clash.col)}.`);
+      continue;
+    }
+    kept.push(p);
   }
-  return out;
+  return { kept, problems };
+}
+
+/** One ship from the cells she named for it, or the plain reason it cannot lie there. */
+function placementFromCells(name: BATTLESHIPShipName, raw: unknown): BATTLESHIPPlacement | string {
+  const list: unknown[] = typeof raw === 'string' ? raw.split(/[\s,]+/).filter(Boolean) : Array.isArray(raw) ? raw : [];
+  const size = SHIP_SIZES[name];
+  const cells: Array<{ row: number; col: number }> = [];
+  for (const c of list) {
+    const cell = parseBattleshipCell(c);
+    if (!cell) return `The ${name}'s "${String(c)}" is not a cell on the board (rows A to J, columns 1 to 10).`;
+    cells.push(cell);
+  }
+  if (cells.length !== size) return `The ${name} has ${size} cells, not ${cells.length}.`;
+  cells.sort((a, b) => a.row - b.row || a.col - b.col);
+  const p = { name, row: cells[0].row, col: cells[0].col, horizontal: cells[0].row === cells[1].row };
+  if (!placementCells(p).every((c, i) => c.row === cells[i].row && c.col === cells[i].col)) {
+    return `The ${name} does not lie straight on cells next to each other in one row or column.`;
+  }
+  return p;
+}
+
+/**
+ * While some of her ships stand: where they are, which are still to place, and
+ * all the free room for those (every row and column with enough free cells in a
+ * line), never a spot picked for her.
+ */
+function fleetRestText(kept: ReadonlyArray<BATTLESHIPPlacement>): string {
+  const rest = BATTLESHIP_SHIP_NAMES.filter((n) => !kept.some((p) => p.name === n));
+  if (!kept.length) return 'Call place_fleet() again with all five ships.';
+  const stand = kept.map((p) => {
+    const c = placementCells(p);
+    const end = c[c.length - 1];
+    return `${p.name} ${battleshipCellName(p.row, p.col)} to ${battleshipCellName(end.row, end.col)}`;
+  });
+  const room = rest.map((n) => `Free room for the ${n} (${SHIP_SIZES[n]} cells): ${freeRoomText(kept, SHIP_SIZES[n])}.`);
+  const names = rest.map((n) => `the ${n}`);
+  const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
+  return `These ships stand where you put them: ${stand.join(', ')}. ${room.join(' ')} Call place_fleet() again with only ${list}.`;
+}
+
+/** Every stretch of at least `size` free cells in a line, by row and then by column. */
+function freeRoomText(kept: ReadonlyArray<BATTLESHIPPlacement>, size: number): string {
+  const taken = new Set(kept.flatMap((p) => placementCells(p).map((c) => battleshipCellName(c.row, c.col))));
+  const letter = (r: number): string => BATTLESHIP_ROW_LETTERS[r];
+  const stretches = (n: number, free: (i: number) => boolean, label: (i: number) => string): string => {
+    const out: string[] = [];
+    for (let from = 0; from < n; from++) {
+      let to = from;
+      while (to < n && free(to)) to++;
+      if (to - from >= size) out.push(`${label(from)} to ${label(to - 1)}`);
+      from = to;
+    }
+    return out.join(' and ');
+  };
+  const parts: string[] = [];
+  for (let r = 0; r < BATTLESHIP_ROWS; r++) {
+    const t = stretches(BATTLESHIP_COLS, (c) => !taken.has(battleshipCellName(r, c)), (c) => String(c + 1));
+    if (t) parts.push(`row ${letter(r)}: ${t}`);
+  }
+  for (let c = 0; c < BATTLESHIP_COLS; c++) {
+    const t = stretches(BATTLESHIP_ROWS, (r) => !taken.has(battleshipCellName(r, c)), letter);
+    if (t) parts.push(`column ${c + 1}: ${t}`);
+  }
+  return parts.join('; ');
 }
 
 /**
@@ -1224,27 +1325,39 @@ const FIRE_TOOL = {
   },
 };
 
+/**
+ * She names every cell of a ship, and its row or column first. With a start
+ * cell and "right" or "down" she had to work out where each ship ends, and
+ * about half of her first layouts ran off the board or crossed (T829).
+ */
 const PLACE_FLEET_TOOL = {
   name: 'place_fleet',
   description:
-    'Place all five of your ships on your own board before the battle, in one call. Each ship starts at a cell ' +
-    'and runs "right" (along the row) or "down" (along the column). Ships must stay on the board and must not overlap. ' +
+    'Place all five of your ships on your own board before the battle, in one call. A ship lies straight in one row ' +
+    'or one column, on cells next to each other; it never bends. For each ship name that row or column first, then ' +
+    'every cell it covers, in order. No two ships share a cell. ' +
     'Sizes: carrier 5, battleship 4, cruiser 3, submarine 3, destroyer 2.',
   input_schema: {
     type: 'object' as const,
     properties: {
       ships: {
         type: 'array',
-        minItems: 5,
+        // One at least: after a clash only the ships still to place are sent.
+        minItems: 1,
         maxItems: 5,
         items: {
           type: 'object',
           properties: {
             ship: { type: 'string', enum: [...BATTLESHIP_SHIP_NAMES] },
-            start: { type: 'string', description: 'Its first cell, like "C2" (the top or left end).' },
-            direction: { type: 'string', enum: ['right', 'down'] },
+            line: { type: 'string', description: 'The one row or column it lies in, like "row C" or "column 2".' },
+            cells: {
+              type: 'array',
+              items: { type: 'string' },
+              description:
+                'Every cell it covers in that row or column, in order, like ["C2","C3","C4"] in row C or ["C2","D2","E2"] in column 2.',
+            },
           },
-          required: ['ship', 'start', 'direction'],
+          required: ['ship', 'line', 'cells'],
         },
       },
     },
@@ -1643,7 +1756,6 @@ const PLACE_REGIONS: Region[] = [
   { label: regionLabel('bottom left', [5, 9], [0, 4]), rows: [5, 9], cols: [0, 4] },
   { label: regionLabel('bottom right', [5, 9], [5, 9]), rows: [5, 9], cols: [5, 9] },
   { label: regionLabel('middle', [2, 7], [2, 7]), rows: [2, 7], cols: [2, 7] },
-  { label: 'the whole board, spread out', rows: [0, 9], cols: [0, 9] },
 ];
 
 /** The 3x3 blocks of their board an opening shot is nudged toward. */
@@ -1670,22 +1782,23 @@ function pickIndex(n: number, rand: () => number): number {
 }
 
 /**
- * Placement turns: a per-game random region to lean toward plus a few random
- * cells in it, in random order. The character still places every ship
- * itself; this only breaks the habit of the same layout every game (carrier
- * at A1 going right in 32 of 32 eval games).
+ * Placement turns: a per-game random part of the board and direction for her
+ * two longest ships. The character still picks every cell itself, and nothing
+ * checks that it went along; this only breaks the habit of the same layout
+ * every game (carrier at A1 going right in 32 of 32 eval games). One area for
+ * the whole fleet crowded it, so ships crossed; a looser one, for two or three
+ * of them, brought the habit back (carrier across the top, battleship down the
+ * right side, for every character, T829).
  */
 export function placementLean(rand: () => number = Math.random): string {
-  const reg = PLACE_REGIONS[pickIndex(PLACE_REGIONS.length, rand)];
-  const pool: string[] = [];
-  for (let r = reg.rows[0]; r <= reg.rows[1]; r++) {
-    for (let c = reg.cols[0]; c <= reg.cols[1]; c++) pool.push(battleshipCellName(r, c));
-  }
-  const ideas: string[] = [];
-  for (let i = 0; i < 3 && pool.length; i++) ideas.push(pool.splice(pickIndex(pool.length, rand), 1)[0]);
+  const pool = [...PLACE_REGIONS];
+  const spot = (): string => {
+    const [reg] = pool.splice(pickIndex(pool.length, rand), 1);
+    return `runs ${rand() < 0.5 ? 'across' : 'down'} somewhere in ${reg.label}`;
+  };
   return (
-    `So they cannot guess your layout, this game lean toward ${reg.label}, and mix ships running right and down. ` +
-    `A few cells you could start a ship from: ${ideas.join(', ')}.`
+    `So they cannot guess your layout, this game your carrier ${spot()} and your battleship ${spot()}. ` +
+    'The other three go wherever you like on the rest of the board, some across and some down.'
   );
 }
 
@@ -1730,9 +1843,13 @@ function turnBlock(
     table = `${tableText(s, 'move')}\n`;
   }
 
-  if (kind === 'place') {
+  if (kind === 'place' && s.placeKept.length) {
+    // A new try with some of her ships standing: they stay, so only the rest
+    // is asked for. This says all the retry note would.
+    lines.push(`Your fleet is not whole yet. ${fleetRestText(s.placeKept)}`);
+  } else if (kind === 'place') {
     lines.push(
-      'Place your fleet now: call place_fleet() with all five ships, each with its start cell and "right" or "down". ' +
+      'Place your fleet now: call place_fleet() with all five ships, each with its row or column and the cells it lies on. ' +
         'Choose the spots yourself; they stay hidden from them.',
     );
     lines.push(s.placeLean);
