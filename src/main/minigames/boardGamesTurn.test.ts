@@ -843,13 +843,18 @@ describe.each(GAMES)('$name: a refused turn (T829)', (g) => {
     expect(events(`${g.surface}_game_ended`)[0]).toMatchObject({ refused_calls: 1 });
   });
 
-  it('the turn asks for one short sentence at most, and a say is told who hears it', async () => {
+  it('the turn asks for one short sentence at most, and what goes with the move is told what it is for', async () => {
     await turn([{ content: [g.play(0)] }]);
     const seen = JSON.stringify([calls[0].system, calls[0].messages[calls[0].messages.length - 1]]);
     expect(seen).toContain('note in one short sentence what matters most on the board');
     expect(seen).not.toMatch(/work it out|work out the board/i);
-    const t = (calls[0].tools as Array<{ name: string; input_schema: { properties: { say?: { description: string } } } }>).find((x) => x.name === moveTool)!;
-    expect(t.input_schema.properties.say!.description).toContain('One short line you say out loud to them');
+    const t = (calls[0].tools as Array<{ name: string; input_schema: { properties: { say?: { description: string }; talk?: { type: string } } } }>).find((x) => x.name === moveTool)!;
+    if (g.surface === 'connect4') {
+      expect(t.input_schema.properties.say!.description).toContain('One short line you say out loud to them');
+    } else {
+      expect(Object.keys(t.input_schema.properties)).toEqual(['cell', 'talk']);
+      expect(t.input_schema.properties.talk!.type).toBe('boolean');
+    }
   });
 
   describe('she thinks before she answers the player', () => {
@@ -925,6 +930,55 @@ describe.each(GAMES)('$name: a refused turn (T829)', (g) => {
       expect(lines().join(' ')).not.toContain('carrier is at');
       expect(lines()).toContain('still two');
     });
+  });
+});
+
+describe('Fleet Battle: she talks after her shot has landed (T829)', () => {
+  const g = GAMES[1];
+  const P = 'Player';
+  const lastText = (p: LlmCallParams): string => JSON.stringify(p.messages[p.messages.length - 1]);
+  beforeEach(() => {
+    g.init();
+    g.hooks({ provider, sleep: async () => {} });
+  });
+  /** One round: the player fires at `mine`, she fires at `hers`. */
+  const round = async (hers: string, talk: boolean | undefined, mine: [number, number]): Promise<LlmCallParams[]> => {
+    reply = (p) => (isComment(p) ? answer('none', 'well then') : { content: [tool('fire', { cell: hers, ...(talk === undefined ? {} : { talk }) })] });
+    const before = bs.getBATTLESHIPState(CHAR)!.aiShots;
+    calls = [];
+    await bs.playerMove(CHAR, ...mine);
+    await waitFor(() => bs.getBATTLESHIPState(CHAR)!.aiShots === before + 1);
+    await settle();
+    return calls.filter(isComment);
+  };
+  const begin = async (): Promise<void> => {
+    script(g);
+    await g.open();
+    chatPushed.length = 0;
+  };
+
+  it('talk: true gets one call with the facts of both shots; without it nothing is said', async () => {
+    await begin();
+    expect(await round('J5', undefined, [9, 9])).toHaveLength(0);
+    expect(await round('J6', false, [9, 8])).toHaveLength(0);
+    expect(lines()).toEqual([]);
+    const [c] = await round('J7', true, [2, 0]);
+    expect(lines()).toEqual(['well then']);
+    const t = lastText(c);
+    expect(t).toContain(`What just happened: ${P} fired at C1 and hit one of your ships. Then you fired at J7 and missed.`);
+    expect(t).toContain(`- ${P}'s open hits, on a ship of yours that still floats: C1 alone`);
+    expect(t).toContain(`- The next shot is ${P}'s: ${P} has a hit to follow on your board, and the cells to try are B1, D1 and C2.`);
+    expect(t).toContain(`- After that comes your own next shot: you have no hit to follow on ${P}'s board, so it is a search.`);
+  });
+
+  it('a tip is offered after her miss, never right after her own hit', async () => {
+    await begin();
+    const [miss] = await round('J5', true, [9, 9]);
+    expect(lastText(miss)).toContain(`it can be a tip for ${P}'s next shot, and that is about ${P}'s hits, never about your own.`);
+    const [hit] = await round('A10', true, [9, 8]);
+    expect(lastText(hit)).toContain(`Then you fired at A10 and hit a ship of ${P}'s.`);
+    expect(lastText(hit)).toContain(`you have a hit to follow on ${P}'s board, and the cells to try are B10 and A9.`);
+    expect(lastText(hit)).not.toMatch(/\btip\b/);
   });
 });
 

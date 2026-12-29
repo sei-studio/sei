@@ -377,19 +377,20 @@ describe('Fleet Battle shots', () => {
     await startBattle();
     calls = [];
     let n = 0;
-    reply = () => {
+    reply = (p) => {
+      if (isReactionHop(p)) return { content: [text('Fine, fine.')] };
       n++;
       if (n === 1) return { content: [toolUse('fire', { cell: 'J10' })] };
       // Second turn: remember first, then the same cell again, then a new one.
       if (n === 2) return { content: [toolUse('remember', { text: 'They opened in the corner.' }, 'tu_mem')] };
       if (n === 3) return { content: [text('Again!'), toolUse('fire', { cell: 'J10' }, 'tu_dup')] };
-      return { content: [text('J10 is used, H5 then.'), toolUse('fire', { cell: 'H5', say: 'Fine, fine.' })] };
+      return { content: [text('J10 is used, H5 then.'), toolUse('fire', { cell: 'H5', talk: true })] };
     };
     await playerMove(CHAR, 9, 9);
     await waitFor(() => state().turn === 'player' && !state().aiThinking);
     await playerMove(CHAR, 9, 8);
     await waitFor(() => state().aiShots === 2 && state().turn === 'player' && !state().aiThinking);
-    expect(calls).toHaveLength(4);
+    await waitFor(() => calls.length === 5);
     for (const c of calls) assertToolResultsPaired(c);
     const dup = lastToolResult(calls[3]);
     expect(dup.tool_use_id).toBe('tu_dup');
@@ -403,7 +404,7 @@ describe('Fleet Battle shots', () => {
     expect(chatPushed.filter((m) => m.role === 'companion').map((m) => m.text)).toEqual(['Fine, fine']);
   });
 
-  it('the say goes out before its shot lands; a sink gets one reaction hop that knows the result (T568)', async () => {
+  it('a quiet shot gets no words; a sink gets one hop that knows the result (T568), and a say made up next to a shot is not said (T829)', async () => {
     const seen: Array<{ text: string; aiShots: number }> = [];
     initBATTLESHIPService({
       pushState: () => {},
@@ -428,10 +429,10 @@ describe('Fleet Battle shots', () => {
     await playerMove(CHAR, 9, 8);
     await waitFor(() => state().aiShots === 2 && state().turn === 'player' && !state().aiThinking);
     // The comment is written after the turn has passed (T829).
-    await waitFor(() => seen.length === 3);
+    await waitFor(() => seen.length === 1);
     expect(calls).toHaveLength(3);
     const ask = JSON.stringify(calls[2].messages[calls[2].messages.length - 1]);
-    expect(ask).toContain("Your shot sank Player's destroyer.");
+    expect(ask).toMatch(/What just happened: Player fired at J9 and (missed|hit one of your ships|sank your \w+)\. Then you fired at B2 and sank Player's destroyer\./);
     expect(ask).toContain("- You are ahead: you sank 1 ship of Player's, and Player sank 0 ships of yours.");
     expect(ask).toContain("- Player's ships: 4 of 5 afloat: ");
     // T577: the sunk count as a number and the sunk ship's line.
@@ -451,11 +452,8 @@ describe('Fleet Battle shots', () => {
     expect(turn).toContain("- You fired 1 shot at Player's fleet: 1 hit, 0 misses. Your last shot: a hit.");
     expect(turn).toMatch(/Player's last shot: J9, (a miss|a hit|it sank your)/);
     expect(turn).toContain("- Your open hits, on a ship of Player's that still floats: A2 alone");
-    expect(turn).toContain('never this shot');
-    // Each say before its own shot, the reaction after the sink.
+    expect(turn).toContain('Set talk to true only when you want to say something after it lands.');
     expect(seen).toEqual([
-      { text: 'Here goes', aiShots: 0 },
-      { text: 'Again', aiShots: 1 },
       { text: 'Down goes your destroyer', aiShots: 2 },
     ]);
   });
@@ -579,7 +577,8 @@ describe('Fleet Battle shots', () => {
   it('a line that starts with her own name tag is said without it (T775)', async () => {
     await startBattle();
     chatPushed.length = 0;
-    reply = () => ({ content: [toolUse('fire', { cell: 'A10', say: 'Sui: Bold opening.' })] });
+    reply = (p) =>
+      isReactionHop(p) ? { content: [text('Sui: Bold opening.')] } : { content: [toolUse('fire', { cell: 'A10', talk: true })] };
     await playerMove(CHAR, 9, 9);
     await waitFor(() => chatPushed.find((m) => m.role === 'companion' && m.text.startsWith('Bold')));
     expect(chatPushed.filter((m) => m.role === 'companion').map((m) => m.text)).toEqual(['Bold opening']);
@@ -588,12 +587,12 @@ describe('Fleet Battle shots', () => {
   it('a shot the game ended under never lands', async () => {
     let release!: () => void;
     await startBattle();
-    reply = (_p, i) =>
+    reply = (p, i) =>
       i === 0
         ? new Promise((res) => {
-            release = () => res({ content: [toolUse('fire', { cell: 'A10', say: 'Gotcha.' })] });
+            release = () => res({ content: [toolUse('fire', { cell: 'A10', talk: true })] });
           })
-        : { content: [text('Gg.')] };
+        : { content: [text(isReactionHop(p) ? 'Gotcha.' : 'Gg.')] };
     calls = [];
     await playerMove(CHAR, 9, 9);
     await waitFor(() => calls.length === 1);
@@ -847,14 +846,14 @@ describe('Fleet Battle turns after the 261128 eval', () => {
     expect(block).not.toContain('Everything you write now is said out loud');
   });
 
-  it('a line sent while its shot runs is quoted and placed after the shot and the line it said', async () => {
+  it('a line sent while its shot runs is quoted and placed after the shot', async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     reply = async (p) => {
       if (isPlaceTurn(p)) return { content: [toolUse('place_fleet', AI_FLEET)] };
       if (lastUserText(p).includes('Player just said to you')) return { content: [text('sure, watch me')] };
       await gate;
-      return { content: [toolUse('fire', { cell: 'J10', say: 'here goes' })] };
+      return { content: [toolUse('fire', { cell: 'J10' })] };
     };
     await startBattle({ playerStarts: false });
     await waitFor(() => calls.length >= 2); // its first shot is in flight
@@ -870,14 +869,12 @@ describe('Fleet Battle turns after the 261128 eval', () => {
     expect(player).toContain('can you teach me?');
     expect(look).toContain('look_at_table');
     expect(seen).toContain('What you see on the table');
-    // In time order the line sat before the shot and before "here goes".
+    // In time order the line sat before the shot.
     const whole = JSON.stringify(msgs);
     // Its own shot in the log: named, no cell (T567).
     expect(whole.indexOf("fired at Player's ships: miss.")).toBeGreaterThan(-1);
     expect(whole.indexOf("fired at Player's ships: miss.")).toBeLessThan(whole.indexOf('can you teach me?'));
     expect(whole).not.toContain('fired at J10');
-    expect(whole.indexOf('here goes')).toBeGreaterThan(-1);
-    expect(whole.indexOf('here goes')).toBeLessThan(whole.indexOf('can you teach me?'));
     expect(whole.split('can you teach me?')).toHaveLength(3); // once in the thread, once quoted
   });
 

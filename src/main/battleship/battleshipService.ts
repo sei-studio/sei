@@ -72,7 +72,6 @@ import {
   sayComment,
   dropComment,
   alreadyMovedResult,
-  SAY_PROPERTY,
   chatReplyRule,
   TEACHING_LEAD,
   type TurnBlock,
@@ -747,11 +746,10 @@ async function onFireTool(s: Session, tu: BoardToolUse, live: () => boolean): Pr
     };
   }
   if (!live()) return { note: 'It is not your turn any more; this does nothing.', isError: true };
+  const talk = (tu.input as { talk?: unknown } | undefined)?.talk === true;
   return {
     note: '',
     moved: true,
-    // Fired only after the shot's say went out (boardTurn.ts): the say was
-    // written before the result, so it is said before the result shows.
     apply: () => {
       if (!live() || fired(s.playerGrid.cells[cell.row][cell.col])) return null;
       const shot = applyShot(s, 'ai', cell.row, cell.col);
@@ -772,34 +770,64 @@ async function onFireTool(s: Session, tu: BoardToolUse, live: () => boolean): Pr
           : `${name}: miss.`;
       return {
         note: `${note} Your shot is done for this turn.`,
-        // The last ship ends the game, and the game-over turn speaks then.
-        reaction: shot.sunkShip && !last ? sinkReactionText(s, shot.sunkShip) : undefined,
+        // She asked for a word, or a ship went down. The last ship ends the
+        // game, and the game-over turn speaks then.
+        reaction: (talk || shot.sunkShip) && !last ? shotReactionText(s) : undefined,
       };
     },
   };
 }
 
+/** Whose hits the next shot of one side can follow, with the cells to try. */
+function nextShotText(grid: BATTLESHIPGrid, who: string, has: string, whose: string): string {
+  const runs = hitRuns(grid);
+  if (runs.length === 0) return `${who} ${has} no hit to follow on ${whose} board, so it is a search.`;
+  const cells = [...new Set(runs.flatMap((r) => r.next))];
+  if (cells.length === 0) return `${who} ${has} a hit on ${whose} board.`;
+  const list = cells.length === 1 ? cells[0] : `${cells.slice(0, -1).join(', ')} and ${cells[cells.length - 1]}`;
+  return `${who} ${has} a hit to follow on ${whose} board, and the cells to try are ${list}.`;
+}
+
 /**
- * The reaction moment after its shot sinks a ship (T568): the sink in the
- * speaking frame, both fleets counted by the app, and one line it may say.
- * At most four a game (the fifth ends it). Before, the line was written with
- * the shot, before the result, and the characters claimed hits that missed
- * or reacted to the last shot next to this one's result ("a hit, and i have
- * to keep looking" landing on a miss).
+ * Her moment to talk, right after her shot has landed (T829): when she asked
+ * for it with fire({ talk: true }), and whenever a ship went down (T568). The
+ * last two shots, both fleets counted by the app and what the next shot of
+ * each side can follow, then one line.
+ *
+ * Before, a shot carried a `say`, written with nothing but the shot turn's
+ * table and never the result. Of 97 such lines in two paid sets of games 10
+ * were wrong and 16 odd, nearly all about whose hit or whose ship it was; of
+ * the 13 lines said after a sink, facts first, none.
+ *
+ * The tip is offered only when her own shot missed: right after her own hit
+ * she gave the player tips for following it up, on a board the player never
+ * shoots at.
  */
-export function sinkReactionText(s: Pick<Session, 'names' | 'playerGrid' | 'aiGrid'>, ship: string): string {
+export function shotReactionText(s: Pick<Session, 'names' | 'playerGrid' | 'aiGrid' | 'history'>): string {
   const P = s.names.player;
-  // T573: the fleets by name too. With counts alone the line still miscounted
-  // ("that's two down for you" with three, "one left and it's a submarine or
-  // a destroyer" after she had sunk the destroyer).
+  const last = (by: 'player' | 'ai'): BATTLESHIPShotRecord | undefined => [...s.history].reverse().find((h) => h.by === by);
+  const what = (h: BATTLESHIPShotRecord, whose: string, one: string): string =>
+    `fired at ${battleshipCellName(h.row, h.col)} and ${h.sunkShip ? `sank ${whose} ${h.sunkShip}` : h.hit ? `hit ${one}` : 'missed'}`;
+  const theirs = last('player');
+  const mine = last('ai');
+  const shots = [
+    ...(theirs ? [`${cap(P)} ${what(theirs, 'your', 'one of your ships')}.`] : []),
+    ...(mine ? [`${theirs ? 'Then you' : 'You'} ${what(mine, `${P}'s`, `a ship of ${P}'s`)}.`] : []),
+  ];
   return [
-    `Your shot sank ${P}'s ${ship}. What you see on the table now:`,
+    `What just happened: ${shots.join(' ')}`,
+    'What you see on the table now:',
     `- ${scoreText(s)}`,
     `- Your ships: ${afloatText(s.aiGrid)}. ${sunkText(s.aiGrid, cap(P))}.`,
     `- ${cap(P)}'s ships: ${afloatText(s.playerGrid)}. ${sunkText(s.playerGrid, 'You')}.`,
-    `- The next shot is ${P}'s.`,
-    'This is a moment you can say one short line about, in your own voice and your own words. Do not repeat what ' +
-      'you said with your shot.',
+    `- ${cap(P)}'s open hits, on a ship of yours that still floats: ${openHitRuns(s.aiGrid).join('; ') || 'none'}.`,
+    `- Your open hits, on a ship of ${P}'s that still floats: ${openHitRuns(s.playerGrid).join('; ') || 'none'}.`,
+    `- The next shot is ${P}'s: ${nextShotText(s.aiGrid, P, 'has', 'your')}`,
+    `- After that comes your own next shot: ${nextShotText(s.playerGrid, 'you', 'have', `${P}'s`)}`,
+    'This is a moment you can say one short line about, in your own voice and your own words: how you feel about what ' +
+      'just happened, or the way you would react.' +
+      (mine?.hit ? '' : ` While you are teaching it can be a tip for ${P}'s next shot, and that is about ${P}'s hits, never about your own.`) +
+      ' No counting, the screen shows the numbers.',
   ].join('\n');
 }
 
@@ -1184,7 +1212,13 @@ const FIRE_TOOL = {
     type: 'object' as const,
     properties: {
       cell: { type: 'string', description: 'The cell, like "B7" (row A-J, column 1-10).' },
-      say: SAY_PROPERTY,
+      // No say field: a line written in the same call as the shot had no facts
+      // in front of it and no result (T829). She talks after it lands.
+      talk: {
+        type: 'boolean',
+        description:
+          'Optional. True when you want to say something to them once this shot has landed. Leave it out on most shots.',
+      },
     },
     required: ['cell'],
   },
@@ -1247,15 +1281,14 @@ function contractBlock(s: Session, shape: TurnShape): string {
       'to that hit along a straight line, so follow it up until it sinks. That is how your turn happens; describing it does nothing.',
     // One sentence, not "work it out": see connect4's contract (T829).
     'On your turn (a shot, or placing your fleet), plain text is private: nobody else sees it, and one short ' +
-      'sentence about what matters on the board is plenty. Anything you want to say out loud with a shot goes in the ' +
-      'say field of fire().',
+      'sentence about what matters on the board is plenty. When you want to say something out loud, set talk to true in ' +
+      'fire(): your moment to say it comes right after the shot has landed.',
     'Table talk: talk like yourself. Groan, gloat, needle them. One short line, the length of a text message. ' +
-      'Talk when something happens: their shot hit or sank one of yours, or your last shot hit. ' +
-      'A quiet shot is the normal case, so leave say out unless you have something to say. The board shows ' +
-      'your shot by itself, so never name the cell you are shooting at and never talk through your analysis. Your say is said just before your shot lands, so it is about what already ' +
-      'happened, never a guess at this shot: no hit, miss or sink for it. When your shot sinks one of their ships, ' +
-      'the app tells you after it lands and gives you a moment to say something then. The screen shows how many ' +
-      'ships each side has left, so do not count them in a say. To their face they are "you", never "they"; say ' +
+      'Talk when something happens: their shot hit or sank one of yours, or your shot hit or sank one of theirs. ' +
+      'A quiet shot is the normal case, so leave talk out unless you have something to say. The board shows your ' +
+      'shot by itself, so there is no need to name its cell, and never talk through your analysis. You speak after ' +
+      `your shot has landed: the app shows you what happened and you answer ${shape.answer ? 'with answer()' : 'in text'}. The screen shows how many ` +
+      'ships each side has left, so there is no need to count them. To their face they are "you", never "they"; say ' +
       '"your ships" for theirs and "my ships" for yours; "my side", "our", "we" or "row A is mine" leave them ' +
       'guessing whose board you mean. Do not open ' +
       'with "ok", "okay" or "alright", and do not repeat a line you already said this game.',
@@ -1272,8 +1305,8 @@ function contractBlock(s: Session, shape: TurnShape): string {
       'tips that work, one at a time, when they fit what just happened on their side: after a hit, fire at the cells ' +
       'right next to it (up, down, left, right); once two hits line up, keep going along that line until the ship ' +
       'sinks; with no hit to follow, spread the shots out, every other cell like a checkerboard, since every ship is ' +
-      'at least two cells long. While they are learning, the say of your shot can be one of these tips about their ' +
-      'last shot instead of table talk.',
+      'at least two cells long. While they are learning, what you say after your shot can be one of these tips about ' +
+      'their last shot instead of table talk.',
     `Write only your own lines, never lines for ${playerName}, and no bracketed stage directions. ` +
       `Lines starting with "(game)" come from the app, never from them. The move lines name both sides ` +
       `("${playerName} fired at F5 on ${me}'s board"), and in them ${me} is you: when ${playerName} sinks ` +
@@ -1379,6 +1412,11 @@ const fired = (c: string): boolean => c === 'hit' || c === 'miss' || c === 'sunk
  * facts (both sides) share it.
  */
 export function openHitRuns(grid: BATTLESHIPGrid): string[] {
+  return hitRuns(grid).map((r) => r.text);
+}
+
+/** The same runs, each with the cells a next shot can try: the open ends of a line, else every cell next to it. */
+function hitRuns(grid: BATTLESHIPGrid): Array<{ text: string; next: string[] }> {
   // T573: grouped into the runs a player sees. Listed one by one, Haiku 5.5
   // fired across a two-hit line as often as along it, and its says named the
   // wrong direction ("three in a row going up and down" for E6-E8).
@@ -1387,7 +1425,7 @@ export function openHitRuns(grid: BATTLESHIPGrid): string[] {
   const name = ([r, c]: [number, number]): string => battleshipCellName(r, c);
   const around = (r: number, c: number): Array<[number, number]> => [[r - 1, c], [r + 1, c], [r, c - 1], [r, c + 1]];
   const seen = new Set<string>();
-  const parts: string[] = [];
+  const parts: Array<{ text: string; next: string[] }> = [];
   for (let r = 0; r < ROWS; r++) {
     for (let c = 0; c < COLS; c++) {
       if (grid.cells[r][c] !== 'hit' || seen.has(`${r},${c}`)) continue;
@@ -1406,13 +1444,12 @@ export function openHitRuns(grid: BATTLESHIPGrid): string[] {
         }
       }
       group.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
-      const beside = (): string => {
-        const out = new Set<string>();
-        for (const [cr, cc] of group) for (const [nr, nc] of around(cr, cc)) if (open(nr, nc)) out.add(name([nr, nc]));
-        return [...out].join(', ') || 'none';
-      };
+      const near = new Set<string>();
+      for (const [cr, cc] of group) for (const [nr, nc] of around(cr, cc)) if (open(nr, nc)) near.add(name([nr, nc]));
+      const besideCells = [...near];
+      const beside = besideCells.join(', ') || 'none';
       if (group.length === 1) {
-        parts.push(`${name(group[0])} alone (next to it, not fired at yet: ${beside()})`);
+        parts.push({ text: `${name(group[0])} alone (next to it, not fired at yet: ${beside})`, next: besideCells });
         continue;
       }
       const oneRow = group.every(([gr]) => gr === group[0][0]);
@@ -1423,19 +1460,21 @@ export function openHitRuns(grid: BATTLESHIPGrid): string[] {
         const ends: Array<[number, number]> = oneRow ? [[fr, fc - 1], [lr, lc + 1]] : [[fr - 1, fc], [lr + 1, lc]];
         const openEnds = ends.filter(([er, ec]) => open(er, ec)).map(name);
         const where = oneRow ? `in a line across row ${String.fromCharCode(65 + fr)}` : `in a line down column ${fc + 1}`;
-        parts.push(
-          `${name(group[0])} to ${name(group[group.length - 1])}, ${group.length} hits ${where} ` +
+        parts.push({
+          next: openEnds.length ? openEnds : besideCells,
+          text: `${name(group[0])} to ${name(group[group.length - 1])}, ${group.length} hits ${where} ` +
             (openEnds.length
               ? `(the ends of the line not fired at yet: ${openEnds.join(', ')})`
               : '(both ends of the line are already fired at or off the board, so these hits are more than one ' +
-                `ship side by side; next to them, not fired at yet: ${beside()})`),
-        );
+                `ship side by side; next to them, not fired at yet: ${beside})`),
+        });
         continue;
       }
-      parts.push(
-        `${group.map(name).join(', ')}, touching but not in one straight line, so more than one ship ` +
-          `(next to them, not fired at yet: ${beside()})`,
-      );
+      parts.push({
+        next: besideCells,
+        text: `${group.map(name).join(', ')}, touching but not in one straight line, so more than one ship ` +
+          `(next to them, not fired at yet: ${beside})`,
+      });
     }
   }
   return parts;
@@ -1708,9 +1747,9 @@ function turnBlock(
     if (s.talkedLastMove) {
       // Firm (T568): with "unless their shot really calls for one" it
       // talked on 3 of 4 shots and most wrong claims were in those lines.
-      lines.push('You talked with your last shot, so leave say out this time.');
+      lines.push('You talked with your last shot, so leave talk out this time.');
     }
-    lines.push('If it helps, note in one short sentence what matters most on the board, then call fire() with one cell you have not fired at. A say, if any, is about the shots before this one or a tip, never this shot.');
+    lines.push('If it helps, note in one short sentence what matters most on the board, then call fire() with one cell you have not fired at. Set talk to true only when you want to say something after it lands.');
   } else if (kind === 'chat-reply') {
     if (s.status === 'active') {
       table = `${tableText(s, 'chat')}\n`;

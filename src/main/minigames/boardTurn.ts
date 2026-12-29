@@ -36,9 +36,11 @@
  *     worth a word (Fleet Battle: her shot sank a ship; Four in a Row: after
  *     her piece someone can make four right now) the game sends the result
  *     as checked facts with the tool_result and the model gets one more hop,
- *     its plain text said out loud. Only on those moves, so the extra call
- *     is bounded (at most 5 a Fleet Battle game; the threat moves of a Four
- *     in a Row game), not one per turn.
+ *     its answer() said out loud. In Fleet Battle that is the ONLY way she
+ *     talks with a shot (T829): fire() has no `say`, she asks for the moment
+ *     with `talk: true`. Only on those moves, so the extra call
+ *     is bounded (the shots she wants to talk about and the sinks of a Fleet
+ *     Battle; the threat moves of a Four in a Row game), not one per turn.
  *   - the turn never waits for that comment (T829). It used to: her shot was
  *     on the board and the player still could not fire until the line came
  *     back, up to 30s on a slow connection. The runner now returns as soon as
@@ -194,6 +196,12 @@ function isThinkingRejection(err: unknown): boolean {
 /** The game's fixed tool array with the ones every turn shares. */
 function boardTools(own: ReadonlyArray<unknown>, shape: TurnShape): ReadonlyArray<unknown> {
   return [...own, ...(shape.look ? [LOOK_TOOL] : []), ...(shape.answer ? [ANSWER_TOOL] : [])];
+}
+
+/** The move tool takes a line with it. Fleet Battle's does not (she talks after the shot), so a `say` made up there is not said. */
+function saysWithMove(tools: ReadonlyArray<unknown>, name: string): boolean {
+  const own = tools.find((t) => (t as { name?: string }).name === name) as { input_schema?: { properties?: object } } | undefined;
+  return 'say' in (own?.input_schema?.properties ?? {});
 }
 
 /** The last lines of a chat-reply turn: how to answer. */
@@ -961,7 +969,7 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
             // The line said with a legal move goes out BEFORE the move lands
             // (out.apply), so it can never claim a result it did not know.
             const say = (tu.input as { say?: unknown } | null)?.say;
-            if (a.kind === 'move' && typeof say === 'string' && say.trim()) {
+            if (a.kind === 'move' && saysWithMove(a.tools, tu.name) && typeof say === 'string' && say.trim()) {
               // A line that fails to land (a chat-store write) never costs the move.
               await speak(say.trim()).catch((err) => {
                 console.warn(`[sei/${a.surface}] move line not said: ${(err as Error)?.message ?? err}`);
