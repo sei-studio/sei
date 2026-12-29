@@ -3,7 +3,8 @@
  *   shots     all eight sides by day, two by night, with people
  *   compare   same pixels as the approved page? needs its folder: ISLAND_SOURCE=/path/to/page
  *   walk      a walk behind a building as single pictures
- *   life      open and close 20 times, lost graphics, pause, clicks
+ *   clicks    a real mouse on every building, from every side
+ *   life      focus, pause, lost graphics, open and close 20 times
  *   cost      times and memory
  */
 import http from 'node:http';
@@ -35,7 +36,7 @@ const browser = await chromium.launch({ headless: true, executablePath: shell, a
 const site = await serve(BUILD), servers = [site];
 const open = async (query = '', w = 1440, h = 900, d = 1, url = site.url, ready = () => document.body.dataset.ready === '1') => {
   const p = await (await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: d })).newPage();
-  p.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log('console', m.type(), m.text().slice(0, 600)); });
+  p.on('console', (m) => { if (!/GPU stall/.test(m.text()) && (m.type() === 'error' || m.type() === 'warning')) console.log('console', m.type(), m.text().slice(0, 600)); });
   p.on('pageerror', (e) => { console.log('PAGE ERROR', e.message.slice(0, 600)); process.exitCode = 1; });
   await p.goto(url + query);
   await p.waitForFunction(ready, null, { timeout: 240000 });
@@ -125,20 +126,18 @@ const modes = {
     console.log('wrote walk');
   },
 
-  async life() {
-    const p = await open('?bare'), cdp = await p.context().newCDPSession(p);
-    await cdp.send('Performance.enable');
-    const count = async () => { await cdp.send('HeapProfiler.collectGarbage'); const m = Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map((q) => [q.name, q.value])); return { listeners: m.JSEventListeners, nodes: m.Nodes, heap: Math.round(m.JSHeapUsedSize / 1e6) }; };
+  async clicks() {
+    const p = await open('?bare&still'); // no water frames in between: software drawing would take minutes
     // clicks with a real mouse, on every side
     await p.evaluate(() => { window.__hits = []; window.__island.scene.on('hit', (h) => window.__hits.push(h)); });
     const click = async (x, y) => { await p.evaluate(() => { window.__hits.length = 0; }); await p.mouse.click(x, y); await p.waitForTimeout(60); return p.evaluate(() => window.__hits[0] ?? null); };
-    const rest = () => p.waitForFunction(() => { const e = window.__island.stats.engine; return e.resting && !e.dirty && (!e.fadeSet() || e.ghost === 1); }, null, { timeout: 60000 });
+    const rest = (v) => p.waitForFunction((v) => { const e = window.__island.stats.engine; return e.yaw === v * 45 && !e.dirty && (!e.fadeSet() || e.ghost === 1); }, v, { timeout: 60000 });
     for (let v = 0; v < 8; v++) {
-      await rest();
+      await rest(v);
       const spots = await p.evaluate(() => {
         // the middle pixel of what is in sight of every building, read from the picture itself
-        const { stats } = window.__island, e = stats.engine, items = e.items, out = {}, seen = new Map();
-        for (let y = 4; y < innerHeight; y += 4) for (let x = 4; x < innerWidth; x += 4) { const [px, py] = e.pixel(x, y), id = e.look(px, py, 0)(px, py)?.id ?? 255, b = items[id - 1]?.building; if (b) seen.set(b, [...(seen.get(b) ?? []), [x, y]]); }
+        const { stats } = window.__island, e = stats.engine, items = e.items, out = {}, seen = new Map(), look = e.look(...e.pixel(innerWidth / 2, innerHeight / 2), 900);
+        for (let y = 4; y < innerHeight; y += 4) for (let x = 4; x < innerWidth; x += 4) { const [px, py] = e.pixel(x, y), id = look(px, py)?.id ?? 255, b = items[id - 1]?.building; if (b) seen.set(b, [...(seen.get(b) ?? []), [x, y]]); }
         for (const [b, l] of seen) out[b] = l[l.length >> 1];
         return out;
       });
@@ -148,7 +147,12 @@ const modes = {
       const sky = await click(20, 20); say(`side ${v}: the sky is nothing`, sky === null, JSON.stringify(sky));
       await p.evaluate(() => window.__island.scene.turn(1));
     }
-    await rest();
+  },
+
+  async life() {
+    const p = await open('?bare'), cdp = await p.context().newCDPSession(p);
+    await cdp.send('Performance.enable');
+    const count = async () => { await cdp.send('HeapProfiler.collectGarbage'); const m = Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map((q) => [q.name, q.value])); return { listeners: m.JSEventListeners, nodes: m.Nodes, heap: Math.round(m.JSHeapUsedSize / 1e6) }; };
     await p.evaluate(() => window.__island.scene.focus('portal', { shiftX: -0.2 * innerWidth }));
     await p.waitForTimeout(2500);
     const q = await p.evaluate(() => { const { stats } = window.__island, e = stats.engine, i = e.items.find((t) => t.building === 'portal'); return e.screen([...i.mid, (i.at[2] + i.top) / 2]); });
@@ -184,6 +188,12 @@ const modes = {
     say('20 times on new canvases: nothing left on the card', left === null, JSON.stringify(left));
     say('20 times on one canvas: nothing left on the card', again === null, JSON.stringify(again));
     say('no listeners or memory pile up', b.listeners <= a.listeners + 2 && c.listeners <= b.listeners + 4 && c.heap < a.heap + 15, JSON.stringify([a, b, c]));
+    const twice = await p.evaluate(async () => {
+      const { openScene } = window.__island, c = document.createElement('canvas'); c.style.cssText = 'width:400px;height:300px'; document.body.append(c);
+      const first = openScene(c).then((q) => q.scene.dispose()), { scene, stats } = await openScene(c); // as React does while developing
+      await first; await new Promise((r) => setTimeout(r, 1500)); const n = stats.frames, lost = c.getContext('webgl2').isContextLost(); scene.dispose(); c.remove(); return [n, lost];
+    });
+    say('opened twice at once on one canvas, first one closed: second one draws', twice[0] > 0 && !twice[1], twice.join());
     const no = await p.evaluate(async () => { const c = document.createElement('canvas'); c.getContext = () => null; try { await window.__island.openScene(c); return null; } catch (e) { return e.message; } });
     say('says so without WebGL', !!no, no);
   },

@@ -26,7 +26,20 @@ export interface SceneOptions { reducedMotion?: boolean; items?: Item[] }
 /** Contexts this module gave back, so the same canvas can be used again (React mounts twice while developing). */
 const given = new WeakMap<HTMLCanvasElement, { ext: WEBGL_lose_context; lost: Promise<void> }>();
 
-async function claim(canvas: HTMLCanvasElement): Promise<void> {
+/** Settles when the scene on a canvas is gone. React's double mount asks for a second scene while the first still loads. */
+const taken = new WeakMap<HTMLCanvasElement, Promise<void>>();
+
+async function claim(canvas: HTMLCanvasElement): Promise<() => void> {
+  for (let before = taken.get(canvas); before; before = taken.get(canvas)) {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([before, new Promise<void>((_, no) => { t = setTimeout(() => no(new Error('island: this canvas already shows a scene')), 15000); })]).finally(() => clearTimeout(t));
+  }
+  let free = (): void => {};
+  taken.set(canvas, new Promise<void>((ok) => { free = () => { taken.delete(canvas); ok(); }; }));
+  return free;
+}
+
+async function revive(canvas: HTMLCanvasElement): Promise<void> {
   const old = given.get(canvas);
   if (!old) return;
   given.delete(canvas);
@@ -39,13 +52,23 @@ async function claim(canvas: HTMLCanvasElement): Promise<void> {
 }
 
 export async function openScene(canvas: HTMLCanvasElement, o: SceneOptions = {}): Promise<{ scene: IslandScene; stats: Stats }> {
-  await claim(canvas);
+  const free = await claim(canvas);
+  try {
+    await revive(canvas);
+    return await start(canvas, o, free);
+  } catch (e) {
+    free();
+    throw e;
+  }
+}
+
+async function start(canvas: HTMLCanvasElement, o: SceneOptions, free: () => void): Promise<{ scene: IslandScene; stats: Stats }> {
   const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
   if (!gl || gl.isContextLost()) throw new Error('island: WebGL 2 is not available');
   const items = o.items ?? ITEMS, stop = new AbortController();
   try {
     const data = await load([...new Set(items.map((i) => i.model))], stop.signal);
-    const s = new Living(canvas, gl, new Engine(canvas, data, items), items, o.reducedMotion ?? false);
+    const s = new Living(canvas, gl, new Engine(canvas, data, items), items, o.reducedMotion ?? false, free);
     return { scene: s, stats: s.stats };
   } catch (e) {
     stop.abort();
@@ -103,7 +126,7 @@ class Living implements IslandScene {
   private roll = 0;
   private mouse: [number, number] | null = null;
 
-  constructor(private readonly canvas: HTMLCanvasElement, private readonly gl: WebGL2RenderingContext, private readonly e: Engine, private readonly items: Item[], private readonly reduced: boolean) {
+  constructor(private readonly canvas: HTMLCanvasElement, private readonly gl: WebGL2RenderingContext, private readonly e: Engine, private readonly items: Item[], private readonly reduced: boolean, private readonly free: () => void) {
     this.crowd = new Crowd(new WalkMap(items), reduced);
     this.stats = { frames: 0, last: 0, engine: e, crowd: this.crowd };
     const at = { signal: this.off.signal };
@@ -193,6 +216,7 @@ class Living implements IslandScene {
     this.canvas.style.cursor = '';
     this.e.dispose();
     release(this.canvas, this.gl);
+    this.free();
   }
 
   // ---- size and clocks
@@ -212,7 +236,7 @@ class Living implements IslandScene {
   }
 
   private wake(): void {
-    if (this.raf || this.paused || this.gone || this.lost || document.hidden) return;
+    if (this.raf || this.paused || this.gone || this.lost || document.hidden || this.e.cw < 2) return; // no size yet: the canvas is not in the page
     clearTimeout(this.timer);
     this.raf = requestAnimationFrame(this.frame);
   }
