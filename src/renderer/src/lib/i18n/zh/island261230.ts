@@ -16,4 +16,10 @@ export const ZH_ISLAND_261230: Record<string, string> = {
   "Who do you want to play with?": "想和谁一起玩？",
   "Who should see your screen?": "想让谁看你的屏幕？",
   "The town rests while you play or share your screen.": "你在玩游戏或共享屏幕时，小镇会休息。",
+  "Flat or diagonal view": "正面或斜向视角",
+  "Guild": "公会",
+  "Workshop": "工坊",
+  "When you plan something with a companion, it shows up here.": "你和伙伴计划了什么，就会显示在这里。",
+  "Building on the island comes later.": "在岛上建造的功能以后才会有。",
+  "Nobody lives in this house yet.": "这座房子还没有人住。",
 };

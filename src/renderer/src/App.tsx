@@ -146,14 +146,21 @@ import { usePermissionResume } from './lib/permissions/usePermissionResume';
 import { requestComposerFocus } from './lib/composerFocus';
 
 // T845: loaded only when the island home is on, so classic never fetches it.
+// The flag is read here, not through islandOffered(): then the bundler drops
+// the import from every normal build, and with it 4 MB of town pictures.
 // A chunk that cannot load puts classic back for this session.
-const IslandRoot = lazy(() =>
-  import('./island/IslandRoot').catch((err: unknown) => {
-    console.warn('[sei] the island home did not load, back to classic', err);
-    useIslandStore.getState().fail('load_failed');
-    return { default: (_: { children: React.ReactNode }): React.ReactElement => <></> };
-  }),
-);
+type IslandShell = (props: { children: React.ReactNode }) => React.ReactElement;
+const NoIsland: IslandShell = () => <></>;
+const IslandRoot =
+  import.meta.env.VITE_SEI_ISLAND === '1'
+    ? lazy<IslandShell>(() =>
+        import('./island/IslandRoot').catch((err: unknown) => {
+          console.warn('[sei] the island home did not load, back to classic', err);
+          useIslandStore.getState().fail('load_failed');
+          return { default: NoIsland };
+        }),
+      )
+    : NoIsland;
 /** The island fills its corner of the window: no rounded edge, no scrolling. */
 const ISLAND_MAIN_STYLE: React.CSSProperties = {
   flex: 1,

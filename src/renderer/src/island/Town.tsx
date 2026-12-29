@@ -11,17 +11,23 @@ import { MAX_COMPANION_SLOTS } from '@shared/characterSchema';
 import { useT } from '../lib/i18n';
 import { sei } from '../lib/ipcClient';
 import { useIslandStore } from '../lib/stores/useIslandStore';
+import type { Anchor } from './follow';
 import { Hud } from './Hud';
 import { PLAYER_ID, townPeople } from './people';
 import { scenePaused, type PanelLayout } from './panelRules';
 import { QuickChat } from './QuickChat';
-import { createIslandScene, type Hit, type IslandScene } from './sceneFactory';
+import { createIslandScene, type BuildingId, type Hit, type IslandScene } from './sceneFactory';
+import { PlaceBox } from './TownBoxes';
 import { openBuilding, openChat } from './townActions';
 import { useLive, useParty, useQuest } from './useParty';
 import { useUiStore } from '../lib/stores/useUiStore';
 import styles from './Island.module.css';
 
 const NOTE_MS = 5000;
+/** Space between a side panel and the edge of the window (--edge). */
+const PANEL_EDGE = 24;
+/** How long the resting town still draws after something changed in it. */
+const SETTLE_MS = 1500;
 
 /** Day from 6 to 19, by the player's own clock. */
 function timeOfDay(now = new Date()): 'day' | 'night' {
@@ -85,6 +91,8 @@ function useScene(host: React.RefObject<HTMLDivElement | null>): IslandScene | n
       .then((s) => {
         if (gone) return s.dispose();
         live = s;
+        // For scripts/island-shots.mjs: where things are, and how many pictures were drawn.
+        Object.assign(el, { islandScene: s });
         setScene(s);
       })
       .catch((err) => {
@@ -124,8 +132,9 @@ export function Town({ layout, sideWidth }: TownProps): React.ReactElement {
   const panelWho = useUiStore((s) => (s.view.kind === 'chat' ? s.view.characterId : null));
   const [note, setNote] = useState<string | null>(null);
 
+  const covered = layout === 'window' || layout === 'bare';
   const paused = scenePaused({
-    covered: layout === 'window' || layout === 'bare',
+    covered,
     windowShown: shown,
     gameRunning,
     sharing,
@@ -137,8 +146,11 @@ export function Town({ layout, sideWidth }: TownProps): React.ReactElement {
   const people = townPeople(party, playerName, activityOf);
   const peopleKey = JSON.stringify(people);
   useEffect(() => {
-    scene?.setPeople(JSON.parse(peopleKey) as ReturnType<typeof townPeople>);
-  }, [scene, peopleKey]);
+    if (!scene) return;
+    // Resting: whoever moves is simply there, a walk would stop half way.
+    if (asleep) scene.setPaused(true);
+    scene.setPeople(JSON.parse(peopleKey) as ReturnType<typeof townPeople>);
+  }, [scene, peopleKey, asleep]);
 
   useEffect(() => {
     if (!scene) return;
@@ -153,14 +165,21 @@ export function Town({ layout, sideWidth }: TownProps): React.ReactElement {
   const quickWho = box?.kind === 'quick-chat' ? box.characterId : null;
   useEffect(() => {
     if (!scene) return;
-    if (layout === 'side' && panelWho) scene.focus(panelWho, { shiftX: -sideWidth / 2 });
+    if (layout === 'side' && panelWho) scene.focus(panelWho, { shiftX: -(sideWidth + PANEL_EDGE) / 2 });
     else scene.focus(quickWho);
   }, [scene, layout, panelWho, sideWidth, quickWho]);
 
   // After people, time and focus, so the frame it stops on is the right one.
+  const inSight = paused && shown && !covered;
   useEffect(() => {
-    scene?.setPaused(paused);
-  }, [scene, paused]);
+    if (!scene) return;
+    scene.setPaused(paused && !inSight);
+    if (!inSight) return;
+    // Next to a game or a share the town is a still picture. It has to be the
+    // right one, so it draws for a moment after each change.
+    const timer = window.setTimeout(() => scene.setPaused(true), SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [scene, paused, inSight, peopleKey]);
 
   const say = useCallback((line: string | null) => {
     if (line) setNote(line);
@@ -171,13 +190,17 @@ export function Town({ layout, sideWidth }: TownProps): React.ReactElement {
     return () => window.clearTimeout(timer);
   }, [note]);
 
+  const resting = (): boolean => {
+    if (asleep) say(t('The town rests while you play or share your screen.'));
+    return asleep;
+  };
+
   const onHit = (hit: Hit): void => {
-    const walk = (to: Parameters<IslandScene['walk']>[1]): void => {
+    if (hit.kind === 'ground') {
       setBox(null);
-      if (asleep) say(t('The town rests while you play or share your screen.'));
-      else void scene?.walk(PLAYER_ID, to);
-    };
-    if (hit.kind === 'ground') return walk({ x: hit.x, y: hit.y });
+      if (!resting()) void scene?.walk(PLAYER_ID, { x: hit.x, y: hit.y });
+      return;
+    }
     if (hit.kind === 'person') {
       if (!party.some((c) => c.id === hit.id)) return;
       // Beside an open chat a click switches that chat.
@@ -185,20 +208,17 @@ export function Town({ layout, sideWidth }: TownProps): React.ReactElement {
       else setBox({ kind: 'quick-chat', characterId: hit.id });
       return;
     }
-    const r = openBuilding(hit.id, {
-      party,
-      partyFull: party.length >= MAX_COMPANION_SLOTS,
-      hasQuest: quest !== null,
-    });
-    if (r.walk) walk(hit.id);
-    say(r.note);
+    say(openBuilding(hit.id, { party, partyFull: party.length >= MAX_COMPANION_SLOTS }));
   };
   const hitRef = useRef(onHit);
   hitRef.current = onHit;
   useEffect(() => scene?.on('hit', (h) => hitRef.current(h)), [scene]);
 
   const quick = quickWho ? party.find((c) => c.id === quickWho) : undefined;
-  const anchor = useCallback(() => (quickWho && scene ? scene.screenPos(quickWho) : null), [scene, quickWho]);
+  // The building a small box belongs to.
+  const place = box?.kind === 'guild' || box?.kind === 'workshop' ? box.kind : box?.kind === 'who' || box?.kind === 'empty-house' ? (box.at ?? null) : null;
+  const at: BuildingId | string | null = quickWho ?? place;
+  const anchor = useCallback<Anchor>((spot) => (at && scene ? scene.screenPos(at, spot) : null), [scene, at]);
 
   return (
     <>
@@ -216,13 +236,20 @@ export function Town({ layout, sideWidth }: TownProps): React.ReactElement {
         <>
           <Hud
             party={party}
-            quest={quest}
             activityOf={activityOf}
             onFace={(id) => setBox({ kind: 'quick-chat', characterId: id })}
-            onTurn={(s) => scene.turn(s)}
+            onTurn={(s) => {
+              if (!resting()) scene.turn(s === -1 ? 1 : -1);
+            }}
+            onView={() => {
+              if (!resting()) scene.setView(scene.view() === 'flat' ? 'diagonal' : 'flat');
+            }}
             say={say}
           />
-          {quick ? <QuickChat key={quick.id} who={quick} anchor={anchor} /> : null}
+          {quick ? <QuickChat key={quick.id} who={quick} anchor={anchor} live={!paused} /> : null}
+          {box && place && box.kind !== 'quick-chat' && box.kind !== 'menu' ? (
+            <PlaceBox key={place} box={box} party={party} quest={quest} anchor={anchor} live={!paused} say={say} />
+          ) : null}
           {note ? (
             <p className={styles.toast} role="status">
               {note}

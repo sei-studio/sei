@@ -1,5 +1,2 @@
-/**
- * Which island gets drawn. The one line to change when the real scene lands:
- *   export * from './scene';
- */
-export * from './fakeScene';
+/** Which island gets drawn: the one line to change for another scene with the same interface. */
+export * from './scene';

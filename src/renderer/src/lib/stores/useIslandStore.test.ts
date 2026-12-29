@@ -95,14 +95,43 @@ describe('the fallback', () => {
     await s.setHomeView('island');
     expect(isIslandOn()).toBe(true);
   });
-  it('the stand-in scene refuses to start without WebGL', async () => {
-    (globalThis as unknown as { document: unknown }).document = { createElement: () => ({ getContext: () => null }) };
-    try {
-      const { createIslandScene } = await import('../../island/sceneFactory');
-      await expect(createIslandScene({} as HTMLCanvasElement)).rejects.toThrow('WebGL');
-    } finally {
-      delete (globalThis as { document?: unknown }).document;
+  it('the scene refuses to start without WebGL', async () => {
+    const { createIslandScene } = await import('../../island/sceneFactory');
+    await expect(createIslandScene({ getContext: () => null } as unknown as HTMLCanvasElement)).rejects.toThrow('WebGL');
+  });
+});
+
+describe('buildings', () => {
+  it('every building opens something at once', async () => {
+    offered();
+    const { useIslandStore } = await import('./useIslandStore');
+    const { useUiStore } = await import('./useUiStore');
+    const { openBuilding } = await import('../../island/townActions');
+    const { BUILDING_IDS } = await import('../../island/scene/layout');
+    const party = [
+      { id: 'a', name: 'Al', created: '2026-01-01' },
+      { id: 'b', name: 'Bo', created: '2026-02-01' },
+    ];
+    const opened: Record<string, unknown> = {};
+    for (const id of BUILDING_IDS) {
+      useIslandStore.getState().setBox(null);
+      useUiStore.getState().navigate({ kind: 'home' });
+      openBuilding(id, { party, partyFull: false });
+      opened[id] = useIslandStore.getState().box ?? useUiStore.getState().view;
     }
+    expect(opened).toEqual({
+      portal: { kind: 'who', action: 'play', at: 'portal' },
+      campfire: { kind: 'who', action: 'call', at: 'campfire' },
+      tower: { kind: 'who', action: 'share', at: 'tower' },
+      terminal: { kind: 'awaken' },
+      yourHouse: { kind: 'settings' },
+      guild: { kind: 'guild' },
+      workshop: { kind: 'workshop' },
+      house1: { kind: 'empty-house', at: 'house1' },
+      house2: { kind: 'character', id: 'a' },
+      house3: { kind: 'character', id: 'b' },
+      house4: { kind: 'empty-house', at: 'house4' },
+    });
   });
 });
 

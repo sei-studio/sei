@@ -3,7 +3,7 @@
  * useUiStore.view: a view other than home is drawn as a panel over the island
  * (island/PanelHost.tsx), so nothing that calls navigate() had to change.
  *
- * Imports only a type from src/island, so classic never loads the island code.
+ * Imports only types from src/island, so classic never loads the island code.
  */
 import { create } from 'zustand';
 import type { UserConfig } from '@shared/characterSchema';
@@ -11,6 +11,7 @@ import { homeViewOf, islandOffered, type HomeViewMode } from '../homeView';
 import { sei } from '../ipcClient';
 import { useTutorialStore } from './useTutorialStore';
 import type { Place } from '../../island/panelRules';
+import type { BuildingId } from '../../island/sceneFactory';
 
 /** Actions that first need to know which companion. */
 export type WhoAction = 'chat' | 'call' | 'play' | 'share';
@@ -18,9 +19,12 @@ export type WhoAction = 'chat' | 'call' | 'play' | 'share';
 /** The one small box open on the bare island, if any. */
 export type IslandBox =
   | { kind: 'quick-chat'; characterId: string }
-  | { kind: 'who'; action: WhoAction }
+  /** `at`: the building that asked; without one it opens over the buttons. */
+  | { kind: 'who'; action: WhoAction; at?: BuildingId }
   | { kind: 'menu' }
-  | { kind: 'guild' };
+  | { kind: 'guild' }
+  | { kind: 'workshop' }
+  | { kind: 'empty-house'; at: BuildingId };
 
 export type FallbackReason = 'scene_failed' | 'load_failed' | 'crashed' | 'context_lost';
 

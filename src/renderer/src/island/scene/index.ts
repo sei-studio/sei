@@ -13,21 +13,24 @@ export type Hit = { kind: 'building'; id: BuildingId } | { kind: 'person'; id: s
 export interface Person { id: string; name: string; figure: string; isPlayer?: boolean; at?: BuildingId; speech?: string | null }
 
 export interface IslandScene {
-  /** The people who are here now. New ones appear at `at` (or on open ground); when `at` changes later they walk there. */
+  /** The people who are here now. New ones appear at `at` (or on open ground); when `at` changes later they walk there,
+   *  or simply stand there when the scene is paused. */
   setPeople(p: Person[]): void;
   /** 'replaced': a newer walk took over, or the person left. */
   walk(id: string, to: BuildingId | { x: number; y: number }): Promise<'arrived' | 'replaced'>;
-  /** 45 degrees */
+  /** 45 degrees. 1: the near side of the island moves to the left. */
   turn(step: -1 | 1): void;
+  /** Which kind of side is in front now, or will be when the turn ends. */
+  view(): 'flat' | 'diagonal';
   setView(v: 'flat' | 'diagonal'): void;
   /** Keeps a building or person in sight. shiftX: how far from the middle of the canvas it should lie, in css pixels;
    *  negative is left. With a panel over the right 40%: -0.2 * width. null: back to the whole island. */
   focus(t: BuildingId | string | null, o?: { shiftX?: number }): void;
   setTime(t: 'day' | 'night'): void;
-  /** No frames at all while paused. */
+  /** No frames at all while paused. Taps still count; turning by hand does not. */
   setPaused(b: boolean): void;
-  /** Place for a name tag or bubble: just over the roof or head. May lie outside the canvas. null: not here. */
-  screenPos(t: BuildingId | string): { x: number; y: number } | null;
+  /** Place for a name tag or bubble: just over the roof or head; 'foot': where it stands. May lie outside the canvas. null: not here. */
+  screenPos(t: BuildingId | string, spot?: 'over' | 'foot'): { x: number; y: number } | null;
   on(ev: 'hit', f: (h: Hit) => void): () => void;
   dispose(): void;
 }

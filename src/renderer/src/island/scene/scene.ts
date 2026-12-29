@@ -11,7 +11,7 @@ import { WalkMap } from './walkmap';
 import type { BuildingId, Hit, IslandScene, Person } from './index';
 
 /** ms for one eighth of a turn */
-const TURN = 520, FADE = 220, GLIDE = 380, DUSK = 700;
+const TURN = 520, FADE = 220, GLIDE = 380, DUSK = 700, OPENING = 1500;
 /** pause between pictures when only the water runs, and between pictures of a walk */
 const IDLE_MS = 125, WALK_MS = 30;
 const MAX_DPR = 2;
@@ -148,7 +148,7 @@ class Living implements IslandScene {
 
   setPeople(people: Person[]): void {
     if (this.gone) return;
-    this.crowd.set(people);
+    this.crowd.set(people, this.paused);
     for (const p of people) void this.figure(p.figure);
     if (this.focused && !this.spotOf(this.focused.on)) this.focus(null);
     this.wake();
@@ -162,6 +162,7 @@ class Living implements IslandScene {
   }
 
   turn(step: -1 | 1): void { this.turnTo(Math.round(this.target / STEP) * STEP + Math.sign(step) * STEP); }
+  view(): 'flat' | 'diagonal' { return Math.abs(Math.round(this.target / STEP) % 2) === 1 ? 'flat' : 'diagonal'; }
   setView(v: 'flat' | 'diagonal'): void { const y = yawFor(v, this.target); if (y !== this.target || y !== this.e.yaw) this.turnTo(y); }
 
   focus(t: string | null, o: { shiftX?: number } = {}): void {
@@ -178,6 +179,8 @@ class Living implements IslandScene {
     this.nightSky ??= loadSky('night', this.off.signal).then((s) => { if (this.gone) s.dispose(); else this.e.setNightSky(s); }).catch(() => { this.nightSky = null; });
     void this.nightSky.then(() => {
       if (this.gone || this.wanted !== t) return;
+      // An island that has just opened at night does not start with a sunset.
+      if (this.clock < OPENING) { this.e.night = t === 'night' ? 1 : 0; this.wake(); return; }
       this.dusk = { from: this.e.night, to: t === 'night' ? 1 : 0, start: this.clock };
       this.wake();
     });
@@ -189,8 +192,8 @@ class Living implements IslandScene {
     if (b) this.sleep(); else { this.last = 0; this.wake(); }
   }
 
-  screenPos(t: string): { x: number; y: number } | null {
-    const p = this.gone ? null : this.spotOf(t, true);
+  screenPos(t: string, spot: 'over' | 'foot' = 'over'): { x: number; y: number } | null {
+    const p = this.gone ? null : this.spotOf(t, spot);
     if (!p) return null;
     const [x, y] = this.e.screen(p), d = this.scale;
     return { x: x / d, y: y / d };
@@ -371,14 +374,14 @@ class Living implements IslandScene {
   /** How far under the middle of the screen a spot lies when the island is not moved. */
   private placeAt0(p: Vec3): number { const [c, s, k] = camera(this.e.yaw), o = this.e.origin, x = p[0] - o[0], y = p[1] - o[1]; return (x * c - y * s + x * s + y * c) * 12 * k - p[2] * 29.3939 + 88; }
 
-  /** The middle of a thing, or with `over` the place for its name tag. */
-  private spotOf(t: string, over = false): Vec3 | null {
+  /** The middle of a thing, the place over it for its name tag, or its foot. */
+  private spotOf(t: string, spot: 'middle' | 'over' | 'foot' = 'middle'): Vec3 | null {
     if (isBuilding(t)) {
       const i = this.items.find((q) => q.building === t);
-      return i ? [i.mid[0], i.mid[1], over ? i.top : (i.at[2] + i.top) / 2] : null;
+      return i ? [i.mid[0], i.mid[1], spot === 'over' ? i.top : spot === 'foot' ? i.at[2] : (i.at[2] + i.top) / 2] : null;
     }
     const w = this.crowd.all.get(t);
-    return w ? [w.x, w.y, w.z + (over ? TALL : TALL / 2)] : null;
+    return w ? [w.x, w.y, w.z + (spot === 'over' ? TALL : spot === 'foot' ? 0 : TALL / 2)] : null;
   }
 
   // ---- hands: a drag to the side turns; closer up a drag on the island moves it. The wheel or two fingers come closer
@@ -401,7 +404,7 @@ class Living implements IslandScene {
   private readonly pair = (): [number, number, number] => { const [a, b] = [...this.fingers.values()]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.hypot(a[0] - b[0], a[1] - b[1])]; };
 
   private readonly down = (ev: PointerEvent): void => {
-    if (ev.button || this.paused || this.lost) return;
+    if (ev.button || this.lost) return;
     const [x, y] = this.at(ev);
     try { this.canvas.setPointerCapture(ev.pointerId); } catch { /* the pointer is already up again */ }
     this.fingers.set(ev.pointerId, [x, y]);
@@ -451,8 +454,8 @@ class Living implements IslandScene {
       if (performance.now() - a.at > 80) this.speed = 0;
       const far = e.yaw - a.yaw, m = ((far % STEP) + STEP) % STEP, dir = Math.abs(far) < 4 ? 0 : Math.abs(far) < STEP ? Math.sign(far) : m > 27 ? 1 : m < 18 ? -1 : -Math.sign(a.drift || far);
       this.turnTo((dir > 0 ? Math.floor(e.yaw / STEP + 0.001) + 1 : dir < 0 ? Math.ceil(e.yaw / STEP - 0.001) - 1 : Math.round(e.yaw / STEP)) * STEP);
-    } else if (a?.mode === 'tap' && ev.type === 'pointerup' && !this.turning && !this.paused) {
-      if (e.dirty) this.paint();
+    } else if (a?.mode === 'tap' && ev.type === 'pointerup' && !this.turning) {
+      if (e.dirty && !this.paused) this.paint();
       const h = this.hit(a.x, a.y, 9);
       if (h) for (const f of [...this.listeners]) f(h);
     }

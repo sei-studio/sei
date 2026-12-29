@@ -82,7 +82,7 @@ function act(action: WhoAction, id: string): string | null {
 }
 
 /** An action that needs a companion: straight there with one, else ask who. */
-export function startAction(action: WhoAction, party: readonly PartyMember[]): string | null {
+export function startAction(action: WhoAction, party: readonly PartyMember[], at?: BuildingId): string | null {
   if (action === 'call') {
     const { participants, status } = useVoiceStore.getState();
     if (participants.length > 0 && (status === 'live' || status === 'connecting')) {
@@ -96,7 +96,7 @@ export function startAction(action: WhoAction, party: readonly PartyMember[]): s
     return null;
   }
   if (party.length === 1) return act(action, party[0].id);
-  useIslandStore.getState().setBox({ kind: 'who', action });
+  useIslandStore.getState().setBox({ kind: 'who', action, at });
   return null;
 }
 
@@ -104,39 +104,32 @@ export function runWho(action: WhoAction, id: string): string | null {
   return act(action, id);
 }
 
-export type BuildingResult = { walk: boolean; note: string | null };
-
-/** A click on a building. `walk`: nothing to open yet, the figure goes there. */
-export function openBuilding(
-  id: BuildingId,
-  o: { party: readonly PartyMember[]; partyFull: boolean; hasQuest: boolean },
-): BuildingResult {
-  const opened = (note: string | null = null): BuildingResult => ({ walk: false, note });
+/** A click on a building: every one opens something, at once. Returns a line to show, if any. */
+export function openBuilding(id: BuildingId, o: { party: readonly PartyMember[]; partyFull: boolean }): string | null {
+  const setBox = useIslandStore.getState().setBox;
   switch (id) {
     case 'portal':
-      return opened(startAction('play', o.party));
+      return startAction('play', o.party, id);
     case 'campfire':
-      return opened(startAction('call', o.party));
+      return startAction('call', o.party, id);
     case 'tower':
-      return opened(startAction('share', o.party));
+      return startAction('share', o.party, id);
     case 'terminal':
       openTerminal(o.partyFull);
-      return opened();
+      return null;
     case 'yourHouse':
       closeBox();
       ui().navigate({ kind: 'settings' });
-      return opened();
+      return null;
     case 'guild':
-      if (!o.hasQuest) return { walk: true, note: null };
-      useIslandStore.getState().setBox({ kind: 'guild' });
-      return opened();
     case 'workshop':
-      return { walk: true, note: null };
+      setBox({ kind: id });
+      return null;
     default: {
       const who = residentOf(o.party, id);
-      if (!who) return { walk: true, note: null };
-      openPage(who.id);
-      return opened();
+      if (who) openPage(who.id);
+      else setBox({ kind: 'empty-house', at: id });
+      return null;
     }
   }
 }

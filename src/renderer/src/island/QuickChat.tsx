@@ -4,11 +4,12 @@
  * calls the chat screen makes, so history, typing pace, in-game routing and
  * error lines are the normal ones. What she says stands over her, on cream.
  */
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { Character } from '@shared/characterSchema';
 import { CHAT_TEXT_MAX, chatRowHidden, type ChatMessage } from '@shared/ipc';
 import { useT } from '../lib/i18n';
 import { useChatStore } from '../lib/stores/useChatStore';
+import { fieldSpot, moveTo, overSpot, useFollow, type Anchor } from './follow';
 import { IslandIcon } from './IslandIcon';
 import { openCall, openChat, openPage, openPlay } from './townActions';
 import styles from './Island.module.css';
@@ -28,20 +29,20 @@ export function latestLine(messages: readonly ChatMessage[] | undefined): ChatMe
 
 export interface QuickChatProps {
   who: Character;
-  /** Where her head is, in town pixels; null when she is out of view. */
-  anchor: () => { x: number; y: number } | null;
+  /** Where she stands in the town. */
+  anchor: Anchor;
+  /** False while the town rests: nothing moves, so nothing has to follow. */
+  live: boolean;
 }
 
-const EDGE = 24;
-
-export function QuickChat({ who, anchor }: QuickChatProps): React.ReactElement {
+export function QuickChat({ who, anchor, live }: QuickChatProps): React.ReactElement {
   const t = useT();
   const load = useChatStore((s) => s.load);
   const send = useChatStore((s) => s.send);
   const messages = useChatStore((s) => s.messages[who.id]);
   const awaiting = useChatStore((s) => s.awaiting[who.id] === true);
   const [draft, setDraft] = useState('');
-  const ref = useRef<HTMLDivElement | null>(null);
+  const boxRef = useRef<HTMLDivElement | null>(null);
   const sayRef = useRef<HTMLDivElement | null>(null);
   const line = latestLine(messages);
 
@@ -49,28 +50,24 @@ export function QuickChat({ who, anchor }: QuickChatProps): React.ReactElement {
     void load(who.id);
   }, [who.id, load]);
 
-  // Follow her while the box is open. Written straight to the style: a state
-  // update every frame would re-render the field under the player's typing.
-  useLayoutEffect(() => {
-    let raf = 0;
-    const place = (): void => {
-      const el = ref.current;
-      const parent = el?.parentElement;
-      if (el && parent) {
-        const at = anchor() ?? { x: parent.clientWidth / 2, y: parent.clientHeight / 2 };
-        const half = el.offsetWidth / 2;
-        const x = Math.max(EDGE + half, Math.min(parent.clientWidth - EDGE - half, at.x));
-        const say = sayRef.current?.offsetHeight ?? 0;
-        // Bubble over her head, field under her feet, both kept in the window.
-        const top = Math.max(EDGE, Math.min(parent.clientHeight - EDGE - el.offsetHeight, at.y - say - 16));
-        el.style.transform = `translate(${Math.round(x - half)}px, ${Math.round(top)}px)`;
-        el.style.setProperty('--tail', `${Math.round(at.x - (x - half))}px`);
-      }
-      raf = requestAnimationFrame(place);
-    };
-    place();
-    return () => cancelAnimationFrame(raf);
-  }, [anchor]);
+  // Her words over her head, the field under her feet, both kept in the window.
+  const place = (): void => {
+    const box = boxRef.current;
+    const town = box?.parentElement;
+    if (!box || !town) return;
+    const size = { w: town.clientWidth, h: town.clientHeight };
+    const middle = { x: size.w / 2, y: size.h / 2 };
+    const head = anchor('over') ?? middle;
+    const foot = anchor('foot') ?? middle;
+    const at = fieldSpot(size, { w: box.offsetWidth, h: box.offsetHeight }, head, foot);
+    moveTo(box, at.x, at.y);
+    const say = sayRef.current;
+    if (!say) return;
+    const over = overSpot(size, { w: say.offsetWidth, h: say.offsetHeight }, head);
+    moveTo(say, over.x, over.y);
+    say.style.setProperty('--tail', `${Math.round(head.x - over.x)}px`);
+  };
+  useFollow(place, live);
 
   const doSend = (): void => {
     const text = draft.trim();
@@ -80,26 +77,22 @@ export function QuickChat({ who, anchor }: QuickChatProps): React.ReactElement {
   };
 
   return (
-    <div ref={ref} className={styles.quick} role="group" aria-label={t('Message {name}', { name: who.name })} data-island-quick-chat>
-      <div ref={sayRef} className={styles.sayWrap}>
-        {line || awaiting ? (
-          <div className={styles.say} aria-live="polite">
-            <b>{who.name}</b>
-            {awaiting ? (
-              <span className={styles.dots} role="status" aria-label={t('{name} is typing…', { name: who.name })}>
-                <i />
-                <i />
-                <i />
-              </span>
-            ) : (
-              <p>{line?.text}</p>
-            )}
-          </div>
-        ) : null}
-      </div>
-      {/* Room for the figure between what she says and what the player types. */}
-      <div className={styles.quickGap} aria-hidden="true" />
-      <div className={styles.quickBox}>
+    <div className={styles.quick} role="group" aria-label={t('Message {name}', { name: who.name })} data-island-quick-chat>
+      {line || awaiting ? (
+        <div ref={sayRef} className={styles.say} aria-live="polite">
+          <b>{who.name}</b>
+          {awaiting ? (
+            <span className={styles.dots} role="status" aria-label={t('{name} is typing…', { name: who.name })}>
+              <i />
+              <i />
+              <i />
+            </span>
+          ) : (
+            <p>{line?.text}</p>
+          )}
+        </div>
+      ) : null}
+      <div ref={boxRef} className={styles.quickBox}>
         <div className={styles.field}>
           <input
             type="text"

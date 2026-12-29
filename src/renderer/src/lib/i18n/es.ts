@@ -2722,4 +2722,10 @@ export const ES: Record<string, string> = {
   "Who do you want to play with?": "¿Con quién quieres jugar?",
   "Who should see your screen?": "¿Quién debe ver tu pantalla?",
   "The town rests while you play or share your screen.": "El pueblo descansa mientras juegas o compartes la pantalla.",
+  "Flat or diagonal view": "Vista de frente o en diagonal",
+  "Guild": "Gremio",
+  "Workshop": "Taller",
+  "When you plan something with a companion, it shows up here.": "Cuando planeas algo con un compi, aparece aquí.",
+  "Building on the island comes later.": "Construir en la isla llegará más adelante.",
+  "Nobody lives in this house yet.": "Todavía no vive nadie en esta casa.",
 };

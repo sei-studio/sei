@@ -48,8 +48,8 @@ export class Crowd {
 
   constructor(readonly map: WalkMap, private readonly reduced = false) {}
 
-  /** The people who should be here now. */
-  set(people: Person[]): void {
+  /** The people who should be here now. `unseen`: nobody is looking, so whoever changes place is simply there. */
+  set(people: Person[], unseen = false): void {
     const want = new Map(people.map((p) => [p.id, p]));
     for (const [id, w] of this.all) if (!want.has(id)) { this.finish(w, 'replaced'); this.all.delete(id); }
     for (const p of want.values()) {
@@ -58,15 +58,16 @@ export class Crowd {
       else {
         const moved = p.at !== w.person.at && p.at !== undefined && p.at !== w.goal.building;
         w.person = p;
-        if (moved) void this.walk(p.id, p.at!);
+        if (moved && unseen) { this.finish(w, 'replaced'); this.all.delete(p.id); this.appear(p, w.n); }
+        else if (moved) void this.walk(p.id, p.at!);
       }
     }
   }
 
-  private appear(person: Person): void {
+  private appear(person: Person, n = this.count++): void {
     const goal = this.goalFor(person.at ?? null, '') ?? this.goalFor(null, '');
     if (!goal) return;
-    const w: Walker = { person, n: this.count++, x: goal.x, y: goal.y, z: this.map.heightAt(goal.x, goal.y), hx: 0, hy: 1, toViewer: true, pose: 'stand', walked: 0, goal, route: [], hop: null, look: 0, done: null };
+    const w: Walker = { person, n, x: goal.x, y: goal.y, z: this.map.heightAt(goal.x, goal.y), hx: 0, hy: 1, toViewer: true, pose: 'stand', walked: 0, goal, route: [], hop: null, look: 0, done: null };
     this.all.set(person.id, w);
     if (goal.seat >= 0) this.sit(w);
     else if (goal.building) this.turnAway(w);

@@ -47,6 +47,14 @@
   display: block;
   width: 100%;
   height: 100%;
+  /* People, night and the first figures arrive in the first moments. */
+  animation: arrive 0.35s 0.25s both;
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+  }
 }
 
 .veil {
@@ -295,6 +303,7 @@
 
 .ico span {
   position: relative;
+  white-space: nowrap;
   padding: 0 10px;
   line-height: 28px;
   background: var(--navy-solid);
@@ -311,6 +320,8 @@
 
 .menu {
   width: 300px;
+  max-height: calc(100vh - 220px);
+  overflow: auto;
 }
 
 .who {
@@ -390,13 +401,57 @@
   background: var(--navy-solid);
 }
 
-/* The classic "up next" card, on the guild's own backing. */
-.guild {
+/* A box that stands over its building; TownBoxes.tsx moves it. */
+.anchored {
   position: absolute;
-  left: 50%;
-  top: 96px;
-  width: min(720px, calc(100% - 2 * var(--edge)));
-  transform: translateX(-50%);
+  left: 0;
+  top: 0;
+  max-width: calc(100% - 2 * var(--edge));
+}
+
+.place {
+  width: 380px;
+  max-width: 100%;
+  padding: 16px 20px;
+  background: var(--navy);
+  border-radius: var(--isl-r);
+}
+
+.placeHead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.place p {
+  margin: 0;
+  max-height: 136px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.placeRow {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.town .quiet,
+.town .main {
+  min-height: 48px;
+  padding: 0 18px;
+}
+
+.town .quiet:hover {
+  background: var(--lift);
+}
+
+.town .main {
+  color: var(--isl-ink);
+  font-weight: 700;
+  background: var(--isl-yellow);
 }
 
 .toast {
@@ -414,20 +469,15 @@
 /* ── Quick chat ─────────────────────────────────────────────────────── */
 .quick {
   position: absolute;
-  left: 0;
-  top: 0;
-  width: 440px;
+  inset: 0;
   pointer-events: none;
 }
 
-.sayWrap {
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-}
-
 .say {
-  position: relative;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 440px;
   padding: 12px 20px 14px;
   background: var(--isl-cream);
   color: var(--isl-ink);
@@ -452,7 +502,7 @@
 
 .say p {
   margin: 0;
-  max-height: 136px;
+  max-height: min(136px, 18vh);
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -499,11 +549,11 @@
   }
 }
 
-.quickGap {
-  height: 88px;
-}
-
 .quickBox {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 440px;
   padding: 12px;
   background: var(--navy);
   border-radius: var(--isl-r);

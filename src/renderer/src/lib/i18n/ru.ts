@@ -2722,4 +2722,10 @@ export const RU: Record<string, string> = {
   "Who do you want to play with?": "С кем хотите поиграть?",
   "Who should see your screen?": "Кому показать ваш экран?",
   "The town rests while you play or share your screen.": "Город отдыхает, пока вы играете или показываете экран.",
+  "Flat or diagonal view": "Вид прямо или по диагонали",
+  "Guild": "Гильдия",
+  "Workshop": "Мастерская",
+  "When you plan something with a companion, it shows up here.": "Когда вы что-то планируете с компаньоном, это появляется здесь.",
+  "Building on the island comes later.": "Строить на острове можно будет позже.",
+  "Nobody lives in this house yet.": "В этом доме пока никто не живёт.",
 };

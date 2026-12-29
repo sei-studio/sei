@@ -25,6 +25,18 @@ describe('people on the island', () => {
     expect(c.moving).toBe(false);
   });
 
+  it('whoever changes place unseen is there at once and keeps the walk of nobody else', async () => {
+    const c = new Crowd(map);
+    c.set([person('me', 'yourHouse'), person('sui', 'house1')]);
+    const w = watch(c.walk('sui', 'guild'));
+    c.set([person('me', 'yourHouse'), person('sui', 'campfire')], true);
+    await settle();
+    expect(w.r).toBe('replaced');
+    expect(c.moving).toBe(false);
+    expect(c.all.get('sui')).toMatchObject({ pose: 'sit', goal: { building: 'campfire' } });
+    expect([...c.all.values()].map((q) => q.n).sort()).toEqual([0, 1]);
+  });
+
   it('a new walk replaces the old one from where the figure is', async () => {
     const c = new Crowd(map);
     c.set([person('me', 'yourHouse')]);

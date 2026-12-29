@@ -2722,4 +2722,10 @@ export const JA: Record<string, string> = {
   "Who do you want to play with?": "誰と遊びますか？",
   "Who should see your screen?": "誰に画面を見せますか？",
   "The town rests while you play or share your screen.": "ゲーム中や画面共有中は、町はお休みします。",
+  "Flat or diagonal view": "正面または斜めの表示",
+  "Guild": "ギルド",
+  "Workshop": "工房",
+  "When you plan something with a companion, it shows up here.": "コンパニオンと何かを計画すると、ここに表示されます。",
+  "Building on the island comes later.": "島での建築は今後追加されます。",
+  "Nobody lives in this house yet.": "この家にはまだ誰も住んでいません。",
 };
