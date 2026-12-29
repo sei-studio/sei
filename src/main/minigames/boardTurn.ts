@@ -54,6 +54,9 @@
  *     her hidden ships, so it is never said, stored, logged or measured. In a
  *     blind reading of the same question moments this gave 3 wrong lines of
  *     124, the note alone 17. See TurnShape for models that cannot do it.
+ *   - she thinks before she answers the player (T829, Haiku 5 only, see
+ *     ANSWER_THINKING). Without it she swapped the owner at the last step:
+ *     facts "Ren sank 2 of Sui's ships", line "I sank two of yours".
  *   - an answer that was refused, came back empty or has no line to read is
  *     asked for once more; after that the game goes on without a line.
  *   - on Sei cloud every turn asks the persona gate first (T829), so a player
@@ -100,6 +103,8 @@ import type { MinigameTurnFailReason, MinigameTurnFailure } from '../../shared/m
 import { PERSONA_FLAGGED_TOKEN } from '../../shared/personaModeration';
 import { ownKeyFailureOf, type OwnKeyFailure } from '../../shared/ownKeyFailure';
 import { stripSpeakerTag } from './speakerTag';
+import { isModelRequestRejection } from '../chat/modelRejection';
+import { isHaiku5Model } from '../../bot/brain/llm/anthropicModelDefaults.js';
 import { lineOfAnswer, readWrittenAnswer } from './answerCall';
 
 export type BoardTurnKind = 'move' | 'place' | 'chat-reply' | 'game-over';
@@ -158,6 +163,33 @@ const ANSWER_TOOL = {
     required: ['facts', 'line'],
   },
 };
+
+/**
+ * What a chat reply adds to its request, and the room the thinking gets on top
+ * of the reply's own. The facts she wrote were nearly always right and the line
+ * after them still gave a hit or a ship to the wrong side, or said yes to a
+ * claim about the wrong board. On the 14 hardest question moments, twice each,
+ * 14 of 28 lines were wrong without it and 2 of 42 with it (three runs), while
+ * naming every owner in the table changed nothing by itself. Low effort was
+ * between the two. The reply takes about 0.3 seconds longer on an ordinary
+ * question. Moves and comments go without: it did not help them.
+ */
+const ANSWER_THINKING = { thinking: { type: 'adaptive' }, output_config: { effort: 'medium' } };
+const ANSWER_THINKING_TOKENS = 1500;
+/** Backends that turned the thinking request down in this run of the app. */
+const thinkingRefusedBy = new Set<string>();
+const backendKey = (llm: Pick<LlmProvider, 'kind' | 'model' | 'backend'>): string => `${llm.backend ?? ''} ${llm.kind} ${llm.model}`;
+
+/** Only the model this was measured on; every other one keeps the request it had. */
+function thinksFirst(llm: Pick<LlmProvider, 'kind' | 'model' | 'backend'>): boolean {
+  return llm.kind === 'anthropic' && isHaiku5Model(llm.model) && !thinkingRefusedBy.has(backendKey(llm));
+}
+
+/** A 400 that names one of the two fields, or a model that will not take them. */
+function isThinkingRejection(err: unknown): boolean {
+  const msg = String((err as Error)?.message ?? err);
+  return isModelRequestRejection(msg) || (/\b400\b/.test(msg) && /\boutput_config\b|\beffort\b/i.test(msg));
+}
 
 /** The game's fixed tool array with the ones every turn shares. */
 function boardTools(own: ReadonlyArray<unknown>, shape: TurnShape): ReadonlyArray<unknown> {
@@ -586,7 +618,10 @@ const SPOKEN_NOW =
 export function replayableContent(
   content: readonly Anthropic.Messages.ContentBlock[],
 ): Anthropic.Messages.ContentBlockParam[] {
-  const kept = content.filter((b) => b.type !== 'text' || b.text.trim().length > 0);
+  // Thinking goes too: only the first call of a reply asks for it.
+  const kept = content.filter(
+    (b) => b.type !== 'thinking' && b.type !== 'redacted_thinking' && (b.type !== 'text' || b.text.trim().length > 0),
+  );
   if (kept.length) return kept as Anthropic.Messages.ContentBlockParam[];
   return [{ type: 'text', text: '(no reply)' }];
 }
@@ -792,6 +827,8 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
   let lastRejection: string | null = null;
   /** A move/place call was refused: the turn started over, and the next call must be the move. */
   let startedOver = false;
+  /** Only the first call of a reply to something they said (not her own opening line): the one more try is the plain request. */
+  let think = a.kind === 'chat-reply' && !!a.unansweredIds?.length && thinksFirst(llm);
 
   try {
     // A game can outlive a backend switch: asked on every turn (a stored
@@ -804,11 +841,14 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
     for (let hop = 0; hop < a.maxHops + (askedAgain ? 1 : 0) && !stale(); hop++) {
       hops = hop + 1;
       let res: Awaited<ReturnType<LlmProvider['call']>>;
+      const thinking = think;
+      think = false;
       watchQuiet(limits.quietMs);
       try {
         res = await Promise.race([
           llm.call({
-            maxTokens: a.maxTokens,
+            maxTokens: a.maxTokens + (thinking ? ANSWER_THINKING_TOKENS : 0),
+            ...(thinking ? { anthropicExtra: ANSWER_THINKING } : {}),
             system,
             tools: tools as never,
             stopSequences: TRANSCRIPT_STOP_SEQUENCES,
@@ -822,6 +862,12 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
         ]);
       } catch (err) {
         if (err instanceof BoardTurnTimeout) timedOut = true;
+        if (thinking && !stale() && !timedOut && isThinkingRejection(err)) {
+          console.warn(`[sei/${a.surface}] reply with thinking turned down (${(err as Error)?.message ?? err}); asking without it`);
+          thinkingRefusedBy.add(backendKey(llm));
+          hop--;
+          continue;
+        }
         throw err;
       } finally {
         watchQuiet(null);
