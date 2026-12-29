@@ -100,3 +100,41 @@ describe('the line of a real answer() call', () => {
     expect(lineOfAnswer({ _raw: '{"facts": "carrier A' })).toBeNull();
   });
 });
+
+describe('a call written without the names of its values', () => {
+  // Haiku 5.5, word for word but for her name: it was said to the player as it stands, facts included.
+  const REAL_UNNAMED =
+    'answer("Sui\'s fleet is placed and hidden. Kai fires first. Nothing has been fired yet.", "Fleet is set. Your shot first, Kai. I will be watching the board.")';
+  const WANT = 'Fleet is set. Your shot first, Kai. I will be watching the board.';
+  it('real reply: only the line', () => {
+    expect(line(REAL_UNNAMED)).toBe(WANT);
+    expect(line(`Mm. ${REAL_UNNAMED}`)).toBe(WANT);
+  });
+  it('cut off anywhere, nothing of facts comes back', () => {
+    const at = REAL_UNNAMED.indexOf(WANT);
+    for (let n = 'answer('.length; n < REAL_UNNAMED.length; n++) {
+      const got = readWrittenAnswer(REAL_UNNAMED.slice(0, n));
+      expect(got, REAL_UNNAMED.slice(0, n)).not.toBeNull();
+      if (n <= at) expect(got!.line).toBeNull();
+      else expect(WANT.startsWith(got!.line!)).toBe(true);
+    }
+  });
+  it.each<[string, string | null]>([
+    ["answer('carrier A1', 'none yet')", 'none yet'],
+    ['answer("carrier A1", line="none yet")', 'none yet'],
+    ['answer("carrier A1", "")', ''],
+    // One value: no telling which one it is.
+    ['answer("carrier A1 to A5")', null],
+    // Two places where facts could end: not guessed.
+    ['answer("Ren sank "carrier", "cruiser" of mine", "two so far")', null],
+    ['answer(carrier A1, none yet)', null],
+    ['That was a question, so I answer with answer(). My carrier is at A1.', null],
+  ])('%s', (text, want) => {
+    expect(readWrittenAnswer(text)).toEqual({ line: want });
+  });
+  it('the word itself is hers to use', () => {
+    for (const t of ['The answer (sadly) is no', 'my answer: row D', 'answer me, Kai', 'You want an answer? Fine.']) {
+      expect(readWrittenAnswer(t)).toBeNull();
+    }
+  });
+});

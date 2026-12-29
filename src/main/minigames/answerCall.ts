@@ -16,7 +16,10 @@
  * Also read, because other models write a call these ways: the arguments as
  * JSON (`answer({"facts": ...})`, or the bare object, which is also what an
  * OpenAI-compatible adapter keeps of arguments it could not parse) and as XML
- * parameters. All of them may be cut off at the token limit.
+ * parameters. All of them may be cut off at the token limit. And once in 195
+ * answers without the names, `answer("<facts>", "<line>")`: read when there is
+ * exactly one place where the first value can end. A text that opens
+ * with `answer(` but cannot be read, or that talks about `answer()`, is not a line.
  */
 
 /** A call written as text. `line` is null when no line can be read from it. */
@@ -31,6 +34,13 @@ const ARGS_AT = new RegExp(`\\banswer\\s*\\(\\s*(?=\\{?\\s*${KEY})|(?=\\{\\s*["'
 const HEAD_ONLY = /^\W*answer\s*\(\s*\{?\s*["'“]?(?:f|fa|fac|facts?|l|li|lin|line)?["'”]?$/i;
 const XML_PARAM = /<(?:\w+:)?parameter(?:\s+name)?\s*=\s*["']?(facts|line)["']?\s*>([\s\S]*?)(<\/(?:\w+:)?parameter>|(?=<(?:\w+:)?parameter\b)|$)/gi;
 
+/** `answer("...`: the values without their names. */
+const UNNAMED_AT = /\banswer\s*\(\s*(?=["'“‘])/i;
+/** The end of the first unnamed value: its closing quote was here, and the next value opens. */
+const NEXT_UNNAMED = new RegExp(`^\\s*,\\s*(?=${KEY}|["'“‘])`, 'i');
+/** Opens as the call, or talks about the tool by name: never something she says. */
+const TOOL_NAMED = /^\W*answer\(|\banswer\(\)/i;
+
 const NEXT_KEY = new RegExp(`^[\\s,({]*["'“”]?(facts|line)["'“”]?\\s*[=:]\\s*`, 'i');
 /** What follows a closing quote: the next argument, the end of the call, or the end of the text. */
 const AFTER_VALUE = new RegExp(`^\\s*(?:,\\s*${KEY}|,?\\s*\\}*\\s*\\)?[\\s\`;]*$|,?\\s*\\}*\\s*\\)\\s*\\n|,?\\s*\\}+\\s*\\n)`, 'i');
@@ -44,8 +54,10 @@ export function readWrittenAnswer(text: string): WrittenAnswer | null {
   const at = ARGS_AT.exec(text);
   if (at) return { line: readArgs(text.slice(at.index + at[0].length)) };
   if (HEAD_ONLY.test(text)) return { line: null };
+  const unnamed = UNNAMED_AT.exec(text);
+  if (unnamed) return { line: readUnnamed(text.slice(unnamed.index + unnamed[0].length)) };
   const params = [...text.matchAll(XML_PARAM)];
-  if (!params.length) return null;
+  if (!params.length) return TOOL_NAMED.test(text) ? { line: null } : null;
   const line = params.find((m) => m[1].toLowerCase() === 'line');
   return { line: line ? closedOrRead(line[2].trim(), line[3] !== '') : null };
 }
@@ -78,6 +90,23 @@ function readArgs(src: string): string | null {
     if (key[1].toLowerCase() === 'line') return closedOrRead(v.text.replace(FACTS_INSIDE, '').trim(), v.closed);
     rest = v.rest;
   }
+}
+
+/** The second of two values without names. Null when it is not certain where the first one, `facts`, ends. */
+function readUnnamed(src: string): string | null {
+  const close = QUOTES[src[0]];
+  const ends: string[] = [];
+  for (let i = 1; i < src.length; i++) {
+    if (src[i] === '\\') i++;
+    else if (src[i] === close) {
+      const next = NEXT_UNNAMED.exec(src.slice(i + 1));
+      if (next) ends.push(src.slice(i + 1 + next[0].length));
+    }
+  }
+  if (ends.length !== 1) return null;
+  if (NEXT_KEY.test(ends[0])) return readArgs(ends[0]);
+  const v = readValue(ends[0]);
+  return closedOrRead(v.text.trim(), v.closed);
 }
 
 function readValue(src: string): { text: string; rest: string; closed: boolean } {
