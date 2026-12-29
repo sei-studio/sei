@@ -12,6 +12,8 @@ export type BuildingId = 'portal' | 'guild' | 'campfire' | 'tower' | 'terminal' 
 export type Hit = { kind: 'building'; id: BuildingId } | { kind: 'person'; id: string } | { kind: 'ground'; x: number; y: number };
 export interface Person { id: string; name: string; figure: string; isPlayer?: boolean; at?: BuildingId; speech?: string | null }
 
+export interface BuildingRect { id: BuildingId; left: number; top: number; right: number; bottom: number }
+
 export interface IslandScene {
   /** The people who are here now. New ones appear at `at` (or on open ground); when `at` changes later they walk there,
    *  or simply stand there when the scene is paused. */
@@ -27,10 +29,12 @@ export interface IslandScene {
    *  negative is left. With a panel over the right 40%: -0.2 * width. null: back to the whole island. */
   focus(t: BuildingId | string | null, o?: { shiftX?: number }): void;
   setTime(t: 'day' | 'night'): void;
-  /** No frames at all while paused. Taps still count; turning by hand does not. */
+  /** No frames while paused, but for one when the canvas would be empty or wrong (a new size, a figure that arrives late). Taps still count; turning by hand does not. */
   setPaused(b: boolean): void;
   /** Place for a name tag or bubble: just over the roof or head; 'foot': where it stands. May lie outside the canvas. null: not here. */
   screenPos(t: BuildingId | string, spot?: 'over' | 'foot'): { x: number; y: number } | null;
+  /** The part of the canvas each building takes up now, seen from this side. */
+  buildingRects(): BuildingRect[];
   on(ev: 'hit', f: (h: Hit) => void): () => void;
   /** Right after each picture, so what hangs on screenPos moves with it. */
   on(ev: 'drawn', f: () => void): () => void;
