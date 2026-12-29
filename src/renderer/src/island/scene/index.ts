@@ -1,0 +1,41 @@
+/**
+ * The drawn island. Self-contained: give it a canvas, get a scene.
+ *
+ *   const scene = await createIslandScene(canvas, { reducedMotion });
+ *   scene.setPeople([...]); scene.on('hit', (h) => ...); ... scene.dispose();
+ *
+ * The scene fills the canvas's css size and follows it. All positions are css pixels from the canvas's top left corner.
+ */
+import { openScene } from './scene';
+
+export type BuildingId = 'portal' | 'guild' | 'campfire' | 'tower' | 'terminal' | 'workshop' | 'yourHouse' | 'house1' | 'house2' | 'house3' | 'house4';
+export type Hit = { kind: 'building'; id: BuildingId } | { kind: 'person'; id: string } | { kind: 'ground'; x: number; y: number };
+export interface Person { id: string; name: string; figure: string; isPlayer?: boolean; at?: BuildingId; speech?: string | null }
+
+export interface IslandScene {
+  /** The people who are here now. New ones appear at `at` (or on open ground); when `at` changes later they walk there. */
+  setPeople(p: Person[]): void;
+  /** 'replaced': a newer walk took over, or the person left. */
+  walk(id: string, to: BuildingId | { x: number; y: number }): Promise<'arrived' | 'replaced'>;
+  /** 45 degrees */
+  turn(step: -1 | 1): void;
+  setView(v: 'flat' | 'diagonal'): void;
+  /** Keeps a building or person in sight. shiftX: how far from the middle of the canvas it should lie, in css pixels;
+   *  negative is left. With a panel over the right 40%: -0.2 * width. null: back to the whole island. */
+  focus(t: BuildingId | string | null, o?: { shiftX?: number }): void;
+  setTime(t: 'day' | 'night'): void;
+  /** No frames at all while paused. */
+  setPaused(b: boolean): void;
+  /** Place for a name tag or bubble: just over the roof or head. May lie outside the canvas. null: not here. */
+  screenPos(t: BuildingId | string): { x: number; y: number } | null;
+  on(ev: 'hit', f: (h: Hit) => void): () => void;
+  dispose(): void;
+}
+
+/** Names that Person.figure can have. Any other name gets a plain traveller. */
+export { FIGURES } from './assets';
+
+/** Rejects when WebGL 2 is missing or the picture data cannot be read. */
+export async function createIslandScene(canvas: HTMLCanvasElement, o: { reducedMotion?: boolean } = {}): Promise<IslandScene> {
+  return (await openScene(canvas, o)).scene;
+}

@@ -1,0 +1,127 @@
+import { describe, expect, it } from 'vitest';
+import { Crowd, frameOf, GAP, type WalkResult } from './crowd';
+import { BUILDING_IDS, SEATS } from './layout';
+import { WalkMap } from './walkmap';
+import type { BuildingId, Person } from './index';
+
+const map = new WalkMap();
+const person = (id: string, at?: BuildingId): Person => ({ id, name: id, figure: 'kai', at });
+const run = (c: Crowd, s: number): void => { for (let i = 0; i < s * 30; i++) c.tick(1 / 30); };
+/** What a walk came to, readable without waiting. */
+const watch = (p: Promise<WalkResult>): { r: WalkResult | null } => { const o = { r: null as WalkResult | null }; void p.then((r) => { o.r = r; }); return o; };
+const settle = async (): Promise<void> => { for (let i = 0; i < 4; i++) await Promise.resolve(); };
+const apart = (c: Crowd): number => { const w = [...c.all.values()]; let d = 9; w.forEach((a, i) => w.slice(i + 1).forEach((b) => { d = Math.min(d, Math.hypot(a.x - b.x, a.y - b.y)); })); return d; };
+
+describe('people on the island', () => {
+  it('walks to a building and arrives once', async () => {
+    const c = new Crowd(map);
+    c.set([person('me', 'yourHouse')]);
+    const w = watch(c.walk('me', 'portal'));
+    run(c, 1); await settle();
+    expect(w.r).toBeNull();
+    expect(c.moving).toBe(true);
+    run(c, 20); await settle();
+    expect(w.r).toBe('arrived');
+    expect(c.moving).toBe(false);
+  });
+
+  it('a new walk replaces the old one from where the figure is', async () => {
+    const c = new Crowd(map);
+    c.set([person('me', 'yourHouse')]);
+    const a = watch(c.walk('me', 'portal'));
+    run(c, 1);
+    const me = c.all.get('me')!, was = [me.x, me.y], b = watch(c.walk('me', 'guild'));
+    expect([me.x, me.y]).toEqual(was);
+    await settle();
+    expect(a.r).toBe('replaced');
+    run(c, 25); await settle();
+    expect(b.r).toBe('arrived');
+    expect(me.goal.building).toBe('guild');
+  });
+
+  it('never leaves walkable ground between any two buildings, except for the step onto a stump', () => {
+    const c = new Crowd(map);
+    c.set([person('me', 'yourHouse')]);
+    const me = c.all.get('me')!;
+    for (const a of BUILDING_IDS) for (const b of BUILDING_IDS) if (a !== b) for (const to of [a, b]) {
+      void c.walk('me', to);
+      for (let i = 0; i < 1200 && c.moving; i++) { c.tick(1 / 30); if (!me.hop && me.pose !== 'sit') expect(map.isFree(me.x, me.y), `${a} to ${b} at ${me.x},${me.y}`).toBe(true); }
+      expect(c.moving).toBe(false);
+      expect(me.goal.building).toBe(to);
+    }
+  }, 60000);
+
+  it('nobody rests on somebody else, however many come to one place', () => {
+    for (const to of BUILDING_IDS) {
+      const c = new Crowd(map), ids = Array.from({ length: 12 }, (_, i) => `p${i}`);
+      c.set(ids.map((i) => person(i)));
+      expect(apart(c)).toBeGreaterThan(0.5);
+      for (const i of ids) void c.walk(i, to);
+      run(c, 40);
+      expect(c.moving).toBe(false);
+      expect(apart(c), to).toBeGreaterThanOrEqual(0.49);
+    }
+    const c = new Crowd(map);
+    c.set(['a', 'b', 'c'].map((i) => person(i)));
+    for (const i of ['a', 'b', 'c']) void c.walk(i, { x: 7.2, y: 8.2 });
+    run(c, 20);
+    expect(apart(c)).toBeGreaterThanOrEqual(GAP - 1e-6);
+  });
+
+  it('sits down at the fire while there is room and stands up to leave', async () => {
+    const c = new Crowd(map), ids = Array.from({ length: SEATS.length + 2 }, (_, i) => `p${i}`);
+    c.set(ids.map((i) => person(i, 'campfire')));
+    const sitting = [...c.all.values()].filter((w) => w.pose === 'sit');
+    expect(sitting).toHaveLength(SEATS.length);
+    expect(frameOf(sitting[0], 0, false)).toBe(9);
+    const id = sitting[0].person.id, again = watch(c.walk(id, 'campfire')); await settle();
+    expect(again.r).toBe('arrived');
+    const w = watch(c.walk(id, 'tower'));
+    run(c, 20); await settle();
+    expect(w.r).toBe('arrived');
+    expect(map.isFree(sitting[0].x, sitting[0].y)).toBe(true);
+    const back = watch(c.walk(id, 'campfire'));
+    run(c, 20); await settle();
+    expect(back.r).toBe('arrived');
+    expect(sitting[0].pose).toBe('sit');
+  });
+
+  it('changes its mind in the middle of sitting down or standing up', async () => {
+    const c = new Crowd(map);
+    c.set([person('a', 'campfire')]);
+    const a = c.all.get('a')!;
+    void c.walk('a', 'guild'); c.tick(0.1);
+    expect(a.hop).not.toBeNull();
+    const back = watch(c.walk('a', 'campfire'));
+    run(c, 5); await settle();
+    expect(back.r).toBe('arrived');
+    expect(a.pose).toBe('sit');
+    void c.walk('a', 'tower'); run(c, 20); void c.walk('a', 'campfire');
+    for (let i = 0; i < 900 && !a.hop; i++) c.tick(1 / 30);
+    const off = watch(c.walk('a', 'workshop'));
+    run(c, 25); await settle();
+    expect(off.r).toBe('arrived');
+    expect(a.goal.building).toBe('workshop');
+  });
+
+  it('walks when `at` changes, and only then', () => {
+    const c = new Crowd(map);
+    c.set([person('a', 'guild')]);
+    c.set([{ ...person('a', 'guild'), speech: 'hi' }]);
+    expect(c.moving).toBe(false);
+    c.set([person('a', 'tower')]);
+    expect(c.moving).toBe(true);
+    run(c, 25);
+    expect(c.all.get('a')!.goal.building).toBe('tower');
+  });
+
+  it('settles every promise: people who leave, unknown people, impossible places', async () => {
+    const c = new Crowd(map);
+    c.set([person('a')]);
+    const a = watch(c.walk('a', 'portal')), b = watch(c.walk('nobody', 'portal')), d = watch(c.walk('a', { x: NaN, y: 1 }));
+    c.set([]);
+    await settle();
+    expect([a.r, b.r, d.r]).toEqual(['replaced', 'replaced', 'replaced']);
+    expect(c.all.size).toBe(0);
+  });
+});
