@@ -4,7 +4,7 @@
  *
  *   VITE_SEI_ISLAND=1 npm run build
  *   xvfb-run -a -s '-screen 0 1700x1000x24' node scripts/island-shots.mjs \
- *     [--out island-shots] [--only classic,island,fallback] [--size 1440x900] [--repo <other checkout>]
+ *     [--out island-shots] [--saved island] [--only classic,island,fallback] [--size 1440x900] [--repo <other checkout>]
  *
  * Launches the built Electron app on a synthetic profile (startup-bench's
  * makeFixture) with a local stand-in for Ollama, so the quick chat goes
@@ -78,14 +78,15 @@ function makeProfile(configHome, patch, chars = 3) {
   for (const f of fs.readdirSync(path.join(profile, 'portraits'))) fs.rmSync(path.join(profile, 'portraits', f));
   for (const id of fs.readdirSync(path.join(profile, 'memory'))) {
     const rows = [
-      { role: 'user', text: 'hey, what are you up to?', ts: Date.now() - 7200_000 },
-      { role: 'companion', text: 'Counting boats. Three so far, one of them might be a log.', ts: Date.now() - 7190_000 },
+      { id: 'seed-1', role: 'user', text: 'hey, what are you up to?', ts: Date.now() - 7200_000 },
+      { id: 'seed-2', role: 'companion', text: 'Counting boats. Three so far, one of them might be a log.', ts: Date.now() - 7190_000 },
     ];
     fs.writeFileSync(path.join(profile, 'memory', id, 'chat.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
   }
   return file;
 }
 
+let running = null;
 async function launch(patch, extraArgs = [], chars) {
   const configHome = fs.mkdtempSync(path.join(tmpdir(), 'sei-island-'));
   const configFile = makeProfile(configHome, patch, chars);
@@ -103,13 +104,23 @@ async function launch(patch, extraArgs = [], chars) {
     if (!page) await new Promise((r) => setTimeout(r, 200));
   }
   if (!page) throw new Error('no app window');
+  if (process.env.ISLAND_LOG) page.on('console', (m) => console.log(`  [${m.type()}] ${m.text().slice(0, 300)}`));
   page.on('pageerror', (e) => check('no page error', false, String(e).slice(0, 200)));
   await app.evaluate(({ BrowserWindow }, [w, h]) => {
     for (const win of BrowserWindow.getAllWindows()) if (win.webContents.getURL().includes('renderer/index.html')) win.setContentSize(w, h);
   }, [W, H]);
-  await page.waitForSelector('main', { timeout: 60_000 });
+  try {
+    // A signed-out profile that is set up starts at the sign-in card; its
+    // own-key line goes straight home.
+    await page.getByRole('button', { name: /use my own API key/i }).click({ timeout: 60_000 });
+    await page.waitForSelector('main', { timeout: 60_000 });
+  } catch (err) {
+    await page.screenshot({ path: path.join(OUT, 'did-not-start.png') }).catch(() => {});
+    try { process.kill(app.process().pid, 'SIGKILL'); } catch { /* gone */ }
+    throw err;
+  }
   await page.waitForTimeout(2500);
-  return {
+  return (running = {
     app,
     page,
     configFile,
@@ -117,8 +128,9 @@ async function launch(patch, extraArgs = [], chars) {
       await Promise.race([app.close(), new Promise((r) => setTimeout(r, 8000))]).catch(() => {});
       try { process.kill(app.process().pid, 'SIGKILL'); } catch { /* gone */ }
       fs.rmSync(configHome, { recursive: true, force: true });
+      running = null;
     },
-  };
+  });
 }
 
 const shot = async (page, name) => {
@@ -147,16 +159,23 @@ async function clickTown(page, name) {
 }
 
 async function classic() {
-  const a = await launch({});
+  // --saved island: a build without the flag has to ignore the saved choice.
+  const saved = arg('saved', '');
+  const a = await launch(saved ? { home_view: saved } : {});
   check('classic: no island on screen', (await count(a.page, '[data-island-paused]')) === 0);
   check('classic: no island code fetched', (await islandCode(a.page)) === 0);
+  check('classic: rail and party shown', (await count(a.page, 'nav[aria-label="Primary"]')) === 1);
+  await a.page.waitForTimeout(6000);
   await shot(a.page, 'classic-home');
+  await a.page.getByRole('button', { name: 'Settings' }).first().click();
+  await a.page.waitForTimeout(1500);
+  console.log(`     home view offered in Settings: ${(await count(a.page, '[data-home-view-group]')) === 1}`);
   await a.close();
 }
 
 async function island(model) {
-  const local = { provider: 'ollama', provider_config: { model: 'stand-in', base_url: `http://127.0.0.1:${model.port}` } };
-  const a = await launch({ home_view: 'island', ...local });
+  const local = { provider: 'ollama', provider_config: { ollama: { model: 'stand-in', base_url: `http://127.0.0.1:${model.port}` } } };
+  const a = await launch({ home_view: 'island', ...local }, ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']);
   const { app, page } = a;
   await page.waitForSelector('[data-island-paused] canvas');
   check('island: on, drawing', (await paused(page)) === 'false');
@@ -229,6 +248,16 @@ async function island(model) {
     check('Escape closes the dialog, not the panel', (await count(page, '[aria-modal="true"]')) === 0 && (await panelKind(page)) === 'chat');
   } else check('games dialog opened over the chat panel', false);
 
+  // One place back: chat, her page, Back to the chat, Back to the town.
+  await page.locator(PANEL).getByRole('button', { name: 'Profile' }).last().click();
+  await page.waitForTimeout(600);
+  check('chat to her page', (await panelKind(page)) === 'character');
+  await shot(page, 'panel-character');
+  await page.locator('[data-island-back]').click();
+  await page.waitForTimeout(400);
+  check('Back returns to the chat', (await panelKind(page)) === 'chat');
+  check('no second Back', (await count(page, '[data-island-back]')) === 0);
+
   // Account switch: what main sends, through the real handlers.
   const send = (channel, payload) =>
     app.evaluate(({ BrowserWindow }, [c, p]) => {
@@ -296,6 +325,8 @@ try {
 } catch (err) {
   failed += 1;
   console.error(err);
+  await running?.page.screenshot({ path: path.join(OUT, 'stopped-here.png') }).catch(() => {});
+  await running?.close();
 } finally {
   model.server.close();
 }

@@ -194,6 +194,7 @@ The detailed notes for each area live in `docs/agents/`. This file stays short s
 | [`docs/agents/instrumenting-surfaces.md`](docs/agents/instrumenting-surfaces.md) | REQUIRED before adding or changing a game or timed surface: analytics events and limits |
 | [`docs/agents/continuity-surfaces.md`](docs/agents/continuity-surfaces.md) | REQUIRED for a game or timed surface: continuity and resume |
 | [`docs/agents/in-app-fullscreen.md`](docs/agents/in-app-fullscreen.md) | In-app fullscreen for game surfaces |
+| [`docs/agents/island-home.md`](docs/agents/island-home.md) | Island home (flagged): screens as panels over a town, the scene interface, fallback |
 | [`docs/agents/party-slots.md`](docs/agents/party-slots.md) | Party cap (4 slots), the Free a slot hint on every party-full surface, its analytics |
 | [`docs/agents/playtime.md`](docs/agents/playtime.md) | Playtime page: Sei / ChatGPT / My keys tabs, switching, usage ledger and spend alert, Sei voices on the ChatGPT plan, analytics |
 | [`docs/agents/persona-moderation.md`](docs/agents/persona-moderation.md) | Persona moderation for Sei cloud: the gate every cloud surface calls, the flagged popup, verdict store, analytics |
