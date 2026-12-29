@@ -4,33 +4,26 @@
  *
  *   VITE_SEI_ISLAND=1 npm run build
  *   xvfb-run -a -s '-screen 0 1700x1000x24' node scripts/island-shots.mjs \
- *     [--out island-shots] [--saved island] [--only classic,island,fallback] [--size 1440x900] [--repo <other checkout>]
+ *     [--out island-shots] [--saved island] [--only classic,buildings,ways,sides,chat,life,memory,crowd,fallback] [--size 1440x900] [--repo <other checkout>]
  *
- * Launches the built Electron app on a synthetic profile (startup-bench's
- * makeFixture) with a local stand-in for Ollama, so the quick chat goes
- * through the real chat path with no key and no network. Analytics are off.
- * Clicks land on the stand-in scene's known positions; with the real scene
- * in, `spot()` below has to follow it.
+ * Launches the built Electron app on a synthetic profile with a local stand-in
+ * for Ollama (island-app.mjs), so the quick chat goes through the real chat
+ * path with no key and no network. A real mouse clicks on what is drawn: the
+ * places are read from the picture. Every part starts its own app.
  */
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import http from 'node:http';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { _electron as electron } from 'playwright';
+import {
+  buildingSpots, frames, groundSpot, HERE, launch, localModel, LYRA, MARV, personAt, personSpot, REPLY, running, side, SOFT_GL, startModel, SUI, townReady,
+} from './island-app.mjs';
 
-const HERE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const arg = (name, dflt) => {
   const i = process.argv.indexOf(`--${name}`);
   return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : dflt;
 };
-const REPO = path.resolve(arg('repo', HERE));
 const OUT = path.resolve(arg('out', 'island-shots'));
-const ONLY = arg('only', 'classic,island,fallback').split(',');
-const [W, H] = arg('size', '1440x900').split('x').map(Number);
-const PROFILE = 'Sei Island';
-const REPLY = 'I was just watching the clouds go by. Want to build something?';
+const ONLY = arg('only', 'classic,buildings,ways,sides,chat,life,memory,crowd,fallback').split(',');
+const SIZE = arg('size', '1440x900').split('x').map(Number);
 
 fs.mkdirSync(OUT, { recursive: true });
 let failed = 0;
@@ -38,100 +31,9 @@ function check(name, ok, detail = '') {
   if (!ok) failed += 1;
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ` (${detail})` : ''}`);
 }
-
-/** Answers /api/chat like Ollama, after a moment, and counts the turns. */
-function startModel() {
-  const seen = { chats: 0, lastUser: '' };
-  const server = http.createServer((req, res) => {
-    let body = '';
-    req.on('data', (d) => (body += d));
-    req.on('end', () => {
-      const send = (o) => {
-        res.setHeader('content-type', 'application/json');
-        res.end(JSON.stringify(o));
-      };
-      if (req.url === '/api/chat') {
-        const p = JSON.parse(body);
-        seen.chats += 1;
-        seen.lastUser = JSON.stringify(p.messages?.filter((m) => m.role === 'user').at(-1)?.content ?? '');
-        setTimeout(() => send({ message: { role: 'assistant', content: REPLY }, done: true, done_reason: 'stop' }), 1500);
-      } else if (req.url === '/api/tags') send({ models: [{ name: 'stand-in' }] });
-      else if (req.url === '/api/ps') send({ models: [] });
-      else send({ capabilities: ['completion', 'tools', 'vision'] });
-    });
-  });
-  return new Promise((r) => server.listen(0, '127.0.0.1', () => r({ server, seen, port: server.address().port })));
-}
-
-function makeProfile(configHome, patch, chars = 3) {
-  const root = path.join(configHome, PROFILE);
-  execFileSync(path.join(HERE, 'node_modules/.bin/tsx'), [path.join(HERE, 'scripts/startup-bench/makeFixture.ts'), root, 'current', String(chars)], { stdio: 'ignore' });
-  const profile = path.join(root, 'profiles/local');
-  const file = path.join(profile, 'config.json');
-  const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
-  const added = Object.fromEntries(['e4511df2-fd20-470b-9131-f8f9968e1c01', '25770cd6-a50b-409d-a7e2-6cc2026dd673'].map((id) => [id, true]));
-  fs.writeFileSync(
-    file,
-    JSON.stringify({ ...cfg, added_world_ids: [...cfg.added_world_ids, ...Object.keys(added)], realistic_typing: false, ...patch }),
-  );
-  // Real pictures and a short history instead of the bench's filler bytes.
-  for (const f of fs.readdirSync(path.join(profile, 'portraits'))) fs.rmSync(path.join(profile, 'portraits', f));
-  for (const id of fs.readdirSync(path.join(profile, 'memory'))) {
-    const rows = [
-      { id: 'seed-1', role: 'user', text: 'hey, what are you up to?', ts: Date.now() - 7200_000 },
-      { id: 'seed-2', role: 'companion', text: 'Counting boats. Three so far, one of them might be a log.', ts: Date.now() - 7190_000 },
-    ];
-    fs.writeFileSync(path.join(profile, 'memory', id, 'chat.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
-  }
-  return file;
-}
-
-let running = null;
-async function launch(patch, extraArgs = [], chars) {
-  const configHome = fs.mkdtempSync(path.join(tmpdir(), 'sei-island-'));
-  const configFile = makeProfile(configHome, patch, chars);
-  const app = await electron.launch({
-    executablePath: path.join(HERE, 'node_modules/electron/dist/electron'),
-    args: ['--no-sandbox', ...extraArgs, REPO],
-    env: { ...process.env, POSTHOG_KEY: '', POSTHOG_HOST: '', XDG_CONFIG_HOME: configHome, SEI_DEV_USERDATA: PROFILE },
-    timeout: 60_000,
-  });
-  let page = null;
-  for (let i = 0; i < 200 && !page; i++) {
-    for (const w of app.windows()) {
-      if (/renderer\/index\.html$/.test(w.url().split('?')[0])) page = w;
-    }
-    if (!page) await new Promise((r) => setTimeout(r, 200));
-  }
-  if (!page) throw new Error('no app window');
-  if (process.env.ISLAND_LOG) page.on('console', (m) => console.log(`  [${m.type()}] ${m.text().slice(0, 300)}`));
-  page.on('pageerror', (e) => check('no page error', false, String(e).slice(0, 200)));
-  await app.evaluate(({ BrowserWindow }, [w, h]) => {
-    for (const win of BrowserWindow.getAllWindows()) if (win.webContents.getURL().includes('renderer/index.html')) win.setContentSize(w, h);
-  }, [W, H]);
-  try {
-    // A signed-out profile that is set up starts at the sign-in card; its
-    // own-key line goes straight home.
-    await page.getByRole('button', { name: /use my own API key/i }).click({ timeout: 60_000 });
-    await page.waitForSelector('main', { timeout: 60_000 });
-  } catch (err) {
-    await page.screenshot({ path: path.join(OUT, 'did-not-start.png') }).catch(() => {});
-    try { process.kill(app.process().pid, 'SIGKILL'); } catch { /* gone */ }
-    throw err;
-  }
-  await page.waitForTimeout(2500);
-  return (running = {
-    app,
-    page,
-    configFile,
-    async close() {
-      await Promise.race([app.close(), new Promise((r) => setTimeout(r, 8000))]).catch(() => {});
-      try { process.kill(app.process().pid, 'SIGKILL'); } catch { /* gone */ }
-      fs.rmSync(configHome, { recursive: true, force: true });
-      running = null;
-    },
-  });
-}
+const start = (o) =>
+  launch({ size: SIZE, hour: 12, repo: path.resolve(arg('repo', HERE)), onPageError: (e) => check('no page error', false, e), ...o });
+const startIsland = (o = {}) => start({ ...o, args: SOFT_GL, config: { home_view: 'island', ...localModel(model), ...o.config } });
 
 const shot = async (page, name) => {
   await page.waitForTimeout(500);
@@ -144,85 +46,229 @@ const PANEL = '[data-island-panel]';
 const panelKind = async (page) => ((await count(page, PANEL)) ? page.locator(PANEL).getAttribute('data-island-panel') : null);
 const paused = (page) => page.locator('[data-island-paused]').getAttribute('data-island-paused');
 
-/** Where the stand-in scene draws a place (island/fakeScene/index.ts), unturned and unfocused. */
-const SPOTS = {
-  portal: [0, -34, 15], guild: [-24, -22, 12], campfire: [0, 4, 6], tower: [30, -20, 19], terminal: [-36, 4, 11],
-  workshop: [36, 6, 9], yourHouse: [0, 30, 11], house1: [-26, 24, 10], house2: [-14, -8, 10], house3: [26, 24, 10],
-  house4: [16, -8, 10], ground: [12, 14, 0],
-};
-async function clickTown(page, name) {
-  const box = await page.locator('[data-island-paused] canvas').boundingBox();
-  const s = Math.min(box.width / 130, box.height / 88);
-  const [x, y, h] = SPOTS[name];
-  await page.mouse.click(box.x + box.width / 2 + x * s, box.y + box.height / 2 + 12 + y * s * 0.72 - h * 0.75 * s);
+async function clickBuilding(page, name) {
+  await townReady(page);
+  const at = (await buildingSpots(page))[name];
+  if (!at) throw new Error(`${name} is not in sight`);
+  await page.mouse.click(...at);
   await page.waitForTimeout(500);
 }
 
 async function classic() {
   // --saved island: a build without the flag has to ignore the saved choice.
   const saved = arg('saved', '');
-  const a = await launch(saved ? { home_view: saved } : {});
-  check('classic: no island on screen', (await count(a.page, '[data-island-paused]')) === 0);
-  check('classic: no island code fetched', (await islandCode(a.page)) === 0);
-  check('classic: rail and party shown', (await count(a.page, 'nav[aria-label="Primary"]')) === 1);
-  await a.page.waitForTimeout(6000);
-  await shot(a.page, 'classic-home');
-  await a.page.getByRole('button', { name: 'Settings' }).first().click();
-  await a.page.waitForTimeout(1500);
-  console.log(`     home view offered in Settings: ${(await count(a.page, '[data-home-view-group]')) === 1}`);
-  await a.close();
+  const { page, close } = await start({ config: saved ? { home_view: saved } : {} });
+  check('classic: no island on screen', (await count(page, '[data-island-paused]')) === 0);
+  check('classic: no island code fetched', (await islandCode(page)) === 0);
+  check('classic: rail and party shown', (await count(page, 'nav[aria-label="Primary"]')) === 1);
+  await page.waitForTimeout(6000);
+  await shot(page, 'classic-home');
+  await page.getByRole('button', { name: 'Settings' }).first().click();
+  await page.waitForTimeout(1500);
+  console.log(`     home view offered in Settings: ${(await count(page, '[data-home-view-group]')) === 1}`);
+  await close();
 }
 
-async function island(model) {
-  const local = { provider: 'ollama', provider_config: { ollama: { model: 'stand-in', base_url: `http://127.0.0.1:${model.port}` } } };
-  const a = await launch({ home_view: 'island', ...local }, ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']);
-  const { app, page } = a;
-  await page.waitForSelector('[data-island-paused] canvas');
+const PLAN = `# Memory\n\n- [${new Date(Date.now() - 3 * 3600_000).toISOString()}] Plan for next time in Minecraft: finish the roof of the lake house\n`;
+
+/** Every building, from the side the island starts on. */
+async function buildings() {
+  const { page, close } = await startIsland();
+  await townReady(page);
   check('island: on, drawing', (await paused(page)) === 'false');
   await shot(page, 'island-home');
 
-  // Each building opens the right thing; Escape and Close bring the town back.
   for (const [spot, kind] of [['house1', 'character'], ['terminal', 'awaken'], ['yourHouse', 'settings']]) {
-    await clickTown(page, spot);
+    await clickBuilding(page, spot);
     check(`${spot} opens ${kind}`, (await panelKind(page)) === kind, String(await panelKind(page)));
     check(`${kind}: town paused behind it`, (await paused(page)) === 'true');
-    if (kind !== 'character') await shot(page, `panel-${kind}`);
+    await shot(page, `panel-${kind}`);
+    if (kind === 'character') check('house 1 is Sui’s', (await page.locator(PANEL).innerText()).includes('Sui'));
     if (kind === 'awaken') await page.locator('[data-island-close]').click();
     else await page.keyboard.press('Escape');
     await page.waitForTimeout(300);
     check(`${kind}: closed`, (await panelKind(page)) === null && (await paused(page)) === 'false');
   }
-  for (const [spot, action] of [['portal', 'play'], ['campfire', 'call'], ['tower', 'share']]) {
-    await clickTown(page, spot);
-    check(`${spot} asks who`, (await count(page, `[data-island-who="${action}"]`)) === 1);
-    if (action === 'play') await shot(page, 'who-play');
+  for (const [spot, sel] of [
+    ['portal', '[data-island-who="play"]'], ['campfire', '[data-island-who="call"]'], ['tower', '[data-island-who="share"]'],
+    ['guild', '[data-island-box="guild"]'], ['workshop', '[data-island-box="workshop"]'], ['house4', '[data-island-box="empty-house"]'],
+  ]) {
+    const before = await personAt(page, 'player');
+    await clickBuilding(page, spot);
+    check(`${spot} opens its box`, (await count(page, sel)) === 1);
+    const now = await personAt(page, 'player');
+    check(`${spot}: nobody had to walk`, before.x === now.x && before.y === now.y);
+    await shot(page, `box-${spot}`);
     await page.keyboard.press('Escape');
     await page.waitForTimeout(200);
-    check(`${spot}: Escape closes the picker`, (await count(page, '[data-island-who]')) === 0);
+    check(`${spot}: Escape closes it`, (await count(page, sel)) === 0);
   }
-  await clickTown(page, 'ground');
-  await page.waitForTimeout(1500);
-  check('ground: no panel, no box', (await panelKind(page)) === null);
+
+  // The portal, all the way to the games.
+  await clickBuilding(page, 'portal');
+  await page.locator('[data-island-who="play"]').getByText('Sui').click();
+  await page.waitForTimeout(800);
+  check('portal, Sui: the games are open', (await count(page, '[aria-labelledby="games-picker-title"]')) === 1);
+  await shot(page, 'games');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+
+  await close();
+}
+
+/** Walking, and the Menu's other ways in. */
+async function ways() {
+  const { page, close } = await startIsland();
+  // Anywhere else than a building: walk there.
+  await townReady(page);
+  const a = await personAt(page, 'player');
+  await page.mouse.click(...(await groundSpot(page, 5.7, 7.2)));
+  await page.waitForTimeout(1200);
+  await shot(page, 'walking');
+  await page.waitForFunction(() => !document.querySelector('[data-island-paused]').islandScene.crowd.moving, null, { timeout: 60_000 });
+  const b = await personAt(page, 'player');
+  check('ground: the player walked there', Math.hypot(b.x - 5.7, b.y - 7.2) < 0.7 && Math.hypot(a.x - b.x, a.y - b.y) > 1, `${b.x.toFixed(1)},${b.y.toFixed(1)}`);
+  check('ground: no panel, no box', (await panelKind(page)) === null && (await count(page, '[data-island-box],[data-island-who]')) === 0);
   await shot(page, 'walked');
 
-  // Menu.
-  await page.getByRole('button', { name: 'Menu' }).click();
+  // The same places from the Menu, for the sides that hide a building.
+  const menu = async (item) => {
+    await page.getByRole('button', { name: 'Menu' }).click();
+    if (item) await page.getByRole('menuitem', { name: item }).click();
+    await page.waitForTimeout(400);
+  };
+  await menu();
   await shot(page, 'menu');
   await page.keyboard.press('Escape');
+  await menu('Share your screen');
+  check('Menu, Share your screen: asks who', (await count(page, '[data-island-who="share"]')) === 1);
+  await page.keyboard.press('Escape');
+  await menu('Guild');
+  check('Menu, Guild: opens the guild', (await count(page, '[data-island-box="guild"]')) === 1);
+  await page.keyboard.press('Escape');
+  await menu('Awaken a companion');
+  check('Menu, Awaken: opens the same screen as the terminal', (await panelKind(page)) === 'awaken');
+  await page.locator('[data-island-close]').click();
+  await page.waitForTimeout(300);
+  await page.getByRole('button', { name: 'Playtime' }).click();
+  await page.waitForTimeout(800);
+  check('star: opens Playtime', (await panelKind(page)) === 'credits');
+  await shot(page, 'panel-credits');
+  await page.keyboard.press('Escape');
 
-  // Quick chat: a click on her figure, send, the reply over her head.
-  await page.locator('[aria-label="Party"] button').first().click();
+  await close();
+}
+
+/** The island from all eight sides: what is in sight, and a click on each of it. */
+async function sides() {
+  const { page, close } = await startIsland();
+  await townReady(page);
+  await page.evaluate(() => {
+    window.__hits = [];
+    document.querySelector('[data-island-paused]').islandScene.on('hit', (h) => window.__hits.push(h.id ?? h.kind));
+  });
+  const all = ['portal', 'guild', 'campfire', 'tower', 'terminal', 'workshop', 'yourHouse', 'house1', 'house2', 'house3', 'house4', 'house5'];
+  for (let v = 0; v < 8; v++) {
+    await townReady(page);
+    const spots = await buildingSpots(page);
+    const now = await side(page);
+    console.log(`     side ${now}: hidden ${all.filter((b) => !spots[b]).join(', ') || 'none'}`);
+    await shot(page, `side-${now}`);
+    if ([2, 3, 6].includes(v)) {
+      const wrong = [];
+      for (const b of Object.keys(spots)) {
+        const at = (await buildingSpots(page))[b];
+        await page.evaluate(() => { window.__hits.length = 0; });
+        await page.mouse.click(...at);
+        await page.waitForTimeout(400);
+        const [hit] = await page.evaluate(() => window.__hits);
+        const opened = (await panelKind(page)) ?? ((await count(page, '[data-island-box],[data-island-who],[data-island-quick-chat]')) ? 'box' : null);
+        if (hit !== b || !opened) wrong.push(`${b}: hit ${hit}, opened ${opened}`);
+        for (let k = 0; k < 3 && ((await panelKind(page)) || (await count(page, '[data-island-box],[data-island-who],[data-island-quick-chat]'))); k++) {
+          await page.keyboard.press('Escape');
+          await page.waitForTimeout(250);
+        }
+        await townReady(page);
+      }
+      check(`side ${now}: each of ${Object.keys(spots).length} buildings in sight opens at once`, wrong.length === 0, wrong.join('; '));
+    }
+    if (v < 7) await page.getByRole('button', { name: 'Turn the town right' }).click();
+  }
+  await close();
+}
+
+/** Quick chat on a turned island, the chat beside the town, Back, Escape, account switch, classic and back. */
+async function chat() {
+  const a = await startIsland({ memory: { [SUI]: PLAN } });
+  const { page, configFile, close, push } = a;
+  await townReady(page);
+
+  // A real plan in the guild.
+  await clickBuilding(page, 'guild');
+  check('guild: shows the saved plan', (await page.locator('[data-island-box="guild"]').innerText()).includes('roof of the lake house'));
+  await shot(page, 'box-guild-plan');
+  await page.keyboard.press('Escape');
+
+  // Turned twice, then once by the view button.
+  const from = await side(page);
+  for (let i = 0; i < 2; i++) {
+    await page.getByRole('button', { name: 'Turn the town left' }).click();
+    await townReady(page);
+  }
+  check('turned twice', (await side(page)) === (from + 2) % 8, `side ${from} to ${await side(page)}`);
+  await page.getByRole('button', { name: 'Flat or diagonal view' }).click();
+  await townReady(page);
+  const flat = await side(page);
+  check('view button: a flat side', flat % 2 === 1, `side ${flat}`);
+  await page.getByRole('button', { name: 'Flat or diagonal view' }).click();
+  await townReady(page);
+  check('view button: and back', (await side(page)) === (from + 2) % 8);
+  await shot(page, 'turned');
+
+  await page.mouse.click(...(await personSpot(page, SUI)));
   await page.waitForSelector('[data-island-quick-chat]');
+  await townReady(page);
   await shot(page, 'quick-chat');
   await page.locator('[data-island-quick-chat] input').fill('hello from the town');
-  const before = model.seen.chats;
+  const before = model.chats;
   await page.keyboard.press('Enter');
   await page.waitForTimeout(600);
   await shot(page, 'quick-chat-typing');
   await page.getByText(REPLY).first().waitFor({ timeout: 20_000 }).catch(() => {});
   check('quick chat: reply shown', (await page.locator('[data-island-quick-chat]').innerText()).includes(REPLY));
-  check('quick chat: went through the chat path', model.seen.chats > before && model.seen.lastUser.includes('hello from the town'));
+  check('quick chat: went through the chat path', model.chats > before && model.lastUser.includes('hello from the town'));
+  await page.waitForTimeout(800);
   await shot(page, 'quick-chat-reply');
+
+  // The bubble and the field stay with her: on her way, and while the island turns under her.
+  const gap = () =>
+    page.evaluate((id) => {
+      const host = document.querySelector('[data-island-paused]');
+      const r = host.getBoundingClientRect();
+      const head = host.islandScene.screenPos(id, 'over');
+      const say = document.querySelector('[data-island-quick-chat] [aria-live]').getBoundingClientRect();
+      const box = document.querySelector('[data-island-quick-chat] input').parentElement.parentElement.getBoundingClientRect();
+      const foot = host.islandScene.screenPos(id, 'foot');
+      const x = r.x + head.x;
+      return {
+        x, off: Math.round(r.y + head.y - 16 - say.bottom), covers: x > box.left && x < box.right && r.y + foot.y > box.top + 2 && r.y + head.y < box.bottom,
+        tail: x >= say.left && x <= say.right, inside: say.top >= r.top && box.bottom <= r.bottom && box.left >= r.left && box.right <= r.right,
+      };
+    }, SUI);
+  const follow = async (name, ms) => {
+    const seen = [];
+    for (const t0 = Date.now(); Date.now() - t0 < ms; ) seen.push(await gap());
+    const bad = seen.filter((g) => Math.abs(g.off) > 6 || g.covers || !g.tail || !g.inside);
+    check(`${name}: bubble at her head, field off her`, bad.length === 0, bad.length ? JSON.stringify(bad[0]) : `${seen.length} looks`);
+  };
+  await page.evaluate((id) => void document.querySelector('[data-island-paused]').islandScene.walk(id, 'portal'), SUI);
+  await follow('walking', 3500);
+  await shot(page, 'quick-chat-walking');
+  await follow('walking on', 3000);
+  await page.evaluate(() => document.querySelector('[data-island-paused]').islandScene.turn(1));
+  await follow('turning', 2500);
+  await shot(page, 'quick-chat-turning');
+  await townReady(page);
 
   // The full chat has the same lines; at this width it stands beside the town.
   await page.locator('[data-island-quick-chat]').getByRole('button', { name: 'Chat' }).click();
@@ -230,6 +276,18 @@ async function island(model) {
   check('chat panel: quick-chat lines are in the transcript', (await page.locator(PANEL).innerText()).includes('hello from the town'));
   const layout = await page.locator(PANEL).getAttribute('data-layout');
   check('chat panel: town drawing only beside it', (await paused(page)) === String(layout !== 'side'), layout);
+  await page.waitForTimeout(1500);
+  if (layout === 'side') {
+    const left = (await page.locator(PANEL).boundingBox()).x;
+    // Drawn without a graphics card, the way there takes a while.
+    let x = 0;
+    for (let i = 0; i < 40; i++) {
+      [x] = await personSpot(page, SUI);
+      if (Math.abs(x - left / 2) < 6) break;
+      await page.waitForTimeout(250);
+    }
+    check('chat panel: she stands in the middle of what is left of the town', Math.abs(x - left / 2) < 6, `${Math.round(x)} of ${Math.round(left)}`);
+  }
   await shot(page, 'panel-chat');
 
   // Escape: a dialog first, typed text second, then the panel.
@@ -238,10 +296,9 @@ async function island(model) {
   await page.waitForTimeout(200);
   check('Escape with typed text keeps the chat', (await panelKind(page)) === 'chat');
   await page.locator('[data-chat-composer] textarea').fill('');
-  await page.getByRole('button', { name: /games|play/i }).first().click().catch(() => {});
+  await page.locator(PANEL).getByRole('button', { name: /games|play/i }).first().click().catch(() => {});
   await page.waitForTimeout(400);
-  const modal = await count(page, '[aria-modal="true"]');
-  if (modal) {
+  if (await count(page, '[aria-modal="true"]')) {
     await shot(page, 'dialog-over-panel');
     await page.keyboard.press('Escape');
     await page.waitForTimeout(400);
@@ -252,52 +309,30 @@ async function island(model) {
   await page.locator(PANEL).getByRole('button', { name: 'Profile' }).last().click();
   await page.waitForTimeout(600);
   check('chat to her page', (await panelKind(page)) === 'character');
-  await shot(page, 'panel-character');
   await page.locator('[data-island-back]').click();
   await page.waitForTimeout(400);
   check('Back returns to the chat', (await panelKind(page)) === 'chat');
   check('no second Back', (await count(page, '[data-island-back]')) === 0);
 
   // Account switch: what main sends, through the real handlers.
-  const send = (channel, payload) =>
-    app.evaluate(({ BrowserWindow }, [c, p]) => {
-      for (const win of BrowserWindow.getAllWindows()) if (win.webContents.getURL().includes('renderer/index.html')) win.webContents.send(c, p);
-    }, [channel, payload]);
-  await shot(page, 'account-switch-before');
-  await send('app:scope-ending');
+  await push('app:scope-ending');
   await page.waitForTimeout(100);
-  await send('app:scope-changed', { scope: 'local', reason: 'switch' });
+  await push('app:scope-changed', { scope: 'local', reason: 'switch' });
   await page.waitForTimeout(1500);
   check('account switch closes the chat panel', (await panelKind(page)) === null);
   await shot(page, 'account-switch-after');
-  await clickTown(page, 'yourHouse');
-  await send('app:scope-ending');
-  await send('app:scope-changed', { scope: 'local', reason: 'switch' });
-  await page.waitForTimeout(1500);
-  check('account switch closes Settings', (await panelKind(page)) === null);
-
-  // Window hidden and shown again.
-  const win = (fn) =>
-    app.evaluate(({ BrowserWindow }, f) => {
-      for (const w of BrowserWindow.getAllWindows()) if (w.webContents.getURL().includes('renderer/index.html')) w[f]();
-    }, fn);
-  await win('hide');
-  await page.waitForTimeout(300);
-  check('window hidden: paused', (await paused(page)) === 'true');
-  await win('show');
-  await page.waitForTimeout(300);
-  check('window shown: drawing', (await paused(page)) === 'false');
 
   // Side rail, then back to classic from the menu; both are saved.
   await page.getByRole('button', { name: 'Menu' }).click();
   await page.getByRole('menuitemcheckbox').click();
   await page.waitForTimeout(500);
-  check('side rail shows', (await count(page, 'nav[aria-label="Primary"]')) === 1);
+  check('side rail shows, with the only star', (await count(page, 'nav[aria-label="Primary"]')) === 1 && (await page.locator('[data-island-paused] ~ div').getByRole('button', { name: 'Playtime' }).count()) === 0);
   await shot(page, 'island-with-rail');
   await page.getByRole('menuitem', { name: 'Classic home' }).click();
   await page.waitForTimeout(800);
   check('back to classic', (await count(page, '[data-island-paused]')) === 0);
-  const saved = JSON.parse(fs.readFileSync(a.configFile, 'utf8'));
+  await shot(page, 'classic-from-island');
+  const saved = JSON.parse(fs.readFileSync(configFile, 'utf8'));
   check('choices saved', saved.home_view === 'classic' && saved.island_rail === true, `${saved.home_view}/${saved.island_rail}`);
   // And forward again from Settings.
   await page.getByRole('button', { name: 'Settings' }).first().click();
@@ -306,29 +341,168 @@ async function island(model) {
   await page.locator('[data-home-view-group]').getByText('Island', { exact: true }).click();
   await page.waitForTimeout(1000);
   check('Settings switches to the island and stays open', (await panelKind(page)) === 'settings');
-  await a.close();
+  await page.keyboard.press('Escape');
+  await townReady(page);
+  await shot(page, 'island-again');
+  await close();
+}
+
+/** When the town draws and when it does not, counted in pictures; night; a game and a share next to the town. */
+async function life() {
+  const { page, close, push, window } = await startIsland({ hour: 22 });
+  await townReady(page);
+  await page.waitForTimeout(1500);
+  check('ten in the evening: night', (await page.evaluate(() => document.querySelector('[data-island-paused]').islandScene.stats.engine.night)) === 1);
+  await shot(page, 'night');
+  const drawn = async (ms = 4000) => {
+    const n = await frames(page);
+    await page.waitForTimeout(ms);
+    return (await frames(page)) - n;
+  };
+  const rest = await drawn();
+  check('town in sight: draws', rest > 0, `${rest} pictures in 4 s`);
+
+  await window('hide');
+  await page.waitForTimeout(400);
+  const hidden = await drawn();
+  check('window hidden: draws nothing', (await paused(page)) === 'true' && hidden === 0, `${hidden} pictures in 4 s`);
+  await window('show');
+  await page.waitForTimeout(400);
+  const back = await drawn();
+  check('window shown: draws again', (await paused(page)) === 'false' && back > 0, `${back} pictures in 4 s`);
+  await window('minimize');
+  await page.waitForTimeout(400);
+  const small = await drawn();
+  // Without a window manager (Xvfb) minimize does nothing, so this one only reports.
+  console.log(`     window minimized: paused ${await paused(page)}, ${small} pictures in 4 s`);
+  await window('restore');
+  await window('show');
+  await page.waitForTimeout(400);
+
+  await townReady(page);
+  await clickBuilding(page, 'yourHouse');
+  const covered = await drawn();
+  check('a panel over the town: draws nothing', covered === 0, `${covered} pictures in 4 s`);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+
+  // A running game, as main reports it.
+  await push('bot:status', { kind: 'online', uptimeMs: 1000, startedAtMs: Date.now(), characterId: LYRA });
+  await page.waitForTimeout(3000);
+  const game = await drawn();
+  check('a game runs: draws nothing', (await paused(page)) === 'true' && game === 0, `${game} pictures in 4 s`);
+  check('a game runs: she is at the portal', (await personAt(page, LYRA)).building === 'portal');
+  await shot(page, 'game-running');
+  await page.mouse.click(...(await groundSpot(page, 5.7, 7.2)));
+  await page.waitForTimeout(300);
+  check('a game runs: a click on the ground says why nobody walks', (await count(page, '[role="status"]')) > 0);
+  await shot(page, 'game-running-ground');
+  await page.mouse.click(...(await buildingSpots(page)).guild);
+  await page.waitForTimeout(400);
+  check('a game runs: buildings still open', (await count(page, '[data-island-box="guild"]')) === 1);
+  check('a game runs: still nothing drawn', (await drawn(2000)) === 0);
+  await push('bot:status', { kind: 'idle', characterId: LYRA });
+  await page.waitForTimeout(600);
+  check('game over: draws again', (await drawn(2000)) > 0 && (await personAt(page, LYRA)).building !== 'portal');
+  await close();
+}
+
+/** Memory after opening and closing panels 20 times. */
+async function memory() {
+  const { app, page, close } = await startIsland();
+  await townReady(page);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Performance.enable');
+  const look = async () => {
+    for (let i = 0; i < 3; i++) { await cdp.send('HeapProfiler.collectGarbage'); await page.waitForTimeout(300); }
+    const m = Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map((q) => [q.name, q.value]));
+    const p = await app.evaluate(({ app: x }) => x.getAppMetrics().map((q) => [q.type, Math.round(q.memory.workingSetSize / 1024)]));
+    const of = (type) => p.filter((q) => q[0] === type).reduce((n, q) => n + q[1], 0);
+    return { heap: Math.round(m.JSHeapUsedSize / 1e5) / 10, nodes: m.Nodes, listeners: m.JSEventListeners, page: of('Tab'), gpu: of('GPU') };
+  };
+  const round = async () => {
+    for (const b of ['house1', 'yourHouse']) {
+      const at = (await buildingSpots(page))[b];
+      await page.mouse.click(...at);
+      await page.waitForSelector(PANEL);
+      await page.waitForTimeout(250);
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(250);
+      if (await count(page, PANEL)) await page.keyboard.press('Escape');
+      await townReady(page);
+    }
+  };
+  console.log('     before', JSON.stringify(await look()));
+  await round();
+  await round();
+  const warm = await look();
+  console.log('     after 4 panels', JSON.stringify(warm));
+  for (let i = 0; i < 8; i++) await round();
+  const mid = await look();
+  console.log('     after 20 panels', JSON.stringify(mid));
+  for (let i = 0; i < 10; i++) await round();
+  const end = await look();
+  console.log('     after 40 panels', JSON.stringify(end));
+  check('20 more panels keep nothing', end.heap - mid.heap < 5 && end.nodes - mid.nodes < 1500 && end.listeners - mid.listeners < 100, 'heap and processes in MB');
+  // Leaving for classic and coming back builds the town anew each time.
+  for (let i = 0; i < 5; i++) {
+    await page.getByRole('button', { name: 'Menu' }).click();
+    await page.getByRole('menuitem', { name: 'Classic home' }).click();
+    await page.waitForTimeout(500);
+    await page.getByRole('button', { name: 'Settings' }).first().click();
+    await page.locator('[data-home-view-group]').getByText('Island', { exact: true }).click();
+    await page.waitForTimeout(500);
+    await page.keyboard.press('Escape');
+    await townReady(page);
+  }
+  const again = await look();
+  console.log('     after 5 times classic and back', JSON.stringify(again));
+  check('leaving and coming back keeps nothing', again.heap - end.heap < 12, `${end.heap} to ${again.heap} MB`);
+  await close();
+}
+
+/** More companions than houses, and a smaller window. */
+async function crowd() {
+  const { page, close } = await startIsland({ extra: 4, size: [1040, 620] });
+  await townReady(page);
+  const ids = await page.evaluate(() => [...document.querySelector('[data-island-paused]').islandScene.crowd.all.keys()]);
+  check('seven companions: all on the island', ids.length === 8, `${ids.length} figures`);
+  const where = await Promise.all(ids.map((id) => personAt(page, id)));
+  check('seven companions: nobody looks like another', new Set(where.map((w) => w.figure)).size === 8);
+  check('Marv is not left out', ids.includes(MARV));
+  await shot(page, 'crowd-small-window');
+  const last = ids.at(-1);
+  await page.mouse.click(...(await personSpot(page, last)));
+  await page.waitForTimeout(800);
+  check('one without a house still answers', (await count(page, '[data-island-quick-chat]')) === 1);
+  await shot(page, 'crowd-quick-chat');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await shot(page, 'menu-small-window');
+  await close();
 }
 
 async function fallback() {
-  const a = await launch({ home_view: 'island' }, ['--disable-3d-apis']);
-  check('no WebGL: classic home', (await count(a.page, '[data-island-paused]')) === 0 && (await count(a.page, 'nav[aria-label="Primary"]')) === 1);
-  check('no WebGL: the choice stays saved', JSON.parse(fs.readFileSync(a.configFile, 'utf8')).home_view === 'island');
-  await shot(a.page, 'fallback-classic');
-  await a.close();
+  const { page, configFile, close } = await start({ config: { home_view: 'island' }, args: ['--disable-3d-apis'] });
+  await page.waitForTimeout(3000);
+  check('no WebGL: classic home', (await count(page, '[data-island-paused]')) === 0 && (await count(page, 'nav[aria-label="Primary"]')) === 1);
+  check('no WebGL: the choice stays saved', JSON.parse(fs.readFileSync(configFile, 'utf8')).home_view === 'island');
+  await shot(page, 'fallback-classic');
+  await close();
 }
 
 const model = await startModel();
 try {
-  if (ONLY.includes('classic')) await classic();
-  if (ONLY.includes('island')) await island(model);
-  if (ONLY.includes('fallback')) await fallback();
+  for (const part of [classic, buildings, ways, sides, chat, life, memory, crowd, fallback]) if (ONLY.includes(part.name)) await part();
 } catch (err) {
   failed += 1;
   console.error(err);
-  await running?.page.screenshot({ path: path.join(OUT, 'stopped-here.png') }).catch(() => {});
-  await running?.close();
+  for (const a of [...running]) {
+    await a.page?.screenshot({ path: path.join(OUT, 'stopped-here.png') }).catch(() => {});
+    await a.close();
+  }
 } finally {
-  model.server.close();
+  model.close();
 }
 console.log(failed ? `${failed} failed` : 'all passed');
 process.exit(failed ? 1 : 0);

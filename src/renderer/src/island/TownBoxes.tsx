@@ -17,7 +17,7 @@ import { useT } from '../lib/i18n';
 import { useHomeNextStepStore } from '../lib/stores/useHomeNextStepStore';
 import { useIslandStore, type IslandBox, type WhoAction } from '../lib/stores/useIslandStore';
 import { Face } from './Face';
-import { moveTo, overSpot, useFollow, type Anchor } from './follow';
+import { moveTo, overSpot, useFollow, type Anchor, type Drawn } from './follow';
 import { openTerminal, runWho } from './townActions';
 import styles from './Island.module.css';
 
@@ -112,14 +112,14 @@ export interface PlaceBoxProps {
   party: readonly Character[];
   quest: HomeNextStep | null;
   anchor: Anchor;
-  live: boolean;
+  drawn: Drawn;
   say: (note: string | null) => void;
 }
 
 /** The faces in the top left corner stay free. */
 const MIN_TOP = 96;
 
-export function PlaceBox({ box, party, quest, anchor, live, say }: PlaceBoxProps): React.ReactElement {
+export function PlaceBox({ box, party, quest, anchor, drawn, say }: PlaceBoxProps): React.ReactElement {
   const t = useT();
   const ref = useRef<HTMLDivElement | null>(null);
   useFollow(() => {
@@ -130,7 +130,7 @@ export function PlaceBox({ box, party, quest, anchor, live, say }: PlaceBoxProps
     const at = anchor() ?? { x: size.w / 2, y: size.h / 2 };
     const p = overSpot(size, { w: el.offsetWidth, h: el.offsetHeight }, at, MIN_TOP);
     moveTo(el, p.x, p.y);
-  }, live);
+  }, drawn);
   return (
     <div ref={ref} className={styles.anchored}>
       {box.kind === 'who' ? <WhoBox action={box.action} party={party} say={say} /> : null}

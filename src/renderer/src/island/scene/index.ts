@@ -32,6 +32,8 @@ export interface IslandScene {
   /** Place for a name tag or bubble: just over the roof or head; 'foot': where it stands. May lie outside the canvas. null: not here. */
   screenPos(t: BuildingId | string, spot?: 'over' | 'foot'): { x: number; y: number } | null;
   on(ev: 'hit', f: (h: Hit) => void): () => void;
+  /** Right after each picture, so what hangs on screenPos moves with it. */
+  on(ev: 'drawn', f: () => void): () => void;
   dispose(): void;
 }
 

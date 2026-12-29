@@ -98,6 +98,7 @@ class Living implements IslandScene {
   private readonly crowd: Crowd;
   private readonly figures = new Map<string, Figure | null>();
   private readonly listeners = new Set<(h: Hit) => void>();
+  private readonly watchers = new Set<() => void>();
   private readonly off = new AbortController();
   private readonly watch: ResizeObserver;
   private raf = 0;
@@ -199,8 +200,14 @@ class Living implements IslandScene {
     return { x: x / d, y: y / d };
   }
 
-  on(ev: 'hit', f: (h: Hit) => void): () => void {
-    if (ev !== 'hit') return () => {};
+  on(ev: 'hit', f: (h: Hit) => void): () => void;
+  on(ev: 'drawn', f: () => void): () => void;
+  on(ev: 'hit' | 'drawn', f: ((h: Hit) => void) | (() => void)): () => void {
+    if (ev === 'drawn') {
+      const own = f as () => void;
+      this.watchers.add(own);
+      return () => { this.watchers.delete(own); };
+    }
     const own = (h: Hit): void => f(h);
     this.listeners.add(own);
     return () => { this.listeners.delete(own); };
@@ -213,6 +220,7 @@ class Living implements IslandScene {
     this.off.abort();
     this.watch.disconnect();
     this.listeners.clear();
+    this.watchers.clear();
     this.crowd.clear();
     for (const f of this.figures.values()) f?.tex.dispose();
     this.figures.clear();
@@ -295,6 +303,7 @@ class Living implements IslandScene {
     e.draw();
     this.stats.frames++;
     this.stats.last = performance.now() - a;
+    for (const f of this.watchers) f();
   }
 
   private async figure(name: string): Promise<void> {

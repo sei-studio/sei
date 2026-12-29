@@ -3,7 +3,7 @@
  * (T845). Written straight to the style: a state update every frame would
  * re-render the field under the player's typing.
  */
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 
 /** Room between a box and the edge of the town. */
 export const EDGE = 24;
@@ -22,21 +22,15 @@ export function moveTo(el: HTMLElement, x: number, y: number): void {
   el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
 }
 
-/** Runs `place` after every render, and with every frame while `live`. */
-export function useFollow(place: () => void, live: boolean): void {
+/** Calls back after each picture of the town. */
+export type Drawn = (f: () => void) => () => void;
+
+/** Runs `place` after every render and after every picture of the town. */
+export function useFollow(place: () => void, drawn: Drawn): void {
   const ref = useRef(place);
   ref.current = place;
   useLayoutEffect(() => ref.current());
-  useLayoutEffect(() => {
-    if (!live) return;
-    let raf = 0;
-    const tick = (): void => {
-      ref.current();
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [live]);
+  useEffect(() => drawn(() => ref.current()), [drawn]);
 }
 
 export interface Size {

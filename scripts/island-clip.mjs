@@ -1,0 +1,217 @@
+#!/usr/bin/env node
+/**
+ * A short film of the island home (T845), from the real app, on a machine
+ * without a graphics card: the page's clock is replaced, so every picture is
+ * exactly 1/30 s after the one before, however long it takes to draw.
+ *
+ *   VITE_SEI_ISLAND=1 npm run build
+ *   xvfb-run -a -s '-screen 0 1400x900x24' node scripts/island-clip.mjs --out clip.mp4 [--faces <folder with face-sui.png, face-lyra.png>] [--keep]
+ *
+ * Needs ffmpeg. The companion's answer comes from the stand-in model.
+ */
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { buildingSpots, groundSpot, launch, localModel, LYRA, personSpot, running, SOFT_GL, startModel, SUI, townReady } from './island-app.mjs';
+
+const arg = (name, dflt) => {
+  const i = process.argv.indexOf(`--${name}`);
+  return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : dflt;
+};
+const OUT = path.resolve(arg('out', 'island-clip.mp4'));
+const FACES = arg('faces', '');
+const FPS = 30;
+const LINE = 'Want to play something?';
+const ANSWER = 'Yes! I was just watching the clouds. Pick a game and I’m there.';
+
+const dir = `${OUT}.frames`;
+fs.rmSync(dir, { recursive: true, force: true });
+fs.mkdirSync(dir, { recursive: true });
+
+/** Replaces the page's clock, timers and animation frames by ones that move only when told to. */
+function takeClock() {
+  const real = { raf: window.requestAnimationFrame.bind(window), D: Date };
+  let now = performance.now();
+  let day = Date.now() - now;
+  let ids = 1e6;
+  let queue = new Map();
+  const timers = new Map();
+  performance.now = () => now;
+  window.Date = class extends real.D {
+    constructor(...a) { super(...(a.length ? a : [day + now])); }
+    static now() { return day + now; }
+  };
+  window.requestAnimationFrame = (f) => (queue.set(++ids, f), ids);
+  window.cancelAnimationFrame = (id) => void queue.delete(id);
+  window.setTimeout = (f, ms = 0, ...a) => (timers.set(++ids, { at: now + (ms || 0), f, a }), ids);
+  window.setInterval = (f, ms = 0, ...a) => (timers.set(++ids, { at: now + ms, every: Math.max(1, ms), f, a }), ids);
+  window.clearTimeout = window.clearInterval = (id) => void timers.delete(id);
+  // Effects written in CSS stand still too and are moved by hand.
+  const seen = new WeakSet();
+  const css = (ms) => {
+    for (const an of document.getAnimations()) {
+      if (!seen.has(an)) { seen.add(an); an.pause(); an.currentTime = 0; continue; }
+      const end = an.effect?.getComputedTiming().endTime ?? 0;
+      const t = Number(an.currentTime ?? 0) + ms;
+      if (t >= end) an.finish(); else an.currentTime = t;
+    }
+  };
+  const run = () => {
+    for (const [id, t] of [...timers]) {
+      if (t.at > now || !timers.has(id)) continue;
+      if (t.every) t.at = now + t.every; else timers.delete(id);
+      t.f(...t.a);
+    }
+  };
+  // The pointer: the picture is taken from the page, which has none.
+  const p = document.createElement('div');
+  p.innerHTML = '<svg width="30" height="36" viewBox="0 0 20 24"><path d="M2 1.5v17.2l4.4-4 3 6.8 3.3-1.4-3-6.7h6z" fill="#fff" stroke="#16202e" stroke-width="1.5" stroke-linejoin="round"/></svg>';
+  Object.assign(p.style, { position: 'fixed', left: 0, top: 0, zIndex: 2147483647, pointerEvents: 'none', transformOrigin: '3px 2px', filter: 'drop-shadow(0 2px 2px rgba(10,20,35,.4))' });
+  document.body.append(p);
+  window.__film = {
+    async step(ms, x, y, down) {
+      now += ms;
+      p.style.transform = `translate(${x - 3}px,${y - 2}px) scale(${down ? 0.84 : 1})`;
+      run();
+      const q = queue;
+      queue = new Map();
+      for (const f of q.values()) f(now);
+      await new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); });
+      css(ms);
+      await new Promise((r) => real.raf(() => real.raf(r)));
+    },
+    /** The clock on the wall jumps; whoever looks at it from time to time looks now. */
+    hour(h) {
+      const d = new real.D(day + now);
+      d.setHours(h, 10, 0, 0);
+      day = d.getTime() - now;
+      for (const t of timers.values()) if (t.every > 60_000) t.at = now;
+    },
+  };
+}
+
+const model = await startModel();
+model.reply = ANSWER;
+let page;
+let n = 0;
+const at = { x: 1010, y: 640 };
+let down = false;
+const t0 = Date.now();
+
+async function frame() {
+  await page.evaluate(([ms, x, y, d]) => window.__film.step(ms, x, y, d), [1000 / FPS, at.x, at.y, down]);
+  await page.screenshot({ path: path.join(dir, `${String(n).padStart(4, '0')}.png`), animations: 'allow' });
+  n += 1;
+  if (n % 60 === 0) console.log(`${n / FPS} s of film, ${Math.round((Date.now() - t0) / 1000)} s`);
+}
+const hold = async (s) => { for (let i = 0; i < Math.round(s * FPS); i++) await frame(); };
+/** Moves the pointer there the way a hand does: quick start, soft end, a slight bow. */
+async function move([x, y], s) {
+  const a = { ...at };
+  const steps = Math.round(s * FPS);
+  const bow = Math.min(40, Math.hypot(x - a.x, y - a.y) * 0.08);
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const e = t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2;
+    at.x = a.x + (x - a.x) * e;
+    at.y = a.y + (y - a.y) * e - Math.sin(Math.PI * e) * bow;
+    await page.mouse.move(at.x, at.y);
+    await frame();
+  }
+}
+async function click() {
+  down = true;
+  await page.mouse.down();
+  await frame();
+  await frame();
+  await page.mouse.up();
+  down = false;
+  await frame();
+}
+const middle = async (locator) => { const b = await locator.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+/** Draws frames until something is true (it may depend on the main process, which runs in real time). */
+async function until(f, max = 6) {
+  for (let i = 0; i < max * FPS; i++) { if (await f()) return; await frame(); }
+  throw new Error('waited too long');
+}
+const still = () => page.evaluate(() => !document.querySelector('[data-island-paused]').islandScene.crowd.moving);
+const turned = () => page.evaluate(() => { const s = document.querySelector('[data-island-paused]').islandScene; const e = s.stats.engine; return Math.abs(e.yaw - s.target) < 0.01 && (!e.fadeSet() || e.ghost === 1); });
+
+try {
+  const faces = FACES ? { [SUI]: path.join(FACES, 'face-sui.png'), [LYRA]: path.join(FACES, 'face-lyra.png') } : {};
+  const a = await launch({ args: SOFT_GL, size: [1280, 720], hour: 14, party: [SUI, LYRA], faces, config: { home_view: 'island', ...localModel(model) } });
+  page = a.page;
+  await townReady(page);
+  await page.waitForTimeout(2500);
+  await page.mouse.move(at.x, at.y);
+  await page.evaluate(takeClock);
+  await frame();
+  fs.rmSync(path.join(dir, '0000.png'));
+  n = 0;
+
+  // At rest.
+  await hold(1.4);
+  // A click on the grass, and over there.
+  await move(await groundSpot(page, 5.75, 7.4), 0.8);
+  await click();
+  await hold(0.5);
+  const button = page.getByRole('button', { name: 'Turn the town left' });
+  await move(await middle(button), 0.8);
+  await until(still);
+  await hold(0.2);
+  // One turn.
+  await click();
+  await until(turned);
+  await hold(0.4);
+  // A word with her.
+  await move(await personSpot(page, SUI), 0.8);
+  await click();
+  await until(async () => (await page.locator('[data-island-quick-chat] input').count()) > 0);
+  await hold(0.5);
+  let open;
+  model.gate = new Promise((r) => (open = r));
+  for (const c of LINE) { await page.keyboard.type(c); await frame(); if (c === ' ') await frame(); }
+  await hold(0.2);
+  const asked = model.chats;
+  await page.keyboard.press('Enter');
+  await hold(0.7);
+  for (let i = 0; i < 100 && model.chats === asked; i++) await new Promise((r) => setTimeout(r, 100));
+  open();
+  for (let i = 0; i < 100 && !(await page.getByText(ANSWER).count()); i++) await new Promise((r) => setTimeout(r, 100));
+  await until(async () => (await page.getByText(ANSWER).count()) > 0);
+  await hold(2.6);
+  // Through the portal.
+  await page.keyboard.press('Escape');
+  await hold(0.2);
+  await move((await buildingSpots(page)).portal, 0.8);
+  await click();
+  await hold(0.5);
+  await move(await middle(page.locator('[data-island-who="play"]').getByText('Sui')), 0.5);
+  await click();
+  await until(async () => (await page.locator('[aria-labelledby="games-picker-title"]').count()) > 0);
+  await page.waitForTimeout(1500);
+  await hold(1.9);
+  await page.keyboard.press('Escape');
+  await hold(0.5);
+  // Later that day.
+  await page.evaluate(() => window.__film.hour(21));
+  await move([1010, 640], 0.8);
+  await hold(2.3);
+  await a.close();
+} catch (err) {
+  console.error(err);
+  await page?.screenshot({ path: `${OUT}.stopped.png` }).catch(() => {});
+  process.exitCode = 1;
+} finally {
+  for (const a of [...running]) await a.close();
+  model.close();
+}
+console.log(`${n} pictures, ${(n / FPS).toFixed(1)} s`);
+if (!process.exitCode) {
+  const ff = (...a) => { const r = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', ...a], { stdio: 'inherit', timeout: 600_000 }); if (r.status) throw new Error('ffmpeg'); };
+  ff('-framerate', String(FPS), '-i', path.join(dir, '%04d.png'), '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo', '-shortest', '-c:v', 'libx264', '-threads', '2',
+    '-preset', 'medium', '-crf', arg('crf', '20'), '-maxrate', '2600k', '-bufsize', '5200k', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '64k', '-movflags', '+faststart', OUT);
+  ff('-i', OUT, '-vf', `fps=20/${(n / FPS).toFixed(2)},scale=480:-1,tile=4x5:padding=6`, '-frames:v', '1', '-update', '1', OUT.replace(/\.mp4$/, '.jpg'));
+  console.log(OUT, `${(fs.statSync(OUT).size / 1e6).toFixed(1)} MB`);
+}
+if (!process.argv.includes('--keep')) fs.rmSync(dir, { recursive: true, force: true });

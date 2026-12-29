@@ -9,7 +9,7 @@ import type { Character } from '@shared/characterSchema';
 import { CHAT_TEXT_MAX, chatRowHidden, type ChatMessage } from '@shared/ipc';
 import { useT } from '../lib/i18n';
 import { useChatStore } from '../lib/stores/useChatStore';
-import { fieldSpot, moveTo, overSpot, useFollow, type Anchor } from './follow';
+import { fieldSpot, moveTo, overSpot, useFollow, type Anchor, type Drawn } from './follow';
 import { IslandIcon } from './IslandIcon';
 import { openCall, openChat, openPage, openPlay } from './townActions';
 import styles from './Island.module.css';
@@ -31,11 +31,10 @@ export interface QuickChatProps {
   who: Character;
   /** Where she stands in the town. */
   anchor: Anchor;
-  /** False while the town rests: nothing moves, so nothing has to follow. */
-  live: boolean;
+  drawn: Drawn;
 }
 
-export function QuickChat({ who, anchor, live }: QuickChatProps): React.ReactElement {
+export function QuickChat({ who, anchor, drawn }: QuickChatProps): React.ReactElement {
   const t = useT();
   const load = useChatStore((s) => s.load);
   const send = useChatStore((s) => s.send);
@@ -67,7 +66,7 @@ export function QuickChat({ who, anchor, live }: QuickChatProps): React.ReactEle
     moveTo(say, over.x, over.y);
     say.style.setProperty('--tail', `${Math.round(head.x - over.x)}px`);
   };
-  useFollow(place, live);
+  useFollow(place, drawn);
 
   const doSend = (): void => {
     const text = draft.trim();

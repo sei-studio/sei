@@ -11,7 +11,7 @@ import { MAX_COMPANION_SLOTS } from '@shared/characterSchema';
 import { useT } from '../lib/i18n';
 import { sei } from '../lib/ipcClient';
 import { useIslandStore } from '../lib/stores/useIslandStore';
-import type { Anchor } from './follow';
+import type { Anchor, Drawn } from './follow';
 import { Hud } from './Hud';
 import { PLAYER_ID, townPeople } from './people';
 import { scenePaused, type PanelLayout } from './panelRules';
@@ -219,6 +219,7 @@ export function Town({ layout, sideWidth }: TownProps): React.ReactElement {
   const place = box?.kind === 'guild' || box?.kind === 'workshop' ? box.kind : box?.kind === 'who' || box?.kind === 'empty-house' ? (box.at ?? null) : null;
   const at: BuildingId | string | null = quickWho ?? place;
   const anchor = useCallback<Anchor>((spot) => (at && scene ? scene.screenPos(at, spot) : null), [scene, at]);
+  const drawn = useCallback<Drawn>((f) => scene?.on('drawn', f) ?? (() => {}), [scene]);
 
   return (
     <>
@@ -246,9 +247,9 @@ export function Town({ layout, sideWidth }: TownProps): React.ReactElement {
             }}
             say={say}
           />
-          {quick ? <QuickChat key={quick.id} who={quick} anchor={anchor} live={!paused} /> : null}
+          {quick ? <QuickChat key={quick.id} who={quick} anchor={anchor} drawn={drawn} /> : null}
           {box && place && box.kind !== 'quick-chat' && box.kind !== 'menu' ? (
-            <PlaceBox key={place} box={box} party={party} quest={quest} anchor={anchor} live={!paused} say={say} />
+            <PlaceBox key={place} box={box} party={party} quest={quest} anchor={anchor} drawn={drawn} say={say} />
           ) : null}
           {note ? (
             <p className={styles.toast} role="status">
