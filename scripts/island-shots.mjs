@@ -4,7 +4,7 @@
  *
  *   VITE_SEI_ISLAND=1 npm run build
  *   xvfb-run -a -s '-screen 0 1700x1000x24' node scripts/island-shots.mjs \
- *     [--out island-shots] [--saved island] [--only classic,buildings,ways,sides,chat,life,memory,crowd,fallback] [--size 1440x900] [--repo <other checkout>]
+ *     [--out island-shots] [--saved island] [--only classic,buildings,ways,sides,chat,life,memory,crowd,small,fallback] [--size 1440x900] [--repo <other checkout>]
  *
  * Launches the built Electron app on a synthetic profile with a local stand-in
  * for Ollama (island-app.mjs), so the quick chat goes through the real chat
@@ -22,7 +22,7 @@ const arg = (name, dflt) => {
   return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : dflt;
 };
 const OUT = path.resolve(arg('out', 'island-shots'));
-const ONLY = arg('only', 'classic,buildings,ways,sides,chat,life,memory,crowd,fallback').split(',');
+const ONLY = arg('only', 'classic,buildings,ways,sides,chat,life,memory,crowd,small,fallback').split(',');
 const SIZE = arg('size', '1440x900').split('x').map(Number);
 
 fs.mkdirSync(OUT, { recursive: true });
@@ -37,7 +37,10 @@ const startIsland = (o = {}) => start({ ...o, args: SOFT_GL, config: { home_view
 
 const shot = async (page, name) => {
   await page.waitForTimeout(500);
-  await page.screenshot({ path: path.join(OUT, `${name}.png`) });
+  // Without a graphics card, on a busy machine, one picture can take very long.
+  const t0 = Date.now();
+  await page.screenshot({ path: path.join(OUT, `${name}.png`), timeout: 120_000 });
+  if (Date.now() - t0 > 10_000) console.log(`     ${name}: the picture took ${Math.round((Date.now() - t0) / 1000)} s`);
 };
 const islandCode = (page) =>
   page.evaluate(() => performance.getEntriesByType('resource').map((e) => e.name).filter((n) => /IslandRoot/.test(n)).length);
@@ -178,6 +181,7 @@ async function sides() {
       const wrong = [];
       for (const b of Object.keys(spots)) {
         const at = (await buildingSpots(page))[b];
+        if (!at) { wrong.push(`${b}: gone behind somebody`); continue; }
         await page.evaluate(() => { window.__hits.length = 0; });
         await page.mouse.click(...at);
         await page.waitForTimeout(400);
@@ -354,27 +358,28 @@ async function life() {
   await page.waitForTimeout(1500);
   check('ten in the evening: night', (await page.evaluate(() => document.querySelector('[data-island-paused]').islandScene.stats.engine.night)) === 1);
   await shot(page, 'night');
-  const drawn = async (ms = 4000) => {
+  const WAIT = 20_000;
+  const drawn = async (ms = WAIT) => {
     const n = await frames(page);
     await page.waitForTimeout(ms);
     return (await frames(page)) - n;
   };
   const rest = await drawn();
-  check('town in sight: draws', rest > 0, `${rest} pictures in 4 s`);
+  check('town in sight: draws', rest > 0, `${rest} pictures in ${WAIT / 1000} s`);
 
   await window('hide');
   await page.waitForTimeout(400);
   const hidden = await drawn();
-  check('window hidden: draws nothing', (await paused(page)) === 'true' && hidden === 0, `${hidden} pictures in 4 s`);
+  check('window hidden: draws nothing', (await paused(page)) === 'true' && hidden === 0, `${hidden} pictures in ${WAIT / 1000} s`);
   await window('show');
   await page.waitForTimeout(400);
   const back = await drawn();
-  check('window shown: draws again', (await paused(page)) === 'false' && back > 0, `${back} pictures in 4 s`);
+  check('window shown: draws again', (await paused(page)) === 'false' && back > 0, `${back} pictures in ${WAIT / 1000} s`);
   await window('minimize');
   await page.waitForTimeout(400);
   const small = await drawn();
   // Without a window manager (Xvfb) minimize does nothing, so this one only reports.
-  console.log(`     window minimized: paused ${await paused(page)}, ${small} pictures in 4 s`);
+  console.log(`     window minimized: paused ${await paused(page)}, ${small} pictures in ${WAIT / 1000} s`);
   await window('restore');
   await window('show');
   await page.waitForTimeout(400);
@@ -382,15 +387,17 @@ async function life() {
   await townReady(page);
   await clickBuilding(page, 'yourHouse');
   const covered = await drawn();
-  check('a panel over the town: draws nothing', covered === 0, `${covered} pictures in 4 s`);
+  check('a panel over the town: draws nothing', covered === 0, `${covered} pictures in ${WAIT / 1000} s`);
   await page.keyboard.press('Escape');
   await page.waitForTimeout(400);
 
   // A running game, as main reports it.
   await push('bot:status', { kind: 'online', uptimeMs: 1000, startedAtMs: Date.now(), characterId: LYRA });
-  await page.waitForTimeout(3000);
+  // It draws until the picture is the right one, then stops.
+  await page.waitForFunction(() => document.querySelector('[data-island-paused]').islandScene.paused, null, { timeout: 120_000, polling: 200 });
+  await page.waitForTimeout(1000);
   const game = await drawn();
-  check('a game runs: draws nothing', (await paused(page)) === 'true' && game === 0, `${game} pictures in 4 s`);
+  check('a game runs: draws nothing', (await paused(page)) === 'true' && game === 0, `${game} pictures in ${WAIT / 1000} s`);
   check('a game runs: she is at the portal', (await personAt(page, LYRA)).building === 'portal');
   await shot(page, 'game-running');
   await page.mouse.click(...(await groundSpot(page, 5.7, 7.2)));
@@ -424,7 +431,8 @@ async function memory() {
     for (const b of ['house1', 'yourHouse']) {
       const at = (await buildingSpots(page))[b];
       await page.mouse.click(...at);
-      await page.waitForSelector(PANEL);
+      // Not waitForSelector: its handle would keep every closed panel in memory.
+      await page.locator(PANEL).waitFor();
       await page.waitForTimeout(250);
       await page.keyboard.press('Escape');
       await page.waitForTimeout(250);
@@ -482,6 +490,41 @@ async function crowd() {
   await close();
 }
 
+/** The smallest window with a full party: nothing on top of the faces. */
+async function small() {
+  const { page, close } = await startIsland({ extra: 1, size: [1000, 560] });
+  await townReady(page);
+  const box = (q) => page.evaluate((sel) => { const r = [...document.querySelectorAll(sel)].map((e) => e.getBoundingClientRect()); return r.length ? { l: Math.min(...r.map((b) => b.left)), t: Math.min(...r.map((b) => b.top)), r: Math.max(...r.map((b) => b.right)), b: Math.max(...r.map((b) => b.bottom)) } : null; }, q);
+  const apart = (a, b) => a.r <= b.l || b.r <= a.l || a.b <= b.t || b.b <= a.t;
+  const faces = await box('[aria-label="Party"] button');
+  await shot(page, 'small-home');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.waitForTimeout(300);
+  const menu = await box('[role="menu"]');
+  check('smallest window: the menu is off the faces', apart(faces, menu), JSON.stringify([faces, menu]));
+  check('smallest window: the whole menu shows', await page.evaluate(() => { const m = document.querySelector('[role="menu"]'); return m.scrollHeight <= m.clientHeight; }));
+  await shot(page, 'small-menu');
+  await page.keyboard.press('Escape');
+  for (const id of [SUI, LYRA, MARV]) {
+    await page.locator('[aria-label="Party"] button').nth([SUI, LYRA, MARV].indexOf(id)).click();
+    await page.locator('[data-island-quick-chat] [aria-live]').waitFor({ timeout: 15_000 }).catch(() => {});
+    await townReady(page);
+    const field = await page.evaluate(() => { const r = document.querySelector('[data-island-quick-chat] input').parentElement.parentElement.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; });
+    const say = await box('[data-island-quick-chat] [aria-live]');
+    check('smallest window: her words are off the faces', !!say && apart(faces, say), JSON.stringify([faces, say]));
+    check('smallest window: her words are off the field', !!say && apart(field, say), JSON.stringify([field, say]));
+    await shot(page, `small-chat-${id.slice(0, 4)}`);
+    await page.keyboard.press('Escape');
+  }
+  await townReady(page);
+  await clickBuilding(page, 'guild');
+  await page.waitForTimeout(400);
+  const guild = await box('[data-island-box="guild"]');
+  check('smallest window: the guild box shows, off the faces', !!guild && apart(faces, guild), JSON.stringify(guild));
+  await shot(page, 'small-guild');
+  await close();
+}
+
 async function fallback() {
   const { page, configFile, close } = await start({ config: { home_view: 'island' }, args: ['--disable-3d-apis'] });
   await page.waitForTimeout(3000);
@@ -493,7 +536,7 @@ async function fallback() {
 
 const model = await startModel();
 try {
-  for (const part of [classic, buildings, ways, sides, chat, life, memory, crowd, fallback]) if (ONLY.includes(part.name)) await part();
+  for (const part of [classic, buildings, ways, sides, chat, life, memory, crowd, small, fallback]) if (ONLY.includes(part.name)) await part();
 } catch (err) {
   failed += 1;
   console.error(err);

@@ -320,7 +320,7 @@
 
 .menu {
   width: 300px;
-  max-height: calc(100vh - 220px);
+  max-height: calc(100vh - 264px);
   overflow: auto;
 }
 
@@ -632,4 +632,18 @@
 /* The grain and vignette of the classic look do not belong over the town. */
 :global(html[data-home-view='island'] .hud-overlays) {
   display: none;
+}
+
+/* Small windows: the menu and her words stay off the faces in the corner. */
+@media (max-height: 660px) {
+  .menu .row {
+    min-height: 40px;
+    padding: 2px 12px;
+  }
+}
+@media (max-width: 1040px) {
+  .say,
+  .quickBox {
+    width: 400px;
+  }
 }

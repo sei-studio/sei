@@ -62,3 +62,11 @@ export function overSpot(town: Size, box: Size, at: Point, minTop = EDGE): Point
     y: clamp(at.y - 16 - box.h, minTop, Math.max(minTop, town.h - EDGE - box.h)),
   };
 }
+
+/** Her words, moved over when the field stands next to her and reaches as high. Pure. */
+export function besideField(town: Size, say: Point, size: Size, field: Point, fieldSize: Size): Point {
+  const gap = 8;
+  if (say.y + size.h + gap <= field.y || say.x + size.w <= field.x || field.x + fieldSize.w <= say.x) return say;
+  const x = say.x < field.x ? field.x - gap - size.w : field.x + fieldSize.w + gap;
+  return x < EDGE || x + size.w > town.w - EDGE ? say : { ...say, x };
+}

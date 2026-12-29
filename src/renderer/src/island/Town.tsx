@@ -177,8 +177,24 @@ export function Town({ layout, sideWidth }: TownProps): React.ReactElement {
     if (!inSight) return;
     // Next to a game or a share the town is a still picture. It has to be the
     // right one, so it draws for a moment after each change.
-    const timer = window.setTimeout(() => scene.setPaused(true), SETTLE_MS);
-    return () => window.clearTimeout(timer);
+    // A slow machine may need longer than that for the first picture.
+    let settled = false;
+    let seen = false;
+    const rest = (): void => {
+      if (settled && seen) scene.setPaused(true);
+    };
+    const off = scene.on('drawn', () => {
+      seen = true;
+      rest();
+    });
+    const timer = window.setTimeout(() => {
+      settled = true;
+      rest();
+    }, SETTLE_MS);
+    return () => {
+      off();
+      window.clearTimeout(timer);
+    };
   }, [scene, paused, inSight, peopleKey]);
 
   const say = useCallback((line: string | null) => {

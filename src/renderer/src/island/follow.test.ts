@@ -1,6 +1,6 @@
 /** Where the boxes of the town go (T845). */
 import { describe, expect, it } from 'vitest';
-import { EDGE, fieldSpot, overSpot } from './follow';
+import { besideField, EDGE, fieldSpot, overSpot } from './follow';
 
 const town = { w: 1280, h: 686 };
 const field = { w: 440, h: 170 };
@@ -23,5 +23,15 @@ describe('boxes in the town', () => {
     expect(overSpot(town, { w: 440, h: 100 }, { x: 640, y: 300 })).toEqual({ x: 420, y: 184 });
     expect(overSpot(town, { w: 440, h: 100 }, { x: 5, y: 20 })).toEqual({ x: EDGE, y: EDGE });
     expect(overSpot(town, { w: 380, h: 130 }, { x: 640, y: 150 }, 96).y).toBe(96);
+  });
+  it('her words and the field never touch, not even in the smallest window', () => {
+    const small = { w: 1000, h: 526 }, box = { w: 400, h: 159 }, words = { w: 400, h: 108 };
+    // She is kept near the middle across, and off the top.
+    for (let y = 150; y <= 500; y += 10) {
+      const head = { x: 500, y }, f = fieldSpot(small, box, head, { x: 500, y: y + 42 });
+      const say = besideField(small, overSpot(small, words, head), words, f, box);
+      expect(say.y + words.h <= f.y || say.x + words.w <= f.x || f.x + box.w <= say.x, `at ${y}`).toBe(true);
+      expect(head.x > say.x + 12 && head.x < say.x + words.w - 12, `tail at ${y}`).toBe(true);
+    }
   });
 });

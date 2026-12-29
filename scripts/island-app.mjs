@@ -164,7 +164,7 @@ export async function townReady(page) {
     const s = document.querySelector('[data-island-paused]').islandScene;
     if (!s) return false;
     const e = s.stats.engine;
-    return e.cw > 2 && !e.dirty && (!e.fadeSet() || e.ghost === 1) && [...s.figures.values()].every(Boolean) && Math.abs(e.yaw - s.target) < 0.01;
+    return e.cw > 2 && !e.dirty && !s.glide && (!e.fadeSet() || e.ghost === 1) && [...s.figures.values()].every(Boolean) && Math.abs(e.yaw - s.target) < 0.01;
   }, null, { timeout: 90_000 });
 }
 
@@ -178,7 +178,7 @@ export const side = (page) =>
 /**
  * For each building in sight the middle one of its visible pixels, read from
  * the picture itself, in page pixels. What a box, a button or a figure covers
- * is left out.
+ * is left out. A see-through one counts where nothing else is in front.
  */
 export const buildingSpots = (page) =>
   page.evaluate((q) => {
@@ -188,18 +188,22 @@ export const buildingSpots = (page) =>
     const r = canvas.getBoundingClientRect();
     const d = canvas.width / r.width;
     const look = e.look(...e.pixel(canvas.width / 2, canvas.height / 2), 4000);
+    const whole = e.fading ? e.look(...e.pixel(canvas.width / 2, canvas.height / 2), 4000, true) : () => null;
     const folk = e.drawn();
     const seen = new Map();
+    const pale = new Map(); // see-through, and still a click on it
     for (let y = 4; y < r.height; y += 4)
       for (let x = 4; x < r.width; x += 4) {
         const [px, py] = e.pixel(x * d, y * d);
-        const b = e.items[(look(px, py)?.id ?? 255) - 1]?.building;
+        const of = (l) => e.items[(l(px, py)?.id ?? 255) - 1]?.building;
+        const b = of(look) ?? of(whole);
         if (!b || folk.some((f) => px >= f.x - 3 && px <= f.x + f.w + 3 && py >= f.y - 3 && py <= f.y + f.h + 3)) continue;
         if (document.elementFromPoint(r.x + x, r.y + y) !== canvas) continue;
-        if (!seen.has(b)) seen.set(b, []);
-        seen.get(b).push([r.x + x, r.y + y]);
+        const into = of(look) ? seen : pale;
+        if (!into.has(b)) into.set(b, []);
+        into.get(b).push([r.x + x, r.y + y]);
       }
-    return Object.fromEntries([...seen].map(([b, l]) => [b, l[l.length >> 1]]));
+    return Object.fromEntries([...pale, ...seen].map(([b, l]) => [b, l[l.length >> 1]]));
   }, STAGE);
 
 /** The middle of a figure, in page pixels. */
