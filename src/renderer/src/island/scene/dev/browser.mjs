@@ -42,9 +42,24 @@ const open = async (query = '', w = 1440, h = 900, d = 1, url = site.url, ready 
   return p;
 };
 const say = (name, ok, more = '') => { console.log(ok ? 'ok  ' : 'FAIL', name, more); if (!ok) process.exitCode = 1; };
-const png = (p, name) => p.screenshot({ path: path.join(OUT, `${name}.png`), timeout: 90000 }).then(() => console.log('wrote', name));
+/** The canvas itself, drawn and read in one go: far quicker than a page screenshot when there is no graphics card. */
+const png = async (p, name, box) => {
+  const url = await p.evaluate((box) => {
+    window.__island.stats.engine.draw();
+    const c = document.querySelector('canvas');
+    if (!box) return c.toDataURL();
+    const t = document.createElement('canvas');
+    t.width = box.width; t.height = box.height; t.getContext('2d').drawImage(c, -box.x, -box.y);
+    return t.toDataURL();
+  }, box);
+  fs.writeFileSync(path.join(OUT, `${name}.png`), Buffer.from(url.split(',')[1], 'base64'));
+  console.log('wrote', name);
+};
 
 const modes = {
+  /** any expression in the page: node browser.mjs ask - '<query>' '<code>' */
+  async ask() { const p = await open(args[0]); console.log(JSON.stringify(await p.evaluate(args[1]))); },
+
   async shots() {
     const p = await open('?bare');
     const shot = async (v, night) => {
@@ -105,9 +120,93 @@ const modes = {
         scene.setPaused(false); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); scene.setPaused(true); stats.engine.draw();
       }, i ? Math.max(0, time / +n - 0.03) : 0);
       const c = await p.evaluate(() => { const { stats } = window.__island, w = stats.crowd.all.get('me'); return stats.engine.screen([w.x, w.y, w.z]); });
-      await p.screenshot({ path: path.join(OUT, `walk-${String(i).padStart(2, '0')}.png`), clip: { x: Math.max(0, Math.min(1140, c[0] - 150)), y: Math.max(0, Math.min(660, c[1] - 140)), width: 300, height: 240 } });
+      await png(p, `walk-${String(i).padStart(2, '0')}`, { x: Math.max(0, Math.min(1140, c[0] - 150)), y: Math.max(0, Math.min(660, c[1] - 140)), width: 300, height: 240 });
     }
     console.log('wrote walk');
+  },
+
+  async life() {
+    const p = await open('?bare'), cdp = await p.context().newCDPSession(p);
+    await cdp.send('Performance.enable');
+    const count = async () => { await cdp.send('HeapProfiler.collectGarbage'); const m = Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map((q) => [q.name, q.value])); return { listeners: m.JSEventListeners, nodes: m.Nodes, heap: Math.round(m.JSHeapUsedSize / 1e6) }; };
+    // clicks with a real mouse, on every side
+    await p.evaluate(() => { window.__hits = []; window.__island.scene.on('hit', (h) => window.__hits.push(h)); });
+    const click = async (x, y) => { await p.evaluate(() => { window.__hits.length = 0; }); await p.mouse.click(x, y); await p.waitForTimeout(60); return p.evaluate(() => window.__hits[0] ?? null); };
+    const rest = () => p.waitForFunction(() => { const e = window.__island.stats.engine; return e.resting && !e.dirty && (!e.fadeSet() || e.ghost === 1); }, null, { timeout: 60000 });
+    for (let v = 0; v < 8; v++) {
+      await rest();
+      const spots = await p.evaluate(() => {
+        // the middle pixel of what is in sight of every building, read from the picture itself
+        const { stats } = window.__island, e = stats.engine, items = e.items, out = {}, seen = new Map();
+        for (let y = 4; y < innerHeight; y += 4) for (let x = 4; x < innerWidth; x += 4) { const [px, py] = e.pixel(x, y), id = e.look(px, py, 0)(px, py)?.id ?? 255, b = items[id - 1]?.building; if (b) seen.set(b, [...(seen.get(b) ?? []), [x, y]]); }
+        for (const [b, l] of seen) out[b] = l[l.length >> 1];
+        return out;
+      });
+      const wrong = [];
+      for (const [b, [x, y]] of Object.entries(spots)) { const h = await click(x, y); if (h?.kind !== 'person' && h?.id !== b) wrong.push(`${b} gave ${JSON.stringify(h)}`); }
+      say(`side ${v}: a click on each of ${Object.keys(spots).length} buildings in sight`, !wrong.length, wrong.join('; '));
+      const sky = await click(20, 20); say(`side ${v}: the sky is nothing`, sky === null, JSON.stringify(sky));
+      await p.evaluate(() => window.__island.scene.turn(1));
+    }
+    await rest();
+    await p.evaluate(() => window.__island.scene.focus('portal', { shiftX: -0.2 * innerWidth }));
+    await p.waitForTimeout(2500);
+    const q = await p.evaluate(() => { const { stats } = window.__island, e = stats.engine, i = e.items.find((t) => t.building === 'portal'); return e.screen([...i.mid, (i.at[2] + i.top) / 2]); });
+    say('focus puts the portal into the middle of the left 60%', Math.abs(q[0] - 432) < 3 && q[1] > 200 && q[1] < 700, q.map(Math.round).join());
+    await png(p, 'focus');
+    await p.evaluate(() => window.__island.scene.focus(null));
+    await p.waitForTimeout(1500);
+    // paused means no frames
+    const still = await p.evaluate(async () => { const { scene, stats } = window.__island; scene.setPaused(true); void scene.walk('me', 'portal'); scene.turn(1); scene.setTime('night'); const n = stats.frames; await new Promise((r) => setTimeout(r, 1500)); const m = stats.frames; scene.setPaused(false); await new Promise((r) => setTimeout(r, 1500)); return [m - n, stats.frames - m]; });
+    say('no frames while paused, frames again after', still[0] === 0 && still[1] > 0, still.join());
+    // lost graphics
+    const back = await p.evaluate(async () => {
+      const { stats } = window.__island, gl = document.querySelector('canvas').getContext('webgl2'), x = gl.getExtension('WEBGL_lose_context'), n = stats.frames;
+      x.loseContext(); await new Promise((r) => setTimeout(r, 300)); const m = stats.frames; x.restoreContext(); await new Promise((r) => setTimeout(r, 4000)); return [n, m, stats.frames, gl.isContextLost(), gl.getError()];
+    });
+    say('draws again after the graphics were lost', back[2] > back[1] && !back[3] && back[4] === 0, back.join());
+    await png(p, 'after-lost');
+    await p.evaluate(() => window.__island.scene.dispose());
+    const cycle = (same) => p.evaluate(async (same) => {
+      const { openScene } = window.__island, mine = document.createElement('canvas'); mine.style.cssText = 'width:400px;height:300px';
+      for (let i = 0; i < 20; i++) {
+        const c = same ? mine : mine.cloneNode(); document.body.append(c);
+        const { scene, stats } = await openScene(c);
+        scene.setPeople([{ id: 'a', name: 'a', figure: 'sui' }]); void scene.walk('a', 'portal'); if (i % 5 === 0) scene.setTime('night');
+        await new Promise((r) => setTimeout(r, 30)); while (!stats.frames) await new Promise((r) => setTimeout(r, 20));
+        scene.dispose(); scene.dispose(); c.remove();
+        if (stats.engine.memory.textures || stats.engine.memory.geometries) return stats.engine.memory;
+      }
+      return null;
+    }, same);
+    await cycle(false);
+    const a = await count(), left = await cycle(false), b = await count(), again = await cycle(true), c = await count();
+    say('20 times on new canvases: nothing left on the card', left === null, JSON.stringify(left));
+    say('20 times on one canvas: nothing left on the card', again === null, JSON.stringify(again));
+    say('no listeners or memory pile up', b.listeners <= a.listeners + 2 && c.listeners <= b.listeners + 4 && c.heap < a.heap + 15, JSON.stringify([a, b, c]));
+    const no = await p.evaluate(async () => { const c = document.createElement('canvas'); c.getContext = () => null; try { await window.__island.openScene(c); return null; } catch (e) { return e.message; } });
+    say('says so without WebGL', !!no, no);
+  },
+
+  async cost() {
+    const [w = 1440, h = 900, d = 1] = args.map(Number), t = Date.now(), p = await open('?bare', w, h, d), cdp = await p.context().newCDPSession(p);
+    console.log(`SOFTWARE DRAWING (no graphics card), ${w}x${h} at ${d}`, `ready after ${Date.now() - t} ms`);
+    await p.waitForTimeout(3000);
+    const r = await p.evaluate(async () => {
+      const { scene, stats } = window.__island, e = stats.engine, gl = document.querySelector('canvas').getContext('webgl2'), done = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+      scene.setPaused(true);
+      const time = (n, f) => { const l = []; for (let i = 0; i < n; i++) { const a = performance.now(); f(i); e.draw(); done(); l.push(performance.now() - a); } l.sort((a, b) => a - b); return `${l[n >> 1].toFixed(0)} ms (slowest ${l[n - 1].toFixed(0)})`; };
+      const out = { 'water or walking': time(15, (i) => { e.time = i / 8; }), 'turning, fine': time(8, (i) => { e.yaw = i * 7; e.dirty = true; }) };
+      e.fine = 1; out['turning, quick'] = time(8, (i) => { e.yaw = i * 7; e.dirty = true; }); e.fine = 2; e.dirty = true;
+      e.night = 1; out.night = time(10, (i) => { e.time = i / 8; }); e.night = 0;
+      const n = stats.frames; scene.setPaused(false); await new Promise((r) => setTimeout(r, 500)); const m = stats.frames, a = performance.now(); await new Promise((r) => setTimeout(r, 4000)); out['pictures a second at rest'] = ((stats.frames - m) / (performance.now() - a) * 1000).toFixed(1); void n;
+      out.onCard = e.memory; out.buffer = `${e.W}x${e.H}`;
+      return out;
+    });
+    console.log(r);
+    await cdp.send('Performance.enable'); await cdp.send('HeapProfiler.collectGarbage');
+    const m = Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map((q) => [q.name, q.value]));
+    console.log('script memory MB', Math.round(m.JSHeapUsedSize / 1e6));
   },
 };
 try { await modes[mode](); } finally { await browser.close(); for (const s of servers) s.close(); }

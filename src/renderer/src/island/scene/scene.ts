@@ -227,7 +227,7 @@ class Living implements IslandScene {
     this.raf = 0;
     if (this.gone || this.paused || this.lost || document.hidden) return;
     if (window.devicePixelRatio !== this.e.dpr && Math.min(MAX_DPR, window.devicePixelRatio) !== this.e.dpr) this.fit();
-    const dt = this.last ? now - this.last : 0, step = Math.min(dt, 100);
+    const dt = this.last ? now - this.last : 0, step = Math.min(dt, 250); // after a hiccup nobody jumps
     this.last = now;
     this.clock += step;
     this.crowd.tick(step / 1000);

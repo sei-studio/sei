@@ -65,10 +65,10 @@ export function panFor(p: Vec3, yaw: number, dx: number, dy: number, o: Origin):
 
 export const viewOf = (yaw: number): number => ((Math.round(yaw / STEP) % VIEWS) + VIEWS) % VIEWS;
 
-/** nearest yaw of the wanted kind of view */
+/** The next side of the wanted kind. Both neighbours are as near; this one swaps the first side with the one that shows all doors, and back. */
 export function yawFor(view: 'flat' | 'diagonal', yaw: number): number {
   const n = Math.round(yaw / STEP), odd = Math.abs(n % 2) === 1;
-  return ((view === 'flat') === odd ? n : n + 1) * STEP;
+  return ((view === 'flat') === odd ? n : odd ? n + 1 : n - 1) * STEP;
 }
 
 /** even curve from rest to rest, with the speed it had at the start */

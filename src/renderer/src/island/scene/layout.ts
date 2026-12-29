@@ -95,13 +95,13 @@ export const BUILDING_IDS = Object.keys(BUILDING_MODEL) as BuildingId[];
 /** Where someone who walks to a building stops: in front of its door, on the ground. */
 export const DOORS: Record<BuildingId, readonly [number, number]> = {
   portal: [15.7, 4.55], guild: [6.6, 3.5], campfire: [6.0, 11.0], tower: [4.35, 5.95], terminal: [2.3, 12.25],
-  workshop: [7.35, 13.4], yourHouse: [9.6, 11.2], house1: [1.95, 13.5], house2: [5.7, 14.75], house3: [15.2, 8.0], house4: [2.05, 6.6],
+  workshop: [7.35, 13.4], yourHouse: [9.6, 11.2], house1: [1.95, 13.5], house2: [5.7, 14.75], house3: [15.2, 8.0], house4: [2.75, 6.15],
 };
 /** The stumps round the fire: people who come to the campfire sit here while there is room. x, y, height of the seat. */
 export const SEATS: readonly Vec3[] = [[0.42, 1.42, 0.3], [1.42, 0.42, 0.3], [0.42, 0.42, 0.3], [0.33, 0.92, 0.3], [0.92, 0.33, 0.3]].map(
   ([x, y, z]) => { const c = itemOf('campfire').at; return [c[0] + x, c[1] + y, c[2] + z] as Vec3; });
 /** Where people without a place of their own stand when they appear. */
-export const STROLL: readonly (readonly [number, number])[] = [[2.45, 13.1], [7.4, 3.6], [13.7, 7.9], [6.6, 6.1], [14.0, 3.6], [6.95, 13.3], [10.2, 6.1], [7.2, 8.8], [13.4, 5.7], [5.8, 7.6], [8.7, 3.6], [3.9, 9.6]];
+export const STROLL: readonly (readonly [number, number])[] = [[6.6, 6.1], [7.4, 3.6], [13.7, 7.9], [8.2, 7.2], [14.0, 3.6], [6.95, 13.3], [10.2, 6.1], [7.2, 8.8], [13.4, 5.7], [5.8, 7.6], [8.7, 3.6], [3.9, 9.6], [2.45, 13.1]];
 
 /** Lamps, windows and fire at night: x, y, z, reach, colour, strength. */
 export interface Light { at: Vec3; r: number; warm: boolean; rgb: Vec3; power: number }
@@ -112,7 +112,7 @@ export const LIGHTS: Light[] = [
   light(near('campfire', 1, 1, 0.5), 3.3, W, 0.95),
   light(near('guild', 2.7, 3.5, 1), 1.7, W, 0.75), light(near('guild', 4.2, 2, 1.1), 1.4, W, 0.7),
   light(near('yourHouse', 1.1, 1.8, 0.8), 1.5, W, 0.7), light(near('yourHouse', 1.8, 0.9, 0.9), 1.3, W, 0.7),
-  light(near('house1', 0.9, 2.2, 2.3), 1.5, W, 0.75), light(near('house1', 0.3, 2.7, 0.9), 1.1, W, 0.6),
+  light(near('house1', 1.15, 1.85, 2.9), 1.4, W, 0.75), light(near('house1', 0.06, 2.2, 0.9), 1.1, W, 0.6),
   light(near('house2', 1.3, 2.5, 1.4), 1.6, W, 0.7),
   light(near('house3', 0.9, 1.6, 1.7), 1.2, W, 0.6),
   light(near('house4', 0.5, 1.4, 0.8), 1.3, W, 0.7), light(near('house4', 1.4, 0.8, 0.9), 1.2, W, 0.6),

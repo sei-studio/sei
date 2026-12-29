@@ -14,6 +14,8 @@ describe('camera', () => {
   it('goes to the nearest side of the wanted kind and stays when already there', () => {
     expect(yawFor('diagonal', 90)).toBe(90);
     expect(yawFor('flat', 135)).toBe(135);
+    expect(viewOf(yawFor('flat', 0))).toBe(7);
+    expect(yawFor('diagonal', yawFor('flat', 0))).toBe(0);
     for (let y = -360; y <= 360; y += 45) { expect(Math.abs(yawFor('flat', y) / 45) % 2).toBe(1); expect(Math.abs(yawFor('diagonal', y) / 45) % 2).toBe(0); expect(Math.abs(yawFor('flat', y) - y)).toBeLessThanOrEqual(45); }
     expect([-45, 0, 360, 315].map(viewOf)).toEqual([7, 0, 0, 7]);
   });
