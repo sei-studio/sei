@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Island scene</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #f9ead0; font: 600 14px system-ui; color: #fff; }
+      canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+      #bar { position: fixed; left: 12px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 6px; max-width: calc(100vw - 24px); }
+      #bar button, #bar select, #out { background: #101f45e0; color: #fff; border: 0; border-radius: 6px; padding: 7px 10px; font: inherit; }
+      #out { position: fixed; left: 12px; top: 12px; white-space: pre; }
+      #panel { position: fixed; right: 0; top: 0; width: 40%; height: 100%; background: #101f45e0; }
+      .tag { position: fixed; left: 0; top: 0; background: #101f45e0; border-radius: 5px; padding: 2px 7px; font-size: 12px; white-space: nowrap; pointer-events: none; }
+      .tag.say { background: #fff6e0; color: #101f45; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <canvas></canvas>
+    <div id="panel" hidden></div>
+    <div id="tags"></div>
+    <div id="out"></div>
+    <div id="bar"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

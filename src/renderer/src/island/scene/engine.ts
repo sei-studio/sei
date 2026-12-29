@@ -1,0 +1,388 @@
+/**
+ * Draws the island. Give it the loaded data and a canvas; it knows nothing about clocks, clicks or the app.
+ *
+ * Ported from the approved page. The still things are drawn once per turn at double size, one real sample per pixel is kept,
+ * and the light pass on top (water, fire, outlines, people) runs as often as something moves.
+ */
+import {
+  BufferAttribute, BufferGeometry, Camera, Color, DataTexture, DoubleSide, GLSL3, Mesh, NearestFilter, NoBlending, NormalBlending, Points, RawShaderMaterial, RGBAFormat, Scene, Texture,
+  UnsignedByteType, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget, type IUniform, type ShaderMaterialParameters,
+} from 'three';
+import * as S from './shaders';
+import { AXIS, camera, project, STEP, viewOf, type Cam, type Origin } from './camera';
+import { fadedFrom, FALLS, LAND, LIGHTS, MODELS, PIVOT, ROCKS, UNDER, WATER, type Item } from './layout';
+import { lab, R, type Vec3 } from './math';
+import { CELL_H, CELL_W, type Data, type FallPicture, type Figure } from './load';
+import { FALL_ID, WATER_ID, type Drawn, type Look } from './hit';
+
+/** A figure to draw. */
+export interface Actor { id: string; at: Vec3; row: number; frame: number; sheet: Figure }
+
+/** Row of the sky picture that lies behind the middle of the island. */
+const SKY_ROW = 1000 + 300;
+
+const tex = (d: Uint8Array, w: number, h: number): DataTexture => {
+  const t = new DataTexture(d, w, h, RGBAFormat, UnsignedByteType, undefined, undefined, undefined, NearestFilter, NearestFilter);
+  t.needsUpdate = true;
+  return t;
+};
+const labTex = ({ px, w, h }: FallPicture): DataTexture => {
+  const o = new Uint8Array(w * h * 4);
+  for (let i = 0; i < w * h; i++) { const c = lab(px[i * 3], px[i * 3 + 1], px[i * 3 + 2]); o[i * 4] = c[0] * 255 + 0.5; o[i * 4 + 1] = (c[1] + 0.25) * 510 + 0.5; o[i * 4 + 2] = (c[2] + 0.25) * 510 + 0.5; o[i * 4 + 3] = 255; }
+  return tex(o, w, h);
+};
+const paletteTex = (palette: Uint8Array): DataTexture => {
+  const o = new Uint8Array(512 * 512 * 4), n = palette[0] + 1;
+  for (let i = 0; i < 262144; i++) { const q = 1 + palette[1 + n * 3 + i] * 3; o[i * 4] = palette[q]; o[i * 4 + 1] = palette[q + 1]; o[i * 4 + 2] = palette[q + 2]; o[i * 4 + 3] = 255; }
+  return tex(o, 512, 512);
+};
+type Uniforms = Record<string, IUniform>;
+const material = (vertexShader: string, fragmentShader: string, uniforms: Uniforms, extra: ShaderMaterialParameters = {}): RawShaderMaterial =>
+  new RawShaderMaterial({ glslVersion: GLSL3, vertexShader, fragmentShader, uniforms, side: DoubleSide, blending: NoBlending, ...extra });
+const FLAT: ShaderMaterialParameters = { depthTest: false, depthWrite: false };
+
+export class Engine {
+  yaw = 0;
+  /** where the middle of the screen lies on the island, in tiles from the pivot */
+  pan: [number, number] = [0, 0];
+  /** screen pixels per picture pixel */
+  k = 1;
+  /** the k that shows the whole island */
+  fit = 1;
+  cw = 1;
+  ch = 1;
+  dpr = 1;
+  /** 2: smooth picking of samples, 1: quick, for slow graphics while turning */
+  fine: 1 | 2 = 2;
+  time = 0;
+  /** number of the building with a light line round it */
+  selected = 0;
+  /** 0..1: how far the things in front of buildings have faded */
+  ghost = 0;
+  ghostReady = false;
+  night = 0;
+  flame = 1;
+  dirty = true;
+  actors: Actor[] = [];
+  readonly origin: Origin;
+
+  private readonly r: WebGLRenderer;
+  private readonly none = new Camera();
+  private readonly still = new Scene();
+  private readonly folk = new Scene();
+  private readonly men: { mesh: Mesh; actor: Actor | null; shadow: boolean }[] = [];
+  private readonly manGeo = new BufferGeometry();
+  private readonly quadGeo = new BufferGeometry();
+  private readonly uCam = { value: new Vector4() };
+  private readonly uBuf = { value: new Vector2() };
+  private readonly W: number;
+  private readonly H: number;
+  private readonly big: WebGLRenderTarget;
+  private readonly A: WebGLRenderTarget;
+  private B: WebGLRenderTarget | null = null;
+  private S: WebGLRenderTarget | null = null;
+  private readonly res: RawShaderMaterial;
+  private readonly light: RawShaderMaterial;
+  private readonly man: RawShaderMaterial;
+  private readonly blit: RawShaderMaterial;
+  private readonly quads: Record<'res' | 'light' | 'blit', Scene>;
+  private readonly box: Vec3[] = [];
+  private readonly trash: { dispose(): void }[] = [];
+  private sky: DataTexture;
+  private zoomed = false;
+
+  constructor(canvas: HTMLCanvasElement, private readonly data: Data, private readonly items: Item[]) {
+    const r = (this.r = new WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: false }));
+    r.autoClear = false;
+    this.sky = data.sky;
+    const keep = <T extends { dispose(): void }>(o: T): T => { this.trash.push(o); return o; };
+    this.quadGeo.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+    keep(this.quadGeo);
+
+    // how far the island reaches, for framing. Hanging plants do not count
+    const box = this.box;
+    for (const b of LAND) for (const x of b.x) for (const y of b.y) box.push([x, y, b.z], [x, y, b.bottom]);
+    for (const u of UNDER) box.push([u[0], u[1], u[3] - u[4]]);
+    for (const t of items) { const [a, b] = MODELS[t.model].box; for (const x of [a[0], b[0]]) for (const y of [a[1], b[1]]) for (const z of [a[2], b[2]]) box.push([t.at[0] + x * 0.8, t.at[1] + y * 0.8, t.at[2] + z]); }
+    let w = 0, up = 0, dn = 0;
+    for (let a = 0; a < 360; a += 3) { const e = this.reach(a); w = Math.max(w, -e[0], e[1]); up = Math.max(up, -e[2]); dn = Math.max(dn, e[3]); }
+    this.W = Math.ceil(w + 12) * 2;
+    this.H = Math.ceil(up + dn + 90);
+    this.origin = [PIVOT[0], PIVOT[1], this.W / 2, Math.ceil(up + 14)];
+    const uC = { value: new Vector4(...this.origin) }, shared: Uniforms = { uCam: this.uCam, uC, uBuf: this.uBuf };
+
+    // everything that stands
+    const pm = keep(material(S.pointVS, S.pointFS, { ...shared, uLo: { value: new Vector3() }, uAt: { value: new Vector3() }, uTurn: { value: new Vector3(1, 0, 0) }, uId: { value: 0 } }));
+    const put = (geo: BufferGeometry, lo: Vec3, at: Vec3, turn: number, half: number, id: number): void => {
+      const o = new Points(geo, pm), a = (turn * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+      o.frustumCulled = false;
+      o.userData.id = id;
+      o.onBeforeRender = () => { const u = pm.uniforms; u.uLo.value.set(...lo); u.uAt.value.set(...at); u.uTurn.value.set(c, s, half); u.uId.value = id; pm.uniformsNeedUpdate = true; };
+      this.still.add(o);
+    };
+    for (const i of items) { const m = data.models.get(i.model)!; put(m.geo, m.lo, i.at, i.turn, i.half, i.id); }
+    for (const m of data.models.values()) keep(m.geo);
+    const { land } = data;
+    if (land.hang) { const e = -8 - 0.5 / R; put(keep(land.hang), [e, e, e], [0, 0, 0], 0, 0, 0); }
+    const lm = new Mesh(keep(land.geo), keep(material(S.landVS, S.landFS, { ...shared, tLand: { value: keep(tex(land.px, land.w, land.h)) } })));
+    lm.frustumCulled = false;
+    this.still.add(lm);
+    const wet = new Mesh(keep(waterGeometry()), keep(material(S.wetVS, S.wetFS, shared)));
+    wet.frustumCulled = false;
+    this.still.add(wet);
+
+    const target = (w: number, h: number, depthBuffer: boolean): WebGLRenderTarget => keep(new WebGLRenderTarget(w, h, { count: 2, depthBuffer, stencilBuffer: false, minFilter: NearestFilter, magFilter: NearestFilter, generateMipmaps: false }));
+    this.big = target(this.W * 2, this.H * 2, true);
+    this.A = target(this.W, this.H, false);
+    this.res = keep(material(S.quadVS, S.resolveFS, { tA: { value: this.big.textures[0] }, tB: { value: this.big.textures[1] }, uSS: { value: 2 } }, FLAT));
+
+    // the moving part
+    const v4 = (a: number[][]): Vector4[] => a.map((q) => new Vector4(...q)), T = data.water.map((c) => new Vector3(...c));
+    const rocks = ROCKS.map((p) => [...p, 0]);
+    const uNight = { value: 0 }, uFlame = { value: 1 }, tSky = { value: this.sky as Texture }, tSkyN = { value: this.sky as Texture };
+    this.light = keep(material(S.quadVS, S.sceneFS(WATER.length, FALLS.length, Math.max(1, rocks.length), LIGHTS), {
+      uCam: this.uCam, uC, uNight, uFlame, tSky, tSkyN,
+      tA: { value: this.A.textures[0] }, tB: { value: this.A.textures[1] }, tA2: { value: this.A.textures[0] }, tB2: { value: this.A.textures[1] },
+      tPal: { value: keep(paletteTex(data.palette)) }, tSide: { value: keep(labTex(data.falls.side)) }, tMist: { value: keep(labTex(data.falls.mist)) },
+      uOff: { value: new Vector2() }, uSize: { value: new Vector2() }, uSky: { value: new Vector2() }, uPh: { value: 0 }, uT: { value: 0 }, uGhost: { value: 0 }, uSel: { value: 0 }, uSelOn: { value: 0 }, uLine: { value: 1 },
+      wR: { value: v4(WATER.map((q) => [...q.x, ...q.y])) }, wZ: { value: v4(WATER.map((q) => [q.z, q.flow[1] === 'y' ? 1 : 0, q.round ?? 0, 0])) },
+      fA: { value: v4(FALLS.map((f) => [f.at, ...f.span, f.top])) }, fB: { value: v4(FALLS.map((f) => [f.foot, f.side[1] === 'y' ? 1 : 0, f.side[0] === '+' ? 1 : -1, f.mist ? 1 : 0])) },
+      rock: { value: v4(rocks.length ? rocks : [[0, 0, -99, 0]]) }, W0: { value: T[0] }, W1: { value: T[1] }, W2: { value: T[2] }, WW: { value: T[3] },
+    }, FLAT));
+    this.manGeo.setAttribute('position', new BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0]), 3));
+    this.manGeo.setIndex([0, 1, 2, 1, 3, 2]);
+    keep(this.manGeo);
+    const { uOff, uSize } = this.light.uniforms;
+    this.man = keep(material(S.manVS, S.manFS(LIGHTS), {
+      uNight, uFlame, uOff, uSize, tMan: { value: null }, tA: { value: null }, tB: { value: null }, uBox: { value: new Vector4() }, uCell: { value: new Vector2() }, uFoot: { value: new Vector3() }, uShadow: { value: 0 }, uWorld: { value: new Vector3() },
+    }, { ...FLAT, transparent: true, blending: NormalBlending }));
+    this.blit = keep(material(S.quadVS, S.blitFS, { uNight, tSky, tSkyN, tS: { value: null }, uK: { value: new Vector3() }, uSh: { value: new Vector2() }, uSky: { value: new Vector2() } }, FLAT));
+    const quad = (m: RawShaderMaterial): Scene => { const o = new Mesh(this.quadGeo, m), s = new Scene(); o.frustumCulled = false; s.add(o); return s; };
+    this.quads = { res: quad(this.res), light: quad(this.light), blit: quad(this.blit) };
+  }
+
+  get cam(): Cam { return camera(this.yaw); }
+  /** 0..7 */
+  get view(): number { return viewOf(this.yaw); }
+  get resting(): boolean { return Math.abs(this.yaw / STEP - Math.round(this.yaw / STEP)) < 1e-6; }
+  get memory(): { textures: number; geometries: number } { return { ...this.r.info.memory }; }
+
+  setNightSky(sky: DataTexture): void {
+    this.trash.push(sky);
+    this.light.uniforms.tSkyN.value = sky;
+  }
+
+  /** left, right, top, bottom of the island round the pivot, seen from this side */
+  private reach(deg: number): [number, number, number, number] {
+    const a = (deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a), e: [number, number, number, number] = [1e9, -1e9, 1e9, -1e9], [px, py] = PIVOT;
+    for (const [x, y, z] of this.box) {
+      const X = (x - px) * c - (y - py) * s, Y = (x - px) * s + (y - py) * c, u = (X - Y) * 24, v = (X + Y) * 12 - z * 29.3939;
+      if (u < e[0]) e[0] = u; if (u > e[1]) e[1] = u; if (v < e[2]) e[2] = v; if (v > e[3]) e[3] = v;
+    }
+    return e;
+  }
+
+  /** Canvas size in its own pixels. */
+  size(w: number, h: number, dpr: number): void {
+    this.cw = w; this.ch = h; this.dpr = dpr;
+    this.r.setPixelRatio(1);
+    this.r.setSize(w, h, false);
+    const f = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => this.reach(n * STEP));
+    const iw = 2 * Math.max(...f.map((e) => Math.max(e[1], -e[0]))), ih = 2 * Math.max(...f.map((e) => Math.max(e[3] - AXIS, AXIS - e[2])));
+    this.fit = Math.max(1, Math.floor(Math.min((w * 1.02) / iw, h / (ih * 1.02))));
+    this.applyK(this.zoomed ? Math.max(this.k, this.fit) : this.fit);
+  }
+
+  private applyK(k: number): void {
+    this.k = k;
+    const w = Math.ceil(this.cw / k) + 1, h = Math.ceil(this.ch / k) + 1;
+    if (!this.S || this.S.width !== w || this.S.height !== h) {
+      this.S?.dispose();
+      this.S = new WebGLRenderTarget(w, h, { depthBuffer: false, minFilter: NearestFilter, magFilter: NearestFilter, generateMipmaps: false });
+    }
+    this.light.uniforms.uSize.value.set(w, h);
+  }
+
+  /** Whole steps only, so pixels stay square; the spot at (x, y) stays where it is. True when something changed. */
+  zoom(k: number, x: number, y: number): boolean {
+    k = Math.min(Math.max(Math.round(k), this.fit), Math.max(this.fit + 2, Math.ceil(2.7 * this.dpr)));
+    if (k === this.k) return false;
+    const a = (x - this.cw / 2) * (1 / this.k - 1 / k), b = (y - this.ch / 2) * (1 / this.k - 1 / k);
+    this.zoomed = k !== this.fit;
+    this.applyK(k);
+    if (this.zoomed) this.pan = this.held(this.yaw, -a, -b); else this.pan = [0, 0];
+    return true;
+  }
+
+  /** The pan after a drag by (du, dv) picture pixels; the middle of the screen never leaves the island. */
+  held(yaw: number, du = 0, dv = 0): [number, number] {
+    const e = this.reach(yaw), a = (yaw * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a), lx = ((e[1] - e[0]) / 2) * 0.92, ly = ((e[3] - e[2]) / 2) * 0.92;
+    let X = this.pan[0] * c - this.pan[1] * s, Y = this.pan[0] * s + this.pan[1] * c;
+    const u = Math.max(-lx, Math.min(lx, (X - Y) * 24 - du)), v = Math.max(-ly, Math.min(ly, (X + Y) * 12 - dv));
+    X = (u / 24 + v / 12) / 2; Y = (v / 12 - u / 24) / 2;
+    return [X * c + Y * s, -X * s + Y * c];
+  }
+
+  /** the picture pixel in the middle of the screen */
+  private centre(): [number, number] {
+    const [c, s] = this.cam, X = this.pan[0] * c - this.pan[1] * s, Y = this.pan[0] * s + this.pan[1] * c;
+    return [this.origin[2] + (X - Y) * 24, this.origin[3] + AXIS + (X + Y) * 12];
+  }
+  /** whole picture pixels, then the rest in screen pixels, so nothing trembles by a whole picture pixel */
+  private offset(): [number, number, number, number] {
+    const [x, y] = this.centre(), k = this.k, a = x - this.cw / 2 / k, b = y - this.ch / 2 / k, i = Math.floor(a), j = Math.floor(b);
+    return [i, j, Math.round((a - i) * k), Math.round((b - j) * k)];
+  }
+  /** a spot of the island in canvas pixels */
+  screen(p: Vec3): [number, number] {
+    const q = project(p, this.cam, this.origin), o = this.offset();
+    return [(q[0] - o[0]) * this.k - o[2], (q[1] - o[1]) * this.k - o[3]];
+  }
+  /** a canvas pixel in the picture */
+  pixel(x: number, y: number): [number, number] {
+    const o = this.offset();
+    return [Math.floor((x + o[2]) / this.k) + o[0], Math.floor((y + o[3]) / this.k) + o[1]];
+  }
+
+  private drawStillTo(target: WebGLRenderTarget, hide?: number[]): void {
+    const r = this.r, ss = this.fine, [c, s, k] = this.cam, w = this.W * ss, h = this.H * ss;
+    this.uCam.value.set(c, s, k, ss);
+    this.uBuf.value.set(w, h);
+    for (const o of this.still.children) o.visible = !(hide && o.userData.id && hide.includes(o.userData.id));
+    this.big.viewport.set(0, 0, w, h);
+    this.big.scissor.set(0, 0, w, h);
+    this.big.scissorTest = false;
+    r.setRenderTarget(this.big);
+    r.setClearColor(WHITE, 1);
+    r.clear(true, true, false);
+    r.render(this.still, this.none);
+    this.res.uniforms.uSS.value = ss;
+    r.setRenderTarget(target);
+    r.render(this.quads.res, this.none);
+  }
+
+  /** What to fade from this side so no building is hidden for good. */
+  fadeSet(): number[] | null { const f = fadedFrom(this.view, this.data.land.fade, this.items); return f.length && this.resting ? f : null; }
+  drawStill(): void { this.drawStillTo(this.A); this.dirty = false; this.ghostReady = false; }
+  prepareGhost(): boolean {
+    const f = this.fadeSet();
+    if (!f) return false;
+    if (!this.B) this.trash.push((this.B = this.A.clone()));
+    if (!this.ghostReady) {
+      this.drawStillTo(this.B, f);
+      this.light.uniforms.tA2.value = this.B.textures[0];
+      this.light.uniforms.tB2.value = this.B.textures[1];
+      this.ghostReady = true;
+    }
+    return true;
+  }
+  private get front(): WebGLRenderTarget { return this.ghostReady && this.ghost > 0.5 && this.B ? this.B : this.A; }
+
+  /** Corner of the figure's cell, and its foot, in the picture. */
+  private place(a: Actor): { x: number; y: number; footX: number; footY: number; depth: number } {
+    const q = project(a.at, this.cam, this.origin), footX = Math.round(q[0]), footY = Math.round(q[1]);
+    return { x: footX - CELL_W / 2, y: footY - a.sheet.foot[a.row][a.frame] + 2, footX, footY, depth: q[2] };
+  }
+  drawn(): Drawn[] {
+    return this.actors.map((a) => {
+      const p = this.place(a), { solid, w } = a.sheet, cx = a.frame * CELL_W, cy = a.row * CELL_H;
+      return { id: a.id, x: p.x, y: p.y, w: CELL_W, h: CELL_H, footY: p.footY, depth: p.depth, solid: (x, y) => solid[(cy + y) * w + cx + x] === 1 };
+    });
+  }
+
+  private castFigures(): void {
+    while (this.men.length < this.actors.length * 2) {
+      const shadow = this.men.length % 2 === 0, mesh = new Mesh(this.manGeo, this.man), m = { mesh, shadow, actor: null as Actor | null };
+      mesh.frustumCulled = false;
+      mesh.onBeforeRender = () => this.setMan(m.actor!, shadow);
+      this.folk.add(mesh);
+      this.men.push(m);
+    }
+    const far = this.actors.map((a) => [project(a.at, this.cam, this.origin)[2], a] as const).sort((p, q) => q[0] - p[0]);
+    this.men.forEach((m, i) => { const n = i >> 1; m.mesh.visible = n < far.length; m.actor = far[n]?.[1] ?? null; m.mesh.renderOrder = m.shadow ? n : 1000 + n; });
+  }
+  private setMan(a: Actor, shadow: boolean): void {
+    const u = this.man.uniforms, o = this.light.uniforms.uOff.value as Vector2, p = this.place(a), x = p.footX - o.x, y = p.footY - o.y, g = this.front;
+    if (shadow) u.uBox.value.set(x - 12, y - 5, 27, 11); else u.uBox.value.set(x - CELL_W / 2, p.y - o.y, CELL_W, CELL_H);
+    u.uCell.value.set(a.frame * CELL_W, a.row * CELL_H);
+    u.tMan.value = a.sheet.tex;
+    u.uFoot.value.set(x, y, p.depth);
+    u.uWorld.value.set(...a.at);
+    u.uShadow.value = shadow ? 1 : 0;
+    u.tA.value = g.textures[0];
+    u.tB.value = g.textures[1];
+    this.man.uniformsNeedUpdate = true;
+  }
+
+  draw(): void {
+    if (this.dirty) this.drawStill();
+    const r = this.r, u = this.light.uniforms, b = this.blit.uniforms, [ox, oy, dx, dy] = this.offset(), k = this.k, sw = this.sky.image.width as number;
+    u.uOff.value.set(ox, oy);
+    u.uPh.value = (Math.floor(this.time * 8) % 24) / 24;
+    u.uT.value = this.time;
+    u.uGhost.value = this.ghostReady ? this.ghost : 0;
+    u.uSel.value = this.selected;
+    u.uSelOn.value = this.selected ? 1 : 0;
+    u.uLine.value = Math.max(1, Math.min(5, Math.round((1.7 * this.dpr) / k)));
+    u.uNight.value = this.night;
+    u.uFlame.value = this.flame;
+    const c = this.centre(), turns = ((this.yaw % 360) + 360) % 360;
+    const X = 480 - this.cw / 2 / k - (turns / 360) * sw + (c[0] - this.origin[2]) * 0.35 + sw * 8, Y = SKY_ROW - this.ch / 2 / k + (c[1] - this.origin[3] - AXIS) * 0.35;
+    u.uSky.value.set(Math.round(X - dx / k), Math.round(Y - dy / k));
+    b.uSky.value.set(Math.round((X % sw) * k), Math.round(Y * k));
+    b.uSh.value.set(dx, dy);
+    this.castFigures();
+    r.setRenderTarget(this.S);
+    r.render(this.quads.light, this.none);
+    r.render(this.folk, this.none);
+    b.tS.value = this.S!.texture;
+    b.uK.value.set(k, k % 1 ? 1 : 0, this.ch);
+    r.setRenderTarget(null);
+    r.render(this.quads.blit, this.none);
+  }
+
+  /** True while something is see-through; look(..., true) then tells what. */
+  get fading(): boolean { return this.front === this.B; }
+  /** Reads the finished picture round a pixel. Waits for the graphics card, so only for clicks and a resting mouse. */
+  look(x: number, y: number, reach: number, faded = false): Look {
+    const x0 = Math.max(0, x - reach), y0 = Math.max(0, y - reach), w = Math.min(this.W, x + reach + 1) - x0, h = Math.min(this.H, y + reach + 1) - y0;
+    if (w <= 0 || h <= 0) return () => null;
+    const b = new Uint8Array(w * h * 4);
+    this.r.readRenderTargetPixels(faded ? this.A : this.front, x0, y0, w, h, b, 0, 1);
+    return (px, py) => {
+      const i = px - x0, j = py - y0, o = (j * w + i) * 4;
+      return i < 0 || j < 0 || i >= w || j >= h ? null : { id: b[o + 3], depth: b[o + 3] === 255 ? 99 : ((b[o] * 65536 + b[o + 1] * 256 + b[o + 2]) / 16777215) * 80 - 40 };
+    };
+  }
+
+  dispose(): void {
+    for (const o of this.trash) o.dispose();
+    this.data.sky.dispose();
+    this.S?.dispose();
+    this.still.clear();
+    this.folk.clear();
+    this.r.dispose();
+  }
+}
+const WHITE = new Color(1, 1, 1);
+
+function waterGeometry(): BufferGeometry {
+  const P: number[] = [], N: number[] = [], Q: number[] = [], I: number[] = [], X: number[] = [];
+  const sheet = (v: number[][], n: number[], q: number[][], id: number): void => {
+    const a = P.length / 3;
+    v.forEach((p, i) => { P.push(...p); N.push(...n); Q.push(...q[i]); I.push(id); });
+    X.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+  };
+  WATER.forEach((w, i) => {
+    const [x0, x1] = w.x, [y0, y1] = w.y, h = y1 - y0, r = w.round ?? 0;
+    sheet([[x0, y0, w.z], [x1, y0, w.z], [x0, y1, w.z], [x1, y1, w.z]], [0, 0, 1], [[0, 0, r, h], [x1 - x0, 0, r, h], [0, h, r, h], [x1 - x0, h, r, h]], WATER_ID + i);
+  });
+  FALLS.forEach((f, i) => {
+    const x = f.side[1] === 'x', g = f.side[0] === '+' ? 1 : -1, [a, b] = f.span, H = f.top - f.foot, m = f.mist ? H : 0, q = (s: number, z: number): number[] => (x ? [f.at, s, z] : [s, f.at, z]);
+    sheet([q(a, f.top), q(b, f.top), q(a, f.foot), q(b, f.foot)], x ? [g, 0, 0] : [0, g, 0], [[0, 0, 0, m], [b - a, 0, 0, m], [0, H, 0, m], [b - a, H, 0, m]], FALL_ID + i);
+  });
+  const g = new BufferGeometry();
+  for (const [name, v, n] of [['position', P, 3], ['aN', N, 3], ['aR', Q, 4], ['aId', I, 1]] as const) g.setAttribute(name, new BufferAttribute(new Float32Array(v), n));
+  g.setIndex(X);
+  return g;
+}

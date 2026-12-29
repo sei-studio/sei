@@ -1,0 +1,476 @@
+/** The living island: clocks, turning, gestures and clicks round the drawing in engine.ts and the people in crowd.ts. */
+import { clamp, type Vec3 } from './math';
+import { camera, ease, facingRow, panFor, STEP, toViewer, yawFor } from './camera';
+import { Crowd, frameOf, type WalkResult } from './crowd';
+import { Engine, type Actor } from './engine';
+import { hitAt } from './hit';
+import { BUILDING_IDS, ITEMS, type Item } from './layout';
+import { load, loadFigure, loadSky, type Figure } from './load';
+import { FIGURES } from './assets';
+import { WalkMap } from './walkmap';
+import type { BuildingId, Hit, IslandScene, Person } from './index';
+
+/** ms for one eighth of a turn */
+const TURN = 520, FADE = 220, GLIDE = 380, DUSK = 700;
+/** pause between pictures when only the water runs, and between pictures of a walk */
+const IDLE_MS = 125, WALK_MS = 30;
+const MAX_DPR = 2;
+const FALLBACK = 'kai';
+/** height of a figure in tiles, for name tags */
+const TALL = 1.42;
+
+export interface Stats { frames: number; /** ms of script and drawing calls of the last picture */ last: number; engine: Engine; crowd: Crowd }
+
+export interface SceneOptions { reducedMotion?: boolean; items?: Item[] }
+
+/** Contexts this module gave back, so the same canvas can be used again (React mounts twice while developing). */
+const given = new WeakMap<HTMLCanvasElement, { ext: WEBGL_lose_context; lost: Promise<void> }>();
+
+/** Settles when the scene on a canvas is gone. React's double mount asks for a second scene while the first still loads. */
+const taken = new WeakMap<HTMLCanvasElement, Promise<void>>();
+
+async function claim(canvas: HTMLCanvasElement): Promise<() => void> {
+  for (let before = taken.get(canvas); before; before = taken.get(canvas)) {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([before, new Promise<void>((_, no) => { t = setTimeout(() => no(new Error('island: this canvas already shows a scene')), 15000); })]).finally(() => clearTimeout(t));
+  }
+  let free = (): void => {};
+  taken.set(canvas, new Promise<void>((ok) => { free = () => { taken.delete(canvas); ok(); }; }));
+  return free;
+}
+
+async function revive(canvas: HTMLCanvasElement): Promise<void> {
+  const old = given.get(canvas);
+  if (!old) return;
+  given.delete(canvas);
+  await old.lost;
+  await new Promise<void>((ok, no) => {
+    const t = setTimeout(() => no(new Error('island: the graphics context did not come back')), 3000);
+    canvas.addEventListener('webglcontextrestored', () => { clearTimeout(t); ok(); }, { once: true });
+    old.ext.restoreContext();
+  });
+}
+
+export async function openScene(canvas: HTMLCanvasElement, o: SceneOptions = {}): Promise<{ scene: IslandScene; stats: Stats }> {
+  const free = await claim(canvas);
+  try {
+    await revive(canvas);
+    return await start(canvas, o, free);
+  } catch (e) {
+    free();
+    throw e;
+  }
+}
+
+async function start(canvas: HTMLCanvasElement, o: SceneOptions, free: () => void): Promise<{ scene: IslandScene; stats: Stats }> {
+  const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+  if (!gl || gl.isContextLost()) throw new Error('island: WebGL 2 is not available');
+  const items = o.items ?? ITEMS, stop = new AbortController();
+  try {
+    const data = await load([...new Set(items.map((i) => i.model))], stop.signal);
+    const s = new Living(canvas, gl, new Engine(canvas, data, items), items, o.reducedMotion ?? false, free);
+    return { scene: s, stats: s.stats };
+  } catch (e) {
+    stop.abort();
+    release(canvas, gl);
+    throw e;
+  }
+}
+
+function release(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext): void {
+  const ext = gl.getExtension('WEBGL_lose_context');
+  if (!ext) return;
+  const lost = new Promise<void>((ok) => canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); setTimeout(ok); }, { once: true }));
+  given.set(canvas, { ext, lost });
+  ext.loseContext();
+}
+
+interface Turn { from: number; to: number; panA: [number, number]; panB: [number, number]; start: number; span: number; kick: number }
+type Gesture =
+  | { mode: 'tap'; x: number; y: number; lastX: number; lastY: number; onLand: boolean }
+  | { mode: 'move'; lastX: number; lastY: number }
+  | { mode: 'turn'; x: number; yaw: number; lastX: number; at: number; drift: number }
+  | { mode: 'pinch'; d: number; k: number; x: number; y: number }
+  | { mode: 'none' };
+
+class Living implements IslandScene {
+  readonly stats: Stats;
+  private readonly crowd: Crowd;
+  private readonly figures = new Map<string, Figure | null>();
+  private readonly listeners = new Set<(h: Hit) => void>();
+  private readonly off = new AbortController();
+  private readonly watch: ResizeObserver;
+  private raf = 0;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private paused = false;
+  private gone = false;
+  private lost = false;
+  private last = 0;
+  private lastDraw = 0;
+  /** ms the island has been awake; walks and water stand still while paused */
+  private clock = 0;
+  private turning: Turn | null = null;
+  private target = 0;
+  private speed = 0;
+  private slow = 0;
+  private quick = false;
+  private recent: number[] = [];
+  private fadeFrom = 0;
+  private focused: { on: string; shift: number } | null = null;
+  private glide: { from: [number, number]; to: [number, number] | null; start: number } | null = null;
+  private dusk: { from: number; to: number; start: number } | null = null;
+  private nightSky: Promise<void> | null = null;
+  private wanted: 'day' | 'night' = 'day';
+  private readonly fingers = new Map<number, [number, number]>();
+  private act: Gesture | null = null;
+  private roll = 0;
+  private mouse: [number, number] | null = null;
+
+  constructor(private readonly canvas: HTMLCanvasElement, private readonly gl: WebGL2RenderingContext, private readonly e: Engine, private readonly items: Item[], private readonly reduced: boolean, private readonly free: () => void) {
+    this.crowd = new Crowd(new WalkMap(items), reduced);
+    this.stats = { frames: 0, last: 0, engine: e, crowd: this.crowd };
+    const at = { signal: this.off.signal };
+    canvas.addEventListener('pointerdown', this.down, at);
+    canvas.addEventListener('pointermove', this.drag, at);
+    canvas.addEventListener('pointerup', this.up, at);
+    canvas.addEventListener('pointercancel', this.up, at);
+    canvas.addEventListener('pointerleave', () => { this.mouse = null; }, at);
+    canvas.addEventListener('wheel', this.wheel, { ...at, passive: false });
+    canvas.addEventListener('webglcontextlost', (ev) => { ev.preventDefault(); this.lost = true; this.sleep(); }, at);
+    canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.e.dirty = true; this.wake(); }, at);
+    document.addEventListener('visibilitychange', () => { this.last = 0; this.wake(); }, at);
+    this.watch = new ResizeObserver(() => { this.fit(); });
+    this.watch.observe(canvas);
+    this.fit();
+  }
+
+  // ---- IslandScene
+
+  setPeople(people: Person[]): void {
+    if (this.gone) return;
+    this.crowd.set(people);
+    for (const p of people) void this.figure(p.figure);
+    if (this.focused && !this.spotOf(this.focused.on)) this.focus(null);
+    this.wake();
+  }
+
+  walk(id: string, to: BuildingId | { x: number; y: number }): Promise<WalkResult> {
+    if (this.gone) return Promise.resolve('replaced');
+    const p = this.crowd.walk(id, to);
+    this.wake();
+    return p;
+  }
+
+  turn(step: -1 | 1): void { this.turnTo(Math.round(this.target / STEP) * STEP + Math.sign(step) * STEP); }
+  setView(v: 'flat' | 'diagonal'): void { const y = yawFor(v, this.target); if (y !== this.target || y !== this.e.yaw) this.turnTo(y); }
+
+  focus(t: string | null, o: { shiftX?: number } = {}): void {
+    if (this.gone) return;
+    this.focused = t !== null && this.spotOf(t) ? { on: t, shift: o.shiftX ?? 0 } : null;
+    this.e.selected = this.focused && isBuilding(this.focused.on) ? (this.items.find((i) => i.building === this.focused!.on)?.id ?? 0) : 0;
+    this.glide = { from: this.e.pan, to: this.focused ? null : this.e.k > this.e.fit ? this.e.pan : [0, 0], start: this.clock };
+    this.wake();
+  }
+
+  setTime(t: 'day' | 'night'): void {
+    if (this.gone || t === this.wanted) return;
+    this.wanted = t;
+    this.nightSky ??= loadSky('night', this.off.signal).then((s) => { if (this.gone) s.dispose(); else this.e.setNightSky(s); }).catch(() => { this.nightSky = null; });
+    void this.nightSky.then(() => {
+      if (this.gone || this.wanted !== t) return;
+      this.dusk = { from: this.e.night, to: t === 'night' ? 1 : 0, start: this.clock };
+      this.wake();
+    });
+  }
+
+  setPaused(b: boolean): void {
+    if (this.gone || b === this.paused) return;
+    this.paused = b;
+    if (b) this.sleep(); else { this.last = 0; this.wake(); }
+  }
+
+  screenPos(t: string): { x: number; y: number } | null {
+    const p = this.gone ? null : this.spotOf(t, true);
+    if (!p) return null;
+    const [x, y] = this.e.screen(p), d = this.scale;
+    return { x: x / d, y: y / d };
+  }
+
+  on(ev: 'hit', f: (h: Hit) => void): () => void {
+    if (ev !== 'hit') return () => {};
+    const own = (h: Hit): void => f(h);
+    this.listeners.add(own);
+    return () => { this.listeners.delete(own); };
+  }
+
+  dispose(): void {
+    if (this.gone) return;
+    this.gone = true;
+    this.sleep();
+    this.off.abort();
+    this.watch.disconnect();
+    this.listeners.clear();
+    this.crowd.clear();
+    for (const f of this.figures.values()) f?.tex.dispose();
+    this.figures.clear();
+    this.canvas.style.cursor = '';
+    this.e.dispose();
+    release(this.canvas, this.gl);
+    this.free();
+  }
+
+  // ---- size and clocks
+
+  /** canvas pixels per css pixel */
+  private get scale(): number { return this.canvas.width / (this.canvas.clientWidth || 1) || 1; }
+
+  private fit(): void {
+    if (this.gone || !this.canvas.clientWidth || !this.canvas.clientHeight) return;
+    const d = Math.min(MAX_DPR, window.devicePixelRatio || 1), w = Math.round(this.canvas.clientWidth * d), h = Math.round(this.canvas.clientHeight * d);
+    if (w === this.e.cw && h === this.e.ch && d === this.e.dpr) return;
+    this.e.size(w, h, d);
+    if (this.focused) this.e.pan = this.panAim();
+    // A new size empties the canvas at once; draw before the browser shows it.
+    if (!this.paused && !this.lost && !document.hidden) this.paint();
+    this.wake();
+  }
+
+  private wake(): void {
+    if (this.raf || this.paused || this.gone || this.lost || document.hidden || this.e.cw < 2) return; // no size yet: the canvas is not in the page
+    clearTimeout(this.timer);
+    this.raf = requestAnimationFrame(this.frame);
+  }
+  private sleep(): void {
+    cancelAnimationFrame(this.raf);
+    clearTimeout(this.timer);
+    this.raf = 0;
+    this.last = 0;
+  }
+
+  private readonly frame = (now: number): void => {
+    this.raf = 0;
+    if (this.gone || this.paused || this.lost || document.hidden) return;
+    if (window.devicePixelRatio !== this.e.dpr && Math.min(MAX_DPR, window.devicePixelRatio) !== this.e.dpr) this.fit();
+    const dt = this.last ? now - this.last : 0, step = Math.min(dt, 250); // after a hiccup nobody jumps
+    this.last = now;
+    this.clock += step;
+    this.crowd.tick(step / 1000);
+    const e = this.e, spin = this.act?.mode === 'turn', walking = this.crowd.moving;
+    if (this.turning) this.advanceTurn(step, dt);
+    const live = !!this.turning || spin;
+    if (live) this.judgeSpeed(dt);
+    const fine = live && this.quick ? 1 : 2;
+    if (fine !== e.fine) { e.fine = fine; e.dirty = true; }
+    this.advanceView();
+    if (live) e.ghost = 0;
+    const smooth = live || !!this.glide || !!this.dusk || (e.ghost > 0 && e.ghost < 1) || (!e.ghostReady && !!e.fadeSet()) || this.fingers.size > 0 || e.dirty;
+    if (smooth || !walking || now - this.lastDraw > WALK_MS) {
+      if (!live && !e.dirty && e.prepareGhost()) e.ghost = this.reduced ? 1 : clamp((this.clock - this.fadeFrom) / FADE, 0, 1);
+      this.lastDraw = now;
+      this.paint();
+      if (this.mouse && !live) this.hover();
+    }
+    clearTimeout(this.timer);
+    if (smooth || walking) this.wake();
+    else if (!this.reduced) this.timer = setTimeout(() => this.wake(), IDLE_MS); // the water
+  };
+
+  private paint(): void {
+    const a = performance.now(), e = this.e, t = this.clock / 1000;
+    e.time = this.reduced ? 0 : t;
+    e.flame = this.reduced ? 1 : [1, 0.96, 0.92, 0.97, 1, 0.94][Math.floor(t * 8) % 6];
+    e.actors = [];
+    const face = toViewer(e.yaw);
+    for (const w of this.crowd.all.values()) {
+      const sheet = this.figures.get(w.person.figure) ?? this.figures.get(FALLBACK);
+      if (!sheet) continue;
+      const [hx, hy] = w.toViewer ? face : [w.hx, w.hy], row = facingRow(hx, hy, e.yaw, w.pose === 'walk');
+      let frame = frameOf(w, t, this.reduced);
+      if (!sheet.foot[row][frame]) frame = 0;
+      e.actors.push({ id: w.person.id, at: [w.x, w.y, w.z], row, frame, sheet } satisfies Actor);
+    }
+    e.draw();
+    this.stats.frames++;
+    this.stats.last = performance.now() - a;
+  }
+
+  private async figure(name: string): Promise<void> {
+    if (!FIGURES.includes(name)) name = FALLBACK;
+    if (this.figures.has(name)) return;
+    this.figures.set(name, null);
+    try {
+      const f = await loadFigure(name, this.off.signal);
+      if (this.gone) f.tex.dispose(); else { this.figures.set(name, f); this.wake(); }
+    } catch {
+      this.figures.delete(name);
+      if (!this.gone && name !== FALLBACK) void this.figure(FALLBACK);
+    }
+  }
+
+  // ---- turning and looking
+
+  /** From the speed it has now to rest at `to`, in one even curve. Another press adds to it. */
+  private turnTo(to: number): void {
+    if (this.gone) return;
+    this.target = to;
+    const e = this.e;
+    e.ghost = 0;
+    if (this.reduced || this.paused) { this.settle(to); return; }
+    const d = to - e.yaw, span = clamp(TURN * Math.sqrt(Math.abs(d) / STEP), 220, 1100);
+    this.turning = { from: e.yaw, to, panA: e.pan, panB: e.held(to), start: this.clock, span, kick: d ? clamp((this.speed * span) / d, -0.6, 2.6) * d : 0 };
+    this.recent = [];
+    this.wake();
+  }
+  private settle(yaw: number): void {
+    const e = this.e;
+    this.turning = null;
+    this.speed = 0;
+    e.yaw = yaw;
+    e.pan = this.focused ? this.panAim() : e.held(yaw);
+    e.dirty = true;
+    this.fadeFrom = this.clock;
+    this.wake();
+  }
+  private advanceTurn(step: number, dt: number): void {
+    const t = this.turning!, e = this.e, f = clamp((this.clock - t.start) / t.span, 0, 1), g = ease(f), y = t.from + (t.to - t.from) * g + t.kick * f * (1 - f) * (1 - f);
+    if (dt > 0 && step > 0) this.speed = (y - e.yaw) / step;
+    e.yaw = f === 1 ? t.to : y;
+    if (!this.focused) e.pan = [t.panA[0] + (t.panB[0] - t.panA[0]) * g, t.panA[1] + (t.panB[1] - t.panA[1]) * g];
+    e.dirty = true;
+    if (f === 1) { this.turning = null; this.speed = 0; this.fadeFrom = this.clock; }
+  }
+  /** Slow graphics (no real card) get single instead of double size pictures while turning; the resting picture is always fine. */
+  private judgeSpeed(dt: number): void {
+    if (dt <= 0 || dt >= 400) return;
+    this.recent.push(dt);
+    if (this.recent.length > 8) this.recent.shift();
+    if (this.recent.length === 8 && this.recent.reduce((a, b) => a + b) / 8 > 24) this.slow++; else this.slow = Math.max(0, this.slow - 0.2);
+    if (this.slow > 6) this.quick = true;
+  }
+  /** Focus, its way there, and nightfall. */
+  private advanceView(): void {
+    const e = this.e, g = this.glide;
+    if (g) {
+      const f = this.reduced ? 1 : ease((this.clock - g.start) / GLIDE), to = g.to ?? (this.focused ? this.panAim() : e.pan);
+      e.pan = [g.from[0] + (to[0] - g.from[0]) * f, g.from[1] + (to[1] - g.from[1]) * f];
+      if (f >= 1) this.glide = null;
+    } else if (this.focused) e.pan = this.panAim();
+    const d = this.dusk;
+    if (d) {
+      const f = this.reduced ? 1 : ease((this.clock - d.start) / DUSK);
+      e.night = d.from + (d.to - d.from) * f;
+      if (f >= 1) this.dusk = null;
+    }
+  }
+
+  /** The pan that holds the focused thing shift css pixels beside the middle, and not far above or below it. */
+  private panAim(): [number, number] {
+    const e = this.e, p = this.spotOf(this.focused!.on)!, k = e.k, half = e.ch / 2 / k, now = this.placeAt0(p);
+    return panFor(p, e.yaw, (this.focused!.shift * this.scale) / k, clamp(now, -half * 0.4, half * 0.5), e.origin);
+  }
+  /** How far under the middle of the screen a spot lies when the island is not moved. */
+  private placeAt0(p: Vec3): number { const [c, s, k] = camera(this.e.yaw), o = this.e.origin, x = p[0] - o[0], y = p[1] - o[1]; return (x * c - y * s + x * s + y * c) * 12 * k - p[2] * 29.3939 + 88; }
+
+  /** The middle of a thing, or with `over` the place for its name tag. */
+  private spotOf(t: string, over = false): Vec3 | null {
+    if (isBuilding(t)) {
+      const i = this.items.find((q) => q.building === t);
+      return i ? [i.mid[0], i.mid[1], over ? i.top : (i.at[2] + i.top) / 2] : null;
+    }
+    const w = this.crowd.all.get(t);
+    return w ? [w.x, w.y, w.z + (over ? TALL : TALL / 2)] : null;
+  }
+
+  // ---- hands: a drag to the side turns; closer up a drag on the island moves it. The wheel or two fingers come closer
+
+  private at(ev: PointerEvent | WheelEvent): [number, number] {
+    const b = this.canvas.getBoundingClientRect();
+    return [((ev.clientX - b.left) / (b.width || 1)) * this.canvas.width, ((ev.clientY - b.top) / (b.height || 1)) * this.canvas.height];
+  }
+  private hit(x: number, y: number, reach: number): Hit | null {
+    const e = this.e, [px, py] = e.pixel(x, y), n = Math.min(24, Math.ceil((reach * this.scale) / e.k));
+    return hitAt(px, py, n, e.look(px, py, n), { faded: e.fading ? e.look(px, py, 0, true) : undefined, items: this.items, map: this.crowd.map, people: e.drawn(), cam: e.cam, origin: e.origin });
+  }
+  private onLand(x: number, y: number): boolean { const [px, py] = this.e.pixel(x, y); return (this.e.look(px, py, 0)(px, py)?.id ?? 255) !== 255; }
+  private hover(): void {
+    if (this.fingers.size || !this.mouse) return;
+    const [x, y] = this.mouse, h = this.hit(x, y, 0);
+    this.canvas.style.cursor = h && h.kind !== 'ground' ? 'pointer' : 'default';
+    this.mouse = null;
+  }
+  private readonly pair = (): [number, number, number] => { const [a, b] = [...this.fingers.values()]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.hypot(a[0] - b[0], a[1] - b[1])]; };
+
+  private readonly down = (ev: PointerEvent): void => {
+    if (ev.button || this.paused || this.lost) return;
+    const [x, y] = this.at(ev);
+    try { this.canvas.setPointerCapture(ev.pointerId); } catch { /* the pointer is already up again */ }
+    this.fingers.set(ev.pointerId, [x, y]);
+    if (this.fingers.size === 1) this.act = { mode: 'tap', x, y, lastX: x, lastY: y, onLand: this.e.k > this.e.fit && this.onLand(x, y) };
+    else if (this.fingers.size === 2) {
+      if (this.act?.mode === 'turn') this.turnTo(Math.round(this.e.yaw / STEP) * STEP);
+      const p = this.pair();
+      this.act = { mode: 'pinch', d: p[2], k: this.e.k, x: p[0], y: p[1] };
+    }
+  };
+  private readonly drag = (ev: PointerEvent): void => {
+    const [x, y] = this.at(ev), e = this.e, d = this.scale;
+    if (!this.fingers.has(ev.pointerId)) { if (ev.pointerType === 'mouse') { this.mouse = [x, y]; this.hoverSoon(); } return; }
+    this.fingers.set(ev.pointerId, [x, y]);
+    let a = this.act;
+    if (!a || this.paused) return;
+    if (a.mode === 'tap') {
+      if (Math.hypot(x - a.x, y - a.y) < 7 * d) return;
+      if (a.onLand) a = { mode: 'move', lastX: a.lastX, lastY: a.lastY };
+      else { this.turning = null; this.speed = 0; this.recent = []; a = { mode: 'turn', x, yaw: e.yaw, lastX: x, at: performance.now(), drift: 0 }; }
+      this.act = a;
+      this.canvas.style.cursor = a.mode === 'move' ? 'grabbing' : 'ew-resize';
+    }
+    if (a.mode === 'move') { this.letGo(); e.pan = e.held(e.yaw, (x - a.lastX) / e.k, (y - a.lastY) / e.k); a.lastX = x; a.lastY = y; }
+    else if (a.mode === 'turn') {
+      const from = e.yaw, now = performance.now(), dt = now - a.at;
+      e.yaw = a.yaw - ((x - a.x) / d / Math.min(320, this.canvas.clientWidth * 0.6)) * 90;
+      e.dirty = true;
+      if (dt > 3) { this.speed = this.speed * 0.5 + ((e.yaw - from) / dt) * 0.5; a.at = now; }
+      a.drift = a.drift * 0.6 + (x - a.lastX) * 0.4;
+      a.lastX = x;
+    } else if (a.mode === 'pinch' && this.fingers.size > 1) {
+      const p = this.pair();
+      if (e.k > e.fit) { this.letGo(); e.pan = e.held(e.yaw, (p[0] - a.x) / e.k, (p[1] - a.y) / e.k); }
+      a.x = p[0]; a.y = p[1];
+      e.zoom((a.k * p[2]) / a.d, p[0], p[1]);
+    }
+    this.wake();
+  };
+  private readonly up = (ev: PointerEvent): void => {
+    if (!this.fingers.delete(ev.pointerId)) return;
+    const a = this.act, e = this.e;
+    if (this.fingers.size) { this.act = { mode: 'none' }; return; }
+    this.act = null;
+    this.canvas.style.cursor = '';
+    if (a?.mode === 'turn') {
+      if (performance.now() - a.at > 80) this.speed = 0;
+      const far = e.yaw - a.yaw, m = ((far % STEP) + STEP) % STEP, dir = Math.abs(far) < 4 ? 0 : Math.abs(far) < STEP ? Math.sign(far) : m > 27 ? 1 : m < 18 ? -1 : -Math.sign(a.drift || far);
+      this.turnTo((dir > 0 ? Math.floor(e.yaw / STEP + 0.001) + 1 : dir < 0 ? Math.ceil(e.yaw / STEP - 0.001) - 1 : Math.round(e.yaw / STEP)) * STEP);
+    } else if (a?.mode === 'tap' && ev.type === 'pointerup' && !this.turning && !this.paused) {
+      if (e.dirty) this.paint();
+      const h = this.hit(a.x, a.y, 9);
+      if (h) for (const f of [...this.listeners]) f(h);
+    }
+    this.wake();
+  };
+  private readonly wheel = (ev: WheelEvent): void => {
+    ev.preventDefault();
+    if (this.paused) return;
+    this.roll += ev.deltaY * (ev.deltaMode ? 20 : 1) * (ev.ctrlKey ? 4 : 1);
+    if (Math.abs(this.roll) <= 60) return;
+    const [x, y] = this.at(ev);
+    if (this.e.zoom(this.roll > 0 ? this.e.k - 1 : this.e.k + 1, x, y)) this.wake();
+    this.roll = 0;
+  };
+  /** A drag by hand ends the focus on its own terms: the picture stays where the hand puts it. */
+  private letGo(): void { this.focused = null; this.glide = null; this.e.selected = 0; }
+  /** At most one look under the mouse per picture. */
+  private hoverSoon(): void { if (!this.turning && !this.fingers.size) this.wake(); }
+}
+
+const isBuilding = (t: string): t is BuildingId => (BUILDING_IDS as string[]).includes(t);
