@@ -75,7 +75,8 @@ import {
   SAY_PROPERTY,
   chatReplyRule,
   TEACHING_LEAD,
-  SPOKEN_NOW,
+  type TurnBlock,
+  type TurnShape,
   gameNoteRule,
   gameNames,
   unansweredNote,
@@ -185,6 +186,9 @@ interface Session {
     /** Comments on its own moves that were said / dropped because the board moved on. */
     comments: number;
     commentsDropped: number;
+    /** Answers asked for twice (refused, empty or not readable), and those still missing after that. */
+    asksAgain: number;
+    answersLost: number;
   };
 }
 
@@ -350,7 +354,7 @@ export async function startBATTLESHIP(
     placeLean: placementLean(rand),
     openingLean: openingLean(rand),
     firstMoveSent: false,
-    stats: { llmMoves: 0, retries: 0, illegal: 0, failedTurns: 0, retryClicks: 0, chatReplies: 0, comments: 0, commentsDropped: 0 },
+    stats: { llmMoves: 0, retries: 0, illegal: 0, failedTurns: 0, retryClicks: 0, chatReplies: 0, comments: 0, commentsDropped: 0, asksAgain: 0, answersLost: 0 },
   };
   s.queue = createPriorityQueue({
     idleFallbackMs: NO_IDLE_MS,
@@ -585,14 +589,11 @@ async function dispatchAiTurn(s: Session, token: number): Promise<void> {
     attempt: async (_i, retryNote) => {
       if (s.appliedToken === token) return alreadyMovedResult();
       try {
-        // Inside the attempt: a config read that throws is a failed attempt
-        // (retried, then Try again), never a turn stuck on "thinking".
-        const contract = await contractBlock(s);
         const r = await runBoardTurn({
           surface: 'battleship',
           characterId: s.characterId,
           kind: kind === 'place' ? 'place' : 'move',
-          contract,
+          contract: (shape) => contractBlock(s, shape),
           turnBlock: turnBlock(s, kind === 'place' ? 'place' : 'move', retryNote),
           gameLog: s.gameLog,
           clock: s.clock,
@@ -609,6 +610,7 @@ async function dispatchAiTurn(s: Session, token: number): Promise<void> {
               : 'You have not fired yet. Call fire() with the cell now.',
           registerAbort: (ctrl, done) => registerAbort(s, ctrl, done),
           pushChatMessage: requireDeps().pushChatMessage,
+          onUnread: (what) => noteUnread(s, what),
           provider: providerOverride,
         });
         if (r.spoken.length) s.spoke = true;
@@ -792,8 +794,7 @@ export function sinkReactionText(s: Pick<Session, 'names' | 'playerGrid' | 'aiGr
     `- ${cap(P)}'s ships: ${afloatText(s.playerGrid)}. ${sunkText(s.playerGrid, 'You')}.`,
     `- The next shot is ${P}'s.`,
     'This is a moment you can say one short line about, in your own voice and your own words. Do not repeat what ' +
-      'you said with your shot. Everything you write now is said out loud exactly as written, so write only the ' +
-      'words you say, or nothing at all.',
+      'you said with your shot.',
   ].join('\n');
 }
 
@@ -829,7 +830,7 @@ async function dispatchChat(s: Session): Promise<void> {
       surface: 'battleship',
       characterId: s.characterId,
       kind: 'chat-reply',
-      contract: await contractBlock(s),
+      contract: (shape) => contractBlock(s, shape),
       turnBlock: turnBlock(s, 'chat-reply', null, { playerLines: entries.map((e) => e.text) }),
       gameLog: s.gameLog,
       unansweredIds: entries.map((e) => e.id),
@@ -842,12 +843,13 @@ async function dispatchChat(s: Session): Promise<void> {
       onTool: async (tu) => ({
         note:
           tu.name === 'fire' || tu.name === 'place_fleet'
-            ? `${tu.name}() does nothing on a chat reply; your turn is asked for on its own. Reply in text, or say nothing.`
-            : `The tool "${tu.name}" does nothing on this turn. Reply in text, or say nothing.`,
+            ? `${tu.name}() does nothing on a chat reply; your turn is asked for on its own. Answer them now, or say nothing.`
+            : `The tool "${tu.name}" does nothing on this turn. Answer them now, or say nothing.`,
         isError: true,
       }),
       registerAbort: (ctrl, done) => registerAbort(s, ctrl, done),
       pushChatMessage: requireDeps().pushChatMessage,
+      onUnread: (what) => noteUnread(s, what),
       provider: providerOverride,
     });
     replies = r.spoken;
@@ -893,6 +895,11 @@ function dropSession(s: Session): void {
 function registerAbort(s: Session, ctrl: AbortController, done: boolean): void {
   if (!done) s.turnCtrl = ctrl;
   else if (s.turnCtrl === ctrl) s.turnCtrl = null;
+}
+
+function noteUnread(s: Session, what: 'asked_again' | 'lost'): void {
+  if (what === 'lost') s.stats.answersLost++;
+  else s.stats.asksAgain++;
 }
 
 function flushChatBuffer(s: Session): void {
@@ -950,6 +957,8 @@ function endSession(
     chat_replies: s.stats.chatReplies,
     comments: s.stats.comments,
     comments_dropped: s.stats.commentsDropped,
+    answers_asked_again: s.stats.asksAgain,
+    answers_lost: s.stats.answersLost,
     spoke: s.spoke,
     ended_in: phase,
     reason: opts?.reason ?? result.reason,
@@ -1019,8 +1028,8 @@ async function runGameOverTurn(s: Session): Promise<void> {
     surface: 'battleship',
     characterId: s.characterId,
     kind: 'game-over',
-    contract: await contractBlock(s),
-    turnBlock: s.result ? gameOverBlock(s, s.result, s.names.player) : turnBlock(s, 'game-over', null),
+    contract: (shape) => contractBlock(s, shape),
+    turnBlock: s.result ? { table: '', ask: gameOverBlock(s, s.result, s.names.player) } : turnBlock(s, 'game-over', null),
     gameLog: s.gameLog,
     clock: s.clock,
     tools: BATTLESHIP_TOOLS,
@@ -1034,6 +1043,7 @@ async function runGameOverTurn(s: Session): Promise<void> {
       else if (s.reactionCtrl === ctrl) s.reactionCtrl = null;
     },
     pushChatMessage: requireDeps().pushChatMessage,
+    onUnread: (what) => noteUnread(s, what),
     provider: providerOverride,
   });
   if (r.spoken.length) s.spoke = true;
@@ -1159,7 +1169,7 @@ async function playerNameOf(): Promise<string> {
   return (config.preferred_name ?? '').trim() || 'the player';
 }
 
-async function contractBlock(s: Session): Promise<string> {
+function contractBlock(s: Session, shape: TurnShape): string {
   const playerName = s.names.player;
   const me = s.names.me;
   return [
@@ -1195,7 +1205,7 @@ async function contractBlock(s: Session): Promise<string> {
       'the whole game: naming the corner, side, row or area you put them in, or a cell where one still floats, tells ' +
       `${playerName} where to shoot and costs you the game. You can still tease and bluff about your fleet, the way ` +
       'you would across a real table.',
-    chatReplyRule(),
+    chatReplyRule(shape),
     `When ${playerName} wants to know where to shoot, the only cells you can tip are the ones next to ` +
       `${playerName}'s open hits; with no open hit there is no cell to tip, only a way to search.`,
     `${TEACHING_LEAD} Start with the rules in a few plain words: both sides hid five ships, 5, 4, 3, 3 and 2 cells ` +
@@ -1211,7 +1221,7 @@ async function contractBlock(s: Session): Promise<string> {
       `("${playerName} fired at F5 on ${me}'s board"), and in them ${me} is you: when ${playerName} sinks ` +
       `${me}'s cruiser, you say "you sank my cruiser". ` +
       'The app tells you whose turn it is.',
-    gameNoteRule(playerName, me),
+    gameNoteRule(playerName, me, shape),
     'Save something with remember() only if it is about them as a person, not the game itself.',
   ].join('\n\n');
 }
@@ -1597,8 +1607,9 @@ function turnBlock(
   retryNote: string | null,
   /** Chat-reply turns: the player's unanswered line(s), quoted at the end. */
   opts: { playerLines?: ReadonlyArray<string> } = {},
-): string {
+): TurnBlock {
   const playerLines = opts.playerLines ?? [];
+  let table = '';
   const lines: string[] = [];
   // Its own ship cells ("S") only where it needs them. On a chat reply the
   // board shows only their shots on it: Haiku 5.5 told the player where its
@@ -1619,7 +1630,7 @@ function turnBlock(
     // its destroyer, "you've got two hits lined up on F3 and F4" for its own
     // hits (T567 probe, 4 of 4 characters).
   } else {
-    lines.push(tableText(s, 'move'), '');
+    table = `${tableText(s, 'move')}\n`;
   }
 
   if (kind === 'place') {
@@ -1644,7 +1655,7 @@ function turnBlock(
     lines.push('Work it out in plain text if you need to, then call fire() with one cell you have not fired at. A say, if any, is about the shots before this one or a tip, never this shot.');
   } else if (kind === 'chat-reply') {
     if (s.status === 'active') {
-      lines.push(tableText(s, 'chat'), '');
+      table = `${tableText(s, 'chat')}\n`;
       lines.push(s.turn === 'ai' ? 'The next shot is yours.' : `The next shot is ${s.names.player}'s.`);
     }
     if (s.aiTurnFailed) {
@@ -1655,10 +1666,9 @@ function turnBlock(
     } else if (aiTurnKind(s)) {
       lines.push('Your own turn comes on its own right after this reply.');
     }
-    lines.push(`${unansweredNote(playerLines, s.names)} Answer in text, or say nothing.`);
-    lines.push(SPOKEN_NOW);
+    lines.push(unansweredNote(playerLines, s.names));
   }
-  return lines.join('\n');
+  return { table, ask: lines.join('\n') };
 }
 
 /**

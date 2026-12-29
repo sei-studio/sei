@@ -233,8 +233,8 @@ describe('Four in a Row turns', () => {
     expect(sys).toContain('PERSONA');
     expect(sys).toContain('FOUR IN A ROW');
     expect(sys).not.toMatch(/Connect ?4|Connect Four|Forza/);
-    // T573: the system prompt vouches for the closing "(game)" note; the note itself does not.
-    expect(sys).toContain('Each of your turns ends with a \\"(game)\\" note.');
+    // T573: the system prompt vouches for the table; what the table shows does not.
+    expect(sys).toContain('At the start of each of your turns you look at the table with look_at_table().');
     expect(JSON.stringify(calls[0].messages)).not.toContain('always right');
     // The turn block shows the board as a grid with named rows and column by
     // column, in the frame her say is spoken in (T573).

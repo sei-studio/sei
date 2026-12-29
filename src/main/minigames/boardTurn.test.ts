@@ -21,6 +21,8 @@ import {
   buildGameThread,
   unansweredNote,
   chatReplyRule,
+  turnShape,
+  readReply,
   LONGER_HELP_REPLIES,
   type BoardTurnResult,
 } from './boardTurn';
@@ -232,8 +234,50 @@ describe('chat-reply thread and quoting (261128 eval: chat sent during her move 
 
   it('the longer help replies are on (product call 261128); off keeps one short line', () => {
     expect(LONGER_HELP_REPLIES).toBe(true);
-    expect(chatReplyRule()).toBe(chatReplyRule(true));
-    expect(chatReplyRule(false)).toMatch(/One short line, or nothing\.$/);
-    expect(chatReplyRule(true)).toMatch(/^When they talk to you.*One short line, or nothing\. When they ask how to play, or ask for help or the rules, you can use two or three short lines to explain\.$/);
+    const [call, text] = [{ answer: true }, { answer: false }];
+    for (const shape of [call, text]) {
+      expect(chatReplyRule(shape)).toBe(chatReplyRule(shape, true));
+      expect(chatReplyRule(shape, false)).toMatch(/One short line, or nothing\.$/);
+    }
+    expect(chatReplyRule(call)).toContain('answer with answer()');
+    expect(chatReplyRule(text)).not.toContain('answer()');
+    for (const shape of [call, text]) expect(chatReplyRule(shape)).toMatch(/^When they talk to you.*One short line, or nothing\. When they ask how to play, or ask for help or the rules, you can use two or three short lines to explain\.$/);
+  });
+});
+
+describe('which way a model is asked (T829)', () => {
+  const llm = (kind: string, model = 'm', refused = false) => ({ kind, model, toolsRefused: () => refused });
+  it('look and answer() for every backend that takes tools', () => {
+    for (const kind of ['anthropic', 'chatgpt', 'gemini', 'openai', 'deepseek', 'openrouter', 'ollama']) {
+      expect(turnShape(llm(kind))).toEqual({ look: true, answer: true });
+    }
+    expect(turnShape({ kind: 'anthropic', model: 'm' })).toEqual({ look: true, answer: true });
+  });
+  it('Mistral gets the table as a note, wherever it is hosted: no user message after a tool result there', () => {
+    expect(turnShape(llm('mistral', 'mistral-large-latest'))).toEqual({ look: false, answer: true });
+    expect(turnShape(llm('openrouter', 'mistralai/ministral-8b'))).toEqual({ look: false, answer: true });
+  });
+  it('a model without tools keeps the way before T829', () => {
+    expect(turnShape(llm('ollama', 'gemma3:4b', true))).toEqual({ look: false, answer: false });
+    expect(turnShape(llm('perplexity'))).toEqual({ look: false, answer: false });
+  });
+});
+
+describe('readReply', () => {
+  const text = (t: string) => ({ type: 'text', text: t });
+  const call = (input: unknown) => ({ type: 'tool_use', id: 't', name: 'answer', input });
+  it('takes the line of the call, or the plain text when there is no call', () => {
+    expect(readReply({ content: [text('Sui has A1'), call({ facts: 'A1', line: 'nope' })], stopReason: 'tool_use' }).line).toBe('nope');
+    expect(readReply({ content: [text('nope')], stopReason: 'end_turn' }).line).toBe('nope');
+    expect(readReply({ content: [call({ facts: 'A1', line: '' })], stopReason: 'tool_use' }).line).toBe('');
+  });
+  it('has nothing to say for a refused, empty or unreadable reply', () => {
+    for (const stopReason of ['refusal', 'content_filter', 'SAFETY']) {
+      expect(readReply({ content: [text('We need to work out')], stopReason }).line).toBeNull();
+    }
+    expect(readReply({ content: [], stopReason: 'end_turn' }).line).toBeNull();
+    expect(readReply({ content: [text('  ')], stopReason: 'end_turn' }).line).toBeNull();
+    expect(readReply({ content: [text('answer(facts="carrier A1')], stopReason: 'max_tokens' }).line).toBeNull();
+    expect(readReply({ content: [call({ facts: 'A1' })], stopReason: 'max_tokens' }).line).toBeNull();
   });
 });

@@ -47,6 +47,15 @@
  *     board right after her move, so it is said only while that board stands:
  *     the player's next move, a line from the player or the end of the game
  *     drops it (dropComment).
+ *   - how she answers (T829). The table is not text in the player's message
+ *     but the result of her own look_at_table() call, and between moves she
+ *     talks with answer({ facts, line }): first what the answer rests on, then
+ *     the words. Only `line` leaves this file (answerCall.ts); `facts` can hold
+ *     her hidden ships, so it is never said, stored, logged or measured. In a
+ *     blind reading of the same question moments this gave 3 wrong lines of
+ *     124, the note alone 17. See TurnShape for models that cannot do it.
+ *   - an answer that was refused, came back empty or has no line to read is
+ *     asked for once more; after that the game goes on without a line.
  *   - on Sei cloud every turn asks the persona gate first (T829), so a player
  *     who started on their own key and switched to Sei mid-game is checked
  *     before the next call is made there.
@@ -91,8 +100,112 @@ import type { MinigameTurnFailReason, MinigameTurnFailure } from '../../shared/m
 import { PERSONA_FLAGGED_TOKEN } from '../../shared/personaModeration';
 import { ownKeyFailureOf, type OwnKeyFailure } from '../../shared/ownKeyFailure';
 import { stripSpeakerTag } from './speakerTag';
+import { lineOfAnswer, readWrittenAnswer } from './answerCall';
 
 export type BoardTurnKind = 'move' | 'place' | 'chat-reply' | 'game-over';
+
+/** How a turn is put to the model. */
+export interface TurnShape {
+  /** The table is the result of a look_at_table() call she has made. */
+  look: boolean;
+  /** Between moves she talks with answer({ facts, line }), else in plain text. */
+  answer: boolean;
+}
+
+/** Mistral's API and chat templates turn down a user message right after a tool result. */
+const NO_USER_AFTER_TOOL = /mistral|mixtral|ministral|magistral|codestral|devstral|pixtral/i;
+
+/**
+ * What the model behind `llm` can take. The shape before T829 (the table as a
+ * note, the answer as plain text) stays for a model without tool calls: an
+ * Ollama model that refused them, and Perplexity, whose API has none.
+ */
+export function turnShape(llm: Pick<LlmProvider, 'kind' | 'model' | 'toolsRefused'>): TurnShape {
+  if (llm.toolsRefused?.() || llm.kind === 'perplexity') return { look: false, answer: false };
+  return { look: !NO_USER_AFTER_TOOL.test(`${llm.kind} ${llm.model}`), answer: true };
+}
+
+const LOOK_TOOL = {
+  name: 'look_at_table',
+  description:
+    'Look at the table: both sides of the game as they are right now. You do this at the start of each of your ' +
+    'turns, so there is no need to do it again in the same turn.',
+  input_schema: { type: 'object' as const, properties: {} },
+};
+
+const ANSWER_TOOL = {
+  name: 'answer',
+  description:
+    'Say something to them: when they talked to you, or in the moment you get after your move. Not for a move, and ' +
+    'not when the game is over.',
+  input_schema: {
+    type: 'object' as const,
+    properties: {
+      facts: {
+        type: 'string',
+        description:
+          'First: what the answer rests on, taken from the table, with the name of the one it belongs to and the ' +
+          'number, ships, cells or columns. Like "Ren sank 2 of Sui\'s ships: destroyer, cruiser". A few words. ' +
+          '"none" when it is not about the game.',
+      },
+      line: {
+        type: 'string',
+        description:
+          'What you say out loud to them, exactly as written, in your own voice. What is yours is "my", what is ' +
+          'theirs is "your". Empty if you say nothing.',
+      },
+    },
+    required: ['facts', 'line'],
+  },
+};
+
+/** The game's fixed tool array with the ones every turn shares. */
+function boardTools(own: ReadonlyArray<unknown>, shape: TurnShape): ReadonlyArray<unknown> {
+  return [...own, ...(shape.look ? [LOOK_TOOL] : []), ...(shape.answer ? [ANSWER_TOOL] : [])];
+}
+
+/** The last lines of a chat-reply turn: how to answer. */
+function chatAsk(shape: TurnShape): string {
+  return shape.answer
+    ? 'Answer with answer(): facts first, then line. Only line is said out loud. Leave line empty to say nothing.'
+    : `Answer in text, or say nothing.\n${SPOKEN_NOW}`;
+}
+
+/** The last line of a comment on her move: how to say it. */
+function commentAsk(shape: TurnShape): string {
+  return shape.answer
+    ? 'Say it with answer(): facts first, then line. Only line is said out loud. Leave line empty to say nothing.'
+    : 'Everything you write now is said out loud exactly as written, so write only the words you say, or nothing at all.';
+}
+
+/** Stop reasons that mean the provider cut the model off: what it wrote until then is not an answer. */
+const REFUSED = /^(refusal|content_filter|safety|prohibited_content|blocklist|recitation)$/i;
+
+/**
+ * What a reply says. `line` '' = she chose to say nothing. null = refused,
+ * empty, or a call with no line in it: nothing to say and nothing chosen.
+ * Text next to a real answer() call is hers alone, as it is on a move.
+ */
+export function readReply(
+  res: { content: ReadonlyArray<{ type: string }>; stopReason: string | null },
+): { line: string | null; viaTool: boolean } {
+  if (REFUSED.test(res.stopReason ?? '')) return { line: null, viaTool: false };
+  const call = res.content.find(
+    (b): b is Anthropic.Messages.ToolUseBlock => b.type === 'tool_use' && (b as Anthropic.Messages.ToolUseBlock).name === ANSWER_TOOL.name,
+  );
+  if (call) return { line: lineOfAnswer(call.input), viaTool: true };
+  const text = plainText(res.content);
+  const written = readWrittenAnswer(text);
+  return { line: written ? written.line : text || null, viaTool: false };
+}
+
+function plainText(content: ReadonlyArray<{ type: string }>): string {
+  return content
+    .filter((b): b is Anthropic.Messages.TextBlock => b.type === 'text')
+    .map((b) => b.text)
+    .join('\n')
+    .trim();
+}
 
 /** What the game made of one of the model's tool calls. */
 export interface ToolOutcome {
@@ -109,9 +222,9 @@ export interface ToolOutcome {
    * runner says the call's `say` first and only then calls this, so the line
    * is said before the result shows and never sits next to a result it could
    * not know (T568). Returns the tool_result note and, when the result is a
-   * moment worth a word, `reaction`: the result in checked facts plus the ask,
-   * sent with the note, and the model gets ONE more hop whose plain text is
-   * said out loud. Null = the game moved on before the move could land.
+   * moment worth a word, `reaction`: the result in checked facts and what the
+   * moment is, sent with the note, and the model gets ONE more hop to say a
+   * line about it (the runner adds how, commentAsk). Null = the game moved on before the move could land.
    */
   apply?: () => { note: string; reaction?: string } | null;
 }
@@ -122,15 +235,21 @@ export interface BoardToolUse {
   input: unknown;
 }
 
+/** The table as she sees it ('' when there is none to see) and what the turn asks for. */
+export interface TurnBlock {
+  table: string;
+  ask: string;
+}
+
 export interface BoardTurnArgs {
   /** Log tag, e.g. 'connect4'. */
   surface: string;
   characterId: string;
   kind: BoardTurnKind;
   /** Whole-game rules, cached (BuildSystemArgs.extraStable). */
-  contract: string;
+  contract: (shape: TurnShape) => string | Promise<string>;
   /** What is true now and what this turn is for. Volatile, after the mark. */
-  turnBlock: string;
+  turnBlock: TurnBlock;
   /** Append-only move record, merged into the thread by timestamp. */
   gameLog: ReadonlyArray<{ ts: number; text: string }>;
   /**
@@ -157,6 +276,11 @@ export interface BoardTurnArgs {
    */
   registerAbort: (ctrl: AbortController, done: boolean) => void;
   pushChatMessage: (characterId: string, message: ChatMessage) => void;
+  /**
+   * An answer was asked for a second time, or was still missing after that.
+   * For the game's counters; what she wrote is never passed on.
+   */
+  onUnread?: (what: 'asked_again' | 'lost') => void;
   /** Test seam: the provider to use (defaults to buildLlmProvider()). */
   provider?: LlmProvider;
   /**
@@ -206,8 +330,8 @@ export const SAY_PROPERTY = {
     'not start it with "ok".',
 } as const;
 
-/** Most tokens the reaction hop may write: one short spoken line. */
-const REACTION_MAX_TOKENS = 200;
+/** Most tokens a comment may write: what it rests on and one short spoken line. */
+const REACTION_MAX_TOKENS = 350;
 
 /**
  * The result an attempt reports when its move was already applied by an
@@ -359,10 +483,13 @@ export function unansweredNote(texts: ReadonlyArray<string>, { player, me }: { p
 export const LONGER_HELP_REPLIES = true;
 
 /** The contract's chat-reply sentence, shared by Four in a Row and Fleet Battle. */
-export function chatReplyRule(longerHelp: boolean = LONGER_HELP_REPLIES): string {
-  const base =
-    'When they talk to you, or when the game is over, there is no move to make and your plain text is said out ' +
-    'loud, exactly as written. One short line, or nothing.';
+export function chatReplyRule(shape: Pick<TurnShape, 'answer'>, longerHelp: boolean = LONGER_HELP_REPLIES): string {
+  const base = shape.answer
+    ? 'When they talk to you there is no move to make: answer with answer(), what it rests on first, then the line. ' +
+      'A moment to say something after your move works the same way. Only the line is said out loud. When the game is ' +
+      'over, your plain text is said out loud, exactly as written. One short line, or nothing.'
+    : 'When they talk to you, or when the game is over, there is no move to make and your plain text is said out ' +
+      'loud, exactly as written. One short line, or nothing.';
   return longerHelp
     ? `${base} When they ask how to play, or ask for help or the rules, you can use two or three short lines to explain.`
     : base;
@@ -398,16 +525,21 @@ export const TEACHING_LEAD =
  * sank my battleship, not the other way round"): 4 of 10 wrong claims in one
  * T573 teaching game were such corrections.
  */
-export function gameNoteRule(player: string, me: string): string {
+export function gameNoteRule(player: string, me: string, shape: Pick<TurnShape, 'look'>): string {
   // T829: "what you see when you look at the table". In 1 of 8 Fleet Battle
   // shot turns of 18 real games her private working-out called the note a
   // mess, fake or not meant for her, and five lines told the player so. In it
   // "you" is her, as everywhere in this prompt, and the player is named.
+  const what = shape.look
+    ? 'At the start of each of your turns you look at the table with look_at_table(). What it gives you is both sides ' +
+      'of the game, exactly as they are. Only you see it, and there is nothing to say about it. Trust it over your own ' +
+      `count. In it "you" and "your" are you, ${me}, and ${player} is called by name. `
+    : `Each of your turns ends with a "(game)" note. It is what you see when you look at the table: both sides of the ` +
+      `game, exactly as they are. Only you see it, ${player} did not write it, and there is nothing to say about it. Take ` +
+      'it the way you would take a look at the board, and trust it over your own count. ' +
+      `In the note "you" and "your" are you, ${me}, and ${player} is called by name. `;
   return (
-    `Each of your turns ends with a "(game)" note. It is what you see when you look at the table: both sides of the ` +
-    `game, exactly as they are. Only you see it, ${player} did not write it, and there is nothing to say about it. Take ` +
-    'it the way you would take a look at the board, and trust it over your own count. ' +
-    `In the note "you" and "your" are you, ${me}, and ${player} is called by name. Out loud to ${player} it turns ` +
+    `${what}Out loud to ${player} it turns ` +
     `round: what is yours is "my", and what is ${player}'s is "your". ` +
     `Whatever you say about the game is what you see there. ${player} may remember the board wrong: when something ` +
     `${player} says does not match what you see (a cell never fired at, a line that is not there), do not go along ` +
@@ -433,7 +565,7 @@ export async function gameNames(characterId: string): Promise<{ player: string; 
  * asks to be taught as we go. I should reply with the rules...") and every
  * word of it was said out loud (T567 probe, 2 of 2 Four in a Row openers).
  */
-export const SPOKEN_NOW =
+const SPOKEN_NOW =
   'Everything you write now is said out loud to them exactly as written, so write only the words you say to them.';
 
 /**
@@ -466,7 +598,9 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
   ]);
   const punctuation = character.metadata?.punctuation === 'deliberate' ? 'deliberate' : 'casual';
   const lang = companionLanguageFor(character, config);
-  const system = buildSystemBlocks({
+  const llm = a.provider ?? (await buildLlmProvider());
+  let shape = turnShape(llm);
+  const systemFor = async (sh: TurnShape): Promise<ReturnType<typeof buildSystemBlocks>> => buildSystemBlocks({
     persona: character.persona,
     name: character.name,
     preferredName: config.preferred_name ?? '',
@@ -481,19 +615,41 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
     voiceCall: a.voiceCall,
     language: lang.language,
     adoptedLanguage: lang.adopted,
-    extraStable: a.contract,
+    extraStable: await a.contract(sh),
     pinnedClock: a.clock,
   } as Parameters<typeof buildSystemBlocks>[0]);
 
-  const messages: LlmMessage[] = toMessages(buildGameThread(history, a.gameLog, a.unansweredIds));
-  const endsOnUser = messages.length > 0 && messages[messages.length - 1].role === 'user';
-  markLastMessageCached(endsOnUser ? messages.slice(0, -1) : messages);
-  // "(game)" like the move log: with the player's line moved right before
-  // it, a bare board read as something the player pasted ("the board you
-  // pasted doesn't match", 261128 eval re-run).
-  foldUserNote(messages, `(game) ${a.turnBlock}`);
+  const messagesFor = (sh: TurnShape): LlmMessage[] => {
+    const thread: LlmMessage[] = toMessages(buildGameThread(history, a.gameLog, a.unansweredIds));
+    const endsOnUser = thread.length > 0 && thread[thread.length - 1].role === 'user';
+    markLastMessageCached(endsOnUser ? thread.slice(0, -1) : thread);
+    const { table } = a.turnBlock;
+    const ask = a.kind === 'chat-reply' ? `${a.turnBlock.ask} ${chatAsk(sh)}` : a.turnBlock.ask;
+    // "(game)" like the move log: with the player's line moved right before
+    // it, a bare board read as something the player pasted ("the board you
+    // pasted doesn't match", 261128 eval re-run).
+    if (sh.look && table) {
+      // The turn starts with her look: the call and what it showed, then the ask.
+      if (!endsOnUser) thread.push({ role: 'user', content: '(game) Your turn.' });
+      // Nine letters and digits: the only id every provider takes.
+      const id = `look${String(a.gameLog.length % 100000).padStart(5, '0')}`;
+      thread.push({ role: 'assistant', content: [{ type: 'tool_use', id, name: LOOK_TOOL.name, input: {} }] });
+      thread.push({
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: id, content: table },
+          { type: 'text', text: `(game) ${ask}` },
+        ],
+      });
+    } else {
+      foldUserNote(thread, `(game) ${[table, ask].filter(Boolean).join('\n')}`);
+    }
+    return thread;
+  };
+  let system = await systemFor(shape);
+  let messages = messagesFor(shape);
+  let tools = boardTools(a.tools, shape);
 
-  const llm = a.provider ?? (await buildLlmProvider());
   const limits = turnLimits(llm);
   const clock = a.turnClock ?? new TurnClock();
   clock.use(limits);
@@ -543,7 +699,9 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
   // `gone` (comments): checked before every part, so a board that moved on
   // stops the line there.
   const speak = async (text: string, gone: () => boolean = () => false): Promise<void> => {
-    for (const raw of splitReply(text, punctuation)) {
+    // Whatever way a line came in, a call written as text is never said whole.
+    const written = readWrittenAnswer(text);
+    for (const raw of splitReply(written ? (written.line ?? '') : text, punctuation)) {
       // "Sui: nice one": the chat log's own format, copied into the line (T775).
       const part = stripSpeakerTag(raw, character.name);
       if (!part || isSilenceFiller(part)) continue;
@@ -561,9 +719,9 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
 
   // The reaction hop (T568): the move landed on a moment worth a word (a
   // sink, a chance to make four), and the model now sees the result as checked
-  // facts in the tool_result. One call, only on those moves; its plain text is
-  // said out loud, and nothing it calls does anything. A failure only loses
-  // the line: the move already landed.
+  // facts in the tool_result. One call, only on those moves (a second one when
+  // the first has no line to read); its answer() is said, and nothing else it
+  // calls does anything. A failure only loses the line: the move already landed.
   const comment: BoardComment = async (o) => {
     const own = new AbortController();
     const ms = providerTimeoutMs(llm, CHAT_TIMEOUT_MS);
@@ -573,33 +731,36 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
     const before = spoken.length;
     try {
       const cut = new Promise<null>((resolve) => own.signal.addEventListener('abort', () => resolve(null), { once: true }));
-      const res = await Promise.race([
-        llm.call({
-          maxTokens: REACTION_MAX_TOKENS,
-          system,
-          tools: a.tools as never,
-          stopSequences: TRANSCRIPT_STOP_SEQUENCES,
-          messages,
-          timeoutMs: ms,
-          // Not worth a second try: by then the board has moved on.
-          maxRetries: 0,
-          signal: own.signal,
-        }),
-        cut,
-      ]);
-      if (!res || gone()) return [];
-      const u = res.usage;
-      console.log(
-        `[sei/${a.surface}] turn char=${a.characterId.slice(0, 8)} kind=${a.kind} reaction ` +
-          `in=${u?.input_tokens ?? '?'} out=${u?.output_tokens ?? '?'} cacheRead=${u?.cache_read_input_tokens ?? 0}`,
-      );
-      const line = res.content
-        .filter((b): b is Anthropic.Messages.TextBlock => b.type === 'text')
-        .map((b) => b.text)
-        .join('\n')
-        .trim();
-      partsNow = 0;
-      if (line) await speak(line, gone);
+      for (const last of [false, true]) {
+        const res = await Promise.race([
+          llm.call({
+            maxTokens: REACTION_MAX_TOKENS,
+            system,
+            tools: tools as never,
+            stopSequences: TRANSCRIPT_STOP_SEQUENCES,
+            messages,
+            timeoutMs: ms,
+            // A failed call is not worth a second try: by then the board has moved on.
+            maxRetries: 0,
+            signal: own.signal,
+          }),
+          cut,
+        ]);
+        if (!res || gone()) return [];
+        const u = res.usage;
+        console.log(
+          `[sei/${a.surface}] turn char=${a.characterId.slice(0, 8)} kind=${a.kind} reaction ` +
+            `in=${u?.input_tokens ?? '?'} out=${u?.output_tokens ?? '?'} cacheRead=${u?.cache_read_input_tokens ?? 0}`,
+        );
+        const { line } = readReply(res);
+        if (line === null) {
+          a.onUnread?.(last ? 'lost' : 'asked_again');
+          continue;
+        }
+        partsNow = 0;
+        if (line) await speak(line, gone);
+        break;
+      }
     } catch (err) {
       if (!gone()) console.warn(`[sei/${a.surface}] comment on the move failed: ${(err as Error)?.message ?? err}`);
     } finally {
@@ -610,6 +771,10 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
   };
 
   let moved = false;
+  /** Chat replies and the game-over line: a line was said, or she chose to say nothing. */
+  let answered = false;
+  /** The one more try an answer gets when there was nothing to read in it. */
+  let askedAgain = false;
   let reaction: string | null = null;
   let hops = 0;
   let illegal = 0;
@@ -624,7 +789,7 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
       const allowed = await Promise.race([personaCloudAllowed(a.characterId, 'minigame'), deadline]);
       if (!allowed) throw personaFlaggedError();
     }
-    for (let hop = 0; hop < a.maxHops && !stale(); hop++) {
+    for (let hop = 0; hop < a.maxHops + (askedAgain ? 1 : 0) && !stale(); hop++) {
       hops = hop + 1;
       let res: Awaited<ReturnType<LlmProvider['call']>>;
       watchQuiet(limits.quietMs);
@@ -633,7 +798,7 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
           llm.call({
             maxTokens: a.maxTokens,
             system,
-            tools: a.tools as never,
+            tools: tools as never,
             stopSequences: TRANSCRIPT_STOP_SEQUENCES,
             messages,
             timeoutMs: limits.callMs,
@@ -655,20 +820,42 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
       );
       if (stale()) break;
 
-      const text = res.content
-        .filter((b): b is Anthropic.Messages.TextBlock => b.type === 'text')
-        .map((b) => b.text)
-        .join('\n')
-        .trim();
-      if (text) {
-        // Move/place turns: plain text is the model's scratch space, never said.
-        if (privateText) console.log(`[sei/${a.surface}] scratch (private): ${text.replace(/\s+/g, ' ').slice(0, 160)}`);
-        else await speak(text);
-      }
-
+      const refused = REFUSED.test(res.stopReason ?? '');
       const toolUses = res.content.filter(
         (b): b is Anthropic.Messages.ToolUseBlock => b.type === 'tool_use',
       );
+      if (privateText) {
+        // Move/place turns: plain text is the model's scratch space, never said.
+        const text = plainText(res.content);
+        // A call written as text holds `facts`: not for the log either.
+        if (text && !readWrittenAnswer(text)) console.log(`[sei/${a.surface}] scratch (private): ${text.replace(/\s+/g, ' ').slice(0, 160)}`);
+      } else {
+        // This Ollama model just turned out to have no tools (the adapter sent
+        // the call again without them): the same turn in the shape it can do.
+        if (shape.answer && a.kind === 'chat-reply' && llm.toolsRefused?.()) {
+          shape = turnShape(llm);
+          system = await systemFor(shape);
+          messages = messagesFor(shape);
+          tools = boardTools(a.tools, shape);
+          hop--;
+          continue;
+        }
+        const reply = readReply(res);
+        if (reply.line !== null) {
+          if (reply.line) await speak(reply.line);
+          answered = true;
+        } else if (refused || reply.viaTool || toolUses.length === 0) {
+          // Refused, empty, or a call with no line: once more, the same
+          // question, and what came back is not shown to her again.
+          a.onUnread?.(askedAgain ? 'lost' : 'asked_again');
+          // What she wanted to remember next to it is still worth keeping.
+          if (!refused) for (const tu of toolUses) if (tu.name === 'remember') await rememberNote(a.characterId, tu.input);
+          if (askedAgain) break;
+          askedAgain = true;
+          continue;
+        }
+      }
+
       if (!toolUses.length) {
         if ((a.kind === 'move' || a.kind === 'place') && a.noMoveNudge && hop + 1 < a.maxHops) {
           noToolHops++;
@@ -686,6 +873,12 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
         let out: ToolOutcome;
         if (tu.name === 'remember') {
           out = await rememberNote(a.characterId, tu.input);
+        } else if (tu.name === LOOK_TOOL.name) {
+          out = { note: a.turnBlock.table || 'There is nothing on the table to look at.' };
+        } else if (tu.name === ANSWER_TOOL.name) {
+          out = privateText
+            ? { note: 'answer() is not for your move. Nothing was said.', isError: true }
+            : { note: 'Said.' };
         } else if (moved) {
           out = { note: 'Your move is already made this turn. Do not call it again.', isError: true };
         } else if (stale()) {
@@ -707,7 +900,7 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
               if (!applied) {
                 out = { note: 'The game has moved on; this does nothing now.', isError: true };
               } else {
-                out = { ...out, note: applied.reaction ? `${applied.note}\n\n${applied.reaction}` : applied.note };
+                out = { ...out, note: applied.reaction ? `${applied.note}\n\n${applied.reaction} ${commentAsk(shape)}` : applied.note };
                 reaction = applied.reaction ?? null;
               }
             }
@@ -732,7 +925,7 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
         // A reply that already said its line is the whole turn. Chess keeps
         // going after tools that return something to talk about (search); no
         // board tool does, and a second hop only said the same line again.
-        if (text) break;
+        if (answered) break;
       }
     }
 

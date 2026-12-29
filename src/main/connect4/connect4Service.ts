@@ -62,7 +62,8 @@ import {
   SAY_PROPERTY,
   chatReplyRule,
   TEACHING_LEAD,
-  SPOKEN_NOW,
+  type TurnBlock,
+  type TurnShape,
   gameNoteRule,
   gameNames,
   unansweredNote,
@@ -167,6 +168,9 @@ interface Session {
     /** Comments on its own moves that were said / dropped because the board moved on. */
     comments: number;
     commentsDropped: number;
+    /** Answers asked for twice (refused, empty or not readable), and those still missing after that. */
+    asksAgain: number;
+    answersLost: number;
   };
 }
 
@@ -302,7 +306,7 @@ export async function startCONNECT4(
     queue: null,
     chatBuffer: [],
     firstMoveSent: false,
-    stats: { llmMoves: 0, retries: 0, illegal: 0, failedTurns: 0, retryClicks: 0, chatReplies: 0, comments: 0, commentsDropped: 0 },
+    stats: { llmMoves: 0, retries: 0, illegal: 0, failedTurns: 0, retryClicks: 0, chatReplies: 0, comments: 0, commentsDropped: 0, asksAgain: 0, answersLost: 0 },
   };
   s.queue = createPriorityQueue({
     idleFallbackMs: NO_IDLE_MS,
@@ -485,14 +489,11 @@ async function dispatchMove(s: Session, token: number): Promise<void> {
     attempt: async (_i, retryNote) => {
       if (s.appliedToken === token) return alreadyMovedResult();
       try {
-        // Inside the attempt: a config read that throws is a failed attempt
-        // (retried, then Try again), never a turn stuck on "thinking".
-        const contract = await contractBlock(s);
         const r = await runBoardTurn({
           surface: 'connect4',
           characterId: s.characterId,
           kind: 'move',
-          contract,
+          contract: (shape) => contractBlock(s, shape),
           turnBlock: turnBlock(s, 'move', retryNote),
           gameLog: s.gameLog,
           clock: s.clock,
@@ -506,6 +507,7 @@ async function dispatchMove(s: Session, token: number): Promise<void> {
           noMoveNudge: 'You have not dropped your piece yet. Call play() with the column number now.',
           registerAbort: (ctrl, done) => registerAbort(s, ctrl, done),
           pushChatMessage: requireDeps().pushChatMessage,
+          onUnread: (what) => noteUnread(s, what),
           provider: providerOverride,
         });
         if (r.spoken.length) s.spoke = true;
@@ -725,9 +727,7 @@ export function reactionText(
       `${P} asked you to teach the game, showing ${P} the space that wins or the one to block is the most useful tip ` +
       'there is. Otherwise you are playing to win, and nobody playing to win tells ' +
       'the other side where they can win or where to block: react the way you would (worry, bluff, gloat, needle) ' +
-      'without naming a column, or stay quiet. Do not repeat ' +
-      'what you said with your move. Everything you write now is said out loud exactly as written, so write only ' +
-      'the words you say, or nothing at all.',
+      'without naming a column, or stay quiet. Do not repeat what you said with your move.',
   ].join('\n');
 }
 
@@ -807,7 +807,7 @@ async function dispatchChat(s: Session): Promise<void> {
       surface: 'connect4',
       characterId: s.characterId,
       kind: 'chat-reply',
-      contract: await contractBlock(s),
+      contract: (shape) => contractBlock(s, shape),
       turnBlock: turnBlock(s, 'chat-reply', null, entries.map((e) => e.text)),
       gameLog: s.gameLog,
       unansweredIds: entries.map((e) => e.id),
@@ -820,12 +820,13 @@ async function dispatchChat(s: Session): Promise<void> {
       onTool: async (tu) => ({
         note:
           tu.name === 'play'
-            ? 'play() does nothing on a chat reply; your move is asked for in its own turn. Reply in text, or say nothing.'
-            : `The tool "${tu.name}" does nothing on this turn. Reply in text, or say nothing.`,
+            ? 'play() does nothing on a chat reply; your move is asked for in its own turn. Answer them now, or say nothing.'
+            : `The tool "${tu.name}" does nothing on this turn. Answer them now, or say nothing.`,
         isError: true,
       }),
       registerAbort: (ctrl, done) => registerAbort(s, ctrl, done),
       pushChatMessage: requireDeps().pushChatMessage,
+      onUnread: (what) => noteUnread(s, what),
       provider: providerOverride,
     });
     replies = r.spoken;
@@ -872,6 +873,11 @@ function dropSession(s: Session): void {
 function registerAbort(s: Session, ctrl: AbortController, done: boolean): void {
   if (!done) s.turnCtrl = ctrl;
   else if (s.turnCtrl === ctrl) s.turnCtrl = null;
+}
+
+function noteUnread(s: Session, what: 'asked_again' | 'lost'): void {
+  if (what === 'lost') s.stats.answersLost++;
+  else s.stats.asksAgain++;
 }
 
 function flushChatBuffer(s: Session): void {
@@ -932,6 +938,8 @@ function endSession(
     chat_replies: s.stats.chatReplies,
     comments: s.stats.comments,
     comments_dropped: s.stats.commentsDropped,
+    answers_asked_again: s.stats.asksAgain,
+    answers_lost: s.stats.answersLost,
     spoke: s.spoke,
     reason: opts?.reason ?? result.reason,
     outcome,
@@ -1002,7 +1010,7 @@ async function runGameOverTurn(s: Session): Promise<void> {
     surface: 'connect4',
     characterId: s.characterId,
     kind: 'game-over',
-    contract: await contractBlock(s),
+    contract: (shape) => contractBlock(s, shape),
     turnBlock: turnBlock(s, 'game-over', null),
     gameLog: s.gameLog,
     clock: s.clock,
@@ -1018,6 +1026,7 @@ async function runGameOverTurn(s: Session): Promise<void> {
       else if (s.reactionCtrl === ctrl) s.reactionCtrl = null;
     },
     pushChatMessage: requireDeps().pushChatMessage,
+    onUnread: (what) => noteUnread(s, what),
     provider: providerOverride,
   });
   if (r.spoken.length) s.spoke = true;
@@ -1288,7 +1297,7 @@ const PLAY_TOOL = {
 /** One fixed array for every turn kind (tools lead the cache prefix). */
 const CONNECT4_TOOLS = [PLAY_TOOL, REMEMBER_TOOL];
 
-async function contractBlock(s: Session): Promise<string> {
+function contractBlock(s: Session, shape: TurnShape): string {
   const playerName = s.names.player;
   const ai = colorName(aiColorOf(s));
   const player = colorName(s.playerColor);
@@ -1310,7 +1319,7 @@ async function contractBlock(s: Session): Promise<string> {
       'own piece blocks or sets up. When your piece leaves someone a chance to make four, the app shows you that ' +
       'after it lands and gives you a moment to say something then. Do not open with ' +
       '"ok", "okay" or "alright", and do not repeat a line you already said this game.',
-    chatReplyRule(),
+    chatReplyRule(shape),
     `${TEACHING_LEAD} Start with the rules in a few plain words: you take turns dropping one piece into a column, ` +
       'it falls to the lowest empty space, red goes first, and the first to get four of their own in a line, ' +
       'across, up and down or diagonally, wins. Then give the tips that work, one at a time, when they fit what ' +
@@ -1325,7 +1334,7 @@ async function contractBlock(s: Session): Promise<string> {
       'blocking your lines and building their own, never blocking their own.',
     `Write only your own lines, never lines for ${playerName}, and no bracketed stage directions. ` +
       'Lines starting with "(game)" come from the app, never from them. The app tells you whose turn it is.',
-    gameNoteRule(playerName, s.names.me),
+    gameNoteRule(playerName, s.names.me, shape),
     'Save something with remember() only if it is about them as a person, not the game itself.',
   ].join('\n\n');
 }
@@ -1363,8 +1372,9 @@ function turnBlock(
   retryNote: string | null,
   /** Chat-reply turns: the player's unanswered line(s), quoted at the end. */
   playerLines: ReadonlyArray<string> = [],
-): string {
+): TurnBlock {
   const ai = aiColorOf(s);
+  const seen: string[] = [];
   const lines: string[] = [];
   const { player: P, me: M } = s.names;
   const Cap = P.charAt(0).toUpperCase() + P.slice(1);
@@ -1373,19 +1383,19 @@ function turnBlock(
     // No grid on a chat reply (T568): with the R/Y grid, asked "what should i
     // watch out for?", 3 of 4 characters told the red player to block red's
     // own diagonal.
-    lines.push(`What you see on the table. Your pieces are ${colorName(ai)}, ${P}'s are ${colorName(s.playerColor)}.`);
+    seen.push(`What you see on the table. Your pieces are ${colorName(ai)}, ${P}'s are ${colorName(s.playerColor)}.`);
     if (kind === 'move') {
-      lines.push(
+      seen.push(
         `Top row first (${ai === 'r' ? 'R' : 'Y'} = yours, ${ai === 'r' ? 'Y' : 'R'} = ${P}'s, . = empty; a piece falls to the lowest empty space of its column):`,
         boardText(s),
       );
     }
     // Stacks are what a player reads first; Haiku 5.5 misread them from the
     // grid alone (claimed wins that were not there).
-    lines.push(`- Each column from the bottom up: ${columnsText(s)}. Every column that is not full takes a piece.`);
+    seen.push(`- Each column from the bottom up: ${columnsText(s)}. Every column that is not full takes a piece.`);
     const last = s.history[s.history.length - 1];
-    if (last) lines.push(`- The last piece was ${last.color === ai ? 'yours' : `${P}'s`}: column ${last.column + 1}, ${rowName(last.row)}. ${s.moves} of 42 played.`);
-    lines.push(tableText(s.board, s.turn, sides), '');
+    if (last) seen.push(`- The last piece was ${last.color === ai ? 'yours' : `${P}'s`}: column ${last.column + 1}, ${rowName(last.row)}. ${s.moves} of 42 played.`);
+    seen.push(tableText(s.board, s.turn, sides), '');
   }
   if (kind === 'move') {
     lines.push(`It is YOUR move, ${M}.`);
@@ -1408,8 +1418,7 @@ function turnBlock(
           ? 'It is your move. You make it in your own turn right after this reply, so do not say which column.'
           : `It is ${P}'s move. You do not move until ${P} does.`,
     );
-    lines.push(`${unansweredNote(playerLines, s.names)} Answer in text, or say nothing.`);
-    lines.push(SPOKEN_NOW);
+    lines.push(unansweredNote(playerLines, s.names));
   } else if (kind === 'game-over' && s.result) {
     const r = s.result;
     // Who won in the names and in the words to say it in (T568), as Fleet
@@ -1430,7 +1439,7 @@ function turnBlock(
             : 'The game ended.';
     lines.push(`The game is over. ${how} There is nothing to call now. Write only the line you say to them, in your own voice, or nothing.`);
   }
-  return lines.join('\n');
+  return { table: seen.join('\n'), ask: lines.join('\n') };
 }
 
 function describeErr(err: unknown): string {

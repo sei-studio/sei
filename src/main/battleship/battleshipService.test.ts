@@ -127,6 +127,9 @@ const state = (): BATTLESHIPGameState => getBATTLESHIPState(CHAR)!;
 const events = (name: string): Array<Record<string, unknown>> =>
   captureSpy.mock.calls.filter((c) => c[0] === name).map((c) => c[1] as Record<string, unknown>);
 const lastUserText = (p: LlmCallParams): string => JSON.stringify(p.messages[p.messages.length - 1]);
+/** What her look at the table gave back, in the turn's last message. */
+const tableOf = (p: LlmCallParams): string =>
+  (p.messages[p.messages.length - 1].content as Array<{ type: string; content?: string }>).find((b) => b.type === 'tool_result')!.content!;
 // The character owes its fleet while the game is in placement (no chat turns in these scripts).
 const isPlaceTurn = (_p?: LlmCallParams): boolean => state()?.status === 'preparing';
 /** The reaction hop after a sink: the tool_result carries the ask to speak (T568). */
@@ -429,8 +432,7 @@ describe('Fleet Battle shots', () => {
     const turn = JSON.stringify(calls[1].messages[calls[1].messages.length - 1]);
     // The table from her chair, in two parts (T829).
     const sys = JSON.stringify(calls[1].system);
-    expect(sys).toContain('Each of your turns ends with a \\"(game)\\" note.');
-    expect(sys).toContain('what you see when you look at the table');
+    expect(sys).toContain('At the start of each of your turns you look at the table with look_at_table().');
     expect(sys).toContain('Out loud to Player it turns round');
     expect(sys).toContain('is hidden from Player');
     expect(turn).toContain('YOUR FLEET, the one Player shoots at.');
@@ -832,7 +834,8 @@ describe('Fleet Battle turns after the 261128 eval', () => {
     expect(block).toContain("- Player's open hits, on a ship of yours that still floats: A1 alone (next to it, not fired at yet: ");
     expect(block).toContain("- Player fired 1 shot at your fleet: 1 hit, 0 misses. Player's last shot: A1, a hit.");
     expect(block).toContain("- You fired 1 shot at Player's fleet: 0 hits, 1 miss. Your last shot: a miss.");
-    expect(block).toContain('Everything you write now is said out loud');
+    expect(block).toContain('Answer with answer(): facts first, then line.');
+    expect(block).not.toContain('Everything you write now is said out loud');
   });
 
   it('a line sent while its shot runs is quoted and placed after the shot and the line it said', async () => {
@@ -853,9 +856,11 @@ describe('Fleet Battle turns after the 261128 eval', () => {
     expect(res?.replies.map((m) => m.text)).toEqual(['sure, watch me']);
     const chatCall = calls.find((c) => lastUserText(c).includes('Player just said to you'))!;
     const msgs = chatCall.messages as Array<{ role: string; content: unknown }>;
-    const last = JSON.stringify(msgs[msgs.length - 1]);
-    expect(last).toContain('can you teach me?');
-    expect(last.indexOf('can you teach me?')).toBeLessThan(last.indexOf('What you see on the table'));
+    // The player's line, then her look at the table, then what the table showed.
+    const [player, look, seen] = msgs.slice(-3).map((m) => JSON.stringify(m));
+    expect(player).toContain('can you teach me?');
+    expect(look).toContain('look_at_table');
+    expect(seen).toContain('What you see on the table');
     // In time order the line sat before the shot and before "here goes".
     const whole = JSON.stringify(msgs);
     // Its own shot in the log: named, no cell (T567).
@@ -892,11 +897,11 @@ describe('Fleet Battle turns after the 261128 eval', () => {
       await playerMove(CHAR, 0, col);
     }
     await waitFor(() => state().aiShots === 3 && state().turn === 'player' && !state().aiThinking);
-    const shot = JSON.parse(lastUserText(calls[calls.length - 1])).content as string;
+    const shot = tableOf(calls[calls.length - 1]);
     calls = [];
     reply = () => ({ content: [text('hm')] });
     await handlePlayerChat({ characterId: CHAR, text: 'how is it going?' });
-    const chat = JSON.parse(lastUserText(calls[0])).content as string;
+    const chat = tableOf(calls[0]);
     for (const block of [shot, chat]) {
       const facts = block.split('\n').filter((l) => l.startsWith('- '));
       expect(facts.length).toBeGreaterThan(6);

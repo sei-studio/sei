@@ -131,4 +131,10 @@ export interface LlmProvider {
   vision: VisionVerdict;
   /** True when onTextDelta receives real incremental deltas. */
   streaming: boolean;
+  /**
+   * T829: true once the model has turned a request with tools down, so a
+   * caller can stop asking for a tool call. Only Ollama models do that; absent
+   * = the model takes tools.
+   */
+  toolsRefused?: () => boolean;
 }

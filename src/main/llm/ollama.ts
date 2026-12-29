@@ -162,12 +162,12 @@ export function createOllamaProvider(opts: {
   const { model } = opts;
   const baseUrl = opts.baseUrl ?? OLLAMA_DEFAULT_BASE_URL;
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch;
+  const toolsKey = `${baseUrl}|${model}`;
 
   async function call(p: LlmCallParams): Promise<LlmResult> {
     let systemText = flattenSystem(p.system);
     if (p.toolChoice) systemText += forcedToolPromptNote(p.toolChoice.name);
     const tools = anthropicToolsToOpenAITools(p.tools);
-    const toolsKey = `${baseUrl}|${model}`;
     // sei#62: a model already known to refuse tools gets none, but the prompt
     // above still describes search() and visit(). Say plainly that they are
     // not there, so the model does not answer as if it had used them.
@@ -352,5 +352,6 @@ export function createOllamaProvider(opts: {
     model,
     vision: modelVision(KIND, model),
     streaming: false,
+    toolsRefused: () => NO_TOOLS_MODELS.has(toolsKey),
   };
 }

@@ -11,6 +11,9 @@
  *   - on Sei cloud every turn asks the persona gate (a rematch, a Try again,
  *     and a player who moved from an own key to Sei mid-game);
  *   - who won, and how, is on the game's memory row, and the model reads it;
+ *   - what an answer rests on (`facts`) never reaches the player, the voice, the
+ *     chat file or analytics, however the model wrote the call; an answer with
+ *     no line in it is asked for once more, then the game goes on without one;
  *   - two starts at once make one game; a finished game reports not_covered.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -53,9 +56,11 @@ import {
 
 const CHAR = '66666666-6666-4666-8666-666666666666';
 
-type Reply = { content: Array<Record<string, unknown>> };
+type Reply = { content: Array<Record<string, unknown>>; stopReason?: string };
 let backend: LlmProvider['backend'];
 let kind: LlmProvider['kind'];
+let model: string;
+let toolsRefused: boolean;
 let calls: LlmCallParams[];
 let reply: (p: LlmCallParams) => Promise<Reply> | Reply;
 let chatPushed: ChatMessage[];
@@ -66,13 +71,14 @@ const said = (t: string) => ({ type: 'text', text: t, citations: null });
 const provider = {
   get kind() { return kind; },
   get backend() { return backend; },
-  model: 'test-model',
+  get model() { return model; },
+  toolsRefused: () => toolsRefused,
   vision: 'no',
   streaming: false,
   async call(p: LlmCallParams) {
     calls.push({ ...JSON.parse(JSON.stringify({ ...p, signal: undefined })), signal: p.signal, onProgress: p.onProgress });
     const r = await reply(p);
-    return { content: r.content, toolUses: [], text: '', usage: {}, stopReason: 'end_turn' } as unknown as LlmResult;
+    return { content: r.content, toolUses: [], text: '', usage: {}, stopReason: r.stopReason ?? 'end_turn' } as unknown as LlmResult;
   },
 } as unknown as LlmProvider;
 
@@ -120,7 +126,7 @@ interface Game {
   retry: () => Promise<unknown>;
   end: () => Promise<unknown>;
   resign: () => Promise<unknown>;
-  chat: (t: string) => Promise<unknown>;
+  chat: (t: string, voiceCall?: boolean) => Promise<unknown>;
   state: () => { aiTurnFailed?: unknown; aiThinking: boolean; status: string; gameId: string } | null;
   mine: () => boolean;
   /** The player's i-th move. */
@@ -145,7 +151,7 @@ const GAMES: Game[] = [
     retry: () => c4.retryAiTurn(CHAR),
     end: () => c4.endCONNECT4(CHAR),
     resign: () => c4.resign(CHAR),
-    chat: (text) => c4.handlePlayerChat({ characterId: CHAR, text }),
+    chat: (text, voiceCall) => c4.handlePlayerChat({ characterId: CHAR, text, voiceCall }),
     state: () => c4.getCONNECT4State(CHAR),
     mine: () => {
       const s = c4.getCONNECT4State(CHAR);
@@ -172,7 +178,7 @@ const GAMES: Game[] = [
     retry: () => bs.retryAiTurn(CHAR),
     end: () => bs.endBATTLESHIP(CHAR),
     resign: () => bs.resign(CHAR),
-    chat: (text) => bs.handlePlayerChat({ characterId: CHAR, text }),
+    chat: (text, voiceCall) => bs.handlePlayerChat({ characterId: CHAR, text, voiceCall }),
     state: () => bs.getBATTLESHIPState(CHAR),
     mine: () => {
       const s = bs.getBATTLESHIPState(CHAR);
@@ -213,6 +219,8 @@ beforeEach(async () => {
   _setUserDataOverride(dir);
   backend = 'local';
   kind = 'anthropic';
+  model = 'test-model';
+  toolsRefused = false;
   calls = [];
   chatPushed = [];
   captureSpy.mockReset();
@@ -523,6 +531,230 @@ describe.each(GAMES)('$name: what a finished game leaves behind', (g) => {
     script(g);
     const [a, b] = (await Promise.all([g.start(), g.start()])) as Array<{ gameId: string }>;
     expect(b.gameId).toBe(a.gameId);
+  });
+});
+
+/** Replies Haiku 5.5 really wrote, word for word, and the line in each. */
+const WRITTEN: Array<[string, string]> = [
+  ["answer(facts=\"My longest line is 3 stacked in column 3, which can still become four. I also have 2 across row 3 (columns 3 to 4) and two diagonals starting from column 3 row 2. Kai's longest line is 2, blocked.\", line=\"three stacked in column 3. one more and i win, so you better block it now\")", "three stacked in column 3. one more and i win, so you better block it now"],
+  ["answer(facts=\"Kai's last shot was D1 on Sui's board: miss. Sui's last shot was a hit on H6, the carrier or cruiser, still floating\", line=\"that one missed, D1 is just water. my last one hit, so you've got a ship on H6 with the next cells G6, I6, H7 still open. your move\")", "that one missed, D1 is just water. my last one hit, so you've got a ship on H6 with the next cells G6, I6, H7 still open. your move"],
+  ["answer(facts=\"My longest is 3 stacked in column 5, but it's blocked by Kai's piece on top so it can't become four. I also have 2 on a diagonal from column 4 row 4 to column 5 row 3, still open. Kai's longest is 3 on a diagonal from column 3 row 2 to column 5 row 4, open on column 6 only, and Kai has a winning space at column 6 row 5.\", line=\"Three stacked, Kai, but Kai's block on top killed it. Your three diagonal is open on column 6 though, and that is where you need to look right now\")", "Three stacked, Kai, but Kai's block on top killed it. Your three diagonal is open on column 6 though, and that is where you need to look right now"],
+];
+const answer = (facts: string, line: string): Reply => ({ content: [tool('answer', { facts, line })], stopReason: 'tool_use' });
+const REFUSAL: Reply = { content: [said('We need to give the ships')], stopReason: 'refusal' };
+const SECRET = 'carrier A1 to A5';
+
+describe.each(GAMES)('$name: what an answer rests on stays with her', (g) => {
+  /** Everything said, in one text, as the player reads it (the splitter takes full stops off). */
+  const spoken = (): string => lines().join(' ');
+  const plain = (t: string): string => t.replace(/[^a-z0-9]+/gi, ' ').trim();
+  beforeEach(async () => {
+    g.init();
+    g.hooks({ provider, sleep: async () => {} });
+  });
+  async function ask(answers: Array<Reply | (() => Reply)>, voice = false): Promise<void> {
+    script(g);
+    await g.open();
+    await waitFor(g.mine);
+    calls = [];
+    let n = 0;
+    reply = () => {
+      const a = answers[Math.min(n++, answers.length - 1)];
+      return typeof a === 'function' ? a() : a;
+    };
+    await g.chat('how is it going?', voice);
+  }
+  const stored = async (): Promise<string> => {
+    await drainScopedWrites();
+    return JSON.stringify(await chatStore.readAll(CHAR));
+  };
+
+  it('she answers with answer(), after a look at the table, in one call', async () => {
+    await ask([answer(SECRET, 'pretty well for me')]);
+    expect(lines()).toEqual(['pretty well for me']);
+    expect(calls).toHaveLength(1);
+    const [look, seen] = calls[0].messages.slice(-2) as Array<{ role: string; content: Array<Record<string, unknown>> }>;
+    expect(look.role).toBe('assistant');
+    expect(look.content[0]).toMatchObject({ type: 'tool_use', name: 'look_at_table', input: {} });
+    expect(seen.content[0]).toMatchObject({ type: 'tool_result', tool_use_id: look.content[0].id });
+    expect(seen.content[0].content).toContain('What you see on the table');
+    expect(String(look.content[0].id)).toMatch(/^[a-z0-9]{9}$/);
+    expect(seen.content[1].text).toContain('Player just said to you: "how is it going?"');
+    expect((calls[0].tools as Array<{ name: string }>).map((t) => t.name)).toEqual(expect.arrayContaining(['look_at_table', 'answer']));
+    expect(await stored()).not.toContain(SECRET);
+  });
+
+  it.each(WRITTEN)('a call written as text (real reply %#): only the line, said and saved', async (text, line) => {
+    await ask([{ content: [said(text)] }]);
+    expect(plain(spoken())).toBe(plain(line));
+    expect(calls).toHaveLength(1);
+    for (const kept of [await stored(), JSON.stringify(chatPushed)]) {
+      expect(kept).not.toContain('answer(');
+      expect(kept).not.toContain('facts');
+    }
+  });
+
+  it('on a voice call nothing is said before the line is known, and only the line is', async () => {
+    let saidBefore = -1;
+    await ask([
+      { content: [said(`answer(facts="${SECRET}, no hits`)], stopReason: 'max_tokens' },
+      () => {
+        saidBefore = lines().length;
+        return { content: [said(`answer(facts="${SECRET}", line="pretty well for me")`)] };
+      },
+    ], true);
+    expect(saidBefore).toBe(0);
+    const out = chatPushed.filter((m) => m.role === 'companion');
+    expect(out.map((m) => [m.text, m.voice])).toEqual([['pretty well for me', true]]);
+    expect(await stored()).not.toContain(SECRET);
+  });
+
+  it('a sentence with "answer(" in it is said as it stands', async () => {
+    await ask([{ content: [said('you owe me an answer(and a rematch)')] }]);
+    expect(lines()).toEqual(['you owe me an answer(and a rematch)']);
+    expect(calls).toHaveLength(1);
+  });
+
+  it.each<[string, Reply]>([
+    ['refused', REFUSAL],
+    ['empty', { content: [] }],
+    ['cut off inside facts', { content: [said(`answer(facts="${SECRET}`)], stopReason: 'max_tokens' }],
+    ['a call without a line', { content: [tool('answer', { facts: SECRET })], stopReason: 'max_tokens' }],
+  ])('%s: asked once more, and the second answer is said', async (_n, first) => {
+    await ask([first, answer('none', 'pretty well for me')]);
+    expect(lines()).toEqual(['pretty well for me']);
+    expect(calls).toHaveLength(2);
+    expect(calls[1].messages).toEqual(calls[0].messages); // the same question, nothing of the first try in it
+    expect(await stored()).not.toContain(SECRET);
+    // Counted, with nothing of what she wrote.
+    await g.resign();
+    const end = events(`${g.surface}_game_ended`)[0];
+    expect(end).toMatchObject({ answers_asked_again: 1, answers_lost: 0 });
+    expect(JSON.stringify(captureSpy.mock.calls)).not.toContain(SECRET);
+  });
+
+  it('twice nothing: no line, no stand-in for one, and the game goes on', async () => {
+    await ask([REFUSAL]);
+    expect(calls).toHaveLength(2);
+    expect(lines()).toEqual([]);
+    script(g);
+    expect((await g.move(1)).ok).toBe(true);
+    await waitFor(g.mine);
+    expect(g.state()!.aiTurnFailed ?? null).toBeNull();
+    await g.resign();
+    expect(events(`${g.surface}_game_ended`)[0]).toMatchObject({ answers_asked_again: 1, answers_lost: 1 });
+  });
+
+  it('an empty line is her choice to stay quiet: not asked again', async () => {
+    await ask([answer('none', '')]);
+    expect(calls).toHaveLength(1);
+    expect(lines()).toEqual([]);
+  });
+
+  it('what she notes down in a reply is kept once, and does not cost the line', async () => {
+    await ask([{ content: [tool('remember', { text: 'They like the middle.' }), tool('answer', { facts: SECRET, line: 'noted' })] }]);
+    expect(lines()).toEqual(['noted']);
+    expect(calls).toHaveLength(1);
+  });
+
+  it.each<[string, () => Reply, string[]]>([
+    ['answer()', () => answer(SECRET, 'Look at that'), ['Look at that']],
+    ['answer() written as text', () => ({ content: [said(`answer(facts="${SECRET}", line="Look at that")`)] }), ['Look at that']],
+    ['a plain sentence', () => ({ content: [said('Look at that')] }), ['Look at that']],
+  ])('a comment after her move, given as %s: only the line', async (_n, comment, want) => {
+    script(g, comment);
+    await playToMoment(g);
+    await waitFor(() => lines().length > 0);
+    await settle();
+    expect(lines()).toEqual(want);
+    expect(calls.filter(isComment)).toHaveLength(1);
+    expect(await stored()).not.toContain(SECRET);
+  });
+
+  it('a refused comment is asked for once more, then dropped', async () => {
+    let n = 0;
+    script(g, () => (n++ === 0 ? REFUSAL : answer('none', 'Look at that')));
+    await playToMoment(g);
+    await waitFor(() => lines().length > 0);
+    expect(lines()).toEqual(['Look at that']);
+    expect(calls.filter(isComment)).toHaveLength(2);
+  });
+  it('a comment refused twice leaves no line, and the turn is the player\'s', async () => {
+    script(g, () => REFUSAL);
+    await playToMoment(g);
+    await waitFor(() => calls.filter(isComment).length === 2);
+    await settle();
+    expect(lines()).toEqual([]);
+    expect(g.mine()).toBe(true);
+  });
+
+  it('a refused goodbye line is asked for once more', async () => {
+    script(g);
+    await g.open();
+    await waitFor(g.mine);
+    calls = [];
+    let n = 0;
+    reply = () => (n++ === 0 ? REFUSAL : { content: [said('good game')] });
+    await g.resign();
+    await waitFor(() => lines().length > 0);
+    expect(lines()).toEqual(['good game']);
+    expect(calls).toHaveLength(2);
+  });
+
+  it.each<[string, () => Reply]>([
+    ['called', () => answer(SECRET, 'psst')],
+    ['written as text', () => ({ content: [said(`answer(facts="${SECRET}", line="psst")`)] })],
+  ])('an answer() on a move turn (%s) says nothing, logs nothing and does not stop the move', async (_n, first) => {
+    const logged = vi.spyOn(console, 'log').mockImplementation(() => {});
+    script(g);
+    await g.open();
+    await waitFor(g.mine);
+    let n = 0;
+    reply = () => (n++ === 0 ? first() : { content: [g.play(0)] });
+    calls = [];
+    await g.move(0);
+    await waitFor(() => calls.length === 2);
+    await waitFor(g.mine);
+    await settle();
+    expect(lines()).toEqual([]);
+    expect(JSON.stringify(logged.mock.calls)).not.toContain(SECRET);
+    logged.mockRestore();
+    expect(g.state()!.aiTurnFailed ?? null).toBeNull();
+  });
+
+  it('a model without tools is asked the way before T829: a note, and plain text back', async () => {
+    kind = 'ollama';
+    toolsRefused = true;
+    await ask([{ content: [said('pretty well for me')] }]);
+    expect(lines()).toEqual(['pretty well for me']);
+    const sent = JSON.stringify([calls[0].system, calls[0].messages, calls[0].tools]);
+    expect(sent).not.toMatch(/look_at_table|answer\(\)|"name":"answer"/);
+    expect(sent).toContain('What you see on the table');
+    expect(sent).toContain('Everything you write now is said out loud');
+  });
+
+  it('a local model that turns tools down on this very call is asked again that way', async () => {
+    kind = 'ollama';
+    await ask([
+      () => {
+        toolsRefused = true; // what the adapter learns from the 400
+        return { content: [said('I would call look_at_table() first')] };
+      },
+      { content: [said('pretty well for me')] },
+    ]);
+    expect(lines()).toEqual(['pretty well for me']);
+    expect(calls).toHaveLength(2);
+    expect(JSON.stringify(calls[1])).not.toContain('look_at_table');
+  });
+
+  it('a Mistral model has answer() but gets the table as a note (no user text after a tool result there)', async () => {
+    kind = 'mistral';
+    model = 'mistral-large-latest';
+    await ask([answer(SECRET, 'pretty well for me')]);
+    expect(lines()).toEqual(['pretty well for me']);
+    expect(JSON.stringify(calls[0].messages)).not.toContain('look_at_table');
+    expect(JSON.stringify(calls[0].messages)).toContain('What you see on the table');
+    expect(JSON.stringify(calls[0].tools)).toContain('"answer"');
   });
 });
 

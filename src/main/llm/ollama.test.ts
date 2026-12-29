@@ -246,8 +246,11 @@ describe('createOllamaProvider: images and tool-less vision models', () => {
       });
     const p = createOllamaProvider({ model: 'qwen2.5vl:3b', fetchImpl: fetchImpl as unknown as typeof fetch });
     const call = { maxTokens: 50, tools, messages: [{ role: 'user', content: [IMG] }] } as never;
+    expect(p.toolsRefused!()).toBe(false);
     const res = await p.call(call);
     expect(res.text).toBe('nice drawing');
+    // A caller that would ask for a tool call can see it is no use (T829).
+    expect(p.toolsRefused!()).toBe(true);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(JSON.parse(fetchImpl.mock.calls[1][1].body).tools).toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(1);
