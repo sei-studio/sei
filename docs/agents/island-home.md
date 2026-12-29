@@ -14,7 +14,7 @@ A second home view: a small town behind the app, with every screen as a panel on
 
 ## The scene
 
-- `island/sceneFactory.ts` is the one line that picks the scene; it lives in `island/scene` (`index.ts` is the whole interface). The pictures (about 4 MB) are only in builds with the flag.
+- `island/sceneFactory.ts` is the one line that picks the scene; it lives in `island/scene` (`index.ts` is the whole interface). The pictures and meshes (4.4 MB) are only in builds with the flag: without it `scripts/lib/noIsland.mjs` answers the island import with nothing, and stops the build if a file of the scene got in anyway.
 - What stands where: `scene/island.json`, `scene/models.json`, `scene/assets/models/*.bin`. `assets/land.built.bin` is the land as a finished mesh plus the list of what fades from which side (by place in `ITEMS`), so new land or a new order in `island.json` needs a new one from the art side. `scene/layout.ts` maps buildings to models and holds the doors, seats and lamps. To swap one building's picture, replace its `.bin` and its line in `models.json`, then run `scene/walkmap.test.ts` (every way between two buildings) and `scene/hit.test.ts` (clicks from all eight sides).
 - `Person.at` is where a figure stands when it first appears; when it changes, the figure walks there, or is simply there when the scene is paused. The player's never changes.
 - `screenPos(target, 'over' | 'foot')` is where the bubble and the field hang; `follow.ts` moves them right after each picture (`on("drawn")`).
@@ -35,6 +35,5 @@ A second home view: a small town behind the app, with every screen as a panel on
 ## Checking it
 
 - `scripts/island-shots.mjs` drives the built app headless with a stand-in model: real mouse clicks on what is drawn, quick chat on a turned island, Back and Escape, account switch, counted frames while hidden, covered or in a game, memory, a party over the houses, the smallest window, fallback without WebGL, and screenshots. `--only <part>` runs one part.
-- `scripts/island-clip.mjs` films a short tour in the same app, frame by frame on a clock of its own.
-- `scripts/island-clip.mjs` films the app frame by frame on a clock of its own, for machines without a graphics card.
+- `scripts/island-clip.mjs` films a short tour in the same app, frame by frame on a clock of its own, for machines without a graphics card.
 - `island/scene/dev` is the scene alone in a browser.
