@@ -892,8 +892,10 @@ describe('Fleet Battle: she talks after her shot has landed (T829)', () => {
     const t = lastText(c);
     expect(t).toContain(`What just happened: ${P} fired at C1 and hit one of your ships. Then you fired at J7 and missed.`);
     expect(t).toContain(`- ${P}'s open hits, on a ship of yours that still floats: C1 alone`);
-    expect(t).toContain(`- The next shot is ${P}'s: ${P} has a hit to follow on your board, and the cells to try are B1, D1 and C2.`);
-    expect(t).toContain(`- After that comes your own next shot: you have no hit to follow on ${P}'s board, so it is a search.`);
+    expect(t).toContain(`- Your ships are ${P}'s to find, and the next shot is ${P}'s: ${P} has a hit to follow on your board, and the cells to try are B1, D1 and C2.`);
+    expect(t).toContain(`- ${P}'s ships are yours to find, never ${P}'s: you have no hit to follow on ${P}'s board, so it is a search.`);
+    // Hers first: the last thing before the line is the player's hunt, not hers.
+    expect(t.indexOf('are yours to find')).toBeLessThan(t.indexOf('to find, and the next shot is'));
   });
 
   it('a tip is offered after her miss, never right after her own hit', async () => {
@@ -904,6 +906,97 @@ describe('Fleet Battle: she talks after her shot has landed (T829)', () => {
     expect(lastText(hit)).toContain(`Then you fired at A10 and hit a ship of ${P}'s.`);
     expect(lastText(hit)).toContain(`you have a hit to follow on ${P}'s board, and the cells to try are B10 and A9.`);
     expect(lastText(hit)).not.toMatch(/\btip\b/);
+  });
+});
+
+describe('Fleet Battle: a second look at the line before it is said (T829)', () => {
+  const g = GAMES[1];
+  const isCheck = (p: LlmCallParams): boolean => JSON.stringify(p.tools ?? []).includes('"verdict"');
+  const verdict = (wrong: boolean, why = ''): Reply => ({ content: [tool('verdict', { says: 'x', table: 'y', false: wrong, why })] });
+  const checks = (): LlmCallParams[] => calls.filter(isCheck);
+  const text = (p: LlmCallParams): string => JSON.stringify([p.system, p.messages]);
+  beforeEach(() => {
+    g.init();
+    g.hooks({ provider, sleep: async () => {} });
+    kind = 'anthropic';
+    model = 'claude-haiku-5-5';
+  });
+  /** To the player's first turn, then one question; `answers` in order, `check` for every check. */
+  const ask = async (answers: string[], check: () => Promise<Reply> | Reply, q = 'is that hit on C1 mine or yours?'): Promise<void> => {
+    script(g);
+    await g.open();
+    chatPushed.length = 0;
+    calls = [];
+    let k = 0;
+    reply = (p) => (isCheck(p) ? check() : answer('none', answers[Math.min(k++, answers.length - 1)]));
+    await g.chat(q);
+  };
+
+  it('an answer called false is asked for once more with the reason, and only the second one is said', async () => {
+    await ask(["That one's yours", 'My shot, your ship'], () => verdict(true, "The hit at C1 is Sui's."));
+    expect(lines()).toEqual(['My shot, your ship']);
+    expect(checks()).toHaveLength(1);
+    const again = JSON.stringify(calls[2].messages);
+    expect(again).toContain("That one's yours");
+    expect(again).toContain("The hit at C1 is Sui's.");
+    await g.end();
+    expect(events('battleship_game_ended')[0]).toMatchObject({ lines_checked: 1, lines_false: 1 });
+  });
+
+  it('a true answer is said at once, after one check', async () => {
+    await ask(['Mine, on your board'], () => verdict(false));
+    expect(lines()).toEqual(['Mine, on your board']);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('a check that fails, is refused or cannot be read never holds a line back', async () => {
+    for (const bad of [() => { throw new Error('500'); }, () => REFUSAL, () => ({ content: [said('hm')] })] as Array<() => Reply>) {
+      await ask(['Mine'], bad);
+      expect(lines()).toEqual(['Mine']);
+      await g.end();
+      g.reset();
+      g.init();
+      g.hooks({ provider, sleep: async () => {} });
+    }
+  });
+
+  it('it sees both sides by name, both boards, the named cell, and nothing of her persona or her hidden ships', async () => {
+    await ask(['Mine'], () => verdict(false));
+    const t = text(checks()[0]);
+    expect(t).toContain("PLAYER'S BOARD. Player's ships are here and only Sui shoots here");
+    expect(t).toContain("SUI'S BOARD. Sui's ships are here and only Player shoots here");
+    expect(t).toMatch(/C1 on Sui's board: Player has not fired there\. C1 on Player's board: Sui has not fired there\./);
+    expect(t).toContain('is that hit on C1 mine or yours?');
+    expect(t).not.toMatch(/persona|A1|E1|G1|I1/i);
+    expect(checks()[0].toolChoice).toEqual({ type: 'tool', name: 'verdict' });
+  });
+
+  it('a line after her shot that is called false is not said, and nothing is asked again', async () => {
+    script(g, () => answer('none', 'Find it'));
+    const base = reply;
+    let wrong = true;
+    reply = (p) => (isCheck(p) ? verdict(wrong, "The submarine is Player's.") : base(p));
+    await playToMoment(g);
+    await waitFor(() => checks().length === 1);
+    await settle();
+    expect(lines()).toEqual([]);
+    expect(calls.filter(isComment)).toHaveLength(1);
+    expect(text(checks()[0])).toMatch(/What just happened: Player fired at .*Then Sui fired at B2 on Player's board and sank Player's destroyer/);
+    g.reset(); g.init(); g.hooks({ provider, sleep: async () => {} });
+    calls = [];
+    wrong = false;
+    script(g, () => answer('none', 'Find it'));
+    const again = reply;
+    reply = (p) => (isCheck(p) ? verdict(false) : again(p));
+    await playToMoment(g);
+    await waitFor(() => lines().includes('Find it'));
+  });
+
+  it('other models are not asked to check', async () => {
+    model = 'claude-sonnet-4-6';
+    await ask(['Mine'], () => verdict(true, 'no'));
+    expect(checks()).toHaveLength(0);
+    expect(lines()).toEqual(['Mine']);
   });
 });
 

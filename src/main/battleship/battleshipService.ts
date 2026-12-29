@@ -69,6 +69,7 @@ import { raiseUsageLimitPopup } from '../chat/usageLimit';
 import { companionLanguageFor } from '../companionLanguage';
 import { playSummaryText } from '../chat/playSummary';
 import { createPriorityQueue, Priority } from '../../bot/brain/fsm.js';
+import type { LineCheckInput } from '../minigames/lineCheck';
 import {
   runBoardTurn,
   runWithAttempts,
@@ -196,6 +197,9 @@ interface Session {
     answersLost: number;
     /** Model calls the provider refused, of every kind. */
     refusedCalls: number;
+    /** Lines the check looked at, and those it called false (withheld, or asked for again). */
+    linesChecked: number;
+    linesFalse: number;
   };
 }
 
@@ -362,7 +366,7 @@ export async function startBATTLESHIP(
     placeKept: [],
     openingLean: openingLean(rand),
     firstMoveSent: false,
-    stats: { llmMoves: 0, retries: 0, illegal: 0, failedTurns: 0, retryClicks: 0, chatReplies: 0, comments: 0, commentsDropped: 0, asksAgain: 0, answersLost: 0, refusedCalls: 0 },
+    stats: { llmMoves: 0, retries: 0, illegal: 0, failedTurns: 0, retryClicks: 0, chatReplies: 0, comments: 0, commentsDropped: 0, asksAgain: 0, answersLost: 0, refusedCalls: 0, linesChecked: 0, linesFalse: 0 },
   };
   s.queue = createPriorityQueue({
     idleFallbackMs: NO_IDLE_MS,
@@ -620,6 +624,8 @@ async function dispatchAiTurn(s: Session, token: number): Promise<void> {
           registerAbort: (ctrl, done) => registerAbort(s, ctrl, done),
           pushChatMessage: requireDeps().pushChatMessage,
           onUnread: (what) => noteUnread(s, what),
+          check: (line) => checkInput(s, line, null),
+          onChecked: (wrong) => noteChecked(s, wrong),
           onRefused: () => { s.stats.refusedCalls++; },
           provider: providerOverride,
         });
@@ -805,6 +811,10 @@ function nextShotText(grid: BATTLESHIPGrid, who: string, has: string, whose: str
  * were wrong and 16 odd, nearly all about whose hit or whose ship it was; of
  * the 13 lines said after a sink, facts first, none.
  *
+ * Whose hunt is whose is said outright, hers first and the player's last. With
+ * the player's next shot first and hers right before the line, she handed the
+ * player her own ("One left, the submarine. Find it.").
+ *
  * The tip is offered only when her own shot missed: right after her own hit
  * she gave the player tips for following it up, on a board the player never
  * shoots at.
@@ -828,8 +838,8 @@ export function shotReactionText(s: Pick<Session, 'names' | 'playerGrid' | 'aiGr
     `- ${cap(P)}'s ships: ${afloatText(s.playerGrid)}. ${sunkText(s.playerGrid, 'You')}.`,
     `- ${cap(P)}'s open hits, on a ship of yours that still floats: ${openHitRuns(s.aiGrid).join('; ') || 'none'}.`,
     `- Your open hits, on a ship of ${P}'s that still floats: ${openHitRuns(s.playerGrid).join('; ') || 'none'}.`,
-    `- The next shot is ${P}'s: ${nextShotText(s.aiGrid, P, 'has', 'your')}`,
-    `- After that comes your own next shot: ${nextShotText(s.playerGrid, 'you', 'have', `${P}'s`)}`,
+    `- ${cap(P)}'s ships are yours to find, never ${P}'s: ${nextShotText(s.playerGrid, 'you', 'have', `${P}'s`)}`,
+    `- Your ships are ${P}'s to find, and the next shot is ${P}'s: ${nextShotText(s.aiGrid, P, 'has', 'your')}`,
     'This is a moment you can say one short line about, in your own voice and your own words: how you feel about what ' +
       'just happened, or the way you would react.' +
       (mine?.hit ? '' : ` While you are teaching it can be a tip for ${P}'s next shot, and that is about ${P}'s hits, never about your own.`) +
@@ -1034,6 +1044,8 @@ async function dispatchChat(s: Session): Promise<void> {
       registerAbort: (ctrl, done) => registerAbort(s, ctrl, done),
       pushChatMessage: requireDeps().pushChatMessage,
       onUnread: (what) => noteUnread(s, what),
+      check: (line) => checkInput(s, line, entries.map((e) => e.text)),
+      onChecked: (wrong) => noteChecked(s, wrong),
       onRefused: () => { s.stats.refusedCalls++; },
       provider: providerOverride,
     });
@@ -1080,6 +1092,25 @@ function dropSession(s: Session): void {
 function registerAbort(s: Session, ctrl: AbortController, done: boolean): void {
   if (!done) s.turnCtrl = ctrl;
   else if (s.turnCtrl === ctrl) s.turnCtrl = null;
+}
+
+/** What the line check gets: a line about her last shot (`said` null), or an answer to what they said. */
+function checkInput(s: Session, line: string, said: string[] | null): LineCheckInput {
+  const { me, player } = s.names;
+  return {
+    game: 'Fleet Battle',
+    me,
+    player,
+    rules: checkRules(me, player),
+    table: checkTable(s, [...(said ?? []), line].join('\n')),
+    ...(said ? { said } : { moment: lastShotsText(s) }),
+    line,
+  };
+}
+
+function noteChecked(s: Session, wrong: boolean): void {
+  s.stats.linesChecked++;
+  if (wrong) s.stats.linesFalse++;
 }
 
 function noteUnread(s: Session, what: 'asked_again' | 'lost'): void {
@@ -1145,6 +1176,8 @@ function endSession(
     answers_asked_again: s.stats.asksAgain,
     answers_lost: s.stats.answersLost,
     refused_calls: s.stats.refusedCalls,
+    lines_checked: s.stats.linesChecked,
+    lines_false: s.stats.linesFalse,
     spoke: s.spoke,
     ended_in: phase,
     reason: opts?.reason ?? result.reason,
@@ -1483,6 +1516,7 @@ export function scoreText(s: Pick<Session, 'names' | 'playerGrid' | 'aiGrid'>): 
 }
 
 const cap = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
+const n = (k: number, one: string, many: string): string => `${k} ${k === 1 ? one : many}`;
 
 /**
  * A ship's cells as the line a player sees on the board (T577): "B6 to D6,
@@ -1666,7 +1700,6 @@ function shotsText(history: ReadonlyArray<BATTLESHIPShotRecord>, by: 'player' | 
   const whose = by === 'ai' ? `${P}'s` : 'your';
   if (shots.length === 0) return `${who} ${by === 'ai' ? 'have' : 'has'} not fired yet.`;
   const hits = shots.filter((h) => h.hit).length;
-  const n = (k: number, one: string, many: string): string => `${k} ${k === 1 ? one : many}`;
   // Her own shots without their cells: with them in the talk she tipped the
   // player toward her own hits (T567).
   const say = (h: BATTLESHIPShotRecord): string =>
@@ -1737,6 +1770,81 @@ export function tableText(
     if (room) lines.push(`- ${room}`);
   }
   return lines.join('\n');
+}
+
+/**
+ * The table as the line check reads it (lineCheck.ts): both sides by name, no
+ * "you" anywhere, each board named after the one whose ships are on it. Her
+ * hidden ships are not in it, so nothing she says about them can be judged.
+ * `text` is what the player and she said: every cell named in it is looked up
+ * on both boards, since most mix-ups are about a cell both of them fired at.
+ */
+export function checkTable(s: Pick<Session, 'names' | 'playerGrid' | 'aiGrid' | 'history' | 'turn' | 'status'>, text: string): string {
+  const P = s.names.player;
+  const M = s.names.me;
+  const sunk = (g: BATTLESHIPGrid): number => g.ships.filter((x) => x.sunk).length;
+  const byP = sunk(s.aiGrid);
+  const byM = sunk(s.playerGrid);
+  const board = (owner: string, shooter: string, by: 'player' | 'ai', g: BATTLESHIPGrid): string[] => {
+    const shots = s.history.filter((h) => h.by === by);
+    const hits = shots.filter((h) => h.hit).length;
+    const cells = (st: string): string => cellsWhere(g, (c) => c === st).join(', ') || 'none';
+    const last = shots.slice(-NOTE_SHOTS).reverse()
+      .map((h) => `${battleshipCellName(h.row, h.col)} (${h.sunkShip ? `sank the ${h.sunkShip}` : h.hit ? 'a hit' : 'a miss'})`);
+    return [
+      `${owner.toUpperCase()}'S BOARD. ${cap(owner)}'s ships are here and only ${shooter} shoots here, so every hit here is ${shooter}'s hit on ${owner}'s ship.`,
+      `- ${cap(owner)}'s ships: ${afloatText(g)}. ${sunkText(g, cap(shooter))}.`,
+      `- ${cap(shooter)} fired ${n(shots.length, 'shot', 'shots')} here: ${n(hits, 'hit', 'hits')}, ${n(shots.length - hits, 'miss', 'misses')}.` +
+        (last.length ? ` ${cap(shooter)}'s last shots, newest first: ${last.join(', ')}.` : ''),
+      `- Every cell ${shooter} fired at here: misses ${cells('miss')}; hits on a ship that still floats ${cells('hit')}; cells of sunk ships ${cells('sunk')}.`,
+      `- Hits ${shooter} can follow here: ${openHitRuns(g).join('; ') || 'none'}.`,
+      `- Only ${shooter} looks for ships here.`,
+    ];
+  };
+  const at = (r: number, c: number, by: 'player' | 'ai', who: string, owner: string, g: BATTLESHIPGrid): string => {
+    const h = s.history.find((x) => x.by === by && x.row === r && x.col === c);
+    if (!h) return `${who} has not fired there`;
+    if (!h.hit) return `${who} fired there and missed`;
+    const ship = shipAt(g, r, c);
+    return ship?.sunk ? `${who} hit ${owner}'s ${ship.name} there, and it is sunk` : `${who} hit a ship of ${owner}'s there, and it still floats`;
+  };
+  const named = [...new Set([...text.matchAll(/(?<![A-Za-z0-9])([A-Ja-j])(10|[1-9])(?![A-Za-z0-9])/g)].map((m) => `${m[1].toUpperCase()}${m[2]}`))].slice(0, 8);
+  return [
+    `- ${cap(P)} sank ${n(byP, 'ship', 'ships')} of ${M}'s, and ${M} sank ${n(byM, 'ship', 'ships')} of ${P}'s: ${byP === byM ? 'it is even' : `${byP > byM ? P : M} is ahead`}.`,
+    ...(s.status === 'active' ? [`- The next shot is ${s.turn === 'ai' ? M : P}'s.`] : []),
+    '',
+    ...board(M, P, 'player', s.aiGrid),
+    '',
+    ...board(P, M, 'ai', s.playerGrid),
+    ...(named.length
+      ? ['', 'THE CELLS THEY NAMED, on both boards', ...named.map((c) => {
+          const [r, k] = [c.charCodeAt(0) - 65, Number(c.slice(1)) - 1];
+          return `- ${c} on ${M}'s board: ${at(r, k, 'player', P, M, s.aiGrid)}. ${c} on ${P}'s board: ${at(r, k, 'ai', M, P, s.playerGrid)}.`;
+        })]
+      : []),
+  ].join('\n');
+}
+
+/** What is false in this game besides a plain wrong fact, for the line check. */
+export function checkRules(M: string, P: string): string {
+  return (
+    `${cap(P)} only ever shoots at ${M}'s board, and ${M} only ever at ${P}'s board. So it is false when the line sends ${P} after ` +
+    `a ship on ${P}'s own board or after ${M}'s hits, and when it leaves the last ship of ${P}'s for ${P} to find: ${P}'s ships are ` +
+    `${M}'s to find. It is also false when it tells ${P} there is nothing to follow while the table lists a hit ${P} can follow.`
+  );
+}
+
+/** The last shot of each side by name, for a line said right after hers. */
+export function lastShotsText(s: Pick<Session, 'names' | 'history'>): string {
+  const last = (by: 'player' | 'ai'): BATTLESHIPShotRecord | undefined => [...s.history].reverse().find((h) => h.by === by);
+  const what = (h: BATTLESHIPShotRecord, who: string, whose: string): string =>
+    `${who} fired at ${battleshipCellName(h.row, h.col)} on ${whose}'s board and ` +
+    (h.sunkShip ? `sank ${whose}'s ${h.sunkShip}.` : h.hit ? `hit a ship of ${whose}'s.` : 'missed.');
+  const theirs = last('player');
+  const hers = last('ai');
+  return [theirs ? what(theirs, cap(s.names.player), s.names.me) : '', hers ? what(hers, theirs ? `Then ${s.names.me}` : s.names.me, s.names.player) : '']
+    .filter(Boolean)
+    .join(' ');
 }
 
 interface Region {

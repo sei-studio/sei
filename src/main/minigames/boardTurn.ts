@@ -56,6 +56,11 @@
  *     her hidden ships, so it is never said, stored, logged or measured. In a
  *     blind reading of the same question moments this gave 3 wrong lines of
  *     124, the note alone 17. See TurnShape for models that cannot do it.
+ *   - a second look at the line (T829, Haiku 5 only, lineCheck.ts): a small call
+ *     of its own reads the line next to the table and says whether it claims
+ *     something false. After her move nobody waits for the line, so a false one
+ *     is simply not said; an answer to the player is asked for once more, with
+ *     the reason. A check that fails or is slow never holds a line back.
  *   - an answer that was refused, came back empty or has no line to read is
  *     asked for once more; after that the game goes on without a line.
  *   - on Sei cloud every turn asks the persona gate first (T829), so a player
@@ -102,6 +107,8 @@ import type { MinigameTurnFailReason, MinigameTurnFailure } from '../../shared/m
 import { PERSONA_FLAGGED_TOKEN } from '../../shared/personaModeration';
 import { ownKeyFailureOf, type OwnKeyFailure } from '../../shared/ownKeyFailure';
 import { stripSpeakerTag } from './speakerTag';
+import { isHaiku5Model } from '../../bot/brain/llm/anthropicModelDefaults.js';
+import { lineCheckRequest, readLineCheck, LINE_CHECK_MAX_TOKENS, type LineCheckInput } from './lineCheck';
 import { lineOfAnswer, readWrittenAnswer } from './answerCall';
 
 export type BoardTurnKind = 'move' | 'place' | 'chat-reply' | 'game-over';
@@ -215,6 +222,57 @@ function plainText(content: ReadonlyArray<{ type: string }>): string {
     .trim();
 }
 
+/** A check slower than this is not waited for: the line is said as it is. */
+export const LINE_CHECK_MS = 5000;
+
+/**
+ * Look at one line before it is said. The reason when it is false, else null:
+ * also when the check fails, is refused, takes too long or cannot be read.
+ * Only on the model it was measured on.
+ */
+async function falseClaim(llm: LlmProvider, surface: string, input: LineCheckInput, signal: AbortSignal): Promise<string | null> {
+  const req = lineCheckRequest(input);
+  const own = new AbortController();
+  const stop = (): void => own.abort();
+  if (signal.aborted) return null;
+  signal.addEventListener('abort', stop, { once: true });
+  const timer = setTimeout(stop, LINE_CHECK_MS);
+  try {
+    const cut = new Promise<null>((resolve) => own.signal.addEventListener('abort', () => resolve(null), { once: true }));
+    const res = await Promise.race([
+      llm.call({
+        maxTokens: LINE_CHECK_MAX_TOKENS,
+        system: [{ type: 'text', text: req.system }],
+        tools: req.tools as never,
+        toolChoice: { type: 'tool', name: req.toolName },
+        messages: [{ role: 'user', content: req.message }],
+        timeoutMs: LINE_CHECK_MS,
+        maxRetries: 0,
+        signal: own.signal,
+      }),
+      cut,
+    ]);
+    const verdict = res && !REFUSED.test(res.stopReason ?? '') ? readLineCheck(res.content) : null;
+    return verdict?.wrong ? verdict.why : null;
+  } catch (err) {
+    if (!own.signal.aborted) console.warn(`[sei/${surface}] line check failed, the line stands: ${(err as Error)?.message ?? err}`);
+    return null;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', stop);
+  }
+}
+
+const checksLines = (llm: Pick<LlmProvider, 'kind' | 'model'>): boolean => llm.kind === 'anthropic' && isHaiku5Model(llm.model);
+
+/** What a reply is asked for again with, after the check called its line false. */
+export function falseLineNote(line: string, why: string): string {
+  return (
+    `You were about to say: "${line}" They have not heard it. It gets something on the table wrong${why ? `: ${why}` : '.'} ` +
+    'Look at the table once more and answer them again, in your own words, so that what you say is true.'
+  );
+}
+
 /** What the game made of one of the model's tool calls. */
 export interface ToolOutcome {
   /** The tool_result text the model reads. */
@@ -291,6 +349,13 @@ export interface BoardTurnArgs {
   onUnread?: (what: 'asked_again' | 'lost') => void;
   /** The provider refused one of this turn's calls (its comment included). For the game's counters. */
   onRefused?: () => void;
+  /**
+   * What the line check needs to judge a line, as the table stands when it is
+   * called (lineCheck.ts). Absent = this game's lines are not checked.
+   */
+  check?: (line: string) => LineCheckInput;
+  /** A line was checked, and called false or not. For the game's counters. */
+  onChecked?: (wrong: boolean) => void;
   /** Move/place turns: the tool the turn is about, called for by name after a refused call. */
   moveTool?: string;
   /** Test seam: the provider to use (defaults to buildLlmProvider()). */
@@ -776,6 +841,13 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
           continue;
         }
         partsNow = 0;
+        if (line && a.check && checksLines(llm)) {
+          const why = await falseClaim(llm, a.surface, a.check(line), own.signal);
+          if (gone()) return [];
+          a.onChecked?.(why !== null);
+          // Nobody waits for this line: a false one is just not said.
+          if (why !== null) break;
+        }
         if (line) await speak(line, gone);
         break;
       }
@@ -793,6 +865,8 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
   let answered = false;
   /** The one more try an answer gets when there was nothing to read in it. */
   let askedAgain = false;
+  /** The line check called her answer false and she was asked once more. */
+  let corrected = false;
   let reaction: string | null = null;
   let hops = 0;
   let illegal = 0;
@@ -875,6 +949,19 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
           continue;
         }
         const reply = readReply(res);
+        if (reply.line && a.check && a.unansweredIds?.length && a.kind === 'chat-reply' && !corrected && checksLines(llm)) {
+          const why = await falseClaim(llm, a.surface, a.check(reply.line), ctrl.signal);
+          if (stale()) break;
+          a.onChecked?.(why !== null);
+          if (why !== null) {
+            // Asked once more with the reason; that second line is said as it is.
+            corrected = true;
+            for (const tu of toolUses) if (tu.name === 'remember') await rememberNote(a.characterId, tu.input);
+            messages = messagesFor(shape, falseLineNote(reply.line, why));
+            hop--;
+            continue;
+          }
+        }
         if (reply.line !== null) {
           if (reply.line) await speak(reply.line);
           answered = true;
