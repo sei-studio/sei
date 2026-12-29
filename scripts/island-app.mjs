@@ -17,6 +17,8 @@ export const REPLY = 'I was just watching the clouds go by. Want to build someth
 export const SUI = 'bbf5b66f-2f0f-4918-a953-a2cf66d5a586';
 export const LYRA = 'e4511df2-fd20-470b-9131-f8f9968e1c01';
 export const MARV = '25770cd6-a50b-409d-a7e2-6cc2026dd673';
+/** "Use my own API key" in the seven languages. */
+const OWN_KEY = /my own API key|propia clave de API|própria chave de API|mia chiave API|自分のAPIキー|自己的 API|свой API-ключ/i;
 /** Software drawing: the checks need WebGL on machines without a graphics card. */
 export const SOFT_GL = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 
@@ -139,15 +141,16 @@ export async function launch(o = {}) {
   }
   if (!a.page) throw new Error('no app window');
   const { page } = a;
+  page.setDefaultTimeout(90_000); // a busy machine without a graphics card is slow
   if (process.env.ISLAND_LOG) page.on('console', (m) => console.log(`  [${m.type()}] ${m.text().slice(0, 300)}`));
   page.on('pageerror', (e) => o.onPageError?.(String(e).slice(0, 200)));
   await a.window('setContentSize', ...(o.size ?? [1440, 900]));
   // A signed-out profile that is set up starts at the sign-in card; its
   // own-key line goes straight home.
-  await page.getByRole('button', { name: /use my own API key/i }).click({ timeout: 90_000 });
+  await page.getByRole('button', { name: OWN_KEY }).click({ timeout: 90_000 });
   await page.waitForSelector('main', { timeout: 60_000 });
   // The note about the missing Linux key store: nothing to do with the island.
-  const note = page.getByRole('alert').filter({ hasText: 'no secret store' });
+  const note = page.getByRole('alert').filter({ has: page.getByRole('button') }).first();
   if (await note.waitFor({ timeout: 30_000 }).then(() => true, () => false)) await note.getByRole('button').click();
   await page.waitForTimeout(2500);
   return a;

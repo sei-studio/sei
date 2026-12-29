@@ -663,11 +663,17 @@
   display: none;
 }
 
-/* Small windows: the menu and her words stay off the faces in the corner. */
-@media (max-height: 660px) {
+/* Small windows: the menu and her words stay off the faces in the corner.
+ * The menu's eight lines are 16 px plus 8 rows high, in 100vh - 264px. */
+@media (max-height: 700px) {
   .menu .row {
     min-height: 40px;
     padding: 2px 12px;
+  }
+}
+@media (max-height: 600px) {
+  .menu .row {
+    min-height: 34px;
   }
 }
 @media (max-width: 1040px) {
