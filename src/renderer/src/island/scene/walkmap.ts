@@ -8,7 +8,7 @@
 import { FALLS, ITEMS, LAND, MODELS, WATER, itemOf, type Item } from './layout';
 
 export const CELL = 0.1;
-const X0 = -3, Y0 = -3, W = 220, H = 200;
+const X0 = -6, Y0 = -3, W = 250, H = 200;
 /** half the width a figure needs */
 const BODY = 0.15;
 /** highest step a figure takes between two neighbouring spots */
@@ -17,7 +17,7 @@ const STEP_UP = 0.3;
 export interface Spot { x: number; y: number }
 
 /** grounds people use; the river, pool and spring beds and the shelf with the hand are not among them */
-const GROUNDS = new Set(['top', 'middle', 'tree shelf', 'left ledge', 'right bank', 'low ledge', 'landing']);
+const GROUNDS = new Set(['top', 'middle', 'tree shelf', 'left ledge', 'right bank', 'low ledge', 'landing', 'cottage shelf', 'tower ledge', 'front ledge']);
 
 /** Height along stairs (from the wall outwards), read from the pieces: the middle of each tread. */
 const TREADS: Record<string, [number, number][]> = {
@@ -30,7 +30,7 @@ const ROUND: Record<string, number> = { boulder: 0.48, bush: 0.5, fir: 0.34, lan
 /** The big tree: lines along its roots, from the painting's own shape. */
 const ROOTS: [number, number][][] = [
   [[0, 0], [1.75, 1.95]], [[0, 0], [-0.15, 2.45]], [[0, 0], [-1, 2]], [[0, 0], [2.1, -0.75]], [[0, 0], [-1.1, -0.65]], [[0, 0], [-0.55, -2.1]], [[0, 0], [1.75, 0.35]], [[0, 0], [-1, 0.7]],
-  [[0.6, 0.7], [1.7, 1.35], [2.6, 1.5], [3.1, 1.57]], [[0.3, 0.9], [0.75, 2.2], [0.9, 3], [1, 3.5]], [[-0.3, 0.6], [-1, 1.25], [-1.9, 1.66]], [[0.3, -0.7], [0.7, -1.7], [0.85, -2.6], [0.95, -3.1]],
+  [[0.6, 0.7], [1.7, 1.35], [2.1, 1.45]], [[0.3, 0.9], [0.75, 2.2], [0.9, 2.9]], [[-0.3, 0.6], [-1, 1.25]], [[0.3, -0.7], [0.55, -2]],
 ];
 
 function toSegment(x: number, y: number, a: [number, number], b: [number, number]): number {
@@ -47,8 +47,6 @@ function along(t: [number, number][], d: number): number {
 function distanceTo(i: Item, x: number, y: number): number {
   const info = MODELS[i.model], lx = x - i.at[0], ly = y - i.at[1];
   if (i.model === 'bigtree') return Math.min(Math.hypot(lx, ly) - 1.1, ...ROOTS.flatMap((r) => r.slice(1).map((p, k) => toSegment(lx, ly, r[k], p) - 0.2)));
-  if (i.model === 'tower') return Math.hypot(lx - 0.72, ly - 0.72) - 0.58;
-  if (i.model === 'acorn') return Math.min(Math.hypot(lx - 0.72, ly - 0.72) - 0.8, Math.max(Math.abs(lx - 0.5) - 0.42, Math.abs(ly - 1.2) - 0.4));
   if (ROUND[i.model]) return Math.hypot(lx, ly) - ROUND[i.model];
   if (i.building || i.model === 'ruin' || i.model === 'face') {
     const [a, b] = info.box, n = info.tiles ? [0, 0, info.tiles, info.tiles] : [a[0], a[1], b[0], b[1]];

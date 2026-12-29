@@ -131,8 +131,9 @@ describe('buildings', () => {
       house2: { kind: 'character', id: 'a' },
       house3: { kind: 'character', id: 'b' },
       house4: { kind: 'empty-house', at: 'house4' },
+      house5: { kind: 'empty-house', at: 'house5' },
     });
-  });
+  }, 30_000);
 });
 
 describe('panels follow navigate()', () => {

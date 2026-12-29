@@ -8,7 +8,7 @@
  */
 import { openScene } from './scene';
 
-export type BuildingId = 'portal' | 'guild' | 'campfire' | 'tower' | 'terminal' | 'workshop' | 'yourHouse' | 'house1' | 'house2' | 'house3' | 'house4';
+export type BuildingId = 'portal' | 'guild' | 'campfire' | 'tower' | 'terminal' | 'workshop' | 'yourHouse' | 'house1' | 'house2' | 'house3' | 'house4' | 'house5';
 export type Hit = { kind: 'building'; id: BuildingId } | { kind: 'person'; id: string } | { kind: 'ground'; x: number; y: number };
 export interface Person { id: string; name: string; figure: string; isPlayer?: boolean; at?: BuildingId; speech?: string | null }
 

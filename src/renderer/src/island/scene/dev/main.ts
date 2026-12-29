@@ -1,9 +1,9 @@
 /**
  * The scene alone, for screenshots and for whoever builds the app round it.
- *   ?view=0..7 first side   ?night   ?bare no buttons or tags   ?empty nobody   ?source exactly the approved page's pieces   ?still reduced motion
+ *   ?view=0..7 first side   ?night   ?bare no buttons or tags   ?empty nobody   ?still reduced motion
  */
 import { openScene } from '../scene';
-import { BUILDING_IDS, SOURCE_ITEMS } from '../layout';
+import { BUILDING_IDS } from '../layout';
 import type { BuildingId, Hit, Person } from '../index';
 
 const q = new URLSearchParams(location.search), $ = <T extends HTMLElement>(s: string): T => document.querySelector<T>(s)!;
@@ -18,11 +18,10 @@ const PEOPLE: Person[] = [
   { id: 'roo', name: 'Roo', figure: 'raccoon', at: 'campfire' },
   { id: 'fin', name: 'Fin', figure: 'fisherman', at: 'house2' },
 ];
-const source = q.has('source');
-const { scene, stats } = await openScene(canvas, { reducedMotion: q.has('still'), items: source ? SOURCE_ITEMS : undefined });
+const { scene, stats } = await openScene(canvas, { reducedMotion: q.has('still') });
 for (let i = 0; i < Number(q.get('view') ?? 0); i++) scene.turn(1);
 if (q.has('night')) scene.setTime('night');
-if (!q.has('empty') && !source) scene.setPeople(PEOPLE);
+if (!q.has('empty')) scene.setPeople(PEOPLE);
 
 const log = (t: string): void => { out.textContent = t; };
 const say = (h: Hit): string => (h.kind === 'ground' ? `ground ${h.x.toFixed(2)}, ${h.y.toFixed(2)}` : `${h.kind} ${h.id}`);
@@ -52,7 +51,7 @@ function label(id: string, text: string, speech: boolean): void {
   t.hidden = !p;
   if (p) t.style.transform = `translate(${Math.round(p.x)}px,${Math.round(p.y)}px) translate(-50%,-100%)`;
 }
-if (q.has('bare') || source) { bar.hidden = out.hidden = true; }
+if (q.has('bare')) { bar.hidden = out.hidden = true; }
 else (function tick(): void {
   for (const p of PEOPLE) label(p.id, p.speech ?? p.name, !!p.speech);
   for (const b of BUILDING_IDS) label(b, b, false);

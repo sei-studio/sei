@@ -6,7 +6,7 @@ import type { BuildingId, Person } from './sceneFactory';
 import { DEFAULT_CHARACTER_UUIDS } from '@shared/defaultCharacters';
 
 export const PLAYER_ID = 'player';
-export const HOUSES = ['house1', 'house2', 'house3', 'house4'] as const satisfies readonly BuildingId[];
+export const HOUSES = ['house1', 'house2', 'house3', 'house4', 'house5'] as const satisfies readonly BuildingId[];
 
 export interface PartyMember {
   id: string;
@@ -19,7 +19,7 @@ export type Activity = 'game' | 'call' | 'share' | null;
 /** House 1 is drawn as Sui's: her cloak is the roof. */
 const SUI_HOUSE = 'house1';
 /** The order the others move in; hers comes last, so nobody has to leave it when she joins later. */
-const FREE_HOUSES: readonly BuildingId[] = ['house2', 'house3', 'house4', SUI_HOUSE];
+const FREE_HOUSES: readonly BuildingId[] = ['house2', 'house3', 'house4', 'house5', SUI_HOUSE];
 
 function byJoining<T extends PartyMember>(party: readonly T[]): T[] {
   return party.slice().sort((a, b) => (a.created ?? '').localeCompare(b.created ?? '') || a.id.localeCompare(b.id));
@@ -27,7 +27,7 @@ function byJoining<T extends PartyMember>(party: readonly T[]): T[] {
 
 /**
  * Whose house is whose. Follows who joined first, so nobody moves when
- * somebody chats. A party over the four houses (an old import) leaves the
+ * somebody chats. A party over the houses (an old import) leaves the
  * last ones without.
  */
 export function housesOf<T extends PartyMember>(party: readonly T[]): Map<BuildingId, T> {

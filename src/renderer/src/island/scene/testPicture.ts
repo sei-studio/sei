@@ -7,7 +7,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { camera, project, type Cam, type Origin } from './camera';
 import { FALL_ID, SKY, WATER_ID, type Look } from './hit';
-import { fadedFrom, FALLS, ITEMS, PIVOT, WATER } from './layout';
+import { FALLS, ITEMS, PIVOT, WATER } from './layout';
 import { landFile, modelPlaces } from './load';
 import { R, type Vec3 } from './math';
 
@@ -15,7 +15,7 @@ const file = (n: string): Uint8Array => { const b = fs.readFileSync(path.join(__
 const W = 1100, H = 900;
 export const ORIGIN: Origin = [PIVOT[0], PIVOT[1], W / 2, 520];
 const land = landFile(file('land.built.bin'));
-export const FADE = Array.from({ length: 8 }, (_, v) => fadedFrom(v, land.fade, ITEMS));
+export const FADE = Array.from({ length: 8 }, (_, v) => land.fade[v] ?? []);
 const models = new Map([...new Set(ITEMS.map((i) => i.model))].map((m) => [m, modelPlaces(file(`models/${m}.bin`))]));
 
 export interface Picture { id: Uint8Array; depth: Float32Array; w: number; h: number; look: Look; cam: Cam }

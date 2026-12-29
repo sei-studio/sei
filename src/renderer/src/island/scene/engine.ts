@@ -10,7 +10,7 @@ import {
 } from 'three';
 import * as S from './shaders';
 import { AXIS, camera, project, STEP, viewOf, type Cam, type Origin } from './camera';
-import { fadedFrom, FALLS, LAND, LIGHTS, MODELS, PIVOT, ROCKS, UNDER, WATER, type Item } from './layout';
+import { FALLS, LAND, LIGHTS, MODELS, PIVOT, ROCKS, UNDER, WATER, type Item } from './layout';
 import { lab, R, type Vec3 } from './math';
 import { CELL_H, CELL_W, type Data, type FallPicture, type Figure } from './load';
 import { FALL_ID, WATER_ID, type Drawn, type Look } from './hit';
@@ -262,7 +262,7 @@ export class Engine {
   }
 
   /** What to fade from this side so no building is hidden for good. */
-  fadeSet(): number[] | null { const f = fadedFrom(this.view, this.data.land.fade, this.items); return f.length && this.resting ? f : null; }
+  fadeSet(): number[] | null { const f = this.data.land.fade[this.view] ?? []; return f.length && this.resting ? f : null; }
   drawStill(): void { this.drawStillTo(this.A); this.dirty = false; this.ghostReady = false; }
   prepareGhost(): boolean {
     const f = this.fadeSet();

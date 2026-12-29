@@ -3,7 +3,7 @@ import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CHARACTER_UUIDS } from '@shared/defaultCharacters';
-import { figuresFor, OWN_FIGURES, PLAYER_FIGURE, PLAYER_ID, residentOf, STAND_INS, townPeople, type Activity } from './people';
+import { figuresFor, HOUSES, OWN_FIGURES, PLAYER_FIGURE, PLAYER_ID, residentOf, STAND_INS, townPeople, type Activity } from './people';
 
 const sui = { id: DEFAULT_CHARACTER_UUIDS.sui, name: 'Sui', created: '2026-02-01' };
 const party = [
@@ -22,11 +22,11 @@ describe('town people', () => {
     expect(residentOf(party, 'house4')).toBeNull();
     expect(residentOf(party, 'portal')).toBeNull();
   });
-  it('nobody moves out when Sui joins, and a party without her fills all four houses', () => {
+  it('nobody moves out when Sui joins, and a party without her fills all the houses', () => {
     const others = party.filter((c) => c !== sui);
-    for (const h of ['house2', 'house3', 'house4'] as const) expect(residentOf(others, h)?.id).toBe(residentOf(party, h)?.id);
-    const four = [...others, { id: 'd', name: 'D', created: '2026-04-01' }, { id: 'e', name: 'E', created: '2026-05-01' }];
-    expect(['house1', 'house2', 'house3', 'house4'].map((h) => residentOf(four, h as 'house1')?.id)).toEqual(['e', 'a', 'c', 'd']);
+    for (const h of ['house2', 'house3', 'house4', 'house5'] as const) expect(residentOf(others, h)?.id).toBe(residentOf(party, h)?.id);
+    const five = [...others, ...['d', 'e', 'f'].map((id, i) => ({ id, name: id, created: `2026-0${4 + i}-01` }))];
+    expect(HOUSES.map((h) => residentOf(five, h)?.id)).toEqual(['f', 'a', 'c', 'd', 'e']);
   });
   it('the player comes first and always from their own house', () => {
     expect(townPeople(party, 'Ann', idle)[0]).toMatchObject({ id: PLAYER_ID, name: 'Ann', isPlayer: true, at: 'yourHouse' });
@@ -43,7 +43,7 @@ describe('town people', () => {
     expect(people).toHaveLength(16);
     expect(new Set(people.map((p) => p.figure)).size).toBe(16);
     expect(people.find((p) => p.name === 'Sui')?.figure).toBe('sui');
-    expect(people.filter((p) => p.at === 'guild')).toHaveLength(11);
+    expect(people.filter((p) => p.at === 'guild')).toHaveLength(10);
     const crowd = Array.from({ length: 40 }, (_, i) => ({ id: `y${i}`, name: 'y' }));
     expect([...figuresFor(crowd).values()].every(Boolean)).toBe(true);
   });

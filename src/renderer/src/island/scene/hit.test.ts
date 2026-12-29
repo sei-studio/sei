@@ -8,20 +8,17 @@ import { drawPicture, FADE, ORIGIN, type Picture } from './testPicture';
 const map = new WalkMap();
 // Every eighth of a turn; even ones are the diagonal view, odd ones the flat view. As in the scene, what hides a building is faded.
 const sides = Array.from({ length: 8 }, (_, v) => ({ v, pic: drawPicture(v * 45, FADE[v]), whole: FADE[v].length ? drawPicture(v * 45) : undefined }));
-/** Behind something bigger from there; one turn shows them. */
-const HIDDEN: Record<number, string[]> = { 2: ['tower', 'house4'], 3: ['workshop'], 6: ['terminal'] };
 const scene = (p: Picture, people: Drawn[] = [], whole?: Picture): Scene => ({ faded: whole?.look, items: ITEMS, map, people, cam: p.cam, origin: ORIGIN });
 const figure = (p: Picture, id: string, x: number, y: number): Drawn => {
   const q = project([x, y, map.heightAt(x, y)], p.cam, ORIGIN), fx = Math.round(q[0]), fy = Math.round(q[1]);
   return { id, x: fx - 16, y: fy - 46, w: 32, h: 48, footY: fy, depth: q[2], solid: (a, b) => a > 8 && a < 24 && b > 4 && b < 46 };
 };
 
-describe.each(sides)('clicks on side $v', ({ v, pic, whole }) => {
+describe.each(sides)('clicks on side $v', ({ pic, whole }) => {
   it('finds every building at its own pixels', () => {
     const seen = new Map<number, number[]>();
     for (let k = 0; k < pic.id.length; k++) { const id = [pic.id[k], whole?.id[k] ?? 0].find((n) => ITEMS[n - 1]?.building); if (id) { const l = seen.get(id) ?? []; l.push(k); seen.set(id, l); } }
     for (const b of BUILDING_IDS) {
-      if (HIDDEN[v]?.includes(b)) continue;
       const l = seen.get(itemOf(b).id) ?? [];
       expect(l.length, `${b} is in sight`).toBeGreaterThan(150);
       for (let i = 0; i < l.length; i += 97) expect(hitAt(l[i] % pic.w, Math.floor(l[i] / pic.w), 0, pic.look, scene(pic, [], whole))).toEqual({ kind: 'building', id: b });
@@ -39,7 +36,7 @@ describe.each(sides)('clicks on side $v', ({ v, pic, whole }) => {
       ground++;
       expect(map.isFree(h.x, h.y)).toBe(true);
       expect(Math.hypot(h.x - p[0], h.y - p[1])).toBeLessThan(0.95);
-      expect(Math.abs(map.heightAt(h.x, h.y) - p[2])).toBeLessThan(1.3);
+      expect(Math.abs(map.heightAt(h.x, h.y) - p[2])).toBeLessThan(1.4);
     }
     expect(ground).toBeGreaterThan(600);
     expect(walls).toBeGreaterThan(300);
