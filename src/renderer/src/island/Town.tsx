@@ -6,19 +6,22 @@
  * No scene (no WebGL, or its context is lost twice) means no island: the
  * store's `failed` flag puts the classic home back for this session.
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MAX_COMPANION_SLOTS } from '@shared/characterSchema';
 import { useT } from '../lib/i18n';
 import { sei } from '../lib/ipcClient';
 import { useIslandStore } from '../lib/stores/useIslandStore';
 import type { Anchor, Drawn } from './follow';
+import { readLook } from './figure/look';
 import { Hud } from './Hud';
+import { useLooks } from './looks/useLooks';
 import { PLAYER_ID, townPeople } from './people';
 import { scenePaused, type PanelLayout } from './panelRules';
 import { QuickChat } from './QuickChat';
 import { createIslandScene, type BuildingId, type Hit, type IslandScene } from './sceneFactory';
 import { PlaceBox } from './TownBoxes';
-import { openBuilding, openChat } from './townActions';
+import { openBuilding, openChat, openLook } from './townActions';
+import { useArrowKeys } from './useArrowKeys';
 import { useLive, useParty, useQuest } from './useParty';
 import { useUiStore } from '../lib/stores/useUiStore';
 import styles from './Island.module.css';
@@ -55,15 +58,16 @@ function useWindowShown(): boolean {
 function usePlayerName(onTown: boolean): string {
   const t = useT();
   const [name, setName] = useState('');
+  const look = useIslandStore((s) => s.look);
   // Read again each time the town is back: Settings may have changed it, or
-  // another account signed in.
+  // another account signed in. Your look saves both together.
   useEffect(() => {
     if (!onTown) return;
     void sei
       .getConfig()
       .then((cfg) => setName((cfg.preferred_name ?? '').trim()))
       .catch(() => {});
-  }, [onTown]);
+  }, [onTown, look]);
   return name || t('You');
 }
 
@@ -143,7 +147,10 @@ export function Town({ layout, sideWidth }: TownProps): React.ReactElement {
 
   // Who stands where. Sent only when it changed: the party list is rebuilt on
   // every status push.
-  const people = townPeople(party, playerName, activityOf);
+  const companions = useLooks(party, layout === null || layout === 'side');
+  const saved = useIslandStore((s) => s.look);
+  const you = useMemo(() => readLook(saved), [saved]);
+  const people = townPeople(party, playerName, activityOf, { you, companions });
   const peopleKey = JSON.stringify(people);
   useEffect(() => {
     if (!scene) return;
@@ -211,6 +218,13 @@ export function Town({ layout, sideWidth }: TownProps): React.ReactElement {
     return asleep;
   };
 
+  useArrowKeys(scene !== null && layout === null, (right, down) => {
+    if (resting()) return false;
+    setBox(null);
+    scene?.stride(PLAYER_ID, right, down);
+    return true;
+  });
+
   const onHit = (hit: Hit): void => {
     if (hit.kind === 'ground') {
       setBox(null);
@@ -218,6 +232,7 @@ export function Town({ layout, sideWidth }: TownProps): React.ReactElement {
       return;
     }
     if (hit.kind === 'person') {
+      if (hit.id === PLAYER_ID) return openLook();
       if (!party.some((c) => c.id === hit.id)) return;
       // Beside an open chat a click switches that chat.
       if (layout === 'side') openChat(hit.id);
@@ -232,7 +247,7 @@ export function Town({ layout, sideWidth }: TownProps): React.ReactElement {
 
   const quick = quickWho ? party.find((c) => c.id === quickWho) : undefined;
   // The building a small box belongs to.
-  const place = box?.kind === 'guild' || box?.kind === 'workshop' ? box.kind : box?.kind === 'who' || box?.kind === 'empty-house' ? (box.at ?? null) : null;
+  const place = box?.kind === 'guild' || box?.kind === 'workshop' ? box.kind : box?.kind === 'your-house' ? 'yourHouse' : box?.kind === 'who' || box?.kind === 'empty-house' ? (box.at ?? null) : null;
   const at: BuildingId | string | null = quickWho ?? place;
   const anchor = useCallback<Anchor>((spot) => (at && scene ? scene.screenPos(at, spot) : null), [scene, at]);
   const drawn = useCallback<Drawn>((f) => scene?.on('drawn', f) ?? (() => {}), [scene]);

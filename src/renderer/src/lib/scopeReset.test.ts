@@ -137,6 +137,7 @@ describe('resetAccountScopedState', () => {
         homeView: 'island',
         box: { kind: 'quick-chat', characterId: 'sui' },
         back: { view: { kind: 'chat', characterId: 'sui' }, world: false },
+        look: { hair: 'Afro' },
       });
       const ui = useUiStore.getState();
       ui.navigate({ kind: 'settings' });
@@ -144,7 +145,7 @@ describe('resetAccountScopedState', () => {
       // The dialog that caused the switch may still be finishing in Settings.
       handleScopeEnding();
       expect(useUiStore.getState().view).toEqual({ kind: 'settings' });
-      expect(useIslandStore.getState()).toMatchObject({ box: null, back: null });
+      expect(useIslandStore.getState()).toMatchObject({ box: null, back: null, look: null });
 
       resetAccountScopedState();
       expect(useUiStore.getState().view).toEqual({ kind: 'home' });
@@ -159,6 +160,23 @@ describe('resetAccountScopedState', () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it('T845: Your look closes at once when the account ends, and the figure in it is not saved', async () => {
+    const { useIslandStore } = await import('./stores/useIslandStore');
+    const { useUiStore } = await import('./stores/useUiStore');
+    const { handleScopeEnding } = await import('./scopeReset');
+    const before = useIslandStore.getState().scope;
+    useUiStore.getState().navigate({ kind: 'look' });
+    // YourLook saves when it goes away, unless this number moved on.
+    let atLeave = before;
+    const off = useUiStore.subscribe((s) => {
+      if (s.view.kind !== 'look') atLeave = useIslandStore.getState().scope;
+    });
+    handleScopeEnding();
+    off();
+    expect(useUiStore.getState().view).toEqual({ kind: 'home' });
+    expect(atLeave).toBeGreaterThan(before);
   });
 
   it('T845: on the classic home Settings stays open over an account switch, as before', async () => {

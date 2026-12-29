@@ -62,6 +62,11 @@ export function openShare(id: string): string | null {
   return null;
 }
 
+export function openLook(): void {
+  closeBox();
+  ui().navigate({ kind: 'look' });
+}
+
 /** Meet, create, import or browse. With a full party only browsing is left. */
 export function openTerminal(partyFull: boolean): void {
   closeBox();
@@ -118,8 +123,7 @@ export function openBuilding(id: BuildingId, o: { party: readonly PartyMember[];
       openTerminal(o.partyFull);
       return null;
     case 'yourHouse':
-      closeBox();
-      ui().navigate({ kind: 'settings' });
+      setBox({ kind: 'your-house' });
       return null;
     case 'guild':
     case 'workshop':

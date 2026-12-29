@@ -151,6 +151,8 @@ class Living implements IslandScene {
     if (this.gone) return;
     this.crowd.set(people, this.paused);
     for (const p of people) void this.figure(p.figure);
+    // Drawn figures nobody wears any more. The others are few and may come back.
+    for (const [name, f] of this.figures) if (name.startsWith('{') && !people.some((p) => p.figure === name)) { f?.tex.dispose(); this.figures.delete(name); }
     if (this.focused && !this.spotOf(this.focused.on)) this.focus(null);
     this.wake();
   }
@@ -160,6 +162,17 @@ class Living implements IslandScene {
     const p = this.crowd.walk(id, to);
     this.wake();
     return p;
+  }
+
+  stride(id: string, right: number, down: number): void {
+    const w = this.crowd.all.get(id);
+    if (this.gone || !w) return;
+    // Which way on the ground looks like that on the screen, however the town is turned.
+    const o = this.e.screen([w.x, w.y, w.z]), a = this.e.screen([w.x + 1, w.y, w.z]), b = this.e.screen([w.x, w.y + 1, w.z]);
+    const [ax, ay, bx, by] = [a[0] - o[0], a[1] - o[1], b[0] - o[0], b[1] - o[1]], det = ax * by - bx * ay;
+    if (Math.abs(det) < 1e-6) return;
+    this.crowd.stride(id, (right * by - down * bx) / det, (down * ax - right * ay) / det);
+    this.wake();
   }
 
   turn(step: -1 | 1): void { this.turnTo(Math.round(this.target / STEP) * STEP + Math.sign(step) * STEP); }
@@ -293,7 +306,7 @@ class Living implements IslandScene {
     e.actors = [];
     const face = toViewer(e.yaw);
     for (const w of this.crowd.all.values()) {
-      const sheet = this.figures.get(w.person.figure) ?? this.figures.get(FALLBACK);
+      const sheet = this.figures.get(w.person.figure) ?? (w.person.figure.startsWith('{') ? null : this.figures.get(FALLBACK));
       if (!sheet) continue;
       const [hx, hy] = w.toViewer ? face : [w.hx, w.hy], row = facingRow(hx, hy, e.yaw, w.pose === 'walk');
       let frame = frameOf(w, t, this.reduced);
@@ -307,12 +320,12 @@ class Living implements IslandScene {
   }
 
   private async figure(name: string): Promise<void> {
-    if (!FIGURES.includes(name)) name = FALLBACK;
+    if (!name.startsWith('{') && !FIGURES.includes(name)) name = FALLBACK;
     if (this.figures.has(name)) return;
     this.figures.set(name, null);
     try {
       const f = await loadFigure(name, this.off.signal);
-      if (this.gone) f.tex.dispose(); else { this.figures.set(name, f); this.wake(); }
+      if (this.gone || !this.figures.has(name)) f.tex.dispose(); else { this.figures.set(name, f); this.wake(); }
     } catch {
       this.figures.delete(name);
       if (!this.gone && name !== FALLBACK) void this.figure(FALLBACK);

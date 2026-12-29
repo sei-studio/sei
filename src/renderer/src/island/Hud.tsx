@@ -13,7 +13,7 @@ import { Face } from './Face';
 import { IslandIcon, type IslandIconName } from './IslandIcon';
 import type { Activity } from './people';
 import { WhoBox } from './TownBoxes';
-import { openTerminal, startAction } from './townActions';
+import { openLook, openTerminal, startAction } from './townActions';
 import styles from './Island.module.css';
 
 export interface HudProps {
@@ -105,6 +105,10 @@ export function Hud({ party, activityOf, onFace, onTurn, onView, say }: HudProps
                 <button type="button" role="menuitem" className={styles.row} onClick={() => openTerminal(partyFull)}>
                   <IslandIcon name="meet" />
                   <span>{partyFull ? t('World') : t('Awaken a companion')}</span>
+                </button>
+                <button type="button" role="menuitem" className={styles.row} onClick={openLook}>
+                  <IslandIcon name="person" />
+                  <span>{t('Your look')}</span>
                 </button>
                 {/* The tower and the guild stand behind others from some sides. */}
                 <button type="button" role="menuitem" className={styles.row} onClick={() => say(startAction('share', party))}>

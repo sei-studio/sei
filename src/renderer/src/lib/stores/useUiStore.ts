@@ -88,7 +88,10 @@ export type View =
   // first-time subscription activation. Auto-navigated by useCreditsStore
   // when the plan moves up into a paid tier (once per
   // transition; guarded by a module-level prevPlan ref).
-  | { kind: 'receipt' };
+  | { kind: 'receipt' }
+  // T845: "Your look", the player's figure for the town. Drawn by the island
+  // (island/YourLook.tsx); the classic home shows Home instead.
+  | { kind: 'look' };
 
 export type Modal =
   | null

@@ -1,0 +1,337 @@
+/* "Your look" (T845), a page over the town: the figure on the left, what to choose on the right. The colors come from Island.module.css .root. */
+.page {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template: 64px minmax(0, 1fr) / clamp(280px, 29.5%, 424px) minmax(0, 1fr);
+  gap: 24px 16px;
+  padding: 0 var(--edge) var(--edge);
+  font: 600 21px/1.3 Rajdhani, 'Noto Sans', sans-serif;
+  letter-spacing: normal;
+  color: #fff;
+}
+
+.page button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: var(--isl-r);
+  padding: 0;
+  cursor: pointer;
+}
+
+.page button:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+
+.page svg {
+  display: block;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  color: var(--isl-blue);
+}
+
+/* ── Top bar ── */
+.bar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 calc(-1 * var(--edge));
+  padding: 0 16px;
+  background: var(--navy);
+}
+
+.bar h1 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font: inherit;
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.page .btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-width: 48px;
+  height: 48px;
+  white-space: nowrap;
+}
+
+.btn span {
+  padding-right: 16px;
+}
+
+.page .btn:has(span) {
+  padding-left: 16px;
+}
+
+.page .btn:hover:enabled {
+  background: var(--lift);
+}
+
+.page .btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* ── The figure ── */
+.me {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--isl-r);
+  background: center bottom / cover;
+  image-rendering: pixelated;
+}
+
+.figure {
+  --px: 10;
+  position: absolute;
+  left: 50%;
+  bottom: 22.3%;
+  width: calc(var(--px) * 32px);
+  height: calc(var(--px) * 48px);
+  margin-left: calc(var(--px) * -16px);
+  image-rendering: pixelated;
+}
+
+.page .turn {
+  position: absolute;
+  top: 48%;
+  width: 48px;
+  height: 48px;
+  isolation: isolate;
+}
+
+.turn[data-side='left'] {
+  left: 12px;
+}
+
+.turn[data-side='right'] {
+  right: 12px;
+}
+
+.turn::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 8px;
+  background: var(--navy);
+  border-radius: var(--isl-r);
+  transform: rotate(45deg);
+}
+
+.turn:hover::before {
+  background: var(--navy-solid);
+}
+
+.page .turn svg {
+  width: 20px;
+  height: 20px;
+  margin: 14px;
+}
+
+.name {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  padding: 56px 16px 12px;
+  background: linear-gradient(#101f4500, #101f45cc 56px, #101f45e6);
+  cursor: text;
+}
+
+.name input {
+  flex: 1;
+  min-width: 0;
+  height: 52px;
+  padding: 0 48px 0 14px;
+  font: inherit;
+  font-size: 32px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--lift);
+  border: 0;
+  border-radius: var(--isl-r);
+  outline: 0;
+}
+
+.name input:focus {
+  background: rgba(134, 190, 255, 0.3);
+}
+
+.name svg {
+  margin-left: -42px;
+  pointer-events: none;
+}
+
+/* ── What to choose ── */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  padding: 24px;
+  background: var(--navy);
+  border-radius: var(--isl-r);
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  flex: none;
+}
+
+.page .tabs button {
+  height: 48px;
+  padding: 0 20px;
+  color: var(--isl-dim);
+}
+
+.page .tabs button:hover {
+  background: var(--lift);
+}
+
+.page .tabs [aria-selected='true'] {
+  color: var(--isl-ink);
+  background: var(--isl-blue);
+}
+
+/* The space around it is for the outline of what is chosen, which scrolling would cut off. */
+.choices {
+  flex: 1;
+  min-height: 0;
+  margin: 0 -6px;
+  padding: 6px;
+  overflow: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: space-evenly;
+  gap: 12px;
+}
+
+.choices p {
+  width: 100%;
+  margin: 0;
+}
+
+/* Rows of the same size share one grid, so a short one stands next to the next. */
+.tiles {
+  --n: 8;
+  display: contents;
+}
+
+.page .tile {
+  flex: 0 0 calc((100% - (var(--n) - 1) * 12px) / var(--n));
+  height: 104px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: #c3d4ec;
+}
+
+.tile canvas {
+  width: 96px;
+  height: 78px;
+  margin-bottom: 4px;
+  image-rendering: pixelated;
+}
+
+.tile canvas[data-crop='whole'] {
+  width: 64px;
+  height: 96px;
+}
+
+.colours {
+  flex: 0 0 100%;
+  display: grid;
+  grid-template-columns: repeat(16, 1fr);
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.page .colour {
+  height: 42px;
+}
+
+.page .tile[aria-checked='true'],
+.page .colour[aria-checked='true'] {
+  outline: 4px solid var(--isl-blue);
+}
+
+.page .tile:focus-visible,
+.page .colour:focus-visible {
+  outline: 4px solid #fff;
+  outline-offset: 0;
+}
+
+.page .done {
+  align-self: flex-end;
+  flex: none;
+  height: 48px;
+  padding: 0 28px;
+  color: var(--isl-ink);
+  font-weight: 700;
+  background: var(--isl-yellow);
+}
+
+/* Whole pixels at every size: a figure is never drawn at 2.4 times its size. */
+@media (max-width: 1360px), (max-height: 840px) {
+  .figure {
+    --px: 8;
+  }
+
+  .page .tile {
+    height: 72px;
+  }
+
+  .tile canvas {
+    width: 64px;
+    height: 52px;
+  }
+
+  .tile canvas[data-crop='whole'] {
+    width: 32px;
+    height: 48px;
+  }
+
+  .page .tabs button {
+    padding: 0 14px;
+  }
+
+  .panel {
+    padding: 16px;
+  }
+}
+
+@media (max-width: 1100px), (max-height: 640px) {
+  .figure {
+    --px: 6;
+  }
+
+  .page {
+    gap: 12px;
+    padding-bottom: 12px;
+  }
+
+  .tiles {
+    --n: 7;
+  }
+
+  .colours {
+    gap: 8px;
+  }
+
+  .page .colour {
+    height: 32px;
+  }
+}

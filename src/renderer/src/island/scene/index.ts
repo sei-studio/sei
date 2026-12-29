@@ -10,6 +10,7 @@ import { openScene } from './scene';
 
 export type BuildingId = 'portal' | 'guild' | 'campfire' | 'tower' | 'terminal' | 'workshop' | 'yourHouse' | 'house1' | 'house2' | 'house3' | 'house4' | 'house5';
 export type Hit = { kind: 'building'; id: BuildingId } | { kind: 'person'; id: string } | { kind: 'ground'; x: number; y: number };
+/** figure: a name of FIGURES, or a look of the maker (figure/look.ts) as JSON, which is drawn. */
 export interface Person { id: string; name: string; figure: string; isPlayer?: boolean; at?: BuildingId; speech?: string | null }
 
 export interface IslandScene {
@@ -18,6 +19,8 @@ export interface IslandScene {
   setPeople(p: Person[]): void;
   /** 'replaced': a newer walk took over, or the person left. */
   walk(id: string, to: BuildingId | { x: number; y: number }): Promise<'arrived' | 'replaced'>;
+  /** One short step towards that side of the screen, for the arrow keys; called again while the key is held. */
+  stride(id: string, right: number, down: number): void;
   /** 45 degrees. 1: the near side of the island moves to the left. */
   turn(step: -1 | 1): void;
   /** Which kind of side is in front now, or will be when the turn ends. */

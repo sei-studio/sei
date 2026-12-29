@@ -945,6 +945,12 @@ export const UserConfigSchema = z.object({
   /** T845: keep the side rail next to the island (default off). */
   island_rail: z.boolean().optional(),
   /**
+   * T845: the figure the player made for the town ("Your look"), one choice per
+   * field. Loose on purpose: renderer island/figure/look.ts reads it, and drops
+   * what it does not know. Absent = the default figure. Stays on this computer.
+   */
+  island_look: z.record(z.string(), z.unknown()).optional().catch(undefined),
+  /**
    * Onboarding skin-setup gate. Set true when the user finishes the name/API
    * onboarding step, cleared when they finish OR skip the dedicated skin-setup
    * page. While true, the app routes to `{ kind: 'skin-setup' }` instead of home

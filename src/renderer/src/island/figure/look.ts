@@ -1,6 +1,6 @@
 /**
  * "Your look": the options of the maker, and a look (one choice per row) -> a figure. A look holds the names of the options, so a saved one
- * keeps working when the lists grow, and companions get theirs from the same lists (see island/looks.ts).
+ * keeps working when the lists grow, and companions get theirs from the same lists (see island/looks).
  */
 import './extra';
 import { toSpec, type Form } from './spec';
@@ -377,13 +377,39 @@ export function specOf(a: Look): Spec {
     if (x.neck) s.c.acc = a.extraColor ?? '#d8473f';
     if (x.apron) s.c.apron = a.extraColor ?? '#efeae0';
     if (x.d === 'hearing') s.c.band = '#4f9be0';
-    if (x.d === 'earrings') s.c.trim = '#f2c14e';
     if (x.fi === 'mask') s.c.maskc = a.extraColor ?? '#e8eef4';
     if (x.fi === 'eyepatch') s.c.frame = '#2b2b33';
   }
   s.deco = deco;
   s.c.ear = s.c.tail = s.c.beard = colors.hair;
-  const tall = /tophat|crown|witch/.test(s.hat ?? '') || s.ears || /halo|bow/.test(deco.join()) || /mohawk|spiky|puff|afro/.test(s.hair ?? '');
-  if (s.h < 0 && tall) s.h = -1; // the frame ends at 48 pixels
+  // The frame ends at 48 pixels: a tall person stands lower under something high.
+  if (s.h < 0 && (/tophat|crown|witch|bowler|straw|bucket|beanie|cap|beret/.test(s.hat ?? '') || s.ears || s.horns || /halo|bow/.test(deco.join()))) s.h = 0;
+  else if (s.h < 0 && /mohawk|spiky|puff|afro/.test(s.hair ?? '')) s.h = -1;
   return s;
+}
+
+/** What an extra takes the place of: one pair of glasses, one beard, one thing round the neck. */
+export function extraKind(name: string): string {
+  const x = find(EXTRA, name, 'None');
+  if (x.g || x.fi === 'eyepatch') return 'eyes';
+  if (x.beard || x.fi === 'mask') return 'mouth';
+  return x.neck ? 'neck' : x.cape ? 'back' : x.ears ? 'ears' : name;
+}
+
+const COLOURS = ['skin', 'eyeColor', 'hairColor', 'hairColor2', 'topColor', 'topColor2', 'trim', 'bottomColor', 'shoeColor', 'hatColor', 'hatColor2', 'extraColor'] as const;
+const NAMES = ['body', 'face', 'eyes', 'hair', 'hairMix', 'top', 'bottom', 'shoes', 'hat'] as const;
+const MOUTHS = ['smile', 'neutral', 'grin', 'stern'] as const;
+
+/** A saved look, without anything this version cannot draw. Null when nothing is left. */
+export function readLook(raw: unknown): Look | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const from = raw as Record<string, unknown>,
+    look: Look = {};
+  for (const k of COLOURS) if (typeof from[k] === 'string' && /^#[0-9a-f]{6}$/i.test(from[k])) look[k] = from[k];
+  for (const k of NAMES) if (typeof from[k] === 'string' && from[k].length < 40) look[k] = from[k];
+  if (typeof from.masc === 'boolean') look.masc = from.masc;
+  const mouth = MOUTHS.find((m) => m === from.mouth);
+  if (mouth) look.mouth = mouth;
+  if (Array.isArray(from.extras)) look.extras = from.extras.filter((x): x is string => typeof x === 'string' && EXTRA.some((o) => o.name === x)).slice(0, 8);
+  return Object.keys(look).length ? look : null;
 }

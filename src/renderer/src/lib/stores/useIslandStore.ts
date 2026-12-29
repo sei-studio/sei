@@ -10,6 +10,7 @@ import type { UserConfig } from '@shared/characterSchema';
 import { homeViewOf, islandOffered, type HomeViewMode } from '../homeView';
 import { sei } from '../ipcClient';
 import { useTutorialStore } from './useTutorialStore';
+import type { Look } from '../../island/figure/look';
 import type { Place } from '../../island/panelRules';
 import type { BuildingId } from '../../island/sceneFactory';
 
@@ -24,6 +25,8 @@ export type IslandBox =
   | { kind: 'menu' }
   | { kind: 'guild' }
   | { kind: 'workshop' }
+  /** The player's own house: their look, or the settings. */
+  | { kind: 'your-house' }
   | { kind: 'empty-house'; at: BuildingId };
 
 export type FallbackReason = 'scene_failed' | 'load_failed' | 'crashed' | 'context_lost';
@@ -36,20 +39,27 @@ interface IslandState {
   /** The one panel "Back" returns to (never more than one deep). */
   back: Place | null;
   box: IslandBox | null;
-  hydrate: (cfg: Pick<UserConfig, 'home_view' | 'island_rail'>) => void;
+  /** The player's own figure as saved; island/figure/look.ts readLook() reads it. Null: the default one. */
+  look: Record<string, unknown> | null;
+  hydrate: (cfg: Pick<UserConfig, 'home_view' | 'island_rail' | 'island_look'>) => void;
   /** Saves first, then switches: Settings remounts on the switch and re-reads config. */
   setHomeView: (v: HomeViewMode) => Promise<void>;
   setShowRail: (v: boolean) => Promise<void>;
+  /** Saves the figure (and the name next to it), then shows it. */
+  setLook: (v: Look, name?: string) => Promise<void>;
+  /** Counts account switches: a figure from before one is not saved after it. */
+  scope: number;
   fail: (reason: FallbackReason) => void;
   setBack: (v: Place | null) => void;
   setBox: (b: IslandBox | null) => void;
-  /** Account switch: boxes and the back place name the old account's people. */
+  /** Account switch: boxes and the back place name the old account's people, and the figure is the old player's. */
   resetForScope: () => void;
 }
 
-async function save(patch: Partial<UserConfig>): Promise<void> {
+async function save(patch: Partial<UserConfig>, still: () => boolean = () => true): Promise<void> {
   try {
     const cfg = await sei.getConfig();
+    if (!still()) return;
     await sei.saveConfig({ ...cfg, ...patch });
   } catch {
     /* the choice still holds for this session */
@@ -70,7 +80,9 @@ export const useIslandStore = create<IslandState>((set, get) => ({
   failed: false,
   back: null,
   box: null,
-  hydrate: (cfg) => set({ homeView: homeViewOf(cfg), showRail: cfg.island_rail === true }),
+  look: null,
+  scope: 0,
+  hydrate: (cfg) => set({ homeView: homeViewOf(cfg), showRail: cfg.island_rail === true, look: cfg.island_look ?? null }),
   setHomeView: async (v) => {
     if (v === get().homeView && !get().failed) return;
     await save({ home_view: v });
@@ -82,6 +94,13 @@ export const useIslandStore = create<IslandState>((set, get) => ({
     await save({ island_rail: v });
     set({ showRail: v });
   },
+  setLook: async (v, name) => {
+    const { scope } = get();
+    const look = { ...v };
+    const same = (): boolean => get().scope === scope;
+    await save({ island_look: look, ...(name ? { preferred_name: name } : null) }, same);
+    if (same()) set({ look });
+  },
   fail: (reason) => {
     if (get().failed) return;
     set({ failed: true, back: null, box: null });
@@ -89,7 +108,7 @@ export const useIslandStore = create<IslandState>((set, get) => ({
   },
   setBack: (v) => set({ back: v }),
   setBox: (b) => set({ box: b }),
-  resetForScope: () => set({ back: null, box: null }),
+  resetForScope: () => set((s) => ({ back: null, box: null, look: null, scope: s.scope + 1 })),
 }));
 
 /** Pure: is the island the home right now? */

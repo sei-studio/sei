@@ -304,7 +304,7 @@ ACC.hat.bucket = {
 // earrings, hearing aid, flower crown
 const D = ACC.deco;
 D.earrings = {
-  m: ['trim', 'trim'],
+  m: ['ring', 'ring'],
   f: [8, 18, ['4..............4', '3..............3']],
   b: [8, 18, ['3..............3']],
   s: [[13, 18, ['4', '3']]],

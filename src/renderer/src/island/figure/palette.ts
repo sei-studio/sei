@@ -30,6 +30,7 @@ export function palette(c: Spec['c'], sh: Record<string, string> = {}, check = f
   R('bottom', c.bottom || '#4b4f66');
   R('shoe', c.shoe || '#5b4338');
   R('trim', c.trim || '#d9ad4e');
+  R('ring', '#f2c14e');
   R('sleeve', c.sleeve || c.top || '#e9e4da');
   R('collar', c.collar || (rgb2lch(...hex2rgb(c.top || '#7d8fb5'))[0] > 0.85 ? c.top2 || '#8a93ad' : '#f1ede6'));
   R('cape', c.cape || '#3b4369');
