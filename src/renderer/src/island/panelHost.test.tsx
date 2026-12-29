@@ -144,10 +144,13 @@ describe('Escape', () => {
       expect(panel()).toBe(view.kind);
     }
   });
-  it('a search, or a field that saves on its own, does not hold the screen', async () => {
-    const s = await open({ settings: <div data-saves-itself="true"><Form /></div>, credits: <Form kind="search" /> });
-    for (const kind of ['settings', 'credits'] as const) {
-      await page.act(() => s.ui.getState().navigate({ kind }));
+  it('a search, a field that saves on its own, or an editor just saved does not hold the screen', async () => {
+    const s = await open({
+      settings: <div data-saves-itself="true"><Form /></div>, credits: <Form kind="search" />, character: <section data-editor="true"><Form /></section>,
+    });
+    for (const view of [{ kind: 'settings' }, { kind: 'credits' }, { kind: 'character', id: 'a' }] as const) {
+      const { kind } = view;
+      await page.act(() => s.ui.getState().navigate(view));
       await page.type(page.find('[data-form]'), 'Sam');
       await page.key('Escape');
       expect(panel(), 'the first press leaves the field').toBe(kind);

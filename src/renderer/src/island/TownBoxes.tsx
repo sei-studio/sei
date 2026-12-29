@@ -17,8 +17,9 @@ import { useT } from '../lib/i18n';
 import { useHomeNextStepStore } from '../lib/stores/useHomeNextStepStore';
 import { useIslandStore, type IslandBox, type WhoAction } from '../lib/stores/useIslandStore';
 import { Face } from './Face';
-import { freeSpot, MIN_TOP, moveTo, overSpot, useFollow, type Anchor, type Drawn, type Rect, type Side } from './follow';
+import { freeSpot, MIN_TOP, moveTo, overSpot, useFollow, type Anchor, type Drawn, type Side } from './follow';
 import { focusLost, useMenu } from './keys';
+import type { BuildingRect } from './sceneFactory';
 import { openTerminal, runWho } from './townActions';
 import styles from './Island.module.css';
 
@@ -116,7 +117,7 @@ export interface PlaceBoxProps {
   anchor: Anchor;
   drawn: Drawn;
   /** The buildings on screen now: the box stays off their roofs. */
-  roofs: () => readonly Rect[];
+  roofs: () => readonly BuildingRect[];
   say: (note: string | null) => void;
 }
 
@@ -135,7 +136,9 @@ export function PlaceBox({ box, party, quest, anchor, drawn, roofs, say }: Place
     const size = { w: town.clientWidth, h: town.clientHeight };
     const at = anchor() ?? { x: size.w / 2, y: size.h / 2 };
     const own = { w: el.offsetWidth, h: el.offsetHeight };
-    const p = freeSpot(size, [own], at, at.y + 40, roofs(), { over: overSpot(size, own, at, MIN_TOP), before: side.current });
+    const all = roofs();
+    const about = 'at' in box ? box.at : box.kind;
+    const p = freeSpot(size, [own], at, at.y + 40, all, { over: overSpot(size, own, at, MIN_TOP), home: all.find((b) => b.id === about), before: side.current });
     side.current = p.side;
     moveTo(el, p.x, p.y);
   }, drawn);

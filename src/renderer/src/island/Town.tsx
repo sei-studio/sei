@@ -11,13 +11,13 @@ import { MAX_COMPANION_SLOTS } from '@shared/characterSchema';
 import { useT } from '../lib/i18n';
 import { sei } from '../lib/ipcClient';
 import { useIslandStore, type FallbackReason } from '../lib/stores/useIslandStore';
-import type { Anchor, Drawn, Rect } from './follow';
+import type { Anchor, Drawn } from './follow';
 import { Hud } from './Hud';
 import { forgetControl, useFocusReturn } from './keys';
 import { PLAYER_ID, townPeople } from './people';
 import { scenePaused, type PanelLayout } from './panelRules';
 import { QuickChat } from './QuickChat';
-import { createIslandScene, type BuildingId, type Hit, type IslandScene } from './sceneFactory';
+import { createIslandScene, type BuildingId, type BuildingRect, type Hit, type IslandScene } from './sceneFactory';
 import { PlaceBox } from './TownBoxes';
 import { openBuilding, openChat } from './townActions';
 import { useCloudOnly } from './useCloudOnly';
@@ -248,7 +248,7 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
   const place = box?.kind === 'guild' || box?.kind === 'workshop' ? box.kind : box?.kind === 'who' || box?.kind === 'empty-house' ? (box.at ?? null) : null;
   const at: BuildingId | string | null = quickWho ?? place;
   const anchor = useCallback<Anchor>((spot) => (at && scene ? scene.screenPos(at, spot) : null), [scene, at]);
-  const roofs = useCallback((): readonly Rect[] => scene?.buildingRects() ?? [], [scene]);
+  const roofs = useCallback((): readonly BuildingRect[] => scene?.buildingRects() ?? [], [scene]);
   const drawn = useCallback<Drawn>((f) => scene?.on('drawn', f) ?? (() => {}), [scene]);
 
   return (

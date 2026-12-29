@@ -68,6 +68,12 @@ describe('her words and the roof next to her', () => {
     const between = spot({ x: 640, y: 330 }, [{ left: 440, top: 100, right: 840, bottom: 400 }]);
     expect(between).toMatchObject({ side: 'right', size: 1 });
   });
+  it('a box about a building stands next to that one, not next to its neighbour', () => {
+    const stall: Rect = { left: 600, top: 420, right: 700, bottom: 520 }, carrot: Rect = { left: 480, top: 180, right: 680, bottom: 400 };
+    const p = freeSpot(town, [{ w: 380, h: 100 }], { x: 650, y: 420 }, 460, [stall, carrot], { over: { x: 460, y: 304 }, home: stall });
+    expect(p.side).toBe('right');
+    expect(p.x).toBe(714);
+  });
   it('stay over her when both sides are full too', () => {
     const row = [house, { left: 0, top: 80, right: 420, bottom: 420 }, { left: 580, top: 80, right: 1280, bottom: 420 }];
     expect(spot(head, row).side).toBe('over');

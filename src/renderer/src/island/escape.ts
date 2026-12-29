@@ -37,10 +37,14 @@ function remember(e: Event): void {
   before.set(f, f.value);
 }
 
-/** Text the player typed that is still only in its field. A search is not input, and some rows save on their own. */
+/**
+ * Text the player typed that is still only in its field. A search is not
+ * input, some rows save on their own, and the editors on a companion's page
+ * show a save bar while something in them is unsaved (`data-save-bar`).
+ */
 function hasTyped(): boolean {
   for (const [f, was] of before) {
-    if (!f.isConnected || f.type === 'search' || f.closest('[data-island-quick-chat],[data-saves-itself]')) continue;
+    if (!f.isConnected || f.type === 'search' || f.closest('[data-island-quick-chat],[data-saves-itself],[data-editor]')) continue;
     if (f.value !== '' && f.value !== was) return true;
   }
   return false;
