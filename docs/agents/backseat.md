@@ -994,7 +994,10 @@ The design and its measurements are committed at
     Whisper transcribes the player (`localModel` eager + whisper): the two
     would share the CPU. `sttStream.ahead.test.ts` compares with and without
     it over the chunk's phase and Whisper's speed: same first look, never
-    fewer words, never a longer wait.
+    a longer wait, and never fewer words up to the end of the player's speech.
+    A game voice that keeps talking after that can be cut 1 to 1.5 s earlier
+    than before when Whisper is fast; her next look has those words. It also
+    costs more Whisper passes (about double with a pause every 2.5 s).
   - `reply_latency` aborted turns carry `abort_cause` / `abort_stage`.
   - 261213c (QA3, 17 held-out games): mic bleed. With the mic opening
     every few seconds and no words (speakers, keyboard, squad chat) she
