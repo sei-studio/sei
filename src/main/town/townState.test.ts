@@ -40,7 +40,7 @@ describe('orders', () => {
     const r = act('sui', 'go', 'the campfire');
     expect(r).toMatchObject({ ok: true, code: 'walking', text: 'You are walking to the campfire.', place: 'campfire' });
     expect(fig('sui')).toMatchObject({ at: 'campfire', walking: true, by: 'player' });
-    expect(stamp('sui')).toBe('[on the island: You are walking to the campfire and not there yet.]');
+    expect(stamp('sui')).toBe('You are walking to the campfire and not there yet.');
     now += 8000;
     arrive('sui');
     expect(fig('sui')).toMatchObject({ at: 'campfire', walking: false, sit: true });
@@ -59,7 +59,7 @@ describe('orders', () => {
     act('sui', 'go', 'bridge');
     s.arrived('sui', fig('sui').walk, 'stuck', null, now);
     expect(fig('sui')).toMatchObject({ at: null, walking: false });
-    expect(stamp('sui')).toBe('[on the island: You could not get to the bridge.]');
+    expect(stamp('sui')).toBe('You could not get to the bridge.');
     expect(ended.at(-1)?.outcome).toBe('no_way');
   });
   it('a walk that led nowhere is old news after a new order, at the next arrival and after a few minutes', () => {
@@ -134,7 +134,7 @@ describe('orders', () => {
   it('a hug goes to the player first', () => {
     s.view('open', 'bridge', now);
     act('sui', 'go', 'jetty'); arrive('sui');
-    expect(act('sui', 'gesture', 'hug').text).toBe('You are going over to Mika for a hug.');
+    expect(act('sui', 'gesture', 'hug').text).toBe('You are going over to the player for a hug.');
     expect(fig('sui')).toMatchObject({ at: 'bridge', walking: true });
   });
 });
@@ -147,10 +147,10 @@ describe('following', () => {
     s.arrived('sui', fig('sui').walk, 'arrived', 'yourHouse', now);
     expect(fig('sui')).toMatchObject({ follow: true, walking: false, at: 'yourHouse' });
     s.view('open', null, now);
-    expect(stamp('sui')).toContain('You are walking around with Mika.');
+    expect(stamp('sui')).toContain('You are walking around with the player.');
     s.view('open', 'jetty', now);
     s.arrived('sui', 0, 'arrived', 'jetty', now);
-    expect(stamp('sui')).toContain('You are on the jetty with Mika.');
+    expect(stamp('sui')).toContain('You are on the jetty with the player.');
     act('sui', 'stay');
     s.view('open', 'bridge', now);
     expect(fig('sui')).toMatchObject({ follow: false, at: 'jetty' });
@@ -179,26 +179,27 @@ describe('what a turn is told', () => {
   it('a walk on every turn until it is over, then once where it brought her', () => {
     act('sui', 'go', 'bridge'); arrive('sui');
     act('sui', 'go', 'jetty');
-    expect([turn('sui'), turn('sui')]).toEqual(Array(2).fill('[on the island: You are walking to the jetty and not there yet.]'));
+    expect([turn('sui'), turn('sui')]).toEqual(Array(2).fill('You are walking to the jetty and not there yet.'));
     arrive('sui');
-    expect([turn('sui'), turn('sui')]).toEqual(['[on the island: You are on the jetty.]', '']);
+    expect([turn('sui'), turn('sui')]).toEqual(['You are on the jetty.', '']);
   });
   it('that the player is beside her: once, again after a break, and again at another place', () => {
     act('sui', 'go', 'campfire'); arrive('sui'); turn('sui');
     s.view('open', 'campfire', now);
     // Read but never saved: she does not know it yet.
     stamp('sui');
-    const here = '[on the island: You are sitting at the campfire with Mika.]';
+    const here = 'You are sitting at the campfire with the player and Pip.';
     expect([turn('sui'), turn('sui')]).toEqual([here, '']);
+    // Pip has gone on with his own day by then.
     now += 11 * MIN; s.sync(now);
-    expect([turn('sui'), turn('sui')]).toEqual([here, '']);
+    expect([turn('sui'), turn('sui')]).toEqual(['You are sitting at the campfire with the player.', '']);
     s.view('open', 'bridge', now); act('sui', 'go', 'bridge'); arrive('sui');
-    expect([turn('sui'), turn('sui')]).toEqual(['[on the island: You are on the bridge with Mika.]', '']);
+    expect([turn('sui'), turn('sui')]).toEqual(['You are on the bridge with the player.', '']);
   });
   it('look says where everybody is, on a call under its screen too, and moves nobody', () => {
     act('sui', 'go', 'jetty'); arrive('sui'); act('pip', 'go', 'jetty'); arrive('pip'); act('lyra', 'go', 'bridge'); arrive('lyra');
     const before = JSON.stringify(s.snapshot(now));
-    const said = "You look around. You are on the jetty with Pip. Mika is the one you are talking to, and their figure is at their own house. Lyra is on the bridge.";
+    const said = "You look around. You are on the jetty with Pip. The figure of the player is at their own house. Lyra is on the bridge.";
     expect(act('sui', 'look', undefined, 'self')).toMatchObject({ ok: true, code: 'looked', text: said });
     s.view('covered', 'yourHouse', now);
     expect(look('sui')).toBe(said);
@@ -220,7 +221,7 @@ describe('who wins', () => {
     doing.sui = null;
     s.sync((now += 30 * MIN));
     expect(look('sui')).toContain('You are at the portal.');
-    expect(stamp('sui')).toBe('[on the island: You just came back from Minecraft with Mika.]');
+    expect(stamp('sui')).toBe('You just came back from Minecraft with the player.');
     turn('sui');
     expect(stamp('sui')).not.toContain('came back');
   });
@@ -234,7 +235,7 @@ describe('who wins', () => {
   it('the player beats her own idea, and her own idea beats her day', () => {
     act('sui', 'go', 'bridge'); arrive('sui');
     const r = act('sui', 'go', 'jetty', 'self');
-    expect(r).toMatchObject({ ok: false, code: 'player_order', text: 'You are on the bridge because Mika asked you to.' });
+    expect(r).toMatchObject({ ok: false, code: 'player_order', text: 'You are on the bridge because the player asked you to.' });
     expect(act('sui', 'go', 'the bridge', 'self')).toMatchObject({ ok: true, code: 'already', text: 'You are on the bridge.' });
     expect(act('sui', 'stay', undefined, 'self').ok).toBe(true);
     expect(act('sui', 'follow', undefined, 'self').code).toBe('player_order');
@@ -279,7 +280,7 @@ describe('nobody looks', () => {
   it('she is there at once, and nothing waits for a figure', () => {
     expect(act('sui', 'go', 'bridge')).toMatchObject({ ok: true, code: 'there', text: 'You are on the bridge now.' });
     expect(fig('sui')).toMatchObject({ at: 'bridge', walking: false });
-    expect(stamp('sui')).toBe('[on the island: You are on the bridge.]');
+    expect(stamp('sui')).toBe('You are on the bridge with Lyra.');
   });
   it('whoever was on the way is there when the view closes', () => {
     s.view('open', 'yourHouse', now);
@@ -294,6 +295,14 @@ describe('nobody looks', () => {
 });
 
 describe('what is worth telling', () => {
+  it('time together counts when she was already where the player asked her to come', () => {
+    s.view('open', 'campfire', now);
+    act('sui', 'go', 'campfire', 'self'); arrive('sui');
+    expect(act('sui', 'go', 'campfire').code).toBe('already');
+    now += 5 * 60 * MIN; s.sync(now);
+    s.view('open', 'yourHouse', now);
+    expect(s.newsFor('sui', now)).toMatchObject({ kind: 'together', place: 'campfire', sat: true });
+  });
   it('time together, once, and only after a while', () => {
     act('sui', 'go', 'campfire');
     s.talked('sui', null, now);

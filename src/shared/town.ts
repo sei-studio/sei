@@ -88,7 +88,11 @@ export function rosterOf(party: readonly TownMember[], playerName: string | null
   return { player: plainTownName(playerName) || null, members, houseOf };
 }
 
-const playerIs = (r: Roster): string => r.player ?? 'the player';
+/**
+ * The player in every line she reads here, as in the rest of the prompt. With
+ * the name in the facts she spoke of Mika to Mika: "Mika's right here with me."
+ */
+export const PLAYER = 'the player';
 const upper = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 const nameOf = (r: Roster, id: string): string => r.members.find((m) => m.id === id)?.name ?? 'someone';
 
@@ -120,7 +124,7 @@ const residentIn = (r: Roster, house: TownHouse): string | null => {
 /** "at the campfire", "at your house", "at Pip's house", as `self` says it. `null`: out on the island. */
 export function atPlace(place: TownPlace | null, r: Roster, self: string): string {
   if (place === null) return 'out on the island';
-  if (place === 'yourHouse') return `at ${playerIs(r)}'s house`;
+  if (place === 'yourHouse') return `at ${PLAYER}'s house`;
   if (!isHouse(place)) return PLAIN[place].at;
   const who = residentIn(r, place);
   if (who === null) return 'at an empty house';
@@ -138,11 +142,16 @@ const placeOf = (place: TownPlace | null, r: Roster, who: string, reader: string
   return lives === null ? atPlace(place, r, who) : lives === who ? 'at home' : lives === reader ? 'at your house' : atPlace(place, r, who);
 };
 
-/** Every place `self` can be told to go to, as the tool names them. */
-export function placeList(r: Roster, self: string): string {
+/** The houses `self` can be told to go to, as the tool names them; the other places are in townText. */
+export function houseList(r: Roster, self: string): string {
   const own = r.houseOf.has(self) ? ['your house'] : [];
   const others = r.members.filter((m) => m.id !== self && r.houseOf.has(m.id)).map((m) => `${m.name}'s house`);
-  return [...NAMED.map((p) => PLAIN[p].name), ...own, `${playerIs(r)}'s house`, ...others].join(', ');
+  return [...own, `${PLAYER}'s house`, ...others].join(', ');
+}
+
+/** Every place `self` can be told to go to. */
+export function placeList(r: Roster, self: string): string {
+  return [...NAMED.map((p) => PLAIN[p].name), houseList(r, self)].join(', ');
 }
 
 // ── words into places ───────────────────────────────────────────────────
@@ -295,12 +304,14 @@ export function lastVisit(self: string, since: (id: string) => number, now: numb
 
 /** The fixed text at the end of the cached persona block. The same bytes every turn. */
 export function townText(r: Roster, self: string): string {
-  const p = playerIs(r);
+  const p = PLAYER;
   const homes = r.houseOf.has(self) ? 'Each of you has a small house there, and nothing can be added to the houses yet. ' : '';
   return (
     // Where they also meet, not where she is from: her own story stays true next to it.
     `You and ${p} also meet on a small floating island in Sei, as small figures. ` +
     'You are on it right now, even without a game, and you can walk, wave, dance and look around there. ' +
+    // Named here: from the tool's own list alone she took the guild for a place in Minecraft.
+    `It has a ${NAMED.map((n) => PLAIN[n].name).join(', ').replace(/, ([^,]*)$/, ' and a $1')}. ` +
     `${homes}${upper(p)}'s real life is outside it.`
   );
 }
@@ -349,7 +360,7 @@ const list = (names: string[]): string => (names.length < 2 ? names.join('') : `
 
 function busyLine(name: string, d: TownDoing | null, r: Roster): string | null {
   if (d === null || d.kind === 'call') return null;
-  const p = playerIs(r);
+  const p = PLAYER;
   if (d.kind === 'chess') return `${name} is playing chess with ${p}.`;
   if (d.kind === 'draw') return `${name} is drawing with ${p}.`;
   if (d.kind === 'share') return `${name} is watching the screen with ${p}.`;
@@ -357,7 +368,7 @@ function busyLine(name: string, d: TownDoing | null, r: Roster): string | null {
 }
 
 function newsLine(n: TownNews, r: Roster, self: string): string {
-  const p = playerIs(r);
+  const p = PLAYER;
   if (n.kind === 'back') return `You just came back from ${n.game} with ${p}.`;
   if (n.kind === 'visit') return `Earlier you visited ${nameOf(r, n.who)}.`;
   if (n.kind === 'no_way') return `You could not get ${toPlace(n.place, r, self)}.`;
@@ -366,10 +377,20 @@ function newsLine(n: TownNews, r: Roster, self: string): string {
 
 const meOf = (v: TownView): TownStand => v.stands.get(v.self) ?? { at: homeOf(v.roster, v.self), walking: false, sit: false, follow: false, doing: null };
 
+const othersOf = (v: TownView): { name: string; id: string; s: TownStand }[] =>
+  v.roster.members.filter((m) => m.id !== v.self && v.stands.has(m.id)).map((m) => ({ name: m.name, id: m.id, s: v.stands.get(m.id)! }));
+/** Who stands where she stands, and is not in a game. */
+const besideOf = (v: TownView, me: TownStand): ReturnType<typeof othersOf> =>
+  othersOf(v).filter((o) => !me.walking && me.at !== null && !o.s.walking && o.s.at === me.at && busyLine('', o.s.doing, v.roster) === null);
+function withWhom(player: boolean, beside: readonly { name: string }[]): string {
+  const names = [...(player ? [PLAYER] : []), ...beside.slice(0, MAX_OTHERS).map((o) => o.name), ...(beside.length > MAX_OTHERS ? [`${beside.length - MAX_OTHERS} more`] : [])];
+  return names.length ? ` with ${list(names)}` : '';
+}
+
 /** Where she is or goes, without who else is there. */
 function placeLine(v: TownView, me: TownStand): string {
   const { self, roster: r } = v;
-  if (me.follow && me.walking) return `You are on the way to ${playerIs(r)}`;
+  if (me.follow && me.walking) return `You are on the way to ${PLAYER}`;
   if (me.to !== undefined) return `You are walking to ${nameOf(r, me.to)}`;
   if (me.follow && (me.at === null || v.playerAt !== me.at)) return 'You are walking around';
   if (me.walking && me.at !== null) return `You are walking ${toPlace(me.at, r, self)}`;
@@ -389,28 +410,25 @@ export function townStamp(i: StampInput): string {
   const lines: string[] = [];
   if (me.walking) {
     if (i.ordered) lines.push(`${placeLine(i, me)} and not there yet.`);
-  } else if (!i.known && (i.ordered || i.withPlayer)) lines.push(`${placeLine(i, me)}${i.withPlayer ? ` with ${playerIs(i.roster)}` : ''}.`);
+  } else if (!i.known && (i.ordered || i.withPlayer)) lines.push(`${placeLine(i, me)}${withWhom(i.withPlayer, besideOf(i, me))}.`);
   if (i.news) lines.push(newsLine(i.news, i.roster, i.self));
-  return lines.length ? `[on the island: ${lines.join(' ')}]` : '';
+  // No brackets and no label: with them she cited "the island note" to the player.
+  return lines.join(' ');
 }
 
 /** What look answers: where she is and who else is about. */
 export function townAround(v: TownView): string {
   const { self, roster: r } = v;
   const me = meOf(v);
-  const p = playerIs(r);
-  const others = r.members.filter((m) => m.id !== self && v.stands.has(m.id)).map((m) => ({ name: m.name, id: m.id, s: v.stands.get(m.id)! }));
+  const p = PLAYER;
+  const others = othersOf(v);
   const withPlayer = !me.walking && (me.follow || (me.at !== null && v.playerAt === me.at));
-  const beside = others.filter((o) => !me.walking && me.at !== null && !o.s.walking && o.s.at === me.at && busyLine('', o.s.doing, r) === null);
-  const company = [...(withPlayer ? [p] : []), ...beside.slice(0, MAX_OTHERS).map((o) => o.name), ...(beside.length > MAX_OTHERS ? [`${beside.length - MAX_OTHERS} more`] : [])];
-  const lines = [`${placeLine(v, me)}${company.length ? ` with ${list(company)}` : ''}.`];
-  // Who the name is: in typed chat she told Mika that "Mika's at your house".
-  // And the figure, by that word: the player is somewhere else.
-  const theirs = v.playerAt === 'yourHouse' ? 'at their own house' : atPlace(v.playerAt, r, self);
-  if (withPlayer) lines.push(`${upper(p)} is the one you are talking to.`);
-  else if (v.playerAt !== null) lines.push(`${upper(p)} is the one you are talking to, and their figure is ${theirs}.`);
+  const beside = besideOf(v, me);
+  const lines = [`${placeLine(v, me)}${withWhom(withPlayer, beside)}.`];
+  // The figure, by that word: the player is somewhere else.
+  if (!withPlayer && v.playerAt !== null) lines.push(`The figure of ${p} is ${v.playerAt === 'yourHouse' ? 'at their own house' : atPlace(v.playerAt, r, self)}.`);
   const rest = others
-    .filter((o) => !beside.includes(o))
+    .filter((o) => !beside.some((b) => b.id === o.id))
     .map((o) => {
       const busy = busyLine(o.name, o.s.doing, r);
       if (busy) return busy;
@@ -442,15 +460,15 @@ export function townTool(r: Roster, self: string): {
   description: string;
   input_schema: { type: 'object'; properties: Record<string, unknown>; required: string[] };
 } {
-  const p = playerIs(r);
+  const p = PLAYER;
   return {
     name: TOWN_TOOL_NAME,
     description:
       `Move around the island. Use it when ${p} asks you to go or come somewhere and you want to, and say your line in the same turn. ` +
       `go and sit take a place or a name in what. follow walks along with ${p} until you do something else. stay stops where you are. ` +
       `gesture takes ${TOWN_GESTURES.slice(0, -1).join(', ')} or ${TOWN_GESTURES[TOWN_GESTURES.length - 1]} in what. ` +
-      `You only know who else is around after a look, so when ${p} asks where you are or who is there, look first, then tell them. ` +
-      `Places: ${placeList(r, self)}.`,
+      `When ${p} asks where you are or who is there, look first, then tell them. ` +
+      `Houses: ${houseList(r, self)}.`,
     input_schema: {
       type: 'object',
       properties: { do: { type: 'string', enum: [...TOWN_DOES] }, what: { type: 'string' } },

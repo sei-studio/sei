@@ -60,14 +60,14 @@ beforeEach(() => {
 
 describe('come with me', () => {
   it('she is on the way until her figure is there, not at once where the player is', () => {
-    expect(ask('sui', 'follow').text).toBe('You are on the way to Mika, and then you walk along.');
+    expect(ask('sui', 'follow').text).toBe('You are on the way to the player, and then you walk along.');
     run(1);
     expect(from('sui', 'bridge')).toBeGreaterThan(5);
-    expect(stamp('sui')).toBe('[on the island: You are on the way to Mika and not there yet.]');
-    expect(around('pip')).toContain('Sui is on the way to Mika.');
+    expect(stamp('sui')).toBe('You are on the way to the player and not there yet.');
+    expect(around('pip')).toContain('Sui is on the way to the player.');
     run(25);
     expect(between('sui', PLAYER_ID)).toBeLessThan(2);
-    expect(stamp('sui')).toMatch(/^\[on the island: You are on the bridge with Mika\./);
+    expect(stamp('sui')).toMatch(/^You are on the bridge with the player\./);
   });
   it('"stay" on the way there stops her where she is, and she says no place', () => {
     ask('sui', 'follow');
@@ -76,7 +76,7 @@ describe('come with me', () => {
     expect(ask('sui', 'stay').text).toBe('You are staying where you are.');
     run(20);
     expect(Math.hypot(body('sui').x - x, body('sui').y - y)).toBeLessThan(0.6);
-    expect(around('sui')).toMatch(/^You look around\. You are out on the island\. Mika is the one you are talking to, and their figure is on the bridge\./);
+    expect(around('sui')).toMatch(/^You look around\. You are out on the island\. The figure of the player is on the bridge\./);
   });
   it('"stay" after a walk together leaves her standing beside the player', () => {
     ask('sui', 'follow');
@@ -91,31 +91,31 @@ describe('come with me', () => {
     run(25);
     player('guild');
     run(2);
-    expect(stamp('sui')).toMatch(/^\[on the island: You are walking around with Mika\./);
+    expect(stamp('sui')).toMatch(/^You are walking around with the player\./);
     run(25);
-    expect(stamp('sui')).toMatch(/^\[on the island: You are by the guild with Mika\./);
+    expect(stamp('sui')).toMatch(/^You are by the guild with the player\./);
   });
   it('who stands with the player already is there at once', () => {
     ask('sui', 'go', 'bridge');
     run(25);
-    expect(ask('sui', 'follow').text).toBe('You are walking along with Mika.');
-    expect(stamp('sui')).toMatch(/^\[on the island: You are on the bridge with Mika\./);
+    expect(ask('sui', 'follow').text).toBe('You are walking along with the player.');
+    expect(stamp('sui')).toMatch(/^You are on the bridge with the player\./);
   });
   it('a new order on the way wins, and the old walk says nothing any more', () => {
     ask('sui', 'follow');
     run(1);
     expect(ask('sui', 'go', 'campfire').text).toBe('You are walking to the campfire.');
     run(1);
-    expect(stamp('sui')).toMatch(/^\[on the island: You are walking to the campfire and not there yet\./);
+    expect(stamp('sui')).toMatch(/^You are walking to the campfire and not there yet\./);
     run(25);
     expect(c.where('sui')).toEqual({ place: 'campfire', moving: false });
-    expect(stamp('sui')).toMatch(/^\[on the island: You are sitting at the campfire\./);
+    expect(stamp('sui')).toMatch(/^You are sitting at the campfire\./);
     ask('sui', 'go', 'tower');
     run(1);
     ask('sui', 'follow');
-    expect(stamp('sui')).toMatch(/^\[on the island: You are on the way to Mika and not there yet\./);
+    expect(stamp('sui')).toMatch(/^You are on the way to the player and not there yet\./);
     run(25);
-    expect(stamp('sui')).toMatch(/^\[on the island: You are on the bridge with Mika\./);
+    expect(stamp('sui')).toMatch(/^You are on the bridge with the player\./);
   });
   it('two in one sentence: each is there when their own figure is', () => {
     ask('pip', 'go', 'guild');
@@ -125,14 +125,14 @@ describe('come with me', () => {
     for (let i = 0; i < 25 * 10; i++) {
       run(0.1);
       for (const id of ['sui', 'pip']) {
-        const there = /You are on the bridge with Mika/.test(stamp(id));
+        const there = /You are on the bridge with the player/.test(stamp(id));
         expect(there, `${id} after ${i / 10} s`).toBe(!c.where(id)!.moving);
         if (there) expect(between(id, PLAYER_ID)).toBeLessThan(2);
       }
       both += Number(c.where('sui')!.moving !== c.where('pip')!.moving);
     }
     expect(both).toBeGreaterThan(0);
-    expect(around('sui')).toContain('You are on the bridge with Mika and Pip.');
+    expect(around('sui')).toContain('You are on the bridge with the player and Pip.');
   });
 });
 
@@ -142,11 +142,11 @@ describe('go to Pip', () => {
     player('guild');
     run(1);
     expect(ask('sui', 'go', 'Pip')).toMatchObject({ ok: true, code: 'walking', text: 'You are walking to Pip.', place: null });
-    expect(stamp('sui')).toMatch(/^\[on the island: You are walking to Pip and not there yet\./);
+    expect(stamp('sui')).toMatch(/^You are walking to Pip and not there yet\./);
     expect(around('pip')).toContain('Sui is walking to you.');
     run(40);
     expect(between('sui', 'pip')).toBeLessThan(2);
-    expect(around('sui')).toMatch(/^You look around\. You are by the guild with Mika and Pip\./);
+    expect(around('sui')).toMatch(/^You look around\. You are by the guild with the player and Pip\./);
     // She came to Pip; she does not walk along from then on.
     player('bridge');
     run(25);

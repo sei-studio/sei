@@ -40,8 +40,10 @@ const people = () => page.evaluate(() => Object.fromEntries([...document.querySe
 const place = (id) => page.evaluate((who) => { const s = document.querySelector('[data-island-paused]').islandScene; return s.where(who); }, id);
 const far = async (x, y) => { const [p, q] = [await personAt(page, x), await personAt(page, y)]; return Math.hypot(p.x - q.x, p.y - q.y); };
 const rest = (id, ms = 180_000) => page.waitForFunction((who) => document.querySelector('[data-island-paused]').islandScene.where(who)?.moving === false, id, { timeout: ms, polling: 100 });
-/** The tail of the last request to the model that holds a stamp. */
-const lastStamp = () => { for (const q of [...model.seen].reverse()) { const m = JSON.stringify(q.messages).match(/\[on the island: [^\]]*\]/g); if (m) return m.at(-1); } return null; };
+/** The stamps in these messages: a stamp has no label, it begins a line of its own. */
+const stampsIn = (messages) => JSON.stringify(messages ?? []).match(/(?<="|\\n)(?:You (?:are|just|could)|Earlier you) [^"\\]*/g) ?? [];
+/** The last stamp a model heard. */
+const lastStamp = () => { for (const q of [...model.seen].reverse()) { const m = stampsIn(q.messages.filter((x) => x.role === 'user')); if (m.length) return m.at(-1); } return null; };
 /** What the main process believes. */
 const truth = async (id) => (await page.evaluate(() => window.sei.town.view({ seen: 'open', playerAt: document.querySelector('[data-island-paused]').islandScene.where('player').place })))?.figures[id];
 async function quick(id, text) {
@@ -86,7 +88,7 @@ try {
     await shot('2-fire-there');
     await quick(SUI, 'nice, right?');
     await until(() => page.getByText('It is warm here').count());
-    check('fire: the next turn says where she is', /^\[on the island: You are sitting at the campfire/.test(lastStamp() ?? ''), lastStamp());
+    check('fire: the next turn says where she is', /^You are sitting at the campfire/.test(lastStamp() ?? ''), lastStamp());
   }
 
   if (ONLY.includes('group')) {
@@ -140,7 +142,7 @@ try {
     await page.waitForTimeout(1500); await rest('player'); await page.waitForTimeout(1500);
     await quick(SUI, 'where are we?');
     await until(() => page.getByText('Right behind you').count());
-    check('follow: the stamp says so', /walking around with Mika|with Mika/.test(lastStamp() ?? ''), lastStamp());
+    check('follow: the stamp says so', /with the player/.test(lastStamp() ?? ''), lastStamp());
   }
 
   if (ONLY.includes('menu')) {
@@ -214,14 +216,14 @@ try {
       const n = model.seen.length;
       await page.evaluate((id) => window.sei.chatSend({ characterId: id, text: 'how is it' }), SUI).catch(() => {});
       const during = model.seen.slice(n);
-      check('game: nothing of the town in what a model hears now', !/\[on the island|floating island/.test(JSON.stringify(during)), `${during.length} requests`);
+      check('game: nothing of the town in what a model hears now', !/floating island/.test(JSON.stringify(during)) && !during.some((q) => stampsIn(q.messages?.filter((x) => x.role === 'user')).length), `${during.length} requests`);
       console.log(`     joined ${joined}`);
       await page.evaluate((id) => window.sei.stop(id), SUI).catch((e) => console.log(`     ${String(e).slice(0, 200)}`));
       console.log(`     summon: ${await Promise.race([summon, new Promise((r) => setTimeout(() => r('still waiting'), 20_000))])}`);
       check('game: back on the island afterwards', await until(async () => { const f = await truth(SUI); return f && f.doing === null; }, 60_000), JSON.stringify(await truth(SUI)));
       await quick(SUI, 'that was fun');
       await until(() => model.seen.length > n + during.length);
-      check('game: the next turn knows where she comes from', /You just came back from Minecraft with Mika/.test(lastStamp() ?? ''), lastStamp());
+      check('game: the next turn knows where she comes from', /You just came back from Minecraft with the player/.test(lastStamp() ?? ''), lastStamp());
     } finally {
       server.close();
     }
@@ -237,7 +239,7 @@ try {
       await page.waitForTimeout(1500);
     }
     check('gone: the classic home is there', await until(async () => !(await page.locator('[data-island-paused]').count()), 20_000));
-    check('gone: and nothing of the town in what she hears', !/\[on the island|floating island/.test(await hear()));
+    check('gone: and nothing of the town in what she hears', !/floating island/.test(await hear()));
   }
   check('no errors in the page', errors.length === 0, errors.join(' | '));
 } catch (err) {

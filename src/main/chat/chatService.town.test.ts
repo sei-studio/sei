@@ -82,6 +82,12 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+/** How a stamp begins. It has no label: it is a block of its own at the end of the messages. */
+const STAMP = /^(You (are|just|could) |Earlier you )/;
+const stampsOf = (r: Req): string[] =>
+  r.messages.flatMap((m) => (typeof m.content === 'string' ? [m.content] : (m.content as Block[]).map((b) => b.text ?? ''))).filter((t) => STAMP.test(t));
+const knowsTown = (r: Req): boolean => /floating island|"town"/.test(JSON.stringify(r)) || stampsOf(r).length > 0;
+
 /** One conversation on every turn kind, as the requests that left. */
 async function conversation(): Promise<Req[]> {
   spies.create.mockImplementation(async () => text('sure'));
@@ -113,13 +119,13 @@ describe('off', () => {
       set();
       await drainScopedWrites();
       const said = turnsAsText(await conversation());
-      expect(said, why).not.toMatch(/floating island|\[on the island/);
+      expect(said, why).not.toMatch(/floating island/);
       await expect(said, why).toMatchFileSnapshot(BEFORE);
     }
   });
   it('the setting alone is not enough: no town until the window shows it, and none after it is gone', async () => {
     spies.create.mockImplementation(async () => text('ok'));
-    const town = (): boolean => /floating island|\[on the island|"town"/.test(JSON.stringify(reqs().at(-1)));
+    const town = (): boolean => knowsTown(reqs().at(-1)!);
     await say('hi');
     expect(town()).toBe(true);
     await townShown(false);
@@ -141,8 +147,8 @@ describe('off', () => {
       const bare = structuredClone(r);
       bare.tools!.pop();
       const persona = bare.system[1];
-      expect(persona.text).toMatch(/\n\nYou and Mika also meet on a small floating island in Sei, as small figures\. [^\n]*$/);
-      persona.text = persona.text!.replace(/\n\nYou and Mika also meet on a small floating island[^\n]*$/, '');
+      expect(persona.text).toMatch(/\n\nYou and the player also meet on a small floating island in Sei, as small figures\. [^\n]*$/);
+      persona.text = persona.text!.replace(/\n\nYou and the player also meet on a small floating island[^\n]*$/, '');
       const strip = (q: Req): string => JSON.stringify(q, (k, v) => (k === 'cache_control' ? undefined : v));
       const flat = (q: Req): string => strip({ ...q, messages: q.messages.map((x) => ({ ...x, content: typeof x.content === 'string' ? [{ type: 'text', text: x.content }] : x.content })) });
       expect(flat(bare), `request ${i}`).toBe(flat(off[i]));
@@ -156,7 +162,7 @@ describe('the cache', () => {
       const c = structuredClone(r);
       const m = c.messages.at(-1)!.content as Block[];
       expect(m.at(-1)!.cache_control).toBeUndefined();
-      expect(m.at(-1)!.text).toMatch(/^\[on the island: /);
+      expect(m.at(-1)!.text).toMatch(STAMP);
       m.pop();
       return JSON.stringify(c);
     };
@@ -168,12 +174,12 @@ describe('the cache', () => {
       await say('one');
     };
     await goTo('jetty');
-    expect(tail(reqs()[0])).toBe('[on the island: You are on the bridge.]');
+    expect(tail(reqs()[0])).toBe('You are on the bridge.');
     const a = before(reqs()[0]);
     await fresh();
     doing[PIP] = { kind: 'chess' };
     await goTo('bridge');
-    expect(tail(reqs()[0])).toBe('[on the island: You are on the bridge with Mika.]');
+    expect(tail(reqs()[0])).toBe('You are on the bridge with the player.');
     expect(before(reqs()[0])).toBe(a);
   });
   it('the stamp is never stored, and what it said once is not said again', async () => {
@@ -185,9 +191,9 @@ describe('the cache', () => {
     townArrived({ characterId: SUI, walk: last!.figures[SUI].walk, outcome: 'arrived', at: 'bridge' });
     await say('three');
     await say('four');
-    const stamps = reqs().map((r) => JSON.stringify(r).match(/\[on the island: [^\]]*\]/g));
-    const going = ['[on the island: You are walking to the bridge and not there yet.]'];
-    expect(stamps).toEqual([going, going, ['[on the island: You are on the bridge with Mika.]'], null]);
+    const stamps = reqs().map((r) => stampsOf(r));
+    const going = ['You are walking to the bridge and not there yet.'];
+    expect(stamps).toEqual([going, going, ['You are on the bridge with the player.'], []]);
   });
 });
 
@@ -204,7 +210,7 @@ describe('the tool in a turn', () => {
     townArrived({ characterId: SUI, walk: last!.figures[SUI].walk, outcome: 'arrived', at: 'campfire' });
     spies.create.mockResolvedValueOnce(text('nice here'));
     await say('nice, isnt it');
-    expect(tail(reqs()[1])).toBe('[on the island: You are sitting at the campfire.]');
+    expect(tail(reqs()[1])).toBe('You are sitting at the campfire.');
   });
   it('a place that is not here: she hears it, and only what she says then is shown', async () => {
     spies.create.mockResolvedValueOnce(calls('ok on my way to the cinema', { do: 'go', what: 'cinema' })).mockResolvedValueOnce(text('wait, we have no cinema'));
@@ -285,11 +291,11 @@ describe('where there is no town', () => {
     for (const d of [{ kind: 'game', game: 'Minecraft' }, { kind: 'chess' }, { kind: 'draw' }, { kind: 'share' }] as TownDoing[]) {
       doing[SUI] = d;
       await say(d.kind);
-      expect(JSON.stringify(reqs().at(-1))).not.toMatch(/floating island|\[on the island|"town"/);
+      expect(knowsTown(reqs().at(-1)!)).toBe(false);
     }
     doing[SUI] = null;
     await sendChatMessage({ characterId: SUI, text: 'x' }, deps({ isInGame: () => true }));
-    expect(JSON.stringify(reqs().at(-1))).not.toMatch(/floating island|\[on the island|"town"/);
+    expect(knowsTown(reqs().at(-1)!)).toBe(false);
   });
 });
 

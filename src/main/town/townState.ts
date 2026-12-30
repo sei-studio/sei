@@ -15,6 +15,7 @@ import {
   idlePlan,
   lastVisit,
   placeKind,
+  PLAYER,
   placeList,
   resolveTown,
   toPlace,
@@ -439,7 +440,7 @@ export class TownState {
   act(id: string, raw: { do?: unknown; what?: unknown }, by: By, now: number): ActResult {
     const b = this.beings.get(id);
     const r = this.roster;
-    const p = r.player ?? 'the player';
+    const p = PLAYER;
     const say = (ok: boolean, code: ActResult['code'], text: string, place: TownPlace | null = b?.stand.at ?? null): ActResult => ({ ok, code, text, place });
     if (!b) return say(false, 'not_here', 'You are not on the island right now.');
     const what = typeof raw.what === 'string' ? raw.what.trim() : '';
@@ -512,6 +513,7 @@ export class TownState {
       this.begin(b, action, by, now, n !== null);
       if (n) n.order = { action, by };
       b.stand.sit = sit;
+      this.noteTogether(now);
       if (also) this.events.changed();
       if (b.stand.walking) return say(true, 'walking', `You are walking ${toPlace(place, r, id)}.`, place);
       return say(true, 'already', `You are ${sit ? 'sitting ' : 'already '}${atPlace(place, r, id)}.`, place);
@@ -591,7 +593,7 @@ export class TownState {
 
   /** "walking to the bridge", "on the jetty": for a sentence with her in it. */
   private doingNow(b: Being, id: string): string {
-    const p = this.roster.player ?? 'the player';
+    const p = PLAYER;
     if (b.stand.follow) return b.stand.walking ? `on the way to ${p}` : `walking around with ${p}`;
     if (b.stand.to !== undefined) return `walking to ${this.roster.members.find((m) => m.id === b.stand.to)?.name ?? 'somebody'}`;
     return b.stand.walking && b.stand.at !== null ? `walking ${toPlace(b.stand.at, this.roster, id)}` : atPlace(b.stand.at, this.roster, id);
