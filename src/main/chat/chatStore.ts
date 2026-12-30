@@ -8,6 +8,7 @@
 import { appendFile, readFile, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { paths } from '../paths';
+import { scopedTurnCurrent } from '../profile/scopeBarrier';
 import { chatRowHidden, type ChatMessage } from '../../shared/ipc';
 
 function chatPath(characterId: string): string {
@@ -20,8 +21,8 @@ export async function appendMessage(characterId: string, msg: ChatMessage): Prom
   await appendFile(p, JSON.stringify(msg) + '\n', 'utf8');
 }
 
-/** What a refused turn says about rows, by row id (ChatMessage.refused). */
-export type Refusal = Partial<Record<NonNullable<ChatMessage['refused']>, string[]>>;
+/** The rows a refused turn keeps from her, by row id (ChatMessage.refused). */
+export type Refusal = { line: string[] };
 
 /**
  * 261230 (T857): notes a refused turn (llm/refusedTurn.ts). An entry of its own
@@ -29,19 +30,16 @@ export type Refusal = Partial<Record<NonNullable<ChatMessage['refused']>, string
  * is touched, and an older build skips it as a legacy system row.
  */
 export async function appendRefusal(characterId: string, refusal: Refusal): Promise<void> {
+  // Like every write of a turn (chatService turnMayWrite): the paths belong to the account that is active now.
+  if (!scopedTurnCurrent()) return;
   const p = chatPath(characterId);
   await appendFile(p, JSON.stringify({ id: `refused-${Date.now()}`, role: 'system', text: '', ts: Date.now(), refusal }) + '\n', 'utf8');
 }
 
-/** Puts `refused` on the rows the entries name; the newest entry counts. */
+/** Puts `refused` on the rows the entries name. */
 function markRefused(rows: ChatMessage[]): ChatMessage[] {
-  const by = new Map<string, ChatMessage['refused']>();
-  for (const m of rows) {
-    const r = m.role === 'system' ? (m as { refusal?: Refusal }).refusal : undefined;
-    if (r) for (const how of ['again', 'alone', 'line'] as const) for (const id of r[how] ?? []) by.set(id, how);
-  }
-  if (!by.size) return rows;
-  return rows.map((m) => (by.has(m.id) ? { ...m, refused: by.get(m.id) } : m));
+  const gone = new Set(rows.flatMap((m) => (m.role === 'system' ? (m as { refusal?: Refusal }).refusal?.line ?? [] : [])));
+  return gone.size ? rows.map((m) => (gone.has(m.id) ? { ...m, refused: 'line' as const } : m)) : rows;
 }
 
 /**

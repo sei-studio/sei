@@ -45,6 +45,8 @@
  * Closure-private state — mirrors src/llm/inflight.js + src/llm/chains.js.
  */
 
+import { plain } from './lineTags.js'
+
 let _loopId = 1
 
 // The seed blocks a mid-loop conversation replaces (supersedeSeedConversation).
@@ -240,11 +242,11 @@ export function createLoop({ iterationCap, logger = console, speakReminder = nul
       for (const b of messages[i]?.content ?? []) {
         if (!b || b.name === 'snapshot') continue
         if (b.type === 'image') n += IMAGE_SIZE
-        else if (b.type === 'text') n += b.text?.length ?? 0
+        else if (b.type === 'text') n += plain(b.text).length
         else n += JSON.stringify(b.input ?? b.content ?? '').length
       }
     }
-    for (const t of turnTexts) if (t.short && t.turn >= from && t.turn < to) n -= t.text.length - t.past.length
+    for (const t of turnTexts) if (t.short && t.turn >= from && t.turn < to) n -= plain(t.text).length - plain(t.past).length
     return n
   }
 
@@ -271,7 +273,7 @@ export function createLoop({ iterationCap, logger = console, speakReminder = nul
     }).sort((x, y) => x.turn - y.turn)
     const now = Date.now()
     const readTo = now - storedAt >= STORED_MS ? 0 : Math.min(storedTurns, changedFrom)
-    const goes = (list) => list.reduce((n, t) => n + t.text.length - t.past.length, 0)
+    const goes = (list) => list.reduce((n, t) => n + plain(t.text).length - plain(t.past).length, 0)
     for (let i = 0; i < ready.length; i++) {
       const batch = ready.slice(i)
       const from = now - batch[0].sentAt < STORED_SAFE_MS ? batch[0].turn : 0

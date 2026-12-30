@@ -231,3 +231,13 @@ describe('session rows are bounded', () => {
     expect(bridgeAfterFold({ bridge: empty, counted: 50 }, 'n')).toEqual({ summary: 'n', summarizedCount: 50 });
   });
 });
+
+describe('a refused row in the handoff to a game (261230)', () => {
+  it('leaves a mark that something is missing, also when it was a line of hers', () => {
+    const raw = rows(4);
+    expect(launchContinuityFrom(raw, empty)?.hidden).toBeUndefined();
+    const some = raw.map((m, i) => (i === 1 ? { ...m, role: 'companion', refused: 'line' } : m)) as ChatMessage[];
+    expect(launchContinuityFrom(some, empty)).toMatchObject({ hidden: true });
+    expect(launchContinuityFrom(some, empty)?.recent).toHaveLength(3);
+  });
+});

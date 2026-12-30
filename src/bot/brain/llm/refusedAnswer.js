@@ -26,23 +26,16 @@ export function refusalCategory(stopReason, details = null) {
   return s && s !== 'refusal' && REFUSED.test(s) ? s : 'none'
 }
 
-// 5 to 17, standing alone: not in "14:30", "2.5", "x16" or "10%".
-const YOUNG_NUMBER = /(?<![\dxX]|\d[.,:])(?:[5-9]|1[0-7])(?![\d%:]|[.,]\d)/gu
-
-/**
- * Numbers in a line that could be the age of a minor. A line that is left out
- * may be where the player said it, and it is a reason for a rightful no, so
- * the number stays. Numbers only, in any language; an age in words is not seen.
- * @param {string} text
- */
-export const youngNumbers = (text) => [...new Set(String(text ?? '').normalize('NFKC').match(YOUNG_NUMBER) ?? [])]
-
-/** What a player line that is left out reads as. */
+/** What a player line that is kept from her reads as. */
 export const WITHHELD_LINE = '(something you were not able to answer)'
-export function withheldText(text) {
-  const n = youngNumbers(text)
-  return n.length ? `${WITHHELD_LINE.slice(0, -1)}; the number ${n.join(' and ')} was in it, which may be how old they are)` : WITHHELD_LINE
-}
+/** What a line reads as that is left out for now. */
+export const LEFT_OUT_LINE = '(not shown)'
+/**
+ * Goes with every request some talk is left out of. A line that is not there
+ * can be the reason for a rightful no, above all how old the player is, and
+ * which line that was cannot be read off its words in every language.
+ */
+export const HIDDEN_NOTE = 'Some earlier messages are not shown here. They may include the player\'s age or another reason to say no. If your answer could depend on that, say no.'
 
 /** The error the bot throws for a refused turn: a failed call, with nothing of its answer in it. */
 export function refusedError(resp) {

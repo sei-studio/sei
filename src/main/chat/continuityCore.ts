@@ -82,6 +82,8 @@ export interface LaunchContinuityRow {
 export interface LaunchContinuity {
   summary: string;
   recent: LaunchContinuityRow[];
+  /** Rows of this stretch are kept from her (llm/refusedTurn.ts); the brain tells her that some are missing. */
+  hidden?: true;
 }
 
 export const isCounted = (m: ChatMessage): boolean => m.role === 'user' || m.role === 'companion';
@@ -164,17 +166,20 @@ export function chatContextFrom(
 export function launchContinuityFrom(raw: readonly ChatMessage[], stored: BridgeState): LaunchContinuity | null {
   const { bridge, watermark } = windowOf(raw, stored);
   const recent: LaunchContinuityRow[] = [];
+  let hidden = false;
   let seen = 0;
   for (const m of raw) {
     if (isCounted(m)) {
       seen++;
-      if (seen > watermark) for (const r of modelRows([m])) recent.push({ role: r.role as 'user' | 'companion', text: withAttachmentNote(r), ts: r.ts });
+      if (seen <= watermark) continue;
+      if (m.refused) hidden = true;
+      for (const r of modelRows([m])) recent.push({ role: r.role as 'user' | 'companion', text: withAttachmentNote(r), ts: r.ts });
     } else if (seen >= watermark && isPlayRow(m) && !isFoldedPlay(m, bridge)) {
       recent.push({ role: 'session', text: sessionText(m), ts: m.ts });
     }
   }
   if (!recent.length && !bridge.summary) return null;
-  return { summary: bridge.summary, recent: capSessionRows(recent, (r) => r.role === 'session') };
+  return { summary: bridge.summary, recent: capSessionRows(recent, (r) => r.role === 'session'), ...(hidden ? { hidden } : {}) };
 }
 
 /**

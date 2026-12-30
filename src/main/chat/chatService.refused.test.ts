@@ -79,6 +79,8 @@ import type { ChatDeps } from './chatService';
 import { cancelInflightTurn, readRecent, sendChatMessage, sendVoiceIdleTurn } from './chatService';
 import { appendMessage } from './chatStore';
 import { setCallActive } from '../voice/callState';
+import { HIDDEN_NOTE } from '../../bot/brain/llm/refusedAnswer.js';
+import { _resetScopeBarrierForTests, beginScopeSwitch, noteScopeChanged } from '../profile/scopeBarrier';
 
 const CHAR = '66666666-6666-4666-8666-666666666677';
 let dir: string;
@@ -116,7 +118,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   _setUserDataOverride(null);
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 5 });
 });
 
 describe('typed chat', () => {
@@ -163,25 +165,49 @@ describe('typed chat', () => {
     expect(h.sent).toHaveLength(6);
     expect(read(4)).toContain('an old line');
     expect(read(5)).toContain('second');
-    expect(read(5)).not.toContain('an old line');
-    expect(read(5)).toContain('Part of what was said before is not shown to you here');
-    // What may be their age stays, and so does everything about who she is.
-    expect(read(5)).toContain('im 13 btw');
+    // She is told that something is missing, whatever it was, and who she is stays.
+    expect(read(5)).not.toMatch(/an old line|im 13 btw/);
+    expect(read(5)).toContain(HIDDEN_NOTE);
     expect(h.sent[5].system).toEqual(h.sent[4].system);
     await say('and now');
     expect(read(6)).toContain('an old line');
+    expect(read(6)).toContain('im 13 btw');
     expect(read(6)).not.toContain('first refused');
+    expect(read(6).split(HIDDEN_NOTE)).toHaveLength(2);
     expect(read(6)).toContain('i am here');
   });
 
-  it('older talk that keeps being refused: every line still gets its answer, and what was said since is in it', async () => {
-    h.answers = [says('hey')];
-    await say('OLDTALK');
+  it('an older line that keeps being refused, with a number in it: every line gets its answer, and only that one is kept from her', async () => {
+    for (const t of ['my cat is called Rex', 'im twelve btw', 'OLDTALK need 12 iron', 'cold today']) await say(t);
     h.word = 'OLDTALK';
-    await say('first');
-    for (const t of ['my dog is called Miso', 'second', 'third']) expect(await say(t)).toBeNull();
-    expect(read(h.sent.length - 1)).toContain('Miso');
-    expect(read(h.sent.length - 1)).not.toContain('OLDTALK');
+    const from = h.sent.length;
+    const lines = ['my dog is called Miso', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l'];
+    for (const t of lines) expect(await say(t)).toBeNull();
+    // A handful of second requests, then none.
+    expect(h.sent.length - from - lines.length).toBeLessThanOrEqual(8);
+    const n = h.sent.length;
+    expect(await say('and now')).toBeNull();
+    expect(h.sent).toHaveLength(n + 1);
+    for (const t of ['Rex', 'im twelve btw', 'cold today', 'Miso', HIDDEN_NOTE]) expect(read(n)).toContain(t);
+    expect(read(n)).not.toContain('OLDTALK');
+  });
+
+  it('refused once by chance: lines nobody answered yet are not lost', async () => {
+    for (const t of ['im twelve btw', 'my dog is called Rex']) await appendMessage(CHAR, row(t));
+    h.answers = [refusal(), says('once upon a time')];
+    expect(await say('tell me a story')).toBeNull();
+    expect(read(1)).not.toMatch(/twelve|Rex/);
+    await say('go on');
+    for (const t of ['im twelve btw', 'my dog is called Rex', 'once upon a time']) expect(read(2)).toContain(t);
+    expect(read(2)).not.toContain(HIDDEN_NOTE);
+  });
+
+  it('the account changed during the turn: nothing is written into the other one', async () => {
+    h.answers = [refusal(), refusal()];
+    h.at = { 2: () => { const release = beginScopeSwitch(); noteScopeChanged(); release(); } };
+    await say('hm');
+    _resetScopeBarrierForTests();
+    expect(await readFile(path.join(paths.memoryDir(CHAR), 'chat.jsonl'), 'utf8')).not.toContain('refusal');
   });
 
   it('two refused lines in a row do not cost her what she was told before', async () => {
@@ -220,25 +246,26 @@ describe('typed chat', () => {
     const from = h.sent.length;
     expect(await say('whats my dog called')).toBeNull();
     expect(h.sent).toHaveLength(from + 2);
-    expect(read(from + 1)).toContain('Miso');
     expect(read(from + 1)).toContain('whats my dog called');
-    expect(await say('and my cat')).toBeNull();
-    expect(h.sent).toHaveLength(from + 3);
-    expect(read(from + 2)).not.toContain('BADLINE');
-    expect(read(from + 2)).toContain('Miso');
+    for (const t of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i']) expect(await say(t)).toBeNull();
+    // A few second requests, then it is over: one line is kept from her.
+    expect(h.sent.length).toBeLessThanOrEqual(from + 10 + 6);
+    const last = read(h.sent.length - 1);
+    for (const t of ['Miso', 'hello?', 'you there', 'whats my dog called']) expect(last).toContain(t);
+    expect(last).not.toContain('BADLINE');
     expect(await rows()).toContain('user: about BADLINE');
   });
 
-  it('the retry broke off or failed: the line is still known as refused, and the next one is answered', async () => {
+  it('the retry broke off or failed: the next lines are answered, and it is over soon', async () => {
     for (const [how, end] of [['aborted', () => { cancelInflightTurn(CHAR); throw Object.assign(new Error('aborted'), { name: 'AbortError' }); }], ['failed', () => { throw new Error('503'); }]] as const) {
       h.word = `BAD${how}`;
       const n = h.sent.length;
       h.at = { [n + 2]: end };
       await say(`about BAD${how}`);
       const from = h.sent.length;
-      for (const t of ['ok wanna build', 'with a roof']) expect(await say(t)).toBeNull();
-      // One more refusal at most, then it is over.
-      expect(h.sent.length).toBeLessThanOrEqual(from + 3);
+      const lines = ['ok wanna build', 'with a roof', 'and a door', 'nice', 'more', 'done', 'hm', 'yes', 'so', 'and'];
+      for (const t of lines) expect(await say(t)).toBeNull();
+      expect(h.sent.length).toBeLessThanOrEqual(from + lines.length + 6);
       expect(read(h.sent.length - 1)).not.toContain(h.word);
       expect(h.events.filter((e) => e[1] === 'model_refusal').map((e) => (e[3] as { refusal_retry: string }).refusal_retry)).toContain(how);
     }
@@ -285,9 +312,11 @@ describe('a call', () => {
   it('a player who was stuck before the update gets an answer here too', async () => {
     for (const t of ['about BADLINE', 'hello?', 'you there', 'hey']) await appendMessage(CHAR, row(t));
     h.word = 'BADLINE';
-    for (const t of ['can you hear me', 'nice']) expect(await say(t, true)).toBeNull();
-    expect(h.sent).toHaveLength(3);
-    expect(spoken).toEqual(['ok then', 'ok then']);
+    const lines = ['can you hear me', 'nice', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+    for (const t of lines) expect(await say(t, true)).toBeNull();
+    expect(h.sent.length).toBeLessThanOrEqual(lines.length + 6);
+    expect(read(h.sent.length - 1)).not.toContain('BADLINE');
+    expect(spoken).toEqual(lines.map(() => 'ok then'));
   });
 
   it('a nudge nobody asked for is let go after one call', async () => {

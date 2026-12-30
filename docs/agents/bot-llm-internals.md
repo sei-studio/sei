@@ -1298,10 +1298,14 @@ so nothing of it is said, run or kept.
 
 One rule for what comes after: whether a line's words are read is decided by the
 line, not by whoever holds a copy.
-- In game (`convoMemory.recentChat.withhold`): every request is built by
-  `requestMessages`, which takes withheld lines out of all of its text
-  (`scrub`), so a copy in a turn text, a waiting ask or a note needs no rule of
-  its own. Said again, the line is a new one with a new try.
+- In game every player line gets an id when it is recorded (`p<n>`, hers `y<n>`,
+  a row of the app's chat `a<n>`). Each copy of its words is wrapped in marks
+  that carry the id (`lineTags.js`: turn texts, waiting ask, owed line, notes
+  that quote it). Every request is built by `requestMessages`, which takes the
+  marks off and the words of left-out ids with them. Words are never compared:
+  said again, or by a teammate, or quoted in our own prompt, they stay. New code
+  that stores or quotes a player line must keep the tagged text (`onWords` to
+  shorten it) and use `plain()` where it reads the words.
 - In the app: `chat.jsonl` is append-only, so a refused turn is a system row at
   its end that names row ids (`chatStore.appendRefusal`); every read puts it on
   the rows as `ChatMessage.refused`, and `modelRows` (chat/transcript.ts)
@@ -1312,27 +1316,32 @@ What happens to a refused line, in game and in the app:
 - ONE more request (`OWED_REFUSED_TRIES`; `llm/refusedTurn.ts`), for a line of
   the player's only. Its note says a no is as good a reply as any other. Never
   write one that presses for an answer.
-- The second request goes without lines before this one that never got an
-  answer. Answered, those are withheld for good: that is how a player who was
-  stuck before this existed gets out.
-- When the exchange before was refused too with nothing of the kind to point
-  at, the second request goes without all older talk. For that one request only
-  (`cutTalk`; `leftOut` in refusedTurn.ts): it is back in the next.
-- Never left out: the system blocks (persona, safety text, memory, summary) and
-  lines of theirs with a number that may be their age (`youngNumbers`; a
-  withheld line keeps such a number too). An age in words is not seen.
+- The second request goes without all the talk before the line. Never left out:
+  the system blocks (persona, safety text, memory, summary).
+- Whenever talk is left out, `HIDDEN_NOTE` is in the request: some messages are
+  not shown, they may hold the player's age or another reason to say no, and
+  then she should. No number or word is looked for.
+- The next request has everything again. Refused once more with the same way out,
+  `llm/refusedHunt.js` looks for the one line that is the cause: older talk stays
+  out, each player line brings part of it back, and only the line that is refused
+  itself is withheld. At most 8 extra calls for one cause (16 per session or app
+  run in all), spread over about as many lines. The state is in memory only.
 - Refused twice, the line is withheld and she says nothing to it. In game it
   ends as `refused` in the owed line stats.
-- A second request that broke off or failed marks the line `again`: it is the
-  first suspect if the next one is refused.
+- In game several lines can share a refused turn. The newest is asked again on
+  its own; the others are held back from every request and then asked once each on
+  their own (`owedLine.js` `held`, three at most, within 45 s). None is withheld
+  for standing next to it.
+- A second request that broke off or failed marks nothing.
 - Refused after part of the turn was spoken: in game one more call with that
   part in it (the action behind it would be lost), in the app none; then hers
   and theirs are withheld.
 - `loop.dropRefused` empties the turns the refused call was on, except results
   of her own tool calls and the snapshot.
 - A refused memory compaction keeps the entries as they are.
-Untested with a real model: the wording of the note, and how often the second
-try goes through.
+Untested with a real model: the wording of both notes, and how often the second
+try goes through. Not left out: her own lines in the turns of the running loop,
+and a withheld line's note once its rows are folded into the summary.
 Chess and draw still keep a refused answer in their own thread.
 
 **Slow is not stuck.** `anthropicClient.js`: at the time limit (12 s) a

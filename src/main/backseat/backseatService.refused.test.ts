@@ -91,6 +91,7 @@ vi.mock('./backseatLog', () => ({
 
 import { _setUserDataOverride } from '../paths';
 import { appendMessage, readAll } from '../chat/chatStore';
+import { HIDDEN_NOTE } from '../../bot/brain/llm/refusedAnswer.js';
 import { endBackseat, handleTick, initBackseatService, startBackseat } from './backseatService';
 
 const CH = '66666666-6666-4666-8666-666666666688';
@@ -185,11 +186,26 @@ describe('a refused answer on Backseat (261230)', () => {
     expect(await says('left or right')).toBe('spoke');
     await flushNow();
     expect(h.sent).toHaveLength(2);
-    expect(await says('and now')).toBe('spoke');
+    expect(read(-1)).toContain(HIDDEN_NOTE);
+    for (const text of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i']) expect(await says(text)).toBe('spoke');
     await flushNow();
-    expect(h.sent).toHaveLength(3);
-    expect(read(-1)).toContain('left or right');
+    // A few second requests, then it is over: one line is kept from her.
+    expect(h.sent.length).toBeLessThanOrEqual(10 + 6);
+    for (const text of ['hello?', 'you there', 'left or right', HIDDEN_NOTE]) expect(read(-1)).toContain(text);
     expect(read(-1)).not.toContain('BADLINE');
+  });
+
+  it('an older line she did answer, with a number in it, is found, and every line gets its answer', async () => {
+    for (const text of ['my cat is called Rex', 'OLDTALK need 12 iron', 'cold today']) await says(text);
+    await flushNow();
+    h.word = 'OLDTALK';
+    const from = h.sent.length;
+    const lines = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l'];
+    for (const text of lines) expect(await says(text)).toBe('spoke');
+    await flushNow();
+    expect(h.sent.length - from - lines.length).toBeLessThanOrEqual(7);
+    expect(read(-1)).toContain('Rex');
+    expect(read(-1)).not.toContain('OLDTALK');
   });
 
   it('two refused lines in a row do not cost her what she was told before', async () => {

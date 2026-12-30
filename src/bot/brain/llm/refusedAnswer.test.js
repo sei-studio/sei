@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { isRefusedStop, refusalCategory, refusedError } from './refusedAnswer.js'
 import { openAIResponseToAnthropic, geminiResponseToAnthropic } from './messageMappers.js'
 import { createOwedLine } from '../owedLine.js'
+import { tag } from '../lineTags.js'
 
 const createMock = vi.fn()
 vi.mock('@anthropic-ai/sdk', () => ({ default: class { constructor() { this.messages = { create: createMock } } } }))
@@ -41,12 +42,12 @@ it('a refused line is tried once more, whatever else went wrong with it', () => 
   vi.useFakeTimers()
   const sent = []; const ends = []; const withheld = []
   const owed = createOwedLine({ send: () => sent.push(1), canCall: () => true, rateLimitWaitMs: () => 0, note: (n) => n.end && ends.push(n.end), withhold: (l) => withheld.push(...l), random: () => 0.5 })
-  const rec = owed.openLine({ text: 'one', data: {} })
+  const rec = owed.openLine({ text: tag('p1', 'one'), data: {} })
   const no = Object.assign(new Error('no'), { refused: true })
   owed.failed(no); vi.advanceTimersByTime(60_000); owed.taken(rec)
   expect(sent).toHaveLength(1)
   owed.failed(no); vi.advanceTimersByTime(60_000)
   expect(sent).toHaveLength(1)
-  expect([ends, withheld]).toEqual([['refused'], ['one']])
+  expect([ends, withheld]).toEqual([['refused'], ['p1']])
   vi.useRealTimers()
 })

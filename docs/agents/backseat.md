@@ -1415,7 +1415,7 @@ The design and its measurements are committed at
   tool calls and what the stream had collected go. Asked once more only for the
   player's line and the opening look, and not when a sentence was already
   spoken. The second request is put together again from the chat rows
-  (`transcriptOf`), without the ones that may be the reason; the rules are in
+  (`transcriptOf`), without the talk before that line; the rules are in
   bot-llm-internals.md, "A refused answer is a failed call". Rows that go to the
   session notes pass `modelRows`.
 
