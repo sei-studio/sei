@@ -1594,6 +1594,8 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         voicePeers: z.array(z.string()).optional(),
         // 261112: the voice line cut the companion off mid-line (bargeCut.ts).
         interrupted: z.object({ line: z.string().max(CHAT_TEXT_MAX).catch('') }).optional(),
+        // T871: on a group call, the player called this companion by name.
+        called: z.boolean().optional(),
         // 261124: typed in the composer; on a call the player's row stays visible (the reply stays hidden).
         typed: z.boolean().optional(),
         // T630: composer attachments (shared/chatAttachments.ts). Bounded here
@@ -1690,6 +1692,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         voiceCall: inCall,
         voicePeers: args.voicePeers,
         interrupted: args.interrupted,
+        called: args.called,
         typed: args.typed,
         ...(args.attachments?.length ? { attachments: args.attachments } : {}),
       },

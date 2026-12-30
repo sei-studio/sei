@@ -849,6 +849,11 @@ with `end_ms` of 500 to 2500 and a high `leak_db` fall on calls with
 `speaker_delay_applied`. Health: `matches` near 0 over many `checks` is normal
 on headphones and with a good echo canceller.
 
+**How many companions on `voice_call_ended` (261230, T871).** `companions`: how
+many were on the call at its fullest while this one was, her included (1 = alone
+with the player). Main counts it (`voice/callState.ts companionsOnCall`), so a
+call main closes itself has it too. A group call sends one event per companion.
+
 **The player's mic on `voice_call_ended` (261228, T853).** Some players on a
 call are never heard; these say why. `mic_frames`
 (`none|some`), `mic_peak` (loudest frame outside her own lines: `zero`,

@@ -62,7 +62,7 @@ vi.mock('../llm/webSearchSettings', () => ({
 
 import type { ChatDeps } from './chatService';
 import { chatRowHidden, type LanHost, type SpokenLineContext } from '../../shared/ipc';
-import { sendChatMessage, launchMatchesPrompt, sendLaunchFailedTurn, sendVoiceIdleTurn, sendCompanionVoiceTurn, sendVoiceGreetingTurn, cancelInflightTurn, CHAT_ABORTED } from './chatService';
+import { sendChatMessage, launchMatchesPrompt, sendLaunchFailedTurn, sendVoiceIdleTurn, sendCompanionVoiceTurn, sendVoiceGreetingTurn, observeVoiceLine, cancelInflightTurn, CHAT_ABORTED } from './chatService';
 import { setCallActive } from '../voice/callState';
 import { readAll as chatStoreRead, appendMessage } from './chatStore';
 import { consumeGoodbye, _resetGoodbyeNotes } from '../sessionGoodbye';
@@ -936,6 +936,25 @@ describe('cancelInflightTurn (260705 — reset-memory interrupt)', () => {
   });
 });
 
+describe('observeVoiceLine (T871)', () => {
+  it("the player's line to somebody else stops an answer she is still writing; a companion's line does not", async () => {
+    setCallActive(CHAR, true);
+    let resolveCreate: (v: unknown) => void = () => {};
+    createSpy.mockImplementation(() => new Promise((r) => { resolveCreate = r; }));
+    const turn = sendChatMessage({ characterId: CHAR, text: 'what do you two think?', voiceCall: true, voicePeers: ['Sui'] }, deps());
+    turn.catch(() => {});
+    await vi.waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    const { signal } = createSpy.mock.calls[0][1] as { signal: AbortSignal };
+    await observeVoiceLine(CHAR, 'Sui', 'hm');
+    expect(signal.aborted).toBe(false);
+    await observeVoiceLine(CHAR, 'player', 'Sui, you go first');
+    expect(signal.aborted).toBe(true);
+    resolveCreate({ content: [{ type: 'text', text: 'late' }] });
+    await expect(turn).rejects.toThrow(CHAT_ABORTED);
+    expect((await chatStoreRead(CHAR)).map((m) => m.text)).toEqual(['what do you two think?', '(Sui, on the call): hm', 'Sui, you go first']);
+  });
+});
+
 describe('transcript stop sequences (260722 — chess voice-call TTS prompt leak)', () => {
   // Live capture: during a voice-call chess game a reply turn continued the
   // transcript past its own lines (a fabricated "Human: ..." player turn plus
@@ -1511,5 +1530,21 @@ describe('typed chat latency (261125, O5)', () => {
     expect(keys).not.toContain('llm_first_token_ms');
     expect(streamSpy).not.toHaveBeenCalled();
     expect(createSpy.mock.calls[0][0]).not.toHaveProperty('onFirstToken');
+  });
+});
+
+describe('called by name on a group call (T871)', () => {
+  const NOTE = 'The player said this line to you.';
+  const sent = async (args: { called?: boolean; voicePeers?: string[] }): Promise<string> => {
+    createSpy.mockResolvedValueOnce({ content: [{ type: 'text', text: 'sure' }] });
+    await sendChatMessage({ characterId: CHAR, text: 'Marv, come here', voiceCall: true, ...args }, deps());
+    const req = createSpy.mock.calls.at(-1)![0] as { messages: unknown[] };
+    return JSON.stringify(req.messages.at(-1));
+  };
+
+  it('tells her the line is hers, only when she was called and somebody else is on the call', async () => {
+    expect(await sent({ called: true, voicePeers: ['Sui'] })).toContain(NOTE);
+    expect(await sent({ voicePeers: ['Sui'] })).not.toContain(NOTE);
+    expect(await sent({ called: true })).not.toContain(NOTE);
   });
 });

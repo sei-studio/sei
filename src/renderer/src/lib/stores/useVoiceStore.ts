@@ -11,11 +11,12 @@
  * all speech, so two companions physically cannot talk over each other. The
  * director sits on top and decides WHO generates when (policy in ../voice/pfcSteer,
  * "PFC steer"):
- *   - a player utterance is broadcast to EVERY participant (260708): each gets a
- *     real turn and decides for itself whether the line is its to answer (the
- *     group-call prompt sanctions "(silence)"), so nobody is left with a
- *     transcript row and no voice — the old single-responder pick starved the
- *     others of launch() and had the picked one fabricating their lines;
+ *   - a player utterance goes to EVERY participant (260708): each gets a real
+ *     turn, so nobody is left with a transcript row and no voice (the old
+ *     single-responder pick starved the others of launch() and had the picked
+ *     one fabricating their lines). When the player calls somebody by name
+ *     (T871, pfcSteer calledByName) those get the turn, the others hear the
+ *     line, and one of them may react to the answer like to any other line;
  *   - after a companion speaks, another companion MAY react — a probabilistic,
  *     depth-decaying decision, so an exchange sometimes stops at one line and
  *     sometimes banters on for a few turns (the player can just listen);
@@ -121,7 +122,7 @@ import {
 } from '../voice/inactivityWatchdog';
 import { prefetchVoiceModel } from '../voice/modelPrefetch';
 import { registerVoiceHooks } from '../voice/voiceBridge';
-import { decideReaction, isJunkTranscript, type Participant } from '../voice/pfcSteer';
+import { calledByName, decideReaction, isJunkTranscript, type Participant } from '../voice/pfcSteer';
 import { idleNudgeEligible, lineOpensChain, reactorPool } from '../voice/turnEligibility';
 import type { SpokenLineContext } from '../voice/voiceBridge';
 import {
@@ -1791,7 +1792,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     mySeq: number,
     speakerId: string,
     incoming:
-      | { from: 'player'; text: string; interrupted?: { line: string } }
+      | { from: 'player'; text: string; interrupted?: { line: string }; called?: boolean }
       | { from: 'companion'; fromName: string; text: string },
     depth: number,
     opts?: { capture?: boolean },
@@ -1815,7 +1816,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     mySeq: number,
     speakerId: string,
     incoming:
-      | { from: 'player'; text: string; interrupted?: { line: string } }
+      | { from: 'player'; text: string; interrupted?: { line: string }; called?: boolean }
       | { from: 'companion'; fromName: string; text: string },
     depth: number,
     peers: string[],
@@ -1853,7 +1854,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             try {
               await useChatStore
                 .getState()
-                .send(speakerId, incoming.text, undefined, peers, { spoken: true, ...(incoming.interrupted ? { interrupted: incoming.interrupted } : {}) });
+                .send(speakerId, incoming.text, undefined, peers, { spoken: true, ...(incoming.interrupted ? { interrupted: incoming.interrupted } : {}), ...(incoming.called ? { called: true } : {}) });
             } finally {
               directorSendSeq.delete(speakerId);
             }
@@ -2200,10 +2201,20 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // off-game turns that all return can call it silent (in-game replies come
     // back over the push long after the send, and backseat's own loop owns
     // its reply), so those wait for the give-up timer.
-    const inGame = parts.some(inGameNow);
+    // T871: called by name, it is that companion's turn. The others used to be
+    // asked too, at the same moment and without the answer in front of them,
+    // and said out loud that the line was not for them. They hear the line and
+    // get their turn on the answer (chainFromLines). Not for a companion in a
+    // game or watching the screen: her own loop needs every line.
+    const called = calledByName(text, asParticipants(parts)).map((p) => p.id);
+    const asked = parts.filter((id) => !called.length || called.includes(id) || inGameNow(id) || (capture && id === sharingFor));
+    for (const id of parts) {
+      if (!asked.includes(id)) void sei.voiceObserve?.({ characterId: id, from: 'player', text }).catch(() => {});
+    }
+    const inGame = asked.some(inGameNow);
     replyClock.utterance(mySeq, inGame ? 'in_game' : capture ? 'backseat' : 'app', span?.speechEnd, span?.timing);
     const directTurns: Promise<void>[] = [];
-    for (const id of parts) {
+    for (const id of asked) {
       if (capture && id === sharingFor) {
         // Date the dispatch the way armTurnCapture would, so the reply arriving
         // later through onCompanionText resolves to THIS turn rather than being
@@ -2235,8 +2246,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       // interruption; everyone else on the call gets a normal line.
       const interrupted = cut && cut.speakerId === id ? { line: cut.line } : undefined;
       directTurns.push(
-        runCompanionTurn(mySeq, id, { from: 'player', text, ...(interrupted ? { interrupted } : {}) }, 0, {
-          capture: parts.length === 1,
+        runCompanionTurn(mySeq, id, { from: 'player', text, ...(interrupted ? { interrupted } : {}), ...(called.includes(id) ? { called: true } : {}) }, 0, {
+          capture: asked.length === 1,
         }),
       );
     }

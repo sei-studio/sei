@@ -132,10 +132,14 @@ export interface BuildSystemArgs {
    */
   allowSilence?: boolean;
   /**
-   * 261010: how a voice-call line reaches the player. 'say' (default) keeps
+   * 261010: how a voice-call line reaches the player. 'say' keeps
    * VOICE_CALL_PRIMER as it is. 'text' is for a surface whose plain reply text
-   * IS the spoken line and that offers no say() tool (Backseat): the primer's
-   * say()-first sentence is swapped for VOICE_CALL_TEXT_LINE.
+   * IS the spoken line and that offers no say() tool: the primer's say()-first
+   * sentence is swapped for VOICE_CALL_TEXT_LINE.
+   *
+   * Default (T871): 'text' on the chat surface, 'say' on a game one. A call
+   * outside a game used to get the say()-first sentence, which calls the text
+   * private, so she wrote down who a line was for and it was spoken.
    */
   voiceSpeech?: 'say' | 'text';
   /**
@@ -314,15 +318,22 @@ export function groupCallNote(peers: string[]): string {
     'not the player. You can talk straight back to them: banter, agree, pile on, undercut, argue. ' +
     'Speak only as yourself: never write a line for another companion or for the player, and never copy the ' +
     'name-in-parentheses format into your own reply. ' +
-    'Everyone on the call hears everything, so when the player asks something of the whole group, answer for ' +
-    'yourself; when a line is clearly meant for one of the others alone and you have nothing to add, reply with ' +
-    'exactly (silence). ' +
+    // T871: says who answers a line instead of asking her to judge whether she
+    // has something to add, which she did out loud.
+    'Everyone on the call hears everything. The others are asked at the same moment you are and answer for ' +
+    'themselves, so when the player asks something of the whole group, answer for yourself. A line said to ' +
+    'your name, to something that sounds like your name, or going on from what you just said is for you, so ' +
+    'answer it. When the player is talking with one of the others, that one answers, and your reply is exactly ' +
+    '(silence). ' +
     'Keep every turn to ONE short spoken line so the others get a word in. ' +
     'When a back-and-forth is genuinely going somewhere, keep it alive and build on it instead of closing it off; ' +
     'only bow out (say nothing) once a thread has actually run its course or you have nothing to add. ' +
     'Do not force a reply to every single line.'
   );
 }
+
+/** T871: after a group-call line that called her by name. She is the one asked, so there is nothing to weigh. */
+export const CALLED_BY_NAME_NOTE = '[The player said this line to you.]';
 
 export type SystemBlock = { type: 'text'; text: string; cache_control?: { type: 'ephemeral' } };
 
@@ -367,11 +378,12 @@ export function buildSystemBlocks(args: BuildSystemArgs): SystemBlock[] {
   // note; a language auto-switch misses the cache once, the honest price.
   const languageDirective = renderLanguageDirective(args.language ?? 'en');
   const isGame = args.surface === 'game';
+  const voiceSpeech = args.voiceSpeech ?? (isGame ? 'say' : 'text');
   const blocks: SystemBlock[] = [{
     type: 'text',
     text:
       (args.voiceCall
-        ? `[voice call] ${args.voiceSpeech === 'text' ? VOICE_CALL_PRIMER_BASE + VOICE_CALL_TEXT_LINE : VOICE_CALL_PRIMER} ` +
+        ? `[voice call] ${voiceSpeech === 'text' ? VOICE_CALL_PRIMER_BASE + VOICE_CALL_TEXT_LINE : VOICE_CALL_PRIMER} ` +
           (args.allowSilence === false
             ? '\n\n'
             : // Chat-surface only (the game brain stays quiet by not calling say()).

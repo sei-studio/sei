@@ -45,6 +45,7 @@ import {
   chatSurfaceTools,
   QUIT_TOOL,
   SELF_LAUNCH_GAMES,
+  CALLED_BY_NAME_NOTE,
 } from './chatPrompts';
 import { isWebTool, webToolsFor, splitTextAroundServerSearch, replyTextOf, mergeFollowUpContent } from '../../bot/web/webTools.js';
 import { getChatWebSession, resolveWebSearchSettings } from '../llm/webSearchSettings';
@@ -1099,6 +1100,9 @@ async function sendChatMessageImpl(
     /** 261112: a voice line that cut the companion off mid-line. Only the
      * in-game route carries it (the bot frames the turn as a cut-in). */
     interrupted?: { line: string };
+    /** T871: on a group call, the player called her by name (calledByName in the
+     * renderer's voice director), so the turn says the line is hers. */
+    called?: boolean;
     /** 261124: typed in the composer. On a call the player's row keeps `voice`
      * (the call's) but gains `typed`, so the chat still shows it. The reply is
      * spoken and stays hidden. */
@@ -1242,6 +1246,7 @@ async function sendChatMessageImpl(
     // 261105 (T336): with her room editor open, the decorating-together note (what changed since her last turn).
     const editorNote = prep.room ? editorTurnNote(args.characterId, { now: Date.now(), onCall: args.voiceCall === true }) : '';
     const roomNote = roomChangeTurnNote(args.characterId, prep.room);
+    const calledNote = args.called && args.voicePeers?.length ? CALLED_BY_NAME_NOTE : '';
     let attached: ReturnType<typeof attachmentBlocks> = [];
     /** What this turn adds to the transcript. Its own step, so a refused turn can be put together again from other rows (llm/refusedTurn.ts). */
     const dress = (msgs: LlmMessage[]): LlmMessage[] => {
@@ -1249,7 +1254,7 @@ async function sendChatMessageImpl(
       // Prompt caching (260706): mark the last message AFTER every foldUserNote:
       // the transcript is then cached prefix-incrementally across the call's turns.
       markLastMessageCached(msgs as typeof messages);
-      appendUncachedTail(msgs as typeof messages, roomNote, editorNote, prep.clockNote);
+      appendUncachedTail(msgs as typeof messages, roomNote, editorNote, prep.clockNote, calledNote);
       if (attached.length) appendUncachedBlocks(msgs as typeof messages, attached);
       return msgs;
     };
@@ -2225,6 +2230,10 @@ export async function observeVoiceLine(
   text: string,
 ): Promise<void> {
   const isPlayer = from === 'player' || from === '';
+  // T871: the player has moved on to somebody else, so an answer she is still
+  // writing to their previous line stops here, as it does when she is asked
+  // the new line herself (sendChatMessageImpl).
+  if (isPlayer) cancelInflightTurn(characterId);
   const row: ChatMessage = {
     id: randomUUID(),
     role: 'user',
@@ -2307,12 +2316,13 @@ async function sendCompanionVoiceTurnImpl(
     // instead of running until the director's hard cap. Kicks in a few turns in.
     const windDown =
       (ctx.depth ?? 0) >= 4
-        ? ' This back-and-forth has gone on a while, so let it breathe: only add another line if you genuinely have something new, otherwise let it rest by replying with exactly (silence).'
+        ? ' This back-and-forth has gone on a while, so just listen unless something new comes to mind.'
         : '';
+    // T871: she reads this as the situation, not as a question whether to
+    // speak: asked that, she answered it out loud.
     const note =
-      `[System note — not the player speaking: ${ctx.speakerName} just said the line above on the call. ` +
-      'If there is a live thread worth continuing, react in your own voice in ONE short spoken line, building on it rather than closing it off. ' +
-      'If the exchange has genuinely run its course, reply with exactly (silence) and nothing else; it is never spoken, it just ends your turn quietly.' +
+      `[System note — not the player speaking: ${ctx.speakerName} just said the line above on the call. You are ${prep.character.name}, and everyone hears what you write. ` +
+      'Pick up the thread with ONE short spoken line in your own voice that builds on it, or write only (silence) and listen.' +
       windDown +
       ' Do not mention this note.]';
     // Share the same warm tools+system cache prefix as every other voice turn.

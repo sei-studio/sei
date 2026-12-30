@@ -140,20 +140,27 @@ describe('allowSilence', () => {
 });
 
 /**
- * 261010: Backseat's reply text is the spoken line and it has no say() tool,
- * so the primer's say()-first sentence is swapped there. Everyone else keeps
- * the primer exactly as it was.
+ * 261010: where the reply text is the spoken line and there is no say() tool,
+ * the primer's say()-first sentence is swapped: Backseat, and since T871 every
+ * call on the chat surface.
  */
 describe('voiceSpeech', () => {
   const head = (over: Record<string, unknown>) => blocks({ voiceCall: true, ...over })[0].text as string;
 
-  it('keeps the say()-first primer by default', () => {
-    expect(head({})).toContain(VOICE_CALL_PRIMER);
+  it('a game surface keeps the say()-first primer by default', () => {
+    expect(head({ surface: 'game' })).toContain(VOICE_CALL_PRIMER);
     expect(VOICE_CALL_PRIMER).toBe(VOICE_CALL_PRIMER_BASE + VOICE_CALL_SAY_FIRST);
   });
 
+  it('a chat call says the text is the line, alone or in a group', () => {
+    for (const over of [{}, { voicePeers: ['Sui'] }]) {
+      expect(head(over)).toContain(VOICE_CALL_PRIMER_BASE + VOICE_CALL_TEXT_LINE);
+      expect(head(over)).not.toContain(VOICE_CALL_SAY_FIRST);
+    }
+  });
+
   it('tells a text surface its text is the line, with no say()', () => {
-    const t = head({ voiceSpeech: 'text' });
+    const t = head({ surface: 'game', voiceSpeech: 'text' });
     expect(t).toContain(VOICE_CALL_PRIMER_BASE);
     expect(t).toContain(VOICE_CALL_TEXT_LINE);
     expect(t).not.toContain(VOICE_CALL_SAY_FIRST);
@@ -173,5 +180,18 @@ describe('buildSystemBlocks persona placeholders (T111)', () => {
   it('says "the player" when no preferred name is set', () => {
     const text = blocks({ persona: { source: '', expanded: 'You trust {{user}}.' }, preferredName: '' })[1].text;
     expect(text).toContain('You trust the player.');
+  });
+});
+
+describe('groupCallNote (T871)', () => {
+  it('names everybody on the call and says whose line a line is', () => {
+    const t = blocks({ voiceCall: true, voicePeers: ['Marv', 'Lyra'] })[0].text as string;
+    expect(t).toContain('the player and Marv and Lyra (3 of you companions, plus the player)');
+    expect(t).toContain('when the player asks something of the whole group, answer for yourself');
+    expect(t).toContain('something that sounds like your name');
+  });
+
+  it('is absent on a call with one companion', () => {
+    expect(blocks({ voiceCall: true })[0].text as string).not.toContain('[group call]');
   });
 });

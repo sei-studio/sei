@@ -4,11 +4,11 @@
  * floor to a peer under the runaway cap (banter ends on a natural lull, not a
  * dice roll), name-addressed lines force that peer, and Whisper junk never
  * becomes a turn. Randomness is injected so the varied picks are deterministic
- * here. (pickResponder was retired 260708 — player utterances broadcast to
- * every participant now, see useVoiceStore.dispatchUserTurn.)
+ * here. A player line goes to everyone, or to those it calls by name
+ * (calledByName, T871; see useVoiceStore.dispatchUserTurn).
  */
 import { describe, it, expect } from 'vitest';
-import { decideReaction, isJunkTranscript, PFC_MAX_CHAIN, type Participant } from './pfcSteer';
+import { calledByName, decideReaction, isJunkTranscript, PFC_MAX_CHAIN, type Participant } from './pfcSteer';
 
 const SUI = { id: 'sui', name: 'Sui' };
 const MARV = { id: 'marv', name: 'Marv' };
@@ -159,5 +159,60 @@ describe('isJunkTranscript', () => {
   it('drops the Japanese Whisper silence hallucination', () => {
     expect(isJunkTranscript('ご視聴ありがとうございました')).toBe(true);
     expect(isJunkTranscript('ご視聴ありがとうございました。')).toBe(true);
+  });
+});
+
+describe('calledByName (T871)', () => {
+  const MULTI = { id: 'multi', name: 'Mei-lin' };
+  const ACCENT = { id: 'accent', name: 'Zoë' };
+  const TWO = { id: 'two', name: 'Captain Ilse' };
+  const CJK = { id: 'cjk', name: '小雨' };
+  const everyone = [SUI, MARV, LYRA, MULTI, ACCENT, TWO, CJK];
+  const called = (line: string): string[] => calledByName(line, everyone).map((p) => p.id);
+
+  it.each([
+    ['Marv, go to the bridge', ['marv']],
+    ['marv, go to the bridge', ['marv']],
+    ['Hey Marv, you there?', ['marv']],
+    ['What do you think, Marv?', ['marv']],
+    ['Marv?', ['marv']],
+    ['Marv! Behind you!', ['marv']],
+    ['"Marv, come here."', ['marv']],
+    ['Mei-lin, are you hungry?', ['multi']],
+    ['Zoe, are you hungry?', ['accent']],
+    ['Captain Ilse, where are we?', ['two']],
+    ['小雨，你在吗？', ['cjk']],
+    ['Marv, Sui, come here', ['sui', 'marv']],
+    ['Marv go stand by the door', ['marv']],
+    ['Marv is being weird today', ['marv']], // said about him, and he may well answer
+    ['Marv, what about you? And you, Sui?', ['sui', 'marv']],
+  ])('%s', (line, ids) => expect(called(line)).toEqual(ids));
+
+  it("a name inside the sentence calls nobody but the one it is said to", () => {
+    expect(called('Marv, did Sui tell you about the movie?')).toEqual(['marv']);
+    for (const line of [
+      'Did you ask Sui what kind she likes?',
+      'I think Marv is mad at me.',
+      "Where's Marv?",
+      'I love Lyra!',
+      'Marv and Sui, come here',
+      'Marv did Sui tell you about the movie',
+      'Marvelous day, right?',
+      'So what do you two want to do?',
+      'My bar, go to the bridge', // Marv, misheard
+      '',
+    ]) expect(called(line), line).toEqual([]);
+  });
+});
+
+describe('a peer named in a companion line', () => {
+  const next = (name: string, text: string): string | undefined =>
+    decideReaction({ speakerId: 'sui', participants: [SUI, MARV, { id: 'peer', name }], depth: 0, lastReactorId: null, text, rnd: seq(0) })?.reactorId;
+
+  it('is found with a hyphen, an accent, or in a script without spaces', () => {
+    expect(next('Mei-lin', 'I bet Mei-lin knows.')).toBe('peer');
+    expect(next('Zoë', 'ask zoe')).toBe('peer');
+    expect(next('小雨', '问问小雨吧')).toBe('peer');
+    expect(next('Ann', 'we are planning it')).toBe('marv');
   });
 });

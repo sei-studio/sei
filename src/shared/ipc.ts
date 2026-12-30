@@ -2619,6 +2619,8 @@ export interface RendererApi {
     replyTo?: ChatReplyRef;
     voicePeers?: string[];
     interrupted?: { line: string };
+    /** T871: on a group call, the player called this companion by name. */
+    called?: boolean;
     /** 261124: typed in the chat composer (not a transcribed utterance). On a
      *  call the player's line stays visible (ChatMessage.typed); the reply is
      *  spoken and hidden. */

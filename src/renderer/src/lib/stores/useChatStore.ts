@@ -109,6 +109,8 @@ interface ChatState {
      *  player's screen (Backseat) the line goes to that loop instead. */
     opts?: {
       interrupted?: { line: string };
+      /** T871: on a group call, the player called this companion by name. */
+      called?: boolean;
       typed?: boolean;
       /** T862: a microphone line of a call (analytics only: first_moment_action `input`). */
       spoken?: boolean;
@@ -856,6 +858,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       replyTo,
       ...(effectivePeers.length ? { voicePeers: effectivePeers } : {}),
       ...(opts?.interrupted ? { interrupted: opts.interrupted } : {}),
+      ...(opts?.called ? { called: true } : {}),
       ...(typed ? { typed: true } : {}),
       ...(attachments ? { attachments } : {}),
     });

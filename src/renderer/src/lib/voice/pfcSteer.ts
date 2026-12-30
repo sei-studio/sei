@@ -6,11 +6,13 @@
  * audio queue, barge-in, superseding); this module only answers decisions and
  * holds no mutable state of its own.
  *
- * Two jobs (a third, pickResponder — route each player utterance to ONE chosen
- * companion — was retired 260708: the player's line is now broadcast to every
- * participant, each deciding for itself whether to answer; the single-responder
- * pick starved the others of a turn and, on "both of you..." lines, had the
- * picked one fabricating the other's reply):
+ * Three jobs (a fourth, pickResponder, which routed EVERY player utterance to
+ * one chosen companion, was retired 260708: it starved the others of a turn
+ * and, on "both of you..." lines, had the picked one fabricating the other's
+ * reply):
+ *   0. calledByName: which companions the player called by name. They get the
+ *      turn; the others hear the line and get theirs once the answer is out
+ *      (decideReaction). A line that calls nobody goes to everyone.
  *   1. decideReaction — after a companion speaks, which OTHER companion takes
  *      the next turn. With two+ companions the banter is meant to be ongoing —
  *      they keep the conversation (and play) going between themselves — so there
@@ -46,14 +48,65 @@ export const PFC_MAX_CHAIN = 16;
  * possible — natural conversation is not a strict round-robin. */
 const REPEAT_WEIGHT = 0.35;
 
-/** Word-boundary-ish name match: the player said a companion's name, so address
- * them. Case-insensitive; ignores 1-char names (too collision-prone). */
-function addressedBy(text: string, participants: Participant[]): Participant | undefined {
-  const hay = ` ${text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ')} `;
-  return participants.find((p) => {
-    const n = p.name.toLowerCase().trim();
-    return n.length > 1 && hay.includes(` ${n} `);
+/** Names and lines compared without case or accents ("Zoë" = "zoe"). */
+function fold(s: string): string {
+  return s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').toLowerCase().trim();
+}
+
+/** A companion's name as a regex source; null for a 1-letter name (too collision-prone). */
+function nameSource(name: string): string | null {
+  const n = fold(name);
+  return n.length > 1 ? n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') : null;
+}
+
+/** Written without spaces between words, so a name in it has no edges to look for. */
+const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+/** The companions whose name is a word of the line. */
+function namedIn(text: string, participants: Participant[]): Participant[] {
+  const line = fold(text);
+  return participants.filter((p) => {
+    const n = nameSource(p.name);
+    if (n === null) return false;
+    return new RegExp(NO_SPACES.test(n) ? n : `(?<![\\p{L}\\p{N}])${n}(?![\\p{L}\\p{N}])`, 'u').test(line);
   });
+}
+
+/**
+ * The companions the player calls by name (T871): the name opens the line or
+ * closes it, set apart by punctuation ("Pip, go to the bridge", "hey Pip, you
+ * there?", "what do you think, Pip?", "Pip?"). A name inside the sentence is
+ * somebody being talked ABOUT ("did you tell Pip?") and calls nobody. Speech
+ * recognition drops commas, so a line that opens with a name and names nobody
+ * else is said to that one too ("Pip go to the bridge").
+ *
+ * Empty when nobody is called, or when the name was misheard by speech
+ * recognition: then the line goes to everyone, as it does without this.
+ */
+export function calledByName(text: string, participants: Participant[]): Participant[] {
+  let line = fold(text).replace(/^[^\p{L}\p{N}]+/u, '');
+  const called = new Set<string>();
+  const named = participants.flatMap((p) => {
+    const n = nameSource(p.name);
+    return n ? [{ id: p.id, n }] : [];
+  });
+  // The opening: one greeting word at most, then the name; "Pip, Sui, look" calls both.
+  for (let lead = "(?:[\\p{L}']+\\s+)?"; ; lead = '') {
+    const hit = named
+      .map(({ id, n }) => ({ id, m: new RegExp(`^(?:${lead}${n}\\s*[,，、]|${n}\\s*(?:[.!?:…。！？：—]|-\\s|$))\\s*`, 'u').exec(line) }))
+      .find((h) => h.m);
+    if (!hit?.m) break;
+    called.add(hit.id);
+    line = line.slice(hit.m[0].length);
+  }
+  for (const { id, n } of named) {
+    if (new RegExp(`[,，、]\\s*${n}[^\\p{L}\\p{N}]*$`, 'u').test(line)) called.add(id);
+  }
+  if (!called.size) {
+    const names = namedIn(text, participants);
+    if (names.length === 1 && line.startsWith(fold(names[0].name))) return names;
+  }
+  return participants.filter((p) => called.has(p.id));
 }
 
 /** Weighted random choice, down-weighting `deprioritizeId` so the same speaker
@@ -102,7 +155,7 @@ export function decideReaction(args: {
   if (depth + 1 >= PFC_MAX_CHAIN) return null; // runaway guard (also bounds name-addressed chains)
   // A companion named a specific peer — hand them the floor deterministically.
   if (text) {
-    const named = addressedBy(text, others);
+    const [named] = namedIn(text, others);
     if (named) return { reactorId: named.id };
   }
   return { reactorId: weightedPick(others, lastReactorId, rnd).id };

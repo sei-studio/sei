@@ -688,8 +688,9 @@ The design and its measurements are committed at
     first look (no text lines in history yet) 5.5 called one anyway, so the
     reply text was empty. Backseat passes `voiceSpeech: 'text'`, which swaps
     that sentence for `VOICE_CALL_TEXT_LINE`. `VOICE_CALL_PRIMER` itself is
-    unchanged (`= VOICE_CALL_PRIMER_BASE + VOICE_CALL_SAY_FIRST`). Typed chat
-    voice calls have the same mismatch and are untouched.
+    unchanged (`= VOICE_CALL_PRIMER_BASE + VOICE_CALL_SAY_FIRST`). Calls
+    outside a game had the same mismatch until T871 (261230): `voiceSpeech`
+    is `'text'` by default on the chat surface now.
   - **Narration and timing.** React to what is IN the picture (the
     place, the boss, the build). Do not read it back: no stats, timers,
     items or stage numbers. Ask about plans only when the next few seconds
