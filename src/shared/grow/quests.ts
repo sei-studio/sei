@@ -1,7 +1,7 @@
 /**
  * What the guild asks for (T845). Three requests at a time and sometimes something new to try: one that is easy today, one to do
- * together, one that takes longer. They wait as long as it takes. A place is filled again on the next day, so nothing is won by doing the
- * same thing all day. Only what the app can count is asked for (main/town/growFacts.ts), and only games somebody has played already;
+ * together, one that takes longer. What was begun waits as long as it takes. A place is filled again on the next day, so nothing is won by
+ * doing the same thing all day. Only what the app can count is asked for (main/town/growFacts.ts), and only games somebody has played already;
  * calls, screen sharing, chess and drawing come with the app, so those can be suggested as new.
  */
 import { DAY_KINDS, type Person, type Sitting } from './facts';
@@ -18,6 +18,9 @@ export const LONGER = 2;
 export const NEW = 3;
 
 type Draft = Pick<Quest, 'type' | 'need'> & Partial<Pick<Quest, 'who' | 'kind' | 'part' | 'find' | 'gives'>>;
+
+/** An easy or shared request nobody touched on this many days here is changed for another one, so the board does not stand still. */
+const STALE: readonly number[] = [3, 7];
 
 /** Done within this many days of the island. */
 const recent = (g: Growth, k: Kind, days: number): boolean => (g.did[k] ?? 0) > 0 && g.clock.age - (g.last[k] ?? -999) <= days;
@@ -114,20 +117,20 @@ function draw(place: number, g: Growth, people: readonly Person[], tastes: Reado
   const trophy = long && g.quests.long % t.trophyEvery === t.trophyEvery - 1 ? trophyFor(g, who ? tastes.get(who) : undefined, n) : undefined;
   const find = pick.kind ? FIND_OF[pick.kind] : pick.type === 'wish' && pick.find ? pick.find : 'ribbon';
   const gives: Quest['gives'] = trophy ? { trophy } : place === EASY ? {} : { find, finds: long ? 4 : 2 };
-  return { id: n, type: pick.type, need: pick.need, have: 0, marks: [], coins: t.pay[place], gives, ...(pick.who ? { who: pick.who } : {}), ...(pick.kind ? { kind: pick.kind } : {}), ...(pick.part ? { part: pick.part } : {}), ...(pick.type === 'wish' && pick.find ? { find: pick.find } : {}) };
+  return { id: n, day: g.clock.days, type: pick.type, need: pick.need, have: 0, marks: [], coins: t.pay[place], gives, ...(pick.who ? { who: pick.who } : {}), ...(pick.kind ? { kind: pick.kind } : {}), ...(pick.part ? { part: pick.part } : {}), ...(pick.type === 'wish' && pick.find ? { find: pick.find } : {}) };
 }
 
 /** What comes with the app and was never done here: one at a time, not on the first day, and it stays until it is done or put away. */
 function somethingNew(g: Growth, t: Tuning): Quest | null {
   if (g.clock.days < 2) return null;
   const kind = BUILT_IN.filter((k) => !g.did[k] && !g.quests.tried.includes(k)).sort((a, b) => hash(g.seed, 'new', a) - hash(g.seed, 'new', b))[0];
-  return kind ? { id: g.quests.next, type: 'new', kind, need: 1, have: 0, marks: [], coins: t.payTry, gives: { find: FIND_OF[kind], finds: 3 } } : null;
+  return kind ? { id: g.quests.next, day: g.clock.days, type: 'new', kind, need: 1, have: 0, marks: [], coins: t.payTry, gives: { find: FIND_OF[kind], finds: 3 } } : null;
 }
 
 /** The very first board says what one can do here: talk, make something, come back another day. */
 function firstBoard(g: Growth, people: readonly Person[], t: Tuning): void {
   const who = people[0]?.id;
-  const q = (place: number, d: Draft): Quest => ({ id: g.quests.next++, have: 0, marks: [], coins: t.pay[place], gives: place === LONGER ? { find: 'ribbon', finds: 4 } : {}, ...d });
+  const q = (place: number, d: Draft): Quest => ({ id: g.quests.next++, day: g.clock.days, have: 0, marks: [], coins: t.pay[place], gives: place === LONGER ? { find: 'ribbon', finds: 4 } : {}, ...d });
   g.board[EASY] = q(EASY, { type: 'talk', who, need: 3 });
   g.board[TOGETHER] = q(TOGETHER, { type: 'make', need: 1 });
   g.board[LONGER] = q(LONGER, { type: 'days', who, need: 2 });
@@ -141,8 +144,10 @@ export function fillBoard(g: Growth, people: readonly Person[], tastes: Readonly
     return;
   }
   for (const place of [EASY, TOGETHER, LONGER]) {
-    if (g.board[place] || !only.includes(place)) continue;
-    const q = draw(place, g, people, tastes, t, not);
+    const now = g.board[place];
+    const stale = now && now.have === 0 && g.clock.days - now.day >= (STALE[place] ?? Infinity) ? now : undefined;
+    if ((now && !stale) || !only.includes(place)) continue;
+    const q = draw(place, g, people, tastes, t, not ?? stale);
     if (!q) continue;
     g.board[place] = q;
     g.quests.next += 1;

@@ -7,7 +7,7 @@
  * thing. In between they make something of what the two of them brought home, and put things on the ground beside the house.
  */
 import type { Person } from './facts';
-import { COIN_PARTS, FIND_OF, madeId, PARTS, standsOnGround, type Slot } from './parts';
+import { COIN_PARTS, FIND_OF, madeId, PARTS, standsOnGround, type Slot, type Tag } from './parts';
 import { partOf, startSlots, type Growth, type Home, type News, type Put } from './state';
 import { fitOf, freeRoof, hash, paintsOf, tasteNow, topTag, sameRoof, versionFor, WEIGHT, type Taste } from './taste';
 import type { Tuning } from './tuning';
@@ -21,6 +21,12 @@ const GROWN = new Set(['young tree', 'old tree', 'sprout']);
 /** Repairs and paint, by how long they have lived here. */
 const REPAIRED = 11;
 const PAINT = { door: 6, roof: 12, wall: 20, ground: 26 } as const;
+
+/** A roof for somebody whose clothes have no colour, by what they like most. */
+const ROOF_OF: Record<Tag, string[]> = {
+  night: ['#5a4a90'], sea: ['#3f7f9a'], snow: ['#6f8fc0'], forest: ['#5f7f42'], flowers: ['#c06a86'], machine: ['#5c6f86'], cosy: ['#a8623f'], adventure: ['#a04a38'], study: ['#46705a'],
+  festive: ['#b8565a'], treasure: ['#a88630'],
+};
 
 const nameOf = (p: Put): string => (p.find ? madeId(p.part, p.find) : p.part);
 
@@ -125,7 +131,10 @@ function turn(c: Ctx): void {
   if (c.t.yard > 0 && n > 3 && n % 4 === 1 && onTheGround(c)) return;
   if (decorate(c, 0.05)) return;
   if (c.t.remakes && (remake(c) || onTheGround(c))) return;
-  if (c.t.remakes) decorate(c, -1);
+  if (!c.t.remakes || decorate(c, -Infinity)) return;
+  // They have had everything they like: then something from before may come back.
+  c.home.had = c.home.had.slice(-3);
+  decorate(c, -Infinity);
 }
 
 /** Paint, repairs and trees come with the days they live here, besides their turns. Returns whether something was to be seen. */
@@ -148,7 +157,10 @@ function settle(c: Ctx): boolean {
     say('door');
   }
   if (lived >= PAINT.roof && !home.paint.roof) {
-    const roof = freeRoof(paint.roof, c.others.map((h) => h.paint.roof));
+    const taken = c.others.map((h) => h.paint.roof);
+    // Nothing they wear has a colour: bare wood, but only one house here has that.
+    const own = paint.roof.length || !taken.includes(undefined) ? paint.roof : ROOF_OF[topTag(c.taste)];
+    const roof = freeRoof(own, taken);
     if (roof) {
       home.paint.roof = roof;
       say('roof');
@@ -179,8 +191,7 @@ export function liveOn(g: Growth, people: readonly Person[], tastes: ReadonlyMap
     const most = first ? 1 + Math.floor((g.clock.age - home.moved) / 5) : t.turnsAtOnce;
     for (let i = 0; i < most && home.next <= g.clock.age; i++) {
       turn(c);
-      // A house that stands alone has nobody next door who changes something in between.
-      const wait = home.turns < 4 || housed.length === 1 ? t.turnEarly : home.turns < 20 ? t.turn : t.turnLate;
+      const wait = home.turns < 4 ? t.turnEarly : housed.length === 1 ? t.turnAlone : home.turns < 20 ? t.turn : t.turnLate;
       home.next = Math.max(home.next + wait, first ? home.next : 0);
       if (first && i + 1 < most) home.next = g.clock.age;
     }

@@ -45,6 +45,8 @@ export interface Bond {
 export type QuestType = 'talk' | 'time' | 'finish' | 'win' | 'days' | 'friends' | 'pair' | 'make' | 'give' | 'wish' | 'plant' | 'new';
 export interface Quest {
   id: number;
+  /** The day of the island (clock.days) it was asked on. */
+  day: number;
   type: QuestType;
   /** With whom; missing: with anybody. */
   who?: string;
@@ -216,7 +218,7 @@ function questOf(v: unknown): Quest | null {
   if ((type === 'finish' || type === 'win' || type === 'new') && !kind) return null;
   if (type === 'wish' && (!PARTS.has(str(q.part)) || !str(q.who))) return null;
   return {
-    id: int(q.id), type, need: num(q.need), have: num(q.have), marks: arr(q.marks, 12).map((x) => str(x)).filter(Boolean), coins: int(q.coins, 0, 1000),
+    id: int(q.id), day: int(q.day), type, need: num(q.need), have: num(q.have), marks: arr(q.marks, 12).map((x) => str(x)).filter(Boolean), coins: int(q.coins, 0, 1000),
     ...(str(q.who) ? { who: str(q.who) } : {}), ...(kind ? { kind } : {}), ...(PARTS.has(str(q.part)) ? { part: str(q.part) } : {}), ...(find ? { find } : {}),
     gives: { ...(isOwnable(str(g.trophy)) ? { trophy: str(g.trophy) } : {}), ...(got ? { find: got, finds: int(g.finds, 1, 20) } : {}) },
   };
@@ -237,7 +239,7 @@ function clockOf(v: unknown, now: number, tz: number): Clock {
   if (num(c.anchor, 0, 1e14) < DAY || num(c.last, 0, 1e14) < DAY) return { ...fresh, base: age, age, days, daysBase: days };
   return {
     anchor: num(c.anchor, 0, 1e14), base: int(c.base), age, last: num(c.last, 0, 1e14), days, daysBase: int(c.daysBase, days),
-    date: /^\d{4}-\d\d-\d\d$/.test(str(c.date)) ? str(c.date) : dateOf(num(c.last, 0, 1e14), tz), lead: int(c.lead), owed: int(c.owed),
+    date: /^\d{4}-\d\d-\d\d$/.test(str(c.date)) ? str(c.date) : dateOf(num(c.last, 0, 1e14), tz), owed: int(c.owed), born: num(c.born, 0, 1e14) || num(c.anchor, 0, 1e14), hours: num(c.hours),
     low: num(low.from) || num(low.from, 0, 1e14) ? { from: num(low.from, 0, 1e14), last: num(low.last, 0, 1e14), date: str(low.date, 10), dates: int(low.dates, 1) } : null,
   };
 }

@@ -4,6 +4,7 @@
  *   npx tsx scripts/island-sim.ts                 before and after tuning
  *   npx tsx scripts/island-sim.ts --now           only the numbers that ship
  *   npx tsx scripts/island-sim.ts --now --days 365
+ *   npx tsx scripts/island-sim.ts --parts         without everything that goes beyond the house parts
  *   npx tsx scripts/island-sim.ts --tell talks    one player's days in words
  *
  * It says something about pace: how often there is something new, whether coins pile up, whether houses come out alike. It cannot say
@@ -23,7 +24,9 @@ const PER = Number(arg('per') ?? 28);
 const MARKS = [1, 7, 30, 60, 90, 180, 365].filter((d) => d <= DAYS);
 
 /** The numbers as they were first written down, before this script had run once. */
-const BEFORE: Tuning = { ...TUNING, landFirst: 90, landStep: 1.12, landMost: 450, makeCoins: 25 };
+const BEFORE: Tuning = { ...TUNING, landFirst: 90, landStep: 1.12, landMost: 450, makeCoins: 25, turnAlone: 3 };
+/** Only the house parts, each learned once: no making of finds, nothing on the ground, no more land, presents that end. */
+const PARTS_ONLY: Tuning = { ...TUNING, remakes: false, yard: 0, makeFinds: 1e9, landFirst: 1e9, landMost: 1e9, giftEvery: 1e9 };
 
 // ── people ──────────────────────────────────────────────────────────────
 
@@ -264,6 +267,9 @@ if (arg('tell') !== undefined) {
   const h = HABITS.find((x) => x.id === arg('tell')) ?? HABITS[0];
   console.log(live(player(h, Number(arg('n') ?? 0)), TUNING, true).told.join('\n'));
 } else {
-  if (arg('now') === undefined) run('before tuning', BEFORE);
-  run('after tuning', TUNING);
+  if (arg('parts') !== undefined) run('house parts only', PARTS_ONLY);
+  else {
+    if (arg('now') === undefined) run('before tuning', BEFORE);
+    run('after tuning', TUNING);
+  }
 }

@@ -9,7 +9,7 @@
  * `advance` lets time pass and counts what happened; `act` is something the player does. Both leave their input alone and give the same
  * result for the same input. They answer with codes and ids, never with sentences.
  */
-import { DAY, dateOf, HOUR, tick } from './clock';
+import { DAY, dateOf, tick } from './clock';
 import { judge, type Fact, type Person, type Sitting } from './facts';
 import { giveTo, homeTaste, liveOn, newHome } from './homes';
 import {
@@ -210,7 +210,7 @@ export function advance(was: Growth, input: Input, t: Tuning = TUNING): { g: Gro
   } else {
     const before = g.clock;
     const fresh = facts.filter(({ f }) => (f.kind === 'chat' ? (g.lines[f.id] ?? 0) < (f.lines ?? 0) : !g.seen.includes(mark(f.id))) && judge(f).counts);
-    const step = tick(before, now, tz, fresh.map(({ at }) => dateOf(at, tz)));
+    const step = tick(before, now, tz, t.basketHours, fresh.map(({ at }) => dateOf(at, tz)));
     const plants = grown(g);
     const stages = new Map(Object.entries(g.ground).flatMap(([k, p]) => (isPlanted(p) ? [[k, stageOf(plantOf(p.plant)!, before.age - p.since)] as const] : [])));
     const paid = new Set([before.date, ...step.begun].slice(-t.catchUpDays));
@@ -226,9 +226,8 @@ export function advance(was: Growth, input: Input, t: Tuning = TUNING): { g: Gro
     }
     g.clock = step.clock;
 
-    const hours = Math.min(t.basketHours, step.passed / HOUR);
-    const days = Math.min(t.basketHours / 24, g.clock.age - before.age);
-    const got = hours * t.basketPerHour + days * Math.min(t.plantMost, plants) * t.plantCoins + g.rest;
+    const { hours } = step;
+    const got = hours * t.basketPerHour + (hours / 24) * Math.min(t.plantMost, plants) * t.plantCoins + g.rest;
     g.rest = got - Math.floor(got);
     earn(g, Math.floor(got));
     // Every third day the garden has a seed to spare.

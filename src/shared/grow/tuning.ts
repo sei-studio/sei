@@ -38,6 +38,8 @@ export interface Tuning {
   spots: number;
   /** Days a companion waits before the next change: the first ones, later, and much later. */
   turnEarly: number;
+  /** The only companion here: nobody next door changes something in between. */
+  turnAlone: number;
   turn: number;
   turnLate: number;
   /** Changes one companion makes at once after a long time away. */
@@ -79,6 +81,7 @@ export const TUNING: Tuning = {
   landMost: 240,
   spots: 10,
   turnEarly: 2,
+  turnAlone: 2,
   turn: 3,
   turnLate: 4,
   turnsAtOnce: 2,
