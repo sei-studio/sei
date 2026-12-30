@@ -23,7 +23,7 @@ const FACES = arg('faces', '');
 const FILM = arg('film', 'tour');
 /** { cast, faces, skins } of island-app.mjs */
 const CAST = arg('cast', '') ? JSON.parse(fs.readFileSync(arg('cast', ''), 'utf8')) : {};
-const FPS = 30;
+const FPS = Number(arg('fps', '30')); // 6 for a quick look at the story
 const LINE = 'Want to play something?';
 const ANSWER = 'Yes! I was just watching the clouds. Pick a game and I’m there.';
 const SHOWN = ANSWER.slice(0, -1); // a chat line loses its last full stop
@@ -284,9 +284,16 @@ async function town() {
   };
   const go = (input) => ({ name: 'town', input });
   const seated = (id) => page.evaluate((who) => document.querySelector('[data-island-paused]').islandScene.crowd.all.get(who)?.pose === 'sit', id);
-  await hold(0.7);
-  await say('come to the campfire with me', { say: 'Okay, I’m coming!', call: go({ do: 'go', what: 'campfire' }) }, SUI);
   await hold(0.5);
+  await say('come to the campfire with me', { say: 'Okay, I’m coming!', call: go({ do: 'go', what: 'campfire' }) }, SUI);
+  await hold(0.9);
+  await page.keyboard.press('Escape');
+  await hold(0.3);
+  // Closer, with the wheel, as anybody can.
+  const near = (await buildingSpots(page)).campfire;
+  await move([near[0] + 60, near[1] + 40], 0.4);
+  await page.mouse.wheel(0, -120);
+  await hold(0.3);
   // The player goes too: the grass at the fire.
   const fire = await page.evaluate(() => { const s = document.querySelector('[data-island-paused]').islandScene; const m = s.crowd.map; const out = []; for (let x = 0; x < 20; x += 0.25) for (let y = 0; y < 20; y += 0.25) if (m.nearest(x, y, undefined, 0.2, () => true) && s.placeAt({ x, y }) === 'campfire') out.push([x, y]); return out; });
   let spot = null;
@@ -298,8 +305,8 @@ async function town() {
   if (!spot) throw new Error('no open ground at the fire');
   await move(spot, 0.6);
   await click();
-  await until(async () => (await seated(SUI)) && (await seated('player')), 12);
-  await hold(1.2);
+  await until(async () => (await seated(SUI)) && (await seated('player')), 6);
+  await hold(1);
   await say('walk with me?', { say: 'Sure, lead the way.', call: go({ do: 'follow' }) }, SUI);
   await hold(0.6);
   await page.keyboard.press('Escape');
@@ -325,6 +332,11 @@ try {
   await page.waitForSelector('[data-island-paused] canvas', { timeout: 60_000 });
   for (let i = 0; i < 20 && (await page.locator('[data-island-panel]').count()); i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(500); }
   await townReady(page);
+  if (FILM === 'town') {
+    // The same start whatever the day is like: Sui on the bridge, Lyra at the jetty.
+    await page.evaluate(([a, b]) => Promise.all([window.sei.town.order({ characterId: a, do: 'go', place: 'bridge' }), window.sei.town.order({ characterId: b, do: 'go', place: 'jetty' })]), [SUI, LYRA]);
+    for (let i = 0; i < 120 && !(await page.evaluate((ids) => { const s = document.querySelector('[data-island-paused]').islandScene; return s.where(ids[0]).place === 'bridge' && s.where(ids[1]).place === 'jetty' && ids.every((id) => !s.where(id).moving); }, [SUI, LYRA])); i++) await page.waitForTimeout(500);
+  }
   await page.waitForTimeout(2500);
   await page.mouse.move(at.x, at.y);
   await page.evaluate(takeClock);
