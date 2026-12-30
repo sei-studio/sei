@@ -150,7 +150,7 @@ export const ERROR_COPY: Record<ErrorClass, string> = {
   SMAPI_GAME_RUNNING: "Stardew Valley is running, so SMAPI can't be installed. Close the game, then try the setup again.",
   // T873: {min} is filled by errorCopyText and installErrorCopy.
   STARDEW_DISK_FULL: "The drive is full, so the Stardew Valley setup couldn't finish. Free up some space, then try the setup again.",
-  SMAPI_UPDATE_BLOCKED: "Sei can't replace some of SMAPI's files, so your SMAPI was left as it is. Install the newest SMAPI from smapi.io, then run the setup again.",
+  SMAPI_UPDATE_BLOCKED: "Sei can't replace some of SMAPI's files, so your SMAPI was left as it is. Allow changes to your Stardew Valley folder, then run the setup again.",
   STARDEW_GAME_TOO_OLD: 'This Stardew Valley is too old for Sei. Update the game to {min} or newer, then check again.',
   SMAPI_ANTIVIRUS_SUSPECTED: "SMAPI was installed, but your antivirus most likely removed it. Allow StardewModdingAPI.exe in your antivirus, then run the setup again. In Windows Security: Virus & threat protection, Protection history, pick the item, then Allow on device.",
 };
