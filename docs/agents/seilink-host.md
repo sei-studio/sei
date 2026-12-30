@@ -592,7 +592,8 @@ sheet (`confirmed` = moved in anyway).
   (`onSeilinkCharacterRemoved`, reason `character_removed`) clear it; quit,
   failure and an account switch keep it. Anything that deletes a character file
   must call `onSeilinkCharacterRemoved` (261230, T868: the sign-in ownership
-  sweep, `cloud/reconcileLocalOwnership.ts`, did not). `seilink_move_out_reason`
+  sweep, `cloud/reconcileLocalOwnership.ts`, did not), with the profile she was
+  removed from when it ran across an await. `seilink_move_out_reason`
   keeps why it was last cleared, for the login launch's event.
 - Move-in (M4): the companion page's gear menu has "Move onto desktop" /
   "Move off desktop" and "Edit room" while WorldLink is available, and the chat
@@ -687,8 +688,9 @@ places. IPC `seilink:login-item-get|set` answers `OpenAtLoginState
   idle, no room up (signed out, nobody moved in, unsupported, start failed) =
   quiet quit, with the reason in `seilink_login_launch`; her room ending while
   still hidden quits too (judged after an account switch, not in the middle of
-  one). A restore that threw is run once more first. All of it is bounded
-  (`SETTLE_TIMEOUT_MS`), so a hung start never leaves a hidden Sei running.
+  one). A restore that threw is run once more first, unless Sei is quitting. All
+  of it is bounded (`SETTLE_TIMEOUT_MS`, awake time: sleep does not use it up),
+  so a hung start never leaves a hidden Sei running.
 - Windows residency: closing the last window keeps Sei running while her room
   is up and the setting is on (or it is a login launch); it quits when the
   room ends with no window. macOS is unchanged (always resident).

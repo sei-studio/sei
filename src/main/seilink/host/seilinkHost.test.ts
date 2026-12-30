@@ -16,6 +16,10 @@ const LYRA = '1c8f6b73-4d2e-4e8f-8b66-3e5d9f2a7c21';
 
 const state = vi.hoisted(() => ({
   config: {} as Record<string, unknown>,
+  /** T868: the active profile, and the profile each config write named. */
+  scope: 'a',
+  wroteTo: [] as Array<string | undefined>,
+  onHostQuit: null as null | (() => void),
   /** T868: the next config read throws this. */
   configError: null as Error | null,
   characters: new Set<string>(),
@@ -72,6 +76,7 @@ vi.mock('node:child_process', async (orig) => {
             const m = JSON.parse(line) as { type: string; seq?: number };
             state.received.push(m);
             if (m.type === 'quit') {
+              state.onHostQuit?.();
               sock.end();
               setImmediate(exit);
             } else if (m.type === 'ping') sock.write(JSON.stringify({ type: 'pong', seq: m.seq }) + '\n');
@@ -96,7 +101,7 @@ vi.mock('../packs', () => ({ loadPack: async () => null }));
 vi.mock('../../characterStore', () => ({
   getCharacter: async (id: string) => (state.characters.has(id) ? { id, name: 'Her', portrait_image: null } : null),
 }));
-vi.mock('../../paths', () => ({ paths: { portraitPath: (u: string) => path.join(tmp, `${u}.png`) } }));
+vi.mock('../../paths', () => ({ getActiveScope: () => state.scope, paths: { portraitPath: (u: string) => path.join(tmp, `${u}.png`) } }));
 vi.mock('../../facepack/facepackDev', () => ({ facesEnabled: () => false }));
 vi.mock('../../facepack/facepackStore', () => ({
   packFilePath: () => null,
@@ -115,7 +120,8 @@ vi.mock('../../configStore', () => ({
     if (err) throw err;
     return { ...state.config };
   },
-  updateConfig: async (fn: (c: Record<string, unknown>) => Record<string, unknown>) => {
+  updateConfig: async (fn: (c: Record<string, unknown>) => Record<string, unknown>, opts?: { scope?: string }) => {
+    state.wroteTo.push(opts?.scope);
     // A config write takes a moment (the window a double click raced through).
     await new Promise((r) => setTimeout(r, 5));
     state.config = fn({ ...state.config });
@@ -154,6 +160,8 @@ async function settle(ms = 100): Promise<void> {
 describe('seilink host start / stop / restore', () => {
   beforeEach(() => {
     state.config = {};
+    state.scope = 'a';
+    state.onHostQuit = null;
     state.characters = new Set([SUI, LYRA]);
     state.hosts = [];
     state.script = [];
@@ -264,6 +272,22 @@ describe('seilink host start / stop / restore', () => {
     host.stopSeilinkHostForQuit();
     expect(state.config.seilink_moved_in).toMatchObject({ character_id: SUI });
     expect(state.config.seilink_move_out_reason).toBeUndefined();
+  });
+
+  it('T868: a removal queued before an account switch leaves the next profile and its room alone', async () => {
+    await host.startSeilinkHost(SUI);
+    state.wroteTo = [];
+    const removed = host.onSeilinkCharacterRemoved(SUI);
+    state.scope = 'b'; // b has the same companion on the desktop
+    await removed;
+    expect(host.seilinkRoomUp()).toBe(true);
+    expect(state.wroteTo).toEqual(['a']);
+    // And a stop whose host takes a moment to leave writes where it began.
+    state.wroteTo = [];
+    state.onHostQuit = () => (state.scope = 'c');
+    await host.stopSeilinkHost('user_stop');
+    expect(state.scope).toBe('c');
+    expect(state.wroteTo).toEqual(['b']);
   });
 
   it('261105: seilink_shown at the first verified frame, and the end event carries health and counts', async () => {

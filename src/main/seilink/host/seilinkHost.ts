@@ -52,7 +52,7 @@ import { seilinkEnabled, setSeilinkResident } from '../gate';
 import { BusyTracker, onSeilinkAvatarChanged, onSeilinkChatTurn } from './hostSignals';
 import { answerHostAvatarCall, hostPortrait, type HostAvatarStores } from './hostAvatarCalls';
 import { getCharacter } from '../../characterStore';
-import { paths } from '../../paths';
+import { getActiveScope, paths } from '../../paths';
 import { anima, onAnimaChange } from '../../anima/animaRuntime';
 import { Arrival } from './arrival';
 import { lookPending, sanitizeArrivedReport, settledLook, type EntranceTrigger } from '../../../shared/seilinkEntrance';
@@ -410,13 +410,15 @@ export function stopSeilinkHost(reason: SeilinkEndReason = 'user_stop', via: 'ap
 }
 
 async function stopNow(reason: SeilinkEndReason, via: 'app' | 'dock'): Promise<SeilinkHostStatus> {
+  // The write below stays in the profile this stop is for, whatever is active once her host is gone.
+  const scope = getActiveScope();
   if (reason === 'user_stop') {
     const id = session?.characterId ?? (await loadConfig().catch(() => null))?.seilink_moved_in?.character_id ?? null;
     if (id) capture('seilink_moved_out', { character_id: id, via });
   }
   if (session) await endSession(reason);
   if (reason === 'user_stop' || reason === 'disabled' || reason === 'character_removed' || reason === 'link_failed') {
-    await updateConfig((c) => (c.seilink_moved_in ? movedOut(c, reason === 'disabled' ? undefined : reason) : c)).catch((err) =>
+    await updateConfig((c) => (c.seilink_moved_in ? movedOut(c, reason === 'disabled' ? undefined : reason) : c), { scope }).catch((err) =>
       log(`clear moved-in failed: ${(err as Error).message}`),
     );
   }
@@ -504,16 +506,18 @@ function pushAvailability(): void {
 /**
  * M4: a companion was deleted or removed from the library. If she is the one
  * who moved in, she moves out and the move-in is cleared (also when the host
- * is not running, e.g. it failed or SeiLink is off right now).
+ * is not running, e.g. it failed or SeiLink is off right now). `scope` = the
+ * profile she was removed from: an account switch in between leaves the next
+ * profile's room and move-in alone (261231, T868).
  */
-export function onSeilinkCharacterRemoved(characterId: string): Promise<void> {
+export function onSeilinkCharacterRemoved(characterId: string, scope: string = getActiveScope()): Promise<void> {
   return serial(async () => {
     try {
-      if (session?.characterId === characterId) {
+      if (session?.characterId === characterId && getActiveScope() === scope) {
         await stopNow('character_removed', 'app');
         return;
       }
-      await updateConfig((c) => (c.seilink_moved_in?.character_id === characterId ? movedOut(c, 'character_removed') : c));
+      await updateConfig((c) => (c.seilink_moved_in?.character_id === characterId ? movedOut(c, 'character_removed') : c), { scope });
     } catch (err) {
       log(`character removed cleanup failed: ${(err as Error).message}`);
     }

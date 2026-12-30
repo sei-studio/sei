@@ -156,24 +156,14 @@ export function beginScopeSwitch(): () => void {
 }
 
 /**
- * Resolves true once no scope switch is queued or running (at once when none
- * is), false after `timeoutMs` (261230, T868: a login launch is judged on the
- * profile it ends up in). Never call it from work the switch's teardown waits
- * for.
+ * Resolves once no scope switch is queued or running, at once when none is
+ * (261230, T868: a login launch is judged on the profile it ends up in). Not
+ * bounded: the caller races it with its own limit. Never call it from work the
+ * switch's teardown waits for.
  */
-export function whenScopeSettled(timeoutMs: number): Promise<boolean> {
-  if (switchPending === 0) return Promise.resolve(true);
-  return new Promise<boolean>((resolve) => {
-    const done = (): void => {
-      clearTimeout(timer);
-      resolve(true);
-    };
-    const timer = setTimeout(() => {
-      settleWaiters.delete(done);
-      resolve(false);
-    }, timeoutMs);
-    settleWaiters.add(done);
-  });
+export function whenScopeSettled(): Promise<void> {
+  if (switchPending === 0) return Promise.resolve();
+  return new Promise<void>((resolve) => settleWaiters.add(resolve));
 }
 
 /**

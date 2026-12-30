@@ -49,7 +49,7 @@ export async function reconcileLocalOwnershipOnSignIn(
   const { listCharacters, saveCharacterRaw } = await import('../characterStore');
   const { downloadCharacter } = await import('./cloudCharacterClient');
   const { dropOpsForUuid } = await import('./syncQueue');
-  const { loadConfig, updateConfig } = await import('../configStore');
+  const { readWorldLibraryStrict, updateConfig } = await import('../configStore');
 
   let chars;
   try {
@@ -65,14 +65,22 @@ export async function reconcileLocalOwnershipOnSignIn(
   // foreign-owned by design. Skip them in the cloud.owner !== currentUserId
   // delete branch below, otherwise reconcile undoes every "+ Add to Mine"
   // click as soon as the user signs in (or re-signs in).
-  let addedWorldIds = new Set<string>();
-  try {
-    const cfg = await loadConfig();
-    addedWorldIds = new Set(cfg.added_world_ids ?? []);
-  } catch {
-    /* empty set — worst case we wrongly delete an added world char, but
-       the user can re-add it; better than crashing reconcile. */
+  //
+  // 261231 (T868): a list that cannot be read, or comes from a recovered
+  // config, ends the sweep: with an empty one every World companion looked
+  // like a leak and was deleted. The next sign-in or start sweeps again.
+  const library = await readWorldLibraryStrict({ scope }).catch(() => null);
+  if (!library) {
+    console.warn('[sei] reconcile: the library list is not readable, nothing swept');
+    return;
   }
+  const addedWorldIds = library.added;
+  // Right before a delete as "not added": the player can have added her while
+  // the sweep waited on the cloud. Not sure = kept.
+  const stillNotAdded = async (id: string): Promise<boolean> => {
+    const now = await readWorldLibraryStrict({ scope }).catch(() => null);
+    return now?.surelyNotAdded(id) ?? false;
+  };
 
   // Item 10: track added_world_ids removals so we persist them once after the
   // sweep. Only the removals are applied to the list on disk: an add that
@@ -82,11 +90,9 @@ export async function reconcileLocalOwnershipOnSignIn(
   // 261230 (T868): the same goodbye as every other removal (characterStore
   // deleteCharacter, chars:remove-from-library): if she is the companion on the
   // desktop, she moves out now. Without it her room stayed up with her file
-  // gone, and the next start found nobody and showed nothing. Skipped once the
-  // account moved: the move-in it clears is the active profile's.
+  // gone, and the next start found nobody and showed nothing.
   const leaveDesktopRoom = async (id: string): Promise<void> => {
-    if (scopeMoved()) return;
-    await import('../seilink/host/seilinkHost').then((m) => m.onSeilinkCharacterRemoved(id)).catch(() => {});
+    await import('../seilink/host/seilinkHost').then((m) => m.onSeilinkCharacterRemoved(id, scope)).catch(() => {});
   };
 
   for (const c of chars) {
@@ -139,6 +145,8 @@ export async function reconcileLocalOwnershipOnSignIn(
           continue;
         }
         // Cloud says someone else owns this — delete the local leak.
+        if (!(await stillNotAdded(c.id))) continue;
+        if (scopeMoved()) break;
         await deleteLocalChar(c.id);
         await dropOpsForUuid(c.id).catch(() => {});
         await leaveDesktopRoom(c.id);
@@ -155,6 +163,8 @@ export async function reconcileLocalOwnershipOnSignIn(
         continue;
       }
       // Stamped foreign owner + no cloud row → orphaned leak. Drop locally.
+      if (!(await stillNotAdded(c.id))) continue;
+      if (scopeMoved()) break;
       await deleteLocalChar(c.id);
       await dropOpsForUuid(c.id).catch(() => {});
       await leaveDesktopRoom(c.id);

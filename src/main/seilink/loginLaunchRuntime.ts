@@ -164,33 +164,35 @@ export function _setRetryDelayForTests(ms: number): void {
   retryDelayMs = ms;
 }
 
-/** `p`, or false once `ms` passes. */
-async function within(p: Promise<unknown>, ms: number): Promise<boolean> {
+/**
+ * Resolves false after `ms` of awake time. Counted in steps of at most a
+ * second, so a computer that sleeps meanwhile spends one step, not the limit.
+ */
+function awakeLimit(ms: number): { passed: Promise<false>; stop(): void } {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      p.then(
-        () => true,
-        () => true,
-      ),
-      new Promise<boolean>((r) => {
-        timer = setTimeout(() => r(false), Math.max(0, ms));
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
+  let left = ms;
+  const passed = new Promise<false>((resolve) => {
+    const step = (): void => {
+      if (left <= 0) return resolve(false);
+      const next = Math.min(1_000, left);
+      left -= next;
+      timer = setTimeout(step, next);
+    };
+    step();
+  });
+  return { passed, stop: () => clearTimeout(timer) };
 }
 
 /**
  * No account switch queued or running, and every room start / stop / restore
  * queued so far has run (a switch queues its restore before it ends). False
- * when that is still not so at `deadline`.
+ * when `passed` comes first.
  */
-async function roomSettled(deadline: number): Promise<boolean> {
+async function roomSettled(passed: Promise<false>): Promise<boolean> {
+  const yes = (): true => true;
   do {
-    if (!(await whenScopeSettled(Math.max(0, deadline - Date.now())))) return false;
-    if (!(await within(seilinkHostIdle(), deadline - Date.now()))) return false;
+    if (!(await Promise.race([passed, whenScopeSettled().then(yes)]))) return false;
+    if (!(await Promise.race([passed, seilinkHostIdle().then(yes, yes)]))) return false;
   } while (isScopeSwitchPending());
   return true;
 }
@@ -207,7 +209,9 @@ function onRoomStatus(s: SeilinkHostStatus): void {
   // next profile's. Judge once that is done, not in between.
   if (isScopeSwitchPending()) {
     judgingEnd = true;
-    void roomSettled(Date.now() + SETTLE_TIMEOUT_MS).finally(() => {
+    const limit = awakeLimit(SETTLE_TIMEOUT_MS);
+    void roomSettled(limit.passed).finally(() => {
+      limit.stop();
       judgingEnd = false;
       if (!roomUp()) onRoomGone();
     });
@@ -259,15 +263,23 @@ export async function settleLoginLaunch(): Promise<void> {
     seilinkHostEvents.on('status', onRoomStatus);
   }
   if (!launch.login) return;
-  const deadline = Date.now() + SETTLE_TIMEOUT_MS;
-  let inTime = await roomSettled(deadline);
+  // Quitting takes the room down too: nothing to judge then, and no retry.
+  let quitting = false;
+  app.once('before-quit', () => {
+    quitting = true;
+  });
+  const limit = awakeLimit(SETTLE_TIMEOUT_MS);
+  let inTime = await roomSettled(limit.passed);
   let retried = false;
-  if (inTime && !roomUp() && seilinkRestoreOutcome() === 'error') {
+  if (!quitting && inTime && !roomUp() && seilinkRestoreOutcome() === 'error') {
     retried = true;
     await new Promise<void>((r) => setTimeout(r, retryDelayMs));
-    void restoreSeilinkHost().catch(() => {});
-    inTime = await roomSettled(deadline);
+    if (!quitting) {
+      void restoreSeilinkHost().catch(() => {});
+      inTime = await roomSettled(limit.passed);
+    }
   }
+  limit.stop();
   const empty = roomUp()
     ? null
     : await emptyStartReason({
@@ -279,6 +291,7 @@ export async function settleLoginLaunch(): Promise<void> {
         signedOut: () => getActiveScope() === SCOPE_LOCAL,
         otherProfileHasRoom,
       });
+  if (quitting) return;
   // Her room can have come up while the reason was looked up.
   launch.startupSettled(roomUp() ? null : empty, retried);
 }

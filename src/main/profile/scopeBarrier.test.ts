@@ -184,16 +184,15 @@ describe('onScopeSwitchStart (261113)', () => {
 });
 
 describe('whenScopeSettled (T868)', () => {
-  it('waits for the last of overlapping switches, answers at once when none runs, and is bounded', async () => {
-    expect(await whenScopeSettled(1000)).toBe(true);
+  it('waits for the last of overlapping switches, and answers at once when none runs', async () => {
+    await whenScopeSettled();
     const a = beginScopeSwitch();
     const b = beginScopeSwitch();
-    let done: boolean | null = null;
-    const waiting = whenScopeSettled(10_000).then((v) => (done = v));
+    let done = false;
+    const waiting = whenScopeSettled().then(() => void (done = true));
     a();
     await new Promise((r) => setTimeout(r, 5));
-    expect(done).toBeNull();
-    expect(await whenScopeSettled(5)).toBe(false);
+    expect(done).toBe(false);
     b();
     await waiting;
     expect(done).toBe(true);

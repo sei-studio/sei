@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   restore: (async () => {}) as () => Promise<void>,
   restores: 0,
   quits: 0,
+  beforeQuit: [] as Array<() => void>,
   events: [] as Array<[string, Record<string, unknown>]>,
 }));
 
@@ -27,6 +28,7 @@ vi.mock('electron', () => ({
     getPath: () => '/tmp',
     getAppPath: () => '/tmp',
     quit: () => void h.quits++,
+    once: (_e: string, fn: () => void) => void h.beforeQuit.push(fn),
     getLoginItemSettings: () => ({ wasOpenedAtLogin: true }),
     setLoginItemSettings: () => {},
   },
@@ -90,6 +92,7 @@ beforeEach(async () => {
   h.restore = async () => {};
   h.restores = 0;
   h.quits = 0;
+  h.beforeQuit = [];
   h.events = [];
   Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
   process.argv = ['Sei.exe', '--seilink-login'];
@@ -153,6 +156,34 @@ describe('settleLoginLaunch', () => {
     expect(h.restores).toBe(1);
     expect(h.quits).toBe(1);
     expect(launchEvent()).toEqual({ outcome: 'nothing_to_show', opened: false, reason: 'restore_error', retried: true });
+  });
+
+  it('no retry, and no verdict, once Sei is quitting', async () => {
+    h.outcome = 'error';
+    const settled = rt.settleLoginLaunch();
+    await tick(0);
+    for (const fn of h.beforeQuit) fn();
+    await settled;
+    await tick();
+    expect(h.restores).toBe(0);
+    expect(h.quits).toBe(0);
+    expect(launchEvent()).toBeUndefined();
+  });
+
+  it('time asleep does not use up the wait', async () => {
+    vi.useFakeTimers();
+    const release = barrier.beginScopeSwitch();
+    const settled = rt.settleLoginLaunch();
+    await vi.advanceTimersByTimeAsync(5_000);
+    vi.setSystemTime(Date.now() + 8 * 3600_000); // the clock jumps, timers do not
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(h.quits).toBe(0);
+    h.restore = async () => void (h.status = up);
+    void host.restoreSeilinkHost();
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    await settled;
+    expect(h.quits).toBe(0);
   });
 
   it('a switch that never ends does not keep a hidden Sei running', async () => {
