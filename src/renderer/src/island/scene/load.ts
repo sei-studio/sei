@@ -75,6 +75,9 @@ export function landFile(file: Uint8Array): Land {
   return { px, w: h.w, h: h.h, geo: g, hang: m ? points({ P, N, C, V }) : null, fade: h.fade ?? [] };
 }
 
+/** A land that came later, read again each time: whoever gets it may move it. */
+export const loadLand = async (name: string, signal?: AbortSignal): Promise<Land> => landFile(await bytes(name, signal));
+
 function drawn(d: Pixels): { tex: DataTexture; d: Pixels } {
   const tex = new DataTexture(new Uint8Array(d.data.buffer), d.width, d.height, RGBAFormat, UnsignedByteType, undefined, undefined, undefined, NearestFilter, NearestFilter);
   tex.needsUpdate = true;

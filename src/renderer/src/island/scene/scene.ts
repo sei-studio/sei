@@ -1,11 +1,14 @@
 /** The living island: clocks, turning, gestures and clicks round the drawing in engine.ts and the people in crowd.ts. */
-import { clamp, type Vec3 } from './math';
+import type { BufferGeometry } from 'three';
+import { clamp, R, type Vec3 } from './math';
 import { camera, ease, facingRow, panFor, STEP, toViewer, yawFor } from './camera';
 import { Crowd, frameOf, type WalkResult } from './crowd';
 import { Engine, type Actor } from './engine';
 import { hitAt } from './hit';
 import { BUILDING_IDS, ITEMS, MODELS, type Item } from './layout';
-import { load, loadFigure, loadSky, type Figure } from './load';
+import { load, loadFigure, loadLand, loadSky, points, type Figure, type Land } from './load';
+import { Maker } from './grow/maker';
+import { planOf, type GrowView } from './grow/plan';
 import { FIGURES } from './assets';
 import { WalkMap } from './walkmap';
 import type { BuildingId, BuildingRect, Gesture as PersonGesture, Hit, IslandScene, Person, PlaceId, Whereabouts } from './index';
@@ -85,6 +88,7 @@ function release(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext): void {
   ext.loseContext();
 }
 
+interface Shape { geo: BufferGeometry; lo: Vec3; lamps: Vec3[]; /** over its own ground */ top: number }
 interface Turn { from: number; to: number; panA: [number, number]; panB: [number, number]; start: number; span: number; kick: number }
 type Gesture =
   | { mode: 'tap'; x: number; y: number; lastX: number; lastY: number; onLand: boolean }
@@ -128,6 +132,12 @@ class Living implements IslandScene {
   private readonly fingers = new Map<number, [number, number]>();
   private act: Gesture | null = null;
   private roll = 0;
+  private readonly maker = new Maker();
+  /** What was made and is drawn now, by what it is. */
+  private made = new Map<string, Shape>();
+  private grown = 'null';
+  private growing = 0;
+  private readonly tops = new Map<BuildingId, number>();
   private mouse: [number, number] | null = null;
 
   constructor(private readonly canvas: HTMLCanvasElement, private readonly gl: WebGL2RenderingContext, private readonly e: Engine, private readonly items: Item[], private readonly reduced: boolean, private readonly free: () => void) {
@@ -192,6 +202,52 @@ class Living implements IslandScene {
     this.e.selected = this.focused && isBuilding(this.focused.on) ? (this.items.find((i) => i.building === this.focused!.on)?.id ?? 0) : 0;
     this.glide = { from: this.e.pan, to: this.focused ? null : this.e.k > this.e.fit ? this.e.pan : [0, 0], start: this.clock };
     this.wake();
+  }
+
+  async setGrowth(g: GrowView | null): Promise<void> {
+    const key = JSON.stringify(g);
+    if (this.gone || key === this.grown) return;
+    this.grown = key;
+    const run = ++this.growing, plan = planOf(g ?? { houses: {}, ground: {}, lands: 0, stage: 0 }), next = new Map<string, Shape>(), late = (): boolean => this.gone || run !== this.growing, e = this.e;
+    /** Null when it cannot be made: then the house stays as it is and the thing is missing, the town goes on. */
+    const shape = async (k: string, make: () => ReturnType<Maker['house']>): Promise<Shape | null> => {
+      const old = next.get(k) ?? this.made.get(k);
+      if (old) { next.set(k, old); return old; }
+      try {
+        const { cloud, lamps } = await make();
+        if (late()) return null;
+        const s = { geo: points(cloud), lo: cloud.lo, lamps, top: cloud.n ? cloud.P.reduce((m, v, i) => (i % 4 === 2 && v > m ? v : m), 0) / R + cloud.lo[2] : 0 };
+        next.set(k, s);
+        this.made.set(k, s);
+        return s;
+      } catch (err) { if (!late()) console.warn('[sei] the island could not make something', k.slice(0, 80), err); return null; }
+    };
+    const lamps: Vec3[] = [], show = (): void => { e.dirty = true; this.stale = true; this.wake(); };
+    for (const i of this.items) if (i.building && !plan.houses.some((h) => h.item === i.id)) { e.setHouse(i.id, null); this.tops.delete(i.building); }
+    for (const h of plan.houses) {
+      const s = await shape(`${h.model} ${JSON.stringify(h.view)}`, () => this.maker.house(h.model, h.view)), at = this.items.find((i) => i.id === h.item)?.at;
+      if (late()) return;
+      if (!s || !at) continue;
+      e.setHouse(h.item, s);
+      this.tops.set(h.building, at[2] + s.top);
+      lamps.push(...s.lamps.map((l): Vec3 => [l[0] + at[0], l[1] + at[1], l[2] + at[2]]));
+      show();
+    }
+    const lands = await Promise.all(plan.lands.map((l) => loadLand(`lands/${l.file}.bin`, this.off.signal).then((land): { land: Land; at: Vec3 } => ({ land, at: l.at }), () => null)));
+    if (late()) { for (const l of lands) l?.land.geo.dispose(); return; }
+    const things: Parameters<Engine['setThings']>[0][number][] = plan.decor.map((d) => ({ shape: d.model, at: d.at, turn: d.turn }));
+    for (const t of plan.things) {
+      const s = await shape(JSON.stringify(t.part), () => this.maker.thing(t.part));
+      if (late()) return;
+      if (!s) continue;
+      things.push({ shape: s, at: t.at });
+      lamps.push(...s.lamps.map((l): Vec3 => [l[0] + t.at[0], l[1] + t.at[1], l[2] + t.at[2]]));
+    }
+    e.setLands(lands.filter((l) => l !== null));
+    e.setThings(things);
+    e.setLamps(lamps);
+    for (const [k, s] of this.made) if (!next.has(k)) { s.geo.dispose(); this.made.delete(k); }
+    show();
   }
 
   setTime(t: 'day' | 'night'): void {
@@ -266,6 +322,8 @@ class Living implements IslandScene {
     this.watchers.clear();
     this.resters.clear();
     this.crowd.clear();
+    this.maker.stop();
+    for (const s of this.made.values()) s.geo.dispose();
     for (const f of this.figures.values()) f?.tex.dispose();
     this.figures.clear();
     this.canvas.style.cursor = '';
@@ -445,7 +503,7 @@ class Living implements IslandScene {
   private spotOf(t: string, spot: 'middle' | 'over' | 'foot' = 'middle'): Vec3 | null {
     if (isBuilding(t)) {
       const i = this.items.find((q) => q.building === t);
-      return i ? [i.mid[0], i.mid[1], spot === 'over' ? i.top : spot === 'foot' ? i.at[2] : (i.at[2] + i.top) / 2] : null;
+      return i ? [i.mid[0], i.mid[1], spot === 'over' ? Math.max(i.top, this.tops.get(t) ?? 0) : spot === 'foot' ? i.at[2] : (i.at[2] + i.top) / 2] : null;
     }
     const w = this.crowd.all.get(t);
     return w ? [w.x, w.y, w.z + (spot === 'over' ? TALL : spot === 'foot' ? 0 : TALL / 2)] : null;

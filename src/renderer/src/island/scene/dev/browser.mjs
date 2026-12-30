@@ -4,6 +4,7 @@
  *   compare   same pixels as the approved page? needs its folder: ISLAND_SOURCE=/path/to/page
  *   walk      a walk behind a building as single pictures
  *   clicks    a real mouse on every building, from every side
+ *   grow      what grew (T845): node browser.mjs grow <out folder> <view.json,...> [sides, 0,2] [n for night too]
  *   life      focus, pause, lost graphics, open and close 20 times
  *   cost      times and memory
  */
@@ -80,6 +81,18 @@ const modes = {
     };
     for (const v of args[0] ? args[0].split(',').filter(Boolean).map(Number) : [0, 1, 2, 3, 4, 5, 6, 7]) await shot(v, false);
     for (const v of args[1] ? args[1].split(',').filter(Boolean).map(Number) : [0, 1]) await shot(v, true);
+  },
+
+  async grow() {
+    const p = await open('?bare&still');
+    for (const f of args[0].split(',')) {
+      const g = JSON.parse(fs.readFileSync(f, 'utf8')), t = await p.evaluate(async (g) => { const a = performance.now(); await window.__island.scene.setGrowth(g); return Math.round(performance.now() - a); }, g);
+      console.log(path.basename(f), t, 'ms');
+      for (const night of args[2] ? [0, 1] : [0]) for (const v of (args[1] ?? '0,2').split(',').map(Number)) {
+        await p.evaluate(async ([v, n]) => { const { scene, stats, pose } = window.__island; scene.setPaused(false); scene.setTime(n ? 'night' : 'day'); while (stats.engine.night !== n) await new Promise((r) => setTimeout(r, 100)); scene.setPaused(true); pose(v * 45, 3.2, 1); }, [v, night]);
+        await png(p, `${path.basename(f, '.json')}-${night ? 'night-' : ''}${v}`);
+      }
+    }
   },
 
   async compare() {
