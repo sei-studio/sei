@@ -1,0 +1,253 @@
+import { describe, expect, it } from 'vitest';
+import { AXIS, project, camera, STEP } from '../camera';
+import { Crowd, SPEED } from '../crowd';
+import { DOORS, ITEMS, LAND, MODELS, PIVOT, STROLL } from '../layout';
+import type { Vec3 } from '../math';
+import { WalkMap } from '../walkmap';
+import { dice, MOVE_S, panOf, room, Round, sizes, uvOf, VIEWS, Way, type Frame, type Move, type Pose, type Somebody, type World } from './timeline';
+
+// ---- an island without a screen
+
+const TOWN: Vec3[] = [
+  ...LAND.flatMap((b) => b.x.flatMap((x) => b.y.map((y): Vec3 => [x, y, b.z]))),
+  ...ITEMS.flatMap((i) => { const m = MODELS[i.model].box; return [0, 1].flatMap((x) => [0, 1].map((y): Vec3 => [i.at[0] + m[x][0], i.at[1] + m[y][1], i.at[2] + m[1][2]])); }),
+];
+/** Land that grew, far out on two sides. */
+const FAR: Vec3[] = [[-14, 4, 1], [-9, 9, 1], [24, 16, 2.3], [19, 11, 0]];
+const edges = (pts: Vec3[], yaw: number): [number, number, number, number] => {
+  const q = pts.map((p) => project(p, camera(yaw), [PIVOT[0], PIVOT[1], 0, 0])), u = q.map((p) => p[0]), v = q.map((p) => p[1]);
+  return [Math.min(...u), Math.max(...u), Math.min(...v), Math.max(...v)];
+};
+/** The same framing as in engine.ts. */
+function frameOf(w: number, h: number, dpr: number, far = false): Frame {
+  const f = Array.from({ length: 8 }, (_, n) => edges(TOWN, n * STEP)), iw = 2 * Math.max(...f.map((e) => Math.max(e[1], -e[0]))), ih = 2 * Math.max(...f.map((e) => Math.max(e[3] - AXIS, AXIS - e[2])));
+  const fit = Math.max(1, Math.floor(Math.min((w * 1.02) / iw, h / (ih * 1.02)))), made = new Map<number, [number, number, number, number]>();
+  return { w, h, fit, most: Math.max(fit + 2, Math.ceil(2.7 * dpr)), reach: (y) => { if (!made.has(y)) made.set(y, edges(far ? [...TOWN, ...FAR] : TOWN, y)); return made.get(y)!; } };
+}
+const SCREENS: [string, Frame][] = [['laptop', frameOf(1440, 900, 1)], ['fine screen', frameOf(2880, 1800, 2)], ['small window', frameOf(1000, 560, 1)], ['large', frameOf(2560, 1440, 1)], ['very wide', frameOf(3440, 1000, 1)], ['tall', frameOf(900, 1400, 1)], ['more land', frameOf(1440, 900, 1, true)]];
+
+/** Companions who go from door to door, rest, and do things; the player stands at home. */
+class Folk {
+  readonly people: (Somebody & { goal: readonly [number, number]; wait: number })[];
+  private readonly roll: () => number;
+  constructor(n: number, seed: number) {
+    this.roll = dice(seed);
+    this.people = Array.from({ length: n + 1 }, (_, i) => { const at = this.spot(); return { id: i ? `c${i}` : 'me', player: !i, at: [at[0], at[1], 1.9], way: 0, to: [0, 0], group: null, busy: false, goal: at, wait: this.roll() * 60 }; });
+  }
+  private spot(): readonly [number, number] { const all = [...Object.values(DOORS), ...STROLL]; return all[Math.floor(this.roll() * all.length)]; }
+  step(dt: number): void {
+    for (const p of this.people) {
+      if (p.player) continue;
+      const dx = p.goal[0] - p.at[0], dy = p.goal[1] - p.at[1], d = Math.hypot(dx, dy);
+      if (d > 0.01) {
+        const go = Math.min(d, SPEED * dt);
+        p.at = [p.at[0] + (dx / d) * go, p.at[1] + (dy / d) * go, 1.9];
+        p.way = (d - go) / SPEED; p.to = p.way ? [dx / d, dy / d] : [0, 0];
+      } else if ((p.wait -= dt) < 0) { p.wait = 20 + this.roll() * 120; p.goal = this.spot(); p.busy = this.roll() < 0.6; p.group = p.busy && this.roll() < 0.4 ? 'g' : null; }
+    }
+  }
+}
+const world = (frame: Frame, people: readonly Somebody[] = [], more: Partial<World> = {}): World => ({ people, frame, grown: [], seen: () => true, ...more });
+const START = { k: 1, yaw: 0, u: 0, v: 0 };
+
+const GROUND: Vec3[] = [
+  ...LAND.flatMap((b) => { const out: Vec3[] = []; for (let x = b.x[0]; x < b.x[1]; x += 0.6) for (let y = b.y[0]; y < b.y[1]; y += 0.6) out.push([x, y, b.z]); return out; }),
+  ...ITEMS.filter((i) => i.building).flatMap((i) => { const out: Vec3[] = []; for (let z = i.at[2]; z < i.top; z += 0.4) for (const d of [-0.5, 0, 0.5]) out.push([i.mid[0] + d, i.mid[1] - d, z]); return out; }),
+];
+/** How much of the screen shows land or a house: of 20 x 12 fields, those with any of it. */
+function ground(p: Pose, f: Frame): number {
+  const w = f.w / p.k, h = f.h / p.k, cam = camera(p.yaw), at = new Set<number>();
+  for (const g of GROUND) { const q = project(g, cam, [PIVOT[0], PIVOT[1], 0, 0]), x = Math.floor(((q[0] - p.u) / w + 0.5) * 20), y = Math.floor(((q[1] - AXIS - p.v) / h + 0.5) * 12); if (x >= 0 && x < 20 && y >= 0 && y < 12) at.add(y * 20 + x); }
+  return at.size / 240;
+}
+
+/** Runs some rounds and looks at every picture. */
+function watch(o: { frame: Frame; seed: number; folk: number; seconds?: number; dt?: number; rounds?: number; from?: typeof START; seen?: World['seen'] }): { moves: Move[]; times: number[]; poses: number; soft: number } {
+  const dt = o.dt ?? 1 / 15, folk = new Folk(o.folk, o.seed), r = new Round({ seed: o.seed, seconds: o.seconds, from: o.from ?? { ...START, k: o.frame.fit } }), w = world(o.frame, folk.people, { seen: o.seen ?? (() => true) });
+  const moves: Move[] = [], times: number[] = [];
+  let old: Pose | null = null, poses = 0, soft = 0, speed = 0;
+  /** A very wide window shows little ground to begin with. */
+  const least = VIEWS.map((yaw) => Math.min(0.2, ground({ k: o.frame.fit, yaw, u: 0, v: 0 } as Pose, o.frame) * 0.7));
+  while (poses < 200_000) {
+    folk.step(dt);
+    const p = r.step(dt, w);
+    if (r.rounds > (o.rounds ?? 1)) break;
+    if (p.move !== old?.move) { moves.push(p.move); times.push(0); }
+    times[times.length - 1] += dt;
+    // whole sizes, and never beyond the two front views
+    if (!sizes(o.frame).includes(p.k)) throw new Error(`size ${p.k}`);
+    if (p.yaw < VIEWS[0] || p.yaw > VIEWS[1]) throw new Error(`side ${p.yaw}`);
+    if (!p.turning && !(VIEWS as readonly number[]).includes(p.yaw)) throw new Error(`rests at ${p.yaw}`);
+    const { lo, hi } = room(o.frame, p.k, p.yaw), slack = p.turning ? 40 : 1;
+    if (p.u < lo[0] - slack || p.u > hi[0] + slack || p.v < lo[1] - slack || p.v > hi[1] + slack) throw new Error(`${p.move} at ${p.u} ${p.v}, allowed ${lo} to ${hi}`);
+    if (p.soft) soft++;
+    else if (old) {
+      if (p.k !== old.k) throw new Error('another size without fading');
+      // in screen widths a second; a walker is the fastest there is
+      const v = (Math.hypot(p.u - old.u, p.v - old.v) * p.k) / o.frame.w / dt, most = p.move === 'walk' ? (SPEED * 36 * 1.2 * p.k) / o.frame.w : 0.03, step = 1.5 * p.k / o.frame.w / dt;
+      if (v > most + step) throw new Error(`${p.move} jumps ${(v * o.frame.w * dt).toFixed(1)} px`);
+      if (Math.abs(p.yaw - old.yaw) > 5 * dt) throw new Error(`turns by ${p.yaw - old.yaw}`);
+      if (p.move !== 'walk' && Math.abs(v - speed) > 0.03 * dt * 15 + step) throw new Error(`${p.move} starts or stops at once`);
+      speed = v;
+    }
+    if (p.soft) speed = 0;
+    if (poses % 90 === 0 && ground(p, o.frame) < Math.min(...least)) throw new Error(`${p.move}: only ${ground(p, o.frame).toFixed(3)} is ground at ${p.u} ${p.v} size ${p.k} side ${p.yaw}`);
+    old = p;
+    poses++;
+  }
+  return { moves, times, poses, soft };
+}
+
+describe('a round', () => {
+  for (const folk of [1, 3, 8]) {
+    it(`200 seeded rounds with ${folk} companions stay on the island, in the two front views, without a jump`, () => {
+      const seen = new Map<Move, number>(), took: number[] = [];
+      for (let seed = 0; seed < 200; seed++) {
+        const [, frame] = SCREENS[seed % SCREENS.length], q = watch({ frame, seed, folk });
+        expect(q.moves[0]).toBe('wide');
+        expect(new Set(q.moves).size).toBe(q.moves.length); // each once
+        for (const m of ['wide', 'way', 'small', 'turn'] as const) expect(q.moves).toContain(m);
+        for (const m of q.moves) seen.set(m, (seen.get(m) ?? 0) + 1);
+        took.push(q.times.reduce((a, b) => a + b, 0));
+      }
+      expect(seen.get('walk') ?? 0).toBeGreaterThan(folk === 1 ? 8 : 40);
+      expect(seen.get('near') ?? 0).toBeGreaterThan(folk === 1 ? 40 : 120);
+      expect(Math.max(...took)).toBeLessThan(215);
+      expect(took.reduce((a, b) => a + b) / 200).toBeGreaterThan(110);
+    }, 120_000);
+  }
+  it('comes as close as the window has room for', () => {
+    const at = (n: string): number[] => sizes(SCREENS.find((q) => q[0] === n)![1]);
+    expect([at('laptop'), at('small window'), at('fine screen')]).toEqual([[1, 2, 3], [1, 2, 2], [2, 4, 6]]);
+  });
+  it('has another order each time', () => {
+    const f = SCREENS[0][1], orders = new Set(Array.from({ length: 30 }, (_, seed) => watch({ frame: f, seed, folk: 8 }).moves.join()));
+    expect(orders.size).toBeGreaterThan(8);
+  }, 60_000);
+  it('goes on for hours', () => { watch({ frame: SCREENS[0][1], seed: 5, folk: 3, rounds: 25 }); }, 60_000);
+  it('is all right with slow pictures and with short moves', () => {
+    for (let seed = 0; seed < 20; seed++) { watch({ frame: SCREENS[0][1], seed, folk: 3, dt: 0.1 }); watch({ frame: SCREENS[1][1], seed, folk: 3, seconds: 5, dt: 1 / 60 }); }
+  }, 60_000);
+  it('short moves are shorter, not faster', () => {
+    const top = (seconds: number, m: Move): number => {
+      const f = SCREENS[0][1], r = new Round({ seed: 3, seconds, from: START }), w = world(f);
+      let old: Pose | null = null, v = 0;
+      for (let i = 0; i < 6000; i++) { const p = r.step(1 / 30, w); if (r.rounds > 1) break; if (old && !p.soft && p.move === m && old.move === m) v = Math.max(v, Math.hypot(p.u - old.u, p.v - old.v)); old = p; }
+      return v;
+    };
+    for (const m of ['wide', 'way', 'small'] as const) expect(top(5, m)).toBeLessThanOrEqual(top(MOVE_S, m) * 1.02);
+  });
+  it('opens wide, also when somebody walks already', () => {
+    for (let seed = 0; seed < 40; seed++) {
+      const r = new Round({ seed, from: START }), w = world(SCREENS[0][1], [{ id: 'a', at: [7, 7, 1.9], player: false, way: 60, to: [1, 0], group: null, busy: false }]);
+      for (let t = 0; t < 8; t += 1 / 15) expect(r.step(1 / 15, w).move).toBe('wide');
+    }
+  });
+  it('is the same for the same seed', () => {
+    const run = (): string => { const r = new Round({ seed: 9, from: START }), w = world(SCREENS[0][1]), out: string[] = []; for (let i = 0; i < 3000; i++) { const p = r.step(1 / 15, w); if (i % 100 === 0) out.push(`${p.move} ${p.u.toFixed(3)} ${p.v.toFixed(3)}`); } return out.join(); };
+    expect(run()).toBe(run());
+  });
+});
+
+describe('what a move is about', () => {
+  const f = SCREENS[0][1];
+  const run = (people: Somebody[], seconds = 200, more: Partial<World> = {}, tick: (t: number) => void = () => {}): { r: Round; poses: Pose[] } => {
+    const r = new Round({ seed: 4, from: START }), poses: Pose[] = [];
+    for (let t = 0; t < seconds; t += 1 / 15) { tick(t); const p = r.step(1 / 15, world(f, people, more)); if (r.rounds > 1) break; poses.push(p); }
+    return { r, poses };
+  };
+  const one = (id: string, x: number, y: number, o: Partial<Somebody> = {}): Somebody => ({ id, at: [x, y, 1.9], player: false, way: 0, to: [0, 0], group: null, busy: false, ...o });
+  const moves = (p: Pose[]): Move[] => p.map((q) => q.move).filter((m, i, a) => m !== a[i - 1]);
+
+  it('leaves out what nobody does', () => {
+    expect(moves(run([]).poses).sort()).toEqual(['small', 'turn', 'way', 'wide']);
+    expect(moves(run([one('a', 7, 7)]).poses)).not.toContain('near'); // alone, and only stands there
+    expect(moves(run([one('a', 7, 7, { player: true }), one('b', 13, 7)]).poses)).not.toContain('near');
+  });
+  it('comes close where two are together, or to the only one when she is busy', () => {
+    const near = run([one('a', 7, 7), one('b', 7.8, 7.4), one('c', 15, 8)]).poses.filter((p) => p.move === 'near');
+    expect(near.length).toBeGreaterThan(200);
+    expect(near[0].k).toBe(f.most);
+    const [u, v] = [near[near.length >> 1].u, near[near.length >> 1].v], q = project([7.4, 7.2, 2.6], camera(near[0].yaw), [PIVOT[0], PIVOT[1], 0, 0]);
+    expect(Math.hypot(q[0] - u, q[1] - AXIS - v)).toBeLessThan(80);
+    expect(moves(run([one('a', 7, 7, { busy: true })]).poses)).toContain('near');
+  });
+  it('never looks for somebody who is behind a house', () => {
+    expect(moves(run([one('a', 7, 7), one('b', 7.8, 7.4)], 200, { seen: () => false }).poses).sort()).toEqual(['turn', 'way', 'wide']);
+  });
+  it('comes to rest when they leave, and somebody who sets out is followed soon', () => {
+    const a = one('a', 7, 7), b = one('b', 7.8, 7.4);
+    let far = 0;
+    const { poses } = run([a, b], 200, {}, (t) => {
+      if (t < 40) return;
+      far += SPEED / 15;
+      const s = Math.min(far, 40) % 16, on = far < 40;
+      Object.assign(a, { at: [Math.abs(8 - s) + 3, 7, 1.9], way: on ? (40 - far) / SPEED : 0, to: on ? [s < 8 ? -1 : 1, 0] : [0, 0] });
+    });
+    const at = poses.findIndex((p) => p.move === 'walk') / 15;
+    expect(at).toBeGreaterThan(40);
+    expect(at).toBeLessThan(47);
+  });
+  it('a walker does not tremble: the ground moves in the same steps as the figure', () => {
+    const a = one('a', 4, 7.2, { way: 40, to: [1, 0] }), r = new Round({ seed: 2, from: START }), on: number[] = [];
+    for (let i = 0; i < 900; i++) {
+      if (a.way > 0) Object.assign(a, { at: [a.at[0] + SPEED / 30 / 4, 7.2, 1.9], way: a.way - 1 / 30 });
+      const p = r.step(1 / 30, world(f, [a]));
+      if (p.move !== 'walk') continue;
+      const q = project(a.at, camera(p.yaw), [PIVOT[0], PIVOT[1], 0, 0]);
+      on.push((Math.round(q[0]) - p.u) * p.k);
+    }
+    expect(on.length).toBeGreaterThan(100);
+    // Once the camera is under way the figure drifts over the screen by less than a pixel from one picture to the next.
+    const d = on.slice(1).map((x, i) => Math.abs(x - on[i]));
+    expect(Math.max(...d.slice(20))).toBeLessThan(2.5);
+  });
+  it('things in front of houses are solid before the island turns, and turn both ways in turn', () => {
+    const { poses } = run([]), t = poses.filter((p) => p.move === 'turn');
+    const first = t.findIndex((p) => p.turning);
+    expect(t[first - 1].clear).toBeLessThan(0.15);
+    expect(t.filter((p) => p.turning).every((p) => p.clear === 0)).toBe(true);
+    const seen: number[] = [], r = new Round({ seed: 1, from: START });
+    for (let i = 0; i < 20_000 && seen.length < 4; i++) { const p = r.step(1 / 15, world(f)); if (!p.turning && p.yaw !== seen[seen.length - 1]) seen.push(p.yaw); }
+    expect(seen).toEqual([0, -45, 0, -45]);
+  });
+  it('starts from the very view the player has when that is a wide one, and fades over from any other', () => {
+    const go = (from: typeof START): Pose => new Round({ seed: 1, from }).step(1 / 30, world(f));
+    const p = go({ k: f.fit, yaw: -45, u: 0, v: 0 });
+    expect(p).toMatchObject({ soft: false, yaw: -45, k: f.fit });
+    expect(Math.hypot(p.u, p.v)).toBeLessThan(0.1);
+    expect(go({ k: f.fit + 1, yaw: 0, u: 50, v: 9 }).soft).toBe(true);
+    expect(go({ k: f.fit, yaw: -30, u: 0, v: 0 })).toMatchObject({ soft: true, yaw: -45 });
+    expect(go({ k: f.fit, yaw: 360, u: 0, v: 0 })).toMatchObject({ soft: false, yaw: 0 });
+    expect(go({ k: f.fit, yaw: 0, u: 900, v: 0 }).soft).toBe(true);
+  });
+});
+
+describe('with the real people of the town', () => {
+  it('follows them along their real ways without a jump', () => {
+    const c = new Crowd(new WalkMap(ITEMS)), ids = ['a', 'b', 'c'], roll = dice(11), places = Object.keys(DOORS) as (keyof typeof DOORS)[], f = SCREENS[0][1];
+    c.set([{ id: 'me', name: 'me', figure: 'kai', isPlayer: true, at: 'yourHouse' }, ...ids.map((id, i) => ({ id, name: id, figure: 'kai', at: places[i] }))]);
+    const r = new Round({ seed: 6, from: START }), w = world(f);
+    let old: Pose | null = null, walks = 0;
+    for (let i = 0; i < 30 * 700; i++) {
+      if (i % 600 === 0) void c.walk(ids[Math.floor(roll() * 3)], places[Math.floor(roll() * places.length)]);
+      c.tick(1 / 30);
+      const people = [...c.all.values()].map((q): Somebody => { let way = 0, x = q.x, y = q.y; for (const s of q.route) { way += Math.hypot(s.x - x, s.y - y); x = s.x; y = s.y; } return { id: q.person.id, at: [q.x, q.y, q.z], player: !!q.person.isPlayer, way: way / SPEED, to: way ? [q.hx, q.hy] : [0, 0], group: null, busy: false }; });
+      const p = r.step(1 / 30, { ...w, people });
+      if (p.move === 'walk') walks++;
+      if (old && !p.soft) expect(Math.hypot(p.u - old.u, p.v - old.v) * p.k).toBeLessThan(9);
+      old = p;
+    }
+    expect(walks).toBeGreaterThan(300);
+  }, 60_000);
+});
+
+it('views turn into pans and back', () => {
+  for (const yaw of [0, -45, -20]) { const [u, v] = uvOf(panOf(120, -33, yaw), yaw); expect(u).toBeCloseTo(120); expect(v).toBeCloseTo(-33); }
+});
+it('a way stays within its points and has no sharp corner', () => {
+  const w = new Way([[0, 0], [100, 0], [100, 100]]), p = w.part(0, w.length);
+  for (let i = 2; i < p.length; i++) { const a = Math.atan2(p[i - 1][1] - p[i - 2][1], p[i - 1][0] - p[i - 2][0]), b = Math.atan2(p[i][1] - p[i - 1][1], p[i][0] - p[i - 1][0]); expect(Math.abs(b - a)).toBeLessThan(0.7); }
+  expect(w.at(0)).toEqual([0, 0]);
+  expect(w.at(1e9)).toEqual([100, 100]);
+});

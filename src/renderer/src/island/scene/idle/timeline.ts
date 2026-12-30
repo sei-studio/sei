@@ -1,0 +1,362 @@
+/**
+ * Where the camera is while nobody touches anything (T845). Pure: seconds, a seed and what is happening on the island go in,
+ * a view comes out. Nothing here knows a screen, so whole rounds can be tested.
+ *
+ * A round is six moves: a wide look, then in any order somebody who walks, a place where some are together, the water and the
+ * paths, small things, and the turn to the other front view. A move with nothing to show waits, and is left out when the
+ * others are done.
+ *
+ * The picture is only ever shown in whole steps of size, because anything between makes some pixels wider than others. So the
+ * camera never zooms: it moves at one size, comes to rest, and a pose with `soft` says that the picture before it should fade
+ * over into this one. Within one size there is no jump, ever.
+ *
+ * Places are kept as [u, v]: how far the middle of the screen lies from the island's axis, in picture pixels to the right and down.
+ */
+import { AXIS, camera, DIAGONAL, ease, FLAT, nearest, project } from '../camera';
+import { PIVOT } from '../layout';
+import { clamp, type Vec3 } from '../math';
+import { SMALL, WAYS } from './spots';
+
+export type Move = 'wide' | 'walk' | 'near' | 'way' | 'small' | 'turn';
+/** The two sides the town has. The camera never leaves the space between them, so the back is never shown. */
+export const VIEWS = [FLAT, DIAGONAL] as const;
+/** Seconds one move takes, and one picture takes to become another. */
+export const MOVE_S = 30, SOFT_S = 1.6;
+/** A turn is not made shorter than this for filming: it would only be faster. */
+const TURN_S = 22, TURN_LEAST = 16;
+/** Things in front of houses are see-through. Before a turn they come back, in this time. */
+const CLEAR_S = 0.7;
+/** How fast, in screen widths a second. */
+const FAST: Record<'wide' | 'near' | 'way' | 'small', number> = { wide: 0.0075, near: 0.0105, way: 0.02, small: 0.0085 };
+/** Somebody has to walk at least this much longer to be worth it, and to end another move early. */
+const WALKS_S = 2.4, WALKS_FAR_S = 4;
+/** Seconds after somebody arrived. */
+const STAY_S = 4;
+/** How far the camera looks ahead of a walker, in tiles, and how lazily it follows, in seconds. */
+const AHEAD = 1.4, LAZY = 0.9;
+/** How much of half a screen may lie past the end of the island; less where all of it is seen, it only drifts to the side there. */
+const PAST = 0.5, PAST_WIDE = 0.35;
+const BODY = 0.7;
+/** Never closer than this many picture pixels: in a small window a house alone would fill it. */
+const LEAST_W = 400, LEAST_H = 250;
+
+export interface Somebody {
+  id: string;
+  at: Vec3;
+  player: boolean;
+  /** seconds of the way they still have to walk; 0: at rest */
+  way: number;
+  /** which way they go, one tile long; [0, 0] at rest */
+  to: readonly [number, number];
+  /** Who does something together has the same one. */
+  group: string | null;
+  busy: boolean;
+}
+export interface Frame {
+  /** the canvas, in its own pixels */
+  w: number;
+  h: number;
+  /** the size that shows the whole island, and the largest there is, both in screen pixels per picture pixel */
+  fit: number;
+  most: number;
+  /** left, right, top and bottom of the island with its lands, seen from there, in picture pixels round the pivot's foot */
+  reach(yaw: number): readonly [number, number, number, number];
+}
+export interface World {
+  people: readonly Somebody[];
+  frame: Frame;
+  /** Places of what grew. */
+  grown: readonly Vec3[];
+  /** Nothing stands before this spot now. `thick`: how far it may lie inside of something, in tiles. */
+  seen(p: Vec3, thick?: number): boolean;
+}
+export interface Pose {
+  move: Move;
+  k: number;
+  yaw: number;
+  u: number;
+  v: number;
+  /** What was seen until now has to fade over into this. */
+  soft: boolean;
+  turning: boolean;
+  /** 0: things in front of houses are solid, as they are while the island turns */
+  clear: number;
+}
+
+type UV = readonly [number, number];
+export const seat = (p: Vec3, yaw: number): UV => { const q = project(p, camera(yaw), [PIVOT[0], PIVOT[1], 0, 0]); return [q[0], q[1] - AXIS]; };
+/** The engine's pan for a view. */
+export function panOf(u: number, v: number, yaw: number): [number, number] {
+  const [c, s] = camera(yaw), X = (u / 24 + v / 12) / 2, Y = (v / 12 - u / 24) / 2;
+  return [X * c + Y * s, -X * s + Y * c];
+}
+export function uvOf([x, y]: readonly [number, number], yaw: number): UV {
+  const [c, s] = camera(yaw), X = x * c - y * s, Y = x * s + y * c;
+  return [(X - Y) * 24, (X + Y) * 12];
+}
+
+/** The three sizes: all of it, the middle, close. */
+export function sizes(f: Frame): [number, number, number] {
+  const close = clamp(Math.floor(Math.min(f.w / LEAST_W, f.h / LEAST_H)), f.fit + 1, f.most);
+  return [f.fit, clamp(Math.round((f.fit + f.most) / 2), f.fit + 1, close), close];
+}
+
+/** Where the middle of the screen may be: never so far out that more than a part of the picture is only sky. */
+export function room(f: Frame, k: number, yaw: number): { lo: UV; hi: UV } {
+  const [l, r, t, b] = f.reach(yaw), axis = (a: number, z: number, half: number): UV => {
+    const m = (a + z) / 2, free = Math.max((z - a) / 2 - half * (k === f.fit ? PAST_WIDE : PAST), half * 0.1);
+    // The middle is where the player sees the whole island from.
+    return k === f.fit ? [Math.min(0, m - free), Math.max(0, m + free)] : [m - free, m + free];
+  };
+  const x = axis(l, r, f.w / k / 2), y = axis(t - AXIS, b - AXIS, f.h / k / 2);
+  return { lo: [x[0], y[0]], hi: [x[1], y[1]] };
+}
+const inside = ([u, v]: UV, { lo, hi }: { lo: UV; hi: UV }): UV => [clamp(u, lo[0], hi[0]), clamp(v, lo[1], hi[1])];
+const far = (a: UV, b: UV): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const mix = (a: UV, b: UV, f: number): UV => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+
+/** A way through some points with its corners cut round; the round ones stay within the hull of the points. */
+export class Way {
+  private readonly p: UV[];
+  private readonly s: number[] = [0];
+  constructor(points: readonly UV[]) {
+    let p = [...points];
+    for (let n = 0; n < 4 && p.length > 2; n++) {
+      const q: UV[] = [p[0]];
+      for (let i = 0; i < p.length - 1; i++) { if (i > 0) q.push(mix(p[i], p[i + 1], 0.25)); if (i < p.length - 2) q.push(mix(p[i], p[i + 1], 0.75)); }
+      p = [...q, p[p.length - 1]];
+    }
+    this.p = p;
+    for (let i = 1; i < p.length; i++) this.s.push(this.s[i - 1] + far(p[i - 1], p[i]));
+  }
+  get length(): number { return this.s[this.s.length - 1]; }
+  at(d: number): UV {
+    const { p, s } = this;
+    let i = 1;
+    while (i < p.length - 1 && s[i] < d) i++;
+    return p.length < 2 || s[i] === s[i - 1] ? p[0] : mix(p[i - 1], p[i], clamp((d - s[i - 1]) / (s[i] - s[i - 1]), 0, 1));
+  }
+  /** `long` of it, from `from` on. */
+  part(from: number, long: number): UV[] {
+    const n = Math.max(2, Math.ceil(long / 24));
+    return Array.from({ length: n + 1 }, (_, i) => this.at(from + (long * i) / n));
+  }
+}
+
+/** Small and fast, and the same on every machine. */
+export function dice(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
+interface Shot { move: Move; k: number; yaw: number; soft: boolean; t: number; /** seconds it may take */ last: number; ending: boolean; /** ends for somebody who walks */ rush?: boolean; turn?: { from: number; to: number; a: UV; b: UV }; way?: Way; fast: number; s: number; v: number; rest: number; who?: string[]; cam?: { v: [number, number]; aim: UV; snap: UV; left: boolean; stay: number } }
+
+export class Round {
+  private readonly roll: () => number;
+  private readonly seconds: number;
+  private left: Move[] = [];
+  private shot: Shot | null = null;
+  private later: ((w: World) => Shot | null)[] = [];
+  private at: UV;
+  private yaw: number;
+  private k: number;
+  /** The first picture has to fade in: the player looked at something else. */
+  private fresh: boolean;
+  private readonly before = new Map<Move, string>();
+  /** How many rounds have begun. */
+  rounds = 0;
+
+  constructor(o: { seed: number; seconds?: number; from: { k: number; yaw: number; u: number; v: number } }) {
+    this.roll = dice(o.seed);
+    this.seconds = o.seconds ?? MOVE_S;
+    const yaw = ((((o.from.yaw + 180) % 360) + 360) % 360) - 180;
+    this.fresh = !(VIEWS as readonly number[]).includes(yaw);
+    this.yaw = this.fresh ? nearest(yaw) : yaw;
+    this.k = o.from.k;
+    this.at = [o.from.u, o.from.v];
+  }
+
+  step(dt: number, w: World): Pose {
+    const old = this.shot;
+    if (!old || this.over(old)) this.shot = this.next(w);
+    const s = this.shot!, soft = s !== old && s.soft;
+    if (s !== old) { this.k = s.k; this.yaw = s.yaw; if (s.way) this.at = s.way.at(0); }
+    s.t += dt;
+    // The new picture stands still until it can be seen.
+    if (!s.soft || s.t > SOFT_S * 0.35 || s.cam) this.go(s, dt, w);
+    if (s.turn) this.yaw = s.turn.from + (s.turn.to - s.turn.from) * ease((s.t - this.lead(s)) / this.turnS);
+    const turning = !!s.turn && s.t > this.lead(s) && this.yaw !== s.turn.to;
+    return { move: s.move, k: s.k, yaw: this.yaw, u: this.at[0] + (s.cam?.snap[0] ?? 0), v: this.at[1] + (s.cam?.snap[1] ?? 0), soft, turning, clear: s.turn && this.yaw !== s.turn.to ? clamp((this.lead(s) - s.t) / CLEAR_S, 0, 1) : 1 };
+  }
+
+  private get turnS(): number { return Math.max(TURN_LEAST, Math.min(TURN_S, (this.seconds * TURN_S) / MOVE_S)); }
+  private lead(s: Shot): number { return CLEAR_S + (s.soft ? SOFT_S : 0); }
+  private over(s: Shot): boolean {
+    if (s.turn) return s.t > this.lead(s) + this.turnS + 1;
+    return s.rest > (s.rush ? 0.1 : 0.6);
+  }
+
+  // ---- within one move
+
+  private go(s: Shot, dt: number, w: World): void {
+    if (s.turn) { this.at = mix(s.turn.a, s.turn.b, ease((s.t - this.lead(s)) / this.turnS)); return; }
+    if (s.cam) { this.follow(s, dt, w); return; }
+    if (!s.rush && this.better(s, w)) s.rush = s.ending = true;
+    const all = s.way!.length, stop = s.rush ? 0.7 : 1.4;
+    if (s.t > s.last - stop * 1.5 || this.empty(s, w)) s.ending = true;
+    const want = s.ending ? 0 : Math.min(s.fast, (all - s.s) / stop + 0.2);
+    s.v += clamp(want - s.v, (-s.fast * dt) / stop, (s.fast * dt) / 2);
+    s.s = Math.min(all, s.s + s.v * dt);
+    this.at = s.way!.at(s.s);
+    if ((s.ending && s.v < 0.05) || s.s >= all - 0.3) s.rest += dt;
+  }
+
+  /** Somebody sets out on a long way, and nobody was followed yet: this move comes to its end. */
+  private better(s: Shot, w: World): boolean {
+    return this.left.includes('walk') && s.t > Math.min(10, this.seconds / 2) && !!this.walker(w, WALKS_FAR_S);
+  }
+  /** They have gone. */
+  private empty(s: Shot, w: World): boolean {
+    if (!s.who) return false;
+    const mid = this.at;
+    return !w.people.some((p) => s.who!.includes(p.id) && far(seat(p.at, s.yaw), mid) < w.frame.w / s.k / 2.4);
+  }
+
+  private follow(s: Shot, dt: number, w: World): void {
+    const c = s.cam!, p = w.people.find((q) => q.id === s.who![0]);
+    if (!p || (s.t > s.last && p.way > 0)) c.left = true; // let them go on alone
+    if (!c.left && p) {
+      const on = seat(p.at, s.yaw), look = seat([p.at[0] + p.to[0] * AHEAD, p.at[1] + p.to[1] * AHEAD, p.at[2] + BODY], s.yaw);
+      c.aim = inside(look, room(w.frame, s.k, s.yaw));
+      // Figures stand on whole picture pixels and the ground can move by less: moving along in the same steps keeps them from trembling.
+      c.snap = [Math.round(on[0]) - on[0], Math.round(on[1]) - on[1]];
+      c.stay = p.way > 0 ? 0 : c.stay + dt;
+    }
+    const n = Math.max(1, Math.ceil(dt / 0.05)), h = dt / n, o = 2 / LAZY;
+    let [u, v] = this.at;
+    for (let i = 0; i < n; i++) {
+      const e = Math.exp(-o * h), du = u - c.aim[0], dv = v - c.aim[1], tu = (c.v[0] + o * du) * h, tv = (c.v[1] + o * dv) * h;
+      c.v = [(c.v[0] - o * tu) * e, (c.v[1] - o * tv) * e];
+      u = c.aim[0] + (du + tu) * e; v = c.aim[1] + (dv + tv) * e;
+    }
+    this.at = [u, v];
+    if ((c.left || c.stay > Math.min(STAY_S, this.seconds / 3) || s.t > s.last) && Math.hypot(...c.v) < 1) s.rest += dt;
+  }
+
+  // ---- which one is next
+
+  private next(w: World): Shot {
+    if (this.left.includes('walk') && this.walker(w, WALKS_S)) this.later = [];
+    for (let go = this.later.shift(); go; go = this.later.shift()) { const s = go(w); if (s) return s; }
+    for (let turn = 0; turn < 2; turn++) {
+      const order = this.left[0] !== 'wide' && this.left.includes('walk') && this.walker(w, WALKS_S) ? ['walk' as Move, ...this.left.filter((m) => m !== 'walk')] : this.left;
+      for (const m of order) {
+        const s = this.plan(m, w);
+        if (!s) continue;
+        this.left = this.left.filter((q) => q !== m);
+        return s;
+      }
+      this.deal();
+    }
+    throw new Error('the wide look can always be had');
+  }
+
+  /** The turn is never next to the wide look: both show everything. */
+  private deal(): void {
+    const rest: Move[] = ['walk', 'near', 'way', 'small'];
+    for (let i = rest.length - 1; i > 0; i--) { const j = Math.floor(this.roll() * (i + 1)); [rest[i], rest[j]] = [rest[j], rest[i]]; }
+    rest.splice(1 + Math.floor(this.roll() * (rest.length - 1)), 0, 'turn');
+    this.left = ['wide', ...rest];
+    this.rounds++;
+  }
+
+  private plan(m: Move, w: World): Shot | null {
+    const [all, middle, close] = sizes(w.frame), { roll, yaw } = this;
+    if (m === 'wide') {
+      const r = room(w.frame, all, yaw), from = this.goesOn(all) && far(this.at, inside(this.at, r)) < 1 ? this.at : null, long = this.long('wide', w, all);
+      // To the side that has more room, and only a little up or down.
+      const start = from ?? this.any(r), right = roll() < (r.hi[0] - start[0]) / (r.hi[0] - r.lo[0]), up = (roll() - 0.5) * 0.5 * long;
+      return this.glide(m, w, all, [start, inside([start[0] + (right ? long : -long), start[1] + up], r)], !from);
+    }
+    if (m === 'turn') {
+      const to = yaw === FLAT ? DIAGONAL : FLAT, soft = !this.goesOn(all), a = soft ? inside([0, 0], room(w.frame, all, yaw)) : this.at;
+      if (soft) this.at = a;
+      return { ...EMPTY, move: m, k: all, yaw, soft, turn: { from: yaw, to, a, b: inside(mix(a, [0, 0], 0.7), room(w.frame, all, to)) } };
+    }
+    if (m === 'walk') {
+      const p = this.walker(w, WALKS_S);
+      if (!p) return null;
+      const r = room(w.frame, middle, yaw), aim = inside(seat([p.at[0] + p.to[0] * AHEAD, p.at[1] + p.to[1] * AHEAD, p.at[2] + BODY], yaw), r), soon = inside(seat([p.at[0] + p.to[0] * (AHEAD + 2.6), p.at[1] + p.to[1] * (AHEAD + 2.6), p.at[2] + BODY], yaw), r);
+      this.at = aim;
+      // It moves along from the start: the picture before is still fading then.
+      return { ...EMPTY, move: m, k: middle, yaw, soft: true, last: this.seconds, who: [p.id], cam: { v: [soon[0] - aim[0], soon[1] - aim[1]], aim, snap: [0, 0], left: false, stay: 0 } };
+    }
+    if (m === 'near') {
+      const g = this.pick('near', this.together(w), (q) => q.map((p) => p.id).sort().join(' '));
+      if (!g) return null;
+      const p = g.map((q) => seat([q.at[0], q.at[1], q.at[2] + BODY], yaw)), mid = p.reduce<UV>((a, q) => [a[0] + q[0] / p.length, a[1] + q[1] / p.length], [0, 0]);
+      const s = this.glide(m, w, close, this.across(mid, this.long('near', w, close), room(w.frame, close, yaw)), true);
+      return { ...s, who: g.map((q) => q.id) };
+    }
+    if (m === 'way') {
+      const n = this.pick('way', WAYS.map((_, i) => i), String)!, r = room(w.frame, middle, yaw), way = new Way(WAYS[n].map((p) => inside(seat(p, yaw), r))), long = Math.min(way.length, this.long('way', w, middle));
+      const p = way.part(roll() * (way.length - long), long);
+      return this.glide(m, w, middle, roll() < 0.3 ? p.reverse() : p, true);
+    }
+    // Two small things, one after the other.
+    const r = room(w.frame, close, yaw), list = [...SMALL.map((s) => s.at), ...w.grown].filter((p) => w.seen(p, 2.2));
+    const one = (part: number) => (now: World): Shot | null => {
+      const p = this.pick('small', list, (q) => q.join(' '));
+      return p && { ...this.glide('small', now, close, this.across(seat(p, yaw), this.long('small', now, close) * part, r), true), last: this.seconds * part };
+    };
+    if (this.seconds < 12) return one(1)(w);
+    const first = one(0.5)(w);
+    if (first) this.later.push(one(0.5));
+    return first;
+  }
+
+  /** The camera is at this size and side already, so it can simply go on from where it is. */
+  private goesOn(k: number): boolean { return !this.fresh && this.k === k; }
+  private any(r: { lo: UV; hi: UV }): UV { return [r.lo[0] + this.roll() * (r.hi[0] - r.lo[0]), r.lo[1] + (0.3 + this.roll() * 0.4) * (r.hi[1] - r.lo[1])]; }
+  /** How far a move gets in its time, but for its slow start and end. */
+  private long(m: keyof typeof FAST, w: World, k: number): number { return (FAST[m] * w.frame.w) / k * Math.max(1, this.seconds - SOFT_S - 2.5); }
+  private across(mid: UV, long: number, r: { lo: UV; hi: UV }): UV[] {
+    const a = (this.roll() - 0.5) * 0.7 + (this.roll() < 0.5 ? 0 : Math.PI), du = (Math.cos(a) * long) / 2, dv = (Math.sin(a) * long) / 2;
+    return [inside([mid[0] - du, mid[1] - dv], r), inside([mid[0] + du, mid[1] + dv], r)];
+  }
+  private glide(move: Move, w: World, k: number, way: UV[], soft: boolean): Shot {
+    this.fresh = false;
+    const line = new Way(way), fast = (FAST[move as keyof typeof FAST] * w.frame.w) / k;
+    // At the end of the island there is less way to go: slower then, but never so slow that it moves in single steps one can count.
+    return { ...EMPTY, move, k, yaw: this.yaw, soft, last: this.seconds, way: line, fast: Math.min(fast, Math.max(fast * 0.6, line.length / (this.seconds * 0.85))) };
+  }
+  /** Any of them but the one it was last time, when there is another. */
+  private pick<T>(m: Move, from: readonly T[], name: (t: T) => string): T | null {
+    const other = from.filter((t) => name(t) !== this.before.get(m)), list = other.length ? other : from;
+    if (!list.length) return null;
+    const t = list[Math.floor(this.roll() * list.length)];
+    this.before.set(m, name(t));
+    return t;
+  }
+
+  /** Who has the longest way before them; a companion rather than the player. */
+  private walker(w: World, least: number): Somebody | null {
+    const all = w.people.filter((p) => p.way >= least && w.seen([p.at[0], p.at[1], p.at[2] + BODY])).sort((a, b) => Number(a.player) - Number(b.player) || b.way - a.way);
+    return all[0] ?? null;
+  }
+
+  /** Where some are together. When nobody is, somebody who is busy with something. */
+  private together(w: World): Somebody[][] {
+    const at = w.people.filter((p) => p.way === 0 && w.seen([p.at[0], p.at[1], p.at[2] + BODY])), used = new Set<string>(), out: Somebody[][] = [];
+    for (const p of at) {
+      if (used.has(p.id)) continue;
+      const g = [p];
+      for (const a of g) for (const b of at) if (!g.includes(b) && !used.has(b.id) && Math.hypot(a.at[0] - b.at[0], a.at[1] - b.at[1]) < (a.group && a.group === b.group ? 3 : 1.6) && Math.abs(a.at[2] - b.at[2]) < 0.8) g.push(b);
+      for (const q of g) used.add(q.id);
+      if (g.length > 1 && g.some((q) => !q.player)) out.push(g);
+    }
+    return out.length ? out : at.filter((p) => p.busy && !p.player).map((p) => [p]);
+  }
+}
+
+const EMPTY: Shot = { move: 'wide', k: 1, yaw: 0, soft: false, t: 0, last: Infinity, ending: false, fast: 1, s: 0, v: 0, rest: 0 };

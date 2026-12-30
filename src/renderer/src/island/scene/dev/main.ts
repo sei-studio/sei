@@ -1,9 +1,11 @@
 /**
  * The scene alone, for screenshots and for whoever builds the app round it.
  *   ?view=0..7 first side   ?night   ?bare no buttons or tags   ?empty nobody   ?still reduced motion
+ *   ?idle=5 the idle camera at once, with moves of 5 seconds; any touch ends it, and it starts again after a second
  */
 import { openScene } from '../scene';
 import { actsFor } from './acts';
+import { IdleWatch } from '../idle/watch';
 import { BUILDING_IDS } from '../layout';
 import type { BuildingId, Hit, Person } from '../index';
 
@@ -43,6 +45,11 @@ bar.append(go);
 button('walk there', () => void scene.walk('me', go.value as BuildingId).then(log));
 button('panel', () => { open = !open; panel.hidden = !open; scene.focus(open ? go.value : null, { shiftX: -0.2 * innerWidth }); });
 button('follow me', () => scene.focus('me'));
+
+if (q.has('idle')) {
+  const quiet = (b: boolean): void => { for (const el of [bar, tags, out]) el.style.opacity = b ? '0' : ''; };
+  new IdleWatch(window, { after: 1000, start: () => { quiet(true); scene.setIdle({ seconds: Number(q.get('idle')) || undefined }); }, stop: () => { quiet(false); scene.setIdle(null); } }).off(false);
+}
 
 const tags = $('#tags'), made = new Map<string, HTMLElement>();
 function label(id: string, text: string, speech: boolean): void {

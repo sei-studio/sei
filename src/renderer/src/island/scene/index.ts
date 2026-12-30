@@ -9,7 +9,9 @@
 import { openScene } from './scene';
 import type { ActIcon, TownPlay } from '../../../../shared/townActs';
 import type { GrowView } from './grow/plan';
+import type { IdleOptions } from './idle/show';
 
+export type { IdleOptions } from './idle/show';
 export type { GrowView } from './grow/plan';
 export type { HouseView, PartView } from './grow/dress';
 
@@ -65,6 +67,9 @@ export interface IslandScene {
    *  all of it is there. null: as painted. */
   setGrowth(g: GrowView | null): Promise<void>;
   setTime(t: 'day' | 'night'): void;
+  /** The camera moves by itself, slowly, round after round; null: back to the view the player had, which is there at once. Anything
+   *  that needs the view (focus, a turn, a pause, a new size) ends it too. False: it does not move, as with reduced motion. */
+  setIdle(o: IdleOptions | null): boolean;
   /** No frames while paused, but for one when the canvas would be empty or wrong (a new size, a figure that arrives late). Taps still count; turning by hand does not. */
   setPaused(b: boolean): void;
   /** Place for a name tag or bubble: just over the roof or head; 'foot': where it stands. May lie outside the canvas. null: not here. */
