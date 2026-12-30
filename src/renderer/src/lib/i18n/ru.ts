@@ -244,6 +244,7 @@ export const RU: Record<string, string> = {
   "Idle": "Нет активности",
   // ── screens-a ──
   "Copy message": "Скопировать сообщение",
+  "This message can't be shown.": "Это сообщение не удаётся показать.",
   // ── stardew ──
   "Copied": "Скопировано",
   "Copy": "Копировать",

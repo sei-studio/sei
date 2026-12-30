@@ -244,6 +244,7 @@ export const ES: Record<string, string> = {
   "Idle": "Sin actividad",
   // ── screens-a ──
   "Copy message": "Copiar mensaje",
+  "This message can't be shown.": "Este mensaje no se puede mostrar.",
   // ── stardew ──
   "Copied": "Copiado",
   "Copy": "Copiar",

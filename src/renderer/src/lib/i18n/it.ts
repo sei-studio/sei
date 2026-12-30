@@ -183,6 +183,7 @@ export const IT: Record<string, string> = {
   "Companion": "Personaggio",
   "Idle": "Inattivo",
   "Copy message": "Copia messaggio",
+  "This message can't be shown.": "Impossibile mostrare questo messaggio.",
   "Copied": "Copiato",
   "Copy": "Copia",
   "Reply": "Rispondi",

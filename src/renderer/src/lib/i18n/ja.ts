@@ -244,6 +244,7 @@ export const JA: Record<string, string> = {
   "Idle": "待機中",
   // ── screens-a ──
   "Copy message": "メッセージをコピー",
+  "This message can't be shown.": "このメッセージは表示できません。",
   // ── stardew ──
   "Copied": "コピー済み",
   "Copy": "コピー",

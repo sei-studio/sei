@@ -9,6 +9,7 @@ import { appendFile, readFile, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { paths } from '../paths';
 import { scopedTurnCurrent } from '../profile/scopeBarrier';
+import { readRow, readRows } from './chatRows';
 import { nothingSaid } from '../../shared/greetingFailure';
 import { chatRowHidden, type ChatMessage } from '../../shared/ipc';
 
@@ -78,18 +79,7 @@ export function filterLegacySystemRows(rows: ChatMessage[]): ChatMessage[] {
 export async function readAll(characterId: string): Promise<ChatMessage[]> {
   try {
     const raw = await readFile(chatPath(characterId), 'utf8');
-    const rows = raw
-      .split('\n')
-      .filter((l) => l.trim())
-      .map((l) => {
-        try {
-          return JSON.parse(l) as ChatMessage;
-        } catch {
-          return null;
-        }
-      })
-      .filter((m): m is ChatMessage => m !== null);
-    return filterLegacySystemRows(markRefused(rows, undecided.get(chatPath(characterId))));
+    return filterLegacySystemRows(markRefused(readRows(raw), undecided.get(chatPath(characterId))));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw e;
@@ -143,18 +133,16 @@ export async function readLast(characterId: string): Promise<ChatMessage | null>
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i];
     if (!line.trim()) continue;
-    let msg: ChatMessage;
-    try {
-      msg = JSON.parse(line) as ChatMessage;
-    } catch {
-      continue;
-    }
+    const msg = readRow(line);
+    if (!msg) continue;
     // Skip legacy join-ack system rows (no `event`) — same rule as filterLegacySystemRows.
     if (msg.role === 'system' && msg.event === undefined) continue;
     // Skip the rows the chat view hides (call rows other than a line the
     // player typed, WorldLink desktop lines): they must not surface as the roster
     // "last message" preview.
     if (chatRowHidden(msg)) continue;
+    // A row without a time takes one from the rows around it (readRows).
+    if (Number.isNaN(msg.ts)) msg.ts = readRows(lines.slice(0, i + 1).join('\n')).at(-1)?.ts ?? 0;
     // T630: an attachment-only message previews as its first file's name.
     if (!msg.text?.trim() && msg.attachments?.length) return { ...msg, text: msg.attachments[0].name };
     return msg;
