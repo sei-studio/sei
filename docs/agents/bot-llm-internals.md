@@ -560,24 +560,27 @@ only covers orders written down with setGoal. Most orders are answered with an
 action alone, and when a later line replaced that action nothing after the
 newer job named the first order ("make yourself a wooden pickaxe" -> gather ->
 "build a small wall" -> "built 6/6 dirt"). `cutOrder` in orchestrator.js keeps
-the last such order and `NUDGES.cutOrder` shows it once: what was said, what
-she started, what was said when she left it. The code does not know whether it
-was finished or is still wanted, so the note does not claim either and she
-decides. It is shown only on an idle turn (not on the newer job's own
-completion turn, which may be between two of its steps), with nothing running
-and `caps.pressing()` null. It is dropped by any later player line, a hit, a
-fight or flight, a death, a player task on her list, her taking the work up
-again, and after 3 minutes. A
-line answered by coming over, following, fighting, fleeing or holding still,
-or by writing or clearing a goal, records nothing. What the code reads of a line: whether it names an item
-(`caps.namedItems`, so small talk answered with a gather of her own is no
-order), whether it names what a new action brings in (she took it up), and the
-stop words behind the stay note. Not covered: later steps of an order (only
-actions started on the player's turn carry it), an order cut by a fight
+the last such order and `NUDGES.cutOrder` shows it once per cut, with the
+result of the newer job: what was said and the action that was cut. The newer
+line is not quoted, or she may answer it a second time. The code does not know whether the first line really asked
+for that action, whether it was finished or is still wanted, so the note claims
+none of it and she decides. It cannot wait for a quiet turn: a player who talks
+every 10 to 30 s leaves none. So it may come between two steps of the newer
+job, and it says to finish that first. A finished lookup (`caps.lookupActions`)
+is not the job done, and nothing is shown while `caps.pressing()` names
+something or on a turn that answers a line, a hit or an idle tick.
+It is dropped by any later player line, a hit, a fight or flight, a death, a
+player task on her list, her taking the work up again, and after 3 minutes. A
+line answered by coming over, following, fighting, fleeing or holding still, or
+by writing or clearing a goal, records nothing. What the code reads of a line:
+whether it names an item (`caps.namedItems`, so "yeah sounds good" answered
+with a gather of her own is no order), whether it names what a new action
+brings in (she took it up), and the stop words behind the stay note.
+Not covered: later steps of an order (only actions started on the player's
+turn carry it, or the one after a lookup), an order cut by a fight
 (`NUDGES.fightCutAction` covers attackEntity), an order with no item word
-answered by gathering ("build me a house" -> logs), group-call lines,
-characters whose idle turns are rare or off. In Stardew and Don't Starve small
-talk is not told apart, and a follow from before the order does not hide it.
+answered by gathering ("build me a house" -> logs), group-call lines. In
+Stardew and Don't Starve a follow from before the order does not hide it.
 
 **Quiet personas and how often she talks (261123).** The persona decides how
 OFTEN a character speaks, not only how. Before this, an explicitly quiet card

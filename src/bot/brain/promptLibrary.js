@@ -1380,11 +1380,14 @@ export const NUDGES = {
   // they said that line. That can be a detour as well as a call-off, so she
   // decides which it was.
   taskSwitched: ({ task, who, line, secs }) => `switched: ${who || 'the player'}'s task "${clipNote(task)}". You left it for something else ${secs}s ago when they said "${clipNote(line, 120)}". If that line called the task off, call clearGoal on it and hand nothing over for it. If it was only a detour, go back to the task once that is done.`,
-  // 261230 (T856): an order of the player's with no goal written down, whose
-  // action a later line of theirs cut off (orchestrator cutOrder). Only what
-  // was said and started: the code does not know whether it was finished or
-  // is still wanted.
-  cutOrder: ({ who, line, doing, by, later, secs }) => `earlier: ${who} said "${clipNote(line, 120)}" and you started on it (${doing}). You left that ${secs}s ago when ${by} said "${clipNote(later, 120)}". You may have taken care of it since, or it may not matter anymore. It is up to you whether to go back to it, say something about it or let it be.`,
+  // 261230 (T856): what she started on a line of the player's and left when a
+  // later line came, with no goal written down (orchestrator cutOrder). Only
+  // what was said and started: the code does not know whether the first line
+  // asked for it, whether it was finished, or whether it is still wanted. It
+  // comes with the result of the newer job, which may have more steps. The
+  // newer line is not quoted: she has answered it, and a line quoted in the
+  // newest turn reads as one to answer (lateAnswer.test.js).
+  cutOrder: ({ who, line, doing, by, secs }) => `earlier: after ${who} said "${clipNote(line, 120)}" you started ${doing}, and you left it ${secs}s ago when ${by} said something else. If that newer line still needs something from you, finish that first. After that it is up to you whether to go back to the earlier thing, say something about it or let it be. It may be done already, or not matter anymore.`,
   // taskNotStarted (pass 25b): set this session, and no action of hers has
   // been for it yet (orchestrator taskNotStarted). "get me like 8 logs" got
   // "finishing this stone then i'm on wood", then more stone for her own

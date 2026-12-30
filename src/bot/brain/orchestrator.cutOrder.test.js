@@ -1,9 +1,9 @@
 // 261230 (T856): an order answered with an action alone (no setGoal) used to
 // vanish when a later line cut that action off: "make yourself a wooden
 // pickaxe" -> gather, "build a small wall here" -> build, and nothing after
-// the wall said the logs had been for the pickaxe. She is now told once what
-// was said and started, on her first turn of her own; the rest of this file
-// is when she must not be told.
+// the wall said the logs had been for the pickaxe. She is now told what was
+// said and started, once per cut, with the result of the newer job; the rest
+// of this file is when she must not be told.
 
 import os from 'node:os'
 import path from 'node:path'
@@ -26,7 +26,7 @@ const RESULT = {
 const ITEMS = { gather: (a) => [a.name], craft: (a) => [a.item] }
 
 function makeAdapter(state, extra) {
-  const ACTIONS = ['gather', 'build', 'craft', 'consumeItem', 'attackEntity', 'goTo', 'follow', 'unfollow', 'come', 'attack', 'flee']
+  const ACTIONS = ['gather', 'build', 'craft', 'consumeItem', 'attackEntity', 'goTo', 'follow', 'unfollow', 'come', 'attack', 'flee', 'find']
   return {
     listActions: () => ACTIONS,
     getActionSchema: () => z.object({}).passthrough(),
@@ -35,7 +35,7 @@ function makeAdapter(state, extra) {
     worldPrimer: () => 'world',
     actionRules: () => 'rules',
     eventAddendum: () => '',
-    createSnapshotComposer: () => ({ next: (o) => { state.hideNext = o.hideNext; return 'SNAPSHOT' } }),
+    createSnapshotComposer: () => ({ next: (o) => { state.hideNext ||= o.hideNext; return 'SNAPSHOT' } }),
     chat: vi.fn(),
     closeAnySessions: async () => {},
     executeAction: (name, args, opts = {}) => {
@@ -44,6 +44,7 @@ function makeAdapter(state, extra) {
       if (!LONG.has(name)) return Promise.resolve(text)
       return new Promise((resolve, reject) => {
         state.finish = () => resolve(text)
+        state.breakOff = () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
         opts.signal?.addEventListener?.('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true })
       })
     },
@@ -83,7 +84,7 @@ function setup({ adapter = MC } = {}) {
     reenqueue: (event, data) => queue.push({ event, data }),
     _anthropicOverride: {
       buildCachedSystem: (b) => b, setAuthToken() {}, setBackend() {},
-      async call(args) { calls.push(args); const r = Array.isArray(next) ? (next.shift() ?? END) : next; if (!Array.isArray(next)) next = END; return r },
+      async call(args) { calls.push(args); const r = Array.isArray(next) ? (next.shift() ?? END) : next; if (!Array.isArray(next)) next = END; if (r instanceof Error) throw r; return r },
     },
   })
   const drain = async () => {
@@ -103,6 +104,7 @@ function setup({ adapter = MC } = {}) {
       await orch.handleDispatch('sei:chat_received', { text, username: who, playerSpoke: true, ts: Date.now(), ...extra })
     }),
     finish: (reply = [END]) => step(reply, async () => state.finish?.()),
+    breakOff: (reply = [END]) => step(reply, async () => state.breakOff?.()),
     idle: (reply = [END]) => step(reply, () => orch.handleDispatch('sei:idle', { quietMs: 5000 })),
     // brain/index.js records a hit and a death before it queues them.
     hit: (reply) => step(reply, () => {
@@ -128,23 +130,28 @@ const pickThenWall = async (s, wall = [turn(say('wall time'), BUILD)]) => {
 }
 
 describe('an order whose action a later line cut off', () => {
-  it('the recorded case: eats, goes on, stops for the wall, and is told once after it', async () => {
+  it('the recorded case: told with the result of the meal and of the wall, not on their next line', async () => {
     const s = setup()
     await s.hear(PICK, [turn(say('need logs first'), GATHER)])
     await s.hear('you should eat', [turn(say('eating'), act('consumeItem', { item: 'bread' })), turn(GATHER)])
+    expect(s.shown(PICK)).toBe(1)
     await s.hear(WALL, [turn(act('stop'), say('logs can wait')), turn(BUILD)])
     expect(s.state.ran).toEqual(['gather', 'consumeItem', 'gather', 'build'])
+    expect(s.shown(PICK)).toBe(1)
+    s.state.hideNext = false
     await s.finish([turn(say("wall's up"))])
-    expect(s.shown(PICK)).toBe(0)
-    await s.idle()
-    expect(s.shown(PICK)).toBe(1)
-    const note = s.note(s.calls.at(-1))
-    expect(note).toContain(`Steve said "${PICK}" and you started on it (gather 4 oak_log).`)
-    expect(note).toContain(`when Steve said "${WALL}"`)
+    expect(s.shown(PICK)).toBe(2)
+    const last = s.calls.at(-1)
+    expect(JSON.stringify(last.messages.at(-1))).toContain('built 6/6 dirt')
+    expect(s.note(last)).toContain(`after Steve said "${PICK}" you started gather 4 oak_log, and you left it`)
+    expect(s.note(last)).toContain('ago when Steve said something else')
+    // The line she has answered already is not put to her again.
+    expect(s.note(last)).not.toContain(WALL)
     expect(s.state.hideNext).toBe(true)
+    await s.hear('ok wait right here', [turn(say('waiting'))])
     await s.idle()
     await s.idle()
-    expect(s.shown(PICK)).toBe(1)
+    expect(s.shown(PICK)).toBe(2)
   })
   it('works without item knowledge too (Stardew, Don\'t Starve)', async () => {
     const s = setup({ adapter: { gameName: 'Stardew Valley' } })
@@ -159,21 +166,74 @@ describe('an order whose action a later line cut off', () => {
     await s.hear(PICK, [turn(say('on it'), GATHER)], 'Robin')
     await s.hear(WALL, [turn(say('ok'), BUILD)], 'Steve')
     await s.finish()
-    await s.idle()
-    expect(s.note(s.calls.at(-1))).toContain(`Robin said "${PICK}"`)
-    expect(s.note(s.calls.at(-1))).toContain(`Steve said "${WALL}"`)
+    expect(s.note(s.calls.at(-1))).toContain(`after Robin said "${PICK}"`)
+    expect(s.note(s.calls.at(-1))).toContain('ago when Steve said something else')
   })
   it('waits while something near is pressing, and asks for no turn of its own', async () => {
     let pressing = 'threat'
     const s = setup({ adapter: { ...MC, pressing: () => pressing } })
     await pickThenWall(s)
-    await s.finish()
-    expect(s.queue.filter((e) => e.event === 'sei:idle')).toEqual([])
-    await s.idle()
+    await s.finish([turn(act('gather', { name: 'sand', count: 3 }))])
+    expect(s.queue).toEqual([])
     expect(s.shown(PICK)).toBe(0)
     pressing = null
-    await s.idle()
+    await s.finish()
     expect(s.shown(PICK)).toBe(1)
+  })
+  it('names the action that was cut, not one of the same line that was finished', async () => {
+    const s = setup()
+    await s.hear('get 4 logs and 8 cobblestone', [turn(say('ok'), GATHER, act('gather', { name: 'cobblestone', count: 8 }))])
+    await s.finish()
+    expect(s.state.ran).toEqual(['gather', 'gather'])
+    await s.hear(WALL, [turn(say('ok'), BUILD)])
+    await s.finish()
+    expect(s.note(s.calls.at(-1))).toContain('you started gather 8 cobblestone, and')
+    expect(s.note(s.calls.at(-1))).not.toContain('oak_log')
+  })
+  it('a search first: the gather after it is for the same line, one after that is not', async () => {
+    const s = setup({ adapter: { ...MC, lookupActions: ['find'] } })
+    await s.hear(PICK, [turn(say('on it'), act('find', { name: 'oak_log' })), turn(GATHER)])
+    await s.hear(WALL, [turn(say('ok'), BUILD)])
+    await s.finish()
+    expect(s.shown(PICK)).toBe(1)
+    const own = setup({ adapter: { ...MC, lookupActions: ['find'] } })
+    await own.hear(PICK, [turn(say('on it'), act('find', { name: 'oak_log' })), turn(GATHER)])
+    await own.finish([turn(act('gather', { name: 'cobblestone', count: 9 }))])
+    await own.hear(WALL, [turn(say('ok'), BUILD)])
+    await own.finish()
+    expect(own.shown(PICK)).toBe(0)
+  })
+  it('also after a long job she was asked about in between', async () => {
+    const s = setup()
+    await pickThenWall(s)
+    await s.tick([turn(say('still building'))])
+    expect(s.shown(PICK)).toBe(0)
+    await s.finish([turn(say("wall's up"))])
+    expect(s.shown(PICK)).toBe(1)
+  })
+  it('a newer job that broke off is not done', async () => {
+    const s = setup()
+    await pickThenWall(s)
+    const from = s.calls.length
+    await s.breakOff([turn(BUILD)])
+    expect(s.calls.length).toBeGreaterThan(from)
+    expect(s.shown(PICK)).toBe(0)
+    await s.finish()
+    expect(s.shown(PICK)).toBe(1)
+  })
+  it('a search is not the newer job done', async () => {
+    const s = setup({ adapter: { ...MC, lookupActions: ['find'] } })
+    await pickThenWall(s, [turn(say('ok'), act('find', { name: 'dirt' })), turn(BUILD)])
+    expect(s.shown(PICK)).toBe(0)
+    await s.finish()
+    expect(s.shown(PICK)).toBe(1)
+  })
+  it('stays on its turn when that request is sent again after a timeout', async () => {
+    const s = setup()
+    await pickThenWall(s)
+    await s.finish([Object.assign(new Error('timeout'), { name: 'AbortError', isTimeout: true }), turn(say("wall's up"))])
+    expect(s.shown(PICK)).toBe(2)
+    expect(s.note(s.calls.at(-1)).split(`"${PICK}"`)).toHaveLength(2)
   })
 })
 
@@ -203,19 +263,23 @@ describe('finding 1: an order that is finished is not brought up', () => {
     await s.idle()
     expect(s.shown('get me 4 logs')).toBe(0)
   })
-  it('taken up and finished by herself after the newer job', async () => {
+  it('taken up and finished by herself with the result of the newer job', async () => {
     const s = setup()
     await pickThenWall(s)
     await s.finish([turn(GATHER)])
+    const from = s.calls.length
     await s.finish([turn(act('craft', { item: 'wooden_pickaxe' })), END])
-    await s.idle()
-    expect(s.shown(PICK)).toBe(0)
+    await s.hear('get me some sand', [turn(say('ok'), act('gather', { name: 'sand', count: 3 }))])
+    await s.finish()
+    expect(s.shown(PICK, from)).toBe(0)
   })
   it('its last step done right after the newer job', async () => {
-    const s = setup()
+    let pressing = 'threat'
+    const s = setup({ adapter: { ...MC, pressing: () => pressing } })
     await pickThenWall(s)
-    await s.finish([turn(act('craft', { item: 'wooden_pickaxe' })), END])
-    await s.idle()
+    await s.finish([turn(act('craft', { item: 'wooden_pickaxe' })), turn(act('gather', { name: 'sand', count: 3 }))])
+    pressing = null
+    await s.finish()
     expect(s.shown(PICK)).toBe(0)
   })
 })
@@ -228,6 +292,16 @@ describe('finding 2: small talk is not an order', () => {
     await s.finish()
     await s.idle()
     expect(s.shown('yeah sounds good')).toBe(0)
+  })
+  it('small talk that names an item is not called a request', async () => {
+    const s = setup()
+    const LINE = 'the sand looks so nice here'
+    await s.hear(LINE, [turn(say('right?'), act('gather', { name: 'sand', count: 3 }))])
+    await s.hear(WALL, [turn(say('ok'), BUILD)])
+    await s.finish()
+    const note = s.note(s.calls.at(-1))
+    expect(note).toContain(`after Steve said "${LINE}" you started gather 3 sand`)
+    expect(note).not.toMatch(/asked|wanted|started on it|unfinished/)
   })
 })
 
@@ -331,11 +405,13 @@ describe('finding 4: not in danger and not in company', () => {
     }
   })
   it('after a fight she starts herself', async () => {
-    const s = setup({ adapter: dst })
+    let pressing = 'threat'
+    const s = setup({ adapter: { ...dst, pressing: () => pressing } })
     await s.hear(GRASS, [turn(say('ok'), PICK_GRASS)])
     await s.hear(WALL, [turn(say('ok'), BUILD)])
-    await s.finish([turn(act('attack', { target: '#4' })), END])
-    await s.idle()
+    await s.finish([turn(act('attack', { target: '#4' })), turn(act('gather', { item: 'twigs' }))])
+    pressing = null
+    await s.finish()
     expect(s.shown(GRASS)).toBe(0)
   })
   it('while she follows them, whether that cut the order or came after the newer job', async () => {
@@ -364,12 +440,15 @@ describe('finding 4: not in danger and not in company', () => {
 })
 
 describe('finding 5 and the rest', () => {
-  it('not between the steps of the newer job, only after it', async () => {
+  it('between two steps of the newer job it puts that job first, and comes once', async () => {
     const s = setup()
     await s.hear(PICK, [turn(say('on it'), GATHER)])
     await s.hear('make some glass', [turn(say('ok'), act('gather', { name: 'sand', count: 3 }))])
     await s.finish([turn(act('craft', { item: 'glass' })), turn(say('glass!'))])
-    expect(s.shown(PICK)).toBe(0)
+    const with_ = s.calls.filter((c) => s.note(c).includes(`"${PICK}"`))
+    expect(with_).toHaveLength(1)
+    expect(s.note(with_[0])).toMatch(/when Steve said something else\. If that newer line still needs something from you, finish that first\. After that it is up to you/)
+    expect(s.state.ran).toEqual(['gather', 'gather', 'craft'])
     await s.idle()
     expect(s.shown(PICK)).toBe(1)
   })
@@ -381,15 +460,16 @@ describe('finding 5 and the rest', () => {
     await s.hit([turn(say('ow'))])
     expect(s.shown(PICK)).toBe(0)
   })
-  it('once shown and taken up, a second cut does not bring it back', async () => {
+  it('comes once per cut', async () => {
     const s = setup()
     await pickThenWall(s)
-    await s.finish()
-    await s.idle([turn(say('right, the logs'), GATHER)])
+    await s.finish([turn(say('right, the logs'), GATHER)])
     await s.hear('get me some sand', [turn(say('sand'), act('gather', { name: 'sand', count: 3 }))])
-    await s.finish()
-    await s.idle()
     expect(s.shown(PICK)).toBe(1)
+    await s.finish([turn(act('gather', { name: 'cobblestone', count: 2 }))])
+    expect(s.shown(PICK)).toBe(2)
+    await s.finish()
+    expect(s.shown(PICK)).toBe(2)
   })
   it('only the last order cut off is kept', async () => {
     const s = setup()
@@ -425,11 +505,14 @@ describe('finding 5 and the rest', () => {
     expect(s.shown('get me logs')).toBe(0)
   })
   it('a task written for it later takes over, also once it is crossed off', async () => {
-    const s = setup()
+    let pressing = 'threat'
+    const s = setup({ adapter: { ...MC, pressing: () => pressing } })
+    const TASK = 'Craft the wooden pickaxe Steve asked for. Done when it is crafted.'
     await pickThenWall(s)
-    await s.finish([turn(act('setGoal', { text: 'Craft the wooden pickaxe Steve asked for. Done when it is crafted.', for_player: true })), END])
-    await s.idle([turn(act('clearGoal', { text: 'Craft the wooden pickaxe Steve asked for. Done when it is crafted.' })), END])
-    await s.idle()
+    await s.finish([turn(act('setGoal', { text: TASK, for_player: true })), END])
+    pressing = null
+    await s.idle([turn(act('clearGoal', { text: TASK }), act('gather', { name: 'sand', count: 3 }))])
+    await s.finish()
     expect(s.shown(PICK)).toBe(0)
   })
   it('a line in a group call, which may be for someone else, starts and cuts nothing', async () => {
