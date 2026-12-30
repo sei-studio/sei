@@ -710,14 +710,14 @@ async function forms() {
     await page.locator('[data-save-bar]').waitFor({ state: 'detached', timeout: 15_000 });
     await escape3();
     check('her page: Escape closes it once the change is saved', (await panelKind(page)) === null);
-    await clickBuilding(page, 'yourHouse'); // for the Close below
+    await fromHouse(page, 'Settings'); // for the Close below
   }
   if (!edited) check('her page: a field to edit', false);
   await page.locator('[data-island-close]').click();
   await page.waitForTimeout(400);
 
   // The name in Settings saves on its own.
-  await clickBuilding(page, 'yourHouse');
+  await fromHouse(page, 'Settings');
   await page.waitForTimeout(800);
   const name = page.locator('[data-saves-itself] input[type="text"]');
   await name.fill('Robin');
@@ -727,7 +727,7 @@ async function forms() {
   await page.keyboard.press('Escape');
   await page.waitForTimeout(400);
   check('Settings: the second closes, the name is saved', (await panelKind(page)) === null);
-  await clickBuilding(page, 'yourHouse');
+  await fromHouse(page, 'Settings');
   await page.waitForTimeout(800);
   check('Settings: and it is there again', (await name.inputValue()) === 'Robin');
   await page.keyboard.press('Escape');
