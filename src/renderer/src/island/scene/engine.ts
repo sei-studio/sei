@@ -17,6 +17,17 @@ import { FALL_ID, WATER_ID, type Drawn, type Look } from './hit';
 
 /** A figure to draw. */
 export interface Actor { id: string; at: Vec3; row: number; frame: number; sheet: Figure }
+/** A thing somebody has: a picture that hangs on a foot, theirs or its own. Never clicked. */
+export interface Extra {
+  at: Vec3;
+  tex: Texture;
+  /** its part of the texture, and where that comes, in pixels from the foot */
+  u: number; w: number; h: number; dx: number; dy: number;
+  /** half the width of its shadow, 0 none */
+  shade: number;
+  /** before (-1) or after (1) the figures at the same distance */
+  over: number;
+}
 
 /** Row of the sky picture that lies behind the middle of the island. */
 const SKY_ROW = 1000 + 300;
@@ -66,6 +77,7 @@ export class Engine {
   flame = 1;
   dirty = true;
   actors: Actor[] = [];
+  extras: Extra[] = [];
   /** Changes when land comes: the picture is bigger then. */
   origin: Origin = [PIVOT[0], PIVOT[1], 0, 0];
 
@@ -73,7 +85,7 @@ export class Engine {
   private readonly none = new Camera();
   private readonly still = new Scene();
   private readonly folk = new Scene();
-  private readonly men: { mesh: Mesh; actor: Actor | null; shadow: boolean }[] = [];
+  private readonly men: { mesh: Mesh; actor: Actor | Extra | null; shadow: boolean }[] = [];
   private readonly manGeo = new BufferGeometry();
   private readonly quadGeo = new BufferGeometry();
   private readonly uCam = { value: new Vector4() };
@@ -364,24 +376,32 @@ export class Engine {
   }
 
   private castFigures(): void {
-    while (this.men.length < this.actors.length * 2) {
-      const shadow = this.men.length % 2 === 0, mesh = new Mesh(this.manGeo, this.man), m = { mesh, shadow, actor: null as Actor | null };
+    const count = this.actors.length + this.extras.length;
+    while (this.men.length < count * 2) {
+      const shadow = this.men.length % 2 === 0, mesh = new Mesh(this.manGeo, this.man), m = { mesh, shadow, actor: null as Actor | Extra | null };
       mesh.frustumCulled = false;
       mesh.onBeforeRender = () => this.setMan(m.actor!, shadow);
       this.folk.add(mesh);
       this.men.push(m);
     }
-    const far = this.actors.map((a) => [project(a.at, this.cam, this.origin)[2], a] as const).sort((p, q) => q[0] - p[0]);
-    this.men.forEach((m, i) => { const n = i >> 1; m.mesh.visible = n < far.length; m.actor = far[n]?.[1] ?? null; m.mesh.renderOrder = m.shadow ? n : 1000 + n; });
+    const far = [...this.actors, ...this.extras].map((a) => [project(a.at, this.cam, this.origin)[2] - ('tex' in a ? a.over * 0.01 : 0), a] as const).sort((p, q) => q[0] - p[0]);
+    this.men.forEach((m, i) => { const n = i >> 1, a = far[n]?.[1] ?? null; m.mesh.visible = !!a && !(m.shadow && 'tex' in a && !a.shade); m.actor = a; m.mesh.renderOrder = m.shadow ? n : 1000 + n; });
   }
-  private setMan(a: Actor, shadow: boolean): void {
-    const u = this.man.uniforms, o = this.light.uniforms.uOff.value as Vector2, p = this.place(a), x = p.footX - o.x, y = p.footY - o.y, g = this.front;
-    if (shadow) u.uBox.value.set(x - 12, y - 5, 27, 11); else u.uBox.value.set(x - CELL_W / 2, p.y - o.y, CELL_W, CELL_H);
-    u.uCell.value.set(a.frame * CELL_W, a.row * CELL_H);
-    u.tMan.value = a.sheet.tex;
-    u.uFoot.value.set(x, y, p.depth);
+  private setMan(a: Actor | Extra, shadow: boolean): void {
+    const u = this.man.uniforms, o = this.light.uniforms.uOff.value as Vector2, q = project(a.at, this.cam, this.origin), x = Math.round(q[0]) - o.x, y = Math.round(q[1]) - o.y, g = this.front;
+    if (shadow) u.uBox.value.set(x - 12, y - 5, 27, 11);
+    if ('tex' in a) {
+      if (!shadow) u.uBox.value.set(x + a.dx, y + a.dy, a.w, a.h);
+      u.uCell.value.set(a.u, 0);
+      u.tMan.value = a.tex;
+    } else {
+      if (!shadow) u.uBox.value.set(x - CELL_W / 2, y - a.sheet.foot[a.row][a.frame] + 2, CELL_W, CELL_H);
+      u.uCell.value.set(a.frame * CELL_W, a.row * CELL_H);
+      u.tMan.value = a.sheet.tex;
+    }
+    u.uFoot.value.set(x, y, q[2]);
     u.uWorld.value.set(...a.at);
-    u.uShadow.value = shadow ? 1 : 0;
+    u.uShadow.value = shadow ? ('tex' in a ? a.shade / 12 : 1) : 0;
     u.tA.value = g.textures[0];
     u.tB.value = g.textures[1];
     this.man.uniformsNeedUpdate = true;

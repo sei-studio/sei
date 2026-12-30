@@ -3,6 +3,9 @@ import type { BufferGeometry } from 'three';
 import { clamp, R, type Vec3 } from './math';
 import { camera, ease, facingRow, panFor, STEP, toViewer, yawFor } from './camera';
 import { Crowd, frameOf, type WalkResult } from './crowd';
+import { hasSheet, Props, shownOf } from './acts/draw';
+import type { ActIcon } from '../../../../shared/townActs';
+import type { ExtraPose } from '../figure/sheet';
 import { Engine, type Actor } from './engine';
 import { hitAt } from './hit';
 import { BUILDING_IDS, ITEMS, MODELS, type Item } from './layout';
@@ -16,7 +19,7 @@ import type { BuildingId, BuildingRect, Gesture as PersonGesture, Hit, IslandSce
 /** ms for one eighth of a turn */
 const TURN = 520, FADE = 220, GLIDE = 380, DUSK = 700, OPENING = 1500;
 /** pause between pictures when only the water runs, and between pictures of a walk */
-const IDLE_MS = 125, WALK_MS = 30;
+const IDLE_MS = 125, WALK_MS = 30, PLAY_MS = 62;
 const MAX_DPR = 2;
 /** What grew waits this long at most for the first picture with everybody. */
 const PEOPLE_FIRST = 10_000;
@@ -103,6 +106,9 @@ class Living implements IslandScene {
   readonly stats: Stats;
   private readonly crowd: Crowd;
   private readonly figures = new Map<string, Figure | null>();
+  /** Sheets of one more pose, by it and the figure; made when somebody first needs it. null: on its way. */
+  private readonly more = new Map<string, Figure | null>();
+  private readonly props = new Props();
   private readonly listeners = new Set<(h: Hit) => void>();
   private readonly watchers = new Set<() => void>();
   private readonly resters = new Set<(id: string, r: 'arrived' | 'stuck') => void>();
@@ -171,6 +177,7 @@ class Living implements IslandScene {
     for (const p of people) void this.figure(p.figure);
     // Drawn figures nobody wears any more. The others are few and may come back.
     for (const [name, f] of this.figures) if (name.startsWith('{') && !people.some((p) => p.figure === name)) { f?.tex.dispose(); this.figures.delete(name); }
+    for (const [key, f] of this.more) if (!people.some((p) => key.endsWith(p.figure))) { f?.tex.dispose(); this.more.delete(key); }
     if (this.focused && !this.spotOf(this.focused.on)) this.focus(null);
     this.wake();
   }
@@ -185,6 +192,7 @@ class Living implements IslandScene {
   gesture(id: string, g: PersonGesture): void { if (!this.gone) { this.crowd.gesture(id, g); this.wake(); } }
   placeAt(s: { x: number; y: number }): PlaceId | null { return this.crowd.placeAt(s); }
   where(id: string): Whereabouts | null { return this.crowd.where(id); }
+  iconOf(id: string): ActIcon | null { return this.crowd.iconOf(id); }
   stride(id: string, right: number, down: number): void {
     const w = this.crowd.all.get(id);
     if (this.gone || !w) return;
@@ -336,6 +344,9 @@ class Living implements IslandScene {
     for (const s of this.made.values()) s.geo.dispose();
     for (const f of this.figures.values()) f?.tex.dispose();
     this.figures.clear();
+    for (const f of this.more.values()) f?.tex.dispose();
+    this.more.clear();
+    this.props.dispose();
     this.canvas.style.cursor = '';
     this.e.dispose();
     release(this.canvas, this.gl);
@@ -398,7 +409,8 @@ class Living implements IslandScene {
     }
     clearTimeout(this.timer);
     if (smooth || walking) this.wake();
-    else if (!this.reduced) this.timer = setTimeout(() => this.wake(), IDLE_MS); // the water
+    else if (!this.reduced) this.timer = setTimeout(() => this.wake(), this.crowd.playing ? PLAY_MS : IDLE_MS); // the water
+    else if (this.crowd.due < Infinity) this.timer = setTimeout(() => this.wake(), clamp(this.crowd.due * 1000 + 50, 250, 60_000)); // the next step of what somebody does
   };
 
   /** One picture for a town that rests: no clock runs, so what was still on its way is at its end. */
@@ -417,19 +429,37 @@ class Living implements IslandScene {
     e.time = this.reduced ? 0 : t;
     e.flame = this.reduced ? 1 : [1, 0.96, 0.92, 0.97, 1, 0.94][Math.floor(t * 8) % 6];
     e.actors = [];
+    e.extras = [];
     const face = toViewer(e.yaw);
     for (const w of this.crowd.all.values()) {
-      const sheet = this.figures.get(w.person.figure) ?? (w.person.figure.startsWith('{') ? null : this.figures.get(FALLBACK));
+      let sheet = this.figures.get(w.person.figure) ?? (w.person.figure.startsWith('{') ? null : this.figures.get(FALLBACK));
       if (!sheet) continue;
       const [hx, hy] = w.toViewer ? face : [w.hx, w.hy], row = facingRow(hx, hy, e.yaw, w.pose === 'walk');
       let frame = frameOf(w, t, this.reduced);
+      let shown = shownOf(w, t, this.reduced);
+      if (shown && !shown.sheet) frame = shown.frame;
+      else if (shown?.sheet && hasSheet(w.person.figure)) {
+        const own = this.extra(w.person.figure, shown.sheet);
+        if (own) { sheet = own; frame = shown.frame; } else shown = null; // comes a moment later
+      }
       if (!sheet.foot[row][frame]) frame = 0;
       e.actors.push({ id: w.person.id, at: [w.x, w.y, w.z], row, frame, sheet } satisfies Actor);
+      if (w.own) e.extras.push(...this.props.of(w, shown, row, sheet.foot[row][frame], this.crowd.map, t, this.reduced));
     }
     e.draw();
     this.stats.frames++;
     this.stats.last = performance.now() - a;
     for (const f of this.watchers) f();
+  }
+
+  private extra(name: string, pose: ExtraPose): Figure | null {
+    const key = `${pose} ${name}`;
+    if (!this.more.has(key)) {
+      this.more.set(key, null);
+      // Failed: they do it with empty hands.
+      loadFigure(name, this.off.signal, pose).then((f) => { if (this.gone || !this.more.has(key)) f.tex.dispose(); else { this.more.set(key, f); this.stale = true; this.wake(); } }, () => {});
+    }
+    return this.more.get(key) ?? null;
   }
 
   private async figure(name: string): Promise<void> {

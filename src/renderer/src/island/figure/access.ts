@@ -879,7 +879,7 @@ export function held(X: Ctx): Layer | null {
   const { spec, d, P } = X,
     b = P.bob,
     l = new Layer();
-  if (!spec.held || P.carry || P.sit) return null;
+  if (!spec.held || P.carry || P.hold || P.sit) return null;
   const dy = b + (d === 's' ? 0 : P.aa),
     k = spec.held;
   const x = d === 'f' ? 7 : d === 'b' ? 24 : 21;

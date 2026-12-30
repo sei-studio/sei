@@ -5,7 +5,8 @@
 import type { Look } from './figure/look';
 import type { BuildingId, Person } from './sceneFactory';
 import { DEFAULT_CHARACTER_UUIDS } from '@shared/defaultCharacters';
-import { byJoining, housesOf, type TownMember, type TownSnapshot } from '@shared/town';
+import { byJoining, housesOf, rosterOf, type Roster, type TownMember, type TownSnapshot } from '@shared/town';
+import { playOf } from '@shared/townActs';
 
 export { housesOf };
 
@@ -32,12 +33,13 @@ function placeFor(house: BuildingId, activity: Activity): BuildingId {
  * Where a companion belongs now. The main process says it (town), but a game,
  * a share or a call it has not heard of yet counts at once.
  */
-export function standFor(id: string, house: BuildingId, activity: Activity, town: TownSnapshot | null): Pick<Person, 'at' | 'sit' | 'follows'> {
+export function standFor(id: string, house: BuildingId, activity: Activity, town: TownSnapshot | null, roster?: Roster): Pick<Person, 'at' | 'sit' | 'follows' | 'own'> {
   const f = town?.figures[id];
   if (!f || activity === 'share' || activity === 'game' || (activity === 'call' && f.doing?.kind !== 'call')) return { at: placeFor(house, activity) };
   if (f.follow) return { at: f.at, follows: PLAYER_ID };
   if (f.to !== undefined) return { at: f.at, follows: f.to };
-  return { at: f.at, ...(f.sit ? { sit: true } : {}) };
+  const own = f.own && roster ? playOf(f.own, id, roster) : null;
+  return { at: f.at, ...(f.sit ? { sit: true } : {}), ...(own ? { own } : {}) };
 }
 
 /** The player, until they make their own. */
@@ -64,12 +66,13 @@ export function townPeople(
   town: TownSnapshot | null = null,
 ): Person[] {
   const homes = new Map([...housesOf(party)].map(([house, c]) => [c.id, house]));
+  const roster = rosterOf(party, playerName);
   const people = byJoining(party).flatMap((c): Person[] => {
     const look = looks.companions.get(c.id);
     const figure = OWN_FIGURES[c.id] ?? (look && JSON.stringify(look));
     if (!figure) return [];
     // Without a house: by the guild.
-    return [{ id: c.id, name: c.name, figure, ...standFor(c.id, homes.get(c.id) ?? 'guild', activityOf(c.id), town) }];
+    return [{ id: c.id, name: c.name, figure, ...standFor(c.id, homes.get(c.id) ?? 'guild', activityOf(c.id), town, roster) }];
   });
   // `at` is where a figure stands when it first appears; the player's own
   // never changes, so walking around is never undone by an update.

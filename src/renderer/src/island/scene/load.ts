@@ -1,6 +1,6 @@
 /** Reads the picture data and turns it into what the graphics card needs. Runs once per scene. */
 import type { Look } from '../figure/look';
-import type { Pixels } from '../figure/sheet';
+import type { ExtraPose, Pixels } from '../figure/sheet';
 import { sheetSoon } from '../figure/soon';
 import { BufferAttribute, BufferGeometry, DataTexture, NearestFilter, RGBAFormat, UnsignedByteType } from 'three';
 import { assetUrl } from './assets';
@@ -98,11 +98,11 @@ export const loadSky = async (time: 'day' | 'night', signal?: AbortSignal): Prom
 
 export const CELL_W = 32, CELL_H = 48, FRAMES = 13, ROWS = 4;
 
-/** A figure sheet: cells of 32x48, rows front, left, right, back; 0 rest, 1 breath, 2 blink, 3-8 walk, 9 sit. */
-export async function loadFigure(name: string, signal?: AbortSignal): Promise<Figure> {
-  const { tex, d } = name.startsWith('{') ? drawn(await sheetSoon(JSON.parse(name) as Look)) : await picture(`people/${name}.png`, signal), solid = new Uint8Array(d.width * d.height);
+/** A figure sheet: cells of 32x48, rows front, left, right, back; 0 rest, 1 breath, 2 blink, 3-8 walk, 9 sit. `extra`: the sheet of one more pose. */
+export async function loadFigure(name: string, signal?: AbortSignal, extra?: ExtraPose): Promise<Figure> {
+  const { tex, d } = name.startsWith('{') ? drawn(await sheetSoon(JSON.parse(name) as Look, extra)) : await picture(`people/${name}.png`, signal), solid = new Uint8Array(d.width * d.height);
   for (let i = 0; i < solid.length; i++) solid[i] = d.data[i * 4 + 3] > 127 ? 1 : 0;
-  const foot = Array.from({ length: ROWS }, (_, r) => Array.from({ length: FRAMES }, (_, c) => {
+  const foot = Array.from({ length: ROWS }, (_, r) => Array.from({ length: extra ? d.width / CELL_W : FRAMES }, (_, c) => {
     for (let y = CELL_H - 1; y >= 0; y--) for (let x = 0; x < CELL_W; x++) if (solid[(r * CELL_H + y) * d.width + c * CELL_W + x]) return y + 1;
     return 0;
   }));

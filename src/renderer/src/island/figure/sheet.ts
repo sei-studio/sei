@@ -17,6 +17,14 @@ export const COLUMNS: [PoseKind, number][] = [
   ['carry', 1],
   ['carry', 2],
 ];
+/** Poses the town needs only now and then, each a small sheet of its own with the same rows. */
+export const EXTRA_POSES = {
+  hands: [0, 1, 2],
+  sithold: [0, 1],
+  hold: [0, 1, 2, 3, 4, 5],
+} as const satisfies Partial<Record<PoseKind, readonly number[]>>;
+export type ExtraPose = keyof typeof EXTRA_POSES;
+export const columnsOf = (extra?: ExtraPose): [PoseKind, number][] => (extra ? EXTRA_POSES[extra].map((f) => [extra, f]) : COLUMNS);
 export const ROWS_OF_SHEET: Dir[] = ['f', 'l', 'r', 'b'];
 
 /** RGBA pixels, top row first. */

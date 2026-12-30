@@ -5,6 +5,7 @@ import { part } from './parts';
 import { box } from './clothes';
 import { accessories } from './access';
 import { flow } from './flow';
+import { pose } from './body';
 const FACED: Record<string, number> = { fox: 1, dog: 1, bear: 1, rabbit: 1, wolf: 1, cat: 1, dragon: 1, frog: 1, owl: 1 };
 export const mats = (h: string): Mats => ({ main: 'body', sec: 'body2', met: /owl|penguin|chick/.test(h) ? 'beak' : 'eyeL', gls: 'glass' });
 export function beingHead(X: Ctx): Layer {
@@ -105,6 +106,8 @@ export function beingHead(X: Ctx): Layer {
   return l;
 }
 export function whole(spec: Spec, dir: Dir, P: Pose, opt: { pal: Palette }): Cell {
+  // No arms: holding something is standing or walking, with the thing in front of them.
+  if (P.hold) P = { ...pose(P.f === 3 || P.f === 4 ? 'walk' : 'idle', P.f === 3 ? 0 : P.f === 4 ? 3 : P.f), bob: P.bob };
   const s = new Sprite(),
     left = dir === 'l',
     d: Side = dir === 'f' || dir === 'b' ? dir : 's',
@@ -253,7 +256,7 @@ export function whole(spec: Spec, dir: Dir, P: Pose, opt: { pal: Palette }): Cel
   const ex = accessories({ ...X, P: { ...P, bob: dy + off } });
   for (const e of [...ex.top, ...(k === 'ghost' || k === 'lobster' ? ex.glasses : []), ...(/penguin|chick|drake|owl/.test(k) ? ex.neck : [])])
     s.add(e, { line: 0 });
-  if (P.carry) s.add(box({ ...X, P: { ...P, bob: k === 'ghost' ? 6 : k === 'slime' ? 13 : k === 'lobster' ? 11 : 4 } }), { line: 0 });
+  if (P.carry && !P.bare) s.add(box({ ...X, P: { ...P, bob: k === 'ghost' ? 6 : k === 'slime' ? 13 : k === 'lobster' ? 11 : 4 } }), { line: 0 });
   s.outline();
   return s.render(opt.pal, left);
 }

@@ -417,7 +417,8 @@ export function arm(X: Ctx, k: 'a' | 'b'): Layer {
   if (d !== 's') {
     const x = k === 'a' ? 9 : 21,
       sw = k === 'a' ? P.aa : P.ab;
-    if (g && !(P.carry && d === 'f')) {
+    const bent = d === 'f' && (P.carry || P.lap || (P.hold && k === 'b'));
+    if (g && !bent) {
       // painted sleeve; the lower arm slides one pixel with the step
       const s = part(spec.top ?? '', d, MT, { dy: b, skin: true, keep: (xx, y) => y >= 24 && y <= 33 && (k === 'a' ? xx <= 10 : xx >= 21) });
       if (spec.gloves || g.body) s.map((m, t) => (m === 'skin' ? [hand, t] : 0));
@@ -444,9 +445,12 @@ export function arm(X: Ctx, k: 'a' | 'b'): Layer {
       sm = spec.varsity ? 'sleeve' : g?.slm || (g && g.sl !== 'short' ? 'top' : spec.sleeveMat || (g ? 'top2' : 'top'));
     const col = (j: number): string => (j < sl ? sm : 'skin');
     const tn = (_q: number, u: number): number => (k === 'a' ? (u < 0.5 ? 4 : 3) : u < 0.6 ? 3 : 2);
-    if (P.carry && d === 'f') {
+    if (bent) {
+      const up = P.up ?? 0;
       for (let j = 0; j < 5; j++) l.span(24 + b + j, x, x + 1, col(j), tn);
-      l.stamp(['34', '33'], k === 'a' ? x + 1 : x - 1, 28 + b, hand);
+      // in the lap the hands meet in the middle
+      if (P.lap) for (let j = 0; j < 2; j++) l.span(28 + b - up + j, k === 'a' ? 10 : 19, k === 'a' ? 12 : 21, col(5), j ? 2 : 3);
+      l.stamp(['34', '33'], P.lap ? (k === 'a' ? 13 : 17) : k === 'a' ? x + 1 : x - 1, 28 + b - up, hand);
       return l;
     }
     const n = 8 + sw;
@@ -468,7 +472,9 @@ export function arm(X: Ctx, k: 'a' | 'b'): Layer {
       const j = y - 24 - b;
       return [j < sl ? (robot && j === 4 ? 'top2' : sm) : 'skin', t];
     });
-  if (P.carry) {
+  if (P.carry || P.lap || (P.hold && !far)) {
+    const up = P.up ?? 0,
+      end = P.lap ? 18 : P.hold ? 21 : 20;
     l.limb(
       [
         [sx, 24 + b],
@@ -477,12 +483,12 @@ export function arm(X: Ctx, k: 'a' | 'b'): Layer {
       'x',
       tn,
     );
-    for (let x = sx + 1; x <= 20; x++) {
-      l.set(x, 28 + b, 'x', tn[1]);
-      l.set(x, 29 + b, 'x', tn[2]);
+    for (let x = sx + 1; x <= end; x++) {
+      l.set(x, 28 + b - up, 'x', tn[1]);
+      l.set(x, 29 + b - up, 'x', tn[2]);
     }
     paint();
-    l.stamp(['3', '2'], 20, 28 + b, hand);
+    l.stamp(P.lap || P.hold ? ['33', '32'] : ['3', '2'], end, 28 + b - up, hand);
     return l;
   }
   if (P.sit) {
