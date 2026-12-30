@@ -338,11 +338,13 @@
   background: none;
 }
 :root[data-home-view='island'] .tileImage .tileMain {
+  height: 100%; /* the row may be as tall as "Suggest a game" */
   padding: 0;
   align-items: stretch;
 }
 :root[data-home-view='island'] .tileImage .tileName {
-  padding: 6px 44px 6px 12px;
+  margin-bottom: -1px; /* no hair of the picture under the strip */
+  padding: 6px 44px 7px 12px;
   background: var(--window);
   text-align: left;
   text-shadow: none;
@@ -374,5 +376,6 @@
 @media (max-height: 660px) {
   :root[data-home-view='island'] .tileMain {
     min-height: 112px;
+    padding-block: var(--space-sm);
   }
 }
