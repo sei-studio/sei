@@ -1091,6 +1091,12 @@ built for the loop itself.
   the pre-search line was pushed twice (the client-tool emit used the full
   text instead of the already-split remainder), and `textOf` joins text
   blocks with a space, not `''`.
+  261231 (T875): text blocks are joined by `src/bot/brain/llm/textJoin.js`,
+  never with a plain `+` or a fixed `' '`. Blocks right next to each other are
+  one cited text and stay as written; a gap goes in only where a non-text
+  block (the search) sat between them, no side has whitespace, and neither
+  side is Chinese/Japanese or punctuation. Streaming adapters call
+  `join.cut()` at the non-text block and `join.push()` on every delta.
 - **Lookups are marked in chat history (sei#62).** The chat hop loop
   records the queries of search() calls and the pages of visit() calls that
   returned results (`lookupLabel`, letter refs resolved to URLs) and puts
