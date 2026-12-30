@@ -37,6 +37,33 @@ describe('people on the island', () => {
     expect([...c.all.values()].map((q) => q.n).sort()).toEqual([0, 1]);
   });
 
+  it('the keys lead somebody step by step, along walls and never off the ground', () => {
+    const c = new Crowd(map);
+    c.set([person('me', 'yourHouse'), person('sui', 'campfire')]);
+    const me = c.all.get('me')!;
+    for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1]]) {
+      let far = 0;
+      for (let i = 0; i < 80; i++) {
+        const was = [me.x, me.y];
+        c.stride('me', dx, dy);
+        run(c, 0.1);
+        expect(map.isFree(me.x, me.y)).toBe(true);
+        far += (me.x - was[0]) * dx + (me.y - was[1]) * dy;
+        // Never a detour: no more than a tenth of a second on foot, and never backwards.
+        expect(Math.hypot(me.x - was[0], me.y - was[1])).toBeLessThan(0.4);
+      }
+      expect(far).toBeGreaterThan(-0.5);
+    }
+    run(c, 2);
+    expect(c.moving).toBe(false);
+    // Somebody who sits gets up first.
+    expect(['left', 'right', 'up', 'down'].some((_, i) => c.stride('sui', [-1, 1, 0, 0][i], [0, 0, -1, 1][i]))).toBe(true);
+    run(c, 2);
+    expect(c.all.get('sui')!.pose).toBe('stand');
+    expect(c.stride('nobody', 1, 0)).toBe(false);
+    expect(c.stride('me', 0, 0)).toBe(false);
+  });
+
   it('a new walk replaces the old one from where the figure is', async () => {
     const c = new Crowd(map);
     c.set([person('me', 'yourHouse')]);

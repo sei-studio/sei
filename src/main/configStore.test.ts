@@ -92,6 +92,15 @@ describe('addPlaytimeMs', () => {
 });
 
 describe('saveConfigFromRenderer', () => {
+  it('T845: the figure of Your look is saved as it is; a broken one does not cost the other settings', async () => {
+    const island_look = { hair: 'Afro', topColor: '#4f8fd8', extras: ['Scarf'], being: { kind: 'robot' } };
+    await saveConfigFromRenderer({ ...(await loadConfig()), preferred_name: 'Ann', island_look });
+    expect(await loadConfig()).toMatchObject({ preferred_name: 'Ann', island_look });
+    await saveConfigFromRenderer({ ...(await loadConfig()), island_look: 'Afro' as never });
+    const cfg = await loadConfig();
+    expect(cfg.preferred_name).toBe('Ann');
+    expect(cfg.island_look).not.toBe('Afro');
+  });
   it("tts_engine_auto (main's on-device default) survives unrelated saves and ends at a player's voice pick (261221)", async () => {
     await updateConfig((c) => ({ ...c, tts_engine: 'local', tts_engine_auto: true }));
     const snapshot = await loadConfig();

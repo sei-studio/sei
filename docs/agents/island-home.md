@@ -24,10 +24,20 @@ A second home view: a small town behind the app, with every screen as a panel on
 
 ## Buildings and people
 
+- The player's own house asks: Your look or Settings.
+- The arrow keys walk the player on the bare town (`useArrowKeys.ts`), towards that side of the screen however the town is turned. They do nothing while a field, a menu or a dialog has the focus.
 - A click on a building opens its place at once (`openBuilding` in `townActions.ts`); a click on the ground walks there. Nobody has to walk anywhere to use something.
 - Portal, campfire and tower ask who when there is more than one companion. Guild shows the plan the companions wrote down (`home:next-step`, the same as Home), else one sentence. Workshop and empty houses say what they are. These small boxes are in `TownBoxes.tsx`.
 - From some sides something bigger hides a building. The Menu has the guild, the workshop, screen share and new companions; the corner buttons have chat, call and play; the faces lead to each companion's page.
-- `people.ts`: Sui lives in the house drawn as hers, the others move into the free ones in the order they joined. Without a free house a companion stands by the guild. Sui and Lyra have their own figures; everybody else gets one of the townspeople, always the same one, not picked by looks.
+- `people.ts`: Sui lives in the house drawn as hers, the others move into the free ones in the order they joined. Without a free house a companion stands by the guild. Sui and Lyra have their own figures; everybody else gets a drawn one, see below.
+
+## Figures
+
+- `figure/` draws a person from a `Look` (`figure/look.ts`: names of parts and colors), in plain code: 13 poses from four sides, 32 x 48 pixels each. `tone.ts` gives it the softer, colored outlines and the palette of the island. `figure/tone.test.ts` draws every example and compares it pixel for pixel with the pictures in `figure/testdata`; a change to the drawing code that changes a picture shows up there.
+- `Person.figure` is a picture's name (`kai`, `sui`, `lyra`) or a look as JSON. The scene draws the second kind itself (`scene/load.ts`).
+- One sheet takes 0.1 to 0.2 s of work, so `figure/soon.ts` draws it a few milliseconds at a time and keeps it, and the same for the small pictures in Your look. Never call `drawSheet` from the page.
+- **Your look** (`look/`): `maker.ts` is pure and holds what every tab offers. The look is saved as `UserConfig.island_look` on this computer and sent nowhere. Every way out saves, except an account switch (`useIslandStore.scope`). The name field is `preferred_name`. A new option needs a word in all dictionaries; `look/maker.test.ts` says which are missing.
+- **Companions** (`looks/`): no model is asked. In this order: the look they have in Stardew Valley (`stardew.ts`), the written character sheet and the description (`words.ts`), the portrait (`portrait.ts`: hair, skin, eyes, clothes, how long the hair is), the Minecraft skin (`skin.ts`, for clothes), and for the rest a choice that is always the same for that companion. `looks.ts` puts them together and changes the later one when two would look alike; who joined first keeps theirs. A companion comes into the town when their look is known. What a portrait cannot tell is the kind of clothes, glasses, masks and hair ornaments.
 
 - Her words hang over her head. When that would hide the building next to her and there is free sky beside it, they stand beside it (`freeSpot` in `follow.ts`, roofs from `buildingRects()`); with no free sky they stay over her head.
 - Companions of the account that are not on this computer have a muted face with "Stored in cloud" (`useCloudOnly.ts`), in the places the party leaves free.
@@ -39,6 +49,7 @@ A second home view: a small town behind the app, with every screen as a panel on
 ## Checking it
 
 - `scripts/island-shots.mjs` drives the built app headless with a stand-in model: real mouse clicks on what is drawn, quick chat on a turned island, Back and Escape, account switch, counted frames while hidden, covered or in a game, memory, a party over the houses, the smallest window, fallback without WebGL, and screenshots. `--only <part>` runs one part.
+- `scripts/island-shots.mjs --only crowd --cast people.json` puts real characters with their portraits into the town.
 - `island/panelHost.test.tsx` mounts the panel host, the town with a stand-in scene, the corner buttons and the call/game tile on `lib/miniDom.testutil.ts`, a small DOM (the repo has no jsdom). It has no layout: sizes and overlaps need the script above.
-- `scripts/island-clip.mjs` films a short tour in the same app, frame by frame on a clock of its own, for machines without a graphics card.
+- `scripts/island-clip.mjs` films the app frame by frame on a clock of its own, for machines without a graphics card. `--film look` films Your look.
 - `island/scene/dev` is the scene alone in a browser.

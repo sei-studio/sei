@@ -78,6 +78,59 @@ describe('the setting', () => {
   });
 });
 
+describe('your look', () => {
+  const look = { hair: 'Afro', topColor: '#4f8fd8' };
+  it('comes with the profile and is not there for a profile without one', async () => {
+    const { useIslandStore } = await import('./useIslandStore');
+    useIslandStore.getState().hydrate({ island_look: look });
+    expect(useIslandStore.getState().look).toEqual(look);
+    useIslandStore.getState().hydrate({});
+    expect(useIslandStore.getState().look).toBeNull();
+  });
+  it('is saved on top of the current config, with the name only when that changed', async () => {
+    const { useIslandStore } = await import('./useIslandStore');
+    await useIslandStore.getState().setLook(look);
+    expect(saveConfig).toHaveBeenLastCalledWith({ theme_mode: 'ice', island_look: look });
+    await useIslandStore.getState().setLook(look, 'Ann');
+    expect(saveConfig).toHaveBeenLastCalledWith({ theme_mode: 'ice', island_look: look, preferred_name: 'Ann' });
+    expect(useIslandStore.getState().look).toEqual(look);
+    expect(track).not.toHaveBeenCalled();
+  });
+  it('is in the town at once, before the file is written', async () => {
+    const { useIslandStore } = await import('./useIslandStore');
+    const saving = useIslandStore.getState().setLook(look, 'Ann');
+    expect(useIslandStore.getState().look).toEqual(look);
+    expect(saveConfig).not.toHaveBeenCalled();
+    const first = useIslandStore.getState().look;
+    await saving;
+    // a new object, which is what makes the town read the name again
+    expect(useIslandStore.getState().look).not.toBe(first);
+  });
+  it('an account switch takes it away, also one that comes while it is being saved', async () => {
+    const { useIslandStore } = await import('./useIslandStore');
+    const s = useIslandStore.getState();
+    s.hydrate({ island_look: look });
+    s.resetForScope();
+    expect(useIslandStore.getState().look).toBeNull();
+    saveConfig.mockImplementationOnce(async () => {
+      s.resetForScope();
+      return undefined;
+    });
+    await s.setLook(look);
+    expect(useIslandStore.getState().look).toBeNull();
+  });
+  it('an account switch before the save begins writes nothing into the new profile', async () => {
+    const { useIslandStore } = await import('./useIslandStore');
+    const s = useIslandStore.getState();
+    getConfig.mockImplementationOnce(async () => {
+      s.resetForScope();
+      return { theme_mode: 'ice' };
+    });
+    await s.setLook(look);
+    expect(saveConfig).not.toHaveBeenCalled();
+  });
+});
+
 describe('the fallback', () => {
   it('puts classic back for the session, keeps the saved choice, counts once', async () => {
     offered();
@@ -124,7 +177,7 @@ describe('buildings', () => {
       campfire: { kind: 'who', action: 'call', at: 'campfire' },
       tower: { kind: 'who', action: 'share', at: 'tower' },
       terminal: { kind: 'awaken' },
-      yourHouse: { kind: 'settings' },
+      yourHouse: { kind: 'your-house' },
       guild: { kind: 'guild' },
       workshop: { kind: 'workshop' },
       house1: { kind: 'empty-house', at: 'house1' },

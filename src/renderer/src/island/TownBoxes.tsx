@@ -16,11 +16,13 @@ import {
 import { useT } from '../lib/i18n';
 import { useHomeNextStepStore } from '../lib/stores/useHomeNextStepStore';
 import { useIslandStore, type IslandBox, type WhoAction } from '../lib/stores/useIslandStore';
+import { useUiStore } from '../lib/stores/useUiStore';
 import { Face } from './Face';
+import { IslandIcon } from './IslandIcon';
 import { freeSpot, MIN_TOP, moveTo, overSpot, useFollow, type Anchor, type Drawn, type Side } from './follow';
 import { focusLost, useMenu } from './keys';
 import type { BuildingRect } from './sceneFactory';
-import { openTerminal, runWho } from './townActions';
+import { openLook, openTerminal, runWho } from './townActions';
 import styles from './Island.module.css';
 
 const WHO_TITLE: Record<WhoAction, string> = {
@@ -110,8 +112,25 @@ function Guild({ quest, party }: { quest: HomeNextStep | null; party: readonly C
   );
 }
 
+function YourHouse(): React.ReactElement {
+  const t = useT();
+  const menu = useMenu('your-house');
+  return (
+    <div {...menu} className={styles.who} role="menu" aria-label={t('Your house')} data-island-box="your-house">
+      <button type="button" role="menuitem" className={styles.row} onClick={openLook}>
+        <IslandIcon name="person" />
+        <span>{t('Your look')}</span>
+      </button>
+      <button type="button" role="menuitem" className={styles.row} onClick={() => useUiStore.getState().navigate({ kind: 'settings' })}>
+        <IslandIcon name="settings" />
+        <span>{t('Settings')}</span>
+      </button>
+    </div>
+  );
+}
+
 export interface PlaceBoxProps {
-  box: Extract<IslandBox, { kind: 'guild' | 'workshop' | 'empty-house' | 'who' }>;
+  box: Extract<IslandBox, { kind: 'guild' | 'workshop' | 'empty-house' | 'who' | 'your-house' }>;
   party: readonly Character[];
   quest: HomeNextStep | null;
   anchor: Anchor;
@@ -146,6 +165,7 @@ export function PlaceBox({ box, party, quest, anchor, drawn, roofs, say }: Place
     <div ref={ref} className={styles.anchored} tabIndex={-1}>
       {box.kind === 'who' ? <WhoBox action={box.action} party={party} say={say} /> : null}
       {box.kind === 'guild' ? <Guild quest={quest} party={party} /> : null}
+      {box.kind === 'your-house' ? <YourHouse /> : null}
       {box.kind === 'workshop' ? (
         <div className={styles.place} role="group" aria-label={t('Workshop')} data-island-box="workshop">
           <b>{t('Workshop')}</b>

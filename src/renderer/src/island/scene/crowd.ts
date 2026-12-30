@@ -13,6 +13,9 @@ import type { BuildingId, Gesture, Person, PlaceId, SpotId, Whereabouts } from '
 export const SPEED = 2.6;
 /** least distance between two resting people */
 export const GAP = 0.56;
+/** one stride with the keys, in tiles, and how far to the side it may slip along a wall */
+const STRIDE = 0.6;
+const SLIP = [0, 0.45, -0.45, 0.9, -0.9];
 const HOP_S = 0.32;
 /** how long someone looks at the building they came to before they turn round to the others */
 const LOOK_S = 0.9;
@@ -198,6 +201,21 @@ export class Crowd {
       w.done = r;
       if (!w.route.length && !w.hop) this.arrive(w);
     });
+  }
+
+  /** A short way in a direction, along a wall when one is in front. Called again and again while a key is held. False: no room. */
+  stride(id: string, dx: number, dy: number): boolean {
+    const w = this.all.get(id), d = Math.hypot(dx, dy);
+    if (!w || !(d > 1e-6) || !Number.isFinite(d)) return false;
+    const from: Spot = w.hop?.then === 'walk' ? { x: w.hop.to[0], y: w.hop.to[1] } : w.pose === 'sit' || w.hop ? this.besideSeat(w.goal.seat) : w;
+    const a = Math.atan2(dy, dx);
+    for (const far of [STRIDE, STRIDE / 2]) for (const slip of SLIP) {
+      const to = { x: from.x + Math.cos(a + slip) * far, y: from.y + Math.sin(a + slip) * far };
+      if (!this.map.clear(from, to)) continue;
+      void this.walk(id, to);
+      return true;
+    }
+    return false;
   }
 
   /** True while somebody moves. */

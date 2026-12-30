@@ -4,7 +4,7 @@
  *
  *   VITE_SEI_ISLAND=1 npm run build
  *   xvfb-run -a -s '-screen 0 1700x1000x24' node scripts/island-shots.mjs \
- *     [--out island-shots] [--saved island] [--only classic,buildings,ways,sides,chat,roofs,life,rest,forms,words,memory,crowd,small,fallback] [--size 1440x900] [--repo <other checkout>]
+ *     [--out island-shots] [--saved island] [--only classic,buildings,look,ways,sides,chat,roofs,life,rest,forms,words,memory,crowd,small,fallback] [--size 1440x900] [--repo <other checkout>] [--cast people.json with --only crowd]
  *
  * Launches the built Electron app on a synthetic profile with a local stand-in
  * for Ollama (island-app.mjs), so the quick chat goes through the real chat
@@ -13,6 +13,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import {
   buildingSpots, frames, groundSpot, HERE, launch, localModel, LYRA, MARV, personAt, personSpot, REPLY, running, side, SOFT_GL, startModel, SUI, townReady,
 } from './island-app.mjs';
@@ -22,7 +23,7 @@ const arg = (name, dflt) => {
   return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : dflt;
 };
 const OUT = path.resolve(arg('out', 'island-shots'));
-const ONLY = arg('only', 'classic,buildings,ways,sides,chat,roofs,life,rest,forms,words,memory,crowd,small,fallback').split(',');
+const ONLY = arg('only', 'classic,buildings,look,ways,sides,chat,roofs,life,rest,forms,words,memory,crowd,small,fallback').split(',');
 const SIZE = arg('size', '1440x900').split('x').map(Number);
 
 fs.mkdirSync(OUT, { recursive: true });
@@ -57,6 +58,13 @@ async function clickBuilding(page, name) {
   await page.waitForTimeout(500);
 }
 
+/** The player's house has two things in it. */
+async function fromHouse(page, item) {
+  await clickBuilding(page, 'yourHouse');
+  await page.locator('[data-island-box="your-house"]').getByRole('menuitem', { name: item }).click();
+  await page.waitForTimeout(500);
+}
+
 async function classic() {
   // --saved island: a build without the flag has to ignore the saved choice.
   const saved = arg('saved', '');
@@ -82,7 +90,8 @@ async function buildings() {
   await shot(page, 'island-home');
 
   for (const [spot, kind] of [['house1', 'character'], ['terminal', 'awaken'], ['yourHouse', 'settings']]) {
-    await clickBuilding(page, spot);
+    if (spot === 'yourHouse') await fromHouse(page, 'Settings');
+    else await clickBuilding(page, spot);
     check(`${spot} opens ${kind}`, (await panelKind(page)) === kind, String(await panelKind(page)));
     check(`${kind}: town paused behind it`, (await paused(page)) === 'true');
     await shot(page, `panel-${kind}`);
@@ -163,6 +172,136 @@ async function ways() {
   await shot(page, 'panel-credits');
   await page.keyboard.press('Escape');
 
+  await close();
+}
+
+/** Your look: every way in and out, what each control does, and who walks in the town afterwards. */
+async function look() {
+  const { page, close, configFile, window } = await startIsland({ config: { preferred_name: 'Ann' } });
+  const cfg = () => JSON.parse(fs.readFileSync(configFile, 'utf8'));
+  const me = async () => (await personAt(page, 'player')).figure;
+  const tab = (name) => page.getByRole('tab', { name, exact: true });
+  const pick = (name) => page.locator('#look-choices').getByRole('radio', { name, exact: true });
+  const big = () => page.evaluate(() => document.querySelector('[data-crop="whole"]').toDataURL());
+  await townReady(page);
+  check('look: a new player has the plain figure', (await me()) === 'kai');
+
+  await fromHouse(page, 'Your look');
+  check('look: opens from the house', (await panelKind(page)) === 'look' && (await paused(page)) === 'true');
+  await page.waitForTimeout(1500);
+  await shot(page, 'look-open');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+  check('look: Escape closes, nothing was made, nothing is saved', (await panelKind(page)) === null && cfg().island_look === undefined);
+
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await shot(page, 'look-menu');
+  await page.getByRole('menuitem', { name: 'Your look' }).click();
+  await page.waitForTimeout(500);
+  check('look: opens from Menu', (await panelKind(page)) === 'look');
+  await page.locator(PANEL).getByRole('button', { name: 'Back' }).click();
+  await townReady(page);
+  await page.mouse.click(...(await personSpot(page, 'player')));
+  await page.waitForTimeout(500);
+  check('look: opens with a click on yourself', (await panelKind(page)) === 'look');
+
+  // How long the window stands still while a tab draws its pictures.
+  await page.evaluate(() => {
+    window.__gap = 0;
+    let last = performance.now();
+    const tick = () => { const n = performance.now(); window.__gap = Math.max(window.__gap, n - last); last = n; window.__on = requestAnimationFrame(tick); };
+    tick();
+  });
+  await page.waitForTimeout(1500);
+  const times = [`(at rest ${Math.round(await page.evaluate(() => window.__gap))})`];
+  for (const name of ['Body', 'Face', 'Hair', 'Top', 'Bottom', 'Shoes', 'Hat', 'Extras']) {
+    await page.evaluate(() => { window.__gap = 0; });
+    const t0 = Date.now();
+    await tab(name).click();
+    const drawn = () => page.waitForFunction(() => [...document.querySelectorAll('#look-choices canvas')].every((c) => c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some(Boolean)), null, { timeout: 60_000, polling: 50 });
+    await drawn();
+    times.push(`${name} ${Date.now() - t0}/${Math.round(await page.evaluate(() => window.__gap))}`);
+    const cut = await page.evaluate(() => [...document.querySelectorAll('[data-island-panel] button, [data-island-panel] h1')].filter((b) => b.scrollWidth > b.clientWidth + 1).map((b) => b.textContent));
+    check(`look: ${name} fits`, cut.length === 0, cut.join(', '));
+    await page.mouse.move(700, 880);
+    await shot(page, `look-${name.toLowerCase()}`);
+  }
+  await page.evaluate(() => cancelAnimationFrame(window.__on));
+  console.log(`     ms until a tab is drawn / longest standstill: ${times.join(', ')}`);
+
+  await tab('Hair').click();
+  const before = await big();
+  await pick('Long, wavy').click();
+  await page.waitForTimeout(400);
+  check('look: a choice shows on the figure and is marked', (await big()) !== before && (await pick('Long, wavy').getAttribute('aria-checked')) === 'true');
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(400);
+  check('look: Ctrl+Z takes it back', (await big()) === before);
+  await pick('Afro').focus();
+  await page.keyboard.press('ArrowRight');
+  const next = await page.evaluate(() => document.activeElement.getAttribute('aria-label'));
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(300);
+  check('look: the arrow keys and Enter choose', (await pick(next).getAttribute('aria-checked')) === 'true' && next !== 'Afro', next);
+  await pick('Hair color 5').click();
+  await tab('Top').click();
+  await pick('Kimono').click();
+  await tab('Bottom').click();
+  await page.waitForTimeout(300);
+  check('look: a kimono offers no trousers and says so', (await page.locator('#look-choices').innerText()).startsWith('Your outfit already covers'));
+  await shot(page, 'look-no-bottom');
+  for (const s of ['right', 'back', 'left']) {
+    await page.getByRole('button', { name: 'Turn left' }).click();
+    await page.waitForTimeout(300);
+    await shot(page, `look-side-${s}`);
+  }
+  await page.locator('[data-look-surprise]').click();
+  await page.waitForTimeout(500);
+  await shot(page, 'look-surprise');
+  await page.getByRole('textbox', { name: 'Your name' }).fill('Anna');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(200);
+  check('look: Escape in the name leaves the field, not the screen', (await panelKind(page)) === 'look');
+  // A change just before Done, so that nothing is drawn ahead; then who is there in every picture from the first on.
+  await tab('Hat').click();
+  await pick('Beanie').click();
+  await page.evaluate(() => {
+    const s = document.querySelector('[data-island-paused]').islandScene;
+    window.__drawn = [];
+    s.on('drawn', () => { const f = s.crowd.all.get('player').person.figure; window.__drawn.push(s.figures.get(f) ? f : 'nobody'); });
+  });
+  await page.locator('[data-look-done]').click();
+  await page.waitForTimeout(800);
+  await townReady(page);
+  const worn = await me();
+  const drawn = await page.evaluate(() => window.__drawn);
+  check('look: the new figure is in the first picture after Done', drawn.length > 0 && drawn.every((f) => f === worn) && worn.includes('Beanie'), `${drawn.length} pictures, ${new Set(drawn).size} figure`);
+  check('look: Done, and that figure stands in the town', worn.startsWith('{') && isDeepStrictEqual(cfg().island_look, JSON.parse(worn)), worn.slice(0, 80));
+  check('look: the name is the one the app uses', cfg().preferred_name === 'Anna');
+  await shot(page, 'look-town');
+
+  // The arrow keys: every key moves the figure that way on the screen.
+  const way = {};
+  for (const [key, dx, dy] of [['ArrowDown', 0, 1], ['ArrowLeft', -1, 0], ['ArrowUp', 0, -1], ['ArrowRight', 1, 0]]) {
+    const a = await personSpot(page, 'player');
+    await page.keyboard.down(key);
+    // Held for a number of pictures, not for a time: a busy machine without a graphics card draws less than one a second.
+    const from = await frames(page);
+    for (let i = 0; i < 150 && (await frames(page)) < from + 6; i++) await page.waitForTimeout(100);
+    await page.keyboard.up(key);
+    await page.waitForFunction(() => !document.querySelector('[data-island-paused]').islandScene.crowd.moving, null, { timeout: 60_000 });
+    const b = await personSpot(page, 'player');
+    way[key] = Math.round((b[0] - a[0]) * dx + (b[1] - a[1]) * dy);
+  }
+  check('look: the arrow keys walk', Object.values(way).filter((v) => v > 8).length >= 3 && Object.values(way).every((v) => v > -8), JSON.stringify(way));
+
+  await window('setContentSize', 1000, 560);
+  await page.waitForTimeout(800);
+  await fromHouse(page, 'Your look');
+  await page.waitForTimeout(1200);
+  await shot(page, 'look-small');
+  const out = await page.evaluate(() => [...document.querySelectorAll('[data-island-panel] button, [data-island-panel] input')].filter((b) => { const r = b.getBoundingClientRect(); return !b.closest('#look-choices') && (r.right > innerWidth || r.bottom > innerHeight || r.x < 0 || r.y < 0); }).map((b) => b.textContent || b.getAttribute('aria-label')));
+  check('look: at the smallest window every control is in sight', out.length === 0, out.join(', '));
   await close();
 }
 
@@ -394,7 +533,7 @@ async function life() {
   await page.waitForTimeout(400);
 
   await townReady(page);
-  await clickBuilding(page, 'yourHouse');
+  await fromHouse(page, 'Settings');
   const covered = await drawn();
   check('a panel over the town: draws nothing', covered === 0, `${covered} pictures in ${WAIT / 1000} s`);
   await page.keyboard.press('Escape');
@@ -645,6 +784,7 @@ async function memory() {
     for (const b of ['house1', 'yourHouse']) {
       const at = (await buildingSpots(page))[b];
       await page.mouse.click(...at);
+      if (b === 'yourHouse') await page.locator('[data-island-box="your-house"]').getByRole('menuitem', { name: 'Your look' }).click();
       // Not waitForSelector: its handle would keep every closed panel in memory.
       await page.locator(PANEL).waitFor();
       await page.waitForTimeout(250);
@@ -685,6 +825,7 @@ async function memory() {
 
 /** More companions than houses, and a smaller window. */
 async function crowd() {
+  if (arg('cast', '')) return cast();
   const { page, close } = await startIsland({ extra: 4, size: [1040, 620] });
   await townReady(page);
   const ids = await page.evaluate(() => [...document.querySelector('[data-island-paused]').islandScene.crowd.all.keys()]);
@@ -701,6 +842,22 @@ async function crowd() {
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Menu' }).click();
   await shot(page, 'menu-small-window');
+  await close();
+}
+
+/**
+ * --cast people.json: the town with these companions, each one's portrait cut
+ * out next to their figure as it stands there. The file: { cast, faces, skins } of island-app.mjs.
+ */
+async function cast() {
+  const o = JSON.parse(fs.readFileSync(arg('cast', ''), 'utf8'));
+  const { page, close } = await startIsland({ size: [1600, 940], ...o });
+  await page.waitForFunction((n) => document.querySelector('[data-island-paused]')?.islandScene?.crowd.all.size === n, 4 + o.cast.length, { timeout: 120_000 });
+  await townReady(page);
+  await shot(page, 'cast');
+  const people = await page.evaluate(() => [...document.querySelector('[data-island-paused]').islandScene.crowd.all.values()].map((w) => ({ id: w.person.id, name: w.person.name, figure: w.person.figure })));
+  fs.writeFileSync(path.join(OUT, 'cast.json'), JSON.stringify(people, null, 1));
+  check('cast: everybody is here and nobody looks like another', new Set(people.map((p) => p.figure)).size === people.length, `${people.length} figures`);
   await close();
 }
 
@@ -756,7 +913,7 @@ async function fallback() {
 
 const model = await startModel();
 try {
-  for (const part of [classic, buildings, ways, sides, chat, roofs, life, rest, forms, words, memory, crowd, small, fallback]) if (ONLY.includes(part.name)) await part();
+  for (const part of [classic, buildings, look, ways, sides, chat, roofs, life, rest, forms, words, memory, crowd, small, fallback]) if (ONLY.includes(part.name)) await part();
 } catch (err) {
   failed += 1;
   console.error(err);

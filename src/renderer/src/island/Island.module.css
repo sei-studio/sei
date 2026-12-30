@@ -112,6 +112,11 @@
   display: none;
 }
 
+/* Your look fills the window and has a bar of its own. */
+.panel[data-island-panel='look'] {
+  inset: 0;
+}
+
 /* At the smallest window the screens need every pixel (they are laid out for
  * the app's minimum size, 1000 x 560, next to a 74 px rail). */
 @media (max-width: 1040px), (max-height: 660px) {

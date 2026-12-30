@@ -47,6 +47,8 @@ const ACCOUNT_SURFACE_VIEWS: ReadonlySet<View['kind']> = new Set<View['kind']>([
   'draw',
   'character',
   'unique-reveal',
+  // T845: the player's own figure and name.
+  'look',
 ]);
 
 /**

@@ -11,7 +11,7 @@
 /** The one import in App.tsx that leads to the island. */
 export const ISLAND_IMPORT = './island/IslandRoot';
 const STUB = '\0no-island';
-const SCENE = /[\\/]?src[\\/]island[\\/]scene[\\/]/;
+const SCENE = /[\\/]?src[\\/]island[\\/](scene|figure|looks?)[\\/]/;
 
 /** Vite plugin for the renderer. Reads the value App.tsx compares: import.meta.env.VITE_SEI_ISLAND. */
 export function noIsland() {

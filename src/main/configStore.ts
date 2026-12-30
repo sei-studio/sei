@@ -897,6 +897,7 @@ export const RENDERER_SETTABLE_KEYS: readonly (keyof UserConfig)[] = [
   // T845: Settings > Theme > Home view (classic or island) and the island's side rail.
   'home_view',
   'island_rail',
+  'island_look',
   'skin_setup_pending',
   'tutorial_state',
   'has_been_welcomed',

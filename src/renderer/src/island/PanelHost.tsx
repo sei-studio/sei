@@ -21,6 +21,7 @@ import { useIslandStore, type FallbackReason } from '../lib/stores/useIslandStor
 import { useUiStore, type View } from '../lib/stores/useUiStore';
 import { useEscape } from './escape';
 import { IslandIcon } from './IslandIcon';
+import { YourLook } from './look/YourLook';
 import { Town } from './Town';
 import { closePanel, goBack, trackBack } from './panelNav';
 import { isPanel, panelLayout, placeOf, SIDE_PANEL_MIN_W } from './panelRules';
@@ -33,6 +34,8 @@ function usePanelTitle(view: View): string {
   switch (view.kind) {
     case 'home':
       return t('World');
+    case 'look':
+      return t('Your look');
     case 'settings':
       return t('Settings');
     case 'credits':
@@ -151,18 +154,25 @@ export function PanelHost({ children }: PanelHostProps): React.ReactElement {
           aria-label={title}
           tabIndex={-1}
         >
-          <header className={styles.head}>
-            {back ? (
-              <button type="button" className={styles.btn} onClick={goBack} aria-label={t('Back')} data-island-back>
-                <IslandIcon name="back" />
-              </button>
-            ) : null}
-            <h1 className={styles.title}>{title}</h1>
-            <button type="button" className={styles.btn} onClick={closePanel} aria-label={t('Close')} data-island-close>
-              <IslandIcon name="close" />
-            </button>
-          </header>
-          <div className={styles.body}>{children}</div>
+          {view.kind === 'look' ? (
+            // Has a bar of its own, and is the only screen the island draws itself.
+            <YourLook onBack={goBack} />
+          ) : (
+            <>
+              <header className={styles.head}>
+                {back ? (
+                  <button type="button" className={styles.btn} onClick={goBack} aria-label={t('Back')} data-island-back>
+                    <IslandIcon name="back" />
+                  </button>
+                ) : null}
+                <h1 className={styles.title}>{title}</h1>
+                <button type="button" className={styles.btn} onClick={closePanel} aria-label={t('Close')} data-island-close>
+                  <IslandIcon name="close" />
+                </button>
+              </header>
+              <div className={styles.body}>{children}</div>
+            </>
+          )}
         </section>
       ) : null}
     </div>

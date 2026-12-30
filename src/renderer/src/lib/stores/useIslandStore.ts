@@ -10,6 +10,7 @@ import type { UserConfig } from '@shared/characterSchema';
 import { homeViewOf, islandOffered, type HomeViewMode } from '../homeView';
 import { sei } from '../ipcClient';
 import { useTutorialStore } from './useTutorialStore';
+import type { Look } from '../../island/figure/look';
 import type { Place } from '../../island/panelRules';
 import type { BuildingId } from '../../island/sceneFactory';
 
@@ -24,6 +25,8 @@ export type IslandBox =
   | { kind: 'menu' }
   | { kind: 'guild' }
   | { kind: 'workshop' }
+  /** The player's own house: their look, or the settings. */
+  | { kind: 'your-house' }
   | { kind: 'empty-house'; at: BuildingId };
 
 export type FallbackReason = 'scene_failed' | 'load_failed' | 'crashed' | 'context_lost';
@@ -36,23 +39,30 @@ interface IslandState {
   /** The one panel "Back" returns to (never more than one deep). */
   back: Place | null;
   box: IslandBox | null;
+  /** The player's own figure as saved; island/figure/look.ts readLook() reads it. Null: the default one. */
+  look: Record<string, unknown> | null;
   /** What was typed to somebody in the town and not sent, by companion. */
   drafts: Readonly<Record<string, string>>;
-  hydrate: (cfg: Pick<UserConfig, 'home_view' | 'island_rail'>) => void;
+  hydrate: (cfg: Pick<UserConfig, 'home_view' | 'island_rail' | 'island_look'>) => void;
   /** Saves first, then switches: Settings remounts on the switch and re-reads config. */
   setHomeView: (v: HomeViewMode) => Promise<void>;
   setShowRail: (v: boolean) => Promise<void>;
+  /** Saves the figure (and the name next to it), then shows it. */
+  setLook: (v: Look, name?: string) => Promise<void>;
+  /** Counts account switches: a figure from before one is not saved after it. */
+  scope: number;
   fail: (reason: FallbackReason) => void;
   setBack: (v: Place | null) => void;
   setBox: (b: IslandBox | null) => void;
   setDraft: (characterId: string, text: string) => void;
-  /** Account switch: boxes, drafts and the back place name the old account's people. */
+  /** Account switch: boxes, drafts and the back place name the old account's people, and the figure is the old player's. */
   resetForScope: () => void;
 }
 
-async function save(patch: Partial<UserConfig>): Promise<void> {
+async function save(patch: Partial<UserConfig>, still: () => boolean = () => true): Promise<void> {
   try {
     const cfg = await sei.getConfig();
+    if (!still()) return;
     await sei.saveConfig({ ...cfg, ...patch });
   } catch {
     /* the choice still holds for this session */
@@ -73,8 +83,10 @@ export const useIslandStore = create<IslandState>((set, get) => ({
   failed: false,
   back: null,
   box: null,
+  look: null,
   drafts: {},
-  hydrate: (cfg) => set({ homeView: homeViewOf(cfg), showRail: cfg.island_rail === true }),
+  scope: 0,
+  hydrate: (cfg) => set({ homeView: homeViewOf(cfg), showRail: cfg.island_rail === true, look: cfg.island_look ?? null }),
   setHomeView: async (v) => {
     if (v === get().homeView && !get().failed) return;
     await save({ home_view: v });
@@ -86,6 +98,16 @@ export const useIslandStore = create<IslandState>((set, get) => ({
     await save({ island_rail: v });
     set({ showRail: v });
   },
+  setLook: async (v, name) => {
+    const { scope } = get();
+    const look = { ...v };
+    const same = (): boolean => get().scope === scope;
+    // The town first: it is about to be seen again, and the disk can take its time.
+    set({ look });
+    await save({ island_look: look, ...(name ? { preferred_name: name } : null) }, same);
+    // The town reads the name again whenever there is a new look, and now it finds the new one.
+    if (name && same() && get().look === look) set({ look: { ...look } });
+  },
   fail: (reason) => {
     if (get().failed) return;
     set({ failed: true, back: null, box: null });
@@ -94,7 +116,7 @@ export const useIslandStore = create<IslandState>((set, get) => ({
   setBack: (v) => set({ back: v }),
   setBox: (b) => set({ box: b }),
   setDraft: (id, text) => set((s) => ({ drafts: { ...s.drafts, [id]: text } })),
-  resetForScope: () => set({ back: null, box: null, drafts: {} }),
+  resetForScope: () => set((s) => ({ back: null, box: null, drafts: {}, look: null, scope: s.scope + 1 })),
 }));
 
 /** Pure: is the island the home right now? */

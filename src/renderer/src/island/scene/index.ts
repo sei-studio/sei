@@ -14,6 +14,7 @@ export type SpotId = 'bridge' | 'jetty' | 'bigTree';
 export type PlaceId = BuildingId | SpotId;
 export type Gesture = 'wave' | 'dance' | 'laugh' | 'hug';
 export type Hit = { kind: 'building'; id: BuildingId } | { kind: 'person'; id: string } | { kind: 'ground'; x: number; y: number };
+/** figure: a name of FIGURES, or a look of the maker (figure/look.ts) as JSON, which is drawn. */
 export interface Person {
   id: string; name: string; figure: string; isPlayer?: boolean;
   /** null: where they are now, which ends a walk half way. */
@@ -40,6 +41,8 @@ export interface IslandScene {
   where(id: string): Whereabouts | null;
   /** The place a spot on the ground belongs to, null in the open. */
   placeAt(s: { x: number; y: number }): PlaceId | null;
+  /** One short step towards that side of the screen, for the arrow keys; called again while the key is held. */
+  stride(id: string, right: number, down: number): void;
   /** 45 degrees. 1: the near side of the island moves to the left. */
   turn(step: -1 | 1): void;
   /** Which kind of side is in front now, or will be when the turn ends. */

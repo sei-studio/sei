@@ -10,7 +10,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TownGesture, TownIcon, TownOrder, TownSeen, TownSnapshot } from '@shared/town';
 import { sei } from '../lib/ipcClient';
 import { PLAYER_ID } from './people';
-import type { IslandScene, Person } from './sceneFactory';
+import type { IslandScene, Person, PlaceId } from './sceneFactory';
 
 /** The town opens without the main process after this long. */
 const WAIT_MS = 1500;
@@ -42,15 +42,20 @@ export function useTown(scene: IslandScene | null, seen: Exclude<TownSeen, 'clos
   const latest = useRef<TownSnapshot | null>(null);
   const given = useRef<TownSnapshot | null>(null);
   const told = useRef(new Set<string>());
+  const said = useRef<PlaceId | null>(null);
   latest.current = snapshot;
 
   const tell = useCallback(
-    (playerAt?: null): void => {
+    (once = false): void => {
       if (!api || !scene) return;
       // Not placed yet: the player starts at their own house.
       const me = scene.where(PLAYER_ID) ?? { place: 'yourHouse' as const, moving: false };
+      const playerAt = me.moving ? null : me.place;
+      // Every step with the arrow keys is a walk of its own.
+      if (once && playerAt === said.current) return;
+      said.current = playerAt;
       void api
-        .view({ seen, playerAt: playerAt === null || me.moving ? null : me.place })
+        .view({ seen, playerAt })
         .then((s) => setSnapshot(s))
         .catch(() => {})
         .finally(() => setReady(true));
@@ -82,7 +87,7 @@ export function useTown(scene: IslandScene | null, seen: Exclude<TownSeen, 'clos
     },
     [api, scene],
   );
-  useEffect(() => scene?.on('rest', (id, r) => (id === PLAYER_ID ? tellNow.current() : arrived(id, r))), [scene, arrived]);
+  useEffect(() => scene?.on('rest', (id, r) => (id === PLAYER_ID ? tellNow.current(true) : arrived(id, r))), [scene, arrived]);
 
   useEffect(() => {
     if (!api || !scene) return;
@@ -126,5 +131,5 @@ export function useTown(scene: IslandScene | null, seen: Exclude<TownSeen, 'clos
     },
     [scene, arrived],
   );
-  return { snapshot, ready, gestures, place, leaving: useCallback(() => tellNow.current(null), []), order: useCallback((o) => void api?.order(o).catch(() => {}), [api]) };
+  return { snapshot, ready, gestures, place, leaving: useCallback(() => tellNow.current(true), []), order: useCallback((o) => void api?.order(o).catch(() => {}), [api]) };
 }

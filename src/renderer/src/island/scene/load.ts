@@ -1,4 +1,7 @@
 /** Reads the picture data and turns it into what the graphics card needs. Runs once per scene. */
+import type { Look } from '../figure/look';
+import type { Pixels } from '../figure/sheet';
+import { sheetSoon } from '../figure/soon';
 import { BufferAttribute, BufferGeometry, DataTexture, NearestFilter, RGBAFormat, UnsignedByteType } from 'three';
 import { assetUrl } from './assets';
 import { lab, R, type Vec3 } from './math';
@@ -96,17 +99,20 @@ export function landFile(file: Uint8Array): Land {
   return { px, w: h.w, h: h.h, geo: g, hang: m ? points(P, N, C, V) : null, fade: h.fade ?? [] };
 }
 
+function drawn(d: Pixels): { tex: DataTexture; d: Pixels } {
+  const tex = new DataTexture(new Uint8Array(d.data.buffer), d.width, d.height, RGBAFormat, UnsignedByteType, undefined, undefined, undefined, NearestFilter, NearestFilter);
+  tex.needsUpdate = true;
+  return { tex, d };
+}
+
 /** A picture without any colour management, so every pixel arrives as painted. */
-async function picture(name: string, signal?: AbortSignal): Promise<{ tex: DataTexture; d: ImageData }> {
+async function picture(name: string, signal?: AbortSignal): Promise<{ tex: DataTexture; d: Pixels }> {
   const b = await createImageBitmap(await (await get(name, signal)).blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
   const x = new OffscreenCanvas(b.width, b.height).getContext('2d', { willReadFrequently: true });
   if (!x) throw new Error('island: no 2d canvas');
   x.drawImage(b, 0, 0);
   b.close();
-  const d = x.getImageData(0, 0, x.canvas.width, x.canvas.height);
-  const tex = new DataTexture(new Uint8Array(d.data.buffer), d.width, d.height, RGBAFormat, UnsignedByteType, undefined, undefined, undefined, NearestFilter, NearestFilter);
-  tex.needsUpdate = true;
-  return { tex, d };
+  return drawn(x.getImageData(0, 0, x.canvas.width, x.canvas.height));
 }
 
 export const loadSky = async (time: 'day' | 'night', signal?: AbortSignal): Promise<DataTexture> => (await picture(time === 'day' ? 'sky.png' : 'sky-night.png', signal)).tex;
@@ -115,7 +121,7 @@ export const CELL_W = 32, CELL_H = 48, FRAMES = 13, ROWS = 4;
 
 /** A figure sheet: cells of 32x48, rows front, left, right, back; 0 rest, 1 breath, 2 blink, 3-8 walk, 9 sit. */
 export async function loadFigure(name: string, signal?: AbortSignal): Promise<Figure> {
-  const { tex, d } = await picture(`people/${name}.png`, signal), solid = new Uint8Array(d.width * d.height);
+  const { tex, d } = name.startsWith('{') ? drawn(await sheetSoon(JSON.parse(name) as Look)) : await picture(`people/${name}.png`, signal), solid = new Uint8Array(d.width * d.height);
   for (let i = 0; i < solid.length; i++) solid[i] = d.data[i * 4 + 3] > 127 ? 1 : 0;
   const foot = Array.from({ length: ROWS }, (_, r) => Array.from({ length: FRAMES }, (_, c) => {
     for (let y = CELL_H - 1; y >= 0; y--) for (let x = 0; x < CELL_W; x++) if (solid[(r * CELL_H + y) * d.width + c * CELL_W + x]) return y + 1;

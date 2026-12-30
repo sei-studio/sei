@@ -14,7 +14,7 @@ import { IslandIcon, type IslandIconName } from './IslandIcon';
 import type { Activity } from './people';
 import { WhoBox } from './TownBoxes';
 import { useMenu } from './keys';
-import { openChat, openTerminal, startAction } from './townActions';
+import { openChat, openLook, openTerminal, startAction } from './townActions';
 import type { CloudOnly } from './useCloudOnly';
 import styles from './Island.module.css';
 
@@ -142,6 +142,10 @@ export function Hud({ party, cloud, activityOf, onFace, onTurn, onView, say }: H
                 <button type="button" role="menuitem" className={styles.row} onClick={() => openTerminal(partyFull)}>
                   <IslandIcon name="meet" />
                   <span>{partyFull ? t('World') : t('Awaken a companion')}</span>
+                </button>
+                <button type="button" role="menuitem" className={styles.row} onClick={openLook}>
+                  <IslandIcon name="person" />
+                  <span>{t('Your look')}</span>
                 </button>
                 {/* The tower, the guild and the workshop stand behind others from some sides. */}
                 <button type="button" role="menuitem" className={styles.row} onClick={() => say(startAction('share', party))}>
