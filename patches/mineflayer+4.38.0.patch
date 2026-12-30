@@ -228,7 +228,7 @@ index 448dfc0..919ab7a 100644
      }
  
 diff --git a/node_modules/mineflayer/lib/plugins/inventory.js b/node_modules/mineflayer/lib/plugins/inventory.js
-index 264b5d6..5712e94 100644
+index 264b5d6..31dc623 100644
 --- a/node_modules/mineflayer/lib/plugins/inventory.js
 +++ b/node_modules/mineflayer/lib/plugins/inventory.js
 @@ -1,6 +1,7 @@
@@ -239,7 +239,28 @@ index 264b5d6..5712e94 100644
  const { toNotchianYaw, toNotchianPitch } = require('../conversions')
  
  module.exports = inject
-@@ -144,7 +145,7 @@ function inject (bot, { hideErrors }) {
+@@ -31,8 +32,19 @@ function inject (bot, { hideErrors }) {
+ 
+   let nextActionNumber = 0 // < 1.17
+   let stateId = -1
++  // Which window stateId belongs to: the server counts per window. A number from
++  // another window makes it send this window back after every click, which is fine.
++  // But if that number happens to become the right one with the first click, the
++  // second click gets no answer and our slots stay as they were after the first:
++  // an item just moved into the hand is missing here. So such a number goes out
++  // as -1, which is never right.
++  let stateIdWindow = null
+   if (bot.supportFeature('stateIdUsed')) {
+-    const listener = packet => { stateId = packet.stateId }
++    const listener = packet => {
++      stateId = packet.stateId
++      // -1 is the cursor, -2 the inventory behind a window (unsigned on 1.20.5 to 1.21.1)
++      if (packet.windowId >= 0 && packet.windowId < 128) stateIdWindow = packet.windowId
++    }
+     bot._client.on('window_items', listener)
+     bot._client.on('set_slot', listener)
+   }
+@@ -144,7 +156,7 @@ function inject (bot, { hideErrors }) {
  
    function deactivateItem () {
      const body = {
@@ -248,7 +269,7 @@ index 264b5d6..5712e94 100644
        location: new Vec3(0, 0, 0),
        face: 5
      }
-@@ -241,8 +242,8 @@ function inject (bot, { hideErrors }) {
+@@ -241,8 +253,8 @@ function inject (bot, { hideErrors }) {
        })
      }
  
@@ -259,6 +280,15 @@ index 264b5d6..5712e94 100644
    }
  
    async function activateEntity (entity) {
+@@ -608,7 +620,7 @@ function inject (bot, { hideErrors }) {
+     if (bot.supportFeature('stateIdUsed')) { // 1.17.1 +
+       bot._client.write('window_click', {
+         windowId: window.id,
+-        stateId,
++        stateId: stateIdWindow === window.id ? stateId : -1,
+         slot,
+         mouseButton,
+         mode,
 diff --git a/node_modules/mineflayer/lib/plugins/physics.js b/node_modules/mineflayer/lib/plugins/physics.js
 index cecae69..34e4b52 100644
 --- a/node_modules/mineflayer/lib/plugins/physics.js

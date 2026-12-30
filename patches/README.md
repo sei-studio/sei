@@ -56,6 +56,12 @@ Three corrections that also change 26.3 (checked in the class files of both serv
   number belongs to a spectator action, so her arm did not move for other players. Using or placing
   a block no longer sends a swing of its own on 26.3+; the server plays that one.
 
+One more in `mineflayer+4.38.0` that is not about 26.4 and changes 1.17.1 and up: clicks no longer
+carry the state number of another window (`inventory.js`, `stateIdWindow`). Right after a crafting
+table closed, the table's number could be one ahead of the inventory's. The server then answered
+only the first of the two clicks that equip a tool, and the hand looked empty on our side, so she
+dug stone at hand speed and gave up. Seen on 26.3 and 26.4; test: `windowStateId.test.js`.
+
 Covered by `src/bot/adapter/minecraft/mc264.test.js` and `connect.versions.test.js`.
 
 ### Sei-only hunk: direct palette width (261203)
