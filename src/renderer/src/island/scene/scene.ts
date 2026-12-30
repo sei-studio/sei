@@ -8,7 +8,7 @@ import { hitAt } from './hit';
 import { BUILDING_IDS, ITEMS, MODELS, type Item } from './layout';
 import { load, loadFigure, loadLand, loadSky, points, type Figure, type Land } from './load';
 import { Maker } from './grow/maker';
-import { inTurns, planOf, type GrowView } from './grow/plan';
+import { inTurns, lanternsOf, planOf, type GrowView } from './grow/plan';
 import { FIGURES } from './assets';
 import { WalkMap } from './walkmap';
 import type { BuildingId, BuildingRect, Gesture as PersonGesture, Hit, IslandScene, Person, PlaceId, Whereabouts } from './index';
@@ -19,7 +19,7 @@ const TURN = 520, FADE = 220, GLIDE = 380, DUSK = 700, OPENING = 1500;
 const IDLE_MS = 125, WALK_MS = 30;
 const MAX_DPR = 2;
 /** What grew waits this long at most for the first picture with everybody. */
-const PEOPLE_FIRST = 10_000;
+const PEOPLE_FIRST = 60_000;
 const FALLBACK = 'kai';
 /** height of a figure in tiles, for name tags */
 const TALL = 1.42;
@@ -230,7 +230,7 @@ class Living implements IslandScene {
     for (const until = performance.now() + PEOPLE_FIRST; performance.now() < until && ([...this.figures.values()].includes(null) || this.stale || e.dirty) && !late();) await new Promise((r) => setTimeout(r, 100));
     if (late()) return;
     // Everything is made before anything changes: one new picture, not one for each house.
-    const lamps: Vec3[][] = [], ready: (() => void)[] = [];
+    const lamps = lanternsOf(plan), ready: (() => void)[] = [];
     for (const i of this.items) if (i.building && !plan.houses.some((h) => h.item === i.id)) { const { id, building } = i; ready.push(() => { e.setHouse(id, null); this.tops.delete(building); }); }
     for (const h of plan.houses) {
       const s = await shape(`${h.model} ${JSON.stringify(h.view)}`, () => this.maker.house(h.model, h.view)), at = this.items.find((i) => i.id === h.item)?.at;
