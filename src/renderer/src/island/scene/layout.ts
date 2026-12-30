@@ -5,6 +5,7 @@
 import island from './island.json';
 import models from './models.json';
 import { lift, snap, type Vec3 } from './math';
+import { PORTAL_MODEL } from './portal';
 import type { BuildingId, SpotId } from './index';
 
 export interface LandBlock { id: string; x: number[]; y: number[]; z: number; bottom: number }
@@ -39,7 +40,7 @@ export const MODELS = models as Record<string, ModelInfo>;
 
 /** which model stands for which building */
 const BUILDING_MODEL: Record<BuildingId, string> = {
-  portal: 'gate', guild: 'guild', campfire: 'camp', yourHouse: 'home', workshop: 'workshop', tower: 'lookout-tower', terminal: 'terminal',
+  portal: PORTAL_MODEL, guild: 'guild', campfire: 'camp', yourHouse: 'home', workshop: 'workshop', tower: 'lookout-tower', terminal: 'terminal',
   house1: 'sui', house2: 'pot', house3: 'penguin', house4: 'stone-cottage', house5: 'timber-house',
 };
 const BUILDING_OF = new Map(Object.entries(BUILDING_MODEL).map(([id, m]) => [m, id as BuildingId]));
@@ -97,7 +98,7 @@ export const LIGHTS: Light[] = [
   light(near('house5', 0.9, 1.6, 0.9), 1.3, W, 0.7), light(near('house5', 1.7, 0.9, 1.0), 1.3, W, 0.7),
   light(near('tower', 1, 1, 3.6), 1.5, W, 0.8), light(near('tower', 1.1, 1.8, 1.7), 1.1, W, 0.55),
   light([10.1, 5, 3.1], 2, W, 0.8), light([13.7, 3.2, 2.6], 2, W, 0.8),
-  light(near('portal', 1.7, 1.9, 1.8), 3, P, 0.75),
+  light(near('portal', 1.7, 1.9, 1.8), 3, P, 0.5), light(near('portal', 1.5, 2.2, 0.6), 1.6, C, 0.25),
   light(near('terminal', 1, 1.8, 1.4), 2.1, C, 0.6),
   light(near('workshop', 1, 1, 1.4), 1.4, W, 0.6),
 ];

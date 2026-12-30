@@ -6,12 +6,14 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openPage, type Page } from '../lib/miniDom.testutil';
 
-const seen = vi.hoisted(() => ({ idle: [] as unknown[], moves: true, watch: null as null | { isOff: boolean; o: { start(): void; stop(): void; busy(): boolean; after?: number } }, shown: null as null | ((v: boolean) => void) }));
+const seen = vi.hoisted(() => ({ idle: [] as unknown[], moves: true, watch: null as null | { isOff: boolean; o: { start(): void; stop(): void; busy(): boolean; after?: number }; away: 0 | 1 | 2 }, shown: null as null | ((v: boolean) => void) }));
 vi.mock('./scene/idle/watch', () => ({
   IdleWatch: class {
     isOff = true;
+    away = 0 as 0 | 1 | 2;
     constructor(_: unknown, readonly o: { start(): void; stop(): void; busy(): boolean }) { seen.watch = this; }
     off(b: boolean): void { this.isOff = b; }
+    quiet(): 0 | 1 | 2 { return this.away; }
     dispose(): void {}
   },
 }));
@@ -108,9 +110,12 @@ describe('the controls', () => {
     const stage = page.find('[data-island-paused]')!, was = stage.getAttribute('class');
     await page.act(() => seen.watch!.o.start());
     expect(stage.getAttribute('class')).not.toBe(was);
-    expect(seen.idle).toEqual([{ seconds: undefined }]);
+    const o = seen.idle[0] as { seconds?: number; quiet(): number };
+    expect(seen.idle).toHaveLength(1);
+    expect(o.seconds).toBeUndefined();
+    for (const q of [0, 1, 2] as const) { seen.watch!.away = q; expect(o.quiet()).toBe(q); } // the scene hears whether the player is in another app
     await page.act(() => seen.watch!.o.stop());
     expect(stage.getAttribute('class')).toBe(was);
-    expect(seen.idle).toEqual([{ seconds: undefined }, null]);
+    expect(seen.idle).toEqual([o, null]);
   });
 });

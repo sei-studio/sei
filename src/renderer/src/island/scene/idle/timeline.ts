@@ -40,6 +40,9 @@ const BODY = 0.7;
 /** Never closer than this many picture pixels: in a small window a house alone would fill it. */
 const LEAST_W = 400, LEAST_H = 250;
 
+/** How little may be drawn: 0 no limit, 1 no turn, which draws the whole island for each picture, 2 only the wide look, at rest. */
+export type Quiet = 0 | 1 | 2;
+
 export interface Somebody {
   id: string;
   at: Vec3;
@@ -69,6 +72,7 @@ export interface World {
   grown: readonly Vec3[];
   /** Nothing stands before this spot now. `thick`: how far it may lie inside of something, in tiles. */
   seen(p: Vec3, thick?: number): boolean;
+  quiet?: Quiet;
 }
 export interface Pose {
   move: Move;
@@ -81,6 +85,8 @@ export interface Pose {
   turning: boolean;
   /** 0: things in front of houses are solid, as they are while the island turns */
   clear: number;
+  /** Stands still until there is no limit any more: nothing has to be drawn for it. */
+  rest: boolean;
 }
 
 type UV = readonly [number, number];
@@ -149,7 +155,7 @@ export function dice(seed: number): () => number {
   return () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
-interface Shot { move: Move; k: number; yaw: number; soft: boolean; t: number; /** seconds it may take */ last: number; ending: boolean; /** ends for somebody who walks */ rush?: boolean; turn?: { from: number; to: number; a: UV; b: UV }; way?: Way; fast: number; s: number; v: number; rest: number; who?: string[]; cam?: { v: [number, number]; aim: UV; snap: UV; left: boolean; stay: number } }
+interface Shot { move: Move; k: number; yaw: number; soft: boolean; t: number; /** seconds it may take */ last: number; ending: boolean; /** ends for somebody who walks */ rush?: boolean; /** nothing moves */ hold?: boolean; turn?: { from: number; to: number; a: UV; b: UV }; way?: Way; fast: number; s: number; v: number; rest: number; who?: string[]; cam?: { v: [number, number]; aim: UV; snap: UV; left: boolean; stay: number } }
 
 export class Round {
   private readonly roll: () => number;
@@ -178,7 +184,7 @@ export class Round {
 
   step(dt: number, w: World): Pose {
     const old = this.shot;
-    if (!old || this.over(old)) this.shot = this.next(w);
+    if (!old || this.over(old, w)) this.shot = this.next(w);
     const s = this.shot!, soft = s !== old && s.soft;
     if (s !== old) { this.k = s.k; this.yaw = s.yaw; if (s.way) this.at = s.way.at(0); }
     s.t += dt;
@@ -186,12 +192,13 @@ export class Round {
     if (!s.soft || s.t > SOFT_S * 0.35 || s.cam) this.go(s, dt, w);
     if (s.turn) this.yaw = s.turn.from + (s.turn.to - s.turn.from) * ease((s.t - this.lead(s)) / this.turnS);
     const turning = !!s.turn && s.t > this.lead(s) && this.yaw !== s.turn.to;
-    return { move: s.move, k: s.k, yaw: this.yaw, u: this.at[0] + (s.cam?.snap[0] ?? 0), v: this.at[1] + (s.cam?.snap[1] ?? 0), soft, turning, clear: s.turn && this.yaw !== s.turn.to ? clamp((this.lead(s) - s.t) / CLEAR_S, 0, 1) : 1 };
+    return { move: s.move, k: s.k, yaw: this.yaw, u: this.at[0] + (s.cam?.snap[0] ?? 0), v: this.at[1] + (s.cam?.snap[1] ?? 0), soft, turning, clear: s.turn && this.yaw !== s.turn.to ? clamp((this.lead(s) - s.t) / CLEAR_S, 0, 1) : 1, rest: !!s.hold };
   }
 
   private get turnS(): number { return Math.max(TURN_LEAST, Math.min(TURN_S, (this.seconds * TURN_S) / MOVE_S)); }
   private lead(s: Shot): number { return CLEAR_S + (s.soft ? SOFT_S : 0); }
-  private over(s: Shot): boolean {
+  private over(s: Shot, w: World): boolean {
+    if (s.hold) return w.quiet !== 2;
     if (s.turn) return s.t > this.lead(s) + this.turnS + 1;
     return s.rest > (s.rush ? 0.1 : 0.6);
   }
@@ -199,11 +206,12 @@ export class Round {
   // ---- within one move
 
   private go(s: Shot, dt: number, w: World): void {
+    if (s.hold) return;
     if (s.turn) { this.at = mix(s.turn.a, s.turn.b, ease((s.t - this.lead(s)) / this.turnS)); return; }
-    if (s.cam) { this.follow(s, dt, w); return; }
+    if (s.cam) { if (w.quiet === 2) s.cam.left = true; this.follow(s, dt, w); return; }
     if (!s.rush && this.better(s, w)) s.rush = s.ending = true;
     const all = s.way!.length, stop = s.rush ? 0.7 : 1.4;
-    if (s.t > s.last - stop * 1.5 || this.empty(s, w)) s.ending = true;
+    if (s.t > s.last - stop * 1.5 || w.quiet === 2 || this.empty(s, w)) s.ending = true;
     const want = s.ending ? 0 : Math.min(s.fast, (all - s.s) / stop + 0.2);
     s.v += clamp(want - s.v, (-s.fast * dt) / stop, (s.fast * dt) / 2);
     s.s = Math.min(all, s.s + s.v * dt);
@@ -246,6 +254,12 @@ export class Round {
   // ---- which one is next
 
   private next(w: World): Shot {
+    if (w.quiet === 2) {
+      const all = w.frame.fit, soft = !this.goesOn(all);
+      if (soft) this.at = inside([0, 0], room(w.frame, all, this.yaw));
+      this.fresh = false;
+      return { ...EMPTY, move: 'wide', k: all, yaw: this.yaw, soft, hold: true };
+    }
     if (this.left.includes('walk') && this.walker(w, WALKS_S)) this.later = [];
     for (let go = this.later.shift(); go; go = this.later.shift()) { const s = go(w); if (s) return s; }
     for (let turn = 0; turn < 2; turn++) {
@@ -279,6 +293,7 @@ export class Round {
       return this.glide(m, w, all, [start, inside([start[0] + (right ? long : -long), start[1] + up], r)], !from);
     }
     if (m === 'turn') {
+      if (w.quiet) return null;
       const to = yaw === FLAT ? DIAGONAL : FLAT, soft = !this.goesOn(all), a = soft ? inside([0, 0], room(w.frame, all, yaw)) : this.at;
       if (soft) this.at = a;
       return { ...EMPTY, move: m, k: all, yaw, soft, turn: { from: yaw, to, a, b: inside(mix(a, [0, 0], 0.7), room(w.frame, all, to)) } };

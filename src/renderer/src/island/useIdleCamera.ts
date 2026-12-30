@@ -2,7 +2,8 @@
  * The idle camera in the app (T845): after five minutes without a key, the
  * mouse or a finger the controls fade and the scene moves its camera by
  * itself; the first touch brings everything back and does nothing else. With
- * reduced motion only the controls fade.
+ * reduced motion only the controls fade. While the player works in another app
+ * it goes on without its turns, and rests after twenty minutes of that.
  *
  * To see it at once in a dev run: `localStorage['sei.island.idle'] = '5'`
  * (seconds one move takes) and reload.
@@ -43,7 +44,7 @@ export function useIdleCamera(scene: IslandScene | null, off: boolean): boolean 
       after: seconds ? DEV_AFTER : undefined,
       busy: somethingOpen,
       start: () => {
-        sceneRef.current?.setIdle({ seconds });
+        sceneRef.current?.setIdle({ seconds, quiet: () => w.quiet() });
         setIdle(true);
       },
       stop: () => {

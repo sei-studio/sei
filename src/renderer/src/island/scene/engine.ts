@@ -14,6 +14,7 @@ import { FALLS, LAND, LIGHTS, MODELS, PIVOT, ROCKS, UNDER, WATER, type Item } fr
 import { lab, R, type Vec3 } from './math';
 import { CELL_H, CELL_W, type Data, type FallPicture, type Figure, type Land } from './load';
 import { FALL_ID, WATER_ID, type Drawn, type Look } from './hit';
+import { bitsAt, PART, PORTAL_MODEL, stepAt, type Bit } from './portal';
 
 /** A figure to draw. */
 export interface Actor { id: string; at: Vec3; row: number; frame: number; sheet: Figure }
@@ -85,7 +86,8 @@ export class Engine {
   private readonly none = new Camera();
   private readonly still = new Scene();
   private readonly folk = new Scene();
-  private readonly men: { mesh: Mesh; actor: Actor | Extra | null; shadow: boolean }[] = [];
+  private readonly men: { mesh: Mesh; actor: Actor | Extra | Bit | null; shadow: boolean }[] = [];
+  private readonly portal: Item | undefined;
   private readonly manGeo = new BufferGeometry();
   private readonly quadGeo = new BufferGeometry();
   private readonly uCam = { value: new Vector4() };
@@ -118,6 +120,7 @@ export class Engine {
     const r = (this.r = new WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: false }));
     r.autoClear = false;
     this.sky = data.sky;
+    this.portal = items.find((i) => i.model === PORTAL_MODEL);
     const keep = <T extends { dispose(): void }>(o: T): T => { this.trash.push(o); return o; };
     this.quadGeo.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
     keep(this.quadGeo);
@@ -150,6 +153,7 @@ export class Engine {
       uCam: this.uCam, uC: this.uC, uLP, uLN, uNight, uFlame, tSky, tSkyN,
       tA: { value: null }, tB: { value: null }, tA2: { value: null }, tB2: { value: null },
       tPal: { value: keep(paletteTex(data.palette)) }, tSide: { value: keep(labTex(data.falls.side)) }, tMist: { value: keep(labTex(data.falls.mist)) },
+      tGate: { value: keep(labTex(data.portal.colours)) }, uStep: { value: 0 },
       uOff: { value: new Vector2() }, uSize: { value: new Vector2() }, uSky: { value: new Vector2() }, uPh: { value: 0 }, uT: { value: 0 }, uGhost: { value: 0 }, uSel: { value: 0 }, uSelOn: { value: 0 }, uLine: { value: 1 },
       wR: { value: v4(WATER.map((q) => [...q.x, ...q.y])) }, wZ: { value: v4(WATER.map((q) => [q.z, q.flow[1] === 'y' ? 1 : 0, q.round ?? 0, 0])) },
       fA: { value: v4(FALLS.map((f) => [f.at, ...f.span, f.top])) }, fB: { value: v4(FALLS.map((f) => [f.foot, f.side[1] === 'y' ? 1 : 0, f.side[0] === '+' ? 1 : -1, f.mist ? 1 : 0])) },
@@ -160,8 +164,9 @@ export class Engine {
     keep(this.manGeo);
     const { uOff, uSize } = this.light.uniforms;
     this.man = keep(material(S.manVS, S.manFS(LIGHTS), {
-      uLP, uLN, uNight, uFlame, uOff, uSize, tMan: { value: null }, tA: { value: null }, tB: { value: null }, uBox: { value: new Vector4() }, uCell: { value: new Vector2() }, uFoot: { value: new Vector3() }, uShadow: { value: 0 }, uWorld: { value: new Vector3() },
+      uLP, uLN, uNight, uFlame, uOff, uSize, tMan: { value: null }, tA: { value: null }, tB: { value: null }, uBox: { value: new Vector4() }, uCell: { value: new Vector2() }, uFoot: { value: new Vector3() }, uShadow: { value: 0 }, uBit: { value: -1 }, uRim: { value: 0 }, uSel: { value: 0 }, uFade: { value: 1 }, uWorld: { value: new Vector3() },
     }, { ...FLAT, transparent: true, blending: NormalBlending }));
+    keep(data.portal.parts.tex);
     this.blit = keep(material(S.quadVS, S.blitFS, { uNight, tSky, tSkyN, tS: { value: null }, uK: { value: new Vector3() }, uSh: { value: new Vector2() }, uSky: { value: new Vector2() } }, FLAT));
     const quad = (m: RawShaderMaterial): Scene => { const o = new Mesh(this.quadGeo, m), s = new Scene(); o.frustumCulled = false; s.add(o); return s; };
     this.quads = { res: quad(this.res), light: quad(this.light), blit: quad(this.blit) };
@@ -380,19 +385,41 @@ export class Engine {
     });
   }
 
+  /** The Portal's small parts as they are now. */
+  private bits(): Bit[] { return this.portal ? bitsAt(this.portal.at, this.view, stepAt(this.time), this.cam, this.origin) : []; }
+
   private castFigures(): void {
-    const count = this.actors.length + this.extras.length;
+    const bits = this.bits(), count = this.actors.length + this.extras.length + bits.length;
     while (this.men.length < count * 2) {
-      const shadow = this.men.length % 2 === 0, mesh = new Mesh(this.manGeo, this.man), m = { mesh, shadow, actor: null as Actor | Extra | null };
+      const shadow = this.men.length % 2 === 0, mesh = new Mesh(this.manGeo, this.man), m = { mesh, shadow, actor: null as Actor | Extra | Bit | null };
       mesh.frustumCulled = false;
       mesh.onBeforeRender = () => this.setMan(m.actor!, shadow);
       this.folk.add(mesh);
       this.men.push(m);
     }
-    const far = [...this.actors, ...this.extras].map((a) => [project(a.at, this.cam, this.origin)[2] - ('tex' in a ? a.over * 0.01 : 0), a] as const).sort((p, q) => q[0] - p[0]);
-    this.men.forEach((m, i) => { const n = i >> 1, a = far[n]?.[1] ?? null; m.mesh.visible = !!a && !(m.shadow && 'tex' in a && !a.shade); m.actor = a; m.mesh.renderOrder = m.shadow ? n : 1000 + n; });
+    const far = [...this.actors, ...this.extras, ...bits].map((a) => ['front' in a ? a.order : project(a.at, this.cam, this.origin)[2] - ('tex' in a ? a.over * 0.01 : 0), a] as const).sort((p, q) => q[0] - p[0]);
+    this.men.forEach((m, i) => { const n = i >> 1, a = far[n]?.[1] ?? null; m.mesh.visible = !!a && !(m.shadow && ('front' in a || ('tex' in a && !a.shade))); m.actor = a; m.mesh.renderOrder = m.shadow ? n : 1000 + n; });
   }
-  private setMan(a: Actor | Extra, shadow: boolean): void {
+  private setBit(a: Bit): void {
+    const u = this.man.uniforms, o = this.light.uniforms.uOff.value as Vector2, id = this.portal!.id, rim = this.selected === id ? (this.light.uniforms.uLine.value as number) : 0;
+    // From behind the Portal itself is see-through. Its parts are there as long as it is.
+    const pale = this.ghostReady && !!this.fadeSet()?.includes(id), g = pale ? this.A : this.front;
+    u.uBox.value.set(a.x - o.x - rim, a.y - o.y - rim, PART + 2 * rim, PART + 2 * rim);
+    u.uCell.value.set(a.u, a.v);
+    u.tMan.value = this.data.portal.parts.tex;
+    u.uFoot.value.set(a.x - o.x + PART / 2, a.y - o.y + PART / 2, a.depth);
+    u.uWorld.value.set(...a.at);
+    u.uShadow.value = 0;
+    u.uBit.value = a.depth - a.front;
+    u.uRim.value = rim;
+    u.uSel.value = id;
+    u.uFade.value = pale ? 1 - this.ghost * 0.72 : 1;
+    u.tA.value = g.textures[0];
+    u.tB.value = g.textures[1];
+    this.man.uniformsNeedUpdate = true;
+  }
+  private setMan(a: Actor | Extra | Bit, shadow: boolean): void {
+    if ('front' in a) { this.setBit(a); return; }
     const u = this.man.uniforms, o = this.light.uniforms.uOff.value as Vector2, q = project(a.at, this.cam, this.origin), x = Math.round(q[0]) - o.x, y = Math.round(q[1]) - o.y, g = this.front;
     if (shadow) u.uBox.value.set(x - 12, y - 5, 27, 11);
     if ('tex' in a) {
@@ -405,6 +432,7 @@ export class Engine {
       u.tMan.value = a.sheet.tex;
     }
     u.uFoot.value.set(x, y, q[2]);
+    u.uBit.value = -1;
     u.uWorld.value.set(...a.at);
     u.uShadow.value = shadow ? ('tex' in a ? a.shade / 12 : 1) : 0;
     u.tA.value = g.textures[0];
@@ -418,6 +446,7 @@ export class Engine {
     u.uOff.value.set(ox, oy);
     u.uPh.value = (Math.floor(this.time * 8) % 24) / 24;
     u.uT.value = this.time;
+    u.uStep.value = stepAt(this.time);
     u.uGhost.value = this.ghostReady ? this.ghost : 0;
     u.uSel.value = this.selected;
     u.uSelOn.value = this.selected ? 1 : 0;
@@ -447,9 +476,17 @@ export class Engine {
     if (w <= 0 || h <= 0) return () => null;
     const b = new Uint8Array(w * h * 4);
     this.r.readRenderTargetPixels(faded ? this.A : this.front, x0, y0, w, h, b, 0, 1);
+    // The Portal's small parts are not in that picture, but a click on one is a click on the Portal.
+    const parts = this.data.portal.parts.d, bits = this.bits().filter((q) => q.x < x0 + w && q.x + PART > x0 && q.y < y0 + h && q.y + PART > y0);
     return (px, py) => {
       const i = px - x0, j = py - y0, o = (j * w + i) * 4;
-      return i < 0 || j < 0 || i >= w || j >= h ? null : { id: b[o + 3], depth: b[o + 3] === 255 ? 99 : ((b[o] * 65536 + b[o + 1] * 256 + b[o + 2]) / 16777215) * 80 - 40 };
+      if (i < 0 || j < 0 || i >= w || j >= h) return null;
+      const at = { id: b[o + 3], depth: b[o + 3] === 255 ? 99 : ((b[o] * 65536 + b[o + 1] * 256 + b[o + 2]) / 16777215) * 80 - 40 };
+      for (const q of bits) {
+        const u = px - q.x, v = py - q.y;
+        if (u >= 0 && v >= 0 && u < PART && v < PART && q.front < at.depth && parts.data[((q.v + v) * parts.width + q.u + u) * 4 + 3] > 127) { at.id = this.portal!.id; at.depth = q.front; }
+      }
+      return at;
     };
   }
 

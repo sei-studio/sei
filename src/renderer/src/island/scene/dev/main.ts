@@ -48,7 +48,8 @@ button('follow me', () => scene.focus('me'));
 
 if (q.has('idle')) {
   const quiet = (b: boolean): void => { for (const el of [bar, tags, out]) el.style.opacity = b ? '0' : ''; };
-  new IdleWatch(window, { after: 1000, start: () => { quiet(true); scene.setIdle({ seconds: Number(q.get('idle')) || undefined }); }, stop: () => { quiet(false); scene.setIdle(null); } }).off(false);
+  const watch = new IdleWatch(window, { after: 1000, start: () => { quiet(true); scene.setIdle({ seconds: Number(q.get('idle')) || undefined, quiet: () => watch.quiet() }); }, stop: () => { quiet(false); scene.setIdle(null); } });
+  watch.off(false);
 }
 
 const tags = $('#tags'), made = new Map<string, HTMLElement>();

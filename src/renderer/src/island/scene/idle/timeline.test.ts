@@ -211,6 +211,35 @@ describe('what a move is about', () => {
     for (let i = 0; i < 20_000 && seen.length < 4; i++) { const p = r.step(1 / 15, world(f)); if (!p.turning && p.yaw !== seen[seen.length - 1]) seen.push(p.yaw); }
     expect(seen).toEqual([0, -45, 0, -45]);
   });
+  it('while the player works in another app the island does not turn, and a turn on its way is finished', () => {
+    for (let seed = 0; seed < 20; seed++) {
+      const r = new Round({ seed, from: START });
+      for (let t = 0; t < 400; t += 1 / 5) expect(r.step(1 / 5, world(f, [], { quiet: 1 })).move).not.toBe('turn');
+    }
+    const r = new Round({ seed: 4, from: START });
+    let p = r.step(1 / 15, world(f));
+    while (!p.turning) p = r.step(1 / 15, world(f));
+    for (let i = 0; i < 26 * 15; i++) p = r.step(1 / 15, world(f, [], { quiet: 1 }));
+    expect([VIEWS[0], VIEWS[1]]).toContain(p.yaw);
+    expect(p.move).not.toBe('turn');
+  });
+  it('comes to rest on the wide look from any move, stays there, and goes on after it', () => {
+    const walker = one('a', 7, 7, { way: 60, to: [1, 0] });
+    for (const after of [0.1, 20, 45, 70, 95, 120, 150, 175]) for (const people of [[], [walker]]) {
+      const r = new Round({ seed: 4, from: START });
+      for (let t = 0; t < after; t += 1 / 15) r.step(1 / 15, world(f, people));
+      let p = r.step(1 / 15, world(f, people, { quiet: 2 })), was = p, s = 0;
+      for (; !p.rest && s < 40; s += 1 / 15) { was = p; p = r.step(1 / 15, world(f, people, { quiet: 2 })); if (!p.soft && p.k === was.k) expect(Math.hypot(p.u - was.u, p.v - was.v)).toBeLessThan(12); }
+      expect(s, `after ${after}`).toBeLessThan(28); // a turn may take its time
+      expect(p).toMatchObject({ rest: true, k: f.fit, turning: false, clear: 1 });
+      expect(VIEWS as readonly number[]).toContain(p.yaw);
+      const still = JSON.stringify({ ...p, soft: false });
+      for (let i = 0; i < 2000; i++) expect(JSON.stringify(r.step(1, world(f, people, { quiet: 2 })))).toBe(still);
+      const on = new Set<string>();
+      for (let i = 0; i < 60 * 15; i++) { const q = r.step(1 / 15, world(f, people)); expect(q.rest).toBe(false); on.add(`${q.u.toFixed(1)} ${q.v.toFixed(1)}`); }
+      expect(on.size).toBeGreaterThan(50);
+    }
+  });
   it('starts from the very view the player has when that is a wide one, and fades over from any other', () => {
     const go = (from: typeof START): Pose => new Round({ seed: 1, from }).step(1 / 30, world(f));
     const p = go({ k: f.fit, yaw: -45, u: 0, v: 0 });

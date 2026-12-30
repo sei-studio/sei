@@ -2,6 +2,7 @@
 // 3: the light part that runs a few times a second: sky, water, fire, dark lines, faded things, the chosen building.
 // The day picture is the approved page's, line for line. Added here: night (NIGHT, uNight) and the second sky.
 import type { Light } from './layout';
+import { LIT_BELOW, MOVES, OWN, PART, SHINES, STEPS } from './portal';
 
 const f3 = (v: number): string => v.toFixed(3);
 /** Dusk: darker, turned to violet, and round every lamp the day colours come back warm in seven steps. */
@@ -65,7 +66,7 @@ void main(){ivec2 p=ivec2(gl_FragCoord.xy);if(uSS<1.5){o0=texelFetch(tA,p,0);o0.
  int k=0;float best=1e9;for(int i=0;i<4;i++){bool on=cores>0?core[i]:z[i]<2.;if(!on)continue;float s=z[i]*.16;for(int j=0;j<4;j++)if(cores>0?core[j]:z[j]<2.)s+=length((a[i].xyz-a[j].xyz)*vec3(1.,.5,.5));if(s<best){best=s;k=i;}}
  o0=a[k];o0.a=mod(floor(o0.a*255.+.5),128.)/255.;o1=b[k];}`
 export const sceneFS = (nw: number, nf: number, nr: number, lights: Light[]): string => `precision highp float;precision highp int;precision highp sampler2D;
-uniform sampler2D tA,tB,tA2,tB2,tSky,tPal,tSide,tMist;uniform vec4 uCam,uC;uniform vec2 uOff,uSize,uSky;uniform float uPh,uT,uGhost,uSel,uLine,uSelOn;uniform sampler2D tSkyN;
+uniform sampler2D tA,tB,tA2,tB2,tSky,tPal,tSide,tMist,tGate;uniform int uStep;uniform vec4 uCam,uC;uniform vec2 uOff,uSize,uSky;uniform float uPh,uT,uGhost,uSel,uLine,uSelOn;uniform sampler2D tSkyN;
 uniform vec4 wR[${nw}],wZ[${nw}],fA[${nf}],fB[${nf}],rock[${nr}];uniform vec3 W0,W1,W2,WW;
 out vec4 o;const float TAU=6.28318;
 ${night(lights)}float dep(vec4 b){return dot(floor(b.xyz*255.+.5),vec3(65536.,256.,1.))/16777215.*80.-40.;}
@@ -94,14 +95,15 @@ vec3 fall(int i,vec2 p){bool sx=fB[i].y<.5;float A=(p.x-uC.z)/(24.*uCam.z),c=fA[
  if(min(a-fA[i].y,fA[i].z-a)<.06)C=WW;if(t<.14+.1*(sin(a*17.)+sin(a*29.+2.)))C=WW;
  if(mist){float q=(t-2.6)/(fA[i].w-fB[i].x-2.6),h=hs(floor(a*34./3.)*12.9898,43758.5);if(q>.5*h)C=C*.4+W2*.6;}else if(fA[i].w-t-fB[i].x<.16+.05*sin(a*21.+uPh*TAU))C=WW;
  return C;}
-vec3 look(sampler2D A,sampler2D B,ivec2 p,vec4 b){vec4 a=texelFetch(A,p,0);int f=int(a.a*255.+.5),id=int(b.a*255.+.5);vec3 c=dec(a);
+vec3 look(sampler2D A,sampler2D B,ivec2 p,vec4 b){vec4 a=texelFetch(A,p,0);int f=int(a.a*255.+.5),id=int(b.a*255.+.5),m=id>=200?0:f&${MOVES | SHINES | OWN};vec3 c=dec(a);
+ if((m&${MOVES})!=0){ivec2 g=ivec2(a.xy*255.+.5);c=dec(texelFetch(tGate,ivec2((g.y+uStep)%${STEPS},g.x),0));}      // the Portal: a and b say where in the table its colour is
  if(id>=220&&id<255)c=fall(id-220,vec2(p)+.5);else if(id>=200&&id<220)c=water(id-200,vec2(p)+.5);
  else{
   float s=floor(uT*8.),cl=floor(float(p.x)/2.);int up=int(floor(hs(cl*17.3+s*3.1,4375.5)*3.));ivec2 q=p+ivec2(int(floor(hs(float(p.y)*.7+s,937.3)*2.99))-1,up);   // flames: colours climb a little
-  if((f&8)!=0||up>0){vec4 fa=texelFetch(A,q,0);if((int(fa.a*255.+.5)&8)!=0){c=dec(fa);f=10;}}
+  if((f&8)!=0||up>0){vec4 fa=texelFetch(A,q,0);if((int(fa.a*255.+.5)&8)!=0){c=dec(fa);f=10;m=0;}}
   if((f&10)==0){float z=dep(b),e=-9.;ivec2 m=textureSize(B,0)-1;for(int i=0;i<4;i++){ivec2 q=clamp(p+ivec2(i==0?-1:i==1?1:0,i==2?-1:i==3?1:0),ivec2(0),m);vec4 k=texelFetch(B,q,0);e=max(e,(k.a>.999?999.:dep(k))-z);}
    if(e>1.1||(e>.42&&(f&1)==0)){float t=min(c.x,.30+.28*max(c.x-.3,0.));c=vec3(t,c.y*.75+.008,c.z*.75-(c.x>t+.1?.012:0.));}}}
- c=snap_(c);if(uNight>0.){vec2 q=vec2(p)+.5;float d=dep(b),A=(q.x-uC.z)/(24.*uCam.z),S=(q.y-uC.w-58.7878*d)/(12.*uCam.z+36.0016);c=mix(c,night_(c,vec3(world(A,S),-2.*(d+.6124*S)),id,p),uNight);}
+ c=m==0?snap_(c):srgb(c);if(uNight>0.&&(m&${SHINES})!=0)c=mix(c,min(c*1.04+.02,1.),uNight);else if(uNight>0.){vec2 q=vec2(p)+.5;float d=dep(b),A=(q.x-uC.z)/(24.*uCam.z),S=(q.y-uC.w-58.7878*d)/(12.*uCam.z+36.0016);c=mix(c,night_(c,vec3(world(A,S),-2.*(d+.6124*S)),id,p),uNight);}
  return c;}
 void main(){ivec2 s=ivec2(gl_FragCoord.xy),p=s+ivec2(uOff),sz=textureSize(tA,0),ss=textureSize(tSky,0);
  ivec2 k=ivec2(int(mod(float(s.x)+uSky.x,float(ss.x))),clamp(s.y+int(uSky.y),0,ss.y-1));vec3 c=texelFetch(tSky,k,0).rgb;if(uNight>0.)c=mix(c,texelFetch(tSkyN,k,0).rgb,uNight);float on=0.;
@@ -112,9 +114,15 @@ void main(){ivec2 s=ivec2(gl_FragCoord.xy),p=s+ivec2(uOff),sz=textureSize(tA,0),
  o=vec4(c,on);}`
 export const manVS = `precision highp float;in vec3 position;uniform vec4 uBox;uniform vec2 uSize;out vec2 vP;void main(){vec2 p=uBox.xy+position.xy*uBox.zw;vP=position.xy*uBox.zw;gl_Position=vec4(p/uSize*2.-1.,0.,1.);}`
 export const manFS = (lights: Light[]): string => `precision highp float;precision highp int;precision highp sampler2D;in vec2 vP;uniform sampler2D tMan,tA,tB;uniform vec2 uOff,uCell;uniform vec3 uFoot;uniform float uShadow;uniform vec3 uWorld;out vec4 o;
+uniform float uBit,uRim,uSel,uFade;      // a small part of the Portal: how far its front is before its middle, less than 0 for figures | the light line round it | the Portal's number | how much of it there is
+bool of_(vec2 c){return all(greaterThanEqual(c,vec2(0.)))&&all(lessThan(c,vec2(${PART}.)))&&texelFetch(tMan,ivec2(uCell+c),0).a>.5;}
 ${night(lights)}float dep(vec4 b){return b.a>.999?99.:dot(floor(b.xyz*255.+.5),vec3(65536.,256.,1.))/16777215.*80.-40.;}
 void main(){ivec2 s=ivec2(gl_FragCoord.xy),p=s+ivec2(uOff);float z=dep(texelFetch(tB,p,0));vec2 f=vec2(s)-uFoot.xy;
  if(uShadow>0.){int fl=int(texelFetch(tA,p,0).a*255.+.5);vec2 e=vec2((f.x-1.)/12.,f.y/4.2)/uShadow;if(dot(e,e)>=1.||(fl&4)==0||abs(z-uFoot.z)>.8)discard;o=vec4(.14,.2,.16,.26);return;}
+ if(uBit>=0.){vec2 c=floor(vP)-uRim;if(uFoot.z-uBit>=z)discard;
+  if(of_(c)){ivec2 q=ivec2(uCell+c);vec3 a=texelFetch(tMan,q,0).rgb;if(uNight>0.)a=mix(a,texelFetch(tMan,q+ivec2(0,${LIT_BELOW}),0).r>.5?min(a*1.04+.02,1.):night_(a,uWorld,0,p),uNight);o=vec4(a,uFade);return;}
+  if(uRim>.5&&abs(texelFetch(tB,p,0).a*255.-uSel)>.5)for(float r=1.;r<=uRim;r++)for(int i=0;i<8;i++){if(i>3&&r*10.>uRim*8.)break;vec2 d=i<4?vec2(i==0?1:i==1?-1:0,i==2?1:i==3?-1:0):vec2(i<6?1:-1,(i&1)==0?1:-1);if(of_(c+d*r)){o=vec4(1.,.972,.89,uFade);return;}}
+  discard;}
  vec4 t=texelFetch(tMan,ivec2(uCell+floor(vP)),0);if(t.a<.5||uFoot.z-.25-max(-f.y,0.)/29.39*.5>=z)discard;vec3 c=t.rgb;if(uNight>0.)c=mix(c,night_(c,uWorld+vec3(0.,0.,max(-f.y,0.)/29.39),0,p),uNight);o=vec4(c,1.);}`
 export const blitFS = `precision highp float;precision highp int;precision highp sampler2D;uniform sampler2D tS,tSky,tSkyN;uniform float uNight;uniform vec3 uK;uniform vec2 uSh,uSky;out vec4 o;
 vec4 isle(ivec2 i){return texelFetch(tS,min(i,textureSize(tS,0)-1),0);}

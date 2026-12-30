@@ -25,7 +25,7 @@ export const SMALL: readonly Small[] = [
   { name: 'lantern by the stairs', at: [9.75, 5, 3] },
   { name: 'lantern over the pool', at: [13.35, 3.2, 2.4] },
   { name: 'fire', at: at('campfire', 0.6) },
-  { name: 'portal', at: at('portal', 1.4) },
+  { name: 'portal', at: at('portal', 2.2) },
   { name: 'little fall', at: [3.3, 8, 2.3] },
   { name: 'high fall', at: [FALLS[0].at, 0.3, 2.6] },
   { name: 'last fall', at: [11.9, 11.7, 0.2] },
