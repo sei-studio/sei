@@ -62,11 +62,12 @@ import {
   sendRepairProgress,
   startUpdaterBackend,
 } from './updater';
+import { prereadVelopackAddon, settleLateLoadMarker } from './velopackBoot';
 import { applyPendingAtLaunch } from './velopackUpdater';
 import { handOffRepairAtLaunch, initVelopackRepair, scheduleVelopackRepair } from './velopackRepair';
 import { IpcChannel } from '../shared/ipc';
 import { isSeilinkHostLaunch } from './seilink/host/hostArgs';
-import { deferUntilRendererReady, type DeferredBackend } from './updaterDefer';
+import { deferUntilRendererReady, startAfterPreread, type DeferredBackend } from './updaterDefer';
 
 markStartup('boot_entry');
 
@@ -136,6 +137,7 @@ async function start(): Promise<void> {
   // Windows Velopack self-repair (261120): read the last repair's result and
   // count this launch's updater signals. Exits when a repair is installing.
   initVelopackRepair({ safeMode: boot.mode === 'safe' });
+  settleLateLoadMarker();
 
   // A failed start (bootstrap threw, the renderer died or never loaded)
   // starts Sei again in a fresh process; the boot guard then picks normal or
@@ -244,17 +246,22 @@ function recordFailedStartsForCrashAnalytics(unfinished: { at: number; appVersio
  * timer (updaterDefer.ts). The startup check (it already waited for the
  * profile scope) goes with it. A manual check or the channel toggle before
  * then loads the backend on demand (updater.ts ensureAutoUpdater).
+ * 261230 (T870): Velopack's addon loads here too on an ordinary Windows
+ * launch, after its file was read off the main thread. The marks below are the
+ * main thread's part, without that read.
  */
 function deferUpdaterBackend(): void {
   updaterBackend = deferUntilRendererReady((why) => {
-    markStartup('updater_deferred_start');
-    try {
-      startUpdaterBackend();
-    } catch (err) {
-      log(`updater backend failed to start (${(err as Error)?.name ?? 'Error'})`);
-    }
-    markStartup('updater_deferred_done');
-    log(`updater backend started (${why})`);
+    startAfterPreread(app, prereadVelopackAddon, () => {
+      markStartup('updater_deferred_start');
+      try {
+        startUpdaterBackend();
+      } catch (err) {
+        log(`updater backend failed to start (${(err as Error)?.name ?? 'Error'})`);
+      }
+      markStartup('updater_deferred_done');
+      log(`updater backend started (${why})`);
+    });
   });
 }
 

@@ -31,7 +31,9 @@
 #   launch-timing      no update: VelopackApp.run() timed with and without its
 #                      package scan (warm and cold file cache), the first-run
 #                      and restarted callbacks, and a pending package that must
-#                      keep the scan (261206, T639)
+#                      keep the scan (261206, T639). Then the whole launch with
+#                      Velopack's addon loaded before the window and after it
+#                      (T870), and an addon that does not load after the window
 #
 # Self-repair (velopackRepair.ts, 261120): the updater is broken on purpose and
 # Sei must reinstall itself from setup.win.json's full Setup, end on the
@@ -301,7 +303,7 @@ public static class SeiCiEndSession {
 }
 
 # Windows reuses PIDs, and the marks file spans every launch of a scenario
-# (launch-timing makes 22), so a PID alone can match an earlier launch's marks
+# (launch-timing makes 42), so a PID alone can match an earlier launch's marks
 # (261214: boot_ms -123487 and that launch's scan/run_ms). A mark belongs to a
 # launch only if it was written after that launch started.
 $seiStartedAt = @{}
@@ -1096,6 +1098,9 @@ switch -Regex ($Scenario) {
     # package scan (SEI_VELOPACK_CI_FULL_RUN=1, the pre-T639 path) and without
     # it (quietRunLocator), on the same runner, warm and with the standby file
     # cache purged; then with a pending newer package, where the scan must stay.
+    # Those launches load the addon before the window (SEI_VELOPACK_CI_EARLY_LOAD=1
+    # is the pre-T870 launch). -Natural leaves that to Sei (velopackLoadPlan.ts):
+    # 'early'/'natural' and their -cold pairs are T870's before and after.
     Prepare 'none'
     Add-Type @'
 using System; using System.Runtime.InteropServices;
@@ -1120,7 +1125,7 @@ public static class SeiCiCache {
 '@
     $pkgDir = Join-Path $root 'packages'
     $rows = [System.Collections.Generic.List[object]]::new()
-    function Time-Launch([string]$phase, [switch]$FullRun, [switch]$Cold, [switch]$Probe, [hashtable]$ExtraEnv = @{}) {
+    function Time-Launch([string]$phase, [switch]$FullRun, [switch]$Cold, [switch]$Probe, [switch]$Natural, [hashtable]$ExtraEnv = @{}) {
       Stop-Sei
       # Each launch here is force-killed: without this the boot guard counts
       # them as failed starts and the third one opens in safe mode.
@@ -1128,6 +1133,7 @@ public static class SeiCiCache {
       $env:SEI_VELOPACK_CI_FULL_RUN = if ($FullRun) { '1' } else { '' }
       # The probe repeats the scan before the window (CI only), so only launches that ask for it pay.
       $env:SEI_VELOPACK_CI_SCAN_PROBE = if ($Probe) { '1' } else { '' }
+      $env:SEI_VELOPACK_CI_EARLY_LOAD = if ($Natural) { '' } else { '1' }
       foreach ($k in $ExtraEnv.Keys) { Set-Item "env:$k" $ExtraEnv[$k] }
       $purge = $null
       if ($Cold) { $purge = [SeiCiCache]::Purge(); Start-Sleep -Seconds 2 }
@@ -1136,9 +1142,18 @@ public static class SeiCiCache {
       $sw = [Diagnostics.Stopwatch]::StartNew()
       while ($sw.Elapsed.TotalSeconds -lt 90 -and -not (PidMark 'window-loaded' $p.Id $isApp)) { Start-Sleep -Milliseconds 100 }
       foreach ($k in $ExtraEnv.Keys) { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
+      $boot = PidMark 'boot' $p.Id
+      $late = $null
+      if ($boot -and $boot.load -eq 'deferred') {
+        # 3 s after the renderer is ready, 20 s after ready at the latest, plus the pre-read (10 s at most).
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        while ($sw.Elapsed.TotalSeconds -lt 60 -and -not $late) { Start-Sleep -Milliseconds 100; $late = PidMark 'velopack-late-load' $p.Id }
+        if (-not $late) { Fail "$phase launch never loaded Velopack after its window" }
+        elseif (-not $late.ok) { Start-Sleep -Seconds 1 } # the self-repair writes its count right after
+      }
+      $pre = PidMark 'velopack-preread' $p.Id
       $run = PidMark 'velopack-run' $p.Id
       $probeMark = PidMark 'scan-probe' $p.Id
-      $boot = PidMark 'boot' $p.Id
       $loaded = PidMark 'window-loaded' $p.Id $isApp
       $row = [ordered]@{
         phase = $phase; pid = $p.Id; full_run = [bool]$FullRun; cold = [bool]$Cold; purge = $purge
@@ -1152,12 +1167,23 @@ public static class SeiCiCache {
         installed = if ($boot) { $boot.velopackInstalled } else { $null }
         first_run = if ($boot) { $boot.firstRunVersion } else { $null }
         restarted = if ($boot) { $boot.restartedVersion } else { $null }
+        load = if ($boot) { $boot.load } else { $null }
+        why = if ($boot) { $boot.why } else { $null }
+        late_ok = if ($late) { $late.ok } else { $null }
+        late_ms = if ($late) { $late.ms } else { $null }
+        late_at_ms = if ($late) { $late.t - $t0 } else { $null }
+        preread_ms = if ($pre) { $pre.ms } else { $null }
+        preread = if ($pre) { $pre.how } else { $null }
       }
       Write-Host ("LAUNCH " + ($row | ConvertTo-Json -Compress))
       $rows.Add([pscustomobject]$row)
       if (-not $loaded) { Fail "$phase launch never loaded its window" }
-      if (-not $run) { Fail "$phase launch has no velopack-run mark" }
-      if ($boot -and -not $boot.velopackInstalled) { Fail "$phase launch did not see the Velopack install" }
+      # 'addon-broken*' launches have an addon that cannot load: no run(), and no install seen once it was tried.
+      if ($phase -notlike 'addon-broken*') {
+        if (-not $run) { Fail "$phase launch has no velopack-run mark" }
+        if ($boot -and -not $boot.velopackInstalled) { Fail "$phase launch did not see the Velopack install" }
+        if ($late -and -not $late.ok) { Fail "$phase launch could not load Velopack after its window ($($late.error))" }
+      }
       Stop-Sei
       [pscustomobject]$row
     }
@@ -1178,10 +1204,25 @@ public static class SeiCiCache {
       Time-Launch 'own-cold' -Cold | Out-Null
     }
     # The first-run and restarted callbacks still fire without the scan.
-    $fr = Time-Launch 'own-firstrun' -ExtraEnv @{ VELOPACK_FIRSTRUN = 'true' }
+    $fr = Time-Launch 'own-firstrun' -Natural -ExtraEnv @{ VELOPACK_FIRSTRUN = 'true' }
     if ($fr.first_run -ne $From) { Fail "VELOPACK_FIRSTRUN launch did not report first run ($($fr.first_run))" }
-    $rs = Time-Launch 'own-restarted' -ExtraEnv @{ VELOPACK_RESTART = 'true' }
+    $rs = Time-Launch 'own-restarted' -Natural -ExtraEnv @{ VELOPACK_RESTART = 'true' }
     if ($rs.restarted -ne $From) { Fail "VELOPACK_RESTART launch did not report restarted ($($rs.restarted))" }
+    foreach ($r in @($fr, $rs)) { if ($r.load -ne 'early' -or $r.why -ne 'env_marker') { Fail "$($r.phase): expected the early load ($($r.load) $($r.why))" } }
+    # T870: the same launch with the addon loaded before and after the window.
+    for ($i = 0; $i -lt 4; $i++) {
+      Time-Launch 'early' | Out-Null
+      Time-Launch 'natural' -Natural | Out-Null
+    }
+    for ($i = 0; $i -lt 3; $i++) {
+      Time-Launch 'early-cold' -Cold | Out-Null
+      Time-Launch 'natural-cold' -Natural -Cold | Out-Null
+    }
+    foreach ($r in ($rows | Where-Object { $_.phase -like 'natural*' })) {
+      if ($r.load -ne 'deferred') { Fail "$($r.phase): Velopack was loaded before the window ($($r.load) $($r.why))" }
+      if ($r.scan -ne $false) { Fail "$($r.phase): the later run() scanned the packages" }
+      if ($r.preread -ne 'read') { Fail "$($r.phase): the addon was not read before its load ($($r.preread))" }
+    }
     foreach ($r in $rows) {
       $quiet = -not $r.full_run -and $r.phase -like 'own*'
       if ($quiet -and $r.scan -ne $false) { Fail "$($r.phase): the scan was not skipped with only the installed package there" }
@@ -1199,12 +1240,51 @@ public static class SeiCiCache {
       if ($r.scan -ne $true) { Fail 'pending: the scan was skipped with a newer package there' }
       if ($r.probe_pending -ne $Target) { Fail "pending: Velopack did not see $Target pending ($($r.probe_pending))" }
     }
+    $r = Time-Launch 'pending-natural' -Natural
+    if ($r.load -ne 'early' -or $r.why -ne 'packages') { Fail "pending-natural: expected the early load ($($r.load) $($r.why))" }
     if (-not (Test-Path $pending)) { Fail 'the pending package was deleted' }
     Remove-Item $pending -Force
 
+    # T870: an addon that is there but does not load. The first launch only
+    # learns that after its window; the self-repair counts it, and the next
+    # launch loads early again, as every launch did before.
+    $addon = Join-Path $root 'current\resources\app.asar.unpacked\node_modules\velopack\lib\native\velopack_nodeffi_win_x64_msvc.node'
+    $repairState = Join-Path $userData 'velopack-repair.json'
+    $lateMarker = Join-Path $userData 'velopack-late-load.json'
+    function RepairFailure { try { (Get-Content $repairState -Raw | ConvertFrom-Json).lastFailure.kind } catch { $null } }
+    if (-not (Test-Path $addon)) { Fail "no addon at $addon" }
+    else {
+      Copy-Item $addon "$addon.keep"
+      Set-Content $addon 'not a module'
+      $r = Time-Launch 'addon-broken' -Natural
+      if ($r.load -ne 'deferred' -or $r.late_ok -ne $false) { Fail "addon-broken: expected a later load that fails ($($r.load) $($r.why) $($r.late_ok))" }
+      if ((RepairFailure) -ne 'not-installed') { Fail "addon-broken: the self-repair did not count it ($(RepairFailure))" }
+      if (Test-Path $lateMarker) { Fail 'addon-broken: the late-load marker stayed after the failure was counted' }
+      $r = Time-Launch 'addon-broken-next' -Natural
+      if ($r.load -ne 'early' -or $r.why -ne 'repair_state' -or $r.installed -ne $false) { Fail "addon-broken-next: expected an early load that fails: $($r | ConvertTo-Json -Compress)" }
+      # Counted at launch this time, like every failed early load: two in a row.
+      $init = PidMark 'repair-init' $r.pid
+      if ($init.broken -ne 'not-installed' -or $init.streak -ne 2) { Fail "addon-broken-next: the self-repair should be at 2 failures: $($init | ConvertTo-Json -Compress)" }
+      Move-Item "$addon.keep" $addon -Force
+      Remove-Item $repairState -Force -ErrorAction SilentlyContinue
+      $r = Time-Launch 'addon-restored' -Natural
+      if ($r.load -ne 'deferred') { Fail "addon-restored: expected the later load ($($r.load) $($r.why))" }
+      if (Test-Path $lateMarker) { Fail 'addon-restored: the late-load marker stayed after a load that worked' }
+      # Sei died inside its later load (stood in for by the marker): one early
+      # load, nothing counted, and the launch after it is ordinary again.
+      Set-Content $lateMarker '{}'
+      $r = Time-Launch 'late-load-died' -Natural
+      if ($r.load -ne 'early' -or $r.why -ne 'late_load_unfinished') { Fail "late-load-died: expected the early load ($($r.load) $($r.why))" }
+      if (Test-Path $lateMarker) { Fail 'late-load-died: the marker stayed after an early load that worked' }
+      if (RepairFailure) { Fail "late-load-died: the self-repair counted it ($(RepairFailure))" }
+      $r = Time-Launch 'late-load-after' -Natural
+      if ($r.load -ne 'deferred') { Fail "late-load-after: expected the later load ($($r.load) $($r.why))" }
+      if (Test-Path (Join-Path $env:LOCALAPPDATA 'Programs\sei\Sei.exe')) { Fail 'an NSIS copy was installed beside the Velopack one' }
+    }
+
     $results.launches = @($rows)
     $summary = [ordered]@{}
-    foreach ($g in ($rows | Where-Object { $_.phase -in 'own', 'own-cold', 'pending' } | Group-Object phase, full_run)) {
+    foreach ($g in ($rows | Where-Object { $_.phase -in 'own', 'own-cold', 'pending', 'early', 'natural', 'early-cold', 'natural-cold' } | Group-Object phase, full_run)) {
       $runs = @($g.Group | ForEach-Object run_ms | Sort-Object)
       $loads = @($g.Group | ForEach-Object loaded_ms | Sort-Object)
       $summary[$g.Name] = [ordered]@{
@@ -1212,6 +1292,9 @@ public static class SeiCiCache {
         run_ms = $runs -join ','
         run_median = $runs[[math]::Floor(($runs.Count - 1) / 2)]
         loaded_median = $loads[[math]::Floor(($loads.Count - 1) / 2)]
+        boot_ms = @($g.Group | ForEach-Object boot_ms | Sort-Object) -join ','
+        preread_ms = @($g.Group | Where-Object { $null -ne $_.preread_ms } | ForEach-Object preread_ms | Sort-Object) -join ','
+        late_ms = @($g.Group | Where-Object { $null -ne $_.late_ms } | ForEach-Object late_ms | Sort-Object) -join ','
       }
     }
     $results.timing = $summary
