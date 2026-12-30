@@ -134,6 +134,9 @@ try {
     await page.keyboard.down('ArrowDown'); await page.waitForTimeout(3000); await page.keyboard.up('ArrowDown');
     await rest('player'); await page.waitForTimeout(1500); await rest(SUI);
     check('follow: and after the arrow keys', (await far(SUI, 'player')) < 1.4, (await far(SUI, 'player')).toFixed(1));
+    // The keys may end behind a house, where no click finds her.
+    await page.evaluate(() => void document.querySelector('[data-island-paused]').islandScene.walk('player', { x: 6.6, y: 6.1 }));
+    await page.waitForTimeout(1500); await rest('player'); await page.waitForTimeout(1500);
     await quick(SUI, 'where are we?');
     await until(() => page.getByText('Right behind you').count());
     check('follow: the stamp says so', /walking around with Mika|with Mika/.test(lastStamp() ?? ''), lastStamp());
