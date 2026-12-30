@@ -686,9 +686,16 @@ async function forms() {
   // The page of a made-up companion (the built-in ones cannot be edited), from her house.
   await page.evaluate(() => document.activeElement?.blur());
   await townReady(page);
-  const own = await page.evaluate((known) => [...document.querySelector('[data-island-paused]').islandScene.crowd.all.keys()].find((id) => !known.includes(id)), [SUI, LYRA, MARV, 'player']);
-  await clickBuilding(page, (await personAt(page, own)).building);
-  await page.waitForTimeout(800);
+  // She may be out, so her house is the one whose page has her name.
+  const own = await page.evaluate((known) => [...document.querySelector('[data-island-paused]').islandScene.crowd.all.entries()].find(([id]) => !known.includes(id))[1].person.name, [SUI, LYRA, MARV, 'player']);
+  const houses = Object.keys(await buildingSpots(page)).filter((b) => /^house\d/.test(b)).sort();
+  for (const house of houses) {
+    await clickBuilding(page, house);
+    await page.waitForTimeout(800);
+    if ((await panelKind(page)) === 'character' && (await page.locator(`${PANEL} header h1`).innerText()) === own) break;
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
+  }
   const tabs = page.locator(`${PANEL} [role="tab"]`);
   let edited = false;
   for (let i = 0; i < (await tabs.count()) && !edited; i++) {
