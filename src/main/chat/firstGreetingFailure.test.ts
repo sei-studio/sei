@@ -66,10 +66,34 @@ let answer: Answer;
 let hits = 0;
 let dir: string;
 
-type Store = typeof import('../../renderer/src/lib/stores/useChatStore')['useChatStore'];
+/** What is used of the renderer's stores: their own types need its path aliases, which this project lacks. */
+interface ChatStoreState {
+  messages: Record<string, ChatMessage[]>;
+  awaiting: Record<string, boolean>;
+  load: (id: string) => Promise<void>;
+  retryGreeting: (id: string, opts?: { onReturn?: boolean }) => Promise<void>;
+  send: (id: string, text: string, replyTo?: undefined, peers?: undefined, opts?: { typed?: boolean; spoken?: boolean }) => Promise<unknown>;
+  resetForScope: () => void;
+}
+interface StoreOf<S> {
+  getState: () => S;
+  setState: (s: Partial<S>) => void;
+}
+interface FirstMomentStoreState {
+  status: string;
+  arm: (id: string) => void;
+  markShown: () => void;
+  reset: () => void;
+}
+interface ChatStoreModule {
+  useChatStore: StoreOf<ChatStoreState>;
+  isAppRow: (m: ChatMessage) => boolean;
+  chatPreviewFor: (s: ChatStoreState, id: string) => unknown;
+}
+type Store = StoreOf<ChatStoreState>;
 let store: Store;
 let main: typeof import('./chatService');
-let auth: typeof import('../../renderer/src/lib/stores/useAuthStore')['useAuthStore'];
+let auth: StoreOf<{ state: unknown }>;
 let isAppRow: (m: ChatMessage) => boolean;
 
 const viaIpc = async <T,>(channel: string, run: () => Promise<T>): Promise<T> => {
@@ -124,11 +148,11 @@ beforeAll(async () => {
   main = await import('./chatService');
   // Specifiers in variables: the main tsconfig has no renderer aliases.
   const at = '../../renderer/src/lib/stores/';
-  const mod = (await import(/* @vite-ignore */ `${at}useChatStore.ts`)) as typeof import('../../renderer/src/lib/stores/useChatStore');
+  const mod = (await import(/* @vite-ignore */ `${at}useChatStore.ts`)) as ChatStoreModule;
   store = mod.useChatStore;
   isAppRow = mod.isAppRow;
-  auth = ((await import(/* @vite-ignore */ `${at}useAuthStore.ts`)) as typeof import('../../renderer/src/lib/stores/useAuthStore')).useAuthStore;
-  const { useUiStore } = (await import(/* @vite-ignore */ `${at}useUiStore.ts`)) as typeof import('../../renderer/src/lib/stores/useUiStore');
+  auth = ((await import(/* @vite-ignore */ `${at}useAuthStore.ts`)) as { useAuthStore: StoreOf<{ state: unknown }> }).useAuthStore;
+  const { useUiStore } = (await import(/* @vite-ignore */ `${at}useUiStore.ts`)) as { useUiStore: StoreOf<{ realisticTyping: boolean }> };
   useUiStore.setState({ realisticTyping: false });
 }, 60_000);
 
@@ -374,7 +398,7 @@ describe('still broken', { timeout: 30_000 }, () => {
     const id = meet();
     await open(id);
     const at = '../../renderer/src/lib/stores/';
-    const { chatPreviewFor } = (await import(/* @vite-ignore */ `${at}useChatStore.ts`)) as typeof import('../../renderer/src/lib/stores/useChatStore');
+    const { chatPreviewFor } = (await import(/* @vite-ignore */ `${at}useChatStore.ts`)) as ChatStoreModule;
     expect(chatPreviewFor(store.getState(), id)).toBeNull();
   });
 });
@@ -483,7 +507,7 @@ describe('not a failure', { timeout: 30_000 }, () => {
 describe('the guided first moment', { timeout: 30_000 }, () => {
   it('a greeting that works on the second try still brings the card; the failure is counted once', async () => {
     const at = '../../renderer/src/lib/stores/';
-    const { useFirstMomentStore: fm } = (await import(/* @vite-ignore */ `${at}useFirstMomentStore.ts`)) as typeof import('../../renderer/src/lib/stores/useFirstMomentStore');
+    const { useFirstMomentStore: fm } = (await import(/* @vite-ignore */ `${at}useFirstMomentStore.ts`)) as { useFirstMomentStore: StoreOf<FirstMomentStoreState> };
     const track = (globalThis as unknown as { window: { sei: { track: ReturnType<typeof vi.fn> } } }).window.sei.track;
     track.mockClear();
     use('ollama', closed);
