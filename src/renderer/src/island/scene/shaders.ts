@@ -114,7 +114,7 @@ export const manVS = `precision highp float;in vec3 position;uniform vec4 uBox;u
 export const manFS = (lights: Light[]): string => `precision highp float;precision highp int;precision highp sampler2D;in vec2 vP;uniform sampler2D tMan,tA,tB;uniform vec2 uOff,uCell;uniform vec3 uFoot;uniform float uShadow;uniform vec3 uWorld;out vec4 o;
 ${night(lights)}float dep(vec4 b){return b.a>.999?99.:dot(floor(b.xyz*255.+.5),vec3(65536.,256.,1.))/16777215.*80.-40.;}
 void main(){ivec2 s=ivec2(gl_FragCoord.xy),p=s+ivec2(uOff);float z=dep(texelFetch(tB,p,0));vec2 f=vec2(s)-uFoot.xy;
- if(uShadow>.5){int fl=int(texelFetch(tA,p,0).a*255.+.5);vec2 e=vec2((f.x-1.)/12.,f.y/4.2);if(dot(e,e)>=1.||(fl&4)==0||abs(z-uFoot.z)>.8)discard;o=vec4(.14,.2,.16,.26);return;}
+ if(uShadow>0.){int fl=int(texelFetch(tA,p,0).a*255.+.5);vec2 e=vec2((f.x-1.)/12.,f.y/4.2)/uShadow;if(dot(e,e)>=1.||(fl&4)==0||abs(z-uFoot.z)>.8)discard;o=vec4(.14,.2,.16,.26);return;}
  vec4 t=texelFetch(tMan,ivec2(uCell+floor(vP)),0);if(t.a<.5||uFoot.z-.25-max(-f.y,0.)/29.39*.5>=z)discard;vec3 c=t.rgb;if(uNight>0.)c=mix(c,night_(c,uWorld+vec3(0.,0.,max(-f.y,0.)/29.39),0,p),uNight);o=vec4(c,1.);}`
 export const blitFS = `precision highp float;precision highp int;precision highp sampler2D;uniform sampler2D tS,tSky,tSkyN;uniform float uNight;uniform vec3 uK;uniform vec2 uSh,uSky;out vec4 o;
 vec4 isle(ivec2 i){return texelFetch(tS,min(i,textureSize(tS,0)-1),0);}

@@ -3,6 +3,7 @@
  *   ?view=0..7 first side   ?night   ?bare no buttons or tags   ?empty nobody   ?still reduced motion
  */
 import { openScene } from '../scene';
+import { actsFor } from './acts';
 import { BUILDING_IDS } from '../layout';
 import type { BuildingId, Hit, Person } from '../index';
 
@@ -65,5 +66,5 @@ function pose(yaw: number, time: number, ghost = 0): void {
   if (ghost) { e.drawStill(); if (e.prepareGhost()) e.ghost = ghost; }
   e.draw();
 }
-Object.assign(window, { __island: { scene, stats, pose, openScene } });
+Object.assign(window, { __island: { scene, stats, pose, openScene }, __acts: actsFor(scene, stats) });
 document.body.dataset.ready = '1';

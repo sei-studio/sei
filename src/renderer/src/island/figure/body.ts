@@ -48,12 +48,27 @@ export function pose(kind: PoseKind, f = 0): Pose {
     P.sit = true;
     P.bob = 6;
   }
-  if (kind === 'carry') {
+  if (kind === 'sithold') {
+    P.sit = P.lap = true;
+    P.bob = 6;
+    P.up = f;
+  }
+  // one step with the arms kept where they are
+  const step = (n: number): void => {
+    const q = pose('walk', n === 1 ? 0 : 3);
+    Object.assign(P, { la: q.la, lb: q.lb, sa: q.sa, sb: q.sb, bob: q.bob });
+  };
+  if (kind === 'carry' || kind === 'hands') {
     P.carry = true;
-    if (f) {
-      const q = pose('walk', f === 1 ? 0 : 3);
-      Object.assign(P, { la: q.la, lb: q.lb, sa: q.sa, sb: q.sb, bob: q.bob });
-    }
+    P.bare = kind === 'hands';
+    if (f) step(f);
+  }
+  if (kind === 'hold') {
+    P.hold = true;
+    P.bob = f === 1 ? 1 : 0;
+    P.blink = f === 2;
+    P.up = f === 5 ? 1 : 0;
+    if (f === 3 || f === 4) step(f - 2);
   }
   return P;
 }
