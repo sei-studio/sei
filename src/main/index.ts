@@ -936,7 +936,8 @@ function updateHomeNextStep(id: string, run: (memoryDir: string) => Promise<bool
 async function startCallNextStep(id: string, connectedMs: number): Promise<void> {
   try {
     const { readRecent } = await import('./chat/chatStore');
-    const call = callDigestFromRows(await readRecent(id, 80), Date.now() - connectedMs - 30_000);
+    const { modelRows } = await import('./chat/transcript');
+    const call = callDigestFromRows(modelRows(await readRecent(id, 80)), Date.now() - connectedMs - 30_000);
     await startPlayerEndNextStep({
       characterId: id,
       surface: 'call',

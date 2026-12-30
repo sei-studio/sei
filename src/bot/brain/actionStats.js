@@ -32,7 +32,7 @@ export const FAIL_REASONS = Object.freeze([
 ])
 
 /** Closed LLM error classes. */
-export const LLM_ERROR_CLASSES = Object.freeze(['429', '401', '402', '5xx', 'timeout', 'model', 'other'])
+export const LLM_ERROR_CLASSES = Object.freeze(['429', '401', '402', '5xx', 'timeout', 'model', 'refusal', 'other'])
 /** 261111: connection drop classes (adapter/minecraft/connect.js dropClassFor). */
 export const DROP_CLASSES = Object.freeze(['kick', 'keepalive', 'socket', 'reset', 'other'])
 
@@ -73,12 +73,13 @@ export const SAY_EARLY_SKIPS = Object.freeze(['death', 'line_before', 'no_text',
  *   replaced      the player said something newer first
  *   attempts      every try failed
  *   expired       too old to try again
+ *   refused       the provider refused the answer, the second try included
  *   terminal      an error no later try can change (key, credit, quota)
  *   stopped       the session ended or the game was paused
  *   still_trying  a call for it failed and another try was due when the
  *                 sample went out, so she may have answered later
  */
-export const OWED_ENDS = Object.freeze(['declined', 'acted', 'replaced', 'attempts', 'expired', 'terminal', 'stopped', 'still_trying'])
+export const OWED_ENDS = Object.freeze(['declined', 'acted', 'replaced', 'attempts', 'expired', 'refused', 'terminal', 'stopped', 'still_trying'])
 /** 261216: who a typed line was for (see notePlayerChat). */
 export const ADDRESSED_KINDS = Object.freeze(['named', 'direct', 'only_companion', 'no'])
 /** 261216: closed line shapes (brain/lineShape.js). */
@@ -159,6 +160,7 @@ export function classifyActionOutcome({ result, error, aborted = false } = {}) {
 /** Classify an LLM call error into LLM_ERROR_CLASSES. */
 export function classifyLlmError(err) {
   if (!err) return 'other'
+  if (err.refused === true) return 'refusal'
   if (err.isTimeout === true || /timed? ?out/i.test(String(err.message ?? ''))) return 'timeout'
   // 261221 (T759): the picked model is missing or retired (Gemini's "no
   // longer available" 404, OpenAI model_not_found). Was 'other'.
@@ -248,6 +250,8 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
   let actions = new Map()
   let counters = {}
   let llmErrors = {}
+  // 261230 (T857): the provider's category of the newest refused call.
+  let refusalCategory = null
   /**
    * Player lines not yet followed by a reply or action: arrival time, origin
    * ('game' = typed in the game's chat, 'app' = a Sei chat routed in) and the
@@ -355,6 +359,7 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
       action_result_mismatch_give: 0,
     }
     llmErrors = {}
+    refusalCategory = null
     pendingChats = []
     strictWait = []
     callSeq = 0
@@ -626,6 +631,7 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
     noteLlmError(err) {
       lastLlmErrorAt = now()
       const c = classifyLlmError(err)
+      if (c === 'refusal') refusalCategory = err.category ?? 'none'
       llmErrors[c] = (llmErrors[c] ?? 0) + 1
       dirty = true
     },
@@ -877,6 +883,7 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
           player_tasks_open_at_end: tasks.size,
         },
         llm_errors: { ...llmErrors },
+        ...(refusalCategory ? { refusal_category: refusalCategory } : {}),
       }
     },
     /** Test seam. */

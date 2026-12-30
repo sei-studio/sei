@@ -2152,6 +2152,7 @@ export const JA: Record<string, string> = {
   "Give Sei a try!": "まずはSeiを試してみよう！",
   "Best for texting and calling.": "チャットと通話にぴったりです。",
   "3x Quest usage. Best for gaming.": "Questの3倍使えます。ゲームにぴったりです。",
+  "Every 3 days: about {minecraft} hours of Minecraft, {minecraftOnCall} with a call, or {calls} hours of calls.": "3日ごとの目安：Minecraftなら約{minecraft}時間、通話しながらなら約{minecraftOnCall}時間、通話だけなら約{calls}時間。",
   "{n} credits": "{n}クレジット",
   "{n} credits + {bonus} bonus": "{n}クレジット+ボーナス{bonus}",
   "Continue with ChatGPT": "ChatGPTで続ける",

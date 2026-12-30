@@ -18,8 +18,11 @@ import { classifyUsageLimit } from './usageLimit';
 /** An answer with nothing in it: no line of hers, so no greeting. */
 export class EmptyGreetingError extends Error {
   readonly errorClass: string;
-  constructor(res: Pick<LlmResult, 'content' | 'stopReason'>) {
+  /** The refused answer was counted where it was dropped (llm/refusedTurn.ts). */
+  readonly counted: boolean;
+  constructor(res: Pick<LlmResult, 'content' | 'stopReason' | 'refused'>) {
     super('the greeting came back empty');
+    this.counted = res.refused === true;
     this.errorClass = emptyAnswerClass(res, true) ?? 'empty_reply';
   }
 }
@@ -76,7 +79,7 @@ export async function greetingFailed(err: unknown, characterId: string, surface:
   const source = await currentSource();
   const cls = greetingErrorClass(err);
   const key = `${surface}:${characterId}:${source}:${cls}`;
-  if (!counted.has(key)) {
+  if (!counted.has(key) && !(err instanceof EmptyGreetingError && err.counted)) {
     counted.add(key);
     // The source is on every event (ai_provider, llm_provider), like the model id.
     void import('../analytics').then((a) => a.captureSurfaceError(surface, cls, characterId, { turn: 'greeting' })).catch(() => {});

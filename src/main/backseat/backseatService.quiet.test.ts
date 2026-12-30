@@ -162,7 +162,9 @@ describe('backseat backoff while nobody answers (261103)', () => {
       advance(10 * 60_000);
       await tick(kind, kind === 'user' ? 'what now?' : undefined);
       await flush();
-      expect(h.errors.splice(0)).toEqual(cls ? [['backseat', cls, CH]] : []);
+      expect(h.errors.splice(0)).toEqual(
+        cls ? [['backseat', cls, CH, ...(stop === 'refusal' ? [{ refusal_category: 'none', refusal_retry: 'refused' }] : [])]] : [],
+      );
     }
     h.stop = 'end_turn';
   });

@@ -1,6 +1,7 @@
 // 261227 (T820): when a player line without an answer is tried again, and
 // when it is given up. The whole path is in lateAnswer.test.js.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { plain, tag } from './lineTags.js'
 import { createOwedLine, canRecover, OWED_WAITS_MS, OWED_FAILED_WAITS_MS, OWED_MAX_AGE_MS, spreadWait, OWED_SOFT_QUOTA_WAIT_MS } from './owedLine.js'
 
 const err = (status, message = `${status}`, extra = {}) => Object.assign(new Error(message), { status, ...extra })
@@ -9,7 +10,7 @@ function make(over = {}) {
   const sent = []
   const notes = []
   const owed = createOwedLine({
-    send: (rec) => sent.push(owed.text(rec)), canCall: () => true, rateLimitWaitMs: () => 15_500,
+    send: (rec) => sent.push(plain(owed.text(rec))), canCall: () => true, rateLimitWaitMs: () => 15_500,
     note: (n) => notes.push(n), random: () => 0.5, ...over,
   })
   return { owed, sent, notes, ends: () => notes.filter((n) => n.end).map((n) => n.end) }
@@ -102,18 +103,20 @@ describe('owedLine', () => {
 
   it('a newer line takes an unanswered older one along, with a fresh count', () => {
     const { owed, sent, notes } = make()
-    open(owed, 'where are you')
+    const lines = [tag('p1', 'where are you'), tag('p2', 'hello')]
+    open(owed, lines[0])
     owed.failed()
-    const rec = open(owed, 'hello')
+    const rec = open(owed, lines[1])
     expect(rec.retries).toBe(0)
     expect(owed.waiting).toBe(false)
     owed.failed()
     vi.advanceTimersByTime(1000)
     expect(sent).toEqual(['where are you\nhello'])
     expect(notes).toContainEqual({ end: 'replaced', older: true })
-    // The same words handed over once more are not doubled.
+    // The same lines handed over once more are not doubled; the same words said again are a new line.
     owed.taken(rec)
-    expect(owed.text(open(owed, 'where are you\nhello'))).toBe('where are you\nhello')
+    expect(owed.text(open(owed, lines.join('\n')))).toBe(lines.join('\n'))
+    expect(plain(owed.text(open(owed, tag('p3', 'hello'))))).toBe('where are you\nhello\nhello')
   })
 
   it('a line too old is not tried again', () => {
