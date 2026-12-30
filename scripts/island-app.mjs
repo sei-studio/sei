@@ -151,7 +151,10 @@ export async function launch(o = {}) {
   await page.waitForSelector('main', { timeout: 60_000 });
   // The note about the missing Linux key store: nothing to do with the island.
   const note = page.getByRole('alert').filter({ has: page.getByRole('button') }).first();
-  if (await note.waitFor({ timeout: 30_000 }).then(() => true, () => false)) await note.getByRole('button').click();
+  if (await note.waitFor({ timeout: 30_000 }).then(() => true, () => false)) {
+    await note.getByRole('button').click();
+    await note.waitFor({ state: 'detached' }).catch(() => {});
+  }
   await page.waitForTimeout(2500);
   return a;
 }
@@ -167,6 +170,10 @@ export async function townReady(page) {
     const s = document.querySelector('[data-island-paused]').islandScene;
     if (!s) return false;
     const e = s.stats.engine;
+    // A notice above the town that goes away moves everything: the size has to be the same for a while.
+    const size = `${innerWidth} ${e.cw} ${e.ch}`;
+    if (window.__townSize?.size !== size) window.__townSize = { size, since: performance.now() };
+    if (performance.now() - window.__townSize.since < 1500) return false;
     return e.cw > 2 && !e.dirty && !s.glide && (!e.fadeSet() || e.ghost === 1) && [...s.figures.values()].every(Boolean) && Math.abs(e.yaw - s.target) < 0.01;
   }, null, { timeout: 90_000 });
 }
