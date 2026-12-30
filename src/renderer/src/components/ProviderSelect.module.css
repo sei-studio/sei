@@ -141,3 +141,12 @@
 :root[data-home-view='island'] .list {
   background: #2b4275;
 }
+:root[data-home-view='island'] :is(.option, .check) {
+  color: var(--text);
+}
+:root[data-home-view='island'] .selected {
+  background: var(--accent);
+}
+:root[data-home-view='island'] .selected :is(.label, .check) {
+  color: var(--accent-text);
+}
