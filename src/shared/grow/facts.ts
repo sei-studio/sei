@@ -9,6 +9,8 @@ export interface Person {
   id: string;
   /** Has a house here. Without one they are around, but there is nothing of theirs to change. */
   housed: boolean;
+  /** Which one: not every house may get another roof. */
+  house?: string;
   look?: Record<string, unknown> | null;
   about?: string | null;
 }

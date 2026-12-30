@@ -447,6 +447,24 @@ it('an order survives a restart, following does not', () => {
   expect(fig('sui')).toMatchObject({ at: 'bridge', by: 'player' });
   expect(fig('pip')).toMatchObject({ follow: false, by: 'idle' });
 });
+it('whoever only could not be read is not in the town for a while, and keeps their order', () => {
+  act('sui', 'go', 'bridge'); arrive('sui');
+  s.unread = ['sui'];
+  s.setRoster(rosterOf(party.slice(1), 'Mika'));
+  s.sync(now);
+  expect(Object.keys(s.snapshot(now).figures)).toEqual(['pip', 'lyra']);
+  expect(s.saved().sui).toMatchObject({ at: 'bridge', order: { do: 'go', by: 'player' } });
+  s.unread = [];
+  s.setRoster(rosterOf(party, 'Mika'));
+  s.sync(now);
+  expect(fig('sui')).toMatchObject({ at: 'bridge', by: 'player' });
+  // Really gone while she was away.
+  s.unread = ['sui'];
+  s.setRoster(rosterOf(party.slice(1), 'Mika'));
+  s.unread = [];
+  s.setRoster(rosterOf(party.slice(1), 'Mika'));
+  expect(s.saved().sui).toBeUndefined();
+});
 it('whoever leaves the party leaves the town', () => {
   s.setRoster(rosterOf(party.slice(0, 2), 'Mika'));
   s.sync(now);

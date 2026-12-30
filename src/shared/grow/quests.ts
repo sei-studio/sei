@@ -2,11 +2,12 @@
  * What the guild asks for (T845). Three requests at a time and sometimes something new to try: one that is easy today, one to do
  * together, one that takes longer. What was begun waits as long as it takes. A place is filled again on the next day, so nothing is won by
  * doing the same thing all day. Only what the app can count is asked for (main/town/growFacts.ts), and only games somebody has played already;
- * calls, screen sharing, chess and drawing come with the app, so those can be suggested as new.
+ * calls, screen sharing, chess and drawing come with the app, so those can be suggested as new. Nothing is asked for that this player cannot
+ * finish now (`canFinish`), and what cannot be finished any more makes room.
  */
 import { DAY_KINDS, type Person, type Sitting } from './facts';
-import { DID_PARTS, FIND_OF, FINDS, KINDS, madeId, PARTS, QUEST_PARTS, type Find, type Kind } from './parts';
-import type { Growth, Quest, QuestType } from './state';
+import { DID_PARTS, FIND_OF, FINDS, KINDS, landAt, madeId, PARTS, QUEST_PARTS, type Find, type Kind } from './parts';
+import type { Growth, Home, Quest, QuestType } from './state';
 import { fitOf, hash, type Taste } from './taste';
 import type { Tuning } from './tuning';
 
@@ -16,6 +17,9 @@ export const EASY = 0;
 export const TOGETHER = 1;
 export const LONGER = 2;
 export const NEW = 3;
+
+/** A game not played for this many days may not even be installed any more. */
+const GAME_DAYS = 45;
 
 type Draft = Pick<Quest, 'type' | 'need'> & Partial<Pick<Quest, 'who' | 'kind' | 'part' | 'find' | 'gives'>>;
 
@@ -47,21 +51,21 @@ export function wishOf(g: Growth, p: Person, taste: Taste, n: number): Pick<Ques
 
 function drafts(place: number, g: Growth, people: readonly Person[], who: string | undefined, tastes: ReadonlyMap<string, Taste>, n: number, t: Tuning): Draft[] {
   const often = DAY_KINDS.filter((k) => recent(g, k, 14));
-  const known = DAY_KINDS.filter((k) => recent(g, k, 45));
+  const known = DAY_KINDS.filter((k) => recent(g, k, GAME_DAYS));
   const talks = often.length === 0 || recent(g, 'chat', 14) || recent(g, 'call', 14);
   const out: Draft[] = [];
   const canMake = Object.keys(g.owned).length > 11;
   if (place === EASY) {
     if (talks) out.push({ type: 'talk', who, need: 5 });
     for (const k of often) out.push(sittings(k) ? { type: 'finish', kind: k, need: 1 } : { type: 'time', kind: k, need: 10, who: hash(g.seed, n, k) < 0.5 ? who : undefined });
-    if (canMake && g.coins >= 2 * t.plantPrice) out.push({ type: 'plant', need: 1 });
+    if (canMake && g.coins >= 2 * t.plantPrice && hasRoom(g, t)) out.push({ type: 'plant', need: 1 });
     if (canMake && who && hash(g.seed, n, 'give') < 0.5) out.push({ type: 'give', who, need: 1 });
   }
   if (place === TOGETHER) {
     for (const k of known) if (!sittings(k)) out.push({ type: 'time', kind: k, need: k === 'call' ? 20 : 40, who: hash(g.seed, n, k) < 0.4 ? who : undefined });
     for (const k of known) if (sittings(k)) out.push({ type: 'finish', kind: k, need: 2 });
     if (talks) out.push({ type: 'talk', who, need: 15 });
-    if (people.length > 1) out.push({ type: 'friends', need: Math.min(3, people.length) });
+    out.push({ type: 'friends', need: Math.max(2, Math.min(3, people.length)) });
     if (g.quests.done > 1) out.push({ type: 'make', need: 1 });
     const wish = who && people.length > 0 ? wishOf(g, people.find((p) => p.id === who)!, tastes.get(who)!, n) : null;
     if (wish && g.quests.done > 2) out.push({ type: 'wish', who, need: 1, ...wish });
@@ -77,7 +81,44 @@ function drafts(place: number, g: Growth, people: readonly Person[], who: string
     const wish = who ? wishOf(g, people.find((p) => p.id === who)!, tastes.get(who)!, n) : null;
     if (wish) out.push({ type: 'wish', who, need: 1, ...wish });
   }
-  return out;
+  return out.filter((d) => canFinish(d, g, people, NOBODY, t));
+}
+const NOBODY: ReadonlySet<string> = new Set();
+/** A free place on the ground, on finished land. */
+const hasRoom = (g: Growth, t: Tuning): boolean =>
+  Object.keys(g.ground).length < t.spots + Array.from({ length: g.lands }, (_, n) => landAt(n).spots).reduce((a, b) => a + b, 0);
+
+/** It hangs or stands at their house already. */
+const hasIt = (home: Home, part: string, find?: Find): boolean => [...Object.values(home.slots), ...home.yard].some((q) => q.part === part && q.find === find);
+const fits = (home: Home, part: string, t: Tuning): boolean => PARTS.get(part)?.slot !== undefined || home.yard.length < t.yard + 2;
+
+/**
+ * Whether this player can finish it with whom and what is here now. Coins and finds always come, so they are no reason. `unread`: they are on
+ * the disk and could not be read just now, so nothing is said about them.
+ */
+export function canFinish(q: Draft & Partial<Pick<Quest, 'have' | 'marks'>>, g: Growth, people: readonly Person[], unread: ReadonlySet<string>, t: Tuning): boolean {
+  const here = new Set([...people.map((p) => p.id), ...unread]);
+  if (here.size === 0 || (q.who && !here.has(q.who))) return false;
+  if (q.kind && !BUILT_IN.includes(q.kind) && !recent(g, q.kind, GAME_DAYS)) return false;
+  switch (q.type) {
+    case 'friends': return (q.have ?? 0) + [...here].filter((id) => !q.marks?.includes(id)).length >= q.need;
+    case 'pair': return here.size > 1;
+    case 'make': return g.shelf.length > 0 || madeFor(g, undefined, 0) !== undefined;
+    case 'give':
+    case 'wish': {
+      if (q.who && unread.has(q.who)) return true;
+      const things = q.type === 'wish' ? [madeId(q.part!, q.find!)] : Object.keys(g.owned);
+      return people.some((p) => {
+        const home = g.homes[p.id];
+        if (!p.housed || !home || (q.who && q.who !== p.id)) return false;
+        return things.some((id) => {
+          const [part, find] = id.split('~') as [string, Find | undefined];
+          return !hasIt(home, part, find) && fits(home, part, t);
+        });
+      });
+    }
+    default: return true;
+  }
 }
 
 /** The next trophy; when all are there, a part for a game this player does not play; after that something made. */
@@ -167,11 +208,27 @@ export function fillBoard(g: Growth, people: readonly Person[], tastes: Readonly
   }
 }
 
-/** A request for somebody who is not here any more makes room, unless it is done already. Returns the places. */
-export function dropGone(g: Growth, here: ReadonlySet<string>): number[] {
-  const gone = g.board.flatMap((q, i) => (q?.who && !here.has(q.who) && q.have < q.need ? [i] : []));
-  for (const i of gone) g.board[i] = null;
-  return gone;
+/**
+ * What cannot be finished any more makes room (a companion or a game is gone), and what was done for it so far is paid. A wish that came true
+ * without the player is done. Returns the free places, and what is done.
+ */
+export function clearBoard(g: Growth, people: readonly Person[], unread: ReadonlySet<string>, t: Tuning): { free: number[]; done: number[] } {
+  const free: number[] = [], done: number[] = [];
+  g.board.forEach((q, i) => {
+    if (!q || isDone(q) || canFinish(q, g, people, unread, t)) return;
+    const home = q.type === 'wish' && people.some((p) => p.id === q.who && p.housed) ? g.homes[q.who!] : undefined;
+    if (home && hasIt(home, q.part!, q.find)) {
+      q.have = q.need;
+      done.push(q.id);
+      return;
+    }
+    const coins = Math.floor((q.coins * q.have) / q.need);
+    g.coins += coins;
+    g.earned += coins;
+    g.board[i] = null;
+    free.push(i);
+  });
+  return { free, done };
 }
 
 export const isDone = (q: Quest): boolean => q.have >= q.need;

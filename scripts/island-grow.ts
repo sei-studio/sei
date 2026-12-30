@@ -21,7 +21,7 @@ const LOOKS: Partial<Person>[] = [
   { about: 'A gardener with too many plants and a cat.', look: { top: 'Laced dress', topColor: '#e090b0', hairColor: '#c87850', hat: 'Flower', hatColor: '#e090b0', extras: ['Apron'] } },
   { about: 'A knight who wants adventure and tells of her sword.', look: { top: 'Armour', topColor: '#8a8a92', hairColor: '#303038', extras: ['Cape'] } },
 ];
-const people: Person[] = ids.map((id, i) => ({ id, housed: true, ...LOOKS[i % LOOKS.length] }));
+const people: Person[] = ids.map((id, i) => ({ id, housed: true, house: `house${i + 1}`, ...LOOKS[i % LOOKS.length] }));
 const HOUSES = ['house1', 'house2', 'house3', 'house4', 'house5'] as const satisfies readonly TownBuilding[];
 const homes = new Map(HOUSES.flatMap((h, i) => (people[i] ? [[h, people[i]] as const] : [])));
 

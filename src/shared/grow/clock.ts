@@ -43,10 +43,16 @@ export interface Clock {
   low: { from: number; last: number; date: string; dates: number } | null;
 }
 
+/** The last day asked for: tens of thousands of lines are asked one after the other, most of them of the same day. */
+let lastDay = { n: NaN, date: '' };
 /** The player's calendar day. `tz`: minutes east of UTC. */
 export function dateOf(ms: number, tz: number): string {
-  const d = new Date(ms + (Number.isFinite(tz) ? Math.max(-720, Math.min(840, tz)) : 0) * 60_000);
-  return Number.isNaN(d.getTime()) ? '1970-01-01' : d.toISOString().slice(0, 10);
+  const n = Math.floor((ms + (Number.isFinite(tz) ? Math.max(-720, Math.min(840, tz)) : 0) * 60_000) / DAY);
+  if (n !== lastDay.n) {
+    const d = new Date(n * DAY);
+    lastDay = { n, date: Number.isNaN(d.getTime()) ? '1970-01-01' : d.toISOString().slice(0, 10) };
+  }
+  return lastDay.date;
 }
 
 export const newClock = (now: number, tz: number): Clock => ({

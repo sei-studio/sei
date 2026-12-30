@@ -2741,6 +2741,7 @@ export const PT_BR: Record<string, string> = {
   "The basket has {n} coins for you.": "A cesta tem {n} moedas para você.",
   "This island was saved by a newer version of Sei. Update Sei to see it.": "Esta ilha foi salva por uma versão mais nova do Sei. Atualize o Sei para vê-la.",
   "Sei can't read the island's file right now. Nothing in it was changed.": "O Sei não consegue ler o arquivo da ilha agora. Nada nele foi alterado.",
+  'The island was restored from an earlier day, so the newest things may be missing.': 'A ilha foi restaurada a partir de um dia anterior, então o que é mais recente pode estar faltando.',
   "The island's file was damaged, so it starts anew. The old file was kept.": "O arquivo da ilha estava danificado, então ela começa de novo. O arquivo antigo foi guardado.",
   "Flat or diagonal view": "Vista de frente ou na diagonal",
   "Guild": "Guilda",

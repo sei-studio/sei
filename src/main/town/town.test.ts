@@ -1,5 +1,5 @@
 /** The town's service (T845): reports that overtake each other, and what a turn costs. */
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -68,5 +68,40 @@ describe('who is in the party', () => {
     expect(Object.keys((await cards())[0])).not.toContain('persona');
     at = path.join(dir, 'another account');
     expect(await names()).toEqual([]);
+  });
+  it('a file that cannot be read for a moment is not somebody who is gone', async () => {
+    let fails: string | null = null;
+    const read = vi.fn(async (id: string) => {
+      if (id === fails) throw Object.assign(new Error('held'), { code: 'EBUSY' });
+      return { id, name: (JSON.parse(await readFile(file(id), 'utf8')) as { name: string }).name } as Character;
+    });
+    const cards = partyCards({ dir: () => dir, read });
+    const names = async (): Promise<string[]> => (await cards()).map((c) => c.name).sort();
+    await put('a', 'Ann'); await put('b', 'Ben');
+    // Never read before: nobody knows the name, but nobody takes it for deleted either. And it is tried again.
+    fails = 'b';
+    expect([await names(), cards.unread()]).toEqual([['Ann'], ['b']]);
+    fails = null;
+    expect([await names(), cards.unread()]).toEqual([['Ann', 'Ben'], []]);
+    // Known before: the card from then stays.
+    fails = 'b';
+    await put('b', 'Benjamin');
+    expect([await names(), cards.unread()]).toEqual([['Ann', 'Ben'], []]);
+    fails = null;
+    expect(await names()).toEqual(['Ann', 'Benjamin']);
+    await rm(file('b'));
+    expect([await names(), cards.unread()]).toEqual([['Ann'], []]);
+  });
+  it('a folder that cannot be read leaves the party as it was, or says that it does not know', async () => {
+    const at = path.join(dir, 'c');
+    await mkdir(at);
+    await writeFile(path.join(at, 'a.json'), '{}');
+    const cards = partyCards({ dir: () => at, read: async (id) => ({ id, name: 'Ann' }) as Character });
+    await cards();
+    await rename(at, `${at}2`);
+    // A file in its place: ENOTDIR, not "there is none".
+    await writeFile(at, '');
+    expect(await cards()).toHaveLength(1);
+    await expect(partyCards({ dir: () => at, read: async () => null })()).rejects.toThrow();
   });
 });

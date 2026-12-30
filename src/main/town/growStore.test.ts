@@ -1,5 +1,5 @@
 /** The growth on disk (T845): nothing that was earned may get lost by a crash, a broken file or an older app. */
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -32,11 +32,46 @@ it('goes back to the day before when the file is broken, and keeps the broken on
   for (const text of ['', '{"v":1,"seed":"s"', '[]', 'null', '{"v":0}']) {
     await writeFile(file, text);
     expect(await read()).toEqual({ growth: one, problem: 'restored' });
-    expect(await readFile(path.join(dir, 'town', 'growth.broken.json'), 'utf8')).toBe(text);
   }
   // From there it goes on, and the good copy is not written over by a broken file.
   expect(await writeGrowthFile(file, day(one, 2))).toBe(true);
   expect((await read()).problem).toBeNull();
+  expect(await readFile(path.join(dir, 'town', 'growth.broken.json'), 'utf8')).toBe('{"v":0}');
+});
+/** What another program holds cannot be read. A folder in its place behaves like that everywhere. */
+const hold = async (f: string): Promise<() => Promise<void>> => {
+  await rename(f, `${f}.held`);
+  await mkdir(f);
+  return async () => { await rm(f, { recursive: true }); await rename(`${f}.held`, f); };
+};
+it('a copy that is held for a moment is not taken for none, and is never written over', async () => {
+  const one = day(newGrowth('s', T, 60), 0), bak = path.join(dir, 'town', 'growth.bak.json');
+  await writeGrowthFile(file, one);
+  await writeGrowthFile(file, day(one, 1));
+  for (const damaged of ['{', null]) {
+    if (damaged) await writeFile(file, damaged);
+    else await rm(file);
+    const release = await hold(bak);
+    expect(await read()).toEqual({ growth: null, problem: 'unreadable' });
+    await expect(writeGrowthFile(file, newGrowth('new', T, 60))).rejects.toMatchObject({ code: 'UNREADABLE' });
+    await release();
+    expect(await read()).toEqual({ growth: one, problem: 'restored' });
+  }
+});
+it('goes on without a new copy while the old one is held', async () => {
+  const one = day(newGrowth('s', T, 60), 0), bak = path.join(dir, 'town', 'growth.bak.json');
+  await writeGrowthFile(file, one);
+  await writeGrowthFile(file, day(one, 1));
+  const release = await hold(bak);
+  expect(await writeGrowthFile(file, day(one, 2))).toBe(true);
+  await release();
+  expect(JSON.parse(await readFile(bak, 'utf8'))).toEqual(one);
+});
+it('a damaged file that cannot be put aside is not written over', async () => {
+  await mkdir(path.join(dir, 'town', 'growth.broken.json'), { recursive: true });
+  await writeFile(file, '{ half');
+  await expect(writeGrowthFile(file, newGrowth('s', T, 60))).rejects.toThrow();
+  expect(await readFile(file, 'utf8')).toBe('{ half');
 });
 it('starts again, and says so, only when there is nothing left to read', async () => {
   await mkdir(path.dirname(file), { recursive: true });
@@ -55,7 +90,7 @@ it('leaves the file of a newer Sei alone, also when it is written while this one
 it('keeps its hands off what it may not read', async () => {
   await mkdir(file, { recursive: true });
   expect((await read()).problem).toBe('unreadable');
-  expect(await writeGrowthFile(file, newGrowth('s', T, 60))).toBe(false);
+  await expect(writeGrowthFile(file, newGrowth('s', T, 60))).rejects.toMatchObject({ code: 'UNREADABLE' });
 });
 it('does not put an older island in the place of the copy of this one', async () => {
   const old = day(day(newGrowth('old', T, 60), 0), 1);

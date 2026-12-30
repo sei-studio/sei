@@ -25,7 +25,7 @@ export function frameOf(fit: HomeFit, b: Body, slot: Slot, part: string): Frame 
     if (!t) return null;
     if (slot === 'roof_face' && part !== 'two dormers') return { ...on([t.at[0] + t.n[0] * PROUD, t.at[1] + t.n[1] * PROUD, t.at[2] + t.n[2] * PROUD], t.n), s: q.s };
     if (slot === 'door') t.at[2] = b.ground(t.at[0], t.at[1] + 0.12);
-    return { ...facing(t.at, q.deg), s: q.s };
+    return { ...facing(t.at, q.deg), s: q.s, tall: q.tall };
   }
   if (slot === 'path' || slot === 'edge' || slot === 'roof_edge') return null;
   const q: Spot = fit[slot];
@@ -67,6 +67,10 @@ const MEAN = { snow: hexLab('#e9eef6'), sand: hexLab('#e3cd9c') };
 const GRASS = 0.138;
 const clamp = (v: number, a: number, b: number): number => Math.max(a, Math.min(b, v));
 
+/** The frame of a painted door is so much higher than the door. */
+const RIM = 0.13;
+const pick = (c: Cube, n: number): number => Math.floor((grain(Math.round(c.x * R), Math.round(c.y * R), Math.round(c.z * R)) + 0.5) * (n - 1));
+
 /** Works for one house at a time and keeps what it felt on it. */
 export class Dresser {
   private readonly fit: HomeFit;
@@ -90,6 +94,7 @@ export class Dresser {
       const L = what === 'ground' ? to[0] : clamp(to[0], 0.36, 0.84);
       for (const c of own) { const o = c.i * 4; C[o] = clamp(L + clamp((c.L - m[0]) * 0.85, -0.4, what === 'ground' ? 0.1 : 0.035), 0, 1) * 255; C[o + 1] = clamp(to[1] + (c.a - m[1]) * 0.3 + 0.25, 0, 0.5) * 510; C[o + 2] = clamp(to[2] + (c.b - m[2]) * 0.3 + 0.25, 0, 0.5) * 510; }
     }
+    this.wallUp(v, C);
     for (const cut of this.fit.cuts) {
       if (!cut.slots.some((s) => v.slots[s])) continue;
       for (const c of this.all) if (cut.take(c)) keep[c.i] = 0;
@@ -116,6 +121,19 @@ export class Dresser {
       }
     }
     return { C, keep, more };
+  }
+
+  /** Where a new door or window comes, the painted one goes: the wall round it goes on behind. */
+  private wallUp(v: HouseView, C: Uint8Array): void {
+    for (const slot of ['door', 'window'] as const) {
+      const q = this.fit.open[slot];
+      if (!q || !v.slots[slot]) continue;
+      const within = (c: Cube, e: number): boolean => c.x >= q[0] - e && c.x <= q[1] + e && c.y >= q[2] - e && c.y <= q[3] + e && c.z >= q[4] && c.z <= q[5] + RIM, out = slot === 'door' || this.fit.window.deg < 45 ? 1 : 0;
+      // the wall on both sides, or what of it looks the same way, without what hangs or stands there
+      const near = this.all.filter((c) => (this.fit.plain ? this.region[c.i] === 'wall' && this.raw.N[c.i * 4 + out] > 100 : within(c, 0.14)) && !within(c, 0)), [L, m, n] = (['L', 'a', 'b'] as const).map((k) => near.map((c) => c[k]).sort((x, y) => x - y)[near.length >> 1]);
+      const round = near.filter((c) => Math.hypot(c.L - L, (c.a - m) * 2, (c.b - n) * 2) < 0.07);
+      if (round.length) for (const c of this.all) if (within(c, 0)) { const i = round[pick(c, round.length)].i * 4; C.set(C.slice(i, i + 3), c.i * 4); }
+    }
   }
 
   make(v: HouseView): Cloud { return this.split(v)[0]; }

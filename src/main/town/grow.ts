@@ -16,13 +16,15 @@ import { act, advance, DAY, factsSince, newGrowth, PARTS, type Action, type Code
 import type { ChatMessage } from '../../shared/ipc';
 import { DEFAULT_CHARACTER_UUIDS } from '../../shared/defaultCharacters';
 import { paths } from '../paths';
-import { factsOf } from './growFacts';
+import { factsInPieces } from './growFacts';
 import { numbersOf } from './growNumbers';
 import { readGrowthFile, writeGrowthFile, type GrowthProblem } from './growStore';
 
 export interface GrowWorld {
   /** Everybody in the party, with the look and the words the taste is made from. */
   people(): Promise<Person[]>;
+  /** On the disk, but not readable in the last look at the people: they are not deleted. */
+  unread?(): readonly string[];
   /** Rows of a transcript, at least those from `from` on. */
   rows(characterId: string, from: number): Promise<ChatMessage[]>;
   /** Something changed on their houses: what they may know about it. */
@@ -34,7 +36,7 @@ export interface GrowWorld {
 }
 export interface GrowSnapshot {
   growth: Growth | null;
-  /** Said to the player only for `newer`, `unreadable` and `broken`. */
+  /** Said to the player, each once (renderer growth/newsLine.ts). */
   problem: GrowthProblem;
   /** The computer's clock is behind the island: nothing goes by until it has caught up. */
   held: boolean;
@@ -46,6 +48,13 @@ let line: Promise<unknown> = Promise.resolve();
 export function initGrow(w: GrowWorld | null): void {
   world = w;
   said.clear();
+  restored.clear();
+}
+
+/** Islands that came back from the copy of an earlier day while nobody was looking (growBeforeWipe): the window is told with the next answer. */
+const restored = new Set<string>();
+function problemFor(file: string, problem: GrowthProblem): GrowthProblem {
+  return restored.delete(file) ? (problem ?? 'restored') : problem;
 }
 
 /** What was reported of which file, so a broken one is one event and not one every time somebody looks. */
@@ -85,30 +94,50 @@ const PAINTED: Record<string, Record<string, unknown>> = {
 };
 export const lookFor = (id: string, saved: Record<string, unknown> | null | undefined): Record<string, unknown> | null => saved ?? PAINTED[id] ?? null;
 
-async function factsFor(w: GrowWorld, people: readonly Person[], since: number, tz: number): Promise<Fact[]> {
-  const all: Fact[] = [];
+/** `unread`: whose transcript is there and could not be read. The island remembers from when on it has to be read. */
+async function factsFor(w: GrowWorld, file: string, people: readonly Person[], g: Growth, now: number, tz: number): Promise<{ facts: Fact[]; unread: string[] }> {
+  const all: Fact[][] = [], unread: string[] = [];
   for (const p of people) {
+    const since = Math.min(factsSince(g, now), g.late[p.id] ?? Infinity);
     // A transcript nobody wrote to since has nothing new. A missing one says nothing.
     const s = since > 0 ? await stat(path.join(paths.memoryDir(p.id), 'chat.jsonl')).catch(() => undefined) : undefined;
     if (s && s.mtimeMs < since) continue;
-    all.push(...factsOf(p.id, await w.rows(p.id, since > 0 ? since - DAY : 0).catch(() => []), since, tz));
+    try {
+      all.push(await factsInPieces(p.id, await w.rows(p.id, since > 0 ? since - DAY : 0), since, tz));
+    } catch (err) {
+      unread.push(p.id);
+      fault(w, file, 'growth_rows', (err as NodeJS.ErrnoException).code ?? 'unknown');
+    }
   }
-  return all;
+  return { facts: all.flat(), unread };
+}
+/** Everybody, or null when that cannot be said now. */
+async function peopleOf(w: GrowWorld, file: string): Promise<{ people: Person[]; unread: readonly string[] } | null> {
+  try {
+    const people = await w.people();
+    return { people, unread: w.unread?.() ?? [] };
+  } catch (err) {
+    fault(w, file, 'growth_people', (err as NodeJS.ErrnoException).code ?? 'unknown');
+    return null;
+  }
 }
 
 /** Time passes. Asked when the island opens, when a game or a call ends, and when a day begins while it is open. */
-export function growLook(): Promise<GrowSnapshot & { news: News[] }> {
+export function growLook(shown = true): Promise<GrowSnapshot & { news: News[] }> {
   return inTurn(async (w, file) => {
     const { now, tz } = clock(w);
     const { growth: was, problem } = await readGrowthFile(file, now, tz);
     if (problem) fault(w, file, 'growth_load', problem);
     if (problem === 'newer' || problem === 'unreadable') return { growth: null, problem, held: false, news: [] };
-    const people = await w.people();
+    const all = await peopleOf(w, file);
+    // Nobody knows who is here: the island stays as it was, and nothing is written.
+    if (!all) return { growth: was, problem, held: false, news: [] };
+    const { people } = all;
     const from = was ?? newGrowth(randomUUID(), now, tz);
-    const facts = await factsFor(w, people, factsSince(from, now), tz);
+    const { facts, unread } = await factsFor(w, file, people, from, now, tz);
     // Somebody else signed in while this was read: their days do not belong here.
     if (paths.growthPath() !== file) return { growth: null, problem: null, held: false, news: [] };
-    const { g, news } = advance(from, { now, tz, people, facts });
+    const { g, news } = advance(from, { now, tz, people, facts, unread: [...all.unread, ...unread] });
     const held = g.clock.low !== null;
     if (held) fault(w, file, 'growth_clock', 'behind');
     const kept = await keep(w, file, g);
@@ -117,7 +146,8 @@ export function growLook(): Promise<GrowSnapshot & { news: News[] }> {
     if (kept === null) return { growth: was, problem, held, news: [] };
     for (const [name, props] of numbersOf(was, g, news)) w.report?.(name, props);
     w.told?.(news, 'self');
-    return { growth: g, problem, held, news };
+    if (problem === 'restored') restored.add(file);
+    return { growth: g, problem: shown ? problemFor(file, problem) : problem, held, news };
   });
 }
 
@@ -126,8 +156,9 @@ export function growAct(a: Action): Promise<GrowSnapshot & { code: Code | 'close
     const { now, tz } = clock(w);
     const { growth: was, problem } = await readGrowthFile(file, now, tz);
     if (!was) return { growth: null, problem, held: false, code: 'closed', news: [] };
-    const people = await w.people();
+    const people = (await peopleOf(w, file))?.people;
     if (paths.growthPath() !== file) return { growth: null, problem: null, held: false, code: 'closed', news: [] };
+    if (!people) return { growth: was, problem, held: false, code: 'closed', news: [] };
     const { g, code, news, reaction } = act(was, a, people);
     const held = g.clock.low !== null;
     if (code === 'ok') {
@@ -140,7 +171,7 @@ export function growAct(a: Action): Promise<GrowSnapshot & { code: Code | 'close
       const [part, find] = a.id.split('~') as [string, Find | undefined];
       w.told?.([{ kind: 'home', who: a.who, slot: PARTS.get(part)!.slot ?? 'yard', part, ...(find ? { find } : {}) }], 'player');
     }
-    return { growth: g, problem, held, code, news, ...(reaction ? { reaction } : {}) };
+    return { growth: g, problem: problemFor(file, problem), held, code, news, ...(reaction ? { reaction } : {}) };
   });
 }
 
@@ -153,7 +184,7 @@ export async function growBeforeWipe(): Promise<void> {
   if (!world) return;
   try {
     await stat(paths.growthPath());
-    await growLook();
+    await growLook(false);
   } catch {
     /* no island yet, or not now */
   }

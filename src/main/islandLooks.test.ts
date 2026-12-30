@@ -51,6 +51,13 @@ describe('the looks of companions', () => {
     await keepIslandLooks({ [A]: row('Bob'), [B]: { look: { hair: 'x'.repeat(5000) }, portrait: 'a' }, [GONE]: row('Afro') });
     expect((await loadConfig()).island_looks).toEqual({ [A]: row('Bob') });
   });
+  it('stay when a file only could not be read', async () => {
+    await people(A, B);
+    await keepIslandLooks({ [A]: row('Bob'), [B]: row('Afro') });
+    await writeFile(paths.characterPath(B), '{ half');
+    await keepIslandLooks({ [A]: row('Bun') });
+    expect((await loadConfig()).island_looks).toEqual({ [A]: row('Bun'), [B]: row('Afro') });
+  });
   it('belong to one profile, and a save from the settings screen does not touch them', async () => {
     await people(A);
     const before = await loadConfig();
