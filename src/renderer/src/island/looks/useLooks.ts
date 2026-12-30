@@ -83,10 +83,13 @@ const skinServerUrl = (): Promise<string | null> =>
 let voices: Promise<Map<string, string>> | null = null;
 async function voiceOf(c: Character): Promise<'male' | 'female' | null> {
   const own = (ownVoiceOf(c.metadata) ?? libraryVoiceOf(c.metadata))?.gender;
-  voices ??= sei.voiceListVoices().then(
-    (list) => new Map(list.map((v) => [v.id, v.gender])),
-    () => new Map(),
-  );
+  voices ??= sei
+    .voiceListVoices()
+    .then((list) => new Map(list.map((v) => [v.id, v.gender])))
+    .catch(() => {
+      voices = null; // asked again next time
+      return new Map();
+    });
   const id = c.metadata?.voiceId,
     gender = own ?? (typeof id === 'string' ? (await voices).get(id) : undefined);
   return gender === 'male' || gender === 'female' ? gender : null;
