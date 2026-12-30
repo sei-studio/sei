@@ -63,7 +63,7 @@ The companion knows where she is on the island and can walk by herself. Only whi
 
 ## Growth: coins, requests, houses, land
 
-Rules, file and simulation are there; no screen shows them and nothing calls them yet (`initGrow` has no caller).
+The rules run in the main process and the town shows what they did. There are no pages for it yet: `growAct` in `growth/useGrowth.ts` is what they will call.
 
 - `src/shared/grow/` is pure. `advance(g, {now, tz, people, facts})` lets time pass and counts what happened, `act(g, action, people)` is one thing the player does, `nextThings(g)` is what lies ahead. They leave their input alone, give the same result for the same input, and answer with codes and ids; the words belong into the dictionaries. All numbers are in `tuning.ts`. After a change of one: `npx tsx scripts/island-sim.ts --now`.
 - The rules a player meets: time together, requests and time bring coins and finds; with them one learns to make things, and a learned thing can be used as often as one likes; companions change their houses by themselves; more land is paid bit by bit and never ends. Coins are never sold, nothing runs out while somebody is away, and there is no number for a friendship (`Bond.days` is not to be shown).
@@ -71,13 +71,18 @@ Rules, file and simulation are there; no screen shows them and nothing calls the
 - `clock.ts` keeps the days. The clock may jump: the basket never gives more over its life than the time since the island began, and a clock that is still behind on the next day is taken as right. Stepping an offline clock forward day by day cannot be told from real days.
 - A companion's taste comes from the saved look, the words of the description and what the two do together (`taste.ts`), with no model. `homes.ts` picks. `avoidsTwin` keeps houses next door from the same things, `freeRoof` from the same roof.
 - `growth.json` lies beside `town.json`, with the copy of an earlier day (`growth.bak.json`). A newer version's file is left alone (`problem: 'newer'`, no growth shown). A new field needs a default in `readGrowth`; only a change old apps would destroy raises `GROWTH_VERSION`. A deleted companion's house stays in the file by id, without any words, and is there again when they come back.
-- To connect it: `initGrow` in `townHost.ts` (people: party plus `island_looks[id].look` through `lookFor`, `persona.source` as `about`, `housed` from `housesOf`; rows: `readAll`), two channels for `growLook` and `growAct` with a schema for `Action`, `growLook` when the island opens and after a game or call. Then the sentence in `townText` that nothing can be added to the houses has to go.
+- `town:grow-look` lets time pass, `town:grow-act` is one thing the player does (`main/town/grow.ts`, one after the other; null while the island is not the home). Asked by `useGrowth`: once the town is drawn and the looks are known (at most 8 s later), 1.5 s after a game, share or call began or ended, just after midnight, and when the player comes back to the bare town after a minute or more. The first look reads whole transcripts, later ones only what was written since. The classic home runs nothing, except that a transcript about to be wiped is counted before (`growBeforeWipe`).
+- News stays in the file until the town has said it in one line (`newsLine.ts`, at most two short sentences) and sent `seen`. What a companion put up or was given is in her clock stamp once (`townText`, `words.ts`), with her own name, and for at most 14 days while nobody talks to her.
+- `growth/view.ts` turns the record into `GrowView`; what was there from the start is in the painting and is left out. `scene.setGrowth(view)` draws it: `scene/grow/plan.ts` says what stands where (`places.ts` has the spots by hand; the walk map keeps them free from the start), and `worker.ts` makes the shapes beside the window's thread. A house keeps its number in the picture, so clicks are as before; things and new land have number 0 and are ground.
+- Parts are models in code (`scene/grow/parts.ts`, cubes 34 to a tile), and `homes.ts` says for each of the six houses where a place is and what makes room for it. A new part needs a line in the table of `shared/grow/parts.ts` and a shape. Look at it on all houses and sides with `npx tsx src/renderer/src/island/scene/dev/parts.ts <folder>`; no browser needed.
+- The lands (`scene/assets/lands/`) are made from the island's own strips by the tool on the art side that also makes `land.built.bin`. One is read only when somebody has it. After eight islets the next ones exist in the rules, but there is no room to draw them. Nobody can walk onto the new land yet.
+- `npx tsx scripts/island-grow.ts <folder>` writes one made-up player's file after 1, 7, 30 and 90 days, and `scripts/island-grow-app.mjs` opens the built app with them.
 
 ## Analytics
 
 `world_browsed` when World opens from the town, as in Classic. `home_view_changed {to}`, `island_fallback {reason: scene_failed | load_failed | crashed | context_lost}`.
 
-`town_action {action, via: tool | menu, by: player | self, surface: chat | call | town, outcome, ok, place}` for every call and menu order (`by` only for calls; a call that made no sense has the action `invalid`); `outcome` is a code of `townState.ts`. `town_action_ended {action, by, outcome, seconds}` when an order is over, with the reason. `town_error {op: load | save | turn, error_class}`. What was asked for and names are never sent; `place` is a kind of place in our own words, never whose house it is.
+`town_action {action, via: tool | menu, by: player | self, surface: chat | call | town, outcome, ok, place}` for every call and menu order (`by` only for calls; a call that made no sense has the action `invalid`); `outcome` is a code of `townState.ts`. `town_action_ended {action, by, outcome, seconds}` when an order is over, with the reason. `town_error {op: load | save | turn | growth_load | growth_save | growth_clock, error_class}` (`newer`, `unreadable`, `broken`, `restored`, `behind`, or the code of the disk; once per file and kind). What was asked for and names are never sent; `place` is a kind of place in our own words, never whose house it is.
 
 ## Checking it
 
@@ -86,3 +91,5 @@ Rules, file and simulation are there; no screen shows them and nothing calls the
 - `island/panelHost.test.tsx` mounts the panel host, the town with a stand-in scene, the corner buttons and the call/game tile on `lib/miniDom.testutil.ts`, a small DOM (the repo has no jsdom). It has no layout: sizes and overlaps need the script above.
 - `scripts/island-clip.mjs` films the app frame by frame on a clock of its own, for machines without a graphics card. `--film look` films Your look.
 - `island/scene/dev` is the scene alone in a browser.
+
+Growth (`main/town/growNumbers.ts`): `growth_started {coins, companions}`, `growth_first_purchase {what, coins, day}`, `growth_action {action, outcome, ok, day}`, `growth_request_done {type, kind, day}`, `growth_land {land, number, stage, finished, day}`, `growth_decorated {slot, part, made_of, day}`. `day` is the island's age. Parts and lands are our own names; who it was is never sent.

@@ -10,7 +10,7 @@ import { Dresser, type HouseView } from './dress';
 import { canStand, lampsOf, modelOf, thingOf } from './make';
 import { PATHS, PIECES, TRIMS } from './parts';
 import { DRAWN_ISLETS, LANDS, OPEN, placeOf, YARD } from './places';
-import { planOf, type GrowView } from './plan';
+import { inTurns, planOf, type GrowView } from './plan';
 
 const HOUSES = ['yourHouse', 'house1', 'house2', 'house3', 'house4', 'house5'] as const;
 const lowest = (c: Cloud): number => { let z = Infinity; for (let i = 0; i < c.n; i++) z = Math.min(z, c.lo[2] + c.P[i * 4 + 2] / R); return z; };
@@ -49,6 +49,8 @@ describe('a house', () => {
     expect(lampsOf(a[1])).toHaveLength(1);
   }, 40_000);
 });
+
+it('a house full of lights leaves some for the lamp on the beach', () => { expect(inTurns([['a', 'b', 'c'], [], ['x'], ['m', 'n']])).toEqual(['a', 'x', 'm', 'b', 'n', 'c']); });
 
 describe('the places', () => {
   it('leave every door and spot on foot, and nobody can stand in one', () => {

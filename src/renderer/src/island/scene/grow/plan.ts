@@ -49,3 +49,10 @@ export function planOf(g: GrowView): Plan {
   }
   return p;
 }
+
+/** There is light for some lamps only: the first of each house and thing, then the second of each, and so on. */
+export function inTurns<T>(groups: readonly (readonly T[])[]): T[] {
+  const out: T[] = [];
+  for (let i = 0; groups.some((g) => i < g.length); i++) for (const g of groups) if (i < g.length) out.push(g[i]);
+  return out;
+}

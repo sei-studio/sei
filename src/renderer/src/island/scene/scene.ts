@@ -8,7 +8,7 @@ import { hitAt } from './hit';
 import { BUILDING_IDS, ITEMS, MODELS, type Item } from './layout';
 import { load, loadFigure, loadLand, loadSky, points, type Figure, type Land } from './load';
 import { Maker } from './grow/maker';
-import { planOf, type GrowView } from './grow/plan';
+import { inTurns, planOf, type GrowView } from './grow/plan';
 import { FIGURES } from './assets';
 import { WalkMap } from './walkmap';
 import type { BuildingId, BuildingRect, Gesture as PersonGesture, Hit, IslandScene, Person, PlaceId, Whereabouts } from './index';
@@ -136,6 +136,8 @@ class Living implements IslandScene {
   /** What was made and is drawn now, by what it is. */
   private made = new Map<string, Shape>();
   private grown = 'null';
+  /** The same once all of it is in the picture. For scripts. */
+  shown = 'null';
   private growing = 0;
   private readonly tops = new Map<BuildingId, number>();
   private mouse: [number, number] | null = null;
@@ -222,7 +224,7 @@ class Living implements IslandScene {
         return s;
       } catch (err) { if (!late()) console.warn('[sei] the island could not make something', k.slice(0, 80), err); return null; }
     };
-    const lamps: Vec3[] = [], show = (): void => { e.dirty = true; this.stale = true; this.wake(); };
+    const lamps: Vec3[][] = [], show = (): void => { e.dirty = true; this.stale = true; this.wake(); };
     for (const i of this.items) if (i.building && !plan.houses.some((h) => h.item === i.id)) { e.setHouse(i.id, null); this.tops.delete(i.building); }
     for (const h of plan.houses) {
       const s = await shape(`${h.model} ${JSON.stringify(h.view)}`, () => this.maker.house(h.model, h.view)), at = this.items.find((i) => i.id === h.item)?.at;
@@ -230,7 +232,7 @@ class Living implements IslandScene {
       if (!s || !at) continue;
       e.setHouse(h.item, s);
       this.tops.set(h.building, at[2] + s.top);
-      lamps.push(...s.lamps.map((l): Vec3 => [l[0] + at[0], l[1] + at[1], l[2] + at[2]]));
+      lamps.push(s.lamps.map((l): Vec3 => [l[0] + at[0], l[1] + at[1], l[2] + at[2]]));
       show();
     }
     const lands = await Promise.all(plan.lands.map((l) => loadLand(`lands/${l.file}.bin`, this.off.signal).then((land): { land: Land; at: Vec3 } => ({ land, at: l.at }), () => null)));
@@ -241,12 +243,13 @@ class Living implements IslandScene {
       if (late()) return;
       if (!s) continue;
       things.push({ shape: s, at: t.at });
-      lamps.push(...s.lamps.map((l): Vec3 => [l[0] + t.at[0], l[1] + t.at[1], l[2] + t.at[2]]));
+      lamps.push(s.lamps.map((l): Vec3 => [l[0] + t.at[0], l[1] + t.at[1], l[2] + t.at[2]]));
     }
     e.setLands(lands.filter((l) => l !== null));
     e.setThings(things);
-    e.setLamps(lamps);
+    e.setLamps(inTurns(lamps));
     for (const [k, s] of this.made) if (!next.has(k)) { s.geo.dispose(); this.made.delete(k); }
+    this.shown = key;
     show();
   }
 
