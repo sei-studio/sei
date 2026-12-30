@@ -35,6 +35,7 @@ import {
   type TownSnapshot,
   type TownStand,
 } from '../../shared/town';
+import type { Find, HousePlace } from '../../shared/grow';
 
 /** An order ends this long after the player last had anything to do with her. */
 export const ORDER_MS = 20 * 60_000;
@@ -47,6 +48,8 @@ const BACK_HOLD_MS = 60_000;
 const BACK_NEWS_MS = 10 * 60_000;
 /** A walk that led nowhere is worth a word only right after it. */
 export const NO_WAY_NEWS_MS = 5 * 60_000;
+/** What is new on her house waits for the next talk, but not for ever. */
+const BUILT_NEWS_MS = 14 * 24 * 60 * 60_000;
 /** What they did together is told until this hour of the next day. */
 const EVENING_FROM = 18;
 const nextEvening = (at: number): number => new Date(at).setHours(24 + EVENING_FROM, 0, 0, 0);
@@ -57,6 +60,10 @@ const STILL_STEP_MS = 5 * 60_000;
 /** A visit is worth a word only after a longer break. */
 const VISIT_GAP_MS = 3 * 60 * 60_000;
 const VISIT_NEWS_MS = 12 * 60 * 60_000;
+const LASTS = { back: BACK_NEWS_MS, no_way: NO_WAY_NEWS_MS, visit: VISIT_NEWS_MS, built: BUILT_NEWS_MS, given: BUILT_NEWS_MS } as const;
+
+/** One of each kind. */
+export const MOST_NEWS = 5;
 
 export type By = 'player' | 'self';
 export type EndReason = 'arrived' | 'replaced' | 'game_started' | 'view_closed' | 'no_way' | 'timeout' | 'left';
@@ -210,11 +217,11 @@ export class TownState {
   newsFor(id: string, now: number): TownNews | null {
     const b = this.beings.get(id);
     if (!b) return null;
-    const fresh = b.news.filter((n) => now < (n.kind === 'together' ? nextEvening(n.at) : n.at + (n.kind === 'back' ? BACK_NEWS_MS : NO_WAY_NEWS_MS)));
+    const fresh = b.news.filter((n) => now < (n.kind === 'together' ? nextEvening(n.at) : n.at + LASTS[n.kind]));
     const of = (kind: TownNews['kind']): TownNews | undefined => fresh.filter((n) => n.kind === kind).at(-1);
     const together = of('together');
     const still = together?.kind === 'together' && this.seen !== 'closed' && !b.stand.walking && b.stand.at === together.place && this.playerAt === together.place;
-    const first = of('no_way') ?? of('back') ?? (still ? undefined : together);
+    const first = of('no_way') ?? of('back') ?? of('given') ?? of('built') ?? (still ? undefined : together);
     if (first) return first;
     if (!b.lastTalk || now - b.lastTalk < VISIT_GAP_MS) return null;
     const visit = lastVisit(id, (who) => Math.max(this.ownDaySince(who), now - VISIT_NEWS_MS), now, this.roster);
@@ -226,6 +233,12 @@ export class TownState {
     const b = this.beings.get(id);
     if (!b || b.free === null) return Infinity;
     return Math.max(b.free, b.hold, b.lastTalk && b.lastTalk + HOLD_MS);
+  }
+
+  /** Something new on her house. The newest of its kind counts. */
+  built(id: string, what: { slot: HousePlace; part?: string; find?: Find }, by: By, now: number): void {
+    const b = this.beings.get(id);
+    if (b) this.addNews(b, { kind: by === 'player' ? 'given' : 'built', ...what, at: now });
   }
 
   /** The town was not shown for a while: what everybody did in that time is not known. */
@@ -699,7 +712,7 @@ export class TownState {
   }
 
   private addNews(b: Being, n: TownNews): void {
-    b.news = [...b.news.filter((o) => o.kind !== n.kind), n].slice(-4);
+    b.news = [...b.news.filter((o) => o.kind !== n.kind), n].slice(-MOST_NEWS);
     this.dirty = true;
   }
 

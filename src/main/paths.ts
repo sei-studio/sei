@@ -194,6 +194,9 @@ export const paths = {
   // T845: where everybody is in the town of the island home. One file for the
   // whole party; never in a character's own data, which can be shared.
   townPath: () => path.join(profileRootDir(), 'town', 'town.json'),
+  // T845: what the player has on the island: coins, parts, houses, land. Kept
+  // apart from town.json, which may be lost without harm.
+  growthPath: () => path.join(profileRootDir(), 'town', 'growth.json'),
   // Per-persona skin PNG storage. Files live under
   // <profileRoot>/skins/<personaId>.png. The persona id has already been
   // validated by main/ipc.ts's IdSchema (kebab-case slug regex, no '.', '/',

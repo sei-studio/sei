@@ -58,7 +58,9 @@ import { SHOWN_PROVIDERS, GRANDFATHERED_PROVIDERS, type ProviderKind } from '../
 import { loadConfig } from './configStore';
 import { DEFAULT_CHARACTER_UUIDS } from './defaultCharacters';
 import { TOWN_PLACES, type TownPlace } from '../shared/town';
-import { townArrived, townAttend, townForget, townOrder, townShown, townView } from './town/town';
+import { growAct, growBeforeWipe, growLook } from './town/grow';
+import { growActionSchema } from './town/growAction';
+import { townArrived, townAttend, townForget, townIsOn, townOrder, townShown, townView } from './town/town';
 import { listCharacters, getCharacter, expandAndSaveCharacter, saveCharacter, deleteCharacter, resetMemoryForCharacter, checkCreateQuota, recordCreation } from './characterStore';
 import {
   addKnowledgeEntry,
@@ -1167,6 +1169,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       if (removed) void (await import('./seilink/host/seilinkHost')).onSeilinkCharacterRemoved(id);
       return;
     }
+    await growBeforeWipe();
     await deleteCharacter(id);
   });
   ipcMain.handle(IpcChannel.chars.restoreDefault, async (_event, idArg: unknown): Promise<void> => {
@@ -1295,6 +1298,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     // sweep uses (skips the cloud-mirror enqueue inside characterStore.
     // deleteCharacter that would 403 against RLS for a foreign-owned row).
     const { unlink, rm } = await import('node:fs/promises');
+    await growBeforeWipe();
     const targets = [
       paths.characterPath(id),
       paths.characterPortraitPath(id),
@@ -1361,6 +1365,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     if (deps.supervisor.isActive(id)) {
       throw new Error('Cannot reset memory of the currently summoned character. Stop first.');
     }
+    await growBeforeWipe();
     await resetMemoryForCharacter(id);
     await townForget(id).catch(() => {});
   });
@@ -3381,6 +3386,11 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     ipcMain.on(IpcChannel.town.attend, (_event, arg: unknown) => {
       const id = IdSchema.safeParse(arg);
       if (id.success) townAttend(id.data);
+    });
+    ipcMain.handle(IpcChannel.town.growLook, async () => ((await townIsOn()) ? growLook() : null));
+    ipcMain.handle(IpcChannel.town.growAct, async (_event, arg: unknown) => {
+      const a = growActionSchema.parse(arg);
+      return (await townIsOn()) ? growAct(a) : null;
     });
   }
 

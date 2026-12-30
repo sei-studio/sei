@@ -23,6 +23,7 @@ import {
   type TownSnapshot,
   type TownViewReport,
 } from '../../shared/town';
+import type { News } from '../../shared/grow';
 import type { UserConfig } from '../../shared/characterSchema';
 import { loadAnalytics } from '../lazyAnalytics';
 import { paths } from '../paths';
@@ -56,7 +57,7 @@ let saving: NodeJS.Timeout | null = null;
 
 const SAVE_MS = 2000;
 
-function report(event: string, props: Record<string, unknown>): void {
+export function townReport(event: string, props: Record<string, unknown>): void {
   void loadAnalytics()
     .then((a) => a.capture(event, props))
     .catch(() => {});
@@ -87,7 +88,7 @@ async function save(): Promise<void> {
     await writeTown(t.file, t.state.saved());
   } catch (err) {
     console.warn(`[town] not saved: ${(err as Error).message}`);
-    report('town_error', { op: 'save', error_class: (err as NodeJS.ErrnoException).code ?? 'unknown' });
+    townReport('town_error', { op: 'save', error_class: (err as NodeJS.ErrnoException).code ?? 'unknown' });
   }
 }
 function saveSoon(): void {
@@ -104,14 +105,14 @@ async function open(w: TownWorld): Promise<TownState> {
   if (town?.file === file) return town.state;
   if (opening?.file === file) return opening.p;
   const p = readTown(file).then(({ beings, problem }) => {
-    if (problem) report('town_error', { op: 'load', error_class: problem });
+    if (problem) townReport('town_error', { op: 'load', error_class: problem });
     const state = new TownState(
       {
         changed: () => {
           if (town?.state === state) w.changed(state.snapshot(Date.now()));
         },
         gesture: (characterId, gesture) => w.gesture({ characterId, gesture }),
-        ended: (e) => report('town_action_ended', e),
+        ended: (e) => townReport('town_action_ended', e),
       },
       (id) => w.doingOf(id),
       beings,
@@ -194,7 +195,7 @@ export async function townOrder(o: TownOrder): Promise<boolean> {
   const state = await current();
   if (!state) return false;
   const r = state.act(o.characterId, { do: o.do, what: o.place ?? '' }, 'player', Date.now());
-  report('town_action', { action: o.do, via: 'menu', surface: 'town', outcome: r.code, ok: r.ok, place: state.kindOf(r.place) });
+  townReport('town_action', { action: o.do, via: 'menu', surface: 'town', outcome: r.code, ok: r.ok, place: state.kindOf(r.place) });
   tick(state);
   saveSoon();
   return r.ok;
@@ -212,6 +213,19 @@ export function townAttend(characterId: string): void {
 /** A game started or ended: whoever was walking goes there, whoever comes back has something to say. */
 export function townRefresh(): void {
   void current().catch(() => {});
+}
+
+/** True while the island is really the home: only then its growth is asked for. */
+export async function townIsOn(): Promise<boolean> {
+  return world !== null && shown && townOn(await world.config());
+}
+
+/** Something new on their houses (grow.ts): each of them knows it with their next line, the newest thing only. */
+export async function townBuilt(news: readonly News[], by: By): Promise<void> {
+  const state = await current();
+  if (!state) return;
+  for (const n of news) if (n.kind === 'home') state.built(n.who, { part: n.part, slot: n.slot, find: n.find }, by, Date.now());
+  saveSoon();
 }
 
 /** The window is gone or reloads: nobody watches any more. */
@@ -265,7 +279,7 @@ export async function townForTurn(characterId: string, cfg: TownConfig, o: { inG
         const raw = (input ?? {}) as { do?: TownDo; what?: string };
         const r = state.act(characterId, raw, by, Date.now());
         // The action is one of ours or nothing: a model's own words never leave.
-        report('town_action', { action: r.code === 'bad_input' ? 'invalid' : raw.do, via: 'tool', by, surface, outcome: r.code, ok: r.ok, place: state.kindOf(r.place) });
+        townReport('town_action', { action: r.code === 'bad_input' ? 'invalid' : raw.do, via: 'tool', by, surface, outcome: r.code, ok: r.ok, place: state.kindOf(r.place) });
         tick(state);
         saveSoon();
         return r;
@@ -277,7 +291,7 @@ export async function townForTurn(characterId: string, cfg: TownConfig, o: { inG
     };
   } catch (err) {
     console.warn(`[town] left out of this turn: ${(err as Error).message}`);
-    report('town_error', { op: 'turn', error_class: (err as Error).name });
+    townReport('town_error', { op: 'turn', error_class: (err as Error).name });
     return null;
   }
 }

@@ -5,6 +5,7 @@
  * bridge or the jetty, when nothing stands there, and when no edge is nearer than a figure's half width. Everything that
  * cannot be reached on foot from the player's house is taken out, so every walkable spot can be walked to from every other.
  */
+import { OPEN, ROOM, YARD } from './grow/places';
 import { FALLS, ITEMS, LAND, MODELS, WATER, itemOf, type Item } from './layout';
 
 export const CELL = 0.1;
@@ -107,6 +108,8 @@ export class WalkMap {
       const b = MODELS[t.model].box, far = 0.5 + Math.max(MODELS[t.model].tiles ?? 0, ...b.flatMap((q) => [Math.abs(q[0]), Math.abs(q[1])]));
       if (distanceTo(t, 0, 0) !== Infinity) each(t.at[0] - far, t.at[0] + far, t.at[1] - far, t.at[1] + far, (k, x, y) => { if (!taken[k] && Math.abs(t.at[2] - z[k]) < 1.2 && distanceTo(t, x, y) < BODY) taken[k] = 1; });
     }
+    // Kept free from the start, so nothing that comes by and by ever closes a way or stands on somebody.
+    for (const [px, py] of [...OPEN, ...Object.values(YARD).flat()]) each(px - 0.4, px + 0.4, py - 0.4, py + 0.4, (k, x, y) => { if (Math.hypot(x - px, y - py) < ROOM + BODY) taken[k] = 1; });
     for (let j = n; j < H - n; j++) for (let i = n; i < W - n; i++) {
       const k = j * W + i;
       if (!blocked[k] && !taken[k] && ring.every((o) => !blocked[k + o] && Math.abs(z[k + o] - z[k]) <= STEP_UP)) this.free[k] = 1;

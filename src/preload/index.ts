@@ -189,6 +189,8 @@ const api: RendererApi = {
     order: (o) => ipcRenderer.invoke(IpcChannel.town.order, o),
     arrived: (a) => ipcRenderer.send(IpcChannel.town.arrived, a),
     attend: (characterId) => ipcRenderer.send(IpcChannel.town.attend, characterId),
+    growLook: () => ipcRenderer.invoke(IpcChannel.town.growLook),
+    growAct: (a) => ipcRenderer.invoke(IpcChannel.town.growAct, a),
     onChanged(cb) {
       const handler = (_e: Electron.IpcRendererEvent, s: Parameters<typeof cb>[0]) => cb(s);
       ipcRenderer.on(IpcChannel.town.changed, handler);
