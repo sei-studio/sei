@@ -6,7 +6,7 @@ import { i8, type Cloud } from '../cloud';
 import { lab, R, type Vec3 } from '../math';
 
 /** Where a thing stands and how it is turned. x to its right (seen by who looks at it), y towards who looks, z up. */
-export interface Frame { o: Vec3; x: Vec3; y: Vec3; z: Vec3; /** how big things in it are, 1 when left out */ s?: number }
+export interface Frame { o: Vec3; x: Vec3; y: Vec3; z: Vec3; /** how big things in it are, 1 when left out */ s?: number; /** stretched upwards, 1 when left out */ tall?: number }
 /** A colour, or one for each spot of the shape. */
 export type Paint = string | ((x: number, y: number, z: number) => string);
 
@@ -49,24 +49,24 @@ export class Vox {
   /** A frame inside the one that is set. */
   sub(x: number, y: number, z: number, turn = 0): Frame {
     const { f } = this, a = (turn * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a), mix = (p: Vec3, q: Vec3, u: number, v: number): Vec3 => [p[0] * u + q[0] * v, p[1] * u + q[1] * v, p[2] * u + q[2] * v];
-    return { o: this.world(x, y, z), x: mix(f.x, f.y, c, -s), y: mix(f.x, f.y, s, c), z: f.z, s: f.s };
+    return { o: this.world(x, y, z), x: mix(f.x, f.y, c, -s), y: mix(f.x, f.y, s, c), z: f.z, s: f.s, tall: f.tall };
   }
   world(x: number, y: number, z: number): Vec3 {
-    const { o, x: a, y: b, z: c, s = 1 } = this.f;
-    x *= s; y *= s; z *= s;
+    const { o, x: a, y: b, z: c, s = 1, tall = 1 } = this.f;
+    x *= s; y *= s; z *= s * tall;
     return [o[0] + a[0] * x + b[0] * y + c[0] * z, o[1] + a[1] * x + b[1] * y + c[1] * z, o[2] + a[2] * x + b[2] * y + c[2] * z];
   }
 
   /** Every cube in the box (own frame) that `inside` takes. `paint` null: takes cubes away. */
   fill(lo: Vec3, hi: Vec3, inside: (x: number, y: number, z: number) => boolean, paint: Paint | null): this {
-    const { o, x: a, y: b, z: c, s = 1 } = this.f, w0: Vec3 = [1e9, 1e9, 1e9], w1: Vec3 = [-1e9, -1e9, -1e9];
+    const { o, x: a, y: b, z: c, s = 1, tall = 1 } = this.f, w0: Vec3 = [1e9, 1e9, 1e9], w1: Vec3 = [-1e9, -1e9, -1e9];
     for (let i = 0; i < 8; i++) { const p = this.world(i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]); for (let k = 0; k < 3; k++) { w0[k] = Math.min(w0[k], p[k]); w1[k] = Math.max(w1[k], p[k]); } }
     w0[2] = Math.max(w0[2], this.floor);
     const n0 = w0.map((v) => Math.floor(v * R) - 1), n1 = w1.map((v) => Math.ceil(v * R) + 1);
     for (let k = n0[2]; k <= n1[2]; k++) for (let j = n0[1]; j <= n1[1]; j++) for (let i = n0[0]; i <= n1[0]; i++) {
       const X = ((i + 0.5) / R - o[0]) / s, Y = ((j + 0.5) / R - o[1]) / s, Z = ((k + 0.5) / R - o[2]) / s;
       if ((k + 0.5) / R < this.floor) continue;
-      const x = X * a[0] + Y * a[1] + Z * a[2], y = X * b[0] + Y * b[1] + Z * b[2], z = X * c[0] + Y * c[1] + Z * c[2];
+      const x = X * a[0] + Y * a[1] + Z * a[2], y = X * b[0] + Y * b[1] + Z * b[2], z = (X * c[0] + Y * c[1] + Z * c[2]) / tall;
       if (x < lo[0] || x > hi[0] || y < lo[1] || y > hi[1] || z < lo[2] || z > hi[2] || !inside(x, y, z)) continue;
       if (paint === null) this.at.delete(key(i, j, k)); else this.at.set(key(i, j, k), this.colour(typeof paint === 'string' ? paint : paint(x, y, z)));
     }

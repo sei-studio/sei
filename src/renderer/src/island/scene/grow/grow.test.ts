@@ -1,13 +1,15 @@
 /** Houses, things and lands that come by and by (T845): every part can be drawn, nothing hangs below the lawn, and nothing closes a way. */
 import { describe, expect, it } from 'vitest';
-import { landAt, PARTS, PLANTS, SLOTS, standsOnGround, TUNING, tonesOf } from '../../../../../shared/grow';
-import { R } from '../math';
+import { landAt, PARTS, PLANTS, SLOTS, standsOnGround, TUNING, tonesOf, type Slot } from '../../../../../shared/grow';
+import { R, type Vec3 } from '../math';
 import { AXIS, camera, project } from '../camera';
-import { DOORS, itemOf, PIVOT, SPOTS } from '../layout';
+import { DOORS, itemOf, MODELS, PIVOT, SPOTS } from '../layout';
 import { WalkMap } from '../walkmap';
-import { readModel } from '../dev/soft';
+import { readModel, softPicture } from '../dev/soft';
 import type { Cloud } from '../cloud';
+import { cubes, type Cube } from './body';
 import { Dresser, type HouseView } from './dress';
+import { HOMES } from './homes';
 import { canStand, lampsOf, modelOf, thingOf } from './make';
 import { PATHS, PIECES, TRIMS } from './parts';
 import { DRAWN_ISLETS, LANDS, OPEN, placeOf, YARD } from './places';
@@ -49,6 +51,25 @@ describe('a house', () => {
     expect(a[0]).toEqual(b[0]);
     expect(lampsOf(a[1])).toHaveLength(1);
   }, 40_000);
+});
+
+describe('doors and windows', () => {
+  const UP = new Set<Slot>(['roof_top', 'roof_face', 'roof_edge', 'chimney', 'door_top', 'door', 'wall', 'window']);
+  // From the two sides the town is seen from: how much of a door or window of the painting is behind a thing on the house.
+  it.each(Object.keys(HOMES))('nothing hangs over one of %s', (model) => {
+    const raw = readModel(model), d = new Dresser(model, raw), open = Object.entries(HOMES[model].open), half = MODELS[model].tiles! / 2, all = cubes(raw), mid: Vec3 = [half, half, 1.4];
+    const only = (take: (c: Cube) => boolean): Cloud => { const own = all.filter(take), of = <T extends Uint16Array | Int8Array | Uint8Array>(a: T): T => { const o = a.slice(0, own.length * 4) as T; own.forEach((c, k) => o.set(a.subarray(c.i * 4, c.i * 4 + 4), k * 4)); return o; }; return { ...raw, n: own.length, P: of(raw.P), N: of(raw.N), C: of(raw.C), V: of(raw.V) }; };
+    const see = (yaw: number, one: Cloud, two: Cloud): Uint8Array => softPicture([{ cloud: one, at: [0, 0, 0], half, id: 1 }, { cloud: two, at: [0, 0, 0.03], half, id: 2 }], yaw, 150, 220, mid).id;
+    const bare = [0, 315].map((yaw) => open.map(([, q]) => { const within = (c: Cube): boolean => c.x >= q[0] && c.x <= q[1] && c.y >= q[2] && c.y <= q[3] && c.z >= q[4] && c.z <= q[5]; return [...see(yaw, only((c) => !within(c)), only(within)).entries()].filter(([, id]) => id === 2).map(([i]) => i); }));
+    const over: string[] = [];
+    for (const p of PARTS.values()) {
+      // what is on the house itself, each shape once: other colours of it are as large
+      if (!p.slot || !UP.has(p.slot) || /^(painted stars|flower box (white|red|blue)|bunting (sea|forest)|knitted band blue|striped awning|(gold|steel|white) frame)$/.test(p.id)) continue;
+      const [, own] = d.split({ slots: { [p.slot]: { part: p.id } }, paint: {} });
+      [0, 315].forEach((yaw, v) => { const now = see(yaw, raw, own); open.forEach(([name], k) => { const px = bare[v][k]; const part = px.filter((i) => now[i] === 2).length / px.length; if (px.length >= 50 && name !== p.slot && part > 0.1) over.push(`${p.id} over ${name} from ${yaw}: ${part.toFixed(2)}`); }); });
+    }
+    expect(over).toEqual([]);
+  }, 120_000);
 });
 
 it('the lantern on the beach has light once the land is finished', () => {
