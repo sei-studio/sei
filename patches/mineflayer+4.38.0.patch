@@ -62,10 +62,58 @@ index 5ae5552..2092631 100644
          face: cancellationDiggingFace
        })
 diff --git a/node_modules/mineflayer/lib/plugins/entities.js b/node_modules/mineflayer/lib/plugins/entities.js
-index 696d7e9..7ac5860 100644
+index 696d7e9..a1fc079 100644
 --- a/node_modules/mineflayer/lib/plugins/entities.js
 +++ b/node_modules/mineflayer/lib/plugins/entities.js
-@@ -298,14 +298,34 @@ function inject (bot) {
+@@ -20,6 +20,13 @@ const animationEvents = {
+   5: 'entityMagicCriticalEffect'
+ }
+ 
++// 26.3+: arm swings have a packet of their own (swing_animation) and the rest is numbered anew.
++const animationEventsWithoutSwings = {
++  0: 'entityWake',
++  1: 'entityCriticalEffect',
++  2: 'entityMagicCriticalEffect'
++}
++
+ const entityStatusEvents = {
+   2: 'entityHurt',
+   3: 'entityDead',
+@@ -133,10 +140,16 @@ function inject (bot) {
+   bot._client.on('animation', (packet) => {
+     // animation
+     const entity = fetchEntity(packet.entityId)
+-    const eventName = animationEvents[packet.animation]
++    const events = bot.supportFeature('swingUsesPunchPacket') ? animationEventsWithoutSwings : animationEvents
++    const eventName = events[packet.animation]
+     if (eventName) bot.emit(eventName, entity)
+   })
+ 
++  bot._client.on('swing_animation', (packet) => { // 26.3+
++    const entity = bot.entities[packet.entityId]
++    if (entity) bot.emit('entitySwingArm', entity)
++  })
++
+   bot.on('entityCrouch', (entity) => {
+     entity.eyeHeight = CROUCH_EYEHEIGHT
+     entity.height = CROUCH_HEIGHT
+@@ -282,7 +295,14 @@ function inject (bot) {
+     // entity velocity
+     const entity = fetchEntity(packet.entityId)
+     const notchVel = new Vec3(packet.velocity.x, packet.velocity.y, packet.velocity.z)
+-    entity.velocity.update(conv.fromNotchVelocity(notchVel))
++    entity.velocity.update(bot.protocolVersion >= 778 ? notchVel : conv.fromNotchVelocity(notchVel))
++  })
++
++  // 26.4+: a push on top of the current velocity (explosions). The vector is in blocks
++  // per tick, like entity_velocity's.
++  bot._client.on('add_entity_motion', ({ entityId, velocity }) => {
++    const entity = bot.entities[entityId]
++    if (entity) entity.velocity.translate(velocity.x, velocity.y, velocity.z)
+   })
+ 
+   bot._client.on('entity_destroy', (packet) => {
+@@ -298,14 +318,34 @@ function inject (bot) {
      })
    })
  
@@ -105,7 +153,7 @@ index 696d7e9..7ac5860 100644
      bot.emit('entityMoved', entity)
    })
  
-@@ -320,11 +340,7 @@ function inject (bot) {
+@@ -320,11 +360,7 @@ function inject (bot) {
    bot._client.on('entity_move_look', (packet) => {
      // entity look and relative move
      const entity = fetchEntity(packet.entityId)
@@ -118,7 +166,7 @@ index 696d7e9..7ac5860 100644
      entity.yaw = conv.fromNotchianYawByte(packet.yaw)
      entity.pitch = conv.fromNotchianPitchByte(packet.pitch)
      bot.emit('entityMoved', entity)
-@@ -347,8 +363,22 @@ function inject (bot) {
+@@ -347,8 +383,22 @@ function inject (bot) {
    // 1.21.3 - merges the packets above
    bot._client.on('sync_entity_position', (packet) => {
      const entity = fetchEntity(packet.entityId)
@@ -143,8 +191,44 @@ index 696d7e9..7ac5860 100644
      entity.yaw = conv.fromNotchianYaw(packet.yaw)
      entity.pitch = conv.fromNotchianPitch(packet.pitch)
      bot.emit('entityMoved', entity)
+@@ -468,7 +518,8 @@ function inject (bot) {
+         // mcDataHasEntityMetadata, so no need to check metadata index and type
+         // (eg fireworkMetadataOptVarInt8)
+         if (metas.attached_to_target !== 0) {
+-          const entityId = metas.attached_to_target - 1
++          // 26.4+ decodes the optional id itself (nullableVarInt)
++          const entityId = bot.protocolVersion >= 778 ? metas.attached_to_target : metas.attached_to_target - 1
+           if (entityId === bot.entity?.id) {
+             handleBotUsedFireworkRocket(entity.id, metas.fireworks_item)
+           }
+@@ -825,6 +876,11 @@ function inject (bot) {
+   bot.moveVehicle = moveVehicle
+ 
+   function swingArm (arm = 'right', showHand = true) {
++    if (bot.supportFeature('swingUsesPunchPacket')) {
++      // 26.3+: an empty packet; the server animates the main hand for everyone else.
++      bot._client.write('punch', {})
++      return
++    }
+     const hand = arm === 'right' ? 0 : 1
+     const packet = {}
+     if (showHand) packet.hand = hand
+diff --git a/node_modules/mineflayer/lib/plugins/generic_place.js b/node_modules/mineflayer/lib/plugins/generic_place.js
+index 448dfc0..919ab7a 100644
+--- a/node_modules/mineflayer/lib/plugins/generic_place.js
++++ b/node_modules/mineflayer/lib/plugins/generic_place.js
+@@ -39,7 +39,8 @@ function inject (bot) {
+     // TODO: tell the server that we are sneaking while doing this
+     const pos = referenceBlock.position
+ 
+-    if (options.swingArm) {
++    // 26.3+: the server animates a right click itself, and `punch` would be a left click.
++    if (options.swingArm && !bot.supportFeature('swingUsesPunchPacket')) {
+       bot.swingArm(options.swingArm, options.showHand)
+     }
+ 
 diff --git a/node_modules/mineflayer/lib/plugins/inventory.js b/node_modules/mineflayer/lib/plugins/inventory.js
-index 264b5d6..b824b79 100644
+index 264b5d6..31dc623 100644
 --- a/node_modules/mineflayer/lib/plugins/inventory.js
 +++ b/node_modules/mineflayer/lib/plugins/inventory.js
 @@ -1,6 +1,7 @@
@@ -155,7 +239,28 @@ index 264b5d6..b824b79 100644
  const { toNotchianYaw, toNotchianPitch } = require('../conversions')
  
  module.exports = inject
-@@ -144,7 +145,7 @@ function inject (bot, { hideErrors }) {
+@@ -31,8 +32,19 @@ function inject (bot, { hideErrors }) {
+ 
+   let nextActionNumber = 0 // < 1.17
+   let stateId = -1
++  // Which window stateId belongs to: the server counts per window. A number from
++  // another window makes it send this window back after every click, which is fine.
++  // But if that number happens to become the right one with the first click, the
++  // second click gets no answer and our slots stay as they were after the first:
++  // an item just moved into the hand is missing here. So such a number goes out
++  // as -1, which is never right.
++  let stateIdWindow = null
+   if (bot.supportFeature('stateIdUsed')) {
+-    const listener = packet => { stateId = packet.stateId }
++    const listener = packet => {
++      stateId = packet.stateId
++      // -1 is the cursor, -2 the inventory behind a window (unsigned on 1.20.5 to 1.21.1)
++      if (packet.windowId >= 0 && packet.windowId < 128) stateIdWindow = packet.windowId
++    }
+     bot._client.on('window_items', listener)
+     bot._client.on('set_slot', listener)
+   }
+@@ -144,7 +156,7 @@ function inject (bot, { hideErrors }) {
  
    function deactivateItem () {
      const body = {
@@ -164,6 +269,26 @@ index 264b5d6..b824b79 100644
        location: new Vec3(0, 0, 0),
        face: 5
      }
+@@ -241,8 +253,8 @@ function inject (bot, { hideErrors }) {
+       })
+     }
+ 
+-    // swing arm animation
+-    bot.swingArm()
++    // swing arm animation (26.3+: the server's own, see generic_place.js)
++    if (!bot.supportFeature('swingUsesPunchPacket')) bot.swingArm()
+   }
+ 
+   async function activateEntity (entity) {
+@@ -608,7 +620,7 @@ function inject (bot, { hideErrors }) {
+     if (bot.supportFeature('stateIdUsed')) { // 1.17.1 +
+       bot._client.write('window_click', {
+         windowId: window.id,
+-        stateId,
++        stateId: stateIdWindow === window.id ? stateId : -1,
+         slot,
+         mouseButton,
+         mode,
 diff --git a/node_modules/mineflayer/lib/plugins/physics.js b/node_modules/mineflayer/lib/plugins/physics.js
 index cecae69..34e4b52 100644
 --- a/node_modules/mineflayer/lib/plugins/physics.js
@@ -338,12 +463,12 @@ index fdaec6b..10f8853 100644
  
      // blockUpdate emits (null, null) when the world unloads
 diff --git a/node_modules/mineflayer/lib/version.js b/node_modules/mineflayer/lib/version.js
-index 7cfaa69..f4054dd 100644
+index 7cfaa69..48bba66 100644
 --- a/node_modules/mineflayer/lib/version.js
 +++ b/node_modules/mineflayer/lib/version.js
 @@ -1,4 +1,4 @@
 -const testedVersions = ['1.8.8', '1.9.4', '1.10.2', '1.11.2', '1.12.2', '1.13.2', '1.14.4', '1.15.2', '1.16.5', '1.17.1', '1.18.2', '1.19', '1.19.2', '1.19.3', '1.19.4', '1.20.1', '1.20.2', '1.20.4', '1.20.6', '1.21.1', '1.21.3', '1.21.4', '1.21.5', '1.21.6', '1.21.8', '1.21.9', '1.21.11', '26.1']
-+const testedVersions = ['1.8.8', '1.9.4', '1.10.2', '1.11.2', '1.12.2', '1.13.2', '1.14.4', '1.15.2', '1.16.5', '1.17.1', '1.18.2', '1.19', '1.19.2', '1.19.3', '1.19.4', '1.20.1', '1.20.2', '1.20.4', '1.20.6', '1.21.1', '1.21.3', '1.21.4', '1.21.5', '1.21.6', '1.21.8', '1.21.9', '1.21.11', '26.1', '26.2', '26.3']
++const testedVersions = ['1.8.8', '1.9.4', '1.10.2', '1.11.2', '1.12.2', '1.13.2', '1.14.4', '1.15.2', '1.16.5', '1.17.1', '1.18.2', '1.19', '1.19.2', '1.19.3', '1.19.4', '1.20.1', '1.20.2', '1.20.4', '1.20.6', '1.21.1', '1.21.3', '1.21.4', '1.21.5', '1.21.6', '1.21.8', '1.21.9', '1.21.11', '26.1', '26.2', '26.3', '26.4', '26.4.1']
  module.exports = {
  
    testedVersions,

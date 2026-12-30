@@ -24,7 +24,7 @@ a real model, see `scripts/quality-eval`).
 
 ## Setup (once)
 
-1. Java 21 on PATH.
+1. Java 21 on PATH (Java 25 for 26.1 and up).
 2. A server jar: `--jar <path>`, or put `server-<version>.jar` in
    `<work>/jars/` (`https://piston-data.mojang.com/...` from the version
    manifest). The sweep hardlinks it into its own server dir.
