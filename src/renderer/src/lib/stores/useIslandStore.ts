@@ -98,8 +98,11 @@ export const useIslandStore = create<IslandState>((set, get) => ({
     const { scope } = get();
     const look = { ...v };
     const same = (): boolean => get().scope === scope;
+    // The town first: it is about to be seen again, and the disk can take its time.
+    set({ look });
     await save({ island_look: look, ...(name ? { preferred_name: name } : null) }, same);
-    if (same()) set({ look });
+    // The town reads the name again whenever there is a new look, and now it finds the new one.
+    if (name && same() && get().look === look) set({ look: { ...look } });
   },
   fail: (reason) => {
     if (get().failed) return;

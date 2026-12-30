@@ -261,6 +261,12 @@
   margin-bottom: 12px;
 }
 
+.tile canvas[data-crop='cheek'],
+.tile canvas[data-crop='neck'] {
+  width: 90px;
+  height: 72px;
+}
+
 .colours {
   flex: 0 0 100%;
   display: grid;
@@ -314,7 +320,9 @@
     height: 48px;
   }
 
-  .tile canvas[data-crop='face'] {
+  .tile canvas[data-crop='face'],
+  .tile canvas[data-crop='cheek'],
+  .tile canvas[data-crop='neck'] {
     width: 60px;
     height: 48px;
   }

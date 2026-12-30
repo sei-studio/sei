@@ -96,6 +96,16 @@ describe('your look', () => {
     expect(useIslandStore.getState().look).toEqual(look);
     expect(track).not.toHaveBeenCalled();
   });
+  it('is in the town at once, before the file is written', async () => {
+    const { useIslandStore } = await import('./useIslandStore');
+    const saving = useIslandStore.getState().setLook(look, 'Ann');
+    expect(useIslandStore.getState().look).toEqual(look);
+    expect(saveConfig).not.toHaveBeenCalled();
+    const first = useIslandStore.getState().look;
+    await saving;
+    // a new object, which is what makes the town read the name again
+    expect(useIslandStore.getState().look).not.toBe(first);
+  });
   it('an account switch takes it away, also one that comes while it is being saved', async () => {
     const { useIslandStore } = await import('./useIslandStore');
     const s = useIslandStore.getState();

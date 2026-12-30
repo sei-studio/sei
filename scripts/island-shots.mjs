@@ -258,10 +258,20 @@ async function look() {
   await page.keyboard.press('Escape');
   await page.waitForTimeout(200);
   check('look: Escape in the name leaves the field, not the screen', (await panelKind(page)) === 'look');
+  // A change just before Done, so that nothing is drawn ahead; then who is there in every picture from the first on.
+  await tab('Hat').click();
+  await pick('Beanie').click();
+  await page.evaluate(() => {
+    const s = document.querySelector('[data-island-paused]').islandScene;
+    window.__drawn = [];
+    s.on('drawn', () => { const f = s.crowd.all.get('player').person.figure; window.__drawn.push(s.figures.get(f) ? f : 'nobody'); });
+  });
   await page.locator('[data-look-done]').click();
   await page.waitForTimeout(800);
   await townReady(page);
   const worn = await me();
+  const drawn = await page.evaluate(() => window.__drawn);
+  check('look: the new figure is in the first picture after Done', drawn.length > 0 && drawn.every((f) => f === worn) && worn.includes('Beanie'), `${drawn.length} pictures, ${new Set(drawn).size} figure`);
   check('look: Done, and that figure stands in the town', worn.startsWith('{') && isDeepStrictEqual(cfg().island_look, JSON.parse(worn)), worn.slice(0, 80));
   check('look: the name is the one the app uses', cfg().preferred_name === 'Anna');
   await shot(page, 'look-town');
@@ -271,9 +281,11 @@ async function look() {
   for (const [key, dx, dy] of [['ArrowDown', 0, 1], ['ArrowLeft', -1, 0], ['ArrowUp', 0, -1], ['ArrowRight', 1, 0]]) {
     const a = await personSpot(page, 'player');
     await page.keyboard.down(key);
-    await page.waitForTimeout(900);
+    // Held for a number of pictures, not for a time: a busy machine without a graphics card draws less than one a second.
+    const from = await frames(page);
+    for (let i = 0; i < 150 && (await frames(page)) < from + 6; i++) await page.waitForTimeout(100);
     await page.keyboard.up(key);
-    await page.waitForTimeout(700);
+    await page.waitForFunction(() => !document.querySelector('[data-island-paused]').islandScene.crowd.moving, null, { timeout: 60_000 });
     const b = await personSpot(page, 'player');
     way[key] = Math.round((b[0] - a[0]) * dx + (b[1] - a[1]) * dy);
   }

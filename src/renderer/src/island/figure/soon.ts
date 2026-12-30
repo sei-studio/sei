@@ -61,6 +61,8 @@ class Kept<T> {
 }
 
 const sheets = new Kept<Promise<Pixels>>(12);
+/** Sheets being drawn. */
+const open = new Map<string, Job>();
 
 /** The sheet the town walks with. Asking again for a look costs nothing. */
 export function sheetSoon(look: Look): Promise<Pixels> {
@@ -71,8 +73,9 @@ export function sheetSoon(look: Look): Promise<Pixels> {
     const width = COLUMNS.length * CELL_W,
       data = new Uint8ClampedArray(width * ROWS_OF_SHEET.length * CELL_H * 4);
     let n = 0;
-    start(later, {
+    const job: Job = {
       step: () => {
+        if (!open.has(key)) return true;
         const row = Math.floor(n / COLUMNS.length),
           col = n % COLUMNS.length;
         try {
@@ -80,17 +83,28 @@ export function sheetSoon(look: Look): Promise<Pixels> {
           for (let y = 0; y < CELL_H; y++) data.set(cell.data.subarray(y * CELL_W * 4, (y + 1) * CELL_W * 4), ((row * CELL_H + y) * width + col * CELL_W) * 4);
         } catch (err) {
           sheets.delete(key);
+          open.delete(key);
           fail(err as Error);
           return true;
         }
         if (++n < COLUMNS.length * ROWS_OF_SHEET.length) return false;
+        open.delete(key);
         done({ data, width, height: ROWS_OF_SHEET.length * CELL_H });
         return true;
       },
-    });
+    };
+    open.set(key, job);
+    start(later, job);
   });
   sheets.set(key, next);
   return next;
+}
+
+/** The same without waiting, at most a tenth of a second: the town is about to be seen with this figure in it. */
+export function sheetNow(look: Look): void {
+  void sheetSoon(look).catch(() => {});
+  const job = open.get(JSON.stringify(look));
+  while (job && !job.step());
 }
 
 const pictures = new Kept<Pixels>(500);

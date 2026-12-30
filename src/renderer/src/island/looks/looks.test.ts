@@ -56,9 +56,17 @@ describe('a portrait', () => {
     // brown skin stays brown
     expect(near((await pic('#a86a3d', '#7c4a2a')).skin, '#a86a3d')).toBeLessThan(40);
   }, 30_000);
+  it('leaves white and black without the tint of the light, and pale colours with theirs', async () => {
+    const hair = async (c: string) => (await portrait({ back: '#4a6a8a', hair: c, skin: '#c98f6a', cloth: '#3f6fb0' })).hairColor!;
+    const spread = (c: string): number => Math.max(...rgb(c)) - Math.min(...rgb(c));
+    expect(spread(await hair('#dfd4d6'))).toBeLessThan(3);
+    expect(spread(await hair('#2d282d'))).toBeLessThan(3);
+    expect(spread(await hair('#d0d0e3'))).toBeGreaterThan(12);
+    expect(spread(await hair('#e8d9a0'))).toBeGreaterThan(40);
+  }, 30_000);
   it('takes the shine off black hair, and leaves brown and grey alone', async () => {
     const hair = async (c: string) => (await portrait({ back: '#dfe6ee', hair: c, skin: '#edd5cc', cloth: '#3f6fb0', long: true })).hairColor;
-    expect(near(await hair('#5e5551'), '#33302f')).toBeLessThan(25);
+    expect(near(await hair('#5e5551'), '#222222')).toBeLessThan(25);
     for (const c of ['#5a3c28', '#8d8a92']) expect(near(await hair(c), c), c).toBeLessThan(25);
   }, 30_000);
   it('without a face says so, and gives the one colour there is', async () => {

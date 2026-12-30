@@ -47,8 +47,10 @@ const labOf = (r: number, g: number, b: number): Lab => {
   return [L, C * Math.cos(h), C * Math.sin(h)];
 };
 const hexOf = ([L, a, b]: Lab): string => rgb2hex(lch2rgb(L, Math.hypot(a, b), ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360));
-/** Black hair is painted with a lot of shine: dark and without a colour of its own, it is black. */
-const unshone = (p: Lab): Lab => (p[0] > 0.3 && p[0] < 0.48 && chroma(p) < 0.025 ? [0.3, p[1], p[2]] : p);
+/** White and black take a tint from the light of the picture. It is not theirs, and shading would make a pink or a brown of it. */
+const neutral = (p: Lab): Lab => ((p[0] > 0.85 && chroma(p) < 0.02) || (p[0] < 0.34 && chroma(p) < 0.03) ? [p[0], 0, 0] : p);
+/** Black hair is painted with a lot of shine besides: dark and without a colour of its own, it is black. */
+const hairOf = (p: Lab): Lab => (p[0] < 0.48 && chroma(p) < 0.025 ? [Math.min(p[0], 0.25), 0, 0] : neutral(p));
 /** Distance that forgives light and shade: the same cloth in shadow is still the same cloth. */
 const apart = (p: Lab, q: Lab, light = 0.35): number => Math.hypot((p[0] - q[0]) * light, p[1] - q[1], p[2] - q[2]);
 const chroma = (p: Lab): number => Math.hypot(p[1], p[2]);
@@ -269,7 +271,7 @@ export function readPortrait(pic: Picture, full = pic): PortraitParts {
   const hair = crown.length > wide ? mainColour(crown.map((i) => px[i]), 0.3) : null;
   const isHair = hair && ((j: number): boolean => apart(px[j], hair.colour, 0.28) < 0.06 && Math.abs(px[j][0] - hair.colour[0]) < 0.34);
   if (hair && isHair && hair.share > 0.3) {
-    seen.hairColor = hexOf(unshone(hair.colour));
+    seen.hairColor = hexOf(hairOf(hair.colour));
     flood(crown.filter(isHair), 3, (j) => isHair(j));
     // Where it ends, on either side of the neck and in front of the shoulders. The thick strands count, not single hairs.
     const beside = (y0: number, y1: number): number => {
@@ -309,19 +311,19 @@ export function readPortrait(pic: Picture, full = pic): PortraitParts {
   const seenCloth = lower.filter((i) => isCloth(px[i])),
     cloth = seenCloth.length > w * 0.9 ? mainColour(seenCloth.map((i) => px[i]), 0.6) : null;
   if (cloth) {
-    seen.topColor = hexOf(cloth.colour);
+    seen.topColor = hexOf(neutral(cloth.colour));
     seenCloth.forEach((i, k) => {
       if (cloth.members[k]) map[i] = 4;
     });
     const rest = seenCloth.filter((_, k) => !cloth.members[k]),
       second = mainColour(rest.map((i) => px[i]), 0.6);
-    if (second && second.share * rest.length > seenCloth.length * 0.13 && apart(second.colour, cloth.colour, 0.6) > 0.1) seen.topColor2 = hexOf(second.colour);
+    if (second && second.share * rest.length > seenCloth.length * 0.13 && apart(second.colour, cloth.colour, 0.6) > 0.1) seen.topColor2 = hexOf(neutral(second.colour));
   } else if (hair && isHair && seen.hairLength === 'long') {
     // Long hair over clothes of the same colour: the middle of the last rows cannot all be hair.
     let n = 0,
       all = 0;
     for (let y = Math.round(h * 0.86); y < h; y++) for (let x = Math.round(w * 0.36); x < w * 0.64; x++, all++) if (isHair(at(x, y))) n++;
-    if (n > all * 0.4) seen.topColor = hexOf(unshone(hair.colour));
+    if (n > all * 0.4) seen.topColor = hexOf(hairOf(hair.colour));
   }
 
   const eye = eyesIn(shrink(full, EYES_W), left / w, right / w, face.brow / w, skin, hair?.colour ?? null);

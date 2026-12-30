@@ -7,22 +7,14 @@ import { useT } from '../../lib/i18n';
 import { sei } from '../../lib/ipcClient';
 import { useIslandStore } from '../../lib/stores/useIslandStore';
 import { readLook, type Look } from '../figure/look';
-import { pictureKept, pictureSoon, sheetSoon } from '../figure/soon';
+import { pictureKept, pictureSoon, sheetNow, sheetSoon } from '../figure/soon';
 import type { Pixels } from '../figure/sheet';
 import type { Dir } from '../figure/types';
 import { IslandIcon } from '../IslandIcon';
 import background from './background.png';
-import { choose, rowsOf, START, surprise, TABS, type Crop, type Row, type Tab } from './maker';
+import { choose, CROPS, rowsOf, START, surprise, TABS, type Crop, type Row, type Tab } from './maker';
 import styles from './YourLook.module.css';
 
-/** The part of the 32 x 48 figure a tile shows. */
-const CROPS: Record<Crop, { x: number; y: number; w: number; h: number }> = {
-  face: { x: 6, y: 11, w: 20, h: 16 },
-  head: { x: 0, y: 1, w: 32, h: 26 },
-  chest: { x: 0, y: 19, w: 32, h: 26 },
-  legs: { x: 0, y: 22, w: 32, h: 26 },
-  whole: { x: 0, y: 0, w: 32, h: 48 },
-};
 const SIDES: Dir[] = ['f', 'r', 'b', 'l'];
 const UNDO_STEPS = 100;
 /** A look nobody changed for this long is drawn for the town ahead of time. */
@@ -154,9 +146,12 @@ export function YourLook({ onBack }: { onBack: () => void }): React.ReactElement
   leave.current = () => {
     const typed = name.trim();
     const newName = typed && typed !== savedName.current ? typed : undefined;
-    if (past.length || newName) void useIslandStore.getState().setLook(look, newName);
+    if (!past.length && !newName) return;
+    sheetNow(readLook(look)!);
+    void useIslandStore.getState().setLook(look, newName);
   };
-  useEffect(() => {
+  // A layout effect, so that the town knows before it draws its first picture again.
+  useLayoutEffect(() => {
     const { scope } = useIslandStore.getState();
     return () => {
       if (useIslandStore.getState().scope === scope) leave.current();

@@ -38,7 +38,17 @@ export const TABS: { id: Tab; label: string }[] = [
 ];
 
 /** The part of the figure a tile shows. */
-export type Crop = 'face' | 'head' | 'chest' | 'legs' | 'whole';
+export type Crop = 'cheek' | 'neck' | 'face' | 'head' | 'chest' | 'legs' | 'whole';
+/** Where that is on the 32 x 48 figure. */
+export const CROPS: Record<Crop, { x: number; y: number; w: number; h: number }> = {
+  cheek: { x: 11, y: 12, w: 15, h: 12 },
+  neck: { x: 8, y: 19, w: 15, h: 12 },
+  face: { x: 6, y: 11, w: 20, h: 16 },
+  head: { x: 0, y: 1, w: 32, h: 26 },
+  chest: { x: 0, y: 19, w: 32, h: 26 },
+  legs: { x: 0, y: 22, w: 32, h: 26 },
+  whole: { x: 0, y: 0, w: 32, h: 48 },
+};
 export interface Choice {
   id: string;
   /** English, for t(). */
@@ -107,11 +117,18 @@ const EXTRA_CROP: Record<string, Crop> = {
   'Dark glasses': 'face',
   'Eye patch': 'face',
   'Face mask': 'face',
-  Stubble: 'face',
+  Stubble: 'cheek',
   Moustache: 'face',
   'Short beard': 'face',
-  Freckles: 'face',
-  Plaster: 'face',
+  'Elf ears': 'face',
+  Freckles: 'cheek',
+  Plaster: 'cheek',
+  Earrings: 'cheek',
+  'Hearing aid': 'cheek',
+  Scarf: 'neck',
+  Tie: 'neck',
+  'Bow tie': 'neck',
+  Necklace: 'neck',
 };
 /** The face on its own: short hair, nothing over it. */
 const bare = (look: Look): Look => ({ ...look, hair: 'Swept back', hat: 'None', extras: [] });
@@ -164,7 +181,11 @@ export function rowsOf(tab: Tab, look: Look): Row[] {
           choices: EXTRA.map(({ name }) => {
             const on = name === 'None' ? !look.extras?.length : !!look.extras?.includes(name);
             // The picture shows it worn, also when a click would take it off.
-            return { id: name, label: labelOf('extras', name), look: on ? look : withExtra(look, name), on, crop: EXTRA_CROP[name] ?? 'head' };
+            const crop = EXTRA_CROP[name] ?? 'head',
+              worn = on ? look : withExtra(look, name);
+            // Small things close up, without hair or a hat over them.
+            const show = /cheek|face|neck/.test(crop) ? { ...bare(look), extras: [name] } : undefined;
+            return { id: name, label: labelOf('extras', name), look: worn, show, on, crop };
           }),
         },
         colours(look, 'extraColor', CLOTH, 'Color', color),

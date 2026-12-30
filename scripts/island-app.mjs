@@ -180,6 +180,14 @@ const STAGE = '[data-island-paused]';
 /** Waits until the town has drawn, stands still, and shows its people. */
 export async function townReady(page) {
   await page.waitForSelector(`${STAGE} canvas`, { timeout: 60_000 });
+  // Just after the start the window still changes its size, and everything measured before that is off by some pixels.
+  const place = () => page.evaluate((q) => JSON.stringify(document.querySelector(`${q} canvas`)?.getBoundingClientRect()), STAGE);
+  for (let i = 0, same = 0, last = ''; i < 60 && same < 3; i++) {
+    const now = await place();
+    same = now === last ? same + 1 : 0;
+    last = now;
+    await page.waitForTimeout(200);
+  }
   await page.waitForFunction(() => {
     const s = document.querySelector('[data-island-paused]').islandScene;
     if (!s) return false;

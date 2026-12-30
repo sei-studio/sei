@@ -273,9 +273,10 @@ try {
   });
   await page.getByRole('button', { name: 'Settings' }).first().click();
   await page.locator('[data-home-view-group]').getByText('Island', { exact: true }).click();
-  await townReady(page);
-  // Settings moves over into a panel of the island, which takes a moment on a slow machine.
+  // Settings moves over into a panel of the island, which takes a moment on a slow machine. The town rests behind it.
+  await page.waitForSelector('[data-island-paused] canvas', { timeout: 60_000 });
   for (let i = 0; i < 20 && (await page.locator('[data-island-panel]').count()); i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(500); }
+  await townReady(page);
   await page.waitForTimeout(2500);
   await page.mouse.move(at.x, at.y);
   await page.evaluate(takeClock);

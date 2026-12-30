@@ -1,7 +1,7 @@
 /** Drawing in small steps gives the same pictures as drawing at once, and keeps them. */
 import { describe, expect, it } from 'vitest';
 import { drawSheet } from './sheet';
-import { pictureKept, pictureSoon, sheetSoon } from './soon';
+import { pictureKept, pictureSoon, sheetNow, sheetSoon } from './soon';
 import type { Look } from './look';
 
 const look: Look = { hair: 'Afro', top: 'Robe', topColor: '#8a62c0', extras: ['Cape'] };
@@ -20,6 +20,18 @@ describe('drawing a little at a time', () => {
     await sheetSoon({ ...look, hair: 'Locs' });
     clearInterval(timer);
     expect(turns).toBeGreaterThan(2);
+  }, 30_000);
+  it('finishes a sheet at once when it is needed at once', async () => {
+    const hurry = { ...look, hair: 'Bob' },
+      soon = sheetSoon(hurry);
+    let ready = false;
+    void soon.then(() => (ready = true));
+    sheetNow(hurry);
+    // no timer had its turn in between
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(ready).toBe(true);
+    expect(Buffer.from((await soon).data).equals(Buffer.from(drawSheet(hurry).data))).toBe(true);
   }, 30_000);
   it('a picture nobody waits for any more is not drawn', async () => {
     const shown: string[] = [];

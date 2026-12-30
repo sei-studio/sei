@@ -6,7 +6,7 @@ import { DICTIONARIES } from '../../lib/i18n';
 import { drawOne } from '../figure/sheet';
 import { EXAMPLES } from '../figure/examples';
 import { isWhole, readLook, TOP } from '../figure/look';
-import { choose, rowsOf, START, surprise, TABS, withExtra, type Row } from './maker';
+import { choose, CROPS, rowsOf, START, surprise, TABS, withExtra, type Row } from './maker';
 
 const all = TABS.flatMap((tab) => rowsOf(tab.id, START));
 /** Numbers from 0 to 1, the same ones each run. */
@@ -37,6 +37,16 @@ describe('Your look', () => {
         seen.set(p, c.id);
       }
     }
+  }, 30_000);
+  it('small extras fill enough of their picture to be told apart, whatever the hair', () => {
+    const row = rowsOf('extras', { ...START, hair: 'Long, wavy', hat: 'Beanie' })[0] as Extract<Row, { kind: 'tiles' }>;
+    const tile = (c: (typeof row.choices)[number]): string[] => {
+      const { x, y, w, h } = CROPS[c.crop],
+        p = drawOne(c.show ?? c.look, 'f');
+      return Array.from({ length: w * h }, (_, i) => p.data.slice(((y + Math.floor(i / w)) * 32 + x + (i % w)) * 4).slice(0, 4).join());
+    };
+    const small = row.choices.filter((c) => ['Freckles', 'Plaster', 'Earrings', 'Hearing aid', 'Stubble'].includes(c.id)).map((c) => ({ id: c.id, px: tile(c) }));
+    for (const a of small) for (const b of small) if (a !== b) expect(a.px.filter((v, i) => v !== b.px[i]).length / a.px.length, `${a.id}, ${b.id}`).toBeGreaterThan(0.03);
   }, 30_000);
   it('a choice changes only its own field', () => {
     const hair = rowsOf('hair', START)[0] as Extract<Row, { kind: 'tiles' }>;
