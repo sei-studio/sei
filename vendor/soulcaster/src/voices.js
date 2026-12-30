@@ -10,8 +10,7 @@
 //   id     ElevenLabs voice_id. Stable across accounts: adding a shared voice
 //          to an account preserves the public voice_id (verified 260705), so
 //          this table works for any account that ran scripts/syncVoices.js.
-//   owner  public_owner_id for shared-library voices (needed by the add call);
-//          null for ElevenLabs premade voices, which exist in every account.
+//   owner  public_owner_id of the shared-library voice (needed by the add call).
 //   label  Display name (shown in UI / prompt). Our own short name, never a
 //          brand or a known character (Grampa Werthers -> Walt).
 //   gender 'female' | 'male' | 'neutral'. Neutral voices are eligible for any
@@ -41,6 +40,8 @@
 //     uses for every language).
 //   - live_moderation_enabled false, rate 1.0 (standard price).
 //   - No celebrity, brand or known-character imitation in the voice or label.
+//   - Never one of ElevenLabs' own "Default" (premade) voices: it retires them
+//     on 2026-12-31.
 // free_users_allowed is NOT required: it only limits free-plan ElevenLabs
 // accounts, and BYOK users on a free plan can't use any library voice anyway
 // (VOICE_NEEDS_PAID_PLAN).
@@ -50,7 +51,8 @@
 // src/main/speech/localVoice.ts) and LEGACY_VOICES (sei-proxy
 // scripts/genVoiceAllowlist.mjs). Existing characters keep the voice; it stays
 // on the ElevenLabs account. 261119 retired Gravel, Rusty, Sigma, Ramona,
-// River, Aaron, Malakai and Mora (full entries in git history).
+// River, Aaron, Malakai and Mora (full entries in git history). 261231 retired
+// Harry and Callum, the last two ElevenLabs default voices.
 
 export const VOICE_TAGS = [
   'warm', 'soft', 'gentle', 'calm', 'steady', 'deep', 'bright', 'upbeat',
@@ -88,7 +90,6 @@ export const VOICES = [
 
   // -------------------------------------------------------------------- male
   // young
-  { id: 'SOYHLrjzK2X1ezoPC6cr', owner: null, label: 'Harry', gender: 'male', age: 'young', tags: ['rough', 'intense', 'energetic'], vibe: 'fierce and rough, a young warrior’s bark, American accent' },
   { id: 'wSqOdjeNqDrHcoK0zorF', owner: '59b69ab0c20dacf272109a7a9f65228f6767244c99a93f287eec05754f550f7a', label: 'Lukas', gender: 'male', age: 'young', tags: ['excited', 'upbeat', 'bright', 'energetic'], vibe: 'excited and youthful, bursting with enthusiasm, American accent' },
   { id: 'NXaTw4ifg0LAguvKuIwZ', owner: 'be7f2f07098dc23343bab4a9a1202b290c2456f82b01ebcecea0a8af8a146bd9', label: 'Josh', gender: 'male', age: 'young', tags: ['classy', 'sly', 'confident'], vibe: 'posh British, playfully smug' },
   { id: '5J8HNhWkTAhN2YWsd9Ta', owner: '533f956cf2444e80b69c8f48cd7ba487892379c6754f9019db544a3e1fffae74', label: 'Dev', gender: 'male', age: 'young', tags: ['cute', 'upbeat', 'casual'], vibe: 'lively Korean-accented streamer, boyish charm' },
@@ -100,7 +101,6 @@ export const VOICES = [
   // picker only (roll: false)
   { id: 'atemG3csutMIyK7AbS5c', owner: '6fa0b9e9f871151a5df4bbb9174ae32f6500655d387ea4a85e15e47a887901c8', label: 'Quang Anh', gender: 'male', age: 'young', roll: false, tags: ['bright', 'calm', 'gentle'], vibe: 'bright and brilliant, calm clarity, American accent' },
   // adult
-  { id: 'N2lVS1w4EtoT3dr4eOWO', owner: null, label: 'Callum', gender: 'male', age: 'adult', tags: ['sly', 'raspy', 'dry'], vibe: 'husky trickster, mischief in the gravel, American accent' },
   { id: 'ktrGUw7rURIQyMrQZqCu', owner: 'bb2cf94b50b0c896a7379e353e0cbf14e27975948e820bb6e749f0013e238cc8', label: 'Cassius', gender: 'male', age: 'adult', tags: ['commanding', 'classy', 'wise', 'calm'], vibe: 'velvety, measured and commanding British' },
   { id: 'Xq2dbIWNPChFB77imiDe', owner: 'f426b5e4e149cced75ac3745b8ef7071a45c5e94648bbb4eef3a45c303152e71', label: 'Gideon', gender: 'male', age: 'adult', tags: ['rough', 'sly', 'raspy'], vibe: 'a pirate’s brogue, rough Irish mischief' },
   { id: 'cymHWdiF8WjUCg6vvFxx', owner: '64cbc624eb5aab4e95a968e1f41d75402277cca6e549036ed17e56ea33bbbc9e', label: 'Vane', gender: 'male', age: 'adult', tags: ['rough', 'raspy', 'steady'], vibe: 'rugged and gravelly, weathered outdoorsman, American accent' },

@@ -863,7 +863,7 @@ export type VoiceTtsNoticePush =
        * still plays; the call UI shows a system notice. */
       kind: 'own-voice-stand-in';
       characterId: string;
-      reason: 'no-key' | 'key-invalid' | 'voice-missing' | 'quota' | 'plan';
+      reason: 'no-key' | 'key-invalid' | 'voice-missing' | 'quota' | 'plan' | 'payment';
     }
   | {
       /** 261103: Fish Audio is the chosen local voice but could not speak
@@ -900,6 +900,17 @@ export type VoiceTtsNoticePush =
        * on Sei cloud, so a close Sei voice spoke the line. */
       kind: 'library-voice-unavailable';
       characterId: string;
+    }
+  | {
+      /** 261231 (T877): the player's own ElevenLabs key cannot speak the
+       * companion's voice, so another one spoke the line. */
+      kind: 'own-key-stand-in';
+      characterId: string;
+      /** 'plan': not on a free ElevenLabs plan. 'retired': ElevenLabs no
+       * longer offers it. 'missing': that account has no such voice. */
+      reason: 'plan' | 'retired' | 'missing';
+      /** One per companion, key and reason; said once. */
+      noticeId: string;
     };
 
 /**
@@ -2076,8 +2087,9 @@ export interface CharacterOverviewInfo {
   addCount: number | null;
   /**
    * The curated-pool voice its sample plays (bundled clip, no TTS call).
-   * Null for "no voice", or an own ElevenLabs voice you can hear (that one
-   * is synthesized through voicePreview with the character id).
+   * Null for "no voice", a retired voice without a bundled replacement, or an
+   * own ElevenLabs voice you can hear (these are synthesized through
+   * voicePreview with the character id).
    */
   sampleVoiceId: string | null;
 }
@@ -3102,9 +3114,15 @@ export interface RendererApi {
    * proxy with the Supabase JWT — the ElevenLabs key never reaches the client.
    * Rejects with sentinel-prefixed messages: VOICE_NO_SESSION (signed out),
    * VOICE_RATE_LIMITED (daily voice allowance), VOICE_NOT_CONFIGURED,
-   * VOICE_TTS_FAILED.
+   * VOICE_TTS_FAILED. `lineId` names the line for voiceTtsCancel.
    */
-  voiceTts(args: { characterId: string; text: string; more?: boolean; prev?: string }): Promise<ArrayBuffer>;
+  voiceTts(args: { characterId: string; text: string; more?: boolean; prev?: string; lineId?: string }): Promise<ArrayBuffer>;
+  /**
+   * 261231 (T876): nobody waits for this call line any more (interrupted,
+   * superseded, hung up). Main does not send it a second time after a broken
+   * connection; an unknown or finished id is ignored.
+   */
+  voiceTtsCancel(args: { lineId: string }): Promise<void>;
   /**
    * Text-chat "Read replies aloud" (T630): one line, synthesized like voiceTts
    * but never with Sei's cloud voices (main refuses that route with
@@ -3112,7 +3130,7 @@ export interface RendererApi {
    * with the provider main actually used.
    */
   voiceChatTts(args: { characterId: string; text: string; more?: boolean; prev?: string }): Promise<
-    { ok: true; audio: ArrayBuffer; provider: TtsProvider } | { ok: false; error: string; provider: TtsProvider }
+    { ok: true; audio: ArrayBuffer; provider: TtsProvider; standIn?: { reason: 'plan' | 'retired' | 'missing'; noticeId: string } } | { ok: false; error: string; provider: TtsProvider }
   >;
   /**
    * Can read-aloud speak for this companion without Sei's cloud voices?
@@ -3141,7 +3159,7 @@ export interface RendererApi {
    * Rejects with the same sentinel-prefixed messages as voiceTts when the
    * request fails before any audio flows.
    */
-  voiceTtsStream(args: { characterId: string; text: string; more?: boolean; prev?: string }): Promise<{ streamId: string }>;
+  voiceTtsStream(args: { characterId: string; text: string; more?: boolean; prev?: string; lineId?: string }): Promise<{ streamId: string }>;
   /** Chunks/completions for voiceTtsStream (one subscription, ids multiplex). */
   onVoiceTtsChunk(cb: (push: VoiceTtsChunkPush) => void): Unsubscribe;
   /** Local TTS spoke with a substitute voice pack (260908) — see VoiceTtsNoticePush. */
@@ -4639,6 +4657,8 @@ export const IpcChannel = {
     deviceVoiceEnsure: 'voice:device-voice-ensure',
     /** Invoke: streaming synthesis ({characterId, text} → {streamId}); audio follows on ttsChunk. */
     ttsStream: 'voice:tts-stream',
+    /** Invoke: {lineId} is not wanted any more; no second try for it. */
+    ttsCancel: 'voice:tts-cancel',
     /** Push (main → renderer): VoiceTtsChunkPush — ordered audio chunks for a ttsStream. */
     ttsChunk: 'voice:tts-chunk',
     /** Push (main → renderer): VoiceTtsNoticePush — local TTS substitute-pack notice (260908). */

@@ -348,6 +348,7 @@ const api: RendererApi = {
   voiceDeviceVoiceStatus: (args) => ipcRenderer.invoke(IpcChannel.voice.deviceVoiceStatus, args ?? {}),
   voiceDeviceVoiceEnsure: (args) => ipcRenderer.invoke(IpcChannel.voice.deviceVoiceEnsure, args),
   voiceTtsStream: (args) => ipcRenderer.invoke(IpcChannel.voice.ttsStream, args),
+  voiceTtsCancel: (args) => ipcRenderer.invoke(IpcChannel.voice.ttsCancel, args),
   onVoiceTtsChunk(cb) {
     const handler = (_e: Electron.IpcRendererEvent, push: Parameters<typeof cb>[0]) => cb(push);
     ipcRenderer.on(IpcChannel.voice.ttsChunk, handler);

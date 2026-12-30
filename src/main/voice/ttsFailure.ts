@@ -11,6 +11,7 @@
  * voice, or the raw error message.
  */
 import { surfaceErrorClass } from '../surfaceErrorClass';
+import { netCauseOf } from './voiceRetry';
 import { loadAnalytics } from '../lazyAnalytics';
 
 // TtsProvider lives in shared/ttsEngine (the renderer names it too, for
@@ -35,6 +36,42 @@ export function newTtsTrace(): TtsTrace {
   return { provider: 'unknown' };
 }
 
+type TaggedError = Error & { netCause?: string; httpStatus?: number; upstreamCode?: string };
+
+/** VOICE_TTS_FAILED for a request that never got an answer. The transport
+ * reason ("fetch failed" says nothing) rides along as a token. */
+export function ttsTransportError(err: unknown): Error {
+  const msg = String((err as Error)?.message ?? err);
+  if (msg.startsWith('VOICE_')) return err as Error;
+  const out: TaggedError = new Error(`VOICE_TTS_FAILED: ${msg}`);
+  const cause = netCauseOf(err);
+  if (cause) out.netCause = cause;
+  return out;
+}
+
+/** ElevenLabs' own error code out of an answer body ({detail: {code, status}},
+ * the shape of its error reference): a snake token, never the message. */
+export function upstreamErrorCode(body: string): string | null {
+  try {
+    const detail = (JSON.parse(body) as { detail?: { code?: unknown; status?: unknown } })?.detail;
+    for (const v of [detail?.code, detail?.status]) {
+      if (typeof v === 'string' && /^[a-z][a-z0-9_]{2,47}$/.test(v)) return v;
+    }
+  } catch {
+    /* not JSON */
+  }
+  return null;
+}
+
+/** VOICE_TTS_FAILED for an answer with a status nothing more specific fits. */
+export function ttsStatusError(status: number, body: string): Error {
+  const out: TaggedError = new Error(`VOICE_TTS_FAILED: status ${status}`);
+  out.httpStatus = status;
+  const code = upstreamErrorCode(body);
+  if (code) out.upstreamCode = code;
+  return out;
+}
+
 /**
  * The error_class for a failed line, or null when the "failure" is not one
  * (a companion with no voice). Our own sentinels first, then an upstream
@@ -45,6 +82,8 @@ export function newTtsTrace(): TtsTrace {
 export function ttsFailureClass(err: unknown, inBody: boolean): string | null {
   const msg = String((err as Error)?.message ?? err ?? '');
   if (msg.startsWith('VOICE_DISABLED')) return null;
+  // 261231: cut off while its second try ran (voiceRetry.ts).
+  if (msg.startsWith('VOICE_INTERRUPTED')) return null;
   if (msg.startsWith('VOICE_NO_CREDITS')) return 'no_credits';
   if (msg.startsWith('VOICE_RATE_LIMITED')) return 'rate_limited';
   if (msg.startsWith('VOICE_NO_SESSION')) return 'no_session';
@@ -54,11 +93,11 @@ export function ttsFailureClass(err: unknown, inBody: boolean): string | null {
   // (Smart App Control / Code Integrity), see speech/runtimeFailure.ts.
   if (msg.startsWith('SPEECH_RUNTIME_FAILED: os_blocked')) return 'speech_runtime_blocked';
   if (msg.startsWith('SPEECH_RUNTIME_FAILED')) return 'speech_runtime';
-  if (msg.startsWith('VOICE_NOT_IN_LIBRARY') || msg.startsWith('VOICE_LIBRARY_UNAVAILABLE')) {
+  if (/^VOICE_(NOT_IN_LIBRARY|LIBRARY_UNAVAILABLE|RETIRED|ELEVEN_KEY_NO_VOICES)/.test(msg)) {
     return 'voice_unavailable';
   }
   if (msg.startsWith('VOICE_NEEDS_PAID_PLAN')) return 'needs_paid_plan';
-  if (msg.startsWith('VOICE_ELEVEN_QUOTA')) return 'payment_required';
+  if (/^VOICE_ELEVEN_(QUOTA|PAYMENT)/.test(msg)) return 'payment_required';
   if (msg.startsWith('VOICE_ELEVEN_KEY_INVALID')) return 'auth';
   const status = /\bstatus (\d{3})\b/.exec(msg)?.[1];
   if (status) {
@@ -90,13 +129,21 @@ export function reportTtsFailure(
 ): void {
   const errorClass = ttsFailureClass(err, inBody);
   if (!errorClass) return;
+  const { httpStatus, upstreamCode } = (err ?? {}) as TaggedError;
+  const netCause = errorClass === 'network' ? netCauseOf(err) : null;
+  // 261231: why a "network" line failed, and which 4xx it was.
+  const detail = {
+    ...(netCause ? { net_cause: netCause } : {}),
+    ...(httpStatus ? { http_status: httpStatus } : {}),
+    ...(upstreamCode ? { upstream_code: upstreamCode } : {}),
+  };
   void (async () => {
     try {
       const { captureDiagnosticThrottled } = await loadAnalytics();
       captureDiagnosticThrottled(
         'voice_tts_failed',
-        `${phase}|${provider}|${errorClass}`,
-        { phase, provider, error_class: errorClass },
+        [phase, provider, errorClass, ...Object.values(detail)].join('|'),
+        { phase, provider, error_class: errorClass, ...detail },
         TTS_FAIL_THROTTLE_MS,
       );
     } catch {

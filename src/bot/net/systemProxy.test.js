@@ -12,6 +12,7 @@ import {
   proxyFailureKind,
   PROXY_CLOSED_RETRY_MS,
 } from './proxyDispatcher.js'
+import { freshDispatcher } from './systemProxy.js'
 
 describe('proxyChainFromPac', () => {
   it('keeps every usable entry in order and stops at the first DIRECT', () => {
@@ -508,6 +509,50 @@ describe('SystemProxyDispatcher with the built-in fetch', () => {
 // connector reports UND_ERR_SOCKET, which is what ProxyAgent reports for a
 // proxy that closes the connection without answering CONNECT. One request made
 // thousands of connections a second, and went on after its caller aborted.
+// 261231 (T876): the second try of a voice line whose connection broke.
+describe('freshDispatcher', () => {
+  const slot = Symbol.for('undici.globalDispatcher.1')
+  it('same route and proxy answers as the installed one, none of its connections', async () => {
+    const h = await harness()
+    const before = globalThis[slot]
+    let asked = 0
+    const d = new SystemProxyDispatcher({ resolve: () => (asked++, h.proxyPac), direct: new Agent() })
+    globalThis[slot] = d
+    let fresh
+    try {
+      await (await fetch(`${h.url}/`)).text()
+      const tunnels = h.connects.length
+      await new Promise((r) => setTimeout(r, 20))
+      await (await fetch(`${h.url}/`)).text()
+      expect(h.connects.length).toBe(tunnels) // pooled tunnel reused
+      fresh = freshDispatcher()
+      expect(fresh).toBeInstanceOf(SystemProxyDispatcher)
+      expect(fresh.direct).not.toBe(d.direct)
+      expect(await (await fetch(`${h.url}/`, { dispatcher: fresh })).text()).toMatch(/^hello blocked/)
+      expect(h.connects.length).toBe(tunnels + 1)
+      expect(asked).toBe(1)
+    } finally {
+      globalThis[slot] = before
+      await fresh?.close()
+      await d.close()
+      await h.close()
+    }
+  })
+
+  it('without one installed: a new built-in agent, or nothing to copy', () => {
+    const before = globalThis[slot]
+    try {
+      globalThis[slot] = new Agent()
+      expect(freshDispatcher()).toBeInstanceOf(Agent)
+      expect(freshDispatcher()).not.toBe(globalThis[slot])
+      globalThis[slot] = undefined
+      expect(freshDispatcher()).toBeUndefined()
+    } finally {
+      globalThis[slot] = before
+    }
+  })
+})
+
 describe('a proxy that closes connections without answering', () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
   const GAVE_UP_MS = PROXY_CLOSED_RETRY_MS.reduce((a, b) => a + b, 0)

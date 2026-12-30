@@ -24,7 +24,7 @@ import { assetPathFor } from '../../lib/voicePicker';
 import { attach as attachPitch, whenReady as pitchReady } from '../../lib/voice/pitchBus';
 import type { Character } from '@shared/characterSchema';
 import { voicePitchRate } from '@shared/voicePitch';
-import { isPoolVoiceId } from '@shared/poolVoiceIds';
+import { bundledSampleVoiceId } from '@shared/poolVoiceIds';
 import { ownVoiceOf } from '@shared/voiceIds';
 import { PlayIcon, StopIcon } from '../icons';
 import styles from './ProfileOverview.module.css';
@@ -137,9 +137,9 @@ export function useVoiceSample(character: Character, sampleVoiceId: string | nul
     const poolId =
       sampleVoiceId !== undefined
         ? sampleVoiceId
-        : typeof metaVoice === 'string' && isPoolVoiceId(metaVoice) && !ownVoiceOf(character.metadata)
-          ? metaVoice
-          : null;
+        : ownVoiceOf(character.metadata)
+          ? null
+          : bundledSampleVoiceId(metaVoice);
     if (poolId && !localTts) {
       if (await play(assetPathFor(poolId, cfgRef.current.lang), rate)) {
         return { source: 'bundled', outcome: 'played' };

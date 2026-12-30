@@ -35,6 +35,34 @@ function setGlobalDispatcher(agent) {
   })
 }
 
+/**
+ * A dispatcher with no pooled connections, on the same route as the global one
+ * (261231, T876): for repeating a request whose pooled connection was dead.
+ * Its idle connection closes by itself (undici keep-alive, a few seconds).
+ * undefined = no dispatcher to copy; the caller then uses the global one.
+ * @returns {import('undici').Dispatcher | undefined}
+ */
+export function freshDispatcher() {
+  const g = /** @type {Record<symbol, any>} */ (/** @type {unknown} */ (globalThis))
+  return freshLike(g[GLOBAL_DISPATCHER])
+}
+
+/**
+ * @param {any} d
+ * @returns {any}
+ */
+function freshLike(d) {
+  if (!d || typeof d.dispatch !== 'function') return undefined
+  // SystemProxyDispatcher: same proxy answers, new agents.
+  if (typeof d.fresh === 'function') return d.fresh(freshLike)
+  try {
+    const made = new d.constructor()
+    return typeof made.dispatch === 'function' ? made : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** @type {Promise<import('./proxyDispatcher.js').SystemProxyDispatcher> | null} */
 let installing = null
 

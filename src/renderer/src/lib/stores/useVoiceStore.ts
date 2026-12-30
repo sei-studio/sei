@@ -69,6 +69,7 @@ import {
   nextUnvoicedRun,
   type UnvoicedRun,
 } from '../voice/unvoicedLine';
+import { standInNotice } from '../voice/freePlanNotice';
 import { localTtsModel, seiVoicesActive } from '@shared/ttsEngine';
 import { t, uiLanguage } from '../i18n';
 import { joinSentences } from '@shared/uiLanguage';
@@ -641,6 +642,10 @@ let kokoroTtsCall = false;
 let fishTtsCall = false;
 /** 261110: "Sei voices" with the ChatGPT brain this call (see localTtsCall). */
 let seiVoicesCall = false;
+/** 261231 (T877): lines go to ElevenLabs with the player's own key. They are
+ * mp3, but a line no voice of that account can speak arrives as one on-device
+ * WAV chunk. */
+let ownKeyCall = false;
 /** Characters with their own Fish voice this call: played without the pitch
  * shift (the user picked that exact voice). */
 let fishOverrideIds = new Set<string>();
@@ -693,8 +698,20 @@ let pendingCompanionLines: PendingCompanionLine[] = [];
  * `sentences` holds only the FIRST sentence's clip (sentenceTts.first).
  */
 type TtsPrefetch =
-  | { route: 'stream'; started: Promise<{ streamId: string }>; discarded: boolean }
-  | { route: 'clip' | 'sentences'; started: Promise<ArrayBuffer>; discarded: boolean };
+  // `lineId` names the request for voiceTtsCancel.
+  | { route: 'stream'; lineId: string; started: Promise<{ streamId: string }>; discarded: boolean }
+  | { route: 'clip' | 'sentences'; lineId: string; started: Promise<ArrayBuffer>; discarded: boolean };
+/** 261231 (T876): ids for the call lines asked from main. Random: a reloaded
+ * renderer must not cancel (or be mistaken for) an earlier one's line. */
+const newTtsLineId = (): string => crypto.randomUUID();
+/** Nobody waits for this line's audio any more. */
+function cancelTtsLine(lineId: string): void {
+  try {
+    void sei.voiceTtsCancel?.({ lineId })?.catch(() => {});
+  } catch {
+    /* preload without it: a second try runs on, unheard */
+  }
+}
 type PendingCompanionLine = {
   characterId: string;
   text: string;
@@ -1018,7 +1035,9 @@ function friendlyError(err: unknown): string {
   if (/VOICE_NEEDS_PAID_PLAN/.test(msg)) {
     return t('Free ElevenLabs plans cannot play this voice through your key. Pick one of your own voices.');
   }
+  if (/VOICE_RETIRED/.test(msg)) return t('This voice is no longer available.');
   if (/VOICE_ELEVEN_QUOTA/.test(msg)) return t('Your ElevenLabs account is out of credits.');
+  if (/VOICE_ELEVEN_PAYMENT/.test(msg)) return t('Your ElevenLabs account has a payment problem.');
   if (/VOICE_ELEVEN_KEY_INVALID/.test(msg)) return t('ElevenLabs rejected your key. Check it in Playtime.');
   if (/VOICE_NO_CREDITS/.test(msg)) {
     // 260926: say when free play comes back, not just that it is gone.
@@ -1092,7 +1111,7 @@ function substitutePackNotice(push: { missingPackId: string; spokenPackId: strin
 /** Notice copy when a cloud line for the user's OWN ElevenLabs voice was
  * spoken with the character's stand-in Sei voice instead (261020, T158). */
 export function ownVoiceStandInNotice(
-  reason: 'no-key' | 'key-invalid' | 'voice-missing' | 'quota' | 'plan',
+  reason: 'no-key' | 'key-invalid' | 'voice-missing' | 'quota' | 'plan' | 'payment',
 ): string {
   switch (reason) {
     case 'no-key':
@@ -1103,6 +1122,8 @@ export function ownVoiceStandInNotice(
       return t('[speaking with a Sei voice, their voice is no longer in your ElevenLabs account]');
     case 'quota':
       return t('[speaking with a Sei voice, your ElevenLabs account is out of credits]');
+    case 'payment':
+      return t('[speaking with a Sei voice, your ElevenLabs account has a payment problem]');
     case 'plan':
       return t('[speaking with a Sei voice, your ElevenLabs plan cannot use their voice]');
   }
@@ -1156,8 +1177,10 @@ export function libraryVoiceUnavailableNotice(): string {
   return t('[spoken with a similar Sei voice, their Voice Library voice is no longer available]');
 }
 
-function ttsNoticeText(push: VoiceTtsNoticePush): string {
+/** null = nothing (more) to say. */
+function ttsNoticeText(push: VoiceTtsNoticePush): string | null {
   if (push.kind === 'library-voice-unavailable') return libraryVoiceUnavailableNotice();
+  if (push.kind === 'own-key-stand-in') return standInNotice(push);
   if (push.kind === 'own-voice-stand-in') return ownVoiceStandInNotice(push.reason);
   if (push.kind === 'sei-voices-fallback') return seiVoicesFallbackNotice(push.reason);
   if (push.kind === 'kokoro-fallback') return kokoroFallbackNotice(push.reason);
@@ -1297,19 +1320,20 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // time, and with no queue nothing is played: neither is worth a request.
     if (!queue || line.ctx.ambientCapturedAt !== undefined) return undefined;
     const route = ttsRouteFor(line.text);
-    const req = ttsRequestFor(line.characterId, line.text, line.ctx);
+    const lineId = newTtsLineId();
+    const req = { ...ttsRequestFor(line.characterId, line.text, line.ctx), lineId };
     let prefetch: TtsPrefetch;
     if (route === 'stream') {
-      prefetch = { route, started: sei.voiceTtsStream(req), discarded: false };
+      prefetch = { route, lineId, started: sei.voiceTtsStream(req), discarded: false };
     } else if (route === 'clip') {
-      prefetch = { route, started: sei.voiceTts(req), discarded: false };
+      prefetch = { route, lineId, started: sei.voiceTts(req), discarded: false };
     } else {
       // On-device Kokoro synthesizes one sentence at a time (sentenceTts's
       // tail), so only the opener's first sentence starts early: more at once
       // would only compete for the same CPU.
       const firstSentence = first ? sentenceRequests(req)[0] : undefined;
       if (!firstSentence) return undefined;
-      prefetch = { route, started: sei.voiceTts(firstSentence), discarded: false };
+      prefetch = { route, lineId, started: sei.voiceTts(firstSentence), discarded: false };
     }
     // Consumed (and its failure reported) when the line is spoken; until then
     // a rejection must not surface as unhandled.
@@ -1320,11 +1344,12 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
 
   /** A prefetched line that will not be spoken: nothing of it may ever play.
    * Its clip is simply never used; a stream's chunks are dropped as they
-   * arrive (ttsDiscarded). Main has no cancel, so the synthesis itself runs
-   * to its end. */
+   * arrive (ttsDiscarded). The synthesis itself runs to its end; the cancel
+   * only keeps main from asking for it a second time. */
   function discardTtsPrefetch(p: TtsPrefetch | undefined): void {
     if (!p || p.discarded) return;
     p.discarded = true;
+    cancelTtsLine(p.lineId);
     if (p.route !== 'stream') return;
     p.started.then(
       ({ streamId }) => {
@@ -1412,9 +1437,15 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         set({ callNotice: t('[voice unavailable, this voice is not in your ElevenLabs library]') });
       } else if (/VOICE_NEEDS_PAID_PLAN/.test(msg)) {
         // 261019: free ElevenLabs plan + a Voice Library (pool) voice.
-        set({ callNotice: t('[voice unavailable, free ElevenLabs plans cannot use this voice]') });
+        set({ callNotice: t('[voice unavailable, it needs a paid ElevenLabs plan or Sei voices]') });
+      } else if (/VOICE_RETIRED/.test(msg)) {
+        set({ callNotice: t('[voice unavailable, ElevenLabs no longer offers this voice]') });
+      } else if (/VOICE_ELEVEN_KEY_NO_VOICES/.test(msg)) {
+        set({ callNotice: t('[voice unavailable, your ElevenLabs key needs permission to read voices]') });
       } else if (/VOICE_ELEVEN_QUOTA/.test(msg)) {
         set({ callNotice: t('[voice paused, your ElevenLabs account is out of credits]') });
+      } else if (/VOICE_ELEVEN_PAYMENT/.test(msg)) {
+        set({ callNotice: t('[voice paused, your ElevenLabs account has a payment problem]') });
       } else if (/VOICE_ELEVEN_KEY_INVALID/.test(msg)) {
         set({ callNotice: t('[voice unavailable, ElevenLabs rejected your key]') });
       } else if (/VOICE_PACK_MISSING/.test(msg)) {
@@ -1455,7 +1486,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // a failure.
     let ttsFailed = false;
     const failLine = (msg: string, failSlot?: () => void): void => {
-      if (!/VOICE_DISABLED/.test(msg)) ttsFailed = true;
+      if (!/VOICE_DISABLED|VOICE_INTERRUPTED/.test(msg)) ttsFailed = true;
       failSlot?.();
       surfaceTtsError(msg);
     };
@@ -1465,6 +1496,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // first audible sample), and the rest of it was never heard.
     const lineDone = (completed: boolean): void => {
       onDone?.(completed);
+      if (!completed && !ttsFailed) cancelTtsLine(lineId);
       if (completed || !ttsFailed || session !== mySession) return;
       showUnvoicedLine(characterId, text);
     };
@@ -1489,6 +1521,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     const route = ttsRouteFor(text);
     const pre = prefetch && !prefetch.discarded && prefetch.route === route ? prefetch : undefined;
     if (prefetch && !pre) discardTtsPrefetch(prefetch);
+    const lineId = pre?.lineId ?? newTtsLineId();
     const stale = ambientCapturedAt !== undefined ? staleGate(text, ambientCapturedAt) : undefined;
     // 261214b (backseat QA7): main sets ambientCapturedAt only on a line she
     // said on her own (an idle or event look), never on an answer to the
@@ -1534,7 +1567,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         ...(atPlayhead ? { stale: atPlayhead } : {}),
         // A Fish line that falls back to the Fast voices arrives as one WAV,
         // and so does a "Sei voices" line spoken on-device (261110).
-        ...(fishTtsCall || seiVoicesCall ? { sniff: true } : {}),
+        // On the player's own ElevenLabs key it can be the on-device stand-in,
+        // one WAV too (261231, T877).
+        ...(fishTtsCall || seiVoicesCall || ownKeyCall ? { sniff: true } : {}),
       });
       // The stream's chunks and its terminal error arrive through
       // applyTtsPush; this wrapper tells the line which happened.
@@ -1547,7 +1582,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         fail: () => slot.fail(),
         error: (msg) => failLine(msg, () => slot.fail()),
       };
-      void (pre?.route === 'stream' ? pre.started : sei.voiceTtsStream({ characterId, text, ...ttsCtx }))
+      void (pre?.route === 'stream' ? pre.started : sei.voiceTtsStream({ characterId, text, ...ttsCtx, lineId }))
         .then(({ streamId }) => {
           if (session !== mySession) {
             handle.fail();
@@ -1585,7 +1620,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       onDone: lineDone,
       ...(atPlayhead ? { stale: atPlayhead } : {}),
     });
-    void (pre?.route === 'clip' ? pre.started : sei.voiceTts({ characterId, text, ...ttsCtx }))
+    void (pre?.route === 'clip' ? pre.started : sei.voiceTts({ characterId, text, ...ttsCtx, lineId }))
       .then((buf) => {
         if (session !== mySession) {
           slot?.fail();
@@ -2403,7 +2438,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           fishNoticeReasons.add(key);
           sei.track('library_voice_fallback', { surface: 'call' });
         }
-        set({ callNotice: ttsNoticeText(push) });
+        const notice = ttsNoticeText(push);
+        if (notice) set({ callNotice: notice });
       }) ?? null;
   } catch {
     /* preload without onVoiceTtsNotice — the line still plays, just unannotated */
@@ -2705,6 +2741,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         !seiVoicesCall &&
         (callCfg?.ai_backend_kind ?? 'cloud-proxy') === 'local' &&
         (callCfg?.tts_engine === 'local' || !elevenKeyPresent);
+      ownKeyCall = !seiVoicesCall && !localTtsCall && callCfg?.ai_backend_kind === 'local';
       // 261102: Kokoro lines go sentence by sentence (slower synthesis, so
       // the first sentence plays while the next one generates).
       kokoroTtsCall = localTtsCall && localTtsModel(callCfg) === 'kokoro';
