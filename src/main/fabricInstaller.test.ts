@@ -5,7 +5,8 @@
  *
  * Fixtures under __fixtures__/fabric-meta/ are real meta responses recorded
  * 2026-09-29 (loader lists trimmed to the first 3 entries) for every version
- * Sei builds or joins at the top of the range: 1.21.1 and 26.1..26.3.
+ * Sei builds or joins at the top of the range: 1.21.1 and 26.1..26.3, plus
+ * 26.4 and 26.4.1 recorded 2026-12-30.
  */
 import { createHash } from 'node:crypto';
 import { promises as fs, readFileSync } from 'node:fs';
@@ -30,8 +31,10 @@ import {
 import type { McInstall } from '../shared/ipc';
 
 const FIXTURES = path.join(__dirname, '__fixtures__', 'fabric-meta');
-const VERSIONS = ['1.21.1', '26.1', '26.2', '26.3'] as const;
+const VERSIONS = ['1.21.1', '26.1', '26.2', '26.3', '26.4', '26.4.1'] as const;
 const LOADER = '0.19.5';
+// The stable loader meta listed when each fixture was recorded.
+const loaderFor = (mc: string): string => (mc.startsWith('26.4') ? '0.20.1' : LOADER);
 
 function fixture(name: string): unknown {
   return JSON.parse(readFileSync(path.join(FIXTURES, name), 'utf8'));
@@ -64,7 +67,7 @@ function fakeFetch(opts: {
     const mc = decodeURIComponent(m[1]);
     if (!(VERSIONS as readonly string[]).includes(mc)) return json([], 400);
     if (!m[2]) return json(fixture(`loader-list-${mc}.json`));
-    if (m[2] !== LOADER) return new Response(`no loader version found for ${m[2]}`, { status: 400 });
+    if (m[2] !== loaderFor(mc)) return new Response(`no loader version found for ${m[2]}`, { status: 400 });
     return json(fixture(`profile-${mc}.json`));
   }) as typeof fetch & { calls: string[] };
   f.calls = calls;
@@ -102,6 +105,7 @@ describe('fixtures cover the versions Sei supports', () => {
 });
 
 describe.each(VERSIONS)('Fabric %s from meta, no Java', (mc) => {
+  const LOADER = loaderFor(mc);
   it('picks the stable loader from the loader list', async () => {
     expect(await selectFabricLoaderVersion(mc, undefined, fakeFetch())).toBe(LOADER);
   });

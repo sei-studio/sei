@@ -65,6 +65,23 @@ describe('matchKnownGame', () => {
     }
   });
 
+  it('sees through a small typo in a longer name', () => {
+    expect(id("don't stave together")).toBe('dontstarve');
+    expect(id('robox')).toBe('roblox');
+    expect(id('rolbox please')).toBe('roblox');
+    expect(id('minecraf')).toBe('minecraft');
+    expect(id('mincraft with mods')).toBe('minecraft');
+    expect(id('stardew vally')).toBe('stardew');
+    expect(id('майкрафт')).toBe('minecraft');
+    expect(matchKnownGame('robox forsaken')?.query).toBe('forsaken');
+  });
+
+  it('a typo does not turn another game or word into ours', () => {
+    for (const t of ['robot', 'robots', 'robocraft', 'starve', 'stardust', 'stars', 'chests', 'cheese', 'drawn', 'minecart', 'mincraft dungeons', 'dead by daylight', 'mine', 'dust', 'test', 'terraria']) {
+      expect(id(t), t).toBeNull();
+    }
+  });
+
   it('the game named first wins', () => {
     expect(id('chess or roblox')).toBe('chess');
     expect(id('roblox or chess')).toBe('roblox');

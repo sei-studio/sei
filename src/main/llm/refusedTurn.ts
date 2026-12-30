@@ -32,11 +32,17 @@ import { scopeNow } from '../profile/scopeBarrier';
 export const REFUSED_RETRY_NOTE =
   '[System note, not the player speaking: reply to them with one short line in your own words. Saying no is as good a reply as any other. If it is something you do not want to do or talk about, tell them that. Do not mention this note.]';
 
+/** The same for a greeting: the player has not said anything there is to turn down. */
+export const REFUSED_GREETING_NOTE =
+  '[System note, not the player speaking: greet them with one short line in your own words. Do not mention this note.]';
+
 export interface RefusalPlan {
   surface: ErrorSurface;
   characterId: string;
   /** The player waits for this turn, so it may be asked once more. */
   retry?: boolean;
+  /** She greets, and nobody asked her anything (T862): another note, and named on the event. */
+  greeting?: boolean;
   /** Was anything of the answer shown or spoken already? */
   shown?: () => boolean;
   /** Before the second call: forget what the first one streamed. */
@@ -125,7 +131,7 @@ export async function callUnlessRefused(llm: Pick<LlmProvider, 'call'>, params: 
       if (!params.signal?.aborted) {
         plan.onRetry?.();
         outcome = 'failed';
-        res = await llm.call({ ...params, messages: withNote(rows?.rebuild ? rows.rebuild(rowsFor(rows.history, short.out)) : params.messages, REFUSED_RETRY_NOTE) });
+        res = await llm.call({ ...params, messages: withNote(rows?.rebuild ? rows.rebuild(rowsFor(rows.history, short.out)) : params.messages, plan.greeting ? REFUSED_GREETING_NOTE : REFUSED_RETRY_NOTE) });
         outcome = isRefusedStop(res.stopReason) ? 'refused' : 'answered';
         hide = [...hide, ...(outcome === 'refused' ? talk.refused(short) : talk.passed(short))];
       }
@@ -136,7 +142,7 @@ export async function callUnlessRefused(llm: Pick<LlmProvider, 'call'>, params: 
     const category = first.refusalCategory ?? 'none';
     console.warn(`[sei/${plan.surface}] refused char=${plan.characterId.slice(0, 8)} category=${category} second_try=${outcome}`);
     void import('../analytics')
-      .then((a) => a.captureSurfaceError(plan.surface, 'model_refusal', plan.characterId, { refusal_category: category, refusal_retry: outcome }))
+      .then((a) => a.captureSurfaceError(plan.surface, 'model_refusal', plan.characterId, { ...(plan.greeting ? { turn: 'greeting' as const } : {}), refusal_category: category, refusal_retry: outcome }))
       .catch(() => {});
     if (here()) await note(plan, talk, hide, outcome === 'refused' || outcome === 'none');
   }

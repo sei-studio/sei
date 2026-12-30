@@ -9,16 +9,25 @@ import { appendFile, readFile, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { paths } from '../paths';
 import { scopedTurnCurrent } from '../profile/scopeBarrier';
+import { nothingSaid } from '../../shared/greetingFailure';
 import { chatRowHidden, type ChatMessage } from '../../shared/ipc';
 
 function chatPath(characterId: string): string {
   return path.join(paths.memoryDir(characterId), 'chat.jsonl');
 }
 
+/**
+ * T862: marks a companion whose first greeting failed (greetingFailure.ts). It
+ * only means something while the chat is empty, so the first row
+ * (a call that was hung up aside) removes it.
+ */
+export const greetingOwedPath = (characterId: string): string => path.join(paths.memoryDir(characterId), '.first-greeting-owed');
+
 export async function appendMessage(characterId: string, msg: ChatMessage): Promise<void> {
   const p = chatPath(characterId);
   await mkdir(path.dirname(p), { recursive: true });
   await appendFile(p, JSON.stringify(msg) + '\n', 'utf8');
+  if (!nothingSaid([msg])) await rm(greetingOwedPath(characterId), { force: true }).catch(() => {});
 }
 
 /** The rows a refused turn keeps from her, by row id (ChatMessage.refused). */

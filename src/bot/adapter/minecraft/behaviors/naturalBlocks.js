@@ -12,7 +12,7 @@ const NATURAL_BLOCKS = new Set([
   'dripstone_block', 'smooth_basalt', 'basalt', 'blackstone', 'netherrack', 'end_stone',
   'dirt', 'grass_block', 'coarse_dirt', 'rooted_dirt', 'podzol', 'mycelium', 'mud', 'moss_block',
   'clay', 'gravel', 'sand', 'red_sand', 'sandstone', 'red_sandstone', 'soul_sand', 'soul_soil',
-  'terracotta', 'snow_block', 'packed_ice',
+  'terracotta', 'snow_block', 'packed_ice', 'brittle_ice',
 ])
 const TERRACOTTA_COLORS = new Set(['white', 'orange', 'yellow', 'red', 'brown', 'light_gray'])
 

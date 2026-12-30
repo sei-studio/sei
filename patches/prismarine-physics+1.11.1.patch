@@ -1,5 +1,17 @@
+diff --git a/node_modules/prismarine-physics/index.js b/node_modules/prismarine-physics/index.js
+index d95ce7f..194cc4d 100644
+--- a/node_modules/prismarine-physics/index.js
++++ b/node_modules/prismarine-physics/index.js
+@@ -19,6 +19,7 @@ function Physics (mcData, world) {
+   blockSlipperiness[slimeBlockId] = 0.8
+   blockSlipperiness[blocksByName.ice.id] = 0.98
+   blockSlipperiness[blocksByName.packed_ice.id] = 0.98
++  if (blocksByName.brittle_ice) blockSlipperiness[blocksByName.brittle_ice.id] = 0.98 // 26.4+
+   if (blocksByName.frosted_ice) { // 1.9+
+     blockSlipperiness[blocksByName.frosted_ice.id] = 0.98
+   }
 diff --git a/node_modules/prismarine-physics/lib/features.json b/node_modules/prismarine-physics/lib/features.json
-index 647ea48..c547e02 100644
+index 647ea48..8bf6578 100644
 --- a/node_modules/prismarine-physics/lib/features.json
 +++ b/node_modules/prismarine-physics/lib/features.json
 @@ -7,7 +7,7 @@
@@ -7,7 +19,7 @@ index 647ea48..c547e02 100644
      "name": "proportionalLiquidGravity",
      "description": "Liquid gravity is a proportion of normal gravity",
 -    "versions": ["1.13", "1.14", "1.15", "1.16", "1.17", "1.18", "1.19", "1.20", "1.21", "26.1"]
-+    "versions": ["1.13", "1.14", "1.15", "1.16", "1.17", "1.18", "1.19", "1.20", "1.21", "26.1", "26.2", "26.3"]
++    "versions": ["1.13", "1.14", "1.15", "1.16", "1.17", "1.18", "1.19", "1.20", "1.21", "26.1", "26.2", "26.3", "26.4"]
    },
    {
      "name": "velocityBlocksOnCollision",
@@ -16,7 +28,7 @@ index 647ea48..c547e02 100644
      "name": "climbUsingJump",
      "description": "Entity can climb ladders and vines by pressing jump",
 -    "versions": ["1.14", "1.15", "1.16", "1.17", "1.18", "1.19", "1.20", "1.21", "26.1"]
-+    "versions": ["1.14", "1.15", "1.16", "1.17", "1.18", "1.19", "1.20", "1.21", "26.1", "26.2", "26.3"]
++    "versions": ["1.14", "1.15", "1.16", "1.17", "1.18", "1.19", "1.20", "1.21", "26.1", "26.2", "26.3", "26.4"]
    },
    {
      "name": "climbableTrapdoor",

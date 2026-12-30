@@ -30,7 +30,8 @@ import {
   refOf,
   type ChatAttachmentUpload,
 } from '../../shared/chatAttachments';
-import { classifyUsageLimit, raiseUsageLimitPopup } from './usageLimit';
+import { classifyUsageLimit, notePersonaRefusal, raiseUsageLimitPopup } from './usageLimit';
+import { EmptyGreetingError, greetingFailed, greetingOwed, markGreetingOwed } from './greetingFailure';
 import { personaCloudAllowed } from '../cloud/personaModeration';
 import { lastAllowancePeriodDays } from '../cloud/allowanceWindow';
 import { resetsDaily } from '../../shared/freePlayReset';
@@ -48,8 +49,9 @@ import {
 import { isWebTool, webToolsFor, splitTextAroundServerSearch, replyTextOf, mergeFollowUpContent } from '../../bot/web/webTools.js';
 import { getChatWebSession, resolveWebSearchSettings } from '../llm/webSearchSettings';
 import type { LlmCallParams, LlmMessage, LlmProvider, LlmResult, LlmToolDef } from '../llm/types';
-import { noteEmptyAnswer } from '../llm/emptyAnswer';
+import { emptyAnswerClass, noteEmptyAnswer } from '../llm/emptyAnswer';
 import { callUnlessRefused } from '../llm/refusedTurn';
+import { nothingSaid } from '../../shared/greetingFailure';
 import type { UserConfig } from '../../shared/characterSchema';
 import { appendMemory, humanizeMemoryStamps, memoryEntries, withoutForgetNote } from '../../bot/brain/memory/memoryLog.js';
 import { isSilenceFiller } from '../../bot/brain/silenceFiller.js';
@@ -1977,6 +1979,9 @@ async function sendLaunchFailedTurnImpl(
   });
 }
 
+/** Deleted for sure (an unreadable file is not that). */
+const characterGone = (characterId: string): Promise<boolean> => getCharacter(characterId).then((c) => !c, () => false);
+
 /**
  * In-flight first-meeting turn per character. A second chat:opened arriving
  * while one runs returns the same promise instead of firing a duplicate greeting.
@@ -1996,12 +2001,17 @@ const firstMeetingInflight = new Map<string, Promise<ChatMessage[]>>();
  *   - the persisted transcript is EMPTY, and
  *   - the character has never been chatted with (!last_chatted), which guards the
  *     transcript-cleared case, where "you were just summoned" would be a lie.
+ *     A greeting that failed is still owed whatever the stamp says (T862).
  * Single-flight per character. We do NOT stamp last_chatted (the player has not
  * spoken yet); the greeting's own persisted reply makes the transcript non-empty,
  * so the next open sees a non-empty transcript and the turn won't refire. Because
  * eligibility is recomputed from PERSISTED state (transcript + last_chatted) on
  * every open, a first meeting deferred to a later session still fires then. No
  * tools are offered; this turn only speaks.
+ *
+ * A greeting that could not be made throws, tagged with its source and class
+ * (T862, greetingFailure.ts); superseded ones return []. Nothing is written
+ * then, so calling again greets as if for the first time.
  *
  * The renderer calls this on every empty-history open and lets main no-op; policy
  * (emptiness) lives here, never in the renderer.
@@ -2020,15 +2030,19 @@ async function sendFirstMeetingTurnImpl(
     // All companion kinds get the first-meeting greeting (unique / custom /
     // world) — the kind gate that once restricted this to system-cast uniques
     // was dropped so user-authored and World-invited companions greet too.
-    if (character.last_chatted) return [];
+    // T862: unless her greeting failed: a call dialled since then stamped it too.
+    if (character.last_chatted && !(await greetingOwed(characterId))) return [];
     const transcript = await chatStore.readAll(characterId);
-    if (transcript.length > 0) return [];
+    if (!nothingSaid(transcript)) return [];
 
     const prep = await prepareChatTurn(characterId, {
       openWorldDetected: deps?.getLanState?.().kind === 'open',
       inGame: false,
     });
     if (!prep) return [];
+    // T862: the player wrote, or a call greets, while this was being prepared.
+    // That turn owns the conversation; a greeting must never abort it.
+    if (inflight.has(characterId)) return [];
     const { system, messages } = prep;
     // Pushed only once the turn is certain to drain them below: a thought left
     // queued by a failed prep would ride the player's first typed message or
@@ -2049,7 +2063,6 @@ async function sendFirstMeetingTurnImpl(
     // it — otherwise the two run concurrently and the reply persists first, then
     // the cold greeting lands out of order. The firstMeetingInflight map above
     // still dedupes duplicate chat:opened events; this guards the user-race.
-    inflight.get(characterId)?.abort();
     const ctrl = new AbortController();
     inflight.set(characterId, ctrl);
     try {
@@ -2061,10 +2074,11 @@ async function sendFirstMeetingTurnImpl(
         messages,
         timeoutMs: CHAT_TIMEOUT_MS,
         signal: ctrl.signal,
-      }, { surface: 'chat', characterId, retry: true });
+      }, { surface: 'chat', characterId, retry: true, greeting: true });
       if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return [];
       const replyText = textOf(res.content);
-      if (!replyText) return [];
+      // No tools are offered here, so without words there is no greeting at all.
+      if (!replyText) throw new EmptyGreetingError(res);
       return await persistReplies(characterId, replyText, prep.punctuation, {
         truncated: res.stopReason === 'max_tokens',
         local: llm.backend === 'local',
@@ -2072,17 +2086,30 @@ async function sendFirstMeetingTurnImpl(
     } catch (err) {
       // Superseded by a real user message — the greeting is best-effort, so a
       // deliberate abort is not a failure; drop it silently. Real errors still
-      // propagate to the caller.
-      if (isAbortError(err) || ctrl.signal.aborted || inflight.get(characterId) !== ctrl) {
+      // propagate to the caller. Only our own signal counts: a provider's
+      // "operation was aborted due to timeout" is a failure (T862).
+      if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) {
         return [];
       }
       throw err;
     } finally {
       if (inflight.get(characterId) === ctrl) inflight.delete(characterId);
     }
-  })().finally(() => {
-    firstMeetingInflight.delete(characterId);
-  });
+  })()
+    .catch(async (err: unknown) => {
+      // The account changed meanwhile: nobody is waiting for this greeting.
+      if (!scopedTurnCurrent()) return [];
+      // Her persona was refused: its popup says so.
+      if (await notePersonaRefusal(err, 'chat', characterId)) return [];
+      // Deleted meanwhile: nobody is left to greet, and a mark would bring her folder back.
+      if (await characterGone(characterId)) return [];
+      await markGreetingOwed(characterId);
+      // T862: tell the renderer why, so the chat can say it.
+      throw await greetingFailed(err, characterId);
+    })
+    .finally(() => {
+      firstMeetingInflight.delete(characterId);
+    });
 
   firstMeetingInflight.set(characterId, run);
   return run;
@@ -2149,7 +2176,7 @@ async function sendVoiceGreetingTurnImpl(
       messages,
       timeoutMs: CHAT_TIMEOUT_MS,
       signal: ctrl.signal,
-    }, { surface: 'voice', characterId, retry: true });
+    }, { surface: 'voice', characterId, retry: true, greeting: true });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return [];
     // 260917: run an announced lookup and speak its answer (one bounded hop).
     const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room });
@@ -2157,7 +2184,11 @@ async function sendVoiceGreetingTurnImpl(
     await honorRememberCalls(characterId, res.content);
     const rememberCalled = res.content.some((b) => b.type === 'tool_use' && b.name === 'remember');
     const replyText = textOf(res.content);
-    if (!replyText) return [];
+    if (!replyText) {
+      // Only a note to remember, say: she works, she just said nothing.
+      if (!emptyAnswerClass(res, true)) return [];
+      throw new EmptyGreetingError(res);
+    }
     return await persistReplies(characterId, replyText, prep.punctuation, {
       voice: true,
       rememberCalled,
@@ -2165,13 +2196,16 @@ async function sendVoiceGreetingTurnImpl(
       local: llm.backend === 'local',
     });
   } catch (err) {
-    // Superseded by a real message (or a real failure) — the greeting is
-    // best-effort either way; the call works without it.
-    if (!isAbortError(err)) {
-      void raiseUsageLimitPopup(err, 'voice', characterId);
-      console.warn(`[sei] voice greeting turn failed: ${(err as Error).message}`);
-    }
-    return [];
+    // Superseded by a real message: the greeting is best-effort, the call goes
+    // on without it. A real failure goes to the caller, tagged, so the call can
+    // say why she is quiet (T864), unless a popup already does.
+    const superseded = (): boolean => ctrl.signal.aborted || inflight.get(characterId) !== ctrl || !scopedTurnCurrent();
+    if (superseded() || (await notePersonaRefusal(err, 'voice', characterId))) return [];
+    if (await characterGone(characterId)) return [];
+    const failure = await greetingFailed(err, characterId, 'voice');
+    if (nothingSaid(await chatStore.readAll(characterId))) await markGreetingOwed(characterId);
+    if ((await raiseUsageLimitPopup(err, 'voice', characterId)) || superseded()) return [];
+    throw failure;
   } finally {
     if (inflight.get(characterId) === ctrl) inflight.delete(characterId);
   }

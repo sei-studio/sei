@@ -809,19 +809,20 @@ export function captureSurfaceError(
   surface: ErrorSurface,
   errorClass: string,
   characterId?: string,
-  /** 261230 (T857), `model_refusal` only: the provider's category name, and what the second try did. Tokens, never text. */
-  refusal?: { refusal_category: string; refusal_retry?: RefusalRetry },
+  /**
+   * `turn: 'greeting'` (T862) = her first greeting failed, not an answer to the player.
+   * `refusal_*` (261230, T857), `model_refusal` only: the provider's category name, and what the second try did. Tokens, never text.
+   */
+  extra: { turn?: 'greeting'; refusal_category?: string; refusal_retry?: RefusalRetry } = {},
 ): void {
   const cls = ERROR_CLASS_RE.test(errorClass) ? errorClass : 'invalid_class';
   capture('surface_error', {
     surface,
     error_class: cls,
     ...(characterId ? { character_id: characterId } : {}),
-    ...(refusal
-      ? {
-          refusal_category: ERROR_CLASS_RE.test(refusal.refusal_category) ? refusal.refusal_category : 'other',
-          ...(refusal.refusal_retry ? { refusal_retry: refusal.refusal_retry } : {}),
-        }
+    ...extra,
+    ...(extra.refusal_category
+      ? { refusal_category: ERROR_CLASS_RE.test(extra.refusal_category) ? extra.refusal_category : 'other' }
       : {}),
   });
 }

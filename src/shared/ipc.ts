@@ -675,8 +675,10 @@ export interface ChatMessage {
    * keeps it once in the thread (useChatStore withStandingRow, T823).
    * 261220 (T730): also why a backseat look failed (BACKSEAT_FAILED,
    * shared/backseatFailure.ts); same treatment.
+   * T864: a call greeting that failed (GREETING_FAILED, the tagged message of
+   * shared/greetingFailure.ts): the live call's status line only.
    */
-  notice?: { code: 'BYOK_QUOTA'; provider: string } | { code: 'BACKSEAT_FAILED'; reason: BackseatFailReason };
+  notice?: { code: 'BYOK_QUOTA'; provider: string } | { code: 'BACKSEAT_FAILED'; reason: BackseatFailReason } | { code: 'GREETING_FAILED'; error: string };
 }
 
 /** Result of a chat turn. `launch` is set when the companion called launch(). */

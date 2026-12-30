@@ -34,6 +34,7 @@ import { useUiStore } from '../lib/stores/useUiStore';
 import { resolvedScheme } from '../lib/theme';
 import { useDataStore } from '../lib/stores/useDataStore';
 import { isAppRow, ownKeyRowReason, useChatStore } from '../lib/stores/useChatStore';
+import { greetingRowReason } from '@shared/greetingFailure';
 import { useChessStore, isChessOpen, isChessReplayOpen } from '../lib/stores/useChessStore';
 import { useVoiceStore } from '../lib/stores/useVoiceStore';
 import { useBackseatStore, backseatCapture } from '../lib/stores/useBackseatStore';
@@ -43,6 +44,7 @@ import { useMcDashboardStore } from '../lib/stores/useMcDashboardStore';
 import { getGameSurface } from '../lib/gameSurfaces';
 import { botGameName } from '../lib/gameLaunch';
 import { GameSurface } from '../components/GameSurface';
+import { GreetingFailure, GreetingStatus } from '../components/GreetingFailure';
 import { BackToSeiOffer } from '../components/BackToSeiOffer';
 import { ChatTopBar } from '../components/ChatTopBar';
 import { sei } from '../lib/ipcClient';
@@ -320,6 +322,14 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
   useEffect(() => {
     void load(characterId);
   }, [characterId, load]);
+
+  // T862: back in the window after starting Ollama or reconnecting: a first
+  // greeting that failed for that is asked for once more.
+  useEffect(() => {
+    const again = (): void => void useChatStore.getState().retryGreeting(characterId, { onReturn: true });
+    window.addEventListener('focus', again);
+    return () => window.removeEventListener('focus', again);
+  }, [characterId]);
 
   // Seed the user's profile (avatar + name) on mount.
   useEffect(() => {
@@ -927,6 +937,8 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
             </div>
           ) : null}
 
+        <GreetingStatus messages={visibleMessages} busy={awaiting} />
+
         {/* ── Message list ── */}
         <div
           className={showTyping ? `${styles.list} ${styles.listTyping}` : styles.list}
@@ -988,6 +1000,20 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
                 <div key={m.id} className={styles.systemRow}>
                   {m.text}
                 </div>
+              );
+            }
+            // T862: her first greeting failed. The app says so, not her.
+            const greetingReason = greetingRowReason(m.id);
+            if (greetingReason) {
+              return (
+                <GreetingFailure
+                  key={m.id}
+                  characterId={characterId}
+                  reason={greetingReason}
+                  text={m.text}
+                  offer={i === arr.length - 1}
+                  busy={awaiting}
+                />
               );
             }
             const prev = arr[i - 1];
