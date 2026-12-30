@@ -4,7 +4,7 @@
  * rest of Sei is told on the ones that do not, and a later load that fails.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EXE, healthyInstall, LOCAL, NSIS_EXE, RESOURCES, ROOT, USER_DATA, WinTree } from './__fixtures__/velopackInstall';
+import { ADDON, EXE, healthyInstall, LOCAL, NSIS_EXE, RESOURCES, ROOT, USER_DATA, WinTree } from './__fixtures__/velopackInstall';
 
 const V = '0.7.6-beta.2';
 
@@ -16,7 +16,11 @@ const h = vi.hoisted(() => ({
   managerError: null as Error | null,
   aumid: vi.fn(),
   written: [] as string[],
+  appended: [] as string[],
   tasklist: '',
+  /** The pre-read: resolves, rejects or hangs as each test says. */
+  readFile: vi.fn(),
+  onRequire: null as (() => void) | null,
 }));
 
 vi.mock('electron', () => ({
@@ -29,6 +33,7 @@ vi.mock('electron', () => ({
   },
 }));
 vi.mock('node:child_process', () => ({ execFileSync: () => h.tasklist, execFile: () => {}, spawnSync: () => ({}) }));
+vi.mock('node:fs/promises', () => ({ readFile: h.readFile, default: { readFile: h.readFile } }));
 vi.mock('node:fs', () => {
   const m = {
     existsSync: (p: string) => h.tree.exists(p),
@@ -43,7 +48,7 @@ vi.mock('node:fs', () => {
       h.written.push(p.replace(/\//g, '\\'));
       h.tree.put(p, t);
     },
-    appendFileSync: () => {},
+    appendFileSync: (p: string, t: string) => void (String(p).endsWith('.jsonl') && h.appended.push(t)),
     mkdirSync: () => {},
     renameSync: () => {},
   };
@@ -53,6 +58,7 @@ vi.mock('node:fs', () => {
 vi.mock('./bundleRequire', () => ({
   bundleRequire: () => () => {
     h.requires++;
+    h.onRequire?.();
     if (h.requireError) throw h.requireError;
     const velopackInstall = /\\current\\/.test(process.execPath) && h.tree.exists(`${process.execPath.split('\\current\\')[0]}\\Update.exe`);
     return {
@@ -102,6 +108,7 @@ async function launch(o: { args?: string[]; exe?: string; env?: Record<string, s
   h.runs = [];
   h.aumid.mockClear();
   h.written = [];
+  h.appended = [];
   const exe = o.exe ?? EXE;
   const set = (k: string, value: unknown): void => void Object.defineProperty(process, k, { value, configurable: true, writable: true });
   set('platform', 'win32');
@@ -127,6 +134,8 @@ beforeEach(() => {
   h.requireError = null;
   h.managerError = null;
   h.tasklist = '';
+  h.onRequire = null;
+  h.readFile.mockReset().mockResolvedValue(Buffer.from('x'));
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(process, 'exit').mockImplementation((() => {
     throw new Exit('exit');
@@ -262,6 +271,16 @@ describe('launches that load Velopack first, as before', () => {
     expect(boot.velopackLoadError()).toBe('module: bad image');
     expect(boot.ensureVelopackLoaded()).toBe(true); // nothing was left for later
   });
+
+  it('says so in the CI boot mark', async () => {
+    h.requireError = new Error('bad image');
+    h.tree.put(`${USER_DATA}\\velopack-repair.json`, JSON.stringify({ streak: 1 }));
+    await launch({ env: { SEI_VELOPACK_CI: '1' } });
+    const boots = h.appended.map((l) => JSON.parse(l)).filter((m) => m.ev === 'boot');
+    expect(boots).toEqual([
+      expect.objectContaining({ velopackInstalled: false, load: 'early', why: 'repair_state', error: 'module: bad image' }),
+    ]);
+  });
 });
 
 describe('launches that never load it', () => {
@@ -303,5 +322,146 @@ describe('a later load that fails', () => {
     h.requireError = h.managerError = null;
     expect(boot.ensureVelopackLoaded()).toBe(false);
     expect(h.requires).toBe(1);
+  });
+});
+
+describe('the marker around the later load', () => {
+  const MARKER = `${USER_DATA}\\velopack-late-load.json`;
+
+  it('is there while the addon loads and gone once it did', async () => {
+    const { boot } = await launch();
+    expect(h.tree.exists(MARKER)).toBe(false);
+    let during = false;
+    h.onRequire = () => (during = h.tree.exists(MARKER));
+    expect(boot.ensureVelopackLoaded()).toBe(true);
+    expect(during).toBe(true);
+    expect(h.tree.exists(MARKER)).toBe(false);
+  });
+
+  it('stays after a load that failed, until the self-repair counted it', async () => {
+    const { boot } = await launch();
+    h.requireError = new Error('blocked');
+    boot.ensureVelopackLoaded();
+    boot.settleLateLoadMarker(); // only for a launch whose early load worked
+    expect(h.tree.exists(MARKER)).toBe(true);
+    boot.clearLateLoadMarker();
+    expect(h.tree.exists(MARKER)).toBe(false);
+  });
+
+  it('left behind, costs one early load and touches nothing the self-repair counts', async () => {
+    const repairFile = `${USER_DATA}\\velopack-repair.json`;
+    const before = h.tree.read(repairFile).text;
+    h.tree.put(MARKER, '{}');
+    const { boot, props } = await launch();
+    expect(props).toMatchObject({ velopack_load: 'early', velopack_load_why: 'late_load_unfinished' });
+    expect(h.requires).toBe(1);
+    // A second Sei gets this far while the first still hangs: the marker is not its to remove.
+    expect(h.tree.exists(MARKER)).toBe(true);
+    boot.settleLateLoadMarker(); // holds the single-instance lock
+    expect(h.tree.exists(MARKER)).toBe(false);
+    expect(h.tree.read(repairFile).text).toBe(before);
+    expect((await launch()).props.velopack_load).toBe('deferred');
+  });
+
+  it('goes after any early load that works, such as the restart after an update', async () => {
+    h.tree.put(MARKER, '{}');
+    const { boot, props } = await launch({ env: { VELOPACK_RESTART: 'true' } });
+    expect(props.velopack_load_why).toBe('env_marker');
+    boot.settleLateLoadMarker();
+    expect(h.tree.exists(MARKER)).toBe(false);
+  });
+
+  it('stays when the early load fails too, so launches keep loading early', async () => {
+    h.tree.put(MARKER, '{}');
+    h.requireError = new Error('blocked');
+    const { boot } = await launch();
+    boot.settleLateLoadMarker();
+    expect(h.tree.exists(MARKER)).toBe(true);
+  });
+
+  it('a marker that cannot be written does not stop the load', async () => {
+    const { boot } = await launch();
+    vi.spyOn(h.tree, 'put').mockImplementation(() => {
+      throw new Error('EPERM');
+    });
+    expect(boot.ensureVelopackLoaded()).toBe(true);
+  });
+});
+
+describe('the pre-read of the addon', () => {
+  const never = () => new Promise<never>(() => {});
+  const quit = () => new AbortController();
+  const prereadMs = (m: { startupMarkProps(): Record<string, unknown> }) => m.startupMarkProps().velopack_preread_ms;
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('reads the file that is about to load, without loading it', async () => {
+    const { boot, marks } = await launch();
+    await boot.prereadVelopackAddon(quit().signal);
+    expect(h.readFile).toHaveBeenCalledTimes(1);
+    expect(String(h.readFile.mock.calls[0][0]).replace(/\//g, '\\')).toBe(ADDON);
+    expect(h.requires).toBe(0);
+    expect(typeof prereadMs(marks)).toBe('number');
+  });
+
+  it('only on a deferred launch that has not loaded yet', async () => {
+    const early = await launch({ env: { VELOPACK_RESTART: 'true' } });
+    expect(early.boot.prereadVelopackAddon(quit().signal)).toBeNull();
+    const late = await launch();
+    late.boot.ensureVelopackLoaded();
+    expect(late.boot.prereadVelopackAddon(quit().signal)).toBeNull();
+    h.tree = new WinTree().put(NSIS_EXE);
+    expect((await launch({ exe: NSIS_EXE })).boot.prereadVelopackAddon(quit().signal)).toBeNull();
+    expect(h.readFile).not.toHaveBeenCalled();
+  });
+
+  it('a failed read is ignored and sends no time', async () => {
+    h.readFile.mockRejectedValue(new Error('EBUSY'));
+    const { boot, marks } = await launch();
+    await boot.prereadVelopackAddon(quit().signal);
+    expect(prereadMs(marks)).toBeUndefined();
+    expect(boot.ensureVelopackLoaded()).toBe(true);
+  });
+
+  it('gives up at the limit', async () => {
+    h.readFile.mockImplementation(never);
+    const { boot, marks } = await launch();
+    vi.useFakeTimers();
+    const done = vi.fn();
+    void boot.prereadVelopackAddon(quit().signal)!.then(done);
+    await vi.advanceTimersByTimeAsync(boot.PREREAD_MAX_MS - 1);
+    expect(done).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(done).toHaveBeenCalledTimes(1);
+    expect((h.readFile.mock.calls[0][1] as { signal: AbortSignal }).signal.aborted).toBe(true);
+    expect(typeof prereadMs(marks)).toBe('number'); // its clock (perf_hooks) is not faked here
+  });
+
+  it('a quit ends it at once, with no timer left', async () => {
+    h.readFile.mockImplementation(never);
+    const { boot, marks } = await launch();
+    vi.useFakeTimers();
+    const q = quit();
+    const p = boot.prereadVelopackAddon(q.signal)!;
+    q.abort();
+    await p;
+    expect(vi.getTimerCount()).toBe(0);
+    expect((h.readFile.mock.calls[0][1] as { signal: AbortSignal }).signal.aborted).toBe(true);
+    expect(prereadMs(marks)).toBeUndefined();
+  });
+
+  it('a manual check that loads during the read wins: one load, no read time', async () => {
+    let finish!: (b: Buffer) => void;
+    h.readFile.mockImplementation(() => new Promise((r) => (finish = r)));
+    const { boot, marks } = await launch();
+    const p = boot.prereadVelopackAddon(quit().signal);
+    expect(boot.velopackModule()).not.toBeNull();
+    finish(Buffer.from('x'));
+    await p;
+    expect(boot.ensureVelopackLoaded()).toBe(true);
+    expect(h.requires).toBe(1);
+    expect(prereadMs(marks)).toBeUndefined();
   });
 });

@@ -303,7 +303,7 @@ public static class SeiCiEndSession {
 }
 
 # Windows reuses PIDs, and the marks file spans every launch of a scenario
-# (launch-timing makes 40), so a PID alone can match an earlier launch's marks
+# (launch-timing makes 42), so a PID alone can match an earlier launch's marks
 # (261214: boot_ms -123487 and that launch's scan/run_ms). A mark belongs to a
 # launch only if it was written after that launch started.
 $seiStartedAt = @{}
@@ -1145,12 +1145,13 @@ public static class SeiCiCache {
       $boot = PidMark 'boot' $p.Id
       $late = $null
       if ($boot -and $boot.load -eq 'deferred') {
-        # 3 s after the renderer is ready, 20 s after ready at the latest.
+        # 3 s after the renderer is ready, 20 s after ready at the latest, plus the pre-read (10 s at most).
         $sw = [Diagnostics.Stopwatch]::StartNew()
         while ($sw.Elapsed.TotalSeconds -lt 60 -and -not $late) { Start-Sleep -Milliseconds 100; $late = PidMark 'velopack-late-load' $p.Id }
         if (-not $late) { Fail "$phase launch never loaded Velopack after its window" }
         elseif (-not $late.ok) { Start-Sleep -Seconds 1 } # the self-repair writes its count right after
       }
+      $pre = PidMark 'velopack-preread' $p.Id
       $run = PidMark 'velopack-run' $p.Id
       $probeMark = PidMark 'scan-probe' $p.Id
       $loaded = PidMark 'window-loaded' $p.Id $isApp
@@ -1171,6 +1172,8 @@ public static class SeiCiCache {
         late_ok = if ($late) { $late.ok } else { $null }
         late_ms = if ($late) { $late.ms } else { $null }
         late_at_ms = if ($late) { $late.t - $t0 } else { $null }
+        preread_ms = if ($pre) { $pre.ms } else { $null }
+        preread = if ($pre) { $pre.how } else { $null }
       }
       Write-Host ("LAUNCH " + ($row | ConvertTo-Json -Compress))
       $rows.Add([pscustomobject]$row)
@@ -1218,6 +1221,7 @@ public static class SeiCiCache {
     foreach ($r in ($rows | Where-Object { $_.phase -like 'natural*' })) {
       if ($r.load -ne 'deferred') { Fail "$($r.phase): Velopack was loaded before the window ($($r.load) $($r.why))" }
       if ($r.scan -ne $false) { Fail "$($r.phase): the later run() scanned the packages" }
+      if ($r.preread -ne 'read') { Fail "$($r.phase): the addon was not read before its load ($($r.preread))" }
     }
     foreach ($r in $rows) {
       $quiet = -not $r.full_run -and $r.phase -like 'own*'
@@ -1246,6 +1250,7 @@ public static class SeiCiCache {
     # launch loads early again, as every launch did before.
     $addon = Join-Path $root 'current\resources\app.asar.unpacked\node_modules\velopack\lib\native\velopack_nodeffi_win_x64_msvc.node'
     $repairState = Join-Path $userData 'velopack-repair.json'
+    $lateMarker = Join-Path $userData 'velopack-late-load.json'
     function RepairFailure { try { (Get-Content $repairState -Raw | ConvertFrom-Json).lastFailure.kind } catch { $null } }
     if (-not (Test-Path $addon)) { Fail "no addon at $addon" }
     else {
@@ -1254,12 +1259,26 @@ public static class SeiCiCache {
       $r = Time-Launch 'addon-broken' -Natural
       if ($r.load -ne 'deferred' -or $r.late_ok -ne $false) { Fail "addon-broken: expected a later load that fails ($($r.load) $($r.why) $($r.late_ok))" }
       if ((RepairFailure) -ne 'not-installed') { Fail "addon-broken: the self-repair did not count it ($(RepairFailure))" }
+      if (Test-Path $lateMarker) { Fail 'addon-broken: the late-load marker stayed after the failure was counted' }
       $r = Time-Launch 'addon-broken-next' -Natural
-      if ($r.load -ne 'early' -or $r.why -ne 'repair_state' -or $r.installed) { Fail "addon-broken-next: expected the early load to fail ($($r.load) $($r.why) $($r.installed))" }
+      if ($r.load -ne 'early' -or $r.why -ne 'repair_state' -or $r.installed -ne $false) { Fail "addon-broken-next: expected an early load that fails: $($r | ConvertTo-Json -Compress)" }
+      # Counted at launch this time, like every failed early load: two in a row.
+      $init = PidMark 'repair-init' $r.pid
+      if ($init.broken -ne 'not-installed' -or $init.streak -ne 2) { Fail "addon-broken-next: the self-repair should be at 2 failures: $($init | ConvertTo-Json -Compress)" }
       Move-Item "$addon.keep" $addon -Force
       Remove-Item $repairState -Force -ErrorAction SilentlyContinue
       $r = Time-Launch 'addon-restored' -Natural
       if ($r.load -ne 'deferred') { Fail "addon-restored: expected the later load ($($r.load) $($r.why))" }
+      if (Test-Path $lateMarker) { Fail 'addon-restored: the late-load marker stayed after a load that worked' }
+      # Sei died inside its later load (stood in for by the marker): one early
+      # load, nothing counted, and the launch after it is ordinary again.
+      Set-Content $lateMarker '{}'
+      $r = Time-Launch 'late-load-died' -Natural
+      if ($r.load -ne 'early' -or $r.why -ne 'late_load_unfinished') { Fail "late-load-died: expected the early load ($($r.load) $($r.why))" }
+      if (Test-Path $lateMarker) { Fail 'late-load-died: the marker stayed after an early load that worked' }
+      if (RepairFailure) { Fail "late-load-died: the self-repair counted it ($(RepairFailure))" }
+      $r = Time-Launch 'late-load-after' -Natural
+      if ($r.load -ne 'deferred') { Fail "late-load-after: expected the later load ($($r.load) $($r.why))" }
       if (Test-Path (Join-Path $env:LOCALAPPDATA 'Programs\sei\Sei.exe')) { Fail 'an NSIS copy was installed beside the Velopack one' }
     }
 
@@ -1274,6 +1293,7 @@ public static class SeiCiCache {
         run_median = $runs[[math]::Floor(($runs.Count - 1) / 2)]
         loaded_median = $loads[[math]::Floor(($loads.Count - 1) / 2)]
         boot_ms = @($g.Group | ForEach-Object boot_ms | Sort-Object) -join ','
+        preread_ms = @($g.Group | Where-Object { $null -ne $_.preread_ms } | ForEach-Object preread_ms | Sort-Object) -join ','
         late_ms = @($g.Group | Where-Object { $null -ne $_.late_ms } | ForEach-Object late_ms | Sort-Object) -join ','
       }
     }

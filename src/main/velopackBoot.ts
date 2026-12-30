@@ -40,6 +40,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -57,7 +58,7 @@ import {
   type VelopackLocatorConfig,
   type VelopackPaths,
 } from './velopackFastApply';
-import { SEI_AUMID, velopackLoadPlan, type VelopackLoadPlan } from './velopackLoadPlan';
+import { LATE_LOAD_MARKER, SEI_AUMID, velopackLoadPlan, type VelopackLoadPlan } from './velopackLoadPlan';
 
 /** Wall-clock time this module evaluated: the earliest JS point of a launch. */
 export const velopackBootAt = Date.now();
@@ -118,6 +119,8 @@ let loadError: string | null = null;
 let restartedVersion: string | null = null;
 let firstRunVersion: string | null = null;
 let paths: VelopackPaths | null = null;
+/** This launch loaded the addon before the window. */
+let loadedEarly = false;
 /** T870: the addon's load after the window, on a launch that left it out here. */
 let lateLoad: 'none' | 'waiting' | 'loaded' | 'failed' = 'none';
 
@@ -333,6 +336,16 @@ function runLocator(): VelopackLocatorConfig | null {
   }
 }
 
+/** The .node file @neon-rs/load opens in a packaged build. */
+function addonFile(): string {
+  const arch = process.arch === 'ia32' ? 'x86' : process.arch;
+  return path.join(
+    process.resourcesPath,
+    'app.asar.unpacked/node_modules/velopack/lib/native',
+    `velopack_nodeffi_win_${arch}_msvc.node`,
+  );
+}
+
 /** Does this launch need Velopack before the window (velopackLoadPlan.ts)? Any doubt: early. Never throws. */
 function loadPlan(): VelopackLoadPlan {
   const env = process.env;
@@ -351,7 +364,6 @@ function loadPlan(): VelopackLoadPlan {
     }
   };
   try {
-    const arch = process.arch === 'ia32' ? 'x86' : process.arch;
     return velopackLoadPlan(
       {
         execPath: process.execPath,
@@ -359,11 +371,7 @@ function loadPlan(): VelopackLoadPlan {
         env,
         appVersion: app.getVersion(),
         userData: app.getPath('userData'),
-        addonFile: path.join(
-          process.resourcesPath,
-          'app.asar.unpacked/node_modules/velopack/lib/native',
-          `velopack_nodeffi_win_${arch}_msvc.node`,
-        ),
+        addonFile: addonFile(),
       },
       {
         list: (dir) => read(() => readdirSync(dir)),
@@ -455,6 +463,72 @@ function loadThrew(err: unknown): void {
   mod = null;
 }
 
+function writeLateLoadMarker(): void {
+  try {
+    writeFileSync(path.join(app.getPath('userData'), LATE_LOAD_MARKER), JSON.stringify({ version: app.getVersion(), at: Date.now() }));
+  } catch {
+    /* a crash in this load then goes unnoticed */
+  }
+}
+
+/** The deferred load is accounted for: it worked, or the self-repair counted its failure. Never throws. */
+export function clearLateLoadMarker(): void {
+  try {
+    rmSync(path.join(app.getPath('userData'), LATE_LOAD_MARKER), { force: true });
+  } catch {
+    /* costs the next launch one early load */
+  }
+}
+
+/**
+ * boot.ts, once this process holds the single-instance lock. A leftover marker
+ * made this launch load early (or an update's restart did); it goes only when
+ * that load worked. Not at the load itself: a second Sei started while the first one hangs in its deferred
+ * load gets that far too, and must leave the first one's marker alone.
+ */
+export function settleLateLoadMarker(): void {
+  if (!loadedEarly || !existsSync(path.join(app.getPath('userData'), LATE_LOAD_MARKER))) return;
+  velopackLog('an earlier launch ended while loading Velopack after its window; it loads fine now');
+  clearLateLoadMarker();
+}
+
+/** The pre-read below gives up after this long, and the load goes ahead anyway. */
+export const PREREAD_MAX_MS = 10_000;
+
+/**
+ * T870: reads the addon's file off the main thread just before the deferred
+ * load, so a cold disk (and probably a virus scan on open) is paid for there
+ * and not in the load that follows. The bytes are dropped. Null when nothing is
+ * waiting to load. Always resolves: after the read, on any error, at the limit,
+ * or as soon as `quit` aborts.
+ */
+export function prereadVelopackAddon(quit: AbortSignal): Promise<void> | null {
+  if (lateLoad !== 'waiting') return null;
+  return new Promise((resolve) => {
+    const t0 = performance.now();
+    const stop = new AbortController();
+    let ended = false;
+    const end = (how: 'read' | 'failed' | 'timeout' | 'quit'): void => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(timer);
+      quit.removeEventListener('abort', onQuit);
+      stop.abort(); // an unfinished read stops at its next chunk
+      const ms = Math.round(performance.now() - t0);
+      if ((how === 'read' || how === 'timeout') && lateLoad === 'waiting') noteVelopackLoad({ prereadMs: ms });
+      ciMark('velopack-preread', { ms, how });
+      resolve();
+    };
+    const onQuit = (): void => end('quit');
+    const timer = setTimeout(() => end('timeout'), PREREAD_MAX_MS);
+    quit.addEventListener('abort', onQuit);
+    readFile(addonFile(), { signal: stop.signal }).then(
+      () => end('read'),
+      () => end('failed'),
+    );
+  });
+}
+
 /**
  * Loads Velopack now if this launch left it for later (T870); else does
  * nothing. False only when that later load failed: this copy cannot update
@@ -467,14 +541,18 @@ export function ensureVelopackLoaded(): boolean {
     // From here on only what Velopack itself says counts.
     installed = false;
     paths = null;
+    // Left behind when this load takes the process down (or never returns).
+    writeLateLoadMarker();
     const t0 = performance.now();
     try {
       loadVelopack(true);
     } catch (err) {
       loadThrew(err);
     }
-    if (!installed) lateLoad = 'failed';
     const ms = Math.round(performance.now() - t0);
+    // After a failure it stays until the self-repair has counted it (velopackRepair.ts).
+    if (installed) clearLateLoadMarker();
+    else lateLoad = 'failed';
     noteVelopackLoad({ lateMs: ms });
     console.log(`[sei] velopack loaded after the window (${ms}ms, ${lateLoad})`);
     ciMark('velopack-late-load', { ms, ok: installed, error: loadError ?? undefined });
@@ -495,10 +573,22 @@ if (process.platform === 'win32' && app.isPackaged && !isSeilinkHostLaunch(proce
       plan = { load: 'early', why: 'unreadable' };
     }
   }
-  noteVelopackLoad({ load: plan.load, why: plan.load === 'early' ? plan.why : undefined });
+  const why = plan.load === 'early' ? plan.why : undefined;
+  noteVelopackLoad({ load: plan.load, why });
+  const bootMark = (): void =>
+    ciMark('boot', {
+      velopackInstalled: installed,
+      restartedVersion,
+      firstRunVersion,
+      argv: process.argv.slice(1),
+      load: plan.load,
+      why,
+      error: loadError ?? undefined,
+    });
   try {
     if (plan.load === 'early') {
       loadVelopack(false);
+      loadedEarly = installed;
     } else if (plan.load === 'deferred') {
       installed = true;
       paths = plan.paths;
@@ -506,18 +596,12 @@ if (process.platform === 'win32' && app.isPackaged && !isSeilinkHostLaunch(proce
     } else {
       loadError = 'not a Velopack install';
     }
-    ciMark('boot', {
-      velopackInstalled: installed,
-      restartedVersion,
-      firstRunVersion,
-      argv: process.argv.slice(1),
-      load: plan.load,
-      why: plan.load === 'early' ? plan.why : undefined,
-    });
+    bootMark();
     if (paths && restartedVersion === null) leaveIfApplying(paths);
     markStartup('velopack_boot_done');
   } catch (err) {
     loadThrew(err);
+    bootMark();
   }
 }
 

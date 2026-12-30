@@ -624,6 +624,7 @@ jobs:
           if (-not $boot) { Write-Output '::error::the installed Velopack build never reported a Velopack boot'; exit 1 }
           if (-not $loaded) { Write-Output "::error::the installed Velopack build did not load its window within 180 s (alive=$alive)"; exit 1 }
           if ($boot.load -eq 'deferred' -and -not $late.ok) { Write-Output "::error::Velopack did not load after the window ($($late.error))"; exit 1 }
+          if ($boot.load -ne 'deferred') { Write-Output "::warning::an ordinary launch loaded Velopack before the window ($($boot.load) $($boot.why)): the T870 launch speed gain is lost" }
           Write-Output "Velopack build $($boot.version) installed, booted and loaded its window in $([math]::Round($sw.Elapsed.TotalSeconds, 1)) s"
 
       - name: Collect release assets (installers + auto-update feed)

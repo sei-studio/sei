@@ -1021,7 +1021,10 @@ with a closed `velopack_load_why`, `velopackLoadPlan.ts`), `deferred` or
 `not_velopack` (NSIS, never needed). `velopack_late_load_ms` is how long the
 deferred load held the main thread, inside `updater_deferred_start` to
 `updater_deferred_done`; the first view is usually sent before it, so read it
-on `update_check`. To compare, use `velopack_boot_done_ms - entry_graph_loaded_ms`,
+on `update_check`. `velopack_preread_ms` beside it is the read of the addon's
+file off the main thread just before (10 s limit; absent when it failed or a
+manual check loaded the addon first): a slow read with a short late load means
+the wait really left the main thread. To compare, use `velopack_boot_done_ms - entry_graph_loaded_ms`,
 which every launch has. Electron holds `ready` until
 the ESM entry's top-level await (the app import) settles, so moving a module
 from boot.ts's static graph into the app graph only moves the mark: a real

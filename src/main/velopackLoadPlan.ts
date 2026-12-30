@@ -51,6 +51,14 @@ export const SEI_AUMID = 'com.sei.app';
 /** Set (to anything) by Velopack for the launches run() has work for, or to debug it. */
 export const VELOPACK_ENV_MARKERS = ['VELOPACK_RESTART', 'VELOPACK_FIRSTRUN', 'VELOPACK_DEBUG'] as const;
 
+/**
+ * In userData while a deferred load runs (velopackBoot.ts ensureVelopackLoaded).
+ * One left behind means Sei died in it: a native crash, a hang that was ended,
+ * or just a quit or power cut in that moment. Nothing can tell which, so it
+ * only makes the next launch load early; it is never counted as a failure.
+ */
+export const LATE_LOAD_MARKER = 'velopack-late-load.json';
+
 /** Closed list: sent as `velopack_load_why` (startupMarks.ts). */
 export type EarlyLoadReason =
   /** A `--veloapp-*` argument: Velopack must handle it and exit. */
@@ -71,6 +79,8 @@ export type EarlyLoadReason =
   | 'applying'
   /** The self-repair counts failures, or an apply or a repair is unresolved. */
   | 'repair_state'
+  /** An earlier launch ended inside its deferred load (LATE_LOAD_MARKER). */
+  | 'late_load_unfinished'
   /** The addon file is missing or empty. */
   | 'addon_missing'
   /** Something that exists could not be read. */
@@ -180,6 +190,8 @@ export function velopackLoadPlan(i: LoadPlanInput, fs: LoadPlanFs): VelopackLoad
   const stageNames = staged === 'missing' ? [] : staged;
   if (stageNames.some((n) => n.toLowerCase() === 'applying.pid')) return early('applying');
   if (stageMayHoldUpdate(stageNames, i.appVersion)) return early('staged');
+
+  if (fs.text(w.join(i.userData, LATE_LOAD_MARKER)) !== 'missing') return early('late_load_unfinished');
 
   const repair = fs.text(w.join(i.userData, REPAIR_STATE_FILE));
   if (repair === null) return early('unreadable');

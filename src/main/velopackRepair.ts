@@ -34,7 +34,7 @@ import path from 'node:path';
 import { noteNeutralExit, requestNormalStartNext } from './bootContext';
 import { writeFileDurableSync } from './durableWrite';
 import { isSeilinkHostLaunch } from './seilink/host/hostArgs';
-import { ciMark, pidRunsImage, userDataInstallId, velopackInstalled, velopackLoadError, velopackLog } from './velopackBoot';
+import { ciMark, clearLateLoadMarker, pidRunsImage, userDataInstallId, velopackInstalled, velopackLoadError, velopackLog } from './velopackBoot';
 import { compareVersions, parseRolloutRule, velopackPathsFor, type VelopackPaths } from './velopackFastApply';
 import {
   enoughDiskForMigration,
@@ -204,7 +204,10 @@ export function noteVelopackLoadFailed(): void {
   if (!inited || !layoutInfo || layoutInfo.broken) return;
   layoutInfo = { ...layoutInfo, broken: 'not-installed' };
   log(`Velopack does not see this install: ${velopackLoadError() ?? 'no detail'}`);
-  void noteUpdaterFailure('not-installed');
+  // The late-load marker goes once the count is on disk: that alone makes the next launch load early.
+  void noteUpdaterFailure('not-installed').then(() => {
+    if (readRepairState().lastFailure) clearLateLoadMarker();
+  });
 }
 
 /** The updater must not check or apply now (a repair is due or under way). */

@@ -192,6 +192,20 @@ describe('deferred updater backend (T614)', () => {
     expect(h.checks).toBe(2); // the startup check still runs
   });
 
+  it('a manual check during the pre-read (T870): the start that follows it adds no second backend or check', async () => {
+    const { startAfterPreread } = await import('./updaterDefer');
+    updater.initUpdater({ getMainWindow: () => null, holdPushes: true, startupNotices: false, deferBackend: true });
+    let readDone!: () => void;
+    startAfterPreread({ on: () => {}, removeListener: () => {} }, () => new Promise<void>((r) => (readDone = r)), updater.startUpdaterBackend);
+    await updater.checkForUpdatesManual();
+    expect(h.created).toBe(1);
+    readDone();
+    await settle();
+    updater.startUpdaterBackend();
+    await settle();
+    expect(h.created).toBe(1);
+  });
+
   it('the channel toggle before the deferred start applies to the backend it loads', async () => {
     init();
     updater.setUpdateChannel(false);

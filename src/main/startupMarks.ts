@@ -144,11 +144,16 @@ let velopackLoad: Record<string, string | number> = {};
  *   velopack_load_why      early only: the closed reason (velopackLoadPlan.ts)
  *   velopack_late_load_ms  how long the deferred load held the main thread;
  *                          only in events sent after it (update_check)
+ *   velopack_preread_ms    how long reading the addon's file off the main
+ *                          thread took just before that; its limit when it did
+ *                          not finish in time, absent when it failed or a
+ *                          manual check loaded the addon first
  */
-export function noteVelopackLoad(v: { load?: string; why?: string; lateMs?: number }): void {
+export function noteVelopackLoad(v: { load?: string; why?: string; lateMs?: number; prereadMs?: number }): void {
   if (v.load) velopackLoad.velopack_load = v.load;
   if (v.why) velopackLoad.velopack_load_why = v.why;
   if (v.lateMs !== undefined) velopackLoad.velopack_late_load_ms = v.lateMs;
+  if (v.prereadMs !== undefined) velopackLoad.velopack_preread_ms = v.prereadMs;
 }
 
 /** The props above that are known so far. Shape only. */

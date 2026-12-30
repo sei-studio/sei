@@ -124,6 +124,8 @@ describe('velopackLoadPlan: each condition flipped alone loads early', () => {
     ['Update.exe applying (or dead mid-apply)', 'applying', {}, (t) => t.put(`${ROOT}\\packages\\SeiStaged\\applying.pid`, '4242')],
     ['repair state unreadable', 'unreadable', {}, (t) => t.breakPath(REPAIR)],
     ['repair state corrupt', 'repair_state', {}, (t) => t.put(REPAIR, '{"streak":')],
+    ['an earlier later load that never ended', 'late_load_unfinished', {}, (t) => t.put(`${USER_DATA}\\velopack-late-load.json`, '{}')],
+    ['its marker unreadable', 'late_load_unfinished', {}, (t) => t.breakPath(`${USER_DATA}\\velopack-late-load.json`)],
     ['the addon gone', 'addon_missing', {}, (t) => t.del(ADDON)],
     ['the addon empty', 'addon_missing', {}, (t) => t.put(ADDON, '')],
   ];
