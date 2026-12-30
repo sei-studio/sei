@@ -425,6 +425,20 @@ describe('called her before trying again', { timeout: 30_000 }, () => {
 
   const marked = async (id: string): Promise<boolean> => (await readdir(path.join(dir, 'profiles', 'local', 'memory', id)).catch(() => [] as string[])).includes('.first-greeting-owed');
 
+  it.each([false, true])('a call that was only hung up is not a conversation: she still greets (restart: %s)', async (restart) => {
+    use('ollama', closed);
+    const id = meet();
+    await open(id);
+    dialled(id);
+    await (await import('./chatStore')).appendMessage(id, { id: 'c1', role: 'system', text: 'You and Sui called for 9 seconds.', ts: Date.now(), event: { kind: 'call', durationMs: 9000 } });
+    if (restart) store.getState().resetForScope();
+    use('ollama', base);
+    answer = HELLO.ollama;
+    await (restart ? open(id) : store.getState().retryGreeting(id));
+    expect(greeted(id)).toHaveLength(1);
+    expect(await marked(id)).toBe(false);
+  });
+
   it('the player wrote first: she owes no greeting any more, also once the chat is cleared', async () => {
     use('ollama', closed);
     const id = meet();

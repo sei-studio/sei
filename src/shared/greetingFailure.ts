@@ -9,7 +9,13 @@
  * renderer shows one line of the app's own with one button. An error without
  * the tag is not a failed greeting (an account switch refused it).
  */
+import type { ChatMessage } from './ipc';
 import { ownKeyFailureOf, type OwnKeyReason } from './ownKeyFailure';
+
+/** Hanging up leaves a "called for 9 seconds" row, also when nobody said a
+ * word: with nothing else in the chat, she has still not said hello. */
+export const nothingSaid = (rows: ReadonlyArray<Pick<ChatMessage, 'event'>>): boolean =>
+  rows.every((m) => m.event?.kind === 'call');
 
 export type GreetingSource = 'cloud' | 'chatgpt' | 'ollama' | 'byok';
 

@@ -50,6 +50,7 @@ import { isWebTool, webToolsFor, splitTextAroundServerSearch, replyTextOf, merge
 import { getChatWebSession, resolveWebSearchSettings } from '../llm/webSearchSettings';
 import type { LlmCallParams, LlmMessage, LlmProvider, LlmResult, LlmToolDef } from '../llm/types';
 import { emptyAnswerClass, noteEmptyAnswer } from '../llm/emptyAnswer';
+import { nothingSaid } from '../../shared/greetingFailure';
 import type { UserConfig } from '../../shared/characterSchema';
 import { appendMemory, humanizeMemoryStamps, memoryEntries, withoutForgetNote } from '../../bot/brain/memory/memoryLog.js';
 import { isSilenceFiller } from '../../bot/brain/silenceFiller.js';
@@ -1987,7 +1988,7 @@ async function sendFirstMeetingTurnImpl(
     // T862: unless her greeting failed: a call dialled since then stamped it too.
     if (character.last_chatted && !(await greetingOwed(characterId))) return [];
     const transcript = await chatStore.readAll(characterId);
-    if (transcript.length > 0) return [];
+    if (!nothingSaid(transcript)) return [];
 
     const prep = await prepareChatTurn(characterId, {
       openWorldDetected: deps?.getLanState?.().kind === 'open',
@@ -2157,7 +2158,7 @@ async function sendVoiceGreetingTurnImpl(
     if (superseded() || (await notePersonaRefusal(err, 'voice', characterId))) return [];
     if (await characterGone(characterId)) return [];
     const failure = await greetingFailed(err, characterId, 'voice');
-    if ((await chatStore.readAll(characterId)).length === 0) await markGreetingOwed(characterId);
+    if (nothingSaid(await chatStore.readAll(characterId))) await markGreetingOwed(characterId);
     if ((await raiseUsageLimitPopup(err, 'voice', characterId)) || superseded()) return [];
     throw failure;
   } finally {

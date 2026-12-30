@@ -17,7 +17,7 @@ import { byokQuotaLine } from '@shared/byokQuota';
 import { MODEL_UNAVAILABLE_COPY } from '@shared/modelUnavailable';
 import { BACKSEAT_FAIL_COPY, isBackseatFailReason, type BackseatFailReason } from '@shared/backseatFailure';
 import { OWN_KEY_COPY, OWN_KEY_NAMED_AFTER, ownKeyFailureOf, ownKeyLine, type OwnKeyReason } from '@shared/ownKeyFailure';
-import { GREETING_ROW_PREFIX, greetingFailReason, greetingFixedOutside, greetingRowReason } from '@shared/greetingFailure';
+import { GREETING_ROW_PREFIX, greetingFailReason, greetingFixedOutside, greetingRowReason, nothingSaid } from '@shared/greetingFailure';
 import { joinSentences } from '@shared/uiLanguage';
 import { t, uiLanguage } from '../i18n';
 import { currentResetLine } from '../useResetLine';
@@ -698,13 +698,13 @@ export const useChatStore = create<ChatState>((set, get) => {
       // returns any greeting replies to append — the renderer never decides
       // policy, so calling on every empty open is fine (main no-ops otherwise).
       const firstMoment = useFirstMomentStore.getState();
-      if (history.length > 0) {
+      if (!nothingSaid(history)) {
         // The guided first moment (260926) rides the first-meeting greeting,
         // which needs an empty transcript. Anything already here means no
         // greeting, so no card: settle it as a silent fallback.
         firstMoment.greetingResult(characterId, false, 'history');
       }
-      if (history.length === 0) {
+      if (nothingSaid(history)) {
         await greet(characterId);
       }
     } catch {
