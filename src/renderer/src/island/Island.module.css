@@ -669,17 +669,10 @@
 }
 
 /* Small windows: the menu and her words stay off the faces in the corner.
- * The menu's eight lines are 16 px plus 8 rows high, in 100vh - 264px. */
-@media (max-height: 700px) {
-  .menu .row {
-    min-height: 40px;
-    padding: 2px 12px;
-  }
-}
-@media (max-height: 600px) {
-  .menu .row {
-    min-height: 34px;
-  }
+ * The menu's nine lines share what is left of 100vh - 264px; one more line, one more here. */
+.menu .row {
+  min-height: min(52px, calc((100vh - 282px) / 9));
+  padding: 0 12px;
 }
 @media (max-width: 1040px) {
   .say,
