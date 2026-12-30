@@ -311,6 +311,7 @@ class Living implements IslandScene {
     const dt = this.last ? now - this.last : 0, step = Math.min(dt, 250); // after a hiccup nobody jumps
     this.last = now;
     this.clock += step;
+    this.crowd.view = toViewer(this.e.yaw);
     this.crowd.tick(step / 1000);
     const e = this.e, spin = this.act?.mode === 'turn', walking = this.crowd.moving;
     if (this.turning) this.advanceTurn(step, dt);

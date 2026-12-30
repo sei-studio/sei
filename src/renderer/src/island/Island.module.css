@@ -672,7 +672,9 @@
 .places {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
+  max-height: calc(100vh - 330px);
   margin-top: 8px;
+  overflow: auto;
 }
 
 .places .row {

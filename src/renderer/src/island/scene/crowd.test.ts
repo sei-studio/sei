@@ -1,3 +1,4 @@
+import { toViewer } from './camera';
 import { describe, expect, it } from 'vitest';
 import { Crowd, frameOf, GAP, type WalkResult } from './crowd';
 import { BUILDING_IDS, SEATS, SPOTS } from './layout';
@@ -213,6 +214,21 @@ describe('people on the island', () => {
     run(c, 1);
     expect(c.moving).toBe(false);
     expect(Math.hypot(a.x - was[0], a.y - was[1])).toBeLessThan(0.3);
+  });
+
+  it('rests beside the person they follow as the player sees it, whichever way the island is turned', () => {
+    for (const yaw of [0, 90, 180, 270]) {
+      const c = new Crowd(map);
+      c.view = toViewer(yaw);
+      c.set([person('me', 'yourHouse'), { ...person('sui', 'house1'), follows: 'me' }]);
+      for (const to of [{ x: 6.6, y: 6.1 }, { x: 13.7, y: 7.9 }, { x: 8.2, y: 7.2 }]) {
+        void c.walk('me', to);
+        run(c, 25);
+        const me = c.all.get('me')!, sui = c.all.get('sui')!, [vx, vy] = c.view;
+        // Across the picture, not one behind the other.
+        expect(Math.abs((sui.x - me.x) * vy - (sui.y - me.y) * vx), `${yaw} ${JSON.stringify(to)}`).toBeGreaterThan(0.5);
+      }
+    }
   });
 
   it('follows across the whole island, a little behind, and rests beside', () => {

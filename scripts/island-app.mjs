@@ -111,7 +111,7 @@ function makeProfile(configHome, o) {
   for (const id of fs.readdirSync(path.join(profile, 'memory'))) {
     const rows = [
       { id: 'seed-1', role: 'user', text: 'hey, what are you up to?', ts: Date.now() - 7200_000 },
-      { id: 'seed-2', role: 'companion', text: 'Counting boats. Three so far, one of them might be a log.', ts: Date.now() - 7190_000 },
+      { id: 'seed-2', role: 'companion', text: o.said ?? 'Counting boats. Three so far, one of them might be a log.', ts: Date.now() - 7190_000 },
     ];
     fs.writeFileSync(path.join(profile, 'memory', id, 'chat.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
     if (o.memory?.[id]) fs.writeFileSync(path.join(profile, 'memory', id, 'MEMORY.md'), o.memory[id]);

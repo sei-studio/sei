@@ -290,35 +290,47 @@ async function town() {
   await page.keyboard.press('Escape');
   await hold(0.3);
   // Closer, with the wheel, as anybody can.
-  const near = (await buildingSpots(page)).campfire;
-  await move([near[0] + 60, near[1] + 40], 0.4);
+  const fireAt = (await buildingSpots(page)).campfire;
+  await move([fireAt[0] + 60, fireAt[1] + 40], 0.4);
   await page.mouse.wheel(0, -120);
   await hold(0.3);
+  const near = (await buildingSpots(page)).campfire;
   // The player goes too: the grass at the fire.
   const fire = await page.evaluate(() => { const s = document.querySelector('[data-island-paused]').islandScene; const m = s.crowd.map; const out = []; for (let x = 0; x < 20; x += 0.25) for (let y = 0; y < 20; y += 0.25) if (m.nearest(x, y, undefined, 0.2, () => true) && s.placeAt({ x, y }) === 'campfire') out.push([x, y]); return out; });
-  let spot = null;
+  const beside = [near[0] + 110, near[1] + 20];
+  const open = [];
   for (const f of fire) {
-    spot = await groundSpot(page, ...f).catch(() => null);
-    if (spot && (await page.evaluate(([x, y]) => { const c = document.elementFromPoint(x, y); return c?.tagName === 'CANVAS'; }, spot))) break;
-    spot = null;
+    const q = await groundSpot(page, ...f).catch(() => null);
+    if (q && (await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName === 'CANVAS', q))) open.push(q);
   }
+  // In front of the fire, not behind it.
+  const far = (q) => Math.hypot(q[0] - beside[0], q[1] - beside[1]);
+  const spot = open.sort((q, r) => far(q) - far(r))[0];
   if (!spot) throw new Error('no open ground at the fire');
   await move(spot, 0.6);
   await click();
-  await until(async () => (await seated(SUI)) && (await seated('player')), 6);
-  await hold(1);
+  await until(async () => (await seated(SUI)) && (await still()), 10);
+  await hold(1.2);
   await say('walk with me?', { say: 'Sure, lead the way.', call: go({ do: 'follow' }) }, SUI);
   await hold(0.6);
   await page.keyboard.press('Escape');
-  await move(await groundSpot(page, ...arg('to', '11.85,5.65').split(',').map(Number)), 0.7);
+  // The camera goes back to where it was.
+  await until(() => page.evaluate(() => !document.querySelector('[data-island-paused]').islandScene.glide), 4);
+  await hold(0.1);
+  const [tx, ty] = arg('to', '10.4,6.3').split(',').map(Number);
+  let to = null;
+  for (let r = 0; r <= 1.5 && !to; r += 0.25) for (const [dx, dy] of [[-r, 0], [0, r], [r, 0], [0, -r], [-r, r], [r, -r]]) to ??= await groundSpot(page, tx + dx, ty + dy).catch(() => null);
+  if (!to) throw new Error('no open ground at the end of the walk');
+  await move(to, 0.6);
   await click();
+  await hold(0.5);
   await until(still, 14);
   await hold(1);
 }
 
 try {
   const faces = FACES ? { [SUI]: path.join(FACES, 'face-sui.png'), [LYRA]: path.join(FACES, 'face-lyra.png') } : {};
-  const a = await launch({ args: SOFT_GL, size: [1280, 720], hour: 14, party: [SUI, LYRA], faces, ...CAST, config: { home_view: 'classic', ...(FILM === 'town' ? { preferred_name: 'Mika' } : {}), ...localModel(model) } });
+  const a = await launch({ args: SOFT_GL, size: [1280, 720], hour: 14, party: [SUI, LYRA], faces, ...CAST, ...(FILM === 'town' ? { said: 'I’m on the bridge, watching the water.' } : {}), config: { home_view: 'classic', ...(FILM === 'town' ? { preferred_name: 'Mika' } : {}), ...localModel(model) } });
   page = a.page;
   // The town looks at the wall clock every few minutes; the film has to know that timer, so it is opened after this.
   await page.evaluate(() => {

@@ -21,6 +21,8 @@ const HOP_S = 0.32;
 const LOOK_S = 0.9;
 /** how long somebody waits before they walk after the person they follow, and how much longer each next one does */
 const AFTER_S = 0.25, AFTER_EACH_S = 0.3;
+/** how far beside the person they follow somebody rests */
+const SIDE = 0.85;
 /** a person this close to a door or spot is at that place */
 const NEAR = 1.3, NEAR_FIRE = 1.9;
 /** seconds */
@@ -60,6 +62,8 @@ const isSpot = (t: string): t is SpotId => t in SPOTS;
 export class Crowd {
   readonly all = new Map<string, Walker>();
   private count = 0;
+  /** The way towards the player on the ground, one tile long; the scene keeps it. */
+  view: readonly [number, number] = [Math.SQRT1_2, Math.SQRT1_2];
 
   /** A walk ended, whoever asked for it. */
   onRest: ((id: string, r: 'arrived' | 'stuck') => void) | null = null;
@@ -93,9 +97,19 @@ export class Crowd {
     const to = w.person.follows ? this.all.get(w.person.follows) : undefined;
     w.wait = 0;
     if (!to || to === w) return;
-    const goal = to.goal.building === 'campfire' ? 'campfire' : { x: to.goal.x, y: to.goal.y };
+    const goal = to.goal.building === 'campfire' ? 'campfire' : this.beside(to.goal, w);
     if (!now) { void this.walk(w.person.id, goal); return; }
     this.finish(w, 'replaced'); this.all.delete(w.person.id); this.appear(w.person, w.n, goal);
+  }
+
+  /** Next to somebody as the player sees it, so that neither hides the other; the side that is nearer. */
+  private beside(s: Spot, w: Walker): Spot {
+    const [vx, vy] = this.view, z = this.zNear(s);
+    const others = [...this.all.values()].filter((o) => o !== w);
+    const free = (q: Spot): boolean => others.every((o) => Math.hypot(o.goal.x - q.x, o.goal.y - q.y) >= GAP);
+    const sides = [1, -1].map((d) => ({ x: s.x - vy * SIDE * d, y: s.y + vx * SIDE * d })).sort((a, b) => Math.hypot(a.x - w.x, a.y - w.y) - Math.hypot(b.x - w.x, b.y - w.y));
+    for (const q of sides) { const r = this.map.nearest(q.x, q.y, z, 0.25, free); if (r && this.map.clear(s, r)) return r; }
+    return { x: s.x, y: s.y };
   }
 
   /** Stops in the middle of a walk. */
