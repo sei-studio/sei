@@ -429,8 +429,10 @@ class Living implements IslandScene {
     this.clock += step;
     this.crowd.view = toViewer(this.e.yaw);
     this.crowd.tick(step / 1000);
-    const e = this.e, spin = this.act?.mode === 'turn', idle = this.idle, walking = this.crowd.moving || !!idle, turned = idle?.pose?.turning;
+    const e = this.e, spin = this.act?.mode === 'turn', idle = this.idle, turned = idle?.pose?.turning;
     if (idle) { idle.step(step / 1000); if (turned && !idle.pose!.turning) this.fadeFrom = this.clock; }
+    // A camera at rest asks for no pictures of its own.
+    const led = !!idle && !idle.pose!.rest, walking = this.crowd.moving || led;
     if (this.turning) this.advanceTurn(step, dt);
     const live = !!this.turning || spin || !!idle?.pose?.turning;
     if (live) this.judgeSpeed(dt);
@@ -438,9 +440,9 @@ class Living implements IslandScene {
     if (fine !== e.fine) { e.fine = fine; e.dirty = true; }
     this.advanceView();
     if (live) e.ghost = 0;
-    const smooth = !idle && (live || !!this.glide || !!this.dusk || (e.ghost > 0 && e.ghost < 1) || (!e.ghostReady && !!e.fadeSet()) || this.fingers.size > 0 || e.dirty);
+    const smooth = !led && (live || !!this.glide || !!this.dusk || (e.ghost > 0 && e.ghost < 1) || (!e.ghostReady && !!e.fadeSet()) || this.fingers.size > 0 || e.dirty);
     // The idle camera goes slowly: a picture when its next pixel is due, and between those only what else there is to see.
-    const pace = !idle || (!live && (this.crowd.moving || idle.due || !!this.dusk || (e.ghost > 0 && e.ghost < 1))) ? WALK_MS : live ? SWING_MS : this.crowd.playing ? PLAY_MS : IDLE_MS;
+    const pace = !led || (!live && (this.crowd.moving || idle!.due || !!this.dusk || (e.ghost > 0 && e.ghost < 1))) ? WALK_MS : live ? SWING_MS : this.crowd.playing ? PLAY_MS : IDLE_MS;
     if (smooth || !walking || now - this.lastDraw > pace) {
       if (!live && !e.dirty && e.prepareGhost()) e.ghost = this.reduced ? 1 : clamp((this.clock - this.fadeFrom) / FADE, 0, 1);
       if (idle) { e.ghost *= idle.pose!.clear; idle.drew(); }

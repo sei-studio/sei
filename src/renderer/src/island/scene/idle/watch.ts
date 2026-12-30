@@ -3,8 +3,12 @@
  * back and does nothing else. No scene and no React here.
  */
 
+import type { Quiet } from './timeline';
+
 /** ms without a key, the mouse or a finger until the camera moves by itself */
 export const IDLE_AFTER = 5 * 60_000;
+/** ms the player may be in another app, without a touch here, until the camera rests */
+export const REST_AFTER = 20 * 60_000;
 /** A click so soon after the mouse moved was meant to wake the town up, too. */
 const SAME_TOUCH = 400;
 /** The wheel rolls on by itself; it has stopped when nothing came for this long. */
@@ -24,7 +28,7 @@ export interface WatchOptions {
   busy?(): boolean;
   after?: number;
 }
-type Win = Pick<Window, 'addEventListener' | 'removeEventListener'>;
+type Win = Pick<Window, 'addEventListener' | 'removeEventListener'> & { document?: Pick<Document, 'hasFocus'> };
 
 export class IdleWatch {
   /** The camera moves by itself now. */
@@ -37,10 +41,15 @@ export class IdleWatch {
   private pressed = false;
   private woke = -Infinity;
   private rolling = -Infinity;
+  /** Since when the player works in another app; null: they are here. */
+  private away: number | null;
   private readonly after: number;
 
   constructor(private readonly win: Win, private readonly o: WatchOptions) {
     this.after = o.after ?? IDLE_AFTER;
+    this.away = win.document?.hasFocus() === false ? this.last : null;
+    win.addEventListener('blur', this.left);
+    win.addEventListener('focus', this.came);
     // First in line, so that nothing else hears of a touch that only wakes up.
     for (const e of EVENTS) win.addEventListener(e, this.on, { capture: true, passive: false });
   }
@@ -54,11 +63,21 @@ export class IdleWatch {
     this.arm();
   }
 
+  /** For the camera, while it runs: the player sees it beside their work, or has not looked for long. */
+  quiet(): Quiet {
+    return this.away === null ? 0 : performance.now() - Math.max(this.away, this.last) < REST_AFTER ? 1 : 2;
+  }
+
   dispose(): void {
     clearTimeout(this.timer);
+    this.win.removeEventListener('blur', this.left);
+    this.win.removeEventListener('focus', this.came);
     for (const e of EVENTS) this.win.removeEventListener(e, this.on, { capture: true });
     this.active = false;
   }
+
+  private readonly left = (): void => { this.away ??= performance.now(); };
+  private readonly came = (): void => { this.away = null; };
 
   private arm(): void {
     clearTimeout(this.timer);

@@ -78,6 +78,31 @@ describe('when it starts', () => {
     min(0.2);
     expect(start).toHaveBeenCalledTimes(2);
   });
+  it('the camera hears that the player works in another app, and after twenty minutes of that it may rest', () => {
+    min(5.1);
+    expect(w.quiet()).toBe(0);
+    win.send('blur'); expect(w.quiet()).toBe(1);
+    min(19.9); expect(w.quiet()).toBe(1);
+    min(0.2); expect(w.quiet()).toBe(2);
+    win.send('focus'); expect(w.quiet()).toBe(0);
+    win.send('blur'); expect(w.quiet()).toBe(1);
+    expect(stop).not.toHaveBeenCalled(); // neither is a touch
+  });
+  it('a touch from the side starts those twenty minutes again', () => {
+    win.send('blur'); min(30);
+    expect(w.quiet()).toBe(2);
+    win.move(1); win.move(2);
+    expect(stop).toHaveBeenCalledTimes(1);
+    min(5.1);
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(w.quiet()).toBe(1);
+    min(15); expect(w.quiet()).toBe(2);
+  });
+  it('knows a window that never had the focus', () => {
+    const far = new IdleWatch(Object.assign(new Win(), { document: { hasFocus: () => false } }) as unknown as Window, { start, stop });
+    expect(far.quiet()).toBe(1);
+    far.dispose();
+  });
   it('nothing is left behind', () => {
     w.dispose(); min(10);
     expect(start).not.toHaveBeenCalled();

@@ -5,12 +5,14 @@ import type { Engine } from '../engine';
 import { project } from '../camera';
 import { STROLL_SPEED } from '../acts/player';
 import type { Vec3 } from '../math';
-import { panOf, Round, SOFT_S, uvOf, type Pose, type Somebody, type World } from './timeline';
+import { panOf, Round, SOFT_S, uvOf, type Pose, type Quiet, type Somebody, type World } from './timeline';
 
 export interface IdleOptions {
   /** Seconds one move takes. Less makes the moves shorter, not faster. For filming. */
   seconds?: number;
   seed?: number;
+  /** Asked for each picture. */
+  quiet?(): Quiet;
 }
 export interface Stage {
   canvas: HTMLCanvasElement;
@@ -49,6 +51,7 @@ export class IdleShow {
       get people() { return [...s.crowd.all.values()].map(somebody); },
       get frame() { return { w: e.cw, h: e.ch, fit: e.fit, most: e.most, reach: (yaw: number) => e.reach(yaw, true) }; },
       get grown() { return s.grown(); },
+      get quiet() { return o.quiet?.() ?? 0; },
       seen: (p, thick = 0.9) => {
         const q = project(p, e.cam, e.origin), x = Math.round(q[0]), y = Math.round(q[1]), h = e.look(x, y, 0)(x, y);
         return !!h && h.depth > q[2] - thick;

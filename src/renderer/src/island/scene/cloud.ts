@@ -7,7 +7,7 @@ export interface Cloud {
   lo: Vec3;
   /** x, y, z in cubes from there, and one that is not used. */
   P: Uint16Array;
-  /** Normal, times 127; the fourth is the marks of shaders.ts: 1 no fine dark line, 2 no line at all, 8 flame. */
+  /** Normal, times 127; the fourth is the marks of shaders.ts: 1 no fine dark line, 2 no line at all, 8 flame, and those of portal.ts. */
   N: Int8Array;
   /** Colour (math.ts lab, packed), and how bright the painting has it: 0 in the shade, 255 in the light. */
   C: Uint8Array;

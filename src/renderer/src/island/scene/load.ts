@@ -6,6 +6,7 @@ import { BufferAttribute, BufferGeometry, DataTexture, NearestFilter, RGBAFormat
 import { assetUrl } from './assets';
 import { cloudOf, i8, readBin, type Cloud } from './cloud';
 import { lab, R, type Vec3 } from './math';
+import { mark, PORTAL_MODEL } from './portal';
 
 export interface Model { geo: BufferGeometry; lo: Vec3; cloud: Cloud }
 export interface Land { px: Uint8Array; w: number; h: number; geo: BufferGeometry; hang: BufferGeometry | null; fade: number[][] }
@@ -18,6 +19,8 @@ export interface Data {
   falls: { side: FallPicture; mist: FallPicture };
   palette: Uint8Array;
   sky: DataTexture;
+  /** What moves on the Portal: the colours its cubes go through, and the small parts over it. */
+  portal: { colours: FallPicture; parts: { tex: DataTexture; d: Pixels } };
 }
 
 export { modelPlaces, readBin } from './cloud';
@@ -49,8 +52,9 @@ export function points({ P, N, C, V }: Pick<Cloud, 'P' | 'N' | 'C' | 'V'>): Buff
 }
 
 /** One building or part to points. */
-export function model(file: Uint8Array): Model {
+export function model(file: Uint8Array, marks?: Uint8Array): Model {
   const cloud = cloudOf(file);
+  if (marks) mark(cloud, marks);
   return { geo: points(cloud), lo: cloud.lo, cloud };
 }
 
@@ -85,14 +89,15 @@ function drawn(d: Pixels): { tex: DataTexture; d: Pixels } {
 }
 
 /** A picture without any colour management, so every pixel arrives as painted. */
-async function picture(name: string, signal?: AbortSignal): Promise<{ tex: DataTexture; d: Pixels }> {
+async function pixels(name: string, signal?: AbortSignal): Promise<Pixels> {
   const b = await createImageBitmap(await (await get(name, signal)).blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
   const x = new OffscreenCanvas(b.width, b.height).getContext('2d', { willReadFrequently: true });
   if (!x) throw new Error('island: no 2d canvas');
   x.drawImage(b, 0, 0);
   b.close();
-  return drawn(x.getImageData(0, 0, x.canvas.width, x.canvas.height));
+  return x.getImageData(0, 0, x.canvas.width, x.canvas.height);
 }
+const picture = async (name: string, signal?: AbortSignal): Promise<{ tex: DataTexture; d: Pixels }> => drawn(await pixels(name, signal));
 
 export const loadSky = async (time: 'day' | 'night', signal?: AbortSignal): Promise<DataTexture> => (await picture(time === 'day' ? 'sky.png' : 'sky-night.png', signal)).tex;
 
@@ -112,11 +117,16 @@ export async function loadFigure(name: string, signal?: AbortSignal, extra?: Ext
 interface Materials { tone: { water: Vec3[] }; falls: Record<'side' | 'mist', { w: number; h: number; rgb: number }> }
 
 export async function load(modelNames: string[], signal?: AbortSignal): Promise<Data> {
-  const [land, mat, palette, sky, files] = await Promise.all([
+  const [land, mat, palette, sky, files, marks, colours, parts] = await Promise.all([
     bytes('land.built.bin', signal).then(landFile), bytes('land.bin', signal), bytes('palette.bin', signal), loadSky('day', signal),
     Promise.all(modelNames.map((n) => bytes(`models/${n}.bin`, signal))),
+    bytes('portal/marks.bin', signal), pixels('portal/colours.png', signal), picture('portal/parts.png', signal),
   ]);
   const [h, d] = readBin<Materials>(mat);
   const fall = (k: 'side' | 'mist'): FallPicture => { const s = h.falls[k]; return { w: s.w, h: s.h, px: d.slice(s.rgb, s.rgb + s.w * s.h * 3) }; };
-  return { land, palette, sky, water: h.tone.water, falls: { side: fall('side'), mist: fall('mist') }, models: new Map(modelNames.map((n, i) => [n, model(files[i])])) };
+  const table = new Uint8Array(colours.width * colours.height * 3).map((_, i) => colours.data[Math.floor(i / 3) * 4 + (i % 3)]);
+  return {
+    land, palette, sky, portal: { colours: { w: colours.width, h: colours.height, px: table }, parts }, water: h.tone.water, falls: { side: fall('side'), mist: fall('mist') }, 
+    models: new Map(modelNames.map((n, i) => [n, model(files[i], n === PORTAL_MODEL ? marks : undefined)])),
+  };
 }

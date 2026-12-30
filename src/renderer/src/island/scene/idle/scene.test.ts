@@ -122,6 +122,21 @@ describe('the idle camera on the scene', () => {
     expect(turning).toBeGreaterThan(8);
     expect(turning).toBeLessThanOrEqual(17);
   });
+  it('at rest it asks for no more pictures than a town nobody looks at, and goes on at once', async () => {
+    const { scene } = await town();
+    run(2000);
+    let n = seen.drawn; run(10_000);
+    const alone = seen.drawn - n;
+    let quiet: 0 | 1 | 2 = 0;
+    scene.setIdle({ seed: 1, quiet: () => quiet });
+    run(15_000); quiet = 2; run(40_000);
+    n = seen.drawn; const all = seen.still, views = seen.views.length; run(10_000);
+    expect(seen.drawn - n).toBeLessThanOrEqual(alone + 1);
+    expect(seen.still).toBe(all);
+    expect(new Set(seen.views.slice(views)).size).toBe(1);
+    quiet = 0; run(3000);
+    expect(new Set(seen.views.slice(-20)).size).toBeGreaterThan(1);
+  });
   it('things in front of houses fade before the turn, never at once', async () => {
     const { scene } = await town();
     scene.setIdle({ seed: 1 });
