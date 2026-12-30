@@ -2,6 +2,9 @@
  * T862: which button stands under a failed first greeting, and what it does.
  * The failures themselves run in src/main/chat/firstGreetingFailure.test.ts.
  */
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { ChatMessage } from '@shared/ipc';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const fakeSei = vi.hoisted(() => ({}) as Record<string, unknown>);
@@ -15,7 +18,8 @@ import { useCreditsStore } from '../lib/stores/useCreditsStore';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { BackToSeiOffer } from './BackToSeiOffer';
 import { Button } from './Button';
-import { GreetingFailure } from './GreetingFailure';
+import { GreetingFailure, GreetingStatus } from './GreetingFailure';
+import { SignInModal } from './SignInModal';
 
 const retryGreeting = vi.fn(async () => {});
 const navigate = vi.fn();
@@ -35,7 +39,7 @@ beforeEach(() => {
 });
 
 describe('GreetingFailure', () => {
-  it.each(['ollama', 'ollama_model', 'timeout', 'web_page', 'rate_limited', 'server_error', 'provider_offline', 'offline', 'other'] as const)(
+  it.each(['ollama', 'ollama_model', 'timeout', 'web_page', 'rate_limited', 'server_error', 'empty', 'provider_offline', 'offline', 'other'] as const)(
     '%s: Try again, signed in or not',
     (reason) => {
       for (const signedIn of [true, false]) {
@@ -49,7 +53,7 @@ describe('GreetingFailure', () => {
     },
   );
 
-  it.each(['no_key', 'no_credit', 'refused', 'model', 'not_found', 'bad_request', 'region', 'empty'] as const)(
+  it.each(['no_key', 'no_credit', 'refused', 'model', 'not_found', 'bad_request', 'region'] as const)(
     '%s: back to Sei when signed in, Playtime when not',
     (reason) => {
       seed(true);
@@ -84,10 +88,49 @@ describe('GreetingFailure', () => {
     expect(navigate).toHaveBeenLastCalledWith({ kind: 'credits' });
   });
 
+  it('an expired Sei sign-in asks to sign in, then tries again', async () => {
+    seed(true, 'cloud-proxy');
+    const r = render('sign_in');
+    expect(r.findAll(Button)).toHaveLength(1);
+    expect(r.find(Button)!.children).toBe('Sign in');
+    expect(r.find(SignInModal)).toBeNull();
+    r.find(Button)!.onClick!(undefined as never);
+    await r.settle();
+    expect(retryGreeting).not.toHaveBeenCalled();
+    r.find(SignInModal)!.onClose();
+    expect(retryGreeting).toHaveBeenCalledExactlyOnceWith('c1');
+  });
+
   it('waits while she is trying, and has no button once the player wrote', () => {
     seed(true);
     expect(render('ollama', { busy: true }).find(Button)).toMatchObject({ disabled: true });
     expect(render('ollama', { offer: false }).find(Button)).toBeNull();
+  });
+});
+
+describe('GreetingStatus: what a screen reader hears', () => {
+  const row = { id: 'local-err-greeting-ollama-1', role: 'companion', text: 'why', ts: 1 } as ChatMessage;
+  const html = (messages: ChatMessage[], busy: boolean): string => renderToStaticMarkup(<GreetingStatus messages={messages} busy={busy} />);
+  const text = (h: string): string => h.replace(/<[^>]+>/g, '');
+
+  it('the region is there before the line is, and only its text changes', () => {
+    const [before, shown, retrying] = [html([], false), html([row], false), html([row], true)];
+    expect(before).toContain('role="status"');
+    expect([before, shown, retrying].map(text)).toEqual(['', 'why', '']);
+    expect(shown.replace('why', '')).toBe(before);
+  });
+
+  it('the visible line is not a second region', () => {
+    seed(true);
+    expect(renderToStaticMarkup(<GreetingFailure characterId="c1" reason="ollama" text="why" offer busy={false} />)).not.toContain('role="status"');
+  });
+});
+
+describe('tagGreetingFailure', () => {
+  it('takes an error whose message is read-only', () => {
+    const e = tagGreetingFailure(new DOMException('gone', 'NetworkError'), 'byok', 'network');
+    expect(e.message).toBe('GREETING_FAILED[byok:network]: gone');
+    expect(greetingFailReason(e)).toBe('provider_offline');
   });
 });
 

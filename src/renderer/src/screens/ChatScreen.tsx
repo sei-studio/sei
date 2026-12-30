@@ -44,7 +44,7 @@ import { useMcDashboardStore } from '../lib/stores/useMcDashboardStore';
 import { getGameSurface } from '../lib/gameSurfaces';
 import { botGameName } from '../lib/gameLaunch';
 import { GameSurface } from '../components/GameSurface';
-import { GreetingFailure } from '../components/GreetingFailure';
+import { GreetingFailure, GreetingStatus } from '../components/GreetingFailure';
 import { BackToSeiOffer } from '../components/BackToSeiOffer';
 import { ChatTopBar } from '../components/ChatTopBar';
 import { sei } from '../lib/ipcClient';
@@ -936,6 +936,8 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
               <span>{t('Drop files to attach')}</span>
             </div>
           ) : null}
+
+        <GreetingStatus messages={visibleMessages} busy={awaiting} />
 
         {/* ── Message list ── */}
         <div

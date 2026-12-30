@@ -11,11 +11,14 @@ import { OWN_KEY_COPY, ownKeyFailureOf, ownKeyLine } from '@shared/ownKeyFailure
 import { ERROR_COPY, errorCopyText } from './errors';
 import { t } from './i18n';
 
+/** Seen once, so nothing "keeps" happening yet: the plain line. */
+const PASSING = new Set<GreetingFailReason>(['rate_limited', 'server_error', 'empty']);
+
 const PLAIN: Partial<Record<GreetingFailReason, string>> = {
   no_key: ERROR_COPY.LOCAL_NO_API_KEY,
   model: MODEL_UNAVAILABLE_COPY,
   timeout: BACKSEAT_FAIL_COPY.slow,
-  empty: BACKSEAT_FAIL_COPY.empty,
+  sign_in: 'Sign in to Sei first.',
   ollama: "Couldn't reach Ollama on your computer. Make sure Ollama is running.",
   ollama_model: BACKSEAT_FAIL_COPY.ollama_model_missing,
   offline: BACKSEAT_FAIL_COPY.offline,
@@ -36,6 +39,6 @@ export function greetingLine(err: unknown, reason: GreetingFailReason, allowance
     const code = /CHATGPT_[A-Z_]+/.exec(msg)?.[0] as keyof typeof ERROR_COPY | undefined;
     if (code && ERROR_COPY[code]) return t(ERROR_COPY[code]);
   }
-  if (reason in OWN_KEY_COPY) return ownKeyLine(t, reason as keyof typeof OWN_KEY_COPY, kind);
+  if (!PASSING.has(reason) && reason in OWN_KEY_COPY) return ownKeyLine(t, reason as keyof typeof OWN_KEY_COPY, kind);
   return t('Something went wrong. Try again.');
 }

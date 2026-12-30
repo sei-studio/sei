@@ -31,7 +31,7 @@ import {
   type ChatAttachmentUpload,
 } from '../../shared/chatAttachments';
 import { classifyUsageLimit, notePersonaRefusal, raiseUsageLimitPopup } from './usageLimit';
-import { EmptyGreetingError, greetingFailed } from './greetingFailure';
+import { EmptyGreetingError, greetingFailed, greetingOwed, setGreetingOwed } from './greetingFailure';
 import { personaCloudAllowed } from '../cloud/personaModeration';
 import { lastAllowancePeriodDays } from '../cloud/allowanceWindow';
 import { resetsDaily } from '../../shared/freePlayReset';
@@ -1952,6 +1952,7 @@ const firstMeetingInflight = new Map<string, Promise<ChatMessage[]>>();
  *   - the persisted transcript is EMPTY, and
  *   - the character has never been chatted with (!last_chatted), which guards the
  *     transcript-cleared case, where "you were just summoned" would be a lie.
+ *     A greeting that failed is still owed whatever the stamp says (T862).
  * Single-flight per character. We do NOT stamp last_chatted (the player has not
  * spoken yet); the greeting's own persisted reply makes the transcript non-empty,
  * so the next open sees a non-empty transcript and the turn won't refire. Because
@@ -1980,7 +1981,9 @@ async function sendFirstMeetingTurnImpl(
     // All companion kinds get the first-meeting greeting (unique / custom /
     // world) — the kind gate that once restricted this to system-cast uniques
     // was dropped so user-authored and World-invited companions greet too.
-    if (character.last_chatted) return [];
+    // T862: unless her greeting failed: a call dialled since then stamped it too.
+    const owed = await greetingOwed(characterId);
+    if (character.last_chatted && !owed) return [];
     const transcript = await chatStore.readAll(characterId);
     if (transcript.length > 0) return [];
 
@@ -2027,15 +2030,18 @@ async function sendFirstMeetingTurnImpl(
       if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return [];
       const replyText = textOf(res.content);
       if (!replyText) throw new EmptyGreetingError(res);
-      return await persistReplies(characterId, replyText, prep.punctuation, {
+      const greeting = await persistReplies(characterId, replyText, prep.punctuation, {
         truncated: res.stopReason === 'max_tokens',
         local: llm.backend === 'local',
       });
+      if (owed) await setGreetingOwed(characterId, false);
+      return greeting;
     } catch (err) {
       // Superseded by a real user message — the greeting is best-effort, so a
       // deliberate abort is not a failure; drop it silently. Real errors still
-      // propagate to the caller.
-      if (isAbortError(err) || ctrl.signal.aborted || inflight.get(characterId) !== ctrl) {
+      // propagate to the caller. Only our own signal counts: a provider's
+      // "operation was aborted due to timeout" is a failure (T862).
+      if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) {
         return [];
       }
       throw err;
@@ -2048,6 +2054,7 @@ async function sendFirstMeetingTurnImpl(
       if (!scopedTurnCurrent()) return [];
       // Her persona was refused: its popup says so.
       if (await notePersonaRefusal(err, 'chat', characterId)) return [];
+      await setGreetingOwed(characterId, true);
       // T862: tell the renderer why, so the chat can say it.
       throw await greetingFailed(err, characterId);
     })

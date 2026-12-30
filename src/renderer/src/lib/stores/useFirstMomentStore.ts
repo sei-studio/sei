@@ -182,6 +182,9 @@ export const useFirstMomentStore = create<FirstMomentState>((set, get) => ({
       minecraft_offered: s.plan.minecraft,
       backseat_offered: s.plan.backseat,
       companion: s.characterId === DEFAULT_CHARACTER_UUIDS.sui ? 'sui' : 'generated',
+      // T862: first_moment_fallback went out first and a retry worked, so this
+      // moment is in both counts.
+      ...(fallbackSent ? { after_fallback: true } : {}),
     });
   },
 

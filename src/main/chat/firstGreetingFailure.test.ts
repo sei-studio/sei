@@ -96,6 +96,11 @@ let main: typeof import('./chatService');
 let auth: StoreOf<{ state: unknown }>;
 let isAppRow: (m: ChatMessage) => boolean;
 
+/** Who is on a live call, and what its status line was told. */
+let onCall: string | null = null;
+const onCallWith = (id: string | null): void => void (onCall = id);
+const onCallNotice = vi.fn();
+
 const viaIpc = async <T,>(channel: string, run: () => Promise<T>): Promise<T> => {
   try {
     return structuredClone(await run());
@@ -154,6 +159,15 @@ beforeAll(async () => {
   auth = ((await import(/* @vite-ignore */ `${at}useAuthStore.ts`)) as { useAuthStore: StoreOf<{ state: unknown }> }).useAuthStore;
   const { useUiStore } = (await import(/* @vite-ignore */ `${at}useUiStore.ts`)) as { useUiStore: StoreOf<{ realisticTyping: boolean }> };
   useUiStore.setState({ realisticTyping: false });
+  const { registerVoiceHooks } = (await import(/* @vite-ignore */ `${at}../voice/voiceBridge.ts`)) as { registerVoiceHooks: (hooks: object) => void };
+  registerVoiceHooks({
+    isCallActive: (id: string) => id === onCall,
+    onCompanionText: () => {},
+    onTurnFailed: () => false,
+    onPlayerText: () => {},
+    voicePeersFor: () => [],
+    onCallNotice,
+  });
 }, 60_000);
 
 afterAll(async () => {
@@ -170,6 +184,8 @@ beforeEach(async () => {
   h.surfaceError.mockReset();
   h.hardStop.mockReset();
   opened.mockClear();
+  onCallNotice.mockClear();
+  onCall = null;
   hits = 0;
   store.getState().resetForScope();
   auth.setState({ state: { kind: 'signed_in' } as never });
@@ -226,16 +242,21 @@ const CASES: Case[] = [
   { name: 'own key: no credit', setup: () => { use('openai', base); answer = { status: 429, body: { error: { message: 'You exceeded your current quota', code: 'insufficient_quota' } } }; }, line: /^Your OpenAI key is out of quota or credits\./, cls: 'byok_quota' },
   { name: 'own key: model not found', setup: () => { use('openai', base); answer = { status: 404, body: { error: { message: 'The model does not exist', code: 'model_not_found' } } }; }, line: /^The model picked in Playtime isn't available\./, cls: 'model_not_found' },
   { name: 'own key: bad request', setup: () => { use('openai', base); answer = { status: 400, body: { error: { message: 'unsupported parameter' } } }; }, line: /^OpenAI keeps refusing these messages\./, cls: 'bad_request' },
-  { name: 'own key: rate limited', setup: () => { use('openai', base); answer = { status: 429, body: { error: { message: 'Rate limit reached' } } }; }, line: /^OpenAI keeps limiting your key\./, cls: 'rate_limited' },
-  { name: 'own key: provider down', setup: () => { use('openai', base); answer = { status: 500, body: { error: { message: 'oops' } } }; }, line: /^OpenAI keeps having problems\./, cls: 'server_error' },
+  { name: 'own key: rate limited', setup: () => { use('openai', base); answer = { status: 429, body: { error: { message: 'Rate limit reached' } } }; }, line: /^Something went wrong\. Try again\.$/, cls: 'rate_limited' },
+  { name: 'own key: provider down', setup: () => { use('openai', base); answer = { status: 500, body: { error: { message: 'oops' } } }; }, line: /^Something went wrong\. Try again\.$/, cls: 'server_error' },
   { name: 'own key: a login page in between', setup: () => { use('openai', base); answer = { status: 403, body: '<!doctype html><html>Sign in to the network</html>', type: 'text/html' }; }, line: /^A web page answered instead of OpenAI\./, cls: 'auth' },
   { name: 'own key: provider not reached', setup: () => use('openai', closed), line: /reach the provider\. Check your connection/, cls: 'connection_refused' },
-  { name: 'own key: empty answer', setup: () => { use('openai', base); answer = { status: 200, body: { choices: [{ message: { role: 'assistant', content: '' }, finish_reason: 'length' }] } }; }, line: /^Your model keeps sending back empty answers\./, cls: 'empty_at_limit' },
+  { name: 'own key: empty answer', setup: () => { use('openai', base); answer = { status: 200, body: { choices: [{ message: { role: 'assistant', content: '' }, finish_reason: 'length' }] } }; }, line: /^Something went wrong\. Try again\.$/, cls: 'empty_at_limit' },
   { name: 'Ollama: not running', setup: () => use('ollama', closed), line: /^Couldn't reach Ollama/, cls: 'connection_refused' },
   { name: 'Ollama: model not downloaded', setup: () => { use('ollama', base); answer = { status: 404, body: { error: 'model "some-model" not found, try pulling it first' } }; }, line: /^Ollama doesn't have the model picked/, cls: 'model_not_found' },
   { name: 'Sei cloud: playtime used up', setup: () => { useCloud(); answer = { status: 402, body: { error: 'depleted' } }; }, line: /^You've used your allowance for now\./, cls: 'payment_required' },
   { name: 'Sei cloud: server error', setup: () => { useCloud(); answer = { status: 500, body: { error: 'x' } }; }, line: /^Something went wrong\. Try again\.$/, cls: 'server_error' },
   { name: 'Sei cloud: rate limited', setup: () => { useCloud(); answer = { status: 429, body: { error: 'x' } }; }, line: /^Something went wrong\. Try again\.$/, cls: 'rate_limited' },
+  // A gateway timeout is an answer: nothing is wrong with the player's connection.
+  { name: 'Sei cloud: gateway timeout', setup: () => { useCloud(); answer = { status: 504, body: { error: 'x' } }; }, line: /^Something went wrong\. Try again\.$/, cls: 'timeout' },
+  { name: 'Sei cloud: sign-in expired', setup: () => { useCloud(); answer = { status: 401, body: { error: 'invalid_jwt' } }; }, line: /^Sign in to Sei first\.$/, cls: 'auth' },
+  // "aborted" is the provider's word here; nobody cancelled anything.
+  { name: 'Ollama: gave up by itself', setup: () => { use('ollama', base); answer = { status: 500, body: { error: 'The operation was aborted due to timeout' } }; }, line: /^(Something went wrong\. Try again\.|Your model is taking too long)/, cls: 'timeout' },
   { name: 'Sei cloud: offline', setup: () => { useCloud(); answer = DROPPED; }, line: /^Can't reach Sei right now\. Check your connection/, cls: 'network|connection_refused' },
   { name: 'ChatGPT: usage limit', setup: () => { use('chatgpt'); h.chatgptError = chatgptErr('CHATGPT_USAGE_LIMIT'); }, line: /^You've reached your ChatGPT plan's usage limit\./, cls: 'rate_limited|unknown' },
   { name: 'ChatGPT: signed out', setup: () => { use('chatgpt'); h.chatgptError = chatgptErr('CHATGPT_SIGNED_OUT'); }, line: /^Your ChatGPT sign-in ended\./, cls: 'unknown' },
@@ -323,6 +344,16 @@ describe('after the fix she greets', { timeout: 30_000 }, () => {
     await store.getState().retryGreeting(id, { onReturn: true });
     expect(opened).not.toHaveBeenCalled();
 
+    // Sei answered with an error: not the player's connection, so no try on return either.
+    useCloud();
+    answer = { status: 504, body: {} };
+    const third = meet();
+    await open(third);
+    opened.mockClear();
+    later(30_000);
+    await store.getState().retryGreeting(third, { onReturn: true });
+    expect(opened).not.toHaveBeenCalled();
+
     use('openai', base);
     answer = { status: 401, body: { error: { code: 'invalid_api_key' } } };
     const other = meet();
@@ -344,6 +375,74 @@ describe('after the fix she greets', { timeout: 30_000 }, () => {
     await Promise.all([store.getState().retryGreeting(id), open(id), store.getState().retryGreeting(id)]);
     expect(hits).toBe(1);
     expect(rows(id)).toHaveLength(1);
+  });
+});
+
+describe('called her before trying again', { timeout: 30_000 }, () => {
+  afterEach(() => vi.restoreAllMocks());
+  /** Dialling stamps it (ipc.ts), whether or not she ever spoke. */
+  const dialled = (id: string): void => void h.chars.set(id, { ...h.chars.get(id)!, last_chatted: new Date().toISOString() });
+
+  for (const restart of [false, true]) {
+    it(`she still greets${restart ? ', after an app restart too' : ''}`, async () => {
+      use('ollama', closed);
+      const id = meet();
+      await open(id);
+      dialled(id);
+      if (restart) store.getState().resetForScope();
+      use('ollama', base);
+      answer = HELLO.ollama;
+      await (restart ? open(id) : store.getState().retryGreeting(id));
+      expect(greeted(id)).toHaveLength(1);
+      expect(rows(id)).toHaveLength(1);
+    });
+  }
+
+  it('Try again while the call is about to greet: the call goes on and the line waits', async () => {
+    use('ollama', closed);
+    const id = meet();
+    await open(id);
+    dialled(id);
+    onCallWith(id);
+    use('ollama', base);
+    answer = { ...HELLO.ollama, delayMs: 80 };
+    const call = main.sendVoiceGreetingTurn(id);
+    await vi.waitFor(() => expect(hits).toBe(1));
+    await store.getState().retryGreeting(id);
+    expect(hits).toBe(1);
+    expect(rows(id).map(isAppRow)).toEqual([true]);
+    expect((await call).map((m) => m.voice)).toEqual([true]);
+    // She has spoken: nothing more to ask for once the call is over.
+    onCallWith(null);
+    await store.getState().retryGreeting(id);
+    expect(hits).toBe(1);
+    expect(rows(id)).toEqual([]);
+  });
+
+  it('never without a failed greeting: a cleared chat stays as it is', async () => {
+    use('ollama', base);
+    answer = HELLO.ollama;
+    const id = meet();
+    dialled(id);
+    await open(id);
+    expect(rows(id)).toEqual([]);
+    expect(hits).toBe(0);
+  });
+
+  it('not after she greeted and the chat was cleared', async () => {
+    use('ollama', closed);
+    const id = meet();
+    await open(id);
+    use('ollama', base);
+    answer = HELLO.ollama;
+    await store.getState().retryGreeting(id);
+    dialled(id);
+    await (await import('./chatStore')).clear(id);
+    store.getState().resetForScope();
+    hits = 0;
+    await open(id);
+    expect(rows(id)).toEqual([]);
+    expect(hits).toBe(0);
   });
 });
 
@@ -524,6 +623,7 @@ describe('the guided first moment', { timeout: 30_000 }, () => {
     expect(opened.mock.lastCall?.[1]).toMatchObject({ firstMoment: { primary: expect.any(String) } });
     expect(track.mock.calls.filter((c) => c[0] === 'first_moment_fallback')).toEqual([['first_moment_fallback', { reason: 'greeting_failed' }]]);
     fm.getState().markShown();
+    expect(track).toHaveBeenCalledWith('first_moment_shown', expect.objectContaining({ after_fallback: true }));
     await store.getState().send(id, 'hi', undefined, undefined, { spoken: true });
     expect(track).toHaveBeenCalledWith('first_moment_action', expect.objectContaining({ action: 'typed', input: 'spoken' }));
     fm.getState().reset();

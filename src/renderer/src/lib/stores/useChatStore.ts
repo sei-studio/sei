@@ -565,7 +565,10 @@ export const useChatStore = create<ChatState>((set, get) => {
     }
     try {
       const greeting = fmOpts ? await sei.chatOpened(characterId, fmOpts) : await sei.chatOpened(characterId);
-      if (epoch === scopeEpoch) delete greetingOwed[characterId];
+      // On a call with her, "nothing" only means the call has the floor: the
+      // greeting stays owed and its line stays up until she speaks.
+      const waits = greeting.length === 0 && greetingOwed[characterId] !== undefined && isVoiceCallActive(characterId);
+      if (epoch === scopeEpoch && !waits) delete greetingOwed[characterId];
       // Reveal a multi-message greeting one bubble at a time, each with its
       // OWN typing delay — same theater send() uses — instead of dumping the
       // whole greeting at once (a two-part hello must arrive as two texts,
@@ -592,7 +595,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       }
       if (fresh.length === 0 && !overtaken()) {
         put((s) => ({
-          messages: { ...s.messages, [characterId]: withoutGreetingRow(s.messages[characterId]) },
+          ...(waits ? {} : { messages: { ...s.messages, [characterId]: withoutGreetingRow(s.messages[characterId]) } }),
           ...typing(false)(s),
         }));
       }
@@ -602,7 +605,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       // pushed over chat:message is still part of the greeting.
       if (fmOpts) {
         const ok = greeting.length > 0;
-        useFirstMomentStore.getState().greetingResult(characterId, ok, ok ? undefined : 'no_greeting');
+        useFirstMomentStore.getState().greetingResult(characterId, ok, ok ? undefined : waits ? 'greeting_failed' : 'no_greeting');
       }
     } catch (err) {
       if (overtaken()) return;

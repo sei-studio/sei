@@ -25,6 +25,8 @@ export type GreetingFailReason =
   | 'offline'
   /** The ChatGPT plan needs the player (limit, sign-in, plan). */
   | 'chatgpt'
+  /** Sei no longer accepts the sign-in. */
+  | 'sign_in'
   /** Out of Sei playtime. */
   | 'allowance'
   | 'other';
@@ -33,17 +35,17 @@ export type GreetingFailReason =
  * The one button under the line:
  *  - `retry`: fixed outside Sei, or passes by itself;
  *  - `back_to_sei`: only the setup in Playtime can fix it, and Sei can answer meanwhile;
+ *  - `sign_in`: sign in to Sei again;
  *  - `playtime`: the same, where there is no Sei plan to go back to (or it is what ran out).
  */
-export type GreetingAction = 'retry' | 'back_to_sei' | 'playtime';
+export type GreetingAction = 'retry' | 'sign_in' | 'back_to_sei' | 'playtime';
 
 const TAG_RE = /GREETING_FAILED\[(cloud|chatgpt|ollama|byok):([a-z0-9_]{1,64})\]: /;
 
-/** Main: put the tag in front; the error stays the same object (status, code, cause). */
+/** Main: the error with the tag in front. A new one: some messages are read-only (DOMException). */
 export function tagGreetingFailure(err: unknown, source: GreetingSource, errorClass: string): Error {
-  const e = err instanceof Error ? err : new Error(String(err), { cause: err });
-  if (!TAG_RE.test(e.message)) e.message = `GREETING_FAILED[${source}:${errorClass}]: ${e.message}`;
-  return e;
+  const message = err instanceof Error ? err.message : String(err);
+  return new Error(`GREETING_FAILED[${source}:${errorClass}]: ${message}`, { cause: err });
 }
 
 const NOT_REACHED = new Set(['network', 'connection_refused', 'timeout', 'tls']);
@@ -56,6 +58,7 @@ export function greetingFailReason(err: unknown): GreetingFailReason | null {
   const [, source, cls] = tag;
   if (source === 'cloud') {
     if (/CLOUD_CREDITS_DEPLETED/.test(msg)) return 'allowance';
+    if (cls === 'sign_in') return 'sign_in';
     return NOT_REACHED.has(cls) ? 'offline' : 'other';
   }
   if (/OLLAMA_MODEL_MISSING/.test(msg)) return 'ollama_model';
@@ -68,9 +71,10 @@ export function greetingFailReason(err: unknown): GreetingFailReason | null {
   return 'other';
 }
 
-const NEEDS_SETUP = new Set<GreetingFailReason>(['no_key', 'no_credit', 'refused', 'model', 'not_found', 'bad_request', 'region', 'empty']);
+const NEEDS_SETUP = new Set<GreetingFailReason>(['no_key', 'no_credit', 'refused', 'model', 'not_found', 'bad_request', 'region']);
 
 export function greetingAction(reason: GreetingFailReason, canUseSei: boolean): GreetingAction {
+  if (reason === 'sign_in') return 'sign_in';
   if (reason === 'chatgpt' || reason === 'allowance') return 'playtime';
   if (NEEDS_SETUP.has(reason)) return canUseSei ? 'back_to_sei' : 'playtime';
   return 'retry';

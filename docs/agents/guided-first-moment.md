@@ -61,6 +61,11 @@ this, onboarding landed on Home: 24% of new installs never used any surface.
   window (only for reasons fixed outside Sei) ask once more; nothing retries on
   a timer. Superseded, account-switch and persona-refused greetings show
   nothing. A retry that works after a failed call still brings the card.
+  A failed greeting leaves `.first-greeting-owed` in her memory folder, so a
+  call dialled in between (which stamps `last_chatted`) or a restart does not
+  cost her the greeting. One rate limit, server error or empty answer reads
+  "Something went wrong"; a Sei error with an HTTP status is never "check your
+  connection", and a Sei 401 offers Sign in.
   Main pushes the greeting's thoughts only after `prepareChatTurn` succeeds,
   so a failed prep cannot leave "a button will appear" queued for the
   player's first message. The one-time header tip (WorldLink since 261119) is held back while the
@@ -69,7 +74,8 @@ this, onboarding landed on Home: 24% of new installs never used any surface.
   {primary, minecraft_offered, backseat_offered, companion: sui|generated}`,
   `first_moment_action {action: backseat|chess|minecraft|call|dismiss|typed,
   primary, ms_since_shown}`, `first_moment_fallback {reason}`, sent once per
-  arm. Not session events, so nothing to add to `SESSION_EVENTS`. `typed`
+  arm. A card after a retry has `first_moment_shown {after_fallback: true}`:
+  that moment is in both counts. Not session events, so nothing to add to `SESSION_EVENTS`. `typed`
   counts spoken lines too; since T862 it (and `typed_first`) carries `input:
   typed|spoken`. A failed greeting is `surface_error {surface: chat, turn:
   greeting, error_class}`, once per companion, source and class in an app run;
