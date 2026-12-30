@@ -1284,7 +1284,19 @@ export const NUDGES = {
   // sees whether they do; the newest three, each cut to a readable length. The
   // caller leaves out every "answer with say()" then. `ran`: what she did in
   // between, so an order is not carried out twice.
-  owedLine: ({ agoSec, said = [], ran = '' }) => `They said this about ${agoSec} seconds ago and your turn on it was cut off before you could answer.${said.length ? ` Since then you have said: ${said.slice(-3).map((t) => `"${clipNote(t, 120).replaceAll('"', "'")}"`).join(' and ')}. If that already answers them, call end_loop and leave it at that. If it does not, answer them now with one short say().` : ''}${ran ? ` Since they said it you have run: ${ran}. If that is what they asked for, do not run it again.` : ''}`,
+  // 261230 (T857): `fight`: she talked about the fight in a hit turn since. The
+  // way out used to come first there too, and after "zombie on me" she took it
+  // for "how much iron do you have on you?", so that player never got an
+  // answer. Answering now comes first and the way out last. It stays, because
+  // a hit turn often does answer in the same breath, and only she can tell.
+  owedLine: ({ agoSec, said = [], ran = '', fight = false }) => {
+    const quoted = said.slice(-3).map((t) => `"${clipNote(t, 120).replaceAll('"', "'")}"`).join(' and ')
+    const since = !quoted ? ''
+      : fight
+        ? ` Since then you have said: ${quoted}. So they know about the fight and do not need to hear about it again, unless that is what they asked. They are still waiting for a reply to this line: give it now with one short say(), from how things are now. Only if you already gave them that reply in what is quoted here, call end_loop instead.`
+        : ` Since then you have said: ${quoted}. If that already answers them, call end_loop and leave it at that. If it does not, answer them now with one short say().`
+    return `They said this about ${agoSec} seconds ago and your turn on it was cut off before you could answer.${since}${ran ? ` Since they said it you have run: ${ran}. If that is what they asked for, do not run it again.` : ''}`
+  },
   replyWhileIdle: `No action is running right now, so a reply on its own starts nothing. If you tell them you are doing something, start it with its action in this same turn.`,
 
   // 261016 (quality pass 9c): appended to the completion turn of an action

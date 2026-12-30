@@ -283,7 +283,7 @@ function behave(r, req, { does, asked, turn, last, answered, line, n }) {
   if (does === 'acts') return turn.why === 'nudge' ? { line: speak(), tools: [] } : did ? endLoop : { line: null, tools: [act] }
   if (does === 'ignores') return { line: speak(), tools: turn.why === 'nudge' || did ? [] : [act] }
   if (does === 'talks+acts') return answered ? endLoop : { line: speak(), tools: turn.why === 'nudge' || did ? [] : [act] }
-  const mayEnd = /If that already answers them, (call end_loop|end the turn without say\(\))/.exec(last)
+  const mayEnd = /(?:If that already answers them,|Only if you already gave them that reply in what is quoted here,) (call end_loop|end the turn without say\(\))/.exec(last)
   if (answered && mayEnd) return mayEnd[1] === 'call end_loop' ? endLoop : { line: null, tools: [] }
   const ranIt = /you have run: ([^.]*)\./.exec(last)?.[1].includes(TOOL[asked.work] ?? '-')
   return { line: speak(), tools: asked.work && turn.why !== 'nudge' && !ranIt && !did ? [act] : [] }

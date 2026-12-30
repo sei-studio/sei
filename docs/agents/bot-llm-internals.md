@@ -1185,6 +1185,19 @@ on it, and calm chat (it must still be typed, codes `notTyped`, `held`,
 other two typing policies.
 Not covered: real model wording, the other games, the voice renderer.
 
+**A line cut by a hit (T857, 261230).** A hit stops the running call. What it
+had written is lost with it and was never in chat, so the line stays owed, the
+hit turn runs first, and about a second later the line comes back with a note
+(`NUDGES.owedLine`). The hit turn often answers in the same breath ("zombie on
+me, hp's fine"), and only she can tell, so the note quotes what she said since
+and lets her end without a word. After a hit turn (`fight`) the note asks for the reply first and gives the
+  way out last. With the way out first, a model took "zombie on me" for the
+  answer to a question about iron and closed the line for good. It also says
+  that the player has heard about the fight.
+
+`orchestrator.hitTold.test.js` pins what the turns are told. How real models
+take it needs a paid comparison.
+
 ### Realistic typing: calm or busy (261227)
 
 In-world lines only; a voice call and the Sei app's chat never come here. The

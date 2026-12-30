@@ -2548,7 +2548,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     try { said = convoMemory.recentChat.selfSince?.(rec.at) ?? [] } catch { said = [] }
     // A lookup is left out: its result went with the turn that failed.
     const ran = inflight.recent().filter((h) => h.startedAt >= rec.at && !caps.lookupActions.has(h.name)).map((h) => taskLabel(h.name, h.args)).slice(-3).join(', ')
-    return { spokeSince: said.length > 0, text: NUDGES.owedLine({ agoSec: Math.max(1, Math.round((Date.now() - rec.at) / 1000)), said, ran }) }
+    return { spokeSince: said.length > 0, text: NUDGES.owedLine({ agoSec: Math.max(1, Math.round((Date.now() - rec.at) / 1000)), said, ran, fight: _lastFightLineAt >= rec.at }) }
   }
 
   function maybeScheduleRateLimitRedrive(loop, err, override = null) {
