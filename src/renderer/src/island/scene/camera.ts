@@ -65,10 +65,20 @@ export function panFor(p: Vec3, yaw: number, dx: number, dy: number, o: Origin):
 
 export const viewOf = (yaw: number): number => ((Math.round(yaw / STEP) % VIEWS) + VIEWS) % VIEWS;
 
-/** The next side of the wanted kind. Both neighbours are as near; this one swaps the first side with the one that shows all doors, and back. */
-export function yawFor(view: 'flat' | 'diagonal', yaw: number): number {
-  const n = Math.round(yaw / STEP), odd = Math.abs(n % 2) === 1;
-  return ((view === 'flat') === odd ? n : odd ? n + 1 : n - 1) * STEP;
+/** The town is shown from two sides only: flat, with every door in front, and diagonal, as it opens. The others show its back,
+ *  so no turn may leave the space between these two. */
+export const FLAT = -STEP, DIAGONAL = 0;
+export const yawFor = (view: 'flat' | 'diagonal'): number => (view === 'flat' ? FLAT : DIAGONAL);
+export const inView = (yaw: number): number => clamp(yaw, FLAT, DIAGONAL);
+/** The nearer of the two. */
+export const nearest = (yaw: number): number => (yaw < (FLAT + DIAGONAL) / 2 ? FLAT : DIAGONAL);
+
+/** Over the last degrees before either end a drag gives way less and less, so it ends softly and never beyond. */
+const SOFT = 12;
+export function dragged(from: number, by: number): number {
+  const end = by > 0 ? DIAGONAL : FLAT, room = Math.abs(end - from), soft = Math.min(room, SOFT), late = Math.abs(by) - (room - soft);
+  if (late <= 0) return from + by;
+  return soft ? end - Math.sign(by) * soft * Math.exp(-late / soft) : end;
 }
 
 /** even curve from rest to rest, with the speed it had at the start */

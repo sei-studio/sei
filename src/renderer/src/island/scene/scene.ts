@@ -1,6 +1,6 @@
 /** The living island: clocks, turning, gestures and clicks round the drawing in engine.ts and the people in crowd.ts. */
 import { clamp, type Vec3 } from './math';
-import { camera, ease, facingRow, panFor, STEP, toViewer, yawFor } from './camera';
+import { camera, dragged, ease, facingRow, inView, nearest, panFor, STEP, toViewer, yawFor } from './camera';
 import { Crowd, frameOf, type WalkResult } from './crowd';
 import { Engine, type Actor } from './engine';
 import { hitAt } from './hit';
@@ -89,7 +89,7 @@ interface Turn { from: number; to: number; panA: [number, number]; panB: [number
 type Gesture =
   | { mode: 'tap'; x: number; y: number; lastX: number; lastY: number; onLand: boolean }
   | { mode: 'move'; lastX: number; lastY: number }
-  | { mode: 'turn'; x: number; yaw: number; lastX: number; at: number; drift: number }
+  | { mode: 'turn'; x: number; yaw: number; at: number }
   | { mode: 'pinch'; d: number; k: number; x: number; y: number }
   | { mode: 'none' };
 
@@ -182,9 +182,9 @@ class Living implements IslandScene {
     this.wake();
   }
 
-  turn(step: -1 | 1): void { this.turnTo(Math.round(this.target / STEP) * STEP + Math.sign(step) * STEP); }
-  view(): 'flat' | 'diagonal' { return Math.abs(Math.round(this.target / STEP) % 2) === 1 ? 'flat' : 'diagonal'; }
-  setView(v: 'flat' | 'diagonal'): void { const y = yawFor(v, this.target); if (y !== this.target || y !== this.e.yaw) this.turnTo(y); }
+  turn(step: -1 | 1): void { this.turnTo(this.target + Math.sign(step) * STEP); }
+  view(): 'flat' | 'diagonal' { return this.target === yawFor('flat') ? 'flat' : 'diagonal'; }
+  setView(v: 'flat' | 'diagonal'): void { const y = yawFor(v); if (y !== this.target || y !== this.e.yaw) this.turnTo(y); }
 
   focus(t: string | null, o: { shiftX?: number } = {}): void {
     if (this.gone) return;
@@ -382,6 +382,7 @@ class Living implements IslandScene {
   /** From the speed it has now to rest at `to`, in one even curve. Another press adds to it. */
   private turnTo(to: number): void {
     if (this.gone) return;
+    to = nearest(to);
     this.target = to;
     const e = this.e;
     e.ghost = 0;
@@ -402,7 +403,7 @@ class Living implements IslandScene {
     this.wake();
   }
   private advanceTurn(step: number, dt: number): void {
-    const t = this.turning!, e = this.e, f = clamp((this.clock - t.start) / t.span, 0, 1), g = ease(f), y = t.from + (t.to - t.from) * g + t.kick * f * (1 - f) * (1 - f);
+    const t = this.turning!, e = this.e, f = clamp((this.clock - t.start) / t.span, 0, 1), g = ease(f), y = inView(t.from + (t.to - t.from) * g + t.kick * f * (1 - f) * (1 - f));
     if (dt > 0 && step > 0) this.speed = (y - e.yaw) / step;
     e.yaw = f === 1 ? t.to : y;
     if (!this.focused) e.pan = [t.panA[0] + (t.panB[0] - t.panA[0]) * g, t.panA[1] + (t.panB[1] - t.panA[1]) * g];
@@ -477,7 +478,7 @@ class Living implements IslandScene {
     this.fingers.set(ev.pointerId, [x, y]);
     if (this.fingers.size === 1) this.act = { mode: 'tap', x, y, lastX: x, lastY: y, onLand: this.e.k > this.e.fit && this.onLand(x, y) };
     else if (this.fingers.size === 2) {
-      if (this.act?.mode === 'turn') this.turnTo(Math.round(this.e.yaw / STEP) * STEP);
+      if (this.act?.mode === 'turn') this.turnTo(this.e.yaw);
       const p = this.pair();
       this.act = { mode: 'pinch', d: p[2], k: this.e.k, x: p[0], y: p[1] };
     }
@@ -491,18 +492,16 @@ class Living implements IslandScene {
     if (a.mode === 'tap') {
       if (Math.hypot(x - a.x, y - a.y) < 7 * d) return;
       if (a.onLand) a = { mode: 'move', lastX: a.lastX, lastY: a.lastY };
-      else { this.turning = null; this.speed = 0; this.recent = []; a = { mode: 'turn', x, yaw: e.yaw, lastX: x, at: performance.now(), drift: 0 }; }
+      else { this.turning = null; this.speed = 0; this.recent = []; a = { mode: 'turn', x, yaw: e.yaw, at: performance.now() }; }
       this.act = a;
       this.canvas.style.cursor = a.mode === 'move' ? 'grabbing' : 'ew-resize';
     }
     if (a.mode === 'move') { this.letGo(); e.pan = e.held(e.yaw, (x - a.lastX) / e.k, (y - a.lastY) / e.k); a.lastX = x; a.lastY = y; }
     else if (a.mode === 'turn') {
       const from = e.yaw, now = performance.now(), dt = now - a.at;
-      e.yaw = a.yaw - ((x - a.x) / d / Math.min(320, this.canvas.clientWidth * 0.6)) * 90;
+      e.yaw = dragged(a.yaw, -((x - a.x) / d / Math.min(320, this.canvas.clientWidth * 0.6)) * 90);
       e.dirty = true;
       if (dt > 3) { this.speed = this.speed * 0.5 + ((e.yaw - from) / dt) * 0.5; a.at = now; }
-      a.drift = a.drift * 0.6 + (x - a.lastX) * 0.4;
-      a.lastX = x;
     } else if (a.mode === 'pinch' && this.fingers.size > 1) {
       const p = this.pair();
       if (e.k > e.fit) { this.letGo(); e.pan = e.held(e.yaw, (p[0] - a.x) / e.k, (p[1] - a.y) / e.k); }
@@ -519,8 +518,7 @@ class Living implements IslandScene {
     this.canvas.style.cursor = '';
     if (a?.mode === 'turn') {
       if (performance.now() - a.at > 80) this.speed = 0;
-      const far = e.yaw - a.yaw, m = ((far % STEP) + STEP) % STEP, dir = Math.abs(far) < 4 ? 0 : Math.abs(far) < STEP ? Math.sign(far) : m > 27 ? 1 : m < 18 ? -1 : -Math.sign(a.drift || far);
-      this.turnTo((dir > 0 ? Math.floor(e.yaw / STEP + 0.001) + 1 : dir < 0 ? Math.ceil(e.yaw / STEP - 0.001) - 1 : Math.round(e.yaw / STEP)) * STEP);
+      this.turnTo(e.yaw + this.speed * 200); // where a throw would have carried it, and there the nearer view
     } else if (a?.mode === 'tap' && ev.type === 'pointerup' && !this.turning) {
       if (e.dirty && !this.paused) this.paint();
       const h = this.hit(a.x, a.y, 9);

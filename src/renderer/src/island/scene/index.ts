@@ -43,9 +43,10 @@ export interface IslandScene {
   placeAt(s: { x: number; y: number }): PlaceId | null;
   /** One short step towards that side of the screen, for the arrow keys; called again while the key is held. */
   stride(id: string, right: number, down: number): void;
-  /** 45 degrees. 1: the near side of the island moves to the left. */
+  /** 45 degrees, as far as there is a view. 1: the near side of the island moves to the left. */
   turn(step: -1 | 1): void;
-  /** Which kind of side is in front now, or will be when the turn ends. */
+  /** The town has two sides: flat (every door in front) and diagonal (as it opens). Nothing turns it past them. This is the one
+   *  in front now, or when the turn ends. */
   view(): 'flat' | 'diagonal';
   setView(v: 'flat' | 'diagonal'): void;
   /** Keeps a building or person in sight. shiftX: how far from the middle of the canvas it should lie, in css pixels;
