@@ -18,7 +18,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { z } from 'zod'
 import { createOrchestrator, _setTickIntervalForTests } from './orchestrator.js'
 import { eventAddendum } from '../adapter/minecraft/prompts.js'
-import { NUDGES } from './promptLibrary.js'
+import { NUDGES, ATTACKED_ADDENDUM } from './promptLibrary.js'
 
 const realSetImmediate = globalThis.setImmediate
 let seq = 0
@@ -173,11 +173,56 @@ describe('the player has heard about this fight', () => {
     expect(t.said()).toEqual(['zombie on me', 'no, 9 logs to go'])
   })
 
+  it('the next hit in the same fight does not order the line again, and she still fights at once', async () => {
+    const t = setup(recordedModel())
+    await t.hit()
+    await t.run(1000)
+    await t.hit()
+    await t.run(1000)
+    await t.hit({ health: 12 })
+    expect(t.of('hit')).toHaveLength(3)
+    expect(t.said()).toEqual(['zombie on me, take 1'])
+    expect(t.ran).toEqual(['attackEntity', 'attackEntity', 'attackEntity'])
+    // What to do about it, and when to speak after all, are still there.
+    const later = t.of('hit')[1].last
+    expect(later).toContain('zombie hit you')
+    expect(later).toContain('you do NOT have to take this fight')
+    expect(later).toMatch(/like your health getting low, more of them arriving/)
+    // Said once, not once at the start and once more at the end.
+    expect(later.match(/told the player about this fight/g)).toHaveLength(1)
+  })
+
+  it('a different fight, low health and a fight long ago still get the full order', async () => {
+    const t = setup(recordedModel(), { sameFight: (prev, d) => prev === d?.attacker?.id })
+    await t.hit()
+    await t.run(1000)
+    await t.hit({ attacker: { id: 6 } })
+    await t.run(1000)
+    await t.hit({ attacker: { id: 6 }, lowHp: 4 })
+    await t.run(40_000)
+    await t.hit({ attacker: { id: 6 } })
+    expect(t.said()).toHaveLength(4)
+  })
+
   it('a retry after a failed call, with no fight, reads as before', () => {
     const said = ['nice day']
     const plain = NUDGES.owedLine({ agoSec: 4, said })
     expect(plain).toContain('If that already answers them, call end_loop and leave it at that. If it does not, answer them now with one short say().')
     expect(NUDGES.owedLine({ agoSec: 4, said, fight: true })).not.toBe(plain)
     expect(NUDGES.owedLine({ agoSec: 4, said: [], fight: true })).toBe(NUDGES.owedLine({ agoSec: 4 }))
+  })
+
+  it('every kind of mob hit keeps its own advice', () => {
+    for (const o of [{}, { unarmed: true }, { busyAction: 'gather oak_log' }]) {
+      const full = ATTACKED_ADDENDUM('zombie', 'hostile_mob', false, o.unarmed, o.busyAction)
+      const told = ATTACKED_ADDENDUM('zombie', 'hostile_mob', false, o.unarmed, o.busyAction, null, null, 3)
+      expect(told).not.toContain('TELL THE PLAYER')
+      expect(told).toContain('3s ago')
+      expect(told.slice(told.indexOf(' Then:'))).toBe(full.slice(full.indexOf(' Then:')))
+    }
+    // Low health and a player's hit are news every time.
+    expect(ATTACKED_ADDENDUM('zombie', 'hostile_mob', false, false, null, 4, null, 3)).toBe(ATTACKED_ADDENDUM('zombie', 'hostile_mob', false, false, null, 4))
+    expect(ATTACKED_ADDENDUM('zombie', 'hostile_mob', false, true, null, 4, null, 3)).toBe(ATTACKED_ADDENDUM('zombie', 'hostile_mob', false, true, null, 4))
+    expect(ATTACKED_ADDENDUM('Alex', 'player', false, false, null, null, null, 3)).toBe(ATTACKED_ADDENDUM('Alex', 'player'))
   })
 })

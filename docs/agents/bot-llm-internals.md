@@ -1190,10 +1190,17 @@ had written is lost with it and was never in chat, so the line stays owed, the
 hit turn runs first, and about a second later the line comes back with a note
 (`NUDGES.owedLine`). The hit turn often answers in the same breath ("zombie on
 me, hp's fine"), and only she can tell, so the note quotes what she said since
-and lets her end without a word. After a hit turn (`fight`) the note asks for the reply first and gives the
+and lets her end without a word. Two rules for that note and for hit texts:
+
+- After a hit turn (`fight`) the note asks for the reply first and gives the
   way out last. With the way out first, a model took "zombie on me" for the
-  answer to a question about iron and closed the line for good. It also says
-  that the player has heard about the fight.
+  answer to a question about iron and closed the line for good.
+- A turn that follows her first line about a fight says the player has heard
+  it. On the retry that is part of the note. On the next hit `toldSec` goes
+  into the adapter's `eventAddendum`; Minecraft's mob text then starts with
+  `ATTACKED_TOLD_LEAD` instead of the order to tell the player. Low health
+  keeps the order. An adapter that ignores `toldSec` (Stardew, DST) gets
+  `NUDGES.fightAlreadyTold` after its text, as before.
 
 `orchestrator.hitTold.test.js` pins what the turns are told. How real models
 take it needs a paid comparison.

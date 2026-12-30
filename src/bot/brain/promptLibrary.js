@@ -426,7 +426,14 @@ export const attackedMobLowHp = (hp, facts = null) => {
   return (cut >= 0 ? ATTACKED_ADDENDUM_MOB.slice(0, cut) : ATTACKED_ADDENDUM_MOB)
     + fillTemplate(ATTACKED_LOW_HP_THEN, { hp, owner, gear: lowHpGearText(facts), food: lowHpFoodText(facts) })
 }
-export const ATTACKED_ADDENDUM = (label, kind, pvp = false, unarmed = false, busyAction = null, lowHp = null, lowHpFacts = null) => {
+// 261230 (T857): the start of a mob hit's text once she has told the player
+// about this fight, in place of everything before " Then:". The order to tell
+// them used to be sent in full on every hit, with "skip the warning this
+// time" only at the very end. In the neutral test of v0.7.5 one of the three
+// models spoke about the zombie again on 6 of 8 such hits. Not on
+// low health, which is news (attackedMobLowHp).
+export const ATTACKED_TOLD_LEAD = `Interrupted: {label} hit you. You told the player about this fight {sec}s ago, so they know you are in it and do not need to hear that again. Speak about the fight only if it has changed in a way they need to know, like your health getting low, more of them arriving, or you pulling out, and then say what is new.`
+export const ATTACKED_ADDENDUM = (label, kind, pvp = false, unarmed = false, busyAction = null, lowHp = null, lowHpFacts = null, toldSec = null) => {
   const isPlayer = kind === 'player' || kind === 'players'
   const busy = typeof busyAction === 'string' && busyAction.trim() ? busyAction.trim() : null
   const low = Number.isFinite(lowHp) ? Math.max(1, Math.round(lowHp)) : null
@@ -435,6 +442,10 @@ export const ATTACKED_ADDENDUM = (label, kind, pvp = false, unarmed = false, bus
   const tmpl = isPlayer
     ? (pvp ? ATTACKED_ADDENDUM_PVP_ON : ATTACKED_ADDENDUM_PVP)
     : (unarmed ? attackedMobUnarmed() : low != null ? attackedMobLowHp(low, lowHpFacts) : busy ? attackedMobBusy(busy) : ATTACKED_ADDENDUM_MOB)
+  const cut = tmpl.indexOf(' Then:')
+  if (Number.isFinite(toldSec) && !isPlayer && low == null && cut >= 0) {
+    return fillTemplate(ATTACKED_TOLD_LEAD + tmpl.slice(cut), { label, sec: toldSec })
+  }
   return fillTemplate(tmpl, { label })
 }
 
@@ -1527,7 +1538,7 @@ export const NUDGES = {
 
   // 261018 (pass 17): a line she said in any other turn (a reply to the
   // player, an idle line) moments before this heads-up. It asks for a line
-  // that adds to hers, not for silence: see fightToldSuffix in orchestrator.js.
+  // that adds to hers, not for silence: see attackEventText in orchestrator.js.
   recentLineTold: (line, sec) =>
     `Your last line to the player, ${sec}s ago, was "${line}". They already heard it. Whatever you say now should tell them something that line did not, like what they should do or how the fight is going; do not say again what it already told them.`,
 
@@ -2165,7 +2176,7 @@ export function eventAddendum(event, data, visionMode = 'on-demand') {
     // the turn is written, and picks the get-away wording for a mob hit.
     // 261115 (pass 56): `busyAction` (orchestrator mid-action delivery) names
     // the long action still running when a mob hits her.
-    return entry(label, kind, !!data?.pvp, data?.unarmed === true, data?.busyAction ?? null, typeof data?.lowHp === 'number' ? data.lowHp : null, data?.lowHpFacts ?? null)
+    return entry(label, kind, !!data?.pvp, data?.unarmed === true, data?.busyAction ?? null, typeof data?.lowHp === 'number' ? data.lowHp : null, data?.lowHpFacts ?? null, data?.toldSec ?? null)
   }
   return entry ?? ''
 }

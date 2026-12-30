@@ -2355,21 +2355,33 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   // line a joke) from 6/6 to 0-3/6 spoken, because she counted "they can see
   // me fighting" as told (scripts/quality-eval/pass17-probe.mjs).
   const RECENT_LINE_TOLD_MS = 15_000
-  function fightToldSuffix(data = null) {
-    const now = Date.now()
-    const ago = now - _lastFightLineAt
+  /** Seconds since she told the player about the fight this hit belongs to, or null. */
+  function fightToldSec(data = null) {
+    const ago = Date.now() - _lastFightLineAt
     // 261111 (pass 51): "this fight" was any hit within 30s, so a second
     // drowned 17s after she killed the first was read as the same fight
     // ("already told ... skip the warning") and she said "drowned's down" to
     // a player it was hitting. A new mob after the old one died is a new fight.
     let same = true
     try { same = caps.sameFight(_lastFightMobId, data) !== false } catch { same = true }
-    if (_lastFightLineAt && ago < FIGHT_TOLD_WINDOW_MS && same) {
-      return ' ' + NUDGES.fightAlreadyTold(Math.max(1, Math.round(ago / 1000)))
+    return _lastFightLineAt && ago < FIGHT_TOLD_WINDOW_MS && same ? Math.max(1, Math.round(ago / 1000)) : null
+  }
+  /** The adapter's text for a hit, with what she has already said about it. */
+  function attackEventText(data) {
+    const text = (d) => String(adapter.eventAddendum('sei:attacked', d) ?? '').trim()
+    const plain = text(data)
+    const sec = fightToldSec(data)
+    if (sec != null) {
+      // 261230 (T857): an adapter that has its own words for this (Minecraft,
+      // a mob's hit) leaves the order to tell the player out. Any other text
+      // still gives that order, so the note goes after it.
+      const told = text({ ...data, toldSec: sec })
+      return told !== plain ? told : `${plain} ${NUDGES.fightAlreadyTold(sec)}`
     }
+    const now = Date.now()
     const last = recentOwnTurns(convoMemory?.recentChat?._internal?.selfLines, { now, turns: 1, withinMs: RECENT_LINE_TOLD_MS })[0]
-    if (!last?.text || !Number.isFinite(last.at)) return ''
-    return ' ' + NUDGES.recentLineTold(last.text.slice(0, 200), Math.max(1, Math.round((now - last.at) / 1000)))
+    if (!last?.text || !Number.isFinite(last.at)) return plain
+    return plain + ' ' + NUDGES.recentLineTold(last.text.slice(0, 200), Math.max(1, Math.round((now - last.at) / 1000)))
   }
   // 261011: whether this companion has any history with the player: a memory
   // entry from a past session, or the in-app chat it was summoned from.
@@ -4139,7 +4151,7 @@ function maybeWarnByteCap(loop, warned) {
     // (greetCrossed), for the own_repeats note's 'greeted' form.
     let greetedTurn = false
     if (isSafetyEvent && typeof adapter.eventAddendum === 'function') {
-      eventText = adapter.eventAddendum(event, data).trim() + fightToldSuffix(data)
+      eventText = attackEventText(data)
       loop._fightMobId = data?.attacker?.id ?? null
     } else {
       let eventAddendum = (typeof adapter.eventAddendum === 'function')
@@ -5944,7 +5956,7 @@ function maybeWarnByteCap(loop, warned) {
       ? (action || inFlightName)
       : null
     const attackText = attack && typeof adapter.eventAddendum === 'function'
-      ? `${String(adapter.eventAddendum('sei:attacked', busyAction ? { ...attack, busyAction } : attack) ?? '').trim()}${fightToldSuffix(attack)}\n\n${NUDGES.attackMidAction({ action, stopTool: stopToolForAction(action), busy: !!busyAction })}`
+      ? `${attackEventText(busyAction ? { ...attack, busyAction } : attack)}\n\n${NUDGES.attackMidAction({ action, stopTool: stopToolForAction(action), busy: !!busyAction })}`
       : null
     if (attack) loop._fightMobId = attack?.attacker?.id ?? null
     if (busyAction) loop._fightCut = { label: busyAction, name: inFlightName, at: Date.now(), own: !!loop.inFlight?.selfStarted }
