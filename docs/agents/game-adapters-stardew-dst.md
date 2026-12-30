@@ -153,8 +153,16 @@ from Sei could not work (macOS and Linux do not throw, and no test ran on
 Windows). `cmd.exe` with `>CONOUT$` hung in CI
 instead. `smapiFiles.ts` now does what the installer does, from the package it
 carries (`internal/windows/install.dat`): old files are renamed to
-`.sei-old-<name>` and come back on any failure, `StardewModdingAPI.exe` is
-written last. **Bumping SMAPI:** change `SMAPI_VERSION` and
+`.sei-old-<name>` and come back on any failure. **The rule that makes a stop
+at any moment safe:** `StardewModdingAPI.exe` is renamed away first and comes
+(back) last, by a rename of a finished, flushed file (`.sei-new-<name>`), so
+"launcher there" means everything else is in place and old copies are
+rubbish, "launcher missing" means old copies are the player's and go back
+(`recoverSmapi()`, at the start of every setup). Keep that order in any
+change; `smapiFiles.test.ts` stops and refuses every step, and the Windows
+job really terminates the process. An `.exe` or `.dll` that is empty or
+shorter than its own PE header says counts as not installed
+(`programIsWhole`). **Bumping SMAPI:** change `SMAPI_VERSION` and
 `SMAPI_INSTALLER_SHA256` together and wait for "Stardew setup on Windows"
 (`.github/workflows/stardew-install-windows.yml`, on pushes to dev that touch
 this code): it runs `installStardew()` on windows-latest and compares the
@@ -165,6 +173,10 @@ version comes from `StardewModdingAPI.dll`, because
 `StardewModdingAPI.deps.json` is a copy of the game's file and never names
 SMAPI. An unreadable version counts as fine. With a game too old for the new
 SMAPI the old one is left alone (`STARDEW_GAME_TOO_OLD`).
+On macOS / Linux SMAPI's own installer does the update and cannot take back
+what it deleted, so `smapiUpdateBlockedBy()` first tries everything it will
+delete, and free space is checked; otherwise nothing is started
+(`SMAPI_UPDATE_BLOCKED`, `STARDEW_DISK_FULL`).
 **Failure reasons come from the tool or the OS, never from our own sentences:**
 our appended "Close Stardew Valley and try again" was read back as
 `game_running` and hid all this. Pass `reason` to `fail()` (or attach the

@@ -61,7 +61,17 @@ import { DL_MIRROR_BASE, MIRROR_CONNECT_TIMEOUT_MS } from '../../speech/mirrors'
 import { compareModVersions, packModIsNewer } from '../modVersion';
 import { trackSetupStep, type SetupSink } from '../../setupTelemetry';
 import { classifyFailReason, type FailReason, type StardewSetupStep } from '../../../shared/setupTelemetry';
-import { SmapiPlaceError, placeSmapi, readSmapiPackage } from './smapiFiles';
+import {
+  SmapiPlaceError,
+  holdSmapiSettings,
+  placeSmapi,
+  programIsWhole,
+  readSmapiPackage,
+  recoverSmapi,
+  safeZipPath,
+  smapiUnfinished,
+  smapiUpdateBlockedBy,
+} from './smapiFiles';
 
 const execFileAsync = promisify(execFile);
 const STEAM_APP_ID = '413150';
@@ -94,6 +104,8 @@ export interface StardewInstallEnv {
   isGameRunning?: () => Promise<boolean | null>;
   /** 261104: wait after placing SMAPI on Windows before checking its files (tests set 0). */
   postInstallSettleMs?: number;
+  /** Waits between tries on a held file while placing SMAPI (tests set []). */
+  smapiRetryWaitsMs?: readonly number[];
 }
 
 /** Where Choose folder keeps the picked game folder (userData; never the SMAPI targets file). */
@@ -476,7 +488,7 @@ function readModVersion(gamePath: string): Promise<string | null> {
  * the launch panel waiting for a farm forever.
  */
 export async function smapiLauncherWired(gamePath: string, platform: StardewInstallEnv['platform']): Promise<boolean> {
-  if (platform === 'win32') return exists(path.join(gamePath, 'StardewModdingAPI.exe'));
+  if (platform === 'win32') return programIsWhole(path.join(gamePath, 'StardewModdingAPI.exe'));
   try {
     const launcher = await fs.readFile(path.join(gamePath, 'StardewValley'), 'utf8');
     return launcher.includes('StardewModdingAPI');
@@ -487,7 +499,7 @@ export async function smapiLauncherWired(gamePath: string, platform: StardewInst
 
 export async function smapiInstalledIn(gamePath: string, platform: StardewInstallEnv['platform']): Promise<boolean> {
   return (
-    (await exists(path.join(gamePath, 'StardewModdingAPI.dll'))) &&
+    (await programIsWhole(path.join(gamePath, 'StardewModdingAPI.dll'))) &&
     (await exists(path.join(gamePath, 'StardewModdingAPI.deps.json'))) &&
     (await smapiLauncherWired(gamePath, platform))
   );
@@ -638,8 +650,8 @@ export async function extractSmapiInstaller(zipBytes: Buffer, dir: string, platf
   await fs.mkdir(dir, { recursive: true });
   const entries = Object.values(zip.files);
   for (const entry of entries) {
-    const rel = entry.name.replace(/\\/g, '/');
-    if (rel.split('/').some((seg) => seg === '..')) throw new Error('SMAPI_INSTALL_FAILED: unsafe zip entry');
+    const rel = safeZipPath(entry);
+    if (rel == null) throw new Error('SMAPI_INSTALL_FAILED: unsafe zip entry');
     const dest = path.join(dir, ...rel.split('/'));
     if (entry.dir) {
       await fs.mkdir(dest, { recursive: true });
@@ -780,6 +792,8 @@ function smapiCodeForReason(reason: FailReason): StardewInstallErrorClass {
       return 'SMAPI_GAME_RUNNING';
     case 'permission':
       return 'SMAPI_PERMISSION_DENIED';
+    case 'disk_full':
+      return 'STARDEW_DISK_FULL';
     case 'antivirus':
       return 'SMAPI_ANTIVIRUS_SUSPECTED';
     case 'network':
@@ -793,11 +807,12 @@ function smapiCodeForReason(reason: FailReason): StardewInstallErrorClass {
  * SMAPI was put in the game folder and then lost its launcher: the
  * installer's other files (StardewModdingAPI.dll, the deps file) are there
  * but StardewModdingAPI.exe (Windows) / StardewModdingAPI (macOS, Linux) is
- * not. That is an antivirus quarantine, not a failed install.
+ * not. That is an antivirus quarantine, not a failed install (and not a
+ * setup of ours that was cut off, which leaves its own traces).
  */
 export async function smapiFilesRemoved(gamePath: string, platform: StardewInstallEnv['platform']): Promise<boolean> {
   const others = (await exists(path.join(gamePath, 'StardewModdingAPI.dll'))) || (await exists(path.join(gamePath, 'StardewModdingAPI.deps.json')));
-  if (!others) return false;
+  if (!others || (platform === 'win32' && (await smapiUnfinished(gamePath)))) return false;
   const launcher = path.join(gamePath, platform === 'win32' ? 'StardewModdingAPI.exe' : 'StardewModdingAPI');
   return !(await exists(launcher));
 }
@@ -843,13 +858,24 @@ export async function installStardew({ onProgress = () => {}, signal = null, env
     fail('SMAPI_GAME_RUNNING', 'Stardew Valley is running. Close the game, then run the setup again.', 'game_running');
   };
   onProgress({ stage: 'detecting' });
-  const before = await detectStardew(env);
+  let before = await detectStardew(env);
   store = before.store;
   if (!before.gamePath) {
     step = 'find_game';
     fail('GAME_NOT_INSTALLED', `Stardew Valley was not found. Looked in: ${before.candidates.slice(0, 6).join(', ')}`, 'not_found');
   }
   const gamePath = before.gamePath as string;
+
+  if (env.platform === 'win32') {
+    try {
+      if (await recoverSmapi(smapiPlaceOpts(env, gamePath))) before = await detectStardew(env);
+    } catch (err) {
+      await failIfGameRuns();
+      step = 'smapi_run';
+      const e = err as SmapiPlaceError;
+      fail(e.errorClass ?? 'SMAPI_INSTALL_FAILED', `could not finish an earlier SMAPI setup: ${e.message}`, e.reason ?? failReasonOf(err));
+    }
+  }
 
   const smapiTooOld = before.smapiInstalled && before.smapiVersionOk === false;
   if (smapiTooOld && before.versionOk === false) {
@@ -862,6 +888,15 @@ export async function installStardew({ onProgress = () => {}, signal = null, env
     // 261104: a running game holds its files open and the installer fails
     // half way, so say so before a 42 MB download.
     await failIfGameRuns();
+    if (smapiTooOld && env.platform !== 'win32') {
+      // SMAPI's installer cannot take back what it deleted, so start it only when it will get through.
+      step = 'smapi_run';
+      const blockedBy = await smapiUpdateBlockedBy(gamePath);
+      if (blockedBy) fail('SMAPI_UPDATE_BLOCKED', `${path.relative(gamePath, blockedBy) || 'the game folder'} cannot be replaced`, 'permission');
+      const free = await fs.statfs(gamePath).then((s) => (s.blocks ? s.bavail * s.bsize : null), () => null);
+      if (free != null && free < UPDATE_FREE_BYTES) fail('STARDEW_DISK_FULL', `${Math.floor(free / 1024 / 1024)} MB free`, 'disk_full');
+      step = null;
+    }
     begin('smapi_download');
     onProgress({ stage: 'smapi-downloading', pct: 0 });
     let zipBytes: Buffer;
@@ -877,10 +912,14 @@ export async function installStardew({ onProgress = () => {}, signal = null, env
     await failIfGameRuns();
     try {
       if (env.platform === 'win32') await placeSmapiOnWindows(env, zipBytes!, gamePath);
-      else await runSmapiInstaller(env, zipBytes!, gamePath);
+      else {
+        const putSettingsBack = await holdSmapiSettings(gamePath);
+        await runSmapiInstaller(env, zipBytes!, gamePath).finally(putSettingsBack);
+      }
     } catch (err) {
       if (err instanceof SmapiPlaceError) fail(err.errorClass, err.message, err.reason);
-      fail('SMAPI_INSTALL_FAILED', String((err as Error)?.message ?? err), failReasonOf(err));
+      const reason = failReasonOf(err);
+      fail(reason === 'disk_full' ? 'STARDEW_DISK_FULL' : 'SMAPI_INSTALL_FAILED', String((err as Error)?.message ?? err), reason);
     }
   }
 
@@ -900,7 +939,8 @@ export async function installStardew({ onProgress = () => {}, signal = null, env
     if (msg.startsWith('GAME_INSTALL_FAILED')) fail('GAME_INSTALL_FAILED', msg.replace(/^GAME_INSTALL_FAILED:\s*/, ''), 'not_found');
     const reason = failReasonOf(err);
     // The folder refuses Sei (SMAPI was there already): same cause, same advice.
-    fail(reason === 'permission' ? 'SMAPI_PERMISSION_DENIED' : 'GAME_INSTALL_FAILED', `could not copy the mod into ${modDir(gamePath)}: ${msg}`, reason);
+    const copyClass = reason === 'permission' ? 'SMAPI_PERMISSION_DENIED' : reason === 'disk_full' ? 'STARDEW_DISK_FULL' : 'GAME_INSTALL_FAILED';
+    fail(copyClass, `could not copy the mod into ${modDir(gamePath)}: ${msg}`, reason);
   }
   const after = await detectStardew(env);
   if (step) safeTrack(track, { game: 'stardew', step, outcome: 'ok', store });
@@ -913,12 +953,20 @@ async function smapiUsable(gamePath: string, platform: StardewInstallEnv['platfo
   return (await smapiInstalledIn(gamePath, platform)) && smapiVersionOk(await readSmapiVersion(gamePath)) !== false;
 }
 
+/** Free space an update by SMAPI's own installer must find (SMAPI is about 15 MB unpacked). */
+const UPDATE_FREE_BYTES = 50 * 1024 * 1024;
+
+const smapiPlaceOpts = (env: StardewInstallEnv, gamePath: string) => ({
+  gamePath,
+  isComplete: () => smapiInstalledIn(gamePath, 'win32'),
+  retryWaitsMs: env.smapiRetryWaitsMs,
+});
+
 /** Windows: SMAPI's files straight from its package (smapiFiles.ts says why). Throws SmapiPlaceError. */
 async function placeSmapiOnWindows(env: StardewInstallEnv, zipBytes: Buffer, gamePath: string): Promise<void> {
   await placeSmapi(await readSmapiPackage(zipBytes), {
-    gamePath,
+    ...smapiPlaceOpts(env, gamePath),
     isGameRunning: env.isGameRunning,
-    isComplete: () => smapiInstalledIn(gamePath, 'win32'),
     verify: async () => {
       // An antivirus quarantines a new exe a moment after it is written.
       await new Promise((r) => setTimeout(r, env.postInstallSettleMs ?? 1500));

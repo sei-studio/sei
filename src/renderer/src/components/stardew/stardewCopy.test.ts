@@ -34,7 +34,7 @@ describe('stardew copy helpers', () => {
     expect(up.params).toEqual({ version: '4.4.0', min: '4.5.0', next: '4.5.2' });
     const holes = (x: string): string[] => (x.match(/\{\w+\}/g) ?? []).sort();
     for (const [lang, dict] of Object.entries(DICTIONARIES)) {
-      for (const key of [up.key, up.button, 'SMAPI needs an update', ERROR_COPY.SMAPI_PERMISSION_DENIED, ERROR_COPY.STARDEW_GAME_TOO_OLD]) {
+      for (const key of [up.key, up.button, 'SMAPI needs an update', ERROR_COPY.SMAPI_PERMISSION_DENIED, ERROR_COPY.STARDEW_GAME_TOO_OLD, ERROR_COPY.STARDEW_DISK_FULL, ERROR_COPY.SMAPI_UPDATE_BLOCKED]) {
         expect(dict[key], `${lang}: ${key}`).toBeTruthy();
         expect(holes(dict[key]), `${lang}: ${key}`).toEqual(holes(key));
       }

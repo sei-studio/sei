@@ -227,7 +227,9 @@ export type StardewInstallErrorClass =
   | 'SMAPI_PERMISSION_DENIED'
   | 'SMAPI_GAME_RUNNING'
   | 'SMAPI_ANTIVIRUS_SUSPECTED'
-  | 'STARDEW_GAME_TOO_OLD';
+  | 'STARDEW_GAME_TOO_OLD'
+  | 'STARDEW_DISK_FULL'
+  | 'SMAPI_UPDATE_BLOCKED';
 
 /** The Choose folder answer (261104). */
 export type StardewChooseFolderResult =

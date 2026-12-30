@@ -448,6 +448,33 @@ describe('detection + install against a fake game folder', () => {
     await expect(installStardew({ env: envFor({ smapiSha256: 'a'.repeat(64) }), track: () => {} })).rejects.toThrow(/^SMAPI_NETWORK_FAILED: .*checksum mismatch/);
   });
 
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('macOS / Linux: an update the installer could not finish is not started, and lost settings come back (T873)', async () => {
+    const launcher = '#!/bin/bash\n./StardewModdingAPI\n';
+    await writeFile(path.join(game, 'StardewModdingAPI.dll'), fakePe(4, 4, 0, 0));
+    await writeFile(path.join(game, 'StardewModdingAPI.deps.json'), 'x');
+    await writeFile(path.join(game, 'StardewValley'), launcher);
+    const inner = path.join(game, 'smapi-internal', 'i18n');
+    await mkdir(inner, { recursive: true });
+    const settings = path.join(game, 'smapi-internal', 'config.user.json');
+    await writeFile(settings, 'mine');
+    let ran = 0;
+    const tracked: Record<string, unknown>[] = [];
+    const runInstaller: StardewInstallEnv['runInstaller'] = async () => {
+      ran++;
+      await rm(path.join(game, 'smapi-internal'), { recursive: true });
+      throw Object.assign(new Error('Command failed'), { code: 1, stdout: 'System.IO.IOException: No space left on device', stderr: '' });
+    };
+    const go = (): Promise<unknown> => installStardew({ env: envFor({ runInstaller }), track: (i) => tracked.push({ ...i }) });
+    await chmod(inner, 0o555);
+    await expect(go()).rejects.toThrow(/^SMAPI_UPDATE_BLOCKED: smapi-internal.i18n/);
+    await chmod(inner, 0o755);
+    expect(ran).toBe(0);
+    expect(tracked).toMatchObject([{ step: 'smapi_run', outcome: 'fail', error_code: 'SMAPI_UPDATE_BLOCKED', reason: 'permission' }]);
+    await expect(go()).rejects.toThrow(/^STARDEW_DISK_FULL/);
+    expect(ran).toBe(1);
+    expect(await readFile(settings, 'utf8')).toBe('mine');
+  });
+
   // The Windows path runs on any OS here; scripts/stardew-ci/check.mjs runs it
   // on Windows with the real SMAPI.
   describe('SMAPI on Windows, placed from its package (T873)', () => {

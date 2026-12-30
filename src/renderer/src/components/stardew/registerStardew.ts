@@ -49,6 +49,9 @@ BOT_ERROR_ROUTES.stardew = {
   SMAPI_PERMISSION_DENIED: (s, game) => ({ kind: 'game-error', game, characterId: s.characterId, error: s.error, message: s.message }),
   SMAPI_GAME_RUNNING: (s, game) => ({ kind: 'game-error', game, characterId: s.characterId, error: s.error, message: s.message }),
   SMAPI_ANTIVIRUS_SUSPECTED: (s, game) => ({ kind: 'game-error', game, characterId: s.characterId, error: s.error, message: s.message }),
+  STARDEW_GAME_TOO_OLD: (s, game) => ({ kind: 'game-error', game, characterId: s.characterId, error: s.error, message: s.message }),
+  STARDEW_DISK_FULL: (s, game) => ({ kind: 'game-error', game, characterId: s.characterId, error: s.error, message: s.message }),
+  SMAPI_UPDATE_BLOCKED: (s, game) => ({ kind: 'game-error', game, characterId: s.characterId, error: s.error, message: s.message }),
 };
 
 registerGameSettingsSection({ game: 'stardew', title: 'Stardew Valley', Section: StardewSettingsSection });
