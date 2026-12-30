@@ -636,6 +636,14 @@ export interface ChatMessage {
    */
   lookup?: { queries: string[]; pages?: string[] };
   /**
+   * 261230 (T857): the provider refused the turn this row belongs to, so the
+   * model does not read it again (chat/transcript.ts modelRows). 'line': the
+   * refused turn itself; 'before': the talk ahead of it, when that was the
+   * cause. Worked out on every read (chatStore appendRefusal), never part of
+   * the stored row, and the chat window shows the row as always.
+   */
+  refused?: 'line' | 'before';
+  /**
    * Set on a `system` row that records a finished play session, so the UI can
    * render it with the game icon (Discord-style "You and X played Minecraft for
    * Y"). `text` carries the human-readable line; `event` carries the structured

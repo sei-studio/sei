@@ -1289,6 +1289,33 @@ answer; the glue is around `noteOwedTurn` in orchestrator.js.
 - Not owed: lines on a group call, teammates' lines, and text Sei queues as a
   player line (`ownPrompt: true` on the event: the voice call greeting).
 
+**A refused answer is a failed call (261230).** A provider refusal is an
+ordinary 200 (`stop_reason: 'refusal'`, empty or half an answer). It used to go
+into the history like an answer, its tool calls ran, and the calls after it were
+refused for it. `llm/refusedAnswer.js` knows the stop reasons (Anthropic,
+OpenAI, Gemini; main uses it too). Now `callPersonality` throws `RefusedAnswer`,
+so nothing of it is said, run or kept:
+- What that turn told her leaves the loop (`loop.dropRefused`); results of her
+  own tool calls and the snapshot stay.
+- A player line gets ONE retry (`OWED_REFUSED_TRIES`), with `NUDGES.refusedLine`
+  so she can turn the thing down herself. Refused again it ends as `refused`
+  and reads as "(something you were not able to answer)" from then on
+  (`recentChat.withhold`). There is no canned line: she says nothing to it, and
+  answers the next one.
+- Refused for the next line too, with no accepted call in between: the cause is
+  further back, and the talk so far leaves what she reads.
+- After an early say the call is made once more with that line in it, or the
+  action that followed it would be lost.
+- A refused memory compaction keeps the entries as they are.
+Untested with a real model: the wording of the note, and how often the second
+try goes through.
+Chat, calls and Backseat: `src/main/llm/refusedTurn.ts`. The same rules, and the
+transcript is append-only, so what the model may not read again is an entry at
+its end (`chatStore.appendRefusal`), applied on every read as
+`ChatMessage.refused`. Anything new that puts chat rows into a prompt must take
+them through `modelRows` (chat/transcript.ts; `toMessages` does).
+Chess and draw still keep a refused answer in their own thread.
+
 **Slow is not stuck.** `anthropicClient.js`: at the time limit (12 s) a
 streamed answer that is still coming in goes on while its events are at most
 `SLOW_GAP_MS` (6 s) apart, up to twice the limit. A call that has sent nothing

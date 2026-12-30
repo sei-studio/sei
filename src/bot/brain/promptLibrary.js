@@ -1519,6 +1519,11 @@ export const NUDGES = {
   recentLineTold: (line, sec) =>
     `Your last line to the player, ${sec}s ago, was "${line}". They already heard it. Whatever you say now should tell them something that line did not, like what they should do or how the fight is going; do not say again what it already told them.`,
 
+  // 261230 (T857): the second and last try at a line whose answer the provider
+  // refused. Most refusals are a mistake and go through this time; where one
+  // is not, she can still turn it down herself instead of saying nothing.
+  refusedLine: 'Keep it to one short line. If it is something you do not want to do or talk about, say so in your own words.',
+
   capClose:
     'You hit the iteration cap and have to stop. Wrap up gracefully in your own voice by calling say once — under 12 words. Call only say, nothing else.',
 

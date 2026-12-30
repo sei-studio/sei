@@ -49,6 +49,7 @@ import { isWebTool, webToolsFor, splitTextAroundServerSearch, replyTextOf, merge
 import { getChatWebSession, resolveWebSearchSettings } from '../llm/webSearchSettings';
 import type { LlmCallParams, LlmMessage, LlmProvider, LlmResult, LlmToolDef } from '../llm/types';
 import { noteEmptyAnswer } from '../llm/emptyAnswer';
+import { callUnlessRefused } from '../llm/refusedTurn';
 import type { UserConfig } from '../../shared/characterSchema';
 import { appendMemory, humanizeMemoryStamps, memoryEntries, withoutForgetNote } from '../../bot/brain/memory/memoryLog.js';
 import { isSilenceFiller } from '../../bot/brain/silenceFiller.js';
@@ -368,7 +369,7 @@ async function followUpWebTools(p: {
     }
     messages.push({ role: 'user', content: lookResultContent(results, images) });
   }
-  const next = await p.llm.call({
+  const next = await callUnlessRefused(p.llm, {
     maxTokens: 300,
     system: p.system,
     tools: p.tools,
@@ -376,7 +377,7 @@ async function followUpWebTools(p: {
     messages,
     timeoutMs: CHAT_TIMEOUT_MS,
     signal: p.ctrl.signal,
-  });
+  }, { surface: 'voice', characterId: p.characterId, retry: true });
   const lead = res.content.filter((b) => b.type === 'text' || (b.type === 'tool_use' && !isFollowUpTool(b.name)));
   const content = mergeFollowUpContent(lead, next.content) as typeof next.content;
   return { ...next, content, text: textOf(content) };
@@ -956,7 +957,7 @@ async function prepareChatTurn(
   const clockNote = tailClock ? clockTailNote() : '';
   // sei#64: whether quit_game means anything this turn (chatTools).
   const inGameOrJoining = opts.inGame || world.waitingForWorld === true;
-  return { character, config, system, messages, punctuation, clockNote, facePalette, room, inGameOrJoining };
+  return { character, config, system, messages, history: windowed, punctuation, clockNote, facePalette, room, inGameOrJoining };
 }
 
 /**
@@ -1419,6 +1420,9 @@ async function sendChatMessageImpl(
       return webSession;
     };
 
+    /** Where this turn's own messages begin: the player's line. */
+    const turnStart = messages.length - 1;
+    let refused = false;
     for (let hop = 0; hop < MAX_HOPS; hop++) {
       /** Streamed lines emitted before this hop (the "answered" guard below). */
       const streamedBeforeHop = streamedReplies.length;
@@ -1470,7 +1474,7 @@ async function sendChatMessageImpl(
       // sei#62: the follow-up request that carries the tool results.
       if (hop > 0) console.log(`[sei/chat] continuation char=${args.characterId.slice(0, 8)} hop=${hop} sending tool results`);
       // #9 — abortable: a follow-up send aborts this signal.
-      const res = await llm.call({
+      const res = await callUnlessRefused(llm, {
         maxTokens: replyMaxTokens(tools),
         system,
         tools,
@@ -1481,7 +1485,22 @@ async function sendChatMessageImpl(
         ...(onTextDelta ? { onTextDelta } : {}),
         // 261125: observation only; fires on transports that already stream.
         ...(mark ? { onFirstToken: () => { if (!sawFirstToken) { sawFirstToken = true; mark('llm_first_token_ms'); } } } : {}),
+      }, {
+        surface: 'chat', // as every failure of this turn, on a call too
+        characterId: args.characterId,
+        retry: true,
+        shown: () => streamedReplies.length > streamedBeforeHop,
+        onRetry: () => { streamBuf = ''; shortLeadIn = ''; },
+        line: { sentAt: userMsg.ts, history: prep.history, from: turnStart },
       });
+      // 261230 (T857): nothing of a refused answer is hers. The half sentence
+      // it was cut in goes too, and the turn ends with what came before it.
+      if (res.refused) {
+        streamBuf = '';
+        shortLeadIn = '';
+        refused = true;
+        break;
+      }
       mark?.('llm_response_ms');
       if (isStreaming) {
         // This hop's trailing partial (a final sentence with no boundary punct,
@@ -1787,6 +1806,12 @@ async function sendChatMessageImpl(
       throw e;
     }
 
+    // 261230 (T857): refused with nothing to show for it. The chat shows its
+    // "couldn't reply" line, not an empty bubble (on a call she stays quiet).
+    if (refused && !isStreaming && !replyText.trim() && streamedReplies.length === 0 && !startSummon && !endCallRequested) {
+      throw Object.assign(new Error('MODEL_REFUSED'), { refused: true });
+    }
+
     // Voice streaming already persisted + pushed each sentence as it completed;
     // reuse those rows. Typed chat (and the non-streaming voice fallback) persists
     // the whole reply here as usual. On a VOICE turn a "(silence)" reply persists
@@ -1854,7 +1879,8 @@ async function sendChatMessageImpl(
     // Shape only — the classified token, never the message. Lazy import +
     // fire-and-forget per the analytics convention; capture() no-ops when
     // analytics is off.
-    void (async () => {
+    // A refused turn is counted where it was dropped (refusedTurn.ts).
+    if ((err as { refused?: boolean })?.refused !== true) void (async () => {
       try {
         const { captureSurfaceError, surfaceErrorClass } = await import('../analytics');
         captureSurfaceError('chat', surfaceErrorClass(err), args.characterId);
@@ -1917,13 +1943,13 @@ async function sendLaunchFailedTurnImpl(
   appendUncachedTail(messages, prep.clockNote);
 
   const llm = await buildLlmProvider();
-  const res = await llm.call({
+  const res = await callUnlessRefused(llm, {
     maxTokens: 200,
     system,
     stopSequences: TRANSCRIPT_STOP_SEQUENCES,
     messages,
     timeoutMs: CHAT_TIMEOUT_MS,
-  });
+  }, { surface: 'chat', characterId, retry: true });
   const replyText = textOf(res.content);
   if (!replyText) return [];
   return persistReplies(characterId, replyText, prep.punctuation, {
@@ -2009,14 +2035,14 @@ async function sendFirstMeetingTurnImpl(
     inflight.set(characterId, ctrl);
     try {
       const llm = await buildLlmProvider();
-      const res = await llm.call({
+      const res = await callUnlessRefused(llm, {
         maxTokens: 200,
         system,
         stopSequences: TRANSCRIPT_STOP_SEQUENCES,
         messages,
         timeoutMs: CHAT_TIMEOUT_MS,
         signal: ctrl.signal,
-      });
+      }, { surface: 'chat', characterId, retry: true });
       if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return [];
       const replyText = textOf(res.content);
       if (!replyText) return [];
@@ -2096,7 +2122,7 @@ async function sendVoiceGreetingTurnImpl(
     appendUncachedTail(messages, note, roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', prep.clockNote);
     const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
     if (opts.timing) opts.timing.llmStartAt = Date.now();
-    const first = await llm.call({
+    const first = await callUnlessRefused(llm, {
       maxTokens: replyMaxTokens(tools),
       system,
       tools,
@@ -2104,7 +2130,7 @@ async function sendVoiceGreetingTurnImpl(
       messages,
       timeoutMs: CHAT_TIMEOUT_MS,
       signal: ctrl.signal,
-    });
+    }, { surface: 'voice', characterId, retry: true });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return [];
     // 260917: run an announced lookup and speak its answer (one bounded hop).
     const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room });
@@ -2246,7 +2272,7 @@ async function sendCompanionVoiceTurnImpl(
 
     const llm = await buildLlmProvider();
     const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
-    const first = await llm.call({
+    const first = await callUnlessRefused(llm, {
       maxTokens: replyMaxTokens(tools),
       system,
       tools,
@@ -2254,7 +2280,7 @@ async function sendCompanionVoiceTurnImpl(
       messages,
       timeoutMs: CHAT_TIMEOUT_MS,
       signal: ctrl.signal,
-    });
+    }, { surface: 'voice', characterId, line: { sentAt: heard.ts, history: prep.history, from: 0 } });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return [];
     // 260917: run an announced lookup and speak its answer (one bounded hop).
     const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room });
@@ -2349,7 +2375,7 @@ async function sendVoiceIdleTurnImpl(
     appendUncachedTail(messages, note, opts.micSilent ? MIC_SILENT_NOTE : '', roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', prep.clockNote);
     const llm = await buildLlmProvider();
     const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
-    const first = await llm.call({
+    const first = await callUnlessRefused(llm, {
       maxTokens: replyMaxTokens(tools),
       system,
       tools,
@@ -2357,7 +2383,7 @@ async function sendVoiceIdleTurnImpl(
       messages,
       timeoutMs: CHAT_TIMEOUT_MS,
       signal: ctrl.signal,
-    });
+    }, { surface: 'voice', characterId });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return { messages: [] };
     // 260917: run an announced lookup and speak its answer (one bounded hop).
     const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room });
@@ -2674,7 +2700,7 @@ async function sendDesktopLineTurnImpl(
     } else appendUncachedTail(messages, DESKTOP_LINE_NOTES[kind], roomChangeTurnNote(characterId, prep.room), prep.clockNote);
     const llm = await buildLlmProvider();
     const tools = chatTools(llm, false, true, decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
-    const res = await llm.call({
+    const res = await callUnlessRefused(llm, {
       maxTokens: 120,
       system,
       tools,
@@ -2682,7 +2708,7 @@ async function sendDesktopLineTurnImpl(
       messages,
       timeoutMs: CHAT_TIMEOUT_MS,
       signal: ctrl.signal,
-    });
+    }, { surface: 'chat', characterId });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return skip('aborted');
     await honorRememberCalls(characterId, res.content);
     const replyText = textOf(res.content).trim();

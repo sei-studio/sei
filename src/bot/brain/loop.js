@@ -357,6 +357,22 @@ export function createLoop({ iterationCap, logger = console, speakReminder = nul
     }
   }
 
+  /**
+   * 261230 (T857): the call on the turns after her last answer was refused.
+   * What those turns told her goes (their line, the event, a picture), since
+   * any of it may be what was refused; the results of her own tool calls stay,
+   * they must follow the calls, and so does the world. `all`: from every turn.
+   */
+  function dropRefused({ all = false } = {}) {
+    const from = all ? 0 : messages.findLastIndex((m) => m.role === 'assistant') + 1
+    for (let i = from; i < messages.length; i++) {
+      if (messages[i].role !== 'user') continue
+      const kept = messages[i].content.filter((b) => b?.type === 'tool_result' || b?.name === 'snapshot')
+      messages[i].content = kept.length ? kept : [{ type: 'text', text: '(nothing to answer here)' }]
+      changedFrom = Math.min(changedFrom, i)
+    }
+  }
+
   /** A later turn carries the conversation, so the seed's copy is stale. */
   function supersedeSeedConversation() {
     if (!seedConversationSuperseded && messages.some((m) => m.seed && m.content.some((b) => SEED_SUPERSEDED_BLOCKS.has(b?.name)))) changedFrom = 0
@@ -372,6 +388,7 @@ export function createLoop({ iterationCap, logger = console, speakReminder = nul
     appendAssistant,
     appendToolResults,
     demoteOlderImages,
+    dropRefused,
     supersedeSeedConversation,
     noteTurnText,
     buildAnthropicPayload,

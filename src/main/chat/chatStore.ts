@@ -20,6 +20,39 @@ export async function appendMessage(characterId: string, msg: ChatMessage): Prom
   await appendFile(p, JSON.stringify(msg) + '\n', 'utf8');
 }
 
+/** Which rows a refused turn takes out of what the model reads (times in ms). */
+interface Refusal {
+  /** The rows sent from then on that stand above the entry: that turn. */
+  since?: number;
+  /** Every row sent before then (above the entry too). */
+  before?: number;
+}
+
+/**
+ * 261230 (T857): notes a refused turn (llm/refusedTurn.ts). An entry of its own
+ * at the end of the file, like every other write here: nothing already written
+ * is touched, and an older build skips it as a legacy system row.
+ */
+export async function appendRefusal(characterId: string, refusal: Refusal): Promise<void> {
+  const p = chatPath(characterId);
+  await appendFile(p, JSON.stringify({ id: `refused-${Date.now()}`, role: 'system', text: '', ts: Date.now(), refusal }) + '\n', 'utf8');
+}
+
+/** Puts `refused` on the rows the entries name. */
+function markRefused(rows: ChatMessage[]): ChatMessage[] {
+  const entries = rows.flatMap((m, at) => {
+    const r = (m as { refusal?: Refusal }).refusal;
+    return m.role === 'system' && r ? [{ ...r, at }] : [];
+  });
+  if (!entries.length) return rows;
+  return rows.map((m, i) => {
+    if (m.role === 'system') return m;
+    if (entries.some((e) => i < e.at && e.before !== undefined && m.ts < e.before)) return { ...m, refused: 'before' };
+    if (entries.some((e) => i < e.at && e.since !== undefined && m.ts >= e.since)) return { ...m, refused: 'line' };
+    return m;
+  });
+}
+
 /**
  * Drops legacy UI-only system rows from a read. Builds before 260703 persisted
  * `{ role: 'system', text: '<name> joined your world', ts }` (and the LAN
@@ -49,7 +82,7 @@ export async function readAll(characterId: string): Promise<ChatMessage[]> {
         }
       })
       .filter((m): m is ChatMessage => m !== null);
-    return filterLegacySystemRows(rows);
+    return filterLegacySystemRows(markRefused(rows));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw e;

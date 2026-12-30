@@ -97,6 +97,9 @@ function fmtAgo(now, at) {
   return `${h}h ago`
 }
 
+/** What a withheld player line reads as (withhold). */
+export const WITHHELD_LINE = '(something you were not able to answer)'
+
 /**
  * @param {{ onLine?: (who: 'player'|'you'|'other', text: string) => void, trackHandOvers?: boolean }} [opts]
  *   onLine (261011): every recorded line is also handed here, for the
@@ -257,8 +260,25 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
     return events.record(text, opts)
   }
 
+  /**
+   * 261230 (T857): these player lines were refused by the provider, their
+   * retry included. She no longer reads them, or every later turn could be
+   * refused as well; that something was said stays. null = the whole talk so
+   * far, for when the turns after such a line are refused too.
+   * @param {string[]|null} texts
+   */
+  function withhold(texts) {
+    if (texts === null) {
+      for (const ring of [playerLines, selfLines, olderPlayer, olderSelf]) ring.length = 0
+      return
+    }
+    const gone = new Set(texts.map((t) => String(t ?? '').trim().slice(0, RECENT_CHAT_LINE_TRUNC)))
+    for (const l of [...olderPlayer, ...playerLines]) if (!l.companion && gone.has(l.text)) l.text = WITHHELD_LINE
+  }
+
   return {
     recentChat: {
+      withhold,
       pushPlayer,
       pushSelf,
       formatPlayerBlock,

@@ -119,6 +119,9 @@ import { isWebTool, webToolsFor, replyTextOf, mergeFollowUpContent } from '../..
 import { getChatWebSession, resolveWebSearchSettings } from '../llm/webSearchSettings';
 import type { LlmMessage, LlmProvider, LlmResult, LlmToolDef } from '../llm/types';
 import { noteEmptyAnswer } from '../llm/emptyAnswer';
+import { callUnlessRefused } from '../llm/refusedTurn';
+import { isRefusedStop } from '../../bot/brain/llm/refusedAnswer.js';
+import { modelRows } from '../chat/transcript';
 import { createBackseatLog, NULL_BACKSEAT_LOG, type BackseatLog } from './backseatLog';
 import { actFlagFromEnv, CONTROL_TOOL, controlCall, controlEventNote } from '../computerUse/controlTool';
 import { ControlGate, type ControlOrigin } from '../computerUse/controlPolicy';
@@ -1466,14 +1469,14 @@ async function followUpWebLookup(p: {
     slog(s, 'web search paused the turn; resuming once');
   }
   const callNext = (): Promise<LlmResult> =>
-    p.llm.call({
+    callUnlessRefused(p.llm, {
       maxTokens: 400,
       system: p.system,
       tools: p.tools,
       messages,
       timeoutMs: CHAT_TIMEOUT_MS,
       signal: p.ctrl.signal,
-    });
+    }, { surface: 'backseat', characterId: s.characterId, retry: true });
   const next = await (p.timeCall ? p.timeCall(callNext) : callNext());
   // Client lookup: the first response's text was already spoken through
   // onLead, so only its non-web tool calls stay (the caller still honors
@@ -1516,7 +1519,7 @@ async function foldSessionNotes(s: Session, name: string, playerName: string): P
       timeoutMs: CHAT_TIMEOUT_MS,
       maxRetries: 0,
     });
-    return { text: replyTextOf(res.content, '\n'), cutOff: res.stopReason === 'max_tokens' };
+    return { text: isRefusedStop(res.stopReason) ? '' : replyTextOf(res.content, '\n'), cutOff: res.stopReason === 'max_tokens' };
   });
   if (changed) s.notesStats.folds++;
   else s.notesStats.failed++;
@@ -1605,7 +1608,7 @@ async function runTurn(
     s.historyAnchor = startOfLastTurns(history, RECENT_CAP);
     // 261220: this share's rows that just left the window go to the session
     // notes (rows taken before, and rows from before the share, are skipped).
-    if (evictRows(s.notes, history.slice(0, s.historyAnchor)) > 0) {
+    if (evictRows(s.notes, modelRows(history.slice(0, s.historyAnchor))) > 0) {
       void foldSessionNotes(s, character.name, config.preferred_name ?? '');
     }
   }
@@ -1613,9 +1616,14 @@ async function runTurn(
   // also the tail of `history`; drop that copy — the canonical one goes inline
   // below with the grid attached, and the model must not read it twice.
   let recent = history.slice(s.historyAnchor);
+  /** When this turn's own rows begin (the player's line, or anything said on a look). */
+  let turnAt = Date.now();
   if (tick.kind === 'user' && tick.text) {
     const last = recent[recent.length - 1];
-    if (last && last.role === 'user' && last.text === tick.text) recent = recent.slice(0, -1);
+    if (last && last.role === 'user' && last.text === tick.text) {
+      turnAt = last.ts;
+      recent = recent.slice(0, -1);
+    }
   }
   // appendOnly (261102): each row is its own text block, so appending the
   // line this tick produces leaves the block the breakpoint below sits on
@@ -1750,7 +1758,7 @@ async function runTurn(
   const silenceOffered = tick.kind === 'jolt' && (tick.joltReason === 'hud' || tick.joltReason === 'gain');
   const streamReply =
     llm.streaming === true && !webSearchOffered && !tools.some((t) => isWebTool(t.name)) && !silenceOffered;
-  const sentences = createSentenceStream();
+  let sentences = createSentenceStream();
   const streamedParts: string[] = [];
   let streamHeld = false;
   let streamEmit: Promise<void> = Promise.resolve();
@@ -1833,8 +1841,15 @@ async function runTurn(
     timing.llmStartAt = Date.now();
     lineTimings.set(s, { turnTag, timing });
   }
+  const forgetStream = (): void => {
+    sentences = createSentenceStream();
+    streamHeld = false;
+    seenHead = '';
+    pastSeen = false;
+    streamed.length = 0;
+  };
   const first = await timeModelCall(timing, () =>
-    llm.call({
+    callUnlessRefused(llm, {
       // One short line. A cap this low is itself a register control: it is
       // hard to write a paragraph in 100 tokens (backseatMaxTokens; 160 until
       // 261008, when Haiku 5.5 ran 30-47 words a line). 260804: a tick the player
@@ -1870,8 +1885,19 @@ async function runTurn(
             },
           }
         : {}),
+    }, {
+      surface: 'backseat',
+      characterId: s.characterId,
+      // A look nobody asked for is let go; the next one comes with a new picture.
+      retry: tick.kind === 'user' || tick.kind === 'start',
+      shown: () => streamedParts.length > 0 || leadSpoken,
+      onRetry: forgetStream,
+      line: { sentAt: turnAt, history, from: messages.length - 1 },
+      settled: () => Promise.all([streamEmit, leadEmit]),
     }),
   );
+  if (first.refused) forgetStream(); // the sentence it was cut in is not hers
+
   if (timing) {
     // The whole reply generated (261220: with streaming, the first line can
     // go out before this, and its stamps then end at firstTokenAt).

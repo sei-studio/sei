@@ -23,6 +23,7 @@ import type { LlmBackend, LlmCallParams, LlmProvider, LlmResult, LlmToolUse } fr
 import { textOfContent } from './messageMappers';
 import { webPageError } from './webPage';
 import { applyAnthropicModelDefaults } from '../../bot/brain/llm/anthropicModelDefaults.js';
+import { isRefusedStop, refusalCategory } from '../../bot/brain/llm/refusedAnswer.js';
 import { applyPickedModelRules } from '../../bot/brain/llm/pickedAnthropicModel.js';
 import { applyPromptBudget, describeBudgetReport } from '../../bot/brain/llm/promptBudget.js';
 
@@ -35,10 +36,10 @@ type ClientLike = {
 
 interface StreamLike extends AsyncIterable<unknown> {
   on?: (event: string, cb: (arg: unknown) => void) => unknown;
-  finalMessage: () => Promise<{ content: unknown[]; usage?: unknown; stop_reason?: string | null }>;
+  finalMessage: () => Promise<{ content: unknown[]; usage?: unknown; stop_reason?: string | null; stop_details?: unknown }>;
 }
 
-function toResult(res: { content: unknown[]; usage?: unknown; stop_reason?: string | null }): LlmResult {
+function toResult(res: { content: unknown[]; usage?: unknown; stop_reason?: string | null; stop_details?: unknown }): LlmResult {
   // The SDK hands a non-JSON 200 (a login page) back as its text.
   if (typeof res === 'string') throw webPageError();
   const content = (res.content ?? []) as Anthropic.Messages.ContentBlock[];
@@ -56,6 +57,7 @@ function toResult(res: { content: unknown[]; usage?: unknown; stop_reason?: stri
     text: textOfContent(content as Array<{ type?: string; text?: string }>),
     usage: u,
     stopReason: res.stop_reason ?? null,
+    ...(isRefusedStop(res.stop_reason) ? { refusalCategory: refusalCategory(res.stop_reason, res.stop_details as { category?: string } | null) } : {}),
   };
 }
 

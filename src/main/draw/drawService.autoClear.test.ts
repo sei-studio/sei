@@ -251,7 +251,7 @@ describe('Draw! forced restart (AUTO_CLEAR_WRONG_GUESSES)', () => {
   it('a refusal in the middle of the drawing is counted (261227)', async () => {
     script.hops = ['refuse'];
     await say('a blorp');
-    expect(vi.mocked(captureSurfaceError)).toHaveBeenCalledWith('draw', 'model_refusal', CHAR);
+    expect(vi.mocked(captureSurfaceError)).toHaveBeenCalledWith('draw', 'model_refusal', CHAR, { refusal_category: 'none' });
   });
 
   it('strips the character\'s own speaker tag from its chat lines', async () => {

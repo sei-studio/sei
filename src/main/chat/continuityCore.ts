@@ -29,6 +29,8 @@
 import type { ChatMessage } from '../../shared/ipc';
 import { buildFoldSystem, buildFoldUserText, extractRememberTag, extractSummaryTag, type FoldMsg } from './foldPrompt';
 import { playStoryText } from './playSummary';
+import { modelRows } from './transcript';
+import { isRefusedStop } from '../../bot/brain/llm/refusedAnswer.js';
 import { attachmentNote } from '../../shared/chatAttachments';
 
 /** Verbatim tail preserved after a fold. */
@@ -166,7 +168,7 @@ export function launchContinuityFrom(raw: readonly ChatMessage[], stored: Bridge
   for (const m of raw) {
     if (isCounted(m)) {
       seen++;
-      if (seen > watermark) recent.push({ role: m.role as 'user' | 'companion', text: withAttachmentNote(m), ts: m.ts });
+      if (seen > watermark) for (const r of modelRows([m])) recent.push({ role: r.role as 'user' | 'companion', text: withAttachmentNote(r), ts: r.ts });
     } else if (seen >= watermark && isPlayRow(m) && !isFoldedPlay(m, bridge)) {
       recent.push({ role: 'session', text: sessionText(m), ts: m.ts });
     }
@@ -223,7 +225,7 @@ export function selectFold(
   seen = 0;
   for (const m of raw) {
     if (isCounted(m)) {
-      if (seen >= from && seen < to) msgs.push({ role: m.role as 'user' | 'companion', text: withAttachmentNote(m), ts: m.ts });
+      if (seen >= from && seen < to) for (const r of modelRows([m])) msgs.push({ role: r.role as 'user' | 'companion', text: withAttachmentNote(r), ts: r.ts });
       seen++;
     } else if (takenSet.has(m)) {
       msgs.push({ role: 'session', text: sessionText(m), ts: m.ts });
@@ -312,6 +314,8 @@ export async function runFold(p: {
   }
   const raw = res.content.map((b) => (b.type === 'text' ? (b as unknown as { text: string }).text : '')).join('');
   if (res.stopReason === 'max_tokens') return { status: 'max_tokens', raw };
+  // 261230 (T857): half a refused reply has no tag, and would be taken for the summary.
+  if (isRefusedStop(res.stopReason)) return { status: 'empty', raw: '' };
   const summary = extractSummaryTag(raw);
   return summary ? { status: 'ok', summary, facts: extractRememberTag(raw), raw } : { status: 'empty', raw };
 }

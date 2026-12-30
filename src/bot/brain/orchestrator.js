@@ -82,6 +82,7 @@ import { resolveAdapterCaps } from './adapterDefaults.js'
 import { createWebSession, electronFetchProvider, botWebTools, isWebTool, runServerSearch } from '../web/webTools.js'
 import { sessionActionStats } from './actionStats.js'
 import { createOwedLine, canRecover, OWED_MAX_AGE_MS } from './owedLine.js'
+import { isRefusedStop, refusedError } from './llm/refusedAnswer.js'
 import { sessionDigest } from './sessionDigest.js'
 import { linkGoalToSpine, linkFinished } from './goalLink.js'
 import { rejoinKind } from './rejoin.js'
@@ -2463,6 +2464,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   /** Texts Sei wrote and queued as a player line (the voice call greeting). Never owed. */
   const ownPrompts = new Set()
   const noteOwnPrompt = (data) => { if (data?.ownPrompt === true) ownPrompts.add(String(data.text ?? '').trim()) }
+  let refusedInARow = 0
   const owed = createOwedLine({
     send: (rec) => {
       const data = { ...rec.data, text: owed.text(rec), message: owed.text(rec) }
@@ -2477,6 +2479,13 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     rateLimitWaitMs,
     llmKind: () => config.llm?.provider ?? 'anthropic',
     note: (what) => sessionActionStats.noteLineOwed(what),
+    // 261230 (T857): refused twice. The line leaves what she reads; when the
+    // line before it went the same way with no answered call in between, the
+    // cause sits further back and the whole talk goes.
+    withhold: (lines) => {
+      try { convoMemory.recentChat.withhold(refusedInARow > 0 ? null : lines) } catch {}
+      refusedInARow += 1
+    },
     logger,
   })
   // A terminal error sends the session's last reply_latency samples from
@@ -2539,6 +2548,12 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     const rec = owed.current
     const text = String(data?.text ?? data?.message ?? '').trim()
     if (rec && (text === owed.text(rec) || text === rec.lines[rec.lines.length - 1].text)) owedCarry.set(data, owed.release())
+  }
+
+  /** owedRetryNote, and on the retry of a refused answer how to say no herself (261230, T857). */
+  function retryNote(rec) {
+    const note = owedRetryNote(rec)
+    return note && rec.refusals ? { ...note, text: `${note.text} ${NUDGES.refusedLine}` } : note
   }
 
   /** What the retry turn adds under their line. */
@@ -3906,7 +3921,7 @@ function maybeWarnByteCap(loop, warned) {
           tickLoop._deliveringLine = delivering
           tickLoop._owedRetryOf = owedRetry
           try {
-            await handleActionTick(tickLoop, { playerMessage: String(chatText), who, teammate: isTeammateVoiceChat, seiChat: data?.seiChat === true, cutIn: cutInOf(data), owed: owedRetryNote(owedRetry) })
+            await handleActionTick(tickLoop, { playerMessage: String(chatText), who, teammate: isTeammateVoiceChat, seiChat: data?.seiChat === true, cutIn: cutInOf(data), owed: retryNote(owedRetry) })
           } finally {
             if (tickLoop._deliveringLine === delivering) tickLoop._deliveringLine = null
             // The turn never got to a model call.
@@ -4196,7 +4211,7 @@ function maybeWarnByteCap(loop, warned) {
         // reply sentence (the one a crossed hello takes), no ACK_LINE, no
         // "Answer it with say()", and no unanswered-line retry.
         const repeatAsk = (plainReply && !fromTeammate) ? repeatedAskFor(speakerName) : null
-        const owedNote = owedRetryNote(owedRetry)
+        const owedNote = retryNote(owedRetry)
         // 261227 (T820): she has spoken since this line, so this retry of it
         // may end without a word. Not _noReplyOwed: a real reply is still due
         // when that was about something else, so the line stays owed.
@@ -6126,7 +6141,8 @@ function maybeWarnByteCap(loop, warned) {
       // it running with nobody watching: a "stop" in the meantime found
       // nothing to stop, and its result was lost. Kept suspended, as after a
       // timed-out call.
-      if (onTheirLine && canRecover(err) && loop.inFlight && !loop._terminated) return
+      // 261230 (T857): a refused turn says nothing about the action either.
+      if ((err?.refused === true || (onTheirLine && canRecover(err))) && loop.inFlight && !loop._terminated) return
       terminateLoop(loop, `error: ${err && err.message}`)
     }
     if (loop._terminated) {
@@ -6346,6 +6362,23 @@ function maybeWarnByteCap(loop, warned) {
           // fall through to repairAfterAbort and synthesize an empty PLAYER
           // INTERRUPT turn.
           return
+        }
+        // 261230 (T857): the provider refused the answer. A line she already
+        // got out (the early say) stays said, and the call is made once more
+        // with it, as after a timeout, or the action that came after it would
+        // be lost. Otherwise the turn is over: a player line in it has its own
+        // retry (owedAfterTurn), and what this turn told her is taken out in
+        // case the loop goes on behind a running action.
+        if (err.refused === true) {
+          logger.warn?.(`[sei/orch] turn refused by the provider (${err.category}), dropped (loop=${loop.id})`)
+          if (loop._earlySay && !loop._refusedReplay) {
+            loop._refusedReplay = true
+            loop._replaySay = { id: loop._earlySay.id, text: loop._earlySay.text }
+            continue
+          }
+          loop._undeliveredFrame = null
+          loop.dropRefused({ all: refusedInARow > 0 })
+          throw err
         }
         // Phase 13: 402 from the cloud proxy means the user's ledger is empty
         // (depleted balance, no active subscription, trial already claimed).
@@ -7673,6 +7706,7 @@ function maybeWarnByteCap(loop, warned) {
         signal: loop.abortController.signal,
         timeoutMs: Math.max(config.anthropic.timeout_ms, 8000),
       })
+      if (isRefusedStop(resp.stopReason)) throw refusedError(resp)
       loop.appendAssistant(buildAssistantContent(resp))
       emitThinkIfFull(resp.text ?? '')
       const sayUse = (resp.toolUses ?? []).find(u => u.name === 'say')
@@ -7850,6 +7884,10 @@ function maybeWarnByteCap(loop, warned) {
       // 260725: replaying a say() this turn already spoke (timeout retry).
       ...(loop._replaySay ? { spokenSay: { id: loop._replaySay.id, text: loop._replaySay.text } } : {}),
       })
+      // 261230 (T857): a refused answer is a failed call. Nothing in it counts
+      // and it never reaches the history (runIterations, llm/refusedAnswer.js).
+      if (isRefusedStop(resp?.stopReason)) throw refusedError(resp)
+      refusedInARow = 0
       // VIS-02 delivery guard: a successful call delivered the full loop
       // history — including any attached-but-unconfirmed frame.
       loop._undeliveredFrame = null

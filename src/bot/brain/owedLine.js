@@ -46,6 +46,9 @@ export const OWED_RECHECK_MS = 1_000
 /** Gemini words a per-minute limit like a used-up quota. One more try, this much later. */
 export const OWED_SOFT_QUOTA_WAIT_MS = 10_000
 
+/** A refused call (llm/refusedAnswer.js) is tried once more and no further: some of it is meant. */
+export const OWED_REFUSED_TRIES = 1
+
 /** 75% to 125% of the wait. */
 export const spreadWait = (ms, random = Math.random) => Math.round(ms * (0.75 + random() * 0.5))
 
@@ -68,14 +71,16 @@ export function canRecover(err) {
  * @param {(err: any) => number} o.rateLimitWaitMs  the server's wait on a 429
  * @param {() => string} [o.llmKind]
  * @param {(what: {failed?: true, end?: string, older?: boolean}) => void} [o.note]  telemetry
+ * @param {(lines: string[]) => void} [o.withhold]  the provider refuses these lines: leave them out from now on
  * @param {{info?: Function}} [o.logger]
  * @param {() => number} [o.random]
  */
-export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () => 'anthropic', note = () => {}, logger = {}, random = Math.random }) {
+export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () => 'anthropic', note = () => {}, withhold = () => {}, logger = {}, random = Math.random }) {
   // retries: extra tries used. failures: calls that failed. acted: a turn on
   // the line started a game action (or stopped one) without a word.
   // limited: the last call for it was refused with a 429.
-  /** @type {null | { lines: {text: string, at: number}[], data: object, at: number, retries: number, failures: number, acted: boolean, limited: boolean, timer: any, queued: boolean }} */
+  // refusals: calls whose answer the provider refused.
+  /** @type {null | { lines: {text: string, at: number}[], data: object, at: number, retries: number, failures: number, acted: boolean, limited: boolean, refusals: number, timer: any, queued: boolean }} */
   let open = null
 
   const drop = () => {
@@ -88,7 +93,9 @@ export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () =>
   function giveUp(end, { older = false } = {}) {
     if (!open) return
     logger.info?.(`[sei/orch] player line given up: ${end} (extra tries: ${open.retries})`)
+    const lines = open.lines.map((l) => l.text)
     drop()
+    if (end === 'refused') { try { withhold(lines) } catch {} }
     try { note({ end, older }) } catch {}
   }
 
@@ -126,13 +133,15 @@ export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () =>
       // An older line nobody answered goes with the new one, as it does when
       // two lines land during one call (pendingInterrupt).
       const has = text.split('\n')
-      const before = open && !open.acted ? open.lines.filter((l) => !has.includes(l.text) && now - l.at < OWED_MAX_AGE_MS) : []
+      // Not one that was just refused: it would take the new line down with it.
+      const before = open && !open.acted && !open.refusals ? open.lines.filter((l) => !has.includes(l.text) && now - l.at < OWED_MAX_AGE_MS) : []
       if (open) { try { note({ end: 'replaced', older: true }) } catch {} }
+      if (open?.refusals) { try { withhold(open.lines.map((l) => l.text)) } catch {} }
       drop()
       const at = carry?.at ?? now
       open = {
         lines: [...before, { text, at }], data, at,
-        retries: carry?.retries ?? 0, failures: carry?.failures ?? 0, acted: carry?.acted ?? false, limited: carry?.limited ?? false,
+        retries: carry?.retries ?? 0, failures: carry?.failures ?? 0, acted: carry?.acted ?? false, limited: carry?.limited ?? false, refusals: carry?.refusals ?? 0,
         timer: null, queued: false,
       }
       return open
@@ -141,7 +150,7 @@ export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () =>
     release() {
       const rec = open
       drop()
-      return rec && { at: rec.at, retries: rec.retries, failures: rec.failures, acted: rec.acted, limited: rec.limited }
+      return rec && { at: rec.at, retries: rec.retries, failures: rec.failures, acted: rec.acted, limited: rec.limited, refusals: rec.refusals }
     },
     /** A turn took the queued try. */
     taken(rec) { rec.queued = false },
@@ -167,6 +176,7 @@ export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () =>
       const softQuota = !!err && err.isTimeout !== true && byokQuotaVerdict(err, llmKind()) === 'soft'
       if (softQuota && rec.retries > 0) return giveUp('terminal')
       if (rec.acted) return giveUp('acted')
+      if (err?.refused === true && (rec.refusals += 1) > OWED_REFUSED_TRIES) return giveUp('refused')
       if (rec.retries >= OWED_WAITS_MS.length || (!rec.limited && rec.failures > OWED_FAILED_WAITS_MS.length)) return giveUp('attempts')
       let ms = err ? spreadWait(OWED_FAILED_WAITS_MS[Math.min(rec.retries, OWED_FAILED_WAITS_MS.length - 1)], random) : OWED_WAITS_MS[rec.retries]
       // The server's own wait is a floor, so it is only spread upwards.

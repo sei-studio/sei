@@ -84,6 +84,7 @@ interface SseState {
   toolBuf: Map<number, { id?: string; name?: string; args: string }>;
   finishReason: string | null;
   usage: unknown;
+  refused?: boolean;
 }
 
 /**
@@ -92,7 +93,7 @@ interface SseState {
  */
 export function foldSseChunk(state: SseState, chunk: unknown): string | null {
   const c = chunk as {
-    choices?: Array<{ delta?: { content?: unknown; tool_calls?: unknown }; finish_reason?: string | null }>;
+    choices?: Array<{ delta?: { content?: unknown; tool_calls?: unknown; refusal?: unknown }; finish_reason?: string | null }>;
     usage?: unknown;
   };
   if (c?.usage) state.usage = c.usage;
@@ -111,6 +112,7 @@ export function foldSseChunk(state: SseState, chunk: unknown): string | null {
     if (typeof fn?.arguments === 'string') buf.args += fn.arguments;
     state.toolBuf.set(index, buf);
   }
+  if (delta.refusal) state.refused = true; // its own field; finish_reason still says 'stop'
   if (typeof delta.content === 'string' && delta.content) {
     state.text += delta.content;
     return delta.content;
@@ -229,10 +231,10 @@ export function createOpenAICompatProvider(opts: {
         else if (gate?.cut === 'length') state.finishReason = 'length';
         toolUses = drainSseToolCalls(state);
         usage = normalizeOpenAIUsage(state.usage);
-        stopReason = normalizeOpenAIStopReason(state.finishReason);
+        stopReason = state.refused ? 'refusal' : normalizeOpenAIStopReason(state.finishReason);
       } else {
         const data = (await resp.json()) as {
-          choices?: Array<{ message?: { content?: unknown; tool_calls?: unknown }; finish_reason?: string | null }>;
+          choices?: Array<{ message?: { content?: unknown; tool_calls?: unknown; refusal?: unknown }; finish_reason?: string | null }>;
           usage?: unknown;
         };
         const choice = data?.choices?.[0];
@@ -241,7 +243,8 @@ export function createOpenAICompatProvider(opts: {
         if (clientStops) text = applyStopSequences(text, p.stopSequences).text;
         toolUses = openAIToolCallsToUses(msg.tool_calls);
         usage = normalizeOpenAIUsage(data?.usage);
-        stopReason = normalizeOpenAIStopReason(choice?.finish_reason);
+        // A refusal has its own field and finish_reason 'stop'.
+        stopReason = msg.refusal ? 'refusal' : normalizeOpenAIStopReason(choice?.finish_reason);
         // Non-streaming with a delta sink (should not happen here, but keep
         // the contract: the sink always sees the text).
         if (p.onTextDelta && text) await p.onTextDelta(text);

@@ -84,6 +84,7 @@ export function createGeminiProvider(opts: {
     const data = (await resp.json()) as {
       candidates?: Array<{ finishReason?: string | null }>;
       usageMetadata?: unknown;
+      promptFeedback?: { blockReason?: string };
     };
     let { text, toolUses } = geminiPartsToResult(data);
     if (p.toolChoice && toolUses.length === 0 && text) {
@@ -103,7 +104,7 @@ export function createGeminiProvider(opts: {
       stopReason:
         toolUses.length > 0
           ? 'tool_use'
-          : normalizeGeminiStopReason(data?.candidates?.[0]?.finishReason),
+          : normalizeGeminiStopReason(data?.candidates?.[0]?.finishReason ?? data?.promptFeedback?.blockReason),
     };
   }
 

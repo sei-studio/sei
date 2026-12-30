@@ -127,6 +127,10 @@ describe('runFold', () => {
     expect((await runFold({ llm: llm('<summary>s</summary><remember></remember>'), summary: '', msgs, model: 'm' })).status === 'ok').toBe(true);
   });
 
+  it('half a refused reply is not the summary (261230)', async () => {
+    expect((await runFold({ llm: llm('Well, the player', 'refusal'), summary: '', msgs, model: 'm' })).status).toBe('empty');
+  });
+
   it('reports max_tokens and empty replies; an untagged reply is the summary', async () => {
     expect((await runFold({ llm: llm('<summary>cut', 'max_tokens'), summary: '', msgs, model: 'm' })).status).toBe('max_tokens');
     expect((await runFold({ llm: llm('  '), summary: '', msgs, model: 'm' })).status).toBe('empty');

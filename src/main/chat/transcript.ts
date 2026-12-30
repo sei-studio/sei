@@ -102,6 +102,26 @@ export function lookupMarker(lookup: ChatMessage['lookup']): string | null {
     : `[${queries.length ? `results of ${parts.join(' and ')}` : parts[0]} came back here]`;
 }
 
+/** What a player line the provider refused reads as from then on. */
+export const REFUSED_LINE = '(something you were not able to answer)';
+
+/**
+ * 261230 (T857): the rows as the model may read them. Of a refused turn her
+ * side goes and the player's stays as a note that they said something; with
+ * the words themselves the turns after it would be refused too. Talk that was
+ * itself the cause ('before') goes on both sides. Everything
+ * that puts chat rows into a prompt reads them through this.
+ */
+export function modelRows(rows: readonly ChatMessage[]): ChatMessage[] {
+  if (!rows.some((m) => m.refused)) return [...rows];
+  return rows.flatMap((m) => {
+    if (!m.refused) return [m];
+    if (m.role !== 'user' || m.refused === 'before') return [];
+    const { replyTo: _r, attachments: _a, ...rest } = m;
+    return [{ ...rest, text: REFUSED_LINE }];
+  });
+}
+
 /**
  * Map the persisted transcript into an alternating Anthropic messages array.
  * Exported for testing. Every emitted row — play rows included — flows through
@@ -128,9 +148,10 @@ export function lookupMarker(lookup: ChatMessage['lookup']): string | null {
  * string merge (their transcript alternates, so it rarely merges across turns).
  */
 export function toMessages(
-  history: ChatMessage[],
+  rows: readonly ChatMessage[],
   opts: { appendOnly?: boolean; memorySavedAt?: readonly (number | SavedNote)[] } = {},
 ): Array<{ role: 'user' | 'assistant'; content: unknown }> {
+  const history = modelRows(rows);
   const appendOnly = opts.appendOnly === true;
   // 261201 (pass 71): when a memory note was saved between two player
   // messages, the later one is led by a short user-side note saying so. The

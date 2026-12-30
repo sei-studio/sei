@@ -769,7 +769,8 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   (three failed calls, or cut by a hit or refused with a 429 four times),
   `expired` (older than 45 s when the next try was due, 120 s after a 429),
   `terminal` (an error no later try can change: bad key, no credit, own
-  quota, refused request), `stopped` (session ended or paused),
+  quota, refused request), `refused` (261230: the model refused the line and
+  its one retry), `stopped` (session ended or paused),
   `still_trying` (a try failed and the next one was due when the sample went
   out at 20 s, so she may have answered later). A failed call used to be
   plain `silent` / `error`; for the fault itself watch `attempts > 1`
@@ -777,6 +778,14 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   `owed_end` `attempts`, `acted`, `expired` and `still_trying` the part still
   unanswered. The
   fields are in brain/actionStats.js OWED_ENDS and brain/owedLine.js.
+  Refused answers (261230, T857). In game: error class `refusal` and
+  `refusal_category` (the last one) on `mc_session_actions`. Chat, calls and
+  Backseat: `surface_error` `model_refusal` with `refusal_category` and
+  `refusal_retry` (`answered` / `refused` / `none`: not asked again, because
+  part of it was already spoken or nobody was waiting), once per refused turn.
+  The category is the provider's own name (`none` when it gives none), never
+  its explanation, which can quote the talk. Success signal: the share of
+  `answered`, and no run of `model_refusal` for one character.
   Voice in game, "waited with no audio": there is no separate flag, and
   none is needed since 0.7.4-beta.2. An in-game voice turn that ends
   `aborted` played no audio by definition, and its `ms` is the time from the
