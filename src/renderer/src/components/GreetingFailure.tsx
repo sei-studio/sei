@@ -4,6 +4,7 @@
  * name: these are not her words.
  */
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { greetingAction, greetingRowReason, type GreetingFailReason } from '@shared/greetingFailure';
 import type { ChatMessage } from '@shared/ipc';
 import { useT } from '../lib/i18n';
@@ -82,15 +83,19 @@ export function GreetingFailure({ characterId, reason, text, offer, busy }: Gree
           )}
         </div>
       )}
-      {signInOpen ? (
-        <SignInModal
-          framingLabel={null}
-          onClose={() => {
-            setSignInOpen(false);
-            again();
-          }}
-        />
-      ) : null}
+      {/* On the body: from inside the message list its scrim stays under the message box. */}
+      {signInOpen
+        ? createPortal(
+            <SignInModal
+              framingLabel={null}
+              onClose={() => {
+                setSignInOpen(false);
+                again();
+              }}
+            />,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

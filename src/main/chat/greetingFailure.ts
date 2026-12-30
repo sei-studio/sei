@@ -2,17 +2,17 @@
  * Main side of a failed first greeting (T862): name the source and class for
  * the renderer (shared/greetingFailure.ts) and count it.
  */
-import { access, mkdir, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { getAiBackendKind } from '../apiKeyStore';
 import { loadConfig } from '../configStore';
-import { paths } from '../paths';
 import { surfaceErrorClass } from '../surfaceErrorClass';
 import { greetingFailReason, tagGreetingFailure, type GreetingSource } from '../../shared/greetingFailure';
 import type { ChatMessage } from '../../shared/ipc';
 import type { LlmResult } from '../llm/types';
 import { emptyAnswerClass } from '../llm/emptyAnswer';
+import { greetingOwedPath } from './chatStore';
 import { classifyUsageLimit } from './usageLimit';
 
 /** An answer with nothing in it: no line of hers, so no greeting. */
@@ -36,19 +36,16 @@ async function currentSource(): Promise<GreetingSource> {
 
 /**
  * She still owes her first greeting: it failed, and the chat is empty. Kept
- * with her memory (a reset removes it), because a call only dialled in between
+ * with her memory (a reset removes it, and so does the first chat row), because a call only dialled in between
  * stamps last_chatted, and that would read as "met before", also after a restart.
  */
-const owedFile = (characterId: string): string => path.join(paths.memoryDir(characterId), '.first-greeting-owed');
-
 export const greetingOwed = (characterId: string): Promise<boolean> =>
-  access(owedFile(characterId)).then(() => true, () => false);
+  access(greetingOwedPath(characterId)).then(() => true, () => false);
 
-export async function setGreetingOwed(characterId: string, owed: boolean): Promise<void> {
+export async function markGreetingOwed(characterId: string): Promise<void> {
   try {
-    if (!owed) return await rm(owedFile(characterId), { force: true });
-    await mkdir(paths.memoryDir(characterId), { recursive: true });
-    await writeFile(owedFile(characterId), '');
+    await mkdir(path.dirname(greetingOwedPath(characterId)), { recursive: true });
+    await writeFile(greetingOwedPath(characterId), '');
   } catch (err) {
     console.warn(`[sei/chat] greeting mark not saved: ${(err as Error).message}`);
   }

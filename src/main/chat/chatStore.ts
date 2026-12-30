@@ -14,10 +14,17 @@ function chatPath(characterId: string): string {
   return path.join(paths.memoryDir(characterId), 'chat.jsonl');
 }
 
+/**
+ * T862: marks a companion whose first greeting failed (greetingFailure.ts). It
+ * only means something while the chat is empty, so the first row removes it.
+ */
+export const greetingOwedPath = (characterId: string): string => path.join(paths.memoryDir(characterId), '.first-greeting-owed');
+
 export async function appendMessage(characterId: string, msg: ChatMessage): Promise<void> {
   const p = chatPath(characterId);
   await mkdir(path.dirname(p), { recursive: true });
   await appendFile(p, JSON.stringify(msg) + '\n', 'utf8');
+  await rm(greetingOwedPath(characterId), { force: true }).catch(() => {});
 }
 
 /**

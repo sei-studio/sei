@@ -10,7 +10,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -423,6 +423,37 @@ describe('called her before trying again', { timeout: 30_000 }, () => {
     expect(rows(id)).toEqual([]);
   });
 
+  const marked = async (id: string): Promise<boolean> => (await readdir(path.join(dir, 'profiles', 'local', 'memory', id)).catch(() => [] as string[])).includes('.first-greeting-owed');
+
+  it('the player wrote first: she owes no greeting any more, also once the chat is cleared', async () => {
+    use('ollama', closed);
+    const id = meet();
+    await open(id);
+    expect(await marked(id)).toBe(true);
+    use('ollama', base);
+    answer = HELLO.ollama;
+    await store.getState().send(id, 'hello?', undefined, undefined, { typed: true });
+    expect(await marked(id)).toBe(false);
+    await (await import('./chatStore')).clear(id);
+    store.getState().resetForScope();
+    hits = 0;
+    await open(id);
+    expect(hits).toBe(0);
+  });
+
+  it.each(['chat', 'call'])('deleted while her %s greeting fails: her folder stays gone', async (kind) => {
+    use('openai', base);
+    answer = { status: 401, body: {}, delayMs: 80 };
+    const id = meet();
+    const asked = kind === 'chat' ? open(id) : main.sendVoiceGreetingTurn(id).catch(() => {});
+    await vi.waitFor(() => expect(hits).toBe(1));
+    h.chars.delete(id);
+    await rm(path.join(dir, 'profiles', 'local', 'memory', id), { recursive: true, force: true });
+    await asked;
+    expect(await readdir(path.join(dir, 'profiles', 'local', 'memory')).catch(() => [])).not.toContain(id);
+    expect(rows(id)).toEqual([]);
+  });
+
   it('never without a failed greeting: a cleared chat stays as it is', async () => {
     use('ollama', base);
     answer = HELLO.ollama;
@@ -701,6 +732,18 @@ describe('the call greeting fails', { timeout: 30_000 }, () => {
     onCallWith(id);
     expect((await dial(id)).map((m) => m.text)).toEqual([expect.stringMatching(/hey Robin/i)]);
     expect(onCallNotice).not.toHaveBeenCalled();
+    expect(h.surfaceError).not.toHaveBeenCalled();
+  });
+
+  it('she only noted something down: the call works, so no notice and no error', async () => {
+    use('openai', base);
+    answer = { status: 200, body: { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 't1', type: 'function', function: { name: 'remember', arguments: '{"text":"Robin called"}' } }] }, finish_reason: 'tool_calls' }] } };
+    const id = meet();
+    onCallWith(id);
+    expect(await dial(id)).toEqual([]);
+    expect(hits).toBeGreaterThan(0);
+    expect(onCallNotice).not.toHaveBeenCalled();
+    await new Promise((r) => setTimeout(r, 50));
     expect(h.surfaceError).not.toHaveBeenCalled();
   });
 

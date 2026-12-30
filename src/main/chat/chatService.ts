@@ -31,7 +31,7 @@ import {
   type ChatAttachmentUpload,
 } from '../../shared/chatAttachments';
 import { classifyUsageLimit, notePersonaRefusal, raiseUsageLimitPopup } from './usageLimit';
-import { EmptyGreetingError, greetingFailed, greetingOwed, setGreetingOwed } from './greetingFailure';
+import { EmptyGreetingError, greetingFailed, greetingOwed, markGreetingOwed } from './greetingFailure';
 import { personaCloudAllowed } from '../cloud/personaModeration';
 import { lastAllowancePeriodDays } from '../cloud/allowanceWindow';
 import { resetsDaily } from '../../shared/freePlayReset';
@@ -49,7 +49,7 @@ import {
 import { isWebTool, webToolsFor, splitTextAroundServerSearch, replyTextOf, mergeFollowUpContent } from '../../bot/web/webTools.js';
 import { getChatWebSession, resolveWebSearchSettings } from '../llm/webSearchSettings';
 import type { LlmCallParams, LlmMessage, LlmProvider, LlmResult, LlmToolDef } from '../llm/types';
-import { noteEmptyAnswer } from '../llm/emptyAnswer';
+import { emptyAnswerClass, noteEmptyAnswer } from '../llm/emptyAnswer';
 import type { UserConfig } from '../../shared/characterSchema';
 import { appendMemory, humanizeMemoryStamps, memoryEntries, withoutForgetNote } from '../../bot/brain/memory/memoryLog.js';
 import { isSilenceFiller } from '../../bot/brain/silenceFiller.js';
@@ -1933,6 +1933,9 @@ async function sendLaunchFailedTurnImpl(
   });
 }
 
+/** Deleted for sure (an unreadable file is not that). */
+const characterGone = (characterId: string): Promise<boolean> => getCharacter(characterId).then((c) => !c, () => false);
+
 /**
  * In-flight first-meeting turn per character. A second chat:opened arriving
  * while one runs returns the same promise instead of firing a duplicate greeting.
@@ -1982,8 +1985,7 @@ async function sendFirstMeetingTurnImpl(
     // world) — the kind gate that once restricted this to system-cast uniques
     // was dropped so user-authored and World-invited companions greet too.
     // T862: unless her greeting failed: a call dialled since then stamped it too.
-    const owed = await greetingOwed(characterId);
-    if (character.last_chatted && !owed) return [];
+    if (character.last_chatted && !(await greetingOwed(characterId))) return [];
     const transcript = await chatStore.readAll(characterId);
     if (transcript.length > 0) return [];
 
@@ -2029,13 +2031,12 @@ async function sendFirstMeetingTurnImpl(
       });
       if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return [];
       const replyText = textOf(res.content);
+      // No tools are offered here, so without words there is no greeting at all.
       if (!replyText) throw new EmptyGreetingError(res);
-      const greeting = await persistReplies(characterId, replyText, prep.punctuation, {
+      return await persistReplies(characterId, replyText, prep.punctuation, {
         truncated: res.stopReason === 'max_tokens',
         local: llm.backend === 'local',
       });
-      if (owed) await setGreetingOwed(characterId, false);
-      return greeting;
     } catch (err) {
       // Superseded by a real user message — the greeting is best-effort, so a
       // deliberate abort is not a failure; drop it silently. Real errors still
@@ -2054,7 +2055,9 @@ async function sendFirstMeetingTurnImpl(
       if (!scopedTurnCurrent()) return [];
       // Her persona was refused: its popup says so.
       if (await notePersonaRefusal(err, 'chat', characterId)) return [];
-      await setGreetingOwed(characterId, true);
+      // Deleted meanwhile: nobody is left to greet, and a mark would bring her folder back.
+      if (await characterGone(characterId)) return [];
+      await markGreetingOwed(characterId);
       // T862: tell the renderer why, so the chat can say it.
       throw await greetingFailed(err, characterId);
     })
@@ -2135,7 +2138,11 @@ async function sendVoiceGreetingTurnImpl(
     await honorRememberCalls(characterId, res.content);
     const rememberCalled = res.content.some((b) => b.type === 'tool_use' && b.name === 'remember');
     const replyText = textOf(res.content);
-    if (!replyText) throw new EmptyGreetingError(res);
+    if (!replyText) {
+      // Only a note to remember, say: she works, she just said nothing.
+      if (!emptyAnswerClass(res, true)) return [];
+      throw new EmptyGreetingError(res);
+    }
     return await persistReplies(characterId, replyText, prep.punctuation, {
       voice: true,
       rememberCalled,
@@ -2148,8 +2155,9 @@ async function sendVoiceGreetingTurnImpl(
     // say why she is quiet (T864), unless a popup already does.
     const superseded = (): boolean => ctrl.signal.aborted || inflight.get(characterId) !== ctrl || !scopedTurnCurrent();
     if (superseded() || (await notePersonaRefusal(err, 'voice', characterId))) return [];
+    if (await characterGone(characterId)) return [];
     const failure = await greetingFailed(err, characterId, 'voice');
-    if ((await chatStore.readAll(characterId)).length === 0) await setGreetingOwed(characterId, true);
+    if ((await chatStore.readAll(characterId)).length === 0) await markGreetingOwed(characterId);
     if ((await raiseUsageLimitPopup(err, 'voice', characterId)) || superseded()) return [];
     throw failure;
   } finally {

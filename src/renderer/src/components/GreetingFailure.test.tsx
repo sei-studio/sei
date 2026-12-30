@@ -21,6 +21,16 @@ import { Button } from './Button';
 import { GreetingFailure, GreetingStatus } from './GreetingFailure';
 import { SignInModal } from './SignInModal';
 
+/** Portals render nowhere without a DOM: note where to, and keep the content findable. */
+const portal = vi.hoisted(() => ({ to: [] as unknown[] }));
+vi.mock('react-dom', async (orig) => ({
+  ...(await orig<typeof import('react-dom')>()),
+  createPortal: (node: unknown, to: unknown) => {
+    portal.to.push(to);
+    return node;
+  },
+}));
+
 const retryGreeting = vi.fn(async () => {});
 const navigate = vi.fn();
 
@@ -89,6 +99,7 @@ describe('GreetingFailure', () => {
   });
 
   it('an expired Sei sign-in asks to sign in, then tries again', async () => {
+    vi.stubGlobal('document', { body: 'BODY' });
     seed(true, 'cloud-proxy');
     const r = render('sign_in');
     expect(r.findAll(Button)).toHaveLength(1);
@@ -97,8 +108,11 @@ describe('GreetingFailure', () => {
     r.find(Button)!.onClick!(undefined as never);
     await r.settle();
     expect(retryGreeting).not.toHaveBeenCalled();
+    // Over the whole window: inside the message list the message box stays on top.
+    expect(portal.to.at(-1)).toBe('BODY');
     r.find(SignInModal)!.onClose();
     expect(retryGreeting).toHaveBeenCalledExactlyOnceWith('c1');
+    vi.unstubAllGlobals();
   });
 
   it('waits while she is trying, and has no button once the player wrote', () => {
