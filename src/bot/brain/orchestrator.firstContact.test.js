@@ -204,6 +204,93 @@ describe('261012 crossed greeting', () => {
   })
 })
 
+// T857 (261230): a line sent after her hello had shown is an answer to it, not
+// a line that crossed it. It took the crossed note all the same (21 of 21
+// unanswered greetings in the 261230 replay), which asks for silence and
+// switches the retry off.
+describe('T857 a line that answers her hello', () => {
+  const CROSSED = 'it already answers their hello'
+  const ANSWERED = 'They saw your hello and wrote this back'
+  const say = (text) => ({ id: `s${text.length}`, name: 'say', input: { text } })
+  const sayTurn = (text) => ({ text: '', toolUses: [say(text), { id: 'el', name: 'end_loop', input: {} }] })
+  const endTurn = { text: '', toolUses: [{ id: 'el', name: 'end_loop', input: {} }] }
+  const textOf = (call) => JSON.stringify(call?.messages ?? call)
+
+  /** Her hello, then the player's first line `ms` after it showed. */
+  async function lineAfterHello(text, ms, script) {
+    _setTickIntervalForTests(10_000_000)
+    const provider = makeProvider(script)
+    const { adapter } = makeAdapter()
+    const orch = createOrchestrator({ adapter, config: makeConfig(), reenqueue: () => {}, _anthropicOverride: provider })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      await orch.handleDispatch('sei:idle', { reason: 'just_connected_first_spawn', quietMs: 0 })
+      await flush()
+      vi.setSystemTime(Date.now() + ms)
+      orch.recordIncomingChat('Steve', text)
+      await orch.handleDispatch('sei:chat_received', chat(text))
+      await flush()
+    } finally {
+      vi.useRealTimers()
+    }
+    return { provider, adapter }
+  }
+  const said = (adapter) => adapter.chat.mock.calls.map((c) => String(c[0]))
+
+  it.each([['hey sui', 3_000], ["how's it going", 4_000], ["how's it going", 8_000]])('"%s" %i ms after it: owed, and told not to greet again', async (text, ms) => {
+    const { provider } = await lineAfterHello(text, ms, [sayTurn('heyyy steve'), sayTurn('good, you?')])
+    const t = textOf(provider.calls[1])
+    expect(t).toContain(ANSWERED)
+    expect(t).toContain('without greeting them or introducing yourself again')
+    expect(t).toContain('Answer it with say().')
+    expect(t).not.toContain(CROSSED)
+    // Nothing on this turn lets her end it without a word.
+    expect(t).not.toContain('then skip say()')
+    expect(t).not.toContain('it needs no reply')
+    expect(t).not.toContain('do not call say()')
+  })
+
+  it.each([
+    ['only private text', { text: 'they want to know how i am', toolUses: [] }],
+    ['only a goal', { text: '', toolUses: [{ id: 'sg', name: 'setGoal', input: { goal: 'get wood' } }] }],
+  ])('%s in reply: asked again', async (_n, quiet) => {
+    const { provider, adapter } = await lineAfterHello("how's it going", 4_000, [sayTurn('heyyy steve'), quiet, sayTurn('good, you?')])
+    expect(provider.calls.length).toBe(3)
+    expect(textOf({ messages: provider.calls[2].messages.slice(-1) })).toContain('did NOT call say()')
+    expect(said(adapter)).toContain('good, you?')
+  })
+
+  it('mid-action too', async () => {
+    const { provider } = await lineAfterHello("how's it going", 4_000, [
+      { text: '', toolUses: [say('heyyy steve'), { id: 'g1', name: 'gather', input: { name: 'oak_log' } }] },
+      sayTurn('good, you?'),
+    ])
+    const t = textOf(provider.calls[1])
+    expect(t).toContain("You're currently: gather")
+    expect(t).toContain(ANSWERED)
+    expect(t).not.toContain(CROSSED)
+  })
+
+  // The opposite failure: a second hello on lines that did cross.
+  it('sent before a reader could have seen it: still crossed, no word asked for', async () => {
+    const { provider, adapter } = await lineAfterHello('hey sui', 1_200, [sayTurn('heyyy steve'), endTurn, sayTurn('hey again')])
+    const t = textOf(provider.calls[1])
+    expect(t).toContain(CROSSED)
+    expect(t).not.toContain(ANSWERED)
+    // Her hello is above their line in the conversation here.
+    expect(t).not.toContain('it comes right after their line')
+    expect(provider.calls.length).toBe(2)
+    expect(said(adapter)).toEqual(['heyyy steve'])
+  })
+
+  it('only their first line gets it', async () => {
+    _setTickIntervalForTests(10_000_000)
+    const { provider } = await lineAfterHello('hey sui', 25_000, [sayTurn('heyyy steve'), sayTurn('hi')])
+    expect(textOf(provider.calls[1])).not.toContain(ANSWERED)
+    expect(textOf(provider.calls[1])).not.toContain(CROSSED)
+  })
+})
+
 // 261017 (pass 13): the first-spawn tick is a P3 idle that waits behind any
 // running loop. When the player's hello got there first, the reply greeted
 // them (GREETING_HINT), and the tick must not greet them again.
