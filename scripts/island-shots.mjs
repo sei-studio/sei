@@ -692,7 +692,7 @@ async function forms() {
   for (const house of houses) {
     await clickBuilding(page, house);
     await page.waitForTimeout(800);
-    if ((await panelKind(page)) === 'character' && (await page.locator(`${PANEL} header h1`).innerText()) === own) break;
+    if ((await panelKind(page)) === 'character' && (await page.locator(`${PANEL} header h1`).first().innerText()) === own) break;
     await page.keyboard.press('Escape');
     await page.waitForTimeout(400);
   }
