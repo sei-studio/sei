@@ -133,6 +133,9 @@ export interface ActResult {
 
 export class TownState {
   private readonly beings = new Map<string, Being>();
+  /** On the disk, but their file cannot be read just now. Not in the town, and nothing of theirs is forgotten. */
+  private readonly away = new Map<string, Being>();
+  unread: readonly string[] = [];
   private roster: Roster = { player: null, members: [], houseOf: new Map() };
   private seen: TownSeen = 'closed';
   private playerAt: TownPlace | null = 'yourHouse';
@@ -188,7 +191,7 @@ export class TownState {
 
   saved(): Record<string, SavedBeing> {
     return Object.fromEntries(
-      [...this.beings].map(([id, b]) => [id, { at: b.stand.at, sit: b.stand.sit, order: b.order?.do === 'follow' ? null : b.order, lastTalk: b.lastTalk, free: b.free, news: b.news }]),
+      [...this.beings, ...this.away].map(([id, b]) => [id, { at: b.stand.at, sit: b.stand.sit, order: b.order?.do === 'follow' ? null : b.order, lastTalk: b.lastTalk, free: b.free, news: b.news }]),
     );
   }
 
@@ -266,6 +269,13 @@ export class TownState {
       if (ids.has(id)) continue;
       this.end(b, 'left', 0);
       this.beings.delete(id);
+      if (this.unread.includes(id)) this.away.set(id, b);
+      this.dirty = true;
+    }
+    for (const [id, b] of this.away) {
+      if (ids.has(id)) this.beings.set(id, b);
+      else if (this.unread.includes(id)) continue;
+      this.away.delete(id);
       this.dirty = true;
     }
   }
@@ -455,7 +465,7 @@ export class TownState {
 
   /** Deleted, or her memory was reset: nothing of what they did here is left. */
   forget(id: string): void {
-    const b = this.beings.get(id);
+    const b = this.beings.get(id) ?? this.away.get(id);
     if (!b) return;
     b.news = [];
     b.met = null;

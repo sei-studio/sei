@@ -371,3 +371,14 @@
     transition: none;
   }
 }
+
+/* ── On the island (island/look.css): lighter navy cards without a line; the
+      plan somebody has, or is offered first, is a lighter one. ── */
+:root[data-home-view='island'] .planCard {
+  background: var(--surface);
+  border-color: transparent;
+}
+:root[data-home-view='island'] :is(.planCardActive, .planCardRecommended) {
+  background: var(--bg4);
+  box-shadow: none;
+}

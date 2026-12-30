@@ -23,8 +23,9 @@ describe('the news line', () => {
     expect(line({ kind: 'basket', coins: 12, seeds: 1 }, home('a'))).toBe('Ann changed their house.');
     expect([line(), line(home('gone')), line({ kind: 'basket', coins: 0, seeds: 0 })]).toEqual([null, null, null]);
   });
-  it('says what is wrong with the file, but not when an older copy took its place', () => {
+  it('says what is wrong with the file, and when an older copy took its place', () => {
     expect(problemLine('broken', t)).toContain('The old file was kept.');
-    expect([problemLine('restored', t), problemLine(null, t)]).toEqual([null, null]);
+    expect(problemLine('restored', t)).toBe('The island was restored from an earlier day, so the newest things may be missing.');
+    expect(problemLine(null, t)).toBeNull();
   });
 });

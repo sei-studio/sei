@@ -4,9 +4,8 @@
  * keyboard, and what stays open when the graphics go.
  */
 import React from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { createPortal } from 'react-dom';
-import { usePanelFrame } from '../lib/panelFrame';
 import { openPage, MiniEvent, type MiniElement, type Page } from '../lib/miniDom.testutil';
 
 /** The scene the town talks to: it draws nothing and says what was asked of it. */
@@ -337,11 +336,11 @@ describe('the other view', () => {
 describe('what grew', () => {
   const sui = 'bbf5b66f-2f0f-4918-a953-a2cf66d5a586';
   /** Answers like main: what a look brought stays until it is said. */
-  async function growing(news: object[], problem: string | null = null): Promise<{ growLook: ReturnType<typeof vi.fn>; growAct: ReturnType<typeof vi.fn> }> {
+  async function growing(news: object[], problem: string | null = null): Promise<{ growLook: Mock<() => Promise<object | null>>; growAct: Mock<() => Promise<object | null>> }> {
     const { newGrowth } = await import('@shared/grow');
     const g = { ...newGrowth('x', Date.now(), 0), homes: { [sui]: { slots: { roof_top: { part: 'flag', since: 0, by: 'self' }, door: { part: 'door home', since: 0, by: 'start' } }, paint: {}, yard: [], moved: 0, next: 0, turns: 0, had: [] } } };
     const answer = (left: object[]): object => ({ growth: problem ? null : { ...g, news: left }, problem, held: false, news: left });
-    const api = { growLook: vi.fn(async () => answer(news)), growAct: vi.fn(async () => ({ ...answer([]), code: 'ok' })) };
+    const api = { growLook: vi.fn(async (): Promise<object | null> => answer(news)), growAct: vi.fn(async (): Promise<object | null> => ({ ...answer([]), code: 'ok' })) };
     Object.assign((globalThis as unknown as { window: { sei: object } }).window.sei, { town: { shown: vi.fn(), view: vi.fn(async () => null), order: vi.fn(), arrived: vi.fn(), attend: vi.fn(), onChanged: () => () => {}, onGesture: () => () => {}, ...api } });
     return api;
   }
@@ -376,6 +375,49 @@ describe('what grew', () => {
     await wait(600);
     expect(line()).toBe('This island was saved by a newer version of Sei. Update Sei to see it.');
     expect([scenes.grown, t.growAct.mock.calls]).toEqual([[], []]);
+  });
+  it('is said once when it cannot be put away, and that is not tried again at once', async () => {
+    const news = [{ kind: 'home', who: sui, slot: 'roof_top', part: 'flag' }];
+    const t = await growing(news);
+    // The disk is full: main answers with what is in the file, news and all.
+    t.growAct.mockImplementation(async () => (t.growAct.mock.calls.length > 20 ? null : { ...(JSON.parse(JSON.stringify(await t.growLook())) as object), code: 'closed' }));
+    const said: string[] = [];
+    await open({}, [who(sui, 'Sui')]);
+    for (let i = 0; i < 12; i++) { await wait(100); if (line() && said.at(-1) !== line()) said.push(line()!); }
+    expect(said).toEqual(['Sui changed their house.']);
+    expect(t.growAct).toHaveBeenCalledTimes(1);
+    // Something new on top of it is said alone.
+    t.growLook.mockImplementation(async () => ({ growth: { ...(await import('@shared/grow')).newGrowth('x', Date.now(), 0), news: [...news, { kind: 'land', land: 'meadow', stage: 3 }] }, problem: null, held: false, news: [] }));
+    const { growLook } = await import('./growth/useGrowth');
+    await growLook();
+    await wait(50);
+    expect(line()).toBe('There is new land by the island.');
+    expect(t.growAct).toHaveBeenCalledTimes(2);
+  });
+  it('stays as it was when the file cannot be read for a moment', async () => {
+    const t = await growing([]);
+    await open({}, [who(sui, 'Sui')]);
+    await wait(600);
+    const { growLook, useGrowthStore } = await import('./growth/useGrowth');
+    const before = useGrowthStore.getState().growth;
+    expect(before).not.toBeNull();
+    t.growLook.mockImplementation(async () => ({ growth: null, problem: 'unreadable', held: false, news: [] }));
+    await growLook();
+    await wait(50);
+    expect(useGrowthStore.getState().growth).toBe(before);
+    expect(line()).toContain("Sei can't read the island's file right now.");
+  });
+  it('a copy that took the place of the file is said before the news', async () => {
+    const t = await growing([{ kind: 'land', land: 'meadow', stage: 3 }]);
+    const look = t.growLook.getMockImplementation()!;
+    t.growLook.mockImplementationOnce(async () => ({ ...(await look()), problem: 'restored' }));
+    await open({}, [who(sui, 'Sui')]);
+    await wait(600);
+    expect([line(), t.growAct.mock.calls.length]).toEqual(['The island was restored from an earlier day, so the newest things may be missing.', 0]);
+    const { growLook } = await import('./growth/useGrowth');
+    await growLook();
+    await wait(50);
+    expect(line()).toBe('There is new land by the island.');
   });
   it('of another account is put away at once, and asked for anew', async () => {
     const t = await growing([]);
@@ -603,6 +645,9 @@ describe('the menu and the party row', () => {
 });
 
 describe('the frame round a page', () => {
+  // The modules are fresh for each test: the page must ask the same one as the frame.
+  let usePanelFrame: typeof import('../lib/panelFrame')['usePanelFrame'];
+  beforeEach(async () => { ({ usePanelFrame } = await import('../lib/panelFrame')); });
   function Screen(): React.ReactElement {
     const frame = usePanelFrame();
     return <p data-framed={String(frame !== null)}>{frame?.actions ? createPortal(<button type="button">Own button</button>, frame.actions) : null}</p>;

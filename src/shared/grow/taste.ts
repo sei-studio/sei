@@ -146,19 +146,13 @@ export const hueGap = (a: number, b: number): number => Math.abs(((a - b + 540) 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(Math.max(v, lo), hi);
 
 export interface Paints {
-  /** Best first. Empty: the roof keeps its wood. */
+  /** Best first. Empty: nothing they wear has a colour. */
   roof: string[];
-  wall: string | null;
   accent: string | null;
 }
-/** White and grey clothes say nothing: then the wall takes the tone of what they like most. The forest keeps the bare wood. */
-const WALL: Record<Tag, LCH | null> = {
-  night: [0.84, 0.055, 300], sea: [0.84, 0.065, 205], snow: [0.88, 0.045, 240], forest: null, flowers: [0.89, 0.05, 20], machine: [0.76, 0.012, 260],
-  cosy: [0.89, 0.075, 88], adventure: [0.82, 0.06, 72], study: [0.84, 0.05, 150], festive: [0.86, 0.075, 55], treasure: [0.8, 0.09, 92],
-};
 export const topTag = (t: Taste): Tag => TAGS.reduce((a, b) => (t[b] > t[a] ? b : a));
 
-export function paintsOf(l: Looks, t: Taste): Paints {
+export function paintsOf(l: Looks): Paints {
   const look = rec(l.look);
   const being = rec(look.being);
   const worn = [look.hatColor, look.extraColor, look.topColor, look.bottomColor, look.topColor2, look.hatColor2, being.fur, look.hairColor].filter(isHex);
@@ -167,49 +161,28 @@ export function paintsOf(l: Looks, t: Taste): Paints {
       .filter(([L, C]) => C > 0.045 || (L < 0.42 && C > 0.02))
       .map(([L, C, H]) => hexOf([clamp(L, 0.42, 0.74), clamp(C, 0.085, 0.16), H])),
   )];
-  const light = [look.topColor2, look.topColor, being.fur2, look.hairColor].filter(isHex).map(lch).find(([L, C]) => L > 0.72 && C > 0.035);
-  const wall = light ?? WALL[topTag(t)];
   const main = roof[0] ? lch(roof[0])[2] : null;
   const accent = [look.extraColor, look.trim, look.hatColor2, look.topColor2, look.eyeColor, look.hairColor].filter(isHex).find((c) => {
     const [, C, H] = lch(c);
     return C > 0.07 && (main === null || hueGap(H, main) > 35);
   });
-  return { roof, wall: wall ? hexOf([Math.min(wall[0], 0.9), clamp(wall[1], 0.012, 0.09), wall[2]]) : null, accent: accent ?? null };
-}
-
-/** Two roofs somebody would take for the same colour. */
-export function sameRoof(a: string | undefined, b: string | undefined): boolean {
-  if (!a || !b) return !a && !b;
-  const [p, q] = [lch(a), lch(b)];
-  return hueGap(p[2], q[2]) < 24 && Math.abs(p[0] - q[0]) < 0.14;
-}
-
-/** A roof that no other house has: their own colours first, then their first one turned step by step round the wheel. */
-export function freeRoof(own: readonly string[], taken: readonly (string | undefined)[]): string | null {
-  const free = (c: string): boolean => !taken.some((q) => q !== undefined && sameRoof(c, q));
-  const mine = own.find(free);
-  if (mine || own.length === 0) return mine ?? null;
-  const [L, C, H] = lch(own[0]);
-  for (let step = 1; step < 14; step++) {
-    const c = hexOf([L, C, (H + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * 26 + 360) % 360]);
-    if (free(c)) return c;
-  }
-  return own[0];
+  return { roof, accent: accent ?? null };
 }
 
 const NAMED: Record<string, string> = {
   red: '#d8453c', teal: '#4a9a92', gold: '#eab040', pink: '#f088a8', blue: '#4a7fc8', violet: '#8a62c0', green: '#5fa050', navy: '#3a4a90', sand: '#d8b47a',
   cream: '#e8dcc0', steel: '#8f98ac', grey: '#9aa0ac', white: '#eef3fa', silver: '#c3ccda', copper: '#b9743f', rose: '#f088a8', ...FIND_COLOUR,
 };
+/** How far a colour is from the one somebody has in mind. */
+export function apart(want: string, c: string): number {
+  const [L, C, H] = lch(want), [l, k, h] = lch(c);
+  return (hueGap(H, h) / 60) * Math.min(C, k) * 8 + Math.abs(L - l) * 1.2 + Math.abs(C - k) * 3;
+}
 /** The version of a part that comes closest to a colour they wear; undefined: as it is painted. */
 export function versionFor(part: string, want: string | null): string | undefined {
   const cols = (PARTS.get(part)?.colours ?? []).filter((c) => NAMED[c]);
   if (!want || cols.length === 0) return undefined;
-  const [L, C, H] = lch(want);
-  const far = (c: string): number => {
-    const [l, k, h] = lch(NAMED[c]);
-    return (hueGap(H, h) / 60) * Math.min(C, k) * 8 + Math.abs(L - l) * 1.2 + Math.abs(C - k) * 3;
-  };
+  const far = (c: string): number => apart(want, NAMED[c]);
   return cols.reduce((a, b) => (far(b) < far(a) ? b : a));
 }
 

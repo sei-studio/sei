@@ -1275,7 +1275,7 @@ export interface StartupWarnings {
 export interface GrowLook {
   /** Null: not shown now, and nothing is written over. `problem` says why. */
   growth: Growth | null;
-  /** Said to the player only for `newer`, `unreadable` and `broken`. */
+  /** Said to the player, each once. */
   problem: 'broken' | 'restored' | 'newer' | 'unreadable' | null;
   /** The computer's clock is behind the island: nothing goes by until it has caught up. */
   held: boolean;

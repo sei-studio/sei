@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import type { ChatMessage } from '../../shared/ipc';
 import { judge } from '../../shared/grow';
-import { factsOf, kindOfGame } from './growFacts';
+import { factsInPieces, factsOf, kindOfGame } from './growFacts';
 
 const T = Date.UTC(2026, 9, 5, 17);
 const MIN = 60_000;
@@ -23,6 +23,28 @@ it('says how much was spoken in a call', () => {
   const [f] = factsOf('a', rows, 0, 60);
   expect([f.kind, f.lines, judge(f).counts]).toEqual(['call', 2, true]);
   expect(judge(factsOf('a', [rows[3]], 0, 60)[0]).counts).toBe(false);
+});
+it('a thousand calls are read as fast as one: what was said is gone through once', async () => {
+  const rows: ChatMessage[] = [];
+  let looked = 0;
+  for (let c = 0; c < 1000; c++) {
+    for (let i = 0; i < 20; i++) rows.push(Object.defineProperty(row({ ts: T + c * 60 * MIN + i * MIN }), 'voice', { get: () => (looked++, true) }));
+    rows.push(row({ role: 'system', ts: T + c * 60 * MIN + 20 * MIN, event: { kind: 'call', durationMs: 20 * MIN } as ChatMessage['event'] }));
+  }
+  const facts = factsOf('a', rows, 0, 60);
+  expect([facts.length, new Set(facts.map((f) => f.lines))]).toEqual([1000, new Set([20])]);
+  expect(looked).toBeLessThan(4 * 20_000);
+  // Piece by piece it is the same, and others have their turn in between.
+  let turns = 0;
+  const other = setInterval(() => { turns += 1; }, 0);
+  expect(await factsInPieces('a', rows, 0, 60, 500)).toEqual(facts);
+  clearInterval(other);
+  expect(turns).toBeGreaterThan(1);
+});
+it('lines that are not in order are still found', () => {
+  const rows = [5, 1, 3].map((m) => row({ ts: T + m * MIN, voice: true }));
+  rows.push(row({ role: 'system', ts: T + 6 * MIN, event: { kind: 'call', durationMs: 2 * MIN } as ChatMessage['event'] }));
+  expect(factsOf('a', rows, 0, 60)[0].lines).toBe(2);
 });
 it('reads who won at chess, and does not count a game that was left', () => {
   const moves = Array.from({ length: 40 }, () => ({ san: 'e4', uci: 'e2e4' }));

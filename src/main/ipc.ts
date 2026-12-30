@@ -1157,6 +1157,8 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       // UserConfig.added_default_ids (they live in the World tab otherwise),
       // so "remove from library" strips the id from that list. The legacy
       // removed_default_ids field is no longer consulted anywhere.
+      // T845: counted while they are still in the party. Coming back later, only the last days would be.
+      await growBeforeWipe();
       const { updateConfig } = await import('./configStore');
       let removed = false;
       await updateConfig((cfg) => {
@@ -1286,6 +1288,8 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     if (deps.supervisor.isActive(id)) {
       throw new Error('Cannot remove the currently summoned character. Stop first.');
     }
+    // T845: while they are still in the party, or their last days together are not counted.
+    await growBeforeWipe();
     const { updateConfig } = await import('./configStore');
     let removed = false;
     await updateConfig((cfg) => {
@@ -1298,7 +1302,6 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     // sweep uses (skips the cloud-mirror enqueue inside characterStore.
     // deleteCharacter that would 403 against RLS for a foreign-owned row).
     const { unlink, rm } = await import('node:fs/promises');
-    await growBeforeWipe();
     const targets = [
       paths.characterPath(id),
       paths.characterPortraitPath(id),
