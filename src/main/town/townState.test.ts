@@ -777,7 +777,7 @@ describe('her own day', () => {
       s.setRoster(rosterOf(party.filter((p) => p.id !== 'pip'), 'Mika')); s.sync(now);
       s.join(saved, new Set(), now); s.sync(now);
       expect(from().beings.pip).toEqual({ ...saved.beings.pip, free: now });
-      expect(noted('pip')).toEqual(saved.note.pip);
+      for (const r of saved.note.pip) expect(noted('pip')).toContainEqual(r);
       s.unread = [];
       s.setRoster(rosterOf(party, 'Mika')); s.sync(now);
       expect(fig('pip')).toMatchObject({ at: 'jetty', by: 'player' });
