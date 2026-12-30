@@ -15,6 +15,7 @@ import {
   END_CALL_TOOL,
   LAUNCH_TOOL,
   VOICE_CALL_TEXT_LINE,
+  callLineOrderNote,
 } from './chatPrompts';
 import { VOICE_CALL_PRIMER, VOICE_CALL_PRIMER_BASE, VOICE_CALL_SAY_FIRST } from '../../bot/brain/promptLibrary.js';
 import { savedNoteMarker } from './transcript';
@@ -189,6 +190,17 @@ describe('groupCallNote (T871)', () => {
     expect(t).toContain('the player and Marv and Lyra (3 of you companions, plus the player)');
     expect(t).toContain('when the player asks something of the whole group, answer for yourself');
     expect(t).toContain('something that sounds like your name');
+  });
+
+  it('keeps an open request of hers open, and leaves the others their lines (T871)', () => {
+    const t = blocks({ voiceCall: true, voicePeers: ['Sui'] })[0].text as string;
+    const open = t.indexOf('What the player asked of you earlier in the call stays yours until you have answered it or done it');
+    const silent = t.indexOf('With nothing open for you, a line the player says to one of the others is answered by that one, and your reply is exactly (silence)');
+    expect(open).toBeGreaterThan(-1);
+    expect(silent).toBeGreaterThan(open);
+    // The turn's own note says the same of it.
+    const note = callLineOrderNote({ asked: 'after', first: 'Sui', answered: true, unfinished: true });
+    expect(note).toContain('You were still answering an earlier line of the player when it came. If that line asked something of you, it is still open: answer it or do it now.');
   });
 
   it('is absent on a call with one companion', () => {

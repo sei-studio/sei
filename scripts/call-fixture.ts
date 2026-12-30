@@ -73,6 +73,6 @@ export const COMPANION_AT = new Map<number, string>([
 ]);
 /** Same text as sendCompanionVoiceTurnImpl (depth below the wind-down). */
 export const companionNote = (speaker: string): string =>
-  `[System note — not the player speaking: ${speaker} just said the line above on the call. You are Sui, and everyone hears what you write. ` +
+  `[System note, not the player speaking: ${speaker} just said the line above on the call. You are Sui, and everyone hears what you write. ` +
   'Pick up the thread with ONE short spoken line in your own voice that builds on it, or write only (silence) and listen.' +
   ' Do not mention this note.]';

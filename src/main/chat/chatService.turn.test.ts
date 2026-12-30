@@ -61,7 +61,7 @@ vi.mock('../llm/webSearchSettings', () => ({
 }));
 
 import type { ChatDeps } from './chatService';
-import { chatRowHidden, type CallLineOrder, type LanHost, type SpokenLineContext } from '../../shared/ipc';
+import { CallLineOrderSchema, CallNameSchema, chatRowHidden, type CallLineOrder, type LanHost, type SpokenLineContext } from '../../shared/ipc';
 import { sendChatMessage, launchMatchesPrompt, sendLaunchFailedTurn, sendVoiceIdleTurn, sendCompanionVoiceTurn, sendVoiceGreetingTurn, observeVoiceLine, cancelInflightTurn, CHAT_ABORTED } from './chatService';
 import { setCallActive } from '../voice/callState';
 import { readAll as chatStoreRead, appendMessage } from './chatStore';
@@ -1414,7 +1414,7 @@ describe('single-shot voice turns keep their note after the cache breakpoint (26
     const { marked, tail } = split(req.messages);
     expect(marked).toContain('(Sui, on the call): this game is chaos');
     expect(marked).not.toContain('System note');
-    expect(tail).toContain('Sui just said the line above on the call');
+    expect(tail).toContain('[System note, not the player speaking: Sui just said the line above on the call');
     expect(tail).toMatch(/\[now: \w{3} \d{1,2} \w{3} \d{4}, \d{2}:\d{2}\]/);
     expect(tail).not.toContain('System note, not the player speaking: the current');
   });
@@ -1591,6 +1591,15 @@ describe('typed chat latency (261125, O5)', () => {
   });
 });
 
+describe('a companion with a very long name on a group call (T871)', () => {
+  it('is a valid caller on every call route', () => {
+    const first = 'Ottilie '.repeat(20).trim();
+    expect(first.length).toBeGreaterThan(80);
+    expect(CallLineOrderSchema.parse({ asked: 'after', first, answered: true })).toEqual({ asked: 'after', first, answered: true });
+    expect(CallNameSchema.parse(first)).toBe(first);
+  });
+});
+
 describe('the order a group-call line is asked in (T871)', () => {
   const sent = async (order?: CallLineOrder): Promise<string> => {
     createSpy.mockResolvedValueOnce({ content: [{ type: 'text', text: 'sure' }] });
@@ -1605,6 +1614,8 @@ describe('the order a group-call line is asked in (T871)', () => {
     expect(after).toContain('Sui was asked first. What Sui said is above.');
     expect(after).not.toContain('still open');
     expect(await sent({ asked: 'after', first: 'Sui', answered: false, unfinished: true })).toMatch(/Sui has not said anything so far\. .*still open/);
+    // Whether that one spoke is not known on a second try, so it is not said.
+    expect(await sent({ asked: 'after', first: 'Sui' })).not.toMatch(/is above|so far/);
     for (const order of [undefined, { asked: 'after' } as const]) expect(await sent(order)).not.toContain('asked first');
   });
 });

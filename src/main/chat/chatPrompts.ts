@@ -324,8 +324,10 @@ export function groupCallNote(peers: string[]): string {
     'Everyone on the call hears everything. The others get their own turn on what the player says and answer for ' +
     'themselves, so when the player asks something of the whole group, answer for yourself. A line said to ' +
     'your name, to something that sounds like your name, or going on from what you just said is for you, so ' +
-    'answer it. When the player is talking with one of the others, that one answers, and your reply is exactly ' +
-    '(silence). ' +
+    'answer it. What the player asked of you earlier in the call stays yours until you have answered it or done ' +
+    'it, so when that is still open, give the answer or do it on your next turn, even if the player is talking ' +
+    'with one of the others by then. With nothing open for you, a line the player says to one of the others is ' +
+    'answered by that one, and your reply is exactly (silence). ' +
     'Keep every turn to ONE short spoken line so the others get a word in. ' +
     'When a back-and-forth is genuinely going somewhere, keep it alive and build on it instead of closing it off; ' +
     'only bow out (say nothing) once a thread has actually run its course or you have nothing to add. ' +
@@ -344,8 +346,10 @@ export function callLineOrderNote(order: CallLineOrder | undefined): string {
   const { first } = order;
   return (
     `[The player's last line has the name ${first} in it, so ${first} was asked first. ` +
-    (order.answered ? `What ${first} said is above. ` : `${first} has not said anything so far. `) +
-    (order.unfinished ? 'You were still answering the line before that when it came, so your answer to it is still open. ' : '') +
+    (order.answered ? `What ${first} said is above. ` : order.answered === false ? `${first} has not said anything so far. ` : '') +
+    (order.unfinished
+      ? 'You were still answering an earlier line of the player when it came. If that line asked something of you, it is still open: answer it or do it now. '
+      : '') +
     'It is your turn now: answer if there is something for you to say or do, or write only (silence) and listen.]'
   );
 }

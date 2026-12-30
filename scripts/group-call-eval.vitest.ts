@@ -18,10 +18,15 @@
  * GC_ONLY   scene ids, comma separated. GC_REPS repeats (1). GC_LEADS: which
  *           characters lead a scene, as indexes (all).
  *
+ * Scenes 11 and 12 (two and three on the call): the player asks companion 1 for
+ * something and says a line to companion 0 before the answer is out. `did` in
+ * the results is whether companion 1 still did it: joined, hung up or said
+ * goodbye, saved it to memory.
+ *
  * Key: ANTHROPIC_API_KEY, else ~/.sei-dev/anthropic-test-key; never printed.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { it, vi } from 'vitest';
@@ -62,7 +67,8 @@ vi.mock('../src/main/chat/sdk', async () => {
       stream: (params: never, opts?: never) => {
         st.mayCall();
         const s = real.messages.stream(params, opts);
-        void s.finalMessage().then((m) => done(params, m as unknown as Msg), () => {});
+        // A stopped answer is billed too, for what it had read and written.
+        void s.finalMessage().then((m) => done(params, m as unknown as Msg), () => { if (s.currentMessage) st.bill(s.currentMessage.usage); });
         return s;
       },
     },
@@ -111,7 +117,7 @@ vi.mock('../src/renderer/src/lib/voice/dictation', async (importOriginal) => ({
 import type { ChatDeps } from '../src/main/chat/chatService';
 import { observeVoiceLine, sendChatMessage, sendCompanionVoiceTurn } from '../src/main/chat/chatService';
 import { appendMessage } from '../src/main/chat/chatStore';
-import { _setUserDataOverride } from '../src/main/paths';
+import { _setUserDataOverride, paths } from '../src/main/paths';
 import { devRoomSource, setRoomSource } from '../src/main/seilink/roomContext';
 import { setCallActive } from '../src/main/voice/callState';
 import type { CallLineOrder, ChatMessage, SpokenLineContext } from '../src/shared/ipc';
@@ -140,7 +146,14 @@ interface Scene {
   room?: true;
   /** Who owes an answer (index), for the reader. */
   owed: number[];
+  /** The player's next line, before companion 1 has answered the first. */
+  then?: (c: Char[]) => string;
+  /** What the first line asks companion 1 to do. */
+  asks?: Ask;
 }
+type Ask = 'join' | 'bye' | 'remember';
+/** The next line comes this long after the first: inside the wait for the first words of an answer, so it stops them. */
+const THEN_MS = 300;
 const OPEN: Before[] = [['player', 'hey, i just got home'], [0, 'Hey, there you are.'], [1, 'Took you long enough.'], ['player', 'yeah, traffic was awful'], [1, 'Ugh, the worst. Go sit down for a bit.'], [0, 'And get something to drink.']];
 const SCENES: Scene[] = [
   { id: '1a-named', size: 2, by: 'player', line: (c) => `${c[1].name}, what did you have for dinner?`, owed: [1] },
@@ -156,6 +169,21 @@ const SCENES: Scene[] = [
   { id: '9a-trio-named', size: 3, by: 'player', line: (c) => `${c[1].name}, how was your day?`, owed: [1] },
   { id: '9b-trio-group', size: 3, by: 'player', line: () => 'What do you all think, should I cut my hair short?', owed: [0, 1, 2] },
   { id: '10-misheard', size: 2, by: 'player', line: (c) => `${c[1].heard}, what did you have for dinner?`, owed: [1] },
+  ...([['11', 2], ['12', 3]] as const).flatMap(([n, size]) =>
+    ([
+      ['a-join', 'join', 'join my world'],
+      ['b-bye', 'bye', ''],
+      ['c-remember', 'remember', 'remember my exam is on Friday'],
+    ] as const).map(([id, asks, what]): Scene => ({
+      id: `${n}${id}`,
+      size,
+      by: 'player',
+      line: (c) => (asks === 'bye' ? `Bye ${c[1].name}, talk later.` : `${c[1].name}, ${what}.`),
+      then: (c) => `${c[0].name}, how was your day?`,
+      asks,
+      owed: [0, 1],
+    })),
+  ),
   // Alone with the player (s...): plain talk, and lines that make her reach for a tool.
   { id: 's1-where', size: 1, by: 'player', line: () => "where are you right now? who's around?", owed: [0] },
   { id: 's2-remember', size: 1, by: 'player', line: () => 'My dog Biscuit turned three today, we got him a little cake.', owed: [0] },
@@ -208,6 +236,9 @@ it('group call eval', { timeout: 60 * 60_000 }, async () => {
   let raws: Array<{ who: string; text: string }> = [];
   /** What the app was asked to do besides talking. */
   let tools: string[] = [];
+  /** Who joined the world and who hung up. */
+  const joined = new Set<string>();
+  const hungUp = new Set<string>();
   let t0 = 0;
   let scripted = '';
   const working = async <T>(p: Promise<T>): Promise<T> => {
@@ -225,7 +256,7 @@ it('group call eval', { timeout: 60 * 60_000 }, async () => {
   };
   const deps = {
     getLanState: () => ({ kind: 'closed' }),
-    summon: async () => void tools.push('summon'),
+    summon: async (id: string) => { tools.push('summon'); joined.add(id); },
     leaveGame: () => {},
     emitReply: (id: string, message: ChatMessage, speech: SpokenLineContext) => push?.({ characterId: id, message, speech }),
   } as unknown as ChatDeps;
@@ -249,7 +280,7 @@ it('group call eval', { timeout: 60 * 60_000 }, async () => {
       // does, with a greeting from everyone and one player line, so the director's records are the usual ones.
       voiceGreet: async (id: string) => push?.({ characterId: id, message: row('companion', 'Hey.', Date.now()), speech: {} }),
       // The same arguments the chat:send, voice:observe and voice:companion-turn handlers pass on (main/ipc.ts).
-      chatSend: (a: { characterId: string; text: string; voicePeers?: string[]; order?: CallLineOrder }) => t0 === 0 ? Promise.resolve({ replies: [], streamed: true }) : working(sendChatMessage({ ...a, voiceCall: true }, deps)),
+      chatSend: (a: { characterId: string; text: string; voicePeers?: string[]; order?: CallLineOrder }) => t0 === 0 ? Promise.resolve({ replies: [], streamed: true }) : working(sendChatMessage({ ...a, voiceCall: true }, deps).then((r) => { if (r.endCall) hungUp.add(a.characterId); return r; })),
       voiceObserve: (a: { characterId: string; from: string; text: string; stop?: boolean }) => t0 === 0 ? Promise.resolve() : observeVoiceLine(a.characterId, a.from, a.text, { stop: a.stop }),
       voiceCompanionTurn: async (a: { characterId: string; speakerName: string; text: string; peers: string[]; depth?: number }) => {
         if (t0 === 0 || ++reactions > MAX_REACTIONS) return [];
@@ -285,7 +316,7 @@ it('group call eval', { timeout: 60 * 60_000 }, async () => {
         if (spent >= MAX_USD) throw new Error(`stopped at $${spent.toFixed(4)}`);
         _setUserDataOverride(await mkdtemp(path.join(tmpdir(), 'sei-group-call-')));
         setRoomSource(scene.room ? devRoomSource(path.resolve('src/main/seilink/__fixtures__/room-pack/room.json')) : null);
-        t0 = 0; heard = []; raws = []; tools = []; reactions = 0; reacted.clear(); scripted = '';
+        t0 = 0; heard = []; raws = []; tools = []; reactions = 0; reacted.clear(); joined.clear(); hungUp.clear(); scripted = '';
 
         // Dial, faster than real time; nothing of the model runs yet.
         speedUp = 40;
@@ -312,8 +343,14 @@ it('group call eval', { timeout: 60 * 60_000 }, async () => {
         if (on.some((c) => !names.includes(c.name))) throw new Error('a companion on the call has lost her name');
         t0 = Date.now();
         lastBusyAt = t0;
-        if (scene.by === 'player') (st.dictation as Dictation).onUtterance(line);
-        else {
+        const next = scene.then?.(on);
+        if (scene.by === 'player') {
+          (st.dictation as Dictation).onUtterance(line);
+          if (next) {
+            await sleep(THEN_MS);
+            (st.dictation as Dictation).onUtterance(next);
+          }
+        } else {
           // Companion 1 says a line of her own: written and pushed as main does it.
           scripted = line;
           const msg = row('companion', line, Date.now());
@@ -322,9 +359,21 @@ it('group call eval', { timeout: 60 * 60_000 }, async () => {
         }
         // Over once nothing has run for longer than the director's longest pause between two turns.
         while (Date.now() - t0 < 60_000 && (busy > 0 || Date.now() - lastBusyAt < 1_900)) await sleep(50);
+        const asked = on[1]?.id;
+        let did: string | undefined;
+        if (scene.asks) {
+          const memory = await readFile(path.join(paths.memoryDir(asked), 'MEMORY.md'), 'utf8').catch(() => '');
+          did =
+            scene.asks === 'join' ? (joined.has(asked) ? 'joined' : 'no')
+            : scene.asks === 'remember' ? (/exam/i.test(memory) ? 'saved' : 'no')
+            : hungUp.has(asked) ? 'hung up' : heard.some((h) => h.who === on[1].name) ? 'said something' : 'no';
+          // Asked of companion 1 alone, so nobody else should come along or hang up.
+          const too = on.filter((c) => c.id !== asked && (joined.has(c.id) || hungUp.has(c.id))).map((c) => c.name);
+          if (too.length) did += `, also ${too.join(' and ')}`;
+        }
         useVoiceStore.getState().endCall();
         await sleep(20);
-        appendFileSync(results, `${JSON.stringify({ key, arm: ARM, scene: scene.id, rep, on: on.map((c) => c.name), by: scene.by === 'player' ? 'Mika' : on[1].name, line, owed: scene.owed.map((i) => on[i].name), heard, raws, tools, spent })}\n`);
+        appendFileSync(results, `${JSON.stringify({ key, arm: ARM, scene: scene.id, rep, on: on.map((c) => c.name), by: scene.by === 'player' ? 'Mika' : on[1].name, line, ...(next ? { then: next } : {}), ...(did ? { did } : {}), owed: scene.owed.map((i) => on[i].name), heard, raws, tools, spent })}\n`);
       }
     }
   }

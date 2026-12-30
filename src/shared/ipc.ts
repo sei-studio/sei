@@ -2413,11 +2413,19 @@ export interface CallLineOrder {
   /** With 'after' (the line is in her transcript already): who was asked first.
    *  Absent when the player has typed something since. */
   first?: string;
-  /** With `first`: that one has said something to it. */
+  /** With `first`: that one has said something to it. Absent when that may have changed since it was noted. */
   answered?: boolean;
   /** With `first`: she was still answering an older line when this one came. */
   unfinished?: boolean;
 }
+/** A companion's name as the call routes carry it. As long as she is named: characters have no limit, and a line must not get lost over it. */
+export const CallNameSchema = z.string();
+export const CallLineOrderSchema = z.object({
+  asked: z.enum(['first', 'after']),
+  first: CallNameSchema.optional(),
+  answered: z.boolean().optional(),
+  unfinished: z.boolean().optional(),
+});
 
 /**
  * The shape of `window.sei` in renderer code.

@@ -790,8 +790,8 @@ interface NamedLine {
   ownLoop: boolean;
   answered: boolean;
   waiting: string[];
-  /** The player typed something since, so this is no longer their last line. */
-  typedSince: boolean;
+  /** `typedLines` when it was said: more by now, and it is no longer the player's last line. */
+  typed: number;
   /** Transcript rows the waiting ones must have before they are asked. */
   rows: Promise<unknown>[];
   timer: number;
@@ -800,6 +800,8 @@ interface NamedLine {
 let named: NamedLine | null = null;
 /** Counts the player's spoken lines (and the ends of calls): a waiting turn runs only on the newest. */
 let playerLines = 0;
+/** Counts what the player typed to somebody on the call. */
+let typedLines = 0;
 /**
  * How long the others wait with nothing heard of the one who was named, from
  * the line or from what she said last. An answer usually starts well inside
@@ -807,6 +809,14 @@ let playerLines = 0;
  * shortest quiet after which the idle starter would speak up.
  */
 const NAMED_LIMIT_MS = 5_000;
+/**
+ * How long the others also wait for the player to stop talking, once it is
+ * their turn. Most spoken sentences are over by then, and the line they become
+ * takes the waiting ones over. A signal that stays on longer is as likely the
+ * room: noise reads as speech for up to MAX_UTTERANCE_MS (15 s) at a stretch,
+ * and nobody should be left waiting for a fan.
+ */
+const PLAYER_SPEAKING_LIMIT_MS = 4_000;
 /** Her send returned: room for a last line still on its way over IPC. */
 const NAMED_GRACE_MS = 200;
 function armNamedTimer(n: NamedLine, ms: number): void {
@@ -826,6 +836,8 @@ const playerTurns = new Map<string, { spoke: boolean; waited: boolean; done: Pro
 /** Who was still answering a line of the player when the next one, with another
  * name in it, stopped her (T871). Her waiting turn says so, until one runs to its end. */
 const cutShort = new Set<string>();
+/** The newest line each busy companion may react to once her own turn is over (T871). */
+const nextReaction = new Map<string, object>();
 /** Greetings on their way, by companion (T871): she is asked nothing until it is out. */
 const greetings = new Map<string, Promise<void>>();
 function greet(characterId: string, peers?: string[]): void {
@@ -1837,9 +1849,14 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // T871: her own turn on the player's line comes first. If she spoke in it
     // (or the player moved on meanwhile) this line is only something she heard.
     const own = playerTurns.get(decision.reactorId);
+    // Of several such lines she gets the newest to react to, the others she heard.
     if (own) {
+      const mine = {};
+      nextReaction.set(decision.reactorId, mine);
       await own.done;
-      if (own.spoke || mySeq !== directorSeq) {
+      const newest = nextReaction.get(decision.reactorId) === mine;
+      if (newest) nextReaction.delete(decision.reactorId);
+      if (!newest || own.spoke || mySeq !== directorSeq) {
         void mirrorLines(speakerId, lines, decision.reactorId);
         return;
       }
@@ -1951,13 +1968,14 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         // send's replies stream through onCompanionText like any other turn.
         let holdsReconnectSlot = false;
         try {
+          let order = incoming.from === 'player' ? incoming.order : undefined;
           for (let attempt = 0; ; attempt += 1) {
             directorSendFailed.delete(speakerId);
             directorSendSeq.set(speakerId, mySeq);
             try {
               await useChatStore
                 .getState()
-                .send(speakerId, incoming.text, undefined, peers, { spoken: true, ...(incoming.interrupted ? { interrupted: incoming.interrupted } : {}), ...(incoming.order ? { order: incoming.order } : {}) });
+                .send(speakerId, incoming.text, undefined, peers, { spoken: true, ...(incoming.interrupted ? { interrupted: incoming.interrupted } : {}), ...(order ? { order } : {}) });
             } finally {
               // Only its own record: a turn a newer line stopped settles after
               // that one has started, and used to take the newer record with
@@ -1983,6 +2001,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
               reconnectingCount += 1;
               if (!get().reconnecting) set({ reconnecting: true });
             }
+            // T871: by the next try the others have been asked too, and the
+            // one who was silent may have spoken, so it claims neither.
+            if (order?.asked === 'first') order = undefined;
+            else if (order?.answered === false) order = { ...order, answered: undefined };
             await wait(TURN_RETRY_DELAYS_MS[attempt]);
             if (mySeq !== directorSeq || get().status !== 'live') break;
           }
@@ -2242,16 +2264,20 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
   /** T871: the one who was named had her turn (NamedLine), so everybody who waited gets
    * theirs on the same line, all at once and with what she said in view. */
   async function askTheOthers(n: NamedLine): Promise<void> {
+    const since = Date.now();
     await Promise.all(n.rows);
     // Not into the player's next sentence: once it is a line, it takes over.
-    while (get().userSpeaking && n.line === playerLines) await wait(NAMED_GRACE_MS);
+    while (get().userSpeaking && n.line === playerLines && Date.now() - since < PLAYER_SPEAKING_LIMIT_MS) await wait(NAMED_GRACE_MS);
     await Promise.all(
       n.waiting.map(async (id) => {
         await greetings.get(id);
         if (n.line !== playerLines) return;
-        const order: CallLineOrder = n.typedSince
-          ? { asked: 'after' }
-          : { asked: 'after', first: nameOf(n.firstId), answered: n.answered, ...(cutShort.has(id) ? { unfinished: true } : {}) };
+        // Held up here, a silent one may have spoken since: then nothing is said about it.
+        const known = n.answered || Date.now() - since < NAMED_GRACE_MS;
+        const order: CallLineOrder =
+          n.typed !== typedLines
+            ? { asked: 'after' }
+            : { asked: 'after', first: nameOf(n.firstId), ...(known ? { answered: n.answered } : {}), ...(cutShort.has(id) ? { unfinished: true } : {}) };
         await runCompanionTurn(n.seq, id, { from: 'player', text: n.text, order }, 0, { capture: n.waiting.length === 1 });
       }),
     );
@@ -2358,7 +2384,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         ownLoop: atOnce(firstId),
         answered: false,
         waiting,
-        typedSince: false,
+        typed: typedLines,
         rows: waiting.map((id) => Promise.resolve(sei.voiceObserve?.({ characterId: id, from: 'player', text, stop: true })).catch(() => {})),
         timer: 0,
         over,
@@ -2496,9 +2522,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       }
       // T871: the one typed to answers both lines in that turn. The others who
       // still waited are asked about the spoken one now.
+      typedLines += 1;
       if (named) {
         named.waiting = named.waiting.filter((id) => id !== characterId);
-        named.typedSince = true;
         endNamedLine(named);
       }
       armTurnCapture(mySeq, characterId, 0);
@@ -2679,6 +2705,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       greetings.clear();
       playerTurns.clear();
       cutShort.clear();
+      nextReaction.clear();
       clearTurnCapture();
       speakerOriginSeq.clear();
       lastReactorId = null;
@@ -3382,6 +3409,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       directorSeq++;
       clearTurnCapture();
       speakerOriginSeq.delete(characterId);
+      // T871: back on the call later, she has no answer left over from before.
+      cutShort.delete(characterId);
+      playerTurns.delete(characterId);
       if (named?.firstId === characterId) endNamedLine(named); // T871: she left, the others are next
       if (lastReactorId === characterId) lastReactorId = null;
       const since = liveSince.get(characterId);

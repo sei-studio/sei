@@ -31,6 +31,8 @@ import {
   type BrowseEntry,
   type BrowsePage,
   BROWSE_SORTS,
+  CallLineOrderSchema,
+  CallNameSchema,
   type CreditsStatus,
   type SubscriptionStatusInfo,
   type CreditsHardStopEvent,
@@ -1595,12 +1597,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         // 261112: the voice line cut the companion off mid-line (bargeCut.ts).
         interrupted: z.object({ line: z.string().max(CHAT_TEXT_MAX).catch('') }).optional(),
         // T871: who is asked first about a group-call line (CallLineOrder).
-        order: z.object({
-          asked: z.enum(['first', 'after']),
-          first: z.string().min(1).max(80).optional(),
-          answered: z.boolean().optional(),
-          unfinished: z.boolean().optional(),
-        }).optional(),
+        order: CallLineOrderSchema.optional(),
         // 261124: typed in the composer; on a call the player's row stays visible (the reply stays hidden).
         typed: z.boolean().optional(),
         // T630: composer attachments (shared/chatAttachments.ts). Bounded here
@@ -2737,7 +2734,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const args = z
       .object({
         characterId: IdSchema,
-        speakerName: z.string().min(1).max(80),
+        speakerName: CallNameSchema.min(1),
         text: z.string().min(1).max(CHAT_TEXT_MAX),
         peers: z.array(z.string()).default([]),
         depth: z.number().int().nonnegative().default(0),
@@ -2783,7 +2780,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const args = z
       .object({
         characterId: IdSchema,
-        from: z.string().max(80),
+        from: CallNameSchema,
         text: z.string().min(1).max(CHAT_TEXT_MAX),
         stop: z.boolean().optional(),
       })

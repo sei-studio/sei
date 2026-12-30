@@ -2330,7 +2330,7 @@ async function sendCompanionVoiceTurnImpl(
     // T871: she reads this as the situation, not as a question whether to
     // speak: asked that, she answered it out loud.
     const note =
-      `[System note — not the player speaking: ${ctx.speakerName} just said the line above on the call. You are ${prep.character.name}, and everyone hears what you write. ` +
+      `[System note, not the player speaking: ${ctx.speakerName} just said the line above on the call. You are ${prep.character.name}, and everyone hears what you write. ` +
       'Pick up the thread with ONE short spoken line in your own voice that builds on it, or write only (silence) and listen.' +
       windDown +
       ' Do not mention this note.]';

@@ -273,6 +273,49 @@ describe('a player line with one companion named in it', { timeout: 120_000 }, (
     expect(asked()).toEqual(['marv', 'sui']);
   });
 
+  it('is not held up by a noisy room: four seconds of talk, then the others are asked anyway', async () => {
+    const say = await call(['Sui', 'Marv', 'Lyra']);
+    const finish = slowAnswers();
+    await say('Marv, go to the bridge');
+    (h.dictation as { onSpeechActive: (on: boolean) => void }).onSpeechActive(true); // and it stays on
+    await finish('marv');
+    await later(3_800);
+    expect(asked()).toEqual(['marv']);
+    await later(700);
+    expect(asked()).toEqual(['marv', 'sui', 'lyra']);
+    // Marv was silent when the wait began and may have spoken in it: nothing is claimed.
+    expect(orderOf('sui')).toEqual({ asked: 'after', first: 'Marv' });
+  });
+
+  it('claims nothing on a second try that was true only on the first', async () => {
+    const say = await call(['Sui', 'Marv']);
+    let down = true;
+    chatSend.mockImplementation(async () => {
+      if (down) throw new Error('ECONNRESET');
+      return { replies: [], streamed: true };
+    });
+    await say('Marv, you there?');
+    await later(300);
+    down = false;
+    await later(5_000);
+    const orders = (id: string): unknown[] => sends().filter((c) => c.characterId === id).map((c) => c.order);
+    expect(orders('marv')).toEqual([{ asked: 'first' }, undefined]);
+    expect(orders('sui')).toEqual([{ asked: 'after', first: 'Marv', answered: false }, { asked: 'after', first: 'Marv' }]);
+  });
+
+  it('typing while the others are held by the mic takes their note away', async () => {
+    const say = await call(['Sui', 'Marv', 'Lyra']);
+    const finish = slowAnswers();
+    const { useVoiceStore } = await import('./useVoiceStore');
+    await say('Marv, go to the bridge');
+    useVoiceStore.setState({ userSpeaking: true });
+    await finish('marv', 'ok');
+    await later(500);
+    (await import('../voice/voiceBridge')).notifyPlayerText('marv', 'look at this link');
+    await later(4_500);
+    expect(orderOf('lyra')).toEqual({ asked: 'after' });
+  });
+
   it('ends with the call', async () => {
     const say = await call(['Sui', 'Marv']);
     slowAnswers();
@@ -397,6 +440,22 @@ describe('an answer cut short by a line with another name', { timeout: 120_000 }
     expect(orderOf('marv')).toEqual({ asked: 'after', first: 'Sui', answered: true });
   });
 
+  it('is not brought up again after she left the call and came back', async () => {
+    const say = await call(['Sui', 'Marv', 'Lyra']);
+    const finish = slowAnswers();
+    const { useVoiceStore } = await import('./useVoiceStore');
+    await say('Marv, join my world');
+    await say('Sui, how was your day?');
+    useVoiceStore.getState().removeParticipant('marv');
+    await later(500);
+    useVoiceStore.getState().addParticipant('marv');
+    await later(500);
+    await say('Sui, tell me more');
+    await finish('sui', 'well');
+    await later(300);
+    expect(orderOf('marv')).toEqual({ asked: 'after', first: 'Sui', answered: true });
+  });
+
   it('is asked for once more with the next line when that has no name', async () => {
     const say = await call(['Sui', 'Marv']);
     slowAnswers();
@@ -425,6 +484,25 @@ describe('a turn that fails right after it stopped an older one', { timeout: 120
     await say('and later?');
     await later(5_000);
     expect(marvs).toBe(3);
+  });
+});
+
+describe('a busy companion the others keep talking to', { timeout: 120_000 }, () => {
+  it('reacts once, to the newest line, and has heard the rest', async () => {
+    const say = await call(['Sui', 'Marv', 'Lyra']);
+    const finish = slowAnswers();
+    await say('what shall we do?');
+    await finish('sui');
+    await finish('lyra');
+    for (const n of [1, 2, 3]) {
+      speak(n % 2 ? 'sui' : 'lyra', `Marv, idea ${n}`);
+      await later(2_000);
+    }
+    expect(react).not.toHaveBeenCalled();
+    await finish('marv');
+    await later(200);
+    expect(react.mock.calls.map((c) => c[0])).toMatchObject([{ characterId: 'marv', text: 'Marv, idea 3' }]);
+    for (const n of [1, 2]) expect(observed()).toContainEqual({ characterId: 'marv', from: n % 2 ? 'Sui' : 'Lyra', text: `Marv, idea ${n}` });
   });
 });
 
