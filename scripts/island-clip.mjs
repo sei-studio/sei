@@ -42,8 +42,9 @@ function takeClock() {
   const timers = new Map();
   performance.now = () => now;
   window.Date = class extends real.D {
-    constructor(...a) { super(...(a.length ? a : [day + now])); }
-    static now() { return day + now; }
+    constructor(...a) { super(...(a.length ? a : [Math.floor(day + now)])); }
+    // Whole numbers, as the real one: the app refuses a call that lasted 1833.3 ms, and then it never ends.
+    static now() { return Math.floor(day + now); }
   };
   window.requestAnimationFrame = (f) => (queue.set(++ids, f), ids);
   window.cancelAnimationFrame = (id) => void queue.delete(id);
@@ -68,6 +69,13 @@ function takeClock() {
       t.f(...t.a);
     }
   };
+  // One that starts between two steps (an answer from the app) would run in real time until the next step and
+  // show its end for a picture. It is caught before the browser draws it.
+  const hold = () => {
+    for (const an of document.getAnimations()) if (!seen.has(an)) { seen.add(an); an.pause(); an.currentTime = 0; }
+    real.raf(hold);
+  };
+  hold();
   // The pointer: the picture is taken from the page, which has none.
   const p = document.createElement('div');
   p.innerHTML = '<svg width="30" height="36" viewBox="0 0 20 24"><path d="M2 1.5v17.2l4.4-4 3 6.8 3.3-1.4-3-6.7h6z" fill="#fff" stroke="#16202e" stroke-width="1.5" stroke-linejoin="round"/></svg>';
@@ -94,6 +102,9 @@ function takeClock() {
     },
   };
 }
+
+/** What stands on their cards in the public library. */
+const BLURBS = { [SUI]: 'Sui is the OG Sei AI player, she likes playing Minecraft. Let her play with you' };
 
 const model = await startModel();
 model.reply = ANSWER;
@@ -349,28 +360,28 @@ async function buttons() {
   mark('view: flat');
   await press(key('view'));
   await until(turned);
-  await hold(0.5);
+  await hold(0.3);
   mark('view: diagonal');
   await click();
   await until(turned);
   await hold(0.2);
   mark('menu');
-  await press(key('menu'), 0.6);
-  await hold(1.5);
+  await press(key('menu'), 0.5);
+  await hold(1.1);
   await click(); // the same button closes it
   await hold(0.1);
   mark('playtime');
   await press(key('star'), 0.3);
   await open('[data-island-panel]');
-  await hold(1.5);
+  await hold(1.2);
   await away();
   for (const [k, kind, what] of [['chat', 'chat', '[data-island-panel]'], ['call', 'call', '[data-island-panel]'], ['play', 'play', '[aria-labelledby="games-picker-title"]']]) {
     mark(k);
     await press(key(k), 0.45);
-    await hold(0.4);
+    await hold(0.3);
     await press(page.locator(`[data-island-who="${kind}"]`).getByText('Sui'), 0.3);
     await open(what);
-    await hold(k === 'chat' ? 1.5 : 1.7);
+    await hold(k === 'call' ? 2.4 : 1.2); // she needs 2.2 s to walk in
     if (k === 'call') await hangUp();
     await away();
   }
@@ -378,22 +389,22 @@ async function buttons() {
   await move(await personSpot(page, SUI), 0.6);
   await click();
   await until(async () => (await page.locator('[data-island-quick-chat] input').count()) > 0);
-  await hold(1);
+  await hold(0.8);
   let answer;
   model.gate = new Promise((r) => (answer = r));
   model.reply = 'Hi! Nice day for a game, isn’t it?';
   mark('typing');
-  for (const c of 'Hi Sui!') { await page.keyboard.type(c); await frame(); }
+  for (const c of 'Hi Sui!') { await page.keyboard.type(c); await hold(0.09); }
   const asked = model.chats;
   await press(page.locator('[data-island-quick-chat]').getByRole('button', { name: 'Send' }), 0.4);
-  await hold(0.4);
+  await hold(0.2);
   for (let i = 0; i < 100 && model.chats === asked; i++) await new Promise((r) => setTimeout(r, 100));
   answer();
   const shown = page.locator('[data-island-quick-chat]').getByText('Nice day for a game');
   for (let i = 0; i < 100 && !(await shown.count()); i++) await new Promise((r) => setTimeout(r, 100));
   await until(async () => (await shown.count()) > 0);
   mark('answer');
-  await hold(2);
+  await hold(1.7);
 }
 /** Leaves the call with its own red button, which leads to the chat. */
 async function hangUp() {
@@ -420,7 +431,7 @@ async function voiceModule() {
 
 try {
   const faces = FACES ? { [SUI]: path.join(FACES, 'face-sui.png'), [LYRA]: path.join(FACES, 'face-lyra.png') } : {};
-  const a = await launch({ args: [...SOFT_GL, ...(FILM === 'buttons' ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] : [])], size: [1280, 720], hour: 14, party: [SUI, LYRA], faces, ...CAST, ...(FILM === 'town' ? { said: 'I’m on the bridge, watching the water.' } : {}), config: { home_view: 'classic', ...(FILM === 'town' || FILM === 'buttons' ? { preferred_name: 'Mika' } : {}), ...localModel(model) } });
+  const a = await launch({ args: [...SOFT_GL, ...(FILM === 'buttons' ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] : [])], size: [1280, 720], hour: 14, party: [SUI, LYRA], faces, ...(FILM === 'buttons' ? { blurbs: BLURBS } : {}), ...CAST, ...(FILM === 'town' ? { said: 'I’m on the bridge, watching the water.' } : {}), config: { home_view: 'classic', ...(FILM === 'town' || FILM === 'buttons' ? { preferred_name: 'Mika' } : {}), ...localModel(model) } });
   page = a.page;
   // The town looks at the wall clock every few minutes; the film has to know that timer, so it is opened after this.
   await page.evaluate(() => {
@@ -451,6 +462,12 @@ try {
   await a.close();
 } catch (err) {
   console.error(err);
+  // For an answer that never came: what the stand-in was asked last and what the app has written down.
+  for (const p of model.seen.slice(-4)) console.error('asked:', JSON.stringify(String(p.messages?.at(-1)?.content ?? '').slice(-200)));
+  for (const a of running) {
+    const log = path.join(path.dirname(a.configFile), 'memory', SUI, 'chat.jsonl');
+    if (fs.existsSync(log)) console.error(fs.readFileSync(log, 'utf8').trim().split('\n').slice(-6).join('\n'));
+  }
   await page?.screenshot({ path: `${OUT}.stopped.png` }).catch(() => {});
   process.exitCode = 1;
 } finally {

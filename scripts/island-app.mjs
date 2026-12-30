@@ -76,7 +76,7 @@ export const localModel = (model) => ({
 
 /**
  * o: { config, party: ids of the companions on Home, extra: how many made-up
- * ones, faces: { id: png }, skins: { id: png }, cast: see below, memory: { id: MEMORY.md text } }
+ * ones, faces: { id: png }, skins: { id: png }, cast: see below, blurbs: { id: text on the card in the chat }, memory: { id: MEMORY.md text } }
  */
 function makeProfile(configHome, o) {
   const root = path.join(configHome, PROFILE);
@@ -104,6 +104,13 @@ function makeProfile(configHome, o) {
     fs.mkdirSync(path.join(profile, 'skins'), { recursive: true });
     fs.writeFileSync(path.join(profile, 'skins', `${id}.png`), file);
     fs.writeFileSync(card, JSON.stringify({ ...was, skin: { ...was.skin, source: 'upload', png_sha256: createHash('sha256').update(file).digest('hex') } }));
+  }
+  // A card older than its row in the public library is replaced by that row (picture and text) as soon as the
+  // chat opens. One with a text given here counts as newer, so that the picture given with it stays.
+  for (const [id, text] of Object.entries(o.blurbs ?? {})) {
+    const card = path.join(profile, 'characters', `${id}.json`);
+    const was = JSON.parse(fs.readFileSync(card, 'utf8'));
+    fs.writeFileSync(card, JSON.stringify({ ...was, description: text, cloud_updated_at: '2099-01-01T00:00:00.000Z', metadata: { ...was.metadata, description: text } }));
   }
   // Real pictures and a short history instead of the bench's filler bytes.
   for (const f of fs.readdirSync(path.join(profile, 'portraits'))) fs.rmSync(path.join(profile, 'portraits', f));
