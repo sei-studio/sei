@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * What grew (T845), in the built app: one made-up player after 1, 7, 30 and 90 days from two sides, a stage of land paid through the
+ * What grew (T845), in the built app: one made-up player after 1, 7, 30 and 90 days from the two sides the town has, a stage of land paid through the
  * channel, the same after a restart, after a kill in the middle of writing, with a broken and a newer file, and how long opening takes.
  *
  *   VITE_SEI_ISLAND=1 npm run build
@@ -62,25 +62,29 @@ async function opening(a) {
   await own.waitFor();
   await a.page.waitForTimeout(1500);
   await a.page.evaluate(() => {
-    const t = (window.__t = { from: 0, town: 0, people: 0, grown: 0, frame: 0 });
+    const t = (window.__t = { from: 0, town: 0, people: 0, grown: 0, frame: 0, log: [] });
     addEventListener('click', () => { t.from ||= performance.now(); }, { capture: true, once: true });
-    let last = performance.now();
-    const look = () => {
-      const now = performance.now(), s = document.querySelector('[data-island-paused]')?.islandScene;
-      if (t.people) t.frame = Math.max(t.frame, now - last);
-      last = now;
-      if (s?.stats.frames > 0) t.town ||= now;
-      if (s && s.figures.size > 1 && [...s.figures.values()].every(Boolean)) t.people ||= now;
-      if (s?.shown && s.shown !== 'null' && s.shown === s.grown) t.grown ||= now;
-      requestAnimationFrame(look);
-    };
+    let last = performance.now(), was = '';
+    const look = () => { const now = performance.now(); if (t.town) t.frame = Math.max(t.frame, now - last); last = now; requestAnimationFrame(look); };
     look();
+    // A thing counts once a picture was drawn with it.
+    const need = { people: 0, grown: 0 };
+    setInterval(() => {
+      const now = performance.now(), s = document.querySelector('[data-island-paused]')?.islandScene;
+      if (!s) return;
+      const n = s.stats.frames, have = { people: s.figures.size > 1 && [...s.figures.values()].every(Boolean), grown: Boolean(s.shown) && s.shown !== 'null' && s.shown === s.grown };
+      if (n > 0) t.town ||= now;
+      for (const k of ['people', 'grown']) { if (have[k] && !need[k]) need[k] = n + 1; if (need[k] && n >= need[k]) t[k] ||= now; }
+      const at = `figures ${[...s.figures.values()].filter(Boolean).length}/${s.figures.size}, grown ${s.grown === 'null' ? '-' : 'asked'}${have.grown ? ' made' : ''}, frames ${n}`;
+      if (at !== was) { was = at; t.log.push(`${Math.round(now - t.from)} ${at}`); }
+    }, 20);
   });
   await own.click();
   await a.page.waitForFunction(() => window.__t.people > 0, null, { timeout: 120_000 });
   await a.page.waitForTimeout(25_000);
   const t = await a.page.evaluate(() => window.__t), since = (x) => (x ? Math.round(x - t.from) : null);
-  return { town: since(t.town), people: since(t.people), grown: since(t.grown), longestFrameAfter: Math.round(t.frame), mainAway: Math.round(await a.app.evaluate(() => globalThis.beat.worst)) };
+  if (process.env.ISLAND_LOG) console.log(t.log.slice(0, 60).join('\n'));
+  return { town: since(t.town), people: since(t.people), grown: since(t.grown), longestFrame: Math.round(t.frame), mainAway: Math.round(await a.app.evaluate(() => globalThis.beat.worst)) };
 }
 /** Everything the line over the town says from here on. */
 const listen = (page) => page.evaluate(() => {
@@ -108,11 +112,11 @@ try {
     a = await launch(again);
     await grown(a.page);
     await shot(a.page, `day-${String(n).padStart(2, '0')}-a`);
-    await scene(a.page, (s) => { s.turn(1); s.turn(1); });
+    await scene(a.page, (s) => { s.turn(-1); });
     await townReady(a.page);
     await shot(a.page, `day-${String(n).padStart(2, '0')}-b`);
     if (n === 90) {
-      await scene(a.page, (s) => { s.turn(-1); s.turn(-1); s.setTime('night'); });
+      await scene(a.page, (s) => { s.turn(1); s.setTime('night'); });
       await a.page.waitForFunction(() => document.querySelector('[data-island-paused]').islandScene.stats.engine.night === 1, null, { timeout: 120_000 });
       await townReady(a.page);
       await shot(a.page, 'day-90-night');
@@ -147,8 +151,9 @@ try {
       // The town asks again when the player comes back to it after a minute.
       const was = await scene(a.page, (s) => s.shown);
       await a.page.evaluate(() => { const now = Date.now; Date.now = () => now() + 61_000; });
-      await a.page.getByRole('button', { name: 'Menu' }).first().click();
-      await a.page.waitForTimeout(600);
+      await a.page.getByRole('button', { name: 'Playtime' }).first().click();
+      await a.page.waitForSelector('[data-island-panel]');
+      await a.page.waitForTimeout(1500);
       await a.page.keyboard.press('Escape');
       await a.page.waitForFunction((x) => { const s = document.querySelector('[data-island-paused]').islandScene; return s.shown !== x && s.shown === s.grown; }, was, { timeout: 120_000, polling: 300 });
       await townReady(a.page);
@@ -157,14 +162,18 @@ try {
       await shot(a.page, `land-${stage}`);
     }
     check('new land is said in the open town', (await said(a.page)).some((l) => /new land/.test(l)), JSON.stringify(await said(a.page)));
-    const poor = await act({ do: 'land', coins: 99_999 });
-    check('more than there is cannot be paid', poor.code === 'no_coins', poor.code);
+    const had = read(home), much = await act({ do: 'land', coins: 99_999 });
+    check('no more is taken than is missing', much.code === 'ok' && had.coins - much.growth.coins < 100 && much.growth.stage === had.stage + 1, `${had.coins} to ${much.growth.coins} coins`);
     const kept = read(home);
     await a.close({ keep: true });
     a = await launch(again);
     await grown(a.page);
     const now = read(home);
-    check('a restart keeps everything', now.lands === kept.lands && now.coins >= kept.coins && JSON.stringify(now.homes) === JSON.stringify(kept.homes) && JSON.stringify(now.owned) === JSON.stringify(kept.owned) && (await scene(a.page, (s) => s.e.lands.length)) === 1);
+    for (const k of ['lands', 'stage', 'paid', 'homes', 'you', 'owned', 'ground', 'gifts', 'quests', 'board', 'earned']) if (k in kept) check(`a restart keeps ${k}`, JSON.stringify(now[k]) === JSON.stringify(kept[k]));
+    check('and the coins', now.coins >= kept.coins, `${kept.coins}, ${now.coins}`);
+    const pieces = await scene(a.page, (s) => s.e.lands.length);
+    check('and both pieces of land are drawn', pieces === 2, String(pieces));
+    await shot(a.page, 'land-restart');
     await a.close({ keep: true });
   }
 
@@ -212,6 +221,7 @@ try {
       const say = async (what) => console.log(`time ${repo === HERE ? 'after ' : 'before'} ${what}: ${JSON.stringify(await opening(a))}`);
       await say('short chats');
       await say('short chats');
+      if (arg('talk', 'yes') === 'no') { await a.close({ keep: true }); continue; }
       talk(home, ids);
       await say('5 x 20,000 new lines');
       await say('5 x 20,000 lines, nothing new');

@@ -4,6 +4,7 @@
  *   compare   same pixels as the approved page? needs its folder: ISLAND_SOURCE=/path/to/page
  *   walk      a walk behind a building as single pictures
  *   clicks    a real mouse on every building, from every side
+ *   seen      how much of each new thing is seen from the two sides of the town (T845): node browser.mjs seen <out folder> [places.json]
  *   grow      what grew (T845): node browser.mjs grow <out folder> <view.json,...> [sides, 0,2] [n for night too]
  *   life      focus, pause, lost graphics, open and close 20 times
  *   cost      times and memory
@@ -93,6 +94,39 @@ const modes = {
         await png(p, `${path.basename(f, '.json')}-${night ? 'night-' : ''}${v}`);
       }
     }
+  },
+
+  /** How much of each new thing is seen from the two sides the town has, with something small on every place there is; or, with a file of [x, y, z], how much of a barrel would be seen there. */
+  async seen() {
+    const p = await open('?bare&still'), places = args[0] ? JSON.parse(fs.readFileSync(args[0], 'utf8')) : null;
+    const left = await p.evaluate(async (places) => {
+      const { scene, pose } = window.__island, e = scene.e, part = { part: 'barrel' }, ground = {}, houses = {};
+      for (let i = 0; i < 10; i++) for (const l of ['home', 'meadow', 'firs', 'shore', 'ruins', 'cave', ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => `islet ${n}`)]) ground[`${l}:${i}`] = part;
+      for (const h of ['house1', 'house2', 'house3', 'house4', 'house5']) houses[h] = { slots: {}, paint: {}, yard: Array(6).fill(part) };
+      const set = e.setThings.bind(e);
+      let list = [];
+      e.setThings = (l) => { list = l; set(l); };
+      await scene.setGrowth({ houses, ground, lands: 13, stage: 0 });
+      const own = list.filter((t) => typeof t.shape === 'string'), barrel = list.find((t) => typeof t.shape !== 'string').shape, out = [];
+      const lots = places ? Array.from({ length: Math.ceil(places.length / 60) }, (_, i) => places.filter((_, k) => k % Math.ceil(places.length / 60) === i).map((at) => ({ shape: barrel, at }))) : [list];
+      for (const lot of lots) {
+        set(places ? [...lot, ...own] : lot);
+        e.things.slice(0, lot.length).forEach((o, i) => { const f = o.onBeforeRender; o.onBeforeRender = () => { f(); e.pm.uniforms.uId.value = 60 + i; }; });
+        const some = lot.map((t) => ({ name: typeof t.shape === 'string' ? t.shape : 'barrel', at: t.at, n: [] }));
+        for (const v of [0, 7]) {
+          e.dirty = true;
+          pose(v * 45, 3.2, 1);
+          const look = e.look(e.W >> 1, e.H >> 1, Math.max(e.W, e.H)), n = some.map(() => 0);
+          for (let y = 0; y < e.H; y++) for (let x = 0; x < e.W; x++) { const h = look(x, y); if (h && h.id >= 60 && h.id < 60 + n.length) n[h.id - 60]++; }
+          some.forEach((o, i) => o.n.push(n[i]));
+        }
+        out.push(...some);
+      }
+      return out;
+    }, places);
+    fs.writeFileSync(path.join(OUT, `seen-${places ? 'places' : 'own'}.json`), JSON.stringify(left));
+    for (const t of left.sort((a, b) => Math.max(...a.n) - Math.max(...b.n))) console.log(t.name, t.at.map((v) => v.toFixed(2)).join(' '), 'pixels', t.n.join(' / '));
+    for (const v of places ? [] : [0, 7]) { await p.evaluate((v) => window.__island.pose(v * 45, 3.2, 1), v); await png(p, `seen-${v}`); }
   },
 
   async compare() {

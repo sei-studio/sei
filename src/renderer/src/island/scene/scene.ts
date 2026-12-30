@@ -18,6 +18,8 @@ const TURN = 520, FADE = 220, GLIDE = 380, DUSK = 700, OPENING = 1500;
 /** pause between pictures when only the water runs, and between pictures of a walk */
 const IDLE_MS = 125, WALK_MS = 30;
 const MAX_DPR = 2;
+/** What grew waits this long at most for the first picture with everybody. */
+const PEOPLE_FIRST = 10_000;
 const FALLBACK = 'kai';
 /** height of a figure in tiles, for name tags */
 const TALL = 1.42;
@@ -224,16 +226,18 @@ class Living implements IslandScene {
         return s;
       } catch (err) { if (!late()) console.warn('[sei] the island could not make something', k.slice(0, 80), err); return null; }
     };
-    const lamps: Vec3[][] = [], show = (): void => { e.dirty = true; this.stale = true; this.wake(); };
-    for (const i of this.items) if (i.building && !plan.houses.some((h) => h.item === i.id)) { e.setHouse(i.id, null); this.tops.delete(i.building); }
+    // The town with its people is drawn first; the work here would hold them up.
+    for (const until = performance.now() + PEOPLE_FIRST; performance.now() < until && ([...this.figures.values()].includes(null) || this.stale || e.dirty) && !late();) await new Promise((r) => setTimeout(r, 100));
+    if (late()) return;
+    // Everything is made before anything changes: one new picture, not one for each house.
+    const lamps: Vec3[][] = [], ready: (() => void)[] = [];
+    for (const i of this.items) if (i.building && !plan.houses.some((h) => h.item === i.id)) { const { id, building } = i; ready.push(() => { e.setHouse(id, null); this.tops.delete(building); }); }
     for (const h of plan.houses) {
       const s = await shape(`${h.model} ${JSON.stringify(h.view)}`, () => this.maker.house(h.model, h.view)), at = this.items.find((i) => i.id === h.item)?.at;
       if (late()) return;
       if (!s || !at) continue;
-      e.setHouse(h.item, s);
-      this.tops.set(h.building, at[2] + s.top);
+      ready.push(() => { e.setHouse(h.item, s); this.tops.set(h.building, at[2] + s.top); });
       lamps.push(s.lamps.map((l): Vec3 => [l[0] + at[0], l[1] + at[1], l[2] + at[2]]));
-      show();
     }
     const lands = await Promise.all(plan.lands.map((l) => loadLand(`lands/${l.file}.bin`, this.off.signal).then((land): { land: Land; at: Vec3 } => ({ land, at: l.at }), () => null)));
     if (late()) { for (const l of lands) l?.land.geo.dispose(); return; }
@@ -245,12 +249,15 @@ class Living implements IslandScene {
       things.push({ shape: s, at: t.at });
       lamps.push(s.lamps.map((l): Vec3 => [l[0] + t.at[0], l[1] + t.at[1], l[2] + t.at[2]]));
     }
+    for (const f of ready) f();
     e.setLands(lands.filter((l) => l !== null));
     e.setThings(things);
     e.setLamps(inTurns(lamps));
     for (const [k, s] of this.made) if (!next.has(k)) { s.geo.dispose(); this.made.delete(k); }
     this.shown = key;
-    show();
+    e.dirty = true;
+    this.stale = true;
+    this.wake();
   }
 
   setTime(t: 'day' | 'night'): void {

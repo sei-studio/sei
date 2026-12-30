@@ -55,7 +55,7 @@ export const HOMES: Record<string, HomeFit> = {
     roof_top: { x: 1.6, y: 1.5, s: 1.05 }, chimney: { x: 2.2, y: 1.1, s: 0.9, deg: 60 },
     roof_face: { deg: 45, at: [1.6, 1.5, 1.88], s: 0.95 }, door: { deg: 0, at: [1.36, 1.5, 0.4], s: 1.5 }, door_top: { deg: 0, at: [1.36, 1.5, 1.2], s: 1.2 },
     wall: { deg: 0, at: [2.05, 1.5, 1.1], s: 0.95 }, window: { deg: 45, at: [1.6, 1.5, 1.18], s: 0.95 },
-    garden_left: { x: 0.35, y: 1.6, s: 1 }, garden_right: { x: 2.25, y: 0.28, s: 0.95, deg: 90 }, bed_left: { x: 0.35, y: 0.9, s: 1 }, bed_right: { x: 2.3, y: 2.3, s: 0.9, deg: 45 }, gate: { x: 0.45, y: 2.25, s: 1.05 },
+    garden_left: { x: 0.35, y: 1.6, s: 1 }, garden_right: { x: 2.25, y: 0.28, s: 0.95, deg: 90 }, bed_left: { x: 0.86, y: 2.42, s: 0.85 }, bed_right: { x: 2.3, y: 2.3, s: 0.9, deg: 45 }, gate: { x: 0.45, y: 2.25, s: 1.05 },
     roof_edge: { z: 2.08 },
     region: (c) => { const r = Math.hypot(c.x - 1.6, c.y - 1.5); return c.b > 0.015 && c.a > -0.012 && r < 1.2 && c.z > 0.12 && c.L > 0.36 && !(c.L > 0.86 && c.b > 0.07) ? (c.z > 1.9 ? (r > 0.44 ? 'roof' : c.z < 2.33 ? 'soil' : null) : c.y > 2.3 && Math.abs(c.x - 1.36) < 0.5 && c.L < 0.6 ? 'door' : c.x > 2.2 && Math.abs(c.y - 1.27) < 0.4 && c.z > 0.85 && c.z < 1.5 && c.a < 0.06 ? null : 'wall') : c.z < 0.16 && green(c) ? 'ground' : null; },
     cuts: [
@@ -70,7 +70,7 @@ export const HOMES: Record<string, HomeFit> = {
     roof_top: { x: 1.1, y: 0.95, s: 0.9 }, chimney: { x: 0.62, y: 0.75, s: 0.8, deg: 0 },
     roof_face: { deg: 45, at: [1.05, 0.9, 2.3], s: 0.85 }, door: { deg: 0, at: [1.31, 1, 0.3], s: 0.85 }, door_top: { deg: 0, at: [1.31, 1, 0.72], s: 0.7 },
     wall: { deg: 0, at: [0.62, 1, 0.8], s: 0.7 }, window: { deg: 90, at: [1.05, 0.85, 0.95], s: 0.85 },
-    garden_left: { x: 0.24, y: 1.6, s: 0.8 }, garden_right: { x: 1.78, y: 0.24, s: 0.8, deg: 90 }, bed_left: { x: 0.62, y: 1.82, s: 0.75 }, bed_right: { x: 1.8, y: 0.85, s: 0.75, deg: 90 }, gate: { x: 1.76, y: 1.76, s: 0.85, deg: 20 },
+    garden_left: { x: 0.24, y: 1.6, s: 0.8 }, garden_right: { x: 1.84, y: 1.3, s: 0.8, deg: 90 }, bed_left: { x: 0.62, y: 1.82, s: 0.75 }, bed_right: { x: 1.8, y: 0.85, s: 0.75, deg: 90 }, gate: { x: 1.76, y: 1.76, s: 0.85, deg: 20 },
     roof_edge: { z: 1.9 },
     region: (c) => (c.z > 1.45 && c.a > 0.06 && c.b < 0.05 ? 'roof' : c.z > 0.25 && c.z < 1.7 && c.b < -0.012 && c.L < 0.62 && Math.hypot(c.x - 1.05, c.y - 0.9) < 0.98 ? 'wall' : c.z > 0.1 && c.z < 0.75 && c.y > 1.5 && Math.abs(c.x - 1.31) < 0.24 && c.b > 0.03 && c.L < 0.55 ? 'door' : null),
     cuts: [

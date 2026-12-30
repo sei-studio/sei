@@ -1,5 +1,5 @@
 /**
- * Every house part on every house from all eight sides, as sheets of small pictures, and a list of what is hidden, hangs in the air or
+ * Every house part on every house from the two sides the town is seen from (the start, then the front), as sheets of small pictures, and a list of what is hidden, hangs in the air or
  * leaves the plot. No browser and no app needed:
  *   npx tsx src/renderer/src/island/scene/dev/parts.ts <folder> [slot,slot] [house,house]
  */
@@ -13,6 +13,7 @@ import { readModel, savePng, sheet, softPicture, type Picture } from './soft';
 
 const [dir, only, houses] = process.argv.slice(2), WIDE = new Set<Slot>(['roof_edge', 'edge', 'path']);
 mkdirSync(dir, { recursive: true });
+const SIDES = [0, 7];
 const cells: Record<'near' | 'wide', Picture[]> = { near: [], wide: [] }, key: Record<'near' | 'wide', string[]> = { near: [], wide: [] }, lines: string[] = [];
 const slots = only && only !== 'all' ? only.split(',') : SLOTS;
 for (const model of houses ? houses.split(',') : ['home', 'pot', 'penguin', 'stone-cottage', 'timber-house', 'sui']) {
@@ -32,18 +33,18 @@ for (const model of houses ? houses.split(',') : ['home', 'pot', 'penguin', 'sto
       if (out > 0.12) note.push(`${out.toFixed(2)} tiles over the plot`);
     } else if (p.id !== 'painted stars') note.push('not there');
     const [w, h] = wide ? [150, 190] : [64, 70], seen: number[] = [];
-    for (let v = 0; v < 8; v++) {
+    for (const v of SIDES) {
       const s = softPicture([{ cloud: part, at: [0, 0, 0.03], half, id: 2 }, { cloud: all, at: [0, 0, 0], half, id: 1 }], v * 45, w, h, mid);
       seen.push(s.id.reduce((n, i) => n + (i === 2 ? 1 : 0), 0));
       cells[name].push(s);
     }
     key[name].push(`${model} | ${p.slot} | ${p.id}`);
-    if (Math.max(seen[7], seen[0], seen[1]) < 14 && p.id !== 'painted stars') note.push('hardly seen from the front');
-    lines.push(`${model} | ${p.slot} | ${p.id} | seen from ${seen.filter((n) => n > 9).length} sides, ${seen.join(' ')} | ${note.join(', ')}`);
+    if (p.id !== 'painted stars') { if (Math.max(...seen) < 14) note.push('hardly seen'); else if (Math.min(...seen) < 5) note.push('seen from one side only'); }
+    lines.push(`${model} | ${p.slot} | ${p.id} | pixels ${seen.join(' ')} | ${note.join(', ')}`);
   }
 }
 for (const [name, across, per] of [['near', 24, 600], ['wide', 8, 96]] as const) for (let n = 0; n * per < cells[name].length; n++) {
   savePng(`${dir}/${name}-${n}.png`, sheet(cells[name].slice(n * per, (n + 1) * per), across));
-  writeFileSync(`${dir}/${name}-${n}.txt`, key[name].slice((n * per) / 8, ((n + 1) * per) / 8).map((k, i) => `row ${Math.floor(i / (across / 8)) + 1}, ${(i % (across / 8)) + 1}: ${k}`).join('\n'));
+  writeFileSync(`${dir}/${name}-${n}.txt`, key[name].slice((n * per) / SIDES.length, ((n + 1) * per) / SIDES.length).map((k, i) => `row ${Math.floor(i / (across / SIDES.length)) + 1}, ${(i % (across / SIDES.length)) + 1}: ${k}`).join('\n'));
 }
 writeFileSync(`${dir}/list.txt`, lines.join('\n'));
