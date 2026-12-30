@@ -100,6 +100,7 @@ export type { OsPermissionKind, OsPermissionStatus, PermissionResume } from './p
 import type { McDashboardSnapshot, McDashboardSnapshotPush } from './mcDashboardIpc';
 import type { GameId, WorldState, WorldStates, GameDashboardSnapshot } from './gameIpc';
 import type { HomeNextStep } from './homeNextStep';
+import type { Action as GrowAction, Code as GrowCode, Growth, News as GrowNews, Reaction as GrowReaction } from './grow';
 import type { TownArrival, TownGestureEvent, TownOrder, TownSnapshot, TownViewReport } from './town';
 import type { ChatAttachmentRef, ChatAttachmentUpload } from './chatAttachments';
 import { StardewIpcChannel, type StardewChooseFolderResult, type StardewGameRunning, type StardewInstallState, type StardewInstallProgressEvent, type StardewLaunchResult } from './stardewIpc';
@@ -1258,6 +1259,21 @@ export interface StartupWarnings {
   keychainFallbackPlaintext: boolean;
   /** Phase 10: Linux basic_text safeStorage also affects session.bin (Pitfall A2). Same backend signal, different consumer Banner. */
   sessionFallbackPlaintext: boolean;
+}
+
+/** T845: the island's growth as the window sees it (src/main/town/grow.ts). */
+export interface GrowLook {
+  /** Null: not shown now, and nothing is written over. `problem` says why. */
+  growth: Growth | null;
+  /** Said to the player only for `newer`, `unreadable` and `broken`. */
+  problem: 'broken' | 'restored' | 'newer' | 'unreadable' | null;
+  /** The computer's clock is behind the island: nothing goes by until it has caught up. */
+  held: boolean;
+  news: GrowNews[];
+}
+export interface GrowDone extends GrowLook {
+  code: GrowCode | 'closed';
+  reaction?: GrowReaction;
 }
 
 /** Single log line forwarded from utilityProcess stdout/stderr → main → renderer. */
@@ -2887,6 +2903,10 @@ export interface RendererApi {
     attend(characterId: string): void;
     onChanged(cb: (s: TownSnapshot) => void): Unsubscribe;
     onGesture(cb: (e: TownGestureEvent) => void): Unsubscribe;
+    /** Growth: time passes and what happened is counted. Null while the island is not the home. */
+    growLook(): Promise<GrowLook | null>;
+    /** Growth: one thing the player does. */
+    growAct(a: GrowAction): Promise<GrowDone | null>;
   };
   /** Push (T746): a background retry gave the character its portrait (and placeholder skin). */
   onCharacterPortraitRetried(cb: (push: { characterId: string }) => void): Unsubscribe;
@@ -4532,6 +4552,10 @@ export const IpcChannel = {
     changed: 'town:changed',
     /** Push: TownGestureEvent. */
     gesture: 'town:gesture',
+    /** Invoke: -> GrowLook, or null while the island is not the home (src/main/town/grow.ts). */
+    growLook: 'town:grow-look',
+    /** Invoke: Action of shared/grow -> GrowDone, or null likewise. */
+    growAct: 'town:grow-act',
   },
   // Chess minigame (260710) — request/response pairs are character-scoped;
   // `state` and `download` are pushes (main → renderer). Protocol details in

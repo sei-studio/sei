@@ -8,6 +8,8 @@
  * shows it (src/renderer/src/island/).
  */
 import { DEFAULT_CHARACTER_UUIDS } from './defaultCharacters';
+import type { Find } from './grow/parts';
+import { houseLine, type HousePlace } from './grow/words';
 
 export const TOWN_HOUSES = ['house1', 'house2', 'house3', 'house4', 'house5'] as const;
 export type TownHouse = (typeof TOWN_HOUSES)[number];
@@ -305,7 +307,7 @@ export function lastVisit(self: string, since: (id: string) => number, now: numb
 /** The fixed text at the end of the cached persona block. The same bytes every turn. */
 export function townText(r: Roster, self: string): string {
   const p = PLAYER;
-  const homes = r.houseOf.has(self) ? 'Each of you has a small house there, and nothing can be added to the houses yet. ' : '';
+  const homes = r.houseOf.has(self) ? 'Each of you has a small house there, and every few days you add something to yours. ' : '';
   return (
     // Where they also meet, not where she is from: her own story stays true next to it.
     `You and ${p} also meet on a small floating island in Sei, as small figures. ` +
@@ -336,7 +338,10 @@ export type TownNews =
   /** `with`: the other companions the player asked there. */
   | { kind: 'together'; place: TownPlace; sat: boolean; with?: string[]; at: number }
   | { kind: 'visit'; who: string; at: number }
-  | { kind: 'no_way'; place: TownPlace; at: number };
+  | { kind: 'no_way'; place: TownPlace; at: number }
+  /** The last thing new on her own house: her own idea, or from the player. */
+  | { kind: 'built'; slot: HousePlace; part?: string; find?: Find; at: number }
+  | { kind: 'given'; slot: HousePlace; part?: string; find?: Find; at: number };
 
 /** The town as she can know it. */
 export interface TownView {
@@ -369,12 +374,16 @@ function busyLine(name: string, d: TownDoing | null, r: Roster): string | null {
   return d.waiting ? `${name} is waiting at the portal.` : `${name} is away playing ${d.game}.`;
 }
 
-/** Nothing is told for longer than until the next evening, so it was today or yesterday. */
-const whenWas = (at: number, now: number): string => (new Date(at).toDateString() === new Date(now).toDateString() ? 'earlier today' : 'yesterday');
+/** Only what is new on her house can be older than yesterday. */
+const whenWas = (at: number, now: number): string => {
+  const days = Math.round((new Date(now).setHours(12, 0, 0, 0) - new Date(at).setHours(12, 0, 0, 0)) / 86_400_000);
+  return days <= 0 ? 'earlier today' : days === 1 ? 'yesterday' : 'a few days ago';
+};
 
 function newsLine(n: TownNews, r: Roster, self: string, now: number): string {
   const p = PLAYER;
   if (n.kind === 'back') return `You just came back from ${n.game} with ${p}.`;
+  if (n.kind === 'built' || n.kind === 'given') return houseLine(n, whenWas(n.at, now), n.kind === 'given' ? p : null);
   if (n.kind === 'visit') return `${upper(whenWas(n.at, now))} you visited ${nameOf(r, n.who)}.`;
   if (n.kind === 'no_way') return `You could not get ${toPlace(n.place, r, self)}.`;
   const others = r.members.filter((m) => m.id !== self && n.with?.includes(m.id)).map((m) => ({ name: m.name }));

@@ -104,7 +104,7 @@ describe('her own day', () => {
 describe('the fixed text', () => {
   it('is short and plain, and lets both have a life somewhere else', () => {
     expect(townText(roster, SUI)).toBe(
-      "You and the player also meet on a small floating island in Sei, as small figures. You are on it right now, even without a game, and you can walk, wave, dance and look around there. It has a campfire, guild, portal, lookout tower, Terminal, workshop, bridge, jetty and a big tree. Each of you has a small house there, and nothing can be added to the houses yet. The player's real life is outside it.",
+      "You and the player also meet on a small floating island in Sei, as small figures. You are on it right now, even without a game, and you can walk, wave, dance and look around there. It has a campfire, guild, portal, lookout tower, Terminal, workshop, bridge, jetty and a big tree. Each of you has a small house there, and every few days you add something to yours. The player's real life is outside it.",
     );
     expect(townText(rosterOf(party, ''), SUI)).toBe(townText(roster, SUI));
     // A captain on a ship, somebody from a named city: nothing here says where she is from.

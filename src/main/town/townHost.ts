@@ -7,7 +7,9 @@ import type { BotStatus } from '../../shared/ipc';
 import { IpcChannel } from '../../shared/ipc';
 import { countsAsHomeSlot } from '../../shared/characterSchema';
 import { gameDisplayName } from '../../shared/homeNextStep';
-import type { TownDoing } from '../../shared/town';
+import { housesOf, type TownDoing } from '../../shared/town';
+import path from 'node:path';
+import type { UserConfig } from '../../shared/characterSchema';
 import { getCurrentAuthState } from '../auth/authState';
 import { getBackseatState } from '../backseat/backseatService';
 import { getCharacter } from '../characterStore';
@@ -16,8 +18,10 @@ import { loadConfig } from '../configStore';
 import { isDrawActive } from '../draw/drawService';
 import { paths } from '../paths';
 import { isCallActive } from '../voice/callState';
-import { partyCards } from './partyCards';
-import { initTown } from './town';
+import { initGrow, lookFor } from './grow';
+import { rowsSince } from './growRows';
+import { partyCards, type PartyCard } from './partyCards';
+import { initTown, townBuilt, townReport } from './town';
 
 export function doingFrom(o: { status: BotStatus | undefined; chess: boolean; draw: boolean; share: boolean; call: boolean }): TownDoing | null {
   if (o.share) return { kind: 'share' };
@@ -32,17 +36,32 @@ export function doingFrom(o: { status: BotStatus | undefined; chess: boolean; dr
 
 export function wireTown(deps: { statusOf(characterId: string): BotStatus | undefined; send(channel: string, payload: unknown): void }): void {
   const cards = partyCards({ dir: () => paths.charactersDir(), read: getCharacter });
+  const party = async (cfg: Pick<UserConfig, 'added_default_ids' | 'added_world_ids'>): Promise<PartyCard[]> => {
+    const auth = getCurrentAuthState();
+    const opts = {
+      currentUserId: auth.kind === 'signed_in' ? auth.user.id : null,
+      addedDefaultIds: new Set(cfg.added_default_ids ?? []),
+      addedWorldIds: new Set(cfg.added_world_ids ?? []),
+    };
+    return (await cards()).filter((c) => countsAsHomeSlot(c, opts));
+  };
+  initGrow({
+    async people() {
+      const cfg = await loadConfig();
+      const all = await party(cfg);
+      const housed = new Set([...housesOf(all).values()].map((c) => c.id));
+      return all.map((c) => {
+        const row = cfg.island_looks?.[c.id] as { look?: Record<string, unknown> } | undefined;
+        return { id: c.id, housed: housed.has(c.id), look: lookFor(c.id, row?.look), about: c.about };
+      });
+    },
+    rows: (id, from) => rowsSince(path.join(paths.memoryDir(id), 'chat.jsonl'), from),
+    told: (news, by) => void townBuilt(news, by).catch(() => {}),
+    report: townReport,
+  });
   initTown({
     config: loadConfig,
-    async party(cfg) {
-      const auth = getCurrentAuthState();
-      const opts = {
-        currentUserId: auth.kind === 'signed_in' ? auth.user.id : null,
-        addedDefaultIds: new Set(cfg.added_default_ids ?? []),
-        addedWorldIds: new Set(cfg.added_world_ids ?? []),
-      };
-      return (await cards()).filter((c) => countsAsHomeSlot(c, opts)).map((c) => ({ id: c.id, name: c.name, created: c.created }));
-    },
+    party: async (cfg) => (await party(cfg)).map((c) => ({ id: c.id, name: c.name, created: c.created })),
     doingOf: (id) =>
       doingFrom({ status: deps.statusOf(id), chess: isChessActive(id), draw: isDrawActive(id), share: getBackseatState(id) !== null, call: isCallActive(id) }),
     changed: (s) => deps.send(IpcChannel.town.changed, s),

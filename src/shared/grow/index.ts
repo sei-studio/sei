@@ -7,3 +7,4 @@ export * from './rules';
 export { GROWTH_VERSION, isPlanted, readGrowth, type Bond, type Growth, type Home, type News, type Planted, type Put, type Quest, type QuestType } from './state';
 export * from './taste';
 export { TUNING, type Tuning } from './tuning';
+export { houseLine, isHousePlace, thingName, type HousePlace } from './words';

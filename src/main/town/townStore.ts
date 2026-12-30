@@ -8,8 +8,9 @@ import path from 'node:path';
 import { atomicWrite } from '../../bot/brain/storage/atomicWrite.js';
 import { withFileLock } from '../../bot/brain/storage/fileLock.js';
 import { isTownPlace, plainTownName, TOWN_DOES, type TownDo, type TownNews } from '../../shared/town';
+import { FINDS, isHousePlace, PARTS } from '../../shared/grow';
 import { trackScopedWrite } from '../profile/scopeBarrier';
-import type { SavedBeing } from './townState';
+import { MOST_NEWS, type SavedBeing } from './townState';
 
 const MAX_BYTES = 256 * 1024;
 const MAX_BEINGS = 200;
@@ -27,6 +28,11 @@ function newsOf(v: unknown): TownNews | null {
     return { kind: 'together', place: n.place, sat: n.sat === true, ...(others.length ? { with: others } : {}), at };
   }
   if (n.kind === 'no_way' && isTownPlace(n.place)) return { kind: 'no_way', place: n.place, at };
+  if ((n.kind === 'built' || n.kind === 'given') && isHousePlace(n.slot)) {
+    const part = typeof n.part === 'string' && PARTS.has(n.part) ? n.part : undefined;
+    const find = FINDS.find((f) => f === n.find);
+    return { kind: n.kind, slot: n.slot, ...(part ? { part } : {}), ...(find ? { find } : {}), at };
+  }
   return null;
 }
 
@@ -40,7 +46,7 @@ function beingOf(v: unknown): SavedBeing {
     order,
     lastTalk: time(b.lastTalk),
     free: time(b.free) || null,
-    news: Array.isArray(b.news) ? b.news.slice(-4).map(newsOf).filter((n): n is TownNews => n !== null) : [],
+    news: Array.isArray(b.news) ? b.news.slice(-MOST_NEWS).map(newsOf).filter((n): n is TownNews => n !== null) : [],
   };
 }
 

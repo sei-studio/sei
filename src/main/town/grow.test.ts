@@ -1,5 +1,5 @@
 /** The growth in the running app (T845): one thing after the other, per account, and out of real transcript rows. */
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -8,13 +8,17 @@ import { DEFAULT_CHARACTER_UUIDS } from '../../shared/defaultCharacters';
 
 const at = vi.hoisted(() => ({ root: '' }));
 vi.mock('../paths', () => ({ paths: { growthPath: () => `${at.root}/town/growth.json`, memoryDir: (id: string) => `${at.root}/memory/${id}` } }));
-import { growAct, growLook, initGrow, lookFor } from './grow';
+import { growAct, growBeforeWipe, growLook, initGrow, lookFor } from './grow';
+import { growActionSchema } from './growAction';
+import { rowsSince } from './growRows';
 
 const T = Date.UTC(2026, 9, 5, 17);
 let dir: string;
 let now: number;
 let rows: Record<string, ChatMessage[]>;
 let gate: Promise<void> | null;
+let events: [string, Record<string, unknown>][];
+let told: [string, string, string | undefined][];
 const line = (ts: number): ChatMessage => ({ id: `r${ts}`, role: 'user', text: 'private words', ts });
 beforeEach(async () => {
   dir = await mkdtemp(path.join(tmpdir(), 'sei-grow-'));
@@ -22,7 +26,10 @@ beforeEach(async () => {
   now = T;
   rows = { a: [], b: [] };
   gate = null;
+  events = [];
+  told = [];
   initGrow({
+    told: (news, by) => { for (const n of news) if (n.kind === 'home') told.push([n.who, by, n.part]); }, report: (e, p) => { events.push([e, p]); },
     people: async () => { await gate; return [{ id: 'a', housed: true, about: 'secret persona text' }, { id: 'b', housed: true }]; },
     rows: async (id) => rows[id] ?? [], now: () => now, tz: () => 60,
   });
@@ -87,4 +94,75 @@ it('the two painted ones have a look to go by', () => {
   expect(lookFor(DEFAULT_CHARACTER_UUIDS.sui, null)).not.toBeNull();
   expect(lookFor('x', { top: 'Robe' })).toEqual({ top: 'Robe' });
   expect(lookFor('x', undefined)).toBeNull();
+});
+it('says what happened in numbers, without names or words', async () => {
+  const g = (await growLook()).growth!;
+  expect(events.map(([e]) => e)).toEqual(['growth_started']);
+  const cheap = g.shelf.map((id) => growAct({ do: 'learn', id }));
+  const done = await Promise.all(cheap);
+  expect(done.some((r) => r.code === 'ok')).toBe(true);
+  expect(events.filter(([e]) => e === 'growth_first_purchase')).toHaveLength(1);
+  rows.a = [1, 2, 3].map((m) => line(T + m * 60_000));
+  rows.b = rows.a;
+  now = T + 9 * 86_400_000;
+  await growLook();
+  expect(events.some(([e]) => e === 'growth_decorated')).toBe(true);
+  expect(events.some(([e]) => e === 'growth_request_done')).toBe(true);
+  expect(JSON.stringify(events)).not.toMatch(/private|secret|"who"/);
+});
+it('land is paid through the same door, and is there after a restart', async () => {
+  let g = (await growLook()).growth!;
+  for (let i = 0; g.lands === 0 && i < 400; i++) {
+    now += 86_400_000;
+    g = (await growLook()).growth!;
+    if (g.coins > 0) g = (await growAct({ do: 'land', coins: g.coins })).growth!;
+  }
+  expect(g.lands).toBe(1);
+  expect(events.filter(([e]) => e === 'growth_land').map(([, p]) => [p.land, p.number, p.stage, p.finished])).toEqual([['meadow', 1, 1, false], ['meadow', 1, 2, false], ['meadow', 1, 3, true]]);
+  expect((await growLook()).growth!.lands).toBe(1);
+});
+it('they know what they put up and what they were given, only when it was kept', async () => {
+  const g = (await growLook()).growth!;
+  told = [];
+  const part = Object.keys(g.owned).find((id) => !Object.values(g.homes.a.slots).some((q) => q.part === id))!;
+  expect((await growAct({ do: 'give', who: 'a', id: part })).code).toBe('ok');
+  expect(told).toEqual([['a', 'player', part]]);
+  told = [];
+  // The folder cannot be written to: a file stands where it should be.
+  at.root = path.join(dir, 'three');
+  await writeFile(at.root, 'x');
+  expect(await growLook()).toMatchObject({ growth: null, news: [] });
+  expect(told).toEqual([]);
+  expect(events.filter(([e, p]) => e === 'town_error' && p.op !== 'x')).toHaveLength(1);
+});
+it('a broken file, a newer one and a clock that is behind are reported once each', async () => {
+  await growLook();
+  const file = path.join(at.root, 'town', 'growth.json');
+  await writeFile(file, '{');
+  expect((await growLook()).problem).toBe('broken');
+  now += 3 * 86_400_000;
+  await growLook();
+  now -= 2 * 86_400_000;
+  expect((await growLook()).held).toBe(true);
+  await growLook();
+  await writeFile(file, '{"v":9}');
+  await growLook(); await growLook();
+  expect(events.filter(([e]) => e === 'town_error').map(([, p]) => `${p.op} ${p.error_class}`)).toEqual(['growth_load broken', 'growth_clock behind', 'growth_load newer']);
+});
+it('a transcript is counted before it is wiped, but only for who has an island', async () => {
+  const file = path.join(at.root, 'memory', 'a', 'chat.jsonl');
+  initGrow({ people: async () => [{ id: 'a', housed: true }], rows: (_, from) => rowsSince(file, from), now: () => now, tz: () => 60 });
+  await growBeforeWipe();
+  await expect(stat(path.join(at.root, 'town', 'growth.json'))).rejects.toThrow();
+  await growLook();
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, [1, 2, 3].map((m) => JSON.stringify(line(T + m * 60_000))).join('\n') + '\n');
+  now = T + 86_400_000;
+  await growBeforeWipe();
+  await rm(file);
+  expect((await growLook()).growth!.bonds.a.days).toBe(1);
+});
+it('the window can only ask for what there is', () => {
+  for (const a of [{ do: 'land', coins: 5 }, { do: 'home', slot: 'roof_top', id: null }, { do: 'seen' }, { do: 'give', who: 'a', id: 'ladder', colour: 'red' }]) expect(growActionSchema.parse(a)).toEqual(a);
+  for (const a of [{ do: 'land', coins: -5 }, { do: 'land', coins: 1.5 }, { do: 'coins', n: 9 }, { do: 'learn', id: 'constructor' }, { do: 'home', slot: 'moon', id: null }, null]) expect(growActionSchema.safeParse(a).success).toBe(false);
 });
