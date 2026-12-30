@@ -10,10 +10,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 /** src/main/games/stardew/install.ts + launch.ts, the shipped code, loaded in plain Node. */
-export async function loadInstallCode() {
+export async function loadInstallCode({ build: fresh = true } = {}) {
   // Inside the repo so the npm packages it keeps external still resolve.
   const outdir = path.join(REPO, 'out', 'stardew-ci');
-  await build({
+  if (fresh) await build({
     entryPoints: [path.join(REPO, 'src/main/games/stardew/install.ts')],
     outdir,
     bundle: true,

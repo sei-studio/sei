@@ -14,7 +14,7 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { promises as fs } from 'node:fs';
+import { promises as fs, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fakeAssembly, loadInstallCode, makeGame, REPO, tree } from './lib.mjs';
@@ -40,6 +40,8 @@ const base = app.defaultEnv();
 /** The pinned zip, through the app's own sources and checksum. */
 const pinned = await app.downloadSmapiInstaller(base, () => {});
 assert.equal(app.sha256(pinned), base.smapiSha256);
+const pinnedFile = path.join(root, 'pinned.zip');
+await fs.writeFile(pinnedFile, pinned);
 const oldFile = process.env.SMAPI_OLD_ZIP || path.join(root, 'old.zip');
 if (!(await exists(oldFile))) {
   await fs.mkdir(path.dirname(oldFile), { recursive: true });
@@ -138,6 +140,34 @@ async function test(name, fn) {
   }
   const [, verdict, note] = results.at(-1);
   console.log(`${verdict === 'pass' ? 'ok  ' : 'FAIL'}  ${name} (${Date.now() - started} ms)${note ? `\n      ${note}` : ''}`);
+}
+
+/** Open a file without sharing, the way a loaded game file is, until release(). */
+function hold(file) {
+  const holder = spawn('powershell.exe', ['-NoProfile', '-Command', "$f = [IO.File]::Open($env:T_FILE, 'Open', 'Read', 'None'); [Console]::Out.WriteLine('held'); Start-Sleep 60"], {
+    env: { ...process.env, T_FILE: file },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  const exited = new Promise((r) => holder.once('exit', r));
+  const h = {
+    held: false,
+    ready: new Promise((r) => holder.stdout.once('data', () => ((h.held = true), r()))),
+    release: () => (holder.kill(), exited),
+  };
+  return h;
+}
+
+/** A setup in a process of its own (child.mjs). `killAfterMs`: ended from outside, that long after its first change. */
+async function childSetup(args, killAfterMs = null) {
+  const child = spawn(process.execPath, [path.join(REPO, 'scripts', 'stardew-ci', 'child.mjs'), JSON.stringify({ zip: pinnedFile, home: root, ...args })], { stdio: ['ignore', 'pipe', 'inherit'] });
+  let out = '';
+  child.stdout.on('data', (d) => {
+    if (!out && killAfterMs != null) setTimeout(() => child.kill('SIGKILL'), killAfterMs);
+    out += d;
+  });
+  await new Promise((r) => child.once('close', r));
+  const last = out.trim().split('\n').at(-1);
+  return last.startsWith('{') ? JSON.parse(last) : { stopped: true };
 }
 
 const told = (r) => `${r.code}, recorded ${r.step} / ${r.reason}: ${r.error}`;
@@ -293,18 +323,13 @@ await test('a held file during an update: the old SMAPI comes back whole', async
   await officialInstall(oldZip, game);
   await addPlayerFiles(game);
   const before = await snapshot(game);
-  // Open without sharing, the way a loaded game file is.
-  const holder = spawn('powershell.exe', ['-NoProfile', '-Command', "$f = [IO.File]::Open($env:T_FILE, 'Open', 'Read', 'None'); [Console]::Out.WriteLine('held'); Start-Sleep 60"], {
-    env: { ...process.env, T_FILE: path.join(game, 'smapi-internal', 'SMAPI.Toolkit.dll') },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
+  const lock = hold(path.join(game, 'smapi-internal', 'SMAPI.Toolkit.dll'));
   let r;
   try {
-    await new Promise((res) => holder.stdout.once('data', res));
+    await lock.ready;
     r = await setup(game);
   } finally {
-    holder.kill();
-    await new Promise((res) => holder.once('exit', res));
+    await lock.release();
   }
   assert.equal(r.code, 'SMAPI_PERMISSION_DENIED');
   assertSameTree(await snapshot(game), before);
@@ -337,6 +362,120 @@ await test('an antivirus takes StardewModdingAPI.exe away: named, and an update 
   Object.defineProperties(env2, Object.getOwnPropertyDescriptors(take(upd)));
   await assert.rejects(app.installStardew({ env: env2, track: () => {} }), /^Error: SMAPI_ANTIVIRUS_SUSPECTED/);
   assertSameTree(await snapshot(upd), before);
+});
+
+for (const [what, rel] of [
+  ['one of the new files', ['smapi-internal', 'SMAPI.Toolkit.dll']],
+  ['one of the old copies', ['.sei-old-smapi-internal', 'SMAPI.Toolkit.dll']],
+]) {
+  await test(`a file locked during the undo (${what}): nothing is lost, the next setup finishes`, async () => {
+    const game = await makeGame(path.join(root, `undo locked ${rel[0]}`));
+    await officialInstall(oldZip, game);
+    await addPlayerFiles(game);
+    const before = await snapshot(game);
+    const env = envFor(game);
+    let lock = null;
+    // Everything is written; now the launcher is lost, which starts the undo, with a file held.
+    Object.defineProperty(env, 'postInstallSettleMs', {
+      get() {
+        rmSync(path.join(game, 'StardewModdingAPI.exe'));
+        lock = hold(path.join(game, ...rel));
+        return 8000;
+      },
+    });
+    try {
+      await assert.rejects(app.installStardew({ env, track: () => {} }), /^Error: SMAPI_ANTIVIRUS_SUSPECTED/);
+      assert.equal(lock.held, true, 'the file was not held in time');
+      const seen = await app.detectStardew(envFor(game));
+      // Not a mix of two versions that passes for installed.
+      assert.equal(seen.smapiInstalled, false);
+      assert.equal(seen.smapiRemoved, false);
+      assert.ok(await exists(path.join(game, '.sei-old-smapi-internal', 'config.user.json')), 'the settings are gone');
+    } finally {
+      await lock?.release();
+    }
+    assertReady(await setup(game), game);
+    await assertNoLeftovers(game);
+    const after = await snapshot(game);
+    for (const f of PLAYER_FILES) assert.equal(after.get(f), before.get(f), f);
+  });
+}
+
+{
+  // One 4.4.0 with a player's files, copied for every stop, and what a finished update makes of it.
+  const from = path.join(root, 'stop from');
+  const expected = path.join(root, 'stop expected');
+  const prepare = async () => {
+    if (await exists(from)) return;
+    await makeGame(from);
+    await officialInstall(oldZip, from);
+    await addPlayerFiles(from);
+    await fs.cp(from, expected, { recursive: true });
+    assertReady(await setup(expected), expected);
+  };
+  const game = path.join(root, 'stop');
+  const fresh = async () => {
+    await fs.rm(game, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    await fs.cp(from, game, { recursive: true });
+  };
+  /** After a stop: what counts as installed is one whole version, and one more setup finishes the job. */
+  const finishes = async (where) => {
+    const now = await snapshot(game);
+    const whole = await snapshot((await app.detectStardew(envFor(game))).smapiVersion === '4.5.2' ? expected : from);
+    if ((await app.detectStardew(envFor(game))).smapiInstalled) {
+      for (const [k, v] of whole) if (!k.startsWith('Mods/')) assert.equal(now.get(k), v, `${where}: ${k} right after the stop`);
+    }
+    assertReady(await setup(game), game);
+    await assertNoLeftovers(game);
+    assertSameTree(await snapshot(game), await snapshot(expected));
+  };
+  for (const [what, failOn, every] of [
+    ['an update', null, 6],
+    ['the undo of an update', 'metadata.json', 3],
+  ]) {
+    await test(`Sei is terminated in the middle of ${what}: the next setup finishes`, async () => {
+      await prepare();
+      await fresh();
+      const { steps, outcome } = await childSetup({ game, failOn });
+      assert.match(outcome, failOn ? /^STARDEW_DISK_FULL/ : /^ready$/);
+      if (failOn) assertSameTree(await snapshot(game), await snapshot(from));
+      let stops = 0;
+      for (let at = 0; at < steps; at += every) {
+        await fresh();
+        assert.deepEqual(await childSetup({ game, failOn, stopAt: at }), { stopped: true }, `step ${at} of ${steps}`);
+        await finishes(`step ${at} of ${steps}`);
+        stops++;
+      }
+      return `terminated at ${stops} of ${steps} steps`;
+    });
+  }
+
+  await test('Sei is terminated from outside during an update: the next setup finishes', async () => {
+    await prepare();
+    let stops = 0;
+    for (const ms of [0, 15, 40, 80, 150, 250, 400]) {
+      await fresh();
+      if ((await childSetup({ game }, ms)).stopped) stops++;
+      await finishes(`${ms} ms after the first change`);
+    }
+    assert.ok(stops > 2, `only ${stops} came in time`);
+    return `${stops} of 7 kills came before the end`;
+  });
+}
+
+await test('a StardewModdingAPI.exe or .dll that is empty or cut short is repaired', async () => {
+  const game = await makeGame(path.join(root, 'cut short'));
+  assertReady(await setup(game), game);
+  const good = await snapshot(game);
+  for (const f of ['StardewModdingAPI.exe', 'StardewModdingAPI.dll']) {
+    const { size } = await fs.stat(path.join(game, f));
+    for (const cut of [0, 4096, size >> 1]) {
+      await fs.truncate(path.join(game, f), cut);
+      assert.equal((await app.detectStardew(envFor(game))).smapiInstalled, false, `${f} at ${cut} of ${size}`);
+      assertReady(await setup(game), game);
+      assertSameTree(await snapshot(game), good);
+    }
+  }
 });
 
 await test('a changed download is refused', async () => {
