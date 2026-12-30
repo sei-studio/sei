@@ -26,7 +26,7 @@ const MARKS = [1, 7, 30, 60, 90, 180, 365].filter((d) => d <= DAYS);
 /** The numbers as they were first written down, before this script had run once. */
 const BEFORE: Tuning = { ...TUNING, landFirst: 90, landStep: 1.12, landMost: 450, makeCoins: 25, turnAlone: 3, avoidsTwin: 0.6 };
 /** Only the house parts, each learned once: no making of finds, nothing on the ground, no more land, presents that end. */
-const PARTS_ONLY: Tuning = { ...TUNING, remakes: false, yard: 0, makeFinds: 1e9, landFirst: 1e9, landMost: 1e9, giftEvery: 1e9 };
+const PARTS_ONLY: Tuning = { ...TUNING, remakes: false, yard: 0, makeFinds: 1e9, findPrice: 1e9, landFirst: 1e9, landMost: 1e9, giftEvery: 1e9 };
 
 // ── people ──────────────────────────────────────────────────────────────
 
@@ -225,8 +225,17 @@ function live(p: Player, t: Tuning, tell = false): Life {
   function some4(ids: string[], q: Player): string[] {
     return [0, 1, 2, 3].map(() => ids[Math.floor(q.rnd() * ids.length)]);
   }
+  /** What is missing for it is bought when there is enough for all of it. */
+  function buyFor(id: string): boolean {
+    const find = id.split('~')[1] as (typeof FINDS)[number] | undefined;
+    if (!find) return true;
+    const miss = Math.max(0, t.makeFinds - (g.finds[find] ?? 0));
+    if (g.coins < t.makeCoins + miss * t.findPrice) return false;
+    for (let i = 0; i < miss; i++) know({ do: 'buy_find', find });
+    return true;
+  }
   function makeOne(q: Player): boolean {
-    for (const x of g.coins < 30 ? [] : g.shelf.slice().sort((a, b) => hash(q.id, a) - hash(q.id, b))) if (know({ do: 'learn', id: x })) return true;
+    for (const x of g.coins < 30 ? [] : g.shelf.slice().sort((a, b) => hash(q.id, a) - hash(q.id, b))) if (buyFor(x) && know({ do: 'learn', id: x })) return true;
     const find = FINDS.filter((f) => (g.finds[f] ?? 0) >= t.makeFinds)[0];
     if (!find || g.coins < t.makeCoins || q.rnd() < 0.5) return false;
     const free = Object.keys(g.owned).filter((y) => PARTS.get(y)?.hard && !(madeId(y, find) in g.owned));

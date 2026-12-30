@@ -264,6 +264,7 @@ export function advance(was: Growth, input: Input, t: Tuning = TUNING): { g: Gro
 export type Action =
   | { do: 'learn'; id: string }
   | { do: 'make'; part: string; find: Find }
+  | { do: 'buy_find'; find: Find }
   | { do: 'home'; slot: Slot; id: string | null; colour?: string }
   | { do: 'paint'; what: 'roof' | 'wall' | 'door'; colour: string | null }
   | { do: 'put'; spot: string; id: string | null; colour?: string }
@@ -319,6 +320,12 @@ export function act(was: Growth, a: Action, people: readonly Person[], t: Tuning
         }
         return done;
       }
+      case 'buy_find':
+        if (!FINDS.includes(a.find)) return 'not_known';
+        if (g.coins < t.findPrice) return 'no_coins';
+        g.coins -= t.findPrice;
+        g.finds[a.find] = (g.finds[a.find] ?? 0) + 1;
+        return 'ok';
       case 'home': {
         if (a.id === null) {
           delete g.you.slots[a.slot];

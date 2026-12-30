@@ -335,6 +335,15 @@ describe('making, placing, giving', () => {
     if (slot) expect(g.homes.ben.slots[slot]!.part).toBe(id);
     else expect(g.homes.ben.yard.map((p) => p.part)).toContain(id);
   });
+  it('somebody with one game can still make things of everything: what is missing can be bought', () => {
+    let g: Growth = { ...start(), coins: 200, finds: {} };
+    g = does(does(g, { do: 'buy_find', find: 'marble' }), { do: 'buy_find', find: 'marble' });
+    g = does(g, { do: 'make', part: 'window', find: 'marble' });
+    expect(g.coins).toBe(200 - 2 * TUNING.findPrice - TUNING.makeCoins);
+    expect(g.finds.marble).toBe(0);
+    expect(act({ ...g, coins: 1 }, { do: 'buy_find', find: 'ore' }, PEOPLE).code).toBe('no_coins');
+    expect(act(g, { do: 'buy_find', find: 'gold' as never }, PEOPLE).code).toBe('not_known');
+  });
   it('land is paid bit by bit, stage by stage, and brings its own things', () => {
     let g = rich(start());
     const spots = spotsOf(g).length;

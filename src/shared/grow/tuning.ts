@@ -29,6 +29,8 @@ export interface Tuning {
   /** To make a known part of something you brought home. */
   makeCoins: number;
   makeFinds: number;
+  /** A find bought at the workshop, for who does not play what it comes from. */
+  findPrice: number;
   plantPrice: number;
   /** First stage of the first land, and how much more each next stage costs, up to the last. */
   landFirst: number;
@@ -75,6 +77,7 @@ export const TUNING: Tuning = {
   shelf: 6,
   makeCoins: 35,
   makeFinds: 2,
+  findPrice: 20,
   plantPrice: 15,
   landFirst: 60,
   landStep: 1.06,

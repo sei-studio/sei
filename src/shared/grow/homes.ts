@@ -139,11 +139,10 @@ function turn(c: Ctx): void {
   decorate(c, -Infinity);
 }
 
-/** Paint, repairs and trees come with the days they live here, besides their turns. Returns whether something was to be seen. */
-function settle(c: Ctx): boolean {
+/** Paint, repairs and trees come with the days they live here, besides their turns. */
+function settle(c: Ctx): void {
   const { home, g } = c;
   const lived = g.clock.age - home.moved;
-  const seen = c.news.length;
   const top = home.slots.roof_top;
   const grow = top && TREES[top.part];
   if (grow && lived >= grow.day) {
@@ -177,7 +176,6 @@ function settle(c: Ctx): boolean {
     home.paint.ground = ground;
     say('ground');
   }
-  return c.news.length > seen;
 }
 
 export const homeTaste = (g: Growth, id: string, own: Taste): Taste => tasteNow(own, g.bonds[id]?.did ?? {});

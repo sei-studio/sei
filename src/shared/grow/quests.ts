@@ -93,7 +93,8 @@ export function madeFor(g: Growth, taste: Taste | undefined, n: number, not: Rea
     .filter((id) => PARTS.get(id)?.hard)
     .flatMap((id) => FINDS.map((f) => madeId(id, f)))
     .filter((id) => !(id in g.owned) && !not.has(id))
-    .map((id) => ({ id, r: (taste ? fitOf(taste, id.split('~')[0]) : 0) * 0.5 + hash(g.seed, n, id) }))
+    // Rather of what this player brings home.
+    .map((id) => ({ id, r: (taste ? fitOf(taste, id.split('~')[0]) : 0) * 0.5 + ((g.finds[id.split('~')[1] as Find] ?? 0) >= 2 ? 0.6 : 0) + hash(g.seed, n, id) }))
     .sort((a, b) => b.r - a.r)[0]?.id;
 }
 
