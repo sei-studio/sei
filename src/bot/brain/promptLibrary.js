@@ -1387,7 +1387,7 @@ export const NUDGES = {
   // comes with the result of the newer job, which may have more steps. The
   // newer line is not quoted: she has answered it, and a line quoted in the
   // newest turn reads as one to answer (lateAnswer.test.js).
-  cutOrder: ({ who, line, doing, by, secs }) => `earlier: after ${who} said "${clipNote(line, 120)}" you started ${doing}, and you left it ${secs}s ago when ${by} said something else. If that newer line still needs something from you, finish that first. After that it is up to you whether to go back to the earlier thing, say something about it or let it be. It may be done already, or not matter anymore.`,
+  cutOrder: ({ who, line, doing, by, secs }) => `earlier: after ${who} said "${clipNote(line, 120)}" you started ${doing}, and you left it ${secs}s ago when ${by} said something else. If that newer line still needs something from you, finish that first. Then pick the earlier thing up again, or tell ${who} in a few words that you are leaving it. If it is done already, or ${who} no longer wants it, let it rest.`,
   // taskNotStarted (pass 25b): set this session, and no action of hers has
   // been for it yet (orchestrator taskNotStarted). "get me like 8 logs" got
   // "finishing this stone then i'm on wood", then more stone for her own

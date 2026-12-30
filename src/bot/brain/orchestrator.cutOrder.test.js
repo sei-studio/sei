@@ -447,7 +447,7 @@ describe('finding 5 and the rest', () => {
     await s.finish([turn(act('craft', { item: 'glass' })), turn(say('glass!'))])
     const with_ = s.calls.filter((c) => s.note(c).includes(`"${PICK}"`))
     expect(with_).toHaveLength(1)
-    expect(s.note(with_[0])).toMatch(/when Steve said something else\. If that newer line still needs something from you, finish that first\. After that it is up to you/)
+    expect(s.note(with_[0])).toMatch(/when Steve said something else\. If that newer line still needs something from you, finish that first\. Then pick the earlier thing up again/)
     expect(s.state.ran).toEqual(['gather', 'gather', 'craft'])
     await s.idle()
     expect(s.shown(PICK)).toBe(1)
