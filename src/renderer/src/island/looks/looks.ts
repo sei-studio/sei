@@ -3,11 +3,13 @@
  *
  * In this order: the look chosen for Stardew Valley, the written sheet of a companion made in the app, a word or two in the description,
  * then colours: the portrait for hair, skin and eyes, the Minecraft skin for clothes, trousers and shoes. What nobody knows is a fixed
- * choice from the companion's id, so it never changes. Two companions of one player never look the same.
+ * choice from the companion's id, so it never changes. A newcomer who would look like somebody else gets a small change; whoever was shown
+ * before stays the way they are (kept.ts).
  */
 import { DEFAULT_CHARACTER_UUIDS } from '@shared/defaultCharacters';
 import { lch2rgb, rgb2hex, rgb2lch } from '../figure/color';
-import type { Look } from '../figure/look';
+import { extraKind, type Look } from '../figure/look';
+import { readCompanion, type Kept } from './kept';
 import type { Seen } from './seen';
 import { strip } from './words';
 
@@ -20,6 +22,8 @@ export interface Sources {
   /** A man's or a woman's voice, when one was chosen. */
   voice?: 'male' | 'female' | null;
   portrait?: Seen | null;
+  /** Which picture `portrait` was read from. */
+  mark?: string;
   skin?: Seen | null;
 }
 
@@ -128,34 +132,80 @@ export function lookFor(s: Sources): Look {
   });
 }
 
+const close = (p: string | undefined, q: string | undefined): boolean => (p && q ? far(p, q) < 0.12 : p === q);
+/** What somebody wears round the neck, the one thing besides clothes that an animal or a robot can be told by. */
+const neck = (l: Look): string | undefined => l.extras?.find((x) => extraKind(x) === 'neck');
+
 /** Close enough to be taken for each other from across the town. */
 export function alike(a: Look, b: Look): boolean {
   if (a.being?.kind !== b.being?.kind) return false;
-  const colour = (p: string | undefined, q: string | undefined): boolean => (p && q ? far(p, q) < 0.12 : p === q);
-  if (a.being) return colour(a.topColor, b.topColor) && JSON.stringify({ ...a.being, fur: 0 }) === JSON.stringify({ ...b.being, fur: 0 });
-  return a.hair === b.hair && a.top === b.top && colour(a.hairColor, b.hairColor) && colour(a.topColor, b.topColor) && a.hat === b.hat;
+  if (a.being && b.being) {
+    const kind = (l: Look): string | boolean | undefined => (l.being?.kind === 'animal' ? l.being.species : l.being?.box === true);
+    const fur = (l: Look): string | undefined => (l.being?.kind === 'animal' ? l.being.fur : l.topColor);
+    if (kind(a) !== kind(b) || !close(fur(a), fur(b))) return false;
+    if (neck(a) !== neck(b) || (neck(a) && !close(a.extraColor, b.extraColor))) return false;
+    return a.top === b.top && (!a.top || close(a.topColor, b.topColor));
+  }
+  return a.hair === b.hair && a.top === b.top && close(a.hairColor, b.hairColor) && close(a.topColor, b.topColor) && a.hat === b.hat;
 }
 
-/** The first change that sets a look apart from everyone who was here before. */
-function setApart(look: Look, others: readonly Look[]): Look {
+/** Sui and Lyra are painted (people.ts OWN_FIGURES): long hair, its colour, and the colours they wear. */
+const PAINTED = [
+  { hair: '#dadeee', wears: ['#3a466d', '#cacbdd'] },
+  { hair: '#794a3b', wears: ['#795545', '#4b3836'] },
+];
+const likePainted = (l: Look): boolean =>
+  !l.being && /^(Long|Shoulder)/.test(l.hair ?? '') && PAINTED.some((p) => close(l.hairColor, p.hair) && p.wears.some((c) => close(l.topColor, c)));
+
+/** The first small change that sets a look apart from everyone else: other clothes, or a scarf for who has none to change. */
+function setApart(id: string, look: Look, others: readonly Look[]): Look {
+  const taken = (l: Look): boolean => likePainted(l) || others.some((o) => alike(o, l));
   let next = look;
-  for (let i = 0; others.some((o) => alike(o, next)); i++) {
-    if (i >= CLOTHES.length * ONE.length) return next;
-    const colour = CLOTHES[i % CLOTHES.length];
-    next = look.being
-      ? { ...look, topColor: colour, being: look.being.kind === 'animal' ? { ...look.being, fur: colour } : look.being }
-      : { ...look, top: ONE[Math.floor(i / CLOTHES.length)], topColor: colour, topColor2: undefined };
+  // The fur is who an animal is, so it gets something round its neck, in a colour that can be seen on it.
+  const body = look.being?.kind === 'animal' ? look.being.fur : look.topColor,
+    colours = look.being ? CLOTHES.filter((c) => !close(c, body)) : CLOTHES,
+    from = look.being ? Math.floor(pick(id, 'scarf') * colours.length) : 0,
+    rest = look.extras?.filter((x) => extraKind(x) !== 'neck') ?? [];
+  const kinds = look.being ? ['Scarf', 'Bow tie'] : ONE;
+  for (let i = 0; taken(next) && i < colours.length * kinds.length; i++) {
+    const colour = colours[(i + from) % colours.length],
+      kind = kinds[Math.floor(i / colours.length)];
+    next = look.being ? { ...look, extras: [...rest, kind], extraColor: colour } : { ...look, top: kind, topColor: colour, topColor2: undefined };
   }
   return strip(next);
 }
 
+export interface Known {
+  /** Saved from before. */
+  kept?: ReadonlyMap<string, Kept>;
+  /** Shown since the app was started. */
+  shown?: ReadonlyMap<string, Look>;
+  /** Nobody may look like these either: the player's own figure. */
+  others?: readonly Look[];
+}
+
 /**
- * Looks for a whole party. Whoever joined first keeps their look: a newcomer who would look the same gets other clothes, so nobody already
- * in the town changes when somebody joins.
+ * Looks for a whole party. Whoever was shown before keeps their look, unless they have another portrait now; only a newcomer who would look
+ * like somebody else gets a change. `fresh` is what has to be saved. Without a portrait that could be read a look is for the time being:
+ * it stays while the app runs and is not saved, so that the real one takes its place.
  */
-export function looksFor(party: readonly Sources[]): Map<string, Look> {
-  const looks = new Map<string, Look>();
-  const order = party.slice().sort((a, b) => (a.created ?? '').localeCompare(b.created ?? '') || a.id.localeCompare(b.id));
-  for (const c of order) looks.set(c.id, setApart(lookFor(c), [...looks.values()]));
-  return looks;
+export function looksFor(party: readonly Sources[], { kept, shown, others = [] }: Known = {}): { looks: Map<string, Look>; fresh: Record<string, Kept> } {
+  const looks = new Map<string, Look>(),
+    fresh: Record<string, Kept> = {},
+    open: Sources[] = [];
+  for (const c of party) {
+    const old = kept?.get(c.id);
+    const stays = KNOWN[c.id] ?? (old && (!c.portrait || c.mark === old.portrait) ? old.look : !old && !c.portrait ? shown?.get(c.id) : undefined);
+    if (stays) looks.set(c.id, stays);
+    else open.push(c);
+  }
+  // Those who only have a look for the time being go around the others.
+  open.sort((a, b) => Number(!a.portrait) - Number(!b.portrait) || (a.created ?? '').localeCompare(b.created ?? '') || a.id.localeCompare(b.id));
+  for (const c of open) {
+    // As it will be read back, so that it is the same figure after a restart.
+    const look = readCompanion(setApart(c.id, lookFor(c), [...looks.values(), ...Object.values(KNOWN), ...others]))!;
+    looks.set(c.id, look);
+    if (c.portrait) fresh[c.id] = { look, portrait: c.mark ?? '' };
+  }
+  return { looks, fresh };
 }

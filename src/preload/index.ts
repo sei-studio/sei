@@ -375,6 +375,8 @@ const api: RendererApi = {
     return () => ipcRenderer.off(IpcChannel.voice.ttsNotice, handler);
   },
   voiceStt: (args) => ipcRenderer.invoke(IpcChannel.voice.stt, args),
+  // The island home (T845, src/main/islandLooks.ts)
+  islandKeepLooks: (rows) => ipcRenderer.invoke(IpcChannel.island.keepLooks, rows),
   // Stardew Valley (game-adapters M1, src/main/games/stardew)
   stardewInstallState: () => ipcRenderer.invoke(IpcChannel.stardew.installState),
   stardewInstall: () => ipcRenderer.invoke(IpcChannel.stardew.install),

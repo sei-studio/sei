@@ -106,6 +106,20 @@ describe('your look', () => {
     // a new object, which is what makes the town read the name again
     expect(useIslandStore.getState().look).not.toBe(first);
   });
+  it('two saves in a row end with the later one, however slow the first is', async () => {
+    const { useIslandStore } = await import('./useIslandStore');
+    const saved: unknown[] = [];
+    saveConfig.mockImplementation(async (cfg) => void saved.push((cfg as { island_look: unknown }).island_look));
+    getConfig.mockImplementationOnce(async () => {
+      await new Promise((ok) => setTimeout(ok, 60));
+      return { theme_mode: 'ice' };
+    });
+    const later = { hair: 'Bob' };
+    await Promise.all([useIslandStore.getState().setLook(look), useIslandStore.getState().setLook(later)]);
+    saveConfig.mockImplementation(async () => undefined);
+    expect(saved).toEqual([look, later]);
+    expect(useIslandStore.getState().look).toEqual(later);
+  });
   it('an account switch takes it away, also one that comes while it is being saved', async () => {
     const { useIslandStore } = await import('./useIslandStore');
     const s = useIslandStore.getState();

@@ -237,7 +237,8 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
     return asleep;
   };
 
-  useArrowKeys(scene !== null && layout === null, (right, down) => {
+  // `shown`: a hidden window still counts as visible to the page here, since background throttling is off.
+  useArrowKeys(scene !== null && layout === null && shown, (right, down) => {
     if (resting()) return false;
     setBox(null);
     scene?.stride(PLAYER_ID, right, down);

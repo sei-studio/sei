@@ -951,6 +951,13 @@ export const UserConfigSchema = z.object({
    */
   island_look: z.record(z.string(), z.unknown()).optional().catch(undefined),
   /**
+   * T845: the figure each companion was first shown with in the town, by
+   * character id, so that nobody changes when somebody else joins. Written by
+   * main/islandLooks.ts. Loose like `island_look`: renderer
+   * island/looks/kept.ts drops the rows it cannot use. Stays on this computer.
+   */
+  island_looks: z.record(z.string(), z.unknown()).optional().catch(undefined),
+  /**
    * Onboarding skin-setup gate. Set true when the user finishes the name/API
    * onboarding step, cleared when they finish OR skip the dedicated skin-setup
    * page. While true, the app routes to `{ kind: 'skin-setup' }` instead of home

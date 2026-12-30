@@ -15,6 +15,9 @@ interface Job {
   step: () => boolean;
 }
 
+/** Who stands in for a figure that cannot be drawn. */
+export const PLAIN: Look = { hair: 'Side part', top: 'T-shirt', bottom: 'Trousers', shoes: 'Shoes' };
+
 /** What the player looks at right now, then what the town needs. */
 const now: Job[] = [];
 const later: Job[] = [];
@@ -28,7 +31,14 @@ function run(): void {
       running = false;
       return;
     }
-    if (list[0].step()) list.shift();
+    let done = true;
+    try {
+      done = list[0].step();
+    } catch (err) {
+      // One figure is no reason for the others to wait forever.
+      console.warn('[sei] a figure could not be drawn', err);
+    }
+    if (done) list.shift();
   } while (performance.now() < until);
   setTimeout(run, 0);
 }
@@ -82,9 +92,14 @@ export function sheetSoon(look: Look): Promise<Pixels> {
           const cell = drawCells(look, [[[ROWS_OF_SHEET[row], ...COLUMNS[col]] as [Dir, PoseKind, number]]]);
           for (let y = 0; y < CELL_H; y++) data.set(cell.data.subarray(y * CELL_W * 4, (y + 1) * CELL_W * 4), ((row * CELL_H + y) * width + col * CELL_W) * 4);
         } catch (err) {
-          sheets.delete(key);
           open.delete(key);
-          fail(err as Error);
+          if (key === JSON.stringify(PLAIN)) {
+            sheets.delete(key);
+            fail(err as Error);
+          } else {
+            console.warn('[sei] a figure could not be drawn', err);
+            sheetSoon(PLAIN).then(done, fail);
+          }
           return true;
         }
         if (++n < COLUMNS.length * ROWS_OF_SHEET.length) return false;
@@ -121,7 +136,13 @@ export function pictureSoon(look: Look, dir: Dir, show: (p: Pixels) => void): ()
     step: () => {
       if (!wanted) return true;
       let p = pictures.get(key);
-      if (!p) pictures.set(key, (p = drawCells(look, [[[dir, 'stand', 0]]])));
+      if (!p)
+        try {
+          pictures.set(key, (p = drawCells(look, [[[dir, 'stand', 0]]])));
+        } catch (err) {
+          console.warn('[sei] a figure could not be drawn', err);
+          p = drawCells(PLAIN, [[[dir, 'stand', 0]]]);
+        }
       show(p);
       return true;
     },

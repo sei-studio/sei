@@ -570,6 +570,8 @@ export async function deleteCharacter(id: string): Promise<void> {
   await rm(paths.avatarsDir(id), { recursive: true, force: true });
   // Remove her SeiLink room (261104)
   await rm(paths.seilinkRoomPath(id), { force: true });
+  // T845: her figure in the island's town.
+  await (await import('./islandLooks')).forgetIslandLook(id);
   // 261104 SeiLink M4: if she moved in, she moves out (and the move-in is cleared).
   void import('./seilink/host/seilinkHost').then((m) => m.onSeilinkCharacterRemoved(id)).catch(() => {});
 

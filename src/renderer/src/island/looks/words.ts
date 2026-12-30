@@ -5,6 +5,13 @@
 import { extraKind } from '../figure/look';
 import type { Seen } from './seen';
 
+/**
+ * How much of one field is read. These texts also come with other people's public companions, and the patterns below take four times as
+ * long for twice the text. Nobody needs more to say what somebody looks like.
+ */
+const MOST = 2000,
+  MOST_DESCRIPTION = 12_000;
+
 type Table<T> = readonly (readonly [RegExp, T])[];
 const first = <T>(t: string, table: Table<T>): T | undefined => table.find(([re]) => re.test(t))?.[1];
 
@@ -233,7 +240,7 @@ export function readSheet(sheet: Sheet): Seen {
   const a = (sheet.appearance && typeof sheet.appearance === 'object' ? sheet.appearance : {}) as Record<string, unknown>;
   const text = (...keys: string[]): string =>
     keys
-      .map((k) => (Array.isArray(a[k]) ? (a[k] as unknown[]).join(', ') : typeof a[k] === 'string' ? a[k] : ''))
+      .map((k) => (Array.isArray(a[k]) ? (a[k] as unknown[]).slice(0, 40).map((v) => (typeof v === 'string' ? v.slice(0, MOST) : '')).join(', ') : typeof a[k] === 'string' ? a[k] : '').slice(0, MOST))
       .join('. ')
       .toLowerCase();
   const seen: Seen = {};
@@ -308,16 +315,16 @@ function tidyExtras(names: string[]): string[] {
  * else count. `faceless`: the portrait shows no human face, which is what makes a "robot" in the text a robot to look at.
  */
 export function readDescription(text: string, faceless: boolean): Seen {
-  const t = text.toLowerCase(),
+  const t = text.slice(0, MOST_DESCRIPTION).toLowerCase(),
     seen: Seen = { masc: genderWords(t) };
   const ears = first(t, EARS);
   if (ears && !(ears === 'Elf ears' && !/\b(an?|the|half-|high|wood|dark) ?el(f|ven)\b/.test(t))) seen.extras = [ears];
-  const hair = /\b([a-z-]+(?: [a-z-]+)?) hair\b/.exec(t);
+  const hair = /\b([a-z-]{1,24}(?: [a-z-]{1,24})?) hair\b/.exec(t);
   if (hair && !/no hair/.test(hair[0])) seen.hairColor = colours(hair[1])[0];
   if (faceless) {
     if (/\b(robot|android|droid|cyborg|automaton|mech|machine)\b/.test(t)) seen.being = { kind: 'robot' };
     else {
-      const animal = new RegExp(`\\b(?:an?|the|your|talking|little|small|big) (?:[a-z-]+ ){0,2}(${SPECIES})\\b`).exec(t);
+      const animal = new RegExp(`\\b(?:an?|the|your|talking|little|small|big) (?:[a-z-]{1,24} ){0,2}(${SPECIES})\\b`).exec(t);
       if (animal) seen.being = { kind: 'animal', species: animal[1] };
     }
   }

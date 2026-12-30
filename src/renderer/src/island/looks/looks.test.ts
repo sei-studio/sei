@@ -5,6 +5,8 @@ import { DEFAULT_CHARACTER_UUIDS } from '@shared/defaultCharacters';
 import { rgb2lch } from '../figure/color';
 import { BOTTOM, EXTRA, HAIR, HAT, SHOES, TOP, type Look } from '../figure/look';
 import { STARDEW_HAIR_LEGEND, STARDEW_SHIRT_LEGEND, STARDEW_SKIN_LEGEND } from '@shared/stardewAppearance';
+import { drawCells } from '../figure/sheet';
+import { readKept, type Kept } from './kept';
 import { alike, lookFor, looksFor, type Sources } from './looks';
 import { readPortrait, shrink } from './portrait';
 import type { Seen } from './seen';
@@ -130,6 +132,15 @@ describe('written looks', () => {
     expect(near(s.bottomColor, '#26232d')).toBeLessThan(10);
     expect(near(s.extraColor, '#c23a38')).toBeLessThan(10);
   });
+  it('a sheet of any length is read at once: it can come from somebody else', () => {
+    const long = 'long hair, '.repeat(9_000) + 'a silver braid',
+      dashes = '-a'.repeat(50_000);
+    const t0 = performance.now();
+    const seen = readSheet({ appearance: { hair: long, outfit: 'a blazer, '.repeat(10_000), accessories: Array.from({ length: 50_000 }, () => 'a long red scarf'), eyes: 'wide '.repeat(20_000) } });
+    readDescription(`${dashes} hair the ${dashes}`, true);
+    expect(performance.now() - t0).toBeLessThan(700);
+    expect(seen).toMatchObject({ hair: 'Long, straight', top: 'Jacket' });
+  });
   it('a description only counts where it can hardly mean anything else', () => {
     expect(readDescription('A grumpy robot who fixes ships.', true).being).toEqual({ kind: 'robot' });
     // With a human face in the portrait it is a word about character.
@@ -180,14 +191,104 @@ describe('a look for each companion', () => {
   it('Marv is the red robot he is', () => {
     expect(lookFor(c(DEFAULT_CHARACTER_UUIDS.marv)).being).toEqual({ kind: 'robot' });
   });
-  it('never two alike, and nobody changes when somebody joins', () => {
-    const twins = Array.from({ length: 12 }, (_, i) => c(`t${i}`, { portrait: seen, sheet: { hair: 'Bob', top: 'Hoodie' }, created: `2026-01-${10 + i}` }));
-    const before = looksFor(twins.slice(0, 5)),
-      after = looksFor([...twins].reverse());
-    for (const [id, l] of before) expect(after.get(id)).toEqual(l);
-    const all: Look[] = [...after.values()];
+  /** Everybody with a portrait of their own, as the loader hands them over. */
+  const known = (id: string, portrait: Seen, more: Partial<Sources> = {}): Sources => c(id, { portrait, mark: JSON.stringify(portrait), ...more });
+  const keptFrom = (...all: Record<string, Kept>[]): Map<string, Kept> => readKept(JSON.parse(JSON.stringify(Object.assign({}, ...all))));
+  const wolf = (id: string, fur: string, more: Partial<Sources> = {}): Sources =>
+    known(id, { faceless: true, topColor: fur }, { words: { being: { kind: 'animal', species: 'wolf' } }, ...more });
+
+  it('never two alike, whoever comes first', () => {
+    const twins = Array.from({ length: 12 }, (_, i) => known(`t${i}`, seen, { sheet: { hair: 'Bob', top: 'Hoodie' }, created: `2026-01-${10 + i}` }));
+    const all = [...looksFor(twins).looks.values()];
     for (let i = 0; i < all.length; i++) for (let j = 0; j < i; j++) expect(alike(all[i], all[j])).toBe(false);
-    const robots = looksFor([c('r1', { words: { being: { kind: 'robot' } }, portrait: { faceless: true, topColor: '#888888' } }), c('r2', { words: { being: { kind: 'robot' } }, portrait: { faceless: true, topColor: '#888888' } })]);
-    expect(alike(robots.get('r1')!, robots.get('r2')!)).toBe(false);
+  });
+  it('a grey and a white wolf are two wolves, and both keep their fur', () => {
+    const { looks } = looksFor([wolf('grey', '#8d8a92'), wolf('white', '#f1f0f4')]);
+    expect(looks.get('grey')).toEqual({ being: { kind: 'animal', species: 'wolf', fur: '#8d8a92' } });
+    expect(looks.get('white')).toEqual({ being: { kind: 'animal', species: 'wolf', fur: '#f1f0f4' } });
+  });
+  it('animals and robots who are alike get a scarf, not another colour', () => {
+    const wolves = [...looksFor(Array.from({ length: 6 }, (_, i) => wolf(`w${i}`, '#8d8a92'))).looks.values()];
+    for (const l of wolves) expect(l.being).toMatchObject({ fur: '#8d8a92' });
+    expect(wolves.filter((l) => l.extras?.includes('Scarf'))).toHaveLength(5);
+    const robots = [...looksFor(['r1', 'r2'].map((id) => known(id, { faceless: true, topColor: '#888888' }, { words: { being: { kind: 'robot' } } }))).looks.values()];
+    for (const l of robots) expect(l.topColor).toBe('#888888');
+    for (const all of [wolves, robots]) for (let i = 0; i < all.length; i++) for (let j = 0; j < i; j++) expect(alike(all[i], all[j])).toBe(false);
+    // The scarf is drawn.
+    expect(drawCells(robots[0], [[['f', 'stand', 0]]]).data).not.toEqual(drawCells(robots[1], [[['f', 'stand', 0]]]).data);
+  });
+  it('an older companion who comes later changes nobody, and neither does one who leaves', () => {
+    const sheet: Seen = { hair: 'Bob', top: 'Hoodie' };
+    const first = known('b-first', seen, { sheet, created: '2026-05-01' }),
+      older = known('a-older', seen, { sheet, created: '2024-01-01' });
+    const one = looksFor([first]);
+    const two = looksFor([older, first], { kept: keptFrom(one.fresh), shown: one.looks });
+    expect(two.looks.get('b-first')).toEqual(one.looks.get('b-first'));
+    expect(alike(two.looks.get('a-older')!, two.looks.get('b-first')!)).toBe(false);
+    expect(Object.keys(two.fresh)).toEqual(['a-older']);
+    // After a restart only what was saved is known.
+    const left = looksFor([older], { kept: keptFrom(one.fresh, two.fresh) });
+    expect(left.looks.get('a-older')).toEqual(two.looks.get('a-older'));
+    expect(left.fresh).toEqual({});
+  });
+  it('another portrait may change its companion, the same one never does', () => {
+    const a = known('a', seen),
+      one = looksFor([a]);
+    // The same picture, but this version of the app would read it in another way.
+    expect(looksFor([{ ...a, portrait: { ...seen, hairColor: '#b8442e' } }], { kept: keptFrom(one.fresh) }).looks.get('a')).toEqual(one.looks.get('a'));
+    const next = looksFor([known('a', { ...seen, hairColor: '#b8442e' })], { kept: keptFrom(one.fresh), shown: one.looks });
+    expect(next.looks.get('a')?.hairColor).toBe('#b8442e');
+    expect(Object.keys(next.fresh)).toEqual(['a']);
+  });
+  it('without a portrait a look is for the time being: not saved, the same while the app runs, and replaced once', () => {
+    const waits = c('a'),
+      one = looksFor([waits]);
+    expect(one.fresh).toEqual({});
+    expect(looksFor([waits, known('0', { ...seen, hairColor: one.looks.get('a')!.hairColor })], { shown: one.looks }).looks.get('a')).toEqual(one.looks.get('a'));
+    const real = looksFor([known('a', seen)], { shown: one.looks });
+    expect(real.looks.get('a')?.hairColor).toBe(seen.hairColor);
+    expect(real.fresh.a.look).toEqual(real.looks.get('a'));
+    // The portrait is away for a while: nothing changes.
+    expect(looksFor([waits], { kept: keptFrom(real.fresh) }).looks.get('a')).toEqual(real.looks.get('a'));
+  });
+  it('Marv stays red, and nobody looks like him, Sui, Lyra or the player', () => {
+    const marv = c(DEFAULT_CHARACTER_UUIDS.marv, { created: '2026-09-01' }),
+      robot = known('robot', { faceless: true, topColor: '#9a2320' }, { words: { being: { kind: 'robot' } }, created: '2020-01-01' });
+    const red = lookFor(marv);
+    for (const party of [[robot, marv], [robot]]) {
+      const { looks } = looksFor(party);
+      expect(looks.get(marv.id) ?? red).toEqual(red);
+      expect(looks.get('robot')).toMatchObject({ topColor: '#9a2320', extras: ['Scarf'] });
+    }
+    const sui = known('s', { ...seen, hairColor: '#dcdff0' }, { sheet: { hair: 'Long, straight', topColor: '#38456c' } }),
+      lyra = known('l', { ...seen, hairColor: '#7a4b3a' }, { sheet: { hair: 'Long, wavy', topColor: '#795545' } });
+    const { looks } = looksFor([sui, lyra]);
+    expect(looks.get('s')).toMatchObject({ hair: 'Long, straight', hairColor: '#dcdff0' });
+    expect(looks.get('s')!.topColor).not.toBe('#38456c');
+    expect(looks.get('l')!.topColor).not.toBe('#795545');
+    const same = lookFor(known('p', seen));
+    expect(alike(looksFor([known('p', seen)], { others: [same] }).looks.get('p')!, same)).toBe(false);
+  });
+});
+
+describe('the saved looks', () => {
+  it('come back the way they were shown, person or not', () => {
+    const party: Sources[] = Array.from({ length: 60 }, (_, i) => ({
+      id: `id-${i}`,
+      mark: 'm',
+      portrait: i % 5 ? { hairColor: '#d0d0e3', topColor: '#2a2a3a', hairLength: 'long' } : { faceless: true, topColor: '#888888' },
+      words: i % 5 ? null : { being: i % 2 ? { kind: 'robot' } : { kind: 'animal', species: 'fox' } },
+    }));
+    const { looks, fresh } = looksFor(party);
+    const back = readKept(JSON.parse(JSON.stringify(fresh)));
+    for (const [id, l] of looks) expect(JSON.stringify(back.get(id)?.look)).toBe(JSON.stringify(l));
+    for (const row of Object.values(fresh)) expect(JSON.stringify(row).length).toBeLessThan(700);
+  });
+  it('odd rows are left out, the others stay', () => {
+    for (const odd of [undefined, null, 'looks', 7, []]) expect(readKept(odd).size).toBe(0);
+    const good = { look: { hair: 'Bob' }, portrait: 'x' };
+    const kept = readKept({ a: good, b: null, c: { look: 'Bob', portrait: 'x' }, d: { look: {}, portrait: 'x' }, e: { look: { hair: 'Bob' } }, f: { look: { being: { kind: 'ghost' } }, portrait: 'x' }, g: { look: { being: { kind: 'animal', species: 'Wolf; 1' } }, portrait: 'x' }, h: { look: { hair: 'Bob', topColor: 'red', extras: ['Bomb', 'Scarf'] }, portrait: 'x' } });
+    expect([...kept.keys()]).toEqual(['a', 'h']);
+    expect(kept.get('h')!.look).toEqual({ hair: 'Bob', extras: ['Scarf'] });
   });
 });

@@ -776,7 +776,8 @@ export async function updateConfig(
 }
 
 /**
- * Keys "Reset settings" (the safe-mode screen) keeps: identity, account,
+ * Keys "Reset settings" (the safe-mode screen) keeps: identity (name, picture,
+ * the figures of the town: the island drops what it cannot draw), account,
  * roster, analytics choices, the update channel, the AI provider, the app
  * language, one-shot migration flags and playtime. Everything else (theme,
  * overlays, voice, vision, game options...) goes back to its default.
@@ -785,6 +786,8 @@ export const RESET_KEEP_KEYS: readonly (keyof UserConfig)[] = [
   'mc_username',
   'preferred_name',
   'profile_picture',
+  'island_look',
+  'island_looks',
   'creation_times',
   'provider',
   'provider_config',
@@ -953,6 +956,7 @@ export const MAIN_OWNED_KEYS: readonly (keyof UserConfig)[] = [
   'avatar_overlay', // callOverlay.ts
   'avatar_captions', // captionOverlay.ts
   'stardew_appearance', // games/stardew/appearance.ts
+  'island_looks', // islandLooks.ts
   'dst_survivor', // games/dontstarve/survivorPick.ts
   'dst_port', // hand-edited only
   'chess_elo_offsets', // chess/chessDifficulty.ts
