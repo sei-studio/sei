@@ -1571,7 +1571,7 @@ export function App(): React.ReactElement {
       {/* Phase 18/19 — chat "Play together" surface: the game picker grid
           (per-game info is a hover popup inside it). */}
       {modal?.kind === 'games-picker' ? (
-        <GamesPickerModal characterId={modal.characterId} />
+        <GamesPickerModal characterId={modal.characterId} shown={modal.shown} />
       ) : null}
       {/* 260803 — the screen-share source picker, opened from the call
           controls' share button (the games-picker tile is gone). */}

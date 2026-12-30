@@ -10,6 +10,7 @@
  */
 
 import { create } from 'zustand';
+import type { GamesShown } from '../games';
 import { rememberedBootTheme, type ThemeMode } from '../theme';
 import type { CheckoutSource, LanHost, LanHostWarning } from '@shared/ipc';
 import type { GameId } from '@shared/gameIpc';
@@ -151,7 +152,8 @@ export type Modal =
   | { kind: 'game-error'; game: GameId; characterId: string; error: ErrorClass; message: string }
   // Phase 18/19 — chat "Games" affordance: a tiled grid of supported games.
   // Per-game info is a hover-only popup inside the picker (no about modal).
-  | { kind: 'games-picker'; characterId: string }
+  // `shown`: only some of the games (lib/games.ts gamesShown), default all.
+  | { kind: 'games-picker'; characterId: string; shown?: GamesShown }
   // 260721 — launching a game while ANOTHER game is active for the same
   // companion. Confirming ends the previous session via its normal end path
   // (lib/gameLaunch.ts holds the parked launch), then proceeds.

@@ -21,7 +21,7 @@ import { Face } from './Face';
 import { IslandIcon } from './IslandIcon';
 import { freeSpot, MIN_TOP, moveTo, overSpot, useFollow, type Anchor, type Drawn, type Side } from './follow';
 import { focusLost, useMenu } from './keys';
-import type { BuildingRect } from './sceneFactory';
+import type { BuildingId, BuildingRect } from './sceneFactory';
 import { openLook, openTerminal, runWho } from './townActions';
 import styles from './Island.module.css';
 
@@ -34,11 +34,13 @@ const WHO_TITLE: Record<WhoAction, string> = {
 
 export interface WhoBoxProps {
   action: WhoAction;
+  /** The building that asks, if one does. */
+  at?: BuildingId;
   party: readonly Character[];
   say: (note: string | null) => void;
 }
 
-export function WhoBox({ action, party, say }: WhoBoxProps): React.ReactElement {
+export function WhoBox({ action, at, party, say }: WhoBoxProps): React.ReactElement {
   const t = useT();
   const menu = useMenu(action);
   return (
@@ -46,7 +48,7 @@ export function WhoBox({ action, party, say }: WhoBoxProps): React.ReactElement 
       <b>{t(WHO_TITLE[action])}</b>
       <div className={styles.whoFaces}>
         {party.map((c) => (
-          <button key={c.id} type="button" role="menuitem" className={styles.row} onClick={() => say(runWho(action, c.id))}>
+          <button key={c.id} type="button" role="menuitem" className={styles.row} onClick={() => say(runWho(action, c.id, at))}>
             <i className={styles.rowFace}>
               <Face who={c} />
             </i>
@@ -163,7 +165,7 @@ export function PlaceBox({ box, party, quest, anchor, drawn, roofs, say }: Place
   }, drawn);
   return (
     <div ref={ref} className={styles.anchored} tabIndex={-1}>
-      {box.kind === 'who' ? <WhoBox action={box.action} party={party} say={say} /> : null}
+      {box.kind === 'who' ? <WhoBox action={box.action} at={box.at} party={party} say={say} /> : null}
       {box.kind === 'guild' ? <Guild quest={quest} party={party} /> : null}
       {box.kind === 'your-house' ? <YourHouse /> : null}
       {box.kind === 'workshop' ? (

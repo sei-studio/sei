@@ -5,7 +5,7 @@
 .scrim {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.62);
+  background: var(--veil, rgba(0, 0, 0, 0.62));
   display: flex;
   align-items: center;
   justify-content: center;
@@ -37,6 +37,66 @@
   letter-spacing: 0.02em;
   color: var(--text);
   margin: 0;
+}
+
+/* Only on the island (T845): who it is with, and a way out. */
+.who {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-weight: 700;
+}
+
+.who span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  margin-left: auto;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.close:hover {
+  background: var(--accent-soft);
+}
+
+:root[data-home-view='island'] .header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 8px 8px 20px;
+}
+
+:root[data-home-view='island'] .title {
+  flex: none;
+}
+
+:root[data-home-view='island'] .modal {
+  width: 720px;
+  max-height: calc(100vh - 96px);
+  background: var(--window);
+}
+
+:root[data-home-view='island'] .grid {
+  grid-template-columns: repeat(3, 1fr);
+  padding: 4px 20px 20px;
+}
+
+:root[data-home-view='island'] .infoHint {
+  color: var(--accent);
 }
 
 .subtitle {
@@ -269,4 +329,43 @@
   .infoPop {
     animation: none;
   }
+}
+
+/* A game's name stands on a strip of navy, not on its picture. */
+:root[data-home-view='island'] .tileImage::after {
+  background: none;
+}
+:root[data-home-view='island'] .tileImage .tileMain {
+  padding: 0;
+  align-items: stretch;
+}
+:root[data-home-view='island'] .tileImage .tileName {
+  padding: 6px 44px 6px 12px;
+  background: var(--window);
+  text-align: left;
+  text-shadow: none;
+}
+:root[data-home-view='island'] .tile {
+  background-color: var(--bg3);
+  overflow: hidden;
+}
+:root[data-home-view='island'] .tileImage {
+  background-size: 100% auto;
+  background-position: center top;
+}
+:root[data-home-view='island'] .tileName {
+  font-size: var(--isl-s);
+}
+:root[data-home-view='island'] .infoHint {
+  bottom: 4px;
+}
+:root[data-home-view='island'] .soonTag {
+  left: auto;
+  right: 12px;
+  bottom: 4px;
+  color: var(--muted);
+  text-shadow: none;
+}
+:root[data-home-view='island'] .infoPop {
+  background: var(--bg4);
 }

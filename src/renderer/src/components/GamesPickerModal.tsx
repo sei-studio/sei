@@ -20,17 +20,21 @@ import { useDataStore } from '../lib/stores/useDataStore';
 import { useBackseatStore } from '../lib/stores/useBackseatStore';
 import { attemptSummon } from '../lib/summonFlow';
 import { launchBackseat, openGame, requestGameLaunch, isBotGame, type LaunchGameId } from '../lib/gameLaunch';
-import { GAMES, type GameDef } from '../lib/games';
+import { GAMES, gamesShown, type GameDef, type GamesShown } from '../lib/games';
+import { pickPalette } from '../lib/portraitPalettes';
+import { useIslandOn } from '../lib/stores/useIslandStore';
 import { visionBlocked, visionGateReason } from '../lib/visionGate';
 import { isBackseatGameId } from '@shared/backseatGames';
 import type { KnownGameMatch } from '@shared/knownGame';
-import { MCBlock, GamepadIcon, InfoIcon, PlusIcon } from './icons';
+import { MCBlock, CloseIcon, GamepadIcon, InfoIcon, PlusIcon } from './icons';
+import { PixelPortrait } from './PixelPortrait';
 import { FeedbackModal } from './FeedbackModal';
 import { useT } from '../lib/i18n';
 import styles from './GamesPickerModal.module.css';
 
 export interface GamesPickerModalProps {
   characterId: string;
+  shown?: GamesShown;
 }
 
 /** Hover popup metrics — width fixed for placement math; height is estimated
@@ -46,11 +50,13 @@ interface InfoPopup {
   y: number;
 }
 
-export function GamesPickerModal({ characterId }: GamesPickerModalProps): React.ReactElement {
+export function GamesPickerModal({ characterId, shown = 'all' }: GamesPickerModalProps): React.ReactElement {
   const openModal = useUiStore((s) => s.openModal);
   const closeModal = useUiStore((s) => s.closeModal);
   const character = useDataStore((s) => s.characters.find((c) => c.id === characterId));
   const t = useT();
+  // The island (T845) opens this from the town, where nothing else says who was picked.
+  const island = useIslandOn();
   const companionName = character?.name ?? t('your companion');
 
   // china-compat W9: Draw! is an image surface, so a text-only local model
@@ -180,9 +186,25 @@ export function GamesPickerModal({ characterId }: GamesPickerModalProps): React.
           <h2 id="games-picker-title" className={styles.title}>
             {t('Play together')}
           </h2>
+          {island && character ? (
+            <span className={styles.who}>
+              <PixelPortrait
+                seed={character.id + character.name}
+                palette={pickPalette(character.id + character.name, 'dark')}
+                portraitImage={character.portrait_image}
+                size={32}
+              />
+              <span>{character.name}</span>
+            </span>
+          ) : null}
+          {island ? (
+            <button type="button" className={styles.close} onClick={closeModal} aria-label={t('Close')}>
+              <CloseIcon size={22} />
+            </button>
+          ) : null}
         </div>
         <div className={styles.grid}>
-          {GAMES.map((g) => {
+          {gamesShown(shown).map((g) => {
             const visionLocked = isVisionLocked(g);
             return (
               <div
