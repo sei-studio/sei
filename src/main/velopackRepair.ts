@@ -195,6 +195,18 @@ export function velopackLayoutBroken(): boolean {
   return !!layoutInfo?.broken;
 }
 
+/**
+ * updater.ts: this launch left Velopack's addon for later (T870) and then it
+ * would not load. From here on this is a launch that found 'not-installed':
+ * same count, and electron-updater stays away (velopackLayoutBroken).
+ */
+export function noteVelopackLoadFailed(): void {
+  if (!inited || !layoutInfo || layoutInfo.broken) return;
+  layoutInfo = { ...layoutInfo, broken: 'not-installed' };
+  log(`Velopack does not see this install: ${velopackLoadError() ?? 'no detail'}`);
+  void noteUpdaterFailure('not-installed');
+}
+
 /** The updater must not check or apply now (a repair is due or under way). */
 export function repairHoldsUpdates(): boolean {
   return holding;

@@ -216,7 +216,8 @@ nothing. `updater` is `nsis` | `velopack` | `squirrel_mac` | `appimage`.
   Only NSIS samples feed the NSIS progress window's estimate.
 - `update_check {updater, channel: stable|beta, result: none|found|held|error,
   trigger: startup|background|manual, version, check_s, check_ms, to?, level?,
-  held_by?, class?}` (261207): the first check of each process that ends,
+  held_by?, class?, velopack_load?, velopack_load_why?, velopack_late_load_ms?}`
+  (261207; the last three Windows, T870): the first check of each process that ends,
   whatever it saw, so an install that stops updating is visible. `check_s` =
   seconds from process start to the check. `held` (Velopack only) = a newer
   version exists but this install does not take it now: `held_by` rollout

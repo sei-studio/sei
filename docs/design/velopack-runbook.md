@@ -319,6 +319,30 @@ running a downloaded Setup (`runner-blocked`). For those, the manual way out:
 Set migration to 0 first, or the NSIS copy may migrate again once its bucket
 is sampled.
 
+## When a launch loads Velopack
+
+An ordinary launch does not load the Velopack native addon before the window
+(261230, T870). `velopackLoadPlan.ts` decides from the files, and anything it
+cannot prove loads it at once, as every launch did before:
+
+- **deferred**: `%LOCALAPPDATA%\Sei\current\Sei.exe` with a healthy
+  `sq.version` at the running version, only that version's own package, nothing
+  staged or applying, a quiet `velopack-repair.json`, and no `--veloapp-*`
+  argument or `VELOPACK_*` variable. The addon loads with the updater backend
+  (3 s after the renderer is ready), or earlier when something asks for
+  `velopackModule()`.
+- **not_velopack**: an NSIS copy, which Velopack's locator cannot match.
+- **early**: everything else, with a reason (`velopack_load_why`).
+
+When the later load fails, updates are off for that session (electron-updater
+is never used in a Velopack folder), the self-repair counts `not-installed`,
+and the next launch loads early again because of that count.
+
+The rules mirror Velopack's own `run()` and locator. When the `velopack`
+package moves, read the header of `velopackLoadPlan.ts` against the new source
+before shipping. `SEI_VELOPACK_CI=1` with `SEI_VELOPACK_CI_EARLY_LOAD=1` forces
+the early load.
+
 ## CI that covers this
 
 `velopack-update.yml` runs on pushes to `dev` and `feat/velopack-windows`
@@ -328,7 +352,8 @@ that touch the updater code (and on dispatch):
   restart-defender-off, restart-norec, restart-unstaged, rollback-swap1,
   rollback-swap2, launch-during-apply, quit, next-launch, low-disk, rollout,
   sig-reject, sig-accept, restart-spawn-fail, session-end, launch-timing
-  (run() cost with and without the package scan, 22 launches), and the
+  (run() cost with and without the package scan, and the launch with
+  Velopack's addon loaded before and after the window), and the
   self-repair ones: repair-update-missing (and -safe), repair-update-corrupt,
   repair-packages-corrupt, repair-apply-fails (and -safe) (header of
   `scripts/velopack-ci/scenario.ps1`). The harness keys marks by PID AND

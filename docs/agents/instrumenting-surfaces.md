@@ -1013,7 +1013,16 @@ Velopack early boot), all before `boot_entry`. 261206 (T639): `run()`
 skips its package scan (it opens every `*-full.nupkg` in `packages\`, 1-3 s
 on field launches) when every full package there is the running version's
 (`quietRunLocator`); `velopack_run_scan_ms` is present only on launches that
-still ran it (an old or pending package is there). Electron holds `ready` until
+still ran it (an old or pending package is there). 261230 (T870): an ordinary
+Windows launch leaves that addon for after the window, so `velopack_loaded_ms`
+and `velopack_run_ms` are absent there. `velopack_load` on the same events
+(and on `update_check`) says which launch it was: `early` (before the window,
+with a closed `velopack_load_why`, `velopackLoadPlan.ts`), `deferred` or
+`not_velopack` (NSIS, never needed). `velopack_late_load_ms` is how long the
+deferred load held the main thread, inside `updater_deferred_start` to
+`updater_deferred_done`; the first view is usually sent before it, so read it
+on `update_check`. To compare, use `velopack_boot_done_ms - entry_graph_loaded_ms`,
+which every launch has. Electron holds `ready` until
 the ESM entry's top-level await (the app import) settles, so moving a module
 from boot.ts's static graph into the app graph only moves the mark: a real
 gain has to leave both graphs (safe-mode screen and posthog-node since

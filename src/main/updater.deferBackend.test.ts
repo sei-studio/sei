@@ -29,9 +29,14 @@ vi.mock('electron', () => ({
 }));
 vi.mock('./updaterLog', () => ({ updaterLog: { info: () => {}, warn: () => {}, error: () => {} } }));
 vi.mock('./notices', () => ({ refreshNotices: h.refreshNotices }));
-vi.mock('./velopackBoot', () => ({ ciMark: () => {}, velopackInstalled: () => true }));
+vi.mock('./velopackBoot', () => ({
+  ciMark: () => {},
+  ensureVelopackLoaded: () => true,
+  velopackInstalled: () => true,
+  velopackLoadError: () => null,
+}));
 vi.mock('./bootContext', () => ({ noteNeutralExit: () => {} }));
-vi.mock('./velopackRepair', () => ({ velopackLayoutBroken: () => false }));
+vi.mock('./velopackRepair', () => ({ noteVelopackLoadFailed: () => {}, velopackLayoutBroken: () => false }));
 vi.mock('./lazyAnalytics', () => ({ loadAnalytics: async () => ({ capture: () => {} }) }));
 vi.mock('./configStore', () => ({ loadConfig: async () => h.config }));
 vi.mock('./updateStateStore', () => ({

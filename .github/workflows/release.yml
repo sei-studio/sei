@@ -602,9 +602,11 @@ jobs:
           New-Item -ItemType Directory -Force -Path $userData | Out-Null
           Remove-Item -LiteralPath $marks -Force -ErrorAction SilentlyContinue
           $app = Start-Process -FilePath $exe -PassThru
-          $boot = $null; $loaded = $null
+          # T870: an ordinary launch says "Velopack install" from its files and
+          # loads the addon after the window: the smoke needs that load too.
+          $boot = $null; $loaded = $null; $late = $null
           $sw = [Diagnostics.Stopwatch]::StartNew()
-          while ($sw.Elapsed.TotalSeconds -lt 180 -and -not ($boot -and $loaded)) {
+          while ($sw.Elapsed.TotalSeconds -lt 180 -and -not ($boot -and $loaded -and ($late -or $boot.load -ne 'deferred'))) {
             Start-Sleep -Milliseconds 500
             if (-not (Test-Path -LiteralPath $marks)) { continue }
             try {
@@ -614,12 +616,14 @@ jobs:
             $events = @($lines | Where-Object { $_.Trim() } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } })
             if (-not $boot) { $boot = $events | Where-Object { $_.ev -eq 'boot' -and $_.velopackInstalled } | Select-Object -First 1 }
             if (-not $loaded) { $loaded = $events | Where-Object { $_.ev -eq 'window-loaded' -and $_.url -and -not ($_.url -like 'data:*') } | Select-Object -First 1 }
+            if (-not $late) { $late = $events | Where-Object { $_.ev -eq 'velopack-late-load' } | Select-Object -First 1 }
           }
           $alive = -not $app.HasExited
           Stop-Sei
           if (Test-Path -LiteralPath $marks) { Write-Output '--- marks'; Get-Content -LiteralPath $marks | Select-Object -First 40 }
           if (-not $boot) { Write-Output '::error::the installed Velopack build never reported a Velopack boot'; exit 1 }
           if (-not $loaded) { Write-Output "::error::the installed Velopack build did not load its window within 180 s (alive=$alive)"; exit 1 }
+          if ($boot.load -eq 'deferred' -and -not $late.ok) { Write-Output "::error::Velopack did not load after the window ($($late.error))"; exit 1 }
           Write-Output "Velopack build $($boot.version) installed, booted and loaded its window in $([math]::Round($sw.Elapsed.TotalSeconds, 1)) s"
 
       - name: Collect release assets (installers + auto-update feed)

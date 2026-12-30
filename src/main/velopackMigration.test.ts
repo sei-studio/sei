@@ -59,6 +59,7 @@ vi.mock('node:child_process', () => ({ spawn: h.spawn }));
 vi.mock('./winPowerShell', () => ({ waitForExit: h.waitForExit }));
 vi.mock('./velopackBoot', () => ({
   ciMark: h.ciMark,
+  ensureVelopackLoaded: () => true,
   pidAlive: () => false,
   userDataInstallId: () => 'install-1',
   velopackInstalled: () => false,

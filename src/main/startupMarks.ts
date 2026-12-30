@@ -22,7 +22,9 @@ export type StartupPhase =
   | 'entry_graph_loaded'
   /**
    * 261204 (T623), packaged Windows only: velopackBoot.ts loaded the velopack
-   * native addon. From entry_graph_loaded is that load.
+   * native addon. From entry_graph_loaded is that load. T870: absent on a
+   * launch that left it for after the window (`velopack_load` below says so),
+   * and never stamped by that later load; the same goes for velopack_run.
    */
   | 'velopack_loaded'
   /**
@@ -133,9 +135,30 @@ export function startupMark(phase: StartupPhase): number | undefined {
   return marks.get(phase);
 }
 
-/** Every stamp so far as flat analytics props: `{ <phase>_ms: number }`. Shape only. */
-export function startupMarkProps(): Record<string, number> {
-  const out: Record<string, number> = {};
+let velopackLoad: Record<string, string | number> = {};
+
+/**
+ * T870, packaged Windows only: when this launch loads Velopack's native addon.
+ *   velopack_load          early (before the window), deferred (with the
+ *                          updater backend) or not_velopack (never needed)
+ *   velopack_load_why      early only: the closed reason (velopackLoadPlan.ts)
+ *   velopack_late_load_ms  how long the deferred load held the main thread;
+ *                          only in events sent after it (update_check)
+ */
+export function noteVelopackLoad(v: { load?: string; why?: string; lateMs?: number }): void {
+  if (v.load) velopackLoad.velopack_load = v.load;
+  if (v.why) velopackLoad.velopack_load_why = v.why;
+  if (v.lateMs !== undefined) velopackLoad.velopack_late_load_ms = v.lateMs;
+}
+
+/** The props above that are known so far. Shape only. */
+export function velopackLoadProps(): Record<string, string | number> {
+  return { ...velopackLoad };
+}
+
+/** Every stamp so far as flat analytics props (`<phase>_ms`), plus velopackLoadProps(). Shape only. */
+export function startupMarkProps(): Record<string, string | number> {
+  const out: Record<string, string | number> = velopackLoadProps();
   for (const [phase, ms] of marks) out[`${phase}_ms`] = ms;
   return out;
 }
@@ -226,5 +249,6 @@ export function firstViewProps(raw: unknown, nowMs: number = performance.now()):
 /** Tests only. */
 export function resetStartupMarksForTest(): void {
   marks.clear();
+  velopackLoad = {};
   firstViewSeen = false;
 }

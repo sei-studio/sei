@@ -211,6 +211,26 @@ describe('detection', () => {
     expect(repair.repairHoldsUpdates()).toBe(true);
   });
 
+  it('a Velopack that does not load after the window counts like one that did not at launch (T870)', () => {
+    h.route = 'PROXY corp:8080'; // must not matter: this is no network failure
+    launch();
+    expect(repair.velopackLayoutBroken()).toBe(false);
+    h.installed = false;
+    h.loadError = 'module: blocked';
+    repair.noteVelopackLoadFailed();
+    repair.noteVelopackLoadFailed();
+    return vi.waitFor(() => {
+      expect(state()).toMatchObject({ streak: 1, lastFailure: { kind: 'not-installed' } });
+      expect(repair.velopackLayoutBroken()).toBe(true); // electron-updater stays off
+    }).then(() => {
+      // The next launches load early (velopackLoadPlan.ts repair_state) and count as before.
+      launch();
+      launch();
+      expect(state().streak).toBe(3);
+      expect(repair.repairHoldsUpdates()).toBe(true);
+    });
+  });
+
   it('never counts a failure on the network path', async () => {
     h.feed['releases.win.json'] = { Assets: [{ Version: '0.7.1' }] };
     const probe = { url: 'http://feed/pkg.nupkg' };
