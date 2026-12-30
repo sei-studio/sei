@@ -166,7 +166,7 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
   const saved = useIslandStore((s) => s.look);
   const you = useMemo(() => readLook(saved), [saved]);
   const doing = party.map((c) => `${c.id} ${c.name} ${activityOf(c.id) ?? ''}`).sort().join('\n');
-  const { snapshot, ready, gestures, place: placePeople, leaving, order } = useTown(scene, paused ? 'covered' : 'open', `${playerName}\n${doing}`);
+  const { snapshot, ready, gestures, place: placePeople, leaving } = useTown(scene, paused ? 'covered' : 'open', `${playerName}\n${doing}`);
   const people = townPeople(party, playerName, activityOf, { you, companions }, snapshot);
   const peopleKey = JSON.stringify(people);
   // A new order to the same place is still a new walk.
@@ -296,9 +296,6 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
             cloud={cloud}
             activityOf={activityOf}
             onFace={(id) => setBox({ kind: 'quick-chat', characterId: id })}
-            onTurn={(s) => {
-              if (!resting()) scene.turn(s === -1 ? 1 : -1);
-            }}
             onView={() => {
               if (!resting()) scene.setView(scene.view() === 'flat' ? 'diagonal' : 'flat');
             }}
@@ -312,11 +309,6 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
               anchor={anchor}
               drawn={drawn}
               roofs={roofs}
-              orders={
-                snapshot?.figures[quick.id] && !asleep && activityOf(quick.id) !== 'game'
-                  ? { party, follows: snapshot.figures[quick.id].follow, ask: (o) => order({ characterId: quick.id, ...o }) }
-                  : null
-              }
             />
           ) : null}
           {box && place && box.kind !== 'quick-chat' && box.kind !== 'menu' ? (

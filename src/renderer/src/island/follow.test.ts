@@ -3,13 +3,13 @@ import { describe, expect, it } from 'vitest';
 import { besideField, EDGE, fieldSpot, freeSpot, MIN_TOP, overSpot, type Point, type Rect, type Side, type Spot } from './follow';
 
 const town = { w: 1280, h: 686 };
-const field = { w: 440, h: 170 };
+const field = { w: 408, h: 52 };
 const inside = (p: { x: number; y: number }, b: { w: number; h: number }): boolean =>
   p.x >= EDGE && p.y >= EDGE && p.x + b.w <= town.w - EDGE && p.y + b.h <= town.h - EDGE;
 
 describe('boxes in the town', () => {
   it('the field goes under her feet when there is room', () => {
-    expect(fieldSpot(town, field, { x: 640, y: 300 }, { x: 640, y: 342 })).toEqual({ x: 420, y: 354 });
+    expect(fieldSpot(town, field, { x: 640, y: 300 }, { x: 640, y: 342 })).toEqual({ x: 436, y: 354 });
   });
   it('never covers the figure and never leaves the window, wherever she stands and however near the player looks', () => {
     for (const tall of [42, 84, 126]) for (let x = 0; x <= town.w; x += 40) for (let y = 40; y + tall <= town.h - 10; y += 20) {
@@ -25,7 +25,7 @@ describe('boxes in the town', () => {
     expect(overSpot(town, { w: 380, h: 130 }, { x: 640, y: 150 }, 96).y).toBe(96);
   });
   it('her words and the field never touch, not even in the smallest window', () => {
-    const small = { w: 1000, h: 526 }, box = { w: 400, h: 159 }, words = { w: 400, h: 108 };
+    const small = { w: 1000, h: 526 }, box = { w: 408, h: 52 }, words = { w: 400, h: 108 };
     // She is kept near the middle across, and off the top.
     for (let y = 150; y <= 500; y += 10) {
       const head = { x: 500, y }, f = fieldSpot(small, box, head, { x: 500, y: y + 42 });

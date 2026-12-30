@@ -305,7 +305,7 @@ async function look() {
   await close();
 }
 
-/** The island from all eight sides: what is in sight, and a click on each of it. */
+/** The island from its two sides: what is in sight, a click on each of it, and no way to its back. */
 async function sides() {
   const { page, close } = await startIsland();
   await townReady(page);
@@ -314,33 +314,46 @@ async function sides() {
     document.querySelector('[data-island-paused]').islandScene.on('hit', (h) => window.__hits.push(h.id ?? h.kind));
   });
   const all = ['portal', 'guild', 'campfire', 'tower', 'terminal', 'workshop', 'yourHouse', 'house1', 'house2', 'house3', 'house4', 'house5'];
-  for (let v = 0; v < 8; v++) {
+  const view = page.getByRole('button', { name: 'Flat or diagonal view' });
+  for (let v = 0; v < 2; v++) {
     await townReady(page);
     const spots = await buildingSpots(page);
     const now = await side(page);
     console.log(`     side ${now}: hidden ${all.filter((b) => !spots[b]).join(', ') || 'none'}`);
     await shot(page, `side-${now}`);
-    if ([2, 3, 6].includes(v)) {
-      const wrong = [];
-      for (const b of Object.keys(spots)) {
-        const at = (await buildingSpots(page))[b];
-        if (!at) { wrong.push(`${b}: gone behind somebody`); continue; }
-        await page.evaluate(() => { window.__hits.length = 0; });
-        await page.mouse.click(...at);
-        await page.waitForTimeout(400);
-        const [hit] = await page.evaluate(() => window.__hits);
-        const opened = (await panelKind(page)) ?? ((await count(page, '[data-island-box],[data-island-who],[data-island-quick-chat]')) ? 'box' : null);
-        if (hit !== b || !opened) wrong.push(`${b}: hit ${hit}, opened ${opened}`);
-        for (let k = 0; k < 3 && ((await panelKind(page)) || (await count(page, '[data-island-box],[data-island-who],[data-island-quick-chat]'))); k++) {
-          await page.keyboard.press('Escape');
-          await page.waitForTimeout(250);
-        }
-        await townReady(page);
+    check(`side ${now}: the one it should be`, now === [0, 7][v]);
+    const wrong = [];
+    for (const b of Object.keys(spots)) {
+      const at = (await buildingSpots(page))[b];
+      if (!at) { wrong.push(`${b}: gone behind somebody`); continue; }
+      await page.evaluate(() => { window.__hits.length = 0; });
+      await page.mouse.click(...at);
+      await page.waitForTimeout(400);
+      const [hit] = await page.evaluate(() => window.__hits);
+      const opened = (await panelKind(page)) ?? ((await count(page, '[data-island-box],[data-island-who],[data-island-quick-chat]')) ? 'box' : null);
+      if (hit !== b || !opened) wrong.push(`${b}: hit ${hit}, opened ${opened}`);
+      for (let k = 0; k < 3 && ((await panelKind(page)) || (await count(page, '[data-island-box],[data-island-who],[data-island-quick-chat]'))); k++) {
+        await page.keyboard.press('Escape');
+        await page.waitForTimeout(250);
       }
-      check(`side ${now}: each of ${Object.keys(spots).length} buildings in sight opens at once`, wrong.length === 0, wrong.join('; '));
+      await townReady(page);
     }
-    if (v < 7) await page.getByRole('button', { name: 'Turn the town right' }).click();
+    check(`side ${now}: each of ${Object.keys(spots).length} buildings in sight opens at once`, wrong.length === 0, wrong.join('; '));
+    // By keyboard, as somebody without a mouse would.
+    if (v === 0) { await view.focus(); await page.keyboard.press('Enter'); }
   }
+  // Long drags both ways, on the sky: it stops at the two sides, on the way there and at rest.
+  await page.evaluate(() => { const s = document.querySelector('[data-island-paused]').islandScene; window.__yaw = [0, -45]; s.on('drawn', () => { const y = s.stats.engine.yaw; window.__yaw = [Math.min(window.__yaw[0], y), Math.max(window.__yaw[1], y)]; }); });
+  for (const [from, to, want] of [[1300, 60, 0], [1300, 60, 0], [60, 1300, 7], [60, 1300, 7]]) {
+    await page.mouse.move(from, SIZE[1] - 60);
+    await page.mouse.down();
+    for (let i = 1; i <= 12; i++) await page.mouse.move(from + ((to - from) * i) / 12, SIZE[1] - 60);
+    await page.mouse.up();
+    await townReady(page);
+    check(`dragged ${to < from ? 'left' : 'right'}: side ${want}`, (await side(page)) === want, `side ${await side(page)}`);
+  }
+  const range = await page.evaluate(() => window.__yaw);
+  check('no picture past the two sides', range[0] >= -45 && range[1] <= 0, range.join(' to '));
   await close();
 }
 
@@ -356,20 +369,10 @@ async function chat() {
   await shot(page, 'box-guild-plan');
   await page.keyboard.press('Escape');
 
-  // Turned twice, then once by the view button.
-  const from = await side(page);
-  for (let i = 0; i < 2; i++) {
-    await page.getByRole('button', { name: 'Turn the town left' }).click();
-    await townReady(page);
-  }
-  check('turned twice', (await side(page)) === (from + 2) % 8, `side ${from} to ${await side(page)}`);
+  // To the flat side with the one button for it.
   await page.getByRole('button', { name: 'Flat or diagonal view' }).click();
   await townReady(page);
-  const flat = await side(page);
-  check('view button: a flat side', flat % 2 === 1, `side ${flat}`);
-  await page.getByRole('button', { name: 'Flat or diagonal view' }).click();
-  await townReady(page);
-  check('view button: and back', (await side(page)) === (from + 2) % 8);
+  check('view button: the flat side', (await side(page)) === 7, `side ${await side(page)}`);
   await shot(page, 'turned');
 
   await page.mouse.click(...(await personSpot(page, SUI)));
@@ -575,11 +578,11 @@ async function brightness(page) {
   }, png.toString('base64'));
 }
 
-/** Her words and the small boxes, from four sides, for everybody: not on a roof when there is sky beside it. */
+/** Her words and the small boxes, from both sides, for everybody: not on a roof when there is sky beside it. */
 async function roofs() {
   const { page, close } = await startIsland({ extra: 1 });
   await townReady(page);
-  for (let v = 0; v < 4; v++) {
+  for (let v = 0; v < 2; v++) {
     const now = await side(page);
     for (let n = 0; n < 4; n++) {
       await page.locator('[aria-label="Party"] button').nth(n).click();
@@ -602,10 +605,8 @@ async function roofs() {
       if (n < 2) await shot(page, `roofs-${now}-${n + 1}`);
       await page.keyboard.press('Escape');
     }
-    for (let i = 0; i < 2; i++) {
-      await page.getByRole('button', { name: 'Turn the town right' }).click();
-      await townReady(page);
-    }
+    await page.getByRole('button', { name: 'Flat or diagonal view' }).click();
+    await townReady(page);
   }
   await close();
 }

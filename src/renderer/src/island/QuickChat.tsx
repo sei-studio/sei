@@ -1,6 +1,7 @@
 /**
  * QuickChat (T845): click a companion in the town and say something, without
- * opening the full chat. It loads and sends through useChatStore, the same
+ * opening the full chat: one line with their face (their page), the field, and
+ * the way to chat, call and play. It loads and sends through useChatStore, the same
  * calls the chat screen makes, so history, typing pace, in-game routing and
  * error lines are the normal ones. What she says stands over her, on cream.
  */
@@ -11,10 +12,10 @@ import { useT } from '../lib/i18n';
 import { sei } from '../lib/ipcClient';
 import { useChatStore } from '../lib/stores/useChatStore';
 import { useIslandStore } from '../lib/stores/useIslandStore';
+import { Face } from './Face';
 import { besideField, fieldSpot, freeSpot, moveTo, overSpot, useFollow, type Anchor, type Drawn, type Rect, type Side, type Size } from './follow';
-import { IslandIcon } from './IslandIcon';
+import { IslandIcon, type IslandIconName } from './IslandIcon';
 import { openCall, openChat, openPage, openPlay } from './townActions';
-import { TownOrders, type AskHer } from './TownOrders';
 import styles from './Island.module.css';
 
 /** Her latest line (or why there is none). Null when the player spoke last. */
@@ -37,14 +38,20 @@ export interface QuickChatProps {
   drawn: Drawn;
   /** The buildings on screen now: her words stay off the roof next to her. */
   roofs: () => readonly Rect[];
-  /** What she can be asked to do in the town; null while she is in a game, or the town has no say. */
-  orders?: { party: readonly Character[]; follows: boolean; ask: AskHer } | null;
 }
 
 /** Narrower words fit beside a wide building. */
 const SAY_NARROW = 300;
 
-export function QuickChat({ who, anchor, drawn, roofs, orders }: QuickChatProps): React.ReactElement {
+function Tool({ icon, label, onClick }: { icon: IslandIconName; label: string; onClick: () => void }): React.ReactElement {
+  return (
+    <button type="button" className={styles.tool} onClick={onClick} aria-label={label} title={label}>
+      <IslandIcon name={icon} />
+    </button>
+  );
+}
+
+export function QuickChat({ who, anchor, drawn, roofs }: QuickChatProps): React.ReactElement {
   const t = useT();
   const load = useChatStore((s) => s.load);
   const send = useChatStore((s) => s.send);
@@ -55,7 +62,9 @@ export function QuickChat({ who, anchor, drawn, roofs, orders }: QuickChatProps)
   const setDraft = useIslandStore((s) => s.setDraft);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const sayRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const line = latestLine(messages);
+  const page = t("Open {name}'s profile", { name: who.name });
   const side = useRef<Side>('over');
   // Her words in both widths, measured once per line and window.
   const measured = useRef<{ key: string; sizes: Size[] } | null>(null);
@@ -114,6 +123,8 @@ export function QuickChat({ who, anchor, drawn, roofs, orders }: QuickChatProps)
     if (!text) return;
     setDraft(who.id, '');
     void send(who.id, text, undefined, undefined, { typed: true });
+    // The send button goes quiet again and cannot keep the focus.
+    inputRef.current?.focus({ preventScroll: true });
   };
 
   return (
@@ -133,8 +144,12 @@ export function QuickChat({ who, anchor, drawn, roofs, orders }: QuickChatProps)
         </div>
       ) : null}
       <div ref={boxRef} className={styles.quickBox}>
+        <button type="button" className={styles.quickFace} onClick={() => openPage(who.id)} aria-label={page} title={page}>
+          <Face who={who} />
+        </button>
         <div className={styles.field}>
           <input
+            ref={inputRef}
             type="text"
             value={draft}
             maxLength={CHAT_TEXT_MAX}
@@ -151,29 +166,13 @@ export function QuickChat({ who, anchor, drawn, roofs, orders }: QuickChatProps)
               }
             }}
           />
-          <button type="button" className={styles.go} onClick={doSend} disabled={!draft.trim()} aria-label={t('Send')}>
+          <button type="button" className={styles.go} onClick={doSend} disabled={!draft.trim()} aria-label={t('Send')} title={t('Send')}>
             <IslandIcon name="send" />
           </button>
         </div>
-        <div className={styles.quickRow}>
-          <button type="button" className={styles.tool} onClick={() => openCall(who.id)}>
-            <IslandIcon name="call" />
-            <span>{t('Call')}</span>
-          </button>
-          <button type="button" className={styles.tool} onClick={() => openPlay(who.id)}>
-            <IslandIcon name="play" />
-            <span>{t('Play')}</span>
-          </button>
-          <button type="button" className={styles.tool} onClick={() => openPage(who.id)}>
-            <IslandIcon name="person" />
-            <span>{t('Profile')}</span>
-          </button>
-          <button type="button" className={styles.tool} onClick={() => openChat(who.id)}>
-            <IslandIcon name="chat" />
-            <span>{t('Chat')}</span>
-          </button>
-        </div>
-        {orders ? <TownOrders who={who} {...orders} /> : null}
+        <Tool icon="chat" label={t('Chat')} onClick={() => openChat(who.id)} />
+        <Tool icon="call" label={t('Call')} onClick={() => openCall(who.id)} />
+        <Tool icon="play" label={t('Play')} onClick={() => openPlay(who.id)} />
       </div>
     </div>
   );
