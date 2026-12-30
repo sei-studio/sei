@@ -13,6 +13,9 @@
  * (Chinese, Japanese) match anywhere in the text. When several games are
  * named, the one named first wins.
  *
+ * When nothing matches exactly, a small slip in a longer name still counts:
+ * "robox", "don't stave together" (261230). Short names (Chess, DST) stay exact.
+ *
  * A backseat game with a lookup (Roblox) also hands back what is left of the
  * text as `query`, so "Roblox Forsaken" opens the Roblox pick step searching
  * for "Forsaken". Any Roblox experience counts as Roblox, so only the word
@@ -101,6 +104,27 @@ function keys(): Key[] {
   return KEYS;
 }
 
+/** How many slips a name of this length may have and still be that name. */
+function slipsAllowed(len: number): number {
+  return len >= 14 ? 2 : len >= 6 ? 1 : 0;
+}
+
+/** Letters to add, drop, change or swap with their neighbour to get from a to b. */
+function slips(a: string, b: string): number {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...new Array<number>(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const same = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + same);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+      }
+    }
+  }
+  return d[a.length][b.length];
+}
+
 /**
  * The catalog game the text names, or null. `text` is the form's free text;
  * nothing here leaves the renderer.
@@ -138,6 +162,27 @@ export function matchKnownGame(text: string): KnownGameMatch | null {
         }
       }
       offset += toks[i].w.length;
+    }
+  }
+
+  // Nothing spelled right: the same whole words, with a slip or two. The first
+  // letter has to be right, which keeps other games out.
+  if (!best) {
+    for (const k of keys()) {
+      const allowed = k.noSpaces ? 0 : slipsAllowed(k.compact.length);
+      if (!allowed) continue;
+      let offset = 0;
+      for (let i = 0; i < toks.length; i++) {
+        let acc = '';
+        for (let j = i; j < toks.length && toks[i].w[0] === k.compact[0]; j++) {
+          acc += toks[j].w;
+          if (acc.length > k.compact.length + allowed) break;
+          if (acc.length < k.compact.length - allowed || slips(acc, k.compact) > allowed) continue;
+          const next = toks[j + 1]?.w;
+          if (!next || !DIFFERENT_GAME_AFTER[k.gameId]?.includes(next)) better(k.gameId, i, j, offset);
+        }
+        offset += toks[i].w.length;
+      }
     }
   }
 
