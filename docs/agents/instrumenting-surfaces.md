@@ -639,7 +639,19 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   `timeout`) and `screen_stt_flush_ms` (DURATION): the screen-audio
   transcript flush that runs beside the composite and holds the tick
   (USER_STT_FLUSH_WAIT_MS, 400 ms); `tick_sent_ms - frames_ms` > 0 is that
-  flush outlasting the composite. Offline:
+  flush outlasting the composite. `screen_stt_lead_ms` (261228, T843;
+  DURATION): how long before the tick the pass covering the player's speech
+  had started, absent when none had; `timeout` with a flush of ~0 ms means
+  that pass had used up its wait, so the tick left without it.
+  `own_voice_wait_ms` (261228, T843; every voice path; DURATION, 0 = none):
+  the turn's first line had its audio and waited in the queue behind another
+  clip; `own_voice_wait_on` (`answer` | `comment` | `other`): what was playing
+  then (her answer to an earlier line or her opening, a line she said on her
+  own, another companion). It is time she was talking, not silence, and it is
+  inside `ms` when `line_queued_ms` is there. An answered sample WITHOUT
+  `line_queued_ms` ended on the next sentence of an older answer, so its `ms`
+  is too short; it still gets the wait of its own answer (and is sent then,
+  so `timestamp - ms` is not its dispatch). Offline:
   `SEI_LATENCY_HARNESS=1 npx vitest run src/main/backseat/backseatLatency.harness.test.ts --reporter=verbose`
   (the real turn and reply clock against a streaming stub model; prints
   main's share and a sample event).
@@ -757,7 +769,8 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   (three failed calls, or cut by a hit or refused with a 429 four times),
   `expired` (older than 45 s when the next try was due, 120 s after a 429),
   `terminal` (an error no later try can change: bad key, no credit, own
-  quota, refused request), `stopped` (session ended or paused),
+  quota, refused request), `refused` (261230: the model refused the line and
+  its one retry), `stopped` (session ended or paused),
   `still_trying` (a try failed and the next one was due when the sample went
   out at 20 s, so she may have answered later). A failed call used to be
   plain `silent` / `error`; for the fault itself watch `attempts > 1`
@@ -765,6 +778,15 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   `owed_end` `attempts`, `acted`, `expired` and `still_trying` the part still
   unanswered. The
   fields are in brain/actionStats.js OWED_ENDS and brain/owedLine.js.
+  Refused answers (261230, T857). In game: error class `refusal` and
+  `refusal_category` (the last one) on `mc_session_actions`. Chat, calls and
+  Backseat: `surface_error` `model_refusal` with `refusal_category` and
+  `refusal_retry`, once per refused turn: `answered`, `refused`, `aborted` (the
+  player went on or the turn was stopped), `failed` (an error), `none` (not
+  asked again: part was already spoken, or nobody was waiting).
+  The category is the provider's own name (`none` when it gives none), never
+  its explanation, which can quote the talk. Success signal: the share of
+  `answered`, and no run of `model_refusal` for one character.
   Voice in game, "waited with no audio": there is no separate flag, and
   none is needed since 0.7.4-beta.2. An in-game voice turn that ends
   `aborted` played no audio by definition, and its `ms` is the time from the
@@ -1001,7 +1023,19 @@ Velopack early boot), all before `boot_entry`. 261206 (T639): `run()`
 skips its package scan (it opens every `*-full.nupkg` in `packages\`, 1-3 s
 on field launches) when every full package there is the running version's
 (`quietRunLocator`); `velopack_run_scan_ms` is present only on launches that
-still ran it (an old or pending package is there). Electron holds `ready` until
+still ran it (an old or pending package is there). 261230 (T870): an ordinary
+Windows launch leaves that addon for after the window, so `velopack_loaded_ms`
+and `velopack_run_ms` are absent there. `velopack_load` on the same events
+(and on `update_check`) says which launch it was: `early` (before the window,
+with a closed `velopack_load_why`, `velopackLoadPlan.ts`), `deferred` or
+`not_velopack` (NSIS, never needed). `velopack_late_load_ms` is how long the
+deferred load held the main thread, inside `updater_deferred_start` to
+`updater_deferred_done`; the first view is usually sent before it, so read it
+on `update_check`. `velopack_preread_ms` beside it is the read of the addon's
+file off the main thread just before (10 s limit; absent when it failed or a
+manual check loaded the addon first): a slow read with a short late load means
+the wait really left the main thread. To compare, use `velopack_boot_done_ms - entry_graph_loaded_ms`,
+which every launch has. Electron holds `ready` until
 the ESM entry's top-level await (the app import) settles, so moving a module
 from boot.ts's static graph into the app graph only moves the mark: a real
 gain has to leave both graphs (safe-mode screen and posthog-node since

@@ -172,6 +172,9 @@ export function noteScopeChanged(): void {
   scopeGeneration++;
 }
 
+/** Moves with every account change: tells what belongs to the account before it. */
+export const scopeNow = (): number => scopeGeneration;
+
 /**
  * Call at the top of a session start (chess, Draw!, backseat). Throws
  * ACCOUNT_SWITCHING while a switch is running. The returned check goes right

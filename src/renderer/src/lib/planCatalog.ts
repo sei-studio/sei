@@ -12,8 +12,13 @@
  * ONE place for the money formatting so the plan cards and ReceiptScreen (the
  * post-purchase charge acknowledgement) can never drift apart on the amount
  * they disclose. Dollar amounts appear ONLY on these surfaces and the top up
- * packages. Everything else in the app talks in percentages and credits: no
- * per-usage cost figures and no playtime estimates anywhere in the UI.
+ * packages. Everything else in the app talks in percentages and credits, with
+ * no per-usage cost figures anywhere in the UI.
+ *
+ * 261230 (product call): the Quest and Party plan cards also say about how
+ * long the plan lasts (PLAN_HOURS / planHoursLine below), on their own line
+ * under the blurb. That is the only playtime estimate in the app. It comes
+ * from this file, not from the server catalog, and Free shows none.
  * (260725: the in-app consent modal + pre-CTA disclosure were removed; the
  * recurring terms are disclosed on the Polar hosted checkout page.)
  */
@@ -111,6 +116,31 @@ export const TOP_UPS: readonly TopUpPackage[] = [
  */
 export const RECOMMENDED_TIER: PlanTier = 'quest';
 
+/**
+ * About how many hours a paid plan lasts per 3 days, which is how often the
+ * paid allowance resets (261230, measured medians, rounded). The one place
+ * these numbers live in the app; the pricing copy on sei.gg repeats them.
+ *
+ * MEASURE THESE AGAIN whenever the plan allowance, its reset period or the
+ * model costs change. Nothing derives them from the server catalog, so a
+ * retune there leaves them stale without any error. "3 days" is part of the
+ * translated line in planHoursLine.
+ */
+export const PLAN_HOURS: Record<
+  Exclude<PlanTier, 'free'>,
+  {
+    /** Playing Minecraft with a companion, no call. */
+    minecraft: number;
+    /** Playing Minecraft with a call going. */
+    minecraftOnCall: number;
+    /** Calls alone, no game. */
+    calls: number;
+  }
+> = {
+  quest: { minecraft: 7, minecraftOnCall: 4, calls: 20 },
+  party: { minecraft: 20, minecraftOnCall: 12, calls: 60 },
+};
+
 /** Rank order, free < quest < party. Used to label Upgrade vs Downgrade. */
 export const TIER_ORDER: Record<PlanTier, number> = { free: 0, quest: 1, party: 2 };
 
@@ -184,6 +214,19 @@ export function planLabel(cards: readonly PlanCard[], tier: PlanTier): string {
  */
 export function planBlurb(card: PlanCard): string {
   return t(card.blurb);
+}
+
+/**
+ * "Every 3 days: about 7 hours of Minecraft, ..." for a paid plan, in the UI
+ * language; null for Free. Shown only on the full plan cards (CreditsScreen).
+ */
+export function planHoursLine(tier: PlanTier): string | null {
+  if (tier === 'free') return null;
+  const { minecraft, minecraftOnCall, calls } = PLAN_HOURS[tier];
+  return t(
+    'Every 3 days: about {minecraft} hours of Minecraft, {minecraftOnCall} with a call, or {calls} hours of calls.',
+    { minecraft, minecraftOnCall, calls },
+  );
 }
 
 /** Server top up lines look like "800 credits" or "3200 credits + 400 bonus". */

@@ -113,6 +113,10 @@ export interface LlmResult {
   /** Normalized: 'end_turn' | 'max_tokens' | 'tool_use' | 'stop_sequence',
    * or the provider's raw value when it maps to none of those. */
   stopReason: string | null;
+  /** 261230 (T857): what the provider filed a refused answer under (its category name, never its text). */
+  refusalCategory?: string;
+  /** Refused, dropped and already counted (refusedTurn.ts): nothing in this result is hers. */
+  refused?: true;
 }
 
 export interface LlmProvider {

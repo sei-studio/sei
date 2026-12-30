@@ -4,6 +4,7 @@
  * live line, a talk-box reply, a spoken call line), so the bubble is just the
  * newest companion line that was not there when the editor opened.
  */
+import { greetingRowReason } from '@shared/greetingFailure';
 import type { ChatMessage } from '@shared/ipc';
 
 /** A bubble stays up for a while, longer for a longer line. */
@@ -21,7 +22,8 @@ export function freshCompanionLine(seen: Set<string>, messages: readonly ChatMes
   for (const m of messages) {
     if (seen.has(m.id)) continue;
     seen.add(m.id);
-    if (m.role === 'companion' && m.text.trim()) last = m;
+    // A greeting that failed is the app's line (T862), not something she says.
+    if (m.role === 'companion' && m.text.trim() && greetingRowReason(m.id) === null) last = m;
   }
   return last ? { id: last.id, text: last.text.trim() } : null;
 }

@@ -122,7 +122,6 @@ describe('sendChatMessage: an answer with nothing in it', () => {
   };
 
   it.each([
-    ['a refusal', [], 'refusal', 'model_refusal'],
     ['thinking that used up the limit', [{ type: 'thinking', thinking: '', signature: 's' }], 'max_tokens', 'empty_at_limit'],
     ['no reply to a message', [], 'end_turn', 'empty_reply'],
   ])('%s is counted once', async (_name, content, stop, cls) => {

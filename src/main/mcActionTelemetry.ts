@@ -40,7 +40,7 @@ export const FAIL_REASONS = [
   'error',
 ] as const;
 /** Mirrors LLM_ERROR_CLASSES in src/bot/brain/actionStats.js. */
-export const LLM_ERROR_CLASSES = ['429', '401', '402', '5xx', 'timeout', 'model', 'other'] as const;
+export const LLM_ERROR_CLASSES = ['429', '401', '402', '5xx', 'timeout', 'model', 'refusal', 'other'] as const;
 
 const COUNTER_KEYS = [
   'llm_turns',
@@ -139,6 +139,8 @@ const ActionStatsSchema = z.object({
   actions: z.record(z.string(), z.unknown()).catch({}),
   counters: z.record(z.string(), z.unknown()).catch({}),
   llm_errors: z.record(z.string(), z.unknown()).catch({}),
+  /** 261230 (T857): the provider's own category name of the newest refused call, never text. */
+  refusal_category: z.string().regex(/^[a-z][a-z_]{0,39}$/).optional().catch(undefined),
 });
 
 export type ActionStatsSnapshot = z.infer<typeof ActionStatsSchema>;
@@ -287,6 +289,7 @@ export function mcSessionActionsProps(
     const v = num(stats.llm_errors[c]);
     if (v > 0) out[`llm_err_${c}`] = v;
   }
+  if (stats.refusal_category) out.refusal_category = stats.refusal_category;
   return out;
 }
 

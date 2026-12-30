@@ -29,7 +29,7 @@ import {
 import { readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ciMark, pidAlive, userDataInstallId, velopackInstalled, velopackLog } from './velopackBoot';
+import { ciMark, ensureVelopackLoaded, pidAlive, userDataInstallId, velopackInstalled, velopackLog } from './velopackBoot';
 import { noteNeutralExit } from './bootContext';
 import { bundleRequire } from './bundleRequire';
 import { markStartup } from './startupMarks';
@@ -878,6 +878,12 @@ export function scheduleVelopackMigration(deps: MigrationDeps): void {
   if (!active) return;
   if (velopackInstalled()) {
     setTimeout(() => {
+      // T870: velopackInstalled() may rest on the files alone so far. The NSIS
+      // copy goes only once Velopack itself has loaded here.
+      if (!ensureVelopackLoaded()) {
+        log('Velopack does not load in this copy; keeping the NSIS copy');
+        return;
+      }
       void removeNsisCopy().catch((err) => log(`cleanup failed: ${(err as Error).message}`));
     }, delay(CLEANUP_DELAY_MS)).unref?.();
     return;

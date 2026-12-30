@@ -938,7 +938,8 @@ function updateHomeNextStep(id: string, run: (memoryDir: string) => Promise<bool
 async function startCallNextStep(id: string, connectedMs: number): Promise<void> {
   try {
     const { readRecent } = await import('./chat/chatStore');
-    const call = callDigestFromRows(await readRecent(id, 80), Date.now() - connectedMs - 30_000);
+    const { modelRows } = await import('./chat/transcript');
+    const call = callDigestFromRows(modelRows(await readRecent(id, 80)), Date.now() - connectedMs - 30_000);
     await startPlayerEndNextStep({
       characterId: id,
       surface: 'call',
@@ -2080,6 +2081,10 @@ async function bootstrap(): Promise<void> {
           );
         } catch (err) {
           console.warn(`[sei] voice greeting turn failed: ${(err as Error).message}`);
+          // T864: the call says why she is quiet.
+          const { greetingNotice } = await import('./chat/greetingFailure');
+          const notice = greetingNotice(err);
+          if (notice) pushChatMessage(id, notice);
         }
       })();
     },

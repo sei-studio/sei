@@ -67,6 +67,23 @@ export function retryAfterSeconds(err: unknown): number | undefined {
 }
 
 /**
+ * 261207 (T643a): the proxy refused this character's persona (403
+ * persona_flagged): a check that failed open on this side, or a verdict that
+ * changed server-side. Record it and raise the persona popup. Never throws.
+ */
+export async function notePersonaRefusal(err: unknown, surface: CreditWallSurface, characterId: string): Promise<boolean> {
+  try {
+    const pm = await import('../cloud/personaModeration');
+    if (!pm.isPersonaFlaggedProxyError(err)) return false;
+    const body = (err as { error?: { reason_code?: unknown; reason?: unknown } }).error ?? {};
+    await pm.notePersonaFlaggedByProxy(characterId, body, personaSurfaceFor(surface));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * If `err` is a cloud usage-limit failure, raise the HardStopModal in every
  * renderer window and return the reason; otherwise return null. Never throws.
  * `surface` names who hit the wall for the `credit_wall_hit` event (261005).
@@ -76,21 +93,7 @@ export async function raiseUsageLimitPopup(
   surface: CreditWallSurface = 'unknown',
   characterId?: string,
 ): Promise<UsageLimitReason | null> {
-  // 261207 (T643a): the proxy refused this character's persona (403
-  // persona_flagged): a check that failed open on this side, or a verdict
-  // that changed server-side. Record it and raise the persona popup.
-  if (characterId) {
-    try {
-      const pm = await import('../cloud/personaModeration');
-      if (pm.isPersonaFlaggedProxyError(err)) {
-        const body = (err as { error?: { reason_code?: unknown; reason?: unknown } }).error ?? {};
-        await pm.notePersonaFlaggedByProxy(characterId, body, personaSurfaceFor(surface));
-        return null;
-      }
-    } catch {
-      /* fall through */
-    }
-  }
+  if (characterId && (await notePersonaRefusal(err, surface, characterId))) return null;
   const reason = classifyUsageLimit(err);
   if (!reason) return null;
   try {

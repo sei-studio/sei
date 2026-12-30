@@ -638,6 +638,14 @@ export interface ChatMessage {
    */
   lookup?: { queries: string[]; pages?: string[] };
   /**
+   * 261230 (T857): 'line' = the provider refuses this row, so the model does
+   * not read it again (llm/refusedTurn.ts, chat/transcript.ts modelRows).
+   * Worked out on every read (chatStore appendRefusal), never part of the
+   * stored row, and the chat window shows the row as always. 'out' = left out
+   * of one request only; never on a row that was read from the store.
+   */
+  refused?: 'line' | 'out';
+  /**
    * Set on a `system` row that records a finished play session, so the UI can
    * render it with the game icon (Discord-style "You and X played Minecraft for
    * Y"). `text` carries the human-readable line; `event` carries the structured
@@ -669,8 +677,10 @@ export interface ChatMessage {
    * keeps it once in the thread (useChatStore withStandingRow, T823).
    * 261220 (T730): also why a backseat look failed (BACKSEAT_FAILED,
    * shared/backseatFailure.ts); same treatment.
+   * T864: a call greeting that failed (GREETING_FAILED, the tagged message of
+   * shared/greetingFailure.ts): the live call's status line only.
    */
-  notice?: { code: 'BYOK_QUOTA'; provider: string } | { code: 'BACKSEAT_FAILED'; reason: BackseatFailReason };
+  notice?: { code: 'BYOK_QUOTA'; provider: string } | { code: 'BACKSEAT_FAILED'; reason: BackseatFailReason } | { code: 'GREETING_FAILED'; error: string };
 }
 
 /** Result of a chat turn. `launch` is set when the companion called launch(). */

@@ -10,12 +10,15 @@
  *                    fires the first-meeting greeting. Freezes the plan and
  *                    returns the chatOpened options that steer the greeting.
  *   greetingResult   the greeting landed (ready: the card may show) or it
- *                    did not (failed: the chat stays the normal chat, no
- *                    card, no error). Failures are silent to the player.
+ *                    did not (failed: no card). When the call itself failed
+ *                    the chat says why (T862) and the next greetingOptions
+ *                    plans again, so a greeting that works on "Try again"
+ *                    still brings the card.
  *   markShown        the card actually rendered (fires first_moment_shown).
  *   act(action)      a button, "Not now", or the player typing instead
  *                    ('typed', from useChatStore.send) retires the card
- *                    (fires first_moment_action).
+ *                    (fires first_moment_action). 'typed' covers spoken lines
+ *                    too; its `input` prop (T862) tells which it was.
  *
  * Deliberately NOT persisted: it is a one-shot nudge for the first session,
  * and a quit before it shows simply means no card. The tutorial is the only
@@ -43,6 +46,9 @@ export const MC_PROBE_WAIT_MS = 1500;
 /** How long planning waits on main's LAN state before using the cached copy. */
 const LAN_READ_WAIT_MS = 500;
 
+/** How the player's own first line came in: the keyboard, or the microphone on a call. */
+export type FirstMomentInput = 'typed' | 'spoken';
+
 interface FirstMomentState {
   characterId: string | null;
   status: FirstMomentStatus | null;
@@ -51,10 +57,10 @@ interface FirstMomentState {
   shownAt: number | null;
   arm: (characterId: string) => void;
   greetingOptions: (characterId: string) => Promise<ChatOpenedOptions | undefined>;
-  greetingResult: (characterId: string, ok: boolean, reason?: string) => void;
+  greetingResult: (characterId: string, ok: boolean, reason?: string, input?: FirstMomentInput) => void;
   markShown: () => void;
-  /** 'typed': the player wrote a message instead of clicking. */
-  act: (action: FirstMomentAction | 'typed') => void;
+  /** 'typed': the player wrote or said something (`input`) instead of clicking. */
+  act: (action: FirstMomentAction | 'typed', input?: FirstMomentInput) => void;
   /** Forget everything: account scope changes (App.tsx) and tests. */
   reset: () => void;
 }
@@ -62,6 +68,10 @@ interface FirstMomentState {
 /** The install probe started at arm(); resolves true when any Minecraft
  *  install was detected. Module-level so the store stays plain data. */
 let mcProbe: Promise<boolean> | null = null;
+/** T862: the greeting call failed, so the next greeting may still bring the card. */
+let mayPlanAgain = false;
+/** first_moment_fallback is sent once per arm, however often the greeting fails. */
+let fallbackSent = false;
 
 function probeMcInstalled(): Promise<boolean> {
   try {
@@ -123,12 +133,16 @@ export const useFirstMomentStore = create<FirstMomentState>((set, get) => ({
 
   arm: (characterId) => {
     mcProbe = probeMcInstalled();
+    mayPlanAgain = false;
+    fallbackSent = false;
     set({ characterId, status: 'armed', plan: null, shownAt: null });
   },
 
   greetingOptions: async (characterId) => {
     const s = get();
-    if (s.characterId !== characterId || s.status !== 'armed') return undefined;
+    if (s.characterId !== characterId) return undefined;
+    if (s.status !== 'armed' && !(s.status === 'failed' && mayPlanAgain)) return undefined;
+    mayPlanAgain = false;
     set({ status: 'greeting' });
     const [mcInstalled, lanOpen] = await Promise.all([
       mcProbe ? withTimeout(mcProbe, MC_PROBE_WAIT_MS) : Promise.resolve(false),
@@ -145,7 +159,7 @@ export const useFirstMomentStore = create<FirstMomentState>((set, get) => ({
     return { firstMoment: { primary: plan.primary } };
   },
 
-  greetingResult: (characterId, ok, reason) => {
+  greetingResult: (characterId, ok, reason, input) => {
     const s = get();
     if (s.characterId !== characterId || (s.status !== 'greeting' && s.status !== 'armed')) return;
     if (ok) {
@@ -153,7 +167,10 @@ export const useFirstMomentStore = create<FirstMomentState>((set, get) => ({
       return;
     }
     set({ status: 'failed' });
-    track('first_moment_fallback', { reason: reason ?? 'no_greeting' });
+    mayPlanAgain = reason === 'greeting_failed';
+    if (fallbackSent) return;
+    fallbackSent = true;
+    track('first_moment_fallback', { reason: reason ?? 'no_greeting', ...(input ? { input } : {}) });
   },
 
   markShown: () => {
@@ -165,10 +182,13 @@ export const useFirstMomentStore = create<FirstMomentState>((set, get) => ({
       minecraft_offered: s.plan.minecraft,
       backseat_offered: s.plan.backseat,
       companion: s.characterId === DEFAULT_CHARACTER_UUIDS.sui ? 'sui' : 'generated',
+      // T862: first_moment_fallback went out first and a retry worked, so this
+      // moment is in both counts.
+      ...(fallbackSent ? { after_fallback: true } : {}),
     });
   },
 
-  act: (action) => {
+  act: (action, input) => {
     const s = get();
     if (s.status !== 'ready') return;
     set({ status: 'done' });
@@ -176,11 +196,14 @@ export const useFirstMomentStore = create<FirstMomentState>((set, get) => ({
       action,
       primary: s.plan?.primary ?? null,
       ms_since_shown: s.shownAt != null ? Date.now() - s.shownAt : null,
+      ...(input ? { input } : {}),
     });
   },
 
   reset: () => {
     mcProbe = null;
+    mayPlanAgain = false;
+    fallbackSent = false;
     set({ characterId: null, status: null, plan: null, shownAt: null });
   },
 }));

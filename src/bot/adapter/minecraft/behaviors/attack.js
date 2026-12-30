@@ -832,7 +832,7 @@ const GUARD_SLACK = 4
 // out walks in to the player; she meets it there.
 const GUARD_MAX = 16
 const GUARD_ZONE_TTL_MS = 60000
-const RANGED_HOSTILES = new Set(['skeleton', 'stray', 'bogged', 'pillager', 'witch'])
+const RANGED_HOSTILES = new Set(['skeleton', 'stray', 'bogged', 'pillager', 'witch', 'frostbite'])
 const HOLD_FOLLOW_RANGE = 2
 
 export function guardRadiusFor(name) {

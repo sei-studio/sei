@@ -3,7 +3,8 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, dev]
+    # ci/**: a merge pushed there first is tested here before it goes to dev.
+    branches: [main, dev, 'ci/**']
 
 # Cancel superseded runs — a force-push to a PR branch would otherwise stack
 # builds behind the stale one.
@@ -93,6 +94,8 @@ jobs:
   # Accessibility-trusted, so the player-takes-over abort check runs for real
   # and is REQUIRED.
   mac-input-helper:
+    # Mac machines are scarce, and dev builds this right after anyway.
+    if: ${{ !startsWith(github.ref, 'refs/heads/ci/') }}
     runs-on: macos-latest
     steps:
       - name: Checkout

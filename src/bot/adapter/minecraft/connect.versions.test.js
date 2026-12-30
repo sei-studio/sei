@@ -1,5 +1,5 @@
 /**
- * Minecraft 26.2 / 26.3 support (patches/*.patch, applied by postinstall).
+ * Minecraft 26.2 to 26.4.1 support (patches/*.patch, applied by postinstall).
  *
  * UNSUPPORTED_MC_VERSION was the top summon blocker once 26.2 shipped: the
  * version gate is minecraft-protocol's supportedVersions, and every layer
@@ -24,18 +24,17 @@ const { resolveSupportedVersion, supportedVersionForProtocol } = __testables;
 const NEW_VERSIONS = [
   { version: '26.2', protocol: 776 },
   { version: '26.3', protocol: 777 },
+  { version: '26.4', protocol: 778 },
+  { version: '26.4.1', protocol: 779 },
 ];
 
 describe('Minecraft 26.x version gate', () => {
-  it('lists 26.2 and 26.3 as supported, newest last', () => {
-    expect(supportedVersions).toContain('26.1');
-    expect(supportedVersions).toContain('26.2');
-    expect(supportedVersions.at(-1)).toBe('26.3');
+  it('lists every 26.x release as supported, newest last', () => {
+    expect(supportedVersions.slice(-5)).toEqual(['26.1', '26.2', '26.3', '26.4', '26.4.1']);
   });
 
   it("is within mineflayer's tested range (its loader rejects newer servers)", () => {
-    expect(testedVersions).toContain('26.2');
-    expect(testedVersions.at(-1)).toBe('26.3');
+    expect(testedVersions.slice(-4)).toEqual(['26.2', '26.3', '26.4', '26.4.1']);
   });
 
   for (const { version, protocol } of NEW_VERSIONS) {

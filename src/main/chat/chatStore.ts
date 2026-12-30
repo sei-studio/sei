@@ -8,16 +8,56 @@
 import { appendFile, readFile, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { paths } from '../paths';
+import { scopedTurnCurrent } from '../profile/scopeBarrier';
+import { nothingSaid } from '../../shared/greetingFailure';
 import { chatRowHidden, type ChatMessage } from '../../shared/ipc';
 
 function chatPath(characterId: string): string {
   return path.join(paths.memoryDir(characterId), 'chat.jsonl');
 }
 
+/**
+ * T862: marks a companion whose first greeting failed (greetingFailure.ts). It
+ * only means something while the chat is empty, so the first row
+ * (a call that was hung up aside) removes it.
+ */
+export const greetingOwedPath = (characterId: string): string => path.join(paths.memoryDir(characterId), '.first-greeting-owed');
+
 export async function appendMessage(characterId: string, msg: ChatMessage): Promise<void> {
   const p = chatPath(characterId);
   await mkdir(path.dirname(p), { recursive: true });
   await appendFile(p, JSON.stringify(msg) + '\n', 'utf8');
+  if (!nothingSaid([msg])) await rm(greetingOwedPath(characterId), { force: true }).catch(() => {});
+}
+
+/** The rows a refused turn keeps from her, by row id (ChatMessage.refused). */
+export type Refusal = { line: string[] };
+
+/**
+ * 261230 (T857): notes a refused turn (llm/refusedTurn.ts). An entry of its own
+ * at the end of the file, like every other write here: nothing already written
+ * is touched, and an older build skips it as a legacy system row.
+ */
+export async function appendRefusal(characterId: string, refusal: Refusal): Promise<void> {
+  // Like every write of a turn (chatService turnMayWrite): the paths belong to the account that is active now.
+  if (!scopedTurnCurrent()) return;
+  const p = chatPath(characterId);
+  await appendFile(p, JSON.stringify({ id: `refused-${Date.now()}`, role: 'system', text: '', ts: Date.now(), refusal }) + '\n', 'utf8');
+}
+
+/**
+ * Rows that are kept from her for now, per chat file: refused, but not yet
+ * clear that they are the reason (llm/refusedTurn.ts). Gone with the app.
+ */
+const undecided = new Map<string, readonly string[]>();
+export function setUndecided(characterId: string, ids: readonly string[]): void {
+  undecided.set(chatPath(characterId), ids);
+}
+
+/** Puts `refused` on the rows the entries name, and on the undecided ones. */
+function markRefused(rows: ChatMessage[], waiting: readonly string[] = []): ChatMessage[] {
+  const gone = new Set([...waiting, ...rows.flatMap((m) => (m.role === 'system' ? (m as { refusal?: Refusal }).refusal?.line ?? [] : []))]);
+  return gone.size ? rows.map((m) => (gone.has(m.id) ? { ...m, refused: 'line' as const } : m)) : rows;
 }
 
 /**
@@ -49,7 +89,7 @@ export async function readAll(characterId: string): Promise<ChatMessage[]> {
         }
       })
       .filter((m): m is ChatMessage => m !== null);
-    return filterLegacySystemRows(rows);
+    return filterLegacySystemRows(markRefused(rows, undecided.get(chatPath(characterId))));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw e;

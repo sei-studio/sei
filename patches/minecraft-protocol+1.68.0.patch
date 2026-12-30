@@ -1,8 +1,48 @@
+diff --git a/node_modules/minecraft-protocol/src/client.js b/node_modules/minecraft-protocol/src/client.js
+index e369e77..c83f135 100644
+--- a/node_modules/minecraft-protocol/src/client.js
++++ b/node_modules/minecraft-protocol/src/client.js
+@@ -211,11 +211,16 @@ class Client extends EventEmitter {
+ 
+   setEncryption (sharedSecret) {
+     if (this.cipher != null) { this.emit('error', new Error('Set encryption twice!')) }
+-    this.cipher = createCipher(sharedSecret)
++    this.setEncryptionStreams(createCipher(sharedSecret), createDecipher(sharedSecret))
++  }
++
++  // 26.4+: separate keys and IVs per direction, so the streams come in ready made.
++  setEncryptionStreams (cipher, decipher) {
++    this.cipher = cipher
+     this.cipher.on('error', (err) => this.emit('error', err))
+     this.framer.unpipe(this.socket)
+     this.framer.pipe(this.cipher).pipe(this.socket)
+-    this.decipher = createDecipher(sharedSecret)
++    this.decipher = decipher
+     this.decipher.on('error', (err) => this.emit('error', err))
+     this.socket.unpipe(this.splitter)
+     this.socket.pipe(this.decipher).pipe(this.splitter)
+diff --git a/node_modules/minecraft-protocol/src/client/compress.js b/node_modules/minecraft-protocol/src/client/compress.js
+index 1f99b00..de54009 100644
+--- a/node_modules/minecraft-protocol/src/client/compress.js
++++ b/node_modules/minecraft-protocol/src/client/compress.js
+@@ -1,5 +1,11 @@
++const { usesLoginOptions } = require('./loginOptions')
++
+ module.exports = function (client, options) {
+-  client.once('compress', onCompressionRequest)
++  client.once('compress', (packet) => {
++    // 26.4+ only announces the threshold here; `success` switches it on.
++    if (usesLoginOptions(client)) client.pendingCompressionThreshold = packet.threshold
++    else onCompressionRequest(packet)
++  })
+   client.on('set_compression', onCompressionRequest)
+ 
+   function onCompressionRequest (packet) {
 diff --git a/node_modules/minecraft-protocol/src/client/encrypt.js b/node_modules/minecraft-protocol/src/client/encrypt.js
-index 63cc2bd..3298ecd 100644
+index 63cc2bd..7d8cc50 100644
 --- a/node_modules/minecraft-protocol/src/client/encrypt.js
 +++ b/node_modules/minecraft-protocol/src/client/encrypt.js
-@@ -2,11 +2,17 @@
+@@ -2,14 +2,61 @@
  
  const crypto = require('crypto')
  const debug = require('debug')('minecraft-protocol')
@@ -11,6 +51,7 @@ index 63cc2bd..3298ecd 100644
 +// required only when an online-mode server asks for a session join, so an
 +// offline LAN join never reads it.
  const { concat } = require('../transforms/binaryStream')
++const { usesLoginOptions } = require('./loginOptions')
  
  module.exports = function (client, options) {
 -  const yggdrasilServer = yggdrasil.server({ agent: options.agent, host: options.sessionServer || 'https://sessionserver.mojang.com' })
@@ -21,8 +62,51 @@ index 63cc2bd..3298ecd 100644
 +  }
    client.once('encryption_begin', onEncryptionKeyRequest)
  
++  // 26.4+: X25519 key exchange. The server answers with `apply_options`, and
++  // only then is encryption switched on (see play.js).
++  function exchangeKeys (packet) {
++    const { keyPair, sessionKeys } = require('../transforms/sessionKeys')
++    const pair = keyPair()
++    const keys = sessionKeys(pair, packet.publicKey, pair.publicKey, packet.serverId, client.username,
++      packet.salt, options.protocolVersion, packet.shouldAuthenticate, false)
++    const respond = () => {
++      client.pendingEncryption = keys
++      client.write('encryption_begin', { publicKey: pair.publicKey, signature: keys.signature })
++    }
++    // Sei: without an account, answer anyway, as before 26.4. An "Open to LAN"
++    // world asks every joiner to authenticate and then lets the ones who did not
++    // in with an offline profile; a real online-mode server refuses them itself.
++    if (!packet.shouldAuthenticate || !options.haveCredentials) return respond()
++    require('node-fetch')((options.sessionServer || 'https://sessionserver.mojang.com') + '/session/minecraft/join', {
++      method: 'POST',
++      agent: options.agent,
++      headers: { 'Content-Type': 'application/json' },
++      body: JSON.stringify({ accessToken: options.accessToken, selectedProfile: client.session.selectedProfile.id, serverId: keys.serverId })
++    }).then(response => {
++      if (!response.ok) throw new Error('Minecraft session join failed with HTTP ' + response.status)
++      respond()
++    }).catch(fail)
++  }
++
++  function fail (err) {
++    debug(err)
++    client.emit('error', err)
++    client.end('encryptionLoginError')
++  }
++
    function onEncryptionKeyRequest (packet) {
-@@ -38,7 +44,7 @@ module.exports = function (client, options) {
++    if (usesLoginOptions(client)) {
++      try {
++        exchangeKeys(packet)
++      } catch (err) {
++        fail(err)
++      }
++      return
++    }
+     crypto.randomBytes(16, gotSharedSecret)
+ 
+     function gotSharedSecret (err, sharedSecret) {
+@@ -38,7 +85,7 @@ module.exports = function (client, options) {
        }
  
        function joinServerRequest (cb) {
@@ -31,6 +115,69 @@ index 63cc2bd..3298ecd 100644
            packet.serverId, sharedSecret, packet.publicKey, cb)
        }
  
+diff --git a/node_modules/minecraft-protocol/src/client/loginOptions.js b/node_modules/minecraft-protocol/src/client/loginOptions.js
+new file mode 100644
+index 0000000..eed84c8
+--- /dev/null
++++ b/node_modules/minecraft-protocol/src/client/loginOptions.js
+@@ -0,0 +1,19 @@
++// 26.4 (protocol 778): the server names what to switch on (1 = encryption,
++// 2 = compression) instead of the client assuming it from the packet before.
++const usesLoginOptions = client => require('minecraft-data')(client.version).supportFeature('usesLoginOptions')
++
++function applyLoginOptions (client, options) {
++  if (options & 1) {
++    const streams = client.pendingEncryption
++    if (!streams) throw new Error('Server requested encryption before exchanging keys')
++    delete client.pendingEncryption
++    client.setEncryptionStreams(streams.cipher, streams.decipher)
++  }
++  if (options & 2) {
++    if (client.pendingCompressionThreshold == null) throw new Error('Server requested compression before sending its threshold')
++    client.compressionThreshold = client.pendingCompressionThreshold
++    delete client.pendingCompressionThreshold
++  }
++}
++
++module.exports = { usesLoginOptions, applyLoginOptions }
+diff --git a/node_modules/minecraft-protocol/src/client/play.js b/node_modules/minecraft-protocol/src/client/play.js
+index bcb7241..a0ae369 100644
+--- a/node_modules/minecraft-protocol/src/client/play.js
++++ b/node_modules/minecraft-protocol/src/client/play.js
+@@ -1,6 +1,7 @@
+ const states = require('../states')
+ const signedChatPlugin = require('./chat')
+ const uuid = require('uuid-1345')
++const { applyLoginOptions } = require('./loginOptions')
+ 
+ module.exports = function (client, options) {
+   client.serverFeatures = {}
+@@ -29,6 +30,17 @@ module.exports = function (client, options) {
+     }
+   })
+ 
++  // 26.4+: the server switches encryption on with this packet. Acknowledge it
++  // in the clear, then encrypt.
++  client.on('apply_options', ({ options }) => {
++    client.write('options_applied', {})
++    try {
++      applyLoginOptions(client, options)
++    } catch (err) {
++      client.emit('error', err)
++      client.end('loginOptionsError')
++    }
++  })
+   client.once('success', onLogin)
+ 
+   function onLogin (packet) {
+@@ -38,6 +50,7 @@ module.exports = function (client, options) {
+ 
+     if (mcData.supportFeature('hasConfigurationState')) {
+       client.write('login_acknowledged', {})
++      if (packet.options) applyLoginOptions(client, packet.options)
+       enterConfigState(onReady)
+       // Server can tell client to re-enter config state
+       client.on('start_configuration', () => enterConfigState())
 diff --git a/node_modules/minecraft-protocol/src/createClient.js b/node_modules/minecraft-protocol/src/createClient.js
 index 432c8fe..db3dafb 100644
 --- a/node_modules/minecraft-protocol/src/createClient.js
@@ -62,49 +209,62 @@ index 432c8fe..db3dafb 100644
          }
          break
 diff --git a/node_modules/minecraft-protocol/src/datatypes/compiler-minecraft.js b/node_modules/minecraft-protocol/src/datatypes/compiler-minecraft.js
-index 8a252a7..d015521 100644
+index 8a252a7..11d0bce 100644
 --- a/node_modules/minecraft-protocol/src/datatypes/compiler-minecraft.js
 +++ b/node_modules/minecraft-protocol/src/datatypes/compiler-minecraft.js
-@@ -71,7 +71,8 @@ if (n !== 0) {
+@@ -71,7 +71,10 @@ if (n !== 0) {
    }
      `.trim())
      }],
 -    lpVec3: ['native', minecraft.lpVec3[0]]
 +    lpVec3: ['native', minecraft.lpVec3[0]],
-+    entityDelta: ['native', minecraft.entityDelta[0]]
++    entityDelta: ['native', minecraft.entityDelta[0]],
++    entityDeltaV2: ['native', minecraft.entityDeltaV2[0]],
++    nullableVarInt: ['native', minecraft.nullableVarInt[0]]
    },
    Write: {
      varlong: ['native', minecraft.varlong[1]],
-@@ -137,7 +138,8 @@ if (${baseName} != null) {
+@@ -137,7 +140,10 @@ if (${baseName} != null) {
  return offset
      `.trim())
      }],
 -    lpVec3: ['native', minecraft.lpVec3[1]]
 +    lpVec3: ['native', minecraft.lpVec3[1]],
-+    entityDelta: ['native', minecraft.entityDelta[1]]
++    entityDelta: ['native', minecraft.entityDelta[1]],
++    entityDeltaV2: ['native', minecraft.entityDeltaV2[1]],
++    nullableVarInt: ['native', minecraft.nullableVarInt[1]]
    },
    SizeOf: {
      varlong: ['native', minecraft.varlong[2]],
-@@ -197,6 +199,7 @@ if (${baseName} != null) {
+@@ -197,6 +203,9 @@ if (${baseName} != null) {
  return size
        `.trim())
      }],
 -    lpVec3: ['native', minecraft.lpVec3[2]]
 +    lpVec3: ['native', minecraft.lpVec3[2]],
-+    entityDelta: ['native', minecraft.entityDelta[2]]
++    entityDelta: ['native', minecraft.entityDelta[2]],
++    entityDeltaV2: ['native', minecraft.entityDeltaV2[2]],
++    nullableVarInt: ['native', minecraft.nullableVarInt[2]]
    }
  }
 diff --git a/node_modules/minecraft-protocol/src/datatypes/minecraft.js b/node_modules/minecraft-protocol/src/datatypes/minecraft.js
-index 1b61618..be114c7 100644
+index 1b61618..5cb6985 100644
 --- a/node_modules/minecraft-protocol/src/datatypes/minecraft.js
 +++ b/node_modules/minecraft-protocol/src/datatypes/minecraft.js
-@@ -13,10 +13,105 @@ module.exports = {
+@@ -13,10 +13,138 @@ module.exports = {
    restBuffer: [readRestBuffer, writeRestBuffer, sizeOfRestBuffer],
    entityMetadataLoop: [readEntityMetadata, writeEntityMetadata, sizeOfEntityMetadata],
    topBitSetTerminatedArray: [readTopBitSetTerminatedArray, writeTopBitSetTerminatedArray, sizeOfTopBitSetTerminatedArray],
 -  lpVec3: [readLpVec3, writeLpVec3, sizeOfLpVec3]
 +  lpVec3: [readLpVec3, writeLpVec3, sizeOfLpVec3],
-+  entityDelta: [readEntityDelta, writeEntityDelta, sizeOfEntityDelta]
++  entityDelta: [readEntityDelta, writeEntityDelta, sizeOfEntityDelta],
++  // 26.4+: the stepped form carries one more bool (startImmediately) after `properties`.
++  entityDeltaV2: [
++    (buffer, offset) => readEntityDelta(buffer, offset, true),
++    (value, buffer, offset) => writeEntityDelta(value, buffer, offset, true),
++    (value) => sizeOfEntityDelta(value) + (isLinearDelta(value) ? 0 : 1)
++  ],
++  nullableVarInt: [readNullableVarInt, writeNullableVarInt, sizeOfNullableVarInt]
  }
  const PartialReadError = require('protodef').utils.PartialReadError
  
@@ -126,7 +286,7 @@ index 1b61618..be114c7 100644
 +// Parsed shape (uniform regardless of wire variant so downstream code never has to branch):
 +//   { onGround: boolean, steps: [{ dX, dY, dZ, ticks }, ...] }
 +// For the flat/Linear wire format this is always a single-element array with ticks: 0.
-+function readEntityDelta (buffer, offset) {
++function readEntityDelta (buffer, offset, hasStartFlag = false) {
 +  let cursor = offset
 +  const props = readVarInt(buffer, cursor)
 +  cursor += props.size
@@ -134,6 +294,7 @@ index 1b61618..be114c7 100644
 +  const stepCount = props.value >>> 1
 +
 +  const steps = []
++  let startImmediately
 +  if (stepCount <= 0) {
 +    if (cursor + 6 > buffer.length) throw new PartialReadError('Unexpected buffer end while reading entityDelta (linear)')
 +    steps.push({
@@ -144,6 +305,10 @@ index 1b61618..be114c7 100644
 +    })
 +    cursor += 6
 +  } else {
++    if (hasStartFlag) {
++      if (cursor + 1 > buffer.length) throw new PartialReadError('Unexpected buffer end while reading entityDelta (start flag)')
++      startImmediately = buffer[cursor++] !== 0
++    }
 +    for (let i = 0; i < stepCount; i++) {
 +      const ticksResult = readVarInt(buffer, cursor)
 +      cursor += ticksResult.size
@@ -158,12 +323,18 @@ index 1b61618..be114c7 100644
 +    }
 +  }
 +
-+  return { value: { onGround, steps }, size: cursor - offset }
++  const value = { onGround, steps }
++  if (startImmediately !== undefined) value.startImmediately = startImmediately
++  return { value, size: cursor - offset }
 +}
 +
-+function writeEntityDelta (value, buffer, offset) {
++function isLinearDelta ({ steps }) {
++  return steps.length === 1 && steps[0].ticks === 0
++}
++
++function writeEntityDelta (value, buffer, offset, hasStartFlag = false) {
 +  const { onGround, steps } = value
-+  const useLinear = steps.length === 1 && steps[0].ticks === 0
++  const useLinear = isLinearDelta(value)
 +  const stepCount = useLinear ? 0 : steps.length
 +  const properties = (onGround ? 1 : 0) | (stepCount << 1)
 +
@@ -174,6 +345,7 @@ index 1b61618..be114c7 100644
 +    buffer.writeInt16BE(steps[0].dZ, offset + 4)
 +    offset += 6
 +  } else {
++    if (hasStartFlag) buffer[offset++] = value.startImmediately ? 1 : 0
 +    for (const step of steps) {
 +      offset = writeVarInt(step.ticks, buffer, offset)
 +      buffer.writeInt16BE(step.dX, offset)
@@ -187,7 +359,7 @@ index 1b61618..be114c7 100644
 +
 +function sizeOfEntityDelta (value) {
 +  const { onGround, steps } = value
-+  const useLinear = steps.length === 1 && steps[0].ticks === 0
++  const useLinear = isLinearDelta(value)
 +  const stepCount = useLinear ? 0 : steps.length
 +  const properties = (onGround ? 1 : 0) | (stepCount << 1)
 +
@@ -200,6 +372,20 @@ index 1b61618..be114c7 100644
 +    }
 +  }
 +  return size
++}
++
++// 26.4+: 0 = absent, otherwise the value plus one.
++function readNullableVarInt (buffer, offset) {
++  const { value, size } = readVarInt(buffer, offset)
++  return { value: value === 0 ? null : (value - 1) | 0, size }
++}
++
++function writeNullableVarInt (value, buffer, offset) {
++  return writeVarInt(value == null ? 0 : value + 1, buffer, offset)
++}
++
++function sizeOfNullableVarInt (value) {
++  return sizeOfVarInt(value == null ? 0 : value + 1)
 +}
 +
  function readVarLong (buffer, offset) {
@@ -222,6 +408,55 @@ index 2e861a5..cf5e33a 100644
  
  module.exports = {
    createClient,
+diff --git a/node_modules/minecraft-protocol/src/transforms/encryption.js b/node_modules/minecraft-protocol/src/transforms/encryption.js
+index 75383df..022bf61 100644
+--- a/node_modules/minecraft-protocol/src/transforms/encryption.js
++++ b/node_modules/minecraft-protocol/src/transforms/encryption.js
+@@ -2,24 +2,24 @@ const Transform = require('readable-stream').Transform
+ const crypto = require('crypto')
+ const aesjs = require('aes-js')
+ 
+-function createCipher (secret) {
++function createCipher (secret, iv = secret) {
+   if (crypto.getCiphers().includes('aes-128-cfb8')) {
+-    return crypto.createCipheriv('aes-128-cfb8', secret, secret)
++    return crypto.createCipheriv('aes-128-cfb8', secret, iv)
+   }
+-  return new Cipher(secret)
++  return new Cipher(secret, iv)
+ }
+ 
+-function createDecipher (secret) {
++function createDecipher (secret, iv = secret) {
+   if (crypto.getCiphers().includes('aes-128-cfb8')) {
+-    return crypto.createDecipheriv('aes-128-cfb8', secret, secret)
++    return crypto.createDecipheriv('aes-128-cfb8', secret, iv)
+   }
+-  return new Decipher(secret)
++  return new Decipher(secret, iv)
+ }
+ 
+ class Cipher extends Transform {
+-  constructor (secret) {
++  constructor (secret, iv = secret) {
+     super()
+-    this.aes = new aesjs.ModeOfOperation.cfb(secret, secret, 1) // eslint-disable-line new-cap
++    this.aes = new aesjs.ModeOfOperation.cfb(secret, iv, 1) // eslint-disable-line new-cap
+   }
+ 
+   _transform (chunk, enc, cb) {
+@@ -33,9 +33,9 @@ class Cipher extends Transform {
+ }
+ 
+ class Decipher extends Transform {
+-  constructor (secret) {
++  constructor (secret, iv = secret) {
+     super()
+-    this.aes = new aesjs.ModeOfOperation.cfb(secret, secret, 1) // eslint-disable-line new-cap
++    this.aes = new aesjs.ModeOfOperation.cfb(secret, iv, 1) // eslint-disable-line new-cap
+   }
+ 
+   _transform (chunk, enc, cb) {
 diff --git a/node_modules/minecraft-protocol/src/transforms/serializer.js b/node_modules/minecraft-protocol/src/transforms/serializer.js
 index 76f7ef2..bdb7309 100644
 --- a/node_modules/minecraft-protocol/src/transforms/serializer.js
@@ -284,8 +519,76 @@ index 76f7ef2..bdb7309 100644
      const proto = compiler.compileProtoDefSync()
      protocols[key] = proto
      return proto
+diff --git a/node_modules/minecraft-protocol/src/transforms/sessionKeys.js b/node_modules/minecraft-protocol/src/transforms/sessionKeys.js
+new file mode 100644
+index 0000000..b414d31
+--- /dev/null
++++ b/node_modules/minecraft-protocol/src/transforms/sessionKeys.js
+@@ -0,0 +1,62 @@
++const crypto = require('crypto')
++const { createCipher, createDecipher } = require('./encryption')
++
++// Minecraft 26.4 (protocol 778) replaced the RSA key exchange by X25519 + HKDF.
++// Ported from PrismarineJS/node-minecraft-protocol#1561, client side only.
++// Sei: the ciphers come from ./encryption, because Electron (BoringSSL) has no
++// aes-128-cfb8 and needs the aes-js fallback there.
++
++// SessionKeyExchange.SALT, appended to the server's 64-bit salt.
++const fixedSalt = Buffer.from('2c57d311d9daf28773382f892c0a48fc5e4ac355533c9a90', 'hex')
++
++function keyPair () {
++  const { privateKey, publicKey } = crypto.generateKeyPairSync('x25519')
++  return { privateKey, publicKey: publicKey.export({ type: 'spki', format: 'der' }) }
++}
++
++// Vanilla seeds java.util.Random with Arrays.hashCode(integritySignature), then
++// calls nextBytes for the server-to-client and client-to-server IVs in that order.
++function initialVectors (signature) {
++  let hash = 1
++  for (const value of signature) hash = (Math.imul(hash, 31) + (value << 24 >> 24)) | 0
++  const multiplier = 0x5deece66dn
++  let seed = (BigInt(hash) ^ multiplier) & 0xffffffffffffn
++  const ivs = Buffer.alloc(32)
++  for (let i = 0; i < ivs.length; i += 4) {
++    seed = (seed * multiplier + 11n) & 0xffffffffffffn
++    ivs.writeUInt32LE(Number(seed >> 16n), i)
++  }
++  return ivs
++}
++
++function sessionKeys (pair, serverKey, clientKey, serverName, clientName, salt, protocol, authenticate, isServer) {
++  const peer = crypto.createPublicKey({ type: 'spki', format: 'der', key: isServer ? clientKey : serverKey })
++  const shared = crypto.diffieHellman({ privateKey: pair.privateKey, publicKey: peer })
++  const nonce = Buffer.alloc(8)
++  nonce.writeBigInt64BE(BigInt(salt))
++  const version = Buffer.alloc(4)
++  version.writeInt32BE(protocol)
++  const hkdfSalt = Buffer.concat([nonce, fixedSalt])
++  const names = `a=${serverName};b=${clientName}`
++  const connection = `${names};protocol=${protocol}`
++  const derive = (info, size) => Buffer.from(crypto.hkdfSync('sha256', shared, hkdfSalt, info, size))
++
++  const signature = crypto.createHmac('sha256', derive('verify;' + names, 32))
++    .update(version).update('+').update(nonce).update('+').update(Buffer.from([authenticate ? 1 : 2]))
++    .update('+' + serverName + '+').update(serverKey).update('+' + clientName + '+').update(clientKey).digest()
++  const digest = crypto.createHmac('sha256', derive('authenticate;' + names, 32))
++    .update(serverKey).update('+').update(clientKey).digest().subarray(0, 25)
++  // 25 bytes form exactly forty base32hex digits, including leading zeroes.
++  const serverId = BigInt('0x' + digest.toString('hex')).toString(32).toUpperCase().padStart(40, '0')
++  const ivs = initialVectors(signature)
++  const toClient = [derive('a_to_b;' + connection, 16), ivs.subarray(0, 16)]
++  const toServer = [derive('b_to_a;' + connection, 16), ivs.subarray(16)]
++  return {
++    signature,
++    serverId,
++    cipher: createCipher(...(isServer ? toClient : toServer)),
++    decipher: createDecipher(...(isServer ? toServer : toClient))
++  }
++}
++
++module.exports = { keyPair, sessionKeys }
 diff --git a/node_modules/minecraft-protocol/src/version.js b/node_modules/minecraft-protocol/src/version.js
-index 3aff3da..ce2a4fd 100644
+index 3aff3da..ce2c869 100644
 --- a/node_modules/minecraft-protocol/src/version.js
 +++ b/node_modules/minecraft-protocol/src/version.js
 @@ -2,5 +2,5 @@
@@ -293,5 +596,5 @@ index 3aff3da..ce2a4fd 100644
  module.exports = {
    defaultVersion: '26.1',
 -  supportedVersions: ['1.7', '1.8.8', '1.9.4', '1.10.2', '1.11.2', '1.12.2', '1.13.2', '1.14.4', '1.15.2', '1.16.5', '1.17.1', '1.18.2', '1.19', '1.19.2', '1.19.3', '1.19.4', '1.20', '1.20.1', '1.20.2', '1.20.4', '1.20.6', '1.21.1', '1.21.3', '1.21.4', '1.21.5', '1.21.6', '1.21.8', '1.21.9', '1.21.11', '26.1']
-+  supportedVersions: ['1.7', '1.8.8', '1.9.4', '1.10.2', '1.11.2', '1.12.2', '1.13.2', '1.14.4', '1.15.2', '1.16.5', '1.17.1', '1.18.2', '1.19', '1.19.2', '1.19.3', '1.19.4', '1.20', '1.20.1', '1.20.2', '1.20.4', '1.20.6', '1.21.1', '1.21.3', '1.21.4', '1.21.5', '1.21.6', '1.21.8', '1.21.9', '1.21.11', '26.1', '26.2', '26.3']
++  supportedVersions: ['1.7', '1.8.8', '1.9.4', '1.10.2', '1.11.2', '1.12.2', '1.13.2', '1.14.4', '1.15.2', '1.16.5', '1.17.1', '1.18.2', '1.19', '1.19.2', '1.19.3', '1.19.4', '1.20', '1.20.1', '1.20.2', '1.20.4', '1.20.6', '1.21.1', '1.21.3', '1.21.4', '1.21.5', '1.21.6', '1.21.8', '1.21.9', '1.21.11', '26.1', '26.2', '26.3', '26.4', '26.4.1']
  }

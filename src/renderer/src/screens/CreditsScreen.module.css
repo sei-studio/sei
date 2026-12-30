@@ -15,7 +15,8 @@
  *
  * Dollar amounts on this screen are limited to the plan cards (the top up
  * packages live in TopUpModal). Plan cards carry positioning copy only —
- * never credit amounts (260725).
+ * never credit amounts (260725), plus about how many hours the paid plans
+ * last (261230).
  * Source: docs/design/UI-REDESIGN-PARTY.md §4.8 + the 260725 sketch.
  */
 
@@ -247,6 +248,22 @@
   font-size: 13px;
   color: var(--text-2);
   margin: 2px 0 0;
+}
+
+/* 261230: about how long the plan lasts, under the blurb on Quest and Party. */
+.planHours {
+  font-family: var(--sans);
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-2);
+  text-wrap: pretty;
+}
+
+/* Break after punctuation, not inside "20時間" / "小时". */
+.planHours:lang(ja),
+.planHours:lang(zh) {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .planCardActions {

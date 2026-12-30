@@ -8,19 +8,19 @@ const { useLangStore } = await import('../lib/i18n');
 
 const NEWEST = supportedVersions[supportedVersions.length - 1];
 const BOT_MSG =
-  "UNSUPPORTED_MC_VERSION: This world is running Minecraft 26.2, which Sei can't join yet. " +
+  "UNSUPPORTED_MC_VERSION: This world is running Minecraft 99.1, which Sei can't join yet. " +
   'Sei supports Minecraft Java 1.8.8 to 26.1. Open your world from a launcher installation on a supported version and press Launch again.';
 
 describe('UnsupportedVersionModal copy (260926)', () => {
   it('pulls the world version out of the bot error', () => {
-    expect(reportedVersion(BOT_MSG)).toBe('26.2');
+    expect(reportedVersion(BOT_MSG)).toBe('99.1');
     expect(reportedVersion('garbage')).toBeNull();
   });
 
   it('names the world version and the supported range, short', () => {
     useLangStore.getState().setLang('en');
     const body = humanBody(BOT_MSG, null);
-    expect(body).toContain('Minecraft 26.2');
+    expect(body).toContain('Minecraft 99.1');
     expect(body).toContain(`from 1.8 to ${NEWEST}.`);
     // 260929: the exact list lives behind "Which versions?", not in the body.
     expect(body).not.toContain('1.8.9');
@@ -37,7 +37,7 @@ describe('UnsupportedVersionModal copy (260926)', () => {
 
   it('falls back to the LAN-detected version, then to no version', () => {
     useLangStore.getState().setLang('en');
-    expect(humanBody('', '26.3')).toContain('Minecraft 26.3');
+    expect(humanBody('', '99.1')).toContain('Minecraft 99.1');
     const bare = humanBody('', null);
     expect(bare).toContain(NEWEST);
     expect(bare).not.toContain('{');
@@ -51,13 +51,13 @@ describe('UnsupportedVersionModal copy (260926)', () => {
     expect(MC_RECOMMENDED).not.toBe(NEWEST);
     // The body still names the newest joinable version in its list.
     useLangStore.getState().setLang('en');
-    expect(humanBody('', '26.4')).toContain(`to ${NEWEST}`);
+    expect(humanBody('', '99.1')).toContain(`to ${NEWEST}`);
   });
 
   it('is translated in zh with the numbers intact', () => {
     useLangStore.getState().setLang('zh');
     const body = humanBody(BOT_MSG, null);
-    expect(body).toContain('26.2');
+    expect(body).toContain('99.1');
     expect(body).toContain(NEWEST);
     expect(body).not.toContain('Sei works with');
     useLangStore.getState().setLang('en');

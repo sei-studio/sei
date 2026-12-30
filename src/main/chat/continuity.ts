@@ -307,6 +307,12 @@ async function foldIntoSummary(
   // nothing the fold writes can land in another account's directory.
   const bridgeFile = bridgePath(id);
   try {
+    // 261230 (T857): nothing in it the summary may read. Pass it.
+    if (!newMsgs.length) {
+      const passed = bridgeAfterFold(batch, bridge.summary);
+      if (clearEpoch(id) === epoch && getActiveScope() === scope) await writeBridge(id, passed, bridgeFile);
+      return passed;
+    }
     const llm = await buildLlmProvider();
     // 261113 (v0.7 D2): the fold also returns the durable facts of the batch
     // that memory does not have yet (memoryFacts.ts). It is shown the memory
@@ -386,7 +392,7 @@ async function foldIntoSummary(
     capture('fold_facts', {
       character_id: id,
       batch: counted,
-      session_rows: newMsgs.length - counted,
+      session_rows: newMsgs.filter((m) => m.role === 'session').length,
       // 261123: a fold of play rows alone (the play trigger, no chat rows).
       play_only: counted === 0,
       returned: facts.returned,

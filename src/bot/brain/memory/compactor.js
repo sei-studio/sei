@@ -21,6 +21,7 @@
 import { readFile } from 'node:fs/promises'
 import { atomicWrite } from '../storage/atomicWrite.js'
 import { withFileLock } from '../storage/fileLock.js'
+import { isRefusedStop } from '../llm/refusedAnswer.js'
 // Compaction instruction lives in the single editable prompt document.
 import { COMPACTION_SYSTEM } from '../promptLibrary.js'
 import { fillPersonaPlaceholders } from '../personaPlaceholders.js'
@@ -240,6 +241,11 @@ export function createMemoryCompactor({ anthropic, memoryLog, config, logger = c
       return null
     }
 
+    // 261230 (T857): nor does a refused one say anything about them.
+    if (isRefusedStop(resp?.stopReason ?? resp?.stop_reason)) {
+      logger.warn?.(`[sei/compact] reply refused on ${entries.length} entries, keeping them as they are`)
+      return null
+    }
     // 261024: a reply cut off at the output cap is a partial list. Taking it
     // would replace the whole chunk and drop every entry after the cut, so
     // the originals are kept instead.

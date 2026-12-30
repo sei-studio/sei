@@ -33,7 +33,7 @@ export async function launchStardew(deps: LaunchDeps = {}): Promise<StardewLaunc
   if (state.smapiRemoved) {
     return { launched: false, via: 'none', message: 'SMAPI_ANTIVIRUS_SUSPECTED: StardewModdingAPI.exe is gone from the game folder; allow it in your antivirus, then run the Stardew setup again.' };
   }
-  if (!state.smapiInstalled || !state.modInstalled) {
+  if (!state.smapiInstalled || state.smapiVersionOk === false || !state.modInstalled) {
     return { launched: false, via: 'none', message: 'GAME_INSTALL_FAILED: run the Stardew setup first so SMAPI and the Sei companion mod are installed.' };
   }
   // Already running with the mod: do not start a second copy.

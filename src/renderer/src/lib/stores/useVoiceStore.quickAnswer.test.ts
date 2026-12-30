@@ -13,17 +13,24 @@ import type { MicEchoInfo } from '../voice/echoGate';
 
 type DictationOpts = {
   onMicReady?: () => void;
-  onUtterance: (t: string, span?: { t0: number; t1: number }) => void;
+  onUtterance: (t: string, span?: { t0: number; t1: number; speechEnd?: number }) => void;
   echoCheck?: (info: MicEchoInfo) => boolean | Promise<boolean>;
   onBargeSuspect: () => void;
   onBargeAbort: (reason: string) => void;
   onBargeIn: () => void;
+  onSpeechPause?: (speechEnd: number, closed: boolean) => void;
 };
 type QueueCallbacks = {
   playhead: (speaking: boolean, characterId: string | null, text?: string) => void;
   audible: (characterId: string, text?: string) => void;
 };
-const h = vi.hoisted(() => ({ dictation: null as unknown, queue: null as unknown, capture: null as unknown }));
+const h = vi.hoisted(() => ({
+  dictation: null as unknown,
+  queue: null as unknown,
+  capture: null as unknown,
+  config: {} as object,
+  clips: [] as Array<{ text?: string; onHeard?: (w: { ms: number; behind?: string }) => void }>,
+}));
 
 function anything(): unknown {
   const fn = (): unknown => anything();
@@ -34,7 +41,10 @@ vi.mock('../voice/audioQueue', () => ({
     h.queue = { playhead, audible };
     return {
       enqueue: () => {},
-      enqueueStream: () => ({ push: () => {}, end: () => {}, fail: () => {} }),
+      enqueueStream: (_id: string, text?: string, _rate?: number, opts?: { onHeard?: (w: { ms: number }) => void }) => {
+        h.clips.push({ text, onHeard: opts?.onHeard });
+        return { push: () => {}, end: () => {}, fail: () => {} };
+      },
       speaking: () => false,
       clear: () => playhead(false, null),
       duck: () => {},
@@ -71,6 +81,8 @@ let track: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   vi.resetModules();
   h.capture = null;
+  h.clips = [];
+  h.config = { ai_backend_kind: 'cloud-proxy' };
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.useFakeTimers({
     now: 1_800_000_000_000,
@@ -81,7 +93,7 @@ beforeEach(() => {
     {
       platform: 'linux',
       chatSend: vi.fn(async () => ({ replies: [], messages: [] })),
-      getConfig: vi.fn(async () => ({ ai_backend_kind: 'cloud-proxy' })),
+      getConfig: vi.fn(async () => h.config),
       voiceElevenKeyStatus: vi.fn(async () => ({ present: false })),
       speechPackStatus: vi.fn(async () => ({ packs: {} })),
       track,
@@ -315,5 +327,81 @@ describe('mic_echo_line', () => {
     expect(await c.heard('let me think about it', end + 250, end + 1_250)).toBe(false);
     c.end();
     expect(c.events()).toEqual([]);
+  }, 60_000);
+});
+
+describe("the screen's sound beside the player's words (261228, T843)", () => {
+  function share() {
+    const capture = {
+      playerPaused: vi.fn(),
+      sendUserTick: vi.fn(async (..._args: unknown[]) => true),
+      echoFlush: vi.fn(async (_through?: number) => {}),
+      // Loud and too short to compare: the gate asks for a flush.
+      echoProbe: (t0: number, t1: number) => ({
+        envelope: Array.from({ length: Math.ceil((t1 - t0) / 32) }, (_, i) => ({ t: t0 + i * 32, db: -20 })),
+        transcript: '',
+      }),
+    };
+    h.capture = new Proxy(capture as Record<string | symbol, unknown>, { get: (t, k) => (k in t ? t[k] : () => undefined) });
+    return capture;
+  }
+
+  it('starts when they stop talking, and the gate and the tick are told where that was', async () => {
+    const c = await liveCall();
+    const { useBackseatStore } = await import('./useBackseatStore');
+    useBackseatStore.setState({ sharingFor: 'x' });
+    const cap = share();
+    const end = Date.now();
+    c.dictation.onSpeechPause!(end, false);
+    c.dictation.onSpeechPause!(end, true);
+    expect(cap.playerPaused.mock.calls).toEqual([[end, false], [end, true]]);
+    expect(await c.heard('look at that', end - 700, end)).toBe(false);
+    expect(cap.echoFlush).toHaveBeenCalledWith(end);
+    c.dictation.onUtterance('look at that', { t0: end - 1_106, t1: end + 640, speechEnd: end });
+    expect(cap.sendUserTick.mock.lastCall?.[1]).toMatchObject({ t1: end + 640, speechEnd: end });
+    c.end();
+  }, 60_000);
+
+  it("stays out of the way of this window's own Whisper, but not of the other engines", async () => {
+    for (const [config, on] of [
+      [{ ai_backend_kind: 'cloud-proxy' }, true],
+      [{ ai_backend_kind: 'cloud-proxy', stt_local_fallback: true }, false],
+      [{ ai_backend_kind: 'local', stt_engine: 'whisper' }, false],
+      [{ ai_backend_kind: 'local' }, false],
+    ] as const) {
+      h.config = config;
+      const c = await liveCall();
+      expect(c.dictation.onSpeechPause !== undefined, JSON.stringify(config)).toBe(on);
+      c.end();
+      await vi.advanceTimersByTimeAsync(2_000);
+    }
+  }, 60_000);
+});
+
+describe('how long her answer waited behind her own voice (261228, T843)', () => {
+  it('every voice route reports it on the turn it answers; her own remarks do not', async () => {
+    for (const [route, config, text] of [
+      ['stream', { ai_backend_kind: 'cloud-proxy' }, 'That one is the hollow star, on the left.'],
+      ['clip', { ai_backend_kind: 'cloud-proxy' }, 'The left one.'],
+      ['kokoro', { ai_backend_kind: 'local', tts_engine: 'local', local_tts_model: 'kokoro' }, 'The left one.'],
+    ] as const) {
+      h.config = config;
+      const c = await liveCall();
+      const queue = h.queue as QueueCallbacks;
+      const { notifyCompanionText } = await import('../voice/voiceBridge');
+      const at = Date.now();
+      c.dictation.onUtterance('which one is it', { t0: at - 1_500, t1: at });
+      h.clips = [];
+      notifyCompanionText('x', 'Nice shot.', { turn: 'A', ambientCapturedAt: Date.now() });
+      notifyCompanionText('x', text, { turn: 'B' });
+      const own = h.clips.find((k) => k.text === text)!;
+      expect(h.clips.find((k) => k.text === 'Nice shot.')?.onHeard, route).toBeUndefined();
+      own.onHeard!({ ms: 1_234, behind: 'comment' });
+      queue.audible('x', text);
+      const sent = track.mock.calls.filter((k) => k[0] === 'reply_latency').map((k) => k[1]);
+      expect(sent.at(-1), route).toMatchObject({ outcome: 'replied', own_voice_wait_ms: 1_234, own_voice_wait_on: 'comment' });
+      c.end();
+      await vi.advanceTimersByTimeAsync(2_000);
+    }
   }, 60_000);
 });

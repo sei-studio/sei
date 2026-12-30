@@ -275,7 +275,7 @@ describe('voice reply clock', () => {
       c.stage(4, 'frames_ms');
       advance(348);
       c.stage(4, 'tick_sent_ms');
-      c.screenFlush(4, 'timeout', 401);
+      c.screenFlush(4, 'timeout', 401, 1_100);
       c.screenFlush(4, 'settled', 5); // first report kept
       c.screenFlush(3, 'skipped', 0); // another turn's report is ignored
       advance(1112);
@@ -305,6 +305,7 @@ describe('voice reply clock', () => {
           frames_ms: 60,
           tick_sent_ms: 408,
           screen_stt_flush_ms: 401,
+          screen_stt_lead_ms: 1100,
           tick_received_ms: 411,
           llm_request_ms: 426,
           llm_first_token_ms: 1146,
@@ -422,5 +423,75 @@ describe('voice reply clock', () => {
       c.audible();
       expect(samples[1]).toEqual({ surface: 'voice', path: 'app', turn: 2, ms: 0, outcome: 'replied' });
     });
+  });
+});
+
+describe('own_voice_wait (261228, T843)', () => {
+  /** A companion line, as useVoiceStore queues one. */
+  const line = (c: ReturnType<typeof make>) => c.clip(c.lineQueued() !== null);
+
+  it('the wait of the first line, and what it waited behind', () => {
+    const c = make();
+    c.utterance(1, 'backseat');
+    advance(3_000);
+    const first = line(c);
+    const second = line(c);
+    advance(5_000);
+    first({ ms: 4_200.4, behind: 'answer' });
+    c.audible();
+    second({ ms: 9_000, behind: 'answer' });
+    c.audible();
+    c.utterance(2, 'backseat');
+    advance(2_000);
+    line(c)({ ms: 0 });
+    c.audible();
+    expect(samples).toEqual([
+      expect.objectContaining({ turn: 1, ms: 8_000, outcome: 'replied', own_voice_wait_ms: 4_200, own_voice_wait_on: 'answer' }),
+      expect.objectContaining({ turn: 2, ms: 2_000, outcome: 'replied', own_voice_wait_ms: 0 }),
+    ]);
+    expect(samples[1]).not.toHaveProperty('own_voice_wait_on');
+  });
+
+  it("the next sentence of an older answer ends ms as before; the answer's own wait is still sent", () => {
+    const c = make();
+    c.utterance(1, 'backseat');
+    const a1 = line(c);
+    const a2 = line(c);
+    a1({ ms: 0 });
+    c.audible();
+    c.utterance(2, 'backseat');
+    advance(300);
+    a2({ ms: 0 });
+    c.audible();
+    expect(samples).toHaveLength(1);
+    advance(2_700);
+    const b = line(c);
+    advance(1_000);
+    b({ ms: 800, behind: 'answer' });
+    c.audible();
+    expect(samples).toHaveLength(2);
+    expect(samples[1]).toEqual({
+      surface: 'voice', path: 'backseat', turn: 2, ms: 300, outcome: 'replied', own_voice_wait_ms: 800, own_voice_wait_on: 'answer',
+    });
+    expect(timers).toEqual([]);
+  });
+
+  it('...and is sent as it was when that answer never comes', () => {
+    for (const finish of ['next', 'end', 'give_up'] as const) {
+      samples = [];
+      timers = [];
+      const c = make();
+      c.utterance(1, 'backseat');
+      const a2 = line(c);
+      c.audible();
+      c.utterance(2, 'backseat');
+      advance(300);
+      a2({ ms: 0 });
+      c.audible();
+      if (finish === 'next') c.utterance(3, 'backseat');
+      else if (finish === 'end') c.end();
+      else advance(VOICE_REPLY_GIVE_UP_MS);
+      expect(samples[1], finish).toEqual({ surface: 'voice', path: 'backseat', turn: 2, ms: 300, outcome: 'replied' });
+    }
   });
 });
