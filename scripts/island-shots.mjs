@@ -873,7 +873,7 @@ async function small() {
   await page.waitForTimeout(300);
   const menu = await box('[role="menu"]');
   check('smallest window: the menu is off the faces', apart(faces, menu), JSON.stringify([faces, menu]));
-  for (const h of [560, 601, 701]) {
+  for (const h of [560, 601, 701, 760]) {
     await window('setContentSize', 1000, h);
     await page.waitForTimeout(700);
     check(`window ${h} high: the whole menu shows`, await page.evaluate(() => { const m = document.querySelector('[role="menu"]'); return m.scrollHeight <= m.clientHeight; }));
