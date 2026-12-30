@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { landAt, PARTS, PLANTS, SLOTS, standsOnGround, TUNING, tonesOf } from '../../../../../shared/grow';
 import { R } from '../math';
-import { DOORS, itemOf, SPOTS } from '../layout';
+import { AXIS, camera, project } from '../camera';
+import { DOORS, itemOf, PIVOT, SPOTS } from '../layout';
 import { WalkMap } from '../walkmap';
 import { readModel } from '../dev/soft';
 import type { Cloud } from '../cloud';
@@ -83,6 +84,17 @@ describe('the colours', () => {
       expect(before < -1 || beside > 0.9, `${x} ${y}`).toBe(true);
     }
   });
+});
+
+it('no place of any land is under the buttons in the two lower corners, in a window of 1440x900 or 1280x800', () => {
+  const ids = [...Object.keys(LANDS), ...Array.from({ length: DRAWN_ISLETS }, (_, i) => `islet ${i + 1}`)];
+  for (const [w, h] of [[1440, 900], [1280, 800]]) for (const deg of [0, 315]) for (const id of ids) {
+    const p = placeOf(id)!;
+    for (const [x, y] of p.spots) {
+      const q = project([x, y, p.z], camera(deg), [...PIVOT, 0, 0]), left = q[0] + w / 2, low = h - (q[1] - AXIS + (h + 34) / 2);
+      expect(low > 132 || (left > 228 && left < w - 326), `${id} ${x} ${y} at ${w}, ${deg}`).toBe(true);
+    }
+  }
 });
 
 describe('the plan', () => {
