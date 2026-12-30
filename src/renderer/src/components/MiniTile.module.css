@@ -79,3 +79,11 @@
 .speaking {
   box-shadow: 0 0 0 2px var(--accent);
 }
+
+/* ── On the island (island/look.css): it lies on pages that are navy too. ── */
+:root[data-home-view='island'] .tile {
+  background: #2b4275;
+}
+:root[data-home-view='island'] .backBtn {
+  background: var(--window);
+}

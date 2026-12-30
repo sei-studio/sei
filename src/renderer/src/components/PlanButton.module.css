@@ -224,3 +224,7 @@
   color: var(--muted);
   opacity: 0.8;
 }
+/* The letters are larger here: a long label takes a second line. */
+:root[data-home-view='island'] .button {
+  white-space: normal;
+}
