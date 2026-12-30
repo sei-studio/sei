@@ -278,6 +278,7 @@ export interface IpcHandlerDeps {
     connect?: CallConnectTiming,
     speakers?: unknown,
     mic?: unknown,
+    lines?: unknown,
   ) => void;
   /**
    * Voice calls (260705): the call pipeline went live — make the companion
@@ -2636,6 +2637,9 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         // Hang-up only (261228): what the mic gave, read the same way
         // (callMicProps).
         mic: z.unknown().optional(),
+        // Hang-up only (261231): lines not played, read the same way
+        // (callLinesProps).
+        lines: z.unknown().optional(),
       })
       .parse(argsRaw);
     // 261226 (T804): first of all, before anything below can stall.
@@ -2671,6 +2675,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         sanitizeCallConnect(args.connect),
         args.speakers,
         args.mic,
+        args.lines,
       );
     }
     if (!fx.stamp) return;

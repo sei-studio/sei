@@ -48,6 +48,7 @@ import type { BackseatEndReasonArg, BackseatStartTrigger, CallEndReason, Capture
 import type { CallInterruptCounts } from './callInterrupts';
 import type { CallConnectTiming } from './callConnect';
 import type { CallSpeakers } from './callSpeakers';
+import type { CallLines } from './callLines';
 import type { CallMicReport } from './callMic';
 import type { RendererCallStage } from './callStages';
 import type { PersonaAppealResult, PersonaBlockedEvent, PersonaCheckResult, PersonaLabelState } from './personaModeration';
@@ -3277,6 +3278,9 @@ export interface RendererApi {
     /** Hang-up only (261228): what the mic gave the call, for
      *  voice_call_ended (shared/callMic.ts). */
     mic?: CallMicReport;
+    /** Hang-up only (261231): lines that could not be played, for
+     *  voice_call_ended (shared/callLines.ts). */
+    lines?: CallLines;
   }): Promise<void>;
   /** A step of the call start, kept on disk for crash reports (261226). */
   voiceCallStage(stage: RendererCallStage): void;

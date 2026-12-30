@@ -98,6 +98,7 @@ import { createSpeakerDelay } from '../voice/speakerDelay';
 import { createPlaybackReference } from '../voice/playbackReference';
 import { sharedContext } from '../voice/voiceAudio';
 import type { CallSpeakers } from '@shared/callSpeakers';
+import { createLineTally, type LineTrouble } from '@shared/callLines';
 import { MIC_ECHO_LINE_EVENT, type MicEchoLine } from '@shared/micEchoLine';
 import { createInterruptStats } from '../voice/interruptStats';
 import {
@@ -601,6 +602,8 @@ function interruptsFor(characterId: string): { interrupts: CallInterruptCounts }
 function micOpen(): boolean {
   return dictation !== null && !dictation.micTrack().ended;
 }
+/** 261231 (T879): lines the queue gave up on, per companion. */
+const lineTally = createLineTally();
 /** 261127 (T563): Call press -> live -> opener audible, for voice_call_ended
  * (connectClock.ts). Measures only; nothing waits on it. */
 const connectClock = createCallConnectClock({ now: () => performance.now() });
@@ -1404,6 +1407,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     const firstAudio = ambient ? null : replyClock.lineQueued(ctx.replyTiming);
     // 261228 (T843): which turn this clip answers, and how long it waited.
     const onHeard = ambient ? undefined : replyClock.clip(firstAudio !== null);
+    // 261231 (T879): lines the queue could not play, for voice_call_ended.
+    const onTrouble = (what: LineTrouble): void => lineTally.note(characterId, what);
     connectClock.mark('opener_tts_ms'); // unless a prefetch already asked
     connectClock.mark('opener_queued_ms'); // only the call's first line counts
     // Caption is set when this clip reaches the playhead (see the audio queue's
@@ -1551,6 +1556,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         ...(cutIn ? { cutIn: true } : {}),
         ...(unprompted ? { unprompted: true } : {}),
         ...(onHeard ? { onHeard } : {}),
+        onTrouble,
         onDone: lineDone,
         stale: atPlayhead,
         onError: (error) => failLine(String((error as Error)?.message ?? '')),
@@ -1563,6 +1569,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         ...(cutIn ? { cutIn: true } : {}),
         ...(unprompted ? { unprompted: true } : {}),
         ...(onHeard ? { onHeard } : {}),
+        onTrouble,
         onDone: lineDone,
         ...(atPlayhead ? { stale: atPlayhead } : {}),
         // A Fish line that falls back to the Fast voices arrives as one WAV,
@@ -1617,6 +1624,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       ...(cutIn ? { cutIn: true } : {}),
       ...(unprompted ? { unprompted: true } : {}),
       ...(onHeard ? { onHeard } : {}),
+      onTrouble,
       onDone: lineDone,
       ...(atPlayhead ? { stale: atPlayhead } : {}),
     });
@@ -2539,6 +2547,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       connectClock.start(characterId);
       liveSince.clear();
       interruptStats.reset();
+      lineTally.reset();
       pausedAt = 0;
       startSpeakerDelay();
       cutTracker.clear();
@@ -3244,7 +3253,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           characterId,
           active: false,
           ...(since !== undefined
-            ? { connectedMs: Date.now() - since, ...interruptsFor(characterId), ...connectFor(characterId), ...speakersReport(), ...callMicFor(characterId, micOpen()) }
+            ? { connectedMs: Date.now() - since, ...interruptsFor(characterId), ...connectFor(characterId), ...speakersReport(), ...callMicFor(characterId, micOpen()), lines: lineTally.take(characterId) }
             : {}),
           reason,
         })
@@ -3301,7 +3310,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           .voiceCallSetActive({
             characterId: id,
             active: false,
-            ...(since !== undefined ? { connectedMs: now - since, ...interruptsFor(id), ...connectFor(id), ...speakersReport(), ...callMicFor(id, micWasOpen) } : {}),
+            ...(since !== undefined ? { connectedMs: now - since, ...interruptsFor(id), ...connectFor(id), ...speakersReport(), ...callMicFor(id, micWasOpen), lines: lineTally.take(id) } : {}),
             reason,
           })
           .catch(() => {});

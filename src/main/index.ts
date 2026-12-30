@@ -71,6 +71,7 @@ import { callInterruptProps } from '../shared/callInterrupts';
 import { callConnectProps } from '../shared/callConnect';
 import { callSpeakersProps } from '../shared/callSpeakers';
 import { callMicProps } from '../shared/callMic';
+import { callLinesProps } from '../shared/callLines';
 import { takeCallVoiceProps } from './voice/callVoiceRoute';
 import { endCallsForAccountSwitch } from './voice/accountSwitchCalls';
 import { gameEndRoute, mainClosedCallRoute } from './nextStepReach';
@@ -1959,7 +1960,7 @@ async function bootstrap(): Promise<void> {
     },
     // Voice calls (260705): a live call ended — post the "You and X called for
     // Y" system row (renderer supplies how long audio actually flowed).
-    notifyCallEnded: (id, connectedMs, reason, interrupts, connect, speakers, mic) => {
+    notifyCallEnded: (id, connectedMs, reason, interrupts, connect, speakers, mic, lines) => {
       void trackScopedWrite(emitCallSession(id, connectedMs)).catch(() => {});
       // Analytics (260728): calls are playtime too. `connectedMs` is the time
       // audio actually flowed (the renderer only reports it for calls that
@@ -1985,6 +1986,8 @@ async function bootstrap(): Promise<void> {
         ...callSpeakersProps(speakers),
         // 261228 (T853): what the player's mic gave the call.
         ...callMicProps(mic),
+        // 261231 (T879): lines made but not played.
+        ...callLinesProps(lines),
         // 261221 (T753): which voice spoke it (device / elevenlabs / fish /
         // sei_cloud / none) and how many lines were voiced or failed.
         ...takeCallVoiceProps(id),
