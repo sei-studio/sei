@@ -47,6 +47,8 @@ describe('isLoginLaunch', () => {
   });
 });
 
+const EMPTY = { reason: 'closed_by_player' } as const;
+
 function make(login: boolean) {
   let t = 1000;
   const quit = vi.fn();
@@ -66,7 +68,7 @@ describe('LoginLaunch', () => {
     const fn = vi.fn();
     l.afterReveal(fn);
     expect(fn).toHaveBeenCalledTimes(1);
-    l.startupSettled(false);
+    l.startupSettled(EMPTY);
     l.roomEnded();
     expect(l.isHidden()).toBe(false);
     expect(quit).not.toHaveBeenCalled();
@@ -83,7 +85,7 @@ describe('LoginLaunch', () => {
     l.afterReveal(nextSteps);
     l.afterReveal(migration);
     l.afterReveal(after);
-    l.startupSettled(true);
+    l.startupSettled(null);
     expect(nextSteps).not.toHaveBeenCalled();
     advance(42_000);
     l.revealed('room');
@@ -104,33 +106,33 @@ describe('LoginLaunch', () => {
     const { l, quit, events } = make(true);
     const fn = vi.fn();
     l.afterReveal(fn);
-    l.startupSettled(false);
+    l.startupSettled(EMPTY);
     expect(quit).toHaveBeenCalledWith('nothing_to_show');
-    expect(events).toEqual([[LOGIN_LAUNCH_EVENT, { outcome: 'nothing_to_show', opened: false }]]);
+    expect(events).toEqual([[LOGIN_LAUNCH_EVENT, { outcome: 'nothing_to_show', opened: false, reason: 'closed_by_player' }]]);
     l.revealed('dock');
     l.afterReveal(fn);
     expect(fn).not.toHaveBeenCalled();
-    l.startupSettled(false);
+    l.startupSettled(EMPTY);
     expect(quit).toHaveBeenCalledTimes(1);
   });
 
   it('opened before the restore finished: no quit even with no room', () => {
     const { l, quit, events } = make(true);
     l.revealed('second_launch');
-    l.startupSettled(false);
+    l.startupSettled(EMPTY);
     expect(quit).not.toHaveBeenCalled();
-    expect(events[1]).toEqual([LOGIN_LAUNCH_EVENT, { outcome: 'nothing_to_show', opened: true }]);
+    expect(events[1]).toEqual([LOGIN_LAUNCH_EVENT, { outcome: 'nothing_to_show', opened: true, reason: 'closed_by_player' }]);
   });
 
   it('her room ending while still hidden quits; after a show it does not', () => {
     const a = make(true);
     a.l.roomEnded(); // before the startup restore settled: a restart in progress, not an end
     expect(a.quit).not.toHaveBeenCalled();
-    a.l.startupSettled(true);
+    a.l.startupSettled(null);
     a.l.roomEnded();
     expect(a.quit).toHaveBeenCalledWith('room_ended');
     const b = make(true);
-    b.l.startupSettled(true);
+    b.l.startupSettled(null);
     b.l.revealed('room');
     b.l.roomEnded();
     expect(b.quit).not.toHaveBeenCalled();

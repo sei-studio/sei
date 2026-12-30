@@ -40,6 +40,8 @@ let switchPending = 0;
 let scopeGeneration = 0;
 const turnScope = new AsyncLocalStorage<number>();
 const switchListeners = new Set<() => void>();
+/** whenScopeSettled callers, woken when the last pending switch ends. */
+const settleWaiters = new Set<() => void>();
 
 /** Upper bound on ending the outgoing account's sessions. */
 export const ACCOUNT_TEARDOWN_CEILING_MS = 10_000;
@@ -146,7 +148,32 @@ export function beginScopeSwitch(): () => void {
     if (released) return;
     released = true;
     switchPending--;
+    if (switchPending > 0) return;
+    const waiting = [...settleWaiters];
+    settleWaiters.clear();
+    for (const fn of waiting) fn();
   };
+}
+
+/**
+ * Resolves true once no scope switch is queued or running (at once when none
+ * is), false after `timeoutMs` (261230, T868: a login launch is judged on the
+ * profile it ends up in). Never call it from work the switch's teardown waits
+ * for.
+ */
+export function whenScopeSettled(timeoutMs: number): Promise<boolean> {
+  if (switchPending === 0) return Promise.resolve(true);
+  return new Promise<boolean>((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    const timer = setTimeout(() => {
+      settleWaiters.delete(done);
+      resolve(false);
+    }, timeoutMs);
+    settleWaiters.add(done);
+  });
 }
 
 /**
@@ -215,6 +242,7 @@ export function scopedTurnCurrent(): boolean {
 export function _resetScopeBarrierForTests(): void {
   pending.clear();
   switchListeners.clear();
+  settleWaiters.clear();
   teardownDepth = 0;
   switchPending = 0;
   scopeGeneration = 0;

@@ -79,6 +79,16 @@ export async function reconcileLocalOwnershipOnSignIn(
   // lands while the sweep awaits the cloud must survive it.
   const evictedWorldIds = new Set<string>();
 
+  // 261230 (T868): the same goodbye as every other removal (characterStore
+  // deleteCharacter, chars:remove-from-library): if she is the companion on the
+  // desktop, she moves out now. Without it her room stayed up with her file
+  // gone, and the next start found nobody and showed nothing. Skipped once the
+  // account moved: the move-in it clears is the active profile's.
+  const leaveDesktopRoom = async (id: string): Promise<void> => {
+    if (scopeMoved()) return;
+    await import('../seilink/host/seilinkHost').then((m) => m.onSeilinkCharacterRemoved(id)).catch(() => {});
+  };
+
   for (const c of chars) {
     if (scopeMoved()) break;
     if (c.is_default) continue;
@@ -103,6 +113,7 @@ export async function reconcileLocalOwnershipOnSignIn(
           await dropOpsForUuid(c.id).catch(() => {});
           addedWorldIds.delete(c.id);
           evictedWorldIds.add(c.id);
+          await leaveDesktopRoom(c.id);
           console.log(
             `[sei] reconcile: world char ${c.id} no longer shared — dropped persona content, kept memory`,
           );
@@ -130,6 +141,7 @@ export async function reconcileLocalOwnershipOnSignIn(
         // Cloud says someone else owns this — delete the local leak.
         await deleteLocalChar(c.id);
         await dropOpsForUuid(c.id).catch(() => {});
+        await leaveDesktopRoom(c.id);
         console.log(
           `[sei] reconcile: removed leaked local copy of ${c.id} (owned by another user in cloud)`,
         );
@@ -145,6 +157,7 @@ export async function reconcileLocalOwnershipOnSignIn(
       // Stamped foreign owner + no cloud row → orphaned leak. Drop locally.
       await deleteLocalChar(c.id);
       await dropOpsForUuid(c.id).catch(() => {});
+      await leaveDesktopRoom(c.id);
       console.log(
         `[sei] reconcile: removed orphaned foreign-owned local copy of ${c.id}`,
       );

@@ -590,7 +590,10 @@ sheet (`confirmed` = moved in anyway).
   account switch (`restoreSeilinkHost`). A restore first checks she still exists: a companion whose
   file is gone has her move-in cleared and nothing starts. A user stop and deleting or removing her
   (`onSeilinkCharacterRemoved`, reason `character_removed`) clear it; quit,
-  failure and an account switch keep it.
+  failure and an account switch keep it. Anything that deletes a character file
+  must call `onSeilinkCharacterRemoved` (261230, T868: the sign-in ownership
+  sweep, `cloud/reconcileLocalOwnership.ts`, did not). `seilink_move_out_reason`
+  keeps why it was last cleared, for the login launch's event.
 - Move-in (M4): the companion page's gear menu has "Move onto desktop" /
   "Move off desktop" and "Edit room" while WorldLink is available, and the chat
   top bar has the WorldLink button (261105, see "Entry points and the first
@@ -680,9 +683,12 @@ places. IPC `seilink:login-item-get|set` answers `OpenAtLoginState
   hidden. The room restores as usual; a click on her, the Dock or a second
   launch shows the window. The player-end "next time" LLM check and the
   Velopack migration wait for that first show (`afterLoginReveal`). Once
-  bootstrap is done and the seilink queue is idle, no room up (signed out,
-  nobody moved in, unsupported, start failed) = quiet quit; her room ending
-  while still hidden quits too.
+  bootstrap is done, no account switch is pending and the seilink queue is
+  idle, no room up (signed out, nobody moved in, unsupported, start failed) =
+  quiet quit, with the reason in `seilink_login_launch`; her room ending while
+  still hidden quits too (judged after an account switch, not in the middle of
+  one). A restore that threw is run once more first. All of it is bounded
+  (`SETTLE_TIMEOUT_MS`), so a hung start never leaves a hidden Sei running.
 - Windows residency: closing the last window keeps Sei running while her room
   is up and the setting is on (or it is a login launch); it quits when the
   room ends with no window. macOS is unchanged (always resident).

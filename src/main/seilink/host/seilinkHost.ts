@@ -80,6 +80,8 @@ import {
   type WatchdogEmit,
 } from './hostTelemetry';
 import { beginSessionStart } from '../../profile/scopeBarrier';
+import type { MoveOutReason } from '../../../shared/openAtLogin';
+import type { UserConfig } from '../../../shared/characterSchema';
 
 export interface SeilinkHostDeps {
   /** Status to the main window. */
@@ -103,6 +105,16 @@ export interface SeilinkHostDeps {
   /** M4: the profile changed (SeilinkAvailability to the main window). */
   pushAvailability?(): void;
 }
+
+/**
+ * How the last restoreSeilinkHost() ended.
+ * - no_move_in: nobody lives on this profile's desktop.
+ * - character_missing: she did, but her file is gone (the move-in was cleared).
+ * - unavailable: WorldLink cannot run on this install.
+ * - error: it threw; the move-in is kept.
+ * - started: her session opened (it can still fail later: the status says so).
+ */
+export type SeilinkRestoreOutcome = 'not_run' | 'no_move_in' | 'character_missing' | 'unavailable' | 'error' | 'started';
 
 export type SeilinkChatOpen = 'focused' | 'reopened' | 'deferred';
 
@@ -197,6 +209,8 @@ let fpsCap = SEILINK_HOST_FPS;
 let powerHooked = false;
 /** Sessions opened by this main process: each gets its own pipe path. */
 let sessionSeq = 0;
+/** What the last restore came to (261230, T868: a login launch says why nothing is shown). */
+let restoreOutcome: SeilinkRestoreOutcome = 'not_run';
 /** seilink_unavailable reasons already sent this app run. */
 const unavailableSent = new Set<string>();
 /** The tail of the start / stop / restore queue (see serial). */
@@ -363,7 +377,7 @@ async function startNow(
   if (session) await endSession('replaced');
   if (!guard.stillValid()) throw new Error('ACCOUNT_SWITCHING');
   if (!opts?.restored) {
-    await updateConfig((c) => ({ ...c, seilink_moved_in: { character_id: characterId, moved_in_at: Date.now() } }));
+    await updateConfig((c) => ({ ...c, seilink_moved_in: { character_id: characterId, moved_in_at: Date.now() }, seilink_move_out_reason: undefined }));
     const room = await getRoomPayload(characterId).catch(() => null);
     capture('seilink_moved_in', {
       character_id: characterId,
@@ -385,6 +399,11 @@ async function startNow(
   return status;
 }
 
+/** The config with nobody on the desktop, and why (T868). */
+function movedOut(c: UserConfig, why: MoveOutReason | undefined): UserConfig {
+  return { ...c, seilink_moved_in: null, seilink_move_out_reason: why };
+}
+
 /** She moves out (the user's stop). Clears the saved move-in. */
 export function stopSeilinkHost(reason: SeilinkEndReason = 'user_stop', via: 'app' | 'dock' = 'app'): Promise<SeilinkHostStatus> {
   return serial(() => stopNow(reason, via));
@@ -397,7 +416,7 @@ async function stopNow(reason: SeilinkEndReason, via: 'app' | 'dock'): Promise<S
   }
   if (session) await endSession(reason);
   if (reason === 'user_stop' || reason === 'disabled' || reason === 'character_removed' || reason === 'link_failed') {
-    await updateConfig((c) => (c.seilink_moved_in ? { ...c, seilink_moved_in: null } : c)).catch((err) =>
+    await updateConfig((c) => (c.seilink_moved_in ? movedOut(c, reason === 'disabled' ? undefined : reason) : c)).catch((err) =>
       log(`clear moved-in failed: ${(err as Error).message}`),
     );
   }
@@ -417,7 +436,6 @@ export function stopSeilinkHostForQuit(): void {
   if (session) void endSession('app_quit');
 }
 
-/** App start and after an account switch: bring back whoever moved in on this profile. */
 /** 261107: resolves once every start / stop / restore queued so far has run (a login launch judges the room after it). */
 export function seilinkHostIdle(): Promise<void> {
   return serial(async () => undefined);
@@ -428,23 +446,31 @@ export function seilinkRoomUp(s: SeilinkHostStatus = status): boolean {
   return s.state === 'starting' || s.state === 'running' || s.state === 'restarting';
 }
 
+/** App start and after an account switch: bring back whoever moved in on this profile. */
 export function restoreSeilinkHost(): Promise<void> {
-  return serial(restoreNow);
+  return serial(async () => {
+    restoreOutcome = await restoreNow();
+  });
 }
 
-async function restoreNow(): Promise<void> {
+/** 261230 (T868): how the last restore ended. */
+export function seilinkRestoreOutcome(): SeilinkRestoreOutcome {
+  return restoreOutcome;
+}
+
+async function restoreNow(): Promise<SeilinkRestoreOutcome> {
   try {
     const cfg = await loadConfig();
     // 261105: no on/off setting any more (the Labs toggle is gone); only support decides.
     pushAvailability();
     if (!seilinkEnabled()) {
       if (session) await endSession('disabled');
-      return;
+      return 'unavailable';
     }
     const id = cfg.seilink_moved_in?.character_id;
     if (!id) {
       if (session) await endSession('replaced');
-      return;
+      return 'no_move_in';
     }
     // She may have been deleted since (another device, a hand-cleaned profile, a removal while
     // the app was closed). Gone = forget the move-in and start nothing. An unreadable file is
@@ -456,12 +482,14 @@ async function restoreNow(): Promise<void> {
     if (!exists) {
       log(`restore: ${id} no longer exists, clearing the move-in`);
       if (session) await endSession('character_removed');
-      await updateConfig((c) => (c.seilink_moved_in?.character_id === id ? { ...c, seilink_moved_in: null } : c));
-      return;
+      await updateConfig((c) => (c.seilink_moved_in?.character_id === id ? movedOut(c, 'character_missing') : c));
+      return 'character_missing';
     }
-    await startNow(id, { restored: true });
+    const s = await startNow(id, { restored: true });
+    return s.state === 'unsupported' ? 'unavailable' : 'started';
   } catch (err) {
     log(`restore failed: ${(err as Error).message}`);
+    return 'error';
   }
 }
 
@@ -485,7 +513,7 @@ export function onSeilinkCharacterRemoved(characterId: string): Promise<void> {
         await stopNow('character_removed', 'app');
         return;
       }
-      await updateConfig((c) => (c.seilink_moved_in?.character_id === characterId ? { ...c, seilink_moved_in: null } : c));
+      await updateConfig((c) => (c.seilink_moved_in?.character_id === characterId ? movedOut(c, 'character_removed') : c));
     } catch (err) {
       log(`character removed cleanup failed: ${(err as Error).message}`);
     }

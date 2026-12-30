@@ -829,6 +829,8 @@ export async function resetConfigKeepingIdentity(opts?: { scope?: string }): Pro
       const v = (read.parsed.config as Record<string, unknown>)[key];
       if (v !== undefined) kept[key] = v;
     }
+    // T868: a reset also moves her off the desktop; say so to the next login launch.
+    if (read.parsed.config.seilink_moved_in) kept.seilink_move_out_reason = 'settings_reset';
     const next = UserConfigSchema.parse(kept);
     // T283: COPY the old file aside, then replace it, so config.json is never
     // missing in between (a move followed by a failed write left no file, and
@@ -955,6 +957,7 @@ export const MAIN_OWNED_KEYS: readonly (keyof UserConfig)[] = [
   'draw_intro_done', // draw/drawService.ts
   'fish_voice_overrides', // voice:fish-override-set IPC (voice/fishTts.ts)
   'seilink_moved_in', // seilink/host/seilinkHost.ts
+  'seilink_move_out_reason', // seilink/host/seilinkHost.ts
   'seilink_deafened', // seilink/desktopLines.ts (the dock's deafen button)
   'spend_alert_fired_month', // usage/llmUsageLedger.ts
   'spend_alert_fired_usd', // usage/llmUsageLedger.ts

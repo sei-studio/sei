@@ -35,6 +35,10 @@ vi.mock('./cloudCharacterClient', () => ({
 }));
 vi.mock('./syncQueue', () => ({ dropOpsForUuid: async () => {} }));
 vi.mock('./librarySync', () => ({ syncLibraryRoster: async () => {} }));
+const removedFromDesktop = vi.hoisted(() => [] as string[]);
+vi.mock('../seilink/host/seilinkHost', () => ({
+  onSeilinkCharacterRemoved: async (id: string) => void removedFromDesktop.push(id),
+}));
 
 import { _setUserDataOverride, setActiveScope, paths } from '../paths';
 import { loadConfig, updateConfig } from '../configStore';
@@ -67,6 +71,7 @@ beforeEach(async () => {
   setActiveScope(USER_A);
   state.chars = [];
   state.cloud.clear();
+  removedFromDesktop.length = 0;
 });
 afterEach(async () => {
   _setUserDataOverride(null);
@@ -75,6 +80,24 @@ afterEach(async () => {
 });
 
 describe('reconcileLocalOwnershipOnSignIn', () => {
+  // T868: the sweep deleted her file and nothing told WorldLink. Her room stayed up until Sei
+  // closed, and the next start found no companion and showed nothing, with no end ever recorded.
+  it('T868: a companion the sweep deletes leaves the desktop room too, one it keeps does not', async () => {
+    await updateConfig((cfg) => ({ ...cfg, added_world_ids: [X, Y] }));
+    for (const id of [X, Y, Z]) await writeCharFile(id);
+    state.chars = [
+      { id: X, is_default: false, owner: FOREIGN },
+      { id: Y, is_default: false, owner: FOREIGN },
+      { id: Z, is_default: false, owner: FOREIGN },
+    ];
+    state.cloud.set(X, async () => ({ owner: FOREIGN, shared: false })); // unshared by its author
+    state.cloud.set(Y, async () => ({ owner: FOREIGN, shared: true }));
+    // Z: another account's leftover, not in the library and gone from the cloud.
+    await reconcileLocalOwnershipOnSignIn(USER_A);
+    expect(await exists(paths.characterPath(Y))).toBe(true);
+    expect(removedFromDesktop).toEqual([X, Z]);
+  });
+
   it('removes only the evicted ids: an add made while the sweep waits survives', async () => {
     await updateConfig((cfg) => ({ ...cfg, added_world_ids: [X, Y] }));
     await writeCharFile(X);

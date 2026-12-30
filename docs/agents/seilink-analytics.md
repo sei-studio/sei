@@ -238,11 +238,34 @@ Main-side, `src/shared/openAtLogin.ts` lists the closed sets.
 |---|---|---|---|
 | `seilink_login_item_changed` | the setting changed: by the user (`setup`/`settings`) or found off in the OS at launch (`os`). `setup` is the step after the guided room setup (261107, preselected on: enabled true = the default kept, false = "Not now"); builds before it sent `move_in` (the move-in sheet switch, retired) | enabled, surface `setup`/`settings`/`os`, ok, platform | Opt-in rate per surface, how often people turn it off in the OS |
 | `seilink_login_item_failed` | registering, removing or reading the item threw, or the read-back did not match | failure_class `register_threw`/`unregister_threw`/`read_threw`/`readback_mismatch`/`requires_approval`/`not_found`, phase `set`/`sync`, enabled, platform, 261110: os_state `on`/`off`/`disabled`/..., launch_items (count, 9 = 9 or more), target_kind `velopack_stub`/`velopack_current`/`exe` (Windows) | Does registration work per OS |
-| `seilink_login_launch` | a login launch after its startup restore | outcome `room`/`nothing_to_show` (quiet quit), opened (the window was shown before that) | Do login launches bring her back |
+| `seilink_login_launch` | a login launch after its startup restore | outcome `room`/`nothing_to_show` (quiet quit), opened (the window was shown before that). 261230 (T868): reason (with `nothing_to_show`, below), failure_class (`SeilinkHostFailure`, with `unavailable`/`failed_to_start`), retried (true: the restore threw once and was run again) | Do login launches bring her back, and why not |
 | `seilink_login_launch_opened` | a login launch's window first shown | via `room`/`dock`/`second_launch`/`other`, after_ms | Do people open Sei from her room after a login |
 
 `app_opened` carries `login_launch` (true for a login launch), so normal and
 login starts can be told apart.
+
+`seilink_login_launch.reason` (`LOGIN_EMPTY_REASONS`, worked out in
+`main/seilink/emptyStart.ts`; builds before 261230 send none):
+
+| reason | Nothing was shown because |
+|---|---|
+| `closed_by_player` | she was moved out from the app or the dock |
+| `character_removed` | she was deleted or left the library (the sign-in ownership sweep included) |
+| `character_missing` | a start (this one or an earlier one) found her file gone, with no removal seen |
+| `link_failed` | the first-link intro failed and was closed |
+| `settings_reset` | "Reset settings" on the safe-mode screen |
+| `cleared_earlier` | the move-in was cleared by a build that did not keep why |
+| `settings_recovered` | this start found config.json damaged, and what it recovered has no room |
+| `not_signed_in` | the signed-out profile is active and has no room; an account's profile on this computer has one |
+| `other_profile` | this account has no room; another profile on this computer has one |
+| `no_saved_room` | no move-in was ever saved on this profile, nor on another one here |
+| `unavailable` | WorldLink cannot run on this install |
+| `failed_to_start` | her host gave up before the launch was judged |
+| `restore_error` | the restore threw, twice |
+| `timed_out` | an account switch or the restore was still running at the limit |
+
+The first five come from the main-owned UserConfig key
+`seilink_move_out_reason`, written when the move-in is cleared.
 
 ## Room display (261206, T631)
 

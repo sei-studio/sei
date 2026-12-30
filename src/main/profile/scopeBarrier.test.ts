@@ -18,6 +18,7 @@ import {
   ACCOUNT_SWITCHING,
   onScopeSwitchStart,
   _resetScopeBarrierForTests,
+  whenScopeSettled,
 } from './scopeBarrier';
 
 const later = (ms: number, fn: () => void = () => {}): Promise<void> =>
@@ -179,5 +180,22 @@ describe('onScopeSwitchStart (261113)', () => {
     off();
     beginScopeSwitch()();
     expect(seen).toEqual(['a']);
+  });
+});
+
+describe('whenScopeSettled (T868)', () => {
+  it('waits for the last of overlapping switches, answers at once when none runs, and is bounded', async () => {
+    expect(await whenScopeSettled(1000)).toBe(true);
+    const a = beginScopeSwitch();
+    const b = beginScopeSwitch();
+    let done: boolean | null = null;
+    const waiting = whenScopeSettled(10_000).then((v) => (done = v));
+    a();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(done).toBeNull();
+    expect(await whenScopeSettled(5)).toBe(false);
+    b();
+    await waiting;
+    expect(done).toBe(true);
   });
 });
