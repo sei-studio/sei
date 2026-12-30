@@ -309,7 +309,7 @@ export function specOf(a: Look): Spec {
       { fur: a.topColor, top: a.topColor, fur2: a.topColor2, screen: a.being.screen, eye_left: a.eyeColor },
     );
     s.h = body.h;
-    return s;
+    return roundTheNeck(s, a);
   }
   if (a.being) {
     const { species, fur, fur2 } = a.being;
@@ -319,7 +319,7 @@ export function specOf(a: Look): Spec {
       s.shoes = shoes.s;
     }
     s.h = body.h;
-    return s;
+    return roundTheNeck(s, a);
   }
   const s = toSpec(form, colors);
   const deco: string[] = [];
@@ -385,6 +385,16 @@ export function specOf(a: Look): Spec {
   // The frame ends at 48 pixels: a tall person stands lower under something high.
   if (s.h < 0 && (/tophat|crown|witch|bowler|straw|bucket|beanie|cap|beret/.test(s.hat ?? '') || s.ears || s.horns || /halo|bow/.test(deco.join()))) s.h = 0;
   else if (s.h < 0 && /mohawk|spiky|puff|afro/.test(s.hair ?? '')) s.h = -1;
+  return s;
+}
+
+/** The one extra that anybody can wear, with fur or of metal: what tells two foxes apart. */
+function roundTheNeck(s: Spec, a: Look): Spec {
+  const neck = (a.extras ?? []).map((name) => find(EXTRA, name, 'None').neck).find(Boolean);
+  if (neck) {
+    s.neckItem = neck;
+    s.c.acc = a.extraColor ?? '#d8473f';
+  }
   return s;
 }
 

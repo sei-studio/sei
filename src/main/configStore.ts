@@ -953,6 +953,7 @@ export const MAIN_OWNED_KEYS: readonly (keyof UserConfig)[] = [
   'avatar_overlay', // callOverlay.ts
   'avatar_captions', // captionOverlay.ts
   'stardew_appearance', // games/stardew/appearance.ts
+  'island_looks', // islandLooks.ts
   'dst_survivor', // games/dontstarve/survivorPick.ts
   'dst_port', // hand-edited only
   'chess_elo_offsets', // chess/chessDifficulty.ts

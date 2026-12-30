@@ -7,8 +7,11 @@ import { effectiveMcUsername, type Character, type UserConfig } from '@shared/ch
 import { libraryVoiceOf, ownVoiceOf } from '@shared/voiceIds';
 import { sei } from '../../lib/ipcClient';
 import { portraitSrc } from '../../lib/portraitSrc';
-import type { Look } from '../figure/look';
+import { useIslandStore } from '../../lib/stores/useIslandStore';
+import { readLook, type Look } from '../figure/look';
+import { START } from '../look/maker';
 import { OWN_FIGURES } from '../people';
+import { markOf, readKept, type Kept } from './kept';
 import { looksFor, type Sources } from './looks';
 import { readPortrait, shrink } from './portrait';
 import type { Picture, Seen } from './seen';
@@ -55,19 +58,27 @@ async function pixels(src: string): Promise<Picture | null> {
   }
 }
 
-/** What each picture said, by its address. */
-const read = new Map<string, Seen>();
+/** What a picture said, and which picture it was. */
+interface Read {
+  seen: Seen;
+  mark: string;
+}
+/** By address, account and the time of the last change in the cloud: the same address may show another picture later. */
+const read = new Map<string, Read>();
 
-async function seenIn(src: string | null, how: (src: string) => Promise<Seen | null>): Promise<Seen | null> {
+async function readOnce(src: string | null, version: string, how: (p: Picture) => Read): Promise<Read | null> {
   if (!src) return null;
-  const old = read.get(src);
+  // The window keeps pictures by their address too. Our own ones do not mind a longer one (portraitProtocol.ts reads only the path).
+  const from = src.startsWith('sei-portrait:') ? `${src}${src.includes('?') ? '&' : '?'}of=${encodeURIComponent(version)}` : src,
+    key = `${from} ${version}`,
+    old = read.get(key);
   if (old) return old;
-  const seen = await how(src).catch(() => null);
-  if (seen) {
-    read.set(src, seen);
-    if (read.size > 64) read.delete(read.keys().next().value!);
-  }
-  return seen;
+  const p = await pixels(from).catch(() => null);
+  if (!p) return null;
+  const now = how(p);
+  read.set(key, now);
+  if (read.size > 64) read.delete(read.keys().next().value!);
+  return now;
 }
 
 let skinServer: Promise<string | null> | null = null;
@@ -95,16 +106,14 @@ async function voiceOf(c: Character): Promise<'male' | 'female' | null> {
   return gender === 'male' || gender === 'female' ? gender : null;
 }
 
-async function sourcesOf(c: Character, stardew: UserConfig['stardew_appearance']): Promise<Sources> {
-  const portrait = await seenIn(portraitSrc(c.portrait_image), async (src) => {
-    const p = await pixels(src);
-    return p && readPortrait(shrink(p), p).seen;
+async function sourcesOf(c: Character, stardew: UserConfig['stardew_appearance'], scope: number): Promise<Sources> {
+  const face = await readOnce(portraitSrc(c.portrait_image), `${scope} ${c.cloud_updated_at ?? ''}`, (p) => {
+    const small = shrink(p);
+    return { seen: readPortrait(small, p).seen, mark: markOf(small.data) };
   });
+  const portrait = face?.seen ?? null;
   const base = c.skin?.png_sha256 ? await skinServerUrl() : null;
-  const skin = await seenIn(base && `${base}/skins/${encodeURIComponent(effectiveMcUsername(c))}.png?sha=${c.skin?.png_sha256}`, async (src) => {
-    const p = await pixels(src);
-    return p && readSkin(p);
-  });
+  const skin = await readOnce(base && `${base}/skins/${encodeURIComponent(effectiveMcUsername(c))}.png?sha=${c.skin?.png_sha256}`, '', (p) => ({ seen: readSkin(p), mark: '' }));
   const sheet = c.metadata?.soulcaster_sheet;
   const about = [c.metadata?.description, c.persona?.source, c.persona?.expanded].filter((v) => typeof v === 'string').join('\n');
   return {
@@ -115,41 +124,60 @@ async function sourcesOf(c: Character, stardew: UserConfig['stardew_appearance']
     words: readDescription(about, !portrait || portrait.faceless === true),
     voice: await voiceOf(c),
     portrait,
-    skin,
+    mark: face?.mark,
+    skin: skin?.seen,
   };
 }
 
 const NONE: ReadonlyMap<string, Look> = new Map();
 
+/** What is known since the app was started, of one account. */
+interface Session {
+  scope: number;
+  shown: ReadonlyMap<string, Look>;
+  /** Handed over to be saved, and not seen in the settings yet. */
+  fresh: ReadonlyMap<string, Kept>;
+}
+
 /**
  * Empty until the first ones are known. `onTown`: the town is in front; coming back to it looks again, since a companion may have got a
- * portrait, a skin or a Stardew Valley look meanwhile.
+ * portrait meanwhile. Who was shown once stays that way (looksFor), also after a restart.
  */
 export function useLooks(party: readonly Character[], onTown: boolean): ReadonlyMap<string, Look> {
-  const [looks, setLooks] = useState(NONE);
+  const scope = useIslandStore((s) => s.scope);
+  const [shown, setShown] = useState<{ scope: number; looks: ReadonlyMap<string, Look> }>({ scope, looks: NONE });
+  const session = useRef<Session>({ scope, shown: NONE, fresh: new Map() });
   const now = useRef(party);
   now.current = party;
   const key = party
-    .map((c) => `${c.id} ${c.portrait_image} ${portraitSrc(c.portrait_image)} ${c.skin?.png_sha256} ${c.persona?.source?.length}`)
+    .map((c) => `${c.id} ${c.portrait_image} ${portraitSrc(c.portrait_image)} ${c.cloud_updated_at} ${c.skin?.png_sha256} ${c.persona?.source?.length}`)
     .sort()
     .join('\n');
   useEffect(() => {
     if (!onTown) return;
     let gone = false;
+    // The account can change before the page hears about its companions.
+    const over = (): boolean => gone || useIslandStore.getState().scope !== scope;
     void (async () => {
-      const stardew = await sei.getConfig().then(
-        (cfg) => cfg.stardew_appearance,
-        () => undefined,
-      );
+      const cfg = await sei.getConfig().catch(() => null);
+      if (over()) return;
       // One record that cannot be read is no reason for the others to go without.
-      const all = await Promise.all(now.current.filter((c) => !OWN_FIGURES[c.id]).map((c) => sourcesOf(c, stardew).catch((): Sources => ({ id: c.id, created: c.created }))));
-      if (gone) return;
-      const next = looksFor(all);
-      setLooks((old) => (JSON.stringify([...old]) === JSON.stringify([...next]) ? old : next));
+      const all = await Promise.all(
+        now.current.filter((c) => !OWN_FIGURES[c.id]).map((c) => sourcesOf(c, cfg?.stardew_appearance, scope).catch((): Sources => ({ id: c.id, created: c.created }))),
+      );
+      if (over()) return;
+      if (session.current.scope !== scope) session.current = { scope, shown: NONE, fresh: new Map() };
+      const before = session.current,
+        kept = new Map([...readKept(cfg?.island_looks), ...before.fresh]);
+      const { looks: next, fresh } = looksFor(all, { kept, shown: before.shown, others: [readLook(useIslandStore.getState().look) ?? START] });
+      // Settings that could not be read may have looks in them: nothing is written over those.
+      if (cfg) session.current = { scope, shown: next, fresh: new Map([...before.fresh, ...Object.entries(fresh)].filter(([id]) => next.has(id))) };
+      setShown((old) => (old.scope === scope && JSON.stringify([...old.looks]) === JSON.stringify([...next]) ? old : { scope, looks: next }));
+      if (cfg && Object.keys(fresh).length) await sei.islandKeepLooks?.(fresh);
     })().catch((err: unknown) => console.warn('[sei] companions without a look', err));
     return () => {
       gone = true;
     };
-  }, [key, onTown]);
-  return looks;
+  }, [key, onTown, scope]);
+  return shown.scope === scope ? shown.looks : NONE;
 }

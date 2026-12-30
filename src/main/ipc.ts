@@ -1309,6 +1309,8 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     }
     // D-28 canonical portrait + stored version sidecars (260909).
     await (await import('./portraitFiles')).deletePortraitFiles(id);
+    // T845: her figure in the island's town.
+    await (await import('./islandLooks')).forgetIslandLook(id);
     try {
       await rm(paths.memoryDir(id), { recursive: true, force: true });
     } catch (err) {
@@ -3337,6 +3339,9 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   // 261013 (T119): the Home "up next" card. Ids are the renderer's Home
   // roster (at most a handful); each one reads its own memory dir, and a
   // character with nothing to show (or an unreadable dir) is just omitted.
+  ipcMain.handle(IpcChannel.island.keepLooks, async (_event, rows: unknown): Promise<void> => {
+    await (await import('./islandLooks')).keepIslandLooks(rows);
+  });
   ipcMain.handle(IpcChannel.home.nextSteps, async (_event, idsArg: unknown): Promise<Record<string, HomeNextStep>> => {
     // Each id becomes a path component under paths.memoryDir, so it is
     // format-gated like the recovery handlers' (no separator, no dot).

@@ -3046,6 +3046,9 @@ export interface RendererApi {
   /** Push: every state change of any game's pack (downloading ticks, ready, error). */
   onGamePackProgress(cb: (push: GamePackProgressPush) => void): Unsubscribe;
 
+  /** T845: keeps the figures companions were first shown with in the island's town (UserConfig.island_looks). */
+  islandKeepLooks(rows: Record<string, { look: object; portrait: string }>): Promise<void>;
+
   // --- Stardew Valley (game-adapters M1, 260908) --- src/shared/stardewIpc.ts
   /** Fresh detection: game folder, SMAPI, the Sei companion mod, its config. */
   stardewInstallState(): Promise<StardewInstallState>;
@@ -4608,6 +4611,11 @@ export const IpcChannel = {
     setPaused: 'mcdash:set-paused',
     /** Invoke: 260725 runtime game mode ({characterId, mode} → boolean). */
     setMode: 'mcdash:set-mode',
+  },
+  /** The island home (T845, src/main/islandLooks.ts). */
+  island: {
+    /** Invoke: {characterId: {look, portrait}} of companions shown for the first time. */
+    keepLooks: 'island:keep-looks',
   },
   /** Stardew Valley install / launch (game-adapters M1, src/main/games/stardew). */
   stardew: StardewIpcChannel,
