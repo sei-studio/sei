@@ -37,6 +37,8 @@ import { readTown, writeTown } from './townStore';
 export interface TownWorld {
   /** The companions in the player's party, with the config they were read from. */
   party(cfg: TownConfig): Promise<(TownMember & { traits?: Traits })[]>;
+  /** On the disk, but not readable in the last look at the party: they are not deleted. */
+  unread?(): readonly string[];
   config(): Promise<TownConfig>;
   doingOf(characterId: string): TownDoing | null;
   changed(s: TownSnapshot): void;
@@ -210,6 +212,7 @@ async function current(cfgIn?: TownConfig): Promise<TownState | null> {
   const party = await w.party(cfg);
   if (n > heard) {
     heard = n;
+    state.unread = w.unread?.() ?? [];
     state.setRoster(rosterOf(party, cfg.preferred_name), new Map(party.flatMap((m) => (m.traits ? [[m.id, m.traits] as const] : []))));
     if (growth?.file === file) state.setFacts(factsNow(growth.g, party.map((m) => m.id)), Date.now());
   }
@@ -350,9 +353,10 @@ export async function townForget(characterId: string, gone = false): Promise<voi
   if (import.meta.env.VITE_SEI_ISLAND !== '1' || !world) return;
   const t = await open(world);
   if (t.book === 'unread') t.forgotten.add(characterId);
+  // Whoever asked before now who lives here may still hear of her: the last days with her are counted right before she is deleted.
+  if (gone) heard = asks;
   t.state.forget(characterId, gone);
   if (gone) {
-    // Somebody may have asked who is here before she was gone.
     await current().catch(() => null);
     if (!t.state.people.members.some((m) => m.id === characterId)) t.state.forget(characterId, true);
   }

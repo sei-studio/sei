@@ -1,16 +1,18 @@
 /** The town's service (T845): reports that overtake each other, and what a turn costs. */
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Character } from '../../shared/characterSchema';
 import { _setUserDataOverride } from '../paths';
 import { beginScopeSwitch, drainScopedWrites } from '../profile/scopeBarrier';
-import { growLook, initGrow } from './grow';
+import { growBeforeWipe, growLook, initGrow } from './grow';
 import { partyCards } from './partyCards';
-import { growsFor, initTown, townForget, townForgetIn, townForTurn, townOrder, townShown, townView, type TownWorld } from './town';
+import { growsFor, initTown, townForget, townBuilt, townForgetIn, townForTurn, townOrder, townShown, townView, type TownWorld } from './town';
 import { readTown } from './townStore';
 import type { Seen } from '../../shared/townDay';
+import type { Growth, News } from '../../shared/grow';
+import type { ChatMessage } from '../../shared/ipc';
 
 /** Files somebody else holds open right now, and copies that fail. */
 const disk = vi.hoisted(() => ({ locked: new Set<string>(), noCopy: false }));
@@ -80,6 +82,41 @@ describe('who is in the party', () => {
     expect(Object.keys((await cards())[0])).not.toContain('persona');
     at = path.join(dir, 'another account');
     expect(await names()).toEqual([]);
+  });
+  it('a file that cannot be read for a moment is not somebody who is gone', async () => {
+    let fails: string | null = null;
+    const read = vi.fn(async (id: string) => {
+      if (id === fails) throw Object.assign(new Error('held'), { code: 'EBUSY' });
+      return { id, name: (JSON.parse(await readFile(file(id), 'utf8')) as { name: string }).name } as Character;
+    });
+    const cards = partyCards({ dir: () => dir, read });
+    const names = async (): Promise<string[]> => (await cards()).map((c) => c.name).sort();
+    await put('a', 'Ann'); await put('b', 'Ben');
+    // Never read before: nobody knows the name, but nobody takes it for deleted either. And it is tried again.
+    fails = 'b';
+    expect([await names(), cards.unread()]).toEqual([['Ann'], ['b']]);
+    fails = null;
+    expect([await names(), cards.unread()]).toEqual([['Ann', 'Ben'], []]);
+    // Known before: the card from then stays.
+    fails = 'b';
+    await put('b', 'Benjamin');
+    expect([await names(), cards.unread()]).toEqual([['Ann', 'Ben'], []]);
+    fails = null;
+    expect(await names()).toEqual(['Ann', 'Benjamin']);
+    await rm(file('b'));
+    expect([await names(), cards.unread()]).toEqual([['Ann'], []]);
+  });
+  it('a folder that cannot be read leaves the party as it was, or says that it does not know', async () => {
+    const at = path.join(dir, 'c');
+    await mkdir(at);
+    await writeFile(path.join(at, 'a.json'), '{}');
+    const cards = partyCards({ dir: () => at, read: async (id) => ({ id, name: 'Ann' }) as Character });
+    await cards();
+    await rename(at, `${at}2`);
+    // A file in its place: ENOTDIR, not "there is none".
+    await writeFile(at, '');
+    expect(await cards()).toHaveLength(1);
+    await expect(partyCards({ dir: () => at, read: async () => null })()).rejects.toThrow();
   });
 });
 
@@ -253,5 +290,115 @@ describe('the file', () => {
       // Every fourth piece: the clock here says that each takes a millisecond.
       expect(beats).toBeGreaterThan(20);
     } finally { on = false; vi.restoreAllMocks(); }
+  });
+});
+
+describe('the town and what grows on it, on the same disk', () => {
+  const MIN = 60_000;
+  const cfg = { home_view: 'island' as const, preferred_name: 'Mika', added_default_ids: [], added_world_ids: [] };
+  let rows: Record<string, ChatMessage[]>;
+  /** How long the next questions for the party take. */
+  let slow = 0;
+  let files: { town: string; growth: string; of(id: string): string };
+  const gift = (who: string): News => ({ kind: 'home', who, slot: 'roof_top', part: 'moon_vane' }) as News;
+  /** Sei starts, wired as in townHost.ts. */
+  const start = (also: () => News[] = () => []): void => {
+    const cards = partyCards({ dir: () => path.dirname(files.of('x')), read: async (id) => JSON.parse(await readFile(files.of(id), 'utf8')) as Character });
+    const people = async (): Promise<{ id: string; housed: boolean; about: string }[]> => (await cards()).map((c) => ({ id: c.id, housed: true, about: c.about }));
+    initGrow({ ...growsFor(people), unread: cards.unread, rows: async (id) => rows[id] ?? [], told: (news, by) => void townBuilt([...news, ...also()], by).catch(() => {}) });
+    initTown({
+      party: async () => { const wait = slow, all = await cards(); if (wait) await new Promise((r) => setTimeout(r, wait)); return all; },
+      unread: cards.unread, config: async () => cfg, doingOf: () => null, changed() {}, gesture() {},
+    });
+  };
+  const look = async (): Promise<string[]> => Object.keys((await townView({ seen: 'open', playerAt: 'yourHouse' }))!.figures);
+  const saved = async (): Promise<{ town: Awaited<ReturnType<typeof readTown>>; growth: Growth }> => {
+    await townShown(false); await drainScopedWrites();
+    return { town: await readTown(files.town), growth: JSON.parse(await readFile(files.growth, 'utf8')) as Growth };
+  };
+  const asksFor = (g: Growth, id: string): unknown[] => g.board.filter((q) => q?.who === id).map((q) => q!.id);
+  /** The guild asks for something with them, the player sent them somewhere and gave them something, and saw what they did before. */
+  const lived = async (): Promise<string> => {
+    const { growth } = await growLook();
+    const who = growth!.board.find((q) => q?.who)!.who!;
+    await townShown(true);
+    await look();
+    expect(await townOrder({ characterId: who, do: 'go', place: 'bridge' })).toBe(true);
+    await townBuilt([gift(who)], 'player');
+    const { town, growth: g } = await saved();
+    expect(town.note[who].length).toBeGreaterThan(0);
+    expect(town.beings[who]).toMatchObject({ at: 'bridge', order: { do: 'go', by: 'player' }, news: [{ kind: 'given' }] });
+    expect(asksFor(g, who)).not.toEqual([]);
+    return who;
+  };
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 5, 10, 14) });
+    const { paths } = await import('../paths');
+    files = { town: paths.townPath(), growth: paths.growthPath(), of: (id) => paths.characterPath(id) };
+    [rows, slow] = [{}, 0];
+    await mkdir(paths.charactersDir(), { recursive: true });
+    for (const [i, id] of ['sui', 'pip', 'lyra'].entries()) {
+      await writeFile(files.of(id), JSON.stringify({ id, name: id, created: `2026-01-0${i + 1}` }));
+      // Something is there to be read.
+      await mkdir(paths.memoryDir(id), { recursive: true });
+      await writeFile(path.join(paths.memoryDir(id), 'chat.jsonl'), '');
+    }
+    start();
+  });
+  afterEach(() => { initGrow(null); vi.useRealTimers(); });
+
+  it('somebody whose file cannot be read for a moment loses nothing in either of them', async () => {
+    const who = await lived();
+    const before = await saved();
+    // Started again, and a virus scanner has the file.
+    start();
+    disk.locked.add(files.of(who));
+    vi.setSystemTime(Date.now() + 5 * MIN);
+    await growLook();
+    await townShown(true);
+    expect(await look()).toHaveLength(2);
+    const during = await saved();
+    expect(during.town.beings[who]).toMatchObject({ at: 'bridge', order: before.town.beings[who].order, news: before.town.beings[who].news });
+    expect(during.town.note[who]).toEqual(before.town.note[who]);
+    expect(asksFor(during.growth, who)).toEqual(asksFor(before.growth, who));
+    disk.locked.clear();
+    await growLook();
+    await townShown(true);
+    expect(await look()).toContain(who);
+    expect((await townView({ seen: 'open', playerAt: 'yourHouse' }))!.figures[who]).toMatchObject({ at: 'bridge', by: 'player' });
+    const after = await saved();
+    expect(after.town.beings[who].news).toEqual(before.town.beings[who].news);
+    expect(after.town.note[who]).toEqual(before.town.note[who]);
+    expect(asksFor(after.growth, who)).toEqual(asksFor(before.growth, who));
+  });
+  it('somebody who was deleted is gone from both, also when their last words are counted right before', async () => {
+    const who = await lived();
+    // While that is counted they still build something, and the town hears of it when they are gone already.
+    let builds = true;
+    start(() => (builds ? [gift(who)] : []));
+    await townShown(true);
+    await look();
+    vi.setSystemTime(Date.now() + 5 * MIN);
+    rows[who] = [{ id: 'r', role: 'user', text: 'x', ts: Date.now() - MIN }];
+    const { utimes } = await import('node:fs/promises');
+    const { paths } = await import('../paths');
+    await utimes(path.join(paths.memoryDir(who), 'chat.jsonl'), Date.now() / 1000, Date.now() / 1000);
+    const quest = async (): Promise<Growth['board'][number]> => (JSON.parse(await readFile(files.growth, 'utf8')) as Growth).board.find((q) => q?.who === who) ?? null;
+    const have = (await quest())!.have;
+    slow = 150;
+    await growBeforeWipe();
+    slow = 0;
+    builds = false;
+    expect((await quest())!.have).toBeGreaterThan(have);
+    await rm(files.of(who));
+    await townForgetIn(files.town, [who]);
+    // The late answers.
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await look()).not.toContain(who);
+    await growLook();
+    const { town, growth } = await saved();
+    expect([Object.keys(town.beings), Object.keys(town.note)].flat()).not.toContain(who);
+    expect(JSON.stringify(town.beings)).not.toContain(`"${who}"`);
+    expect(asksFor(growth, who)).toEqual([]);
   });
 });

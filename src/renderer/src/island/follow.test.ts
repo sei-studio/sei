@@ -1,15 +1,15 @@
 /** Where the boxes of the town go (T845). */
 import { describe, expect, it } from 'vitest';
-import { besideField, EDGE, fieldSpot, freeSpot, MIN_TOP, overSpot, type Point, type Rect, type Side, type Spot } from './follow';
+import { EDGE, fieldSpot, freeSpot, MIN_TOP, overSpot, saySpot, type Point, type Rect, type Side } from './follow';
 
 const town = { w: 1280, h: 686 };
-const field = { w: 440, h: 170 };
+const field = { w: 408, h: 52 };
 const inside = (p: { x: number; y: number }, b: { w: number; h: number }): boolean =>
   p.x >= EDGE && p.y >= EDGE && p.x + b.w <= town.w - EDGE && p.y + b.h <= town.h - EDGE;
 
 describe('boxes in the town', () => {
   it('the field goes under her feet when there is room', () => {
-    expect(fieldSpot(town, field, { x: 640, y: 300 }, { x: 640, y: 342 })).toEqual({ x: 420, y: 354 });
+    expect(fieldSpot(town, field, { x: 640, y: 300 }, { x: 640, y: 342 })).toEqual({ x: 436, y: 354 });
   });
   it('never covers the figure and never leaves the window, wherever she stands and however near the player looks', () => {
     for (const tall of [42, 84, 126]) for (let x = 0; x <= town.w; x += 40) for (let y = 40; y + tall <= town.h - 10; y += 20) {
@@ -24,62 +24,76 @@ describe('boxes in the town', () => {
     expect(overSpot(town, { w: 440, h: 100 }, { x: 5, y: 20 })).toEqual({ x: EDGE, y: EDGE });
     expect(overSpot(town, { w: 380, h: 130 }, { x: 640, y: 150 }, 96).y).toBe(96);
   });
-  it('her words and the field never touch, not even in the smallest window', () => {
-    const small = { w: 1000, h: 526 }, box = { w: 400, h: 159 }, words = { w: 400, h: 108 };
-    // She is kept near the middle across, and off the top.
-    for (let y = 150; y <= 500; y += 10) {
-      const head = { x: 500, y }, f = fieldSpot(small, box, head, { x: 500, y: y + 42 });
-      const say = besideField(small, overSpot(small, words, head), words, f, box);
-      expect(say.y + words.h <= f.y || say.x + words.w <= f.x || f.x + box.w <= say.x, `at ${y}`).toBe(true);
-      expect(head.x > say.x + 12 && head.x < say.x + words.w - 12, `tail at ${y}`).toBe(true);
+});
+
+describe('her words', () => {
+  const words = { w: 440, h: 82 };
+  const at = (town: { w: number; h: number }, say: { w: number; h: number }, head: Point, tall: number, box = field) => {
+    const foot = { x: head.x, y: head.y + tall };
+    const f = fieldSpot(town, box, head, foot);
+    return { f, p: saySpot(town, say, head, foot, f, box) };
+  };
+  it('are right over her head, the point at her, she between them and the field', () => {
+    const { f, p } = at(town, words, { x: 640, y: 330 }, 42);
+    expect(p).toEqual({ x: 420, y: 232, side: 'over', tail: 220 });
+    expect(p.y + words.h).toBeLessThan(330);
+    expect(f.y).toBeGreaterThan(330 + 42);
+  });
+  it('move only as far as the window asks, with the point still at her', () => {
+    expect(at(town, words, { x: 150, y: 330 }, 42).p).toEqual({ x: EDGE, y: 232, side: 'over', tail: 126 });
+    expect(at(town, words, { x: 1200, y: 330 }, 42).p).toEqual({ x: 816, y: 232, side: 'over', tail: 384 });
+  });
+  it('stand next to her when there is no room over her', () => {
+    const { p } = at(town, words, { x: 640, y: 60 }, 42);
+    expect(p.side).toBe('right');
+    expect(p.x).toBeGreaterThan(640);
+    expect(p.x).toBeLessThan(690);
+    expect(at(town, words, { x: 1100, y: 60 }, 42).p.side).toBe('left');
+  });
+  it('go under the field when there is no room next to her either', () => {
+    const { f, p } = at(town, words, { x: 640, y: 30 }, 42);
+    expect(p).toMatchObject({ side: 'under', y: f.y + field.h + 8 });
+  });
+  it('never cover her or the field and never leave the window, wherever she stands', () => {
+    // The text scrolls at 18 % of the window: these are the tallest boxes.
+    const windows = [{ w: 1280, h: 686, says: [words, { w: 440, h: 190 }] }, { w: 1000, h: 526, says: [{ w: 400, h: 82 }, { w: 400, h: 155 }] }];
+    for (const { w, h, says } of windows) for (const say of says) for (const tall of [42, 84, 126]) {
+      for (let x = 40; x <= w - 40; x += 40) for (let y = 40; y + tall <= h - 10; y += 10) {
+        const { f, p } = at({ w, h }, say, { x, y }, tall);
+        const what = `${w}: ${say.h} high, ${tall} at ${x},${y}`;
+        expect(p.x >= EDGE && p.y >= EDGE && p.x + say.w <= w - EDGE && p.y + say.h <= h - EDGE, `window ${what}`).toBe(true);
+        expect(p.y + say.h <= y || p.x >= x + tall * 0.4 || p.x + say.w <= x - tall * 0.4 || p.y >= y + tall, `her ${what}`).toBe(true);
+        expect(p.y + say.h <= f.y || p.y >= f.y + field.h || p.x + say.w <= f.x || p.x >= f.x + field.w, `field ${what}`).toBe(true);
+      }
     }
   });
 });
 
-describe('her words and the roof next to her', () => {
-  const wide = { w: 440, h: 120 }, narrow = { w: 300, h: 170 };
-  const cover = (p: Spot, r: Rect): number => {
-    const s = [wide, narrow][p.size];
-    return Math.max(0, Math.min(p.x + s.w, r.right) - Math.max(p.x, r.left)) * Math.max(0, Math.min(p.y + s.h, r.bottom) - Math.max(p.y, r.top));
-  };
-  const spot = (head: Point, roofs: Rect[], before?: Side): Spot => {
-    const f = fieldSpot(town, field, head, { x: head.x, y: head.y + 84 });
-    return freeSpot(town, [wide, narrow], head, head.y + 42, roofs, {
-      over: besideField(town, overSpot(town, wide, head), wide, f, field), aside: 34, before,
-      taken: { left: f.x, top: f.y, right: f.x + field.w, bottom: f.y + field.h },
-    });
-  };
+describe('a box about a building', () => {
+  const wide = { w: 300, h: 120 };
+  const spot = (head: Point, roofs: Rect[], before?: Side) => freeSpot(town, wide, head, head.y + 40, roofs, { over: overSpot(town, wide, head, MIN_TOP), before });
   const head = { x: 500, y: 330 }, house: Rect = { left: 420, top: 120, right: 580, bottom: 380 };
-  it('stay over her head when no building is there', () => {
-    expect(spot(head, [{ left: 900, top: 100, right: 1100, bottom: 400 }])).toMatchObject({ side: 'over', x: 280, y: 194 });
-    expect(spot(head, [])).toMatchObject({ side: 'over' });
+  it('stays over it when nothing is hidden there', () => {
+    expect(spot(head, [{ left: 900, top: 100, right: 1100, bottom: 400 }])).toEqual({ side: 'over', x: 350, y: 194 });
+    expect(spot(head, []).side).toBe('over');
   });
-  it('stand beside the building when there is free sky, in the town, off the faces and off the field', () => {
+  it('stands beside it when there is free sky, in the town and off the faces', () => {
     const p = spot(head, [house]);
-    expect(p.side).toBe('right');
-    expect(cover(p, house)).toBe(0);
+    expect(p).toMatchObject({ side: 'right', x: 594 });
     expect(p.y).toBeGreaterThanOrEqual(MIN_TOP);
-    expect(inside(p, [wide, narrow][p.size])).toBe(true);
-    // The point is at her height.
-    expect(Math.abs(p.y + p.tail - (head.y + 42))).toBeLessThan(2);
+    expect(inside(p, wide)).toBe(true);
+    expect(spot({ x: 1100, y: 330 }, [{ left: 1000, top: 120, right: 1200, bottom: 380 }]).side).toBe('left');
   });
-  it('take the other side, or the narrow form, when that is where the sky is', () => {
-    expect(spot({ x: 900, y: 330 }, [{ left: 800, top: 120, right: 1000, bottom: 380 }]).side).toBe('left');
-    const between = spot({ x: 640, y: 330 }, [{ left: 440, top: 100, right: 840, bottom: 400 }]);
-    expect(between).toMatchObject({ side: 'right', size: 1 });
-  });
-  it('a box about a building stands next to that one, not next to its neighbour', () => {
+  it('stands next to its own building, not next to the neighbour', () => {
     const stall: Rect = { left: 600, top: 420, right: 700, bottom: 520 }, carrot: Rect = { left: 480, top: 180, right: 680, bottom: 400 };
-    const p = freeSpot(town, [{ w: 380, h: 100 }], { x: 650, y: 420 }, 460, [stall, carrot], { over: { x: 460, y: 304 }, home: stall });
-    expect(p.side).toBe('right');
-    expect(p.x).toBe(714);
+    const p = freeSpot(town, { w: 380, h: 100 }, { x: 650, y: 420 }, 460, [stall, carrot], { over: { x: 460, y: 304 }, home: stall });
+    expect(p).toMatchObject({ side: 'right', x: 714 });
   });
-  it('stay over her when both sides are full too', () => {
-    const row = [house, { left: 0, top: 80, right: 420, bottom: 420 }, { left: 580, top: 80, right: 1280, bottom: 420 }];
+  it('stays over it when both sides are full too', () => {
+    const row = [house, { left: 0, top: 80, right: 420, bottom: 600 }, { left: 580, top: 80, right: 1280, bottom: 600 }];
     expect(spot(head, row).side).toBe('over');
   });
-  it('do not jump back and forth at a border', () => {
-    // As she walks past, the side changes at most once each way.
+  it('does not jump back and forth at a border', () => {
     let before: Side = 'over', changes = 0;
     for (let x = 200; x < 1000; x += 4) {
       const p = spot({ x, y: 330 }, [house], before);

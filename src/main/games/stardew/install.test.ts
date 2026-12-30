@@ -8,7 +8,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createServer, type Server } from 'node:http';
-import { mkdtemp, mkdir, readFile, rm, writeFile, chmod, utimes } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rename, rm, writeFile, chmod, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import JSZip from 'jszip';
@@ -36,10 +36,15 @@ import {
   chooseStardewFolder,
   smapiRunFailCode,
   smapiFilesRemoved,
+  smapiVersionOk,
+  defaultEnv,
+  readSmapiVersion,
+  sha256,
   type StardewInstallEnv,
 } from './install';
+import { manifestUniqueId, readSmapiPackage } from './smapiFiles';
 import { launchStardew, parseStardewProcesses } from './launch';
-import { STARDEW_MIN_GAME_VERSION } from '../../../shared/stardewIpc';
+import { SMAPI_MIN_VERSION, SMAPI_VERSION, STARDEW_MIN_GAME_VERSION } from '../../../shared/stardewIpc';
 
 const VDF = `
 "libraryfolders"
@@ -121,6 +126,8 @@ describe('detection + install against a fake game folder', () => {
     tmpDir: () => path.join(root, 'tmp'),
     fetch: (i, o) => fetch(i, o),
     smapiSources: () => [{ url: `${serverUrl}/missing.zip`, connectTimeoutMs: 2000 }, { url: `${serverUrl}/SMAPI-installer.zip` }],
+    smapiSha256: null,
+    postInstallSettleMs: 0,
     runInstaller: async (installerPath, args, cwd) => {
       // Run the fake installer script the fixture zip carries (unix only).
       const { execFile } = await import('node:child_process');
@@ -408,6 +415,216 @@ describe('detection + install against a fake game folder', () => {
       }),
     ).rejects.toThrow(/^SMAPI_PERMISSION_DENIED/);
   });
+
+  it.skipIf(process.platform === 'win32')('records what the installer said, never our advice or a folder name (T873)', async () => {
+    const run = async (runInstaller: StardewInstallEnv['runInstaller']): Promise<Record<string, unknown>> => {
+      const tracked: Record<string, unknown>[] = [];
+      await expect(installStardew({ env: envFor({ runInstaller }), track: (i) => tracked.push({ ...i }) })).rejects.toThrow(/^SMAPI_/);
+      return tracked.at(-1)!;
+    };
+    // The Windows installer's real output on a machine without a console.
+    expect(
+      await run(async () => {
+        throw Object.assign(new Error('Command failed'), {
+          code: 3762504530,
+          stdout: 'The installer failed with an unexpected exception.\nSystem.IO.IOException: The handle is invalid.\n   at System.ConsolePal.GetBufferInfo(Boolean , Boolean& )\n   at System.ConsolePal.Clear()',
+          stderr: 'Unhandled exception. System.InvalidOperationException: Cannot read keys when either application does not have a console',
+        });
+      }),
+    ).toMatchObject({ step: 'smapi_run', error_code: 'SMAPI_INSTALL_FAILED', reason: 'no_console' });
+    expect(
+      await run(async (exe, args) => {
+        throw Object.assign(new Error(`Command failed: ${exe} ${args.join(' ')} virus`), { code: 1, stdout: `Game path: ${game}\nOops`, stderr: '' });
+      }),
+    ).toMatchObject({ reason: 'other' });
+    expect(
+      await run(async () => {
+        throw Object.assign(new Error('Command failed'), { killed: true, code: null, stdout: 'Adding SMAPI files...', stderr: '' });
+      }),
+    ).toMatchObject({ reason: 'timeout' });
+  });
+
+  it('refuses a download that is not the pinned zip (T873)', async () => {
+    await expect(installStardew({ env: envFor({ smapiSha256: 'a'.repeat(64) }), track: () => {} })).rejects.toThrow(/^SMAPI_NETWORK_FAILED: .*checksum mismatch/);
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('macOS / Linux: an update the installer could not finish is not started, and lost settings come back (T873)', async () => {
+    const launcher = '#!/bin/bash\n./StardewModdingAPI\n';
+    await writeFile(path.join(game, 'StardewModdingAPI.dll'), fakePe(4, 4, 0, 0));
+    await writeFile(path.join(game, 'StardewModdingAPI.deps.json'), 'x');
+    await writeFile(path.join(game, 'StardewValley'), launcher);
+    const inner = path.join(game, 'smapi-internal', 'i18n');
+    await mkdir(inner, { recursive: true });
+    const settings = path.join(game, 'smapi-internal', 'config.user.json');
+    await writeFile(settings, 'mine');
+    let ran = 0;
+    const tracked: Record<string, unknown>[] = [];
+    const runInstaller: StardewInstallEnv['runInstaller'] = async () => {
+      ran++;
+      await rm(path.join(game, 'smapi-internal'), { recursive: true });
+      throw Object.assign(new Error('Command failed'), { code: 1, stdout: 'System.IO.IOException: No space left on device', stderr: '' });
+    };
+    const go = (): Promise<unknown> => installStardew({ env: envFor({ runInstaller }), track: (i) => tracked.push({ ...i }) });
+    await chmod(inner, 0o555);
+    await expect(go()).rejects.toThrow(/^SMAPI_UPDATE_BLOCKED: smapi-internal.i18n/);
+    await chmod(inner, 0o755);
+    expect(ran).toBe(0);
+    expect(tracked).toMatchObject([{ step: 'smapi_run', outcome: 'fail', error_code: 'SMAPI_UPDATE_BLOCKED', reason: 'permission' }]);
+    await expect(go()).rejects.toThrow(/^STARDEW_DISK_FULL/);
+    expect(ran).toBe(1);
+    expect(await readFile(settings, 'utf8')).toBe('mine');
+  });
+
+  // The Windows path runs on any OS here; scripts/stardew-ci/check.mjs runs it
+  // on Windows with the real SMAPI.
+  describe('SMAPI on Windows, placed from its package (T873)', () => {
+    const put = async (rel: string, body: string | Buffer): Promise<void> => {
+      const p = path.join(game, ...rel.split('/'));
+      await mkdir(path.dirname(p), { recursive: true });
+      await writeFile(p, body);
+    };
+    const read = (rel: string): Promise<string> => readFile(path.join(game, ...rel.split('/')), 'utf8');
+    const names = async (): Promise<string[]> => (await readdir(game, { recursive: true })).map((n) => n.split(path.sep).join('/')).sort();
+
+    const packageZip = async (version: [number, number, number], extra: Record<string, string> = {}): Promise<Buffer> => {
+      const dat = new JSZip();
+      dat.file('StardewModdingAPI.dll', fakePe(...version, 0));
+      dat.file('StardewModdingAPI.exe', `launcher ${version.join('.')}`);
+      dat.file('StardewModdingAPI.runtimeconfig.json', '{}');
+      dat.file('steam_appid.txt', '413150');
+      dat.file('smapi-internal/config.json', '{}');
+      dat.file('Mods/ConsoleCommands/manifest.json', '{ "UniqueId": "SMAPI.ConsoleCommands" }');
+      dat.file('Mods/ConsoleCommands/ConsoleCommands.dll', version.join('.'));
+      for (const [k, v] of Object.entries(extra)) dat.file(k, v);
+      const zip = new JSZip();
+      zip.file('SMAPI 4.5.2 installer/internal/windows/install.dat', await dat.generateAsync({ type: 'nodebuffer' }));
+      return zip.generateAsync({ type: 'nodebuffer' });
+    };
+    const winEnv = (over: Partial<StardewInstallEnv> = {}): StardewInstallEnv =>
+      envFor({ platform: 'win32', runInstaller: async () => { throw new Error('SMAPI.Installer must not run on Windows'); }, ...over });
+
+    beforeEach(async () => {
+      await put('Stardew Valley.deps.json', 'game deps');
+      await put('Stardew Valley.dll', fakePe(1, 6, 15, 1));
+      installerZip = await packageZip([4, 5, 2]);
+    });
+
+    it('installs without running the installer', async () => {
+      const state = await installStardew({ env: winEnv(), track: () => {} });
+      expect(state).toMatchObject({ smapiInstalled: true, smapiVersion: SMAPI_VERSION, smapiVersionOk: true, ready: true });
+      expect(await read('StardewModdingAPI.deps.json')).toBe('game deps');
+      expect(await read('Mods/ConsoleCommands/ConsoleCommands.dll')).toBe('4.5.2');
+      expect((await names()).filter((n) => n.includes('.sei-'))).toEqual([]);
+    });
+
+    const installOld = async (): Promise<void> => {
+      await put('StardewModdingAPI.dll', fakePe(4, 4, 0, 0));
+      await put('StardewModdingAPI.exe', 'launcher 4.4.0');
+      await put('StardewModdingAPI.deps.json', 'old deps');
+      await put('smapi-internal/config.user.json', 'my settings');
+      await put('smapi-internal/gone-in-new.dll', 'x');
+      await put('Mods/Sorted/Commands/manifest.json', '{ "UniqueID": "smapi.consolecommands" }');
+      await put('Mods/Sorted/Commands/ConsoleCommands.dll', '4.4.0');
+      // Names SMAPI's own mod as a dependency before its own ID: not that mod.
+      await put('Mods/Mine/manifest.json', '{ "Dependencies": [{ "UniqueID": "SMAPI.ConsoleCommands" }], "UniqueID": "me.mine" }');
+      await put('Mods/Mine/config.json', 'mine');
+    };
+
+    it('updates an SMAPI too old for the helper, keeping the player\'s mods and settings', async () => {
+      await installOld();
+      expect(await detectStardew(winEnv())).toMatchObject({ smapiVersion: '4.4.0', smapiVersionOk: false, ready: false });
+      expect((await installStardew({ env: winEnv(), track: () => {} })).ready).toBe(true);
+      expect(await read('smapi-internal/config.user.json')).toBe('my settings');
+      expect(await read('Mods/Mine/config.json')).toBe('mine');
+      expect(await read('Mods/Sorted/Commands/ConsoleCommands.dll')).toBe('4.5.2');
+      const all = await names();
+      expect(all).not.toContain('smapi-internal/gone-in-new.dll');
+      expect(all).not.toContain('Mods/ConsoleCommands');
+      expect(all.filter((n) => n.includes('.sei-'))).toEqual([]);
+    });
+
+    it('leaves an SMAPI alone that is new enough or whose version cannot be read', async () => {
+      for (const dll of [fakePe(4, 5, 0, 0), Buffer.from('unreadable')]) {
+        await installOld();
+        await put('StardewModdingAPI.dll', dll);
+        const stages: string[] = [];
+        expect((await installStardew({ env: winEnv(), track: () => {}, onProgress: (e) => stages.push(e.stage) })).ready).toBe(true);
+        expect(stages).not.toContain('smapi-downloading');
+        expect(await read('StardewModdingAPI.exe')).toBe('launcher 4.4.0');
+      }
+    });
+
+    it('does not touch the old SMAPI when the game is too old for the new one', async () => {
+      await installOld();
+      await put('Stardew Valley.dll', fakePe(1, 6, 8, 12345));
+      const later = new Date(Date.now() + 5_000);
+      await utimes(path.join(game, 'Stardew Valley.dll'), later, later);
+      const tracked: Record<string, unknown>[] = [];
+      await expect(installStardew({ env: winEnv(), track: (i) => tracked.push({ ...i }) })).rejects.toThrow(/^STARDEW_GAME_TOO_OLD/);
+      expect(tracked).toMatchObject([{ step: 'game_version', outcome: 'fail', error_code: 'STARDEW_GAME_TOO_OLD' }]);
+      expect(await read('StardewModdingAPI.exe')).toBe('launcher 4.4.0');
+    });
+
+    it('puts the old SMAPI back when the new one does not survive the check', async () => {
+      await installOld();
+      const before = await names();
+      const env = winEnv();
+      // A scanner takes the new launcher during the settle wait.
+      Object.defineProperty(env, 'postInstallSettleMs', { get: () => { void rm(path.join(game, 'StardewModdingAPI.exe')); return 100; } });
+      await expect(installStardew({ env, track: () => {} })).rejects.toThrow(/^SMAPI_ANTIVIRUS_SUSPECTED/);
+      expect(await names()).toEqual(before);
+      expect(await read('StardewModdingAPI.exe')).toBe('launcher 4.4.0');
+      expect(await read('Mods/Sorted/Commands/ConsoleCommands.dll')).toBe('4.4.0');
+    });
+
+    it('recovers a run that was cut off half way', async () => {
+      await installOld();
+      await rename(path.join(game, 'StardewModdingAPI.exe'), path.join(game, '.sei-old-StardewModdingAPI.exe'));
+      await rename(path.join(game, 'smapi-internal'), path.join(game, '.sei-old-smapi-internal'));
+      await put('smapi-internal/half.dll', 'new, unfinished');
+      expect((await installStardew({ env: winEnv(), track: () => {} })).ready).toBe(true);
+      expect(await read('smapi-internal/config.user.json')).toBe('my settings');
+      const all = await names();
+      expect(all).not.toContain('smapi-internal/half.dll');
+      expect(all.filter((n) => n.includes('.sei-'))).toEqual([]);
+    });
+
+    it('refuses a package with a file name that leaves the game folder', async () => {
+      await expect(readSmapiPackage(await packageZip([4, 5, 2], { 'C:/x.dll': 'x' }))).rejects.toThrow(/unsafe file name/);
+      expect((await readSmapiPackage(installerZip)).length).toBeGreaterThan(5);
+    });
+
+    it('says the game folder is incomplete without its deps.json, and names the read SMAPI version rules', async () => {
+      await rm(path.join(game, 'Stardew Valley.deps.json'));
+      const tracked: Record<string, unknown>[] = [];
+      await expect(installStardew({ env: winEnv(), track: (i) => tracked.push({ ...i }) })).rejects.toThrow(/^SMAPI_INSTALL_FAILED/);
+      expect(tracked.at(-1)).toMatchObject({ step: 'smapi_run', reason: 'not_found' });
+      expect(await names()).toEqual(['Stardew Valley.dll']);
+    });
+  });
+});
+
+describe('SMAPI version and package rules (T873)', () => {
+  it('compares against the helper minimum, which matches the mod manifest', async () => {
+    expect(smapiVersionOk('4.4.0')).toBe(false);
+    expect(smapiVersionOk('3.18.6')).toBe(false);
+    expect(smapiVersionOk(SMAPI_MIN_VERSION)).toBe(true);
+    expect(smapiVersionOk(SMAPI_VERSION)).toBe(true);
+    expect(smapiVersionOk(null)).toBeNull();
+    expect(await readSmapiVersion(path.join(tmpdir(), 'nope'))).toBeNull();
+    const manifest = JSON.parse(await readFile(path.join(__dirname, '..', '..', '..', '..', 'assets', 'stardew-mod', 'SeiCompanion', 'manifest.json'), 'utf8'));
+    expect(manifest.MinimumApiVersion).toBe(SMAPI_MIN_VERSION);
+    expect(defaultEnv().smapiSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(sha256(Buffer.from(''))).toHaveLength(64);
+  });
+
+  it("reads a manifest's own UniqueID, never another mod's", () => {
+    expect(manifestUniqueId('{ "UniqueID": "A.B" }')).toBe('a.b');
+    expect(manifestUniqueId('{ "ContentPackFor": { "UniqueID": "x" }, // "UniqueID": "y"\n "uniqueid" : "Mine", }')).toBe('mine');
+    expect(manifestUniqueId('{ "Description": "\\"UniqueID\\": {", "UniqueID": "ok" }')).toBe('ok');
+    expect(manifestUniqueId('{ "Dependencies": [{ "UniqueID": "x" }] }')).toBeNull();
+    expect(manifestUniqueId('not json')).toBeNull();
+  });
 });
 
 /** A PE-shaped buffer with a VS_FIXEDFILEINFO for FileVersion a.b.c.d. */
@@ -485,6 +702,7 @@ describe('game folder finding and version (261104)', () => {
       tmpDir: () => root,
       fetch: (i, o) => fetch(i, o),
       smapiSources: () => [],
+      smapiSha256: null,
       runInstaller: async () => ({ stdout: '', stderr: '' }),
       now: () => 0,
       readCustomPath: async () => saved,
@@ -520,6 +738,7 @@ describe('SMAPI failure causes (261104)', () => {
     ['EPERM: operation not permitted', 'SMAPI_PERMISSION_DENIED'],
     ['Operation did not complete successfully because the file contains a virus', 'SMAPI_ANTIVIRUS_SUSPECTED'],
     ['getaddrinfo ENOTFOUND', 'SMAPI_NETWORK_FAILED'],
+    ['at System.ConsolePal.Clear()', 'SMAPI_INSTALL_FAILED'],
     ['something else', 'SMAPI_INSTALL_FAILED'],
   ])('%s -> %s', (text, code) => {
     expect(smapiRunFailCode(text)).toBe(code);

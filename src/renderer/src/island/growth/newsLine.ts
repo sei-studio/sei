@@ -10,6 +10,7 @@ type T = (key: string, vars?: Record<string, string | number>) => string;
 const PROBLEM: Record<string, string> = {
   newer: 'This island was saved by a newer version of Sei. Update Sei to see it.',
   unreadable: "Sei can't read the island's file right now. Nothing in it was changed.",
+  restored: 'The island was restored from an earlier day, so the newest things may be missing.',
   broken: "The island's file was damaged, so it starts anew. The old file was kept.",
 };
 export const problemLine = (p: GrowLook['problem'], t: T): string | null => (p && PROBLEM[p] ? t(PROBLEM[p]) : null);

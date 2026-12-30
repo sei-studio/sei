@@ -461,6 +461,37 @@ it('an order survives a restart, following does not', () => {
   expect(fig('sui')).toMatchObject({ at: 'bridge', by: 'player' });
   expect(fig('pip')).toMatchObject({ follow: false, by: 'idle' });
 });
+it('whoever only could not be read is not in the town for a while, and keeps their order', () => {
+  act('sui', 'go', 'bridge'); arrive('sui');
+  s.unread = ['sui'];
+  s.setRoster(rosterOf(party.slice(1), 'Mika'));
+  s.sync(now);
+  expect(Object.keys(s.snapshot().figures)).toEqual(['pip', 'lyra']);
+  expect(s.saved().beings.sui).toMatchObject({ at: 'bridge', order: { do: 'go', by: 'player' } });
+  s.unread = [];
+  s.setRoster(rosterOf(party, 'Mika'));
+  s.sync(now);
+  expect(fig('sui')).toMatchObject({ at: 'bridge', by: 'player' });
+  // Really gone while she was away.
+  s.unread = ['sui'];
+  s.setRoster(rosterOf(party.slice(1), 'Mika'));
+  s.unread = [];
+  s.setRoster(rosterOf(party.slice(1), 'Mika'));
+  expect(s.saved().beings.sui).toBeUndefined();
+});
+it('and their day goes on as if they had been there', () => {
+  s.setRoster(rosterOf(party, 'Mika')); s.sync(now);
+  s.unread = ['sui'];
+  s.setRoster(rosterOf(party.slice(1), 'Mika')); s.sync(now);
+  expect(s.saved().days.at(-1)!.people.find((p) => p.id === 'sui')).not.toHaveProperty('left');
+  now += 90 * MIN; s.sync(now);
+  // Nobody does something with somebody who is not to be seen.
+  for (const f of Object.values(s.snapshot().figures)) expect(f.own?.with ?? []).not.toContain('sui');
+  s.unread = [];
+  s.setRoster(rosterOf(party, 'Mika')); s.sync(now);
+  const was = s.saved().days.at(-1)!.people.find((p) => p.id === 'sui')!;
+  expect([was.came, was.left]).toEqual([undefined, undefined]);
+});
 it('whoever leaves the party leaves the town', () => {
   s.setRoster(rosterOf(party.slice(0, 2), 'Mika'));
   s.sync(now);
@@ -736,6 +767,20 @@ describe('her own day', () => {
       const seen = new Set(all.note.lyra.map((r) => r[0]));
       const own = fig('lyra').own!.act;
       for (let i = 0; i < 90; i++) { pass(1); const o = fig('lyra').own!; if (o.act !== own) expect(seen).not.toContain(actById(o.act)!.n); }
+    });
+    it('whoever could not be read either is still there when both can be', () => {
+      pass(60);
+      act('pip', 'go', 'jetty'); arrive('pip');
+      const saved = from();
+      later();
+      s.unread = ['pip'];
+      s.setRoster(rosterOf(party.filter((p) => p.id !== 'pip'), 'Mika')); s.sync(now);
+      s.join(saved, new Set(), now); s.sync(now);
+      expect(from().beings.pip).toEqual({ ...saved.beings.pip, free: now });
+      expect(noted('pip')).toEqual(saved.note.pip);
+      s.unread = [];
+      s.setRoster(rosterOf(party, 'Mika')); s.sync(now);
+      expect(fig('pip')).toMatchObject({ at: 'jetty', by: 'player' });
     });
     it('whoever was deleted or reset in the meantime does not come back', () => {
       pass(60);

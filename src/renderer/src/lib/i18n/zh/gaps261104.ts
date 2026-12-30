@@ -47,6 +47,7 @@ export const ZH_GAPS_261104: Record<string, string> = {
   "Give Sei a try!": "先来体验一下 Sei！",
   "Best for texting and calling.": "适合聊天和通话。",
   "3x Quest usage. Best for gaming.": "Quest 的 3 倍用量。最适合打游戏。",
+  "Every 3 days: about {minecraft} hours of Minecraft, {minecraftOnCall} with a call, or {calls} hours of calls.": "每 3 天大约可以玩 {minecraft}\u00a0小时 Minecraft，边通话边玩约 {minecraftOnCall}\u00a0小时，只通话约 {calls}\u00a0小时。",
   "{n} credits": "{n} 额度",
   "{n} credits + {bonus} bonus": "{n} 额度 + 赠送 {bonus}",
   "Continue with ChatGPT": "通过 ChatGPT 继续",

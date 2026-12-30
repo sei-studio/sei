@@ -4,13 +4,13 @@
  * keyboard, and what stays open when the graphics go.
  */
 import React from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { openPage, MiniEvent, type MiniElement, type Page } from '../lib/miniDom.testutil';
 
 /** The scene the town talks to: it draws nothing and says what was asked of it. */
 const scenes = vi.hoisted(() => ({
   made: 0, fail: false, hit: (_: unknown): void => {}, rest: (_id: string, _r: 'arrived' | 'stuck'): void => {},
-  people: [] as { id: string; at?: string | null; follows?: string }[], where: {} as Record<string, { place: string | null; moving: boolean }>, did: [] as string[], grown: [] as unknown[],
+  people: [] as { id: string; at?: string | null; follows?: string }[], where: {} as Record<string, { place: string | null; moving: boolean }>, did: [] as string[], view: 'diagonal', grown: [] as unknown[],
 }));
 vi.mock('./sceneFactory', () => ({
   createIslandScene: async () => {
@@ -23,9 +23,9 @@ vi.mock('./sceneFactory', () => ({
       where: (id: string) => scenes.where[id] ?? null,
       placeAt: () => null,
       gesture: (id: string, g: string) => { scenes.did.push(`${id} ${g}`); },
-      turn: none, setView: none, focus: none, setTime: none, setPaused: none, dispose: none,
+      setView: (v: string) => { scenes.view = v; }, focus: none, setTime: none, setPaused: none, dispose: none,
       walk: async () => 'arrived',
-      view: () => 'flat',
+      view: () => scenes.view,
       screenPos: () => ({ x: 640, y: 300 }),
       buildingRects: () => [],
       on: (what: string, f: (h: unknown) => void) => {
@@ -58,7 +58,7 @@ beforeEach(async () => {
   merged.mockResolvedValue({ characters: [] });
   scenes.made = 0;
   scenes.fail = false;
-  Object.assign(scenes, { people: [], where: {}, did: [], grown: [] });
+  Object.assign(scenes, { people: [], where: {}, did: [], view: 'diagonal', grown: [] });
   page = await openPage(vi.stubGlobal, { track, town: undefined, charsListMerged: merged, getConfig: async () => ({ has_been_welcomed: true }), saveConfig: async () => {} });
 });
 afterEach(async () => {
@@ -250,14 +250,96 @@ describe('the return tile and the town', () => {
   });
 });
 
+describe('the line under a clicked companion', () => {
+  const quick = (): MiniElement => page.find('[data-island-quick-chat]')!;
+  const names = (): string[] => quick().querySelectorAll('button').map((b) => b.getAttribute('aria-label') ?? '');
+  const of = (name: string): MiniElement => quick().querySelectorAll('button').find((b) => b.getAttribute('aria-label') === name)!;
+  it('has the face, the field, send, chat, call and play in the order of the Tab key, each with a name, and no words', async () => {
+    await open();
+    await page.click(page.button('Ann'));
+    expect(names()).toEqual(["Open Ann's profile", 'Send', 'Chat', 'Call', 'Play']);
+    expect(quick().querySelectorAll('button,input').map((e) => e.tagName.toLowerCase())).toEqual(['button', 'input', 'button', 'button', 'button', 'button']);
+    for (const b of quick().querySelectorAll('button')) expect([b.getAttribute('title'), b.textContent, b.hasAttribute('tabindex')]).toEqual([b.getAttribute('aria-label'), '', false]);
+    expect(page.document.activeElement).toBe(quick().querySelector('input'));
+  });
+  it('the face opens their page, and closing that goes back to the face in the corner', async () => {
+    await open();
+    await page.act(() => page.button('Ann')!.focus());
+    await page.click(page.button('Ann'));
+    await page.click(of("Open Ann's profile"));
+    expect([panel(), page.find('[data-island-quick-chat]')]).toEqual(['character', null]);
+    await page.key('Escape');
+    expect([panel(), focused()]).toEqual([null, 'face:a']);
+  });
+  it('send sleeps until there is something to send', async () => {
+    const s = await open();
+    const { useChatStore } = await import('../lib/stores/useChatStore');
+    const send = vi.fn(async () => {});
+    await page.act(() => useChatStore.setState({ send } as never));
+    await page.click(page.button('Ann'));
+    expect(of('Send').hasAttribute('disabled')).toBe(true);
+    await page.type(quick().querySelector('input'), '  ');
+    expect(of('Send').hasAttribute('disabled')).toBe(true);
+    await page.type(quick().querySelector('input'), 'come with me ');
+    expect(of('Send').hasAttribute('disabled')).toBe(false);
+    await page.click(of('Send'));
+    expect(send.mock.calls).toEqual([['a', 'come with me', undefined, undefined, { typed: true }]]);
+    expect([of('Send').hasAttribute('disabled'), s.island.getState().drafts.a]).toEqual([true, '']);
+    expect(page.document.activeElement).toBe(quick().querySelector('input'));
+  });
+  it('Escape leaves typed words first, then closes, keeps them, and gives the focus back', async () => {
+    await open();
+    await page.act(() => page.button('Ann')!.focus());
+    await page.click(page.button('Ann'));
+    await page.type(quick().querySelector('input'), 'hey');
+    await page.key('Escape');
+    expect(page.find('[data-island-quick-chat]')).not.toBeNull();
+    await page.key('Escape');
+    expect([page.find('[data-island-quick-chat]'), focused()]).toEqual([null, 'face:a']);
+    await page.click(page.button('Ann'));
+    expect((quick().querySelector('input') as unknown as { value: string }).value).toBe('hey');
+  });
+  it('chat and play open theirs, and Escape in the empty field closes the line', async () => {
+    const s = await open();
+    await page.click(page.button('Ben'));
+    await page.click(of('Play'));
+    expect(s.ui.getState().modal).toMatchObject({ kind: 'games-picker', characterId: 'bb' });
+    await page.act(() => s.ui.getState().closeModal());
+    await page.click(page.button('Ben'));
+    await page.key('Escape');
+    expect(page.find('[data-island-quick-chat]')).toBeNull();
+    await page.click(page.button('Ben'));
+    await page.click(of('Chat'));
+    expect(s.ui.getState().view).toMatchObject({ kind: 'chat', characterId: 'bb' });
+  });
+});
+
+describe('the other view', () => {
+  it('one quiet button without a word goes there and back, and leaves while a companion is clicked or a page is open', async () => {
+    const s = await open();
+    const view = (): MiniElement | null => page.find('[data-key="view"]');
+    expect([view()!.getAttribute('aria-label'), view()!.getAttribute('title'), view()!.textContent, view()!.hasAttribute('tabindex')]).toEqual(['Flat or diagonal view', 'Flat or diagonal view', '', false]);
+    await page.click(view());
+    expect(scenes.view).toBe('flat');
+    await page.click(view());
+    expect(scenes.view).toBe('diagonal');
+    expect(page.document.querySelectorAll('button').filter((b) => /Turn the town/.test(b.getAttribute('aria-label') ?? ''))).toEqual([]);
+    await page.click(page.button('Ann'));
+    expect(view()).toBeNull();
+    await page.key('Escape');
+    await page.act(() => s.ui.getState().navigate({ kind: 'settings' }));
+    expect(view()).toBeNull();
+  });
+});
+
 describe('what grew', () => {
   const sui = 'bbf5b66f-2f0f-4918-a953-a2cf66d5a586';
   /** Answers like main: what a look brought stays until it is said. */
-  async function growing(news: object[], problem: string | null = null): Promise<{ growLook: ReturnType<typeof vi.fn>; growAct: ReturnType<typeof vi.fn> }> {
+  async function growing(news: object[], problem: string | null = null): Promise<{ growLook: Mock<() => Promise<object | null>>; growAct: Mock<() => Promise<object | null>> }> {
     const { newGrowth } = await import('@shared/grow');
     const g = { ...newGrowth('x', Date.now(), 0), homes: { [sui]: { slots: { roof_top: { part: 'flag', since: 0, by: 'self' }, door: { part: 'door home', since: 0, by: 'start' } }, paint: {}, yard: [], moved: 0, next: 0, turns: 0, had: [] } } };
     const answer = (left: object[]): object => ({ growth: problem ? null : { ...g, news: left }, problem, held: false, news: left });
-    const api = { growLook: vi.fn(async () => answer(news)), growAct: vi.fn(async () => ({ ...answer([]), code: 'ok' })) };
+    const api = { growLook: vi.fn(async (): Promise<object | null> => answer(news)), growAct: vi.fn(async (): Promise<object | null> => ({ ...answer([]), code: 'ok' })) };
     Object.assign((globalThis as unknown as { window: { sei: object } }).window.sei, { town: { shown: vi.fn(), view: vi.fn(async () => null), order: vi.fn(), arrived: vi.fn(), attend: vi.fn(), onChanged: () => () => {}, onGesture: () => () => {}, ...api } });
     return api;
   }
@@ -293,6 +375,49 @@ describe('what grew', () => {
     expect(line()).toBe('This island was saved by a newer version of Sei. Update Sei to see it.');
     expect([scenes.grown, t.growAct.mock.calls]).toEqual([[], []]);
   });
+  it('is said once when it cannot be put away, and that is not tried again at once', async () => {
+    const news = [{ kind: 'home', who: sui, slot: 'roof_top', part: 'flag' }];
+    const t = await growing(news);
+    // The disk is full: main answers with what is in the file, news and all.
+    t.growAct.mockImplementation(async () => (t.growAct.mock.calls.length > 20 ? null : { ...(JSON.parse(JSON.stringify(await t.growLook())) as object), code: 'closed' }));
+    const said: string[] = [];
+    await open({}, [who(sui, 'Sui')]);
+    for (let i = 0; i < 12; i++) { await wait(100); if (line() && said.at(-1) !== line()) said.push(line()!); }
+    expect(said).toEqual(['Sui changed their house.']);
+    expect(t.growAct).toHaveBeenCalledTimes(1);
+    // Something new on top of it is said alone.
+    t.growLook.mockImplementation(async () => ({ growth: { ...(await import('@shared/grow')).newGrowth('x', Date.now(), 0), news: [...news, { kind: 'land', land: 'meadow', stage: 3 }] }, problem: null, held: false, news: [] }));
+    const { growLook } = await import('./growth/useGrowth');
+    await growLook();
+    await wait(50);
+    expect(line()).toBe('There is new land by the island.');
+    expect(t.growAct).toHaveBeenCalledTimes(2);
+  });
+  it('stays as it was when the file cannot be read for a moment', async () => {
+    const t = await growing([]);
+    await open({}, [who(sui, 'Sui')]);
+    await wait(600);
+    const { growLook, useGrowthStore } = await import('./growth/useGrowth');
+    const before = useGrowthStore.getState().growth;
+    expect(before).not.toBeNull();
+    t.growLook.mockImplementation(async () => ({ growth: null, problem: 'unreadable', held: false, news: [] }));
+    await growLook();
+    await wait(50);
+    expect(useGrowthStore.getState().growth).toBe(before);
+    expect(line()).toContain("Sei can't read the island's file right now.");
+  });
+  it('a copy that took the place of the file is said before the news', async () => {
+    const t = await growing([{ kind: 'land', land: 'meadow', stage: 3 }]);
+    const look = t.growLook.getMockImplementation()!;
+    t.growLook.mockImplementationOnce(async () => ({ ...(await look()), problem: 'restored' }));
+    await open({}, [who(sui, 'Sui')]);
+    await wait(600);
+    expect([line(), t.growAct.mock.calls.length]).toEqual(['The island was restored from an earlier day, so the newest things may be missing.', 0]);
+    const { growLook } = await import('./growth/useGrowth');
+    await growLook();
+    await wait(50);
+    expect(line()).toBe('There is new land by the island.');
+  });
   it('of another account is put away at once, and asked for anew', async () => {
     const t = await growing([]);
     const s = await open({}, [who(sui, 'Sui')]);
@@ -309,7 +434,7 @@ describe('what grew', () => {
 describe('where the companions are', () => {
   const figure = (o: object): object => ({ at: 'house2', walking: false, sit: false, follow: false, doing: null, walk: 0, icon: null, by: null, ...o });
   /** The other side: answers a view report, takes orders, and can push. */
-  function town(first: unknown): { shown: ReturnType<typeof vi.fn>; view: ReturnType<typeof vi.fn>; order: ReturnType<typeof vi.fn>; arrived: ReturnType<typeof vi.fn>; push(s: unknown): Promise<void>; gesture(id: string, g: string): Promise<void> } {
+  function town(first: unknown): { shown: ReturnType<typeof vi.fn>; view: ReturnType<typeof vi.fn>; arrived: ReturnType<typeof vi.fn>; push(s: unknown): Promise<void>; gesture(id: string, g: string): Promise<void> } {
     let changed: (s: unknown) => void = () => {};
     let moved: (g: unknown) => void = () => {};
     const api = {
@@ -322,7 +447,6 @@ describe('where the companions are', () => {
   const sui = 'bbf5b66f-2f0f-4918-a953-a2cf66d5a586';
   const withSui = [who(sui, 'Sui')];
   const her = (): (typeof scenes.people)[number] | undefined => scenes.people.find((p) => p.id === sui);
-  const orders = (): MiniElement[] => page.find('[data-island-orders]')?.querySelectorAll('button') ?? [];
 
   it('she stands where the town says, walks when it changes, and the end of the walk is told once', async () => {
     const t = town({ figures: { [sui]: figure({ at: 'jetty' }) } });
@@ -360,29 +484,11 @@ describe('where the companions are', () => {
     await loseGraphics();
     expect(t.shown.mock.calls).toEqual([[true], [false], [true], [false]]);
   });
-  it('a click on her offers three things to ask for, and asks without a word to the model', async () => {
-    const t = town({ figures: { [sui]: figure({}) } });
-    await open({}, withSui);
-    await page.act(() => scenes.hit({ kind: 'person', id: sui }));
-    expect(orders().map((b) => b.textContent)).toEqual(['Come with me', 'Go to', 'Stay']);
-    await page.click(orders()[0]);
-    await page.click(orders()[1]);
-    const places = page.find('[data-island-places]')!.querySelectorAll('button');
-    expect(places.map((b) => b.textContent)).toEqual(['Campfire', 'Bridge', 'Jetty', 'Big tree', 'Lookout tower', 'Guild', 'Terminal', 'Portal', 'Workshop', "Sui's house", 'Your house']);
-    await page.click(places[1]);
-    expect(page.find('[data-island-places]')).toBeNull();
-    await page.click(orders()[2]);
-    expect(t.order.mock.calls.map((c) => c[0])).toEqual([{ characterId: sui, do: 'follow' }, { characterId: sui, do: 'go', place: 'bridge' }, { characterId: sui, do: 'stay' }]);
-    await t.push({ figures: { [sui]: figure({ at: null, follow: true, walking: true, walk: 2 }) } });
-    expect(her()).toMatchObject({ follows: 'player' });
-    expect(orders()[0].hasAttribute('disabled')).toBe(true);
-  });
-  it('nothing to ask for while the town is off, and in a game', async () => {
+  it('with the town off she still answers a click', async () => {
     town(null);
     await open({}, withSui);
     await page.act(() => scenes.hit({ kind: 'person', id: sui }));
     expect(page.find('[data-island-quick-chat]')).not.toBeNull();
-    expect(orders()).toEqual([]);
     expect(her()).toMatchObject({ at: 'house1' });
   });
   it('a gesture shows on the figure and as a picture over it', async () => {

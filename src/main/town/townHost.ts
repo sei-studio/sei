@@ -52,9 +52,10 @@ export function wireTown(deps: { statusOf(characterId: string): BotStatus | unde
     ...growsFor(async () => {
       const cfg = await loadConfig();
       const all = await party(cfg);
-      const housed = new Set([...housesOf(all).values()].map((c) => c.id));
-      return all.map((c) => ({ id: c.id, housed: housed.has(c.id), look: lookOf(cfg, c.id), about: c.about }));
+      const housed = new Map([...housesOf(all)].map(([house, c]) => [c.id, house]));
+      return all.map((c) => ({ id: c.id, housed: housed.has(c.id), house: housed.get(c.id), look: lookOf(cfg, c.id), about: c.about }));
     }),
+    unread: cards.unread,
     rows: (id, from) => rowsSince(path.join(paths.memoryDir(id), 'chat.jsonl'), from),
     told: (news, by) => void townBuilt(news, by).catch(() => {}),
     report: townReport,
@@ -62,6 +63,7 @@ export function wireTown(deps: { statusOf(characterId: string): BotStatus | unde
   initTown({
     config: loadConfig,
     party: async (cfg) => (await party(cfg)).map((c) => ({ id: c.id, name: c.name, created: c.created, traits: traitsOf(c.id, { look: lookOf(cfg, c.id), about: c.about }) })),
+    unread: cards.unread,
     doingOf: (id) =>
       doingFrom({ status: deps.statusOf(id), chess: isChessActive(id), draw: isDrawActive(id), share: getBackseatState(id) !== null, call: isCallActive(id) }),
     changed: (s) => deps.send(IpcChannel.town.changed, s),

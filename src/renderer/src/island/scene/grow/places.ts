@@ -46,9 +46,10 @@ export const LANDS: Record<string, LandPlace> = {
     spots: [[-2.85, -1.85], [-2, -1.1], [-1.4, -0.55], [-2.3, -0.35], [-3.1, -0.2], [-4.25, 1.35], [-4.5, -0.1], [-3.5, 0.95]],
     decor: stand(3.2, [['fir', -4, -0.6], ['fir', -3.6, -1.9], ['fir', -2.6, -2.6], ['fir', -0.9, -2.5], ['shrub', -4.1, 0.6], ['boulder', -3, -0.9, 0.05]]),
   },
+  // Nothing stands beside its lantern or in front of it: a tree would hide the light.
   shore: {
     first: step(0.1, 15, 0.3), ground: whole('shore'), way: [{ model: 'stairs-3', at: [0.9, 14.6, 0.3] }], z: 0.3,
-    spots: [[-0.4, 15.7], [-1.6, 15.9], [-2.4, 16.8], [-2.3, 17.9], [-1.3, 18.5], [0.6, 18.5], [1.3, 17.6], [1.3, 16.5]],
+    spots: [[-0.4, 15.7], [-1.6, 15.9], [-2.4, 16.8], [-2.3, 17.9], [-1.3, 18.5], [-0.4, 17.3], [1.3, 17.6], [1.3, 16.5]],
     decor: stand(0.3, [['jetty', -0.4, 19.3], ['boulder', -2.8, 15.8, 0.02], ['lantern', 0.2, 18.8], ['boulder', 1.5, 18.6, -0.12]]),
   },
   ruins: {
@@ -63,7 +64,7 @@ export const LANDS: Record<string, LandPlace> = {
   },
 };
 /** Corners of the islets after them. Behind the pool, x 10 to 14.6 and y -6.8 to -1.3, stays free: a building may come there. */
-const ISLETS: readonly Vec3[] = [[8.6, 17.7, -0.5], [19.3, 8.2, 0], [4.2, -5.4, 3], [-9, 11.6, 0.3], [18.9, -3.4, 0.8], [23.2, 7.3, 1.5], [3.4, 18.4, -0.4], [-9.7, 4.6, 1.2]];
+const ISLETS: readonly Vec3[] = [[8.6, 17.7, -0.5], [19.3, 8.2, 0], [4.2, -5.4, 3], [-9, 11.6, 0.3], [18.9, -3.4, 0.8], [13.6, 17.6, 0.4], [3.4, 18.4, -0.4], [-9.7, 4.6, 1.2]];
 const TOPS: readonly string[][] = [['tree'], ['fir'], ['boulder', 'shrub'], ['pillar', 'shrub']];
 /** Where the houses hide the middle of an islet, the places on it that are seen. */
 const PEEK: Record<number, readonly At[]> = {

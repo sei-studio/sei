@@ -54,7 +54,8 @@ export function classifyBlockName(name) {
   if (n === 'grass_block' || n === 'moss_block' || n === 'moss_carpet') return PALETTE.GRASS
 
   if (n === 'snow' || n === 'snow_block' || n === 'powder_snow' ||
-      n === 'ice' || n === 'packed_ice' || n === 'blue_ice' || n === 'frosted_ice') return PALETTE.SNOW
+      n === 'ice' || n === 'packed_ice' || n === 'blue_ice' || n === 'frosted_ice' ||
+      n === 'brittle_ice') return PALETTE.SNOW
 
   // Sand family before the generic stone bucket ("sandstone").
   if (n === 'sand' || n === 'red_sand' || n.includes('sandstone') ||

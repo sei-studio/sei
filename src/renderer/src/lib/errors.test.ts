@@ -298,13 +298,13 @@ describe('ERROR_COPY', () => {
     expect(errorCopyText('PROVIDER_REGION_UNSUPPORTED', undefined, msg)).not.toMatch(/\u2014|VPN/i);
   });
 
-  // 260926 (PR #26): the bot joins 26.2 / 26.3, but the skin mod only works on
+  // 260926 (PR #26): the bot joins 26.2 and up, but the skin mod only works on
   // the wizard's version. The copy lists every joinable version and steers the
   // launcher steps to the wizard's version, never to the protocol table's newest.
-  it('UNSUPPORTED_MC_VERSION lists 26.2 / 26.3 but recommends the skin-mod version', () => {
+  it('UNSUPPORTED_MC_VERSION lists 26.2 and up but recommends the skin-mod version', () => {
     const copy = errorCopyText('UNSUPPORTED_MC_VERSION');
     const newest = supportedVersions[supportedVersions.length - 1];
-    expect(newest).toBe('26.3');
+    expect(newest).toBe('26.4.1');
     expect(copy, copy).toContain(`to ${newest}`);
     expect(copy).toContain(`it runs ${WIZARD_MAX_MC}, with companion skins`);
     expect(copy).not.toContain(`runs ${newest}`);

@@ -1,16 +1,19 @@
 /** Houses, things and lands that come by and by (T845): every part can be drawn, nothing hangs below the lawn, and nothing closes a way. */
 import { describe, expect, it } from 'vitest';
-import { landAt, PARTS, PLANTS, SLOTS, standsOnGround, TUNING } from '../../../../../shared/grow';
-import { R } from '../math';
-import { DOORS, itemOf, SPOTS } from '../layout';
+import { landAt, PARTS, PLANTS, SLOTS, standsOnGround, TUNING, tonesOf, type Slot } from '../../../../../shared/grow';
+import { R, type Vec3 } from '../math';
+import { AXIS, camera, project } from '../camera';
+import { DOORS, itemOf, MODELS, PIVOT, SPOTS } from '../layout';
 import { WalkMap } from '../walkmap';
-import { readModel } from '../dev/soft';
+import { readModel, softPicture } from '../dev/soft';
 import type { Cloud } from '../cloud';
+import { cubes, type Cube } from './body';
 import { Dresser, type HouseView } from './dress';
+import { HOMES } from './homes';
 import { canStand, lampsOf, modelOf, thingOf } from './make';
 import { PATHS, PIECES, TRIMS } from './parts';
 import { DRAWN_ISLETS, LANDS, OPEN, placeOf, YARD } from './places';
-import { inTurns, planOf, type GrowView } from './plan';
+import { inTurns, lanternsOf, planOf, type GrowView } from './plan';
 
 const HOUSES = ['yourHouse', 'house1', 'house2', 'house3', 'house4', 'house5'] as const;
 const lowest = (c: Cloud): number => { let z = Infinity; for (let i = 0; i < c.n; i++) z = Math.min(z, c.lo[2] + c.P[i * 4 + 2] / R); return z; };
@@ -50,7 +53,31 @@ describe('a house', () => {
   }, 40_000);
 });
 
-it('a house full of lights leaves some for the lamp on the beach', () => { expect(inTurns([['a', 'b', 'c'], [], ['x'], ['m', 'n']])).toEqual(['a', 'x', 'm', 'b', 'n', 'c']); });
+describe('doors and windows', () => {
+  const UP = new Set<Slot>(['roof_top', 'roof_face', 'roof_edge', 'chimney', 'door_top', 'door', 'wall', 'window']);
+  // From the two sides the town is seen from: how much of a door or window of the painting is behind a thing on the house.
+  it.each(Object.keys(HOMES))('nothing hangs over one of %s', (model) => {
+    const raw = readModel(model), d = new Dresser(model, raw), open = Object.entries(HOMES[model].open), half = MODELS[model].tiles! / 2, all = cubes(raw), mid: Vec3 = [half, half, 1.4];
+    const only = (take: (c: Cube) => boolean): Cloud => { const own = all.filter(take), of = <T extends Uint16Array | Int8Array | Uint8Array>(a: T): T => { const o = a.slice(0, own.length * 4) as T; own.forEach((c, k) => o.set(a.subarray(c.i * 4, c.i * 4 + 4), k * 4)); return o; }; return { ...raw, n: own.length, P: of(raw.P), N: of(raw.N), C: of(raw.C), V: of(raw.V) }; };
+    const see = (yaw: number, one: Cloud, two: Cloud): Uint8Array => softPicture([{ cloud: one, at: [0, 0, 0], half, id: 1 }, { cloud: two, at: [0, 0, 0.03], half, id: 2 }], yaw, 150, 220, mid).id;
+    const bare = [0, 315].map((yaw) => open.map(([, q]) => { const within = (c: Cube): boolean => c.x >= q[0] && c.x <= q[1] && c.y >= q[2] && c.y <= q[3] && c.z >= q[4] && c.z <= q[5]; return [...see(yaw, only((c) => !within(c)), only(within)).entries()].filter(([, id]) => id === 2).map(([i]) => i); }));
+    const over: string[] = [];
+    for (const p of PARTS.values()) {
+      // what is on the house itself, each shape once: other colours of it are as large
+      if (!p.slot || !UP.has(p.slot) || /^(painted stars|flower box (white|red|blue)|bunting (sea|forest)|knitted band blue|striped awning|(gold|steel|white) frame)$/.test(p.id)) continue;
+      const [, own] = d.split({ slots: { [p.slot]: { part: p.id } }, paint: {} });
+      [0, 315].forEach((yaw, v) => { const now = see(yaw, raw, own); open.forEach(([name], k) => { const px = bare[v][k]; const part = px.filter((i) => now[i] === 2).length / px.length; if (px.length >= 50 && name !== p.slot && part > 0.1) over.push(`${p.id} over ${name} from ${yaw}: ${part.toFixed(2)}`); }); });
+    }
+    expect(over).toEqual([]);
+  }, 120_000);
+});
+
+it('the lantern on the beach has light once the land is finished', () => {
+  const at = (lands: number, stage: number) => lanternsOf(planOf({ houses: {}, ground: {}, lands, stage }));
+  expect(at(2, 2)).toEqual([]);
+  expect(at(3, 0)).toEqual([[[0.55, 18.8, 1.5]]]);
+});
+it('a house full of lights leaves some for the others', () => { expect(inTurns([['a', 'b', 'c'], [], ['x'], ['m', 'n']])).toEqual(['a', 'x', 'm', 'b', 'n', 'c']); });
 
 describe('the places', () => {
   it('leave every door and spot on foot, and nobody can stand in one', () => {
@@ -64,6 +91,31 @@ describe('the places', () => {
     for (let n = 0; n < 5 + DRAWN_ISLETS; n++) { const l = landAt(n); expect(placeOf(l.id)!.spots.length, l.id).toBe(l.spots); }
     expect(Object.keys(LANDS)).toEqual([0, 1, 2, 3, 4].map((n) => landAt(n).id));
   });
+});
+
+describe('the colours', () => {
+  it('only the stone cottage and the timber house get another roof', () => {
+    expect(HOUSES.filter((h) => tonesOf(h, 'roof').length > 0).map((h) => itemOf(h).model)).toEqual(['stone-cottage', 'timber-house']);
+    for (const h of HOUSES) expect(tonesOf(h, 'wall')).toEqual([]);
+  });
+  it('nothing that may get tall stands at the lantern on the beach, or in front of it from either side', () => {
+    const [lx, ly] = [0.2 + 0.18, 18.8];
+    for (const [x, y] of LANDS.shore.spots) for (const [fx, fy] of [[Math.SQRT1_2, Math.SQRT1_2], [0, 1]]) {
+      const before = (x - lx) * fx + (y - ly) * fy, beside = Math.abs((x - lx) * fy - (y - ly) * fx);
+      expect(before < -1 || beside > 0.9, `${x} ${y}`).toBe(true);
+    }
+  });
+});
+
+it('no place of any land is under the buttons in the two lower corners, in a window of 1440x900 or 1280x800', () => {
+  const ids = [...Object.keys(LANDS), ...Array.from({ length: DRAWN_ISLETS }, (_, i) => `islet ${i + 1}`)];
+  for (const [w, h] of [[1440, 900], [1280, 800]]) for (const deg of [0, 315]) for (const id of ids) {
+    const p = placeOf(id)!;
+    for (const [x, y] of p.spots) {
+      const q = project([x, y, p.z], camera(deg), [...PIVOT, 0, 0]), left = q[0] + w / 2, low = h - (q[1] - AXIS + (h + 34) / 2);
+      expect(low > 132 || (left > 228 && left < w - 326), `${id} ${x} ${y} at ${w}, ${deg}`).toBe(true);
+    }
+  }
 });
 
 describe('the plan', () => {

@@ -145,43 +145,40 @@ try {
     check('follow: the stamp says so', /with the player/.test(lastStamp() ?? ''), lastStamp());
   }
 
+  // Orders without a word, straight to the main process: no button gives one any more.
   if (ONLY.includes('menu')) {
     const chats = model.chats;
+    const order = (o) => page.evaluate((q) => window.sei.town.order(q), { characterId: LYRA, ...o });
     await quick(LYRA);
     await page.waitForTimeout(400);
     await shot('7-menu');
-    await page.getByRole('button', { name: 'Go to' }).click();
-    await page.waitForTimeout(300);
-    await shot('8-menu-places');
-    await page.locator('[data-place="tower"]').click();
+    await order({ do: 'go', place: 'tower' });
     check('menu: she sets off', await until(async () => (await place(LYRA)).moving, 5000));
     await page.waitForTimeout(500);
-    await page.getByRole('button', { name: 'Stay', exact: true }).click();
+    await order({ do: 'stay' });
     const asked = await personAt(page, LYRA);
     await page.waitForTimeout(500);
     await rest(LYRA);
     const stood = await personAt(page, LYRA), half = await truth(LYRA);
-    // On a slow machine she may be close to the tower by the time the button is pressed.
+    // On a slow machine she may be close to the tower by the time the order comes.
     check('menu: Stay ends the walk half way', half.at === null && !half.walking && Math.hypot(stood.x - asked.x, stood.y - asked.y) < 1.5, JSON.stringify([half.at, asked, stood]));
-    await page.getByRole('button', { name: 'Go to' }).click();
-    await page.locator('[data-place="bigTree"]').click();
+    await order({ do: 'go', place: 'bigTree' });
     await page.waitForTimeout(500); await rest(LYRA);
     check('menu: at the big tree', (await place(LYRA)).place === 'bigTree');
     await shot('9-menu-tree');
-    const comes = page.getByRole('button', { name: 'Come with me' });
-    await comes.click();
+    await order({ do: 'follow' });
     await page.waitForTimeout(700);
-    await page.getByRole('button', { name: 'Stay', exact: true }).click();
+    await order({ do: 'stay' });
     await page.waitForTimeout(500);
     const [at, was] = [await truth(LYRA), await personAt(page, LYRA)];
     await page.waitForTimeout(3000);
     const now = await personAt(page, LYRA);
     check('menu: Stay on the way to the player stops her there', at.at === null && !at.walking && Math.hypot(now.x - was.x, now.y - was.y) < 0.3 && (await far(LYRA, 'player')) > 1.4, JSON.stringify([at.at, await far(LYRA, 'player')]));
-    await comes.click();
+    await order({ do: 'follow' });
     await page.waitForTimeout(500); await rest(LYRA);
     check('menu: comes to the player', (await far(LYRA, 'player')) < 1.4, (await far(LYRA, 'player')).toFixed(1));
     check('menu: no call to the model', model.chats === chats, `${model.chats - chats}`);
-    await page.getByRole('button', { name: 'Stay', exact: true }).click();
+    await order({ do: 'stay' });
   }
 
   if (ONLY.includes('game')) {

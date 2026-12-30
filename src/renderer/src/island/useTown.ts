@@ -7,7 +7,7 @@
  * happens and everybody stands where people.ts puts them.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { TownGesture, TownIcon, TownOrder, TownSeen, TownSnapshot } from '@shared/town';
+import type { TownGesture, TownIcon, TownSeen, TownSnapshot } from '@shared/town';
 import { sei } from '../lib/ipcClient';
 import { PLAYER_ID } from './people';
 import type { IslandScene, Person, PlaceId } from './sceneFactory';
@@ -29,7 +29,6 @@ export interface Town {
   place(people: Person[]): void;
   /** The player set off. */
   leaving(): void;
-  order(o: TownOrder): void;
 }
 
 /** `doing`: changes whenever a game, a share or a call starts or ends, or the party does. */
@@ -133,5 +132,5 @@ export function useTown(scene: IslandScene | null, seen: Exclude<TownSeen, 'clos
     },
     [scene, arrived],
   );
-  return { snapshot, ready, gestures, place, leaving: useCallback(() => tellNow.current(true), []), order: useCallback((o) => void api?.order(o).catch(() => {}), [api]) };
+  return { snapshot, ready, gestures, place, leaving: useCallback(() => tellNow.current(true), []) };
 }

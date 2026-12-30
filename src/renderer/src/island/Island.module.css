@@ -224,11 +224,44 @@
   height: 18px;
 }
 
-.update {
+/* The free corner. An update stands outside, so the view button moves in by its width. */
+.corner {
   position: absolute;
   right: var(--edge);
   top: var(--edge);
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.update {
   width: 96px;
+}
+
+.update:empty {
+  display: none;
+}
+
+/* Rarely needed, so it hardly shows until somebody goes there. */
+.town .view {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  background: var(--navy);
+  opacity: 0.4;
+}
+
+.town .view svg {
+  width: 20px;
+  height: 20px;
+}
+
+.town .view:hover,
+.town .view:focus-visible {
+  opacity: 1;
 }
 
 .left {
@@ -254,28 +287,6 @@
 .icons {
   display: flex;
   gap: 8px;
-}
-
-.turn {
-  position: absolute;
-  left: 50%;
-  bottom: var(--edge);
-  display: flex;
-  gap: 8px;
-  transform: translateX(-50%);
-}
-
-.town .arrow {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 48px;
-  height: 48px;
-  background: var(--navy);
-}
-
-.town .arrow:hover {
-  background: var(--navy-solid);
 }
 
 /* An icon with one word, standing in the town on a turned square. */
@@ -509,7 +520,7 @@
   border-bottom: 0;
 }
 
-/* Beside a building instead of over it: the point is on the side she stands. */
+/* Next to her instead of over her: the point is on the side she stands. */
 .say[data-side='right']::after,
 .say[data-side='left']::after {
   top: var(--tail);
@@ -528,6 +539,10 @@
   left: 100%;
   border-left-color: var(--isl-cream);
   border-right: 0;
+}
+
+.say[data-side='under']::after {
+  display: none;
 }
 
 .say b {
@@ -587,29 +602,57 @@
   position: absolute;
   left: 0;
   top: 0;
-  width: 440px;
-  padding: 12px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 408px;
+  padding: 6px;
   background: var(--navy);
   border-radius: var(--isl-r);
   pointer-events: auto;
 }
 
+.town .tool {
+  flex: none;
+  width: 36px;
+  height: 40px;
+}
+
+.town .quickFace {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  overflow: hidden;
+  background: #c3d4ec;
+}
+
+.town .quickFace:hover {
+  outline: 2px solid var(--isl-blue);
+}
+
 .field {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  margin: 0 4px 0 6px;
+  background: var(--lift);
+  border-radius: var(--isl-r);
+}
+
+.field:focus-within {
+  background: rgba(134, 190, 255, 0.26);
 }
 
 .field input {
   flex: 1;
   min-width: 0;
-  height: 48px;
-  padding: 0 14px;
+  height: 40px;
+  padding: 0 4px 0 12px;
   font: inherit;
   color: #fff;
-  background: var(--lift);
+  text-overflow: ellipsis;
+  background: none;
   border: 0;
-  border-radius: var(--isl-r);
   outline: 0;
 }
 
@@ -617,40 +660,34 @@
   color: var(--isl-dim);
 }
 
-.field input:focus-visible {
-  background: rgba(134, 190, 255, 0.26);
-}
-
-.town .go {
+.town .go,
+.town .tool {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 56px;
-  height: 48px;
+}
+
+/* Yellow only once there is something to send. */
+.town .go {
+  width: 36px;
+  height: 40px;
   background: var(--isl-yellow);
 }
 
-.town .go:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
 .town .go svg {
+  width: 22px;
+  height: 22px;
   color: var(--isl-ink);
 }
 
-.quickRow {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 8px;
+.town .go:disabled {
+  background: none;
+  cursor: default;
 }
 
-.town .tool {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  flex: 1;
-  padding: 8px 6px;
+.town .go:disabled svg {
+  color: var(--isl-dim);
+  opacity: 0.6;
 }
 
 .town .tool:hover {
@@ -658,39 +695,8 @@
 }
 
 .town .tool svg {
-  width: 34px;
-  height: 34px;
-  margin-bottom: 2px;
-}
-
-.town .tool:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-/* Where to send her: a list under the buttons. */
-.places {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  max-height: calc(100vh - 330px);
-  margin-top: 8px;
-  overflow: auto;
-}
-
-.places .row {
-  min-height: 40px;
-  padding: 6px 8px;
-  font-size: 17px;
-  line-height: 19px;
-}
-
-/* Long words and names take a second line, all of them stay in sight. */
-.places .row span {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  width: 26px;
+  height: 26px;
 }
 
 /* A small picture over somebody's head. */
@@ -723,8 +729,7 @@
   padding: 0 12px;
 }
 @media (max-width: 1040px) {
-  .say,
-  .quickBox {
+  .say {
     width: 400px;
   }
 }

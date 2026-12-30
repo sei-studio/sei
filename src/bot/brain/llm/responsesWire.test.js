@@ -313,6 +313,14 @@ describe('accumulate + finalize', () => {
     expect(err.phase).toBe('stream')
   })
 
+  it('a refusal is one, not an empty answer (261230)', () => {
+    const { acc } = run([
+      { type: 'response.refusal.delta', output_index: 0, delta: 'I cannot' },
+      { type: 'response.completed', response: { status: 'completed' } },
+    ])
+    expect(finalizeResponses(acc)).toMatchObject({ text: '', stopReason: 'refusal' })
+  })
+
   it('response.incomplete keeps what arrived as max_tokens', () => {
     const { acc } = run([
       ...textEvents('cut short').slice(0, -1),

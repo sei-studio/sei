@@ -1,5 +1,5 @@
 /** The growth in the running app (T845): one thing after the other, per account, and out of real transcript rows. */
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -53,7 +53,6 @@ it('starts, counts what was said, and pays a request once', async () => {
 it('keeps no words of anybody in the file', async () => {
   rows.a = [line(T - 60_000)];
   await growLook();
-  const { readFile } = await import('node:fs/promises');
   const text = await readFile(path.join(at.root, 'town', 'growth.json'), 'utf8');
   expect(text).not.toMatch(/private|secret/);
 });
@@ -161,6 +160,39 @@ it('a transcript is counted before it is wiped, but only for who has an island',
   await growBeforeWipe();
   await rm(file);
   expect((await growLook()).growth!.bonds.a.days).toBe(1);
+});
+const held = (code = 'EBUSY'): Error => Object.assign(new Error('held'), { code });
+it('while nobody can say who is here nothing is written, and the island stays as it was', async () => {
+  const g = (await growLook()).growth!;
+  const file = path.join(at.root, 'town', 'growth.json');
+  const before = await readFile(file, 'utf8');
+  now += 5 * 86_400_000;
+  initGrow({ people: async () => { throw held(); }, rows: async () => [], report: (e, p) => { events.push([e, p]); }, now: () => now, tz: () => 60 });
+  expect(await growLook()).toMatchObject({ growth: { seed: g.seed, coins: g.coins }, problem: null, news: [] });
+  expect(await growAct({ do: 'seen' })).toMatchObject({ growth: { seed: g.seed }, code: 'closed' });
+  expect(await readFile(file, 'utf8')).toBe(before);
+  expect(events.at(-1)).toEqual(['town_error', { op: 'growth_people', error_class: 'EBUSY' }]);
+});
+it('a transcript that is held is counted when it can be read again, however late', async () => {
+  let locked = true;
+  const people = async (): Promise<{ id: string; housed: boolean }[]> => [{ id: 'a', housed: true }, { id: 'b', housed: true }];
+  rows.a = [1, 2, 3].map((m) => line(T + m * 60_000));
+  initGrow({ people, rows: async (id) => { if (locked && id === 'a') throw held(); return rows[id] ?? []; }, now: () => now, tz: () => 60 });
+  await growLook();
+  for (let d = 1; d <= 8; d++) { now = T + d * 86_400_000; await growLook(); }
+  expect((await growLook()).growth!.bonds.a).toBeUndefined();
+  locked = false;
+  expect((await growLook()).growth!.bonds.a.days).toBe(1);
+  expect((await growLook()).growth!.late).toEqual({});
+});
+it('an island that came back from its copy says so once, also when nobody was looking', async () => {
+  await growLook();
+  now += 86_400_000;
+  await growLook();
+  await writeFile(path.join(at.root, 'town', 'growth.json'), '{');
+  await growBeforeWipe();
+  expect((await growLook()).problem).toBe('restored');
+  expect((await growLook()).problem).toBeNull();
 });
 it('the window can only ask for what there is', () => {
   for (const a of [{ do: 'land', coins: 5 }, { do: 'home', slot: 'roof_top', id: null }, { do: 'seen' }, { do: 'give', who: 'a', id: 'ladder', colour: 'red' }]) expect(growActionSchema.parse(a)).toEqual(a);

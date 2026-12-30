@@ -157,7 +157,7 @@ export function PlaceBox({ box, party, quest, anchor, drawn, roofs, say }: Place
     const own = { w: el.offsetWidth, h: el.offsetHeight };
     const all = roofs();
     const about = 'at' in box ? box.at : box.kind;
-    const p = freeSpot(size, [own], at, at.y + 40, all, { over: overSpot(size, own, at, MIN_TOP), home: all.find((b) => b.id === about), before: side.current });
+    const p = freeSpot(size, own, at, at.y + 40, all, { over: overSpot(size, own, at, MIN_TOP), home: all.find((b) => b.id === about), before: side.current });
     side.current = p.side;
     moveTo(el, p.x, p.y);
   }, drawn);

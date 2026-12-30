@@ -50,6 +50,9 @@ export function planOf(g: GrowView): Plan {
   return p;
 }
 
+/** The light of each painted lantern on the new lands. */
+export const lanternsOf = (p: Plan): Vec3[][] => p.decor.filter((d) => d.model === 'lantern').map((d) => [[d.at[0] + 0.35, d.at[1], d.at[2] + 1.2]]);
+
 /** There is light for some lamps only: the first of each house and thing, then the second of each, and so on. */
 export function inTurns<T>(groups: readonly (readonly T[])[]): T[] {
   const out: T[] = [];

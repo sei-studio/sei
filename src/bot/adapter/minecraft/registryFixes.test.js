@@ -51,7 +51,7 @@ describe('tier-tag materials read the pickaxe row (pass 84)', () => {
   })
 
   it('every version with the tier material gets it; 1.20.4 (no tier material) is untouched', () => {
-    for (const v of ['1.20.6', '1.21.1', '1.21.4', '26.1', '26.3']) {
+    for (const v of ['1.20.6', '1.21.1', '1.21.4', '26.1', '26.3', '26.4', '26.4.1']) {
       const reg = prismarineRegistry(v)
       fixToolMaterials(reg, mcDataLib)
       expect(digMs(reg, 'iron_ore', 'stone_pickaxe'), v).toBe(1150)
