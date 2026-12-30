@@ -55,7 +55,7 @@ export function drawFace(X: Ctx): Layer {
     }
     if (spec.brows && !spec.skull) {
       const by = low ? 14 : 13,
-        st = k === 'sharp' || spec.mouth === 'stern';
+        st = k === 'sharp' || (spec.mouth === 'stern' && face === 'neutral');
       const br = old ? ['.33.', '3332'] : st ? ['3...', '.333'] : ['.333'];
       const yy = by - (br.length - 1);
       put2(l, br, 10, yy + b, bm);
@@ -119,7 +119,13 @@ export function drawFace(X: Ctx): Layer {
       l.span(20 + b, 18, 21, 'lash', 1);
       l.set(19, 20 + b, 'skin', 4);
       l.set(21, 20 + b, 'skin', 4);
-    } else if (spec.mouth === 'smile' || spec.mouth === 'grin') {
+    } else if (face === 'surprised') {
+      l.set(21, 20 + b, 'mouth', 1);
+      l.set(21, 21 + b, 'mouth', 2);
+    } else if (face === 'sad') {
+      l.set(21, 20 + b, 'skin', 1);
+      l.set(20, 21 + b, 'skin', 1);
+    } else if (face === 'happy' || (face === 'neutral' && (spec.mouth === 'smile' || spec.mouth === 'grin'))) {
       l.set(20, 20 + b, 'mouth', 1);
       l.set(21, 20 + b, 'mouth', 1);
       l.set(19, 19 + b, 'skin', 1);

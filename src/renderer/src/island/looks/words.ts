@@ -4,6 +4,7 @@
  */
 import { extraKind } from '../figure/look';
 import type { Seen } from './seen';
+import { restingFace } from './temper';
 
 /**
  * How much of one field is read. These texts also come with other people's public companions, and the patterns below take four times as
@@ -233,6 +234,8 @@ export interface Sheet {
   age?: unknown;
   background?: unknown;
   appearance?: unknown;
+  personality?: unknown;
+  card_line?: unknown;
 }
 
 /** The appearance block of a companion made in the app. */
@@ -293,6 +296,8 @@ export function readSheet(sheet: Sheet): Seen {
   seen.extras = tidyExtras(extras);
   const coloured = seen.extras.find((x) => /Scarf|Tie|tie|Necklace|Cloak|Cape|Apron/.test(x));
   if (coloured) seen.extraColor = colourOf(`${outfit}. ${bits}`, pieceOf(EXTRAS, coloured));
+  const tone = sheet.personality && typeof sheet.personality === 'object' ? (sheet.personality as { tone?: unknown }).tone : undefined;
+  Object.assign(seen, restingFace([tone, sheet.card_line].filter((v) => typeof v === 'string').join('. '), text('overall', 'distinguishing_features')));
   if (sheet.background === 'robot') seen.being = { kind: 'robot' };
   return strip(seen);
 }

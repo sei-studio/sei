@@ -12,6 +12,7 @@ import { readPortrait, shrink } from './portrait';
 import type { Seen } from './seen';
 import { readSkin } from './skin';
 import { readStardew, type StardewRow } from './stardew';
+import { restingFace } from './temper';
 import { readDescription, readSheet } from './words';
 
 const rgb = (hex: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
@@ -19,12 +20,13 @@ const near = (a: string | undefined, b: string): number => (a ? Math.hypot(...rg
 const names = (l: readonly { name: string }[]): string[] => l.map((o) => o.name);
 
 /** A plain drawn portrait: a head with hair, eyes and clothes on a background. */
-async function portrait(o: { back: string; hair: string; skin: string; cloth: string; long?: boolean; eyes?: string; shade?: string }, size = 640): Promise<Seen> {
+async function portrait(o: { back: string; hair: string; skin: string; cloth: string; long?: boolean; eyes?: string; shade?: string; mouth?: string; whites?: boolean }, size = 640): Promise<Seen> {
   const strands = o.long ? `<rect x="22" y="30" width="12" height="70" fill="${o.hair}"/><rect x="66" y="30" width="12" height="70" fill="${o.hair}"/>` : '';
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 100 100"><rect width="100" height="100" fill="${o.back}"/>
     <ellipse cx="50" cy="36" rx="25" ry="26" fill="${o.hair}"/><rect x="43" y="56" width="14" height="16" fill="${o.skin}"/><path d="M14 100 Q16 70 50 70 Q84 70 86 100Z" fill="${o.cloth}"/>${strands}
     <ellipse cx="50" cy="42" rx="17" ry="20" fill="${o.skin}"/><path d="M33.500 38 A17 20 0 0 0 66.500 38Z" fill="${o.shade ?? o.skin}"/><path d="M32 34 Q50 20 68 34 L68 28 Q50 10 32 28Z" fill="${o.hair}"/>
-    <ellipse cx="43" cy="43" rx="3" ry="3.500" fill="${o.eyes ?? '#1c2430'}"/><ellipse cx="57" cy="43" rx="3" ry="3.500" fill="${o.eyes ?? '#1c2430'}"/><rect x="46" y="54" width="8" height="1.500" fill="#803030"/></svg>`;
+    ${o.whites ? [43, 57].map((x) => `<ellipse cx="${x}" cy="42.500" rx="6" ry="4.500" fill="#201820"/><ellipse cx="${x}" cy="43" rx="5" ry="3.500" fill="#fbfaf8"/>`).join('') : ''}
+    <ellipse cx="43" cy="43" rx="3" ry="3.500" fill="${o.eyes ?? '#1c2430'}"/><ellipse cx="57" cy="43" rx="3" ry="3.500" fill="${o.eyes ?? '#1c2430'}"/>${o.mouth ?? '<rect x="46" y="54" width="8" height="1.500" fill="#803030"/>'}</svg>`;
   const { data, info } = await sharp(Buffer.from(svg)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const pic = { data, width: info.width, height: info.height };
   return readPortrait(shrink(pic), pic).seen;
@@ -51,6 +53,26 @@ describe('a portrait', () => {
       expect(near(s.eyeColor, o.eyes), `eyes at ${size}`).toBeLessThan(40);
     }
     expect((await portrait({ ...o, eyes: '#1c1c1c' })).eyeColor).toBeUndefined();
+  }, 30_000);
+  it('tells red and grey eyes from a blush and from shade, when it can see them well', async () => {
+    const o = { back: '#dfe6ee', hair: '#26232d', skin: '#edd5cc', cloth: '#3f6fb0', whites: true };
+    for (const eyes of ['#c23a38', '#8f8d8e']) expect(near((await portrait({ ...o, eyes }, 1024)).eyeColor, eyes), eyes).toBeLessThan(40);
+    expect(near((await portrait({ ...o, eyes: '#3a7b97' }, 1024)).eyeColor, '#3a7b97')).toBeLessThan(40);
+    // Red cheeks and grey clothes are no eyes.
+    const cheeks = '<ellipse cx="40" cy="51" rx="4" ry="2.500" fill="#eda79c"/><ellipse cx="60" cy="51" rx="4" ry="2.500" fill="#eda79c"/>';
+    for (const more of [{ mouth: cheeks }, { cloth: '#8f8d8e' }]) expect((await portrait({ ...o, whites: false, ...more, eyes: '#1c1c1c' }, 1024)).eyeColor ?? '').not.toMatch(/^#(8|9|c|d)/);
+  }, 30_000);
+  it('sees a smile, and says nothing about any other mouth', async () => {
+    const o = { back: '#dfe6ee', hair: '#5a3c28', skin: '#f2cdb0', cloth: '#2f5fb0' },
+      line = (d: string, more = 'fill="none" stroke-width="1"'): string => `<path d="${d}" stroke="#602020" stroke-linecap="round" ${more}/>`,
+      mouth = async (m: string): Promise<Seen['mouth']> => (await portrait({ ...o, mouth: m }, 1024)).mouth;
+    expect(await mouth(line('M44 53 Q50 57.500 56 53'))).toBe('smile');
+    expect(await mouth(line('M43 52.500 Q50 54 57 52.500 Q50 60 43 52.500Z', 'fill="#ffffff" stroke-width=".8"'))).toBe('grin');
+    expect(await mouth(line('M45 54.500 H55'))).toBeUndefined();
+    expect(await mouth(line('M44 56 Q50 52 56 56'))).toBeUndefined();
+    expect(await mouth('')).toBeUndefined();
+    // A mask, with its edge over the nose.
+    expect(await mouth('<path d="M32 48 Q50 46 68 48 L66 58 Q50 66 34 58Z" fill="#30303a"/>')).toBeUndefined();
   }, 30_000);
   it('goes by the lit half of a face, not by the half in the shade', async () => {
     const pic = (skin: string, shade: string): Promise<Seen> => portrait({ back: '#3a4450', hair: '#dfd9df', skin, cloth: '#221e21', shade });
@@ -148,6 +170,35 @@ describe('written looks', () => {
     expect(readDescription('She is a catgirl with silver hair.', false)).toMatchObject({ masc: false, extras: ['Cat ears'], hairColor: '#d4d8e4' });
     expect(readDescription('He loves his cat and the forest.', false).extras).toBeUndefined();
   });
+  it('a face: one that is named, then the temper, and no answer when it can be both', () => {
+    const says = (short: string, card = ''): unknown => restingFace(short, card);
+    for (const t of ['A baker with a warm smile for everyone.', 'Always smiling, even in the rain.', 'A cheerful gardener.', 'She is warm, chatty and loves bees.']) expect(says(t), t).toEqual({ mouth: 'smile' });
+    expect(says('A pirate with a cocky grin.')).toEqual({ mouth: 'grin' });
+    for (const t of ['A stoic guard.', 'He never smiles.', 'She doesn’t smile.', 'A captain with a permanent scowl.', 'Stern but fair judge.', 'A cold, silent hunter.']) expect(says(t), t).toEqual({ mouth: 'stern' });
+    expect(says('A clerk with a blank expression.')).toEqual({ mouth: 'neutral' });
+    // Said of something else, turned around, or both at once.
+    for (const t of ['Sells cold drinks and warm bread.', 'A potter who is not cheerful at all.', 'Not a gentle person.', 'A gruff but playful sailor.', 'Playful, with a dry wit.', 'A kind of wizard.', '']) expect(says(t), t).toEqual({});
+  });
+  it('a face from a whole card: the short text goes first, and one word of many is not enough', () => {
+    const card = 'You keep bees. You are blunt with strangers and ruthless at cards.';
+    expect(restingFace('A cheerful beekeeper.', card)).toEqual({ mouth: 'smile' });
+    expect(restingFace('A beekeeper.', card)).toEqual({ mouthGuess: 'stern' });
+    expect(restingFace('A beekeeper.', `${card} You are gentle with bees.`)).toEqual({});
+    expect(restingFace('A beekeeper.', 'You are blunt with strangers.')).toEqual({});
+    expect(restingFace('A beekeeper.', `${card} You wear a flat expression.`)).toEqual({ mouth: 'stern' });
+    expect(restingFace('A beekeeper.', 'You wear a flat expression.')).toEqual({ mouth: 'neutral' });
+    // A smile that is told about somebody hard is a moment, not their face.
+    expect(restingFace('A beekeeper.', `${card} Now and then a warm smile.`)).toEqual({ mouthGuess: 'stern' });
+    const t0 = performance.now();
+    restingFace('cold '.repeat(40_000), 'not warm smile '.repeat(40_000));
+    expect(performance.now() - t0).toBeLessThan(700);
+  });
+  it('a sheet: the face comes from tone and card line', () => {
+    expect(readSheet({ personality: { tone: 'stoic and meticulous' }, appearance: {} }).mouth).toBe('stern');
+    expect(readSheet({ personality: { tone: 'sunny, earnest' }, card_line: 'A florist who talks to her plants.' }).mouth).toBe('smile');
+    expect(readSheet({ personality: { tone: 'gentle and brooding' } }).mouth).toBeUndefined();
+    expect(readSheet({ personality: 'sunny', card_line: 7, appearance: { distinguishing_features: ['a crooked grin'] } }).mouth).toBe('grin');
+  });
   it('a Stardew Valley look: every number of the game leads to a part that exists', () => {
     const row: StardewRow = { gender: 'female', skin: 4, hair: 30, hairColor: '#FF00AA', eyeColor: '#00aa00', shirt: 1000, pants: 3, pantsColor: '#112233', accessory: 8, source: 'auto', version: 2 };
     expect(readStardew(row)).toMatchObject({ masc: false, hair: 'Pigtails', hairColor: '#ff00aa', bottom: 'Skirt', bottomColor: '#112233', extras: ['Round glasses'] });
@@ -178,6 +229,24 @@ describe('a look for each companion', () => {
     const l = lookFor(c('a', { portrait: seen, sheet: { hair: 'Two buns', hairColor: '#c23a38' }, stardew: { hairColor: '#3aa3a0' } }));
     expect(l).toMatchObject({ hair: 'Two buns', hairColor: '#3aa3a0', skin: '#fdebdf', topColor: '#2a2a3a' });
     expect(lookFor(c('a', { portrait: seen })).hair).toMatch(/^Long/);
+  });
+  it('the face at rest: what is written, then a smile in the portrait, and neutral when nobody knows', () => {
+    const smiling: Seen = { ...seen, mouth: 'smile' },
+      grinning: Seen = { ...seen, mouth: 'grin' };
+    for (let i = 0; i < 40; i++) {
+      const l = lookFor(c(`m${i}`, { portrait: seen, voice: i % 2 ? 'male' : 'female' }));
+      expect(l.mouth).toBe('neutral');
+      // Sharp eyes come with a frown: not by chance.
+      expect(l.eyes).not.toBe('Sharp');
+    }
+    expect(lookFor(c('a', { portrait: smiling })).mouth).toBe('smile');
+    expect(lookFor(c('a', { portrait: smiling, words: { mouth: 'stern' } }))).toMatchObject({ mouth: 'stern', eyes: 'Sharp' });
+    expect(lookFor(c('a', { portrait: grinning, words: { mouth: 'neutral' } })).mouth).toBe('neutral');
+    expect(lookFor(c('a', { portrait: grinning, words: { mouth: 'smile' } })).mouth).toBe('grin');
+    expect(lookFor(c('a', { portrait: seen, words: { mouth: 'smile' }, sheet: { mouth: 'stern', eyes: 'Big' } }))).toMatchObject({ mouth: 'stern', eyes: 'Big' });
+    // A guess counts for less than the portrait.
+    expect(lookFor(c('a', { portrait: grinning, words: { mouthGuess: 'stern' } }))).toMatchObject({ mouth: 'grin' });
+    expect(lookFor(c('a', { portrait: seen, words: { mouthGuess: 'stern' } }))).toMatchObject({ mouth: 'stern', eyes: 'Sharp' });
   });
   it('clothes come from the skin, unless it is the skin of somebody else', () => {
     const own: Seen = { hairColor: '#c8c8dc', skin: '#f8e0d0', topColor: '#8a1c2c', bottomColor: '#101010', shoeColor: '#503010' };
@@ -250,6 +319,18 @@ describe('a look for each companion', () => {
     expect(real.fresh.a.look).toEqual(real.looks.get('a'));
     // The portrait is away for a while: nothing changes.
     expect(looksFor([waits], { kept: keptFrom(real.fresh) }).looks.get('a')).toEqual(real.looks.get('a'));
+  });
+  it('a look saved before faces were read gets its mouth, once, and stays as it is otherwise', () => {
+    const a = known('a', seen, { words: { mouth: 'stern' } }),
+      { mouth: _, ...old } = { ...looksFor([a]).looks.get('a')!, eyes: 'Big', hair: 'Mohawk' };
+    const next = looksFor([a, wolf('w', '#8d8a92')], { kept: keptFrom({ a: { look: old, portrait: a.mark! }, w: { look: { being: { kind: 'animal', species: 'wolf' } }, portrait: 'x' } }) });
+    expect(next.looks.get('a')).toEqual({ ...old, mouth: 'stern' });
+    expect(next.fresh.a).toEqual({ look: { ...old, mouth: 'stern' }, portrait: a.mark });
+    expect(looksFor([a], { kept: keptFrom(next.fresh) }).fresh).toEqual({});
+    // No portrait at hand: shown with a mouth, saved when there is one.
+    const waits = looksFor([c('a')], { kept: keptFrom({ a: { look: old, portrait: 'x' } }) });
+    expect(waits.looks.get('a')).toEqual({ ...old, mouth: 'neutral' });
+    expect(waits.fresh).toEqual({});
   });
   it('Marv stays red, and nobody looks like him, Sui, Lyra or the player', () => {
     const marv = c(DEFAULT_CHARACTER_UUIDS.marv, { created: '2026-09-01' }),
