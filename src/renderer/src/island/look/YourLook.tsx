@@ -1,6 +1,6 @@
 /**
- * "Your look" (T845): the player makes the figure that walks in the town. Every way out keeps what was made, like the profile editors do;
- * Undo is the way back. Saved in this profile's settings on this computer, sent nowhere.
+ * "Your look" (T845): the player makes the figure that walks in the town. Every way out keeps what was made, like the profile editors do,
+ * and so does a moment without a change, for who quits the app in here; Undo is the way back. Saved in this profile's settings on this computer, sent nowhere.
  */
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useT } from '../../lib/i18n';
@@ -17,8 +17,10 @@ import styles from './YourLook.module.css';
 
 const SIDES: Dir[] = ['f', 'r', 'b', 'l'];
 const UNDO_STEPS = 100;
-/** A look nobody changed for this long is drawn for the town ahead of time. */
+/** A look nobody changed for this long is saved, and drawn for the town ahead of time. */
 const REST_MS = 500;
+/** Longer for a name that is being typed. */
+const NAME_REST_MS = 2000;
 
 /** One standing figure. Keeps the last picture until the next one is there. */
 function Figure({ look, dir = 'f', crop = 'whole', className }: { look: Look; dir?: Dir; crop?: Crop; className?: string }): React.ReactElement {
@@ -99,13 +101,17 @@ export function YourLook({ onBack }: { onBack: () => void }): React.ReactElement
   const [side, setSide] = useState(0);
   const [name, setName] = useState('');
   const savedName = useRef('');
+  /** The name from before this page: an empty field means that one, not half of a new one. */
+  const oldName = useRef('');
+  const firstLook = useRef(JSON.stringify(look));
+  const savedLook = useRef(firstLook.current);
   const rows = useMemo(() => rowsOf(tab, look), [tab, look]);
 
   useEffect(() => {
     void sei
       .getConfig()
       .then((cfg) => {
-        savedName.current = (cfg.preferred_name ?? '').trim();
+        savedName.current = oldName.current = (cfg.preferred_name ?? '').trim();
         setName((old) => old || savedName.current);
       })
       .catch(() => {});
@@ -135,28 +141,31 @@ export function YourLook({ onBack }: { onBack: () => void }): React.ReactElement
     return () => window.removeEventListener('keydown', onKey);
   }, [undo]);
 
-  // The town asks for the same sheet a moment later, and finds it ready.
-  useEffect(() => {
-    const timer = setTimeout(() => void sheetSoon(readLook(look)!).catch(() => {}), REST_MS);
-    return () => clearTimeout(timer);
-  }, [look]);
-
-  // Leaving, whichever way: Done, Back, Escape, another screen. Not when the account changed: that figure and name are somebody else's.
-  const leave = useRef(() => {});
-  leave.current = () => {
-    const typed = name.trim();
-    const newName = typed && typed !== savedName.current ? typed : undefined;
-    if (!past.length && !newName) return;
-    sheetNow(readLook(look)!);
+  // Not when the account changed: this figure and name are somebody else's.
+  const [scope] = useState(() => useIslandStore.getState().scope);
+  const save = useRef((_leaving: boolean) => {});
+  save.current = (leaving) => {
+    if (useIslandStore.getState().scope !== scope) return;
+    const text = JSON.stringify(look),
+      wanted = name.trim() || oldName.current,
+      newName = wanted !== savedName.current ? wanted : undefined;
+    // The town is about to be seen: whatever is left of its sheet is drawn now.
+    if (leaving && text !== firstLook.current) sheetNow(readLook(look)!);
+    if (text === savedLook.current && !newName) return;
+    savedLook.current = text;
+    if (newName) savedName.current = newName;
     void useIslandStore.getState().setLook(look, newName);
   };
-  // A layout effect, so that the town knows before it draws its first picture again.
-  useLayoutEffect(() => {
-    const { scope } = useIslandStore.getState();
-    return () => {
-      if (useIslandStore.getState().scope === scope) leave.current();
-    };
-  }, []);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      // The town asks for the same sheet when it is back, and finds it ready.
+      void sheetSoon(readLook(look)!).catch(() => {});
+      save.current(false);
+    }, name.trim() === savedName.current ? REST_MS : NAME_REST_MS);
+    return () => clearTimeout(timer);
+  }, [look, name]);
+  // Leaving, whichever way: Done, Back, Escape, another screen. A layout effect, so that the town knows before it draws its first picture again.
+  useLayoutEffect(() => () => save.current(true), []);
 
   const onTabKey = (e: React.KeyboardEvent): void => {
     const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];

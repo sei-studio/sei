@@ -69,6 +69,9 @@ async function save(patch: Partial<UserConfig>, still: () => boolean = () => tru
   }
 }
 
+/** One figure is written after the other, or an older one could come last. */
+let saving: Promise<void> = Promise.resolve();
+
 function track(event: string, props: Record<string, string | boolean>): void {
   try {
     sei.track(event, props);
@@ -104,7 +107,8 @@ export const useIslandStore = create<IslandState>((set, get) => ({
     const same = (): boolean => get().scope === scope;
     // The town first: it is about to be seen again, and the disk can take its time.
     set({ look });
-    await save({ island_look: look, ...(name ? { preferred_name: name } : null) }, same);
+    saving = saving.then(() => (same() ? save({ island_look: look, ...(name ? { preferred_name: name } : null) }, same) : undefined));
+    await saving;
     // The town reads the name again whenever there is a new look, and now it finds the new one.
     if (name && same() && get().look === look) set({ look: { ...look } });
   },
