@@ -2152,6 +2152,7 @@ export const PT_BR: Record<string, string> = {
   "Give Sei a try!": "Experimente o Sei!",
   "Best for texting and calling.": "Ideal pra conversar e ligar.",
   "3x Quest usage. Best for gaming.": "3x o uso do Quest. Ideal pra jogar.",
+  "Every 3 days: about {minecraft} hours of Minecraft, {minecraftOnCall} with a call, or {calls} hours of calls.": "A cada 3 dias: cerca de {minecraft} horas de Minecraft, {minecraftOnCall} em chamada ou {calls} horas só de chamadas.",
   "{n} credits": "{n, plural, one {# crédito} other {# créditos}}",
   "{n} credits + {bonus} bonus": "{n, plural, one {# crédito} other {# créditos}} + {bonus} de bônus",
   "Continue with ChatGPT": "Continuar com ChatGPT",

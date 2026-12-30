@@ -2152,6 +2152,7 @@ export const RU: Record<string, string> = {
   "Give Sei a try!": "Попробуй Sei!",
   "Best for texting and calling.": "Для переписки и звонков.",
   "3x Quest usage. Best for gaming.": "В 3 раза больше, чем в Quest. Для игр.",
+  "Every 3 days: about {minecraft} hours of Minecraft, {minecraftOnCall} with a call, or {calls} hours of calls.": "Каждые 3 дня: примерно {minecraft, plural, one {#\u00a0час} few {#\u00a0часа} many {#\u00a0часов} other {#\u00a0часа}} Minecraft, {minecraftOnCall} со звонком или {calls, plural, one {#\u00a0час} few {#\u00a0часа} many {#\u00a0часов} other {#\u00a0часа}} одних звонков.",
   "{n} credits": "{n, plural, one {# кредит} few {# кредита} many {# кредитов} other {# кредита}}",
   "{n} credits + {bonus} bonus": "{n, plural, one {# кредит} few {# кредита} many {# кредитов} other {# кредита}} + {bonus} бонусом",
   "Continue with ChatGPT": "Продолжить через ChatGPT",
