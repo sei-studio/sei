@@ -16,6 +16,12 @@ const LYRA = '1c8f6b73-4d2e-4e8f-8b66-3e5d9f2a7c21';
 
 const state = vi.hoisted(() => ({
   config: {} as Record<string, unknown>,
+  /** T868: the active profile, and the profile each config write named. */
+  scope: 'a',
+  wroteTo: [] as Array<string | undefined>,
+  onHostQuit: null as null | (() => void),
+  /** T868: the next config read throws this. */
+  configError: null as Error | null,
   characters: new Set<string>(),
   hosts: [] as Array<{ pid: number; pipe: string; alive: boolean }>,
   resident: null as string | null,
@@ -70,6 +76,7 @@ vi.mock('node:child_process', async (orig) => {
             const m = JSON.parse(line) as { type: string; seq?: number };
             state.received.push(m);
             if (m.type === 'quit') {
+              state.onHostQuit?.();
               sock.end();
               setImmediate(exit);
             } else if (m.type === 'ping') sock.write(JSON.stringify({ type: 'pong', seq: m.seq }) + '\n');
@@ -94,7 +101,7 @@ vi.mock('../packs', () => ({ loadPack: async () => null }));
 vi.mock('../../characterStore', () => ({
   getCharacter: async (id: string) => (state.characters.has(id) ? { id, name: 'Her', portrait_image: null } : null),
 }));
-vi.mock('../../paths', () => ({ paths: { portraitPath: (u: string) => path.join(tmp, `${u}.png`) } }));
+vi.mock('../../paths', () => ({ getActiveScope: () => state.scope, paths: { portraitPath: (u: string) => path.join(tmp, `${u}.png`) } }));
 vi.mock('../../facepack/facepackDev', () => ({ facesEnabled: () => false }));
 vi.mock('../../facepack/facepackStore', () => ({
   packFilePath: () => null,
@@ -107,8 +114,14 @@ vi.mock('../roomStore', () => ({
   onRoomChange: () => () => {},
 }));
 vi.mock('../../configStore', () => ({
-  loadConfig: async () => ({ ...state.config }),
-  updateConfig: async (fn: (c: Record<string, unknown>) => Record<string, unknown>) => {
+  loadConfig: async () => {
+    const err = state.configError;
+    state.configError = null;
+    if (err) throw err;
+    return { ...state.config };
+  },
+  updateConfig: async (fn: (c: Record<string, unknown>) => Record<string, unknown>, opts?: { scope?: string }) => {
+    state.wroteTo.push(opts?.scope);
     // A config write takes a moment (the window a double click raced through).
     await new Promise((r) => setTimeout(r, 5));
     state.config = fn({ ...state.config });
@@ -147,6 +160,8 @@ async function settle(ms = 100): Promise<void> {
 describe('seilink host start / stop / restore', () => {
   beforeEach(() => {
     state.config = {};
+    state.scope = 'a';
+    state.onHostQuit = null;
     state.characters = new Set([SUI, LYRA]);
     state.hosts = [];
     state.script = [];
@@ -218,6 +233,61 @@ describe('seilink host start / stop / restore', () => {
     await settle();
     expect(live()).toHaveLength(1);
     expect(host.seilinkHostStatus().characterId).toBe(SUI);
+  });
+
+  it('T868: a restore says how it ended; one that threw keeps the move-in and works the next time', async () => {
+    await host.restoreSeilinkHost();
+    expect(host.seilinkRestoreOutcome()).toBe('no_move_in');
+    state.config = { seilink_moved_in: { character_id: SUI, moved_in_at: 1 } };
+    state.configError = Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+    await host.restoreSeilinkHost();
+    expect(host.seilinkRestoreOutcome()).toBe('error');
+    expect(host.seilinkRoomUp()).toBe(false);
+    await host.restoreSeilinkHost();
+    expect(host.seilinkRestoreOutcome()).toBe('started');
+    expect(host.seilinkRoomUp()).toBe(true);
+    await host.stopSeilinkHost('user_stop');
+    state.config = { seilink_moved_in: { character_id: SUI, moved_in_at: 1 } };
+    state.characters.delete(SUI);
+    await host.restoreSeilinkHost();
+    expect(host.seilinkRestoreOutcome()).toBe('character_missing');
+    expect(state.config.seilink_move_out_reason).toBe('character_missing');
+  });
+
+  it('T868: the config keeps why she moved out, until the next move-in; she stays out', async () => {
+    await host.startSeilinkHost(SUI);
+    await host.stopSeilinkHost('user_stop', 'dock');
+    expect(state.config).toMatchObject({ seilink_moved_in: null, seilink_move_out_reason: 'user_stop' });
+    await host.restoreSeilinkHost();
+    expect(host.seilinkRoomUp()).toBe(false);
+    await host.startSeilinkHost(SUI);
+    expect(state.config.seilink_move_out_reason).toBeUndefined();
+    // Her file went away under the open room (the ownership sweep): an end is recorded, now.
+    await host.onSeilinkCharacterRemoved(SUI);
+    await settle(20);
+    expect(state.config).toMatchObject({ seilink_moved_in: null, seilink_move_out_reason: 'character_removed' });
+    expect(state.events.filter(([e]) => e === 'seilink_ended').at(-1)?.[1]).toMatchObject({ reason: 'character_removed' });
+    // The app closing is not a move-out: she comes back.
+    await host.startSeilinkHost(SUI);
+    host.stopSeilinkHostForQuit();
+    expect(state.config.seilink_moved_in).toMatchObject({ character_id: SUI });
+    expect(state.config.seilink_move_out_reason).toBeUndefined();
+  });
+
+  it('T868: a removal queued before an account switch leaves the next profile and its room alone', async () => {
+    await host.startSeilinkHost(SUI);
+    state.wroteTo = [];
+    const removed = host.onSeilinkCharacterRemoved(SUI);
+    state.scope = 'b'; // b has the same companion on the desktop
+    await removed;
+    expect(host.seilinkRoomUp()).toBe(true);
+    expect(state.wroteTo).toEqual(['a']);
+    // And a stop whose host takes a moment to leave writes where it began.
+    state.wroteTo = [];
+    state.onHostQuit = () => (state.scope = 'c');
+    await host.stopSeilinkHost('user_stop');
+    expect(state.scope).toBe('c');
+    expect(state.wroteTo).toEqual(['b']);
   });
 
   it('261105: seilink_shown at the first verified frame, and the end event carries health and counts', async () => {

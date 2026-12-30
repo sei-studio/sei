@@ -30,6 +30,7 @@
  */
 import { LOGIN_ARG } from './openAtLogin';
 import { LOGIN_LAUNCH_EVENT, LOGIN_LAUNCH_OPENED_EVENT } from '../../shared/openAtLogin';
+import type { EmptyStart } from './emptyStart';
 
 export function isLoginLaunch(i: {
   platform: NodeJS.Platform;
@@ -126,17 +127,25 @@ export class LoginLaunch {
 
   /**
    * The startup restore is done (bootstrap finished, the room's queue idle).
-   * `room` = her host session is up (starting, running or restarting).
+   * `empty` = why there is no room, null while her host session is up
+   * (starting, running or restarting). `retried` (261230, T868): the restore
+   * threw once and was run again.
    */
-  startupSettled(room: boolean): void {
+  startupSettled(empty: EmptyStart | null, retried = false): void {
     if (!this.login || this.settled) return;
     this.settled = true;
     try {
-      this.deps.capture(LOGIN_LAUNCH_EVENT, { outcome: room ? 'room' : 'nothing_to_show', opened: !this.hidden });
+      this.deps.capture(LOGIN_LAUNCH_EVENT, {
+        outcome: empty ? 'nothing_to_show' : 'room',
+        opened: !this.hidden,
+        ...(empty ? { reason: empty.reason } : {}),
+        ...(empty?.failure ? { failure_class: empty.failure } : {}),
+        ...(retried ? { retried: true } : {}),
+      });
     } catch {
       /* ignore */
     }
-    if (!room) this.end('nothing_to_show');
+    if (empty) this.end('nothing_to_show', empty.reason);
   }
 
   /** Her room ended (moved out, failed). Only matters while still hidden. */
@@ -145,11 +154,11 @@ export class LoginLaunch {
     this.end('room_ended');
   }
 
-  private end(reason: LoginLaunchQuitReason): void {
+  private end(reason: LoginLaunchQuitReason, why?: string): void {
     if (!this.hidden || this.ended) return;
     this.ended = true;
     this.queued = [];
-    this.deps.log(`login launch: ${reason}, quitting quietly`);
+    this.deps.log(`login launch: ${reason}${why ? ` (${why})` : ''}, quitting quietly`);
     this.deps.quit(reason);
   }
 }

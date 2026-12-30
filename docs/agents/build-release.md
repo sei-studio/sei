@@ -354,6 +354,14 @@ A build that cannot start must still be able to update itself, and a damaged
   between. Unknown keys from
   a newer build are kept on every write; `schema_version` is stamped and
   migrations are idempotent. Logs carry kinds and key names, never values.
+- **Never delete from a list `loadConfig` gave you (261231, T868).** A missing
+  config reads as defaults and a recovered one may be older, both without an
+  error. The sign-in ownership sweep deletes companions that are "not added",
+  so it reads `readWorldLibraryStrict`: null (missing, damaged, recovered by
+  this process, list dropped) or a failed read ends the sweep; it reads again
+  right before each such delete; and while a `config.corrupt-*` copy names her,
+  or no longer shows its list, she is kept. The last one also keeps another
+  account's leftover for as long as that copy exists.
 - **Recovered is not new (T283).** Onboarding is keyed on `preferred_name`,
   and a config recovered to defaults has none. Every renderer path that
   routes a nameless profile to onboarding (boot `bootDestination`, the
