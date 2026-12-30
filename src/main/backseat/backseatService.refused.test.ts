@@ -9,6 +9,9 @@ import path from 'node:path';
 import type { BackseatTick, BackseatTickOutcome } from '../../shared/backseatIpc';
 import type { ChatMessage } from '../../shared/ipc';
 
+// Up to 60 spoken lines in one test, each through the real transcript on disk.
+vi.setConfig({ testTimeout: 30_000 });
+
 const h = vi.hoisted(() => ({
   word: '',
   answers: [] as Array<{ text: string; refused?: boolean; tool?: { name: string; input: unknown } }>,
