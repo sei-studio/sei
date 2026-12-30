@@ -10,6 +10,7 @@
 import { DEFAULT_CHARACTER_UUIDS } from './defaultCharacters';
 import type { Find } from './grow/parts';
 import { houseLine, type HousePlace } from './grow/words';
+import type { ActSpot, TownChoice } from './townActs';
 
 export const TOWN_HOUSES = ['house1', 'house2', 'house3', 'house4', 'house5'] as const;
 export type TownHouse = (typeof TOWN_HOUSES)[number];
@@ -324,6 +325,8 @@ export type TownDoing = { kind: 'game'; game: string; waiting?: boolean } | { ki
 export interface TownStand {
   /** Where she is, or is walking to. null: somewhere between the places. */
   at: TownPlace | null;
+  /** The exact spot of what she does by herself (townActs.ts): the river bank, beside a house. */
+  spot?: ActSpot;
   walking: boolean;
   sit: boolean;
   /** Walks along with the player. Together with `walking`: is still on the way to them. */
@@ -511,6 +514,11 @@ export interface TownFigure extends TownStand {
   icon: TownIcon | null;
   /** Why she is there. */
   by: 'player' | 'self' | 'idle';
+  /**
+   * What she does by herself, for `playOf` and `stepAt` (townActs.ts). Missing in a game, on a call, after an order, and while she only
+   * stands there. It stays until a snapshot says something else, also after its `until`: somebody who is talked to does not walk off.
+   */
+  own?: TownChoice;
 }
 export interface TownSnapshot {
   figures: Record<string, TownFigure>;
