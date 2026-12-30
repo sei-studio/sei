@@ -93,7 +93,7 @@ export function ttsFailureClass(err: unknown, inBody: boolean): string | null {
   // (Smart App Control / Code Integrity), see speech/runtimeFailure.ts.
   if (msg.startsWith('SPEECH_RUNTIME_FAILED: os_blocked')) return 'speech_runtime_blocked';
   if (msg.startsWith('SPEECH_RUNTIME_FAILED')) return 'speech_runtime';
-  if (msg.startsWith('VOICE_NOT_IN_LIBRARY') || msg.startsWith('VOICE_LIBRARY_UNAVAILABLE')) {
+  if (/^VOICE_(NOT_IN_LIBRARY|LIBRARY_UNAVAILABLE|RETIRED|ELEVEN_KEY_NO_VOICES)/.test(msg)) {
     return 'voice_unavailable';
   }
   if (msg.startsWith('VOICE_NEEDS_PAID_PLAN')) return 'needs_paid_plan';

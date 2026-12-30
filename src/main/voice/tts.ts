@@ -80,12 +80,21 @@ import {
   ttsFailureClass,
   ttsStatusError,
   ttsTransportError,
+  upstreamErrorCode,
   type TtsProvider,
   type TtsTrace,
 } from './ttsFailure';
 import { VOICE_INTERRUPTED, VoiceRun } from './voiceRetry';
 import { voiceGenderFor } from '../speech/localVoice';
-import { forgetFreePlanRefusals, withFreePlanVoice } from './freePlanVoice';
+import {
+  forgetFreePlanRefusals,
+  NoStandInError,
+  withStandInVoice,
+  type StandIn,
+  type StandInReason,
+  type VoiceVerdict,
+} from './freePlanVoice';
+import { isRetiredVoiceId } from '../../shared/retiredVoices';
 import { isCallActive } from './callState';
 import { noteCallLineFailed, noteCallLineVoiced } from './callVoiceRoute';
 import { resolveFishKey } from './fishKeyStore';
@@ -177,8 +186,36 @@ const VOICE_NEEDS_PAID_PLAN =
 /** Same sentinel for the renderer; no stand-in is looked for (freePlanVoice). */
 const VOICE_FREE_USE_BLOCKED =
   'VOICE_NEEDS_PAID_PLAN: ElevenLabs has turned off free use for this account. Upgrade your ElevenLabs plan, or use other voices.';
+/** One of ElevenLabs' default voices (shared/retiredVoices.ts) is gone, and
+ * nothing the key may use can stand in. */
+const VOICE_RETIRED = 'VOICE_RETIRED: ElevenLabs no longer offers this voice. Pick a different voice.';
+/** The key speaks but may not read the account's voices (a restricted key). */
+const VOICE_ELEVEN_KEY_NO_VOICES =
+  'VOICE_ELEVEN_KEY_NO_VOICES: your ElevenLabs key is not allowed to read your voices, so no other voice could be found.';
 const VOICE_ELEVEN_QUOTA = 'VOICE_ELEVEN_QUOTA: your ElevenLabs account is out of credits';
 const VOICE_ELEVEN_KEY_INVALID = 'VOICE_ELEVEN_KEY_INVALID: ElevenLabs rejected your key. Check it in Settings.';
+
+const PLAN_RE = /free[ _-]?(users?|tier|plan)|library voices?|free_users_not_allowed|paid_plan_required|subscription_required/i;
+const QUOTA_RE = /quota_exceeded|insufficient_credits|exceeds your quota/i;
+
+/**
+ * Whether a DIRECT-route refusal is about the voice (freePlanVoice.ts). How
+ * ElevenLabs words a voice it has retired is not documented, so the question
+ * is what it can NOT be: a limit, the credits, the key.
+ */
+export function voiceVerdict(status: number, body: string): VoiceVerdict {
+  if (status < 400 || status >= 500 || status === 429) return null;
+  const known = directElevenLabsError(status, body);
+  if (known === VOICE_NOT_IN_LIBRARY) return 'voice';
+  if (known === VOICE_FREE_USE_BLOCKED) return 'account';
+  if (known === VOICE_NEEDS_PAID_PLAN) return 'plan';
+  if (QUOTA_RE.test(body) || /invalid_api_key|missing_permissions|needs_authorization|unusual[ _]activity/i.test(body)) return null;
+  // "voice_settings" is a field of the request, not the voice.
+  if (status === 404 || status === 410 || /voice/i.test(body.replace(/voice_settings/gi, ''))) return 'voice';
+  // 402 is the credits unless the answer names the voice. A 401 is mostly the
+  // key, but one that does not say so proves nothing.
+  return status === 402 || /api[ _-]?key/i.test(body) ? null : 'unclear';
+}
 
 /**
  * Map a DIRECT-route (the user's own ElevenLabs account) failure to a
@@ -194,7 +231,7 @@ export function directElevenLabsError(status: number, body: string): string | nu
     status >= 400 &&
     status < 500 &&
     status !== 429 &&
-    /free[ _-]?(users?|tier|plan)|library voices?|free_users_not_allowed|paid_plan_required|subscription_required/i.test(body)
+    PLAN_RE.test(body)
   ) {
     // ElevenLabs can also switch free use off for the whole account (its
     // abuse check, often a VPN). No other voice would be served either.
@@ -202,7 +239,7 @@ export function directElevenLabsError(status: number, body: string): string | nu
   }
   // ElevenLabs reports quota as 401 quota_exceeded (long-standing) or 402
   // insufficient_credits (current error table); both mean their own account.
-  if (/quota_exceeded|insufficient_credits|exceeds your quota/i.test(body) || status === 402) {
+  if (QUOTA_RE.test(body) || status === 402) {
     return VOICE_ELEVEN_QUOTA;
   }
   if (status === 401) return VOICE_ELEVEN_KEY_INVALID;
@@ -554,12 +591,13 @@ export type TtsNotice =
       characterId: string;
     }
   | {
-      /** 261231 (T877): the player's own ElevenLabs key is on a free plan,
-       * which may not use the companion's voice, so an allowed voice of that
-       * account spoke the line (freePlanVoice.ts). `noticeId` is the same for
-       * one companion and key: the renderer says it once. */
-      kind: 'free-plan-voice';
+      /** 261231 (T877): the player's own ElevenLabs key cannot speak the
+       * companion's voice (`reason`), so another voice spoke the line
+       * (freePlanVoice.ts). `noticeId` is the same for one companion, key and
+       * reason: the renderer says it once. */
+      kind: 'own-key-stand-in';
       characterId: string;
+      reason: StandInReason;
       noticeId: string;
     };
 
@@ -763,46 +801,102 @@ async function withLibraryStandIn<T>(
   }
 }
 
+/** Gender of the planned voice, as far as it is known. A picked voice without
+ * a gender label says nothing (the sheet may); an older Sei voice is in the
+ * local-voice table. */
+function savedVoiceGender(character: Character, voiceId: string, hint: string | undefined): string | undefined {
+  if (hint) return hint;
+  if (!ownVoicePickOf(character) && !libraryVoicePickOf(character)) return voiceGenderFor(voiceId);
+  const sheet = character.metadata?.soulcaster_sheet as { gender?: unknown } | undefined;
+  return typeof sheet?.gender === 'string' ? sheet.gender : undefined;
+}
+
+/** What standing in needs to know about one line. */
+interface StandInLine {
+  gender?: string;
+  language: ChatLanguage;
+  signal?: AbortSignal;
+  /** Told instead of the call notice (read-aloud, samples). */
+  onStandIn?: (standIn: StandIn) => void;
+}
+
+function sayStandIn(character: Character, line: StandInLine, standIn: StandIn): void {
+  if (line.onStandIn) line.onStandIn(standIn);
+  else emitTtsNotice({ kind: 'own-key-stand-in', characterId: character.id, ...standIn });
+}
+
+const NO_STAND_IN: Record<StandInReason | 'denied', string> = {
+  plan: VOICE_NEEDS_PAID_PLAN,
+  retired: VOICE_RETIRED,
+  missing: VOICE_NOT_IN_LIBRARY,
+  denied: VOICE_ELEVEN_KEY_NO_VOICES,
+};
+
 /**
  * Run one synthesis with the planned voice, or with the one that stands in
- * for it: withLibraryStandIn on the proxy; on the player's own key, an allowed
- * voice when a free ElevenLabs plan refuses the companion's (261231, T877).
- * An own voice on Sei cloud (canFallBack) keeps its Sei stand-in.
+ * for it: withLibraryStandIn on the proxy; on the player's own key, another
+ * voice when ElevenLabs refuses the companion's (261231, T877). An own voice
+ * on Sei cloud (canFallBack) keeps its Sei stand-in.
  */
 async function withStandIn<T>(
   plan: SpeakPlan,
   character: Character,
-  line: { gender?: string; language: ChatLanguage; signal?: AbortSignal; onFreePlanVoice?: (noticeId: string) => void },
+  line: StandInLine,
   attempt: (speakId: string) => Promise<T>,
 ): Promise<T> {
   if (plan.route.kind !== 'direct' || plan.canFallBack) return withLibraryStandIn(plan, character, attempt);
-  let gender: string | null | undefined = line.gender;
-  if (!gender) {
-    // A picked voice without a gender label says nothing (the sheet may);
-    // an older Sei voice is in the local-voice table.
-    const picked = ownVoicePickOf(character) ?? libraryVoicePickOf(character);
-    const sheet = character.metadata?.soulcaster_sheet as { gender?: unknown } | undefined;
-    gender = picked
-      ? typeof sheet?.gender === 'string' ? sheet.gender : null
-      : voiceGenderFor(plan.speakId);
-  }
-  return withFreePlanVoice(
+  return withStandInVoice(
     {
       key: plan.route.key,
       characterId: character.id,
       savedVoiceId: plan.speakId,
-      gender,
+      gender: savedVoiceGender(character, plan.speakId, line.gender),
       language: line.language,
       ...(line.signal ? { signal: line.signal } : {}),
     },
     attempt,
     {
-      refusal: new Error(VOICE_NEEDS_PAID_PLAN),
-      isRefusal: (err) => (err as Error)?.message === VOICE_NEEDS_PAID_PLAN,
-      isGone: (err) => (err as Error)?.message === VOICE_NOT_IN_LIBRARY,
-      onStandIn: line.onFreePlanVoice ?? ((noticeId) => emitTtsNotice({ kind: 'free-plan-voice', characterId: character.id, noticeId })),
+      judge: (err) => (err as { voiceVerdict?: VoiceVerdict } | null)?.voiceVerdict ?? null,
+      errorFor: (why) => NO_STAND_IN[why],
+      onStandIn: (standIn) => sayStandIn(character, line, standIn),
     },
   );
+}
+
+/**
+ * The last stand-in on the player's own key: an on-device voice that is
+ * already installed, when no voice of the account can speak the line and the
+ * device voice speaks its language (a wrong-language voice is not worth it
+ * here: the notice says what to do). Null = the error stands. Downloads
+ * nothing.
+ */
+async function deviceStandInClip(
+  err: unknown,
+  character: Character,
+  text: string,
+  voiceId: string,
+  line: StandInLine,
+): Promise<ArrayBuffer | null> {
+  if (!(err instanceof NoStandInError)) return null;
+  const hint = savedVoiceGender(character, voiceId, line.gender);
+  let clip: ArrayBuffer | null = null;
+  try {
+    const speech = await import('../speech');
+    const gender = speech.voiceGenderFor(voiceId, hint);
+    const language = speech.detectSpokenLanguage(text, line.language);
+    const kokoro = localTtsModel(await loadConfigOrNull()) === 'kokoro' && speech.pickKokoroVoice(gender, language) !== null;
+    const ready =
+      (kokoro && (await speech.packReady('tts-kokoro'))) ||
+      ((language === 'en' || language === 'zh') &&
+        (await speech.packReady(speech.LOCAL_VOICE_SPEC[speech.localVoiceFor(gender, language)].packId)));
+    if (ready) clip = await tryLocalFallbackClip(text, voiceId, line.language, character.id, hint);
+  } catch (deviceErr) {
+    // The account's error is the one the player can act on.
+    console.warn(`[sei/voice] on-device stand-in failed: ${(deviceErr as Error).message}`);
+  }
+  if (line.signal?.aborted) throw new Error(VOICE_INTERRUPTED);
+  if (clip) sayStandIn(character, line, err.standIn);
+  return clip;
 }
 
 /**
@@ -1006,8 +1100,17 @@ async function trySynthesizeFishLine(
  */
 async function ttsAnswerError(res: Response, direct: boolean, wall: boolean): Promise<Error> {
   const text = await res.text().catch(() => '');
-  const directErr = direct && !res.ok ? directElevenLabsError(res.status, text) : null;
-  if (directErr) return new Error(directErr);
+  const direct4xx = direct && !res.ok;
+  const tag = (err: Error): Error =>
+    direct4xx
+      ? Object.assign(err, {
+          voiceVerdict: voiceVerdict(res.status, text),
+          httpStatus: res.status,
+          upstreamCode: upstreamErrorCode(text) ?? undefined,
+        })
+      : err;
+  const directErr = direct4xx ? directElevenLabsError(res.status, text) : null;
+  if (directErr) return tag(new Error(directErr));
   if (!direct && isProxyVoiceRefusal(res.status, text)) return new Error(VOICE_LIBRARY_UNAVAILABLE);
   if (res.status === 402) {
     // 261005: the proxy's ledger is out. A direct (own ElevenLabs key) 402 is
@@ -1021,7 +1124,7 @@ async function ttsAnswerError(res: Response, direct: boolean, wall: boolean): Pr
   if (res.status === 503) return new Error('VOICE_NOT_CONFIGURED: voice service unavailable');
   // Log a truncated excerpt for diagnosis; never bubble upstream bodies.
   console.warn(`[sei/voice] tts upstream ${res.status}: ${text.slice(0, 200)}`);
-  return ttsStatusError(res.status, text);
+  return tag(ttsStatusError(res.status, text));
 }
 
 /** One whole clip. The player hears it only once it is all here, so a
@@ -1227,8 +1330,8 @@ interface SpeakOpts {
   noCloud?: boolean;
   /** See voiceTts args. */
   signal?: AbortSignal;
-  /** Told instead of the call notice when a free-plan voice spoke. */
-  onFreePlanVoice?: (noticeId: string) => void;
+  /** Told instead of the call notice when another voice stood in. */
+  onStandIn?: (standIn: StandIn) => void;
 }
 
 /** Where a read-aloud line for one companion would be spoken. `allowed`
@@ -1281,9 +1384,9 @@ export type ChatReadAloudTtsResult =
       ok: true;
       audio: ArrayBuffer;
       provider: TtsProvider;
-      /** 261231 (T877): an allowed voice spoke for the companion's (see
-       * TtsNotice 'free-plan-voice'). */
-      freePlanNoticeId?: string;
+      /** 261231 (T877): another voice spoke for the companion's (see
+       * TtsNotice 'own-key-stand-in'). */
+      standIn?: StandIn;
     }
   | { ok: false; error: string; provider: TtsProvider };
 
@@ -1301,12 +1404,12 @@ export async function chatReadAloudTts(args: {
 }): Promise<ChatReadAloudTtsResult> {
   const trace = newTtsTrace();
   try {
-    let freePlanNoticeId: string | undefined;
+    let standIn: StandIn | undefined;
     const audio = await voiceTtsClip(args, trace, {
       noCloud: true,
-      onFreePlanVoice: (id) => { freePlanNoticeId = id; },
+      onStandIn: (s) => { standIn = s; },
     });
-    return { ok: true, audio, provider: trace.provider, ...(freePlanNoticeId ? { freePlanNoticeId } : {}) };
+    return { ok: true, audio, provider: trace.provider, ...(standIn ? { standIn } : {}) };
   } catch (err) {
     const error = String((err as Error)?.message ?? err ?? 'failed');
     if (error.startsWith('VOICE_CLOUD_BLOCKED')) noteChatReadAloudSuppressed('speak', trace.provider);
@@ -1440,11 +1543,17 @@ async function voiceTtsClip(
       throw err;
     }
   }
+  const line: StandInLine = { gender: genderHint, language, ...opts };
   try {
-    return await withStandIn(plan, character, { gender: genderHint, language, ...opts }, (id) =>
+    return await withStandIn(plan, character, line, (id) =>
       synthesize(text, id, language, stability, route, context, opts),
     );
   } catch (err) {
+    const device = await deviceStandInClip(err, character, spoken, voiceId, line);
+    if (device) {
+      trace.provider = 'local';
+      return device;
+    }
     // Cloud + own voice + a key ElevenLabs refused: speak this line with the
     // stand-in pool voice through the proxy (the notice already went out).
     // Never for read-aloud: that stand-in is Sei's cloud voice.
@@ -1687,17 +1796,18 @@ async function voiceTtsStreamOpen(
   const prev = args.prev ? speechTextFor(args.prev, language) : undefined;
   const more = args.more === true;
 
-  // 261110: "Sei voices" fallback (see voiceTts): a whole on-device clip
-  // delivered as one chunk + done; the renderer's stream player sniffs it.
+  // A whole on-device clip delivered as one chunk + done; the renderer's
+  // stream player sniffs it.
+  const deliver = (buf: ArrayBuffer): { streamId: string } => {
+    const streamId = `tts-${nextStreamSeq++}`;
+    queueMicrotask(() => {
+      sink({ streamId, chunk: buf });
+      sink({ streamId, done: true });
+    });
+    return { streamId };
+  };
+  // 261110: "Sei voices" fallback (see voiceTts).
   if (isSeiVoicesRoute(route)) {
-    const deliver = (buf: ArrayBuffer): { streamId: string } => {
-      const streamId = `tts-${nextStreamSeq++}`;
-      queueMicrotask(() => {
-        sink({ streamId, chunk: buf });
-        sink({ streamId, done: true });
-      });
-      return { streamId };
-    };
     const paused = seiVoicesPaused();
     if (paused) {
       const clip = await seiVoicesLocalFallback(paused, spoken, voiceId, language, args.characterId, genderHint);
@@ -1717,11 +1827,17 @@ async function voiceTtsStreamOpen(
     }
   }
   let opened: OpenedTtsStream;
+  const line: StandInLine = { gender: genderHint, language, signal: args.signal };
   try {
-    opened = await withStandIn(plan, character, { gender: genderHint, language, signal: args.signal }, (id) =>
+    opened = await withStandIn(plan, character, line, (id) =>
       openTtsStream(route, id, text, language, stability, ttsContextFor(text, language, prev, more), args.signal),
     );
   } catch (err) {
+    const device = await deviceStandInClip(err, character, spoken, voiceId, line);
+    if (device) {
+      trace.provider = 'local';
+      return deliver(device);
+    }
     // Cloud + own voice + a key ElevenLabs refused: stand-in via the proxy
     // (see voiceTts). Pre-flight only, so nothing has reached the sink yet.
     if (!ownKeyFallback(plan, character, err)) throw err;
@@ -1800,7 +1916,7 @@ function pumpTtsStream(
       sink({ streamId, done: true });
     } catch (err) {
       // Cut off while its second try ran: over, not failed.
-      if (eleven?.run.interrupted) {
+      if (eleven?.run.interrupted || (err as Error)?.message === VOICE_INTERRUPTED) {
         sink({ streamId, error: VOICE_INTERRUPTED });
         return;
       }
@@ -1948,6 +2064,7 @@ export async function voicePreviewTts(args: {
     typeof args.calmness === 'number' && Number.isFinite(args.calmness)
       ? Math.min(1, Math.max(0, args.calmness))
       : undefined;
+  if (isRetiredVoiceId(voiceId)) return retiredVoiceSample(voiceId, line, language, calmness, args.characterId);
   // The tag shape is unchanged so entries cached before 260731 at pitch 1 stay
   // valid; only the pitch component of the key is gone.
   const paramTag = calmness !== undefined ? `\n#pitch=1;calm=${calmness}` : '';
@@ -1973,6 +2090,39 @@ export async function voicePreviewTts(args: {
   if (library) forgetLibraryRefusal(voiceId);
   await writeCachedPreview(key, buf);
   return buf;
+}
+
+/**
+ * The sample of a voice ElevenLabs has retired (261231, T877): what a call
+ * would speak, whichever voice that is. On Sei cloud the proxy swaps it; on
+ * the player's own key it is the companion's stand-in, or the installed
+ * on-device voice. Never cached on disk: an old clip would be the old voice,
+ * and who stands in can change.
+ */
+async function retiredVoiceSample(
+  voiceId: string,
+  text: string,
+  language: ChatLanguage,
+  calmness: number | undefined,
+  characterId: string | undefined,
+): Promise<ArrayBuffer> {
+  const saved = characterId ? await getCharacter(characterId) : null;
+  const character = saved ?? ({ id: `sample-${voiceId}`, name: '', metadata: { voiceId } } as unknown as Character);
+  const { route } = await resolveTtsRoute({ own: false });
+  if (route.kind === 'unconfigured') {
+    const clip = await tryLocalFallbackClip(text, voiceId, language, character.id);
+    if (clip) return clip;
+  }
+  const line: StandInLine = { language, onStandIn: () => {} };
+  try {
+    return await withStandIn({ route, speakId: voiceId, canFallBack: false }, character, line, (id) =>
+      synthesize(text, id, language, calmness, route),
+    );
+  } catch (err) {
+    const clip = await deviceStandInClip(err, character, text, voiceId, line);
+    if (clip) return clip;
+    throw err;
+  }
 }
 
 /**

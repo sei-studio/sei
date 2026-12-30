@@ -23,7 +23,7 @@ import { voicePitchRate } from '@shared/voicePitch';
 import { createAudioQueue, type AudioQueue } from './audioQueue';
 import { createSentenceTts } from './sentenceTts';
 import { isVoiceCallActive } from './voiceBridge';
-import { freePlanVoiceNotice } from './freePlanNotice';
+import { standInNotice } from './freePlanNotice';
 import { deviceVoiceOutcomeNotice, deviceVoiceReadAloudNotice, requestDeviceVoice } from './deviceVoice';
 import {
   broadcastRoute,
@@ -50,6 +50,10 @@ export function broadcastNoticeText(cls: BroadcastErrorClass, error: string, pro
         ? t('[voice paused, your ElevenLabs account is out of credits]')
         : t('[voice paused, out of credits]');
     case 'voice_unavailable':
+      if (/VOICE_RETIRED/.test(error)) return t('[voice unavailable, ElevenLabs no longer offers this voice]');
+      if (/VOICE_ELEVEN_KEY_NO_VOICES/.test(error)) {
+        return t('[voice unavailable, your ElevenLabs key needs permission to read voices]');
+      }
       return /VOICE_NEEDS_PAID_PLAN/.test(error)
         ? t('[voice unavailable, it needs a paid ElevenLabs plan or Sei voices]')
         : t('[voice unavailable, this voice is not in your ElevenLabs library]');
@@ -89,7 +93,7 @@ async function chatClip(
   const res = await sei.voiceChatTts(request);
   onProvider(res.provider);
   if (!res.ok) throw new Error(res.error);
-  const notice = res.freePlanNoticeId ? freePlanVoiceNotice(res.freePlanNoticeId) : null;
+  const notice = res.standIn ? standInNotice(res.standIn) : null;
   if (notice) useUiStore.getState().setChatReadAloudNotice(notice);
   return res.audio;
 }

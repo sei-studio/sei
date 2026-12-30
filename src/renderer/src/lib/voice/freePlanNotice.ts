@@ -1,9 +1,9 @@
 /**
- * Free ElevenLabs plan, own key (261231, T877): the companion's voice is not
- * open to it, so main speaks with a voice that is (main/voice/freePlanVoice.ts).
- * The player hears about it once per companion and key, in a call or in
- * read-aloud, whichever comes first. `noticeId` is main's opaque id for that
- * pair; the ones already said are kept in localStorage.
+ * Own ElevenLabs key (261231, T877): it cannot speak the companion's voice, so
+ * main speaks with another one (main/voice/freePlanVoice.ts). The player hears
+ * why once per companion, key and reason, in a call or in read-aloud,
+ * whichever comes first. `noticeId` is main's opaque id for the three; the
+ * ones already said are kept in localStorage.
  */
 import { t } from '../i18n';
 
@@ -22,8 +22,8 @@ function readTold(): string[] {
   }
 }
 
-/** The line to show for this companion and key, or null when it was said. */
-export function freePlanVoiceNotice(noticeId: string): string | null {
+/** The line to show, or null when it was said. */
+export function standInNotice({ reason, noticeId }: { reason: 'plan' | 'retired' | 'missing'; noticeId: string }): string | null {
   const told = readTold();
   if (toldThisRun.has(noticeId) || told.includes(noticeId)) return null;
   toldThisRun.add(noticeId);
@@ -32,6 +32,8 @@ export function freePlanVoiceNotice(noticeId: string): string | null {
   } catch {
     /* said once per run then */
   }
+  if (reason === 'retired') return t('[speaking with another voice, ElevenLabs no longer offers theirs]');
+  if (reason === 'missing') return t('[speaking with another voice, theirs is not in your ElevenLabs account]');
   return t('[speaking with another voice, theirs needs a paid ElevenLabs plan or Sei voices]');
 }
 

@@ -227,7 +227,7 @@ describe('free ElevenLabs plan, another voice speaks (T877)', { timeout: 30_000 
     };
   });
   afterEach(() => vi.unstubAllGlobals());
-  const notice = (noticeId: string, characterId = 'x') => ({ kind: 'free-plan-voice', characterId, noticeId });
+  const notice = (noticeId: string, characterId = 'x', reason = 'plan') => ({ kind: 'own-key-stand-in', characterId, reason, noticeId });
 
   it('is said once per companion and key, also after a restart', async () => {
     const { useVoiceStore } = await liveCall();
@@ -242,6 +242,15 @@ describe('free ElevenLabs plan, another voice speaks (T877)', { timeout: 30_000 
     expect(next.useVoiceStore.getState().callNotice).toBe('');
     push(notice('b', 'y')); // another companion, or a new key
     expect(next.useVoiceStore.getState().callNotice).toBe(TEXT);
+  });
+
+  it.each([
+    ['retired', '[speaking with another voice, ElevenLabs no longer offers theirs]'],
+    ['missing', '[speaking with another voice, theirs is not in your ElevenLabs account]'],
+  ])('%s: says why, without asking for a paid plan', async (reason, text) => {
+    const { useVoiceStore } = await liveCall();
+    push(notice('r', 'x', reason));
+    expect(useVoiceStore.getState().callNotice).toBe(text);
   });
 
   it('with no call on screen it is kept for the next one', async () => {

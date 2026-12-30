@@ -69,7 +69,7 @@ import {
   nextUnvoicedRun,
   type UnvoicedRun,
 } from '../voice/unvoicedLine';
-import { freePlanVoiceNotice } from '../voice/freePlanNotice';
+import { standInNotice } from '../voice/freePlanNotice';
 import { localTtsModel, seiVoicesActive } from '@shared/ttsEngine';
 import { t, uiLanguage } from '../i18n';
 import { joinSentences } from '@shared/uiLanguage';
@@ -1031,6 +1031,7 @@ function friendlyError(err: unknown): string {
   if (/VOICE_NEEDS_PAID_PLAN/.test(msg)) {
     return t('Free ElevenLabs plans cannot play this voice through your key. Pick one of your own voices.');
   }
+  if (/VOICE_RETIRED/.test(msg)) return t('This voice is no longer available.');
   if (/VOICE_ELEVEN_QUOTA/.test(msg)) return t('Your ElevenLabs account is out of credits.');
   if (/VOICE_ELEVEN_KEY_INVALID/.test(msg)) return t('ElevenLabs rejected your key. Check it in Playtime.');
   if (/VOICE_NO_CREDITS/.test(msg)) {
@@ -1172,7 +1173,7 @@ export function libraryVoiceUnavailableNotice(): string {
 /** null = nothing (more) to say. */
 function ttsNoticeText(push: VoiceTtsNoticePush): string | null {
   if (push.kind === 'library-voice-unavailable') return libraryVoiceUnavailableNotice();
-  if (push.kind === 'free-plan-voice') return freePlanVoiceNotice(push.noticeId);
+  if (push.kind === 'own-key-stand-in') return standInNotice(push);
   if (push.kind === 'own-voice-stand-in') return ownVoiceStandInNotice(push.reason);
   if (push.kind === 'sei-voices-fallback') return seiVoicesFallbackNotice(push.reason);
   if (push.kind === 'kokoro-fallback') return kokoroFallbackNotice(push.reason);
@@ -1430,6 +1431,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       } else if (/VOICE_NEEDS_PAID_PLAN/.test(msg)) {
         // 261019: free ElevenLabs plan + a Voice Library (pool) voice.
         set({ callNotice: t('[voice unavailable, it needs a paid ElevenLabs plan or Sei voices]') });
+      } else if (/VOICE_RETIRED/.test(msg)) {
+        set({ callNotice: t('[voice unavailable, ElevenLabs no longer offers this voice]') });
+      } else if (/VOICE_ELEVEN_KEY_NO_VOICES/.test(msg)) {
+        set({ callNotice: t('[voice unavailable, your ElevenLabs key needs permission to read voices]') });
       } else if (/VOICE_ELEVEN_QUOTA/.test(msg)) {
         set({ callNotice: t('[voice paused, your ElevenLabs account is out of credits]') });
       } else if (/VOICE_ELEVEN_KEY_INVALID/.test(msg)) {

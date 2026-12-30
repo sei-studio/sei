@@ -5,7 +5,9 @@
  * the server (or something on the way) closes a connection as the request is
  * sent, or resets it before the answer, the request fails with "fetch failed"
  * and the line is simply not spoken. The next request opens a new connection
- * and works, so the player loses exactly one line.
+ * and works: exactly one line is lost. That is what a test server shows. It
+ * fits the single lost lines players had, but whether their connections broke
+ * this way is not proven; `net_cause` on voice_tts_failed is there to tell.
  *
  * VoiceRun sends such a request once more, immediately, on a connection of its
  * own (freshDispatcher: another pooled socket may be just as dead). It does
@@ -166,7 +168,10 @@ export class VoiceRun {
       return false;
     }
     if (!isBrokenConnection(err)) return false;
-    if (this.opts.signal?.aborted) throw new Error(VOICE_INTERRUPTED);
+    if (this.opts.signal?.aborted) {
+      this.report('skipped', { cause: netCauseOf(err) ?? 'other', phase });
+      throw new Error(VOICE_INTERRUPTED);
+    }
     if (this.deadlineAt - Date.now() < MIN_RETRY_MS) return false;
     this.retry = { cause: netCauseOf(err) ?? 'other', phase };
     console.warn(`[sei/voice] ${this.opts.surface} connection broke (${this.retry.cause}), asking once more`);
@@ -183,12 +188,15 @@ export class VoiceRun {
     if (this.retry) this.report('saved');
   }
 
-  /** voice_retry: how often the second try saved a line. Tokens only. */
-  private report(outcome: 'saved' | 'failed' | 'interrupted'): void {
-    if (this.reported || !this.retry) return;
+  /** voice_retry: what became of a line whose connection broke. `skipped`:
+   * it had been cut off already, so no second try was sent. Such a line used
+   * to count in voice_tts_failed; all outcomes together compare with that.
+   * Tokens only. */
+  private report(outcome: 'saved' | 'failed' | 'interrupted' | 'skipped', broke = this.retry): void {
+    if (this.reported || !broke) return;
     this.reported = true;
     const { surface, provider } = this.opts;
-    const props = { surface, provider, phase: this.retry.phase, cause: this.retry.cause, outcome };
+    const props = { surface, provider, phase: broke.phase, cause: broke.cause, outcome };
     void loadAnalytics()
       .then((a) =>
         a.captureDiagnosticThrottled('voice_retry', `${surface}|${provider}|${props.phase}|${props.cause}|${outcome}`, props, 60_000),

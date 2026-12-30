@@ -124,9 +124,18 @@ export const ZH_MISC: Record<string, string> = {
   // 261019: the user's own ElevenLabs account answered (direct key route).
   '[voice unavailable, it needs a paid ElevenLabs plan or Sei voices]':
     '[语音不可用，这个声音需要 ElevenLabs 付费套餐或 Sei 的声音]',
-  // 261231 (T877): a free ElevenLabs key; an allowed voice speaks instead.
+  // 261231 (T877): the player's own ElevenLabs key cannot speak the
+  // companion's voice; another one speaks instead, or none can.
   '[speaking with another voice, theirs needs a paid ElevenLabs plan or Sei voices]':
     '[正在使用其他声音，TA 的声音需要 ElevenLabs 付费套餐或 Sei 的声音]',
+  '[speaking with another voice, ElevenLabs no longer offers theirs]':
+    '[正在使用其他声音，ElevenLabs 已不再提供 TA 的声音]',
+  '[speaking with another voice, theirs is not in your ElevenLabs account]':
+    '[正在使用其他声音，TA 的声音不在你的 ElevenLabs 账户中]',
+  '[voice unavailable, ElevenLabs no longer offers this voice]':
+    '[语音不可用，ElevenLabs 已不再提供这个声音]',
+  '[voice unavailable, your ElevenLabs key needs permission to read voices]':
+    '[语音不可用，你的 ElevenLabs 密钥需要读取声音的权限]',
   '[voice paused, your ElevenLabs account is out of credits]':
     '[语音已暂停，你的 ElevenLabs 账户额度已用完]',
   '[voice unavailable, ElevenLabs rejected your key]': '[语音不可用，ElevenLabs 拒绝了你的密钥]',
@@ -505,6 +514,7 @@ export const ZH_MISC: Record<string, string> = {
     '你的 ChatGPT 账户没有提供邮箱地址，所以 Sei 无法用它创建账户。',
   // Voice Library voices on Sei cloud (261119).
   "This voice is no longer available.": "这个声音已不再可用。",
+  "ElevenLabs has retired this voice. Pick another to choose how they sound.": "ElevenLabs 已停用这个声音。选择其他声音来决定 TA 的声音。",
   "No longer available. A similar Sei voice speaks for them until you pick another.": "已不再可用。在你另选声音之前，由一个相似的 Sei 声音代为发声。",
   "Use a voice from the library": "使用声音库中的声音",
   "Voice Library link or voice ID": "声音库链接或声音 ID",

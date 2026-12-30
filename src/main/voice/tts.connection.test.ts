@@ -196,8 +196,22 @@ describe('interrupted', () => {
     };
     await expect(say(line.signal)).rejects.toThrow('VOICE_INTERRUPTED');
     expect(server.requests).toHaveLength(1);
-    await new Promise((r) => setTimeout(r, 50));
-    expect(h.diag).not.toHaveBeenCalled();
+    await vi.waitFor(() =>
+      expect(events('voice_retry')).toMatchObject([{ phase: 'request', cause: 'reset', outcome: 'skipped' }]),
+    );
+    expect(events('voice_tts_failed')).toEqual([]);
+  });
+
+  it('a stream cut off before its body breaks: counted once, as skipped', async () => {
+    const line = new AbortController();
+    server.fallback = () => {
+      line.abort();
+      return { kind: 'cut' };
+    };
+    expect(await stream(line.signal)).toEqual({ bytes: [], end: expect.stringMatching(/^VOICE_INTERRUPTED/) });
+    expect(server.requests).toHaveLength(1);
+    await vi.waitFor(() => expect(events('voice_retry')).toMatchObject([{ outcome: 'skipped' }]));
+    expect(events('voice_tts_failed')).toEqual([]);
   });
 
   it.each(['clip', 'stream'] as const)('cut off during the second try (%s): it ends at once and gives nothing', async (how) => {

@@ -1585,6 +1585,10 @@ export const ES: Record<string, string> = {
   "[voice unavailable, this voice is not in your ElevenLabs library]": "[voz no disponible, esta voz no está en tu biblioteca de ElevenLabs]",
   "[voice unavailable, it needs a paid ElevenLabs plan or Sei voices]": "[voz no disponible, necesita un plan de pago de ElevenLabs o las voces de Sei]",
   "[speaking with another voice, theirs needs a paid ElevenLabs plan or Sei voices]": "[hablando con otra voz, la suya necesita un plan de pago de ElevenLabs o las voces de Sei]",
+  "[speaking with another voice, ElevenLabs no longer offers theirs]": "[hablando con otra voz, ElevenLabs ya no ofrece la suya]",
+  "[speaking with another voice, theirs is not in your ElevenLabs account]": "[hablando con otra voz, la suya no está en tu cuenta de ElevenLabs]",
+  "[voice unavailable, ElevenLabs no longer offers this voice]": "[voz no disponible, ElevenLabs ya no ofrece esta voz]",
+  "[voice unavailable, your ElevenLabs key needs permission to read voices]": "[voz no disponible, tu clave de ElevenLabs necesita permiso para leer las voces]",
   "[voice paused, your ElevenLabs account is out of credits]": "[voz en pausa, tu cuenta de ElevenLabs se quedó sin créditos]",
   "[voice unavailable, ElevenLabs rejected your key]": "[voz no disponible, ElevenLabs rechazó tu clave]",
   "[speaking with a Sei voice, add your ElevenLabs key in Playtime to hear their own voice]": "[hablando con una voz de Sei, añade tu clave de ElevenLabs en Tiempo de juego para oír su propia voz]",
@@ -2554,6 +2558,7 @@ export const ES: Record<string, string> = {
   "Some knowledge could not be saved. You can add it later from the companion page.": "Parte del conocimiento no se pudo guardar. Puedes añadirlo más tarde desde la página del personaje.",
   // Voice Library voices on Sei cloud (261119).
   "This voice is no longer available.": "Esta voz ya no está disponible.",
+  "ElevenLabs has retired this voice. Pick another to choose how they sound.": "ElevenLabs ha retirado esta voz. Elige otra para decidir cómo suena.",
   "No longer available. A similar Sei voice speaks for them until you pick another.": "Ya no está disponible. Una voz parecida de Sei habla por el personaje hasta que elijas otra.",
   "Use a voice from the library": "Usar una voz de la biblioteca",
   "Voice Library link or voice ID": "Enlace de la biblioteca de voces o ID de voz",

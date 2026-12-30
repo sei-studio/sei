@@ -902,11 +902,14 @@ export type VoiceTtsNoticePush =
       characterId: string;
     }
   | {
-      /** 261231 (T877): the player's own ElevenLabs key is on a free plan that
-       * may not use the companion's voice; an allowed voice of that account
-       * spoke the line. `noticeId`: one per companion and key, said once. */
-      kind: 'free-plan-voice';
+      /** 261231 (T877): the player's own ElevenLabs key cannot speak the
+       * companion's voice, so another one spoke the line. */
+      kind: 'own-key-stand-in';
       characterId: string;
+      /** 'plan': not on a free ElevenLabs plan. 'retired': ElevenLabs no
+       * longer offers it. 'missing': that account has no such voice. */
+      reason: 'plan' | 'retired' | 'missing';
+      /** One per companion, key and reason; said once. */
       noticeId: string;
     };
 
@@ -2084,8 +2087,9 @@ export interface CharacterOverviewInfo {
   addCount: number | null;
   /**
    * The curated-pool voice its sample plays (bundled clip, no TTS call).
-   * Null for "no voice", or an own ElevenLabs voice you can hear (that one
-   * is synthesized through voicePreview with the character id).
+   * Null for "no voice", a retired voice without a bundled replacement, or an
+   * own ElevenLabs voice you can hear (these are synthesized through
+   * voicePreview with the character id).
    */
   sampleVoiceId: string | null;
 }
@@ -3126,7 +3130,7 @@ export interface RendererApi {
    * with the provider main actually used.
    */
   voiceChatTts(args: { characterId: string; text: string; more?: boolean; prev?: string }): Promise<
-    { ok: true; audio: ArrayBuffer; provider: TtsProvider; freePlanNoticeId?: string } | { ok: false; error: string; provider: TtsProvider }
+    { ok: true; audio: ArrayBuffer; provider: TtsProvider; standIn?: { reason: 'plan' | 'retired' | 'missing'; noticeId: string } } | { ok: false; error: string; provider: TtsProvider }
   >;
   /**
    * Can read-aloud speak for this companion without Sei's cloud voices?

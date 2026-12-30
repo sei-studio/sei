@@ -1,9 +1,11 @@
 /**
- * 261231 (T877): a player on their own FREE ElevenLabs key. ElevenLabs refuses
- * the companion's (Voice Library) voice, so an allowed voice of that account
+ * 261231 (T877): a player on their own ElevenLabs key, which cannot speak the
+ * companion's voice: a Voice Library voice on a free plan, a default voice
+ * ElevenLabs has retired, or one the account no longer has. Another voice
  * speaks. Against a local stand-in for api.elevenlabs.io; the voices are its
  * default voices with their real ids and labels, refusals in the shape its
- * error reference documents.
+ * error reference documents (how it words an expired voice is not documented,
+ * so several guesses are tried).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync } from 'node:fs';
@@ -19,6 +21,19 @@ const h = vi.hoisted(() => ({
   tts: { route: { kind: 'direct', key: 'free-key' } as { kind: string; key?: string }, ownKeyOnCloud: false },
   characters: {} as Record<string, { id: string; name: string; metadata: Record<string, unknown> }>,
   file: '',
+  packs: new Set<string>(),
+  local: vi.fn(),
+}));
+vi.mock('../speech', async () => ({
+  ...(await import('../speech/localVoice')),
+  ...(await import('../speech/packs')),
+  ...(await import('../speech/kokoro')),
+  ...(await import('../speech/spokenLanguage')),
+  packMissingError: (id: string) => new Error(`VOICE_PACK_MISSING:${id}`),
+  synthesizeKokoro: vi.fn(),
+  synthesizeLocal: h.local,
+  packReady: async (id: string) => h.packs.has(id),
+  releaseKokoroEngines: vi.fn(),
 }));
 vi.mock('../lazyAnalytics', () => ({
   loadAnalytics: async () => ({ captureDiagnosticThrottled: h.diag, capture: vi.fn() }),
@@ -76,8 +91,9 @@ const detail = (type: string, code: string, message: string): string =>
 const REFUSED = detail('payment_required', 'paid_plan_required', 'Free users cannot use library voices via the API.');
 const GONE = detail('not_found', 'voice_not_found', 'A voice with voice_id was not found.');
 
-/** The account behind the key. */
-let account: { voices: Row[]; allowed: Set<string>; all: boolean; gone: Set<string>; refusal: { status: number; body: string } };
+type Reply = { status: number; body: string };
+/** The account behind the key. `goneAs`: how a voice in `gone` is refused. */
+let account: { voices: Row[]; allowed: Set<string>; all: boolean; gone: Set<string>; goneAs: Reply; refusal: Reply; list: Answer | null };
 let server: StandInServer;
 let tts: typeof import('./tts');
 let notices: TtsNotice[];
@@ -94,10 +110,10 @@ function elevenLabs(req: { path: string; headers: Record<string, string> }): Ans
     return { kind: 'reply', status: 401, body: detail('authentication_error', 'invalid_api_key', 'Invalid API key') };
   }
   if (req.path.startsWith('/v2/voices')) {
-    return { kind: 'reply', body: JSON.stringify({ voices: account.voices, has_more: false, next_page_token: null }) };
+    return account.list ?? { kind: 'reply', body: JSON.stringify({ voices: account.voices, has_more: false, next_page_token: null }) };
   }
   const id = /text-to-speech\/([^/]+)\//.exec(req.path)?.[1] ?? '';
-  if (account.gone.has(id)) return { kind: 'reply', status: 404, body: GONE };
+  if (account.gone.has(id)) return { kind: 'reply', ...account.goneAs };
   if (account.all || account.allowed.has(id)) return { kind: 'reply' };
   return { kind: 'reply', status: account.refusal.status, body: account.refusal.body };
 }
@@ -125,9 +141,13 @@ beforeEach(async () => {
     allowed: new Set(DEFAULTS.map((v) => v.voice_id)),
     all: false,
     gone: new Set(),
+    goneAs: { status: 404, body: GONE },
     refusal: { status: 402, body: REFUSED },
+    list: null,
   };
   h.characters = {};
+  h.packs = new Set();
+  h.local.mockReset().mockResolvedValue({ samples: new Float32Array([0.1]), sampleRate: 24000 });
   await restart();
 }, 60_000);
 afterEach(async () => {
@@ -161,7 +181,7 @@ describe('four companions on a free key', () => {
     expect(asked()[0]).toBe(saved());
     expect(asked()).toHaveLength(2);
     expect(expected).toContain(nameOf(asked()[1]));
-    expect(notices).toEqual([{ kind: 'free-plan-voice', characterId: id, noticeId: expect.stringMatching(/^[0-9a-f]{16}$/) }]);
+    expect(notices).toEqual([{ kind: 'own-key-stand-in', characterId: id, reason: 'plan', noticeId: expect.stringMatching(/^[0-9a-f]{16}$/) }]);
     // Same voice, without another refusal, for the lines after it; also streamed.
     await say(id);
     const ends: string[] = [];
@@ -224,7 +244,7 @@ describe('four companions on a free key', () => {
     expect(await tts.chatReadAloudTts({ characterId: id, text: 'hello there' })).toMatchObject({
       ok: true,
       provider: 'elevenlabs_key',
-      freePlanNoticeId: expect.any(String),
+      standIn: { reason: 'plan', noticeId: expect.any(String) },
     });
     expect(notices).toEqual([]);
   });
@@ -272,11 +292,37 @@ describe('which voices may stand in', () => {
     expect([spoken.picks.g1.voice, spoken.picks.g2.voice]).toEqual(['cgSgspJ2msm6clMCkdW9', 'cgSgspJ2msm6clMCkdW9']);
   });
 
-  it('every candidate refused: at most three tries, then quiet for a while', async () => {
+  it('every candidate refused: at most three a line, each asked once, then quiet for a while', async () => {
     account.allowed = new Set();
     const id = companion('n', pool('male', 'adult', /American/));
-    for (let i = 0; i < 5; i += 1) await expect(say(id)).rejects.toThrow('VOICE_NEEDS_PAID_PLAN');
+    await expect(say(id)).rejects.toThrow('VOICE_NEEDS_PAID_PLAN');
     expect(asked()).toHaveLength(1 + 3);
+    for (let i = 0; i < 5; i += 1) await expect(say(id)).rejects.toThrow('VOICE_NEEDS_PAID_PLAN');
+    // Roger, Liam, George, Bill and the neutral River.
+    expect(asked()).toHaveLength(1 + 5);
+    expect(listings()).toBe(1);
+  });
+
+  it('a voice nobody labelled is left out when the companion’s gender is known', async () => {
+    const pirate = 'PiRaTePiRaTePiRaTePi';
+    const row = { voice_id: pirate, name: 'Daniel', category: 'generated', labels: {}, is_owner: true, description: 'A deep gravelly baritone pirate' };
+    account.voices = [row];
+    account.allowed = new Set([pirate]);
+    const woman = companion('w', pool('female', 'young', /American/));
+    await expect(say(woman)).rejects.toThrow('VOICE_NEEDS_PAID_PLAN');
+    expect(asked()).toEqual([h.characters.w.metadata.voiceId]);
+    // Nobody knows this companion's gender either: any voice is as good.
+    const unknown = companion('u', 'OwNvOiCeOwNvOiCeOwNv', { voiceOwn: { name: 'Mine' } });
+    await say(unknown);
+    expect(asked().at(-1)).toBe(pirate);
+  });
+
+  it('a voice the player made comes before a default voice of the same kind', async () => {
+    const mine = 'MiNeMiNeMiNeMiNeMiNe';
+    account.voices = [...DEFAULTS, { voice_id: mine, name: 'Mine', category: 'generated', labels: { gender: 'female', age: 'young' }, is_owner: true }];
+    account.allowed.add(mine);
+    await say(companion('w', pool('female', 'young', /American/)));
+    expect(asked().at(-1)).toBe(mine);
   });
 
   it('a male own voice without a gender label follows the companion’s sheet', async () => {
@@ -378,5 +424,286 @@ describe('who is left alone', () => {
     await say(id);
     expect(nameOf(asked().at(-1)!)).toBe('George');
     await unlink(h.file).catch(() => {});
+  });
+});
+
+const ROGER = 'CwhRBWXzGAHq8TQ4Fs17';
+const DARIAN = 'gOupLcAkjEnguROwi4oS';
+/** Guesses at how ElevenLabs may refuse a voice it has retired. */
+const WORDINGS: Array<[string, Reply]> = [
+  ['404 voice_not_found', { status: 404, body: GONE }],
+  ['410 voice_expired', { status: 410, body: detail('gone', 'voice_expired', 'This voice has expired.') }],
+  ['400 voice_disabled', { status: 400, body: detail('invalid_request', 'voice_disabled', 'This voice is disabled.') }],
+  ['403 voice_access_denied', { status: 403, body: detail('forbidden', 'voice_access_denied', 'You do not have access to this voice.') }],
+  ['401 voice_retired', { status: 401, body: detail('authentication_error', 'voice_retired', 'This voice was retired.') }],
+  ['bare 404', { status: 404, body: '' }],
+  ['bare 400', { status: 400, body: '{}' }],
+  ['bare 401', { status: 401, body: '{}' }],
+];
+
+describe('the saved voice is retired', () => {
+  it.each(WORDINGS)('paid key, %s: its replacement speaks, and is kept', async (_n, goneAs) => {
+    account.all = true;
+    account.gone = new Set(DEFAULTS.map((v) => v.voice_id));
+    account.goneAs = goneAs;
+    const id = companion('r', ROGER);
+    await say(id);
+    await say(id);
+    expect(asked()).toEqual([ROGER, DARIAN, DARIAN]);
+    expect(listings()).toBe(0);
+    expect(notices).toMatchObject([{ kind: 'own-key-stand-in', reason: 'retired' }, { reason: 'retired' }]);
+    expect(notices[0]).toEqual(notices[1]);
+    await restart();
+    await say(id);
+    expect(asked().slice(3)).toEqual([ROGER, DARIAN]);
+    expect(h.characters[id].metadata.voiceId).toBe(ROGER);
+  });
+
+  it('free key: the replacement is refused once for all, then the nearest allowed voice', async () => {
+    account.gone = new Set([ROGER]);
+    const id = companion('r', ROGER);
+    await say(id);
+    await say(id);
+    const spoke = asked().at(-1)!;
+    expect(asked()).toEqual([ROGER, DARIAN, spoke, spoke]);
+    expect(['Liam', 'George', 'Bill']).toContain(nameOf(spoke));
+    expect(notices[0]).toMatchObject({ reason: 'retired' });
+    // Another companion: this key's plan is known.
+    account.gone.add('JBFqnCBsd6RMkjVDRZzb');
+    await say(companion('g', 'JBFqnCBsd6RMkjVDRZzb'));
+    expect(asked()).toHaveLength(6);
+  });
+
+  it('after an upgrade the replacement takes over from the nearest voice', async () => {
+    account.gone = new Set([ROGER]);
+    const id = companion('r', ROGER);
+    await say(id);
+    account.all = true;
+    tts.clearOwnKeyFailures();
+    await say(id);
+    await restart();
+    await say(id);
+    expect(asked().slice(-2)).toEqual([ROGER, DARIAN]);
+  });
+
+  it('a retired voice that still works is not replaced', async () => {
+    const id = companion('r', ROGER);
+    await say(id);
+    expect(asked()).toEqual([ROGER]);
+    expect(notices).toEqual([]);
+  });
+
+  it('nothing can stand in: says the voice is retired, not that a plan is missing', async () => {
+    account.gone = new Set(DEFAULTS.map((v) => v.voice_id));
+    account.voices = [];
+    await expect(say(companion('r', ROGER))).rejects.toThrow('VOICE_RETIRED');
+  });
+});
+
+describe('the saved voice is not in the account', () => {
+  const MINE = 'OwNvOiCeOwNvOiCeOwNv';
+  it.each([['free', false], ['paid', true]])('%s key: the nearest voice of the account, and why', async (_n, all) => {
+    account.all = all;
+    account.gone = new Set([MINE]);
+    const id = companion('m', MINE, { voiceOwn: { name: 'Mine', gender: 'male' } });
+    await say(id);
+    await say(id);
+    expect(asked()).toHaveLength(3);
+    expect(['Roger', 'Liam', 'George', 'Bill']).toContain(nameOf(asked()[2]));
+    expect(notices[0]).toMatchObject({ reason: 'missing' });
+  });
+
+  it('a refusal about something else keeps its own error', async () => {
+    account.refusal = { status: 400, body: detail('invalid_request', 'invalid_parameters', 'voice_settings.stability is out of range') };
+    await expect(say(companion('m', pool('male', 'adult', /British/)))).rejects.toThrow('VOICE_TTS_FAILED: status 400');
+    expect(asked()).toHaveLength(1);
+  });
+});
+
+describe('a kept stand-in stops working', () => {
+  it.each(WORDINGS)('%s: dropped, the next voice speaks the same line and is kept', async (_n, goneAs) => {
+    const id = companion('k', pool('male', 'adult', /British/));
+    await say(id);
+    const first = asked().at(-1)!;
+    account.gone = new Set([first]);
+    account.goneAs = goneAs;
+    await restart();
+    await say(id);
+    const second = asked().at(-1)!;
+    expect(second).not.toBe(first);
+    const n = asked().length;
+    await say(id);
+    await restart();
+    await say(id);
+    expect(asked().slice(n)).toEqual([second, h.characters.k.metadata.voiceId, second]);
+  });
+
+  it.each([
+    ['credits used up', 401, detail('invalid_request', 'quota_exceeded', 'This request exceeds your quota'), 'VOICE_ELEVEN_QUOTA'],
+    ['a limit', 429, detail('rate_limit_error', 'rate_limit_exceeded', 'Too many'), 'VOICE_RATE_LIMITED'],
+    ['the key was revoked', 401, detail('authentication_error', 'invalid_api_key', 'Invalid API key'), 'VOICE_ELEVEN_KEY_INVALID'],
+    ['a server error', 500, '{}', 'status 500'],
+  ])('%s: its own error, and the voice is kept', async (_n, status, body, error) => {
+    const id = companion('k', pool('male', 'adult', /British/));
+    await say(id);
+    const kept = asked().at(-1)!;
+    account.gone = new Set([kept]);
+    account.goneAs = { status, body };
+    await expect(say(id)).rejects.toThrow(error);
+    account.gone = new Set();
+    await say(id);
+    expect(asked().slice(2)).toEqual([kept, kept]);
+  });
+
+  it('every voice refused in unclear words: one bad line condemns none, a second one ends the asking', async () => {
+    const id = companion('k', pool('male', 'adult', /British/));
+    await say(id);
+    const n = asked().length;
+    account.gone = new Set(DEFAULTS.map((v) => v.voice_id));
+    account.goneAs = { status: 400, body: '{}' };
+    await expect(say(id)).rejects.toThrow('VOICE_NEEDS_PAID_PLAN');
+    account.gone = new Set();
+    await say(id);
+    expect(asked().at(-1)).toBe(asked()[1]); // the same voice as before
+    account.gone = new Set(DEFAULTS.map((v) => v.voice_id));
+    for (let i = 0; i < 8; i += 1) await expect(say(id)).rejects.toThrow('VOICE_NEEDS_PAID_PLAN');
+    expect(asked().length - n).toBeLessThanOrEqual(3 + 1 + 3 * 5);
+    const after = asked().length;
+    await expect(say(id)).rejects.toThrow('VOICE_NEEDS_PAID_PLAN');
+    expect(asked()).toHaveLength(after);
+  });
+});
+
+describe('a wordless 401', () => {
+  it('for every voice and the list: the key, never a missing plan or permission', async () => {
+    account.gone = new Set([ROGER, DARIAN, ...DEFAULTS.map((v) => v.voice_id)]);
+    account.goneAs = { status: 401, body: '{}' };
+    account.list = { kind: 'reply', status: 401, body: '{}' };
+    const id = companion('r', ROGER);
+    for (let i = 0; i < 4; i += 1) await expect(say(id)).rejects.toThrow('VOICE_ELEVEN_KEY_INVALID');
+    expect(asked()).toEqual([ROGER, DARIAN, ROGER, DARIAN]); // then a minute's rest
+  });
+});
+
+describe('listing the account’s voices', () => {
+  const man = (): string => companion('l', pool('male', 'adult', /British/));
+  it('a dropped connection is asked once more, in the same line', async () => {
+    account.list = { kind: 'reset' };
+    const real = server.fallback;
+    let n = 0;
+    server.fallback = (req) => {
+      if (req.path.startsWith('/v2/voices') && (n += 1) === 2) account.list = null;
+      return real(req);
+    };
+    await say(man());
+    expect(listings()).toBe(2);
+    expect(nameOf(asked().at(-1)!)).toBe('George');
+  });
+
+  it.each<[string, Answer, number]>([
+    ['no connection', { kind: 'reset' }, 2],
+    ['a server error', { kind: 'reply', status: 503, body: '{}' }, 1],
+  ])('%s: forgotten after 30 seconds, not ten minutes', async (_n, list, requests) => {
+    account.list = list;
+    const id = man();
+    await expect(say(id)).rejects.toThrow('VOICE_NEEDS_PAID_PLAN');
+    await expect(say(id)).rejects.toThrow('VOICE_NEEDS_PAID_PLAN');
+    expect(listings()).toBe(requests);
+    account.list = null;
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now + 31_000);
+    try {
+      await say(id);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(nameOf(asked().at(-1)!)).toBe('George');
+  });
+
+  it.each([401, 403])('a key that may not read voices (%i): says so, and asks once', async (status) => {
+    account.list = { kind: 'reply', status, body: detail('authentication_error', 'missing_permissions', 'The API key is missing the permission voices_read') };
+    const id = man();
+    for (let i = 0; i < 3; i += 1) await expect(say(id)).rejects.toThrow('VOICE_ELEVEN_KEY_NO_VOICES');
+    expect(listings()).toBe(1);
+    account.list = null;
+    tts.clearOwnKeyFailures(); // a new or changed key was saved
+    await say(id);
+    expect(nameOf(asked().at(-1)!)).toBe('George');
+  });
+});
+
+describe('no voice of the account: the on-device voice', () => {
+  const nobody = (): string => {
+    account.voices = [];
+    return companion('d', pool('male', 'adult', /British/));
+  };
+  it('speaks when its language is installed, with the reason; clip, stream and read-aloud', async () => {
+    h.packs.add('tts-en');
+    const id = nobody();
+    expect((await say(id)).byteLength).toBeGreaterThan(0);
+    expect(h.local).toHaveBeenCalledWith(expect.any(String), 'en-m');
+    expect(notices).toMatchObject([{ kind: 'own-key-stand-in', reason: 'plan' }]);
+    const got: string[] = [];
+    await new Promise<void>((done, fail) => {
+      tts
+        .voiceTtsStream({ characterId: id, text: 'and one more line for the road' }, (ev) => {
+          got.push('chunk' in ev ? 'chunk' : 'done' in ev ? 'done' : ev.error);
+          if (!('chunk' in ev)) done();
+        })
+        .catch(fail);
+    });
+    expect(got).toEqual(['chunk', 'done']);
+    expect(await tts.chatReadAloudTts({ characterId: id, text: 'hello there' })).toMatchObject({ ok: true, standIn: { reason: 'plan' } });
+    expect(asked()).toHaveLength(1);
+    expect(h.diag.mock.calls.filter((c) => c[0] === 'voice_tts_failed')).toEqual([]);
+  });
+
+  it.each<[string, string[], string]>([
+    ['nothing installed', [], 'hello there, how are you today?'],
+    ['only another language installed', ['tts-zh'], 'hello there, how are you today?'],
+    ['a language it does not speak', ['tts-en', 'tts-zh'], 'こんにちは、元気ですか？'],
+  ])('%s: the notice, no download', async (_n, packs, text) => {
+    packs.forEach((p) => h.packs.add(p));
+    const id = nobody();
+    if (/[ぁ-ん]/.test(text)) h.characters[id].metadata.language = 'ja';
+    await expect(say(id, text)).rejects.toThrow('VOICE_NEEDS_PAID_PLAN');
+    expect(h.local).not.toHaveBeenCalled();
+  });
+
+  it('a voice of the account comes first', async () => {
+    h.packs.add('tts-en');
+    await say(companion('d', pool('male', 'adult', /British/)));
+    expect(h.local).not.toHaveBeenCalled();
+  });
+
+  it('used-up credits stay an error, as before', async () => {
+    h.packs.add('tts-en');
+    account.refusal = { status: 401, body: detail('invalid_request', 'quota_exceeded', 'This request exceeds your quota') };
+    await expect(say(nobody())).rejects.toThrow('VOICE_ELEVEN_QUOTA');
+    expect(h.local).not.toHaveBeenCalled();
+  });
+});
+
+describe('the sample of a retired voice', () => {
+  it('own key: what a call would speak, without a call notice, and never from the disk cache', async () => {
+    account.all = true;
+    account.gone = new Set([ROGER]);
+    const id = companion('r', ROGER);
+    expect((await tts.voicePreviewTts({ characterId: id })).byteLength).toBeGreaterThan(0);
+    expect((await tts.voicePreviewTts({ voiceId: ROGER, characterId: id })).byteLength).toBeGreaterThan(0);
+    expect(asked()).toEqual([ROGER, DARIAN, DARIAN]);
+    expect(notices).toEqual([]);
+  });
+
+  it('nothing can stand in: the error the picker turns into "no longer available"', async () => {
+    account.gone = new Set([ROGER]);
+    account.voices = [];
+    await expect(tts.voicePreviewTts({ characterId: companion('r', ROGER) })).rejects.toThrow('VOICE_RETIRED');
+  });
+
+  it('Sei cloud: the proxy gets the old id and swaps it', async () => {
+    h.tts = { route: { kind: 'proxy' }, ownKeyOnCloud: false };
+    await tts.voicePreviewTts({ characterId: companion('r', ROGER) });
+    expect(server.requests.map((r) => r.path)).toEqual(['/tts/speech']);
   });
 });

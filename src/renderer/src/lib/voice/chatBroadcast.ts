@@ -67,7 +67,7 @@ export function ttsErrorClass(message: string): BroadcastErrorClass {
   if (/VOICE_NO_CREDITS|VOICE_ELEVEN_QUOTA/.test(m)) return 'no_credits';
   if (/VOICE_DISABLED/.test(m)) return 'no_voice';
   if (/VOICE_NOT_CONFIGURED|VOICE_ELEVEN_KEY_INVALID/.test(m)) return 'not_configured';
-  if (/VOICE_NOT_IN_LIBRARY|VOICE_NEEDS_PAID_PLAN/.test(m)) return 'voice_unavailable';
+  if (/VOICE_NOT_IN_LIBRARY|VOICE_NEEDS_PAID_PLAN|VOICE_RETIRED|VOICE_ELEVEN_KEY_NO_VOICES/.test(m)) return 'voice_unavailable';
   if (/VOICE_PACK_MISSING/.test(m)) return 'pack_missing';
   if (/SPEECH_RUNTIME_FAILED/.test(m)) return 'runtime';
   if (/VOICE_NO_SESSION/.test(m)) return 'no_session';

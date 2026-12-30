@@ -1,30 +1,43 @@
 /**
- * A voice a FREE ElevenLabs key may use (261231, T877) — MAIN only.
+ * Another voice when the player's own ElevenLabs key cannot speak the
+ * companion's (261231, T877) — MAIN only.
  *
  * A player who runs Sei on their own ElevenLabs key talks to their own
- * account. Sei's voices are Voice Library voices, and ElevenLabs refuses those
- * to a free account over the API ("Voice Library voices are not available via
- * the API to free tier users"), so every line failed and the companion was
- * silent. When ElevenLabs gives that refusal, the line is spoken with the
- * closest voice the account may use instead:
+ * account. Its refusals used to leave the companion silent on every line:
  *
- *   - candidates come from the ACCOUNT (GET /v2/voices with the key), never
- *     from a list in here: ElevenLabs retires its default voices (announced
- *     for 2026-12-31) and newer accounts do not have them at all. Allowed are
- *     the built-in voices (`premade`) and voices the player made themselves
- *     (`generated`, `cloned`); a saved copy of a library voice is still a
- *     library voice.
- *   - same gender always (a neutral voice may stand in, the opposite never),
- *     then the companion's language, age and accent as far as both are known.
- *   - decided once per companion and key, kept on disk while the key stays the
- *     same, so she does not change voice between calls.
+ *   - 'plan'    Sei's voices are Voice Library voices, and "Voice Library
+ *               voices are not available via the API to free tier users".
+ *   - 'retired' the voice is one of ElevenLabs' default voices, which it
+ *               retires on 2026-12-31 (shared/retiredVoices.ts).
+ *   - 'missing' the account has no such voice (deleted, or left the library).
  *
- * The companion's saved voice is never touched: the refusal is remembered only
- * for a while (REFUSED_TTL_MS), then the saved voice is asked for again, so an
- * upgraded ElevenLabs plan brings it back.
+ * The line is then spoken with another voice, in this order:
+ *
+ *   1. a retired voice: its fixed replacement, the one Sei cloud uses. A
+ *      library voice, so not on a key known to be on a free plan.
+ *   2. the voice that stood in before.
+ *   3. the nearest voice the ACCOUNT may use (GET /v2/voices with the key,
+ *      never a list in here). Allowed are built-in voices (`premade`) and
+ *      voices the player made (`generated`, `cloned`); a saved copy of a
+ *      library voice is still a library voice. When the companion's gender is
+ *      known, only that gender or a neutral voice: never the opposite, and
+ *      never a voice whose gender nobody labelled. Then language, age and
+ *      accent; a retired default voice after the ones that last, a cloned
+ *      voice (a real person) last.
+ *   4. none: the caller may use an installed on-device voice (NoStandInError).
+ *
+ * The voice that worked is kept on disk per companion and key, so she does not
+ * change voice between calls. A stand-in that is refused in ANY wording is
+ * dropped and the next one tried: how ElevenLabs words an expired voice is not
+ * documented.
+ *
+ * The companion's saved voice is never touched: its refusal is remembered only
+ * for a while (REFUSED_TTL_MS), then it is asked for again, so an upgraded
+ * ElevenLabs plan brings it back.
  *
  * Only for a base route that is the player's own key. On Sei cloud a refused
- * own voice already falls back to a Sei voice (tts.ts ownKeyFallback).
+ * own voice already falls back to a Sei voice (tts.ts ownKeyFallback), and the
+ * proxy replaces retired voices.
  */
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -33,6 +46,8 @@ import { isWellFormedVoiceId } from '../../shared/voiceIds';
 import { atomicWrite } from '../../bot/brain/storage/atomicWrite.js';
 import { loadAnalytics } from '../lazyAnalytics';
 import { paths } from '../paths';
+import { freshDispatcher } from '../../bot/net/systemProxy.js';
+import { isRetiredVoiceId, replacementVoiceId } from '../../shared/retiredVoices';
 import { VOICE_INTERRUPTED } from './voiceRetry';
 
 const LIST_URL = 'https://api.elevenlabs.io/v2/voices';
@@ -40,9 +55,15 @@ const LIST_TIMEOUT_MS = 6_000;
 const LIST_MAX_PAGES = 3;
 /** After a refusal the saved voice is not asked for again for this long. */
 export const REFUSED_TTL_MS = 60 * 60_000;
-/** No allowed voice (or no list): do not look again for this long. */
-export const NONE_TTL_MS = 10 * 60_000;
-/** Voices tried for ONE line. A refused request costs nothing, but time. */
+/** The account's voices are not listed again for this long. */
+export const LIST_TTL_MS = 10 * 60_000;
+/** The same when the list could not be read (network, a server error). */
+export const LIST_FAILED_TTL_MS = 30_000;
+/** Voices refused in unclear words, two lines in a row: not asked again for
+ * this long. */
+export const UNCLEAR_TTL_MS = 60_000;
+/** The account's own voices tried for ONE line. A refused request costs
+ * nothing, but time. */
 export const MAX_TRIES_PER_LINE = 3;
 
 export type VoiceAge = 'young' | 'adult' | 'elder';
@@ -155,13 +176,13 @@ export function traitsOfSavedVoice(voiceId: string, gender: string | null | unde
   };
 }
 
-/** Same gender 0, neutral 1, unknown 2; null = never (the opposite one). A
- * neutral or unknown companion voice takes anything, neutral first. */
+/** Same gender 0, neutral 1; null = never (the opposite one, or a voice whose
+ * gender is not known: it may be the opposite). A companion whose own gender
+ * is neutral or unknown takes anything, neutral first. */
 function genderRank(want: VoiceTraits['gender'], have: VoiceTraits['gender']): number | null {
   if (want === 'male' || want === 'female') {
     if (have === want) return 0;
-    if (have === 'neutral') return 1;
-    return have === null ? 2 : null;
+    return have === 'neutral' ? 1 : null;
   }
   return have === 'neutral' ? 0 : 1;
 }
@@ -190,6 +211,8 @@ export function rankAllowedVoices(
     const score =
       g * 1000 +
       (v.category === 'cloned' ? 500 : 0) +
+      // Still listed, maybe still working, but it can stop any day.
+      (isRetiredVoiceId(v.id) ? 300 : 0) +
       (v.languages.includes(opts.language) ? 0 : 100) +
       age * 10 +
       accent * 2 +
@@ -214,17 +237,30 @@ export function voiceKeyFingerprint(key: string): string {
   return createHash('sha256').update(key, 'utf8').digest('hex').slice(0, 16);
 }
 
-/** `${fp}:${voiceId}` → when a refused voice may be asked for again. */
-const refusedUntil = new Map<string, number>();
-/** `${fp}:${characterId}:${saved}` → until when there is nothing to use. */
-const noneUntil = new Map<string, number>();
-const deciding = new Map<string, Promise<string | null>>();
+/** Why the saved voice does not speak (see the header). */
+export type StandInReason = 'plan' | 'retired' | 'missing';
+
+/** `${fp}:${voiceId}` → a refused voice, and when it may be asked for again. */
+const refused = new Map<string, { until: number; reason: StandInReason }>();
+/** Key fingerprint → until when it counts as a free plan's: replacements are
+ * library voices, so it is not asked for one. */
+const freePlanUntil = new Map<string, number>();
+/** What listing an account gave: its allowed voices, 'denied' (the key may not
+ * read voices) or 'failed'. */
+type Listing = AllowedVoice[] | 'denied' | 'failed';
+const listed = new Map<string, { until: number; listing: Listing }>();
+const listing = new Map<string, Promise<Listing>>();
+/** `${fp}:${characterId}:${saved}` → lines in a row where every voice was
+ * refused in unclear words: once may be the line's own fault. */
+const strikes = new Map<string, { lines: number; keyDoubt: unknown; until: number }>();
 
 /** The stored key was saved or removed: ask ElevenLabs afresh. The picks on
  * disk stay (they belong to a key fingerprint). */
 export function forgetFreePlanRefusals(): void {
-  refusedUntil.clear();
-  noneUntil.clear();
+  refused.clear();
+  freePlanUntil.clear();
+  listed.clear();
+  strikes.clear();
 }
 
 async function readStore(fp: string): Promise<StoreFile> {
@@ -249,42 +285,79 @@ function changeStore(fp: string, change: (s: StoreFile) => void): Promise<void> 
   writing = next.catch(() => {});
   return next.catch((err) => {
     // The pick still speaks this run's line; only remembering it failed.
-    console.warn(`[sei/voice] free-plan voice not remembered: ${(err as Error).message}`);
+    console.warn(`[sei/voice] stand-in voice not remembered: ${(err as Error).message}`);
   });
 }
 
-/** Every allowed voice of the account, or null when it cannot be listed. */
-async function listAllowed(key: string): Promise<AllowedVoice[] | null> {
+/** One page of the account's voices. A dropped connection is asked once more,
+ * on a connection of its own (voiceRetry.ts has the why); both tries share
+ * the deadline. */
+async function fetchPage(key: string, params: URLSearchParams): Promise<{ status: number; json: unknown }> {
+  const signal = AbortSignal.timeout(LIST_TIMEOUT_MS);
+  for (let retry = false; ; retry = true) {
+    const dispatcher = retry ? freshDispatcher() : undefined;
+    try {
+      const res = await fetch(`${LIST_URL}?${params}`, {
+        headers: { 'xi-api-key': key },
+        signal,
+        ...(dispatcher ? { dispatcher } : {}),
+      } as RequestInit);
+      return { status: res.status, json: res.ok ? await res.json() : null };
+    } catch (err) {
+      if (retry || signal.aborted) throw err;
+    }
+  }
+}
+
+/** Every allowed voice of the account. */
+async function listAllowed(key: string): Promise<Listing> {
   const out: AllowedVoice[] = [];
   let token = '';
   for (let page = 0; page < LIST_MAX_PAGES; page += 1) {
     const params = new URLSearchParams({ page_size: '100' });
     if (token) params.set('next_page_token', token);
     try {
-      const res = await fetch(`${LIST_URL}?${params}`, {
-        headers: { 'xi-api-key': key },
-        signal: AbortSignal.timeout(LIST_TIMEOUT_MS),
-      });
-      if (!res.ok) {
-        console.warn(`[sei/voice] free-plan voice list: ${res.status}`);
-        return out.length ? out : null;
+      const { status, json } = await fetchPage(key, params);
+      if (json === null) {
+        console.warn(`[sei/voice] own-key voice list: ${status}`);
+        if (out.length) return out;
+        // The key speaks (a wrong one is reported before this), so a refusal
+        // here is about its permissions.
+        return status === 401 || status === 403 ? 'denied' : 'failed';
       }
-      const json = (await res.json()) as { has_more?: unknown; next_page_token?: unknown };
+      const { has_more: more, next_page_token: next } = json as { has_more?: unknown; next_page_token?: unknown };
       out.push(...parseAllowedVoices(json));
-      token = json.has_more === true && typeof json.next_page_token === 'string' ? json.next_page_token : '';
+      token = more === true && typeof next === 'string' ? next : '';
     } catch (err) {
-      console.warn(`[sei/voice] free-plan voice list failed: ${(err as Error).message}`);
-      return out.length ? out : null;
+      console.warn(`[sei/voice] own-key voice list failed: ${(err as Error).message}`);
+      return out.length ? out : 'failed';
     }
     if (!token) break;
   }
   return out;
 }
 
-export interface FreePlanRequest {
+/** The account's list, asked once for all lines and companions that need it. */
+async function accountVoices(key: string, fp: string): Promise<Listing> {
+  const known = listed.get(fp);
+  if (known && known.until > Date.now()) return known.listing;
+  let pending = listing.get(fp);
+  if (!pending) {
+    pending = listAllowed(key)
+      .then((l) => {
+        listed.set(fp, { until: Date.now() + (l === 'failed' ? LIST_FAILED_TTL_MS : LIST_TTL_MS), listing: l });
+        return l;
+      })
+      .finally(() => listing.delete(fp));
+    listing.set(fp, pending);
+  }
+  return pending;
+}
+
+export interface StandInRequest {
   key: string;
   characterId: string;
-  /** The companion's saved voice (the refused one). */
+  /** The companion's saved voice. */
   savedVoiceId: string;
   /** Gender of a saved voice that is not in Sei's pool. */
   gender?: string | null;
@@ -294,110 +367,194 @@ export interface FreePlanRequest {
   signal?: AbortSignal;
 }
 
-/** Is `voiceId` known to be refused for this key right now? */
-export function isRefusedForKey(key: string, voiceId: string): boolean {
-  return (refusedUntil.get(`${voiceKeyFingerprint(key)}:${voiceId}`) ?? 0) > Date.now();
+/**
+ * What an answer says about the voice that was asked for:
+ *   'plan'    not on this ElevenLabs plan
+ *   'voice'   the answer is about the voice (not found, expired, disabled)
+ *   'unclear' a refusal that names neither the voice nor the account
+ *   'account' ElevenLabs serves this account no voice at all
+ *   null      not about the voice (key, credits, limits, network, server)
+ */
+export type VoiceVerdict = 'plan' | 'voice' | 'unclear' | 'account' | null;
+
+/** Told to the renderer: why another voice speaks. `noticeId` is the same for
+ * one companion, key and reason, and says nothing about them. */
+export interface StandIn {
+  reason: StandInReason;
+  noticeId: string;
 }
 
-/** Shape only: which kind of voice stands in, and how well it fits. */
-function report(props: Record<string, string | boolean>): void {
+/** No voice of the account could speak the line. `standIn` is for a caller
+ * that speaks it on-device instead. */
+export class NoStandInError extends Error {
+  constructor(message: string, readonly standIn: StandIn) {
+    super(message);
+  }
+}
+
+/** Shape only: which kind of voice stands in and how well it fits, or why none does. */
+function report(props: Record<string, string | number | boolean>): void {
   void loadAnalytics()
-    .then((a) => a.captureDiagnosticThrottled('voice_free_plan_stand_in', Object.values(props).join('|'), props, 60_000))
+    .then((a) => a.captureDiagnosticThrottled('voice_free_plan_stand_in', Object.values(props).join('|'), props, 10 * 60_000))
     .catch(() => {});
 }
 
-/** The voice to try next for this companion, decided now if it has to be. */
-async function decide(req: FreePlanRequest, fp: string): Promise<string | null> {
-  const store = await readStore(fp);
-  const kept = store.picks[req.characterId];
-  if (kept?.saved === req.savedVoiceId && !isRefusedForKey(req.key, kept.voice)) return kept.voice;
-  const voices = await listAllowed(req.key);
-  const none = (result: string): null => {
-    noneUntil.set(`${fp}:${req.characterId}:${req.savedVoiceId}`, Date.now() + NONE_TTL_MS);
-    report({ result });
-    return null;
-  };
-  if (!voices) return none('list_failed');
-  const want = traitsOfSavedVoice(req.savedVoiceId, req.gender);
-  const taken = new Set(
-    Object.entries(store.picks).flatMap(([id, p]) => (id === req.characterId ? [] : [p.voice])),
-  );
-  const [best] = rankAllowedVoices(
-    voices.filter((v) => v.id !== req.savedVoiceId && !isRefusedForKey(req.key, v.id)),
-    want,
-    { characterId: req.characterId, language: req.language, taken },
-  );
-  if (!best) return none(voices.length ? 'no_match' : 'no_voices');
-  await changeStore(fp, (s) => {
-    s.picks[req.characterId] = { saved: req.savedVoiceId, voice: best.id };
-  });
-  report({
-    result: 'picked',
-    category: best.category,
-    same_gender: best.gender === want.gender,
-    language_match: best.languages.includes(req.language),
-  });
-  return best.id;
-}
-
 /**
- * Speak one line with the player's own key: the saved voice, or, once
- * ElevenLabs has refused it to this account, the allowed voice nearest to it.
- * `attempt` sends one request; `isRefusal(err)` = the plan does not cover this
- * voice, `isGone(err)` = the account no longer has it. `onStandIn` runs once
- * another voice has spoken. When nothing can stand in, the refusal itself is
- * thrown, like before.
+ * Speak one line with the player's own key: the saved voice, or the one that
+ * stands in for it (see the header). `attempt` sends one request;
+ * `judge(err)` reads its failure; `onStandIn` runs once another voice has
+ * spoken. When nothing can, NoStandInError with `errorFor(why)`.
  */
-export async function withFreePlanVoice<T>(
-  req: FreePlanRequest,
+export async function withStandInVoice<T>(
+  req: StandInRequest,
   attempt: (voiceId: string) => Promise<T>,
   hooks: {
-    refusal: Error;
-    isRefusal: (err: unknown) => boolean;
-    isGone: (err: unknown) => boolean;
-    onStandIn: (noticeId: string) => void;
+    judge: (err: unknown) => VoiceVerdict;
+    errorFor: (why: StandInReason | 'denied') => string;
+    onStandIn: (standIn: StandIn) => void;
   },
 ): Promise<T> {
   const fp = voiceKeyFingerprint(req.key);
-  let refusal: unknown = hooks.refusal;
-  const refuse = (voiceId: string): void => {
-    refusedUntil.set(`${fp}:${voiceId}`, Date.now() + REFUSED_TTL_MS);
+  const saved = req.savedVoiceId;
+  const lineKey = `${fp}:${req.characterId}:${saved}`;
+  const replacement = replacementVoiceId(saved);
+  /** Voices this line was refused in unclear words. */
+  const unclear: string[] = [];
+  /** A wordless 401: the key after all, if no voice speaks. */
+  let keyDoubt: unknown = null;
+  const isUnclear = (voiceId: string, err: unknown): void => {
+    unclear.push(voiceId);
+    if ((err as { httpStatus?: number })?.httpStatus === 401) keyDoubt = err;
   };
-  if (!isRefusedForKey(req.key, req.savedVoiceId)) {
+
+  const knownRefused = (voiceId: string): StandInReason | null => {
+    const r = refused.get(`${fp}:${voiceId}`);
+    return r && r.until > Date.now() ? r.reason : null;
+  };
+  const reasonFor = (voiceId: string, verdict: VoiceVerdict): StandInReason =>
+    isRetiredVoiceId(voiceId) ? 'retired' : verdict === 'plan' ? 'plan' : 'missing';
+  const refuse = (voiceId: string, verdict: VoiceVerdict, ttl = REFUSED_TTL_MS): void => {
+    refused.set(`${fp}:${voiceId}`, { until: Date.now() + ttl, reason: reasonFor(voiceId, verdict) });
+  };
+  const standIn = (why: StandInReason): StandIn => ({
+    reason: why,
+    noticeId: createHash('sha256').update(`${lineKey}:${why}`).digest('hex').slice(0, 16),
+  });
+  const seen = (verdict: VoiceVerdict): void => {
+    if (verdict === 'plan') freePlanUntil.set(fp, Date.now() + REFUSED_TTL_MS);
+  };
+
+  let reason = knownRefused(saved);
+  /** How ElevenLabs worded the refusal (it does not document it). */
+  let wording: Record<string, string | number> = {};
+  if (!reason) {
     try {
-      return await attempt(req.savedVoiceId);
-    } catch (err) {
-      if (!hooks.isRefusal(err)) throw err;
-      refusal = err;
-      refuse(req.savedVoiceId);
-    }
-  }
-  const noneKey = `${fp}:${req.characterId}:${req.savedVoiceId}`;
-  for (let i = 0; i < MAX_TRIES_PER_LINE; i += 1) {
-    if (req.signal?.aborted) throw new Error(VOICE_INTERRUPTED);
-    if ((noneUntil.get(noneKey) ?? 0) > Date.now()) throw refusal;
-    // Several lines of one reply are requested together: decide once.
-    let pending = deciding.get(noneKey);
-    if (!pending) {
-      pending = decide(req, fp).finally(() => deciding.delete(noneKey));
-      deciding.set(noneKey, pending);
-    }
-    const voice = await pending;
-    if (req.signal?.aborted) throw new Error(VOICE_INTERRUPTED);
-    if (!voice) throw refusal;
-    try {
-      const out = await attempt(voice);
-      hooks.onStandIn(createHash('sha256').update(noneKey).digest('hex').slice(0, 16));
+      const out = await attempt(saved);
+      strikes.delete(lineKey);
       return out;
     } catch (err) {
-      // Its default voices are going away: one that is gone is just not a
-      // candidate any more. Anything else (credits, network) is its own error.
-      if (!hooks.isRefusal(err) && !hooks.isGone(err)) throw err;
-      refuse(voice);
+      const verdict = hooks.judge(err);
+      if (verdict === 'account') throw new NoStandInError((err as Error).message, standIn('plan'));
+      // Unclear words count only for a voice we know is being retired.
+      if (!verdict || (verdict === 'unclear' && !replacement)) throw err;
+      seen(verdict);
+      reason = reasonFor(saved, verdict);
+      if (verdict === 'unclear') isUnclear(saved, err);
+      else refuse(saved, verdict);
+      const { httpStatus, upstreamCode } = err as { httpStatus?: number; upstreamCode?: string };
+      wording = { ...(httpStatus ? { http_status: httpStatus } : {}), ...(upstreamCode ? { upstream_code: upstreamCode } : {}) };
     }
   }
-  // Three refused in a row: this account can use none of them for now.
-  noneUntil.set(noneKey, Date.now() + NONE_TTL_MS);
-  report({ result: 'all_refused' });
-  throw refusal;
+  const cutOff = (): void => {
+    if (req.signal?.aborted) throw new Error(VOICE_INTERRUPTED);
+  };
+
+  const store = await readStore(fp);
+  const own = store.picks[req.characterId];
+  const kept = own?.saved === saved ? own.voice : null;
+  const want = traitsOfSavedVoice(saved, req.gender);
+  const usable = (voiceId: string): boolean => voiceId !== saved && !unclear.includes(voiceId) && !knownRefused(voiceId);
+  let why: 'denied' | 'list_failed' | 'no_voices' | 'no_match' | 'all_refused' = 'all_refused';
+
+  for (let tries = 0; ; ) {
+    cutOff();
+    let voice: string | null = null;
+    let row: AllowedVoice | null = null;
+    if (replacement && usable(replacement) && (freePlanUntil.get(fp) ?? 0) <= Date.now()) {
+      voice = replacement;
+    } else if (tries >= MAX_TRIES_PER_LINE) {
+      break; // the next line goes on with the rest
+    } else if (kept && usable(kept)) {
+      voice = kept;
+      tries += 1;
+    } else {
+      const account = await accountVoices(req.key, fp);
+      cutOff();
+      if (typeof account === 'string') {
+        why = account === 'denied' ? 'denied' : 'list_failed';
+        break;
+      }
+      const taken = new Set(Object.entries(store.picks).flatMap(([id, p]) => (id === req.characterId ? [] : [p.voice])));
+      const fits = rankAllowedVoices(account, want, { characterId: req.characterId, language: req.language, taken });
+      row = fits.find((v) => usable(v.id)) ?? null;
+      if (!row) {
+        why = !account.length ? 'no_voices' : !fits.length ? 'no_match' : 'all_refused';
+        break;
+      }
+      voice = row.id;
+      tries += 1;
+    }
+    try {
+      const out = await attempt(voice);
+      // The same line works with this voice: the ones before it were at fault.
+      for (const id of unclear) refuse(id, 'unclear');
+      strikes.delete(lineKey);
+      if (voice !== kept) {
+        const spoke = voice;
+        await changeStore(fp, (s) => {
+          s.picks[req.characterId] = { saved, voice: spoke };
+        });
+        report({
+          reason,
+          ...wording,
+          ...(row
+            ? {
+                result: 'picked',
+                category: row.category,
+                same_gender: row.gender === want.gender,
+                language_match: row.languages.includes(req.language),
+              }
+            : { result: 'replacement' }),
+        });
+      }
+      hooks.onStandIn(standIn(reason));
+      return out;
+    } catch (err) {
+      const verdict = hooks.judge(err);
+      if (verdict === 'account') throw new NoStandInError((err as Error).message, standIn('plan'));
+      // Credits, a limit, the key, the network: its own error.
+      if (!verdict) throw err;
+      seen(verdict);
+      if (verdict === 'unclear') {
+        isUnclear(voice, err);
+        continue;
+      }
+      refuse(voice, verdict);
+      if (voice === kept) {
+        await changeStore(fp, (s) => {
+          if (s.picks[req.characterId]?.voice === kept) delete s.picks[req.characterId];
+        });
+      }
+    }
+  }
+  const before = strikes.get(lineKey);
+  if (!keyDoubt && before && before.until > Date.now()) keyDoubt = before.keyDoubt;
+  if (unclear.length) {
+    const lines = (before?.lines ?? 0) + 1;
+    strikes.set(lineKey, { lines, keyDoubt, until: Date.now() + UNCLEAR_TTL_MS });
+    if (lines >= 2) for (const id of unclear) refuse(id, 'unclear', UNCLEAR_TTL_MS);
+  }
+  if (keyDoubt) throw keyDoubt;
+  report({ reason, result: why, ...wording });
+  throw new NoStandInError(hooks.errorFor(why === 'denied' ? 'denied' : reason), standIn(reason));
 }
