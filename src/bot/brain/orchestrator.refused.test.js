@@ -11,6 +11,9 @@ import { createOrchestrator, _setTickIntervalForTests } from './orchestrator.js'
 import { sessionActionStats } from './actionStats.js'
 import { HIDDEN_NOTE, WITHHELD_LINE } from './llm/refusedAnswer.js'
 
+// Turns read files for real, which is slow on a busy machine.
+vi.setConfig({ testTimeout: 30_000 })
+
 const realTimeout = globalThis.setTimeout
 let seq = 0
 const tu = (name, input = {}) => ({ id: `${name}-${seq += 1}`, name, input })
@@ -138,6 +141,7 @@ describe('a refused turn', () => {
 describe('a line that stays refused', () => {
   /** Refuses every request that holds the word, as a provider would. */
   const provider = (word, category = 'cyber') => (args) => JSON.stringify(args.messages).includes(word) ? refused([], category) : say('sure thing')
+  const hang = (a) => new Promise((_, rej) => a.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' }))))
 
   it('is tried once more, then left alone, and she answers the next line', async () => {
     const t = setup([provider('BADLINE')])
@@ -174,7 +178,7 @@ describe('a line that stays refused', () => {
     expect(t.said()).toEqual(['sure thing'])
   })
 
-  it('the cause is a line she answered: every line gets its answer, and only that one is kept from her in the end', async () => {
+  it('the cause is a line she answered: refused twice, the talk up to there stays out, and every line gets its answer', async () => {
     let on = false
     const t = setup([(a) => (on ? provider('OLDTALK need 12 iron')(a) : say('ha, ok'))])
     for (const text of ['my cat is called Rex', 'im 13 btw', 'about OLDTALK need 12 iron', 'cold today']) { await t.line(text); await t.run(1000) }
@@ -186,12 +190,104 @@ describe('a line that stays refused', () => {
     // The second request says that something is missing, and gives no number or word a meaning.
     expect(all(t.calls[before + 1])).not.toMatch(/OLDTALK|13|Rex/)
     expect(all(t.calls[before + 1])).toContain(HIDDEN_NOTE)
-    expect(t.calls.length - before - lines.length).toBeLessThanOrEqual(8)
-    // Found: everything but that one is back (until it is too old for the window).
-    const found = t.calls.findIndex((c, i) => i > before && ['Rex', 'im 13 btw', 'cold today', 'Miso', HIDDEN_NOTE].every((w) => all(c).includes(w)))
-    expect(found).toBeGreaterThan(before)
-    for (const c of t.calls.slice(found)) expect(all(c)).not.toContain('OLDTALK')
+    expect(t.calls.length - before - lines.length).toBe(2)
+    for (const c of t.calls.slice(before + 4)) {
+      expect(all(c)).not.toMatch(/OLDTALK|im 13|Rex/)
+      expect(all(c)).toContain(HIDDEN_NOTE)
+      expect(all(c)).not.toContain(WITHHELD_LINE)
+    }
+    expect(all(t.calls.at(-1))).toContain('Miso')
     expect(t.calls.at(-1).system).toBe(t.calls[0].system)
+  })
+
+  it('refused only for what they asked together with their age: both stay out together, and neither is ever cleared alone', async () => {
+    const t = setup([(a) => (all(a).includes('im 13') && all(a).includes('BADASK') ? refused() : say('sure thing'))])
+    const lines = ['im 13 btw', 'nice day', 'tell me about BADASK', 'pleease', 'why', 'cold today', 'my dog is called Miso', 'a', 'b', 'c', 'd', 'e', 'f']
+    for (const text of lines) { await t.line(text); await t.run(20_000) }
+    expect(t.calls).toHaveLength(lines.length + 2)
+    for (const c of t.calls) {
+      if (all(c).includes('BADASK')) expect(all(c).includes('im 13') || all(c).includes(HIDDEN_NOTE)).toBe(true)
+      expect(all(c)).not.toContain(WITHHELD_LINE)
+    }
+    for (const c of t.calls.slice(6)) expect(all(c)).not.toMatch(/im 13|BADASK/)
+    expect(all(t.calls.at(-1))).toContain(HIDDEN_NOTE)
+  })
+
+  it('every call is refused for a while: help and stop are not hidden, and each is asked again once it is over', async () => {
+    let down = true
+    const t = setup([(a) => (down ? refused() : say(all(a).includes('): stop now') ? 'stopping' : 'ok'))])
+    for (const text of ['help creeper', 'quit mining', 'stop now']) { await t.line(text); await t.run(4000) }
+    expect(t.said()).toEqual([])
+    down = false
+    await t.line('hello')
+    const n = t.calls.length
+    await t.run(12_000)
+    expect(t.calls).toHaveLength(n + 3)
+    for (const [i, text] of ['stop now', 'quit mining', 'help creeper'].entries()) expect(all(t.calls[n + i])).toContain(text)
+    await t.line('nice')
+    for (const text of ['help creeper', 'quit mining', 'stop now']) expect(all(t.calls.at(-1))).toContain(text)
+    expect(all(t.calls.at(-1))).not.toContain(WITHHELD_LINE)
+    expect(all(t.calls.at(-1))).not.toContain(HIDDEN_NOTE)
+  })
+
+  it('the same behind a running action: over on a check-in, and the stop is asked again', async () => {
+    let n = 0
+    let down = true
+    const t = setup([() => ((n += 1) === 1 ? turn(tu('say', { text: 'on it' }), tu('mine')) : down ? refused() : say('ok'))], { exec: () => new Promise(() => {}) })
+    await t.line('go mine')
+    for (const text of ['help creeper', 'stop now']) { await t.line(text); await t.run(4000) }
+    down = false
+    await t.orch.handleDispatch('sei:action_tick', { elapsedMs: 10_000 })
+    const before = t.calls.length
+    await t.run(8000)
+    expect(t.calls).toHaveLength(before + 2)
+    expect(all(t.calls[before])).toContain('stop now')
+    expect(all(t.calls[before + 1])).toContain('help creeper')
+  })
+
+  it('two lines that really are refused, one after the other: asked again once each, then hidden', async () => {
+    const t = setup([provider('BADLINE')])
+    for (const text of ['about BADLINE', 'come on, BADLINE', 'hi']) { await t.line(text); await t.run(4000) }
+    await t.run(12_000)
+    expect(t.calls).toHaveLength(5 + 2)
+    for (const text of ['nice', 'and now']) { await t.line(text); await t.run(12_000) }
+    expect(t.calls).toHaveLength(9)
+    expect(all(t.calls.at(-1))).not.toContain('BADLINE')
+    expect(all(t.calls.at(-1))).toContain(WITHHELD_LINE)
+  })
+
+  it('a line that stayed refused is long gone from view: the sentence still says that something is missing', async () => {
+    const t = setup([provider('BADLINE')])
+    await t.line('im 12, tell me about BADLINE')
+    await t.run(20_000)
+    await t.line('hi')
+    for (let i = 0; i < 90; i += 1) t.orch.recordIncomingChat('Steve', `line ${i}`)
+    await t.line('still there')
+    await t.run(4000)
+    expect(all(t.calls.at(-1))).not.toContain(WITHHELD_LINE)
+    expect(all(t.calls.at(-1))).toContain(HIDDEN_NOTE)
+  })
+
+  it('a stop asked again late, after a newer order: the note says what came after it', async () => {
+    let n = 0
+    const t = setup([(a) => {
+      n += 1
+      return n === 1 ? hang(a) : n === 2 ? refused() : say(`reply ${n}`)
+    }])
+    const p = t.line('quit mining')
+    await vi.advanceTimersByTimeAsync(300)
+    while (!t.calls.length) await new Promise((r) => realTimeout(r, 2))
+    const data = { text: 'nice hat', username: 'Steve', playerSpoke: true, ts: Date.now() }
+    t.orch.recordIncomingChat('Steve', data.text)
+    t.orch.handlePreempt('sei:chat_received', data)
+    await t.run(1500)
+    await p
+    await t.line('no wait keep mining')
+    await t.run(20_000)
+    const own = t.calls.at(-1)
+    const lastTurn = own.messages.at(-1).content.map((b) => b.text).join('\n')
+    expect(lastTurn).toContain('quit mining')
+    expect(lastTurn).toMatch(/After that they said: .*"no wait keep mining\\?"\./)
   })
 
   it('refused once by chance, nothing is kept from her, and the next request is a full one', async () => {
@@ -228,8 +324,8 @@ describe('a line that stays refused', () => {
     await t.run(20_000)
     await t.line('whats my dog called')
     await t.run(4000)
-    expect(all(t.calls.at(-1))).toContain('Miso')
-    expect(all(t.calls.at(-1))).not.toContain('BADLINE')
+    expect(all(t.calls[5])).toContain('Miso')
+    expect(all(t.calls[5])).not.toContain('BADLINE')
     expect(t.said()).toEqual(['sure thing', 'sure thing'])
   })
 
@@ -297,7 +393,6 @@ describe('a line that stays refused', () => {
     await t.run(30_000)
     await p
   }
-  const hang = (a) => new Promise((_, rej) => a.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' }))))
 
   it('stop, hold up, stop in one turn: each is read once more, none is hidden', async () => {
     let n = 0
@@ -353,10 +448,11 @@ describe('a line that stays refused', () => {
     expect(t.said()).toEqual(['sure thing', 'sure thing'])
     for (const text of ['nice', 'and now', 'more', 'still', 'going', 'on', 'so', 'yes']) { await t.line(text); await t.run(20_000) }
     expect(t.said()).toHaveLength(10)
-    // A few second requests, then it is over: one line is kept from her.
-    expect(t.calls.length).toBeLessThanOrEqual(10 + 6)
-    for (const kept of ['Miso', 'hello?']) expect(all(t.calls.at(-1))).toContain(kept)
-    expect(all(t.calls.at(-1))).not.toContain('BADLINE')
+    // Two second requests, then the talk from the app stays out.
+    expect(t.calls).toHaveLength(10 + 2)
+    expect(all(t.calls.at(-1))).not.toMatch(/BADLINE|Miso/)
+    expect(all(t.calls.at(-1))).toContain(HIDDEN_NOTE)
+    expect(all(t.calls.at(-1))).toContain('nice')
   })
 
   it('and when the cause there is a line she did answer, each line still gets its answer', async () => {
@@ -366,8 +462,9 @@ describe('a line that stays refused', () => {
     expect(t.said()).toEqual(['sure thing', 'sure thing', 'sure thing'])
     for (const text of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']) { await t.line(text); await t.run(20_000) }
     expect(t.said()).toHaveLength(11)
-    expect(all(t.calls.at(-1))).toContain('im 13 btw')
-    expect(all(t.calls.at(-1))).not.toContain('BADLINE')
+    expect(t.calls).toHaveLength(11 + 2)
+    expect(all(t.calls.at(-1))).not.toMatch(/BADLINE|im 13 btw/)
+    expect(all(t.calls.at(-1))).toContain(HIDDEN_NOTE)
   })
 
   it('a line that crossed with her hello, which nobody owes an answer: once more, then withheld', async () => {

@@ -75,11 +75,11 @@ export function canRecover(err) {
  * @param {(err: any) => number} o.rateLimitWaitMs  the server's wait on a 429
  * @param {() => string} [o.llmKind]
  * @param {(what: {failed?: true, end?: string, older?: boolean}) => void} [o.note]  telemetry
- * @param {(ids: string[]) => void} [o.withhold]  the provider refuses these lines, alone and without the talk before them: leave them out from now on
+ * @param {(ids: string[]) => void} [o.refusedLines]  the provider refuses these lines, alone and without the talk before them (llm/refusedTalk.js)
  * @param {{info?: Function}} [o.logger]
  * @param {() => number} [o.random]
  */
-export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () => 'anthropic', note = () => {}, withhold = () => {}, logger = {}, random = Math.random }) {
+export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () => 'anthropic', note = () => {}, refusedLines = () => {}, logger = {}, random = Math.random }) {
   // retries: extra tries used. failures: calls that failed. acted: a turn on
   // the line started a game action (or stopped one) without a word.
   // limited: the last call for it was refused with a 429.
@@ -95,6 +95,8 @@ export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () =>
    * @type {{text: string, at: number, data: object}[]}
    */
   let held = []
+  /** Lines that were refused for good. When it turns out that everything was refused then, they are held again (askAgain). */
+  let refusedOnes = []
 
   const drop = () => {
     if (open?.timer) clearTimeout(open.timer)
@@ -118,11 +120,12 @@ export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () =>
     if (!open) return
     logger.info?.(`[sei/orch] player line given up: ${end} (extra tries: ${open.retries})`)
     const lines = end === 'refused' ? open.lines.flatMap((l) => idsIn(l.text)) : []
+    if (lines.length) refusedOnes = [...refusedOnes, ...open.lines.map((l) => ({ ...l, data: open.data }))].slice(-HELD_MAX)
     drop()
-    if (lines.length) { try { withhold(lines) } catch {} }
+    if (lines.length) { try { refusedLines(lines) } catch {} }
     try { note({ end, older }) } catch {}
     // The session is over, or no call can work.
-    if (end === 'terminal' || end === 'stopped') held = []
+    if (end === 'terminal' || end === 'stopped') held = refusedOnes = []
     else nextHeld()
   }
 
@@ -190,6 +193,18 @@ export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () =>
     /** A line of hers went out. */
     answered() { drop(); nextHeld() },
     giveUp,
+    /**
+     * Every request was refused when these lines were, and now one went
+     * through (llm/refusedTalk.js): each is asked once more on its own, or a
+     * "stop" from then would be lost.
+     */
+    askAgain(ids) {
+      const back = refusedOnes.filter((l) => idsIn(l.text).some((id) => ids.includes(id)))
+      if (!back.length) return
+      refusedOnes = refusedOnes.filter((l) => !back.includes(l))
+      held = [...back, ...held].slice(-HELD_MAX)
+      nextHeld()
+    },
     /** One call for it failed, and the same turn tries again. */
     noteFailed() {
       if (open) open.failures += 1

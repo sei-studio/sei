@@ -83,7 +83,7 @@ import { createWebSession, electronFetchProvider, botWebTools, isWebTool, runSer
 import { sessionActionStats } from './actionStats.js'
 import { createOwedLine, canRecover, OWED_MAX_AGE_MS } from './owedLine.js'
 import { HIDDEN_NOTE, isRefusedStop, LEFT_OUT_LINE, refusedError, WITHHELD_LINE } from './llm/refusedAnswer.js'
-import { createHunt } from './llm/refusedHunt.js'
+import { createRefusedTalk } from './llm/refusedTalk.js'
 import { idsIn, plain, sentText, tag, trimmed } from './lineTags.js'
 import { sessionDigest } from './sessionDigest.js'
 import { linkGoalToSpine, linkFinished } from './goalLink.js'
@@ -1767,7 +1767,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   // player just spoke, 'idle' for a turn of her own, 'checkin' mid-action.
   function ownRepeatsText(mode = 'reply') {
     // 261230 (T857): it quotes her lines, and some of them are left out for now.
-    if (hunt.active) return null
+    if (refusedTalk.active) return null
     try {
       const { selfLines, playerLines } = convoMemory.recentChat._internal
       const names = [config?.player_display_name, config?.player_username, ...companions]
@@ -2476,50 +2476,38 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   const noteOwnPrompt = (data) => { if (data?.ownPrompt === true) ownPrompts.add(String(data.text ?? '').trim()) }
   // 261230 (T857): what the provider refuses. Every line of the session and of
   // the app's chat before it has an id (lineTags.js), and a request leaves
-  // lines out by id alone (requestMessages). `withheld`: for good. Of the
-  // older talk, llm/refusedHunt.js finds the one line that is the cause.
+  // lines out by id alone (requestMessages). `withheld`: for good. What else
+  // is left out, and when a line is withheld: llm/refusedTalk.js.
   const withheld = convoMemory.recentChat.withheld
-  const hunt = createHunt()
-  /** What the refused request of a player line had brought back (hunt.plan). */
-  let refusedPlan = null
+  const refusedTalk = createRefusedTalk()
   /** The talk before a line, oldest first: the app's chat, then the session. Not what is left out anyway. */
   function talkBefore(ids = []) {
     const cont = config?._seiContinuity
-    const app = (cont?.recent ?? []).filter((m) => m && typeof m.text === 'string' && m.text !== WITHHELD_LINE).map((m) => ({ id: appLineId(cont, m), self: m.role !== 'user' }))
+    const app = (cont?.recent ?? []).filter((m) => m && typeof m.text === 'string' && m.text !== WITHHELD_LINE).map((m) => appLineId(cont, m))
     const first = Math.min(...ids.map(lineNumber))
     const kept = new Set([...withheld, ...owed.heldIds()])
-    return [...app, ...convoMemory.recentChat.lines().filter((l) => lineNumber(l.id) < first)].filter((l) => !kept.has(l.id))
+    return [...app, ...convoMemory.recentChat.lineIds().filter((id) => lineNumber(id) < first)].filter((id) => !kept.has(id))
   }
-  /**
-   * What the next request of this loop goes without. `cut`: the second request
-   * for a refused line, which goes without all the talk before it.
-   */
-  function planRequest(loop, { test = false } = {}) {
+  /** What the next request of this loop goes without. `counts`: its end is told to refusedTalk. */
+  function planRequest(loop, counts = false) {
     const ask = loop._ask
-    const talk = talkBefore(ask?.ids)
-    const older = talk.map((l) => l.id)
-    if (ask?.cut) return { cut: true, older, out: older, back: [] }
-    const unanswered = talk.filter((l, i) => !l.self && !talk[i + 1]?.self).map((l) => l.id)
-    return { cut: false, older, ...hunt.plan(older, { test: test && !!ask, unanswered }) }
+    return refusedTalk.plan(talkBefore(ask?.ids), { own: ask?.ids, cut: ask?.cut === true, asked: !!ask, alone: ask?.shared !== true, counts })
   }
-  /** The request went through. A line of the player's in it says something about the talk before it. */
-  function requestFine(loop, plan) {
-    const ask = loop._ask
-    loop._ask = null
-    loop._refusedReplay = false
-    if (!ask) return
-    if (!plan.cut) return hunt.accepted(plan)
-    // It shared the refused turn with other lines: that says nothing about the older talk.
-    if (!ask.shared) withholdLines(hunt.fineWithout(refusedPlan ?? { back: [] }, plan.older))
-    refusedPlan = null
+  /** The provider refuses these lines, with and without the talk before them. */
+  function refusedLines(ids) {
+    refusedTalk.refusedAlone(ids.filter((id) => !withheld.has(id)))
+    dropWaitingAsk(ids)
   }
   /** No request holds these lines from now on. */
   function withholdLines(ids) {
     if (!ids.length) return
     convoMemory.recentChat.withhold(ids)
-    const ask = currentLoop?.inFlight?.waitingAsk
-    if (ask && idsIn(ask.text).some((id) => withheld.has(id))) currentLoop.inFlight.waitingAsk = null
+    dropWaitingAsk(ids)
     logger.info?.(`[sei/orch] ${ids.length} line(s) kept from her: the provider refuses them`)
+  }
+  function dropWaitingAsk(ids) {
+    const ask = currentLoop?.inFlight?.waitingAsk
+    if (ask && idsIn(ask.text).some((id) => ids.includes(id))) currentLoop.inFlight.waitingAsk = null
   }
   /** Marks a player line's words with its id. `lineId` comes with the event (brain/index.js). */
   function tagLine(data) {
@@ -2543,7 +2531,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     rateLimitWaitMs,
     llmKind: () => config.llm?.provider ?? 'anthropic',
     note: (what) => sessionActionStats.noteLineOwed(what),
-    withhold: withholdLines,
+    refusedLines,
     logger,
   })
   // A terminal error sends the session's last reply_latency samples from
@@ -2614,9 +2602,10 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     const note = owedRetryNote(rec)
     if (!note || !rec.refusals) return note
     // It waited while a newer line was answered, which can have settled it.
-    if (rec.held && note.spokeSince) return { ...note, refused: true, shared: true }
+    const since = NUDGES.saidSince(convoMemory.recentChat.playerSince(rec.lines.flatMap((l) => idsIn(l.text))))
+    if (rec.held && note.spokeSince) return { ...note, text: `${note.text}${since}`, refused: true, shared: true }
     const said = note.spokeSince ? convoMemory.recentChat.selfSince(rec.at) : []
-    return { spokeSince: false, refused: true, shared: rec.shared === true, text: NUDGES.refusedLine({ agoSec: Math.max(1, Math.round((Date.now() - rec.at) / 1000)), said }) }
+    return { spokeSince: false, refused: true, shared: rec.shared === true, text: NUDGES.refusedLine({ agoSec: Math.max(1, Math.round((Date.now() - rec.at) / 1000)), said, since }) }
   }
 
   /** What the retry turn adds under their line. */
@@ -6335,10 +6324,11 @@ function maybeWarnByteCap(loop, warned) {
 
   /** The messages of a request, without the lines the provider refuses (261230, T857). Every request is built here. */
   function requestMessages(loop, opts = planRequest(loop)) {
-    let hidden = opts.cut && opts.older.length > 0
+    // Once a line was withheld the sentence stays, also when the line is too old to be in view.
+    let hidden = (opts.cut && opts.older.length > 0) || withheld.size > 0
     const out = new Set([...withheld, ...owed.heldIds(), ...opts.out])
-    const instead = (id) => { hidden = true; return withheld.has(id) && id[0] === 'p' ? WITHHELD_LINE : LEFT_OUT_LINE }
-    const messages = loop.buildAnthropicPayload({ talkLeftOut: opts.cut || hunt.spent }).map((m) => (m.role === 'user'
+    const instead = (id) => { hidden = true; return (withheld.has(id) || refusedTalk.waiting.includes(id)) && id[0] === 'p' ? WITHHELD_LINE : LEFT_OUT_LINE }
+    const messages = loop.buildAnthropicPayload({ talkLeftOut: opts.cut }).map((m) => (m.role === 'user'
       ? { ...m, content: m.content.map((b) => (b.type === 'text' ? { ...b, text: sentText(b.text, out, instead) } : b)) }
       : m))
     // A line can have been left out before it got here (main's modelRows).
@@ -6475,7 +6465,7 @@ function maybeWarnByteCap(loop, warned) {
           // An ask that waits behind her action would be read, and refused, on every check-in.
           if (loop.inFlight?.waitingAsk && (ask || loop._tickCarriesAsk)) loop.inFlight.waitingAsk = null
           // It has no retry that would do this at its end (owedLine.js).
-          if (alone?.cut) withholdLines(alone.ids)
+          if (alone?.cut) refusedLines(alone.ids)
           loop._ask = null
           throw err
         }
@@ -7959,8 +7949,7 @@ function maybeWarnByteCap(loop, warned) {
     let callFailed = false
     const newsShown = shownNews
     const callStartedAt = Date.now()
-    const plan = planRequest(loop, { test: true })
-    if (loop._ask && !plan.cut) refusedPlan = plan
+    const plan = planRequest(loop, true)
     try {
       const resp = await anthropic.call({
       systemBlocks: cachedSystemBlocks,
@@ -7988,7 +7977,10 @@ function maybeWarnByteCap(loop, warned) {
       // 261230 (T857): a refused answer is a failed call. Nothing in it counts
       // and it never reaches the history (runIterations, llm/refusedAnswer.js).
       if (isRefusedStop(resp?.stopReason)) throw refusedError(resp)
-      requestFine(loop, plan)
+      withholdLines(refusedTalk.passed(plan))
+      owed.askAgain(refusedTalk.mayReturn)
+      loop._ask = null
+      loop._refusedReplay = false
       // VIS-02 delivery guard: a successful call delivered the full loop
       // history — including any attached-but-unconfirmed frame.
       loop._undeliveredFrame = null
@@ -8000,6 +7992,7 @@ function maybeWarnByteCap(loop, warned) {
       _redriveStreak = 0
       return resp
     } catch (err) {
+      if (err?.refused === true) withholdLines(refusedTalk.refused(plan))
       // A line she got out before the call failed was said with the news in
       // view. (_replaySay: that line is older than this call's snapshot.)
       unseenNews = loop._earlySay?.result?.emitted && !loop._replaySay ? [] : newsShown

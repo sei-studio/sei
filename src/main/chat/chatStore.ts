@@ -36,9 +36,18 @@ export async function appendRefusal(characterId: string, refusal: Refusal): Prom
   await appendFile(p, JSON.stringify({ id: `refused-${Date.now()}`, role: 'system', text: '', ts: Date.now(), refusal }) + '\n', 'utf8');
 }
 
-/** Puts `refused` on the rows the entries name. */
-function markRefused(rows: ChatMessage[]): ChatMessage[] {
-  const gone = new Set(rows.flatMap((m) => (m.role === 'system' ? (m as { refusal?: Refusal }).refusal?.line ?? [] : [])));
+/**
+ * Rows that are kept from her for now, per chat file: refused, but not yet
+ * clear that they are the reason (llm/refusedTurn.ts). Gone with the app.
+ */
+const undecided = new Map<string, readonly string[]>();
+export function setUndecided(characterId: string, ids: readonly string[]): void {
+  undecided.set(chatPath(characterId), ids);
+}
+
+/** Puts `refused` on the rows the entries name, and on the undecided ones. */
+function markRefused(rows: ChatMessage[], waiting: readonly string[] = []): ChatMessage[] {
+  const gone = new Set([...waiting, ...rows.flatMap((m) => (m.role === 'system' ? (m as { refusal?: Refusal }).refusal?.line ?? [] : []))]);
   return gone.size ? rows.map((m) => (gone.has(m.id) ? { ...m, refused: 'line' as const } : m)) : rows;
 }
 
@@ -71,7 +80,7 @@ export async function readAll(characterId: string): Promise<ChatMessage[]> {
         }
       })
       .filter((m): m is ChatMessage => m !== null);
-    return filterLegacySystemRows(markRefused(rows));
+    return filterLegacySystemRows(markRefused(rows, undecided.get(chatPath(characterId))));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw e;

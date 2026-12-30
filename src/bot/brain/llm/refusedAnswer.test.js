@@ -41,7 +41,7 @@ describe('a refused answer', () => {
 it('a refused line is tried once more, whatever else went wrong with it', () => {
   vi.useFakeTimers()
   const sent = []; const ends = []; const withheld = []
-  const owed = createOwedLine({ send: () => sent.push(1), canCall: () => true, rateLimitWaitMs: () => 0, note: (n) => n.end && ends.push(n.end), withhold: (l) => withheld.push(...l), random: () => 0.5 })
+  const owed = createOwedLine({ send: () => sent.push(1), canCall: () => true, rateLimitWaitMs: () => 0, note: (n) => n.end && ends.push(n.end), refusedLines: (l) => withheld.push(...l), random: () => 0.5 })
   const rec = owed.openLine({ text: tag('p1', 'one'), data: {} })
   const no = Object.assign(new Error('no'), { refused: true })
   owed.failed(no); vi.advanceTimersByTime(60_000); owed.taken(rec)

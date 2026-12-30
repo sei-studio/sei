@@ -300,7 +300,8 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
       withhold,
       withheld,
       claim,
-      lines: () => everyLine().map((l) => ({ id: l.id, self: l.id.startsWith('y') })),
+      /** Every line still kept, both sides, oldest first. */
+      lineIds: () => everyLine().map((l) => l.id),
       pushPlayer,
       pushSelf,
       formatPlayerBlock,
@@ -315,6 +316,11 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
       lastSelf: () => selfLines.length > 0 ? selfLines[selfLines.length - 1] : null,
       /** Her own lines after `ms`, oldest first. */
       selfSince: (ms) => selfLines.filter((l) => l.at > ms && l.text).map((l) => l.text),
+      /** What the player said after these lines, oldest first, marked (lineTags.js). */
+      playerSince: (ids) => {
+        const last = Math.max(...ids.map(lineNumber))
+        return !ids.length ? [] : playerLines.filter((l) => !l.companion && lineNumber(l.id) > last && !withheld.has(l.id)).map((l) => tag(l.id, l.text))
+      },
       // 260730: the pair of these two answers "has the player said anything
       // since I last spoke?", which is what separates a reply from talking to
       // yourself. See shouldSuppressIdleSay in orchestrator.js.

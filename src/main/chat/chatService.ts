@@ -64,7 +64,7 @@ import { emitReplyFaces } from '../facepack/faceEvents';
 import { facesEnabled } from '../facepack/facepackDev';
 import { facePaletteForCharacterName } from '../facepack/facepackStore';
 import { readChatContext, foldIfDue } from './continuity';
-import { toMessages, voiceWindowStart } from './transcript';
+import { rowsFrom, toMessages, voiceWindowStart } from './transcript';
 import { scopedTurnCurrent, withScopedTurn } from '../profile/scopeBarrier';
 import { noteSeilinkChatTurn } from '../seilink/host/hostSignals';
 import { maybeCompactChatMemory } from './memoryCompaction';
@@ -949,7 +949,7 @@ async function prepareChatTurn(
   // voiceWindowStart). Slice the raw transcript BEFORE toMessages so role-merge
   // + first-must-be-user still hold.
   const windowed = opts.recentCap
-    ? history.slice(voiceWindowStart(history, base ?? 0, opts.recentCap, VOICE_WINDOW_STEP))
+    ? rowsFrom(history, voiceWindowStart(history, base ?? 0, opts.recentCap, VOICE_WINDOW_STEP))
     : history;
   // Also used to make the request again from fewer rows (llm/refusedTurn.ts).
   const toModel = (rows: ChatMessage[]): ReturnType<typeof toMessages> => toMessages(rows, { memorySavedAt });

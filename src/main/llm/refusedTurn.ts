@@ -12,12 +12,12 @@
  *     lets her turn the thing down herself. Never a third time. That second
  *     request is made again from the chat rows, without any talk before the
  *     line, since the cause may be there;
- *   - what the turn showed is written down by row id (chatStore appendRefusal),
- *     and every prompt reads the rows through modelRows, so the next turn is
- *     not refused for them. A line is kept from her when it was refused with
- *     and without the talk before it, or when the search for a cause in that
- *     talk ends on it (bot/brain/llm/refusedHunt.js). The chat window shows
- *     everything as always.
+ *   - refused with and without the talk before it, a line is left out of the
+ *     next requests, and hidden from her for good once it is clear that not
+ *     every request is refused (bot/brain/llm/refusedTalk.js, which also says
+ *     when older talk stays out). Hidden rows are written down by row id
+ *     (chatStore appendRefusal), and every prompt reads the rows through
+ *     modelRows. The chat window shows everything as always.
  *
  * The system blocks (persona, safety text, memory, summary) go with the second
  * request untouched.
@@ -26,7 +26,7 @@ import type { ChatMessage } from '../../shared/ipc';
 import type { ErrorSurface, RefusalRetry } from '../analytics';
 import type { LlmCallParams, LlmMessage, LlmProvider, LlmResult } from './types';
 import { isRefusedStop } from '../../bot/brain/llm/refusedAnswer.js';
-import { createHunt } from '../../bot/brain/llm/refusedHunt.js';
+import { createRefusedTalk } from '../../bot/brain/llm/refusedTalk.js';
 import { scopeNow } from '../profile/scopeBarrier';
 
 export const REFUSED_RETRY_NOTE =
@@ -55,23 +55,38 @@ export interface RefusalPlan {
   settled?: () => Promise<unknown>;
 }
 
-/** One search per character, until the app closes or the account changes. */
-const hunts = new Map<string, ReturnType<typeof createHunt>>();
-function huntOf(key: string): ReturnType<typeof createHunt> {
-  const hunt = hunts.get(key) ?? createHunt();
-  hunts.set(key, hunt);
-  return hunt;
+/** What is left out per character, until the app closes or the account changes. */
+const talks = new Map<string, ReturnType<typeof createRefusedTalk>>();
+/** Every test starts without one. */
+export const _resetRefusedTalkForTests = (): void => talks.clear();
+function talkOf(key: string): ReturnType<typeof createRefusedTalk> {
+  const talk = talks.get(key) ?? createRefusedTalk();
+  talks.set(key, talk);
+  return talk;
 }
 
-/** The talk before the line that the model reads, oldest first. Without a line, all of it. */
-function talkBefore(history: readonly ChatMessage[], line?: ChatMessage): ChatMessage[] {
+/**
+ * The rows with the older talk marked that stays out. For a surface that also
+ * copies rows somewhere else (the Backseat session notes): from there they
+ * would be back in every request.
+ */
+export function markOlderOut(characterId: string, rows: ChatMessage[]): ChatMessage[] {
+  const talk = talks.get(`${scopeNow()}/${characterId}`);
+  return talk ? rows.map((m) => (!m.refused && talk.staysOut(m.id) ? { ...m, refused: 'out' as const } : m)) : rows;
+}
+
+/** The talk before the line, oldest first, without the rows that are hidden for good. Without a line, all of it. */
+function talkBefore(history: readonly ChatMessage[], line: ChatMessage | undefined, waiting: readonly string[]): string[] {
   const at = line ? history.findIndex((m) => m.id === line.id) : -1;
-  return (at < 0 ? history : history.slice(0, at)).filter((m) => m.refused !== 'line' && (m.role !== 'system' || m.event));
+  return (at < 0 ? history : history.slice(0, at)).filter((m) => (m.refused !== 'line' || waiting.includes(m.id)) && (m.role !== 'system' || m.event)).map((m) => m.id);
 }
 
-/** The rows without these, for one request (chat/transcript.ts says that some are missing). */
-const without = (history: readonly ChatMessage[], ids: readonly string[]): ChatMessage[] =>
-  history.map((m) => (ids.includes(m.id) ? { ...m, refused: 'out' as const } : m));
+/** The rows for one request: `out` is missing (chat/transcript.ts says so), and `back` is read again. */
+const rowsFor = (history: readonly ChatMessage[], out: readonly string[], back: readonly string[] = []): ChatMessage[] =>
+  history.map((m) => {
+    if (back.includes(m.id)) return { ...m, refused: undefined };
+    return out.includes(m.id) && !m.refused ? { ...m, refused: 'out' as const } : m;
+  });
 
 /** The note goes under the last thing the player said, never into tool results. */
 function withNote(messages: readonly LlmMessage[], note: string): LlmMessage[] {
@@ -85,18 +100,23 @@ function withNote(messages: readonly LlmMessage[], note: string): LlmMessage[] {
 export async function callUnlessRefused(llm: Pick<LlmProvider, 'call'>, params: LlmCallParams, plan: RefusalPlan): Promise<LlmResult> {
   const { rows } = plan;
   const scope = scopeNow();
-  const hunt = huntOf(`${scope}/${plan.characterId}`);
-  const talk = rows?.rebuild ? talkBefore(rows.history, rows.line) : [];
-  const older = talk.map((m) => m.id);
-  const unanswered = talk.filter((m, i) => m.role === 'user' && talk[i + 1]?.role !== 'companion').map((m) => m.id);
+  const talk = talkOf(`${scope}/${plan.characterId}`);
+  const before = rows?.rebuild ? talkBefore(rows.history, rows.line, talk.waiting) : [];
   const asked = plan.retry === true && !!rows?.line;
-  const trial = hunt.plan(older, { test: asked, unanswered });
-  const messages = (out: string[]): LlmCallParams['messages'] => (out.length ? rows!.rebuild!(without(rows!.history, out)) : params.messages);
-  const first = await llm.call({ ...params, messages: messages(trial.out) });
+  const full = talk.plan(before, { asked });
+  const changed = full.back.length > 0 || !!rows?.rebuild && rows.history.some((m) => !m.refused && full.out.includes(m.id));
+  const first = await llm.call({ ...params, messages: changed ? rows!.rebuild!(rowsFor(rows!.history, full.out, full.back)) : params.messages });
+  // The same id is another chat in another account (a Backseat turn is not a scoped one, see appendRefusal).
+  const here = (): boolean => scopeNow() === scope;
   if (!isRefusedStop(first.stopReason)) {
-    if (asked) hunt.accepted(trial);
+    const waited = talk.waiting;
+    const hide = talk.passed(full);
+    if (here() && talk.waiting !== waited) await note(plan, talk, hide);
     return first;
   }
+  let hide = talk.refused(full);
+  // Without the lines that were just found out, else without all the talk before.
+  const short = { ...full, out: hide.length ? [...full.out, ...hide] : [...full.older, ...full.out], back: [], cut: true };
   let res = first;
   let outcome: RefusalRetry = 'none';
   try {
@@ -105,8 +125,9 @@ export async function callUnlessRefused(llm: Pick<LlmProvider, 'call'>, params: 
       if (!params.signal?.aborted) {
         plan.onRetry?.();
         outcome = 'failed';
-        res = await llm.call({ ...params, messages: withNote(messages(older), REFUSED_RETRY_NOTE) });
+        res = await llm.call({ ...params, messages: withNote(rows?.rebuild ? rows.rebuild(rowsFor(rows.history, short.out)) : params.messages, REFUSED_RETRY_NOTE) });
         outcome = isRefusedStop(res.stopReason) ? 'refused' : 'answered';
+        hide = [...hide, ...(outcome === 'refused' ? talk.refused(short) : talk.passed(short))];
       }
     }
   } finally {
@@ -117,23 +138,25 @@ export async function callUnlessRefused(llm: Pick<LlmProvider, 'call'>, params: 
     void import('../analytics')
       .then((a) => a.captureSurfaceError(plan.surface, 'model_refusal', plan.characterId, { refusal_category: category, refusal_retry: outcome }))
       .catch(() => {});
-    // The same id is another chat in another account (a Backseat turn is not a scoped one, see appendRefusal).
-    if (scopeNow() === scope) await noteRows(plan, outcome, asked && outcome === 'answered' ? hunt.fineWithout(trial, older) : []);
+    if (here()) await note(plan, talk, hide, outcome === 'refused' || outcome === 'none');
   }
   if (outcome === 'answered') return res;
   return { ...res, content: [], toolUses: [], text: '', stopReason: 'refusal', refused: true };
 }
 
-/** Writes down which rows are kept from her, by row id. */
-async function noteRows(plan: RefusalPlan, outcome: RefusalRetry, found: string[]): Promise<void> {
+/**
+ * Keeps the chat file up to date with `talk`: the rows hidden for good, and
+ * those that wait. `alone`: this turn's own rows wait from now on.
+ */
+async function note(plan: RefusalPlan, talk: ReturnType<typeof createRefusedTalk>, hide: string[], alone = false): Promise<void> {
   const { rows } = plan;
-  if (!rows) return;
+  const own = alone && rows ? [...(rows.line ? [rows.line.id] : []), ...(rows.said?.() ?? [])] : [];
+  if (own.length) talk.refusedAlone(own);
   try {
-    await plan.settled?.();
-    const line = outcome === 'refused' || outcome === 'none' ? [...(rows.line ? [rows.line.id] : []), ...(rows.said?.() ?? [])] : found;
-    if (!line.length) return;
-    const { appendRefusal } = await import('../chat/chatStore');
-    await appendRefusal(plan.characterId, { line });
+    if (alone) await plan.settled?.();
+    const { appendRefusal, setUndecided } = await import('../chat/chatStore');
+    setUndecided(plan.characterId, talk.waiting);
+    if (hide.length) await appendRefusal(plan.characterId, { line: hide });
   } catch (e) {
     console.warn(`[sei/${plan.surface}] could not note the refused turn: ${(e as Error).message}`);
   }

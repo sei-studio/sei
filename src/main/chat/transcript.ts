@@ -133,6 +133,17 @@ export function modelRows(rows: readonly ChatMessage[], { note = false } = {}): 
 }
 
 /**
+ * The rows from `start` on. When a row before it is left out, a row
+ * without words goes first, so that modelRows still says that something is
+ * missing: a line can be the reason for a no long after it left the window.
+ */
+export function rowsFrom(rows: readonly ChatMessage[], start: number): ChatMessage[] {
+  const left = rows.slice(0, start).filter((m) => m.refused).at(-1);
+  const kept = rows.slice(start);
+  return left ? [{ id: 'left-out', role: 'system', text: '', ts: left.ts, refused: 'line' }, ...kept] : kept;
+}
+
+/**
  * Map the persisted transcript into an alternating Anthropic messages array.
  * Exported for testing. Every emitted row — play rows included — flows through
  * the ONE shared same-role merge at the bottom: a play row is just a `user` row

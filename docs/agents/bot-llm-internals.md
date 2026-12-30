@@ -1321,17 +1321,32 @@ What happens to a refused line, in game and in the app:
 - Whenever talk is left out, `HIDDEN_NOTE` is in the request: some messages are
   not shown, they may hold the player's age or another reason to say no, and
   then she should. No number or word is looked for.
-- The next request has everything again. Refused once more with the same way out,
-  `llm/refusedHunt.js` looks for the one line that is the cause: older talk stays
-  out, each player line brings part of it back, and only the line that is refused
-  itself is withheld. At most 8 extra calls for one cause (16 per session or app
-  run in all), spread over about as many lines. The state is in memory only.
-- Refused twice, the line is withheld and she says nothing to it. In game it
-  ends as `refused` in the owed line stats.
+- What stays out after that is decided in `llm/refusedTalk.js` (one per game
+  session; in the app one per character until it closes). In memory only.
+- Older talk: the next request has everything again. Refused once more with the
+  same way out, the talk up to there stays out, all of it, until it is folded
+  into the summary or the session or app ends. Two extra calls. Never search it
+  for the line that is the cause (tried and taken out): a refusal can come from
+  two lines together, their age and a request, and clearing one alone takes away
+  the reason for a no. The summary fold does read that talk.
+- A line refused with and without older talk gets no answer. It is left out, but
+  hidden for good (`withheld`, a refusal row in `chat.jsonl`) only when the next
+  request, without it, goes through. When that one is refused too, every request
+  may be refused (an outage, the persona), and nothing is learned about the
+  line: after a request went through again, the lines are read again in the app,
+  and in game each is asked once more on its own (`owedLine.askAgain`, within
+  45 s, three at most), so a "stop" or "help" from then is not lost. Only a
+  line that is refused then is hidden. In game it ends as `refused` in the owed
+  line stats.
+- The summary never reads a hidden line. That it exists stays known: the refusal
+  row stays in `chat.jsonl`, `rowsFrom` (chat/transcript.ts) puts a row without
+  words before every window that starts after it, and `launchContinuityFrom`
+  hands `hidden` to a game, so `HIDDEN_NOTE` keeps showing.
 - In game several lines can share a refused turn. The newest is asked again on
   its own; the others are held back from every request and then asked once each on
   their own (`owedLine.js` `held`, three at most, within 45 s). None is withheld
-  for standing next to it.
+  for standing next to it. Such a line can come after a newer order, so its note
+  quotes what the player said since (`NUDGES.saidSince`).
 - A second request that broke off or failed marks nothing.
 - Refused after part of the turn was spoken: in game one more call with that
   part in it (the action behind it would be lost), in the app none; then hers
@@ -1341,7 +1356,7 @@ What happens to a refused line, in game and in the app:
 - A refused memory compaction keeps the entries as they are.
 Untested with a real model: the wording of both notes, and how often the second
 try goes through. Not left out: her own lines in the turns of the running loop,
-and a withheld line's note once its rows are folded into the summary.
+and rows the Backseat session notes took before they were refused.
 Chess and draw still keep a refused answer in their own thread.
 
 **Slow is not stuck.** `anthropicClient.js`: at the time limit (12 s) a

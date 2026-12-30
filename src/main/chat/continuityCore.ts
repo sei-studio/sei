@@ -29,7 +29,7 @@
 import type { ChatMessage } from '../../shared/ipc';
 import { buildFoldSystem, buildFoldUserText, extractRememberTag, extractSummaryTag, type FoldMsg } from './foldPrompt';
 import { playStoryText } from './playSummary';
-import { modelRows } from './transcript';
+import { modelRows, rowsFrom } from './transcript';
 import { isRefusedStop, WITHHELD_LINE } from '../../bot/brain/llm/refusedAnswer.js';
 import { attachmentNote } from '../../shared/chatAttachments';
 
@@ -82,7 +82,7 @@ export interface LaunchContinuityRow {
 export interface LaunchContinuity {
   summary: string;
   recent: LaunchContinuityRow[];
-  /** Rows of this stretch are kept from her (llm/refusedTurn.ts); the brain tells her that some are missing. */
+  /** Rows are kept from her (llm/refusedTurn.ts); the brain tells her that some are missing. */
   hidden?: true;
 }
 
@@ -144,11 +144,14 @@ export function chatContextFrom(
 ): { summary: string; history: ChatMessage[]; base: number } {
   const { bridge, watermark } = windowOf(raw, stored);
   const history: ChatMessage[] = [];
+  /** The newest row the watermark passed that is kept from her, so the summary never read it. */
+  let past: ChatMessage | undefined;
   let seen = 0;
   for (const m of raw) {
     if (isCounted(m)) {
       seen++;
       if (seen > watermark) history.push(m);
+      else if (m.refused) past = m;
     } else if (seen >= watermark && !(isPlayRow(m) && isFoldedPlay(m, bridge))) {
       // System rows (play sessions, call rows) ride along with the era they
       // belong to; rows older than the watermark are already covered by the fold.
@@ -156,7 +159,8 @@ export function chatContextFrom(
     }
   }
   // 261123: the newest MAX_SESSION_ROWS game sessions only (see the header).
-  return { summary: bridge.summary, history: capSessionRows(history, isPlayRow), base: watermark };
+  const shown = capSessionRows(history, isPlayRow);
+  return { summary: bridge.summary, history: past ? rowsFrom([past, ...shown], 1) : shown, base: watermark };
 }
 
 /**
@@ -166,19 +170,19 @@ export function chatContextFrom(
 export function launchContinuityFrom(raw: readonly ChatMessage[], stored: BridgeState): LaunchContinuity | null {
   const { bridge, watermark } = windowOf(raw, stored);
   const recent: LaunchContinuityRow[] = [];
-  let hidden = false;
+  // Also a row from before this stretch: the summary never read it.
+  const hidden = raw.some((m) => m.refused);
   let seen = 0;
   for (const m of raw) {
     if (isCounted(m)) {
       seen++;
       if (seen <= watermark) continue;
-      if (m.refused) hidden = true;
       for (const r of modelRows([m])) recent.push({ role: r.role as 'user' | 'companion', text: withAttachmentNote(r), ts: r.ts });
     } else if (seen >= watermark && isPlayRow(m) && !isFoldedPlay(m, bridge)) {
       recent.push({ role: 'session', text: sessionText(m), ts: m.ts });
     }
   }
-  if (!recent.length && !bridge.summary) return null;
+  if (!recent.length && !bridge.summary && !hidden) return null;
   return { summary: bridge.summary, recent: capSessionRows(recent, (r) => r.role === 'session'), ...(hidden ? { hidden } : {}) };
 }
 

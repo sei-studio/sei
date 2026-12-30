@@ -119,9 +119,9 @@ import { isWebTool, webToolsFor, replyTextOf, mergeFollowUpContent } from '../..
 import { getChatWebSession, resolveWebSearchSettings } from '../llm/webSearchSettings';
 import type { LlmMessage, LlmProvider, LlmResult, LlmToolDef } from '../llm/types';
 import { noteEmptyAnswer } from '../llm/emptyAnswer';
-import { callUnlessRefused } from '../llm/refusedTurn';
+import { callUnlessRefused, markOlderOut } from '../llm/refusedTurn';
 import { isRefusedStop } from '../../bot/brain/llm/refusedAnswer.js';
-import { modelRows } from '../chat/transcript';
+import { modelRows, rowsFrom } from '../chat/transcript';
 import { createBackseatLog, NULL_BACKSEAT_LOG, type BackseatLog } from './backseatLog';
 import { actFlagFromEnv, CONTROL_TOOL, controlCall, controlEventNote } from '../computerUse/controlTool';
 import { ControlGate, type ControlOrigin } from '../computerUse/controlPolicy';
@@ -1541,11 +1541,12 @@ async function runTurn(
   const character = await getCharacter(s.characterId);
   if (!character) return;
   const config = await loadConfig();
-  const [{ summary, history }, memory, knowledge] = await Promise.all([
+  const [{ summary, history: allRows }, memory, knowledge] = await Promise.all([
     readChatContext(s.characterId),
     readMemoryTail(s.characterId),
     readKnowledgeForPrompt(s.characterId).catch(() => ''),
   ]);
+  const history = markOlderOut(s.characterId, allRows);
 
   const voiceCall = requireDeps().isCallActive?.(s.characterId) === true;
   const llm = await buildLlmProvider();
@@ -1615,7 +1616,7 @@ async function runTurn(
   // On a user tick the player's line was just persisted (handleTick), so it is
   // also the tail of `history`; drop that copy — the canonical one goes inline
   // below with the grid attached, and the model must not read it twice.
-  let recent = history.slice(s.historyAnchor);
+  let recent = rowsFrom(history, s.historyAnchor);
   /** The player's row this turn answers. */
   let theirRow: ChatMessage | undefined;
   /** Rows of hers this turn added (their ids). */

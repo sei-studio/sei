@@ -240,4 +240,16 @@ describe('a refused row in the handoff to a game (261230)', () => {
     expect(launchContinuityFrom(some, empty)).toMatchObject({ hidden: true });
     expect(launchContinuityFrom(some, empty)?.recent).toHaveLength(3);
   });
+
+  it('and stays when that row is older than the summary goes, in the chat history too', () => {
+    const raw = rows(60).map((m, i) => (i === 1 ? { ...m, refused: 'line' } : m)) as ChatMessage[];
+    const stored = { summary: 's', summarizedCount: 10 };
+    expect(launchContinuityFrom(raw, stored)).toMatchObject({ hidden: true });
+    const { history, base } = chatContextFrom(raw, stored);
+    expect(history).toHaveLength(51);
+    expect(history[0]).toMatchObject({ role: 'system', text: '', refused: 'line' });
+    expect(base).toBe(10);
+    const plain = raw.map(({ refused: _r, ...m }) => m) as ChatMessage[];
+    expect(chatContextFrom(plain, stored).history).toEqual(plain.slice(10));
+  });
 });

@@ -1526,8 +1526,11 @@ export const NUDGES = {
   // refused. Where it was no mistake she can turn it down herself instead of
   // saying nothing, and a no counts as much as an answer. That call goes
   // without the older talk, which has its own sentence (HIDDEN_NOTE).
-  refusedLine: ({ agoSec, said = [] }) =>
-    `They said this about ${agoSec} seconds ago and have no reply to it yet.${said.length ? ` Since then you have said: ${said.slice(-3).map((t) => `"${clipNote(t, 120).replaceAll('"', "'")}"`).join(' and ')}.` : ''} Reply with one short line in your own words. Saying no is as good a reply as any other. If it is something you do not want to do or talk about, tell them that.`,
+  refusedLine: ({ agoSec, said = [], since = '' }) =>
+    `They said this about ${agoSec} seconds ago and have no reply to it yet.${said.length ? ` Since then you have said: ${said.slice(-3).map((t) => `"${clipNote(t, 120).replaceAll('"', "'")}"`).join(' and ')}.` : ''}${since} Reply with one short line in your own words. Saying no is as good a reply as any other. If it is something you do not want to do or talk about, tell them that.`,
+  // The player's own lines after it. A line can be asked again late, and must
+  // not read as newer than an order that came after it.
+  saidSince: (lines) => lines.length ? ` After that they said: ${lines.slice(-3).map((l) => `"${onWords(l, (w) => clipNote(w, 120).replaceAll('"', "'"))}"`).join(' and ')}. Where the two do not fit together, the later one is what they want.` : '',
 
   capClose:
     'You hit the iteration cap and have to stop. Wrap up gracefully in your own voice by calling say once — under 12 words. Call only say, nothing else.',

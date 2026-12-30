@@ -91,6 +91,7 @@ vi.mock('./backseatLog', () => ({
 
 import { _setUserDataOverride } from '../paths';
 import { appendMessage, readAll } from '../chat/chatStore';
+import { _resetRefusedTalkForTests } from '../llm/refusedTurn';
 import { HIDDEN_NOTE } from '../../bot/brain/llm/refusedAnswer.js';
 import { endBackseat, handleTick, initBackseatService, startBackseat } from './backseatService';
 
@@ -130,6 +131,7 @@ beforeEach(async () => {
   h.remembered = [];
   h.answers = [];
   h.word = '';
+  _resetRefusedTalkForTests();
 });
 afterEach(async () => {
   await endBackseat(CH);
@@ -189,23 +191,32 @@ describe('a refused answer on Backseat (261230)', () => {
     expect(read(-1)).toContain(HIDDEN_NOTE);
     for (const text of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i']) expect(await says(text)).toBe('spoke');
     await flushNow();
-    // A few second requests, then it is over: one line is kept from her.
-    expect(h.sent.length).toBeLessThanOrEqual(10 + 6);
-    for (const text of ['hello?', 'you there', 'left or right', HIDDEN_NOTE]) expect(read(-1)).toContain(text);
+    // Two second requests, then the talk up to there stays out.
+    expect(h.sent).toHaveLength(10 + 2);
+    expect(read(-1)).toContain(HIDDEN_NOTE);
     expect(read(-1)).not.toContain('BADLINE');
   });
 
-  it('an older line she did answer, with a number in it, is found, and every line gets its answer', async () => {
+  it('an older line she did answer: refused twice, the talk up to there stays out, and every line gets its answer', async () => {
     for (const text of ['my cat is called Rex', 'OLDTALK need 12 iron', 'cold today']) await says(text);
     await flushNow();
     h.word = 'OLDTALK';
-    const from = h.sent.length;
-    const lines = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l'];
+    const lines = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z'];
     for (const text of lines) expect(await says(text)).toBe('spoke');
     await flushNow();
-    expect(h.sent.length - from - lines.length).toBeLessThanOrEqual(7);
-    expect(read(-1)).toContain('Rex');
-    expect(read(-1)).not.toContain('OLDTALK');
+    // Two refused requests in all. (One more call writes the session notes.)
+    expect(h.events.filter((e) => e[1] === 'model_refusal')).toHaveLength(2);
+    expect(read(-1)).toContain(HIDDEN_NOTE);
+    expect(read(-1)).not.toMatch(/OLDTALK|Rex/);
+  });
+
+  it('a hidden line is past the window: the sentence still says that something is missing', async () => {
+    h.word = 'BADLINE';
+    await says('im 13, about BADLINE');
+    for (let i = 0; i < 60; i++) await says(`line ${i}`);
+    await flushNow();
+    expect(read(-1)).not.toMatch(/BADLINE|something you were not able to answer/);
+    expect(read(-1).split(HIDDEN_NOTE)).toHaveLength(2);
   });
 
   it('two refused lines in a row do not cost her what she was told before', async () => {
@@ -213,6 +224,8 @@ describe('a refused answer on Backseat (261230)', () => {
     h.word = 'BADLINE';
     await says('about BADLINE');
     await says('come on, BADLINE');
+    // It goes through without them. The next one has them, is refused, and is made again without.
+    expect(await says('hm')).toBe('spoke');
     expect(await says('whats my dog called')).toBe('spoke');
     await flushNow();
     expect(read(-1)).toContain('Miso');

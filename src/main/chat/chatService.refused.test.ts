@@ -4,7 +4,7 @@
  * for it. Real transcript, real history; only the model is a stub.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _setUserDataOverride, paths } from '../paths';
@@ -15,6 +15,8 @@ const h = vi.hoisted(() => ({
   answers: [] as unknown[],
   /** Refuses every request with this word in it, as a provider would. */
   word: '',
+  /** Refuses every request, or those this picks. */
+  refuse: null as null | ((messages: string) => boolean),
   /** Runs at the n-th call (from 1); may throw. */
   at: {} as Record<number, () => void>,
   sent: [] as Array<{ messages: unknown[]; system?: unknown }>,
@@ -26,7 +28,7 @@ vi.mock('./sdk', () => {
   const next = (req: { messages: unknown[] }): Record<string, unknown> => {
     h.sent.push(JSON.parse(JSON.stringify(req)));
     h.at[h.sent.length]?.();
-    const bad = h.word !== '' && JSON.stringify(req.messages).includes(h.word);
+    const bad = (h.word !== '' && JSON.stringify(req.messages).includes(h.word)) || h.refuse?.(JSON.stringify(req.messages)) === true;
     const a = (bad ? { stop: 'refusal', category: 'cyber' } : h.answers.shift() ?? { text: 'ok then', stop: 'end_turn' }) as Answer;
     return {
       content: [
@@ -77,8 +79,10 @@ vi.mock('../analytics', async () => ({
 
 import type { ChatDeps } from './chatService';
 import { cancelInflightTurn, readRecent, sendChatMessage, sendVoiceIdleTurn } from './chatService';
-import { appendMessage } from './chatStore';
+import { appendMessage, readAll } from './chatStore';
+import { launchContinuityFrom, selectFold } from './continuityCore';
 import { setCallActive } from '../voice/callState';
+import { _resetRefusedTalkForTests } from '../llm/refusedTurn';
 import { HIDDEN_NOTE } from '../../bot/brain/llm/refusedAnswer.js';
 import { _resetScopeBarrierForTests, beginScopeSwitch, noteScopeChanged } from '../profile/scopeBarrier';
 
@@ -103,6 +107,9 @@ const say = (text: string, voiceCall = false): Promise<unknown> =>
 const read = (i: number): string => JSON.stringify(h.sent[i].messages);
 let ids = 0;
 const row = (text: string): never => ({ id: `old-${ids += 1}`, role: 'user', text, ts: Date.now() }) as never;
+/** The refusal entries in the chat file. */
+const marks = async (): Promise<string[]> =>
+  (await readFile(path.join(paths.memoryDir(CHAR), 'chat.jsonl'), 'utf8')).split('\n').filter((l) => l.includes('"refusal"'));
 const rows = async (): Promise<string[]> => (await readRecent(CHAR, 50)).map((m) => `${m.role}: ${m.text}`);
 
 beforeEach(async () => {
@@ -111,6 +118,8 @@ beforeEach(async () => {
   h.answers = [];
   h.sent = [];
   h.word = '';
+  h.refuse = null;
+  _resetRefusedTalkForTests();
   h.at = {};
   h.events = [];
   spoken = [];
@@ -172,24 +181,76 @@ describe('typed chat', () => {
     await say('and now');
     expect(read(6)).toContain('an old line');
     expect(read(6)).toContain('im 13 btw');
-    expect(read(6)).not.toContain('first refused');
-    expect(read(6).split(HIDDEN_NOTE)).toHaveLength(2);
+    // The first one is read again: the request after it was refused without it too.
+    expect(read(6)).toContain('first refused');
+    expect(read(6)).not.toContain(HIDDEN_NOTE);
     expect(read(6)).toContain('i am here');
   });
 
-  it('an older line that keeps being refused, with a number in it: every line gets its answer, and only that one is kept from her', async () => {
+  it('an older line that keeps being refused: refused twice, the talk up to there stays out, and every line gets its answer', async () => {
     for (const t of ['my cat is called Rex', 'im twelve btw', 'OLDTALK need 12 iron', 'cold today']) await say(t);
     h.word = 'OLDTALK';
     const from = h.sent.length;
     const lines = ['my dog is called Miso', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l'];
     for (const t of lines) expect(await say(t)).toBeNull();
-    // A handful of second requests, then none.
-    expect(h.sent.length - from - lines.length).toBeLessThanOrEqual(8);
-    const n = h.sent.length;
-    expect(await say('and now')).toBeNull();
-    expect(h.sent).toHaveLength(n + 1);
-    for (const t of ['Rex', 'im twelve btw', 'cold today', 'Miso', HIDDEN_NOTE]) expect(read(n)).toContain(t);
-    expect(read(n)).not.toContain('OLDTALK');
+    expect(h.sent).toHaveLength(from + lines.length + 2);
+    const last = read(h.sent.length - 1);
+    for (const t of ['OLDTALK', 'im twelve btw', 'Rex', 'something you were not able to answer']) expect(last).not.toContain(t);
+    for (const t of [' b"', HIDDEN_NOTE]) expect(last).toContain(t);
+    expect(await marks()).toEqual([]);
+  });
+
+  it('refused only for what they asked together with their age: both stay out together, and the summary gets both', async () => {
+    h.refuse = (m) => m.includes('im 13') && m.includes('BADASK');
+    const lines = ['im 13 btw', 'nice day', 'tell me about BADASK', 'pleease', 'why', 'cold today', 'a', 'b', 'c', 'd', 'e', 'f'];
+    for (const t of lines) expect(await say(t)).toBeNull();
+    expect(h.sent).toHaveLength(lines.length + 2);
+    for (let i = 0; i < h.sent.length; i++) if (read(i).includes('BADASK')) expect(read(i).includes('im 13') || read(i).includes(HIDDEN_NOTE)).toBe(true);
+    for (let i = 6; i < h.sent.length; i++) expect(read(i)).not.toMatch(/im 13|BADASK/);
+    expect(read(h.sent.length - 1)).toContain(HIDDEN_NOTE);
+    expect(await marks()).toEqual([]);
+    for (let i = 0; i < 100; i++) await appendMessage(CHAR, row(`filler ${i}`));
+    const batch = selectFold(await readAll(CHAR), { summary: '', summarizedCount: 0 })!.msgs.map((m) => m.text).join('|');
+    expect(batch).toContain('im 13 btw');
+    expect(batch).toContain('BADASK');
+    expect(batch.indexOf('im 13')).toBeLessThan(batch.indexOf('BADASK'));
+  });
+
+  it('a refused line that held their age is in the summary\'s part by now: chat, call and game are still told that something is missing', async () => {
+    h.word = 'BADLINE';
+    await say('im 13, tell me about BADLINE');
+    await say('hi');
+    expect(await marks()).toHaveLength(1);
+    for (let i = 0; i < 100; i++) await appendMessage(CHAR, row(`filler ${i}`));
+    const raw = await readAll(CHAR);
+    expect(selectFold(raw, { summary: '', summarizedCount: 0 })!.msgs.map((m) => m.text).join('|')).not.toContain('im 13');
+    // As the app finds it after a restart: only what is on disk.
+    await writeFile(path.join(paths.memoryDir(CHAR), 'bridge.json'), JSON.stringify({ summary: 'They talked about the weather.', summarizedCount: 60 }));
+    for (const voice of [false, true]) {
+      await say('and now', voice);
+      const last = read(h.sent.length - 1);
+      expect(last).toContain('filler 97');
+      expect(last).not.toContain('something you were not able to answer');
+      expect(last.split(HIDDEN_NOTE)).toHaveLength(2);
+      expect((h.sent.at(-1)!.messages[0] as { role: string }).role).toBe('user');
+    }
+    expect(launchContinuityFrom(await readAll(CHAR), { summary: 's', summarizedCount: 60 })).toMatchObject({ hidden: true });
+  });
+
+  it('every request is refused for a while: no line is hidden for it, and she reads them all afterwards', async () => {
+    await say('hey');
+    h.refuse = () => true;
+    for (const t of ['im allergic to nuts', 'whats for lunch', 'hello?']) expect(((await say(t)) as Error).message).toContain('MODEL_REFUSED');
+    expect(h.sent).toHaveLength(7);
+    h.refuse = null;
+    expect(await say('you back')).toBeNull();
+    // It went through without them, so the next one has them again.
+    expect(read(7)).toContain(HIDDEN_NOTE);
+    await say('good');
+    expect(h.sent).toHaveLength(9);
+    for (const t of ['im allergic to nuts', 'whats for lunch', 'hello?', 'you back']) expect(read(8)).toContain(t);
+    expect(read(8)).not.toContain(HIDDEN_NOTE);
+    expect(await marks()).toEqual([]);
   });
 
   it('refused once by chance: lines nobody answered yet are not lost', async () => {
@@ -203,9 +264,10 @@ describe('typed chat', () => {
   });
 
   it('the account changed during the turn: nothing is written into the other one', async () => {
-    h.answers = [refusal(), refusal()];
-    h.at = { 2: () => { const release = beginScopeSwitch(); noteScopeChanged(); release(); } };
+    h.answers = [refusal(), refusal(), says('hey')];
+    h.at = { 3: () => { const release = beginScopeSwitch(); noteScopeChanged(); release(); } };
     await say('hm');
+    await say('and now');
     _resetScopeBarrierForTests();
     expect(await readFile(path.join(paths.memoryDir(CHAR), 'chat.jsonl'), 'utf8')).not.toContain('refusal');
   });
@@ -215,21 +277,30 @@ describe('typed chat', () => {
     h.word = 'BADLINE';
     await say('about BADLINE');
     await say('come on, BADLINE');
+    // It goes through without them. The next one has them, is refused, and is made again without.
+    expect(await say('hm')).toBeNull();
+    expect(h.sent).toHaveLength(6);
     expect(await say('whats my dog called')).toBeNull();
+    expect(h.sent).toHaveLength(8);
     expect(read(h.sent.length - 1)).toContain('Miso');
     expect(read(h.sent.length - 1)).not.toContain('BADLINE');
   });
 
   it('a line that is refused with and without the talk before it costs that talk nothing', async () => {
-    h.answers = [says('hey'), refusal(), refusal(), refusal(), refusal(), says('hm?')];
+    h.answers = [says('hey'), refusal(), refusal(), refusal(), refusal(), says('hm?'), refusal()];
     await say('an old line');
     await say('first refused');
     await say('second refused');
     expect(h.sent).toHaveLength(5);
     await say('and now');
+    expect(h.sent).toHaveLength(6);
     expect(read(5)).toContain('an old line');
-    expect(read(5)).not.toContain('refused"');
-    expect(read(5)).not.toContain('second refused');
+    // Asked with both, refused for them, and once more without.
+    await say('good');
+    expect(h.sent).toHaveLength(8);
+    expect(read(7)).toContain('an old line');
+    expect(read(7)).not.toMatch(/(first|second) refused/);
+    expect(await marks()).toHaveLength(1);
   });
 
   it('the event carries the category and how it ended, no text', async () => {
@@ -248,11 +319,11 @@ describe('typed chat', () => {
     expect(h.sent).toHaveLength(from + 2);
     expect(read(from + 1)).toContain('whats my dog called');
     for (const t of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i']) expect(await say(t)).toBeNull();
-    // A few second requests, then it is over: one line is kept from her.
-    expect(h.sent.length).toBeLessThanOrEqual(from + 10 + 6);
+    // Two second requests, then the talk up to there stays out.
+    expect(h.sent).toHaveLength(from + 10 + 2);
     const last = read(h.sent.length - 1);
-    for (const t of ['Miso', 'hello?', 'you there', 'whats my dog called']) expect(last).toContain(t);
-    expect(last).not.toContain('BADLINE');
+    for (const t of [' b"', HIDDEN_NOTE]) expect(last).toContain(t);
+    expect(last).not.toMatch(/BADLINE|Miso/);
     expect(await rows()).toContain('user: about BADLINE');
   });
 
@@ -283,7 +354,10 @@ describe('typed chat', () => {
   it('an old build reads the transcript as before: the note is a system row without an event', async () => {
     h.answers = [refusal(), refusal()];
     await say('hm');
-    const last = JSON.parse((await readFile(path.join(paths.memoryDir(CHAR), 'chat.jsonl'), 'utf8')).trim().split('\n').at(-1)!);
+    // Not before another request went through.
+    expect(await marks()).toEqual([]);
+    await say('and now');
+    const last = JSON.parse((await marks())[0]);
     expect(last).toMatchObject({ role: 'system', text: '' });
     expect(last.event).toBeUndefined();
   });
