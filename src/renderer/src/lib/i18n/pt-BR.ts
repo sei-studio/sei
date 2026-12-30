@@ -2558,6 +2558,9 @@ export const PT_BR: Record<string, string> = {
   "Some knowledge could not be saved. You can add it later from the companion page.": "Parte do conhecimento não pôde ser salva. Você pode adicionar depois pela página do companion.",
   // Voice Library voices on Sei cloud (261119).
   "This voice is no longer available.": "Esta voz não está mais disponível.",
+  "[voice paused, your ElevenLabs account has a payment problem]": "[voz pausada, sua conta do ElevenLabs tem um problema de pagamento]",
+  "[speaking with a Sei voice, your ElevenLabs account has a payment problem]": "[falando com uma voz do Sei, sua conta do ElevenLabs tem um problema de pagamento]",
+  "Your ElevenLabs account has a payment problem.": "Sua conta do ElevenLabs tem um problema de pagamento.",
   "ElevenLabs has retired this voice. Pick another to choose how they sound.": "O ElevenLabs aposentou esta voz. Escolha outra para decidir como o personagem soa.",
   "No longer available. A similar Sei voice speaks for them until you pick another.": "Não está mais disponível. Uma voz parecida da Sei fala no lugar até você escolher outra.",
   "Use a voice from the library": "Usar uma voz da biblioteca",

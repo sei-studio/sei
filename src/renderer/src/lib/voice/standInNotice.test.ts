@@ -27,6 +27,9 @@ describe('own-key stand-in notices', () => {
     expect(read('VOICE_RETIRED: x')).toBe('[voice unavailable, ElevenLabs no longer offers this voice]');
     expect(read('VOICE_ELEVEN_KEY_NO_VOICES: x')).toBe('[voice unavailable, your ElevenLabs key needs permission to read voices]');
     expect(read('VOICE_NEEDS_PAID_PLAN: x')).toMatch(/paid/);
+    expect(broadcastNoticeText('no_credits', 'VOICE_ELEVEN_PAYMENT: x', 'elevenlabs_key')).toBe(
+      '[voice paused, your ElevenLabs account has a payment problem]',
+    );
   });
 
   it('all of them are translated', () => {
@@ -36,6 +39,9 @@ describe('own-key stand-in notices', () => {
       read('VOICE_RETIRED'),
       read('VOICE_ELEVEN_KEY_NO_VOICES'),
       'ElevenLabs has retired this voice. Pick another to choose how they sound.',
+      broadcastNoticeText('no_credits', 'VOICE_ELEVEN_PAYMENT: x', 'elevenlabs_key'),
+      '[speaking with a Sei voice, your ElevenLabs account has a payment problem]',
+      'Your ElevenLabs account has a payment problem.',
     ];
     for (const dict of [ES, IT, JA, PT_BR, RU, ZH_MISC] as Array<Record<string, string>>) {
       for (const text of texts) expect(dict[text], text).toBeTruthy();

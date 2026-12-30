@@ -59,9 +59,9 @@ export const REFUSED_TTL_MS = 60 * 60_000;
 export const LIST_TTL_MS = 10 * 60_000;
 /** The same when the list could not be read (network, a server error). */
 export const LIST_FAILED_TTL_MS = 30_000;
-/** Voices refused in unclear words, two lines in a row: not asked again for
- * this long. */
-export const UNCLEAR_TTL_MS = 60_000;
+/** The same when no other voice spoke the line: then the answer may be about
+ * something else, however it was worded. */
+export const UNPROVEN_TTL_MS = 60_000;
 /** The account's own voices tried for ONE line. A refused request costs
  * nothing, but time. */
 export const MAX_TRIES_PER_LINE = 3;
@@ -226,7 +226,8 @@ export function rankAllowedVoices(
 // ── Decisions (per key, on disk) and refusals (in memory) ───────────────────
 
 interface StoreFile {
-  version: 1;
+  /** 1 was a test build that took voices of unknown gender: picked afresh. */
+  version: 2;
   /** Fingerprint of the key the picks belong to; another key starts over. */
   key: string;
   /** By character id. `saved` = the voice that was refused. */
@@ -264,11 +265,12 @@ export function forgetFreePlanRefusals(): void {
 }
 
 async function readStore(fp: string): Promise<StoreFile> {
-  const empty: StoreFile = { version: 1, key: fp, picks: {} };
+  const empty: StoreFile = { version: 2, key: fp, picks: {} };
   try {
     const raw = JSON.parse(await readFile(paths.freePlanVoicesPath(), 'utf8')) as StoreFile;
-    if (raw?.version !== 1 || raw.key !== fp || !raw.picks || typeof raw.picks !== 'object') return empty;
-    return raw;
+    if (raw?.version !== 2 || raw.key !== fp || !raw.picks || typeof raw.picks !== 'object') return empty;
+    const good = Object.entries(raw.picks).filter(([, p]) => typeof p?.saved === 'string' && typeof p.voice === 'string');
+    return { ...empty, picks: Object.fromEntries(good) };
   } catch {
     return empty;
   }
@@ -365,6 +367,8 @@ export interface StandInRequest {
   language: string;
   /** Nobody waits for the line any more. */
   signal?: AbortSignal;
+  /** A voice sample: what speaks is not kept as the companion's stand-in. */
+  sample?: boolean;
 }
 
 /**
@@ -418,14 +422,8 @@ export async function withStandInVoice<T>(
   const saved = req.savedVoiceId;
   const lineKey = `${fp}:${req.characterId}:${saved}`;
   const replacement = replacementVoiceId(saved);
-  /** Voices this line was refused in unclear words. */
-  const unclear: string[] = [];
-  /** A wordless 401: the key after all, if no voice speaks. */
+  /** A 401 that names nothing: the key after all, if no voice speaks. */
   let keyDoubt: unknown = null;
-  const isUnclear = (voiceId: string, err: unknown): void => {
-    unclear.push(voiceId);
-    if ((err as { httpStatus?: number })?.httpStatus === 401) keyDoubt = err;
-  };
 
   const knownRefused = (voiceId: string): StandInReason | null => {
     const r = refused.get(`${fp}:${voiceId}`);
@@ -433,16 +431,19 @@ export async function withStandInVoice<T>(
   };
   const reasonFor = (voiceId: string, verdict: VoiceVerdict): StandInReason =>
     isRetiredVoiceId(voiceId) ? 'retired' : verdict === 'plan' ? 'plan' : 'missing';
-  const refuse = (voiceId: string, verdict: VoiceVerdict, ttl = REFUSED_TTL_MS): void => {
-    refused.set(`${fp}:${voiceId}`, { until: Date.now() + ttl, reason: reasonFor(voiceId, verdict) });
+  /** Voices this line was refused, and how. */
+  const no = new Map<string, VoiceVerdict>();
+  const remember = (which: Array<[string, VoiceVerdict]>, ttl: number): void => {
+    for (const [voiceId, verdict] of which) {
+      refused.set(`${fp}:${voiceId}`, { until: Date.now() + ttl, reason: reasonFor(voiceId, verdict) });
+      if (verdict === 'plan') freePlanUntil.set(fp, Math.max(freePlanUntil.get(fp) ?? 0, Date.now() + ttl));
+    }
   };
+  const clear = (): Array<[string, VoiceVerdict]> => [...no].filter(([, verdict]) => verdict !== 'unclear');
   const standIn = (why: StandInReason): StandIn => ({
     reason: why,
     noticeId: createHash('sha256').update(`${lineKey}:${why}`).digest('hex').slice(0, 16),
   });
-  const seen = (verdict: VoiceVerdict): void => {
-    if (verdict === 'plan') freePlanUntil.set(fp, Date.now() + REFUSED_TTL_MS);
-  };
 
   let reason = knownRefused(saved);
   /** How ElevenLabs worded the refusal (it does not document it). */
@@ -457,11 +458,10 @@ export async function withStandInVoice<T>(
       if (verdict === 'account') throw new NoStandInError((err as Error).message, standIn('plan'));
       // Unclear words count only for a voice we know is being retired.
       if (!verdict || (verdict === 'unclear' && !replacement)) throw err;
-      seen(verdict);
       reason = reasonFor(saved, verdict);
-      if (verdict === 'unclear') isUnclear(saved, err);
-      else refuse(saved, verdict);
+      no.set(saved, verdict);
       const { httpStatus, upstreamCode } = err as { httpStatus?: number; upstreamCode?: string };
+      if (verdict === 'unclear' && httpStatus === 401) keyDoubt = err;
       wording = { ...(httpStatus ? { http_status: httpStatus } : {}), ...(upstreamCode ? { upstream_code: upstreamCode } : {}) };
     }
   }
@@ -473,14 +473,15 @@ export async function withStandInVoice<T>(
   const own = store.picks[req.characterId];
   const kept = own?.saved === saved ? own.voice : null;
   const want = traitsOfSavedVoice(saved, req.gender);
-  const usable = (voiceId: string): boolean => voiceId !== saved && !unclear.includes(voiceId) && !knownRefused(voiceId);
+  const onFreePlan = (): boolean => [...no.values()].includes('plan') || (freePlanUntil.get(fp) ?? 0) > Date.now();
+  const usable = (voiceId: string): boolean => voiceId !== saved && !no.has(voiceId) && !knownRefused(voiceId);
   let why: 'denied' | 'list_failed' | 'no_voices' | 'no_match' | 'all_refused' = 'all_refused';
 
   for (let tries = 0; ; ) {
     cutOff();
     let voice: string | null = null;
     let row: AllowedVoice | null = null;
-    if (replacement && usable(replacement) && (freePlanUntil.get(fp) ?? 0) <= Date.now()) {
+    if (replacement && usable(replacement) && !onFreePlan()) {
       voice = replacement;
     } else if (tries >= MAX_TRIES_PER_LINE) {
       break; // the next line goes on with the rest
@@ -507,9 +508,9 @@ export async function withStandInVoice<T>(
     try {
       const out = await attempt(voice);
       // The same line works with this voice: the ones before it were at fault.
-      for (const id of unclear) refuse(id, 'unclear');
+      remember([...no], REFUSED_TTL_MS);
       strikes.delete(lineKey);
-      if (voice !== kept) {
+      if (voice !== kept && !req.sample) {
         const spoke = voice;
         await changeStore(fp, (s) => {
           s.picks[req.characterId] = { saved, voice: spoke };
@@ -533,27 +534,24 @@ export async function withStandInVoice<T>(
       const verdict = hooks.judge(err);
       if (verdict === 'account') throw new NoStandInError((err as Error).message, standIn('plan'));
       // Credits, a limit, the key, the network: its own error.
-      if (!verdict) throw err;
-      seen(verdict);
-      if (verdict === 'unclear') {
-        isUnclear(voice, err);
-        continue;
+      if (!verdict) {
+        remember(clear(), UNPROVEN_TTL_MS);
+        throw err;
       }
-      refuse(voice, verdict);
-      if (voice === kept) {
-        await changeStore(fp, (s) => {
-          if (s.picks[req.characterId]?.voice === kept) delete s.picks[req.characterId];
-        });
-      }
+      no.set(voice, verdict);
+      if (verdict === 'unclear' && (err as { httpStatus?: number }).httpStatus === 401) keyDoubt = err;
     }
   }
   const before = strikes.get(lineKey);
   if (!keyDoubt && before && before.until > Date.now()) keyDoubt = before.keyDoubt;
-  if (unclear.length) {
-    const lines = (before?.lines ?? 0) + 1;
-    strikes.set(lineKey, { lines, keyDoubt, until: Date.now() + UNCLEAR_TTL_MS });
-    if (lines >= 2) for (const id of unclear) refuse(id, 'unclear', UNCLEAR_TTL_MS);
+  // No voice spoke, so nothing is proven about any of them: a minute's rest at
+  // most, and after unclear words only when a second line ends the same way.
+  let lines = before?.lines ?? 0;
+  if (clear().length < no.size) {
+    lines += 1;
+    strikes.set(lineKey, { lines, keyDoubt, until: Date.now() + UNPROVEN_TTL_MS });
   }
+  remember(lines >= 2 ? [...no] : clear(), UNPROVEN_TTL_MS);
   if (keyDoubt) throw keyDoubt;
   report({ reason, result: why, ...wording });
   throw new NoStandInError(hooks.errorFor(why === 'denied' ? 'denied' : reason), standIn(reason));

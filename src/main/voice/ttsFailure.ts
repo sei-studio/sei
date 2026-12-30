@@ -97,7 +97,7 @@ export function ttsFailureClass(err: unknown, inBody: boolean): string | null {
     return 'voice_unavailable';
   }
   if (msg.startsWith('VOICE_NEEDS_PAID_PLAN')) return 'needs_paid_plan';
-  if (msg.startsWith('VOICE_ELEVEN_QUOTA')) return 'payment_required';
+  if (/^VOICE_ELEVEN_(QUOTA|PAYMENT)/.test(msg)) return 'payment_required';
   if (msg.startsWith('VOICE_ELEVEN_KEY_INVALID')) return 'auth';
   const status = /\bstatus (\d{3})\b/.exec(msg)?.[1];
   if (status) {

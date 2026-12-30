@@ -2558,6 +2558,9 @@ export const JA: Record<string, string> = {
   "Some knowledge could not be saved. You can add it later from the companion page.": "一部のナレッジを保存できませんでした。あとからコンパニオンページで追加できます。",
   // Voice Library voices on Sei cloud (261119).
   "This voice is no longer available.": "このボイスはもう使えません。",
+  "[voice paused, your ElevenLabs account has a payment problem]": "[ボイスを一時停止中。ElevenLabsアカウントの支払いに問題があります]",
+  "[speaking with a Sei voice, your ElevenLabs account has a payment problem]": "[Seiのボイスで話しています。ElevenLabsアカウントの支払いに問題があります]",
+  "Your ElevenLabs account has a payment problem.": "ElevenLabsアカウントの支払いに問題があります。",
   "ElevenLabs has retired this voice. Pick another to choose how they sound.": "このボイスはElevenLabsでの提供が終了しました。声を変えるには別のボイスを選んでください。",
   "No longer available. A similar Sei voice speaks for them until you pick another.": "もう使えません。別のボイスを選ぶまで、似たSeiのボイスが代わりに話します。",
   "Use a voice from the library": "ライブラリのボイスを使う",

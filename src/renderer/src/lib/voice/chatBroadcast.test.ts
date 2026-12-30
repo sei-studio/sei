@@ -233,6 +233,7 @@ describe('ttsErrorClass', () => {
     expect(ttsErrorClass('VOICE_RATE_LIMITED: slow down')).toBe('rate_limited');
     expect(ttsErrorClass('VOICE_NO_CREDITS')).toBe('no_credits');
     expect(ttsErrorClass('VOICE_ELEVEN_QUOTA')).toBe('no_credits');
+    expect(ttsErrorClass('VOICE_ELEVEN_PAYMENT: x')).toBe('no_credits');
     expect(ttsErrorClass('VOICE_DISABLED: this companion has no voice')).toBe('no_voice');
     expect(ttsErrorClass('VOICE_NOT_CONFIGURED: add your ElevenLabs key')).toBe('not_configured');
     expect(ttsErrorClass('VOICE_NOT_IN_LIBRARY')).toBe('voice_unavailable');

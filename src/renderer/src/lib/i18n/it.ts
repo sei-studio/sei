@@ -2357,6 +2357,9 @@ export const IT: Record<string, string> = {
   "Some knowledge could not be saved. You can add it later from the companion page.": "Impossibile salvare alcune conoscenze. Puoi aggiungerle più tardi dalla pagina del personaggio.",
   // Voice Library voices on Sei cloud (261119).
   "This voice is no longer available.": "Questa voce non è più disponibile.",
+  "[voice paused, your ElevenLabs account has a payment problem]": "[voce in pausa, l’account ElevenLabs ha un problema di pagamento]",
+  "[speaking with a Sei voice, your ElevenLabs account has a payment problem]": "[voce di Sei in uso, l’account ElevenLabs ha un problema di pagamento]",
+  "Your ElevenLabs account has a payment problem.": "Il tuo account ElevenLabs ha un problema di pagamento.",
   "ElevenLabs has retired this voice. Pick another to choose how they sound.": "ElevenLabs ha ritirato questa voce. Scegline un’altra per decidere come suona.",
   "No longer available. A similar Sei voice speaks for them until you pick another.": "Non più disponibile. Una voce di Sei simile parla al suo posto finché non ne scegli un'altra.",
   "Use a voice from the library": "Usa una voce della libreria",

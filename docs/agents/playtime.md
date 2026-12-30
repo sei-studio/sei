@@ -289,14 +289,21 @@ stays in Settings > Account because it is an account setting).
   - Gender: same or neutral. A voice nobody labelled is left out when the
     companion's gender is known; a companion of unknown gender takes any.
   - A stand-in refused in any wording is dropped and the next one tried; only
-    429, credits, a clear key problem, 5xx and the network keep their own
-    error. `voiceVerdict` (tts.ts) decides. Answers that name neither voice nor
-    account count against a voice only when another voice then speaks the line,
-    or on the second such line in a row.
+    429, credits, an unpaid invoice (`VOICE_ELEVEN_PAYMENT`), a clear key
+    problem, the line's own text, 5xx and the network keep their own error.
+    `voiceVerdict` (tts.ts) decides, from `detail.code` / `status` / `message`
+    of the JSON answer only (a 422 echoes the line, a firewall page is not
+    ElevenLabs).
+  - A voice is remembered as refused for an hour only when another voice spoke
+    the same line. Otherwise for a minute, and after an answer that names
+    neither voice nor account only from the second such line in a row.
   - The pick that spoke is kept per companion and key in
     `free-plan-voices.json` (profile folder, key fingerprint only).
     `metadata.voiceId` is never changed, and the saved voice is asked for again
-    after an hour, a restart, or when the key is saved.
+    after an hour, a restart, or when the key is saved. A sample saves no pick.
+  - The on-device line reaches the call as one WAV chunk of the stream, so the
+    renderer sniffs the container on own-key calls (`ownKeyCall`,
+    useVoiceStore).
   - The voice list is asked for twice when the connection drops, kept 10
     minutes, a failure 30 seconds. A key without `voices_read` gets
     `VOICE_ELEVEN_KEY_NO_VOICES` and its own notice.

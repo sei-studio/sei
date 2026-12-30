@@ -863,7 +863,7 @@ export type VoiceTtsNoticePush =
        * still plays; the call UI shows a system notice. */
       kind: 'own-voice-stand-in';
       characterId: string;
-      reason: 'no-key' | 'key-invalid' | 'voice-missing' | 'quota' | 'plan';
+      reason: 'no-key' | 'key-invalid' | 'voice-missing' | 'quota' | 'plan' | 'payment';
     }
   | {
       /** 261103: Fish Audio is the chosen local voice but could not speak

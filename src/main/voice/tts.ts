@@ -195,13 +195,43 @@ const VOICE_ELEVEN_KEY_NO_VOICES =
 const VOICE_ELEVEN_QUOTA = 'VOICE_ELEVEN_QUOTA: your ElevenLabs account is out of credits';
 const VOICE_ELEVEN_KEY_INVALID = 'VOICE_ELEVEN_KEY_INVALID: ElevenLabs rejected your key. Check it in Settings.';
 
+/** An unpaid invoice stops every voice of the account until it is paid. */
+const VOICE_ELEVEN_PAYMENT = 'VOICE_ELEVEN_PAYMENT: your ElevenLabs account has a payment problem';
+
 const PLAN_RE = /free[ _-]?(users?|tier|plan)|library voices?|free_users_not_allowed|paid_plan_required|subscription_required/i;
 const QUOTA_RE = /quota_exceeded|insufficient_credits|exceeds your quota/i;
+const PAYMENT_RE =
+  /payment_(issue|failed|incomplete)|past[_ ]due|invoice|\b(failed|incomplete|overdue|unpaid)\b[^.]{0,40}\bpayment|\bpayment\b[^.]{0,40}\b(failed|incomplete|overdue|issue)\b/i;
+const KEY_RE = /invalid_api_key|missing_permissions|needs_authorization|unusual[ _]activity/i;
+/** The line's own fault, whichever voice speaks it. */
+const TEXT_RE = /too_long|max_character|character[ _]limit|too many characters|\btext\b[^.]{0,60}\b(long|length|characters|empty)\b/i;
+/** "voice" as a word or in a code (invalid_voice_id), never inside "invoice",
+ * and not the voice settings, which are a field of the request. */
+const NAMES_VOICE_RE = /(?<![a-z])voice(?![ _]settings)/i;
+
+/**
+ * The words of an ElevenLabs answer: `code` / `status` and `message` of its
+ * `detail` object, and nothing else. Its validation errors (422) list the
+ * request, so the line's own text is in there, and a page put up by a
+ * firewall says nothing about the account. Null = no such words.
+ */
+function elevenLabsWords(body: string): { code: string; message: string } | null {
+  try {
+    const d = (JSON.parse(body) as { detail?: Record<string, unknown> | null } | null)?.detail;
+    const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+    const code = `${str(d?.code)} ${str(d?.status)}`.trim();
+    const message = str(d?.message);
+    return code || message ? { code, message } : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Whether a DIRECT-route refusal is about the voice (freePlanVoice.ts). How
  * ElevenLabs words a voice it has retired is not documented, so the question
- * is what it can NOT be: a limit, the credits, the key.
+ * is what it can NOT be: a limit, the credits, an unpaid invoice, the key,
+ * the line's text.
  */
 export function voiceVerdict(status: number, body: string): VoiceVerdict {
   if (status < 400 || status >= 500 || status === 429) return null;
@@ -209,12 +239,17 @@ export function voiceVerdict(status: number, body: string): VoiceVerdict {
   if (known === VOICE_NOT_IN_LIBRARY) return 'voice';
   if (known === VOICE_FREE_USE_BLOCKED) return 'account';
   if (known === VOICE_NEEDS_PAID_PLAN) return 'plan';
-  if (QUOTA_RE.test(body) || /invalid_api_key|missing_permissions|needs_authorization|unusual[ _]activity/i.test(body)) return null;
-  // "voice_settings" is a field of the request, not the voice.
-  if (status === 404 || status === 410 || /voice/i.test(body.replace(/voice_settings/gi, ''))) return 'voice';
-  // 402 is the credits unless the answer names the voice. A 401 is mostly the
-  // key, but one that does not say so proves nothing.
-  return status === 402 || /api[ _-]?key/i.test(body) ? null : 'unclear';
+  const said = elevenLabsWords(body);
+  // A wordless 402 is the credits. A wordless 401 is mostly the key, but one
+  // that does not say so proves nothing.
+  if (!said) return status === 402 ? null : 'unclear';
+  const words = `${said.code} ${said.message}`;
+  if (PAYMENT_RE.test(words) || QUOTA_RE.test(words) || KEY_RE.test(words) || TEXT_RE.test(words)) return null;
+  if (NAMES_VOICE_RE.test(said.code)) return 'voice';
+  // Another part of the request; and a 422 message may quote the line.
+  if (/model|language/i.test(said.code) || status === 422) return 'unclear';
+  if (status === 404 || status === 410 || NAMES_VOICE_RE.test(said.message)) return 'voice';
+  return status === 402 || /api[ _-]?key/i.test(words) ? null : 'unclear';
 }
 
 /**
@@ -224,22 +259,24 @@ export function voiceVerdict(status: number, body: string): VoiceVerdict {
  * talks about Sei's credits, which a BYOK user does not have.
  */
 export function directElevenLabsError(status: number, body: string): string | null {
-  if (isVoiceNotFound(status, body)) return VOICE_NOT_IN_LIBRARY;
+  const said = elevenLabsWords(body);
+  const words = said ? `${said.code} ${said.message}` : '';
+  if (isVoiceNotFound(status, words)) return VOICE_NOT_IN_LIBRARY;
   // 261231 (T877): any 4xx, not only 401/402/403. The wording is what says
   // it, and the status has moved between API revisions. 429 is a limit.
-  if (
-    status >= 400 &&
-    status < 500 &&
-    status !== 429 &&
-    PLAN_RE.test(body)
-  ) {
-    // ElevenLabs can also switch free use off for the whole account (its
-    // abuse check, often a VPN). No other voice would be served either.
-    return /detected_unusual_activity|unusual activity/i.test(body) ? VOICE_FREE_USE_BLOCKED : VOICE_NEEDS_PAID_PLAN;
+  if (status >= 400 && status < 500 && status !== 429) {
+    if (PAYMENT_RE.test(words)) return VOICE_ELEVEN_PAYMENT;
+    // Before the plan: a free account's text limit names the free tier too.
+    if (!QUOTA_RE.test(words) && TEXT_RE.test(words)) return null;
+    if (PLAN_RE.test(status === 422 ? (said?.code ?? '') : words)) {
+      // ElevenLabs can also switch free use off for the whole account (its
+      // abuse check, often a VPN). No other voice would be served either.
+      return /detected_unusual_activity|unusual activity/i.test(words) ? VOICE_FREE_USE_BLOCKED : VOICE_NEEDS_PAID_PLAN;
+    }
   }
   // ElevenLabs reports quota as 401 quota_exceeded (long-standing) or 402
   // insufficient_credits (current error table); both mean their own account.
-  if (QUOTA_RE.test(body) || status === 402) {
+  if (QUOTA_RE.test(words) || status === 402) {
     return VOICE_ELEVEN_QUOTA;
   }
   if (status === 401) return VOICE_ELEVEN_KEY_INVALID;
@@ -665,7 +702,7 @@ function seiVoicesPaused(): SeiVoicesFallbackReason | null {
 }
 
 /** Why an own voice was not spoken with the user's key (see TtsNotice). */
-export type OwnVoiceStandInReason = 'no-key' | 'key-invalid' | 'voice-missing' | 'quota' | 'plan';
+export type OwnVoiceStandInReason = 'no-key' | 'key-invalid' | 'voice-missing' | 'quota' | 'plan' | 'payment';
 
 const ttsNoticeListeners = new Set<(notice: TtsNotice) => void>();
 export function onTtsNotice(cb: (notice: TtsNotice) => void): () => void {
@@ -688,6 +725,7 @@ export function ownKeyFailureReason(err: unknown): OwnVoiceStandInReason | null 
   if (msg.startsWith('VOICE_ELEVEN_KEY_INVALID')) return 'key-invalid';
   if (msg.startsWith('VOICE_NOT_IN_LIBRARY')) return 'voice-missing';
   if (msg.startsWith('VOICE_ELEVEN_QUOTA')) return 'quota';
+  if (msg.startsWith('VOICE_ELEVEN_PAYMENT')) return 'payment';
   if (msg.startsWith('VOICE_NEEDS_PAID_PLAN')) return 'plan';
   return null;
 }
@@ -818,6 +856,8 @@ interface StandInLine {
   signal?: AbortSignal;
   /** Told instead of the call notice (read-aloud, samples). */
   onStandIn?: (standIn: StandIn) => void;
+  /** A sample: the voice that speaks is not kept as the companion's stand-in. */
+  sample?: boolean;
 }
 
 function sayStandIn(character: Character, line: StandInLine, standIn: StandIn): void {
@@ -853,6 +893,7 @@ async function withStandIn<T>(
       gender: savedVoiceGender(character, plan.speakId, line.gender),
       language: line.language,
       ...(line.signal ? { signal: line.signal } : {}),
+      ...(line.sample ? { sample: true } : {}),
     },
     attempt,
     {
@@ -2113,7 +2154,7 @@ async function retiredVoiceSample(
     const clip = await tryLocalFallbackClip(text, voiceId, language, character.id);
     if (clip) return clip;
   }
-  const line: StandInLine = { language, onStandIn: () => {} };
+  const line: StandInLine = { language, onStandIn: () => {}, sample: true };
   try {
     return await withStandIn({ route, speakId: voiceId, canFallBack: false }, character, line, (id) =>
       synthesize(text, id, language, calmness, route),

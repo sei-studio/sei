@@ -64,7 +64,7 @@ export type BroadcastErrorClass =
 export function ttsErrorClass(message: string): BroadcastErrorClass {
   const m = String(message ?? '');
   if (/VOICE_RATE_LIMITED/.test(m)) return 'rate_limited';
-  if (/VOICE_NO_CREDITS|VOICE_ELEVEN_QUOTA/.test(m)) return 'no_credits';
+  if (/VOICE_NO_CREDITS|VOICE_ELEVEN_QUOTA|VOICE_ELEVEN_PAYMENT/.test(m)) return 'no_credits';
   if (/VOICE_DISABLED/.test(m)) return 'no_voice';
   if (/VOICE_NOT_CONFIGURED|VOICE_ELEVEN_KEY_INVALID/.test(m)) return 'not_configured';
   if (/VOICE_NOT_IN_LIBRARY|VOICE_NEEDS_PAID_PLAN|VOICE_RETIRED|VOICE_ELEVEN_KEY_NO_VOICES/.test(m)) return 'voice_unavailable';

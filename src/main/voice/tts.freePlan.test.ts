@@ -9,7 +9,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync } from 'node:fs';
-import { readFile, unlink } from 'node:fs/promises';
+import { readFile, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { VOICES } from 'soulcaster';
@@ -436,6 +436,7 @@ const WORDINGS: Array<[string, Reply]> = [
   ['400 voice_disabled', { status: 400, body: detail('invalid_request', 'voice_disabled', 'This voice is disabled.') }],
   ['403 voice_access_denied', { status: 403, body: detail('forbidden', 'voice_access_denied', 'You do not have access to this voice.') }],
   ['401 voice_retired', { status: 401, body: detail('authentication_error', 'voice_retired', 'This voice was retired.') }],
+  ['404 without a word about the voice', { status: 404, body: detail('not_found', 'not_found', 'Not found.') }],
   ['bare 404', { status: 404, body: '' }],
   ['bare 400', { status: 400, body: '{}' }],
   ['bare 401', { status: 401, body: '{}' }],
@@ -555,6 +556,30 @@ describe('a kept stand-in stops working', () => {
     expect(asked().slice(2)).toEqual([kept, kept]);
   });
 
+  it.each(['male', 'female'])('a pick of the first test build is made afresh (%s voice)', async (gender) => {
+    const id = companion('k', pool('male', 'adult', /British/));
+    await say(id);
+    const file = JSON.parse(await readFile(h.file, 'utf8')) as { key: string };
+    const old = DEFAULTS.find((v) => (v.labels as { gender: string }).gender === gender)!.voice_id;
+    await writeFile(h.file, JSON.stringify({ version: 1, key: file.key, picks: { k: { saved: h.characters.k.metadata.voiceId, voice: old } } }));
+    await restart();
+    await say(id);
+    expect(nameOf(asked().at(-1)!)).toBe('George');
+  });
+
+  it('a broken entry in the file is ignored', async () => {
+    const id = companion('k', pool('male', 'adult', /British/));
+    await say(id);
+    const file = JSON.parse(await readFile(h.file, 'utf8')) as { picks: Record<string, unknown> };
+    await writeFile(h.file, JSON.stringify({ ...file, picks: { ...file.picks, other: null, third: { saved: 1 } } }));
+    await restart();
+    const lists = listings();
+    await say(id);
+    expect(nameOf(asked().at(-1)!)).toBe('George');
+    expect(listings()).toBe(lists); // hers is still good
+    await say(companion('new', pool('female', 'young', /American/))); // looks at everybody’s picks
+  });
+
   it('every voice refused in unclear words: one bad line condemns none, a second one ends the asking', async () => {
     const id = companion('k', pool('male', 'adult', /British/));
     await say(id);
@@ -582,6 +607,110 @@ describe('a wordless 401', () => {
     const id = companion('r', ROGER);
     for (let i = 0; i < 4; i += 1) await expect(say(id)).rejects.toThrow('VOICE_ELEVEN_KEY_INVALID');
     expect(asked()).toEqual([ROGER, DARIAN, ROGER, DARIAN]); // then a minute's rest
+  });
+});
+
+describe('an answer that is not about the voice', () => {
+  const MINE = 'OwNvOiCeOwNvOiCeOwNv';
+  const mine = (): string => companion('m', MINE, { voiceOwn: { name: 'Mine', gender: 'male' } });
+  const INVOICE = detail(
+    'authentication_error',
+    'payment_issue',
+    'Your subscription has a failed or incomplete payment. Complete the latest invoice to continue usage.',
+  );
+  /** Every request is refused with `answer` until the returned function is called. */
+  const refuseAll = (answer: Reply): (() => void) => {
+    account.gone = new Set([MINE, ROGER, DARIAN, ...DEFAULTS.map((v) => v.voice_id)]);
+    account.goneAs = answer;
+    return () => {
+      account.gone = new Set();
+      account.all = true;
+    };
+  };
+
+  it.each([401, 402, 403])('an unpaid invoice (%i): says so, tries no other voice, and works again once paid', async (status) => {
+    const pay = refuseAll({ status, body: INVOICE });
+    for (const id of [mine(), companion('r', ROGER)]) {
+      await expect(say(id)).rejects.toThrow('VOICE_ELEVEN_PAYMENT');
+    }
+    expect(asked()).toEqual([MINE, ROGER]);
+    expect(listings()).toBe(0);
+    pay();
+    await say('m');
+    await say('r');
+    expect(asked().slice(2)).toEqual([MINE, ROGER]);
+    expect(notices).toEqual([]);
+  });
+
+  it('an unpaid invoice, own voice on Sei cloud: a Sei voice speaks and says why', async () => {
+    h.tts = { route: { kind: 'direct', key: 'paid-key' }, ownKeyOnCloud: true };
+    refuseAll({ status: 401, body: INVOICE });
+    await say(mine());
+    expect(server.requests.at(-1)?.path).toBe('/tts/speech');
+    expect(notices).toMatchObject([{ kind: 'own-voice-stand-in', reason: 'payment' }]);
+  });
+
+  const SPOKEN = 'I love your voice, it is free to use, a library voice';
+  it.each<[string, Reply, string]>([
+    ['a 422 that lists the line', { status: 422, body: JSON.stringify({ detail: [{ type: 'x', loc: ['body', 'text'], msg: 'bad', input: SPOKEN }] }) }, 'status 422'],
+    ['a 422 that quotes the line', { status: 422, body: detail('invalid_request', 'invalid_text', `Cannot speak: ${SPOKEN}`) }, 'status 422'],
+    ['a text too long for the voice', { status: 400, body: detail('invalid_request', 'text_too_long', 'The text is too long for this voice.') }, 'status 400'],
+    ['a text limit of the free tier', { status: 400, body: detail('invalid_request', 'max_character_limit_exceeded', 'This text exceeds the limit for free tier users.') }, 'status 400'],
+    ['a firewall page', { status: 403, body: '<html>No voice or video streaming here. Free plan.</html>' }, 'status 403'],
+    ['somebody else’s 404 page', { status: 404, body: '<html>Not found</html>' }, 'status 404'],
+    ['an unknown model', { status: 404, body: detail('not_found', 'model_not_found', 'This voice model was not found') }, 'status 404'],
+  ])('%s: the own voice is not blamed', async (_n, answer, error) => {
+    const undo = refuseAll(answer);
+    await expect(say(mine())).rejects.toThrow(error);
+    undo();
+    await say('m');
+    expect(asked()).toEqual([MINE, MINE]);
+    expect(notices).toEqual([]);
+  });
+
+  it('a text too long for a stand-in: that voice is kept', async () => {
+    const id = companion('k', pool('male', 'adult', /British/));
+    await say(id);
+    const kept = asked().at(-1)!;
+    account.gone = new Set([kept]);
+    account.goneAs = { status: 400, body: detail('invalid_request', 'text_too_long', 'The text is too long for this voice.') };
+    await expect(say(id)).rejects.toThrow('status 400');
+    account.gone = new Set();
+    await say(id);
+    expect(asked().slice(2)).toEqual([kept, kept]);
+  });
+
+  it.each<[string, Reply]>([
+    ['the voice', { status: 404, body: GONE }],
+    ['a paid plan', { status: 402, body: REFUSED }],
+    ['a voice in words nobody knows', { status: 401, body: detail('x', 'voice_locked', 'Voices are locked.') }],
+  ])('every voice refused, naming %s: asked again after a minute, not an hour', async (_n, answer) => {
+    const undo = refuseAll(answer);
+    const id = mine();
+    for (let i = 0; i < 4; i += 1) await expect(say(id)).rejects.toThrow(/VOICE_NOT_IN_LIBRARY|VOICE_NEEDS_PAID_PLAN/);
+    const n = asked().length;
+    undo();
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now + 61_000);
+    try {
+      await say(id);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(asked().slice(n)).toEqual([MINE]);
+  });
+
+  it('another voice spoke: the refused one rests for an hour', async () => {
+    account.gone = new Set([MINE]);
+    await say(mine());
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now + 50 * 60_000);
+    try {
+      await say('m');
+    } finally {
+      clock.mockRestore();
+    }
+    expect(asked().filter((v) => v === MINE)).toHaveLength(1);
   });
 });
 
@@ -693,6 +822,7 @@ describe('the sample of a retired voice', () => {
     expect((await tts.voicePreviewTts({ voiceId: ROGER, characterId: id })).byteLength).toBeGreaterThan(0);
     expect(asked()).toEqual([ROGER, DARIAN, DARIAN]);
     expect(notices).toEqual([]);
+    await expect(readFile(h.file)).rejects.toThrow(); // playing a sample picks nothing
   });
 
   it('nothing can stand in: the error the picker turns into "no longer available"', async () => {

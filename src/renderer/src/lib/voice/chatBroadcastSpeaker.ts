@@ -46,6 +46,7 @@ export function broadcastNoticeText(cls: BroadcastErrorClass, error: string, pro
     case 'rate_limited':
       return t('[voice paused, too many requests right now]');
     case 'no_credits':
+      if (/VOICE_ELEVEN_PAYMENT/.test(error)) return t('[voice paused, your ElevenLabs account has a payment problem]');
       return /VOICE_ELEVEN_QUOTA/.test(error)
         ? t('[voice paused, your ElevenLabs account is out of credits]')
         : t('[voice paused, out of credits]');

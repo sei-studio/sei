@@ -545,6 +545,8 @@ export function VoicePicker({
         setError(t('Free ElevenLabs plans cannot play this voice through your key. Pick one of your own voices.'));
       } else if (/VOICE_ELEVEN_QUOTA/.test(msg)) {
         setError(t('Your ElevenLabs account is out of credits.'));
+      } else if (/VOICE_ELEVEN_PAYMENT/.test(msg)) {
+        setError(t('Your ElevenLabs account has a payment problem.'));
       } else if (/VOICE_ELEVEN_KEY_INVALID/.test(msg)) {
         setError(t('ElevenLabs rejected your key. Check it in Playtime.'));
       } else {

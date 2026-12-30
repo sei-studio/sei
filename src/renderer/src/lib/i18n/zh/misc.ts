@@ -514,6 +514,9 @@ export const ZH_MISC: Record<string, string> = {
     '你的 ChatGPT 账户没有提供邮箱地址，所以 Sei 无法用它创建账户。',
   // Voice Library voices on Sei cloud (261119).
   "This voice is no longer available.": "这个声音已不再可用。",
+  "[voice paused, your ElevenLabs account has a payment problem]": "[语音已暂停，你的 ElevenLabs 账户付款有问题]",
+  "[speaking with a Sei voice, your ElevenLabs account has a payment problem]": "[正在使用 Sei 的声音，你的 ElevenLabs 账户付款有问题]",
+  "Your ElevenLabs account has a payment problem.": "你的 ElevenLabs 账户付款有问题。",
   "ElevenLabs has retired this voice. Pick another to choose how they sound.": "ElevenLabs 已停用这个声音。选择其他声音来决定 TA 的声音。",
   "No longer available. A similar Sei voice speaks for them until you pick another.": "已不再可用。在你另选声音之前，由一个相似的 Sei 声音代为发声。",
   "Use a voice from the library": "使用声音库中的声音",
