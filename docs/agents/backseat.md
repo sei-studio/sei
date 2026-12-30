@@ -979,6 +979,25 @@ The design and its measurements are committed at
   - The user tick skips the screen STT flush when the transcript already
     covers the utterance and caps it at 400 ms otherwise
     (`USER_STT_FLUSH_WAIT_MS`), in parallel with the composite.
+  - 261228 (T843): that flush starts when the player STOPS TALKING, not when
+    their words are ready. dictation.ts `onSpeechPause` (250 ms into a silence,
+    and again when the utterance closes) -> `CaptureHandle.playerPaused` ->
+    `sttStream.flushAhead`. It transcribes a COPY of the pending audio; the
+    rolling 3 s chunk goes on unchanged and replaces the copy's text when it
+    lands. The echo gate reads the same ring, so the copy is left out of its
+    first look until a flush asks for it or the chunk itself would have been
+    read (`readable`). `playerTranscript` decides the tick's wait
+    (`waitFor`): a pass that only runs because of the head start is counted
+    from its own start; the rolling chunk keeps the whole wait unless the last
+    pass was too slow to land in it. `echoFlush(through)` settles once the
+    sound up to the end of their speech is read. Off when the window's own
+    Whisper transcribes the player (`localModel` eager + whisper): the two
+    would share the CPU. `sttStream.ahead.test.ts` compares with and without
+    it over the chunk's phase and Whisper's speed: same first look, never
+    a longer wait, and never fewer words up to the end of the player's speech.
+    A game voice that keeps talking after that can be cut 1 to 1.5 s earlier
+    than before when Whisper is fast; her next look has those words. It also
+    costs more Whisper passes (about double with a pause every 2.5 s).
   - `reply_latency` aborted turns carry `abort_cause` / `abort_stage`.
   - 261213c (QA3, 17 held-out games): mic bleed. With the mic opening
     every few seconds and no words (speakers, keyboard, squad chat) she
@@ -1390,6 +1409,15 @@ The design and its measurements are committed at
   the same screen restates it (repeat 15% -> 23%, CI [+1, +15] pp); wrong
   details +7 pp within noise. Not measured on moving gameplay or past two
   minutes.
+
+- **A refused look or answer is dropped whole (261230).** `callUnlessRefused`
+  (llm/refusedTurn.ts) is around both model calls of a turn: half a line, its
+  tool calls and what the stream had collected go. Asked once more only for the
+  player's line and the opening look, and not when a sentence was already
+  spoken. The second request is put together again from the chat rows
+  (`transcriptOf`), without the talk before that line; the rules are in
+  bot-llm-internals.md, "A refused answer is a failed call". Rows that go to the
+  session notes pass `modelRows` and `markOlderOut`.
 
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.

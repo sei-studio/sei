@@ -75,6 +75,14 @@ describe('captureSurfaceError', () => {
     captureSpy.mockClear();
   });
 
+  it('a refused answer carries its category name and how it ended, never prose (261230)', () => {
+    captureSurfaceError('chat', 'model_refusal', undefined, { refusal_category: 'cyber', refusal_retry: 'answered' });
+    expect(lastCall().properties).toMatchObject({ error_class: 'model_refusal', refusal_category: 'cyber', refusal_retry: 'answered' });
+    captureSurfaceError('chat', 'model_refusal', undefined, { refusal_category: 'They asked how to' });
+    expect(lastCall().properties).toMatchObject({ refusal_category: 'other' });
+    expect(lastCall().properties).not.toHaveProperty('refusal_retry');
+  });
+
   it('ships surface + error_class + character_id with common props', () => {
     captureSurfaceError('chess', 'move_turn_timeout', 'char-1');
     expect(captureSpy).toHaveBeenCalledTimes(1);

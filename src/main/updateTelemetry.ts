@@ -7,10 +7,12 @@
  * sizes. Never an error message, a path, a URL or a feed body.
  *
  *   update_downloaded {updater, to, level, download_ms, download_mb?, prepare_ms?}
- *   update_failed     {updater, stage, class}
+ *   update_failed     {updater, stage, class}   (stage load, T870: Velopack's addon
+ *                      would not load after the window)
  *   update_installed  {from, to, via, updater, install_s?, restart_ms?, progress_window?}
  *   update_check      {updater, channel, result, trigger, version, check_s, check_ms,
- *                      to?, level?, held_by?, class?}   (once per process, 261207)
+ *                      to?, level?, held_by?, class?}   (once per process, 261207;
+ *                      Windows also velopack_load*, startupMarks.ts, T870)
  */
 
 /** Which update path a client is on. */
@@ -23,7 +25,7 @@ export function updaterKind(platform: string, velopack: boolean): UpdaterKind {
   return 'other';
 }
 
-export type UpdateStage = 'check' | 'download' | 'prepare' | 'install';
+export type UpdateStage = 'load' | 'check' | 'download' | 'prepare' | 'install';
 
 export type UpdateErrorClass =
   | 'offline'

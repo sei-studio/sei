@@ -8,6 +8,9 @@
  * are on their way), or `fallbackMs` after this is called if that never
  * happens (a renderer that fails to load, an update applied at launch).
  * Whichever comes first; `run` runs exactly once.
+ *
+ * 261230 (T870): on a launch that left Velopack's addon for this moment, its
+ * file is read off the main thread first (startAfterPreread).
  */
 
 /** After the renderer's ready ping, the backend waits this long (its first IPC burst). */
@@ -45,4 +48,29 @@ export function deferUntilRendererReady(
       setTimeout(() => start('renderer_ready'), settleMs).unref?.();
     },
   };
+}
+
+/**
+ * Runs `start` once, after `preread` settles; at once and synchronously when
+ * there is nothing to read. Never after a quit began: Sei's before-quit always
+ * ends in an exit, and the backend's load would only hold that up.
+ */
+export function startAfterPreread(
+  app: { on(ev: 'before-quit', fn: () => void): unknown; removeListener(ev: 'before-quit', fn: () => void): unknown },
+  preread: (quit: AbortSignal) => Promise<void> | null,
+  start: () => void,
+): void {
+  const quit = new AbortController();
+  const reading = preread(quit.signal);
+  if (!reading) {
+    start();
+    return;
+  }
+  const onQuit = (): void => quit.abort();
+  app.on('before-quit', onQuit);
+  const done = (): void => {
+    app.removeListener('before-quit', onQuit);
+    if (!quit.signal.aborted) start();
+  };
+  void reading.then(done, done);
 }

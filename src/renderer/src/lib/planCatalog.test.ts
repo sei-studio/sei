@@ -14,12 +14,13 @@ import {
   topUpsFromCatalog,
   planCard,
   planChargeUsd,
+  planHoursLine,
   planBlurb,
   planLabel,
   planName,
   topUpCreditsLine,
 } from './planCatalog';
-import { useLangStore } from './i18n';
+import { DICTIONARIES, useLangStore, type UiLanguage } from './i18n';
 import { formatResetsIn, resetsInLine } from './formatResetsIn';
 
 const SERVER_LAUNCH: PricingCatalog = {
@@ -146,5 +147,33 @@ describe('localized plan display (261104)', () => {
     expect(formatResetsIn(at, now)).toBe('2日23時間');
     useLangStore.getState().setLang('ru');
     expect(resetsInLine(formatResetsIn(at, now))).not.toMatch(/\d+d|\d+h/);
+  });
+});
+
+describe('planHoursLine (261230)', () => {
+  afterEach(() => useLangStore.getState().setLang('en'));
+
+  it('says about how long Quest and Party last, and nothing on Free', () => {
+    expect(planHoursLine('free')).toBeNull();
+    expect(planHoursLine('quest')).toBe(
+      'Every 3 days: about 7 hours of Minecraft, 4 with a call, or 20 hours of calls.',
+    );
+    expect(planHoursLine('party')).toBe(
+      'Every 3 days: about 20 hours of Minecraft, 12 with a call, or 60 hours of calls.',
+    );
+  });
+
+  it.each(Object.keys(DICTIONARIES) as UiLanguage[])('%s: translated, with the same numbers', (lang) => {
+    const english = planHoursLine('party');
+    useLangStore.getState().setLang(lang);
+    expect(planHoursLine('party')).not.toBe(english);
+    // "Every 3 days", then the three amounts, in the order of the English line.
+    expect(planHoursLine('quest')?.match(/\d+/g)).toEqual(['3', '7', '4', '20']);
+    expect(planHoursLine('party')?.match(/\d+/g)).toEqual(['3', '20', '12', '60']);
+  });
+
+  it('leaves the server blurb alone', () => {
+    // The line is added by the card; the blurb is still what the server sent.
+    expect(plansFromCatalog(SERVER_LAUNCH).map(planBlurb).join(' ')).not.toMatch(/hours/);
   });
 });

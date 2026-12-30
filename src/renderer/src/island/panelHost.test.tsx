@@ -10,7 +10,7 @@ import { openPage, MiniEvent, type MiniElement, type Page } from '../lib/miniDom
 /** The scene the town talks to: it draws nothing and says what was asked of it. */
 const scenes = vi.hoisted(() => ({
   made: 0, fail: false, hit: (_: unknown): void => {}, rest: (_id: string, _r: 'arrived' | 'stuck'): void => {},
-  people: [] as { id: string; at?: string | null; follows?: string }[], where: {} as Record<string, { place: string | null; moving: boolean }>, did: [] as string[], view: 'diagonal',
+  people: [] as { id: string; at?: string | null; follows?: string }[], where: {} as Record<string, { place: string | null; moving: boolean }>, did: [] as string[], view: 'diagonal', grown: [] as unknown[],
 }));
 vi.mock('./sceneFactory', () => ({
   createIslandScene: async () => {
@@ -19,6 +19,7 @@ vi.mock('./sceneFactory', () => ({
     const none = (): void => {};
     return {
       setPeople: (p: typeof scenes.people) => { scenes.people = p; },
+      setGrowth: async (g: unknown) => { if (g) scenes.grown.push(g); },
       where: (id: string) => scenes.where[id] ?? null,
       placeAt: () => null,
       gesture: (id: string, g: string) => { scenes.did.push(`${id} ${g}`); },
@@ -57,7 +58,7 @@ beforeEach(async () => {
   merged.mockResolvedValue({ characters: [] });
   scenes.made = 0;
   scenes.fail = false;
-  Object.assign(scenes, { people: [], where: {}, did: [], view: 'diagonal' });
+  Object.assign(scenes, { people: [], where: {}, did: [], view: 'diagonal', grown: [] });
   page = await openPage(vi.stubGlobal, { track, town: undefined, charsListMerged: merged, getConfig: async () => ({ has_been_welcomed: true }), saveConfig: async () => {} });
 });
 afterEach(async () => {
@@ -328,6 +329,62 @@ describe('the other view', () => {
     await page.key('Escape');
     await page.act(() => s.ui.getState().navigate({ kind: 'settings' }));
     expect(view()).toBeNull();
+  });
+});
+
+describe('what grew', () => {
+  const sui = 'bbf5b66f-2f0f-4918-a953-a2cf66d5a586';
+  /** Answers like main: what a look brought stays until it is said. */
+  async function growing(news: object[], problem: string | null = null): Promise<{ growLook: ReturnType<typeof vi.fn>; growAct: ReturnType<typeof vi.fn> }> {
+    const { newGrowth } = await import('@shared/grow');
+    const g = { ...newGrowth('x', Date.now(), 0), homes: { [sui]: { slots: { roof_top: { part: 'flag', since: 0, by: 'self' }, door: { part: 'door home', since: 0, by: 'start' } }, paint: {}, yard: [], moved: 0, next: 0, turns: 0, had: [] } } };
+    const answer = (left: object[]): object => ({ growth: problem ? null : { ...g, news: left }, problem, held: false, news: left });
+    const api = { growLook: vi.fn(async () => answer(news)), growAct: vi.fn(async () => ({ ...answer([]), code: 'ok' })) };
+    Object.assign((globalThis as unknown as { window: { sei: object } }).window.sei, { town: { shown: vi.fn(), view: vi.fn(async () => null), order: vi.fn(), arrived: vi.fn(), attend: vi.fn(), onChanged: () => () => {}, onGesture: () => () => {}, ...api } });
+    return api;
+  }
+  const wait = async (ms: number): Promise<void> => { await new Promise((ok) => setTimeout(ok, ms)); await page.act(); };
+  const line = (): string | undefined => page.find('[role="status"]')?.textContent ?? undefined;
+
+  it('is asked once when the town opens, drawn without what was there from the start, and said in one line', async () => {
+    const t = await growing([{ kind: 'home', who: sui, slot: 'roof_top', part: 'flag' }]);
+    await open({}, [who(sui, 'Sui')]);
+    expect(t.growLook).not.toHaveBeenCalled();
+    await wait(600);
+    expect(t.growLook).toHaveBeenCalledTimes(1);
+    expect(scenes.grown).toEqual([expect.objectContaining({ houses: expect.objectContaining({ house1: { slots: { roof_top: { part: 'flag' } }, paint: {}, yard: [] } }) })]);
+    expect(line()).toBe('Sui changed their house.');
+    expect(t.growAct.mock.calls).toEqual([[{ do: 'seen' }]]);
+  });
+  it('is asked again after a call, and said only when nothing lies over the town', async () => {
+    const t = await growing([{ kind: 'land', land: 'meadow', stage: 3 }]);
+    const s = await open({}, [who(sui, 'Sui')]);
+    await page.act(() => s.ui.getState().navigate({ kind: 'settings' }));
+    await wait(600);
+    expect([t.growLook.mock.calls.length, line()]).toEqual([1, undefined]);
+    await page.act(() => s.ui.getState().navigate({ kind: 'home' }));
+    expect(line()).toBe('There is new land by the island.');
+    await page.act(() => s.voice.setState({ participants: [sui], status: 'live' } as never));
+    await wait(1700);
+    expect(t.growLook).toHaveBeenCalledTimes(2);
+  });
+  it('a file that cannot be read is said, and changes nothing in the town', async () => {
+    const t = await growing([], 'newer');
+    await open({}, [who(sui, 'Sui')]);
+    await wait(600);
+    expect(line()).toBe('This island was saved by a newer version of Sei. Update Sei to see it.');
+    expect([scenes.grown, t.growAct.mock.calls]).toEqual([[], []]);
+  });
+  it('of another account is put away at once, and asked for anew', async () => {
+    const t = await growing([]);
+    const s = await open({}, [who(sui, 'Sui')]);
+    await wait(600);
+    const { useGrowthStore } = await import('./growth/useGrowth');
+    expect(useGrowthStore.getState().growth).not.toBeNull();
+    await page.act(() => s.island.getState().resetForScope());
+    expect(useGrowthStore.getState().growth).toBeNull();
+    await wait(600);
+    expect(t.growLook).toHaveBeenCalledTimes(2);
   });
 });
 

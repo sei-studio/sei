@@ -56,6 +56,11 @@
  *     reaching main and the first line's push) + count `llm_calls`, and
  *     `screen_stt_flush` (SCREEN_STT_FLUSHES) + `screen_stt_flush_ms`
  *     (DURATION) for the screen-audio flush before the tick is sent.
+ *     261228 (T843): `screen_stt_lead_ms` (DURATION), how long before the
+ *     tick that flush had started (absent = not before it). And on every
+ *     voice path `own_voice_wait_ms` (DURATION: the answer's audio was ready
+ *     and another clip was playing; 0 = no wait) + `own_voice_wait_on`
+ *     (OWN_VOICE_WAITS: what was playing; absent = no wait).
  *   - minecraft, and chat on the in_game path (261126, O5): BOT_PHASE_KEYS +
  *     `busy_at_line`, timed in the bot from the player line (see below).
  *   - chat, app path only (261125, O5): CHAT_PHASE_KEYS, ms from the
@@ -149,6 +154,9 @@ export const VOICE_PHASE_KEYS = [
   'seen_note_ms',
   'llm_model_ms',
   'screen_stt_flush_ms',
+  // 261228 (T843)
+  'screen_stt_lead_ms',
+  'own_voice_wait_ms',
 ] as const;
 export type VoicePhaseKey = (typeof VOICE_PHASE_KEYS)[number];
 export type VoicePhases = Partial<Record<VoicePhaseKey, number>>;
@@ -288,6 +296,8 @@ export interface ReplyLatencySample {
   lineFrom?: (typeof VOICE_LINE_FROM)[number];
   turnInFlight?: (typeof VOICE_TURN_IN_FLIGHT)[number];
   screenSttFlush?: (typeof SCREEN_STT_FLUSHES)[number];
+  /** 261228 (T843): what a ready answer waited behind. */
+  ownVoiceWaitOn?: (typeof OWN_VOICE_WAITS)[number];
   /** 261216, bot-timed turns only (see BOT_REPLY_KINDS). */
   replyKind?: (typeof BOT_REPLY_KINDS)[number];
   addressed?: (typeof BOT_ADDRESSED)[number];
@@ -313,6 +323,7 @@ export const VOICE_ABORT_CAUSES = ['next_utterance', 'call_reset', 'call_end'] a
 export const VOICE_LINE_FROM = [...SPOKEN_REPLY_PATHS, 'none'] as const;
 export const VOICE_TURN_IN_FLIGHT = SPOKEN_TURN_IN_FLIGHT;
 export const SCREEN_STT_FLUSHES = ['skipped', 'settled', 'timeout'] as const;
+export const OWN_VOICE_WAITS = ['answer', 'comment', 'other'] as const;
 /** 261218 (T715), voice: whose transcript the turn used (renderer sttTiming.ts). */
 export { STT_PROVIDERS };
 /**
@@ -337,7 +348,7 @@ export const BOT_SAY_EARLY_SKIPS = ['death', 'line_before', 'no_text', 'settled'
  * 261227 (T820), bot-timed turns with no answer: how the line ended (bot
  * actionStats.js OWED_ENDS, where each value is explained).
  */
-export const BOT_OWED_ENDS = ['declined', 'acted', 'replaced', 'attempts', 'expired', 'terminal', 'stopped', 'still_trying'] as const;
+export const BOT_OWED_ENDS = ['declined', 'acted', 'replaced', 'attempts', 'expired', 'refused', 'terminal', 'stopped', 'still_trying'] as const;
 /**
  * 261227, bot-timed say() replies in the game's chat: how the line waited for
  * "realistic typing" (bot typingPolicy.js TYPING_SENT and BUSY_REASONS, where
@@ -441,6 +452,9 @@ export function replyLatencyProps(s: ReplyLatencySample): Record<string, string 
     if (s.screenSttFlush && (SCREEN_STT_FLUSHES as readonly string[]).includes(s.screenSttFlush)) {
       props.screen_stt_flush = s.screenSttFlush;
     }
+    if (s.ownVoiceWaitOn && (OWN_VOICE_WAITS as readonly string[]).includes(s.ownVoiceWaitOn)) {
+      props.own_voice_wait_on = s.ownVoiceWaitOn;
+    }
   }
   if (s.outcome === 'aborted' && s.abortCause) props.abort_cause = s.abortCause;
   if (s.outcome === 'aborted' && s.abortStage) props.abort_stage = s.abortStage;
@@ -514,6 +528,9 @@ const RendererSampleSchema = z.object({
   seen_note_ms: PhaseSchema,
   llm_model_ms: PhaseSchema,
   screen_stt_flush_ms: PhaseSchema,
+  screen_stt_lead_ms: PhaseSchema,
+  own_voice_wait_ms: PhaseSchema,
+  own_voice_wait_on: z.enum(OWN_VOICE_WAITS).optional().catch(undefined),
   llm_calls: CountSchema,
   line_from: z.enum(VOICE_LINE_FROM).optional().catch(undefined),
   turn_in_flight: z.enum(VOICE_TURN_IN_FLIGHT).optional().catch(undefined),
@@ -560,6 +577,7 @@ export function sanitizeRendererReplyLatency(raw: unknown): ReplyLatencySample |
     ...(d.line_from ? { lineFrom: d.line_from } : {}),
     ...(d.turn_in_flight ? { turnInFlight: d.turn_in_flight } : {}),
     ...(d.screen_stt_flush ? { screenSttFlush: d.screen_stt_flush } : {}),
+    ...(d.own_voice_wait_on ? { ownVoiceWaitOn: d.own_voice_wait_on } : {}),
     ...(d.outcome === 'aborted' && d.abort_cause ? { abortCause: d.abort_cause } : {}),
     ...(d.outcome === 'aborted' && d.abort_stage ? { abortStage: d.abort_stage } : {}),
   };

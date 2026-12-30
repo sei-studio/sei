@@ -301,7 +301,7 @@ describe('chess on the credit wall', () => {
     await startChess(CHAR, { playerColor: 'w' });
     await playerMove(CHAR, 'e2e4');
     await ackNextAiMove(0);
-    expect(surfaceErrorSpy).toHaveBeenCalledWith('chess', 'model_refusal', CHAR);
+    expect(surfaceErrorSpy).toHaveBeenCalledWith('chess', 'model_refusal', CHAR, { refusal_category: 'none' });
   });
 
   it('over_limit:false alone does not lift the quiet (a few extra credits left still 402)', async () => {

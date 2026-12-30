@@ -185,6 +185,7 @@ export async function launch(o = {}) {
   if (process.env.ISLAND_LOG) page.on('console', (m) => console.log(`  [${m.type()}] ${m.text().slice(0, 300)}`));
   page.on('pageerror', (e) => o.onPageError?.(String(e).slice(0, 200)));
   await a.window('setContentSize', ...(o.size ?? [1440, 900]));
+  await o.onPage?.(page); // before the town is there
   // A signed-out profile that is set up starts at the sign-in card; its
   // own-key line goes straight home.
   await page.getByRole('button', { name: OWN_KEY }).click({ timeout: 90_000 });

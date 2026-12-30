@@ -126,6 +126,34 @@ describe('call notice cleared by her next line (T730)', { timeout: 30_000 }, () 
   });
 });
 
+describe('a failed greeting while her voice downloads (T864)', { timeout: 30_000 }, () => {
+  it.each(['before', 'after'])('main answers %s the greeting fails: the failure shows, then the download', async (order) => {
+    const sei = (window as unknown as { sei: Record<string, unknown> }).sei;
+    sei.getConfig = vi.fn(async () => ({ ai_backend_kind: 'local', provider: 'ollama' }));
+    let answer!: (s: unknown) => void;
+    sei.voiceDeviceVoiceEnsure = vi.fn(() => new Promise((r) => (answer = r)));
+    const { useVoiceStore } = await import('./useVoiceStore');
+    const { notifyCallNotice, notifyCompanionText } = await import('../voice/voiceBridge');
+    const dial = useVoiceStore.getState().startCall('x');
+    await vi.advanceTimersByTimeAsync(100);
+    const steps = [
+      () => answer({ state: 'downloading', packId: 'p' }),
+      () => notifyCallNotice('x', 'no Ollama', { untilSpoken: true }),
+    ];
+    for (const step of order === 'before' ? steps : steps.reverse()) {
+      step();
+      await vi.advanceTimersByTimeAsync(50);
+    }
+    expect(useVoiceStore.getState().callNotice).toBe('no Ollama');
+    await vi.advanceTimersByTimeAsync(15_000);
+    await dial;
+    expect(useVoiceStore.getState().callNotice).toBe('no Ollama');
+    notifyCompanionText('x', 'hey, sorry', {} as never);
+    expect(useVoiceStore.getState().callNotice).toMatch(/^\[downloading a free on-device voice/);
+    useVoiceStore.getState().endCall('user_hangup');
+  });
+});
+
 describe('a turn that keeps failing (T823)', { timeout: 30_000 }, () => {
   it('says so once the retries run out, until her next line', async () => {
     const send = vi.fn(async () => {

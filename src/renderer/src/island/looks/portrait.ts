@@ -1,9 +1,11 @@
 /**
- * Colours of a companion from their portrait: hair (and roughly how long it is), skin, eyes, clothes. Plain pixel counting on a small
- * copy of the picture: free, the same answer every time, and good for what a portrait usually is, one person looking at the viewer.
+ * Colours of a companion from their portrait: hair (and roughly how long it is), skin, eyes, clothes; and whether they smile. Plain pixel
+ * counting on a small copy of the picture: free, the same answer every time, and good for what a portrait usually is, one person looking at the viewer.
  * What it is not sure about it leaves out.
  */
 import { lch2rgb, rgb2hex, rgb2lch } from '../figure/color';
+import { irisIn, type Kind } from './iris';
+import { mouthIn } from './mouth';
 import type { Picture, Seen } from './seen';
 
 /** The picture is read at this size. */
@@ -205,7 +207,7 @@ export interface PortraitParts {
   face: boolean;
 }
 
-/** `full`: the same picture as it came, for the eyes, which are a dot or two in the small one. */
+/** `full`: the same picture as it came, for the eyes and the mouth, which are a dot or two in the small one. */
 export function readPortrait(pic: Picture, full = pic): PortraitParts {
   const { width: w, height: h } = pic,
     N = w * h,
@@ -326,8 +328,19 @@ export function readPortrait(pic: Picture, full = pic): PortraitParts {
     if (n > all * 0.4) seen.topColor = hexOf(hairOf(hair.colour));
   }
 
-  const eye = eyesIn(shrink(full, EYES_W), left / w, right / w, face.brow / w, skin, hair?.colour ?? null);
-  if (eye) seen.eyeColor = hexOf(eye);
+  const near = shrink(full, EYES_W),
+    k = near.width / w,
+    iris = (kind: Kind): string | null => irisIn(near, left * k, right * k, face.brow * k, kind),
+    eye = (foreign: boolean): string | null => {
+      const c = eyesIn(near, left / w, right / w, face.brow / w, skin, hair?.colour ?? null, foreign);
+      return c && hexOf(c);
+    };
+  // Shade in a pale face passes for brown eyes, so any other colour is looked for first.
+  const eyeColor = iris('red') ?? eye(true) ?? iris('grey') ?? eye(false);
+  if (eyeColor) seen.eyeColor = eyeColor;
+  const by = full.width / w,
+    mouth = mouthIn(full, { left: left * by, right: right * by, brow: face.brow * by }, skin[0]);
+  if (mouth?.kind) seen.mouth = mouth.kind;
   return { seen, map, width: w, height: h, face: true };
 }
 
@@ -335,9 +348,9 @@ const EYES_W = 288;
 
 /**
  * The colour both eyes share: what is in the band of the eyes and is neither skin nor hair nor the red of lips and cheeks. One eye is
- * enough when its colour cannot be anything else of a face.
+ * enough when its colour cannot be anything else of a face. `foreign`: only colours that are nothing like the skin.
  */
-function eyesIn(pic: Picture, left: number, right: number, top: number, skin: Lab, hair: Lab | null): Lab | null {
+function eyesIn(pic: Picture, left: number, right: number, top: number, skin: Lab, hair: Lab | null, foreign: boolean): Lab | null {
   const w = pic.width,
     wide = (right - left) * w,
     mid = ((left + right) / 2) * w;
@@ -345,7 +358,7 @@ function eyesIn(pic: Picture, left: number, right: number, top: number, skin: La
     likeSkin = (p: Lab): boolean => Math.abs(((hue(p) - hue(skin) + 540) % 360) - 180) < 45,
     // Cheeks, lids and shade are skin too; brown eyes are darker than that, amber ones stronger.
     blush = (p: Lab): boolean => likeSkin(p) && p[0] > 0.55 && chroma(p) < 0.125;
-  const side = (x0: number, x1: number, foreign: boolean): { colour: Lab; n: number } | null => {
+  const side = (x0: number, x1: number): { colour: Lab; n: number } | null => {
     const iris: Lab[] = [];
     for (let y = Math.round(top * w + wide * 0.15); y < Math.min(pic.height, top * w + wide * 0.75); y++)
       for (let x = Math.round(x0); x < x1; x++) {
@@ -357,15 +370,11 @@ function eyesIn(pic: Picture, left: number, right: number, top: number, skin: La
     const c = iris.length > 6 ? mainColour(iris, 0.15) : null;
     return c && { colour: c.colour, n: c.share * iris.length };
   };
-  // Shade in a pale face passes for brown eyes, so any other colour is looked for first.
-  for (const foreign of [true, false]) {
-    const a = side(left * w + wide * 0.05, mid - wide * 0.05, foreign),
-      b = side(mid + wide * 0.05, right * w - wide * 0.05, foreign);
-    const best = a && (!b || a.n > b.n) ? a : b;
-    if (!best) continue;
-    if (a && b && apart(a.colour, b.colour, 0.1) < 0.06) return best.colour;
-    // Hair or a patch over the other one.
-    if (best.n > 9 && (foreign || chroma(best.colour) > 0.125)) return best.colour;
-  }
-  return null;
+  const a = side(left * w + wide * 0.05, mid - wide * 0.05),
+    b = side(mid + wide * 0.05, right * w - wide * 0.05),
+    best = a && (!b || a.n > b.n) ? a : b;
+  if (!best) return null;
+  if (a && b && apart(a.colour, b.colour, 0.1) < 0.06) return best.colour;
+  // Hair or a patch over the other one.
+  return best.n > 9 && (foreign || chroma(best.colour) > 0.125) ? best.colour : null;
 }

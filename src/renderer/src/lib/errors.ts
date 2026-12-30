@@ -20,6 +20,7 @@ import { OWN_KEY_COPY, ownKeyFailureOf, ownKeyLine, type OwnKeyReason } from '@s
 import { BYOK_QUOTA_COPY, byokQuotaKindFromMessage, byokQuotaLine } from '@shared/byokQuota';
 import { errorMessageOf, stripIpcWrapper } from '@shared/ipcError';
 import { resetsDaily } from '@shared/freePlayReset';
+import { STARDEW_MIN_GAME_VERSION } from '@shared/stardewIpc';
 
 /**
  * Plain-English error copy. Verbatim from UI-SPEC §"Plain-English error copy".
@@ -145,8 +146,12 @@ export const ERROR_COPY: Record<ErrorClass, string> = {
   SMAPI_INSTALL_FAILED: "Couldn't install SMAPI, the mod loader Stardew Valley needs. Make sure the game is closed and try the setup again, or install SMAPI from smapi.io and then re-run the setup.",
   // 261104: SMAPI failures by cause.
   SMAPI_NETWORK_FAILED: "Couldn't download SMAPI, the mod loader Stardew Valley needs. Check your internet connection, then try the setup again.",
-  SMAPI_PERMISSION_DENIED: "SMAPI wasn't allowed to change the Stardew Valley folder. Close the game and Steam, then try the setup again. If it keeps failing, install SMAPI from smapi.io and re-run the setup.",
+  SMAPI_PERMISSION_DENIED: "Sei isn't allowed to change the Stardew Valley folder. Close the game and Steam, then try the setup again. If it keeps failing, your computer is protecting that folder: move the game to another folder or drive, then check again.",
   SMAPI_GAME_RUNNING: "Stardew Valley is running, so SMAPI can't be installed. Close the game, then try the setup again.",
+  // T873: {min} is filled by errorCopyText and installErrorCopy.
+  STARDEW_DISK_FULL: "The drive is full, so the Stardew Valley setup couldn't finish. Free up some space, then try the setup again.",
+  SMAPI_UPDATE_BLOCKED: "Sei can't replace some of SMAPI's files, so your SMAPI was left as it is. Allow changes to your Stardew Valley folder, then run the setup again.",
+  STARDEW_GAME_TOO_OLD: 'This Stardew Valley is too old for Sei. Update the game to {min} or newer, then check again.',
   SMAPI_ANTIVIRUS_SUSPECTED: "SMAPI was installed, but your antivirus most likely removed it. Allow StardewModdingAPI.exe in your antivirus, then run the setup again. In Windows Security: Virus & threat protection, Protection history, pick the item, then Allow on device.",
 };
 
@@ -178,6 +183,7 @@ export function errorCopyText(
   }
   if (cls === 'BYOK_QUOTA') return byokQuotaLine(tr, byokQuotaKindFromMessage(message));
   if (cls === 'INVALID_API_KEY') return ownKeyLine(tr, 'refused', ownKeyFailureOf(message ?? '')?.kind ?? '');
+  if (cls === 'STARDEW_GAME_TOO_OLD') return tr(ERROR_COPY.STARDEW_GAME_TOO_OLD, { min: STARDEW_MIN_GAME_VERSION });
   return tr(ERROR_COPY[cls] ?? ERROR_COPY.BOT_CRASH, MC_RANGE_VARS);
 }
 

@@ -5,7 +5,9 @@ import type { Light } from './layout';
 
 const f3 = (v: number): string => v.toFixed(3);
 /** Dusk: darker, turned to violet, and round every lamp the day colours come back warm in seven steps. */
-const night = (lights: Light[]): string => `uniform float uNight,uFlame;
+/** Lamps that come by and by, beside the ones that are always there. */
+export const SPARE = 16;
+const night = (lights: Light[]): string => `uniform float uNight,uFlame;uniform vec4 uLP[${SPARE}];uniform int uLN;
 const vec4 LP[${lights.length}]=vec4[${lights.length}](${lights.map((l) => `vec4(${[...l.at, l.r].map(f3).join()})`).join()});
 const vec4 LC[${lights.length}]=vec4[${lights.length}](${lights.map((l) => `vec4(${[...l.rgb, l.warm ? l.power : -l.power].map(f3).join()})`).join()});
 vec3 night_(vec3 c,vec3 w,int id,ivec2 p){
@@ -13,8 +15,10 @@ vec3 night_(vec3 c,vec3 w,int id,ivec2 p){
  int bx=p.x&3,by=p.y&3,q=bx^by;float bay=float(((q&1)<<3)|((by&1)<<2)|(q&2)|((by&2)>>1))/16.-.47,warm=0.,keep=0.;vec3 glow=vec3(0.);
  for(int i=0;i<${lights.length};i++){vec3 d=w-LP[i].xyz;float a=dot(d,d)/(LP[i].w*LP[i].w);if(a>=1.)continue;
   float s=clamp(floor((pow(1.-a,1.3)+bay*.09)*7.+.5)/7.,0.,1.);if(i==0)s*=uFlame;float pw=abs(LC[i].w);bool hot=LC[i].w>0.;if(hot){warm=max(warm,s*pw);if(a<.4)keep=1.;}else if(a<.4)keep=max(keep,2.);glow+=s*LC[i].rgb*pw*(hot?.3:1.);}
+ for(int i=0;i<uLN;i++){vec3 d=w-uLP[i].xyz;float a=dot(d,d)/(uLP[i].w*uLP[i].w);if(a>=1.)continue;
+  float s=clamp(floor((pow(1.-a,1.3)+bay*.09)*7.+.5)/7.,0.,1.);warm=max(warm,s*.62);if(a<.4)keep=1.;glow+=s*.186*vec3(1.,.62,.28);}
  vec3 o=l*(1.-warm*.8)+c*vec3(1.02,.84,.6)*warm*.8+glow*(c*.75+.1);
- if(id>0&&id<200&&((keep==1.&&c.r>.86&&c.g>.55&&c.b<.72&&c.r-c.b>.24)||(keep==2.&&c.b>.72&&c.g>.55)))o=min(c*1.04+.03,vec3(1.));
+ if(id<200&&(id>0||uLN>0)&&((keep==1.&&c.r>.86&&c.g>.55&&c.b<.72&&c.r-c.b>.24)||(keep==2.&&c.b>.72&&c.g>.55)))o=min(c*1.04+.03,vec3(1.));
  return clamp(o,0.,1.);}
 `;
 const PROJ = `precision highp float;precision highp int;

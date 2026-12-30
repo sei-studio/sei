@@ -35,6 +35,15 @@ const call = (id: string): ChatMessage => ({ id, role: 'system', text: 'call', t
 const empty = { summary: '', summarizedCount: 0 };
 
 describe('selectFold', () => {
+  it('a batch whose every row is withheld is passed, or no later row is ever folded (261230)', () => {
+    const raw = rows(RECENT_WINDOW + FOLD_BATCH);
+    const all = raw.map((m, i) => (i < FOLD_BATCH ? { ...m, role: 'companion', refused: 'line' } : m)) as ChatMessage[];
+    expect(selectFold(all, empty)).toMatchObject({ msgs: [], counted: FOLD_BATCH });
+    // One she may read goes to the summary as before.
+    const some = all.map((m, i) => (i === 3 ? { ...m, refused: undefined } : m)) as ChatMessage[];
+    expect(selectFold(some, empty)?.msgs).toHaveLength(1);
+  });
+
   it('is not due below the window plus a batch', () => {
     expect(selectFold(rows(RECENT_WINDOW + FOLD_BATCH - 1), empty)).toBeNull();
   });
@@ -127,6 +136,10 @@ describe('runFold', () => {
     expect((await runFold({ llm: llm('<summary>s</summary><remember></remember>'), summary: '', msgs, model: 'm' })).status === 'ok').toBe(true);
   });
 
+  it('half a refused reply is not the summary (261230)', async () => {
+    expect((await runFold({ llm: llm('Well, the player', 'refusal'), summary: '', msgs, model: 'm' })).status).toBe('empty');
+  });
+
   it('reports max_tokens and empty replies; an untagged reply is the summary', async () => {
     expect((await runFold({ llm: llm('<summary>cut', 'max_tokens'), summary: '', msgs, model: 'm' })).status).toBe('max_tokens');
     expect((await runFold({ llm: llm('  '), summary: '', msgs, model: 'm' })).status).toBe('empty');
@@ -216,5 +229,27 @@ describe('session rows are bounded', () => {
     const before = { summary: 's', summarizedCount: 10, playFoldedTs: 5 };
     expect(bridgeAfterFold({ bridge: before, counted: 50 }, 'n')).toEqual({ summary: 'n', summarizedCount: 60, playFoldedTs: 5 });
     expect(bridgeAfterFold({ bridge: empty, counted: 50 }, 'n')).toEqual({ summary: 'n', summarizedCount: 50 });
+  });
+});
+
+describe('a refused row in the handoff to a game (261230)', () => {
+  it('leaves a mark that something is missing, also when it was a line of hers', () => {
+    const raw = rows(4);
+    expect(launchContinuityFrom(raw, empty)?.hidden).toBeUndefined();
+    const some = raw.map((m, i) => (i === 1 ? { ...m, role: 'companion', refused: 'line' } : m)) as ChatMessage[];
+    expect(launchContinuityFrom(some, empty)).toMatchObject({ hidden: true });
+    expect(launchContinuityFrom(some, empty)?.recent).toHaveLength(3);
+  });
+
+  it('and stays when that row is older than the summary goes, in the chat history too', () => {
+    const raw = rows(60).map((m, i) => (i === 1 ? { ...m, refused: 'line' } : m)) as ChatMessage[];
+    const stored = { summary: 's', summarizedCount: 10 };
+    expect(launchContinuityFrom(raw, stored)).toMatchObject({ hidden: true });
+    const { history, base } = chatContextFrom(raw, stored);
+    expect(history).toHaveLength(51);
+    expect(history[0]).toMatchObject({ role: 'system', text: '', refused: 'line' });
+    expect(base).toBe(10);
+    const plain = raw.map(({ refused: _r, ...m }) => m) as ChatMessage[];
+    expect(chatContextFrom(plain, stored).history).toEqual(plain.slice(10));
   });
 });

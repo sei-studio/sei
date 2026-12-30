@@ -370,16 +370,19 @@ export interface VelopackLocatorConfig {
   IsPortable: boolean;
 }
 
+/** The text of `<name>` in a manifest, or null unless there is exactly one, as plain non-empty text. */
+export function manifestTag(xml: string, name: string): string | null {
+  const all = [...xml.matchAll(new RegExp(`<${name}>([^<]*)</${name}>`, 'g'))];
+  // One of each, plain text: anything else (an entity, a second element) is not a manifest we can judge.
+  if (all.length !== 1) return null;
+  const v = all[0][1].trim();
+  return v && !v.includes('&') ? v : null;
+}
+
 /** id, version and channel from current\sq.version (the package's nuspec), or null when any is missing. */
 export function parseAppManifest(xml: string | null | undefined): { id: string; version: string; channel: string } | null {
   if (!xml) return null;
-  const tag = (name: string): string | null => {
-    const all = [...xml.matchAll(new RegExp(`<${name}>([^<]*)</${name}>`, 'g'))];
-    // One of each, plain text: anything else (an entity, a second element) is not a manifest we can judge.
-    if (all.length !== 1) return null;
-    const v = all[0][1].trim();
-    return v && !v.includes('&') ? v : null;
-  };
+  const tag = (name: string): string | null => manifestTag(xml, name);
   const id = tag('id');
   const version = tag('version');
   if (!id || !version) return null;

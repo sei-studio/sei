@@ -13,6 +13,7 @@ import { sei } from '../lib/ipcClient';
 import { useIslandStore, type FallbackReason } from '../lib/stores/useIslandStore';
 import type { Anchor, Drawn } from './follow';
 import { readLook } from './figure/look';
+import { useGrowth } from './growth/useGrowth';
 import { Hud } from './Hud';
 import { forgetControl, useFocusReturn } from './keys';
 import { useLooks } from './looks/useLooks';
@@ -231,6 +232,8 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
     const timer = window.setTimeout(() => setNote(null), NOTE_MS);
     return () => window.clearTimeout(timer);
   }, [note]);
+
+  useGrowth({ scene, ready, party, looks: companions, doing, shown, bare: layout === null, say });
 
   const resting = (): boolean => {
     if (asleep) say(t('The town rests while you play or share your screen.'));

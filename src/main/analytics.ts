@@ -795,6 +795,9 @@ export type ErrorSurface = 'chat' | 'voice' | 'chess' | 'draw' | 'backseat';
 /** error_class must be a short stable snake token — never a raw message. */
 const ERROR_CLASS_RE = /^[a-z0-9_]{1,64}$/;
 
+/** How the second try at a refused turn ended: 'none' was not made, 'aborted' and 'failed' never got an answer. */
+export type RefusalRetry = 'answered' | 'refused' | 'none' | 'aborted' | 'failed';
+
 /**
  * Capture a `surface_error` event: which surface failed and a SHORT STABLE
  * error class token. Shape-never-content: a value that does not look like a
@@ -806,12 +809,21 @@ export function captureSurfaceError(
   surface: ErrorSurface,
   errorClass: string,
   characterId?: string,
+  /**
+   * `turn: 'greeting'` (T862) = her first greeting failed, not an answer to the player.
+   * `refusal_*` (261230, T857), `model_refusal` only: the provider's category name, and what the second try did. Tokens, never text.
+   */
+  extra: { turn?: 'greeting'; refusal_category?: string; refusal_retry?: RefusalRetry } = {},
 ): void {
   const cls = ERROR_CLASS_RE.test(errorClass) ? errorClass : 'invalid_class';
   capture('surface_error', {
     surface,
     error_class: cls,
     ...(characterId ? { character_id: characterId } : {}),
+    ...extra,
+    ...(extra.refusal_category
+      ? { refusal_category: ERROR_CLASS_RE.test(extra.refusal_category) ? extra.refusal_category : 'other' }
+      : {}),
   });
 }
 

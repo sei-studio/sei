@@ -25,9 +25,13 @@
 
 import { SEED_HEADERS } from './prompts.js'
 import { createSessionEventLog, createHandOverLedger } from './sessionEvents.js'
+import { LEFT_OUT_LINE, WITHHELD_LINE } from './llm/refusedAnswer.js'
+import { tag } from './lineTags.js'
 
 const RECENT_CHAT_CAPACITY = 40
 const RECENT_CHAT_LINE_TRUNC = 240
+/** Where a line stands in the session. @param {string} id */
+export const lineNumber = (id) => Number(id.slice(1))
 // 261227: lines per side kept behind the two rings, only for a long loop's
 // transcript (formatConversationBlock `since`).
 const OLDER_CHAT_CAPACITY = 120
@@ -119,6 +123,10 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
   const events = createSessionEventLog()
   // 261026 (pass 28): what changed hands this session (sessionEvents.js).
   const handOvers = createHandOverLedger()
+  // 261230 (T857): every line gets an id, both sides from one count (lineTags.js).
+  let lineCount = 0
+  const withheld = new Set()
+  const taken = new Set()
   const tap = (who, text) => {
     if (typeof onLine !== 'function') return
     try { onLine(who, text) } catch {}
@@ -131,17 +139,20 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
    *   (labelled with its own name); anything else is the human player's.
    */
   function pushPlayer(who, text, opts = {}) {
-    if (!text) return
+    if (!text) return null
     const line = String(text).trim()
-    if (!line) return
-    pushRing(playerLines, {
+    if (!line) return null
+    const entry = {
+      id: `p${++lineCount}`,
       at: Date.now(),
       who: String(who || '?'),
       companion: opts?.companion === true,
       text: line.slice(0, RECENT_CHAT_LINE_TRUNC),
-    }, RECENT_CHAT_CAPACITY, olderPlayer)
+    }
+    pushRing(playerLines, entry, RECENT_CHAT_CAPACITY, olderPlayer)
     while (olderPlayer.length > OLDER_CHAT_CAPACITY) olderPlayer.shift()
     tap(opts?.companion === true ? 'other' : 'player', line)
+    return entry
   }
 
   // Called when the line is DECIDED, not when the paced chat send fires: with
@@ -166,7 +177,7 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
     const sentAt = Number.isFinite(opts?.sentAt) && opts.sentAt > at ? opts.sentAt : at
     // 261206 (pass 76): `started` = said on a quiet turn of her own (idle
     // tick, loop end), not in answer to anything (ownRepeats startedTurns).
-    const entry = { at, sentAt, who: String(who), text: line.slice(0, RECENT_CHAT_LINE_TRUNC) }
+    const entry = { id: `y${++lineCount}`, at, sentAt, who: String(who), text: line.slice(0, RECENT_CHAT_LINE_TRUNC) }
     if (opts?.started === true) entry.started = true
     pushRing(selfLines, entry, RECENT_CHAT_CAPACITY, olderSelf)
     while (olderSelf.length > OLDER_CHAT_CAPACITY) olderSelf.shift()
@@ -227,14 +238,16 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
    * lines and events from then on. A loop shows only its newest transcript,
    * so a long one passes where its first transcript began, and nothing that
    * was in view goes missing.
-   * @param {{since?: {said: number|null, happened: number|null}|null}} [opts]
+   *
+   * `tagged` (261230, T857): each line's words carry its id (lineTags.js).
+   * @param {{since?: {said: number|null, happened: number|null}|null, tagged?: boolean}} [opts]
    */
-  function formatConversationBlock({ since = null } = {}) {
+  function formatConversationBlock({ since = null, tagged = false } = {}) {
     if (playerLines.length === 0 && selfLines.length === 0) return null
     const now = Date.now()
     const spokenRows = shownRows(since?.said)
     const spoken = spokenRows.map((l) => ({
-      at: l.t, line: `[${fmtAgo(now, l.t)}] ${l.self ? 'you' : speakerLabel(l)}: ${l.text}`,
+      at: l.t, line: `[${fmtAgo(now, l.t)}] ${l.self ? 'you' : speakerLabel(l)}: ${tagged ? tag(l.id, l.text || LEFT_OUT_LINE) : l.text}`,
     }))
     // An event recorded in the same millisecond as a line goes after it: the
     // line was decided first (say() is emitted before the action runs).
@@ -257,8 +270,38 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
     return events.record(text, opts)
   }
 
+  /** Every line still kept, both sides, in the order they were said. */
+  const everyLine = () => [...olderPlayer, ...playerLines, ...olderSelf, ...selfLines].sort((a, b) => lineNumber(a.id) - lineNumber(b.id))
+
+  /**
+   * 261230 (T857): the provider refuses these lines. She no longer reads them,
+   * or every later turn could be refused as well; that something was said
+   * stays. Copies already in a turn text or a note lose the words when a
+   * request is built. Said again, a line is a new one with an id of its own.
+   * @param {string[]} ids
+   */
+  function withhold(ids) {
+    for (const id of ids) withheld.add(id)
+    for (const l of [...olderPlayer, ...playerLines]) if (withheld.has(l.id)) l.text = WITHHELD_LINE
+    for (const l of [...olderSelf, ...selfLines]) if (withheld.has(l.id)) l.text = ''
+  }
+
+  /** The newest player line, unless a turn has been given it already: for a caller that hands over a line without its id (test and probe harnesses). */
+  function claim(id = null) {
+    if (id) { taken.add(id); return id }
+    const last = playerLines.findLast((l) => !l.companion)
+    if (!last || taken.has(last.id)) return null
+    taken.add(last.id)
+    return last.id
+  }
+
   return {
     recentChat: {
+      withhold,
+      withheld,
+      claim,
+      /** Every line still kept, both sides, oldest first. */
+      lineIds: () => everyLine().map((l) => l.id),
       pushPlayer,
       pushSelf,
       formatPlayerBlock,
@@ -272,7 +315,12 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
       noteReceived: (gains) => handOvers.received(gains),
       lastSelf: () => selfLines.length > 0 ? selfLines[selfLines.length - 1] : null,
       /** Her own lines after `ms`, oldest first. */
-      selfSince: (ms) => selfLines.filter((l) => l.at > ms).map((l) => l.text),
+      selfSince: (ms) => selfLines.filter((l) => l.at > ms && l.text).map((l) => l.text),
+      /** What the player said after these lines, oldest first, marked (lineTags.js). */
+      playerSince: (ids) => {
+        const last = Math.max(...ids.map(lineNumber))
+        return !ids.length ? [] : playerLines.filter((l) => !l.companion && lineNumber(l.id) > last && !withheld.has(l.id)).map((l) => tag(l.id, l.text))
+      },
       // 260730: the pair of these two answers "has the player said anything
       // since I last spoke?", which is what separates a reply from talking to
       // yourself. See shouldSuppressIdleSay in orchestrator.js.

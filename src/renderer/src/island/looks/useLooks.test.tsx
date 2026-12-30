@@ -87,13 +87,21 @@ describe('the looks of the party', () => {
   it('a saved look is the one that is shown', async () => {
     await show([who('a')]);
     const [rows] = keep.mock.calls[0] as [Record<string, { look: Look; portrait: string }>];
-    config = { island_looks: { a: { ...rows.a, look: { hair: 'Mohawk', hairColor: '#123456' } } } };
+    config = { island_looks: { a: { ...rows.a, look: { hair: 'Mohawk', hairColor: '#123456', mouth: 'grin' } } } };
     vi.resetModules();
     shown = null;
     keep.mockClear();
     await show([who('a')]);
-    expect(looks.get('a')).toEqual({ hair: 'Mohawk', hairColor: '#123456' });
+    expect(looks.get('a')).toEqual({ hair: 'Mohawk', hairColor: '#123456', mouth: 'grin' });
     expect(keep).not.toHaveBeenCalled();
+  });
+  it('the face comes from what is written: the short texts, then the card', async () => {
+    await show([
+      who('a', { metadata: { description: 'A stoic guard.' }, persona: { source: '', expanded: 'You are cheerful.' } }),
+      who('b', { persona: { source: 'keeps bees', expanded: 'You wear a flat expression.' } }),
+      who('c', { portrait_image: 'a.png', metadata: { soulcaster_sheet: { personality: { tone: 'sunny and curious' }, appearance: {} } } }),
+    ]);
+    expect(['a', 'b', 'c'].map((id) => looks.get(id)?.mouth)).toEqual(['stern', 'neutral', 'smile']);
   });
   it('a portrait changed on another computer is read again, at the same address', async () => {
     await show([who('a', { cloud_updated_at: '2026-01-01' })]);
