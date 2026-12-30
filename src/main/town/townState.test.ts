@@ -303,6 +303,21 @@ describe('what is worth telling', () => {
     s.view('open', 'yourHouse', now);
     expect(s.newsFor('sui', now)).toMatchObject({ kind: 'together', place: 'campfire', sat: true });
   });
+  it('time together ends when the player walks away, and not before', () => {
+    now = new Date(2026, 11, 28, 14, 35).getTime();
+    s.view('open', 'campfire', now); act('sui', 'go', 'campfire'); arrive('sui');
+    now = new Date(2026, 11, 28, 19, 47).getTime(); s.view('open', 'yourHouse', now);
+    now += 95 * MIN; s.sync(now);
+    expect(turn('sui')).toMatch(/ together today until about 19:40\.$/);
+    expect(turn('sui')).toMatch(/ together today until about 19:40\.$/);
+  });
+  it('a closed app has lost at most the last minutes of it', () => {
+    now = new Date(2026, 11, 28, 14, 30).getTime();
+    s.view('open', 'campfire', now); act('sui', 'go', 'campfire'); arrive('sui');
+    now = new Date(2026, 11, 28, 16, 0).getTime(); s.sync(now);
+    s = make(JSON.parse(JSON.stringify(s.saved()))); now += 60 * MIN; s.sync(now);
+    expect(turn('sui')).toMatch(/ until about 16:00\.$/);
+  });
   /** The player asks her there, both are there for five minutes, and the player goes home. */
   const meet = (place: TownPlace, id = 'sui'): void => {
     s.view('open', place, now); act(id, 'go', place); arrive(id);
@@ -317,19 +332,19 @@ describe('what is worth telling', () => {
     expect(s.newsFor('sui', now)).toMatchObject({ kind: 'together', place: 'bridge' });
     now += 60 * MIN; s.sync(now); turn('sui');
     const told = turn('sui');
-    expect(told).toMatch(/^You(, | and )the player.* were on the bridge together earlier today\.$/);
+    expect(told).toMatch(/^Sui(, | and )the player.* were on the bridge together today until about \d\d:\d0\.$/);
     for (let i = 0; i < 10; i++) { now += MIN; expect(turn('sui')).toBe(told); }
     s = make(JSON.parse(JSON.stringify(s.saved()))); s.sync(now);
     expect(turn('sui')).toBe(told);
     expect(s.newsFor('pip', now)?.kind).not.toBe('together');
     now = new Date(2026, 11, 29, 17, 59).getTime(); s.sync(now);
-    expect(turn('sui')).toBe(told.replace('earlier today', 'yesterday'));
+    expect(turn('sui')).toBe(told.replace('today', 'yesterday'));
     now += MIN; s.sync(now);
     expect(turn('sui')).toBe('');
   });
   it('the newest time together takes the place of the one before', () => {
     meet('campfire'); meet('jetty');
-    expect(turn('sui')).toMatch(/^You(, | and )the player.* on the jetty together earlier today\.$/);
+    expect(turn('sui')).toMatch(/^Sui(, | and )the player.* on the jetty together today until about \d\d:\d0\.$/);
   });
   it('a game or a walk that led nowhere is told once, then the time together again', () => {
     meet('bridge');

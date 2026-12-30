@@ -55,6 +55,8 @@ const EVENING_FROM = 18;
 const nextEvening = (at: number): number => new Date(at).setHours(24 + EVENING_FROM, 0, 0, 0);
 /** After so long without a word her place is worth telling again. */
 const TALK_GAP_MS = 10 * 60_000;
+/** Time together that goes on is saved this often. */
+const STILL_STEP_MS = 5 * 60_000;
 /** A visit is worth a word only after a longer break. */
 const VISIT_GAP_MS = 3 * 60 * 60_000;
 const VISIT_NEWS_MS = 12 * 60 * 60_000;
@@ -271,6 +273,7 @@ export class TownState {
   /** Brings everybody up to date: games that started or ended, orders that ran out, her own day. */
   sync(now: number): void {
     let changed = false;
+    this.stillTogether(now);
     for (const m of this.roster.members) {
       let b = this.beings.get(m.id);
       if (!b) {
@@ -350,6 +353,8 @@ export class TownState {
   // ── the drawn island ──────────────────────────────────────────────────
 
   view(seen: TownSeen, playerAt: TownPlace | null, now: number): void {
+    // Before the player goes: it lasted until now, and "until about" is what she is told.
+    this.stillTogether(now);
     const was = this.seen;
     this.seen = seen;
     let changed = false;
@@ -682,6 +687,16 @@ export class TownState {
       const others = [...new Set([...(had?.with ?? []), ...here])];
       this.addNews(b, { kind: 'together', place, sat: b.stand.sit || had?.sat === true, ...(others.length ? { with: others } : {}), at: now });
       b.met = place;
+    }
+  }
+
+  /** Those who are still where they met: it has lasted until now. Kept on disk in steps, for an app that is just closed. */
+  private stillTogether(now: number): void {
+    for (const b of this.beings.values()) {
+      const last = this.sharedOf(b);
+      if (!last || b.met === null || b.met !== b.stand.at || !this.together(b)) continue;
+      if (Math.floor(last.at / STILL_STEP_MS) !== Math.floor(now / STILL_STEP_MS)) this.dirty = true;
+      last.at = now;
     }
   }
 
