@@ -155,9 +155,12 @@ try {
     check('menu: she sets off', await until(async () => (await place(LYRA)).moving, 5000));
     await page.waitForTimeout(500);
     await page.getByRole('button', { name: 'Stay', exact: true }).click();
+    const asked = await personAt(page, LYRA);
     await page.waitForTimeout(500);
     await rest(LYRA);
-    check('menu: Stay ends the walk half way', (await place(LYRA)).place !== 'tower', JSON.stringify(await place(LYRA)));
+    const stood = await personAt(page, LYRA), half = await truth(LYRA);
+    // On a slow machine she may be close to the tower by the time the button is pressed.
+    check('menu: Stay ends the walk half way', half.at === null && !half.walking && Math.hypot(stood.x - asked.x, stood.y - asked.y) < 1.5, JSON.stringify([half.at, asked, stood]));
     await page.getByRole('button', { name: 'Go to' }).click();
     await page.locator('[data-place="bigTree"]').click();
     await page.waitForTimeout(500); await rest(LYRA);
