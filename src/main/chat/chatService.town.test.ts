@@ -125,12 +125,13 @@ describe('off', () => {
       expect(persona.text).toMatch(/\n\nYou and Mika live on a small floating island, each in your own house\. [^\n]*$/);
       persona.text = persona.text!.replace(/\n\nYou and Mika live on a small floating island[^\n]*$/, '');
       const m = bare.messages.at(-1)!;
-      const blocks = m.content as Block[];
+      // After her own line the notes are a message of their own.
+      const blocks: Block[] = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content;
+      m.content = blocks;
       expect(blocks.at(-1)!.text).toMatch(/(^|\n)\[town: You are at home\.\](\n|$)/);
       const rest = blocks.at(-1)!.text!.replace(/(^|\n)\[town: [^\]]*\]\n?/, '$1').replace(/\n$/, '');
       if (rest) blocks.at(-1)!.text = rest;
-      else if (blocks.length > 2) blocks.pop();
-      else { blocks.pop(); m.content = blocks[0].cache_control ? blocks : blocks[0].text!; }
+      else blocks.pop();
       const strip = (q: Req): string => JSON.stringify(q, (k, v) => (k === 'cache_control' ? undefined : v));
       const flat = (q: Req): string => strip({ ...q, messages: q.messages.map((x) => ({ ...x, content: typeof x.content === 'string' ? [{ type: 'text', text: x.content }] : x.content })) });
       expect(flat(bare), `request ${i}`).toBe(flat(off[i]));

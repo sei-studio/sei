@@ -5,7 +5,7 @@
  * exactly 1/30 s after the one before, however long it takes to draw.
  *
  *   VITE_SEI_ISLAND=1 npm run build
- *   xvfb-run -a -s '-screen 0 1400x900x24' node scripts/island-clip.mjs --out clip.mp4 [--film tour|look] [--faces <folder with face-sui.png, face-lyra.png>] [--cast people.json] [--visit <name>] [--keep]
+ *   xvfb-run -a -s '-screen 0 1400x900x24' node scripts/island-clip.mjs --out clip.mp4 [--film tour|look|town] [--faces <folder with face-sui.png, face-lyra.png>] [--cast people.json] [--visit <name>] [--keep]
  *
  * Needs ffmpeg. The companion's answer comes from the stand-in model.
  */
@@ -261,9 +261,57 @@ async function look() {
   await hold(0.8);
 }
 
+/** Asked to the fire, she says so and goes; both sit down; then she comes along over the bridge. */
+async function town() {
+  const say = async (line, answer, name) => {
+    let open;
+    model.gate = new Promise((r) => (open = r));
+    model.think = ({ last }) => (last.role === 'tool' ? answer.say : answer);
+    await move(await personSpot(page, name), 0.7);
+    await click();
+    await until(async () => (await page.locator('[data-island-quick-chat] input').count()) > 0);
+    await hold(0.25);
+    for (const c of line) { await page.keyboard.type(c); await frame(); }
+    await hold(0.2);
+    const asked = model.chats;
+    await page.keyboard.press('Enter');
+    await hold(0.5);
+    for (let i = 0; i < 100 && model.chats === asked; i++) await new Promise((r) => setTimeout(r, 100));
+    open();
+    const shown = page.getByText(answer.say.replace(/\.$/, ''));
+    for (let i = 0; i < 100 && !(await shown.count()); i++) await new Promise((r) => setTimeout(r, 100));
+    await until(async () => (await shown.count()) > 0);
+  };
+  const go = (input) => ({ name: 'town', input });
+  const seated = (id) => page.evaluate((who) => document.querySelector('[data-island-paused]').islandScene.crowd.all.get(who)?.pose === 'sit', id);
+  await hold(0.7);
+  await say('come to the campfire with me', { say: 'Okay, I’m coming!', call: go({ do: 'go', what: 'campfire' }) }, SUI);
+  await hold(0.5);
+  // The player goes too: the grass at the fire.
+  const fire = await page.evaluate(() => { const s = document.querySelector('[data-island-paused]').islandScene; const m = s.crowd.map; const out = []; for (let x = 0; x < 20; x += 0.25) for (let y = 0; y < 20; y += 0.25) if (m.nearest(x, y, undefined, 0.2, () => true) && s.placeAt({ x, y }) === 'campfire') out.push([x, y]); return out; });
+  let spot = null;
+  for (const f of fire) {
+    spot = await groundSpot(page, ...f).catch(() => null);
+    if (spot && (await page.evaluate(([x, y]) => { const c = document.elementFromPoint(x, y); return c?.tagName === 'CANVAS'; }, spot))) break;
+    spot = null;
+  }
+  if (!spot) throw new Error('no open ground at the fire');
+  await move(spot, 0.6);
+  await click();
+  await until(async () => (await seated(SUI)) && (await seated('player')), 12);
+  await hold(1.2);
+  await say('walk with me?', { say: 'Sure, lead the way.', call: go({ do: 'follow' }) }, SUI);
+  await hold(0.6);
+  await page.keyboard.press('Escape');
+  await move(await groundSpot(page, ...arg('to', '11.85,5.65').split(',').map(Number)), 0.7);
+  await click();
+  await until(still, 14);
+  await hold(1);
+}
+
 try {
   const faces = FACES ? { [SUI]: path.join(FACES, 'face-sui.png'), [LYRA]: path.join(FACES, 'face-lyra.png') } : {};
-  const a = await launch({ args: SOFT_GL, size: [1280, 720], hour: 14, party: [SUI, LYRA], faces, ...CAST, config: { home_view: 'classic', ...localModel(model) } });
+  const a = await launch({ args: SOFT_GL, size: [1280, 720], hour: 14, party: [SUI, LYRA], faces, ...CAST, config: { home_view: 'classic', ...(FILM === 'town' ? { preferred_name: 'Mika' } : {}), ...localModel(model) } });
   page = a.page;
   // The town looks at the wall clock every few minutes; the film has to know that timer, so it is opened after this.
   await page.evaluate(() => {
@@ -284,7 +332,7 @@ try {
   fs.rmSync(path.join(dir, '0000.png'));
   n = 0;
 
-  await (FILM === 'look' ? look() : tour());
+  await (FILM === 'look' ? look() : FILM === 'town' ? town() : tour());
   await a.close();
 } catch (err) {
   console.error(err);

@@ -161,7 +161,7 @@ const seenPrefix = new Set<string>();
 function standIn(q: Req): { content: Content[]; used: Used } {
   const last = q.messages.at(-1)!.content;
   const blocks = (Array.isArray(last) ? last : [{ type: 'text', text: last }]) as { type: string; text?: string; content?: unknown }[];
-  const line = blocks[0]?.text ?? '';
+  const line = (blocks[0]?.text ?? '').replace(/^(\[[^\]]*\] )+/, '');
   const town = q.tools.some((t) => t.name === 'town');
   const use = (input: unknown): Content => ({ type: 'tool_use', id: `s${Math.random().toString(36).slice(2)}`, name: 'town', input });
   let content: Content[] = [{ type: 'text', text: `(stand-in) you said: ${line.slice(0, 40)}` }];

@@ -35,10 +35,13 @@ export function zoneFor(hour) {
 /**
  * Answers /api/chat like Ollama and counts the turns. `model.reply` is the
  * line she says; `model.gate`, when set, is awaited first, so a script can
- * decide when the answer comes.
+ * decide when the answer comes. `model.think({ line, tools, last, body })`, when
+ * set, may answer instead: a line, or { say, call: { name, input } }. `line` is
+ * the player's last message without what the app adds, `last` the last message
+ * as it came. `model.seen` holds every request.
  */
 export function startModel() {
-  const model = { chats: 0, lastUser: '', reply: REPLY, gate: null, port: 0, close: () => server.close() };
+  const model = { chats: 0, lastUser: '', reply: REPLY, gate: null, think: null, seen: [], port: 0, close: () => server.close() };
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (d) => (body += d));
@@ -51,8 +54,12 @@ export function startModel() {
         const p = JSON.parse(body);
         model.chats += 1;
         model.lastUser = JSON.stringify(p.messages?.filter((m) => m.role === 'user').at(-1)?.content ?? '');
+        model.seen.push(p);
         await (model.gate ?? new Promise((r) => setTimeout(r, 1500)));
-        send({ message: { role: 'assistant', content: model.reply }, done: true, done_reason: 'stop' });
+        const last = p.messages?.at(-1);
+        const a = model.think?.({ line: String(p.messages?.filter((m) => m.role === 'user').at(-1)?.content ?? ''), tools: (p.tools ?? []).map((t) => t.function?.name), last, body: p }) ?? model.reply;
+        const { say, call } = typeof a === 'string' ? { say: a, call: null } : a;
+        send({ message: { role: 'assistant', content: say ?? '', ...(call ? { tool_calls: [{ function: { name: call.name, arguments: call.input } }] } : {}) }, done: true, done_reason: 'stop' });
       } else if (req.url === '/api/tags') send({ models: [{ name: 'stand-in' }] });
       else if (req.url === '/api/ps') send({ models: [] });
       else send({ capabilities: ['completion', 'tools', 'vision'] });

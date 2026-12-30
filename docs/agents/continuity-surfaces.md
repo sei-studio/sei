@@ -101,3 +101,8 @@ seconds apart, and wrong when they are minutes apart (Draw!'s are three, past
 the cache TTL already), where per-turn-kind arrays cost nothing and keep a
 guessing turn from being handed a drawing tool. Pick per surface and write down
 which you picked.
+
+**The town of the island home (T845) writes no rows.** Walks and visits are not
+events of the chat: a row for each would fill the summary with "went to the
+bridge". The stamp tells each piece of news once, and what is worth keeping is
+in what the two of them said (`docs/agents/island-home.md`).

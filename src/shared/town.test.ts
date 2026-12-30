@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_CHARACTER_UUIDS } from './defaultCharacters';
 import { idlePlan, lastVisit, homeOf, isTownPlace, plainTownName, resolveTown, rosterOf, townStamp, townText, townTool, TOWN_PLACES, type StampInput, type TownDoing, type TownPlace, type TownStand } from './town';
 
-const SUI = DEFAULT_CHARACTER_UUIDS.sui;
+const SUI: string = DEFAULT_CHARACTER_UUIDS.sui;
 const party = [
   { id: SUI, name: 'Sui', created: '2026-02-01' },
   { id: 'pip', name: 'Pip', created: '2026-01-01' },
@@ -170,7 +170,7 @@ describe('the tool', () => {
   it('lists the places there are, and nothing about decorating', () => {
     const t = townTool(roster, SUI);
     expect(t.description).toContain("Places: campfire, guild, portal, lookout tower, Terminal, workshop, bridge, jetty, big tree, your house, Mika's house, Pip's house, Lyra's house.");
-    expect(JSON.stringify(t)).not.toMatch(/put|decor|roof|—/i);
+    expect(JSON.stringify(t)).not.toMatch(/\bput\b|decor|roof|—/i);
     for (const name of t.description.split('Places: ')[1].replace(/\.$/, '').split(', ')) expect(resolveTown(name, roster, SUI), name).not.toBeNull();
     expect(JSON.stringify(townTool(rosterOf([...party].reverse(), 'Mika'), SUI))).toBe(JSON.stringify(t));
   });

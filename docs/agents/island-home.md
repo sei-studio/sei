@@ -42,9 +42,24 @@ A second home view: a small town behind the app, with every screen as a panel on
 - Her words hang over her head. When that would hide the building next to her and there is free sky beside it, they stand beside it (`freeSpot` in `follow.ts`, roofs from `buildingRects()`); with no free sky they stay over her head.
 - Companions of the account that are not on this computer have a muted face with "Stored in cloud" (`useCloudOnly.ts`), in the places the party leaves free.
 
+## The town and the companions
+
+The companion knows where she is on the island and can walk by herself. Only while the island is the home view; otherwise no prompt changes by a single byte (`chatService.town.test.ts`).
+
+- `src/shared/town.ts` is pure and shared: the places (the twelve buildings, bridge, jetty, big tree), `resolveTown` (what she wrote to a place or a person, null when unsure), `idlePlan` (where somebody is who was asked for nothing: 5 to 15 minutes at a time, home at night, the same answer for the same clock), and every word a model reads: `townText`, `townStamp`, `townTool`.
+- `src/main/town/townState.ts` is the only truth, also pure with the time passed in. Who wins: a game or a screen share, then what the player asked, then her own action, then the idle plan. An order holds 20 minutes, a place she came to by a call or an order 5 minutes more. `town.ts` is the service around it, `townStore.ts` the file `town/town.json` in the profile. It never goes into `character.metadata`, which syncs and is shared with other players.
+- The scene obeys. `useTown.ts` tells the main process what is seen and where the player stands, gets a snapshot, and reports each walk that ended with its number, so an old arrival never counts for a new order. While nobody sees the town a walk is over at once.
+- The prompt: the fixed text ends the persona block (cached), the stamp is in front of the clock behind the last cache breakpoint and is never stored, the tool is the last of the list. The stamp says where she is and who is near, and one thing that just happened, once. Nothing of it on WorldLink lines, in games, at a board, or with a shared screen.
+- `town` does `go`, `follow`, `stay`, `sit`, `gesture`. The result says what is true now ("You are walking to the bridge."), never what is hoped. A failed call gets another round so she can say so. In a turn nobody asked for, a call cannot undo what the player asked. There are no words for building or decorating until that works: a tool or a text that names it makes her claim it.
+- Orders of the player from the menu on a companion (`TownOrders.tsx`) cause no model call. Pictures over the heads (`TownIcons.tsx`) cause none either.
+- A new place needs: a line in `TOWN_SPOTS` or `TOWN_BUILDINGS`, its spot in `scene/layout.ts`, a word in all dictionaries.
+- `scripts/town-probe.ts` asks a model twelve scenes with and without the town (`--stand-in` is free).
+
 ## Analytics
 
 `world_browsed` when World opens from the town, as in Classic. `home_view_changed {to}`, `island_fallback {reason: scene_failed | load_failed | crashed | context_lost}`.
+
+`town_action {action, via: tool | menu, by: player | self, surface: chat | call | town, outcome, ok, place}` for every call and menu order (`by` only for calls; a call that made no sense has the action `invalid`); `outcome` is a code of `townState.ts`. `town_action_ended {action, by, outcome, seconds}` when an order is over, with the reason. `town_error {op: load | save | turn, error_class}`. What was asked for and names are never sent; `place` is a kind of place in our own words, never whose house it is.
 
 ## Checking it
 

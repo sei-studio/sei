@@ -8,20 +8,28 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openPage, MiniEvent, type MiniElement, type Page } from '../lib/miniDom.testutil';
 
 /** The scene the town talks to: it draws nothing and says what was asked of it. */
-const scenes = vi.hoisted(() => ({ made: 0, fail: false, hit: (_: unknown): void => {} }));
+const scenes = vi.hoisted(() => ({
+  made: 0, fail: false, hit: (_: unknown): void => {}, rest: (_id: string, _r: 'arrived' | 'stuck'): void => {},
+  people: [] as { id: string; at?: string | null; follows?: string }[], where: {} as Record<string, { place: string | null; moving: boolean }>, did: [] as string[],
+}));
 vi.mock('./sceneFactory', () => ({
   createIslandScene: async () => {
     scenes.made++;
     if (scenes.fail) throw new Error('no graphics');
     const none = (): void => {};
     return {
-      setPeople: none, turn: none, setView: none, focus: none, setTime: none, setPaused: none, dispose: none,
+      setPeople: (p: typeof scenes.people) => { scenes.people = p; },
+      where: (id: string) => scenes.where[id] ?? null,
+      placeAt: () => null,
+      gesture: (id: string, g: string) => { scenes.did.push(`${id} ${g}`); },
+      turn: none, setView: none, focus: none, setTime: none, setPaused: none, dispose: none,
       walk: async () => 'arrived',
       view: () => 'flat',
       screenPos: () => ({ x: 640, y: 300 }),
       buildingRects: () => [],
       on: (what: string, f: (h: unknown) => void) => {
         if (what === 'hit') scenes.hit = f;
+        if (what === 'rest') scenes.rest = f as typeof scenes.rest;
         return none;
       },
     };
@@ -49,7 +57,8 @@ beforeEach(async () => {
   merged.mockResolvedValue({ characters: [] });
   scenes.made = 0;
   scenes.fail = false;
-  page = await openPage(vi.stubGlobal, { track, charsListMerged: merged, getConfig: async () => ({ has_been_welcomed: true }), saveConfig: async () => {} });
+  Object.assign(scenes, { people: [], where: {}, did: [] });
+  page = await openPage(vi.stubGlobal, { track, town: undefined, charsListMerged: merged, getConfig: async () => ({ has_been_welcomed: true }), saveConfig: async () => {} });
 });
 afterEach(async () => {
   await page.unmount();
@@ -235,6 +244,82 @@ describe('the return tile and the town', () => {
     expect(tile()).toBeNull();
     await page.click(page.button('Menu'));
     expect(tile()).not.toBeNull();
+  });
+});
+
+describe('where the companions are', () => {
+  const figure = (o: object): object => ({ at: 'house2', walking: false, sit: false, follow: false, doing: null, walk: 0, icon: null, by: null, ...o });
+  /** The other side: answers a view report, takes orders, and can push. */
+  function town(first: unknown): { view: ReturnType<typeof vi.fn>; order: ReturnType<typeof vi.fn>; arrived: ReturnType<typeof vi.fn>; push(s: unknown): Promise<void>; gesture(id: string, g: string): Promise<void> } {
+    let changed: (s: unknown) => void = () => {};
+    let moved: (g: unknown) => void = () => {};
+    const api = {
+      view: vi.fn(async () => first), order: vi.fn(async () => true), arrived: vi.fn(), attend: vi.fn(),
+      onChanged: (f: typeof changed) => ((changed = f), () => {}), onGesture: (f: typeof moved) => ((moved = f), () => {}),
+    };
+    Object.assign((globalThis as unknown as { window: { sei: object } }).window.sei, { town: api });
+    return { ...api, push: (s) => page.act(() => changed(s)), gesture: (characterId, gesture) => page.act(() => moved({ characterId, gesture })) };
+  }
+  const sui = 'bbf5b66f-2f0f-4918-a953-a2cf66d5a586';
+  const withSui = [who(sui, 'Sui')];
+  const her = (): (typeof scenes.people)[number] | undefined => scenes.people.find((p) => p.id === sui);
+  const orders = (): MiniElement[] => page.find('[data-island-orders]')?.querySelectorAll('button') ?? [];
+
+  it('she stands where the town says, walks when it changes, and the end of the walk is told once', async () => {
+    const t = town({ figures: { [sui]: figure({ at: 'jetty' }) } });
+    scenes.where = { player: { place: 'yourHouse', moving: false }, [sui]: { place: 'jetty', moving: false } };
+    await open({}, withSui);
+    expect(t.view).toHaveBeenCalledWith({ seen: 'open', playerAt: 'yourHouse' });
+    expect(her()).toMatchObject({ at: 'jetty' });
+    scenes.where[sui] = { place: null, moving: true };
+    await t.push({ figures: { [sui]: figure({ at: 'bridge', walking: true, walk: 4, by: 'player' }) } });
+    expect(her()).toMatchObject({ at: 'bridge' });
+    expect(t.arrived).not.toHaveBeenCalled();
+    scenes.where[sui] = { place: 'bridge', moving: false };
+    await page.act(() => { scenes.rest(sui, 'arrived'); scenes.rest(sui, 'arrived'); });
+    expect(t.arrived.mock.calls).toEqual([[{ characterId: sui, walk: 4, outcome: 'arrived', at: 'bridge' }]]);
+  });
+  it('a panel over the town, and a town that closes, are told', async () => {
+    const t = town({ figures: {} });
+    const s = await open({}, withSui);
+    await page.act(() => s.ui.getState().navigate({ kind: 'settings' }));
+    expect(t.view.mock.calls.at(-1)).toEqual([expect.objectContaining({ seen: 'covered' })]);
+    await loseGraphics();
+    await page.act(() => s.ui.getState().navigate({ kind: 'home' }));
+    await loseGraphics();
+    expect(t.view.mock.calls.at(-1)).toEqual([{ seen: 'closed', playerAt: null }]);
+  });
+  it('a click on her offers three things to ask for, and asks without a word to the model', async () => {
+    const t = town({ figures: { [sui]: figure({}) } });
+    await open({}, withSui);
+    await page.act(() => scenes.hit({ kind: 'person', id: sui }));
+    expect(orders().map((b) => b.textContent)).toEqual(['Come with me', 'Go to', 'Stay']);
+    await page.click(orders()[0]);
+    await page.click(orders()[1]);
+    const places = page.find('[data-island-places]')!.querySelectorAll('button');
+    expect(places.map((b) => b.textContent)).toEqual(['Campfire', 'Bridge', 'Jetty', 'Big tree', 'Lookout tower', 'Guild', 'Terminal', 'Portal', 'Workshop', "Sui's house", 'Your house']);
+    await page.click(places[1]);
+    expect(page.find('[data-island-places]')).toBeNull();
+    await page.click(orders()[2]);
+    expect(t.order.mock.calls.map((c) => c[0])).toEqual([{ characterId: sui, do: 'follow' }, { characterId: sui, do: 'go', place: 'bridge' }, { characterId: sui, do: 'stay' }]);
+    await t.push({ figures: { [sui]: figure({ at: null, follow: true, walk: 2 }) } });
+    expect(her()).toMatchObject({ follows: 'player' });
+    expect(orders()[0].hasAttribute('disabled')).toBe(true);
+  });
+  it('nothing to ask for while the town is off, and in a game', async () => {
+    town(null);
+    await open({}, withSui);
+    await page.act(() => scenes.hit({ kind: 'person', id: sui }));
+    expect(page.find('[data-island-quick-chat]')).not.toBeNull();
+    expect(orders()).toEqual([]);
+    expect(her()).toMatchObject({ at: 'house1' });
+  });
+  it('a gesture shows on the figure and as a picture over it', async () => {
+    const t = town({ figures: { [sui]: figure({}) } });
+    await open({}, withSui);
+    await t.gesture(sui, 'dance');
+    expect(scenes.did).toEqual([`${sui} dance`]);
+    expect(page.find('[data-island-icon="note"]')).not.toBeNull();
   });
 });
 
