@@ -120,7 +120,8 @@
   --line2: transparent;
   --danger-line: transparent;
   --track: var(--isl-track);
-  --veil: rgba(13, 28, 74, 0.8);
+  /* Darker than a page, so that the edge of a dialog over one is seen. */
+  --veil: rgba(5, 11, 28, 0.78);
   --shadow-window: none;
   --shadow-card: none;
   --shadow-pop: none;
@@ -161,13 +162,14 @@
   display: none !important;
 }
 
-/* ── Fields: a lighter spot on the navy ── */
-:root[data-home-view='island'] :is([data-island-panel], [role='dialog']) :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']), textarea, select) {
+/* ── Fields: a lighter spot on the navy. Not in a game: its panels are drawn
+      in the game's own materials. ── */
+:root[data-home-view='island'] :is([data-island-panel], [role='dialog']) :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']), textarea, select):not([data-game-area] *, [data-room-editor] *) {
   background-color: var(--isl-lift);
   color: var(--text);
   border-radius: var(--radius);
 }
-:root[data-home-view='island'] :is([data-island-panel], [role='dialog']) select option {
+:root[data-home-view='island'] :is([data-island-panel], [role='dialog']) select:not([data-game-area] *, [data-room-editor] *) option {
   background: var(--isl-navy);
   color: #fff;
 }

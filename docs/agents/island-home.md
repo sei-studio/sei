@@ -13,6 +13,19 @@ A second home view: a small town behind the app, with every screen as a panel on
 - On an account switch `lib/scopeReset.ts` closes every panel when the island is on. Classic behaves as before.
 - The guided tours run on the classic home, because they point at its buttons.
 
+## The look of the pages
+
+The app's own pages are used as they are, in the colors of the island. There is one switch: `PanelHost` sets `data-home-view="island"` on `<html>` while the island is on screen (on `<html>`, because dialogs, menus and toasts are drawn beside the panel). Classic never has the attribute and never loads `island/look.css`. Rules for a change:
+
+- **Tokens first.** `island/look.css` gives the tokens of `styles/tokens.css` the island's values, whatever theme is set (`data-scheme` is `dark` meanwhile, `lib/theme.ts`), and restyles what all pages share: fields, tabs, switches, the focus ring. A page that uses tokens needs nothing.
+- **Then one rule in the page's own style file**, at the end, starting with `:root[data-home-view='island']`. Never change a classic rule for the island.
+- Yellow is for the one main button of a screen: `var(--main, var(--accent))` with `--main-strong` and `--main-text`. Blue (`--accent`) is icons and "chosen". Other buttons are white words without fill or line.
+- **Two text sizes.** `scripts/lib/islandType.mjs` rewrites plain `font-size` values in the CSS of an island build to `var(--isl-s, 13px)` / `var(--isl-l, 18px)`; the variables only exist under the switch, so classic computes the same as before. The same goes for wide letter spacing and capitals. A size set in a `style` prop has to be written that way by hand. `data-game-area` and `data-room-editor` keep their own sizes.
+- **One title, one way out.** The frame's bar has the name (a face and a way to the profile for a companion) and the close button. A page marks its own title, back and close with `data-frame-hides`, and puts its actions into the bar with `usePanelFrame()` (`lib/panelFrame.ts`; null in classic) and a portal.
+- After a call the app goes to `leaveCallView()` (`lib/leaveCall.ts`): where the call was started on the island, the chat in classic.
+- The game picker takes `shown: 'portal' | 'arcade' | 'all'` (`lib/games.ts`). Until `ARCADE_BUILT` is true the Portal shows every game.
+- The focus ring shows for the keyboard only (`useInputKind` in `island/keys.ts`).
+
 ## The scene
 
 - `island/sceneFactory.ts` is the one line that picks the scene; it lives in `island/scene` (`index.ts` is the whole interface). The pictures and meshes (4.4 MB) are only in builds with the flag: without it `scripts/lib/noIsland.mjs` answers the island import with nothing, and stops the build if a file of the scene got in anyway.
@@ -30,7 +43,7 @@ A second home view: a small town behind the app, with every screen as a panel on
 - A click on a building opens its place at once (`openBuilding` in `townActions.ts`); a click on the ground walks there. Nobody has to walk anywhere to use something.
 - Portal, campfire and tower ask who when there is more than one companion. Guild shows the plan the companions wrote down (`home:next-step`, the same as Home), else one sentence. Workshop and empty houses say what they are. These small boxes are in `TownBoxes.tsx`.
 - A click on a companion opens one line under them (`QuickChat.tsx`): the face (their page), the field, chat, call, play. Where to go they are told in words.
-- Something bigger can hide a building. The Menu has the guild, the workshop, screen share and new companions; the corner buttons have chat, call and play; the faces lead to each companion's page.
+- Something bigger can hide a building. The Menu has the guild, screen share and new companions (the workshop comes back to it when it does something); the corner buttons have chat, call and play; the faces lead to each companion's page.
 - `people.ts`: Sui lives in the house drawn as hers, the others move into the free ones in the order they joined. Without a free house a companion stands by the guild. Sui and Lyra have their own figures; everybody else gets a drawn one, see below.
 
 ## Figures

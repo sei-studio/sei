@@ -137,3 +137,7 @@
 :root[data-home-view='island'] .chevron {
   color: var(--accent);
 }
+/* Over other lighter spots: one step lighter than they are. */
+:root[data-home-view='island'] .list {
+  background: #2b4275;
+}

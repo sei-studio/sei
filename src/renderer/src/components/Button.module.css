@@ -178,3 +178,12 @@
 :root[data-home-view='island'] .danger:hover:not(:disabled) {
   border-color: transparent;
 }
+/* Not yet: a quiet spot, where half a yellow would be a color of its own. */
+:root[data-home-view='island'] :is(.primary, .accent):disabled {
+  background: var(--accent-soft);
+  color: var(--muted);
+  opacity: 0.8;
+}
+:root[data-home-view='island'] :is(.ghost, .quiet, .secondary, .soft):disabled {
+  opacity: 0.6;
+}

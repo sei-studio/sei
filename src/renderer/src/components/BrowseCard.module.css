@@ -147,3 +147,13 @@
     transition: none;
   }
 }
+
+/* ── On the island (island/look.css): the words stand on navy, not on the
+      picture. ── */
+:root[data-home-view='island'] .gradient {
+  height: 48%;
+  background: linear-gradient(180deg, transparent, rgba(16, 31, 69, 0.86) 45%, #101f45);
+}
+:root[data-home-view='island'] .nameRow {
+  --muted-2: var(--rail-fg);
+}

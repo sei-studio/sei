@@ -188,3 +188,12 @@
 .report:focus-visible {
   color: var(--red);
 }
+
+/* ── On the island (island/look.css) ── */
+:root[data-home-view='island'] .sampleBtn:not(.sampleBtnOn, :hover) {
+  background: none;
+  color: var(--text);
+}
+:root[data-home-view='island'] .sampleBtn:not(.sampleBtnOn) svg {
+  color: var(--accent);
+}

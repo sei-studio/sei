@@ -211,3 +211,13 @@
   width: 40%;
 }
 
+
+/* ── On the island (island/look.css): the search box is the field, not the
+      input in it. ── */
+:root[data-home-view='island'] .search {
+  background: var(--accent-soft);
+  border-radius: var(--radius);
+}
+:root[data-home-view='island'][data-home-view] .search .searchField {
+  background: none;
+}

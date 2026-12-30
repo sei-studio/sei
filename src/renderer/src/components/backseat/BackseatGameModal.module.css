@@ -446,3 +446,12 @@
     transform: none;
   }
 }
+
+/* ── On the island (island/look.css): the pill is the field, not the input
+      in it. ── */
+:root[data-home-view='island'] .pill {
+  background: var(--accent-soft);
+}
+:root[data-home-view='island'][data-home-view] .pill .pillInput {
+  background: none;
+}

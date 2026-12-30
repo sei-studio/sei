@@ -217,3 +217,10 @@
     display: none;
   }
 }
+
+/* ── On the island (island/look.css): not yet, a quiet spot. ── */
+:root[data-home-view='island'] .primary:disabled {
+  background: var(--accent-soft);
+  color: var(--muted);
+  opacity: 0.8;
+}
