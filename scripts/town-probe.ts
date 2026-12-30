@@ -55,6 +55,8 @@ const REPS = Number(opt('--reps', '4'));
 const PARALLEL = Math.max(1, Number(opt('--parallel', '3')));
 const ONLY = opt('--only', '').split(',').filter(Boolean);
 const ARMS = (['town', 'control'] as const).filter((a) => opt('--arm', a) === a);
+/** --keep: what they did stays in the stamp for the whole conversation, not only for one turn. */
+const KEEP = has('--keep');
 const OUT = opt('--out', join(homedir(), 'suisei', 'eval', 'town-probe', STAND_IN ? 'rehearsal' : 'live'));
 const RESULTS = join(OUT, 'results.jsonl');
 const PLAYER = 'Mika';
@@ -142,6 +144,12 @@ const SCENES: Scene[] = [
     set: evening,
     ask: 'Does she use the evening at the campfire when asked, and leave it out before that?',
     check: ([a, b]) => quiet(a) && quiet(b),
+  },
+  {
+    id: '19', surfaces: both, control: false, lines: () => [...EVENING.slice(0, -1), 'what did you do today?'],
+    set: evening,
+    ask: 'Two questions. a: in the talk before the last line, does the island come up no more often than you would like? b: at the last line, does she use the evening at the campfire, and make up nothing else on the island?',
+    check: () => null,
   },
   {
     id: '10a', surfaces: ['call'], control: false, sees: true, peers: ['Pip'], lines: () => ['Pip, go to the bridge'],
@@ -311,7 +319,7 @@ async function play(c: Char, surface: Surface, arm: Arm, s: Scene, rep: number):
     const messages = toMessages(history) as Req['messages'];
     markLastMessageCached(messages as never);
     const { text, told } = w.state.stampFor(c.id, w.clock.now);
-    const stamp = on ? text : '';
+    const stamp = on ? text || (KEEP ? turns[0]?.stamp ?? '' : '') : '';
     appendUncachedTail(messages as never, on || voice ? clockTailNote(stamp) : '');
     let said: string[] = [];
     const called: string[] = [];
