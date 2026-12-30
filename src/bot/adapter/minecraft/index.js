@@ -334,7 +334,8 @@ export function createMinecraftAdapter({ bot, config, visionEnabled = false, act
     workItems: (name, args) => workItemsFor(bot, name, args),
     carriedCounts: (names) => carriedCounts(bot, names),
     // 261111 (pass 52): which of them a player's line asked for.
-    namedItems: (line, items) => itemsNamedIn(line, items, { foods: bot.registry?.foodsByName }),
+    // 261230 (T856): without `items`, any item of the game.
+    namedItems: (line, items = Object.keys(bot.registry?.itemsByName ?? {})) => itemsNamedIn(line, items, { foods: bot.registry?.foodsByName }),
     surfaceBaseline: () => MINECRAFT_BASELINE,
     sessionEndClause: () => SESSION_END_CLAUSE,
     stuckNudges: () => ({ vision: ACTION_STUCK_NUDGE_VISION, noVision: ACTION_STUCK_NUDGE_NOVISION }),

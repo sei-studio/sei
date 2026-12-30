@@ -559,18 +559,25 @@ own iron pickaxe.
 only covers orders written down with setGoal. Most orders are answered with an
 action alone, and when a later line replaced that action nothing after the
 newer job named the first order ("make yourself a wooden pickaxe" -> gather ->
-"build a small wall" -> "built 6/6 dirt"). `cutOrders.js` keeps it: the line, who
-said it, the action, what had finished for it, and the line or fight that cut
-it off. `loop._order` is the order a loop's actions work for. The snapshot
-shows `NUDGES.unfinishedOrders` only on a turn of her own with nothing running
-(no player-line, hit or death turn; after a "come here" from the next loop on,
-after a "follow me" once she does something else), at most 3 orders, 5 minutes and 3 loops
-each. It ends when she takes the work up again, on a stop that starts nothing,
-on clearGoal with no written task, when a goal is set for it, and on death.
-Whether the later line was a detour, a replacement or a call-off is hers to
-judge; no code reads the words. Shared by every game; without `workItems` the
-same work means the same action with the same target. Not covered: a line that
-lands between two actions, attack and follow orders, group-call lines.
+"build a small wall" -> "built 6/6 dirt"). `cutOrder` in orchestrator.js keeps
+the last such order and `NUDGES.cutOrder` shows it once: what was said, what
+she started, what was said when she left it. The code does not know whether it
+was finished or is still wanted, so the note does not claim either and she
+decides. It is shown only on an idle turn (not on the newer job's own
+completion turn, which may be between two of its steps), with nothing running
+and `caps.pressing()` null. It is dropped by any later player line, a hit, a
+fight or flight, a death, a player task on her list, her taking the work up
+again, and after 3 minutes. A
+line answered by coming over, following, fighting, fleeing or holding still,
+or by writing or clearing a goal, records nothing. What the code reads of a line: whether it names an item
+(`caps.namedItems`, so small talk answered with a gather of her own is no
+order), whether it names what a new action brings in (she took it up), and the
+stop words behind the stay note. Not covered: later steps of an order (only
+actions started on the player's turn carry it), an order cut by a fight
+(`NUDGES.fightCutAction` covers attackEntity), an order with no item word
+answered by gathering ("build me a house" -> logs), group-call lines,
+characters whose idle turns are rare or off. In Stardew and Don't Starve small
+talk is not told apart, and a follow from before the order does not hide it.
 
 **Quiet personas and how often she talks (261123).** The persona decides how
 OFTEN a character speaks, not only how. Before this, an explicitly quiet card
