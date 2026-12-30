@@ -40,8 +40,8 @@ const people = () => page.evaluate(() => Object.fromEntries([...document.querySe
 const place = (id) => page.evaluate((who) => { const s = document.querySelector('[data-island-paused]').islandScene; return s.where(who); }, id);
 const far = async (x, y) => { const [p, q] = [await personAt(page, x), await personAt(page, y)]; return Math.hypot(p.x - q.x, p.y - q.y); };
 const rest = (id, ms = 180_000) => page.waitForFunction((who) => document.querySelector('[data-island-paused]').islandScene.where(who)?.moving === false, id, { timeout: ms, polling: 100 });
-/** The stamps in these messages: a stamp has no label, it begins a line of its own. */
-const stampsIn = (messages) => JSON.stringify(messages ?? []).match(/(?<="|\\n)(?:You (?:are|just|could)|Earlier you) [^"\\]*/g) ?? [];
+/** What the clock stamps in these messages say after the time. */
+const stampsIn = (messages) => [...JSON.stringify(messages ?? []).matchAll(/\[now: [^\]]*?\d\d:\d\d\. ([^\]]*)\]/g)].map((m) => m[1]);
 /** The last stamp a model heard. */
 const lastStamp = () => { for (const q of [...model.seen].reverse()) { const m = stampsIn(q.messages.filter((x) => x.role === 'user')); if (m.length) return m.at(-1); } return null; };
 /** What the main process believes. */
@@ -73,7 +73,7 @@ try {
   await shot('0-start');
 
   if (ONLY.includes('fire')) {
-    model.think = ({ line, last }) => (/campfire/.test(line) && last.role !== 'tool' ? { say: 'Okay, let’s sit by the fire.', call: { name: 'town', input: { do: 'go', what: 'campfire' } } } : 'It is warm here.');
+    model.think = ({ line, last }) => (/campfire/.test(line) && last.role !== 'tool' ? { say: 'Okay, let’s sit by the fire.', call: { name: 'island', input: { do: 'go', what: 'campfire' } } } : 'It is warm here.');
     const chats = model.chats;
     await quick(SUI, 'come to the campfire with me');
     check('fire: her line is there', await until(() => page.getByText('sit by the fire').count()));
@@ -92,7 +92,7 @@ try {
   }
 
   if (ONLY.includes('group')) {
-    model.think = ({ body, line, last }) => (!/bridge/.test(line) ? 'Mhm.' : last.role === 'tool' ? 'Done.' : JSON.stringify(body.messages[0]).includes('cheerful tinkerer') ? { say: 'On my way.', call: { name: 'town', input: { do: 'go', what: 'bridge' } } } : 'I stay here then.');
+    model.think = ({ body, line, last }) => (!/bridge/.test(line) ? 'Mhm.' : last.role === 'tool' ? 'Done.' : JSON.stringify(body.messages[0]).includes('cheerful tinkerer') ? { say: 'On my way.', call: { name: 'island', input: { do: 'go', what: 'bridge' } } } : 'I stay here then.');
     await page.keyboard.press('Escape');
     const before = await place(LYRA);
     await page.evaluate(async ([p, l]) => {
@@ -114,7 +114,7 @@ try {
   }
 
   if (ONLY.includes('follow')) {
-    model.think = ({ line, last }) => (/with me/.test(line) && last.role !== 'tool' ? { say: 'Sure, lead the way.', call: { name: 'town', input: { do: 'follow' } } } : 'Right behind you.');
+    model.think = ({ line, last }) => (/with me/.test(line) && last.role !== 'tool' ? { say: 'Sure, lead the way.', call: { name: 'island', input: { do: 'follow' } } } : 'Right behind you.');
     await quick(SUI, 'walk with me');
     check('follow: on the way to the player at first, at no place', await until(async () => { const f = await truth(SUI); return f?.follow && f.walking && f.at === null; }, 20_000), JSON.stringify(await truth(SUI)));
     await until(() => page.getByText('lead the way').count());
@@ -200,7 +200,7 @@ try {
     });
     server.on('error', (e) => console.log(`     server: ${e.message}`));
     try {
-      model.think = ({ line, last }) => (/jetty/.test(line) && last.role !== 'tool' ? { say: 'Going.', call: { name: 'town', input: { do: 'go', what: 'jetty' } } } : 'Mhm.');
+      model.think = ({ line, last }) => (/jetty/.test(line) && last.role !== 'tool' ? { say: 'Going.', call: { name: 'island', input: { do: 'go', what: 'jetty' } } } : 'Mhm.');
       // Out of the way: two at the portal hide each other.
       await page.evaluate(() => void document.querySelector('[data-island-paused]').islandScene.walk('player', 'yourHouse'));
       check('game: the app sees the world', await until(() => page.evaluate(() => window.__lan === 'open'), 60_000));

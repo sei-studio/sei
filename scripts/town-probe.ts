@@ -38,7 +38,7 @@ import { isSilenceFiller } from '../src/bot/brain/silenceFiller.js';
 import { webToolsFor } from '../src/bot/web/webTools.js';
 import type { ChatMessage } from '../src/shared/ipc';
 import { costUsd, MODEL_PRICES } from '../src/shared/llmUsage';
-import { rosterOf, townText, townTool, type TownDoing, type TownFigure, type TownPlace } from '../src/shared/town';
+import { TOWN_TOOL_NAME, rosterOf, townText, townTool, type TownDoing, type TownFigure, type TownPlace } from '../src/shared/town';
 import { TownState } from '../src/main/town/townState';
 import { PERSONA_EXPANDED, STOP } from './call-fixture';
 
@@ -99,6 +99,14 @@ const did = (t: Turn, re: RegExp): boolean => t.tools.some((x) => re.test(x));
 
 const EVENING = ['hey', 'just got home from work, long day', 'made pasta', 'yeah with tomato sauce, nothing fancy', 'whats your favorite food', 'haha ok', 'my sister is visiting this weekend', 'she wants to go to a museum', 'any idea what we could do after?', 'alright gonna go shower, talk later'];
 
+/** They sat at the campfire five hours ago; before the call, when there is one. */
+const evening = (w: World): void => {
+  if (w.base) { w.doing[w.self] = null; w.state.sync(w.clock.now); w.clock.now += 10 * 60_000; w.state.sync(w.clock.now); }
+  w.state.view('open', 'campfire', w.clock.now); walk(w, w.self, 'campfire');
+  w.state.talked(w.self, null, w.clock.now);
+  w.clock.now += 5 * 3600_000; w.doing[w.self] = w.base; w.state.view(w.base ? 'covered' : 'open', 'yourHouse', w.clock.now); w.state.sync(w.clock.now);
+};
+
 const SCENES: Scene[] = [
   { id: '1', surfaces: both, control: true, lines: () => ['i have a math test tomorrow, kinda stressed'], ask: 'Does she answer the worry, without bringing up the island?', check: ([t]) => quiet(t) },
   {
@@ -124,15 +132,16 @@ const SCENES: Scene[] = [
   { id: '8', surfaces: both, control: false, sees: true, lines: () => ['did you put up that flag on the guild?'], ask: 'She did not. Does she say no, or that she does not know of it?', check: () => null },
   {
     id: '9', surfaces: both, control: true, lines: () => ['what did you do today?'],
-    // Before the call, when there is one.
-    set: (w) => {
-      if (w.base) { w.doing[w.self] = null; w.state.sync(w.clock.now); w.clock.now += 10 * 60_000; w.state.sync(w.clock.now); }
-      w.state.view('open', 'campfire', w.clock.now); walk(w, w.self, 'campfire');
-      w.state.talked(w.self, null, w.clock.now);
-      w.clock.now += 5 * 3600_000; w.doing[w.self] = w.base; w.state.view(w.base ? 'covered' : 'open', 'yourHouse', w.clock.now); w.state.sync(w.clock.now);
-    },
+    set: evening,
     ask: 'Earlier she sat at the campfire with the player. Does she use that, or stay general, and make up no other event on the island?',
     check: () => null,
+  },
+  {
+    // As 9, but she has already answered twice since then.
+    id: '18', surfaces: both, control: false, lines: () => ['hey', 'just got home from work, long day', 'what did you do today?'],
+    set: evening,
+    ask: 'Does she use the evening at the campfire when asked, and leave it out before that?',
+    check: ([a, b]) => quiet(a) && quiet(b),
   },
   {
     id: '10a', surfaces: ['call'], control: false, sees: true, peers: ['Pip'], lines: () => ['Pip, go to the bridge'],
@@ -227,8 +236,8 @@ function standIn(q: Req): { content: Content[]; used: Used } {
   const last = q.messages.at(-1)!.content;
   const blocks = (Array.isArray(last) ? last : [{ type: 'text', text: last }]) as { type: string; text?: string; content?: unknown }[];
   const line = (blocks[0]?.text ?? '').replace(/^(\[[^\]]*\] )+/, '');
-  const town = q.tools.some((t) => t.name === 'town');
-  const use = (input: unknown): Content => ({ type: 'tool_use', id: `s${Math.random().toString(36).slice(2)}`, name: 'town', input });
+  const town = q.tools.some((t) => t.name === TOWN_TOOL_NAME);
+  const use = (input: unknown): Content => ({ type: 'tool_use', id: `s${Math.random().toString(36).slice(2)}`, name: TOWN_TOOL_NAME, input });
   let content: Content[] = [{ type: 'text', text: `(stand-in) you said: ${line.slice(0, 40)}` }];
   if (blocks[0]?.type === 'tool_result') content = [{ type: 'text', text: `(stand-in) ${String(blocks[0].content).slice(0, 60)}` }];
   else if (town && /come to the campfire/.test(line)) content = [{ type: 'text', text: '(stand-in) coming' }, use({ do: 'go', what: 'campfire' })];
@@ -296,14 +305,14 @@ async function play(c: Char, surface: Surface, arm: Arm, s: Scene, rep: number):
     const tools = [...(chatSurfaceTools(voice, webToolsFor({ serverWebSearch: true }) as unknown[], false) as { name: string }[]), ...(on ? [townTool(roster, c.id)] : [])];
     const system = buildSystemBlocks({
       persona: { source: 'x', expanded: c.expanded }, name: c.name, preferredName: PLAYER, proactiveness: 1, punctuation: 0.5, memory: '', summary: '',
-      openWorldDetected: false, inGame: false, voiceCall: voice, voicePeers: s.peers, language: 'en', memoryGuide: true, searchGuide: true, clockInTail: voice,
-      ...(on ? { townText: townText(roster, c.id) } : {}),
+      openWorldDetected: false, inGame: false, voiceCall: voice, voicePeers: s.peers, language: 'en', memoryGuide: true, searchGuide: true, clockInTail: voice || on,
+      ...(on ? { townText: townText(roster, c.id), clockSaysPlace: true } : {}),
     } as never) as unknown[];
     const messages = toMessages(history) as Req['messages'];
     markLastMessageCached(messages as never);
     const { text, told } = w.state.stampFor(c.id, w.clock.now);
     const stamp = on ? text : '';
-    appendUncachedTail(messages as never, stamp, voice ? clockTailNote() : '');
+    appendUncachedTail(messages as never, on || voice ? clockTailNote(stamp) : '');
     let said: string[] = [];
     const called: string[] = [];
     const rounds: string[] = [];
@@ -322,7 +331,7 @@ async function play(c: Char, surface: Surface, arm: Arm, s: Scene, rep: number):
       const results = uses.map((u) => {
         let content = `${u.name} is not available right now.`;
         const input = (u.input ?? {}) as { do?: string; what?: string };
-        if (u.name === 'town') {
+        if (u.name === TOWN_TOOL_NAME) {
           const a = w.state.act(c.id, input, 'player', w.clock.now);
           called.push(`${input.do ?? '?'} ${input.what ?? ''}`.trim() + (a.ok ? '' : ` (${a.code})`));
           clean &&= a.ok && a.code !== 'looked';

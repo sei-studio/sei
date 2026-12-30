@@ -126,7 +126,9 @@ describe('the fixed text', () => {
 
 describe('the stamp', () => {
   const stamp = (me: TownStand, o: Partial<StampInput> = {}): string =>
-    townStamp({ self: SUI, roster, stands: new Map([[SUI, me], ['pip', stand('campfire')], ['lyra', stand(null, { walking: true, to: SUI })]]), playerAt: null, ordered: false, withPlayer: false, known: false, news: null, ...o });
+    townStamp({ self: SUI, roster, stands: new Map([[SUI, me], ['pip', stand('campfire')], ['lyra', stand(null, { walking: true, to: SUI })]]), playerAt: null, ordered: false, withPlayer: false, known: false, news: null, now: new Date(2026, 5, 10, 20, 0).getTime(), ...o });
+  const today = new Date(2026, 5, 10, 15, 0).getTime();
+  const yesterday = new Date(2026, 5, 9, 23, 0).getTime();
   it('is empty on her own day: no place of hers, the others or the player', () => {
     expect(stamp(stand('house1'), { playerAt: 'yourHouse' })).toBe('');
     expect(stamp(stand('bridge', { walking: true }), { playerAt: 'yourHouse' })).toBe('');
@@ -147,8 +149,9 @@ describe('the stamp', () => {
   });
   it('carries one piece of news, without her place', () => {
     expect(stamp(stand('portal'), { news: { kind: 'back', game: 'Minecraft', at: 1 } })).toBe('You just came back from Minecraft with the player.');
-    expect(stamp(stand('house1'), { news: { kind: 'together', place: 'campfire', sat: true, at: 1 } })).toBe('Earlier you sat at the campfire with the player.');
-    expect(stamp(stand('house1'), { news: { kind: 'visit', who: 'pip', at: 1 } })).toBe('Earlier you visited Pip.');
+    expect(stamp(stand('house1'), { news: { kind: 'together', place: 'campfire', sat: true, at: today } })).toBe('Earlier today you sat at the campfire with the player.');
+    expect(stamp(stand('house1'), { news: { kind: 'together', place: 'bridge', sat: false, at: yesterday } })).toBe('Yesterday you were on the bridge with the player.');
+    expect(stamp(stand('house1'), { news: { kind: 'visit', who: 'pip', at: today } })).toBe('Earlier today you visited Pip.');
     expect(stamp(stand(null), { news: { kind: 'no_way', place: 'bridge', at: 1 } })).toBe('You could not get to the bridge.');
   });
 });

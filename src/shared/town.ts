@@ -353,6 +353,7 @@ export interface StampInput extends TownView {
   /** Her last turn said so already. */
   known: boolean;
   news: TownNews | null;
+  now: number;
 }
 
 const MAX_OTHERS = 4;
@@ -367,12 +368,15 @@ function busyLine(name: string, d: TownDoing | null, r: Roster): string | null {
   return d.waiting ? `${name} is waiting at the portal.` : `${name} is away playing ${d.game}.`;
 }
 
-function newsLine(n: TownNews, r: Roster, self: string): string {
+/** News is told for a day at most, so it was today or yesterday. */
+const whenWas = (at: number, now: number): string => (new Date(at).toDateString() === new Date(now).toDateString() ? 'Earlier today' : 'Yesterday');
+
+function newsLine(n: TownNews, r: Roster, self: string, now: number): string {
   const p = PLAYER;
   if (n.kind === 'back') return `You just came back from ${n.game} with ${p}.`;
-  if (n.kind === 'visit') return `Earlier you visited ${nameOf(r, n.who)}.`;
+  if (n.kind === 'visit') return `${whenWas(n.at, now)} you visited ${nameOf(r, n.who)}.`;
   if (n.kind === 'no_way') return `You could not get ${toPlace(n.place, r, self)}.`;
-  return `Earlier you ${n.sat ? 'sat' : 'were'} ${atPlace(n.place, r, self)} with ${p}.`;
+  return `${whenWas(n.at, now)} you ${n.sat ? 'sat' : 'were'} ${atPlace(n.place, r, self)} with ${p}.`;
 }
 
 const meOf = (v: TownView): TownStand => v.stands.get(v.self) ?? { at: homeOf(v.roster, v.self), walking: false, sit: false, follow: false, doing: null };
@@ -411,8 +415,7 @@ export function townStamp(i: StampInput): string {
   if (me.walking) {
     if (i.ordered) lines.push(`${placeLine(i, me)} and not there yet.`);
   } else if (!i.known && (i.ordered || i.withPlayer)) lines.push(`${placeLine(i, me)}${withWhom(i.withPlayer, besideOf(i, me))}.`);
-  if (i.news) lines.push(newsLine(i.news, i.roster, i.self));
-  // No brackets and no label: with them she cited "the island note" to the player.
+  if (i.news) lines.push(newsLine(i.news, i.roster, i.self, i.now));
   return lines.join(' ');
 }
 
@@ -449,7 +452,8 @@ const residentAt = (r: Roster, p: TownPlace): string | null => (isHouse(p) ? res
 
 // ── the tool ────────────────────────────────────────────────────────────
 
-export const TOWN_TOOL_NAME = 'town';
+/** Said aloud now and then on a call, so it is the word she knows the place by. */
+export const TOWN_TOOL_NAME = 'island';
 export const TOWN_DOES = ['go', 'follow', 'stay', 'sit', 'gesture', 'look'] as const;
 export type TownDo = (typeof TOWN_DOES)[number];
 export const TOWN_GESTURES = ['wave', 'dance', 'laugh', 'hug'] as const;
@@ -467,7 +471,7 @@ export function townTool(r: Roster, self: string): {
       `Move around the island. Use it when ${p} asks you to go or come somewhere and you want to, and say your line in the same turn. ` +
       `go and sit take a place or a name in what. follow walks along with ${p} until you do something else. stay stops where you are. ` +
       `gesture takes ${TOWN_GESTURES.slice(0, -1).join(', ')} or ${TOWN_GESTURES[TOWN_GESTURES.length - 1]} in what. ` +
-      `When ${p} asks where you are or who is there, look first, then tell them. ` +
+      `Only look tells you who else is around, so when ${p} asks where you are or who is there, look first, then tell them. ` +
       `Houses: ${houseList(r, self)}.`,
     input_schema: {
       type: 'object',

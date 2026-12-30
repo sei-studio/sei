@@ -189,7 +189,7 @@ export class TownState {
     const place = !walking && (withPlayer || ordered) ? `${at ?? 'path'}${withPlayer ? ' together' : ''}` : null;
     const known = place === b.told && now - b.lastTalk < TOGETHER_GAP_MS;
     return {
-      text: townStamp({ self: id, roster: this.roster, stands: this.stands(), playerAt: this.playerAt, ordered, withPlayer, known, news }),
+      text: townStamp({ self: id, roster: this.roster, stands: this.stands(), playerAt: this.playerAt, ordered, withPlayer, known, news, now }),
       told: { news, place },
     };
   }

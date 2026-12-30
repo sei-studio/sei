@@ -220,6 +220,13 @@ export interface BuildSystemArgs {
    */
   clockInTail?: boolean;
   /**
+   * T845: the island home is on, so the clock stamp may also carry facts of it
+   * (clockTailNote). Only with clockInTail. Set by whether there is an
+   * island, not by whether this turn's stamp has something to say: the status
+   * block is above the transcript, and a change in it writes all of that again.
+   */
+  clockSaysPlace?: boolean;
+  /**
    * 261008: the chat surface offers CHAT_REMEMBER_TOOL, so the status block
    * ends with CHAT_MEMORY_CHECK. Set by chatService only: backseat,
    * chess and Draw! offer the plain REMEMBER_TOOL under their own contracts.
@@ -519,7 +526,9 @@ export function buildSystemBlocks(args: BuildSystemArgs): SystemBlock[] {
         // surface's whole cached tool thread on every minute rollover.
         `The current date and time is ${args.pinnedClock ?? formatNow()}.`
       : (args.clockInTail
-          ? 'The current date and time is the "now" stamp at the end of the latest message.\n'
+          ? 'The current date and time is the "now" stamp at the end of the latest message.' +
+            (args.clockSaysPlace ? ' It can also say what you did on the island.' : '') +
+            '\n'
           : `The current date and time is ${formatNow()}.\n`) +
         (args.roomLine ? `${args.roomLine}\n` : '') +
         `${connLine}\n` +
@@ -589,9 +598,11 @@ export function markLastMessageCached(
  * 261024: the per-turn clock for a voice call, as the stamp appendUncachedTail
  * adds after the last breakpoint (see BuildSystemArgs.clockInTail). No
  * "System note" wording: that read as text the player typed.
+ * `facts`: whole sentences about the island (T845). They ride in here because
+ * on their own at the end of the message she took them for the player's words.
  */
-export function clockTailNote(): string {
-  return `[now: ${formatNow()}]`;
+export function clockTailNote(facts = ''): string {
+  return `[now: ${formatNow()}${facts ? `. ${facts}` : ''}]`;
 }
 
 /**
