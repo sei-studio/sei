@@ -4,7 +4,7 @@
 .scrim {
   position: fixed;
   inset: 0;
-  background: rgba(4, 7, 15, 0.72);
+  background: var(--veil, rgba(4, 7, 15, 0.72));
   display: flex;
   align-items: center;
   justify-content: center;

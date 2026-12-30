@@ -30,6 +30,30 @@ export function useFocusReturn(closed: boolean): void {
   }, [closed]);
 }
 
+/**
+ * Marks <html> while the mouse is what the player uses. Escape closes things
+ * for mouse users too, and the browser would then draw a focus ring on the
+ * button they had clicked; look.css leaves it out until a key moves something.
+ */
+export function useInputKind(): void {
+  useEffect(() => {
+    const root = document.documentElement;
+    const onPointer = (): void => {
+      root.dataset.byPointer = 'true';
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      if (!['Escape', 'Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) delete root.dataset.byPointer;
+    };
+    window.addEventListener('pointerdown', onPointer, true);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('pointerdown', onPointer, true);
+      window.removeEventListener('keydown', onKey, true);
+      delete root.dataset.byPointer;
+    };
+  }, []);
+}
+
 export function focusLost(): boolean {
   return document.activeElement === null || document.activeElement === document.body;
 }

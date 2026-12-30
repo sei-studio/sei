@@ -95,7 +95,7 @@ export function BackgroundImagePicker({
         <span
           style={{
             fontFamily: 'var(--mono)',
-            fontSize: 10.5,
+            fontSize: 'var(--isl-s, 10.5px)',
             letterSpacing: '0.04em',
             color: 'var(--muted)',
           }}
@@ -119,7 +119,7 @@ export function BackgroundImagePicker({
         </Button>
       ) : null}
       {error ? (
-        <span style={{ color: 'var(--red)', fontSize: 12, fontFamily: 'var(--mono)' }}>{error}</span>
+        <span style={{ color: 'var(--red)', fontSize: 'var(--isl-s, 12px)', fontFamily: 'var(--mono)' }}>{error}</span>
       ) : null}
     </div>
   );

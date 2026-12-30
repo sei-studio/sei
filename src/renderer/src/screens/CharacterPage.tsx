@@ -39,7 +39,9 @@
  */
 
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { sei } from '../lib/ipcClient';
+import { usePanelFrame } from '../lib/panelFrame';
 import { useT, t as tGlobal } from '../lib/i18n';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { resolvedScheme } from '../lib/theme';
@@ -145,7 +147,7 @@ function CharacterPageSkeleton({ onBack }: { onBack: () => void }): React.ReactE
   return (
     <div className={styles.root} aria-busy="true" aria-label={t('Loading companion')}>
       <main className={styles.content}>
-        <div className={styles.crumb}>
+        <div className={styles.crumb} data-frame-hides>
           <Button kind="quiet" size="sm" icon={<BackIcon size={13} />} onClick={onBack}>
             {t('Back')}
           </Button>
@@ -178,6 +180,7 @@ function CharacterPageSkeleton({ onBack }: { onBack: () => void }): React.ReactE
 
 export function CharacterPage({ id }: CharacterPageProps): React.ReactElement {
   const t = useT();
+  const frame = usePanelFrame();
   const navigate = useUiStore((s) => s.navigate);
   // 261110: opened from the World tab (Back returns to World, not a chat) =
   // show the World card's library add count beside the name. The number is
@@ -790,7 +793,7 @@ export function CharacterPage({ id }: CharacterPageProps): React.ReactElement {
         </Button>
       ) : (
         <>
-          <Button kind="primary" size="lg" className={styles.deployBig} onClick={handleChatClick} data-tutorial="chat-cta">
+          <Button kind={frame ? 'ghost' : 'primary'} size="lg" className={styles.deployBig} onClick={handleChatClick} data-tutorial="chat-cta">
             {t('Chat')}
           </Button>
           <Button kind="accent" size="lg" className={styles.deployBig} onClick={handlePlayClick}>
@@ -815,7 +818,7 @@ export function CharacterPage({ id }: CharacterPageProps): React.ReactElement {
   return (
     <div className={styles.root}>
       <main className={`${styles.content} ${leaving ? styles.contentLeaving : ''}`}>
-        <div className={styles.crumb}>
+        <div className={styles.crumb} data-frame-hides>
           <Button kind="quiet" size="sm" icon={<BackIcon size={13} />} onClick={closePage}>
             {t('Back')}
           </Button>
@@ -824,7 +827,7 @@ export function CharacterPage({ id }: CharacterPageProps): React.ReactElement {
         <header className={styles.head}>
           <div className={styles.headMain}>
             <div className={styles.titleRow}>
-              <h1 className={styles.title}>{character.name}</h1>
+              <h1 className={styles.title} data-frame-hides>{character.name}</h1>
               {/* 261207: the persona's NSFW label (every viewer; owners can appeal). */}
               <NsfwLabel
                 characterId={character.id}
@@ -862,7 +865,8 @@ export function CharacterPage({ id }: CharacterPageProps): React.ReactElement {
               )}
             </dl>
           </div>
-          {actions}
+          {frame ? null : actions}
+          {frame?.actions ? createPortal(actions, frame.actions) : null}
         </header>
 
         {addError ? (

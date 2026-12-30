@@ -117,7 +117,7 @@ export function AwakenScreen(): React.ReactElement {
 
   return (
     <div className={styles.root}>
-      <div className={styles.head}>
+      <div className={styles.head} data-frame-hides>
         <Button kind="quiet" size="sm" onClick={() => navigate({ kind: 'home' })}>
           {t('← Back')}
         </Button>

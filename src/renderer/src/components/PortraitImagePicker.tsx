@@ -218,7 +218,7 @@ export function PortraitImagePicker({
             </Button>
           ) : null}
           {error ? (
-            <span style={{ color: 'var(--red)', fontSize: 12, fontFamily: 'var(--mono)' }}>{error}</span>
+            <span style={{ color: 'var(--red)', fontSize: 'var(--isl-s, 12px)', fontFamily: 'var(--mono)' }}>{error}</span>
           ) : null}
         </div>
         {cropImg ? (
@@ -259,7 +259,7 @@ export function PortraitImagePicker({
             border: '1px dashed var(--border)',
             borderRadius: 'var(--radius)',
             color: 'var(--muted)',
-            fontSize: 11,
+            fontSize: 'var(--isl-s, 11px)',
             fontFamily: 'var(--mono)',
           }}
         >
@@ -284,7 +284,7 @@ export function PortraitImagePicker({
         </Button>
       ) : null}
       {error ? (
-        <span style={{ color: 'var(--red)', fontSize: 12, fontFamily: 'var(--mono)' }}>
+        <span style={{ color: 'var(--red)', fontSize: 'var(--isl-s, 12px)', fontFamily: 'var(--mono)' }}>
           {error}
         </span>
       ) : null}

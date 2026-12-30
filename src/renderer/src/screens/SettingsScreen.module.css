@@ -253,7 +253,7 @@
   appearance: none;
   width: 180px;
   height: 2px;
-  background: var(--border-strong);
+  background: var(--track, var(--border-strong));
   outline: none;
 }
 
@@ -455,4 +455,16 @@
     height: auto;
     margin: var(--space-xs) var(--space-xs);
   }
+}
+
+/* The first color of the first theme is as dark as the island's page (T845). */
+:root[data-home-view='island'] .swatch {
+  box-shadow: inset 0 0 0 1px var(--track);
+}
+
+/* ... and what is chosen is a blue tab. */
+:root[data-home-view='island'] .gamesNavItemOn {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-radius: var(--radius);
 }

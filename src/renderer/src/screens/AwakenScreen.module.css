@@ -112,16 +112,16 @@
   font-family: var(--sans);
   font-size: 14px;
   font-weight: 600;
-  background: var(--accent);
-  color: var(--accent-text);
-  border: 1px solid var(--accent);
+  background: var(--main, var(--accent));
+  color: var(--main-text, var(--accent-text));
+  border: 1px solid var(--main, var(--accent));
   transition: background 0.15s var(--ease);
 }
 
 .matched:hover .go,
 .matched:focus-visible .go {
-  background: var(--accent-strong);
-  border-color: var(--accent-strong);
+  background: var(--main-strong, var(--accent-strong));
+  border-color: var(--main-strong, var(--accent-strong));
 }
 
 /* ── Right column: secondary origins ─────────────────────────────────── */

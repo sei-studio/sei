@@ -45,3 +45,9 @@
   outline: 1.5px solid var(--accent);
   outline-offset: -2px;
 }
+
+/* On the island (T845) the chosen one is a blue tab. */
+:root[data-home-view='island'] .opt.on {
+  background: var(--accent);
+  color: var(--accent-text);
+}

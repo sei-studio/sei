@@ -327,7 +327,7 @@ export function PlaytimeScreen(): React.ReactElement {
     <div className={styles.root}>
       <div className={styles.col}>
         <header className={styles.header}>
-          <h1 className={styles.title}>{t('Playtime')}</h1>
+          <h1 className={styles.title} data-frame-hides>{t('Playtime')}</h1>
           <div className={styles.tabs} role="tablist" aria-label={t('Playtime')}>
             {PLAYTIME_TABS.map((id) => (
               <button

@@ -644,3 +644,10 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* On the island (T845) the chosen one is a blue tab. */
+:root[data-home-view='island'] .choiceOptOn {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-radius: var(--radius);
+}

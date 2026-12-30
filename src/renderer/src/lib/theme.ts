@@ -51,7 +51,9 @@ function resolveMode(mode: ThemeMode): ThemeName {
 export function applyTheme(mode: ThemeMode): void {
   const resolved = resolveMode(mode);
   document.documentElement.setAttribute('data-theme', resolved);
-  document.documentElement.setAttribute('data-scheme', themeScheme(resolved));
+  // The island home (T845) is navy whatever the theme is (island/look.css).
+  const island = document.documentElement.hasAttribute('data-home-view');
+  document.documentElement.setAttribute('data-scheme', island ? 'dark' : themeScheme(resolved));
 }
 
 /**

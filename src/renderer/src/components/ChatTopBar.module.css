@@ -251,3 +251,34 @@
 .tipBtn:hover {
   background: var(--accent-strong);
 }
+
+/* In the bar of the island's frame (T845): the bar's own button size and blue. */
+:root[data-home-view='island'] .headerActions {
+  gap: 0;
+  top: 0;
+}
+
+:root[data-home-view='island'] .iconBtn {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius);
+  color: var(--accent);
+}
+
+:root[data-home-view='island'] .iconBtn svg {
+  width: 26px;
+  height: 26px;
+}
+
+:root[data-home-view='island'] .iconBtn:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+:root[data-home-view='island'] .iconBtnActive {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+:root[data-home-view='island'] .iconBtnActive:hover:not(:disabled) {
+  background: var(--accent-strong);
+}

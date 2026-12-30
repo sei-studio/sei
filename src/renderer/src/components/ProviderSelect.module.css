@@ -128,3 +128,12 @@
 .check {
   color: var(--accent);
 }
+
+/* On the island (T845) it is a field like the others. */
+:root[data-home-view='island'] .trigger {
+  background: var(--accent-soft);
+  border-color: transparent;
+}
+:root[data-home-view='island'] .chevron {
+  color: var(--accent);
+}

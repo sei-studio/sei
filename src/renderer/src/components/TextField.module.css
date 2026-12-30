@@ -46,3 +46,8 @@
 .field::placeholder {
   color: var(--muted);
 }
+
+/* On the island (T845) a field is a filled box, so its text needs room. */
+:root[data-home-view='island'] .field {
+  padding-inline: 12px;
+}

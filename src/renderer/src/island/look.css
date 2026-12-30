@@ -1,0 +1,204 @@
+/* look.css (T845): the app's own pages and dialogs in the look of the island.
+ *
+ * Everything here hangs on one switch, `data-home-view="island"` on <html>,
+ * which PanelHost sets while the island is on screen. It is on <html> and not
+ * on the panel because the app's dialogs, menus and toasts are drawn beside
+ * the panel, not in it. Classic never has the attribute, and never loads this
+ * file.
+ *
+ * Pages are not restyled one by one. This gives the design tokens
+ * (styles/tokens.css) the island's values and restyles what every page shares
+ * (fields, tabs, switches). What tokens cannot reach is a rule with the same
+ * switch in the page's own style file. Colors: the island kit. */
+
+@font-face {
+  font-family: 'Sei Island';
+  src: url('/fonts/rajdhani-600.woff2') format('woff2');
+  font-weight: 100 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Sei Island';
+  src: url('/fonts/rajdhani-700.woff2') format('woff2');
+  font-weight: 700 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Sei Island';
+  src: url('/fonts/roboto-condensed-cyrillic.woff2') format('woff2');
+  font-weight: 100 600;
+  font-display: swap;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: 'Sei Island';
+  src: url('/fonts/roboto-condensed-cyrillic.woff2') format('woff2');
+  font-weight: 700 900;
+  font-display: swap;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+
+:root[data-home-view='island'][data-home-view] {
+  color-scheme: dark;
+
+  /* ── The kit ── */
+  --isl-navy: #101f45;
+  --isl-lift: rgba(134, 190, 255, 0.16);
+  --isl-track: rgba(179, 195, 220, 0.35);
+  --isl-blue: #86beff;
+  --isl-dim: #b3c3dc;
+  --isl-yellow: #f5cf2e;
+  --isl-ink: #101a2e;
+
+  /* Two text sizes (scripts/lib/islandType.mjs). */
+  --isl-s: 19px;
+  --isl-l: 28px;
+  --isl-spacing: normal;
+  --isl-case: none;
+
+  /* ── Type: one family, in its two heavy weights ── */
+  --isl-font: 'Sei Island', 'Noto Sans', system-ui, sans-serif;
+  --sans: var(--isl-font);
+  --display: var(--isl-font);
+  --mono: var(--isl-font);
+
+  /* ── Surfaces: navy, and navy with a little light on it. Solid, because
+        menus and sticky rows lie over other things. ── */
+  --bg: var(--isl-navy);
+  --bg2: var(--isl-navy);
+  --bg3: #1a2d58;
+  --bg4: #233863;
+  --window: var(--isl-navy);
+  --desktop: var(--isl-navy);
+  --surface: #1a2d58;
+  --surface-2: #1f335f;
+  --rail: var(--isl-navy);
+  --rail-active: var(--isl-lift);
+  --rail-hover: var(--isl-lift);
+  --rail-fg: var(--isl-dim);
+  --rail-fg-strong: #fff;
+  --rail-accent: var(--isl-blue);
+  --rail-border: transparent;
+  --elbow: var(--isl-navy);
+  --card-top: #1f335f;
+  --card-bottom: #1a2d58;
+  --art-fg: #fff;
+  --art-ink: var(--isl-navy);
+
+  /* ── Text ── */
+  --heading: #fff;
+  --text: #fff;
+  --text-2: var(--isl-dim);
+  --muted: var(--isl-dim);
+  --muted-2: var(--isl-dim);
+
+  /* ── The one blue, and yellow for the main button ── */
+  --accent: var(--isl-blue);
+  --accent-strong: #a6cfff;
+  --accent-soft: var(--isl-lift);
+  --accent-text: var(--isl-ink);
+  --acc: 134 190 255;
+  --acc-c: var(--isl-blue);
+  --main: var(--isl-yellow);
+  --main-strong: #ffdf55;
+  --main-text: var(--isl-ink);
+  --plan-cta: var(--main);
+  --plan-cta-strong: var(--main-strong);
+  --plan-cta-text: var(--main-text);
+
+  /* ── Meaning ── */
+  --green: #7fe0a3;
+  --ok: 127 224 163;
+  --red: #ff7d7d;
+  --red-strong: #ff9b9b;
+  --warn: var(--isl-dim);
+
+  /* ── No lines, no shadows ── */
+  --border: transparent;
+  --border-strong: transparent;
+  --line: transparent;
+  --line2: transparent;
+  --danger-line: transparent;
+  --track: var(--isl-track);
+  --veil: rgba(13, 28, 74, 0.8);
+  --shadow-window: none;
+  --shadow-card: none;
+  --shadow-pop: none;
+}
+
+/* A page is laid out for the smallest window too, so the text steps down with it. */
+@media (max-width: 1240px), (max-height: 740px) {
+  :root[data-home-view='island'][data-home-view] {
+    --isl-s: 17px;
+    --isl-l: 24px;
+  }
+}
+@media (max-width: 1040px), (max-height: 660px) {
+  :root[data-home-view='island'][data-home-view] {
+    --isl-s: 16px;
+    --isl-l: 21px;
+  }
+}
+
+:root[data-home-view='island']:lang(ja) {
+  --isl-font: var(--sans-ja), 'Sei Island', 'Noto Sans', system-ui, sans-serif;
+}
+:root[data-home-view='island']:lang(zh) {
+  --isl-font: var(--sans-zh), 'Sei Island', 'Noto Sans', system-ui, sans-serif;
+}
+
+/* ── A game and the room editor have a type of their own, laid out for it. ── */
+:root[data-home-view='island'] :is([data-game-area], [data-room-editor]) {
+  --isl-s: initial;
+  --isl-l: initial;
+  --isl-spacing: initial;
+  --isl-case: initial;
+}
+
+/* ── The frame's bar has the name and the way out: a page's own title, back
+      and close are marked with this. ── */
+:root[data-home-view='island'] [data-frame-hides] {
+  display: none !important;
+}
+
+/* ── Fields: a lighter spot on the navy ── */
+:root[data-home-view='island'] :is([data-island-panel], [role='dialog']) :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']), textarea, select) {
+  background-color: var(--isl-lift);
+  color: var(--text);
+  border-radius: var(--radius);
+}
+:root[data-home-view='island'] :is([data-island-panel], [role='dialog']) select option {
+  background: var(--isl-navy);
+  color: #fff;
+}
+
+/* ── Chosen: a blue tab ── */
+:root[data-home-view='island'] [role='tablist'] {
+  column-gap: 4px;
+}
+:root[data-home-view='island'] [role='tablist'] > [role='tab'] {
+  padding-inline: 16px;
+  border-bottom: 0;
+}
+:root[data-home-view='island'] [role='tablist'] > [role='tab'][aria-selected='true'] {
+  background: var(--isl-blue);
+  color: var(--isl-ink);
+  border-radius: var(--radius);
+}
+
+/* ── Switch ── */
+:root[data-home-view='island'] [role='switch']:not([aria-checked='true']) {
+  background: var(--isl-track);
+}
+:root[data-home-view='island'] [role='switch']:not([aria-checked='true'])::after {
+  background: #fff;
+}
+
+/* ── The ring is for the keyboard (keys.ts useInputKind) ── */
+:root[data-home-view='island'] :is(button, [role='button'], a):focus-visible {
+  outline: 3px solid var(--isl-blue);
+  outline-offset: 2px;
+}
+:root[data-home-view='island'][data-by-pointer] :is(button, [role='button'], a):focus-visible {
+  outline: none;
+}

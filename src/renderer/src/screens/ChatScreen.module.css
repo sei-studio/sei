@@ -79,7 +79,7 @@
 }
 
 .list[data-scrolling]::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
+  background: var(--track, var(--border-strong));
 }
 
 .list[data-scrolling]::-webkit-scrollbar-thumb:hover {
@@ -1047,3 +1047,15 @@
 
 /* (260722) The docked call section between game and chat is gone: the in-game
  * call UI lives inside GameSurface's bottom chrome row now. */
+
+/* On the island (T845) her side panel is the frame's navy, whatever her colors are. */
+:root[data-home-view='island'] .presPanel {
+  background: var(--bg3);
+}
+:root[data-home-view='island'] .presFade {
+  background: linear-gradient(180deg, transparent 62%, var(--bg3) 100%);
+}
+:root[data-home-view='island'] .presClose {
+  background: var(--window);
+  color: var(--accent);
+}

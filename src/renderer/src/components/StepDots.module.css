@@ -26,5 +26,5 @@
 
 .future {
   width: 6px;
-  background: var(--border-strong);
+  background: var(--track, var(--border-strong));
 }

@@ -13,24 +13,39 @@
  * When the town cannot go on (no graphics, a crash), an open panel stays as it
  * is, with what was typed in it. Classic takes over when it closes.
  */
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { Character } from '@shared/characterSchema';
 import { useT } from '../lib/i18n';
+import { PanelFrameContext } from '../lib/panelFrame';
 import { sei } from '../lib/ipcClient';
 import { useDataStore } from '../lib/stores/useDataStore';
 import { useIslandStore, type FallbackReason } from '../lib/stores/useIslandStore';
 import { useUiStore, type View } from '../lib/stores/useUiStore';
+import { useVoiceStore } from '../lib/stores/useVoiceStore';
+import { applyTheme } from '../lib/theme';
 import { useEscape } from './escape';
+import { Face } from './Face';
 import { IslandIcon } from './IslandIcon';
+import { useInputKind } from './keys';
 import { YourLook } from './look/YourLook';
 import { Town } from './Town';
 import { closePanel, goBack, trackBack } from './panelNav';
 import { isPanel, panelLayout, placeOf, SIDE_PANEL_MIN_W } from './panelRules';
 import styles from './Island.module.css';
+import './look.css';
 
-function usePanelTitle(view: View): string {
+/** The bar names the screen, or the companion it is about, with her face. */
+function usePanelTitle(view: View): { title: string; who: Character | undefined } {
   const t = useT();
   const id = 'characterId' in view ? view.characterId : view.kind === 'character' ? view.id : null;
-  const name = useDataStore((s) => (id ? s.characters.find((c) => c.id === id)?.name : undefined));
+  const found = useDataStore((s) => (id ? s.characters.find((c) => c.id === id) : undefined));
+  const group = useVoiceStore((s) => s.participants.length > 1) && view.kind === 'voice-call';
+  const who = group || view.kind === 'draw' ? undefined : found;
+  const title = group ? t('Group call') : screenTitle(t, view, who?.name);
+  return { title, who };
+}
+
+function screenTitle(t: ReturnType<typeof useT>, view: View, name: string | undefined): string {
   switch (view.kind) {
     case 'home':
       return t('World');
@@ -49,6 +64,13 @@ function usePanelTitle(view: View): string {
     default:
       return name ?? '';
   }
+}
+
+/** The name leads to her page, as in the classic header. Her page's own way back is the bar's Back. */
+function openPageFrom(view: View, id: string): void {
+  const ui = useUiStore.getState();
+  ui.setChatReturnId(view.kind === 'chat' ? id : null);
+  ui.navigate({ kind: 'character', id });
 }
 
 /** A crash while drawing the town ends the town, not the screen over it. */
@@ -80,15 +102,20 @@ export function PanelHost({ children }: PanelHostProps): React.ReactElement {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
   const [width, setWidth] = useState(() => window.innerWidth);
-  const title = usePanelTitle(view);
+  const { title, who } = usePanelTitle(view);
+  const [actions, setActions] = useState<HTMLElement | null>(null);
+  const frame = useMemo(() => ({ actions }), [actions]);
   useEscape();
+  useInputKind();
   useEffect(() => trackBack(), []);
 
-  // The grain and vignette over the window belong to the classic look.
-  useEffect(() => {
+  // The switch look.css hangs on. The scheme goes with it, whatever the theme is.
+  useLayoutEffect(() => {
     document.documentElement.dataset.homeView = 'island';
+    applyTheme(useUiStore.getState().themeMode);
     return () => {
       delete document.documentElement.dataset.homeView;
+      applyTheme(useUiStore.getState().themeMode);
     };
   }, []);
 
@@ -165,12 +192,28 @@ export function PanelHost({ children }: PanelHostProps): React.ReactElement {
                     <IslandIcon name="back" />
                   </button>
                 ) : null}
-                <h1 className={styles.title}>{title}</h1>
+                {who ? (
+                  <i className={styles.headFace}>
+                    <Face who={who} />
+                  </i>
+                ) : null}
+                <h1 className={styles.title}>
+                  {who && view.kind !== 'character' ? (
+                    <button type="button" onClick={() => openPageFrom(view, who.id)} aria-label={t("Open {name}'s profile", { name: who.name })}>
+                      {title}
+                    </button>
+                  ) : (
+                    title
+                  )}
+                </h1>
+                <div ref={setActions} className={styles.headActions} />
                 <button type="button" className={styles.btn} onClick={closePanel} aria-label={t('Close')} data-island-close>
                   <IslandIcon name="close" />
                 </button>
               </header>
-              <div className={styles.body}>{children}</div>
+              <PanelFrameContext.Provider value={frame}>
+                <div className={styles.body}>{children}</div>
+              </PanelFrameContext.Provider>
             </>
           )}
         </section>

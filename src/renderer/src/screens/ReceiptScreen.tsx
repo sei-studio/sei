@@ -46,7 +46,7 @@ export function ReceiptScreen(): React.ReactElement {
   return (
     <div className={styles.root}>
       <div className={styles.col}>
-        <div className={styles.backRow}>
+        <div className={styles.backRow} data-frame-hides>
           <Button
             kind="quiet"
             size="sm"

@@ -41,6 +41,7 @@ import { useBackseatStore, backseatCapture } from '../lib/stores/useBackseatStor
 import { ChessPanel } from '../components/chess/ChessPanel';
 import { ChessReplayPanel } from '../components/chess/ChessReplayPanel';
 import { useMcDashboardStore } from '../lib/stores/useMcDashboardStore';
+import { usePanelFrame } from '../lib/panelFrame';
 import { getGameSurface } from '../lib/gameSurfaces';
 import { botGameName } from '../lib/gameLaunch';
 import { GameSurface } from '../components/GameSurface';
@@ -434,6 +435,7 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
   // replacing the generic "Companion" label. Long descriptions (hand-written
   // customs can be paragraphs) fall back to the generic label so the panel
   // never floods.
+  const frame = usePanelFrame();
   const kindLine = useMemo(() => {
     let d = (character?.description ?? '').replace(/\s+/g, ' ').trim();
     const name = (character?.name ?? '').trim();
@@ -445,10 +447,11 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
       // mangled "Is the OG..." — so leave those intact.
       d = d.replace(new RegExp(`^${esc},\\s+`, 'i'), '');
     }
-    d = d.replace(/[.\s]+$/, '');
+    // The island (T845) shows the line as it was written, full stop and all.
+    if (!frame) d = d.replace(/[.\s]+$/, '');
     if (!d || d.length > 80) return 'Companion';
     return d.charAt(0).toUpperCase() + d.slice(1);
-  }, [character?.description, character?.name]);
+  }, [character?.description, character?.name, frame]);
 
   const panelPalette = useMemo(
     () => pickPalette((character?.id ?? '') + (character?.name ?? ''), theme),
@@ -859,6 +862,7 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
               chat; its bottom-right "x" is the unified end control. ── */}
           <section
             className={styles.gameArea}
+            data-game-area
             ref={gameAreaRef}
             style={gameAreaStyle}
             aria-label={

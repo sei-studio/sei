@@ -68,14 +68,14 @@
 /* ── Kind: primary / accent — accent fill (accent kept as alias) ─────── */
 .primary,
 .accent {
-  background: var(--accent);
-  color: var(--accent-text);
+  background: var(--main, var(--accent));
+  color: var(--main-text, var(--accent-text));
   border-color: transparent;
   font-weight: 600;
 }
 .primary:hover:not(:disabled),
 .accent:hover:not(:disabled) {
-  background: var(--accent-strong);
+  background: var(--main-strong, var(--accent-strong));
 }
 
 /* ── Kind: secondary — neutral fill, so no border ─────────────────────
@@ -136,7 +136,7 @@
 .danger {
   background: none;
   color: var(--red-strong);
-  border-color: color-mix(in srgb, var(--red) 40%, transparent);
+  border-color: var(--danger-line, color-mix(in srgb, var(--red) 40%, transparent));
 }
 .danger:hover:not(:disabled) {
   border-color: var(--red);
@@ -154,4 +154,27 @@
 }
 .dangerSoft:hover:not(:disabled) {
   background: color-mix(in srgb, var(--red) 22%, transparent);
+}
+
+/* ── The island (T845) ────────────────────────────────────────────────
+   Yellow is the main button, blue is for icons and what is chosen; every
+   other button is white words with no line round them and a light on hover. */
+:root[data-home-view='island'] :is(.ghost, .quiet, .secondary, .soft) {
+  background: none;
+  color: var(--text);
+  border-color: transparent;
+}
+:root[data-home-view='island'] :is(.ghost, .quiet, .secondary, .soft) svg {
+  color: var(--accent);
+}
+:root[data-home-view='island'] :is(.ghost, .quiet, .secondary, .soft):hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+:root[data-home-view='island'] .ghost[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+:root[data-home-view='island'] .danger:hover:not(:disabled) {
+  border-color: transparent;
 }

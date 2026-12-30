@@ -464,7 +464,7 @@ export function AddCharacterScreen({ importFirst = false }: { importFirst?: bool
                     alignItems: 'center',
                     gap: 8,
                     minWidth: 0,
-                    fontSize: 14,
+                    fontSize: 'var(--isl-s, 14px)',
                   }}
                 >
                   <span style={{ display: 'inline-flex', flexShrink: 0, color: 'var(--muted)' }} aria-hidden="true">
@@ -475,7 +475,7 @@ export function AddCharacterScreen({ importFirst = false }: { importFirst?: bool
                   </span>
                 </span>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
-                  <span style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--muted)' }}>
+                  <span style={{ fontFamily: 'var(--mono)', fontSize: 'var(--isl-s, 11px)', color: 'var(--muted)' }}>
                     {t('{n} KB', { n: Math.max(1, Math.round(f.bytes / 1024)) })}
                   </span>
                   <Button
@@ -492,7 +492,7 @@ export function AddCharacterScreen({ importFirst = false }: { importFirst?: bool
             <div
               style={{
                 fontFamily: 'var(--mono)',
-                fontSize: 11,
+                fontSize: 'var(--isl-s, 11px)',
                 letterSpacing: '0.04em',
                 color: 'var(--muted)',
               }}
@@ -581,7 +581,7 @@ export function AddCharacterScreen({ importFirst = false }: { importFirst?: bool
             style={{
               marginTop: 12,
               fontFamily: 'var(--mono)',
-              fontSize: 12,
+              fontSize: 'var(--isl-s, 12px)',
               letterSpacing: '0.04em',
               textTransform: 'uppercase',
               color: 'var(--muted)',
@@ -797,7 +797,7 @@ function ExpansionProgressRow({ pct, label: rawLabel }: { pct: number; label: st
           justifyContent: 'space-between',
           marginBottom: 8,
           fontFamily: 'var(--mono)',
-          fontSize: 12,
+          fontSize: 'var(--isl-s, 12px)',
           letterSpacing: '0.04em',
           textTransform: 'uppercase',
           color: 'var(--muted)',
@@ -818,7 +818,7 @@ function ErrorRow({ message }: { message: string }): React.ReactElement {
         marginTop: 12,
         color: 'var(--red)',
         fontFamily: 'var(--mono)',
-        fontSize: 13,
+        fontSize: 'var(--isl-s, 13px)',
       }}
     >
       {message}

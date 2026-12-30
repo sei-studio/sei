@@ -1,6 +1,7 @@
 import { defineConfig, externalizeDepsPlugin, loadEnv } from 'electron-vite';
 import react from '@vitejs/plugin-react';
 import path from 'node:path';
+import { islandType } from './scripts/lib/islandType.mjs';
 import { noIsland } from './scripts/lib/noIsland.mjs';
 
 export default defineConfig(({ mode }) => {
@@ -126,6 +127,7 @@ export default defineConfig(({ mode }) => {
       },
     },
     plugins: [react(), noIsland()],
+    css: { postcss: { plugins: loadEnv(mode, path.resolve('src/renderer'), 'VITE_').VITE_SEI_ISLAND === '1' ? [islandType()] : [] } },
     // Voice dictation (260705): the Whisper STT worker
     // (lib/voice/whisperWorker.ts) imports @huggingface/transformers, which
     // code-splits — Vite's default iife worker format can't hold multiple

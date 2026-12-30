@@ -37,6 +37,8 @@
  */
 
 import React, { useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
+import { usePanelFrame } from '../lib/panelFrame';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { useDataStore } from '../lib/stores/useDataStore';
 import { useTutorialStore } from '../lib/stores/useTutorialStore';
@@ -86,6 +88,7 @@ export function ChatTopBar({ characterId, gameOpen = false }: ChatTopBarProps): 
   const onCallView = useUiStore((s) => s.view.kind === 'voice-call');
   const character = useDataStore((s) => s.characters.find((c) => c.id === characterId));
   const t = useT();
+  const frame = usePanelFrame();
   const seilinkAvailable = useSeilinkStore((s) => s.availability?.enabled === true);
   const seilinkHere = useSeilinkStore((s) => movedInId(s.status) === characterId);
 
@@ -177,6 +180,104 @@ export function ChatTopBar({ characterId, gameOpen = false }: ChatTopBarProps): 
     else startOrOpenCall(characterId);
   };
 
+  const actions = (
+    <div className={styles.headerActions}>
+      {/* Wrapped so the card anchors to the button itself rather than to the
+          actions row. */}
+      <div className={styles.tipWrap}>
+        <button
+          type="button"
+          className={styles.iconBtn}
+          onClick={() => openModal({ kind: 'games-picker', characterId })}
+          aria-label={t('Play together')}
+          data-tip={t('Play together')}
+          data-tip-edge="right"
+          data-tutorial="games-btn"
+        >
+          <GamepadIcon size={18} />
+        </button>
+
+      </div>
+      <button
+        type="button"
+        className={styles.iconBtn}
+        onClick={() => {
+          if (!backseatDisabled) openModal({ kind: 'share-screen', characterId });
+        }}
+        disabled={backseatDisabled}
+        aria-disabled={backseatDisabled}
+        aria-label={t('Backseat')}
+        title={backseatReason ?? undefined}
+        data-tip={backseatReason ?? t('Backseat')}
+        data-tip-edge="right"
+        data-tutorial="backseat-btn"
+      >
+        <BackseatIcon size={18} />
+      </button>
+      {seilinkAvailable ? (
+        // Wrapped so the tip anchors to the button itself.
+        <div className={styles.tipWrap}>
+          <button
+            type="button"
+            className={seilinkHere ? `${styles.iconBtn} ${styles.iconBtnActive}` : styles.iconBtn}
+            onClick={() => {
+              // Finding the button is what the tip was for: it retires before
+              // the sheet or intro opens, so it can never sit over them.
+              if (showTip) trackTip('opened', characterId);
+              dismissWorldlinkTip();
+              void openSeilink(characterId, 'button');
+            }}
+            aria-label={t('WorldLink (beta)')}
+            aria-pressed={seilinkHere}
+            data-tip={t('WorldLink (beta)')}
+            data-tip-edge="right"
+            data-tutorial="seilink-btn"
+          >
+            <SeilinkIcon size={18} />
+          </button>
+          {/* Hangs BELOW the button with the tail pointing up: the header is
+              at the top of the window, so there is nowhere above it to go. */}
+          {showTip ? (
+            <div className={styles.tip} role="note">
+              <span className={styles.tipTail} aria-hidden="true" />
+              <div className={styles.tipHead}>
+                <span className={styles.tipIcon} aria-hidden="true">
+                  <SeilinkIcon size={18} />
+                </span>
+                <span className={styles.tipNew}>{t('NEW')}</span>
+              </div>
+              <p className={styles.tipTitle}>{t('WorldLink (beta)')}</p>
+              <p className={styles.tipBody}>{t('{name} can move onto your desktop and live on your wallpaper.', { name: companionName })}</p>
+              <button
+                type="button"
+                className={styles.tipBtn}
+                onClick={() => {
+                  trackTip('dismissed', characterId);
+                  dismissWorldlinkTip();
+                }}
+              >
+                {t('Got it')}
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      <button
+        type="button"
+        className={onCallView ? `${styles.iconBtn} ${styles.iconBtnActive}` : styles.iconBtn}
+        onClick={onPhone}
+        aria-label={onCallView ? t('Back to chat') : t('Voice call')}
+        data-tip={onCallView ? t('Back to chat') : t('Voice call')}
+        data-tip-edge="right"
+        data-tutorial="call-btn"
+      >
+        <PhoneIcon size={18} />
+      </button>
+    </div>
+  );
+  // In the island's frame (T845) the bar has the name and the way out.
+  if (frame) return frame.actions ? createPortal(actions, frame.actions) : <></>;
+
   return (
     <header className={styles.header}>
       <button
@@ -210,99 +311,7 @@ export function ChatTopBar({ characterId, gameOpen = false }: ChatTopBarProps): 
         <span className={styles.headerName}>{companionName}</span>
         {character?.public_id ? <IdTag id={character.public_id} size="sm" /> : null}
       </button>
-      <div className={styles.headerActions}>
-        {/* Wrapped so the card anchors to the button itself rather than to the
-            actions row. */}
-        <div className={styles.tipWrap}>
-          <button
-            type="button"
-            className={styles.iconBtn}
-            onClick={() => openModal({ kind: 'games-picker', characterId })}
-            aria-label={t('Play together')}
-            data-tip={t('Play together')}
-            data-tip-edge="right"
-            data-tutorial="games-btn"
-          >
-            <GamepadIcon size={18} />
-          </button>
-
-        </div>
-        <button
-          type="button"
-          className={styles.iconBtn}
-          onClick={() => {
-            if (!backseatDisabled) openModal({ kind: 'share-screen', characterId });
-          }}
-          disabled={backseatDisabled}
-          aria-disabled={backseatDisabled}
-          aria-label={t('Backseat')}
-          title={backseatReason ?? undefined}
-          data-tip={backseatReason ?? t('Backseat')}
-          data-tip-edge="right"
-          data-tutorial="backseat-btn"
-        >
-          <BackseatIcon size={18} />
-        </button>
-        {seilinkAvailable ? (
-          // Wrapped so the tip anchors to the button itself.
-          <div className={styles.tipWrap}>
-            <button
-              type="button"
-              className={seilinkHere ? `${styles.iconBtn} ${styles.iconBtnActive}` : styles.iconBtn}
-              onClick={() => {
-                // Finding the button is what the tip was for: it retires before
-                // the sheet or intro opens, so it can never sit over them.
-                if (showTip) trackTip('opened', characterId);
-                dismissWorldlinkTip();
-                void openSeilink(characterId, 'button');
-              }}
-              aria-label={t('WorldLink (beta)')}
-              aria-pressed={seilinkHere}
-              data-tip={t('WorldLink (beta)')}
-              data-tip-edge="right"
-              data-tutorial="seilink-btn"
-            >
-              <SeilinkIcon size={18} />
-            </button>
-            {/* Hangs BELOW the button with the tail pointing up: the header is
-                at the top of the window, so there is nowhere above it to go. */}
-            {showTip ? (
-              <div className={styles.tip} role="note">
-                <span className={styles.tipTail} aria-hidden="true" />
-                <div className={styles.tipHead}>
-                  <span className={styles.tipIcon} aria-hidden="true">
-                    <SeilinkIcon size={18} />
-                  </span>
-                  <span className={styles.tipNew}>{t('NEW')}</span>
-                </div>
-                <p className={styles.tipTitle}>{t('WorldLink (beta)')}</p>
-                <p className={styles.tipBody}>{t('{name} can move onto your desktop and live on your wallpaper.', { name: companionName })}</p>
-                <button
-                  type="button"
-                  className={styles.tipBtn}
-                  onClick={() => {
-                    trackTip('dismissed', characterId);
-                    dismissWorldlinkTip();
-                  }}
-                >
-                  {t('Got it')}
-                </button>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-        <button
-          type="button"
-          className={onCallView ? `${styles.iconBtn} ${styles.iconBtnActive}` : styles.iconBtn}
-          onClick={onPhone}
-          aria-label={onCallView ? t('Back to chat') : t('Voice call')}
-          data-tip={onCallView ? t('Back to chat') : t('Voice call')}
-          data-tip-edge="right"
-          data-tutorial="call-btn"
-        >
-          <PhoneIcon size={18} />
-        </button>
-      </div>
+      {actions}
     </header>
   );
 }

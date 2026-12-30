@@ -126,7 +126,7 @@ input[type='range'] {
 
 input[type='range']::-webkit-slider-runnable-track {
   height: 2px;
-  background: var(--border-strong);
+  background: var(--track, var(--border-strong));
 }
 
 input[type='range']::-webkit-slider-thumb {
@@ -165,7 +165,7 @@ input[type='range']:disabled {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
+  background: var(--track, var(--border-strong));
   border-radius: var(--radius-sm);
 }
 
