@@ -406,7 +406,7 @@ async function buttons() {
   mark('answer');
   await hold(1.7);
 }
-/** Leaves the call with its own red button, which leads to the chat. */
+/** Leaves the call with its own red button, which leads back to the town. */
 async function hangUp() {
   const end = page.getByRole('button', { name: 'Leave call' });
   if (!(await end.count())) return;
@@ -425,8 +425,7 @@ async function voiceModule() {
   await page.waitForTimeout(8000);
   await page.screenshot({ path: `${OUT}.call.png` });
   await page.getByRole('button', { name: 'Leave call' }).click();
-  await page.waitForTimeout(1000);
-  await page.locator('[data-island-close]').click();
+  await page.waitForTimeout(1000); // a call from the town ends in the town
 }
 
 try {

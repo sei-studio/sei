@@ -152,7 +152,8 @@ export function Hud({ party, cloud, activityOf, onFace, onView, say }: HudProps)
                   <IslandIcon name="person" />
                   <span>{t('Your look')}</span>
                 </button>
-                {/* The tower, the guild and the workshop stand behind others from some sides. */}
+                {/* The tower and the guild stand behind others from some sides. The workshop
+                    gets a line here when it does something; the star below is Playtime. */}
                 <button type="button" role="menuitem" className={styles.row} onClick={() => say(startAction('share', party))}>
                   <IslandIcon name="screen" />
                   <span>{t('Share your screen')}</span>
@@ -160,20 +161,6 @@ export function Hud({ party, cloud, activityOf, onFace, onView, say }: HudProps)
                 <button type="button" role="menuitem" className={styles.row} onClick={() => setBox({ kind: 'guild' })}>
                   <IslandIcon name="guild" />
                   <span>{t('Guild')}</span>
-                </button>
-                <button type="button" role="menuitem" className={styles.row} onClick={() => setBox({ kind: 'workshop' })}>
-                  <IslandIcon name="workshop" />
-                  <span>{t('Workshop')}</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={styles.row}
-                  onClick={() => navigate({ kind: 'credits', from: 'nav' })}
-                >
-                  <IslandIcon name="star" />
-                  <span>{t('Playtime')}</span>
-                  {usageKnown ? <small>{Math.round(usagePct)}%</small> : null}
                 </button>
                 <button type="button" role="menuitem" className={styles.row} onClick={() => navigate({ kind: 'settings' })}>
                   <IslandIcon name="settings" />

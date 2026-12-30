@@ -158,10 +158,6 @@ async function ways() {
   await menu('Guild');
   check('Menu, Guild: opens the guild', (await count(page, '[data-island-box="guild"]')) === 1);
   await page.keyboard.press('Escape');
-  await menu('Workshop');
-  check('Menu, Workshop: opens the workshop', (await count(page, '[data-island-box="workshop"]')) === 1);
-  await shot(page, 'menu-workshop');
-  await page.keyboard.press('Escape');
   await menu('Awaken a companion');
   check('Menu, Awaken: opens the same screen as the terminal', (await panelKind(page)) === 'awaken');
   await page.locator('[data-island-close]').click();

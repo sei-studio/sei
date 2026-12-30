@@ -64,7 +64,8 @@
 }
 
 .town button,
-.head button {
+.head > button,
+.title button {
   font: inherit;
   color: inherit;
   background: none;
@@ -81,7 +82,7 @@
 }
 
 .town svg,
-.head svg {
+.head .btn svg {
   display: block;
   flex: none;
   width: 28px;
@@ -145,6 +146,32 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.title button {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.title button:hover {
+  color: var(--isl-blue);
+}
+
+.headFace {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin-right: 4px;
+  overflow: hidden;
+  border-radius: var(--isl-r);
+}
+
+/* What a page puts in the bar: its own buttons, in the bar's size. */
+.headActions {
+  display: flex;
+  align-items: center;
+  flex: none;
 }
 
 .head .btn {
@@ -501,7 +528,8 @@
   position: absolute;
   left: 0;
   top: 0;
-  width: 440px;
+  width: max-content;
+  max-width: 440px;
   padding: 12px 20px 14px;
   background: var(--isl-cream);
   color: var(--isl-ink);
@@ -723,13 +751,13 @@
 }
 
 /* Small windows: the menu and her words stay off the faces in the corner.
- * The menu's nine lines share what is left of 100vh - 264px; one more line, one more here. */
+ * The menu's seven lines share what is left of 100vh - 264px; one more line, one more here. */
 .menu .row {
-  min-height: min(52px, calc((100vh - 282px) / 9));
+  min-height: min(52px, calc((100vh - 282px) / 7));
   padding: 0 12px;
 }
 @media (max-width: 1040px) {
   .say {
-    width: 400px;
+    max-width: 400px;
   }
 }

@@ -5,6 +5,8 @@
  */
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createPortal } from 'react-dom';
+import { usePanelFrame } from '../lib/panelFrame';
 import { openPage, MiniEvent, type MiniElement, type Page } from '../lib/miniDom.testutil';
 
 /** The scene the town talks to: it draws nothing and says what was asked of it. */
@@ -565,12 +567,13 @@ describe('the keyboard', () => {
 });
 
 describe('the menu and the party row', () => {
-  it('the workshop can be reached without its building', async () => {
+  it('has no line that only repeats a button, and none for a building that does nothing yet', async () => {
     await open();
     await page.click(page.button('Menu'));
-    await page.click(page.button('Workshop'));
-    expect(page.find('[data-island-box="workshop"]')).not.toBeNull();
+    const lines = [...page.document.querySelectorAll('[role^="menuitem"]')].map((e) => e.textContent);
+    expect(lines).toEqual(['Awaken a companion', 'Your look', 'Share your screen', 'Guild', 'Settings', 'Side rail', 'Classic home']);
   });
+
   it('opening World from the town counts as browsing it', async () => {
     const full = [...PARTY, who('ccc', 'Cat'), who('dddd', 'Dan')];
     const s = await open({}, full);
@@ -596,5 +599,58 @@ describe('the menu and the party row', () => {
     await page.act(() => s.ui.getState().navigate({ kind: 'settings' }));
     await page.act(() => s.ui.getState().navigate({ kind: 'home' }));
     expect(merged).not.toHaveBeenCalled();
+  });
+});
+
+describe('the frame round a page', () => {
+  function Screen(): React.ReactElement {
+    const frame = usePanelFrame();
+    return <p data-framed={String(frame !== null)}>{frame?.actions ? createPortal(<button type="button">Own button</button>, frame.actions) : null}</p>;
+  }
+
+  it('holds the name and the buttons a page hands over, and the name leads to her page', async () => {
+    const s = await open({ chat: <Screen /> });
+    await page.act(() => s.ui.getState().navigate({ kind: 'chat', characterId: 'bb' }));
+    expect(page.find('[data-framed]')?.getAttribute('data-framed')).toBe('true');
+    const bar = page.find('[data-island-panel] header')!;
+    expect(bar.textContent).toBe('BenOwn button');
+    await page.click(page.button("Open Ben's profile"));
+    expect(s.ui.getState().view).toEqual({ kind: 'character', id: 'bb' });
+  });
+
+  it('is dark whatever the theme is, and gives the theme back with the classic home', async () => {
+    const s = await open();
+    await page.act(() => s.ui.setState({ themeMode: 'ice' }));
+    const { applyTheme } = await import('../lib/theme');
+    const scheme = (): string | null => page.document.documentElement.getAttribute('data-scheme');
+    applyTheme('ice');
+    expect(scheme()).toBe('dark');
+    await page.act(() => s.island.setState({ homeView: 'classic' }));
+    expect(scheme()).toBe('light');
+    expect(page.document.documentElement.getAttribute('data-theme')).toBe('ice');
+  });
+});
+
+describe('the end of a call', () => {
+  it('leads back to where the call was started', async () => {
+    const s = await open();
+    const { leaveCallView } = await import('../lib/leaveCall');
+    const go = (v: import('../lib/stores/useUiStore').View): Promise<void> => page.act(() => s.ui.getState().navigate(v));
+    await go({ kind: 'voice-call', characterId: 'a' });
+    await page.act(() => leaveCallView('a'));
+    expect(s.ui.getState().view).toEqual({ kind: 'home' });
+    await go({ kind: 'chat', characterId: 'a' });
+    await go({ kind: 'voice-call', characterId: 'a' });
+    await page.act(() => leaveCallView('a'));
+    expect(s.ui.getState().view).toEqual({ kind: 'chat', characterId: 'a' });
+  });
+
+  it('is her chat on the classic home', async () => {
+    const s = await open();
+    const { leaveCallView } = await import('../lib/leaveCall');
+    await page.act(() => s.island.setState({ homeView: 'classic' }));
+    await page.act(() => s.ui.getState().navigate({ kind: 'voice-call', characterId: 'a' }));
+    await page.act(() => leaveCallView('a'));
+    expect(s.ui.getState().view).toEqual({ kind: 'chat', characterId: 'a' });
   });
 });
