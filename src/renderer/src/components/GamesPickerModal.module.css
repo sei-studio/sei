@@ -92,6 +92,8 @@
 
 :root[data-home-view='island'] .grid {
   grid-template-columns: repeat(3, 1fr);
+  /* A tile is never pressed flatter than it is: then the list scrolls. */
+  grid-auto-rows: max-content;
   padding: 4px 20px 20px;
 }
 
@@ -368,4 +370,9 @@
 }
 :root[data-home-view='island'] .infoPop {
   background: var(--bg4);
+}
+@media (max-height: 660px) {
+  :root[data-home-view='island'] .tileMain {
+    min-height: 112px;
+  }
 }

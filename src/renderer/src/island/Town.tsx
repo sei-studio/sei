@@ -294,6 +294,8 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
       />
       {scene && !layout ? (
         <>
+          {/* Before the controls: a heart over a head must not lie on an open menu. */}
+          <TownIcons town={snapshot} gestures={gestures} scene={scene} drawn={drawn} except={quickWho} />
           <Hud
             party={party}
             cloud={cloud}
@@ -304,7 +306,6 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
             }}
             say={say}
           />
-          <TownIcons town={snapshot} gestures={gestures} scene={scene} drawn={drawn} except={quickWho} />
           {quick ? (
             <QuickChat
               key={quick.id}
