@@ -55,6 +55,8 @@ vi.mock('../chatgptPlan', () => ({
   }),
 }));
 
+/** The connection goes away without an answer. */
+const DROPPED = { status: 0, body: {} };
 type Answer = { status: number; body: unknown; type?: string; delayMs?: number };
 let server: Server;
 let base = '';
@@ -93,6 +95,7 @@ beforeAll(async () => {
       hits += 1;
       const a = answer;
       setTimeout(() => {
+        if (a === DROPPED) return void req.socket.destroy();
         res.writeHead(a.status, { 'content-type': a.type ?? 'application/json' });
         res.end(typeof a.body === 'string' ? a.body : JSON.stringify(a.body));
       }, a.delayMs ?? 0);
@@ -209,6 +212,7 @@ const CASES: Case[] = [
   { name: 'Sei cloud: playtime used up', setup: () => { useCloud(); answer = { status: 402, body: { error: 'depleted' } }; }, line: /^You've used your allowance for now\./, cls: 'payment_required' },
   { name: 'Sei cloud: server error', setup: () => { useCloud(); answer = { status: 500, body: { error: 'x' } }; }, line: /^Something went wrong\. Try again\.$/, cls: 'server_error' },
   { name: 'Sei cloud: rate limited', setup: () => { useCloud(); answer = { status: 429, body: { error: 'x' } }; }, line: /^Something went wrong\. Try again\.$/, cls: 'rate_limited' },
+  { name: 'Sei cloud: offline', setup: () => { useCloud(); answer = DROPPED; }, line: /^Can't reach Sei right now\. Check your connection/, cls: 'network|connection_refused' },
   { name: 'ChatGPT: usage limit', setup: () => { use('chatgpt'); h.chatgptError = chatgptErr('CHATGPT_USAGE_LIMIT'); }, line: /^You've reached your ChatGPT plan's usage limit\./, cls: 'rate_limited|unknown' },
   { name: 'ChatGPT: signed out', setup: () => { use('chatgpt'); h.chatgptError = chatgptErr('CHATGPT_SIGNED_OUT'); }, line: /^Your ChatGPT sign-in ended\./, cls: 'unknown' },
   { name: 'ChatGPT: not reached', setup: () => { use('chatgpt'); h.chatgptError = Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } }); }, line: /^Could not reach ChatGPT\./, cls: 'network' },

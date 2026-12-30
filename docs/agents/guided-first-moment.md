@@ -45,10 +45,22 @@ this, onboarding landed on Home: 24% of new installs never used any surface.
   retires the card for the session. Nothing persists; an account scope change
   resets the store. LAN state is read from main at planning time (the state
   main's greeting turn sees), falling back to the renderer's cached copy.
-- **Failure is silent.** An existing transcript, a chat already loaded this
-  app session (`already_loaded`), a message typed before the card was up
-  (`typed_first`), an empty greeting, a thrown greeting call or a planning
-  error settles the store as `failed`: the plain chat, no card, no error.
+- **No card without a greeting.** An existing transcript, a chat already
+  loaded this app session (`already_loaded`), a message sent before the card
+  was up (`typed_first`), an empty greeting, a failed greeting call or a
+  planning error settles the store as `failed`: the plain chat, no card.
+- **A failed greeting says why (T862), for every new companion, not only the
+  first moment.** Main tags it `GREETING_FAILED[<source>:<class>]`
+  (`shared/greetingFailure.ts`, `main/chat/greetingFailure.ts`); the chat shows
+  one row `local-err-greeting-<reason>-<time>` as the app's own line
+  (`components/GreetingFailure.tsx`): no portrait, no name, never saved, never
+  sent to a model, not a preview on Home. All its lines are existing ones
+  (`lib/greetingLine.ts`). One button: Try again, Switch to Sei, or Open
+  Playtime (`greetingAction`). The greeting stays owed until the player writes
+  or it works: the button, opening the chat again, and coming back to the
+  window (only for reasons fixed outside Sei) ask once more; nothing retries on
+  a timer. Superseded, account-switch and persona-refused greetings show
+  nothing. A retry that works after a failed call still brings the card.
   Main pushes the greeting's thoughts only after `prepareChatTurn` succeeds,
   so a failed prep cannot leave "a button will appear" queued for the
   player's first message. The one-time header tip (WorldLink since 261119) is held back while the
@@ -56,8 +68,12 @@ this, onboarding landed on Home: 24% of new installs never used any surface.
 - **Analytics (shape only, renderer `sei.track`):** `first_moment_shown
   {primary, minecraft_offered, backseat_offered, companion: sui|generated}`,
   `first_moment_action {action: backseat|chess|minecraft|call|dismiss|typed,
-  primary, ms_since_shown}`, `first_moment_fallback {reason}`. Not session events, so
-  nothing to add to `SESSION_EVENTS`.
+  primary, ms_since_shown}`, `first_moment_fallback {reason}`, sent once per
+  arm. Not session events, so nothing to add to `SESSION_EVENTS`. `typed`
+  counts spoken lines too; since T862 it (and `typed_first`) carries `input:
+  typed|spoken`. A failed greeting is `surface_error {surface: chat, turn:
+  greeting, error_class}`, once per companion, source and class in an app run;
+  the source is the event's `ai_provider`.
 - **Verify in a tab:** `?dashshot=chatfirst` (Backseat + Minecraft + chess +
   call), `&nomc=1` (no Minecraft), `&lan=1` (Minecraft leads), `&novision=1`
   (text-only model: chess leads, no Backseat). The harness greeting is
