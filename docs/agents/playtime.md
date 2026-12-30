@@ -259,6 +259,31 @@ stays in Settings > Account because it is an account setting).
   `library_voice_unavailable_shown`, `library_voice_fallback`. Screens:
   `?dashshot=voicekey&part=picker` (+`&lib=rejected|removed`).
 
+## Voice lines that would have been lost (261231, T876 / T877)
+
+- **Broken connection** (`main/voice/voiceRetry.ts`, `VoiceRun`): Node's fetch
+  never repeats a POST, so a connection closed or reset as a TTS / STT request
+  is sent lost that one line. It is sent once more, at once, on a connection
+  of its own (`bot/net/systemProxy.js freshDispatcher`), only while the player
+  has no audio of it. Never after an answer with a status, never when there is
+  no network (DNS, refused, unreachable, connect timeout, TLS), and inside the
+  same deadline. A line nobody waits for any more is not sent again: the
+  renderer names each call line (`lineId`) and calls `voice:tts-cancel` when
+  its queue slot is dropped. Main then rejects with `VOICE_INTERRUPTED` (no
+  notice, no caption, no failure event). Read-aloud and Fish Audio do not send
+  a `lineId`; Fish Audio has its own request code and no second try.
+- **Free ElevenLabs key** (`main/voice/freePlanVoice.ts`): ElevenLabs refuses
+  library voices to a free account over the API. On that refusal
+  (`VOICE_NEEDS_PAID_PLAN`) and only when the base route is the player's own
+  key, the line is spoken with the nearest voice the ACCOUNT lists that is not
+  a library voice (never a hardcoded id: ElevenLabs is retiring its default
+  voices). Same gender, then language, age, accent. The pick is per companion
+  and key in `free-plan-voices.json` (profile folder, key fingerprint only);
+  `metadata.voiceId` is never changed, and the saved voice is asked for again
+  after an hour, a restart, or when the key is saved. Said once per companion
+  and key (`renderer/lib/voice/freePlanNotice.ts`). No allowed voice: the line
+  fails with the old error and a notice.
+
 ## Free on-device voice for key-less local setups (261221, T753)
 
 A local setup (ChatGPT plan or My keys) with no ElevenLabs key and no
@@ -337,6 +362,9 @@ All through `sei.track`; `main/analytics.ts` files them under the `credits` surf
 | `voice_fish_cloud_spoke` | `stage` (`clip` / `stream`) | main: first cloud line Fish spoke this run |
 | `voice_fish_cloud_failed` | `reason` (FishFailureReason), `stage` | main: a cloud Fish line fell back to Sei voices (once per class per run) |
 | `device_voice_setup` | `stage` (`offered` / `started` / `completed` / `failed` / `stalled`: renderer, no push for 90 s), `trigger` (`switch` / `call` / `read_aloud`), `pack`, `size_mb`, `ms` (completed / failed), `error_class` (failed: `http_4xx` / `http_5xx` / `size_mismatch` / `corrupt` / `disk_full` / `disk_permission` / `stall` / `network` / `other`), `attempt` (this run), `via` (offered only) | the free on-device voice (renderer: offered in the switch confirm; main: the rest) |
+| `voice_retry` | `surface` (`tts` / `stt`), `provider`, `phase` (`request` / `body`: where the connection broke), `cause` (`reset` / `closed`), `outcome` (`saved` / `failed` / `interrupted`) | main: a voice request was sent a second time; `saved` = that try brought the line. Throttled per combination, 1 min (`repeat_count`) |
+| `voice_tts_failed` (added props) | `net_cause` (class `network`: `reset` / `closed` / `dns` / `refused` / `unreachable` / `connect_timeout` / `read_timeout` / `tls` / `other`), `http_status`, `upstream_code` (ElevenLabs' error code token) | main: a line failed (`main/voice/ttsFailure.ts`) |
+| `voice_free_plan_stand_in` | `result` (`picked` + `category`, `same_gender`, `language_match`; `no_voices` / `no_match` / `list_failed` / `all_refused`) | main: a free ElevenLabs key was refused the companion's voice |
 | `voice_call_ended` (added props) | `voice_route` (`device` / `elevenlabs` / `fish` / `sei_cloud` / `none`: what voiced the most lines; a line counts when main synthesized it, not when it played), `voice_lines`, `voice_lines_failed`, `voice_fail_class` | main: which voice spoke the call (`main/voice/callVoiceRoute.ts`) |
 | `chatgpt_plan_paused` | `kind` (`usage_limit` / `auth_rejected` / `request_rejected` / `not_eligible` / `forbidden`), `api_code` (OpenAI's error code token or null), `http_status`, `phase`, `replies_today`, `replies_week` (local ledger) | main: plan use paused or latched a block (once per transition, `chatgptPlan/session.ts` onPause) |
 | `chatgpt_plan_dialog` | `dialog` (`usage_limit` / `sign_in_again` / `request_rejected`), `action` (`shown` / `try_again` / `manage_usage` / `sign_in` / `sign_in_result` / `cancel` / `closed`), `result` (sign_in_result: `ok` or the failure reason) | `ChatgptPlanHost` dialogs |

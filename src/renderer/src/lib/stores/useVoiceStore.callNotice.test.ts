@@ -209,3 +209,47 @@ describe('a turn that keeps failing (T823)', { timeout: 30_000 }, () => {
     useVoiceStore.getState().endCall('user_hangup');
   });
 });
+
+describe('free ElevenLabs plan, another voice speaks (T877)', { timeout: 30_000 }, () => {
+  const TEXT = '[speaking with another voice, theirs needs a paid ElevenLabs plan or Sei voices]';
+  let push!: (p: unknown) => void;
+  let stored: Record<string, string>;
+  beforeEach(() => {
+    stored = {};
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => stored[k] ?? null,
+      setItem: (k: string, v: string) => void (stored[k] = v),
+      removeItem: (k: string) => void delete stored[k],
+    });
+    (window as unknown as { sei: Record<string, unknown> }).sei.onVoiceTtsNotice = (cb: typeof push) => {
+      push = cb;
+      return () => {};
+    };
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  const notice = (noticeId: string, characterId = 'x') => ({ kind: 'free-plan-voice', characterId, noticeId });
+
+  it('is said once per companion and key, also after a restart', async () => {
+    const { useVoiceStore } = await liveCall();
+    push(notice('a'));
+    expect(useVoiceStore.getState().callNotice).toBe(TEXT);
+    useVoiceStore.setState({ callNotice: '' });
+    push(notice('a'));
+    expect(useVoiceStore.getState().callNotice).toBe('');
+    vi.resetModules();
+    const next = await liveCall();
+    push(notice('a'));
+    expect(next.useVoiceStore.getState().callNotice).toBe('');
+    push(notice('b', 'y')); // another companion, or a new key
+    expect(next.useVoiceStore.getState().callNotice).toBe(TEXT);
+  });
+
+  it('with no call on screen it is kept for the next one', async () => {
+    const { useVoiceStore } = await liveCall();
+    useVoiceStore.setState({ participants: [] } as never);
+    push(notice('a'));
+    useVoiceStore.setState({ participants: ['x'] } as never);
+    push(notice('a'));
+    expect(useVoiceStore.getState().callNotice).toBe(TEXT);
+  });
+});

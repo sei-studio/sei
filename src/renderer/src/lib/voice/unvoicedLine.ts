@@ -99,10 +99,11 @@ export function createVoiceFailNoticeGate(gapMs = VOICE_FAIL_NOTICE_GAP_MS) {
 /**
  * Which call notice a TTS failure with no specific notice gets. On-device
  * voices have no connection to check; Fish Audio and every cloud voice do.
- * VOICE_DISABLED (a companion with no voice) is not a failure: null.
+ * VOICE_DISABLED (a companion with no voice) is not a failure: null. Nor is
+ * VOICE_INTERRUPTED (261231: cut off while main asked for it once more).
  */
 export function genericTtsFailureKind(msg: string, onDeviceVoice: boolean): 'connection' | 'local' | null {
-  if (/VOICE_DISABLED/.test(msg)) return null;
+  if (/VOICE_DISABLED|VOICE_INTERRUPTED/.test(msg)) return null;
   // BYOK with no ElevenLabs key: a setup state, not a connection problem.
   if (/VOICE_NOT_CONFIGURED: add your ElevenLabs key/.test(msg)) return null;
   return onDeviceVoice ? 'local' : 'connection';

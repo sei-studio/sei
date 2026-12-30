@@ -74,7 +74,18 @@ import { resolveSpeakRoute, resolveTtsRoute, type ElevenLabsRoute } from './elev
 import { isOwnVoiceId } from './ownVoices';
 import type { SpeechPackId } from '../speech/packs';
 import { noteCreditWall } from '../creditWall';
-import { newTtsTrace, reportTtsFailure, ttsFailureClass, type TtsProvider, type TtsTrace } from './ttsFailure';
+import {
+  newTtsTrace,
+  reportTtsFailure,
+  ttsFailureClass,
+  ttsStatusError,
+  ttsTransportError,
+  type TtsProvider,
+  type TtsTrace,
+} from './ttsFailure';
+import { VOICE_INTERRUPTED, VoiceRun } from './voiceRetry';
+import { voiceGenderFor } from '../speech/localVoice';
+import { forgetFreePlanRefusals, withFreePlanVoice } from './freePlanVoice';
 import { isCallActive } from './callState';
 import { noteCallLineFailed, noteCallLineVoiced } from './callVoiceRoute';
 import { resolveFishKey } from './fishKeyStore';
@@ -163,6 +174,9 @@ function isVoiceNotFound(status: number, body: string): boolean {
  */
 const VOICE_NEEDS_PAID_PLAN =
   'VOICE_NEEDS_PAID_PLAN: free ElevenLabs plans cannot use library voices through the API. Pick one of your own voices, or upgrade your ElevenLabs plan.';
+/** Same sentinel for the renderer; no stand-in is looked for (freePlanVoice). */
+const VOICE_FREE_USE_BLOCKED =
+  'VOICE_NEEDS_PAID_PLAN: ElevenLabs has turned off free use for this account. Upgrade your ElevenLabs plan, or use other voices.';
 const VOICE_ELEVEN_QUOTA = 'VOICE_ELEVEN_QUOTA: your ElevenLabs account is out of credits';
 const VOICE_ELEVEN_KEY_INVALID = 'VOICE_ELEVEN_KEY_INVALID: ElevenLabs rejected your key. Check it in Settings.';
 
@@ -174,11 +188,17 @@ const VOICE_ELEVEN_KEY_INVALID = 'VOICE_ELEVEN_KEY_INVALID: ElevenLabs rejected 
  */
 export function directElevenLabsError(status: number, body: string): string | null {
   if (isVoiceNotFound(status, body)) return VOICE_NOT_IN_LIBRARY;
+  // 261231 (T877): any 4xx, not only 401/402/403. The wording is what says
+  // it, and the status has moved between API revisions. 429 is a limit.
   if (
-    (status === 402 || status === 403 || status === 401) &&
-    /free[ _-]?(users?|tier|plan)|library voices?|free_users_not_allowed/i.test(body)
+    status >= 400 &&
+    status < 500 &&
+    status !== 429 &&
+    /free[ _-]?(users?|tier|plan)|library voices?|free_users_not_allowed|paid_plan_required|subscription_required/i.test(body)
   ) {
-    return VOICE_NEEDS_PAID_PLAN;
+    // ElevenLabs can also switch free use off for the whole account (its
+    // abuse check, often a VPN). No other voice would be served either.
+    return /detected_unusual_activity|unusual activity/i.test(body) ? VOICE_FREE_USE_BLOCKED : VOICE_NEEDS_PAID_PLAN;
   }
   // ElevenLabs reports quota as 401 quota_exceeded (long-standing) or 402
   // insufficient_credits (current error table); both mean their own account.
@@ -532,6 +552,15 @@ export type TtsNotice =
        * stand-in pool voice spoke the line (see header). */
       kind: 'library-voice-unavailable';
       characterId: string;
+    }
+  | {
+      /** 261231 (T877): the player's own ElevenLabs key is on a free plan,
+       * which may not use the companion's voice, so an allowed voice of that
+       * account spoke the line (freePlanVoice.ts). `noticeId` is the same for
+       * one companion and key: the renderer says it once. */
+      kind: 'free-plan-voice';
+      characterId: string;
+      noticeId: string;
     };
 
 /** Why a "Sei voices" line was spoken on-device (see TtsNotice). */
@@ -656,6 +685,7 @@ function rememberOwnKeyFailure(k: string, reason: OwnVoiceStandInReason): void {
  */
 export function clearOwnKeyFailures(): void {
   ownKeyFailures.clear();
+  forgetFreePlanRefusals();
 }
 /** Test seam. */
 export function _resetOwnKeyFailuresForTests(): void {
@@ -731,6 +761,48 @@ async function withLibraryStandIn<T>(
     emitTtsNotice({ kind: 'library-voice-unavailable', characterId: character.id });
     return await attempt(libraryVoiceStandInId(character));
   }
+}
+
+/**
+ * Run one synthesis with the planned voice, or with the one that stands in
+ * for it: withLibraryStandIn on the proxy; on the player's own key, an allowed
+ * voice when a free ElevenLabs plan refuses the companion's (261231, T877).
+ * An own voice on Sei cloud (canFallBack) keeps its Sei stand-in.
+ */
+async function withStandIn<T>(
+  plan: SpeakPlan,
+  character: Character,
+  line: { gender?: string; language: ChatLanguage; signal?: AbortSignal; onFreePlanVoice?: (noticeId: string) => void },
+  attempt: (speakId: string) => Promise<T>,
+): Promise<T> {
+  if (plan.route.kind !== 'direct' || plan.canFallBack) return withLibraryStandIn(plan, character, attempt);
+  let gender: string | null | undefined = line.gender;
+  if (!gender) {
+    // A picked voice without a gender label says nothing (the sheet may);
+    // an older Sei voice is in the local-voice table.
+    const picked = ownVoicePickOf(character) ?? libraryVoicePickOf(character);
+    const sheet = character.metadata?.soulcaster_sheet as { gender?: unknown } | undefined;
+    gender = picked
+      ? typeof sheet?.gender === 'string' ? sheet.gender : null
+      : voiceGenderFor(plan.speakId);
+  }
+  return withFreePlanVoice(
+    {
+      key: plan.route.key,
+      characterId: character.id,
+      savedVoiceId: plan.speakId,
+      gender,
+      language: line.language,
+      ...(line.signal ? { signal: line.signal } : {}),
+    },
+    attempt,
+    {
+      refusal: new Error(VOICE_NEEDS_PAID_PLAN),
+      isRefusal: (err) => (err as Error)?.message === VOICE_NEEDS_PAID_PLAN,
+      isGone: (err) => (err as Error)?.message === VOICE_NOT_IN_LIBRARY,
+      onStandIn: line.onFreePlanVoice ?? ((noticeId) => emitTtsNotice({ kind: 'free-plan-voice', characterId: character.id, noticeId })),
+    },
+  );
 }
 
 /**
@@ -925,57 +997,76 @@ async function trySynthesizeFishLine(
   }
 }
 
+/**
+ * The error for a TTS answer that is not audio. Shared by the whole-clip and
+ * the streaming request; reads the body (never bubbled, only classified).
+ * Direct route (the user's own ElevenLabs account): its own vocabulary first
+ * (see directElevenLabsError), so a BYOK 402 never reads as Sei's credit wall
+ * and a free-plan refusal says what it is.
+ */
+async function ttsAnswerError(res: Response, direct: boolean, wall: boolean): Promise<Error> {
+  const text = await res.text().catch(() => '');
+  const directErr = direct && !res.ok ? directElevenLabsError(res.status, text) : null;
+  if (directErr) return new Error(directErr);
+  if (!direct && isProxyVoiceRefusal(res.status, text)) return new Error(VOICE_LIBRARY_UNAVAILABLE);
+  if (res.status === 402) {
+    // 261005: the proxy's ledger is out. A direct (own ElevenLabs key) 402 is
+    // the user's own account, not Sei's credit wall.
+    // 261110: nor is a "Sei voices" 402 (the ChatGPT brain still works,
+    // the line falls back to an on-device voice), so `wall` is false there.
+    if (wall) noteCreditWall({ reason: 'depleted' }, { surface: 'voice', trigger: 'tts' });
+    return new Error('VOICE_NO_CREDITS: playtime balance exhausted');
+  }
+  if (res.status === 429) return new Error('VOICE_RATE_LIMITED: daily usage cap reached');
+  if (res.status === 503) return new Error('VOICE_NOT_CONFIGURED: voice service unavailable');
+  // Log a truncated excerpt for diagnosis; never bubble upstream bodies.
+  console.warn(`[sei/voice] tts upstream ${res.status}: ${text.slice(0, 200)}`);
+  return ttsStatusError(res.status, text);
+}
+
+/** One whole clip. The player hears it only once it is all here, so a
+ * connection that breaks at ANY point may be asked once more (voiceRetry.ts). */
 async function fetchAudio(
   url: string,
   headers: Record<string, string>,
   body: unknown,
+  run: VoiceRun,
   direct = false,
   wall = !direct,
 ): Promise<ArrayBuffer> {
-  const ctrl = new AbortController();
-  const timeout = setTimeout(() => ctrl.abort(), TTS_TIMEOUT_MS);
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...headers },
-      body: JSON.stringify(body),
-      signal: ctrl.signal,
-    });
-  } catch (err) {
-    clearTimeout(timeout);
-    throw new Error(`VOICE_TTS_FAILED: ${(err as Error).message}`);
-  }
-  if (!res.ok) {
-    clearTimeout(timeout);
-    const text = await res.text().catch(() => '');
-    // Direct route (the user's own ElevenLabs account): its own vocabulary
-    // first (see directElevenLabsError), so a BYOK 402 never reads as Sei's
-    // credit wall and a free-plan refusal says what it is.
-    const directErr = direct ? directElevenLabsError(res.status, text) : null;
-    if (directErr) throw new Error(directErr);
-    if (!direct && isProxyVoiceRefusal(res.status, text)) throw new Error(VOICE_LIBRARY_UNAVAILABLE);
-    if (res.status === 402) {
-      // 261005: the proxy's ledger is out. A direct (own ElevenLabs key) 402 is
-      // the user's own account, not Sei's credit wall.
-      // 261110: nor is a "Sei voices" 402 (the ChatGPT brain still works,
-      // the line falls back to an on-device voice), so `wall` is false there.
-      if (wall) noteCreditWall({ reason: 'depleted' }, { surface: 'voice', trigger: 'tts' });
-      throw new Error('VOICE_NO_CREDITS: playtime balance exhausted');
+  const init = {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify(body),
+  };
+  for (;;) {
+    let res: Response;
+    try {
+      const sent = await run.send(url, init);
+      // Response established (headers in): the timeout was a connect / time-to-
+      // first-byte guard, NOT a whole-delivery deadline. A near-cap (up to 1000
+      // char) clip's body can take longer than TTS_TIMEOUT_MS to download; clear
+      // the timer now so reading it can't abort mid-stream.
+      sent.release();
+      res = sent.res;
+    } catch (err) {
+      if (run.again(err)) continue;
+      throw ttsTransportError(err);
     }
-    if (res.status === 429) throw new Error('VOICE_RATE_LIMITED: daily usage cap reached');
-    if (res.status === 503) throw new Error('VOICE_NOT_CONFIGURED: voice service unavailable');
-    // Log a truncated excerpt for diagnosis; never bubble upstream bodies.
-    console.warn(`[sei/voice] tts upstream ${res.status}: ${text.slice(0, 200)}`);
-    throw new Error(`VOICE_TTS_FAILED: status ${res.status}`);
+    if (!res.ok) {
+      const refused = await ttsAnswerError(res, direct, wall);
+      run.refused();
+      throw refused;
+    }
+    try {
+      const audio = await res.arrayBuffer();
+      run.delivered();
+      return audio;
+    } catch (err) {
+      if (run.again(err, 'body')) continue;
+      throw err;
+    }
   }
-  // Response established (headers in): the timeout was a connect / time-to-
-  // first-byte guard, NOT a whole-delivery deadline. A near-cap (up to 1000
-  // char) clip's body can take longer than TTS_TIMEOUT_MS to download; clear
-  // the timer now so reading it can't abort mid-stream.
-  clearTimeout(timeout);
-  const buf = await res.arrayBuffer();
-  return buf;
 }
 
 /**
@@ -1003,11 +1094,13 @@ async function synthesize(
   const langField = language !== 'en' ? { language_code: language } : {};
   const settings = voiceSettingsFor(stability);
   const route = routeArg ?? (await resolveSpeakRoute());
+  const run = ttsRun(route, opts.signal);
   if (route.kind === 'direct') {
     return fetchAudio(
       `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}/stream?output_format=${ELEVENLABS_OUTPUT_FORMAT}`,
       { 'xi-api-key': route.key },
       { text, model_id: ELEVENLABS_TTS_MODEL, ...langField, ...(context ?? {}), ...(settings ? { voice_settings: settings } : {}) },
+      run,
       true,
     );
   }
@@ -1023,9 +1116,19 @@ async function synthesize(
     `${PROXY_BASE_URL}/tts/speech`,
     { Authorization: `Bearer ${jwt}` },
     { text, voice_id: voiceId, ...langField, ...(context ?? {}), ...(stability !== undefined ? { stability } : {}) },
+    run,
     false,
     !isSeiVoicesRoute(route),
   );
+}
+
+function ttsRun(route: ElevenLabsRoute, signal?: AbortSignal): VoiceRun {
+  return new VoiceRun({
+    surface: 'tts',
+    provider: providerOfRoute(route),
+    timeoutMs: TTS_TIMEOUT_MS,
+    ...(signal ? { signal } : {}),
+  });
 }
 
 /**
@@ -1093,10 +1196,13 @@ export async function voiceTts(args: {
   more?: boolean;
   /** The line of the SAME reply spoken immediately before this one. */
   prev?: string;
+  /** Aborted when the line is cut off or dropped: no second try then
+   * (voiceRetry.ts). */
+  signal?: AbortSignal;
 }): Promise<ArrayBuffer> {
   const trace = newTtsTrace();
   try {
-    const audio = await voiceTtsClip(args, trace);
+    const audio = await voiceTtsClip(args, trace, args.signal ? { signal: args.signal } : {});
     noteCallLine(args.characterId, trace, null);
     return audio;
   } catch (err) {
@@ -1119,6 +1225,10 @@ export const VOICE_CLOUD_BLOCKED = 'VOICE_CLOUD_BLOCKED: read-aloud does not use
 interface SpeakOpts {
   /** Refuse every route that reaches Sei's /tts/speech (read-aloud). */
   noCloud?: boolean;
+  /** See voiceTts args. */
+  signal?: AbortSignal;
+  /** Told instead of the call notice when a free-plan voice spoke. */
+  onFreePlanVoice?: (noticeId: string) => void;
 }
 
 /** Where a read-aloud line for one companion would be spoken. `allowed`
@@ -1167,7 +1277,14 @@ export function _resetChatReadAloudSuppressedForTests(): void {
 }
 
 export type ChatReadAloudTtsResult =
-  | { ok: true; audio: ArrayBuffer; provider: TtsProvider }
+  | {
+      ok: true;
+      audio: ArrayBuffer;
+      provider: TtsProvider;
+      /** 261231 (T877): an allowed voice spoke for the companion's (see
+       * TtsNotice 'free-plan-voice'). */
+      freePlanNoticeId?: string;
+    }
   | { ok: false; error: string; provider: TtsProvider };
 
 /**
@@ -1184,8 +1301,12 @@ export async function chatReadAloudTts(args: {
 }): Promise<ChatReadAloudTtsResult> {
   const trace = newTtsTrace();
   try {
-    const audio = await voiceTtsClip(args, trace, { noCloud: true });
-    return { ok: true, audio, provider: trace.provider };
+    let freePlanNoticeId: string | undefined;
+    const audio = await voiceTtsClip(args, trace, {
+      noCloud: true,
+      onFreePlanVoice: (id) => { freePlanNoticeId = id; },
+    });
+    return { ok: true, audio, provider: trace.provider, ...(freePlanNoticeId ? { freePlanNoticeId } : {}) };
   } catch (err) {
     const error = String((err as Error)?.message ?? err ?? 'failed');
     if (error.startsWith('VOICE_CLOUD_BLOCKED')) noteChatReadAloudSuppressed('speak', trace.provider);
@@ -1320,7 +1441,7 @@ async function voiceTtsClip(
     }
   }
   try {
-    return await withLibraryStandIn(plan, character, (id) =>
+    return await withStandIn(plan, character, { gender: genderHint, language, ...opts }, (id) =>
       synthesize(text, id, language, stability, route, context, opts),
     );
   } catch (err) {
@@ -1337,6 +1458,7 @@ async function voiceTtsClip(
       stability,
       PROXY_ROUTE,
       ttsContextFor(proxyText, language, prev, args.more === true),
+      opts,
     );
   }
 }
@@ -1344,15 +1466,19 @@ async function voiceTtsClip(
 interface OpenedTtsStream {
   body: NonNullable<Response['body']>;
   ctrl: AbortController;
+  run: VoiceRun;
+  /** Send the same request again (pumpTtsStream, when the connection broke
+   * before the first audio byte and run.again said yes). */
+  reopen: () => Promise<OpenedTtsStream>;
 }
 
 /**
  * Open one streaming synthesis request (headers in, body not read yet).
  * Pre-flight failures throw the renderer-facing sentinels, direct-route
- * vocabulary first (see fetchAudio / directElevenLabsError). The fixed
- * timeout guards connect / time-to-first-byte only and is cleared once the
- * response is established; the body is guarded by the caller's stall
- * watchdog on the returned AbortController.
+ * vocabulary first (see ttsAnswerError). The fixed timeout guards connect /
+ * time-to-first-byte only and is cleared once the response is established;
+ * the body is guarded by the caller's stall watchdog on the returned
+ * AbortController.
  */
 async function openTtsStream(
   route: ElevenLabsRoute,
@@ -1361,6 +1487,7 @@ async function openTtsStream(
   language: ChatLanguage,
   stability: number | undefined,
   context: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<OpenedTtsStream> {
   // Language pin for non-English (see synthesize — same forward-compat stance).
   const langField = language !== 'en' ? { language_code: language } : {};
@@ -1379,49 +1506,37 @@ async function openTtsStream(
     headers = { Authorization: `Bearer ${jwt}` };
     body = { text, voice_id: voiceId, ...langField, ...context, ...(stability !== undefined ? { stability } : {}) };
   }
-
-  const ctrl = new AbortController();
-  const timeout = setTimeout(() => ctrl.abort(), TTS_TIMEOUT_MS);
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...headers },
-      body: JSON.stringify(body),
-      signal: ctrl.signal,
-    });
-  } catch (err) {
-    clearTimeout(timeout);
-    throw new Error(`VOICE_TTS_FAILED: ${(err as Error).message}`);
-  }
-  if (!res.ok || !res.body) {
-    clearTimeout(timeout);
-    const bodyText = await res.text().catch(() => '');
-    // Direct route vocabulary first (see fetchAudio / directElevenLabsError).
-    const directErr = route.kind === 'direct' && !res.ok ? directElevenLabsError(res.status, bodyText) : null;
-    if (directErr) throw new Error(directErr);
-    if (route.kind !== 'direct' && isProxyVoiceRefusal(res.status, bodyText)) {
-      throw new Error(VOICE_LIBRARY_UNAVAILABLE);
-    }
-    if (res.status === 402) {
-      // 261005: see fetchAudio; only the proxy route is Sei's credit wall.
-      if (route.kind !== 'direct' && !isSeiVoicesRoute(route)) {
-        noteCreditWall({ reason: 'depleted' }, { surface: 'voice', trigger: 'tts' });
+  const init = {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify(body),
+  };
+  const run = ttsRun(route, signal);
+  const open = async (): Promise<OpenedTtsStream> => {
+    for (;;) {
+      let sent: Awaited<ReturnType<VoiceRun['send']>>;
+      try {
+        sent = await run.send(url, init);
+      } catch (err) {
+        if (run.again(err)) continue;
+        throw ttsTransportError(err);
       }
-      throw new Error('VOICE_NO_CREDITS: playtime balance exhausted');
+      // Response established (headers in): the fixed timeout guarded connect /
+      // time-to-first-byte only, NOT the whole stream. A near-cap reply can take
+      // longer than TTS_TIMEOUT_MS to fully stream, so a whole-delivery deadline
+      // would abort playback mid-sentence; the body is instead guarded by the
+      // caller's inter-chunk stall watchdog, on this same AbortController.
+      sent.release();
+      const { res, ctrl } = sent;
+      if (!res.ok || !res.body) {
+        const refused = await ttsAnswerError(res, route.kind === 'direct', !isSeiVoicesRoute(route) && route.kind !== 'direct');
+        run.refused();
+        throw refused;
+      }
+      return { body: res.body, ctrl, run, reopen: open };
     }
-    if (res.status === 429) throw new Error('VOICE_RATE_LIMITED: daily usage cap reached');
-    if (res.status === 503) throw new Error('VOICE_NOT_CONFIGURED: voice service unavailable');
-    console.warn(`[sei/voice] tts upstream ${res.status}: ${bodyText.slice(0, 200)}`);
-    throw new Error(`VOICE_TTS_FAILED: status ${res.status}`);
-  }
-  // Response established (headers in): the fixed timeout guarded connect /
-  // time-to-first-byte only, NOT the whole stream. A near-cap reply can take
-  // longer than TTS_TIMEOUT_MS to fully stream, so a whole-delivery deadline
-  // would abort playback mid-sentence; the body is instead guarded by the
-  // caller's inter-chunk stall watchdog, on this same AbortController.
-  clearTimeout(timeout);
-  return { body: res.body, ctrl };
+  };
+  return open();
 }
 
 /** Monotonic stream ids for voiceTtsStream (uniqueness within one main run). */
@@ -1443,7 +1558,7 @@ export type TtsStreamEvent =
  * existing catch copy applies unchanged.
  */
 export async function voiceTtsStream(
-  args: { characterId: string; text: string; more?: boolean; prev?: string },
+  args: { characterId: string; text: string; more?: boolean; prev?: string; signal?: AbortSignal },
   sink: (event: TtsStreamEvent) => void,
 ): Promise<{ streamId: string }> {
   // voice_tts_failed (261121): a rejection here is a line that failed before
@@ -1461,7 +1576,7 @@ export async function voiceTtsStream(
 }
 
 async function voiceTtsStreamOpen(
-  args: { characterId: string; text: string; more?: boolean; prev?: string },
+  args: { characterId: string; text: string; more?: boolean; prev?: string; signal?: AbortSignal },
   sink: (event: TtsStreamEvent) => void,
   trace: TtsTrace,
 ): Promise<{ streamId: string }> {
@@ -1590,7 +1705,7 @@ async function voiceTtsStreamOpen(
     }
     try {
       const sOpened = await withLibraryStandIn(plan, character, (id) =>
-        openTtsStream(route, id, text, language, stability, ttsContextFor(text, language, prev, more)),
+        openTtsStream(route, id, text, language, stability, ttsContextFor(text, language, prev, more), args.signal),
       );
       return pumpTtsStream(sOpened, sink, 'sei_voices');
     } catch (err) {
@@ -1603,8 +1718,8 @@ async function voiceTtsStreamOpen(
   }
   let opened: OpenedTtsStream;
   try {
-    opened = await withLibraryStandIn(plan, character, (id) =>
-      openTtsStream(route, id, text, language, stability, ttsContextFor(text, language, prev, more)),
+    opened = await withStandIn(plan, character, { gender: genderHint, language, signal: args.signal }, (id) =>
+      openTtsStream(route, id, text, language, stability, ttsContextFor(text, language, prev, more), args.signal),
     );
   } catch (err) {
     // Cloud + own voice + a key ElevenLabs refused: stand-in via the proxy
@@ -1619,6 +1734,7 @@ async function voiceTtsStreamOpen(
       language,
       stability,
       ttsContextFor(proxyText, language, prev, more),
+      args.signal,
     );
   }
   return pumpTtsStream(opened, sink, trace.provider);
@@ -1634,7 +1750,8 @@ function pumpTtsStream(
   sink: (event: TtsStreamEvent) => void,
   provider: TtsProvider = 'unknown',
 ): { streamId: string } {
-  const { body: resBody, ctrl } = opened;
+  let { ctrl } = opened;
+  const eleven = 'run' in opened ? opened : null;
   const streamId = `tts-${nextStreamSeq++}`;
   // Pump in the background; the caller gets the id NOW so it can route chunks.
   //
@@ -1646,14 +1763,29 @@ function pumpTtsStream(
   // frozen playhead until the OS gave up on the socket minutes later (heard as
   // a "random TTS message" long after). Abort when no chunk arrives for
   // TTS_STREAM_STALL_MS: read() rejects and the catch emits the {error}.
-  const reader = resBody.getReader();
+  let reader = opened.body.getReader();
   let stallTimer = setTimeout(() => ctrl.abort(), TTS_STREAM_STALL_MS);
   /** Any audio reached the sink: a failure after this is mid_stream. */
   let sentAudio = false;
+  /** The next chunk. A connection that broke before the first audio byte is
+   * asked once more (261231, T876); after it the line would start twice. */
+  const readNext = async (): Promise<Awaited<ReturnType<typeof reader.read>>> => {
+    try {
+      return await reader.read();
+    } catch (err) {
+      if (sentAudio || !eleven?.run.again(err, 'body')) throw err;
+      clearTimeout(stallTimer);
+      const next = await eleven.reopen();
+      ctrl = next.ctrl;
+      reader = next.body.getReader();
+      stallTimer = setTimeout(() => ctrl.abort(), TTS_STREAM_STALL_MS);
+      return readNext();
+    }
+  };
   void (async () => {
     try {
       for (;;) {
-        const { done, value } = await reader.read();
+        const { done, value } = await readNext();
         if (done) break;
         clearTimeout(stallTimer);
         stallTimer = setTimeout(() => ctrl.abort(), TTS_STREAM_STALL_MS);
@@ -1661,12 +1793,20 @@ function pumpTtsStream(
           // Copy out of the pooled buffer before it crosses the IPC boundary.
           const chunk = value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
           sink({ streamId, chunk });
+          if (!sentAudio) eleven?.run.delivered();
           sentAudio = true;
         }
       }
       sink({ streamId, done: true });
     } catch (err) {
-      sink({ streamId, error: `VOICE_TTS_FAILED: ${(err as Error).message}` });
+      // Cut off while its second try ran: over, not failed.
+      if (eleven?.run.interrupted) {
+        sink({ streamId, error: VOICE_INTERRUPTED });
+        return;
+      }
+      // A refused second try carries its own sentinel (limits, auth).
+      const msg = (err as Error).message;
+      sink({ streamId, error: msg.startsWith('VOICE_') ? msg : `VOICE_TTS_FAILED: ${msg}` });
       // Analytics (260828): a mid-stream TTS failure mutes a spoken line —
       // previously invisible. The stall watchdog aborts read() on a hung
       // socket, so an abort HERE is that stall (a genuine failure), not a

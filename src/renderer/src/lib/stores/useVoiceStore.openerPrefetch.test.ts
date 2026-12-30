@@ -91,13 +91,13 @@ vi.mock('../voice/audioQueue', () => ({
       },
       speaking: () => h.slots.length > 0,
       clear: () => {
-        h.slots = [];
+        for (const s of h.slots.splice(0)) s.onDone?.(false); // like the real queue
       },
       duck: () => {},
       setOutputMuted: () => {},
       stop: () => {
         h.stopped = true;
-        h.slots = [];
+        for (const s of h.slots.splice(0)) s.onDone?.(false);
       },
     };
   },
@@ -127,7 +127,8 @@ const LONG = 'oh hey, you actually called me, what is up?';
 const SHORT = 'hey.';
 
 let callState: ReturnType<typeof vi.fn>;
-let ttsRequests: Array<{ kind: 'stream' | 'clip'; text: string; at: number }>;
+let ttsRequests: Array<{ kind: 'stream' | 'clip'; text: string; at: number; lineId?: string }>;
+let cancelled: string[];
 let cfg: Record<string, unknown>;
 /** Stream: upstream 200 (resolves) after this, first chunk 50ms later. */
 let streamTtfbMs: number;
@@ -147,6 +148,7 @@ beforeEach(() => {
   h.stopped = false;
   h.ttsListener = null;
   ttsRequests = [];
+  cancelled = [];
   cfg = { ai_backend_kind: 'cloud-proxy' };
   streamTtfbMs = 600;
   clipMs = 500;
@@ -167,8 +169,11 @@ beforeEach(() => {
         h.ttsListener = cb;
         return () => {};
       },
-      voiceTtsStream: vi.fn(async (args: { text: string }) => {
-        ttsRequests.push({ kind: 'stream', text: args.text, at: performance.now() });
+      voiceTtsCancel: vi.fn(async (args: { lineId: string }) => {
+        cancelled.push(args.lineId);
+      }),
+      voiceTtsStream: vi.fn(async (args: { text: string; lineId?: string }) => {
+        ttsRequests.push({ kind: 'stream', text: args.text, at: performance.now(), lineId: args.lineId });
         const streamId = `s${++streamSeq}`;
         await new Promise((r) => setTimeout(r, streamTtfbMs));
         if (streamFails) throw new Error('network down');
@@ -177,8 +182,8 @@ beforeEach(() => {
         setTimeout(() => h.ttsListener?.({ streamId, done: true }), 400);
         return { streamId };
       }),
-      voiceTts: vi.fn(async (args: { text: string }) => {
-        ttsRequests.push({ kind: 'clip', text: args.text, at: performance.now() });
+      voiceTts: vi.fn(async (args: { text: string; lineId?: string }) => {
+        ttsRequests.push({ kind: 'clip', text: args.text, at: performance.now(), lineId: args.lineId });
         await new Promise((r) => setTimeout(r, clipMs));
         return new ArrayBuffer(16);
       }),
@@ -362,5 +367,83 @@ describe('opener TTS during the pickup beat (261128, T571)', () => {
     expect(ttsRequests[0].at).toBe(c.connect_ms);
     expect(c.first_line_ms).toBe((c.connect_ms as number) + 1000);
     expect(h.heard.map((x) => x.text)).toEqual(['Hey you.', 'What are we doing today?']);
+  });
+});
+
+// 261231 (T876): main asks once more for a line whose connection broke; it has
+// to hear when nobody waits for the line any more.
+describe('main is told when a line is not wanted any more', () => {
+  async function live(): Promise<typeof import('./useVoiceStore')['useVoiceStore']> {
+    const { useVoiceStore } = await import('./useVoiceStore');
+    const dial = useVoiceStore.getState().startCall('sui');
+    await vi.advanceTimersByTimeAsync(9000);
+    await dial;
+    expect(useVoiceStore.getState().status).toBe('live');
+    return useVoiceStore;
+  }
+  const say = async (text: string): Promise<void> =>
+    (await import('../voice/voiceBridge')).notifyCompanionText('sui', text, {});
+
+  it.each([
+    ['clip', SHORT],
+    ['stream', LONG],
+  ])('interrupted while the %s is still being fetched', async (kind, text) => {
+    const store = await live();
+    await say(text);
+    await vi.advanceTimersByTimeAsync(100);
+    store.getState().interrupt();
+    expect(ttsRequests).toMatchObject([{ kind, lineId: expect.any(String) }]);
+    expect(cancelled).toEqual([ttsRequests[0].lineId]);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(h.heard).toEqual([]);
+    store.getState().endCall('user_hangup');
+  });
+
+  it('hung up: every line still waiting, and each has its own id', async () => {
+    const store = await live();
+    await say(SHORT);
+    await say(LONG);
+    store.getState().endCall('user_hangup');
+    expect(new Set(ttsRequests.map((r) => r.lineId)).size).toBe(2);
+    expect([...cancelled].sort()).toEqual(ttsRequests.map((r) => r.lineId).sort());
+  });
+
+  it('hung up during the pickup beat: the early request too', async () => {
+    const { useVoiceStore } = await import('./useVoiceStore');
+    const dial = useVoiceStore.getState().startCall('sui');
+    await vi.advanceTimersByTimeAsync(900);
+    await say(LONG);
+    await vi.advanceTimersByTimeAsync(760);
+    useVoiceStore.getState().endCall('user_hangup');
+    await vi.advanceTimersByTimeAsync(3000);
+    await dial;
+    expect(cancelled).toContain(ttsRequests[0].lineId);
+  });
+
+  it('a line that plays, or fails by itself, is not cancelled', async () => {
+    const store = await live();
+    await say(SHORT);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.heard).toHaveLength(1);
+    streamFails = true;
+    await say(LONG);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(cancelled).toEqual([]);
+    store.getState().endCall('user_hangup');
+  });
+
+  it('main gave the line up (VOICE_INTERRUPTED): no notice, no caption', async () => {
+    const store = await live();
+    const sei = (window as unknown as { sei: Record<string, unknown> }).sei;
+    sei.voiceTts = vi.fn(async () => {
+      throw new Error("Error invoking remote method 'voice:tts': Error: VOICE_INTERRUPTED: the line was cut off");
+    });
+    const before = store.getState().callNotice;
+    await say(SHORT);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(store.getState().callNotice).toBe(before);
+    expect(store.getState().lastSpoken).toBe('');
+    expect(store.getState().voiceFailing).toBe(false);
+    store.getState().endCall('user_hangup');
   });
 });

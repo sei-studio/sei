@@ -122,8 +122,11 @@ export const ZH_MISC: Record<string, string> = {
   '[voice unavailable, this voice is not in your ElevenLabs library]':
     '[语音不可用，这个声音不在你的 ElevenLabs 声音库中]',
   // 261019: the user's own ElevenLabs account answered (direct key route).
-  '[voice unavailable, free ElevenLabs plans cannot use this voice]':
-    '[语音不可用，ElevenLabs 免费套餐无法使用这个声音]',
+  '[voice unavailable, it needs a paid ElevenLabs plan or Sei voices]':
+    '[语音不可用，这个声音需要 ElevenLabs 付费套餐或 Sei 的声音]',
+  // 261231 (T877): a free ElevenLabs key; an allowed voice speaks instead.
+  '[speaking with another voice, theirs needs a paid ElevenLabs plan or Sei voices]':
+    '[正在使用其他声音，TA 的声音需要 ElevenLabs 付费套餐或 Sei 的声音]',
   '[voice paused, your ElevenLabs account is out of credits]':
     '[语音已暂停，你的 ElevenLabs 账户额度已用完]',
   '[voice unavailable, ElevenLabs rejected your key]': '[语音不可用，ElevenLabs 拒绝了你的密钥]',
