@@ -369,7 +369,9 @@
 }
 
 .menu {
-  width: 300px;
+  width: max-content; /* the longest line, in every language */
+  min-width: 300px;
+  max-width: 420px;
   max-height: calc(100vh - 264px);
   overflow: auto;
 }
