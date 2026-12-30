@@ -563,7 +563,8 @@ newer job named the first order ("make yourself a wooden pickaxe" -> gather ->
 said it, the action, what had finished for it, and the line or fight that cut
 it off. `loop._order` is the order a loop's actions work for. The snapshot
 shows `NUDGES.unfinishedOrders` only on a turn of her own with nothing running
-(no player-line, hit or death turn), at most 3 orders, 5 minutes and 3 loops
+(no player-line, hit or death turn; after a "come here" from the next loop on,
+after a "follow me" once she does something else), at most 3 orders, 5 minutes and 3 loops
 each. It ends when she takes the work up again, on a stop that starts nothing,
 on clearGoal with no written task, when a goal is set for it, and on death.
 Whether the later line was a detour, a replacement or a call-off is hers to

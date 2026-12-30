@@ -62,15 +62,22 @@ export function createCutOrders({ workItemsOf, namedItemsOf = null, label, maxAg
     /** An order a player's line just started. */
     begin: ({ line, who = null, at = Date.now() }) => ({ line, who, at, did: [], last: null }),
     sameWork,
-    /** `running` ({ name, input, order }) was cut off. by: { line, who } | { fight: true } | null. */
-    cut(running, by = null, { walk = false } = {}) {
+    /**
+     * `running` ({ name, input, order }) was cut off. by: { line, who } |
+     * { fight: true } | null. walk: only to come over to the player, who then
+     * wants something there, so it waits for a later loop than `turn`. along:
+     * to follow them, so it waits until she does something else (walkOver).
+     */
+    cut(running, by = null, { walk = false, along = false, turn = null } = {}) {
       const order = running?.order
       if (!order) return false
       cuts = [...cuts.filter((c) => c.order !== order && !(c.order.line === order.line && c.order.who === order.who)),
-        { order, name: running.name, input: running.input, at: Date.now(), by, walk, shown: 0, shownIn: null }].slice(-CUT_ORDER_MAX)
+        { order, name: running.name, input: running.input, at: Date.now(), by, walk, along, turn, shown: 0, shownIn: null }].slice(-CUT_ORDER_MAX)
       return true
     },
     clear() { const n = cuts.length; cuts = []; return n },
+    /** She does something other than follow them. */
+    walkOver() { for (const c of cuts) c.along = false },
     /** Drop the orders a goal now carries. */
     drop(covers) { cuts = cuts.filter((c) => !covers(c)) },
     /**
@@ -111,6 +118,7 @@ export function createCutOrders({ workItemsOf, namedItemsOf = null, label, maxAg
       cuts = cuts.filter((c) => now - c.at < maxAgeMs && (c.shown < CUT_ORDER_SHOWN_MAX || (turn != null && c.shownIn === turn)))
       const out = []
       for (const c of cuts) {
+        if (c.along || (c.walk && turn != null && c.turn === turn)) continue
         // While she holds on the player's word, only an order that same line
         // cut off for something other than coming over ("eat something"
         // answered with stop and the bread).

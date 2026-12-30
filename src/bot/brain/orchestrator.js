@@ -5446,6 +5446,7 @@ function maybeWarnByteCap(loop, warned) {
       order: null,
       _tickHandle: null,  // 260516-0yw: filled below
     }
+    if (!caps.backgroundActions[use.name]) cutOrders.walkOver()
     if (isOrderWork(use)) inflightEntry.order = loop._order = cutOrders.starting(loop._order, use.name, use.input, { playerTurn: loop._batchPlayerTurn === true })
     loop.inFlight = inflightEntry
     loop._settleOwed = null
@@ -6981,7 +6982,9 @@ function maybeWarnByteCap(loop, warned) {
             loop._order = null
             if (cutOrders.clear()) logger.info?.(`[sei/orch] cut-off orders ended on the player's line (loop=${loop.id})`)
           } else if (running && !goesOn && (starts.length > 0 || stopContinues)) {
-            noteOrderCut(running, { line, who: loop._lastPlayerLine.who ?? null }, { walk: stopToPlayer })
+            noteOrderCut(running, { line, who: loop._lastPlayerLine.who ?? null }, {
+              walk: starts.length > 0 && starts.every(walksToOwner), along: starts.some(u => caps.backgroundActions[u.name]), turn: loop.id,
+            })
           }
           if (goesOn && running.order) loop._order = running.order
           else if (starts.length > 0) loop._order = starts.some(isOrderWork) ? cutOrders.begin({ line, who: loop._lastPlayerLine.who, at: loop._lastPlayerLine.at }) : null

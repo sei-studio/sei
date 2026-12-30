@@ -109,7 +109,7 @@ function setup({ adapter = MC } = {}) {
     tick: (reply) => step(reply, () => orch.handleDispatch('sei:action_tick', { elapsedMs: 10_000 })),
     die: () => step([END], () => orch.handleDispatch('sei:death', { cause: 'fell' })),
     // What the last request put in front of her.
-    last: () => (calls.at(-1).messages.at(-1).content ?? []).map((b) => b.text ?? '').join('\n'),
+    last: () => (calls.at(-1).messages.at(-1).content ?? []).map((b) => b.text ?? (typeof b.content === 'string' ? b.content : '')).join('\n'),
   }
 }
 const PICK = 'make yourself a wooden pickaxe'
@@ -241,6 +241,24 @@ describe('the opposite failures', () => {
     await s.hear('forget it, just come here', [turn(act('stop'), act('goTo', { player: 'Steve' }), say('coming')), END])
     await s.idle()
     expect(orders(s)).toEqual([])
+  })
+  it('coming over is not cut short: it waits for the quiet turn after', async () => {
+    const s = setup()
+    await s.hear(PICK, [turn(say('on it'), GATHER)])
+    await s.hear('come over here for a second', [turn(act('goTo', { player: 'Steve' }), say('coming')), END])
+    expect(s.last()).toContain('goTo ok')
+    expect(orders(s)).toEqual([])
+    await s.idle()
+    expect(orders(s)).toEqual([PICK])
+  })
+  it('is not shown while she follows them on their word, only once she does something else', async () => {
+    const s = setup()
+    await s.hear(PICK, [turn(say('on it'), GATHER)])
+    await s.hear('follow me', [turn(act('follow', { player: 'Steve' }), say('ok')), END])
+    await s.idle()
+    expect(orders(s)).toEqual([])
+    await s.hear('eat something', [turn(say('munch'), act('consumeItem', { item: 'bread' })), END])
+    expect(orders(s)).toEqual([PICK])
   })
   it('taking the work up again ends the note, and finishing it leaves nothing', async () => {
     const s = setup()
