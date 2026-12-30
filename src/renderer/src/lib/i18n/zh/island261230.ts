@@ -31,6 +31,7 @@ export const ZH_ISLAND_261230: Record<string, string> = {
   "The basket has {n} coins for you.": "篮子里有 {n} 枚金币等着你。",
   "This island was saved by a newer version of Sei. Update Sei to see it.": "这座岛是由更新版本的 Sei 保存的。请更新 Sei 后查看。",
   "Sei can't read the island's file right now. Nothing in it was changed.": "Sei 暂时读不了岛的存档。存档没有被改动。",
+  'The island was restored from an earlier day, so the newest things may be missing.': '岛已恢复到较早一天的样子，最新的一些东西可能会缺少。',
   "The island's file was damaged, so it starts anew. The old file was kept.": "岛的存档损坏了，所以从头开始。旧存档已保留。",
   "Flat or diagonal view": "正面或斜向视角",
   "Guild": "公会",

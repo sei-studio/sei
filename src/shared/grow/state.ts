@@ -92,6 +92,8 @@ export interface Today {
 export interface Growth {
   v: number;
   seed: string;
+  /** The coins of the first day were given, and what was before the island was counted. Only this says so. */
+  welcomed: boolean;
   clock: Clock;
   coins: number;
   earned: number;
@@ -103,6 +105,8 @@ export interface Growth {
   seen: string[];
   /** Typed lines that were counted, by companion and date, newest last. */
   lines: Record<string, number>;
+  /** Whose transcript could not be read lately, and from when on it still has to be. */
+  late: Record<string, number>;
   did: Partial<Record<Kind, number>>;
   /** Island age when each was done last. */
   last: Partial<Record<Kind, number>>;
@@ -146,7 +150,7 @@ export const startSlots = (): Partial<Record<Slot, Put>> =>
 
 export function emptyGrowth(seed: string, now: number, tz: number): Growth {
   return {
-    v: GROWTH_VERSION, seed, clock: newClock(now, tz), coins: 0, earned: 0, rest: 0, finds: {}, today: emptyDay(), seen: [], lines: {}, did: {}, last: {}, bonds: {},
+    v: GROWTH_VERSION, seed, welcomed: false, clock: newClock(now, tz), coins: 0, earned: 0, rest: 0, finds: {}, today: emptyDay(), seen: [], lines: {}, late: {}, did: {}, last: {}, bonds: {},
     together: 0, presents: 0, owned: Object.fromEntries(START_PARTS.map((p) => [p, 0])), shelf: [], board: [null, null, null, null],
     quests: { next: 1, done: 0, long: 0, types: [], who: [], tried: [] }, homes: {}, you: { slots: startSlots(), paint: {} }, ground: {}, lands: 0, stage: 0, paid: 0, news: [],
   };
@@ -292,9 +296,11 @@ export function readGrowth(raw: unknown, now: number, tz: number): Growth | null
   const lands = int(g.lands, 0, 2000);
   const board = arr(g.board, 4).map(questOf);
   return {
-    v: GROWTH_VERSION, seed: str(g.seed), clock: clockOf(g.clock, now, tz), coins: int(g.coins), earned: int(g.earned), rest: num(g.rest, 0, 1), finds: counts(g.finds, FINDS),
+    // Without the mark: a file is only ever written after the first day began.
+    v: GROWTH_VERSION, seed: str(g.seed), welcomed: g.welcomed !== false, clock: clockOf(g.clock, now, tz), coins: int(g.coins), earned: int(g.earned), rest: num(g.rest, 0, 1), finds: counts(g.finds, FINDS),
     today: todayOf(g.today), seen: arr(g.seen, MOST_SEEN).map((x) => str(x, 16)).filter(Boolean),
-    lines: Object.fromEntries(rows(g.lines, MOST_LINES).map(([k, v]) => [k, int(v)])), did: counts(g.did, KINDS), last: counts(g.last, KINDS),
+    lines: Object.fromEntries(rows(g.lines, MOST_LINES).map(([k, v]) => [k, int(v)])),
+    late: Object.fromEntries(rows(g.late, MOST_HOMES).map(([k, v]) => [k, num(v, 0, 1e14)])), did: counts(g.did, KINDS), last: counts(g.last, KINDS),
     bonds: Object.fromEntries(rows(g.bonds, MOST_HOMES).map(([k, v]) => [k, bondOf(v)])), together: int(g.together), presents: int(g.presents),
     owned: { ...Object.fromEntries(START_PARTS.map((p) => [p, 0])), ...Object.fromEntries(rows(g.owned, 5000).filter(([k]) => isOwnable(k)).map(([k, v]) => [k, int(v)])) },
     shelf: arr(g.shelf, 12).map((x) => str(x)).filter(isOwnable), board: [0, 1, 2, 3].map((i) => board[i] ?? null),

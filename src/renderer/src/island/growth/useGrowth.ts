@@ -23,6 +23,8 @@ const LOOKS_MS = 8000;
 const AFTER_OPEN_MS = 400;
 /** A call or a game that just ended is written down by then. */
 const AFTER_CHANGE_MS = 1500;
+/** What could not be read or put away is tried again, this often and no more. */
+const RETRY_MS = 120_000;
 /** Coming back to the town sooner than this asks nothing. */
 const AGAIN_MS = 60_000;
 
@@ -35,8 +37,9 @@ async function take<T extends GrowLook>(ask: () => Promise<T | null> | undefined
   const { scope } = useIslandStore.getState();
   const a = await ask()?.catch(() => null);
   if (!a || useIslandStore.getState().scope !== scope) return null;
-  // A refusal that has nothing to show leaves what is there.
-  useGrowthStore.setState(a.growth || a.problem ? { growth: a.growth, problem: a.problem, held: a.held, news: a.growth?.news ?? [] } : {});
+  // A refusal that has nothing to show leaves what is there, and so does a file that cannot be read just now.
+  const growth = a.growth ?? (a.problem === 'unreadable' ? useGrowthStore.getState().growth : null);
+  useGrowthStore.setState(growth || a.problem ? { growth, problem: a.problem, held: a.held, news: growth?.news ?? [] } : {});
   return a;
 }
 export const growLook = (): Promise<GrowLook | null> => take(() => api()?.growLook?.());
@@ -64,6 +67,7 @@ export function useGrowth({ scene, ready, party, looks, doing, shown, bare, say 
   const { growth, problem } = useGrowthStore();
   const scope = useIslandStore((s) => s.scope);
   const last = useRef(0);
+  const said = useRef<readonly string[]>([]);
   const homes = useMemo(() => housesOf(party), [party]);
   const known = party.length > 0 && [...homes.values()].every((c) => OWN_FIGURES[c.id] || looks.has(c.id));
   const open = scene !== null && ready;
@@ -76,6 +80,7 @@ export function useGrowth({ scene, ready, party, looks, doing, shown, bare, say 
   // Another account: nothing of the one before is shown for a moment.
   useEffect(() => {
     last.current = 0;
+    said.current = [];
     useGrowthStore.setState(EMPTY);
   }, [scope]);
 
@@ -117,19 +122,34 @@ export function useGrowth({ scene, ready, party, looks, doing, shown, bare, say 
     if (scene && ready) void scene.setGrowth(JSON.parse(view));
   }, [scene, ready, view]);
 
-  // One line, once: what was said is put away. Not while something lies over the town, where nobody would read it.
-  const news = growth?.news;
-  useEffect(() => {
-    if (!open || !shown || !bare || !news?.length) return;
-    say(newsLine(news, (id) => party.find((c) => c.id === id)?.name ?? null, t));
-    void growAct({ do: 'seen' });
-    // The news is what counts; a new name in the party says nothing twice.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, shown, bare, news]);
   const told = useRef<string | null>(null);
   useEffect(() => {
     if (!open || !shown || !bare || !problem || told.current === problem) return;
     told.current = problem;
     say(problemLine(problem, t));
   }, [open, shown, bare, problem, say, t]);
+  useEffect(() => {
+    if (!open || problem !== 'unreadable') return;
+    const timer = window.setInterval(look, RETRY_MS);
+    return () => window.clearInterval(timer);
+  }, [open, problem, look]);
+
+  // One line, once: what was said is put away. Not while something lies over the town, where nobody would read it. What was said is known
+  // here too, because putting it away can fail (a full disk): then the same news comes back with every answer.
+  const news = growth?.news;
+  const key = news ? JSON.stringify(news) : null;
+  useEffect(() => {
+    if (key === '[]') said.current = [];
+    // One line at a time: a word about the file comes first, and the news with the next answer.
+    if (!open || !shown || !bare || problem || !news?.length) return;
+    const all = news.map((n) => JSON.stringify(n)), fresh = news.filter((_, i) => !said.current.includes(all[i]));
+    said.current = all;
+    if (fresh.length) say(newsLine(fresh, (id) => party.find((c) => c.id === id)?.name ?? null, t));
+    const away = (): void => void growAct({ do: 'seen' });
+    if (fresh.length) away();
+    const timer = window.setInterval(away, RETRY_MS);
+    return () => window.clearInterval(timer);
+    // The news is what counts; a new name in the party says nothing twice.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, shown, bare, problem, key]);
 }

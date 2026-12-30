@@ -17,26 +17,54 @@ export const kindOfGame = (game: string): Kind => (Object.hasOwn(GAMES, game) ? 
 
 const good = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 
-/** `since`: rows before it are left out, whole days of typed lines are not. */
-export function factsOf(who: string, rows: readonly ChatMessage[], since: number, tz: number): Fact[] {
+/** How many of these, in order, lie before `at`. */
+function countBefore(times: readonly number[], at: number): number {
+  let a = 0, b = times.length;
+  while (a < b) {
+    const mid = (a + b) >> 1;
+    if (times[mid] < at) a = mid + 1;
+    else b = mid;
+  }
+  return a;
+}
+
+/**
+ * `since`: rows before it are left out, whole days of typed lines are not. The rows are gone through twice, a piece at a time, so whoever
+ * asks for years of them can let the rest of the app have its turn in between.
+ */
+function* reading(who: string, rows: readonly ChatMessage[], since: number, tz: number, piece: number): Generator<void, Fact[]> {
   const out: Fact[] = [];
   const typed = new Map<string, Fact>();
   const from = since - 86_400_000;
-  const lines = rows.filter((m) => m.role === 'user' && good(m.ts) && m.ts >= from);
-  for (const m of rows) {
+  // When something was said in a call, in order: a call looks up its own part, so a thousand calls do not read everything a thousand times.
+  const spoken: number[] = [];
+  let sorted = true;
+  for (let i = 0; i < rows.length; i++) {
+    if (i % piece === piece - 1) yield;
+    const m = rows[i];
+    if (m.role !== 'user' || !m.voice || !good(m.ts) || m.ts < from) continue;
+    if (spoken.length && m.ts < spoken[spoken.length - 1]) sorted = false;
+    spoken.push(m.ts);
+  }
+  if (!sorted) spoken.sort((a, b) => a - b);
+  for (let i = 0; i < rows.length; i++) {
+    if (i % piece === piece - 1) yield;
+    const m = rows[i];
     if (!good(m.ts) || m.ts < from) continue;
     if (m.role === 'user' && (!m.voice || m.typed)) {
-      const id = `chat:${who}:${dateOf(m.ts, tz)}`;
-      const f = typed.get(id);
-      if (f) Object.assign(f, { at: Math.max(f.at, m.ts), lines: f.lines! + 1 });
-      else typed.set(id, { id, who, kind: 'chat', at: m.ts, ms: 0, lines: 1 });
+      const date = dateOf(m.ts, tz);
+      const f = typed.get(date);
+      if (f) {
+        f.at = Math.max(f.at, m.ts);
+        f.lines! += 1;
+      } else typed.set(date, { id: `chat:${who}:${date}`, who, kind: 'chat', at: m.ts, ms: 0, lines: 1 });
       continue;
     }
     const e = m.role === 'system' ? m.event : undefined;
     if (!e || m.ts < since || !good(e.durationMs)) continue;
     const base = { id: m.id || `${who}:${m.ts}`, who, at: m.ts, ms: e.durationMs };
     if (e.kind === 'call') {
-      out.push({ ...base, kind: 'call', lines: lines.filter((l) => l.voice && l.ts <= m.ts && l.ts >= m.ts - e.durationMs - 60_000).length });
+      out.push({ ...base, kind: 'call', lines: countBefore(spoken, m.ts + 1) - countBefore(spoken, m.ts - e.durationMs - 60_000) });
     } else if (e.kind === 'play') {
       const kind = kindOfGame(String(e.game));
       const c = kind === 'chess' ? e.chess : undefined;
@@ -48,4 +76,17 @@ export function factsOf(who: string, rows: readonly ChatMessage[], since: number
     }
   }
   return [...out, ...[...typed.values()].filter((f) => f.at >= since)];
+}
+
+export function factsOf(who: string, rows: readonly ChatMessage[], since: number, tz: number): Fact[] {
+  return reading(who, rows, since, tz, Infinity).next().value as Fact[];
+}
+/** The same, and everything else in the app goes on meanwhile. */
+export async function factsInPieces(who: string, rows: readonly ChatMessage[], since: number, tz: number, piece = 5000): Promise<Fact[]> {
+  const it = reading(who, rows, since, tz, piece);
+  for (;;) {
+    const r = it.next();
+    if (r.done) return r.value;
+    await new Promise((done) => setImmediate(done));
+  }
 }

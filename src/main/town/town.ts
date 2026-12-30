@@ -34,6 +34,8 @@ import { readTown, writeTown } from './townStore';
 export interface TownWorld {
   /** The companions in the player's party, with the config they were read from. */
   party(cfg: TownConfig): Promise<TownMember[]>;
+  /** On the disk, but not readable in the last look at the party: they are not deleted. */
+  unread?(): readonly string[];
   config(): Promise<TownConfig>;
   doingOf(characterId: string): TownDoing | null;
   changed(s: TownSnapshot): void;
@@ -134,7 +136,9 @@ async function current(cfgIn?: TownConfig): Promise<TownState | null> {
   const cfg = cfgIn ?? (await w.config());
   if (!townOn(cfg)) return null;
   const state = await open(w);
-  state.setRoster(rosterOf(await w.party(cfg), cfg.preferred_name));
+  const party = await w.party(cfg);
+  state.unread = w.unread?.() ?? [];
+  state.setRoster(rosterOf(party, cfg.preferred_name));
   state.sync(Date.now());
   tick(state);
   saveSoon();

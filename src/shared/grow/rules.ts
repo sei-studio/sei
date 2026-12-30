@@ -16,7 +16,7 @@ import {
   AGE_PARTS, COIN_PARTS, DID_PARTS, FIND_OF, FINDS, GIFT_PARTS, LAND_PARTS, LAND_STAGES, landAt, madeId, PARTS, plantOf, PLANTS, stageOf, standsOnGround, WINTER_PARTS,
   type Find, type Slot,
 } from './parts';
-import { countAct, countSitting, dropGone, fillBoard, isDone, madeFor, NEW } from './quests';
+import { clearBoard, countAct, countSitting, fillBoard, isDone, madeFor, NEW } from './quests';
 import { copyOf, emptyDay, emptyGrowth, isPlanted, MOST_LINES, MOST_NEWS, MOST_SEEN, type Growth, type News, type Put, type Quest } from './state';
 import { tonesFor } from './tones';
 import { fitOf, hash, isHex, tasteOf, type Taste } from './taste';
@@ -30,11 +30,13 @@ export interface Input {
   people: readonly Person[];
   /** What happened, at least since `factsSince`. Counted once, however often it is handed over. */
   facts: readonly Fact[];
+  /** Who is on the disk, but whose card or transcript could not be read now. They count as here, and what is missing is counted later. */
+  unread?: readonly string[];
 }
 
 export const newGrowth = (seed: string, now: number, tz: number): Growth => emptyGrowth(seed, now, tz);
 /** Nothing earlier than this needs to be handed to `advance`. Before the first time: everything. */
-export const factsSince = (g: Growth, now: number): number => (g.shelf.length === 0 ? 0 : Math.min(g.clock.last, g.clock.low?.from ?? now, now) - 2 * DAY);
+export const factsSince = (g: Growth, now: number): number => (!g.welcomed ? 0 : Math.min(g.clock.last, g.clock.low?.from ?? now, now) - 2 * DAY);
 
 const mark = (id: string): string => Math.floor(hash(id) * 4294967296).toString(36) + Math.floor(hash('b', id) * 46656).toString(36);
 
@@ -100,10 +102,12 @@ interface Run {
   g: Growth;
   t: Tuning;
   news: News[];
+  /** `g.seen`, to look things up in. */
+  seen: Set<string>;
 }
 
 /** One fact. `date`: the running day it falls in; `pays`: brings coins and finds; `old`: from before the island. */
-function count({ g, t, news }: Run, f: Fact, at: number, date: string, pays: boolean, old: boolean): void {
+function count({ g, t, news, seen }: Run, f: Fact, at: number, date: string, pays: boolean, old: boolean): void {
   let s: Omit<Sitting, 'beside'>;
   if (f.kind === 'chat') {
     const had = g.lines[f.id] ?? 0;
@@ -115,7 +119,8 @@ function count({ g, t, news }: Run, f: Fact, at: number, date: string, pays: boo
     s = { ...now, lines: now.lines - had, counts: now.counts && !judge({ ...f, lines: had }).counts };
   } else {
     const m = mark(f.id);
-    if (g.seen.includes(m)) return;
+    if (seen.has(m)) return;
+    seen.add(m);
     g.seen.push(m);
     s = judge(f);
   }
@@ -187,17 +192,20 @@ const tastesOf = (people: readonly Person[]): Map<string, Taste> => new Map(peop
 export function advance(was: Growth, input: Input, t: Tuning = TUNING): { g: Growth; news: News[] } {
   const g = copyOf(was);
   const news: News[] = [];
-  const run: Run = { g, t, news };
+  const run: Run = { g, t, news, seen: new Set(g.seen) };
   const { now, tz, people } = input;
   const tastes = tastesOf(people);
-  const first = g.shelf.length === 0;
-  const since = factsSince(g, now);
+  const first = !g.welcomed;
+  g.welcomed = true;
+  const since = factsSince(was, now);
+  const unread = new Set(input.unread ?? []);
   // A row with a time that is still to come was written by a clock that ran ahead: it happened, at the latest, now.
   const facts = input.facts
-    .filter((f) => Number.isFinite(f.at) && f.at >= since)
+    .filter((f) => Number.isFinite(f.at) && f.at >= Math.min(since, was.late[f.who] ?? since))
     .map((f) => ({ f, at: Math.min(f.at, now) }))
     .sort((a, b) => a.at - b.at || (a.f.id < b.f.id ? -1 : 1));
 
+  let begun = false;
   if (first) {
     let past = 0;
     for (const { f, at } of facts) {
@@ -210,7 +218,7 @@ export function advance(was: Growth, input: Input, t: Tuning = TUNING): { g: Gro
     news.push({ kind: 'welcome', coins, known: Object.keys(g.owned).length });
   } else {
     const before = g.clock;
-    const fresh = facts.filter(({ f }) => (f.kind === 'chat' ? (g.lines[f.id] ?? 0) < (f.lines ?? 0) : !g.seen.includes(mark(f.id))) && judge(f).counts);
+    const fresh = facts.filter(({ f }) => (f.kind === 'chat' ? (g.lines[f.id] ?? 0) < (f.lines ?? 0) : !run.seen.has(mark(f.id))) && judge(f).counts);
     const step = tick(before, now, tz, t.basketHours, fresh.map(({ at }) => dateOf(at, tz)));
     const plants = grown(g);
     const stages = new Map(Object.entries(g.ground).flatMap(([k, p]) => (isPlanted(p) ? [[k, stageOf(plantOf(p.plant)!, before.age - p.since)] as const] : [])));
@@ -221,7 +229,11 @@ export function advance(was: Growth, input: Input, t: Tuning = TUNING): { g: Gro
       g.clock = { ...step.clock, date };
       for (const { f, at } of facts) {
         const on = step.held || dateOf(at, tz) < before.date ? before.date : dateOf(at, tz);
-        if (on === date || (date === step.clock.date && !step.begun.includes(on) && on !== before.date)) count(run, f, at, date, paid.has(date), false);
+        if (on === date || (date === step.clock.date && !step.begun.includes(on) && on !== before.date)) {
+          // Read late: it counts for the day it was on, and what is older than the island is only remembered.
+          const late = f.who in was.late;
+          count(run, f, at, late ? dateOf(at, tz) : date, paid.has(date), late && at < before.born);
+        }
       }
       if (date !== before.date) hand(run, people, tastes, true, false);
     }
@@ -241,10 +253,10 @@ export function advance(was: Growth, input: Input, t: Tuning = TUNING): { g: Gro
       if (isPlanted(p) && s > stage) news.push({ kind: 'grown', spot, plant: p.plant, stage: s });
     }
     hand(run, people, tastes, false, false);
-    // Those who are gone leave no request behind.
-    const gone = dropGone(g, new Set(people.map((p) => p.id)));
-    fillBoard(g, people, tastes, t, step.begun.length ? undefined : gone);
+    begun = step.begun.length > 0;
   }
+  for (const p of people) if (!unread.has(p.id)) delete g.late[p.id];
+  for (const id of unread) g.late[id] ??= since;
 
   for (const p of people) {
     if (!p.housed || g.homes[p.id]) continue;
@@ -252,7 +264,10 @@ export function advance(was: Growth, input: Input, t: Tuning = TUNING): { g: Gro
     if (!first) news.push({ kind: 'moved_in', who: p.id });
   }
   news.push(...liveOn(g, people, tastes, t, first));
-  if (first) fillBoard(g, people, tastes, t);
+  // After the houses: what somebody got meanwhile need not be given any more.
+  const { free, done } = clearBoard(g, people, unread, t);
+  for (const id of done) news.push({ kind: 'quest', id });
+  fillBoard(g, people, tastes, t, first || begun ? undefined : free);
   fillShelf(g, t);
   g.seen = g.seen.slice(-MOST_SEEN);
   g.lines = Object.fromEntries(Object.entries(g.lines).slice(-MOST_LINES));

@@ -2743,6 +2743,7 @@ export const JA: Record<string, string> = {
   "The basket has {n} coins for you.": "かごに{n}枚のコインがたまっています。",
   "This island was saved by a newer version of Sei. Update Sei to see it.": "この島は新しいバージョンの Sei で保存されています。Sei を更新すると表示されます。",
   "Sei can't read the island's file right now. Nothing in it was changed.": "今は島のファイルを読み込めません。中身は変更していません。",
+  'The island was restored from an earlier day, so the newest things may be missing.': '島を以前の日の状態に戻しました。最近のものは一部なくなっているかもしれません。',
   "The island's file was damaged, so it starts anew. The old file was kept.": "島のファイルが壊れていたため、最初から始まります。古いファイルは残してあります。",
   "Flat or diagonal view": "正面または斜めの表示",
   "Guild": "ギルド",

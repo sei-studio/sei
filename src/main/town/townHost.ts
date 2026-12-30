@@ -55,6 +55,7 @@ export function wireTown(deps: { statusOf(characterId: string): BotStatus | unde
         return { id: c.id, housed: housed.has(c.id), house: housed.get(c.id), look: lookFor(c.id, row?.look), about: c.about };
       });
     },
+    unread: cards.unread,
     rows: (id, from) => rowsSince(path.join(paths.memoryDir(id), 'chat.jsonl'), from),
     told: (news, by) => void townBuilt(news, by).catch(() => {}),
     report: townReport,
@@ -62,6 +63,7 @@ export function wireTown(deps: { statusOf(characterId: string): BotStatus | unde
   initTown({
     config: loadConfig,
     party: async (cfg) => (await party(cfg)).map((c) => ({ id: c.id, name: c.name, created: c.created })),
+    unread: cards.unread,
     doingOf: (id) =>
       doingFrom({ status: deps.statusOf(id), chess: isChessActive(id), draw: isDrawActive(id), share: getBackseatState(id) !== null, call: isCallActive(id) }),
     changed: (s) => deps.send(IpcChannel.town.changed, s),

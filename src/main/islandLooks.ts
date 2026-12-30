@@ -4,9 +4,10 @@
  * only the size and whose it is are checked.
  */
 import { z } from 'zod';
-import { updateConfig } from './configStore';
+import { access } from 'node:fs/promises';
+import { loadConfig, updateConfig } from './configStore';
 import { listCharacters } from './characterStore';
-import { getActiveScope } from './paths';
+import { getActiveScope, paths } from './paths';
 
 /** A look is about 500 characters. */
 const MOST_CHARS = 2000;
@@ -19,6 +20,12 @@ export async function keepIslandLooks(raw: unknown): Promise<void> {
   if (!given.success) return;
   const scope = getActiveScope();
   const here = new Set((await listCharacters()).map((c) => c.id));
+  // Only who has no file any more is gone: one that cannot be read just now keeps their look.
+  const gone = new Set<string>();
+  for (const id of Object.keys((await loadConfig()).island_looks ?? {})) {
+    if (here.has(id)) continue;
+    await access(paths.characterPath(id)).catch((err: NodeJS.ErrnoException) => { if (err.code === 'ENOENT') gone.add(id); });
+  }
   if (getActiveScope() !== scope) return;
   const good = Object.entries(given.data).flatMap(([id, row]): [string, unknown][] => {
     const ok = here.has(id) ? Row.safeParse(row) : null;
@@ -26,7 +33,7 @@ export async function keepIslandLooks(raw: unknown): Promise<void> {
   });
   if (!good.length) return;
   await updateConfig(
-    (cfg) => ({ ...cfg, island_looks: Object.fromEntries([...Object.entries(cfg.island_looks ?? {}).filter(([id]) => here.has(id)), ...good]) }),
+    (cfg) => ({ ...cfg, island_looks: Object.fromEntries([...Object.entries(cfg.island_looks ?? {}).filter(([id]) => !gone.has(id)), ...good]) }),
     { scope },
   );
 }

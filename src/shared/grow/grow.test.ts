@@ -1,7 +1,7 @@
 /** The island's growth (T845): coins, requests, learning, houses, land, and what a clock can and cannot do. */
 import { describe, expect, it } from 'vitest';
 import {
-  act, advance, COIN_PARTS, dateOf, DAY, DID_PARTS, EASY, factsSince, FIND_OF, fitOf, HOUR, isPlanted, judge, KINDS, LAND_PARTS, landAt, landLeft, madeId, newGrowth, nextThings, PARTS, priceOf, readGrowth, SLOTS,
+  act, advance, COIN_PARTS, dateOf, DAY, DID_PARTS, EASY, factsSince, FIND_OF, fitOf, hash, HOUR, isPlanted, judge, KINDS, LAND_PARTS, landAt, landLeft, madeId, newGrowth, nextThings, PARTS, priceOf, readGrowth, SLOTS,
   spotsOf, tasteOf, TUNING, paintOn, tonesFor, tonesOf, twins, type Action, type Fact, type Growth, type Person,
 } from '.';
 
@@ -279,6 +279,106 @@ describe('requests', () => {
     expect(gone.board.every((q) => !q || q.who !== who || q.have >= q.need)).toBe(true);
     expect(gone.board[2]).not.toBeNull();
   });
+  describe('can all be finished', () => {
+    const many = (k: number): Person[] => Array.from({ length: k }, (_, i) => person(`p${i}`, { housed: i < 5 }));
+    const HABITS: Record<string, Fact['kind'][]> = { 'only chat': ['chat'], 'only calls': ['call'], 'only Minecraft': ['world'], 'only Stardew': ['farm'], 'only DST': ['wild'], 'only chess': ['chess'], 'a bit of everything': ['chat', 'call', 'world', 'chess', 'draw'] };
+    const today = (kinds: readonly Fact['kind'][], people: readonly Person[], at: number): Fact[] =>
+      kinds.flatMap((k) => people.map((p) => (k === 'chat' ? chat(p.id, at, 20) : did(p.id, k, at, 45, { lines: 9, finished: true, moves: 30, won: true }))));
+    /** Does everything this player can do for ten days, and says whether the request got done. */
+    function finishes(g: Growth, id: number, at: number, kinds: readonly Fact['kind'][], people: Person[]): boolean {
+      const now = (): Growth['board'][number] => g.board.find((q) => q?.id === id) ?? null;
+      const tries = (a: Action): void => { g = act(g, a, people).g; };
+      for (let d = 1; d <= 10; d++) {
+        const q = now();
+        if (!q) return false;
+        if (q.have >= q.need) return true;
+        g = rich(g);
+        if (q.type === 'make') { tries({ do: 'learn', id: g.shelf[0] }); for (const id of Object.keys(g.owned)) if (PARTS.get(id)?.hard) tries({ do: 'make', part: id, find: 'glass' }); }
+        if (q.type === 'plant') tries({ do: 'plant', spot: spotsOf(g).find((s) => !g.ground[s])!, plant: 'oak' });
+        if (q.type === 'wish') { while ((g.finds[q.find!] ?? 0) < 2) tries({ do: 'buy_find', find: q.find! }); tries({ do: 'make', part: q.part!, find: q.find! }); }
+        if (q.type === 'give' || q.type === 'wish') for (const id of q.type === 'wish' ? [madeId(q.part!, q.find!)] : Object.keys(g.owned)) if (now() && now()!.have < q.need) tries({ do: 'give', who: q.who!, id });
+        // Talking, calls, and what comes with the app are there for everybody.
+        g = look(g, at + d * DAY, today([...new Set([...kinds, 'chat', 'call', 'watch', 'chess', 'draw'] as const)], people, at + d * DAY), people);
+      }
+      return (now()?.have ?? 0) >= (now()?.need ?? 1);
+    }
+    /** Plays, hands in what is done, and tries out every request once. Returns those that never got done. */
+    function stuck(days: number, seed: string, on: (d: number) => { kinds: readonly Fact['kind'][]; people: Person[]; check?: boolean }): string[] {
+      const bad: string[] = [], tried = new Set<string>();
+      let g = start([], on(0).people, seed);
+      for (let d = 1; d <= days; d++) {
+        const { kinds, people, check = true } = on(d), at = T0 + d * DAY;
+        // Not every day, and not with everybody: so some stay open.
+        g = look(g, at, today(kinds, people.filter((_, i) => hash(seed, d, i) < 0.5), at), people);
+        for (const q of g.board) if (q && q.have >= q.need) g = act(g, { do: 'claim', quest: q.id }, people).g;
+        const key = `${people.length} ${kinds.join()}`;
+        for (const q of g.board) {
+          if (!q || !check || tried.has(`${key} ${q.id}`)) continue;
+          tried.add(`${key} ${q.id}`);
+          if (!finishes(g, q.id, at, kinds, people)) bad.push(`day ${d}, ${people.length} here: ${q.type} ${q.kind ?? ''} ${q.need}`);
+        }
+      }
+      expect(tried.size).toBeGreaterThan(days / 6);
+      return bad;
+    }
+    it.each(Object.keys(HABITS).flatMap((h) => [1, 2, 8].map((k) => [h, k] as const)))('%s, %d companions', (h, k) => {
+      for (const seed of ['a', 'b', 'c', 'd']) expect(stuck(60, seed, () => ({ kinds: HABITS[h], people: many(k) }))).toEqual([]);
+    }, 30_000);
+    it('also when companions leave', () => {
+      for (const seed of ['a', 'b', 'c', 'd']) for (const left of [1, 2]) expect(stuck(50, seed, (d) => ({ kinds: HABITS['a bit of everything'], people: many(d < 25 ? 8 : left) }))).toEqual([]);
+    }, 30_000);
+    it('also when a game is gone, after some weeks without it', () => {
+      for (const seed of ['a', 'b', 'c', 'd', 'e', 'f']) expect(stuck(110, seed, (d) => ({ kinds: d < 30 ? ['world', 'farm'] : ['chat'], people: many(2), check: d < 30 || d > 78 }))).toEqual([]);
+    }, 30_000);
+  });
+  it('for a game wait for weeks, and make room when it was not played for so long that it may be gone', () => {
+    let g = look(start(), T0 + HOUR, [did('ada', 'world', T0 + HOUR, 60)]);
+    g.board[2] = { id: 90, day: 1, type: 'time', kind: 'world', need: 120, have: 60, marks: [], coins: 44, gives: { find: 'ore', finds: 4 } };
+    for (let d = 1; d <= 44; d++) g = look(g, T0 + d * DAY);
+    expect(g.board[2]!.id).toBe(90);
+    for (let d = 45; d <= 47; d++) g = look(g, T0 + d * DAY);
+    expect(g.board[2]!.kind).not.toBe('world');
+  });
+  it('what cannot be finished any more costs nothing: what was done for it is paid, and no swap is used', () => {
+    const three = [...PEOPLE, person('cat'), person('dot')];
+    const g = look(start([], three), T0 + HOUR, [], three);
+    g.board[2] = { id: 90, day: 1, type: 'friends', need: 4, have: 2, marks: ['cat', 'dot'], coins: 45, gives: { find: 'ribbon', finds: 4 } };
+    expect(look(g, T0 + 2 * HOUR, [], three.slice(0, 3)).board[2]!.id).toBe(90);
+    const gone = look(g, T0 + 2 * HOUR, [], three.slice(3));
+    expect(gone.board[2]!.type).not.toBe('friends');
+    expect(gone.coins - look({ ...g, board: [null, null, null, null] }, T0 + 2 * HOUR, [], three.slice(3)).coins).toBe(22);
+    expect(gone.today.swaps).toBe(0);
+  });
+  it('a wish that came true without the player is done, and one for somebody without a house makes room', () => {
+    const g = look(start(), T0 + HOUR);
+    const wish = { id: 90, day: 1, type: 'wish' as const, who: 'ada', need: 1, have: 0, marks: [], coins: 45, part: 'barrel', find: 'glass' as const, gives: {} };
+    g.board[2] = wish;
+    expect(look(g, T0 + 2 * HOUR).board[2]).toMatchObject({ id: 90, have: 0 });
+    expect(look(g, T0 + 2 * HOUR, [], [{ ...PEOPLE[0], housed: false }, PEOPLE[1]]).board[2]!.id).not.toBe(90);
+    g.homes.ada.yard.push({ part: 'barrel', find: 'glass', since: 0, by: 'self' });
+    expect(look(g, T0 + 2 * HOUR).board[2]).toMatchObject({ id: 90, have: 1 });
+  });
+  it('stay while somebody only could not be read, and what they did is counted later', () => {
+    const g = look(start(), T0 + HOUR, [chat('ada', T0 + HOUR, 1), chat('ben', T0 + HOUR, 1)]);
+    const q = g.board[0]!, others = PEOPLE.filter((p) => p.id !== q.who);
+    let away = advance(g, { now: T0 + 2 * HOUR, tz: TZ, people: others, facts: [], unread: [q.who!] }).g;
+    expect(away.board[0]).toMatchObject({ id: q.id, have: 1 });
+    // Much later than anything is read again otherwise.
+    const said = did(q.who!, 'call', T0 + 3 * HOUR, 30, { lines: 9 });
+    for (let d = 1; d <= 9; d++) away = advance(away, { now: T0 + d * DAY, tz: TZ, people: PEOPLE, facts: [], unread: [q.who!] }).g;
+    expect(away.did.call).toBeUndefined();
+    const back = look(readGrowth(JSON.parse(JSON.stringify(away)), T0, TZ)!, T0 + 10 * DAY, [said]);
+    expect([back.did.call, back.bonds[q.who!].date, back.late]).toEqual([1, dateOf(T0, TZ), {}]);
+  });
+  it('the years before the island, read late, are remembered and pay nothing twice', () => {
+    const past = Array.from({ length: 30 }, (_, i) => did('ada', 'world', T0 - (40 - i) * DAY, 60));
+    let g = advance(newGrowth('seed', T0, TZ), { now: T0, tz: TZ, people: PEOPLE, facts: [], unread: ['ada'] }).g;
+    g = look(g, T0 + HOUR);
+    const plain = look(start(), T0 + HOUR);
+    const later = look({ ...g, late: { ada: 0 } }, T0 + 2 * HOUR, past);
+    expect([later.did.world, later.bonds.ada.days]).toEqual([30, 30]);
+    expect(later.coins).toBe(look(plain, T0 + 2 * HOUR).coins);
+  });
   it('can be put away twice a day', () => {
     let g = start();
     g = does(g, { do: 'other', quest: g.board[0]!.id });
@@ -479,6 +579,16 @@ it('asks for no more than the last days once it runs', () => {
 });
 
 describe('reading', () => {
+  it('the coins of the first day come once, also when the workshop is empty or full of things nobody knows', () => {
+    const g = look(start(), T0 + HOUR, [chat('ada', T0 + HOUR, 5)]);
+    for (const shelf of [undefined, [], ['a part of next year']]) {
+      const again = look(readGrowth({ ...JSON.parse(JSON.stringify(g)), shelf }, T0, TZ)!, T0 + HOUR);
+      expect([again.coins, again.shelf.length, again.news.filter((x) => x.kind === 'welcome').length]).toEqual([g.coins, TUNING.shelf, 1]);
+    }
+    // A file from before the mark.
+    const { welcomed: _, ...old } = JSON.parse(JSON.stringify(g)) as Growth;
+    expect(look(readGrowth(old, T0, TZ)!, T0 + HOUR).coins).toBe(g.coins);
+  });
   it('takes no file for a file that is none', () => {
     for (const x of [null, 7, [], {}, { v: 2, seed: 'x' }, { v: 1 }]) expect(readGrowth(x, T0, TZ)).toBeNull();
   });
