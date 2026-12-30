@@ -115,10 +115,13 @@ function makeProfile(configHome, o) {
 /** Every app started here, so a script that stops half way can put them away. */
 export const running = new Set();
 
-/** o: makeProfile's options plus { args, size: [w, h], hour, repo, onPageError } */
+/**
+ * o: makeProfile's options plus { args, size: [w, h], hour, repo, onPageError }, or { again: what close({ keep: true }) gave back } for the
+ * same profile once more.
+ */
 export async function launch(o = {}) {
-  const configHome = fs.mkdtempSync(path.join(tmpdir(), 'sei-island-'));
-  const configFile = makeProfile(configHome, o);
+  const configHome = o.again ?? fs.mkdtempSync(path.join(tmpdir(), 'sei-island-'));
+  const configFile = o.again ? path.join(configHome, PROFILE, 'profiles/local/config.json') : makeProfile(configHome, o);
   const app = await electron.launch({
     executablePath: path.join(HERE, 'node_modules/electron/dist/electron'),
     args: ['--no-sandbox', ...(o.args ?? []), o.repo ?? HERE],
@@ -147,10 +150,13 @@ export async function launch(o = {}) {
       main(({ BrowserWindow }, [c, p]) => {
         for (const w of BrowserWindow.getAllWindows()) if (w.webContents.getURL().includes('renderer/index.html')) w.webContents.send(c, p);
       }, [channel, payload]),
-    async close() {
+    /** `now`: ended from outside, without a goodbye. */
+    async close({ keep = false, now = false } = {}) {
       running.delete(a);
+      if (now) app.process().kill('SIGKILL');
       await Promise.race([app.close(), new Promise((r) => setTimeout(r, 8000))]).catch(() => {});
       try { process.kill(app.process().pid, 'SIGKILL'); } catch { /* gone */ }
+      if (keep) return configHome;
       fs.rmSync(configHome, { recursive: true, force: true });
     },
   };

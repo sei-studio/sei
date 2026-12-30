@@ -4,7 +4,7 @@
  *
  *   VITE_SEI_ISLAND=1 npm run build
  *   xvfb-run -a -s '-screen 0 1700x1000x24' node scripts/island-shots.mjs \
- *     [--out island-shots] [--saved island] [--only classic,buildings,look,ways,sides,chat,roofs,life,rest,forms,words,memory,crowd,small,fallback] [--size 1440x900] [--repo <other checkout>] [--cast people.json with --only crowd]
+ *     [--out island-shots] [--saved island] [--only classic,buildings,look,ways,sides,chat,roofs,life,rest,forms,words,memory,crowd,restart,small,fallback] [--size 1440x900] [--repo <other checkout>] [--cast people.json with --only crowd]
  *
  * Launches the built Electron app on a synthetic profile with a local stand-in
  * for Ollama (island-app.mjs), so the quick chat goes through the real chat
@@ -23,7 +23,7 @@ const arg = (name, dflt) => {
   return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : dflt;
 };
 const OUT = path.resolve(arg('out', 'island-shots'));
-const ONLY = arg('only', 'classic,buildings,look,ways,sides,chat,roofs,life,rest,forms,words,memory,crowd,small,fallback').split(',');
+const ONLY = arg('only', 'classic,buildings,look,ways,sides,chat,roofs,life,rest,forms,words,memory,crowd,restart,small,fallback').split(',');
 const SIZE = arg('size', '1440x900').split('x').map(Number);
 
 fs.mkdirSync(OUT, { recursive: true });
@@ -861,6 +861,39 @@ async function cast() {
   await close();
 }
 
+/** What is still there after the app was ended from outside: everybody's figure, and what was being made in Your look. */
+async function restart() {
+  const portrait = path.join(HERE, 'src/renderer/src/lib/seilink/__fixtures__/sui-portrait.png');
+  const cast = ['One', 'Two', 'Three'].map((name) => ({ name, source: 'A baker.', expanded: 'A baker.', description: 'A baker.', portrait: name === 'Three' ? undefined : portrait }));
+  const people = (page) => page.evaluate(() => Object.fromEntries([...document.querySelector('[data-island-paused]').islandScene.crowd.all.values()].map((w) => [w.person.name, w.person.figure])));
+  const drawn = (page) => page.waitForFunction(() => { const all = [...(document.querySelector('[data-island-paused]')?.islandScene?.crowd.all.values() ?? [])]; return all.length === 7 && all.filter((w) => w.person.figure.startsWith('{')).length >= 4; }, null, { timeout: 120_000 });
+  const first = await startIsland({ cast });
+  await drawn(first.page);
+  await townReady(first.page);
+  const before = await people(first.page);
+  check('restart: two with one portrait do not look alike', before.One !== before.Two);
+  const cfg = () => JSON.parse(fs.readFileSync(first.configFile, 'utf8'));
+  check('restart: the two with a portrait are saved, the one without is not', Object.keys(cfg().island_looks ?? {}).length === 2);
+  await fromHouse(first.page, 'Your look');
+  await first.page.locator('#look-choices').getByRole('radio', { name: 'Afro', exact: true }).click();
+  await first.page.waitForTimeout(2500);
+  check('restart: a change in Your look is saved while it is open', cfg().island_look?.hair === 'Afro', JSON.stringify(cfg().island_look?.hair));
+  const again = await first.close({ keep: true, now: true });
+  // The second one turns out to be the older one, as a companion from World can be.
+  const cards = path.join(path.dirname(first.configFile), 'characters');
+  for (const f of fs.readdirSync(cards)) {
+    const card = f === 'index.json' ? {} : JSON.parse(fs.readFileSync(path.join(cards, f), 'utf8'));
+    if (card.name === 'Two') fs.writeFileSync(path.join(cards, f), JSON.stringify({ ...card, created: '2020-01-01T00:00:00.000Z' }));
+  }
+  const second = await startIsland({ again });
+  await drawn(second.page);
+  await townReady(second.page);
+  const after = await people(second.page);
+  check('restart: One and Two look the way they did', after.One === before.One && after.Two === before.Two);
+  await shot(second.page, 'restart');
+  await second.close();
+}
+
 /** The smallest window with a full party: nothing on top of the faces. */
 async function small() {
   const { page, close, window } = await startIsland({ extra: 1, size: [1000, 560] });
@@ -913,7 +946,7 @@ async function fallback() {
 
 const model = await startModel();
 try {
-  for (const part of [classic, buildings, look, ways, sides, chat, roofs, life, rest, forms, words, memory, crowd, small, fallback]) if (ONLY.includes(part.name)) await part();
+  for (const part of [classic, buildings, look, ways, sides, chat, roofs, life, rest, forms, words, memory, crowd, restart, small, fallback]) if (ONLY.includes(part.name)) await part();
 } catch (err) {
   failed += 1;
   console.error(err);
