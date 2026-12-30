@@ -670,13 +670,25 @@
 
 /* Where to send her: a list under the buttons. */
 .places {
-  max-height: min(224px, 26vh);
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
   margin-top: 8px;
-  overflow: auto;
 }
 
 .places .row {
-  min-height: 44px;
+  min-height: 40px;
+  padding: 6px 8px;
+  font-size: 17px;
+  line-height: 19px;
+}
+
+/* Long words and names take a second line, all of them stay in sight. */
+.places .row span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* A small picture over somebody's head. */

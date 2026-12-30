@@ -46,9 +46,17 @@ const lastStamp = () => { for (const q of [...model.seen].reverse()) { const m =
 const truth = async (id) => (await page.evaluate(() => window.sei.town.view({ seen: 'open', playerAt: document.querySelector('[data-island-paused]').islandScene.where('player').place })))?.figures[id];
 async function quick(id, text) {
   await page.keyboard.press('Escape');
-  await page.mouse.click(...(await personSpot(page, id)));
   const field = page.locator('[data-island-quick-chat] input');
-  await field.waitFor();
+  await field.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => !document.querySelector('[data-island-paused]').islandScene.glide);
+  // Without a graphics card a picture takes so long that somebody who walks is elsewhere when the click lands.
+  for (let i = 0; i < 4 && !(await field.count()); i++) {
+    await rest(id);
+    await page.waitForTimeout(400);
+    await page.mouse.click(...(await personSpot(page, id)));
+    await field.waitFor({ timeout: 5000 }).catch(() => {});
+  }
+  await field.waitFor({ timeout: 1000 });
   if (!text) return;
   await field.fill(text);
   await page.keyboard.press('Enter');
@@ -139,13 +147,13 @@ try {
     await page.getByRole('button', { name: 'Go to' }).click();
     await page.waitForTimeout(300);
     await shot('8-menu-places');
-    await page.locator('[data-place="bigTree"]').click();
+    await page.locator('[data-place="tower"]').click();
     check('menu: she sets off', await until(async () => (await place(LYRA)).moving, 5000));
-    await page.waitForTimeout(1200);
+    await page.waitForTimeout(500);
     await page.getByRole('button', { name: 'Stay', exact: true }).click();
     await page.waitForTimeout(500);
     await rest(LYRA);
-    check('menu: Stay ends the walk half way', (await place(LYRA)).place !== 'bigTree', JSON.stringify(await place(LYRA)));
+    check('menu: Stay ends the walk half way', (await place(LYRA)).place !== 'tower', JSON.stringify(await place(LYRA)));
     await page.getByRole('button', { name: 'Go to' }).click();
     await page.locator('[data-place="bigTree"]').click();
     await page.waitForTimeout(500); await rest(LYRA);
@@ -162,11 +170,21 @@ try {
     await page.evaluate(() => { window.sei.onLan((s) => { window.__lan = s.kind; }); });
     const mc = createRequire(import.meta.url)('minecraft-protocol');
     const server = mc.createServer({ 'online-mode': false, version: '1.21.1', port: 0, host: '127.0.0.1', motd: 'A test world', keepAlive: false });
+    // Just enough of a world to stand in: the first packets, and nothing around.
     let joined = 0;
-    server.on('playerJoin', () => (joined += 1));
+    const { loginPacket } = createRequire(import.meta.url)('minecraft-data')('1.21.1');
+    server.on('playerJoin', (c) => {
+      joined += 1;
+      c.on('error', () => {});
+      c.write('login', { ...loginPacket, entityId: c.id });
+      c.write('position', { x: 0, y: 100, z: 0, yaw: 0, pitch: 0, flags: 0, teleportId: 1 });
+      c.write('update_health', { health: 20, food: 20, foodSaturation: 5 });
+    });
     server.on('error', (e) => console.log(`     server: ${e.message}`));
     try {
       model.think = ({ line, last }) => (/jetty/.test(line) && last.role !== 'tool' ? { say: 'Going.', call: { name: 'town', input: { do: 'go', what: 'jetty' } } } : 'Mhm.');
+      // Out of the way: two at the portal hide each other.
+      await page.evaluate(() => void document.querySelector('[data-island-paused]').islandScene.walk('player', 'yourHouse'));
       check('game: the app sees the world', await until(() => page.evaluate(() => window.__lan === 'open'), 60_000));
       await quick(SUI, 'go to the jetty');
       check('game: she sets off to the jetty', await until(async () => (await truth(SUI))?.at === 'jetty' && (await place(SUI)).moving));
@@ -175,6 +193,8 @@ try {
       check('game: the main process sends her to the portal', await until(async () => (await truth(SUI))?.at === 'portal', 30_000), JSON.stringify(await truth(SUI)));
       check('game: she is at the portal', await until(async () => (await place(SUI)).place === 'portal' && !(await place(SUI)).moving, 60_000), JSON.stringify(await place(SUI)));
       await shot('10-game');
+      check('game: she is in the world', await until(async () => { const d = (await truth(SUI))?.doing; return d?.kind === 'game' && !d.waiting; }, 120_000), JSON.stringify((await truth(SUI))?.doing));
+      await page.waitForTimeout(3000);
       const n = model.seen.length;
       await page.evaluate((id) => window.sei.chatSend({ characterId: id, text: 'how is it' }), SUI).catch(() => {});
       const during = model.seen.slice(n);
@@ -185,7 +205,7 @@ try {
       check('game: back on the island afterwards', await until(async () => { const f = await truth(SUI); return f && f.doing === null; }, 60_000), JSON.stringify(await truth(SUI)));
       await quick(SUI, 'that was fun');
       await until(() => model.seen.length > n + during.length);
-      console.log(`     ${lastStamp()}`);
+      check('game: the next turn knows where she comes from', /You just came back from Minecraft with Mika/.test(lastStamp() ?? ''), lastStamp());
     } finally {
       server.close();
     }
