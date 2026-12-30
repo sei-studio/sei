@@ -81,11 +81,6 @@
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 8px rgba(0, 0, 0, 0.55);
 }
 
-/* The launch hint sits over the grid lines there: full ink. */
-.openSea .launchHint {
-  color: var(--scene-ink);
-}
-
 .stage {
   position: relative;
   flex: 1;
@@ -166,12 +161,21 @@
   text-shadow: var(--scene-text-shadow);
 }
 
-/* First turn only: what to click. Longer than a tag, so it may wrap. */
-.firstHint {
-  max-width: min(560px, 80vw);
+/* First turn only: what to click. A sentence to read, not a tag: sans, larger,
+   full ink on both scenes, and it may wrap. */
+.firstHint,
+.openSea .firstHint {
+  /* The centred strip would shrink it to half the scene and wrap it onto the board. */
+  width: max-content;
+  max-width: min(680px, 72vw);
+  font-family: var(--sans);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.35;
   white-space: normal;
   text-align: center;
-  line-height: 1.5;
+  color: var(--scene-ink);
 }
 
 /* "{Name} couldn't move" + Try again: the turn line with a borderless action. */
@@ -566,6 +570,7 @@
   inset: 0;
   z-index: 3;
   overflow: hidden;
+  container-type: size;
 }
 
 .hudResultRow {
@@ -613,12 +618,33 @@
 
 .launchHint {
   margin: 0;
-  max-width: 340px;
+  max-width: 380px;
   font-family: var(--sans);
-  font-size: 13.5px;
-  line-height: 1.5;
-  color: var(--scene-ink-soft);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.45;
+  text-wrap: balance;
+  color: var(--scene-ink);
   text-shadow: var(--scene-text-shadow);
+}
+
+/* The smallest window leaves the scene about 200px: one-line hint, tighter
+   rows, so the title is not cut off. */
+@container (max-height: 270px) {
+  .launchContent {
+    gap: 8px;
+    padding-top: 8px;
+  }
+
+  .launchTitle {
+    font-size: 26px;
+    line-height: 1.15;
+  }
+
+  .launchHint {
+    max-width: 680px;
+    font-size: 14px;
+  }
 }
 
 .launchError {
