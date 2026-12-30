@@ -2102,7 +2102,9 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     // as one she started (ownRepeats startedTurns).
     const startedLine = isStartedTrigger(loop._currentIterationTrigger ?? loop._triggerEvent)
     if ((loop._currentIterationTrigger ?? loop._triggerEvent) === 'sei:attacked') {
-      _lastFightLineAt = Date.now()
+      // Before _lastHitLineAt moves on: does this line go on with that fight?
+      if (!inHitTalk(loop._fightMobId != null ? { attacker: { id: loop._fightMobId } } : null)) _hitTalkFrom = Date.now()
+      _lastHitLineAt = Date.now()
       _lastFightMobId = loop._fightMobId ?? null
     }
     // 260703: any line actually reaching the player counts as this session's
@@ -2358,8 +2360,11 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     }
   }
   // 261011: when the bot last spoke during an attack turn, so the next hit in
-  // the same fight is told it already warned the player (NUDGES.fightAlreadyTold).
-  let _lastFightLineAt = 0
+  // the same fight is shown what it said (NUDGES.fightAlreadyTold). 261230
+  // (T857): that line need not be about the fight, so nothing here says it was;
+  // the turn gets the words. `_hitTalkFrom`: the first such line of this fight.
+  let _lastHitLineAt = 0
+  let _hitTalkFrom = 0
   // 261111 (pass 51): the mob that turn was about (adapter entity id), so a
   // new mob after that one died is not "this fight" (caps.sameFight).
   let _lastFightMobId = null
@@ -2374,28 +2379,35 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   // line a joke) from 6/6 to 0-3/6 spoken, because she counted "they can see
   // me fighting" as told (scripts/quality-eval/pass17-probe.mjs).
   const RECENT_LINE_TOLD_MS = 15_000
-  /** Seconds since she told the player about the fight this hit belongs to, or null. */
-  function fightToldSec(data = null) {
-    const ago = Date.now() - _lastFightLineAt
+  /** Did she speak in a hit turn of the fight this hit belongs to, a moment ago? */
+  function inHitTalk(data = null) {
+    const ago = Date.now() - _lastHitLineAt
     // 261111 (pass 51): "this fight" was any hit within 30s, so a second
     // drowned 17s after she killed the first was read as the same fight
     // ("already told ... skip the warning") and she said "drowned's down" to
     // a player it was hitting. A new mob after the old one died is a new fight.
     let same = true
     try { same = caps.sameFight(_lastFightMobId, data) !== false } catch { same = true }
-    return _lastFightLineAt && ago < FIGHT_TOLD_WINDOW_MS && same ? Math.max(1, Math.round(ago / 1000)) : null
+    return !!_lastHitLineAt && ago < FIGHT_TOLD_WINDOW_MS && same
+  }
+  /** What she has said since then: {sec, lines}, or null. */
+  function hitTalk(data = null) {
+    if (!inHitTalk(data)) return null
+    let lines = []
+    try { lines = convoMemory.recentChat.selfSince?.(_hitTalkFrom - 1) ?? [] } catch { lines = [] }
+    return lines.length ? { sec: Math.max(1, Math.round((Date.now() - _hitTalkFrom) / 1000)), lines } : null
   }
   /** The adapter's text for a hit, with what she has already said about it. */
   function attackEventText(data) {
     const text = (d) => String(adapter.eventAddendum('sei:attacked', d) ?? '').trim()
     const plain = text(data)
-    const sec = fightToldSec(data)
-    if (sec != null) {
+    const talk = hitTalk(data)
+    if (talk) {
       // 261230 (T857): an adapter that has its own words for this (Minecraft,
-      // a mob's hit) leaves the order to tell the player out. Any other text
-      // still gives that order, so the note goes after it.
-      const told = text({ ...data, toldSec: sec })
-      return told !== plain ? told : `${plain} ${NUDGES.fightAlreadyTold(sec)}`
+      // a mob's hit) gives the order to tell the player only if her lines do not.
+      // Any other text still gives that order, so the note goes after it.
+      const told = text({ ...data, told: talk })
+      return told !== plain ? told : `${plain} ${NUDGES.fightAlreadyTold(talk)}`
     }
     const now = Date.now()
     const last = recentOwnTurns(convoMemory?.recentChat?._internal?.selfLines, { now, turns: 1, withinMs: RECENT_LINE_TOLD_MS })[0]
@@ -2579,7 +2591,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     try { said = convoMemory.recentChat.selfSince?.(rec.at) ?? [] } catch { said = [] }
     // A lookup is left out: its result went with the turn that failed.
     const ran = inflight.recent().filter((h) => h.startedAt >= rec.at && !caps.lookupActions.has(h.name)).map((h) => taskLabel(h.name, h.args)).slice(-3).join(', ')
-    return { spokeSince: said.length > 0, text: NUDGES.owedLine({ agoSec: Math.max(1, Math.round((Date.now() - rec.at) / 1000)), said, ran, fight: _lastFightLineAt >= rec.at }) }
+    return { spokeSince: said.length > 0, text: NUDGES.owedLine({ agoSec: Math.max(1, Math.round((Date.now() - rec.at) / 1000)), said, ran, fight: _lastHitLineAt >= rec.at }) }
   }
 
   function maybeScheduleRateLimitRedrive(loop, err, override = null) {

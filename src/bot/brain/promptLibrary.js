@@ -426,14 +426,19 @@ export const attackedMobLowHp = (hp, facts = null) => {
   return (cut >= 0 ? ATTACKED_ADDENDUM_MOB.slice(0, cut) : ATTACKED_ADDENDUM_MOB)
     + fillTemplate(ATTACKED_LOW_HP_THEN, { hp, owner, gear: lowHpGearText(facts), food: lowHpFoodText(facts) })
 }
-// 261230 (T857): the start of a mob hit's text once she has told the player
-// about this fight, in place of everything before " Then:". The order to tell
+// 261230 (T857): the start of a mob hit's text once she has spoken in a hit
+// turn of this fight, in place of everything before " Then:". The order to tell
 // them used to be sent in full on every hit, with "skip the warning this
 // time" only at the very end. In the neutral test of v0.7.5 one of the three
-// models spoke about the zombie again on 6 of 8 such hits. Not on
-// low health, which is news (attackedMobLowHp).
-export const ATTACKED_TOLD_LEAD = `Interrupted: {label} hit you. You told the player about this fight {sec}s ago, so they know you are in it and do not need to hear that again. Speak about the fight only if it has changed in a way they need to know, like your health getting low, more of them arriving, or you pulling out, and then say what is new.`
-export const ATTACKED_ADDENDUM = (label, kind, pvp = false, unarmed = false, busyAction = null, lowHp = null, lowHpFacts = null, toldSec = null) => {
+// models spoke about the zombie again on 6 of 8 such hits. Her lines are quoted
+// and the order is kept for the case that they were about something else: in a
+// hit turn she may only answer a question ("14 iron, why"), and then the player
+// has not heard about the fight. Not on low health, which is news
+// (attackedMobLowHp).
+export const ATTACKED_TOLD_LEAD = `Interrupted: {label} hit you. In the last {sec}s you have said this to the player: {said}. If that does not tell them you are in a fight, tell them now with one short line: your own reaction to it, as yourself, not a readout. If it does, they know and do not need to hear it again: speak about the fight only if it has changed in a way they need to know, like your health getting low, more of them arriving, or you pulling out, and then say what is new.`
+const quoteOwn = (lines) => lines.slice(-3).map((t) => `"${clipNote(t, 120).replaceAll('"', "'")}"`).join(' and ')
+/** `told`: what she has said since her first line in a hit turn of this fight, {sec, lines}, or null. */
+export const ATTACKED_ADDENDUM = (label, kind, pvp = false, unarmed = false, busyAction = null, lowHp = null, lowHpFacts = null, told = null) => {
   const isPlayer = kind === 'player' || kind === 'players'
   const busy = typeof busyAction === 'string' && busyAction.trim() ? busyAction.trim() : null
   const low = Number.isFinite(lowHp) ? Math.max(1, Math.round(lowHp)) : null
@@ -443,8 +448,8 @@ export const ATTACKED_ADDENDUM = (label, kind, pvp = false, unarmed = false, bus
     ? (pvp ? ATTACKED_ADDENDUM_PVP_ON : ATTACKED_ADDENDUM_PVP)
     : (unarmed ? attackedMobUnarmed() : low != null ? attackedMobLowHp(low, lowHpFacts) : busy ? attackedMobBusy(busy) : ATTACKED_ADDENDUM_MOB)
   const cut = tmpl.indexOf(' Then:')
-  if (Number.isFinite(toldSec) && !isPlayer && low == null && cut >= 0) {
-    return fillTemplate(ATTACKED_TOLD_LEAD + tmpl.slice(cut), { label, sec: toldSec })
+  if (told?.lines?.length && !isPlayer && low == null && cut >= 0) {
+    return fillTemplate(ATTACKED_TOLD_LEAD + tmpl.slice(cut), { label, sec: told.sec, said: quoteOwn(told.lines) })
   }
   return fillTemplate(tmpl, { label })
 }
@@ -1295,16 +1300,16 @@ export const NUDGES = {
   // sees whether they do; the newest three, each cut to a readable length. The
   // caller leaves out every "answer with say()" then. `ran`: what she did in
   // between, so an order is not carried out twice.
-  // 261230 (T857): `fight`: she talked about the fight in a hit turn since. The
+  // 261230 (T857): `fight`: she spoke in a hit turn since. The
   // way out used to come first there too, and after "zombie on me" she took it
   // for "how much iron do you have on you?", so that player never got an
   // answer. Answering now comes first and the way out last. It stays, because
   // a hit turn often does answer in the same breath, and only she can tell.
   owedLine: ({ agoSec, said = [], ran = '', fight = false }) => {
-    const quoted = said.slice(-3).map((t) => `"${clipNote(t, 120).replaceAll('"', "'")}"`).join(' and ')
+    const quoted = quoteOwn(said)
     const since = !quoted ? ''
       : fight
-        ? ` Since then you have said: ${quoted}. So they know about the fight and do not need to hear about it again, unless that is what they asked. They are still waiting for a reply to this line: give it now with one short say(), from how things are now. Only if you already gave them that reply in what is quoted here, call end_loop instead.`
+        ? ` Since then you have said: ${quoted}. If that told them about the fight, they do not need to hear about it again, unless that is what they asked. They are still waiting for a reply to this line: give it now with one short say(), from how things are now. Only if you already gave them that reply in what is quoted here, call end_loop instead.`
         : ` Since then you have said: ${quoted}. If that already answers them, call end_loop and leave it at that. If it does not, answer them now with one short say().`
     return `They said this about ${agoSec} seconds ago and your turn on it was cut off before you could answer.${since}${ran ? ` Since they said it you have run: ${ran}. If that is what they asked for, do not run it again.` : ''}`
   },
@@ -1541,8 +1546,10 @@ export const NUDGES = {
   // fight moments ago. Quality eval 2026-10-11: every throttled hit forced a
   // fresh warning, so one fight produced the same "drowned on me, swinging
   // back, stay put" line a dozen times.
-  fightAlreadyTold: (sec) =>
-    `You already told the player about this fight ${sec}s ago. Skip the warning this time unless something changed that they need to know, like your health dropping low, more of them arriving, or you pulling out. If you do speak, say what is new.`,
+  // 261230 (T857): quotes her instead of claiming that she told them. Her line
+  // may have been the answer to a question and nothing about the fight.
+  fightAlreadyTold: ({ sec, lines }) =>
+    `In the last ${sec}s you have said this to the player: ${quoteOwn(lines)}. If that already tells them about this fight, skip the warning this time unless something changed that they need to know, like your health dropping low, more of them arriving, or you pulling out. If you do speak, say what is new.`,
 
   // 261018 (pass 17): a line she said in any other turn (a reply to the
   // player, an idle line) moments before this heads-up. It asks for a line
@@ -2184,7 +2191,7 @@ export function eventAddendum(event, data, visionMode = 'on-demand') {
     // the turn is written, and picks the get-away wording for a mob hit.
     // 261115 (pass 56): `busyAction` (orchestrator mid-action delivery) names
     // the long action still running when a mob hits her.
-    return entry(label, kind, !!data?.pvp, data?.unarmed === true, data?.busyAction ?? null, typeof data?.lowHp === 'number' ? data.lowHp : null, data?.lowHpFacts ?? null, data?.toldSec ?? null)
+    return entry(label, kind, !!data?.pvp, data?.unarmed === true, data?.busyAction ?? null, typeof data?.lowHp === 'number' ? data.lowHp : null, data?.lowHpFacts ?? null, data?.told ?? null)
   }
   return entry ?? ''
 }

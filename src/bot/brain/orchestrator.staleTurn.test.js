@@ -219,12 +219,12 @@ describe('261111 the "already told" note follows the mob, not just the clock', (
     await orch.handleDispatch('sei:attacked', zombie(7))
     // Same zombie still around: she already told the player.
     await orch.handleDispatch('sei:attacked', zombie(7))
-    expect(lastUserText(provider.calls[1])).toContain('You already told the player about this fight')
+    expect(lastUserText(provider.calls[1])).toContain('you have said this to the player: "zombie on me"')
     expect(asked.at(-1)).toEqual([7, 7])
     // Zombie 7 died; zombie 8 hits her: no carry-over.
     dead.add(7)
     await orch.handleDispatch('sei:attacked', zombie(8))
-    expect(lastUserText(provider.calls[2])).not.toContain('You already told the player about this fight')
+    expect(lastUserText(provider.calls[2])).not.toContain('you have said this to the player')
     expect(asked.at(-1)).toEqual([7, 8])
   })
 })

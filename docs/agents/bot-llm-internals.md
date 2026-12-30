@@ -1195,11 +1195,13 @@ and lets her end without a word. Two rules for that note and for hit texts:
 - After a hit turn (`fight`) the note asks for the reply first and gives the
   way out last. With the way out first, a model took "zombie on me" for the
   answer to a question about iron and closed the line for good.
-- A turn that follows her first line about a fight says the player has heard
-  it. On the retry that is part of the note. On the next hit `toldSec` goes
+- A turn that follows a line of hers from a hit turn quotes what she has said
+  since, and leaves it to her whether that told the player about the fight. The
+  code must not claim it: in a hit turn she may only answer a question. On the
+  retry that is part of the note. On the next hit `told` ({sec, lines}) goes
   into the adapter's `eventAddendum`; Minecraft's mob text then starts with
-  `ATTACKED_TOLD_LEAD` instead of the order to tell the player. Low health
-  keeps the order. An adapter that ignores `toldSec` (Stardew, DST) gets
+  `ATTACKED_TOLD_LEAD`, which orders the line only if hers do not cover it. Low
+  health keeps the full order. An adapter that ignores `told` (Stardew, DST) gets
   `NUDGES.fightAlreadyTold` after its text, as before.
 
 `orchestrator.hitTold.test.js` pins what the turns are told. How real models

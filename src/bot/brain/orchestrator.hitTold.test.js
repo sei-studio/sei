@@ -31,6 +31,7 @@ const lastTurn = (messages) => {
   return typeof m.content === 'string' ? m.content : m.content.map((b) => b.text ?? JSON.stringify(b)).join('\n')
 }
 const kindOf = (last) => (/was cut off before you could answer/.test(last) ? 'retry' : /hit you/.test(last) ? 'hit' : 'line')
+const quoteIn = (last) => /you have said this to the player: (.*?)\. If that/.exec(last)?.[1] ?? ''
 const noteIn = (last) => /They said this about [^\n]*/.exec(last)?.[0] ?? ''
 
 /** Says a new line about the zombie, answers with the iron count the snapshot shows now. */
@@ -39,7 +40,8 @@ function recordedModel({ hitSays = (n) => `zombie on me, take ${n}` } = {}) {
   return (last) => {
     const iron = /iron_ingot x(\d+)/.exec(last)?.[1]
     const kind = kindOf(last)
-    if (kind === 'hit') return /TELL THE PLAYER/.test(last) ? turn(say(hitSays(n += 1)), tu('attackEntity')) : turn(tu('attackEntity'))
+    // Told to warn them, or left to judge by her own lines, which she reads.
+    if (kind === 'hit') return /TELL THE PLAYER/.test(last) || (/If that does not tell them you are in a fight, tell them now/.test(last) && !/zombie/.test(quoteIn(last))) ? turn(say(hitSays(n += 1)), tu('attackEntity')) : turn(tu('attackEntity'))
     if (kind === 'retry') {
       const note = noteIn(last)
       const end = note.indexOf('call end_loop')
@@ -163,7 +165,7 @@ describe('the player has heard about this fight', () => {
   // The answers of the two characters who said it again on the retry.
   const repeatsUnlessTold = (last) => {
     if (kindOf(last) === 'hit') return turn(say('zombie on me'), tu('attackEntity'))
-    return turn(say(/know about the fight/.test(noteIn(last)) ? 'no, 9 logs to go' : "no, zombie's on me, 9 logs to go"))
+    return turn(say(/"zombie on me"\. If that told them about the fight, they do not need to hear/.test(noteIn(last)) ? 'no, 9 logs to go' : "no, zombie's on me, 9 logs to go"))
   }
 
   it('the retry says so, and she answers without telling it again', async () => {
@@ -188,8 +190,34 @@ describe('the player has heard about this fight', () => {
     expect(later).toContain('zombie hit you')
     expect(later).toContain('you do NOT have to take this fight')
     expect(later).toMatch(/like your health getting low, more of them arriving/)
+    expect(later).toContain('In the last 1s you have said this to the player: "zombie on me, take 1".')
     // Said once, not once at the start and once more at the end.
-    expect(later.match(/told the player about this fight/g)).toHaveLength(1)
+    expect(later.match(/you have said this to the player/g)).toHaveLength(1)
+  })
+
+  it('a hit turn that only answered a question did not tell them: the next hit still has her say it', async () => {
+    let hits = 0
+    const model = recordedModel()
+    const t = setup((last) => (kindOf(last) === 'hit' && (hits += 1) === 1 ? turn(say('14 iron, why'), tu('attackEntity')) : model(last)))
+    await t.hit()
+    await t.run(1000)
+    await t.hit()
+    expect(t.of('hit')[1].last).toContain('"14 iron, why"')
+    expect(t.of('hit')[1].last).not.toMatch(/You told the player about this fight|already told the player/)
+    expect(t.said()).toEqual(['14 iron, why', 'zombie on me, take 1'])
+    // Both lines are there for the third, so the warning is not repeated.
+    await t.run(1000)
+    await t.hit()
+    expect(t.of('hit')[2].last).toContain('"14 iron, why" and "zombie on me, take 1"')
+    expect(t.said()).toHaveLength(2)
+  })
+
+  it('nor does the retry claim it', async () => {
+    const t = setup((last) => (kindOf(last) === 'hit' ? turn(say('hm?'), tu('attackEntity')) : turn(say('16'))))
+    await t.lineCutByHit('how much iron do you have on you?')
+    await t.run(5000)
+    expect(noteIn(t.of('retry')[0].last)).toContain('"hm?"')
+    expect(noteIn(t.of('retry')[0].last)).not.toMatch(/they know about the fight/)
   })
 
   it('a different fight, low health and a fight long ago still get the full order', async () => {
@@ -213,16 +241,17 @@ describe('the player has heard about this fight', () => {
   })
 
   it('every kind of mob hit keeps its own advice', () => {
+    const TOLD = { sec: 3, lines: ['14 iron'] }
     for (const o of [{}, { unarmed: true }, { busyAction: 'gather oak_log' }]) {
       const full = ATTACKED_ADDENDUM('zombie', 'hostile_mob', false, o.unarmed, o.busyAction)
-      const told = ATTACKED_ADDENDUM('zombie', 'hostile_mob', false, o.unarmed, o.busyAction, null, null, 3)
+      const told = ATTACKED_ADDENDUM('zombie', 'hostile_mob', false, o.unarmed, o.busyAction, null, null, TOLD)
       expect(told).not.toContain('TELL THE PLAYER')
-      expect(told).toContain('3s ago')
+      expect(told).toContain('In the last 3s you have said this to the player: "14 iron".')
       expect(told.slice(told.indexOf(' Then:'))).toBe(full.slice(full.indexOf(' Then:')))
     }
     // Low health and a player's hit are news every time.
-    expect(ATTACKED_ADDENDUM('zombie', 'hostile_mob', false, false, null, 4, null, 3)).toBe(ATTACKED_ADDENDUM('zombie', 'hostile_mob', false, false, null, 4))
-    expect(ATTACKED_ADDENDUM('zombie', 'hostile_mob', false, true, null, 4, null, 3)).toBe(ATTACKED_ADDENDUM('zombie', 'hostile_mob', false, true, null, 4))
-    expect(ATTACKED_ADDENDUM('Alex', 'player', false, false, null, null, null, 3)).toBe(ATTACKED_ADDENDUM('Alex', 'player'))
+    expect(ATTACKED_ADDENDUM('zombie', 'hostile_mob', false, false, null, 4, null, TOLD)).toBe(ATTACKED_ADDENDUM('zombie', 'hostile_mob', false, false, null, 4))
+    expect(ATTACKED_ADDENDUM('zombie', 'hostile_mob', false, true, null, 4, null, TOLD)).toBe(ATTACKED_ADDENDUM('zombie', 'hostile_mob', false, true, null, 4))
+    expect(ATTACKED_ADDENDUM('Alex', 'player', false, false, null, null, null, TOLD)).toBe(ATTACKED_ADDENDUM('Alex', 'player'))
   })
 })

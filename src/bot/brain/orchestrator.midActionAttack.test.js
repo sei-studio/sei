@@ -179,10 +179,10 @@ describe('261011 mid-action attack delivery', () => {
     const { adapter } = makeAdapter()
     const orch = createOrchestrator({ adapter, config: makeConfig(), reenqueue: () => {}, _anthropicOverride: provider })
     await orch.handleDispatch('sei:attacked', hit())
-    expect(lastUserText(provider.calls[0])).not.toContain('You already told the player')
+    expect(lastUserText(provider.calls[0])).not.toContain('you have said this to the player')
     expect(orch.currentLoop).toBeNull()
     await orch.handleDispatch('sei:attacked', hit())
-    expect(lastUserText(provider.calls[1])).toContain('You already told the player about this fight')
+    expect(lastUserText(provider.calls[1])).toContain('you have said this to the player: "zombie on me"')
   })
   // 261018 (pass 17): night_social-01. Her reply said what she was doing and
   // a defend heads-up landed right after; that turn now shows her the line.
@@ -203,7 +203,7 @@ describe('261011 mid-action attack delivery', () => {
     expect(provider.calls.length).toBe(2)
     const text = lastUserText(provider.calls[1])
     expect(text).toMatch(/Your last line to the player, \d+s ago, was "going after the zombie now"/)
-    expect(text).not.toContain('You already told the player about this fight')
+    expect(text).not.toContain('you have said this to the player')
   })
 
   it('a heads-up with no line of hers in the last 15s quotes nothing', async () => {

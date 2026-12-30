@@ -30,7 +30,7 @@ export const LIBRARY_LAYOUT = [
     // PROSE lives in these string constants (the functions just fill {tokens}).
     ['ATTACKED_ADDENDUM_PVP', 'Attacked framing (PvP off)'],
     ['ATTACKED_ADDENDUM_MOB', 'Attacked framing (mob)'],
-    ['ATTACKED_TOLD_LEAD', 'Attacked framing (mob): player already told'],
+    ['ATTACKED_TOLD_LEAD', 'Attacked framing (mob): she has spoken in this fight'],
     ['ATTACKED_UNARMED_THEN', 'Attacked framing (mob, no weapon): advice'],
     ['DEFEND_UNARMED_TEXT', 'Defend framing (no weapon)'],
     ['REFLEX_ADDENDUM_TEXT', 'Reflex warning'],
