@@ -13,11 +13,15 @@ import { Face } from './Face';
 import { IslandIcon, type IslandIconName } from './IslandIcon';
 import type { Activity } from './people';
 import { WhoBox } from './TownBoxes';
-import { openLook, openTerminal, startAction } from './townActions';
+import { useMenu } from './keys';
+import { openChat, openLook, openTerminal, startAction } from './townActions';
+import type { CloudOnly } from './useCloudOnly';
 import styles from './Island.module.css';
 
 export interface HudProps {
   party: readonly Character[];
+  /** Companions of the account that are not on this computer. */
+  cloud: readonly CloudOnly[];
   activityOf: (id: string) => Activity;
   onFace: (id: string) => void;
   /** -1: the near side moves with the left arrow. */
@@ -30,14 +34,28 @@ export interface HudProps {
 
 function Ico({ icon, label, onClick, on }: { icon: IslandIconName; label: string; onClick: () => void; on?: boolean }): React.ReactElement {
   return (
-    <button type="button" className={styles.ico} onClick={onClick} aria-expanded={on}>
+    <button type="button" className={styles.ico} onClick={onClick} aria-expanded={on} data-key={icon}>
       <IslandIcon name={icon} />
       <span>{label}</span>
     </button>
   );
 }
 
-export function Hud({ party, activityOf, onFace, onTurn, onView, say }: HudProps): React.ReactElement {
+function MenuBox({ label, children }: { label: string; children: React.ReactNode }): React.ReactElement {
+  return (
+    <div {...useMenu('menu')} className={styles.menu} role="menu" aria-label={label}>
+      {children}
+    </div>
+  );
+}
+
+/** The words the side rail reads out for a face. */
+function faceLabel(t: ReturnType<typeof useT>, name: string, activity: Activity): string {
+  if (activity === 'call') return t('{name}, on a call', { name });
+  return activity ? t('{name}, playing a game', { name }) : name;
+}
+
+export function Hud({ party, cloud, activityOf, onFace, onTurn, onView, say }: HudProps): React.ReactElement {
   const t = useT();
   const box = useIslandStore((s) => s.box);
   const setBox = useIslandStore((s) => s.setBox);
@@ -47,7 +65,7 @@ export function Hud({ party, activityOf, onFace, onTurn, onView, say }: HudProps
   const navigate = useUiStore((s) => s.navigate);
   const usagePct = useCreditsStore((s) => s.usage_pct);
   const usageKnown = useCreditsStore((s) => s.initialized && !s.snapshotFailed && s.ai_backend_kind === 'cloud-proxy');
-  const partyFull = party.length >= MAX_COMPANION_SLOTS;
+  const partyFull = party.length + cloud.length >= MAX_COMPANION_SLOTS;
   const quick = box?.kind === 'quick-chat';
   const menu = box?.kind === 'menu';
   // The same words the side rail's star shows.
@@ -65,7 +83,8 @@ export function Hud({ party, activityOf, onFace, onTurn, onView, say }: HudProps
               className={styles.face}
               data-on={(quick && box.characterId === c.id) || undefined}
               onClick={() => onFace(c.id)}
-              aria-label={c.name}
+              aria-label={faceLabel(t, c.name, activity)}
+              data-key={`face:${c.id}`}
               title={c.name}
             >
               <Face who={c} />
@@ -77,12 +96,30 @@ export function Hud({ party, activityOf, onFace, onTurn, onView, say }: HudProps
             </button>
           );
         })}
+        {cloud.map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            className={styles.face}
+            data-cloud="true"
+            onClick={() => openChat(c.id)}
+            aria-label={`${c.name}, ${t('Stored in cloud')}`}
+            data-key={`face:${c.id}`}
+            title={`${c.name}: ${t('Stored in cloud')}`}
+          >
+            <Face who={{ ...c, portrait_image: null }} />
+            <i className={styles.badge}>
+              <IslandIcon name="cloud" />
+            </i>
+          </button>
+        ))}
         {partyFull ? null : (
           <button
             type="button"
             className={`${styles.face} ${styles.slot}`}
             onClick={() => openTerminal(false)}
             aria-label={t('Awaken a companion')}
+            data-key="plus"
             title={t('Awaken a companion')}
           >
             <IslandIcon name="plus" />
@@ -101,7 +138,7 @@ export function Hud({ party, activityOf, onFace, onTurn, onView, say }: HudProps
         <>
           <div className={styles.left}>
             {menu ? (
-              <div className={styles.menu} role="menu" aria-label={t('Menu')}>
+              <MenuBox label={t('Menu')}>
                 <button type="button" role="menuitem" className={styles.row} onClick={() => openTerminal(partyFull)}>
                   <IslandIcon name="meet" />
                   <span>{partyFull ? t('World') : t('Awaken a companion')}</span>
@@ -110,7 +147,7 @@ export function Hud({ party, activityOf, onFace, onTurn, onView, say }: HudProps
                   <IslandIcon name="person" />
                   <span>{t('Your look')}</span>
                 </button>
-                {/* The tower and the guild stand behind others from some sides. */}
+                {/* The tower, the guild and the workshop stand behind others from some sides. */}
                 <button type="button" role="menuitem" className={styles.row} onClick={() => say(startAction('share', party))}>
                   <IslandIcon name="screen" />
                   <span>{t('Share your screen')}</span>
@@ -118,6 +155,10 @@ export function Hud({ party, activityOf, onFace, onTurn, onView, say }: HudProps
                 <button type="button" role="menuitem" className={styles.row} onClick={() => setBox({ kind: 'guild' })}>
                   <IslandIcon name="guild" />
                   <span>{t('Guild')}</span>
+                </button>
+                <button type="button" role="menuitem" className={styles.row} onClick={() => setBox({ kind: 'workshop' })}>
+                  <IslandIcon name="workshop" />
+                  <span>{t('Workshop')}</span>
                 </button>
                 <button
                   type="button"
@@ -148,7 +189,7 @@ export function Hud({ party, activityOf, onFace, onTurn, onView, say }: HudProps
                   <IslandIcon name="home" />
                   <span>{t('Classic home')}</span>
                 </button>
-              </div>
+              </MenuBox>
             ) : null}
             <div className={styles.icons}>
               <Ico icon="menu" label={t('Menu')} on={menu} onClick={() => setBox(menu ? null : { kind: 'menu' })} />
@@ -160,7 +201,7 @@ export function Hud({ party, activityOf, onFace, onTurn, onView, say }: HudProps
           </div>
 
           <div className={styles.turn}>
-            <button type="button" className={styles.arrow} onClick={() => onTurn(-1)} aria-label={t('Turn the town left')}>
+            <button type="button" className={styles.arrow} onClick={() => onTurn(-1)} aria-label={t('Turn the town left')} data-key="turn-left">
               <IslandIcon name="left" />
             </button>
             <button
@@ -172,7 +213,7 @@ export function Hud({ party, activityOf, onFace, onTurn, onView, say }: HudProps
             >
               <IslandIcon name="view" />
             </button>
-            <button type="button" className={styles.arrow} onClick={() => onTurn(1)} aria-label={t('Turn the town right')}>
+            <button type="button" className={styles.arrow} onClick={() => onTurn(1)} aria-label={t('Turn the town right')} data-key="turn-right">
               <IslandIcon name="right" />
             </button>
           </div>

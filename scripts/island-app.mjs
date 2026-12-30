@@ -18,6 +18,8 @@ export const REPLY = 'I was just watching the clouds go by. Want to build someth
 export const SUI = 'bbf5b66f-2f0f-4918-a953-a2cf66d5a586';
 export const LYRA = 'e4511df2-fd20-470b-9131-f8f9968e1c01';
 export const MARV = '25770cd6-a50b-409d-a7e2-6cc2026dd673';
+/** "Use my own API key" in the seven languages. */
+const OWN_KEY = /my own API key|propia clave de API|própria chave de API|mia chiave API|自分のAPIキー|自己的 API|свой API-ключ/i;
 /** Software drawing: the checks need WebGL on machines without a graphics card. */
 export const SOFT_GL = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 
@@ -159,16 +161,20 @@ export async function launch(o = {}) {
   }
   if (!a.page) throw new Error('no app window');
   const { page } = a;
+  page.setDefaultTimeout(90_000); // a busy machine without a graphics card is slow
   if (process.env.ISLAND_LOG) page.on('console', (m) => console.log(`  [${m.type()}] ${m.text().slice(0, 300)}`));
   page.on('pageerror', (e) => o.onPageError?.(String(e).slice(0, 200)));
   await a.window('setContentSize', ...(o.size ?? [1440, 900]));
   // A signed-out profile that is set up starts at the sign-in card; its
   // own-key line goes straight home.
-  await page.getByRole('button', { name: /use my own API key/i }).click({ timeout: 90_000 });
+  await page.getByRole('button', { name: OWN_KEY }).click({ timeout: 90_000 });
   await page.waitForSelector('main', { timeout: 60_000 });
   // The note about the missing Linux key store: nothing to do with the island.
-  const note = page.getByRole('alert').filter({ hasText: 'no secret store' });
-  if (await note.waitFor({ timeout: 30_000 }).then(() => true, () => false)) await note.getByRole('button').click();
+  const note = page.getByRole('alert').filter({ has: page.getByRole('button') }).first();
+  if (await note.waitFor({ timeout: 30_000 }).then(() => true, () => false)) {
+    await note.getByRole('button').click();
+    await note.waitFor({ state: 'detached' }).catch(() => {});
+  }
   await page.waitForTimeout(2500);
   return a;
 }
@@ -180,18 +186,14 @@ const STAGE = '[data-island-paused]';
 /** Waits until the town has drawn, stands still, and shows its people. */
 export async function townReady(page) {
   await page.waitForSelector(`${STAGE} canvas`, { timeout: 60_000 });
-  // Just after the start the window still changes its size, and everything measured before that is off by some pixels.
-  const place = () => page.evaluate((q) => JSON.stringify(document.querySelector(`${q} canvas`)?.getBoundingClientRect()), STAGE);
-  for (let i = 0, same = 0, last = ''; i < 60 && same < 3; i++) {
-    const now = await place();
-    same = now === last ? same + 1 : 0;
-    last = now;
-    await page.waitForTimeout(200);
-  }
   await page.waitForFunction(() => {
     const s = document.querySelector('[data-island-paused]').islandScene;
     if (!s) return false;
     const e = s.stats.engine;
+    // A notice above the town that goes away moves everything: the size has to be the same for a while.
+    const size = `${innerWidth} ${e.cw} ${e.ch}`;
+    if (window.__townSize?.size !== size) window.__townSize = { size, since: performance.now() };
+    if (performance.now() - window.__townSize.since < 1500) return false;
     return e.cw > 2 && !e.dirty && !s.glide && (!e.fadeSet() || e.ghost === 1) && [...s.figures.values()].every(Boolean) && Math.abs(e.yaw - s.target) < 0.01;
   }, null, { timeout: 90_000 });
 }

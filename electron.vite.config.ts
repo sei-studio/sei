@@ -1,6 +1,7 @@
 import { defineConfig, externalizeDepsPlugin, loadEnv } from 'electron-vite';
 import react from '@vitejs/plugin-react';
 import path from 'node:path';
+import { noIsland } from './scripts/lib/noIsland.mjs';
 
 export default defineConfig(({ mode }) => {
   // Pull optional overrides from .env at config load. Empty prefix = read all
@@ -124,7 +125,7 @@ export default defineConfig(({ mode }) => {
         input: { index: path.resolve('src/renderer/index.html'), seilinkHost: path.resolve('src/renderer/seilink-host.html') },
       },
     },
-    plugins: [react()],
+    plugins: [react(), noIsland()],
     // Voice dictation (260705): the Whisper STT worker
     // (lib/voice/whisperWorker.ts) imports @huggingface/transformers, which
     // code-splits — Vite's default iife worker format can't hold multiple

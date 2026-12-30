@@ -221,3 +221,15 @@ describe('panels follow navigate()', () => {
     off();
   });
 });
+
+describe('what is typed on the town', () => {
+  it('is kept per companion and goes with the account', async () => {
+    offered();
+    const { useIslandStore } = await import('./useIslandStore');
+    useIslandStore.getState().setDraft('a', 'hello');
+    useIslandStore.getState().setDraft('b', 'you there');
+    expect(useIslandStore.getState().drafts).toEqual({ a: 'hello', b: 'you there' });
+    useIslandStore.getState().resetForScope();
+    expect(useIslandStore.getState().drafts).toEqual({});
+  });
+});

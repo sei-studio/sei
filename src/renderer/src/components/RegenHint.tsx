@@ -215,7 +215,10 @@ export function RegenHint({
       onOutside();
     };
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Escape') return;
+      // Used here: the page under the hint stays open.
+      e.preventDefault();
+      onClose();
     };
     window.addEventListener('mousedown', onDown, true);
     window.addEventListener('keydown', onKey);

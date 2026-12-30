@@ -97,13 +97,13 @@ async function sourcesOf(c: Character, stardew: UserConfig['stardew_appearance']
     const p = await pixels(src);
     return p && readPortrait(shrink(p), p).seen;
   });
-  const base = c.skin.png_sha256 ? await skinServerUrl() : null;
-  const skin = await seenIn(base && `${base}/skins/${encodeURIComponent(effectiveMcUsername(c))}.png?sha=${c.skin.png_sha256}`, async (src) => {
+  const base = c.skin?.png_sha256 ? await skinServerUrl() : null;
+  const skin = await seenIn(base && `${base}/skins/${encodeURIComponent(effectiveMcUsername(c))}.png?sha=${c.skin?.png_sha256}`, async (src) => {
     const p = await pixels(src);
     return p && readSkin(p);
   });
   const sheet = c.metadata?.soulcaster_sheet;
-  const about = [c.metadata?.description, c.persona.source, c.persona.expanded].filter((v) => typeof v === 'string').join('\n');
+  const about = [c.metadata?.description, c.persona?.source, c.persona?.expanded].filter((v) => typeof v === 'string').join('\n');
   return {
     id: c.id,
     created: c.created,
@@ -127,7 +127,7 @@ export function useLooks(party: readonly Character[], onTown: boolean): Readonly
   const now = useRef(party);
   now.current = party;
   const key = party
-    .map((c) => `${c.id} ${c.portrait_image} ${portraitSrc(c.portrait_image)} ${c.skin.png_sha256} ${c.persona.source.length}`)
+    .map((c) => `${c.id} ${c.portrait_image} ${portraitSrc(c.portrait_image)} ${c.skin?.png_sha256} ${c.persona?.source?.length}`)
     .sort()
     .join('\n');
   useEffect(() => {
@@ -138,7 +138,8 @@ export function useLooks(party: readonly Character[], onTown: boolean): Readonly
         (cfg) => cfg.stardew_appearance,
         () => undefined,
       );
-      const all = await Promise.all(now.current.filter((c) => !OWN_FIGURES[c.id]).map((c) => sourcesOf(c, stardew)));
+      // One record that cannot be read is no reason for the others to go without.
+      const all = await Promise.all(now.current.filter((c) => !OWN_FIGURES[c.id]).map((c) => sourcesOf(c, stardew).catch((): Sources => ({ id: c.id, created: c.created }))));
       if (gone) return;
       const next = looksFor(all);
       setLooks((old) => (JSON.stringify([...old]) === JSON.stringify([...next]) ? old : next));

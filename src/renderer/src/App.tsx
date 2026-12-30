@@ -147,7 +147,7 @@ import { requestComposerFocus } from './lib/composerFocus';
 
 // T845: loaded only when the island home is on, so classic never fetches it.
 // The flag is read here, not through islandOffered(): then the bundler drops
-// the import from every normal build, and with it 4 MB of town pictures.
+// the import from every normal build (its pictures: scripts/lib/noIsland.mjs).
 // A chunk that cannot load puts classic back for this session.
 type IslandShell = (props: { children: React.ReactNode }) => React.ReactElement;
 const NoIsland: IslandShell = () => <></>;

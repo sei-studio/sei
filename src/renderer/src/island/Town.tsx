@@ -3,25 +3,27 @@
  * own actions. The scene knows nothing about Sei; everything it shows comes
  * in through setPeople, everything it reports comes out as a hit.
  *
- * No scene (no WebGL, or its context is lost twice) means no island: the
- * store's `failed` flag puts the classic home back for this session.
+ * No scene (no WebGL, or its context is lost twice in a short time) means no
+ * island: `onGone` tells the panel host, which puts the classic home back.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MAX_COMPANION_SLOTS } from '@shared/characterSchema';
 import { useT } from '../lib/i18n';
 import { sei } from '../lib/ipcClient';
-import { useIslandStore } from '../lib/stores/useIslandStore';
+import { useIslandStore, type FallbackReason } from '../lib/stores/useIslandStore';
 import type { Anchor, Drawn } from './follow';
 import { readLook } from './figure/look';
 import { Hud } from './Hud';
+import { forgetControl, useFocusReturn } from './keys';
 import { useLooks } from './looks/useLooks';
 import { PLAYER_ID, townPeople } from './people';
 import { scenePaused, type PanelLayout } from './panelRules';
 import { QuickChat } from './QuickChat';
-import { createIslandScene, type BuildingId, type Hit, type IslandScene } from './sceneFactory';
+import { createIslandScene, type BuildingId, type BuildingRect, type Hit, type IslandScene } from './sceneFactory';
 import { PlaceBox } from './TownBoxes';
 import { openBuilding, openChat, openLook } from './townActions';
 import { useArrowKeys } from './useArrowKeys';
+import { useCloudOnly } from './useCloudOnly';
 import { useLive, useParty, useQuest } from './useParty';
 import { useUiStore } from '../lib/stores/useUiStore';
 import styles from './Island.module.css';
@@ -31,6 +33,8 @@ const NOTE_MS = 5000;
 const PANEL_EDGE = 24;
 /** How long the resting town still draws after something changed in it. */
 const SETTLE_MS = 1500;
+/** A town that ran this long is well: a graphics context lost after it is a new event, not the second one. */
+export const GOOD_RUN_MS = 5 * 60_000;
 
 /** Day from 6 to 19, by the player's own clock. */
 function timeOfDay(now = new Date()): 'day' | 'night' {
@@ -72,9 +76,10 @@ function usePlayerName(onTown: boolean): string {
 }
 
 /** Creates the scene on a canvas of its own. Null until it is ready. */
-function useScene(host: React.RefObject<HTMLDivElement | null>): IslandScene | null {
+function useScene(host: React.RefObject<HTMLDivElement | null>, onGone: (reason: FallbackReason) => void): IslandScene | null {
   const [scene, setScene] = useState<IslandScene | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const lostBefore = useRef(false);
   useEffect(() => {
     const el = host.current;
     if (!el) return;
@@ -84,17 +89,21 @@ function useScene(host: React.RefObject<HTMLDivElement | null>): IslandScene | n
     el.append(canvas);
     let gone = false;
     let live: IslandScene | null = null;
+    let since = Infinity;
     const onLost = (e: Event): void => {
       e.preventDefault();
       if (gone) return;
-      if (attempt === 0) setAttempt(1);
-      else useIslandStore.getState().fail('context_lost');
+      gone = true;
+      if (lostBefore.current && performance.now() - since < GOOD_RUN_MS) return onGone('context_lost');
+      lostBefore.current = true;
+      setAttempt((n) => n + 1);
     };
     canvas.addEventListener('webglcontextlost', onLost);
     createIslandScene(canvas, { reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches })
       .then((s) => {
         if (gone) return s.dispose();
         live = s;
+        since = performance.now();
         // For scripts/island-shots.mjs: where things are, and how many pictures were drawn.
         Object.assign(el, { islandScene: s });
         setScene(s);
@@ -102,7 +111,7 @@ function useScene(host: React.RefObject<HTMLDivElement | null>): IslandScene | n
       .catch((err) => {
         if (gone) return;
         console.warn('[sei] no island scene, back to classic', err);
-        useIslandStore.getState().fail('scene_failed');
+        onGone('scene_failed');
       });
     return () => {
       gone = true;
@@ -111,7 +120,7 @@ function useScene(host: React.RefObject<HTMLDivElement | null>): IslandScene | n
       canvas.remove();
       setScene(null);
     };
-  }, [host, attempt]);
+  }, [host, attempt, onGone]);
   return scene;
 }
 
@@ -120,12 +129,14 @@ export interface TownProps {
   layout: PanelLayout | null;
   /** Width a side panel takes from the town, 0 without one. */
   sideWidth: number;
+  /** The town cannot go on. Must stay the same function. */
+  onGone: (reason: FallbackReason) => void;
 }
 
-export function Town({ layout, sideWidth }: TownProps): React.ReactElement {
+export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactElement {
   const t = useT();
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const scene = useScene(hostRef);
+  const scene = useScene(hostRef, onGone);
   const party = useParty();
   const quest = useQuest(party);
   const { activityOf, gameRunning, sharing } = useLive();
@@ -135,6 +146,8 @@ export function Town({ layout, sideWidth }: TownProps): React.ReactElement {
   const setBox = useIslandStore((s) => s.setBox);
   const panelWho = useUiStore((s) => (s.view.kind === 'chat' ? s.view.characterId : null));
   const [note, setNote] = useState<string | null>(null);
+  const cloud = useCloudOnly(layout === null && shown, party.length);
+  useFocusReturn(scene !== null && layout === null && box === null);
 
   const covered = layout === 'window' || layout === 'bare';
   const paused = scenePaused({
@@ -239,7 +252,7 @@ export function Town({ layout, sideWidth }: TownProps): React.ReactElement {
       else setBox({ kind: 'quick-chat', characterId: hit.id });
       return;
     }
-    say(openBuilding(hit.id, { party, partyFull: party.length >= MAX_COMPANION_SLOTS }));
+    say(openBuilding(hit.id, { party, partyFull: party.length + cloud.length >= MAX_COMPANION_SLOTS }));
   };
   const hitRef = useRef(onHit);
   hitRef.current = onHit;
@@ -250,6 +263,7 @@ export function Town({ layout, sideWidth }: TownProps): React.ReactElement {
   const place = box?.kind === 'guild' || box?.kind === 'workshop' ? box.kind : box?.kind === 'your-house' ? 'yourHouse' : box?.kind === 'who' || box?.kind === 'empty-house' ? (box.at ?? null) : null;
   const at: BuildingId | string | null = quickWho ?? place;
   const anchor = useCallback<Anchor>((spot) => (at && scene ? scene.screenPos(at, spot) : null), [scene, at]);
+  const roofs = useCallback((): readonly BuildingRect[] => scene?.buildingRects() ?? [], [scene]);
   const drawn = useCallback<Drawn>((f) => scene?.on('drawn', f) ?? (() => {}), [scene]);
 
   return (
@@ -261,6 +275,7 @@ export function Town({ layout, sideWidth }: TownProps): React.ReactElement {
         // A press anywhere in the town puts the menu and pickers away; the
         // quick chat stays until the click lands on something.
         onPointerDown={() => {
+          forgetControl();
           if (box && box.kind !== 'quick-chat') setBox(null);
         }}
       />
@@ -268,6 +283,7 @@ export function Town({ layout, sideWidth }: TownProps): React.ReactElement {
         <>
           <Hud
             party={party}
+            cloud={cloud}
             activityOf={activityOf}
             onFace={(id) => setBox({ kind: 'quick-chat', characterId: id })}
             onTurn={(s) => {
@@ -278,9 +294,9 @@ export function Town({ layout, sideWidth }: TownProps): React.ReactElement {
             }}
             say={say}
           />
-          {quick ? <QuickChat key={quick.id} who={quick} anchor={anchor} drawn={drawn} /> : null}
+          {quick ? <QuickChat key={quick.id} who={quick} anchor={anchor} drawn={drawn} roofs={roofs} /> : null}
           {box && place && box.kind !== 'quick-chat' && box.kind !== 'menu' ? (
-            <PlaceBox key={place} box={box} party={party} quest={quest} anchor={anchor} drawn={drawn} say={say} />
+            <PlaceBox key={place} box={box} party={party} quest={quest} anchor={anchor} drawn={drawn} roofs={roofs} say={say} />
           ) : null}
           {note ? (
             <p className={styles.toast} role="status">

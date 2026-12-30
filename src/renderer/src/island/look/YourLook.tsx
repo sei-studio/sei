@@ -192,7 +192,7 @@ export function YourLook({ onBack }: { onBack: () => void }): React.ReactElement
           <IslandIcon name="right" />
         </button>
         <label className={styles.name}>
-          <input value={name} onChange={(e) => setName(e.target.value)} aria-label={t('Your name')} maxLength={60} spellCheck={false} autoComplete="off" />
+          <input data-saves-itself value={name} onChange={(e) => setName(e.target.value)} aria-label={t('Your name')} maxLength={60} spellCheck={false} autoComplete="off" />
           <IslandIcon name="edit" />
         </label>
       </div>

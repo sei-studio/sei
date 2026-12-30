@@ -1381,6 +1381,8 @@ export function RoomEditor(props: RoomEditorProps): React.ReactElement {
         return;
       }
       if (e.key === 'Escape') {
+        // Used here: the page this editor lies on stays open.
+        e.preventDefault();
         if (confirmClose) setConfirmClose(false);
         else if (widgetSel !== null) setWidgetSel(null);
         else if (selected !== null) setSelected(null);

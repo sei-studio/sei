@@ -19,7 +19,9 @@ import { useIslandStore, type IslandBox, type WhoAction } from '../lib/stores/us
 import { useUiStore } from '../lib/stores/useUiStore';
 import { Face } from './Face';
 import { IslandIcon } from './IslandIcon';
-import { moveTo, overSpot, useFollow, type Anchor, type Drawn } from './follow';
+import { freeSpot, MIN_TOP, moveTo, overSpot, useFollow, type Anchor, type Drawn, type Side } from './follow';
+import { focusLost, useMenu } from './keys';
+import type { BuildingRect } from './sceneFactory';
 import { openLook, openTerminal, runWho } from './townActions';
 import styles from './Island.module.css';
 
@@ -38,8 +40,9 @@ export interface WhoBoxProps {
 
 export function WhoBox({ action, party, say }: WhoBoxProps): React.ReactElement {
   const t = useT();
+  const menu = useMenu(action);
   return (
-    <div className={styles.who} role="menu" aria-label={t(WHO_TITLE[action])} data-island-who={action}>
+    <div {...menu} className={styles.who} role="menu" aria-label={t(WHO_TITLE[action])} data-island-who={action}>
       <b>{t(WHO_TITLE[action])}</b>
       <div className={styles.whoFaces}>
         {party.map((c) => (
@@ -109,51 +112,60 @@ function Guild({ quest, party }: { quest: HomeNextStep | null; party: readonly C
   );
 }
 
+function YourHouse(): React.ReactElement {
+  const t = useT();
+  const menu = useMenu('your-house');
+  return (
+    <div {...menu} className={styles.who} role="menu" aria-label={t('Your house')} data-island-box="your-house">
+      <button type="button" role="menuitem" className={styles.row} onClick={openLook}>
+        <IslandIcon name="person" />
+        <span>{t('Your look')}</span>
+      </button>
+      <button type="button" role="menuitem" className={styles.row} onClick={() => useUiStore.getState().navigate({ kind: 'settings' })}>
+        <IslandIcon name="settings" />
+        <span>{t('Settings')}</span>
+      </button>
+    </div>
+  );
+}
+
 export interface PlaceBoxProps {
   box: Extract<IslandBox, { kind: 'guild' | 'workshop' | 'empty-house' | 'who' | 'your-house' }>;
   party: readonly Character[];
   quest: HomeNextStep | null;
   anchor: Anchor;
   drawn: Drawn;
+  /** The buildings on screen now: the box stays off their roofs. */
+  roofs: () => readonly BuildingRect[];
   say: (note: string | null) => void;
 }
 
-/** The faces in the top left corner stay free. */
-const MIN_TOP = 96;
-
-export function PlaceBox({ box, party, quest, anchor, drawn, say }: PlaceBoxProps): React.ReactElement {
+export function PlaceBox({ box, party, quest, anchor, drawn, roofs, say }: PlaceBoxProps): React.ReactElement {
   const t = useT();
   const ref = useRef<HTMLDivElement | null>(null);
+  const side = useRef<Side>('over');
+  // The "who?" list takes the focus itself.
+  useEffect(() => {
+    if (focusLost()) ref.current?.focus({ preventScroll: true });
+  }, []);
   useFollow(() => {
     const el = ref.current;
     const town = el?.parentElement;
     if (!el || !town) return;
     const size = { w: town.clientWidth, h: town.clientHeight };
     const at = anchor() ?? { x: size.w / 2, y: size.h / 2 };
-    const p = overSpot(size, { w: el.offsetWidth, h: el.offsetHeight }, at, MIN_TOP);
+    const own = { w: el.offsetWidth, h: el.offsetHeight };
+    const all = roofs();
+    const about = 'at' in box ? box.at : box.kind;
+    const p = freeSpot(size, [own], at, at.y + 40, all, { over: overSpot(size, own, at, MIN_TOP), home: all.find((b) => b.id === about), before: side.current });
+    side.current = p.side;
     moveTo(el, p.x, p.y);
   }, drawn);
   return (
-    <div ref={ref} className={styles.anchored}>
+    <div ref={ref} className={styles.anchored} tabIndex={-1}>
       {box.kind === 'who' ? <WhoBox action={box.action} party={party} say={say} /> : null}
       {box.kind === 'guild' ? <Guild quest={quest} party={party} /> : null}
-      {box.kind === 'your-house' ? (
-        <div className={styles.who} role="menu" aria-label={t('Your house')} data-island-box="your-house">
-          <button type="button" role="menuitem" className={styles.row} onClick={openLook}>
-            <IslandIcon name="person" />
-            <span>{t('Your look')}</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className={styles.row}
-            onClick={() => useUiStore.getState().navigate({ kind: 'settings' })}
-          >
-            <IslandIcon name="settings" />
-            <span>{t('Settings')}</span>
-          </button>
-        </div>
-      ) : null}
+      {box.kind === 'your-house' ? <YourHouse /> : null}
       {box.kind === 'workshop' ? (
         <div className={styles.place} role="group" aria-label={t('Workshop')} data-island-box="workshop">
           <b>{t('Workshop')}</b>

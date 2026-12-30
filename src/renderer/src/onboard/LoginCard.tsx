@@ -170,7 +170,9 @@ export function LoginCard(props: LoginCardProps): React.ReactElement {
   useEffect(() => {
     if (!onClose) return;
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') closeRef.current();
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      closeRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

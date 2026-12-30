@@ -4,11 +4,11 @@ import { camera, ease, facingRow, panFor, STEP, toViewer, yawFor } from './camer
 import { Crowd, frameOf, type WalkResult } from './crowd';
 import { Engine, type Actor } from './engine';
 import { hitAt } from './hit';
-import { BUILDING_IDS, ITEMS, type Item } from './layout';
+import { BUILDING_IDS, ITEMS, MODELS, type Item } from './layout';
 import { load, loadFigure, loadSky, type Figure } from './load';
 import { FIGURES } from './assets';
 import { WalkMap } from './walkmap';
-import type { BuildingId, Hit, IslandScene, Person } from './index';
+import type { BuildingId, BuildingRect, Hit, IslandScene, Person } from './index';
 
 /** ms for one eighth of a turn */
 const TURN = 520, FADE = 220, GLIDE = 380, DUSK = 700, OPENING = 1500;
@@ -104,6 +104,8 @@ class Living implements IslandScene {
   private raf = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private paused = false;
+  /** The canvas shows nothing yet, or a picture that is no longer right. A resting town then draws once, and rests again. */
+  private stale = true;
   private gone = false;
   private lost = false;
   private last = 0;
@@ -138,8 +140,8 @@ class Living implements IslandScene {
     canvas.addEventListener('pointerleave', () => { this.mouse = null; }, at);
     canvas.addEventListener('wheel', this.wheel, { ...at, passive: false });
     canvas.addEventListener('webglcontextlost', (ev) => { ev.preventDefault(); this.lost = true; this.sleep(); }, at);
-    canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.e.dirty = true; this.wake(); }, at);
-    document.addEventListener('visibilitychange', () => { this.last = 0; this.wake(); }, at);
+    canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.e.dirty = true; this.stale = true; this.wake(); }, at);
+    document.addEventListener('visibilitychange', () => { this.last = 0; this.stale = true; this.wake(); }, at);
     this.watch = new ResizeObserver(() => { this.fit(); });
     this.watch.observe(canvas);
     this.fit();
@@ -194,7 +196,7 @@ class Living implements IslandScene {
     void this.nightSky.then(() => {
       if (this.gone || this.wanted !== t) return;
       // An island that has just opened at night does not start with a sunset.
-      if (this.clock < OPENING) { this.e.night = t === 'night' ? 1 : 0; this.wake(); return; }
+      if (this.clock < OPENING || this.paused) { this.dusk = null; this.e.night = t === 'night' ? 1 : 0; this.stale = true; this.wake(); return; }
       this.dusk = { from: this.e.night, to: t === 'night' ? 1 : 0, start: this.clock };
       this.wake();
     });
@@ -203,7 +205,8 @@ class Living implements IslandScene {
   setPaused(b: boolean): void {
     if (this.gone || b === this.paused) return;
     this.paused = b;
-    if (b) this.sleep(); else { this.last = 0; this.wake(); }
+    if (b) this.sleep(); else this.last = 0;
+    this.wake();
   }
 
   screenPos(t: string, spot: 'over' | 'foot' = 'over'): { x: number; y: number } | null {
@@ -211,6 +214,22 @@ class Living implements IslandScene {
     if (!p) return null;
     const [x, y] = this.e.screen(p), d = this.scale;
     return { x: x / d, y: y / d };
+  }
+
+  buildingRects(): BuildingRect[] {
+    if (this.gone) return [];
+    const e = this.e, d = this.scale, out: BuildingRect[] = [];
+    for (const i of this.items) {
+      if (!i.building) continue;
+      const box = MODELS[i.model].box, r: BuildingRect = { id: i.building, left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+      for (let n = 0; n < 8; n++) {
+        const [x, y] = e.screen([i.at[0] + box[n & 1][0], i.at[1] + box[(n >> 1) & 1][1], i.at[2] + Math.max(0, box[n >> 2][2])]);
+        r.left = Math.min(r.left, x / d); r.right = Math.max(r.right, x / d);
+        r.top = Math.min(r.top, y / d); r.bottom = Math.max(r.bottom, y / d);
+      }
+      out.push(r);
+    }
+    return out;
   }
 
   on(ev: 'hit', f: (h: Hit) => void): () => void;
@@ -254,13 +273,14 @@ class Living implements IslandScene {
     if (w === this.e.cw && h === this.e.ch && d === this.e.dpr) return;
     this.e.size(w, h, d);
     if (this.focused) this.e.pan = this.panAim();
-    // A new size empties the canvas at once; draw before the browser shows it.
-    if (!this.paused && !this.lost && !document.hidden) this.paint();
+    // A new size empties the canvas at once; draw before the browser shows it, also when the town rests.
+    this.stale = true;
+    if (!this.lost && !document.hidden) { if (this.paused) this.still(); else this.paint(); }
     this.wake();
   }
 
   private wake(): void {
-    if (this.raf || this.paused || this.gone || this.lost || document.hidden || this.e.cw < 2) return; // no size yet: the canvas is not in the page
+    if (this.raf || (this.paused && !this.stale) || this.gone || this.lost || document.hidden || this.e.cw < 2) return; // no size yet: the canvas is not in the page
     clearTimeout(this.timer);
     this.raf = requestAnimationFrame(this.frame);
   }
@@ -273,7 +293,8 @@ class Living implements IslandScene {
 
   private readonly frame = (now: number): void => {
     this.raf = 0;
-    if (this.gone || this.paused || this.lost || document.hidden) return;
+    if (this.gone || this.lost || document.hidden) return;
+    if (this.paused) { if (this.stale) this.still(); return; }
     if (window.devicePixelRatio !== this.e.dpr && Math.min(MAX_DPR, window.devicePixelRatio) !== this.e.dpr) this.fit();
     const dt = this.last ? now - this.last : 0, step = Math.min(dt, 250); // after a hiccup nobody jumps
     this.last = now;
@@ -299,7 +320,18 @@ class Living implements IslandScene {
     else if (!this.reduced) this.timer = setTimeout(() => this.wake(), IDLE_MS); // the water
   };
 
+  /** One picture for a town that rests: no clock runs, so what was still on its way is at its end. */
+  private still(): void {
+    const e = this.e;
+    if (this.glide) { e.pan = this.glide.to ?? (this.focused ? this.panAim() : e.pan); this.glide = null; }
+    if (this.dusk) { e.night = this.dusk.to; this.dusk = null; }
+    if (e.dirty) e.drawStill();
+    if (e.prepareGhost()) e.ghost = 1;
+    this.paint();
+  }
+
   private paint(): void {
+    this.stale = false;
     const a = performance.now(), e = this.e, t = this.clock / 1000;
     e.time = this.reduced ? 0 : t;
     e.flame = this.reduced ? 1 : [1, 0.96, 0.92, 0.97, 1, 0.94][Math.floor(t * 8) % 6];
@@ -325,7 +357,7 @@ class Living implements IslandScene {
     this.figures.set(name, null);
     try {
       const f = await loadFigure(name, this.off.signal);
-      if (this.gone || !this.figures.has(name)) f.tex.dispose(); else { this.figures.set(name, f); this.wake(); }
+      if (this.gone || !this.figures.has(name)) f.tex.dispose(); else { this.figures.set(name, f); this.stale = true; this.wake(); }
     } catch {
       this.figures.delete(name);
       if (!this.gone && name !== FALLBACK) void this.figure(FALLBACK);

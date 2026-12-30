@@ -1123,7 +1123,7 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
             </div>
           ) : null}
           {attachments.length ? (
-            <div className={styles.attachRow}>
+            <div className={styles.attachRow} data-unsaved="true">
               {attachments.map((a) => (
                 <div key={a.id} className={styles.attachChip} title={a.name}>
                   {a.kind === 'image' && a.thumb ? (

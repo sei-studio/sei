@@ -549,7 +549,7 @@ export function SettingsScreen(): React.ReactElement {
         {/* ── Profile ─────────────────────────────────────────── */}
         <div className={styles.group}>
           <h3 className={styles.groupTitle}>{t('Profile') /* >Profile< */}</h3>
-          <div className={styles.profileRow} onBlur={onPreferredBlur}>
+          <div className={styles.profileRow} onBlur={onPreferredBlur} data-saves-itself="true">
             <PortraitImagePicker
               variant="avatar"
               value={userPic}

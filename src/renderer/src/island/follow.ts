@@ -13,6 +13,13 @@ export interface Point {
   y: number;
 }
 
+export interface Rect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
 /** Where it is on screen now: over its head or roof, or at its foot. Null when it is not there. */
 export type Anchor = (spot?: 'over' | 'foot') => Point | null;
 
@@ -61,6 +68,70 @@ export function overSpot(town: Size, box: Size, at: Point, minTop = EDGE): Point
     x: clamp(at.x - box.w / 2, EDGE, Math.max(EDGE, town.w - EDGE - box.w)),
     y: clamp(at.y - 16 - box.h, minTop, Math.max(minTop, town.h - EDGE - box.h)),
   };
+}
+
+/** The faces in the top left corner stay free. */
+export const MIN_TOP = 96;
+
+export type Side = 'over' | 'left' | 'right';
+/** `size`: which of the offered sizes; `tail`: how far down the side it points from. */
+export interface Spot extends Point {
+  side: Side;
+  size: number;
+  tail: number;
+}
+
+/** Room for the point on the side of a box, and from its corners. */
+const POINT = 14;
+const CORNER = 26;
+
+function shared(a: Rect, b: Rect): number {
+  return Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+}
+
+/**
+ * A box for someone, off the roofs. Over the head as long as nothing is hidden
+ * there; otherwise beside the building, when there is free sky next to it.
+ * `level` is the height a box beside it points to. `home`: the building the box
+ * is about; without it, the one it would hide most of. Pure.
+ */
+export function freeSpot(
+  town: Size,
+  sizes: readonly Size[],
+  head: Point,
+  level: number,
+  roofs: readonly Rect[],
+  o: { over: Point; home?: Rect; aside?: number; taken?: Rect; before?: Side },
+): Spot {
+  const at = (p: Point, s: Size): Rect => ({ left: p.x, top: p.y, right: p.x + s.w, bottom: p.y + s.h });
+  const hidden = (r: Rect, s: Size): number => roofs.reduce((sum, b) => sum + shared(r, b), 0) / Math.max(1, s.w * s.h);
+  const over = at(o.over, sizes[0]);
+  let best: Spot = { ...o.over, side: 'over', size: 0, tail: 0 };
+  let least = hidden(over, sizes[0]);
+  if (least < 0.03 || roofs.length === 0) return best;
+  const home = o.home ?? roofs.reduce((a, b) => (shared(over, b) > shared(over, a) ? b : a));
+  // Not back and forth with every step she takes.
+  if (o.before && o.before !== 'over') least += 0.08;
+  const aside = (o.aside ?? 0) + POINT;
+  sizes.forEach((s, size) => {
+    const right = Math.max(home.right + POINT, head.x + aside);
+    const left = Math.min(home.left - POINT, head.x - aside) - s.w;
+    for (const side of ['right', 'left'] as const) {
+      const x = side === 'right' ? right : left;
+      if (x < EDGE || x + s.w > town.w - EDGE) continue;
+      for (const down of [s.h - CORNER, s.h / 2, CORNER]) {
+        const y = clamp(level - down, MIN_TOP, Math.max(MIN_TOP, town.h - EDGE - s.h));
+        const r = at({ x, y }, s);
+        if (o.taken && shared(r, o.taken) > 0) continue;
+        const far = Math.abs(side === 'right' ? x - head.x : head.x - (x + s.w));
+        const cost = hidden(r, s) + 0.1 + far / 3000 + size * 0.02 - (o.before === side ? 0.08 : 0);
+        if (cost >= least) continue;
+        least = cost;
+        best = { x, y, side, size, tail: clamp(level - y, POINT, s.h - POINT) };
+      }
+    }
+  });
+  return best;
 }
 
 /** Her words, moved over when the field stands next to her and reaches as high. Pure. */

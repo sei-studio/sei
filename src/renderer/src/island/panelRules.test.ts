@@ -1,7 +1,7 @@
 /** Panel rules (T845): what is a panel, where Back goes, Escape, and the pause. */
 import { describe, expect, it } from 'vitest';
 import type { View } from '../lib/stores/useUiStore';
-import { escapeStep, isPanel, nextBack, panelLayout, placeOf, scenePaused, SIDE_MIN_W, type Place } from './panelRules';
+import { escapeStep, isForm, isPanel, nextBack, panelLayout, placeOf, scenePaused, SIDE_MIN_W, type Place } from './panelRules';
 
 const at = (view: View, world = false): Place => ({ view, world });
 const home = at({ kind: 'home' });
@@ -80,7 +80,7 @@ describe('back', () => {
 });
 
 describe('escape', () => {
-  const base = { blocked: false, typing: false, panel: true, bare: false, back: false, box: false };
+  const base = { blocked: false, typing: false, unsaved: false, panel: true, bare: false, back: false, box: false };
   it('goes back, then closes', () => {
     expect(escapeStep({ ...base, back: true })).toBe('back');
     expect(escapeStep(base)).toBe('close');
@@ -91,6 +91,13 @@ describe('escape', () => {
   });
   it('typed text is left alone: the first press only leaves the field', () => {
     expect(escapeStep({ ...base, typing: true })).toBe('blur');
+  });
+  it('never closes a screen that holds unsaved input', () => {
+    expect(escapeStep({ ...base, unsaved: true })).toBe('none');
+    expect(escapeStep({ ...base, unsaved: true, back: true })).toBe('none');
+    expect(escapeStep({ ...base, unsaved: true, typing: true })).toBe('blur');
+    expect(isForm({ kind: 'add-character' })).toBe(true);
+    expect(isForm({ kind: 'settings' })).toBe(false);
   });
   it('on the bare town it closes the open box and nothing else', () => {
     expect(escapeStep({ ...base, panel: false, box: true })).toBe('close-box');
