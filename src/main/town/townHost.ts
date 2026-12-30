@@ -22,7 +22,7 @@ import { initGrow, lookFor } from './grow';
 import { rowsSince } from './growRows';
 import { partyCards, type PartyCard } from './partyCards';
 import { traitsOf } from './islandFacts';
-import { initTown, townBuilt, townGrown, townReport } from './town';
+import { growsFor, initTown, townBuilt, townReport } from './town';
 
 export function doingFrom(o: { status: BotStatus | undefined; chess: boolean; draw: boolean; share: boolean; call: boolean }): TownDoing | null {
   if (o.share) return { kind: 'share' };
@@ -49,15 +49,14 @@ export function wireTown(deps: { statusOf(characterId: string): BotStatus | unde
   const lookOf = (cfg: Pick<UserConfig, 'island_looks'>, id: string): Record<string, unknown> | null =>
     lookFor(id, (cfg.island_looks?.[id] as { look?: Record<string, unknown> } | undefined)?.look);
   initGrow({
-    async people() {
+    ...growsFor(async () => {
       const cfg = await loadConfig();
       const all = await party(cfg);
       const housed = new Set([...housesOf(all).values()].map((c) => c.id));
       return all.map((c) => ({ id: c.id, housed: housed.has(c.id), look: lookOf(cfg, c.id), about: c.about }));
-    },
+    }),
     rows: (id, from) => rowsSince(path.join(paths.memoryDir(id), 'chat.jsonl'), from),
     told: (news, by) => void townBuilt(news, by).catch(() => {}),
-    grown: townGrown,
     report: townReport,
   });
   initTown({

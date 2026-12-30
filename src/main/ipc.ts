@@ -1167,6 +1167,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       if (removed) void (await import('./cloud/librarySync')).syncLibraryRoster('default-removed');
       // 261104 SeiLink M4: a removed default that had moved in moves out.
       if (removed) void (await import('./seilink/host/seilinkHost')).onSeilinkCharacterRemoved(id);
+      if (removed) await townForget(id, true).catch(() => {});
       return;
     }
     await growBeforeWipe();
@@ -1337,7 +1338,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     } catch (err) {
       console.warn(`[sei] removeFromLibrary seilink room ${id}: ${(err as Error).message}`);
     }
-    await townForget(id).catch(() => {});
+    await townForget(id, true).catch(() => {});
     // Drop from the character index so chars.list doesn't re-surface it.
     try {
       const { readFile, writeFile, mkdir } = await import('node:fs/promises');

@@ -75,6 +75,20 @@ export type Seen = readonly [act: number, place: number, thing: number, minute: 
 /** By companion, oldest first. null instead: nothing can be kept. */
 export type SeenNote = ReadonlyMap<string, readonly Seen[]>;
 
+/** One stretch of a plan in numbers, minutes of the day: `n` of the activity (0: asleep), who is in it by their place in TownDay.people. */
+export type PlanRow = readonly [act: number, version: number, from: number, until: number, group: readonly number[], name?: string, spot?: string];
+/** As far as a day was worked out. It stays like this whatever is learned later: what somebody did does not change any more. */
+export interface KeptPlan {
+  date: string;
+  /** Whom the numbers mean. */
+  ids: string[];
+  scenes: PlanRow[];
+  /** By person, oldest first. */
+  done: PlanRow[][];
+  /** The day is over, and only what several did together is left of it. */
+  over?: true;
+}
+
 // ── the clock ───────────────────────────────────────────────────────────
 
 const two = (n: number): string => String(n).padStart(2, '0');
@@ -115,6 +129,8 @@ function clockOf(date: string): Clock {
   };
   return { ms, minute, number: Math.round(Date.UTC(y, m - 1, d) / DAY) };
 }
+/** When that day of the island begins. */
+export const dawnOf = (date: string): number => clockOf(date).ms(DAWN);
 const partOf = (minute: number): DayPart => {
   const m = minute % 1440;
   return m < DAWN ? 'night' : m < 660 ? 'morning' : m < 1050 ? 'day' : m < 1260 ? 'evening' : 'night';
@@ -157,6 +173,7 @@ const prepare = (a: Act): Choosable => ({
 });
 const ALL = ACTS.map(prepare);
 const BY_NUMBER = new Map(ALL.map((c) => [c.act.n, c]));
+const BY_NAME = new Map(ALL.map((c) => [c.act.id, c]));
 /** What this version of the app can draw. */
 export const BUILT: readonly Choosable[] = ALL.filter((c) => isDrawn(c.act));
 const PLACE_NUMBER = new Map(ACT_PLACES.map((p, i) => [p.id, i]));
@@ -203,16 +220,17 @@ function awake(day: TownDay, clock: Clock): [number, number][][] {
 }
 /** Somebody left who would have stayed up: the next ones do it, if they are not in bed yet. */
 function takeOver(day: TownDay, clock: Clock, spans: [number, number][][]): void {
-  const gone = day.people.filter((p) => p.left !== undefined);
-  if (!gone.length) return;
-  const last = clock.minute(Math.max(...gone.map((p) => p.left!)));
-  const here = day.people.map((p, i) => ({ p, span: spans[i][spans[i].length - 1] })).filter(({ p }) => p.left === undefined);
-  const missing = Math.ceil(here.length / 3) - here.filter((x) => x.span[1] === NEXT_DAWN).length;
-  here
-    .filter((x) => x.span[1] < NEXT_DAWN && x.span[1] > last)
-    .sort((a, b) => hashOf(`watch ${a.p.id}`) - hashOf(`watch ${b.p.id}`))
-    .slice(0, Math.max(0, missing))
-    .forEach((x) => (x.span[1] = NEXT_DAWN));
+  const all = day.people.map((p, i) => ({ p, span: spans[i][spans[i].length - 1], left: p.left === undefined ? Infinity : clock.minute(p.left) }));
+  // One after the other, so whoever took over the first time still does after the second.
+  for (const { left: at } of all.filter((x) => x.left < Infinity).sort((a, b) => a.left - b.left)) {
+    const here = all.filter((x) => x.left > at);
+    const missing = Math.ceil(here.length / 3) - here.filter((x) => x.span[1] === NEXT_DAWN).length;
+    here
+      .filter((x) => x.span[1] < NEXT_DAWN && x.span[1] > at)
+      .sort((a, b) => hashOf(`watch ${a.p.id}`) - hashOf(`watch ${b.p.id}`))
+      .slice(0, Math.max(0, missing))
+      .forEach((x) => (x.span[1] = NEXT_DAWN));
+  }
 }
 
 // ── what was seen ───────────────────────────────────────────────────────
@@ -224,38 +242,51 @@ class Memory {
   private readonly pics: Int16Array[];
   /** On how many of them each was seen today or yesterday. */
   private readonly lately = new Uint8Array(MOST_NUMBER + 1);
-  private readonly rows: (readonly Seen[])[];
+  private readonly rows: Seen[][];
   private readonly at: number[];
   /** The next line of any of them, so nothing is read when nothing is new. */
   private due = -Infinity;
+  /** Every line before this minute was read. */
+  private read = -Infinity;
   constructor(readonly keeps: boolean, people: readonly DayPerson[], note: SeenNote | null, private readonly dawn: number) {
     this.acts = people.map(() => new Int16Array(MOST_NUMBER + 1).fill(NEVER));
     this.pics = people.map(() => new Int16Array(pictures.size).fill(NEVER));
-    this.rows = people.map((p) => note?.get(p.id) ?? []);
+    this.rows = people.map((p) => [...(note?.get(p.id) ?? [])]);
     this.at = people.map(() => 0);
+  }
+  /** Something was seen just now. */
+  add(i: number, row: Seen): void {
+    if (row[3] < this.read) return this.take(i, row);
+    const rows = this.rows[i];
+    let k = rows.length;
+    while (k > this.at[i] && rows[k - 1][3] > row[3]) k--;
+    rows.splice(k, 0, row);
+    this.due = Math.min(this.due, row[3]);
   }
   /** Everything seen before `ms`. What a wrong clock put into the future is not there yet. */
   readTo(ms: number): void {
     const minute = ms / MIN;
+    this.read = Math.max(this.read, minute);
     if (minute <= this.due) return;
     this.due = Infinity;
     for (let i = 0; i < this.rows.length; i++) {
       const rows = this.rows[i];
       let k = this.at[i];
-      for (; k < rows.length && rows[k][3] < minute; k++) {
-        const t = rows[k][3] * MIN;
-        const day = t >= this.dawn ? 0 : -Math.ceil((this.dawn - t) / DAY);
-        const c = BY_NUMBER.get(rows[k][0]);
-        if (!c || day < -PICTURE_DAYS - 1) continue;
-        if (day >= -1 && this.acts[i][c.act.n] < -1) this.lately[c.act.n]++;
-        this.acts[i][c.act.n] = day;
-        const at = c.act.places.indexOf(ACT_PLACES[rows[k][1]]?.id);
-        const v = at < 0 ? undefined : c.versions[at * (c.versions.length / c.act.places.length) + rows[k][2]];
-        if (v) this.pics[i][v.picture] = day;
-      }
+      for (; k < rows.length && rows[k][3] < minute; k++) this.take(i, rows[k]);
       this.at[i] = k;
       if (k < rows.length) this.due = Math.min(this.due, rows[k][3]);
     }
+  }
+  private take(i: number, row: Seen): void {
+    const t = row[3] * MIN;
+    const day = t >= this.dawn ? 0 : -Math.ceil((this.dawn - t) / DAY);
+    const c = BY_NUMBER.get(row[0]);
+    if (!c || day < -PICTURE_DAYS - 1) return;
+    if (day >= -1 && this.acts[i][c.act.n] < -1) this.lately[c.act.n]++;
+    this.acts[i][c.act.n] = day;
+    const at = c.act.places.indexOf(ACT_PLACES[row[1]]?.id);
+    const v = at < 0 ? undefined : c.versions[at * (c.versions.length / c.act.places.length) + row[2]];
+    if (v) this.pics[i][v.picture] = day;
   }
   act(i: number, n: number): number {
     return this.acts[i][n];
@@ -314,7 +345,8 @@ function poolOf(built: readonly Choosable[], p: Traits, part: DayPart, winter: b
   return pool;
 }
 
-class Planner {
+/** One day being worked out, stretch by stretch: every step is short, and it goes on where it stopped. */
+export class DayPlan {
   readonly clock: Clock;
   readonly memory: Memory;
   private readonly winter: boolean;
@@ -325,12 +357,22 @@ class Planner {
   private readonly taken = new Int32Array(MOST_NUMBER + 1);
   private marks = 0;
   private readonly times: Uint8Array[];
-  readonly done: Stretch[][];
-  readonly scenes: Stretch[] = [];
+  private readonly done: Stretch[][];
+  private readonly scenes: Stretch[] = [];
   private next = 0;
-  readonly spans: [number, number][][];
+  private readonly spans: [number, number][][];
+  /** The scenes, until all of them are set. */
+  private setting: Iterator<void> | null;
+  /** By person: how far they are, how far it goes, and their scenes. */
+  private readonly at: number[];
+  private readonly ends: number[];
+  private mine: Stretch[][] = [];
+  private readonly over: boolean;
+  /** Everybody's day by id, as far as it was worked out, oldest first and without a gap. Grows with it. */
+  readonly said: ReadonlyMap<string, TownChoice[]>;
 
-  constructor(private readonly day: TownDay, note: SeenNote | null, private readonly built: readonly Choosable[]) {
+  /** `kept`: what was worked out of this day before, with whatever was known then. Something that is not of this day is left out. */
+  constructor(readonly day: TownDay, note: SeenNote | null, kept?: KeptPlan, private readonly built: readonly Choosable[] = BUILT) {
     this.clock = clockOf(day.date);
     this.memory = new Memory(note !== null, day.people, note, this.clock.ms(DAWN));
     this.winter = /-(12|01|02)-/.test(day.date);
@@ -340,6 +382,57 @@ class Planner {
     this.level = new Uint8Array(built.length);
     this.done = day.people.map(() => []);
     this.spans = awake(day, this.clock);
+    this.said = new Map(day.people.map((p) => [p.id, []]));
+    const was = kept && this.unpack(kept);
+    this.over = was !== undefined && kept?.over === true;
+    this.setting = was ? null : this.setScenes();
+    if (was) {
+      this.scenes.push(...was.scenes);
+      for (const b of was.scenes) for (const i of b.group) this.times[i][b.c!.act.n]++;
+      was.done.forEach((rows, i) => rows.forEach((b) => { this.push(i, b); if (b.c && b.group.length === 1) this.times[i][b.c.act.n]++; }));
+      this.share();
+    }
+    this.ends = day.people.map((p) => (p.left === undefined ? NEXT_DAWN : Math.min(NEXT_DAWN, this.clock.minute(p.left))));
+    this.at = day.people.map((p, i) => this.done[i][this.done[i].length - 1]?.until ?? (p.came === undefined ? DAWN : Math.max(DAWN, this.clock.minute(p.came))));
+  }
+
+  private unpack(k: KeptPlan): { scenes: Stretch[]; done: Stretch[][] } | undefined {
+    const { people, date } = this.day;
+    if (k.date !== date || k.ids.length > people.length || k.done.length !== k.ids.length || k.ids.some((id, i) => people[i].id !== id)) return undefined;
+    let good = true;
+    const read = ([n, version, from, until, group, name, spot]: PlanRow): Stretch => {
+      const c = n === 0 ? null : BY_NUMBER.get(n);
+      const v = c?.versions[version] ?? null;
+      if (c === undefined || (c && !v) || !(from < until) || !group.length || group.some((i) => i >= k.ids.length)) good = false;
+      return { c: c ?? null, v, from, until, group: [...group], ...(name !== undefined ? { fact: { need: c?.act.needs ?? '', name, ...(spot !== undefined ? { spot } : {}) } } : {}) };
+    };
+    const out = { scenes: k.scenes.map(read), done: k.done.map((rows) => rows.map(read)) };
+    good &&= out.scenes.every((b) => b.c !== null) && (k.over === true || out.done.every((rows) => rows.every((b, j) => !j || rows[j - 1].until === b.from)));
+    return good ? out : undefined;
+  }
+  /** For the disk, and to go on from. */
+  kept(): KeptPlan | null {
+    if (this.setting) return null;
+    const row = (b: Stretch): PlanRow => {
+      const { name, spot } = b.fact ?? {};
+      return [b.c?.act.n ?? 0, b.v?.i ?? 0, b.from, b.until, b.group, ...(name !== undefined ? [name, ...(spot !== undefined ? [spot] : [])] : [])] as unknown as PlanRow;
+    };
+    const over = this.over || this.at.every((t, i) => t >= this.ends[i]);
+    return {
+      date: this.day.date, ids: this.day.people.map((p) => p.id),
+      scenes: over ? [] : this.scenes.map(row),
+      done: this.done.map((d) => (over ? d.filter((b) => b.group.length > 1) : d).map(row)),
+      ...(over ? { over: true } : {}),
+    };
+  }
+  private push(i: number, b: Stretch): void {
+    this.done[i].push(b);
+    this.said.get(this.day.people[i].id)!.push(this.choice(b, i));
+  }
+  /** What the player saw of somebody just now. */
+  saw(id: string, row: Seen): void {
+    const i = this.day.people.findIndex((p) => p.id === id);
+    if (i >= 0) this.memory.add(i, row);
   }
 
   private weight(i: number, a: Act): number {
@@ -380,7 +473,7 @@ class Planner {
   }
 
   /** The scenes of the day, for those who live there when it begins. */
-  plan(): void {
+  private *setScenes(): Generator<void> {
     const { people, date } = this.day;
     const here = people.map((_, i) => i).filter((i) => people[i].came === undefined);
     if (here.length < 2) return;
@@ -390,6 +483,7 @@ class Planner {
     const free = (i: number, from: number, until: number): boolean =>
       this.awakeUntil(i, from) >= until && !own[i].some((b) => crosses(b, from, until));
     for (let slot = 480; slot < NEXT_DAWN - 60; slot += 45) for (let k = 0; k < Math.floor(here.length / 2); k++) {
+      yield;
       const key = `with ${people[here[0]].id} ${date} ${slot} ${k}`;
       if (unit(key) > 0.3) continue;
       const from = slot + Math.floor(unit(`${key}f`) * 20);
@@ -430,6 +524,11 @@ class Planner {
     }
     this.scenes.sort((a, b) => a.from - b.from);
   }
+  /** After the scenes: they are set in the morning, when nobody has left yet. */
+  private share(): void {
+    takeOver(this.day, this.clock, this.spans);
+    this.mine = this.day.people.map((_, i) => this.scenes.filter((s) => s.group.includes(i)));
+  }
 
   private lives(i: number, at: number): boolean {
     const { came, left } = this.day.people[i];
@@ -439,46 +538,74 @@ class Planner {
   private awakeUntil(i: number, from: number): number {
     return this.spans[i].find(([a, b]) => from >= a && from < b)?.[1] ?? -1;
   }
-  /** Those of a scene who are still there when it begins; null when they are too few. */
+  /** Those of a scene who are there and can do it when it begins; null when they are too few, or it cannot be there any more. */
   private cast(s: Stretch): number[] | null {
-    const g = s.group.filter((i) => this.lives(i, s.from));
-    return g.length >= s.c!.act.people[0] && g[0] === s.group[0] && (s.v!.place !== 'friend' || g[1] === s.group[1]) ? g : null;
+    const a = s.c!.act;
+    const g = s.group.filter((i) => this.lives(i, s.from) && canDo(a, this.day.people[i]));
+    if (g.length < a.people[0] || g[0] !== s.group[0] || (s.v!.place === 'friend' && g[1] !== s.group[1])) return null;
+    return this.open(g, s.v!.place, s.fact) && this.factFor(g[0], a, s.from) !== undefined ? g : null;
   }
 
-  /** Everybody's day, stretch by stretch in the order they begin, as far as what runs at `to`. */
-  run(to = Infinity): void {
-    takeOver(this.day, this.clock, this.spans);
-    const last = to === Infinity ? NEXT_DAWN : this.clock.minute(to);
-    const { people } = this.day;
-    const start = (i: number): number => (people[i].came === undefined ? DAWN : Math.max(DAWN, this.clock.minute(people[i].came!)));
-    const at = people.map((_, i) => start(i));
-    const ends = people.map((p) => (p.left === undefined ? NEXT_DAWN : Math.min(NEXT_DAWN, this.clock.minute(p.left))));
-    const mine = people.map((_, i) => this.scenes.filter((s) => s.group.includes(i)));
-    for (;;) {
-      let i = -1;
-      for (let j = 0; j < at.length; j++) if (at[j] < ends[j] && (i < 0 || at[j] < at[i])) i = j;
-      if (i < 0 || at[i] > last) return;
-      const from = at[i];
-      const up = this.awakeUntil(i, from);
-      let b: Stretch;
-      if (up < 0) {
-        const until = Math.min(ends[i], ...this.spans[i].map(([a]) => a).filter((a) => a > from));
-        b = { c: null, v: null, from, until, group: [i] };
-      } else {
-        const scene = mine[i].find((s) => s.from === from);
-        const group = scene && this.cast(scene);
-        if (scene && group) b = { ...scene, group };
-        else {
-          const next = mine[i].find((s) => s.from > from);
-          const end = Math.min(up, next?.from ?? NEXT_DAWN);
-          let until = from + 9 + Math.floor(unit(`${people[i].id} ${this.day.date} ${from}len`) * 12);
-          if (end - until < 7) until = end;
-          b = this.solo(i, from, until, `${people[i].id} ${this.day.date} ${from}`, this.around(i, from, until));
-        }
+  /** The next piece of what runs at `to` and before, in the order things begin. false: nothing is left to do. */
+  step(to = Infinity): boolean {
+    if (this.over) return false;
+    if (this.setting) {
+      if (this.setting.next().done) {
+        this.setting = null;
+        this.share();
       }
-      this.done[i].push(b);
-      at[i] = b.until;
+      return true;
     }
+    const { at, ends, mine } = this;
+    const { people } = this.day;
+    let i = -1;
+    for (let j = 0; j < at.length; j++) if (at[j] < ends[j] && (i < 0 || at[j] < at[i])) i = j;
+    if (i < 0 || at[i] > (to === Infinity ? NEXT_DAWN : this.clock.minute(to))) return false;
+    const from = at[i];
+    const up = this.awakeUntil(i, from);
+    let b: Stretch;
+    if (up < 0) {
+      const until = Math.min(ends[i], ...this.spans[i].map(([a]) => a).filter((a) => a > from));
+      b = { c: null, v: null, from, until, group: [i] };
+    } else {
+      const scene = mine[i].find((s) => s.from === from);
+      const group = scene && this.cast(scene);
+      if (scene && group) b = { ...scene, group };
+      else {
+        const next = mine[i].find((s) => s.from > from);
+        const end = Math.min(up, next?.from ?? NEXT_DAWN);
+        let until = from + 9 + Math.floor(unit(`${people[i].id} ${this.day.date} ${from}len`) * 12);
+        if (end - until < 7) until = end;
+        b = this.solo(i, from, until, `${people[i].id} ${this.day.date} ${from}`, this.around(i, from, until));
+      }
+    }
+    this.push(i, b);
+    at[i] = b.until;
+    return true;
+  }
+  /** Everything that is missing, in one go. */
+  run(to = Infinity): this {
+    while (this.step(to));
+    return this;
+  }
+  /**
+   * For somebody whose scene cannot be (the other one was called away, the thing is gone): something alone for the rest of that stretch.
+   * `busy`: what the others do at that moment.
+   */
+  instead(id: string, was: TownChoice, now: number, busy: readonly TownChoice[]): TownChoice | null {
+    const { people, date } = this.day;
+    const i = people.findIndex((p) => p.id === id);
+    if (i < 0) return null;
+    const from = this.clock.minute(now);
+    const around = busy.flatMap((b): Stretch[] => {
+      const c = BY_NAME.get(b.act);
+      const v = c?.versions[b.version];
+      // Only who hosts it is of interest.
+      return c && v ? [{ c, v, from, until: from + 1, group: [people.findIndex((p) => p.id === b.host)] }] : [];
+    });
+    const until = Math.max(from + 1, this.clock.minute(was.until - 1) + 1);
+    const b = this.solo(i, from, until, `${id} ${date} ${was.from} alone`, around, was.act);
+    return b.c ? this.choice(b, i, now, was.until) : null;
   }
   /** What the others do then: who is at something now, and scenes that are set. */
   private around(i: number, from: number, until: number): Stretch[] {
@@ -494,7 +621,7 @@ class Planner {
   }
 
   /** One stretch alone. Rules go from the most wanted to the least; one is only dropped when nothing fits. */
-  solo(i: number, from: number, until: number, key: string, busy: readonly Stretch[], not?: string): Stretch {
+  private solo(i: number, from: number, until: number, key: string, busy: readonly Stretch[], not?: string): Stretch {
     const p = this.day.people[i];
     const m = this.memory;
     m.readTo(this.clock.ms(from));
@@ -576,7 +703,7 @@ class Planner {
   }
 
   /** As it is told to both sides. */
-  choice(b: Stretch, i: number, from = this.clock.ms(b.from), until = this.clock.ms(b.until)): TownChoice {
+  private choice(b: Stretch, i: number, from = this.clock.ms(b.from), until = this.clock.ms(b.until)): TownChoice {
     const ids = b.group.map((j) => this.day.people[j].id);
     const role = b.group.indexOf(i);
     if (!b.c || !b.v) return { act: SLEEP.id, version: this.day.people[i].housed ? 0 : 1, from, until, with: [], role: 0 };
@@ -594,34 +721,8 @@ class Planner {
  * Everybody's day by id, oldest first and without a gap, asleep included. `note` null: nothing can be kept. `to`: only as far as what runs at
  * that moment; the same as the whole day would say, in less time.
  */
-export function planDay(day: TownDay, note: SeenNote | null, to = Infinity, built: readonly Choosable[] = BUILT): Map<string, TownChoice[]> {
-  const p = new Planner(day, note, built);
-  p.plan();
-  p.run(to);
-  return new Map(day.people.map((who, i) => [who.id, p.done[i].map((b) => p.choice(b, i))]));
-}
+export const planDay = (day: TownDay, note: SeenNote | null, to = Infinity): Map<string, TownChoice[]> => new Map(new DayPlan(day, note).run(to).said);
 export const choiceAt = (plan: readonly TownChoice[] | undefined, now: number): TownChoice | null => plan?.find((c) => c.from <= now && now < c.until) ?? null;
-
-/**
- * For somebody whose scene cannot be (the other one was called away, the thing is gone): something alone for the rest of that stretch.
- * `busy`: what the others do at that moment.
- */
-export function aloneInstead(day: TownDay, note: SeenNote | null, id: string, was: TownChoice, now: number, busy: readonly TownChoice[]): TownChoice | null {
-  const i = day.people.findIndex((p) => p.id === id);
-  if (i < 0) return null;
-  const p = new Planner(day, note, BUILT);
-  const from = p.clock.minute(now);
-  const index = new Map(day.people.map((x, j) => [x.id, j]));
-  const around = busy.flatMap((b): Stretch[] => {
-    const c = BUILT.find((x) => x.act.id === b.act);
-    const v = c?.versions[b.version];
-    // Only who hosts it is of interest.
-    return c && v ? [{ c, v, from, until: from + 1, group: [index.get(b.host ?? '') ?? -1] }] : [];
-  });
-  const until = Math.max(from + 1, p.clock.minute(was.until - 1) + 1);
-  const b = p.solo(i, from, until, `${id} ${day.date} ${was.from} alone`, around, was.act);
-  return b.c ? p.choice(b, i, now, was.until) : null;
-}
 
 /** At somebody's house together with the one who lives there. */
 const visits = (c: TownChoice): string | null =>

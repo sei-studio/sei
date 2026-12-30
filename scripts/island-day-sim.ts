@@ -5,10 +5,10 @@
  *   npx tsx scripts/island-day-sim.ts                   1, 3 and 8 companions, 3 and 10 looks a day, with the note and without one
  *   npx tsx scripts/island-day-sim.ts --painted         everybody is a painted figure
  *   npx tsx scripts/island-day-sim.ts --night           the player looks between 22:00 and 3:00
- *   npx tsx scripts/island-day-sim.ts --speed           how long one plan takes with a full note
+ *   npx tsx scripts/island-day-sim.ts --speed           how long one plan takes with a full note, in one go, in pieces, and to go on with it
  *   npx tsx scripts/island-day-sim.ts --who 3 --looks 10
  */
-import { choiceAt, hashOf, planDay, seenOf, type DayPerson, type Seen, type TownDay } from '../src/shared/townDay';
+import { choiceAt, DayPlan, hashOf, planDay, seenOf, type DayPerson, type Seen, type TownDay } from '../src/shared/townDay';
 import { actById, sayAct, type TownChoice } from '../src/shared/townActs';
 import { rosterOf } from '../src/shared/town';
 import { TAGS } from '../src/shared/grow';
@@ -148,6 +148,29 @@ if (flag('speed')) {
       }
       times.sort((x, y) => x - y);
       said.push(`${name} median ${times[20].toFixed(1)} ms, fastest ${times[0].toFixed(1)}, slowest ${times[39].toFixed(1)}`);
+    }
+    // As the app does it: once in pieces, and then only what comes next.
+    const pieces: number[] = [];
+    const next: number[] = [];
+    for (let i = 0; i < 20; i++) {
+      const p = new DayPlan(today, note);
+      for (let on = true; on; ) {
+        const t0 = performance.now();
+        on = p.step(at(20));
+        pieces.push(performance.now() - t0);
+      }
+      const again = new DayPlan(today, note, p.kept()!);
+      for (let m = 1; m <= 60; m++) {
+        const t0 = performance.now();
+        const before = again.step(at(20) + m * MIN);
+        while (again.step(at(20) + m * MIN));
+        if (before) next.push(performance.now() - t0);
+      }
+    }
+    for (const [name, times] of [['one piece', pieces], ['what comes next', next]] as const) {
+      times.sort((x, y) => x - y);
+      const of = (q: number): string => times[Math.min(times.length - 1, Math.floor(times.length * q))].toFixed(2);
+      said.push(`${name} median ${of(0.5)} ms, 99% ${of(0.99)}, slowest ${of(1)}`);
     }
     console.log(`${n} companions, ${[...note.values()].reduce((x, r) => x + r.length, 0)} lines in the note: ${said.join('; ')}`);
   }

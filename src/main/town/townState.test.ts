@@ -2,8 +2,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { homeOf, rosterOf, type TownDoing, type TownFigure, type TownGesture, type TownPlace } from '../../shared/town';
 import { actById, playOf, sayAct } from '../../shared/townActs';
-import { choiceAt, planDay, type Seen, type TownDay } from '../../shared/townDay';
-import { HOLD_MS, MOST_SEEN, MOST_SEEN_ALL, NO_WAY_NEWS_MS, ORDER_MS, TownState, WALK_LIMIT_MS, type EndReason } from './townState';
+import { choiceAt, DayPlan, type Seen, type TownDay, type Traits } from '../../shared/townDay';
+import { HOLD_MS, MOST_SEEN, MOST_SEEN_ALL, NO_WAY_NEWS_MS, ORDER_MS, TownState, WALK_LIMIT_MS, type EndReason, type SavedTown } from './townState';
 
 // Many days are played through here: more than a moment on a busy computer.
 vi.setConfig({ testTimeout: 60_000 });
@@ -31,7 +31,7 @@ const stamp = (id: string): string => s.stampFor(id, now).text;
 /** A turn of hers was saved, with what it told her. */
 const turn = (id: string): string => { const { text, told } = s.stampFor(id, now); s.talked(id, told, now); return text; };
 /** What the plan of today says about somebody. */
-const planned = (id: string, at = now): NonNullable<ReturnType<typeof choiceAt>> => choiceAt(planDay(s.saved().days.at(-1)!, new Map(Object.entries(s.saved().note))).get(id), at)!;
+const planned = (id: string, at = now): NonNullable<ReturnType<typeof choiceAt>> => choiceAt(new DayPlan(s.saved().days.at(-1)!, new Map(Object.entries(s.saved().note)), s.saved().plans.at(-1)).run().said.get(id), at)!;
 const look = (id: string): string => act(id, 'look').text;
 /** Out of the way: what they would do by themselves is another story. */
 const away = (...ids: string[]): void => { for (const id of ids) { act(id, 'go', 'tower'); arrive(id); } };
@@ -592,7 +592,7 @@ describe('her own day', () => {
   it('one who is held somewhere else is not waited for', () => {
     for (let k = 0; k < 3; k++) {
       // A scene of the plan begins while the other one is asked for something.
-      const plan = planDay(s.saved().days.at(-1)!, new Map(Object.entries(s.saved().note)));
+      const plan = new DayPlan(s.saved().days.at(-1)!, new Map(Object.entries(s.saved().note)), s.saved().plans.at(-1)).run().said;
       const c = plan.get('sui')!.find((x) => x.from > now + 6 * MIN && x.with.length === 1);
       if (!c) { pass(60); continue; }
       while (now < c.from - MIN) pass(1);
@@ -677,7 +677,8 @@ describe('her own day', () => {
   it('deleted: no line is left, and the others go on', () => {
     settle(); pass(60);
     const own = fig('sui').own!;
-    s.forget('pip');
+    s.forget('pip', true);
+    expect(JSON.stringify([s.snapshot().figures, s.saved().beings, s.saved().note])).not.toContain('"pip":');
     s.setRoster(rosterOf(party.filter((p) => p.id !== 'pip'), 'Mika')); s.sync(now);
     expect(Object.keys(s.saved().note)).not.toContain('pip');
     if (!own.with.includes('pip')) expect(fig('sui').own).toEqual(own);
@@ -702,12 +703,124 @@ describe('her own day', () => {
       expect(Object.values(s.snapshot().figures).some((f) => f.own && f.own.act !== 'sleep')).toBe(true);
     }
   });
-  it('a note that cannot be read is not written, and the day goes on without one', () => {
-    s = new TownState({ changed() {}, gesture() {}, ended() {} }, () => null, {}, false);
-    s.setRoster(rosterOf(party, 'Mika')); s.sync(now); s.view('open', 'yourHouse', now);
-    pass(60);
-    expect(s.saved().note).toEqual({});
-    expect(fig('sui').own).toBeDefined();
+  describe('a file that cannot be read at first', () => {
+    const later = (): void => {
+      s = new TownState({ changed() {}, gesture() {}, ended() {} }, (id) => doing[id] ?? null, {}, false);
+      s.setRoster(rosterOf(party, 'Mika')); s.sync(now); s.view('open', 'yourHouse', now);
+    };
+    const minute = (t: number): number => Math.floor(t / MIN);
+    const from = (): SavedTown => JSON.parse(JSON.stringify(s.saved())) as SavedTown;
+    it('both come together: what was there, and what happened since', () => {
+      pass(120);
+      act('sui', 'go', 'campfire'); arrive('sui'); s.view('open', 'campfire', now); pass(2); s.view('open', 'yourHouse', now);
+      act('pip', 'go', 'jetty'); arrive('pip');
+      s.built('lyra', { slot: 'roof_top', part: 'moon vane' }, 'self', now);
+      const saved = from();
+      expect(saved.beings.sui.news.map((n) => n.kind)).toContain('together');
+      later(); pass(20);
+      // Nothing is chosen with half of a note, but it is written down.
+      expect(noted('sui').length).toBeGreaterThan(0);
+      s.built('lyra', { slot: 'garden_left', part: 'ball lamp' }, 'player', now);
+      act('sui', 'go', 'bridge'); arrive('sui');
+      const mine = from();
+      s.join(saved, new Set(), now); s.sync(now);
+      const all = from();
+      for (const id of ['sui', 'pip', 'lyra']) for (const r of [...saved.note[id], ...(mine.note[id] ?? [])]) expect(all.note[id]).toContainEqual(r);
+      expect(all.beings.sui.news.map((n) => n.kind)).toContain('together');
+      expect(all.beings.lyra.news.map((n) => n.kind).sort()).toEqual(['built', 'given']);
+      // What the player asked last counts; whoever was asked for nothing since does what was asked before.
+      expect(fig('sui')).toMatchObject({ at: 'bridge', by: 'player' });
+      expect(fig('pip')).toMatchObject({ at: 'jetty', by: 'player' });
+      expect(all.days.map((d) => d.date)).toEqual(saved.days.map((d) => d.date));
+      // It goes on, and knows again what was seen.
+      const seen = new Set(all.note.lyra.map((r) => r[0]));
+      const own = fig('lyra').own!.act;
+      for (let i = 0; i < 90; i++) { pass(1); const o = fig('lyra').own!; if (o.act !== own) expect(seen).not.toContain(actById(o.act)!.n); }
+    });
+    it('whoever was deleted or reset in the meantime does not come back', () => {
+      pass(60);
+      const saved = from();
+      later();
+      s.forget('pip', true); s.forget('sui');
+      s.join(saved, new Set(['pip', 'sui']), now); s.sync(now);
+      expect(Object.keys(s.saved().beings)).toEqual(['sui', 'lyra']);
+      expect(noted('pip')).toEqual([]);
+      expect(noted('sui').filter((r) => r[3] < minute(now))).toEqual([]);
+      expect(noted('lyra').length).toBeGreaterThan(3);
+    });
+  });
+  describe('a clock that is wrong for a while', () => {
+    const minute = (t: number): number => Math.floor(t / MIN);
+    const DAY = 24 * 60 * MIN;
+    const rows = (n: number, step: number): Seen[] => Array.from({ length: n }, (_, i): Seen => [1 + (i % 200), 0, 0, minute(now) - (n - i) * step]);
+    const at = (t: number, note: Record<string, Seen[]>): void => { const right = now; now = t; s = make({ note }); s.view('open', 'yourHouse', now); pass(60); now = right; s.sync(now); };
+    it('ahead: no line is lost', () => {
+      const old = rows(50, 700);
+      at(now + 40 * DAY, { sui: old });
+      expect(noted('sui').length).toBeGreaterThan(50);
+      for (const r of old) expect(noted('sui')).toContainEqual(r);
+    });
+    it('behind, with a full note: only as many go as came', () => {
+      const old = rows(MOST_SEEN, 100);
+      at(new Date(2020, 0, 1, 12).getTime(), { sui: old });
+      expect(old.filter((r) => noted('sui').some((x) => x[0] === r[0] && x[3] === r[3])).length).toBeGreaterThan(MOST_SEEN - 12);
+    });
+    it('what is really old goes, as soon as the player looked on three days', () => {
+      const old = rows(50, 700);
+      s = make({ note: { sui: old } });
+      now += 45 * DAY;
+      for (const left of [50, 50, 0]) {
+        s.view('open', 'yourHouse', now); s.sync(now); settle();
+        expect(noted('sui').filter((r) => old.some((o) => o[3] === r[3]))).toHaveLength(left);
+        s.view('closed', null, now); now += DAY;
+      }
+    });
+  });
+  it('what happened today stays when more is learned about them, also after a restart', () => {
+    const with_ = (likes: string[], arms: boolean): Map<string, Traits> => new Map(party.map((p) => [p.id, { likes, kind: 'person', arms }]));
+    let told = 0;
+    for (let d = 0; d < 40; d++) {
+      now = new Date(2026, 5, 1 + d, 9).getTime();
+      s = make(); s.setRoster(rosterOf(party, 'Mika'), with_([], false)); s.sync(now);
+      s.talked('sui', null, now);
+      now = new Date(2026, 5, 1 + d, 18).getTime(); s.sync(now);
+      const visit = s.newsFor('sui', now), own = fig('sui').own;
+      if (visit) told++;
+      const later = (): void => { s.setRoster(rosterOf(party, 'Mika'), with_(['sea', 'machine', 'lively'], true)); s.sync(now); };
+      later();
+      expect(s.newsFor('sui', now), `day ${d}`).toEqual(visit);
+      expect(fig('sui').own).toEqual(own);
+      s = make(JSON.parse(JSON.stringify(s.saved()))); later();
+      expect(s.newsFor('sui', now), `day ${d}, started again`).toEqual(visit);
+      expect(fig('sui').own).toEqual(own);
+    }
+    expect(told).toBeGreaterThan(5);
+  });
+  it('and what comes next is chosen with it', () => {
+    s.view('closed', null, now);
+    const traits = (arms: boolean): void => { s.setRoster(rosterOf(party, 'Mika'), new Map(party.map((p) => [p.id, { likes: [], kind: 'person', arms }]))); s.sync(now); };
+    const needsArms = (hours: number): number => { let n = 0; for (let i = 0; i < hours * 60; i++) { pass(1); n += ['sui', 'pip', 'lyra'].filter((id) => actById(fig(id).own!.act)!.painted === 'no').length; } return n; };
+    traits(true); expect(needsArms(3)).toBeGreaterThan(20);
+    traits(false); expect(needsArms(3)).toBe(0);
+    traits(true); expect(needsArms(3)).toBeGreaterThan(20);
+  });
+  it('the day is worked out once, in small pieces, and then only what comes next', () => {
+    const steps = vi.spyOn(DayPlan.prototype, 'step');
+    try {
+      now = new Date(2026, 5, 10, 20).getTime(); s = new TownState({ changed() {}, gesture() {}, ended() {} }, () => null);
+      s.setRoster(rosterOf(party, 'Mika'));
+      let pieces = 0;
+      while (s.ahead(now)) pieces++;
+      expect(pieces).toBeGreaterThan(100);
+      steps.mockClear();
+      s.sync(now); s.view('open', 'yourHouse', now);
+      expect(steps.mock.calls.length).toBeLessThan(3);
+      for (let i = 0; i < 120; i++) { steps.mockClear(); pass(1); expect(steps.mock.calls.length).toBeLessThan(12); }
+      // Neither a plant nor a new look makes it all begin again.
+      steps.mockClear();
+      s.setFacts([{ need: 'plant', name: 'oak', spot: 'home:0' }], now); s.setRoster(rosterOf(party, 'Mika'), new Map(party.map((p) => [p.id, { likes: ['sea'], kind: 'person', arms: false }]))); pass(1);
+      expect(steps.mock.calls.length).toBeLessThan(24);
+    } finally { steps.mockRestore(); }
   });
   it('a record from long ago or from the future does not stop the day', () => {
     for (const date of ['2020-01-01', '2031-01-01', '2026-06-10']) {

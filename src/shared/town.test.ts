@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CHARACTER_UUIDS } from './defaultCharacters';
 import { ACTS, sayAct, type TownChoice } from './townActs';
-import { placeList, plainTownName, resolveTown, rosterOf, townAround, townStamp, townText, townTool, wasDoing, type StampInput, type TownView, type TownDoing, type TownPlace, type TownStand } from './town';
+import { placeList, plainTownName, resolveTown, rosterOf, townAround, townStamp, townText, townTool, type StampInput, type TownView, type TownDoing, type TownPlace, type TownStand } from './town';
 
 const SUI: string = DEFAULT_CHARACTER_UUIDS.sui;
 const party = [
@@ -166,12 +166,28 @@ describe('what look says', () => {
   });
   it('knows what she was called away from', () => {
     expect(says({ [SUI]: stand('bridge') }, undefined, { playerAt: 'bridge' }, own('fish_sit'))).toBe('You look around. You are on the bridge with the player. Before that you were fishing on the jetty.');
-    // Every sentence of the list turns into the past, and none is about more than one thing.
+    // Every sentence of the list turns into the past.
+    const halves = new Set<string>();
     for (const a of ACTS) for (const role of [0, 1]) {
-      const now = sayAct(own(a.id, { with: a.people[1] > 1 ? ['pip'] : [], role, host: 'pip', about: { name: 'oak' } }), SUI, roster);
-      expect(wasDoing(now), a.id).toMatch(/^(you were|Pip was) [^{}]+\.$/);
-      expect(wasDoing(now), a.id).not.toMatch(/\b(are|is)\b/);
+      const c = own(a.id, { with: a.people[1] > 1 ? ['pip'] : [], role, host: 'pip', about: { name: 'oak' } });
+      const past = says({ [SUI]: stand('bridge') }, undefined, {}, c).split('Before that ')[1];
+      expect(past, a.id).toMatch(/^(you were|Pip was) [^{}]+\.$/);
+      expect(past, a.id).not.toMatch(/\b(am|are|is|has|have|does|do|can|will)\b/);
+      // A second half has a verb of its own: it has to be another one in the past. townActs.ts knows them (PAST).
+      const second = / (?:while|until|when|because|if|who|that|which|where|as long as|before|after) (.*)$/.exec(sayAct(c, SUI, roster))?.[1];
+      if (second) {
+        halves.add(second);
+        expect(past, a.id).not.toContain(second);
+      }
     }
+    expect(halves.size).toBe(4);
+    const of = (id: string, role: number): string => says({ [SUI]: stand('bridge') }, undefined, {}, own(id, { with: ['pip'], role }));
+    expect(of('play_and_dance', 0)).toMatch(/Before that you were playing the guitar while Pip danced /);
+    expect(of('play_and_dance', 1)).toContain('Before that you were dancing while Pip played the guitar.');
+    expect(of('portrait_draw', 1)).toContain('Before that you were sitting still while Pip drew you.');
+    // Names stay what they are.
+    const odd = rosterOf([{ id: SUI, name: 'Sui', created: '1' }, { id: 'pip', name: 'who plays', created: '2' }], 'Mika');
+    expect(sayAct(own('portrait_draw', { with: ['pip'], role: 1 }), SUI, odd, true)).toBe('you were sitting still while who plays drew you.');
   });
   it('names at most four others, and says that there are more', () => {
     const many = rosterOf(Array.from({ length: 8 }, (_, i) => ({ id: `c${i}`, name: `C${i}`, created: `2026-01-${10 + i}` })), 'Mika');

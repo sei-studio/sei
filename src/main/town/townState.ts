@@ -42,7 +42,7 @@ import {
 } from '../../shared/town';
 import type { Find, HousePlace } from '../../shared/grow';
 import { actById, atWhere, playOf, SLEEP, type ActSpot, type TownChoice } from '../../shared/townActs';
-import { aloneInstead, canDo, choiceAt, daysAt, factsAt, islandDate, lastVisit, planDay, seenOf, type DayFact, type Seen, type TownDay, type Traits } from '../../shared/townDay';
+import { canDo, choiceAt, dawnOf, DayPlan, daysAt, factsAt, lastVisit, seenOf, type DayFact, type KeptPlan, type Seen, type TownDay, type Traits } from '../../shared/townDay';
 
 /** An order ends this long after the player last had anything to do with her. */
 export const ORDER_MS = 20 * 60_000;
@@ -120,6 +120,8 @@ interface Being {
   own: TownChoice | null;
   /** What the player called her away from, and when. */
   before: { own: TownChoice; at: number } | null;
+  /** Somebody asked her for something, or she was in a game, since the town was opened. */
+  wanted: boolean;
 }
 
 /** What goes to the disk: only what cannot be worked out again. */
@@ -138,6 +140,8 @@ export interface SavedTown {
   beings: Record<string, SavedBeing>;
   /** Yesterday and today: who lived here and what was there. The plan of a day is made from it. */
   days: TownDay[];
+  /** What was worked out of them. It is kept, so what somebody did today stays true whatever is learned about them later. */
+  plans: KeptPlan[];
   /** What the player saw of whom, oldest first. */
   note: Record<string, Seen[]>;
 }
@@ -159,11 +163,20 @@ export interface ActResult {
 
 /** Two sides of one scene. */
 const same = (a: TownChoice | null | undefined, b: TownChoice | null | undefined): boolean => !!a && !!b && a.act === b.act && a.version === b.version && a.from === b.from;
-/** `now` in minutes. What a wrong clock put into the future goes first. */
+/**
+ * Too old, or too many. `now` in minutes. A time counts for what is old only when the player looked on three days of it: a clock that is
+ * wrong for an afternoon, ahead or behind, takes nothing away. Too many: what is in the future goes first, then the oldest, and never more
+ * than has to.
+ */
 function cut(rows: Seen[], now: number, most: number): Seen[] {
-  let out = rows.filter((r) => r[3] > now - NOTE_DAYS * 1440);
-  if (out.length > most) out = out.filter((r) => r[3] <= now);
-  return out.slice(-most);
+  const days = [...new Set(rows.flatMap((r) => (r[3] <= now ? [Math.floor(r[3] / 1440)] : [])))].sort((a, b) => b - a);
+  const old = days.length < 3 ? -Infinity : (days[2] - NOTE_DAYS) * 1440;
+  const out = rows.filter((r) => r[3] > old);
+  while (out.length > most) {
+    if (out[out.length - 1][3] > now) out.pop();
+    else out.shift();
+  }
+  return out;
 }
 
 export class TownState {
@@ -175,8 +188,10 @@ export class TownState {
   private days: TownDay[];
   private readonly note: Map<string, Seen[]>;
   private traits: ReadonlyMap<string, Traits> = new Map();
-  /** What was worked out of each day's plan, as far as `to`. */
-  private readonly plans = new Map<TownDay, { to: number; plan: Map<string, TownChoice[]> }>();
+  /** By date. */
+  private readonly plans = new Map<string, DayPlan>();
+  /** As they came from the disk, until somebody asks for that day. */
+  private readonly stored = new Map<string, KeptPlan>();
   /** Something that is stored changed since the last save. */
   dirty = false;
 
@@ -184,27 +199,71 @@ export class TownState {
     private readonly events: TownEvents,
     private readonly doingOf: (characterId: string) => TownDoing | null,
     saved: Partial<SavedTown> = {},
-    /** The note cannot be read or kept: then each day has a hand of its own. */
-    private readonly keeps = true,
+    /** false: what the player saw before is not known, or not yet (`join`). Then each day has a hand of its own. */
+    private knows = true,
   ) {
     this.days = saved.days ?? [];
     this.note = new Map(Object.entries(saved.note ?? {}));
-    for (const [id, s] of Object.entries(saved.beings ?? {})) {
-      this.beings.set(id, {
-        stand: { at: s.at, walking: false, sit: s.sit, follow: false, doing: null },
-        walk: null,
-        order: s.order,
-        wasIn: null,
-        hold: 0,
-        lastTalk: s.lastTalk,
-        told: null,
-        free: s.free,
-        news: s.news,
-        met: null,
-        own: null,
-        before: null,
-      });
+    for (const p of saved.plans ?? []) this.stored.set(p.date, p);
+    for (const [id, s] of Object.entries(saved.beings ?? {})) this.beings.set(id, this.being(s));
+  }
+  private being(s: SavedBeing): Being {
+    return {
+      stand: { at: s.at, walking: false, sit: s.sit, follow: false, doing: null },
+      walk: null,
+      order: s.order,
+      wasIn: null,
+      hold: 0,
+      lastTalk: s.lastTalk,
+      told: null,
+      free: s.free,
+      news: s.news,
+      met: null,
+      own: null,
+      before: null,
+      wanted: false,
+    };
+  }
+
+  /**
+   * The file could not be read before and now it can. What happened since the town was opened without it stays, and what is in the file
+   * comes to it. `without`: whoever was deleted, or whose memory was reset, since then.
+   */
+  join(saved: SavedTown, without: ReadonlySet<string>, now: number): void {
+    const known = this.roster.members.length > 0;
+    for (const [id, s] of Object.entries(saved.beings)) {
+      if (without.has(id)) continue;
+      const b = this.beings.get(id);
+      if (!b) {
+        if (!known) this.beings.set(id, this.being(s));
+        continue;
+      }
+      b.lastTalk = Math.max(b.lastTalk, s.lastTalk);
+      const later = (n: TownNews): boolean => b.news.some((o) => o.kind === n.kind && o.at >= n.at);
+      b.news = [...s.news.filter((n) => !later(n)), ...b.news.filter((n) => !s.news.some((o) => o.kind === n.kind && o.at > n.at))].sort((x, y) => x.at - y.at).slice(-MOST_NEWS);
+      // What the player asked before counts as long as nothing else was wanted of her since.
+      if (!b.wanted && s.order && now - s.order.touched <= ORDER_MS) {
+        this.leave(b, now);
+        if (s.at !== null) this.move(b, s.at, s.sit, null, now);
+        b.order = s.order;
+        b.own = null;
+      }
     }
+    for (const [id, rows] of Object.entries(saved.note)) {
+      if (without.has(id)) continue;
+      const mine = this.note.get(id) ?? [];
+      const all = [...rows, ...mine.filter((r) => !rows.some((o) => o[0] === r[0] && o[3] === r[3]))].sort((x, y) => x[3] - y[3]);
+      this.note.set(id, cut(all, Math.floor(now / 60_000), MOST_SEEN));
+    }
+    // The plan of the file is the one that was told of. What they did since then was another one: no visit of that time is told.
+    for (const b of this.beings.values()) if (b.free !== null) b.free = now;
+    this.plans.clear();
+    this.stored.clear();
+    for (const p of saved.plans) this.stored.set(p.date, p);
+    this.days = saved.days;
+    this.knows = true;
+    this.keepDays(now);
+    this.dirty = true;
   }
 
   // ── reading ───────────────────────────────────────────────────────────
@@ -240,7 +299,8 @@ export class TownState {
     const beings = Object.fromEntries(
       [...this.beings].map(([id, b]) => [id, { at: b.stand.at, sit: b.stand.sit, order: b.order?.do === 'follow' ? null : b.order, lastTalk: b.lastTalk, free: b.free, news: b.news }]),
     );
-    return { beings, days: this.days, note: Object.fromEntries(this.note) };
+    const plans = this.days.flatMap((d) => this.plans.get(d.date)?.kept() ?? this.stored.get(d.date) ?? []);
+    return { beings, days: this.days, plans, note: Object.fromEntries(this.note) };
   }
 
   /** What the next turn of hers says about the town: most of the time ''. */
@@ -277,6 +337,8 @@ export class TownState {
     if (!b.lastTalk || now - b.lastTalk < VISIT_GAP_MS) return null;
     const since = (who: string): number => Math.max(this.ownDaySince(who), now - VISIT_NEWS_MS);
     for (const day of [...this.days].reverse()) {
+      // Yesterday is only worked out for somebody it can be told of.
+      if (day !== this.today && since(id) >= dawnOf(this.today.date)) continue;
       const visit = lastVisit(this.planOf(day, now), id, since, now);
       if (visit) return this.beings.has(visit.who) ? { kind: 'visit', who: visit.who, at: visit.at } : null;
     }
@@ -330,8 +392,7 @@ export class TownState {
   /** What is really there: a plant, a new part of a house. Growth says so (islandFacts.ts). */
   setFacts(facts: readonly DayFact[], now: number): void {
     this.keepDays(now);
-    const today = this.days[this.days.length - 1];
-    this.setDays([...this.days.slice(0, -1), factsAt(today, facts, now)]);
+    this.setDays([...this.days.slice(0, -1), factsAt(this.today, facts, now)]);
   }
   private traitsOf(id: string): Traits {
     return this.traits.get(id) ?? { likes: [], kind: 'person', arms: true };
@@ -343,17 +404,40 @@ export class TownState {
   private setDays(days: TownDay[]): void {
     if (days.length === this.days.length && days.every((d, i) => d === this.days[i])) return;
     this.days = days;
-    for (const d of this.plans.keys()) if (!days.includes(d)) this.plans.delete(d);
+    for (const plans of [this.plans, this.stored]) for (const date of plans.keys()) if (!days.some((d) => d.date === date)) plans.delete(date);
     this.dirty = true;
   }
-  /** Nothing that was seen later changes what is in it already, so it only grows. */
-  private planOf(day: TownDay, now: number): Map<string, TownChoice[]> {
-    let p = this.plans.get(day);
-    if (!p || now > p.to) {
-      const to = day.date === islandDate(now) ? now : Infinity;
-      this.plans.set(day, (p = { to, plan: planDay(day, this.keeps ? this.note : null, to) }));
+  private get today(): TownDay {
+    return this.days[this.days.length - 1];
+  }
+  /** The plan of a day. Another record of it goes on where the one before stopped: what happened already stays. */
+  private plan(day: TownDay): DayPlan {
+    let p = this.plans.get(day.date);
+    if (p?.day !== day) {
+      const kept = p?.kept() ?? this.stored.get(day.date);
+      this.stored.delete(day.date);
+      this.plans.set(day.date, (p = new DayPlan(day, this.knows ? this.note : null, kept)));
+      this.dirty = true;
     }
-    return p.plan;
+    return p;
+  }
+  private planOf(day: TownDay, now: number): ReadonlyMap<string, TownChoice[]> {
+    const p = this.plan(day);
+    const to = day === this.today ? now : Infinity;
+    while (p.step(to)) this.dirty = true;
+    return p.said;
+  }
+  /**
+   * A small piece of what `sync` needs; false when there is nothing left. Whoever opens the town asks for one after the other and lets the
+   * app breathe in between: the first time of a day it is everything since the morning.
+   */
+  ahead(now: number): boolean {
+    this.keepDays(now);
+    const dawn = dawnOf(this.today.date);
+    const past = this.days.filter((d) => d !== this.today && [...this.beings.values()].some((b) => b.lastTalk && now - b.lastTalk >= VISIT_GAP_MS && Math.max(b.free ?? Infinity, now - VISIT_NEWS_MS) < dawn));
+    const more = this.plan(this.today).step(now) || past.some((d) => this.plan(d).step());
+    if (more) this.dirty = true;
+    return more;
   }
 
   /** Brings everybody up to date: games that started or ended, orders that ran out, her own day. */
@@ -365,7 +449,7 @@ export class TownState {
     for (const m of this.roster.members) {
       let b = this.beings.get(m.id);
       if (!b) {
-        b = { stand: { at: homeOf(this.roster, m.id), walking: false, sit: false, follow: false, doing: null }, walk: null, order: null, wasIn: null, hold: 0, lastTalk: 0, told: null, free: now, news: [], met: null, own: null, before: null };
+        b = { stand: { at: homeOf(this.roster, m.id), walking: false, sit: false, follow: false, doing: null }, walk: null, order: null, wasIn: null, hold: 0, lastTalk: 0, told: null, free: now, news: [], met: null, own: null, before: null, wanted: false };
         this.beings.set(m.id, b);
         fresh.add(m.id);
         changed = true;
@@ -419,21 +503,23 @@ export class TownState {
       b.own = null;
       changed = true;
     }
-    let plan: Map<string, TownChoice[]> | null = null;
-    const today = this.days[this.days.length - 1];
+    let plan: ReadonlyMap<string, TownChoice[]> | null = null;
     for (const { id } of this.roster.members) {
       const b = this.beings.get(id);
       if (!this.isFree(b, now) || this.runs(b, now)) continue;
-      plan ??= this.planOf(today, now);
+      plan ??= this.planOf(this.today, now);
       let next = choiceAt(plan.get(id), now);
       if (!next) continue;
       const ready = (o: string): boolean => {
         const other = this.beings.get(o);
         return other !== undefined && (same(other.own, next) || (this.isFree(other, now) && !this.runs(other, now)));
       };
-      if (!next.with.every(ready)) {
+      // It was chosen for the body she had then.
+      const a = actById(next.act);
+      const able = !a || a === SLEEP || canDo(a, this.traitsOf(id));
+      if (!able || !next.with.every(ready)) {
         const busy = [...this.beings].flatMap(([o, x]) => (o !== id && x.own ? [x.own] : []));
-        next = aloneInstead(today, this.keeps ? this.note : null, id, next, now, busy);
+        next = this.plan(this.today).instead(id, next, now, busy);
         if (!next) continue;
       }
       this.start(b, id, next, now, fresh.has(id));
@@ -462,7 +548,7 @@ export class TownState {
 
   /** What the player sees now goes into the note, once for each thing, as soon as she is there. */
   private noteSeen(now: number): void {
-    if (this.seen !== 'open' || !this.keeps) return;
+    if (this.seen !== 'open') return;
     for (const [id, b] of this.beings) {
       if (!b.own || b.stand.walking) continue;
       const row = seenOf(b.own, now);
@@ -474,6 +560,7 @@ export class TownState {
       let k = rows.length;
       while (k > 0 && rows[k - 1][3] > row[3]) k--;
       this.note.set(id, cut([...rows.slice(0, k), row, ...rows.slice(k)], row[3], MOST_SEEN));
+      if (this.knows) this.plan(this.today).saw(id, row);
       this.dirty = true;
     }
     for (let all = [...this.note.values()].reduce((n, r) => n + r.length, 0); all > MOST_SEEN_ALL; all--) {
@@ -489,6 +576,7 @@ export class TownState {
     if (next?.kind === 'game' && !next.waiting) b.wasIn = next.game;
     if (JSON.stringify(was) === JSON.stringify(next)) return false;
     b.stand.doing = next;
+    b.wanted = true;
     const away = next !== null && next.kind !== 'call';
     const wasAway = was !== null && was.kind !== 'call';
     if (away) {
@@ -628,10 +716,26 @@ export class TownState {
     this.dirty = true;
   }
 
-  /** Deleted, or her memory was reset: nothing of what they did here is left. */
-  forget(id: string): void {
+  /** Her memory was reset: nothing of what they did here is left. `gone`: she was deleted, or does not live here any more. */
+  forget(id: string, gone = false): void {
     if (this.note.delete(id)) this.dirty = true;
+    // What was worked out stays; from here on it goes on without those lines.
+    for (const [date, p] of this.plans) {
+      const kept = p.kept();
+      if (kept) this.stored.set(date, kept);
+    }
+    this.plans.clear();
     const b = this.beings.get(id);
+    if (gone) {
+      if (b) this.end(b, 'left', 0);
+      this.beings.delete(id);
+      const houses = [...this.roster.houseOf].filter(([who]) => who !== id);
+      this.roster = { ...this.roster, members: this.roster.members.filter((m) => m.id !== id), houseOf: new Map(houses) };
+      // The others do not remember her either.
+      for (const o of this.beings.values()) o.news = o.news.map((n) => (n.kind === 'together' && n.with ? { ...n, with: n.with.filter((x) => x !== id) } : n));
+      this.dirty = true;
+      return;
+    }
     if (!b) return;
     b.news = [];
     b.met = null;
@@ -739,6 +843,7 @@ export class TownState {
     const name = this.roster.members.find((m) => m.id === person)?.name ?? 'That companion';
     if (b.stand.to === person) {
       b.order = { do: action, by, touched: now };
+      b.wanted = true;
       this.touch(b, now);
       return say(true, 'walking', `You are walking to ${name}.`, null);
     }
@@ -765,6 +870,7 @@ export class TownState {
     if (this.seen === 'closed') return say(false, 'not_seen', `${p === 'the player' ? 'The player' : p} is not on the island right now, so there is nobody to walk with.`);
     if (b.stand.follow) {
       b.order = { do: 'follow', by, touched: now };
+      b.wanted = true;
       this.touch(b, now);
     } else {
       const there = this.seen !== 'open' || (!b.stand.walking && b.stand.at !== null && b.stand.at === this.playerAt);
@@ -829,6 +935,7 @@ export class TownState {
     if (by === 'player') this.callAway(b, now);
     else b.own = b.before = null;
     b.order = { do: action, by, touched: now };
+    b.wanted = true;
     b.hold = Math.max(b.hold, now + HOLD_MS);
     b.stand.follow = false;
     this.dirty = true;

@@ -243,15 +243,25 @@ export function toWhere(w: Where, r: Roster, self: string): string {
   return w.spot === 'garden' ? toPlace(w.place!, r, self) : row.to;
 }
 
-/** "You are fishing on the jetty." '' while asleep: then only the place is told, as before. */
-export function sayAct(c: TownChoice, self: string, r: Roster): string {
+/** The verbs of a second half ("while Pip dances"), as something that is over. townActs.test.ts says when one is missing. */
+const PAST: Readonly<Record<string, string>> = { draws: 'drew', dances: 'danced', plays: 'played', stops: 'stopped' };
+/** "You are waiting until the rain stops." as something that is over. Before the names are in it, so nobody's name is changed. */
+const pastOf = (say: string): string =>
+  say
+    .replace(/^You are /, 'you were ')
+    .replace(/^\{who\} is /, '{who} was ')
+    .replace(/\b(while|until)( .*)$/, (_, w: string, rest: string) => w + rest.replace(/[a-z]+/g, (v) => PAST[v] ?? v));
+
+/** "You are fishing on the jetty." '' while asleep: then only the place is told, as before. `past`: "you were fishing on the jetty." */
+export function sayAct(c: TownChoice, self: string, r: Roster, past = false): string {
   const a = BY_ID.get(c.act);
   if (!a || !a.say) return '';
   const v = versionOf(a, c);
   const nameOf = (id: string | undefined): string => r.members.find((m) => m.id === id)?.name ?? 'someone';
   const other = c.role > 0 && a.sayOther !== null;
   const w = whereOf(v.place, c, self, r);
-  return (other ? a.sayOther! : a.say)
+  const say = other ? a.sayOther! : a.say;
+  return (past ? pastOf(say) : say)
     .replace('{at}', () => atWhere(w, r, self))
     .replace('{to}', () => toWhere(w, r, self))
     .replace('{thing}', () => article(v.thing))

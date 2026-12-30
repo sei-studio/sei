@@ -388,8 +388,8 @@ export function townAround(v: TownView, own: TownOwn = {}): string {
   const beside = besideOf(v, me).filter((o) => !partners.has(o.id));
   const there = [...(withPlayer ? [PLAYER] : []), ...named(beside)];
   const lines = says ? [says, ...(there.length ? [`${upper(list(there))} ${there.length > 1 ? 'are' : 'is'} there too.`] : [])] : [`${placeLine(v, me)}${withWhom(withPlayer, beside)}.`];
-  const was = own.before ? sayAct(own.before, self, r) : '';
-  if (was) lines.push(`Before that ${wasDoing(was)}`);
+  const was = own.before ? sayAct(own.before, self, r, true) : '';
+  if (was) lines.push(`Before that ${was}`);
   // The figure, by that word: the player is somewhere else.
   if (!withPlayer && v.playerAt !== null) lines.push(`The figure of ${p} is ${v.playerAt === 'yourHouse' ? 'at their own house' : atPlace(v.playerAt, r, self)}.`);
   const rest = others
@@ -415,8 +415,6 @@ function wayOf(s: TownStand, r: Roster, who: string, reader: string): string {
   if (s.spot !== undefined && s.spot !== 'garden') return s.spot === 'path' ? 'around' : toWhere(whereIs(s), r, who);
   return placeOf(s, r, who, reader).replace(/^at home$/, 'home').replace(/^(at|by|on|under) /, 'to ');
 }
-/** "You are fishing on the jetty." as something that is over: "you were fishing on the jetty." */
-export const wasDoing = (says: string): string => says.replace(/^You are /, 'you were ').replace(/^(\S.*?) is /, '$1 was ');
 const residentAt = (r: Roster, p: TownPlace): string | null => (isHouse(p) ? residentIn(r, p) : null);
 
 // ── the tool ────────────────────────────────────────────────────────────
