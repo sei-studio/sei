@@ -388,7 +388,7 @@ const clockOf = (at: number): string => {
 function newsLine(n: TownNews, r: Roster, self: string, now: number): string {
   const p = PLAYER;
   if (n.kind === 'back') return `You just came back from ${n.game} with ${p}.`;
-  if (n.kind === 'built' || n.kind === 'given') return houseLine(n, whenWas(n.at, now), n.kind === 'given' ? p : null);
+  if (n.kind === 'built' || n.kind === 'given') return houseLine(n, nameOf(r, self), whenWas(n.at, now), n.kind === 'given' ? p : null);
   if (n.kind === 'visit') return `${upper(whenWas(n.at, now))} you visited ${nameOf(r, n.who)}.`;
   if (n.kind === 'no_way') return `You could not get ${toPlace(n.place, r, self)}.`;
   const others = r.members.filter((m) => m.id !== self && n.with?.includes(m.id)).map((m) => ({ name: m.name }));

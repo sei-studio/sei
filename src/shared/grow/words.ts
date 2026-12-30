@@ -19,10 +19,11 @@ const PLAIN: Record<string, string> = {
 const MADE: Record<Find, string> = {
   ribbon: 'wrapped in pink ribbon', glass: 'made of blue glass', ore: 'made of copper', seed: 'made of green wood', amber: 'made of amber', marble: 'made of white marble', paint: 'painted violet',
 };
-const WHERE: Record<Exclude<HousePlace, 'roof' | 'ground'>, string> = {
-  roof_top: 'on top of your house', roof_face: 'on the roof of your house', roof_edge: 'along the edge of your roof', chimney: 'on the roof of your house', door_top: 'over your door', door: 'at the front of your house',
-  wall: 'on the wall of your house', window: 'at the front of your house', garden_left: 'in front of your house', garden_right: 'in front of your house', bed_left: 'by your door', bed_right: 'by your door',
-  gate: 'at your gate', path: 'in front of your house', edge: 'around your garden', yard: 'beside your house',
+/** `h`: whose house it is, "Sui's house". */
+const WHERE: Record<Exclude<HousePlace, 'roof' | 'ground'>, (h: string) => string> = {
+  roof_top: (h) => `on top of ${h}`, roof_face: (h) => `on the roof of ${h}`, roof_edge: (h) => `along the edge of the roof of ${h}`, chimney: (h) => `on the roof of ${h}`, door_top: (h) => `over the door of ${h}`, door: (h) => `at the front of ${h}`,
+  wall: (h) => `on the wall of ${h}`, window: (h) => `at the front of ${h}`, garden_left: (h) => `in front of ${h}`, garden_right: (h) => `in front of ${h}`, bed_left: (h) => `by the door of ${h}`, bed_right: (h) => `by the door of ${h}`,
+  gate: (h) => `at the gate of ${h}`, path: (h) => `in front of ${h}`, edge: (h) => `around the garden of ${h}`, yard: (h) => `beside ${h}`,
 };
 /** "a fish vane made of amber" */
 export function thingName(part: string, find?: Find): string {
@@ -30,12 +31,14 @@ export function thingName(part: string, find?: Find): string {
   return find ? `${name} ${MADE[find]}` : name;
 }
 
-/** `when`: "earlier today", "yesterday". `player`: what the giver is called in the prompt. */
-export function houseLine(n: { slot: HousePlace; part?: string; find?: Find }, when: string, player: string | null): string {
-  const upper = when[0].toUpperCase() + when.slice(1);
-  if (n.part === undefined || !PARTS.has(n.part)) return n.slot === 'ground' ? `${upper} you changed the ground around your house.` : `${upper} you painted the ${n.slot === 'roof' || n.slot === 'door' ? n.slot : 'walls'} of your house.`;
-  if (n.slot === 'roof_top' && (n.part === 'young tree' || n.part === 'old tree') && player === null) return `The tree on top of your house has grown.`;
-  const where = WHERE[n.slot === 'roof' || n.slot === 'ground' ? 'yard' : n.slot];
-  const thing = thingName(n.part, n.find);
-  return player === null ? `${upper} you put ${thing} ${where}.` : `${upper} ${player} gave you ${thing}, and it is now ${where}.`;
+/**
+ * `when`: "earlier today", "yesterday". `player`: what the giver is called in the prompt. By her own name and never "you": the stamp
+ * ends the player's message, and there "you" is the player to her.
+ */
+export function houseLine(n: { slot: HousePlace; part?: string; find?: Find }, name: string, when: string, player: string | null): string {
+  const Upper = when[0].toUpperCase() + when.slice(1), house = `${name}'s house`;
+  if (n.part === undefined || !PARTS.has(n.part)) return n.slot === 'ground' ? `${Upper} ${name} changed the ground around ${house}.` : `${Upper} ${name} painted the ${n.slot === 'roof' || n.slot === 'door' ? n.slot : 'walls'} of ${house}.`;
+  if (n.slot === 'roof_top' && (n.part === 'young tree' || n.part === 'old tree') && player === null) return `The tree on top of ${house} has grown.`;
+  const where = WHERE[n.slot === 'roof' || n.slot === 'ground' ? 'yard' : n.slot](house), thing = thingName(n.part, n.find);
+  return player === null ? `${Upper} ${name} put ${thing} ${where}.` : `${Upper} ${player} gave ${name} ${thing}, and it is now ${where}.`;
 }

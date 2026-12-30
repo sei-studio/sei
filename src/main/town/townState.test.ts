@@ -413,14 +413,14 @@ describe('what is worth telling', () => {
     s.built('sui', { slot: 'wall', part: 'ladder' }, 'player', now);
     s = make(JSON.parse(JSON.stringify(s.saved())) as never);
     now += 24 * 60 * MIN;
-    expect(turn('sui')).toBe('Yesterday the player gave you a ladder, and it is now on the wall of your house.');
-    expect(turn('sui')).toBe('Yesterday you put a ball lamp made of amber in front of your house.');
+    expect(turn('sui')).toBe("Yesterday the player gave Sui a ladder, and it is now on the wall of Sui's house.");
+    expect(turn('sui')).toBe("Yesterday Sui put a ball lamp made of amber in front of Sui's house.");
     expect(turn('sui')).toBe('');
     expect(stamp('pip')).toBe('');
     s.built('nobody', { slot: 'roof' }, 'self', now);
     s.built('sui', { slot: 'roof' }, 'self', now);
     now += 3 * 24 * 60 * MIN;
-    expect(stamp('sui')).toBe('A few days ago you painted the roof of your house.');
+    expect(stamp('sui')).toBe("A few days ago Sui painted the roof of Sui's house.");
     now += 20 * 24 * 60 * MIN;
     expect(stamp('sui')).toBe('');
   });
