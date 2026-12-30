@@ -82,7 +82,7 @@ import { resolveAdapterCaps } from './adapterDefaults.js'
 import { createWebSession, electronFetchProvider, botWebTools, isWebTool, runServerSearch } from '../web/webTools.js'
 import { sessionActionStats } from './actionStats.js'
 import { createOwedLine, canRecover, OWED_MAX_AGE_MS } from './owedLine.js'
-import { isRefusedStop, refusedError } from './llm/refusedAnswer.js'
+import { isRefusedStop, refusedError, youngNumbers } from './llm/refusedAnswer.js'
 import { sessionDigest } from './sessionDigest.js'
 import { linkGoalToSpine, linkFinished } from './goalLink.js'
 import { rejoinKind } from './rejoin.js'
@@ -2464,7 +2464,33 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   /** Texts Sei wrote and queued as a player line (the voice call greeting). Never owed. */
   const ownPrompts = new Set()
   const noteOwnPrompt = (data) => { if (data?.ownPrompt === true) ownPrompts.add(String(data.text ?? '').trim()) }
-  let refusedInARow = 0
+  // 261230 (T857): a line and its retry were refused and nothing went through
+  // since, so the cause may be the talk before it. The retry of the next such
+  // line then goes without that talk (`cutTalk`, for that one call). `from`:
+  // what was said since the first line answered that way was fine.
+  /** @type {null | {from: number|null}} */
+  let olderSuspect = null
+  /** Set for the next call: talk before this moment is left out of it (ms). */
+  let cutTalk = null
+  /** What was said in the app before this session (the seed's chat_continuity block). */
+  const appChat = () => (config?._seiContinuity?.recent ?? []).filter((m) => m && typeof m.text === 'string' && m.role !== 'session')
+  /**
+   * The player's lines in the app that never got an answer. Refused there, by
+   * a build that did not note it, they would be refused here on every turn.
+   */
+  const appUnanswered = () => {
+    const rows = appChat()
+    return rows.slice(rows.findLastIndex((m) => m.role === 'companion') + 1).map((m) => m.text).filter((t) => !convoMemory.recentChat.withheld(t))
+  }
+  /** The provider refuses these lines. No request holds them from now on (convoMemory scrub). */
+  function withholdLines(lines, gaveUp) {
+    try {
+      convoMemory.recentChat.withhold(lines)
+      const ask = currentLoop?.inFlight?.waitingAsk
+      if (ask && convoMemory.recentChat.withheld(ask.text)) currentLoop.inFlight.waitingAsk = null
+    } catch {}
+    if (gaveUp) olderSuspect ??= { from: null }
+  }
   const owed = createOwedLine({
     send: (rec) => {
       const data = { ...rec.data, text: owed.text(rec), message: owed.text(rec) }
@@ -2479,13 +2505,8 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     rateLimitWaitMs,
     llmKind: () => config.llm?.provider ?? 'anthropic',
     note: (what) => sessionActionStats.noteLineOwed(what),
-    // 261230 (T857): refused twice. The line leaves what she reads; when the
-    // line before it went the same way with no answered call in between, the
-    // cause sits further back and the whole talk goes.
-    withhold: (lines) => {
-      try { convoMemory.recentChat.withhold(refusedInARow > 0 ? null : lines) } catch {}
-      refusedInARow += 1
-    },
+    withhold: withholdLines,
+    linesOf: (text) => convoMemory.recentChat.linesOf(text),
     logger,
   })
   // A terminal error sends the session's last reply_latency samples from
@@ -2550,10 +2571,14 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     if (rec && (text === owed.text(rec) || text === rec.lines[rec.lines.length - 1].text)) owedCarry.set(data, owed.release())
   }
 
-  /** owedRetryNote, and on the retry of a refused answer how to say no herself (261230, T857). */
+  /** owedRetryNote, or for the retry of a refused answer its own note, and what that call goes without (261230, T857). */
   function retryNote(rec) {
+    cutTalk = null
     const note = owedRetryNote(rec)
-    return note && rec.refusals ? { ...note, text: `${note.text} ${NUDGES.refusedLine}` } : note
+    if (!note || !rec.refusals) return note
+    if (olderSuspect || appUnanswered().length) cutTalk = olderSuspect?.from ?? convoMemory.recentChat.lineAt(owed.text(rec)) ?? rec.at
+    const said = note.spokeSince ? convoMemory.recentChat.selfSince(rec.at) : []
+    return { spokeSince: false, text: NUDGES.refusedLine({ agoSec: Math.max(1, Math.round((Date.now() - rec.at) / 1000)), said, leftOut: cutTalk != null }) }
   }
 
   /** What the retry turn adds under their line. */
@@ -3324,6 +3349,8 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     // it.
     if (chatText && String(chatText).trim()) {
       loop._spokeThisLoop = false
+      loop._lineInTurn = String(chatText).trim()
+      loop._talkCut = cutTalk != null
       // 260921: a real line folded into a game-event loop IS owed a reply.
       if (!teammate) loop._noReplyOwed = false
       // 260921: the unanswered-line retry (see runIterations) re-presents the
@@ -3353,7 +3380,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       // this one reaches back to where the loop's first one began.
       try {
         loop._convoSince ??= convoMemory.recentChat.conversationStart()
-        convo = convoMemory.recentChat.formatConversationBlock({ since: loop._convoSince })
+        convo = convoMemory.recentChat.formatConversationBlock({ since: loop._convoSince, from: cutTalk })
       } catch {}
     }
     // 261118 (pass 58): this copy is the newest, so the seed's transcript
@@ -3395,7 +3422,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       fromTeammate: teammate === true,
       ownAction,
       replyOptional: replyOptional || answerOptional,
-    })) + crossedTail + (humanLine ? heartbeatNowTail() + ownRepeatsTail(crossed ? 'greeted' : 'reply') : '') +
+    })) + crossedTail + (humanLine ? heartbeatNowTail() + (cutTalk != null ? '' : ownRepeatsTail(crossed ? 'greeted' : 'reply')) : '') +
       (repeatAsk ? `\n\n${repeatAsk.note}` : '') +
       // 261112: their line cut her off mid-line (see cutInOf).
       (humanLine && cutIn && !unanswered ? `\n\n${NUDGES.cutOff(cutIn.line)}` : '') +
@@ -3925,6 +3952,7 @@ function maybeWarnByteCap(loop, warned) {
           } finally {
             if (tickLoop._deliveringLine === delivering) tickLoop._deliveringLine = null
             // The turn never got to a model call.
+            cutTalk = null
             if (owedRetry && tickLoop._owedRetryOf === owedRetry && owedRetry === owed.current) owed.failed()
           }
           return
@@ -4212,6 +4240,8 @@ function maybeWarnByteCap(loop, warned) {
         // "Answer it with say()", and no unanswered-line retry.
         const repeatAsk = (plainReply && !fromTeammate) ? repeatedAskFor(speakerName) : null
         const owedNote = retryNote(owedRetry)
+        loop._lineInTurn = String(data?.text ?? '').trim()
+        loop._talkCut = cutTalk != null
         // 261227 (T820): she has spoken since this line, so this retry of it
         // may end without a word. Not _noReplyOwed: a real reply is still due
         // when that was about something else, so the line stays owed.
@@ -4395,9 +4425,9 @@ function maybeWarnByteCap(loop, warned) {
         seedBlocks = await composeSeedBlocks({
           sessionState, playerStore, config, adapter,
           eventText, snapshotText: snapshotText(),
-          recentConversationText: convoMemory.recentChat.formatConversationBlock(),
+          recentConversationText: convoMemory.recentChat.formatConversationBlock({ from: cutTalk }),
           lookupsText: lookupLog.formatBlock(),
-          ownRepeatsText: ownRepeatsText(playerMessageText ? (greetedTurn ? 'greeted' : 'reply') : idleAfterUnanswered ? 'result' : 'idle'),
+          ownRepeatsText: cutTalk != null ? null : ownRepeatsText(playerMessageText ? (greetedTurn ? 'greeted' : 'reply') : idleAfterUnanswered ? 'result' : 'idle'),
           playerMessageText,
           companions,
           frontierText: progFrontierText,
@@ -6262,6 +6292,16 @@ function maybeWarnByteCap(loop, warned) {
     return true
   }
 
+  /** The messages of a request, without the lines the provider refuses (261230, T857). Every request is built here. */
+  function requestMessages(loop, opts) {
+    // The app's chat sits in the seed: its lines go one by one, but for one that may give their age.
+    const app = opts?.talkLeftOut ? appChat().filter((m) => m.text && !youngNumbers(m.text).length) : []
+    const scrub = (text) => app.reduce((t, m) => t.replaceAll(`): ${m.text}`, '): (not shown)'), convoMemory.recentChat.scrub(text))
+    return loop.buildAnthropicPayload(opts).map((m) => (m.role === 'user'
+      ? { ...m, content: m.content.map((b) => (b.type === 'text' ? { ...b, text: scrub(b.text) } : b)) }
+      : m))
+  }
+
   async function runIterations(loop, byteWarn) {
     const cap = config.memory.iteration_cap
     // 260909: the web budget is per LOOP, not per iteration: a fresh
@@ -6371,13 +6411,21 @@ function maybeWarnByteCap(loop, warned) {
         // case the loop goes on behind a running action.
         if (err.refused === true) {
           logger.warn?.(`[sei/orch] turn refused by the provider (${err.category}), dropped (loop=${loop.id})`)
-          if (loop._earlySay && !loop._refusedReplay) {
+          // The same for a line nobody retries: one that crossed with hers, or
+          // one a group call leaves open.
+          const line = loopOwes(loop) ? null : loop._lineInTurn
+          if ((loop._earlySay || line) && !loop._refusedReplay) {
             loop._refusedReplay = true
-            loop._replaySay = { id: loop._earlySay.id, text: loop._earlySay.text }
+            if (loop._earlySay) loop._replaySay = { id: loop._earlySay.id, text: loop._earlySay.text }
             continue
           }
           loop._undeliveredFrame = null
-          loop.dropRefused({ all: refusedInARow > 0 })
+          loop.dropRefused()
+          // An ask that waits behind her action would be read, and refused, on every check-in.
+          if (loop.inFlight?.waitingAsk && (loop._lineInTurn || loop._tickCarriesAsk)) loop.inFlight.waitingAsk = null
+          // It has no retry that would do this at its end (owedLine.js).
+          if (line && !ownPrompts.has(line)) withholdLines([line], true)
+          loop._lineInTurn = null
           throw err
         }
         // Phase 13: 402 from the cloud proxy means the user's ledger is empty
@@ -7701,7 +7749,7 @@ function maybeWarnByteCap(loop, warned) {
         // a real tool now, so the final line comes through the same channel as
         // every other turn.)
         tools: [sayTool],
-        messages: loop.buildAnthropicPayload(),
+        messages: requestMessages(loop),
         namedUserBlocks: loop._internal.messages,
         signal: loop.abortController.signal,
         timeoutMs: Math.max(config.anthropic.timeout_ms, 8000),
@@ -7860,11 +7908,13 @@ function maybeWarnByteCap(loop, warned) {
     let callFailed = false
     const newsShown = shownNews
     const callStartedAt = Date.now()
+    const talkFrom = cutTalk
+    cutTalk = null
     try {
       const resp = await anthropic.call({
       systemBlocks: cachedSystemBlocks,
       tools: combinedToolsFor(),
-      messages: loop.buildAnthropicPayload(),
+      messages: requestMessages(loop, { talkLeftOut: talkFrom != null }),
       namedUserBlocks: loop._internal.messages,
       signal,
       timeoutMs: callTimeoutMs,
@@ -7887,7 +7937,13 @@ function maybeWarnByteCap(loop, warned) {
       // 261230 (T857): a refused answer is a failed call. Nothing in it counts
       // and it never reaches the history (runIterations, llm/refusedAnswer.js).
       if (isRefusedStop(resp?.stopReason)) throw refusedError(resp)
-      refusedInARow = 0
+      loop._lineInTurn = null
+      loop._refusedReplay = false
+      if (talkFrom != null) {
+        olderSuspect = { from: olderSuspect?.from ?? talkFrom }
+        withholdLines(appUnanswered(), false)
+      }
+      else if (!loop._talkCut) olderSuspect = null
       // VIS-02 delivery guard: a successful call delivered the full loop
       // history — including any attached-but-unconfirmed frame.
       loop._undeliveredFrame = null

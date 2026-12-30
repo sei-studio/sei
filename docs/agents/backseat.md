@@ -1414,8 +1414,10 @@ The design and its measurements are committed at
   (llm/refusedTurn.ts) is around both model calls of a turn: half a line, its
   tool calls and what the stream had collected go. Asked once more only for the
   player's line and the opening look, and not when a sentence was already
-  spoken. `turnAt` marks where the turn's rows begin, so the ones that must not
-  be read again can be named; rows that go to the session notes pass `modelRows`.
+  spoken. The second request is put together again from the chat rows
+  (`transcriptOf`), without the ones that may be the reason; the rules are in
+  bot-llm-internals.md, "A refused answer is a failed call". Rows that go to the
+  session notes pass `modelRows`.
 
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.

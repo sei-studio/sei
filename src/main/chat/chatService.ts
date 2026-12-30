@@ -951,13 +951,15 @@ async function prepareChatTurn(
   const windowed = opts.recentCap
     ? history.slice(voiceWindowStart(history, base ?? 0, opts.recentCap, VOICE_WINDOW_STEP))
     : history;
-  const messages = toMessages(windowed, { memorySavedAt });
+  // Also used to make the request again from fewer rows (llm/refusedTurn.ts).
+  const toModel = (rows: ChatMessage[]): ReturnType<typeof toMessages> => toMessages(rows, { memorySavedAt });
+  const messages = toModel(windowed);
   // Voice calls (and sei#64 local Ollama turns) append this after
   // markLastMessageCached (appendUncachedTail). Every caller appends it.
   const clockNote = tailClock ? clockTailNote() : '';
   // sei#64: whether quit_game means anything this turn (chatTools).
   const inGameOrJoining = opts.inGame || world.waitingForWorld === true;
-  return { character, config, system, messages, history: windowed, punctuation, clockNote, facePalette, room, inGameOrJoining };
+  return { character, config, system, messages, toModel, history: windowed, punctuation, clockNote, facePalette, room, inGameOrJoining };
 }
 
 /**
@@ -1232,15 +1234,23 @@ async function sendChatMessageImpl(
     // Fold any pending steering thoughts into this turn (ephemeral; drained here
     // so they ride this prompt once and never persist). Not drained on the
     // routed-to-bot path above: in-game routing is out of scope for thoughts.
-    foldUserNote(messages, renderThoughtNote(drainThoughts(args.characterId)));
-    // Prompt caching (260706): mark the last message AFTER every foldUserNote —
-    // the transcript is then cached prefix-incrementally across the call's turns.
-    markLastMessageCached(messages);
+    const thoughtNote = renderThoughtNote(drainThoughts(args.characterId));
     // 261024: the call clock goes after the breakpoint (no-op in typed chat).
     // 261105 SeiLink: room edits she did not react to ride once, here too (roomChangeNote.ts).
     // 261105 (T336): with her room editor open, the decorating-together note (what changed since her last turn).
     const editorNote = prep.room ? editorTurnNote(args.characterId, { now: Date.now(), onCall: args.voiceCall === true }) : '';
-    appendUncachedTail(messages, roomChangeTurnNote(args.characterId, prep.room), editorNote, prep.clockNote);
+    const roomNote = roomChangeTurnNote(args.characterId, prep.room);
+    let attached: ReturnType<typeof attachmentBlocks> = [];
+    /** What this turn adds to the transcript. Its own step, so a refused turn can be put together again from other rows (llm/refusedTurn.ts). */
+    const dress = (msgs: LlmMessage[]): LlmMessage[] => {
+      foldUserNote(msgs as typeof messages, thoughtNote);
+      // Prompt caching (260706): mark the last message AFTER every foldUserNote:
+      // the transcript is then cached prefix-incrementally across the call's turns.
+      markLastMessageCached(msgs as typeof messages);
+      appendUncachedTail(msgs as typeof messages, roomNote, editorNote, prep.clockNote);
+      if (attached.length) appendUncachedBlocks(msgs as typeof messages, attached);
+      return msgs;
+    };
     mark?.('prompt_built_ms');
     const llm = await llmReady;
     // T630: this turn's attachments, after the cache breakpoint. Capability is
@@ -1249,7 +1259,7 @@ async function sendChatMessageImpl(
     if (uploads.length) {
       const vision = await activeLlmVision();
       const cap = attachCapability({ vision, provider: llm.backend === 'cloud-proxy' ? null : llm.kind });
-      appendUncachedBlocks(messages, attachmentBlocks(uploads, cap));
+      attached = attachmentBlocks(uploads, cap);
       // Shape only: how many, which kinds, which model family; never names or contents.
       const kinds = [...new Set(uploads.map((u) => u.kind))].sort().join(',');
       const unread = uploads.filter((u) => (u.kind === 'image' && !cap.images) || (u.kind === 'pdf' && !cap.pdf)).length;
@@ -1266,6 +1276,9 @@ async function sendChatMessageImpl(
         )
         .catch(() => {});
     }
+    dress(messages as LlmMessage[]);
+    /** What follows is added by this turn: a picture, her tool calls and their results. */
+    const dressed = messages.length;
     if (editorNote && args.voiceCall === true) await appendCallPicture(args.characterId, prep.room, llm, messages);
 
     // Voice calls (260706): STREAM the reply so TTS can start on sentence 1 while
@@ -1420,9 +1433,9 @@ async function sendChatMessageImpl(
       return webSession;
     };
 
-    /** Where this turn's own messages begin: the player's line. */
-    const turnStart = messages.length - 1;
     let refused = false;
+    /** A tool that changes something has run (not a lookup or a look around). */
+    let acted = false;
     for (let hop = 0; hop < MAX_HOPS; hop++) {
       /** Streamed lines emitted before this hop (the "answered" guard below). */
       const streamedBeforeHop = streamedReplies.length;
@@ -1491,7 +1504,12 @@ async function sendChatMessageImpl(
         retry: true,
         shown: () => streamedReplies.length > streamedBeforeHop,
         onRetry: () => { streamBuf = ''; shortLeadIn = ''; },
-        line: { sentAt: userMsg.ts, history: prep.history, from: turnStart },
+        rows: {
+          history: prep.history,
+          line: userMsg,
+          said: () => streamedReplies.map((m) => m.id),
+          rebuild: (rows) => [...dress(prep.toModel(rows) as LlmMessage[]), ...(messages.slice(dressed) as LlmMessage[])],
+        },
       });
       // 261230 (T857): nothing of a refused answer is hers. The half sentence
       // it was cut in goes too, and the turn ends with what came before it.
@@ -1611,6 +1629,7 @@ async function sendChatMessageImpl(
       }
 
       messages.push({ role: 'assistant', content: res.content });
+      if (toolUses.some((b) => !isWebTool(b.name) && b.name !== LOOK_TOOL_NAME)) acted = true;
       const toolResults: Anthropic.Messages.ToolResultBlockParam[] = [];
       /** 261104 SeiLink: look() pictures for a provider that takes them beside the tool_results. */
       const lookImages: RoomImage[] = [];
@@ -1808,9 +1827,9 @@ async function sendChatMessageImpl(
 
     // 261230 (T857): refused with nothing to show for it. The chat shows its
     // "couldn't reply" line, not an empty bubble (on a call she stays quiet).
-    if (refused && !isStreaming && !replyText.trim() && streamedReplies.length === 0 && !startSummon && !endCallRequested) {
-      throw Object.assign(new Error('MODEL_REFUSED'), { refused: true });
-    }
+    // Not after a tool that did something: the line would deny it.
+    const wordless = refused && !isStreaming && !replyText.trim() && streamedReplies.length === 0;
+    if (wordless && !acted) throw Object.assign(new Error('MODEL_REFUSED'), { refused: true });
 
     // Voice streaming already persisted + pushed each sentence as it completed;
     // reuse those rows. Typed chat (and the non-streaming voice fallback) persists
@@ -1823,7 +1842,7 @@ async function sendChatMessageImpl(
     // fallback add a bubble after a line that already landed.
     const replies = isStreaming
       ? streamedReplies
-      : replyText.trim() || streamedReplies.length === 0
+      : !wordless && (replyText.trim() || streamedReplies.length === 0)
         ? await persistReplies(args.characterId, replyText, prep.punctuation, {
             voice: args.voiceCall === true,
             truncated,
@@ -2280,7 +2299,7 @@ async function sendCompanionVoiceTurnImpl(
       messages,
       timeoutMs: CHAT_TIMEOUT_MS,
       signal: ctrl.signal,
-    }, { surface: 'voice', characterId, line: { sentAt: heard.ts, history: prep.history, from: 0 } });
+    }, { surface: 'voice', characterId, rows: { history: prep.history, line: heard } });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return [];
     // 260917: run an announced lookup and speak its answer (one bounded hop).
     const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room });

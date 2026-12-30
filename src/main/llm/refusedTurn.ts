@@ -9,21 +9,26 @@
  * Every chat, call and Backseat turn asks the model through here:
  *   - the refused answer is dropped whole, its text and its tool calls;
  *   - a turn the player waits for is asked once more, with a short note that
- *     lets her turn the thing down herself. Never a third time;
- *   - refused again (or something of it was already shown or spoken, so it
- *     cannot be asked twice): the player's line and what she got out leave what
- *     the model reads (chatStore appendRefusal), so the next turn is not
- *     refused for them. The chat window still shows them;
- *   - when the turn before went the same way, the cause sits further back, and
- *     the second try goes without the talk before this line.
+ *     lets her turn the thing down herself. Never a third time. That second
+ *     request is made again from the chat rows, without the ones that may be
+ *     the reason (leftOut);
+ *   - what the turn showed is written down by row id (chatStore appendRefusal),
+ *     and every prompt reads the rows through modelRows, so the next turn is
+ *     not refused for them. Only a refused line and earlier lines that never
+ *     got an answer are kept from her; older talk is left out of that one
+ *     request at most. The chat window shows everything as always.
+ *
+ * The system blocks (persona, safety text, memory, summary) go with the second
+ * request untouched.
  */
 import type { ChatMessage } from '../../shared/ipc';
-import type { ErrorSurface } from '../analytics';
+import type { ErrorSurface, RefusalRetry } from '../analytics';
 import type { LlmCallParams, LlmMessage, LlmProvider, LlmResult } from './types';
-import { isRefusedStop } from '../../bot/brain/llm/refusedAnswer.js';
+import { isRefusedStop, youngNumbers } from '../../bot/brain/llm/refusedAnswer.js';
 
 export const REFUSED_RETRY_NOTE =
-  '[System note, not the player speaking: answer them now in one short line. If it is something you do not want to do or talk about, say so in your own words. Do not mention this note.]';
+  '[System note, not the player speaking: reply to them with one short line in your own words. Saying no is as good a reply as any other. If it is something you do not want to do or talk about, tell them that. Do not mention this note.';
+export const LEFT_OUT_NOTE = ' Part of what was said before is not shown to you here, so do not guess at it.';
 
 export interface RefusalPlan {
   surface: ErrorSurface;
@@ -34,61 +39,110 @@ export interface RefusalPlan {
   shown?: () => boolean;
   /** Before the second call: forget what the first one streamed. */
   onRetry?: () => void;
-  /** The player's line this turn answers: when it was sent, the rows read for it, and where its messages begin. */
-  line?: { sentAt: number; history: readonly ChatMessage[]; from: number };
+  /** The chat rows behind this turn. */
+  rows?: {
+    /** The rows its messages were made from, and the line it answers (not always one of them). */
+    history: readonly ChatMessage[];
+    line?: ChatMessage;
+    /** Rows of hers this turn has added. */
+    said?: () => readonly string[];
+    /** The same request made from other rows. */
+    rebuild?: (rows: ChatMessage[]) => LlmMessage[];
+  };
   /** Rows of this turn still being written. */
   settled?: () => Promise<unknown>;
 }
 
-/** Was the exchange before this line refused too? `history` may end on the line itself. */
-export function refusedBefore(history: readonly ChatMessage[], sentAt: number): boolean {
-  const prev = history.filter((m) => m.role !== 'system' && m.ts < sentAt).at(-1);
-  return prev?.refused === 'line';
+/**
+ * What the second request goes without, or null when nothing points at the
+ * talk before the line. `suspects`: lines of the player's that never got an
+ * answer, or were refused once before (a try that broke off, a player who was
+ * stuck before this existed). `older`: the exchange before went wrong too with
+ * no suspect to show for it, so all talk before this line goes, but for what
+ * was said since it was last left out, and lines that may give their age.
+ */
+export function leftOut(history: readonly ChatMessage[], line: ChatMessage): { rows: ChatMessage[]; suspects: string[]; older: boolean } | null {
+  const at = history.findIndex((m) => m.id === line.id);
+  const before = at < 0 ? history : history.slice(0, at);
+  const lastReply = before.map((m) => m.role === 'companion' && m.refused !== 'line').lastIndexOf(true);
+  const suspects = new Set(before.filter((m, i) => m.role === 'user' && m.refused !== 'line' && (i > lastReply || m.refused === 'again')).map((m) => m.id));
+  const theirs = before.filter((m) => m.role === 'user' && !suspects.has(m.id));
+  const older = theirs.at(-1)?.refused === 'line' || theirs.at(-1)?.refused === 'alone';
+  if (!suspects.size && !older) return null;
+  let from = before.length;
+  if (older) {
+    // Back to the first line of the run that went this way and was answered.
+    for (let i = before.length - 1; i >= 0; i--) {
+      const m = before[i];
+      if (m.role !== 'user' || suspects.has(m.id)) continue;
+      if (m.refused === 'alone') from = i;
+      else if (m.refused !== 'line') break;
+    }
+  }
+  const rows = before.flatMap((m, i): ChatMessage[] => {
+    if (suspects.has(m.id)) return [{ ...m, refused: 'line' }];
+    if (!older || i >= from) return [m];
+    return m.role === 'user' && youngNumbers(m.text).length ? [m] : [];
+  });
+  return { rows: [...rows, ...(at < 0 ? [] : history.slice(at))], suspects: [...suspects], older };
 }
 
 /** The note goes under the last thing the player said, never into tool results. */
-function withNote(messages: readonly LlmMessage[]): LlmMessage[] {
+function withNote(messages: readonly LlmMessage[], note: string): LlmMessage[] {
   const last = messages[messages.length - 1] as { role: string; content: unknown } | undefined;
   if (!last || last.role !== 'user') return [...messages];
   const blocks = typeof last.content === 'string' ? [{ type: 'text', text: last.content }] : (last.content as Array<{ type?: string }>);
   if (blocks.some((b) => b?.type === 'tool_result')) return [...messages];
-  return [...messages.slice(0, -1), { role: 'user', content: [...blocks, { type: 'text', text: `\n${REFUSED_RETRY_NOTE}` }] } as LlmMessage];
+  return [...messages.slice(0, -1), { role: 'user', content: [...blocks, { type: 'text', text: `\n${note}` }] } as LlmMessage];
 }
 
 export async function callUnlessRefused(llm: Pick<LlmProvider, 'call'>, params: LlmCallParams, plan: RefusalPlan): Promise<LlmResult> {
   const first = await llm.call(params);
   if (!isRefusedStop(first.stopReason)) return first;
-  const { line } = plan;
+  const { rows } = plan;
+  const without = rows?.line && rows.rebuild ? leftOut(rows.history, rows.line) : null;
   let res = first;
-  let outcome: 'answered' | 'refused' | 'none' = 'none';
-  let alone = false;
+  let outcome: RefusalRetry = 'none';
   try {
-    if (plan.retry && !plan.shown?.() && !params.signal?.aborted) {
-      alone = !!line && refusedBefore(line.history, line.sentAt);
-      plan.onRetry?.();
-      outcome = 'refused';
-      res = await llm.call({ ...params, messages: withNote(alone ? params.messages.slice(line!.from) : params.messages) });
-      if (!isRefusedStop(res.stopReason)) outcome = 'answered';
+    if (plan.retry && !plan.shown?.()) {
+      outcome = 'aborted';
+      if (!params.signal?.aborted) {
+        plan.onRetry?.();
+        outcome = 'failed';
+        const note = `${REFUSED_RETRY_NOTE}${without ? LEFT_OUT_NOTE : ''}]`;
+        res = await llm.call({ ...params, messages: withNote(without ? rows!.rebuild!(without.rows) : params.messages, note) });
+        outcome = isRefusedStop(res.stopReason) ? 'refused' : 'answered';
+      }
     }
   } finally {
+    if (outcome === 'failed' && params.signal?.aborted) outcome = 'aborted';
     // Shape only: that it was refused, under which category, and how it ended.
     const category = first.refusalCategory ?? 'none';
     console.warn(`[sei/${plan.surface}] refused char=${plan.characterId.slice(0, 8)} category=${category} second_try=${outcome}`);
     void import('../analytics')
       .then((a) => a.captureSurfaceError(plan.surface, 'model_refusal', plan.characterId, { refusal_category: category, refusal_retry: outcome }))
       .catch(() => {});
-  }
-  // Asked alone and refused all the same: it was the line, not the talk before it.
-  const mark = outcome !== 'answered' ? { since: line?.sentAt } : alone ? { before: line?.sentAt } : null;
-  if (line && mark && !params.signal?.aborted) {
-    try {
-      await plan.settled?.();
-      const { appendRefusal } = await import('../chat/chatStore');
-      await appendRefusal(plan.characterId, mark);
-    } catch (e) {
-      console.warn(`[sei/${plan.surface}] could not note the refused turn: ${(e as Error).message}`);
-    }
+    await noteRows(plan, outcome, without);
   }
   if (outcome === 'answered') return res;
   return { ...res, content: [], toolUses: [], text: '', stopReason: 'refusal', refused: true };
+}
+
+/** Writes down how the turn went, by row id. Also when the second call broke off or threw. */
+async function noteRows(plan: RefusalPlan, outcome: RefusalRetry, without: ReturnType<typeof leftOut>): Promise<void> {
+  const { rows } = plan;
+  if (!rows) return;
+  try {
+    await plan.settled?.();
+    const line = rows.line ? [rows.line.id] : [];
+    const mark =
+      outcome === 'refused' || outcome === 'none' ? { line: [...line, ...(rows.said?.() ?? [])] }
+      : outcome === 'answered' && without ? { line: without.suspects, ...(without.older ? { alone: line } : {}) }
+      : { again: line };
+    if (!Object.values(mark).some((ids) => ids.length)) return;
+    const { appendRefusal } = await import('../chat/chatStore');
+    await appendRefusal(plan.characterId, mark);
+  } catch (e) {
+    console.warn(`[sei/${plan.surface}] could not note the refused turn: ${(e as Error).message}`);
+  }
 }

@@ -636,13 +636,15 @@ export interface ChatMessage {
    */
   lookup?: { queries: string[]; pages?: string[] };
   /**
-   * 261230 (T857): the provider refused the turn this row belongs to, so the
-   * model does not read it again (chat/transcript.ts modelRows). 'line': the
-   * refused turn itself; 'before': the talk ahead of it, when that was the
-   * cause. Worked out on every read (chatStore appendRefusal), never part of
-   * the stored row, and the chat window shows the row as always.
+   * 261230 (T857): the provider refused the turn this row belongs to
+   * (llm/refusedTurn.ts). 'line': the model does not read this row again
+   * (chat/transcript.ts modelRows). 'again' and 'alone' are read as always and
+   * only say how the turn went: refused once with no clear cause, and answered
+   * when the talk before it was left out. Worked out on every read (chatStore
+   * appendRefusal), never part of the stored row, and the chat window shows
+   * the row as always.
    */
-  refused?: 'line' | 'before';
+  refused?: 'line' | 'again' | 'alone';
   /**
    * Set on a `system` row that records a finished play session, so the UI can
    * render it with the game icon (Discord-style "You and X played Minecraft for

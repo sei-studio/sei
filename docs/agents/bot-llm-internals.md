@@ -1294,26 +1294,45 @@ ordinary 200 (`stop_reason: 'refusal'`, empty or half an answer). It used to go
 into the history like an answer, its tool calls ran, and the calls after it were
 refused for it. `llm/refusedAnswer.js` knows the stop reasons (Anthropic,
 OpenAI, Gemini; main uses it too). Now `callPersonality` throws `RefusedAnswer`,
-so nothing of it is said, run or kept:
-- What that turn told her leaves the loop (`loop.dropRefused`); results of her
-  own tool calls and the snapshot stay.
-- A player line gets ONE retry (`OWED_REFUSED_TRIES`), with `NUDGES.refusedLine`
-  so she can turn the thing down herself. Refused again it ends as `refused`
-  and reads as "(something you were not able to answer)" from then on
-  (`recentChat.withhold`). There is no canned line: she says nothing to it, and
-  answers the next one.
-- Refused for the next line too, with no accepted call in between: the cause is
-  further back, and the talk so far leaves what she reads.
-- After an early say the call is made once more with that line in it, or the
-  action that followed it would be lost.
+so nothing of it is said, run or kept.
+
+One rule for what comes after: whether a line's words are read is decided by the
+line, not by whoever holds a copy.
+- In game (`convoMemory.recentChat.withhold`): every request is built by
+  `requestMessages`, which takes withheld lines out of all of its text
+  (`scrub`), so a copy in a turn text, a waiting ask or a note needs no rule of
+  its own. Said again, the line is a new one with a new try.
+- In the app: `chat.jsonl` is append-only, so a refused turn is a system row at
+  its end that names row ids (`chatStore.appendRefusal`); every read puts it on
+  the rows as `ChatMessage.refused`, and `modelRows` (chat/transcript.ts)
+  decides what is read. Anything new that puts chat rows into a prompt must go
+  through it (`toMessages` does).
+
+What happens to a refused line, in game and in the app:
+- ONE more request (`OWED_REFUSED_TRIES`; `llm/refusedTurn.ts`), for a line of
+  the player's only. Its note says a no is as good a reply as any other. Never
+  write one that presses for an answer.
+- The second request goes without lines before this one that never got an
+  answer. Answered, those are withheld for good: that is how a player who was
+  stuck before this existed gets out.
+- When the exchange before was refused too with nothing of the kind to point
+  at, the second request goes without all older talk. For that one request only
+  (`cutTalk`; `leftOut` in refusedTurn.ts): it is back in the next.
+- Never left out: the system blocks (persona, safety text, memory, summary) and
+  lines of theirs with a number that may be their age (`youngNumbers`; a
+  withheld line keeps such a number too). An age in words is not seen.
+- Refused twice, the line is withheld and she says nothing to it. In game it
+  ends as `refused` in the owed line stats.
+- A second request that broke off or failed marks the line `again`: it is the
+  first suspect if the next one is refused.
+- Refused after part of the turn was spoken: in game one more call with that
+  part in it (the action behind it would be lost), in the app none; then hers
+  and theirs are withheld.
+- `loop.dropRefused` empties the turns the refused call was on, except results
+  of her own tool calls and the snapshot.
 - A refused memory compaction keeps the entries as they are.
 Untested with a real model: the wording of the note, and how often the second
 try goes through.
-Chat, calls and Backseat: `src/main/llm/refusedTurn.ts`. The same rules, and the
-transcript is append-only, so what the model may not read again is an entry at
-its end (`chatStore.appendRefusal`), applied on every read as
-`ChatMessage.refused`. Anything new that puts chat rows into a prompt must take
-them through `modelRows` (chat/transcript.ts; `toMessages` does).
 Chess and draw still keep a refused answer in their own thread.
 
 **Slow is not stuck.** `anthropicClient.js`: at the time limit (12 s) a

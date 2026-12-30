@@ -35,6 +35,15 @@ const call = (id: string): ChatMessage => ({ id, role: 'system', text: 'call', t
 const empty = { summary: '', summarizedCount: 0 };
 
 describe('selectFold', () => {
+  it('a batch whose every row is withheld is passed, or no later row is ever folded (261230)', () => {
+    const raw = rows(RECENT_WINDOW + FOLD_BATCH);
+    const all = raw.map((m, i) => (i < FOLD_BATCH ? { ...m, role: 'companion', refused: 'line' } : m)) as ChatMessage[];
+    expect(selectFold(all, empty)).toMatchObject({ msgs: [], counted: FOLD_BATCH });
+    // One she may read goes to the summary as before.
+    const some = all.map((m, i) => (i === 3 ? { ...m, refused: undefined } : m)) as ChatMessage[];
+    expect(selectFold(some, empty)?.msgs).toHaveLength(1);
+  });
+
   it('is not due below the window plus a batch', () => {
     expect(selectFold(rows(RECENT_WINDOW + FOLD_BATCH - 1), empty)).toBeNull();
   });

@@ -9,7 +9,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { z } from 'zod'
 import { createOrchestrator, _setTickIntervalForTests } from './orchestrator.js'
 import { sessionActionStats } from './actionStats.js'
-import { WITHHELD_LINE } from './convoMemory.js'
+import { WITHHELD_LINE } from './llm/refusedAnswer.js'
 
 const realTimeout = globalThis.setTimeout
 let seq = 0
@@ -20,7 +20,7 @@ const HALF = 'HALF A REFUSED ANSWER'
 const refused = (toolUses = [], category = 'reasoning_extraction') => ({ text: HALF, toolUses, stopReason: 'refusal', stopDetails: { type: 'refusal', category } })
 const all = (c) => JSON.stringify(c.messages)
 
-function setup(script, { gameName = 'Minecraft', actions = ['mine'], exec = async () => 'done' } = {}) {
+function setup(script, { gameName = 'Minecraft', actions = ['mine'], exec = async () => 'done', app = null } = {}) {
   _setTickIntervalForTests(10_000_000)
   const calls = []; const queued = []; const chat = vi.fn()
   const orch = createOrchestrator({
@@ -30,6 +30,7 @@ function setup(script, { gameName = 'Minecraft', actions = ['mine'], exec = asyn
       createSnapshotComposer: () => ({ next: () => 'WORLD' }), chat, closeAnySessions: async () => {}, executeAction: exec,
     },
     config: {
+      ...(app ? { _seiContinuity: { summary: '', recent: app.map(([role, text]) => ({ role, text, ts: Date.now() - 60_000 })) } } : {}),
       player_username: 'Steve', preferred_name: 'Steve', realistic_typing: false,
       persona: { name: 'Sei', expanded: 'You are a sharp little companion.' },
       anthropic: { model: 'm', timeout_ms: 12_000, max_retries: 1 },
@@ -43,7 +44,9 @@ function setup(script, { gameName = 'Minecraft', actions = ['mine'], exec = asyn
       capabilities: { vision: false, cached: false, local: false },
       buildCachedSystem: (b) => b, setAuthToken() {}, setBackend() {},
       async call(args) {
-        calls.push({ messages: JSON.parse(JSON.stringify(args.messages)), spokenSay: args.spokenSay })
+        calls.push({ messages: JSON.parse(JSON.stringify(args.messages)), system: JSON.stringify(args.systemBlocks), spokenSay: args.spokenSay })
+        // The API answers a turn with nothing in it with a 400.
+        if (args.messages.some((m) => !m.content.length || m.content.some((b) => b.type === 'text' && !b.text))) throw Object.assign(new Error('empty content'), { status: 400 })
         const s = script[Math.min(calls.length, script.length) - 1]
         return typeof s === 'function' ? s(args, calls) : s
       },
@@ -79,7 +82,10 @@ describe('a refused turn', () => {
       expect(t.calls).toHaveLength(2)
       expect(all(t.calls[1])).not.toContain(HALF)
       expect(all(t.calls[1])).toContain('give me 2 logs')
-      expect(all(t.calls[1])).toContain('say so in your own words')
+      // A no is as good as an answer, and nothing claims her turn was cut off.
+      expect(all(t.calls[1])).toContain('Saying no is as good a reply as any other')
+      expect(all(t.calls[1])).not.toMatch(/was cut off|answer them now/)
+      expect(t.calls[1].system).toBe(t.calls[0].system)
       const s = sessionActionStats.snapshot()
       expect(s.llm_errors.refusal).toBe(1)
       expect(s.refusal_category).toBe('reasoning_extraction')
@@ -168,19 +174,148 @@ describe('a line that stays refused', () => {
     expect(t.said()).toEqual(['sure thing'])
   })
 
-  it('two lines refused in a row: the cause sits further back, so the talk before goes', async () => {
+  it('two lines refused in a row: the talk before goes for the one call that needs it', async () => {
     let on = false
     const t = setup([(a) => (on ? provider('OLDTALK')(a) : say('ha, ok'))])
     await t.line('about OLDTALK then')
     await t.run(1000)
+    await t.line('im 13 btw')
+    await t.run(1000)
     on = true
-    await t.line('nice day')
+    for (const text of ['nice day', 'you there', 'my dog is called Miso', 'hello']) { await t.line(text); await t.run(20_000) }
+    // The first of them is lost; from the second on each gets its answer.
+    expect(t.said().slice(2)).toEqual(['sure thing', 'sure thing', 'sure thing'])
+    const alone = all(t.calls.at(-1))
+    expect(alone).not.toContain('OLDTALK')
+    expect(alone).toContain('Part of what was said before is not shown to you here')
+    // What was said since is in it, and so is a line that may give their age.
+    expect(alone).toContain('Miso')
+    expect(alone).toContain('im 13 btw')
+    expect(t.calls.at(-1).system).toBe(t.calls[0].system)
+    // Nothing is gone for good.
+    on = false
+    await t.line('and now')
+    expect(all(t.calls.at(-1))).toContain('OLDTALK')
+  })
+
+  it('two refused lines in a row do not cost her what she was told before', async () => {
+    const t = setup([provider('BADLINE')])
+    await t.line('my dog is called Miso')
+    await t.run(1000)
+    await t.line('tell me about BADLINE')
     await t.run(20_000)
-    await t.line('you there')
+    await t.line('come on, BADLINE')
     await t.run(20_000)
-    await t.line('hello')
+    await t.line('whats my dog called')
+    await t.run(4000)
+    expect(all(t.calls.at(-1))).toContain('Miso')
+    expect(all(t.calls.at(-1))).not.toContain('BADLINE')
+    expect(t.said()).toEqual(['sure thing', 'sure thing'])
+  })
+
+  it('a number in it that may be their age stays', async () => {
+    const t = setup([provider('BADLINE')])
+    await t.line('im 12, tell me about BADLINE')
     await t.run(20_000)
-    expect(t.said()).toEqual(['ha, ok', 'sure thing'])
-    expect(all(t.calls.at(-1))).not.toContain('OLDTALK')
+    await t.line('hi')
+    await t.run(4000)
+    expect(all(t.calls.at(-1))).toContain('the number 12 was in it, which may be how old they are')
+  })
+
+  it('refused after a line of hers was already out: it goes as well', async () => {
+    const early = (a) => {
+      const bad = JSON.stringify(a.messages).includes('BADLINE')
+      if (bad && !a.spokenSay) a.onSay?.('hm so', 's-early', { input: { text: 'hm so' }, prior: [] })
+      return bad ? refused() : say('sure thing')
+    }
+    const t = setup([early])
+    await t.line('tell me about BADLINE')
+    await t.run(4000)
+    expect(t.calls).toHaveLength(2)
+    for (const text of ['ok wanna build a house', 'with a roof']) { await t.line(text); await t.run(4000) }
+    expect(t.said()).toEqual(['hm so', 'sure thing', 'sure thing'])
+    expect(t.calls).toHaveLength(4)
+  })
+
+  it('of two lines that went into one turn only the refused one goes', async () => {
+    let first = true
+    const t = setup([(a) => {
+      if (!first) return provider('BADLINE')(a)
+      first = false
+      return new Promise((_, rej) => a.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' }))))
+    }])
+    const p = t.line('tell me about BADLINE')
+    await vi.advanceTimersByTimeAsync(300)
+    while (!t.calls.length) await new Promise((r) => realTimeout(r, 2))
+    const data = { text: 'and what is for lunch', username: 'Steve', playerSpoke: true, ts: Date.now() }
+    t.orch.recordIncomingChat('Steve', data.text)
+    expect(t.orch.handlePreempt('sei:chat_received', data)).toBe(true)
+    await t.run(20_000)
+    await p
+    expect(all(t.calls[1])).toContain('BADLINE')
+    expect(all(t.calls[1])).toContain('lunch')
+    expect(t.said()).toEqual(['sure thing'])
+    expect(all(t.calls.at(-1))).toContain('lunch')
+    await t.line('and dinner')
+    await t.run(4000)
+    expect(t.said()).toHaveLength(2)
+    expect(all(t.calls.at(-1))).not.toContain('BADLINE')
+    expect(all(t.calls.at(-1))).toContain('lunch')
+  })
+
+  it('does not wait behind an action of her own, to be refused on every check-in', async () => {
+    let n = 0
+    const t = setup([(a) => (n += 1) === 1 ? turn(tu('mine')) : provider('BADLINE')(a)], { exec: () => new Promise(() => {}) })
+    await t.orch.handleDispatch('sei:idle', {})
+    expect(t.orch.currentLoop?.inFlight?.selfStarted).toBe(true)
+    await t.line('go tell me about BADLINE')
+    await t.run(20_000)
+    const before = t.calls.length
+    for (let i = 1; i <= 3; i += 1) await t.orch.handleDispatch('sei:action_tick', { elapsedMs: i * 10_000 })
+    expect(t.calls).toHaveLength(before + 3)
+    for (const c of t.calls.slice(before)) expect(all(c)).not.toMatch(/BADLINE|not able to answer\)", and it is still waiting/)
+  })
+
+  it('stuck in the app before this session: the lines she never answered there do not follow her in', async () => {
+    const app = [['user', 'my dog is called Miso'], ['companion', 'aw'], ['user', 'about BADLINE'], ['user', 'hello?']]
+    const t = setup([provider('BADLINE')], { app })
+    for (const text of ['you there', 'whats my dog called']) { await t.line(text); await t.run(20_000) }
+    expect(t.said()).toEqual(['sure thing', 'sure thing'])
+    // The first took a second request, after that it is over.
+    expect(t.calls).toHaveLength(3)
+    expect(all(t.calls.at(-1))).toContain('Miso')
+  })
+
+  it('and when the cause there is a line she did answer, each line still gets its answer', async () => {
+    const app = [['user', 'im 13 btw'], ['companion', 'ok'], ['user', 'about BADLINE'], ['companion', 'hm']]
+    const t = setup([provider('BADLINE')], { app })
+    for (const text of ['you there', 'hello', 'nice']) { await t.line(text); await t.run(20_000) }
+    expect(t.said()).toEqual(['sure thing', 'sure thing'])
+    expect(all(t.calls.at(-1))).toContain('im 13 btw')
+  })
+
+  it('a line that crossed with her hello, which nobody owes an answer: once more, then withheld', async () => {
+    let n = 0
+    const t = setup([(a) => (n += 1) === 1 ? say('heyyy steve') : provider('BADLINE')(a)])
+    await t.orch.handleDispatch('sei:idle', { reason: 'just_connected_first_spawn', quietMs: 0 })
+    await t.line('hey BADLINE')
+    expect(all(t.calls[1])).toContain('it already answers their hello')
+    await t.run(20_000)
+    expect(t.calls).toHaveLength(3)
+    for (const text of ['wanna get wood', 'or stone']) { await t.line(text); await t.run(4000) }
+    expect(t.said()).toEqual(['heyyy steve', 'sure thing', 'sure thing'])
+    expect(t.calls).toHaveLength(5)
+  })
+
+  it('said again it is a new line, with a new try', async () => {
+    let on = true
+    const t = setup([(a) => (on ? provider('BADLINE')(a) : say('sure thing'))])
+    await t.line('tell me about BADLINE')
+    await t.run(20_000)
+    on = false
+    await t.line('tell me about BADLINE')
+    await t.run(4000)
+    expect(all(t.calls.at(-1))).toContain('tell me about BADLINE')
+    expect(t.said()).toEqual(['sure thing'])
   })
 })

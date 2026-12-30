@@ -25,9 +25,12 @@
 
 import { SEED_HEADERS } from './prompts.js'
 import { createSessionEventLog, createHandOverLedger } from './sessionEvents.js'
+import { withheldText, youngNumbers } from './llm/refusedAnswer.js'
 
 const RECENT_CHAT_CAPACITY = 40
 const RECENT_CHAT_LINE_TRUNC = 240
+// A quoted copy of a line can be cut short; this much of it is enough to know it.
+const SCRUB_HEAD = 100
 // 261227: lines per side kept behind the two rings, only for a long loop's
 // transcript (formatConversationBlock `since`).
 const OLDER_CHAT_CAPACITY = 120
@@ -97,9 +100,6 @@ function fmtAgo(now, at) {
   return `${h}h ago`
 }
 
-/** What a withheld player line reads as (withhold). */
-export const WITHHELD_LINE = '(something you were not able to answer)'
-
 /**
  * @param {{ onLine?: (who: 'player'|'you'|'other', text: string) => void, trackHandOvers?: boolean }} [opts]
  *   onLine (261011): every recorded line is also handed here, for the
@@ -137,6 +137,7 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
     if (!text) return
     const line = String(text).trim()
     if (!line) return
+    withheld.delete(line)
     pushRing(playerLines, {
       at: Date.now(),
       who: String(who || '?'),
@@ -230,12 +231,16 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
    * lines and events from then on. A loop shows only its newest transcript,
    * so a long one passes where its first transcript began, and nothing that
    * was in view goes missing.
-   * @param {{since?: {said: number|null, happened: number|null}|null}} [opts]
+   *
+   * 261230 (T857): `from` leaves out what was said before then, for one call
+   * whose refusal the older talk may have caused. A line of theirs that may
+   * give their age stays.
+   * @param {{since?: {said: number|null, happened: number|null}|null, from?: number|null}} [opts]
    */
-  function formatConversationBlock({ since = null } = {}) {
+  function formatConversationBlock({ since = null, from = null } = {}) {
     if (playerLines.length === 0 && selfLines.length === 0) return null
     const now = Date.now()
-    const spokenRows = shownRows(since?.said)
+    const spokenRows = shownRows(since?.said).filter((l) => from == null || l.t >= from || (!l.self && youngNumbers(l.text).length > 0))
     const spoken = spokenRows.map((l) => ({
       at: l.t, line: `[${fmtAgo(now, l.t)}] ${l.self ? 'you' : speakerLabel(l)}: ${l.text}`,
     }))
@@ -260,25 +265,69 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
     return events.record(text, opts)
   }
 
+  const withheld = new Set()
+
   /**
-   * 261230 (T857): these player lines were refused by the provider, their
-   * retry included. She no longer reads them, or every later turn could be
-   * refused as well; that something was said stays. null = the whole talk so
-   * far, for when the turns after such a line are refused too.
-   * @param {string[]|null} texts
+   * 261230 (T857): the lines a turn text is made of, oldest first. Two lines
+   * that landed together go into one turn joined by a newline; one message
+   * can have newlines of its own.
+   */
+  function linesOf(text) {
+    const whole = String(text ?? '').trim()
+    if (!whole) return []
+    const cut = whole.slice(0, RECENT_CHAT_LINE_TRUNC)
+    if ([...olderPlayer, ...playerLines].some((l) => l.text === cut)) return [whole]
+    return whole.split('\n').map((t) => t.trim()).filter(Boolean)
+  }
+
+  /** When the first of the lines in a turn text was said (its newest record), or null. */
+  function lineAt(text) {
+    const at = linesOf(text).map((t) => playerLines.findLast((l) => l.text === t.slice(0, RECENT_CHAT_LINE_TRUNC))?.at).filter(Number.isFinite)
+    return at.length ? Math.min(...at) : null
+  }
+
+  /**
+   * 261230 (T857): the provider refused these player lines, their retry
+   * included. She no longer reads them, or every later turn could be refused
+   * as well; that something was said stays. The words are the line's identity:
+   * copies of it live in turn texts, a waiting ask, notes about what she put
+   * off. `scrub` takes them out of every request, so no holder has to know.
+   * Said again, the line is a new one and gets a new try (pushPlayer).
+   * @param {string[]} texts
    */
   function withhold(texts) {
-    if (texts === null) {
-      for (const ring of [playerLines, selfLines, olderPlayer, olderSelf]) ring.length = 0
-      return
+    const gone = new Set(texts.flatMap(linesOf))
+    for (const t of gone) withheld.add(t)
+    const cut = new Set([...gone].map((t) => t.slice(0, RECENT_CHAT_LINE_TRUNC)))
+    for (const l of [...olderPlayer, ...playerLines]) if (cut.has(l.text)) l.text = withheldText(l.text)
+  }
+
+  /** `text` without the withheld lines in it: whole lines or quotes, cut short or not, never words of another sentence. */
+  function scrub(text) {
+    let out = text
+    // A quote of a line can have its spaces and quote marks evened out.
+    const forms = new Set([...withheld].flatMap((l) => { const flat = l.replace(/\s+/g, ' '); return [l, flat, flat.replaceAll('"', "'")] }))
+    for (const line of forms) {
+      const head = line.slice(0, SCRUB_HEAD)
+      for (let at = out.indexOf(head); at >= 0; at = out.indexOf(head, at + 1)) {
+        let end = at + head.length
+        for (let i = head.length; i < line.length && out[end] === line[i]; i += 1) end += 1
+        if (!/(^|["\n]|: )$/.test(out.slice(Math.max(0, at - 2), at)) || !/^(\.\.\.|["\n]|$)/.test(out.slice(end, end + 3))) continue
+        const instead = withheldText(line)
+        out = out.slice(0, at) + instead + out.slice(end)
+        at += instead.length
+      }
     }
-    const gone = new Set(texts.map((t) => String(t ?? '').trim().slice(0, RECENT_CHAT_LINE_TRUNC)))
-    for (const l of [...olderPlayer, ...playerLines]) if (!l.companion && gone.has(l.text)) l.text = WITHHELD_LINE
+    return out
   }
 
   return {
     recentChat: {
       withhold,
+      withheld: (text) => linesOf(text).some((t) => withheld.has(t)),
+      scrub,
+      linesOf,
+      lineAt,
       pushPlayer,
       pushSelf,
       formatPlayerBlock,

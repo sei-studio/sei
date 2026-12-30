@@ -71,11 +71,12 @@ export function canRecover(err) {
  * @param {(err: any) => number} o.rateLimitWaitMs  the server's wait on a 429
  * @param {() => string} [o.llmKind]
  * @param {(what: {failed?: true, end?: string, older?: boolean}) => void} [o.note]  telemetry
- * @param {(lines: string[]) => void} [o.withhold]  the provider refuses these lines: leave them out from now on
+ * @param {(lines: string[], gaveUp: boolean) => void} [o.withhold]  the provider refuses these lines: leave them out from now on. gaveUp: the retry was refused too
+ * @param {(text: string) => string[]} [o.linesOf]  the lines a turn text is made of
  * @param {{info?: Function}} [o.logger]
  * @param {() => number} [o.random]
  */
-export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () => 'anthropic', note = () => {}, withhold = () => {}, logger = {}, random = Math.random }) {
+export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () => 'anthropic', note = () => {}, withhold = () => {}, linesOf = (t) => [t], logger = {}, random = Math.random }) {
   // retries: extra tries used. failures: calls that failed. acted: a turn on
   // the line started a game action (or stopped one) without a word.
   // limited: the last call for it was refused with a 429.
@@ -93,9 +94,10 @@ export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () =>
   function giveUp(end, { older = false } = {}) {
     if (!open) return
     logger.info?.(`[sei/orch] player line given up: ${end} (extra tries: ${open.retries})`)
-    const lines = open.lines.map((l) => l.text)
+    // Refused once and then lost another way: nothing says it is fine to read.
+    const lines = open.refusals ? open.lines.map((l) => l.text) : null
     drop()
-    if (end === 'refused') { try { withhold(lines) } catch {} }
+    if (lines) { try { withhold(lines, end === 'refused') } catch {} }
     try { note({ end, older }) } catch {}
   }
 
@@ -136,7 +138,7 @@ export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () =>
       // Not one that was just refused: it would take the new line down with it.
       const before = open && !open.acted && !open.refusals ? open.lines.filter((l) => !has.includes(l.text) && now - l.at < OWED_MAX_AGE_MS) : []
       if (open) { try { note({ end: 'replaced', older: true }) } catch {} }
-      if (open?.refusals) { try { withhold(open.lines.map((l) => l.text)) } catch {} }
+      if (open?.refusals) { try { withhold(open.lines.map((l) => l.text), false) } catch {} }
       drop()
       const at = carry?.at ?? now
       open = {
@@ -176,7 +178,18 @@ export function createOwedLine({ send, canCall, rateLimitWaitMs, llmKind = () =>
       const softQuota = !!err && err.isTimeout !== true && byokQuotaVerdict(err, llmKind()) === 'soft'
       if (softQuota && rec.retries > 0) return giveUp('terminal')
       if (rec.acted) return giveUp('acted')
-      if (err?.refused === true && (rec.refusals += 1) > OWED_REFUSED_TRIES) return giveUp('refused')
+      if (err?.refused === true) {
+        rec.refusals += 1
+        if (rec.refusals > OWED_REFUSED_TRIES) return giveUp('refused')
+        // Of several lines the newest is asked again, without the ones before
+        // it: any of them may be the reason.
+        const all = rec.lines.flatMap((l) => linesOf(l.text))
+        const newest = all.pop()
+        if (all.length) {
+          rec.lines = [{ text: newest, at: rec.lines[rec.lines.length - 1].at }]
+          try { withhold(all, false) } catch {}
+        }
+      }
       if (rec.retries >= OWED_WAITS_MS.length || (!rec.limited && rec.failures > OWED_FAILED_WAITS_MS.length)) return giveUp('attempts')
       let ms = err ? spreadWait(OWED_FAILED_WAITS_MS[Math.min(rec.retries, OWED_FAILED_WAITS_MS.length - 1)], random) : OWED_WAITS_MS[rec.retries]
       // The server's own wait is a floor, so it is only spread upwards.

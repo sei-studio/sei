@@ -1520,9 +1520,11 @@ export const NUDGES = {
     `Your last line to the player, ${sec}s ago, was "${line}". They already heard it. Whatever you say now should tell them something that line did not, like what they should do or how the fight is going; do not say again what it already told them.`,
 
   // 261230 (T857): the second and last try at a line whose answer the provider
-  // refused. Most refusals are a mistake and go through this time; where one
-  // is not, she can still turn it down herself instead of saying nothing.
-  refusedLine: 'Keep it to one short line. If it is something you do not want to do or talk about, say so in your own words.',
+  // refused. Where it was no mistake she can turn it down herself instead of
+  // saying nothing, and a no counts as much as an answer. `leftOut`: this call
+  // goes without the older talk.
+  refusedLine: ({ agoSec, said = [], leftOut = false }) =>
+    `They said this about ${agoSec} seconds ago and have no reply to it yet.${said.length ? ` Since then you have said: ${said.slice(-3).map((t) => `"${clipNote(t, 120).replaceAll('"', "'")}"`).join(' and ')}.` : ''} Reply with one short line in your own words. Saying no is as good a reply as any other. If it is something you do not want to do or talk about, tell them that.${leftOut ? ' Part of what was said before is not shown to you here, so do not guess at it.' : ''}`,
 
   capClose:
     'You hit the iteration cap and have to stop. Wrap up gracefully in your own voice by calling say once — under 12 words. Call only say, nothing else.',

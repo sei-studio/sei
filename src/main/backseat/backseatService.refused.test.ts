@@ -10,6 +10,7 @@ import type { BackseatTick, BackseatTickOutcome } from '../../shared/backseatIpc
 import type { ChatMessage } from '../../shared/ipc';
 
 const h = vi.hoisted(() => ({
+  word: '',
   answers: [] as Array<{ text: string; refused?: boolean; tool?: { name: string; input: unknown } }>,
   sent: [] as unknown[],
   spoken: [] as string[],
@@ -40,7 +41,8 @@ vi.mock('../llm', () => ({
     streaming: true,
     call: async (p: { messages: unknown[]; onTextDelta?: (d: string) => void }) => {
       h.sent.push(JSON.parse(JSON.stringify(p.messages)));
-      const a = h.answers.shift() ?? { text: '<seen>x</seen> Okay then.' };
+      const bad = h.word !== '' && JSON.stringify(p.messages).includes(h.word);
+      const a: (typeof h.answers)[number] = bad ? { text: '', refused: true } : h.answers.shift() ?? { text: '<seen>x</seen> Okay then.' };
       if (p.onTextDelta) {
         for (let i = 0; i < a.text.length; i += 4) {
           p.onTextDelta(a.text.slice(i, i + 4));
@@ -88,7 +90,7 @@ vi.mock('./backseatLog', () => ({
 }));
 
 import { _setUserDataOverride } from '../paths';
-import { readAll } from '../chat/chatStore';
+import { appendMessage, readAll } from '../chat/chatStore';
 import { endBackseat, handleTick, initBackseatService, startBackseat } from './backseatService';
 
 const CH = '66666666-6666-4666-8666-666666666688';
@@ -126,6 +128,7 @@ beforeEach(async () => {
   h.events = [];
   h.remembered = [];
   h.answers = [];
+  h.word = '';
 });
 afterEach(async () => {
   await endBackseat(CH);
@@ -173,6 +176,31 @@ describe('a refused answer on Backseat (261230)', () => {
     await flushNow();
     expect(read(-1)).not.toContain('long story');
     expect(read(-1)).not.toContain('tell me the thing');
+  });
+
+  it('a player who was stuck before the update gets an answer, and stays unstuck', async () => {
+    await appendMessage(CH, { id: 'o1', role: 'companion', text: 'hey', ts: now } as ChatMessage);
+    for (const [i, text] of ['about BADLINE', 'hello?', 'you there'].entries()) await appendMessage(CH, { id: `s${i}`, role: 'user', text, ts: now } as ChatMessage);
+    h.word = 'BADLINE';
+    expect(await says('left or right')).toBe('spoke');
+    await flushNow();
+    expect(h.sent).toHaveLength(2);
+    expect(await says('and now')).toBe('spoke');
+    await flushNow();
+    expect(h.sent).toHaveLength(3);
+    expect(read(-1)).toContain('left or right');
+    expect(read(-1)).not.toContain('BADLINE');
+  });
+
+  it('two refused lines in a row do not cost her what she was told before', async () => {
+    await says('my dog is called Miso');
+    h.word = 'BADLINE';
+    await says('about BADLINE');
+    await says('come on, BADLINE');
+    expect(await says('whats my dog called')).toBe('spoke');
+    await flushNow();
+    expect(read(-1)).toContain('Miso');
+    expect(read(-1)).not.toContain('BADLINE');
   });
 
   it('a look nobody asked for is let go after one call', async () => {

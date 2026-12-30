@@ -8,6 +8,7 @@ import type { ChatMessage } from '../../shared/ipc';
 import { formatChatTimestamp } from './foldPrompt';
 import { playStoryText } from './playSummary';
 import { attachmentNote } from '../../shared/chatAttachments';
+import { withheldText } from '../../bot/brain/llm/refusedAnswer.js';
 
 /**
  * Voice-call transcript window (261024). A call sends only the recent rows
@@ -102,23 +103,27 @@ export function lookupMarker(lookup: ChatMessage['lookup']): string | null {
     : `[${queries.length ? `results of ${parts.join(' and ')}` : parts[0]} came back here]`;
 }
 
-/** What a player line the provider refused reads as from then on. */
-export const REFUSED_LINE = '(something you were not able to answer)';
-
 /**
- * 261230 (T857): the rows as the model may read them. Of a refused turn her
- * side goes and the player's stays as a note that they said something; with
- * the words themselves the turns after it would be refused too. Talk that was
- * itself the cause ('before') goes on both sides. Everything
- * that puts chat rows into a prompt reads them through this.
+ * 261230 (T857): the rows as the model may read them. Of a refused turn
+ * ('line') her side goes and the player's stays as a note that they said
+ * something; with the words themselves the turns after it would be refused
+ * too. A later line that quotes such a row loses the quote. Everything that
+ * puts chat rows into a prompt reads them through this, so a row's id is the
+ * one place that decides whether its words are read.
  */
 export function modelRows(rows: readonly ChatMessage[]): ChatMessage[] {
-  if (!rows.some((m) => m.refused)) return [...rows];
+  // A quote carries no id, only who said it and the words.
+  const gone = new Set(rows.filter((m) => m.refused === 'line').map((m) => `${m.role}:${m.text}`));
+  if (!gone.size) return [...rows];
   return rows.flatMap((m) => {
-    if (!m.refused) return [m];
-    if (m.role !== 'user' || m.refused === 'before') return [];
-    const { replyTo: _r, attachments: _a, ...rest } = m;
-    return [{ ...rest, text: REFUSED_LINE }];
+    if (m.refused === 'line') {
+      if (m.role !== 'user') return [];
+      const { replyTo: _r, attachments: _a, ...rest } = m;
+      return [{ ...rest, text: withheldText(m.text) }];
+    }
+    if (!m.replyTo || !gone.has(`${m.replyTo.role}:${m.replyTo.text}`)) return [m];
+    const { replyTo: _q, ...rest } = m;
+    return [rest];
   });
 }
 

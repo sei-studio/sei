@@ -30,7 +30,7 @@ import type { ChatMessage } from '../../shared/ipc';
 import { buildFoldSystem, buildFoldUserText, extractRememberTag, extractSummaryTag, type FoldMsg } from './foldPrompt';
 import { playStoryText } from './playSummary';
 import { modelRows } from './transcript';
-import { isRefusedStop } from '../../bot/brain/llm/refusedAnswer.js';
+import { isRefusedStop, WITHHELD_LINE } from '../../bot/brain/llm/refusedAnswer.js';
 import { attachmentNote } from '../../shared/chatAttachments';
 
 /** Verbatim tail preserved after a fold. */
@@ -194,7 +194,8 @@ export function launchContinuityFrom(raw: readonly ChatMessage[], stored: Bridge
  *   - on the play trigger, every open play row but the newest MAX_SESSION_ROWS.
  * When the cap leaves a play row inside the range, the range ends before it,
  * so no play row is passed by the watermark unfolded. `playFoldedTs` is the
- * newest taken play row's ts, for the bridge.
+ * newest taken play row's ts, for the bridge. `msgs` can be empty: the batch
+ * is passed without a summary call.
  */
 export function selectFold(
   raw: readonly ChatMessage[],
@@ -231,7 +232,10 @@ export function selectFold(
       msgs.push({ role: 'session', text: sessionText(m), ts: m.ts });
     }
   }
-  if (!msgs.length) return null;
+  // 261230 (T857): nothing of the batch may be read (its turns were refused).
+  // Handed on empty, so the watermark passes it; null would hold every later
+  // fold here.
+  if (msgs.every((m) => m.text === WITHHELD_LINE)) msgs.length = 0;
   const playTs = taken.reduce((t, o) => (typeof o.m.ts === 'number' && o.m.ts > t ? o.m.ts : t), -Infinity);
   return {
     bridge,

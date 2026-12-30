@@ -781,8 +781,9 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   Refused answers (261230, T857). In game: error class `refusal` and
   `refusal_category` (the last one) on `mc_session_actions`. Chat, calls and
   Backseat: `surface_error` `model_refusal` with `refusal_category` and
-  `refusal_retry` (`answered` / `refused` / `none`: not asked again, because
-  part of it was already spoken or nobody was waiting), once per refused turn.
+  `refusal_retry`, once per refused turn: `answered`, `refused`, `aborted` (the
+  player went on or the turn was stopped), `failed` (an error), `none` (not
+  asked again: part was already spoken, or nobody was waiting).
   The category is the provider's own name (`none` when it gives none), never
   its explanation, which can quote the talk. Success signal: the share of
   `answered`, and no run of `model_refusal` for one character.

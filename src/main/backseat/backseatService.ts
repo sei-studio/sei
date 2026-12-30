@@ -1616,12 +1616,14 @@ async function runTurn(
   // also the tail of `history`; drop that copy — the canonical one goes inline
   // below with the grid attached, and the model must not read it twice.
   let recent = history.slice(s.historyAnchor);
-  /** When this turn's own rows begin (the player's line, or anything said on a look). */
-  let turnAt = Date.now();
+  /** The player's row this turn answers. */
+  let theirRow: ChatMessage | undefined;
+  /** Rows of hers this turn added (their ids). */
+  const saidRows: string[] = [];
   if (tick.kind === 'user' && tick.text) {
     const last = recent[recent.length - 1];
     if (last && last.role === 'user' && last.text === tick.text) {
-      turnAt = last.ts;
+      theirRow = last;
       recent = recent.slice(0, -1);
     }
   }
@@ -1647,6 +1649,17 @@ async function runTurn(
   // the history instead makes system + transcript a cache READ per tick and
   // leaves the image as plain input, written nowhere.
   markMessageCached(messages, messages.length - 1);
+  const turnFrom = messages.length;
+  /** The same, from fewer rows: a refused turn is put together again (llm/refusedTurn.ts). */
+  const transcriptOf = (rows: ChatMessage[]): typeof messages => {
+    const msgs = toMessages(rows, { appendOnly: true });
+    if (notesInHistory) {
+      if (msgs.length) prependSessionNotes(msgs, notesBlock);
+      else msgs.push({ role: 'user', content: notesBlock });
+    }
+    markMessageCached(msgs, msgs.length - 1);
+    return msgs;
+  };
 
   // The player's own line is a real user message; a gate/jolt tick is not, so
   // it is framed as a system note. Either way the grid is attached to the same
@@ -1738,7 +1751,7 @@ async function runTurn(
     s.lastLineKind = spokenLineKind(tick);
     if (tick.kind !== 'user') noteUnansweredLine(s, parts);
     slog(s, `turn ${tick.kind}: said ${parts.length} line(s) before the lookup`);
-    leadEmit = emitCompanionLines(s, parts, voiceCall, null, undefined, { turnTag, ambientCapturedAt, kind: spokenLineKind(tick), cutIn: cutsIn(tick) });
+    leadEmit = emitCompanionLines(s, parts, voiceCall, null, undefined, { turnTag, ambientCapturedAt, kind: spokenLineKind(tick), cutIn: cutsIn(tick), rowIds: saidRows });
   };
   const streamed: Anthropic.Messages.ContentBlock[] = [];
   const webSearchOffered = tools.some((t) => t.name === 'web_search');
@@ -1789,6 +1802,7 @@ async function runTurn(
         // A streamed sentence always has more of the reply after it: the
         // last sentence is never streamed (sentenceStream.ts).
         moreAfter: true,
+        rowIds: saidRows,
       }),
     );
   };
@@ -1892,7 +1906,12 @@ async function runTurn(
       retry: tick.kind === 'user' || tick.kind === 'start',
       shown: () => streamedParts.length > 0 || leadSpoken,
       onRetry: forgetStream,
-      line: { sentAt: turnAt, history, from: messages.length - 1 },
+      rows: {
+        history: recent,
+        line: theirRow,
+        said: () => saidRows,
+        rebuild: (rows) => [...transcriptOf(rows), ...messages.slice(turnFrom)] as typeof messages,
+      },
       settled: () => Promise.all([streamEmit, leadEmit]),
     }),
   );
@@ -2246,6 +2265,8 @@ function emitCompanionLines(
     prevPart?: string;
     /** 261220: more of this turn is already in hand after the last part. */
     moreAfter?: boolean;
+    /** 261230 (T857): collects the ids of the rows written. */
+    rowIds?: string[];
   } = {},
 ): Promise<void> {
   // 261220: the first part of each turn, for the opener note (openerLines).
@@ -2283,6 +2304,7 @@ function emitCompanionLines(
         ...(opts.lookup && i === 0 ? { lookup: opts.lookup } : {}),
       };
       await chatStore.appendMessage(s.characterId, msg);
+      opts.rowIds?.push(msg.id);
       // The offer line goes out now: from here it can block a repeat and be
       // armed by the renderer's report (never before, see ControlGate).
       if (confirm && confirm.index === i) s.control.spoken(confirm.id);

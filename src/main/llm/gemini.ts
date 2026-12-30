@@ -8,6 +8,7 @@
 import type { ProviderKind } from '../../shared/llmCatalog';
 import { modelVision } from '../../shared/llmCatalog';
 import type { LlmCallParams, LlmProvider, LlmResult } from './types';
+import { isRefusedStop } from '../../bot/brain/llm/refusedAnswer.js';
 import { requestDeadline, timeoutOr } from './timeout';
 import {
   anthropicToGeminiContents,
@@ -94,6 +95,7 @@ export function createGeminiProvider(opts: {
         text = '';
       }
     }
+    const stop = data?.candidates?.[0]?.finishReason ?? data?.promptFeedback?.blockReason;
     const trimmed = text.trim();
     if (p.onTextDelta && trimmed) await p.onTextDelta(trimmed);
     return {
@@ -101,10 +103,8 @@ export function createGeminiProvider(opts: {
       toolUses,
       text: trimmed,
       usage: normalizeGeminiUsage(data?.usageMetadata),
-      stopReason:
-        toolUses.length > 0
-          ? 'tool_use'
-          : normalizeGeminiStopReason(data?.candidates?.[0]?.finishReason ?? data?.promptFeedback?.blockReason),
+      // Its tool calls must not hide that the answer was refused (261230, T857).
+      stopReason: toolUses.length > 0 && !isRefusedStop(stop) ? 'tool_use' : normalizeGeminiStopReason(stop),
     };
   }
 
