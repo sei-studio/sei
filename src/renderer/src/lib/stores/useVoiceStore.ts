@@ -665,7 +665,11 @@ let deviceVoiceWaitCancel: (() => void) | null = null;
 /** No free on-device voice speaks the call's language (only en and zh):
  * a not-configured line says so instead of staying quiet. */
 let deviceVoiceUnsupportedCall = false;
+/** What the download last said ('' = nothing to say). It waits under a failure
+ * line (T864: the greeting failed too) and shows once that one goes. */
+let deviceVoiceNoticeText = '';
 function stopDeviceVoiceWait(): void {
+  deviceVoiceNoticeText = '';
   deviceVoiceWaitCancel?.();
   deviceVoiceWaitCancel = null;
   deviceVoicePendingCall = false;
@@ -1597,9 +1601,12 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       .finally(settleTts);
   }
 
+  const untilSpokenShows = (): boolean =>
+    callNoticeUntilSpoken !== null && get().callNotice === callNoticeUntilSpoken;
+
   /** She has a line again, so a notice that was there until then goes. */
   function clearSpokenNotice(): void {
-    if (callNoticeUntilSpoken !== null && get().callNotice === callNoticeUntilSpoken) set({ callNotice: '' });
+    if (untilSpokenShows()) set({ callNotice: deviceVoiceNoticeText });
     callNoticeUntilSpoken = null;
   }
 
@@ -1846,7 +1853,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             try {
               await useChatStore
                 .getState()
-                .send(speakerId, incoming.text, undefined, peers, incoming.interrupted ? { interrupted: incoming.interrupted } : undefined);
+                .send(speakerId, incoming.text, undefined, peers, { spoken: true, ...(incoming.interrupted ? { interrupted: incoming.interrupted } : {}) });
             } finally {
               directorSendSeq.delete(speakerId);
             }
@@ -2724,6 +2731,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             deviceVoicePendingCall = false;
             deviceVoiceWaitCancel = null;
             const text = deviceVoiceOutcomeNotice(outcome);
+            deviceVoiceNoticeText = outcome.kind === 'ready' ? '' : text;
+            if (untilSpokenShows()) return;
             // 'ready' goes away once she talks again (T730 mechanism).
             callNoticeUntilSpoken = outcome.kind === 'ready' ? text : null;
             set({ callNotice: text });
@@ -2747,7 +2756,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           // cannot be voiced (surfaceTtsError).
           deviceVoiceUnsupportedCall = deviceVoiceUnsupported(req.status);
           if (deviceVoiceUnsupportedCall && !get().callNotice) set({ callNotice: deviceVoiceUnsupportedNotice() });
-          if (notice) set({ callNotice: notice });
+          if (notice) {
+            deviceVoiceNoticeText = notice;
+            if (!untilSpokenShows()) set({ callNotice: notice });
+          }
         });
       }
       // 260725: kind from the fresh config read (main truth), not the display

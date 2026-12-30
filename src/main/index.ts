@@ -2064,6 +2064,10 @@ async function bootstrap(): Promise<void> {
           );
         } catch (err) {
           console.warn(`[sei] voice greeting turn failed: ${(err as Error).message}`);
+          // T864: the call says why she is quiet.
+          const { greetingNotice } = await import('./chat/greetingFailure');
+          const notice = greetingNotice(err);
+          if (notice) pushChatMessage(id, notice);
         }
       })();
     },

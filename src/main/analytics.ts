@@ -806,12 +806,15 @@ export function captureSurfaceError(
   surface: ErrorSurface,
   errorClass: string,
   characterId?: string,
+  /** T862: `turn: 'greeting'` = her first greeting failed, not an answer to the player. */
+  extra?: { turn: 'greeting' },
 ): void {
   const cls = ERROR_CLASS_RE.test(errorClass) ? errorClass : 'invalid_class';
   capture('surface_error', {
     surface,
     error_class: cls,
     ...(characterId ? { character_id: characterId } : {}),
+    ...extra,
   });
 }
 

@@ -1,0 +1,31 @@
+/* T862: the app's line in an empty first chat. Lined up with message text
+ * (the 40px portrait gutter), without a portrait or a name. */
+.row {
+  margin-top: var(--space-sm);
+  padding: var(--space-xs) 0 var(--space-xs) calc(40px + var(--space-md));
+}
+
+.line {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.offer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-top: var(--space-sm);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
