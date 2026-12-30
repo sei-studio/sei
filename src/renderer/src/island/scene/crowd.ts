@@ -73,23 +73,27 @@ export class Crowd {
   /** The people who should be here now. `unseen`: nobody is looking, so whoever changes place is simply there. */
   set(people: Person[], unseen = false): void {
     const want = new Map(people.map((p) => [p.id, p]));
+    const late: Walker[] = [];
     for (const [id, w] of this.all) if (!want.has(id)) { this.finish(w, 'replaced'); this.all.delete(id); }
     for (const p of want.values()) {
       const w = this.all.get(p.id);
-      if (!w) this.appear(p);
+      if (!w) { this.appear(p); if (p.follows) late.push(this.all.get(p.id)!); }
       else {
         const was = w.person, before = w.goal.building;
         w.person = p;
         if (p.follows) { if (was.follows !== p.follows || unseen) this.after(w, unseen); continue; }
         w.wait = 0;
-        // Somebody who walked along may stand anywhere, whatever place they had before.
-        const moved = (p.at !== was.at || was.follows !== undefined) && p.at !== undefined && p.at !== before;
+        // Somebody who walked along may stand anywhere, whatever place they had before; at the right one they stay as they are.
+        const there = was.follows !== undefined && !w.going && !(p.at === 'campfire' && p.sit) && this.placeAt(w.goal) === p.at;
+        const moved = !there && (p.at !== was.at || was.follows !== undefined) && p.at !== undefined && p.at !== before;
         if (moved && p.at === null) this.halt(w);
         else if (moved && unseen) { this.finish(w, 'replaced'); this.all.delete(p.id); this.appear(p, w.n); }
         else if (moved) void this.walk(p.id, p.at!);
         else if (!w.going && p.sit !== was.sit && w.goal.seat < 0) this.settle(w);
       }
     }
+    // Everybody is here now, whoever they follow too.
+    for (const w of late) if (w) this.after(w);
   }
 
   /** Goes to the person they follow. `now`: is simply there. */
@@ -146,7 +150,6 @@ export class Crowd {
     this.all.set(person.id, w);
     if (goal.seat >= 0) this.sit(w);
     else this.settle(w);
-    if (person.follows && person.at === at) this.after(w);
   }
 
   /** Rests where they are: stands or sits, and looks the right way. */

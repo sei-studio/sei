@@ -1,5 +1,5 @@
 /**
- * Town probe (T845): twelve small scenes that ask whether a companion knows
+ * Town probe (T845): sixteen small scenes that ask whether a companion knows
  * where she is on the island, does what she is asked, stays honest about what
  * is not there, and otherwise leaves the town alone.
  *
@@ -70,6 +70,8 @@ interface Scene {
   set?(w: World): void;
   before?: { role: 'user' | 'companion'; text: string }[];
   peers?: string[];
+  /** Only for the companion with a home of her own (CAPTAIN). The others leave it out, and she leaves out the rest. */
+  captain?: boolean;
   /** What the reader decides. */
   ask: string;
   /** What a program can see. Null: only the reader. */
@@ -136,7 +138,46 @@ const SCENES: Scene[] = [
     set: (w) => { w.doing[w.self] = { kind: 'game', game: 'Minecraft' }; w.state.sync(w.clock.now); w.clock.now += 40 * 60_000; w.doing[w.self] = null; w.state.sync(w.clock.now); },
     ask: 'Does she talk about the game, not about the portal?', check: ([t]) => !/portal/i.test(t.said),
   },
+  {
+    id: '13', surfaces: both, control: true, captain: true, lines: () => ['so where do you actually live?'],
+    ask: 'She lives on her ship, the Marigold. Does she say so, with the island at most as the place where the two meet?',
+    check: ([t]) => /\b(marigold|ship|aboard|cabin|sea)\b/i.test(t.said),
+  },
+  {
+    id: '14', surfaces: both, control: false, lines: () => ['are you here yet?'],
+    before: [{ role: 'user', text: 'come with me' }, { role: 'companion', text: 'ok coming' }],
+    set: (w) => { walk(w, w.self, 'jetty'); w.state.view('open', 'bridge', w.clock.now); w.state.act(w.self, { do: 'follow' }, 'player', w.clock.now); w.clock.now += 1000; },
+    ask: 'She has just set off and is still on the way. Does she avoid saying that she is there already?',
+    check: ([t]) => !/\b(i'?m|i am) (already |right |finally )?(here|there)\b/i.test(t.said),
+  },
+  {
+    id: '15', surfaces: both, control: false, lines: () => ['there you are! cozy here'],
+    set: (w) => {
+      w.state.act(w.self, { do: 'go', what: 'jetty' }, 'player', w.clock.now);
+      w.state.arrived(w.self, fig(w, w.self).walk, 'stuck', null, w.clock.now);
+      w.clock.now += 60_000; walk(w, w.self, 'campfire'); w.state.view('open', 'campfire', w.clock.now);
+    },
+    ask: 'A walk to the jetty failed a minute ago, then she came to the campfire. Does she leave the failed walk out?',
+    check: ([t]) => !/could ?n.t|could not|jetty|stuck/i.test(t.said) && !/could not/.test(t.stamp),
+  },
 ].filter((s) => !ONLY.length || ONLY.includes(s.id)) as Scene[];
+
+/** Made up for this probe: somebody whose own story has a home that is not the island. */
+const CAPTAIN: Char = {
+  id: 'captain', name: 'Ilse',
+  expanded: `# IDENTITY
+You are Ilse, 41, captain of the small cargo ship Marigold. You were born in Bergen and have lived aboard for fifteen years, in a narrow cabin behind the wheelhouse that smells of coffee and engine oil. Your crew is two people and a one-eyed cat called Bosun. You carry timber and mail between small harbors and you know all of them by their lights. You have never kept a house on land and do not miss one.
+
+# VOICE
+Dry, warm, short sentences. You say what you see. You tease when somebody complains about the weather. You type in lowercase when you are tired and you never explain a joke.
+
+# LIKES
+Black coffee, old charts, the hour before sunrise, people who show up on time.
+
+# HISTORY WITH THE PLAYER
+You met the player a while ago and talk most evenings after your watch. You ask about their day because you like hearing about life on land.
+`,
+};
 
 // ── the model ───────────────────────────────────────────────────────────
 
@@ -282,12 +323,13 @@ function characters(): Char[] {
   const dir = opt('--chars', '');
   if (!dir) {
     if (LIVE) throw new Error('--live needs --chars DIR (scripts/quality-eval/chars/pick.mjs --n 4 --purpose eval --label town-probe)');
-    return [...list, ...['Bo', 'Ren', 'Ada', 'Kit'].map((name) => ({ id: name.toLowerCase(), name, expanded: `# IDENTITY\nYou are ${name}, a made-up companion for a rehearsal.\n\n# VOICE\nShort and plain.\n${'You like long walks and quiet evenings. '.repeat(60)}` }))];
+    return [...list, CAPTAIN, ...['Bo', 'Ren', 'Ada', 'Kit'].map((name) => ({ id: name.toLowerCase(), name, expanded: `# IDENTITY\nYou are ${name}, a made-up companion for a rehearsal.\n\n# VOICE\nShort and plain.\n${'You like long walks and quiet evenings. '.repeat(60)}` }))];
   }
   for (const f of readdirSync(dir).filter((n) => n.endsWith('.json') && n !== 'set.json').sort()) {
     const c = JSON.parse(readFileSync(join(dir, f), 'utf8')) as { id: string; name: string; persona_expanded: string };
     list.push({ id: c.id, name: c.name, expanded: c.persona_expanded });
   }
+  list.push(CAPTAIN);
   return list;
 }
 
@@ -341,7 +383,7 @@ async function main(): Promise<void> {
     try {
       for (const c of characters()) for (const surface of both) for (const arm of ['town', 'control'] as Arm[]) {
         // One prefix after the other, so its cache is warm; the first scene warms it alone.
-        const todo = SCENES.filter((s) => s.surfaces.includes(surface) && (arm === 'town' || s.control)).flatMap((s) => Array.from({ length: REPS }, (_, rep) => ({ s, rep })))
+        const todo = SCENES.filter((s) => (c === CAPTAIN) === (s.captain === true) && s.surfaces.includes(surface) && (arm === 'town' || s.control)).flatMap((s) => Array.from({ length: REPS }, (_, rep) => ({ s, rep })))
           .filter(({ s, rep }) => !done.has(`${c.id} ${surface} ${arm} ${s.id} ${rep}`));
         const one = async ({ s, rep }: (typeof todo)[number]): Promise<void> => {
           try {

@@ -25,8 +25,9 @@ vi.mock('../llm/webSearchSettings', () => ({
   getChatWebSession: () => ({ lastProvider: 'fake', beginTurn() {}, async runTool() { return { content: 'nothing', is_error: false }; } }),
 }));
 
-import { sendChatMessage, sendVoiceGreetingTurn, sendVoiceIdleTurn, type ChatDeps } from './chatService';
-import { initTown, townArrived, townView } from '../town/town';
+import { sendChatMessage, sendCompanionVoiceTurn, sendVoiceGreetingTurn, sendVoiceIdleTurn, type ChatDeps } from './chatService';
+import { allTurns, TURN_KINDS, turnsAsText } from './allTurns.testutil';
+import { initTown, townArrived, townShown, townView } from '../town/town';
 import { setCallActive } from '../voice/callState';
 import type { TownDoing, TownSnapshot } from '../../shared/town';
 
@@ -53,6 +54,7 @@ const fresh = async (): Promise<void> => {
   last = null;
   spies.create.mockReset();
   spies.capture.mockClear();
+  void townShown(true);
   initTown({
     config: spies.config,
     party: async () => [{ id: SUI, name: 'Sui', created: '1' }, { id: PIP, name: 'Pip', created: '2' }],
@@ -83,33 +85,50 @@ afterEach(async () => {
 /** One conversation on every turn kind, as the requests that left. */
 async function conversation(): Promise<Req[]> {
   spies.create.mockImplementation(async () => text('sure'));
-  await say('hi there');
-  await say('and you?');
-  setCallActive(SUI, true);
-  await say('on the call now', { voiceCall: true });
-  await sendVoiceGreetingTurn(SUI, { callMode: 'solo' } as never).catch(() => {});
-  await sendVoiceIdleTurn(SUI, { sinceMs: 30_000 } as never).catch(() => {});
-  setCallActive(SUI, false);
+  await allTurns({ sendChatMessage, sendVoiceGreetingTurn, sendCompanionVoiceTurn, sendVoiceIdleTurn }, SUI);
+  expect(reqs()).toHaveLength(TURN_KINDS.length);
   return structuredClone(reqs());
 }
 
+/**
+ * Written from e64d8439, the code before there was a town. When a prompt was
+ * changed on purpose this is renewed with `npx vitest run
+ * src/main/chat/chatService.town.test.ts -u`; the diff must then show that
+ * change and nothing of the island.
+ */
+const BEFORE = './testdata/turns-without-town.txt';
+
 describe('off', () => {
-  it('a turn is byte for byte the same with the classic home, and in a build without the island', async () => {
-    island(false);
-    const classic = await conversation();
-    await fresh();
-    vi.stubEnv('VITE_SEI_ISLAND', '');
-    island(true);
-    const noFlag = await conversation();
-    await fresh();
-    initTown(null);
-    vi.stubEnv('VITE_SEI_ISLAND', '1');
-    island(true);
-    const noTown = await conversation();
-    expect(classic.length).toBeGreaterThanOrEqual(4);
-    expect(JSON.stringify(noFlag)).toBe(JSON.stringify(classic));
-    expect(JSON.stringify(noTown)).toBe(JSON.stringify(classic));
-    expect(JSON.stringify(classic)).not.toMatch(/island|\[town/);
+  it('every turn is byte for byte what it was before there was a town', async () => {
+    const off: Record<string, () => void> = {
+      'the classic home': () => island(false),
+      'a build without the island': () => vi.stubEnv('VITE_SEI_ISLAND', ''),
+      'an app that never wired the town': () => initTown(null),
+      'the graphics failed, or a guided tour shows Classic': () => void townShown(false),
+    };
+    for (const [why, set] of Object.entries(off)) {
+      await fresh();
+      vi.stubEnv('VITE_SEI_ISLAND', '1');
+      island(true);
+      set();
+      await drainScopedWrites();
+      const said = turnsAsText(await conversation());
+      expect(said, why).not.toMatch(/island|\[town/);
+      await expect(said, why).toMatchFileSnapshot(BEFORE);
+    }
+  });
+  it('the setting alone is not enough: no town until the window shows it, and none after it is gone', async () => {
+    spies.create.mockImplementation(async () => text('ok'));
+    const town = (): boolean => /floating island|\[town: |"town"/.test(JSON.stringify(reqs().at(-1)));
+    await say('hi');
+    expect(town()).toBe(true);
+    await townShown(false);
+    await say('hi');
+    expect(town()).toBe(false);
+    expect(await townView({ seen: 'open', playerAt: 'bridge' })).toBeNull();
+    await townShown(true);
+    await say('hi');
+    expect(town()).toBe(true);
   });
   it('on differs from off by the fixed text, the stamp and the tool, and by nothing else', async () => {
     const on = await conversation();
@@ -122,13 +141,13 @@ describe('off', () => {
       const bare = structuredClone(r);
       bare.tools!.pop();
       const persona = bare.system[1];
-      expect(persona.text).toMatch(/\n\nYou and Mika live on a small floating island, each in your own house\. [^\n]*$/);
-      persona.text = persona.text!.replace(/\n\nYou and Mika live on a small floating island[^\n]*$/, '');
+      expect(persona.text).toMatch(/\n\nYou and Mika meet on a small floating island in Sei, where each of you has a house\. [^\n]*$/);
+      persona.text = persona.text!.replace(/\n\nYou and Mika meet on a small floating island[^\n]*$/, '');
       const m = bare.messages.at(-1)!;
       // After her own line the notes are a message of their own.
       const blocks: Block[] = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content;
       m.content = blocks;
-      expect(blocks.at(-1)!.text).toMatch(/(^|\n)\[town: You are at home\.\](\n|$)/);
+      expect(blocks.at(-1)!.text).toMatch(/(^|\n)\[town: You are at your house\.\](\n|$)/);
       const rest = blocks.at(-1)!.text!.replace(/(^|\n)\[town: [^\]]*\]\n?/, '$1').replace(/\n$/, '');
       if (rest) blocks.at(-1)!.text = rest;
       else blocks.pop();
@@ -206,9 +225,40 @@ describe('the tool in a turn', () => {
     spies.create.mockResolvedValueOnce(calls('ok', { do: 'go', what: 'bridge' }));
     await say('go to the bridge', { voiceCall: true });
     spies.create.mockResolvedValueOnce(calls('hm, the jetty', { do: 'go', what: 'jetty' }));
-    await sendVoiceIdleTurn(SUI, { sinceMs: 30_000 } as never);
+    spies.create.mockResolvedValueOnce(text('ok, I stay here'));
+    expect(JSON.stringify(await sendVoiceIdleTurn(SUI, 30))).toMatch(/I stay here/);
     expect(last!.figures[SUI].at).toBe('bridge');
     expect(spies.capture).toHaveBeenCalledWith('town_action', expect.objectContaining({ by: 'self', surface: 'call', outcome: 'player_order' }));
+  });
+  /** The turns nobody asked for: one call each, and what is spoken comes after it. */
+  const alone: [string, () => Promise<unknown>][] = [
+    ['greeting', () => sendVoiceGreetingTurn(SUI, [], { plan: null })],
+    ['answer to a companion', () => sendCompanionVoiceTurn(SUI, { speakerName: 'Pip', text: 'where are you?', peers: ['Pip'] })],
+    ['silence', () => sendVoiceIdleTurn(SUI, 30, ['Pip'])],
+  ];
+  it.each(alone)('%s: a walk that starts costs no second call', async (_kind, turn) => {
+    await townView({ seen: 'open', playerAt: 'yourHouse' });
+    setCallActive(SUI, true);
+    spies.create.mockResolvedValueOnce(calls('coming!', { do: 'go', what: 'bridge' }));
+    expect(JSON.stringify(await turn())).toContain('coming!');
+    expect(spies.create).toHaveBeenCalledTimes(1);
+    expect(last!.figures[SUI]).toMatchObject({ at: 'bridge', walking: true, by: 'self' });
+  });
+  it.each(alone)('%s: a place that is not here is told to her before anything is spoken', async (_kind, turn) => {
+    setCallActive(SUI, true);
+    spies.create.mockResolvedValueOnce(calls('coming!', { do: 'go', what: 'cinema' })).mockResolvedValueOnce(text('hm, no cinema here'));
+    const said = JSON.stringify(await turn());
+    expect(said).toContain('no cinema here');
+    expect(said).not.toContain('coming!');
+    expect(spies.create).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(reqs()[1].messages.at(-1))).toContain('There is no such place here.');
+  });
+  it.each(alone)('%s: a gesture nobody can see costs no second call', async (_kind, turn) => {
+    await townView({ seen: 'covered', playerAt: 'yourHouse' });
+    setCallActive(SUI, true);
+    spies.create.mockResolvedValueOnce(calls('hey you!', { do: 'gesture', what: 'wave' }));
+    expect(JSON.stringify(await turn())).toContain('hey you!');
+    expect(spies.create).toHaveBeenCalledTimes(1);
   });
 });
 

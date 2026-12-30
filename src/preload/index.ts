@@ -184,6 +184,7 @@ const api: RendererApi = {
     return () => ipcRenderer.off(IpcChannel.home.nextStepChanged, handler);
   },
   town: {
+    shown: (on) => ipcRenderer.send(IpcChannel.town.shown, on),
     view: (v) => ipcRenderer.invoke(IpcChannel.town.view, v),
     order: (o) => ipcRenderer.invoke(IpcChannel.town.order, o),
     arrived: (a) => ipcRenderer.send(IpcChannel.town.arrived, a),

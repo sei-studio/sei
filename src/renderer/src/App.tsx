@@ -27,7 +27,7 @@ import { effectiveAvatarMode } from '@shared/characterSchema';
 import { applyTheme, clampThemeMode, rememberBootTheme, subscribeSystemTheme } from './lib/theme';
 import { useLangStore, useT } from './lib/i18n';
 import { useUiStore } from './lib/stores/useUiStore';
-import { useIslandOn, useIslandStore } from './lib/stores/useIslandStore';
+import { useIslandOn, useTellIslandShown, useIslandStore } from './lib/stores/useIslandStore';
 import { movedInId, useSeilinkStore } from './lib/stores/useSeilinkStore';
 import { SeilinkFlowHost } from './components/seilink/SeilinkFlowHost';
 import { introSeen } from './lib/seilink/introPref';
@@ -247,6 +247,7 @@ export function App(): React.ReactElement {
   const gameFullscreen = useUiStore((s) => s.gameFullscreen);
   // T845: the island home. False in every normal build (lib/homeView.ts).
   const islandOn = useIslandOn();
+  useTellIslandShown(islandOn);
   const islandRail = useIslandStore((s) => s.showRail);
   const bareTown = useUiStore((s) => islandOn && s.view.kind === 'home' && s.homeTab === 'home');
   useEffect(() => {

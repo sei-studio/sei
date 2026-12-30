@@ -42,6 +42,8 @@ export const WALK_LIMIT_MS = 2 * 60_000;
 /** How long she stands at the portal after a game. */
 const BACK_HOLD_MS = 60_000;
 const BACK_NEWS_MS = 10 * 60_000;
+/** A walk that led nowhere is worth a word only right after it. */
+export const NO_WAY_NEWS_MS = 5 * 60_000;
 const NEWS_MS = 24 * 60 * 60_000;
 /** What they did together is no news while they are still talking. */
 const TOGETHER_GAP_MS = 10 * 60_000;
@@ -79,6 +81,8 @@ interface Being {
   wasIn: string | null;
   hold: number;
   lastTalk: number;
+  /** Since when she has had her own day again. null: a game, an order or a call goes on. */
+  free: number | null;
   news: TownNews[];
 }
 
@@ -88,6 +92,8 @@ export interface SavedBeing {
   sit: boolean;
   order: Order | null;
   lastTalk: number;
+  /** null: she was busy when this was written, nobody knows until when. */
+  free: number | null;
   news: TownNews[];
 }
 
@@ -122,6 +128,7 @@ export class TownState {
         wasIn: null,
         hold: 0,
         lastTalk: s.lastTalk,
+        free: s.free,
         news: s.news,
       });
     }
@@ -154,7 +161,7 @@ export class TownState {
 
   saved(): Record<string, SavedBeing> {
     return Object.fromEntries(
-      [...this.beings].map(([id, b]) => [id, { at: b.stand.at, sit: b.stand.sit, order: b.order?.do === 'follow' ? null : b.order, lastTalk: b.lastTalk, news: b.news }]),
+      [...this.beings].map(([id, b]) => [id, { at: b.stand.at, sit: b.stand.sit, order: b.order?.do === 'follow' ? null : b.order, lastTalk: b.lastTalk, free: b.free, news: b.news }]),
     );
   }
 
@@ -162,7 +169,7 @@ export class TownState {
   newsFor(id: string, now: number): TownNews | null {
     const b = this.beings.get(id);
     if (!b) return null;
-    const fresh = b.news.filter((n) => now - n.at < (n.kind === 'back' ? BACK_NEWS_MS : NEWS_MS));
+    const fresh = b.news.filter((n) => now - n.at < (n.kind === 'back' ? BACK_NEWS_MS : n.kind === 'no_way' ? NO_WAY_NEWS_MS : NEWS_MS));
     const of = (kind: TownNews['kind']): TownNews | undefined => fresh.filter((n) => n.kind === kind).at(-1);
     const together = of('together');
     // Not while they are still there.
@@ -170,8 +177,21 @@ export class TownState {
     const first = of('no_way') ?? of('back') ?? over;
     if (first) return first;
     if (!b.lastTalk || now - b.lastTalk < VISIT_GAP_MS) return null;
-    const visit = lastVisit(id, Math.max(b.lastTalk, now - NEWS_MS / 2), now, this.roster);
+    const visit = lastVisit(id, (who) => Math.max(this.ownDaySince(who), now - NEWS_MS / 2), now, this.roster);
     return visit && { kind: 'visit', who: visit.who, at: visit.at };
+  }
+
+  /** From when on her own day (idlePlan) is really what she did. */
+  private ownDaySince(id: string): number {
+    const b = this.beings.get(id);
+    if (!b || b.free === null) return Infinity;
+    return Math.max(b.free, b.hold, b.lastTalk && b.lastTalk + HOLD_MS);
+  }
+
+  /** The town was not shown for a while: what everybody did in that time is not known. */
+  lost(): void {
+    for (const b of this.beings.values()) b.free = null;
+    this.dirty = true;
   }
 
   /** When the next companion moves on by herself, for the one timer of the open view. */
@@ -204,13 +224,19 @@ export class TownState {
       let b = this.beings.get(m.id);
       if (!b) {
         const plan = idlePlan(m.id, now, this.roster);
-        b = { stand: { at: plan.at, walking: false, sit: plan.sit, follow: false, doing: null }, walk: null, order: null, wasIn: null, hold: 0, lastTalk: 0, news: [] };
+        b = { stand: { at: plan.at, walking: false, sit: plan.sit, follow: false, doing: null }, walk: null, order: null, wasIn: null, hold: 0, lastTalk: 0, free: now, news: [] };
         this.beings.set(m.id, b);
         changed = true;
       }
       changed = this.world(b, this.doingOf(m.id), now) || changed;
       if (b.walk && now - b.walk.since > WALK_LIMIT_MS) {
         this.end(b, 'timeout', now);
+        b.stand.walking = false;
+        changed = true;
+      }
+      if (b.stand.to !== undefined && !this.beings.has(b.stand.to)) {
+        // The one she was walking to is gone.
+        this.end(b, 'left', now);
         b.stand.walking = false;
         changed = true;
       }
@@ -228,6 +254,11 @@ export class TownState {
           changed = true;
         }
       }
+      const busy = b.stand.doing !== null || b.order !== null;
+      if (busy !== (b.free === null)) {
+        b.free = busy ? null : now;
+        this.dirty = true;
+      }
     }
     if (changed) this.events.changed();
   }
@@ -242,6 +273,7 @@ export class TownState {
     if (away) {
       this.leave(b, now);
       this.end(b, 'game_started', now);
+      this.dropNoWay(b);
       b.order = null;
       Object.assign(b.stand, { at: next.kind === 'share' ? 'tower' : 'portal', walking: false, sit: false, follow: false });
     } else if (next?.kind === 'call') {
@@ -270,25 +302,28 @@ export class TownState {
     const was = this.seen;
     this.seen = seen;
     let changed = false;
-    if (playerAt !== this.playerAt) {
+    // An island that closes has nothing to say about the player.
+    if (seen !== 'closed' && playerAt !== this.playerAt) {
       this.playerAt = playerAt;
       for (const b of this.beings.values()) {
-        if (b.stand.follow && playerAt === null) b.stand.at = null;
+        // Her place is known again when her figure is there.
+        if (b.stand.follow && b.stand.at !== playerAt) Object.assign(b.stand, { at: null, sit: false });
       }
     }
-    if (seen !== 'open' && was === 'open') {
+    if (seen !== 'open') {
       // Nobody watches the last steps: whoever was on the way is there.
-      for (const b of this.beings.values()) {
-        if (!b.walk) continue;
+      const onTheWay = [...this.beings.values()].filter((b) => b.stand.walking);
+      const ends = onTheWay.map((b) => ({ b, at: this.goalOf(b), beside: this.besideOf(b) }));
+      for (const { b, at, beside } of ends) {
         this.end(b, 'view_closed', now);
-        b.stand.walking = false;
+        this.rest(b, at, beside);
         changed = true;
       }
+      for (const b of this.beings.values()) if (b.stand.follow) this.rest(b, this.playerAt);
     }
     if (seen === 'closed') {
       this.playerAt = 'yourHouse';
       for (const b of this.beings.values()) {
-        this.leave(b, now);
         if (!b.stand.follow) continue;
         b.stand.follow = false;
         b.order = null;
@@ -299,30 +334,47 @@ export class TownState {
     if (changed) this.events.changed();
   }
 
+  /** Where a walk ends when nobody watches it. Two can be on the way to a third. */
+  private goalOf(b: Being, deep = 0): TownPlace | null {
+    if (b.stand.follow) return this.playerAt;
+    const other = this.besideOf(b);
+    return other && deep < this.beings.size ? this.goalOf(other, deep + 1) : b.stand.at;
+  }
+
+  /** She stands there now, next to the player or to `beside`, and sits down when they do. */
+  private rest(b: Being, at: TownPlace | null, beside?: Being): void {
+    if (b.stand.follow) b.stand.sit = at === 'campfire';
+    else if (beside) b.stand.sit = b.order?.do === 'sit' || (beside.stand.sit && at !== null && beside.stand.at === at);
+    b.stand.at = at;
+    b.stand.walking = false;
+  }
+  private besideOf(b: Being): Being | undefined {
+    return b.stand.to === undefined ? undefined : this.beings.get(b.stand.to);
+  }
+
   /** A figure came to the end of a walk, or found no way. */
   arrived(id: string, walk: number, outcome: 'arrived' | 'stuck', at: TownPlace | null, now: number): void {
     const b = this.beings.get(id);
-    if (!b) return;
-    if (b.stand.follow) {
-      b.stand.at = at;
-      b.stand.sit = at === 'campfire';
-      this.noteTogether(now);
-      return;
-    }
-    if (!b.walk || b.walk.n !== walk) return;
+    // Whoever walks along rests again and again after the first time, without a walk of their own.
+    if (!b || (b.walk ? b.walk.n !== walk : !b.stand.follow)) return;
     const target = b.stand.at;
+    const beside = this.besideOf(b);
+    const personal = b.stand.follow || beside !== undefined;
+    const first = b.walk !== null;
     this.end(b, outcome === 'stuck' ? 'no_way' : 'arrived', now);
-    b.stand.walking = false;
-    if (outcome === 'stuck') {
-      b.stand.at = at;
-      b.stand.sit = false;
+    if (outcome === 'arrived') {
+      if (personal) this.rest(b, at, beside);
+      else b.stand.walking = false;
+      this.dirty = true;
+    } else if (first) {
+      Object.assign(b.stand, { at, walking: false, sit: false, follow: false });
       if (b.order && target !== null) this.addNews(b, { kind: 'no_way', place: target, at: now });
       // She stays where she got to; a new try comes with the next order or her own day.
       b.order = null;
       b.hold = now + HOLD_MS;
     }
     this.noteTogether(now);
-    this.events.changed();
+    if (first) this.events.changed();
   }
 
   /** The player opened her box: she waits where she is. */
@@ -370,6 +422,11 @@ export class TownState {
       const g = what.toLowerCase() as TownGesture;
       if (!(TOWN_GESTURES as readonly string[]).includes(g)) return say(false, 'bad_input', `For a gesture, what is one of ${TOWN_GESTURES.join(', ')}.`);
       if (this.seen !== 'open') return say(false, 'not_seen', `${p === 'the player' ? 'The player' : p} is not looking at the island right now, so nobody saw it.`);
+      if (g === 'hug' && b.stand.follow && b.stand.walking) {
+        this.events.gesture(id, g);
+        this.touch(b, now);
+        return say(true, 'gesture', `You are going over to ${p} for a hug.`);
+      }
       // For a hug she goes over to the player, unless that would undo what the player asked for.
       if (g === 'hug' && !b.stand.follow && b.stand.at !== this.playerAt) {
         if (this.playerAt === null || (by === 'self' && b.order?.by === 'player')) return say(false, 'too_far', `${p === 'the player' ? 'The player' : p} is too far away for a hug right now.`);
@@ -382,7 +439,11 @@ export class TownState {
       return say(true, 'gesture', { wave: 'You are waving.', dance: 'You are dancing.', laugh: 'You are laughing.', hug: `You are giving ${p} a hug.` }[g]);
     }
     if (by === 'self' && b.order?.by === 'player') {
-      return say(false, 'player_order', b.stand.follow ? `You are walking around with ${p} right now, because ${p} asked you to.` : `You are ${atPlace(b.stand.at, r, id)} because ${p} asked you to.`);
+      // Wanting what is so already undoes nothing.
+      const goal = action === 'go' || action === 'sit' ? resolveTown(what, r, id) : null;
+      const so = action === 'follow' ? b.stand.follow : action === 'stay' ? !b.stand.follow && !b.stand.walking : goal !== null && 'place' in goal && goal.place === b.stand.at && !b.stand.follow;
+      if (so) return say(true, 'already', `You are ${this.doingNow(b, id)}.`);
+      return say(false, 'player_order', `You are ${this.doingNow(b, id)} because ${p} asked you to.`);
     }
     if (action === 'stay') return this.stay(b, id, by, now, say);
     if (action === 'follow') return this.follow(b, by, p, now, say);
@@ -406,6 +467,7 @@ export class TownState {
     } else {
       const other = this.beings.get(target.person);
       if (other?.stand.doing && other.stand.doing.kind !== 'call') return say(false, 'not_here', `${r.members.find((m) => m.id === target.person)?.name ?? 'That companion'} is busy with ${p} right now.`);
+      if (other && (other.stand.at === null || other.stand.walking)) return this.goTo(b, id, target.person, action, by, now, say);
       place = other?.stand.at ?? homeOf(r, target.person);
     }
     return this.go(b, id, place, action === 'sit' || place === 'campfire', action, by, now, say);
@@ -432,17 +494,47 @@ export class TownState {
       : say(true, 'there', `You are ${sit ? 'sitting ' : ''}${atPlace(place, r, id)} now.`, place);
   }
 
+  /** To somebody who is on the way or on open ground: the figure walks up to them, wherever they are by then. */
+  private goTo(b: Being, id: string, person: string, action: TownDo, by: By, now: number, say: (ok: boolean, code: ActResult['code'], text: string, place?: TownPlace | null) => ActResult): ActResult {
+    const name = this.roster.members.find((m) => m.id === person)?.name ?? 'That companion';
+    if (b.stand.to === person) {
+      b.order = { do: action, by, touched: now };
+      this.touch(b, now);
+      return say(true, 'walking', `You are walking to ${name}.`, null);
+    }
+    // Two who walk to each other would never meet.
+    for (let o = this.beings.get(person), i = 0; o?.stand.to !== undefined && i < this.beings.size; o = this.beings.get(o.stand.to), i++) {
+      if (o.stand.to === id) return say(true, 'already', `${name} is already on the way to you.`);
+    }
+    this.leave(b, now);
+    this.begin(b, action, by, now);
+    const to = this.beings.get(person)!;
+    if (this.seen !== 'open') {
+      this.rest(b, this.goalOf(to), to);
+      this.events.changed();
+      return say(true, 'there', `You are with ${name} now.`);
+    }
+    Object.assign(b.stand, { at: null, sit: false, walking: true, to: person });
+    b.walk = { n: ++this.walks, since: now, order: { action, by } };
+    this.events.changed();
+    return say(true, 'walking', `You are walking to ${name}.`);
+  }
+
   private follow(b: Being, by: By, p: string, now: number, say: (ok: boolean, code: ActResult['code'], text: string, place?: TownPlace | null) => ActResult): ActResult {
     if (this.seen === 'closed') return say(false, 'not_seen', `${p === 'the player' ? 'The player' : p} is not on the island right now, so there is nobody to walk with.`);
-    const already = b.stand.follow;
-    if (!already) this.leave(b, now);
-    this.begin(b, 'follow', by, now);
-    b.stand.follow = true;
-    b.stand.walking = false;
-    b.stand.sit = false;
-    b.stand.at = this.playerAt;
-    if (!already) this.events.changed();
-    return say(true, 'following', `You are walking along with ${p}.`);
+    if (b.stand.follow) {
+      b.order = { do: 'follow', by, touched: now };
+      this.touch(b, now);
+    } else {
+      const there = this.seen !== 'open' || (!b.stand.walking && b.stand.at !== null && b.stand.at === this.playerAt);
+      this.leave(b, now);
+      this.begin(b, 'follow', by, now);
+      Object.assign(b.stand, { follow: true, walking: !there, sit: false, at: there ? this.playerAt : null });
+      // Where she is stays open until her figure has reached the player.
+      if (!there) b.walk = { n: ++this.walks, since: now, order: { action: 'follow', by } };
+      this.events.changed();
+    }
+    return say(true, 'following', b.stand.walking ? `You are on the way to ${p}, and then you walk along.` : `You are walking along with ${p}.`);
   }
 
   private stay(b: Being, id: string, by: By, now: number, say: (ok: boolean, code: ActResult['code'], text: string, place?: TownPlace | null) => ActResult): ActResult {
@@ -466,9 +558,22 @@ export class TownState {
     if (b.order) b.order.touched = now;
   }
 
+  /** "walking to the bridge", "on the jetty": for a sentence with her in it. */
+  private doingNow(b: Being, id: string): string {
+    const p = this.roster.player ?? 'the player';
+    if (b.stand.follow) return b.stand.walking ? `on the way to ${p}` : `walking around with ${p}`;
+    if (b.stand.to !== undefined) return `walking to ${this.roster.members.find((m) => m.id === b.stand.to)?.name ?? 'somebody'}`;
+    return b.stand.walking && b.stand.at !== null ? `walking ${toPlace(b.stand.at, this.roster, id)}` : atPlace(b.stand.at, this.roster, id);
+  }
+
+  private dropNoWay(b: Being): void {
+    b.news = b.news.filter((n) => n.kind !== 'no_way');
+  }
+
   /** A new order takes the place of the old one. */
   private begin(b: Being, action: TownDo, by: By, now: number, sameWalk = false): void {
     if (!sameWalk) this.end(b, 'replaced', now);
+    this.dropNoWay(b);
     b.order = { do: action, by, touched: now };
     b.hold = Math.max(b.hold, now + HOLD_MS);
     b.stand.follow = false;
@@ -488,6 +593,8 @@ export class TownState {
   private end(b: Being, outcome: EndReason, now: number): void {
     const w = b.walk;
     b.walk = null;
+    delete b.stand.to;
+    if (outcome === 'arrived') this.dropNoWay(b);
     if (w?.order) this.events.ended({ ...w.order, outcome, seconds: Math.max(0, Math.round((now - w.since) / 1000)) });
   }
 

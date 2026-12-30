@@ -58,7 +58,7 @@ import { SHOWN_PROVIDERS, GRANDFATHERED_PROVIDERS, type ProviderKind } from '../
 import { loadConfig } from './configStore';
 import { DEFAULT_CHARACTER_UUIDS } from './defaultCharacters';
 import { TOWN_PLACES, type TownPlace } from '../shared/town';
-import { townArrived, townAttend, townForget, townOrder, townView } from './town/town';
+import { townArrived, townAttend, townForget, townOrder, townShown, townView } from './town/town';
 import { listCharacters, getCharacter, expandAndSaveCharacter, saveCharacter, deleteCharacter, resetMemoryForCharacter, checkCreateQuota, recordCreation } from './characterStore';
 import {
   addKnowledgeEntry,
@@ -3365,6 +3365,9 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   // T845: the town of the island home. Every call is a no-op while it is off.
   {
     const placeOrNull = z.enum(TOWN_PLACES as [TownPlace, ...TownPlace[]]).nullable();
+    ipcMain.on(IpcChannel.town.shown, (_event, arg: unknown) => {
+      if (typeof arg === 'boolean') void townShown(arg).catch(() => {});
+    });
     ipcMain.handle(IpcChannel.town.view, (_event, arg: unknown) =>
       townView(z.object({ seen: z.enum(['open', 'covered', 'closed']), playerAt: placeOrNull }).parse(arg)),
     );

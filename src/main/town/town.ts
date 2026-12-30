@@ -4,9 +4,11 @@
  * doing; ipc.ts passes the drawn island through; chatService.ts asks for the
  * words of one turn (townForTurn).
  *
- * Everything here is off unless this build has the island (VITE_SEI_ISLAND=1)
- * and the player chose it as their home view: then townForTurn is null and a
- * chat turn is the same, byte for byte, as without this file.
+ * Everything here is off unless this build has the island (VITE_SEI_ISLAND=1),
+ * the player chose it as their home view, and the window really shows it
+ * (townShown: not after the graphics failed, not in a guided tour). When off,
+ * townForTurn is null and a chat turn is the same, byte for byte, as without
+ * this file.
  */
 import {
   rosterOf,
@@ -45,6 +47,10 @@ export function townOn(cfg: Partial<Pick<UserConfig, 'home_view'>> | null | unde
 }
 
 let world: TownWorld | null = null;
+/** The window has the island as its home right now. The setting alone does not say that. */
+let shown = false;
+/** Counts what the island reported, so an older report that waited for the disk never comes last. */
+let reports = 0;
 let town: { state: TownState; file: string } | null = null;
 let opening: { file: string; p: Promise<TownState> } | null = null;
 let timer: NodeJS.Timeout | null = null;
@@ -60,6 +66,7 @@ function report(event: string, props: Record<string, unknown>): void {
 
 export function initTown(w: TownWorld | null): void {
   world = w;
+  if (!w) shown = false;
   drop();
 }
 
@@ -123,7 +130,7 @@ async function open(w: TownWorld): Promise<TownState> {
 
 /** The town as it is now, or null when it is off. */
 async function current(cfgIn?: TownConfig): Promise<TownState | null> {
-  if (!world || import.meta.env.VITE_SEI_ISLAND !== '1') return null;
+  if (!world || !shown || import.meta.env.VITE_SEI_ISLAND !== '1') return null;
   const w = world;
   const cfg = cfgIn ?? (await w.config());
   if (!townOn(cfg)) return null;
@@ -152,8 +159,23 @@ function tick(state: TownState): void {
 
 // ── the drawn island ────────────────────────────────────────────────────
 
+/**
+ * The window says whether the island is its home now. It is not when the
+ * graphics failed or a guided tour shows Classic, whatever the setting says.
+ */
+export async function townShown(on: boolean): Promise<void> {
+  if (on === shown || import.meta.env.VITE_SEI_ISLAND !== '1') return;
+  shown = on;
+  if (on || !world) return;
+  await townView({ seen: 'closed', playerAt: null });
+  // What they do from now on is not followed here.
+  (await open(world)).lost();
+  await save();
+}
+
 /** The island says what the player sees of it. Also asked again when an activity changed. */
 export async function townView(v: TownViewReport): Promise<TownSnapshot | null> {
+  const n = ++reports;
   // Closing must reach a town that was just switched off.
   if (v.seen === 'closed') {
     town?.state.view('closed', null, Date.now());
@@ -164,7 +186,7 @@ export async function townView(v: TownViewReport): Promise<TownSnapshot | null> 
   }
   const state = await current();
   if (!state) return null;
-  state.view(v.seen, v.playerAt, Date.now());
+  if (n === reports) state.view(v.seen, v.playerAt, Date.now());
   tick(state);
   saveSoon();
   return state.snapshot(Date.now());
@@ -227,7 +249,7 @@ export interface TownTurn {
  * shared screen with the player.
  */
 export async function townForTurn(characterId: string, cfg: TownConfig, o: { inGame: boolean }): Promise<TownTurn | null> {
-  if (!townOn(cfg) || o.inGame) return null;
+  if (!townOn(cfg) || !shown || o.inGame) return null;
   try {
     const state = await current(cfg);
     const stand = state?.stands().get(characterId);

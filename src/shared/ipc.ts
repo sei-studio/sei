@@ -2880,6 +2880,7 @@ export interface RendererApi {
   onHomeNextStepChanged(cb: (push: { characterId: string }) => void): Unsubscribe;
   /** T845: the town of the island home. See IpcChannel.town. */
   town: {
+    shown(on: boolean): void;
     view(v: TownViewReport): Promise<TownSnapshot | null>;
     order(o: TownOrder): Promise<boolean>;
     arrived(a: TownArrival): void;
@@ -4517,6 +4518,8 @@ export const IpcChannel = {
   // T845: the town of the island home (src/shared/town.ts, src/main/town/).
   // The main process knows where everybody is; the drawn island shows it.
   town: {
+    /** Send: boolean, the island is really the home now. Only in a build that has it. */
+    shown: 'town:shown',
     /** Invoke: TownViewReport -> TownSnapshot, or null while the town is off. */
     view: 'town:view',
     /** Invoke: TownOrder -> whether she does it. */

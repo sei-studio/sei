@@ -126,7 +126,9 @@ export function useTown(scene: IslandScene | null, seen: Exclude<TownSeen, 'clos
       scene.setPeople(people);
       // Who was there already has no walk that could end.
       for (const [id, f] of Object.entries(given.current?.figures ?? {})) {
-        if (f.walking && !f.follow && scene.where(id)?.moving === false) arrived(id, 'arrived');
+        // Whoever they walk to may not be in the town yet; then they are not there.
+        const to = f.follow ? PLAYER_ID : f.to;
+        if (f.walking && (to === undefined || scene.where(to)) && scene.where(id)?.moving === false) arrived(id, 'arrived');
       }
     },
     [scene, arrived],

@@ -1,7 +1,7 @@
 /** Who is where, who may send whom, and what a walk comes to (T845). */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { rosterOf, idlePlan, townStamp, type TownDoing, type TownFigure, type TownGesture } from '../../shared/town';
-import { HOLD_MS, ORDER_MS, TownState, WALK_LIMIT_MS, type EndReason } from './townState';
+import { HOLD_MS, NO_WAY_NEWS_MS, ORDER_MS, TownState, WALK_LIMIT_MS, type EndReason } from './townState';
 
 const T0 = new Date(2026, 5, 10, 12, 0).getTime();
 const MIN = 60_000;
@@ -58,6 +58,28 @@ describe('orders', () => {
     expect(fig('sui')).toMatchObject({ at: null, walking: false });
     expect(stamp('sui')).toMatch(/^\[town: You are out on the island\. .* You could not get to the bridge\.\]$/);
     expect(ended.at(-1)?.outcome).toBe('no_way');
+  });
+  it('a walk that led nowhere is old news after a new order, at the next arrival and after a few minutes', () => {
+    const stuck = (): void => { act('sui', 'go', 'bridge'); s.arrived('sui', fig('sui').walk, 'stuck', null, now); expect(s.newsFor('sui', now)?.kind).toBe('no_way'); };
+    stuck();
+    act('sui', 'go', 'jetty');
+    expect(stamp('sui')).not.toContain('could not');
+    arrive('sui');
+    now += 60 * MIN; s.sync(now);
+    expect(stamp('sui')).not.toContain('could not');
+    stuck();
+    act('sui', 'follow'); act('sui', 'stay');
+    expect(stamp('sui')).not.toContain('could not');
+    stuck();
+    s.sync((now += HOLD_MS + 20 * MIN)); arrive('sui');
+    expect(s.newsFor('sui', now)?.kind).not.toBe('no_way');
+    stuck();
+    now += NO_WAY_NEWS_MS + 1;
+    expect(stamp('sui')).not.toContain('could not');
+    // And not from a file either.
+    stuck();
+    act('sui', 'go', 'bridge'); arrive('sui');
+    expect(JSON.stringify(s.saved())).not.toContain('no_way');
   });
   it('unknown places are refused with the list, and she does not move', () => {
     const before = fig('sui');
@@ -116,8 +138,11 @@ describe('orders', () => {
 
 describe('following', () => {
   it('goes where the player goes until she is told to stay', () => {
+    act('sui', 'go', 'jetty'); arrive('sui');
     expect(act('sui', 'follow')).toMatchObject({ ok: true, code: 'following' });
-    expect(fig('sui')).toMatchObject({ follow: true, walking: false });
+    expect(fig('sui')).toMatchObject({ follow: true, walking: true, at: null });
+    s.arrived('sui', fig('sui').walk, 'arrived', 'yourHouse', now);
+    expect(fig('sui')).toMatchObject({ follow: true, walking: false, at: 'yourHouse' });
     s.view('open', null, now);
     expect(stamp('sui')).toContain('You are walking around with Mika.');
     s.view('open', 'jetty', now);
@@ -128,9 +153,12 @@ describe('following', () => {
     expect(fig('sui')).toMatchObject({ follow: false, at: 'jetty' });
   });
   it('goes on under a covering screen and ends when the island closes', () => {
+    act('sui', 'go', 'jetty'); arrive('sui');
     act('sui', 'follow');
     s.view('covered', 'bridge', now);
-    expect(fig('sui').follow).toBe(true);
+    expect(fig('sui')).toMatchObject({ follow: true, walking: false, at: 'bridge' });
+    s.view('covered', 'tower', now);
+    expect(fig('sui')).toMatchObject({ follow: true, at: 'tower' });
     s.view('closed', null, now);
     expect(fig('sui').follow).toBe(false);
     expect(act('sui', 'follow')).toMatchObject({ ok: false, code: 'not_seen' });
@@ -163,6 +191,10 @@ describe('who wins', () => {
     act('sui', 'go', 'bridge'); arrive('sui');
     const r = act('sui', 'go', 'jetty', 'self');
     expect(r).toMatchObject({ ok: false, code: 'player_order', text: 'You are on the bridge because Mika asked you to.' });
+    expect(act('sui', 'go', 'the bridge', 'self')).toMatchObject({ ok: true, code: 'already', text: 'You are on the bridge.' });
+    expect(act('sui', 'stay', undefined, 'self').ok).toBe(true);
+    expect(act('sui', 'follow', undefined, 'self').code).toBe('player_order');
+    expect(fig('sui').by).toBe('player');
     expect(act('sui', 'gesture', 'laugh', 'self').ok).toBe(true);
     expect(act('pip', 'go', 'jetty', 'self').ok).toBe(true);
     arrive('pip');
@@ -233,6 +265,47 @@ describe('what is worth telling', () => {
     now += 60 * MIN;
     expect(s.newsFor('sui', now)?.kind).not.toBe('together');
     expect(s.newsFor('pip', now)?.kind).not.toBe('together');
+  });
+  it('a visit is told only from the time that was really her own', () => {
+    // Every day of two months: a long talk-free day, with a game in the middle of it for her or for Pip.
+    let told = 0;
+    for (const player of ['sui', 'pip', null]) for (let d = 0; d < 60; d++) {
+      now = new Date(2026, 5, 1 + d, 9, 0).getTime();
+      doing = {};
+      s = make();
+      for (const id of ['sui', 'pip', 'lyra']) s.talked(id, null, now);
+      const from = now + 60 * MIN, to = from + 5 * 60 * MIN;
+      if (player) doing[player] = { kind: 'game', game: 'Minecraft' };
+      now = from; s.sync(now);
+      doing = {};
+      now = to; s.sync(now);
+      now = to + 60 * MIN; s.sync(now);
+      s.talked('sui', s.newsFor('sui', now)?.kind === 'back' ? s.newsFor('sui', now) : null, player === 'sui' ? now - 4 * 60 * MIN : s.saved().sui.lastTalk);
+      const n = s.newsFor('sui', now);
+      if (n?.kind !== 'visit') continue;
+      told++;
+      const b = idlePlan('sui', n.at - 1, s.people);
+      const busy = (id: string): boolean => player === id && b.from < to && b.until > from;
+      expect(busy('sui') || busy(n.who), `day ${d}, ${player} in a game`).toBe(false);
+    }
+    expect(told).toBeGreaterThan(20);
+  });
+  it('nor from a time in which the town was not shown, or from before it was started again in a game', () => {
+    const visits = (): boolean => s.newsFor('sui', now)?.kind === 'visit';
+    const day = (): void => { now = T0; s = make(); s.talked('sui', null, now); };
+    let seen = 0;
+    for (let d = 0; d < 20; d++) {
+      day(); now += d * 24 * 60 * MIN; s.talked('sui', null, now);
+      const start = now;
+      now += 8 * 60 * MIN; s.sync(now); seen += Number(visits());
+      s.lost(); s.sync(now);
+      expect(visits()).toBe(false);
+      now = start; doing.sui = { kind: 'game', game: 'Minecraft' }; s.sync(now);
+      const saved = JSON.parse(JSON.stringify(s.saved()));
+      doing = {}; now += 8 * 60 * MIN; s = make(saved);
+      expect(visits()).toBe(false);
+    }
+    expect(seen).toBeGreaterThan(3);
   });
   it('is forgotten with her memory', () => {
     s.view('open', 'campfire', now); act('sui', 'go', 'campfire'); arrive('sui');

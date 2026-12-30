@@ -267,10 +267,15 @@ function chatTools(
  * T845: the town() calls of a turn nobody asked for (greeting, reaction to
  * another companion, idle nudge). Her own idea, so it never undoes what the
  * player asked for. The results by call id, for a follow-up that needs them.
+ * `stuck`: she said she would go and does not. A gesture nobody can see is
+ * not that: on a call a screen is over the town most of the time.
  */
-function honorTownCalls(content: LlmResult['content'], town: TownTurn | null, notes = new Map<string, string>()): Map<string, string> {
+type TownNotes = Map<string, { text: string; stuck: boolean }>;
+function honorTownCalls(content: LlmResult['content'], town: TownTurn | null, notes: TownNotes = new Map()): TownNotes {
   for (const b of content) {
-    if (b.type === 'tool_use' && b.name === TOWN_TOOL_NAME && !notes.has(b.id)) notes.set(b.id, town ? town.run(b.input, { asked: false, surface: 'call' }).text : 'You are not on the island right now.');
+    if (b.type !== 'tool_use' || b.name !== TOWN_TOOL_NAME || notes.has(b.id)) continue;
+    const r = town?.run(b.input, { asked: false, surface: 'call' });
+    notes.set(b.id, { text: r?.text ?? 'You are not on the island right now.', stuck: r?.ok === false && (b.input as { do?: unknown } | null)?.do !== 'gesture' });
   }
   return notes;
 }
@@ -341,15 +346,18 @@ async function followUpWebTools(p: {
   /** 261104 SeiLink: her room, so a look() on these turns is answered too. */
   room?: RoomContext | null;
   /** T845: what this response's town() calls came to, by call id. */
-  townNotes?: Map<string, string>;
+  townNotes?: TownNotes;
 }): Promise<LlmResult> {
   const { res } = p;
   const isFollowUpTool = (name: string): boolean => isWebTool(name) || name === LOOK_TOOL_NAME || name === DECORATE_TOOL_NAME;
   const hasWebUse = res.content.some((b) => b.type === 'tool_use' && isFollowUpTool(b.name));
   const paused = res.stopReason === 'pause_turn';
-  if (!hasWebUse && !paused) return res;
+  // T845: "coming!" and then she stands still. She hears why first, and only
+  // what she says then is spoken. A walk that started costs no second call.
+  const stuck = [...(p.townNotes?.values() ?? [])].some((n) => n.stuck);
+  if (!hasWebUse && !paused && !stuck) return res;
   const messages: LlmMessage[] = [...p.messages, { role: 'assistant', content: res.content }];
-  if (hasWebUse) {
+  if (hasWebUse || stuck) {
     let ws: ReturnType<typeof getChatWebSession> | null = null;
     const results: Anthropic.Messages.ToolResultBlockParam[] = [];
     const images: RoomImage[] = [];
@@ -383,7 +391,7 @@ async function followUpWebTools(p: {
       } else {
         // launch / remember / end_call / quit are honored by the caller off the
         // first response; every tool_use still needs a tool_result.
-        results.push({ type: 'tool_result', tool_use_id: b.id, content: p.townNotes?.get(b.id) ?? 'ok' });
+        results.push({ type: 'tool_result', tool_use_id: b.id, content: p.townNotes?.get(b.id)?.text ?? 'ok' });
       }
     }
     messages.push({ role: 'user', content: lookResultContent(results, images) });
@@ -397,7 +405,7 @@ async function followUpWebTools(p: {
     timeoutMs: CHAT_TIMEOUT_MS,
     signal: p.ctrl.signal,
   });
-  const lead = res.content.filter((b) => b.type === 'text' || (b.type === 'tool_use' && !isFollowUpTool(b.name)));
+  const lead = res.content.filter((b) => (b.type === 'text' && !stuck) || (b.type === 'tool_use' && !isFollowUpTool(b.name)));
   const content = mergeFollowUpContent(lead, next.content) as typeof next.content;
   return { ...next, content, text: textOf(content) };
 }

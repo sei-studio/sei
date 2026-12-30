@@ -5,6 +5,7 @@
  *
  * Imports only types from src/island, so classic never loads the island code.
  */
+import { useEffect } from 'react';
 import { create } from 'zustand';
 import type { UserConfig } from '@shared/characterSchema';
 import { homeViewOf, islandOffered, type HomeViewMode } from '../homeView';
@@ -142,4 +143,11 @@ export function useIslandOn(): boolean {
   const failed = useIslandStore((s) => s.failed);
   const tour = useTutorialStore((s) => s.active);
   return islandActive({ homeView, failed }, islandOffered(), tour);
+}
+
+/** Tells the main process: the companions know of the town only while it is really there. For App.tsx, once. */
+export function useTellIslandShown(on: boolean): void {
+  useEffect(() => {
+    if (islandOffered()) (sei.town as typeof sei.town | undefined)?.shown(on);
+  }, [on]);
 }

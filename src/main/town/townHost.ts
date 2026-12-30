@@ -10,11 +10,13 @@ import { gameDisplayName } from '../../shared/homeNextStep';
 import type { TownDoing } from '../../shared/town';
 import { getCurrentAuthState } from '../auth/authState';
 import { getBackseatState } from '../backseat/backseatService';
-import { listCharacters } from '../characterStore';
+import { getCharacter } from '../characterStore';
 import { isChessActive } from '../chess/chessService';
 import { loadConfig } from '../configStore';
 import { isDrawActive } from '../draw/drawService';
+import { paths } from '../paths';
 import { isCallActive } from '../voice/callState';
+import { partyCards } from './partyCards';
 import { initTown } from './town';
 
 export function doingFrom(o: { status: BotStatus | undefined; chess: boolean; draw: boolean; share: boolean; call: boolean }): TownDoing | null {
@@ -29,6 +31,7 @@ export function doingFrom(o: { status: BotStatus | undefined; chess: boolean; dr
 }
 
 export function wireTown(deps: { statusOf(characterId: string): BotStatus | undefined; send(channel: string, payload: unknown): void }): void {
+  const cards = partyCards({ dir: () => paths.charactersDir(), read: getCharacter });
   initTown({
     config: loadConfig,
     async party(cfg) {
@@ -38,7 +41,7 @@ export function wireTown(deps: { statusOf(characterId: string): BotStatus | unde
         addedDefaultIds: new Set(cfg.added_default_ids ?? []),
         addedWorldIds: new Set(cfg.added_world_ids ?? []),
       };
-      return (await listCharacters()).filter((c) => countsAsHomeSlot(c, opts)).map((c) => ({ id: c.id, name: c.name, created: c.created }));
+      return (await cards()).filter((c) => countsAsHomeSlot(c, opts)).map((c) => ({ id: c.id, name: c.name, created: c.created }));
     },
     doingOf: (id) =>
       doingFrom({ status: deps.statusOf(id), chess: isChessActive(id), draw: isDrawActive(id), share: getBackseatState(id) !== null, call: isCallActive(id) }),

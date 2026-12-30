@@ -86,15 +86,17 @@ async function open(screens: Partial<Record<string, React.ReactElement>> = {}, p
   };
   const { default: IslandRoot } = await import('./IslandRoot');
   const { MiniTile } = await import('../components/MiniTile');
+  const { useIslandOn, useTellIslandShown } = await import('../lib/stores/useIslandStore');
   s.auth.setState({ state: { kind: 'signed_in', user: { id: ME } } } as never);
   s.data.setState({ characters: party } as never);
   s.island.setState({ homeView: 'island' });
   s.ui.setState({ view: { kind: 'home' }, homeTab: 'home' });
   function App(): React.ReactElement {
     const kind = s.ui((x) => x.view.kind);
-    const failed = s.island((x) => x.failed);
+    const on = useIslandOn();
+    useTellIslandShown(on);
     const screen = screens[kind] ?? <p data-screen={kind}>{kind}</p>;
-    return failed ? <main data-classic="true">{screen}</main> : (
+    return !on ? <main data-classic="true">{screen}</main> : (
       <>
         <IslandRoot>{screen}</IslandRoot>
         <MiniTile />
@@ -250,11 +252,11 @@ describe('the return tile and the town', () => {
 describe('where the companions are', () => {
   const figure = (o: object): object => ({ at: 'house2', walking: false, sit: false, follow: false, doing: null, walk: 0, icon: null, by: null, ...o });
   /** The other side: answers a view report, takes orders, and can push. */
-  function town(first: unknown): { view: ReturnType<typeof vi.fn>; order: ReturnType<typeof vi.fn>; arrived: ReturnType<typeof vi.fn>; push(s: unknown): Promise<void>; gesture(id: string, g: string): Promise<void> } {
+  function town(first: unknown): { shown: ReturnType<typeof vi.fn>; view: ReturnType<typeof vi.fn>; order: ReturnType<typeof vi.fn>; arrived: ReturnType<typeof vi.fn>; push(s: unknown): Promise<void>; gesture(id: string, g: string): Promise<void> } {
     let changed: (s: unknown) => void = () => {};
     let moved: (g: unknown) => void = () => {};
     const api = {
-      view: vi.fn(async () => first), order: vi.fn(async () => true), arrived: vi.fn(), attend: vi.fn(),
+      shown: vi.fn(), view: vi.fn(async () => first), order: vi.fn(async () => true), arrived: vi.fn(), attend: vi.fn(),
       onChanged: (f: typeof changed) => ((changed = f), () => {}), onGesture: (f: typeof moved) => ((moved = f), () => {}),
     };
     Object.assign((globalThis as unknown as { window: { sei: object } }).window.sei, { town: api });
@@ -289,6 +291,18 @@ describe('where the companions are', () => {
     await loseGraphics();
     expect(t.view.mock.calls.at(-1)).toEqual([{ seen: 'closed', playerAt: null }]);
   });
+  it('says whether the island is really there: not in a guided tour, not after the graphics failed', async () => {
+    const t = town({ figures: {} });
+    await open({}, withSui);
+    const { useTutorialStore } = await import('../lib/stores/useTutorialStore');
+    expect(t.shown.mock.calls).toEqual([[true]]);
+    await page.act(() => useTutorialStore.setState({ active: true } as never));
+    expect(t.shown.mock.calls).toEqual([[true], [false]]);
+    await page.act(() => useTutorialStore.setState({ active: false } as never));
+    await loseGraphics();
+    await loseGraphics();
+    expect(t.shown.mock.calls).toEqual([[true], [false], [true], [false]]);
+  });
   it('a click on her offers three things to ask for, and asks without a word to the model', async () => {
     const t = town({ figures: { [sui]: figure({}) } });
     await open({}, withSui);
@@ -302,7 +316,7 @@ describe('where the companions are', () => {
     expect(page.find('[data-island-places]')).toBeNull();
     await page.click(orders()[2]);
     expect(t.order.mock.calls.map((c) => c[0])).toEqual([{ characterId: sui, do: 'follow' }, { characterId: sui, do: 'go', place: 'bridge' }, { characterId: sui, do: 'stay' }]);
-    await t.push({ figures: { [sui]: figure({ at: null, follow: true, walk: 2 }) } });
+    await t.push({ figures: { [sui]: figure({ at: null, follow: true, walking: true, walk: 2 }) } });
     expect(her()).toMatchObject({ follows: 'player' });
     expect(orders()[0].hasAttribute('disabled')).toBe(true);
   });

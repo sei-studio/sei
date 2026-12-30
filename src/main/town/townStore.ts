@@ -36,6 +36,7 @@ function beingOf(v: unknown): SavedBeing {
     sit: b.sit === true,
     order,
     lastTalk: time(b.lastTalk),
+    free: time(b.free) || null,
     news: Array.isArray(b.news) ? b.news.slice(-4).map(newsOf).filter((n): n is TownNews => n !== null) : [],
   };
 }

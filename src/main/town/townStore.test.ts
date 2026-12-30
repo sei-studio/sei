@@ -11,7 +11,7 @@ beforeEach(async () => { dir = await mkdtemp(path.join(tmpdir(), 'sei-town-')); 
 afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
 const being: SavedBeing = {
-  at: 'bridge', sit: true, order: { do: 'go', by: 'player', touched: 5 }, lastTalk: 7,
+  at: 'bridge', sit: true, order: { do: 'go', by: 'player', touched: 5 }, lastTalk: 7, free: 8,
   news: [{ kind: 'back', game: 'Minecraft', at: 3 }, { kind: 'together', place: 'campfire', sat: true, at: 4 }, { kind: 'no_way', place: 'jetty', at: 6 }],
 };
 
@@ -41,6 +41,6 @@ it('takes only what it knows', async () => {
   expect(beings.a).toMatchObject({ at: null, sit: false, order: null, lastTalk: 0 });
   expect(beings.a.news).toHaveLength(1);
   expect(JSON.stringify(beings.a.news)).not.toMatch(/[\]\n].*now: /);
-  expect(beings.b).toEqual({ at: null, sit: false, order: null, lastTalk: 0, news: [] });
+  expect(beings.b).toEqual({ at: null, sit: false, order: null, lastTalk: 0, free: null, news: [] });
   expect(await readFile(file, 'utf8')).toContain('moon');
 });

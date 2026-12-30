@@ -36,6 +36,7 @@ export function standFor(id: string, house: BuildingId, activity: Activity, town
   const f = town?.figures[id];
   if (!f || activity === 'share' || activity === 'game' || (activity === 'call' && f.doing?.kind !== 'call')) return { at: placeFor(house, activity) };
   if (f.follow) return { at: f.at, follows: PLAYER_ID };
+  if (f.to !== undefined) return { at: f.at, follows: f.to };
   return { at: f.at, ...(f.sit ? { sit: true } : {}) };
 }
 
