@@ -291,6 +291,23 @@ const oldNameOf = (p: string): string => path.join(path.dirname(p), OLD_PREFIX +
 const newNameOf = (p: string): string => path.join(path.dirname(p), NEW_PREFIX + path.basename(p));
 const originalOf = (old: string): string => path.join(path.dirname(old), path.basename(old).slice(OLD_PREFIX.length));
 
+/**
+ * The old copies have done their job. The launcher's goes first, and without
+ * that nothing: recoverSmapi puts old copies back only while the launcher's
+ * is among them, so half a clean-up can never pass for the player's SMAPI.
+ */
+async function dropOld(olds: readonly string[]): Promise<void> {
+  const isLauncher = (p: string): boolean => path.basename(p) === OLD_PREFIX + LAUNCHER;
+  for (const p of olds.filter(isLauncher)) {
+    try {
+      await remove(p);
+    } catch {
+      return;
+    }
+  }
+  for (const p of olds) if (!isLauncher(p)) await removeQuietly(p);
+}
+
 /** null = not there. A file that is there but cannot be read throws: it must not pass for "no settings". */
 async function readIfThere(p: string): Promise<Buffer | null> {
   try {
@@ -358,7 +375,9 @@ async function isWhole(gamePath: string, isComplete: () => Promise<boolean>): Pr
 /**
  * Tidy up after a setup that was cut off (power loss, Sei closed) or whose
  * undo could not finish. With a whole SMAPI in place the old copies go;
- * without one they are the player's SMAPI and go back. Run at the start of
+ * without one they are the player's SMAPI and go back. Old copies without a
+ * launcher among them are no SMAPI: what a clean-up left, or what the player
+ * had after losing the launcher. Only the settings in them count. Run at the start of
  * every setup. Returns whether there was anything. Throws SmapiPlaceError
  * when something would not go back; its old copy stays for the next try.
  */
@@ -377,9 +396,27 @@ export async function recoverSmapi(opts: RecoverSmapiOpts): Promise<boolean> {
       const internal = path.join(gamePath, INTERNAL);
       // Rubbish that will not go is only untidy, except the settings in it.
       const kept = await carrySettings(oldNameOf(internal), internal, true).then(() => true, () => false);
-      for (const p of old) if (kept || p !== oldNameOf(internal)) await removeQuietly(p);
+      await dropOld(old.filter((p) => kept || p !== oldNameOf(internal)));
     } else {
       try {
+        if (!(await lexists(oldNameOf(path.join(gamePath, LAUNCHER))))) {
+          const internal = path.join(gamePath, INTERNAL);
+          if (await held(() => readIfThere(path.join(oldNameOf(internal), USER_CONFIG_NAME)))) {
+            await held(() => fs.mkdir(internal, { recursive: true }));
+            await held(() => carrySettings(oldNameOf(internal), internal, true));
+          }
+          // SMAPI's own mods are updated where the player keeps them, so the setup has to find them there.
+          const isMod = (dir: string): Promise<boolean> =>
+            fs.readFile(path.join(dir, 'manifest.json'), 'utf8').then((t) => manifestUniqueId(t) !== null, () => false);
+          for (const p of old.filter((o) => path.dirname(o) !== gamePath)) {
+            if ((await isMod(originalOf(p))) || !(await isMod(p))) continue;
+            await held(() => remove(originalOf(p)));
+            await held(() => fs.rename(p, originalOf(p)));
+          }
+          await dropOld(old);
+          for (const p of unfinished) await removeQuietly(p);
+          return true;
+        }
         await restoreOld(gamePath, old.map(originalOf), held);
       } catch (err) {
         throw classify(err, 'clear');
@@ -520,10 +557,10 @@ export async function placeSmapi(files: readonly PackageFile[], opts: PlaceSmapi
   } catch (err) {
     if (moved.includes(launcher)) await undo();
     // No SMAPI to give back: only the leftovers of a broken one.
-    else for (const p of moved) await removeQuietly(oldNameOf(p));
+    else await dropOld(moved.map(oldNameOf));
     throw err;
   }
-  for (const p of moved) await removeQuietly(oldNameOf(p));
+  await dropOld(moved.map(oldNameOf));
 }
 
 /** SMAPI's own two mods, which its installer replaces wherever they are. */

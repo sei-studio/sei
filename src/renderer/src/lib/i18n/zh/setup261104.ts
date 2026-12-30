@@ -8,7 +8,7 @@ export const ZH_SETUP_261104: Record<string, string> = {
   "Couldn't download SMAPI, the mod loader Stardew Valley needs. Check your internet connection, then try the setup again.": "无法下载 SMAPI（星露谷物语需要的模组加载器）。请检查网络连接，然后重新运行设置。",
   "Sei isn't allowed to change the Stardew Valley folder. Close the game and Steam, then try the setup again. If it keeps failing, your computer is protecting that folder: move the game to another folder or drive, then check again.": "Sei 没有权限修改星露谷物语的文件夹。请关闭游戏和 Steam，然后重新运行设置。如果一直失败，说明电脑在保护这个文件夹：请把游戏移到别的文件夹或硬盘，再重新检查。",
   "The drive is full, so the Stardew Valley setup couldn't finish. Free up some space, then try the setup again.": "磁盘已满，星露谷物语的设置无法完成。请腾出一些空间，然后重新运行设置。",
-  "Sei can't replace some of SMAPI's files, so your SMAPI was left as it is. Install the newest SMAPI from smapi.io, then run the setup again.": "Sei 无法替换 SMAPI 的部分文件，所以你的 SMAPI 保持原样。请从 smapi.io 安装最新版 SMAPI，然后重新运行设置。",
+  "Sei can't replace some of SMAPI's files, so your SMAPI was left as it is. Allow changes to your Stardew Valley folder, then run the setup again.": "Sei 无法替换 SMAPI 的部分文件，所以你的 SMAPI 保持原样。请允许更改 Stardew Valley 文件夹，然后重新运行设置。",
   "The SMAPI in your game is version {version}, and Sei's helper needs {min} or newer. This updates SMAPI to {next} (about 42 MB, from its official release), keeps your mods, and adds Sei's helper. The game must be closed.": "你游戏里的 SMAPI 是 {version} 版，而 Sei 的辅助模组需要 {min} 或更新的版本。这会把 SMAPI 更新到 {next}（约 42 MB，来自官方发布），保留你的模组，并加入 Sei 的辅助模组。安装时请先关闭游戏。",
   "Update SMAPI + Sei's helper": "更新 SMAPI 和 Sei 的辅助模组",
   "SMAPI needs an update": "SMAPI 需要更新",

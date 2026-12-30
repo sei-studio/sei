@@ -6,7 +6,7 @@
  * with the real SMAPI and a really terminated process.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { existsSync, promises as fs, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, promises as fs, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import JSZip from 'jszip';
@@ -172,9 +172,10 @@ async function setup(rule: (op: string, rel: string) => Verdict = () => undefine
 const refused = (code = 'EPERM'): Error => Object.assign(new Error(`${code}: test`), { code });
 
 /** Stops (or refuses) every step after `trigger` in turn; each time one more setup must finish the job. */
-async function everyStep(old: boolean, verdict: Verdict, trigger?: (op: string, rel: string) => Verdict): Promise<number> {
+async function everyStep(old: boolean, verdict: Verdict, trigger?: (op: string, rel: string) => Verdict, before?: () => Promise<void>): Promise<number> {
   for (let step = 0; ; step++) {
     await reset(old);
+    await before?.();
     let armed = !trigger;
     let n = 0;
     let hit = '';
@@ -295,6 +296,35 @@ describe('a setup that stops half way (T873)', { timeout: 120_000 }, () => {
     expect((await detectStardew(env())).smapiRemoved).toBe(false);
     expect(await setup()).toEqual({ ready: true });
     expect(snapshot()).toEqual({ ...finished(true), 'smapi-internal/config.user.json': 'NEWER' });
+  });
+
+  it('what a clean-up could not delete never goes back over a good SMAPI', async () => {
+    await reset(true);
+    // The update works, but one old file is held: part of the old folder stays.
+    await setup((op, rel) => {
+      if (op !== 'rm' || rel !== '.sei-old-smapi-internal' || !existsSync(path.join(game, rel))) return undefined;
+      rmSync(path.join(game, rel, 'SMAPI.Toolkit.dll'), { force: true });
+      return refused();
+    });
+    expect(existsSync(path.join(game, '.sei-old-smapi-internal'))).toBe(true);
+    expect(existsSync(path.join(game, '.sei-old-StardewModdingAPI.exe'))).toBe(false);
+    // An antivirus takes the launcher, and takes it again in the next setup.
+    const exe = path.join(game, 'StardewModdingAPI.exe');
+    const mine = readFileSync(exe);
+    await fs.rm(exe);
+    expect((await setup((op, rel) => (op === 'rename' && rel === 'StardewModdingAPI.exe' ? refused() : undefined))).error).toBeTruthy();
+    // The player allows it: with the launcher back, all of it is the new SMAPI.
+    writeFileSync(exe, mine);
+    expect(await detectStardew(env())).toMatchObject({ smapiInstalled: true });
+    expect(snapshot()).toMatchObject(finished(true));
+    expect(await setup()).toEqual({ ready: true });
+    expect(snapshot()).toEqual(finished(true));
+  });
+
+  it('stopped or refused anywhere with the launcher already gone, the settings stay', async () => {
+    const noLauncher = (): Promise<void> => fs.rm(path.join(game, 'StardewModdingAPI.exe'));
+    expect(await everyStep(true, 'stop', undefined, noLauncher)).toBeGreaterThan(10);
+    expect(await everyStep(true, refused(), undefined, noLauncher)).toBeGreaterThan(10);
   });
 
   it('does not take locked settings for no settings', async () => {
