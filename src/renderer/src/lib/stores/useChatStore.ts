@@ -351,6 +351,13 @@ function noticeRow(characterId: string, notice: NonNullable<ChatMessage['notice'
     notifyCallNotice(characterId, line, { untilSpoken: true });
     return failureRow('ownkey-no_credit', line);
   }
+  if (notice.code === 'GREETING_FAILED') {
+    // T864: she could not answer the phone. On the call only: the chat asks
+    // for its own greeting, and says so itself when that fails.
+    const reason = greetingFailReason(notice.error);
+    if (reason) notifyCallNotice(characterId, greetingLine(notice.error, reason, allowanceSpentLine), { untilSpoken: true });
+    return null;
+  }
   if (notice.code !== 'BACKSEAT_FAILED' || !isBackseatFailReason(notice.reason)) return null;
   const line = t(BACKSEAT_FAIL_COPY[notice.reason]);
   // Until she next speaks: a look that failed can start working again.

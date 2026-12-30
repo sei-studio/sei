@@ -2135,7 +2135,7 @@ async function sendVoiceGreetingTurnImpl(
     await honorRememberCalls(characterId, res.content);
     const rememberCalled = res.content.some((b) => b.type === 'tool_use' && b.name === 'remember');
     const replyText = textOf(res.content);
-    if (!replyText) return [];
+    if (!replyText) throw new EmptyGreetingError(res);
     return await persistReplies(characterId, replyText, prep.punctuation, {
       voice: true,
       rememberCalled,
@@ -2143,13 +2143,15 @@ async function sendVoiceGreetingTurnImpl(
       local: llm.backend === 'local',
     });
   } catch (err) {
-    // Superseded by a real message (or a real failure) — the greeting is
-    // best-effort either way; the call works without it.
-    if (!isAbortError(err)) {
-      void raiseUsageLimitPopup(err, 'voice', characterId);
-      console.warn(`[sei] voice greeting turn failed: ${(err as Error).message}`);
-    }
-    return [];
+    // Superseded by a real message: the greeting is best-effort, the call goes
+    // on without it. A real failure goes to the caller, tagged, so the call can
+    // say why she is quiet (T864), unless a popup already does.
+    const superseded = (): boolean => ctrl.signal.aborted || inflight.get(characterId) !== ctrl || !scopedTurnCurrent();
+    if (superseded() || (await notePersonaRefusal(err, 'voice', characterId))) return [];
+    const failure = await greetingFailed(err, characterId, 'voice');
+    if ((await chatStore.readAll(characterId)).length === 0) await setGreetingOwed(characterId, true);
+    if ((await raiseUsageLimitPopup(err, 'voice', characterId)) || superseded()) return [];
+    throw failure;
   } finally {
     if (inflight.get(characterId) === ctrl) inflight.delete(characterId);
   }

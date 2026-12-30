@@ -3,12 +3,14 @@
  * the renderer (shared/greetingFailure.ts) and count it.
  */
 import { access, mkdir, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { getAiBackendKind } from '../apiKeyStore';
 import { loadConfig } from '../configStore';
 import { paths } from '../paths';
 import { surfaceErrorClass } from '../surfaceErrorClass';
-import { tagGreetingFailure, type GreetingSource } from '../../shared/greetingFailure';
+import { greetingFailReason, tagGreetingFailure, type GreetingSource } from '../../shared/greetingFailure';
+import type { ChatMessage } from '../../shared/ipc';
 import type { LlmResult } from '../llm/types';
 import { emptyAnswerClass } from '../llm/emptyAnswer';
 import { classifyUsageLimit } from './usageLimit';
@@ -69,21 +71,36 @@ function shownClass(err: unknown, source: GreetingSource, cls: string): string {
   return status === 401 ? 'sign_in' : 'server_error';
 }
 
-/** Counted once per companion, source and class in an app run: opening the chat again asks again. */
+/** Counted once per surface, companion, source and class in an app run: opening the chat again asks again. */
 const counted = new Set<string>();
 
 /** The error for the renderer. Never for a superseded or aborted greeting. */
-export async function greetingFailed(err: unknown, characterId: string): Promise<Error> {
+export async function greetingFailed(err: unknown, characterId: string, surface: 'chat' | 'voice' = 'chat'): Promise<Error> {
   const source = await currentSource();
   const cls = greetingErrorClass(err);
-  const key = `${characterId}:${source}:${cls}`;
+  const key = `${surface}:${characterId}:${source}:${cls}`;
   if (!counted.has(key)) {
     counted.add(key);
     // The source is on every event (ai_provider, llm_provider), like the model id.
-    void import('../analytics').then((a) => a.captureSurfaceError('chat', cls, characterId, { turn: 'greeting' })).catch(() => {});
+    void import('../analytics').then((a) => a.captureSurfaceError(surface, cls, characterId, { turn: 'greeting' })).catch(() => {});
   }
-  console.warn(`[sei/chat] first greeting failed char=${characterId.slice(0, 8)} source=${source} class=${cls}`);
+  console.warn(`[sei/chat] greeting failed surface=${surface} char=${characterId.slice(0, 8)} source=${source} class=${cls}`);
   // Out of playtime: the line says it. No popup, the player only opened a chat.
   const spent = source === 'cloud' && classifyUsageLimit(err) === 'depleted';
   return tagGreetingFailure(spent ? new Error('CLOUD_CREDITS_DEPLETED', { cause: err }) : err, source, shownClass(err, source, cls));
+}
+
+/**
+ * T864: the push that puts a failed call greeting on the call's status line
+ * (useChatStore noticeRow words it). null when it was not a failed greeting.
+ */
+export function greetingNotice(err: unknown): ChatMessage | null {
+  if (!greetingFailReason(err)) return null;
+  return {
+    id: `local-err-call-greeting-${randomUUID()}`,
+    role: 'companion',
+    text: 'The companion could not greet.',
+    ts: Date.now(),
+    notice: { code: 'GREETING_FAILED', error: (err as Error).message },
+  };
 }

@@ -66,6 +66,11 @@ this, onboarding landed on Home: 24% of new installs never used any surface.
   cost her the greeting. One rate limit, server error or empty answer reads
   "Something went wrong"; a Sei error with an HTTP status is never "check your
   connection", and a Sei 401 offers Sign in.
+- **A failed call greeting (T864)** uses the same tag and lines. Main pushes a
+  `GREETING_FAILED` notice (`greetingNotice`); the renderer shows it as the
+  call's status line until she speaks, never in the thread. A spent allowance
+  or a refused persona keeps its own popup and no line. Counted as
+  `surface_error {surface: voice, turn: greeting}`.
   Main pushes the greeting's thoughts only after `prepareChatTurn` succeeds,
   so a failed prep cannot leave "a button will appear" queued for the
   player's first message. The one-time header tip (WorldLink since 261119) is held back while the

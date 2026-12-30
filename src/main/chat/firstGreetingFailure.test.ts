@@ -100,6 +100,7 @@ let isAppRow: (m: ChatMessage) => boolean;
 let onCall: string | null = null;
 const onCallWith = (id: string | null): void => void (onCall = id);
 const onCallNotice = vi.fn();
+let push: (e: { characterId: string; message: ChatMessage }) => void = () => {};
 
 const viaIpc = async <T,>(channel: string, run: () => Promise<T>): Promise<T> => {
   try {
@@ -144,7 +145,10 @@ beforeAll(async () => {
     sei: {
       track: vi.fn(),
       getCharacter: async () => null,
-      onChatMessage: () => () => {},
+      onChatMessage: (fn: typeof push) => {
+        push = fn;
+        return () => {};
+      },
       chatHistory: (id: string) => viaIpc('chat:history', async () => (await import('./chatStore')).readAll(id)),
       chatOpened: opened,
       chatSend: (a: { characterId: string; text: string }) => viaIpc('chat:send', () => main.sendChatMessage(a as never, { getLanState: () => ({ kind: 'closed' }), summon: async () => {} } as never)),
@@ -627,5 +631,89 @@ describe('the guided first moment', { timeout: 30_000 }, () => {
     await store.getState().send(id, 'hi', undefined, undefined, { spoken: true });
     expect(track).toHaveBeenCalledWith('first_moment_action', expect.objectContaining({ action: 'typed', input: 'spoken' }));
     fm.getState().reset();
+  });
+});
+
+/** T864: she answers the phone, and that greeting fails. As index.ts greetVoiceCall runs it. */
+describe('the call greeting fails', { timeout: 30_000 }, () => {
+  async function dial(id: string): Promise<ChatMessage[]> {
+    const { greetingNotice } = await import('./greetingFailure');
+    try {
+      return await main.sendVoiceGreetingTurn(id);
+    } catch (err) {
+      const notice = greetingNotice(err);
+      if (notice) push({ characterId: id, message: structuredClone(notice) });
+      return [];
+    }
+  }
+  const refused: Answer = { status: 401, body: { error: { code: 'invalid_api_key' } } };
+  const VOICE: Array<{ name: string; setup: () => void; line: RegExp; cls: string }> = [
+    { name: 'Ollama off', setup: () => use('ollama', closed), line: /^Couldn't reach Ollama/, cls: 'connection_refused' },
+    { name: 'key refused', setup: () => { use('openai', base); answer = refused; }, line: /^OpenAI refused your key\./, cls: 'auth' },
+    { name: 'no key', setup: () => { use('openai', base); h.hasKey = false; }, line: /no key is saved yet/, cls: 'no_api_key' },
+    { name: 'empty answer', setup: () => { use('openai', base); answer = { status: 200, body: { choices: [{ message: { role: 'assistant', content: '' }, finish_reason: 'stop' }] } }; }, line: /^Something went wrong\. Try again\.$/, cls: 'empty_reply' },
+    { name: 'gave up by itself', setup: () => { use('ollama', base); answer = { status: 500, body: { error: 'The operation was aborted due to timeout' } }; }, line: /^(Something went wrong|Your model is taking too long)/, cls: 'timeout' },
+    { name: 'Sei server error', setup: () => { useCloud(); answer = { status: 500, body: {} }; }, line: /^Something went wrong\. Try again\.$/, cls: 'server_error' },
+  ];
+  for (const c of VOICE) {
+    it(`${c.name}: one line on the call, until she speaks; counted as a call`, async () => {
+      c.setup();
+      const id = meet();
+      onCallWith(id);
+      expect(await dial(id)).toEqual([]);
+      expect(onCallNotice.mock.calls).toEqual([[id, expect.stringMatching(c.line), { untilSpoken: true }]]);
+      // Only there: the thread and the disk keep nothing.
+      expect(rows(id)).toEqual([]);
+      expect(await onDisk(id)).toEqual([]);
+      await vi.waitFor(() => expect(h.surfaceError).toHaveBeenCalledTimes(1));
+      expect(h.surfaceError).toHaveBeenCalledWith('voice', c.cls, id, { turn: 'greeting' });
+      expect(h.hardStop).not.toHaveBeenCalled();
+    });
+  }
+
+  it('playtime used up: the screen for that, and no line on top', async () => {
+    useCloud();
+    answer = { status: 402, body: {} };
+    const id = meet();
+    onCallWith(id);
+    await dial(id);
+    await vi.waitFor(() => expect(h.hardStop).toHaveBeenCalledTimes(1));
+    expect(onCallNotice).not.toHaveBeenCalled();
+  });
+
+  it('the player spoke first: nothing', async () => {
+    use('openai', base);
+    answer = { ...refused, delayMs: 80 };
+    const id = meet();
+    onCallWith(id);
+    const call = dial(id);
+    await vi.waitFor(() => expect(hits).toBe(1));
+    const said = main.sendChatMessage({ characterId: id, text: 'hi', voiceCall: true } as never, { getLanState: () => ({ kind: 'closed' }), summon: async () => {} } as never).catch(() => {});
+    await call;
+    expect(onCallNotice).not.toHaveBeenCalled();
+    await said;
+  });
+
+  it('works: her line, no notice', async () => {
+    use('openai', base);
+    answer = HELLO.openai;
+    const id = meet();
+    onCallWith(id);
+    expect((await dial(id)).map((m) => m.text)).toEqual([expect.stringMatching(/hey Robin/i)]);
+    expect(onCallNotice).not.toHaveBeenCalled();
+    expect(h.surfaceError).not.toHaveBeenCalled();
+  });
+
+  it('called before the chat was ever opened: the chat still gets its greeting', async () => {
+    use('ollama', closed);
+    const id = meet();
+    onCallWith(id);
+    await dial(id);
+    h.chars.set(id, { ...h.chars.get(id)!, last_chatted: new Date().toISOString() });
+    onCallWith(null);
+    use('ollama', base);
+    answer = HELLO.ollama;
+    await open(id);
+    expect(greeted(id)).toHaveLength(1);
   });
 });
