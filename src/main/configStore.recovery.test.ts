@@ -365,6 +365,15 @@ describe('resetConfigKeepingIdentity', () => {
     expect((await dirNames()).filter((n) => n.startsWith('config.before-reset-'))).toHaveLength(1);
   });
 
+  it('T845: keeps the figure the player made, like their name and picture, and starts on the classic home', async () => {
+    const island_look = { hair: 'Afro', topColor: '#4f8fd8', extras: ['Scarf'] };
+    await saveConfig(UserConfigSchema.parse({ preferred_name: 'Ana', island_look, home_view: 'island' }));
+    await resetConfigKeepingIdentity();
+    const cfg = await loadConfig();
+    expect(cfg.island_look).toEqual(island_look);
+    expect(cfg.home_view).toBeUndefined();
+  });
+
   it('works on a damaged file', async () => {
     await writeRaw('{"preferred_name": "Ana", "the');
     await resetConfigKeepingIdentity();
