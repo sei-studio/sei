@@ -38,6 +38,7 @@ import { FACE_PROMPT } from '../../bot/brain/faceExpressions.js';
 import { renderGamesDirective, GAME_CATALOG, type GameCatalogEntry } from '../../shared/games';
 import { LOOK_TOOL } from '../seilink/roomContext';
 import { renderCharacterLife, type CharacterLife } from '../../shared/characterLife';
+import type { CallLineOrder } from '../../shared/ipc';
 
 export interface BuildSystemArgs {
   persona: Persona;
@@ -320,7 +321,7 @@ export function groupCallNote(peers: string[]): string {
     'name-in-parentheses format into your own reply. ' +
     // T871: says who answers a line instead of asking her to judge whether she
     // has something to add, which she did out loud.
-    'Everyone on the call hears everything. The others are asked at the same moment you are and answer for ' +
+    'Everyone on the call hears everything. The others get their own turn on what the player says and answer for ' +
     'themselves, so when the player asks something of the whole group, answer for yourself. A line said to ' +
     'your name, to something that sounds like your name, or going on from what you just said is for you, so ' +
     'answer it. When the player is talking with one of the others, that one answers, and your reply is exactly ' +
@@ -332,8 +333,22 @@ export function groupCallNote(peers: string[]): string {
   );
 }
 
-/** T871: after a group-call line that called her by name. She is the one asked, so there is nothing to weigh. */
-export const CALLED_BY_NAME_NOTE = '[The player said this line to you.]';
+/**
+ * T871: under a group-call line that has one companion's name in it. Who the
+ * line is for is a guess (pfcSteer namedFirst), so this says only what is
+ * certain: whose name is in it, who was asked first, and what came of that.
+ */
+export function callLineOrderNote(order: CallLineOrder | undefined): string {
+  if (order?.asked === 'first') return '[This line has your name in it, so you are asked first.]';
+  if (!order?.first) return '';
+  const { first } = order;
+  return (
+    `[The player's last line has the name ${first} in it, so ${first} was asked first. ` +
+    (order.answered ? `What ${first} said is above. ` : `${first} has not said anything so far. `) +
+    (order.unfinished ? 'You were still answering the line before that when it came, so your answer to it is still open. ' : '') +
+    'It is your turn now: answer if there is something for you to say or do, or write only (silence) and listen.]'
+  );
+}
 
 export type SystemBlock = { type: 'text'; text: string; cache_control?: { type: 'ephemeral' } };
 

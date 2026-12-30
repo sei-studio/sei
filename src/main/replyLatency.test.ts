@@ -322,6 +322,17 @@ describe('sanitizeRendererReplyLatency', () => {
     expect(chat).not.toHaveProperty('screen_stt_flush');
   });
 
+  it('keeps the T871 group-call fields end to end, and nothing that could name anybody', () => {
+    const raw = { surface: 'voice', path: 'app', turn: 1, ms: 900, outcome: 'silent', companions: 3, asked_first: 'named' };
+    const capture = vi.fn();
+    recordReplyLatency(sanitizeRendererReplyLatency(raw)!, capture);
+    expect(capture.mock.calls[0][1]).toMatchObject({ outcome: 'silent', companions: 3, asked_first: 'named' });
+    const bad = replyLatencyProps(sanitizeRendererReplyLatency({ ...raw, companions: -1, asked_first: 'Marv', name: 'Marv' })!);
+    expect(bad).not.toHaveProperty('companions');
+    expect(bad).not.toHaveProperty('asked_first');
+    expect(bad).not.toHaveProperty('name');
+  });
+
   it('a bad count drops only itself; counts never ride on non-voice samples', () => {
     const s = sanitizeRendererReplyLatency({
       surface: 'voice',

@@ -61,7 +61,7 @@ vi.mock('../llm/webSearchSettings', () => ({
 }));
 
 import type { ChatDeps } from './chatService';
-import { chatRowHidden, type LanHost, type SpokenLineContext } from '../../shared/ipc';
+import { chatRowHidden, type CallLineOrder, type LanHost, type SpokenLineContext } from '../../shared/ipc';
 import { sendChatMessage, launchMatchesPrompt, sendLaunchFailedTurn, sendVoiceIdleTurn, sendCompanionVoiceTurn, sendVoiceGreetingTurn, observeVoiceLine, cancelInflightTurn, CHAT_ABORTED } from './chatService';
 import { setCallActive } from '../voice/callState';
 import { readAll as chatStoreRead, appendMessage } from './chatStore';
@@ -937,21 +937,79 @@ describe('cancelInflightTurn (260705 — reset-memory interrupt)', () => {
 });
 
 describe('observeVoiceLine (T871)', () => {
-  it("the player's line to somebody else stops an answer she is still writing; a companion's line does not", async () => {
-    setCallActive(CHAR, true);
-    let resolveCreate: (v: unknown) => void = () => {};
-    createSpy.mockImplementation(() => new Promise((r) => { resolveCreate = r; }));
-    const turn = sendChatMessage({ characterId: CHAR, text: 'what do you two think?', voiceCall: true, voicePeers: ['Sui'] }, deps());
+  /** A turn that hangs until it is stopped. */
+  async function running(start: () => Promise<unknown>): Promise<{ signal: AbortSignal; turn: Promise<unknown>; answer: (text: string) => void }> {
+    const n = createSpy.mock.calls.length;
+    let resolve: (v: unknown) => void = () => {};
+    createSpy.mockImplementationOnce(() => new Promise((r) => { resolve = r; }));
+    const turn = start();
     turn.catch(() => {});
-    await vi.waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
-    const { signal } = createSpy.mock.calls[0][1] as { signal: AbortSignal };
+    await vi.waitFor(() => expect(createSpy).toHaveBeenCalledTimes(n + 1));
+    return {
+      signal: (createSpy.mock.calls[n][1] as { signal: AbortSignal }).signal,
+      turn,
+      answer: (text) => resolve({ content: [{ type: 'text', text }] }),
+    };
+  }
+
+  it('only a line she is asked about later stops an answer she is still writing', async () => {
+    setCallActive(CHAR, true);
+    const t = await running(() => sendChatMessage({ characterId: CHAR, text: 'what do you two think?', voiceCall: true, voicePeers: ['Sui'] }, deps()));
     await observeVoiceLine(CHAR, 'Sui', 'hm');
-    expect(signal.aborted).toBe(false);
-    await observeVoiceLine(CHAR, 'player', 'Sui, you go first');
-    expect(signal.aborted).toBe(true);
-    resolveCreate({ content: [{ type: 'text', text: 'late' }] });
-    await expect(turn).rejects.toThrow(CHAT_ABORTED);
-    expect((await chatStoreRead(CHAR)).map((m) => m.text)).toEqual(['what do you two think?', '(Sui, on the call): hm', 'Sui, you go first']);
+    await observeVoiceLine(CHAR, 'player', 'typed to Sui');
+    expect(t.signal.aborted).toBe(false);
+    await observeVoiceLine(CHAR, 'player', 'Sui, you go first', { stop: true });
+    expect(t.signal.aborted).toBe(true);
+    t.answer('late');
+    await expect(t.turn).rejects.toThrow(CHAT_ABORTED);
+    expect((await chatStoreRead(CHAR)).map((m) => m.text)).toEqual(['what do you two think?', '(Sui, on the call): hm', 'typed to Sui', 'Sui, you go first']);
+  });
+
+  it('never stops a greeting', async () => {
+    setCallActive(CHAR, true);
+    const t = await running(() => sendVoiceGreetingTurn(CHAR, ['Sui'], { plan: null }));
+    await observeVoiceLine(CHAR, 'player', 'Sui, look who is here', { stop: true });
+    expect(t.signal.aborted).toBe(false);
+    t.answer('hey you two');
+    await t.turn;
+    expect((await chatStoreRead(CHAR)).map((m) => m.text)).toEqual(['Sui, look who is here', 'hey you two']);
+  });
+
+  // The three requests a line to somebody else used to swallow: asked again
+  // after that one, each turn sees both lines and still has its tools.
+  it.each([
+    { request: 'Marv, join my world', tool: 'launch', input: { game: 'minecraft' } },
+    { request: 'Bye Marv, talk later', tool: 'end_call', input: {} },
+    { request: 'Marv, remember my exam is on Friday', tool: 'remember', input: { text: 'exam on friday' } },
+  ])('the answer it stopped is made up for: $request', async ({ request, tool, input }) => {
+    setCallActive(CHAR, true);
+    const d = deps();
+    const t = await running(() => sendChatMessage({ characterId: CHAR, text: request, voiceCall: true, voicePeers: ['Sui'], order: { asked: 'first' } }, d));
+    const next = 'Sui, how was your day?';
+    await observeVoiceLine(CHAR, 'player', next, { stop: true });
+    t.answer('late');
+    await expect(t.turn).rejects.toThrow(CHAT_ABORTED);
+    await observeVoiceLine(CHAR, 'Sui', 'good!');
+
+    createSpy
+      .mockResolvedValueOnce({ content: [{ type: 'text', text: 'sure thing' }, { type: 'tool_use', id: 'tu', name: tool, input }] })
+      .mockResolvedValue({ content: [{ type: 'text', text: 'sure thing' }] });
+    const n = createSpy.mock.calls.length;
+    const result = await sendChatMessage(
+      { characterId: CHAR, text: next, voiceCall: true, voicePeers: ['Sui'], order: { asked: 'after', first: 'Sui', answered: true, unfinished: true } },
+      d,
+    );
+    const req = createSpy.mock.calls[n][0] as { messages: unknown[]; tools: Array<{ name: string }> };
+    const said = JSON.stringify(req.messages);
+    expect(said.indexOf(request)).toBeGreaterThan(-1);
+    expect(said.indexOf(next)).toBeGreaterThan(said.indexOf(request));
+    expect(said.indexOf('good!')).toBeGreaterThan(said.indexOf(next));
+    expect(req.tools.map((x) => x.name)).toEqual(expect.arrayContaining(['launch', 'end_call', 'remember']));
+    if (tool === 'launch') expect(result.launch).toMatchObject({ game: 'minecraft' });
+    if (tool === 'end_call') expect(result.endCall).toBe(true);
+    if (tool === 'remember') expect(await readFile(path.join(paths.memoryDir(CHAR), 'MEMORY.md'), 'utf8')).toContain('exam on friday');
+    // The line is in the transcript once.
+    expect((await chatStoreRead(CHAR)).filter((m) => m.text === next)).toHaveLength(1);
   });
 });
 
@@ -1533,18 +1591,20 @@ describe('typed chat latency (261125, O5)', () => {
   });
 });
 
-describe('called by name on a group call (T871)', () => {
-  const NOTE = 'The player said this line to you.';
-  const sent = async (args: { called?: boolean; voicePeers?: string[] }): Promise<string> => {
+describe('the order a group-call line is asked in (T871)', () => {
+  const sent = async (order?: CallLineOrder): Promise<string> => {
     createSpy.mockResolvedValueOnce({ content: [{ type: 'text', text: 'sure' }] });
-    await sendChatMessage({ characterId: CHAR, text: 'Marv, come here', voiceCall: true, ...args }, deps());
+    await sendChatMessage({ characterId: CHAR, text: 'Sui, come here', voiceCall: true, voicePeers: ['Sui'], ...(order ? { order } : {}) }, deps());
     const req = createSpy.mock.calls.at(-1)![0] as { messages: unknown[] };
     return JSON.stringify(req.messages.at(-1));
   };
 
-  it('tells her the line is hers, only when she was called and somebody else is on the call', async () => {
-    expect(await sent({ called: true, voicePeers: ['Sui'] })).toContain(NOTE);
-    expect(await sent({ voicePeers: ['Sui'] })).not.toContain(NOTE);
-    expect(await sent({ called: true })).not.toContain(NOTE);
+  it('is told as it happened, and never as who the line was for', async () => {
+    expect(await sent({ asked: 'first' })).toContain('[This line has your name in it, so you are asked first.]');
+    const after = await sent({ asked: 'after', first: 'Sui', answered: true });
+    expect(after).toContain('Sui was asked first. What Sui said is above.');
+    expect(after).not.toContain('still open');
+    expect(await sent({ asked: 'after', first: 'Sui', answered: false, unfinished: true })).toMatch(/Sui has not said anything so far\. .*still open/);
+    for (const order of [undefined, { asked: 'after' } as const]) expect(await sent(order)).not.toContain('asked first');
   });
 });

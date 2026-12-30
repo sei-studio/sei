@@ -14,9 +14,9 @@
  *   - a player utterance goes to EVERY participant (260708): each gets a real
  *     turn, so nobody is left with a transcript row and no voice (the old
  *     single-responder pick starved the others of launch() and had the picked
- *     one fabricating their lines). When the player calls somebody by name
- *     (T871, pfcSteer calledByName) those get the turn, the others hear the
- *     line, and one of them may react to the answer like to any other line;
+ *     one fabricating their lines). When the line has one companion's name in
+ *     it (T871, pfcSteer namedFirst) she is asked first and the others right
+ *     after her, with her answer in view (NamedLine);
  *   - after a companion speaks, another companion MAY react — a probabilistic,
  *     depth-decaying decision, so an exchange sometimes stops at one line and
  *     sometimes banters on for a few turns (the player can just listen);
@@ -48,12 +48,14 @@ import { useDataStore } from './useDataStore';
 // turn to is already running one with the screen attached. One-way — the
 // backseat store knows nothing about calls.
 import { useBackseatStore, backseatCapture } from './useBackseatStore';
+import { useChessStore } from './useChessStore';
+import { isDrawActive, useDrawStore } from './useDrawStore';
 import { backseatReasonForCallEnd, type CallEndReason } from '@shared/callEndReasons';
 import { createStaleGate } from '../backseat/staleGate';
 import type { UserTickStage } from '../backseat/captureController';
 import { setAnswerProbe } from '../backseat/answerProbe';
 import { voicePitchRate } from '@shared/voicePitch';
-import type { VoiceTtsNoticePush } from '@shared/ipc';
+import type { CallLineOrder, VoiceTtsNoticePush } from '@shared/ipc';
 import type { FishFailureReason } from '@shared/fishVoices';
 import { createAudioQueue, type AudioQueue, type TtsStreamHandle } from '../voice/audioQueue';
 import { createSentenceTts, sentenceRequests } from '../voice/sentenceTts';
@@ -122,7 +124,7 @@ import {
 } from '../voice/inactivityWatchdog';
 import { prefetchVoiceModel } from '../voice/modelPrefetch';
 import { registerVoiceHooks } from '../voice/voiceBridge';
-import { calledByName, decideReaction, isJunkTranscript, type Participant } from '../voice/pfcSteer';
+import { namedFirst, decideReaction, isJunkTranscript, type Participant } from '../voice/pfcSteer';
 import { idleNudgeEligible, lineOpensChain, reactorPool } from '../voice/turnEligibility';
 import type { SpokenLineContext } from '../voice/voiceBridge';
 import {
@@ -593,6 +595,12 @@ function inGameNow(characterId: string): boolean {
   if (st?.kind === 'connecting' && st.stage === 'waiting_world') return false;
   return st?.kind === 'online' || st?.kind === 'connecting';
 }
+/** She hears the call through a loop of her own (a game world, chess, Draw!), so
+ * every line goes to her at once, and her send returning is not her answer. */
+function inOwnLoop(characterId: string): boolean {
+  const chess = useChessStore.getState().games[characterId];
+  return inGameNow(characterId) || (!!chess && chess.status !== 'ended') || isDrawActive(useDrawStore.getState(), characterId);
+}
 /** A companion's slice of the interrupt counts, for its hang-up report. */
 function interruptsFor(characterId: string): { interrupts: CallInterruptCounts } {
   return { interrupts: interruptStats.take(characterId) };
@@ -764,6 +772,68 @@ let lastReactorId: string | null = null;
  * DevTools console. Main's [sei/chat] line only reaches the terminal; this makes
  * the number visible without leaving the app. Cleared once the first line lands. */
 let replyClockAt: number | null = null;
+/**
+ * T871: a player line with one companion's name in it, while she is the only
+ * one asked. The name is a guess at who the line is for, so it decides the
+ * order and nothing else: the others have the line in their transcripts and
+ * get their own turn on it once she has answered, stayed silent, failed or
+ * left, or nothing has been heard of her for NAMED_LIMIT_MS (endNamedLine).
+ * The player's next spoken line takes over whoever is still waiting.
+ */
+interface NamedLine {
+  /** The player's line this is (playerLines). */
+  line: number;
+  seq: number;
+  text: string;
+  firstId: string;
+  /** She answers through her own loop: done when her lines stop, not when the send returns. */
+  ownLoop: boolean;
+  answered: boolean;
+  waiting: string[];
+  /** The player typed something since, so this is no longer their last line. */
+  typedSince: boolean;
+  /** Transcript rows the waiting ones must have before they are asked. */
+  rows: Promise<unknown>[];
+  timer: number;
+  over: () => void;
+}
+let named: NamedLine | null = null;
+/** Counts the player's spoken lines (and the ends of calls): a waiting turn runs only on the newest. */
+let playerLines = 0;
+/**
+ * How long the others wait with nothing heard of the one who was named, from
+ * the line or from what she said last. An answer usually starts well inside
+ * this; past it the wait is what the player notices, and it is also the
+ * shortest quiet after which the idle starter would speak up.
+ */
+const NAMED_LIMIT_MS = 5_000;
+/** Her send returned: room for a last line still on its way over IPC. */
+const NAMED_GRACE_MS = 200;
+function armNamedTimer(n: NamedLine, ms: number): void {
+  window.clearTimeout(n.timer);
+  n.timer = window.setTimeout(() => endNamedLine(n), ms);
+}
+/** The wait is over: the others are asked now. */
+function endNamedLine(n: NamedLine | null): void {
+  if (!n || named !== n) return;
+  named = null;
+  window.clearTimeout(n.timer);
+  n.over();
+}
+/** Companions whose turn on a player's line is running (T871). A reaction for
+ * her waits for it, since main would drop the turn for the reaction. */
+const playerTurns = new Map<string, { spoke: boolean; waited: boolean; done: Promise<void> }>();
+/** Who was still answering a line of the player when the next one, with another
+ * name in it, stopped her (T871). Her waiting turn says so, until one runs to its end. */
+const cutShort = new Set<string>();
+/** Greetings on their way, by companion (T871): she is asked nothing until it is out. */
+const greetings = new Map<string, Promise<void>>();
+function greet(characterId: string, peers?: string[]): void {
+  const done = Promise.resolve(sei.voiceGreet?.(characterId, peers)).catch(() => {}).then(() => {
+    if (greetings.get(characterId) === done) greetings.delete(characterId);
+  });
+  greetings.set(characterId, done);
+}
 /** Small pacing gaps between chained companion turns so banter doesn't feel
  * instant (and audio has a beat to start). */
 const CHAIN_GAP_FIRST_MS = 300;
@@ -1645,6 +1715,16 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       if (get().participants.length > 1) mirrorLinesToPeers(characterId, [text], null);
       return;
     }
+    // T871: while the one who was named has the floor, the room hears every
+    // line and nobody is handed a reaction: the others' own turns come next.
+    if (named) {
+      named.rows.push(mirrorLinesToPeers(characterId, [text], null));
+      if (characterId === named.firstId) {
+        named.answered = true;
+        armNamedTimer(named, named.ownLoop ? CAPTURE_QUIET_MS : NAMED_LIMIT_MS);
+      }
+      return;
+    }
     const current = originSeq === directorSeq;
     // Floor-steal (260708): an armed capture whose speaker has produced NOTHING
     // yet is a pending floor, not a held one. A real spoken line from someone
@@ -1700,14 +1780,12 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
    * `excludeId` skips a companion that receives the lines through its own turn
    * trigger instead (the reactor — voiceCompanionTurn persists them; mirroring
    * there too would double them). null = no exclusion. */
-  function mirrorLinesToPeers(speakerId: string, lines: string[], excludeId: string | null): void {
-    const speakerName = nameOf(speakerId);
-    for (const id of get().participants) {
-      if (id === speakerId || id === excludeId) continue;
-      for (const l of lines) {
-        void sei.voiceObserve?.({ characterId: id, from: speakerName, text: l }).catch(() => {});
-      }
-    }
+  function mirrorLinesToPeers(speakerId: string, lines: string[], excludeId: string | null): Promise<unknown> {
+    const to = get().participants.filter((id) => id !== speakerId && id !== excludeId);
+    return Promise.all(to.map((id) => mirrorLines(speakerId, lines, id)));
+  }
+  function mirrorLines(speakerId: string, lines: string[], toId: string): Promise<unknown> {
+    return Promise.all(lines.map((text) => sei.voiceObserve?.({ characterId: toId, from: nameOf(speakerId), text })?.catch(() => {})));
   }
 
   /** Given the lines `speakerId` just spoke at `depth`, mirror them to the other
@@ -1756,6 +1834,16 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     lastReactorId = decision.reactorId;
     const lastLine = lines[lines.length - 1];
     await wait(depth === 0 ? CHAIN_GAP_FIRST_MS : CHAIN_GAP_NEXT_MS);
+    // T871: her own turn on the player's line comes first. If she spoke in it
+    // (or the player moved on meanwhile) this line is only something she heard.
+    const own = playerTurns.get(decision.reactorId);
+    if (own) {
+      await own.done;
+      if (own.spoke || mySeq !== directorSeq) {
+        void mirrorLines(speakerId, lines, decision.reactorId);
+        return;
+      }
+    }
     if (mySeq !== directorSeq) return;
     void runCompanionTurn(mySeq, decision.reactorId, { from: 'companion', fromName: nameOf(speakerId), text: lastLine }, depth + 1);
   }
@@ -1792,12 +1880,13 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     mySeq: number,
     speakerId: string,
     incoming:
-      | { from: 'player'; text: string; interrupted?: { line: string }; called?: boolean }
+      | { from: 'player'; text: string; interrupted?: { line: string }; order?: CallLineOrder }
       | { from: 'companion'; fromName: string; text: string },
     depth: number,
     opts?: { capture?: boolean },
   ): Promise<void> {
-    if (mySeq !== directorSeq) return;
+    // A turn on the player's line is owed whatever was typed or cut off since (T871).
+    if (incoming.from === 'companion' && mySeq !== directorSeq) return;
     const parts = get().participants;
     if (!parts.includes(speakerId)) return;
     const peers = parts.filter((id) => id !== speakerId).map(nameOf);
@@ -1805,10 +1894,20 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // Signal the idle-starter clock that a turn is generating (the reaction
     // path arms no capture, so this counter is its only busy signal).
     companionTurnsInFlight += 1;
+    let done = (): void => {};
+    const own =
+      incoming.from === 'player'
+        ? { spoke: false, waited: incoming.order?.asked === 'after', done: new Promise<void>((r) => { done = r; }) }
+        : null;
+    if (own) playerTurns.set(speakerId, own);
+    const line = playerLines;
     try {
       await runCompanionTurnInner(mySeq, speakerId, incoming, depth, peers, opts?.capture !== false);
     } finally {
       companionTurnsInFlight = Math.max(0, companionTurnsInFlight - 1);
+      if (own && playerTurns.get(speakerId) === own) playerTurns.delete(speakerId);
+      if (own && line === playerLines) cutShort.delete(speakerId);
+      done();
     }
   }
 
@@ -1816,7 +1915,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     mySeq: number,
     speakerId: string,
     incoming:
-      | { from: 'player'; text: string; interrupted?: { line: string }; called?: boolean }
+      | { from: 'player'; text: string; interrupted?: { line: string }; order?: CallLineOrder }
       | { from: 'companion'; fromName: string; text: string },
     depth: number,
     peers: string[],
@@ -1836,7 +1935,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         // in-game broadcast passes capture=false — the single capture slot
         // cannot track parallel responders, and replies still speak + mirror
         // through onCompanionText → speakAndCapture.)
-        if (capture) armTurnCapture(mySeq, speakerId, depth);
+        // T871: a turn that had to wait while the player cut in or typed gets
+        // none either, and its lines are dated as old: they start no chain.
+        if (mySeq !== directorSeq) speakerOriginSeq.set(speakerId, mySeq);
+        else if (capture) armTurnCapture(mySeq, speakerId, depth);
+        else speakerOriginSeq.delete(speakerId);
         // 260725 turn-failure retry: a real send() failure on a call used to
         // be pure dead air — the chat store's apology bubble is never spoken,
         // so the companion just froze (the "Marv froze after okay bye" class
@@ -1854,12 +1957,13 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             try {
               await useChatStore
                 .getState()
-                .send(speakerId, incoming.text, undefined, peers, { spoken: true, ...(incoming.interrupted ? { interrupted: incoming.interrupted } : {}), ...(incoming.called ? { called: true } : {}) });
+                .send(speakerId, incoming.text, undefined, peers, { spoken: true, ...(incoming.interrupted ? { interrupted: incoming.interrupted } : {}), ...(incoming.order ? { order: incoming.order } : {}) });
             } finally {
               directorSendSeq.delete(speakerId);
             }
             // Success, abort/supersede, or a failure the chat surface kept.
             if (!directorSendFailed.delete(speakerId)) break;
+            if (named?.firstId === speakerId) endNamedLine(named); // T871: nobody waits for the retries
             if (attempt >= TURN_RETRY_DELAYS_MS.length) {
               replyClock.failed(mySeq);
               // T823: the retries ran out, so say it instead of going quiet.
@@ -1886,6 +1990,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             reconnectingCount = Math.max(0, reconnectingCount - 1);
             if (reconnectingCount === 0 && get().reconnecting) set({ reconnecting: false });
           }
+          // T871: every line of the turn is out, so its date goes too, unless a
+          // capture is still collecting them. Left behind by a turn that a
+          // newer line stopped, it made all her later lines look outdated.
+          if (speakerOriginSeq.get(speakerId) === mySeq && turnCapture?.speakerId !== speakerId) speakerOriginSeq.delete(speakerId);
         }
         // Silent-turn floor release (260708). For a NOT-in-game responder,
         // send() resolving means the whole turn is done — every streamed
@@ -1951,6 +2059,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       pendingTts > 0 ||
       s.userSpeaking ||
       turnCapture !== null ||
+      named !== null ||
       companionTurnsInFlight > 0;
     const busy = s.status !== 'live' || busyConversation || idleNudgeInFlight;
     if (busy) {
@@ -2127,6 +2236,24 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     );
   }
 
+  /** T871: the one who was named had her turn (NamedLine), so everybody who waited gets
+   * theirs on the same line, all at once and with what she said in view. */
+  async function askTheOthers(n: NamedLine): Promise<void> {
+    await Promise.all(n.rows);
+    // Not into the player's next sentence: once it is a line, it takes over.
+    while (get().userSpeaking && n.line === playerLines) await wait(NAMED_GRACE_MS);
+    await Promise.all(
+      n.waiting.map(async (id) => {
+        await greetings.get(id);
+        if (n.line !== playerLines) return;
+        const order: CallLineOrder = n.typedSince
+          ? { asked: 'after' }
+          : { asked: 'after', first: nameOf(n.firstId), answered: n.answered, ...(cutShort.has(id) ? { unfinished: true } : {}) };
+        await runCompanionTurn(n.seq, id, { from: 'player', text: n.text, order }, 0, { capture: n.waiting.length === 1 });
+      }),
+    );
+  }
+
   /** A player utterance arrived (from the mic). Barge-in already cleared the
    * audio queue; here we supersede any running chain, mirror the line to the
    * non-responders for context, and kick off the responder's turn. */
@@ -2158,6 +2285,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     replyClockAt = performance.now(); // start the reply-latency clock (see speakCompanionLine)
     connectClock.closeOpener(); // a clip heard after this answers the player
     const mySeq = ++directorSeq; // cancels any in-flight companion chain
+    const line = ++playerLines;
+    endNamedLine(named); // whoever still waited for a turn on the line before gets one on both
     clearTurnCapture(); // a fresh utterance supersedes any pending turn capture
     lastReactorId = null; // fresh utterance: reset the chain's spread memory
     // Whatever they said, the question is no longer hanging (260730).
@@ -2201,20 +2330,42 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // off-game turns that all return can call it silent (in-game replies come
     // back over the push long after the send, and backseat's own loop owns
     // its reply), so those wait for the give-up timer.
-    // T871: called by name, it is that companion's turn. The others used to be
-    // asked too, at the same moment and without the answer in front of them,
-    // and said out loud that the line was not for them. They hear the line and
-    // get their turn on the answer (chainFromLines). Not for a companion in a
-    // game or watching the screen: her own loop needs every line.
-    const called = calledByName(text, asParticipants(parts)).map((p) => p.id);
-    const asked = parts.filter((id) => !called.length || called.includes(id) || inGameNow(id) || (capture && id === sharingFor));
-    for (const id of parts) {
-      if (!asked.includes(id)) void sei.voiceObserve?.({ characterId: id, from: 'player', text }).catch(() => {});
-    }
-    const inGame = asked.some(inGameNow);
-    replyClock.utterance(mySeq, inGame ? 'in_game' : capture ? 'backseat' : 'app', span?.speechEnd, span?.timing);
+    // T871: a name in the line decides who is asked first. A companion in a
+    // game or watching the screen is asked at once either way: her own loop
+    // needs every line.
+    const atOnce = (id: string): boolean => inOwnLoop(id) || (capture !== null && id === sharingFor);
+    const firstId = namedFirst(text, asParticipants(parts))?.id ?? null;
+    const waiting = firstId === null ? [] : parts.filter((id) => id !== firstId && !atOnce(id));
+    const inGame = parts.some(inGameNow);
+    replyClock.utterance(mySeq, inGame ? 'in_game' : capture ? 'backseat' : 'app', span?.speechEnd, span?.timing, {
+      companions: parts.length,
+      askedFirst: waiting.length ? 'named' : 'everyone',
+    });
     const directTurns: Promise<void>[] = [];
-    for (const id of asked) {
+    if (firstId !== null && waiting.length) {
+      let over = (): void => {};
+      const firstDone = new Promise<void>((r) => { over = r; });
+      // Asked at once she has a turn on both lines anyway; a turn she waited for was on a line with another name.
+      for (const id of waiting) if (playerTurns.get(id)?.waited === false) cutShort.add(id);
+      const mine: NamedLine = {
+        line,
+        seq: mySeq,
+        text,
+        firstId,
+        ownLoop: atOnce(firstId),
+        answered: false,
+        waiting,
+        typedSince: false,
+        rows: waiting.map((id) => Promise.resolve(sei.voiceObserve?.({ characterId: id, from: 'player', text, stop: true })).catch(() => {})),
+        timer: 0,
+        over,
+      };
+      named = mine;
+      armNamedTimer(mine, NAMED_LIMIT_MS);
+      directTurns.push(firstDone.then(() => askTheOthers(mine)));
+    }
+    for (const id of parts) {
+      if (waiting.includes(id)) continue;
       if (capture && id === sharingFor) {
         // Date the dispatch the way armTurnCapture would, so the reply arriving
         // later through onCompanionText resolves to THIS turn rather than being
@@ -2246,8 +2397,12 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       // interruption; everyone else on the call gets a normal line.
       const interrupted = cut && cut.speakerId === id ? { line: cut.line } : undefined;
       directTurns.push(
-        runCompanionTurn(mySeq, id, { from: 'player', text, ...(interrupted ? { interrupted } : {}), ...(called.includes(id) ? { called: true } : {}) }, 0, {
-          capture: asked.length === 1,
+        runCompanionTurn(mySeq, id, { from: 'player', text, ...(interrupted ? { interrupted } : {}), ...(waiting.length && id === firstId ? { order: { asked: 'first' } } : {}) }, 0, {
+          capture: parts.length === 1,
+        }).then(async () => {
+          if (id !== firstId || named?.line !== line || named.ownLoop) return;
+          await wait(NAMED_GRACE_MS);
+          if (named?.line === line) endNamedLine(named);
         }),
       );
     }
@@ -2284,6 +2439,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     onCompanionText: (characterId, text, ctx) => {
       const s = get();
       if (!s.participants.includes(characterId)) return;
+      const own = playerTurns.get(characterId);
+      if (own) own.spoke = true;
       clearSpokenNotice();
       // Date the line to its turn: the seq current when this speaker's
       // generation was dispatched (armTurnCapture / voiceGreet recorded it). No
@@ -2333,6 +2490,13 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         if (id !== characterId) {
           void sei.voiceObserve?.({ characterId: id, from: 'player', text }).catch(() => {});
         }
+      }
+      // T871: the one typed to answers both lines in that turn. The others who
+      // still waited are asked about the spoken one now.
+      if (named) {
+        named.waiting = named.waiting.filter((id) => id !== characterId);
+        named.typedSince = true;
+        endNamedLine(named);
       }
       armTurnCapture(mySeq, characterId, 0);
     },
@@ -2507,6 +2671,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       // to be genuinely rendering before it schedules anything.
       const mySession = ++session;
       directorSeq++; // fresh call: invalidate any stale chain token
+      playerLines += 1;
+      endNamedLine(named);
+      greetings.clear();
+      playerTurns.clear();
+      cutShort.clear();
       clearTurnCapture();
       speakerOriginSeq.clear();
       lastReactorId = null;
@@ -2605,7 +2774,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       // The reply arrives via onCompanionText while status is still 'connecting'
       // and is buffered into pendingCompanionLines, then spoken once we go live.
       speakerOriginSeq.set(characterId, directorSeq); // date the greet's lines
-      void sei.voiceGreet?.(characterId)?.catch(() => {});
+      greet(characterId);
       // Main greets over the bot's port when this companion is in a game
       // (index.ts greetVoiceCall), else with a standalone turn.
       connectClock.note({
@@ -3177,7 +3346,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       // still dialing simply joins; the primary's greeting covers the opening.
       if (s.status === 'live') {
         speakerOriginSeq.set(characterId, directorSeq); // date the greet's lines
-        void sei.voiceGreet?.(characterId, peerNames)?.catch(() => {});
+        greet(characterId, peerNames);
       }
     },
 
@@ -3210,6 +3379,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       directorSeq++;
       clearTurnCapture();
       speakerOriginSeq.delete(characterId);
+      if (named?.firstId === characterId) endNamedLine(named); // T871: she left, the others are next
       if (lastReactorId === characterId) lastReactorId = null;
       const since = liveSince.get(characterId);
       liveSince.delete(characterId);
@@ -3248,6 +3418,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       const bs = useBackseatStore.getState();
       if (bs.sharingFor) void bs.stopSharing(backseatReasonForCallEnd(reason));
       directorSeq++; // cancel any running companion chain (bump + clear travel together)
+      playerLines += 1; // T871: nobody waits for a turn any more
+      endNamedLine(named);
       replyClock.end();
       echoLines.flush();
       clearTurnCapture();

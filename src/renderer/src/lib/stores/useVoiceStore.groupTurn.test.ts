@@ -1,7 +1,7 @@
 /**
- * Who gets a turn on a group call when the player speaks (T871). A companion
- * who was not the one called by name used to be asked at the same moment, and
- * said out loud that the line was not for her.
+ * Who gets a turn on a group call when the player speaks, and when (T871). A
+ * name in the line decides who is asked first; everybody else is asked about
+ * the same line right after her. Nobody is ever left without a turn.
  *
  * Drives the REAL useVoiceStore with the audio pieces stubbed, the way
  * useVoiceStore.quickAnswer.test.ts does.
@@ -48,6 +48,8 @@ let push: (p: { characterId: string; message: ChatMessage; speech: SpokenLineCon
 let chatSend: ReturnType<typeof vi.fn>;
 let observe: ReturnType<typeof vi.fn>;
 let react: ReturnType<typeof vi.fn>;
+let greet: ReturnType<typeof vi.fn>;
+let latency: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   vi.resetModules();
@@ -63,6 +65,8 @@ beforeEach(() => {
   });
   observe = vi.fn(async () => undefined);
   react = vi.fn(async () => []);
+  greet = vi.fn(async () => undefined);
+  latency = vi.fn(async () => undefined);
   const sei = new Proxy(
     {
       platform: 'linux',
@@ -71,6 +75,8 @@ beforeEach(() => {
       // A turn refetches its companion; without this she loses her name.
       getCharacter: async (id: string) => ({ id, name: id[0].toUpperCase() + id.slice(1) }),
       voiceCompanionTurn: react,
+      voiceGreet: greet,
+      track: async (event: string, props: unknown) => (event === 'reply_latency' ? (latency as unknown as (p: unknown) => Promise<void>)(props) : undefined),
       getConfig: async () => ({ ai_backend_kind: 'cloud-proxy' }),
       voiceElevenKeyStatus: async () => ({ present: false }),
       speechPackStatus: async () => ({ packs: {} }),
@@ -116,46 +122,402 @@ async function call(names: string[], inGame: string[] = []): Promise<(line: stri
     await vi.advanceTimersByTimeAsync(100);
   };
 }
-const asked = (): string[] => chatSend.mock.calls.map((c) => c[0].characterId as string);
-const heardFromPlayer = (): string[] => observe.mock.calls.filter((c) => c[0].from === 'player').map((c) => c[0].characterId as string);
+type Sent = { characterId: string; text: string; voicePeers?: string[]; order?: { asked: string; first?: string; answered?: boolean; unfinished?: boolean } };
+const sends = (): Sent[] => chatSend.mock.calls.map((c) => c[0] as Sent);
+const asked = (): string[] => sends().map((c) => c.characterId);
+const orderOf = (id: string): Sent['order'] => sends().filter((c) => c.characterId === id).at(-1)?.order;
+const observed = (): Array<{ characterId: string; from: string; text: string; stop?: boolean }> => observe.mock.calls.map((c) => c[0]);
+const heardFromPlayer = (): string[] => observed().filter((c) => c.from === 'player').map((c) => c.characterId);
+const later = (ms: number): Promise<unknown> => vi.advanceTimersByTimeAsync(ms);
+const speak = (id: string, text = `line of ${id}`): void =>
+  push({ characterId: id, message: { id: `${id}${text}`, role: 'companion', text, ts: 1, voice: true }, speech: {} });
 
-describe('a player line on a group call', { timeout: 120_000 }, () => {
-  it('that calls one companion by name is hers; the other hears it, then may react to the answer', async () => {
+/** From here on nobody's turn ends by itself: `finish(id, line)` says the line (none = she stays silent) and ends her last one. */
+function slowAnswers(): (id: string, text?: string) => Promise<void> {
+  const open = new Map<string, () => void>();
+  chatSend.mockImplementation((a: Sent) => {
+    open.get(a.characterId)?.(); // a new turn stops the one before, as in main
+    return new Promise((r) => open.set(a.characterId, () => r({ replies: [], streamed: true })));
+  });
+  observe.mockImplementation(async (a: { characterId: string; stop?: boolean }) => {
+    if (a.stop) open.get(a.characterId)?.();
+  });
+  return async (id, text) => {
+    if (text) speak(id, text);
+    open.get(id)?.();
+    await later(0);
+  };
+}
+
+describe('a player line with one companion named in it', { timeout: 120_000 }, () => {
+  it('is asked of her first, then of the other, who has the answer in front of her', async () => {
+    const say = await call(['Sui', 'Marv']);
+    const finish = slowAnswers();
+    await say('Marv, go to the bridge');
+    expect(sends()).toMatchObject([{ characterId: 'marv', voicePeers: ['Sui'], order: { asked: 'first' } }]);
+    expect(observed()).toEqual([{ characterId: 'sui', from: 'player', text: 'Marv, go to the bridge', stop: true }]);
+    await later(2_000);
+    expect(asked()).toEqual(['marv']);
+
+    await finish('marv', 'on my way');
+    await later(300);
+    expect(sends()[1]).toMatchObject({
+      characterId: 'sui',
+      text: 'Marv, go to the bridge',
+      voicePeers: ['Marv'],
+      order: { asked: 'after', first: 'Marv', answered: true },
+    });
+    expect(observed().at(-1)).toEqual({ characterId: 'sui', from: 'Marv', text: 'on my way' });
+
+    // The turn she had is her turn: no reaction to the same answer on top of it.
+    await finish('sui');
+    await later(4_000);
+    expect(asked()).toEqual(['marv', 'sui']);
+    expect(react).not.toHaveBeenCalled();
+  });
+
+  it('goes on as banter when the second one speaks', async () => {
     const say = await call(['Sui', 'Marv']);
     await say('Marv, go to the bridge');
+    await later(3_000);
+    expect(asked()).toEqual(['marv', 'sui']);
+    expect(react.mock.calls.map((c) => c[0])).toMatchObject([{ characterId: 'marv', speakerName: 'Sui', text: 'line of sui' }]);
+  });
+
+  it('with three on the call, the two others are asked together, after her', async () => {
+    const say = await call(['Sui', 'Marv', 'Lyra']);
+    const finish = slowAnswers();
+    await say('Marv, go to the bridge');
     expect(asked()).toEqual(['marv']);
-    expect(chatSend.mock.calls[0][0]).toMatchObject({ called: true, voicePeers: ['Sui'] });
-    expect(heardFromPlayer()).toEqual(['sui']);
-    expect(react).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1_500);
-    expect(react).toHaveBeenCalledTimes(1);
-    expect(react.mock.calls[0][0]).toMatchObject({ characterId: 'sui', speakerName: 'Marv', text: 'line of marv' });
+    await finish('marv', 'on my way');
+    await later(300);
+    expect(asked()).toEqual(['marv', 'sui', 'lyra']);
+    for (const id of ['sui', 'lyra']) expect(orderOf(id)).toEqual({ asked: 'after', first: 'Marv', answered: true });
+    // Sui speaks while Lyra's turn runs: no reaction may take that turn away.
+    await finish('sui', 'have fun');
+    await later(4_000);
+    expect(react.mock.calls.some((c) => c[0].characterId === 'lyra')).toBe(false);
+    await finish('lyra', 'me too');
+    await later(1_000);
+    expect(react.mock.calls.some((c) => c[0].characterId === 'lyra')).toBe(false);
+    expect(observed()).toContainEqual({ characterId: 'lyra', from: 'Sui', text: 'have fun' });
   });
 
-  it('that calls nobody goes to everyone', async () => {
-    const say = await call(['Sui', 'Marv', 'Lyra']);
-    for (const line of ['What do you all want to do?', 'Did you ask Marv about it?', 'My bar, go to the bridge']) {
-      chatSend.mockClear();
-      observe.mockClear();
-      await say(line);
-      expect(asked().sort(), line).toEqual(['lyra', 'marv', 'sui']);
-      expect(chatSend.mock.calls.some((c) => 'called' in c[0]), line).toBe(false);
-      expect(heardFromPlayer(), line).toEqual([]);
-    }
+  for (const names of [['Sui', 'Marv'], ['Sui', 'Marv', 'Lyra', 'Nova']]) {
+    const others = names.filter((n) => n !== 'Marv').map((n) => n.toLowerCase());
+
+    it(`${names.length} on the call: a silent one hands over at once`, async () => {
+      const say = await call(names);
+      const finish = slowAnswers();
+      await say('Marv, you there?');
+      await finish('marv');
+      await later(300);
+      expect(asked()).toEqual(['marv', ...others]);
+      for (const id of others) expect(orderOf(id)).toEqual({ asked: 'after', first: 'Marv', answered: false });
+    });
+
+    it(`${names.length} on the call: nobody waits longer than five seconds for one who takes too long`, async () => {
+      const say = await call(names);
+      const finish = slowAnswers();
+      await say('Marv, you there?');
+      await later(4_800);
+      expect(asked()).toEqual(['marv']);
+      await later(300);
+      expect(asked()).toEqual(['marv', ...others]);
+      // Late, and still heard by everybody, without taking anyone's turn away.
+      await finish('marv', 'sorry, here');
+      await later(3_000);
+      expect(react).not.toHaveBeenCalled();
+      for (const id of others) await finish(id, 'there you are');
+      await later(100);
+      for (const id of others) expect(observed()).toContainEqual({ characterId: id, from: 'Marv', text: 'sorry, here' });
+    });
+  }
+
+  it('hands over when her turn fails, and she is still tried again', async () => {
+    const say = await call(['Sui', 'Marv']);
+    chatSend.mockImplementation(async (a: Sent) => {
+      if (a.characterId === 'marv') throw new Error('boom');
+      return { replies: [], streamed: true };
+    });
+    await say('Marv, you there?');
+    await later(300);
+    expect(asked().slice(0, 2)).toEqual(['marv', 'sui']);
+    expect(orderOf('sui')).toEqual({ asked: 'after', first: 'Marv', answered: false });
+    await later(20_000);
+    expect(asked().filter((id) => id === 'marv').length).toBeGreaterThan(1);
+    expect(asked().filter((id) => id === 'sui')).toHaveLength(1);
   });
 
-  it('that calls two of three asks those two', async () => {
+  it('hands over when she leaves the call', async () => {
     const say = await call(['Sui', 'Marv', 'Lyra']);
-    await say('Marv, Sui, come here');
+    slowAnswers();
+    await say('Bye Marv, talk later!');
+    expect(asked()).toEqual(['marv']);
+    (await import('./useVoiceStore')).useVoiceStore.getState().removeParticipant('marv');
+    await later(300);
+    expect(asked()).toEqual(['marv', 'sui', 'lyra']);
+  });
+
+  it('waits for the end of what the player is saying before the others are asked', async () => {
+    const say = await call(['Sui', 'Marv']);
+    const finish = slowAnswers();
+    const { useVoiceStore } = await import('./useVoiceStore');
+    await say('Marv, go to the bridge');
+    useVoiceStore.setState({ userSpeaking: true });
+    await finish('marv', 'ok');
+    await later(2_000);
+    expect(asked()).toEqual(['marv']);
+    useVoiceStore.setState({ userSpeaking: false }); // a cough
+    await later(300);
+    expect(asked()).toEqual(['marv', 'sui']);
+  });
+
+  it('ends with the call', async () => {
+    const say = await call(['Sui', 'Marv']);
+    slowAnswers();
+    await say('Marv, go to the bridge');
+    (await import('./useVoiceStore')).useVoiceStore.getState().endCall();
+    await later(8_000);
+    expect(asked()).toEqual(['marv']);
+  });
+});
+
+describe('a player line for everybody', { timeout: 120_000 }, () => {
+  it.each([
+    'What do you all want to do?',
+    'Did you ask Marv about it?',
+    'My bar, go to the bridge',
+    'Marv is right.',
+    'Hi Sui, hi Marv!',
+    'Sui, can you and Marv join my world?',
+    'Marv, Sui, come here',
+  ])('asks all of them at once: %s', async (line) => {
+    const say = await call(['Sui', 'Marv', 'Lyra']);
+    slowAnswers();
+    await say(line);
+    expect(asked().sort()).toEqual(['lyra', 'marv', 'sui']);
+    expect(sends().some((c) => 'order' in c)).toBe(false);
+    expect(observe).not.toHaveBeenCalled();
+  });
+
+  it('asks two who share the name at once', async () => {
+    const say = await call(['Sui', 'Marv']);
+    const { useDataStore } = await import('./useDataStore');
+    useDataStore.setState({ characters: [{ id: 'sui', name: 'Marv' }, { id: 'marv', name: 'Marv' }] as never });
+    slowAnswers();
+    await say('Marv, come here');
     expect(asked().sort()).toEqual(['marv', 'sui']);
-    expect(heardFromPlayer()).toEqual(['lyra']);
   });
 
-  it('still reaches a companion in a game, whoever it calls', async () => {
+  it('is not held up by one who was asked before the line, and reactions still follow', async () => {
+    // Every answer cut short by the next line, then a normal one: the room must react to it.
+    const say = await call(['Sui', 'Marv', 'Lyra']);
+    const finish = slowAnswers();
+    await say('Sui, how are you?');
+    await say('Marv, and you?');
+    await say('Lyra, you too?');
+    await say('so what do you want to play');
+    react.mockClear();
+    for (const id of ['marv', 'lyra']) await finish(id);
+    await finish('sui', 'chess maybe');
+    await later(3_000);
+    expect(react).toHaveBeenCalledTimes(1);
+    expect(react.mock.calls[0][0]).toMatchObject({ speakerName: 'Sui', text: 'chess maybe' });
+  });
+});
+
+describe('the turn after one she had to wait for', { timeout: 120_000 }, () => {
+  /** Sui was named and has answered; Marv's turn on the same line is running. */
+  async function marvsTurn(): Promise<{ say: (line: string) => Promise<void>; finish: (id: string, text?: string) => Promise<void> }> {
+    const say = await call(['Sui', 'Marv']);
+    const finish = slowAnswers();
+    await say('Sui, how are you?');
+    await finish('sui', 'fine');
+    await later(300);
+    expect(asked()).toEqual(['sui', 'marv']);
+    react.mockClear();
+    return { say, finish };
+  }
+
+  it('still gets a reaction, when a new line came right after he spoke', async () => {
+    const { say, finish } = await marvsTurn();
+    await finish('marv', 'me too');
+    await say('so what now?');
+    await finish('sui');
+    await finish('marv', 'chess maybe');
+    await later(3_000);
+    expect(react.mock.calls.map((c) => c[0])).toMatchObject([{ characterId: 'sui', speakerName: 'Marv', text: 'chess maybe' }]);
+  });
+
+  it('typing meanwhile: what he says is heard and opens no reaction, his next line on his own does', async () => {
+    const { finish } = await marvsTurn();
+    (await import('../voice/voiceBridge')).notifyPlayerText('sui', 'look at this');
+    await finish('marv', 'me too');
+    await later(3_000);
+    expect(observed()).toContainEqual({ characterId: 'sui', from: 'Marv', text: 'me too' });
+    expect(react).not.toHaveBeenCalled();
+    speak('marv', 'oh, a village');
+    await later(3_000);
+    expect(react.mock.calls.map((c) => c[0])).toMatchObject([{ characterId: 'sui', text: 'oh, a village' }]);
+  });
+});
+
+describe('an answer cut short by a line with another name', { timeout: 120_000 }, () => {
+  it.each(['Marv, join my world', 'Bye Marv, talk later', 'Marv, remember my exam is on Friday'])('is asked for again: %s', async (request) => {
+    const say = await call(['Sui', 'Marv']);
+    const finish = slowAnswers();
+    await say(request);
+    await say('Sui, how was your day?');
+    expect(asked()).toEqual(['marv', 'sui']);
+    // Both lines are in his transcript, in order, before his new turn: the first
+    // came with the turn that was stopped, the second here.
+    expect(observed().filter((o) => o.characterId === 'marv')).toEqual([{ characterId: 'marv', from: 'player', text: 'Sui, how was your day?', stop: true }]);
+    await finish('sui', 'good!');
+    await later(300);
+    expect(asked()).toEqual(['marv', 'sui', 'marv']);
+    expect(orderOf('marv')).toEqual({ asked: 'after', first: 'Sui', answered: true, unfinished: true });
+  });
+
+  it('is still open when a third line comes before his turn', async () => {
+    const say = await call(['Sui', 'Marv', 'Lyra']);
+    const finish = slowAnswers();
+    await say('Marv, join my world');
+    await say('Sui, how was your day?');
+    await say('Lyra, and yours?');
+    await finish('lyra', 'fine');
+    await later(300);
+    expect(orderOf('marv')).toMatchObject({ asked: 'after', first: 'Lyra', unfinished: true });
+    expect(orderOf('sui')).toMatchObject({ asked: 'after', first: 'Lyra', unfinished: true });
+    await finish('marv', 'joining');
+    await finish('sui');
+    await say('Sui, tell me more');
+    await finish('sui', 'well');
+    await later(300);
+    expect(orderOf('marv')).toEqual({ asked: 'after', first: 'Sui', answered: true });
+  });
+
+  it('is asked for once more with the next line when that has no name', async () => {
+    const say = await call(['Sui', 'Marv']);
+    slowAnswers();
+    await say('Marv, join my world');
+    await say('it is raining here');
+    expect(asked()).toEqual(['marv', 'sui', 'marv']);
+    await later(8_000);
+    expect(asked()).toEqual(['marv', 'sui', 'marv']);
+  });
+});
+
+describe('others on the call', { timeout: 120_000 }, () => {
+  it('a joining companion finishes her greeting before she is asked', async () => {
+    const say = await call(['Sui', 'Marv']);
+    const finish = slowAnswers();
+    const { useVoiceStore } = await import('./useVoiceStore');
+    const { useDataStore } = await import('./useDataStore');
+    useDataStore.setState({ characters: [...useDataStore.getState().characters, { id: 'lyra', name: 'Lyra' }] as never });
+    let greeted = (): void => {};
+    greet.mockImplementation(() => new Promise<void>((r) => { greeted = r; }));
+    useVoiceStore.getState().addParticipant('lyra');
+    await say('Sui, look who is here');
+    await finish('sui', 'oh hi');
+    await later(1_000);
+    expect(asked()).toEqual(['sui', 'marv']);
+    speak('lyra', 'hey everyone');
+    greeted();
+    await later(300);
+    expect(asked()).toEqual(['sui', 'marv', 'lyra']);
+  });
+
+  it('typing asks the ones who wait right away, and stops nobody', async () => {
+    const say = await call(['Sui', 'Marv', 'Lyra']);
+    const finish = slowAnswers();
+    const { notifyPlayerText } = await import('../voice/voiceBridge');
+    await say('Marv, go to the bridge');
+    observe.mockClear();
+    notifyPlayerText('sui', 'look at this link');
+    await later(100);
+    expect(observed()).toEqual([
+      { characterId: 'marv', from: 'player', text: 'look at this link' },
+      { characterId: 'lyra', from: 'player', text: 'look at this link' },
+    ]);
+    // Sui answers both in the turn the chat store starts for her.
+    expect(asked()).toEqual(['marv', 'lyra']);
+    expect(orderOf('lyra')).toEqual({ asked: 'after' });
+    // The typed line is the newer one: her answer to it is what the room picks
+    // up, and an answer to the spoken one is only heard.
+    react.mockClear();
+    speak('sui', 'cool link');
+    await finish('lyra', 'which bridge?');
+    await finish('marv');
+    await later(3_000);
+    expect(observed()).toContainEqual({ characterId: 'sui', from: 'Lyra', text: 'which bridge?' });
+    expect(react.mock.calls.map((c) => c[0])).toMatchObject([{ speakerName: 'Sui', text: 'cool link' }]);
+  });
+
+  it('one in a game gets the line at once, whoever is named', async () => {
     const say = await call(['Sui', 'Marv', 'Lyra'], ['Sui']);
+    slowAnswers();
     await say('Marv, how was your day?');
     expect(asked().sort()).toEqual(['marv', 'sui']);
-    expect(chatSend.mock.calls.filter((c) => 'called' in c[0]).map((c) => c[0].characterId)).toEqual(['marv']);
+    expect(orderOf('sui')).toBeUndefined();
     expect(heardFromPlayer()).toEqual(['lyra']);
+  });
+
+  it.each(['chess', 'draw'])('one playing %s gets the line at once, and answers through the game', async (game) => {
+    const say = await call(['Sui', 'Marv', 'Lyra']);
+    const { useChessStore } = await import('./useChessStore');
+    const { useDrawStore } = await import('./useDrawStore');
+    if (game === 'chess') useChessStore.setState({ games: { sui: { status: 'playing' } } as never });
+    else useDrawStore.setState({ games: { sui: { phase: 'drawing' } } as never });
+    const finish = slowAnswers();
+    await say('Marv, how was your day?');
+    expect(asked().sort()).toEqual(['marv', 'sui']);
+    expect(heardFromPlayer()).toEqual(['lyra']);
+    await finish('marv', 'long');
+    await later(300);
+    expect(asked()).toHaveLength(3);
+
+    // Named herself: her send returns before she has said anything.
+    chatSend.mockClear();
+    chatSend.mockImplementation(async () => ({ replies: [], routed: true }));
+    await say('Sui, your move');
+    await later(1_500);
+    expect(asked()).toEqual(['sui']);
+    speak('sui', 'thinking');
+    await later(1_200);
+    expect(asked()).toEqual(['sui', 'marv', 'lyra']);
+  });
+
+  it('a companion asked at once with others keeps her turn when another one speaks first', async () => {
+    const say = await call(['Sui', 'Marv']);
+    const finish = slowAnswers();
+    await say('what shall we do?');
+    await finish('sui', 'nether!');
+    await later(3_000);
+    expect(react).not.toHaveBeenCalled();
+    await finish('marv');
+    await later(500);
+    expect(react.mock.calls.map((c) => c[0])).toMatchObject([{ characterId: 'marv', speakerName: 'Sui', text: 'nether!' }]);
+  });
+});
+
+describe('reply_latency on a group call', { timeout: 120_000 }, () => {
+  it('says how many were on, whether a name decided the order, and when nobody answered', async () => {
+    const say = await call(['Sui', 'Marv']);
+    latency.mockClear();
+    const finish = slowAnswers();
+    await say('Marv, you there?');
+    await finish('marv');
+    await later(300);
+    expect(latency).not.toHaveBeenCalled(); // Sui may still answer
+    await finish('sui');
+    await later(5_000);
+    expect(latency.mock.calls.map((c) => c[0])).toMatchObject([{ outcome: 'silent', companions: 2, asked_first: 'named' }]);
+    await say('anybody?');
+    await finish('sui');
+    await finish('marv');
+    await later(5_000);
+    expect(latency.mock.calls.at(-1)![0]).toMatchObject({ outcome: 'silent', companions: 2, asked_first: 'everyone' });
+    expect(JSON.stringify(latency.mock.calls)).not.toMatch(/marv|sui|anybody/i);
   });
 });

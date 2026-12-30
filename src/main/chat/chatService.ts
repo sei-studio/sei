@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type Anthropic from '@anthropic-ai/sdk';
-import type { ChatMessage, ChatOpenedOptions, ChatSendResult, LanState, SpokenLineContext } from '../../shared/ipc';
+import type { CallLineOrder, ChatMessage, ChatOpenedOptions, ChatSendResult, LanState, SpokenLineContext } from '../../shared/ipc';
 import { forgeHostBlock, FORGE_HOST_BLOCKED, summonBlockedProps, type LanHost } from '../../shared/ipc';
 import { loadAnalytics } from '../lazyAnalytics';
 import type { GameId, WorldStates } from '../../shared/gameIpc';
@@ -45,7 +45,7 @@ import {
   chatSurfaceTools,
   QUIT_TOOL,
   SELF_LAUNCH_GAMES,
-  CALLED_BY_NAME_NOTE,
+  callLineOrderNote,
 } from './chatPrompts';
 import { isWebTool, webToolsFor, splitTextAroundServerSearch, replyTextOf, mergeFollowUpContent } from '../../bot/web/webTools.js';
 import { getChatWebSession, resolveWebSearchSettings } from '../llm/webSearchSettings';
@@ -412,6 +412,8 @@ const VOICE_WINDOW_STEP = 10;
  * reply. Keyed by characterId; the entry is the current turn's controller.
  */
 const inflight = new Map<string, AbortController>();
+/** Turns that greet (T871): a line the player says to somebody else leaves them alone. */
+const greetings = new WeakSet<AbortController>();
 
 /** Sentinel thrown when a turn was interrupted/superseded (not a real failure). */
 export const CHAT_ABORTED = 'CHAT_ABORTED';
@@ -1100,9 +1102,10 @@ async function sendChatMessageImpl(
     /** 261112: a voice line that cut the companion off mid-line. Only the
      * in-game route carries it (the bot frames the turn as a cut-in). */
     interrupted?: { line: string };
-    /** T871: on a group call, the player called her by name (calledByName in the
-     * renderer's voice director), so the turn says the line is hers. */
-    called?: boolean;
+    /** T871: who is asked first about a group-call line. With 'after' the line
+     * is in her transcript already (observeVoiceLine), under what was said to
+     * it since; the turn itself is like any other, tools included. */
+    order?: CallLineOrder;
     /** 261124: typed in the composer. On a call the player's row keeps `voice`
      * (the call's) but gains `typed`, so the chat still shows it. The reply is
      * spoken and stays hidden. */
@@ -1147,7 +1150,7 @@ async function sendChatMessageImpl(
       ...(args.voiceCall === true ? { voice: true } : {}),
       ...(args.voiceCall === true && args.typed === true ? { typed: true } : {}),
     };
-    await appendTurnRow(args.characterId, userMsg);
+    if (args.order?.asked !== 'after') await appendTurnRow(args.characterId, userMsg);
 
     // Task 4 — if the companion is live in-game, route this message INTO that
     // session (same brain + prompt cache) instead of the standalone chat brain,
@@ -1246,7 +1249,7 @@ async function sendChatMessageImpl(
     // 261105 (T336): with her room editor open, the decorating-together note (what changed since her last turn).
     const editorNote = prep.room ? editorTurnNote(args.characterId, { now: Date.now(), onCall: args.voiceCall === true }) : '';
     const roomNote = roomChangeTurnNote(args.characterId, prep.room);
-    const calledNote = args.called && args.voicePeers?.length ? CALLED_BY_NAME_NOTE : '';
+    const orderNote = callLineOrderNote(args.order);
     let attached: ReturnType<typeof attachmentBlocks> = [];
     /** What this turn adds to the transcript. Its own step, so a refused turn can be put together again from other rows (llm/refusedTurn.ts). */
     const dress = (msgs: LlmMessage[]): LlmMessage[] => {
@@ -1254,7 +1257,7 @@ async function sendChatMessageImpl(
       // Prompt caching (260706): mark the last message AFTER every foldUserNote:
       // the transcript is then cached prefix-incrementally across the call's turns.
       markLastMessageCached(msgs as typeof messages);
-      appendUncachedTail(msgs as typeof messages, roomNote, editorNote, prep.clockNote, calledNote);
+      appendUncachedTail(msgs as typeof messages, roomNote, editorNote, prep.clockNote, orderNote);
       if (attached.length) appendUncachedBlocks(msgs as typeof messages, attached);
       return msgs;
     };
@@ -1284,6 +1287,8 @@ async function sendChatMessageImpl(
         .catch(() => {});
     }
     dress(messages as LlmMessage[]);
+    /** The player's line among the rows: written before this turn when she is asked after another (T871). */
+    const lineRow = args.order?.asked === 'after' ? [...prep.history].reverse().find((m) => m.role === 'user' && m.text === args.text) ?? userMsg : userMsg;
     /** What follows is added by this turn: a picture, her tool calls and their results. */
     const dressed = messages.length;
     if (editorNote && args.voiceCall === true) await appendCallPicture(args.characterId, prep.room, llm, messages);
@@ -1513,7 +1518,7 @@ async function sendChatMessageImpl(
         onRetry: () => { streamBuf = ''; shortLeadIn = ''; },
         rows: {
           history: prep.history,
-          line: userMsg,
+          line: lineRow,
           said: () => streamedReplies.map((m) => m.id),
           rebuild: (rows) => [...dress(prep.toModel(rows) as LlmMessage[]), ...(messages.slice(dressed) as LlmMessage[])],
         },
@@ -2144,6 +2149,7 @@ async function sendVoiceGreetingTurnImpl(
   inflight.get(characterId)?.abort();
   const ctrl = new AbortController();
   inflight.set(characterId, ctrl);
+  greetings.add(ctrl);
   try {
     const prep = await prepareChatTurn(characterId, {
       openWorldDetected: false,
@@ -2228,12 +2234,15 @@ export async function observeVoiceLine(
   characterId: string,
   from: string,
   text: string,
+  /** T871: she is asked about this line in a moment (CallLineOrder 'after'). An
+   * answer she is still writing to an older line stops here, as it does when
+   * she is asked at once (sendChatMessageImpl), and her turn then has both
+   * lines in view. A greeting is no answer, so it goes on. */
+  opts: { stop?: boolean } = {},
 ): Promise<void> {
   const isPlayer = from === 'player' || from === '';
-  // T871: the player has moved on to somebody else, so an answer she is still
-  // writing to their previous line stops here, as it does when she is asked
-  // the new line herself (sendChatMessageImpl).
-  if (isPlayer) cancelInflightTurn(characterId);
+  const running = inflight.get(characterId);
+  if (opts.stop && running && !greetings.has(running)) running.abort();
   const row: ChatMessage = {
     id: randomUUID(),
     role: 'user',

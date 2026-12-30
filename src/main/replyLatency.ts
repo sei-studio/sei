@@ -61,6 +61,9 @@
  *     voice path `own_voice_wait_ms` (DURATION: the answer's audio was ready
  *     and another clip was playing; 0 = no wait) + `own_voice_wait_on`
  *     (OWN_VOICE_WAITS: what was playing; absent = no wait).
+ *     261230 (T871), group calls only: `companions` (how many are on the
+ *     call) + `asked_first` (ASKED_FIRST: did a name in the line decide the
+ *     order).
  *   - minecraft, and chat on the in_game path (261126, O5): BOT_PHASE_KEYS +
  *     `busy_at_line`, timed in the bot from the player line (see below).
  *   - chat, app path only (261125, O5): CHAT_PHASE_KEYS, ms from the
@@ -177,6 +180,8 @@ export const VOICE_COUNT_KEYS = [
   'stt_local_queued',
   // 261225 (T796), backseat: LLM requests started before the first line.
   'llm_calls',
+  // 261230 (T871), group calls: companions on the call.
+  'companions',
 ] as const;
 export type VoiceCountKey = (typeof VOICE_COUNT_KEYS)[number];
 export type VoiceCounts = Partial<Record<VoiceCountKey, number>>;
@@ -298,6 +303,8 @@ export interface ReplyLatencySample {
   screenSttFlush?: (typeof SCREEN_STT_FLUSHES)[number];
   /** 261228 (T843): what a ready answer waited behind. */
   ownVoiceWaitOn?: (typeof OWN_VOICE_WAITS)[number];
+  /** 261230 (T871), group calls (replyClock.ts). */
+  askedFirst?: (typeof ASKED_FIRST)[number];
   /** 261216, bot-timed turns only (see BOT_REPLY_KINDS). */
   replyKind?: (typeof BOT_REPLY_KINDS)[number];
   addressed?: (typeof BOT_ADDRESSED)[number];
@@ -324,6 +331,8 @@ export const VOICE_LINE_FROM = [...SPOKEN_REPLY_PATHS, 'none'] as const;
 export const VOICE_TURN_IN_FLIGHT = SPOKEN_TURN_IN_FLIGHT;
 export const SCREEN_STT_FLUSHES = ['skipped', 'settled', 'timeout'] as const;
 export const OWN_VOICE_WAITS = ['answer', 'comment', 'other'] as const;
+/** 261230 (T871), voice: a name in the line decided who was asked first, or all were asked at once. */
+export const ASKED_FIRST = ['named', 'everyone'] as const;
 /** 261218 (T715), voice: whose transcript the turn used (renderer sttTiming.ts). */
 export { STT_PROVIDERS };
 /**
@@ -455,6 +464,7 @@ export function replyLatencyProps(s: ReplyLatencySample): Record<string, string 
     if (s.ownVoiceWaitOn && (OWN_VOICE_WAITS as readonly string[]).includes(s.ownVoiceWaitOn)) {
       props.own_voice_wait_on = s.ownVoiceWaitOn;
     }
+    if (s.askedFirst && (ASKED_FIRST as readonly string[]).includes(s.askedFirst)) props.asked_first = s.askedFirst;
   }
   if (s.outcome === 'aborted' && s.abortCause) props.abort_cause = s.abortCause;
   if (s.outcome === 'aborted' && s.abortStage) props.abort_stage = s.abortStage;
@@ -532,6 +542,8 @@ const RendererSampleSchema = z.object({
   own_voice_wait_ms: PhaseSchema,
   own_voice_wait_on: z.enum(OWN_VOICE_WAITS).optional().catch(undefined),
   llm_calls: CountSchema,
+  companions: CountSchema,
+  asked_first: z.enum(ASKED_FIRST).optional().catch(undefined),
   line_from: z.enum(VOICE_LINE_FROM).optional().catch(undefined),
   turn_in_flight: z.enum(VOICE_TURN_IN_FLIGHT).optional().catch(undefined),
   screen_stt_flush: z.enum(SCREEN_STT_FLUSHES).optional().catch(undefined),
@@ -578,6 +590,7 @@ export function sanitizeRendererReplyLatency(raw: unknown): ReplyLatencySample |
     ...(d.turn_in_flight ? { turnInFlight: d.turn_in_flight } : {}),
     ...(d.screen_stt_flush ? { screenSttFlush: d.screen_stt_flush } : {}),
     ...(d.own_voice_wait_on ? { ownVoiceWaitOn: d.own_voice_wait_on } : {}),
+    ...(d.asked_first ? { askedFirst: d.asked_first } : {}),
     ...(d.outcome === 'aborted' && d.abort_cause ? { abortCause: d.abort_cause } : {}),
     ...(d.outcome === 'aborted' && d.abort_stage ? { abortStage: d.abort_stage } : {}),
   };

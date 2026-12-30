@@ -595,6 +595,12 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   never the sample. The client's own share can be measured offline with
   `SEI_LATENCY_HARNESS=1 npx vitest run src/main/chat/voiceLatency.harness.test.ts`
   (real main pipeline, local proxy stand-in with fixed delays).
+  Group calls (261230, T871), only with two or more companions on:
+  `companions` (how many) and `asked_first` (`named` = one companion's name in
+  the line decided the order, so the others were asked after her; `everyone` =
+  all at once). A line nobody answered is `outcome: silent` with these set; it
+  is known only once the turns of those who waited are over. Neither says
+  which name or what was said.
   Backseat split (261215, T696; same scale, ms from the dispatch, absent when
   not reached): `frames_ms` (the renderer's grid composite for the line came
   back), `tick_sent_ms` (tick handed to IPC once the composite and the

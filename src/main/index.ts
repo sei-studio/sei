@@ -2034,7 +2034,7 @@ async function bootstrap(): Promise<void> {
         updateHomeNextStep(id, (dir) => consumeNextStep(dir, Date.now(), { game }));
         return;
       }
-      void (async () => {
+      return (async () => {
         // 261014: the plan this greeting should raise, read BEFORE it is
         // marked used (consumeNextStep), so the two cannot race. A group
         // joiner only announces itself, so it gets none.

@@ -118,6 +118,13 @@
  *     answered Backseat samples of 0.7.4, p50 ~0.3 s). Such a sample keeps
  *     every value it had at that moment and is sent once this turn's own
  *     answer sounds, or the turn ends, so it can carry the wait too.
+ *
+ * 261230 (T871), group calls only (two or more companions):
+ *   - companions: how many were on the call.
+ *   - asked_first: 'named' = one companion's name in the line decided the
+ *     order, and somebody waited for her; 'everyone' = all asked at once.
+ *   A line nobody answered is outcome 'silent' here as on any call: the turns
+ *   of those who waited count, so it is known only after theirs.
  */
 import type { QueueBlocker, QueueWait } from './queueWait';
 import { speechPhasesOf, type SpeechCounts, type SpeechPhases, type SpeechTiming, type SttProvider } from './sttTiming';
@@ -195,6 +202,15 @@ export interface VoiceReplySample extends VoiceReplyPhases, VoiceReplyCounts, Sp
   screen_stt_flush?: ScreenSttFlush;
   /** 261228 (T843), see the header. */
   own_voice_wait_on?: QueueBlocker;
+  /** 261230 (T871), see the header. */
+  companions?: number;
+  asked_first?: VoiceAskedFirst;
+}
+export type VoiceAskedFirst = 'named' | 'everyone';
+/** 261230 (T871): who was on the call for a line, and in what order they were asked. */
+export interface VoiceLineRoom {
+  companions: number;
+  askedFirst: VoiceAskedFirst;
 }
 
 /** Main's wall-clock stamps for the send that produced a line (SpokenLineContext.replyTiming). */
@@ -239,8 +255,9 @@ export interface VoiceReplyClock {
   reset(): void;
   /** A player utterance was dispatched as turn `seq` (the director's token).
    * `speechEndAt`: wall-clock end of the player's voice, when the mic knows it.
-   * `speech` (261218, T715): that wait split by stage (sttTiming.ts). */
-  utterance(seq: number, path: VoiceReplyPath, speechEndAt?: number, speech?: SpeechTiming): void;
+   * `speech` (261218, T715): that wait split by stage (sttTiming.ts).
+   * `room` (261230, T871): sent on a group call. */
+  utterance(seq: number, path: VoiceReplyPath, speechEndAt?: number, speech?: SpeechTiming, room?: VoiceLineRoom): void;
   /** A companion line was queued for TTS. For the turn's FIRST line, returns
    * the callback to run when that line's first audio bytes arrive; else null. */
   lineQueued(timing?: VoiceLineTiming): (() => void) | null;
@@ -283,6 +300,8 @@ interface Pending {
   wait?: QueueWait;
   /** 261218 (T715): snapshotted at the dispatch. */
   speech: ReturnType<typeof speechPhasesOf>;
+  /** 261230 (T871) */
+  room?: VoiceLineRoom;
 }
 
 /** A non-negative integer offset, or undefined (a clock that stepped backwards
@@ -326,6 +345,7 @@ export function createVoiceReplyClock(deps: VoiceReplyClockDeps): VoiceReplyCloc
     ...(p.lineFrom ? { line_from: p.lineFrom } : {}),
     ...(p.turnInFlight ? { turn_in_flight: p.turnInFlight } : {}),
     ...(p.screenFlush ? { screen_stt_flush: p.screenFlush } : {}),
+    ...(p.room && p.room.companions > 1 ? { companions: p.room.companions, asked_first: p.room.askedFirst } : {}),
   });
 
   const resolve = (outcome: VoiceReplyOutcome, cause?: VoiceAbortCause): void => {
@@ -360,7 +380,7 @@ export function createVoiceReplyClock(deps: VoiceReplyClockDeps): VoiceReplyCloc
       resolve('aborted', 'call_reset');
       turn = 0;
     },
-    utterance(seq, path, speechEndAt, speech) {
+    utterance(seq, path, speechEndAt, speech, room) {
       resolve('aborted', 'next_utterance');
       turn += 1;
       const wall0 = wallNow();
@@ -385,6 +405,7 @@ export function createVoiceReplyClock(deps: VoiceReplyClockDeps): VoiceReplyCloc
         phases,
         counts: {},
         speech: split,
+        room,
       };
       pending = p;
       later(p, giveUpMs, () => (p.queued || p.failed ? 'error' : 'silent'));

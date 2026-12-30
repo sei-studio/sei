@@ -114,7 +114,7 @@ import { appendMessage } from '../src/main/chat/chatStore';
 import { _setUserDataOverride } from '../src/main/paths';
 import { devRoomSource, setRoomSource } from '../src/main/seilink/roomContext';
 import { setCallActive } from '../src/main/voice/callState';
-import type { ChatMessage, SpokenLineContext } from '../src/shared/ipc';
+import type { CallLineOrder, ChatMessage, SpokenLineContext } from '../src/shared/ipc';
 import { costUsd, MODEL_PRICES } from '../src/shared/llmUsage';
 
 const OUT = path.resolve(process.env.GC_OUT ?? 'group-call-eval');
@@ -249,8 +249,8 @@ it('group call eval', { timeout: 60 * 60_000 }, async () => {
       // does, with a greeting from everyone and one player line, so the director's records are the usual ones.
       voiceGreet: async (id: string) => push?.({ characterId: id, message: row('companion', 'Hey.', Date.now()), speech: {} }),
       // The same arguments the chat:send, voice:observe and voice:companion-turn handlers pass on (main/ipc.ts).
-      chatSend: (a: { characterId: string; text: string; voicePeers?: string[] }) => t0 === 0 ? Promise.resolve({ replies: [], streamed: true }) : working(sendChatMessage({ ...a, voiceCall: true }, deps)),
-      voiceObserve: (a: { characterId: string; from: string; text: string }) => t0 === 0 ? Promise.resolve() : observeVoiceLine(a.characterId, a.from, a.text),
+      chatSend: (a: { characterId: string; text: string; voicePeers?: string[]; order?: CallLineOrder }) => t0 === 0 ? Promise.resolve({ replies: [], streamed: true }) : working(sendChatMessage({ ...a, voiceCall: true }, deps)),
+      voiceObserve: (a: { characterId: string; from: string; text: string; stop?: boolean }) => t0 === 0 ? Promise.resolve() : observeVoiceLine(a.characterId, a.from, a.text, { stop: a.stop }),
       voiceCompanionTurn: async (a: { characterId: string; speakerName: string; text: string; peers: string[]; depth?: number }) => {
         if (t0 === 0 || ++reactions > MAX_REACTIONS) return [];
         const out = await working(sendCompanionVoiceTurn(a.characterId, a));
