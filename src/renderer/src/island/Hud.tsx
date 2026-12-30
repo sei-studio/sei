@@ -1,6 +1,6 @@
 /**
  * Hud (T845): the few controls on the bare town. Party faces, menu, chat,
- * call, play, the usage star and the turn arrows; everything else is a building.
+ * call, play, the usage star and the other view; everything else is a building.
  */
 import React from 'react';
 import { MAX_COMPANION_SLOTS, type Character } from '@shared/characterSchema';
@@ -24,8 +24,6 @@ export interface HudProps {
   cloud: readonly CloudOnly[];
   activityOf: (id: string) => Activity;
   onFace: (id: string) => void;
-  /** -1: the near side moves with the left arrow. */
-  onTurn: (step: -1 | 1) => void;
   /** Between looking at a corner and looking at a side. */
   onView: () => void;
   /** Show one line for a moment (null does nothing). */
@@ -55,7 +53,7 @@ function faceLabel(t: ReturnType<typeof useT>, name: string, activity: Activity)
   return activity ? t('{name}, playing a game', { name }) : name;
 }
 
-export function Hud({ party, cloud, activityOf, onFace, onTurn, onView, say }: HudProps): React.ReactElement {
+export function Hud({ party, cloud, activityOf, onFace, onView, say }: HudProps): React.ReactElement {
   const t = useT();
   const box = useIslandStore((s) => s.box);
   const setBox = useIslandStore((s) => s.setBox);
@@ -127,12 +125,19 @@ export function Hud({ party, cloud, activityOf, onFace, onTurn, onView, say }: H
         )}
       </div>
 
-      {/* The rail carries this button when it is shown. */}
-      {showRail ? null : (
-        <div className={styles.update}>
-          <UpdateRailButton />
-        </div>
-      )}
+      <div className={styles.corner}>
+        {/* The rail carries this button when it is shown. */}
+        {showRail ? null : (
+          <div className={styles.update}>
+            <UpdateRailButton />
+          </div>
+        )}
+        {quick ? null : (
+          <button type="button" className={styles.view} onClick={onView} aria-label={t('Flat or diagonal view')} title={t('Flat or diagonal view')} data-key="view">
+            <IslandIcon name="view" />
+          </button>
+        )}
+      </div>
 
       {quick ? null : (
         <>
@@ -198,24 +203,6 @@ export function Hud({ party, cloud, activityOf, onFace, onTurn, onView, say }: H
                 <Ico icon="star" label={usage} onClick={() => navigate({ kind: 'credits', from: 'nav' })} />
               )}
             </div>
-          </div>
-
-          <div className={styles.turn}>
-            <button type="button" className={styles.arrow} onClick={() => onTurn(-1)} aria-label={t('Turn the town left')} data-key="turn-left">
-              <IslandIcon name="left" />
-            </button>
-            <button
-              type="button"
-              className={styles.arrow}
-              onClick={onView}
-              aria-label={t('Flat or diagonal view')}
-              title={t('Flat or diagonal view')}
-            >
-              <IslandIcon name="view" />
-            </button>
-            <button type="button" className={styles.arrow} onClick={() => onTurn(1)} aria-label={t('Turn the town right')} data-key="turn-right">
-              <IslandIcon name="right" />
-            </button>
           </div>
 
           <div className={styles.right}>
