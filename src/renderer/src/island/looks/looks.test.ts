@@ -130,6 +130,15 @@ describe('written looks', () => {
     expect(near(s.bottomColor, '#26232d')).toBeLessThan(10);
     expect(near(s.extraColor, '#c23a38')).toBeLessThan(10);
   });
+  it('a sheet of any length is read at once: it can come from somebody else', () => {
+    const long = 'long hair, '.repeat(9_000) + 'a silver braid',
+      dashes = '-a'.repeat(50_000);
+    const t0 = performance.now();
+    const seen = readSheet({ appearance: { hair: long, outfit: 'a blazer, '.repeat(10_000), accessories: Array.from({ length: 50_000 }, () => 'a long red scarf'), eyes: 'wide '.repeat(20_000) } });
+    readDescription(`${dashes} hair the ${dashes}`, true);
+    expect(performance.now() - t0).toBeLessThan(700);
+    expect(seen).toMatchObject({ hair: 'Long, straight', top: 'Jacket' });
+  });
   it('a description only counts where it can hardly mean anything else', () => {
     expect(readDescription('A grumpy robot who fixes ships.', true).being).toEqual({ kind: 'robot' });
     // With a human face in the portrait it is a word about character.
