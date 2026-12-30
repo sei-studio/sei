@@ -76,7 +76,7 @@ describe('come with me', () => {
     expect(ask('sui', 'stay').text).toBe('You are staying where you are.');
     run(20);
     expect(Math.hypot(body('sui').x - x, body('sui').y - y)).toBeLessThan(0.6);
-    expect(around('sui')).toMatch(/^On the island: You are out on the island\. Mika's figure is on the bridge\./);
+    expect(around('sui')).toMatch(/^You look around\. You are out on the island\. Mika is the one you are talking to, and their figure is on the bridge\./);
   });
   it('"stay" after a walk together leaves her standing beside the player', () => {
     ask('sui', 'follow');
@@ -146,7 +146,7 @@ describe('go to Pip', () => {
     expect(around('pip')).toContain('Sui is walking to you.');
     run(40);
     expect(between('sui', 'pip')).toBeLessThan(2);
-    expect(around('sui')).toMatch(/^On the island: You are by the guild with Mika and Pip\./);
+    expect(around('sui')).toMatch(/^You look around\. You are by the guild with Mika and Pip\./);
     // She came to Pip; she does not walk along from then on.
     player('bridge');
     run(25);

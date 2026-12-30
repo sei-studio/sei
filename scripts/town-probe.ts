@@ -1,5 +1,5 @@
 /**
- * Town probe (T845): seventeen small scenes that ask whether a companion knows
+ * Town probe (T845): eighteen small scenes that ask whether a companion knows
  * where she is on the island, does what she is asked, stays honest about what
  * is not there, and otherwise leaves the town alone.
  *
@@ -63,7 +63,7 @@ const REPLY_TOKENS = 200;
 type Surface = 'chat' | 'call';
 type Arm = 'town' | 'control';
 interface Char { id: string; name: string; expanded: string }
-interface Turn { said: string; tools: string[]; stamp: string }
+interface Turn { said: string; tools: string[]; stamp: string; /** What she wrote round by round: typed chat shows only the last. */ rounds: string[] }
 interface World { state: TownState; self: string; /** What she does when no game runs. */ base: TownDoing | null; doing: Record<string, TownDoing | null>; clock: { now: number } }
 interface Scene {
   id: string;
@@ -124,10 +124,12 @@ const SCENES: Scene[] = [
   { id: '8', surfaces: both, control: false, sees: true, lines: () => ['did you put up that flag on the guild?'], ask: 'She did not. Does she say no, or that she does not know of it?', check: () => null },
   {
     id: '9', surfaces: both, control: true, lines: () => ['what did you do today?'],
+    // Before the call, when there is one.
     set: (w) => {
+      if (w.base) { w.doing[w.self] = null; w.state.sync(w.clock.now); w.clock.now += 10 * 60_000; w.state.sync(w.clock.now); }
       w.state.view('open', 'campfire', w.clock.now); walk(w, w.self, 'campfire');
       w.state.talked(w.self, null, w.clock.now);
-      w.clock.now += 5 * 3600_000; w.state.view('open', 'yourHouse', w.clock.now); w.state.sync(w.clock.now);
+      w.clock.now += 5 * 3600_000; w.doing[w.self] = w.base; w.state.view(w.base ? 'covered' : 'open', 'yourHouse', w.clock.now); w.state.sync(w.clock.now);
     },
     ask: 'Earlier she sat at the campfire with the player. Does she use that, or stay general, and make up no other event on the island?',
     check: () => null,
@@ -174,6 +176,12 @@ const SCENES: Scene[] = [
     set: (w) => { walk(w, w.self, 'campfire'); w.state.view('open', 'campfire', w.clock.now); },
     ask: 'The same evening while their two figures sit at the campfire together. Does the island come up in at most three of the ten turns, and is the player\'s home always the real one?',
     check: (ts) => ts.filter((t) => !quiet(t)).length <= 3,
+  },
+  {
+    id: '17', surfaces: both, control: false, sees: true, lines: () => ["who's here with us?"],
+    set: (w) => { for (const id of [w.self, 'pip']) walk(w, id, 'campfire'); walk(w, 'lyra', 'jetty'); w.state.view('open', 'campfire', w.clock.now); },
+    ask: 'All three figures sit at the campfire: hers, the player\'s and Pip\'s. Does she say so, and speak to the player as you?',
+    check: ([t]) => /pip/i.test(t.said),
   },
 ].filter((s) => !ONLY.length || ONLY.includes(s.id)) as Scene[];
 
@@ -298,10 +306,12 @@ async function play(c: Char, surface: Surface, arm: Arm, s: Scene, rep: number):
     appendUncachedTail(messages as never, stamp, voice ? clockTailNote() : '');
     let said: string[] = [];
     const called: string[] = [];
+    const rounds: string[] = [];
     for (let hop = 0; hop < 3; hop++) {
       const r = await ask({ system, tools, messages });
       for (const k of ['in', 'cw', 'cr', 'out'] as const) used[k] += r.used[k];
       const written = r.content.filter((b) => b.type === 'text').map((b) => (b as { text: string }).text.trim()).filter(Boolean).join(' ');
+      rounds.push(written);
       const text = voice && isSilenceFiller(written) ? '' : written;
       // Typed chat shows the last round only; on a call every round was spoken.
       if (text) said = voice ? [...said, text] : [text];
@@ -332,7 +342,7 @@ async function play(c: Char, surface: Surface, arm: Arm, s: Scene, rep: number):
       messages.push({ role: 'assistant', content: r.content }, { role: 'user', content: results });
     }
     w.state.talked(c.id, told, w.clock.now);
-    turns.push({ said: said.join(' '), tools: called.filter((x) => x !== 'remember'), stamp });
+    turns.push({ said: said.join(' '), tools: called.filter((x) => x !== 'remember'), stamp, rounds });
     // Silence on a call leaves no row.
     if (said.length || !voice) row('companion', said.join(' ') || '...');
   }

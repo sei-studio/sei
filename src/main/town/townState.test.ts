@@ -198,14 +198,14 @@ describe('what a turn is told', () => {
   it('look says where everybody is, on a call under its screen too, and moves nobody', () => {
     act('sui', 'go', 'jetty'); arrive('sui'); act('pip', 'go', 'jetty'); arrive('pip'); act('lyra', 'go', 'bridge'); arrive('lyra');
     const before = JSON.stringify(s.snapshot(now));
-    const said = "On the island: You are on the jetty with Pip. Mika's figure is at Mika's house. Lyra is on the bridge.";
+    const said = "You look around. You are on the jetty with Pip. Mika is the one you are talking to, and their figure is at their own house. Lyra is on the bridge.";
     expect(act('sui', 'look', undefined, 'self')).toMatchObject({ ok: true, code: 'looked', text: said });
     s.view('covered', 'yourHouse', now);
     expect(look('sui')).toBe(said);
     expect(JSON.stringify(s.snapshot(now))).toBe(before);
     // An island that is gone has nobody of the player's on it.
     s.view('closed', null, now);
-    expect(look('sui')).toBe('On the island: You are on the jetty with Pip. Lyra is on the bridge.');
+    expect(look('sui')).toBe('You look around. You are on the jetty with Pip. Lyra is on the bridge.');
   });
 });
 

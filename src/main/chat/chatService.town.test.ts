@@ -141,7 +141,7 @@ describe('off', () => {
       const bare = structuredClone(r);
       bare.tools!.pop();
       const persona = bare.system[1];
-      expect(persona.text).toMatch(/\n\nYou and Mika also meet on a small floating island in Sei, as small figures with a house each\. [^\n]*$/);
+      expect(persona.text).toMatch(/\n\nYou and Mika also meet on a small floating island in Sei, as small figures\. [^\n]*$/);
       persona.text = persona.text!.replace(/\n\nYou and Mika also meet on a small floating island[^\n]*$/, '');
       const strip = (q: Req): string => JSON.stringify(q, (k, v) => (k === 'cache_control' ? undefined : v));
       const flat = (q: Req): string => strip({ ...q, messages: q.messages.map((x) => ({ ...x, content: typeof x.content === 'string' ? [{ type: 'text', text: x.content }] : x.content })) });
@@ -218,7 +218,7 @@ describe('the tool in a turn', () => {
   it('a look gets another round, and only what she says then is shown', async () => {
     spies.create.mockResolvedValueOnce(calls('let me see', { do: 'look' })).mockResolvedValueOnce(text('all at home, it seems'));
     const r = JSON.stringify(await say('who is around?'));
-    expect(JSON.stringify(reqs()[1].messages.at(-1))).toContain('On the island: You are at your house.');
+    expect(JSON.stringify(reqs()[1].messages.at(-1))).toContain('You look around. You are at your house.');
     expect(r).toContain('all at home');
     expect(r).not.toContain('let me see');
   });
@@ -268,7 +268,7 @@ describe('the tool in a turn', () => {
     const said = JSON.stringify(await turn());
     expect(said).toContain('here I am');
     expect(said).not.toContain('where am I');
-    expect(JSON.stringify(reqs()[1].messages.at(-1))).toContain('On the island: You are ');
+    expect(JSON.stringify(reqs()[1].messages.at(-1))).toContain('You look around. You are ');
   });
   it.each(alone)('%s: a gesture nobody can see costs no second call', async (_kind, turn) => {
     await townView({ seen: 'covered', playerAt: 'yourHouse' });

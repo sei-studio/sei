@@ -296,12 +296,12 @@ export function lastVisit(self: string, since: (id: string) => number, now: numb
 /** The fixed text at the end of the cached persona block. The same bytes every turn. */
 export function townText(r: Roster, self: string): string {
   const p = playerIs(r);
-  const homes = r.houseOf.has(self) ? ' with a house each' : '';
+  const homes = r.houseOf.has(self) ? 'Each of you has a small house there, and nothing can be added to the houses yet. ' : '';
   return (
     // Where they also meet, not where she is from: her own story stays true next to it.
-    `You and ${p} also meet on a small floating island in Sei, as small figures${homes}. ` +
-    'You are on it right now, even without a game, and with town you walk, wave and dance there and see who is where. ' +
-    `${upper(p)}'s real life is outside it.`
+    `You and ${p} also meet on a small floating island in Sei, as small figures. ` +
+    'You are on it right now, even without a game, and you can walk, wave, dance and look around there. ' +
+    `${homes}${upper(p)}'s real life is outside it.`
   );
 }
 
@@ -404,8 +404,11 @@ export function townAround(v: TownView): string {
   const beside = others.filter((o) => !me.walking && me.at !== null && !o.s.walking && o.s.at === me.at && busyLine('', o.s.doing, r) === null);
   const company = [...(withPlayer ? [p] : []), ...beside.slice(0, MAX_OTHERS).map((o) => o.name), ...(beside.length > MAX_OTHERS ? [`${beside.length - MAX_OTHERS} more`] : [])];
   const lines = [`${placeLine(v, me)}${company.length ? ` with ${list(company)}` : ''}.`];
-  // The figure, by that word: the player is somewhere else.
-  if (!withPlayer && v.playerAt !== null) lines.push(`${upper(p)}'s figure is ${residentAt(r, v.playerAt) === self ? 'at your house' : atPlace(v.playerAt, r, self)}.`);
+  // Who the name is: in typed chat she told Mika that "Mika's at your house".
+  // And the figure, by that word: the player is somewhere else.
+  const theirs = v.playerAt === 'yourHouse' ? 'at their own house' : atPlace(v.playerAt, r, self);
+  if (withPlayer) lines.push(`${upper(p)} is the one you are talking to.`);
+  else if (v.playerAt !== null) lines.push(`${upper(p)} is the one you are talking to, and their figure is ${theirs}.`);
   const rest = others
     .filter((o) => !beside.includes(o))
     .map((o) => {
@@ -422,7 +425,7 @@ export function townAround(v: TownView): string {
     const more = others.length - beside.length - named.length;
     lines.push(`There ${more === 1 ? 'is 1 more companion' : `are ${more} more companions`}.`);
   }
-  return `On the island: ${lines.join(' ')}`;
+  return `You look around. ${lines.join(' ')}`;
 }
 const residentAt = (r: Roster, p: TownPlace): string | null => (isHouse(p) ? residentIn(r, p) : null);
 
@@ -446,7 +449,7 @@ export function townTool(r: Roster, self: string): {
       `Move around the island. Use it when ${p} asks you to go or come somewhere and you want to, and say your line in the same turn. ` +
       `go and sit take a place or a name in what. follow walks along with ${p} until you do something else. stay stops where you are. ` +
       `gesture takes ${TOWN_GESTURES.slice(0, -1).join(', ')} or ${TOWN_GESTURES[TOWN_GESTURES.length - 1]} in what. ` +
-      `When ${p} asks where you are or who is around, look first and answer from what it tells you. ` +
+      `You only know who else is around after a look, so when ${p} asks where you are or who is there, look first, then tell them. ` +
       `Places: ${placeList(r, self)}.`,
     input_schema: {
       type: 'object',

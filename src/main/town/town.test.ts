@@ -31,7 +31,7 @@ describe('what the island reports', () => {
     await townView({ seen: 'closed', playerAt: null });
     waiting.shift()!();
     await open;
-    expect(await look()).toMatch(/^On the island: You are (?!.*Mika)/);
+    expect(await look()).toMatch(/^You look around\. You are (?!.*Mika)/);
   });
   it('the last report counts, whichever is ready first', async () => {
     const first = townView({ seen: 'open', playerAt: 'bridge' }), second = townView({ seen: 'open', playerAt: 'jetty' });
@@ -40,7 +40,7 @@ describe('what the island reports', () => {
     waiting[0]();
     // The older one still gets an answer: how the town is now.
     expect(await first).toMatchObject({ figures: { sui: {} } });
-    expect(await look()).toMatch(/Mika's figure is on the jetty\.|on the jetty with Mika\./);
+    expect(await look()).toMatch(/their figure is on the jetty\.|on the jetty with Mika\./);
   });
 });
 

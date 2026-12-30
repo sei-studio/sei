@@ -104,7 +104,7 @@ describe('her own day', () => {
 describe('the fixed text', () => {
   it('is short and plain, and lets both have a life somewhere else', () => {
     expect(townText(roster, SUI)).toBe(
-      "You and Mika also meet on a small floating island in Sei, as small figures with a house each. You are on it right now, even without a game, and with town you walk, wave and dance there and see who is where. Mika's real life is outside it.",
+      "You and Mika also meet on a small floating island in Sei, as small figures. You are on it right now, even without a game, and you can walk, wave, dance and look around there. Each of you has a small house there, and nothing can be added to the houses yet. Mika's real life is outside it.",
     );
     expect(townText(rosterOf(party, ''), SUI)).toMatch(/^You and the player also meet on .* The player's real life is outside it\.$/);
     // A captain on a ship, somebody from a named city: nothing here says where she is from.
@@ -158,15 +158,15 @@ describe('what look says', () => {
     townAround({ self: SUI, roster, stands: new Map(Object.entries(stands)), playerAt: null, ...o });
   it('says who is with her and where the others are', () => {
     expect(around({ [SUI]: stand('campfire', { sit: true }), pip: stand('bridge'), lyra: stand('house3') }, { playerAt: 'campfire' })).toBe(
-      'On the island: You are sitting at the campfire with Mika. Pip is on the bridge. Lyra is at home.',
+      'You look around. You are sitting at the campfire with Mika. Mika is the one you are talking to. Pip is on the bridge. Lyra is at home.',
     );
     expect(around({ [SUI]: stand('campfire', { sit: true }), pip: stand('campfire'), lyra: stand('house1') }, { playerAt: 'campfire' })).toBe(
-      'On the island: You are sitting at the campfire with Mika and Pip. Lyra is at your house.',
+      'You look around. You are sitting at the campfire with Mika and Pip. Mika is the one you are talking to. Lyra is at your house.',
     );
   });
-  it('speaks of the figure of the player, never of the player', () => {
-    expect(around({ [SUI]: stand('house1') }, { playerAt: 'yourHouse' })).toBe("On the island: You are at your house. Mika's figure is at Mika's house.");
-    expect(around({ [SUI]: stand('bridge') }, { playerAt: 'house1' })).toBe("On the island: You are on the bridge. Mika's figure is at your house.");
+  it('says that the name is the one she is talking to, and that it is their figure', () => {
+    expect(around({ [SUI]: stand('house1') }, { playerAt: 'yourHouse' })).toBe("You look around. You are at your house. Mika is the one you are talking to, and their figure is at their own house.");
+    expect(around({ [SUI]: stand('bridge') }, { playerAt: 'house1' })).toBe("You look around. You are on the bridge. Mika is the one you are talking to, and their figure is at your house.");
   });
   it('knows about games of others', () => {
     const doing: [TownDoing, string][] = [
@@ -175,24 +175,24 @@ describe('what look says', () => {
       [{ kind: 'chess' }, 'Lyra is playing chess with Mika.'],
       [{ kind: 'share' }, 'Lyra is watching the screen with Mika.'],
     ];
-    for (const [d, line] of doing) expect(around({ [SUI]: stand('house1'), lyra: stand('portal', { doing: d }) })).toBe(`On the island: You are at your house. ${line}`);
+    for (const [d, line] of doing) expect(around({ [SUI]: stand('house1'), lyra: stand('portal', { doing: d }) })).toBe(`You look around. You are at your house. ${line}`);
   });
   it('says what moves', () => {
     expect(around({ [SUI]: stand('bridge', { walking: true }), pip: stand('house2', { walking: true }), lyra: stand(null, { follow: true }) })).toBe(
-      'On the island: You are walking to the bridge. Pip is walking home. Lyra is walking around with Mika.',
+      'You look around. You are walking to the bridge. Pip is walking home. Lyra is walking around with Mika.',
     );
-    expect(around({ [SUI]: stand(null, { follow: true }) })).toBe('On the island: You are walking around with Mika.');
-    expect(around({ [SUI]: stand(null, { follow: true, walking: true }) }, { playerAt: 'bridge' })).toBe("On the island: You are on the way to Mika. Mika's figure is on the bridge.");
+    expect(around({ [SUI]: stand(null, { follow: true }) })).toBe('You look around. You are walking around with Mika. Mika is the one you are talking to.');
+    expect(around({ [SUI]: stand(null, { follow: true, walking: true }) }, { playerAt: 'bridge' })).toBe("You look around. You are on the way to Mika. Mika is the one you are talking to, and their figure is on the bridge.");
     expect(around({ [SUI]: stand(null, { walking: true, to: 'pip' }), pip: stand(null, { follow: true, walking: true }), lyra: stand(null, { walking: true, to: SUI }) })).toBe(
-      'On the island: You are walking to Pip. Pip is on the way to Mika. Lyra is walking to you.',
+      'You look around. You are walking to Pip. Pip is on the way to Mika. Lyra is walking to you.',
     );
   });
   it('names at most four others, and says that there are more', () => {
     const many = rosterOf(Array.from({ length: 8 }, (_, i) => ({ id: `c${i}`, name: `C${i}`, created: `2026-01-${10 + i}` })), 'Mika');
     const all = (at: (i: number) => TownStand): string => townAround({ self: 'c0', roster: many, stands: new Map(many.members.map((m, i) => [m.id, at(i)])), playerAt: 'bridge' });
-    expect(all(() => stand('bridge'))).toBe('On the island: You are on the bridge with Mika, C1, C2, C3, C4 and 3 more.');
-    expect(all((i) => stand(i === 0 ? 'bridge' : 'jetty'))).toBe('On the island: You are on the bridge with Mika. C1 is on the jetty. C2 is on the jetty. C3 is on the jetty. C4 is on the jetty. There are 3 more companions.');
-    expect(all((i) => stand(i < 7 ? 'bridge' : 'jetty'))).toBe('On the island: You are on the bridge with Mika, C1, C2, C3, C4 and 2 more. There is 1 more companion.');
+    expect(all(() => stand('bridge'))).toBe('You look around. You are on the bridge with Mika, C1, C2, C3, C4 and 3 more. Mika is the one you are talking to.');
+    expect(all((i) => stand(i === 0 ? 'bridge' : 'jetty'))).toBe('You look around. You are on the bridge with Mika. Mika is the one you are talking to. C1 is on the jetty. C2 is on the jetty. C3 is on the jetty. C4 is on the jetty. There are 3 more companions.');
+    expect(all((i) => stand(i < 7 ? 'bridge' : 'jetty'))).toBe('You look around. You are on the bridge with Mika, C1, C2, C3, C4 and 2 more. Mika is the one you are talking to. There is 1 more companion.');
   });
 });
 
