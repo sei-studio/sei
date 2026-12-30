@@ -4,7 +4,7 @@
  * channel, the same after a restart, after a kill in the middle of writing, with a broken and a newer file, and how long opening takes.
  *
  *   VITE_SEI_ISLAND=1 npm run build
- *   xvfb-run -a -s '-screen 0 1440x900x24' node scripts/island-grow-app.mjs [--out island-grow] [--only days,news,land,file,time] [--before <another checkout with a build>]
+ *   xvfb-run -a -s '-screen 0 1440x900x24' node scripts/island-grow-app.mjs [--out island-grow] [--only days,news,land,file,time] [--days 1,7,30,90] [--before <another checkout with a build>]
  *
  * Without a graphics card a picture takes seconds; the times here are for comparing, not for a player's computer.
  */
@@ -107,7 +107,7 @@ try {
   execFileSync(path.join(HERE, 'node_modules/.bin/tsx'), [path.join(HERE, 'scripts/island-grow.ts'), life, '--ids', ids.join(',')], { stdio: 'inherit', env: { ...process.env, TZ: 'UTC' } });
   const day = (n) => fs.readFileSync(path.join(life, `day-${n}.json`), 'utf8');
 
-  if (ONLY.includes('days')) for (const n of [1, 7, 30, 90]) {
+  if (ONLY.includes('days')) for (const n of arg('days', '1,7,30,90').split(',').map(Number)) {
     put(home, day(n));
     a = await launch(again);
     await grown(a.page);
