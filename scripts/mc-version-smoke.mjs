@@ -294,6 +294,9 @@ async function survivalSteps({ bot, act, arena, version, config }) {
     return { x: x + dx, y, z: z + dz }
   }
 
+  const mobs = () => Object.values(bot.entities).filter((e) => e !== bot.entity && !e.username && e.position && e.type !== 'other' && e.name !== 'item')
+    .map((e) => `${e.name}@${bot.entity.position.distanceTo(e.position).toFixed(0)}`).join(' ')
+
   serverCmd('difficulty easy')
   serverCmd('time set day')
   for (const rule of ['doMobSpawning', 'spawn_mobs', 'minecraft:spawn_mobs']) serverCmd(`gamerule ${rule} false`)
@@ -307,6 +310,11 @@ async function survivalSteps({ bot, act, arena, version, config }) {
     serverCmd('op SmokePlayer')
     await reset()
     await until(() => player.players[me]?.entity && bot.players.SmokePlayer?.entity, 10_000, 'both see each other')
+    // A superflat world makes slimes in the seconds before the gamerule. They
+    // hunt her through the later steps, and she walks off to fight or flee.
+    const before = mobs()
+    for (const type of ['slime', 'zombie', 'skeleton', 'creeper', 'spider']) serverCmd(`kill @e[type=${type}]`)
+    return `mobs around before: ${before || 'none'}`
   })
   const seen = () => player.players[me]?.entity
 
@@ -405,7 +413,7 @@ async function survivalSteps({ bot, act, arena, version, config }) {
     await sleep(600)
     await closeFurnaceSession()
     await sleep(300)
-    if (count(bot, 'iron_ingot') !== had + 1) throw new Error(`iron_ingot ${had} -> ${count(bot, 'iron_ingot')}; result: ${JSON.stringify([opened, res])}`)
+    if (count(bot, 'iron_ingot') !== had + 1) throw new Error(`iron_ingot ${had} -> ${count(bot, 'iron_ingot')}; result: ${JSON.stringify([opened, res])}; she is at ${bot.entity.position.floored()}, the furnace at ${x} ${y} ${z - 3}; mobs: ${mobs()}`)
     return `${ore} -> iron_ingot`
   })
 
