@@ -71,7 +71,8 @@ export const ERROR_COPY: Record<ErrorClass, string> = {
   // 261007: no longer says "Forge or NeoForge" only, or recommends minimaps:
   // half of the rejections in the 30 days to 261006 were Fabric worlds, and
   // both on 0.6.7 named Xaero's Minimap and World Map as the required mods.
-  MODDED_HOST_REJECTED: "This world runs mods that every player must also have installed, so it turns Sei's normal Minecraft client away. Map mods can count too, like Xaero's Minimap. Open a world from the Sei profile in the Minecraft Launcher, open it to LAN, and press Launch again.",
+  // 261231 (T860): the map mod sentence is gone, those worlds let Sei in since T615.
+  MODDED_HOST_REJECTED: "This world runs mods that every player must also have installed, so it turns Sei's normal Minecraft client away. Open a world from the Sei profile in the Minecraft Launcher, open it to LAN, and press Launch again.",
   // 261007: kicked with multiplayer.disconnect.unverified_username. A plain
   // Open to LAN world lets Sei in without an account, so this is a server
   // with online-mode on, or a mod that turns it on. Retrying does not help

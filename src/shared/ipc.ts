@@ -348,8 +348,9 @@ export type LanState =
  * world (260709). Sei only speaks the vanilla protocol, so a modded or Lunar
  * host warrants a pre-summon disclaimer:
  *   - Forge/NeoForge: the server refuses vanilla clients (260929: blocking).
- *   - Fabric/Quilt: client-side mods (minimaps etc.) are fine, but content
- *     mods make the integrated server refuse vanilla clients.
+ *   - Fabric/Quilt: most mods are fine since the bot answers Fabric's
+ *     registry sync (fabricRegistrySync.js, T615); a few content mods can
+ *     still keep it out.
  *   - Lunar: joins fine, but Lunar loads no third-party mods, so the
  *     CustomSkinLoader pipeline can't show the companion's skin there.
  * Sources: the status-ping JSON (`forgeData` 1.13+ / `modinfo` 1.12-) and the

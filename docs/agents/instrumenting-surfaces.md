@@ -504,8 +504,13 @@ retry three times and end as LAN_NOT_OPEN. The Fabric API registry-sync kick
 ("requires Fabric Loader and Fabric API ... namespaces may be related") is
 humanized as Fabric, not Forge, and names the mods (`fabricKickNamespaces`);
 ModdedHostModal reads both back from the status message. Xaero's Minimap and
-World Map were the named mods in both 0.6.7 cases, so no copy may call
-minimaps safe.
+World Map were the named mods in both 0.6.7 cases. Since T615
+(`fabricRegistrySync.js`, 0.7.2) the bot answers that sync, so those worlds and
+most Fabric content mods let it in, and the copy no longer names map mods as a
+cause (261231, T860). Still refused: a Fabric world whose mods move vanilla ids
+(Sei hangs up itself, and the names in its message are the world's mods, not
+the cause), mods with their own client check, and Forge/NeoForge. Quilt is
+untested.
 
 **Text chat counts too (260801).** Chat was the last surface with no
 instrumentation at all, so playtime meant "everything except the thing people
