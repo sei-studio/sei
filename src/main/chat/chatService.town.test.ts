@@ -41,7 +41,7 @@ type Req = { system: Block[]; tools?: { name: string }[]; messages: { role: stri
 const reqs = (): Req[] => spies.create.mock.calls.map((c) => c[0] as Req);
 const deps = (over: Partial<ChatDeps> = {}): ChatDeps => ({ getLanState: () => ({ kind: 'closed' }), summon: vi.fn(async () => undefined), leaveGame: vi.fn(), ...over });
 const text = (t: string) => ({ content: [{ type: 'text', text: t }] });
-const calls = (t: string, input: unknown) => ({ content: [...(t ? [{ type: 'text', text: t }] : []), { type: 'tool_use', id: `u${Math.random()}`, name: 'town', input }] });
+const calls = (t: string, input: unknown) => ({ content: [...(t ? [{ type: 'text', text: t }] : []), { type: 'tool_use', id: `u${Math.random()}`, name: 'island', input }] });
 const say = (t: string, over: Record<string, unknown> = {}): ReturnType<typeof sendChatMessage> => sendChatMessage({ characterId: SUI, text: t, ...over }, deps());
 const tail = (r: Req): string => { const m = r.messages.at(-1)!.content; return typeof m === 'string' ? m : (m.at(-1)?.text ?? ''); };
 
@@ -82,6 +82,11 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+/** What the clock stamp at the end of the messages says after the time. */
+const NOW = 'Wed 10 Jun 2026, 03:00';
+const facts = (r: Req): string => /\[now: \w{3} \d+ \w{3} \d{4}, \d\d:\d\d(?:\. ([^\]]*))?\]$/.exec(tail(r))?.[1] ?? '';
+const knowsTown = (r: Req): boolean => /floating island|"name":"island"|on the island/.test(JSON.stringify(r)) || facts(r) !== '';
+
 /** One conversation on every turn kind, as the requests that left. */
 async function conversation(): Promise<Req[]> {
   spies.create.mockImplementation(async () => text('sure'));
@@ -113,13 +118,13 @@ describe('off', () => {
       set();
       await drainScopedWrites();
       const said = turnsAsText(await conversation());
-      expect(said, why).not.toMatch(/floating island|\[on the island/);
+      expect(said, why).not.toMatch(/floating island/);
       await expect(said, why).toMatchFileSnapshot(BEFORE);
     }
   });
   it('the setting alone is not enough: no town until the window shows it, and none after it is gone', async () => {
     spies.create.mockImplementation(async () => text('ok'));
-    const town = (): boolean => /floating island|\[on the island|"town"/.test(JSON.stringify(reqs().at(-1)));
+    const town = (): boolean => knowsTown(reqs().at(-1)!);
     await say('hi');
     expect(town()).toBe(true);
     await townShown(false);
@@ -130,21 +135,28 @@ describe('off', () => {
     await say('hi');
     expect(town()).toBe(true);
   });
-  it('on differs from off by the fixed text and the tool, and by nothing else', async () => {
+  it('on differs from off by the fixed text, the tool and where the clock is, and by nothing else', async () => {
     const on = await conversation();
     await fresh();
     island(false);
     const off = await conversation();
     expect(on).toHaveLength(off.length);
     on.forEach((r, i) => {
-      expect(r.tools?.at(-1)?.name).toBe('town');
+      expect(r.tools?.at(-1)?.name).toBe('island');
       const bare = structuredClone(r);
       bare.tools!.pop();
       const persona = bare.system[1];
-      expect(persona.text).toMatch(/\n\nYou and Mika also meet on a small floating island in Sei, as small figures\. [^\n]*$/);
-      persona.text = persona.text!.replace(/\n\nYou and Mika also meet on a small floating island[^\n]*$/, '');
+      expect(persona.text).toMatch(/\n\nYou and the player also meet on a small floating island in Sei, as small figures\. [^\n]*$/);
+      persona.text = persona.text!.replace(/\n\nYou and the player also meet on a small floating island[^\n]*$/, '');
       const strip = (q: Req): string => JSON.stringify(q, (k, v) => (k === 'cache_control' ? undefined : v));
       const flat = (q: Req): string => strip({ ...q, messages: q.messages.map((x) => ({ ...x, content: typeof x.content === 'string' ? [{ type: 'text', text: x.content }] : x.content })) });
+      // The clock is in the stamp at the end, in typed chat too. With nothing to tell it is the stamp of a call.
+      const status = bare.system.at(-1)!;
+      expect(status.text).toContain('is the "now" stamp at the end of the latest message. It can also say what you did on the island.\n');
+      expect(tail(r).endsWith(`[now: ${NOW}]`), `request ${i}`).toBe(true);
+      const call = off[i].system.at(-1)!.text!.includes('"now" stamp');
+      status.text = status.text!.replace(/^The current date and time is .*\n/, call ? 'The current date and time is the "now" stamp at the end of the latest message.\n' : `The current date and time is ${NOW}.\n`);
+      if (!call) (bare.messages.at(-1)!.content as Block[]).pop();
       expect(flat(bare), `request ${i}`).toBe(flat(off[i]));
     });
   });
@@ -156,7 +168,7 @@ describe('the cache', () => {
       const c = structuredClone(r);
       const m = c.messages.at(-1)!.content as Block[];
       expect(m.at(-1)!.cache_control).toBeUndefined();
-      expect(m.at(-1)!.text).toMatch(/^\[on the island: /);
+      expect(facts(r)).toMatch(/^You are /);
       m.pop();
       return JSON.stringify(c);
     };
@@ -168,12 +180,12 @@ describe('the cache', () => {
       await say('one');
     };
     await goTo('jetty');
-    expect(tail(reqs()[0])).toBe('[on the island: You are on the bridge.]');
+    expect(facts(reqs()[0])).toBe('You are on the bridge.');
     const a = before(reqs()[0]);
     await fresh();
     doing[PIP] = { kind: 'chess' };
     await goTo('bridge');
-    expect(tail(reqs()[0])).toBe('[on the island: You are on the bridge with Mika.]');
+    expect(facts(reqs()[0])).toBe('You are on the bridge with the player.');
     expect(before(reqs()[0])).toBe(a);
   });
   it('the stamp is never stored, and what it said once is not said again', async () => {
@@ -185,9 +197,10 @@ describe('the cache', () => {
     townArrived({ characterId: SUI, walk: last!.figures[SUI].walk, outcome: 'arrived', at: 'bridge' });
     await say('three');
     await say('four');
-    const stamps = reqs().map((r) => JSON.stringify(r).match(/\[on the island: [^\]]*\]/g));
-    const going = ['[on the island: You are walking to the bridge and not there yet.]'];
-    expect(stamps).toEqual([going, going, ['[on the island: You are on the bridge with Mika.]'], null]);
+    const going = 'You are walking to the bridge and not there yet.';
+    expect(reqs().map(facts)).toEqual([going, going, 'You are on the bridge with the player.', '']);
+    // One stamp a request: none of the earlier ones came back with the history.
+    for (const r of reqs()) expect(JSON.stringify(r.messages).match(/\[now: /g)).toHaveLength(1);
   });
 });
 
@@ -204,7 +217,7 @@ describe('the tool in a turn', () => {
     townArrived({ characterId: SUI, walk: last!.figures[SUI].walk, outcome: 'arrived', at: 'campfire' });
     spies.create.mockResolvedValueOnce(text('nice here'));
     await say('nice, isnt it');
-    expect(tail(reqs()[1])).toBe('[on the island: You are sitting at the campfire.]');
+    expect(facts(reqs()[1])).toBe('You are sitting at the campfire.');
   });
   it('a place that is not here: she hears it, and only what she says then is shown', async () => {
     spies.create.mockResolvedValueOnce(calls('ok on my way to the cinema', { do: 'go', what: 'cinema' })).mockResolvedValueOnce(text('wait, we have no cinema'));
@@ -285,11 +298,11 @@ describe('where there is no town', () => {
     for (const d of [{ kind: 'game', game: 'Minecraft' }, { kind: 'chess' }, { kind: 'draw' }, { kind: 'share' }] as TownDoing[]) {
       doing[SUI] = d;
       await say(d.kind);
-      expect(JSON.stringify(reqs().at(-1))).not.toMatch(/floating island|\[on the island|"town"/);
+      expect(knowsTown(reqs().at(-1)!)).toBe(false);
     }
     doing[SUI] = null;
     await sendChatMessage({ characterId: SUI, text: 'x' }, deps({ isInGame: () => true }));
-    expect(JSON.stringify(reqs().at(-1))).not.toMatch(/floating island|\[on the island|"town"/);
+    expect(knowsTown(reqs().at(-1)!)).toBe(false);
   });
 });
 

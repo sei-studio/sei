@@ -282,7 +282,7 @@ async function town() {
     for (let i = 0; i < 100 && !(await shown.count()); i++) await new Promise((r) => setTimeout(r, 100));
     await until(async () => (await shown.count()) > 0);
   };
-  const go = (input) => ({ name: 'town', input });
+  const go = (input) => ({ name: 'island', input });
   const seated = (id) => page.evaluate((who) => document.querySelector('[data-island-paused]').islandScene.crowd.all.get(who)?.pose === 'sit', id);
   await hold(0.5);
   await say('come to the campfire with me', { say: 'Okay, I’m coming!', call: go({ do: 'go', what: 'campfire' }) }, SUI);

@@ -913,12 +913,6 @@ async function prepareChatTurn(
   // faces; the palette maps a face the pack lacks to its nearest when the
   // reply's tags are read.
   const facePalette = facesEnabled() ? await facePaletteForCharacterName(character.name).catch(() => null) : null;
-  // sei#64: on a local Ollama model the clock rides the end of the latest
-  // message, as on a call (clockInTail below). In the status block, which
-  // sits before the transcript, the minute changed between nearly every two
-  // turns, so Ollama could not reuse its cached prefix past that point and
-  // processed the whole conversation again on the player's GPU every turn.
-  const tailClock = opts.voiceCall === true || usesLocalOllama(config);
   // 261104 SeiLink: where she is, only when she has a room and is not in a
   // game. With the clock in the tail an auto time of day stays out of the
   // status block too (the clock stamp carries it; see roomPromptLine).
@@ -926,6 +920,13 @@ async function prepareChatTurn(
   // T845: where she is in the town of the island home; null while that is off.
   // It says where she is, so the room line is left out then (look() stays).
   const town = opts.persona?.surface === 'worldlink' ? null : await townForTurn(characterId, config, { inGame: opts.inGame });
+  // sei#64: on a local Ollama model the clock rides the end of the latest
+  // message, as on a call (clockInTail below). In the status block, which
+  // sits before the transcript, the minute changed between nearly every two
+  // turns, so Ollama could not reuse its cached prefix past that point and
+  // processed the whole conversation again on the player's GPU every turn.
+  // T845: with the island too, whose facts are said in the same stamp.
+  const tailClock = opts.voiceCall === true || usesLocalOllama(config) || town !== null;
   const roomLine = room && !town ? roomPromptLine(room, { includeTime: !tailClock }) : undefined;
   const world: WorldTruth = 'world' in opts ? await opts.world : opts;
   const lang = companionLanguageFor(character, config);
@@ -971,6 +972,7 @@ async function prepareChatTurn(
     // clockNote below), so a minute rollover no longer re-writes the cached
     // transcript. sei#64: on a local Ollama model too (tailClock above).
     clockInTail: tailClock,
+    clockSaysPlace: town !== null,
     // 261028 facepack pilot: dev flag only (unpackaged + SEI_FACEPACK_DIR).
     faceGuide: facesEnabled(),
     roomLine,
@@ -986,8 +988,8 @@ async function prepareChatTurn(
   const messages = toMessages(windowed, { memorySavedAt });
   // Voice calls (and sei#64 local Ollama turns) append this after
   // markLastMessageCached (appendUncachedTail). Every caller appends it.
-  // T845: the town stamp rides in front of it, on every turn that has a town.
-  const clockNote = [town?.stamp ?? '', tailClock ? clockTailNote() : ''].filter(Boolean).join('\n');
+  // T845: what the island has to say this turn is inside it.
+  const clockNote = tailClock ? clockTailNote(town?.stamp) : '';
   // sei#64: whether quit_game means anything this turn (chatTools).
   const inGameOrJoining = opts.inGame || world.waitingForWorld === true;
   return { character, config, system, messages, punctuation, clockNote, facePalette, room, town, inGameOrJoining };

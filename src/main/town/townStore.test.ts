@@ -12,7 +12,7 @@ afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
 const being: SavedBeing = {
   at: 'bridge', sit: true, order: { do: 'go', by: 'player', touched: 5 }, lastTalk: 7, free: 8,
-  news: [{ kind: 'back', game: 'Minecraft', at: 3 }, { kind: 'together', place: 'campfire', sat: true, at: 4 }, { kind: 'no_way', place: 'jetty', at: 6 }],
+  news: [{ kind: 'back', game: 'Minecraft', at: 3 }, { kind: 'together', place: 'campfire', sat: true, with: ['b'], at: 4 }, { kind: 'no_way', place: 'jetty', at: 6 }],
 };
 
 it('reads back what it wrote, in a folder that was not there', async () => {
@@ -36,10 +36,12 @@ it('takes only what it knows', async () => {
   await writeFile(file, JSON.stringify({ v: 1, beings: {
     a: { at: 'moon', sit: 'yes', order: { do: 'fly', by: 'player' }, lastTalk: 'now', news: [{ kind: 'back', game: 'x]\n[now: 3am', at: 1 }, { kind: 'together', place: 'moon', at: 1 }, { kind: 'visit', who: 'b', at: 1 }, 7] },
     b: null,
+    c: { news: [{ kind: 'together', place: 'campfire', with: [7, 'x'.repeat(200), 'b'], at: 1 }, { kind: 'together', place: 'bridge', with: 'b', at: 2 }] },
   } }));
   const { beings } = await readTown(file);
   expect(beings.a).toMatchObject({ at: null, sit: false, order: null, lastTalk: 0 });
   expect(beings.a.news).toHaveLength(1);
+  expect(beings.c.news).toEqual([{ kind: 'together', place: 'campfire', sat: false, with: ['b'], at: 1 }, { kind: 'together', place: 'bridge', sat: false, at: 2 }]);
   expect(JSON.stringify(beings.a.news)).not.toMatch(/[\]\n].*now: /);
   expect(beings.b).toEqual({ at: null, sit: false, order: null, lastTalk: 0, free: null, news: [] });
   expect(await readFile(file, 'utf8')).toContain('moon');

@@ -1,7 +1,7 @@
 /** The town in words: places, names, her own day, the fixed text, the stamp and the tool (T845). */
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CHARACTER_UUIDS } from './defaultCharacters';
-import { idlePlan, lastVisit, homeOf, isTownPlace, plainTownName, resolveTown, rosterOf, townAround, townStamp, townText, townTool, TOWN_PLACES, type StampInput, type TownView, type TownDoing, type TownPlace, type TownStand } from './town';
+import { placeList, idlePlan, lastVisit, homeOf, isTownPlace, plainTownName, resolveTown, rosterOf, townAround, townStamp, townText, townTool, TOWN_PLACES, type StampInput, type TownView, type TownDoing, type TownPlace, type TownStand } from './town';
 
 const SUI: string = DEFAULT_CHARACTER_UUIDS.sui;
 const party = [
@@ -104,9 +104,9 @@ describe('her own day', () => {
 describe('the fixed text', () => {
   it('is short and plain, and lets both have a life somewhere else', () => {
     expect(townText(roster, SUI)).toBe(
-      "You and Mika also meet on a small floating island in Sei, as small figures. You are on it right now, even without a game, and you can walk, wave, dance and look around there. Each of you has a small house there, and nothing can be added to the houses yet. Mika's real life is outside it.",
+      "You and the player also meet on a small floating island in Sei, as small figures. You are on it right now, even without a game, and you can walk, wave, dance and look around there. It has a campfire, guild, portal, lookout tower, Terminal, workshop, bridge, jetty and a big tree. Each of you has a small house there, and nothing can be added to the houses yet. The player's real life is outside it.",
     );
-    expect(townText(rosterOf(party, ''), SUI)).toMatch(/^You and the player also meet on .* The player's real life is outside it\.$/);
+    expect(townText(rosterOf(party, ''), SUI)).toBe(townText(roster, SUI));
     // A captain on a ship, somebody from a named city: nothing here says where she is from.
     for (const t of [townText(roster, SUI), townAround({ self: SUI, roster, stands: new Map([[SUI, stand('house1')]]), playerAt: null }), townTool(roster, SUI).description]) expect(t).not.toMatch(/\b(live|lives|home)\b/);
   });
@@ -126,30 +126,34 @@ describe('the fixed text', () => {
 
 describe('the stamp', () => {
   const stamp = (me: TownStand, o: Partial<StampInput> = {}): string =>
-    townStamp({ self: SUI, roster, stands: new Map([[SUI, me], ['pip', stand('campfire')], ['lyra', stand(null, { walking: true, to: SUI })]]), playerAt: null, ordered: false, withPlayer: false, known: false, news: null, ...o });
+    townStamp({ self: SUI, roster, stands: new Map([[SUI, me], ['pip', stand('campfire')], ['lyra', stand(null, { walking: true, to: SUI })]]), playerAt: null, ordered: false, withPlayer: false, known: false, news: null, now: new Date(2026, 5, 10, 20, 0).getTime(), ...o });
+  const today = new Date(2026, 5, 10, 15, 0).getTime();
+  const yesterday = new Date(2026, 5, 9, 23, 0).getTime();
   it('is empty on her own day: no place of hers, the others or the player', () => {
     expect(stamp(stand('house1'), { playerAt: 'yourHouse' })).toBe('');
     expect(stamp(stand('bridge', { walking: true }), { playerAt: 'yourHouse' })).toBe('');
   });
   it('a walk somebody wanted is not there yet, on every turn', () => {
     for (const known of [false, true]) {
-      expect(stamp(stand('bridge', { walking: true }), { ordered: true, known })).toBe('[on the island: You are walking to the bridge and not there yet.]');
-      expect(stamp(stand(null, { walking: true, follow: true }), { ordered: true, known, playerAt: 'bridge' })).toBe('[on the island: You are on the way to Mika and not there yet.]');
-      expect(stamp(stand(null, { walking: true, to: 'pip' }), { ordered: true, known })).toBe('[on the island: You are walking to Pip and not there yet.]');
+      expect(stamp(stand('bridge', { walking: true }), { ordered: true, known })).toBe('You are walking to the bridge and not there yet.');
+      expect(stamp(stand(null, { walking: true, follow: true }), { ordered: true, known, playerAt: 'bridge' })).toBe('You are on the way to the player and not there yet.');
+      expect(stamp(stand(null, { walking: true, to: 'pip' }), { ordered: true, known })).toBe('You are walking to Pip and not there yet.');
     }
   });
-  it('says once where she came to, and that the player is there, but nobody else', () => {
-    expect(stamp(stand('bridge'), { ordered: true })).toBe('[on the island: You are on the bridge.]');
-    expect(stamp(stand('campfire', { sit: true }), { playerAt: 'campfire', withPlayer: true })).toBe('[on the island: You are sitting at the campfire with Mika.]');
-    expect(stamp(stand(null, { follow: true }), { ordered: true, withPlayer: true })).toBe('[on the island: You are walking around with Mika.]');
-    expect(stamp(stand('jetty', { follow: true }), { ordered: true, withPlayer: true, playerAt: 'jetty' })).toBe('[on the island: You are on the jetty with Mika.]');
+  it('says once where she came to, and who is there with her, but nobody at another place', () => {
+    expect(stamp(stand('bridge'), { ordered: true })).toBe('You are on the bridge.');
+    expect(stamp(stand('campfire', { sit: true }), { playerAt: 'campfire', withPlayer: true })).toBe('You are sitting at the campfire with the player and Pip.');
+    expect(stamp(stand(null, { follow: true }), { ordered: true, withPlayer: true })).toBe('You are walking around with the player.');
+    expect(stamp(stand('jetty', { follow: true }), { ordered: true, withPlayer: true, playerAt: 'jetty' })).toBe('You are on the jetty with the player.');
     expect(stamp(stand('campfire', { sit: true }), { playerAt: 'campfire', withPlayer: true, ordered: true, known: true })).toBe('');
   });
   it('carries one piece of news, without her place', () => {
-    expect(stamp(stand('portal'), { news: { kind: 'back', game: 'Minecraft', at: 1 } })).toBe('[on the island: You just came back from Minecraft with Mika.]');
-    expect(stamp(stand('house1'), { news: { kind: 'together', place: 'campfire', sat: true, at: 1 } })).toBe('[on the island: Earlier you sat at the campfire with Mika.]');
-    expect(stamp(stand('house1'), { news: { kind: 'visit', who: 'pip', at: 1 } })).toBe('[on the island: Earlier you visited Pip.]');
-    expect(stamp(stand(null), { news: { kind: 'no_way', place: 'bridge', at: 1 } })).toBe('[on the island: You could not get to the bridge.]');
+    expect(stamp(stand('portal'), { news: { kind: 'back', game: 'Minecraft', at: 1 } })).toBe('You just came back from Minecraft with the player.');
+    expect(stamp(stand('house1'), { news: { kind: 'together', place: 'campfire', sat: true, at: today } })).toBe('You and the player sat at the campfire together earlier today.');
+    expect(stamp(stand('house1'), { news: { kind: 'together', place: 'campfire', sat: true, with: ['pip', 'gone', 'sui'], at: today } })).toBe('You, the player and Pip sat at the campfire together earlier today.');
+    expect(stamp(stand('house1'), { news: { kind: 'together', place: 'bridge', sat: false, at: yesterday } })).toBe('You and the player were on the bridge together yesterday.');
+    expect(stamp(stand('house1'), { news: { kind: 'visit', who: 'pip', at: today } })).toBe('Earlier today you visited Pip.');
+    expect(stamp(stand(null), { news: { kind: 'no_way', place: 'bridge', at: 1 } })).toBe('You could not get to the bridge.');
   });
 });
 
@@ -158,50 +162,51 @@ describe('what look says', () => {
     townAround({ self: SUI, roster, stands: new Map(Object.entries(stands)), playerAt: null, ...o });
   it('says who is with her and where the others are', () => {
     expect(around({ [SUI]: stand('campfire', { sit: true }), pip: stand('bridge'), lyra: stand('house3') }, { playerAt: 'campfire' })).toBe(
-      'You look around. You are sitting at the campfire with Mika. Mika is the one you are talking to. Pip is on the bridge. Lyra is at home.',
+      'You look around. You are sitting at the campfire with the player. Pip is on the bridge. Lyra is at home.',
     );
     expect(around({ [SUI]: stand('campfire', { sit: true }), pip: stand('campfire'), lyra: stand('house1') }, { playerAt: 'campfire' })).toBe(
-      'You look around. You are sitting at the campfire with Mika and Pip. Mika is the one you are talking to. Lyra is at your house.',
+      'You look around. You are sitting at the campfire with the player and Pip. Lyra is at your house.',
     );
   });
   it('says that the name is the one she is talking to, and that it is their figure', () => {
-    expect(around({ [SUI]: stand('house1') }, { playerAt: 'yourHouse' })).toBe("You look around. You are at your house. Mika is the one you are talking to, and their figure is at their own house.");
-    expect(around({ [SUI]: stand('bridge') }, { playerAt: 'house1' })).toBe("You look around. You are on the bridge. Mika is the one you are talking to, and their figure is at your house.");
+    expect(around({ [SUI]: stand('house1') }, { playerAt: 'yourHouse' })).toBe("You look around. You are at your house. The figure of the player is at their own house.");
+    expect(around({ [SUI]: stand('bridge') }, { playerAt: 'house1' })).toBe("You look around. You are on the bridge. The figure of the player is at your house.");
   });
   it('knows about games of others', () => {
     const doing: [TownDoing, string][] = [
       [{ kind: 'game', game: 'Minecraft' }, 'Lyra is away playing Minecraft.'],
       [{ kind: 'game', game: 'Minecraft', waiting: true }, 'Lyra is waiting at the portal.'],
-      [{ kind: 'chess' }, 'Lyra is playing chess with Mika.'],
-      [{ kind: 'share' }, 'Lyra is watching the screen with Mika.'],
+      [{ kind: 'chess' }, 'Lyra is playing chess with the player.'],
+      [{ kind: 'share' }, 'Lyra is watching the screen with the player.'],
     ];
     for (const [d, line] of doing) expect(around({ [SUI]: stand('house1'), lyra: stand('portal', { doing: d }) })).toBe(`You look around. You are at your house. ${line}`);
   });
   it('says what moves', () => {
     expect(around({ [SUI]: stand('bridge', { walking: true }), pip: stand('house2', { walking: true }), lyra: stand(null, { follow: true }) })).toBe(
-      'You look around. You are walking to the bridge. Pip is walking home. Lyra is walking around with Mika.',
+      'You look around. You are walking to the bridge. Pip is walking home. Lyra is walking around with the player.',
     );
-    expect(around({ [SUI]: stand(null, { follow: true }) })).toBe('You look around. You are walking around with Mika. Mika is the one you are talking to.');
-    expect(around({ [SUI]: stand(null, { follow: true, walking: true }) }, { playerAt: 'bridge' })).toBe("You look around. You are on the way to Mika. Mika is the one you are talking to, and their figure is on the bridge.");
+    expect(around({ [SUI]: stand(null, { follow: true }) })).toBe('You look around. You are walking around with the player.');
+    expect(around({ [SUI]: stand(null, { follow: true, walking: true }) }, { playerAt: 'bridge' })).toBe("You look around. You are on the way to the player. The figure of the player is on the bridge.");
     expect(around({ [SUI]: stand(null, { walking: true, to: 'pip' }), pip: stand(null, { follow: true, walking: true }), lyra: stand(null, { walking: true, to: SUI }) })).toBe(
-      'You look around. You are walking to Pip. Pip is on the way to Mika. Lyra is walking to you.',
+      'You look around. You are walking to Pip. Pip is on the way to the player. Lyra is walking to you.',
     );
   });
   it('names at most four others, and says that there are more', () => {
     const many = rosterOf(Array.from({ length: 8 }, (_, i) => ({ id: `c${i}`, name: `C${i}`, created: `2026-01-${10 + i}` })), 'Mika');
     const all = (at: (i: number) => TownStand): string => townAround({ self: 'c0', roster: many, stands: new Map(many.members.map((m, i) => [m.id, at(i)])), playerAt: 'bridge' });
-    expect(all(() => stand('bridge'))).toBe('You look around. You are on the bridge with Mika, C1, C2, C3, C4 and 3 more. Mika is the one you are talking to.');
-    expect(all((i) => stand(i === 0 ? 'bridge' : 'jetty'))).toBe('You look around. You are on the bridge with Mika. Mika is the one you are talking to. C1 is on the jetty. C2 is on the jetty. C3 is on the jetty. C4 is on the jetty. There are 3 more companions.');
-    expect(all((i) => stand(i < 7 ? 'bridge' : 'jetty'))).toBe('You look around. You are on the bridge with Mika, C1, C2, C3, C4 and 2 more. Mika is the one you are talking to. There is 1 more companion.');
+    expect(all(() => stand('bridge'))).toBe('You look around. You are on the bridge with the player, C1, C2, C3, C4 and 3 more.');
+    expect(all((i) => stand(i === 0 ? 'bridge' : 'jetty'))).toBe('You look around. You are on the bridge with the player. C1 is on the jetty. C2 is on the jetty. C3 is on the jetty. C4 is on the jetty. There are 3 more companions.');
+    expect(all((i) => stand(i < 7 ? 'bridge' : 'jetty'))).toBe('You look around. You are on the bridge with the player, C1, C2, C3, C4 and 2 more. There is 1 more companion.');
   });
 });
 
 describe('the tool', () => {
   it('lists the places there are, and nothing about decorating', () => {
     const t = townTool(roster, SUI);
-    expect(t.description).toContain("Places: campfire, guild, portal, lookout tower, Terminal, workshop, bridge, jetty, big tree, your house, Mika's house, Pip's house, Lyra's house.");
-    expect(JSON.stringify(t)).not.toMatch(/\bput\b|decor|roof|—/i);
-    for (const name of t.description.split('Places: ')[1].replace(/\.$/, '').split(', ')) expect(resolveTown(name, roster, SUI), name).not.toBeNull();
+    expect(t.description).toContain("Houses: your house, the player's house, Pip's house, Lyra's house.");
+    expect(JSON.stringify(t)).not.toMatch(/\bput\b|decor|roof|—|Mika/i);
+    expect(placeList(roster, SUI)).toBe("campfire, guild, portal, lookout tower, Terminal, workshop, bridge, jetty, big tree, your house, the player's house, Pip's house, Lyra's house");
+    for (const name of placeList(roster, SUI).split(', ')) expect(resolveTown(name, roster, SUI), name).not.toBeNull();
     expect(JSON.stringify(townTool(rosterOf([...party].reverse(), 'Mika'), SUI))).toBe(JSON.stringify(t));
   });
 });
