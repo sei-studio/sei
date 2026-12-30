@@ -1846,7 +1846,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             try {
               await useChatStore
                 .getState()
-                .send(speakerId, incoming.text, undefined, peers, incoming.interrupted ? { interrupted: incoming.interrupted } : undefined);
+                .send(speakerId, incoming.text, undefined, peers, { spoken: true, ...(incoming.interrupted ? { interrupted: incoming.interrupted } : {}) });
             } finally {
               directorSendSeq.delete(speakerId);
             }

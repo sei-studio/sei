@@ -30,7 +30,8 @@ import {
   refOf,
   type ChatAttachmentUpload,
 } from '../../shared/chatAttachments';
-import { classifyUsageLimit, raiseUsageLimitPopup } from './usageLimit';
+import { classifyUsageLimit, notePersonaRefusal, raiseUsageLimitPopup } from './usageLimit';
+import { EmptyGreetingError, greetingFailed } from './greetingFailure';
 import { personaCloudAllowed } from '../cloud/personaModeration';
 import { lastAllowancePeriodDays } from '../cloud/allowanceWindow';
 import { resetsDaily } from '../../shared/freePlayReset';
@@ -1958,6 +1959,10 @@ const firstMeetingInflight = new Map<string, Promise<ChatMessage[]>>();
  * every open, a first meeting deferred to a later session still fires then. No
  * tools are offered; this turn only speaks.
  *
+ * A greeting that could not be made throws, tagged with its source and class
+ * (T862, greetingFailure.ts); superseded ones return []. Nothing is written
+ * then, so calling again greets as if for the first time.
+ *
  * The renderer calls this on every empty-history open and lets main no-op; policy
  * (emptiness) lives here, never in the renderer.
  */
@@ -1984,6 +1989,9 @@ async function sendFirstMeetingTurnImpl(
       inGame: false,
     });
     if (!prep) return [];
+    // T862: the player wrote, or a call greets, while this was being prepared.
+    // That turn owns the conversation; a greeting must never abort it.
+    if (inflight.has(characterId)) return [];
     const { system, messages } = prep;
     // Pushed only once the turn is certain to drain them below: a thought left
     // queued by a failed prep would ride the player's first typed message or
@@ -2004,7 +2012,6 @@ async function sendFirstMeetingTurnImpl(
     // it — otherwise the two run concurrently and the reply persists first, then
     // the cold greeting lands out of order. The firstMeetingInflight map above
     // still dedupes duplicate chat:opened events; this guards the user-race.
-    inflight.get(characterId)?.abort();
     const ctrl = new AbortController();
     inflight.set(characterId, ctrl);
     try {
@@ -2019,7 +2026,7 @@ async function sendFirstMeetingTurnImpl(
       });
       if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return [];
       const replyText = textOf(res.content);
-      if (!replyText) return [];
+      if (!replyText) throw new EmptyGreetingError(res);
       return await persistReplies(characterId, replyText, prep.punctuation, {
         truncated: res.stopReason === 'max_tokens',
         local: llm.backend === 'local',
@@ -2035,9 +2042,18 @@ async function sendFirstMeetingTurnImpl(
     } finally {
       if (inflight.get(characterId) === ctrl) inflight.delete(characterId);
     }
-  })().finally(() => {
-    firstMeetingInflight.delete(characterId);
-  });
+  })()
+    .catch(async (err: unknown) => {
+      // The account changed meanwhile: nobody is waiting for this greeting.
+      if (!scopedTurnCurrent()) return [];
+      // Her persona was refused: its popup says so.
+      if (await notePersonaRefusal(err, 'chat', characterId)) return [];
+      // T862: tell the renderer why, so the chat can say it.
+      throw await greetingFailed(err, characterId);
+    })
+    .finally(() => {
+      firstMeetingInflight.delete(characterId);
+    });
 
   firstMeetingInflight.set(characterId, run);
   return run;
