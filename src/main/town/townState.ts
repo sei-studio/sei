@@ -18,6 +18,8 @@ import {
   placeList,
   resolveTown,
   toPlace,
+  townAround,
+  townStamp,
   TOWN_DOES,
   TOWN_GESTURES,
   TOWN_PLAYER,
@@ -81,6 +83,8 @@ interface Being {
   wasIn: string | null;
   hold: number;
   lastTalk: number;
+  /** Where she is, as her last turn told her. null: it did not have to. */
+  told: string | null;
   /** Since when she has had her own day again. null: a game, an order or a call goes on. */
   free: number | null;
   news: TownNews[];
@@ -97,10 +101,16 @@ export interface SavedBeing {
   news: TownNews[];
 }
 
+/** What a turn told her, for talked() once the turn was saved. */
+export interface Told {
+  news: TownNews | null;
+  place: string | null;
+}
+
 export interface ActResult {
   ok: boolean;
   /** For the numbers. */
-  code: 'walking' | 'there' | 'already' | 'following' | 'staying' | 'sitting' | 'gesture' | 'unknown_place' | 'bad_input' | 'in_game' | 'not_seen' | 'player_order' | 'not_here' | 'too_far';
+  code: 'walking' | 'there' | 'already' | 'following' | 'staying' | 'sitting' | 'gesture' | 'looked' | 'unknown_place' | 'bad_input' | 'in_game' | 'not_seen' | 'player_order' | 'not_here' | 'too_far';
   /** What the companion reads. */
   text: string;
   place: TownPlace | null;
@@ -128,6 +138,7 @@ export class TownState {
         wasIn: null,
         hold: 0,
         lastTalk: s.lastTalk,
+        told: null,
         free: s.free,
         news: s.news,
       });
@@ -163,6 +174,23 @@ export class TownState {
     return Object.fromEntries(
       [...this.beings].map(([id, b]) => [id, { at: b.stand.at, sit: b.stand.sit, order: b.order?.do === 'follow' ? null : b.order, lastTalk: b.lastTalk, free: b.free, news: b.news }]),
     );
+  }
+
+  /** What the next turn of hers says about the town: most of the time ''. */
+  stampFor(id: string, now: number): { text: string; told: Told } {
+    const b = this.beings.get(id);
+    if (!b) return { text: '', told: { news: null, place: null } };
+    const news = this.newsFor(id, now);
+    const { at, walking, follow } = b.stand;
+    const withPlayer = !walking && (follow || this.together(b));
+    const ordered = b.order !== null;
+    // Walking along on open ground is one place, however far they go.
+    const place = !walking && (withPlayer || ordered) ? `${at ?? 'path'}${withPlayer ? ' together' : ''}` : null;
+    const known = place === b.told && now - b.lastTalk < TOGETHER_GAP_MS;
+    return {
+      text: townStamp({ self: id, roster: this.roster, stands: this.stands(), playerAt: this.playerAt, ordered, withPlayer, known, news }),
+      told: { news, place },
+    };
   }
 
   /** The one thing worth telling her now, or null. */
@@ -224,7 +252,7 @@ export class TownState {
       let b = this.beings.get(m.id);
       if (!b) {
         const plan = idlePlan(m.id, now, this.roster);
-        b = { stand: { at: plan.at, walking: false, sit: plan.sit, follow: false, doing: null }, walk: null, order: null, wasIn: null, hold: 0, lastTalk: 0, free: now, news: [] };
+        b = { stand: { at: plan.at, walking: false, sit: plan.sit, follow: false, doing: null }, walk: null, order: null, wasIn: null, hold: 0, lastTalk: 0, told: null, free: now, news: [] };
         this.beings.set(m.id, b);
         changed = true;
       }
@@ -385,13 +413,15 @@ export class TownState {
     if (b.order) b.order.touched = now;
   }
 
-  /** A turn with her was saved. `told`: the news that was in its stamp. */
-  talked(id: string, told: TownNews | null, now: number): void {
+  /** A turn with her was saved. `told`: what stampFor gave for it. */
+  talked(id: string, told: Told | null, now: number): void {
     this.attend(id, now);
     const b = this.beings.get(id);
     if (!b) return;
     b.lastTalk = now;
-    if (told) b.news = b.news.filter((n) => n.at > told.at || n.kind !== told.kind);
+    b.told = told?.place ?? null;
+    const news = told?.news;
+    if (news) b.news = b.news.filter((n) => n.at > news.at || n.kind !== news.kind);
     this.dirty = true;
   }
 
@@ -418,6 +448,7 @@ export class TownState {
     const d = b.stand.doing;
     if (d && d.kind !== 'call') return say(false, 'in_game', d.kind === 'share' ? `You are watching the screen with ${p} right now.` : 'You are in a game right now, not on the island.');
 
+    if (action === 'look') return say(true, 'looked', townAround({ self: id, roster: r, stands: this.stands(), playerAt: this.seen === 'closed' ? null : this.playerAt }));
     if (action === 'gesture') {
       const g = what.toLowerCase() as TownGesture;
       if (!(TOWN_GESTURES as readonly string[]).includes(g)) return say(false, 'bad_input', `For a gesture, what is one of ${TOWN_GESTURES.join(', ')}.`);

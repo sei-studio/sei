@@ -41,7 +41,7 @@ const place = (id) => page.evaluate((who) => { const s = document.querySelector(
 const far = async (x, y) => { const [p, q] = [await personAt(page, x), await personAt(page, y)]; return Math.hypot(p.x - q.x, p.y - q.y); };
 const rest = (id, ms = 180_000) => page.waitForFunction((who) => document.querySelector('[data-island-paused]').islandScene.where(who)?.moving === false, id, { timeout: ms, polling: 100 });
 /** The tail of the last request to the model that holds a stamp. */
-const lastStamp = () => { for (const q of [...model.seen].reverse()) { const m = JSON.stringify(q.messages).match(/\[town: [^\]]*\]/g); if (m) return m.at(-1); } return null; };
+const lastStamp = () => { for (const q of [...model.seen].reverse()) { const m = JSON.stringify(q.messages).match(/\[on the island: [^\]]*\]/g); if (m) return m.at(-1); } return null; };
 /** What the main process believes. */
 const truth = async (id) => (await page.evaluate(() => window.sei.town.view({ seen: 'open', playerAt: document.querySelector('[data-island-paused]').islandScene.where('player').place })))?.figures[id];
 async function quick(id, text) {
@@ -86,7 +86,7 @@ try {
     await shot('2-fire-there');
     await quick(SUI, 'nice, right?');
     await until(() => page.getByText('It is warm here').count());
-    check('fire: the next turn says where she is', /^\[town: You are sitting at the campfire/.test(lastStamp() ?? ''), lastStamp());
+    check('fire: the next turn says where she is', /^\[on the island: You are sitting at the campfire/.test(lastStamp() ?? ''), lastStamp());
   }
 
   if (ONLY.includes('group')) {
@@ -214,7 +214,7 @@ try {
       const n = model.seen.length;
       await page.evaluate((id) => window.sei.chatSend({ characterId: id, text: 'how is it' }), SUI).catch(() => {});
       const during = model.seen.slice(n);
-      check('game: nothing of the town in what a model hears now', !JSON.stringify(during).includes('[town'), `${during.length} requests`);
+      check('game: nothing of the town in what a model hears now', !/\[on the island|floating island/.test(JSON.stringify(during)), `${during.length} requests`);
       console.log(`     joined ${joined}`);
       await page.evaluate((id) => window.sei.stop(id), SUI).catch((e) => console.log(`     ${String(e).slice(0, 200)}`));
       console.log(`     summon: ${await Promise.race([summon, new Promise((r) => setTimeout(() => r('still waiting'), 20_000))])}`);
@@ -230,14 +230,14 @@ try {
   if (ONLY.includes('gone')) {
     model.think = () => 'Mhm.';
     const hear = async () => { const n = model.seen.length; await page.evaluate((id) => window.sei.chatSend({ characterId: id, text: 'hello' }), LYRA); return JSON.stringify(model.seen.slice(n)); };
-    check('gone: with the island she knows of it', (await hear()).includes('[town: '));
+    check('gone: with the island she knows of it', (await hear()).includes('floating island'));
     for (let i = 0; i < 2; i++) {
       await townReady(page);
       await page.evaluate(() => void document.querySelector('[data-island-paused] canvas').dispatchEvent(new Event('webglcontextlost', { cancelable: true })));
       await page.waitForTimeout(1500);
     }
     check('gone: the classic home is there', await until(async () => !(await page.locator('[data-island-paused]').count()), 20_000));
-    check('gone: and nothing of the town in what she hears', !/\[town|floating island/.test(await hear()));
+    check('gone: and nothing of the town in what she hears', !/\[on the island|floating island/.test(await hear()));
   }
   check('no errors in the page', errors.length === 0, errors.join(' | '));
 } catch (err) {

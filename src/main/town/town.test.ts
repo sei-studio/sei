@@ -24,14 +24,14 @@ describe('what the island reports', () => {
     initTown({ party: async () => [{ id: 'sui', name: 'Sui' }], config: () => new Promise((r) => waiting.push(() => r(cfg))), doingOf: () => null, changed() {}, gesture() {} });
     await townShown(true);
   });
-  const stamp = async (): Promise<string> => (await townForTurn('sui', cfg, { inGame: false }))!.stamp;
+  const look = async (): Promise<string> => (await townForTurn('sui', cfg, { inGame: false }))!.run({ do: 'look' }, { asked: true, surface: 'chat' }).text;
 
   it('an open town that closed while it was still loading stays closed', async () => {
     const open = townView({ seen: 'open', playerAt: 'bridge' });
     await townView({ seen: 'closed', playerAt: null });
     waiting.shift()!();
     await open;
-    expect(await stamp()).not.toContain('Mika');
+    expect(await look()).toMatch(/^On the island: You are (?!.*Mika)/);
   });
   it('the last report counts, whichever is ready first', async () => {
     const first = townView({ seen: 'open', playerAt: 'bridge' }), second = townView({ seen: 'open', playerAt: 'jetty' });
@@ -40,7 +40,7 @@ describe('what the island reports', () => {
     waiting[0]();
     // The older one still gets an answer: how the town is now.
     expect(await first).toMatchObject({ figures: { sui: {} } });
-    expect(await stamp()).toContain('Mika is on the jetty.');
+    expect(await look()).toMatch(/Mika's figure is on the jetty\.|on the jetty with Mika\./);
   });
 });
 

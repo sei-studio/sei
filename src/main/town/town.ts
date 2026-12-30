@@ -12,7 +12,6 @@
  */
 import {
   rosterOf,
-  townStamp,
   townText,
   townTool,
   type TownArrival,
@@ -20,7 +19,6 @@ import {
   type TownDoing,
   type TownGestureEvent,
   type TownMember,
-  type TownNews,
   type TownOrder,
   type TownSnapshot,
   type TownViewReport,
@@ -234,12 +232,12 @@ export async function townForget(characterId: string): Promise<void> {
 export interface TownTurn {
   /** End of the cached persona block. */
   text: string;
-  /** Behind the last cache breakpoint. */
+  /** Behind the last cache breakpoint. Most turns: ''. */
   stamp: string;
   tool: ReturnType<typeof townTool>;
   /** Runs the tool. `asked`: this turn answers the player. */
   run(input: unknown, o: { asked: boolean; surface: string }): ActResult;
-  /** The turn's line was saved: she knows the news now. */
+  /** The turn's line was saved: she knows what was in the stamp now. */
   saved(): void;
 }
 
@@ -257,10 +255,10 @@ export async function townForTurn(characterId: string, cfg: TownConfig, o: { inG
     if (stand.doing && stand.doing.kind !== 'call') return null;
     const now = Date.now();
     const roster = state.people;
-    const news: TownNews | null = state.newsFor(characterId, now);
+    const { text: stamp, told } = state.stampFor(characterId, now);
     return {
       text: townText(roster, characterId),
-      stamp: townStamp({ self: characterId, roster, stands: state.stands(), open: state.isOpen, playerAt: state.playerPlace, news }),
+      stamp,
       tool: townTool(roster, characterId),
       run(input, { asked, surface }) {
         const by: By = asked ? 'player' : 'self';
@@ -273,7 +271,7 @@ export async function townForTurn(characterId: string, cfg: TownConfig, o: { inG
         return r;
       },
       saved() {
-        state.talked(characterId, news, Date.now());
+        state.talked(characterId, told, Date.now());
         saveSoon();
       },
     };
