@@ -1,8 +1,9 @@
 /**
  * The town of the island home (T845), as both processes and the companions
  * know it: its places, who lives where, how a place is named in a sentence,
- * how a word becomes a place, and what a companion does when nobody asks
- * anything of her. Pure: no clock of its own, no disk, no drawing.
+ * how a word becomes a place, and what a companion is told. What she does when
+ * nobody asks anything of her: townActs.ts and townDay.ts. Pure: no clock of
+ * its own, no disk, no drawing.
  *
  * The main process holds the one true state (src/main/town/); the drawn island
  * shows it (src/renderer/src/island/).
@@ -10,6 +11,7 @@
 import { DEFAULT_CHARACTER_UUIDS } from './defaultCharacters';
 import type { Find } from './grow/parts';
 import { houseLine, type HousePlace } from './grow/words';
+import { atWhere, sayAct, toWhere, type ActSpot, type TownChoice, type Where } from './townActs';
 
 export const TOWN_HOUSES = ['house1', 'house2', 'house3', 'house4', 'house5'] as const;
 export type TownHouse = (typeof TOWN_HOUSES)[number];
@@ -138,8 +140,11 @@ export function atPlace(place: TownPlace | null, r: Roster, self: string): strin
 export function toPlace(place: TownPlace, r: Roster, self: string): string {
   return `to ${atPlace(place, r, self).replace(/^(at|by|on|under) /, '')}`;
 }
+const whereIs = (s: Pick<TownStand, 'at' | 'spot'>): Where => ({ place: s.at, spot: s.spot ?? null });
 /** Another companion's place for whoever looks: her own house is "at home" for the one who lives there. */
-const placeOf = (place: TownPlace | null, r: Roster, who: string, reader: string): string => {
+const placeOf = (s: Pick<TownStand, 'at' | 'spot'>, r: Roster, who: string, reader: string): string => {
+  const place = s.at;
+  if (s.spot !== undefined && s.spot !== 'garden') return atWhere(whereIs(s), r, who);
   const lives = place === null ? null : residentAt(r, place);
   return lives === null ? atPlace(place, r, who) : lives === who ? 'at home' : lives === reader ? 'at your house' : atPlace(place, r, who);
 };
@@ -217,90 +222,9 @@ export function resolveTown(what: string, r: Roster, self: string): TownTarget |
   return found.size === 1 ? (JSON.parse([...found][0]) as TownTarget) : null;
 }
 
-// ── her own day ─────────────────────────────────────────────────────────
-
 /** Small pictures over a head. Never words. */
 export const TOWN_ICONS = ['note', 'heart', 'fish', 'zzz', 'wave', 'laugh'] as const;
 export type TownIcon = (typeof TOWN_ICONS)[number];
-
-export interface IdleBlock {
-  at: TownPlace;
-  sit: boolean;
-  icon: TownIcon | null;
-  /** The companion whose house she is at. */
-  visits?: string;
-  /** From and until when, ms since 1970. */
-  from: number;
-  until: number;
-}
-
-/** mulberry32: the same seed, the same day. */
-function dice(seed: string): () => number {
-  let a = 2166136261;
-  for (const c of seed) a = Math.imul(a ^ c.charCodeAt(0), 16777619) >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-const MIN = 60_000;
-const NIGHT_FROM = 23;
-const NIGHT_TO = 7;
-
-/**
- * What a companion does at `now` when nobody asked for anything: 5 to 15
- * minutes at one place, then the next. The same companion on the same day
- * always gives the same day, so it needs no storage and no timer. At night
- * she is at home.
- */
-export function idlePlan(self: string, now: number, r: Roster): IdleBlock {
-  const day = new Date(now);
-  const midnight = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
-  const roll = dice(`${self} ${day.getFullYear()}-${day.getMonth() + 1}-${day.getDate()}`);
-  const home = homeOf(r, self);
-  const friends = r.members.filter((m) => m.id !== self && r.houseOf.has(m.id));
-  let from = midnight;
-  for (;;) {
-    const until = from + (5 + Math.floor(roll() * 11)) * MIN;
-    const pick = roll();
-    const who = roll();
-    if (until > now) {
-      const hour = new Date(from).getHours();
-      if (hour >= NIGHT_FROM || hour < NIGHT_TO) return { at: home, sit: false, icon: 'zzz', from, until };
-      const spot = (at: TownPlace, icon: TownIcon | null, sit = false): IdleBlock => ({ at, sit, icon, from, until });
-      if (pick < 0.36) return spot(home, null);
-      if (pick < 0.56) return spot('campfire', 'note', true);
-      if (pick < 0.68) return spot('jetty', 'fish', true);
-      if (pick < 0.8) return spot('bigTree', 'note', true);
-      if (pick < 0.88 || friends.length === 0) return spot('bridge', null);
-      const visits = friends[Math.floor(who * friends.length)].id;
-      return { ...spot(homeOf(r, visits), 'heart'), visits };
-    }
-    from = until;
-  }
-}
-
-/**
- * The last time she stood at somebody's door and that companion was home too.
- * `since`: from when on somebody's own day is what they really did.
- */
-export function lastVisit(self: string, since: (id: string) => number, now: number, r: Roster): { who: string; at: number } | null {
-  const mine = since(self);
-  let t = now - 1;
-  for (let i = 0; i < 300 && t > mine; i++) {
-    const b = idlePlan(self, t, r);
-    if (b.visits && b.from >= mine && b.until <= now) {
-      const mid = (b.from + b.until) / 2;
-      if (since(b.visits) <= b.from && idlePlan(b.visits, mid, r).at === homeOf(r, b.visits)) return { who: b.visits, at: b.until };
-    }
-    t = b.from - 1;
-  }
-  return null;
-}
 
 // ── what the companion is told ──────────────────────────────────────────
 
@@ -324,6 +248,8 @@ export type TownDoing = { kind: 'game'; game: string; waiting?: boolean } | { ki
 export interface TownStand {
   /** Where she is, or is walking to. null: somewhere between the places. */
   at: TownPlace | null;
+  /** The exact spot of what she does by herself (townActs.ts): the river bank, beside a house. */
+  spot?: ActSpot;
   walking: boolean;
   sit: boolean;
   /** Walks along with the player. Together with `walking`: is still on the way to them. */
@@ -404,7 +330,9 @@ const othersOf = (v: TownView): { name: string; id: string; s: TownStand }[] =>
   v.roster.members.filter((m) => m.id !== v.self && v.stands.has(m.id)).map((m) => ({ name: m.name, id: m.id, s: v.stands.get(m.id)! }));
 /** Who stands where she stands, and is not in a game. */
 const besideOf = (v: TownView, me: TownStand): ReturnType<typeof othersOf> =>
-  othersOf(v).filter((o) => !me.walking && me.at !== null && !o.s.walking && o.s.at === me.at && busyLine('', o.s.doing, v.roster) === null);
+  othersOf(v).filter((o) => !me.walking && isOne(me) && !o.s.walking && o.s.at === me.at && o.s.spot === me.spot && busyLine('', o.s.doing, v.roster) === null);
+/** A place small enough to be there together: not the grass, and not the way around the island. */
+const isOne = (s: TownStand): boolean => s.at !== null || (s.spot !== undefined && s.spot !== 'clearing' && s.spot !== 'path');
 /** A few by name, the rest as a number. */
 const named = (who: readonly { name: string }[]): string[] => [...who.slice(0, MAX_OTHERS).map((o) => o.name), ...(who.length > MAX_OTHERS ? [`${who.length - MAX_OTHERS} more`] : [])];
 function withWhom(player: boolean, beside: readonly { name: string }[]): string {
@@ -418,8 +346,9 @@ function placeLine(v: TownView, me: TownStand): string {
   if (me.follow && me.walking) return `You are on the way to ${PLAYER}`;
   if (me.to !== undefined) return `You are walking to ${nameOf(r, me.to)}`;
   if (me.follow && (me.at === null || v.playerAt !== me.at)) return 'You are walking around';
-  if (me.walking && me.at !== null) return `You are walking ${toPlace(me.at, r, self)}`;
-  return `You are ${me.sit ? 'sitting ' : ''}${atPlace(me.at, r, self)}`;
+  if (me.walking && me.spot === 'path') return 'You are walking around';
+  if (me.walking && (me.at !== null || me.spot !== undefined)) return `You are walking ${toWhere(whereIs(me), r, self)}`;
+  return `You are ${me.sit ? 'sitting ' : ''}${atWhere(whereIs(me), r, self)}`;
 }
 
 /**
@@ -440,15 +369,27 @@ export function townStamp(i: StampInput): string {
   return lines.join(' ');
 }
 
-/** What look answers: where she is and who else is about. */
-export function townAround(v: TownView): string {
+/** What she does by herself now, and what the player just called her away from. */
+export interface TownOwn {
+  now?: TownChoice;
+  before?: TownChoice;
+}
+
+/** What look answers: what she is doing or where she is, and who else is about. */
+export function townAround(v: TownView, own: TownOwn = {}): string {
   const { self, roster: r } = v;
   const me = meOf(v);
   const p = PLAYER;
-  const others = othersOf(v);
+  // Only once everybody in it is there: somebody who is still walking plays nothing with her.
+  const says = own.now && !me.walking && own.now.with.every((id) => v.stands.get(id)?.walking === false) ? sayAct(own.now, self, r) : '';
+  const partners = new Set(says ? own.now!.with : []);
+  const others = othersOf(v).filter((o) => !partners.has(o.id));
   const withPlayer = !me.walking && (me.follow || (me.at !== null && v.playerAt === me.at));
-  const beside = besideOf(v, me);
-  const lines = [`${placeLine(v, me)}${withWhom(withPlayer, beside)}.`];
+  const beside = besideOf(v, me).filter((o) => !partners.has(o.id));
+  const there = [...(withPlayer ? [PLAYER] : []), ...named(beside)];
+  const lines = says ? [says, ...(there.length ? [`${upper(list(there))} ${there.length > 1 ? 'are' : 'is'} there too.`] : [])] : [`${placeLine(v, me)}${withWhom(withPlayer, beside)}.`];
+  const was = own.before ? sayAct(own.before, self, r, true) : '';
+  if (was) lines.push(`Before that ${was}`);
   // The figure, by that word: the player is somewhere else.
   if (!withPlayer && v.playerAt !== null) lines.push(`The figure of ${p} is ${v.playerAt === 'yourHouse' ? 'at their own house' : atPlace(v.playerAt, r, self)}.`);
   const rest = others
@@ -458,16 +399,21 @@ export function townAround(v: TownView): string {
       if (busy) return busy;
       if (o.s.follow) return `${o.name} is ${o.s.walking ? 'on the way to' : 'walking around with'} ${p}.`;
       if (o.s.to !== undefined) return `${o.name} is walking to ${o.s.to === self ? 'you' : nameOf(r, o.s.to)}.`;
-      if (o.s.walking && o.s.at !== null) return `${o.name} is walking ${placeOf(o.s.at, r, o.id, self).replace(/^at home$/, 'home').replace(/^(at|by|on|under) /, 'to ')}.`;
-      return `${o.name} is ${placeOf(o.s.at, r, o.id, self)}.`;
+      if (o.s.walking && (o.s.at !== null || o.s.spot !== undefined)) return `${o.name} is walking ${wayOf(o.s, r, o.id, self)}.`;
+      return `${o.name} is ${placeOf(o.s, r, o.id, self)}.`;
     });
-  const named = rest.slice(0, Math.max(0, MAX_OTHERS - beside.length));
-  lines.push(...named);
-  if (rest.length > named.length) {
-    const more = others.length - beside.length - named.length;
+  const first = rest.slice(0, Math.max(0, MAX_OTHERS - beside.length));
+  lines.push(...first);
+  if (rest.length > first.length) {
+    const more = others.length - beside.length - first.length;
     lines.push(`There ${more === 1 ? 'is 1 more companion' : `are ${more} more companions`}.`);
   }
   return `You look around. ${lines.join(' ')}`;
+}
+/** Where another companion is walking to. */
+function wayOf(s: TownStand, r: Roster, who: string, reader: string): string {
+  if (s.spot !== undefined && s.spot !== 'garden') return s.spot === 'path' ? 'around' : toWhere(whereIs(s), r, who);
+  return placeOf(s, r, who, reader).replace(/^at home$/, 'home').replace(/^(at|by|on|under) /, 'to ');
 }
 const residentAt = (r: Roster, p: TownPlace): string | null => (isHouse(p) ? residentIn(r, p) : null);
 
@@ -492,7 +438,7 @@ export function townTool(r: Roster, self: string): {
       `Move around the island. Use it when ${p} asks you to go or come somewhere and you want to, and say your line in the same turn. ` +
       `go and sit take a place or a name in what. follow walks along with ${p} until you do something else. stay stops where you are. ` +
       `gesture takes ${TOWN_GESTURES.slice(0, -1).join(', ')} or ${TOWN_GESTURES[TOWN_GESTURES.length - 1]} in what. ` +
-      `Only look tells you who else is around, so when ${p} asks where you are or who is there, look first, then tell them. ` +
+      `Only look tells you who else is around, so when ${p} asks where you are and what you are doing, or who is there, look first, then tell them. ` +
       `Houses: ${houseList(r, self)}.`,
     input_schema: {
       type: 'object',
@@ -511,6 +457,13 @@ export interface TownFigure extends TownStand {
   icon: TownIcon | null;
   /** Why she is there. */
   by: 'player' | 'self' | 'idle';
+  /**
+   * What she does by herself, for `playOf` and `stepAt` (townActs.ts). Missing in a game, on a call, after an order, and while she only
+   * stands there. It stays until a snapshot says something else, also after its `until`: somebody who is talked to does not walk off.
+   * On the way to its place `walking` is true until the scene reports an arrival, as with an order. A way around the island (spot `path`)
+   * is the thing itself: there `walking` is false from the start.
+   */
+  own?: TownChoice;
 }
 export interface TownSnapshot {
   figures: Record<string, TownFigure>;

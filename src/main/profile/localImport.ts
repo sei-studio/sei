@@ -452,6 +452,8 @@ export async function importLocalProfileInto(
   if (clearedFromLocal.length > 0) {
     const nextLocalOrder = (await readLocalIndexOrder()).filter((x) => !clearedFromLocal.includes(x));
     await writeLocalIndexOrder(nextLocalOrder);
+    // T845: what they did in the town of the local island.
+    await import('../town/town').then((m) => m.townForgetIn(path.join(localRoot(), 'town', 'town.json'), clearedFromLocal)).catch(() => {});
     const localCfg = await readLocalConfig();
     const inLocalCfg = (x: string): boolean =>
       !!localCfg && (localCfg.added_world_ids.includes(x) || localCfg.added_default_ids.includes(x));

@@ -50,7 +50,7 @@ vi.mock('./cloud/syncQueue', () => ({
 }));
 
 import { _setUserDataOverride, paths } from './paths';
-import { saveCharacter, getCharacter, patchCharacter, resetMemoryForCharacter, checkCreateQuota, recordCreation, listCharacters } from './characterStore';
+import { saveCharacter, deleteCharacter, getCharacter, patchCharacter, resetMemoryForCharacter, checkCreateQuota, recordCreation, listCharacters } from './characterStore';
 import { loadConfig, saveConfig } from './configStore';
 import { MAX_CREATIONS_PER_DAY, type Character } from '../shared/characterSchema';
 
@@ -386,4 +386,18 @@ describe('legacy purge guard (261031)', () => {
     await listCharacters();
     expect(await readFile(paths.characterPath(NEWER), 'utf8')).toContain('schema_version');
   });
+});
+
+it('a deleted companion is gone from the town of the island too', async () => {
+  vi.stubEnv('VITE_SEI_ISLAND', '1');
+  try {
+    const other = UUID.replace(/^5/, '6');
+    await mkdir(path.dirname(paths.townPath()), { recursive: true });
+    await writeFile(paths.townPath(), JSON.stringify({ v: 1, beings: { [UUID]: { at: 'jetty' }, [other]: { at: 'jetty' } }, days: [], note: { [UUID]: [[1, 0, 0, 5]], [other]: [[1, 0, 0, 5]] } }));
+    await deleteCharacter(UUID);
+    const { beings, note } = JSON.parse(await readFile(paths.townPath(), 'utf8')) as Record<string, object>;
+    expect([Object.keys(beings), Object.keys(note)]).toEqual([[other], [other]]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

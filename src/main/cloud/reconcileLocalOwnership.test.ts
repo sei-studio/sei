@@ -9,7 +9,7 @@
  * it, since every local delete resolves against the ACTIVE profile.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtemp, rm, mkdir, writeFile, access } from 'node:fs/promises';
+import { mkdtemp, rm, mkdir, readFile, writeFile, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -38,6 +38,7 @@ vi.mock('./librarySync', () => ({ syncLibraryRoster: async () => {} }));
 
 import { _setUserDataOverride, setActiveScope, paths } from '../paths';
 import { loadConfig, updateConfig } from '../configStore';
+import { initTown } from '../town/town';
 import { reconcileLocalOwnershipOnSignIn } from './reconcileLocalOwnership';
 
 const USER_A = '11111111-1111-4111-8111-111111111111';
@@ -96,6 +97,26 @@ describe('reconcileLocalOwnershipOnSignIn', () => {
     expect((await loadConfig()).added_world_ids).toEqual([Y, Z]);
     expect(await exists(paths.characterPath(X))).toBe(false);
     expect(await exists(paths.characterPath(Y))).toBe(true);
+  });
+
+  it('nothing is left of the evicted ones in the town of the island', async () => {
+    vi.stubEnv('VITE_SEI_ISLAND', '1');
+    // Not the real app: a town nobody looks at.
+    initTown({ party: async () => [], config: async () => ({ home_view: 'classic', preferred_name: '', added_default_ids: [], added_world_ids: [] }), doingOf: () => null, changed() {}, gesture() {} });
+    try {
+      await updateConfig((cfg) => ({ ...cfg, added_world_ids: [X] }));
+      const being = { at: 'jetty', sit: false, order: null, lastTalk: 5, free: null, news: [] };
+      await mkdir(path.dirname(paths.townPath()), { recursive: true });
+      await writeFile(paths.townPath(), JSON.stringify({ v: 1, beings: { [X]: being, [Y]: being, [Z]: being }, days: [], note: { [X]: [[1, 0, 0, 5]], [Y]: [[1, 0, 0, 5]], [Z]: [[1, 0, 0, 5]] } }));
+      // X is not shared any more, Y belongs to somebody else and was never added.
+      state.chars = [{ id: X, is_default: false, owner: FOREIGN }, { id: Y, is_default: false, owner: FOREIGN }];
+      await reconcileLocalOwnershipOnSignIn(USER_A);
+      const { beings, note } = JSON.parse(await readFile(paths.townPath(), 'utf8')) as Record<string, object>;
+      expect([Object.keys(beings), Object.keys(note)]).toEqual([[Z], [Z]]);
+    } finally {
+      initTown(null);
+      vi.unstubAllEnvs();
+    }
   });
 
   it('stops when the account changes mid-sweep and never touches the next profile', async () => {

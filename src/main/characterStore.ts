@@ -107,6 +107,9 @@ export async function listCharacters(): Promise<Character[]> {
       fresh.order = next;
       await writeIndex(fresh);
     }
+    // T845: not waited for, the town asks for this list itself.
+    const town = paths.townPath();
+    void import('./town/town').then((m) => m.townForgetIn(town, legacyToPurge)).catch(() => {});
   }
 
   // 260721 self-heal: an index entry can be lost while the character file
@@ -536,6 +539,7 @@ export async function resetMemoryForCharacter(id: string): Promise<void> {
 }
 
 export async function deleteCharacter(id: string): Promise<void> {
+  const town = paths.townPath();
   // Snapshot the character BEFORE we unlink it; we need its is_default flag to
   // decide whether to enqueue a cloud-mirror delete. If the file is already
   // gone, treat is_default as false (no cloud row to delete either).
@@ -582,6 +586,8 @@ export async function deleteCharacter(id: string): Promise<void> {
     idx.order = next;
     await writeIndex(idx);
   }
+  // T845: what she did in the town.
+  await import('./town/town').then((m) => m.townForgetIn(town, [id])).catch(() => {});
 
   // Phase 11 — Mirror delete to cloud (chars row + Storage objects). Defaults
   // are local-only (D-22), so skip the enqueue for them.
