@@ -53,6 +53,8 @@ export function useArrowKeys(on: boolean, step: (right: number, down: number) =>
       if (to && !stepRef.current(...to)) stop();
     };
     const down = (e: KeyboardEvent): void => {
+      // While Cmd is down a Mac does not tell when another key is let go.
+      if (e.key === 'Meta') return stop();
       if (!(e.key in SIDES) || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing || taken()) return;
       e.preventDefault();
       if (held.has(e.key)) return;
@@ -68,11 +70,13 @@ export function useArrowKeys(on: boolean, step: (right: number, down: number) =>
     window.addEventListener('keyup', up);
     // The key can be let go in another window.
     window.addEventListener('blur', stop);
+    document.addEventListener('visibilitychange', stop);
     return () => {
       stop();
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
       window.removeEventListener('blur', stop);
+      document.removeEventListener('visibilitychange', stop);
     };
   }, [on]);
 }
