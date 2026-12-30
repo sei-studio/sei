@@ -18,6 +18,7 @@ import {
 } from './parts';
 import { countAct, countSitting, dropGone, fillBoard, isDone, madeFor, NEW } from './quests';
 import { copyOf, emptyDay, emptyGrowth, isPlanted, MOST_LINES, MOST_NEWS, MOST_SEEN, type Growth, type News, type Put, type Quest } from './state';
+import { tonesFor } from './tones';
 import { fitOf, hash, isHex, tasteOf, type Taste } from './taste';
 import { TUNING, type Tuning } from './tuning';
 
@@ -339,8 +340,11 @@ export function act(was: Growth, a: Action, people: readonly Person[], t: Tuning
       }
       case 'paint':
         if (a.colour === null) delete g.you.paint[a.what];
-        else if (isHex(a.colour)) g.you.paint[a.what] = a.colour;
-        else return 'does_not_fit';
+        else {
+          const tone = isHex(a.colour) && tonesFor('yourHouse', a.what, a.colour)[0];
+          if (!tone) return 'does_not_fit';
+          g.you.paint[a.what] = tone;
+        }
         return 'ok';
       case 'put': {
         if (!spotsOf(g, t).includes(a.spot)) return 'not_there';

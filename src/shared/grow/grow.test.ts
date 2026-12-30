@@ -1,8 +1,8 @@
 /** The island's growth (T845): coins, requests, learning, houses, land, and what a clock can and cannot do. */
 import { describe, expect, it } from 'vitest';
 import {
-  act, advance, COIN_PARTS, dateOf, DAY, DID_PARTS, EASY, factsSince, FIND_OF, fitOf, HOUR, isPlanted, judge, KINDS, LAND_PARTS, landAt, landLeft, madeId, newGrowth, nextThings, PARTS, priceOf, readGrowth, SLOTS, sameRoof,
-  spotsOf, tasteOf, TUNING, twins, type Action, type Fact, type Growth, type Person,
+  act, advance, COIN_PARTS, dateOf, DAY, DID_PARTS, EASY, factsSince, FIND_OF, fitOf, HOUR, isPlanted, judge, KINDS, LAND_PARTS, landAt, landLeft, madeId, newGrowth, nextThings, PARTS, priceOf, readGrowth, SLOTS,
+  spotsOf, tasteOf, TUNING, paintOn, tonesFor, tonesOf, twins, type Action, type Fact, type Growth, type Person,
 } from '.';
 
 const T0 = Date.UTC(2026, 9, 5, 17);
@@ -404,10 +404,34 @@ describe('the houses of the companions', () => {
       const five = plain.slice(i, i + 5);
       const g = run(five, 45, (d) => [did(five[d % 5].id, 'world', T0 + d * DAY, 60)]);
       five.forEach((a, k) => five.slice(k + 1).forEach((b) => ((pairs += 1), (alike += twins(g.homes[a.id], g.homes[b.id]) ? 1 : 0))));
-      const roofs = five.map((p) => g.homes[p.id].paint.roof);
-      roofs.forEach((a, k) => roofs.slice(k + 1).forEach((b) => expect(a && b && sameRoof(a, b)).toBeFalsy()));
     }
     expect([pairs, alike]).toEqual([50, 0]);
+  });
+  it('keep the colours they were painted in: a door gets a soft tone near what its owner wears, and two of the roofs do', () => {
+    const wears = ['#e02020', '#2050e0', '#20c040', '#e060c0', '#e0a020'];
+    const five = wears.map((c, i) => person(`c${i}`, { house: `house${i + 1}`, look: { topColor: c, hatColor: c } }));
+    const g = run(five, 60);
+    const paint = five.map((p) => g.homes[p.id].paint);
+    paint.forEach((p) => expect(tonesOf('house1', 'door')).toContain(p.door));
+    expect(new Set(paint.map((p) => p.door)).size).toBeGreaterThan(3);
+    expect(paint.map((p) => p.roof !== undefined)).toEqual([false, false, false, true, true]);
+    expect(paint[3].roof).not.toBe(paint[4].roof);
+    expect(tonesOf('house4', 'roof')).toContain(paint[3].roof);
+    expect(paint.some((p) => 'wall' in p)).toBe(false);
+  });
+  it('a loud colour from an older file is shown as the nearest tone, or as painted', () => {
+    const old = { roof: '#e8709a', wall: '#f0a0c0', door: '#ff2010', ground: 'snow' } as const;
+    expect(paintOn('house1', old)).toEqual({ door: tonesFor('house1', 'door', old.door)[0], ground: 'snow' });
+    expect(paintOn('house4', old)).toEqual({ roof: tonesFor('house4', 'roof', old.roof)[0], door: '#a0604f', ground: 'snow' });
+    for (const h of ['yourHouse', 'house1', 'house2', 'house3', 'house4', 'house5']) for (const what of ['roof', 'door'] as const) for (const c of tonesOf(h, what)) expect(paintOn(h, { [what]: c })).toEqual({ [what]: c });
+    expect(paintOn('house5', {})).toEqual({});
+  });
+  it("the player's own door takes the nearest tone, the acorn stays brown", () => {
+    let g = start();
+    g = does(g, { do: 'paint', what: 'door', colour: '#ff2010' });
+    expect(g.you.paint).toEqual({ door: '#a0604f' });
+    expect(act(g, { do: 'paint', what: 'roof', colour: '#7f7490' }, PEOPLE).code).toBe('does_not_fit');
+    expect(act(g, { do: 'paint', what: 'wall', colour: '#7f7490' }, PEOPLE).code).toBe('does_not_fit');
   });
   it('stay as they are while somebody is gone, and go on when they are back', () => {
     const g = run(PEOPLE, 20);

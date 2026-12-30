@@ -9,7 +9,8 @@
 import type { Person } from './facts';
 import { COIN_PARTS, FIND_OF, madeId, PARTS, standsOnGround, type Slot, type Tag } from './parts';
 import { partOf, startSlots, type Growth, type Home, type News, type Put } from './state';
-import { fitOf, freeRoof, hash, paintsOf, tasteNow, topTag, sameRoof, versionFor, WEIGHT, type Taste } from './taste';
+import { tonesFor } from './tones';
+import { fitOf, hash, paintsOf, tasteNow, topTag, versionFor, WEIGHT, type Taste } from './taste';
 import type { Tuning } from './tuning';
 
 /** Below this a part does not suit them, and the place rather stays as it is. */
@@ -20,12 +21,12 @@ const TREES: Record<string, { day: number; to: string }> = { sprout: { day: 21, 
 const GROWN = new Set(['young tree', 'old tree', 'sprout']);
 /** Repairs and paint, by how long they have lived here. */
 const REPAIRED = 11;
-const PAINT = { door: 6, roof: 12, wall: 20, ground: 26 } as const;
+const PAINT = { door: 6, roof: 12, ground: 26 } as const;
 
 /** A roof for somebody whose clothes have no colour, by what they like most. */
-const ROOF_OF: Record<Tag, string[]> = {
-  night: ['#5a4a90'], sea: ['#3f7f9a'], snow: ['#6f8fc0'], forest: ['#5f7f42'], flowers: ['#c06a86'], machine: ['#5c6f86'], cosy: ['#a8623f'], adventure: ['#a04a38'], study: ['#46705a'],
-  festive: ['#b8565a'], treasure: ['#a88630'],
+const ROOF_OF: Record<Tag, string> = {
+  night: '#5a4a90', sea: '#3f7f9a', snow: '#6f8fc0', forest: '#5f7f42', flowers: '#c06a86', machine: '#5c6f86', cosy: '#a8623f', adventure: '#a04a38', study: '#46705a',
+  festive: '#b8565a', treasure: '#a88630',
 };
 
 const nameOf = (p: Put): string => (p.find ? madeId(p.part, p.find) : p.part);
@@ -84,7 +85,7 @@ function decorate(c: Ctx, least: number): boolean {
     if (gain > least && (!best || gain > best.gain)) best = { gain, id, slot };
   }
   if (!best) return false;
-  const paint = paintsOf(c.p, c.taste);
+  const paint = paintsOf(c.p);
   const colour = versionFor(best.id, paint.accent ?? paint.roof[0] ?? null);
   place(c, best.slot, { part: best.id, ...(colour ? { colour } : {}), since: age, by: 'self' });
   return true;
@@ -151,25 +152,19 @@ function settle(c: Ctx): void {
   }
   if (lived >= REPAIRED && home.slots.bed_right?.part === 'bricks') delete home.slots.bed_right;
   if (lived >= REPAIRED + 5 && home.slots.roof_face?.part === 'boards') delete home.slots.roof_face;
-  const paint = paintsOf(c.p, c.taste);
-  const say = (slot: 'roof' | 'wall' | 'door' | 'ground'): void => void c.news.push({ kind: 'home', who: c.p.id, slot });
-  if (lived >= PAINT.door && !home.paint.door && (paint.accent ?? paint.roof[0])) {
-    home.paint.door = paint.accent ?? paint.roof[0];
+  const paint = paintsOf(c.p), wish = paint.accent ?? paint.roof[0];
+  const say = (slot: 'roof' | 'door' | 'ground'): void => void c.news.push({ kind: 'home', who: c.p.id, slot });
+  if (lived >= PAINT.door && !home.paint.door && wish) {
+    home.paint.door = tonesFor(c.p.house, 'door', wish)[0];
     say('door');
   }
   if (lived >= PAINT.roof && !home.paint.roof) {
-    const taken = c.others.map((h) => h.paint.roof);
-    // Nothing they wear has a colour: bare wood, but only one house here has that.
-    const own = paint.roof.length || !taken.includes(undefined) ? paint.roof : ROOF_OF[topTag(c.taste)];
-    const roof = freeRoof(own, taken);
+    const tones = tonesFor(c.p.house, 'roof', paint.roof[0] ?? ROOF_OF[topTag(c.taste)]), taken = c.others.map((h) => h.paint.roof);
+    const roof = tones.find((x) => !taken.includes(x)) ?? tones[0];
     if (roof) {
       home.paint.roof = roof;
       say('roof');
     }
-  }
-  if (lived >= PAINT.wall && !home.paint.wall && paint.wall) {
-    home.paint.wall = paint.wall;
-    say('wall');
   }
   const ground = ({ snow: 'snow', sea: 'sand' } as const)[topTag(c.taste) as 'snow' | 'sea'];
   if (lived >= PAINT.ground && !home.paint.ground && ground) {
@@ -222,5 +217,5 @@ export function twins(a: Home, b: Home): boolean {
   const [p, q] = [own(a), own(b)];
   const same = p.filter(([k, part]) => b.slots[k]?.part === part).length;
   const top = a.slots.roof_top;
-  return (top?.by !== 'start' && top?.part === b.slots.roof_top?.part && sameRoof(a.paint.roof, b.paint.roof)) || (same >= 3 && same >= 0.6 * Math.min(p.length, q.length));
+  return (top?.by !== 'start' && top?.part === b.slots.roof_top?.part && a.paint.roof === b.paint.roof) || (same >= 3 && same >= 0.6 * Math.min(p.length, q.length));
 }

@@ -1,6 +1,6 @@
 /** Houses, things and lands that come by and by (T845): every part can be drawn, nothing hangs below the lawn, and nothing closes a way. */
 import { describe, expect, it } from 'vitest';
-import { landAt, PARTS, PLANTS, SLOTS, standsOnGround, TUNING } from '../../../../../shared/grow';
+import { landAt, PARTS, PLANTS, SLOTS, standsOnGround, TUNING, tonesOf } from '../../../../../shared/grow';
 import { R } from '../math';
 import { DOORS, itemOf, SPOTS } from '../layout';
 import { WalkMap } from '../walkmap';
@@ -68,6 +68,20 @@ describe('the places', () => {
     for (const y of Object.values(YARD)) expect(y.length).toBeGreaterThanOrEqual(6);
     for (let n = 0; n < 5 + DRAWN_ISLETS; n++) { const l = landAt(n); expect(placeOf(l.id)!.spots.length, l.id).toBe(l.spots); }
     expect(Object.keys(LANDS)).toEqual([0, 1, 2, 3, 4].map((n) => landAt(n).id));
+  });
+});
+
+describe('the colours', () => {
+  it('only the stone cottage and the timber house get another roof', () => {
+    expect(HOUSES.filter((h) => tonesOf(h, 'roof').length > 0).map((h) => itemOf(h).model)).toEqual(['stone-cottage', 'timber-house']);
+    for (const h of HOUSES) expect(tonesOf(h, 'wall')).toEqual([]);
+  });
+  it('nothing that may get tall stands at the lantern on the beach, or in front of it from either side', () => {
+    const [lx, ly] = [0.2 + 0.18, 18.8];
+    for (const [x, y] of LANDS.shore.spots) for (const [fx, fy] of [[Math.SQRT1_2, Math.SQRT1_2], [0, 1]]) {
+      const before = (x - lx) * fx + (y - ly) * fy, beside = Math.abs((x - lx) * fy - (y - ly) * fx);
+      expect(before < -1 || beside > 0.9, `${x} ${y}`).toBe(true);
+    }
   });
 });
 

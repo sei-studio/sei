@@ -248,13 +248,15 @@ export const PLAIN: Record<string, string> = {
 };
 /** The colours of the painted versions. Where one means something else in one part, that part has its own word for it. */
 const COLOUR: Record<string, string> = {
-  green: '#66a552', blossom: 'blossom', autumn: 'autumn', frost: 'frost', gold: '#dfa942', red: '#c94f48', blue: '#5b8bd0', violet: '#8c6cc0', steel: '#9aa3b8', copper: '#c67b4e', white: '#eceaf0', pink: '#eea0bb', silver: '#c5cad8', sand: '#d2ab76', grey: '#a6a3a3',
-  teal: '#4aa39b', rose: '#ec9cba', cream: CREAM, warm: 'warm', moon: 'moon', navy: '#40508c',
+  green: '#66a552', blossom: 'blossom', autumn: 'autumn', frost: 'frost', gold: '#d3a650', red: '#b65f54', blue: '#6688ba', violet: '#8674aa', steel: '#9aa3b8', copper: '#b57c58', white: '#eceaf0', pink: '#dba6b6', silver: '#c5cad8', sand: '#d2ab76', grey: '#a6a3a3',
+  teal: '#558f8f', rose: '#d9a1b3', cream: CREAM, warm: 'warm', moon: 'moon', navy: '#40508c',
 };
 const OWN: Record<string, Record<string, string>> = { 'old tree': { green: 'green' }, 'window': { rose: 'rose', green: 'green' }, 'steel frame': { red: 'red' }, 'door steel': { steel: '#6d7088' }, 'brick chimney': { red: '#b3614c' }, 'door home': { teal: '#3f8f8b' } };
+/** What was brought home, in the softer tones of things here. */
+const MADE: Record<string, string> = { '#ec9fc0': '#dba6b6', '#5f8fe0': '#6c8dc2', '#b9743f': '#ad7852', '#6fae58': '#76985f', '#e8a83a': '#d3a650', '#8a62c0': '#8674aa' };
 /** `colour`: a painted version's name; `made`: a colour instead, of the material it was made of. */
 export function mainColour(part: string, first: string | undefined, colour?: string, made?: string): string {
-  if (made) return bright(made) ? tone(made, -0.04) : made;
+  if (made) { const m = MADE[made] ?? made; return bright(m) ? tone(m, -0.04) : m; }
   const c = colour ?? first;
   return (c && (OWN[part]?.[c] ?? COLOUR[c])) ?? PLAIN[part] ?? '#a9744a';
 }

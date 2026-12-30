@@ -49,10 +49,10 @@ export function wireTown(deps: { statusOf(characterId: string): BotStatus | unde
     async people() {
       const cfg = await loadConfig();
       const all = await party(cfg);
-      const housed = new Set([...housesOf(all).values()].map((c) => c.id));
+      const housed = new Map([...housesOf(all)].map(([house, c]) => [c.id, house]));
       return all.map((c) => {
         const row = cfg.island_looks?.[c.id] as { look?: Record<string, unknown> } | undefined;
-        return { id: c.id, housed: housed.has(c.id), look: lookFor(c.id, row?.look), about: c.about };
+        return { id: c.id, housed: housed.has(c.id), house: housed.get(c.id), look: lookFor(c.id, row?.look), about: c.about };
       });
     },
     rows: (id, from) => rowsSince(path.join(paths.memoryDir(id), 'chat.jsonl'), from),
