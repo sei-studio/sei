@@ -313,7 +313,7 @@ async function install(e: GamePackEnv, game: GameId, opts: EnsurePackOptions): P
     }
     const message = errText(err);
     publish(game, { kind: 'error', error: 'GAME_PACK_DOWNLOAD_FAILED', message });
-    throw new Error(`GAME_PACK_DOWNLOAD_FAILED: ${message}`);
+    throw new Error(`GAME_PACK_DOWNLOAD_FAILED: ${message}`, { cause: err });
   }
 }
 
@@ -502,6 +502,8 @@ async function extractZipWithRetry(
       if (attempt >= attempts) {
         throw new Error(
           `could not unpack ${entry.file} after ${attempts} tries (${errText(err)}). An antivirus may be blocking Sei's game files: allow Sei in your antivirus, then try again.`,
+          // The setup telemetry reads this, not the guess in the sentence above (T873).
+          { cause: err },
         );
       }
       console.warn(`[sei/game-packs] unpack attempt ${attempt} hit a locked file (${errText(err)}); retrying`);

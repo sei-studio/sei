@@ -99,6 +99,8 @@ export type ErrorClass =
   | 'SMAPI_PERMISSION_DENIED'
   | 'SMAPI_GAME_RUNNING'
   | 'SMAPI_ANTIVIRUS_SUSPECTED'
+  // T873: the installed SMAPI needs an update the player's game is too old for.
+  | 'STARDEW_GAME_TOO_OLD'
   // 261010: local Ollama backend problems that used to leave the companion
   // silently mute in-game. Checked before the bot joins (botSupervisor) and
   // again by the brain mid-session (orchestrator.js).
@@ -175,6 +177,7 @@ export const ALL_ERROR_CLASSES: readonly ErrorClass[] = Object.freeze([
   'SMAPI_PERMISSION_DENIED',
   'SMAPI_GAME_RUNNING',
   'SMAPI_ANTIVIRUS_SUSPECTED',
+  'STARDEW_GAME_TOO_OLD',
   'OLLAMA_NOT_RUNNING',
   'OLLAMA_MODEL_MISSING',
   'OLLAMA_MODEL_NO_TOOLS',

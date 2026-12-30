@@ -89,6 +89,10 @@ describe('classifyFailReason', () => {
     ['cancelled', 'cancelled'],
     ['StardewModdingAPI.exe was removed, likely by antivirus', 'antivirus'],
     ['Close Stardew Valley: the game is still running', 'game_running'],
+    // T873: advice is not a cause.
+    ['something broke. Close Stardew Valley and try again', 'other'],
+    ['System.IO.IOException: Descripteur non valide.\n   at System.ConsolePal.GetBufferInfo(Boolean , Boolean& )\n   at System.ConsolePal.Clear()', 'no_console'],
+    ['System.InvalidOperationException: Cannot read keys when either application does not have a console', 'no_console'],
     ['', 'other'],
   ])('%s -> %s', (msg, want) => {
     expect(classifyFailReason(msg)).toBe(want);

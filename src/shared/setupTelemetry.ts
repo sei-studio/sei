@@ -101,6 +101,8 @@ export type FailReason =
   | 'disk_full'
   | 'not_found'
   | 'java'
+  /** A console program (SMAPI's installer) that cannot run without a real console (T873). */
+  | 'no_console'
   | 'cancelled'
   | 'other';
 const FAIL_REASONS: readonly FailReason[] = [
@@ -113,6 +115,7 @@ const FAIL_REASONS: readonly FailReason[] = [
   'disk_full',
   'not_found',
   'java',
+  'no_console',
   'cancelled',
   'other',
 ];
@@ -252,7 +255,10 @@ export function setupStepProps(input: SetupStepInput): Record<string, string | n
 }
 
 /**
- * Read an error message into a closed cause. Used for the `reason` property
+ * Read an error message into a closed cause. Give it what the failing tool or
+ * the OS said, never a sentence of ours: until T873 the advice we appended
+ * ("Close Stardew Valley and try again") was read back as `game_running` and
+ * hid the real cause. Used for the `reason` property
  * so a FABRIC_INSTALL_FAILED can still say "network" without the message
  * (which can hold a path) ever leaving the machine.
  */
@@ -261,7 +267,9 @@ export function classifyFailReason(message: string | null | undefined): FailReas
   if (!m) return 'other';
   if (/\bcancel+ed\b|aborterror/.test(m)) return 'cancelled';
   if (/antivirus|quarantin|virus|defender/.test(m)) return 'antivirus';
-  if (/game is (still )?running|close stardew|still running/.test(m)) return 'game_running';
+  // The stack, not the message: Windows words "The handle is invalid" in the player's language.
+  if (/system\.consolepal|system\.console\.|does not have a console/.test(m)) return 'no_console';
+  if (/game is (still )?running|still running/.test(m)) return 'game_running';
   if (/ebusy|being used by another process|resource busy|locked/.test(m)) return 'locked';
   if (/eperm|eacces|permission|access\b.*\bdenied|unauthorizedaccess|operation not permitted|read-only/.test(m)) return 'permission';
   if (/enospc|no space|disk full|not enough space/.test(m)) return 'disk_full';

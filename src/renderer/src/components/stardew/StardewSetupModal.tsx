@@ -16,7 +16,7 @@ import { useUiStore } from '../../lib/stores/useUiStore';
 import { useDataStore } from '../../lib/stores/useDataStore';
 import { useStardewStore } from '../../lib/stores/useStardewStore';
 import { attemptSummon, launchSummon } from '../../lib/summonFlow';
-import { progressLine, installErrorCopy } from './stardewCopy';
+import { progressLine, installErrorCopy, smapiUpdateCopy } from './stardewCopy';
 import styles from '../LanNotOpenModal.module.css';
 
 export interface StardewSetupModalProps {
@@ -85,16 +85,21 @@ export function StardewSetupModal(_props: StardewSetupModalProps): React.ReactEl
   } else if (!install.ready) {
     const line = progressLine(progress);
     const err = installErrorCopy(installError);
+    const update = smapiUpdateCopy(install);
     body = (
       <>
-        <p className={styles.body}>{t("Sei's helper mod is not set up in your game yet. It is a one-time install (SMAPI plus the mod); the game must be closed.")}</p>
+        <p className={styles.body}>
+          {update
+            ? t(update.key, update.params)
+            : t("Sei's helper mod is not set up in your game yet. It is a one-time install (SMAPI plus the mod); the game must be closed.")}
+        </p>
         {installing ? <p className={styles.hint}>{t(line.key, { pct: line.pct ?? 0 })}</p> : null}
-        {err && !installing ? <p className={styles.hint}>{t(err.copy)}</p> : null}
+        {err && !installing ? <p className={styles.hint}>{t(err.copy, err.params)}</p> : null}
       </>
     );
     action = (
       <Button kind="primary" size="md" disabled={installing} onClick={() => void runInstall()}>
-        {installing ? t('Setting up...') : t("Install SMAPI + Sei's helper")}
+        {installing ? t('Setting up...') : update ? t(update.button) : t("Install SMAPI + Sei's helper")}
       </Button>
     );
   } else if (world?.kind === 'game_running_no_save') {
