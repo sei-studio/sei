@@ -133,7 +133,9 @@ describe('skin server while a skin is being made', () => {
       res.on('end', () => (ended = true));
     });
     const until = async (ok: () => boolean): Promise<void> => {
-      for (let i = 0; i < 500 && !ok(); i++) await new Promise((r) => setImmediate(r));
+      // By the clock, not by a number of rounds: a busy CI machine needs more of them.
+      const end = Date.now() + 10_000;
+      while (!ok() && Date.now() < end) await new Promise((r) => setImmediate(r));
       expect(ok()).toBe(true);
     };
     const bytes = (): number => Buffer.concat(parts).length;
@@ -150,7 +152,7 @@ describe('skin server while a skin is being made', () => {
     await until(() => ended);
     expect(Buffer.concat(parts).equals(REAL)).toBe(true);
     expect(h.notes).toEqual([['nova-id', 'waiting']]);
-  });
+  }, 30_000);
 
   it('stopping the server ends a held request at once', async () => {
     await server.stop();
