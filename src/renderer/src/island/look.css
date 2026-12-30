@@ -204,3 +204,9 @@
 :root[data-home-view='island'][data-by-pointer] :is(button, [role='button'], a):focus-visible {
   outline: none;
 }
+
+/* ── The corner of a field that scrolls is white otherwise ── */
+:root[data-home-view='island'] ::-webkit-scrollbar-corner,
+:root[data-home-view='island'] ::-webkit-resizer {
+  background: transparent;
+}

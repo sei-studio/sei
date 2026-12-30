@@ -221,3 +221,19 @@
   padding-top: var(--gap-group);
   border-top: 1px solid var(--border);
 }
+
+/* ── On the island (island/look.css): the chosen one is a blue tab ── */
+:root[data-home-view='island'] .modeTabs {
+  gap: 4px;
+  border-bottom: 0;
+}
+:root[data-home-view='island'] .modeTab {
+  margin: 0;
+  padding: var(--space-sm) 12px;
+  border: 0;
+  color: var(--text-2);
+}
+:root[data-home-view='island'] .modeTabActive {
+  background: var(--accent);
+  color: var(--accent-text);
+}
