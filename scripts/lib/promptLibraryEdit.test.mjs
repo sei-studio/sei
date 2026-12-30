@@ -19,9 +19,10 @@ const LIB_URL = new URL('../../src/bot/brain/promptLibrary.js', import.meta.url)
 const LIB_PATH = fileURLToPath(LIB_URL)
 
 async function importSource (src) {
-  // Evaluate edited source without touching disk. promptLibrary imports nothing,
-  // so a data: URL module loads fine.
-  return import('data:text/javascript,' + encodeURIComponent(src))
+  // Evaluate edited source without touching disk. A data: URL module
+  // has no folder, so a relative import gets its full path.
+  const whole = src.replace(/from '(\.\/[^']+)'/g, (_, rel) => `from '${new URL(rel, LIB_URL).href}'`)
+  return import('data:text/javascript,' + encodeURIComponent(whole))
 }
 
 const mod = await import(LIB_URL.href)

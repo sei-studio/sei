@@ -348,7 +348,7 @@ export const BOT_SAY_EARLY_SKIPS = ['death', 'line_before', 'no_text', 'settled'
  * 261227 (T820), bot-timed turns with no answer: how the line ended (bot
  * actionStats.js OWED_ENDS, where each value is explained).
  */
-export const BOT_OWED_ENDS = ['declined', 'acted', 'replaced', 'attempts', 'expired', 'terminal', 'stopped', 'still_trying'] as const;
+export const BOT_OWED_ENDS = ['declined', 'acted', 'replaced', 'attempts', 'expired', 'refused', 'terminal', 'stopped', 'still_trying'] as const;
 /**
  * 261227, bot-timed say() replies in the game's chat: how the line waited for
  * "realistic typing" (bot typingPolicy.js TYPING_SENT and BUSY_REASONS, where

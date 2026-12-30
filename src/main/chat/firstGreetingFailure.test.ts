@@ -15,6 +15,7 @@ import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ChatMessage, ChatOpenedOptions } from '../../shared/ipc';
+import { greetingAction, greetingRowReason } from '../../shared/greetingFailure';
 
 const h = vi.hoisted(() => ({
   backend: 'local' as 'local' | 'cloud-proxy',
@@ -63,6 +64,9 @@ let base = '';
 /** A port nothing listens on. */
 let closed = '';
 let answer: Answer;
+/** Answers that go before `answer`, one request each. */
+let queue: Answer[] = [];
+let lastBody = '';
 let hits = 0;
 let dir: string;
 
@@ -113,7 +117,8 @@ const opened = vi.fn((id: string, opts?: ChatOpenedOptions) => viaIpc('chat:open
 
 beforeAll(async () => {
   server = createServer((req, res) => {
-    req.resume();
+    let body = '';
+    req.on('data', (d) => (body += String(d)));
     req.on('end', () => {
       const isChat = req.method === 'POST' && /chat|messages|generateContent/.test(req.url ?? '');
       // Ollama's model facts (/api/show) are not the answer.
@@ -123,7 +128,8 @@ beforeAll(async () => {
         return;
       }
       hits += 1;
-      const a = answer;
+      lastBody = body;
+      const a = queue.shift() ?? answer;
       setTimeout(() => {
         if (a === DROPPED) return void req.socket.destroy();
         res.writeHead(a.status, { 'content-type': a.type ?? 'application/json' });
@@ -191,6 +197,7 @@ beforeEach(async () => {
   onCallNotice.mockClear();
   onCall = null;
   hits = 0;
+  queue = [];
   store.getState().resetForScope();
   auth.setState({ state: { kind: 'signed_in' } as never });
 });
@@ -289,6 +296,56 @@ function later(ms: number): void {
   const now = Date.now() + ms;
   vi.spyOn(Date, 'now').mockReturnValue(now);
 }
+
+/** The provider refused the request (T857): a 200, with or without half a line. */
+const refusedWith = (text: string): Answer => ({ status: 200, body: { type: 'message', role: 'assistant', content: text ? [{ type: 'text', text }] : [], stop_reason: 'refusal', stop_details: { type: 'refusal', category: 'cyber' }, usage: {} } });
+
+describe('the first greeting is refused: her words or the line, never both and never neither', { timeout: 30_000 }, () => {
+  for (const half of ['', 'hey Robin, I was just']) {
+    it(`${half ? 'half a line' : 'nothing'} came, and the second try works: her words only`, async () => {
+      useCloud();
+      queue = [refusedWith(half)];
+      answer = HELLO.anthropic;
+      const id = meet();
+      await open(id);
+      expect(rows(id).map((m) => m.text)).toEqual([expect.stringMatching(/^hey Robin, there you are/i)]);
+      expect(rows(id).some(isAppRow)).toBe(false);
+      expect(await onDisk(id)).toHaveLength(1);
+      expect(hits).toBe(2);
+      // Nobody asked her anything, so nothing about saying no.
+      expect(lastBody).toContain('greet them with one short line');
+      expect(lastBody).not.toContain('Saying no');
+      await vi.waitFor(() => expect(h.surfaceError.mock.calls).toEqual([['chat', 'model_refusal', id, { turn: 'greeting', refusal_category: 'cyber', refusal_retry: 'answered' }]]));
+    });
+
+    it(`${half ? 'half a line' : 'nothing'} came, twice: the line only, and Try again greets`, async () => {
+      useCloud();
+      answer = refusedWith(half);
+      const id = meet();
+      await open(id);
+      await expectOneLine(id, /^Something went wrong\. Try again\.$/);
+      expect(greetingAction(greetingRowReason(rows(id)[0].id)!, false)).toBe('retry');
+      expect(hits).toBe(2);
+      // One event for the greeting, not one more for the line.
+      await new Promise((r) => setTimeout(r, 50));
+      expect(h.surfaceError.mock.calls).toEqual([['chat', 'model_refusal', id, { turn: 'greeting', refusal_category: 'cyber', refusal_retry: 'refused' }]]);
+
+      answer = HELLO.anthropic;
+      await store.getState().retryGreeting(id);
+      expect(rows(id).map((m) => m.text)).toEqual([expect.stringMatching(/^hey Robin, there you are/i)]);
+      expect(await onDisk(id)).toHaveLength(1);
+    });
+  }
+
+  it('refused, then the connection goes: the line says so', async () => {
+    useCloud();
+    queue = [refusedWith('')];
+    answer = DROPPED;
+    const id = meet();
+    await open(id);
+    await expectOneLine(id, /^Can't reach Sei right now\./);
+  });
+});
 
 describe('after the fix she greets', { timeout: 30_000 }, () => {
   afterEach(() => vi.restoreAllMocks());
@@ -715,6 +772,24 @@ describe('the call greeting fails', { timeout: 30_000 }, () => {
       expect(h.hardStop).not.toHaveBeenCalled();
     });
   }
+
+  it('refused twice: one line on the call, counted once; refused once: her words only', async () => {
+    useCloud();
+    answer = refusedWith('hey Robin, I was');
+    const id = meet();
+    onCallWith(id);
+    expect(await dial(id)).toEqual([]);
+    expect(onCallNotice.mock.calls).toEqual([[id, expect.stringMatching(/^Something went wrong\. Try again\.$/), { untilSpoken: true }]]);
+    expect(await onDisk(id)).toEqual([]);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(h.surfaceError.mock.calls).toEqual([['voice', 'model_refusal', id, { turn: 'greeting', refusal_category: 'cyber', refusal_retry: 'refused' }]]);
+
+    onCallNotice.mockClear();
+    queue = [refusedWith('')];
+    answer = HELLO.anthropic;
+    expect((await dial(id)).map((m) => m.text)).toEqual([expect.stringMatching(/hey Robin/i)]);
+    expect(onCallNotice).not.toHaveBeenCalled();
+  });
 
   it('playtime used up: the screen for that, and no line on top', async () => {
     useCloud();

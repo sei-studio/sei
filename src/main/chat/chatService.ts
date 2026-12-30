@@ -50,6 +50,7 @@ import { isWebTool, webToolsFor, splitTextAroundServerSearch, replyTextOf, merge
 import { getChatWebSession, resolveWebSearchSettings } from '../llm/webSearchSettings';
 import type { LlmCallParams, LlmMessage, LlmProvider, LlmResult, LlmToolDef } from '../llm/types';
 import { emptyAnswerClass, noteEmptyAnswer } from '../llm/emptyAnswer';
+import { callUnlessRefused } from '../llm/refusedTurn';
 import { nothingSaid } from '../../shared/greetingFailure';
 import type { UserConfig } from '../../shared/characterSchema';
 import { appendMemory, humanizeMemoryStamps, memoryEntries, withoutForgetNote } from '../../bot/brain/memory/memoryLog.js';
@@ -65,7 +66,7 @@ import { emitReplyFaces } from '../facepack/faceEvents';
 import { facesEnabled } from '../facepack/facepackDev';
 import { facePaletteForCharacterName } from '../facepack/facepackStore';
 import { readChatContext, foldIfDue } from './continuity';
-import { toMessages, voiceWindowStart } from './transcript';
+import { rowsFrom, toMessages, voiceWindowStart } from './transcript';
 import { scopedTurnCurrent, withScopedTurn } from '../profile/scopeBarrier';
 import { noteSeilinkChatTurn } from '../seilink/host/hostSignals';
 import { maybeCompactChatMemory } from './memoryCompaction';
@@ -370,7 +371,7 @@ async function followUpWebTools(p: {
     }
     messages.push({ role: 'user', content: lookResultContent(results, images) });
   }
-  const next = await p.llm.call({
+  const next = await callUnlessRefused(p.llm, {
     maxTokens: 300,
     system: p.system,
     tools: p.tools,
@@ -378,7 +379,7 @@ async function followUpWebTools(p: {
     messages,
     timeoutMs: CHAT_TIMEOUT_MS,
     signal: p.ctrl.signal,
-  });
+  }, { surface: 'voice', characterId: p.characterId, retry: true });
   const lead = res.content.filter((b) => b.type === 'text' || (b.type === 'tool_use' && !isFollowUpTool(b.name)));
   const content = mergeFollowUpContent(lead, next.content) as typeof next.content;
   return { ...next, content, text: textOf(content) };
@@ -950,15 +951,17 @@ async function prepareChatTurn(
   // voiceWindowStart). Slice the raw transcript BEFORE toMessages so role-merge
   // + first-must-be-user still hold.
   const windowed = opts.recentCap
-    ? history.slice(voiceWindowStart(history, base ?? 0, opts.recentCap, VOICE_WINDOW_STEP))
+    ? rowsFrom(history, voiceWindowStart(history, base ?? 0, opts.recentCap, VOICE_WINDOW_STEP))
     : history;
-  const messages = toMessages(windowed, { memorySavedAt });
+  // Also used to make the request again from fewer rows (llm/refusedTurn.ts).
+  const toModel = (rows: ChatMessage[]): ReturnType<typeof toMessages> => toMessages(rows, { memorySavedAt });
+  const messages = toModel(windowed);
   // Voice calls (and sei#64 local Ollama turns) append this after
   // markLastMessageCached (appendUncachedTail). Every caller appends it.
   const clockNote = tailClock ? clockTailNote() : '';
   // sei#64: whether quit_game means anything this turn (chatTools).
   const inGameOrJoining = opts.inGame || world.waitingForWorld === true;
-  return { character, config, system, messages, punctuation, clockNote, facePalette, room, inGameOrJoining };
+  return { character, config, system, messages, toModel, history: windowed, punctuation, clockNote, facePalette, room, inGameOrJoining };
 }
 
 /**
@@ -1233,15 +1236,23 @@ async function sendChatMessageImpl(
     // Fold any pending steering thoughts into this turn (ephemeral; drained here
     // so they ride this prompt once and never persist). Not drained on the
     // routed-to-bot path above: in-game routing is out of scope for thoughts.
-    foldUserNote(messages, renderThoughtNote(drainThoughts(args.characterId)));
-    // Prompt caching (260706): mark the last message AFTER every foldUserNote —
-    // the transcript is then cached prefix-incrementally across the call's turns.
-    markLastMessageCached(messages);
+    const thoughtNote = renderThoughtNote(drainThoughts(args.characterId));
     // 261024: the call clock goes after the breakpoint (no-op in typed chat).
     // 261105 SeiLink: room edits she did not react to ride once, here too (roomChangeNote.ts).
     // 261105 (T336): with her room editor open, the decorating-together note (what changed since her last turn).
     const editorNote = prep.room ? editorTurnNote(args.characterId, { now: Date.now(), onCall: args.voiceCall === true }) : '';
-    appendUncachedTail(messages, roomChangeTurnNote(args.characterId, prep.room), editorNote, prep.clockNote);
+    const roomNote = roomChangeTurnNote(args.characterId, prep.room);
+    let attached: ReturnType<typeof attachmentBlocks> = [];
+    /** What this turn adds to the transcript. Its own step, so a refused turn can be put together again from other rows (llm/refusedTurn.ts). */
+    const dress = (msgs: LlmMessage[]): LlmMessage[] => {
+      foldUserNote(msgs as typeof messages, thoughtNote);
+      // Prompt caching (260706): mark the last message AFTER every foldUserNote:
+      // the transcript is then cached prefix-incrementally across the call's turns.
+      markLastMessageCached(msgs as typeof messages);
+      appendUncachedTail(msgs as typeof messages, roomNote, editorNote, prep.clockNote);
+      if (attached.length) appendUncachedBlocks(msgs as typeof messages, attached);
+      return msgs;
+    };
     mark?.('prompt_built_ms');
     const llm = await llmReady;
     // T630: this turn's attachments, after the cache breakpoint. Capability is
@@ -1250,7 +1261,7 @@ async function sendChatMessageImpl(
     if (uploads.length) {
       const vision = await activeLlmVision();
       const cap = attachCapability({ vision, provider: llm.backend === 'cloud-proxy' ? null : llm.kind });
-      appendUncachedBlocks(messages, attachmentBlocks(uploads, cap));
+      attached = attachmentBlocks(uploads, cap);
       // Shape only: how many, which kinds, which model family; never names or contents.
       const kinds = [...new Set(uploads.map((u) => u.kind))].sort().join(',');
       const unread = uploads.filter((u) => (u.kind === 'image' && !cap.images) || (u.kind === 'pdf' && !cap.pdf)).length;
@@ -1267,6 +1278,9 @@ async function sendChatMessageImpl(
         )
         .catch(() => {});
     }
+    dress(messages as LlmMessage[]);
+    /** What follows is added by this turn: a picture, her tool calls and their results. */
+    const dressed = messages.length;
     if (editorNote && args.voiceCall === true) await appendCallPicture(args.characterId, prep.room, llm, messages);
 
     // Voice calls (260706): STREAM the reply so TTS can start on sentence 1 while
@@ -1421,6 +1435,9 @@ async function sendChatMessageImpl(
       return webSession;
     };
 
+    let refused = false;
+    /** A tool that changes something has run (not a lookup or a look around). */
+    let acted = false;
     for (let hop = 0; hop < MAX_HOPS; hop++) {
       /** Streamed lines emitted before this hop (the "answered" guard below). */
       const streamedBeforeHop = streamedReplies.length;
@@ -1472,7 +1489,7 @@ async function sendChatMessageImpl(
       // sei#62: the follow-up request that carries the tool results.
       if (hop > 0) console.log(`[sei/chat] continuation char=${args.characterId.slice(0, 8)} hop=${hop} sending tool results`);
       // #9 — abortable: a follow-up send aborts this signal.
-      const res = await llm.call({
+      const res = await callUnlessRefused(llm, {
         maxTokens: replyMaxTokens(tools),
         system,
         tools,
@@ -1483,7 +1500,27 @@ async function sendChatMessageImpl(
         ...(onTextDelta ? { onTextDelta } : {}),
         // 261125: observation only; fires on transports that already stream.
         ...(mark ? { onFirstToken: () => { if (!sawFirstToken) { sawFirstToken = true; mark('llm_first_token_ms'); } } } : {}),
+      }, {
+        surface: 'chat', // as every failure of this turn, on a call too
+        characterId: args.characterId,
+        retry: true,
+        shown: () => streamedReplies.length > streamedBeforeHop,
+        onRetry: () => { streamBuf = ''; shortLeadIn = ''; },
+        rows: {
+          history: prep.history,
+          line: userMsg,
+          said: () => streamedReplies.map((m) => m.id),
+          rebuild: (rows) => [...dress(prep.toModel(rows) as LlmMessage[]), ...(messages.slice(dressed) as LlmMessage[])],
+        },
       });
+      // 261230 (T857): nothing of a refused answer is hers. The half sentence
+      // it was cut in goes too, and the turn ends with what came before it.
+      if (res.refused) {
+        streamBuf = '';
+        shortLeadIn = '';
+        refused = true;
+        break;
+      }
       mark?.('llm_response_ms');
       if (isStreaming) {
         // This hop's trailing partial (a final sentence with no boundary punct,
@@ -1594,6 +1631,7 @@ async function sendChatMessageImpl(
       }
 
       messages.push({ role: 'assistant', content: res.content });
+      if (toolUses.some((b) => !isWebTool(b.name) && b.name !== LOOK_TOOL_NAME)) acted = true;
       const toolResults: Anthropic.Messages.ToolResultBlockParam[] = [];
       /** 261104 SeiLink: look() pictures for a provider that takes them beside the tool_results. */
       const lookImages: RoomImage[] = [];
@@ -1789,6 +1827,12 @@ async function sendChatMessageImpl(
       throw e;
     }
 
+    // 261230 (T857): refused with nothing to show for it. The chat shows its
+    // "couldn't reply" line, not an empty bubble (on a call she stays quiet).
+    // Not after a tool that did something: the line would deny it.
+    const wordless = refused && !isStreaming && !replyText.trim() && streamedReplies.length === 0;
+    if (wordless && !acted) throw Object.assign(new Error('MODEL_REFUSED'), { refused: true });
+
     // Voice streaming already persisted + pushed each sentence as it completed;
     // reuse those rows. Typed chat (and the non-streaming voice fallback) persists
     // the whole reply here as usual. On a VOICE turn a "(silence)" reply persists
@@ -1800,7 +1844,7 @@ async function sendChatMessageImpl(
     // fallback add a bubble after a line that already landed.
     const replies = isStreaming
       ? streamedReplies
-      : replyText.trim() || streamedReplies.length === 0
+      : !wordless && (replyText.trim() || streamedReplies.length === 0)
         ? await persistReplies(args.characterId, replyText, prep.punctuation, {
             voice: args.voiceCall === true,
             truncated,
@@ -1856,7 +1900,8 @@ async function sendChatMessageImpl(
     // Shape only — the classified token, never the message. Lazy import +
     // fire-and-forget per the analytics convention; capture() no-ops when
     // analytics is off.
-    void (async () => {
+    // A refused turn is counted where it was dropped (refusedTurn.ts).
+    if ((err as { refused?: boolean })?.refused !== true) void (async () => {
       try {
         const { captureSurfaceError, surfaceErrorClass } = await import('../analytics');
         captureSurfaceError('chat', surfaceErrorClass(err), args.characterId);
@@ -1919,13 +1964,13 @@ async function sendLaunchFailedTurnImpl(
   appendUncachedTail(messages, prep.clockNote);
 
   const llm = await buildLlmProvider();
-  const res = await llm.call({
+  const res = await callUnlessRefused(llm, {
     maxTokens: 200,
     system,
     stopSequences: TRANSCRIPT_STOP_SEQUENCES,
     messages,
     timeoutMs: CHAT_TIMEOUT_MS,
-  });
+  }, { surface: 'chat', characterId, retry: true });
   const replyText = textOf(res.content);
   if (!replyText) return [];
   return persistReplies(characterId, replyText, prep.punctuation, {
@@ -2022,14 +2067,14 @@ async function sendFirstMeetingTurnImpl(
     inflight.set(characterId, ctrl);
     try {
       const llm = await buildLlmProvider();
-      const res = await llm.call({
+      const res = await callUnlessRefused(llm, {
         maxTokens: 200,
         system,
         stopSequences: TRANSCRIPT_STOP_SEQUENCES,
         messages,
         timeoutMs: CHAT_TIMEOUT_MS,
         signal: ctrl.signal,
-      });
+      }, { surface: 'chat', characterId, retry: true, greeting: true });
       if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return [];
       const replyText = textOf(res.content);
       // No tools are offered here, so without words there is no greeting at all.
@@ -2123,7 +2168,7 @@ async function sendVoiceGreetingTurnImpl(
     appendUncachedTail(messages, note, roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', prep.clockNote);
     const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
     if (opts.timing) opts.timing.llmStartAt = Date.now();
-    const first = await llm.call({
+    const first = await callUnlessRefused(llm, {
       maxTokens: replyMaxTokens(tools),
       system,
       tools,
@@ -2131,7 +2176,7 @@ async function sendVoiceGreetingTurnImpl(
       messages,
       timeoutMs: CHAT_TIMEOUT_MS,
       signal: ctrl.signal,
-    });
+    }, { surface: 'voice', characterId, retry: true, greeting: true });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return [];
     // 260917: run an announced lookup and speak its answer (one bounded hop).
     const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room });
@@ -2280,7 +2325,7 @@ async function sendCompanionVoiceTurnImpl(
 
     const llm = await buildLlmProvider();
     const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
-    const first = await llm.call({
+    const first = await callUnlessRefused(llm, {
       maxTokens: replyMaxTokens(tools),
       system,
       tools,
@@ -2288,7 +2333,7 @@ async function sendCompanionVoiceTurnImpl(
       messages,
       timeoutMs: CHAT_TIMEOUT_MS,
       signal: ctrl.signal,
-    });
+    }, { surface: 'voice', characterId, rows: { history: prep.history, line: heard } });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return [];
     // 260917: run an announced lookup and speak its answer (one bounded hop).
     const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room });
@@ -2383,7 +2428,7 @@ async function sendVoiceIdleTurnImpl(
     appendUncachedTail(messages, note, opts.micSilent ? MIC_SILENT_NOTE : '', roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', prep.clockNote);
     const llm = await buildLlmProvider();
     const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
-    const first = await llm.call({
+    const first = await callUnlessRefused(llm, {
       maxTokens: replyMaxTokens(tools),
       system,
       tools,
@@ -2391,7 +2436,7 @@ async function sendVoiceIdleTurnImpl(
       messages,
       timeoutMs: CHAT_TIMEOUT_MS,
       signal: ctrl.signal,
-    });
+    }, { surface: 'voice', characterId });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return { messages: [] };
     // 260917: run an announced lookup and speak its answer (one bounded hop).
     const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room });
@@ -2708,7 +2753,7 @@ async function sendDesktopLineTurnImpl(
     } else appendUncachedTail(messages, DESKTOP_LINE_NOTES[kind], roomChangeTurnNote(characterId, prep.room), prep.clockNote);
     const llm = await buildLlmProvider();
     const tools = chatTools(llm, false, true, decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
-    const res = await llm.call({
+    const res = await callUnlessRefused(llm, {
       maxTokens: 120,
       system,
       tools,
@@ -2716,7 +2761,7 @@ async function sendDesktopLineTurnImpl(
       messages,
       timeoutMs: CHAT_TIMEOUT_MS,
       signal: ctrl.signal,
-    });
+    }, { surface: 'chat', characterId });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return skip('aborted');
     await honorRememberCalls(characterId, res.content);
     const replyText = textOf(res.content).trim();

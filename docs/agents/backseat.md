@@ -1410,6 +1410,15 @@ The design and its measurements are committed at
   details +7 pp within noise. Not measured on moving gameplay or past two
   minutes.
 
+- **A refused look or answer is dropped whole (261230).** `callUnlessRefused`
+  (llm/refusedTurn.ts) is around both model calls of a turn: half a line, its
+  tool calls and what the stream had collected go. Asked once more only for the
+  player's line and the opening look, and not when a sentence was already
+  spoken. The second request is put together again from the chat rows
+  (`transcriptOf`), without the talk before that line; the rules are in
+  bot-llm-internals.md, "A refused answer is a failed call". Rows that go to the
+  session notes pass `modelRows` and `markOlderOut`.
+
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.
 Changes here should be mirrored there when the design moves.

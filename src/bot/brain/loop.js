@@ -45,6 +45,8 @@
  * Closure-private state — mirrors src/llm/inflight.js + src/llm/chains.js.
  */
 
+import { plain } from './lineTags.js'
+
 let _loopId = 1
 
 // The seed blocks a mid-loop conversation replaces (supersedeSeedConversation).
@@ -59,6 +61,10 @@ const STORED_SAFE_MS = STORED_MS - 30_000
 // stored again instead of read. Worth it when that is at most this share of
 // what goes: the few calls until the next line then pay it back.
 const MAX_KEPT_SHARE = 0.5
+// Stands in a turn whose words were all left out (it may not be empty).
+const NOTHING_LEFT = '(nothing to answer here)'
+// What a turn told her that was said or happened then, as opposed to who she is and what she knows.
+const TALK_BLOCKS = new Set([...TURN_TEXT_BLOCKS, 'recent_conversation', 'own_repeats'])
 // Stands for an image block when sizes are compared (its data is not text).
 const IMAGE_SIZE = 1_000
 
@@ -236,11 +242,11 @@ export function createLoop({ iterationCap, logger = console, speakReminder = nul
       for (const b of messages[i]?.content ?? []) {
         if (!b || b.name === 'snapshot') continue
         if (b.type === 'image') n += IMAGE_SIZE
-        else if (b.type === 'text') n += b.text?.length ?? 0
+        else if (b.type === 'text') n += plain(b.text).length
         else n += JSON.stringify(b.input ?? b.content ?? '').length
       }
     }
-    for (const t of turnTexts) if (t.short && t.turn >= from && t.turn < to) n -= t.text.length - t.past.length
+    for (const t of turnTexts) if (t.short && t.turn >= from && t.turn < to) n -= plain(t.text).length - plain(t.past).length
     return n
   }
 
@@ -267,7 +273,7 @@ export function createLoop({ iterationCap, logger = console, speakReminder = nul
     }).sort((x, y) => x.turn - y.turn)
     const now = Date.now()
     const readTo = now - storedAt >= STORED_MS ? 0 : Math.min(storedTurns, changedFrom)
-    const goes = (list) => list.reduce((n, t) => n + t.text.length - t.past.length, 0)
+    const goes = (list) => list.reduce((n, t) => n + plain(t.text).length - plain(t.past).length, 0)
     for (let i = 0; i < ready.length; i++) {
       const batch = ready.slice(i)
       const from = now - batch[0].sentAt < STORED_SAFE_MS ? batch[0].turn : 0
@@ -279,7 +285,8 @@ export function createLoop({ iterationCap, logger = console, speakReminder = nul
     }
   }
 
-  function buildAnthropicPayload() {
+  /** `talkLeftOut` (261230, T857): this one call goes without what the turns before the last one said. */
+  function buildAnthropicPayload({ talkLeftOut = false } = {}) {
     // Find the index of the last user turn (snapshot stays only on this one).
     let lastUserIdx = -1
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -301,6 +308,7 @@ export function createLoop({ iterationCap, logger = console, speakReminder = nul
       const newContent = []
       for (const blk of turn.content) {
         if (!blk || typeof blk !== 'object') continue
+        if (talkLeftOut && i !== lastUserIdx && (blk.type === 'image' || TALK_BLOCKS.has(blk.name))) continue
         if (blk.type === 'tool_result') {
           newContent.push({ ...blk })
           continue
@@ -321,6 +329,7 @@ export function createLoop({ iterationCap, logger = console, speakReminder = nul
         // Unknown block type — pass through deep-cloned.
         newContent.push({ ...blk })
       }
+      if (talkLeftOut && !newContent.length) newContent.push({ type: 'text', text: NOTHING_LEFT })
       const marked = i === lastUserIdx && !turn.seed && markBeforeSnapshot(turn.content, newContent)
       out.push({ role: 'user', content: newContent })
       if (marked) markBeforeChange(out)
@@ -357,6 +366,22 @@ export function createLoop({ iterationCap, logger = console, speakReminder = nul
     }
   }
 
+  /**
+   * 261230 (T857): the call on the turns after her last answer was refused.
+   * What those turns told her goes (their line, the event, a picture), since
+   * any of it may be what was refused; the results of her own tool calls stay,
+   * they must follow the calls, and so does the world. A snapshot leaves the
+   * turn on the next call, so it does not count as something left in it.
+   */
+  function dropRefused() {
+    for (let i = messages.findLastIndex((m) => m.role === 'assistant') + 1; i < messages.length; i++) {
+      if (messages[i].role !== 'user') continue
+      const kept = messages[i].content.filter((b) => b?.type === 'tool_result' || b?.name === 'snapshot')
+      messages[i].content = kept.some((b) => b.type === 'tool_result') ? kept : [{ type: 'text', text: NOTHING_LEFT }, ...kept]
+      changedFrom = Math.min(changedFrom, i)
+    }
+  }
+
   /** A later turn carries the conversation, so the seed's copy is stale. */
   function supersedeSeedConversation() {
     if (!seedConversationSuperseded && messages.some((m) => m.seed && m.content.some((b) => SEED_SUPERSEDED_BLOCKS.has(b?.name)))) changedFrom = 0
@@ -372,6 +397,7 @@ export function createLoop({ iterationCap, logger = console, speakReminder = nul
     appendAssistant,
     appendToolResults,
     demoteOlderImages,
+    dropRefused,
     supersedeSeedConversation,
     noteTurnText,
     buildAnthropicPayload,

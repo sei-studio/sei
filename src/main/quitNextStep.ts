@@ -444,7 +444,8 @@ function defaultDeps(): QuitRunDeps {
     },
     async recentRows(characterId) {
       const { readRecent } = await import('./chat/chatStore');
-      return readRecent(characterId, 80);
+      const { modelRows } = await import('./chat/transcript');
+      return modelRows(await readRecent(characterId, 80));
     },
     activityFor: (game) => boundActivity(game),
     start: (input) => startPlayerEndNextStep(input, undefined, { yieldAlways: true }),

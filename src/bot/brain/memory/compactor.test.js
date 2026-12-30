@@ -57,6 +57,21 @@ describe('chunkEntries (261024)', () => {
 })
 
 describe('compactor output-cap safety (261024)', () => {
+  it('a refused reply says nothing about the entries, so they stay (261230)', async () => {
+    await writeFile(file, HEADER + '## World 1 — One\n' + [entry(0), entry(1)].join('\n') + '\n', 'utf8')
+    const compactor = createMemoryCompactor({
+      anthropic: { async call() { return { text: '- [2026-08-02] half a', stopReason: 'refusal' } } },
+      memoryLog: { path: file },
+      config: { anthropic: { timeout_ms: 1000 }, memory: { compaction_trigger_bytes: 1 } },
+      logger: { info() {}, warn() {} },
+    })
+    await compactor.compactNow()
+    const after = await readFile(file, 'utf8')
+    expect(after).toContain(entry(0))
+    expect(after).toContain(entry(1))
+    expect(after).not.toContain('half a')
+  })
+
   it('keeps the originals of a chunk whose reply hit max_tokens, compacts the rest', async () => {
     const entries = Array.from({ length: 250 }, (_, i) => entry(i))
     await writeFile(file, HEADER + '## World 1 — One\n' + entries.join('\n') + '\n', 'utf8')

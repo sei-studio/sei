@@ -68,6 +68,11 @@ this, onboarding landed on Home: 24% of new installs never used any surface.
   connection", and a Sei 401 offers Sign in.
   The first chat row removes that mark; the "called for" row a hang-up writes
   is not a conversation (`nothingSaid`), so she can still greet after it.
+- **A refused greeting (T857)**, chat or call, is asked once more
+  (`llm/refusedTurn.ts`, `greeting: true`, its own note: there is nothing to
+  turn down). Then it is her words, or the failed-greeting line. The refused
+  half line is never shown. Counted once, as `model_refusal` with
+  `turn: greeting` and what the second try did.
 - **A failed call greeting (T864)** uses the same tag and lines. Main pushes a
   `GREETING_FAILED` notice (`greetingNotice`); the renderer shows it as the
   call's status line until she speaks, never in the thread. A spent allowance

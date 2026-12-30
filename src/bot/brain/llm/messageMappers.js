@@ -190,7 +190,8 @@ export function openAIResponseToAnthropic(resp) {
     text,
     content: undefined,
     usage: resp?.usage,
-    stopReason: choice?.finish_reason ?? 'end_turn',
+    // A refusal has its own field and finish_reason 'stop'.
+    stopReason: msg.refusal ? 'refusal' : choice?.finish_reason ?? 'end_turn',
   }
 }
 
@@ -320,6 +321,7 @@ export function geminiResponseToAnthropic(resp) {
     text,
     content: undefined,
     usage: resp?.usageMetadata,
-    stopReason: cand?.finishReason ?? 'STOP',
+    // A blocked prompt has no candidate at all.
+    stopReason: cand?.finishReason ?? resp?.promptFeedback?.blockReason ?? 'STOP',
   }
 }

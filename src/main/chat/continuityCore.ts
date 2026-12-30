@@ -29,6 +29,8 @@
 import type { ChatMessage } from '../../shared/ipc';
 import { buildFoldSystem, buildFoldUserText, extractRememberTag, extractSummaryTag, type FoldMsg } from './foldPrompt';
 import { playStoryText } from './playSummary';
+import { modelRows, rowsFrom } from './transcript';
+import { isRefusedStop, WITHHELD_LINE } from '../../bot/brain/llm/refusedAnswer.js';
 import { attachmentNote } from '../../shared/chatAttachments';
 
 /** Verbatim tail preserved after a fold. */
@@ -80,6 +82,8 @@ export interface LaunchContinuityRow {
 export interface LaunchContinuity {
   summary: string;
   recent: LaunchContinuityRow[];
+  /** Rows are kept from her (llm/refusedTurn.ts); the brain tells her that some are missing. */
+  hidden?: true;
 }
 
 export const isCounted = (m: ChatMessage): boolean => m.role === 'user' || m.role === 'companion';
@@ -140,11 +144,14 @@ export function chatContextFrom(
 ): { summary: string; history: ChatMessage[]; base: number } {
   const { bridge, watermark } = windowOf(raw, stored);
   const history: ChatMessage[] = [];
+  /** The newest row the watermark passed that is kept from her, so the summary never read it. */
+  let past: ChatMessage | undefined;
   let seen = 0;
   for (const m of raw) {
     if (isCounted(m)) {
       seen++;
       if (seen > watermark) history.push(m);
+      else if (m.refused) past = m;
     } else if (seen >= watermark && !(isPlayRow(m) && isFoldedPlay(m, bridge))) {
       // System rows (play sessions, call rows) ride along with the era they
       // belong to; rows older than the watermark are already covered by the fold.
@@ -152,7 +159,8 @@ export function chatContextFrom(
     }
   }
   // 261123: the newest MAX_SESSION_ROWS game sessions only (see the header).
-  return { summary: bridge.summary, history: capSessionRows(history, isPlayRow), base: watermark };
+  const shown = capSessionRows(history, isPlayRow);
+  return { summary: bridge.summary, history: past ? rowsFrom([past, ...shown], 1) : shown, base: watermark };
 }
 
 /**
@@ -162,17 +170,20 @@ export function chatContextFrom(
 export function launchContinuityFrom(raw: readonly ChatMessage[], stored: BridgeState): LaunchContinuity | null {
   const { bridge, watermark } = windowOf(raw, stored);
   const recent: LaunchContinuityRow[] = [];
+  // Also a row from before this stretch: the summary never read it.
+  const hidden = raw.some((m) => m.refused);
   let seen = 0;
   for (const m of raw) {
     if (isCounted(m)) {
       seen++;
-      if (seen > watermark) recent.push({ role: m.role as 'user' | 'companion', text: withAttachmentNote(m), ts: m.ts });
+      if (seen <= watermark) continue;
+      for (const r of modelRows([m])) recent.push({ role: r.role as 'user' | 'companion', text: withAttachmentNote(r), ts: r.ts });
     } else if (seen >= watermark && isPlayRow(m) && !isFoldedPlay(m, bridge)) {
       recent.push({ role: 'session', text: sessionText(m), ts: m.ts });
     }
   }
-  if (!recent.length && !bridge.summary) return null;
-  return { summary: bridge.summary, recent: capSessionRows(recent, (r) => r.role === 'session') };
+  if (!recent.length && !bridge.summary && !hidden) return null;
+  return { summary: bridge.summary, recent: capSessionRows(recent, (r) => r.role === 'session'), ...(hidden ? { hidden } : {}) };
 }
 
 /**
@@ -192,7 +203,8 @@ export function launchContinuityFrom(raw: readonly ChatMessage[], stored: Bridge
  *   - on the play trigger, every open play row but the newest MAX_SESSION_ROWS.
  * When the cap leaves a play row inside the range, the range ends before it,
  * so no play row is passed by the watermark unfolded. `playFoldedTs` is the
- * newest taken play row's ts, for the bridge.
+ * newest taken play row's ts, for the bridge. `msgs` can be empty: the batch
+ * is passed without a summary call.
  */
 export function selectFold(
   raw: readonly ChatMessage[],
@@ -223,13 +235,16 @@ export function selectFold(
   seen = 0;
   for (const m of raw) {
     if (isCounted(m)) {
-      if (seen >= from && seen < to) msgs.push({ role: m.role as 'user' | 'companion', text: withAttachmentNote(m), ts: m.ts });
+      if (seen >= from && seen < to) for (const r of modelRows([m])) msgs.push({ role: r.role as 'user' | 'companion', text: withAttachmentNote(r), ts: r.ts });
       seen++;
     } else if (takenSet.has(m)) {
       msgs.push({ role: 'session', text: sessionText(m), ts: m.ts });
     }
   }
-  if (!msgs.length) return null;
+  // 261230 (T857): nothing of the batch may be read (its turns were refused).
+  // Handed on empty, so the watermark passes it; null would hold every later
+  // fold here.
+  if (msgs.every((m) => m.text === WITHHELD_LINE)) msgs.length = 0;
   const playTs = taken.reduce((t, o) => (typeof o.m.ts === 'number' && o.m.ts > t ? o.m.ts : t), -Infinity);
   return {
     bridge,
@@ -312,6 +327,8 @@ export async function runFold(p: {
   }
   const raw = res.content.map((b) => (b.type === 'text' ? (b as unknown as { text: string }).text : '')).join('');
   if (res.stopReason === 'max_tokens') return { status: 'max_tokens', raw };
+  // 261230 (T857): half a refused reply has no tag, and would be taken for the summary.
+  if (isRefusedStop(res.stopReason)) return { status: 'empty', raw: '' };
   const summary = extractSummaryTag(raw);
   return summary ? { status: 'ok', summary, facts: extractRememberTag(raw), raw } : { status: 'empty', raw };
 }

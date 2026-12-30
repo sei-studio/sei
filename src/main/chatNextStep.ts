@@ -154,7 +154,8 @@ async function defaultDeps(): Promise<ChatNextStepDeps> {
   return {
     async recentRows(characterId) {
       const { readRecent } = await import('./chat/chatStore');
-      return readRecent(characterId, 80);
+      const { modelRows } = await import('./chat/transcript');
+      return modelRows(await readRecent(characterId, 80));
     },
     start: (input) => startPlayerEndNextStep(input),
     persist: (record) => persistQuitSession(record),

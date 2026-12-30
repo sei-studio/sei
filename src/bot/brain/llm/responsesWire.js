@@ -524,7 +524,7 @@ export function finalizeResponses(acc) {
   for (const tu of toolUses) content.push({ type: 'tool_use', id: tu.id, name: tu.name, input: tu.input })
   const stopReason = state.status === 'incomplete'
     ? (state.incompleteReason === 'max_output_tokens' ? 'max_tokens' : state.incompleteReason)
-    : toolUses.length > 0 ? 'tool_use' : 'end_turn'
+    : state.refusal ? 'refusal' : toolUses.length > 0 ? 'tool_use' : 'end_turn'
   return { text, toolUses, content, usage: normalizeResponsesUsage(state.usage), stopReason }
 }
 
