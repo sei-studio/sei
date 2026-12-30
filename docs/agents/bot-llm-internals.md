@@ -555,6 +555,22 @@ ask was recorded. Before this, the
 `next:` recipe line ("You have 3 iron_ingot") was what sent the ingots into her
 own iron pickaxe.
 
+**An order cut off by a later line (261230, T856).** `taskHolds` ("switched:")
+only covers orders written down with setGoal. Most orders are answered with an
+action alone, and when a later line replaced that action nothing after the
+newer job named the first order ("make yourself a wooden pickaxe" -> gather ->
+"build a small wall" -> "built 6/6 dirt"). `cutOrders.js` keeps it: the line, who
+said it, the action, what had finished for it, and the line or fight that cut
+it off. `loop._order` is the order a loop's actions work for. The snapshot
+shows `NUDGES.unfinishedOrders` only on a turn of her own with nothing running
+(no player-line, hit or death turn), at most 3 orders, 5 minutes and 3 loops
+each. It ends when she takes the work up again, on a stop that starts nothing,
+on clearGoal with no written task, when a goal is set for it, and on death.
+Whether the later line was a detour, a replacement or a call-off is hers to
+judge; no code reads the words. Shared by every game; without `workItems` the
+same work means the same action with the same target. Not covered: a line that
+lands between two actions, attack and follow orders, group-call lines.
+
 **Quiet personas and how often she talks (261123).** The persona decides how
 OFTEN a character speaks, not only how. Before this, an explicitly quiet card
 ("speaks only when it's worth it", "says very little") still spoke on 85-100%

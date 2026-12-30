@@ -75,6 +75,7 @@ import { errLine } from './errStrings.js'
 import { createMemoryLog, readMemoryForSeed } from './memory/memoryLog.js'
 import { isSilenceFiller } from './silenceFiller.js'
 import { createHeartbeatLog, readHeartbeatForSeed, isPlayerTask, hasPlayerTask, goalEntries, playerTaskEntries, goalKey, tasksOfAction } from './memory/heartbeat.js'
+import { createCutOrders } from './cutOrders.js'
 import { countsAsGoalWork, goalNotStarted, goalStampMs } from './goalProgress.js'
 import { createMemoryCompactor } from './memory/compactor.js'
 import { createWorldRegistry } from './memory/worlds.js'
@@ -1671,6 +1672,43 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     const who = config?.player_display_name || config?.player_username || null
     return NUDGES.deferredNote({ who, lines: lines.map((d) => d.line) })
   }
+  // 261230 (T856): the player's orders whose running action was cut off
+  // before it finished, when no goal was written for them (cutOrders.js).
+  // loop._order: the order this loop's actions work for.
+  const cutOrders = createCutOrders({
+    workItemsOf,
+    namedItemsOf: typeof caps.namedItems === 'function' ? namedItemsOf : null,
+    label: taskLabel,
+    maxAgeMs: config?.memory?.cut_order_note_ms,
+  })
+  let fightNoteTurn = false
+  // An action that works on what the player asked for: not a bite to eat, a
+  // follow or a walk over to them.
+  const isOrderWork = (u) => !STATIONARY_ACTIONS.has(u.name) && !caps.backgroundActions[u.name] && !walksToOwner(u)
+  // `running` was cut off for something else. A goal set at or after its
+  // order says what is left to do itself (taskHolds).
+  function noteOrderCut(running, by, opts) {
+    if (!running?.order) return
+    const written = taskOfRunning(running).some((t) => taskSetAt.get(t.key) >= running.order.at)
+    if (!written && cutOrders.cut(running, by, opts)) logger.info?.(`[sei/orch] order cut off: ${running.name} (${by?.fight ? 'fight' : by?.line ? 'player line' : 'other'})`)
+  }
+  // Only on a turn of her own, with nothing running: a turn that answers a
+  // player's line, a hit or her death has that in front of her, and an action
+  // still running is the newer job. The turn right after a fight has the same
+  // reminder in the fight's result (NUDGES.fightCutAction).
+  function cutOrderText({ owed: requestOwed = false } = {}) {
+    const afterFight = fightNoteTurn
+    fightNoteTurn = false
+    if (!cutOrders.size) return ''
+    const trigger = currentLoop?._currentIterationTrigger ?? currentLoop?._triggerEvent
+    if (afterFight || requestOwed || trigger === 'sei:chat_received' || trigger === 'player_chat' || trigger === 'sei:attacked' || trigger === 'sei:death') return ''
+    const cur = inflight.current()
+    if (cur && !caps.backgroundActions[cur.name]) return ''
+    let heard = []
+    try { heard = (convoMemory.recentChat._internal.playerLines ?? []).filter((l) => l && l.companion !== true && Number.isFinite(l.at) && String(l.text ?? '').trim()) } catch { heard = [] }
+    const orders = cutOrders.toShow({ turn: currentLoop?.id ?? null, heard, stayLine: stayNote ? stayNote.line : null })
+    return orders.length ? NUDGES.unfinishedOrders({ orders, who: config?.player_display_name || config?.player_username || null }) : ''
+  }
   // 17-04 (D-08): node ids whose known-good `procedure` has already been written
   // to per-world memory this session — dedupes the procedural write-back so a
   // milestone records its procedure at most once.
@@ -3112,6 +3150,8 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       const delivery = deliveryNoteText()
       // 261112 (pass 53): lines she put off while busy.
       const deferred = deferredNoteText(deferredShown)
+      // 261230 (T856): orders of theirs that were cut off.
+      const unfinished = cutOrderText({ owed: playerRequestOwed })
       const text = snapshotComposer.next({
         lastActionResult,
         inFlight: inflight.current(),
@@ -3146,7 +3186,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
         // bucket. The line comes back once she hands them over or the ask
         // ages out (OPEN_ASK_MS). Likewise for the items of her own work
         // that their line named (noteNamedWork).
-        hideNext: playerRequestOwed || playerTaskInGoals || !!note || !!delivery || !!deferred || carriedAsks().length > 0 || carriesNamedWork(),
+        hideNext: playerRequestOwed || playerTaskInGoals || !!note || !!delivery || !!deferred || !!unfinished || carriedAsks().length > 0 || carriesNamedWork(),
         // 261018 (pass 16): items that arrived without an action of hers go
         // into the conversation record (sessionEvents.describeInventoryGain).
         // A run of them with nothing said in between is one line.
@@ -3158,7 +3198,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       const fresh = (snapshotComposer.news?.() ?? []).map((t) => ({ text: t, at: _lastSnapshotAt }))
       shownNews = [...unseenNews, ...fresh].slice(-NEWS_MAX)
       const tasks = taskNoteText()
-      return [text, missed, note, tasks, delivery, deferred].filter(Boolean).join('\n')
+      return [text, missed, note, tasks, delivery, deferred, unfinished].filter(Boolean).join('\n')
     } catch (err) {
       logger.warn(`[sei/orch] composeSnapshot failed: ${err.message}`)
       return '(snapshot unavailable)'
@@ -3666,6 +3706,8 @@ function maybeWarnByteCap(loop, warned) {
       logger.info?.('[sei/orch] stay note cleared: she died')
       stayNote = null
     }
+    // 261230 (T856): and what she was carrying and doing for them is gone.
+    if (event === 'sei:death') cutOrders.clear()
     // 261019 (pass 19): the death turn is here, so turns may run again, and
     // player lines that arrived in between follow it. Only once the death
     // turn really opens: with a loop still open, the branch below tears it
@@ -3936,6 +3978,7 @@ function maybeWarnByteCap(loop, warned) {
           }
         }
         if (currentLoop.inFlight) {
+          noteOrderCut(currentLoop.inFlight, isTeammateVoiceChat ? null : { line: String(chatText).trim(), who })
           clearActionTick(currentLoop.inFlight)
           try { currentLoop.inFlight.abortController.abort() } catch {}
         }
@@ -4029,6 +4072,7 @@ function maybeWarnByteCap(loop, warned) {
           // 260516-0yw: clear the 10s action-tick BEFORE aborting the
           // in-flight on a P0 attack preempt. Use dyingLoop (the loop
           // variable in scope here), NOT `loop`.
+          noteOrderCut(dyingLoop.inFlight, { fight: true })
           clearActionTick(dyingLoop.inFlight)
           try { dyingLoop.inFlight.abortController.abort() } catch {}
         }
@@ -5051,6 +5095,8 @@ function maybeWarnByteCap(loop, warned) {
           const setAt = Number.isFinite(askedAt) && askedAt <= Date.now() ? askedAt : Date.now()
           if (added === 1 || !taskSetAt.has(key) || taskHolds.has(key)) taskSetAt.set(key, setAt)
           taskHolds.delete(key)
+          cutOrders.drop((c) => tasksOfAction(c.input, [{ key, text }], { names: playerNames() }).length > 0 ||
+            text.toLowerCase().includes(c.order.line.toLowerCase()))
           clearedTasks = clearedTasks.filter((c) => c.key !== key)
         }
         await refreshPlayerTaskInGoals()
@@ -5234,6 +5280,7 @@ function maybeWarnByteCap(loop, warned) {
         if (cut && !aborted) {
           if (caps.fightActions.has(use.name) && Number.isFinite(runner.startedAt) && runner.startedAt >= cut.at) {
             result = `${result} ${NUDGES.fightCutAction(cut.label, { own: cut.own })}`
+            fightNoteTurn = true
             loop._fightCut = null
           } else if (use.name === cut.name) {
             loop._fightCut = null
@@ -5241,6 +5288,9 @@ function maybeWarnByteCap(loop, warned) {
         }
         try { logActionResult(use.name, r) } catch {}
         noteActionEvent(use.name, r)
+        if (!aborted && countsAsGoalWork(use.name, r)) {
+          cutOrders.finished(inflightEntry.order, use.name, use.input, typeof r === 'string' ? r : typeof r?.text === 'string' ? r.text : '')
+        }
         // 261214 (pass 83): when it settled, for a turn written while it ran
         // (the settled-turn check in runIterations).
         inflightEntry.settledAt = Date.now()
@@ -5392,8 +5442,11 @@ function maybeWarnByteCap(loop, warned) {
       tool_use_id: use.id,
       // 261012 (pass 5): her own idea (greeting, idle, goal), not the player's.
       selfStarted: !loop._playerDirected,
+      // 261230 (T856): the player's order it works for (cutOrders.js).
+      order: null,
       _tickHandle: null,  // 260516-0yw: filled below
     }
+    if (isOrderWork(use)) inflightEntry.order = loop._order = cutOrders.starting(loop._order, use.name, use.input, { playerTurn: loop._batchPlayerTurn === true })
     loop.inFlight = inflightEntry
     loop._settleOwed = null
     loop._pendingActionUse = { id: use.id, name: use.name, input: use.input }
@@ -6913,6 +6966,27 @@ function maybeWarnByteCap(loop, warned) {
             logger.info?.(`[sei/orch] task ${kind}: she ${kind === 'held' ? 'stopped' : 'replaced'} ${running.name} on the player's line (loop=${loop.id})`)
           }
         }
+        // 261230 (T856): the same for an order without a goal. A stop that
+        // starts nothing ends what they had asked for, and so does a
+        // clearGoal when no task of theirs is written down. A new action
+        // leaves the order she was on unfinished, and their line starts the
+        // next one. The same work again (a new count) carries on with the
+        // order it had.
+        if (!loop._groupVoiceLine) {
+          const starts = newSuspendingTools.filter(u => u.name !== 'unfollow')
+          const stops = hasStop || stopBefore || (calledUnfollow && inFlightIsForeground) || (!cutInLine && isBareStopLine(line, { wordsOnly: true }))
+          const calledOff = (starts.length === 0 && stops && !stopContinues) || (!playerTasks.length && toolUses.some(u => u.name === 'clearGoal'))
+          const goesOn = !calledOff && !!running && starts.some(u => cutOrders.sameWork(running, u.name, u.input))
+          if (calledOff) {
+            loop._order = null
+            if (cutOrders.clear()) logger.info?.(`[sei/orch] cut-off orders ended on the player's line (loop=${loop.id})`)
+          } else if (running && !goesOn && (starts.length > 0 || stopContinues)) {
+            noteOrderCut(running, { line, who: loop._lastPlayerLine.who ?? null }, { walk: stopToPlayer })
+          }
+          if (goesOn && running.order) loop._order = running.order
+          else if (starts.length > 0) loop._order = starts.some(isOrderWork) ? cutOrders.begin({ line, who: loop._lastPlayerLine.who, at: loop._lastPlayerLine.at }) : null
+          else if (stopContinues) loop._order = null
+        }
       }
 
       // 260921: a player line answered with ACTIONS ONLY: text + a world
@@ -7168,6 +7242,9 @@ function maybeWarnByteCap(loop, warned) {
           if (!hasStop && caps.fightActions.has(newSuspendingTools[0].name) && !caps.fightActions.has(old.name) && !caps.backgroundActions[old.name]) {
             loop._fightCut = { label: extractPriorTask(loop) || old.name, name: old.name, at: Date.now(), own: !!old.selfStarted }
           }
+          // 261230 (T856): a hit she answered with something else (a player's
+          // line was handled above).
+          if ((loop._currentIterationTrigger ?? loop._triggerEvent) === 'sei:attacked') noteOrderCut(old, { fight: true })
           logger.debug?.(`[sei/orch] R2/suppress new action — aborting old in_flight=${loop.inFlight.name} new=${newSuspendingTools.map(u => u.name).join(',')} trigger=${loop._currentIterationTrigger ?? loop._triggerEvent}`)
           // 260516-0yw: clear the 10s action-tick BEFORE aborting on R2.
           clearActionTick(loop.inFlight)

@@ -1380,6 +1380,21 @@ export const NUDGES = {
   // they said that line. That can be a detour as well as a call-off, so she
   // decides which it was.
   taskSwitched: ({ task, who, line, secs }) => `switched: ${who || 'the player'}'s task "${clipNote(task)}". You left it for something else ${secs}s ago when they said "${clipNote(line, 120)}". If that line called the task off, call clearGoal on it and hand nothing over for it. If it was only a detour, go back to the task once that is done.`,
+  // 261230 (T856): the player's orders that have no goal written down and
+  // whose action was cut off before it finished (cutOrders.js). The facts per
+  // order, then once what to weigh: only she can tell from their words whether
+  // the later line was a detour, a replacement or a call-off.
+  unfinishedOrders: ({ orders, who }) => {
+    const facts = orders.map((o) => {
+      const asker = o.who || who || 'the player'
+      const why = o.by?.fight ? ' because of a fight' : o.by?.line ? ` when ${o.by.who || who || 'the player'} said "${clipNote(o.by.line, 120)}"` : ''
+      const did = o.did?.length ? ` Finished for it before that: ${o.did.map((d) => clipNote(d, 80)).join('; ')}.` : ''
+      const since = o.since?.length ? ` Also said since they asked: ${o.since.map((l) => `${l.who || who || 'the player'} "${clipNote(l.line, 120)}"`).join(', then ')}.` : ''
+      return `unfinished: ${asker} asked you "${clipNote(o.line, 120)}". You were working on it (${o.doing}) and left it ${o.secs}s ago${why}.${did}${since}`
+    })
+    const it = orders.length > 1 ? 'one of these' : 'it'
+    return `${facts.join('\n')}\nWhat they asked for later comes first. Once that is done, if they still want ${it} and it is not finished, go on with it now, or tell them you are leaving it. If something they said later calls it off, replaces it or asks you to stay or come along, leave it. If you already told them you are leaving it, that settles it.`
+  },
   // taskNotStarted (pass 25b): set this session, and no action of hers has
   // been for it yet (orchestrator taskNotStarted). "get me like 8 logs" got
   // "finishing this stone then i'm on wood", then more stone for her own
