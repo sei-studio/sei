@@ -231,7 +231,7 @@ describe('the tool in a turn', () => {
   it('a look gets another round, and only what she says then is shown', async () => {
     spies.create.mockResolvedValueOnce(calls('let me see', { do: 'look' })).mockResolvedValueOnce(text('all at home, it seems'));
     const r = JSON.stringify(await say('who is around?'));
-    expect(JSON.stringify(reqs()[1].messages.at(-1))).toContain('You look around. You are at your house.');
+    expect(JSON.stringify(reqs()[1].messages.at(-1))).toMatch(/You look around\. You are [^"]+\. (?:[^"]* )?Pip is /);
     expect(r).toContain('all at home');
     expect(r).not.toContain('let me see');
   });

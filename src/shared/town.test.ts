@@ -1,7 +1,8 @@
-/** The town in words: places, names, her own day, the fixed text, the stamp and the tool (T845). */
+/** The town in words: places, names, the fixed text, the stamp and the tool (T845). */
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CHARACTER_UUIDS } from './defaultCharacters';
-import { placeList, idlePlan, lastVisit, homeOf, isTownPlace, plainTownName, resolveTown, rosterOf, townAround, townStamp, townText, townTool, TOWN_PLACES, type StampInput, type TownView, type TownDoing, type TownPlace, type TownStand } from './town';
+import { ACTS, sayAct, type TownChoice } from './townActs';
+import { placeList, plainTownName, resolveTown, rosterOf, townAround, townStamp, townText, townTool, wasDoing, type StampInput, type TownView, type TownDoing, type TownPlace, type TownStand } from './town';
 
 const SUI: string = DEFAULT_CHARACTER_UUIDS.sui;
 const party = [
@@ -50,54 +51,6 @@ describe('words into places', () => {
   });
   it('a companion named like a place does not hide the place', () => {
     expect(resolveTown('bridge', rosterOf([{ id: 'a', name: 'Bridge' }, { id: 'b', name: 'B' }], null), 'b')).toEqual({ place: 'bridge' });
-  });
-});
-
-describe('her own day', () => {
-  const at = (h: number, m = 0): number => new Date(2026, 5, 10, h, m).getTime();
-  it('is the same day every time it is asked', () => {
-    for (let h = 0; h < 24; h++) expect(idlePlan(SUI, at(h, 17), roster)).toEqual(idlePlan(SUI, at(h, 17), roster));
-    const b = idlePlan(SUI, at(12), roster);
-    expect(idlePlan(SUI, b.from, roster)).toEqual(b);
-    expect(idlePlan(SUI, b.until - 1, roster)).toEqual(b);
-    expect(idlePlan(SUI, b.until, roster).from).toBe(b.until);
-  });
-  it('stays 5 to 15 minutes at one place, at places that exist', () => {
-    const seen = new Set<string>();
-    for (let t = at(7); t < at(23); ) {
-      const b = idlePlan('pip', t, roster);
-      expect(b.until - b.from).toBeGreaterThanOrEqual(5 * 60_000);
-      expect(b.until - b.from).toBeLessThanOrEqual(15 * 60_000);
-      expect(isTownPlace(b.at)).toBe(true);
-      seen.add(b.at);
-      t = b.until;
-    }
-    expect(seen.size).toBeGreaterThan(4);
-  });
-  it('is at home at night, and differs between companions and days', () => {
-    for (const h of [0, 3, 6]) expect(idlePlan(SUI, at(h, 30), roster)).toMatchObject({ at: 'house1', icon: 'zzz' });
-    const day = (id: string, d: number): string => Array.from({ length: 30 }, (_, i) => idlePlan(id, new Date(2026, 5, d, 9, i * 20).getTime(), roster).at).join();
-    expect(day(SUI, 10)).not.toBe(day('pip', 10));
-    expect(day(SUI, 10)).not.toBe(day(SUI, 11));
-  });
-  it('visits nobody when she is alone, and stands by the guild without a house', () => {
-    const alone = rosterOf([party[0]], 'Mika');
-    for (let m = 0; m < 16 * 60; m += 7) expect(idlePlan(SUI, at(7, m), alone).visits).toBeUndefined();
-    const many = rosterOf(Array.from({ length: 7 }, (_, i) => ({ id: `c${i}`, name: `C${i}`, created: `2026-01-0${i + 1}` })), null);
-    expect(homeOf(many, 'c6')).toBe('guild');
-    expect(idlePlan('c6', at(3), many).at).toBe('guild');
-  });
-  it('a visit it tells of really was one', () => {
-    const since = (t: number) => (): number => t;
-    const v = lastVisit(SUI, since(at(8)), at(22), roster);
-    expect(v).not.toBeNull();
-    const b = idlePlan(SUI, v!.at - 1, roster);
-    expect(b.visits).toBe(v!.who);
-    expect(idlePlan(v!.who, (b.from + b.until) / 2, roster).at).toBe(homeOf(roster, v!.who));
-    expect(lastVisit(SUI, since(at(2)), at(5), roster)).toBeNull();
-    // Busy at that time, she or the friend: no visit.
-    expect(lastVisit(SUI, (id) => (id === SUI ? at(8) : v!.at), at(22), roster)?.at ?? 0).toBeLessThan(v!.at);
-    expect(lastVisit(SUI, (id) => (id === SUI ? v!.at : at(8)), v!.at + 1, roster)).toBeNull();
   });
 });
 
@@ -191,6 +144,35 @@ describe('what look says', () => {
       'You look around. You are walking to Pip. Pip is on the way to the player. Lyra is walking to you.',
     );
   });
+  const own = (act: string, o: Partial<TownChoice> = {}): TownChoice => ({ act, version: 0, from: 0, until: 1, with: [], role: 0, ...o });
+  const says = (stands: Record<string, TownStand>, now: TownChoice | undefined, o: Partial<TownView> = {}, before?: TownChoice): string =>
+    townAround({ self: SUI, roster, stands: new Map(Object.entries(stands)), playerAt: null, ...o }, { ...(now ? { now } : {}), ...(before ? { before } : {}) });
+  it('says what she does instead of where she is, and who is there besides those in it', () => {
+    const fishing = own('fish_sit');
+    expect(says({ [SUI]: stand('jetty', { sit: true }), pip: stand('jetty'), lyra: stand('bridge') }, fishing)).toBe('You look around. You are fishing on the jetty. Pip is there too. Lyra is on the bridge.');
+    expect(says({ [SUI]: stand('jetty', { sit: true }), pip: stand('jetty'), lyra: stand(null, { spot: 'river' }) }, fishing, { playerAt: 'jetty' })).toBe('You look around. You are fishing on the jetty. The player and Pip are there too. Lyra is by the river.');
+    expect(says({ [SUI]: stand('house2'), pip: stand('house2'), lyra: stand('house3') }, own('visit', { with: ['pip'], host: 'pip' }))).toBe('You look around. You are visiting Pip. Lyra is at home.');
+    expect(says({ [SUI]: stand('house1'), pip: stand('house1'), lyra: stand('house3') }, own('visit', { with: ['pip'], role: 1, host: SUI }))).toBe('You look around. Pip is visiting you. Lyra is at home.');
+  });
+  it('never says that something runs before everybody in it is there', () => {
+    expect(says({ [SUI]: stand('jetty', { walking: true }) }, own('fish_sit'))).toBe('You look around. You are walking to the jetty.');
+    expect(says({ [SUI]: stand(null, { walking: true, spot: 'river' }) }, own('water_watch'))).toBe('You look around. You are walking to the river.');
+    expect(says({ [SUI]: stand('house2'), pip: stand('house2', { walking: true }) }, own('visit', { with: ['pip'], host: 'pip' }))).toBe("You look around. You are at Pip's house. Pip is walking home.");
+    expect(says({ [SUI]: stand('house1') }, own('sleep'))).toBe('You look around. You are at your house.');
+  });
+  it('two in the grass or on the way around the island are not together', () => {
+    expect(says({ [SUI]: stand(null, { spot: 'clearing' }), pip: stand(null, { spot: 'clearing' }) }, undefined)).toBe('You look around. You are out in the grass. Pip is out in the grass.');
+    expect(says({ [SUI]: stand(null, { spot: 'stairs' }), pip: stand(null, { spot: 'stairs' }) }, undefined)).toBe('You look around. You are on the stairs with Pip.');
+  });
+  it('knows what she was called away from', () => {
+    expect(says({ [SUI]: stand('bridge') }, undefined, { playerAt: 'bridge' }, own('fish_sit'))).toBe('You look around. You are on the bridge with the player. Before that you were fishing on the jetty.');
+    // Every sentence of the list turns into the past, and none is about more than one thing.
+    for (const a of ACTS) for (const role of [0, 1]) {
+      const now = sayAct(own(a.id, { with: a.people[1] > 1 ? ['pip'] : [], role, host: 'pip', about: { name: 'oak' } }), SUI, roster);
+      expect(wasDoing(now), a.id).toMatch(/^(you were|Pip was) [^{}]+\.$/);
+      expect(wasDoing(now), a.id).not.toMatch(/\b(are|is)\b/);
+    }
+  });
   it('names at most four others, and says that there are more', () => {
     const many = rosterOf(Array.from({ length: 8 }, (_, i) => ({ id: `c${i}`, name: `C${i}`, created: `2026-01-${10 + i}` })), 'Mika');
     const all = (at: (i: number) => TownStand): string => townAround({ self: 'c0', roster: many, stands: new Map(many.members.map((m, i) => [m.id, at(i)])), playerAt: 'bridge' });
@@ -204,6 +186,7 @@ describe('the tool', () => {
   it('lists the places there are, and nothing about decorating', () => {
     const t = townTool(roster, SUI);
     expect(t.description).toContain("Houses: your house, the player's house, Pip's house, Lyra's house.");
+    expect(t.description).toContain('asks where you are and what you are doing, or who is there, look first');
     expect(JSON.stringify(t)).not.toMatch(/\bput\b|decor|roof|—|Mika/i);
     expect(placeList(roster, SUI)).toBe("campfire, guild, portal, lookout tower, Terminal, workshop, bridge, jetty, big tree, your house, the player's house, Pip's house, Lyra's house");
     for (const name of placeList(roster, SUI).split(', ')) expect(resolveTown(name, roster, SUI), name).not.toBeNull();

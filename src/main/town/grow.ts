@@ -27,6 +27,8 @@ export interface GrowWorld {
   rows(characterId: string, from: number): Promise<ChatMessage[]>;
   /** Something changed on their houses: what they may know about it. */
   told?(news: News[], by: 'self' | 'player'): void;
+  /** How the island is now. */
+  grown?(g: Growth): void;
   report?(event: string, props: Record<string, unknown>): void;
   now?(): number;
   /** Minutes east of UTC. */
@@ -117,6 +119,7 @@ export function growLook(): Promise<GrowSnapshot & { news: News[] }> {
     if (kept === null) return { growth: was, problem, held, news: [] };
     for (const [name, props] of numbersOf(was, g, news)) w.report?.(name, props);
     w.told?.(news, 'self');
+    w.grown?.(g);
     return { growth: g, problem, held, news };
   });
 }
@@ -140,6 +143,7 @@ export function growAct(a: Action): Promise<GrowSnapshot & { code: Code | 'close
       const [part, find] = a.id.split('~') as [string, Find | undefined];
       w.told?.([{ kind: 'home', who: a.who, slot: PARTS.get(part)!.slot ?? 'yard', part, ...(find ? { find } : {}) }], 'player');
     }
+    if (code === 'ok') w.grown?.(g);
     return { growth: g, problem, held, code, news, ...(reaction ? { reaction } : {}) };
   });
 }

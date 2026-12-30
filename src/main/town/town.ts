@@ -23,23 +23,25 @@ import {
   type TownSnapshot,
   type TownViewReport,
 } from '../../shared/town';
-import type { News } from '../../shared/grow';
+import type { Growth, News } from '../../shared/grow';
+import type { Traits } from '../../shared/townDay';
 import type { UserConfig } from '../../shared/characterSchema';
 import { loadAnalytics } from '../lazyAnalytics';
 import { paths } from '../paths';
 import { onScopeSwitchStart } from '../profile/scopeBarrier';
+import { factsNow } from './islandFacts';
 import { TownState, type ActResult, type By } from './townState';
 import { readTown, writeTown } from './townStore';
 
 export interface TownWorld {
   /** The companions in the player's party, with the config they were read from. */
-  party(cfg: TownConfig): Promise<TownMember[]>;
+  party(cfg: TownConfig): Promise<(TownMember & { traits?: Traits })[]>;
   config(): Promise<TownConfig>;
   doingOf(characterId: string): TownDoing | null;
   changed(s: TownSnapshot): void;
   gesture(e: TownGestureEvent): void;
 }
-type TownConfig = Pick<UserConfig, 'home_view' | 'preferred_name' | 'added_default_ids' | 'added_world_ids'>;
+type TownConfig = Pick<UserConfig, 'home_view' | 'preferred_name' | 'added_default_ids' | 'added_world_ids'> & Partial<Pick<UserConfig, 'island_looks'>>;
 
 export function townOn(cfg: Partial<Pick<UserConfig, 'home_view'>> | null | undefined): boolean {
   return import.meta.env.VITE_SEI_ISLAND === '1' && cfg?.home_view === 'island';
@@ -52,6 +54,8 @@ let shown = false;
 let reports = 0;
 let town: { state: TownState; file: string } | null = null;
 let opening: { file: string; p: Promise<TownState> } | null = null;
+/** What grows on the island, as it was read last. */
+let growth: Growth | null = null;
 let timer: NodeJS.Timeout | null = null;
 let saving: NodeJS.Timeout | null = null;
 
@@ -77,6 +81,7 @@ function drop(): void {
   if (town?.state.dirty) void save();
   town = null;
   opening = null;
+  growth = null;
 }
 onScopeSwitchStart(drop);
 
@@ -104,18 +109,19 @@ async function open(w: TownWorld): Promise<TownState> {
   const file = paths.townPath();
   if (town?.file === file) return town.state;
   if (opening?.file === file) return opening.p;
-  const p = readTown(file).then(({ beings, problem }) => {
+  const p = readTown(file).then(({ problem, ...saved }) => {
     if (problem) townReport('town_error', { op: 'load', error_class: problem });
     const state = new TownState(
       {
         changed: () => {
-          if (town?.state === state) w.changed(state.snapshot(Date.now()));
+          if (town?.state === state) w.changed(state.snapshot());
         },
         gesture: (characterId, gesture) => w.gesture({ characterId, gesture }),
         ended: (e) => townReport('town_action_ended', e),
       },
       (id) => w.doingOf(id),
-      beings,
+      saved,
+      problem !== 'unreadable',
     );
     if (opening?.p === p) {
       town = { state, file };
@@ -134,7 +140,9 @@ async function current(cfgIn?: TownConfig): Promise<TownState | null> {
   const cfg = cfgIn ?? (await w.config());
   if (!townOn(cfg)) return null;
   const state = await open(w);
-  state.setRoster(rosterOf(await w.party(cfg), cfg.preferred_name));
+  const party = await w.party(cfg);
+  state.setRoster(rosterOf(party, cfg.preferred_name), new Map(party.flatMap((m) => (m.traits ? [[m.id, m.traits] as const] : []))));
+  if (growth) state.setFacts(factsNow(growth, party.map((m) => m.id)), Date.now());
   state.sync(Date.now());
   tick(state);
   saveSoon();
@@ -188,7 +196,7 @@ export async function townView(v: TownViewReport): Promise<TownSnapshot | null> 
   if (n === reports) state.view(v.seen, v.playerAt, Date.now());
   tick(state);
   saveSoon();
-  return state.snapshot(Date.now());
+  return state.snapshot();
 }
 
 export async function townOrder(o: TownOrder): Promise<boolean> {
@@ -220,6 +228,12 @@ export async function townIsOn(): Promise<boolean> {
   return world !== null && shown && townOn(await world.config());
 }
 
+/** The island grew, or was read (grow.ts): a plant, a new part, a finished request are there for them too. */
+export function townGrown(g: Growth): void {
+  growth = g;
+  void current().catch(() => {});
+}
+
 /** Something new on their houses (grow.ts): each of them knows it with their next line, the newest thing only. */
 export async function townBuilt(news: readonly News[], by: By): Promise<void> {
   const state = await current();
@@ -233,7 +247,7 @@ export function townWindowGone(): void {
   void townView({ seen: 'closed', playerAt: null });
 }
 
-/** A deleted companion leaves no trace in the town; a reset memory forgets what they did there. */
+/** A deleted companion leaves no trace in the town, but for the id in the day it left; a reset memory forgets what they did there. */
 export async function townForget(characterId: string): Promise<void> {
   if (import.meta.env.VITE_SEI_ISLAND !== '1' || !world) return;
   const state = town?.state ?? (await open(world));
