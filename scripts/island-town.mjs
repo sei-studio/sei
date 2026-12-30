@@ -7,7 +7,7 @@
  * minecraft-protocol answers as the world), and the menu on a companion.
  *
  *   VITE_SEI_ISLAND=1 npm run build
- *   xvfb-run -a -s '-screen 0 1440x900x24' node scripts/island-town.mjs [--out island-town] [--only fire,group,follow,game,menu]
+ *   xvfb-run -a -s '-screen 0 1440x900x24' node scripts/island-town.mjs [--out island-town] [--only fire,group,follow,game,menu,gone]
  *
  * What is not real: the model, and on the call the voices. The two on the call
  * are sent the same turns the call director sends.
@@ -19,7 +19,7 @@ import { groundSpot, launch, localModel, LYRA, personAt, personSpot, running, SO
 
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : d; };
 const OUT = path.resolve(arg('out', 'island-town'));
-const ONLY = arg('only', 'fire,group,follow,game,menu').split(',');
+const ONLY = arg('only', 'fire,group,follow,game,menu,gone').split(',');
 fs.mkdirSync(OUT, { recursive: true });
 
 let bad = 0;
@@ -114,6 +114,7 @@ try {
   if (ONLY.includes('follow')) {
     model.think = ({ line, last }) => (/with me/.test(line) && last.role !== 'tool' ? { say: 'Sure, lead the way.', call: { name: 'town', input: { do: 'follow' } } } : 'Right behind you.');
     await quick(SUI, 'walk with me');
+    check('follow: on the way to the player at first, at no place', await until(async () => { const f = await truth(SUI); return f?.follow && f.walking && f.at === null; }, 20_000), JSON.stringify(await truth(SUI)));
     await until(() => page.getByText('lead the way').count());
     await page.keyboard.press('Escape');
     await rest(SUI);
@@ -162,7 +163,16 @@ try {
     await page.waitForTimeout(500); await rest(LYRA);
     check('menu: at the big tree', (await place(LYRA)).place === 'bigTree');
     await shot('9-menu-tree');
-    await page.getByRole('button', { name: 'Come with me' }).click();
+    const comes = page.getByRole('button', { name: 'Come with me' });
+    await comes.click();
+    await page.waitForTimeout(700);
+    await page.getByRole('button', { name: 'Stay', exact: true }).click();
+    await page.waitForTimeout(500);
+    const [at, was] = [await truth(LYRA), await personAt(page, LYRA)];
+    await page.waitForTimeout(3000);
+    const now = await personAt(page, LYRA);
+    check('menu: Stay on the way to the player stops her there', at.at === null && !at.walking && Math.hypot(now.x - was.x, now.y - was.y) < 0.3 && (await far(LYRA, 'player')) > 1.4, JSON.stringify([at.at, await far(LYRA, 'player')]));
+    await comes.click();
     await page.waitForTimeout(500); await rest(LYRA);
     check('menu: comes to the player', (await far(LYRA, 'player')) < 1.4, (await far(LYRA, 'player')).toFixed(1));
     check('menu: no call to the model', model.chats === chats, `${model.chats - chats}`);
@@ -212,6 +222,19 @@ try {
     } finally {
       server.close();
     }
+  }
+
+  if (ONLY.includes('gone')) {
+    model.think = () => 'Mhm.';
+    const hear = async () => { const n = model.seen.length; await page.evaluate((id) => window.sei.chatSend({ characterId: id, text: 'hello' }), LYRA); return JSON.stringify(model.seen.slice(n)); };
+    check('gone: with the island she knows of it', (await hear()).includes('[town: '));
+    for (let i = 0; i < 2; i++) {
+      await townReady(page);
+      await page.evaluate(() => void document.querySelector('[data-island-paused] canvas').dispatchEvent(new Event('webglcontextlost', { cancelable: true })));
+      await page.waitForTimeout(1500);
+    }
+    check('gone: the classic home is there', await until(async () => !(await page.locator('[data-island-paused]').count()), 20_000));
+    check('gone: and nothing of the town in what she hears', !/\[town|floating island/.test(await hear()));
   }
   check('no errors in the page', errors.length === 0, errors.join(' | '));
 } catch (err) {
