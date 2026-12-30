@@ -1959,7 +1959,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
                 .getState()
                 .send(speakerId, incoming.text, undefined, peers, { spoken: true, ...(incoming.interrupted ? { interrupted: incoming.interrupted } : {}), ...(incoming.order ? { order: incoming.order } : {}) });
             } finally {
-              directorSendSeq.delete(speakerId);
+              // Only its own record: a turn a newer line stopped settles after
+              // that one has started, and used to take the newer record with
+              // it, so a failure of the newer turn was never tried again.
+              if (directorSendSeq.get(speakerId) === mySeq) directorSendSeq.delete(speakerId);
             }
             // Success, abort/supersede, or a failure the chat surface kept.
             if (!directorSendFailed.delete(speakerId)) break;

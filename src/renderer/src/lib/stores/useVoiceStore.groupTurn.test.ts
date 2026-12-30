@@ -408,6 +408,26 @@ describe('an answer cut short by a line with another name', { timeout: 120_000 }
   });
 });
 
+describe('a turn that fails right after it stopped an older one', { timeout: 120_000 }, () => {
+  it('is tried again', async () => {
+    const say = await call(['Sui', 'Marv']);
+    let marvs = 0;
+    let stopFirst = (_e: Error): void => {};
+    chatSend.mockImplementation((a: Sent) => {
+      if (a.characterId !== 'marv') return Promise.resolve({ replies: [], streamed: true });
+      marvs += 1;
+      if (marvs === 1) return new Promise((_r, reject) => { stopFirst = reject; });
+      stopFirst(new Error('CHAT_ABORTED')); // as main does it: the new turn is on its way already
+      if (marvs === 2) return new Promise((_r, reject) => setTimeout(() => reject(new Error('ECONNRESET')), 50));
+      return Promise.resolve({ replies: [], streamed: true });
+    });
+    await say('what now?');
+    await say('and later?');
+    await later(5_000);
+    expect(marvs).toBe(3);
+  });
+});
+
 describe('others on the call', { timeout: 120_000 }, () => {
   it('a joining companion finishes her greeting before she is asked', async () => {
     const say = await call(['Sui', 'Marv']);
