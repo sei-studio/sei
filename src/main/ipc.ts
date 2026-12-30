@@ -1484,7 +1484,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const { getCurrentAuthState } = await import('./auth/authState');
     const { getClient } = await import('./auth/supabaseClient');
     const { previewVoiceIdFor } = await import('./voice/voiceAssign');
-    const { isPoolVoiceId } = await import('../shared/poolVoiceIds');
+    const { bundledSampleVoiceId } = await import('../shared/poolVoiceIds');
     const { NO_VOICE_ID } = await import('../shared/voiceIds');
     const { SHOW_ADD_COUNTS } = await import('../shared/addCounts');
     return await characterOverviewInfo(id, {
@@ -1498,8 +1498,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       addCounts: SHOW_ADD_COUNTS ? (ids) => fetchAddCounts(getClient(), ids) : null,
       sampleVoiceId: (c) => {
         if (c.metadata?.voiceId === NO_VOICE_ID) return null;
-        const voice = previewVoiceIdFor(c);
-        return isPoolVoiceId(voice) ? voice : null;
+        return bundledSampleVoiceId(previewVoiceIdFor(c));
       },
     });
   });
