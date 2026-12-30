@@ -28,7 +28,7 @@ export interface LineCheckInput {
   line: string;
 }
 
-export const LINE_CHECK_MAX_TOKENS = 400;
+export const LINE_CHECK_MAX_TOKENS = 700;
 
 /** The verdict tool: first what is true, then what the line says, then whether they clash. */
 function checkTool(a: LineCheckInput): { name: string; description: string; input_schema: { type: 'object'; properties: Record<string, unknown>; required: string[] } } {
@@ -41,14 +41,15 @@ function checkTool(a: LineCheckInput): { name: string; description: string; inpu
       type: 'object',
       properties: {
         ...(asked
-          ? { asked: text(`What ${a.player} asked or claimed about the game, with names in place of "I", "you", "my" and "your", and what the table says about it. Say whether ${a.player} was right.`) }
+          ? { asked: text(`What ${a.player} asked or claimed about the game, with names in place of "I", "you", "my" and "your", and whether the table says ${a.player} was right. At most 30 words.`) }
           : {}),
-        says: text(`What the line says about the game, with names in place of "I", "you", "my" and "your"${asked ? ', its first word included' : ''}. "nothing" when it says nothing about the game.`),
-        table: text('What the table says about exactly that.'),
-        false: { type: 'boolean', description: 'True only when the table shows that something the line says is false.' },
+        says: text(`What the line says about the game, with names in place of "I", "you", "my" and "your"${asked ? ', its first word included' : ''}. "nothing" when it says nothing about the game. At most 30 words.`),
+        sends: text(`What the line tells ${a.player} to try, follow, finish or find next, and whether by the table that is ${a.player}'s to go for or ${a.me}'s. "nothing" when it sends ${a.player} nowhere. At most 20 words.`),
+        table: text('What the table says about exactly that. At most 30 words.'),
+        verdict: { type: 'string', enum: ['stands', 'false'], description: '"false" only when the table shows that something the line says is false, else "stands".' },
         why: text('When it is false: one short sentence with names that says what is true instead. Else empty.'),
       },
-      required: [...(asked ? ['asked'] : []), 'says', 'table', 'false', 'why'],
+      required: [...(asked ? ['asked'] : []), 'says', 'sends', 'table', 'verdict', 'why'],
     },
   };
 }
@@ -66,7 +67,8 @@ export function lineCheckRequest(a: LineCheckInput): {
       `You check one line from a game of ${a.game} between two friends, ${M} and ${P}. ${M} says the line out loud to ${P}. ` +
         `So in the line "I", "me", "my" and "mine" are ${M}, and "you", "your" and "yours" are ${P}: "my board" is ${M}'s board and "your board" is ${P}'s board. ` +
         `In what ${P} said it is the other way round: "I" and "my" are ${P}, "you" and "your" are ${M}.`,
-      `Compare what the line says about the game with the table: who did it, whose it is, where, how many, who is ahead. ${a.rules}`,
+      `Compare what the line says about the game with the table: who did it, whose it is, where, how many, who is ahead.`,
+      a.rules,
       `When the line answers ${P}, its first word counts too. A yes, a no, "mine", "yours", "both" or "other way round" says something about what ${P} asked or claimed, and it is false when ${P} was right and the line says ${P} was wrong, or the other way round.`,
       `These are never false: teasing, boasting, threats, jokes, feelings, guesses, plans, how well somebody plays, not wanting to tell, and anything ${M} says or hints about where ${M}'s own hidden ships are, because ${M} may bluff about that. ` +
         'Something the table does not show is not false. A loose, short or clumsy way to say something true is not false. When you are not sure, it is not false.',
@@ -89,9 +91,9 @@ export function lineCheckRequest(a: LineCheckInput): {
 export function readLineCheck(content: ReadonlyArray<{ type: string }>): { wrong: boolean; why: string } | null {
   for (const b of content) {
     if (b.type !== 'tool_use') continue;
-    const input = (b as { input?: { false?: unknown; why?: unknown } }).input;
-    if (typeof input?.false !== 'boolean') return null;
-    return { wrong: input.false, why: typeof input.why === 'string' ? input.why.trim() : '' };
+    const input = (b as { input?: { verdict?: unknown; why?: unknown } }).input;
+    if (input?.verdict !== 'false' && input?.verdict !== 'stands') return null;
+    return { wrong: input.verdict === 'false', why: typeof input.why === 'string' ? input.why.trim() : '' };
   }
   return null;
 }

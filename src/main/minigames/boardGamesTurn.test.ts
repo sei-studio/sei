@@ -912,7 +912,7 @@ describe('Fleet Battle: she talks after her shot has landed (T829)', () => {
 describe('Fleet Battle: a second look at the line before it is said (T829)', () => {
   const g = GAMES[1];
   const isCheck = (p: LlmCallParams): boolean => JSON.stringify(p.tools ?? []).includes('"verdict"');
-  const verdict = (wrong: boolean, why = ''): Reply => ({ content: [tool('verdict', { says: 'x', table: 'y', false: wrong, why })] });
+  const verdict = (wrong: boolean, why = ''): Reply => ({ content: [tool('verdict', { says: 'x', table: 'y', verdict: wrong ? 'false' : 'stands', why })] });
   const checks = (): LlmCallParams[] => calls.filter(isCheck);
   const text = (p: LlmCallParams): string => JSON.stringify([p.system, p.messages]);
   beforeEach(() => {

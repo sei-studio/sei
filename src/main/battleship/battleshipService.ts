@@ -1828,9 +1828,9 @@ export function checkTable(s: Pick<Session, 'names' | 'playerGrid' | 'aiGrid' | 
 /** What is false in this game besides a plain wrong fact, for the line check. */
 export function checkRules(M: string, P: string): string {
   return (
-    `${cap(P)} only ever shoots at ${M}'s board, and ${M} only ever at ${P}'s board. So it is false when the line sends ${P} after ` +
-    `a ship on ${P}'s own board or after ${M}'s hits, and when it leaves the last ship of ${P}'s for ${P} to find: ${P}'s ships are ` +
-    `${M}'s to find. It is also false when it tells ${P} there is nothing to follow while the table lists a hit ${P} can follow.`
+    `${cap(P)} only ever shoots at ${M}'s board, and ${M} only ever at ${P}'s board. So the line is false when it tells ${P} to try, follow, finish or find ` +
+    `something that is ${M}'s to hunt: a cell next to ${M}'s hits on ${P}'s board, the line ${M} is hitting, or a ship of ${P}'s own, the last one too. ` +
+    `It is also false when it tells ${P} there is nothing to follow while the table lists a hit ${P} can follow.`
   );
 }
 

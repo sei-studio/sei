@@ -268,8 +268,8 @@ const checksLines = (llm: Pick<LlmProvider, 'kind' | 'model'>): boolean => llm.k
 /** What a reply is asked for again with, after the check called its line false. */
 export function falseLineNote(line: string, why: string): string {
   return (
-    `You were about to say: "${line}" They have not heard it. It gets something on the table wrong${why ? `: ${why}` : '.'} ` +
-    'Look at the table once more and answer them again, in your own words, so that what you say is true.'
+    `You thought of saying: "${line}" It was never said, and it gets something on the table wrong${why ? `: ${why}` : '.'} ` +
+    'Look at the table once more and answer what they said, in your own words, so that it is true. They heard nothing from you yet, so there is nothing to correct or be sorry for.'
   );
 }
 
