@@ -182,6 +182,13 @@ describe('SSE folding', () => {
   });
 });
 
+it('a streamed refusal is seen, though it finishes as a normal stop (261230)', () => {
+  const state: Parameters<typeof foldSseChunk>[0] = { text: '', toolBuf: new Map(), finishReason: null, usage: null };
+  expect(foldSseChunk(state, { choices: [{ delta: { refusal: 'I cannot' } }] })).toBeNull();
+  foldSseChunk(state, { choices: [{ delta: {}, finish_reason: 'stop' }] });
+  expect(state).toMatchObject({ refused: true, text: '' });
+});
+
 describe('createOpenAICompatProvider', () => {
   it('non-streaming: returns synthesized content, normalized stop + usage', async () => {
     const fetchImpl = vi.fn(async () =>

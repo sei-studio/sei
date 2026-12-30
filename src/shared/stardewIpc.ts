@@ -24,6 +24,14 @@ export const STARDEW_LOOPBACK_HOST = 'localhost';
 export const SMAPI_VERSION = '4.5.2';
 export const SMAPI_INSTALLER_ASSET = `SMAPI-${SMAPI_VERSION}-installer.zip`;
 export const SMAPI_INSTALLER_ORIGIN_URL = `https://github.com/Pathoschild/SMAPI/releases/download/${SMAPI_VERSION}/${SMAPI_INSTALLER_ASSET}`;
+/** SHA-256 of that zip (GitHub's own digest of the release asset). Bump with SMAPI_VERSION. */
+export const SMAPI_INSTALLER_SHA256 = 'dd01ddca7b566bfe0d3b3d2d03833496abc56c53da976241f2ab443f5484acc4';
+/**
+ * Oldest SMAPI that loads the helper mod (its manifest.json
+ * MinimumApiVersion; a test pins the two together). An older SMAPI skips the
+ * helper, so the setup offers the update instead of waiting for a farm.
+ */
+export const SMAPI_MIN_VERSION = '4.5.0';
 /** Approximate installer zip size for the "about NN MB" copy (4.5.2 measures 42 MB). */
 export const SMAPI_INSTALLER_SIZE_HINT_BYTES = 42 * 1024 * 1024;
 /**
@@ -176,6 +184,8 @@ export interface StardewInstallState {
   candidates: string[];
   smapiInstalled: boolean;
   smapiVersion: string | null;
+  /** T873: false when smapiVersion is below SMAPI_MIN_VERSION (null = no SMAPI, or unreadable). */
+  smapiVersionOk?: boolean | null;
   modInstalled: boolean;
   modVersion: string | null;
   /** The mod's config.json, when the mod is installed and the file parses. */
@@ -216,7 +226,10 @@ export type StardewInstallErrorClass =
   | 'SMAPI_NETWORK_FAILED'
   | 'SMAPI_PERMISSION_DENIED'
   | 'SMAPI_GAME_RUNNING'
-  | 'SMAPI_ANTIVIRUS_SUSPECTED';
+  | 'SMAPI_ANTIVIRUS_SUSPECTED'
+  | 'STARDEW_GAME_TOO_OLD'
+  | 'STARDEW_DISK_FULL'
+  | 'SMAPI_UPDATE_BLOCKED';
 
 /** The Choose folder answer (261104). */
 export type StardewChooseFolderResult =

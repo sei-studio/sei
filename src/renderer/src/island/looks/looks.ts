@@ -2,9 +2,9 @@
  * A figure for every companion that looks like them, from what the app already has. No model is asked.
  *
  * In this order: the look chosen for Stardew Valley, the written sheet of a companion made in the app, a word or two in the description,
- * then colours: the portrait for hair, skin and eyes, the Minecraft skin for clothes, trousers and shoes. What nobody knows is a fixed
- * choice from the companion's id, so it never changes. A newcomer who would look like somebody else gets a small change; whoever was shown
- * before stays the way they are (kept.ts).
+ * then colours: the portrait for hair, skin and eyes (and a smile, when there is one), the Minecraft skin for clothes, trousers and shoes.
+ * What nobody knows is a fixed choice from the companion's id, so it never changes. A newcomer who would look like somebody else gets a
+ * small change; whoever was shown before stays the way they are (kept.ts).
  */
 import { DEFAULT_CHARACTER_UUIDS } from '@shared/defaultCharacters';
 import { lch2rgb, rgb2hex, rgb2lch } from '../figure/color';
@@ -75,6 +75,14 @@ const KNOWN: Record<string, Look> = {
   [DEFAULT_CHARACTER_UUIDS.marv]: { being: { kind: 'robot' }, topColor: '#9a2320', topColor2: '#f05d46', eyeColor: '#f0524a' },
 };
 
+/** The face at rest: what is written about them, then a smile that can be seen in the portrait. Not known is neutral. */
+function mouthFor(s: Sources): NonNullable<Look['mouth']> {
+  const told = s.sheet?.mouth ?? s.words?.mouth,
+    drawn = s.portrait?.mouth;
+  if (told) return told === 'smile' && drawn === 'grin' ? 'grin' : told;
+  return drawn ?? s.sheet?.mouthGuess ?? s.words?.mouthGuess ?? 'neutral';
+}
+
 /** A look from everything known about one companion. */
 export function lookFor(s: Sources): Look {
   const { id, portrait, skin } = s;
@@ -102,6 +110,7 @@ export function lookFor(s: Sources): Look {
   const styles =
     length === 'none' ? ['Buzz cut'] : length === 'long' ? (masc ? LONG_M : LONG_F) : length === 'chin' ? (sure && masc ? CHIN_M : CHIN_F) : masc ? SHORT_M : SHORT_F;
   const spiky = drawn?.spiky && length !== 'long' && (told.masc ?? length === 'short');
+  const mouth = mouthFor(s);
   const topColor = told.topColor ?? dressed?.topColor ?? drawn?.topColor ?? oneOf(id, 'top colour', CLOTHES);
   let topColor2 = told.top || told.topColor ? told.topColor2 : (dressed?.topColor2 ?? drawn?.topColor2);
   if (topColor2 && far(topColor2, topColor) < 0.09) topColor2 = undefined;
@@ -112,8 +121,10 @@ export function lookFor(s: Sources): Look {
     body: told.body,
     face: told.face,
     skin: told.skin ?? inTheLight(head?.skin) ?? oneOf(id, 'skin', SKINS),
-    eyes: told.eyes ?? oneOf(id, 'eyes', masc ? ['Calm', 'Sharp', 'Big'] : ['Big', 'Lashes', 'Calm']),
+    // Sharp eyes are half a frown: only for who has the face for it.
+    eyes: told.eyes ?? (mouth === 'stern' ? 'Sharp' : oneOf(id, 'eyes', masc ? ['Calm', 'Big'] : ['Big', 'Lashes', 'Calm'])),
     eyeColor: told.eyeColor ?? head?.eyeColor ?? oneOf(id, 'eye colour', drawn ? PLAIN_EYES : EYES),
+    mouth,
     hair: told.hair ?? (spiky ? 'Spiky' : oneOf(id, 'hair', styles)),
     hairColor: told.hairColor ?? head?.hairColor ?? oneOf(id, 'hair colour', HAIR_COLOURS),
     hairColor2: told.hairColor2,
@@ -185,9 +196,9 @@ export interface Known {
 }
 
 /**
- * Looks for a whole party. Whoever was shown before keeps their look, unless they have another portrait now; only a newcomer who would look
- * like somebody else gets a change. `fresh` is what has to be saved. Without a portrait that could be read a look is for the time being:
- * it stays while the app runs and is not saved, so that the real one takes its place.
+ * Looks for a whole party. Whoever was shown before keeps their look (one saved without a mouth gets that), unless they have another
+ * portrait now; only a newcomer who would look like somebody else gets a change. `fresh` is what has to be saved. Without a portrait that
+ * could be read a look is for the time being: it stays while the app runs and is not saved, so that the real one takes its place.
  */
 export function looksFor(party: readonly Sources[], { kept, shown, others = [] }: Known = {}): { looks: Map<string, Look>; fresh: Record<string, Kept> } {
   const looks = new Map<string, Look>(),
@@ -196,8 +207,14 @@ export function looksFor(party: readonly Sources[], { kept, shown, others = [] }
   for (const c of party) {
     const old = kept?.get(c.id);
     const stays = KNOWN[c.id] ?? (old && (!c.portrait || c.mark === old.portrait) ? old.look : !old && !c.portrait ? shown?.get(c.id) : undefined);
-    if (stays) looks.set(c.id, stays);
-    else open.push(c);
+    if (!stays) open.push(c);
+    else if (stays.mouth || stays.being) looks.set(c.id, stays);
+    else {
+      // From before faces were read: everybody smiled. The rest stays.
+      const look = { ...stays, mouth: mouthFor(c) };
+      looks.set(c.id, look);
+      if (c.portrait) fresh[c.id] = { look, portrait: c.mark ?? '' };
+    }
   }
   // Those who only have a look for the time being go around the others.
   open.sort((a, b) => Number(!a.portrait) - Number(!b.portrait) || (a.created ?? '').localeCompare(b.created ?? '') || a.id.localeCompare(b.id));

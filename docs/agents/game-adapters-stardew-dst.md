@@ -129,8 +129,9 @@ reflex loop). Transport: `HttpListener` on `http://localhost:<port>/`,
 bot (every client dials `localhost`, not `127.0.0.1`, for Windows
 `HttpListener`). 20 verbs in `src/bot/adapter/stardew/registry.js`. Install
 (`src/main/games/stardew/install.ts`) ports SMAPI's GameScanner logic,
-downloads the SMAPI installer (mirror first), runs it `--install --no-prompt`,
-copies the mod from `<packRoot>/assets/stardew-mod/SeiCompanion`. The setup
+downloads the SMAPI installer (mirror first, SHA-256 pinned), runs it
+`--install --no-prompt` (macOS / Linux; Windows places the same files itself,
+see "SMAPI on Windows" below), copies the mod from `<packRoot>/assets/stardew-mod/SeiCompanion`. The setup
 only runs while something is missing, so `launchStardew` calls
 `upgradeModIfNewer` before it starts the game (260925): when the pack's
 `manifest.json` Version is newer than the installed one it re-places the mod,
@@ -144,6 +145,42 @@ with any C# change. Verified live 260910 (see the Stardew live-test
 paragraph below): the SMAPI installer driven from Node on macOS, the NPC
 walking (with the barrier hop), fishing, tool swings, cross-map travel and
 the shop. Still unverified: combat in the mines (spring 5+), a farmhand.
+
+**SMAPI on Windows (T873, 261230).** SMAPI's installer calls
+`Console.Clear()` three times whatever its arguments, and on Windows .NET
+throws an IOException there unless stdout is a real console, so running it
+from Sei could not work (macOS and Linux do not throw, and no test ran on
+Windows). `cmd.exe` with `>CONOUT$` hung in CI
+instead. `smapiFiles.ts` now does what the installer does, from the package it
+carries (`internal/windows/install.dat`): old files are renamed to
+`.sei-old-<name>` and come back on any failure. **The rule that makes a stop
+at any moment safe:** `StardewModdingAPI.exe` is renamed away first and comes
+(back) last, by a rename of a finished, flushed file (`.sei-new-<name>`), so
+"launcher there" means everything else is in place and old copies are
+rubbish, "launcher missing" means old copies are the player's and go back
+(`recoverSmapi()`, at the start of every setup). Keep that order in any
+change; `smapiFiles.test.ts` stops and refuses every step, and the Windows
+job really terminates the process. An `.exe` or `.dll` that is empty or
+shorter than its own PE header says counts as not installed
+(`programIsWhole`). **Bumping SMAPI:** change `SMAPI_VERSION` and
+`SMAPI_INSTALLER_SHA256` together and wait for "Stardew setup on Windows"
+(`.github/workflows/stardew-install-windows.yml`, on pushes to dev that touch
+this code): it runs `installStardew()` on windows-latest and compares the
+result byte for byte with the official installer run in a real console.
+An installed SMAPI older than `SMAPI_MIN_VERSION` (the helper manifest's
+`MinimumApiVersion`) makes `ready` false and the step offers the update; the
+version comes from `StardewModdingAPI.dll`, because
+`StardewModdingAPI.deps.json` is a copy of the game's file and never names
+SMAPI. An unreadable version counts as fine. With a game too old for the new
+SMAPI the old one is left alone (`STARDEW_GAME_TOO_OLD`).
+On macOS / Linux SMAPI's own installer does the update and cannot take back
+what it deleted, so `smapiUpdateBlockedBy()` first tries everything it will
+delete, and free space is checked; otherwise nothing is started
+(`SMAPI_UPDATE_BLOCKED`, `STARDEW_DISK_FULL`).
+**Failure reasons come from the tool or the OS, never from our own sentences:**
+our appended "Close Stardew Valley and try again" was read back as
+`game_running` and hid all this. Pass `reason` to `fail()` (or attach the
+error as `cause`, as `packs.ts` does) whenever the message holds words of ours.
 
 **Setup failure handling (261104).** The scan also looks in
 `<drive>:\XboxGames\Stardew Valley\Content` (the Xbox app's newer

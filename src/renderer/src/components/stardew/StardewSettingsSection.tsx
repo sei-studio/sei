@@ -11,7 +11,7 @@ import { useStardewStore } from '../../lib/stores/useStardewStore';
 import { Button } from '../Button';
 import { InfoTip } from '../InfoTip';
 import type { GameSettingsSectionProps } from '../../lib/gameSettingsSections';
-import { progressLine, installErrorCopy } from './stardewCopy';
+import { progressLine, installErrorCopy, smapiUpdateCopy } from './stardewCopy';
 import styles from '../../screens/SettingsScreen.module.css';
 
 export function StardewSettingsSection(_props: GameSettingsSectionProps): React.ReactElement {
@@ -35,6 +35,7 @@ export function StardewSettingsSection(_props: GameSettingsSectionProps): React.
   if (!state) status = t('Checking...');
   else if (!state.gamePath) status = t('Game not found');
   else if (state.ready) status = state.modVersion ? t('Ready (mod {version})', { version: state.modVersion }) : t('Ready');
+  else if (smapiUpdateCopy(state)) status = t('SMAPI needs an update');
   else if (state.smapiInstalled) status = t('SMAPI installed, mod missing');
   else status = t('Not set up');
   const line = installing ? progressLine(progress) : null;
@@ -60,7 +61,7 @@ export function StardewSettingsSection(_props: GameSettingsSectionProps): React.
             label={t('About the companion mod')}
             text={t("Sei puts your companion into your farm through a small SMAPI mod. Setup installs SMAPI from its official release and copies the mod into your game's Mods folder.")}
           />
-          <span className={styles.hint}> {line ? t(line.key, { pct: line.pct ?? 0 }) : err ? t(err.copy) : status}</span>
+          <span className={styles.hint}> {line ? t(line.key, { pct: line.pct ?? 0 }) : err ? t(err.copy, err.params) : status}</span>
         </span>
         <Button kind="ghost" size="sm" disabled={installing || !state?.gamePath} onClick={() => void runInstall()}>
           {state?.ready ? t('Re-run setup') : t('Run setup')}

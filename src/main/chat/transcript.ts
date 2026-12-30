@@ -8,6 +8,7 @@ import type { ChatMessage } from '../../shared/ipc';
 import { formatChatTimestamp } from './foldPrompt';
 import { playStoryText } from './playSummary';
 import { attachmentNote } from '../../shared/chatAttachments';
+import { HIDDEN_NOTE, WITHHELD_LINE } from '../../bot/brain/llm/refusedAnswer.js';
 
 /**
  * Voice-call transcript window (261024). A call sends only the recent rows
@@ -103,6 +104,46 @@ export function lookupMarker(lookup: ChatMessage['lookup']): string | null {
 }
 
 /**
+ * 261230 (T857): the rows as the model may read them. Of a refused turn
+ * ('line') her side goes and the player's stays as a note that they said
+ * something; with the words themselves the turns after it would be refused
+ * too. A later line that quotes such a row loses the quote. Everything that
+ * puts chat rows into a prompt reads them through this, so a row's id is the
+ * one place that decides whether its words are read. A row that is left out of
+ * one request ('out') leaves nothing.
+ *
+ * `note`: where the last missing row was, one sentence says that some are
+ * missing. It stays at that row, so the cached prefix holds.
+ */
+export function modelRows(rows: readonly ChatMessage[], { note = false } = {}): ChatMessage[] {
+  const last = rows.map((m) => !!m.refused).lastIndexOf(true);
+  if (last < 0) return [...rows];
+  // A quote carries no id, only who said it and the words.
+  const gone = new Set(rows.filter((m) => m.refused).map((m) => `${m.role}:${m.text}`));
+  return rows.flatMap((m, i) => {
+    if (m.refused) {
+      const { replyTo: _r, attachments: _a, lookup: _l, event: _e, ...rest } = m;
+      const left: ChatMessage[] = m.refused === 'line' && m.role === 'user' ? [{ ...rest, text: WITHHELD_LINE }] : [];
+      return note && i === last ? [...left, { ...rest, role: 'user', text: `[${HIDDEN_NOTE}]` }] : left;
+    }
+    if (!m.replyTo || !gone.has(`${m.replyTo.role}:${m.replyTo.text}`)) return [m];
+    const { replyTo: _q, ...rest } = m;
+    return [rest];
+  });
+}
+
+/**
+ * The rows from `start` on. When a row before it is left out, a row
+ * without words goes first, so that modelRows still says that something is
+ * missing: a line can be the reason for a no long after it left the window.
+ */
+export function rowsFrom(rows: readonly ChatMessage[], start: number): ChatMessage[] {
+  const left = rows.slice(0, start).filter((m) => m.refused).at(-1);
+  const kept = rows.slice(start);
+  return left ? [{ id: 'left-out', role: 'system', text: '', ts: left.ts, refused: 'line' }, ...kept] : kept;
+}
+
+/**
  * Map the persisted transcript into an alternating Anthropic messages array.
  * Exported for testing. Every emitted row — play rows included — flows through
  * the ONE shared same-role merge at the bottom: a play row is just a `user` row
@@ -128,9 +169,10 @@ export function lookupMarker(lookup: ChatMessage['lookup']): string | null {
  * string merge (their transcript alternates, so it rarely merges across turns).
  */
 export function toMessages(
-  history: ChatMessage[],
+  rows: readonly ChatMessage[],
   opts: { appendOnly?: boolean; memorySavedAt?: readonly (number | SavedNote)[] } = {},
 ): Array<{ role: 'user' | 'assistant'; content: unknown }> {
+  const history = modelRows(rows, { note: true });
   const appendOnly = opts.appendOnly === true;
   // 261201 (pass 71): when a memory note was saved between two player
   // messages, the later one is led by a short user-side note saying so. The

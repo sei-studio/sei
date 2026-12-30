@@ -414,6 +414,7 @@ export function createAnthropicClient(config) {
       const content = []
       let usage = {}
       let stopReason = null
+      let stopDetails = null
       let cur = null
       let curJson = ''
       let gotStop = false
@@ -447,6 +448,7 @@ export function createAnthropicClient(config) {
           cur = null
         } else if (ev.type === 'message_delta') {
           stopReason = ev.delta?.stop_reason ?? stopReason
+          stopDetails = ev.delta?.stop_details ?? stopDetails
           if (ev.usage) usage = { ...usage, ...ev.usage }
         } else if (ev.type === 'message_stop') {
           gotStop = true
@@ -476,7 +478,7 @@ export function createAnthropicClient(config) {
         e.name = 'APIConnectionError'
         throw e
       }
-      return { content, usage, stop_reason: stopReason }
+      return { content, usage, stop_reason: stopReason, stop_details: stopDetails }
     }
 
     try {
@@ -516,7 +518,7 @@ export function createAnthropicClient(config) {
             .map(b => b.text)
             .join('')
           logHaikuResponse({ text, toolUses, usage: resp.usage, stopReason: resp.stop_reason, elapsedMs })
-          return { toolUses, text, content, usage: resp.usage, stopReason: resp.stop_reason }
+          return { toolUses, text, content, usage: resp.usage, stopReason: resp.stop_reason, ...(resp.stop_details ? { stopDetails: resp.stop_details } : {}) }
         } catch (err) {
           const elapsedMs = Date.now() - startedAt
           // Budget exhaustion: normalize to an AbortError so runIterations

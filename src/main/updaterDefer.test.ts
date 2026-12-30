@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { deferUntilRendererReady, UPDATER_BACKEND_FALLBACK_MS, UPDATER_BACKEND_SETTLE_MS } from './updaterDefer';
+import { EventEmitter } from 'node:events';
+import { deferUntilRendererReady, startAfterPreread, UPDATER_BACKEND_FALLBACK_MS, UPDATER_BACKEND_SETTLE_MS } from './updaterDefer';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -50,5 +51,53 @@ describe('deferUntilRendererReady (T614)', () => {
     vi.advanceTimersByTime(10_000);
     expect(run).toHaveBeenCalledTimes(1);
     expect(run).toHaveBeenCalledWith('fallback');
+  });
+});
+
+describe('startAfterPreread (T870)', () => {
+  const flush = () => vi.advanceTimersByTimeAsync(0);
+  function setup() {
+    const app = new EventEmitter();
+    let settle!: (how?: 'fail') => void;
+    const preread = vi.fn(
+      (_quit: AbortSignal) =>
+        new Promise<void>((res, rej) => {
+          settle = (how) => (how ? rej(new Error('x')) : res());
+        }),
+    );
+    const start = vi.fn();
+    return { app, preread, start, settle: (how?: 'fail') => settle(how) };
+  }
+
+  it('starts at once when there is nothing to read', () => {
+    const { app, start } = setup();
+    startAfterPreread(app, () => null, start);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(app.listenerCount('before-quit')).toBe(0);
+  });
+
+  it.each([undefined, 'fail'] as const)('starts once after the read (%s), and keeps no listener', async (how) => {
+    const { app, preread, start, settle } = setup();
+    startAfterPreread(app, preread, start);
+    await flush();
+    expect(start).not.toHaveBeenCalled();
+    settle(how);
+    await flush();
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(app.listenerCount('before-quit')).toBe(0);
+    app.emit('before-quit');
+    await flush();
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('a quit during the read ends it and starts nothing', async () => {
+    const { app, preread, start, settle } = setup();
+    startAfterPreread(app, preread, start);
+    app.emit('before-quit');
+    expect(preread.mock.calls[0][0].aborted).toBe(true);
+    settle();
+    await flush();
+    expect(start).not.toHaveBeenCalled();
+    expect(app.listenerCount('before-quit')).toBe(0);
   });
 });

@@ -23,6 +23,7 @@ const h = vi.hoisted(() => ({
   spawn: vi.fn(),
   quit: vi.fn(),
   checkSigned: vi.fn(),
+  clearMarker: vi.fn(),
   ciMark: vi.fn(),
   pidRunsImage: vi.fn((_pid: number, _image: string) => false),
   loadError: null as string | null,
@@ -55,6 +56,7 @@ vi.mock('electron', () => ({
 vi.mock('node:child_process', () => ({ spawn: h.spawn }));
 vi.mock('./velopackBoot', () => ({
   ciMark: h.ciMark,
+  clearLateLoadMarker: h.clearMarker,
   pidRunsImage: h.pidRunsImage,
   velopackLoadError: () => h.loadError,
   userDataInstallId: () => 'install-1',
@@ -209,6 +211,31 @@ describe('detection', () => {
     launch();
     launch();
     expect(repair.repairHoldsUpdates()).toBe(true);
+  });
+
+  it('a Velopack that does not load after the window counts like one that did not at launch (T870)', () => {
+    h.route = 'PROXY corp:8080'; // must not matter: this is no network failure
+    launch();
+    expect(repair.velopackLayoutBroken()).toBe(false);
+    h.installed = false;
+    h.loadError = 'module: blocked';
+    h.clearMarker.mockReset().mockImplementation(() => {
+      // only once the count is on disk
+      expect(state()).toMatchObject({ streak: 1 });
+    });
+    repair.noteVelopackLoadFailed();
+    repair.noteVelopackLoadFailed();
+    return vi.waitFor(() => {
+      expect(state()).toMatchObject({ streak: 1, lastFailure: { kind: 'not-installed' } });
+      expect(repair.velopackLayoutBroken()).toBe(true); // electron-updater stays off
+      expect(h.clearMarker).toHaveBeenCalledTimes(1);
+    }).then(() => {
+      // The next launches load early (velopackLoadPlan.ts repair_state) and count as before.
+      launch();
+      launch();
+      expect(state().streak).toBe(3);
+      expect(repair.repairHoldsUpdates()).toBe(true);
+    });
   });
 
   it('never counts a failure on the network path', async () => {

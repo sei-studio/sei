@@ -21,6 +21,7 @@ import { Priority, createPriorityQueue, attackedPriority } from './fsm.js'
 import { idleCadenceMs } from './prompts.js'
 import { sessionActionStats } from './actionStats.js'
 import { lineShape } from './lineShape.js'
+import { tag } from './lineTags.js'
 
 const REQUIRED_ADAPTER_MEMBERS = [
   'listActions', 'getActionSchema', 'getActionDescription', 'executeAction',
@@ -326,8 +327,9 @@ export async function start({ config, adapter, logger = console, onTerminalError
       // 260921: EXCEPT a game event (evt.gameEvent: a new day, 10 PM). Nobody
       // said it, so it has no place in the conversation transcript, where it
       // read as a speaker and reset "has the player spoken since my last line".
+      let line = null
       if (!evt.gameEvent) {
-        try { orchestrator.recordIncomingChat?.(evt.username, evt.text, { companion: evt.fromCompanion === true }) } catch {}
+        try { line = orchestrator.recordIncomingChat?.(evt.username, evt.text, { companion: evt.fromCompanion === true }) } catch {}
       } else {
         // 261014: it still happened, so it is a "game:" line in the transcript.
         // The notice is written as an instruction; only its fact is recorded.
@@ -362,6 +364,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
         text: evt.text,
         addressed: evt.addressed,
         playerSpoke: evt.playerSpoke,
+        ...(line ? { lineId: line.id } : {}),
         ...(evt.gameEvent ? { gameEvent: true } : {}),
         ...(typeof evt.noticeShownAt === 'function' ? { noticeShownAt: evt.noticeShownAt } : {}),
       })
@@ -522,7 +525,9 @@ export async function start({ config, adapter, logger = console, onTerminalError
       const raw = String(text ?? '').trim()
       if (!raw) return
       const who = String(from || 'The player')
-      try { orchestrator.recordIncomingChat?.(who, raw, { companion: false }) } catch {}
+      let line = null
+      try { line = orchestrator.recordIncomingChat?.(who, raw, { companion: false }) } catch {}
+      const lineId = line ? { lineId: line.id } : {}
       // 261112: a voice line that cut her off mid-line (the renderer's barge-in).
       const cutIn = voice === true && interrupted === true
       try { sessionActionStats.notePlayerChat({ voice: voice === true, origin: 'app', interrupted: cutIn, busy: busyAtLine(), shape: voice === true ? null : lineShape(raw) }) } catch {}
@@ -536,7 +541,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
       // guidance instead of a wrapper baked into the message text.
       if (voice === true) {
         try {
-          queue.enqueue(Priority.P1_CHAT, 'sei:chat_received', voiceLineEvent({ who, raw, interrupted: cutIn, cutLine }))
+          queue.enqueue(Priority.P1_CHAT, 'sei:chat_received', { ...voiceLineEvent({ who, raw, interrupted: cutIn, cutLine }), ...lineId })
         } catch (err) {
           logger.warn?.(`[sei/brain] deliverSeiChat enqueue failed: ${err.message}`)
         }
@@ -565,6 +570,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
           addressed: true,
           playerSpoke: true,
           seiChat: true,
+          ...lineId,
         })
       } catch (err) {
         logger.warn?.(`[sei/brain] deliverSeiChat enqueue failed: ${err.message}`)
@@ -590,9 +596,10 @@ export async function start({ config, adapter, logger = console, onTerminalError
       const who = isPlayer
         ? String(config.player_display_name || 'The player')
         : String(from)
-      try { orchestrator.recordIncomingChat?.(who, raw, { companion: !isPlayer }) } catch {}
+      let line = null
+      try { line = orchestrator.recordIncomingChat?.(who, raw, { companion: !isPlayer }) } catch {}
       if (isPlayer) return
-      _observeWake.push(who, raw)
+      _observeWake.push(who, tag(line?.id, raw))
     },
     /**
      * Voice calls (260705): the player just opened a voice call and the audio

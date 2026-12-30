@@ -17,6 +17,7 @@ import { readPortrait, shrink } from './portrait';
 import type { Picture, Seen } from './seen';
 import { readSkin } from './skin';
 import { readStardew } from './stardew';
+import { restingFace } from './temper';
 import { readDescription, readSheet, type Sheet } from './words';
 
 /** A portrait in the cloud may be slow or away; the companion should not wait outside the town for it. */
@@ -106,6 +107,9 @@ async function voiceOf(c: Character): Promise<'male' | 'female' | null> {
   return gender === 'male' || gender === 'female' ? gender : null;
 }
 
+/** As long as a few sentences about somebody are, in characters. */
+const SHORT = 600;
+
 async function sourcesOf(c: Character, stardew: UserConfig['stardew_appearance'], scope: number): Promise<Sources> {
   const face = await readOnce(portraitSrc(c.portrait_image), `${scope} ${c.cloud_updated_at ?? ''}`, (p) => {
     const small = shrink(p);
@@ -115,13 +119,15 @@ async function sourcesOf(c: Character, stardew: UserConfig['stardew_appearance']
   const base = c.skin?.png_sha256 ? await skinServerUrl() : null;
   const skin = await readOnce(base && `${base}/skins/${encodeURIComponent(effectiveMcUsername(c))}.png?sha=${c.skin?.png_sha256}`, '', (p) => ({ seen: readSkin(p), mark: '' }));
   const sheet = c.metadata?.soulcaster_sheet;
-  const about = [c.metadata?.description, c.persona?.source, c.persona?.expanded].filter((v) => typeof v === 'string').join('\n');
+  const texts = [c.metadata?.description, c.persona?.source, c.persona?.expanded].map((v) => (typeof v === 'string' ? v : '')),
+    // What somebody wrote themselves can be a whole card too.
+    short = texts[1].length > SHORT ? 1 : 2;
   return {
     id: c.id,
     created: c.created,
     stardew: readStardew(stardew?.[c.id]),
     sheet: sheet && typeof sheet === 'object' ? readSheet(sheet as Sheet) : null,
-    words: readDescription(about, !portrait || portrait.faceless === true),
+    words: { ...readDescription(texts.join('\n'), !portrait || portrait.faceless === true), ...restingFace(texts.slice(0, short).join('.\n'), texts.slice(short).join('\n')) },
     voice: await voiceOf(c),
     portrait,
     mark: face?.mark,

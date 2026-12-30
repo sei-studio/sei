@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
   pending: null as { Version: string; FileName: string } | null,
   verdict: true,
   scanCostMs: 0,
+  moduleAsked: vi.fn(),
   managerCtor: vi.fn(),
   pendingScan: vi.fn(),
   spawn: vi.fn(),
@@ -49,7 +50,7 @@ vi.mock('./velopackBoot', () => ({
   velopackPaths: () => h.paths,
   velopackRestartedVersion: () => null,
   userDataInstallId: () => 'install-1',
-  velopackModule: () => ({
+  velopackModule: () => (h.moduleAsked(), {
     FileSource: class {
       constructor(public path: string) {}
     },
@@ -123,7 +124,7 @@ beforeEach(() => {
   h.pending = null;
   h.verdict = true;
   h.scanCostMs = 0;
-  for (const f of [h.managerCtor, h.pendingScan, h.spawn, h.quit, h.verifyPackage, h.markStartup]) f.mockClear();
+  for (const f of [h.moduleAsked, h.managerCtor, h.pendingScan, h.spawn, h.quit, h.verifyPackage, h.markStartup]) f.mockClear();
   h.spawn.mockImplementation(fakeChild);
   Object.defineProperty(process, 'platform', { value: 'win32' });
 });
@@ -141,6 +142,7 @@ async function launch(): Promise<boolean> {
 describe('applyPendingAtLaunch: nothing staged', () => {
   it('skips the Velopack scan when the stage folder does not exist', async () => {
     expect(await launch()).toBe(false);
+    expect(h.moduleAsked).not.toHaveBeenCalled(); // T870: that would load the addon before the window
     expect(h.managerCtor).not.toHaveBeenCalled();
     expect(h.pendingScan).not.toHaveBeenCalled();
     expect(h.spawn).not.toHaveBeenCalled();

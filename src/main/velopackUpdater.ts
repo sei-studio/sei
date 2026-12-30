@@ -796,15 +796,17 @@ export async function applyPendingAtLaunch(splash: BrowserWindow | null): Promis
   if (process.platform !== 'win32' || !velopackInstalled()) return false;
   if (process.env.SEI_VELOPACK_CI === '1' && process.env.SEI_VELOPACK_CI_MODE === 'none') return false;
   if (repairHoldsUpdates()) return false;
-  const vp = velopackModule();
   const p = velopackPaths();
-  if (!vp || !p) return false;
+  if (!p) return false;
   // 261202 launch speed: Velopack's pending check below opens every full
   // package in packages\ (the installed version's own one is always there),
   // ~0.5 to 1 s on Windows in front of the window. Only a staged copy newer
   // than this version can be applied here, so without one in the stage
   // folder the answer is already "no" (stageMayHoldUpdate).
   if (!stageMayHoldUpdate(stageEntries(p.stageDir), app.getVersion())) return false;
+  // After the check above: it must not load the addon a launch left for later (T870).
+  const vp = velopackModule();
+  if (!vp) return false;
   markStartup('velopack_pending_scan');
   try {
     const um = new vp.UpdateManager(new vp.FileSource(app.getPath('temp')));
