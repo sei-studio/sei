@@ -13,7 +13,7 @@ import { sei } from '../lib/ipcClient';
 import { useChatStore } from '../lib/stores/useChatStore';
 import { useIslandStore } from '../lib/stores/useIslandStore';
 import { Face } from './Face';
-import { besideField, fieldSpot, freeSpot, moveTo, overSpot, useFollow, type Anchor, type Drawn, type Rect, type Side, type Size } from './follow';
+import { fieldSpot, moveTo, saySpot, useFollow, type Anchor, type Drawn } from './follow';
 import { IslandIcon, type IslandIconName } from './IslandIcon';
 import { openCall, openChat, openPage, openPlay } from './townActions';
 import styles from './Island.module.css';
@@ -36,12 +36,7 @@ export interface QuickChatProps {
   /** Where she stands in the town. */
   anchor: Anchor;
   drawn: Drawn;
-  /** The buildings on screen now: her words stay off the roof next to her. */
-  roofs: () => readonly Rect[];
 }
-
-/** Narrower words fit beside a wide building. */
-const SAY_NARROW = 300;
 
 function Tool({ icon, label, onClick }: { icon: IslandIconName; label: string; onClick: () => void }): React.ReactElement {
   return (
@@ -51,7 +46,7 @@ function Tool({ icon, label, onClick }: { icon: IslandIconName; label: string; o
   );
 }
 
-export function QuickChat({ who, anchor, drawn, roofs }: QuickChatProps): React.ReactElement {
+export function QuickChat({ who, anchor, drawn }: QuickChatProps): React.ReactElement {
   const t = useT();
   const load = useChatStore((s) => s.load);
   const send = useChatStore((s) => s.send);
@@ -65,22 +60,6 @@ export function QuickChat({ who, anchor, drawn, roofs }: QuickChatProps): React.
   const inputRef = useRef<HTMLInputElement | null>(null);
   const line = latestLine(messages);
   const page = t("Open {name}'s profile", { name: who.name });
-  const side = useRef<Side>('over');
-  // Her words in both widths, measured once per line and window.
-  const measured = useRef<{ key: string; sizes: Size[] } | null>(null);
-  const sizesOf = (say: HTMLElement, town: Size): Size[] => {
-    const key = `${town.w}x${town.h}:${awaiting ? '…' : line?.text}`;
-    if (measured.current?.key !== key) {
-      const now = say.style.width;
-      const sizes = ['', `${SAY_NARROW}px`].map((w) => {
-        say.style.width = w;
-        return { w: say.offsetWidth, h: say.offsetHeight };
-      });
-      say.style.width = now;
-      measured.current = { key, sizes };
-    }
-    return measured.current.sizes;
-  };
 
   useEffect(() => {
     void load(who.id);
@@ -102,19 +81,10 @@ export function QuickChat({ who, anchor, drawn, roofs }: QuickChatProps): React.
     moveTo(box, at.x, at.y);
     const say = sayRef.current;
     if (!say) return;
-    const sizes = sizesOf(say, size);
-    const over = besideField(size, overSpot(size, sizes[0], head), sizes[0], at, field);
-    const spot = freeSpot(size, sizes, head, (head.y + foot.y) / 2, roofs(), {
-      over,
-      aside: (foot.y - head.y) * 0.4,
-      taken: { left: at.x, top: at.y, right: at.x + field.w, bottom: at.y + field.h },
-      before: side.current,
-    });
-    side.current = spot.side;
+    const spot = saySpot(size, { w: say.offsetWidth, h: say.offsetHeight }, head, foot, at, field);
     say.dataset.side = spot.side;
-    say.style.width = spot.size ? `${SAY_NARROW}px` : '';
     moveTo(say, spot.x, spot.y);
-    say.style.setProperty('--tail', `${Math.round(spot.side === 'over' ? head.x - spot.x : spot.tail)}px`);
+    say.style.setProperty('--tail', `${Math.round(spot.tail)}px`);
   };
   useFollow(place, drawn);
 

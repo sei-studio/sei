@@ -74,70 +74,79 @@ export function overSpot(town: Size, box: Size, at: Point, minTop = EDGE): Point
 export const MIN_TOP = 96;
 
 export type Side = 'over' | 'left' | 'right';
-/** `size`: which of the offered sizes; `tail`: how far down the side it points from. */
-export interface Spot extends Point {
-  side: Side;
-  size: number;
-  tail: number;
-}
-
 /** Room for the point on the side of a box, and from its corners. */
 const POINT = 14;
 const CORNER = 26;
+/** Air between her words and the field. */
+const GAP = 8;
+
+export interface SaySpot extends Point {
+  /** `under`: under the field, without a point. */
+  side: Side | 'under';
+  /** Where the point is, along the bottom or down the side. */
+  tail: number;
+}
+
+/**
+ * Her words: over her head, moved only as far as the window asks, with her in
+ * plain sight between them and the field. Next to her when the window ends too
+ * soon above, or under the field when there is no room there either. The roof behind them is hidden for that long. Pure.
+ */
+export function saySpot(town: Size, say: Size, head: Point, foot: Point, field: Point, fieldSize: Size): SaySpot {
+  const off = (x: number, y: number): number =>
+    x < field.x + fieldSize.w && field.x < x + say.w && y + say.h + GAP > field.y && y < field.y + fieldSize.h + GAP ? field.y - GAP - say.h : y;
+  const over = overSpot(town, say, head);
+  const y = off(over.x, over.y);
+  if (y >= EDGE && y + say.h <= head.y) return { x: over.x, y, side: 'over', tail: clamp(head.x - over.x, POINT, say.w - POINT) };
+  const aside = Math.max(18, (foot.y - head.y) * 0.4) + POINT;
+  const side = head.x + aside + say.w <= town.w - EDGE ? 'right' : 'left';
+  const x = side === 'right' ? head.x + aside : head.x - aside - say.w;
+  const level = (head.y + foot.y) / 2;
+  const beside = off(x, clamp(level - say.h / 2, EDGE, Math.max(EDGE, town.h - EDGE - say.h)));
+  if (beside < EDGE || x < EDGE) return { x: over.x, y: field.y + fieldSize.h + GAP, side: 'under', tail: 0 };
+  return { x, y: beside, side, tail: clamp(level - beside, POINT, say.h - POINT) };
+}
 
 function shared(a: Rect, b: Rect): number {
   return Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
 }
 
 /**
- * A box for someone, off the roofs. Over the head as long as nothing is hidden
- * there; otherwise beside the building, when there is free sky next to it.
- * `level` is the height a box beside it points to. `home`: the building the box
- * is about; without it, the one it would hide most of. Pure.
+ * A box about a building, off the roofs. Over it as long as nothing is hidden
+ * there; otherwise beside it, when there is free sky. `level` is the height a
+ * box beside it is at. `home`: the building the box is about; without it, the
+ * one it would hide most of. Pure.
  */
 export function freeSpot(
   town: Size,
-  sizes: readonly Size[],
+  s: Size,
   head: Point,
   level: number,
   roofs: readonly Rect[],
-  o: { over: Point; home?: Rect; aside?: number; taken?: Rect; before?: Side },
-): Spot {
-  const at = (p: Point, s: Size): Rect => ({ left: p.x, top: p.y, right: p.x + s.w, bottom: p.y + s.h });
-  const hidden = (r: Rect, s: Size): number => roofs.reduce((sum, b) => sum + shared(r, b), 0) / Math.max(1, s.w * s.h);
-  const over = at(o.over, sizes[0]);
-  let best: Spot = { ...o.over, side: 'over', size: 0, tail: 0 };
-  let least = hidden(over, sizes[0]);
+  o: { over: Point; home?: Rect; before?: Side },
+): Point & { side: Side } {
+  const at = (p: Point): Rect => ({ left: p.x, top: p.y, right: p.x + s.w, bottom: p.y + s.h });
+  const hidden = (r: Rect): number => roofs.reduce((sum, b) => sum + shared(r, b), 0) / Math.max(1, s.w * s.h);
+  const over = at(o.over);
+  let best: Point & { side: Side } = { ...o.over, side: 'over' };
+  let least = hidden(over);
   if (least < 0.03 || roofs.length === 0) return best;
   const home = o.home ?? roofs.reduce((a, b) => (shared(over, b) > shared(over, a) ? b : a));
-  // Not back and forth with every step she takes.
+  // Not back and forth while the town turns.
   if (o.before && o.before !== 'over') least += 0.08;
-  const aside = (o.aside ?? 0) + POINT;
-  sizes.forEach((s, size) => {
-    const right = Math.max(home.right + POINT, head.x + aside);
-    const left = Math.min(home.left - POINT, head.x - aside) - s.w;
-    for (const side of ['right', 'left'] as const) {
-      const x = side === 'right' ? right : left;
-      if (x < EDGE || x + s.w > town.w - EDGE) continue;
-      for (const down of [s.h - CORNER, s.h / 2, CORNER]) {
-        const y = clamp(level - down, MIN_TOP, Math.max(MIN_TOP, town.h - EDGE - s.h));
-        const r = at({ x, y }, s);
-        if (o.taken && shared(r, o.taken) > 0) continue;
-        const far = Math.abs(side === 'right' ? x - head.x : head.x - (x + s.w));
-        const cost = hidden(r, s) + 0.1 + far / 3000 + size * 0.02 - (o.before === side ? 0.08 : 0);
-        if (cost >= least) continue;
-        least = cost;
-        best = { x, y, side, size, tail: clamp(level - y, POINT, s.h - POINT) };
-      }
+  const right = Math.max(home.right, head.x) + POINT;
+  const left = Math.min(home.left, head.x) - POINT - s.w;
+  for (const side of ['right', 'left'] as const) {
+    const x = side === 'right' ? right : left;
+    if (x < EDGE || x + s.w > town.w - EDGE) continue;
+    for (const down of [s.h - CORNER, s.h / 2, CORNER]) {
+      const y = clamp(level - down, MIN_TOP, Math.max(MIN_TOP, town.h - EDGE - s.h));
+      const far = Math.abs(side === 'right' ? x - head.x : head.x - (x + s.w));
+      const cost = hidden(at({ x, y })) + 0.1 + far / 3000 - (o.before === side ? 0.08 : 0);
+      if (cost >= least) continue;
+      least = cost;
+      best = { x, y, side };
     }
-  });
+  }
   return best;
-}
-
-/** Her words, moved over when the field stands next to her and reaches as high. Pure. */
-export function besideField(town: Size, say: Point, size: Size, field: Point, fieldSize: Size): Point {
-  const gap = 8;
-  if (say.y + size.h + gap <= field.y || say.x + size.w <= field.x || field.x + fieldSize.w <= say.x) return say;
-  const x = say.x < field.x ? field.x - gap - size.w : field.x + fieldSize.w + gap;
-  return x < EDGE || x + size.w > town.w - EDGE ? say : { ...say, x };
 }

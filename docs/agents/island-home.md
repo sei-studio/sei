@@ -44,7 +44,7 @@ A second home view: a small town behind the app, with every screen as a panel on
 - A figure that cannot be drawn is replaced by a plain one (`PLAIN` in `figure/soon.ts`), and the drawing goes on.
 - Where the art comes from: `figure/README.md` and `look/README.md`. Say so there when a drawing is added.
 
-- Her words hang over her head. When that would hide the building next to her and there is free sky beside it, they stand beside it (`freeSpot` in `follow.ts`, roofs from `buildingRects()`); with no free sky they stay over her head.
+- Her words hang over her head, the field is under her feet, and she stands in plain sight between them (`saySpot`, `fieldSpot` in `follow.ts`). The roof behind the words is hidden for that long (product call, 261231). Boxes about a building stay off the roofs (`freeSpot`, roofs from `buildingRects()`).
 - Companions of the account that are not on this computer have a muted face with "Stored in cloud" (`useCloudOnly.ts`), in the places the party leaves free.
 
 ## The town and the companions

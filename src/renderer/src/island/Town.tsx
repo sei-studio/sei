@@ -308,7 +308,6 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
               who={quick}
               anchor={anchor}
               drawn={drawn}
-              roofs={roofs}
             />
           ) : null}
           {box && place && box.kind !== 'quick-chat' && box.kind !== 'menu' ? (

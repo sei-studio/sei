@@ -520,7 +520,7 @@
   border-bottom: 0;
 }
 
-/* Beside a building instead of over it: the point is on the side she stands. */
+/* Next to her instead of over her: the point is on the side she stands. */
 .say[data-side='right']::after,
 .say[data-side='left']::after {
   top: var(--tail);
@@ -539,6 +539,10 @@
   left: 100%;
   border-left-color: var(--isl-cream);
   border-right: 0;
+}
+
+.say[data-side='under']::after {
+  display: none;
 }
 
 .say b {
