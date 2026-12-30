@@ -70,7 +70,7 @@ export type News =
   | { kind: 'welcome'; coins: number; known: number }
   | { kind: 'basket'; coins: number; seeds: number }
   | { kind: 'home'; who: string; slot: Slot | 'yard' | 'roof' | 'wall' | 'door' | 'ground'; part?: string; find?: Find }
-  | { kind: 'part'; part: string; why: 'age' | 'did' | 'winter' | 'quest' | 'land' }
+  | { kind: 'part'; part: string; find?: Find; why: 'age' | 'did' | 'winter' | 'quest' | 'land' }
   | { kind: 'gift'; who: string; part: string; find?: Find }
   | { kind: 'quest'; id: number }
   | { kind: 'grown'; spot: string; plant: string; stage: number }
@@ -267,7 +267,7 @@ function newsOf(v: unknown): News | null {
     case 'gift': return who && PARTS.has(part) ? { kind: 'gift', who, part, ...(find ? { find } : {}) } : null;
     case 'part': {
       const why = oneOf(n.why, ['age', 'did', 'winter', 'quest', 'land'] as const);
-      return why && PARTS.has(part) ? { kind: 'part', part, why } : null;
+      return why && PARTS.has(part) ? { kind: 'part', part, ...(find ? { find } : {}), why } : null;
     }
     case 'home': {
       const slot = oneOf(n.slot, [...SLOTS, 'yard', 'roof', 'wall', 'door', 'ground'] as const);

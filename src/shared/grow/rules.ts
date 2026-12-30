@@ -17,7 +17,7 @@ import {
   type Find, type Slot,
 } from './parts';
 import { countAct, countSitting, dropGone, fillBoard, isDone, madeFor, NEW } from './quests';
-import { copyOf, emptyDay, emptyGrowth, isPlanted, MOST_LINES, MOST_NEWS, MOST_SEEN, partOf, type Growth, type News, type Put, type Quest } from './state';
+import { copyOf, emptyDay, emptyGrowth, isPlanted, MOST_LINES, MOST_NEWS, MOST_SEEN, type Growth, type News, type Put, type Quest } from './state';
 import { fitOf, hash, isHex, tasteOf, type Taste } from './taste';
 import { TUNING, type Tuning } from './tuning';
 
@@ -378,7 +378,10 @@ export function act(was: Growth, a: Action, people: readonly Person[], t: Tuning
         if (!isDone(q)) return 'not_done';
         earn(g, q.coins);
         if (q.gives.find) g.finds[q.gives.find] = (g.finds[q.gives.find] ?? 0) + (q.gives.finds ?? 1);
-        if (q.gives.trophy && own(g, q.gives.trophy)) news.push({ kind: 'part', part: partOf(q.gives.trophy), why: 'quest' });
+        if (q.gives.trophy && own(g, q.gives.trophy)) {
+          const [part, find] = q.gives.trophy.split('~');
+          news.push({ kind: 'part', part, ...(find ? { find: find as Find } : {}), why: 'quest' });
+        }
         g.quests.done += 1;
         if (i === 2) g.quests.long += 1;
         g.board[i] = null;

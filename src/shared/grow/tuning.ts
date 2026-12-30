@@ -86,7 +86,7 @@ export const TUNING: Tuning = {
   turnLate: 4,
   turnsAtOnce: 2,
   likesMade: 0.2,
-  avoidsTwin: 0.6,
+  avoidsTwin: 1.2,
   tires: 0.012,
   giftDays: [2, 6, 11, 17, 24, 32, 41, 51, 62, 74],
   giftEvery: 12,

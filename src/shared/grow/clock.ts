@@ -6,7 +6,7 @@
  *   - `age` grows with real days, at most MOST_AT_ONCE after a long time away.
  *   - `days` counts days somebody was here. A new date alone is not enough: as many days must have gone by, give or take one, so changing
  *     the time zone back and forth makes no second day.
- *   - A clock that stays behind for three dates was wrong before: from then on it counts again, without giving the same days twice.
+ *   - A clock that is still behind on the next day was wrong before: from then on it counts again, without giving the same days twice.
  *
  *   - Whatever a clock that ran ahead gave is worked off when it is right again: over its whole life the basket never gives more than the
  *     time since the island began.
@@ -18,8 +18,8 @@ export const HOUR = 3_600_000;
 export const DAY = 24 * HOUR;
 const JUMP = 36 * HOUR;
 export const MOST_AT_ONCE = 21;
-/** Days that a wrong clock gave are worked off too, but not more than these: it may have been a mistake, and the island would stand still. */
-const MOST_DEBT = 3;
+/** Days that a wrong clock gave are worked off too, but not more than this: it may have been a mistake, and the island would stand still. */
+const MOST_DEBT = 1;
 /** Earlier than any version with an island: a clock that was never set. */
 const TOO_EARLY = Date.UTC(2026, 0, 1);
 
@@ -73,8 +73,8 @@ export function tick(was: Clock, now: number, tz: number, most: number, played: 
   if (now < c.anchor) {
     if (!c.low || now < c.low.from) c.low = { from: now, last: now, date: today, dates: 1 };
     else if (today > c.low.date && now - c.low.last > DAY / 4) c.low = { ...c.low, last: now, date: today, dates: c.low.dates + 1 };
-    if (c.low.dates < 3 || now - c.low.from < JUMP) return still();
-    // It has been like this for three days: this is the right time, and the one before was not.
+    if (c.low.dates < 2 || now - c.low.from < 20 * HOUR) return still();
+    // The next day it is still like this: this is the right time, and the one before was not.
     const born = Math.min(c.born, now);
     const real = (now - born) / DAY;
     const days = Math.max(1, c.days - MOST_DEBT, Math.min(c.days, Math.floor(real) + 1));

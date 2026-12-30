@@ -77,10 +77,10 @@ function decorate(c: Ctx, least: number): boolean {
     if (now?.by === 'player' && age - now.since < KEPT) continue;
     // The forest grows its own tree.
     if (now && slot === 'roof_top' && GROWN.has(now.part) && topTag(c.taste) === 'forest' && now.part !== 'old tree') continue;
+    const nextDoor = (part: string): number => c.others.filter((h) => h.slots[slot]?.part === part).length * t.avoidsTwin * (slot === 'roof_top' ? 1.5 : 1);
     const worth = now ? (now.by === 'start' ? 0.12 : score(c, now.part) + 0.3 - t.tires * (age - now.since)) : 0;
     const twice = Object.entries(home.slots).some(([k, q]) => k !== slot && alike(id, q.part)) ? 0.5 : 0;
-    const next = c.others.filter((h) => h.slots[slot]?.part === id).length * t.avoidsTwin * (slot === 'roof_top' ? 1.5 : 1);
-    const gain = (score(c, id) - worth - twice - next) * WEIGHT[slot];
+    const gain = (score(c, id) - worth - twice - nextDoor(id) + (now && now.by !== 'start' ? nextDoor(now.part) : 0)) * WEIGHT[slot];
     if (gain > least && (!best || gain > best.gain)) best = { gain, id, slot };
   }
   if (!best) return false;
@@ -97,6 +97,8 @@ function remake(c: Ctx): boolean {
   const find = lately.sort((a, b) => hash(c.p.id, home.turns, a) - hash(c.p.id, home.turns, b))[0];
   if (!find) return false;
   const free = Object.entries(home.slots)
+    // Not what just went up, and not what the neighbours have like that.
+    .filter(([k, q]) => g.clock.age - q.since >= 5 && !c.others.some((h) => h.slots[k as Slot]?.part === q.part && h.slots[k as Slot]?.find === find))
     .filter(([, q]) => PARTS.get(q.part)!.hard && q.find !== find && !(q.by === 'player' && g.clock.age - q.since < KEPT) && !home.had.includes(madeId(q.part, find)))
     .sort(([a], [b]) => hash(c.p.id, home.turns, a) - hash(c.p.id, home.turns, b))[0];
   if (!free) return false;
