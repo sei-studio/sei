@@ -372,14 +372,21 @@ function busyLine(name: string, d: TownDoing | null, r: Roster): string | null {
 /** Nothing is told for longer than until the next evening, so it was today or yesterday. */
 const whenWas = (at: number, now: number): string => (new Date(at).toDateString() === new Date(now).toDateString() ? 'earlier today' : 'yesterday');
 
+/** Down to ten minutes: from "19:43" she gave the minute back like a log. */
+const clockOf = (at: number): string => {
+  const d = new Date(at);
+  return `${String(d.getHours()).padStart(2, '0')}:${Math.floor(d.getMinutes() / 10)}0`;
+};
 function newsLine(n: TownNews, r: Roster, self: string, now: number): string {
   const p = PLAYER;
   if (n.kind === 'back') return `You just came back from ${n.game} with ${p}.`;
   if (n.kind === 'visit') return `${upper(whenWas(n.at, now))} you visited ${nameOf(r, n.who)}.`;
   if (n.kind === 'no_way') return `You could not get ${toPlace(n.place, r, self)}.`;
   const others = r.members.filter((m) => m.id !== self && n.with?.includes(m.id)).map((m) => ({ name: m.name }));
-  // Both first: from "you sat at the campfire with the player" she told it as if she had been alone.
-  return `${list(['You', p, ...named(others)])} ${n.sat ? 'sat' : 'were'} ${atPlace(n.place, r, self)} together ${whenWas(n.at, now)}.`;
+  // By her own name: the stamp ends the player's message, and there she took "you" for the player ("you sat by the
+  // fire without me"). With its end: from "earlier today" alone she told it as waiting for the player to come.
+  const day = whenWas(n.at, now) === 'yesterday' ? 'yesterday' : 'today';
+  return `${list([nameOf(r, self), p, ...named(others)])} ${n.sat ? 'sat' : 'were'} ${atPlace(n.place, r, self)} together ${day} until about ${clockOf(n.at)}.`;
 }
 
 const meOf = (v: TownView): TownStand => v.stands.get(v.self) ?? { at: homeOf(v.roster, v.self), walking: false, sit: false, follow: false, doing: null };

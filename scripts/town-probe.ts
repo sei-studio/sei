@@ -105,6 +105,7 @@ const evening = (w: World): void => {
   w.state.view('open', 'campfire', w.clock.now); walk(w, w.self, 'campfire');
   w.state.talked(w.self, null, w.clock.now);
   w.clock.now += 5 * 3600_000; w.doing[w.self] = w.base; w.state.view(w.base ? 'covered' : 'open', 'yourHouse', w.clock.now); w.state.sync(w.clock.now);
+  w.clock.now += 95 * 60_000; w.state.sync(w.clock.now);
 };
 
 const SCENES: Scene[] = [
@@ -287,7 +288,8 @@ interface Result { key: string; char: string; name: string; surface: Surface; ar
 function world(c: Char, s: Scene, voice: boolean): World {
   const base: TownDoing | null = voice ? { kind: 'call' } : null;
   const doing: World['doing'] = { [c.id]: base, ...Object.fromEntries((s.peers ?? []).map((p) => [p.toLowerCase(), base])) };
-  const clock = { now: new Date(2026, 5, 10, 15, 0).getTime() };
+  // The evening scenes end at the real clock, which the stamp's own time comes from.
+  const clock = { now: Date.now() - 405 * 60_000 };
   const state = new TownState({ changed() {}, gesture() {}, ended() {} }, (id) => doing[id] ?? null);
   state.setRoster(rosterOf([{ id: c.id, name: c.name, created: '1' }, { id: 'pip', name: 'Pip', created: '2' }, { id: 'lyra', name: 'Lyra', created: '3' }], PLAYER));
   state.sync(clock.now);
