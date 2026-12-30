@@ -74,6 +74,8 @@ import { LOOK_TOOL_NAME, lookAtRoom, lookResultContent, lookToolResult, roomForS
 import type { RoomImage } from '../seilink/roomRender';
 import type { ChatPhaseKey } from '../replyLatency';
 import { roomChangeTurnNote } from '../seilink/roomChangeNote';
+import { townForTurn, type TownTurn } from '../town/town';
+import { TOWN_TOOL_NAME } from '../../shared/town';
 import { callPictureDecision, DECORATE_TOOL_NAME, decorateToolFor, editorTurnNote, notePictureSent, runDecorate } from '../seilink/editorTogether';
 import { DECORATE_MAX_CHANGES } from '../../shared/seilinkDecorate';
 import * as chatStore from './chatStore';
@@ -241,6 +243,7 @@ function chatTools(
   room = false,
   decorate: LlmToolDef | null = null,
   inGameOrJoining = true,
+  town: TownTurn | null = null,
 ): LlmToolDef[] {
   const web = webToolsFor({ serverWebSearch: llm.kind === 'anthropic' }) as LlmToolDef[];
   // 261104 SeiLink: look() rides every turn kind while she has a room, so
@@ -254,7 +257,22 @@ function chatTools(
   // it is the longest tool here (about 600 tokens), processed on the
   // player's GPU every turn. Cloud keeps the fixed list (prompt-cache parity).
   if (llm.kind === 'ollama' && !inGameOrJoining) tools = tools.filter((t) => t.name !== QUIT_TOOL.name);
+  // T845: town() is there as long as the island is the home view, so it rides
+  // in front of decorate(), which comes and goes with the room editor.
+  if (town) tools = [...tools, town.tool as LlmToolDef];
   return decorate ? [...tools, decorate] : tools;
+}
+
+/**
+ * T845: the town() calls of a turn nobody asked for (greeting, reaction to
+ * another companion, idle nudge). Her own idea, so it never undoes what the
+ * player asked for. The results by call id, for a follow-up that needs them.
+ */
+function honorTownCalls(content: LlmResult['content'], town: TownTurn | null, notes = new Map<string, string>()): Map<string, string> {
+  for (const b of content) {
+    if (b.type === 'tool_use' && b.name === TOWN_TOOL_NAME && !notes.has(b.id)) notes.set(b.id, town ? town.run(b.input, { asked: false, surface: 'call' }).text : 'You are not on the island right now.');
+  }
+  return notes;
 }
 
 /**
@@ -322,6 +340,8 @@ async function followUpWebTools(p: {
   config: Pick<UserConfig, 'web_search_provider' | 'web_search_api_key'>;
   /** 261104 SeiLink: her room, so a look() on these turns is answered too. */
   room?: RoomContext | null;
+  /** T845: what this response's town() calls came to, by call id. */
+  townNotes?: Map<string, string>;
 }): Promise<LlmResult> {
   const { res } = p;
   const isFollowUpTool = (name: string): boolean => isWebTool(name) || name === LOOK_TOOL_NAME || name === DECORATE_TOOL_NAME;
@@ -363,7 +383,7 @@ async function followUpWebTools(p: {
       } else {
         // launch / remember / end_call / quit are honored by the caller off the
         // first response; every tool_use still needs a tool_result.
-        results.push({ type: 'tool_result', tool_use_id: b.id, content: 'ok' });
+        results.push({ type: 'tool_result', tool_use_id: b.id, content: p.townNotes?.get(b.id) ?? 'ok' });
       }
     }
     messages.push({ role: 'user', content: lookResultContent(results, images) });
@@ -894,7 +914,10 @@ async function prepareChatTurn(
   // game. With the clock in the tail an auto time of day stays out of the
   // status block too (the clock stamp carries it; see roomPromptLine).
   const room = await roomForSurface(characterId, { inGame: opts.inGame });
-  const roomLine = room ? roomPromptLine(room, { includeTime: !tailClock }) : undefined;
+  // T845: where she is in the town of the island home; null while that is off.
+  // It says where she is, so the room line is left out then (look() stays).
+  const town = opts.persona?.surface === 'worldlink' ? null : await townForTurn(characterId, config, { inGame: opts.inGame });
+  const roomLine = room && !town ? roomPromptLine(room, { includeTime: !tailClock }) : undefined;
   const world: WorldTruth = 'world' in opts ? await opts.world : opts;
   const lang = companionLanguageFor(character, config);
   // T806b (261226): the companion's job and backstory, for typed chat and
@@ -942,6 +965,7 @@ async function prepareChatTurn(
     // 261028 facepack pilot: dev flag only (unpackaged + SEI_FACEPACK_DIR).
     faceGuide: facesEnabled(),
     roomLine,
+    townText: town?.text,
   });
   // Voice: only the recent rows go to the model (VOICE_RECENT_CAP, stepped by
   // VOICE_WINDOW_STEP so the cached transcript prefix holds across turns; see
@@ -953,10 +977,11 @@ async function prepareChatTurn(
   const messages = toMessages(windowed, { memorySavedAt });
   // Voice calls (and sei#64 local Ollama turns) append this after
   // markLastMessageCached (appendUncachedTail). Every caller appends it.
-  const clockNote = tailClock ? clockTailNote() : '';
+  // T845: the town stamp rides in front of it, on every turn that has a town.
+  const clockNote = [town?.stamp ?? '', tailClock ? clockTailNote() : ''].filter(Boolean).join('\n');
   // sei#64: whether quit_game means anything this turn (chatTools).
   const inGameOrJoining = opts.inGame || world.waitingForWorld === true;
-  return { character, config, system, messages, punctuation, clockNote, facePalette, room, inGameOrJoining };
+  return { character, config, system, messages, punctuation, clockNote, facePalette, room, town, inGameOrJoining };
 }
 
 /**
@@ -1405,7 +1430,7 @@ async function sendChatMessageImpl(
     // end_call + remember are offered only while a call is open (block 0
     // already flips for the primer, so this adds no extra cache churn).
     // Same list on every voice turn kind for the cache prefix (chatTools).
-    const tools = chatTools(llm, args.voiceCall === true, Boolean(prep.room), decorateToolFor(args.characterId, prep.room), prep.inGameOrJoining);
+    const tools = chatTools(llm, args.voiceCall === true, Boolean(prep.room), decorateToolFor(args.characterId, prep.room), prep.inGameOrJoining, prep.town);
     /** 261105 (T336): decorate() changes left this turn (DECORATE_MAX_CHANGES per request). */
     let decorateLeft = DECORATE_MAX_CHANGES;
     // 260909: per-character web session (lettered results survive across
@@ -1579,6 +1604,8 @@ async function sendChatMessageImpl(
       let launchAsPrompted = true;
       /** 261105: every decorate() this hop applied all it asked for. */
       let decorateClean = true;
+      /** T845: every town() this hop did what it was asked. */
+      let townClean = true;
       /** 261105: room changes this hop's decorate() calls made (or offered). */
       let decorateOps = 0;
       if (
@@ -1624,6 +1651,10 @@ async function sendChatMessageImpl(
             `[sei/chat] decorate char=${args.characterId.slice(0, 8)} mode=${r.result?.mode ?? '-'} ops=${r.result?.ops.length ?? 0} rejected=${r.result?.rejected.length ?? 0}`,
           );
           note = r.text;
+        } else if (toolUse.name === TOWN_TOOL_NAME) {
+          const r = prep.town?.run(toolUse.input, { asked: true, surface: args.voiceCall === true ? 'call' : 'chat' });
+          if (!r?.ok) townClean = false;
+          note = r?.text ?? 'You are not on the island right now.';
         } else if (toolUse.name === 'launch') {
           launchCalled = true;
           const game = String((toolUse.input as { game?: string })?.game ?? 'minecraft');
@@ -1770,7 +1801,13 @@ async function sendChatMessageImpl(
       // open"), and the second hop only said it again (beta.8 call).
       if (
         answeredThisHop &&
-        toolUses.every((b) => NO_FOLLOW_UP_TOOLS.has(b.name) || (b.name === 'launch' && launchAsPrompted))
+        toolUses.every(
+          (b) =>
+            NO_FOLLOW_UP_TOOLS.has(b.name) ||
+            (b.name === 'launch' && launchAsPrompted) ||
+            // T845: "sure, let's go" beside a walk that started says it all.
+            (b.name === TOWN_TOOL_NAME && townClean),
+        )
       ) break;
       // 261105 (T336): "sure, navy it is" + ONE change that applied: the line already answered,
       // so no second round (it would only repeat it). Several changes get a hop, so she says
@@ -1813,6 +1850,8 @@ async function sendChatMessageImpl(
     // typing — rather than making some future turn (or a summon) pay for it.
     // Fire-and-forget; single-flighted inside foldIfDue.
     if (scopedTurnCurrent()) void foldIfDue(args.characterId, character.persona.expanded).catch(() => {});
+    // T845: the reply is saved, so she knows the news that was in this stamp.
+    if (scopedTurnCurrent()) prep.town?.saved();
 
     // Task 2 — NOW that the "hopping in" reply is persisted (and about to be
     // returned + rendered), kick off the real join. Firing it here rather than
@@ -2094,7 +2133,7 @@ async function sendVoiceGreetingTurnImpl(
     // here, during the ring, so the first spoken user reply is a fast cache READ.
     markLastMessageCached(messages);
     appendUncachedTail(messages, note, roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', prep.clockNote);
-    const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
+    const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining, prep.town);
     if (opts.timing) opts.timing.llmStartAt = Date.now();
     const first = await llm.call({
       maxTokens: replyMaxTokens(tools),
@@ -2107,12 +2146,15 @@ async function sendVoiceGreetingTurnImpl(
     });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return [];
     // 260917: run an announced lookup and speak its answer (one bounded hop).
-    const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room });
+    const townNotes = honorTownCalls(first.content, prep.town);
+    const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room, townNotes });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return [];
     await honorRememberCalls(characterId, res.content);
+    honorTownCalls(res.content, prep.town, townNotes);
     const rememberCalled = res.content.some((b) => b.type === 'tool_use' && b.name === 'remember');
     const replyText = textOf(res.content);
     if (!replyText) return [];
+    prep.town?.saved();
     return await persistReplies(characterId, replyText, prep.punctuation, {
       voice: true,
       rememberCalled,
@@ -2245,7 +2287,7 @@ async function sendCompanionVoiceTurnImpl(
     appendUncachedTail(messages, note, roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', prep.clockNote);
 
     const llm = await buildLlmProvider();
-    const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
+    const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining, prep.town);
     const first = await llm.call({
       maxTokens: replyMaxTokens(tools),
       system,
@@ -2257,9 +2299,11 @@ async function sendCompanionVoiceTurnImpl(
     });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return [];
     // 260917: run an announced lookup and speak its answer (one bounded hop).
-    const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room });
+    const townNotes = honorTownCalls(first.content, prep.town);
+    const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room, townNotes });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return [];
     await honorRememberCalls(characterId, res.content);
+    honorTownCalls(res.content, prep.town, townNotes);
     // 260708: honor launch() the same single-shot way remember() is honored —
     // the caller (ipc) gates it on a live open world and fires the summon.
     if (ctx.onLaunch && res.content.some((b) => b.type === 'tool_use' && b.name === 'launch')) {
@@ -2268,6 +2312,7 @@ async function sendCompanionVoiceTurnImpl(
     const rememberCalled = res.content.some((b) => b.type === 'tool_use' && b.name === 'remember');
     const replyText = textOf(res.content);
     if (!replyText) return [];
+    prep.town?.saved();
     return await persistReplies(characterId, replyText, prep.punctuation, {
       voice: true,
       rememberCalled,
@@ -2348,7 +2393,7 @@ async function sendVoiceIdleTurnImpl(
     markLastMessageCached(messages);
     appendUncachedTail(messages, note, opts.micSilent ? MIC_SILENT_NOTE : '', roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', prep.clockNote);
     const llm = await buildLlmProvider();
-    const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
+    const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining, prep.town);
     const first = await llm.call({
       maxTokens: replyMaxTokens(tools),
       system,
@@ -2360,9 +2405,11 @@ async function sendVoiceIdleTurnImpl(
     });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return { messages: [] };
     // 260917: run an announced lookup and speak its answer (one bounded hop).
-    const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room });
+    const townNotes = honorTownCalls(first.content, prep.town);
+    const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room, townNotes });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return { messages: [] };
     await honorRememberCalls(characterId, res.content);
+    honorTownCalls(res.content, prep.town, townNotes);
     // No tool loop runs here, so honor end_call by flagging it for the caller:
     // "well, I'll let you go, bye" must actually hang up, not just be spoken
     // while later nudges keep firing. 260708: launch() is now honored too (via
@@ -2386,6 +2433,7 @@ async function sendVoiceIdleTurnImpl(
       truncated: res.stopReason === 'max_tokens',
       local: llm.backend === 'local',
     });
+    if (spoken.length) prep.town?.saved();
     return { messages: spoken, ...(endCall ? { endCall: true } : {}) };
   } catch (err) {
     if (!isAbortError(err)) {
@@ -2673,7 +2721,7 @@ async function sendDesktopLineTurnImpl(
       appendUncachedTail(messages, reactNote, prep.clockNote);
     } else appendUncachedTail(messages, DESKTOP_LINE_NOTES[kind], roomChangeTurnNote(characterId, prep.room), prep.clockNote);
     const llm = await buildLlmProvider();
-    const tools = chatTools(llm, false, true, decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
+    const tools = chatTools(llm, false, true, decorateToolFor(characterId, prep.room), prep.inGameOrJoining, prep.town);
     const res = await llm.call({
       maxTokens: 120,
       system,

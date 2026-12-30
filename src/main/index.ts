@@ -44,6 +44,7 @@ import { initSeilinkHost, restoreSeilinkHost, stopSeilinkHostForQuit } from './s
 import { initStageFlow, openDesktopEditor } from './seilink/stageFlow';
 import { closeDecorateOffer, initDecorateOffer, onDecorateOfferAnswer } from './seilink/decorateOffer';
 import { registerSeilinkProtocol, seilinkDevEnabled, SEILINK_SCHEME_PRIVILEGES } from './seilink/packs';
+import { townRefresh, townWindowGone } from './town/town';
 import { devRoomSource, setGameSurfaceProbe, setRoomSource } from './seilink/roomContext';
 import { seilinkAvailability } from './seilink/gate';
 import { roomSource } from './seilink/roomStore';
@@ -519,6 +520,7 @@ ipcMain.on(IpcChannel.app.rendererReady, (e) => {
 function wireMainWindowEvents(win: BrowserWindow): void {
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null;
+    townWindowGone();
     // Boot safety: judge an unjudged start now, not at a quit that may come
     // hours later (macOS stays running with no window).
     noteMainWindowClosed();
@@ -999,6 +1001,7 @@ function broadcastStatus(status: BotStatus): void {
   // upserts (renderer keeps showing the error over the still-live session).
   if (status.kind === 'idle') currentStatuses.delete(id);
   else currentStatuses.set(id, status);
+  townRefresh();
   // Dashboard (260721): the session is gone — drop the cached telemetry so a
   // later summon never hydrates a stale snapshot (every game's cache).
   if (status.kind === 'idle') clearGameDashboard(id);
@@ -1869,6 +1872,19 @@ async function bootstrap(): Promise<void> {
     ]);
     setGameSurfaceProbe((id) => isChessActive(id) || isDrawActive(id) || getBackseatState(id) !== null);
   })().catch((err) => console.warn(`[seilink] game surface probe not wired: ${(err as Error).message}`));
+  // T845: the town of the island home; only in a build that has it.
+  if (import.meta.env.VITE_SEI_ISLAND === '1') {
+    void import('./town/townHost')
+      .then((m) =>
+        m.wireTown({
+          statusOf: (id) => currentStatuses.get(id),
+          send: (channel, payload) => {
+            if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+          },
+        }),
+      )
+      .catch((err) => console.warn(`[town] not wired: ${(err as Error).message}`));
+  }
   {
     // Dev only: unpackaged + SEI_SEILINK_ROOM=<room.json> ({packDir, state, characters}).
     const devRoom = app.isPackaged ? '' : (process.env.SEI_SEILINK_ROOM ?? '').trim();

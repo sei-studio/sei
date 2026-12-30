@@ -31,6 +31,8 @@ declare global {
       readonly SEI_WIN_PUBLISHER?: string;
       /** `sei-channel=stable|beta` on a release.yml tag build, '' otherwise (analyticsContext.ts). */
       readonly SEI_RELEASE_CHANNEL?: string;
+      /** T845: a build that has the island home. */
+      readonly VITE_SEI_ISLAND?: string;
     };
   }
 }

@@ -100,6 +100,7 @@ export type { OsPermissionKind, OsPermissionStatus, PermissionResume } from './p
 import type { McDashboardSnapshot, McDashboardSnapshotPush } from './mcDashboardIpc';
 import type { GameId, WorldState, WorldStates, GameDashboardSnapshot } from './gameIpc';
 import type { HomeNextStep } from './homeNextStep';
+import type { TownArrival, TownGestureEvent, TownOrder, TownSnapshot, TownViewReport } from './town';
 import type { ChatAttachmentRef, ChatAttachmentUpload } from './chatAttachments';
 import { StardewIpcChannel, type StardewChooseFolderResult, type StardewGameRunning, type StardewInstallState, type StardewInstallProgressEvent, type StardewLaunchResult } from './stardewIpc';
 import { GameIpcChannel } from './gameIpc';
@@ -2877,6 +2878,15 @@ export interface RendererApi {
   homeNextSteps(characterIds: string[]): Promise<Record<string, HomeNextStep>>;
   /** Push: a character's card may have changed (plan saved, tagged or used up). */
   onHomeNextStepChanged(cb: (push: { characterId: string }) => void): Unsubscribe;
+  /** T845: the town of the island home. See IpcChannel.town. */
+  town: {
+    view(v: TownViewReport): Promise<TownSnapshot | null>;
+    order(o: TownOrder): Promise<boolean>;
+    arrived(a: TownArrival): void;
+    attend(characterId: string): void;
+    onChanged(cb: (s: TownSnapshot) => void): Unsubscribe;
+    onGesture(cb: (e: TownGestureEvent) => void): Unsubscribe;
+  };
   /** Push (T746): a background retry gave the character its portrait (and placeholder skin). */
   onCharacterPortraitRetried(cb: (push: { characterId: string }) => void): Unsubscribe;
 
@@ -4500,6 +4510,22 @@ export const IpcChannel = {
     nextSteps: 'home:next-steps',
     /** Push (main -> renderer): {characterId}, the card may have changed. */
     nextStepChanged: 'home:next-step-changed',
+  },
+  // T845: the town of the island home (src/shared/town.ts, src/main/town/).
+  // The main process knows where everybody is; the drawn island shows it.
+  town: {
+    /** Invoke: TownViewReport -> TownSnapshot, or null while the town is off. */
+    view: 'town:view',
+    /** Invoke: TownOrder -> whether she does it. */
+    order: 'town:order',
+    /** Send: TownArrival, a figure came to the end of a walk. */
+    arrived: 'town:arrived',
+    /** Send: characterId, the player opened her box. */
+    attend: 'town:attend',
+    /** Push: TownSnapshot. */
+    changed: 'town:changed',
+    /** Push: TownGestureEvent. */
+    gesture: 'town:gesture',
   },
   // Chess minigame (260710) — request/response pairs are character-scoped;
   // `state` and `download` are pushes (main → renderer). Protocol details in

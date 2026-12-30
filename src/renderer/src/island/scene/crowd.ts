@@ -4,10 +4,10 @@
  * Every figure owns the spot it stands on or walks to. Nobody else can take a spot within GAP of it, so two people never come
  * to rest on top of each other, however many go to the same door.
  */
-import { DOORS, SEATS, STROLL, itemOf, BUILDING_IDS } from './layout';
+import { DOORS, SEATS, SPOTS, STROLL, itemOf, BUILDING_IDS } from './layout';
 import type { Vec3 } from './math';
 import type { WalkMap, Spot } from './walkmap';
-import type { BuildingId, Person } from './index';
+import type { BuildingId, Gesture, Person, PlaceId, SpotId, Whereabouts } from './index';
 
 /** tiles a second */
 export const SPEED = 2.6;
@@ -16,11 +16,17 @@ export const GAP = 0.56;
 const HOP_S = 0.32;
 /** how long someone looks at the building they came to before they turn round to the others */
 const LOOK_S = 0.9;
+/** how long somebody waits before they walk after the person they follow, and how much longer each next one does */
+const AFTER_S = 0.25, AFTER_EACH_S = 0.3;
+/** a person this close to a door or spot is at that place */
+const NEAR = 1.3, NEAR_FIRE = 1.9;
+/** seconds */
+const ACT_S: Record<Gesture, number> = { wave: 1.2, dance: 3.2, laugh: 1.4, hug: 1.2 };
 
 export type WalkResult = 'arrived' | 'replaced';
 type Pose = 'stand' | 'walk' | 'sit';
 
-interface Goal extends Spot { seat: number; building?: BuildingId }
+interface Goal extends Spot { seat: number; building?: PlaceId }
 
 export interface Walker {
   person: Person;
@@ -38,13 +44,22 @@ export interface Walker {
   hop: { from: Vec3; to: Vec3; t: number; then: 'sit' | 'walk' } | null;
   look: number;
   done: ((r: WalkResult) => void) | null;
+  /** on a walk that has not ended yet */
+  going: boolean;
+  /** seconds until they walk after the person they follow; 0: not waiting */
+  wait: number;
+  act: { g: Gesture; t: number } | null;
 }
 
 const isBuilding = (t: string): t is BuildingId => (BUILDING_IDS as string[]).includes(t);
+const isSpot = (t: string): t is SpotId => t in SPOTS;
 
 export class Crowd {
   readonly all = new Map<string, Walker>();
   private count = 0;
+
+  /** A walk ended, whoever asked for it. */
+  onRest: ((id: string, r: 'arrived' | 'stuck') => void) | null = null;
 
   constructor(readonly map: WalkMap, private readonly reduced = false) {}
 
@@ -56,25 +71,76 @@ export class Crowd {
       const w = this.all.get(p.id);
       if (!w) this.appear(p);
       else {
-        const moved = p.at !== w.person.at && p.at !== undefined && p.at !== w.goal.building;
+        const was = w.person, before = w.goal.building;
         w.person = p;
-        if (moved && unseen) { this.finish(w, 'replaced'); this.all.delete(p.id); this.appear(p, w.n); }
+        if (p.follows) { if (was.follows !== p.follows || unseen) this.after(w, unseen); continue; }
+        w.wait = 0;
+        // Somebody who walked along may stand anywhere, whatever place they had before.
+        const moved = (p.at !== was.at || was.follows !== undefined) && p.at !== undefined && p.at !== before;
+        if (moved && p.at === null) this.halt(w);
+        else if (moved && unseen) { this.finish(w, 'replaced'); this.all.delete(p.id); this.appear(p, w.n); }
         else if (moved) void this.walk(p.id, p.at!);
+        else if (!w.going && p.sit !== was.sit && w.goal.seat < 0) this.settle(w);
       }
     }
   }
 
-  private appear(person: Person, n = this.count++): void {
-    const goal = this.goalFor(person.at ?? null, '') ?? this.goalFor(null, '');
+  /** Goes to the person they follow. `now`: is simply there. */
+  private after(w: Walker, now = false): void {
+    const to = w.person.follows ? this.all.get(w.person.follows) : undefined;
+    w.wait = 0;
+    if (!to || to === w) return;
+    const goal = to.goal.building === 'campfire' ? 'campfire' : { x: to.goal.x, y: to.goal.y };
+    if (!now) { void this.walk(w.person.id, goal); return; }
+    this.finish(w, 'replaced'); this.all.delete(w.person.id); this.appear(w.person, w.n, goal);
+  }
+
+  /** Stops in the middle of a walk. */
+  private halt(w: Walker): void {
+    if (!w.going || w.goal.seat >= 0 && w.hop) return;
+    void this.walk(w.person.id, w.hop ? { x: w.hop.to[0], y: w.hop.to[1] } : { x: w.x, y: w.y });
+  }
+
+  where(id: string): Whereabouts | null {
+    const w = this.all.get(id);
+    return w ? { place: w.goal.building ?? this.placeAt(w.goal), moving: w.going || w.wait > 0 } : null;
+  }
+
+  /** The place somebody at this spot is at, or null in the open. */
+  placeAt(s: Spot): PlaceId | null {
+    let best: PlaceId | null = null, bd = NEAR;
+    const fire = itemOf('campfire').mid;
+    if (Math.hypot(s.x - fire[0], s.y - fire[1]) < NEAR_FIRE) return 'campfire';
+    const look = (id: PlaceId, [x, y]: readonly [number, number]): void => { const d = Math.hypot(s.x - x, s.y - y); if (d < bd) { bd = d; best = id; } };
+    for (const id of BUILDING_IDS) look(id, DOORS[id]);
+    for (const id of Object.keys(SPOTS) as SpotId[]) look(id, SPOTS[id].at);
+    return best;
+  }
+
+  gesture(id: string, g: Gesture): void {
+    const w = this.all.get(id);
+    if (w && !this.reduced && w.pose === 'stand' && !w.hop) w.act = { g, t: 0 };
+  }
+
+  private appear(person: Person, n = this.count++, at: PlaceId | Spot | null = person.at ?? null): void {
+    const goal = this.goalFor(at, '') ?? this.goalFor(null, '');
     if (!goal) return;
-    const w: Walker = { person, n, x: goal.x, y: goal.y, z: this.map.heightAt(goal.x, goal.y), hx: 0, hy: 1, toViewer: true, pose: 'stand', walked: 0, goal, route: [], hop: null, look: 0, done: null };
+    const w: Walker = { person, n, x: goal.x, y: goal.y, z: this.map.heightAt(goal.x, goal.y), hx: 0, hy: 1, toViewer: true, pose: 'stand', walked: 0, goal, route: [], hop: null, look: 0, done: null, going: false, wait: 0, act: null };
     this.all.set(person.id, w);
     if (goal.seat >= 0) this.sit(w);
-    else if (goal.building) this.turnAway(w);
+    else this.settle(w);
+    if (person.follows && person.at === at) this.after(w);
+  }
+
+  /** Rests where they are: stands or sits, and looks the right way. */
+  private settle(w: Walker): void {
+    w.pose = w.person.sit && !w.person.follows ? 'sit' : 'stand';
+    w.toViewer = !w.goal.building;
+    this.turnAway(w);
   }
 
   /** A free resting place at a building, near a spot, or anywhere (null). */
-  private goalFor(to: BuildingId | Spot | null, self: string): Goal | null {
+  private goalFor(to: PlaceId | Spot | null, self: string): Goal | null {
     const others = [...this.all.values()].filter((w) => w.person.id !== self);
     const free = (s: Spot): boolean => others.every((w) => Math.hypot(w.goal.x - s.x, w.goal.y - s.y) >= GAP);
     if (to === null) {
@@ -88,7 +154,7 @@ export class Crowd {
       const seat = mine >= 0 ? mine : SEATS.findIndex((_, i) => others.every((w) => w.goal.seat !== i));
       if (seat >= 0) return { x: SEATS[seat][0], y: SEATS[seat][1], seat, building: to };
     }
-    const [x, y] = DOORS[to], s = this.map.nearest(x, y, this.zNear({ x, y }), 40, free) ?? this.map.nearest(x, y, undefined, 40, free);
+    const [x, y] = isSpot(to) ? SPOTS[to].at : DOORS[to], s = this.map.nearest(x, y, this.zNear({ x, y }), 40, free) ?? this.map.nearest(x, y, undefined, 40, free);
     return s && { ...s, seat: -1, building: to };
   }
 
@@ -104,27 +170,30 @@ export class Crowd {
     return s;
   }
 
-  walk(id: string, to: BuildingId | Spot): Promise<WalkResult> {
+  walk(id: string, to: PlaceId | Spot): Promise<WalkResult> {
     const w = this.all.get(id);
-    if (!w || (typeof to === 'string' ? !isBuilding(to) : !Number.isFinite(to.x) || !Number.isFinite(to.y))) return Promise.resolve('replaced');
+    if (!w || (typeof to === 'string' ? !isBuilding(to) && !isSpot(to) : !Number.isFinite(to.x) || !Number.isFinite(to.y))) return Promise.resolve('replaced');
     this.finish(w, 'replaced');
     const goal = this.goalFor(to, id);
-    if (!goal) return Promise.resolve('replaced');
+    if (!goal) { this.onRest?.(id, 'stuck'); return Promise.resolve('replaced'); }
     const sitting = w.pose === 'sit' || w.hop !== null, seat = w.goal.seat;
     if (sitting && goal.seat === seat && seat >= 0 && !(w.hop && w.hop.then === 'walk')) { // already there, or about to sit down
-      if (!w.hop) return Promise.resolve('arrived');
+      if (!w.hop) { this.onRest?.(id, 'arrived'); return Promise.resolve('arrived'); }
+      w.going = true;
       return new Promise((r) => { w.done = r; });
     }
     const end: Spot = goal.seat >= 0 ? this.besideSeat(goal.seat) : goal;
     let start: Spot = w;
     if (w.hop?.then === 'walk') start = { x: w.hop.to[0], y: w.hop.to[1] };
-    else if (sitting) { // stand up first, from where the body is now
+    else if (sitting && seat >= 0) { // stand up first, from where the body is now
       start = this.besideSeat(seat);
       w.hop = { from: [w.x, w.y, w.z], to: [start.x, start.y, this.map.heightAt(start.x, start.y)], t: 0, then: 'walk' };
     }
     const route = Math.hypot(end.x - start.x, end.y - start.y) < 0.02 ? [] : this.map.path(start, end);
-    if (!route) return Promise.resolve('replaced');
-    w.goal = goal; w.route = route; w.pose = 'walk'; w.look = 0; w.toViewer = false;
+    if (!route) { this.onRest?.(id, 'stuck'); return Promise.resolve('replaced'); }
+    w.goal = goal; w.route = route; w.pose = 'walk'; w.look = 0; w.toViewer = false; w.going = true; w.act = null;
+    let n = 0;
+    for (const f of this.all.values()) if (f.person.follows === id && f !== w && !(f.wait > 0)) f.wait = AFTER_S + AFTER_EACH_S * n++;
     return new Promise((r) => {
       w.done = r;
       if (!w.route.length && !w.hop) this.arrive(w);
@@ -133,7 +202,7 @@ export class Crowd {
 
   /** True while somebody moves. */
   get moving(): boolean {
-    for (const w of this.all.values()) if (w.pose === 'walk' || w.hop || w.look > 0) return true;
+    for (const w of this.all.values()) if (w.pose === 'walk' || w.hop || w.look > 0 || w.wait > 0 || w.act) return true;
     return false;
   }
 
@@ -142,6 +211,8 @@ export class Crowd {
   }
 
   private step(w: Walker, dt: number): void {
+    if (w.wait > 0 && (w.wait -= dt) <= 0) this.after(w);
+    if (w.act) this.perform(w, dt);
     if (w.look > 0 && (w.look -= dt) <= 0) { w.look = 0; this.turnAway(w); }
     if (w.hop) {
       const h = w.hop, left = HOP_S - h.t;
@@ -176,12 +247,22 @@ export class Crowd {
       return;
     }
     w.pose = 'stand';
-    if (w.goal.building) {
+    if (w.goal.building && isBuilding(w.goal.building)) {
       const m = itemOf(w.goal.building).mid;
       this.head(w, m[0] - w.x, m[1] - w.y);
-      if (this.reduced) this.turnAway(w); else w.look = LOOK_S;
-    } else w.toViewer = true;
+      if (this.reduced || w.person.sit) this.settle(w); else w.look = LOOK_S;
+    } else this.settle(w);
     this.finish(w, 'arrived');
+  }
+
+  /** A gesture in place, from the pictures there are: small jumps and turns. */
+  private perform(w: Walker, dt: number): void {
+    const a = w.act!, ground = this.map.heightAt(w.x, w.y);
+    a.t += dt;
+    if (a.t >= ACT_S[a.g] || w.pose !== 'stand') { w.act = null; if (w.pose === 'stand') { w.z = ground; this.settle(w); } return; }
+    const bounce = (hz: number, h: number): number => Math.abs(Math.sin(a.t * hz * Math.PI)) * h;
+    w.z = ground + (a.g === 'dance' ? bounce(2.4, 0.16) : a.g === 'laugh' ? bounce(5, 0.05) : a.t < 0.8 ? bounce(2.5, 0.12) : 0);
+    if (a.g === 'dance') { const s = Math.floor(a.t * 2.4) * (Math.PI / 2); w.toViewer = false; w.hx = Math.sin(s); w.hy = Math.cos(s); }
   }
 
   private sit(w: Walker): void {
@@ -192,12 +273,19 @@ export class Crowd {
 
   /** Back to the building, face to the island. */
   private turnAway(w: Walker): void {
-    if (!w.goal.building) return;
-    const [x, y] = DOORS[w.goal.building], m = itemOf(w.goal.building).mid, dx = x - m[0], dy = y - m[1];
+    const at = w.goal.building;
+    if (!at) return;
+    if (isSpot(at)) { this.head(w, SPOTS[at].look[0], SPOTS[at].look[1]); return; }
+    const [x, y] = DOORS[at], m = itemOf(at).mid, dx = x - m[0], dy = y - m[1];
     this.head(w, Math.abs(dx) > Math.abs(dy) ? dx : 0, Math.abs(dx) > Math.abs(dy) ? 0 : dy);
   }
 
-  private finish(w: Walker, r: WalkResult): void { const f = w.done; w.done = null; f?.(r); }
+  private finish(w: Walker, r: WalkResult): void {
+    const f = w.done, went = w.going;
+    w.done = null; w.going = false;
+    f?.(r);
+    if (went && r === 'arrived') this.onRest?.(w.person.id, r);
+  }
 
   clear(): void { this.set([]); }
 }

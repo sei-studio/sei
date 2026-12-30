@@ -58,4 +58,14 @@ describe('town people', () => {
     expect(STAND_INS).not.toContain(PLAYER_FIGURE);
     for (const f of Object.values(OWN_FIGURES)) expect(STAND_INS).not.toContain(f);
   });
+  it('stands where the town says, but a game or a call counts at once', () => {
+    const f = { at: 'bridge', walking: false, sit: false, follow: false, doing: null, walk: 1, icon: null, by: 'player' } as const;
+    const town = { figures: { a: f, c: { ...f, follow: true, at: null } } };
+    const at = (activityOf: (id: string) => Activity): unknown[] => townPeople(party, 'Ann', activityOf, town).map((p) => [p.name, p.at, p.follows]);
+    expect(at(idle)).toEqual([['Ann', 'yourHouse', undefined], ['Al', 'bridge', undefined], ['Sui', 'house1', undefined], ['Cy', null, PLAYER_ID]]);
+    expect(at(() => 'game').slice(1)).toEqual([['Al', 'portal', undefined], ['Sui', 'portal', undefined], ['Cy', 'portal', undefined]]);
+    expect(at(() => 'call')[1]).toEqual(['Al', 'campfire', undefined]);
+    const onCall = { figures: { a: { ...f, doing: { kind: 'call' as const } } } };
+    expect(townPeople(party, 'Ann', () => 'call', onCall)[1].at).toBe('bridge');
+  });
 });

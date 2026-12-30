@@ -8,11 +8,13 @@ import React, { useEffect, useRef } from 'react';
 import type { Character } from '@shared/characterSchema';
 import { CHAT_TEXT_MAX, chatRowHidden, type ChatMessage } from '@shared/ipc';
 import { useT } from '../lib/i18n';
+import { sei } from '../lib/ipcClient';
 import { useChatStore } from '../lib/stores/useChatStore';
 import { useIslandStore } from '../lib/stores/useIslandStore';
 import { besideField, fieldSpot, freeSpot, moveTo, overSpot, useFollow, type Anchor, type Drawn, type Rect, type Side, type Size } from './follow';
 import { IslandIcon } from './IslandIcon';
 import { openCall, openChat, openPage, openPlay } from './townActions';
+import { TownOrders, type AskHer } from './TownOrders';
 import styles from './Island.module.css';
 
 /** Her latest line (or why there is none). Null when the player spoke last. */
@@ -35,12 +37,14 @@ export interface QuickChatProps {
   drawn: Drawn;
   /** The buildings on screen now: her words stay off the roof next to her. */
   roofs: () => readonly Rect[];
+  /** What she can be asked to do in the town; null while she is in a game, or the town has no say. */
+  orders?: { party: readonly Character[]; follows: boolean; ask: AskHer } | null;
 }
 
 /** Narrower words fit beside a wide building. */
 const SAY_NARROW = 300;
 
-export function QuickChat({ who, anchor, drawn, roofs }: QuickChatProps): React.ReactElement {
+export function QuickChat({ who, anchor, drawn, roofs, orders }: QuickChatProps): React.ReactElement {
   const t = useT();
   const load = useChatStore((s) => s.load);
   const send = useChatStore((s) => s.send);
@@ -71,6 +75,8 @@ export function QuickChat({ who, anchor, drawn, roofs }: QuickChatProps): React.
 
   useEffect(() => {
     void load(who.id);
+    // She waits where she is while the player is at her box.
+    sei.town?.attend(who.id);
   }, [who.id, load]);
 
   // Her words over her head, the field under her feet, both kept in the window.
@@ -167,6 +173,7 @@ export function QuickChat({ who, anchor, drawn, roofs }: QuickChatProps): React.
             <span>{t('Chat')}</span>
           </button>
         </div>
+        {orders ? <TownOrders who={who} {...orders} /> : null}
       </div>
     </div>
   );

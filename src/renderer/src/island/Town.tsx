@@ -19,9 +19,11 @@ import { scenePaused, type PanelLayout } from './panelRules';
 import { QuickChat } from './QuickChat';
 import { createIslandScene, type BuildingId, type BuildingRect, type Hit, type IslandScene } from './sceneFactory';
 import { PlaceBox } from './TownBoxes';
+import { TownIcons } from './TownIcons';
 import { openBuilding, openChat } from './townActions';
 import { useCloudOnly } from './useCloudOnly';
 import { useLive, useParty, useQuest } from './useParty';
+import { useTown } from './useTown';
 import { useUiStore } from '../lib/stores/useUiStore';
 import styles from './Island.module.css';
 
@@ -156,14 +158,18 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
 
   // Who stands where. Sent only when it changed: the party list is rebuilt on
   // every status push.
-  const people = townPeople(party, playerName, activityOf);
+  const doing = party.map((c) => `${c.id} ${c.name} ${activityOf(c.id) ?? ''}`).sort().join('\n');
+  const { snapshot, ready, gestures, place: placePeople, leaving, order } = useTown(scene, paused ? 'covered' : 'open', `${playerName}\n${doing}`);
+  const people = townPeople(party, playerName, activityOf, snapshot);
   const peopleKey = JSON.stringify(people);
+  // A new order to the same place is still a new walk.
+  const walks = JSON.stringify(Object.values(snapshot?.figures ?? {}).map((f) => f.walk));
   useEffect(() => {
-    if (!scene) return;
+    if (!scene || !ready) return;
     // Resting: whoever moves is simply there, a walk would stop half way.
     if (asleep) scene.setPaused(true);
-    scene.setPeople(JSON.parse(peopleKey) as ReturnType<typeof townPeople>);
-  }, [scene, peopleKey, asleep]);
+    placePeople(JSON.parse(peopleKey) as ReturnType<typeof townPeople>);
+  }, [scene, ready, peopleKey, walks, asleep, placePeople]);
 
   useEffect(() => {
     if (!scene) return;
@@ -227,7 +233,9 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
   const onHit = (hit: Hit): void => {
     if (hit.kind === 'ground') {
       setBox(null);
-      if (!resting()) void scene?.walk(PLAYER_ID, { x: hit.x, y: hit.y });
+      if (resting()) return;
+      void scene?.walk(PLAYER_ID, scene.placeAt(hit) === 'campfire' ? 'campfire' : { x: hit.x, y: hit.y });
+      leaving();
       return;
     }
     if (hit.kind === 'person') {
@@ -279,7 +287,21 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
             }}
             say={say}
           />
-          {quick ? <QuickChat key={quick.id} who={quick} anchor={anchor} drawn={drawn} roofs={roofs} /> : null}
+          <TownIcons town={snapshot} gestures={gestures} scene={scene} drawn={drawn} except={quickWho} />
+          {quick ? (
+            <QuickChat
+              key={quick.id}
+              who={quick}
+              anchor={anchor}
+              drawn={drawn}
+              roofs={roofs}
+              orders={
+                snapshot?.figures[quick.id] && !asleep && activityOf(quick.id) !== 'game'
+                  ? { party, follows: snapshot.figures[quick.id].follow, ask: (o) => order({ characterId: quick.id, ...o }) }
+                  : null
+              }
+            />
+          ) : null}
           {box && place && box.kind !== 'quick-chat' && box.kind !== 'menu' ? (
             <PlaceBox key={place} box={box} party={party} quest={quest} anchor={anchor} drawn={drawn} roofs={roofs} say={say} />
           ) : null}

@@ -240,6 +240,12 @@ export interface BuildSystemArgs {
    * for surface 'game'.
    */
   roomLine?: string;
+  /**
+   * T845: that they live on the island together (shared/town.ts townText).
+   * Set only while the island is the player's home view; the same bytes every
+   * turn, so the cached persona block holds.
+   */
+  townText?: string;
 }
 
 /**
@@ -438,6 +444,7 @@ export function buildSystemBlocks(args: BuildSystemArgs): SystemBlock[] {
   // Facepack pilot (261028): static per session, so it rides the cached
   // persona block. Dev flag only.
   if (args.faceGuide === true) personaParts.push(FACE_PROMPT);
+  if (args.townText) personaParts.push(args.townText);
   blocks.push({ type: 'text', text: personaParts.join('\n\n') });
 
   // 260725 Knowledge — user-uploaded reference material. Sits between persona

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Crowd, frameOf, GAP, type WalkResult } from './crowd';
-import { BUILDING_IDS, SEATS } from './layout';
+import { BUILDING_IDS, SEATS, SPOTS } from './layout';
 import { WalkMap } from './walkmap';
 import type { BuildingId, Person } from './index';
 
@@ -135,5 +135,108 @@ describe('people on the island', () => {
     await settle();
     expect([a.r, b.r, d.r]).toEqual(['replaced', 'replaced', 'replaced']);
     expect(c.all.size).toBe(0);
+  });
+
+  it('goes to the bridge, the jetty and the tree, stands there and sits on the ground', async () => {
+    for (const to of Object.keys(SPOTS) as (keyof typeof SPOTS)[]) {
+      const c = new Crowd(map);
+      c.set([person('me', 'yourHouse')]);
+      const w = watch(c.walk('me', to));
+      run(c, 25); await settle();
+      expect(w.r, to).toBe('arrived');
+      const me = c.all.get('me')!;
+      expect(Math.hypot(me.x - SPOTS[to].at[0], me.y - SPOTS[to].at[1])).toBeLessThan(0.3);
+      expect(c.where('me')).toEqual({ place: to, moving: false });
+      c.set([{ ...person('me', 'yourHouse'), sit: true }]);
+      expect(frameOf(me, 0, false)).toBe(9);
+      const off = watch(c.walk('me', 'guild'));
+      run(c, 25); await settle();
+      expect(off.r, `up from ${to}`).toBe('arrived');
+    }
+  });
+
+  it('says how every walk ended, also one that set() started', () => {
+    const c = new Crowd(map), ends: string[] = [];
+    c.onRest = (id, r) => ends.push(`${id} ${r}`);
+    c.set([person('a', 'guild'), person('b', 'tower')]);
+    expect(ends).toEqual([]);
+    c.set([{ ...person('a'), at: 'bridge' }, person('b', 'tower')]);
+    expect(c.where('a')).toEqual({ place: 'bridge', moving: true });
+    run(c, 20);
+    expect(ends).toEqual(['a arrived']);
+    c.set([{ ...person('a'), at: 'jetty' }, person('b', 'tower')]);
+    run(c, 1);
+    c.set([{ ...person('a'), at: 'campfire' }, person('b', 'tower')]);
+    run(c, 25);
+    expect(ends).toEqual(['a arrived', 'a arrived']);
+    (c.map as { path: unknown }).path = () => null;
+    c.set([{ ...person('a'), at: 'guild' }, person('b', 'tower')]);
+    delete (c.map as { path?: unknown }).path;
+    expect(ends.at(-1)).toBe('a stuck');
+    expect(c.where('a')).toEqual({ place: 'campfire', moving: false });
+  });
+
+  it('stops in the middle of a walk', () => {
+    const c = new Crowd(map);
+    c.set([person('a', 'yourHouse')]);
+    c.set([person('a', 'portal')]);
+    run(c, 1.5);
+    const a = c.all.get('a')!, was = [a.x, a.y];
+    c.set([{ ...person('a'), at: null }]);
+    run(c, 1);
+    expect(c.moving).toBe(false);
+    expect(Math.hypot(a.x - was[0], a.y - was[1])).toBeLessThan(0.3);
+  });
+
+  it('follows across the whole island, a little behind, and rests beside', () => {
+    const c = new Crowd(map);
+    const both = (follows?: string): Person[] => [person('me', 'yourHouse'), { ...person('sui', 'house1'), follows }, { ...person('pip', 'house2'), follows }];
+    c.set(both());
+    c.set(both('me'));
+    run(c, 15);
+    const at = (id: string): [number, number] => { const w = c.all.get(id)!; return [w.x, w.y]; };
+    const far = (id: string): number => Math.hypot(at(id)[0] - at('me')[0], at(id)[1] - at('me')[1]);
+    expect(far('sui')).toBeLessThan(1.3);
+    for (const to of ['portal', 'house4', { x: 6.9, y: 8.9 }, 'jetty'] as const) {
+      void c.walk('me', to);
+      run(c, 1.5);
+      expect(c.all.get('sui')!.pose).toBe('walk');
+      let most = 0;
+      for (let i = 0; i < 25 * 30; i++) { c.tick(1 / 30); most = Math.max(most, far('sui')); }
+      expect(most).toBeLessThan(4);
+      expect(far('sui'), JSON.stringify(to)).toBeLessThan(1.3);
+      expect(far('sui')).toBeGreaterThanOrEqual(GAP - 1e-6);
+      expect(c.moving).toBe(false);
+    }
+    void c.walk('me', 'campfire'); run(c, 25);
+    expect([...c.all.values()].map((w) => w.pose)).toEqual(['sit', 'sit', 'sit']);
+    // Told to stay there, she does not go along any more.
+    c.set([person('me', 'yourHouse'), person('sui', 'campfire'), { ...person('pip', 'house2'), follows: 'me' }]);
+    void c.walk('me', 'guild'); run(c, 25);
+    expect(c.where('sui')?.place).toBe('campfire');
+    expect(far('pip')).toBeLessThan(1.3);
+  });
+
+  it('walks after somebody who is steered with the keys, step by step', () => {
+    const c = new Crowd(map);
+    c.set([person('me', 'guild'), { ...person('sui', 'guild'), follows: 'me' }]);
+    run(c, 5);
+    const me = c.all.get('me')!, sui = c.all.get('sui')!;
+    for (let i = 0; i < 30; i++) { void c.walk('me', { x: me.x + 0.02, y: me.y + 0.3 }); run(c, 0.1); }
+    expect(sui.walked).toBeGreaterThan(0.5);
+  });
+
+  it('a gesture ends where it began', () => {
+    const c = new Crowd(map);
+    c.set([person('a', 'guild')]);
+    const a = c.all.get('a')!, z = a.z;
+    for (const g of ['wave', 'dance', 'laugh', 'hug'] as const) {
+      c.gesture('a', g);
+      let top = 0;
+      for (let i = 0; i < 120; i++) { c.tick(1 / 30); top = Math.max(top, a.z - z); }
+      expect(top, g).toBeGreaterThan(0.02);
+      expect(a.z).toBeCloseTo(z, 5);
+      expect(c.moving).toBe(false);
+    }
   });
 });

@@ -8,7 +8,7 @@ import { BUILDING_IDS, ITEMS, MODELS, type Item } from './layout';
 import { load, loadFigure, loadSky, type Figure } from './load';
 import { FIGURES } from './assets';
 import { WalkMap } from './walkmap';
-import type { BuildingId, BuildingRect, Hit, IslandScene, Person } from './index';
+import type { BuildingId, BuildingRect, Gesture as PersonGesture, Hit, IslandScene, Person, PlaceId, Whereabouts } from './index';
 
 /** ms for one eighth of a turn */
 const TURN = 520, FADE = 220, GLIDE = 380, DUSK = 700, OPENING = 1500;
@@ -99,6 +99,7 @@ class Living implements IslandScene {
   private readonly figures = new Map<string, Figure | null>();
   private readonly listeners = new Set<(h: Hit) => void>();
   private readonly watchers = new Set<() => void>();
+  private readonly resters = new Set<(id: string, r: 'arrived' | 'stuck') => void>();
   private readonly off = new AbortController();
   private readonly watch: ResizeObserver;
   private raf = 0;
@@ -131,6 +132,7 @@ class Living implements IslandScene {
 
   constructor(private readonly canvas: HTMLCanvasElement, private readonly gl: WebGL2RenderingContext, private readonly e: Engine, private readonly items: Item[], private readonly reduced: boolean, private readonly free: () => void) {
     this.crowd = new Crowd(new WalkMap(items), reduced);
+    this.crowd.onRest = (id, r) => { for (const f of [...this.resters]) f(id, r); };
     this.stats = { frames: 0, last: 0, engine: e, crowd: this.crowd };
     const at = { signal: this.off.signal };
     canvas.addEventListener('pointerdown', this.down, at);
@@ -157,12 +159,16 @@ class Living implements IslandScene {
     this.wake();
   }
 
-  walk(id: string, to: BuildingId | { x: number; y: number }): Promise<WalkResult> {
+  walk(id: string, to: PlaceId | { x: number; y: number }): Promise<WalkResult> {
     if (this.gone) return Promise.resolve('replaced');
     const p = this.crowd.walk(id, to);
     this.wake();
     return p;
   }
+
+  gesture(id: string, g: PersonGesture): void { if (!this.gone) { this.crowd.gesture(id, g); this.wake(); } }
+  placeAt(s: { x: number; y: number }): PlaceId | null { return this.crowd.placeAt(s); }
+  where(id: string): Whereabouts | null { return this.crowd.where(id); }
 
   turn(step: -1 | 1): void { this.turnTo(Math.round(this.target / STEP) * STEP + Math.sign(step) * STEP); }
   view(): 'flat' | 'diagonal' { return Math.abs(Math.round(this.target / STEP) % 2) === 1 ? 'flat' : 'diagonal'; }
@@ -221,13 +227,19 @@ class Living implements IslandScene {
 
   on(ev: 'hit', f: (h: Hit) => void): () => void;
   on(ev: 'drawn', f: () => void): () => void;
-  on(ev: 'hit' | 'drawn', f: ((h: Hit) => void) | (() => void)): () => void {
+  on(ev: 'rest', f: (id: string, r: 'arrived' | 'stuck') => void): () => void;
+  on(ev: 'hit' | 'drawn' | 'rest', f: ((h: Hit) => void) | (() => void) | ((id: string, r: 'arrived' | 'stuck') => void)): () => void {
+    if (ev === 'rest') {
+      const rest = f as (id: string, r: 'arrived' | 'stuck') => void;
+      this.resters.add(rest);
+      return () => { this.resters.delete(rest); };
+    }
     if (ev === 'drawn') {
       const own = f as () => void;
       this.watchers.add(own);
       return () => { this.watchers.delete(own); };
     }
-    const own = (h: Hit): void => f(h);
+    const own = (h: Hit): void => (f as (h: Hit) => void)(h);
     this.listeners.add(own);
     return () => { this.listeners.delete(own); };
   }
@@ -240,6 +252,7 @@ class Living implements IslandScene {
     this.watch.disconnect();
     this.listeners.clear();
     this.watchers.clear();
+    this.resters.clear();
     this.crowd.clear();
     for (const f of this.figures.values()) f?.tex.dispose();
     this.figures.clear();

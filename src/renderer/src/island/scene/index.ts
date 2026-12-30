@@ -9,8 +9,23 @@
 import { openScene } from './scene';
 
 export type BuildingId = 'portal' | 'guild' | 'campfire' | 'tower' | 'terminal' | 'workshop' | 'yourHouse' | 'house1' | 'house2' | 'house3' | 'house4' | 'house5';
+/** Spots people walk to that are no building. */
+export type SpotId = 'bridge' | 'jetty' | 'bigTree';
+export type PlaceId = BuildingId | SpotId;
+export type Gesture = 'wave' | 'dance' | 'laugh' | 'hug';
 export type Hit = { kind: 'building'; id: BuildingId } | { kind: 'person'; id: string } | { kind: 'ground'; x: number; y: number };
-export interface Person { id: string; name: string; figure: string; isPlayer?: boolean; at?: BuildingId; speech?: string | null }
+export interface Person {
+  id: string; name: string; figure: string; isPlayer?: boolean;
+  /** null: where they are now, which ends a walk half way. */
+  at?: PlaceId | null;
+  /** Sits down there, on the ground when there is no seat. */
+  sit?: boolean;
+  /** Walks along with this person. */
+  follows?: string;
+  speech?: string | null;
+}
+/** Where someone is: a place when they rest at one or near it. */
+export interface Whereabouts { place: PlaceId | null; moving: boolean }
 
 export interface BuildingRect { id: BuildingId; left: number; top: number; right: number; bottom: number }
 
@@ -19,7 +34,12 @@ export interface IslandScene {
    *  or simply stand there when the scene is paused. */
   setPeople(p: Person[]): void;
   /** 'replaced': a newer walk took over, or the person left. */
-  walk(id: string, to: BuildingId | { x: number; y: number }): Promise<'arrived' | 'replaced'>;
+  walk(id: string, to: PlaceId | { x: number; y: number }): Promise<'arrived' | 'replaced'>;
+  /** Moves in place; a person who walks or sits stays as they are. */
+  gesture(id: string, g: Gesture): void;
+  where(id: string): Whereabouts | null;
+  /** The place a spot on the ground belongs to, null in the open. */
+  placeAt(s: { x: number; y: number }): PlaceId | null;
   /** 45 degrees. 1: the near side of the island moves to the left. */
   turn(step: -1 | 1): void;
   /** Which kind of side is in front now, or will be when the turn ends. */
@@ -38,6 +58,8 @@ export interface IslandScene {
   on(ev: 'hit', f: (h: Hit) => void): () => void;
   /** Right after each picture, so what hangs on screenPos moves with it. */
   on(ev: 'drawn', f: () => void): () => void;
+  /** Somebody came to the end of a walk of any kind, or found no way there. */
+  on(ev: 'rest', f: (id: string, r: 'arrived' | 'stuck') => void): () => void;
   dispose(): void;
 }
 

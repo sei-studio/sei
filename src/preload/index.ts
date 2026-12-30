@@ -183,6 +183,22 @@ const api: RendererApi = {
     ipcRenderer.on(IpcChannel.home.nextStepChanged, handler);
     return () => ipcRenderer.off(IpcChannel.home.nextStepChanged, handler);
   },
+  town: {
+    view: (v) => ipcRenderer.invoke(IpcChannel.town.view, v),
+    order: (o) => ipcRenderer.invoke(IpcChannel.town.order, o),
+    arrived: (a) => ipcRenderer.send(IpcChannel.town.arrived, a),
+    attend: (characterId) => ipcRenderer.send(IpcChannel.town.attend, characterId),
+    onChanged(cb) {
+      const handler = (_e: Electron.IpcRendererEvent, s: Parameters<typeof cb>[0]) => cb(s);
+      ipcRenderer.on(IpcChannel.town.changed, handler);
+      return () => ipcRenderer.off(IpcChannel.town.changed, handler);
+    },
+    onGesture(cb) {
+      const handler = (_e: Electron.IpcRendererEvent, e: Parameters<typeof cb>[0]) => cb(e);
+      ipcRenderer.on(IpcChannel.town.gesture, handler);
+      return () => ipcRenderer.off(IpcChannel.town.gesture, handler);
+    },
+  },
   onCharacterPortraitRetried(cb: (push: { characterId: string }) => void) {
     const handler = (_e: Electron.IpcRendererEvent, push: { characterId: string }) => cb(push);
     ipcRenderer.on(IpcChannel.chars.portraitRetried, handler);

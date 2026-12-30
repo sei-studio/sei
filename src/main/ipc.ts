@@ -57,6 +57,8 @@ import { CharacterSchema, UserConfigSchema, UserPreferencesSchema, MAX_COMPANION
 import { SHOWN_PROVIDERS, GRANDFATHERED_PROVIDERS, type ProviderKind } from '../shared/llmCatalog';
 import { loadConfig } from './configStore';
 import { DEFAULT_CHARACTER_UUIDS } from './defaultCharacters';
+import { TOWN_PLACES, type TownPlace } from '../shared/town';
+import { townArrived, townAttend, townForget, townOrder, townView } from './town/town';
 import { listCharacters, getCharacter, expandAndSaveCharacter, saveCharacter, deleteCharacter, resetMemoryForCharacter, checkCreateQuota, recordCreation } from './characterStore';
 import {
   addKnowledgeEntry,
@@ -1329,6 +1331,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     } catch (err) {
       console.warn(`[sei] removeFromLibrary seilink room ${id}: ${(err as Error).message}`);
     }
+    await townForget(id).catch(() => {});
     // Drop from the character index so chars.list doesn't re-surface it.
     try {
       const { readFile, writeFile, mkdir } = await import('node:fs/promises');
@@ -1357,6 +1360,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       throw new Error('Cannot reset memory of the currently summoned character. Stop first.');
     }
     await resetMemoryForCharacter(id);
+    await townForget(id).catch(() => {});
   });
 
   // ── 260725 Knowledge — per-character user-provided reference files ────────
@@ -3352,6 +3356,25 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     );
     return out;
   });
+
+  // T845: the town of the island home. Every call is a no-op while it is off.
+  {
+    const placeOrNull = z.enum(TOWN_PLACES as [TownPlace, ...TownPlace[]]).nullable();
+    ipcMain.handle(IpcChannel.town.view, (_event, arg: unknown) =>
+      townView(z.object({ seen: z.enum(['open', 'covered', 'closed']), playerAt: placeOrNull }).parse(arg)),
+    );
+    ipcMain.handle(IpcChannel.town.order, (_event, arg: unknown) =>
+      townOrder(z.object({ characterId: IdSchema, do: z.enum(['go', 'follow', 'stay']), place: placeOrNull.unwrap().optional() }).parse(arg)),
+    );
+    ipcMain.on(IpcChannel.town.arrived, (_event, arg: unknown) => {
+      const a = z.object({ characterId: IdSchema, walk: z.number().int(), outcome: z.enum(['arrived', 'stuck']), at: placeOrNull }).safeParse(arg);
+      if (a.success) townArrived(a.data);
+    });
+    ipcMain.on(IpcChannel.town.attend, (_event, arg: unknown) => {
+      const id = IdSchema.safeParse(arg);
+      if (id.success) townAttend(id.data);
+    });
+  }
 
   // 260705: chat:clear removed — no UI ever invoked it, and the product wipe
   // surface is Reset memory (chars:reset-memory), which clears the transcript

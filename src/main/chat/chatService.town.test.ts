@@ -1,0 +1,237 @@
+/**
+ * T845: the town of the island home in a chat turn. Off: every request is
+ * byte for byte what it is without the town. On: the fixed text ends the
+ * cached persona block, the stamp comes behind the last cache breakpoint, the
+ * tool ends the tool list, and nothing else moves.
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { _setUserDataOverride } from '../paths';
+import { drainScopedWrites } from '../profile/scopeBarrier';
+
+const spies = vi.hoisted(() => ({ create: vi.fn(), stream: vi.fn(), config: vi.fn(), capture: vi.fn(), character: vi.fn() }));
+vi.mock('../cloud/personaModeration', () => ({ personaCloudAllowed: vi.fn(async () => true) }));
+vi.mock('../analytics', async (importOriginal) => ({ ...(await importOriginal<typeof import('../analytics')>()), capture: spies.capture }));
+vi.mock('./sdk', () => ({
+  CHAT_TIMEOUT_MS: 30_000,
+  buildChatSdk: vi.fn(async () => ({ client: { messages: { create: spies.create, stream: spies.stream } }, model: 'test-model' })),
+}));
+vi.mock('../characterStore', () => ({ getCharacter: spies.character, patchCharacter: vi.fn(async (_id: string, fn: (c: unknown) => unknown) => fn(await spies.character())) }));
+vi.mock('../configStore', () => ({ loadConfig: spies.config }));
+vi.mock('../llm/webSearchSettings', () => ({
+  resolveWebSearchSettings: () => ({ provider: 'auto', api_key: '' }),
+  getChatWebSession: () => ({ lastProvider: 'fake', beginTurn() {}, async runTool() { return { content: 'nothing', is_error: false }; } }),
+}));
+
+import { sendChatMessage, sendVoiceGreetingTurn, sendVoiceIdleTurn, type ChatDeps } from './chatService';
+import { initTown, townArrived, townView } from '../town/town';
+import { setCallActive } from '../voice/callState';
+import type { TownDoing, TownSnapshot } from '../../shared/town';
+
+const SUI = '66666666-6666-4666-8666-666666666666';
+const PIP = '77777777-7777-4777-8777-777777777777';
+let dir: string;
+let doing: Record<string, TownDoing | null>;
+let last: TownSnapshot | null;
+type Block = { type: string; text?: string; cache_control?: unknown };
+type Req = { system: Block[]; tools?: { name: string }[]; messages: { role: string; content: string | Block[] }[] };
+const reqs = (): Req[] => spies.create.mock.calls.map((c) => c[0] as Req);
+const deps = (over: Partial<ChatDeps> = {}): ChatDeps => ({ getLanState: () => ({ kind: 'closed' }), summon: vi.fn(async () => undefined), leaveGame: vi.fn(), ...over });
+const text = (t: string) => ({ content: [{ type: 'text', text: t }] });
+const calls = (t: string, input: unknown) => ({ content: [...(t ? [{ type: 'text', text: t }] : []), { type: 'tool_use', id: `u${Math.random()}`, name: 'town', input }] });
+const say = (t: string, over: Record<string, unknown> = {}): ReturnType<typeof sendChatMessage> => sendChatMessage({ characterId: SUI, text: t, ...over }, deps());
+const tail = (r: Req): string => { const m = r.messages.at(-1)!.content; return typeof m === 'string' ? m : (m.at(-1)?.text ?? ''); };
+
+const fresh = async (): Promise<void> => {
+  await drainScopedWrites();
+  if (dir) await rm(dir, { recursive: true, force: true });
+  dir = await mkdtemp(path.join(tmpdir(), 'sei-chat-town-'));
+  _setUserDataOverride(dir);
+  doing = {};
+  last = null;
+  spies.create.mockReset();
+  spies.capture.mockClear();
+  initTown({
+    config: spies.config,
+    party: async () => [{ id: SUI, name: 'Sui', created: '1' }, { id: PIP, name: 'Pip', created: '2' }],
+    doingOf: (id) => doing[id] ?? null,
+    changed: (s) => { last = s; },
+    gesture: () => {},
+  });
+};
+const island = (on: boolean): void => { spies.config.mockImplementation(async () => ({ preferred_name: 'Mika', ...(on ? { home_view: 'island' } : {}) })); };
+
+beforeEach(async () => {
+  vi.stubEnv('VITE_SEI_ISLAND', '1');
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 5, 10, 3, 0) });
+  spies.character.mockImplementation(async () => ({ id: SUI, name: 'Sui', persona: { source: 'gremlin', expanded: 'PERSONA' }, metadata: {} }));
+  island(true);
+  await fresh();
+});
+afterEach(async () => {
+  await drainScopedWrites();
+  initTown(null);
+  setCallActive(SUI, false);
+  _setUserDataOverride(null);
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  await rm(dir, { recursive: true, force: true });
+});
+
+/** One conversation on every turn kind, as the requests that left. */
+async function conversation(): Promise<Req[]> {
+  spies.create.mockImplementation(async () => text('sure'));
+  await say('hi there');
+  await say('and you?');
+  setCallActive(SUI, true);
+  await say('on the call now', { voiceCall: true });
+  await sendVoiceGreetingTurn(SUI, { callMode: 'solo' } as never).catch(() => {});
+  await sendVoiceIdleTurn(SUI, { sinceMs: 30_000 } as never).catch(() => {});
+  setCallActive(SUI, false);
+  return structuredClone(reqs());
+}
+
+describe('off', () => {
+  it('a turn is byte for byte the same with the classic home, and in a build without the island', async () => {
+    island(false);
+    const classic = await conversation();
+    await fresh();
+    vi.stubEnv('VITE_SEI_ISLAND', '');
+    island(true);
+    const noFlag = await conversation();
+    await fresh();
+    initTown(null);
+    vi.stubEnv('VITE_SEI_ISLAND', '1');
+    island(true);
+    const noTown = await conversation();
+    expect(classic.length).toBeGreaterThanOrEqual(4);
+    expect(JSON.stringify(noFlag)).toBe(JSON.stringify(classic));
+    expect(JSON.stringify(noTown)).toBe(JSON.stringify(classic));
+    expect(JSON.stringify(classic)).not.toMatch(/island|\[town/);
+  });
+  it('on differs from off by the fixed text, the stamp and the tool, and by nothing else', async () => {
+    const on = await conversation();
+    await fresh();
+    island(false);
+    const off = await conversation();
+    expect(on).toHaveLength(off.length);
+    on.forEach((r, i) => {
+      expect(r.tools?.at(-1)?.name).toBe('town');
+      const bare = structuredClone(r);
+      bare.tools!.pop();
+      const persona = bare.system[1];
+      expect(persona.text).toMatch(/\n\nYou and Mika live on a small floating island, each in your own house\. [^\n]*$/);
+      persona.text = persona.text!.replace(/\n\nYou and Mika live on a small floating island[^\n]*$/, '');
+      const m = bare.messages.at(-1)!;
+      const blocks = m.content as Block[];
+      expect(blocks.at(-1)!.text).toMatch(/(^|\n)\[town: You are at home\.\](\n|$)/);
+      const rest = blocks.at(-1)!.text!.replace(/(^|\n)\[town: [^\]]*\]\n?/, '$1').replace(/\n$/, '');
+      if (rest) blocks.at(-1)!.text = rest;
+      else if (blocks.length > 2) blocks.pop();
+      else { blocks.pop(); m.content = blocks[0].cache_control ? blocks : blocks[0].text!; }
+      const strip = (q: Req): string => JSON.stringify(q, (k, v) => (k === 'cache_control' ? undefined : v));
+      const flat = (q: Req): string => strip({ ...q, messages: q.messages.map((x) => ({ ...x, content: typeof x.content === 'string' ? [{ type: 'text', text: x.content }] : x.content })) });
+      expect(flat(bare), `request ${i}`).toBe(flat(off[i]));
+    });
+  });
+});
+
+describe('the cache', () => {
+  it('everything up to the last breakpoint is the same whatever happens in the town', async () => {
+    const before = (r: Req): string => {
+      const c = structuredClone(r);
+      const m = c.messages.at(-1)!.content as Block[];
+      expect(m.at(-1)!.cache_control).toBeUndefined();
+      expect(m.at(-1)!.text).toContain('[town: ');
+      m.pop();
+      return JSON.stringify(c);
+    };
+    spies.create.mockImplementation(async () => text('ok'));
+    await say('one');
+    const a = before(reqs()[0]);
+    await fresh();
+    spies.create.mockImplementation(async () => text('ok'));
+    await townView({ seen: 'open', playerAt: 'bridge' });
+    doing[PIP] = { kind: 'chess' };
+    await say('one');
+    expect(tail(reqs()[0])).toContain('Pip is playing chess with Mika.');
+    expect(before(reqs()[0])).toBe(a);
+  });
+  it('the stamp is never stored', async () => {
+    spies.create.mockImplementation(async () => text('ok'));
+    await say('one');
+    await say('two');
+    const r = reqs()[1];
+    expect(JSON.stringify(r).match(/\[town: /g)).toHaveLength(1);
+    expect(tail(r)).toContain('[town: ');
+  });
+});
+
+describe('the tool in a turn', () => {
+  it('her line and a walk that started end the turn', async () => {
+    await townView({ seen: 'open', playerAt: 'yourHouse' });
+    spies.create.mockResolvedValueOnce(calls('sure, wait for me', { do: 'go', what: 'campfire' }));
+    const r = await say('come to the campfire');
+    expect(spies.create).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(r)).toContain('sure, wait for me');
+    expect(last!.figures[SUI]).toMatchObject({ at: 'campfire', walking: true, by: 'player' });
+    expect(last!.figures[PIP].walking).toBe(false);
+    expect(spies.capture).toHaveBeenCalledWith('town_action', { action: 'go', via: 'tool', by: 'player', surface: 'chat', outcome: 'walking', ok: true, place: 'campfire' });
+    townArrived({ characterId: SUI, walk: last!.figures[SUI].walk, outcome: 'arrived', at: 'campfire' });
+    spies.create.mockResolvedValueOnce(text('nice here'));
+    await say('nice, isnt it');
+    expect(tail(reqs()[1])).toContain('[town: You are sitting at the campfire.');
+  });
+  it('a place that is not here: she hears it, and only what she says then is shown', async () => {
+    spies.create.mockResolvedValueOnce(calls('ok on my way to the cinema', { do: 'go', what: 'cinema' })).mockResolvedValueOnce(text('wait, we have no cinema'));
+    const r = await say('lets go to the cinema');
+    expect(spies.create).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(reqs()[1].messages.at(-1))).toContain('There is no such place here. The places are: campfire');
+    expect(JSON.stringify(r)).toContain('no cinema');
+    expect(JSON.stringify(r)).not.toContain('on my way');
+    expect(JSON.stringify(spies.capture.mock.calls)).not.toContain('cinema');
+  });
+  it('without a line there is another round for it', async () => {
+    spies.create.mockResolvedValueOnce(calls('', { do: 'go', what: 'bridge' })).mockResolvedValueOnce(text('here I am'));
+    await say('go to the bridge');
+    expect(JSON.stringify(reqs()[1].messages.at(-1))).toContain('You are on the bridge now.');
+  });
+  it('on a call her own idea never undoes what the player asked for', async () => {
+    await townView({ seen: 'open', playerAt: 'yourHouse' });
+    setCallActive(SUI, true);
+    doing[SUI] = { kind: 'call' };
+    spies.create.mockResolvedValueOnce(calls('ok', { do: 'go', what: 'bridge' }));
+    await say('go to the bridge', { voiceCall: true });
+    spies.create.mockResolvedValueOnce(calls('hm, the jetty', { do: 'go', what: 'jetty' }));
+    await sendVoiceIdleTurn(SUI, { sinceMs: 30_000 } as never);
+    expect(last!.figures[SUI].at).toBe('bridge');
+    expect(spies.capture).toHaveBeenCalledWith('town_action', expect.objectContaining({ by: 'self', surface: 'call', outcome: 'player_order' }));
+  });
+});
+
+describe('where there is no town', () => {
+  it('in a game, at a board and with a shared screen', async () => {
+    spies.create.mockImplementation(async () => text('ok'));
+    for (const d of [{ kind: 'game', game: 'Minecraft' }, { kind: 'chess' }, { kind: 'draw' }, { kind: 'share' }] as TownDoing[]) {
+      doing[SUI] = d;
+      await say(d.kind);
+      expect(JSON.stringify(reqs().at(-1))).not.toMatch(/floating island|\[town|"town"/);
+    }
+    doing[SUI] = null;
+    await sendChatMessage({ characterId: SUI, text: 'x' }, deps({ isInGame: () => true }));
+    expect(JSON.stringify(reqs().at(-1))).not.toMatch(/floating island|\[town|"town"/);
+  });
+});
+
+it('what is saved holds places and times, and lies in the profile', async () => {
+  spies.create.mockResolvedValueOnce(calls('ok', { do: 'go', what: 'bridge' }));
+  await say('my secret: go to the bridge');
+  initTown(null);
+  await drainScopedWrites();
+  const { paths } = await import('../paths');
+  const raw = await readFile(paths.townPath(), 'utf8');
+  expect(JSON.parse(raw).beings[SUI]).toMatchObject({ at: 'bridge', order: { do: 'go', by: 'player' } });
+  expect(raw).not.toMatch(/secret|Pip|Mika/);
+});

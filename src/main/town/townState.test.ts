@@ -1,0 +1,261 @@
+/** Who is where, who may send whom, and what a walk comes to (T845). */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { rosterOf, idlePlan, townStamp, type TownDoing, type TownFigure, type TownGesture } from '../../shared/town';
+import { HOLD_MS, ORDER_MS, TownState, WALK_LIMIT_MS, type EndReason } from './townState';
+
+const T0 = new Date(2026, 5, 10, 12, 0).getTime();
+const MIN = 60_000;
+const party = [{ id: 'sui', name: 'Sui', created: '1' }, { id: 'pip', name: 'Pip', created: '2' }, { id: 'lyra', name: 'Lyra', created: '3' }];
+
+let now: number;
+let doing: Record<string, TownDoing | null>;
+let ended: { action: string; by: string; outcome: EndReason }[];
+let gestures: [string, TownGesture][];
+let pushes: number;
+let s: TownState;
+const make = (saved = {}): TownState => {
+  const t = new TownState({ changed: () => { pushes++; }, gesture: (id, g) => gestures.push([id, g]), ended: ({ seconds: _, ...e }) => ended.push(e) }, (id) => doing[id] ?? null, saved);
+  t.setRoster(rosterOf(party, 'Mika'));
+  t.sync(now);
+  return t;
+};
+const fig = (id: string): TownFigure => s.snapshot(now).figures[id];
+const act = (id: string, d: string, what?: string, by: 'player' | 'self' = 'player'): ReturnType<TownState['act']> => s.act(id, { do: d, what }, by, now);
+/** The figure really gets there. */
+const arrive = (id: string): void => { const f = fig(id); s.arrived(id, f.walk, 'arrived', f.at, now); };
+const stamp = (self: string): string => townStamp({ self, roster: s.people, stands: s.stands(), open: s.isOpen, playerAt: s.playerPlace, news: s.newsFor(self, now) });
+
+beforeEach(() => {
+  now = T0; doing = {}; ended = []; gestures = []; pushes = 0;
+  s = make();
+  s.view('open', 'yourHouse', now);
+});
+
+describe('orders', () => {
+  it('go: she is on her way until the figure is there, and only then', () => {
+    const r = act('sui', 'go', 'the campfire');
+    expect(r).toMatchObject({ ok: true, code: 'walking', text: 'You are walking to the campfire.', place: 'campfire' });
+    expect(fig('sui')).toMatchObject({ at: 'campfire', walking: true, by: 'player' });
+    expect(stamp('sui')).toContain('You are walking to the campfire.');
+    now += 8000;
+    arrive('sui');
+    expect(fig('sui')).toMatchObject({ at: 'campfire', walking: false, sit: true });
+    expect(stamp('sui')).toContain('You are sitting at the campfire.');
+    expect(ended).toEqual([{ action: 'go', by: 'player', outcome: 'arrived' }]);
+  });
+  it('a report about an older walk changes nothing', () => {
+    act('sui', 'go', 'bridge');
+    const old = fig('sui').walk;
+    act('sui', 'go', 'jetty');
+    s.arrived('sui', old, 'arrived', 'bridge', now);
+    expect(fig('sui')).toMatchObject({ at: 'jetty', walking: true });
+    expect(ended).toEqual([{ action: 'go', by: 'player', outcome: 'replaced' }]);
+  });
+  it('no way there: she is told, and is where she got to', () => {
+    act('sui', 'go', 'bridge');
+    s.arrived('sui', fig('sui').walk, 'stuck', null, now);
+    expect(fig('sui')).toMatchObject({ at: null, walking: false });
+    expect(stamp('sui')).toBe("[town: You are out on the island. Mika is outside Mika's house. Pip is at the campfire. You could not get to the bridge.]".replace('Pip is at the campfire.', stamp('sui').match(/Pip is [^.]*\. Lyra is [^.]*\./)![0]));
+    expect(ended.at(-1)?.outcome).toBe('no_way');
+  });
+  it('unknown places are refused with the list, and she does not move', () => {
+    const before = fig('sui');
+    const r = act('sui', 'go', 'cinema');
+    expect(r).toMatchObject({ ok: false, code: 'unknown_place' });
+    expect(r.text).toMatch(/^There is no such place here\. The places are: campfire, /);
+    expect(fig('sui')).toEqual(before);
+    for (const bad of [{}, { do: 'fly' }, { do: 'go' }, { do: 'gesture', what: 'salute' }, { do: 5 }, null]) expect(s.act('sui', (bad ?? {}) as never, 'player', now).ok).toBe(false);
+    expect(act('nobody', 'go', 'bridge').code).toBe('not_here');
+  });
+  it('already there is no walk', () => {
+    act('sui', 'go', 'bridge'); arrive('sui'); ended = [];
+    expect(act('sui', 'go', 'bridge')).toMatchObject({ ok: true, code: 'already', text: 'You are already on the bridge.' });
+    expect(fig('sui').walking).toBe(false);
+    expect(ended).toEqual([]);
+  });
+  it('to a person: where that person is, or along with the player on open ground', () => {
+    act('pip', 'go', 'jetty'); arrive('pip');
+    expect(act('sui', 'go', 'Pip').place).toBe('jetty');
+    s.view('open', 'bridge', now);
+    expect(act('sui', 'go', 'Mika').place).toBe('bridge');
+    s.view('open', null, now);
+    expect(act('sui', 'go', 'Mika').code).toBe('following');
+  });
+  it('stay in the middle of a walk stops her there', () => {
+    act('sui', 'go', 'bridge');
+    expect(act('sui', 'stay')).toMatchObject({ ok: true, text: 'You are staying where you are.' });
+    expect(fig('sui')).toMatchObject({ at: null, walking: false });
+    expect(act('pip', 'stay').text).toMatch(/^You are staying (at|on|under|by) /);
+  });
+  it('sit where she is, or there', () => {
+    act('sui', 'go', 'jetty'); arrive('sui');
+    expect(act('sui', 'sit').text).toBe('You are sitting on the jetty.');
+    expect(act('sui', 'sit', 'big tree')).toMatchObject({ code: 'walking' });
+    expect(fig('sui')).toMatchObject({ at: 'bigTree', sit: true, walking: true });
+  });
+  it('only the one who was asked moves', () => {
+    const [a, b] = [fig('sui'), fig('lyra')];
+    act('pip', 'go', 'bridge');
+    expect([fig('sui'), fig('lyra')]).toEqual([a, b]);
+    expect(fig('pip')).toMatchObject({ at: 'bridge', walking: true });
+  });
+  it('gestures only when somebody sees them', () => {
+    expect(act('sui', 'gesture', 'Wave')).toMatchObject({ ok: true, text: 'You are waving.' });
+    s.view('covered', 'yourHouse', now);
+    expect(act('sui', 'gesture', 'wave')).toMatchObject({ ok: false, code: 'not_seen' });
+    expect(gestures).toEqual([['sui', 'wave']]);
+  });
+  it('a hug goes to the player first', () => {
+    s.view('open', 'bridge', now);
+    act('sui', 'go', 'jetty'); arrive('sui');
+    expect(act('sui', 'gesture', 'hug').text).toBe('You are going over to Mika for a hug.');
+    expect(fig('sui')).toMatchObject({ at: 'bridge', walking: true });
+  });
+});
+
+describe('following', () => {
+  it('goes where the player goes until she is told to stay', () => {
+    expect(act('sui', 'follow')).toMatchObject({ ok: true, code: 'following' });
+    expect(fig('sui')).toMatchObject({ follow: true, walking: false });
+    s.view('open', null, now);
+    expect(stamp('sui')).toContain('You are walking around with Mika.');
+    s.view('open', 'jetty', now);
+    s.arrived('sui', 0, 'arrived', 'jetty', now);
+    expect(stamp('sui')).toContain('You are on the jetty with Mika.');
+    act('sui', 'stay');
+    s.view('open', 'bridge', now);
+    expect(fig('sui')).toMatchObject({ follow: false, at: 'jetty' });
+  });
+  it('goes on under a covering screen and ends when the island closes', () => {
+    act('sui', 'follow');
+    s.view('covered', 'bridge', now);
+    expect(fig('sui').follow).toBe(true);
+    s.view('closed', null, now);
+    expect(fig('sui').follow).toBe(false);
+    expect(act('sui', 'follow')).toMatchObject({ ok: false, code: 'not_seen' });
+  });
+});
+
+describe('who wins', () => {
+  it('a game beats an order, and takes her through the portal', () => {
+    act('sui', 'go', 'bridge');
+    doing.sui = { kind: 'game', game: 'Minecraft' };
+    s.sync((now += 1000));
+    expect(fig('sui')).toMatchObject({ at: 'portal', walking: false, by: 'idle' });
+    expect(ended).toEqual([{ action: 'go', by: 'player', outcome: 'game_started' }]);
+    expect(act('sui', 'go', 'bridge')).toMatchObject({ ok: false, code: 'in_game' });
+    doing.sui = null;
+    s.sync((now += 30 * MIN));
+    expect(stamp('sui')).toContain('You are at the portal.');
+    expect(stamp('sui')).toContain('You just came back from Minecraft with Mika.');
+    s.talked('sui', s.newsFor('sui', now), now);
+    expect(stamp('sui')).not.toContain('came back');
+  });
+  it('a world she never got into is nothing to come back from', () => {
+    doing.sui = { kind: 'game', game: 'Minecraft', waiting: true };
+    s.sync(now);
+    doing.sui = null;
+    s.sync((now += MIN));
+    expect(s.newsFor('sui', now)).toBeNull();
+  });
+  it('the player beats her own idea, and her own idea beats her day', () => {
+    act('sui', 'go', 'bridge'); arrive('sui');
+    const r = act('sui', 'go', 'jetty', 'self');
+    expect(r).toMatchObject({ ok: false, code: 'player_order', text: 'You are on the bridge because Mika asked you to.' });
+    expect(act('sui', 'gesture', 'laugh', 'self').ok).toBe(true);
+    expect(act('pip', 'go', 'jetty', 'self').ok).toBe(true);
+    arrive('pip');
+    s.sync((now += 15 * MIN));
+    expect(fig('pip')).toMatchObject({ at: 'jetty', by: 'self' });
+  });
+  it('an order ends 20 minutes after they last had to do with each other', () => {
+    act('sui', 'go', 'bridge'); arrive('sui');
+    now += ORDER_MS - MIN; s.talked('sui', null, now); s.sync(now);
+    now += ORDER_MS - MIN; s.sync(now);
+    expect(fig('sui').at).toBe('bridge');
+    now += 2 * MIN; s.sync(now);
+    expect(fig('sui')).toMatchObject({ at: idlePlan('sui', now, s.people).at, by: 'idle' });
+  });
+  it('but not while the player stands there with her', () => {
+    act('sui', 'go', 'bridge'); arrive('sui');
+    s.view('open', 'bridge', now);
+    s.sync((now += 2 * ORDER_MS));
+    expect(fig('sui').at).toBe('bridge');
+  });
+  it('a call brings them to the fire; what is asked for later wins', () => {
+    doing.sui = doing.pip = { kind: 'call' };
+    s.sync(now);
+    expect([fig('sui').at, fig('pip').at]).toEqual(['campfire', 'campfire']);
+    act('pip', 'go', 'bridge'); arrive('pip');
+    s.sync((now += 10 * MIN));
+    expect([fig('sui').at, fig('pip').at]).toEqual(['campfire', 'bridge']);
+  });
+  it('she does not walk off right after a talk', () => {
+    s.talked('sui', null, now);
+    const at = fig('sui').at;
+    for (let t = now; t < now + HOLD_MS; t += MIN) { s.sync(t); expect(s.snapshot(t).figures.sui.at).toBe(at); }
+  });
+});
+
+describe('nobody looks', () => {
+  beforeEach(() => s.view('closed', null, now));
+  it('she is there at once, and nothing waits for a figure', () => {
+    expect(act('sui', 'go', 'bridge')).toMatchObject({ ok: true, code: 'there', text: 'You are on the bridge now.' });
+    expect(fig('sui')).toMatchObject({ at: 'bridge', walking: false });
+    expect(stamp('sui')).toBe('[town: You are on the bridge.]');
+  });
+  it('whoever was on the way is there when the view closes', () => {
+    s.view('open', 'yourHouse', now);
+    act('sui', 'go', 'bridge');
+    s.view('covered', 'yourHouse', now);
+    expect(fig('sui')).toMatchObject({ at: 'bridge', walking: false });
+    expect(ended.at(-1)?.outcome).toBe('view_closed');
+  });
+  it('her day goes on by the clock alone', () => {
+    for (let m = 0; m < 600; m += 23) { s.sync(now + m * MIN); expect(s.snapshot(now + m * MIN).figures.pip.at).toBe(idlePlan('pip', now + m * MIN, s.people).at); }
+  });
+});
+
+describe('what is worth telling', () => {
+  it('time together, once, and only after a while', () => {
+    act('sui', 'go', 'campfire');
+    s.talked('sui', null, now);
+    now += 10_000; s.view('open', 'campfire', now); arrive('sui');
+    expect(s.newsFor('sui', now)).toBeNull();
+    now += 5 * MIN; act('sui', 'go', 'home');
+    s.talked('sui', null, now);
+    expect(s.newsFor('sui', now)).toBeNull();
+    now += 2 * 60 * MIN; s.view('open', 'yourHouse', now); s.sync(now);
+    const n = s.newsFor('sui', now);
+    expect(n).toMatchObject({ kind: 'together', place: 'campfire', sat: true });
+    s.talked('sui', n, now);
+    now += 60 * MIN;
+    expect(s.newsFor('sui', now)?.kind).not.toBe('together');
+    expect(s.newsFor('pip', now)?.kind).not.toBe('together');
+  });
+  it('is forgotten with her memory', () => {
+    s.view('open', 'campfire', now); act('sui', 'go', 'campfire'); arrive('sui');
+    s.forget('sui');
+    now += 60 * MIN; s.view('open', 'yourHouse', now);
+    expect(s.newsFor('sui', now)).toBeNull();
+  });
+});
+
+it('a figure that never reports does not walk for ever', () => {
+  act('sui', 'go', 'bridge');
+  s.sync((now += WALK_LIMIT_MS + 1));
+  expect(fig('sui')).toMatchObject({ at: 'bridge', walking: false });
+  expect(ended.at(-1)?.outcome).toBe('timeout');
+});
+it('an order survives a restart, following does not', () => {
+  act('sui', 'go', 'bridge'); arrive('sui'); act('pip', 'follow');
+  const saved = JSON.parse(JSON.stringify(s.saved()));
+  s = make(saved);
+  expect(fig('sui')).toMatchObject({ at: 'bridge', by: 'player' });
+  expect(fig('pip')).toMatchObject({ follow: false, by: 'idle' });
+});
+it('whoever leaves the party leaves the town', () => {
+  s.setRoster(rosterOf(party.slice(0, 2), 'Mika'));
+  s.sync(now);
+  expect(Object.keys(s.snapshot(now).figures)).toEqual(['sui', 'pip']);
+});

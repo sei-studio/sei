@@ -5,7 +5,7 @@
 import island from './island.json';
 import models from './models.json';
 import { lift, snap, type Vec3 } from './math';
-import type { BuildingId } from './index';
+import type { BuildingId, SpotId } from './index';
 
 export interface LandBlock { id: string; x: number[]; y: number[]; z: number; bottom: number }
 export interface Water { x: number[]; y: number[]; z: number; flow: string; round?: number }
@@ -70,6 +70,10 @@ export const BUILDING_IDS = Object.keys(BUILDING_MODEL) as BuildingId[];
 export const DOORS: Record<BuildingId, readonly [number, number]> = {
   portal: [15.7, 4.55], guild: [6.6, 3.5], campfire: [6.0, 11.0], tower: [-2.45, 13.6], terminal: [4.7, 7.6],
   workshop: [7.35, 13.4], yourHouse: [9.6, 11.2], house1: [1.95, 13.5], house2: [5.7, 14.75], house3: [15.2, 8.0], house4: [2.0, 2.35], house5: [14.2, 11.15],
+};
+/** Where someone stops at a spot that is no building, and which way they look there. */
+export const SPOTS: Record<SpotId, { at: readonly [number, number]; look: readonly [number, number] }> = {
+  bridge: { at: [11.85, 5.65], look: [0, 1] }, jetty: { at: [6.95, 16.1], look: [0, 1] }, bigTree: { at: [1.45, 9.35], look: [0.5, 0.86] },
 };
 /** The stumps round the fire: people who come to the campfire sit here while there is room. x, y, height of the seat. */
 export const SEATS: readonly Vec3[] = [[0.42, 1.42, 0.3], [1.42, 0.42, 0.3], [0.42, 0.42, 0.3], [0.33, 0.92, 0.3], [0.92, 0.33, 0.3]].map(

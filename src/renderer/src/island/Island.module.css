@@ -658,6 +658,40 @@
   margin-bottom: 2px;
 }
 
+.town .tool:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Where to send her: a list under the buttons. */
+.places {
+  max-height: min(224px, 26vh);
+  margin-top: 8px;
+  overflow: auto;
+}
+
+.places .row {
+  min-height: 44px;
+}
+
+/* A small picture over somebody's head. */
+.over {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 5px;
+  color: var(--isl-blue);
+  background: var(--navy);
+  border-radius: var(--isl-r);
+  pointer-events: none;
+}
+
+.over svg {
+  display: block;
+  width: 22px;
+  height: 20px;
+}
+
 /* The grain and vignette of the classic look do not belong over the town. */
 :global(html[data-home-view='island'] .hud-overlays) {
   display: none;
