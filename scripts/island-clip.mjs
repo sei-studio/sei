@@ -5,7 +5,7 @@
  * exactly 1/30 s after the one before, however long it takes to draw.
  *
  *   VITE_SEI_ISLAND=1 npm run build
- *   xvfb-run -a -s '-screen 0 1400x900x24' node scripts/island-clip.mjs --out clip.mp4 [--film tour|look|town] [--faces <folder with face-sui.png, face-lyra.png>] [--cast people.json] [--visit <name>] [--keep]
+ *   xvfb-run -a -s '-screen 0 1400x900x24' node scripts/island-clip.mjs --out clip.mp4 [--film tour|look|town|buttons] [--faces <folder with face-sui.png, face-lyra.png>] [--cast people.json] [--visit <name>] [--keep]
  *
  * Needs ffmpeg. The companion's answer comes from the stand-in model.
  */
@@ -151,11 +151,11 @@ async function tour() {
   await move(await groundSpot(page, 5.75, 7.4), 0.8);
   await click();
   await hold(0.5);
-  const button = page.getByRole('button', { name: 'Turn the town right' });
+  const button = page.getByRole('button', { name: 'Flat or diagonal view' });
   await move(await middle(button), 0.8);
   await until(still);
   await hold(0.2);
-  // One turn; from this side she still stands in the open.
+  // The flat side.
   await click();
   await until(turned);
   await hold(0.4);
@@ -328,9 +328,99 @@ async function town() {
   await hold(1);
 }
 
+/** Every button on the bare town, one after another: what opens, and away again. Last a click on Sui and a word with her. */
+async function buttons() {
+  const key = (k) => page.locator(`[data-key="${k}"]`);
+  const press = async (locator, s = 0.45) => { await move(await middle(locator), s); await hold(0.1); await click(); };
+  const inTown = async () => !(await page.locator('[data-island-panel],[data-island-box],[data-island-who],[role="menu"],[role="dialog"]').count());
+  /** What the main process answers arrives in real time, not in film time. */
+  const open = async (what) => { await until(async () => (await page.locator(what).count()) > 0); await page.waitForTimeout(1200); };
+  // As a player with a mouse closes it; Escape would leave the ring of the keyboard round the button.
+  const away = async (s = 0.35) => {
+    const x = page.locator('[data-island-close]');
+    if (await x.count()) await press(x, s); else await page.keyboard.press('Escape');
+    for (let i = 0; i < 4 && !(await inTown()); i++) await frame();
+    if (!(await inTown())) throw new Error('something stays open');
+    await hold(0.1);
+  };
+  // Where each part starts, for the cut and for finding a picture again.
+  const mark = (name) => console.log(`${(n / FPS).toFixed(1).padStart(5)} s  ${name}`);
+  await hold(0.4);
+  mark('view: flat');
+  await press(key('view'));
+  await until(turned);
+  await hold(0.5);
+  mark('view: diagonal');
+  await click();
+  await until(turned);
+  await hold(0.2);
+  mark('menu');
+  await press(key('menu'), 0.6);
+  await hold(1.5);
+  await click(); // the same button closes it
+  await hold(0.1);
+  mark('playtime');
+  await press(key('star'), 0.3);
+  await open('[data-island-panel]');
+  await hold(1.5);
+  await away();
+  for (const [k, kind, what] of [['chat', 'chat', '[data-island-panel]'], ['call', 'call', '[data-island-panel]'], ['play', 'play', '[aria-labelledby="games-picker-title"]']]) {
+    mark(k);
+    await press(key(k), 0.45);
+    await hold(0.4);
+    await press(page.locator(`[data-island-who="${kind}"]`).getByText('Sui'), 0.3);
+    await open(what);
+    await hold(k === 'chat' ? 1.5 : 1.7);
+    if (k === 'call') await hangUp();
+    await away();
+  }
+  mark('a click on Sui');
+  await move(await personSpot(page, SUI), 0.6);
+  await click();
+  await until(async () => (await page.locator('[data-island-quick-chat] input').count()) > 0);
+  await hold(1);
+  let answer;
+  model.gate = new Promise((r) => (answer = r));
+  model.reply = 'Hi! Nice day for a game, isn’t it?';
+  mark('typing');
+  for (const c of 'Hi Sui!') { await page.keyboard.type(c); await frame(); }
+  const asked = model.chats;
+  await press(page.locator('[data-island-quick-chat]').getByRole('button', { name: 'Send' }), 0.4);
+  await hold(0.4);
+  for (let i = 0; i < 100 && model.chats === asked; i++) await new Promise((r) => setTimeout(r, 100));
+  answer();
+  const shown = page.locator('[data-island-quick-chat]').getByText('Nice day for a game');
+  for (let i = 0; i < 100 && !(await shown.count()); i++) await new Promise((r) => setTimeout(r, 100));
+  await until(async () => (await shown.count()) > 0);
+  mark('answer');
+  await hold(2);
+}
+/** Leaves the call with its own red button, which leads to the chat. */
+async function hangUp() {
+  const end = page.getByRole('button', { name: 'Leave call' });
+  if (!(await end.count())) return;
+  await move(await middle(end), 0.3);
+  await click();
+}
+/** Without the voice module the call page only asks to download it (40 MB, once). This player did that before the film,
+ *  with Lyra, so nothing of it stands in the chat with Sui. */
+async function voiceModule() {
+  await page.locator('[data-key="call"]').click();
+  await page.locator('[data-island-who="call"]').getByText('Lyra').click();
+  const install = page.getByRole('button', { name: 'Install' });
+  await install.click({ timeout: 30_000 });
+  await install.waitFor({ state: 'detached' });
+  await page.getByRole('dialog', { name: 'Voice module setup' }).waitFor({ state: 'detached', timeout: 240_000 });
+  await page.waitForTimeout(8000);
+  await page.screenshot({ path: `${OUT}.call.png` });
+  await page.getByRole('button', { name: 'Leave call' }).click();
+  await page.waitForTimeout(1000);
+  await page.locator('[data-island-close]').click();
+}
+
 try {
   const faces = FACES ? { [SUI]: path.join(FACES, 'face-sui.png'), [LYRA]: path.join(FACES, 'face-lyra.png') } : {};
-  const a = await launch({ args: SOFT_GL, size: [1280, 720], hour: 14, party: [SUI, LYRA], faces, ...CAST, ...(FILM === 'town' ? { said: 'I’m on the bridge, watching the water.' } : {}), config: { home_view: 'classic', ...(FILM === 'town' ? { preferred_name: 'Mika' } : {}), ...localModel(model) } });
+  const a = await launch({ args: [...SOFT_GL, ...(FILM === 'buttons' ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] : [])], size: [1280, 720], hour: 14, party: [SUI, LYRA], faces, ...CAST, ...(FILM === 'town' ? { said: 'I’m on the bridge, watching the water.' } : {}), config: { home_view: 'classic', ...(FILM === 'town' || FILM === 'buttons' ? { preferred_name: 'Mika' } : {}), ...localModel(model) } });
   page = a.page;
   // The town looks at the wall clock every few minutes; the film has to know that timer, so it is opened after this.
   await page.evaluate(() => {
@@ -349,6 +439,7 @@ try {
     await page.evaluate(([a, b]) => Promise.all([window.sei.town.order({ characterId: a, do: 'go', place: 'bridge' }), window.sei.town.order({ characterId: b, do: 'go', place: 'jetty' })]), [SUI, LYRA]);
     for (let i = 0; i < 120 && !(await page.evaluate((ids) => { const s = document.querySelector('[data-island-paused]').islandScene; return s.where(ids[0]).place === 'bridge' && s.where(ids[1]).place === 'jetty' && ids.every((id) => !s.where(id).moving); }, [SUI, LYRA])); i++) await page.waitForTimeout(500);
   }
+  if (FILM === 'buttons') { await voiceModule(); await townReady(page); }
   await page.waitForTimeout(2500);
   await page.mouse.move(at.x, at.y);
   await page.evaluate(takeClock);
@@ -356,7 +447,7 @@ try {
   fs.rmSync(path.join(dir, '0000.png'));
   n = 0;
 
-  await (FILM === 'look' ? look() : FILM === 'town' ? town() : tour());
+  await (FILM === 'look' ? look() : FILM === 'town' ? town() : FILM === 'buttons' ? buttons() : tour());
   await a.close();
 } catch (err) {
   console.error(err);

@@ -342,12 +342,12 @@ async function sides() {
     // By keyboard, as somebody without a mouse would.
     if (v === 0) { await view.focus(); await page.keyboard.press('Enter'); }
   }
-  // Long drags both ways, on the sky: it stops at the two sides, on the way there and at rest.
+  // Long drags both ways, on the sky between the faces and the buttons: it stops at the two sides, on the way there and at rest.
   await page.evaluate(() => { const s = document.querySelector('[data-island-paused]').islandScene; window.__yaw = [0, -45]; s.on('drawn', () => { const y = s.stats.engine.yaw; window.__yaw = [Math.min(window.__yaw[0], y), Math.max(window.__yaw[1], y)]; }); });
   for (const [from, to, want] of [[1300, 60, 0], [1300, 60, 0], [60, 1300, 7], [60, 1300, 7]]) {
-    await page.mouse.move(from, SIZE[1] - 60);
+    await page.mouse.move(from, SIZE[1] * 0.3);
     await page.mouse.down();
-    for (let i = 1; i <= 12; i++) await page.mouse.move(from + ((to - from) * i) / 12, SIZE[1] - 60);
+    for (let i = 1; i <= 12; i++) await page.mouse.move(from + ((to - from) * i) / 12, SIZE[1] * 0.3);
     await page.mouse.up();
     await townReady(page);
     check(`dragged ${to < from ? 'left' : 'right'}: side ${want}`, (await side(page)) === want, `side ${await side(page)}`);
