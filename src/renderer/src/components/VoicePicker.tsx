@@ -111,6 +111,7 @@ import { Button } from './Button';
 import { clipMimeType } from '../lib/fishVoice';
 import styles from './VoicePicker.module.css';
 import { userChatLanguage } from '@shared/chatLanguage';
+import { isRetiredVoiceId } from '@shared/retiredVoices';
 
 /** The paste card's state (261119). */
 type LibraryPasteState =
@@ -156,7 +157,7 @@ export interface VoicePickerProps {
    * should use (Edit companion passes its id; the creation flow has none yet).
    * main resolves gender from the companion exactly like a live call line, so
    * the sample is the voice the player will actually hear, at the slider's
-   * pitch. Ignored outside localTtsMode.
+   * pitch. Outside localTtsMode only a retired voice's sample uses it (261231).
    */
   previewCharacterId?: string;
   /** Where the picker sits, for the Voice Library click event (261119). */
@@ -492,7 +493,9 @@ export function VoicePicker({
     let buf = cacheRef.current.get(key);
     if (!buf) {
       setLoadingId(voiceId);
-      buf = await sei.voicePreview({ voiceId, calmness });
+      // A retired voice's sample is what speaks for this companion now.
+      const forWhom = previewCharacterId && isRetiredVoiceId(voiceId) ? { characterId: previewCharacterId } : {};
+      buf = await sei.voicePreview({ voiceId, calmness, ...forWhom });
       cacheRef.current.set(key, buf);
     }
     if (!aliveRef.current) return;
@@ -536,12 +539,14 @@ export function VoicePicker({
       const msg = String((err as Error)?.message ?? '');
       if (/VOICE_NO_SESSION/.test(msg)) {
         setSamplesAvailable(false);
-      } else if (/VOICE_LIBRARY_UNAVAILABLE/.test(msg)) {
+      } else if (/VOICE_LIBRARY_UNAVAILABLE|VOICE_RETIRED/.test(msg)) {
         setError(t('This voice is no longer available.'));
       } else if (/VOICE_NEEDS_PAID_PLAN/.test(msg)) {
         setError(t('Free ElevenLabs plans cannot play this voice through your key. Pick one of your own voices.'));
       } else if (/VOICE_ELEVEN_QUOTA/.test(msg)) {
         setError(t('Your ElevenLabs account is out of credits.'));
+      } else if (/VOICE_ELEVEN_PAYMENT/.test(msg)) {
+        setError(t('Your ElevenLabs account has a payment problem.'));
       } else if (/VOICE_ELEVEN_KEY_INVALID/.test(msg)) {
         setError(t('ElevenLabs rejected your key. Check it in Playtime.'));
       } else {
@@ -706,9 +711,11 @@ export function VoicePicker({
         : null
       : unlistedOwn && aiBackendKind === 'cloud-proxy'
         ? t('From your ElevenLabs account. Without your ElevenLabs key, a Sei voice speaks for them.')
-        : samplesOff && unlisted && !unlistedOwn
-          ? t('Sign in to play the current voice sample. Picking a voice still works.')
-          : null;
+        : isRetiredVoiceId(pinned)
+          ? t('ElevenLabs has retired this voice. Pick another to choose how they sound.')
+          : samplesOff && unlisted && !unlistedOwn
+            ? t('Sign in to play the current voice sample. Picking a voice still works.')
+            : null;
 
   // ── Auto / No voice overflow menu (261120) ────────────────────────────────
   const [menuOpen, setMenuOpen] = useState(false);
