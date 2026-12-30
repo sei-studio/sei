@@ -4,6 +4,9 @@
 so local dev, CI, the packaged app and the Minecraft game pack all get these edits. If a dep is
 bumped and a patch stops applying, the install fails on purpose.
 
+When a patch file changed since your last install, `npm install` fails too (the old patch is still in
+`node_modules`): run `npm ci`.
+
 ## Minecraft 26.2 and 26.3 (added 2026-09-26)
 
 No npm release of the Minecraft stack supports 26.2 or 26.3 yet (still true on 2026-12-30). These patches backport the
