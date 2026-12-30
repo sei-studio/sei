@@ -1,0 +1,17 @@
+/* While the camera moves by itself (T845) everything that lies over the town
+ * fades out, and nothing in it can be touched. `~`: what Town draws after the
+ * stage. */
+.stage ~ * {
+  transition: opacity 0.3s;
+}
+
+.idle ~ * {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 0.9s;
+}
+
+.idle,
+.idle canvas {
+  cursor: none !important;
+}

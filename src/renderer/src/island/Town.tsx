@@ -26,9 +26,11 @@ import { TownIcons } from './TownIcons';
 import { openBuilding, openChat, openLook } from './townActions';
 import { useArrowKeys } from './useArrowKeys';
 import { useCloudOnly } from './useCloudOnly';
+import { useIdleCamera } from './useIdleCamera';
 import { useLive, useParty, useQuest } from './useParty';
 import { useTown } from './useTown';
 import { useUiStore } from '../lib/stores/useUiStore';
+import idleStyles from './Idle.module.css';
 import styles from './Island.module.css';
 
 const NOTE_MS = 5000;
@@ -187,6 +189,8 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
     return () => window.clearInterval(timer);
   }, [scene]);
 
+  const idle = useIdleCamera(scene, layout !== null || box !== null || !shown || asleep);
+
   // Keep whoever this is about in view: beside a side panel, or over the
   // quick-chat box.
   const quickWho = box?.kind === 'quick-chat' ? box.characterId : null;
@@ -283,7 +287,7 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
     <>
       <div
         ref={hostRef}
-        className={styles.stage}
+        className={idle ? `${styles.stage} ${idleStyles.idle}` : `${styles.stage} ${idleStyles.stage}`}
         data-island-paused={paused}
         // A press anywhere in the town puts the menu and pickers away; the
         // quick chat stays until the click lands on something.

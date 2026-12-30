@@ -12,6 +12,7 @@ import { BUILDING_IDS, ITEMS, MODELS, type Item } from './layout';
 import { load, loadFigure, loadLand, loadSky, points, type Figure, type Land } from './load';
 import { Maker } from './grow/maker';
 import { inTurns, lanternsOf, planOf, type GrowView } from './grow/plan';
+import { IdleShow, type IdleOptions } from './idle/show';
 import { FIGURES } from './assets';
 import { WalkMap } from './walkmap';
 import type { BuildingId, BuildingRect, Gesture as PersonGesture, Hit, IslandScene, Person, PlaceId, Whereabouts } from './index';
@@ -20,6 +21,8 @@ import type { BuildingId, BuildingRect, Gesture as PersonGesture, Hit, IslandSce
 const TURN = 520, FADE = 220, GLIDE = 380, DUSK = 700, OPENING = 1500;
 /** pause between pictures when only the water runs, and between pictures of a walk */
 const IDLE_MS = 125, WALK_MS = 30, PLAY_MS = 62;
+/** The turn of the idle camera draws all of the town for each picture. */
+const SWING_MS = 62;
 const MAX_DPR = 2;
 /** What grew waits this long at most for the first picture with everybody. */
 const PEOPLE_FIRST = 60_000;
@@ -149,6 +152,10 @@ class Living implements IslandScene {
   private growing = 0;
   private readonly tops = new Map<BuildingId, number>();
   private mouse: [number, number] | null = null;
+  /** The camera moves by itself (idle/). */
+  private idle: IdleShow | null = null;
+  /** Places of what grew. */
+  private spots: Vec3[] = [];
 
   constructor(private readonly canvas: HTMLCanvasElement, private readonly gl: WebGL2RenderingContext, private readonly e: Engine, private readonly items: Item[], private readonly reduced: boolean, private readonly free: () => void) {
     this.crowd = new Crowd(new WalkMap(items), reduced);
@@ -161,9 +168,9 @@ class Living implements IslandScene {
     canvas.addEventListener('pointercancel', this.up, at);
     canvas.addEventListener('pointerleave', () => { this.mouse = null; }, at);
     canvas.addEventListener('wheel', this.wheel, { ...at, passive: false });
-    canvas.addEventListener('webglcontextlost', (ev) => { ev.preventDefault(); this.lost = true; this.sleep(); }, at);
+    canvas.addEventListener('webglcontextlost', (ev) => { ev.preventDefault(); this.endIdle(false); this.lost = true; this.sleep(); }, at);
     canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.e.dirty = true; this.stale = true; this.wake(); }, at);
-    document.addEventListener('visibilitychange', () => { this.last = 0; this.stale = true; this.wake(); }, at);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.endIdle(false); this.last = 0; this.stale = true; this.wake(); }, at);
     this.watch = new ResizeObserver(() => { this.fit(); });
     this.watch.observe(canvas);
     this.fit();
@@ -210,6 +217,7 @@ class Living implements IslandScene {
 
   focus(t: string | null, o: { shiftX?: number } = {}): void {
     if (this.gone) return;
+    this.endIdle();
     this.focused = t !== null && this.spotOf(t) ? { on: t, shift: o.shiftX ?? 0 } : null;
     this.e.selected = this.focused && isBuilding(this.focused.on) ? (this.items.find((i) => i.building === this.focused!.on)?.id ?? 0) : 0;
     this.glide = { from: this.e.pan, to: this.focused ? null : this.e.k > this.e.fit ? this.e.pan : [0, 0], start: this.clock };
@@ -260,6 +268,7 @@ class Living implements IslandScene {
     for (const f of ready) f();
     e.setLands(lands.filter((l) => l !== null));
     e.setThings(things);
+    this.spots = plan.things.map((t): Vec3 => [t.at[0], t.at[1], t.at[2] + 0.5]);
     e.setLamps(inTurns(lamps));
     for (const [k, s] of this.made) if (!next.has(k)) { s.geo.dispose(); this.made.delete(k); }
     this.shown = key;
@@ -283,8 +292,34 @@ class Living implements IslandScene {
 
   setPaused(b: boolean): void {
     if (this.gone || b === this.paused) return;
+    if (b) this.endIdle(false);
     this.paused = b;
     if (b) this.sleep(); else this.last = 0;
+    this.wake();
+  }
+
+  setIdle(o: IdleOptions | null): boolean {
+    if (!o) { this.endIdle(); return false; }
+    if (this.idle) return true;
+    if (this.gone || this.reduced || this.paused || this.lost || document.hidden || this.focused || this.turning || this.fingers.size || this.e.cw < 2) return false;
+    this.glide = null;
+    this.idle = new IdleShow({ canvas: this.canvas, engine: this.e, crowd: this.crowd, grown: () => this.spots, paint: () => { this.paint(); } }, o);
+    this.wake();
+    return true;
+  }
+  /** `seen` false: nobody looks, or nothing can be drawn now. */
+  private endIdle(seen = true): void {
+    const i = this.idle, e = this.e;
+    if (!i) return;
+    this.idle = null;
+    i.end(seen);
+    this.stale = true;
+    if (!seen) return;
+    // The first picture is the one they had, with what is see-through in it.
+    if (e.dirty) e.drawStill();
+    if (e.prepareGhost()) e.ghost = 1;
+    this.fadeFrom = -FADE;
+    this.paint();
     this.wake();
   }
 
@@ -332,6 +367,7 @@ class Living implements IslandScene {
 
   dispose(): void {
     if (this.gone) return;
+    this.endIdle(false);
     this.gone = true;
     this.sleep();
     this.off.abort();
@@ -362,6 +398,7 @@ class Living implements IslandScene {
     if (this.gone || !this.canvas.clientWidth || !this.canvas.clientHeight) return;
     const d = Math.min(MAX_DPR, window.devicePixelRatio || 1), w = Math.round(this.canvas.clientWidth * d), h = Math.round(this.canvas.clientHeight * d);
     if (w === this.e.cw && h === this.e.ch && d === this.e.dpr) return;
+    this.endIdle(false);
     this.e.size(w, h, d);
     if (this.focused) this.e.pan = this.panAim();
     // A new size empties the canvas at once; draw before the browser shows it, also when the town rests.
@@ -392,17 +429,21 @@ class Living implements IslandScene {
     this.clock += step;
     this.crowd.view = toViewer(this.e.yaw);
     this.crowd.tick(step / 1000);
-    const e = this.e, spin = this.act?.mode === 'turn', walking = this.crowd.moving;
+    const e = this.e, spin = this.act?.mode === 'turn', idle = this.idle, walking = this.crowd.moving || !!idle, turned = idle?.pose?.turning;
+    if (idle) { idle.step(step / 1000); if (turned && !idle.pose!.turning) this.fadeFrom = this.clock; }
     if (this.turning) this.advanceTurn(step, dt);
-    const live = !!this.turning || spin;
+    const live = !!this.turning || spin || !!idle?.pose?.turning;
     if (live) this.judgeSpeed(dt);
     const fine = live && this.quick ? 1 : 2;
     if (fine !== e.fine) { e.fine = fine; e.dirty = true; }
     this.advanceView();
     if (live) e.ghost = 0;
-    const smooth = live || !!this.glide || !!this.dusk || (e.ghost > 0 && e.ghost < 1) || (!e.ghostReady && !!e.fadeSet()) || this.fingers.size > 0 || e.dirty;
-    if (smooth || !walking || now - this.lastDraw > WALK_MS) {
+    const smooth = !idle && (live || !!this.glide || !!this.dusk || (e.ghost > 0 && e.ghost < 1) || (!e.ghostReady && !!e.fadeSet()) || this.fingers.size > 0 || e.dirty);
+    // The idle camera goes slowly: a picture when its next pixel is due, and between those only what else there is to see.
+    const pace = !idle || (!live && (this.crowd.moving || idle.due || !!this.dusk || (e.ghost > 0 && e.ghost < 1))) ? WALK_MS : live ? SWING_MS : this.crowd.playing ? PLAY_MS : IDLE_MS;
+    if (smooth || !walking || now - this.lastDraw > pace) {
       if (!live && !e.dirty && e.prepareGhost()) e.ghost = this.reduced ? 1 : clamp((this.clock - this.fadeFrom) / FADE, 0, 1);
+      if (idle) { e.ghost *= idle.pose!.clear; idle.drew(); }
       this.lastDraw = now;
       this.paint();
       if (this.mouse && !live) this.hover();
@@ -480,6 +521,7 @@ class Living implements IslandScene {
   /** From the speed it has now to rest at `to`, in one even curve. Another press adds to it. */
   private turnTo(to: number): void {
     if (this.gone) return;
+    this.endIdle();
     to = nearest(to);
     this.target = to;
     const e = this.e;

@@ -1,0 +1,116 @@
+/**
+ * The idle camera in the app (T845): what keeps it off, what it does to the controls, and that a hidden window and reduced
+ * motion are left in peace. When it starts and what a touch does is in scene/idle/watch.test.ts.
+ */
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { openPage, type Page } from '../lib/miniDom.testutil';
+
+const seen = vi.hoisted(() => ({ idle: [] as unknown[], moves: true, watch: null as null | { isOff: boolean; o: { start(): void; stop(): void; busy(): boolean; after?: number } }, shown: null as null | ((v: boolean) => void) }));
+vi.mock('./scene/idle/watch', () => ({
+  IdleWatch: class {
+    isOff = true;
+    constructor(_: unknown, readonly o: { start(): void; stop(): void; busy(): boolean }) { seen.watch = this; }
+    off(b: boolean): void { this.isOff = b; }
+    dispose(): void {}
+  },
+}));
+vi.mock('./sceneFactory', () => ({
+  createIslandScene: async () => {
+    const none = (): void => {};
+    return {
+      setPeople: none, where: () => null, placeAt: () => null, gesture: none, iconOf: () => null, stride: none, turn: none, setView: none, focus: none, setTime: none, setPaused: none, dispose: none,
+      setGrowth: async () => {}, walk: async () => 'arrived', view: () => 'diagonal', screenPos: () => ({ x: 640, y: 300 }), buildingRects: () => [], on: () => none,
+      setIdle: (o: unknown) => { seen.idle.push(o); return seen.moves; },
+    };
+  },
+}));
+vi.mock('../components/UpdateRailButton', () => ({ UpdateRailButton: () => null }));
+vi.mock('../components/PixelPortrait', () => ({ PixelPortrait: () => null }));
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
+let page: Page;
+beforeEach(async () => {
+  vi.resetModules();
+  vi.stubEnv('VITE_SEI_ISLAND', '1');
+  Object.assign(seen, { idle: [], moves: true, watch: null, shown: null });
+  page = await openPage(vi.stubGlobal, {
+    track: vi.fn(), town: undefined, charsListMerged: async () => ({ characters: [] }), getConfig: async () => ({ has_been_welcomed: true }), saveConfig: async () => {},
+    onWindowShownChanged: (f: (v: boolean) => void) => { seen.shown = f; return () => {}; },
+  });
+});
+afterEach(async () => {
+  await page.unmount();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+async function open() {
+  const ui = (await import('../lib/stores/useUiStore')).useUiStore, island = (await import('../lib/stores/useIslandStore')).useIslandStore, data = (await import('../lib/stores/useDataStore')).useDataStore;
+  const voice = (await import('../lib/stores/useVoiceStore')).useVoiceStore, auth = (await import('../lib/stores/useAuthStore')).useAuthStore, share = (await import('../lib/stores/useBackseatStore')).useBackseatStore;
+  const { default: IslandRoot } = await import('./IslandRoot');
+  auth.setState({ state: { kind: 'signed_in', user: { id: 'me' } } } as never);
+  data.setState({ characters: [{ id: 'a', name: 'Ann', owner: 'me', is_default: false, created: '2026-01-01' }] } as never);
+  island.setState({ homeView: 'island' });
+  ui.setState({ view: { kind: 'home' }, homeTab: 'home' });
+  await page.mount(<IslandRoot><input data-form="true" /></IslandRoot>);
+  return { ui, island, data, voice, share };
+}
+const off = (): boolean => seen.watch!.isOff;
+
+describe('what keeps it off', () => {
+  it('nothing on the bare town', async () => {
+    await open();
+    expect(off()).toBe(false);
+    expect(seen.watch!.o.after).toBeUndefined();
+    expect(seen.watch!.o.busy()).toBe(false);
+  });
+  it('a panel, a box, a dialog, a call, a game, a share, a hidden window; and it may start again after each', async () => {
+    const s = await open();
+    const each: [string, () => void, () => void][] = [
+      ['panel', () => s.ui.getState().navigate({ kind: 'settings' }), () => s.ui.getState().navigate({ kind: 'home' })],
+      ['menu', () => s.island.getState().setBox({ kind: 'menu' } as never), () => s.island.getState().setBox(null)],
+      ['quick chat', () => s.island.getState().setBox({ kind: 'quick-chat', characterId: 'a' }), () => s.island.getState().setBox(null)],
+      ['dialog', () => s.ui.setState({ modal: { kind: 'x' } } as never), () => s.ui.setState({ modal: null })],
+      ['ringing', () => s.voice.setState({ status: 'connecting', participants: ['a'] } as never), () => s.voice.setState({ status: 'idle', participants: [] } as never)],
+      ['call', () => s.voice.setState({ status: 'live', participants: ['a'] } as never), () => s.voice.setState({ status: 'idle', participants: [] } as never)],
+      ['game', () => s.data.setState({ summons: { a: { kind: 'online' } } } as never), () => s.data.setState({ summons: {} } as never)],
+      ['share', () => s.share.setState({ sharingFor: 'a' } as never), () => s.share.setState({ sharingFor: null } as never)],
+      ['hidden window', () => seen.shown!(false), () => seen.shown!(true)],
+    ];
+    for (const [name, on, end] of each) {
+      await page.act(on);
+      expect(off(), name).toBe(true);
+      await page.act(end);
+      expect(off(), `after ${name}`).toBe(false);
+    }
+  });
+  it('a text field with the caret in it, and anything that opened by itself', async () => {
+    await open();
+    const el = page.document.createElement('div');
+    el.setAttribute('role', 'dialog');
+    page.document.body.appendChild(el);
+    expect(seen.watch!.o.busy()).toBe(true);
+    page.document.body.removeChild(el);
+    expect(seen.watch!.o.busy()).toBe(false);
+    const field = page.document.createElement('textarea');
+    page.document.body.appendChild(field);
+    field.focus();
+    expect(seen.watch!.o.busy()).toBe(true);
+  });
+});
+
+describe('the controls', () => {
+  it.each([['with', true], ['without', false]])('are gone while it runs and back after it, %s camera moves', async (_, moves) => {
+    seen.moves = moves as boolean; // reduced motion: the scene says no
+    await open();
+    const stage = page.find('[data-island-paused]')!, was = stage.getAttribute('class');
+    await page.act(() => seen.watch!.o.start());
+    expect(stage.getAttribute('class')).not.toBe(was);
+    expect(seen.idle).toEqual([{ seconds: undefined }]);
+    await page.act(() => seen.watch!.o.stop());
+    expect(stage.getAttribute('class')).toBe(was);
+    expect(seen.idle).toEqual([{ seconds: undefined }, null]);
+  });
+});

@@ -91,6 +91,17 @@ Nothing of this asks a model. The rule and how it was measured: `scripts/island-
 - The small pictures over a head are in `icons.ts`, shown 4 of every 15 seconds. While somebody hops, spins or takes a few steps the town draws 16 pictures a second instead of 8. With reduced motion nobody hops, spins or strolls, and a picture is only drawn when a step changes.
 - `window.__acts` in `scene/dev` shows any activity at any moment.
 
+## The idle camera
+
+After five minutes without a key, the mouse or a finger the controls fade and the camera moves by itself; the first touch brings back exactly the view the player had and does nothing else (product call 261230). `scene/idle/`:
+
+- `timeline.ts` is pure: seconds, a seed and what goes on in the town in, a view out. A round is about three minutes: a wide look, then in any order somebody who walks, a place where some are together (or somebody who is busy, when nobody is), the water and the paths, two small things, and the slow turn to the other front view. A move with nothing to show waits and is left out when the others are done; when somebody sets out on a longer way and nobody was followed yet, the running move ends early for them. `spots.ts` has the ways and small things, by hand; look at a new one from both sides.
+- There is no zoom. Picture pixels are only even in whole sizes (`Engine.level`), so the camera moves at one of three sizes, comes to rest, and a pose with `soft` fades into the next one: `show.ts` lays a copy of the last picture over the canvas and fades that. While it follows somebody, the ground moves in the same steps as the figure (`snap`), or she would tremble against the screen.
+- The yaw stays between the two front views. Only the turn changes it, and that draws the whole town for each picture, so it runs at 16 pictures a second. The slow moves draw when their next pixel is due (`due`), so that they go evenly, and with somebody on the way it is 30.
+- `watch.ts` listens on the window before anything else does and keeps the first touch to itself: the whole click, a held key until it is let go, the rest of a wheel's roll, and a click that comes with the mouse move that woke the town.
+- `useIdleCamera.ts` says what keeps it off: a panel, a box, a dialog, a call, a game, a share, a text field with the caret in it, a hidden window. The five minutes start again after each. With reduced motion only the controls fade (`setIdle` answers false). In `scene.ts` anything that needs the view ends it first (`endIdle`).
+- To see it at once: `scene/dev` with `?idle=5` (moves of five seconds, shorter but not faster), or in a dev run of the app `localStorage['sei.island.idle'] = '5'` and reload. `dev/browser.mjs idle <folder>` films one round on a clock of its own.
+
 ## Growth: coins, requests, houses, land
 
 The rules run in the main process and the town shows what they did. There are no pages for it yet: `growAct` in `growth/useGrowth.ts` is what they will call.

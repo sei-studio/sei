@@ -257,7 +257,7 @@ export class Engine {
   }
 
   /** left, right, top, bottom of the island round the pivot, seen from this side */
-  private reach(deg: number, all = false): [number, number, number, number] {
+  reach(deg: number, all = false): [number, number, number, number] {
     const a = (deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a), e: [number, number, number, number] = [1e9, -1e9, 1e9, -1e9], [px, py] = PIVOT;
     for (const [x, y, z] of all ? [...this.box, ...this.more] : this.box) {
       const X = (x - px) * c - (y - py) * s, Y = (x - px) * s + (y - py) * c, u = (X - Y) * 24, v = (X + Y) * 12 - z * 29.3939;
@@ -288,9 +288,14 @@ export class Engine {
     this.light.uniforms.uSize.value.set(w, h);
   }
 
+  /** the largest k there is */
+  get most(): number { return Math.max(this.fit + 2, Math.ceil(2.7 * this.dpr)); }
+  /** Another k where the pan is left as it is, for a view that is put together elsewhere. */
+  level(k: number): void { if (k !== this.k) { this.zoomed = k !== this.fit; this.applyK(k); } }
+
   /** Whole steps only, so pixels stay square; the spot at (x, y) stays where it is. True when something changed. */
   zoom(k: number, x: number, y: number): boolean {
-    k = Math.min(Math.max(Math.round(k), this.least), Math.max(this.fit + 2, Math.ceil(2.7 * this.dpr)));
+    k = Math.min(Math.max(Math.round(k), this.least), this.most);
     if (k === this.k) return false;
     const a = (x - this.cw / 2) * (1 / this.k - 1 / k), b = (y - this.ch / 2) * (1 / this.k - 1 / k);
     this.zoomed = k !== this.fit;
@@ -314,7 +319,7 @@ export class Engine {
     return [this.origin[2] + (X - Y) * 24, this.origin[3] + AXIS + (X + Y) * 12];
   }
   /** whole picture pixels, then the rest in screen pixels, so nothing trembles by a whole picture pixel */
-  private offset(): [number, number, number, number] {
+  offset(): [number, number, number, number] {
     const [x, y] = this.centre(), k = this.k, a = x - this.cw / 2 / k, b = y - this.ch / 2 / k, i = Math.floor(a), j = Math.floor(b);
     return [i, j, Math.round((a - i) * k), Math.round((b - j) * k)];
   }

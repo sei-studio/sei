@@ -6,6 +6,8 @@
  *   clicks    a real mouse on every building, from every side
  *   seen      how much of each new thing is seen from the two sides of the town (T845): node browser.mjs seen <out folder> [places.json]
  *   grow      what grew (T845): node browser.mjs grow <out folder> <view.json,...> [sides, 0,2] [n for night too]
+ *   idle      one round of the idle camera as pictures, by a clock of its own (T845): node browser.mjs idle <out folder> [seconds a move, 5]
+ *             [pictures a second, 10] [seed] [full | people=3 | view=flat | turn=2: every second picture of the turn | growth.json ...]; and is the view the same after it?
  *   life      focus, pause, lost graphics, open and close 20 times
  *   cost      times and memory
  */
@@ -94,6 +96,78 @@ const modes = {
         await png(p, `${path.basename(f, '.json')}-${night ? 'night-' : ''}${v}`);
       }
     }
+  },
+
+  async idle() {
+    const [seconds = '5', rate = '10', seed = '1', ...more] = args, has = (n) => more.find((m) => m.startsWith(n)), grown = more.find((m) => m.endsWith('.json'));
+    const p = await open(`?bare${has('night') ? '&night' : ''}`, ...(has('size=')?.slice(5).split('x').map(Number) ?? []));
+    await p.evaluate(async ([full, people, flat, g]) => {
+      const { scene, stats } = window.__island, crowd = stats.crowd;
+      while (![...scene.figures.values()].every(Boolean)) await new Promise((r) => setTimeout(r, 100));
+      if (people) scene.setPeople([...crowd.all.values()].map((w) => w.person).slice(0, people + 1));
+      if (full) {
+        await window.__acts.speed();
+        // Two of them have nothing to do, so that they can be sent around.
+        const all = [...crowd.all.values()].map((w) => w.person), free = all.filter((p) => !p.isPlayer && !p.own?.group).slice(-2);
+        scene.setPeople(all.map((p) => (free.includes(p) ? { ...p, own: undefined } : p)));
+      }
+      if (g) await scene.setGrowth(g);
+      if (flat) scene.setView('flat');
+      await new Promise((r) => setTimeout(r, 4000));
+      while (scene.turning || stats.engine.dirty) await new Promise((r) => setTimeout(r, 200));
+      // From here on nothing runs by itself: each picture is asked for.
+      window.requestAnimationFrame = () => 1;
+      await new Promise((r) => setTimeout(r, 300));
+      const from = crowd.clock(), canvas = document.querySelector('canvas');
+      let now = scene.last;
+      // One for all pictures: a new one each time fills the memory before it is cleared away.
+      const c = document.createElement('canvas'), q = c.getContext('2d', { willReadFrequently: true });
+      c.width = canvas.width; c.height = canvas.height;
+      crowd.clock = () => from + now - window.__film.from;
+      window.__film = {
+        from: now, turned: 0,
+        step(ms, jpg = true, held = 1) {
+          // In the turn all of the town is drawn each time, which takes this machine long.
+          const old = scene.idle?.pose?.turning && ++window.__film.turned % held;
+          // A picture of the page's own may still have come in between, with a later time.
+          scene.last = now;
+          now += ms;
+          scene.lastDraw = old ? now : 0;
+          const a = performance.now();
+          scene.frame(now);
+          canvas.getContext('webgl2').finish();
+          const took = performance.now() - a;
+          q.globalAlpha = 1;
+          if (!old) q.drawImage(canvas, 0, 0);
+          for (const x of document.getAnimations()) {
+            x.pause();
+            if (x.currentTime + ms >= x.effect.getTiming().duration) x.finish();
+            else { x.currentTime += ms; q.globalAlpha = Number(getComputedStyle(x.effect.target).opacity); q.drawImage(x.effect.target, 0, 0); }
+          }
+          return { url: jpg ? c.toDataURL('image/jpeg', 0.93) : c.toDataURL(), took, pose: scene.idle?.pose ?? null };
+        },
+      };
+    }, [!!has('full'), Number(has('people=')?.slice(7) ?? 0), has('view=') === 'view=flat', grown ? JSON.parse(fs.readFileSync(grown, 'utf8')) : null]);
+    const before = await p.evaluate(() => window.__film.step(0, false).url), dt = 1000 / Number(rate), log = [];
+    await p.evaluate(([seconds, seed]) => window.__island.scene.setIdle({ seconds, seed }), [Number(seconds), Number(seed)]);
+    for (let n = 0, begun = 0, was = ''; n < 3000; n++) {
+      const r = await p.evaluate(([dt, walk, held]) => {
+        const { scene, stats } = window.__island, c = stats.crowd, all = [...c.all.values()].filter((w) => !w.person.isPlayer && !w.own && w.pose !== 'sit');
+        // Somebody is always on their way, or there would be nobody to follow.
+        if (walk && all.length && !all.some((w) => w.going)) { const w = all[walk % all.length], to = ['portal', 'jetty', 'guild', 'house1', 'house3', 'terminal', 'house4']; void scene.walk(w.person.id, to[walk % to.length]); }
+        return window.__film.step(dt, true, held);
+      }, [dt, has('still') ? 0 : 1 + Math.floor(n / 40), Number(has('turn=')?.slice(5) ?? 1)]);
+      if (process.env.ISLAND_LOG && n % 5 === 0) console.log(n, JSON.stringify(r.pose), Math.round(r.took));
+      if (r.pose.move === 'wide' && was !== 'wide' && begun++) break;
+      if (r.pose.move !== was) log.push(`${(n / rate).toFixed(1)} s ${r.pose.move} size ${r.pose.k} side ${r.pose.yaw.toFixed(0)}`);
+      was = r.pose.move;
+      fs.writeFileSync(path.join(OUT, `f${String(n).padStart(4, '0')}.jpg`), Buffer.from(r.url.split(',')[1], 'base64'));
+    }
+    console.log(log.join('\n'));
+    // Back: what the player sees when the last picture has faded, against what they had. People walk and water runs, so those stand still here.
+    await p.evaluate(() => { const { stats } = window.__island; stats.crowd.set([]); window.__island.scene.setIdle(null); });
+    const same = await p.evaluate(() => { const e = window.__island.stats.engine; return [e.yaw, e.k, ...e.pan, document.querySelectorAll('canvas').length]; });
+    console.log('back at', same.join(' '), 'first picture', before.length);
   },
 
   /** How much of each new thing is seen from the two sides the town has, with something small on every place there is; or, with a file of [x, y, z], how much of a barrel would be seen there. */
