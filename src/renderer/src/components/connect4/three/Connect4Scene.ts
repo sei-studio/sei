@@ -279,8 +279,10 @@ export class Connect4Scene {
   /**
    * Show `board`. Discs that are new since the last call drop in when
    * `animate` is set; `reset` (a new game) lets the old discs fall out first.
+   * Returns how many seconds each new disc needs to land (for its sound).
    */
-  setBoard(board: Board, opts: { animate: boolean; reset?: boolean }): void {
+  setBoard(board: Board, opts: { animate: boolean; reset?: boolean }): number[] {
+    const landings: number[] = [];
     if (opts.reset) this.releaseAll(opts.animate);
     const seen = new Set<string>();
     let stagger = 0;
@@ -304,7 +306,10 @@ export class Connect4Scene {
         if (opts.animate && !this.stage.reducedMotion) {
           mesh.position.y = GHOST_Y;
           disc.fall = { y: GHOST_Y, v: 0, target, delay: stagger, bounces: 0 };
+          landings.push(stagger / 1000 + Math.sqrt((2 * (GHOST_Y - target)) / GRAVITY));
           stagger += 140;
+        } else if (opts.animate) {
+          landings.push(0);
         }
         this.discRoot.add(mesh);
         this.discs.set(key, disc);
@@ -315,6 +320,7 @@ export class Connect4Scene {
     this.applyWinMaterials();
     this.stage.wake();
     this.stage.invalidate();
+    return landings;
   }
 
   /** Hover affordance over `col` in `color` (null clears it). */

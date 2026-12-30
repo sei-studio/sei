@@ -58,6 +58,8 @@ import {
   type GridPos,
 } from './fleetUtil';
 import { watchWebglContext } from '../tabletop/SceneGuard';
+import { playTableSound } from '../tabletop/tableSounds';
+import { useEndSound } from '../tabletop/useEndSound';
 import { TurnFailedRow } from '../tabletop/TurnFailedRow';
 import hud from '../tabletop/TabletopHud.module.css';
 import { useWindowWatched } from '../tabletop/useWindowWatched';
@@ -90,6 +92,9 @@ interface Callout {
   text: string;
   tone: 'hit' | 'miss' | 'sunk';
 }
+
+/** Seconds until a new peg reaches the board (FleetScene's splash). */
+const PEG_LANDS_S = 0.26;
 
 const EMPTY_CELLS: BATTLESHIPCell[][] = Array.from({ length: BATTLESHIP_ROWS }, () =>
   Array<BATTLESHIPCell>(BATTLESHIP_COLS).fill('empty'),
@@ -190,7 +195,10 @@ export function FleetBoard3D({
         : rec.hit
           ? t('{name} hit your fleet', { name: companionName })
           : t('{name} missed', { name: companionName });
-    setCallout({ id: Date.now(), text, tone: rec.sunkShip ? 'sunk' : rec.hit ? 'hit' : 'miss' });
+    const tone = rec.sunkShip ? 'sunk' : rec.hit ? 'hit' : 'miss';
+    setCallout({ id: Date.now(), text, tone });
+    if (!byPlayer) playTableSound('shot');
+    playTableSound(tone, PEG_LANDS_S);
   }, [game, companionName, t]);
   useEffect(() => {
     if (!callout) return;
@@ -274,6 +282,8 @@ export function FleetBoard3D({
     scene?.setEnded(status === 'ended');
   }, [scene, status]);
 
+  useEndSound(gameId, status, game?.result ? (game.result.winner === null ? 'draw' : game.result.winner === 'player' ? 'win' : 'loss') : null);
+
   useEffect(() => {
     scene?.setThinking(!!game && active && game.aiThinking && !aiFailed);
   }, [scene, active, game?.aiThinking, aiFailed, game]);
@@ -285,6 +295,7 @@ export function FleetBoard3D({
     if (origin) setDraft(without(base, name));
     setHeld({ name, horizontal: origin ? origin.horizontal : true, grab, origin, sticky });
     setSelected(name);
+    playTableSound('lift');
   }
 
   /** Put the held ship down (or back); returns the draft it leaves. */
@@ -297,7 +308,10 @@ export function FleetBoard3D({
       // Did not fit: it goes back where it was.
       next = [...without(draft, held.name), held.origin];
     }
-    if (next !== draft) setDraft(next);
+    if (next !== draft) {
+      setDraft(next);
+      playTableSound('place');
+    }
     setHeld(null);
     return next;
   }
@@ -316,7 +330,10 @@ export function FleetBoard3D({
     const p = target ?? draft.find((d) => d.name === selected) ?? null;
     if (!p) return;
     const next = rotated(draft, p, cursor && target ? segmentOf(p, cursor) : 0);
-    if (next) setDraft([...without(draft, p.name), next]);
+    if (next) {
+      setDraft([...without(draft, p.name), next]);
+      playTableSound('place');
+    }
   }
 
   async function confirmFleet(ships: BATTLESHIPPlacement[]): Promise<void> {
@@ -397,6 +414,7 @@ export function FleetBoard3D({
         const next = rotated([...draft, held.origin], held.origin, held.grab);
         setDraft([...draft, next ?? held.origin]);
         setHeld(null);
+        playTableSound('place');
       } else {
         setHeld({ ...held, sticky: true });
       }
@@ -409,6 +427,7 @@ export function FleetBoard3D({
   function fire(pos: GridPos): void {
     if (!game || !canFire || !canFireAt(game, pos)) return;
     setPending({ pos, shots: game.history.length });
+    playTableSound('shot');
     void Promise.resolve(onFire?.(pos.row, pos.col)).then((ok) => {
       if (ok === false) setPending(null);
     });
@@ -502,6 +521,9 @@ export function FleetBoard3D({
               ? t('Your turn')
               : t("{name}'s turn", { name: companionName });
 
+  // Until the player's first shot: where to click and what the pegs mean.
+  const firstShot = canFire && !aiFailed && !game?.history.some((h) => h.by === 'player');
+
   let liveHint = '';
   if (keyboard && cursor) {
     const coord = coordName(cursor);
@@ -566,6 +588,11 @@ export function FleetBoard3D({
               <div className={hud.subTag}>{t('Drag ships onto your waters. Click one to turn it.')}</div>
             )
           ) : null}
+          {firstShot ? (
+            <div className={`${hud.subTag} ${hud.firstHint}`}>
+              {t("Click a square in {name}'s waters to fire. White is a miss, red is a hit.", { name: companionName })}
+            </div>
+          ) : null}
           {callout ? (
             <div
               key={callout.id}
@@ -595,6 +622,7 @@ export function FleetBoard3D({
             onClick={() => {
               setHeld(null);
               setDraft(randomFleetPlacement());
+              playTableSound('place');
             }}
           >
             {t('Random')}

@@ -166,6 +166,14 @@
   text-shadow: var(--scene-text-shadow);
 }
 
+/* First turn only: what to click. Longer than a tag, so it may wrap. */
+.firstHint {
+  max-width: min(560px, 80vw);
+  white-space: normal;
+  text-align: center;
+  line-height: 1.5;
+}
+
 /* "{Name} couldn't move" + Try again: the turn line with a borderless action. */
 .turnRow {
   display: flex;

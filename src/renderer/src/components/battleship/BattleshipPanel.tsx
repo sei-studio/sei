@@ -33,6 +33,7 @@ import { FlagIcon } from '../icons';
 import type { BATTLESHIPResult } from '@shared/battleshipIpc';
 import { FleetBoard3D } from './FleetBoard3D';
 import { SceneBoundary, SceneFailedNotice } from '../tabletop/SceneGuard';
+import { TableSoundButton } from '../tabletop/TableSoundButton';
 import { startErrorText } from '../tabletop/startError';
 import hud from '../tabletop/TabletopHud.module.css';
 
@@ -152,7 +153,7 @@ export function BattleshipPanel({ characterId }: BattleshipPanelProps): React.Re
             <div className={hud.launchScrim} />
             <div className={hud.launchContent}>
               <h3 className={hud.launchTitle}>{t('Fleet Battle')}</h3>
-              <p className={hud.launchHint}>{t('Hide your fleet, then take turns firing.')}</p>
+              <p className={hud.launchHint}>{t("Hide your fleet, then take turns firing at {name}'s. Sink all five ships first to win.", { name })}</p>
               {startErr ? (
                 <p className={hud.launchError} role="alert">
                   {startErr}
@@ -192,16 +193,19 @@ export function BattleshipPanel({ characterId }: BattleshipPanelProps): React.Re
                     </Button>
                   </span>
                 ) : (
-                  <button
-                    type="button"
-                    className={`${hud.ctrlBtn} ${hud.ctrlDanger}`}
-                    onClick={() => setConfirmResign(true)}
-                    aria-label={t('Resign')}
-                    data-tip={t('Resign')}
-                    data-tip-edge="left"
-                  >
-                    <FlagIcon size={16} />
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className={`${hud.ctrlBtn} ${hud.ctrlDanger}`}
+                      onClick={() => setConfirmResign(true)}
+                      aria-label={t('Resign')}
+                      data-tip={t('Resign')}
+                      data-tip-edge="left"
+                    >
+                      <FlagIcon size={16} />
+                    </button>
+                    <TableSoundButton />
+                  </>
                 )}
               </div>
             ) : null}

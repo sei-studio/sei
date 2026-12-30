@@ -27,6 +27,7 @@ import { FlagIcon } from '../icons';
 import type { CONNECT4GameState, CONNECT4Result } from '@shared/connect4Ipc';
 import { Connect4Board3D } from './Connect4Board3D';
 import { SceneBoundary, SceneFailedNotice } from '../tabletop/SceneGuard';
+import { TableSoundButton } from '../tabletop/TableSoundButton';
 import { startErrorText } from '../tabletop/startError';
 import hud from '../tabletop/TabletopHud.module.css';
 
@@ -142,6 +143,7 @@ export function CONNECT4Panel({ characterId }: CONNECT4PanelProps): React.ReactE
             <div className={hud.launchScrim} />
             <div className={hud.launchContent}>
               <h3 className={hud.launchTitle}>{t('Four in a Row')}</h3>
+              <p className={hud.launchHint}>{t('Drop your pieces and line up four in a row before {name} does.', { name })}</p>
               <div className={hud.sideRow} role="radiogroup" aria-label={t('Your side')}>
                 {SIDE_OPTIONS.map((opt, i) => (
                   <React.Fragment key={opt.value}>
@@ -205,16 +207,19 @@ export function CONNECT4Panel({ characterId }: CONNECT4PanelProps): React.ReactE
                     </Button>
                   </span>
                 ) : (
-                  <button
-                    type="button"
-                    className={`${hud.ctrlBtn} ${hud.ctrlDanger}`}
-                    onClick={() => setConfirmResign(true)}
-                    aria-label={t('Resign')}
-                    data-tip={t('Resign')}
-                    data-tip-edge="left"
-                  >
-                    <FlagIcon size={16} />
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className={`${hud.ctrlBtn} ${hud.ctrlDanger}`}
+                      onClick={() => setConfirmResign(true)}
+                      aria-label={t('Resign')}
+                      data-tip={t('Resign')}
+                      data-tip-edge="left"
+                    >
+                      <FlagIcon size={16} />
+                    </button>
+                    <TableSoundButton />
+                  </>
                 )}
               </div>
             ) : null}

@@ -21,6 +21,8 @@ import type { CONNECT4Color, CONNECT4GameState } from '@shared/connect4Ipc';
 import { Connect4Scene } from './three/Connect4Scene';
 import { COLS, ROWS, landingRow, winningCells, type Board } from './connect4Util';
 import { watchWebglContext } from '../tabletop/SceneGuard';
+import { playTableSound } from '../tabletop/tableSounds';
+import { useEndSound } from '../tabletop/useEndSound';
 import { TurnFailedRow } from '../tabletop/TurnFailedRow';
 import hud from '../tabletop/TabletopHud.module.css';
 import { useWindowWatched } from '../tabletop/useWindowWatched';
@@ -125,7 +127,9 @@ export function Connect4Board3D({
     if (!scene) return;
     const prev = shown.current;
     const reset = prev.gameId !== null && prev.gameId !== (game?.gameId ?? null);
-    scene.setBoard(board, { animate: !prev.first, reset });
+    // One sound per disc as it lands; a catch-up of several stays short.
+    const landings = scene.setBoard(board, { animate: !prev.first, reset });
+    for (const secs of landings.slice(0, 3)) playTableSound('drop', secs);
     shown.current = { gameId: game?.gameId ?? null, first: false };
   }, [scene, board, game?.gameId]);
 
@@ -146,6 +150,8 @@ export function Connect4Board3D({
   useEffect(() => {
     scene?.setEnded(game?.status === 'ended');
   }, [scene, game?.status]);
+
+  useEndSound(gameId, game?.status ?? null, game?.result ? (game.result.winner === null ? 'draw' : game.result.winner === game.playerColor ? 'win' : 'loss') : null);
 
   // ── Intents ───────────────────────────────────────────────────────────────
   function drop(col: number): void {
@@ -201,6 +207,9 @@ export function Connect4Board3D({
         ? t('Your turn')
         : t("{name}'s turn", { name: companionName });
 
+  // Until the player's first disc is in: what to click and what counts.
+  const firstTurn = canPlay && !aiFailed && !game?.board.some((row) => row.includes(playerColor));
+
   const hoverFull = hoverCol !== null && landingRow(board, hoverCol) < 0;
   const liveHint =
     keyboard && hoverCol !== null
@@ -242,6 +251,11 @@ export function Connect4Board3D({
               {turnLabel}
             </div>
           )}
+          {firstTurn ? (
+            <div className={`${hud.subTag} ${hud.firstHint}`}>
+              {t('Click a column to drop your disc. Across, up and diagonal all count.')}
+            </div>
+          ) : null}
         </div>
       ) : null}
 

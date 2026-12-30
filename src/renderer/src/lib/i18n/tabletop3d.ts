@@ -13,13 +13,16 @@
 type Dict = Record<string, string>;
 
 const ZH: Dict = {
+  'Click a column to drop your disc. Across, up and diagonal all count.': '点击一列落下你的棋子。横、竖、斜连成四子都算。',
+  "Click a square in {name}'s waters to fire. White is a miss, red is a hit.": '点击{name}海域中的格子开炮。白色是未命中，红色是命中。',
+  'Mute game sounds': '关闭游戏音效',
+  'Turn game sounds on': '打开游戏音效',
   '{name} is placing ships…': '{name}正在布置舰队…',
   'Four in a Row board. Left and Right pick a column, Enter drops a disc.': '四子棋棋盘。左右方向键选择列，回车键落子。',
   'Red': '红色',
   'Yellow': '黄色',
   'Column {c}': '第{c}列',
   'Column {c} is full': '第{c}列已满',
-  'Hide your fleet, then take turns firing.': '先布置好你的舰队，然后轮流开炮。',
   'Drag ships onto your waters. Click one to turn it.': '把舰船拖到你的海域。点击舰船可以旋转。',
   'Fleet setup. Keys 1 to 5 pick a ship, arrows move it, R rotates, Enter places it.': '布置舰队。数字键1到5选择舰船，方向键移动，R键旋转，回车键放下。',
   'Fleet Battle board. Arrow keys aim at the enemy waters, Enter fires.': '舰队对战棋盘。方向键瞄准敌方海域，回车键开炮。',
@@ -41,13 +44,16 @@ const ZH: Dict = {
 };
 
 const JA: Dict = {
+  'Click a column to drop your disc. Across, up and diagonal all count.': '列をクリックしてコマを落とします。横、縦、斜めのどれでもOKです。',
+  "Click a square in {name}'s waters to fire. White is a miss, red is a hit.": '{name}の海域のマスをクリックして砲撃します。白ははずれ、赤は命中です。',
+  'Mute game sounds': 'ゲームの音を消す',
+  'Turn game sounds on': 'ゲームの音を出す',
   '{name} is placing ships…': '{name}が艦隊を配置中…',
   'Four in a Row board. Left and Right pick a column, Enter drops a disc.': '四目並べの盤面。左右キーで列を選び、Enterでディスクを落とします。',
   'Red': '赤',
   'Yellow': '黄',
   'Column {c}': '{c}列目',
   'Column {c} is full': '{c}列目は満杯です',
-  'Hide your fleet, then take turns firing.': '艦隊を隠したら、交代で砲撃します。',
   'Drag ships onto your waters. Click one to turn it.': '艦を自分の海域へドラッグ。クリックで向きを変えます。',
   'Fleet setup. Keys 1 to 5 pick a ship, arrows move it, R rotates, Enter places it.': '艦隊の配置。1から5キーで艦を選び、矢印キーで動かし、Rで回転、Enterで置きます。',
   'Fleet Battle board. Arrow keys aim at the enemy waters, Enter fires.': '艦隊バトルの盤面。矢印キーで敵の海域を狙い、Enterで砲撃します。',
@@ -69,13 +75,16 @@ const JA: Dict = {
 };
 
 const RU: Dict = {
+  'Click a column to drop your disc. Across, up and diagonal all count.': 'Нажми на столбец, чтобы бросить фишку. Считаются ряды по горизонтали, вертикали и диагонали.',
+  "Click a square in {name}'s waters to fire. White is a miss, red is a hit.": 'Нажми на клетку в водах соперника ({name}), чтобы выстрелить. Белый: мимо. Красный: попадание.',
+  'Mute game sounds': 'Выключить звуки игры',
+  'Turn game sounds on': 'Включить звуки игры',
   '{name} is placing ships…': '{name} расставляет корабли…',
   'Four in a Row board. Left and Right pick a column, Enter drops a disc.': 'Доска «Четыре в ряд». Влево и вправо выбирают столбец, Enter бросает фишку.',
   'Red': 'Красные',
   'Yellow': 'Жёлтые',
   'Column {c}': 'Столбец {c}',
   'Column {c} is full': 'Столбец {c} заполнен',
-  'Hide your fleet, then take turns firing.': 'Спрячь свой флот, потом стреляйте по очереди.',
   'Drag ships onto your waters. Click one to turn it.': 'Перетащи корабли в свои воды. Щёлкни по кораблю, чтобы повернуть.',
   'Fleet setup. Keys 1 to 5 pick a ship, arrows move it, R rotates, Enter places it.': 'Расстановка флота. Клавиши 1-5 выбирают корабль, стрелки двигают, R поворачивает, Enter ставит.',
   'Fleet Battle board. Arrow keys aim at the enemy waters, Enter fires.': 'Поле «Битвы флотов». Стрелки наводят на воды противника, Enter стреляет.',
@@ -97,13 +106,16 @@ const RU: Dict = {
 };
 
 const PT_BR: Dict = {
+  'Click a column to drop your disc. Across, up and diagonal all count.': 'Clique em uma coluna para soltar sua peça. Vale na horizontal, na vertical e na diagonal.',
+  "Click a square in {name}'s waters to fire. White is a miss, red is a hit.": 'Clique em um quadrado nas águas de {name} para atirar. Branco: errou. Vermelho: acertou.',
+  'Mute game sounds': 'Silenciar sons do jogo',
+  'Turn game sounds on': 'Ativar sons do jogo',
   '{name} is placing ships…': '{name} está posicionando os navios…',
   'Four in a Row board. Left and Right pick a column, Enter drops a disc.': 'Tabuleiro de Quatro em linha. Esquerda e Direita escolhem a coluna, Enter solta a peça.',
   'Red': 'Vermelho',
   'Yellow': 'Amarelo',
   'Column {c}': 'Coluna {c}',
   'Column {c} is full': 'A coluna {c} está cheia',
-  'Hide your fleet, then take turns firing.': 'Esconda sua frota e depois atirem um de cada vez.',
   'Drag ships onto your waters. Click one to turn it.': 'Arraste os navios para as suas águas. Clique em um para girar.',
   'Fleet setup. Keys 1 to 5 pick a ship, arrows move it, R rotates, Enter places it.': 'Montagem da frota. As teclas 1 a 5 escolhem um navio, as setas movem, R gira, Enter posiciona.',
   'Fleet Battle board. Arrow keys aim at the enemy waters, Enter fires.': 'Tabuleiro de Batalha de frotas. As setas miram nas águas inimigas, Enter atira.',
@@ -125,13 +137,16 @@ const PT_BR: Dict = {
 };
 
 const ES: Dict = {
+  'Click a column to drop your disc. Across, up and diagonal all count.': 'Haz clic en una columna para soltar tu ficha. Vale en horizontal, vertical y diagonal.',
+  "Click a square in {name}'s waters to fire. White is a miss, red is a hit.": 'Haz clic en una casilla de las aguas de {name} para disparar. Blanco: agua. Rojo: tocado.',
+  'Mute game sounds': 'Silenciar sonidos del juego',
+  'Turn game sounds on': 'Activar sonidos del juego',
   '{name} is placing ships…': '{name} está colocando sus barcos…',
   'Four in a Row board. Left and Right pick a column, Enter drops a disc.': 'Tablero de Cuatro en raya. Izquierda y Derecha eligen la columna, Enter suelta la ficha.',
   'Red': 'Rojo',
   'Yellow': 'Amarillo',
   'Column {c}': 'Columna {c}',
   'Column {c} is full': 'La columna {c} está llena',
-  'Hide your fleet, then take turns firing.': 'Esconde tu flota y luego disparen por turnos.',
   'Drag ships onto your waters. Click one to turn it.': 'Arrastra los barcos a tus aguas. Haz clic en uno para girarlo.',
   'Fleet setup. Keys 1 to 5 pick a ship, arrows move it, R rotates, Enter places it.': 'Despliegue de la flota. Las teclas 1 a 5 eligen un barco, las flechas lo mueven, R lo gira, Enter lo coloca.',
   'Fleet Battle board. Arrow keys aim at the enemy waters, Enter fires.': 'Tablero de Batalla de flotas. Las flechas apuntan a las aguas enemigas, Enter dispara.',
@@ -153,13 +168,16 @@ const ES: Dict = {
 };
 
 const IT: Dict = {
+  'Click a column to drop your disc. Across, up and diagonal all count.': 'Fai clic su una colonna per far cadere il tuo gettone. Vale in orizzontale, verticale e diagonale.',
+  "Click a square in {name}'s waters to fire. White is a miss, red is a hit.": 'Fai clic su una casella nelle acque di {name} per sparare. Bianco: acqua. Rosso: colpito.',
+  'Mute game sounds': 'Disattiva i suoni del gioco',
+  'Turn game sounds on': 'Attiva i suoni del gioco',
   '{name} is placing ships…': '{name} sta piazzando le navi…',
   'Four in a Row board. Left and Right pick a column, Enter drops a disc.': 'Tavola di Quattro in fila. Sinistra e Destra scelgono la colonna, Invio lascia cadere il gettone.',
   'Red': 'Rosso',
   'Yellow': 'Giallo',
   'Column {c}': 'Colonna {c}',
   'Column {c} is full': 'La colonna {c} è piena',
-  'Hide your fleet, then take turns firing.': 'Nascondi la tua flotta, poi sparate a turno.',
   'Drag ships onto your waters. Click one to turn it.': 'Trascina le navi nelle tue acque. Fai clic su una per ruotarla.',
   'Fleet setup. Keys 1 to 5 pick a ship, arrows move it, R rotates, Enter places it.': 'Schieramento della flotta. I tasti da 1 a 5 scelgono una nave, le frecce la spostano, R la ruota, Invio la posiziona.',
   'Fleet Battle board. Arrow keys aim at the enemy waters, Enter fires.': 'Tavola di Battaglia tra flotte. Le frecce mirano alle acque nemiche, Invio spara.',
