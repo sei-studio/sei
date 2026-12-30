@@ -18,7 +18,7 @@ const chk = (l: Layer, P: Pose): Layer =>
   );
 export function figure(spec: Spec, dir: Dir, P: Pose, opt: { pal: Palette; face?: Expression }): Cell {
   if (spec.h) P = { ...P, bob: P.bob + spec.h };
-  if (spec.held && !P.carry && !P.sit) {
+  if (spec.held && !P.carry && !P.hold && !P.sit) {
     P = { ...P };
     if (dir === 'l' || dir === 'r') {
       P.ha = [5, 3];
@@ -91,7 +91,7 @@ export function figure(spec: Spec, dir: Dir, P: Pose, opt: { pal: Palette; face?
   put(ex.glasses, { shade: false });
   put(ex.top, { line: 0 });
   if (d !== 's') put([held(X)], { line: 0 });
-  if (P.carry) put([C.box(X)], { line: 0 });
+  if (P.carry && !P.bare) put([C.box(X)], { line: 0 });
   s.outline();
   return s.render(opt.pal, left);
 }

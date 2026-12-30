@@ -4,21 +4,13 @@
  */
 import React, { useEffect, useRef, useState } from 'react';
 import type { TownIcon, TownSnapshot } from '@shared/town';
+import type { ActIcon } from '@shared/townActs';
+import { PIXELS } from './icons';
 import { moveTo, useFollow, type Drawn } from './follow';
 import type { IslandScene } from './sceneFactory';
 import styles from './Island.module.css';
 
-/** 11 by 11 squares. */
-const PIXELS: Record<TownIcon, readonly string[]> = {
-  note: ['....#######', '....#######', '....#.....#', '....#.....#', '....#.....#', '....#.....#', '.####..####', '#####.#####', '#####.#####', '.###...###.'],
-  heart: ['.###...###.', '#####.#####', '###########', '###########', '###########', '.#########.', '..#######..', '...#####...', '....###....', '.....#.....'],
-  fish: ['...........', '....####..#', '..######.##', '.##.#######', '###########', '###########', '.##########', '..######.##', '....####..#', '...........'],
-  zzz: ['#######....', '....##.....', '...##......', '..##.......', '#######....', '.......####', '.........#.', '........#..', '.......####', '...........'],
-  wave: ['...#.#.....', '..##.##.#..', '..##.##.##.', '#.##.##.##.', '##.#######.', '##########.', '.#########.', '..#######..', '..#######..', '...#####...'],
-  laugh: ['...#####...', '.##.....##.', '.#.......#.', '#..#...#..#', '#.#.#.#.#.#', '#.........#', '#.#######.#', '.#.#####.#.', '.##.###.##.', '...#####...'],
-};
-
-function Icon({ name }: { name: TownIcon }): React.ReactElement {
+function Icon({ name }: { name: ActIcon }): React.ReactElement {
   const d = PIXELS[name].flatMap((row, y) => [...row].map((c, x) => (c === '#' ? `M${x} ${y}h1v1h-1z` : ''))).join('');
   return (
     <svg viewBox="0 0 11 10" fill="currentColor" shapeRendering="crispEdges" aria-hidden="true">
@@ -37,7 +29,7 @@ function turnOf(id: string, seconds: number): boolean {
 }
 
 /** One picture, kept over its head. */
-function Over({ id, name, scene, drawn }: { id: string; name: TownIcon; scene: IslandScene; drawn: Drawn }): React.ReactElement {
+function Over({ id, name, scene, drawn }: { id: string; name: ActIcon; scene: IslandScene; drawn: Drawn }): React.ReactElement {
   const ref = useRef<HTMLDivElement | null>(null);
   useFollow(() => {
     const el = ref.current;
@@ -68,11 +60,14 @@ export function TownIcons({ town, gestures, scene, drawn, except }: TownIconsPro
     const timer = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
     return () => window.clearInterval(timer);
   }, []);
-  const shown: [string, TownIcon][] = [];
+  const shown: [string, ActIcon][] = [];
   for (const [id, f] of Object.entries(town?.figures ?? {})) {
     if (id === except) continue;
     if (gestures[id]) shown.push([id, gestures[id]]);
-    else if (f.icon && !f.walking && turnOf(id, now) && scene.where(id)?.moving === false) shown.push([id, f.icon]);
+    else if (f.own) {
+      const own = scene.iconOf(id);
+      if (own) shown.push([id, own]);
+    } else if (f.icon && !f.walking && turnOf(id, now) && scene.where(id)?.moving === false) shown.push([id, f.icon]);
   }
   return (
     <>

@@ -19,7 +19,7 @@ let c: Crowd;
 
 /** useTown.ts without React: hands the people over, and tells how their walks end. */
 function show(): void {
-  given = s.snapshot(now);
+  given = s.snapshot();
   c.set([{ id: PLAYER_ID, name: 'Mika', figure: 'kai', isPlayer: true, at: 'yourHouse' }, ...party.map((p): Person => ({ id: p.id, name: p.name, figure: 'kai', ...standFor(p.id, 'guild', null, given) }))]);
 }
 let given: ReturnType<TownState['snapshot']>;
@@ -76,7 +76,7 @@ describe('come with me', () => {
     expect(ask('sui', 'stay').text).toBe('You are staying where you are.');
     run(20);
     expect(Math.hypot(body('sui').x - x, body('sui').y - y)).toBeLessThan(0.6);
-    expect(around('sui')).toMatch(/^You look around\. You are out on the island\. The figure of the player is on the bridge\./);
+    expect(around('sui')).toMatch(/^You look around\. You are out on the island\. (?:Before that you were [^.]+\. )?The figure of the player is on the bridge\./);
   });
   it('"stay" after a walk together leaves her standing beside the player', () => {
     ask('sui', 'follow');

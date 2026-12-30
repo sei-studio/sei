@@ -5,7 +5,7 @@ export type RGB = [number, number, number];
 /** The drawn sides; 's' is drawn facing right and mirrored for left. */
 export type Side = 'f' | 's' | 'b';
 export type Dir = 'f' | 'l' | 'r' | 'b';
-export type PoseKind = 'stand' | 'idle' | 'walk' | 'sit' | 'carry';
+export type PoseKind = 'stand' | 'idle' | 'walk' | 'sit' | 'carry' | 'hands' | 'hold' | 'sithold';
 
 export interface Pose {
   kind: PoseKind;
@@ -23,6 +23,13 @@ export interface Pose {
   hb: [number, number];
   sit: boolean;
   carry: boolean;
+  /** Arms as for the box, without it. */
+  bare?: boolean;
+  /** The near hand in front with something small, or both together in the lap. */
+  hold?: boolean;
+  lap?: boolean;
+  /** Those hands this many pixels higher. */
+  up?: number;
   blink: boolean;
   ph?: number;
 }

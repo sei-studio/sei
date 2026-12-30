@@ -2,7 +2,7 @@
  * Drawing without holding up the window. One sheet for the town takes about a tenth of a second and a tab of the maker shows up to 32 small
  * figures, so everything is drawn a few pictures at a time, one job after the other, and kept.
  */
-import { COLUMNS, drawCells, ROWS_OF_SHEET, type Pixels } from './sheet';
+import { columnsOf, drawCells, ROWS_OF_SHEET, type ExtraPose, type Pixels } from './sheet';
 import type { Look } from './look';
 import { H as CELL_H, W as CELL_W } from './grid';
 import type { Dir, PoseKind } from './types';
@@ -70,13 +70,14 @@ class Kept<T> {
   }
 }
 
-const sheets = new Kept<Promise<Pixels>>(12);
+const sheets = new Kept<Promise<Pixels>>(24);
 /** Sheets being drawn. */
 const open = new Map<string, Job>();
 
-/** The sheet the town walks with. Asking again for a look costs nothing. */
-export function sheetSoon(look: Look): Promise<Pixels> {
-  const key = JSON.stringify(look),
+/** The sheet the town walks with, or one of its other poses. Asking again for a look costs nothing. */
+export function sheetSoon(look: Look, extra?: ExtraPose): Promise<Pixels> {
+  const key = (extra ?? '') + JSON.stringify(look),
+    COLUMNS = columnsOf(extra),
     old = sheets.get(key);
   if (old) return old;
   const next = new Promise<Pixels>((done, fail) => {
@@ -93,12 +94,12 @@ export function sheetSoon(look: Look): Promise<Pixels> {
           for (let y = 0; y < CELL_H; y++) data.set(cell.data.subarray(y * CELL_W * 4, (y + 1) * CELL_W * 4), ((row * CELL_H + y) * width + col * CELL_W) * 4);
         } catch (err) {
           open.delete(key);
-          if (key === JSON.stringify(PLAIN)) {
+          if (JSON.stringify(look) === JSON.stringify(PLAIN)) {
             sheets.delete(key);
             fail(err as Error);
           } else {
             console.warn('[sei] a figure could not be drawn', err);
-            sheetSoon(PLAIN).then(done, fail);
+            sheetSoon(PLAIN, extra).then(done, fail);
           }
           return true;
         }

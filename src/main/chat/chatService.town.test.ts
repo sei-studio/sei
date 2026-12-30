@@ -104,24 +104,22 @@ async function conversation(): Promise<Req[]> {
 const BEFORE = './testdata/turns-without-town.txt';
 
 describe('off', () => {
-  it('every turn is byte for byte what it was before there was a town', async () => {
-    const off: Record<string, () => void> = {
-      'the classic home': () => island(false),
-      'a build without the island': () => vi.stubEnv('VITE_SEI_ISLAND', ''),
-      'an app that never wired the town': () => initTown(null),
-      'the graphics failed, or a guided tour shows Classic': () => void townShown(false),
-    };
-    for (const [why, set] of Object.entries(off)) {
-      await fresh();
-      vi.stubEnv('VITE_SEI_ISLAND', '1');
-      island(true);
-      set();
-      await drainScopedWrites();
-      const said = turnsAsText(await conversation());
-      expect(said, why).not.toMatch(/floating island/);
-      await expect(said, why).toMatchFileSnapshot(BEFORE);
-    }
-  });
+  // A whole conversation of every kind of turn each time: seconds on a computer that is busy with something else.
+  it.each<[string, () => void]>([
+    ['the classic home', () => island(false)],
+    ['a build without the island', () => vi.stubEnv('VITE_SEI_ISLAND', '')],
+    ['an app that never wired the town', () => initTown(null)],
+    ['the graphics failed, or a guided tour shows Classic', () => void townShown(false)],
+  ])('every turn is byte for byte what it was before there was a town: %s', async (_, set) => {
+    await fresh();
+    vi.stubEnv('VITE_SEI_ISLAND', '1');
+    island(true);
+    set();
+    await drainScopedWrites();
+    const said = turnsAsText(await conversation());
+    expect(said).not.toMatch(/floating island/);
+    await expect(said).toMatchFileSnapshot(BEFORE);
+  }, 60_000);
   it('the setting alone is not enough: no town until the window shows it, and none after it is gone', async () => {
     spies.create.mockImplementation(async () => text('ok'));
     const town = (): boolean => knowsTown(reqs().at(-1)!);
@@ -231,7 +229,7 @@ describe('the tool in a turn', () => {
   it('a look gets another round, and only what she says then is shown', async () => {
     spies.create.mockResolvedValueOnce(calls('let me see', { do: 'look' })).mockResolvedValueOnce(text('all at home, it seems'));
     const r = JSON.stringify(await say('who is around?'));
-    expect(JSON.stringify(reqs()[1].messages.at(-1))).toContain('You look around. You are at your house.');
+    expect(JSON.stringify(reqs()[1].messages.at(-1))).toMatch(/You look around\. You are [^"]+\. (?:[^"]* )?Pip is /);
     expect(r).toContain('all at home');
     expect(r).not.toContain('let me see');
   });

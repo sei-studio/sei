@@ -7,6 +7,7 @@
  * The scene fills the canvas's css size and follows it. All positions are css pixels from the canvas's top left corner.
  */
 import { openScene } from './scene';
+import type { ActIcon, TownPlay } from '../../../../shared/townActs';
 import type { GrowView } from './grow/plan';
 
 export type { GrowView } from './grow/plan';
@@ -27,6 +28,8 @@ export interface Person {
   sit?: boolean;
   /** Walks along with this person. */
   follows?: string;
+  /** What they do by themselves now. It says where they are for as long as it is there; without it `at` counts again. */
+  own?: TownPlay;
   speech?: string | null;
 }
 /** Where someone is: a place when they rest at one or near it. */
@@ -43,6 +46,8 @@ export interface IslandScene {
   /** Moves in place; a person who walks or sits stays as they are. */
   gesture(id: string, g: Gesture): void;
   where(id: string): Whereabouts | null;
+  /** The small picture that belongs to what they do right now, while it should be seen. */
+  iconOf(id: string): ActIcon | null;
   /** The place a spot on the ground belongs to, null in the open. */
   placeAt(s: { x: number; y: number }): PlaceId | null;
   /** One short step towards that side of the screen, for the arrow keys; called again while the key is held. */

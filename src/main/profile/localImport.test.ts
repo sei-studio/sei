@@ -133,10 +133,19 @@ describe('importLocalProfileInto', () => {
     await seedLocalChar(UUID_USER, { withAssets: true });
     await seedLocalChar(SUI, { isDefault: true });
     await seedLocalConfig('Steve', 'Boss');
+    vi.stubEnv('VITE_SEI_ISLAND', '1');
+    const town = path.join(profileRootFor('local'), 'town', 'town.json');
+    await mkdir(path.dirname(town), { recursive: true });
+    await writeFile(town, JSON.stringify({ v: 1, beings: { [UUID_USER]: { at: 'jetty' }, [SUI]: { at: 'jetty' } }, days: [], note: { [UUID_USER]: [[1, 0, 0, 5]], [SUI]: [[1, 0, 0, 5]] } }));
 
     // Caller switches scope to the account before importing.
     setActiveScope(UUID_ACCOUNT);
     const res = await importLocalProfileInto(UUID_ACCOUNT);
+    vi.unstubAllEnvs();
+
+    // What they did on the island of the local profile is gone from there.
+    const { beings, note } = JSON.parse(await readFile(town, 'utf8')) as Record<string, object>;
+    expect([Object.keys(beings), Object.keys(note)]).toEqual([[SUI], [SUI]]);
 
     expect(res.imported).toEqual([UUID_USER]);
     expect(res.failed).toEqual([]);

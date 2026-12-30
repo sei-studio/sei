@@ -179,6 +179,12 @@ export async function reconcileLocalOwnershipOnSignIn(
 }
 
 async function deleteLocalChar(id: string): Promise<void> {
+  const town = paths.townPath();
+  await dropLocalFiles(id);
+  // T845: what she did in the island's town.
+  await import('../town/town').then((m) => m.townForgetIn(town, [id])).catch(() => {});
+}
+async function dropLocalFiles(id: string): Promise<void> {
   // Hand-rolled rather than calling characterStore.deleteCharacter so we
   // skip the cloud-mirror delete enqueue — the cloud row is owned by someone
   // else and we have no business asking Supabase to delete it.

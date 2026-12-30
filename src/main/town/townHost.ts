@@ -21,7 +21,8 @@ import { isCallActive } from '../voice/callState';
 import { initGrow, lookFor } from './grow';
 import { rowsSince } from './growRows';
 import { partyCards, type PartyCard } from './partyCards';
-import { initTown, townBuilt, townReport } from './town';
+import { traitsOf } from './islandFacts';
+import { growsFor, initTown, townBuilt, townReport } from './town';
 
 export function doingFrom(o: { status: BotStatus | undefined; chess: boolean; draw: boolean; share: boolean; call: boolean }): TownDoing | null {
   if (o.share) return { kind: 'share' };
@@ -45,16 +46,15 @@ export function wireTown(deps: { statusOf(characterId: string): BotStatus | unde
     };
     return (await cards()).filter((c) => countsAsHomeSlot(c, opts));
   };
+  const lookOf = (cfg: Pick<UserConfig, 'island_looks'>, id: string): Record<string, unknown> | null =>
+    lookFor(id, (cfg.island_looks?.[id] as { look?: Record<string, unknown> } | undefined)?.look);
   initGrow({
-    async people() {
+    ...growsFor(async () => {
       const cfg = await loadConfig();
       const all = await party(cfg);
       const housed = new Map([...housesOf(all)].map(([house, c]) => [c.id, house]));
-      return all.map((c) => {
-        const row = cfg.island_looks?.[c.id] as { look?: Record<string, unknown> } | undefined;
-        return { id: c.id, housed: housed.has(c.id), house: housed.get(c.id), look: lookFor(c.id, row?.look), about: c.about };
-      });
-    },
+      return all.map((c) => ({ id: c.id, housed: housed.has(c.id), house: housed.get(c.id), look: lookOf(cfg, c.id), about: c.about }));
+    }),
     unread: cards.unread,
     rows: (id, from) => rowsSince(path.join(paths.memoryDir(id), 'chat.jsonl'), from),
     told: (news, by) => void townBuilt(news, by).catch(() => {}),
@@ -62,7 +62,7 @@ export function wireTown(deps: { statusOf(characterId: string): BotStatus | unde
   });
   initTown({
     config: loadConfig,
-    party: async (cfg) => (await party(cfg)).map((c) => ({ id: c.id, name: c.name, created: c.created })),
+    party: async (cfg) => (await party(cfg)).map((c) => ({ id: c.id, name: c.name, created: c.created, traits: traitsOf(c.id, { look: lookOf(cfg, c.id), about: c.about }) })),
     unread: cards.unread,
     doingOf: (id) =>
       doingFrom({ status: deps.statusOf(id), chess: isChessActive(id), draw: isDrawActive(id), share: getBackseatState(id) !== null, call: isCallActive(id) }),
