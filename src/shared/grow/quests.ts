@@ -20,7 +20,7 @@ export const NEW = 3;
 type Draft = Pick<Quest, 'type' | 'need'> & Partial<Pick<Quest, 'who' | 'kind' | 'part' | 'find' | 'gives'>>;
 
 /** An easy or shared request nobody touched on this many days here is changed for another one, so the board does not stand still. */
-const STALE: readonly number[] = [3, 7];
+const STALE: readonly number[] = [3, 7, Infinity, 14];
 
 /** Done within this many days of the island. */
 const recent = (g: Growth, k: Kind, days: number): boolean => (g.did[k] ?? 0) > 0 && g.clock.age - (g.last[k] ?? -999) <= days;
@@ -121,7 +121,7 @@ function draw(place: number, g: Growth, people: readonly Person[], tastes: Reado
   return { id: n, day: g.clock.days, type: pick.type, need: pick.need, have: 0, marks: [], coins: t.pay[place], gives, ...(pick.who ? { who: pick.who } : {}), ...(pick.kind ? { kind: pick.kind } : {}), ...(pick.part ? { part: pick.part } : {}), ...(pick.type === 'wish' && pick.find ? { find: pick.find } : {}) };
 }
 
-/** What comes with the app and was never done here: one at a time, not on the first day, and it stays until it is done or put away. */
+/** What comes with the app and was never done here: one at a time, not on the first day, and after two weeks it is not asked again. */
 function somethingNew(g: Growth, t: Tuning): Quest | null {
   if (g.clock.days < 2) return null;
   const kind = BUILT_IN.filter((k) => !g.did[k] && !g.quests.tried.includes(k)).sort((a, b) => hash(g.seed, 'new', a) - hash(g.seed, 'new', b))[0];
@@ -146,7 +146,7 @@ export function fillBoard(g: Growth, people: readonly Person[], tastes: Readonly
   }
   for (const place of [EASY, TOGETHER, LONGER]) {
     const now = g.board[place];
-    const stale = now && now.have === 0 && g.clock.days - now.day >= (STALE[place] ?? Infinity) ? now : undefined;
+    const stale = now && now.have === 0 && g.clock.days - now.day >= STALE[place] ? now : undefined;
     if ((now && !stale) || !only.includes(place)) continue;
     const q = draw(place, g, people, tastes, t, not ?? stale);
     if (!q) continue;
@@ -154,6 +154,12 @@ export function fillBoard(g: Growth, people: readonly Person[], tastes: Readonly
     g.quests.next += 1;
     g.quests.types = [...g.quests.types, q.type].slice(-4);
     if (q.who) g.quests.who = [...g.quests.who.filter((id) => id !== q.who), q.who].slice(-12);
+  }
+  const idea = g.board[NEW];
+  // Not for them: it is not asked again.
+  if (idea && !isDone(idea) && g.clock.days - idea.day >= STALE[NEW]) {
+    if (idea.kind) g.quests.tried.push(idea.kind);
+    g.board[NEW] = null;
   }
   if (!g.board[NEW] && only.includes(NEW)) {
     g.board[NEW] = somethingNew(g, t);

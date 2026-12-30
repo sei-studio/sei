@@ -243,6 +243,8 @@ describe('requests', () => {
     expect(seen).toEqual([]);
     // What comes with the app may be suggested, once at a time.
     expect(all.some((g) => g.board[3]?.type === 'new')).toBe(true);
+    // Whoever does not want to is left alone with it.
+    expect(all.at(-1)!.board[3]).toBeNull();
     expect(all.at(-1)!.quests.done).toBeGreaterThan(30);
   });
   it('for somebody with one game ask for that game and never for another one', () => {
