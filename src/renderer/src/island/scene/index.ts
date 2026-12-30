@@ -7,6 +7,10 @@
  * The scene fills the canvas's css size and follows it. All positions are css pixels from the canvas's top left corner.
  */
 import { openScene } from './scene';
+import type { GrowView } from './grow/plan';
+
+export type { GrowView } from './grow/plan';
+export type { HouseView, PartView } from './grow/dress';
 
 export type BuildingId = 'portal' | 'guild' | 'campfire' | 'tower' | 'terminal' | 'workshop' | 'yourHouse' | 'house1' | 'house2' | 'house3' | 'house4' | 'house5';
 /** Spots people walk to that are no building. */
@@ -51,6 +55,9 @@ export interface IslandScene {
   /** Keeps a building or person in sight. shiftX: how far from the middle of the canvas it should lie, in css pixels;
    *  negative is left. With a panel over the right 40%: -0.2 * width. null: back to the whole island. */
   focus(t: BuildingId | string | null, o?: { shiftX?: number }): void;
+  /** What grew by and by: houses, things, lands. Made beside the window's thread, each house is shown when it is ready; done when
+   *  all of it is there. null: as painted. */
+  setGrowth(g: GrowView | null): Promise<void>;
   setTime(t: 'day' | 'night'): void;
   /** No frames while paused, but for one when the canvas would be empty or wrong (a new size, a figure that arrives late). Taps still count; turning by hand does not. */
   setPaused(b: boolean): void;

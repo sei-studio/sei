@@ -5,14 +5,14 @@
  * and the light pass on top (water, fire, outlines, people) runs as often as something moves.
  */
 import {
-  BufferAttribute, BufferGeometry, Camera, Color, DataTexture, DoubleSide, GLSL3, Mesh, NearestFilter, NoBlending, NormalBlending, Points, RawShaderMaterial, RGBAFormat, Scene, Texture,
+  type Object3D, BufferAttribute, BufferGeometry, Camera, Color, DataTexture, DoubleSide, GLSL3, Mesh, NearestFilter, NoBlending, NormalBlending, Points, RawShaderMaterial, RGBAFormat, Scene, Texture,
   UnsignedByteType, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget, type IUniform, type ShaderMaterialParameters,
 } from 'three';
 import * as S from './shaders';
 import { AXIS, camera, project, STEP, viewOf, type Cam, type Origin } from './camera';
 import { FALLS, LAND, LIGHTS, MODELS, PIVOT, ROCKS, UNDER, WATER, type Item } from './layout';
 import { lab, R, type Vec3 } from './math';
-import { CELL_H, CELL_W, type Data, type FallPicture, type Figure } from './load';
+import { CELL_H, CELL_W, type Data, type FallPicture, type Figure, type Land } from './load';
 import { FALL_ID, WATER_ID, type Drawn, type Look } from './hit';
 
 /** A figure to draw. */
@@ -49,6 +49,8 @@ export class Engine {
   k = 1;
   /** the k that shows the whole island */
   fit = 1;
+  /** the k that shows every land too; the same where that fits in */
+  private least = 1;
   cw = 1;
   ch = 1;
   dpr = 1;
@@ -64,7 +66,8 @@ export class Engine {
   flame = 1;
   dirty = true;
   actors: Actor[] = [];
-  readonly origin: Origin;
+  /** Changes when land comes: the picture is bigger then. */
+  origin: Origin = [PIVOT[0], PIVOT[1], 0, 0];
 
   private readonly r: WebGLRenderer;
   private readonly none = new Camera();
@@ -75,18 +78,26 @@ export class Engine {
   private readonly quadGeo = new BufferGeometry();
   private readonly uCam = { value: new Vector4() };
   private readonly uBuf = { value: new Vector2() };
-  private readonly W: number;
-  private readonly H: number;
-  private readonly big: WebGLRenderTarget;
-  private readonly A: WebGLRenderTarget;
+  private readonly uC = { value: new Vector4() };
+  private W = 0;
+  private H = 0;
+  private big!: WebGLRenderTarget;
+  private A!: WebGLRenderTarget;
   private B: WebGLRenderTarget | null = null;
   private S: WebGLRenderTarget | null = null;
+  private readonly shared: Uniforms;
+  private readonly pm: RawShaderMaterial;
   private readonly res: RawShaderMaterial;
   private readonly light: RawShaderMaterial;
   private readonly man: RawShaderMaterial;
   private readonly blit: RawShaderMaterial;
   private readonly quads: Record<'res' | 'light' | 'blit', Scene>;
   private readonly box: Vec3[] = [];
+  /** The same for land that came later. The town is framed without it, so that the houses never get smaller on the screen. */
+  private more: Vec3[] = [];
+  private readonly houses = new Map<number, Points>();
+  private things: Points[] = [];
+  private lands: { o: Object3D[]; free: () => void }[] = [];
   private readonly trash: { dispose(): void }[] = [];
   private sky: DataTexture;
   private zoomed = false;
@@ -104,45 +115,28 @@ export class Engine {
     for (const b of LAND) for (const x of b.x) for (const y of b.y) box.push([x, y, b.z], [x, y, b.bottom]);
     for (const u of UNDER) box.push([u[0], u[1], u[3] - u[4]]);
     for (const t of items) { const [a, b] = MODELS[t.model].box; for (const x of [a[0], b[0]]) for (const y of [a[1], b[1]]) for (const z of [a[2], b[2]]) box.push([t.at[0] + x * 0.8, t.at[1] + y * 0.8, t.at[2] + z]); }
-    let w = 0, up = 0, dn = 0;
-    for (let a = 0; a < 360; a += 3) { const e = this.reach(a); w = Math.max(w, -e[0], e[1]); up = Math.max(up, -e[2]); dn = Math.max(dn, e[3]); }
-    this.W = Math.ceil(w + 12) * 2;
-    this.H = Math.ceil(up + dn + 90);
-    this.origin = [PIVOT[0], PIVOT[1], this.W / 2, Math.ceil(up + 14)];
-    const uC = { value: new Vector4(...this.origin) }, shared: Uniforms = { uCam: this.uCam, uC, uBuf: this.uBuf };
+    const shared: Uniforms = (this.shared = { uCam: this.uCam, uC: this.uC, uBuf: this.uBuf });
 
     // everything that stands
-    const pm = keep(material(S.pointVS, S.pointFS, { ...shared, uLo: { value: new Vector3() }, uAt: { value: new Vector3() }, uTurn: { value: new Vector3(1, 0, 0) }, uId: { value: 0 } }));
-    const put = (geo: BufferGeometry, lo: Vec3, at: Vec3, turn: number, half: number, id: number): void => {
-      const o = new Points(geo, pm), a = (turn * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
-      o.frustumCulled = false;
-      o.userData.id = id;
-      o.onBeforeRender = () => { const u = pm.uniforms; u.uLo.value.set(...lo); u.uAt.value.set(...at); u.uTurn.value.set(c, s, half); u.uId.value = id; pm.uniformsNeedUpdate = true; };
-      this.still.add(o);
-    };
-    for (const i of items) { const m = data.models.get(i.model)!; put(m.geo, m.lo, i.at, i.turn, i.half, i.id); }
+    this.pm = keep(material(S.pointVS, S.pointFS, { ...shared, uLo: { value: new Vector3() }, uAt: { value: new Vector3() }, uTurn: { value: new Vector3(1, 0, 0) }, uId: { value: 0 } }));
+    for (const i of items) { const m = data.models.get(i.model)!, o = this.put(m.geo, m.lo, i.at, i.turn, i.half, i.id); if (i.building) this.houses.set(i.id, o); }
     for (const m of data.models.values()) keep(m.geo);
     const { land } = data;
-    if (land.hang) { const e = -8 - 0.5 / R; put(keep(land.hang), [e, e, e], [0, 0, 0], 0, 0, 0); }
-    const lm = new Mesh(keep(land.geo), keep(material(S.landVS, S.landFS, { ...shared, tLand: { value: keep(tex(land.px, land.w, land.h)) } })));
-    lm.frustumCulled = false;
-    this.still.add(lm);
+    this.putLand(land, [0, 0, 0], keep);
     const wet = new Mesh(keep(waterGeometry()), keep(material(S.wetVS, S.wetFS, shared)));
     wet.frustumCulled = false;
     this.still.add(wet);
 
-    const target = (w: number, h: number, depthBuffer: boolean): WebGLRenderTarget => keep(new WebGLRenderTarget(w, h, { count: 2, depthBuffer, stencilBuffer: false, minFilter: NearestFilter, magFilter: NearestFilter, generateMipmaps: false }));
-    this.big = target(this.W * 2, this.H * 2, true);
-    this.A = target(this.W, this.H, false);
-    this.res = keep(material(S.quadVS, S.resolveFS, { tA: { value: this.big.textures[0] }, tB: { value: this.big.textures[1] }, uSS: { value: 2 } }, FLAT));
+    this.res = keep(material(S.quadVS, S.resolveFS, { tA: { value: null }, tB: { value: null }, uSS: { value: 2 } }, FLAT));
 
     // the moving part
     const v4 = (a: number[][]): Vector4[] => a.map((q) => new Vector4(...q)), T = data.water.map((c) => new Vector3(...c));
     const rocks = ROCKS.map((p) => [...p, 0]);
+    const uLP = { value: Array.from({ length: S.SPARE }, () => new Vector4()) }, uLN = { value: 0 };
     const uNight = { value: 0 }, uFlame = { value: 1 }, tSky = { value: this.sky as Texture }, tSkyN = { value: this.sky as Texture };
     this.light = keep(material(S.quadVS, S.sceneFS(WATER.length, FALLS.length, Math.max(1, rocks.length), LIGHTS), {
-      uCam: this.uCam, uC, uNight, uFlame, tSky, tSkyN,
-      tA: { value: this.A.textures[0] }, tB: { value: this.A.textures[1] }, tA2: { value: this.A.textures[0] }, tB2: { value: this.A.textures[1] },
+      uCam: this.uCam, uC: this.uC, uLP, uLN, uNight, uFlame, tSky, tSkyN,
+      tA: { value: null }, tB: { value: null }, tA2: { value: null }, tB2: { value: null },
       tPal: { value: keep(paletteTex(data.palette)) }, tSide: { value: keep(labTex(data.falls.side)) }, tMist: { value: keep(labTex(data.falls.mist)) },
       uOff: { value: new Vector2() }, uSize: { value: new Vector2() }, uSky: { value: new Vector2() }, uPh: { value: 0 }, uT: { value: 0 }, uGhost: { value: 0 }, uSel: { value: 0 }, uSelOn: { value: 0 }, uLine: { value: 1 },
       wR: { value: v4(WATER.map((q) => [...q.x, ...q.y])) }, wZ: { value: v4(WATER.map((q) => [q.z, q.flow[1] === 'y' ? 1 : 0, q.round ?? 0, 0])) },
@@ -154,11 +148,89 @@ export class Engine {
     keep(this.manGeo);
     const { uOff, uSize } = this.light.uniforms;
     this.man = keep(material(S.manVS, S.manFS(LIGHTS), {
-      uNight, uFlame, uOff, uSize, tMan: { value: null }, tA: { value: null }, tB: { value: null }, uBox: { value: new Vector4() }, uCell: { value: new Vector2() }, uFoot: { value: new Vector3() }, uShadow: { value: 0 }, uWorld: { value: new Vector3() },
+      uLP, uLN, uNight, uFlame, uOff, uSize, tMan: { value: null }, tA: { value: null }, tB: { value: null }, uBox: { value: new Vector4() }, uCell: { value: new Vector2() }, uFoot: { value: new Vector3() }, uShadow: { value: 0 }, uWorld: { value: new Vector3() },
     }, { ...FLAT, transparent: true, blending: NormalBlending }));
     this.blit = keep(material(S.quadVS, S.blitFS, { uNight, tSky, tSkyN, tS: { value: null }, uK: { value: new Vector3() }, uSh: { value: new Vector2() }, uSky: { value: new Vector2() } }, FLAT));
     const quad = (m: RawShaderMaterial): Scene => { const o = new Mesh(this.quadGeo, m), s = new Scene(); o.frustumCulled = false; s.add(o); return s; };
     this.quads = { res: quad(this.res), light: quad(this.light), blit: quad(this.blit) };
+    this.frame();
+  }
+
+  private put(geo: BufferGeometry, lo: Vec3, at: Vec3, turn: number, half: number, id: number): Points {
+    const { pm } = this, o = new Points(geo, pm), a = (turn * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+    o.frustumCulled = false;
+    o.userData = { id, lo };
+    o.onBeforeRender = () => { const u = pm.uniforms; u.uLo.value.set(...(o.userData.lo as Vec3)); u.uAt.value.set(...at); u.uTurn.value.set(c, s, half); u.uId.value = id; pm.uniformsNeedUpdate = true; };
+    this.still.add(o);
+    return o;
+  }
+  private putLand(land: Land, [x, y, z]: Vec3, keep: <T extends { dispose(): void }>(o: T) => T): Object3D[] {
+    const out: Object3D[] = [];
+    if (x || y || z) land.geo.translate(x, y, z);
+    if (land.hang) { const e = -8 - 0.5 / R; out.push(this.put(keep(land.hang), [e, e, e], [x, y, z], 0, 0, 0)); }
+    const m = new Mesh(keep(land.geo), keep(material(S.landVS, S.landFS, { ...this.shared, tLand: { value: keep(tex(land.px, land.w, land.h)) } })));
+    m.frustumCulled = false;
+    this.still.add(m);
+    out.push(m);
+    return out;
+  }
+  /** Makes the picture big enough for everything there is. */
+  private frame(): void {
+    let w = 0, up = 0, dn = 0;
+    for (let a = 0; a < 360; a += 3) { const e = this.reach(a, true); w = Math.max(w, -e[0], e[1]); up = Math.max(up, -e[2]); dn = Math.max(dn, e[3]); }
+    const W = Math.ceil(w + 12) * 2, H = Math.ceil(up + dn + 90);
+    if (W === this.W && H === this.H) return;
+    this.W = W; this.H = H;
+    this.origin = [PIVOT[0], PIVOT[1], W / 2, Math.ceil(up + 14)];
+    this.uC.value.set(...this.origin);
+    const target = (tw: number, th: number, depthBuffer: boolean): WebGLRenderTarget => new WebGLRenderTarget(tw, th, { count: 2, depthBuffer, stencilBuffer: false, minFilter: NearestFilter, magFilter: NearestFilter, generateMipmaps: false });
+    for (const t of [this.big, this.A, this.B]) t?.dispose();
+    this.B = null;
+    this.big = target(W * 2, H * 2, true);
+    this.A = target(W, H, false);
+    const r = this.res.uniforms, u = this.light.uniforms;
+    [r.tA.value, r.tB.value] = this.big.textures;
+    [u.tA.value, u.tB.value] = this.A.textures;
+    [u.tA2.value, u.tB2.value] = this.A.textures;
+    this.dirty = true;
+    this.ghostReady = false;
+    this.ghost = 0;
+  }
+
+  // ---- what comes by and by. The shapes belong to whoever hands them over, lands to the engine
+
+  /** A house as its owner made it; null: as it was painted. */
+  setHouse(id: number, shape: { geo: BufferGeometry; lo: Vec3 } | null): void {
+    const o = this.houses.get(id), i = this.items.find((q) => q.id === id);
+    if (!o || !i) return;
+    const s = shape ?? this.data.models.get(i.model)!;
+    o.geometry = s.geo;
+    o.userData.lo = s.lo;
+    this.dirty = true;
+  }
+  setThings(list: readonly { shape: { geo: BufferGeometry; lo: Vec3 } | string; at: Vec3; turn?: number }[]): void {
+    this.still.remove(...this.things);
+    this.things = list.flatMap(({ shape, at, turn = 0 }) => { const s = typeof shape === 'string' ? this.data.models.get(shape) : shape; return s ? [this.put(s.geo, s.lo, at, turn, 0, 0)] : []; });
+    this.dirty = true;
+  }
+  setLands(list: readonly { land: Land; at: Vec3 }[]): void {
+    for (const l of this.lands) { this.still.remove(...l.o); l.free(); }
+    this.more = [];
+    this.lands = list.map(({ land, at }) => {
+      const own: { dispose(): void }[] = [], o = this.putLand(land, at, (x) => { own.push(x); return x; });
+      land.geo.computeBoundingBox();
+      const { min, max } = land.geo.boundingBox!;
+      for (const x of [min.x, max.x]) for (const y of [min.y, max.y]) for (const z of [min.z, max.z + 2.3]) this.more.push([x, y, z]);
+      return { o, free: () => { for (const x of own) x.dispose(); } };
+    });
+    this.frame();
+    this.dirty = true;
+    if (this.cw > 1) this.size(this.cw, this.ch, this.dpr);
+  }
+  setLamps(list: readonly Vec3[]): void {
+    const u = this.light.uniforms, n = Math.min(list.length, S.SPARE);
+    list.slice(0, n).forEach((p, i) => { (u.uLP.value as Vector4[])[i].set(...p, 1.15); });
+    u.uLN.value = n;
   }
 
   get cam(): Cam { return camera(this.yaw); }
@@ -173,9 +245,9 @@ export class Engine {
   }
 
   /** left, right, top, bottom of the island round the pivot, seen from this side */
-  private reach(deg: number): [number, number, number, number] {
+  private reach(deg: number, all = false): [number, number, number, number] {
     const a = (deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a), e: [number, number, number, number] = [1e9, -1e9, 1e9, -1e9], [px, py] = PIVOT;
-    for (const [x, y, z] of this.box) {
+    for (const [x, y, z] of all ? [...this.box, ...this.more] : this.box) {
       const X = (x - px) * c - (y - py) * s, Y = (x - px) * s + (y - py) * c, u = (X - Y) * 24, v = (X + Y) * 12 - z * 29.3939;
       if (u < e[0]) e[0] = u; if (u > e[1]) e[1] = u; if (v < e[2]) e[2] = v; if (v > e[3]) e[3] = v;
     }
@@ -190,7 +262,8 @@ export class Engine {
     const f = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => this.reach(n * STEP));
     const iw = 2 * Math.max(...f.map((e) => Math.max(e[1], -e[0]))), ih = 2 * Math.max(...f.map((e) => Math.max(e[3] - AXIS, AXIS - e[2])));
     this.fit = Math.max(1, Math.floor(Math.min((w * 1.02) / iw, h / (ih * 1.02))));
-    this.applyK(this.zoomed ? Math.max(this.k, this.fit) : this.fit);
+    if (this.more.length) { const g = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => this.reach(n * STEP, true)); this.least = Math.min(this.fit, Math.max(1, Math.floor(Math.min(w / (2 * Math.max(...g.map((e) => Math.max(e[1], -e[0])))), h / (2 * Math.max(...g.map((e) => Math.max(e[3] - AXIS, AXIS - e[2])))))))); } else this.least = this.fit;
+    this.applyK(this.zoomed ? Math.max(this.k, this.least) : this.fit);
   }
 
   private applyK(k: number): void {
@@ -205,18 +278,18 @@ export class Engine {
 
   /** Whole steps only, so pixels stay square; the spot at (x, y) stays where it is. True when something changed. */
   zoom(k: number, x: number, y: number): boolean {
-    k = Math.min(Math.max(Math.round(k), this.fit), Math.max(this.fit + 2, Math.ceil(2.7 * this.dpr)));
+    k = Math.min(Math.max(Math.round(k), this.least), Math.max(this.fit + 2, Math.ceil(2.7 * this.dpr)));
     if (k === this.k) return false;
     const a = (x - this.cw / 2) * (1 / this.k - 1 / k), b = (y - this.ch / 2) * (1 / this.k - 1 / k);
     this.zoomed = k !== this.fit;
     this.applyK(k);
-    if (this.zoomed) this.pan = this.held(this.yaw, -a, -b); else this.pan = [0, 0];
+    if (k > this.fit) this.pan = this.held(this.yaw, -a, -b); else this.pan = [0, 0];
     return true;
   }
 
   /** The pan after a drag by (du, dv) picture pixels; the middle of the screen never leaves the island. */
   held(yaw: number, du = 0, dv = 0): [number, number] {
-    const e = this.reach(yaw), a = (yaw * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a), lx = ((e[1] - e[0]) / 2) * 0.92, ly = ((e[3] - e[2]) / 2) * 0.92;
+    const e = this.reach(yaw, this.zoomed), a = (yaw * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a), lx = ((e[1] - e[0]) / 2) * 0.92, ly = ((e[3] - e[2]) / 2) * 0.92;
     let X = this.pan[0] * c - this.pan[1] * s, Y = this.pan[0] * s + this.pan[1] * c;
     const u = Math.max(-lx, Math.min(lx, (X - Y) * 24 - du)), v = Math.max(-ly, Math.min(ly, (X + Y) * 12 - dv));
     X = (u / 24 + v / 12) / 2; Y = (v / 12 - u / 24) / 2;
@@ -267,7 +340,7 @@ export class Engine {
   prepareGhost(): boolean {
     const f = this.fadeSet();
     if (!f) return false;
-    if (!this.B) this.trash.push((this.B = this.A.clone()));
+    this.B ??= this.A.clone();
     if (!this.ghostReady) {
       this.drawStillTo(this.B, f);
       this.light.uniforms.tA2.value = this.B.textures[0];
@@ -357,6 +430,8 @@ export class Engine {
 
   dispose(): void {
     for (const o of this.trash) o.dispose();
+    for (const l of this.lands) l.free();
+    for (const t of [this.big, this.A, this.B]) t?.dispose();
     this.data.sky.dispose();
     this.S?.dispose();
     this.still.clear();
