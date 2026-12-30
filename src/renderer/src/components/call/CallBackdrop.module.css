@@ -13,6 +13,10 @@
   z-index: 0;
 }
 
+:root[data-home-view='island'] .root {
+  bottom: var(--call-bar, 0px);
+}
+
 .pane {
   position: relative;
   flex: 1 1 0;

@@ -27,6 +27,22 @@
      the window from either direction. */
 }
 
+/* In the island's frame (T845) the box to cover is smaller than the window: the
+ * bar at the bottom is not part of the picture, and she is made to fit under the
+ * frame's bar, head and all. Nothing is named after a scene here either. */
+:root[data-home-view='island'] .root {
+  bottom: var(--call-bar, 0px);
+  container-type: size;
+  --scene-w: 100cqw;
+  --scene-h: 100cqh;
+}
+
+:root[data-home-view='island'] .actor > * {
+  --stage-w: max(100cqw, var(--scene-aspect) * 100cqh);
+  scale: min(1, (97cqh - var(--actor-foot) * var(--stage-w) / var(--scene-aspect)) / (var(--actor-tall) * var(--stage-w)));
+  transform-origin: 50% 100%;
+}
+
 .layer {
   position: absolute;
   inset: 0;

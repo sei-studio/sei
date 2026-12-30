@@ -45,6 +45,7 @@ import {
 } from '../lib/voice/modelPrefetch';
 import { sttPolicy } from '../lib/voice/sttPolicy';
 import { UserIcon, PlusIcon } from '../components/icons';
+import { leaveCallView } from '../lib/leaveCall';
 import { ChatTopBar } from '../components/ChatTopBar';
 import { CallControls } from '../components/call/CallControls';
 import { MicNoSignal } from '../components/call/MicNoSignal';
@@ -396,7 +397,7 @@ export function VoiceCallScreen({ characterId }: VoiceCallScreenProps): React.Re
                 )}
               </p>
               <div className={styles.installActions}>
-                <Button kind="ghost" onClick={() => navigate({ kind: 'chat', characterId })}>
+                <Button kind="ghost" onClick={() => leaveCallView(characterId)}>
                   {t('Not now')}
                 </Button>
                 <Button kind="primary" onClick={handleInstall}>
@@ -425,7 +426,7 @@ export function VoiceCallScreen({ characterId }: VoiceCallScreenProps): React.Re
                 {t("The voice module couldn't be downloaded. Check your connection and try again.")}
               </p>
               <div className={styles.installActions}>
-                <Button kind="ghost" onClick={() => navigate({ kind: 'chat', characterId })}>
+                <Button kind="ghost" onClick={() => leaveCallView(characterId)}>
                   {t('Back')}
                 </Button>
                 <Button kind="primary" onClick={handleInstall}>
@@ -635,7 +636,7 @@ export function VoiceCallScreen({ characterId }: VoiceCallScreenProps): React.Re
                   )}
                 </span>
               </div>
-              <CallControls size="sm" onHangUp={() => navigate({ kind: 'chat', characterId })} />
+              <CallControls size="sm" onHangUp={() => leaveCallView(characterId)} />
               <span className={styles.miniSubtitle}>{subtitle}</span>
             </div>
           </>
@@ -725,7 +726,7 @@ export function VoiceCallScreen({ characterId }: VoiceCallScreenProps): React.Re
 
       {backdropShown ? null : (
         <>
-          <h1 className={styles.name}>{title}</h1>
+          <h1 className={styles.name} data-frame-hides>{title}</h1>
           <span
             className={
               status === 'error' ? `${styles.subtitle} ${styles.subtitleError}` : styles.subtitle
@@ -800,7 +801,7 @@ export function VoiceCallScreen({ characterId }: VoiceCallScreenProps): React.Re
       {backdropShown ? null : (
         <div className={styles.controls}>
           <CallControls
-            onHangUp={() => navigate({ kind: 'chat', characterId })}
+            onHangUp={() => leaveCallView(characterId)}
             backdrop={backdropOn}
             onToggleBackdrop={toggleBackdrop}
           />
@@ -817,7 +818,7 @@ export function VoiceCallScreen({ characterId }: VoiceCallScreenProps): React.Re
           className={`${styles.artChrome} ${chromeRevealed ? styles.artChromeShown : ''}`}
         >
           <div className={styles.artChromeText}>
-            <span className={styles.artChromeName}>{title}</span>
+            <span className={styles.artChromeName} data-frame-hides>{title}</span>
             <span
               className={
                 status === 'error'
@@ -830,7 +831,7 @@ export function VoiceCallScreen({ characterId }: VoiceCallScreenProps): React.Re
             </span>
           </div>
           <CallControls
-            onHangUp={() => navigate({ kind: 'chat', characterId })}
+            onHangUp={() => leaveCallView(characterId)}
             backdrop={backdropOn}
             onToggleBackdrop={toggleBackdrop}
             onArt

@@ -220,8 +220,12 @@ export function CallScene({
         className={styles.stage}
         style={{
           aspectRatio: `${scene.stageAspect}`,
-          width: `max(100vw, ${scene.stageAspect * 100}vh)`,
-        }}
+          // The box to cover is the window, or the one the island's frame leaves (CallScene.module.css).
+          width: `max(var(--scene-w, 100vw), ${scene.stageAspect} * var(--scene-h, 100vh))`,
+          '--scene-aspect': scene.stageAspect,
+          '--actor-foot': actor.rest.bottom,
+          '--actor-tall': actor.rest.width / actor.aspect,
+        } as React.CSSProperties}
       >
         {scene.back.map((layer, i) => (
           <BackdropLayer key={`back-${i}`} paint={layer.paint} />

@@ -517,6 +517,52 @@
   color: var(--red);
 }
 
+/* In the island's frame (T845) nothing lies over her: the bar is a strip of its
+ * own under the picture, and it stays. */
+:root[data-home-view='island'] .stageBackdrop {
+  --call-bar: 68px;
+  padding-bottom: calc(var(--call-bar) + var(--space-md));
+}
+
+/* What is said, and a notice, beside her and not over her feet. */
+:root[data-home-view='island'] .stageBackdrop :is(.captions, .captionNotice, .fallbackPrompt) {
+  align-self: flex-start;
+  max-width: calc(50% - 170px);
+  text-align: left;
+}
+
+:root[data-home-view='island'] .captionsOnArt,
+:root[data-home-view='island'] .captionNotice.captionsOnArt {
+  background: var(--window);
+  backdrop-filter: none;
+  font-style: normal;
+}
+
+:root[data-home-view='island'] .artChrome {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--call-bar);
+  padding: 0 16px;
+  transform: none;
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  background: var(--window);
+  filter: none;
+  opacity: 1;
+}
+
+:root[data-home-view='island'] .artChromeText {
+  min-width: 0;
+  padding: 0;
+  background: none;
+}
+
+:root[data-home-view='island'] .artChromeStatus {
+  color: var(--text-2);
+}
+
 /* ── Screen share (260803) ────────────────────────────────────────────────
    While sharing, the call window becomes what Discord's does: the picture is
    the content and the people shrink to a strip under it. Same move the game

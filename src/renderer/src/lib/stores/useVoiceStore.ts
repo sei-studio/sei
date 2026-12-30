@@ -40,6 +40,7 @@
 
 import { create } from 'zustand';
 import { sei } from '../ipcClient';
+import { leaveCallView } from '../leaveCall';
 import { useUiStore } from './useUiStore';
 import { useChatStore } from './useChatStore';
 import { useDataStore } from './useDataStore';
@@ -1213,7 +1214,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       get().endCall('companion_hangup');
       const ui = useUiStore.getState();
       if (ui.view.kind === 'voice-call' && ui.view.characterId === characterId) {
-        ui.navigate({ kind: 'chat', characterId });
+        if (characterId) leaveCallView(characterId);
       }
     }
   }
@@ -2449,7 +2450,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         st.removeParticipant(ev.characterId, 'persona_flagged');
         if (!solo) return;
         const ui = useUiStore.getState();
-        if (ui.view.kind === 'voice-call') ui.navigate({ kind: 'chat', characterId: ev.characterId });
+        if (ui.view.kind === 'voice-call') leaveCallView(ev.characterId);
       }) ?? null;
   } catch {
     /* preload without onPersonaBlocked: the popup alone covers it */

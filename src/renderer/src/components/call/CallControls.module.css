@@ -117,3 +117,19 @@
 .controlsOnArt .pillBtnHangup:hover {
   background: var(--red-strong);
 }
+
+/* The island's bar (T845) is no picture: the plain fills, and a lit blue. */
+:root[data-home-view='island'] .pillBtn:not(.pillBtnToggled, .pillBtnHangup) {
+  background: none;
+  color: var(--accent);
+}
+
+:root[data-home-view='island'] .pillBtn:not(.pillBtnToggled, .pillBtnHangup):hover {
+  background: var(--accent-soft);
+}
+
+:root[data-home-view='island'] .pillBtnToggled,
+:root[data-home-view='island'] .pillBtnToggled:hover {
+  background: var(--accent);
+  color: var(--accent-text);
+}
