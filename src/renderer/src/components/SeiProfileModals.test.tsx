@@ -53,7 +53,7 @@ function seed(installs: McInstall[] | null, platform = 'darwin'): void {
 
 const lanNotOpen = (): string => renderToStaticMarkup(<LanNotOpenModal characterId="c1" />);
 const unsupported = (): string =>
-  renderToStaticMarkup(<UnsupportedVersionModal characterId="c1" message="This world is running Minecraft 26.4, which Sei can't join yet." />);
+  renderToStaticMarkup(<UnsupportedVersionModal characterId="c1" message="This world is running Minecraft 99.1, which Sei can't join yet." />);
 const forge = (): string =>
   renderToStaticMarkup(
     <LanHostWarningModal characterId="c1" warning="forge" host={{ client: 'forge', forgeModCount: 3 }} fromChat={false} />,

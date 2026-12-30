@@ -1,8 +1,8 @@
 diff --git a/node_modules/prismarine-chunk/src/index.js b/node_modules/prismarine-chunk/src/index.js
-index b4a2abe..59a76b6 100644
+index b4a2abe..4dee045 100644
 --- a/node_modules/prismarine-chunk/src/index.js
 +++ b/node_modules/prismarine-chunk/src/index.js
-@@ -1,31 +1,36 @@
+@@ -1,31 +1,37 @@
 +// Sei (summon speed): each entry is the implementation's path, required on
 +// first use, so a join loads the one chunk format its version needs instead of
 +// every pc and bedrock implementation (about 30 files).
@@ -39,7 +39,8 @@ index b4a2abe..59a76b6 100644
 +    1.21: './pc/1.18/chunk',
 +    26.1: './pc/1.18/chunk',
 +    26.2: './pc/1.18/chunk',
-+    26.3: './pc/1.18/chunk'
++    26.3: './pc/1.18/chunk',
++    26.4: './pc/1.18/chunk'
    },
    bedrock: {
 -    0.14: require('./bedrock/0.14/chunk'),
@@ -63,7 +64,7 @@ index b4a2abe..59a76b6 100644
    }
  }
  
-@@ -40,7 +45,8 @@ function loader (registryOrVersion) {
+@@ -40,7 +46,8 @@ function loader (registryOrVersion) {
    const version = registry.version
    if (!version) throw new Error('Specified version does not exist')
    try {
@@ -74,10 +75,10 @@ index b4a2abe..59a76b6 100644
      if (e instanceof TypeError) {
        console.error(e)
 diff --git a/node_modules/prismarine-chunk/src/pc/1.18/ChunkColumn.js b/node_modules/prismarine-chunk/src/pc/1.18/ChunkColumn.js
-index 5f50220..8bfb3b4 100644
+index 5f50220..c8193cb 100644
 --- a/node_modules/prismarine-chunk/src/pc/1.18/ChunkColumn.js
 +++ b/node_modules/prismarine-chunk/src/pc/1.18/ChunkColumn.js
-@@ -13,6 +13,16 @@ module.exports = (Block, mcData) => {
+@@ -13,6 +13,20 @@ module.exports = (Block, mcData) => {
    // 1.21.5+ writes no size prefix before chunk containers, it's computed dynamically to save 1 byte
    const noSizePrefix = mcData.version['>=']('1.21.5')
    const hasFluidCount = mcData.version['>=']('26.1')
@@ -91,10 +92,58 @@ index 5f50220..8bfb3b4 100644
 +  // interpreted them as ~8x fewer/wrong bits than the real mask - confirmed
 +  // by decompiling ByteBufCodecs.BIT_SET from the official 26.3 server jar.
 +  const lightMasksAreByteArrays = mcData.version['>=']('26.3')
++  // 26.4+ (protocol 778): biomes come per block instead of per 4x4x4 blocks.
++  const perBlockBiomes = mcData.version['>=']('26.4')
++  const biomeLayout = BiomeSection.layout(perBlockBiomes)
++  const biomePosition = perBlockBiomes ? toSectionPos : toBiomePos
    const ChunkSection = require('../common/PaletteChunkSection')(Block)
    return class ChunkColumn extends CommonChunkColumn {
      static get section () { return ChunkSection }
-@@ -261,8 +271,8 @@ module.exports = (Block, mcData) => {
+@@ -28,7 +42,7 @@ module.exports = (Block, mcData) => {
+         { length: this.numSections }, _ => new ChunkSection({ noSizePrefix, hasFluidCount, maxBitsPerBlock: this.maxBitsPerBlock })
+       )
+       this.biomes = options?.biomes ?? Array.from(
+-        { length: this.numSections }, _ => new BiomeSection({ noSizePrefix })
++        { length: this.numSections }, _ => new BiomeSection({ noSizePrefix, layout: biomeLayout })
+       )
+ 
+       this.skyLightMask = options?.skyLightMask ?? new BitArray({
+@@ -84,7 +98,7 @@ module.exports = (Block, mcData) => {
+         minY: parsed.minY,
+ 
+         sections: parsed.sections.map(s => ChunkSection.fromJson(s)),
+-        biomes: parsed.biomes.map(s => BiomeSection.fromJson(s)),
++        biomes: parsed.biomes.map(s => BiomeSection.fromJson(s, biomeLayout)),
+         blockEntities: parsed.blockEntities,
+ 
+         skyLightMask: BitArray.fromLongArray(parsed.skyLightMask, 1),
+@@ -168,7 +182,7 @@ module.exports = (Block, mcData) => {
+ 
+     getBiome (pos) {
+       const biome = this.biomes[(pos.y - this.minY) >> 4]
+-      return biome ? biome.get(toBiomePos(pos, this.minY)) : 0
++      return biome ? biome.get(biomePosition(pos, this.minY)) : 0
+     }
+ 
+     setBlockType (pos, id) {
+@@ -227,7 +241,7 @@ module.exports = (Block, mcData) => {
+ 
+     setBiome (pos, biomeId) {
+       const biome = this.biomes[(pos.y - this.minY) >> 4]
+-      if (biome) { biome.set(toBiomePos(pos, this.minY), biomeId) }
++      if (biome) { biome.set(biomePosition(pos, this.minY), biomeId) }
+     }
+ 
+     getMask () {
+@@ -254,15 +268,15 @@ module.exports = (Block, mcData) => {
+       const reader = SmartBuffer.fromBuffer(data)
+       for (let i = 0; i < this.numSections; ++i) {
+         this.sections[i] = ChunkSection.read(reader, this.maxBitsPerBlock, noSizePrefix, hasFluidCount)
+-        this.biomes[i] = BiomeSection.read(reader, this.maxBitsPerBiome, noSizePrefix)
++        this.biomes[i] = BiomeSection.read(reader, this.maxBitsPerBiome, noSizePrefix, biomeLayout)
+       }
+     }
+ 
      loadParsedLight (skyLight, blockLight, skyLightMask, blockLightMask, emptySkyLightMask, emptyBlockLightMask) {
        function readSection (sections, data, lightMask, pLightMask, emptyMask, pEmptyMask) {
          let currentSectionIndex = 0
@@ -105,7 +154,15 @@ index 5f50220..8bfb3b4 100644
  
          for (let y = 0; y < sections.length; y++) {
            const isEmpty = incomingEmptyMask.get(y)
-@@ -360,10 +370,10 @@ module.exports = (Block, mcData) => {
+@@ -326,6 +340,7 @@ module.exports = (Block, mcData) => {
+       })
+ 
+       this.biomes[y + minCY] = BiomeSection.fromLocalPalette({
++        layout: biomeLayout,
+         noSizePrefix,
+         data: BitArray.fromLongArray(biomes.data || {}, biomes.bitsPerBiome),
+         palette: biomes.palette
+@@ -360,10 +375,10 @@ module.exports = (Block, mcData) => {
        return {
          skyLight,
          blockLight,
@@ -178,22 +235,133 @@ index 8d40c9d..9134ea8 100644
      const long = a.data.length > b.data.length ? a.data : b.data
      const short = a.data.length > b.data.length ? b.data : a.data
 diff --git a/node_modules/prismarine-chunk/src/pc/common/PaletteBiome.js b/node_modules/prismarine-chunk/src/pc/common/PaletteBiome.js
-index d38896e..5432415 100644
+index d38896e..1ac0fa1 100644
 --- a/node_modules/prismarine-chunk/src/pc/common/PaletteBiome.js
 +++ b/node_modules/prismarine-chunk/src/pc/common/PaletteBiome.js
-@@ -80,9 +80,11 @@ class BiomeSection {
-     if (bitsPerBiome > constants.MAX_BITS_PER_BIOME) {
+@@ -5,19 +5,22 @@ const SingleValueContainer = paletteContainer.SingleValueContainer
+ const IndirectPaletteContainer = paletteContainer.IndirectPaletteContainer
+ const DirectPaletteContainer = paletteContainer.DirectPaletteContainer
+ 
+-function getBiomeIndex (pos) {
+-  return (pos.y << 4) | (pos.z << 2) | pos.x
+-}
++// One biome per 4x4x4 blocks up to 26.3, one per block since 26.4.
++const quartLayout = { axisBits: 2, capacity: constants.BIOME_SECTION_VOLUME, maxBits: constants.MAX_BITS_PER_BIOME, maxWireBits: 8 }
++const blockLayout = { axisBits: 4, capacity: constants.BLOCK_SECTION_VOLUME, maxBits: 8, maxWireBits: 16 }
+ 
+ class BiomeSection {
++  static layout (perBlock) { return perBlock ? blockLayout : quartLayout }
++
+   constructor (options) {
++    this.layout = options?.layout ?? quartLayout
+     this.noSizePrefix = options?.noSizePrefix // 1.21.5+ writes no size prefix before chunk containers, it's computed dynamically to save 1 byte
+     this.data = options?.data ?? new SingleValueContainer({
+       noSizePrefix: this.noSizePrefix,
+       value: options?.singleValue ?? 0,
+       bitsPerValue: constants.MIN_BITS_PER_BIOME,
+-      capacity: constants.BIOME_SECTION_VOLUME,
+-      maxBits: constants.MAX_BITS_PER_BIOME
++      capacity: this.layout.capacity,
++      maxBits: this.layout.maxBits
+     })
+   }
+ 
+@@ -25,30 +28,37 @@ class BiomeSection {
+     return this.data.toJson()
+   }
+ 
+-  static fromJson (j) {
++  static fromJson (j, layout) {
+     return new BiomeSection({
++      layout,
+       data: paletteContainer.fromJson(j)
+     })
+   }
+ 
++  index (pos) {
++    const bits = this.layout.axisBits
++    return (pos.y << (2 * bits)) | (pos.z << bits) | pos.x
++  }
++
+   get (pos) {
+-    return this.data.get(getBiomeIndex(pos))
++    return this.data.get(this.index(pos))
+   }
+ 
+   set (pos, biomeId) {
+-    this.data = this.data.set(getBiomeIndex(pos), biomeId)
++    this.data = this.data.set(this.index(pos), biomeId)
+   }
+ 
+-  static fromLocalPalette ({ palette, data, noSizePrefix }) {
++  static fromLocalPalette ({ palette, data, noSizePrefix, layout = quartLayout }) {
+     return new BiomeSection({
++      layout,
+       noSizePrefix,
+       data: palette.length === 1
+         ? new SingleValueContainer({
+           noSizePrefix,
+           value: palette[0],
+           bitsPerValue: constants.MIN_BITS_PER_BIOME,
+-          capacity: constants.BIOME_SECTION_VOLUME,
+-          maxBits: constants.MAX_BITS_PER_BIOME
++          capacity: layout.capacity,
++          maxBits: layout.maxBits
+         })
+         : new IndirectPaletteContainer({
+           noSizePrefix,
+@@ -62,13 +72,14 @@ class BiomeSection {
+     this.data.write(smartBuffer)
+   }
+ 
+-  static read (smartBuffer, maxBitsPerBiome = constants.GLOBAL_BITS_PER_BIOME, noSizePrefix) {
++  static read (smartBuffer, maxBitsPerBiome = constants.GLOBAL_BITS_PER_BIOME, noSizePrefix, layout = quartLayout) {
+     const bitsPerBiome = smartBuffer.readUInt8()
+-    if (bitsPerBiome > 8) throw new Error(`Bits per biome is too big: ${bitsPerBiome}`)
++    if (bitsPerBiome > layout.maxWireBits) throw new Error(`Bits per biome is too big: ${bitsPerBiome}`)
+ 
+     // Case 1: Single Value Container (all biomes in the section are the same)
+     if (bitsPerBiome === 0) {
+       const section = new BiomeSection({
++        layout,
+         noSizePrefix,
+         singleValue: varInt.read(smartBuffer)
+       })
+@@ -77,13 +88,16 @@ class BiomeSection {
+     }
+ 
+     // Case 2: Direct Palette (global palette)
+-    if (bitsPerBiome > constants.MAX_BITS_PER_BIOME) {
++    if (bitsPerBiome > layout.maxBits) {
        return new BiomeSection({
++        layout,
          noSizePrefix,
 +        // Sei (261203): the server's biome registry is dynamic (mods add
 +        // biomes), so decode with the width it sent.
          data: new DirectPaletteContainer({
            noSizePrefix,
 -          bitsPerValue: maxBitsPerBiome,
+-          capacity: constants.BIOME_SECTION_VOLUME
 +          bitsPerValue: bitsPerBiome,
-           capacity: constants.BIOME_SECTION_VOLUME
++          capacity: layout.capacity
          }).readBuffer(smartBuffer, bitsPerBiome)
        })
+     }
+@@ -96,11 +110,12 @@ class BiomeSection {
+     }
+ 
+     return new BiomeSection({
++      layout,
+       data: new IndirectPaletteContainer({
+         noSizePrefix,
+         bitsPerValue: bitsPerBiome,
+-        capacity: constants.BIOME_SECTION_VOLUME,
+-        maxBits: constants.MAX_BITS_PER_BIOME,
++        capacity: layout.capacity,
++        maxBits: layout.maxBits,
+         palette
+       }).readBuffer(smartBuffer, bitsPerBiome)
+     })
 diff --git a/node_modules/prismarine-chunk/src/pc/common/PaletteChunkSection.js b/node_modules/prismarine-chunk/src/pc/common/PaletteChunkSection.js
 index 26ef5d8..bac74bf 100644
 --- a/node_modules/prismarine-chunk/src/pc/common/PaletteChunkSection.js

@@ -17,7 +17,7 @@ export const TERRAIN = [
   'sand', 'red_sand', 'sandstone', 'red_sandstone',
   'gravel', 'clay', 'dirt', 'coarse_dirt',
   'grass_block', 'podzol', 'mycelium',
-  'snow', 'snow_block', 'ice', 'packed_ice', 'blue_ice',
+  'snow', 'snow_block', 'ice', 'packed_ice', 'blue_ice', 'brittle_ice',
   'obsidian', 'glass', 'terracotta',
   'cobblestone', 'mossy_cobblestone', 'stone',
 ]
