@@ -149,8 +149,9 @@ describe('the stamp', () => {
   });
   it('carries one piece of news, without her place', () => {
     expect(stamp(stand('portal'), { news: { kind: 'back', game: 'Minecraft', at: 1 } })).toBe('You just came back from Minecraft with the player.');
-    expect(stamp(stand('house1'), { news: { kind: 'together', place: 'campfire', sat: true, at: today } })).toBe('Earlier today you sat at the campfire with the player.');
-    expect(stamp(stand('house1'), { news: { kind: 'together', place: 'bridge', sat: false, at: yesterday } })).toBe('Yesterday you were on the bridge with the player.');
+    expect(stamp(stand('house1'), { news: { kind: 'together', place: 'campfire', sat: true, at: today } })).toBe('You and the player sat at the campfire together earlier today.');
+    expect(stamp(stand('house1'), { news: { kind: 'together', place: 'campfire', sat: true, with: ['pip', 'gone', 'sui'], at: today } })).toBe('You, the player and Pip sat at the campfire together earlier today.');
+    expect(stamp(stand('house1'), { news: { kind: 'together', place: 'bridge', sat: false, at: yesterday } })).toBe('You and the player were on the bridge together yesterday.');
     expect(stamp(stand('house1'), { news: { kind: 'visit', who: 'pip', at: today } })).toBe('Earlier today you visited Pip.');
     expect(stamp(stand(null), { news: { kind: 'no_way', place: 'bridge', at: 1 } })).toBe('You could not get to the bridge.');
   });

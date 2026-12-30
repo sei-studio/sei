@@ -47,11 +47,14 @@ const BACK_HOLD_MS = 60_000;
 const BACK_NEWS_MS = 10 * 60_000;
 /** A walk that led nowhere is worth a word only right after it. */
 export const NO_WAY_NEWS_MS = 5 * 60_000;
-const NEWS_MS = 24 * 60 * 60_000;
-/** What they did together is no news while they are still talking. */
-const TOGETHER_GAP_MS = 10 * 60_000;
+/** What they did together is told until this hour of the next day. */
+const EVENING_FROM = 18;
+const nextEvening = (at: number): number => new Date(at).setHours(24 + EVENING_FROM, 0, 0, 0);
+/** After so long without a word her place is worth telling again. */
+const TALK_GAP_MS = 10 * 60_000;
 /** A visit is worth a word only after a longer break. */
 const VISIT_GAP_MS = 3 * 60 * 60_000;
+const VISIT_NEWS_MS = 12 * 60 * 60_000;
 
 export type By = 'player' | 'self';
 export type EndReason = 'arrived' | 'replaced' | 'game_started' | 'view_closed' | 'no_way' | 'timeout' | 'left';
@@ -89,6 +92,8 @@ interface Being {
   /** Since when she has had her own day again. null: a game, an order or a call goes on. */
   free: number | null;
   news: TownNews[];
+  /** Where she and the player are together since the player asked her to come. */
+  met: TownPlace | null;
 }
 
 /** What goes to the disk: only what cannot be worked out again. */
@@ -142,6 +147,7 @@ export class TownState {
         told: null,
         free: s.free,
         news: s.news,
+        met: null,
       });
     }
   }
@@ -187,26 +193,29 @@ export class TownState {
     const ordered = b.order !== null;
     // Walking along on open ground is one place, however far they go.
     const place = !walking && (withPlayer || ordered) ? `${at ?? 'path'}${withPlayer ? ' together' : ''}` : null;
-    const known = place === b.told && now - b.lastTalk < TOGETHER_GAP_MS;
+    const known = place === b.told && now - b.lastTalk < TALK_GAP_MS;
     return {
       text: townStamp({ self: id, roster: this.roster, stands: this.stands(), playerAt: this.playerAt, ordered, withPlayer, known, news, now }),
       told: { news, place },
     };
   }
 
-  /** The one thing worth telling her now, or null. */
+  /**
+   * The one thing worth telling her now, or null. What they did together stays
+   * in every turn until the evening of the next day: told once, she had lost it
+   * a few lines later and made up a day. The rest is told once.
+   */
   newsFor(id: string, now: number): TownNews | null {
     const b = this.beings.get(id);
     if (!b) return null;
-    const fresh = b.news.filter((n) => now - n.at < (n.kind === 'back' ? BACK_NEWS_MS : n.kind === 'no_way' ? NO_WAY_NEWS_MS : NEWS_MS));
+    const fresh = b.news.filter((n) => now < (n.kind === 'together' ? nextEvening(n.at) : n.at + (n.kind === 'back' ? BACK_NEWS_MS : NO_WAY_NEWS_MS)));
     const of = (kind: TownNews['kind']): TownNews | undefined => fresh.filter((n) => n.kind === kind).at(-1);
     const together = of('together');
-    // Not while they are still there.
-    const over = together?.kind === 'together' && now - b.lastTalk > TOGETHER_GAP_MS && (together.place !== b.stand.at || this.playerAt !== together.place || b.stand.walking) ? together : undefined;
-    const first = of('no_way') ?? of('back') ?? over;
+    const still = together?.kind === 'together' && this.seen !== 'closed' && !b.stand.walking && b.stand.at === together.place && this.playerAt === together.place;
+    const first = of('no_way') ?? of('back') ?? (still ? undefined : together);
     if (first) return first;
     if (!b.lastTalk || now - b.lastTalk < VISIT_GAP_MS) return null;
-    const visit = lastVisit(id, (who) => Math.max(this.ownDaySince(who), now - NEWS_MS / 2), now, this.roster);
+    const visit = lastVisit(id, (who) => Math.max(this.ownDaySince(who), now - VISIT_NEWS_MS), now, this.roster);
     return visit && { kind: 'visit', who: visit.who, at: visit.at };
   }
 
@@ -253,7 +262,7 @@ export class TownState {
       let b = this.beings.get(m.id);
       if (!b) {
         const plan = idlePlan(m.id, now, this.roster);
-        b = { stand: { at: plan.at, walking: false, sit: plan.sit, follow: false, doing: null }, walk: null, order: null, wasIn: null, hold: 0, lastTalk: 0, told: null, free: now, news: [] };
+        b = { stand: { at: plan.at, walking: false, sit: plan.sit, follow: false, doing: null }, walk: null, order: null, wasIn: null, hold: 0, lastTalk: 0, told: null, free: now, news: [], met: null };
         this.beings.set(m.id, b);
         changed = true;
       }
@@ -422,7 +431,7 @@ export class TownState {
     b.lastTalk = now;
     b.told = told?.place ?? null;
     const news = told?.news;
-    if (news) b.news = b.news.filter((n) => n.at > news.at || n.kind !== news.kind);
+    if (news && news.kind !== 'together') b.news = b.news.filter((n) => n.at > news.at || n.kind !== news.kind);
     this.dirty = true;
   }
 
@@ -431,6 +440,7 @@ export class TownState {
     const b = this.beings.get(id);
     if (!b) return;
     b.news = [];
+    b.met = null;
     b.lastTalk = 0;
     this.dirty = true;
   }
@@ -635,23 +645,42 @@ export class TownState {
     return this.seen === 'open' && !b.stand.walking && b.stand.at !== null && b.stand.at === this.playerAt;
   }
 
-  /** The player asked her somewhere and they are both there now: something to remember. */
+  /** The player asked her where they are both now. */
+  private asked(b: Being): boolean {
+    return b.order?.by === 'player' && this.together(b);
+  }
+
+  /**
+   * Something to remember. The others are those the player asked to come too:
+   * with one who only sat there on her own day in it, most answers
+   * made up what that one had done.
+   */
   private noteTogether(now: number): void {
     for (const b of this.beings.values()) {
-      if (!b.order || b.order.by !== 'player' || !this.together(b)) continue;
+      if (!this.together(b)) {
+        b.met = null;
+        continue;
+      }
+      if (!this.asked(b)) continue;
       const place = b.stand.at!;
-      b.order.touched = now;
-      const last = b.news.at(-1);
-      if (last?.kind === 'together' && last.place === place) last.at = now;
-      else this.addNews(b, { kind: 'together', place, sat: b.stand.sit, at: now });
-      this.dirty = true;
+      b.order!.touched = now;
+      const had = b.met === place ? this.sharedOf(b) : undefined;
+      const here = [...this.beings].filter(([, o]) => o !== b && this.asked(o)).map(([id]) => id);
+      const others = [...new Set([...(had?.with ?? []), ...here])];
+      this.addNews(b, { kind: 'together', place, sat: b.stand.sit || had?.sat === true, ...(others.length ? { with: others } : {}), at: now });
+      b.met = place;
     }
   }
 
   /** The time they spent together ends now. */
   private leave(b: Being, now: number): void {
-    const last = b.news.at(-1);
-    if (last?.kind === 'together' && last.place === b.stand.at && this.together(b)) last.at = now;
+    const last = this.sharedOf(b);
+    if (last && b.met === b.stand.at && this.together(b)) last.at = now;
+    b.met = null;
+  }
+
+  private sharedOf(b: Being): Extract<TownNews, { kind: 'together' }> | undefined {
+    return b.news.find((n) => n.kind === 'together');
   }
 
   private addNews(b: Being, n: TownNews): void {

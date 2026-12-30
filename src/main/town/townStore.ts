@@ -22,7 +22,10 @@ function newsOf(v: unknown): TownNews | null {
   const at = time(n.at);
   if (!at) return null;
   if (n.kind === 'back' && typeof n.game === 'string') return { kind: 'back', game: plainTownName(n.game, 40), at };
-  if (n.kind === 'together' && isTownPlace(n.place)) return { kind: 'together', place: n.place, sat: n.sat === true, at };
+  if (n.kind === 'together' && isTownPlace(n.place)) {
+    const others = Array.isArray(n.with) ? n.with.filter((x): x is string => typeof x === 'string' && x.length <= 100).slice(0, MAX_BEINGS) : [];
+    return { kind: 'together', place: n.place, sat: n.sat === true, ...(others.length ? { with: others } : {}), at };
+  }
   if (n.kind === 'no_way' && isTownPlace(n.place)) return { kind: 'no_way', place: n.place, at };
   return null;
 }

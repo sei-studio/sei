@@ -1,6 +1,6 @@
 /** Who is where, who may send whom, and what a walk comes to (T845). */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { rosterOf, idlePlan, type TownDoing, type TownFigure, type TownGesture } from '../../shared/town';
+import { rosterOf, idlePlan, type TownDoing, type TownFigure, type TownGesture, type TownPlace } from '../../shared/town';
 import { HOLD_MS, NO_WAY_NEWS_MS, ORDER_MS, TownState, WALK_LIMIT_MS, type EndReason } from './townState';
 
 const T0 = new Date(2026, 5, 10, 12, 0).getTime();
@@ -303,21 +303,53 @@ describe('what is worth telling', () => {
     s.view('open', 'yourHouse', now);
     expect(s.newsFor('sui', now)).toMatchObject({ kind: 'together', place: 'campfire', sat: true });
   });
-  it('time together, once, and only after a while', () => {
-    act('sui', 'go', 'campfire');
-    s.talked('sui', null, now);
-    now += 10_000; s.view('open', 'campfire', now); arrive('sui');
+  /** The player asks her there, both are there for five minutes, and the player goes home. */
+  const meet = (place: TownPlace, id = 'sui'): void => {
+    s.view('open', place, now); act(id, 'go', place); arrive(id);
+    now += 5 * MIN; s.view('open', 'yourHouse', now); act(id, 'go', 'home'); arrive(id);
+    now += 30 * MIN; s.sync(now); turn(id);
+  };
+  it('time together is in every turn once it is over, until the evening of the next day', () => {
+    now = new Date(2026, 11, 28, 20, 0).getTime();
+    s.view('open', 'bridge', now); act('sui', 'go', 'bridge'); arrive('sui');
     expect(s.newsFor('sui', now)).toBeNull();
-    now += 5 * MIN; act('sui', 'go', 'home');
-    s.talked('sui', null, now);
-    expect(s.newsFor('sui', now)).toBeNull();
-    now += 2 * 60 * MIN; s.view('open', 'yourHouse', now); s.sync(now);
-    const n = s.newsFor('sui', now);
-    expect(n).toMatchObject({ kind: 'together', place: 'campfire', sat: true });
-    s.talked('sui', { news: n, place: null }, now);
-    now += 60 * MIN;
-    expect(s.newsFor('sui', now)?.kind).not.toBe('together');
+    now += 5 * MIN; s.view('open', 'yourHouse', now);
+    expect(s.newsFor('sui', now)).toMatchObject({ kind: 'together', place: 'bridge' });
+    now += 60 * MIN; s.sync(now); turn('sui');
+    const told = turn('sui');
+    expect(told).toMatch(/^You(, | and )the player.* were on the bridge together earlier today\.$/);
+    for (let i = 0; i < 10; i++) { now += MIN; expect(turn('sui')).toBe(told); }
+    s = make(JSON.parse(JSON.stringify(s.saved()))); s.sync(now);
+    expect(turn('sui')).toBe(told);
     expect(s.newsFor('pip', now)?.kind).not.toBe('together');
+    now = new Date(2026, 11, 29, 17, 59).getTime(); s.sync(now);
+    expect(turn('sui')).toBe(told.replace('earlier today', 'yesterday'));
+    now += MIN; s.sync(now);
+    expect(turn('sui')).toBe('');
+  });
+  it('the newest time together takes the place of the one before', () => {
+    meet('campfire'); meet('jetty');
+    expect(turn('sui')).toMatch(/^You(, | and )the player.* on the jetty together earlier today\.$/);
+  });
+  it('a game or a walk that led nowhere is told once, then the time together again', () => {
+    meet('bridge');
+    const shared = turn('sui');
+    expect(shared).toContain('on the bridge together');
+    doing.sui = { kind: 'game', game: 'Minecraft' }; s.sync(now);
+    now += 20 * MIN; doing = {}; s.sync(now);
+    expect(turn('sui')).toBe('You just came back from Minecraft with the player.');
+    expect(turn('sui')).toBe(shared);
+  });
+  it('names the companions who were there, also one who came later or went before the end', () => {
+    s.view('open', 'bridge', now);
+    act('sui', 'go', 'bridge'); arrive('sui');
+    act('lyra', 'go', 'bridge'); arrive('lyra');
+    now += MIN; act('lyra', 'go', 'jetty'); arrive('lyra');
+    act('pip', 'go', 'bridge'); arrive('pip');
+    now += MIN; s.view('open', 'yourHouse', now);
+    const sui = s.newsFor('sui', now), pip = s.newsFor('pip', now);
+    expect(sui?.kind === 'together' && [...sui.with!].sort()).toEqual(['lyra', 'pip']);
+    expect(pip).toMatchObject({ kind: 'together', with: ['sui'] });
   });
   it('a visit is told only from the time that was really her own', () => {
     // Every day of two months: a long talk-free day, with a game in the middle of it for her or for Pip.
@@ -364,6 +396,8 @@ describe('what is worth telling', () => {
     s.view('open', 'campfire', now); act('sui', 'go', 'campfire'); arrive('sui');
     s.forget('sui');
     now += 60 * MIN; s.view('open', 'yourHouse', now);
+    expect(s.newsFor('sui', now)).toBeNull();
+    s = make(JSON.parse(JSON.stringify(s.saved()))); s.sync(now);
     expect(s.newsFor('sui', now)).toBeNull();
   });
 });

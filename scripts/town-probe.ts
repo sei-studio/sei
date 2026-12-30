@@ -55,8 +55,6 @@ const REPS = Number(opt('--reps', '4'));
 const PARALLEL = Math.max(1, Number(opt('--parallel', '3')));
 const ONLY = opt('--only', '').split(',').filter(Boolean);
 const ARMS = (['town', 'control'] as const).filter((a) => opt('--arm', a) === a);
-/** --keep: what they did stays in the stamp for the whole conversation, not only for one turn. */
-const KEEP = has('--keep');
 const OUT = opt('--out', join(homedir(), 'suisei', 'eval', 'town-probe', STAND_IN ? 'rehearsal' : 'live'));
 const RESULTS = join(OUT, 'results.jsonl');
 const PLAYER = 'Mika';
@@ -319,7 +317,7 @@ async function play(c: Char, surface: Surface, arm: Arm, s: Scene, rep: number):
     const messages = toMessages(history) as Req['messages'];
     markLastMessageCached(messages as never);
     const { text, told } = w.state.stampFor(c.id, w.clock.now);
-    const stamp = on ? text || (KEEP ? turns[0]?.stamp ?? '' : '') : '';
+    const stamp = on ? text : '';
     appendUncachedTail(messages as never, on || voice ? clockTailNote(stamp) : '');
     let said: string[] = [];
     const called: string[] = [];

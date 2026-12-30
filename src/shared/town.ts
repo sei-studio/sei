@@ -333,7 +333,8 @@ export interface TownStand {
 
 export type TownNews =
   | { kind: 'back'; game: string; at: number }
-  | { kind: 'together'; place: TownPlace; sat: boolean; at: number }
+  /** `with`: the other companions the player asked there. */
+  | { kind: 'together'; place: TownPlace; sat: boolean; with?: string[]; at: number }
   | { kind: 'visit'; who: string; at: number }
   | { kind: 'no_way'; place: TownPlace; at: number };
 
@@ -368,15 +369,17 @@ function busyLine(name: string, d: TownDoing | null, r: Roster): string | null {
   return d.waiting ? `${name} is waiting at the portal.` : `${name} is away playing ${d.game}.`;
 }
 
-/** News is told for a day at most, so it was today or yesterday. */
-const whenWas = (at: number, now: number): string => (new Date(at).toDateString() === new Date(now).toDateString() ? 'Earlier today' : 'Yesterday');
+/** Nothing is told for longer than until the next evening, so it was today or yesterday. */
+const whenWas = (at: number, now: number): string => (new Date(at).toDateString() === new Date(now).toDateString() ? 'earlier today' : 'yesterday');
 
 function newsLine(n: TownNews, r: Roster, self: string, now: number): string {
   const p = PLAYER;
   if (n.kind === 'back') return `You just came back from ${n.game} with ${p}.`;
-  if (n.kind === 'visit') return `${whenWas(n.at, now)} you visited ${nameOf(r, n.who)}.`;
+  if (n.kind === 'visit') return `${upper(whenWas(n.at, now))} you visited ${nameOf(r, n.who)}.`;
   if (n.kind === 'no_way') return `You could not get ${toPlace(n.place, r, self)}.`;
-  return `${whenWas(n.at, now)} you ${n.sat ? 'sat' : 'were'} ${atPlace(n.place, r, self)} with ${p}.`;
+  const others = r.members.filter((m) => m.id !== self && n.with?.includes(m.id)).map((m) => ({ name: m.name }));
+  // Both first: from "you sat at the campfire with the player" she told it as if she had been alone.
+  return `${list(['You', p, ...named(others)])} ${n.sat ? 'sat' : 'were'} ${atPlace(n.place, r, self)} together ${whenWas(n.at, now)}.`;
 }
 
 const meOf = (v: TownView): TownStand => v.stands.get(v.self) ?? { at: homeOf(v.roster, v.self), walking: false, sit: false, follow: false, doing: null };
@@ -386,8 +389,10 @@ const othersOf = (v: TownView): { name: string; id: string; s: TownStand }[] =>
 /** Who stands where she stands, and is not in a game. */
 const besideOf = (v: TownView, me: TownStand): ReturnType<typeof othersOf> =>
   othersOf(v).filter((o) => !me.walking && me.at !== null && !o.s.walking && o.s.at === me.at && busyLine('', o.s.doing, v.roster) === null);
+/** A few by name, the rest as a number. */
+const named = (who: readonly { name: string }[]): string[] => [...who.slice(0, MAX_OTHERS).map((o) => o.name), ...(who.length > MAX_OTHERS ? [`${who.length - MAX_OTHERS} more`] : [])];
 function withWhom(player: boolean, beside: readonly { name: string }[]): string {
-  const names = [...(player ? [PLAYER] : []), ...beside.slice(0, MAX_OTHERS).map((o) => o.name), ...(beside.length > MAX_OTHERS ? [`${beside.length - MAX_OTHERS} more`] : [])];
+  const names = [...(player ? [PLAYER] : []), ...named(beside)];
   return names.length ? ` with ${list(names)}` : '';
 }
 
@@ -402,9 +407,9 @@ function placeLine(v: TownView, me: TownStand): string {
 }
 
 /**
- * Behind the last cache breakpoint, and on most turns nothing: only a walk
- * somebody wanted, where it has brought her or that the player is beside her
- * now (once), and one piece of news (once). With everybody's place in every
+ * Behind the last cache breakpoint, and mostly nothing: only a walk somebody
+ * wanted, where it has brought her or that the player is beside her now (once),
+ * and one piece of news (TownState.newsFor says for how long). With everybody's place in every
  * message she talked about the island all evening, made up what the others were
  * doing there, and took "Mika is outside Mika's house" for where the player
  * really was. Where everybody is she gets from look, when it comes up.
