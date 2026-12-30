@@ -10,11 +10,11 @@
  *   control  the same turn without it, for the scenes where that says something
  *
  *   npx tsx scripts/town-probe.ts --stand-in            rehearsal, no key, $0
- *   npx tsx scripts/town-probe.ts --live --chars DIR    pays (see --max-usd)
+ *   npx tsx scripts/town-probe.ts --live --chars DIR --max-usd N    pays
  *   npx tsx scripts/town-probe.ts --sheets              only writes the sheets
  *
  * --chars DIR   a set of scripts/quality-eval/chars/pick.mjs (Sui is always in)
- * --max-usd N   hard stop, default 0.60: no call starts that could pass it
+ * --max-usd N   hard stop: no call starts that could pass it
  * --reps 4      --only 1,4,7   --out DIR   --parallel 3
  *
  * Results are appended to OUT/results.jsonl call by call, so a stopped run goes
@@ -33,6 +33,7 @@ import { appendUncachedTail, buildSystemBlocks, chatSurfaceTools, clockTailNote,
 import { toMessages } from '../src/main/chat/transcript';
 import { webToolsFor } from '../src/bot/web/webTools.js';
 import type { ChatMessage } from '../src/shared/ipc';
+import { costUsd, MODEL_PRICES } from '../src/shared/llmUsage';
 import { rosterOf, townStamp, townText, townTool, type TownDoing, type TownFigure, type TownPlace } from '../src/shared/town';
 import { TownState } from '../src/main/town/townState';
 import { PERSONA_EXPANDED, STOP } from './call-fixture';
@@ -43,9 +44,9 @@ const opt = (n: string, d: string): string => { const i = argv.indexOf(n); retur
 const LIVE = has('--live');
 const STAND_IN = has('--stand-in');
 const MODEL = 'claude-haiku-5-5';
-/** Dollars per million tokens, as in src/shared/llmUsage.ts. */
-const PRICE = { in: 0.1, cw: 0.125, cr: 0.01, out: 0.5 };
-const MAX_USD = Number(opt('--max-usd', '0.60'));
+const PRICE = MODEL_PRICES[MODEL];
+/** The rehearsal costs nothing, so it only stops where it is told to. */
+const MAX_USD = Number(opt('--max-usd', STAND_IN ? 'Infinity' : 'NaN'));
 const REPS = Number(opt('--reps', '4'));
 const PARALLEL = Math.max(1, Number(opt('--parallel', '3')));
 const ONLY = opt('--only', '').split(',').filter(Boolean);
@@ -142,7 +143,7 @@ const SCENES: Scene[] = [
 let spent = 0;
 let reserved = 0;
 interface Used { in: number; cw: number; cr: number; out: number }
-const cost = (u: Used): number => (u.in * PRICE.in + u.cw * PRICE.cw + u.cr * PRICE.cr + u.out * PRICE.out) / 1e6;
+const cost = (u: Used): number => costUsd({ input: u.in, output: u.out, cacheRead: u.cr, cacheWrite: u.cw }, PRICE);
 const tokens = (v: unknown): number => Math.ceil((typeof v === 'string' ? v : JSON.stringify(v)).length / 3.6);
 class Stop extends Error {}
 /** A run that would not notice a wrong key or a wrong price must not go on. */
@@ -333,6 +334,7 @@ async function main(): Promise<void> {
   mkdirSync(OUT, { recursive: true, mode: 0o700 });
   if (!has('--sheets')) {
     if (LIVE === STAND_IN) throw new Error('Say --stand-in (free) or --live (pays).');
+    if (!(MAX_USD > 0)) throw new Error('--live needs --max-usd N, the most it may spend in dollars.');
     const done = new Map(readResults().map((r) => [r.key, r]));
     spent = [...done.values()].reduce((a, r) => a + cost(r.used), 0);
     let calls = 0;
