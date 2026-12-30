@@ -382,3 +382,9 @@
   background: var(--bg4);
   box-shadow: none;
 }
+/* Yellow is for one button: with a plan offered first, the others are plain. */
+:root[data-home-view='island']:has(.planCardRecommended) .planCard:not(.planCardRecommended) {
+  --plan-cta: #2b4275;
+  --plan-cta-strong: #38538d;
+  --plan-cta-text: var(--text);
+}

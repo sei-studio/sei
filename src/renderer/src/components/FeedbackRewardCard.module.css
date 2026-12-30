@@ -64,3 +64,8 @@
   color: var(--text);
   margin: 0;
 }
+
+/* ── On the island (island/look.css): a lighter spot, no line round it. ── */
+:root[data-home-view='island'] .card {
+  border-color: transparent;
+}
