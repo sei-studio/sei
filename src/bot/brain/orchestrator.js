@@ -85,6 +85,7 @@ import { resolveAdapterCaps } from './adapterDefaults.js'
 import { createWebSession, electronFetchProvider, botWebTools, isWebTool, runServerSearch } from '../web/webTools.js'
 import { sessionActionStats } from './actionStats.js'
 import { createOwedLine, canRecover, OWED_MAX_AGE_MS } from './owedLine.js'
+import { ASK_AGAIN_MS, createLeaving, goodbyeChoice, goodbyeQuestion, LEAVE_GRACE_MS, LEAVE_SHORT_MS, MAX_FULL_WAITS } from './leaving.js'
 import { createUnfinishedLine } from './llm/unfinishedLine.js'
 import { HIDDEN_NOTE, isRefusedStop, LEFT_OUT_LINE, refusedError, WITHHELD_LINE } from './llm/refusedAnswer.js'
 import { createRefusedTalk } from './llm/refusedTalk.js'
@@ -1039,7 +1040,7 @@ export async function composeSeedBlocks({
  *   priority queue. Required when the brain runs in production; defaults
  *   to a no-op for test harnesses.
  */
-export function createOrchestrator({ adapter, config, logger = console, sessionState = null, playerStore = null, reenqueue = () => {}, onTerminalError: tellTerminalError = null, onAuthExpired = null, onSeiChatReply = null, onQuitRequested = null, onCallEndRequested = null, onAction = null, onFace = null, _anthropicOverride = null, _webSessionOverride = null }) {
+export function createOrchestrator({ adapter, config, logger = console, sessionState = null, playerStore = null, reenqueue = () => {}, onTerminalError: tellTerminalError = null, onAuthExpired = null, onSeiChatReply = null, onQuitRequested = null, onGoodbyeStarted = null, onGoodbyeHeld = null, onCallEndRequested = null, onAction = null, onFace = null, _anthropicOverride = null, _webSessionOverride = null }) {
   if (!adapter) throw new Error('createOrchestrator: adapter required')
   // Game-adapters M0 (260908): contract v2 members with Minecraft defaults.
   // Every game-flavored string or name the brain used to hardcode is read
@@ -1899,6 +1900,99 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     },
     isBusy: () => (releasesWhenBusy(TYPING_POLICY) ? busyNow() : null),
   })
+  // Her goodbye, between quit_game and leaving (leaving.js). The plan is saved
+  // only when she really goes: a goodbye the player talked her out of leaves none.
+  let leaveSaved = Promise.resolve()
+  let stoppedForGoodbye = null
+  let goodbyeTo = [] // who she said it to, as the game knows them
+  let heldByCall = false // a call keeps her, and the player has said nothing on it yet
+  let openAtCall = false // that call came while it was open whether she stays
+  let talkedSince = false // she has said something since that goodbye, so it is not the last they heard
+  let restarts = 0 // waits started again for this goodbye
+  let asking = null // the open question whether her goodbye stands
+  const leaving = createLeaving({
+    busy: () => asking !== null || (!!currentLoop?._goodbyeTurn && !currentLoop.isTerminal),
+    onBegin: (plan) => { try { onGoodbyeStarted?.({ nextStepHook: plan.hook }) } catch {} },
+    onLeave: (plan) => {
+      leaveSaved = writeNextStep(plan, { compact: false })
+      try { onQuitRequested?.({ nextStepHook: plan.hook, nextStepLine: plan.line, nextStepGame: plan.game }) } catch (err) { logger.warn?.(`[sei/orch] onQuitRequested failed: ${err?.message ?? err}`) }
+    },
+  })
+
+  /** The goodbye waits. Her next turn reads it, with the action the goodbye ended. */
+  function keepHer(why) {
+    if (!leaving.hold()) return false
+    logger.info?.(`[sei/orch] ${why}: her goodbye waits`)
+    lastActionResult = `said goodbye, still in the game${stoppedForGoodbye ? `. ${stoppedForGoodbye} was stopped for the goodbye` : ''}`
+    try { onGoodbyeHeld?.({ stayed: false }) } catch {}
+    return true
+  }
+  /** She has decided to stay: that goodbye is over. */
+  function stays(why) {
+    keepHer(why)
+    asking = null
+    leaving.answered()
+    logger.info?.(`[sei/orch] she stays: ${why}`)
+    try { onGoodbyeHeld?.({ stayed: true }) } catch {}
+  }
+  const humanLines = () => convoMemory.recentChat._internal.playerLines.filter((l) => !l.companion)
+  function speakersIn(loop) {
+    const ids = idsIn(loop._lastPlayerLine?.tagged ?? '')
+    const lines = humanLines().filter((l) => ids.includes(l.id))
+    return (lines.length ? lines : humanLines().slice(-1)).map((l) => l.speaker)
+  }
+  const saidGoodbyeTo = (lineId) => {
+    const line = lineId ? humanLines().find((l) => l.id === lineId) : null
+    return !!line && goodbyeTo.includes(line.speaker)
+  }
+  /** Nothing has said that she stays: her goodbye stands, with a new wait. */
+  function leaveAfterAll(why) {
+    if (heldByCall) return false
+    const ms = restarts < MAX_FULL_WAITS ? LEAVE_GRACE_MS : LEAVE_SHORT_MS
+    if (!leaving.resume(ms)) return false
+    restarts += 1
+    logger.info?.(`[sei/orch] her goodbye stands (${why}): leaving in ${ms}ms`)
+    return true
+  }
+  /**
+   * The turn on a line after her goodbye ended and neither quit nor started
+   * anything. What she said is no choice ("ok, staying" and "sleep well" are
+   * both just lines), so one small call reads the last lines and makes it.
+   * The wait runs on meanwhile. A call that fails or picks nothing is tried
+   * once more; without an answer she leaves.
+   */
+  function undecided(why, spoke = true) {
+    const kept = leaving.held
+    if (kept ? leaveAfterAll(why) : (leaving.pending && spoke)) void askLeaveOrStay()
+  }
+  async function askLeaveOrStay() {
+    const { playerLines, selfLines } = convoMemory.recentChat._internal
+    const lines = [
+      ...playerLines.map((l) => ({ at: l.at, text: `${l.companion ? l.who : playerLabel(l.who)}: ${l.text}` })),
+      ...selfLines.filter((l) => l.text).map((l) => ({ at: l.at, text: `you: ${l.text}` })),
+    ].sort((a, b) => a.at - b.at).slice(-12).map((l) => l.text)
+    const mine = asking = {}
+    // Over when a newer line or goodbye is being looked at, or she is gone.
+    const over = () => asking !== mine || !leaving.pending || _halted
+    let choice = null
+    for (let tries = 0; tries < 2 && !choice; tries++) {
+      if (tries > 0) await new Promise((r) => setTimeout(r, ASK_AGAIN_MS))
+      if (over()) break
+      try {
+        const resp = await anthropic.call({ ...goodbyeQuestion({ game: caps.gameName, lines }), timeoutMs: Math.max(config.anthropic.timeout_ms, 8_000), maxTokens: 1024 })
+        choice = isRefusedStop(resp?.stopReason) ? null : goodbyeChoice(resp)
+        if (!choice) logger.warn?.('[sei/orch] leave-or-stay call picked nothing')
+      } catch (err) {
+        logger.warn?.(`[sei/orch] leave-or-stay call failed: ${err?.message ?? err}`)
+      }
+    }
+    const late = over()
+    if (asking === mine) asking = null
+    if (late) return
+    if (choice === 'stay_in_game') stays('they want her here')
+    else if (choice) talkedSince = false // what she said since was part of the goodbye
+  }
+
   // 261227: when she last did something (a turn with a tool that is more than
   // talk, or the end of its loop), and when the last hit, threat or alert came
   // in, on her or on the player. Monotonic ms, so a jump of the wall clock
@@ -2011,6 +2105,8 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     // 261227 (T820): the line she was handed is answered. Not by a line about
     // a hit: that turn was asked for the hit, not for the player's line.
     if (r.emitted && loopOwes(loop) && (loop._currentIterationTrigger ?? loop._triggerEvent) !== 'sei:attacked') owed.answered()
+    if (r.sent && loop._goodbyeTurn) loop._goodbyeTurn.spoke = true
+    if (r.sent && (leaving.held || leaving.pending)) talkedSince = true
     if (r.emitted) unfinished.said() // knows of a line, or a notice, only from a model on their computer
     return r
   }
@@ -2543,7 +2639,10 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     canCall: () => personalityBucket.available() >= 1,
     rateLimitWaitMs,
     llmKind: () => config.llm?.provider ?? 'anthropic',
-    note: (what) => sessionActionStats.noteLineOwed(what),
+    note: (what) => {
+      sessionActionStats.noteLineOwed(what)
+      if (['attempts', 'expired', 'terminal', 'refused'].includes(what.end)) undecided(what.end)
+    },
     refusedLines,
     logger,
   })
@@ -2816,9 +2915,10 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       name: 'quit_game',
       description:
         `Leave the ${caps.gameName} game and disconnect from the world, ending this play session. ` +
-        'Use only when the player wants you to stop playing or log off, not to pause a task (use stop for that). ' +
+        'Use only when the player wants you to stop playing or log off, not to pause a task (use stop for that), and not because a day, a job or a trip in the game is over. ' +
         'You are playing in the player\'s LAN world, so you cannot stay on if they leave: if the player says they want to leave or stop playing, that means you will need to quit too and continue next time. ' +
-        'Put your goodbye in the `farewell` field. It is spoken to chat for you as you leave, so do NOT also call say(). ' +
+        'Put your goodbye in the `farewell` field. It is spoken to chat for you as you leave, so the goodbye needs no say() of its own. ' +
+        'If they already have your goodbye and then ask you something, answer with say() in the same turn as quit_game: what you say() is what they hear. ' +
         'Calling quit_game means you ARE leaving: the farewell must read as a goodbye, never "no" or "I\'m staying". ' +
         'If you intend to stay, do not call quit_game. You can still be reached in Sei chat afterward. ' +
         'Leaving the game does NOT hang up a live voice call: if you are on a call and the player wants you out of the game but still talking (for example "let\'s just chat"), call quit_game and keep the conversation going on the call. ' +
@@ -3434,6 +3534,22 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     return playerLabel(name)
   }
 
+  // The player's line kept her in the game after her goodbye (leaving.js): the
+  // turn that answers it says so. A line that did not keep her says that she is
+  // leaving, and needs no reply. `_goodbyeTurn` is on the loop until she has quit
+  // again or started something; if she did neither, `undecided` follows.
+  function goodbyeHeldText(loop) {
+    // A line that did not hold her leaves an open question open.
+    if (leaving.held) asking = null
+    loop._goodbyeTurn = null
+    if (heldByCall || !(leaving.held || leaving.pending)) return ''
+    // `own`: the line opened this loop. In one that was already running, only
+    // the response to the line itself can mean a new job.
+    loop._goodbyeTurn = { own: !loop._respondedOnce, first: true, spoke: false, talked: talkedSince }
+    if (leaving.pending) loop._noReplyOwed = true
+    return leaving.pending ? NUDGES.goodbyeRunning : loop._goodbyeTurn.talked ? NUDGES.goodbyeHeldTalked : NUDGES.goodbyeHeld
+  }
+
   function interruptTurnText(loop, chatText, who = null, teammate = false, unanswered = false, cutIn = null, owedNote = null) {
     // `chatText` carries the ids of its lines (lineTags.js).
     const answerOptional = owedNote?.spokeSince === true
@@ -3525,9 +3641,10 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     // 261123 (pass 61): a line they keep saying while she is already by
     // their side owes no reply (repeatedAskFor).
     const repeatAsk = (humanLine && !crossed && !voiceCallActive) ? repeatedAskFor(who) : null
-    const replyOptional = repeatAsk?.replyOptional === true
+    const replyOptional = repeatAsk?.replyOptional === true || !!(humanLine && leaving.pending)
     if (replyOptional) loop._noReplyOwed = true
     const speaker = speakerForTurn(who, teammate)
+    const heldText = humanLine && !unanswered ? goodbyeHeldText(loop) : ''
     const text = convoLead + unansweredLead + withGreetingHint(NUDGES.actionTurn({
       action,
       stopTool: stopToolForAction(action),
@@ -3549,6 +3666,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       (repeatAsk ? `\n\n${repeatAsk.note}` : '') +
       // 261112: their line cut her off mid-line (see cutInOf).
       (humanLine && cutIn && !unanswered ? `\n\n${NUDGES.cutOff(cutIn.line)}` : '') +
+      (heldText ? `\n\n${heldText}` : '') +
       (owedText ? `\n\n${owedText}` : '')
     // 261227: once she has answered it and a newer line is in, this turn keeps
     // who said what (and that it cut her off); see loop.noteTurnText. What
@@ -3825,6 +3943,23 @@ function maybeWarnByteCap(loop, warned) {
     // gate, every chat/idle tick fires a fresh personality call which all 402
     // again — costing nothing but leaking the [haiku?] request log to stdout.
     if (_halted) return
+    // She has said goodbye and is about to go: she starts nothing new and
+    // chats with nobody on her own. A hit and a death still get their turn, and
+    // a line of the player's has already ended the wait (noteLineForHer), or,
+    // when it was about someone else, gets a turn that knows (goodbyeHeldText).
+    // Another person's line gets none: they would be promised something.
+    if (leaving.pending) {
+      // An older line that is asked again is no answer to her goodbye.
+      const again = (data && typeof data === 'object' && owedRetries.get(data)) || null
+      const chat = event === 'sei:chat_received'
+      if (chat && data?.forHer === false && data.voice !== true && saidGoodbyeTo(data.lineId)) data.forHer = true
+      if (again || event === 'idle' || event === 'sei:idle' || event === 'sei:loop_end' ||
+          (chat && (data?.playerSpoke === false || data?.gameEvent === true || (data?.forHer === false && data.voice !== true)))) {
+        logger.debug?.(`[sei/orch] ${event} skipped: she is leaving`)
+        if (again && again === owed.current) owed.giveUp('replaced', { older: true })
+        return
+      }
+    }
     // 261018 (pass 15): she died and respawned somewhere else, so where she
     // was told to stay no longer exists.
     if (event === 'sei:death' && stayNote) {
@@ -4374,7 +4509,9 @@ function maybeWarnByteCap(loop, warned) {
         // when that was about something else, so the line stays owed.
         loop._answerOptional = owedNote?.spokeSince === true
         if (repeatAsk?.replyOptional === true) loop._noReplyOwed = true
-        const replyOptional = repeatAsk?.replyOptional === true || loop._answerOptional
+        // It arrived before her goodbye was out and that goodbye did not hear it.
+        if (data?.forHer === true) keepHer('the player spoke as she said goodbye')
+        const replyOptional = repeatAsk?.replyOptional === true || loop._answerOptional || leaving.pending
         // 261124 (pass 63): a line that answers her own fresh turn may only
         // acknowledge it. The let-off moves from ACK_LINE to the end of the
         // block, right under their line, so "Answer it with say()" no longer
@@ -4412,6 +4549,7 @@ function maybeWarnByteCap(loop, warned) {
         // instead of repeating the line cut echoes further but she answered
         // the line before it ("ok, stopping" to a tease after "actually stop").
         const lineSpeaker = fromTeammate ? (speakerName || 'your teammate') : playerLabel(speakerName)
+        const heldText = fromTeammate ? '' : goodbyeHeldText(loop)
         playerMessageText = `${opener}${teammateVoice ? ':' : '. respond to their line, not to the scene around you.'}\n` +
           (groupVoice
             ? voiceGroupGuidance(companions).trim() + ' Your text output is a private scratchpad the player can NEVER see; a reply that exists only in your text is silence to them; only say() reaches them.'
@@ -4438,6 +4576,7 @@ function maybeWarnByteCap(loop, warned) {
           // 150 player-line samples silent that way, 0 with this sentence).
           (plainReply && !replyOptional ? `\n${ackMayEnd ? ACK_ANSWER_TAIL : 'Answer it with say().'}${idleNow ? ` ${NUDGES.replyWhileIdle}` : ''}` : '') +
           (replyOptional && idleNow ? `\n${NUDGES.replyWhileIdle}` : '') +
+          (heldText ? `\n${heldText}` : '') +
           (owedNote ? `\n${owedNote.text}` : '')
         // 261227: the same for the line that opened the loop.
         loop.noteTurnText?.({
@@ -4811,6 +4950,9 @@ function maybeWarnByteCap(loop, warned) {
     }
     // Whatever else ended the loop, she had her turn on the line.
     if (loopOwes(loop) && !owed.waiting) owed.giveUp('declined')
+    // Not while the line will come again (another try, the death hold).
+    if (loop._goodbyeTurn && !owed.waiting && !gamePaused && !deathPending) undecided(loop._terminateReason, loop._goodbyeTurn.spoke)
+    loop._goodbyeTurn = null
     logger.info?.(`[sei/orch] loop terminal (id=${loop.id}, iterations=${loop.iterationCount})`)
     // 261011: a loop that only TALKED holds the floor for the reply window in
     // every game (see replyWindowRemainingMs below). A loop that did world
@@ -4957,6 +5099,32 @@ function maybeWarnByteCap(loop, warned) {
   }
 
   /**
+   * Her goodbye ends what she was doing. Without this the action ran on through
+   * the wait, and after a line that kept her it had no loop left that a stop or
+   * a new order could reach it through.
+   */
+  function stopForGoodbye(loop) {
+    abortDrain('goodbye')
+    const entry = loop.inFlight
+    stoppedForGoodbye = entry ? taskLabel(entry.name, entry.input) : null
+    loop._dropPendingOnTeardown = 'goodbye'
+    if (!entry) return
+    clearActionTick(entry)
+    try { entry.abortController.abort() } catch {}
+    endBackground(entry.name)
+    loop.inFlight = null
+  }
+
+  /** A background action (follow) is not ended by aborting its entry: its own stop action does that. */
+  function endBackground(name) {
+    const bgStop = caps.backgroundActions[name]
+    if (!bgStop) return
+    void Promise.resolve()
+      .then(() => registry.execute(bgStop, {}, null, { ...config }))
+      .catch(err => logger.warn?.(`[sei/orch] stop -> ${bgStop} failed: ${err?.message ?? err}`))
+  }
+
+  /**
    * 260513-wkd: flag the loop as terminal. Idempotent — repeat calls are
    * no-ops. The actual teardown (currentLoop=null, sessionState.onLoopTerminal,
    * sei:loop_terminal re-enqueue, pendingAttack re-fire) is done by
@@ -4986,17 +5154,30 @@ function maybeWarnByteCap(loop, warned) {
   // Left out, a quit plan is taken to be for this game, as before, and a
   // call plan (end_call, opts.call) has no game: main tags it as a call
   // (sessionGoodbye goodbyePlanPlace), so the line must not name this game.
-  async function saveNextStep(raw, rawLine, rawGame, opts = {}) {
-    const step = normalizeNextStep(raw)
+  async function saveNextStep(input, opts = {}) {
+    const plan = readNextStep(input, opts)
+    await writeNextStep(plan)
+    return plan
+  }
+
+  function readNextStep(input, opts = {}) {
+    const step = normalizeNextStep(input?.next_time)
     if (!step) return { hook: false, line: null, game: null }
-    const line = normalizePlayerLine(rawLine)
-    const game = parsePlanGameField(rawGame)
+    const line = normalizePlayerLine(input?.next_time_for_player)
+    const game = parsePlanGameField(input?.next_time_game)
     const label = game === 'none' ? undefined : game ? PLAN_GAMES[game] : opts.call ? undefined : caps.gameName
+    return { hook: true, line, game, step, label }
+  }
+
+  // `compact: false` when she is on her way out: folding the memory takes a
+  // model call the closing process would cut off.
+  async function writeNextStep({ hook, step, label, game }, { compact = true } = {}) {
+    if (!hook) return
     try {
       // 261020: labeled with its game, so another game's session reads it
       // as a plan for there and not as its own task.
       const written = await memoryLog.append(nextStepMemoryLine(step, label), new Date(), worldAppendOpts())
-      if (written) {
+      if (written && compact) {
         memoryCompactor.maybeCompact().catch(err =>
           logger.warn?.(`[sei/orch] memoryCompactor.maybeCompact failed: ${err?.message ?? err}`))
       }
@@ -5004,7 +5185,6 @@ function maybeWarnByteCap(loop, warned) {
     } catch (err) {
       logger.warn?.(`[sei/orch] next-time hook save failed: ${err?.message ?? err}`)
     }
-    return { hook: true, line, game }
   }
 
   /**
@@ -5075,29 +5255,25 @@ function maybeWarnByteCap(loop, warned) {
       return { result: { type: 'tool_result', tool_use_id: use.id, content: what, is_error: false }, terminate: false }
     }
     if (use.name === 'quit_game') {
-      // Task 4 — leave the game. Terminate this loop like end_loop, and ask the
-      // host to gracefully shut the session down (drain → disconnect → exit; the
-      // supervisor reaps it and the renderer's summon widget clears). A goodbye
-      // say() in the same batch is emitted up front by emitSayCalls before this.
+      // Task 4 — leave the game. Terminate this loop like end_loop; the host
+      // shuts the session down (drain → disconnect → exit; the supervisor reaps
+      // it and the renderer's summon widget clears) once the goodbye has been
+      // sent AND the player has had LEAVE_GRACE_MS to answer it (leaving.js).
       //
       // 260703b: batch-order note — a remember() in the SAME batch executes
       // regardless of position: quit's terminate=true only gates NON-inline
       // (suspending) tools, inline metadata after it still runs, and the actual
-      // teardown (onQuitRequested) is deferred on a >=250ms timer below while
-      // memoryLog.append is awaited inline first. So "remember + say + quit in
-      // one turn" is safe in any order; SESSION_END_CLAUSE promises exactly that.
-      //
-      // 260703: that goodbye may be a MULTI-part staggered send (550ms apart);
-      // tearing the connection down immediately truncated it to its first
-      // fragment ("nope" → gone). Defer the shutdown until the last scheduled
-      // chat message has left (+ a small socket-flush pad). The cap below is a
-      // SAFETY BOUND for a corrupt/absurd deadline, not a normal-case ceiling —
-      // it must sit above the worst legitimate deadline. With config.realistic_typing
-      // on (default), chatOutbox.deadline() can legitimately reach
-      // readingDelayMs max (2500) + typingDelayMs max (5000) + a few segments'
-      // worth of the 550ms stagger + the 250ms flush pad below ≈ 9s, so the cap
-      // is set to 10s. Revisit this if those constants change.
+      // teardown (onQuitRequested) is deferred on a >=250ms timer. So
+      // "remember + say + quit in one turn" is safe in any order;
+      // SESSION_END_CLAUSE promises exactly that.
       lastActionResult = 'quit game'
+      const again = loop._goodbyeTurn
+      loop._goodbyeTurn = null
+      // Again while a goodbye is already on its way (a hit or her death gave
+      // her another turn): that goodbye stands, nothing is said twice.
+      if (leaving.pending) {
+        return { result: { type: 'tool_result', tool_use_id: use.id, content: 'already leaving the game', is_error: false }, terminate: true }
+      }
       // 260703: the goodbye rides IN the quit call (input.farewell) so it can
       // never contradict the action. Emit it through the normal say pipeline
       // (postProcessSay + sei-chat routing + dedupe — a same-line say() from
@@ -5105,18 +5281,32 @@ function maybeWarnByteCap(loop, warned) {
       const farewell = String(use.input?.farewell ?? '').trim()
       // Only speak the farewell if the model didn't already say() a goodbye in
       // this same response — otherwise the two lines double up (260706).
-      if (farewell && !loop._saySpokenThisIteration) {
+      // Nor when her goodbye is the last they heard of her before this turn.
+      if (farewell && !(again && !again.talked) && !loop._saySpokenThisIteration) {
         try { _emitSayLine(loop, farewell) } catch {}
       }
-      // Awaited before the (deferred) teardown below, so the entry is on disk
-      // before the process exits.
-      const next = await saveNextStep(use.input?.next_time, use.input?.next_time_for_player, use.input?.next_time_game)
-      const fireQuit = () => {
-        try { onQuitRequested?.({ nextStepHook: next.hook, nextStepLine: next.line, nextStepGame: next.game }) } catch (err) { logger.warn?.(`[sei/orch] onQuitRequested failed: ${err?.message ?? err}`) }
+      // 260703: the goodbye may be a MULTI-part staggered send (550ms apart);
+      // tearing the connection down immediately truncated it to its first
+      // fragment ("nope" → gone), so the wait starts at the last scheduled chat
+      // message (+ a small socket-flush pad). The cap is a SAFETY BOUND for a
+      // corrupt/absurd deadline, not a normal-case ceiling. With
+      // config.realistic_typing on (default), chatOutbox.deadline() can
+      // legitimately reach readingDelayMs max (2500) + typingDelayMs max (5000)
+      // + a few segments' worth of the 550ms stagger + the 250ms flush pad
+      // below ≈ 9s, so the cap is 10s. Revisit this if those constants change.
+      const sendMs = Math.min(10_000, Math.max(0, chatOutbox.deadline() - Date.now()) + 250)
+      // This turn answers what the player said to her goodbye, and she still
+      // leaves: they had their say.
+      const waitMs = sendMs + (again ? 0 : LEAVE_GRACE_MS)
+      if (leaving.begin(waitMs, readNextStep(use.input))) {
+        logger.info?.(`[sei/orch] leaving in ${waitMs}ms unless the player says something`)
+        heldByCall = false
+        talkedSince = false
+        asking = null
+        restarts = 0
+        goodbyeTo = speakersIn(loop)
+        stopForGoodbye(loop)
       }
-      const waitMs = Math.min(10_000, Math.max(0, chatOutbox.deadline() - Date.now()) + 250)
-      if (waitMs > 250) logger.info?.(`[sei/orch] quit deferred ${waitMs}ms so the goodbye finishes sending`)
-      setTimeout(fireQuit, waitMs)
       return { result: { type: 'tool_result', tool_use_id: use.id, content: 'leaving the game', is_error: false }, terminate: true }
     }
     if (use.name === 'end_call') {
@@ -5137,7 +5327,7 @@ function maybeWarnByteCap(loop, warned) {
         try { _emitSayLine(loop, farewell) } catch {}
       }
       lastActionResult = 'ended call'
-      const next = await saveNextStep(use.input?.next_time, use.input?.next_time_for_player, use.input?.next_time_game, { call: true })
+      const next = await saveNextStep(use.input, { call: true })
       try { onCallEndRequested?.({ nextStepHook: next.hook, nextStepLine: next.line, nextStepGame: next.game }) } catch (err) { logger.warn?.(`[sei/orch] onCallEndRequested failed: ${err?.message ?? err}`) }
       return { result: { type: 'tool_result', tool_use_id: use.id, content: 'call ended — you are still in the game', is_error: false }, terminate: false }
     }
@@ -6343,6 +6533,7 @@ function maybeWarnByteCap(loop, warned) {
     if (loop._answerOptional) return null
     const line = loop._lastPlayerLine
     if (!line?.text) return null
+    if (loop._goodbyeTurn) return NUDGES.goodbyeUnanswered(line)
     return unansweredNudgeText(line)
   }
   function unansweredNudgeText(line) {
@@ -6772,6 +6963,17 @@ function maybeWarnByteCap(loop, warned) {
       loop._responsesReceived = (loop._responsesReceived ?? 0) + 1
 
       const toolUses = resp.toolUses ?? []
+      // Starting something after her goodbye is staying for it. Ending a follow
+      // (unfollow) starts nothing.
+      if (loop._goodbyeTurn && !toolUses.some(u => u.name === 'quit_game')) {
+        const { own, first } = loop._goodbyeTurn
+        loop._goodbyeTurn.first = false
+        if ((own || first) && toolUses.some(u => u.name === 'setGoal' ||
+            !(isInlineMetadata(u.name) || Object.values(caps.backgroundActions).includes(u.name)))) {
+          loop._goodbyeTurn = null
+          stays('she started something')
+        }
+      }
       // 261210 (pass 79): anything beyond end_loop, a memory write or a say
       // makes this loop not quiet (see QUIET_LOOP_HOLD_MS).
       if (toolUses.some(u => !QUIET_LOOP_TOOLS.has(u.name))) loop._notQuiet = true
@@ -7278,14 +7480,9 @@ function maybeWarnByteCap(loop, warned) {
         logger.debug?.(`[sei/orch] R3 stop: cancelling in_flight=${loop.inFlight?.name ?? '(none)'} loop=${loop.id}${stopContinues ? ' (one more call)' : ''}`)
         if (loop.inFlight) {
           loop._stoppedAction = loop.inFlight.name
-          const bgStop = caps.backgroundActions[loop.inFlight.name]
           clearActionTick(loop.inFlight)
           try { loop.inFlight.abortController.abort() } catch {}
-          if (bgStop) {
-            void Promise.resolve()
-              .then(() => registry.execute(bgStop, {}, null, { ...config }))
-              .catch(err => logger.warn?.(`[sei/orch] stop -> ${bgStop} failed: ${err?.message ?? err}`))
-          }
+          endBackground(loop.inFlight.name)
           // Its settle comes later and is dropped (tick-claimed, aborted);
           // the next call must not see it as running.
           if (stopContinues) loop.inFlight = null
@@ -8380,6 +8577,22 @@ function maybeWarnByteCap(loop, warned) {
     handlePreempt,
     abortActive,
     noteDeath,
+    /**
+     * A line from the player that is hers to answer has arrived (brain/index.js,
+     * before it is queued: a paused world can hold the queue longer than the
+     * wait). If she was leaving, she stays.
+     */
+    noteLineForHer: () => {
+      heldByCall = false // said on the call that keeps her: its turn decides
+      keepHer('the player answered her goodbye')
+    },
+    /** Is this line from who she just said goodbye to? The adapter can take someone else for her player. */
+    saidGoodbyeTo: (lineId) => leaving.pending && saidGoodbyeTo(lineId),
+    /**
+     * The brain stops (her body is gone, the Stop button): a goodbye on its way
+     * goes through now. Resolves once its plan is on disk.
+     */
+    finishLeaving: () => { leaving.now(); return leaveSaved },
     /** How many times she has died this session (stamps queued hits). */
     get life() { return life },
     get currentLoop()    { return currentLoop },
@@ -8453,7 +8666,18 @@ function maybeWarnByteCap(loop, warned) {
      * player opens or hangs up a call. See the voiceCallActive declaration
      * for the two effects.
      */
-    setVoiceCall: (active) => { voiceCallActive = active === true },
+    setVoiceCall: (active) => {
+      // Calling her while she is leaving is asking for her, and the greeting
+      // of the call is no answer to anything the player said.
+      // Until the player says something on it, it holds her only while it is open.
+      const open = asking !== null || leaving.held || !!currentLoop?._goodbyeTurn
+      if (active === true && !voiceCallActive && (keepHer('the player opened a call') || leaving.held)) { heldByCall = true; openAtCall = open }
+      voiceCallActive = active === true
+      if (!voiceCallActive && heldByCall) {
+        heldByCall = false
+        if (leaveAfterAll('the call ended and the player said nothing') && openAtCall) void askLeaveOrStay()
+      }
+    },
     /**
      * 260725 play/pause. Engaging: capture what is mid-flight (for the resume
      * tick), freeze the world (abortActive kills the live loop + long-runner),
@@ -8480,6 +8704,9 @@ function maybeWarnByteCap(loop, warned) {
         // before the pause must not swallow the resume tick.
         playerStopAt = 0
         stayNote = null
+        // The pause cut the turn on the line that holds her goodbye, or that
+        // line is still queued: then its own turn takes over from here.
+        if (leaving.held && !owed.waiting && (!currentLoop?._goodbyeTurn || currentLoop.isTerminal)) undecided('unpaused')
         try { reenqueue('sei:idle', { reason: 'game_unpaused', ...(note ? { pausedInflight: note } : {}) }) } catch {}
       }
     },

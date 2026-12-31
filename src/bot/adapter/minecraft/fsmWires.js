@@ -40,6 +40,8 @@ export function wireBotEvents(bot, handlers, _opts = {}) {
         // 261216 (T701): reply telemetry only (chat.js lineAudience).
         ...(typeof payload.addressedKind === 'string' ? { addressedKind: payload.addressedKind } : {}),
         ...(typeof payload.otherHumans === 'boolean' ? { otherHumans: payload.otherHumans } : {}),
+        ...(typeof payload.fromOwner === 'boolean' ? { fromOwner: payload.fromOwner } : {}),
+        ...(typeof payload.speaker === 'string' ? { speaker: payload.speaker } : {}),
         nearby: payload.nearby !== false,  // chat.js only emits when at least one of player/addressed/nearby holds
         // 260618: when set, the brain records this line to history but does NOT
         // wake on it (message aimed at a sibling companion, or a sibling's own

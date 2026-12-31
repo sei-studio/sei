@@ -18,6 +18,7 @@ import path from 'node:path'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { z } from 'zod'
 import { createOrchestrator, _setTickIntervalForTests, typingDelayMs, readingDelayMs, splitChatMessages } from './orchestrator.js'
+import { LEAVE_GRACE_MS } from './leaving.js'
 
 function makeProvider(script) {
   let i = 0
@@ -201,10 +202,12 @@ describe('260611 zombie-loop regression', () => {
     // constants change.
     const leadMs = readingDelayMs(TRIGGER) + typingDelayMs(FAREWELL)
     const segments = splitChatMessages(FAREWELL).length
-    const expectedWaitMs = Math.min(10_000, Math.max(0, leadMs + (segments - 1) * 550) + 250)
+    const expectedSendMs = Math.min(10_000, Math.max(0, leadMs + (segments - 1) * 550) + 250)
+    // ... plus the time the player has to answer it (leaving.js).
+    const expectedWaitMs = expectedSendMs + LEAVE_GRACE_MS
     // Sanity check this scenario actually exercises the bug: the legitimate
     // deadline here must exceed the old (wrong) 2s cap.
-    expect(expectedWaitMs).toBeGreaterThan(2_000)
+    expect(expectedSendMs).toBeGreaterThan(2_000)
 
     // Just short of the real deadline: teardown must NOT have fired yet.
     await vi.advanceTimersByTimeAsync(expectedWaitMs - 100)

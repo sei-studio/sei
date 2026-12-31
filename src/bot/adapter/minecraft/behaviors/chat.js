@@ -18,7 +18,8 @@
  * sei:death with the position and the last real hit.
  */
 import { logChatIn } from '../../../brain/log.js'
-import { foldLatin } from '../../../names.js'
+import { mentionsName } from '../../../names.js'
+import { resolveOwner } from '../observers/snapshot.js'
 
 const STOP_VERBS = new Set(['stop', 'halt', 'cancel', 'nevermind', 'never mind'])
 
@@ -120,15 +121,6 @@ export function lineAudience(bot, speaker, roster, addressed) {
   }
   const addressedKind = addressed ? 'named' : companionNear ? 'no' : 'only_companion'
   return { addressedKind, otherHumans }
-}
-
-function mentionsName(message, name) {
-  if (!name) return false
-  const text = foldLatin(String(message))
-  const want = foldLatin(String(name))
-  const esc = want.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  try { return new RegExp(`(^|[^a-z0-9_])${esc}([^a-z0-9_]|$)`, 'i').test(text) }
-  catch { return text.toLowerCase().includes(want.toLowerCase()) }
 }
 
 export function startChat(bot, config, orchestrator = null) {
@@ -303,6 +295,12 @@ export function startChat(bot, config, orchestrator = null) {
       // reply telemetry (brain/actionStats.js). Nothing else changes with it.
       if (playerSpoke) {
         try { Object.assign(payload, lineAudience(bot, username, roster, addressed)) } catch {}
+        // Whether the player she plays with said it. Every human carries their
+        // display name from here on, so only this can tell a friend apart.
+        // Left out when nobody online goes by the player's name.
+        const owner = resolveOwner(bot, config.player_username ?? null, roster)
+        if (owner) payload.fromOwner = owner.username === username
+        payload.speaker = username
       }
       if (bot._seiDebouncer) {
         bot._seiDebouncer.debounce(`chat:${displayName}`, payload, (p) => bot.emit('sei:chat_received', p))

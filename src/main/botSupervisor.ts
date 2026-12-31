@@ -62,7 +62,7 @@ import { loadConfig as loadUserConfig } from './configStore'; // UserConfig for 
 import { paths } from './paths';
 import { createLogRouter, type LogRouter } from './logRouter';
 import { bootPhaseProps, fabricSyncProps, type SummonFailureInfo, type SummonPhase } from './diagnostics';
-import { goodbyeGame, noteCompanionGoodbye } from './sessionGoodbye';
+import { goodbyeGame, noteCompanionGoodbye, noteGoodbyeHeld, noteGoodbyeStarted } from './sessionGoodbye';
 import { facesEnabled } from './facepack/facepackDev';
 import { emitFaceCue } from './facepack/faceEvents';
 import { resolveExpression, type FacePalette } from '../bot/brain/faceExpressions.js';
@@ -1678,6 +1678,16 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
           game: goodbyeGame(end.nextStepGame) ?? null,
         });
         opts.onCallEndRequested?.(characterId);
+        return;
+      }
+      // She said goodbye and is about to leave (sessionGoodbye.ts).
+      if ((data as { type?: string }).type === 'goodbye-started') {
+        noteGoodbyeStarted(characterId, (data as { nextStepHook?: boolean }).nextStepHook === true);
+        return;
+      }
+      // The player answered it, and with `stayed` she decided to stay.
+      if ((data as { type?: string }).type === 'goodbye-held') {
+        noteGoodbyeHeld(characterId, (data as { stayed?: boolean }).stayed === true);
         return;
       }
       // Party redesign §2/§5: current world action. `name` set = a world-acting

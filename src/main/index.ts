@@ -67,7 +67,7 @@ import { isCallActive, wasCallRecentlyActive, activeCallIds, clearAllCalls, comp
 import { initCallOverlay, closeCallOverlay } from './callOverlay';
 import { trackScopedWrite, drainScopedWrites, isAccountTeardownActive, isScopeSwitchPending, onScopeSwitchStart } from './profile/scopeBarrier';
 import { sessionEndProps, isSessionFailure, type SessionEndProps } from './sessionEnd';
-import { consumeGoodbye, gameEndHookProps, callEndHookProps, goodbyePlanPlace } from './sessionGoodbye';
+import { consumeGoodbye, consumeGoodbyesHeld, takeGoodbyeAtQuit, gameEndHookProps, callEndHookProps, goodbyePlanPlace } from './sessionGoodbye';
 import { callInterruptProps } from '../shared/callInterrupts';
 import { callConnectProps } from '../shared/callConnect';
 import { callSpeakersProps } from '../shared/callSpeakers';
@@ -827,25 +827,22 @@ function closePlaySession(id: string, end: SessionEndProps, failed: boolean): vo
   const dstLives = span.lives ?? lastLives;
   const durationMs = span.activeMs;
   const durationS = Math.round(durationMs / 1000);
+  // Quitting Sei in the few seconds between her goodbye and her leaving: the
+  // session ends as her goodbye. The bot saves its plan while it shuts down,
+  // so the plan is tagged after that (tagGoodbyesAfterQuit).
+  const atQuit = end.reason === 'app_quit' ? takeGoodbyeAtQuit(id) : null;
+  if (atQuit) {
+    end = { ...end, reason: 'companion_quit' };
+    if (atQuit.nextStepHook) goodbyesAtQuit.set(id, started.game);
+  }
   // 261011: Minecraft per-action outcome telemetry. This function runs once
   // per live session for every end path (stop, quit(), kick/error, crash exit,
   // app quit, account switch), so mc_session_actions goes out exactly once;
   // its compact summary also rides on bot_session_ended.
   const actionSummary = started.game === 'minecraft' ? mcSessionReporter.close(id, end.reason) : {};
   const digest = takeSessionDigest(id);
-  const goodbye = consumeGoodbye(id, 'game');
-  // 261013 (T119): the companion's goodbye left a plan, so record that it came
-  // from this game for the Home "up next" card (homeNextStep.ts).
-  if (goodbye.nextStepHook) {
-    // 261020: or from the game its goodbye named (goodbyePlanPlace).
-    updateHomeNextStep(id, async (dir) =>
-      tagLatestPlan(dir, {
-        ...goodbyePlanPlace({ surface: 'game', game: started.game }, goodbye.nextStepGame),
-        line: goodbye.nextStepLine ?? null,
-        names: await readPlayerLineNames(id),
-      }),
-    );
-  }
+  const goodbye = atQuit ?? consumeGoodbye(id, 'game');
+  if (goodbye.nextStepHook && !atQuit) tagGoodbyePlan(id, started.game, goodbye);
   // One event name across games (the analytics dashboard sums playtime by
   // event name, keyed on `duration_ms`); `game` is the split.
   // 261205 (user feedback 5014439d): a Minecraft world that closed under the
@@ -874,6 +871,8 @@ function closePlaySession(id: string, end: SessionEndProps, failed: boolean): vo
     ...end,
     // 261008: did the companion's goodbye set up a next session (retention).
     ...gameEndHookProps(goodbye),
+    // How often she said goodbye and the player kept her in the game.
+    goodbyes_held: consumeGoodbyesHeld(id),
   });
   // Deliberately no duration_ms: not a playtime event (not in SESSION_EVENTS),
   // and the ended event above already counts this time.
@@ -944,6 +943,35 @@ function updateHomeNextStep(id: string, run: (memoryDir: string) => Promise<bool
       if (changed) noteHomeNextStepChanged(id);
     })
     .catch(() => {});
+}
+
+/**
+ * 261013 (T119): the companion's goodbye left a plan, so record that it came
+ * from this game for the Home "up next" card (homeNextStep.ts). 261020: or
+ * from the game its goodbye named (goodbyePlanPlace).
+ */
+function tagGoodbyePlan(id: string, game: string, goodbye: GoodbyeNote): void {
+  updateHomeNextStep(id, async (dir) =>
+    tagLatestPlan(dir, {
+      ...goodbyePlanPlace({ surface: 'game', game }, goodbye.nextStepGame),
+      line: goodbye.nextStepLine ?? null,
+      names: await readPlayerLineNames(id),
+    }),
+  );
+}
+
+/** Sessions Sei's quit closed while their companion was leaving with a plan: id -> game. */
+const goodbyesAtQuit = new Map<string, string>();
+
+/** The bots are gone, so those plans are on disk and their quit messages are in. */
+async function tagGoodbyesAfterQuit(): Promise<void> {
+  if (!goodbyesAtQuit.size) return;
+  for (const [id, game] of goodbyesAtQuit) {
+    const goodbye = consumeGoodbye(id, 'game');
+    if (goodbye.nextStepHook) tagGoodbyePlan(id, game, goodbye);
+  }
+  goodbyesAtQuit.clear();
+  await drainScopedWrites(QUIT_WRITE_DRAIN_MS);
 }
 
 /**
@@ -2484,6 +2512,7 @@ async function bootstrap(): Promise<void> {
     // Flush buffered analytics first so queued events survive the quit.
     try { await shutdownAnalytics(); } catch (err) { logger.warn(`analytics shutdown failed: ${(err as Error).message}`); }
     try { if (supervisor) await supervisor.shutdown(); } catch (err) { logger.warn(`supervisor shutdown failed: ${(err as Error).message}`); }
+    try { await tagGoodbyesAfterQuit(); } catch { /* best-effort */ }
     // Chess: abort any in-flight AI turn + release the ONNX/stockfish engine.
     try { (await import('./chess/chessService')).shutdownChess(); } catch { /* best-effort */ }
     // Draw!: clear turn timers and abort any in-flight guess/draw call.
