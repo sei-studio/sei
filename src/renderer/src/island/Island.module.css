@@ -478,13 +478,16 @@
 .lowStar {
   position: relative;
   display: inline-flex;
+}
+
+/* On the icon itself: `.rail svg` gives every icon its own blue. */
+.rail .lowStar > svg {
   color: #5b6c93;
 }
 
 .lowStar > i {
   position: absolute;
   inset: 0;
-  color: #fff;
 }
 
 /* ── Boxes ──────────────────────────────────────────────────────────── */
