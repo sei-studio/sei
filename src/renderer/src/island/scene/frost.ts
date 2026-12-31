@@ -5,8 +5,8 @@
 import type { Part } from './winter';
 import { cold, type Asked, type Cold, type Job } from './frostWorker';
 
-/** So many jobs are at the worker at a time: handing one over copies it, and a whole town at once is a pause. */
-const AHEAD = 2;
+/** Handing a thing over copies it: after so long the rest waits for the next turn, ms. */
+const HAND_MS = 8;
 /** A worker without work is let go after this long, ms. */
 const REST_MS = 3000;
 
@@ -40,14 +40,21 @@ export class Frost {
       else this.send();
     });
   }
+  private sending = false;
   private send(): void {
-    let ahead = 0;
-    for (const [n, q] of this.open) {
-      if (ahead++ === AHEAD) return;
-      if (q.sent) continue;
-      q.sent = true;
-      try { (this.worker ??= this.start()).postMessage({ ...q.job, n } satisfies Asked); } catch { this.alone(); return; }
-    }
+    if (this.sending) return;
+    this.sending = true;
+    setTimeout(() => {
+      this.sending = false;
+      if (this.here) return;
+      const t = performance.now();
+      for (const [n, q] of this.open) {
+        if (q.sent) continue;
+        if (performance.now() - t > HAND_MS) { this.send(); return; }
+        q.sent = true;
+        try { (this.worker ??= this.start()).postMessage({ ...q.job, n } satisfies Asked); } catch { this.alone(); return; }
+      }
+    }, 0);
   }
   private start(): Worker {
     const w = new Worker(new URL('./frostWorker.ts', import.meta.url), { type: 'module' });
@@ -59,7 +66,6 @@ export class Frost {
     const q = this.open.get(n);
     this.open.delete(n);
     if (!this.open.size) this.rest = setTimeout(() => { this.worker?.terminate(); this.worker = null; }, REST_MS);
-    else if (!this.here) this.send();
     q?.ok(r);
   }
   private alone(): void {

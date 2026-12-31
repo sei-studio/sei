@@ -16,7 +16,7 @@ function plate(cubes: [number, number, number][], flags = 1, up = 127): Part {
 const square = (size: number, z: number, from = 0): [number, number, number][] => Array.from({ length: size * size }, (_, i) => [from + (i % size), from + Math.floor(i / size), z]);
 const zs = (p: Part): number[] => Array.from({ length: p.P.length / 4 }, (_, i) => p.P[i * 4 + 2]);
 
-afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('snow', () => {
   it('lies on top of what looks up, never under a roof', () => {
@@ -90,22 +90,31 @@ describe('Frost', () => {
       terminate(): void { log.push('end'); }
     });
     const f = new Frost();
-    await f.sky(d, false);
+    const first = f.sky(d, false);
+    vi.advanceTimersByTime(0);
+    await first;
     vi.advanceTimersByTime(10_000);
-    await f.sky(d, true);
+    const second = f.sky(d, true);
+    vi.advanceTimersByTime(0);
+    await second;
     f.stop();
     expect(log).toEqual(['start', 'end', 'start', 'end']);
   });
-  it('hands over two things at a time and forgets none', async () => {
-    let at = 0, most = 0, sent = 0;
+  it('hands over a whole town in small steps and forgets none', async () => {
+    let now = 0, sent = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
     vi.stubGlobal('Worker', class {
       onmessage: ((e: unknown) => void) | null = null;
-      postMessage(j: { n: number }): void { sent++; most = Math.max(most, ++at); setTimeout(() => { at--; this.onmessage?.({ data: { n: j.n, made: d } }); }); }
+      postMessage(j: { n: number }): void { sent++; now += 5; setTimeout(() => this.onmessage?.({ data: { n: j.n, made: d } })); }
       terminate(): void {}
     });
     const f = new Frost(), p = plate(square(2, 5));
-    await Promise.all(Array.from({ length: 9 }, () => f.snow(p, 'thing')));
-    expect([most, sent]).toEqual([2, 9]);
+    const all = Promise.all(Array.from({ length: 9 }, () => f.snow(p, 'thing')));
+    expect(sent).toBe(0);
+    await new Promise((ok) => setTimeout(ok, 0));
+    expect(sent).toBe(2);
+    await all;
+    expect(sent).toBe(9);
     f.stop();
   });
 });
