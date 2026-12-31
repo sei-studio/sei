@@ -265,7 +265,7 @@ export class Round {
     if (s.hold) return;
     if (s.turn) { this.at = mix(s.turn.a, s.turn.b, soften((s.t - this.lead(s)) / this.turnS)); return; }
     if (s.cam) { if (w.quiet === 2) s.cam.left = true; this.follow(s, dt, w); return; }
-    if (!s.rush && this.better(s, w)) s.rush = s.ending = true;
+    if (!s.rush && Math.floor(s.t * 2) !== Math.floor((s.t - dt) * 2) && this.better(s, w)) s.rush = s.ending = true;
     const all = s.way!.length, stop = s.rush ? RUSH_S : STOP_S, { ends } = along(all, s.fast, 0);
     if (s.t > s.last - stop || w.quiet === 2 || this.empty(s, w)) s.ending = true;
     // `rate` slows the clock of the way down, evenly at its start and end, wherever on the way that happens.
@@ -275,7 +275,7 @@ export class Round {
     if (s.rate === 0 || s.done >= ends) s.rest += dt;
   }
 
-  /** Somebody whose turn it is sets out on a long way: this move comes to its end. */
+  /** Somebody whose turn it is sets out on a long way: this move comes to its end. Asked twice a second: whether one can see them is read from the graphics card. */
   private better(s: Shot, w: World): boolean {
     return s.move !== 'walk' && this.left.includes('walk') && s.t > Math.min(10, this.seconds / 2) && !!this.walker(w, WALKS_FAR_S);
   }
@@ -340,7 +340,7 @@ export class Round {
     throw new Error('the wide look can always be had');
   }
 
-  /** The turn is never next to the wide look: both show everything. Along with somebody comes after some of the others, never twice in a row. */
+  /** The turn is never next to the wide look: both show everything. The walks lie between them, so there are never two in a row. */
   private deal(): void {
     const mixed = <T>(a: T[]): T[] => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(this.roll() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
     const rest = mixed<Move>(['near', 'way', 'small']);
