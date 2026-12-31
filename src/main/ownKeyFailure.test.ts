@@ -119,22 +119,23 @@ describe('the key check', () => {
   let chat: () => Promise<Response>;
   let list: () => Promise<Response>;
   const seen: string[] = [];
+  const answered = reply(200, { choices: [{ message: { content: 'h' } }], usage: {} });
+  // OpenAI's default runs on /responses (T896), which is always asked to stream.
+  const streamed = async (): Promise<Response> => {
+    const output = [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'h' }] }];
+    const done = { type: 'response.completed', response: { status: 'completed', output, usage: {} } };
+    return new Response(`data: ${JSON.stringify(done)}\n\n`, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
   const hang = (signal?: AbortSignal | null) => new Promise<Response>((_, rej) => {
     signal?.addEventListener('abort', () => rej(Object.assign(new Error('This operation was aborted'), { name: 'AbortError' })));
   });
   beforeEach(() => {
     seen.length = 0;
-    // Both answer shapes: OpenAI's default runs on /responses (T896), the rest on chat completions.
-    chat = reply(200, {
-      choices: [{ message: { content: 'h' } }],
-      status: 'completed',
-      output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'h' }] }],
-      usage: {},
-    });
+    chat = answered;
     list = reply(200, { data: [{ id: 'm' }] });
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
       seen.push(new Headers(init?.headers).get('authorization') ?? '');
-      const r = /\/models(\?|$)/.test(String(url)) ? list : chat;
+      const r = /\/models(\?|$)/.test(String(url)) ? list : chat === answered && String(url).endsWith('/responses') ? streamed : chat;
       return (r as unknown) === hang ? hang(init?.signal) : r();
     });
   });
