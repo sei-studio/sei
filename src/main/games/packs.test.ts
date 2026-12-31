@@ -64,6 +64,7 @@ import {
   _setGamePackEnvForTest,
   type GamePackState,
 } from './packs';
+import { failReasonOf } from './stardew/install';
 
 interface Fixture {
   zip: Buffer;
@@ -487,7 +488,10 @@ describe('game packs: unpack retry on a locked file (261104)', () => {
         throw eperm();
       },
     });
-    await expect(ensurePack('minecraft')).rejects.toThrow(/^GAME_PACK_DOWNLOAD_FAILED: could not unpack .* after 3 tries .*antivirus/);
+    const err = await ensurePack('minecraft').catch((e: Error) => e);
+    expect(String((err as Error).message)).toMatch(/^GAME_PACK_DOWNLOAD_FAILED: could not unpack .* after 3 tries .*antivirus/);
+    // T873: telemetry reads the real cause, not the antivirus guess in our own sentence.
+    expect(failReasonOf(err)).toBe('permission');
     expect(tries).toBe(3);
   });
 

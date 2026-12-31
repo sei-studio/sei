@@ -94,6 +94,36 @@ describe('peekLocalProfile: the untouched seeded Sui', () => {
     expect(peek.untouchedSeedIds).toEqual([SUI]);
   });
 
+  // 261231: as the app writes it. The rule looked for 'assistant', a role no row has.
+  const hers = (text: string, ts: number, extra: object = {}): string =>
+    JSON.stringify({ id: `m${ts}`, role: 'companion', text, ts, ...extra }) + '\n';
+  const T = 1_798_000_000_000;
+
+  it.each([
+    ['one line', hers('hi!', T)],
+    ['a few lines of one reply, one with a face', hers('hi!', T) + hers('i am Sui', T + 1, { face: 'happy' }) + hers('and you?', T + 2)],
+    ['a line and a torn one', hers('hi!', T) + '{"id":"x","role":"compan'],
+  ])('her first greeting in the chat is not the player talking to her: %s', async (_n, chat) => {
+    await seedLocal([[SUI, DEFAULT_CHARACTERS_OWNER]], [SUI]);
+    await seedMemory(SUI, { 'chat.jsonl': chat });
+    expect((await peekLocalProfile()).untouchedSeedIds).toEqual([SUI]);
+  });
+
+  it.each([
+    ['the player wrote back', hers('hi!', T) + JSON.stringify({ id: 'u', role: 'user', text: 'yo', ts: T + 9000 }) + '\n' + hers('hey', T + 9900)],
+    ['the player spoke on a call', hers('hi!', T, { voice: true }) + JSON.stringify({ id: 'u', role: 'user', text: 'yo', ts: T + 500, voice: true }) + '\n'],
+    ['a call where only she spoke', hers('hello?', T, { voice: true })],
+    ['she lives on the desktop', hers('hi!', T) + hers('nice lamp', T + 1, { desktop: true })],
+    ['a game together', hers('hi!', T) + JSON.stringify({ id: 'e', role: 'system', text: 'You and Sui played', ts: T + 1, event: { kind: 'play', game: 'minecraft', durationMs: 1 } }) + '\n'],
+    ['she kept talking later, as in a game', hers('hi!', T) + hers('found iron', T + 60_000)],
+    ['a row of a role this version does not know', JSON.stringify({ id: 'z', role: 'narrator', text: '?', ts: T }) + '\n'],
+    ['a line that is no row at all', 'null\n'],
+  ])('is offered: %s', async (_n, chat) => {
+    await seedLocal([[SUI, DEFAULT_CHARACTERS_OWNER]], [SUI]);
+    await seedMemory(SUI, { 'chat.jsonl': chat });
+    expect((await peekLocalProfile()).untouchedSeedIds).toEqual([]);
+  });
+
   it('counts Sui as touched once the player wrote to her', async () => {
     await seedLocal([[SUI, DEFAULT_CHARACTERS_OWNER]], [SUI]);
     await seedMemory(SUI, { 'chat.jsonl': JSON.stringify({ id: 'u', role: 'user', text: 'yo', ts: 2 }) + '\n' });

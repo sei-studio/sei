@@ -46,6 +46,7 @@ vi.mock('../llm/webSearchSettings', () => ({
   getChatWebSession: () => ({ lastProvider: 'fake', beginTurn() {}, async runTool() { return { content: '', is_error: false }; } }),
 }));
 
+import { streamFrom } from '../llm/__fixtures__/answerStream';
 import type { ChatDeps } from './chatService';
 import { sendChatMessage } from './chatService';
 import { readAll as chatStoreRead } from './chatStore';
@@ -98,6 +99,7 @@ beforeEach(async () => {
   });
   createSpy.mockReset();
   streamSpy.mockReset();
+  streamSpy.mockImplementation(streamFrom(createSpy));
   captureSpy.mockReset();
   visionSpy.mockReset();
   visionSpy.mockResolvedValue('yes');

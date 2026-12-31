@@ -158,6 +158,8 @@ export const paths = {
   configPath: () => path.join(profileRootDir(), 'config.json'),
   /** Avatar library rows this profile will not download again (failed import, refused delete). */
   avatarLibrarySkipPath: () => path.join(profileRootDir(), 'avatar-library-skip.json'),
+  /** Stand-in voices for a free ElevenLabs key (voice/freePlanVoice.ts). */
+  freePlanVoicesPath: () => path.join(profileRootDir(), 'free-plan-voices.json'),
   charactersDir: () => path.join(profileRootDir(), 'characters'),
   characterPath: (id: string) => path.join(profileRootDir(), 'characters', `${id}.json`),
   characterPortraitPath: (id: string) => path.join(profileRootDir(), 'characters', `${id}.png`),

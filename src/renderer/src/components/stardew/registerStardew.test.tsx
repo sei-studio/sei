@@ -133,6 +133,15 @@ describe('StardewLaunchPanel states (260909: one-step window, Set up / Launch)',
     expect(panel).not.toContain('How do I set up launch?');
   });
 
+  it('SMAPI too old for the helper: the same step offers the update, in place of "Add Sei\'s helper" (T873)', async () => {
+    const install = installState({ smapiVersion: '4.4.0', smapiVersionOk: false, ready: false });
+    const steps = await renderSteps({ install });
+    expect(steps).toContain('data-step="helper"');
+    expect(steps).toContain('Update SMAPI + Sei&#x27;s helper');
+    expect(steps).toContain('The SMAPI in your game is version 4.4.0');
+    expect(steps).toContain('data-complete="false"');
+  });
+
   it('not found: step 1 lists the folders it looked in', async () => {
     const steps = await renderSteps({ install: installState({ gamePath: null, ready: false, smapiInstalled: false, modInstalled: false }) });
     expect(steps).toContain('data-step="game"');

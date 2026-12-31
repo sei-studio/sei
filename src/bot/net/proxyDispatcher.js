@@ -280,6 +280,32 @@ export class SystemProxyDispatcher extends Dispatcher {
     this.loggedLoadFailure = false
   }
 
+  /**
+   * The same routing with no pooled connections (systemProxy.js
+   * freshDispatcher): proxy answers and dead proxies are shared, agents are not.
+   * @param {(d: any) => any} freshLike
+   * @returns {SystemProxyDispatcher}
+   */
+  fresh(freshLike) {
+    const d = new SystemProxyDispatcher({
+      resolve: this.resolveFn,
+      direct: freshLike(this.direct) ?? this.direct,
+      ttlMs: this.ttlMs,
+      failedTtlMs: this.failedTtlMs,
+      deadMs: this.deadMs,
+      resolveTimeoutMs: this.resolveTimeoutMs,
+      now: this.now,
+      makeAgent: this.makeAgent,
+      log: this.log,
+    })
+    d.cache = this.cache
+    d.inflight = this.inflight
+    d.deadUntil = this.deadUntil
+    d.logged = this.logged
+    d.loggedNext = this.loggedNext
+    return d
+  }
+
   /** @param {string} origin @param {Array<string | null>} chain @param {boolean} failed */
   remember(origin, chain, failed) {
     this.cache.set(origin, { chain, failed, expires: this.now() + (failed ? this.failedTtlMs : this.ttlMs) })

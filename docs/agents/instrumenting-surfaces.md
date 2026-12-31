@@ -504,8 +504,13 @@ retry three times and end as LAN_NOT_OPEN. The Fabric API registry-sync kick
 ("requires Fabric Loader and Fabric API ... namespaces may be related") is
 humanized as Fabric, not Forge, and names the mods (`fabricKickNamespaces`);
 ModdedHostModal reads both back from the status message. Xaero's Minimap and
-World Map were the named mods in both 0.6.7 cases, so no copy may call
-minimaps safe.
+World Map were the named mods in both 0.6.7 cases. Since T615
+(`fabricRegistrySync.js`, 0.7.2) the bot answers that sync, so those worlds and
+most Fabric content mods let it in, and the copy no longer names map mods as a
+cause (261231, T860). Still refused: a Fabric world whose mods move vanilla ids
+(Sei hangs up itself, and the names in its message are the world's mods, not
+the cause), mods with their own client check, and Forge/NeoForge. Quilt is
+untested.
 
 **Text chat counts too (260801).** Chat was the last surface with no
 instrumentation at all, so playtime meant "everything except the thing people
@@ -886,6 +891,17 @@ and `device_picked` (the line reaches people whose mic is fine, for example
 one behind a noise gate that outputs zeros). Muted people: `mic_in_app_mute`
 over 0 with a high `mic_muted_pct`.
 
+**Lines not played, on `voice_call_ended` (261231, T879).** `voice_lines_lost`
+(lines the audio queue gave up on by itself; a line cut off, superseded or
+whose synthesis failed is not one), `voice_lost_why` (the first one's reason:
+`empty|decode|refused`; an error body in place of the audio is `decode`) and
+`voice_lines_late_ready`: lines that were heard although all of their audio was
+handed over before the player had read its first bytes. Before 261231 each of
+them was dropped with no caption and no error, so this says how often that hit
+players. A lost line is shown as text, like one whose synthesis failed. Per companion, only on the renderer's hang-up, 0 when none
+(`shared/callLines.ts`). Health: `voice_lines_lost` stays near 0. Chat read
+aloud reports the same case as `chat_broadcast_spoken` with `ok` false.
+
 **Call connect timing on `voice_call_ended` (261127, O5 speed, T563).**
 reply_latency starts at the first utterance, so nothing timed the dial. The
 dialed companion's `voice_call_ended` now carries, as integer ms from the
@@ -1034,7 +1050,19 @@ Velopack early boot), all before `boot_entry`. 261206 (T639): `run()`
 skips its package scan (it opens every `*-full.nupkg` in `packages\`, 1-3 s
 on field launches) when every full package there is the running version's
 (`quietRunLocator`); `velopack_run_scan_ms` is present only on launches that
-still ran it (an old or pending package is there). Electron holds `ready` until
+still ran it (an old or pending package is there). 261230 (T870): an ordinary
+Windows launch leaves that addon for after the window, so `velopack_loaded_ms`
+and `velopack_run_ms` are absent there. `velopack_load` on the same events
+(and on `update_check`) says which launch it was: `early` (before the window,
+with a closed `velopack_load_why`, `velopackLoadPlan.ts`), `deferred` or
+`not_velopack` (NSIS, never needed). `velopack_late_load_ms` is how long the
+deferred load held the main thread, inside `updater_deferred_start` to
+`updater_deferred_done`; the first view is usually sent before it, so read it
+on `update_check`. `velopack_preread_ms` beside it is the read of the addon's
+file off the main thread just before (10 s limit; absent when it failed or a
+manual check loaded the addon first): a slow read with a short late load means
+the wait really left the main thread. To compare, use `velopack_boot_done_ms - entry_graph_loaded_ms`,
+which every launch has. Electron holds `ready` until
 the ESM entry's top-level await (the app import) settles, so moving a module
 from boot.ts's static graph into the app graph only moves the mark: a real
 gain has to leave both graphs (safe-mode screen and posthog-node since

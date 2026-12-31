@@ -130,6 +130,7 @@ import { setSupervisor as setAuthSupervisor } from './auth/authHandlers';
 import type { BotSupervisor } from './botSupervisor';
 import { noteSeilinkAvatarChanged } from './seilink/host/hostSignals';
 import { noteQuitReason } from './quitReason';
+import { cancelVoiceLine, openVoiceLine } from './voice/voiceRetry';
 
 // ── Moderation kill-switch ─────────────────────────────────────────────────
 // When false, publishing a shared character SKIPS the image/prompt moderation
@@ -279,6 +280,7 @@ export interface IpcHandlerDeps {
     connect?: CallConnectTiming,
     speakers?: unknown,
     mic?: unknown,
+    lines?: unknown,
   ) => void;
   /**
    * Voice calls (260705): the call pipeline went live — make the companion
@@ -1485,7 +1487,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const { getCurrentAuthState } = await import('./auth/authState');
     const { getClient } = await import('./auth/supabaseClient');
     const { previewVoiceIdFor } = await import('./voice/voiceAssign');
-    const { isPoolVoiceId } = await import('../shared/poolVoiceIds');
+    const { bundledSampleVoiceId } = await import('../shared/poolVoiceIds');
     const { NO_VOICE_ID } = await import('../shared/voiceIds');
     const { SHOW_ADD_COUNTS } = await import('../shared/addCounts');
     return await characterOverviewInfo(id, {
@@ -1499,8 +1501,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       addCounts: SHOW_ADD_COUNTS ? (ids) => fetchAddCounts(getClient(), ids) : null,
       sampleVoiceId: (c) => {
         if (c.metadata?.voiceId === NO_VOICE_ID) return null;
-        const voice = previewVoiceIdFor(c);
-        return isPoolVoiceId(voice) ? voice : null;
+        return bundledSampleVoiceId(previewVoiceIdFor(c));
       },
     });
   });
@@ -2205,15 +2206,23 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         text: z.string().min(1).max(4000),
         more: z.boolean().optional(),
         prev: z.string().max(4000).optional(),
+        lineId: z.string().min(1).max(64).optional(),
       })
       .parse(argsRaw);
-    // 261207 (T643a follow-up): defense in depth. The text comes from a turn
-    // that was already gated, but a character known to be flagged is never
-    // voiced by Sei on cloud (local verdict store only, no network).
-    if (await personaKnownFlagged(args.characterId)) throw personaFlaggedError();
-    await wireTtsNotice();
-    const { voiceTts } = await import('./voice/tts');
-    return await voiceTts(args);
+    // 261231 (T876): open before the first await, so an interruption that
+    // comes right behind the request is not missed.
+    const line = openVoiceLine(args.lineId);
+    try {
+      // 261207 (T643a follow-up): defense in depth. The text comes from a turn
+      // that was already gated, but a character known to be flagged is never
+      // voiced by Sei on cloud (local verdict store only, no network).
+      if (await personaKnownFlagged(args.characterId)) throw personaFlaggedError();
+      await wireTtsNotice();
+      const { voiceTts } = await import('./voice/tts');
+      return await voiceTts({ ...args, signal: line.signal });
+    } finally {
+      line.close();
+    }
   });
 
   // Text-chat read-aloud (T630): same synthesis, never Sei's cloud voices
@@ -2270,16 +2279,30 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         text: z.string().min(1).max(4000),
         more: z.boolean().optional(),
         prev: z.string().max(4000).optional(),
+        lineId: z.string().min(1).max(64).optional(),
       })
       .parse(argsRaw);
-    // 261207 (T643a follow-up): same defense in depth as voice:tts.
-    if (await personaKnownFlagged(args.characterId)) throw personaFlaggedError();
-    await wireTtsNotice();
-    const { voiceTtsStream } = await import('./voice/tts');
-    const sender = event.sender;
-    return await voiceTtsStream(args, (ev) => {
-      if (!sender.isDestroyed()) sender.send(IpcChannel.voice.ttsChunk, ev);
-    });
+    const line = openVoiceLine(args.lineId);
+    try {
+      // 261207 (T643a follow-up): same defense in depth as voice:tts.
+      if (await personaKnownFlagged(args.characterId)) throw personaFlaggedError();
+      await wireTtsNotice();
+      const { voiceTtsStream } = await import('./voice/tts');
+      const sender = event.sender;
+      return await voiceTtsStream({ ...args, signal: line.signal }, (ev) => {
+        if (!('chunk' in ev)) line.close();
+        if (!sender.isDestroyed()) sender.send(IpcChannel.voice.ttsChunk, ev);
+      });
+    } catch (err) {
+      line.close();
+      throw err;
+    }
+  });
+  // 261231 (T876): the line was interrupted, dropped or its call ended. Main
+  // then does not ask for it a second time (voiceRetry.ts).
+  ipcMain.handle(IpcChannel.voice.ttsCancel, (_event, argsRaw: unknown): void => {
+    const { lineId } = z.object({ lineId: z.string().min(1).max(64) }).parse(argsRaw);
+    cancelVoiceLine(lineId);
   });
 
   // Cloud STT (260724): transcribe one call utterance via ElevenLabs Scribe
@@ -2619,6 +2642,9 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         // Hang-up only (261228): what the mic gave, read the same way
         // (callMicProps).
         mic: z.unknown().optional(),
+        // Hang-up only (261231): lines not played, read the same way
+        // (callLinesProps).
+        lines: z.unknown().optional(),
       })
       .parse(argsRaw);
     // 261226 (T804): first of all, before anything below can stall.
@@ -2654,6 +2680,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         sanitizeCallConnect(args.connect),
         args.speakers,
         args.mic,
+        args.lines,
       );
     }
     if (!fx.stamp) return;
@@ -2697,6 +2724,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     return await sendVoiceIdleTurn(args.characterId, args.quietSeconds, args.peers, {
       awaitingAnswer: args.awaitingAnswer,
       micSilent: args.micSilent,
+      onLead: (message, speech) => deps.pushChatMessage?.(args.characterId, message, speech),
       openWorldDetected: idleWorldOpen,
       waitingForWorld: deps.supervisor.isWaitingForWorld?.(args.characterId) === true,
       onLaunch: idleLaunchable
@@ -2762,6 +2790,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       text: args.text,
       peers: args.peers,
       depth: args.depth,
+      onLead: (message, speech) => deps.pushChatMessage?.(args.characterId, message, speech),
       openWorldDetected: reactWorldOpen,
       waitingForWorld: deps.supervisor.isWaitingForWorld?.(args.characterId) === true,
       onLaunch: reactLaunchable

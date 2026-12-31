@@ -22,7 +22,7 @@ on:
         description: 'Origin URL to copy'
         required: true
       key:
-        description: 'Object key in sei-dl (must start with speech/, chess/ or hf/)'
+        description: 'Object key in sei-dl (must start with speech/, chess/, hf/ or stardew/)'
         required: true
       bytes:
         description: 'Exact size in bytes'
@@ -52,8 +52,8 @@ jobs:
         run: |
           set -euo pipefail
           case "$KEY" in
-            speech/*|chess/*|hf/*) ;;
-            *) echo "::error::key must start with speech/, chess/ or hf/"; exit 1;;
+            speech/*|chess/*|hf/*|stardew/*) ;;
+            *) echo "::error::key must start with speech/, chess/, hf/ or stardew/"; exit 1;;
           esac
           case "$KEY" in *..*) echo "::error::bad key"; exit 1;; esac
           curl -fsSL --retry 3 -o asset.bin "$URL"

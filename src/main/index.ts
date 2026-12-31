@@ -71,6 +71,7 @@ import { callInterruptProps } from '../shared/callInterrupts';
 import { callConnectProps } from '../shared/callConnect';
 import { callSpeakersProps } from '../shared/callSpeakers';
 import { callMicProps } from '../shared/callMic';
+import { callLinesProps } from '../shared/callLines';
 import { takeCallVoiceProps } from './voice/callVoiceRoute';
 import { endCallsForAccountSwitch } from './voice/accountSwitchCalls';
 import { gameEndRoute, mainClosedCallRoute } from './nextStepReach';
@@ -1959,7 +1960,7 @@ async function bootstrap(): Promise<void> {
     },
     // Voice calls (260705): a live call ended — post the "You and X called for
     // Y" system row (renderer supplies how long audio actually flowed).
-    notifyCallEnded: (id, connectedMs, reason, interrupts, connect, speakers, mic) => {
+    notifyCallEnded: (id, connectedMs, reason, interrupts, connect, speakers, mic, lines) => {
       void trackScopedWrite(emitCallSession(id, connectedMs)).catch(() => {});
       // Analytics (260728): calls are playtime too. `connectedMs` is the time
       // audio actually flowed (the renderer only reports it for calls that
@@ -1988,6 +1989,8 @@ async function bootstrap(): Promise<void> {
         // T871: companions on the call at its fullest, her included. Every
         // companion of a group call sends its own voice_call_ended.
         companions: companionsOnCall(id),
+        // 261231 (T879): lines made but not played.
+        ...callLinesProps(lines),
         // 261221 (T753): which voice spoke it (device / elevenlabs / fish /
         // sei_cloud / none) and how many lines were voiced or failed.
         ...takeCallVoiceProps(id),
@@ -2055,7 +2058,19 @@ async function bootstrap(): Promise<void> {
           // 261127 (T563): when the greeting's LLM request went out, sent on
           // its first line as replyTiming (voice_call_ended connect phases).
           const timing: { llmStartAt?: number } = {};
-          const replies = await sendVoiceGreetingTurn(id, peers, { plan, timing });
+          const greetTiming = (): Pick<SpokenLineContext, 'replyTiming'> => {
+            const { llmStartAt } = timing;
+            delete timing.llmStartAt;
+            return llmStartAt !== undefined ? { replyTiming: { llmStartAt } } : {};
+          };
+          const replies = await sendVoiceGreetingTurn(id, peers, {
+            plan,
+            timing,
+            onLead: (message, speech) => {
+              noteCallStage('greet_ready');
+              pushChatMessage(id, message, { ...speech, ...greetTiming() });
+            },
+          });
           noteCallStage('greet_ready');
           // The greeting is spoken, so each line carries its place in the reply
           // for TTS conditioning (260729): first line no `prev`, last no `more`.
@@ -2063,7 +2078,7 @@ async function bootstrap(): Promise<void> {
             pushChatMessage(id, r, {
               prev: i > 0 ? replies[i - 1].text : undefined,
               more: i < replies.length - 1,
-              ...(i === 0 && timing.llmStartAt !== undefined ? { replyTiming: { llmStartAt: timing.llmStartAt } } : {}),
+              ...greetTiming(),
             }),
           );
         } catch (err) {

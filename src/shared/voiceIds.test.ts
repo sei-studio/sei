@@ -138,13 +138,13 @@ describe('a pool voice is never an own voice', () => {
   });
 
   it('re-saving a stale-tagged pool voice clears the marker and the voice for others', () => {
-    const stale = { voiceId: POOL_JOSH, [OWN_VOICE_KEY]: { name: 'Sei — Josh' }, [SHARED_VOICE_KEY]: 'SOYHLrjzK2X1ezoPC6cr' };
+    const stale = { voiceId: POOL_JOSH, [OWN_VOICE_KEY]: { name: 'Sei — Josh' }, [SHARED_VOICE_KEY]: '6IwYbsNENZgAB1dtBZDp' };
     expect(applyVoicePick(stale, POOL_JOSH, ownVoiceOf(stale))).toEqual({ voiceId: POOL_JOSH });
   });
 
   it('applySharedVoicePick ignores a stale-tagged pool voice', () => {
     const stale = { voiceId: POOL_JOSH, [OWN_VOICE_KEY]: { name: 'Sei — Josh' } };
-    expect(applySharedVoicePick(stale, 'SOYHLrjzK2X1ezoPC6cr')[SHARED_VOICE_KEY]).toBeUndefined();
+    expect(applySharedVoicePick(stale, '6IwYbsNENZgAB1dtBZDp')[SHARED_VOICE_KEY]).toBeUndefined();
   });
 });
 

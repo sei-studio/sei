@@ -31,8 +31,9 @@ interface VoiceHooks {
   /**
    * The companion asked to hang up (end_call() — via the send() result flag or
    * the voice:call-ended push). Finish speaking what's queued, then end.
+   * `turnSince`: when the turn that asked was sent (Date.now()), if known.
    */
-  onRemoteEndCall(characterId: string): void;
+  onRemoteEndCall(characterId: string, turnSince?: number): void;
   /**
    * A chat turn for this companion FAILED for real (not an interrupt). Returns
    * true when the voice director owns the failure — it is retrying the turn
@@ -41,6 +42,9 @@ interface VoiceHooks {
    * turn) keeps the chat surface's normal failure copy.
    */
   onTurnFailed(characterId: string): boolean;
+  /** T885: her newest send() is through, whatever came of it: no more lines of
+   * that turn follow (except from a game, whose replies carry no turn). */
+  onTurnOver?(characterId: string): void;
   /**
    * The player sent a message to an on-call companion through a surface the
    * voice director doesn't own (typed into the chat composer mid-call). On a
@@ -92,9 +96,9 @@ export function isVoiceCallActive(characterId: string): boolean {
   }
 }
 
-export function requestRemoteEndCall(characterId: string): void {
+export function requestRemoteEndCall(characterId: string, turnSince?: number): void {
   try {
-    hooks?.onRemoteEndCall(characterId);
+    hooks?.onRemoteEndCall(characterId, turnSince);
   } catch {
     /* voice layer must never break chat */
   }
@@ -105,6 +109,14 @@ export function notifyTurnFailed(characterId: string): boolean {
     return hooks?.onTurnFailed(characterId) ?? false;
   } catch {
     return false;
+  }
+}
+
+export function notifyTurnOver(characterId: string): void {
+  try {
+    hooks?.onTurnOver?.(characterId);
+  } catch {
+    /* voice layer must never break chat */
   }
 }
 

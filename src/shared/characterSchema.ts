@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { mcUsernameFromName } from '../bot/names.js';
 import { UI_LANGUAGES } from './uiLanguage';
+import { MOVE_OUT_REASONS } from './openAtLogin';
 
 /**
  * 260516-0yw: persona is now an object with `source` (user's short blurb,
@@ -1297,6 +1298,12 @@ export const UserConfigSchema = z.object({
     })
     .nullable()
     .optional(),
+  /**
+   * 261230 (T868): why `seilink_moved_in` was last cleared on this profile
+   * (analytics: seilink_login_launch.reason). Main-owned; dropped by the next
+   * move-in. A value from a newer build reads as absent.
+   */
+  seilink_move_out_reason: z.enum(MOVE_OUT_REASONS).optional().catch(undefined),
   // 261105 (T337): `seilink_enabled` (the Settings > Labs "Desktop room"
   // toggle) was removed. SeiLink is available wherever the OS supports it
   // (src/main/seilink/gate.ts). z.object strips the old key on read, so an

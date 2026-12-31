@@ -5,7 +5,11 @@
  */
 import { describe, it, expect } from 'vitest';
 import { VOICES } from 'soulcaster';
-import { LEGACY_VOICE_IDS, POOL_VOICE_IDS, isPoolVoiceId } from '../../shared/poolVoiceIds';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { LEGACY_VOICE_IDS, POOL_VOICE_IDS, bundledSampleVoiceId, isPoolVoiceId } from '../../shared/poolVoiceIds';
+import { RETIRED_VOICE_IDS, isRetiredVoiceId, replacementVoiceId } from '../../shared/retiredVoices';
+import { voiceGenderFor } from '../speech/localVoice';
 
 describe('pool voice ids', () => {
   it('the current pool is exactly soulcaster VOICES', () => {
@@ -34,6 +38,31 @@ describe('pool voice ids', () => {
       expect(LEGACY_VOICE_IDS.has(id)).toBe(true);
       expect(POOL_VOICE_IDS.has(id)).toBe(false);
       expect(isPoolVoiceId(id)).toBe(true);
+    }
+  });
+
+  // 261231 (T877): ElevenLabs retires its default voices on 2026-12-31.
+  it('no voice of the pool is an ElevenLabs default voice; all of those are legacy', () => {
+    expect(RETIRED_VOICE_IDS).toHaveLength(21);
+    expect([...POOL_VOICE_IDS].filter(isRetiredVoiceId)).toEqual([]);
+    for (const id of RETIRED_VOICE_IDS) {
+      expect(LEGACY_VOICE_IDS.has(id), id).toBe(true);
+      expect(['male', 'female'], id).toContain(voiceGenderFor(id));
+      expect(replacementVoiceId(id)).toMatch(/^[A-Za-z0-9]{20}$/);
+      expect(isRetiredVoiceId(replacementVoiceId(id))).toBe(false);
+    }
+  });
+
+  it('a sample clip: a pool voice’s own, a retired voice’s replacement’s, else none; the file exists', () => {
+    const clip = (id: string): string => path.join(__dirname, `../../renderer/public/voice-previews/${id}-en.mp3`);
+    for (const id of POOL_VOICE_IDS) expect(bundledSampleVoiceId(id)).toBe(id);
+    expect(bundledSampleVoiceId('SOYHLrjzK2X1ezoPC6cr')).toBe('6IwYbsNENZgAB1dtBZDp'); // Harry: Jett
+    expect(bundledSampleVoiceId('N2lVS1w4EtoT3dr4eOWO')).toBeNull(); // Callum: not a pool voice
+    expect(bundledSampleVoiceId('aBcDeFgHiJkLmNoPqRsT')).toBeNull();
+    for (const id of RETIRED_VOICE_IDS) {
+      const sample = bundledSampleVoiceId(id);
+      if (sample) expect(existsSync(clip(sample)), sample).toBe(true);
+      expect(existsSync(clip(id)), id).toBe(false);
     }
   });
 

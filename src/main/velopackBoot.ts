@@ -17,6 +17,11 @@
  * Velopack's own apply-on-startup is OFF (it shows a stock progress dialog);
  * velopackUpdater.ts applies a pending update itself with Sei's update screen.
  *
+ * An ordinary launch does not load Velopack here at all (T870): when the files
+ * prove there is nothing for it to do (velopackLoadPlan.ts), `installed` and
+ * the paths come from them and the addon loads with the deferred updater
+ * backend (ensureVelopackLoaded). Any other launch loads and runs it here.
+ *
  * Launch during an apply: when Update.exe is applying (packages\SeiStaged\
  * applying.pid names a live process) and this launch was not started by it,
  * Sei leaves a relaunch request and exits at once, so it neither blocks the
@@ -35,11 +40,12 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { bundleRequire } from './bundleRequire';
-import { markStartup } from './startupMarks';
+import { markStartup, noteVelopackLoad } from './startupMarks';
 import { isSeilinkHostLaunch } from './seilink/host/hostArgs';
 import { removeLoginValueForUninstall } from './seilink/loginItemUninstall';
 import {
@@ -52,6 +58,7 @@ import {
   type VelopackLocatorConfig,
   type VelopackPaths,
 } from './velopackFastApply';
+import { LATE_LOAD_MARKER, SEI_AUMID, velopackLoadPlan, type VelopackLoadPlan } from './velopackLoadPlan';
 
 /** Wall-clock time this module evaluated: the earliest JS point of a launch. */
 export const velopackBootAt = Date.now();
@@ -112,6 +119,10 @@ let loadError: string | null = null;
 let restartedVersion: string | null = null;
 let firstRunVersion: string | null = null;
 let paths: VelopackPaths | null = null;
+/** This launch loaded the addon before the window. */
+let loadedEarly = false;
+/** T870: the addon's load after the window, on a launch that left it out here. */
+let lateLoad: 'none' | 'waiting' | 'loaded' | 'failed' = 'none';
 
 /** Append one line to <userData>/logs/velopack.log. Never throws. */
 const VELOPACK_LOG_MAX_BYTES = 1024 * 1024;
@@ -325,74 +336,272 @@ function runLocator(): VelopackLocatorConfig | null {
   }
 }
 
+/** The .node file @neon-rs/load opens in a packaged build. */
+function addonFile(): string {
+  const arch = process.arch === 'ia32' ? 'x86' : process.arch;
+  return path.join(
+    process.resourcesPath,
+    'app.asar.unpacked/node_modules/velopack/lib/native',
+    `velopack_nodeffi_win_${arch}_msvc.node`,
+  );
+}
+
+/** Does this launch need Velopack before the window (velopackLoadPlan.ts)? Any doubt: early. Never throws. */
+function loadPlan(): VelopackLoadPlan {
+  const env = process.env;
+  // CI only: the pre-T870 launch, for launch-timing (the other two switches need the early load).
+  if (
+    env.SEI_VELOPACK_CI === '1' &&
+    [env.SEI_VELOPACK_CI_EARLY_LOAD, env.SEI_VELOPACK_CI_FULL_RUN, env.SEI_VELOPACK_CI_SCAN_PROBE].includes('1')
+  ) {
+    return { load: 'early', why: 'ci' };
+  }
+  const read = <T>(fn: () => T): T | 'missing' | null => {
+    try {
+      return fn();
+    } catch (err) {
+      return (err as NodeJS.ErrnoException)?.code === 'ENOENT' ? 'missing' : null;
+    }
+  };
+  try {
+    return velopackLoadPlan(
+      {
+        execPath: process.execPath,
+        argv: process.argv,
+        env,
+        appVersion: app.getVersion(),
+        userData: app.getPath('userData'),
+        addonFile: addonFile(),
+      },
+      {
+        list: (dir) => read(() => readdirSync(dir)),
+        text: (file) => read(() => readFileSync(file, 'utf8')),
+        size: (file) => {
+          const n = read(() => statSync(file).size);
+          return typeof n === 'number' ? n : null;
+        },
+      },
+    );
+  } catch {
+    return { load: 'early', why: 'unreadable' };
+  }
+}
+
+/**
+ * Loads the addon, runs VelopackApp.run() and learns `installed` and `paths`.
+ * Throws when the module does not load. `late` (T870): the same steps after
+ * the window, on a launch where run() is known to have nothing to do; it still
+ * runs, because it is what starts Velopack's log file and logger callback.
+ */
+function loadVelopack(late: boolean): void {
+  // A late step must not look like a launch phase.
+  const mark: typeof markStartup = late ? () => {} : markStartup;
+  mod = bundleRequire()('velopack') as VelopackModule;
+  mark('velopack_loaded');
+  const builder = mod.VelopackApp.build();
+  // trace and debug carry hex dumps of every HTTP exchange.
+  builder.setLogger((level, msg) => {
+    if (level !== 'trace' && level !== 'debug') velopackLog(`[${level}] ${msg}`);
+  });
+  builder.onRestarted((v) => {
+    restartedVersion = v;
+  });
+  builder.onFirstRun((v) => {
+    firstRunVersion = v;
+  });
+  // 261107: an uninstall takes the "Open on login" Run value with it
+  // (seilink/loginItemUninstall.ts). The hook exits right after this returns.
+  builder.onBeforeUninstallFastCallback(() => {
+    const root = velopackPathsFor(process.execPath)?.root;
+    if (root) removeLoginValueForUninstall(root, velopackLog);
+  });
+  builder.setAutoApplyOnStartup(false);
+  // 261206 (T639): skip run()'s package scan when it could not apply or
+  // delete anything (velopackFastApply.ts quietRunLocator).
+  const t0 = performance.now();
+  // CI only: SEI_VELOPACK_CI_FULL_RUN=1 keeps the full run() so the harness can time both paths on one runner.
+  const ciFullRun = process.env.SEI_VELOPACK_CI === '1' && process.env.SEI_VELOPACK_CI_FULL_RUN === '1';
+  const locator = ciFullRun ? null : runLocator();
+  if (locator) builder.setLocator(locator);
+  else mark('velopack_run_scan');
+  const t1 = performance.now();
+  builder.run();
+  mark('velopack_run');
+  ciMark('velopack-run', {
+    precheck_ms: Math.round(t1 - t0),
+    run_ms: Math.round(performance.now() - t1),
+    scan: !locator,
+    late,
+  });
+  // run() returned, so this is a normal launch (hooks exit inside run()).
+  // An UpdateManager only constructs when a Velopack locator exists, i.e.
+  // this copy was installed by Velopack's Setup.exe.
+  try {
+    const um = new mod.UpdateManager(new mod.FileSource(app.getPath('temp')));
+    installed = true;
+    if (process.env.SEI_VELOPACK_CI === '1' && process.env.SEI_VELOPACK_CI_SCAN_PROBE === '1') {
+      // CI only (launch-timing): what the package scan costs on this launch.
+      const s0 = performance.now();
+      try {
+        const pending = um.getUpdatePendingRestart();
+        ciMark('scan-probe', { ms: Math.round(performance.now() - s0), pending: pending?.Version ?? null });
+      } catch (err) {
+        ciMark('scan-probe', { ms: Math.round(performance.now() - s0), error: String(err) });
+      }
+    }
+  } catch (err) {
+    installed = false;
+    loadError = `UpdateManager: ${(err as Error)?.message ?? err}`;
+  }
+  paths = installed ? velopackPathsFor(process.execPath) : null;
+}
+
+/** The module did not load: Velopack does not see this install. */
+function loadThrew(err: unknown): void {
+  velopackLog(`velopack boot failed: ${(err as Error)?.message ?? err}`);
+  loadError = `module: ${(err as Error)?.message ?? err}`;
+  mod = null;
+}
+
+function writeLateLoadMarker(): void {
+  try {
+    writeFileSync(path.join(app.getPath('userData'), LATE_LOAD_MARKER), JSON.stringify({ version: app.getVersion(), at: Date.now() }));
+  } catch {
+    /* a crash in this load then goes unnoticed */
+  }
+}
+
+/** The deferred load is accounted for: it worked, or the self-repair counted its failure. Never throws. */
+export function clearLateLoadMarker(): void {
+  try {
+    rmSync(path.join(app.getPath('userData'), LATE_LOAD_MARKER), { force: true });
+  } catch {
+    /* costs the next launch one early load */
+  }
+}
+
+/**
+ * boot.ts, once this process holds the single-instance lock. A leftover marker
+ * made this launch load early (or an update's restart did); it goes only when
+ * that load worked. Not at the load itself: a second Sei started while the first one hangs in its deferred
+ * load gets that far too, and must leave the first one's marker alone.
+ */
+export function settleLateLoadMarker(): void {
+  if (!loadedEarly || !existsSync(path.join(app.getPath('userData'), LATE_LOAD_MARKER))) return;
+  velopackLog('an earlier launch ended while loading Velopack after its window; it loads fine now');
+  clearLateLoadMarker();
+}
+
+/** The pre-read below gives up after this long, and the load goes ahead anyway. */
+export const PREREAD_MAX_MS = 10_000;
+
+/**
+ * T870: reads the addon's file off the main thread just before the deferred
+ * load, so a cold disk (and probably a virus scan on open) is paid for there
+ * and not in the load that follows. The bytes are dropped. Null when nothing is
+ * waiting to load. Always resolves: after the read, on any error, at the limit,
+ * or as soon as `quit` aborts.
+ */
+export function prereadVelopackAddon(quit: AbortSignal): Promise<void> | null {
+  if (lateLoad !== 'waiting') return null;
+  return new Promise((resolve) => {
+    const t0 = performance.now();
+    const stop = new AbortController();
+    let ended = false;
+    const end = (how: 'read' | 'failed' | 'timeout' | 'quit'): void => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(timer);
+      quit.removeEventListener('abort', onQuit);
+      stop.abort(); // an unfinished read stops at its next chunk
+      const ms = Math.round(performance.now() - t0);
+      if ((how === 'read' || how === 'timeout') && lateLoad === 'waiting') noteVelopackLoad({ prereadMs: ms });
+      ciMark('velopack-preread', { ms, how });
+      resolve();
+    };
+    const onQuit = (): void => end('quit');
+    const timer = setTimeout(() => end('timeout'), PREREAD_MAX_MS);
+    quit.addEventListener('abort', onQuit);
+    readFile(addonFile(), { signal: stop.signal }).then(
+      () => end('read'),
+      () => end('failed'),
+    );
+  });
+}
+
+/**
+ * Loads Velopack now if this launch left it for later (T870); else does
+ * nothing. False only when that later load failed: this copy cannot update
+ * itself, exactly as if the load had failed at launch, and velopackInstalled()
+ * says so from then on. Final for the session, like the launch's own load.
+ */
+export function ensureVelopackLoaded(): boolean {
+  if (lateLoad === 'waiting') {
+    lateLoad = 'loaded';
+    // From here on only what Velopack itself says counts.
+    installed = false;
+    paths = null;
+    // Left behind when this load takes the process down (or never returns).
+    writeLateLoadMarker();
+    const t0 = performance.now();
+    try {
+      loadVelopack(true);
+    } catch (err) {
+      loadThrew(err);
+    }
+    const ms = Math.round(performance.now() - t0);
+    // After a failure it stays until the self-repair has counted it (velopackRepair.ts).
+    if (installed) clearLateLoadMarker();
+    else lateLoad = 'failed';
+    noteVelopackLoad({ lateMs: ms });
+    console.log(`[sei] velopack loaded after the window (${ms}ms, ${lateLoad})`);
+    ciMark('velopack-late-load', { ms, ok: installed, error: loadError ?? undefined });
+  }
+  return lateLoad !== 'failed';
+}
+
 // A SeiLink room host launch (the same exe, --seilink-host) is not an app start: it must never
 // run Velopack's hooks or startup apply (seilink/host/hostArgs.ts).
 if (process.platform === 'win32' && app.isPackaged && !isSeilinkHostLaunch(process.argv)) {
-  try {
-    mod = bundleRequire()('velopack') as VelopackModule;
-    markStartup('velopack_loaded');
-    const builder = mod.VelopackApp.build();
-    // trace and debug carry hex dumps of every HTTP exchange.
-    builder.setLogger((level, msg) => {
-      if (level !== 'trace' && level !== 'debug') velopackLog(`[${level}] ${msg}`);
-    });
-    builder.onRestarted((v) => {
-      restartedVersion = v;
-    });
-    builder.onFirstRun((v) => {
-      firstRunVersion = v;
-    });
-    // 261107: an uninstall takes the "Open on login" Run value with it
-    // (seilink/loginItemUninstall.ts). The hook exits right after this returns.
-    builder.onBeforeUninstallFastCallback(() => {
-      const root = velopackPathsFor(process.execPath)?.root;
-      if (root) removeLoginValueForUninstall(root, velopackLog);
-    });
-    builder.setAutoApplyOnStartup(false);
-    // 261206 (T639): skip run()'s package scan when it could not apply or
-    // delete anything (velopackFastApply.ts quietRunLocator).
-    const t0 = performance.now();
-    // CI only: SEI_VELOPACK_CI_FULL_RUN=1 keeps the full run() so the harness can time both paths on one runner.
-    const ciFullRun = process.env.SEI_VELOPACK_CI === '1' && process.env.SEI_VELOPACK_CI_FULL_RUN === '1';
-    const locator = ciFullRun ? null : runLocator();
-    if (locator) builder.setLocator(locator);
-    else markStartup('velopack_run_scan');
-    const t1 = performance.now();
-    builder.run();
-    markStartup('velopack_run');
-    ciMark('velopack-run', {
-      precheck_ms: Math.round(t1 - t0),
-      run_ms: Math.round(performance.now() - t1),
-      scan: !locator,
-    });
-    // run() returned, so this is a normal launch (hooks exit inside run()).
-    // An UpdateManager only constructs when a Velopack locator exists, i.e.
-    // this copy was installed by Velopack's Setup.exe.
+  let plan = loadPlan();
+  if (plan.load === 'deferred') {
     try {
-      const um = new mod.UpdateManager(new mod.FileSource(app.getPath('temp')));
-      installed = true;
-      if (process.env.SEI_VELOPACK_CI === '1' && process.env.SEI_VELOPACK_CI_SCAN_PROBE === '1') {
-        // CI only (launch-timing): what the package scan costs on this launch.
-        const s0 = performance.now();
-        try {
-          const pending = um.getUpdatePendingRestart();
-          ciMark('scan-probe', { ms: Math.round(performance.now() - s0), pending: pending?.Version ?? null });
-        } catch (err) {
-          ciMark('scan-probe', { ms: Math.round(performance.now() - s0), error: String(err) });
-        }
-      }
-    } catch (err) {
-      installed = false;
-      loadError = `UpdateManager: ${(err as Error)?.message ?? err}`;
+      // run() sets this; the safe-mode window and Electron's default login
+      // item name depend on it before index.ts sets the same one.
+      app.setAppUserModelId(SEI_AUMID);
+    } catch {
+      plan = { load: 'early', why: 'unreadable' };
     }
-    paths = installed ? velopackPathsFor(process.execPath) : null;
-    ciMark('boot', { velopackInstalled: installed, restartedVersion, firstRunVersion, argv: process.argv.slice(1) });
+  }
+  const why = plan.load === 'early' ? plan.why : undefined;
+  noteVelopackLoad({ load: plan.load, why });
+  const bootMark = (): void =>
+    ciMark('boot', {
+      velopackInstalled: installed,
+      restartedVersion,
+      firstRunVersion,
+      argv: process.argv.slice(1),
+      load: plan.load,
+      why,
+      error: loadError ?? undefined,
+    });
+  try {
+    if (plan.load === 'early') {
+      loadVelopack(false);
+      loadedEarly = installed;
+    } else if (plan.load === 'deferred') {
+      installed = true;
+      paths = plan.paths;
+      lateLoad = 'waiting';
+    } else {
+      loadError = 'not a Velopack install';
+    }
+    bootMark();
     if (paths && restartedVersion === null) leaveIfApplying(paths);
     markStartup('velopack_boot_done');
   } catch (err) {
-    velopackLog(`velopack boot failed: ${(err as Error).message}`);
-    loadError = `module: ${(err as Error)?.message ?? err}`;
-    mod = null;
+    loadThrew(err);
+    bootMark();
   }
 }
 
@@ -406,11 +615,17 @@ export function velopackPaths(): VelopackPaths | null {
   return paths;
 }
 
+/** Loads it first when this launch left it for later (T870). */
 export function velopackModule(): VelopackModule | null {
+  ensureVelopackLoaded();
   return mod;
 }
 
-/** True when this process runs from a Velopack install (not NSIS, not dev). */
+/**
+ * True when this process runs from a Velopack install (not NSIS, not dev).
+ * Before the later load (T870) this is what the files say; before anything
+ * that cannot be undone, ask ensureVelopackLoaded() first.
+ */
 export function velopackInstalled(): boolean {
   return installed;
 }
