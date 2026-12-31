@@ -383,7 +383,9 @@ export function RoomTogether({ ctx, token, characterId, name }: RoomTogetherProp
           </div>
         )}
         {/* 261231: the call starts in place here too, so why it could not is said here. */}
-        <CallFailedNotice />
+        <div className={styles.callFailed}>
+          <CallFailedNotice />
+        </div>
         {(hersNow || idea) && (
           <div className={styles.chips}>
             {idea && (
