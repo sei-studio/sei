@@ -60,6 +60,7 @@ vi.mock('../llm/webSearchSettings', () => ({
   }),
 }));
 
+import { streamFrom } from '../llm/__fixtures__/answerStream';
 import type { ChatDeps } from './chatService';
 import { chatRowHidden, type LanHost, type SpokenLineContext } from '../../shared/ipc';
 import { sendChatMessage, launchMatchesPrompt, sendLaunchFailedTurn, sendVoiceIdleTurn, sendCompanionVoiceTurn, sendVoiceGreetingTurn, cancelInflightTurn, CHAT_ABORTED } from './chatService';
@@ -101,6 +102,7 @@ beforeEach(async () => {
   );
   createSpy.mockReset();
   streamSpy.mockReset();
+  streamSpy.mockImplementation(streamFrom(createSpy));
   captureSpy.mockReset();
 });
 afterEach(async () => {
@@ -448,7 +450,36 @@ describe('native server-side web_search on the Anthropic path (260909)', () => {
     const last = req2.messages[req2.messages.length - 1];
     expect(last.role).toBe('assistant');
     expect(JSON.stringify(last.content)).toContain('web_search_tool_result');
-    expect(result.replies.map((r) => r.text)).toEqual(['found it']);
+    // Without a push to show it at once, what came before the pause leads the reply.
+    expect(result.replies.map((r) => r.text)).toEqual(['one sec', 'found it']);
+  });
+
+  it.each([
+    ['only the line before the search', [], ['lemme check'], ['found it'], [undefined, { queries: ['ucla chancellor'] }]],
+    ['words after the search too', [{ type: 'text', text: 'still looking.' }], ['lemme check', 'still looking'], ['found it'],
+      [undefined, { queries: ['ucla chancellor'] }, undefined]],
+  ])('typed chat keeps what she wrote before a pause_turn: shown once, saved once, in order: %s', async (_name, more, early, late, lookups) => {
+    createSpy
+      .mockResolvedValueOnce({ stop_reason: 'pause_turn', content: [{ type: 'text', text: 'lemme check.' }, ...serverBlocks, ...more] })
+      .mockResolvedValueOnce({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'found it.' }] });
+    const pushed: string[] = [];
+    const result = await sendChatMessage({ characterId: CHAR, text: 'look it up' }, { ...deps(), emitReply: (_id, m) => { pushed.push(m.text); } });
+    expect(pushed).toEqual(early);
+    expect(result.replies.map((r) => r.text)).toEqual(late);
+    const rows = (await chatStoreRead(CHAR)).filter((m) => m.role === 'companion');
+    expect(rows.map((m) => m.text)).toEqual([...early, ...late]);
+    // The first line written from the results says so in later turns.
+    expect(rows.map((m) => m.lookup)).toEqual(lookups);
+  });
+
+  it('typed chat: two pauses in a row, and no answer after them', async () => {
+    createSpy
+      .mockResolvedValueOnce({ stop_reason: 'pause_turn', content: [{ type: 'text', text: 'lemme check.' }, ...serverBlocks] })
+      .mockResolvedValueOnce({ stop_reason: 'pause_turn', content: [{ type: 'text', text: 'one more place.' }, ...serverBlocks] })
+      .mockResolvedValueOnce({ stop_reason: 'end_turn', content: [] });
+    const result = await sendChatMessage({ characterId: CHAR, text: 'look it up' }, { ...deps(), emitReply: vi.fn() });
+    expect(result.replies).toEqual([]);
+    expect((await chatStoreRead(CHAR)).filter((m) => m.role === 'companion').map((m) => m.text)).toEqual(['lemme check', 'one more place']);
   });
 });
 
@@ -1011,11 +1042,11 @@ describe('streamed voice turn: spoken text keeps its punctuation and carries rep
   it.each([
     ['English', ['Let me check Lisbon ', 'for you.'], [['The results say it is 15'], [' degrees', '. Bring a coat.']],
       ['Let me check Lisbon for you.', 'The results say it is 15 degrees.', 'Bring a coat.']],
-    ['no full stop', ['one moment, checking'], [['It is sunny there.']], ['one moment, checking It is sunny there.']],
+    ['no full stop', ['one moment, checking'], [['It is sunny there.']], ['one moment, checking', 'It is sunny there.']],
     ['Chinese', ['我帮你查一下里斯本的天气。'], [['结果说今天那边十五度，天气很好。']],
       ['我帮你查一下里斯本的天气。', '结果说今天那边十五度，天气很好。']],
     ['Japanese, no full stop', ['リスボンの天気を調べるね'], [['結果によると今日は十五度くらいだよ。']],
-      ['リスボンの天気を調べるね結果によると今日は十五度くらいだよ。']],
+      ['リスボンの天気を調べるね', '結果によると今日は十五度くらいだよ。']],
   ])('the text before and after a web search is not glued, spoken and saved: %s (T875)', async (_name, before, after, lines) => {
     setCallActive(CHAR, true);
     streamSpy.mockReturnValue(searchedStream(before as string[], after as string[][]));

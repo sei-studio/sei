@@ -361,6 +361,24 @@
   cursor: default;
 }
 
+/* 261231: the call's own notice, in the room's colours. Its plate comes from the
+ * app theme and its Close button from --muted, which the room sets: on a light
+ * room that was dark on dark. */
+.callFailed {
+  --surface-2: var(--glass-strong);
+  --shadow-pop: var(--panel-shadow);
+  --text-2: rgb(var(--ink) / 0.86);
+  --muted: rgb(var(--ink) / 0.72);
+  --accent: rgb(var(--ink));
+}
+.callFailed:empty {
+  display: none;
+}
+.callFailed > div {
+  -webkit-backdrop-filter: blur(22px) saturate(1.35);
+  backdrop-filter: blur(22px) saturate(1.35);
+}
+
 /* 261110: the voice module card over the talk box (ask, download, failed). */
 .voiceCard {
   width: 100%;

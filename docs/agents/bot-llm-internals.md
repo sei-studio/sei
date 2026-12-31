@@ -950,6 +950,33 @@ removed 260722.)
   tool prose skips schema-less server tools. On the blocking typed-chat path
   the text written BEFORE the search ("lemme check") is pushed immediately and
   only the post-search text is the reply (`splitTextAroundServerSearch`).
+  **"Pushed immediately" has to mean before the search (261231).** Nothing in
+  a response says "this sentence is over" when a search follows it: a call's
+  sentence splitter waits for the space after the full stop, the short-line
+  hold for the next sentence, and a blocking `create()` for the whole answer,
+  so "let me check" used to come out together with the result, 5 to 10
+  seconds late. The adapter therefore calls `onBeforeSearch(text, at)` when
+  the `server_tool_use` block STARTS (`src/main/llm/anthropic.ts`). A call
+  flushes what it holds, typed chat pushes the bubble, and the one-shot call
+  turns (greeting, companion reaction, idle nudge) hand the line to `onLead`,
+  before their own client lookups too. A caller that passes only
+  `onBeforeSearch` gets a request that streams on the wire and returns whole.
+  A line from `onLead` carries `SpokenLineContext.lead`: the room hears it,
+  nobody reacts to it. On a group call the reaction chain also waits for
+  one who has spoken in a send that is still running (`answerDue`), because a
+  reaction that hands the floor back to her aborts the search; 20 s after her
+  last line (`ANSWER_LIMIT_MS`) the turn counts as stalled and the others and
+  the idle nudges go on. Typed chat pushes only the FIRST pre-search text of a
+  response early (`splitTextAroundServerSearch` splits at the same place);
+  text before a later search stays in the reply. **The SDK retries and times a
+  stream only until the response headers**: `listenForSearch` takes over from
+  its `connect` event, not from the first event, or "overloaded" as the first
+  event is an error in the chat. A connection lost after the line was handed
+  over is asked again only for a caller with `onAskAgain` (typed chat, which
+  leaves the line out of the new answer). Measured with Haiku 5.5 on two short
+  lookups (261231): search block 2 ms or less after the line, result 0.8 to
+  0.9 s after that. Pinned by `anthropic.connection.test.ts` (real SDK, local
+  server), `chatService.leadLine.test.ts` and `useVoiceStore.leadLine.test.ts`.
 - **Every other provider (OpenAI-compatible, Gemini, Ollama): our
   `search()` / `visit()`**, below. Capability flag: bot
   `anthropicProvider.CAPABILITIES.serverWebSearch`; main `llm.kind ===

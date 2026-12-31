@@ -446,13 +446,16 @@ export function webToolsFor({ serverWebSearch }) {
 
 /**
  * Split a response's text around a server-side search: what the model wrote
- * BEFORE its first web_search call ("lemme check") versus after (the answer).
+ * BEFORE a web_search call ("lemme check") versus after (the answer). The first
+ * search with text before it counts: she may look something up without a word
+ * first and speak before the next one.
  * Text blocks joined with a space, trimmed. Empty strings when absent.
  */
 export function splitTextAroundServerSearch(content) {
   const blocks = Array.isArray(content) ? content : []
-  const first = blocks.findIndex((b) => b?.type === 'server_tool_use')
   const textOf = (arr) => replyTextOf(arr, ' ')
+  const searches = blocks.flatMap((b, i) => (b?.type === 'server_tool_use' ? [i] : []))
+  const first = searches.find((i) => textOf(blocks.slice(0, i))) ?? searches[0] ?? -1
   if (first < 0) return { before: '', after: textOf(blocks), searched: false }
   return { before: textOf(blocks.slice(0, first)), after: textOf(blocks.slice(first)), searched: true }
 }

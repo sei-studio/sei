@@ -2714,6 +2714,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     return await sendVoiceIdleTurn(args.characterId, args.quietSeconds, args.peers, {
       awaitingAnswer: args.awaitingAnswer,
       micSilent: args.micSilent,
+      onLead: (message, speech) => deps.pushChatMessage?.(args.characterId, message, speech),
       openWorldDetected: idleWorldOpen,
       waitingForWorld: deps.supervisor.isWaitingForWorld?.(args.characterId) === true,
       onLaunch: idleLaunchable
@@ -2777,6 +2778,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       text: args.text,
       peers: args.peers,
       depth: args.depth,
+      onLead: (message, speech) => deps.pushChatMessage?.(args.characterId, message, speech),
       openWorldDetected: reactWorldOpen,
       waitingForWorld: deps.supervisor.isWaitingForWorld?.(args.characterId) === true,
       onLaunch: reactLaunchable
