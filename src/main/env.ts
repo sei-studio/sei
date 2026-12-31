@@ -31,6 +31,8 @@ declare global {
       readonly SEI_WIN_PUBLISHER?: string;
       /** `sei-channel=stable|beta` on a release.yml tag build, '' otherwise (analyticsContext.ts). */
       readonly SEI_RELEASE_CHANNEL?: string;
+      /** 261231: file URL of the one-file supabase-js, filled in by scripts/lib/supabaseBundle.mjs. */
+      readonly SEI_SUPABASE_BUNDLE?: string;
     };
   }
 }
