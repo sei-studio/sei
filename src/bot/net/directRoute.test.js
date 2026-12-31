@@ -21,7 +21,7 @@ const FAST = {
   suspectMs: 200, suspectAgainMs: 500, otherStartMs: 50, minDeadlineMs: 150, maxCheckMs: 400,
   okPauseMs: 6_000, okPauseMaxMs: 90_000, unusablePauseMs: 30_000, hardPauseMs: 300, hardUnusablePauseMs: 1_000,
   longPauseMs: 3_000, longPauseMaxMs: 15_000, quietMs: 300, holdMs: 2_000, brokeHoldMs: 600, confirmMs: 60, strikeGapMs: 0,
-  uploadExtraMaxMs: 0, // the bodies here are sent in no time
+  uploadBytesPerSecond: Infinity, // the bodies here are sent in no time
 }
 const BIG = JSON.stringify({ prompt: 'x'.repeat(100_000) })
 const SMALL = JSON.stringify({ prompt: 'hi' })
@@ -422,7 +422,7 @@ describe('a good line with a hiccup', () => {
 
   it('a big upload gets the time it needs before anything is checked', async () => {
     slowMs = 450 // stands for the upload: no answer until then
-    const p = await app({ timing: { uploadBytesPerSecond: 200_000, uploadExtraMaxMs: 1_000 } })
+    const p = await app({ timing: { uploadBytesPerSecond: 200_000 } })
     expect(await (await p.post('/v1/messages', BIG)).text()).toBe('answer via main')
     expect(p.checks()).toEqual([])
     await (await p.post('/v1/messages', SMALL)).text()
@@ -430,13 +430,34 @@ describe('a good line with a hiccup', () => {
     expect(p.checks()).toHaveLength(1)
   })
 
-  it('patience with an upload: 4 s and its size at 50 KB/s, 9 s at most', async () => {
+  it('time an upload gets: its size at 50 KB/s, from 200 KB at 25 KB/s, 20 s at most', async () => {
     const got = []
     const route = new DirectRoute({ probe: () => ({ done: new Promise(() => {}), cancel: () => {} }) })
     const d = new DirectRouteDispatcher(route, { dispatch: () => (got.push([...route.flights].at(-1).patience), true) })
-    for (const n of [0, 100, 300, 5_000]) d.dispatch({ origin: MAIN_ORIGIN, path: '/v1/messages', method: 'POST', headers: { 'content-length': n * 1024 } }, { onHeaders() {}, onError() {} })
-    expect(got).toEqual([4_000, 6_000, 9_000, 9_000])
+    for (const n of [0, 100, 200, 300, 5_000]) d.dispatch({ origin: MAIN_ORIGIN, path: '/v1/messages', method: 'POST', headers: { 'content-length': n * 1024 } }, { onHeaders() {}, onError() {} })
+    expect(got).toEqual([4_000, 6_000, 8_000, 16_000, 20_000])
     for (const f of [...route.flights]) f.end()
+  })
+
+  it('a caller who gives up on a big upload before that still starts the check: the next one is fine', async () => {
+    relays.main.mode = { cut: 16_384 }
+    const p = await app({ timing: { uploadBytesPerSecond: 10_000, uploadExtraMaxMs: 10, bigUploadBytesPerSecond: 10_000 } })
+    const e = await p.post('/v1/messages', BIG, { signal: AbortSignal.timeout(FAST.suspectAgainMs + 100) }).catch((x) => x)
+    expect(e.name).toBe('TimeoutError')
+    await p.route.checking
+    expect(p.checks().map((x) => [x.reason, x.result])).toEqual([['no_answer', 'switched']])
+    expect(await (await p.post('/v1/messages', BIG)).text()).toBe('answer via direct')
+  })
+
+  it('a big upload does not wait for its time once another request found the line bad', async () => {
+    relays.main.mode = { cut: 16_384 }
+    const p = await app({ timing: { uploadBytesPerSecond: 200_000, uploadExtraMaxMs: 10, bigUploadBytesPerSecond: 10_000 } })
+    const t = Date.now()
+    const big = p.post('/v1/messages', BIG)
+    p.route.adopt({ route: 'direct', since: Date.now(), until: Date.now() + 60_000 })
+    expect(await (await big).text()).toBe('answer via direct')
+    expect(Date.now() - t).toBeLessThan(5_000)
+    expect(charged).toHaveLength(1)
   })
 
   it.each([[6_000, 8], [15_000, 20], [30_000, 20]])('slow answers (%i ms each) for an hour: at most %i checks', async (dur, most) => {

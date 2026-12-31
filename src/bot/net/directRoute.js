@@ -36,10 +36,16 @@ export const ROUTE_TIMING = Object.freeze({
    * 1.4 to 2.3 s, one in ten turns 3 to 7 s. A check does not touch the
    * request, so a slow turn on a good line just goes on. */
   suspectMs: 4_000,
-  /** A big upload gets longer, as if the line sent 50 KB/s, but not more than
-   * 5 s: on a slow line the check would take its share of the upload. */
+  /** An upload gets longer, as if the line sent 50 KB/s: on a slow line the
+   * check would take its share of it. */
   uploadBytesPerSecond: 50 * 1024,
-  uploadExtraMaxMs: 5_000,
+  uploadExtraMaxMs: 4_000,
+  /** Where that is more than `uploadExtraMaxMs` (200 KB), a check could not
+   * save a turn within the bot's 12 s any more, only slow it down. Then as if
+   * the line sent 25 KB/s, 20 s at most; a caller who gives up before that
+   * starts the check. */
+  bigUploadBytesPerSecond: 25 * 1024,
+  bigUploadMaxMs: 20_000,
   /** Still nothing: a check is worth more now, so its pause is shorter. Under
    * the bot's 12 s limit for a turn. */
   suspectAgainMs: 10_000,

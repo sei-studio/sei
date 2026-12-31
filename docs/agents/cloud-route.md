@@ -7,7 +7,7 @@ other one works, the app moves over by itself.
 
 **On a line that works** nothing is sent again to the other address and no
 answer waits. A request that is still unanswered after 4 s (plus its size at
-50 KB/s, 9 s at most), or an answer that goes quiet for 4 s, does start a
+50 KB/s; from 200 KB at 25 KB/s, 20 s at most), or an answer that goes quiet for 4 s, does start a
 check: 40 KB up to the normal address, and to the other one too if that takes
 over a second. With a slow model this is a few checks an hour, because the
 pause between them grows (2 to 30 min; 1 to 5 min once 10 s went by).

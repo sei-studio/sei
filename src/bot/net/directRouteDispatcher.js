@@ -151,6 +151,13 @@ function bodySize(opts) {
   return 0
 }
 
+/** @param {number} size @param {import('./directRoute.js').RouteTiming} t */
+export function patienceFor(size, t) {
+  const extra = (size / t.uploadBytesPerSecond) * 1000
+  if (extra <= t.uploadExtraMaxMs) return t.suspectMs + extra
+  return Math.min(t.bigUploadMaxMs, t.suspectMs + (size / t.bigUploadBytesPerSecond) * 1000)
+}
+
 /** @param {any} h  headers in any form undici takes @param {Record<string, string>} more */
 function withHeaders(h, more) {
   const extra = Object.entries(more)
@@ -194,9 +201,8 @@ class Flight {
     this.mainOnly = false
     /** @type {Attempt[]} earlier tries kept open until a later one is answered */
     this.earlier = []
-    const t = this.route.timing
     /** How long this one may go without an answer before that is odd. */
-    this.patience = t.suspectMs + Math.min(t.uploadExtraMaxMs, (bodySize(opts) / t.uploadBytesPerSecond) * 1000)
+    this.patience = patienceFor(bodySize(opts), this.route.timing)
     this.startedAt = this.route.mono()
     this.over = false
     this.announced = false
@@ -249,7 +255,11 @@ class Flight {
   onSwitch() {
     const a = this.cur
     if (this.over || a.answered || this.holding) return
-    if (!a.connected || this.route.mono() - a.at >= this.patience) this.tryMove()
+    // Its line is known to be bad now: no more time for the upload.
+    const left = this.route.timing.suspectMs - (this.route.mono() - a.at)
+    if (!a.connected || left <= 0) return void this.tryMove()
+    this.stopTimer()
+    this.timer = later(() => this.noAnswer(a, false), left)
   }
 
   /** Send it again on the address in use now, if that is another one and safe. */
@@ -346,7 +356,9 @@ class Flight {
     this.stopTimer()
     if (this.aborted) {
       // Waited long and gave up: no answer here either.
-      if (this.route.mono() - a.at >= this.route.timing.quietMs) this.report(a, false)
+      const waited = this.route.mono() - a.at
+      if (waited >= this.route.timing.quietMs) this.report(a, false)
+      if (waited >= this.route.timing.suspectAgainMs && !this.mainOnly) void this.route.suspect('no_answer', { weight: 'long', startedAt: this.startedAt })
       return this.fail(err)
     }
     if (this.mainOnly || this.body?.failed || isCertError(err)) return this.fail(err)
