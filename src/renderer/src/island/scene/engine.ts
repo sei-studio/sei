@@ -10,7 +10,7 @@ import {
 } from 'three';
 import * as S from './shaders';
 import { AXIS, camera, project, STEP, viewOf, type Cam, type Origin } from './camera';
-import { FALLS, LAND, LIGHTS, MODELS, PIVOT, ROCKS, UNDER, WATER, type Item } from './layout';
+import { FALLS, LAND, LIGHTS, lowerBy, MODELS, PIVOT, ROCKS, UNDER, WATER, type Item } from './layout';
 import { lab, R, type Vec3 } from './math';
 import { CELL_H, CELL_W, type Data, type FallPicture, type Figure, type Land } from './load';
 import { FALL_ID, WATER_ID, type Drawn, type Look } from './hit';
