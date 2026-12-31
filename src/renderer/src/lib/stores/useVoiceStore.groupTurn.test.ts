@@ -449,6 +449,34 @@ describe('an answer cut short by a line with another name', { timeout: 120_000 }
     expect(orderOf('marv')).toEqual({ asked: 'after', first: 'Sui', answered: true });
   });
 
+  it('is not brought up again after the player pressed the button', async () => {
+    const say = await call(['Sui', 'Marv', 'Lyra']);
+    const finish = slowAnswers();
+    const { useVoiceStore } = await import('./useVoiceStore');
+    await say('Marv, join my world');
+    await say('Sui, how was your day?');
+    useVoiceStore.getState().interrupt();
+    await finish('sui', 'good!');
+    await later(8_000);
+    expect(asked()).toEqual(['marv', 'sui']); // nor is anybody asked about that line
+    await say('Sui, tell me more');
+    await finish('sui', 'well');
+    await later(300);
+    expect(orderOf('marv')).toEqual({ asked: 'after', first: 'Sui', answered: true });
+    expect(orderOf('lyra')).toEqual({ asked: 'after', first: 'Sui', answered: true });
+  });
+
+  it('after the button the wait for the one who was named is over: what another one says gets its reaction', async () => {
+    const say = await call(['Sui', 'Marv', 'Lyra']);
+    slowAnswers();
+    const { useVoiceStore } = await import('./useVoiceStore');
+    await say('Sui, how was your day?');
+    useVoiceStore.getState().interrupt();
+    speak('marv', 'Lyra, do you hear that');
+    await later(3_000);
+    expect(react).toHaveBeenCalledTimes(1);
+  });
+
   it('is not brought up again after she left the call and came back', async () => {
     const say = await call(['Sui', 'Marv', 'Lyra']);
     const finish = slowAnswers();

@@ -823,7 +823,7 @@ interface NamedLine {
   over: () => void;
 }
 let named: NamedLine | null = null;
-/** Counts the player's spoken lines (and the ends of calls): a waiting turn runs only on the newest. */
+/** Counts the player's spoken lines (and the ends of calls, and the interrupt button): a waiting turn runs only on the newest. */
 let playerLines = 0;
 /** Counts what the player typed to somebody on the call. */
 let typedLines = 0;
@@ -2355,9 +2355,16 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
   /**
    * Cut the companions off (261030: extracted from onBargeIn so the manual
    * interrupt runs the SAME path). Stops the audio, cancels the turn being
-   * generated, and aborts a pending backseat line.
+   * generated, and aborts a pending backseat line. The button is a wish for
+   * quiet, so what was left to say on the line before is dropped (T871). A
+   * voice may turn out to have said nothing, so then it only waits.
    */
-  function cutCompanions(): void {
+  function cutCompanions(by: 'voice' | 'button'): void {
+    if (by === 'button') {
+      playerLines += 1;
+      endNamedLine(named);
+      cutShort.clear();
+    }
     // The player spoke over the companions: cut playback AND cancel any
     // in-flight banter chain right now. Bumping the director sequence
     // here (not waiting for the utterance to finish transcribing) is what
@@ -2369,7 +2376,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     directorSeq++;
     cuts += 1;
     playerQuietAt = performance.now();
-    void holdBack();
+    void holdBack(by === 'voice');
     clearTurnCapture();
     queue?.clear();
     // The caption follows the voice (260806): an interrupted line's
@@ -2457,12 +2464,13 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
   /** T871: the player cut in while turns that had waited were running. There was
    * nothing of theirs in the queue to clear, so what they say is held back. It is
    * dropped once the player says or types something (it stays in their own
-   * transcripts, like every line a cut clears) and spoken if nothing comes. */
-  async function holdBack(): Promise<void> {
+   * transcripts, like every line a cut clears) and, with `goOn`, spoken if nothing comes. */
+  async function holdBack(goOn: boolean): Promise<void> {
     const turns = [...playerTurns.values()].filter((turn) => turn.waited && !turn.held);
     if (!turns.length) return;
     const lines: HeldLine[] = [];
     for (const turn of turns) turn.held = lines;
+    if (!goOn) return;
     const line = playerLines;
     const typed = typedLines;
     const overtaken = (): boolean => line !== playerLines || typed !== typedLines;
@@ -3448,7 +3456,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
               const speaker = s.speaking ? s.speakingId : null;
               cutTracker.note(speaker, s.lastSpokenId === speaker ? s.lastSpoken : '', Date.now());
             }
-            cutCompanions();
+            cutCompanions('voice');
           },
           // 261030: during a share the room floor is mostly the game's audio,
           // so the barge bars stop scaling with it (dictation.ts bargeBars).
@@ -3803,7 +3811,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       const s = get();
       if (s.status !== 'live' || !s.participants.length) return;
       interruptStats.note('manual');
-      cutCompanions();
+      cutCompanions('button');
     },
 
     // 260725: the cloud-STT backup-model offer (see sttFallbackPrompt).
