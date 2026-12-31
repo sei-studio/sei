@@ -31,6 +31,8 @@ import {
   type BrowseEntry,
   type BrowsePage,
   BROWSE_SORTS,
+  CallLineOrderSchema,
+  CallNameSchema,
   type CreditsStatus,
   type SubscriptionStatusInfo,
   type CreditsHardStopEvent,
@@ -286,7 +288,7 @@ export interface IpcHandlerDeps {
    * standalone chat-brain greeting turn (replies pushed + spoken). Wired in
    * index.ts.
    */
-  greetVoiceCall?: (characterId: string, peers?: string[]) => void;
+  greetVoiceCall?: (characterId: string, peers?: string[]) => void | Promise<void>;
 }
 
 /**
@@ -1595,6 +1597,8 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         voicePeers: z.array(z.string()).optional(),
         // 261112: the voice line cut the companion off mid-line (bargeCut.ts).
         interrupted: z.object({ line: z.string().max(CHAT_TEXT_MAX).catch('') }).optional(),
+        // T871: who is asked first about a group-call line (CallLineOrder).
+        order: CallLineOrderSchema.optional(),
         // 261124: typed in the composer; on a call the player's row stays visible (the reply stays hidden).
         typed: z.boolean().optional(),
         // T630: composer attachments (shared/chatAttachments.ts). Bounded here
@@ -1633,6 +1637,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
           replyTo: args.replyTo,
           typed: args.typed,
           voiceCall: inCall,
+          order: args.order,
         });
         if (handled) return handled;
       }
@@ -1692,6 +1697,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         voiceCall: inCall,
         voicePeers: args.voicePeers,
         interrupted: args.interrupted,
+        order: args.order,
         typed: args.typed,
         ...(args.attachments?.length ? { attachments: args.attachments } : {}),
       },
@@ -2746,7 +2752,9 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     if (!(await personaCloudAllowed(parsed.characterId, 'call'))) return;
     // 260724 latency: the greeting's TTS follows shortly — warm the connection.
     void import('./voice/tts').then((m) => m.prewarmTts()).catch(() => {});
-    deps.greetVoiceCall?.(parsed.characterId, parsed.peers);
+    // T871: settles once she has greeted (or could not), so the voice director
+    // does not ask her anything in the middle of it.
+    await deps.greetVoiceCall?.(parsed.characterId, parsed.peers);
   });
 
   // Multi-companion voice (260706): on a group call, hand one companion a line
@@ -2756,7 +2764,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const args = z
       .object({
         characterId: IdSchema,
-        speakerName: z.string().min(1).max(80),
+        speakerName: CallNameSchema.min(1),
         text: z.string().min(1).max(CHAT_TEXT_MAX),
         peers: z.array(z.string()).default([]),
         depth: z.number().int().nonnegative().default(0),
@@ -2803,12 +2811,13 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const args = z
       .object({
         characterId: IdSchema,
-        from: z.string().max(80),
+        from: CallNameSchema,
         text: z.string().min(1).max(CHAT_TEXT_MAX),
+        stop: z.boolean().optional(),
       })
       .parse(argsRaw);
     const { observeVoiceLine } = await import('./chat/chatService');
-    await observeVoiceLine(args.characterId, args.from, args.text);
+    await observeVoiceLine(args.characterId, args.from, args.text, { stop: args.stop });
     // 260708: an in-game companion's brain never saw call lines it was not the
     // routed recipient of (the standalone transcript above is only read by the
     // standalone chat brain), leaving in-game siblings deaf to each other on a
