@@ -29,6 +29,9 @@ const LOREM =
   'She talks fast when excited, trails off when tired, and keeps a running list of things to build next. ';
 const text = (n: number): string => LOREM.repeat(Math.ceil(n / LOREM.length)).slice(0, n);
 
+/** Time of the first chat row; one row a minute after it. */
+const CHAT_START = Date.parse('2026-12-01T07:00:00.000Z');
+
 const write = (p: string, data: unknown): void => {
   mkdirSync(path.dirname(p), { recursive: true });
   writeFileSync(p, typeof data === 'string' || Buffer.isBuffer(data) ? data : JSON.stringify(data, null, 2) + '\n');
@@ -91,7 +94,7 @@ for (let i = 0; i < count; i++) {
   write(path.join(profile, 'memory', id, 'MEMORY.md'), text(6000));
   write(
     path.join(profile, 'memory', id, 'chat.jsonl'),
-    Array.from({ length: 200 }, (_, n) => JSON.stringify({ role: n % 2 ? 'companion' : 'user', text: text(120), ts: n })).join('\n') + '\n',
+    Array.from({ length: 200 }, (_, n) => JSON.stringify({ id: `${id}-${n}`, role: n % 2 ? 'companion' : 'user', text: text(120), ts: CHAT_START + n * 60_000 })).join('\n') + '\n',
   );
 }
 write(path.join(profile, 'characters', 'index.json'), { version: 1, order: ids });

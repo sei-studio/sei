@@ -45,6 +45,7 @@ import { getGameSurface } from '../lib/gameSurfaces';
 import { botGameName } from '../lib/gameLaunch';
 import { GameSurface } from '../components/GameSurface';
 import { GreetingFailure, GreetingStatus } from '../components/GreetingFailure';
+import { RowBoundary } from '../components/RowBoundary';
 import { BackToSeiOffer } from '../components/BackToSeiOffer';
 import { ChatTopBar } from '../components/ChatTopBar';
 import { sei } from '../lib/ipcClient';
@@ -953,156 +954,160 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
               })}
             </div>
           ) : null}
-          {loading ? null : visibleMessages.map((m, i, arr) => {
-            if (m.role === 'system') {
-              if (m.event?.kind === 'play') {
-                // A chess row that carries the recorded game opens its replay
-                // in the game area (260724). Rows without moves stay plain.
-                const replay = m.event.chess;
-                if (replay && replay.moves.length > 0) {
+          {loading ? null : visibleMessages.map((m, i, arr) => (
+            <RowBoundary
+              key={m.id}
+              missing={<div className={styles.systemRow}>{t("This message can't be shown.")}</div>}
+              render={() => {
+                if (m.role === 'system') {
+                  if (m.event?.kind === 'play') {
+                    // A chess row that carries the recorded game opens its replay
+                    // in the game area (260724). Rows without moves stay plain.
+                    const replay = m.event.chess;
+                    if (replay && replay.moves.length > 0) {
+                      return (
+                        <button
+                          type="button"
+                          className={`${styles.systemRow} ${styles.playRow} ${styles.playRowClickable}`}
+                          onClick={() => useChessStore.getState().openReplay(characterId, replay)}
+                        >
+                          <span className={styles.playIcon}>
+                            <GamepadIcon size={18} />
+                          </span>
+                          <span>{m.text}</span>
+                          <span className={styles.replayHint}>{t('Watch replay')}</span>
+                        </button>
+                      );
+                    }
+                    return (
+                      <div className={`${styles.systemRow} ${styles.playRow}`}>
+                        <span className={styles.playIcon}>
+                          <GamepadIcon size={18} />
+                        </span>
+                        <span>{m.text}</span>
+                      </div>
+                    );
+                  }
+                  // Voice calls (260705): "You and X called for Y." — same Discord-
+                  // style session row as play, with the handset glyph.
+                  if (m.event?.kind === 'call') {
+                    return (
+                      <div className={`${styles.systemRow} ${styles.playRow}`}>
+                        <span className={styles.playIcon}>
+                          <PhoneIcon size={18} />
+                        </span>
+                        <span>{m.text}</span>
+                      </div>
+                    );
+                  }
                   return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      className={`${styles.systemRow} ${styles.playRow} ${styles.playRowClickable}`}
-                      onClick={() => useChessStore.getState().openReplay(characterId, replay)}
-                    >
-                      <span className={styles.playIcon}>
-                        <GamepadIcon size={18} />
-                      </span>
-                      <span>{m.text}</span>
-                      <span className={styles.replayHint}>{t('Watch replay')}</span>
-                    </button>
+                    <div className={styles.systemRow}>
+                      {m.text}
+                    </div>
                   );
                 }
-                return (
-                  <div key={m.id} className={`${styles.systemRow} ${styles.playRow}`}>
-                    <span className={styles.playIcon}>
-                      <GamepadIcon size={18} />
-                    </span>
-                    <span>{m.text}</span>
+                // T862: her first greeting failed. The app says so, not her.
+                const greetingReason = greetingRowReason(m.id);
+                if (greetingReason) {
+                  return (
+                    <GreetingFailure
+                      characterId={characterId}
+                      reason={greetingReason}
+                      text={m.text}
+                      offer={i === arr.length - 1}
+                      busy={awaiting}
+                    />
+                  );
+                }
+                const prev = arr[i - 1];
+                const newDay = !prev || dayKey(prev.ts) !== dayKey(m.ts);
+                // A day break — or a quoted reply — restarts an author run so the
+                // avatar + header (and the quote reference above it) are shown.
+                const isLead = newDay || !!m.replyTo || !prev || prev.role !== m.role;
+                const separator = newDay ? (
+                  <div className={styles.daySeparator}>
+                    <span className={styles.daySeparatorLabel}>{fmtDay(m.ts)}</span>
                   </div>
-                );
-              }
-              // Voice calls (260705): "You and X called for Y." — same Discord-
-              // style session row as play, with the handset glyph.
-              if (m.event?.kind === 'call') {
-                return (
-                  <div key={m.id} className={`${styles.systemRow} ${styles.playRow}`}>
-                    <span className={styles.playIcon}>
-                      <PhoneIcon size={18} />
-                    </span>
-                    <span>{m.text}</span>
-                  </div>
-                );
-              }
-              return (
-                <div key={m.id} className={styles.systemRow}>
-                  {m.text}
-                </div>
-              );
-            }
-            // T862: her first greeting failed. The app says so, not her.
-            const greetingReason = greetingRowReason(m.id);
-            if (greetingReason) {
-              return (
-                <GreetingFailure
-                  key={m.id}
-                  characterId={characterId}
-                  reason={greetingReason}
-                  text={m.text}
-                  offer={i === arr.length - 1}
-                  busy={awaiting}
-                />
-              );
-            }
-            const prev = arr[i - 1];
-            const newDay = !prev || dayKey(prev.ts) !== dayKey(m.ts);
-            // A day break — or a quoted reply — restarts an author run so the
-            // avatar + header (and the quote reference above it) are shown.
-            const isLead = newDay || !!m.replyTo || !prev || prev.role !== m.role;
-            const separator = newDay ? (
-              <div className={styles.daySeparator}>
-                <span className={styles.daySeparatorLabel}>{fmtDay(m.ts)}</span>
-              </div>
-            ) : null;
+                ) : null;
 
-            // T822, T823: My keys cannot answer: one tap back to Sei, on the
-            // newest row only (an older one has been answered since).
-            const ownKeyReason = i === arr.length - 1 ? ownKeyRowReason(m.id) : null;
-            const backOffer =
-              ownKeyReason ? (
-                <div className={styles.rowOffer} data-testid="back-to-sei">
-                  <BackToSeiOffer surface="chat" reason={ownKeyReason} lineClassName={styles.rowOfferLine} />
-                </div>
-              ) : null;
+                // T822, T823: My keys cannot answer: one tap back to Sei, on the
+                // newest row only (an older one has been answered since).
+                const ownKeyReason = i === arr.length - 1 ? ownKeyRowReason(m.id) : null;
+                const backOffer =
+                  ownKeyReason ? (
+                    <div className={styles.rowOffer} data-testid="back-to-sei">
+                      <BackToSeiOffer surface="chat" reason={ownKeyReason} lineClassName={styles.rowOfferLine} />
+                    </div>
+                  ) : null;
 
-            const row = isLead ? (
-              <div className={styles.rowLead}>
-                {/* Quoted reply spans the full row ABOVE the avatar (Discord-style)
-                    so the 40px avatar aligns with the author header, not the quote. */}
-                {m.replyTo ? (
-                  <div className={styles.quoteRef}>
-                    <span className={styles.quoteAvatar}>
+                const row = isLead ? (
+                  <div className={styles.rowLead}>
+                    {/* Quoted reply spans the full row ABOVE the avatar (Discord-style)
+                        so the 40px avatar aligns with the author header, not the quote. */}
+                    {m.replyTo ? (
+                      <div className={styles.quoteRef}>
+                        <span className={styles.quoteAvatar}>
+                          <MessageAvatar
+                            role={m.replyTo.role}
+                            character={character}
+                            theme={theme}
+                            userProfile={userProfile}
+                          />
+                        </span>
+                        <span className={styles.quoteName}>
+                          {m.replyTo.role === 'companion' ? companionName : userName}
+                        </span>
+                        <span className={styles.quoteText}>{m.replyTo.text}</span>
+                      </div>
+                    ) : null}
+                    <div className={styles.avatarCell}>
                       <MessageAvatar
-                        role={m.replyTo.role}
+                        role={m.role}
                         character={character}
                         theme={theme}
                         userProfile={userProfile}
                       />
-                    </span>
-                    <span className={styles.quoteName}>
-                      {m.replyTo.role === 'companion' ? companionName : userName}
-                    </span>
-                    <span className={styles.quoteText}>{m.replyTo.text}</span>
+                    </div>
+                    <div className={styles.msgBody}>
+                      <div className={styles.msgHeader}>
+                        <button
+                          type="button"
+                          className={styles.authorName}
+                          onClick={() => showCard(m.role === 'user' ? 'user' : 'companion')}
+                        >
+                          {m.role === 'user' ? userName : companionName}
+                        </button>
+                        <span className={styles.timestamp}>{fmtTimestamp(m.ts)}</span>
+                      </div>
+                      {m.text ? <div className={styles.msgText}>{m.text}</div> : null}
+                      {m.attachments?.length ? <MessageAttachments items={m.attachments} /> : null}
+                      {m.clip ? <ClipCard clip={m.clip} /> : null}
+                      {backOffer}
+                    </div>
+                    {rowActions(m)}
                   </div>
-                ) : null}
-                <div className={styles.avatarCell}>
-                  <MessageAvatar
-                    role={m.role}
-                    character={character}
-                    theme={theme}
-                    userProfile={userProfile}
-                  />
-                </div>
-                <div className={styles.msgBody}>
-                  <div className={styles.msgHeader}>
-                    <button
-                      type="button"
-                      className={styles.authorName}
-                      onClick={() => showCard(m.role === 'user' ? 'user' : 'companion')}
-                    >
-                      {m.role === 'user' ? userName : companionName}
-                    </button>
-                    <span className={styles.timestamp}>{fmtTimestamp(m.ts)}</span>
+                ) : (
+                  <div className={styles.rowCont}>
+                    <span aria-hidden="true" />
+                    <div className={styles.msgText}>
+                      {m.text}
+                      {m.attachments?.length ? <MessageAttachments items={m.attachments} /> : null}
+                      {m.clip ? <ClipCard clip={m.clip} /> : null}
+                      {backOffer}
+                    </div>
+                    {rowActions(m)}
                   </div>
-                  {m.text ? <div className={styles.msgText}>{m.text}</div> : null}
-                  {m.attachments?.length ? <MessageAttachments items={m.attachments} /> : null}
-                  {m.clip ? <ClipCard clip={m.clip} /> : null}
-                  {backOffer}
-                </div>
-                {rowActions(m)}
-              </div>
-            ) : (
-              <div className={styles.rowCont}>
-                <span aria-hidden="true" />
-                <div className={styles.msgText}>
-                  {m.text}
-                  {m.attachments?.length ? <MessageAttachments items={m.attachments} /> : null}
-                  {m.clip ? <ClipCard clip={m.clip} /> : null}
-                  {backOffer}
-                </div>
-                {rowActions(m)}
-              </div>
-            );
+                );
 
-            return (
-              <React.Fragment key={m.id}>
-                {separator}
-                {row}
-              </React.Fragment>
-            );
-          })}
+                return (
+                  <>
+                    {separator}
+                    {row}
+                  </>
+                );
+              }}
+            />
+          ))}
           {firstMomentReady && !loading && !tutorialActive && !gameOpen ? (
             <FirstMomentCard characterId={characterId} />
           ) : null}

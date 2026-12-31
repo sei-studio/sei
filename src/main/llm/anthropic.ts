@@ -26,6 +26,7 @@ import { applyAnthropicModelDefaults } from '../../bot/brain/llm/anthropicModelD
 import { isRefusedStop, refusalCategory } from '../../bot/brain/llm/refusedAnswer.js';
 import { applyPickedModelRules } from '../../bot/brain/llm/pickedAnthropicModel.js';
 import { applyPromptBudget, describeBudgetReport } from '../../bot/brain/llm/promptBudget.js';
+import { createTextJoiner } from '../../bot/brain/llm/textJoin.js';
 
 type ClientLike = {
   messages: {
@@ -129,14 +130,17 @@ export async function createAnthropicProvider(backend: LlmBackend, picked?: stri
       }
       if (p.onTextDelta) {
         let sawText = false;
+        // 261231 (T875): the text on either side of a web search reaches a call as one stream.
+        const join = createTextJoiner();
         for await (const ev of stream) {
-          const e = ev as { type?: string; delta?: { type?: string; text?: string } };
+          const e = ev as { type?: string; content_block?: { type?: string }; delta?: { type?: string; text?: string } };
+          if (e.type === 'content_block_start' && e.content_block?.type !== 'text') join.cut();
           if (e.type === 'content_block_delta' && e.delta?.type === 'text_delta' && typeof e.delta.text === 'string') {
             if (!sawText && e.delta.text) {
               sawText = true;
               p.onFirstToken?.();
             }
-            await p.onTextDelta(e.delta.text);
+            await p.onTextDelta(join.push(e.delta.text));
           }
         }
       }

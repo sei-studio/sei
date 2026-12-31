@@ -988,6 +988,44 @@ describe('streamed voice turn: spoken text keeps its punctuation and carries rep
     };
   }
 
+  /** An answer as the API streams it around a server-side web search. */
+  function searchedStream(before: string[], after: string[][]) {
+    const blocks = [
+      { type: 'text', deltas: before },
+      { type: 'server_tool_use', deltas: [] as string[] },
+      { type: 'web_search_tool_result', deltas: [] as string[] },
+      ...after.map((deltas) => ({ type: 'text', deltas })),
+    ];
+    return {
+      async *[Symbol.asyncIterator]() {
+        for (const b of blocks) {
+          yield { type: 'content_block_start', content_block: { type: b.type } };
+          for (const text of b.deltas) yield { type: 'content_block_delta', delta: { type: 'text_delta', text } };
+          yield { type: 'content_block_stop' };
+        }
+      },
+      finalMessage: async () => ({ content: blocks.map((b) => (b.type === 'text' ? { type: 'text', text: b.deltas.join('') } : { type: b.type, id: 's', name: 'web_search', input: {} })), usage: {} }),
+    };
+  }
+
+  it.each([
+    ['English', ['Let me check Lisbon ', 'for you.'], [['The results say it is 15'], [' degrees', '. Bring a coat.']],
+      ['Let me check Lisbon for you.', 'The results say it is 15 degrees.', 'Bring a coat.']],
+    ['no full stop', ['one moment, checking'], [['It is sunny there.']], ['one moment, checking It is sunny there.']],
+    ['Chinese', ['我帮你查一下里斯本的天气。'], [['结果说今天那边十五度，天气很好。']],
+      ['我帮你查一下里斯本的天气。', '结果说今天那边十五度，天气很好。']],
+    ['Japanese, no full stop', ['リスボンの天気を調べるね'], [['結果によると今日は十五度くらいだよ。']],
+      ['リスボンの天気を調べるね結果によると今日は十五度くらいだよ。']],
+  ])('the text before and after a web search is not glued, spoken and saved: %s (T875)', async (_name, before, after, lines) => {
+    setCallActive(CHAR, true);
+    streamSpy.mockReturnValue(searchedStream(before as string[], after as string[][]));
+    const emitReply = vi.fn();
+    await sendChatMessage({ characterId: CHAR, text: 'weather in Lisbon?', voiceCall: true }, { ...deps(), emitReply });
+    expect(emitReply.mock.calls.map(([, msg]) => msg.text)).toEqual(lines);
+    const saved = (await chatStoreRead(CHAR)).filter((m) => m.role === 'companion').map((m) => m.text);
+    expect(saved).toEqual(lines);
+  });
+
   it('emits each sentence with its place in the reply, period intact', async () => {
     setCallActive(CHAR, true);
     // Two sentences land in ONE delta (so the first KNOWS another follows), then

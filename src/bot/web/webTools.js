@@ -26,6 +26,8 @@
 // importable by the bot (raw ESM, asar-unpacked), Electron main (bundled by
 // electron-vite) and the test runner alike. Keep it that way.
 
+import { textGap } from '../brain/llm/textJoin.js'
+
 const DEFAULT_LIMITS = Object.freeze({
   maxResults: 5,
   titleChars: 70,
@@ -463,7 +465,8 @@ export function splitTextAroundServerSearch(content) {
  * one sentence and must be glued back exactly as written; joining them with a
  * newline made every piece its own chat bubble / spoken part. So consecutive
  * text blocks concatenate as is, and only a non-text block between them (the
- * search itself, a tool call) separates runs, joined with `gap`.
+ * search itself, a tool call) separates runs, joined with `gap` (textGap: no
+ * space before punctuation or in Chinese and Japanese).
  */
 export function replyTextOf(content, gap = '\n') {
   const runs = []
@@ -477,7 +480,7 @@ export function replyTextOf(content, gap = '\n') {
     cur = null
   }
   if (cur !== null) runs.push(cur)
-  return runs.map((s) => s.trim()).filter(Boolean).join(gap)
+  return runs.map((s) => s.trim()).filter(Boolean).reduce((out, s) => out + textGap(out, s, gap) + s, '')
 }
 
 /**
