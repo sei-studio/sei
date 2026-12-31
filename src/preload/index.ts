@@ -202,6 +202,19 @@ const api: RendererApi = {
       return () => ipcRenderer.off(IpcChannel.town.gesture, handler);
     },
   },
+  islandAccount: {
+    look: () => ipcRenderer.invoke(IpcChannel.islandAccount.look),
+    act: (a) => ipcRenderer.invoke(IpcChannel.islandAccount.act, a),
+    letters: () => ipcRenderer.invoke(IpcChannel.islandAccount.letters),
+    read: (letter) => ipcRenderer.invoke(IpcChannel.islandAccount.read, letter),
+    take: (letter) => ipcRenderer.invoke(IpcChannel.islandAccount.take, letter),
+    answer: (letter, body) => ipcRenderer.invoke(IpcChannel.islandAccount.answer, letter, body),
+    onChanged(cb) {
+      const handler = (_e: Electron.IpcRendererEvent, c: Parameters<typeof cb>[0]) => cb(c);
+      ipcRenderer.on(IpcChannel.islandAccount.changed, handler);
+      return () => ipcRenderer.off(IpcChannel.islandAccount.changed, handler);
+    },
+  },
   onCharacterPortraitRetried(cb: (push: { characterId: string }) => void) {
     const handler = (_e: Electron.IpcRendererEvent, push: { characterId: string }) => cb(push);
     ipcRenderer.on(IpcChannel.chars.portraitRetried, handler);

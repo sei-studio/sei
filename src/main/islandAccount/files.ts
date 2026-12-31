@@ -1,0 +1,110 @@
+/**
+ * The island's book and inbox on disk (T845): <profileRoot>/island/, one per account on this computer. Read and written whole every time,
+ * so nothing of one account is ever held in memory while another one is signed in.
+ */
+import { copyFile, mkdir, readFile, unlink } from 'node:fs/promises';
+import path from 'node:path';
+import { withFileLock } from '../../bot/brain/storage/fileLock.js';
+import { BOOK_VERSION, bookVersion, emptyBook, isId, readAnswer, readBook, readLetter, type Answer, type Book, type LetterRow } from '../../shared/islandAccount';
+import { writeFileDurable } from '../durableWrite';
+import { trackScopedWrite } from '../profile/scopeBarrier';
+
+/** What the account had when it was asked last: its revision, and a mark of the content. */
+export interface Known {
+  rev: number;
+  mark: string;
+}
+export interface Saved {
+  book: Book;
+  known: { book: Known; growth: Known; picture: Known };
+  /** Marks of the name, the figure and the picture in the settings when they were read last: another one now was chosen on this computer. */
+  seen: { name?: string; look?: string; picture?: string };
+}
+export interface Inbox {
+  letters: LetterRow[];
+  answers: Answer[];
+}
+/** A picture as the account keeps it. */
+export interface Picture {
+  id: string;
+  mime: string;
+  data: string;
+}
+
+const FILES = { saved: 'account.json', inbox: 'inbox.json', picture: 'picture.json' } as const;
+type What = keyof typeof FILES;
+const MAX_BYTES = 2 * 1024 * 1024;
+
+const nothing = (): Known => ({ rev: 0, mark: '' });
+export const emptySaved = (): Saved => ({ book: emptyBook(), known: { book: nothing(), growth: nothing(), picture: nothing() }, seen: {} });
+
+/** `undefined`: there is none, or it was broken and was put aside. Throws when it is there and cannot be read now. */
+async function read(dir: string, what: What): Promise<unknown> {
+  const file = path.join(dir, FILES[what]);
+  let text: string;
+  try {
+    text = await readFile(file, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw err;
+  }
+  try {
+    if (text.length <= MAX_BYTES) return JSON.parse(text) as unknown;
+  } catch {
+    /* below */
+  }
+  await copyFile(file, file.replace(/\.json$/, '.broken.json'));
+  return undefined;
+}
+function write(dir: string, what: What, v: unknown): Promise<void> {
+  const file = path.join(dir, FILES[what]);
+  return trackScopedWrite(
+    withFileLock(file, async () => {
+      await mkdir(dir, { recursive: true });
+      await writeFileDurable(file, JSON.stringify(v));
+    }) as Promise<void>,
+  );
+}
+
+const knownOf = (v: unknown): Known => {
+  const k = (v ?? {}) as Record<string, unknown>;
+  return typeof k.rev === 'number' && k.rev > 0 ? { rev: Math.floor(k.rev), mark: typeof k.mark === 'string' ? k.mark : '' } : nothing();
+};
+/** Null: a newer Sei wrote it. Hands off. */
+export async function readSaved(dir: string): Promise<Saved | null> {
+  const raw = (await read(dir, 'saved')) as Record<string, unknown> | undefined;
+  if (bookVersion(raw?.book) > BOOK_VERSION) return null;
+  const known = (raw?.known ?? {}) as Record<string, unknown>, seen = (raw?.seen ?? {}) as Record<string, unknown>;
+  const book = readBook(raw?.book);
+  if (!book) return emptySaved();
+  return {
+    book,
+    known: { book: knownOf(known.book), growth: knownOf(known.growth), picture: knownOf(known.picture) },
+    seen: Object.fromEntries((['name', 'look', 'picture'] as const).flatMap((k) => (typeof seen[k] === 'string' ? [[k, seen[k]]] : []))),
+  };
+}
+export const writeSaved = (dir: string, s: Saved): Promise<void> => write(dir, 'saved', s);
+
+export async function readInbox(dir: string): Promise<Inbox> {
+  const raw = (await read(dir, 'inbox')) as Record<string, unknown> | undefined;
+  const rows = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+  return {
+    letters: rows(raw?.letters).flatMap((x) => readLetter(x) ?? []),
+    answers: rows(raw?.answers).flatMap((x) => readAnswer(x) ?? []),
+  };
+}
+export const writeInbox = (dir: string, i: Inbox): Promise<void> => write(dir, 'inbox', i);
+
+export function pictureOf(raw: unknown): Picture | null {
+  const p = (raw ?? {}) as Record<string, unknown>;
+  return isId(p.id) && typeof p.data === 'string' && p.data.length > 0 && typeof p.mime === 'string' && /^image\/(png|jpeg|webp)$/.test(p.mime) ? { id: p.id, mime: p.mime, data: p.data } : null;
+}
+export const readPicture = async (dir: string): Promise<Picture | null> => pictureOf(await read(dir, 'picture'));
+export const writePicture = (dir: string, p: Picture): Promise<void> => write(dir, 'picture', p);
+
+/** Everything of one account's island in this folder. */
+export async function removeFiles(dir: string): Promise<void> {
+  for (const name of Object.values(FILES)) {
+    for (const f of [name, name.replace(/\.json$/, '.broken.json')]) await unlink(path.join(dir, f)).catch(() => {});
+  }
+}

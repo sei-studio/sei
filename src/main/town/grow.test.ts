@@ -8,7 +8,7 @@ import { DEFAULT_CHARACTER_UUIDS } from '../../shared/defaultCharacters';
 
 const at = vi.hoisted(() => ({ root: '' }));
 vi.mock('../paths', () => ({ paths: { growthPath: () => `${at.root}/town/growth.json`, memoryDir: (id: string) => `${at.root}/memory/${id}` } }));
-import { growAct, growBeforeWipe, growLook, initGrow, lookFor } from './grow';
+import { growAct, growBeforeWipe, growJoin, growLook, initGrow, lookFor } from './grow';
 import { growActionSchema } from './growAction';
 import { rowsSince } from './growRows';
 
@@ -197,4 +197,20 @@ it('an island that came back from its copy says so once, also when nobody was lo
 it('the window can only ask for what there is', () => {
   for (const a of [{ do: 'land', coins: 5 }, { do: 'home', slot: 'roof_top', id: null }, { do: 'seen' }, { do: 'give', who: 'a', id: 'ladder', colour: 'red' }]) expect(growActionSchema.parse(a)).toEqual(a);
   for (const a of [{ do: 'land', coins: -5 }, { do: 'land', coins: 1.5 }, { do: 'coins', n: 9 }, { do: 'learn', id: 'constructor' }, { do: 'home', slot: 'moon', id: null }, null]) expect(growActionSchema.safeParse(a).success).toBe(false);
+});
+it('comes together with the island of the account in turn, and leaves a newer file alone', async () => {
+  const file = path.join(at.root, 'town', 'growth.json');
+  // A new computer: what the account has is the island.
+  expect(await growJoin((mine) => mine)).toEqual({ growth: null });
+  const { growth } = await growLook();
+  const [looked, joined] = await Promise.all([growLook(), growJoin((mine) => ({ ...mine!, coins: mine!.coins + 100 }))]);
+  expect(joined!.growth!.coins).toBe(looked.growth!.coins + 100);
+  expect((JSON.parse(await readFile(file, 'utf8')) as { coins: number }).coins).toBe(growth!.coins + 100);
+  const before = (await stat(file)).mtimeMs;
+  await growJoin((mine) => mine);
+  expect((await stat(file)).mtimeMs).toBe(before);
+  await writeFile(file, '{"v":99}');
+  let asked = false;
+  expect(await growJoin((mine) => ((asked = true), mine))).toBeNull();
+  expect([asked, await readFile(file, 'utf8')]).toEqual([false, '{"v":99}']);
 });

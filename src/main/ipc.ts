@@ -60,6 +60,8 @@ import { SHOWN_PROVIDERS, GRANDFATHERED_PROVIDERS, type ProviderKind } from '../
 import { loadConfig } from './configStore';
 import { DEFAULT_CHARACTER_UUIDS } from './defaultCharacters';
 import { TOWN_PLACES, type TownPlace } from '../shared/town';
+import { playerActionSchema } from '../shared/islandAccount';
+import { islandAccountShowing, islandAccountShown } from './islandAccount/current';
 import { growAct, growBeforeWipe, growLook } from './town/grow';
 import { growActionSchema } from './town/growAction';
 import { townArrived, townAttend, townForget, townIsOn, townOrder, townShown, townView } from './town/town';
@@ -3414,7 +3416,9 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   {
     const placeOrNull = z.enum(TOWN_PLACES as [TownPlace, ...TownPlace[]]).nullable();
     ipcMain.on(IpcChannel.town.shown, (_event, arg: unknown) => {
-      if (typeof arg === 'boolean') void townShown(arg).catch(() => {});
+      if (typeof arg !== 'boolean') return;
+      void townShown(arg).catch(() => {});
+      islandAccountShown(arg);
     });
     ipcMain.handle(IpcChannel.town.view, (_event, arg: unknown) =>
       townView(z.object({ seen: z.enum(['open', 'covered', 'closed']), playerAt: placeOrNull }).parse(arg)),
@@ -3434,6 +3438,30 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     ipcMain.handle(IpcChannel.town.growAct, async (_event, arg: unknown) => {
       const a = growActionSchema.parse(arg);
       return (await townIsOn()) ? growAct(a) : null;
+    });
+  }
+
+  // T845: what the account remembers of the island, and the inbox. The same: nothing while it is off.
+  {
+    const account = async () => ((await townIsOn()) ? islandAccountShowing() : null);
+    const letterId = z.string().uuid();
+    ipcMain.handle(IpcChannel.islandAccount.look, async () => (await account())?.look() ?? null);
+    ipcMain.handle(IpcChannel.islandAccount.act, async (_event, arg: unknown) => {
+      const a = playerActionSchema.parse(arg);
+      return (await account())?.act(a) ?? null;
+    });
+    ipcMain.handle(IpcChannel.islandAccount.letters, async () => (await account())?.letters() ?? null);
+    ipcMain.handle(IpcChannel.islandAccount.read, async (_event, arg: unknown) => {
+      const id = letterId.parse(arg);
+      await (await account())?.read(id);
+    });
+    ipcMain.handle(IpcChannel.islandAccount.take, async (_event, arg: unknown) => {
+      const id = letterId.parse(arg);
+      return (await account())?.take(id) ?? false;
+    });
+    ipcMain.handle(IpcChannel.islandAccount.answer, async (_event, arg: unknown, text: unknown) => {
+      const id = letterId.parse(arg), body = z.string().max(20_000).parse(text);
+      return (await account())?.answer(id, body) ?? null;
     });
   }
 
