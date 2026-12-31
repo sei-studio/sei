@@ -191,9 +191,14 @@ describe('a model on the player\'s computer joins a game', () => {
     expect(facts().unfinished).toBeUndefined()
   })
 
-  it('a line that waits for the warm-up when the player switches to Sei never goes to Ollama', async () => {
+  it('a line that waits for the warm-up when the player switches to Sei goes to Sei, not to Ollama', async () => {
     ollama = fakeOllama({ [MODEL]: { loadMs: 50_000 } })
-    vi.stubGlobal('fetch', ollama.fetch)
+    const sei = []
+    vi.stubGlobal('fetch', async (url, init) => {
+      if (!String(url).startsWith('http://localhost:9/')) return ollama.fetch(url, init)
+      sei.push(String(init.body))
+      return new Response('{}', { status: 503 })
+    })
     const t = setup()
     await t.run(1000)
     await t.line('hi rin', { asked: false })
@@ -201,6 +206,8 @@ describe('a model on the player\'s computer joins a game', () => {
     t.orch.setBackend({ cloudMode: { baseURL: 'http://localhost:9', authToken: 'jwt' } })
     await t.run(60_000)
     expect(ollama.chats).toHaveLength(1)
+    expect(sei.length).toBeGreaterThan(0)
+    expect(sei[0]).toContain('hi rin')
   })
 
   it('a long job: after 60 actions she still answers, knows her orders and what she was asked for', async () => {
