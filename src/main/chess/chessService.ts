@@ -39,7 +39,7 @@ import path from 'node:path';
 import type Anthropic from '@anthropic-ai/sdk';
 import { classifyUsageLimit, raiseUsageLimitPopup } from '../chat/usageLimit';
 import { Chess } from 'chess.js';
-import type { ChatMessage, ChatSendResult, CreditsStatus, LogBatch } from '../../shared/ipc';
+import type { CallLineOrder, ChatMessage, ChatSendResult, CreditsStatus, LogBatch } from '../../shared/ipc';
 import { quietCompanionNotice } from '../../shared/freePlayReset';
 import type {
   ChessColor,
@@ -737,6 +737,8 @@ export async function handlePlayerChat(args: {
   text: string;
   replyTo?: ChatMessage['replyTo'];
   voiceCall?: boolean;
+  /** T871: with 'after' the line is in her transcript already (CallLineOrder). */
+  order?: CallLineOrder;
 }): Promise<ChatSendResult | null> {
   const s = sessions.get(characterId(args));
   if (!s || s.status === 'ended') return null;
@@ -749,7 +751,7 @@ export async function handlePlayerChat(args: {
     ...(args.replyTo ? { replyTo: args.replyTo } : {}),
     ...(args.voiceCall ? { voice: true } : {}),
   };
-  await chatStore.appendMessage(s.characterId, userMsg);
+  if (args.order?.asked !== 'after') await chatStore.appendMessage(s.characterId, userMsg);
   s.lastActivityAt = Date.now();
   s.idleStreak = 0;
   s.spoke = true;

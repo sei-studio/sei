@@ -670,6 +670,41 @@ describe('chess history summary row', () => {
   });
 });
 
+describe('a group-call line with another name in it (T871)', () => {
+  const rows = async (): Promise<string[]> => (await chatStore.readAll(CHAR)).filter((m) => m.role === 'user').map((m) => m.text);
+
+  it('is in her transcript once, before what the other one said, and she answers it', async () => {
+    const prompts: string[] = [];
+    createSpy.mockImplementation(async (params: PromptParams) => {
+      prompts.push(promptText(params));
+      return { content: [{ type: 'text', text: 'hi back' }], usage: {} };
+    });
+    const { observeVoiceLine } = await import('../chat/chatService');
+    await startChess(CHAR, { playerColor: 'w' });
+    await observeVoiceLine(CHAR, 'player', 'Sui, who is winning', { stop: true });
+    await observeVoiceLine(CHAR, 'Sui', 'you are');
+    prompts.length = 0;
+    const res = await handlePlayerChat({ characterId: CHAR, text: 'Sui, who is winning', voiceCall: true, order: { asked: 'after', first: 'Sui', answered: true } });
+    expect(res!.replies.map((m) => m.text)).toEqual(['hi back']);
+    expect(await rows()).toEqual(['Sui, who is winning', '(Sui, on the call): you are']);
+    expect(prompts.at(-1)!.split('Sui, who is winning')).toHaveLength(2);
+  });
+
+  it('is saved here when she is asked first, or with everybody', async () => {
+    createSpy.mockResolvedValue({ content: [{ type: 'text', text: 'hi back' }], usage: {} });
+    await startChess(CHAR, { playerColor: 'w' });
+    await handlePlayerChat({ characterId: CHAR, text: 'Marv, who is winning', voiceCall: true, order: { asked: 'first' } });
+    await handlePlayerChat({ characterId: CHAR, text: 'and now', voiceCall: true });
+    expect(await rows()).toEqual(['Marv, who is winning', 'and now']);
+  });
+
+  it('comes from chat:send with its order', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const ipc = await readFile(new URL('../ipc.ts', import.meta.url), 'utf8');
+    expect(/await chess\.handlePlayerChat\(\{[^}]*\}\)/.exec(ipc)?.[0]).toContain('order: args.order,');
+  });
+});
+
 describe('prompt truth and pacing (260722 commentary fixes)', () => {
   it('every chess prompt carries the table-talk contract (no move narration, spoken-aloud rule)', async () => {
     const systems: string[] = [];
