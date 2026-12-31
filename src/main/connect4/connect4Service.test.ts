@@ -23,6 +23,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _setUserDataOverride } from '../paths';
+import * as chatStore from '../chat/chatStore';
+import { observeVoiceLine } from '../chat/chatService';
 import { drainScopedWrites } from '../profile/scopeBarrier';
 import type { ChatMessage } from '../../shared/ipc';
 import type { CONNECT4GameState } from '../../shared/connect4Ipc';
@@ -652,6 +654,61 @@ describe('Four in a Row chat replies after the 261128 eval', () => {
     reply = () => ({ content: [text('ugh')] });
     await handlePlayerChat({ characterId: CHAR, text: 'your go' });
     expect(lastUser(calls[0])).toContain('It is your move, but your last try did not work');
+  });
+});
+
+describe('a group-call line with another name in it (T871)', () => {
+  const rows = async (): Promise<string[]> => (await chatStore.readAll(CHAR)).filter((m) => m.role === 'user').map((m) => m.text);
+
+  it('is in her transcript once, before what the other one said, and she answers it', async () => {
+    await startCONNECT4(CHAR, { playerColor: 'r' });
+    await observeVoiceLine(CHAR, 'player', 'Lyra, who is winning', { stop: true });
+    await observeVoiceLine(CHAR, 'Lyra', 'you are');
+    calls = [];
+    reply = () => ({ content: [text('hi back')] });
+    const res = await handlePlayerChat({ characterId: CHAR, text: 'Lyra, who is winning', voiceCall: true, order: { asked: 'after', first: 'Lyra', answered: true } });
+    expect(res?.replies.map((m) => m.text)).toEqual(['hi back']);
+    expect(await rows()).toEqual(['Lyra, who is winning', '(Lyra, on the call): you are']);
+    const sent = JSON.stringify(calls[0].messages);
+    expect(sent.split('Lyra, who is winning')).toHaveLength(3); // the talk, and the quote in the ask
+    expect(sent.indexOf('Lyra, who is winning')).toBeLessThan(sent.indexOf('you are'));
+  });
+
+  it('is saved here when she is asked first, or with everybody', async () => {
+    await startCONNECT4(CHAR, { playerColor: 'r' });
+    reply = () => ({ content: [text('hi back')] });
+    await handlePlayerChat({ characterId: CHAR, text: 'Sui, who is winning', voiceCall: true, order: { asked: 'first' } });
+    await handlePlayerChat({ characterId: CHAR, text: 'and now', voiceCall: true });
+    expect(await rows()).toEqual(['Sui, who is winning', 'and now']);
+  });
+
+  it('that overtakes one she is still answering: both are answered in turn, like in chess', async () => {
+    await startCONNECT4(CHAR, { playerColor: 'r' });
+    let go!: () => void;
+    const slow = new Promise<void>((r) => { go = r; });
+    calls = [];
+    reply = async (_p, i) => {
+      if (i === 0) await slow;
+      return { content: [text(i === 0 ? 'to the first' : 'to the second')] };
+    };
+    const one = handlePlayerChat({ characterId: CHAR, text: 'Sui, how do you like it', voiceCall: true, order: { asked: 'first' } });
+    await waitFor(() => calls.length === 1);
+    await observeVoiceLine(CHAR, 'player', 'Lyra, and you', { stop: true });
+    const two = handlePlayerChat({
+      characterId: CHAR, text: 'Lyra, and you', voiceCall: true,
+      order: { asked: 'after', first: 'Lyra', open: [{ text: 'Sui, how do you like it', named: true }] },
+    });
+    go();
+    expect((await one)?.replies.map((m) => m.text)).toEqual(['to the first']);
+    expect((await two)?.replies.map((m) => m.text)).toEqual(['to the second']);
+    expect(calls).toHaveLength(2);
+    expect(await rows()).toEqual(['Sui, how do you like it', 'Lyra, and you']);
+  });
+
+  it('comes from chat:send with its order', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const ipc = await readFile(new URL('../ipc.ts', import.meta.url), 'utf8');
+    expect(/await connect4\.handlePlayerChat\(\{[^}]*\}\)/.exec(ipc)?.[0]).toContain('order: args.order,');
   });
 });
 

@@ -29,7 +29,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import type { ChatMessage, ChatSendResult } from '../../shared/ipc';
+import type { CallLineOrder, ChatMessage, ChatSendResult } from '../../shared/ipc';
 import type {
   CONNECT4Color,
   CONNECT4GameState,
@@ -433,6 +433,8 @@ export async function handlePlayerChat(args: {
   voiceCall?: boolean;
   /** Typed in the composer: on a call the line stays in the chat (ChatMessage.typed). */
   typed?: boolean;
+  /** T871: with 'after' the line is in her transcript already (CallLineOrder). */
+  order?: CallLineOrder;
 }): Promise<ChatSendResult | null> {
   const s = sessions.get(args.characterId);
   if (!s || s.status === 'ended' || !s.queue) return null;
@@ -448,7 +450,7 @@ export async function handlePlayerChat(args: {
   // Whatever they say comes first: she answers it instead of finishing a
   // comment on her last move.
   dropComment(s);
-  await chatStore.appendMessage(s.characterId, userMsg);
+  if (args.order?.asked !== 'after') await chatStore.appendMessage(s.characterId, userMsg);
   s.lastActivityAt = Date.now();
   s.spoke = true;
   return await new Promise<ChatSendResult>((resolve, reject) => {

@@ -1666,6 +1666,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
           replyTo: args.replyTo,
           voiceCall: inCall,
           typed: args.typed,
+          order: args.order,
         });
         if (handled) return handled;
       }
@@ -1678,6 +1679,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         replyTo: args.replyTo,
         voiceCall: inCall,
         typed: args.typed,
+        order: args.order,
       });
       if (handled) return handled;
       sentAt += Date.now() - askedAt; // waiting for the board is not her reply time

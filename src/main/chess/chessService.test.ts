@@ -698,6 +698,27 @@ describe('a group-call line with another name in it (T871)', () => {
     expect(await rows()).toEqual(['Marv, who is winning', 'and now']);
   });
 
+  it('that overtakes one she is still answering: both are answered in turn', async () => {
+    let go!: () => void;
+    const slow = new Promise<void>((r) => { go = r; });
+    let n = 0;
+    createSpy.mockImplementation(async () => {
+      const i = n++;
+      if (i === 0) await slow;
+      return { content: [{ type: 'text', text: i === 0 ? 'to the first' : 'to the second' }], usage: {} };
+    });
+    const { observeVoiceLine } = await import('../chat/chatService');
+    await startChess(CHAR, { playerColor: 'w' });
+    const one = handlePlayerChat({ characterId: CHAR, text: 'Marv, how do you like it', voiceCall: true, order: { asked: 'first' } });
+    await vi.waitFor(() => expect(n).toBe(1));
+    await observeVoiceLine(CHAR, 'player', 'Sui, and you', { stop: true });
+    const two = handlePlayerChat({ characterId: CHAR, text: 'Sui, and you', voiceCall: true, order: { asked: 'after', first: 'Sui', open: [{ text: 'Marv, how do you like it', named: true }] } });
+    go();
+    expect((await one)!.replies.map((m) => m.text)).toEqual(['to the first']);
+    expect((await two)!.replies.map((m) => m.text)).toEqual(['to the second']);
+    expect(await rows()).toEqual(['Marv, how do you like it', 'Sui, and you']);
+  });
+
   it('comes from chat:send with its order', async () => {
     const { readFile } = await import('node:fs/promises');
     const ipc = await readFile(new URL('../ipc.ts', import.meta.url), 'utf8');
