@@ -2052,7 +2052,19 @@ async function bootstrap(): Promise<void> {
           // 261127 (T563): when the greeting's LLM request went out, sent on
           // its first line as replyTiming (voice_call_ended connect phases).
           const timing: { llmStartAt?: number } = {};
-          const replies = await sendVoiceGreetingTurn(id, peers, { plan, timing });
+          const greetTiming = (): Pick<SpokenLineContext, 'replyTiming'> => {
+            const { llmStartAt } = timing;
+            delete timing.llmStartAt;
+            return llmStartAt !== undefined ? { replyTiming: { llmStartAt } } : {};
+          };
+          const replies = await sendVoiceGreetingTurn(id, peers, {
+            plan,
+            timing,
+            onLead: (message, speech) => {
+              noteCallStage('greet_ready');
+              pushChatMessage(id, message, { ...speech, ...greetTiming() });
+            },
+          });
           noteCallStage('greet_ready');
           // The greeting is spoken, so each line carries its place in the reply
           // for TTS conditioning (260729): first line no `prev`, last no `more`.
@@ -2060,7 +2072,7 @@ async function bootstrap(): Promise<void> {
             pushChatMessage(id, r, {
               prev: i > 0 ? replies[i - 1].text : undefined,
               more: i < replies.length - 1,
-              ...(i === 0 && timing.llmStartAt !== undefined ? { replyTiming: { llmStartAt: timing.llmStartAt } } : {}),
+              ...greetTiming(),
             }),
           );
         } catch (err) {

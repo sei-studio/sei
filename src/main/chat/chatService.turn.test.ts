@@ -60,6 +60,7 @@ vi.mock('../llm/webSearchSettings', () => ({
   }),
 }));
 
+import { streamFrom } from '../llm/__fixtures__/answerStream';
 import type { ChatDeps } from './chatService';
 import { chatRowHidden, type LanHost, type SpokenLineContext } from '../../shared/ipc';
 import { sendChatMessage, launchMatchesPrompt, sendLaunchFailedTurn, sendVoiceIdleTurn, sendCompanionVoiceTurn, sendVoiceGreetingTurn, cancelInflightTurn, CHAT_ABORTED } from './chatService';
@@ -101,6 +102,7 @@ beforeEach(async () => {
   );
   createSpy.mockReset();
   streamSpy.mockReset();
+  streamSpy.mockImplementation(streamFrom(createSpy));
   captureSpy.mockReset();
 });
 afterEach(async () => {
@@ -1040,11 +1042,11 @@ describe('streamed voice turn: spoken text keeps its punctuation and carries rep
   it.each([
     ['English', ['Let me check Lisbon ', 'for you.'], [['The results say it is 15'], [' degrees', '. Bring a coat.']],
       ['Let me check Lisbon for you.', 'The results say it is 15 degrees.', 'Bring a coat.']],
-    ['no full stop', ['one moment, checking'], [['It is sunny there.']], ['one moment, checking It is sunny there.']],
+    ['no full stop', ['one moment, checking'], [['It is sunny there.']], ['one moment, checking', 'It is sunny there.']],
     ['Chinese', ['我帮你查一下里斯本的天气。'], [['结果说今天那边十五度，天气很好。']],
       ['我帮你查一下里斯本的天气。', '结果说今天那边十五度，天气很好。']],
     ['Japanese, no full stop', ['リスボンの天気を調べるね'], [['結果によると今日は十五度くらいだよ。']],
-      ['リスボンの天気を調べるね結果によると今日は十五度くらいだよ。']],
+      ['リスボンの天気を調べるね', '結果によると今日は十五度くらいだよ。']],
   ])('the text before and after a web search is not glued, spoken and saved: %s (T875)', async (_name, before, after, lines) => {
     setCallActive(CHAR, true);
     streamSpy.mockReturnValue(searchedStream(before as string[], after as string[][]));

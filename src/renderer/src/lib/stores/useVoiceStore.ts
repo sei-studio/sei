@@ -41,7 +41,7 @@
 import { create } from 'zustand';
 import { sei } from '../ipcClient';
 import { useUiStore } from './useUiStore';
-import { useChatStore } from './useChatStore';
+import { chatTurnRunning, useChatStore } from './useChatStore';
 import { useDataStore } from './useDataStore';
 // 260804: the director has to know whether the companion it is about to give a
 // turn to is already running one with the screen attached. One-way — the
@@ -914,6 +914,11 @@ function clearTurnCapture(): void {
  * capture finalizes, so a later spontaneous line opens a fresh turn again;
  * entries left stale by a barge are overwritten by the speaker's next dispatch. */
 const speakerOriginSeq = new Map<string, number>();
+/** 261231: the turns that hand their lines over at the end (a reaction, an idle
+ * nudge), and whether a line before a lookup (SpokenLineContext.lead) was heard
+ * from one already. Such a line comes over the push, so it is dated here: like
+ * the lines after it, it is not spoken once the player has taken the floor. */
+const leadTurns = new Map<string, { seq: number; spoke: boolean }>();
 
 function silenceDressing(): void {
   stopRing?.();
@@ -1311,7 +1316,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     text: string,
     ctx: SpokenLineContext,
   ): { characterId: string; text: string; more?: boolean; prev?: string } {
-    const { turn: _turn, confirmId: _confirmId, ambientCapturedAt: _captured, replyTiming: _timing, cutIn: _cutIn, ...ttsCtx } = ctx;
+    const { turn: _turn, confirmId: _confirmId, ambientCapturedAt: _captured, replyTiming: _timing, cutIn: _cutIn, lead: _lead, ...ttsCtx } = ctx;
     return { characterId, text, ...ttsCtx };
   }
 
@@ -1517,7 +1522,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // `ambientCapturedAt` (261010) is the staleness gate's input, never sent.
     // `replyTiming` (261123) is reply_latency bookkeeping, never sent either.
     // `cutIn` (261214) is queue bookkeeping too (AudioQueue opts.cutIn).
-    const { turn, confirmId, ambientCapturedAt, replyTiming: _replyTiming, cutIn, ...ttsCtx } = ctx;
+    const { turn, confirmId, ambientCapturedAt, replyTiming: _replyTiming, cutIn, lead: _lead, ...ttsCtx } = ctx;
     // 261128 (T571): a prefetch started for this line is used only when it
     // took the same route; otherwise it is dropped and the line fetched now.
     const route = ttsRouteFor(text);
@@ -1772,7 +1777,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // screenless reaction turn here would double-drive her. She still hears
     // the room (the mirror below records peers' lines into her transcript),
     // and her next look answers with the screen in view.
-    const pool = reactorPool(parts, speakerId, chainSummons, useBackseatStore.getState().sharingFor);
+    // 261231: so is one still answering the player ("let me check", and she is
+    // looking): a reaction turn would cancel her answer.
+    const pool = reactorPool(parts, speakerId, chainSummons, useBackseatStore.getState().sharingFor)
+      .filter((id) => id === speakerId || !chatTurnRunning(id));
     const decision = decideReaction({
       speakerId,
       participants: asParticipants(pool),
@@ -1814,6 +1822,13 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
 
   function finalizeTurnCapture(): void {
     const cap = turnCapture;
+    // 261231: quiet, but her turn is still running: she said "let me check" and
+    // is looking it up. A reaction now would answer that line, and handing the
+    // floor back to her would cancel the answer she is about to give.
+    if (cap && chatTurnRunning(cap.speakerId)) {
+      cap.timer = window.setTimeout(() => finalizeTurnCapture(), CAPTURE_QUIET_MS);
+      return;
+    }
     turnCapture = null;
     if (!cap) return;
     // The turn is complete: release the speaker's dispatch-origin record so a
@@ -1950,9 +1965,12 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       } else {
         // Cross-companion reaction: a direct invoke that returns the lines (no
         // push), so the director speaks them here — but only if still current.
+        const turn = { seq: mySeq, spoke: false };
+        leadTurns.set(speakerId, turn);
         const replies = await sei
           .voiceCompanionTurn?.({ characterId: speakerId, speakerName: incoming.fromName, text: incoming.text, peers, depth })
           .catch(() => [] as { text: string }[]);
+        if (leadTurns.get(speakerId) === turn) leadTurns.delete(speakerId);
         lines = (replies ?? []).map((r) => r.text).filter(Boolean);
         if (mySeq !== directorSeq) return; // barged over while generating
         // Don't let a companion who was dropped mid-generation (end_call, or the
@@ -2042,9 +2060,13 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       const peers = s.participants.filter((id) => id !== speakerId).map(nameOf);
       const quietSeconds = Math.round((Date.now() - idleQuietSince) / 1000);
       tell = takeMicSilentNote(speakerId);
+      const turn = { seq: mySeq, spoke: false };
+      leadTurns.set(speakerId, turn);
       const result = await sei
         .voiceIdleNudge?.({ characterId: speakerId, quietSeconds, peers, awaitingAnswer, ...tell.note })
         ?.catch(() => null);
+      if (leadTurns.get(speakerId) === turn) leadTurns.delete(speakerId);
+      spoke = turn.spoke;
       if (session !== mySession || mySeq !== directorSeq) return; // superseded while generating
       if (get().status !== 'live' || !get().participants.includes(speakerId)) return;
       const nudgeLines = (result?.messages ?? []).filter((r) => r.text);
@@ -2310,6 +2332,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     onCompanionText: (characterId, text, ctx) => {
       const s = get();
       if (!s.participants.includes(characterId)) return;
+      const leadTurn = ctx.lead ? leadTurns.get(characterId) : undefined;
+      if (leadTurn) {
+        if (leadTurn.seq !== directorSeq) return;
+        leadTurn.spoke = true;
+      }
       clearSpokenNotice();
       // Date the line to its turn: the seq current when this speaker's
       // generation was dispatched (armTurnCapture / voiceGreet recorded it). No

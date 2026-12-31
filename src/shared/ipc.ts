@@ -1120,6 +1120,12 @@ export interface SpokenLineContext {
   /** Another line of this same reply is known to follow this one. */
   more?: boolean;
   /**
+   * 261231: said before a lookup, on a turn that hands its other lines over
+   * when it is done (a call greeting, a reaction to a companion, an idle
+   * nudge). The room hears it, but it opens no reaction: her answer does.
+   */
+  lead?: boolean;
+  /**
    * Which turn this line belongs to (260806). When a line with a NEW tag
    * reaches the audio queue while lines with an OLD tag from the same speaker
    * are still queued, the old ones are dropped: the clip already playing

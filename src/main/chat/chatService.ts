@@ -303,6 +303,46 @@ async function runLook(characterId: string, room: RoomContext | null, llm: Pick<
 }
 
 /**
+ * 261231: on the one-shot call turns (greeting, companion reaction, idle nudge)
+ * what she writes before a lookup is spoken before the lookup runs. These turns
+ * hand their lines over when they are done, so "let me check" used to come out
+ * together with the answer. `onLead` gets such a line at once, saved already;
+ * the turn then returns only what is left to say. Without `onLead` nothing is
+ * taken out and the turn returns it all, as before.
+ */
+function leadLine(p: {
+  characterId: string;
+  ctrl: AbortController;
+  prep: { punctuation: 'casual' | 'deliberate' };
+  llm: Pick<LlmProvider, 'backend'>;
+  onLead?: (message: ChatMessage, speech: SpokenLineContext) => void;
+}) {
+  const rows: ChatMessage[] = [];
+  let searchAt = -1;
+  const say = async (text: string): Promise<boolean> => {
+    if (!p.onLead || !text || p.ctrl.signal.aborted || inflight.get(p.characterId) !== p.ctrl) return false;
+    const saved = await persistReplies(p.characterId, text, p.prep.punctuation, { voice: true, local: p.llm.backend === 'local' });
+    for (const [i, row] of saved.entries()) {
+      rows.push(row);
+      p.onLead(row, { prev: saved[i - 1]?.text, more: i < saved.length - 1, lead: true });
+    }
+    return true;
+  };
+  return {
+    say,
+    rows,
+    /** For the request: a search that starts inside the response. */
+    params: (): Pick<LlmCallParams, 'onBeforeSearch'> => {
+      searchAt = -1;
+      return p.onLead ? { onBeforeSearch: async (text, at) => { if (await say(text)) searchAt = at; } } : {};
+    },
+    /** What the response still has to say, with every tool call of it. */
+    rest: <T extends { content: LlmResult['content'] }>(res: T): T =>
+      searchAt < 0 ? res : { ...res, content: res.content.filter((b, i) => i >= searchAt || b.type === 'tool_use') },
+  };
+}
+
+/**
  * 260917: the single-shot voice turns (greeting, companion reaction, idle
  * nudge) offer search()/visit() for prompt-cache parity with the user turn
  * but have no hop loop, so a lookup the model announced ("one sec, let me
@@ -325,12 +365,16 @@ async function followUpWebTools(p: {
   config: Pick<UserConfig, 'web_search_provider' | 'web_search_api_key'>;
   /** 261104 SeiLink: her room, so a look() on these turns is answered too. */
   room?: RoomContext | null;
+  /** 261231: speaks what comes before the lookup (leadLine). */
+  lead: ReturnType<typeof leadLine>;
 }): Promise<LlmResult> {
   const { res } = p;
   const isFollowUpTool = (name: string): boolean => isWebTool(name) || name === LOOK_TOOL_NAME || name === DECORATE_TOOL_NAME;
   const hasWebUse = res.content.some((b) => b.type === 'tool_use' && isFollowUpTool(b.name));
   const paused = res.stopReason === 'pause_turn';
-  if (!hasWebUse && !paused) return res;
+  if (!hasWebUse && !paused) return p.lead.rest(res);
+  const unsaid = p.lead.rest(res).content;
+  const said = (await p.lead.say(textOf(unsaid))) || unsaid !== res.content;
   const messages: LlmMessage[] = [...p.messages, { role: 'assistant', content: res.content }];
   if (hasWebUse) {
     let ws: ReturnType<typeof getChatWebSession> | null = null;
@@ -371,7 +415,7 @@ async function followUpWebTools(p: {
     }
     messages.push({ role: 'user', content: lookResultContent(results, images) });
   }
-  const next = await callUnlessRefused(p.llm, {
+  const next = p.lead.rest(await callUnlessRefused(p.llm, {
     maxTokens: 300,
     system: p.system,
     tools: p.tools,
@@ -379,8 +423,9 @@ async function followUpWebTools(p: {
     messages,
     timeoutMs: CHAT_TIMEOUT_MS,
     signal: p.ctrl.signal,
-  }, { surface: 'voice', characterId: p.characterId, retry: true });
-  const lead = res.content.filter((b) => b.type === 'text' || (b.type === 'tool_use' && !isFollowUpTool(b.name)));
+    ...p.lead.params(),
+  }, { surface: 'voice', characterId: p.characterId, retry: true }));
+  const lead = res.content.filter((b) => (b.type === 'text' && !said) || (b.type === 'tool_use' && !isFollowUpTool(b.name)));
   const content = mergeFollowUpContent(lead, next.content) as typeof next.content;
   return { ...next, content, text: textOf(content) };
 }
@@ -1294,7 +1339,8 @@ async function sendChatMessageImpl(
     // lines, so sentence streaming finds no boundaries — the reply still
     // arrived all at once, then splitReply dumped it as an unpaced wall of
     // bubbles. Typed chat keeps the blocking path in BOTH realistic-typing
-    // modes; its latency floor is the model round trip.
+    // modes; its latency floor is the model round trip. Only a line before a
+    // web search shows earlier (261231, onBeforeSearch below).
     const isVoice = args.voiceCall === true && typeof deps.emitReply === 'function';
     const isStreaming = isVoice;
     const streamedReplies: ChatMessage[] = [];
@@ -1437,12 +1483,52 @@ async function sendChatMessageImpl(
       return webSession;
     };
 
+    /** Rows that only say she is going to look, no answer yet (261231): of the turn, and before this hop. */
+    let leadRows = 0;
+    let leadRowsBefore = 0;
+    let streamedBeforeHop = 0;
+    const noteLeadRows = (): void => {
+      leadRows = leadRowsBefore + streamedReplies.length - streamedBeforeHop;
+    };
+    /** This response's line before its first search is out already. */
+    let leadShown = false;
+    let typedLead = '';
+    /** What waits for the rest of its sentence, or for the next one, goes out as it is. */
+    const flushStream = async (): Promise<void> => {
+      const tail = [shortLeadIn, streamBuf.trim()].filter(Boolean).join(' ');
+      shortLeadIn = '';
+      streamBuf = '';
+      if (tail && gate.admit(tail)) await emitStreamedBubble(tail, false);
+    };
+    // 261231: a web search on an Anthropic session runs inside the response,
+    // for seconds. "Let me check." was held until the answer began: on a call
+    // a sentence is only known to be over by the space after it, and typed
+    // chat had nothing before the whole response was in. When the search
+    // starts, what she wrote before it is complete, so it goes out then.
+    const onBeforeSearch =
+      typeof deps.emitReply === 'function'
+        ? async (text: string): Promise<void> => {
+            if (ctrl.signal.aborted || superseded()) return;
+            if (isStreaming) await flushStream();
+            // Typed chat: the first search only, as splitTextAroundServerSearch below.
+            // Not twice when a refused answer is asked for again.
+            else if (!leadShown && text !== typedLead) await emitStreamedBubble(text, false);
+            typedLead = leadShown ? typedLead : text;
+            // Between two searches there may be a part of the answer already.
+            if (!leadShown) noteLeadRows();
+            leadShown = true;
+          }
+        : undefined;
+
     let refused = false;
     /** A tool that changes something has run (not a lookup or a look around). */
     let acted = false;
     for (let hop = 0; hop < MAX_HOPS; hop++) {
       /** Streamed lines emitted before this hop (the "answered" guard below). */
-      const streamedBeforeHop = streamedReplies.length;
+      streamedBeforeHop = streamedReplies.length;
+      leadRowsBefore = leadRows;
+      leadShown = false;
+      typedLead = '';
       // Hard cap kept low so a reply can't ratchet into paragraphs. Each turn
       // feeds the model its own prior replies (toMessages), and with a generous
       // ceiling it self-conditions on the last (longest) turn and creeps up a
@@ -1500,14 +1586,17 @@ async function sendChatMessageImpl(
         timeoutMs: CHAT_TIMEOUT_MS,
         signal: ctrl.signal,
         ...(onTextDelta ? { onTextDelta } : {}),
+        ...(onBeforeSearch ? { onBeforeSearch } : {}),
         // 261125: observation only; fires on transports that already stream.
         ...(mark ? { onFirstToken: () => { if (!sawFirstToken) { sawFirstToken = true; mark('llm_first_token_ms'); } } } : {}),
       }, {
         surface: 'chat', // as every failure of this turn, on a call too
         characterId: args.characterId,
         retry: true,
-        shown: () => streamedReplies.length > streamedBeforeHop,
-        onRetry: () => { streamBuf = ''; shortLeadIn = ''; },
+        // "Let me check" is not the answer: refused after it, she is asked once
+        // more, or that line would be the last thing the player hears of it.
+        shown: () => streamedReplies.length - leadRows > streamedBeforeHop - leadRowsBefore,
+        onRetry: () => { streamBuf = ''; shortLeadIn = ''; leadShown = false; },
         rows: {
           history: prep.history,
           line: userMsg,
@@ -1536,8 +1625,8 @@ async function sendChatMessageImpl(
         // half sentence when something already was this hop; and the tail
         // passes the same repeat/cap gate as every other sentence.
         const cutOff =
-          res.stopReason === 'max_tokens' && !TERMINATED_RE.test(tail) && streamedReplies.length > 0;
-        if (tail && !cutOff && gate.admit(tail)) await emitStreamedBubble(tail, false);
+          res.stopReason === 'max_tokens' && !TERMINATED_RE.test(tail) && streamedReplies.length > leadRows;
+        if (!cutOff) await flushStream();
         if (gate.stats.droppedRepeats || gate.stats.capped || cutOff) {
           console.log(
             `[sei/chat] reply tidied char=${args.characterId.slice(0, 8)} hop=${hop} ` +
@@ -1572,7 +1661,7 @@ async function sendChatMessageImpl(
         // as the reply; voice streamed both already.
         const split = splitTextAroundServerSearch(res.content);
         if (split.searched && !isStreaming && typeof deps.emitReply === 'function') {
-          if (split.before) await emitStreamedBubble(split.before, split.after.length > 0);
+          if (split.before && !leadShown) await emitStreamedBubble(split.before, split.after.length > 0);
           replyText = split.after;
         }
       }
@@ -1640,6 +1729,7 @@ async function sendChatMessageImpl(
       ) {
         await emitStreamedBubble(replyText, false);
         replyText = '';
+        if (!toolUses.some((b) => b.name === DECORATE_TOOL_NAME)) noteLeadRows();
       }
 
       messages.push({ role: 'assistant', content: res.content });
@@ -1842,7 +1932,8 @@ async function sendChatMessageImpl(
     // 261230 (T857): refused with nothing to show for it. The chat shows its
     // "couldn't reply" line, not an empty bubble (on a call she stays quiet).
     // Not after a tool that did something: the line would deny it.
-    const wordless = refused && !isStreaming && !replyText.trim() && streamedReplies.length === 0;
+    // 261231: nor may "let me check" be all there is.
+    const wordless = refused && !isStreaming && !replyText.trim() && streamedReplies.length === leadRows;
     if (wordless && !acted) throw Object.assign(new Error('MODEL_REFUSED'), { refused: true });
 
     // Voice streaming already persisted + pushed each sentence as it completed;
@@ -2146,7 +2237,8 @@ async function sendVoiceGreetingTurnImpl(
   // with readPendingPlan before marking it used). null = none.
   // 261127 (T563): `timing.llmStartAt` is stamped (wall clock) when the
   // greeting's LLM request goes out, for voice_call_ended's connect phases.
-  opts: { plan?: string | null; timing?: { llmStartAt?: number } } = {},
+  // 261231: `onLead` gets a line she says before a lookup (leadLine).
+  opts: { plan?: string | null; timing?: { llmStartAt?: number }; onLead?: (message: ChatMessage, speech: SpokenLineContext) => void } = {},
 ): Promise<ChatMessage[]> {
   inflight.get(characterId)?.abort();
   const ctrl = new AbortController();
@@ -2180,6 +2272,7 @@ async function sendVoiceGreetingTurnImpl(
     appendUncachedTail(messages, note, roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', prep.clockNote);
     const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
     if (opts.timing) opts.timing.llmStartAt = Date.now();
+    const lead = leadLine({ characterId, ctrl, prep, llm, onLead: opts.onLead });
     const first = await callUnlessRefused(llm, {
       maxTokens: replyMaxTokens(tools),
       system,
@@ -2188,17 +2281,18 @@ async function sendVoiceGreetingTurnImpl(
       messages,
       timeoutMs: CHAT_TIMEOUT_MS,
       signal: ctrl.signal,
+      ...lead.params(),
     }, { surface: 'voice', characterId, retry: true, greeting: true });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return [];
     // 260917: run an announced lookup and speak its answer (one bounded hop).
-    const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room });
+    const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room, lead });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return [];
     await honorRememberCalls(characterId, res.content);
     const rememberCalled = res.content.some((b) => b.type === 'tool_use' && b.name === 'remember');
     const replyText = textOf(res.content);
     if (!replyText) {
       // Only a note to remember, say: she works, she just said nothing.
-      if (!emptyAnswerClass(res, true)) return [];
+      if (lead.rows.length || !emptyAnswerClass(res, true)) return [];
       throw new EmptyGreetingError(res);
     }
     return await persistReplies(characterId, replyText, prep.punctuation, {
@@ -2289,6 +2383,8 @@ async function sendCompanionVoiceTurnImpl(
      * runs here, so without this the model says "hopping in" and nothing
      * happens — the join only worked once the in-game sibling disconnected). */
     onLaunch?: () => void;
+    /** 261231: gets a line she says before a lookup (leadLine). */
+    onLead?: (message: ChatMessage, speech: SpokenLineContext) => void;
   },
 ): Promise<ChatMessage[]> {
   inflight.get(characterId)?.abort();
@@ -2337,6 +2433,7 @@ async function sendCompanionVoiceTurnImpl(
 
     const llm = await buildLlmProvider();
     const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
+    const lead = leadLine({ characterId, ctrl, prep, llm, onLead: ctx.onLead });
     const first = await callUnlessRefused(llm, {
       maxTokens: replyMaxTokens(tools),
       system,
@@ -2345,10 +2442,11 @@ async function sendCompanionVoiceTurnImpl(
       messages,
       timeoutMs: CHAT_TIMEOUT_MS,
       signal: ctrl.signal,
-    }, { surface: 'voice', characterId, rows: { history: prep.history, line: heard } });
+      ...lead.params(),
+    }, { surface: 'voice', characterId, rows: { history: prep.history, line: heard, said: () => lead.rows.map((m) => m.id) } });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return [];
     // 260917: run an announced lookup and speak its answer (one bounded hop).
-    const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room });
+    const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room, lead });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return [];
     await honorRememberCalls(characterId, res.content);
     // 260708: honor launch() the same single-shot way remember() is honored —
@@ -2399,7 +2497,15 @@ async function sendVoiceIdleTurnImpl(
   /** 260708: live LAN truth + single-shot launch honor (see
    * sendCompanionVoiceTurn) — an idle nudge that says "i'll hop in" must
    * actually join instead of hanging. */
-  opts: { openWorldDetected?: boolean; waitingForWorld?: boolean; onLaunch?: () => void; awaitingAnswer?: boolean; micSilent?: boolean } = {},
+  opts: {
+    openWorldDetected?: boolean;
+    waitingForWorld?: boolean;
+    onLaunch?: () => void;
+    awaitingAnswer?: boolean;
+    micSilent?: boolean;
+    /** 261231: gets a line she says before a lookup (leadLine). */
+    onLead?: (message: ChatMessage, speech: SpokenLineContext) => void;
+  } = {},
 ): Promise<{ messages: ChatMessage[]; endCall?: boolean }> {
   // The nudge can race a hang-up (the renderer timer fires as the call ends).
   // Without this guard the turn still runs a full paid LLM round-trip and
@@ -2440,6 +2546,7 @@ async function sendVoiceIdleTurnImpl(
     appendUncachedTail(messages, note, opts.micSilent ? MIC_SILENT_NOTE : '', roomChangeTurnNote(characterId, prep.room), prep.room ? editorTurnNote(characterId, { now: Date.now(), onCall: true }) : '', prep.clockNote);
     const llm = await buildLlmProvider();
     const tools = chatTools(llm, true, Boolean(prep.room), decorateToolFor(characterId, prep.room), prep.inGameOrJoining);
+    const lead = leadLine({ characterId, ctrl, prep, llm, onLead: opts.onLead });
     const first = await callUnlessRefused(llm, {
       maxTokens: replyMaxTokens(tools),
       system,
@@ -2448,10 +2555,11 @@ async function sendVoiceIdleTurnImpl(
       messages,
       timeoutMs: CHAT_TIMEOUT_MS,
       signal: ctrl.signal,
+      ...lead.params(),
     }, { surface: 'voice', characterId });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return { messages: [] };
     // 260917: run an announced lookup and speak its answer (one bounded hop).
-    const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room });
+    const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room, lead });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return { messages: [] };
     await honorRememberCalls(characterId, res.content);
     // No tool loop runs here, so honor end_call by flagging it for the caller:

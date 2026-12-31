@@ -950,6 +950,24 @@ removed 260722.)
   tool prose skips schema-less server tools. On the blocking typed-chat path
   the text written BEFORE the search ("lemme check") is pushed immediately and
   only the post-search text is the reply (`splitTextAroundServerSearch`).
+  **"Pushed immediately" has to mean before the search (261231).** Nothing in
+  a response says "this sentence is over" when a search follows it: a call's
+  sentence splitter waits for the space after the full stop, the short-line
+  hold for the next sentence, and a blocking `create()` for the whole answer,
+  so "let me check" used to come out together with the result, 5 to 10
+  seconds late. The adapter therefore calls `onBeforeSearch(text, at)` when
+  the `server_tool_use` block STARTS (`src/main/llm/anthropic.ts`). A call
+  flushes what it holds, typed chat pushes the bubble, and the one-shot call
+  turns (greeting, companion reaction, idle nudge) hand the line to `onLead`,
+  before their own client lookups too. A caller that passes only
+  `onBeforeSearch` gets a request that streams on the wire and returns whole.
+  A line from `onLead` carries `SpokenLineContext.lead`: the room hears it,
+  nobody reacts to it. On a group call the reaction chain also waits while
+  the speaker's send is still running (`chatTurnRunning`), because a reaction
+  that hands the floor back to her aborts the search. Typed chat pushes only
+  the FIRST pre-search text of a response early; text between two searches
+  stays in the reply. Pinned by `chatService.leadLine.test.ts` and
+  `useVoiceStore.leadLine.test.ts`.
 - **Every other provider (OpenAI-compatible, Gemini, Ollama): our
   `search()` / `visit()`**, below. Capability flag: bot
   `anthropicProvider.CAPABILITIES.serverWebSearch`; main `llm.kind ===
