@@ -255,6 +255,15 @@ describe('too slow for a game', () => {
     expect(facts().slow).toBe('yes')
   })
 
+  it.each([[60, 7, ['slow']], [2500, 60, []]])('an old Ollama that hides what it cached: %i tokens a second read, %i written', async (readTps, writeTps, told) => {
+    const ollama = fakeOllama({ 'qwen3:8b': { readTps, writeTps } }, { old: true })
+    const p = provider(ollama)
+    p.warmUp(prompt)
+    await vi.advanceTimersByTimeAsync(299_000)
+    await done(p.call(turn(3000)))
+    expect(notices.map((n) => n.reason)).toEqual(told)
+  })
+
   it('slow only while the game was starting: no warning', async () => {
     const speed = { readTps: 60, writeTps: 5 }
     const { p } = await run(speed, 0)

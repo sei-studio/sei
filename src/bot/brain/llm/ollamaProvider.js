@@ -289,13 +289,18 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
    * twice, normally by the warm-up and then a real turn, before the player is
    * told. `numbers` null = the call ran out of time, which only counts after a
    * slow one (it may have been loading). An answer that shows no reading speed
-   * (all of it cached) says nothing, unless writing alone is too slow.
+   * (all of it cached) says nothing, unless writing alone is too slow. An older
+   * Ollama does not say what it had cached, which makes reading look fast after
+   * the warm-up (`first`), so there the time the turn really took is used.
    */
-  function judgeSpeed(numbers) {
+  function judgeSpeed(numbers, { first = false } = {}) {
     if (disposed || session.slow === 'no' || session.slow === 'yes') return
-    const speed = numbers ? speeds(numbers) : null
-    const est = numbers ? turnEstimateMs(speed) : session.slow === 'once' ? Infinity : null
-    if (est === null || (est < SLOW_TURN_MS && speed.readTps === null)) return
+    const old = numbers && !first && numbers.cached_tokens === undefined
+    const speed = numbers && !old ? speeds(numbers) : null
+    const est = old
+      ? (numbers.prompt_ms ?? 0) + (numbers.output_ms ?? 0) || null
+      : numbers ? turnEstimateMs(speed) : session.slow === 'once' ? Infinity : null
+    if (est === null || (est < SLOW_TURN_MS && !old && speed.readTps === null)) return
     const before = session.estimateMs ?? Infinity
     const second = session.slow === 'once'
     session.slow = est < SLOW_TURN_MS ? 'no' : second ? 'yes' : 'once'
@@ -381,7 +386,7 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
     const numbers = callNumbers(data)
     learnScale(session, req.promptTokens, numbers.prompt_tokens)
     sessionActionStats.noteOllama({ load_ms: numbers.load_ms, slow: 'unknown' })
-    judgeSpeed(numbers)
+    judgeSpeed(numbers, { first: true })
     console.log(`[sei] ollama warm-up num_ctx=${ctx.numCtx} vram=${held?.vram_pct ?? '?'}% load=${numbers.load_ms ?? '?'}ms ` +
       `read=${numbers.prompt_tokens ?? '?'}/${numbers.prompt_ms ?? '?'}ms turn_estimate=${session.estimateMs ?? '?'}ms`)
   }
