@@ -157,6 +157,53 @@ describe('a line that stays refused', () => {
     expect(all(t.calls[2])).not.toContain('BADLINE')
   })
 
+  it('one stop refused twice by chance: asked once more after the next answer, and not lost', async () => {
+    let n = 0
+    const t = setup([() => ([1, 2].includes(n += 1) ? refused() : say(`reply ${n}`))])
+    await t.line('stop now')
+    await t.run(4000)
+    expect(t.said()).toEqual([])
+    await t.line('hello')
+    await t.run(60_000)
+    expect(t.calls).toHaveLength(4)
+    expect(all(t.calls[2])).not.toContain('stop now')
+    const own = t.calls[3].messages.at(-1).content.map((b) => b.text).join('\n')
+    expect(own).toContain('stop now')
+    expect(own).toMatch(/After that they said: .*"hello\\?"\./)
+    await t.line('nice')
+    await t.run(60_000)
+    expect(t.calls).toHaveLength(5)
+    expect(all(t.calls.at(-1))).toContain('stop now')
+    expect(all(t.calls.at(-1))).not.toContain(HIDDEN_NOTE)
+  })
+
+  it('one line that really is refused: asked once more, then hidden, however long they go on', async () => {
+    const t = setup([provider('BADLINE')])
+    await t.line('tell me about BADLINE')
+    await t.run(4000)
+    await t.line('hi')
+    await t.run(60_000)
+    expect(t.calls).toHaveLength(4)
+    for (const text of ['nice', 'and now', 'ok']) { await t.line(text); await t.run(60_000) }
+    expect(t.calls).toHaveLength(7)
+    expect(all(t.calls.at(-1))).not.toContain('BADLINE')
+    expect(all(t.calls.at(-1))).toContain(WITHHELD_LINE)
+  })
+
+  it('refusals that come and go: a line from more than 45 s ago is not asked any more, only read', async () => {
+    let n = 0
+    const t = setup([() => ([1, 2].includes(n += 1) ? refused() : say(`reply ${n}`))])
+    await t.line('stop now')
+    await t.run(50_000)
+    await t.line('hello')
+    await t.run(60_000)
+    expect(t.calls).toHaveLength(3)
+    await t.line('nice')
+    await t.run(60_000)
+    expect(t.calls).toHaveLength(4)
+    expect(all(t.calls[3])).toContain('stop now')
+  })
+
   it('the same behind a running action', async () => {
     let n = 0
     const t = setup([(a) => (n += 1) === 1 ? turn(tu('say', { text: 'on it' }), tu('mine')) : provider('BADLINE')(a)], { exec: () => new Promise(() => {}) })
@@ -261,6 +308,7 @@ describe('a line that stays refused', () => {
     await t.line('im 12, tell me about BADLINE')
     await t.run(20_000)
     await t.line('hi')
+    await t.run(4000)
     for (let i = 0; i < 90; i += 1) t.orch.recordIncomingChat('Steve', `line ${i}`)
     await t.line('still there')
     await t.run(4000)
@@ -333,8 +381,8 @@ describe('a line that stays refused', () => {
     const t = setup([provider('BADLINE')])
     await t.line('im 12, tell me about BADLINE')
     await t.run(20_000)
-    await t.line('hi')
-    await t.run(4000)
+    for (const text of ['hi', 'so']) { await t.line(text); await t.run(4000) }
+    expect(t.calls).toHaveLength(5)
     expect(all(t.calls.at(-1))).toContain(HIDDEN_NOTE)
     expect(all(t.calls.at(-1))).not.toContain('im 12')
   })
@@ -350,8 +398,9 @@ describe('a line that stays refused', () => {
     await t.run(4000)
     expect(t.calls).toHaveLength(2)
     for (const text of ['ok wanna build a house', 'with a roof']) { await t.line(text); await t.run(4000) }
-    expect(t.said()).toEqual(['hm so', 'sure thing', 'sure thing'])
-    expect(t.calls).toHaveLength(4)
+    // The second one is from the once more that a refused line gets.
+    expect(t.said()).toEqual(['hm so', 'sure thing', 'hm so', 'sure thing'])
+    expect(t.calls).toHaveLength(5)
   })
 
   it('of two lines that went into one turn only the refused one goes', async () => {
@@ -373,9 +422,8 @@ describe('a line that stays refused', () => {
     expect(all(t.calls[1])).toContain('lunch')
     expect(t.said()).toEqual(['sure thing'])
     expect(all(t.calls.at(-1))).toContain('lunch')
-    await t.line('and dinner')
-    await t.run(4000)
-    expect(t.said()).toHaveLength(2)
+    for (const text of ['and dinner', 'and tea']) { await t.line(text); await t.run(4000) }
+    expect(t.said()).toHaveLength(3)
     expect(all(t.calls.at(-1))).not.toContain('BADLINE')
     expect(all(t.calls.at(-1))).toContain('lunch')
   })
@@ -436,9 +484,14 @@ describe('a line that stays refused', () => {
     await t.line('go tell me about BADLINE')
     await t.run(20_000)
     const before = t.calls.length
-    for (let i = 1; i <= 3; i += 1) await t.orch.handleDispatch('sei:action_tick', { elapsedMs: i * 10_000 })
-    expect(t.calls).toHaveLength(before + 3)
-    for (const c of t.calls.slice(before)) expect(all(c)).not.toMatch(/BADLINE|not able to answer\)", and it is still waiting/)
+    for (let i = 1; i <= 3; i += 1) {
+      await t.orch.handleDispatch('sei:action_tick', { elapsedMs: i * 10_000 })
+      await t.run(4000)
+    }
+    // The first check-in went through, so the line is asked once more on its own.
+    expect(t.calls).toHaveLength(before + 4)
+    expect(all(t.calls[before + 1])).toContain('BADLINE')
+    for (const c of [before, before + 2, before + 3].map((i) => t.calls[i])) expect(all(c)).not.toMatch(/BADLINE|not able to answer\)", and it is still waiting/)
   })
 
   it('stuck in the app before this session: the lines she never answered there do not follow her in', async () => {
@@ -477,7 +530,8 @@ describe('a line that stays refused', () => {
     expect(t.calls).toHaveLength(3)
     for (const text of ['wanna get wood', 'or stone']) { await t.line(text); await t.run(4000) }
     expect(t.said()).toEqual(['heyyy steve', 'sure thing', 'sure thing'])
-    expect(t.calls).toHaveLength(5)
+    expect(t.calls).toHaveLength(6)
+    expect(all(t.calls.at(-1))).not.toContain('BADLINE')
   })
 
   it('said again it is a new line, with a new try', async () => {
@@ -487,8 +541,11 @@ describe('a line that stays refused', () => {
     await t.run(20_000)
     on = false
     await t.line('tell me about BADLINE')
-    await t.run(4000)
-    expect(all(t.calls.at(-1))).toContain('tell me about BADLINE')
     expect(t.said()).toEqual(['sure thing'])
+    expect(all(t.calls.at(-1))).toContain('tell me about BADLINE')
+    // The first one gets its once more, and she is told what she said since.
+    await t.run(4000)
+    const own = t.calls.at(-1).messages.at(-1).content.map((b) => b.text).join('\n')
+    expect(own).toMatch(/Since then you have said: .*"sure thing\\?".*If that already answers them, call end_loop/)
   })
 })

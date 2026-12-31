@@ -8093,7 +8093,7 @@ function maybeWarnByteCap(loop, warned) {
       // 261230 (T857): a refused answer is a failed call. Nothing in it counts
       // and it never reaches the history (runIterations, llm/refusedAnswer.js).
       if (isRefusedStop(resp?.stopReason)) throw refusedError(resp)
-      withholdLines(refusedTalk.passed(plan))
+      refusedTalk.passed(plan)
       owed.askAgain(refusedTalk.mayReturn)
       loop._ask = null
       loop._refusedReplay = false
