@@ -45,6 +45,40 @@ describe('actionNameKey', () => {
   });
 });
 
+describe('a model on the player\'s computer (T891)', () => {
+  const meta = { mc_version: '1.21.4', provider_kind: 'ollama', llm_provider: 'ollama', model_id: 'my-model:latest' };
+  const ollama = {
+    num_ctx: 24_576, vram_pct: 63, model_mb: 6600, params_m: 8200, version: '0.40.2', warmup: 'ok', warmup_ms: 21_000,
+    load_ms: 3900, read_tps: 310, write_tps: 14, turn_est_ms: 15_400, slow: 'no', unfinished: 2,
+  };
+
+  it('is flattened, and what was not measured is left out', () => {
+    const p = mcSessionActionsProps(parseActionStats(snap({ meta, ollama })), ctx);
+    expect(p).toMatchObject({
+      ollama_num_ctx: 24_576, ollama_vram_pct: 63, ollama_model_mb: 6600, ollama_params_m: 8200, ollama_version: '0.40.2',
+      ollama_warmup: 'ok', ollama_warmup_ms: 21_000, ollama_load_ms: 3900, ollama_read_tps: 310, ollama_write_tps: 14,
+      ollama_turn_est_ms: 15_400, ollama_slow: 'no', ollama_unfinished: 2, ollama_late_replies: 0, ollama_ctx_grows: 0, ollama_ctx_over: 0,
+    });
+    const old = mcSessionActionsProps(parseActionStats(snap({ meta, ollama: { warmup: 'ok' } })), ctx);
+    expect(old).not.toHaveProperty('ollama_vram_pct');
+    expect(old).not.toHaveProperty('ollama_version');
+  });
+
+  it('text never gets through', () => {
+    const p = mcSessionActionsProps(parseActionStats(snap({
+      meta, ollama: { version: 'C:\\Users\\Steve', warmup: 'hello', slow: 'very', num_ctx: '9', model_path: '/home/steve/m.gguf' },
+    })), ctx);
+    const text = JSON.stringify(p);
+    for (const bad of ['Steve', 'steve', 'hello', 'very', 'model_path', 'my-model']) expect(text).not.toContain(bad);
+    expect(p).not.toHaveProperty('ollama_num_ctx');
+  });
+
+  it('no other provider carries any of it', () => {
+    const keys = Object.keys(mcSessionActionsProps(parseActionStats(snap({ ollama })), ctx));
+    expect(keys.filter((k) => k.startsWith('ollama'))).toEqual([]);
+  });
+});
+
 describe('mcSessionActionsProps', () => {
   it('flattens to snake_case scalar keys that survive analytics.sanitize()', () => {
     const props = mcSessionActionsProps(parseActionStats(snap()), ctx);

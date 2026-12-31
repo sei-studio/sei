@@ -440,6 +440,19 @@ describe('parseBotReplyLatency', () => {
     expect(voice).not.toHaveProperty('say_ready_ms');
   });
 
+  it('carries what Ollama measured for the call (261231, T891); junk drops alone', () => {
+    const base = { type: 'reply-latency', origin: 'game', turn: 1, ms: 9000, outcome: 'replied', via: 'say' };
+    const nums = {
+      ollama_load_ms: 12, ollama_prompt_tokens: 17_800, ollama_cached_tokens: 14_600, ollama_prompt_ms: 5100,
+      ollama_output_tokens: 38, ollama_output_ms: 2600,
+    };
+    expect(replyLatencyProps(parseBotReplyLatency({ ...base, ...nums })!)).toMatchObject(nums);
+    const junk = replyLatencyProps(parseBotReplyLatency({ ...base, ...nums, ollama_load_ms: 'x', ollama_model: '/home/me' })!)!;
+    expect(junk).not.toHaveProperty('ollama_load_ms');
+    expect(junk).not.toHaveProperty('ollama_model');
+    expect(junk.ollama_prompt_tokens).toBe(17_800);
+  });
+
   it('carries how a line was sent on bot samples (261227); junk drops alone', () => {
     const base = { type: 'reply-latency', origin: 'game', turn: 1, ms: 900, outcome: 'replied', via: 'say' };
     const props = (o: object) => replyLatencyProps(parseBotReplyLatency({ ...base, ...o })!)!;

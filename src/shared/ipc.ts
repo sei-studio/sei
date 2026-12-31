@@ -20,6 +20,7 @@ import type { RoomState } from './seilinkRoom';
 import type { SeilinkAvailability, SeilinkHostStatus, SeilinkOfferVia, SeilinkOpenEditor, SeilinkStageRequest, SeilinkStageResult } from './seilinkHost';
 import type { SeilinkEditorEvent, SeilinkEditorSync } from './seilinkTogether';
 import type { BackseatFailReason } from './backseatFailure';
+import type { OllamaGameReason } from './ollamaGame';
 import type { OpenAtLoginState, OpenAtLoginUiSurface } from './openAtLogin';
 import type { RoomDisplayChoices } from './seilinkDisplay';
 import type { AnimaCutout, AnimaShownKind, AnimaStatus, AnimaTrigger } from './anima';
@@ -679,8 +680,10 @@ export interface ChatMessage {
    * shared/backseatFailure.ts); same treatment.
    * T864: a call greeting that failed (GREETING_FAILED, the tagged message of
    * shared/greetingFailure.ts): the live call's status line only.
+   * T891: a model on the player's computer that cannot keep up with a game
+   * (OLLAMA_GAME, shared/ollamaGame.ts); same treatment as BYOK_QUOTA.
    */
-  notice?: { code: 'BYOK_QUOTA'; provider: string } | { code: 'BACKSEAT_FAILED'; reason: BackseatFailReason } | { code: 'GREETING_FAILED'; error: string };
+  notice?: { code: 'BYOK_QUOTA'; provider: string } | { code: 'BACKSEAT_FAILED'; reason: BackseatFailReason } | { code: 'GREETING_FAILED'; error: string } | { code: 'OLLAMA_GAME'; reason: OllamaGameReason; seconds?: number };
 }
 
 /** Result of a chat turn. `launch` is set when the companion called launch(). */

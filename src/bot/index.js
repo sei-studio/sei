@@ -38,6 +38,7 @@ import { sessionActionStats, llmMetaFromConfig } from './brain/actionStats.js'
 import { sessionDigest } from './brain/sessionDigest.js'
 import { setChatgptTokenTransport, deliverChatgptToken } from './brain/llm/chatgptTokenBridge.js'
 import { setLlmUsageSink } from './brain/llm/index.js'
+import { setOllamaNoticeSink } from './brain/llm/ollamaSession.js'
 import { snapshotResolver } from './net/proxyPac.js'
 import { createPresenceAction } from './presenceAction.js'
 
@@ -1046,6 +1047,9 @@ if (process.parentPort) {
       // 261110: completed-request usage for the Playtime ledger (main keeps
       // it only for own-key / ChatGPT-plan sessions).
       setLlmUsageSink((msg) => { try { initPort?.postMessage(msg) } catch {} })
+      // 261231 (T891): a model on the player's computer that is too slow for a
+      // game; main tells the player (src/main/ollamaGameNotice.ts).
+      setOllamaNoticeSink((msg) => { try { initPort?.postMessage(msg) } catch {} })
       // 260926: boot-phase stamps go up as full snapshots (no stdout mirror:
       // main folds them into the summon diagnostics). The first post is the
       // init_received stamp in bootstrapWithInit, which carries the phases

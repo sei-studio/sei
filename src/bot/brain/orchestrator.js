@@ -82,6 +82,7 @@ import { resolveAdapterCaps } from './adapterDefaults.js'
 import { createWebSession, electronFetchProvider, botWebTools, isWebTool, runServerSearch } from '../web/webTools.js'
 import { sessionActionStats } from './actionStats.js'
 import { createOwedLine, canRecover, OWED_MAX_AGE_MS } from './owedLine.js'
+import { createUnfinishedLine } from './llm/unfinishedLine.js'
 import { HIDDEN_NOTE, isRefusedStop, LEFT_OUT_LINE, refusedError, WITHHELD_LINE } from './llm/refusedAnswer.js'
 import { createRefusedTalk } from './llm/refusedTalk.js'
 import { idsIn, plain, sentText, tag, trimmed } from './lineTags.js'
@@ -2007,6 +2008,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     // 261227 (T820): the line she was handed is answered. Not by a line about
     // a hit: that turn was asked for the hit, not for the player's line.
     if (r.emitted && loopOwes(loop) && (loop._currentIterationTrigger ?? loop._triggerEvent) !== 'sei:attacked') owed.answered()
+    if (r.emitted && anthropic.warmUp) unfinished.said()
     return r
   }
   function _sendSayLine(loop, rawText, { emit = 'response' } = {}) {
@@ -2542,6 +2544,12 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
         return tellTerminalError(info)
       }
     : null
+  // 261231 (T891): only for a model on the player's own computer (the provider
+  // that has a warm-up): a line it has not finished in time is told in the app.
+  const unfinished = createUnfinishedLine({
+    onUnfinished: () => anthropic.notice?.('unfinished'),
+    count: (key) => sessionActionStats.bumpOllama(key),
+  })
   /** Is the open record a line this loop was handed? */
   const loopOwes = (loop) => !!loop?._owes && loop._owes === owed.current
 
@@ -2576,6 +2584,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     const carry = (sent && owedCarry.get(sent)) || null
     if (carry) owedCarry.delete(sent)
     loop._owes = owed.openLine({ text, data: own, carry })
+    if (anthropic.warmUp) unfinished.line(loop._owes.at)
   }
 
   // The turn is over. Called after every runIterations, whether it returned or
@@ -2922,6 +2931,20 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     }).catch(() => {})
   }
   rebuildOnVisionSettle(anthropic)
+
+  /**
+   * 261231 (T891): a model on the player's computer loads and reads the fixed
+   * start of the prompt now, while she is still joining. Nothing waits for it
+   * but the first model call. Only the Ollama provider has it.
+   */
+  function warmUpLocalModel() {
+    anthropic.warmUp?.(() => ({ systemBlocks: cachedSystemBlocks, tools: combinedToolsFor() }))
+  }
+  warmUpLocalModel()
+  function leaveLocalModel() {
+    if (anthropic.warmUp) anthropic.dispose()
+    unfinished.stop()
+  }
 
   // Last result string from any registry.execute() this orchestrator has performed.
   // Fed back into the next personality turn via composeSnapshot's lastActionResult.
@@ -7945,8 +7968,10 @@ function maybeWarnByteCap(loop, warned) {
     // 261126 (O5): reply_latency phases (actionStats.js). Timestamps only.
     let callStat = null
     try { callStat = sessionActionStats.noteLlmCallStart() } catch {}
+    unfinished.callStarted()
     let callAborted = false
     let callFailed = false
+    let localNumbers = null
     const newsShown = shownNews
     const callStartedAt = Date.now()
     const plan = planRequest(loop, true)
@@ -7974,6 +7999,7 @@ function maybeWarnByteCap(loop, warned) {
       // 260725: replaying a say() this turn already spoke (timeout retry).
       ...(loop._replaySay ? { spokenSay: { id: loop._replaySay.id, text: loop._replaySay.text } } : {}),
       })
+      localNumbers = resp?.localNumbers ?? null
       // 261230 (T857): a refused answer is a failed call. Nothing in it counts
       // and it never reaches the history (runIterations, llm/refusedAnswer.js).
       if (isRefusedStop(resp?.stopReason)) throw refusedError(resp)
@@ -8011,7 +8037,8 @@ function maybeWarnByteCap(loop, warned) {
       else callFailed = true
       throw err
     } finally {
-      try { sessionActionStats.noteLlmCallEnd(callStat, { aborted: callAborted, failed: callFailed }) } catch {}
+      try { sessionActionStats.noteLlmCallEnd(callStat, { aborted: callAborted, failed: callFailed, local: localNumbers }) } catch {}
+      unfinished.callEnded(callAborted ? 'cut' : callFailed ? 'failed' : 'ok')
       loop._llmCallInFlight = false
       // One-shot: consumed by this call, never by the next one.
       loop._replaySay = null
@@ -8078,6 +8105,11 @@ function maybeWarnByteCap(loop, warned) {
         // 261112: any part that cut her off mid-line (cutInOf).
         cutIn: pendingInterrupt?.cutIn ?? cutInOf(data),
       }
+      // T891, not built: when a model on the player's computer is still LOADING
+      // (not reading or writing), this abort throws the load away and the next
+      // call starts it again. The warm-up covers the first load of a session;
+      // a later one (Ollama unloads an idle model after 5 minutes) would need
+      // the call kept alive here and the line folded in when it returns.
       try { loop.abortController.abort() } catch {}
       // 261126 (O5): a claimed line never reaches handleDispatch; this fold
       // is its pickup (reply_latency `dispatch_ms`).
@@ -8426,6 +8458,8 @@ function maybeWarnByteCap(loop, warned) {
           anthropic.setBackend?.(backend)
           return
         }
+        // 261231 (T891): the model being left is not warmed up or judged any more.
+        leaveLocalModel()
         try {
           anthropic = createLlmProvider(config)
         } catch (err) {
@@ -8443,10 +8477,13 @@ function maybeWarnByteCap(loop, warned) {
           logger.warn?.(`[sei/orch] setBackend system rebuild failed: ${err?.message ?? err}`)
         }
         rebuildOnVisionSettle(anthropic)
+        warmUpLocalModel()
       } catch (err) {
         logger.warn?.(`[sei/orch] setBackend failed: ${err?.message ?? err}`)
       }
     },
+    /** 261231 (T891): the brain stops: a warm-up still running is cancelled, and nothing more is told. */
+    leaveLocalModel,
     _internal: {
       personalityBucket,
       callPersonality,

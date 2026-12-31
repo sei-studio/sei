@@ -2705,6 +2705,11 @@ export const JA: Record<string, string> = {
   "i can't reply: no API key is saved yet. add one in Playtime, or sign in to use Sei.": "返事ができません。APIキーがまだ保存されていません。「プレイ時間」で追加するか、サインインしてSeiを使ってください。",
   "You're back on Sei. Send your message again.": "Seiに戻りました。メッセージをもう一度送ってください。",
   "Playtime is set to My keys, but no key is saved yet. Add one in Playtime to play together.": "「プレイ時間」が「自分のキー」になっていますが、キーがまだ保存されていません。いっしょに遊ぶには「プレイ時間」でキーを追加してください。",
+  // Ollama in games (T891, 261231).
+  "Your Ollama model is slow in games: one answer takes about {seconds} seconds. Pick a smaller model in Playtime, or switch to Sei's free AI.": "Ollamaのモデルはゲーム中の返事に約{seconds}秒かかります。「プレイ時間」でもっと小さいモデルを選ぶか、Seiの無料AIに切り替えてください。",
+  "Your Ollama model is too slow for games. Pick a smaller model in Playtime, or switch to Sei's free AI.": "Ollamaのモデルはゲームには遅すぎます。「プレイ時間」でもっと小さいモデルを選ぶか、Seiの無料AIに切り替えてください。",
+  "Your Ollama model hasn't finished answering you in the game. Pick a smaller model in Playtime, or switch to Sei.": "Ollamaのモデルがゲーム中の返事をまだ書き終えていません。「プレイ時間」でもっと小さいモデルを選ぶか、Seiに切り替えてください。",
+  "This Ollama model can't read enough text at once for a game. Pick another one in Playtime, or switch to Sei.": "このOllamaモデルは、ゲームに必要な量の文章を一度に読めません。「プレイ時間」で別のモデルを選ぶか、Seiに切り替えてください。",
   "{provider} refused your key. Check the key in Playtime, or switch to Sei there.": "{provider}がキーを拒否しました。「プレイ時間」でキーを確認するか、そこでSeiに切り替えてください。",
   "{provider} can't answer with the model picked in Playtime. Pick another model there, or switch to Sei.": "{provider}は「プレイ時間」で選んだモデルでは返事ができません。そこで別のモデルを選ぶか、Seiに切り替えてください。",
   "Your companions talk with the model you pick. Anthropic charges your key {in} per million tokens read and {out} per million written (price on {date}).": "コンパニオンは選んだモデルで話します。Anthropicからあなたのキーに、読み込み100万トークンごとに{in}、書き出し100万トークンごとに{out}の料金がかかります（{date}時点の料金）。",

@@ -1147,6 +1147,29 @@ built for the loop itself.
   hop loop logs `tools= tool_uses=`, `web tools ok= failed=` and
   `continuation hop=N`: counts and names only, never prompt, reply, tool
   arguments or page text.
+- **Ollama in a game (261231, T891):** `src/bot/brain/llm/ollamaSession.js`
+  (rules) and `ollamaProvider.js` (calls). Three things, for the bot only; app
+  chat keeps `ollamaContext.ts`:
+  - One `num_ctx` per session: system prompt + tools + `TURN_ROOM_TOKENS`, up
+    to the model's own maximum. Any other size makes Ollama reload the model,
+    so it never shrinks, and grows only when a request does not fit. A bigger
+    context somebody else loaded is used as it is. `truncate: false` makes
+    Ollama refuse a prompt that is too long instead of cutting its front; a
+    refusal corrects our estimate and is asked again once, bigger. What cannot
+    fit is `OLLAMA_PROMPT_TOO_LONG`.
+  - Warm-up: `warmUp()` when the brain is built (and on a switch to Ollama)
+    sends the fixed prompt, so the first line finds the model loaded and only
+    the new part unread. The join never waits; a model call does, until the
+    warm-up is `WARMUP_WAIT_MS` old. Leaving or switching cancels it.
+  - Too slow: `turnEstimateMs` = `TURN_NEW_TOKENS` / reading speed +
+    `TURN_ANSWER_TOKENS` / writing speed, load time not counted. At
+    `SLOW_TURN_MS` or more, twice in a row, the player is told (`ollama-notice`
+    port message, `main/ollamaGameNotice.ts`, the standing own-key row in chat
+    with "Switch to Sei"). `unfinishedLine.js` tells them about a line the
+    model is still working on after 45 s. A late answer is still said: nothing
+    in the say() path looks at the age of the line.
+  - The token estimate (`ollamaContext.js` and `.ts`, mirrored) is pinned
+    against four real tokenizers in `src/main/llm/__fixtures__`.
 - **"Let me check" then nothing (sei#62, ChatGPT plan, 0.7.1):** the typed
   chat path pushes the lead line over `chat:message` and keeps running the
   lookup and the answer's model call. The renderer used to drop the typing

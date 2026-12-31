@@ -643,6 +643,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
       // completion and the stop only took effect once bot.quit() dropped the
       // connection (the stop-button lag).
       try { orchestrator.abortActive?.() } catch {}
+      try { orchestrator.leaveLocalModel?.() } catch {}
       try { await adapter.closeAnySessions() } catch {}
     },
     /**

@@ -244,6 +244,14 @@ export type ChatPhases = Partial<Record<ChatPhaseKey, number>>;
  *   - `typing_wait_ms`       (261227) DURATION, not an offset, and not part of
  *                            `ms`: from her decision to the line in the
  *                            in-game chat. See BOT_TYPING_SENT.
+ *   - `ollama_*`             (261231, T891) only for a model on the player's
+ *                            computer, Ollama's own numbers for the call that
+ *                            carried the reply: DURATIONS `ollama_load_ms`,
+ *                            `ollama_prompt_ms` (reading what was not cached),
+ *                            `ollama_output_ms`; COUNTS `ollama_prompt_tokens`
+ *                            (the whole prompt), `ollama_cached_tokens`
+ *                            (absent = Ollama older than 2026-09),
+ *                            `ollama_output_tokens`
  * plus `busy_at_line` (BOT_BUSY_AT_LINE): what the brain was doing when the
  * line came in.
  */
@@ -258,6 +266,12 @@ export const BOT_PHASE_KEYS = [
   'llm_aborted',
   'llm_rate_limited',
   'typing_wait_ms',
+  'ollama_load_ms',
+  'ollama_prompt_tokens',
+  'ollama_cached_tokens',
+  'ollama_prompt_ms',
+  'ollama_output_tokens',
+  'ollama_output_ms',
 ] as const;
 export type BotPhaseKey = (typeof BOT_PHASE_KEYS)[number];
 export type BotPhases = Partial<Record<BotPhaseKey, number>>;
@@ -602,6 +616,13 @@ const BotSampleSchema = z.object({
   llm_calls: z.number().int().min(0).max(10_000).optional().catch(undefined),
   llm_aborted: z.number().int().min(0).max(10_000).optional().catch(undefined),
   llm_rate_limited: z.number().int().min(0).max(10_000).optional().catch(undefined),
+  // 261231 (T891): numbers from Ollama. Counts share the phases' ceiling.
+  ollama_load_ms: PhaseSchema,
+  ollama_prompt_tokens: PhaseSchema,
+  ollama_cached_tokens: PhaseSchema,
+  ollama_prompt_ms: PhaseSchema,
+  ollama_output_tokens: PhaseSchema,
+  ollama_output_ms: PhaseSchema,
   busy_at_line: z.enum(BOT_BUSY_AT_LINE).optional().catch(undefined),
   // 261216 (T701): closed enums; a bad one drops alone.
   reply_kind: z.enum(BOT_REPLY_KINDS).optional().catch(undefined),

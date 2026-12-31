@@ -66,6 +66,11 @@ export const ZH_PLAYTIME_261110: Record<string, string> = {
   "i can't reply: no API key is saved yet. add one in Playtime, or sign in to use Sei.": "我没法回复：还没有保存 API 密钥。请在「游玩时长」中添加，或登录后使用 Sei。",
   "You're back on Sei. Send your message again.": "已切换回 Sei。请再发一次消息。",
   "Playtime is set to My keys, but no key is saved yet. Add one in Playtime to play together.": "「游玩时长」里选的是「我的密钥」，但还没有保存密钥。请在「游玩时长」中添加密钥，再一起玩。",
+  // Ollama in games (T891, 261231).
+  "Your Ollama model is slow in games: one answer takes about {seconds} seconds. Pick a smaller model in Playtime, or switch to Sei's free AI.": "你的 Ollama 模型在游戏里很慢：一次回答大约要 {seconds} 秒。请在「游玩时长」中选一个更小的模型，或切换到 Sei 的免费 AI。",
+  "Your Ollama model is too slow for games. Pick a smaller model in Playtime, or switch to Sei's free AI.": "你的 Ollama 模型太慢，不适合玩游戏。请在「游玩时长」中选一个更小的模型，或切换到 Sei 的免费 AI。",
+  "Your Ollama model hasn't finished answering you in the game. Pick a smaller model in Playtime, or switch to Sei.": "你的 Ollama 模型还没写完游戏里给你的回答。请在「游玩时长」中选一个更小的模型，或切换到 Sei。",
+  "This Ollama model can't read enough text at once for a game. Pick another one in Playtime, or switch to Sei.": "这个 Ollama 模型一次能读的文字太少，不够玩游戏。请在「游玩时长」中换一个模型，或切换到 Sei。",
   "{provider} refused your key. Check the key in Playtime, or switch to Sei there.": "{provider} 拒绝了你的密钥。请在「游玩时长」中检查密钥，或在那里切换到 Sei。",
   "{provider} can't answer with the model picked in Playtime. Pick another model there, or switch to Sei.": "{provider} 无法用「游玩时长」里选的模型回复。请在那里换一个模型，或切换到 Sei。",
   // 261227: the price next to each Claude model.

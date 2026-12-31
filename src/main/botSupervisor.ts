@@ -451,6 +451,8 @@ export interface BotSupervisorOptions {
    * sent to analytics. Optional; undefined no-ops.
    */
   onSessionDigest?: (characterId: string, digest: unknown) => void;
+  /** 261231 (T891): the bot's `ollama-notice` message, unchecked (ollamaGameNotice.ts). */
+  onOllamaNotice?: (characterId: string, raw: unknown) => void;
   /** Forward to renderer via webContents.send('bot:log:batch', batch). Batched. */
   sendLog: (batch: LogBatch) => void;
   /**
@@ -1627,6 +1629,13 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
             )
             .catch(() => undefined);
         }
+        return;
+      }
+      // 261231 (T891): the model on the player's computer cannot keep up. Only
+      // while the session still runs on it: after a switch it is old news.
+      if ((data as { type?: string }).type === 'ollama-notice') {
+        const s = sessions.get(characterId);
+        if (s && s.backendKind === 'local' && s.llmProvider === 'ollama') opts.onOllamaNotice?.(characterId, data);
         return;
       }
       // The in-game bot is replying to a message that was routed in from the

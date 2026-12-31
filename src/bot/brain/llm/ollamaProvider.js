@@ -9,7 +9,12 @@ import {
   anthropicToOllamaMessages,
   anthropicToolsToOpenAITools,
 } from './messageMappers.js'
-import { chooseOllamaContext, estimateOllamaPromptSections, estimateOllamaPromptTokens, ollamaContextLogLine } from './ollamaContext.js'
+import { estimateOllamaPromptSections, ollamaContextLogLine, probeLoadedContext, OLLAMA_IMAGE_TOKENS } from './ollamaContext.js'
+import {
+  ollamaSession, sessionNumCtx, learnScale, gameFits, callNumbers, speeds, turnEstimateMs, loadedModel, ollamaVersion,
+  sendOllamaNotice, SLOW_TURN_MS, WARMUP_LIMIT_MS, WARMUP_MAX_TOKENS, WARMUP_WAIT_MS,
+} from './ollamaSession.js'
+import { sessionActionStats } from '../actionStats.js'
 
 /**
  * Local floor for one call (261010), same value as src/main/llm/ollama.ts
@@ -31,11 +36,21 @@ export const LOCAL_TIMEOUT_FLOOR_MS = 120_000
 export const OLLAMA_MODEL_NO_TOOLS = 'OLLAMA_MODEL_NO_TOOLS'
 export const OLLAMA_MODEL_MISSING = 'OLLAMA_MODEL_MISSING'
 export const OLLAMA_UNREACHABLE = 'OLLAMA_UNREACHABLE'
+/** 261231 (T891): the request is longer than the context can be. Not sent, or refused by Ollama; never cut. */
+export const OLLAMA_PROMPT_TOO_LONG = 'OLLAMA_PROMPT_TOO_LONG'
 
 function codedError(code, message) {
   const e = new Error(`${code}: ${message}`)
   e.code = code
   return e
+}
+
+/** Ollama refused a prompt that is too long (truncate: false): its token count, 0 when it gave none. Else null. */
+function overflowTokens(resp, text) {
+  if (resp?.ok || resp?.status !== 400) return null
+  if (!/exceed_context_size|exceeds the (available |maximum )?context|prompt (is )?too long/i.test(text ?? '')) return null
+  const n = /n_prompt_tokens\D{1,6}(\d+)|\((\d+) tokens\)/.exec(text)
+  return Number(n?.[1] ?? n?.[2] ?? 0)
 }
 
 /**
@@ -62,11 +77,13 @@ export function ollamaVisionHeuristic(model) {
 const SHOW_TIMEOUT_MS = 3_000
 
 /**
- * Ollama's own verdict for one model: true/false from /api/show
- * `capabilities`, or null when it cannot say (unreachable, error, an Ollama
- * too old to report capabilities). Never throws.
+ * Ollama's own verdict for one model (POST /api/show). `vision` is true/false
+ * from `capabilities`, or null when it cannot say (unreachable, error, an
+ * Ollama too old to report capabilities). `contextLength` is the longest
+ * context the model has, or null. Never throws.
  */
-export async function probeOllamaVision(baseURL, model, fetchImpl = globalThis.fetch) {
+export async function probeOllamaModel(baseURL, model, fetchImpl = globalThis.fetch) {
+  const none = { vision: null, contextLength: null }
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), SHOW_TIMEOUT_MS)
   timer.unref?.()
@@ -77,12 +94,16 @@ export async function probeOllamaVision(baseURL, model, fetchImpl = globalThis.f
       body: JSON.stringify({ model }),
       signal: controller.signal,
     })
-    if (!resp?.ok) return null
+    if (!resp?.ok) return none
     const data = await resp.json()
-    if (!Array.isArray(data?.capabilities)) return null
-    return data.capabilities.includes('vision')
+    const info = data?.model_info && typeof data.model_info === 'object' ? data.model_info : {}
+    const max = Number(info[Object.keys(info).find((k) => k.endsWith('.context_length')) ?? ''])
+    return {
+      vision: Array.isArray(data?.capabilities) ? data.capabilities.includes('vision') : null,
+      contextLength: Number.isInteger(max) && max > 0 ? max : null,
+    }
   } catch {
-    return null
+    return none
   } finally {
     clearTimeout(timer)
   }
@@ -100,12 +121,17 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
   // the name guess when it lands (milliseconds on localhost, long before the
   // first turn). visionReady lets the lifecycle push wait for it.
   const capabilities = { vision: ollamaVisionHeuristic(model) === 'yes', cached: false, local: true }
-  const visionReady = probeOllamaVision(baseURL, model, fetchImpl).then((v) => {
-    if (typeof v === 'boolean') capabilities.vision = v
+  const session = ollamaSession(baseURL, model)
+  const visionReady = probeOllamaModel(baseURL, model, fetchImpl).then((m) => {
+    if (typeof m.vision === 'boolean') capabilities.vision = m.vision
+    if (m.contextLength) session.modelMax = m.contextLength
     return capabilities.vision
   })
+  /** The running warm-up: { promise, startedAt, controller }, or null. */
+  let warm = null
+  let disposed = false
 
-  async function call({ systemBlocks, tools, messages, signal, timeoutMs, maxTokens = 1024 }) {
+  function requestBody({ systemBlocks, tools, messages, maxTokens }) {
     const systemText = flattenSystemBlocks(systemBlocks)
     // Native /api/chat message shape (string content + `images`, OBJECT tool
     // arguments). NOT the OpenAI mapper: its array content and JSON-string
@@ -118,16 +144,69 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
       // short turn came back with an EMPTY content and the bot fell silent.
       // Accepted by models without the capability too; see src/main/llm/ollama.ts.
       think: false,
+      // 261231 (T891): Ollama cuts the front of a prompt that is too long
+      // (persona, rules) and still answers 200. With this it says so instead
+      // (tested on 0.40.2). An Ollama that does not know it ignores it.
+      truncate: false,
       options: { num_predict: maxTokens },
       messages: anthropicToOllamaMessages(messages, systemText),
     }
     const t = anthropicToolsToOpenAITools(tools)
     if (t) body.tools = t
-    // Context window sized to the prompt (261010, ollamaContext.js). Without
-    // it Ollama ran 4096 tokens and cut the front of the ~12k-token Minecraft
-    // prompt: persona, rules and tool definitions.
-    const promptTokens = estimateOllamaPromptTokens(body)
-    const ctx = await chooseOllamaContext({ baseURL, model, promptTokens, maxTokens, fetchImpl })
+    const parts = estimateOllamaPromptSections(body)
+    return {
+      body,
+      parts,
+      fixedTokens: parts.system + parts.tools,
+      promptTokens: parts.system + parts.tools + parts.messages + parts.images * OLLAMA_IMAGE_TOKENS,
+    }
+  }
+
+  function noteSize(ctx) {
+    sessionActionStats.noteOllama({ num_ctx: ctx.numCtx })
+    if (ctx.grew) sessionActionStats.bumpOllama('ctx_grows')
+  }
+
+  /** She cannot answer at all with this model: said once per session. */
+  let toldTooSmall = false
+  function tellTooSmall() {
+    if (toldTooSmall || disposed) return
+    toldTooSmall = true
+    sendOllamaNotice({ reason: 'too_small', model, baseURL })
+  }
+
+  /** A real call goes behind the warm-up, which is loading the model and reading the prompt for it. */
+  async function waitForWarmUp(signal) {
+    if (!warm) return
+    const left = warm.startedAt + WARMUP_WAIT_MS - Date.now()
+    if (left <= 0) return
+    let timer
+    let onAbort
+    await Promise.race([
+      warm.promise,
+      new Promise((r) => { timer = setTimeout(r, left); timer.unref?.() }),
+      new Promise((r) => { onAbort = r; signal?.addEventListener('abort', onAbort, { once: true }) }),
+    ])
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+  }
+
+  async function call({ systemBlocks, tools, messages, signal, timeoutMs, maxTokens = 1024 }) {
+    await waitForWarmUp(signal)
+    if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' })
+    const req = requestBody({ systemBlocks, tools, messages, maxTokens })
+    const { body } = req
+    // One context size for the session (261231, T891, ollamaSession.js), with
+    // room for the whole prompt (261010: Ollama's default is 4096 tokens).
+    const probe = await probeLoadedContext(baseURL, model, fetchImpl)
+    let ctx = sessionNumCtx(session, { ...req, maxTokens, probe })
+    const tooLong = (n) => {
+      sessionActionStats.bumpOllama('ctx_over')
+      if (!gameFits(session, { fixedTokens: req.fixedTokens, maxTokens })) tellTooSmall()
+      return codedError(OLLAMA_PROMPT_TOO_LONG, `the request is about ${n} tokens, more than ${model} can hold here`)
+    }
+    if (ctx.numCtx === null) throw tooLong(ctx.need)
+    noteSize(ctx)
     body.options.num_ctx = ctx.numCtx
     const startedAt = Date.now()
 
@@ -140,19 +219,37 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
     const budgetMs = Math.max(timeoutMs ?? defaultTimeoutMs, LOCAL_TIMEOUT_FLOOR_MS)
     let timedOut = false
     const timer = setTimeout(() => { timedOut = true; controller.abort() }, budgetMs)
+    const send = () => fetchImpl(`${baseURL}/api/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    })
     let resp
+    let text = null
     try {
-      resp = await fetchImpl(`${baseURL}/api/chat`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      })
+      resp = await send()
+      if (!resp.ok) text = await resp.text().catch(() => '')
+      const actual = overflowTokens(resp, text)
+      if (actual !== null) {
+        // Our count was too low for this model: remember by how much, and ask
+        // once more with a context that fits.
+        learnScale(session, req.promptTokens, actual || (req.promptTokens * session.scale * 1.25))
+        ctx = sessionNumCtx(session, { ...req, maxTokens, probe: { kind: 'loaded', n: ctx.numCtx } })
+        if (ctx.numCtx === null) throw tooLong(ctx.need)
+        noteSize(ctx)
+        body.options.num_ctx = ctx.numCtx
+        resp = await send()
+        text = resp.ok ? null : await resp.text().catch(() => '')
+        if (overflowTokens(resp, text) !== null) throw tooLong(overflowTokens(resp, text) || ctx.need)
+      }
     } catch (err) {
+      if (err?.code === OLLAMA_PROMPT_TOO_LONG) throw err
       // Same shape anthropicClient gives a blown budget: an AbortError with
       // isTimeout, so runIterations retries the turn once instead of silently
       // dropping it as if a preempt had cancelled it.
       if (timedOut && !signal?.aborted) {
+        judgeSpeed(null)
         const e = new Error(`ollama call exceeded ${budgetMs}ms budget (model ${model} too slow to load or answer)`)
         e.name = 'AbortError'
         e.isTimeout = true
@@ -166,7 +263,6 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
       if (signal) signal.removeEventListener('abort', onParentAbort)
     }
     if (!resp.ok) {
-      const text = await resp.text().catch(() => '')
       // Many Ollama models (gemma3, llava, qwen2.5vl, llama3.2-vision, ...)
       // have no tool support and Ollama refuses the whole request. The game
       // brain cannot run without tools (speech itself is the say() tool), so
@@ -181,8 +277,119 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
     }
     const data = await resp.json()
     // sei#64: local diagnostics, sizes and timings only (see main's ollama.ts).
-    console.log(ollamaContextLogLine(model, ctx, promptTokens, estimateOllamaPromptSections(body), data, Date.now() - startedAt))
-    return ollamaResponseToAnthropic(data)
+    console.log(ollamaContextLogLine(model, ctx, req.promptTokens, req.parts, data, Date.now() - startedAt))
+    const numbers = callNumbers(data)
+    learnScale(session, req.promptTokens, numbers.prompt_tokens)
+    judgeSpeed(numbers)
+    return { ...ollamaResponseToAnthropic(data), localNumbers: numbers }
+  }
+
+  /**
+   * Is it fast enough for a game? Fast once is fast. Slow has to be measured
+   * twice, normally by the warm-up and then a real turn, before the player is
+   * told. `numbers` null = the call ran out of time, which only counts after a
+   * slow one (it may have been loading). An answer that shows no reading speed
+   * (all of it cached) says nothing, unless writing alone is too slow.
+   */
+  function judgeSpeed(numbers) {
+    if (disposed || session.slow === 'no' || session.slow === 'yes') return
+    const speed = numbers ? speeds(numbers) : null
+    const est = numbers ? turnEstimateMs(speed) : session.slow === 'once' ? Infinity : null
+    if (est === null || (est < SLOW_TURN_MS && speed.readTps === null)) return
+    const before = session.estimateMs ?? Infinity
+    const second = session.slow === 'once'
+    session.slow = est < SLOW_TURN_MS ? 'no' : second ? 'yes' : 'once'
+    session.estimateMs = est
+    sessionActionStats.noteOllama({
+      slow: session.slow,
+      turn_est_ms: Number.isFinite(est) ? est : undefined,
+      read_tps: speed?.readTps ? Math.round(speed.readTps) : undefined,
+      write_tps: speed?.writeTps ? Math.round(speed.writeTps) : undefined,
+    })
+    if (session.slow !== 'yes') return
+    // The lower of the two; no number when neither finished.
+    const lower = Math.min(est, before)
+    sendOllamaNotice({ reason: 'slow', model, baseURL, seconds: Number.isFinite(lower) ? Math.round(lower / 1000) : undefined })
+  }
+
+  /**
+   * 261231 (T891): load the model at the game's context and have it read the
+   * fixed start of the prompt before the first real turn needs both. Called
+   * once per brain, never awaited by the join, never throws. `prompt` is asked
+   * after /api/show, which can change the tool list (look()).
+   * @param {() => { systemBlocks: object[], tools: object[] }} prompt
+   */
+  function warmUp(prompt) {
+    if (warm || disposed || session.warmed) return
+    const controller = new AbortController()
+    warm = { controller, startedAt: Date.now(), promise: null }
+    warm.promise = runWarmUp(prompt, controller)
+      .catch(() => sessionActionStats.noteOllama({ warmup: 'error' }))
+      .finally(() => { warm = null })
+  }
+
+  async function runWarmUp(prompt, controller) {
+    const { signal } = controller
+    const startedAt = Date.now()
+    const [version] = await Promise.all([ollamaVersion(baseURL, fetchImpl, signal), visionReady])
+    if (signal.aborted) return
+    if (version) sessionActionStats.noteOllama({ version })
+    const maxTokens = 1024
+    const { systemBlocks, tools } = prompt()
+    const req = requestBody({ systemBlocks, tools, messages: [{ role: 'user', content: 'Say hello.' }], maxTokens })
+    if (!gameFits(session, { fixedTokens: req.fixedTokens, maxTokens })) {
+      sessionActionStats.noteOllama({ warmup: 'too_small' })
+      tellTooSmall()
+      return
+    }
+    const probe = await probeLoadedContext(baseURL, model, fetchImpl)
+    const ctx = sessionNumCtx(session, { ...req, maxTokens, probe, warmUp: true })
+    noteSize(ctx)
+    req.body.options = { num_predict: WARMUP_MAX_TOKENS, num_ctx: ctx.numCtx }
+    if (signal.aborted) return
+    let timedOut = false
+    const timer = setTimeout(() => { timedOut = true; controller.abort() }, WARMUP_LIMIT_MS)
+    timer.unref?.()
+    let data = null
+    let outcome = 'ok'
+    try {
+      const resp = await fetchImpl(`${baseURL}/api/chat`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(req.body),
+        signal,
+      })
+      if (resp.ok) data = await resp.json()
+      else outcome = 'error'
+    } catch {
+      if (signal.aborted && !timedOut) return sessionActionStats.noteOllama({ warmup: 'cancelled' })
+      outcome = timedOut ? 'timeout' : 'error'
+    } finally {
+      clearTimeout(timer)
+    }
+    const held = outcome === 'error' ? null : await loadedModel(baseURL, model, fetchImpl)
+    if (held) sessionActionStats.noteOllama({ vram_pct: held.vram_pct, model_mb: held.size_mb, params_m: held.params_m })
+    sessionActionStats.noteOllama({ warmup: outcome, warmup_ms: Date.now() - startedAt })
+    if (disposed) return
+    // Loaded, and five minutes were not enough to read the prompt once.
+    if (outcome === 'timeout' && held) {
+      session.slow = 'once'
+      return judgeSpeed(null)
+    }
+    if (outcome !== 'ok') return
+    session.warmed = true
+    const numbers = callNumbers(data)
+    learnScale(session, req.promptTokens, numbers.prompt_tokens)
+    sessionActionStats.noteOllama({ load_ms: numbers.load_ms, slow: 'unknown' })
+    judgeSpeed(numbers)
+    console.log(`[sei] ollama warm-up num_ctx=${ctx.numCtx} vram=${held?.vram_pct ?? '?'}% load=${numbers.load_ms ?? '?'}ms ` +
+      `read=${numbers.prompt_tokens ?? '?'}/${numbers.prompt_ms ?? '?'}ms turn_estimate=${session.estimateMs ?? '?'}ms`)
+  }
+
+  /** The game ended, or the player picked another model: the warm-up is not needed, and nothing it finds is told. */
+  function dispose() {
+    disposed = true
+    warm?.controller.abort()
   }
 
   // sei#64: no "Available actions:" prose copy of the tool list here, unlike
@@ -207,6 +414,10 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
     capabilities,
     visionReady,
     kind: 'ollama',
+    warmUp,
+    dispose,
+    /** For a notice about this model (orchestrator). */
+    notice: (reason) => { if (!disposed) sendOllamaNotice({ reason, model, baseURL }) },
   }
 }
 

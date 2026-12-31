@@ -15,6 +15,7 @@
 import { providerFromRegionMessage } from '@shared/providerRegion';
 import { byokQuotaLine } from '@shared/byokQuota';
 import { MODEL_UNAVAILABLE_COPY } from '@shared/modelUnavailable';
+import { ollamaGameLine } from '@shared/ollamaGame';
 import { BACKSEAT_FAIL_COPY, isBackseatFailReason, type BackseatFailReason } from '@shared/backseatFailure';
 import { OWN_KEY_COPY, OWN_KEY_NAMED_AFTER, ownKeyFailureOf, ownKeyLine, type OwnKeyReason } from '@shared/ownKeyFailure';
 import { GREETING_ROW_PREFIX, greetingFailReason, greetingFixedOutside, greetingRowReason, nothingSaid } from '@shared/greetingFailure';
@@ -370,6 +371,11 @@ function noticeRow(characterId: string, notice: NonNullable<ChatMessage['notice'
     const reason = greetingFailReason(notice.error);
     if (reason) notifyCallNotice(characterId, greetingLine(notice.error, reason, allowanceSpentLine), { untilSpoken: true });
     return null;
+  }
+  if (notice.code === 'OLLAMA_GAME') {
+    const line = ollamaGameLine(t, notice.reason, notice.seconds);
+    notifyCallNotice(characterId, line, { untilSpoken: true });
+    return failureRow(`ownkey-ollama_${notice.reason}`, line);
   }
   if (notice.code !== 'BACKSEAT_FAILED' || !isBackseatFailReason(notice.reason)) return null;
   const line = t(BACKSEAT_FAIL_COPY[notice.reason]);
