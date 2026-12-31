@@ -8,7 +8,7 @@
  *   xvfb-run -a -s '-screen 0 1400x900x24' npx tsx scripts/island-final.mjs --work <folder> --run early --parts view,pages,popup,pickers,before [--fps 6]
  *   xvfb-run -a -s '-screen 0 1400x900x24' npx tsx scripts/island-final.mjs --work <folder> --run later --parts after,acts,idle-day
  *   xvfb-run -a -s '-screen 0 1400x900x24' npx tsx scripts/island-final.mjs --work <folder> --run night --parts idle-night,swing
- *   npx tsx scripts/island-final.mjs --work <folder> --join film.mp4 [--fps 6]
+ *   npx tsx scripts/island-final.mjs --work <folder> --join film.mp4 [--fps 6] [--crf 16]
  *
  * --base makes the player everything is filmed with, once. Each part becomes <folder>/<fps>/<part>.mp4. Needs ffmpeg.
  * Staged: who does what and where, the plan on the Playtime page, the answers (stand-in model), which idle moves come and how long
@@ -516,12 +516,13 @@ function join(out) {
   }
   times.push(`${long.toFixed(1).padStart(5)} s  end`);
   fs.mkdirSync(path.dirname(out), { recursive: true });
-  for (let crf = 16; ; crf++) {
+  for (let crf = Number(arg('crf', '16')); ;) {
     ff(...list.flatMap((q) => ['-i', q.file]), '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo', '-filter_complex', parts.join(';'), '-map', last, '-map', `${list.length}:a`, '-t', long.toFixed(3),
       '-c:v', 'libx264', '-threads', '3', '-preset', 'slow', '-crf', String(crf), '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '64k', '-movflags', '+faststart', out);
     const mb = fs.statSync(out).size / 1e6;
     console.log(`crf ${crf}: ${mb.toFixed(1)} MB`);
     if (mb < 19) break;
+    crf += Math.max(1, Math.round(Math.log(mb / 19) / Math.log(1.1))); // each step makes it about a tenth smaller
   }
   ff('-i', out, '-vf', `fps=1,scale=384:-1,tile=8x${Math.ceil(long / 8)}:padding=4`, '-frames:v', '1', '-update', '1', out.replace(/\.mp4$/, '-sheet.jpg'));
   fs.writeFileSync(out.replace(/\.mp4$/, '-times.txt'), `${times.join('\n')}\n`);
