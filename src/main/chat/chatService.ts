@@ -1389,6 +1389,8 @@ async function sendChatMessageImpl(
 
     let launch: ChatSendResult['launch'];
     let replyText = '';
+    /** Written before a paused search, where there is no push to show it at once. */
+    let beforePause = '';
     /** The hop that produced `replyText` was cut by the token cap (tidyReply). */
     let truncated = false;
     /** The hop that produced `replyText` also called remember() (noteLeak's
@@ -1556,16 +1558,11 @@ async function sendChatMessageImpl(
           // sei#62: stage and outcome of the tool round trip, never content.
           `tools=${tools.length} tool_uses=${res.content.filter((b) => b.type === 'tool_use').length} stop=${res.stopReason ?? '?'}`,
       );
-      // 260909: a server-side web search that ran long stops with pause_turn.
-      // Push the assistant content back verbatim and call again to finish.
-      if (res.stopReason === 'pause_turn') {
-        messages.push({ role: 'assistant', content: res.content });
-        continue;
-      }
       noteEmptyAnswer('chat', res, args.characterId, streamedReplies.length === 0 && !replyText);
       const text = textOf(res.content);
       if (text) {
-        replyText = text;
+        replyText = beforePause ? `${beforePause}\n${text}` : text;
+        beforePause = '';
         truncated = res.stopReason === 'max_tokens';
         replyRememberCalled = res.content.some((b) => b.type === 'tool_use' && b.name === 'remember');
         // 260909: with the server-side search the "lemme check" line and the
@@ -1589,6 +1586,21 @@ async function sendChatMessageImpl(
           const q = String((b.input as { query?: unknown } | null)?.query ?? '').trim().slice(0, 200);
           if (q && !pendingLookup.queries.includes(q)) pendingLookup.queries.push(q);
         }
+      }
+
+      // 260909: a server-side web search that ran long stops with pause_turn.
+      // Push the assistant content back verbatim and call again to finish.
+      // 261231: the next response only goes on from there, so what she wrote
+      // up to the pause is shown and saved here (on a call it was spoken
+      // already). It was dropped until then.
+      if (res.stopReason === 'pause_turn') {
+        if (!isStreaming && replyText) {
+          if (typeof deps.emitReply === 'function') await emitStreamedBubble(replyText, false);
+          else beforePause = replyText;
+          replyText = '';
+        }
+        messages.push({ role: 'assistant', content: res.content });
+        continue;
       }
 
       // With two tools offered the model may call both in one response (e.g.
