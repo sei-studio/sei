@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   eventAddendum, worldPrimer, DST_BASELINE, DST_BASELINE_CAPS, dstBaseline, ACTION_DESCRIPTIONS, ACTION_DESCRIPTIONS_CAPS, describeAction, ALERT_HINTS,
-  CAPABILITY_PARAGRAPH, CAPABILITY_PARAGRAPH_CAPS, capabilityParagraph, ACTION_RULES, ACTION_RULES_CAPS, actionRules,
+  CAPABILITY_PARAGRAPH, CAPABILITY_PARAGRAPH_CAPS, capabilityParagraph, ACTION_RULES, ACTION_RULES_CAPS, actionRules, SESSION_END_CLAUSE,
 } from './prompts.js'
 import { createDefaultRegistry } from './registry.js'
 import { createObservationState, createHandleRegistry } from './protocol.js'
@@ -25,6 +25,11 @@ describe('DST prompts', () => {
       expect(t).not.toMatch(/\u2014/)
       expect(t).not.toMatch(/\{\w+\}/)
     }
+  })
+
+  it('says how long a night is where she decides whether they are leaving', () => {
+    expect(SESSION_END_CLAUSE).toMatch(/quit_game/)
+    expect(SESSION_END_CLAUSE).toMatch(/A night here is only a few minutes long/)
   })
 
   it('keeps the say() contract and describes every registered verb', () => {

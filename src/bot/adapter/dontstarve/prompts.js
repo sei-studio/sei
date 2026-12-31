@@ -413,7 +413,10 @@ export function eventAddendum(event, data, opts = {}) {
   return ''
 }
 
-export const SESSION_END_CLAUSE = buildSessionEndClause('their world closes and your survivor goes with it')
+export const SESSION_END_CLAUSE = buildSessionEndClause(
+  'their world closes and your survivor goes with it',
+  'A night here is only a few minutes long. Players sit it out by a fire or sleep in a tent, and in the morning they play on.',
+)
 
 export const STUCK_NUDGES = Object.freeze({
   vision: 'goTo a point a few meters to the side, then try the target again',

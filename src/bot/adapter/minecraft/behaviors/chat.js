@@ -19,7 +19,7 @@
  */
 import { logChatIn } from '../../../brain/log.js'
 import { mentionsName } from '../../../names.js'
-import { resolveOwner } from '../observers/snapshot.js'
+import { noteOwner, resolveOwner } from '../observers/snapshot.js'
 
 const STOP_VERBS = new Set(['stop', 'halt', 'cancel', 'nevermind', 'never mind'])
 
@@ -239,8 +239,14 @@ export function startChat(bot, config, orchestrator = null) {
     // Substitute the in-game username with the preferred display name before
     // anything the LLM reads — but ONLY for the human. A sibling AI companion
     // keeps its own in-game name, otherwise the bot would think its teammate's
-    // chatter came from the player.
-    const displayName = fromCompanion ? username : (config.player_display_name || username)
+    // chatter came from the player. 261231: another person in the world keeps
+    // their own name too, or their "bye everyone" reads as the player leaving.
+    // `fromOwner` is null when nobody online can be told to be the player.
+    const owner = playerSpoke ? resolveOwner(bot, config.player_username ?? null, roster) : null
+    noteOwner(bot, owner)
+    const fromOwner = owner ? owner.username === username : null
+    const isFriend = fromOwner === false && !!bot.players?.[username]
+    const displayName = fromCompanion || isFriend ? username : (config.player_display_name || username)
 
     try { orchestrator?.recordIncomingChat?.(displayName, message, { companion: fromCompanion }) } catch {}
 
@@ -295,11 +301,8 @@ export function startChat(bot, config, orchestrator = null) {
       // reply telemetry (brain/actionStats.js). Nothing else changes with it.
       if (playerSpoke) {
         try { Object.assign(payload, lineAudience(bot, username, roster, addressed)) } catch {}
-        // Whether the player she plays with said it. Every human carries their
-        // display name from here on, so only this can tell a friend apart.
-        // Left out when nobody online goes by the player's name.
-        const owner = resolveOwner(bot, config.player_username ?? null, roster)
-        if (owner) payload.fromOwner = owner.username === username
+        // Whether the player she plays with said it.
+        if (fromOwner !== null) payload.fromOwner = fromOwner
         payload.speaker = username
       }
       if (bot._seiDebouncer) {
