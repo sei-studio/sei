@@ -252,7 +252,7 @@
   display: flex;
   align-items: center;
   gap: 14px;
-  max-width: 340px;
+  max-width: 390px;
   /* Ends over MIN_TOP (follow.ts): boxes and labels start under it. */
   padding: 8px 18px 8px 8px;
   text-align: left;

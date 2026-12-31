@@ -27,7 +27,8 @@ describe('where the box goes', () => {
     [1440, 900],
     [1920, 1080],
   ])('beside the place and off the buttons at %d x %d', (w, h) => {
-    for (const cx of [0.2, 0.5, 0.8])
+    // In the smallest window nothing fits beside a place in the very middle: next test.
+    for (const cx of w > 1000 ? [0.2, 0.5, 0.8] : [0.2, 0.8])
       for (const cy of [0.3, 0.5, 0.7]) {
         const place = { left: w * cx - 80, top: h * cy - 80, right: w * cx + 80, bottom: h * cy + 80 };
         const p = tourSpot({ w, h }, box, [place, buttons(w, h)], []);
@@ -38,6 +39,13 @@ describe('where the box goes', () => {
         expect(p.y).toBeGreaterThanOrEqual(24);
         expect(p.y + box.h).toBeLessThanOrEqual(h - 24);
       }
+  });
+  it('covers the edge of a place at most when nothing fits beside it', () => {
+    const place = { left: 420, top: 220, right: 580, bottom: 380 };
+    const p = tourSpot({ w: 1000, h: 600 }, box, [place], []);
+    const w = Math.min(p.x + box.w, place.right) - Math.max(p.x, place.left);
+    const h = Math.min(p.y + box.h, place.bottom) - Math.max(p.y, place.top);
+    expect((Math.max(0, w) * Math.max(0, h)) / (160 * 160)).toBeLessThan(0.3);
   });
   it('has a place without anything to point at', () => {
     expect(tourSpot({ w: 1000, h: 600 }, box, [], [])).toMatchObject({ x: 270, y: 336 });

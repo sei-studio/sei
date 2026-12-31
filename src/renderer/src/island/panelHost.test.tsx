@@ -382,7 +382,7 @@ describe('quick chat', () => {
     const s = await open();
     await page.act(() => s.island.getState().setBox({ kind: 'quick-chat', characterId: 'a' }));
     expect(page.find('[data-key="settings"]')).toBeNull();
-    await page.act(() => s.data.setState({ characters: [PARTY[1]] } as never));
+    await page.act(() => s.data.setState({ characters: [PARTY[0]] } as never));
     expect(s.island.getState().box).toBeNull();
     expect(page.find('[data-key="settings"]')).not.toBeNull();
   });
@@ -848,7 +848,8 @@ describe('the companions beside a page', () => {
   it('the box before a call closes when that companion is removed elsewhere', async () => {
     const s = await open();
     await page.click(page.find('[data-key="call"]'));
-    await page.act(() => s.data.setState({ characters: [PARTY[1]] } as never));
+    await page.click(page.find('[data-call-with="bb"]'));
+    await page.act(() => s.data.setState({ characters: [PARTY[0]] } as never));
     expect(s.island.getState().box).toBeNull();
   });
   it('nobody to talk to: every button leads to the terminal', async () => {

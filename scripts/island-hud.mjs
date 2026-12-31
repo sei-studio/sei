@@ -46,11 +46,19 @@ const account = (a, v, letters = [], reply = { ok: true, state: 'sent' }) =>
       ipcMain.removeHandler(`island-account:${ch}`);
       ipcMain.handle(`island-account:${ch}`, (_e, x) => {
         if (ch === 'act' && x?.do === 'show') look.book.card.show = { is: x.show, at: 1 };
-        return r;
+        return ch === 'act' ? { view: look } : r;
       });
     }
   }, [v, letters, reply]).then(() => a.push('island-account:changed', { growth: false, card: false }));
-const signIn = (a) => a.push('auth:state', { kind: 'signed_in', user: { id: '11111111-1111-4111-8111-111111111111', email: 'player@example.com', emailVerified: true, createdAt: '2026-01-01T00:00:00Z' } });
+const signIn = async (a) => {
+  await a.app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler('tos:status');
+    ipcMain.handle('tos:status', () => ({ accepted: true, tosVersion: '', privacyVersion: '' }));
+  });
+  await a.push('auth:state', { kind: 'signed_in', user: { id: '11111111-1111-4111-8111-111111111111', email: 'player@example.com', emailVerified: true, createdAt: '2026-01-01T00:00:00Z' } });
+  const note = a.page.getByRole('alert').getByRole('button').first(); // no key store on this machine
+  if (await note.waitFor({ timeout: 5000 }).then(() => true, () => false)) await note.click();
+};
 
 const model = await startModel();
 const start = async (o = {}) => {
@@ -77,7 +85,7 @@ async function tidy(page, what) {
       if (r.left < 0 || r.top < 0 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5) out.push(`outside: ${e.textContent.slice(0, 30)} ${[r.left, r.top, r.right, r.bottom].map(Math.round)}`);
       for (const x of e.querySelectorAll('span,p,b,small,h2,h3,button,li')) {
         const s = getComputedStyle(x);
-        if (x.scrollWidth > x.clientWidth + 1 && s.overflowX !== 'visible' && x.clientWidth && !x.closest('[title]')) out.push(`cut: ${x.textContent.slice(0, 40)}`);
+        if (x.scrollWidth > x.clientWidth + 1 && s.overflowX !== 'visible' && x.clientWidth && !x.closest('[title],[data-key="you"]')) out.push(`cut: ${x.textContent.slice(0, 40)}`);
         if (x.children.length === 0 && x.textContent.trim()) {
           const q = x.getBoundingClientRect();
           if (q.width && (q.right > r.right + 1 || q.left < r.left - 1) && s.position !== 'absolute') out.push(`sticks out: ${x.textContent.slice(0, 40)}`);

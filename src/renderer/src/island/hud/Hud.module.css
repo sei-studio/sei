@@ -43,6 +43,9 @@
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+  /* Room for the ring around a button in it. */
+  padding: 6px 0;
+  margin: -6px 0;
 }
 
 .panel .close {

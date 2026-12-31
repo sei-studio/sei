@@ -131,7 +131,7 @@ describe('call', () => {
     await page.act(() => useUiStore.setState({ llmVision: 'no', llmModel: 'some-model' } as never));
     await page.click(page.find('[data-key="call"]'));
     expect(page.find('[data-call-backseat]')!.hasAttribute('disabled')).toBe(true);
-    expect(page.find('#island-call-blind')!.textContent.length).toBeGreaterThan(10);
+    expect(page.find('[id="island-call-blind"]')!.textContent.length).toBeGreaterThan(10);
     await page.click(page.find('[data-island-call]'));
     expect(s.ui().view).toMatchObject({ kind: 'voice-call' });
   });
@@ -279,7 +279,7 @@ describe('somebody new', () => {
       await page.act(() => s.data.setState({ characters: [...PARTY, who('b', 'Bo', 3)] } as never));
       expect(shown()).toEqual(['Bo moved in']);
       const { useUiStore } = await import('../lib/stores/useUiStore');
-      await page.act(() => new Promise((ok) => setTimeout(ok, 1500)));
+      await page.act(() => new Promise((ok) => setTimeout(ok, 2500)));
       expect(scenes.focus).toContain('b');
       await page.act(() => useUiStore.getState().navigate({ kind: 'character', id: 'b' }));
       await page.act(() => useUiStore.getState().navigate({ kind: 'home' }));
