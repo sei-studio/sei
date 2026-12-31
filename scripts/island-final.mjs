@@ -228,7 +228,7 @@ async function idle({ order, seconds, who = [], small = [], walks = '', close = 
         r.rounds++;
         if (r.left[0] === 'way') { const roll = r.roll, first = [0, 0.5]; r.roll = () => first.shift() ?? roll(); } // from the high fall on, downwards
       };
-      r.walker = (w) => w.people.find((p) => p.id === o.walks && p.way > 2) ?? null;
+      r.walker = r.someone = (w) => w.people.find((p) => p.id === o.walks && p.way > 2) ?? null;
       r.together = () => [[...s.crowd.all.values()].filter((w) => (o.who[near] ?? []).includes(w.person.id)).map((w) => ({ id: w.person.id, at: [w.x, w.y, w.z], way: 0, to: [0, 0], group: null, busy: true }))];
       r.pick = (m, from, name) => {
         if (m === 'way') return 0;
