@@ -72,6 +72,9 @@ export const ZH_PLAYTIME_261110: Record<string, string> = {
   "Your Ollama model hasn't finished answering you in the game. Pick a smaller model in Playtime, or switch to Sei.": "你的 Ollama 模型还没写完游戏里给你的回答。请在「游玩时长」中选一个更小的模型，或切换到 Sei。",
   "This Ollama model can't read enough text at once for a game. Pick another one in Playtime, or switch to Sei.": "这个 Ollama 模型一次能读的文字太少，不够玩游戏。请在「游玩时长」中换一个模型，或切换到 Sei。",
   "Your Ollama model is still loading. The first answer can take a minute.": "你的 Ollama 模型还在加载。第一次回答可能需要一分钟。",
+  "{model} can't use tools, and companions need them in games. Your game goes on with the model from before. Pick another one, like qwen3.": "{model} 不支持工具，而伙伴在游戏里需要用到工具。当前游戏会继续使用之前的模型。请换一个模型，比如 qwen3。",
+  "Ollama hasn't downloaded {model}. Your game goes on with the model from before.": "Ollama 还没有下载 {model}。当前游戏会继续使用之前的模型。",
+  "Sei can't reach Ollama. Your game goes on with the model from before.": "无法连接 Ollama。当前游戏会继续使用之前的模型。",
   "{provider} refused your key. Check the key in Playtime, or switch to Sei there.": "{provider} 拒绝了你的密钥。请在「游玩时长」中检查密钥，或在那里切换到 Sei。",
   "{provider} can't answer with the model picked in Playtime. Pick another model there, or switch to Sei.": "{provider} 无法用「游玩时长」里选的模型回复。请在那里换一个模型，或切换到 Sei。",
   // 261227: the price next to each Claude model.

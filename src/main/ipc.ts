@@ -3867,7 +3867,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         await pushLlmCapability();
       })();
       // 261231 (T891): a game running on Ollama takes the model picked now.
-      void deps.supervisor.ollamaModelPicked();
+      void deps.supervisor.ollamaModelPicked?.();
     }
     // Content protection is a main-owned window flag, so a saved change has to
     // be pushed onto the live overlay windows or it only takes effect the next
@@ -3927,6 +3927,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const { listProviderModels } = await import('./llm/listModels');
     return await listProviderModels(provider);
   });
+  ipcMain.handle(IpcChannel.llm.ollamaPicked, () => deps.supervisor.ollamaModelPicked());
   ipcMain.handle(IpcChannel.llm.checkKey, async (_event, argsRaw: unknown) => {
     const args = LlmProviderArgSchema.extend({ key: z.string().max(1000).optional() }).parse(argsRaw);
     const { checkOwnKey } = await import('./llm/checkKey');

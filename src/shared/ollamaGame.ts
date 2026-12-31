@@ -22,6 +22,17 @@ export const OLLAMA_GAME_COPY = {
   loading: 'Your Ollama model is still loading. The first answer can take a minute.',
 } as const;
 
+/** She answered: the row that said her model is loading goes. Not told, only sent (main to renderer). */
+export const OLLAMA_ANSWERED = 'answered';
+
+/** Why a model picked during a game was not taken into it (main/ollamaLiveModel.ts). i18n keys. */
+export const OLLAMA_PICK_COPY = {
+  OLLAMA_MODEL_NO_TOOLS: "{model} can't use tools, and companions need them in games. Your game goes on with the model from before. Pick another one, like qwen3.",
+  OLLAMA_MODEL_MISSING: "Ollama hasn't downloaded {model}. Your game goes on with the model from before.",
+  OLLAMA_NOT_RUNNING: "Sei can't reach Ollama. Your game goes on with the model from before.",
+} as const;
+export type OllamaPickProblem = keyof typeof OLLAMA_PICK_COPY;
+
 /** Above this the number says no more than "too slow". */
 const SECONDS_SHOWN_MAX = 120;
 

@@ -11,7 +11,7 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { atomicWrite } from '../bot/brain/storage/atomicWrite.js';
-import { OLLAMA_GAME_REASONS, type OllamaGameReason } from '../shared/ollamaGame';
+import { OLLAMA_ANSWERED, OLLAMA_GAME_REASONS, type OllamaGameReason } from '../shared/ollamaGame';
 
 const NoticeSchema = z.object({
   type: z.literal('ollama-notice'),
@@ -26,7 +26,7 @@ export interface OllamaGameNoticeDeps {
   file: () => string;
   /** Is there a window to show it in? If not, it is told next time. */
   canShow: () => boolean;
-  show: (characterId: string, notice: { reason: OllamaGameReason; seconds?: number }) => void;
+  show: (characterId: string, notice: { reason: OllamaGameReason | typeof OLLAMA_ANSWERED; seconds?: number }) => void;
   capture: (event: string, props: Record<string, unknown>) => void;
 }
 
@@ -46,6 +46,10 @@ export function createOllamaGameNotice(deps: OllamaGameNoticeDeps) {
   }
 
   async function handle(characterId: string, raw: unknown): Promise<void> {
+    if ((raw as { reason?: unknown } | null)?.reason === OLLAMA_ANSWERED) {
+      if (deps.canShow()) deps.show(characterId, { reason: OLLAMA_ANSWERED });
+      return;
+    }
     const parsed = NoticeSchema.safeParse(raw);
     if (!parsed.success || !deps.canShow()) return;
     const { reason, seconds, model, base_url } = parsed.data;

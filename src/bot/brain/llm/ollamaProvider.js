@@ -9,7 +9,7 @@ import {
   anthropicToOllamaMessages,
   anthropicToolsToOpenAITools,
 } from './messageMappers.js'
-import { estimateOllamaPromptSections, ollamaContextLogLine, probeLoadedContext, OLLAMA_IMAGE_TOKENS } from './ollamaContext.js'
+import { estimateOllamaPromptSections, ollamaContextLogLine, probeLoadedContext, OLLAMA_CTX_MAX, OLLAMA_IMAGE_TOKENS } from './ollamaContext.js'
 import { fitMessages } from './ollamaTrim.js'
 import {
   ollamaSession, sessionNumCtx, promptLimit, learnScale, gameFits, biggestCtx, callNumbers, speeds, turnEstimateMs, justLoaded, loadedModel, ollamaVersion,
@@ -210,13 +210,16 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
 
   /**
    * By our count the fixed start is too long for this model, and the warm-up
-   * did not get to ask Ollama for the real one: ask now, once.
+   * did not get to ask Ollama for the real one: ask now, once. A refusal has
+   * the count too, so what is loaded, or a normal game's size, is enough to ask
+   * at. Returns the context it asked at, or null when it did not ask.
    */
-  async function countFixedPart({ systemBlocks, tools, maxTokens, signal }) {
-    if (session.counted || session.asked) return
+  async function countFixedPart({ systemBlocks, tools, maxTokens, probe, signal }) {
+    if (session.counted || session.asked) return null
     session.asked = true
     const req = requestBody({ systemBlocks, tools, messages: [{ role: 'user', content: 'Say hello.' }], maxTokens })
-    req.body.options = { num_predict: 1, num_ctx: biggestCtx(session) }
+    const numCtx = probe.kind === 'loaded' ? probe.n : Math.min(OLLAMA_CTX_MAX, biggestCtx(session))
+    req.body.options = { num_predict: 1, num_ctx: numCtx }
     try {
       const resp = await fetchImpl(`${baseURL}/api/chat`, {
         method: 'POST',
@@ -224,12 +227,18 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
         body: JSON.stringify(req.body),
         signal,
       })
-      if (resp.ok) return noteCount(req, callNumbers(await resp.json()))
-      const n = overflowTokens(resp, await resp.text().catch(() => ''))
-      if (n) learnScale(session, req.promptTokens, n, { trusted: true })
+      if (resp.ok) noteCount(req, callNumbers(await resp.json()))
+      else {
+        const n = overflowTokens(resp, await resp.text().catch(() => ''))
+        if (n) learnScale(session, req.promptTokens, n, { trusted: true })
+      }
     } catch (err) {
-      if (signal?.aborted) { session.asked = false; throw err }
+      session.asked = false
+      throw err
     }
+    // Its own size came from the count that was too high.
+    session.size = null
+    return numCtx
   }
 
   /**
@@ -272,14 +281,6 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
       if (localTurn) tellTooSmall()
       return codedError(OLLAMA_PROMPT_TOO_LONG, `the request is about ${n} tokens, more than ${model} can hold here`)
     }
-    fit()
-    if (ctx.numCtx === null && localTurn) {
-      await countFixedPart({ systemBlocks, tools, maxTokens, signal })
-      fit()
-    }
-    if (ctx.numCtx === null) throw tooLong(ctx.need)
-    noteSize(ctx)
-    req.body.options.num_ctx = ctx.numCtx
     const startedAt = Date.now()
 
     const controller = new AbortController()
@@ -300,6 +301,15 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
     let resp
     let text = null
     try {
+      fit()
+      if (ctx.numCtx === null && localTurn) {
+        const n = await countFixedPart({ systemBlocks, tools, maxTokens, probe, signal: controller.signal })
+        if (n !== null) probe = { kind: 'loaded', n }
+        fit()
+      }
+      if (ctx.numCtx === null) throw tooLong(ctx.need)
+      noteSize(ctx)
+      req.body.options.num_ctx = ctx.numCtx
       resp = await send()
       if (!resp.ok) text = await resp.text().catch(() => '')
       // Our count was too low for this model: remember by how much, and ask

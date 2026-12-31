@@ -11,7 +11,8 @@
  *
  * While the model is still being loaded for this game (`loading`) nothing is
  * wrong yet, however long the disk takes. A player who waits is told that, once,
- * and the UNFINISHED_MS start when the loading is over.
+ * and the UNFINISHED_MS start when the loading is over. When she then speaks, that
+ * row has nothing more to say and is taken away (`onAnswered`).
  */
 export const UNFINISHED_MS = 45_000
 /** A line this old while the model still loads: the player is told that it does. */
@@ -29,13 +30,15 @@ export const TELL_AGAIN_MS = 10 * 60_000
  * @param {() => void} o.onUnfinished  tell the player
  * @param {() => boolean} [o.loading]  is the model still being loaded for this game
  * @param {() => void} [o.onLoading]  tell the player that it is
+ * @param {() => void} [o.onAnswered]  she spoke after that
  * @param {(key: 'late_replies'|'unfinished') => void} [o.count]
  */
-export function createUnfinishedLine({ onUnfinished, loading = () => false, onLoading = () => {}, count = () => {}, now = () => Date.now() }) {
+export function createUnfinishedLine({ onUnfinished, loading = () => false, onLoading = () => {}, onAnswered = () => {}, count = () => {}, now = () => Date.now() }) {
   let lineAt = null
   /** What the UNFINISHED_MS count from: the line, or the end of the loading. */
   let from = 0
   let toldLoading = false
+  let loadingShown = false
   let timer = null
   let running = 0
   let tried = false
@@ -51,7 +54,7 @@ export function createUnfinishedLine({ onUnfinished, loading = () => false, onLo
     timer = null
     if (loading()) {
       from = now()
-      if (!toldLoading && from - lineAt >= LOADING_TELL_MS) { toldLoading = true; onLoading() }
+      if (!toldLoading && from - lineAt >= LOADING_TELL_MS) { toldLoading = loadingShown = true; onLoading() }
       return arm(LOADING_CHECK_MS)
     }
     const left = from + UNFINISHED_MS - now()
@@ -82,10 +85,12 @@ export function createUnfinishedLine({ onUnfinished, loading = () => false, onLo
     },
     /** She said something to the player. */
     said() {
+      if (loadingShown) { loadingShown = false; onAnswered() }
       if (lineAt !== null && now() - lineAt >= LATE_MS && now() - okAt <= SAME_TURN_MS) count('late_replies')
       lineAt = null
       clearTimer()
     },
-    stop() { clearTimer(); lineAt = null },
+    /** Another model, or she leaves. The next one can have a long load of its own. */
+    stop() { clearTimer(); lineAt = null; toldLoading = false },
   }
 }

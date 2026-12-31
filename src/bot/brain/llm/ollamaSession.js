@@ -85,7 +85,7 @@ const ctxCap = (session, req) => (req.most ? ctxLimit(session) : Math.max(Math.m
  * The state of one model for this process (a rejoin rebuilds the brain, not this):
  *   own      the context a whole turn needs, size = the one asked for now (own, or grown), last = the one sent last
  *   scale    Ollama's count of a prompt over our estimate (learnScale)
- *   counted  scale comes from a count of Ollama's that can be trusted
+ *   counted  scale comes from a count of Ollama's that can be trusted, asked = it was asked for one
  *   modelMax the longest context the model has (/api/show), null = unknown
  *   warmed   the warm-up got through
  *   slow     null = not measured, 'no', 'once' (measured once), 'yes'; estimateMs = the last measurement
@@ -97,7 +97,7 @@ export function ollamaSession(baseURL, model) {
   const key = `${baseURL}|${model}`
   let s = sessions.get(key)
   if (!s) {
-    s = { own: null, size: null, last: null, scale: 1, counted: false, modelMax: null, warmed: false, slow: null, estimateMs: null, fastTurns: 0, settled: false }
+    s = { own: null, size: null, last: null, scale: 1, counted: false, asked: false, modelMax: null, warmed: false, slow: null, estimateMs: null, fastTurns: 0, settled: false }
     sessions.set(key, s)
   }
   return s
@@ -301,7 +301,7 @@ export function setOllamaNoticeSink(fn) {
   sink = typeof fn === 'function' ? fn : null
 }
 
-/** @param {{ reason: 'slow'|'unfinished'|'too_small'|'loading', model: string, baseURL: string, seconds?: number }} n */
+/** @param {{ reason: 'slow'|'unfinished'|'too_small'|'loading'|'answered', model: string, baseURL: string, seconds?: number }} n */
 export function sendOllamaNotice({ reason, model, baseURL, seconds }) {
   try {
     sink?.({ type: 'ollama-notice', reason, model, base_url: baseURL, ...(seconds ? { seconds } : {}) })

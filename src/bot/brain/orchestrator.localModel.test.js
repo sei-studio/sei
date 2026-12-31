@@ -33,6 +33,7 @@ function setup(provider = 'ollama', { inWorld = true, result = 'done' } = {}) {
   }
   const llm = provider === 'ollama' ? { provider, model: MODEL, base_url: 'http://localhost:11434' } : { provider, model: 'gpt-5-mini', api_key: 'sk' }
   const config = ConfigSchema.parse(applyLlmInit(raw, llm, 'sk'))
+  config.llm.rate_limit_per_min = 1000 // the stand-in answers in no time
   const chat = vi.fn()
   const queued = []
   const orch = createOrchestrator({
@@ -187,7 +188,7 @@ describe('a model on the player\'s computer joins a game', () => {
     expect(notices.map((n) => n.reason)).toEqual(['loading'])
     await t.run(30_000)
     expect(t.said()[0]).toBe('hey you')
-    expect(notices.map((n) => n.reason)).toEqual(['loading'])
+    expect(notices.map((n) => n.reason)).toEqual(['loading', 'answered'])
     expect(facts().unfinished).toBeUndefined()
   })
 
@@ -241,6 +242,35 @@ describe('a model on the player\'s computer joins a game', () => {
     expect(ollama.loads.length).toBeLessThanOrEqual(2)
     expect(notices).toEqual([])
   }, 60_000)
+
+  it('a long job does not make her say hello or answer again once her words are left out', async () => {
+    ollama = fakeOllama({ [MODEL]: { max: 32_768 } })
+    let acts = 0
+    let hellos = 0
+    let counts = 0
+    // Does what the prompt says: speaks whenever it sees no answer of its own, in new words each time.
+    ollama.reply = (body) => {
+      if (body.options.num_predict < 100) return { content: 'hi' }
+      const seen = JSON.stringify(body.messages)
+      const calls = []
+      if (!/hey, on it \d/.test(seen)) calls.push({ function: { name: 'say', arguments: { text: `hey, on it ${++hellos}` } } })
+      else if (seen.includes('how many so far') && !/got \d+ of them/.test(seen)) calls.push({ function: { name: 'say', arguments: { text: `got ${++counts} of them` } } })
+      acts += 1
+      calls.push({ function: { name: 'gather', arguments: { block: `log_${acts % 7}`, count: acts } } })
+      return { content: '', tool_calls: calls }
+    }
+    vi.stubGlobal('fetch', ollama.fetch)
+    const t = setup('ollama', { result: `got some. ${'She stands between two trees at the river. '.repeat(70)}` })
+    await t.run(10_000)
+    await t.line('get me sixty logs please')
+    for (let i = 0; i < 400 && acts < 40; i++) await t.run(1000)
+    await t.line('how many so far')
+    for (let i = 0; i < 800 && acts < 120; i++) await t.run(1000)
+    expect(acts).toBeGreaterThanOrEqual(120)
+    expect(JSON.stringify(ollama.chats.at(-1).messages)).toContain(STEPS_LEFT_OUT)
+    expect(t.said()).toEqual(['hey, on it 1', 'got 1 of them'])
+    expect(notices).toEqual([])
+  }, 90_000)
 
   it('a model too small for the game: the line gets one notice and is not tried again', async () => {
     ollama = fakeOllama({ [MODEL]: { max: 4096 } })

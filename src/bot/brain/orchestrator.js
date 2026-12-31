@@ -63,6 +63,7 @@ import { createInflightTracker, describeArgs } from './inflight.js'
 import { TYPING_POLICY, BUSY_TAIL_MS, typingLeadMs, releasesWhenBusy, typingSent } from './typingPolicy.js'
 import { createChatOutbox } from './chatOutbox.js'
 import { createConvoMemory, lineNumber, playerLabel } from './convoMemory.js'
+import { sendOllamaNotice } from './llm/ollamaSession.js'
 import { answersOwnLine, lineLeftUnanswered, ownRepeatsNote, recentOwnTurns, repeatedAskTurn } from './ownRepeats.js'
 import { createLookupLog, extractServerLookup } from './lookups.js'
 import {
@@ -2008,7 +2009,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     // 261227 (T820): the line she was handed is answered. Not by a line about
     // a hit: that turn was asked for the hit, not for the player's line.
     if (r.emitted && loopOwes(loop) && (loop._currentIterationTrigger ?? loop._triggerEvent) !== 'sei:attacked') owed.answered()
-    if (r.emitted && anthropic.warmUp) unfinished.said()
+    if (r.emitted) unfinished.said() // knows of a line, or a notice, only from a model on their computer
     return r
   }
   function _sendSayLine(loop, rawText, { emit = 'response' } = {}) {
@@ -2550,6 +2551,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     onUnfinished: () => anthropic.notice?.('unfinished'),
     loading: () => anthropic.warming?.() === true,
     onLoading: () => anthropic.notice?.('loading'),
+    onAnswered: () => sendOllamaNotice({ reason: 'answered' }),
     count: (key) => sessionActionStats.bumpOllama(key),
   })
   /** Is the open record a line this loop was handed? */
@@ -2558,14 +2560,21 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   /**
    * 261231 (T891): which messages hold a line of the player's, for a model on
    * their computer. When a long job no longer fits its context the oldest steps
-   * are left out of the request, but not what the player said (ollamaTrim.js).
+   * are left out of the request, but not what was said (ollamaTrim.js).
    */
-  const localTurn = (loop) => (loop._localTurn ??= { cut: 0, lines: [] })
+  function localTurn(loop) {
+    const state = (loop._localTurn ??= { cut: 0, lines: [] })
+    state.owed = loopOwes(loop) ? state.lines.at(-1)?.at ?? null : null
+    return state
+  }
   function noteLineTurn(loop, line) {
     const messages = loop._internal.messages
     const has = (m) => m.role === 'user' && m.content.some((b) => b?.type === 'text' && b.text.includes(line.tagged))
     const at = messages.findLastIndex(has)
-    localTurn(loop).lines.push(at >= 0 ? at : messages.findLastIndex((m) => m.role === 'user'))
+    localTurn(loop).lines.push({
+      at: at >= 0 ? at : messages.findLastIndex((m) => m.role === 'user'),
+      text: `${playerLabel(line.who)}: ${line.text}`,
+    })
   }
 
   // Called before every model call. A player line the loop has not been

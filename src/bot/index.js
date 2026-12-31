@@ -30,7 +30,7 @@
 // process_start stamp is taken before the heavy graph below loads.
 import { markBoot, onBootMark } from './bootTiming.js'
 import { ConfigSchema, GAME_KINDS } from './config.js'
-import { applyLlmInit } from './llmInit.js'
+import { applyLlmInit, applyLlmSwitch } from './llmInit.js'
 import { preparePackLoader } from './packLoader.js'
 import { start as startBrain } from './brain/index.js'
 import { normalizePalette } from './brain/faceExpressions.js'
@@ -295,14 +295,17 @@ export async function start(config, hooks = {}) {
      * WR-05 follow-up: live-swap the AI backend (cloud-proxy ↔ BYOK) on the
      * running brain without a re-summon. Called by the parentPort
      * {type:'backend-switch'} handler when the supervisor flips
-     * ai_backend_kind mid-session. No-op when cloudMode/BYOK is irrelevant or
-     * the brain has not yet started. 260828: the local shape also carries the
+     * ai_backend_kind mid-session. Without a brain (between two bodies) it goes
+     * into the live config, which the next brain is built from (261231). 260828: the local shape also carries the
      * `llm` provider section (see applyLlmSwitch in llmInit.js) so a
      * cloud→local switch lands on the CONFIGURED provider, not Anthropic.
      * @param {{cloudMode?:{baseURL:string,authToken:string}, api_key?:string, llm?:{provider:string,model?:string,base_url?:string,api_key?:string}}} backend
      */
     setBackend(backend) {
-      try { _brain?.setBackend?.(backend) } catch {}
+      try {
+        if (_brain) _brain?.setBackend?.(backend)
+        else applyLlmSwitch(config, backend)
+      } catch {}
     },
     /**
      * Phase 15 (D-10/VIS-03): the active provider's vision capability boolean,
@@ -347,6 +350,8 @@ export async function start(config, hooks = {}) {
 
 let initPort = null
 let _running = null         // { stop } returned by start()
+/** 261231 (T891): a backend switch that arrived before there was a _running to give it to. */
+let _backendBeforeRunning = null
 
 // 260618: reactive JWT recovery. The brain calls this (via onAuthExpired) when a
 // cloud-proxy call returns 401 expired_jwt. We ask main for a fresh token; main
@@ -917,6 +922,8 @@ async function bootstrapWithInit(initData) {
       },
     })
     _running = _running_local
+    if (_backendBeforeRunning) _running.setBackend(_backendBeforeRunning)
+    _backendBeforeRunning = null
     // Phase 15 (D-10/VIS-03): once start() resolves the brain is fully wired
     // (bringUp → startBrain assigned _brain), so the active provider's vision
     // capability is now readable. Push it up the port → main → renderer so the
@@ -1174,14 +1181,14 @@ if (process.parentPort) {
             // provider instance when the kind changes. Absent llm (older
             // main) falls back to the historical anthropic BYOK path.
             try {
-              _running?.setBackend?.(
-                data.cloudMode
-                  ? { cloudMode: { baseURL: data.cloudMode.baseURL, authToken: data.cloudMode.authToken } }
-                  : {
-                      api_key: typeof data.apiKey === 'string' ? data.apiKey : '',
-                      ...(data.llm && typeof data.llm === 'object' ? { llm: data.llm } : {}),
-                    },
-              )
+              const backend = data.cloudMode
+                ? { cloudMode: { baseURL: data.cloudMode.baseURL, authToken: data.cloudMode.authToken } }
+                : {
+                    api_key: typeof data.apiKey === 'string' ? data.apiKey : '',
+                    ...(data.llm && typeof data.llm === 'object' ? { llm: data.llm } : {}),
+                  }
+              if (_running) _running?.setBackend?.(backend)
+              else _backendBeforeRunning = backend
               // Phase 15 (D-10/VIS-03): a cloud↔local switch can change the
               // active provider's vision capability — re-emit so the renderer's
               // Settings auto-render toggle (15-05) updates its disabled state.

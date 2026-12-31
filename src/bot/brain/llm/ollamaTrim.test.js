@@ -47,7 +47,7 @@ describe('fitMessages', () => {
 
   it('keeps the words of the player from a step that is left out, not its results', () => {
     const list = [seed, ...step(1), ...step(2, [text('ALEX: make it 80')]), ...Array.from({ length: 20 }, (_, i) => step(i + 3)).flat()]
-    const state = { cut: 0, lines: [0, 4] }
+    const state = { cut: 0, lines: [{ at: 0, text: 'ALEX: get 60 logs' }, { at: 4, text: 'ALEX: make it 80' }] }
     const out = fitMessages(list, { state, tokens, limit: 3000 })
     expect(all(out)).toContain('ALEX: make it 80')
     expect(all(out)).not.toContain('"u2"')
@@ -56,7 +56,7 @@ describe('fitMessages', () => {
 
   it('too many words of the player: the oldest go, the newest line stays', () => {
     const list = [seed, ...Array.from({ length: 10 }, (_, i) => step(i + 1, [text(`LINE${i} ${'y'.repeat(400)}`)])).flat(), ...step(11)]
-    const state = { cut: 0, lines: list.flatMap((m, i) => (i > 0 && all(m).includes('LINE') ? [i] : [])) }
+    const state = { cut: 0, lines: list.flatMap((m, i) => (i > 0 && all(m).includes('LINE') ? [{ at: i, text: `LINE${i / 2 - 1}` }] : [])) }
     const out = fitMessages(list, { state, tokens, limit: 2000 })
     expect(tokens(out)).toBeLessThanOrEqual(2000)
     expect(all(out)).toContain('LINE9')
@@ -64,7 +64,48 @@ describe('fitMessages', () => {
   })
 
   it('nothing to leave out: null', () => {
-    expect(fitMessages([seed], { state: { cut: 0, lines: [0] }, tokens, limit: 10 })).toBeNull()
-    expect(fitMessages([seed, ...step(1), ...step(2)], { state: { cut: 0, lines: [0] }, tokens, limit: 100 })).toBeNull()
+    expect(fitMessages([seed], { state: { cut: 0, lines: [{ at: 0, text: 'x' }] }, tokens, limit: 10 })).toBeNull()
+    expect(fitMessages([seed, ...step(1), ...step(2)], { state: { cut: 0, lines: [{ at: 0, text: 'x' }] }, tokens, limit: 100 })).toBeNull()
+  })
+
+  const saying = (n, text, result = 'said', extra = []) => [
+    { role: 'assistant', content: [{ type: 'tool_use', id: `s${n}`, name: 'say', input: { text } }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: `s${n}`, content: result }, ...extra] },
+  ]
+  const steps = (from, n) => Array.from({ length: n }, (_, i) => step(from + i)).flat()
+  const first = (out) => out[0].content.map((b) => b.text).join('\n')
+
+  it('what she said in the steps that go stays, in order with their lines, and she is told that she answered', () => {
+    const list = [seed, ...saying(1, 'hi alex, on it'), ...step(2, [text('INSTRUCTIONS. ALEX: how many now')]), ...saying(3, 'twelve'), ...saying(4, 'twelve!', 'not sent: you already said exactly this'), ...steps(5, 20)]
+    const state = { cut: 0, lines: [{ at: 0, text: 'ALEX: get 60 logs' }, { at: 4, text: 'ALEX: how many now' }] }
+    const out = fitMessages(list, { state, tokens, limit: 3000 })
+    expect(state.cut).toBeGreaterThan(8)
+    expect(first(out)).toContain('you: hi alex, on it\nALEX: how many now\nyou: twelve\nYou have already greeted the player and answered what stands above.')
+    expect(first(out)).not.toContain('INSTRUCTIONS')
+    expect(first(out)).not.toContain('twelve!')
+  })
+
+  it('a line she still owes an answer keeps its whole text, also when she said something else since', () => {
+    const list = [seed, ...saying(1, 'on it'), ...step(2, [text('INSTRUCTIONS. ALEX: how many now')]), ...saying(3, 'ouch'), ...steps(4, 20)]
+    const state = { cut: 0, owed: 4, lines: [{ at: 0, text: 'ALEX: get 60 logs' }, { at: 4, text: 'ALEX: how many now' }] }
+    const out = fitMessages(list, { state, tokens, limit: 3000 })
+    expect(first(out)).toMatch(/you: on it\nyou: ouch\n[^]*INSTRUCTIONS\. ALEX: how many now/)
+    // Answered later, in a step that is still there: the first turn does not change for it.
+    state.owed = null
+    list.push(...saying(99, 'twelve'))
+    expect(first(fitMessages(list, { state, tokens, limit: 3300 }))).toBe(first(out))
+  })
+
+  it('a very long job keeps her newest lines and her answers, not all of them', () => {
+    const list = [seed, ...saying(0, 'FIRST'), ...Array.from({ length: 60 }, (_, i) => saying(i + 1, `chatter ${i}.`)).flat(), ...steps(100, 20)]
+    const out = fitMessages(list, { state: { cut: 0, lines: [{ at: 0, text: 'ALEX: get 60 logs' }] }, tokens, limit: 4000 })
+    expect(first(out)).toContain('you: FIRST')
+    expect(first(out)).toContain('chatter 59.')
+    expect(first(out)).not.toContain('chatter 40.')
+  })
+
+  it('she said nothing: she is not told that she did', () => {
+    const out = fitMessages([seed, ...steps(1, 30)], { state: { cut: 0, lines: [{ at: 0, text: 'x' }] }, tokens, limit: 3000 })
+    expect(first(out)).not.toContain('already')
   })
 })

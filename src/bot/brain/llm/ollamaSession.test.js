@@ -12,7 +12,7 @@ const words = (tokens) => 'word '.repeat(Math.round((tokens * 4.1) / 5))
 const SYSTEM = [{ type: 'text', text: `You are Rin.\n${words(6000)}` }]
 const TOOLS = [{ name: 'say', description: words(7000), input_schema: { type: 'object', properties: {} } }]
 const prompt = () => ({ systemBlocks: SYSTEM, tools: TOOLS })
-const turn = (tokens, extra = {}) => ({ systemBlocks: SYSTEM, tools: TOOLS, messages: [{ role: 'user', content: words(tokens) }], maxTokens: 1024, localTurn: { state: { cut: 0, lines: [0] }, judge: true }, ...extra })
+const turn = (tokens, extra = {}) => ({ systemBlocks: SYSTEM, tools: TOOLS, messages: [{ role: 'user', content: words(tokens) }], maxTokens: 1024, localTurn: { state: { cut: 0, lines: [{ at: 0, text: 'player: hi' }] }, judge: true }, ...extra })
 /** Every line brings other text, so all of it is new. */
 const line = (n, tokens = 2300) => turn(1, { messages: [{ role: 'user', content: `${n} ${words(tokens)}` }] })
 
@@ -148,6 +148,28 @@ describe('one context size for the session', () => {
     expect(new Set(ollama.loads.map((l) => l.ctx))).toEqual(new Set([16_384]))
   })
 
+  // A lot of knowledge in Russian: 62,000 tokens by our count, 25,000 really.
+  const russian = () => turn(3000, { systemBlocks: [{ type: 'text', text: words(55_000) }] })
+  it('asks for the real count at a normal size, not at the most the model can hold', async () => {
+    const ollama = fakeOllama({ 'llama3:8b': { max: 131_072, scale: 0.4 } })
+    const p = provider(ollama, 'llama3:8b')
+    await p.visionReady
+    expect((await done(p.call(russian()))).text).toBe('hi')
+    expect(ollama.chats.map((c) => c.options.num_predict)).toEqual([1, 1024])
+    expect(ollama.loads.map((l) => l.ctx)).toEqual([32_768])
+    expect(notices).toEqual([])
+  })
+
+  it('the question for the real count ends with the time a call has, and is asked again', async () => {
+    const ollama = fakeOllama({ 'llama3:8b': { max: 131_072, scale: 0.4 } }, { hang: true })
+    const p = provider(ollama, 'llama3:8b')
+    await p.visionReady
+    await expect(done(p.call(russian()))).rejects.toMatchObject({ isTimeout: true })
+    expect(notices).toEqual([])
+    ollama.hang = false
+    expect((await done(p.call(russian()))).text).toBe('hi')
+  })
+
   it('an old Ollama, whose count may be of a cut prompt, does not lower ours', async () => {
     const ollama = fakeOllama({ 'llama3:8b': { max: 8192 } }, { old: true })
     const p = provider(ollama, 'llama3:8b')
@@ -160,7 +182,7 @@ describe('one context size for the session', () => {
   it('a long job: the oldest steps are left out, in a few big pieces, and every request goes through', async () => {
     const ollama = fakeOllama({ 'qwen3:8b': { max: 32_768 } })
     const p = provider(ollama)
-    const state = { cut: 0, lines: [0] }
+    const state = { cut: 0, lines: [{ at: 0, text: 'Alex: get 60 logs' }] }
     const messages = [{ role: 'user', content: [{ type: 'text', text: `Alex: get 60 logs. ${words(3500)}` }] }]
     const cuts = new Set()
     for (let i = 0; i < 60; i++) {

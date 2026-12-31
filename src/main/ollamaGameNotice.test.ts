@@ -45,6 +45,12 @@ describe('ollama game notice', () => {
     expect(show).toHaveBeenCalledTimes(3);
   });
 
+  it('she answered: passed on, not counted', async () => {
+    await make().note('c1', { type: 'ollama-notice', reason: 'answered' });
+    expect(show.mock.calls).toEqual([['c1', { reason: 'answered' }]]);
+    expect(capture).not.toHaveBeenCalled();
+  });
+
   it('no window to show it in: told the next time', async () => {
     const a = make();
     windowOpen = false;

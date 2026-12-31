@@ -44,6 +44,7 @@ import { handleDstPortMessage, type DstOfferModule } from './games/dontstarve/li
 import { companionLanguageFor } from './companionLanguage';
 import { buildLlmInitSection, type LlmInitSection } from './llmInitSection';
 import { handOverOllamaModel, ollamaRunKey } from './ollamaLiveModel';
+import type { OllamaPickProblem } from '../shared/ollamaGame';
 import { botProxySnapshot, SYSTEM_PROXY_ENV } from './systemProxy';
 import type { ChatgptSession } from './chatgptPlan';
 import {
@@ -626,7 +627,7 @@ export interface BotSupervisor {
    */
   switchBackend(kind: AiBackendKind): Promise<void>;
   /** 261231 (T891): the settings were saved; games on Ollama take the model picked now (ollamaLiveModel.ts). Never throws. */
-  ollamaModelPicked(): Promise<void>;
+  ollamaModelPicked(): Promise<OllamaPickProblem | null>;
   /**
    * Voice calls (260705): forward the call open/hang-up toggle into a live
    * game session ({type:'voice-call', active} on port1). While active the
@@ -1474,6 +1475,8 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       resolveExited,
     };
     sessions.set(characterId, session);
+    // 261231 (T891): another model picked since the settings were read for this launch.
+    if (llmInit?.provider === 'ollama') void ollamaModelPicked();
     reporter.boot = { forkAtMs, marks: () => session.bootMarks };
 
     // stdout/stderr line-split → router. We also keep the last ~16KB of
@@ -2550,14 +2553,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     // and then stand there mute for the whole session. Fails open when Ollama's
     // answer is unclear (checkOllamaForGame).
     if (llmInit?.provider === 'ollama') {
-      const [{ checkOllamaForGame }, { OLLAMA_DEFAULT_BASE_URL }] = await Promise.all([
-        import('./llm/ollamaCapabilities'),
-        import('./llm/ollama'),
-      ]);
-      const problem = await checkOllamaForGame(
-        llmInit.base_url ?? OLLAMA_DEFAULT_BASE_URL,
-        llmInit.model ?? '',
-      );
+      const problem = await ollamaGameProblem(llmInit);
       if (problem) {
         return refuse(new Error(`${problem.error}: ${problem.message}`), () => {
           logger.warn(`[sei/sup] summon blocked: ${problem.error}: ${problem.message}`);
@@ -2566,6 +2562,24 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       }
     }
     return { ok: true, apiKey, cloudMode, llmInit };
+  }
+
+  /** Why this Ollama model cannot run a game, or null. */
+  async function ollamaGameProblem(llm: LlmInitSection) {
+    const [{ checkOllamaForGame }, { OLLAMA_DEFAULT_BASE_URL }] = await Promise.all([
+      import('./llm/ollamaCapabilities'),
+      import('./llm/ollama'),
+    ]);
+    return checkOllamaForGame(llm.base_url ?? OLLAMA_DEFAULT_BASE_URL, llm.model ?? '');
+  }
+
+  async function ollamaModelPicked(): Promise<OllamaPickProblem | null> {
+    try {
+      return await handOverOllamaModel({ sessions: () => sessions.values(), loadConfig: loadUserConfig, check: ollamaGameProblem });
+    } catch (err) {
+      logger.warn(`ollamaModelPicked: ${(err as Error).message}`);
+      return null;
+    }
   }
 
   async function canLaunch(characterId: string): Promise<boolean> {
@@ -2849,14 +2863,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     stop: (characterId?: string, reason: StopReason = 'user_stop') =>
       characterId ? _stop(characterId, STOP_TIMEOUT_MS, reason) : _stopAll(STOP_TIMEOUT_MS, reason),
     switchBackend: _switchBackend,
-    ollamaModelPicked: async () => {
-      try {
-        if (![...sessions.values()].some((s) => s.backendKind === 'local' && s.llmProvider === 'ollama')) return;
-        handOverOllamaModel(sessions.values(), await loadUserConfig());
-      } catch (err) {
-        logger.warn(`ollamaModelPicked: ${(err as Error).message}`);
-      }
-    },
+    ollamaModelPicked,
     getActiveId: () => {
       const first = sessions.keys().next();
       return first.done ? null : first.value;

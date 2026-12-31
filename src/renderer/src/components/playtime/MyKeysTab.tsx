@@ -15,6 +15,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { UserConfig } from '@shared/characterSchema';
 import { DEFAULT_MODELS } from '@shared/llmCatalog';
+import { OLLAMA_PICK_COPY } from '@shared/ollamaGame';
 import {
   DEFAULT_SPEND_ALERT_USD,
   EMPTY_LEDGER,
@@ -96,6 +97,9 @@ export function BrainSection({
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
+  // T891: why a running game did not take the Ollama model picked last.
+  const [pickError, setPickError] = useState<string | null>(null);
+  const pick = useRef(0);
   // T823: a new key is checked before it replaces the saved one. Cancel, a
   // provider change or leaving drops the check, and its answer with it.
   const [checking, setChecking] = useState(false);
@@ -106,7 +110,7 @@ export function BrainSection({
     setChecking(false);
     setAnyway(false);
   };
-  useEffect(() => () => void (attempt.current += 1), []);
+  useEffect(() => () => void ((attempt.current += 1), (pick.current += 1)), []);
   const keyless = provider === 'ollama';
 
   useEffect(() => {
@@ -129,13 +133,18 @@ export function BrainSection({
   })();
   const model = stored ?? DEFAULT_MODELS[provider];
 
-  const onPickModel = (id: string): void => {
-    void persist((c) => {
+  const onPickModel = async (id: string): Promise<void> => {
+    const mine = ++pick.current;
+    setPickError(null);
+    const ok = await persist((c) => {
       const pc = { ...((c.provider_config as Record<string, unknown> | undefined) ?? {}) };
       const prev = pc[provider];
       pc[provider] = { ...(prev && typeof prev === 'object' ? (prev as Record<string, unknown>) : {}), model: id };
       return { ...c, provider_config: pc };
     });
+    if (!ok || provider !== 'ollama') return;
+    const why = await sei.llmOllamaPicked().catch(() => null);
+    if (why && mine === pick.current) setPickError(t(OLLAMA_PICK_COPY[why], { model: id }));
   };
 
   // A different vendor: the saved key belongs to the old one (it would 401
@@ -144,6 +153,8 @@ export function BrainSection({
   const onChangeProvider = async (next: Provider): Promise<void> => {
     if (next === provider || next === 'chatgpt') return;
     dropCheck();
+    pick.current += 1;
+    setPickError(null);
     const ok = await persist((c) => ({ ...c, provider: next, provider_config: c.provider_config ?? {} }));
     if (!ok) return;
     try {
@@ -240,7 +251,7 @@ export function BrainSection({
                 provider={provider}
                 value={model}
                 enabled={hasKey || keyless}
-                onPick={onPickModel}
+                onPick={(id) => void onPickModel(id)}
                 onError={setListError}
               />
               {keyless ? (
@@ -262,6 +273,10 @@ export function BrainSection({
       {error ? (
         <p className={`${styles.note} ${styles.noteError}`} role="alert">
           {error}
+        </p>
+      ) : pickError && !editing ? (
+        <p className={`${styles.note} ${styles.noteError}`} role="alert">
+          {pickError}
         </p>
       ) : listError && !editing ? (
         <p className={`${styles.note} ${styles.noteError}`} role="alert">

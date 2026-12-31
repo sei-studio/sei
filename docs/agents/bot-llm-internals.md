@@ -1162,11 +1162,16 @@ built for the loop itself.
     refusal corrects our estimate and is asked again. Our estimate is double
     for Russian or Japanese, so Ollama's own count corrects it downwards too
     (only when it is sure to be of the whole prompt: `learnScale`), and before
-    a model is called too small Ollama is asked for that count.
+    a model is called too small Ollama is asked for that count, at a normal
+    game's size (a refusal has the count too) and within the call's time.
   - A long job (`ollamaTrim.js`): when the history no longer fits, whole steps
     (a call with its results) are left out, oldest first, never the first turn,
-    the player's newest line or the newest step. Older lines of theirs stay
-    while they fit (`noteLineTurn`). About half of the room is freed at once,
+    the player's newest line or the newest step. What was said in those steps
+    stays in the first turn as one short talk: older lines of theirs while they
+    fit (`noteLineTurn`), her answers to them and her newest lines, and that she
+    has greeted and answered. Without her own words she followed the first turn
+    again after every cut ("greet them, answer their line"). A line she still
+    owes an answer keeps its whole text. About half of the room is freed at once,
     so the start of the prompt stays the same for many turns. Only when the
     first turn and the newest step alone do not fit is it
     `OLLAMA_PROMPT_TOO_LONG`: the player is told (`too_small`, at most every ten
@@ -1182,7 +1187,11 @@ built for the loop itself.
     waiting ends as cut. Not for a model on Ollama's own servers (`...-cloud`):
     each call there uses up the player's allowance.
   - Another Ollama model picked in Playtime goes to the running game
-    (`main/ollamaLiveModel.ts`, the same message as a switch to the own key).
+    (`main/ollamaLiveModel.ts`, the same message as a switch to the own key),
+    after the check a launch makes (`checkOllamaForGame`). One that cannot play
+    is not handed over and Playtime says why. A backend switch that comes while
+    she joins is kept (`_backendBeforeRunning`), and between two bodies it goes
+    into the live config (`bot/index.js setBackend`).
     Any other change of the player's own AI waits for the next game.
   - Too slow (`turnEstimateMs`): the warm-up gives the reading speed, counted
     for `TURN_NEW_TOKENS`; a real turn counts with the time its reading took;
@@ -1196,7 +1205,8 @@ built for the loop itself.
     with "Switch to Sei"). `unfinishedLine.js` tells them about a line the
     model is still working on after 45 s. While the warm-up runs (up to
     `WARMUP_LOADING_MS`) it says once that the model is still loading, and the
-    45 s start after it. A late answer is still said: nothing
+    45 s start after it. Her next line
+    sends `answered`, which takes that row away. A late answer is still said: nothing
     in the say() path looks at the age of the line.
   - What Ollama can reuse: system prompt and tools never change in a session,
     and from one line to the next about 14,100 of 16,500 tokens are the same.

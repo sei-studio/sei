@@ -47,6 +47,21 @@ describe('OLLAMA_GAME notice', { timeout: 30_000 }, () => {
     expect(useChatStore.getState().messages.c1).toHaveLength(1);
   });
 
+  it('still loading: gone when she has answered, in the game or in the app', async () => {
+    const { useChatStore } = await import('./useChatStore');
+    const rows = () => useChatStore.getState().messages.c1.map((m) => m.text);
+    push({ characterId: 'c1', message: notice(1, 'loading') });
+    push({ characterId: 'c1', message: notice(2, 'answered') });
+    expect(rows()).toEqual([]);
+    push({ characterId: 'c1', message: notice(3, 'loading') });
+    push({ characterId: 'c1', message: { id: 'm1', role: 'companion', text: 'hey', ts: 4 } });
+    await vi.waitFor(() => expect(rows()).toEqual(['hey']), { timeout: 5000 });
+    // Every other row stays.
+    push({ characterId: 'c1', message: notice(5, 'unfinished') });
+    push({ characterId: 'c1', message: notice(6, 'answered') });
+    expect(rows()).toHaveLength(2);
+  });
+
   it('is the status line of a live call until she speaks', async () => {
     const { registerVoiceHooks } = await import('../voice/voiceBridge');
     const onCallNotice = vi.fn();

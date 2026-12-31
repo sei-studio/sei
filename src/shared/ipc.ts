@@ -20,7 +20,7 @@ import type { RoomState } from './seilinkRoom';
 import type { SeilinkAvailability, SeilinkHostStatus, SeilinkOfferVia, SeilinkOpenEditor, SeilinkStageRequest, SeilinkStageResult } from './seilinkHost';
 import type { SeilinkEditorEvent, SeilinkEditorSync } from './seilinkTogether';
 import type { BackseatFailReason } from './backseatFailure';
-import type { OllamaGameReason } from './ollamaGame';
+import type { OLLAMA_ANSWERED, OllamaGameReason, OllamaPickProblem } from './ollamaGame';
 import type { OpenAtLoginState, OpenAtLoginUiSurface } from './openAtLogin';
 import type { RoomDisplayChoices } from './seilinkDisplay';
 import type { AnimaCutout, AnimaShownKind, AnimaStatus, AnimaTrigger } from './anima';
@@ -683,7 +683,7 @@ export interface ChatMessage {
    * T891: a model on the player's computer that cannot keep up with a game
    * (OLLAMA_GAME, shared/ollamaGame.ts); same treatment as BYOK_QUOTA.
    */
-  notice?: { code: 'BYOK_QUOTA'; provider: string } | { code: 'BACKSEAT_FAILED'; reason: BackseatFailReason } | { code: 'GREETING_FAILED'; error: string } | { code: 'OLLAMA_GAME'; reason: OllamaGameReason; seconds?: number };
+  notice?: { code: 'BYOK_QUOTA'; provider: string } | { code: 'BACKSEAT_FAILED'; reason: BackseatFailReason } | { code: 'GREETING_FAILED'; error: string } | { code: 'OLLAMA_GAME'; reason: OllamaGameReason | typeof OLLAMA_ANSWERED; seconds?: number };
 }
 
 /** Result of a chat turn. `launch` is set when the companion called launch(). */
@@ -3941,6 +3941,8 @@ export interface RendererApi {
   llmListModels(provider: string): Promise<LlmListModelsResult>;
   /** Can this key answer? `key` = one just typed (checked, not saved); else the saved one. */
   llmCheckKey(provider: string, key?: string): Promise<OwnKeyVerdict>;
+  /** T891: hand the picked Ollama model to running games. Why it was not taken, or null. */
+  llmOllamaPicked(): Promise<OllamaPickProblem | null>;
   llmTest(provider: string, model: string): Promise<LlmTestResult>;
   /**
    * 261017 (issue #46): "Continue with ChatGPT" (the ChatGPT plan provider).
@@ -4430,6 +4432,7 @@ export const IpcChannel = {
   llm: {
     listModels: 'llm:list-models',
     checkKey: 'llm:check-key',
+    ollamaPicked: 'llm:ollama-picked',
     test: 'llm:test',
     capability: 'llm:capability',
     capabilityGet: 'llm:capability-get',

@@ -38,6 +38,23 @@ describe('unfinished line', () => {
     later(4000)
     expect([saidLoading, told]).toEqual([1, 1])
   })
+  it('still loading was shown: her next line takes it away, once', () => {
+    const onAnswered = vi.fn()
+    u = createUnfinishedLine({ onUnfinished: () => {}, loading: () => true, onAnswered })
+    u.said()
+    u.line(); u.callStarted(); later(LOADING_TELL_MS + 1000)
+    expect(onAnswered).not.toHaveBeenCalled()
+    u.said(); u.said()
+    expect(onAnswered).toHaveBeenCalledTimes(1)
+  })
+  it('another model during the game: its long load is told too', () => {
+    const onLoading = vi.fn()
+    u = createUnfinishedLine({ onUnfinished: () => {}, loading: () => true, onLoading })
+    u.line(); u.callStarted(); later(20_000); u.callEnded('ok')
+    u.stop()
+    u.line(); u.callStarted(); later(20_000)
+    expect(onLoading).toHaveBeenCalledTimes(2)
+  })
   it('a short loading is not mentioned', () => {
     let loading = true
     const said = vi.fn()

@@ -85,6 +85,15 @@ describe('composer start() against a fake stardew runtime', () => {
     handle.setDashboardWatch(true)
     expect(seen.watch).toBe(true)
 
+    // Between two bodies there is no brain: the next one is built from the config.
+    const live = { ...config, anthropic: {}, llm: { provider: 'ollama', providers: { ollama: { model: 'qwen3:14b' } } } }
+    const two = fakeRuntime()
+    const other = await start(live, { runtime: two.mod })
+    two.seen.hooks.onBrainLost()
+    other.setBackend({ api_key: '', llm: { provider: 'ollama', model: 'qwen3:4b' } })
+    expect(two.brain.setBackend).not.toHaveBeenCalled()
+    expect(live.llm.providers.ollama.model).toBe('qwen3:4b')
+
     await handle.stop()
     expect(seen.stopped).toBe(1)
     // After the body is gone nothing is forwarded (no throw either).

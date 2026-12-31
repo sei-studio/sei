@@ -85,7 +85,9 @@ stays in Settings > Account because it is an account setting).
   after 45 s, at most every ten minutes), `too_small` (a line she cannot
   answer because the model holds too little, at most every ten minutes) and
   `loading` (a line waits while the model still loads; no button). A model
-  picked here reaches a running Ollama game (`main/ollamaLiveModel.ts`). How it
+  picked here reaches a running Ollama game (`main/ollamaLiveModel.ts`); one
+  that cannot play does not, and the line under the picker says why
+  (`llmOllamaPicked`, `OLLAMA_PICK_COPY`). How it
   is measured: bot-llm-internals.md, "Ollama in a game".
   In a game, a key refused three times over at least a minute, with no answer
   in between, stops the session with `INVALID_API_KEY`
