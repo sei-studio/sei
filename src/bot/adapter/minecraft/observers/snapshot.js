@@ -106,7 +106,16 @@ export function resolveOwner(bot, pinUsername, companions) {
     ([name]) => name !== self && !compSet.has(name.toLowerCase()),
   )
   if (humans.length === 1) return { username: humans[0][0], player: humans[0][1] }
+  // 261231: a friend has joined and nobody goes by the pinned name. The one she
+  // was alone with before that is still the player (noteOwner).
+  const known = bot?._seiOwnerLogin
+  if (known && players[known]) return { username: known, player: players[known] }
   return null
+}
+
+/** Keep the first login that was the player's, for when more people join. */
+export function noteOwner(bot, owner) {
+  if (owner && !bot._seiOwnerLogin) bot._seiOwnerLogin = owner.username
 }
 
 // 260703 — owner-distance NaN guard. Right after combat / a teleport / a
@@ -375,6 +384,7 @@ export function composeSnapshot(bot, opts = {}) {
   // `nearby entities` so the player can't be evicted by entity congestion, and
   // it's what the owner-whereabouts line reads coords from below.
   const owner = resolveOwner(bot, pinUsername ?? null, companions)
+  noteOwner(bot, owner)
   const ownerPinName = owner?.username ?? (pinUsername ?? null)
   // 261106 (quality pass 44): while attackEntity runs, the mob it is on is
   // listed even when the sight filter would hide it (a zombie in the river),
