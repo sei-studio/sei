@@ -493,12 +493,18 @@ export const useChatStore = create<ChatState>((set, get) => {
         return;
       }
       // System rows ("joined your world", play/call records) are UI facts, not
-      // someone typing: they land at once and never sit behind the queue.
+      // someone typing: they land at once and never sit behind the queue. Only
+      // a play row lets her lines that came before it be typed first, so the
+      // screen has the order of the history.
+      const epoch = scopeEpoch;
       if (message.role !== 'companion') {
-        revealPushed(characterId, message);
+        if (message.event?.kind === 'play' && (pushPending[characterId] ?? 0) > 0) {
+          pushQueue[characterId] = pushQueue[characterId].then(() => {
+            if (epoch === scopeEpoch) revealPushed(characterId, message);
+          });
+        } else revealPushed(characterId, message);
         return;
       }
-      const epoch = scopeEpoch;
       const first = (pushPending[characterId] ?? 0) === 0;
       pushPending[characterId] = (pushPending[characterId] ?? 0) + 1;
       set((s) => ({ awaiting: { ...s.awaiting, [characterId]: true } }));

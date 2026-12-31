@@ -1372,7 +1372,31 @@ describe('Fleet Battle with three shots a turn', () => {
     expect((await chatStore.readAll(CHAR)).some((m) => m.text === 'did I win?')).toBe(false);
   });
 
-  it('an answer waits only for the shots that were fired when it was asked', async () => {
+  it('asked while she is choosing her shots: the answer knows them, so it waits until they are down', async () => {
+    __setBattleshipTestHooks({ provider, shotsPerTurn: 3, sleep: async () => {}, boardSlackMs: 60_000 });
+    let shoot: ((r: FakeReply) => void) | null = null;
+    let asked = false;
+    reply = fleetOr((p) => {
+      if (lastUserText(p).includes('how is it going')) { asked = true; return { content: [text('I just hit something.')] }; }
+      return new Promise<FakeReply>((r) => { shoot = r; });
+    });
+    await startBattle();
+    await playerMove(CHAR, at('J1 A1'));
+    await waitFor(() => shoot);
+    const sent = handlePlayerChat({ characterId: CHAR, text: 'how is it going' });
+    await pause(20);
+    watching = false;
+    shoot!(fire('A2 C3 E5'));
+    await waitFor(() => asked);
+    await pause(40);
+    expect(state().aiShots).toBe(3);
+    expect(companion()).toEqual([]);
+    seenAll();
+    await sent;
+    expect(companion()).toEqual(['I just hit something']);
+  });
+
+  it('an answer waits only for the shots that were fired when she began it, not for a later turn', async () => {
     __setBattleshipTestHooks({ provider, shotsPerTurn: 3, sleep: async () => {}, boardSlackMs: 60_000 });
     let asked = false;
     let answer = (_: FakeReply): void => {};

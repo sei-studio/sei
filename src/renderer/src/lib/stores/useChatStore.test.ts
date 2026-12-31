@@ -218,6 +218,36 @@ describe('useChatStore — paced arrival for pushed bubbles', () => {
     expect(store.getState().messages.c1.map((m) => m.id)).toEqual(['hers', 'row2']);
   });
 
+  it('a play row waits behind her lines that are still being typed, for her only, and never outlives a cleared queue (T829)', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = await loadStore();
+      const row = (id: string): ChatMessage => ({ id, role: 'system', text: 'You played', ts: 200, event: { kind: 'play', game: 'Fleet Battle', durationMs: 1 } });
+      const ids = (c: string): string[] => (store.getState().messages[c] ?? []).map((m) => m.id);
+      pushHandler({ characterId: 'c1', message: companion('answer', 'hi') });
+      pushHandler({ characterId: 'c1', message: row('row') });
+      pushHandler({ characterId: 'c1', message: companion('last', 'gg') });
+      pushHandler({ characterId: 'c2', message: row('other') });
+      expect(ids('c1')).toEqual([]);
+      expect(ids('c2')).toEqual(['other']);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(ids('c1')).toEqual(['answer', 'row']);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(ids('c1')).toEqual(['answer', 'row', 'last']);
+      expect(store.getState().awaiting.c1).toBe(false);
+
+      // Another account: the old row is dropped with its lines, a new one lands at once.
+      pushHandler({ characterId: 'c1', message: companion('old', 'hi') });
+      pushHandler({ characterId: 'c1', message: row('old row') });
+      store.getState().resetForScope();
+      pushHandler({ characterId: 'c1', message: row('new row') });
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(ids('c1')).toEqual(['new row']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('paces each character independently', async () => {
     vi.useFakeTimers();
     try {

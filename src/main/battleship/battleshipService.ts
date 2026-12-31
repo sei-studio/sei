@@ -198,7 +198,7 @@ interface Session {
   names: { player: string; me: string };
   queue: Queue | null;
   /** Player lines waiting for ONE coalesced reply (id + text: the reply quotes them). */
-  chatBuffer: Array<{ id: string; text: string; voiceCall: boolean; board: BoardMark; resolve: (r: ChatSendResult) => void; reject: (err: unknown) => void }>;
+  chatBuffer: Array<{ id: string; text: string; voiceCall: boolean; resolve: (r: ChatSendResult) => void; reject: (err: unknown) => void }>;
   /** Per-game variety nudge for the placement turn (placementLean). */
   placeLean: string;
   /** Ships of hers that already stand while her fleet is not whole yet (readFleet). */
@@ -635,7 +635,7 @@ export async function handlePlayerChat(args: {
   s.lastActivityAt = Date.now();
   s.spoke = true;
   return await new Promise<ChatSendResult>((resolve, reject) => {
-    s.chatBuffer.push({ id: userMsg.id, text: args.text, voiceCall: args.voiceCall === true, board: boardMark(s), resolve, reject });
+    s.chatBuffer.push({ id: userMsg.id, text: args.text, voiceCall: args.voiceCall === true, resolve, reject });
     if (!s.queue) {
       flushChatBuffer(s);
       return;
@@ -1212,13 +1212,14 @@ async function dispatchChat(s: Session): Promise<void> {
   let failed: unknown = null;
   const seq = s.turnSeq;
   let over = (): void => {};
-  // The answer waits for the shots that were fired when they asked, not for
+  // The answer waits for the shots it can know of (turnBlock below), not for
   // later ones. Given up meanwhile: it is still said, ahead of the play row
   // and her last line, because they asked for it.
+  const known = boardMark(s);
   const hold = async (): Promise<boolean> => {
     const live = s.turnSeq === seq;
     if (live) s.heldAnswer = new Promise<void>((resolve) => { over = resolve; });
-    await untilShown(s, entries[entries.length - 1].board);
+    await untilShown(s, known);
     return live && s.result?.reason === 'resign' && sessions.get(s.characterId) === s;
   };
   try {

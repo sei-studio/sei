@@ -1581,7 +1581,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   ipcMain.handle(IpcChannel.chat.send, async (_event, argsRaw: unknown) => {
     // 261106 reply_latency: the player's wait starts when the send arrives
     // (the world-detection pass below is part of it). replyLatency.ts.
-    const sentAt = Date.now();
+    let sentAt = Date.now();
     const args = z
       .object({
         characterId: IdSchema,
@@ -1666,6 +1666,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       }
       const battleship = await import('./battleship/battleshipService');
       // Asked without a live game too: one that just ended may still be landing.
+      const askedAt = Date.now();
       const handled = await battleship.handlePlayerChat({
         characterId: args.characterId,
         text: routedText,
@@ -1674,6 +1675,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         typed: args.typed,
       });
       if (handled) return handled;
+      sentAt += Date.now() - askedAt; // waiting for the board is not her reply time
     }
     // Fresh world-detection pass before the prompt is built (260703): the
     // "is my world open?" answer must not come from a stale poll. ~60-100ms.
