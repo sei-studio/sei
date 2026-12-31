@@ -32,11 +32,13 @@ a call the player opens in that time. Whoever she said goodbye to counts as her
 player for this, also when `fromOwner` names someone else. `last_action_result`
 then says that she said goodbye, is still here, and what was stopped, and the
 turn on the line carries `NUDGES.goodbyeHeld`. That turn decides: `quit_game`
-leaves right away with no second goodbye (`farewell` is not sent), starting an
+leaves right away with no second goodbye (`farewell` is sent only when she has
+talked since the first one, `NUDGES.goodbyeHeldTalked`; an answer goes in `say`), starting an
 action or a goal is staying. If it does neither, or its calls failed for good,
 the goodbye stands with a new wait, and one small call (`goodbyeQuestion`, tools
 `leave_game` / `stay_in_game`, the last lines as its only input) decides while the
-wait runs; no tool or a failed call means she leaves. What she said does not
+wait runs; a call that fails or picks nothing is tried once more after
+`ASK_AGAIN_MS`, then she leaves. What she said does not
 count, since "ok, staying" and "sleep well" look the same to the code. One such
 call per line, and after `MAX_FULL_WAITS` full waits the next ones are short. A
 call holds her only while it is open until the player has said something on it.

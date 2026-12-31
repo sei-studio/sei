@@ -19,6 +19,8 @@ export const LEAVE_GRACE_MS = 20_000
 /** After this many full waits for one goodbye the next ones are short: she does not hang on forever. */
 export const MAX_FULL_WAITS = 2
 export const LEAVE_SHORT_MS = 3_000
+/** Between a leave-or-stay call that failed or picked nothing and its second try. */
+export const ASK_AGAIN_MS = 6_000
 const BUSY_RECHECK_MS = 250
 
 /**
@@ -83,7 +85,7 @@ export function createLeaving({ onLeave, onBegin = () => {}, busy = () => false 
   }
 }
 
-/** The small call that decides whether her goodbye stands. No tool called: it does. */
+/** The small call that decides whether her goodbye stands. */
 export function goodbyeQuestion({ game, lines }) {
   const tool = (name, description) => ({ name, description, input_schema: { type: 'object', properties: {}, additionalProperties: false } })
   return {
@@ -94,4 +96,18 @@ export function goodbyeQuestion({ game, lines }) {
     ],
     messages: [{ role: 'user', content: `The last lines, oldest first:\n${lines.join('\n')}\n\nDo you leave or stay?` }],
   }
+}
+
+/**
+ * What that call picked, or null. Some models write the tool's name as text
+ * instead of calling it; that is a pick too when it names only one of them.
+ * @returns {'leave_game' | 'stay_in_game' | null}
+ */
+export function goodbyeChoice(resp) {
+  const picked = (has) => {
+    const names = ['leave_game', 'stay_in_game'].filter(has)
+    return names.length === 1 ? names[0] : null
+  }
+  const uses = resp?.toolUses ?? []
+  return uses.length ? picked((n) => uses.some((u) => u.name === n)) : picked((n) => String(resp?.text ?? '').includes(n))
 }

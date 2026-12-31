@@ -741,6 +741,16 @@ describe('a line after her goodbye that she neither answers with quit_game nor w
     expect(c.onQuit).not.toHaveBeenCalled()
   })
 
+  it('ending a follow is not starting something: she still leaves after a closing line', async () => {
+    const c = await companion([quit('cya'), act('unfollow'), nothing], { choice: 'leave_game' })
+    await c.line('gtg')
+    await c.line('thanks!')
+    await pass(LEAVE_GRACE_MS + 5_000)
+    expect(c.model.asks).toHaveLength(1)
+    expect(c.onStayed).not.toHaveBeenCalled()
+    expect(c.onQuit).toHaveBeenCalledTimes(1)
+  })
+
   it('line after line: each is asked about once, and the waits get short', async () => {
     const c = await companion([quit('cya'), endLoop], { choice: 'leave_game' })
     await c.line('gtg')
@@ -751,15 +761,133 @@ describe('a line after her goodbye that she neither answers with quit_game nor w
     expect(c.onQuit).toHaveBeenCalledTimes(1)
   })
 
-  it('no choice, or the call fails: her goodbye stands', async () => {
+  it('no choice twice, or the call fails twice: her goodbye stands', async () => {
     for (const choice of [() => nothing, fails]) {
       const c = await companion([quit('cya'), endLoop], { choice })
       await c.line('gtg')
       await c.line('<3')
       await pass(LEAVE_GRACE_MS + 2_000)
+      expect(c.model.asks).toHaveLength(2)
       expect(c.onQuit).toHaveBeenCalledTimes(1)
     }
   }, 60_000)
+
+  it('one failed or empty call does not send her away: it is tried once more', async () => {
+    for (const first of [fails, () => nothing, () => ({ text: '', toolUses: [], stopReason: 'refusal' })]) {
+      const picks = [first, () => ({ text: '', toolUses: [{ id: 'c', name: 'stay_in_game', input: {} }] })]
+      const c = await companion([quit('cya'), say("ok i'm staying"), nothing], { choice: () => picks.shift()() })
+      await c.line('bye')
+      await c.line('no wait, stay')
+      await pass(LEAVE_GRACE_MS + 10_000)
+      expect(c.model.asks).toHaveLength(2)
+      expect(c.onStayed).toHaveBeenCalledTimes(1)
+      expect(c.onQuit).not.toHaveBeenCalled()
+    }
+  }, 60_000)
+
+  it('the name of the tool written as text is a pick, both names are none', async () => {
+    for (const [text, asks, quits] of [['stay_in_game', 1, 0], ['<leave_game/>', 1, 1], ['leave_game or stay_in_game?', 2, 1]]) {
+      const c = await companion([quit('cya'), say('mhm'), nothing], { choice: () => ({ text, toolUses: [] }) })
+      await c.line('bye')
+      await c.line('hm')
+      await pass(LEAVE_GRACE_MS + 10_000)
+      expect([text, c.model.asks.length, c.onQuit.mock.calls.length]).toEqual([text, asks, quits])
+    }
+  }, 60_000)
+
+  it('a stop between the two tries: no second call', async () => {
+    const c = await companion([quit('cya'), say('mhm'), nothing], { choice: fails })
+    await c.line('bye')
+    await c.line('hm')
+    await pass(1_000)
+    expect(c.model.asks).toHaveLength(1)
+    await c.brain.stop()
+    await pass(LEAVE_GRACE_MS)
+    expect(c.model.asks).toHaveLength(1)
+    expect(c.onQuit).toHaveBeenCalledTimes(1)
+  })
+
+  it('a line to the other companion does not throw the open question away', async () => {
+    const open = []
+    const c = await companion([quit('later'), say('ok staying'), nothing], { choice: () => new Promise((r) => open.push(r)) })
+    c.brain.setCompanions(['Marv'])
+    c.brain.setVoiceCall(true)
+    for (const text of ['gotta go sui', 'sui wait, stay', 'marv come here']) {
+      c.brain.deliverSeiChat({ from: 'Alex', text, voice: true })
+      await pass(3_000)
+    }
+    expect(open).toHaveLength(1)
+    open[0]({ text: '', toolUses: [{ id: 'c', name: 'stay_in_game', input: {} }] })
+    await pass(LEAVE_GRACE_MS * 2)
+    expect(c.onStayed).toHaveBeenCalledTimes(1)
+    expect(c.onQuit).not.toHaveBeenCalled()
+  })
+
+  it('a call opened and closed while the question is open: it is asked again', async () => {
+    let first = true
+    const never = () => new Promise(() => {})
+    const c = await companion([quit('cya'), say('ok staying'), nothing], { choice: () => {
+      if (first) { first = false; return never() }
+      return { text: '', toolUses: [{ id: 'c', name: 'stay_in_game', input: {} }] }
+    } })
+    await c.line('bye')
+    await c.line('no wait, stay')
+    c.brain.setVoiceCall(true)
+    await pass(3_000)
+    c.brain.setVoiceCall(false)
+    await pass(LEAVE_GRACE_MS * 2)
+    expect(c.model.asks).toHaveLength(2)
+    expect(c.onQuit).not.toHaveBeenCalled()
+  })
+
+  it('a pause during her turn on the line: the question is asked when the game goes on', async () => {
+    const cut = ({ signal }) => new Promise((_, no) => signal.addEventListener('abort', () => no(Object.assign(new Error('aborted'), { name: 'AbortError' }))))
+    for (const [text, choice, quits] of [['<3', 'leave_game', 1], ['no wait, stay', 'stay_in_game', 0]]) {
+      const c = await companion([quit('cya'), cut, nothing], { choice })
+      await c.line('bye')
+      await c.line(text)
+      expect(c.model.calls).toHaveLength(2)
+      c.brain.setGamePaused(true)
+      await pass(60_000)
+      expect(c.onQuit).not.toHaveBeenCalled()
+      c.brain.setGamePaused(false)
+      await pass(LEAVE_GRACE_MS * 3)
+      expect(c.model.asks).toHaveLength(1)
+      expect([text, c.onQuit.mock.calls.length]).toEqual([text, quits])
+    }
+  }, 60_000)
+
+  it('she said she stays and then they do leave: that goodbye is said', async () => {
+    // The question about "stay" is still open when the next line comes.
+    const c = await companion([quit('cya'), say('ok staying'), quit('ok really bye'), nothing], { choice: () => new Promise(() => {}) })
+    await c.line('bye')
+    await c.line('no wait, stay')
+    await c.line('ok now i really have to go')
+    expect(c.model.calls[2]).toContain(NUDGES.goodbyeHeldTalked)
+    await pass(5_000)
+    expect(c.said).toEqual(['cya', 'ok staying', 'ok really bye'])
+    expect(c.onQuit).toHaveBeenCalledTimes(1)
+  })
+
+  it('small talk that was part of the goodbye brings no second one', async () => {
+    const c = await companion([quit('cya'), say('anytime'), quit('bye again')], { choice: 'leave_game' })
+    await c.line('gtg')
+    await c.line('thanks!')
+    await c.line('<3')
+    await pass(3_000)
+    expect(c.said).toEqual(['cya', 'anytime'])
+    expect(c.onQuit).toHaveBeenCalledTimes(1)
+  })
+
+  it('a question after her goodbye: the answer goes out, the goodbye not twice', async () => {
+    const both = { text: '', toolUses: [say('in the chest by the door').toolUses[0], quit('bye again').toolUses[0]] }
+    const c = await companion([quit('cya'), both])
+    await c.line('gtg')
+    await c.line('where did you put the axe?')
+    await pass(3_000)
+    expect(c.said).toEqual(['cya', 'in the chest by the door'])
+    expect(c.onQuit).toHaveBeenCalledTimes(1)
+  })
 
   it('a new line while the question is open: the old answer no longer counts', async () => {
     const open = []

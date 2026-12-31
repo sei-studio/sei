@@ -1292,7 +1292,9 @@ export const NUDGES = {
   },
   // They answered her goodbye before she was gone (leaving.js). Rides only the
   // turn that answers that line.
-  goodbyeHeld: 'You said goodbye a moment ago and called quit_game, and this line came before you were gone, so you are still in the game. If it belongs to the goodbye, like a thank you or a last word, they are still leaving: call quit_game again and you go right away. They already have your goodbye, so use say() only if their line needs an answer. If they are still playing or want you here, stay and carry on with them.',
+  goodbyeHeld: 'You said goodbye a moment ago and called quit_game, and this line came before you were gone, so you are still in the game. If it belongs to the goodbye, like a thank you or a last word, they are still leaving: call quit_game again and you go right away. They already have your goodbye, so `farewell` is not spoken this time. If their line asks you something, answer it with say() in the same turn, that is what they hear. If they are still playing or want you here, stay and carry on with them.',
+  // The same, when she has talked with them since that goodbye.
+  goodbyeHeldTalked: 'You said goodbye a moment ago and called quit_game, you have talked since, and you are still in the game. If they are leaving now, call quit_game again with your goodbye in `farewell` and you go right away. If they are still playing or want you here, stay and carry on with them.',
   // The same line, when her turn on it called nothing at all.
   goodbyeUnanswered: (line) => `${line.who ? `${line.who} ` : 'The player '}said: "${line.tagged}". Your last turn called no tool, so they heard nothing back from you. If their line belongs to the goodbye, call quit_game again and go, they already have your goodbye. If they are still playing or want you here, answer them with one short say().`,
   // A line of the player's that is not for her by itself (on a call, it names
