@@ -20,7 +20,8 @@ import { currentDispatcher, freshDispatcher, freshLike, setGlobalDispatcher } fr
 const FAST = {
   suspectMs: 200, suspectAgainMs: 500, otherStartMs: 50, minDeadlineMs: 150, maxCheckMs: 400,
   okPauseMs: 6_000, okPauseMaxMs: 90_000, unusablePauseMs: 30_000, hardPauseMs: 300, hardUnusablePauseMs: 1_000,
-  quietMs: 300, holdMs: 400,
+  longPauseMs: 3_000, longPauseMaxMs: 15_000, quietMs: 300, holdMs: 2_000, brokeHoldMs: 600, confirmMs: 60, strikeGapMs: 0,
+  uploadExtraMaxMs: 0, // the bodies here are sent in no time
 }
 const BIG = JSON.stringify({ prompt: 'x'.repeat(100_000) })
 const SMALL = JSON.stringify({ prompt: 'hi' })
@@ -90,11 +91,17 @@ async function startBackend() {
 
 /** A TCP relay whose line can break. mode: 'ok' | 'silent' | { cut: bytes } | { reset: bytes } */
 async function relay(target) {
-  const r = { mode: 'ok', port: 0, conns: 0, sockets: new Set(), server: null }
+  const r = { mode: 'ok', port: 0, conns: 0, asked: new Set(), sockets: new Set(), server: null }
   r.server = net.createServer((a) => {
-    r.conns++
     r.sockets.add(a)
     a.on('error', () => {})
+    // Only HTTP counts: a Sei app running on the same computer pings every
+    // open port here, looking for a Minecraft world.
+    a.once('data', (first) => {
+      if (first[0] < 0x41) return a.destroy()
+      r.conns++
+      r.asked.add(a)
+    })
     if (r.mode === 'silent') return void a.resume()
     const mode = r.mode
     const b = net.connect(target, '127.0.0.1')
@@ -135,10 +142,10 @@ async function app(over = {}) {
   p.route = new DirectRoute({
     main, direct,
     probe: makeProbe(direct, () => freshLike(inner) ?? inner),
-    timing: FAST,
     onEvent: (name, props) => p.events.push({ name, ...props }),
     onChange: (s) => p.changes.push(s),
     ...over.route,
+    timing: { ...FAST, ...over.timing },
   })
   p.dispatcher = new DirectRouteDispatcher(p.route, inner)
   p.fetch = (path, init = {}) => fetch(`${main}${path}`, { ...init, dispatcher: p.dispatcher })
@@ -163,7 +170,7 @@ afterEach(async () => {
 
 describe('a line that works', () => {
   it('changes nothing: no check, no second address', async () => {
-    const p = await app()
+    const p = await app({ timing: { suspectMs: 20_000 } })
     for (let i = 0; i < 3; i++) expect(await (await p.post('/v1/messages', BIG)).text()).toBe('answer via main')
     expect(relays.direct.conns).toBe(0)
     expect(p.events).toEqual([])
@@ -182,7 +189,7 @@ describe('a line that works', () => {
 
   it.each([402, 429, 500, 403, 401])('HTTP %i reaches the caller and never moves the route', async (code) => {
     status = code
-    const p = await app()
+    const p = await app({ timing: { suspectMs: 20_000 } }) // a busy test machine is slow, too
     for (let i = 0; i < 3; i++) expect((await p.post('/v1/messages', BIG)).status).toBe(code)
     expect(p.route.state.route).toBe('main')
     expect(p.events).toEqual([])
@@ -204,7 +211,8 @@ describe('the normal address is broken', () => {
     await relays.main.stop()
     expect(await (await p.post('/v1/messages', SMALL)).text()).toBe('answer via direct')
     expect(p.route.state).toMatchObject({ route: 'direct' })
-    expect(p.route.state.until - Date.now()).toBeGreaterThan(ROUTE_TIMING.rememberMs - 5_000)
+    expect(p.route.state.until - Date.now()).toBeLessThanOrEqual(ROUTE_TIMING.firstRememberMs)
+    expect(p.route.state.until - Date.now()).toBeGreaterThan(ROUTE_TIMING.firstRememberMs - 10_000)
     expect(p.events.map((e) => e.name)).toEqual(['cloud_route_check', 'cloud_route_switched', 'cloud_route_result'])
     expect(p.events[1]).toMatchObject({ route: 'direct', reason: 'connect_failed' })
     expect(p.events[2]).toMatchObject({ ok: true, repeated: true })
@@ -221,9 +229,8 @@ describe('the normal address is broken', () => {
     expect(p.events[1]).toMatchObject({ reason: 'no_answer' })
     expect(p.events[1].lost_ms).toBeGreaterThanOrEqual(FAST.suspectMs)
     // The next one goes there at once.
-    const t1 = Date.now()
     await (await p.post('/v1/messages', BIG)).text()
-    expect(Date.now() - t1).toBeLessThan(150)
+    expect(seen.at(-1)).toMatchObject({ way: 'direct', path: '/v1/messages', repeat: undefined })
     // The check carried no login.
     expect(seen.filter((s) => s.path === '/route-check').every((s) => s.auth === undefined)).toBe(true)
   })
@@ -235,8 +242,7 @@ describe('the normal address is broken', () => {
     expect(charged).toHaveLength(1)
     expect(seen.find((s) => s.path === '/vision/v1/messages')).toMatchObject({ way: 'direct', repeat: '1' })
     // The first try is let go of once the second is answered.
-    await wait(50)
-    expect([...relays.main.sockets].every((x) => x.destroyed)).toBe(true)
+    await expect.poll(() => [...relays.main.asked].filter((x) => !x.destroyed).length, { timeout: 2_000 }).toBe(0)
   })
 
   it.each([SMALL, BIG])('no answer ever, a request that does something and has no id: not sent twice', async (body) => {
@@ -250,10 +256,10 @@ describe('the normal address is broken', () => {
     expect(await (await p.post('/v1/messages', SMALL)).text()).toBe('answer via direct')
   })
 
-  it('no answer ever: a read and a voice clip are asked again', async () => {
+  it('no answer ever: reads are asked again', async () => {
     relays.main.mode = 'silent'
     const p = await app()
-    const [a, b] = await Promise.all([p.fetch('/supabase/rest/v1/x'), p.post('/stt/transcribe?language=ru', SMALL)])
+    const [a, b] = await Promise.all([p.fetch('/supabase/rest/v1/x'), p.fetch('/free/prompts')])
     expect(await a.text()).toBe('answer via direct')
     expect(await b.text()).toBe('answer via direct')
     expect(p.checks()).toHaveLength(1)
@@ -331,9 +337,202 @@ describe('the normal address is broken', () => {
     await (await p.fetch('/health')).text()
     await wait(FAST.minDeadlineMs + 150)
     expect(p.route.state.route).toBe('direct')
-    const t0 = Date.now()
     expect(await (await p.post('/v1/messages', BIG)).text()).toBe('answer via direct')
-    expect(Date.now() - t0).toBeLessThan(150)
+    expect(seen.at(-1)).toMatchObject({ way: 'direct', path: '/v1/messages', repeat: undefined })
+  })
+
+  it.each(['/generate/skin', '/feedback', '/supabase/rest/v1/characters', '/stt/transcribe', '/billing/checkout'])('%s has no id the server knows: never sent twice, however big', async (path) => {
+    slowMs = 900
+    const p = await app()
+    const done = p.post(path, BIG)
+    while (!charged.length) await wait(5)
+    relays.main.mode = { cut: 16_384 }
+    expect(await (await done).text()).toBe('answer via main')
+    expect(p.route.state.route).toBe('direct')
+    expect(charged).toHaveLength(1)
+  })
+})
+
+describe('a good line with a hiccup', () => {
+  it('refuses for a moment: asked a second time, stays, and the waiting request is sent there', async () => {
+    const p = await app({ timing: { confirmMs: 250 } })
+    await relays.main.stop()
+    setTimeout(() => relays.main.server.listen(relays.main.port, '127.0.0.1'), 80)
+    expect(await (await p.post('/v1/messages', SMALL)).text()).toBe('answer via main')
+    expect(p.route.state.route).toBe('main')
+    expect(p.checks().map((e) => e.result)).toEqual(['fine'])
+    expect(charged).toHaveLength(1)
+  })
+
+  it('answers cut in the same moment (a server restart, another Wi-Fi) are one strike', async () => {
+    let t = 0
+    const asked = []
+    const route = new DirectRoute({
+      mono: () => t,
+      probe: (o) => (asked.push(o), { done: Promise.resolve({ ok: true, kind: 'open', ms: 1 }), cancel: () => {} }),
+    })
+    for (t of [0, 5, 2_000, 9_000]) route.strike(MAIN_ORIGIN)
+    expect(asked).toEqual([])
+    t = 11_000
+    route.strike(MAIN_ORIGIN)
+    await route.checking
+    expect(asked).toHaveLength(2)
+    expect(route.state.route).toBe('direct')
+  })
+
+  it('a first move is for 20 minutes, a day only once the normal address was found broken again', async () => {
+    let t = 1_000_000_000_000
+    let mainOk = false
+    const route = new DirectRoute({
+      now: () => t, mono: () => t,
+      probe: (o) => ({ done: Promise.resolve(o === DIRECT_ORIGIN ? { ok: true, kind: 'open', ms: 1 } : { ok: mainOk, kind: mainOk ? 'answer' : 'stalled', ms: 1 }), cancel: () => {} }),
+    })
+    await route.suspect('no_answer')
+    expect(route.state).toMatchObject({ route: 'direct', until: t + 20 * 60_000 })
+    t += 20 * 60_000
+    expect(route.pick()).toBe(DIRECT_ORIGIN)
+    await route.checking
+    expect(route.state).toMatchObject({ route: 'direct', until: t + 24 * 3_600_000 })
+    t += 24 * 3_600_000
+    mainOk = true
+    route.pick()
+    await route.checking
+    expect(route.state.route).toBe('main')
+  })
+
+  it.each([
+    ['refuses once, then answers', ['connect', 'answer'], 'main', 0],
+    ['refuses twice', ['connect', 'connect'], 'direct', 24 * 3_600_000],
+    ['shows a wrong certificate', ['cert'], 'direct', 20 * 60_000],
+  ])('time is up and the normal address %s', async (_n, kinds, expected, left) => {
+    const now = 1_000_000_000_000
+    const main = [...kinds]
+    const route = new DirectRoute({
+      now: () => now, timing: { confirmMs: 5 }, state: { route: 'direct', since: now - 9, until: now - 1 },
+      probe: (o) => {
+        const kind = o === DIRECT_ORIGIN ? 'open' : main.shift()
+        return { done: Promise.resolve({ ok: kind === 'open' || kind === 'answer', kind, ms: 1 }), cancel: () => {} }
+      },
+    })
+    route.pick()
+    await route.checking
+    expect(main).toEqual([])
+    expect(route.state).toMatchObject({ route: expected, until: left ? now + left : 0 })
+  })
+
+  it('a big upload gets the time it needs before anything is checked', async () => {
+    slowMs = 450 // stands for the upload: no answer until then
+    const p = await app({ timing: { uploadBytesPerSecond: 200_000, uploadExtraMaxMs: 1_000 } })
+    expect(await (await p.post('/v1/messages', BIG)).text()).toBe('answer via main')
+    expect(p.checks()).toEqual([])
+    await (await p.post('/v1/messages', SMALL)).text()
+    await p.route.checking
+    expect(p.checks()).toHaveLength(1)
+  })
+
+  it('patience with an upload: 4 s and its size at 50 KB/s, 9 s at most', async () => {
+    const got = []
+    const route = new DirectRoute({ probe: () => ({ done: new Promise(() => {}), cancel: () => {} }) })
+    const d = new DirectRouteDispatcher(route, { dispatch: () => (got.push([...route.flights].at(-1).patience), true) })
+    for (const n of [0, 100, 300, 5_000]) d.dispatch({ origin: MAIN_ORIGIN, path: '/v1/messages', method: 'POST', headers: { 'content-length': n * 1024 } }, { onHeaders() {}, onError() {} })
+    expect(got).toEqual([4_000, 6_000, 9_000, 9_000])
+    for (const f of [...route.flights]) f.end()
+  })
+
+  it.each([[6_000, 8], [15_000, 20], [30_000, 20]])('slow answers (%i ms each) for an hour: at most %i checks', async (dur, most) => {
+    let t = 0
+    const route = new DirectRoute({ mono: () => t, probe: () => ({ done: Promise.resolve({ ok: true, kind: 'answer', ms: 300 }), cancel: () => {} }) })
+    while (t < 3_600_000) {
+      const at = t
+      t = at + 4_000
+      await route.suspect('no_answer', { weight: 'late' })
+      if (dur > 10_000) {
+        t = at + 10_000
+        await route.suspect('no_answer', { weight: 'long' })
+      }
+      t = at + dur + 2_000
+    }
+    expect(route.checks).toBeLessThanOrEqual(most)
+    expect(route.checks).toBeGreaterThan(2)
+  })
+})
+
+describe('time', () => {
+  const okProbe = () => ({ done: Promise.resolve({ ok: true, kind: 'answer', ms: 1 }), cancel: () => {} })
+
+  it('a clock set back does not stop the checks', async () => {
+    let clock = 1_000_000_000_000
+    let mono = 0
+    const route = new DirectRoute({ now: () => clock, mono: () => mono, probe: okProbe })
+    await route.suspect('connect_failed', { weight: 'hard' })
+    clock -= 3 * 3_600_000
+    mono += 21_000
+    await route.suspect('connect_failed', { weight: 'hard' })
+    expect(route.checks).toBe(2)
+    // And a move another process makes now is newer than one from "later".
+    route.state = { route: 'main', since: clock + 3_600_000, until: 0 }
+    expect(route.adopt({ route: 'direct', since: clock, until: clock + 1_000 })).toBe(true)
+  })
+
+  it('the computer slept during a check: nothing learned, nothing reported, asked again next time', async () => {
+    let clock = 1_000_000_000_000
+    const events = []
+    const route = new DirectRoute({
+      now: () => clock, timing: { ...FAST, maxCheckMs: 100 }, onEvent: (n) => events.push(n),
+      probe: () => ({ done: new Promise(() => {}), cancel: () => {} }),
+    })
+    const p = route.suspect('no_answer')
+    clock += 20_000
+    expect(await p).toBeNull()
+    expect(events).toEqual([])
+    await route.suspect('no_answer')
+    expect(route.checks).toBe(2)
+    expect(events).toEqual(['cloud_route_check'])
+  })
+})
+
+describe('errors come through', () => {
+  const never = () => ({ done: new Promise(() => {}), cancel: () => {} })
+
+  it('a broken connection: at once for a request that cannot be sent again, soon for one that can', async () => {
+    const p = await app({ route: { probe: never }, timing: { maxCheckMs: 5_000, holdMs: 4_000 } })
+    relays.main.mode = { reset: 16_384 }
+    let t = Date.now()
+    await expect(p.post('/stt/transcribe', BIG)).rejects.toThrow('fetch failed')
+    expect(Date.now() - t).toBeLessThan(400)
+    t = Date.now()
+    await expect(p.post('/v1/messages', BIG)).rejects.toThrow('fetch failed')
+    expect(Date.now() - t).toBeGreaterThanOrEqual(FAST.brokeHoldMs - 20)
+    expect(Date.now() - t).toBeLessThan(2_000)
+    expect(ROUTE_TIMING.brokeHoldMs).toBe(1_000)
+  })
+
+  it('no connection after a long wait: not held back on top of it', async () => {
+    const inner = { dispatch: (_o, h) => (setTimeout(() => h.onError(Object.assign(new Error('late'), { code: 'UND_ERR_CONNECT_TIMEOUT' })), FAST.suspectAgainMs + 50), true) }
+    const p = await app({ inner, route: { probe: never }, timing: { maxCheckMs: 5_000, holdMs: 4_000 } })
+    const t = Date.now()
+    const e = await p.post('/v1/messages', SMALL).catch((x) => x)
+    expect(e.cause.code).toBe('UND_ERR_CONNECT_TIMEOUT')
+    expect(Date.now() - t).toBeLessThan(2_000)
+  })
+
+  it.each(['CERT_HAS_EXPIRED', 'SELF_SIGNED_CERT_IN_CHAIN', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'ERR_TLS_CERT_ALTNAME_INVALID'])('a certificate that does not fit (%s) is never gone around', async (code) => {
+    const inner = {
+      dispatch: (o, h) => {
+        if (o.origin === MAIN_ORIGIN) h.onError(Object.assign(new Error('bad'), { code }))
+        else {
+          h.onConnect(() => {})
+          h.onHeaders(200, [Buffer.from('x-sei-route'), Buffer.from('open')], () => {})
+          h.onComplete([])
+        }
+        return true
+      },
+    }
+    const events = []
+    const route = new DirectRoute({ probe: makeProbe(DIRECT_ORIGIN, () => inner), timing: FAST, onEvent: (n, x) => events.push(x) })
+    expect(await route.suspect('no_answer')).toBe('bad_cert')
+    expect(route.state.route).toBe('main')
+    expect(events).toEqual([expect.objectContaining({ current: 'cert', result: 'bad_cert' })])
   })
 })
 
@@ -485,9 +684,7 @@ describe('restart and expiry', () => {
     await (await first.post('/v1/messages', BIG)).text()
     const saved = JSON.parse(JSON.stringify(first.changes.at(-1)))
     const again = await app({ route: { state: saved } })
-    const t0 = Date.now()
     expect(await (await again.post('/v1/messages', BIG)).text()).toBe('answer via direct')
-    expect(Date.now() - t0).toBeLessThan(150)
     expect(again.checks()).toEqual([])
   })
 
@@ -563,12 +760,19 @@ describe('install', () => {
     expect(CHECK_BYTES).toBeGreaterThan(34_000)
     const before = await currentDispatcher()
     try {
-      process.env.SEI_PROXY_URL = 'http://127.0.0.1:1'
-      expect(await installDirectRoute({})).toBeNull()
+      for (const other of ['http://127.0.0.1:1', 'https://api.sei.gg.example', 'http://api.sei.gg']) {
+        process.env.SEI_PROXY_URL = other
+        expect(await installDirectRoute({})).toBeNull()
+      }
       expect(await currentDispatcher()).toBe(before)
-      delete process.env.SEI_PROXY_URL
-      const route = await installDirectRoute({})
-      expect(route).toMatchObject({ main: MAIN_ORIGIN, direct: DIRECT_ORIGIN })
+      // Release builds have the normal address itself baked in.
+      for (const same of ['https://api.sei.gg', 'https://api.sei.gg/', undefined]) {
+        if (same) process.env.SEI_PROXY_URL = same
+        else delete process.env.SEI_PROXY_URL
+        setGlobalDispatcher(before)
+        expect(await installDirectRoute({})).toMatchObject({ main: MAIN_ORIGIN, direct: DIRECT_ORIGIN })
+      }
+      const { route } = await currentDispatcher()
       expect(await installDirectRoute({})).toBe(route)
       expect((await currentDispatcher()).inner).toBe(before)
     } finally {

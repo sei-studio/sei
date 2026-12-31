@@ -19,7 +19,8 @@
 // 404 or 403 there) therefore leaves the app on the normal address, whatever
 // happens; opening and closing it is the server's decision.
 
-/** The only two hosts a request (and the login token on it) may go to. */
+/** The only two hosts a request (and the login token on it) may go to, and the
+ * only place either is written for the routing. */
 export const MAIN_ORIGIN = 'https://api.sei.gg'
 export const DIRECT_ORIGIN = 'https://sei-proxy.fly.dev'
 
@@ -35,8 +36,12 @@ export const ROUTE_TIMING = Object.freeze({
    * 1.4 to 2.3 s, one in ten turns 3 to 7 s. A check does not touch the
    * request, so a slow turn on a good line just goes on. */
   suspectMs: 4_000,
-  /** Still nothing: check again even if a recent check was fine. Under the
-   * bot's 12 s limit for a turn. */
+  /** A big upload gets longer, as if the line sent 50 KB/s, but not more than
+   * 5 s: on a slow line the check would take its share of the upload. */
+  uploadBytesPerSecond: 50 * 1024,
+  uploadExtraMaxMs: 5_000,
+  /** Still nothing: a check is worth more now, so its pause is shorter. Under
+   * the bot's 12 s limit for a turn. */
   suspectAgainMs: 10_000,
   /** The other address is asked this much later, so a good line (which
    * answers the check in well under a second) never needs it. */
@@ -46,25 +51,40 @@ export const ROUTE_TIMING = Object.freeze({
   minDeadlineMs: 3_000,
   /** A check never takes longer than this. */
   maxCheckMs: 8_000,
-  /** How long the direct address is remembered, also over a restart. */
+  /** A normal address that refuses or drops the check is asked once more this
+   * long after that, before the route moves: a short hiccup is not a block. */
+  confirmMs: 500,
+  /** How long the direct address is used after a move. Then the normal one is
+   * checked again. */
+  firstRememberMs: 20 * 60_000,
+  /** And how long when that check finds it still broken; also over a restart. */
   rememberMs: 24 * 60 * 60_000,
-  /** Pause after a check that found the normal address fine: 2 min, doubled
-   * each time up to 30 min. */
+  /** Pause after a check that found the normal address fine, when an answer
+   * is only late: 2 min, doubled each time up to 30 min. */
   okPauseMs: 2 * 60_000,
   okPauseMaxMs: 30 * 60_000,
+  /** The same after 10 s without an answer. */
+  longPauseMs: 60_000,
+  longPauseMaxMs: 5 * 60_000,
   /** Pause after a check that found the other address unusable. */
   unusablePauseMs: 10 * 60_000,
-  /** The same pauses when a connection really failed (or 10 s went by). */
+  /** The same pauses when a connection really failed. */
   hardPauseMs: 20_000,
   hardUnusablePauseMs: 60_000,
   /** Answers that stopped half way: this many within the window count as
    * evidence even when the check itself gets through. */
   strikes: 2,
   strikeWindowMs: 10 * 60_000,
+  /** Answers cut within this long of each other are one: a server restart or
+   * another Wi-Fi cuts all of them at once. */
+  strikeGapMs: 10_000,
   /** An answer that had begun counts as stopped after this much silence. */
   quietMs: 8_000,
-  /** A connection error is held back at most this long for the check. */
+  /** An error before anything was sent is held back at most this long for the
+   * check; not at all once the caller has waited for `suspectAgainMs`. */
   holdMs: 5_000,
+  /** The same when the connection broke later. */
+  brokeHoldMs: 1_000,
 })
 
 /**
@@ -72,8 +92,9 @@ export const ROUTE_TIMING = Object.freeze({
  * @typedef {{ route: Route, since: number, until: number }} RouteState
  *   `since` / `until`: epoch ms. `until` is 0 on main.
  * @typedef {'early' | 'no_answer' | 'answer_quiet' | 'connect_failed' | 'connection_broke' | 'answer_stopped' | 'expired'} Reason
- * @typedef {{ ok: boolean, kind: 'open' | 'answer' | 'closed' | 'connect' | 'stalled' | 'broke', ms: number }} ProbeResult
- * @typedef {'fine' | 'switched' | 'other_closed' | 'other_dead'} Verdict
+ * @typedef {{ ok: boolean, kind: 'open' | 'answer' | 'closed' | 'connect' | 'cert' | 'stalled' | 'broke', ms: number }} ProbeResult
+ * @typedef {'fine' | 'switched' | 'other_closed' | 'other_dead' | 'bad_cert'} Verdict
+ * @typedef {'late' | 'long' | 'hard'} Weight  an answer is late; is missing after 10 s; a connection failed
  * @typedef {typeof ROUTE_TIMING} RouteTiming
  *
  * @typedef {object} RouteOptions
@@ -83,7 +104,8 @@ export const ROUTE_TIMING = Object.freeze({
  * @property {unknown} [state]  a remembered state (parsed, not trusted)
  * @property {boolean} [early]  check at the first request instead of waiting for trouble
  * @property {Partial<RouteTiming>} [timing]
- * @property {() => number} [now]
+ * @property {() => number} [now]   epoch ms, for what is remembered
+ * @property {() => number} [mono]  ms that no clock change moves, for every wait
  * @property {(line: string) => void} [log]
  * @property {(state: RouteState) => void} [onChange]  this process changed the route
  * @property {(name: 'cloud_route_check' | 'cloud_route_switched' | 'cloud_route_result', props: Record<string, unknown>) => void} [onEvent]
@@ -116,6 +138,30 @@ export function readRouteState(raw, now, rememberMs = ROUTE_TIMING.rememberMs) {
 
 const sleep = (/** @type {number} */ ms) => new Promise((r) => /** @type {any} */ (setTimeout(r, Math.max(0, ms))).unref?.())
 
+/**
+ * Tells whether the computer slept: then every time limit of a check is over
+ * at once and its connections are gone, which says nothing about the line.
+ * @param {() => number} now
+ */
+function watchSleep(now) {
+  let last = now()
+  let slept = false
+  const look = () => {
+    const t = now()
+    if (Math.abs(t - last) > 3_000) slept = true
+    last = t
+  }
+  const timer = setInterval(look, 500)
+  timer.unref?.()
+  return {
+    yes: () => {
+      look()
+      return slept
+    },
+    stop: () => clearInterval(timer),
+  }
+}
+
 /** Which address this process uses, and the checks that decide it. */
 export class DirectRoute {
   /** @param {RouteOptions} opts */
@@ -125,13 +171,14 @@ export class DirectRoute {
     this.probe = opts.probe
     this.timing = { ...ROUTE_TIMING, ...(opts.timing ?? {}) }
     this.now = opts.now ?? Date.now
+    this.mono = opts.mono ?? (() => performance.now())
     this.log = opts.log ?? (() => {})
     this.onChange = opts.onChange ?? (() => {})
     this.onEvent = opts.onEvent ?? (() => {})
     this.early = opts.early === true
     /** @type {RouteState} */
     this.state = readRouteState(opts.state, this.now(), this.timing.rememberMs) ?? ON_MAIN
-    /** @type {Promise<void> | null} */
+    /** @type {Promise<Verdict | null> | null} */
     this.checking = null
     this.checks = 0
     this.lastCheckAt = -Infinity
@@ -160,7 +207,9 @@ export class DirectRoute {
   /** The address for a new request. Also where a remembered address that ran
    * out is looked at again: it stays in use until the check is through. */
   pick() {
-    if (this.state.route === 'direct' && this.now() >= this.state.until) void this.suspect('expired')
+    // Further ahead than it can be: the clock was set back.
+    const left = this.state.until - this.now()
+    if (this.state.route === 'direct' && (left <= 0 || left > this.timing.rememberMs)) void this.suspect('expired')
     else if (this.early && this.checks === 0 && this.state.route === 'main') void this.suspect('early')
     return this.origin
   }
@@ -168,46 +217,70 @@ export class DirectRoute {
   /**
    * Something looks wrong with the current address: check it, unless a check
    * runs already or a recent one answered the question. Resolves when the
-   * route is settled; the caller then reads `origin`. Never rejects.
+   * route is settled, with the outcome or null when nothing was checked; the
+   * caller then reads `origin`. Never rejects.
    * @param {Reason} reason
-   * @param {{ hard?: boolean, startedAt?: number }} [o]  hard = a connection failed
-   * @returns {Promise<void>}
+   * @param {{ weight?: Weight, startedAt?: number }} [o]  startedAt: on `mono`
+   * @returns {Promise<Verdict | null>}
    */
   suspect(reason, o = {}) {
     if (this.checking) return this.checking
-    if (this.now() - this.lastCheckAt < this.pauseMs(o.hard === true)) return Promise.resolve()
+    if (this.mono() - this.lastCheckAt < this.pauseMs(o.weight ?? 'late')) return Promise.resolve(null)
     this.checks++
-    const run = this.check(reason, o.startedAt ?? this.now())
-      .catch((err) => this.log(`[route] check failed: ${err?.message ?? err}`))
-      .finally(() => {
-        this.lastCheckAt = this.now()
+    const run = this.check(reason, o.startedAt ?? this.mono())
+      .catch((err) => {
+        this.log(`[route] check failed: ${err?.message ?? err}`)
+        return null
+      })
+      .then((verdict) => {
+        // Nothing learned (the computer slept): the next doubt may ask again.
+        this.lastCheckAt = verdict ? this.mono() : -Infinity
         this.checking = null
+        return verdict
       })
     this.checking = run
     return run
   }
 
-  /** @param {boolean} hard */
-  pauseMs(hard) {
+  /** @param {Weight} weight */
+  pauseMs(weight) {
     const t = this.timing
-    if (this.lastVerdict === 'other_closed' || this.lastVerdict === 'other_dead') {
-      return hard ? t.hardUnusablePauseMs : t.unusablePauseMs
+    if (this.lastVerdict !== 'fine' && this.lastVerdict !== 'switched') {
+      return weight === 'hard' ? t.hardUnusablePauseMs : t.unusablePauseMs
     }
-    if (hard || this.finesInARow === 0) return t.hardPauseMs
-    return Math.min(t.okPauseMaxMs, t.okPauseMs * 2 ** (this.finesInARow - 1))
+    if (weight === 'hard' || this.finesInARow === 0) return t.hardPauseMs
+    const grown = 2 ** (this.finesInARow - 1)
+    return weight === 'long' ? Math.min(t.longPauseMaxMs, t.longPauseMs * grown) : Math.min(t.okPauseMaxMs, t.okPauseMs * grown)
   }
 
   /**
    * @param {Reason} reason
    * @param {number} startedAt  when the request that raised it went out
+   * @returns {Promise<Verdict | null>}  null = the computer slept meanwhile
    */
   async check(reason, startedAt) {
     const t = this.timing
+    const slept = watchSleep(this.now)
+    try {
+      return await this.runCheck(reason, startedAt, t, slept)
+    } finally {
+      slept.stop()
+    }
+  }
+
+  /**
+   * @param {Reason} reason
+   * @param {number} startedAt
+   * @param {RouteTiming} t
+   * @param {{ yes: () => boolean }} slept
+   * @returns {Promise<Verdict | null>}
+   */
+  async runCheck(reason, startedAt, t, slept) {
     const from = this.state.route
     /** @type {Route} */
     const to = from === 'main' ? 'direct' : 'main'
-    const t0 = this.now()
-    const left = () => t.maxCheckMs - (this.now() - t0)
+    const t0 = this.mono()
+    const left = () => t.maxCheckMs - (this.mono() - t0)
     let connected = false
     /** @type {ProbeResult | null} */
     let cur = null
@@ -220,7 +293,7 @@ export class DirectRoute {
     // gets through), and a remembered direct address whose time is up (the
     // normal one is preferred as soon as it works).
     const both = reason === 'answer_stopped' || reason === 'expired'
-    await Promise.race([curDone, sleep(both || reason === 'connect_failed' ? 0 : t.otherStartMs)])
+    await Promise.race([curDone, sleep(both || reason === 'connect_failed' || reason === 'connection_broke' ? 0 : t.otherStartMs)])
     /** @type {{ done: Promise<ProbeResult>, cancel: () => void } | null} */
     let othProbe = null
     if (both || !(/** @type {ProbeResult | null} */ (cur)?.ok)) {
@@ -231,16 +304,33 @@ export class DirectRoute {
       if (!cur) {
         const o = /** @type {ProbeResult | null} */ (oth)
         const until = o?.ok ? Math.min(t.maxCheckMs, Math.max(t.minDeadlineMs, 2 * o.ms)) : t.maxCheckMs
-        await Promise.race([curDone, sleep(until - (this.now() - t0))])
+        await Promise.race([curDone, sleep(until - (this.mono() - t0))])
       }
+    }
+    // The normal address refused or dropped the check, and the direct one
+    // works: ask the normal one once more.
+    const [main, direct] = /** @type {(ProbeResult | null)[]} */ (from === 'main' ? [cur, oth] : [oth, cur])
+    if (reason !== 'answer_stopped' && (main?.kind === 'connect' || main?.kind === 'broke') && direct?.ok) {
+      await sleep(t.confirmMs)
+      const again = this.probe(this.main, () => {})
+      const r = await Promise.race([again.done, sleep(Math.min(t.minDeadlineMs, left())).then(() => null)])
+      again.cancel()
+      if (r?.ok) from === 'main' ? (cur = r) : (oth = r)
     }
     curProbe.cancel()
     othProbe?.cancel()
-    const c = /** @type {ProbeResult} */ (cur ?? { ok: false, kind: connected ? 'stalled' : 'connect', ms: this.now() - t0 })
+    if (slept.yes()) {
+      this.log(`[route] check given up, the computer slept (${reason})`)
+      return null
+    }
+    const c = /** @type {ProbeResult} */ (cur ?? { ok: false, kind: connected ? 'stalled' : 'connect', ms: this.mono() - t0 })
     const o = /** @type {ProbeResult | null} */ (oth) ?? (othProbe ? { ok: false, kind: 'stalled', ms: 0 } : null)
     /** @type {Verdict} */
     let verdict = 'fine'
-    if (!c.ok || both) {
+    // Somebody in between shows a certificate of their own, or this computer's
+    // clock is wrong. Not a block to go around.
+    if (c.kind === 'cert') verdict = 'bad_cert'
+    else if (!c.ok || both) {
       verdict = o?.ok ? 'switched' : c.ok ? 'fine' : o?.kind === 'closed' ? 'other_closed' : 'other_dead'
     }
     this.lastVerdict = verdict
@@ -251,17 +341,19 @@ export class DirectRoute {
       result: verdict,
       current: c.kind,
       ...(o ? { other: o.kind } : {}),
-      check_ms: Math.round(this.now() - t0),
+      check_ms: Math.round(this.mono() - t0),
     })
     if (verdict !== 'fine') this.log(`[route] ${from} ${c.kind}, ${to} ${o?.kind ?? 'not asked'} (${reason}): ${verdict}`)
-    if (verdict === 'switched') this.moveTo(to, reason, { lostMs: this.now() - startedAt })
+    if (verdict === 'switched') this.moveTo(to, reason, { lostMs: this.mono() - startedAt })
     // Time is up and the normal address is still broken: keep the direct one.
-    else if (reason === 'expired' && verdict === 'fine') this.keepDirect()
+    else if (reason === 'expired' && verdict === 'fine') this.keepDirect(o?.kind === 'cert' ? t.firstRememberMs : t.rememberMs)
+    return verdict
   }
 
-  keepDirect() {
+  /** @param {number} ms */
+  keepDirect(ms) {
     if (this.state.route !== 'direct') return
-    this.state = { ...this.state, until: this.now() + this.timing.rememberMs }
+    this.state = { ...this.state, until: this.now() + ms }
     this.onChange(this.state)
   }
 
@@ -275,7 +367,7 @@ export class DirectRoute {
     this.state = {
       route,
       since: now,
-      until: route === 'direct' ? now + this.timing.rememberMs : 0,
+      until: route === 'direct' ? now + this.timing.firstRememberMs : 0,
     }
     this.strikeTimes = []
     this.awaitingResult = { route }
@@ -300,7 +392,7 @@ export class DirectRoute {
       return true
     }
     // An older message that crossed a newer decision of our own.
-    if (s.since < this.state.since) return false
+    if (s.since < this.state.since && this.state.since <= this.now()) return false
     this.state = s
     this.strikeTimes = []
     this.awaitingResult = null
@@ -318,18 +410,19 @@ export class DirectRoute {
   directClosed() {
     if (this.state.route !== 'direct') return
     this.lastVerdict = 'other_closed'
-    this.lastCheckAt = this.now()
+    this.lastCheckAt = this.mono()
     this.moveTo('main', 'direct_closed')
   }
 
   /** An answer from `origin` stopped half way and never went on. */
   strike(/** @type {string} */ origin) {
     if (origin !== this.origin) return
-    const now = this.now()
+    const now = this.mono()
+    if (now - (this.strikeTimes.at(-1) ?? -Infinity) < this.timing.strikeGapMs) return
     this.strikeTimes = [...this.strikeTimes.filter((at) => now - at < this.timing.strikeWindowMs), now]
     if (this.strikeTimes.length >= this.timing.strikes) {
       this.strikeTimes = []
-      void this.suspect('answer_stopped', { hard: true })
+      void this.suspect('answer_stopped', { weight: 'hard' })
     }
   }
 

@@ -11,7 +11,7 @@
 //
 // SENDING AGAIN. A request is sent to the other address, once, only when
 //   - nothing of it had been sent (no connection yet), or
-//   - it reads, or costs the player nothing (REPEATABLE_POSTS), or
+//   - it reads (GET), or
 //   - it is a paid reply (PAID_WITH_ID): both tries carry one id, by which the
 //     server answers and charges it once, even if the first try had arrived
 //     and is only slow (sei-proxy anthropic/sharedTurn.ts), or
@@ -29,15 +29,8 @@ import { currentDispatcher, freshLike, setGlobalDispatcher } from './systemProxy
 
 const Dispatcher = /** @type {typeof import('undici').Dispatcher} */ (DispatcherBase)
 
-/**
- * POSTs that cost the player nothing and change nothing, so a second one is
- * harmless: speech to text (not metered by the server) and polling a portrait
- * that is being made. If the server ever meters speech to text again, take it
- * out here.
- */
-const REPEATABLE_POSTS = new Set(['/stt/transcribe', '/generate/portrait/result'])
-
-/** Replies that cost playtime. The server knows a repeat of these by its id. */
+/** Replies that cost playtime. The server knows a repeat of these by its id
+ * (nothing else may be repeated once it was sent). */
 const PAID_WITH_ID = new Set(['/v1/messages', '/vision/v1/messages'])
 export const REQUEST_ID_HEADER = 'x-sei-request-id'
 /** On the second try: the server then also asks its other machine. */
@@ -146,6 +139,18 @@ function isStream(body) {
   )
 }
 
+/** Declared body size, from the headers fetch computed. @param {any} opts */
+function bodySize(opts) {
+  if (typeof opts.body === 'string') return Buffer.byteLength(opts.body)
+  if (opts.body instanceof Uint8Array) return opts.body.byteLength
+  const flat = withHeaders(opts.headers, {})
+  const pairs = Array.isArray(flat) ? flat.flatMap((_, i) => (i % 2 ? [] : [[flat[i], flat[i + 1]]])) : Object.entries(flat)
+  for (const [k, v] of pairs) {
+    if (String(k).toLowerCase() === 'content-length') return Number(v) || 0
+  }
+  return 0
+}
+
 /** @param {any} h  headers in any form undici takes @param {Record<string, string>} more */
 function withHeaders(h, more) {
   const extra = Object.entries(more)
@@ -189,7 +194,10 @@ class Flight {
     this.mainOnly = false
     /** @type {Attempt[]} earlier tries kept open until a later one is answered */
     this.earlier = []
-    this.startedAt = this.route.now()
+    const t = this.route.timing
+    /** How long this one may go without an answer before that is odd. */
+    this.patience = t.suspectMs + Math.min(t.uploadExtraMaxMs, (bodySize(opts) / t.uploadBytesPerSecond) * 1000)
+    this.startedAt = this.route.mono()
     this.over = false
     this.announced = false
     this.repeats = 0
@@ -206,7 +214,7 @@ class Flight {
   /** @param {string} origin @returns {Attempt} */
   newAttempt(origin) {
     return {
-      origin, at: this.route.now(), live: true, connected: false, abort: null,
+      origin, at: this.route.mono(), live: true, connected: false, abort: null,
       answered: false, paused: false, lastDataAt: 0, quiet: false, held: null,
     }
   }
@@ -218,8 +226,7 @@ class Flight {
 
   send() {
     const a = this.cur
-    const t = this.route.timing
-    this.timer = later(() => this.noAnswer(a, false), t.suspectMs)
+    this.timer = later(() => this.noAnswer(a, false), this.patience)
     const opts = { ...this.opts, origin: a.origin, ...(this.body ? { body: this.body.open() } : {}) }
     if (this.id) {
       opts.headers = withHeaders(opts.headers, { [REQUEST_ID_HEADER]: this.id, ...(this.repeats ? { [REPEAT_HEADER]: '1' } : {}) })
@@ -227,22 +234,22 @@ class Flight {
     return this.owner.inner.dispatch(opts, this.handlerFor(a))
   }
 
-  /** @param {Attempt} a @param {boolean} hard */
-  noAnswer(a, hard) {
+  /** @param {Attempt} a @param {boolean} long */
+  noAnswer(a, long) {
     if (!a.live || this.over || a.answered || this.holding) return
     if (this.mainOnly || this.tryMove()) return
-    if (!hard) {
+    if (!long) {
       const t = this.route.timing
-      this.timer = later(() => this.noAnswer(a, true), t.suspectAgainMs - t.suspectMs)
+      this.timer = later(() => this.noAnswer(a, true), Math.max(t.suspectAgainMs - this.patience, t.suspectMs / 2))
     }
-    void this.route.suspect('no_answer', { hard, startedAt: this.startedAt })
+    void this.route.suspect('no_answer', { weight: long ? 'long' : 'late', startedAt: this.startedAt })
   }
 
   /** The route changed (a check of ours, of another request, of another process). */
   onSwitch() {
     const a = this.cur
     if (this.over || a.answered || this.holding) return
-    if (!a.connected || this.route.now() - a.at >= this.route.timing.suspectMs) this.tryMove()
+    if (!a.connected || this.route.mono() - a.at >= this.patience) this.tryMove()
   }
 
   /** Send it again on the address in use now, if that is another one and safe. */
@@ -260,7 +267,7 @@ class Flight {
   }
 
   safeToRepeat() {
-    return this.id !== '' || this.method === 'GET' || this.method === 'HEAD' || REPEATABLE_POSTS.has(this.path)
+    return this.id !== '' || this.method === 'GET' || this.method === 'HEAD'
   }
 
   repeat(origin = this.route.origin) {
@@ -339,22 +346,28 @@ class Flight {
     this.stopTimer()
     if (this.aborted) {
       // Waited long and gave up: no answer here either.
-      if (this.route.now() - a.at >= this.route.timing.quietMs) this.report(a, false)
+      if (this.route.mono() - a.at >= this.route.timing.quietMs) this.report(a, false)
       return this.fail(err)
     }
     if (this.mainOnly || this.body?.failed || isCertError(err)) return this.fail(err)
     if (this.tryMove()) return
-    const checked = this.route.suspect(a.connected ? 'connection_broke' : 'connect_failed', { hard: true, startedAt: this.startedAt })
+    const checked = this.route.suspect(a.connected ? 'connection_broke' : 'connect_failed', { weight: 'hard', startedAt: this.startedAt })
     const couldRepeat = this.repeats < 2 && (!a.connected || this.safeToRepeat())
     if (!couldRepeat) return this.fail(err)
     const holding = { err }
     this.holding = holding
-    const settle = () => {
+    /** @param {import('./directRoute.js').Verdict | null} verdict */
+    const settle = (verdict) => {
       if (this.over || this.holding !== holding) return
       this.holding = null
-      if (!this.tryMove()) this.fail(err)
+      if (this.tryMove()) return
+      // A hiccup: nothing was sent and the address answers again.
+      if (verdict === 'fine' && !a.connected) return this.repeat(a.origin)
+      this.fail(err)
     }
-    this.timer = later(settle, this.route.timing.holdMs)
+    const t = this.route.timing
+    const waited = this.route.mono() - this.startedAt
+    this.timer = later(() => settle(null), a.connected ? t.brokeHoldMs : waited >= t.suspectAgainMs ? 0 : t.holdMs)
     void checked.then(settle)
   }
 
@@ -362,26 +375,26 @@ class Flight {
    * for, not sign-in, library or keep-warm traffic. @param {Attempt} a @param {boolean} ok */
   report(a, ok) {
     if (this.mainOnly || /^\/(supabase|health)\b/.test(this.path)) return
-    this.route.noteResult(a.origin, { ok, ms: this.route.now() - a.at, repeated: this.repeats > 0 })
+    this.route.noteResult(a.origin, { ok, ms: this.route.mono() - a.at, repeated: this.repeats > 0 })
   }
 
   /** @param {Attempt} a */
   watchAnswer(a) {
     this.timer = later(() => {
       if (!a.live || this.over) return
-      const gap = this.route.now() - a.lastDataAt
+      const gap = this.route.mono() - a.lastDataAt
       if (!a.paused && !a.quiet && gap >= this.route.timing.suspectMs) {
         a.quiet = true
         void this.route.suspect('answer_quiet', { startedAt: a.lastDataAt })
       }
       this.watchAnswer(a)
-    }, a.quiet || a.paused ? this.route.timing.suspectMs : this.route.timing.suspectMs - (this.route.now() - a.lastDataAt))
+    }, a.quiet || a.paused ? this.route.timing.suspectMs : this.route.timing.suspectMs - (this.route.mono() - a.lastDataAt))
   }
 
   /** @param {Attempt} a @param {number} status @param {any[]} args */
   answer(a, status, args) {
     a.answered = true
-    a.lastDataAt = this.route.now()
+    a.lastDataAt = this.route.mono()
     this.status = status
     this.stopTimer()
     this.dropEarlier()
@@ -390,7 +403,7 @@ class Flight {
     const [s, raw, resume, text] = args
     const go = () => {
       a.paused = false
-      a.lastDataAt = this.route.now()
+      a.lastDataAt = this.route.mono()
       resume()
     }
     return this.handler.onHeaders(s, raw, go, text)
@@ -465,7 +478,7 @@ class Flight {
           a.held.size += chunk.length
           return a.held.size > 1024 ? this.unhold(a) : true
         }
-        a.lastDataAt = this.route.now()
+        a.lastDataAt = this.route.mono()
         a.quiet = false
         const more = h.onData(chunk)
         a.paused = more === false
@@ -495,7 +508,7 @@ class Flight {
         a.live = false
         // An answer that began and stopped: gave up on by the caller after a
         // long silence, or cut. Not a caller that simply no longer wants it.
-        const gap = this.route.now() - a.lastDataAt
+        const gap = this.route.mono() - a.lastDataAt
         if (a.answered && !a.paused && (this.aborted ? gap >= this.route.timing.quietMs : true)) this.route.strike(a.origin)
         if (!this.aborted) this.report(a, false)
         this.fail(err)
@@ -562,7 +575,7 @@ export function makeProbe(direct, freshInner) {
       let status = 0
       let open = false
       const end = (/** @type {boolean} */ ok, /** @type {any} */ kind) => resolve({ ok, kind, ms: Date.now() - t0 })
-      const failed = () => end(false, connected ? 'broke' : 'connect')
+      const failed = (/** @type {any} */ err) => end(false, isCertError(err) ? 'cert' : connected ? 'broke' : 'connect')
       try {
         freshInner().dispatch(
           {
@@ -592,8 +605,8 @@ export function makeProbe(direct, freshInner) {
             onError: failed,
           },
         )
-      } catch {
-        failed()
+      } catch (err) {
+        failed(err)
       }
     })
     return {
@@ -615,7 +628,9 @@ export function makeProbe(direct, freshInner) {
  * @returns {Promise<DirectRoute | null>}
  */
 export async function installDirectRoute(opts) {
-  if (process.env.SEI_PROXY_URL) return null
+  // Release builds have this set to the normal address (electron.vite.config).
+  const server = process.env.SEI_PROXY_URL
+  if (server && server.replace(/\/+$/, '') !== MAIN_ORIGIN) return null
   const inner = await currentDispatcher()
   if (!inner) return null
   if (inner instanceof DirectRouteDispatcher) return inner.route
