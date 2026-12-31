@@ -883,10 +883,11 @@ over 0 with a high `mic_muted_pct`.
 **Lines not played, on `voice_call_ended` (261231, T879).** `voice_lines_lost`
 (lines the audio queue gave up on by itself; a line cut off, superseded or
 whose synthesis failed is not one), `voice_lost_why` (the first one's reason:
-`empty|decode|refused`) and `voice_lines_late_ready`: lines handed over whole
-before the player had read their first bytes. Those play; before 261231 each
-of them was dropped with no caption and no error, so this says how often that
-hit players. Per companion, only on the renderer's hang-up, 0 when none
+`empty|decode|refused`; an error body in place of the audio is `decode`) and
+`voice_lines_late_ready`: lines that were heard although all of their audio was
+handed over before the player had read its first bytes. Before 261231 each of
+them was dropped with no caption and no error, so this says how often that hit
+players. A lost line is shown as text, like one whose synthesis failed. Per companion, only on the renderer's hang-up, 0 when none
 (`shared/callLines.ts`). Health: `voice_lines_lost` stays near 0. Chat read
 aloud reports the same case as `chat_broadcast_spoken` with `ok` false.
 

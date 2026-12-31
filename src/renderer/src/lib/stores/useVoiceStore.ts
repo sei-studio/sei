@@ -1276,10 +1276,19 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     const s = get();
     if (!s.participants.includes(characterId)) return;
     if (s.participants.length > 1) {
-      // Let the goodbye clip (already queued) play, then remove just this one.
-      remoteEndTimers.push(
-        window.setTimeout(() => get().removeParticipant(characterId, 'companion_hangup'), REMOTE_END_GRACE_MS + REMOTE_END_TAIL_MS),
-      );
+      // Let the goodbye (already queued, maybe behind someone else's lines)
+      // play, then remove just this one. 261231 (T879): waited for, because
+      // removing them now stops what they were still saying.
+      const askedAt = Date.now();
+      const leave = (): void => {
+        if (!get().participants.includes(characterId)) return;
+        if (queue?.hasLines(characterId) && Date.now() - askedAt < REMOTE_END_MAX_WAIT_MS) {
+          remoteEndTimers.push(window.setTimeout(leave, 250));
+          return;
+        }
+        get().removeParticipant(characterId, 'companion_hangup');
+      };
+      remoteEndTimers.push(window.setTimeout(leave, REMOTE_END_GRACE_MS + REMOTE_END_TAIL_MS));
       return;
     }
     if (remoteEndAt !== null) return;
@@ -1434,7 +1443,12 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // 261228 (T843): which turn this clip answers, and how long it waited.
     const onHeard = ambient ? undefined : replyClock.clip(firstAudio !== null);
     // 261231 (T879): lines the queue could not play, for voice_call_ended.
-    const onTrouble = (what: LineTrouble): void => lineTally.note(characterId, what);
+    // Told before the slot's onDone(false), so lineDone knows it was lost.
+    let unplayed = false;
+    const onTrouble = (what: LineTrouble): void => {
+      if (what !== 'late_ready') unplayed = true;
+      lineTally.note(characterId, what);
+    };
     connectClock.mark('opener_tts_ms'); // unless a prefetch already asked
     connectClock.mark('opener_queued_ms'); // only the call's first line counts
     // Caption is set when this clip reaches the playhead (see the audio queue's
@@ -1524,11 +1538,12 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // Fires when the line's slot leaves the playhead, so an unvoiced line
     // shows in the same order the voice would have spoken it. A stream that
     // stalled part way is shown too: the caption already holds it (from its
-    // first audible sample), and the rest of it was never heard.
+    // first audible sample), and the rest of it was never heard. 261231
+    // (T879): so is a line that was synthesized but could not be played.
     const lineDone = (completed: boolean): void => {
       onDone?.(completed);
       if (!completed && !ttsFailed) cancelTtsLine(lineId);
-      if (completed || !ttsFailed || session !== mySession) return;
+      if (completed || !(ttsFailed || unplayed) || session !== mySession) return;
       showUnvoicedLine(characterId, text);
     };
     const settleTts = (): void => {
@@ -3321,6 +3336,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           ? { speaking: false, speakingId: null }
           : {}),
       });
+      // 261231 (T879): what they had queued was still spoken after they left.
+      queue?.dropSpeaker(characterId);
     },
 
     endCall: (reason = 'user_hangup') => {

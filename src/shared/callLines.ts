@@ -14,9 +14,9 @@
 export const LINE_LOST_WHYS = ['empty', 'decode', 'refused'] as const;
 export type LineLostWhy = (typeof LINE_LOST_WHYS)[number];
 
-/** `late_ready` is not a loss: the whole line was handed over before the
- *  player had read its first bytes. Until 261231 such a line was dropped, so
- *  this counts what that used to cost. */
+/** `late_ready` is not a loss: a line that was heard, although all of it was
+ *  handed over before the player had read its first bytes. Until 261231 such a
+ *  line was dropped, so this counts what that used to cost. */
 export type LineTrouble = LineLostWhy | 'late_ready';
 
 export interface CallLines {
