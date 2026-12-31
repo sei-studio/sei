@@ -237,6 +237,8 @@ interface VoiceState {
   micBlocked: MicBlocked | null;
   /** Close the microphone card without dialing. */
   dismissMicBlocked: () => void;
+  /** 261231: put a failed call's error away (CallFailedNotice, over a game). */
+  clearCallError: () => void;
 
   /** Dial the first companion, OR add another to a call already open. */
   startCall: (characterId: string) => Promise<void>;
@@ -2496,6 +2498,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     callCharacterId: null,
     micBlocked: null,
     dismissMicBlocked: () => set({ micBlocked: null }),
+    clearCallError: () => {
+      if (get().status === 'error') set({ status: 'idle', error: null });
+    },
     status: 'idle',
     speaking: false,
     speakingId: null,

@@ -28,6 +28,7 @@
  *              &remembered=102 (that display id preselected)
  *     &theme=light|dark  &lang=zh  &backdrop=1 (call: the character-art view)
  *     &nosignal=1|check  (call; &share=1 the share view; or screen=chat&game=1)
+ *     &callfail=1  (chat, &game=1: a call from the game finds no microphone)
  *                    no sound comes from the mic: the line / the check (261228)
  *     &ttsfail=1     (call) the voice could not load: notice + unvoiced line
  *                    as the caption with captions off (261121)
@@ -455,6 +456,15 @@ function seed(): void {
       useBackseatStore.setState({ stream: new MediaStream(), sharingFor: SUI, sourceName: 'Stardew Valley' });
     }
     if (params.get('game') === '1') useMcDashboardStore.getState().setLaunch(SUI, true);
+  }
+  // 261231 (T854): screen=chat&game=1&callfail=1, a call pressed over a game
+  // finds no microphone. Late, like the real one: the row clears old errors.
+  if (params.get('callfail') === '1') {
+    if (params.get('game') === '1') useMcDashboardStore.getState().setLaunch(SUI, true);
+    setTimeout(
+      () => useVoiceStore.setState({ status: 'error', error: t('No microphone was found. Connect one and try again.') }),
+      1_500,
+    );
   }
   // A signed-in cloud account: the common case.
   if (params.get('signedout') !== '1') useAuthStore.setState({
