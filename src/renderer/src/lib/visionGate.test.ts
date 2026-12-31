@@ -25,7 +25,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
-import { visionBlocked, visionGateReason, type Translate } from './visionGate';
+import { gameLockReason, visionBlocked, visionGateReason, type Translate } from './visionGate';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const read = (rel: string): string => readFileSync(resolve(__dirname, rel), 'utf-8');
@@ -78,9 +78,13 @@ describe('GamesPickerModal locks the Draw! and backseat game tiles', () => {
   it('Test 3: reads llmVision + llmModel and locks only the draw and backseat game tiles', () => {
     expect(source.includes('s.llmVision')).toBe(true);
     expect(source.includes('s.llmModel')).toBe(true);
+    expect(source.includes('gameLockReason(t, g.id, llmVision, llmModel)')).toBe(true);
     // 260929: a backseat game tile (Roblox) is a screen share, so it needs
     // vision exactly like the share pill does.
-    expect(source.includes("(g.id === 'draw' || isBackseatGameId(g.id)) && drawVisionLocked")).toBe(true);
+    const locked = (vision: 'yes' | 'no' | 'unknown'): string[] =>
+      ['minecraft', 'chess', 'draw', 'roblox', 'backseat'].filter((id) => gameLockReason(t, id, vision, 'm') !== null);
+    expect(locked('no')).toEqual(['draw', 'roblox', 'backseat']);
+    expect([...locked('yes'), ...locked('unknown')]).toEqual([]);
   });
 
   it('Test 3b: the locked tile is dimmed and disabled, never hidden', () => {
@@ -89,7 +93,9 @@ describe('GamesPickerModal locks the Draw! and backseat game tiles', () => {
   });
 
   it('Test 3c: the reason rides the existing info popup', () => {
-    expect(source.includes("visionGateReason(t, isBackseatGameId(g.id) ? 'backseat' : 'draw', llmModel)")).toBe(true);
+    expect(source.includes('lockReason(g)')).toBe(true);
+    expect(gameLockReason(t, 'draw', 'no', 'm')).toBe(visionGateReason(t, 'draw', 'm'));
+    expect(gameLockReason(t, 'roblox', 'no', 'm')).toBe(visionGateReason(t, 'backseat', 'm'));
   });
 });
 
