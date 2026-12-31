@@ -206,6 +206,18 @@ describe('useChatStore — paced arrival for pushed bubbles', () => {
     }
   });
 
+  it('puts a play row that comes late above what was typed after the game ended, as the history has it (T829)', async () => {
+    const store = await loadStore();
+    const user = (id: string, ts: number): ChatMessage => ({ id, role: 'user', text: id, ts });
+    store.setState({ messages: { c1: [user('before', 100), user('did I win?', 300), user('hello?', 400)] } });
+    pushHandler({ characterId: 'c1', message: { id: 'row', role: 'system', text: 'You played', ts: 200, event: { kind: 'play', game: 'Fleet Battle', durationMs: 1 } } });
+    expect(store.getState().messages.c1.map((m) => m.id)).toEqual(['before', 'row', 'did I win?', 'hello?']);
+    // Only over the player's own last lines: hers stay where they are.
+    store.setState({ messages: { c1: [companion('hers', 'gg')].map((m) => ({ ...m, ts: 900 })) } });
+    pushHandler({ characterId: 'c1', message: { id: 'row2', role: 'system', text: 'You played', ts: 200, event: { kind: 'play', game: 'Fleet Battle', durationMs: 1 } } });
+    expect(store.getState().messages.c1.map((m) => m.id)).toEqual(['hers', 'row2']);
+  });
+
   it('paces each character independently', async () => {
     vi.useFakeTimers();
     try {

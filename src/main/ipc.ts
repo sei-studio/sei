@@ -1665,16 +1665,15 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         if (handled) return handled;
       }
       const battleship = await import('./battleship/battleshipService');
-      if (battleship.isBATTLESHIPActive(args.characterId)) {
-        const handled = await battleship.handlePlayerChat({
-          characterId: args.characterId,
-          text: routedText,
-          replyTo: args.replyTo,
-          voiceCall: inCall,
-          typed: args.typed,
-        });
-        if (handled) return handled;
-      }
+      // Asked without a live game too: one that just ended may still be landing.
+      const handled = await battleship.handlePlayerChat({
+        characterId: args.characterId,
+        text: routedText,
+        replyTo: args.replyTo,
+        voiceCall: inCall,
+        typed: args.typed,
+      });
+      if (handled) return handled;
     }
     // Fresh world-detection pass before the prompt is built (260703): the
     // "is my world open?" answer must not come from a stale poll. ~60-100ms.

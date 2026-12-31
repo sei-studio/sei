@@ -350,9 +350,10 @@ export interface BoardTurnArgs {
   /**
    * Waited for before anything of hers is said: the board may still be showing
    * what the line is about (Fleet Battle lands a turn shot by shot). She thinks
-   * meanwhile; a turn that is over by then says nothing. Absent = said at once.
+   * meanwhile; a turn that is over by then says nothing, unless `hold` gives
+   * true. Absent = said at once.
    */
-  hold?: () => Promise<void>;
+  hold?: () => Promise<boolean | void>;
   /**
    * An answer was asked for a second time, or was still missing after that.
    * For the game's counters; what she wrote is never passed on.
@@ -814,8 +815,8 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
   // stops the line there.
   const speak = async (text: string, gone?: () => boolean): Promise<void> => {
     if (a.hold) {
-      await a.hold();
-      if ((gone ?? stale)()) return;
+      const anyway = await a.hold();
+      if (!anyway && (gone ?? stale)()) return;
     }
     // Whatever way a line came in, a call written as text is never said whole.
     const written = readWrittenAnswer(text);

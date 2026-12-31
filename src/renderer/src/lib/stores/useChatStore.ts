@@ -462,10 +462,15 @@ export const useChatStore = create<ChatState>((set, get) => {
         const list = s.messages[characterId] ?? [];
         if (list.some((m) => m.id === message.id)) return {} as Partial<ChatState>;
         appended = true;
+        // A play row can be held back until the game's board has shown the end
+        // (Fleet Battle). It belongs above what the player typed since then,
+        // where the history has it.
+        let at = list.length;
+        if (message.event?.kind === 'play') while (at > 0 && list[at - 1].role === 'user' && list[at - 1].ts > message.ts) at--;
         return {
           messages: {
             ...s.messages,
-            [characterId]: [...(message.role === 'companion' ? withoutGreetingRow(list) : list), message],
+            [characterId]: message.role === 'companion' ? [...withoutGreetingRow(list), message] : [...list.slice(0, at), message, ...list.slice(at)],
           },
           // Stay "typing" while more of this burst is still queued behind us,
           // or while the turn that pushed it is still running (sei#62).

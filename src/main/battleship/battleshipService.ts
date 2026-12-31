@@ -164,6 +164,10 @@ interface Session {
   boardBusyUntil: number;
   /** Lines and the play row waiting for the board (untilShown). */
   seenWaiters: Set<() => void>;
+  /** An answer in the chat that is written and only waits for the board; settles once it is said or dropped. */
+  heldAnswer: Promise<void> | null;
+  /** The play row of an ended game, until it is in the chat; what is typed meanwhile waits for it. */
+  row: Promise<void> | null;
   playerShots: number;
   aiShots: number;
   startedAt: number;
@@ -194,7 +198,7 @@ interface Session {
   names: { player: string; me: string };
   queue: Queue | null;
   /** Player lines waiting for ONE coalesced reply (id + text: the reply quotes them). */
-  chatBuffer: Array<{ id: string; text: string; voiceCall: boolean; resolve: (r: ChatSendResult) => void; reject: (err: unknown) => void }>;
+  chatBuffer: Array<{ id: string; text: string; voiceCall: boolean; board: BoardMark; resolve: (r: ChatSendResult) => void; reject: (err: unknown) => void }>;
   /** Per-game variety nudge for the placement turn (placementLean). */
   placeLean: string;
   /** Ships of hers that already stand while her fleet is not whole yet (readFleet). */
@@ -382,6 +386,8 @@ export async function startBATTLESHIP(
     shotsSeen: 0,
     boardBusyUntil: 0,
     seenWaiters: new Set(),
+    heldAnswer: null,
+    row: null,
     playerShots: 0,
     aiShots: 0,
     startedAt: Date.now(),
@@ -515,16 +521,19 @@ function releaseBoard(s: Session): void {
   for (const wake of [...s.seenWaiters]) wake();
 }
 
+/** How far a line waits for the board: the shots fired by then, and when they are all down at the latest. */
+type BoardMark = { shots: number; busyUntil: number };
+const boardMark = (s: Session): BoardMark => ({ shots: s.history.length, busyUntil: s.boardBusyUntil });
+
 /**
- * Until the board has shown every shot fired so far. With more than one shot a
+ * Until the board has shown every shot fired up to `mark`. With more than one shot a
  * turn they land one by one there (useShotPlayback), and a chat line or the
  * play row that came at once would tell how they end. A board that never
  * reports (closed, another screen, a hidden window) holds nothing longer than
  * the landing takes plus BOARD_SLACK_MS.
  */
-function untilShown(s: Session): Promise<void> {
-  const total = s.history.length;
-  const seen = (): boolean => s.shotsSeen >= total;
+function untilShown(s: Session, mark: BoardMark = boardMark(s)): Promise<void> {
+  const seen = (): boolean => s.shotsSeen >= mark.shots;
   if (s.shotsPerTurn === 1 || seen()) return Promise.resolve();
   return new Promise((resolve) => {
     const done = (): void => {
@@ -533,7 +542,7 @@ function untilShown(s: Session): Promise<void> {
       resolve();
     };
     const wake = (): void => { if (seen()) done(); };
-    const timer = setTimeout(done, Math.max(0, s.boardBusyUntil + (boardSlackOverride ?? BOARD_SLACK_MS) - Date.now()));
+    const timer = setTimeout(done, Math.max(0, mark.busyUntil + (boardSlackOverride ?? BOARD_SLACK_MS) - Date.now()));
     s.seenWaiters.add(wake);
   });
 }
@@ -591,7 +600,10 @@ export async function endBATTLESHIP(characterId: string): Promise<void> {
 /**
  * Chat while a game is open (routed from chat:send). Persists the player's
  * line, queues ONE reply turn (consecutive sends coalesce) and resolves once
- * it ran. Null when there is no live game, so normal chat takes it.
+ * it ran. Null when there is no live game, so normal chat takes it. While the
+ * shots that ended a game still land on the board, the line waits for the play
+ * row first: the normal chat then knows how it ended, and the row stands above
+ * the line on screen and in the history.
  */
 export async function handlePlayerChat(args: {
   characterId: string;
@@ -602,6 +614,10 @@ export async function handlePlayerChat(args: {
   typed?: boolean;
 }): Promise<ChatSendResult | null> {
   const s = sessions.get(args.characterId);
+  if (s?.row) {
+    await s.row;
+    return handlePlayerChat(args); // a rematch may be on by now
+  }
   if (!s || s.status === 'ended' || !s.queue) return null;
   const userMsg: ChatMessage = {
     id: randomUUID(),
@@ -619,7 +635,7 @@ export async function handlePlayerChat(args: {
   s.lastActivityAt = Date.now();
   s.spoke = true;
   return await new Promise<ChatSendResult>((resolve, reject) => {
-    s.chatBuffer.push({ id: userMsg.id, text: args.text, voiceCall: args.voiceCall === true, resolve, reject });
+    s.chatBuffer.push({ id: userMsg.id, text: args.text, voiceCall: args.voiceCall === true, board: boardMark(s), resolve, reject });
     if (!s.queue) {
       flushChatBuffer(s);
       return;
@@ -1195,6 +1211,16 @@ async function dispatchChat(s: Session): Promise<void> {
   let replies: ChatMessage[] = [];
   let failed: unknown = null;
   const seq = s.turnSeq;
+  let over = (): void => {};
+  // The answer waits for the shots that were fired when they asked, not for
+  // later ones. Given up meanwhile: it is still said, ahead of the play row
+  // and her last line, because they asked for it.
+  const hold = async (): Promise<boolean> => {
+    const live = s.turnSeq === seq;
+    if (live) s.heldAnswer = new Promise<void>((resolve) => { over = resolve; });
+    await untilShown(s, entries[entries.length - 1].board);
+    return live && s.result?.reason === 'resign' && sessions.get(s.characterId) === s;
+  };
   try {
     const r = await runBoardTurn({
       surface: 'battleship',
@@ -1219,7 +1245,7 @@ async function dispatchChat(s: Session): Promise<void> {
       }),
       registerAbort: (ctrl, done) => registerAbort(s, ctrl, done),
       pushChatMessage: requireDeps().pushChatMessage,
-      ...holdFor(s),
+      ...(salvo(s) ? { hold } : {}),
       onUnread: (what) => noteUnread(s, what),
       check: (line) => checkInput(s, line, entries.map((e) => e.text)),
       onChecked: (wrong) => noteChecked(s, wrong),
@@ -1245,6 +1271,8 @@ async function dispatchChat(s: Session): Promise<void> {
       })();
     }
   }
+  s.heldAnswer = null;
+  over();
   // A reply that failed for real rejects like a chat turn does, so the chat
   // says why (and offers the way back to Sei for a dead own key) instead of
   // leaving the line unanswered.
@@ -1381,6 +1409,8 @@ function endSession(
   // Only once both sides have made a move: opening the game, hearing her first
   // line and leaving is not a game they played, nor anything to remember.
   let row: Promise<void> = Promise.resolve();
+  const answer = result.reason === 'resign' ? s.heldAnswer : null;
+  const endedAt = Date.now();
   if (s.playerShots > 0 && s.aiShots > 0) {
     row = trackScopedWrite((async () => {
       let name = 'your companion';
@@ -1392,24 +1422,31 @@ function endSession(
         personaExpanded = c?.persona?.expanded;
         if (c && companionLanguageFor(c, await loadConfig()).language === 'zh') zh = true;
       } catch { /* generic name */ }
-      await untilShown(s);
+      if (answer) await answer;
       const ev: ChatMessage = {
         id: randomUUID(),
         role: 'system',
         text: playSummaryText(name, zh ? BATTLESHIP_GAME_NAME_ZH : BATTLESHIP_GAME_NAME, durationMs, zh ? 'zh' : undefined),
-        ts: Date.now(),
+        ts: answer ? Date.now() : endedAt,
         event: { kind: 'play', game: BATTLESHIP_GAME_NAME, durationMs, result: resultText(s, result) },
       };
       try {
+        // The history has it at once; only the screen waits for the board.
         await chatStore.appendMessage(s.characterId, ev);
+        await untilShown(s);
         requireDeps().pushChatMessage(s.characterId, ev);
       } catch { /* best-effort */ }
       if (!quiet) void foldIfDue(s.characterId, personaExpanded).catch(() => {});
     })());
+    s.row = row.catch(() => {}).then(() => { s.row = null; });
   }
 
   if (!opts?.silent && !quiet && result.reason !== 'abandoned') {
-    void runGameOverTurn(s, row).catch(() => {});
+    // After a held answer, so she knows what she has just said.
+    void (async () => {
+      if (answer) await answer;
+      await runGameOverTurn(s, row);
+    })().catch(() => {});
   }
 }
 

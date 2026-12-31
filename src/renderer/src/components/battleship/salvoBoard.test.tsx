@@ -53,6 +53,7 @@ import { Button } from '../Button';
 import hud from '../tabletop/TabletopHud.module.css';
 import { FleetBoard3D } from './FleetBoard3D';
 import { PEG_LANDS_MS, useShotPlayback } from './useShotPlayback';
+import { gameUpTo } from './fleetUtil';
 
 const water = (): BATTLESHIPGameState['playerGrid']['cells'] => Array.from({ length: 10 }, () => Array(10).fill('empty'));
 const shot = (by: 'player' | 'ai', row: number, col: number, hit = false): BATTLESHIPShotRecord => ({ by, row, col, hit, sunkShip: null });
@@ -280,6 +281,25 @@ describe('a turn of several shots while it lands', () => {
     expect(b.status()).toBe('Your shots: J10 You sank their destroyer');
   });
 
+  it('a turn is announced when its last shot is down, also when the answer to it is already in', async () => {
+    const b = board(battle());
+    await b.r.settle();
+    const turn = [shot('player', 0, 0), shot('player', 2, 3), shot('player', 3, 0, true)];
+    const full = battle({ history: [...turn, shot('ai', 1, 1), shot('ai', 1, 2), shot('ai', 1, 3)] });
+    b.live.game = gameUpTo(full, 2);
+    await b.r.settle();
+    expect(b.status()).toBe('');
+    b.live.game = gameUpTo(full, 3);
+    await b.r.settle();
+    expect(b.status()).toBe('Your shots: A1 Miss, C4 Miss, D1 Hit');
+    b.live.game = gameUpTo(full, 4);
+    await b.r.settle();
+    expect(b.status()).toBe('');
+    b.live.game = full;
+    await b.r.settle();
+    expect(b.status()).toBe("Mira's shots: B2 Miss, B3 Miss, B4 Miss");
+  });
+
   it("the turn line does not say it is the player's turn while their shots come down", async () => {
     const b = board(battle(), () => new Promise(() => {}));
     await b.r.settle();
@@ -475,6 +495,25 @@ describe('useShotPlayback', () => {
     await wait(PEG_LANDS_MS + 40);
     expect(p.told.at(-1)).toBe('g1 3');
     p.r.unmount();
+  });
+
+  it('a board that goes away while shots land reports them all, for its own game', async () => {
+    const p = playback(battle({ history: three.slice(0, 1) }));
+    await p.r.settle();
+    p.live.game = battle({ history: three, turn: 'ai' });
+    await p.r.settle();
+    p.r.unmount();
+    expect(p.told).toEqual(['g1 3']);
+
+    // Another game takes its place in the same panel.
+    const q = playback(battle({ history: three.slice(0, 1) }));
+    await q.r.settle();
+    q.live.game = battle({ history: three, turn: 'ai' });
+    await q.r.settle();
+    q.live.game = battle({ gameId: 'g2' });
+    await q.r.settle();
+    expect(q.told).toEqual(['g1 3']);
+    q.r.unmount();
   });
 
   it('the classic game reports nothing', async () => {

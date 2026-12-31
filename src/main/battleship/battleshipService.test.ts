@@ -24,6 +24,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _setUserDataOverride } from '../paths';
+import * as chatStore from '../chat/chatStore';
 import { drainScopedWrites } from '../profile/scopeBarrier';
 import type { ChatMessage } from '../../shared/ipc';
 import {
@@ -1349,6 +1350,90 @@ describe('Fleet Battle with three shots a turn', () => {
     seenAll();
     await sent;
     expect(companion().at(-1)).toBe('Very nice');
+  });
+
+  it('a message typed while the winning shots still land goes on to the normal chat after the play row, which is in the history at once', async () => {
+    const total = await winUnseen(60_000);
+    const rows = async (): Promise<ChatMessage[]> => (await chatStore.readAll(CHAR)).filter((m) => m.event?.kind === 'play');
+    const typedAt = Date.now();
+    let settled = false;
+    const sent = handlePlayerChat({ characterId: CHAR, text: 'did I win?' }).then((r) => { settled = true; return r; });
+    for (let i = 0; i < 100 && !(await rows()).length; i++) await pause(5);
+    await pause(40);
+    expect(settled).toBe(false);
+    expect(await rows()).toHaveLength(1);
+    expect(playRows()).toHaveLength(0);
+    boardShown(CHAR, state().gameId, total);
+    expect(await sent).toBeNull(); // the normal chat takes it
+    expect(playRows()).toHaveLength(1);
+    expect(playRows()[0].ts).toBeLessThanOrEqual(typedAt); // the chat puts the row above what was typed after it
+    expect(await rows()).toEqual(playRows());
+    // The chat had nothing to take over: it stores the message itself.
+    expect((await chatStore.readAll(CHAR)).some((m) => m.text === 'did I win?')).toBe(false);
+  });
+
+  it('an answer waits only for the shots that were fired when it was asked', async () => {
+    __setBattleshipTestHooks({ provider, shotsPerTurn: 3, sleep: async () => {}, boardSlackMs: 60_000 });
+    let asked = false;
+    let answer = (_: FakeReply): void => {};
+    reply = fleetOr((p) =>
+      lastUserText(p).includes('nice weather') ? new Promise<FakeReply>((r) => { answer = r; asked = true; }) : fire('A2 C3 E5'));
+    await startBattle();
+    const sent = handlePlayerChat({ characterId: CHAR, text: 'nice weather' });
+    await waitFor(() => asked);
+    watching = false;
+    await playerMove(CHAR, at('J1 A1')); // nobody has seen these two land
+    answer({ content: [text('Very nice.')] });
+    await waitFor(() => companion().includes('Very nice'));
+    await sent;
+    await waitFor(mine); // and her turn is not held up
+    expect(state().aiShots).toBe(3);
+  });
+
+  it('an answer that only waits for the board is said when the player gives up, before the play row and her last line', async () => {
+    __setBattleshipTestHooks({ provider, shotsPerTurn: 3, sleep: async () => {}, boardSlackMs: 60_000 });
+    let asked = false;
+    let last = '';
+    reply = fleetOr((p) => {
+      if (lastUserText(p).includes('The game is over')) { last = JSON.stringify(p.messages); return { content: [text('Good game.')] }; }
+      if (lastUserText(p).includes('nice weather')) { asked = true; return { content: [text('Very nice.')] }; }
+      return fire('A2 C3 E5');
+    });
+    await startBattle();
+    watching = false;
+    await playerMove(CHAR, at('J1 A1'));
+    await waitFor(mine);
+    const sent = handlePlayerChat({ characterId: CHAR, text: 'nice weather' });
+    await waitFor(() => asked);
+    await pause(40);
+    expect(companion()).toEqual([]);
+    await resign(CHAR);
+    await sent;
+    await waitFor(() => companion().length === 2);
+    const order = ['Very nice', 'play', 'Good game'];
+    expect(chatPushed.slice(-3).map((m) => m.event?.kind ?? m.text)).toEqual(order);
+    expect((await chatStore.readAll(CHAR)).slice(-3).map((m) => m.event?.kind ?? m.text)).toEqual(order);
+    expect(last).toContain('Very nice'); // she knows she has answered
+  });
+
+  it('closing the panel drops an answer that only waits for the board', async () => {
+    __setBattleshipTestHooks({ provider, shotsPerTurn: 3, sleep: async () => {}, boardSlackMs: 60_000 });
+    let asked = false;
+    reply = fleetOr((p) => {
+      if (lastUserText(p).includes('nice weather')) { asked = true; return { content: [text('Very nice.')] }; }
+      return fire('A2 C3 E5');
+    });
+    await startBattle();
+    watching = false;
+    await playerMove(CHAR, at('J1 A1'));
+    await waitFor(mine);
+    const sent = handlePlayerChat({ characterId: CHAR, text: 'nice weather' });
+    await waitFor(() => asked);
+    await pause(40);
+    await endBATTLESHIP(CHAR);
+    await sent;
+    await waitFor(() => playRows().length === 1);
+    expect(companion()).toEqual([]);
   });
 
   it('one shot a turn: nothing waits for a report', async () => {

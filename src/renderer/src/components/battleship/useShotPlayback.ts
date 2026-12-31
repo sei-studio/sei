@@ -59,5 +59,15 @@ export function useShotPlayback(
     return () => window.clearTimeout(timer);
   }, [salvo, gameId, count]);
 
+  // The board goes away (another screen, another character) while shots land:
+  // nobody watches them any more, so nothing waits for the rest.
+  const leave = useRef(() => {});
+  useEffect(() => () => leave.current(), [gameId]);
+  useEffect(() => {
+    leave.current = () => {
+      if (salvo && gameId !== null && total > 0) onShown?.(gameId, total);
+    };
+  });
+
   return useMemo(() => (live ? gameUpTo(live, count) : null), [live, count]);
 }

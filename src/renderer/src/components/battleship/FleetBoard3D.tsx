@@ -243,8 +243,9 @@ export function FleetBoard3D({
               : t('{name} sank your {ship}', { name: companionName, ship: t(h.sunkShip) }),
           tone: toneOf(h),
         })),
-        // shotsThisTurn is 0 until the last one is down (gameUpTo).
-        done: game.status !== 'active' || game.shotsThisTurn > 0,
+        // shotsThisTurn is 0 while shots are still to come down (gameUpTo); if
+        // the next of them is the other side's, this turn is complete.
+        done: game.status !== 'active' || game.shotsThisTurn > 0 || game.turn !== rec.by,
       });
       return;
     }
