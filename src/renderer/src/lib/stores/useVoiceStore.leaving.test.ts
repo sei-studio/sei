@@ -2,7 +2,8 @@
  * 261231 (T879): a companion who hangs up on a group call says goodbye once and
  * leaves when it has been heard; the others go on. Drives the REAL
  * useVoiceStore; the queue plays each line for as long as it takes to say, and
- * every turn takes 1.2 s and always has an answer.
+ * every turn takes 1.2 s and always has an answer. The same call then shows how
+ * often the others react to what one of them says (T885).
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { SpokenLineContext } from '@shared/ipc';
@@ -453,5 +454,103 @@ describe('who else is on the call changes while she leaves (261231, T879)', () =
     expect(turns).toEqual(['x < hello again']);
     expect(c.call()).toMatchObject({ participants: ['x'], status: 'live' });
     c.call().endCall('user_hangup');
+  }, 30_000);
+});
+
+describe('how often the others react (T885)', () => {
+  /** A whole exchange: everyone always has an answer, so it runs to the chain's own limit. */
+  const FULL = 15;
+  type Call = Awaited<ReturnType<typeof callWith>>;
+  /** The player asks (or `types`) something and lets them talk, or cuts in after `cutAt`. */
+  const reactionsTo = async (c: Call, text: string, how: { cutAt?: number; types?: string } = {}): Promise<number> => {
+    turns = [];
+    if (how.types) void (await import('./useChatStore')).useChatStore.getState().send(how.types, text, undefined, undefined, { typed: true });
+    else c.asks(text);
+    await c.run(how.cutAt ?? 45_000);
+    if (how.cutAt !== undefined) {
+      c.cutsIn();
+      await c.run(900);
+    }
+    return turns.filter((x) => !x.endsWith(text)).length;
+  };
+  /** The others join after the first exchange, as calls usually go. */
+  const warmCall = async (...ids: string[]): Promise<Call> => {
+    const c = await callWith(ids[0]);
+    await reactionsTo(c, 'hello there');
+    for (const id of ids.slice(1)) c.call().addParticipant(id);
+    await c.run(45_000);
+    return c;
+  };
+
+  it('nobody cuts in: the same after every question, spoken or typed', async () => {
+    const c = await warmCall('x', 'y');
+    expect(await reactionsTo(c, 'how was your day')).toBe(FULL);
+    expect(await reactionsTo(c, 'and yesterday', { types: 'x' })).toBe(FULL);
+    expect(await reactionsTo(c, 'and tomorrow')).toBe(FULL);
+    c.call().endCall('user_hangup');
+  }, 30_000);
+
+  // 1.7 s: she has just answered, and the others are about to react.
+  for (const ids of [['x', 'y'], ['x', 'y', 'z']]) {
+    it(`${ids.length} on the call, one cut and two quick ones: none to what was cut, all to the next`, async () => {
+      const c = await warmCall(...ids);
+      expect(await reactionsTo(c, 'how was your day', { cutAt: 1700 })).toBe(0);
+      expect(await reactionsTo(c, 'and yesterday')).toBe(FULL);
+      for (const text of ['wait', 'no, listen']) expect(await reactionsTo(c, text, { cutAt: 1700 })).toBe(0);
+      for (const text of ['go on', 'really']) expect(await reactionsTo(c, text)).toBe(FULL);
+      c.call().endCall('user_hangup');
+    }, 30_000);
+  }
+
+  it('what she says on her own after a cut gets reactions too', async () => {
+    const c = await warmCall('x', 'y');
+    await reactionsTo(c, 'how was your day', { cutAt: 1700 });
+    turns = [];
+    push('x', 'oh, I just remembered something');
+    await c.run(45_000);
+    expect(turns).toHaveLength(FULL);
+    c.call().endCall('user_hangup');
+  }, 30_000);
+
+  it('an answer the player cut in on while it was being written: heard, no reaction', async () => {
+    const c = await warmCall('x', 'y');
+    h.heard = [];
+    expect(await reactionsTo(c, 'how was your day', { cutAt: 600 })).toBe(0);
+    await c.run(8000);
+    expect(turns).toHaveLength(2); // the question, to both
+    expect(h.heard).toHaveLength(2);
+    expect(await reactionsTo(c, 'and yesterday')).toBe(FULL);
+    c.call().endCall('user_hangup');
+  }, 30_000);
+
+  for (const greets of [true, false]) {
+    it(`a second one added before anything was said, ${greets ? 'after a greeting' : 'and no greeting'} (T881)`, async () => {
+      const c = await callWith('x');
+      if (greets) {
+        c.call().endCall('user_hangup');
+        const again = c.call().startCall('x'); // this one says hello
+        await c.run(12_000);
+        await again;
+        expect(c.heardOf('x')).toHaveLength(1);
+      }
+      talkative = false;
+      c.call().addParticipant('y');
+      await c.run(1000);
+      expect(await reactionsTo(c, 'how was your day')).toBe(FULL);
+      expect(await reactionsTo(c, 'and yesterday')).toBe(FULL);
+      c.call().endCall('user_hangup');
+    }, 30_000);
+  }
+
+  it('a computer clock set back an hour does not keep her on the next call', async () => {
+    const c = await callWith('x');
+    c.call().endCall('user_hangup');
+    vi.setSystemTime(Date.now() - 3_600_000);
+    const again = c.call().startCall('x');
+    await c.run(12_000);
+    await again;
+    c.lateHangUp('x', Date.now() - 1000);
+    await c.run(4000);
+    expect(c.call().status).toBe('idle');
   }, 30_000);
 });
