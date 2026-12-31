@@ -157,8 +157,8 @@ describe('plan card lines (261231): the same amount of text on every card', () =
   const lines = (cards = plansFromCatalog(SERVER_LAUNCH)): string[][] => cards.map((c) => [planBlurb(c), ...planDetails(c.tier)]);
   const EN = [
     ['No setup', 'A little play every day', 'More on your first day'],
-    ['For casual play', '7h of Minecraft', 'or 20h of calls'],
-    ['For heavy play', '20h of Minecraft', 'or 60h of calls'],
+    ['For casual play', '7h of gaming', 'or 20h of calls'],
+    ['For heavy play', '20h of gaming', 'or 60h of calls'],
   ];
   const withBlurbs = (blurbs: Array<string | null>): PlanCard[] =>
     plansFromCatalog({ ...SERVER_LAUNCH, plans: SERVER_LAUNCH.plans.map((p, i) => ({ ...p, blurb: blurbs[i] })) });
