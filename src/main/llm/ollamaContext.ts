@@ -59,36 +59,35 @@ export const OLLAMA_IMAGE_TOKENS = 1600;
 const PS_TIMEOUT_MS = 800;
 
 /**
- * Rough token count for an Ollama /api/chat request: ASCII at 3.5 characters a
- * token (measured 4.5 on the Minecraft prompt, so this over-counts by about a
- * quarter), anything else at one token a character (CJK), images at
- * OLLAMA_IMAGE_TOKENS. Image payloads are not counted as text.
+ * Estimated tokens of one text (261231, T891; it was ASCII / 3.5, about a
+ * fifth too high on the Minecraft prompt). Checked against the qwen3,
+ * llama3.1, gemma3 and mistral-nemo tokenizers, the counts are in
+ * __fixtures__/ollamaTokenCounts.json:
+ *   - the English prompt and the tool list are 4.1 to 4.6 characters a token;
+ *   - these models read a number digit by digit, or nearly, and the Minecraft
+ *     snapshot is full of numbers (2.8 characters a token), so each digit is one;
+ *   - Spanish, Portuguese and Italian are 3.4 to 4.1, so a text with accents in
+ *     it counts at 3.3;
+ *   - anything else (Chinese, Japanese, Russian) stays at one a character,
+ *     which is high for every one of them.
  */
-export function estimateOllamaPromptTokens(req: { messages?: unknown[]; tools?: unknown[] }): number {
+function textTokens(s: string): number {
+  let digits = 0;
   let ascii = 0;
   let other = 0;
-  let images = 0;
-  const count = (s: string): void => {
-    for (let i = 0; i < s.length; i++) {
-      if (s.charCodeAt(i) < 128) ascii++;
-      else other++;
-    }
-  };
-  for (const m of req.messages ?? []) {
-    const msg = m as { images?: unknown[] } & Record<string, unknown>;
-    if (Array.isArray(msg.images)) images += msg.images.length;
-    const { images: _drop, ...rest } = msg;
-    count(JSON.stringify(rest));
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 128) other++;
+    else if (c >= 48 && c < 58) digits++;
+    else ascii++;
   }
-  if (req.tools?.length) count(JSON.stringify(req.tools));
-  return Math.ceil(ascii / 3.5) + other + images * OLLAMA_IMAGE_TOKENS;
+  return ascii / (other > s.length * 0.005 ? 3.3 : 4.1) + digits + other;
 }
 
 /**
- * estimateOllamaPromptTokens by part, for the local diagnostics line (sei#64):
- * the system message, the other messages, the tools array (all three as
- * estimated tokens) and the image COUNT. Rounded per part, so the parts can
- * add up to a token or two more than the total above.
+ * The estimate by part, also for the local diagnostics line (sei#64): the
+ * system message, the other messages, the tools array (all three as estimated
+ * tokens) and the image COUNT.
  */
 export function estimateOllamaPromptSections(req: { messages?: unknown[]; tools?: unknown[] }): {
   system: number;
@@ -96,15 +95,6 @@ export function estimateOllamaPromptSections(req: { messages?: unknown[]; tools?
   tools: number;
   images: number;
 } {
-  const tokens = (s: string): number => {
-    let ascii = 0;
-    let other = 0;
-    for (let i = 0; i < s.length; i++) {
-      if (s.charCodeAt(i) < 128) ascii++;
-      else other++;
-    }
-    return ascii / 3.5 + other;
-  };
   let system = 0;
   let messages = 0;
   let images = 0;
@@ -112,12 +102,21 @@ export function estimateOllamaPromptSections(req: { messages?: unknown[]; tools?
     const msg = m as { images?: unknown[] } & Record<string, unknown>;
     if (Array.isArray(msg.images)) images += msg.images.length;
     const { images: _drop, ...rest } = msg;
-    const t = tokens(JSON.stringify(rest));
+    const t = textTokens(JSON.stringify(rest));
     if (msg.role === 'system') system += t;
     else messages += t;
   }
-  const tools = req.tools?.length ? tokens(JSON.stringify(req.tools)) : 0;
+  const tools = req.tools?.length ? textTokens(JSON.stringify(req.tools)) : 0;
   return { system: Math.ceil(system), messages: Math.ceil(messages), tools: Math.ceil(tools), images };
+}
+
+/**
+ * Token count for an Ollama /api/chat request, a little high. Images cost
+ * OLLAMA_IMAGE_TOKENS each; their data is not counted as text.
+ */
+export function estimateOllamaPromptTokens(req: { messages?: unknown[]; tools?: unknown[] }): number {
+  const p = estimateOllamaPromptSections(req);
+  return p.system + p.messages + p.tools + p.images * OLLAMA_IMAGE_TOKENS;
 }
 
 /** The context size this request needs, rounded and clamped (before stickiness). */
