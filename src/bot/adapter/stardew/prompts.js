@@ -5,6 +5,7 @@
 // by the brain directly. Edit prompt WORDING here. Prompt text may use em
 // dashes; user-facing copy elsewhere may not.
 
+import { buildSessionEndClause } from '../../brain/promptLibrary.js'
 import { modHoldsFollow, modHasChores, modReachesAnywhere } from './modVersion.js'
 
 // ── Surface baseline (the say() contract carried over from Minecraft) ────────
@@ -250,7 +251,7 @@ export const IDLE_TICK_TEXT = `\n\nIDLE TICK. {quiet} with no new events. Act ac
 
 export const LOOP_END_TEXT = `\n\nLOOP END. You finished a step. CHECK YOUR HEARTBEAT: if it lists an unfinished goal or standing order, RESUMING it is the default move — start its NEXT concrete step and call that action now. A task the player asked you to do comes before your own goals, and its next step may be going back to them or handing over what you got. If follow_target says the player asked you to come along or that you are out with them, staying with them comes first: stay with them, and pick your own goals and the farm chores back up once they let you go or you are both home. Otherwise do not drift into follow or idle, and do not drop a goal to trail the player unless they just told you to come. Clear the goal with clearGoal only once its finish condition is actually met. If the heartbeat has no unfinished goal, settle and end_loop. Don't ask the player "what next?" — that hands them your agenda. Saying something real is a different thing and is usually right: react to what just happened, offer them the next part, or pick up a thread from earlier about THEM. This is also your reflection point: if something worth keeping happened this beat, call remember() with one short subjective line before you settle.`
 
-export const SESSION_END_CLAUSE = `That's for pausing a TASK. If instead they're ENDING THE SESSION ("bye", "cya", "gtg", "let's call it here", "i'm done for today"), the farm closes when they quit the game, so call quit_game (goodbye in \`farewell\`) instead of just waving and standing there; you can make the case to keep playing if you'd rather, but once they confirm they're leaving, call quit_game. Before you leave, if this session left something worth keeping (something they said about themselves or you, something you did together), call remember() in the same turn; remember, say, and quit_game can all be called together.`
+export const SESSION_END_CLAUSE = buildSessionEndClause('the farm closes with them')
 
 /**
  * Appended to an idle tick raised because the player picked up a tool (the

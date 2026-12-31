@@ -257,6 +257,14 @@ processes, so `src/main/sessionGoodbye.ts` holds a short-lived note between
 them. A player Stop, player hang-up or world close has no companion goodbye
 and reports `false`; a hook set by the goodbye adds `next_step_source:
 'companion'`.
+In a game she leaves some seconds after `quit_game` (`brain/leaving.js`, see
+bot-llm-internals.md). A world that closes in that time is still her goodbye;
+a goodbye the player talks her out of saves no plan and is counted in
+`bot_session_ended.goodbyes_held` (0 for most sessions; a closing "thanks!"
+after which she leaves is not counted). Quitting Sei in that
+time ends the session as `companion_quit` (`takeGoodbyeAtQuit`), with no check
+for a plan kept for the next launch; the plan is tagged once the bot has saved
+it (`tagGoodbyesAfterQuit`).
 
 **Player-ended sessions get the same hook (261011).** Most sessions end with
 the player (Stop, closing the world, hanging up), so main runs ONE small

@@ -147,6 +147,8 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
       at: Date.now(),
       who: String(who || '?'),
       companion: opts?.companion === true,
+      // Who said it as the game knows them: `who` can be one name for everybody.
+      speaker: String(opts?.speaker || who || '?'),
       text: line.slice(0, RECENT_CHAT_LINE_TRUNC),
     }
     pushRing(playerLines, entry, RECENT_CHAT_CAPACITY, olderPlayer)

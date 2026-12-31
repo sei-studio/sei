@@ -45,21 +45,22 @@
 //                  present, else it is folded into the next snapshot)
 //
 // Chat lines from the companion itself are skipped by the mod (guid match);
-// lines from OTHER Sei companions are recorded but do not wake the brain
+// lines from OTHER Sei companions, and the player's lines that name only
+// another companion, are recorded but do not wake the brain
 // (suppressInterrupt), mirroring behaviors/chat.js.
 
+import { mentionsName } from '../../names.js'
 import { isDarknessHit, torchShortfall } from './darkness.js'
 import { lightFacts, weaponFacts } from './danger.js'
 
 /** Catch-ups closer together than this start no new brain turn (still counted). */
 export const CAUGHT_UP_TURN_GAP_MS = 3 * 60_000
 
-const ADDRESS_RE = (name) => new RegExp(`\\b${name.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')}\\b`, 'i')
-
 /**
  * @param {import('node:events').EventEmitter} link  the runtime's event bus
  * @param {import('../../brain/types.js').AdapterHandlers} handlers
  * @param {{ botName: string, companions: () => string[], playerName?: string|null,
+ *   playerUserid?: () => string,
  *   hasCaps?: () => boolean, darkNeedsBrain?: () => boolean, state?: () => object,
  *   now?: () => number }} opts
  * @returns {() => void} dispose
@@ -69,7 +70,6 @@ export function wireLinkEvents(link, handlers, opts) {
   const now = typeof opts?.now === 'function' ? opts.now : Date.now
   if (!handlers) throw new Error('wireLinkEvents: handlers required')
   const botName = String(opts?.botName ?? 'Sei')
-  const addressed = ADDRESS_RE(botName)
   const safe = (label, fn) => (payload) => {
     try { fn(payload ?? {}) } catch (err) {
       console.error?.(`[sei/dst-wires] ${label} handler threw: ${err && err.message}`)
@@ -82,15 +82,20 @@ export function wireLinkEvents(link, handlers, opts) {
     const username = String(p.name || p.userid || 'player')
     const companions = (opts?.companions?.() ?? []).map((c) => String(c).toLowerCase())
     const fromCompanion = companions.includes(username.toLowerCase())
-    const isAddressed = addressed.test(text)
-    // A sibling companion's line is context, not a wake, unless it names us.
-    const suppressInterrupt = fromCompanion && !isAddressed
+    const isAddressed = mentionsName(text, botName)
+    // A sibling companion's line, or a line that names only a sibling, is
+    // context, not a wake.
+    const suppressInterrupt = !isAddressed && (fromCompanion || companions.some((c) => mentionsName(text, c)))
+    const playerId = opts?.playerUserid?.() || ''
     handlers.onChat?.({
       username,
       text,
       playerSpoke: !fromCompanion,
       fromCompanion,
       addressed: isAddressed,
+      // Left out when it is not known who her player is.
+      ...(playerId && p.userid ? { fromOwner: p.userid === playerId } : {}),
+      ...(p.userid ? { speaker: String(p.userid) } : {}),
       nearby: true,
       suppressInterrupt,
     })
