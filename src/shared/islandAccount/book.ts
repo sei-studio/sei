@@ -114,7 +114,23 @@ const monthsOf = (v: unknown): Months | null => {
 const choice = <T>(v: unknown, is: (v: unknown) => v is T, or: T): Choice<T> => (is(rec(v).is) ? { is: rec(v).is as T, at: int(rec(v).at, TIME) } : { is: or, at: 0 });
 const idOrNull = (v: unknown): v is string | null => v === null || isId(v);
 const isLook = (v: unknown): v is Record<string, unknown> | null => v === null || (typeof v === 'object' && !Array.isArray(v) && JSON.stringify(v).length <= MOST_LOOK);
-const isName = (v: unknown): v is string => typeof v === 'string' && v.length <= 64;
+const MOST_NAME = 64;
+const isName = (v: unknown): v is string => typeof v === 'string' && v.length <= MOST_NAME;
+/** Without halves of a sign (what is left when a text is cut in the middle of an emoji) and zeros: no database takes these. */
+export const whole = (s: string): string => s.replace(/\p{Surrogate}|\0/gu, '');
+/** The same for every text in it. */
+export const wholeIn = <T>(v: T): T => JSON.parse(JSON.stringify(v), (_k, x: unknown) => (typeof x === 'string' ? whole(x) : x)) as T;
+/** A name as the account keeps it: a long one ends before the sign that would not fit whole. */
+export function shortName(name: string): string {
+  const s = whole(name).trim();
+  if (s.length <= MOST_NAME) return s;
+  let out = '';
+  for (const { segment } of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(s)) {
+    if (out.length + segment.length > MOST_NAME) break;
+    out += segment;
+  }
+  return out.trim();
+}
 const isShow = (v: unknown): v is 'picture' | 'pixel' => v === 'picture' || v === 'pixel';
 
 /** A saved book, with everything left out that makes no sense. Null: this is none, or a newer one (`bookVersion`). */

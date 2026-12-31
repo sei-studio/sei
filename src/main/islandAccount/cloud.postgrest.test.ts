@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createClient } from '@supabase/supabase-js';
 import { describe, expect, it } from 'vitest';
-import { answerProblem } from '../../shared/islandAccount';
+import { answerProblem, cleanAnswer } from '../../shared/islandAccount';
 import { readAnswer, readLetter } from '../../shared/islandAccount/letters';
 import { emptyGrowth } from '../../shared/grow/state';
 import type { Growth } from '../../shared/grow';
@@ -30,25 +30,27 @@ const player = (sub: string, exp = Math.floor(Date.now() / 1000) + 600): IslandC
 describe.skipIf(!url || !secret)('the tables, through the client of the app', () => {
   it('keep one row for each part, and say when somebody else was faster', async () => {
     const [a, b] = [player(A), player(B)];
-    expect(await a.changed({ book: 0, growth: 0 })).toEqual([]);
+    expect(await a.heads()).toEqual([]);
     expect(await a.one('book')).toBeNull();
-    expect(await a.put('book', 1, { v: 1, n: 1 }, 0)).toBe(1);
+    const first = (await a.put('book', 1, { v: 1, n: 1 }, 0))!;
+    expect(Math.abs(first / 1000 - Date.now())).toBeLessThan(60_000);
     expect(await a.put('book', 1, { v: 1, n: 'late' }, 0)).toBeNull();
-    expect(await a.put('book', 1, { v: 1, n: 2 }, 1)).toBe(2);
-    expect(await a.put('book', 1, { v: 1, n: 'late' }, 1)).toBeNull();
-    expect(await a.changed({ book: 1, growth: 0 })).toEqual([{ part: 'book', v: 1, rev: 2, doc: { v: 1, n: 2 } }]);
-    expect(await a.changed({ book: 2, growth: 0 })).toEqual([]);
-    expect(await a.put('growth', 1, { v: 1 }, 0)).toBe(1);
-    expect((await a.changed({ book: 2, growth: 0 })).map((r) => r.part)).toEqual(['growth']);
-    expect(await b.changed({ book: 0, growth: 0 })).toEqual([]);
-    expect(await b.put('book', 1, { v: 1, b: 1 }, 2)).toBeNull();
+    const second = (await a.put('book', 1, { v: 1, n: 2 }, first))!;
+    expect(second).toBeGreaterThan(first);
+    expect(await a.put('book', 1, { v: 1, n: 'late' }, first)).toBeNull();
+    expect(await a.heads()).toEqual([{ part: 'book', rev: second }]);
+    expect(await a.one('book')).toEqual({ part: 'book', v: 1, rev: second, doc: { v: 1, n: 2 } });
+    const growth = (await a.put('growth', 1, { v: 1 }, 0))!;
+    expect((await a.heads()).map((r) => r.part).sort()).toEqual(['book', 'growth']);
+    expect(await b.heads()).toEqual([]);
+    expect(await b.put('book', 1, { v: 1, b: 1 }, second)).toBeNull();
     // With the session of the one and the id of the other nothing is found either.
     const mixed = supabaseCloud(client({ sub: B, role: 'authenticated' }), A);
-    expect(await mixed.changed({ book: 0, growth: 0 })).toEqual([]);
-    expect(await mixed.put('book', 1, { stolen: true }, 2)).toBeNull();
-    expect(await a.put('book', 2, { v: 2 }, 2)).toBe(3);
-    await expect(a.put('book', 1, { v: 1 }, 3)).rejects.toThrow('island_save_older_app');
-    await expect(a.put('growth', 1, { x: 'x'.repeat(262_144) }, 1)).rejects.toThrow('23514');
+    expect(await mixed.heads()).toEqual([]);
+    expect(await mixed.put('book', 1, { stolen: true }, second)).toBeNull();
+    const third = (await a.put('book', 2, { v: 2 }, second))!;
+    await expect(a.put('book', 1, { v: 1 }, third)).rejects.toThrow('island_save_older_app');
+    await expect(a.put('growth', 1, { x: 'x'.repeat(262_144) }, growth)).rejects.toThrow('23514');
   });
   it('bring letters with their answers, and take answers once', async () => {
     const [a, b] = [player(A), player(B)];
@@ -60,8 +62,13 @@ describe.skipIf(!url || !secret)('the tables, through the client of the app', ()
     expect([await a.answer(answer), await a.answer(answer)]).toEqual(['sent', 'sent']);
     const [raw] = (await a.letters()).filter((l) => (l as { id: string }).id === mine.id) as { island_letter_replies: unknown[] }[];
     expect(raw.island_letter_replies.map((r) => readAnswer(r, mine.id))).toMatchObject([{ id: answer.id, body: answer.body, state: 'sent' }]);
-    expect(await b.answer({ ...answer, id: randomUUID() })).toBe('refused');
-    expect(await a.answer({ ...answer, id: randomUUID(), letter: all.id })).toBe('refused');
+    expect(await b.answer({ ...answer, id: randomUUID() })).toBe('closed');
+    expect(await a.answer({ ...answer, id: randomUUID(), letter: all.id })).toBe('closed');
+    // What no server takes is given up at once, and what the app cleans gets through.
+    const half = 'half a sign \u{1f600}'.slice(0, -1);
+    expect(await a.answer({ ...answer, id: randomUUID(), body: half })).toBe('refused');
+    expect(await a.answer({ ...answer, id: randomUUID(), body: 'www.x.y' })).toBe('refused');
+    expect(await a.answer({ ...answer, id: randomUUID(), body: cleanAnswer(half) })).toBe('sent');
   });
   it('agree with the app about what an answer may be', async () => {
     const c = client({ sub: A, role: 'authenticated' });
@@ -81,7 +88,8 @@ describe.skipIf(!url || !secret)('the tables, through the client of the app', ()
       const a = new IslandAccount({
         scope: () => B, turn: () => 1, switching: () => false, dir: (s) => path.join(root, name, s), session: async () => ({ userId: B, since: 5, cloud }),
         growth: async (fn) => ({ growth: (growth = fn(growth, Date.now(), 0)) }), card: async () => card, setCard: async (_was, to) => ((card = { ...card, ...to }), true),
-        shrink: (p) => ({ mime: 'image/png', data: p }), lang: async () => 'en', atLeast: () => true, changed: () => {}, report: (e, p) => { throw new Error(`${e} ${JSON.stringify(p)}`); }, now: Date.now,
+        shrink: (p) => ({ mime: 'image/png', data: p }), lang: async () => 'en', atLeast: () => true, changed: () => {}, report: (e, p) => { throw new Error(`${e} ${JSON.stringify(p)}`); }, now: Date.now, random: Math.random,
+        town: () => ({ read: async () => null, remove: async () => true }),
       });
       return { a, card: () => card };
     };
@@ -100,7 +108,7 @@ describe.skipIf(!url || !secret)('the tables, through the client of the app', ()
   });
   it('are shut without a session, and with one that is over', async () => {
     const anon = supabaseCloud(client({ role: 'anon' }), A);
-    await expect(anon.changed({ book: 0, growth: 0 })).rejects.toThrow('42501');
+    await expect(anon.heads()).rejects.toThrow('42501');
     await expect(anon.letters()).rejects.toThrow('42501');
     await expect(player(A, 1).letters()).rejects.toThrow('PGRST');
   });

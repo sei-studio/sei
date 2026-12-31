@@ -337,8 +337,7 @@ async function bringIsland(targetScope: string): Promise<void> {
   const account = islandAccount();
   if (!account) return;
   try {
-    const { localGrowth } = await import('../islandAccount/host');
-    await account.bringLocal(targetScope, localGrowth());
+    await account.bringLocal(targetScope);
   } catch (err) {
     logger.warn(`the island stays in the local profile: ${(err as Error).message}`);
   }

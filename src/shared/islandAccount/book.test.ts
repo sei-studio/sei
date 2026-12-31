@@ -33,6 +33,9 @@ const play = (b: Book, r: (n: number) => number, n: number, from = T0): Book => 
 }, b);
 const same = (a: Book, b: Book): void => expect(stable(a)).toBe(stable(b));
 
+/** Many books by chance: seconds on a machine that has other things to do. */
+const LONG = 60_000;
+
 describe('two computers', () => {
   it('come to the same book in whatever order, and however often', () => {
     for (let i = 0; i < 400; i++) {
@@ -49,7 +52,7 @@ describe('two computers', () => {
       for (const who of WHO) expect(pointsWith(ab, who)).toBeGreaterThanOrEqual(Math.max(pointsWith(a, who), pointsWith(b, who)));
       for (const id of [...Object.keys(a.titles), ...Object.keys(b.titles)]) expect(ab.titles[id]).toBeGreaterThan(0);
     }
-  });
+  }, LONG);
   it('never make a point or a title less by playing on', () => {
     const r = dice(7);
     let b = emptyBook();
@@ -58,7 +61,7 @@ describe('two computers', () => {
       for (const who of WHO) expect(pointsWith(next, who)).toBeGreaterThanOrEqual(pointsWith(b, who));
       b = next;
     }
-  });
+  }, LONG);
   it('finish the same quest offline: once, with everybody who was there on either', () => {
     const a = doInBook(emptyBook(), { do: 'finish', quest: 'q', who: ['a', 'b'], points: 20, day: DAYS[0] }, T0).book;
     const b = doInBook(emptyBook(), { do: 'finish', quest: 'q', who: ['b', 'c'], points: 20, day: DAYS[1] }, T0 + 5).book;

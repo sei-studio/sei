@@ -1,6 +1,6 @@
 /** The island and the account (T845): what is saved, the inbox, and what the window may ask for. docs/agents/island-account.md. */
 import type { Book, BookCode, PlayerAction } from './book';
-import type { AnswerProblem, Letter } from './letters';
+import type { Answer, AnswerProblem, Letter } from './letters';
 
 export * from './book';
 export * from './letters';
@@ -20,6 +20,8 @@ export interface IslandAccountView {
   sync: AccountSync;
   /** Letters not read yet. */
   unread: number;
+  /** Answers that could not be sent and never will be, with their text; also those to letters that are gone. The newest last. */
+  unsent: Answer[];
 }
 export interface IslandAccountChanged {
   /** The island has grown into another one: ask town.growLook() again. */

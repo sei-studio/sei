@@ -102,9 +102,36 @@ export function pictureOf(raw: unknown): Picture | null {
 export const readPicture = async (dir: string): Promise<Picture | null> => pictureOf(await read(dir, 'picture'));
 export const writePicture = (dir: string, p: Picture): Promise<void> => write(dir, 'picture', p);
 
+/** False: one of them is still there, held by something else. */
+export async function removeAll(files: readonly string[]): Promise<boolean> {
+  let gone = true;
+  for (const f of files) await unlink(f).catch((err: NodeJS.ErrnoException) => void (gone &&= err.code === 'ENOENT'));
+  return gone;
+}
 /** Everything of one account's island in this folder. */
-export async function removeFiles(dir: string): Promise<void> {
-  for (const name of Object.values(FILES)) {
-    for (const f of [name, name.replace(/\.json$/, '.broken.json')]) await unlink(path.join(dir, f)).catch(() => {});
+export const removeFiles = (dir: string): Promise<boolean> =>
+  removeAll(Object.values(FILES).flatMap((name) => [name, name.replace(/\.json$/, '.broken.json')]).map((f) => path.join(dir, f)));
+
+/**
+ * In the local profile only: whose its island is, from the moment it is taken over. `done`: all of it is in that account, and what is
+ * still here is only waiting to be deleted. So it never gets into a second account, also when a file could not be deleted.
+ */
+export interface Owner {
+  to: string;
+  done: boolean;
+}
+const OWNER = 'owner.json';
+export async function readOwner(dir: string): Promise<Owner | null> {
+  try {
+    const o = JSON.parse(await readFile(path.join(dir, OWNER), 'utf8')) as Partial<Owner> | null;
+    return { to: typeof o?.to === 'string' ? o.to : '', done: o?.done === true };
+  } catch (err) {
+    // Not readable: somebody's, only not known whose.
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? null : { to: '', done: false };
   }
 }
+export async function writeOwner(dir: string, o: Owner): Promise<void> {
+  await mkdir(dir, { recursive: true });
+  await writeFileDurable(path.join(dir, OWNER), JSON.stringify(o));
+}
+export const removeOwner = (dir: string): Promise<boolean> => removeAll([path.join(dir, OWNER)]);

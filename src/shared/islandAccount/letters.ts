@@ -3,7 +3,7 @@
  * write back. Pure. Plain text both ways: a letter is never drawn as HTML, and an answer is only ever read by the team.
  */
 import { UI_LANGUAGES, type UiLanguage } from '../uiLanguage';
-import { isId, type Book } from './book';
+import { isId, whole, type Book } from './book';
 
 const DAY = 86_400_000;
 
@@ -29,8 +29,10 @@ export interface Answer {
   letter: string;
   body: string;
   at: number;
-  /** `waiting`: goes out with the next connection. `refused`: the server did not take it, and it is not sent again. */
+  /** `waiting`: goes out with the next connection. `refused`: it was not sent and will not be; the text stays here. */
   state: 'sent' | 'waiting' | 'refused';
+  /** How often the server said something to it that is neither yes nor no. */
+  tries?: number;
 }
 /** A letter as the inbox shows it. */
 export interface Letter extends LetterText {
@@ -73,7 +75,8 @@ export function readAnswer(raw: unknown, letter?: string): Answer | null {
   const r = (raw ?? {}) as Record<string, unknown>;
   const to = letter ?? r.letter, at = time(r.created_at ?? r.at), body = text(r.body, 1000);
   if (!isId(r.id) || !isId(to) || !at || !body) return null;
-  return { id: r.id, letter: to, body, at, state: r.state === 'waiting' || r.state === 'refused' ? r.state : 'sent' };
+  const tries = typeof r.tries === 'number' && r.tries > 0 ? Math.floor(r.tries) : 0;
+  return { id: r.id, letter: to, body, at, state: r.state === 'waiting' || r.state === 'refused' ? r.state : 'sent', ...(tries ? { tries } : {}) };
 }
 
 /** "Hi {name}," with the name, or "Hi," for somebody without one. */
@@ -112,11 +115,12 @@ export const MOST_ANSWER = 1000;
 /** The server's limits (island_letter_replies_guard). */
 export const ANSWERS_A_DAY = 10;
 export const ANSWERS_A_LETTER = 20;
-export type AnswerProblem = 'empty' | 'too_long' | 'link' | 'tag' | 'too_many' | 'closed' | 'signed_out';
+/** `closed`: the letter is gone or takes no answers. `not_taken`: the server does not take this text. In both cases it was not sent, and stays in `unsent`. */
+export type AnswerProblem = 'empty' | 'too_long' | 'link' | 'tag' | 'too_many' | 'closed' | 'not_taken' | 'signed_out';
 
-/** What is written, without what nobody sees: control signs, and those that turn the direction of the text. */
+/** What is written, without what nobody sees: control signs, those that turn the direction of the text, and half signs. */
 export const cleanAnswer = (raw: string): string =>
-  raw.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\n{4,}/g, '\n\n\n').trim();
+  whole(raw).replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\n{4,}/g, '\n\n\n').trim();
 
 /** The same rules as `island_reply_text_ok` on the server. */
 export function answerProblem(body: string): AnswerProblem | null {

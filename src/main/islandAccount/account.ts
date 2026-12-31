@@ -14,20 +14,28 @@ import type { UiLanguage } from '../../shared/uiLanguage';
 import { GROWTH_VERSION, readGrowth, type Growth } from '../../shared/grow';
 import {
   ANSWERS_A_DAY, ANSWERS_A_LETTER, answerProblem, asFound, asOldest, BOOK_VERSION, choose, cleanAnswer, doInBook, giftKeep, inboxOf, isFinished, daysHere, markLetter, mergeBooks,
-  pointsWith, readAnswer, readBook, readLetter, stable,
+  pointsWith, readAnswer, readBook, readLetter, shortName, stable, wholeIn,
   type AccountSync, type Answer, type AnswerResult, type Book, type BookCode, type GameAction, type IslandAccountChanged, type IslandAccountView, type Letter, type PlayerAction,
 } from '../../shared/islandAccount';
 import { isNewerGrowth, joinGrowth, savedGrowth } from '../../shared/islandAccount/growth';
-import { CloudError, type IslandCloud, type SaveRow } from './cloud';
-import { pictureOf, readInbox, readPicture, readSaved, removeFiles, writeInbox, writePicture, writeSaved, type Inbox, type Saved } from './files';
+import { CloudError, isDown, type Head, type IslandCloud, type Part, type SaveRow, type SendOutcome } from './cloud';
+import { pictureOf, readInbox, readOwner, readPicture, readSaved, removeFiles, removeOwner, writeInbox, writeOwner, writePicture, writeSaved, type Inbox, type Saved } from './files';
 
 const MIN = 60_000;
 export const EVERY_MS = 60 * MIN;
 /** After the first change, and between two uploads. */
 export const PUSH_AFTER_MS = MIN;
 export const PUSH_EVERY_MS = 10 * MIN;
-/** When the account could not be reached: a computer that wakes up without a network should not wait an hour for its island. */
+/**
+ * When something did not work: a computer that wakes up without a network should not wait an hour for its island. After these every hour.
+ * Up to half as long again, so that not everybody is back in the same second when the server is.
+ */
 export const AGAIN_MS = [MIN, 5 * MIN, 15 * MIN] as const;
+const SPREAD = 0.5;
+/** An answer the server neither takes nor refuses is given up after so many visits. */
+const MOST_TRIES = 5;
+/** Kept with their text. */
+const MOST_UNSENT = 50;
 /** At signing out. */
 const FLUSH_MS = 3000;
 const DAY = 86_400_000;
@@ -50,6 +58,8 @@ export interface AccountWorld {
   session(): Promise<{ userId: string; since: number; cloud: IslandCloud } | null>;
   /** Reads the growth of the active profile, and keeps what `fn` makes of it. Null: not now, or a newer Sei wrote it. */
   growth(fn: (mine: Growth | null, now: number, tz: number) => Growth | null): Promise<{ growth: Growth | null } | null>;
+  /** The town folder of any profile. `read` throws when there is one and it cannot be read now. False: something is still there. */
+  town(scope: string): { read(): Promise<Growth | null>; remove(what: 'growth' | 'all'): Promise<boolean> };
   card(): Promise<CardSettings>;
   /** Writes what is given, unless the settings are no longer `was`. */
   setCard(was: CardSettings, to: Partial<CardSettings>): Promise<boolean>;
@@ -60,6 +70,8 @@ export interface AccountWorld {
   changed(c: IslandAccountChanged): void;
   report(event: string, props: Record<string, string | number | boolean>): void;
   now(): number;
+  /** 0 to 1. */
+  random(): number;
 }
 interface Turn {
   scope: string;
@@ -67,11 +79,19 @@ interface Turn {
   dir: string;
 }
 interface Asked {
+  /** The next visit, and how many before it did not work. */
   next: number;
   fails: number;
+  /** Whether the last visit found the server. */
+  reached?: boolean;
   pushed: number;
+  /** For each part that could not be saved: not again before this. */
+  brake: Record<Part, { until: number; fails: number }>;
   sync: AccountSync;
 }
+/** `visit`: asks and gives. `push`: gives what the player changed. `leave`: gives everything, now or never. */
+type Way = 'visit' | 'push' | 'leave';
+const classOf = (err: unknown): string => (err instanceof CloudError ? err.error_class : ((err as NodeJS.ErrnoException | null)?.code ?? 'unknown'));
 /** The account was changed while something was on its way. */
 class Moved extends Error {}
 
@@ -114,7 +134,7 @@ export class IslandAccount {
   /** Reads the book, and writes it when `fn` changed something. Null: a newer Sei wrote it, or the account is another one now. */
   private withBook<T>(t: Turn, fn: (s: Saved) => Promise<T> | T): Promise<T | null> {
     return this.inTurn(async () => {
-      if (!this.same(t)) return null;
+      if (!this.same(t) || (t.scope === LOCAL && !(await this.cleared()))) return null;
       const s = await readSaved(t.dir);
       if (!s) {
         this.state(t.scope).sync = 'newer';
@@ -130,8 +150,12 @@ export class IslandAccount {
   }
   private state(scope: string): Asked {
     let s = this.asked.get(scope);
-    if (!s) this.asked.set(scope, (s = { next: 0, fails: 0, pushed: 0, sync: scope === LOCAL ? 'local' : 'waiting' }));
+    if (!s) this.asked.set(scope, (s = { next: 0, fails: 0, pushed: 0, brake: { book: { until: 0, fails: 0 }, growth: { until: 0, fails: 0 }, picture: { until: 0, fails: 0 } }, sync: scope === LOCAL ? 'local' : 'waiting' }));
     return s;
+  }
+  /** How long until the next try, after so many that did not work. */
+  private again(fails: number): number {
+    return (AGAIN_MS[fails - 1] ?? EVERY_MS) * (1 + SPREAD * this.w.random());
   }
   private fault(op: string, error_class: string): void {
     const key = `${op} ${error_class}`;
@@ -149,7 +173,8 @@ export class IslandAccount {
     return book && this.view(t, book);
   }
   private async view(t: Turn, book: Book): Promise<IslandAccountView | null> {
-    const letters = await this.shownLetters(t, book);
+    const inbox = await this.inTurn(() => readInbox(t.dir));
+    const letters = await this.shownLetters(t, book, inbox);
     // Somebody else is signed in by now: this is not for their window.
     if (!this.same(t)) return null;
     const who = new Set([...Object.keys(book.talk), ...Object.keys(book.today), ...Object.values(book.quests).flatMap((q) => Object.keys(q.who))]);
@@ -160,6 +185,7 @@ export class IslandAccount {
       days: daysHere(book),
       sync: this.state(t.scope).sync,
       unread: letters.filter((l) => !l.read).length,
+      unsent: inbox.answers.filter((a) => a.state === 'refused'),
     };
   }
   /** What the player does, and what the game found out: one action, or several that belong together. The code is the last one's. */
@@ -239,29 +265,43 @@ export class IslandAccount {
     });
     if (room === null) return null;
     if (!room) return { ok: false, why: 'too_many' };
-    const state = await this.sendAnswers(t).then((m) => m.get(a.id) ?? 'waiting', () => 'waiting' as const);
+    const got = (await this.sendAnswers(t).catch(() => null))?.out.get(a.id) ?? 'later';
+    const state = got === 'sent' ? 'sent' : got === 'later' ? 'waiting' : 'refused';
     this.w.report('island_letter_answered', { state });
-    return state === 'refused' ? { ok: false, why: 'closed' } : { ok: true, state };
+    return state === 'refused' ? { ok: false, why: got === 'closed' ? 'closed' : 'not_taken' } : { ok: true, state };
   }
-  /** What still waits goes out, oldest first. It is in the file until the server has it. */
-  private async sendAnswers(t: Turn): Promise<Map<string, Answer['state']>> {
-    const out = new Map<string, Answer['state']>();
+  /**
+   * What still waits goes out, oldest first. It is in the file until the server has it. One that does not get through does not keep the
+   * others back. `visit`: counts as a try.
+   */
+  private async sendAnswers(t: Turn, visit = false): Promise<{ out: Map<string, SendOutcome>; wrong?: unknown }> {
+    const out = new Map<string, SendOutcome>();
+    let wrong: unknown;
     const waiting = (await this.inTurn(() => readInbox(t.dir))).answers.filter((a) => a.state === 'waiting').sort((a, b) => a.at - b.at);
-    if (!waiting.length) return out;
+    if (!waiting.length) return { out };
     const cloud = await this.cloud(t);
-    if (!cloud) return out;
+    if (!cloud) return { out };
     for (const a of waiting) {
-      if (!this.same(t) || this.w.switching()) return out;
-      const got = await cloud.cloud.answer(a);
-      if (got === 'later') return out;
-      out.set(a.id, got);
+      if (!this.same(t) || this.w.switching()) return { out, wrong };
+      let got: SendOutcome | null = null;
+      try {
+        got = await cloud.cloud.answer(a);
+      } catch (err) {
+        wrong = err;
+        if (isDown(classOf(err))) return { out, wrong };
+      }
+      if (got === 'later') return { out, wrong };
+      const tries = (a.tries ?? 0) + (got === null && visit ? 1 : 0);
+      if (tries >= MOST_TRIES) got = 'refused';
+      if (got) out.set(a.id, got);
+      const state = got === null ? 'waiting' : got === 'sent' ? 'sent' : 'refused';
       await this.inTurn(async () => {
         if (!this.same(t)) return;
         const inbox = await readInbox(t.dir);
-        await writeInbox(t.dir, { ...inbox, answers: inbox.answers.map((x) => (x.id === a.id ? { ...x, state: got } : x)) });
+        await writeInbox(t.dir, { ...inbox, answers: inbox.answers.map((x) => (x.id === a.id ? { ...x, state, ...(tries ? { tries } : {}) } : x)) });
       });
     }
-    return out;
+    return { out, wrong };
   }
 
   // ── when ──────────────────────────────────────────────────────────────
@@ -281,6 +321,7 @@ export class IslandAccount {
   private start(): void {
     const t = this.here();
     const visit = async (): Promise<void> => {
+      await this.inTurn(() => this.cleared()).catch(() => false);
       await this.act({ do: 'here', day: dayOf(this.w.now()) }).catch(() => null);
       if (!this.same(t) || !this.shown) return;
       // Opened again within the hour: the account was asked already.
@@ -302,12 +343,14 @@ export class IslandAccount {
     return timer;
   }
   private pushSoon(t: Turn): void {
-    if (!this.shown || this.pushing || t.scope === LOCAL) return;
-    const wait = Math.max(PUSH_AFTER_MS, this.state(t.scope).pushed + PUSH_EVERY_MS - this.w.now());
-    this.pushing = this.after(Math.min(wait, PUSH_EVERY_MS), async () => {
+    const s = this.state(t.scope);
+    // The server was not there: the next visit brings everything.
+    if (!this.shown || this.pushing || t.scope === LOCAL || s.reached === false) return;
+    const now = this.w.now();
+    const wait = Math.max(PUSH_AFTER_MS, Math.min(PUSH_EVERY_MS, s.pushed + PUSH_EVERY_MS - now), s.brake.book.until - now);
+    this.pushing = this.after(Math.min(wait, EVERY_MS * (1 + SPREAD)), async () => {
       this.pushing = null;
-      if (!this.same(t)) return;
-      await this.once(t, false);
+      if (this.same(t) && s.reached !== false) await this.once(t, 'push');
     });
   }
   /** Another account signs in or out: what was planned was for the one before. `settled` when the new profile is there. */
@@ -315,6 +358,8 @@ export class IslandAccount {
     this.stop();
     void settled.then(() => {
       this.stop();
+      // What was written or held while a deleted account was still open.
+      for (const scope of this.gone) if (scope !== this.w.scope()) void this.remove(scope).catch(() => {});
       if (this.shown) this.start();
     });
   }
@@ -323,20 +368,20 @@ export class IslandAccount {
     const t = this.here();
     if (!this.shown || t.scope === LOCAL) return;
     this.stop();
-    await Promise.race([this.once(t, false), new Promise<void>((done) => setTimeout(done, FLUSH_MS))]);
+    await Promise.race([this.once(t, 'leave'), new Promise<void>((done) => setTimeout(done, FLUSH_MS))]);
   }
 
   // ── with the account ──────────────────────────────────────────────────
 
   /** Asks the account for what is new, and gives it what it does not have. */
   sync(): Promise<void> {
-    return this.once(this.here(), true);
+    return this.once(this.here(), 'visit');
   }
-  private async once(t: Turn, all: boolean): Promise<void> {
+  private async once(t: Turn, way: Way): Promise<void> {
     // One at a time. Who comes while it runs has its own turn after it, with what was changed meanwhile.
     while (this.syncing) await this.syncing.catch(() => {});
     if (!this.same(t)) return;
-    this.syncing = this.run(t, all).finally(() => (this.syncing = null));
+    this.syncing = this.run(t, way).finally(() => (this.syncing = null));
     return this.syncing;
   }
   private async cloud(t: Turn): Promise<{ cloud: IslandCloud; since: number } | null> {
@@ -349,54 +394,112 @@ export class IslandAccount {
     if (!this.same(t) || this.w.switching()) throw new Moved();
   }
 
-  private async run(t: Turn, all: boolean): Promise<void> {
+  /** Each step for itself: what does not work is said once and tried again later, and never keeps the others back. */
+  private async run(t: Turn, way: Way): Promise<void> {
     const state = this.state(t.scope);
-    if (all) {
+    const visit = way === 'visit';
+    const wrong = new Map<string, string>();
+    const step = async <T>(op: string, fn: () => Promise<T>): Promise<T | undefined> => {
+      try {
+        return await fn();
+      } catch (err) {
+        if (err instanceof Moved) throw err;
+        wrong.set(op, classOf(err));
+        this.fault(op, classOf(err));
+        return undefined;
+      }
+    };
+    if (visit) {
       state.next = this.w.now() + EVERY_MS;
-      await this.fromSettings(t).catch((err: Error) => this.fault('settings', err.name));
+      await step('settings', () => this.fromSettings(t));
     }
     if (t.scope === LOCAL) return;
-    let op = 'session';
     try {
-      const c = await this.cloud(t);
-      if (!c) throw new CloudError('no_session');
-      let grew = false, newer = false;
-      if (all) {
-        op = 'pull';
-        const s = await this.withBook(t, (x) => x.known);
-        if (!s) return;
-        const rows = await c.cloud.changed({ book: s.book.rev, growth: s.growth.rev });
-        this.check(t);
-        for (const row of rows) {
-          const got = await this.takeIn(t, row);
-          newer ||= got === 'newer';
-          grew ||= got === 'grew';
-        }
-        if (c.since) await this.withBook(t, (x) => void (x.book = doInBook(x.book, { do: 'since', at: c.since }, this.w.now()).book));
-        op = 'letters';
-        const letters = await c.cloud.letters();
-        this.check(t);
-        await this.keepLetters(t, letters);
-        op = 'answers';
-        await this.sendAnswers(t);
-        op = 'picture';
-        await this.fetchPicture(t, c.cloud);
+      // The app was closed while the local island was being taken over.
+      if (visit) {
+        await step('local', async () => {
+          const owner = await this.inTurn(() => readOwner(this.w.dir(LOCAL)));
+          if (owner && !owner.done && owner.to === t.scope) await this.bringLocal(t.scope);
+        });
       }
-      const card = all ? await this.toSettings(t) : false;
-      op = 'push';
-      if (!newer) await this.push(t, c.cloud, all);
+      const c = await step('session', async () => {
+        const got = await this.cloud(t);
+        this.check(t);
+        if (!got) throw new CloudError('no_session');
+        return got;
+      });
+      let grew = false, newer = false, card = false;
+      const take = (got: 'same' | 'grew' | 'newer' | undefined): void => {
+        newer ||= got === 'newer';
+        grew ||= got === 'grew';
+      };
+      if (visit) {
+        const heads = c && (await step('pull', () => c.cloud.heads()));
+        this.check(t);
+        state.reached = c !== undefined && (heads !== undefined || !isDown(wrong.get('pull')!));
+        if (c && state.reached) {
+          // Null: a newer Sei wrote the file here.
+          if (heads && !(await this.withBook(t, () => true))) return;
+          for (const part of ['book', 'growth'] as const) if (heads) take(await step('pull', () => this.compare(t, c.cloud, part, heads)));
+          if (heads) await step('pull', () => this.comparePicture(t, heads));
+          if (c.since) await step('book', () => this.withBook(t, (x) => void (x.book = doInBook(x.book, { do: 'since', at: c.since }, this.w.now()).book)));
+          await step('letters', async () => {
+            const letters = await c.cloud.letters();
+            this.check(t);
+            await this.keepLetters(t, letters);
+          });
+          await step('answers', async () => {
+            const sent = await this.sendAnswers(t, true);
+            if (sent.wrong) throw sent.wrong;
+          });
+          await step('picture', () => this.fetchPicture(t, c.cloud));
+          card = (await step('card', () => this.toSettings(t))) === true;
+        }
+      }
+      if (c && !newer && (!visit || state.reached)) {
+        // The picture first: the book that names it comes after it. Without it the others go on with the one they have.
+        for (const part of way === 'push' ? (['picture', 'book'] as const) : (['picture', 'book', 'growth'] as const)) {
+          const brake = state.brake[part];
+          if (way === 'push' && brake.until > this.w.now()) continue;
+          const op = `save_${part}`;
+          await step(op, () => this.save(t, c.cloud, part));
+          const why = wrong.get(op);
+          newer ||= why === 'newer' || why === 'island_save_older_app';
+          state.brake[part] = why === undefined ? { until: 0, fails: 0 } : { until: this.w.now() + this.again(brake.fails + 1), fails: brake.fails + 1 };
+        }
+      }
       this.check(t);
-      state.sync = newer ? 'newer' : 'saved';
-      state.fails = 0;
-      if (grew || card || all) this.w.changed({ growth: grew, card });
+      if (visit) {
+        state.fails = wrong.size ? state.fails + 1 : 0;
+        if (wrong.size) state.next = this.w.now() + this.again(state.fails);
+      }
+      // Letters or an answer that wait do not make the island less saved.
+      const open = ['session', 'pull', 'book', 'save_picture', 'save_book', 'save_growth'].some((op) => wrong.has(op));
+      if (newer || (open && state.sync === 'newer')) state.sync = 'newer';
+      else if (open) state.sync = 'offline';
+      else if (visit || state.sync !== 'waiting') state.sync = 'saved';
+      if (visit || wrong.size) this.w.changed({ growth: grew, card });
     } catch (err) {
-      if (err instanceof Moved) return;
-      const why = err instanceof CloudError ? err.error_class : ((err as NodeJS.ErrnoException).code ?? 'unknown');
-      state.sync = why === 'newer' || why === 'island_save_older_app' || state.sync === 'newer' ? 'newer' : 'offline';
-      if (all) state.next = this.w.now() + (AGAIN_MS[state.fails++] ?? EVERY_MS);
-      this.fault(op, why);
-      if (this.same(t)) this.w.changed({ growth: false, card: false });
+      if (!(err instanceof Moved)) throw err;
     }
+  }
+
+  /** The account has another one than the last time, or none any more: then it gets this one again, although nothing changed here. */
+  private async compare(t: Turn, cloud: IslandCloud, part: 'book' | 'growth', heads: readonly Head[]): Promise<'same' | 'grew' | 'newer'> {
+    const rev = heads.find((h) => h.part === part)?.rev ?? 0;
+    const known = await this.withBook(t, (s) => s.known[part].rev);
+    if (known === null || known === rev) return 'same';
+    const row = rev ? await cloud.one(part) : null;
+    this.check(t);
+    if (row) return this.takeIn(t, row);
+    await this.withBook(t, (s) => void (s.known[part] = { rev: 0, mark: '' }));
+    return 'same';
+  }
+  private async comparePicture(t: Turn, heads: readonly Head[]): Promise<void> {
+    const rev = heads.find((h) => h.part === 'picture')?.rev ?? 0;
+    await this.withBook(t, (s) => {
+      if (s.known.picture.rev !== rev) s.known.picture = { rev, mark: '' };
+    });
   }
 
   /** What the account has, joined with what is here. */
@@ -427,17 +530,17 @@ export class IslandAccount {
     return 'same';
   }
 
-  private async push(t: Turn, cloud: IslandCloud, growth: boolean): Promise<void> {
-    // The picture first: a book never names one that is not there yet.
-    const picture = await this.inTurn(() => readPicture(t.dir));
-    const book = await this.withBook(t, (s) => ({ picture: s.book.card.picture.is, known: s.known.picture }));
-    if (picture && book && book.picture === picture.id && book.known.mark !== picture.id) await this.put(t, cloud, 'picture', 1, () => Promise.resolve({ doc: picture, mark: picture.id }));
-    await this.put(t, cloud, 'book', BOOK_VERSION, () => this.withBook(t, (s) => ({ doc: s.book, mark: mark(s.book) })));
-    if (!growth) return;
-    await this.put(t, cloud, 'growth', GROWTH_VERSION, async () => {
-      const g = (await this.w.growth((mine) => mine))?.growth;
-      return g ? { doc: savedGrowth(g), mark: mark(savedGrowth(g)) } : null;
-    });
+  private async save(t: Turn, cloud: IslandCloud, part: Part): Promise<void> {
+    if (part === 'book') return this.put(t, cloud, 'book', BOOK_VERSION, () => this.withBook(t, (s) => ({ doc: s.book, mark: mark(s.book) })));
+    if (part === 'growth') {
+      return this.put(t, cloud, 'growth', GROWTH_VERSION, async () => {
+        const g = (await this.w.growth((mine) => mine))?.growth;
+        return g ? { doc: savedGrowth(g), mark: mark(savedGrowth(g)) } : null;
+      });
+    }
+    const named = await this.withBook(t, (s) => s.book.card.picture.is);
+    const picture = named ? await this.inTurn(() => readPicture(t.dir)) : null;
+    if (picture && picture.id === named) await this.put(t, cloud, 'picture', 1, () => Promise.resolve({ doc: picture, mark: picture.id }));
   }
   /** Writes one part, if the account has another one. When another computer was faster, first joins what that one wrote. */
   private async put(t: Turn, cloud: IslandCloud, part: 'book' | 'growth' | 'picture', v: number, make: () => Promise<{ doc: unknown; mark: string } | null>): Promise<void> {
@@ -475,9 +578,11 @@ export class IslandAccount {
         const { id, island_letter_replies: all } = r as { id: string; island_letter_replies?: unknown };
         return Array.isArray(all) ? all.flatMap((a) => readAnswer(a, id) ?? []) : [];
       });
-      const known = new Set(sent.map((a) => a.id)), there = new Set(letters.map((l) => l.id));
-      const mine = was.answers.filter((a) => !known.has(a.id) && (a.state === 'waiting' || (a.state === 'refused' && there.has(a.letter))));
-      const next: Inbox = { letters, answers: [...sent, ...mine] };
+      const known = new Set(sent.map((a) => a.id));
+      const mine = was.answers.filter((a) => !known.has(a.id));
+      // What was not taken stays, also when its letter is gone: somebody wrote it.
+      const unsent = mine.filter((a) => a.state === 'refused').sort((a, b) => a.at - b.at).slice(-MOST_UNSENT);
+      const next: Inbox = { letters, answers: [...sent, ...mine.filter((a) => a.state === 'waiting'), ...unsent] };
       if (stable(next) !== stable(was)) await writeInbox(t.dir, next);
     });
   }
@@ -505,11 +610,13 @@ export class IslandAccount {
     await this.withBook(t, (s) => {
       const card = { ...s.book.card };
       if (s.seen.name !== mark(is.name)) {
-        if (is.name && is.name.length <= 64) card.name = s.seen.name === undefined ? asFound(card.name, is.name) : choose(card.name, is.name, now);
+        const name = shortName(is.name);
+        if (name) card.name = s.seen.name === undefined ? asFound(card.name, name) : choose(card.name, name, now);
         s.seen.name = mark(is.name);
       }
       if (s.seen.look !== mark(is.look)) {
-        if (is.look && JSON.stringify(is.look).length <= 2000) card.look = s.seen.look === undefined ? asFound(card.look, is.look) : choose(card.look, is.look, now);
+        const look = wholeIn(is.look);
+        if (look && JSON.stringify(look).length <= 2000) card.look = s.seen.look === undefined ? asFound(card.look, look) : choose(card.look, look, now);
         s.seen.look = mark(is.look);
       }
       if (s.seen.picture !== pictureMark) {
@@ -528,8 +635,8 @@ export class IslandAccount {
       const { name, look, picture: pic } = s.book.card;
       const want: Partial<CardSettings> = {};
       // Changed in the settings while this ran: that is a newer choice, and goes into the book next time.
-      if (name.at && name.is && name.is !== is.name && s.seen.name === mark(is.name)) want.name = name.is;
-      if (look.at && look.is && stable(look.is) !== stable(is.look) && s.seen.look === mark(is.look)) want.look = look.is;
+      if (name.at && name.is && name.is !== shortName(is.name) && s.seen.name === mark(is.name)) want.name = name.is;
+      if (look.at && look.is && stable(look.is) !== stable(wholeIn(is.look)) && s.seen.look === mark(is.look)) want.look = look.is;
       if (pic.at && s.seen.picture === (is.picture ? mark(is.picture) : '')) {
         if (pic.is === null && is.picture) want.picture = null;
         else if (pic.is && picture?.id === pic.is) {
@@ -570,38 +677,60 @@ export class IslandAccount {
 
   // ── leaving, arriving ─────────────────────────────────────────────────
 
+  /** What went into an account is no longer in the local profile. False: a file is still held, and nothing there is anybody's now. */
+  private async cleared(): Promise<boolean> {
+    const dir = this.w.dir(LOCAL);
+    if (!(await readOwner(dir))?.done) return true;
+    const growth = await this.w.town(LOCAL).remove('growth');
+    return (await removeFiles(dir)) && growth && (await removeOwner(dir));
+  }
   /**
    * What was done before signing in goes into the account, when the player took their companions over (profile/localImport.ts). Can be done
-   * twice without counting twice. Never from one account to another.
+   * twice without counting twice. Never from one account to another: from the first write on the local island has an owner, and what could
+   * not be deleted is not brought to anybody else.
    */
-  async bringLocal(target: string, localGrowth: { read(): Promise<Growth | null>; remove(): Promise<void> }): Promise<boolean> {
+  async bringLocal(target: string): Promise<boolean> {
     const t = this.here();
     if (target === LOCAL || t.scope !== target) return false;
     const from = this.w.dir(LOCAL);
+    const owner = await this.inTurn(() => readOwner(from));
+    if (owner?.done) await this.inTurn(() => this.cleared());
+    if (owner && (owner.done || owner.to !== target)) return false;
+    const old = await this.w.town(LOCAL).read();
     const [local, picture] = await this.inTurn(async () => [await readSaved(from), await readPicture(from)] as const);
     if (!local) return false;
+    await this.inTurn(async () => {
+      if (this.same(t)) await writeOwner(from, { to: target, done: false });
+    });
     const brought = await this.withBook(t, (s) => {
       s.book = mergeBooks(s.book, asOldest(local.book));
       return s.book.card.picture.is ?? 'none';
     });
     if (!brought) return false;
     if (picture && brought === picture.id) await this.inTurn(async () => (this.same(t) ? writePicture(t.dir, picture) : undefined));
-    const old = await localGrowth.read();
-    if (old) {
-      const r = await this.w.growth((mine) => (this.same(t) ? (mine ? joinGrowth(mine, old, true) : old) : mine));
-      if (r?.growth && this.same(t)) await localGrowth.remove();
-    }
-    await this.inTurn(() => removeFiles(from));
+    // Not now: the rest comes with a later visit of the same account.
+    if (old && !(await this.w.growth((mine) => (this.same(t) ? (mine ? joinGrowth(mine, old, true) : old) : mine)))?.growth) return false;
+    if (!this.same(t)) return false;
+    await this.inTurn(async () => {
+      await writeOwner(from, { to: target, done: true });
+      await this.cleared();
+    });
     this.w.changed({ growth: old !== null, card: false });
     if (this.shown) void this.sync().catch(() => {});
     return true;
   }
-  /** The account is deleted: its letters, answers, picture and book on this computer too. */
+  /** The account is deleted: its letters, answers, picture, book and town on this computer too. */
   forget(scope: string): Promise<void> {
     if (scope === LOCAL) return Promise.resolve();
     this.gone.add(scope);
     this.stop();
     this.asked.delete(scope);
-    return this.inTurn(() => removeFiles(this.w.dir(scope)));
+    return this.remove(scope);
+  }
+  private remove(scope: string): Promise<void> {
+    return this.inTurn(async () => {
+      const files = await removeFiles(this.w.dir(scope));
+      if (!(await this.w.town(scope).remove('all')) || !files) this.fault('forget', 'held');
+    });
   }
 }

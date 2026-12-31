@@ -27,7 +27,6 @@ vi.mock('electron', () => ({
 
 // Keep saveCharacter's cloud-mirror enqueue out of this test (saveCharacterRaw
 // doesn't enqueue, but configStore/characterStore drag the module in).
-vi.mock('../islandAccount/host', () => ({ localGrowth: () => ({ read: async () => null, remove: async () => {} }) }));
 vi.mock('../cloud/syncQueue', () => ({
   enqueueUpsert: vi.fn(async () => {}),
   enqueueDelete: vi.fn(async () => {}),
@@ -132,7 +131,7 @@ describe('peekLocalProfile', () => {
 describe('importLocalProfileInto', () => {
   it('brings the island along once everything else is there, not for a part of it, and never fails because of it (T845)', async () => {
     const { setIslandAccount } = await import('../islandAccount/current');
-    const bringLocal = vi.fn(async (_target: string, _growth: unknown): Promise<boolean> => { throw new Error('disk'); });
+    const bringLocal = vi.fn(async (_target: string): Promise<boolean> => { throw new Error('disk'); });
     setIslandAccount({ bringLocal } as unknown as Parameters<typeof setIslandAccount>[0]);
     await seedLocalChar(UUID_USER);
     await seedLocalChar(UUID_USER2);

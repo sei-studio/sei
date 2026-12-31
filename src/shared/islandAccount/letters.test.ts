@@ -47,5 +47,10 @@ describe('an answer', () => {
     expect(answerProblem('x'.repeat(1001))).toBe('too_long');
     expect(answerProblem('\u{1f600}'.repeat(1000))).toBeNull();
   });
+  it('never has half a sign in it: no server takes that', () => {
+    const half = '\u{1f600}'.slice(0, 1), other = '\u{1f600}'.slice(1);
+    expect(cleanAnswer(`a${half}b${other}c \u{1f600}${half}`)).toBe('abc \u{1f600}');
+    expect(answerProblem(cleanAnswer(half))).toBe('empty');
+  });
   it('is cleaned of what nobody sees', () => expect(cleanAnswer(' a\r\nb\u202Ec\x1b[31m\n\n\n\n\n\nd ')).toBe('a\nbc[31m\n\n\nd'));
 });

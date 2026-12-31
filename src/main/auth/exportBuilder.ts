@@ -24,6 +24,7 @@
  * Source: 10-CONTEXT D-14 (schema contract) + 11-RESEARCH §Export envelope.
  */
 import type { Session } from '@supabase/supabase-js';
+import { islandAccount } from '../islandAccount/current';
 import { getClient } from './supabaseClient';
 
 /**
@@ -51,7 +52,31 @@ export interface SeiExportV1 {
   sharing: unknown[];         // Phase 12: filled with public listings
 }
 
+/**
+ * v2 (T845) is v1 and `island`. Only a build with the island writes it; every other one still writes v1. `null`: the server has no island
+ * yet. The picture is in the row as it was saved, letters are those written to this player that they can still read.
+ */
+export interface SeiExportV2 extends Omit<SeiExportV1, 'schemaVersion'> {
+  schemaVersion: 2;
+  island: { saves: unknown[]; letters: unknown[]; answers: unknown[] } | null;
+}
+
 const TIMEOUT_MS = 15_000;
+
+async function islandOf(userId: string, signal: AbortSignal): Promise<SeiExportV2['island']> {
+  const from = (table: string, columns: string, whose: string) => getClient().from(table).select(columns).eq(whose, userId).abortSignal(signal);
+  const all = await Promise.all([
+    from('island_saves', 'part,doc,updated_at', 'user_id'),
+    from('island_letters', 'id,texts,picture,gift,starts_at,ends_at', 'to_user'),
+    from('island_letter_replies', 'letter_id,body,created_at', 'user_id'),
+  ]);
+  for (const { error } of all) {
+    if (error?.code === 'PGRST205' || error?.code === '42P01') return null;
+    if (error) throw new Error(`CLOUD_LIST_FAILED: ${error.message}`);
+  }
+  const [saves, letters, answers] = all.map((r) => (r.data as unknown[] | null) ?? []);
+  return { saves, letters, answers };
+}
 
 /**
  * Build the v1 export envelope.
@@ -68,11 +93,12 @@ const TIMEOUT_MS = 15_000;
  * error vocabulary (see src/main/cloud/cloudErrors.ts) so the renderer
  * ERROR_COPY map can route by prefix.
  */
-export async function buildExport(session: Session): Promise<SeiExportV1> {
+export async function buildExport(session: Session): Promise<SeiExportV1 | SeiExportV2> {
   const supabase = getClient();
   const controller = new AbortController();
   const handle = setTimeout(() => controller.abort(), TIMEOUT_MS);
   let characters: unknown[] = [];
+  let island: SeiExportV2['island'] | undefined;
   try {
     const { data, error } = await supabase
       .from('characters')
@@ -81,11 +107,12 @@ export async function buildExport(session: Session): Promise<SeiExportV1> {
       .abortSignal(controller.signal);
     if (error) throw new Error(`CLOUD_LIST_FAILED: ${error.message}`);
     characters = (data as unknown[] | null) ?? [];
+    if (islandAccount()) island = await islandOf(session.user.id, controller.signal);
   } finally {
     clearTimeout(handle);
   }
 
-  return {
+  const v1: SeiExportV1 = {
     schemaVersion: 1,
     exportedAt: new Date().toISOString(),
     account: {
@@ -95,4 +122,5 @@ export async function buildExport(session: Session): Promise<SeiExportV1> {
     characters,
     sharing: [],
   };
+  return island === undefined ? v1 : { ...v1, schemaVersion: 2, island };
 }

@@ -3,15 +3,16 @@
  * VITE_SEI_ISLAND=1); everything else asks through `islandAccount()`, which is null when there is none.
  */
 import { app, nativeImage } from 'electron';
-import { readFile, unlink } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { withFileLock } from '../../bot/brain/storage/fileLock.js';
 import { IpcChannel } from '../../shared/ipc';
 import { normalizeUiLanguage } from '../../shared/uiLanguage';
 import { getClient, getAuthedClient } from '../auth/supabaseClient';
 import { loadConfig, updateConfig } from '../configStore';
 import { loadAnalytics } from '../lazyAnalytics';
-import { getActiveScope, paths, profileRootFor, SCOPE_LOCAL } from '../paths';
-import { isScopeSwitchPending, onScopeSwitchStart, scopeNow, whenScopeSettled } from '../profile/scopeBarrier';
+import { getActiveScope, paths, profileRootFor } from '../paths';
+import { isScopeSwitchPending, onScopeSwitchStart, scopeNow, trackScopedWrite, whenScopeSettled } from '../profile/scopeBarrier';
 import { growJoin } from '../town/grow';
 import { readGrowthFile } from '../town/growStore';
 import { applyUserProfilePicture, removeUserProfilePicture } from '../userProfile';
@@ -20,6 +21,7 @@ import { stable } from '../../shared/islandAccount';
 import { IslandAccount, type AccountWorld, type CardSettings } from './account';
 import { supabaseCloud } from './cloud';
 import { setIslandAccount } from './current';
+import { removeAll } from './files';
 
 /** The longest side of the picture in the account, and what it may weigh there. */
 const PICTURE_SIDE = 640;
@@ -47,16 +49,22 @@ async function card(): Promise<CardSettings> {
   return { name: (cfg.preferred_name ?? '').trim(), look: cfg.island_look ?? null, picture };
 }
 
-function growthOf(root: string): { read(): Promise<Awaited<ReturnType<typeof readGrowthFile>>['growth']>; remove(): Promise<void> } {
-  const file = path.join(root, 'town', 'growth.json');
+/** The town folder of one profile: how its island has grown (town/growStore.ts), and what the town noted (town/townStore.ts). */
+export function townOf(root: string): ReturnType<AccountWorld['town']> {
+  const dir = path.join(root, 'town'), file = path.join(dir, 'growth.json');
   return {
-    read: async () => (await readGrowthFile(file, Date.now(), -new Date().getTimezoneOffset())).growth,
-    remove: async () => {
-      for (const f of [file, file.replace(/\.json$/, '.bak.json')]) await unlink(f).catch(() => {});
+    read: async () => {
+      const { growth, problem } = await readGrowthFile(file, Date.now(), -new Date().getTimezoneOffset());
+      if (problem === 'newer' || problem === 'unreadable') throw Object.assign(new Error('growth.json cannot be read'), { code: 'UNREADABLE' });
+      return growth;
     },
+    // A broken file that was put aside is only deleted with the account.
+    remove: (what) =>
+      withFileLock(file, () =>
+        removeAll(['growth', 'growth.bak', ...(what === 'all' ? ['growth.broken', 'growth.bak.broken', 'town', 'town.broken'] : [])].map((name) => path.join(dir, `${name}.json`))),
+      ) as Promise<boolean>,
   };
 }
-export const localGrowth = (): ReturnType<typeof growthOf> => growthOf(profileRootFor(SCOPE_LOCAL));
 
 export function accountWorld(send: (channel: string, payload: unknown) => void): AccountWorld {
   return {
@@ -70,8 +78,10 @@ export function accountWorld(send: (channel: string, payload: unknown) => void):
       return s ? { userId: s.user.id, since: Date.parse(s.user.created_at) || 0, cloud: supabaseCloud(getAuthedClient(s.access_token), s.user.id) } : null;
     },
     growth: growJoin,
+    town: (scope) => townOf(profileRootFor(scope)),
     card,
-    setCard: async (was, to) => {
+    // An account that is being left waits for it: the config and the picture belong together, in the same folder.
+    setCard: (was, to) => trackScopedWrite((async () => {
       const at = scopeNow();
       let ok = false;
       await updateConfig((cfg) => {
@@ -82,7 +92,7 @@ export function accountWorld(send: (channel: string, payload: unknown) => void):
       if (to.picture) await applyUserProfilePicture(to.picture);
       else if (to.picture === null) await removeUserProfilePicture();
       return true;
-    },
+    })()),
     shrink: shrinkPicture,
     lang: async () => normalizeUiLanguage((await loadConfig()).ui_language),
     atLeast: (v) => compareVersions(app.getVersion(), v) >= 0,
@@ -92,6 +102,7 @@ export function accountWorld(send: (channel: string, payload: unknown) => void):
         .then((a) => a.capture(event, props))
         .catch(() => {}),
     now: Date.now,
+    random: Math.random,
   };
 }
 
