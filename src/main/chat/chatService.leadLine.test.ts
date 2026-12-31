@@ -25,6 +25,8 @@ const h = vi.hoisted(() => ({
   /** Searches whose result is in. */
   done: 0,
   searchMs: Number(process.env.LEAD_LINE_SEARCH_MS ?? 40),
+  /** The connection drops during the first search of the next streamed answer. */
+  drop: false,
 }));
 vi.mock('../analytics', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../analytics')>()),
@@ -33,6 +35,10 @@ vi.mock('../analytics', async (importOriginal) => ({
 vi.mock('./sdk', async () => {
   const { streamFrom } = await import('../llm/__fixtures__/answerStream');
   const onEvent = (e: Record<string, unknown>): void => {
+    if (h.drop && e.type === 'content_block_start' && (e.content_block as { type: string }).type === 'web_search_tool_result') {
+      h.drop = false;
+      throw new Error('socket hang up');
+    }
     if (e.type === 'content_block_start' && (e.content_block as { type: string }).type === 'web_search_tool_result') h.done += 1;
   };
   /** Not streamed, the caller has nothing before every search is done. */
@@ -129,6 +135,7 @@ beforeEach(async () => {
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   h.done = 0;
+  h.drop = false;
   t0 = Date.now();
 });
 afterEach(async () => {
@@ -259,6 +266,35 @@ describe('typed chat: the line before a search inside the response', () => {
     const res = await type('weather?');
     expect([...out.map(([t]) => t), ...res.replies.map((r) => r.text)]).toEqual(['let me check', '15 degrees']);
   });
+
+  it.each([
+    ['a search first, then a line and another', [searching, found, text('hm, that page is old'), searching, found, text('it is 15 degrees')], ['it is 15 degrees']],
+    ['a line before each of two', [text('let me check'), searching, found, text('hm, that page is old'), searching, found, text('it is 15 degrees')], ['hm, that page is old it is 15 degrees']],
+  ])('two searches, %s: every line shows and is saved once', async (_n, content, replies) => {
+    h.create.mockResolvedValueOnce(answer(content));
+    const res = await type('weather?');
+    expect(out).toHaveLength(1);
+    expect(res.replies.map((r) => r.text)).toEqual(replies);
+    expect(await saved()).toEqual([out[0][0], ...replies]);
+    expect((await saved()).join(' ').match(/that page is old/g)).toHaveLength(1);
+  });
+
+  it.each([
+    ['the same line', [text('let me check'), searching, found, text('15 degrees')], ['let me check', '15 degrees']],
+    ['no line', [searching, found, text('15 degrees')], ['let me check', '15 degrees']],
+    ['no search', [text('no idea, sorry')], ['let me check', 'no idea, sorry']],
+    ['the line after a search', [searching, found, text('let me check'), searching, found, text('15 degrees')], ['let me check', '15 degrees']],
+    ['another line', [text('one sec'), searching, found, text('15 degrees')], ['let me check', 'one sec', '15 degrees']],
+  ])('connection lost during the search: asked again without a word, the new answer has %s', async (_n, again, lines) => {
+    h.drop = true;
+    h.create
+      .mockResolvedValueOnce(answer([text('let me check'), searching, found, text('never seen')]))
+      .mockResolvedValueOnce(answer(again));
+    const res = await type('weather?');
+    expect(h.create).toHaveBeenCalledTimes(2);
+    expect([...out.map(([t]) => t), ...res.replies.map((r) => r.text)]).toEqual(lines);
+    expect(await saved()).toEqual(lines);
+  });
 });
 
 describe('one-shot call turns: the line before a lookup', () => {
@@ -302,6 +338,36 @@ describe('one-shot call turns: the line before a lookup', () => {
     h.create.mockResolvedValueOnce(answer([text('hey there.')]));
     expect(await turn(hand)).toEqual(['hey there.']);
     expect(out).toEqual([]);
+  });
+
+  it.each([
+    ['the same line', [text('Let me check.'), searching, found, text('It is 15 degrees.')], ['Let me check.', 'It is 15 degrees.']],
+    ['no search', [text('Hey, good to see you.')], ['Let me check.', 'Hey, good to see you.']],
+    ['another line', [text('One sec.'), searching, found, text('It is 15 degrees.')], ['Let me check.', 'One sec.', 'It is 15 degrees.']],
+  ])('a greeting refused after the line, the new answer has %s: every line once', async (_n, again, lines) => {
+    h.create
+      .mockResolvedValueOnce(answer([text('Let me check.'), searching, found], 'refusal'))
+      .mockResolvedValueOnce(answer(again));
+    const rest = await turns[0][1](hand);
+    expect([...out.map(([t]) => t), ...rest]).toEqual(lines);
+    expect(await saved()).toEqual(lines);
+  });
+
+  it('the answer to a lookup refused and asked again: every line once', async () => {
+    h.create
+      .mockResolvedValueOnce(answer([text('Let me check.'), useSearch], 'tool_use'))
+      .mockResolvedValueOnce(answer([text('Hm, one more place.'), searching, found], 'refusal'))
+      .mockResolvedValueOnce(answer([text('It is 15 degrees.')]));
+    expect(await turns[1][1](hand)).toEqual(['It is 15 degrees.']);
+    expect(await saved()).toEqual(['Let me check.', 'Hm, one more place.', 'It is 15 degrees.']);
+  });
+
+  it('connection lost during the search: not asked again, the line was spoken', async () => {
+    h.drop = true;
+    h.create.mockResolvedValue(answer([text('Let me check.'), searching, found, text('It is 15 degrees.')]));
+    expect(await turns[1][1](hand)).toEqual([]);
+    expect(h.create).toHaveBeenCalledTimes(1);
+    expect(await saved()).toEqual(['Let me check.']);
   });
 
   it('nobody listening for it: all of it comes back, as before', async () => {

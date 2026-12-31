@@ -193,26 +193,31 @@ export async function createAnthropicProvider(backend: LlmBackend, picked?: stri
    * The plain request, sent as a stream so the caller hears of a search when
    * it starts. Everything else stays as with create(): the whole answer comes
    * back at once, a request that goes quiet is a timeout, and one that breaks
-   * off is asked once more (the SDK retries only what fails before the first
-   * event), unless some of it is already out.
+   * off is asked once more (the SDK retries, and times, only what happens
+   * before the response headers), unless a line of it is already out and the
+   * caller cannot take that line a second time (onAskAgain).
    */
   async function listenForSearch(p: LlmCallParams, params: Record<string, unknown>, opts: Record<string, unknown>): Promise<LlmResult> {
     const controller = new AbortController();
     const onParentAbort = (): void => controller.abort();
     if (p.signal?.aborted) controller.abort();
     else p.signal?.addEventListener('abort', onParentAbort, { once: true });
-    /** Runs from the first event on; before that the SDK's own timeout does. */
+    /** Runs from the response headers on; before them the SDK's own timeout does. */
     const quiet: { deadline?: ReturnType<typeof requestDeadline> } = {};
     let began = false;
     let told = false;
+    const heard = (): void => {
+      began = true;
+      if (quiet.deadline) quiet.deadline.rearm();
+      else if (p.timeoutMs !== undefined) quiet.deadline = requestDeadline(controller, p.timeoutMs);
+    };
     try {
       const stream = c.messages.stream!(params, { ...opts, signal: controller.signal }) as StreamLike;
+      // The headers are in. What fails from here on, before the first event
+      // too ("overloaded", a dropped connection), nobody else asks again.
+      stream.on?.('connect', heard);
       await readText(stream, {
-        onEvent: () => {
-          began = true;
-          if (quiet.deadline) quiet.deadline.rearm();
-          else if (p.timeoutMs !== undefined) quiet.deadline = requestDeadline(controller, p.timeoutMs);
-        },
+        onEvent: heard,
         onBeforeSearch: async (text, at) => {
           told = true;
           await p.onBeforeSearch!(text, at);
@@ -221,11 +226,12 @@ export async function createAnthropicProvider(backend: LlmBackend, picked?: stri
       return toResult(await stream.finalMessage());
     } catch (err) {
       if (p.signal?.aborted || !began) throw err;
-      if (told || p.maxRetries === 0) {
+      if ((told && !p.onAskAgain) || p.maxRetries === 0) {
         // As the SDK says it. The abort was ours, not the caller's.
         throw quiet.deadline?.fired ? Object.assign(new Error('Request timed out.'), { name: 'APIConnectionTimeoutError' }) : err;
       }
       console.warn(`[sei/llm] answer broke off (${(err as Error)?.name ?? 'error'}), asking once more`);
+      if (told) p.onAskAgain!();
     } finally {
       quiet.deadline?.clear();
       p.signal?.removeEventListener('abort', onParentAbort);

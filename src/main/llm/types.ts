@@ -87,6 +87,13 @@ export interface LlmCallParams {
    */
   onBeforeSearch?: (text: string, at: number) => void | Promise<void>;
   /**
+   * With onBeforeSearch: the connection was lost after a line was handed over,
+   * and the request is made once more (this comes first). The new answer has
+   * that line again, so pass it only if you can leave out what is already
+   * shown. Without it such a request fails.
+   */
+  onAskAgain?: () => void;
+  /**
    * Completed-content-block sink (the Draw! stroke reveal). Anthropic: the
    * SDK stream's contentBlock events, each block delivered exactly once.
    * Non-Anthropic: every synthesized block, delivered after the response

@@ -318,9 +318,13 @@ function leadLine(p: {
   onLead?: (message: ChatMessage, speech: SpokenLineContext) => void;
 }) {
   const rows: ChatMessage[] = [];
+  const said = new Set<string>();
   let searchAt = -1;
+  /** True when the text is out, now or already (an answer asked for again has the same line). */
   const say = async (text: string): Promise<boolean> => {
     if (!p.onLead || !text || p.ctrl.signal.aborted || inflight.get(p.characterId) !== p.ctrl) return false;
+    if (said.has(text)) return true;
+    said.add(text);
     const saved = await persistReplies(p.characterId, text, p.prep.punctuation, { voice: true, local: p.llm.backend === 'local' });
     for (const [i, row] of saved.entries()) {
       rows.push(row);
@@ -336,6 +340,8 @@ function leadLine(p: {
       searchAt = -1;
       return p.onLead ? { onBeforeSearch: async (text, at) => { if (await say(text)) searchAt = at; } } : {};
     },
+    /** Asked again after a refusal: `rest` is about the new response. */
+    again: (): void => { searchAt = -1; },
     /** What the response still has to say, with every tool call of it. */
     rest: <T extends { content: LlmResult['content'] }>(res: T): T =>
       searchAt < 0 ? res : { ...res, content: res.content.filter((b, i) => i >= searchAt || b.type === 'tool_use') },
@@ -424,7 +430,7 @@ async function followUpWebTools(p: {
     timeoutMs: CHAT_TIMEOUT_MS,
     signal: p.ctrl.signal,
     ...p.lead.params(),
-  }, { surface: 'voice', characterId: p.characterId, retry: true }));
+  }, { surface: 'voice', characterId: p.characterId, retry: true, onRetry: p.lead.again }));
   const lead = res.content.filter((b) => (b.type === 'text' && !said) || (b.type === 'tool_use' && !isFollowUpTool(b.name)));
   const content = mergeFollowUpContent(lead, next.content) as typeof next.content;
   return { ...next, content, text: textOf(content) };
@@ -1510,8 +1516,8 @@ async function sendChatMessageImpl(
         ? async (text: string): Promise<void> => {
             if (ctrl.signal.aborted || superseded()) return;
             if (isStreaming) await flushStream();
-            // Typed chat: the first search only, as splitTextAroundServerSearch below.
-            // Not twice when a refused answer is asked for again.
+            // Typed chat: the first line only, as splitTextAroundServerSearch below.
+            // Not twice when the answer is asked for again.
             else if (!leadShown && text !== typedLead) await emitStreamedBubble(text, false);
             typedLead = leadShown ? typedLead : text;
             // Between two searches there may be a part of the answer already.
@@ -1587,6 +1593,8 @@ async function sendChatMessageImpl(
         signal: ctrl.signal,
         ...(onTextDelta ? { onTextDelta } : {}),
         ...(onBeforeSearch ? { onBeforeSearch } : {}),
+        // Typed chat only: a line that was spoken cannot be left out again.
+        ...(onBeforeSearch && !isStreaming ? { onAskAgain: () => { leadShown = false; } } : {}),
         // 261125: observation only; fires on transports that already stream.
         ...(mark ? { onFirstToken: () => { if (!sawFirstToken) { sawFirstToken = true; mark('llm_first_token_ms'); } } } : {}),
       }, {
@@ -1661,7 +1669,7 @@ async function sendChatMessageImpl(
         // as the reply; voice streamed both already.
         const split = splitTextAroundServerSearch(res.content);
         if (split.searched && !isStreaming && typeof deps.emitReply === 'function') {
-          if (split.before && !leadShown) await emitStreamedBubble(split.before, split.after.length > 0);
+          if (split.before && !leadShown && split.before !== typedLead) await emitStreamedBubble(split.before, split.after.length > 0);
           replyText = split.after;
         }
       }
@@ -2282,7 +2290,7 @@ async function sendVoiceGreetingTurnImpl(
       timeoutMs: CHAT_TIMEOUT_MS,
       signal: ctrl.signal,
       ...lead.params(),
-    }, { surface: 'voice', characterId, retry: true, greeting: true });
+    }, { surface: 'voice', characterId, retry: true, greeting: true, onRetry: lead.again });
     if (ctrl.signal.aborted || inflight.get(characterId) !== ctrl) return [];
     // 260917: run an announced lookup and speak its answer (one bounded hop).
     const res = await followUpWebTools({ characterId, llm, system, tools, messages, res: first, ctrl, config: prep.config, room: prep.room, lead });
