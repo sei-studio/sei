@@ -5,7 +5,7 @@
  *
  * A game goes in here WITH its page, never because players type it: the page is
  * where its terms were checked. When a page is taken down, its entry goes too.
- * Aliases are the short links of the site. Matching is in knownGame.ts.
+ * Aliases are the short links of the site and usual short names. Matching is in knownGame.ts.
  */
 export interface WatchGame {
   /** Analytics id, the page's address without "-ai-companion". Never shown. */
@@ -23,7 +23,7 @@ export const WATCH_GAMES: readonly WatchGame[] = [
   { id: 'counter-strike-2', name: 'Counter-Strike 2', aliases: ['Counter-Strike', 'CS2'], otherGameAfter: ['source', 'condition', 'online', 'nexon'] },
   { id: 'dead-by-daylight', name: 'Dead by Daylight', aliases: ['DBD'] },
   { id: 'deep-rock-galactic', name: 'Deep Rock Galactic', aliases: ['DRG'], otherGameAfter: ['survivor', 'survivors', 'rogue'] },
-  { id: 'dota-2', name: 'Dota 2' },
+  { id: 'dota-2', name: 'Dota 2', aliases: ['Dota'] },
   { id: 'elden-ring', name: 'Elden Ring', otherGameAfter: ['nightreign'] },
   { id: 'escape-the-backrooms', name: 'Escape the Backrooms' },
   { id: 'factorio', name: 'Factorio' },

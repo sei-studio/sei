@@ -27,6 +27,7 @@ describe('matchWatchGame', () => {
     ['CounterStrike 2', 'counter-strike-2'],
     ['Dota 2', 'dota-2'],
     ['dota2', 'dota-2'],
+    ['dota', 'dota-2'],
     ['repo', 'repo'],
     ['R.E.P.O', 'repo'],
     ['queens domain', 'queens-domain'],
