@@ -225,19 +225,28 @@ export function matchKnownGame(text: string): KnownGameMatch | null {
 
 let WATCH_KEYS: Key[] | null = null;
 const digits = (s: string): string => s.replace(/\D/g, '');
+/** Not "i": that is a word far more often than a sequel. */
+const ROMAN: Record<string, string> = { ii: '2', iii: '3', iv: '4', v: '5', vi: '6', vii: '7', viii: '8', ix: '9', x: '10' };
+/** The words with sequel numbers in digits, so "Dota II" is "Dota 2" and "III" is never a slip for "IV". */
+const numbered = (text: string): Array<{ w: string }> => words(text).map((t) => ({ w: ROMAN[t.w] ?? t.w }));
 
 /**
  * The game of WATCH_GAMES the text names, or null (261231): not in our catalog,
  * but your companion can watch it. A number is never a slip and never left
- * over: "Counter-Strike 1.6" and "Valheim 2" are not the games on the list.
+ * over, in digits or in roman: "Counter-Strike 1.6", "Valheim II" and "Hearts
+ * of Iron III" are not the games on the list.
  */
 export function matchWatchGame(text: string): WatchGame | null {
   WATCH_KEYS ??= WATCH_GAMES.flatMap((g) =>
-    [g.name, ...(g.aliases ?? [])].map((n) => ({ gameId: g.id, compact: compact(n), noSpaces: false })),
+    [g.name, ...(g.aliases ?? [])].map((n) => ({
+      gameId: g.id,
+      compact: numbered(n).map((t) => t.w).join(''),
+      noSpaces: false,
+    })),
   );
   const game = (id: string): WatchGame | undefined => WATCH_GAMES.find((g) => g.id === id);
   const hit = findGame(
-    words(text),
+    numbered(text),
     WATCH_KEYS,
     (id, next = '', prev = '') =>
       /^\d/.test(next) || !!game(id)?.otherGameAfter?.includes(next) || !!game(id)?.otherGameBefore?.includes(prev),
