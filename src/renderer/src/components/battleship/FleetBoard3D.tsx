@@ -640,8 +640,9 @@ export function FleetBoard3D({
                 : t("Click a square in {name}'s waters to fire. White is a miss, red is a hit.", { name: companionName })}
             </div>
           ) : null}
-          {firstShot && game && shotsNow < game.shotsPerTurn ? (
-            <div className={hud.subTag}>
+          {/* Left out where it would lie on the board (a very low panel). */}
+          {firstShot && game && shotsNow < game.shotsPerTurn && anchors && anchors.top > 90 ? (
+            <div className={`${hud.subTag} ${hud.firstNote}`}>
               {t('The first turn of a game has {n} shots, every turn after it has {m}.', { n: shotsNow, m: game.shotsPerTurn })}
             </div>
           ) : null}

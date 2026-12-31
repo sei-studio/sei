@@ -178,6 +178,14 @@
   color: var(--scene-ink);
 }
 
+/* A second, quieter line under it; long languages wrap in a narrow panel. */
+.openSea .firstNote {
+  width: max-content;
+  max-width: min(680px, 88vw);
+  white-space: normal;
+  text-align: center;
+}
+
 /* "{Name} couldn't move" + Try again: the turn line with a borderless action. */
 .turnRow {
   display: flex;

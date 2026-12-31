@@ -20,7 +20,7 @@ vi.mock('./three/FleetScene', () => ({
     set onLayout(cb: () => void) {
       cb();
     }
-    anchors = (): object => { const at = { x: 0, y: 0 }; return { player: at, enemy: { x: 300, y: 0 }, fire: at, dock: [] }; };
+    anchors = (): object => { const at = { x: 0, y: 0 }; return { player: at, enemy: { x: 300, y: 0 }, fire: at, top: 200, dock: [] }; };
     timing = (): null => null;
     wake(): void {}
     dispose(): void {}

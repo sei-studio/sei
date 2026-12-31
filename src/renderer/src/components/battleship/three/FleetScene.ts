@@ -501,6 +501,8 @@ export class FleetScene {
     enemy: { x: number; y: number };
     /** The near left corner of the enemy waters: where the Fire button starts. */
     fire: { x: number; y: number };
+    /** Where the boards begin (their column numbers): the room above is for the turn line and its hints. */
+    top: number;
     dock: Array<{ name: BATTLESHIPShipName; x: number; y: number }>;
   } {
     const rim = (x: number): { x: number; y: number } => this.stage.project(new THREE.Vector3(x, WATER_Y, ROPE + 0.62));
@@ -508,6 +510,7 @@ export class FleetScene {
       player: rim(-TRAY_X - 2),
       enemy: rim(TRAY_X + 2),
       fire: rim(TRAY_X - N / 2),
+      top: this.stage.project(new THREE.Vector3(TRAY_X, WATER_Y, -ROPE - 0.9)).y,
       dock: BATTLESHIP_SHIP_NAMES.map((name, i) => ({
         name,
         ...this.stage.project(new THREE.Vector3(DOCK_LEFT + SHIP_SIZES[name] + 0.3, WATER_Y, DOCK_ROW_Z[i])),
