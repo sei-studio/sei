@@ -2971,4 +2971,6 @@ export const RU: Record<string, string> = {
   "Your own API key": "Ваш API-ключ",
   "this month": "за этот месяц",
   "You pay the provider, not Sei": "Вы платите провайдеру, а не Sei",
+  "Season": "Время года",
+  "Green": "Зелень",
 };

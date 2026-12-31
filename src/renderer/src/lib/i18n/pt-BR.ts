@@ -2971,4 +2971,6 @@ export const PT_BR: Record<string, string> = {
   "Your own API key": "Sua própria chave de API",
   "this month": "este mês",
   "You pay the provider, not Sei": "Você paga ao provedor, não ao Sei",
+  "Season": "Estação",
+  "Green": "Verde",
 };

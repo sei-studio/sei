@@ -23,6 +23,7 @@ const PEOPLE: Person[] = [
 ];
 const { scene, stats } = await openScene(canvas, { reducedMotion: q.has('still') });
 for (let i = 0; i < Number(q.get('view') ?? 0); i++) scene.turn(1);
+if (q.has('winter')) void scene.setWinter(true);
 if (q.has('night')) scene.setTime('night');
 if (!q.has('empty')) scene.setPeople(PEOPLE);
 
@@ -40,6 +41,8 @@ const button = (t: string, f: () => void): void => { const b = document.createEl
 button('turn left', () => scene.turn(1));
 button('turn right', () => scene.turn(-1));
 button('flat or diagonal', () => { flat = !flat; scene.setView(flat ? 'flat' : 'diagonal'); });
+let winter = q.has('winter');
+button('winter', () => { winter = !winter; void scene.setWinter(winter); });
 button('day or night', () => { night = !night; scene.setTime(night ? 'night' : 'day'); });
 bar.append(go);
 button('walk there', () => void scene.walk('me', go.value as BuildingId).then(log));

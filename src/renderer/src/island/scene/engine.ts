@@ -12,8 +12,10 @@ import * as S from './shaders';
 import { AXIS, camera, project, STEP, viewOf, type Cam, type Origin } from './camera';
 import { FALLS, LAND, LIGHTS, lowerBy, MODELS, PIVOT, ROCKS, UNDER, WATER, type Item } from './layout';
 import { lab, R, type Vec3 } from './math';
-import { CELL_H, CELL_W, type Data, type FallPicture, type Figure, type Land } from './load';
+import { CELL_H, CELL_W, points, type Data, type FallPicture, type Figure, type Land } from './load';
 import { FALL_ID, WATER_ID, type Drawn, type Look } from './hit';
+import { Frost } from './frost';
+import { iceAt } from './winter';
 import { bitsAt, PART, PORTAL_MODEL, stepAt, type Bit } from './portal';
 
 /** A figure to draw. */
@@ -104,6 +106,13 @@ export class Engine {
   private B: WebGLRenderTarget | null = null;
   private S: WebGLRenderTarget | null = null;
   private readonly shared: Uniforms;
+  private readonly uWinter = { value: 0 };
+  private readonly uFlakes = { value: 0 };
+  /** the snow of each shape, made when it is first seen in winter */
+  private readonly snow = new WeakMap<BufferGeometry, BufferGeometry | null>();
+  private icicles: Points[] = [];
+  private cold: { palette: DataTexture; day?: DataTexture; night?: DataTexture } | null = null;
+  private warm!: DataTexture;
   private readonly pm: RawShaderMaterial;
   private readonly res: RawShaderMaterial;
   private readonly light: RawShaderMaterial;
@@ -120,7 +129,7 @@ export class Engine {
   private sky: DataTexture;
   private zoomed = false;
 
-  constructor(canvas: HTMLCanvasElement, private readonly data: Data, private readonly items: Item[]) {
+  constructor(canvas: HTMLCanvasElement, private readonly data: Data, private readonly items: Item[], private readonly frost = new Frost()) {
     const r = (this.r = new WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: false }));
     r.autoClear = false;
     this.sky = data.sky;
@@ -134,11 +143,11 @@ export class Engine {
     for (const b of LAND) for (const x of b.x) for (const y of b.y) box.push([x, y, b.z], [x, y, b.bottom]);
     for (const u of UNDER) box.push([u[0], u[1], u[3] - u[4]]);
     for (const t of items) { const [a, b] = MODELS[t.model].box; for (const x of [a[0], b[0]]) for (const y of [a[1], b[1]]) for (const z of [a[2], b[2]]) box.push([t.at[0] + x * 0.8, t.at[1] + y * 0.8, t.at[2] + z]); }
-    const shared: Uniforms = (this.shared = { uCam: this.uCam, uC: this.uC, uBuf: this.uBuf });
+    const shared: Uniforms = (this.shared = { uCam: this.uCam, uC: this.uC, uBuf: this.uBuf, uWinter: this.uWinter });
 
     // everything that stands
     this.pm = keep(material(S.pointVS, S.pointFS, { ...shared, uLo: { value: new Vector3() }, uAt: { value: new Vector3() }, uTurn: { value: new Vector3(1, 0, 0) }, uId: { value: 0 } }));
-    for (const i of items) { const m = data.models.get(i.model)!, o = this.put(m.geo, m.lo, i.at, i.turn, i.half, i.id); if (i.building) this.houses.set(i.id, o); }
+    for (const i of items) { const m = data.models.get(i.model)!, o = this.put(m.geo, m.lo, i.at, i.turn, i.half, i.id, i.model); if (i.building) this.houses.set(i.id, o); }
     for (const m of data.models.values()) keep(m.geo);
     const { land } = data;
     this.putLand(land, [0, 0, 0], keep);
@@ -154,9 +163,9 @@ export class Engine {
     const uLP = { value: Array.from({ length: S.SPARE }, () => new Vector4()) }, uLN = { value: 0 };
     const uNight = { value: 0 }, uFlame = { value: 1 }, tSky = { value: this.sky as Texture }, tSkyN = { value: this.sky as Texture };
     this.light = keep(material(S.quadVS, S.sceneFS(WATER.length, FALLS.length, Math.max(1, rocks.length), LIGHTS), {
-      uCam: this.uCam, uC: this.uC, uLP, uLN, uNight, uFlame, tSky, tSkyN,
+      uCam: this.uCam, uC: this.uC, uWinter: this.uWinter, uFlakes: this.uFlakes, uLP, uLN, uNight, uFlame, tSky, tSkyN,
       tA: { value: null }, tB: { value: null }, tA2: { value: null }, tB2: { value: null },
-      tPal: { value: keep(paletteTex(data.palette)) }, tSide: { value: keep(labTex(data.falls.side)) }, tMist: { value: keep(labTex(data.falls.mist)) },
+      tPal: { value: (this.warm = keep(paletteTex(data.palette))) }, tSide: { value: keep(labTex(data.falls.side)) }, tMist: { value: keep(labTex(data.falls.mist)) },
       tGate: { value: keep(labTex(data.portal.colours)) }, uStep: { value: 0 },
       uOff: { value: new Vector2() }, uSize: { value: new Vector2() }, uSky: { value: new Vector2() }, uPh: { value: 0 }, uT: { value: 0 }, uGhost: { value: 0 }, uSel: { value: 0 }, uSelOn: { value: 0 }, uLine: { value: 1 },
       wR: { value: v4(WATER.map((q) => [...q.x, ...q.y])) }, wZ: { value: v4(WATER.map((q) => [q.z, q.flow[1] === 'y' ? 1 : 0, q.round ?? 0, 0])) },
@@ -168,7 +177,7 @@ export class Engine {
     keep(this.manGeo);
     const { uOff, uSize } = this.light.uniforms;
     this.man = keep(material(S.manVS, S.manFS(LIGHTS), {
-      uLP, uLN, uNight, uFlame, uOff, uSize, tMan: { value: null }, tA: { value: null }, tB: { value: null }, uBox: { value: new Vector4() }, uView: { value: new Vector4() }, uPad: { value: 0 }, uPart: { value: 0 }, uCell: { value: new Vector2() }, uFoot: { value: new Vector3() }, uShadow: { value: 0 }, uBit: { value: -1 }, uRim: { value: 0 }, uSel: { value: 0 }, uFade: { value: 1 }, uWorld: { value: new Vector3() },
+      uWinter: this.uWinter, uLP, uLN, uNight, uFlame, uOff, uSize, tMan: { value: null }, tA: { value: null }, tB: { value: null }, uBox: { value: new Vector4() }, uView: { value: new Vector4() }, uPad: { value: 0 }, uPart: { value: 0 }, uCell: { value: new Vector2() }, uFoot: { value: new Vector3() }, uShadow: { value: 0 }, uBit: { value: -1 }, uRim: { value: 0 }, uSel: { value: 0 }, uFade: { value: 1 }, uWorld: { value: new Vector3() },
     }, { ...FLAT, transparent: true, blending: NormalBlending }));
     keep(data.portal.parts.tex);
     this.blit = keep(material(S.quadVS, S.blitFS, { uNight, tSky, tSkyN, tS: { value: null }, uK: { value: new Vector3() }, uSh: { value: new Vector2() }, uSky: { value: new Vector2() } }, FLAT));
@@ -177,18 +186,93 @@ export class Engine {
     this.frame();
   }
 
-  private put(geo: BufferGeometry, lo: Vec3, at: Vec3, turn: number, half: number, id: number): Points {
+  private put(geo: BufferGeometry, lo: Vec3, at: Vec3, turn: number, half: number, id: number, model = ''): Points {
     const { pm } = this, o = new Points(geo, pm), a = (turn * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
     o.frustumCulled = false;
-    o.userData = { id, lo };
+    o.userData = { id, lo, model };
     o.onBeforeRender = () => { const u = pm.uniforms; u.uLo.value.set(...(o.userData.lo as Vec3)); u.uAt.value.set(...at); u.uTurn.value.set(c, s, half); u.uId.value = id; pm.uniformsNeedUpdate = true; };
     this.still.add(o);
+    this.snowfall(o);
     return o;
+  }
+  /** The snow on one thing: drawn with it, gone with it. It comes a moment later when it was never needed before. */
+  private snowfall(o: Points): void {
+    o.clear();
+    if (!this.uWinter.value || o.userData.model === '-') return;
+    const g = o.geometry as BufferGeometry, had = this.snow.get(g);
+    if (had) { this.cover(o, had); return; }
+    if (had === null) return; // on its way
+    this.snow.set(g, null);
+    let gone = false;
+    g.addEventListener('dispose', () => { gone = true; this.snow.get(g)?.dispose(); });
+    const a = (n: string): never => g.getAttribute(n).array as never;
+    void this.frost.snow({ P: a('aP'), N: a('aN'), C: a('aC'), V: a('aV') }, o.userData.model as string).then((part) => {
+      if (gone) return;
+      const s = points(part);
+      this.snow.set(g, s);
+      if (!this.uWinter.value) return;
+      for (const t of this.still.children) if (t instanceof Points && t.geometry === g) this.cover(t, s);
+      this.redraw();
+    });
+  }
+  private cover(o: Points, s: BufferGeometry): void {
+    const c = new Points(s, this.pm);
+    c.frustumCulled = false;
+    c.renderOrder = 1; // where it lies on a cube of the same place, it is the one that is seen
+    c.onBeforeRender = o.onBeforeRender;
+    o.clear();
+    o.add(c);
+  }
+  /** Something came by itself and wants to be seen. */
+  onChange: () => void = () => {};
+  private redraw(): void { this.dirty = true; this.ghostReady = false; this.onChange(); }
+
+  /** Winter or not. Settles when the land has turned; the snow on the houses follows one by one, the first time. */
+  async setWinter(on: boolean): Promise<void> {
+    this.winter = on;
+    if (on && !this.cold) {
+      const [palette] = await Promise.all([this.frost.palette(this.data.palette), this.frost.sky(bytesOf(this.sky), false)]);
+      if (!this.cold) { this.cold = { palette: paletteTex(palette) }; this.trash.push(this.cold.palette); }
+    }
+    if (this.winter !== on || !!this.uWinter.value === on) return;
+    this.uWinter.value = on ? 1 : 0;
+    this.flakes = this.falling;
+    this.light.uniforms.tPal.value = on ? this.cold!.palette : this.warm;
+    void this.skies();
+    for (const o of [...this.still.children]) if (o instanceof Points) this.snowfall(o);
+    this.still.remove(...this.icicles);
+    if (on && !this.ice) this.ice = FALLS.map((f) => { const { lo, ...part } = iceAt(f, R), g = points(part); this.trash.push(g); return { g, lo }; });
+    this.icicles = on ? this.ice!.map(({ g, lo }) => this.put(g, lo, [0, 0, 0], 0, 0, 0, '-')) : [];
+    this.redraw();
+  }
+  /** Falling snow, in winter. */
+  set flakes(on: boolean) { this.falling = on; this.uFlakes.value = on && this.uWinter.value ? 1 : 0; }
+  private falling = true;
+  private winter = false;
+  private ice: { g: BufferGeometry; lo: Vec3 }[] | null = null;
+  private warmNight: DataTexture | null = null;
+  /** The two skies of the season; a cold one that is not there yet is the usual one until it is. */
+  private async skies(): Promise<void> {
+    const show = (): void => {
+      const u = this.light.uniforms, c = this.uWinter.value ? this.cold : null;
+      u.tSky.value = c?.day ?? this.sky;
+      if (this.warmNight) u.tSkyN.value = c?.night ?? this.warmNight;
+    };
+    show();
+    if (!this.uWinter.value) return;
+    for (const [key, from] of [['day', this.sky], ['night', this.warmNight]] as const) {
+      const c = this.cold!;
+      if (!from || c[key]) continue;
+      const d = await this.frost.sky(bytesOf(from), key === 'night'), i = from.image as { width: number; height: number };
+      if (!c[key]) this.trash.push((c[key] = tex(d, i.width, i.height)));
+      show();
+      this.onChange();
+    }
   }
   private putLand(land: Land, [x, y, z]: Vec3, keep: <T extends { dispose(): void }>(o: T) => T): Object3D[] {
     const out: Object3D[] = [];
     if (x || y || z) land.geo.translate(x, y, z);
-    if (land.hang) { const e = -8 - 0.5 / R; out.push(this.put(keep(land.hang), [e, e, e], [x, y, z], 0, 0, 0)); }
+    if (land.hang) { const e = -8 - 0.5 / R; out.push(this.put(keep(land.hang), [e, e, e], [x, y, z], 0, 0, 0, '-')); }
     const m = new Mesh(keep(land.geo), keep(material(S.landVS, S.landFS, { ...this.shared, tLand: { value: keep(tex(land.px, land.w, land.h)) } })));
     m.frustumCulled = false;
     this.still.add(m);
@@ -227,11 +311,12 @@ export class Engine {
     const s = shape ?? this.data.models.get(i.model)!;
     o.geometry = s.geo;
     o.userData.lo = s.lo;
+    this.snowfall(o);
     this.dirty = true;
   }
   setThings(list: readonly { shape: { geo: BufferGeometry; lo: Vec3 } | string; at: Vec3; turn?: number }[]): void {
     this.still.remove(...this.things);
-    this.things = list.flatMap(({ shape, at, turn = 0 }) => { const s = typeof shape === 'string' ? this.data.models.get(shape) : shape; return s ? [this.put(s.geo, s.lo, at, turn, 0, 0)] : []; });
+    this.things = list.flatMap(({ shape, at, turn = 0 }) => { const s = typeof shape === 'string' ? this.data.models.get(shape) : shape; return s ? [this.put(s.geo, s.lo, at, turn, 0, 0, typeof shape === 'string' ? shape : 'thing')] : []; });
     this.dirty = true;
   }
   setLands(list: readonly { land: Land; at: Vec3 }[]): void {
@@ -262,7 +347,8 @@ export class Engine {
 
   setNightSky(sky: DataTexture): void {
     this.trash.push(sky);
-    this.light.uniforms.tSkyN.value = sky;
+    this.warmNight = sky;
+    void this.skies();
   }
 
   /** left, right, top, bottom of the island round the pivot, seen from this side */
@@ -529,6 +615,7 @@ export class Engine {
   }
 
   dispose(): void {
+    this.frost.stop();
     for (const o of this.trash) o.dispose();
     for (const l of this.lands) l.free();
     for (const t of [this.big, this.A, this.B]) t?.dispose();
@@ -540,6 +627,7 @@ export class Engine {
   }
 }
 const WHITE = new Color(1, 1, 1);
+const bytesOf = (t: DataTexture): Uint8Array => (t.image as { data: Uint8Array }).data;
 
 function waterGeometry(): BufferGeometry {
   const P: number[] = [], N: number[] = [], Q: number[] = [], I: number[] = [], X: number[] = [];

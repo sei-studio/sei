@@ -67,6 +67,8 @@ export interface IslandScene {
    *  all of it is there. null: as painted. */
   setGrowth(g: GrowView | null): Promise<void>;
   setTime(t: 'day' | 'night'): void;
+  /** Snow on everything, or not. The first time the land turns after a moment and the houses follow one by one; settles with the land. */
+  setWinter(on: boolean): Promise<void>;
   /** The camera moves by itself, slowly, round after round; null: back to the view the player had, which is there at once. Anything
    *  that needs the view (focus, a turn, a pause, a new size) ends it too. False: it does not move, as with reduced motion. */
   setIdle(o: IdleOptions | null): boolean;
@@ -90,6 +92,6 @@ export interface IslandScene {
 export { FIGURES } from './assets';
 
 /** Rejects when WebGL 2 is missing or the picture data cannot be read. */
-export async function createIslandScene(canvas: HTMLCanvasElement, o: { reducedMotion?: boolean } = {}): Promise<IslandScene> {
+export async function createIslandScene(canvas: HTMLCanvasElement, o: { reducedMotion?: boolean; winter?: boolean } = {}): Promise<IslandScene> {
   return (await openScene(canvas, o)).scene;
 }

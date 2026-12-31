@@ -237,4 +237,6 @@ export const ZH_ISLAND_261230: Record<string, string> = {
   "Your own API key": "你自己的 API 密钥",
   "this month": "本月",
   "You pay the provider, not Sei": "费用付给提供商，不是 Sei",
+  "Season": "季节",
+  "Green": "绿意",
 };

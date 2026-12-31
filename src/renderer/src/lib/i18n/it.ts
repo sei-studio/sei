@@ -2770,4 +2770,6 @@ export const IT: Record<string, string> = {
   "Your own API key": "La tua chiave API",
   "this month": "questo mese",
   "You pay the provider, not Sei": "Paghi il provider, non Sei",
+  "Season": "Stagione",
+  "Green": "Verde",
 };

@@ -2971,4 +2971,6 @@ export const JA: Record<string, string> = {
   "Your own API key": "自分のAPIキー",
   "this month": "今月",
   "You pay the provider, not Sei": "支払い先はSeiではなく提供元です",
+  "Season": "季節",
+  "Green": "緑",
 };
