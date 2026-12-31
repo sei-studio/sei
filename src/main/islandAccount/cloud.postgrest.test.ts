@@ -3,10 +3,17 @@
  * url) and ISLAND_JWT_SECRET. docs/agents/island-account.md says how. Skipped everywhere else.
  */
 import { createHmac, randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { createClient } from '@supabase/supabase-js';
 import { describe, expect, it } from 'vitest';
 import { answerProblem } from '../../shared/islandAccount';
 import { readAnswer, readLetter } from '../../shared/islandAccount/letters';
+import { emptyGrowth } from '../../shared/grow/state';
+import type { Growth } from '../../shared/grow';
+import { stable } from '../../shared/islandAccount';
+import { IslandAccount, type CardSettings } from './account';
 import { supabaseCloud, type IslandCloud } from './cloud';
 
 const url = process.env.ISLAND_REST_URL, secret = process.env.ISLAND_JWT_SECRET;
@@ -64,6 +71,32 @@ describe.skipIf(!url || !secret)('the tables, through the client of the app', ()
       expect(error).toBeNull();
       expect(data, body.slice(0, 30)).toBe(answerProblem(body) === null);
     }
+  });
+  it('bring two computers together, and nothing is sent when nothing is new', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'island-rest-'));
+    const puts: string[] = [];
+    const computer = (name: string, card: CardSettings, growth: Growth | null): { a: IslandAccount; card: () => CardSettings } => {
+      const real = player(B);
+      const cloud: IslandCloud = { ...real, put: (part, ...rest) => (puts.push(`${name} ${part}`), real.put(part, ...rest)) };
+      const a = new IslandAccount({
+        scope: () => B, turn: () => 1, switching: () => false, dir: (s) => path.join(root, name, s), session: async () => ({ userId: B, since: 5, cloud }),
+        growth: async (fn) => ({ growth: (growth = fn(growth, Date.now(), 0)) }), card: async () => card, setCard: async (_was, to) => ((card = { ...card, ...to }), true),
+        shrink: (p) => ({ mime: 'image/png', data: p }), lang: async () => 'en', atLeast: () => true, changed: () => {}, report: (e, p) => { throw new Error(`${e} ${JSON.stringify(p)}`); }, now: Date.now,
+      });
+      return { a, card: () => card };
+    };
+    const one = computer('1', { name: 'Mika \u{1f33f}', look: { hair: '#fff', extras: ['Cloak'] }, picture: Buffer.from('cat') }, { ...emptyGrowth('s', Date.now(), 0), rest: 0.123456789012345, welcomed: true });
+    const two = computer('2', { name: '', look: null, picture: null }, null);
+    await one.a.act([{ do: 'finish', quest: 'q1', who: ['x'], points: 20, day: '2027-01-01' }, { do: 'talk', who: 'x', day: '2027-01-01', points: 7 }]);
+    await two.a.act({ do: 'finish', quest: 'q1', who: ['x', 'y'], points: 20, day: '2027-01-02' });
+    for (const c of [one, two, one]) await c.a.sync();
+    expect(stable((await one.a.look())!.book)).toBe(stable((await two.a.look())!.book));
+    expect((await two.a.look())!.points).toEqual({ x: 27, y: 20 });
+    expect(two.card()).toEqual(one.card());
+    puts.length = 0;
+    for (const c of [two, one, two]) await c.a.sync();
+    expect(puts).toEqual([]);
+    await rm(root, { recursive: true, force: true });
   });
   it('are shut without a session, and with one that is over', async () => {
     const anon = supabaseCloud(client({ role: 'anon' }), A);
