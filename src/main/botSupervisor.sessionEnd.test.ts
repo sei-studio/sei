@@ -57,6 +57,8 @@ function makeSupervisor(over: {
   cloudOverLimit?: () => Promise<boolean>;
   sendStatus?: (status: unknown) => void;
   onSummonReady?: (characterId: string, props: Record<string, number | string | null>) => void;
+  onOllamaNotice?: (characterId: string, raw: unknown) => void;
+  onBotChat?: (characterId: string, text: string, causedAt?: number) => void;
   getLanHost?: () => LanHost | undefined;
   emitHardStop?: (...args: unknown[]) => void;
 }): ReturnType<typeof createBotSupervisor> {
@@ -69,6 +71,8 @@ function makeSupervisor(over: {
     emitHardStop: over.emitHardStop ?? vi.fn(),
     onSummonFailure: over.onSummonFailure,
     onSummonReady: over.onSummonReady,
+    onOllamaNotice: over.onOllamaNotice,
+    onBotChat: over.onBotChat,
     getLanHost: over.getLanHost,
   });
 }
@@ -389,4 +393,39 @@ describe('Forge host pre-gate (260929)', () => {
       vi.unstubAllEnvs();
     }
   });
+});
+
+// 261231 (T891): this session is not on Ollama, like one that switched to Sei.
+it('a session no longer on Ollama: only the word that she answered is passed on, so the loading row goes', async () => {
+  const onOllamaNotice = vi.fn();
+  const sup = makeSupervisor({ onSummonFailure: vi.fn(), onOllamaNotice });
+  const fake = armFakeChild();
+  const p = sup.summon(A);
+  await vi.waitFor(() => expect(forkSpy).toHaveBeenCalledTimes(1));
+  fake.emitPortMessage({ type: 'summon-ready' });
+  await p;
+  fake.emitPortMessage({ type: 'ollama-notice', reason: 'unfinished', model: 'm', base_url: 'u' });
+  expect(onOllamaNotice).not.toHaveBeenCalled();
+  const answered = { type: 'ollama-notice', reason: 'answered' };
+  fake.emitPortMessage(answered);
+  expect(onOllamaNotice.mock.calls).toEqual([[A, answered]]);
+  const stopping = sup.stop(A);
+  fake.emitExit(0);
+  await stopping;
+});
+
+// T888: the interrupt button on a call goes by this time.
+it('a line from the game is passed on with the time of what it answers', async () => {
+  const onBotChat = vi.fn();
+  const sup = makeSupervisor({ onSummonFailure: vi.fn(), onBotChat });
+  const fake = armFakeChild();
+  const p = sup.summon(A);
+  await vi.waitFor(() => expect(forkSpy).toHaveBeenCalledTimes(1));
+  fake.emitPortMessage({ type: 'summon-ready' });
+  await p;
+  fake.emitPortMessage({ type: 'chat', from: 'Sui', text: 'creeper behind you', causedAt: 1_800_000_000_000 });
+  expect(onBotChat.mock.calls).toEqual([[A, 'creeper behind you', 1_800_000_000_000]]);
+  const stopping = sup.stop(A);
+  fake.emitExit(0);
+  await stopping;
 });

@@ -8,6 +8,7 @@
 // The orchestrator never imports from src/adapter/ — verify with
 // `grep -r "from '../adapter" src/brain/`.
 
+import { causedAt, dateEvent } from './causedAt.js'
 import { FACE_EXPRESSION_ENUM, SAY_EXPRESSION_DESCRIPTION, resolveExpression } from './faceExpressions.js'
 import { createLlmProvider } from './llm/index.js'
 import { applyLlmSwitch } from '../llmInit.js'
@@ -63,6 +64,7 @@ import { createInflightTracker, describeArgs } from './inflight.js'
 import { TYPING_POLICY, BUSY_TAIL_MS, typingLeadMs, releasesWhenBusy, typingSent } from './typingPolicy.js'
 import { createChatOutbox } from './chatOutbox.js'
 import { createConvoMemory, lineNumber, playerLabel } from './convoMemory.js'
+import { sendOllamaNotice } from './llm/ollamaSession.js'
 import { answersOwnLine, lineLeftUnanswered, ownRepeatsNote, recentOwnTurns, repeatedAskTurn } from './ownRepeats.js'
 import { createLookupLog, extractServerLookup } from './lookups.js'
 import {
@@ -82,6 +84,7 @@ import { resolveAdapterCaps } from './adapterDefaults.js'
 import { createWebSession, electronFetchProvider, botWebTools, isWebTool, runServerSearch } from '../web/webTools.js'
 import { sessionActionStats } from './actionStats.js'
 import { createOwedLine, canRecover, OWED_MAX_AGE_MS } from './owedLine.js'
+import { createUnfinishedLine } from './llm/unfinishedLine.js'
 import { HIDDEN_NOTE, isRefusedStop, LEFT_OUT_LINE, refusedError, WITHHELD_LINE } from './llm/refusedAnswer.js'
 import { createRefusedTalk } from './llm/refusedTalk.js'
 import { idsIn, plain, sentText, tag, trimmed } from './lineTags.js'
@@ -2007,9 +2010,10 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     // 261227 (T820): the line she was handed is answered. Not by a line about
     // a hit: that turn was asked for the hit, not for the player's line.
     if (r.emitted && loopOwes(loop) && (loop._currentIterationTrigger ?? loop._triggerEvent) !== 'sei:attacked') owed.answered()
+    if (r.emitted) unfinished.said() // knows of a line, or a notice, only from a model on their computer
     return r
   }
-  function _sendSayLine(loop, rawText, { emit = 'response' } = {}) {
+  function _sendSayLine(loop, rawText, { emit = 'response', causedAt: at = loop._causedAt } = {}) {
     let line = postProcessSay(String(rawText ?? '').trim())
     if (!line) {
       lastActionResult = 'say: empty'
@@ -2034,7 +2038,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       // open the door to a second line. It also counts as having spoken for
       // the player-message silence guard (the line IS already in chat).
       loop._spokeThisLoop = true
-      return { emitted: true, content: 'said (suppressed duplicate of your last line)' }
+      return { emitted: true, sent: true, content: 'said (suppressed duplicate of your last line)' }
     }
     // 260921: the same sentence again, with nothing from the player between.
     // 260925: checked per sentence, so a repeat riding beside something new
@@ -2132,12 +2136,12 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
         : splitChatMessages(delivered, config.persona?.punctuation)
       for (const msg of msgs) {
         try { logChatOut(msg) } catch {}
-        try { onSeiChatReply(msg) } catch (err) { logger.warn?.(`[sei/orch] onSeiChatReply failed: ${err?.message ?? err}`) }
+        try { onSeiChatReply(msg, { causedAt: at }) } catch (err) { logger.warn?.(`[sei/orch] onSeiChatReply failed: ${err?.message ?? err}`) }
         try { convoMemory.recentChat.pushSelf(config.persona.name, msg, { started: startedLine }) } catch {}
       }
 
       lastActionResult = 'said (sei chat)'
-      return { emitted: true, content: 'sent to chat' + repeatNote }
+      return { emitted: true, sent: true, content: 'sent to chat' + repeatNote }
     }
     // "Realistic typing" (config.realistic_typing): delay the in-world line as if
     // the bot read the player's message and then typed the reply. Reading keys on
@@ -2164,7 +2168,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     })
     if (busy && urgent) releaseChat(busy)
     lastActionResult = 'said'
-    return { emitted: true, content: 'said' + repeatNote }
+    return { emitted: true, sent: true, content: 'said' + repeatNote }
   }
 
   // 260617: emit EVERY say() tool call in the batch UP FRONT — before any
@@ -2180,6 +2184,11 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     if (!facesOn || typeof onFace !== 'function') return
     const face = resolveExpression(input?.expression, config?._seiFacePalette ?? null)
     if (face) { try { onFace(face) } catch {} }
+  }
+
+  /** 261231 (T891): which say() calls put a line in chat, not held back or empty (localTurn). */
+  function noteSent(loop, id, result) {
+    if (result.sent) (loop._sentSays ??= new Set()).add(id)
   }
 
   function emitSayCalls(loop, toolUses) {
@@ -2208,6 +2217,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
         const early = loop._earlySay
         loop._earlySay = null
         if (early.result.emitted) spoken = true
+        noteSent(loop, u.id, early.result)
         out.set(u.id, { type: 'tool_result', tool_use_id: u.id, content: early.result.content, is_error: false })
         continue
       }
@@ -2220,6 +2230,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       }
       const r = _emitSayLine(loop, u.input?.text)
       if (r.emitted) spoken = true
+      noteSent(loop, u.id, r)
       out.set(u.id, { type: 'tool_result', tool_use_id: u.id, content: r.content, is_error: false })
     }
     return out
@@ -2522,6 +2533,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       const data = { ...rec.data, text: owed.text(rec), message: owed.text(rec) }
       owedRetries.set(data, rec)
       drainSpared.add(data)
+      dateEvent(data, rec.lines.at(-1).at)
       try { reenqueue('sei:chat_received', data, 1 /* Priority.P1_CHAT */) } catch (e) {
         logger.warn?.(`[sei/orch] owed line re-enqueue failed: ${e.message}`)
         owed.later(rec)
@@ -2542,8 +2554,45 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
         return tellTerminalError(info)
       }
     : null
+  // 261231 (T891): only for a model on the player's own computer (the provider
+  // that has a warm-up): a line it has not finished in time is told in the app.
+  const unfinished = createUnfinishedLine({
+    onUnfinished: () => anthropic.notice?.('unfinished'),
+    loading: () => anthropic.warming?.() === true,
+    onLoading: () => anthropic.notice?.('loading'),
+    onAnswered: () => sendOllamaNotice({ reason: 'answered' }),
+    count: (key) => sessionActionStats.bumpOllama(key),
+  })
   /** Is the open record a line this loop was handed? */
   const loopOwes = (loop) => !!loop?._owes && loop._owes === owed.current
+
+  /**
+   * 261231 (T891): which messages hold a line of the player's, for a model on
+   * their computer. When a long job no longer fits its context the oldest steps
+   * are left out of the request, but not what was said (ollamaTrim.js).
+   */
+  function localTurn(loop) {
+    const state = (loop._localTurn ??= { cut: 0, lines: [] })
+    state.sent = loop._sentSays
+    state.owed = loopOwes(loop) ? state.lines.at(-1)?.at ?? null : null
+    return state
+  }
+  /** A line without what Sei wrote itself (ownPrompts): empty when none of it is theirs. */
+  function theirWords(text) {
+    for (const p of ownPrompts) text = text.replace(p, '')
+    return trimmed(text)
+  }
+  function noteLineTurn(loop, line) {
+    const words = theirWords(line.text)
+    if (!words) return
+    const messages = loop._internal.messages
+    const has = (m) => m.role === 'user' && m.content.some((b) => b?.type === 'text' && b.text.includes(line.tagged))
+    const at = messages.findLastIndex(has)
+    localTurn(loop).lines.push({
+      at: at >= 0 ? at : messages.findLastIndex((m) => m.role === 'user'),
+      text: `${playerLabel(line.who)}: ${words}`,
+    })
+  }
 
   // Called before every model call. A player line the loop has not been
   // handed before opens the record; a line that owes no reply (a group call,
@@ -2555,9 +2604,8 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     const line = loop._lastPlayerLine
     if (!line?.text?.trim() || line.owedNoted) return
     line.owedNoted = true
-    let text = line.tagged
-    for (const p of ownPrompts) text = text.replace(p, '')
-    text = trimmed(text)
+    if (anthropic.warmUp) noteLineTurn(loop, line)
+    const text = theirWords(line.tagged)
     if (!text) return
     const retry = loop._owedRetryOf ?? null
     loop._owedRetryOf = null
@@ -2576,6 +2624,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     const carry = (sent && owedCarry.get(sent)) || null
     if (carry) owedCarry.delete(sent)
     loop._owes = owed.openLine({ text, data: own, carry })
+    if (anthropic.warmUp) unfinished.line(loop._owes.at)
   }
 
   // The turn is over. Called after every runIterations, whether it returned or
@@ -2587,6 +2636,24 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     if (_halted) return owed.giveUp('terminal')
     if (loop._owedTurn === 'failed') owed.failed(err ?? loop._owedTimeout)
     else if (loop._owedTurn === 'declined') owed.giveUp('declined')
+  }
+
+  /** `data` (null: none) and the player lines that joined the loop's turn, as one chat event. */
+  function withJoinedLines(loop, data) {
+    const lines = loop._joinedLines
+    const cut = lines.find((l) => l.cutIn)?.cutIn
+    const text = [trimmed(data?.text ?? data?.message), ...lines.map((l) => l.text)].filter(Boolean).join('\n')
+    return {
+      ...(data ?? {
+        username: lines.at(-1).who ?? '',
+        playerSpoke: true,
+        ...((voiceCallActive || loop._triggerData?.seiChat || loop._seiChatFolded === true) ? { seiChat: true } : {}),
+        ...(voiceCallActive ? { voice: true } : {}),
+      }),
+      text,
+      message: text,
+      ...(cut ? { interrupted: true, cutLine: cut.line } : {}),
+    }
   }
 
   /** The death hold re-sends this line itself. Its age and tries go with it. */
@@ -2922,6 +2989,28 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     }).catch(() => {})
   }
   rebuildOnVisionSettle(anthropic)
+
+  /**
+   * 261231 (T891): a model on the player's computer loads and reads the fixed
+   * start of the prompt before the first line needs it. Nothing waits for it
+   * but the first model call. Only the Ollama provider has it. Not before she
+   * is in the world (startLocalModel): loading takes the whole processor on a
+   * computer without a graphics card, and the join has 30 s.
+   */
+  let inWorld = false
+  function warmUpLocalModel() {
+    if (!inWorld) return
+    anthropic.warmUp?.(() => ({ systemBlocks: cachedSystemBlocks, tools: combinedToolsFor() }))
+  }
+  function startLocalModel() {
+    if (inWorld) return
+    inWorld = true
+    warmUpLocalModel()
+  }
+  function leaveLocalModel() {
+    if (anthropic.warmUp) anthropic.dispose()
+    unfinished.stop()
+  }
 
   // Last result string from any registry.execute() this orchestrator has performed.
   // Fed back into the next personality turn via composeSnapshot's lastActionResult.
@@ -3389,6 +3478,10 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
         loop._unansweredRetried = false
         loop._unansweredNudgeText = null
         loop._answerOptional = answerOptional
+        // Until a response is in, only this turn has the line (noteDeath).
+        // One told to her in the middle of an action is held on its own.
+        const told = loop._deliveringLine?.data
+        if (!teammate && trimmed(told?.text ?? told?.message) !== trimmed(chatText)) (loop._joinedLines ??= []).push({ text: trimmed(chatText), who, cutIn })
       }
       // 260708 (thought-leak fix): mid-call with a roster (or on a teammate's
       // call line), this line takes yield-allowed framing, so a silent end is
@@ -3978,7 +4071,7 @@ function maybeWarnByteCap(loop, warned) {
           tickLoop._deliveringLine = delivering
           tickLoop._owedRetryOf = owedRetry
           try {
-            await handleActionTick(tickLoop, { playerMessage: String(chatText), who, teammate: isTeammateVoiceChat, seiChat: data?.seiChat === true, cutIn: cutInOf(data), owed: retryNote(owedRetry) })
+            await handleActionTick(tickLoop, { playerMessage: String(chatText), who, teammate: isTeammateVoiceChat, seiChat: data?.seiChat === true, cutIn: cutInOf(data), owed: retryNote(owedRetry), at: causedAt(data) })
           } finally {
             if (tickLoop._deliveringLine === delivering) tickLoop._deliveringLine = null
             // The turn never got to a model call.
@@ -4005,6 +4098,7 @@ function maybeWarnByteCap(loop, warned) {
             seiChat: pendingInterrupt?.seiChat === true || data?.seiChat === true,
             // 261112: any part that cut her off mid-line (cutInOf).
             cutIn: pendingInterrupt?.cutIn ?? cutInOf(data),
+            at: causedAt(data),
           }
         }
         if (currentLoop.inFlight) {
@@ -4071,7 +4165,7 @@ function maybeWarnByteCap(loop, warned) {
         // loop. The priority queue runs P0 before P1, so the attack opens a
         // fresh loop first; the chat then arrives as a normal P1 dispatch.
         let preservedInterrupt = pendingInterrupt
-          ? { chatText: pendingInterrupt.chatText, who: pendingInterrupt.who ?? data?.who ?? 'player', seiChat: pendingInterrupt.seiChat === true, cutIn: pendingInterrupt.cutIn ?? null }
+          ? { chatText: pendingInterrupt.chatText, who: pendingInterrupt.who ?? data?.who ?? 'player', seiChat: pendingInterrupt.seiChat === true, cutIn: pendingInterrupt.cutIn ?? null, at: pendingInterrupt.at }
           : null
         // 260708: a chat-TRIGGERED loop that has not completed a single
         // iteration is itself an undelivered player message — the attack
@@ -4091,6 +4185,7 @@ function maybeWarnByteCap(loop, warned) {
               seiChat: trig.seiChat === true,
               voice: trig.voice === true,
               cutIn: cutInOf(trig),
+              at: causedAt(trig),
             }
           }
         }
@@ -4168,6 +4263,7 @@ function maybeWarnByteCap(loop, warned) {
     // it back to 'sei:chat_received'; a natural action_complete sets it to
     // 'sei:action_complete'). Used by runIterations to decide R1-R4 gating.
     loop._currentIterationTrigger = event
+    loop._causedAt = causedAt(data)
     // Contract v2: per-loop scratch for the adapter's postProcessToolBatch
     // (the Minecraft adapter keeps its goTo cant_reach dedup counters here,
     // which used to be loop._cantReachMap / _cantReachNudgedKeys). Per-loop
@@ -4807,6 +4903,7 @@ function maybeWarnByteCap(loop, warned) {
           ...(pi.cutIn ? { interrupted: true, cutLine: pi.cutIn.line } : {}),
         }
         drainSpared.add(redo)
+        dateEvent(redo, pi.at)
         reenqueue('sei:chat_received', redo, 1 /* Priority.P1_CHAT */)
         logger.info?.(`[sei/orch] undelivered player chat re-enqueued at teardown: ${plain(pi.chatText).slice(0, 64)}`)
       } catch (err) {
@@ -4847,6 +4944,7 @@ function maybeWarnByteCap(loop, warned) {
           }
           // Spoken before the drained batch was cut loose: not a new preempt.
           drainSpared.add(preserved)
+          dateEvent(preserved, pa.preservedInterrupt.at)
           reenqueue('sei:chat_received', preserved, 1 /* Priority.P1_CHAT */)
           logger.info?.(`[sei/orch] preserved interrupt re-enqueued: ${plain(pa.preservedInterrupt.chatText).slice(0, 64)}`)
         } catch (err) {
@@ -5048,6 +5146,7 @@ function maybeWarnByteCap(loop, warned) {
       // directly (e.g. a future queue drain). Single-emit either way: a given
       // tool_use_id is resolved by exactly one of the two paths.
       const r = _emitSayLine(loop, use.input?.text)
+      noteSent(loop, use.id, r)
       return { result: { type: 'tool_result', tool_use_id: use.id, content: r.content, is_error: false }, terminate: false }
     }
     if (use.name === 'remember') {
@@ -5620,6 +5719,7 @@ function maybeWarnByteCap(loop, warned) {
       // 260608-tik: unified mid-action interrupt framing (Change 2).
       extraEventText = interruptTurnText(loop, pendingInterrupt.chatText, pendingInterrupt.who, pendingInterrupt.teammate === true, false, pendingInterrupt.cutIn)
       if (pendingInterrupt.seiChat === true) loop._seiChatFolded = true
+      loop._causedAt = pendingInterrupt.at
       pendingInterrupt = null
       logger.info?.(`[sei/orch] action_complete + PLAYER INTERRUPT folded into loop=${loop.id}`)
       // 260514-ngj: the next iteration is driven by a PLAYER INTERRUPT —
@@ -5632,6 +5732,7 @@ function maybeWarnByteCap(loop, warned) {
       // R1-R4 gating does not apply (text-only terminates the loop as
       // before).
       loop._currentIterationTrigger = 'sei:action_complete'
+      if (!caps.lookupActions.has(data.name)) loop._causedAt = causedAt(data)
     }
 
     // 260514-gam D3: drain the batched queue. The model emitted N tool_uses
@@ -5875,6 +5976,7 @@ function maybeWarnByteCap(loop, warned) {
       // text+action response re-suspends via R2.
       // 260608-tik: unified mid-action interrupt framing (Change 2).
       eventText = interruptTurnText(loop, pendingInterrupt.chatText, pendingInterrupt.who, false, false, pendingInterrupt.cutIn)
+      loop._causedAt = pendingInterrupt.at
       pendingInterrupt = null
       loop._currentIterationTrigger = 'sei:chat_received'
       logger.info?.(`[sei/orch] action_complete (tick-claimed) + PLAYER INTERRUPT folded into loop=${loop.id}`)
@@ -5884,6 +5986,7 @@ function maybeWarnByteCap(loop, warned) {
       const resultStr = visualizeText ?? String(data?.result ?? 'done')
       eventText = `previous action completed: ${data?.name ?? 'action'} -> ${resultStr}`
       loop._currentIterationTrigger = 'sei:action_complete'
+      if (!caps.lookupActions.has(data?.name)) loop._causedAt = causedAt(data)
       // 261016 (pass 9c): she answered a player line while this ran without
       // starting anything ("on it, after this stone batch"); bring that line
       // back now, so a new order is not lost behind her own next step.
@@ -5905,6 +6008,7 @@ function maybeWarnByteCap(loop, warned) {
       if (pendingInterrupt && !pendingAttack) {
         eventText = `${eventText}\n\n${interruptTurnText(loop, pendingInterrupt.chatText, pendingInterrupt.who, pendingInterrupt.teammate === true, false, pendingInterrupt.cutIn)}`
         if (pendingInterrupt.seiChat === true) loop._seiChatFolded = true
+        loop._causedAt = pendingInterrupt.at
         pendingInterrupt = null
         loop._currentIterationTrigger = 'sei:chat_received'
       }
@@ -6054,6 +6158,8 @@ function maybeWarnByteCap(loop, warned) {
     // chat-triggered; a silent monitor stays action_tick. Both are in
     // iterationKeepsLoopAlive, so R1 keep-alive holds either way.
     loop._currentIterationTrigger = attack ? 'sei:attacked' : playerMessage == null ? 'sei:action_tick' : 'sei:chat_received'
+    // The same line once more (unanswered) is as old as it was.
+    if (!unanswered) loop._causedAt = data?.at ?? causedAt(attack ?? data)
 
     // 260517-fix: two modes.
     //
@@ -6248,7 +6354,7 @@ function maybeWarnByteCap(loop, warned) {
     const owed = loop?._heldOwed
     if (loop) loop._heldOwed = null
     if (!owed?.lines?.length || deathPending || _halted) return
-    const r = _emitSayLine(loop, owed.lines[0])
+    const r = _emitSayLine(loop, owed.lines[0], { causedAt: owed.causedAt })
     if (r.emitted) loop._saidThisLoop = true
     logger.info?.(`[sei/orch] held line said after all: ${why} (loop=${loop.id})`)
   }
@@ -6635,6 +6741,7 @@ function maybeWarnByteCap(loop, warned) {
       // model response — an attack teardown no longer needs to preserve it.
       loop._respondedOnce = true
       loop._deliveringLine = null
+      loop._joinedLines = null
       // 260909: a server-side web search that ran long stops with
       // `pause_turn`; the assistant content (kept intact above, server blocks
       // included) goes back as-is and the model is called again to finish.
@@ -7149,6 +7256,7 @@ function maybeWarnByteCap(loop, warned) {
           loop._heldOwed = {
             lines: toolUses.filter((u) => settledSayIds.has(u.id)).map((u) => String(u.input?.text ?? '').trim()).filter(Boolean),
             line: { text, tagged, who: loop._lastPlayerLine.who ?? null },
+            causedAt: loop._causedAt,
             retried: false,
           }
         }
@@ -7254,6 +7362,7 @@ function maybeWarnByteCap(loop, warned) {
         // 40s of silence after "lets go explore" → end_loop).
         terminateLoop(loop, 'R4-end_loop-reseed')
         try {
+          dateEvent(loop._triggerData, loop._causedAt)
           reenqueue(loop._triggerEvent, loop._triggerData ?? null)
         } catch (err) {
           logger.warn?.(`[sei/orch] R4 reseed re-enqueue failed: ${err.message}`)
@@ -7489,6 +7598,7 @@ function maybeWarnByteCap(loop, warned) {
           const interruptEventText = interruptTurnText(loop, pendingInterrupt?.chatText ?? '', pendingInterrupt?.who, false, false, pendingInterrupt?.cutIn)
           loop.appendToolResults(results, { snapshot: snapshotText(), eventText: interruptEventText })
           maybeWarnByteCap(loop, byteWarn)
+          loop._causedAt = pendingInterrupt?.at ?? loop._causedAt
           pendingInterrupt = null
           replaceAbortController(loop)
           continue
@@ -7747,6 +7857,7 @@ function maybeWarnByteCap(loop, warned) {
         ])
       }
     }
+    loop._causedAt = pendingInterrupt?.at ?? loop._causedAt
     pendingInterrupt = null
     // 260514-ngj: repairAfterAbort is the PLAYER INTERRUPT path triggered
     // when callPersonality aborts. The next iteration is P1-triggered.
@@ -7794,6 +7905,7 @@ function maybeWarnByteCap(loop, warned) {
         namedUserBlocks: namedTurns(loop),
         signal: loop.abortController.signal,
         timeoutMs: Math.max(config.anthropic.timeout_ms, 8000),
+        ...(anthropic.warmUp ? { localTurn: { state: localTurn(loop) } } : {}),
       })
       if (isRefusedStop(resp.stopReason)) throw refusedError(resp)
       loop.appendAssistant(buildAssistantContent(resp))
@@ -7945,8 +8057,10 @@ function maybeWarnByteCap(loop, warned) {
     // 261126 (O5): reply_latency phases (actionStats.js). Timestamps only.
     let callStat = null
     try { callStat = sessionActionStats.noteLlmCallStart() } catch {}
+    unfinished.callStarted()
     let callAborted = false
     let callFailed = false
+    let localNumbers = null
     const newsShown = shownNews
     const callStartedAt = Date.now()
     const plan = planRequest(loop, true)
@@ -7966,6 +8080,7 @@ function maybeWarnByteCap(loop, warned) {
       // max_tokens must exceed budget_tokens; bump headroom accordingly.
       ...(budget > 0 ? { thinking: { type: 'enabled', budget_tokens: budget } } : {}),
       maxTokens: 1024 + (budget > 0 ? budget : 0),
+      ...(anthropic.warmUp ? { localTurn: { state: localTurn(loop), judge: true } } : {}),
       // /vision/v1/messages for the one post-visualize cloud turn; undefined
       // (the default) keeps the SDK on /v1/messages for every other turn.
       ...(visionPath ? { path: visionPath } : {}),
@@ -7974,6 +8089,7 @@ function maybeWarnByteCap(loop, warned) {
       // 260725: replaying a say() this turn already spoke (timeout retry).
       ...(loop._replaySay ? { spokenSay: { id: loop._replaySay.id, text: loop._replaySay.text } } : {}),
       })
+      localNumbers = resp?.localNumbers ?? null
       // 261230 (T857): a refused answer is a failed call. Nothing in it counts
       // and it never reaches the history (runIterations, llm/refusedAnswer.js).
       if (isRefusedStop(resp?.stopReason)) throw refusedError(resp)
@@ -8011,7 +8127,8 @@ function maybeWarnByteCap(loop, warned) {
       else callFailed = true
       throw err
     } finally {
-      try { sessionActionStats.noteLlmCallEnd(callStat, { aborted: callAborted, failed: callFailed }) } catch {}
+      try { sessionActionStats.noteLlmCallEnd(callStat, { aborted: callAborted, failed: callFailed, local: localNumbers }) } catch {}
+      unfinished.callEnded(callAborted ? 'cut' : callFailed ? 'failed' : 'ok')
       loop._llmCallInFlight = false
       // One-shot: consumed by this call, never by the next one.
       loop._replaySay = null
@@ -8077,7 +8194,13 @@ function maybeWarnByteCap(loop, warned) {
         teammate: (prevText ? pendingInterrupt?.teammate === true : true) && data?.playerSpoke === false,
         // 261112: any part that cut her off mid-line (cutInOf).
         cutIn: pendingInterrupt?.cutIn ?? cutInOf(data),
+        at: causedAt(data),
       }
+      // T891, not built: when a model on the player's computer is still LOADING
+      // (not reading or writing), this abort throws the load away and the next
+      // call starts it again. The warm-up covers the first load of a session;
+      // a later one (Ollama unloads an idle model after 5 minutes) would need
+      // the call kept alive here and the line folded in when it returns.
       try { loop.abortController.abort() } catch {}
       // 261126 (O5): a claimed line never reaches handleDispatch; this fold
       // is its pickup (reply_latency `dispatch_ms`).
@@ -8098,6 +8221,8 @@ function maybeWarnByteCap(loop, warned) {
       // it, skip enqueuing) and let the in-flight reaction run to completion;
       // mineflayer's auto-attack interval keeps swinging meanwhile, and the next
       // throttled hit re-wakes a fresh reaction once this one settles.
+      // T888: her line about it is a warning about this hit too.
+      if ((loop._currentIterationTrigger ?? loop._triggerEvent) === 'sei:attacked') loop._causedAt = causedAt(data)
       if (loop._triggerEvent === 'sei:attacked') return true
       // 261019 (pass 19): same for her death turn. It already sees the mob in
       // the snapshot, and tearing it down for the hit would lose the death
@@ -8168,27 +8293,40 @@ function maybeWarnByteCap(loop, warned) {
     if (loop && loop._llmCallInFlight && loop._earlySay?.result?.emitted) {
       loop._respondedOnce = true
       loop._deliveringLine = null
+      loop._joinedLines = null
     }
     // A player line whose reply was still being written is not lost with the
     // turn: hold it for after the death turn, like a line that arrives now.
     // (_respondedOnce: a reply already went out, or the line is now held, so
     // no other teardown path re-sends it.)
+    const held = []
     if (loop && !loop._respondedOnce) {
       const trig = loop._triggerData
       const trigText = trimmed(trig?.text ?? trig?.message)
       if (trigText && trig?.playerSpoke === true && classifyChatEvent(loop._triggerEvent, trig).isPlayerChat) {
         loop._respondedOnce = true
-        deathHeld.push({ event: loop._triggerEvent, data: trig })
-        dropOwedCopy(trig)
+        held.push({ event: loop._triggerEvent, data: trig })
         logger.info?.(`[sei/orch] unanswered player line held until the death turn (loop=${loop.id})`)
       }
     }
     // Same for a line delivered mid-action whose reply was being written.
     if (loop && loop._deliveringLine) {
-      deathHeld.push(loop._deliveringLine)
-      dropOwedCopy(loop._deliveringLine.data)
+      held.push(loop._deliveringLine)
       loop._deliveringLine = null
       logger.info?.(`[sei/orch] mid-action player line held until the death turn (loop=${loop.id})`)
+    }
+    // T888: and for the lines that joined this turn. They come back with it as
+    // one line, the way they were being answered.
+    if (loop && loop._joinedLines) {
+      const first = held.pop()
+      held.push({ event: first?.event ?? 'sei:chat_received', data: withJoinedLines(loop, first?.data ?? null) })
+      loop._joinedLines = null
+      logger.info?.(`[sei/orch] joined player line held until the death turn (loop=${loop.id})`)
+    }
+    for (const h of held) {
+      dateEvent(h.data, loop._causedAt)
+      deathHeld.push(h)
+      dropOwedCopy(h.data)
     }
     if (loop && loop._llmCallInFlight) {
       try { loop.abortController.abort() } catch {}
@@ -8426,6 +8564,8 @@ function maybeWarnByteCap(loop, warned) {
           anthropic.setBackend?.(backend)
           return
         }
+        // 261231 (T891): the model being left is not warmed up or judged any more.
+        leaveLocalModel()
         try {
           anthropic = createLlmProvider(config)
         } catch (err) {
@@ -8443,10 +8583,15 @@ function maybeWarnByteCap(loop, warned) {
           logger.warn?.(`[sei/orch] setBackend system rebuild failed: ${err?.message ?? err}`)
         }
         rebuildOnVisionSettle(anthropic)
+        warmUpLocalModel()
       } catch (err) {
         logger.warn?.(`[sei/orch] setBackend failed: ${err?.message ?? err}`)
       }
     },
+    /** 261231 (T891): the brain stops: a warm-up still running is cancelled, and nothing more is told. */
+    leaveLocalModel,
+    /** She is in the world (every spawn; the first one counts). */
+    startLocalModel,
     _internal: {
       personalityBucket,
       callPersonality,

@@ -245,6 +245,12 @@ jobs:
             echo "Release channel baked in: $SEI_RELEASE_CHANNEL"
           fi
 
+      - name: Check the packaged supabase-js
+        # 261231: the one-file supabase-js inside each built app (arm64 and x64
+        # on macOS). Without it the app falls back to the installed package and
+        # still starts, so nothing else here would notice.
+        run: node scripts/check-packaged-supabase.mjs release --expect ${{ runner.os == 'macOS' && 2 || 1 }}
+
       - name: Build game packs
         # 260908 game packs: the Minecraft adapter's runtime (mineflayer,
         # minecraft-data, prismarine-viewer, gl, ...) lives in the

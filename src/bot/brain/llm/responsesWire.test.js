@@ -439,6 +439,21 @@ describe('streamResponses', () => {
     await expect(streamResponses({ fetchImpl: aborted, url: 'u', token: 't', body: {}, signal: ac.signal })).rejects.toMatchObject({ name: 'AbortError' })
   })
 
+  it('two messages in one answer are joined with a space, streamed and final (T875)', async () => {
+    const say = (idx, deltas) => deltas.map((delta) => ({ type: 'response.output_text.delta', output_index: idx, item_id: `msg_${idx}`, delta }))
+    const done = (idx, text) => ({ type: 'response.output_item.done', output_index: idx, item: { type: 'message', id: `msg_${idx}`, content: [{ type: 'output_text', text }] } })
+    const { fetchImpl } = streamFetch(sse([
+      ...say(0, ['Let me check ', 'for you.']), done(0, 'Let me check for you.'),
+      ...callEvents(1, 'call_1', 'search', '{"q":1}'),
+      ...say(2, ['The results', ' are in.']), done(2, 'The results are in.'),
+      { type: 'response.completed', response: { id: 'r', usage: {} } },
+    ]))
+    const deltas = []
+    const r = await streamResponses({ fetchImpl, url: 'u', token: 't', body: {}, onTextDelta: (d) => { deltas.push(d) } })
+    expect(deltas.join('')).toBe('Let me check for you. The results are in.')
+    expect(r.text).toBe('Let me check for you. The results are in.')
+  })
+
   it('an error thrown by a sink is not mistaken for a dropped connection', async () => {
     const { fetchImpl } = streamFetch(sse(textEvents('hi there')))
     const err = await streamResponses({ fetchImpl, url: 'u', token: 't', body: {}, onTextDelta: () => { throw new TypeError('sink bug') } }).catch((e) => e)

@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import path from 'node:path';
 import { islandType } from './scripts/lib/islandType.mjs';
 import { noIsland } from './scripts/lib/noIsland.mjs';
+import { supabaseBundlePlugin } from './scripts/lib/supabaseBundle.mjs';
 
 export default defineConfig(({ mode }) => {
   // Pull optional overrides from .env at config load. Empty prefix = read all
@@ -13,7 +14,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   return {
   main: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [externalizeDepsPlugin(), supabaseBundlePlugin()],
     build: {
       outDir: 'dist/main',
       rollupOptions: {

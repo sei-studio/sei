@@ -38,6 +38,7 @@ import { sessionActionStats, llmMetaFromConfig } from './brain/actionStats.js'
 import { sessionDigest } from './brain/sessionDigest.js'
 import { setChatgptTokenTransport, deliverChatgptToken } from './brain/llm/chatgptTokenBridge.js'
 import { setLlmUsageSink } from './brain/llm/index.js'
+import { setOllamaNoticeSink } from './brain/llm/ollamaSession.js'
 import { snapshotResolver } from './net/proxyPac.js'
 import { createPresenceAction } from './presenceAction.js'
 
@@ -117,6 +118,7 @@ export async function start(config, hooks = {}) {
   // forwarder below reads this pointer. src/bot/portForwarders.test.js pins
   // that each port-dispatched method has a `_brain?.X?.(` forwarder here.
   let _brain = null
+  let _backendWithoutBrain = null
   let _runtime = null
   // 261213: the presence line; "game paused" wins while a DST world is held.
   const presence = createPresenceAction((name, args) => emitLifecycle({ type: 'action', name, args }))
@@ -128,7 +130,7 @@ export async function start(config, hooks = {}) {
     config, adapter, logger, onTerminalError, onAuthExpired,
     // Task 4 — a reply to a message that came in over Sei chat (not in-game)
     // is routed back UP to the chat surface instead of spoken in-world.
-    onSeiChatReply: (text) => emitLifecycle({ type: 'chat', from: config?.persona?.name ?? 'your companion', text }),
+    onSeiChatReply: (text, { causedAt } = {}) => emitLifecycle({ type: 'chat', from: config?.persona?.name ?? 'your companion', text, causedAt }),
     // 261028 facepack pilot: say()'s optional `expression`, offered only when
     // main's init set config._seiFaces (dev flag). Main pushes it to the
     // renderer as a face cue; game logic never reads it.
@@ -173,6 +175,10 @@ export async function start(config, hooks = {}) {
       // (init payload, or a {type:'roster'} that arrived during connect / a
       // reconnect). config._seiCompanions is the cross-reconnect source of truth.
       try { _brain.setCompanions?.(config._seiCompanions ?? []) } catch {}
+      // 261231: a backend picked while there was no brain (setBackend below).
+      const picked = _backendWithoutBrain
+      _backendWithoutBrain = null
+      if (picked) try { _brain.setBackend?.(picked) } catch {}
     },
     onBrainLost: () => { _brain = null },
     onConnected: (info) => {
@@ -294,14 +300,18 @@ export async function start(config, hooks = {}) {
      * WR-05 follow-up: live-swap the AI backend (cloud-proxy ↔ BYOK) on the
      * running brain without a re-summon. Called by the parentPort
      * {type:'backend-switch'} handler when the supervisor flips
-     * ai_backend_kind mid-session. No-op when cloudMode/BYOK is irrelevant or
-     * the brain has not yet started. 260828: the local shape also carries the
+     * ai_backend_kind mid-session. Without a brain (between two bodies) it is
+     * kept for the next one (261231), which can refuse it: in the live config a
+     * key that cannot be read would stop that brain from being built. 260828: the local shape also carries the
      * `llm` provider section (see applyLlmSwitch in llmInit.js) so a
      * cloud→local switch lands on the CONFIGURED provider, not Anthropic.
      * @param {{cloudMode?:{baseURL:string,authToken:string}, api_key?:string, llm?:{provider:string,model?:string,base_url?:string,api_key?:string}}} backend
      */
     setBackend(backend) {
-      try { _brain?.setBackend?.(backend) } catch {}
+      try {
+        if (_brain) _brain?.setBackend?.(backend)
+        else _backendWithoutBrain = backend
+      } catch {}
     },
     /**
      * Phase 15 (D-10/VIS-03): the active provider's vision capability boolean,
@@ -346,6 +356,8 @@ export async function start(config, hooks = {}) {
 
 let initPort = null
 let _running = null         // { stop } returned by start()
+/** 261231 (T891): a backend switch that arrived before there was a _running to give it to. */
+let _backendBeforeRunning = null
 
 // 260618: reactive JWT recovery. The brain calls this (via onAuthExpired) when a
 // cloud-proxy call returns 401 expired_jwt. We ask main for a fresh token; main
@@ -916,6 +928,8 @@ async function bootstrapWithInit(initData) {
       },
     })
     _running = _running_local
+    if (_backendBeforeRunning) _running.setBackend(_backendBeforeRunning)
+    _backendBeforeRunning = null
     // Phase 15 (D-10/VIS-03): once start() resolves the brain is fully wired
     // (bringUp → startBrain assigned _brain), so the active provider's vision
     // capability is now readable. Push it up the port → main → renderer so the
@@ -1046,6 +1060,9 @@ if (process.parentPort) {
       // 261110: completed-request usage for the Playtime ledger (main keeps
       // it only for own-key / ChatGPT-plan sessions).
       setLlmUsageSink((msg) => { try { initPort?.postMessage(msg) } catch {} })
+      // 261231 (T891): a model on the player's computer that is too slow for a
+      // game; main tells the player (src/main/ollamaGameNotice.ts).
+      setOllamaNoticeSink((msg) => { try { initPort?.postMessage(msg) } catch {} })
       // 260926: boot-phase stamps go up as full snapshots (no stdout mirror:
       // main folds them into the summon diagnostics). The first post is the
       // init_received stamp in bootstrapWithInit, which carries the phases
@@ -1170,14 +1187,14 @@ if (process.parentPort) {
             // provider instance when the kind changes. Absent llm (older
             // main) falls back to the historical anthropic BYOK path.
             try {
-              _running?.setBackend?.(
-                data.cloudMode
-                  ? { cloudMode: { baseURL: data.cloudMode.baseURL, authToken: data.cloudMode.authToken } }
-                  : {
-                      api_key: typeof data.apiKey === 'string' ? data.apiKey : '',
-                      ...(data.llm && typeof data.llm === 'object' ? { llm: data.llm } : {}),
-                    },
-              )
+              const backend = data.cloudMode
+                ? { cloudMode: { baseURL: data.cloudMode.baseURL, authToken: data.cloudMode.authToken } }
+                : {
+                    api_key: typeof data.apiKey === 'string' ? data.apiKey : '',
+                    ...(data.llm && typeof data.llm === 'object' ? { llm: data.llm } : {}),
+                  }
+              if (_running) _running?.setBackend?.(backend)
+              else _backendBeforeRunning = backend
               // Phase 15 (D-10/VIS-03): a cloud↔local switch can change the
               // active provider's vision capability — re-emit so the renderer's
               // Settings auto-render toggle (15-05) updates its disabled state.

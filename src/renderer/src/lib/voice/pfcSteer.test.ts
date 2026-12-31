@@ -4,11 +4,11 @@
  * floor to a peer under the runaway cap (banter ends on a natural lull, not a
  * dice roll), name-addressed lines force that peer, and Whisper junk never
  * becomes a turn. Randomness is injected so the varied picks are deterministic
- * here. (pickResponder was retired 260708 — player utterances broadcast to
- * every participant now, see useVoiceStore.dispatchUserTurn.)
+ * here. A player line goes to everyone, or to those it calls by name
+ * (namedFirst, T871; see useVoiceStore.dispatchUserTurn).
  */
 import { describe, it, expect } from 'vitest';
-import { decideReaction, isJunkTranscript, PFC_MAX_CHAIN, type Participant } from './pfcSteer';
+import { namedFirst, decideReaction, isJunkTranscript, PFC_MAX_CHAIN, type Participant } from './pfcSteer';
 
 const SUI = { id: 'sui', name: 'Sui' };
 const MARV = { id: 'marv', name: 'Marv' };
@@ -159,5 +159,64 @@ describe('isJunkTranscript', () => {
   it('drops the Japanese Whisper silence hallucination', () => {
     expect(isJunkTranscript('ご視聴ありがとうございました')).toBe(true);
     expect(isJunkTranscript('ご視聴ありがとうございました。')).toBe(true);
+  });
+});
+
+describe('namedFirst (T871)', () => {
+  const MULTI = { id: 'multi', name: 'Mei-lin' };
+  const ACCENT = { id: 'accent', name: 'Zoë' };
+  const TWO = { id: 'two', name: 'Dr. Vane' };
+  const CJK = { id: 'cjk', name: '小雨' };
+  const everyone = [SUI, MARV, LYRA, MULTI, ACCENT, TWO, CJK];
+  const first = (line: string): string | undefined => namedFirst(line, everyone)?.id;
+
+  it.each([
+    ['Marv, go to the bridge', 'marv'],
+    ['Hey marv, you there?', 'marv'],
+    ['What do you think, Marv?', 'marv'],
+    ['Marv?', 'marv'],
+    ['"Marv, come here."', 'marv'],
+    ['Wait. Marv, look at this', 'marv'],
+    ['okay so I was thinking, what about you Marv?', undefined],
+    ['okay so I was thinking. And you, Marv? What would you do?', 'marv'],
+    ['Mei-lin, are you hungry?', 'multi'],
+    ['Zoe, are you hungry?', 'accent'],
+    ['Dr. Vane, where are we?', 'two'],
+    ['小雨，你在吗？', 'cjk'],
+    ['Marv - look', 'marv'],
+  ])('%s', (line, id) => expect(first(line)).toBe(id));
+
+  it('leaves a name that is part of the sentence alone', () => {
+    for (const line of [
+      'Marv is being weird today',
+      'Marv is right.',
+      'Marv go stand by the door',
+      'Did you ask Sui what kind she likes?',
+      'I think Marv is mad at me.',
+      "Marv's right, you know",
+      'Marvelous day, right?',
+      'So what do you two want to do?',
+      'My bar, go to the bridge', // Marv, misheard
+      '',
+    ]) expect(first(line), line).toBeUndefined();
+  });
+
+  it('names nobody when the line has two of them, or two share the name', () => {
+    for (const line of ['Hi Sui, hi Marv!', 'Sui, can you and Marv join my world?', 'Marv, did Sui tell you about the movie?', 'Marv and Sui, come here']) {
+      expect(first(line), line).toBeUndefined();
+    }
+    expect(namedFirst('Marv, come here', [MARV, { id: 'other', name: 'marv' }])).toBeNull();
+  });
+});
+
+describe('a peer named in a companion line', () => {
+  const next = (name: string, text: string): string | undefined =>
+    decideReaction({ speakerId: 'sui', participants: [SUI, MARV, { id: 'peer', name }], depth: 0, lastReactorId: null, text, rnd: seq(0) })?.reactorId;
+
+  it('is found with a hyphen, an accent, or in a script without spaces', () => {
+    expect(next('Mei-lin', 'I bet Mei-lin knows.')).toBe('peer');
+    expect(next('Zoë', 'ask zoe')).toBe('peer');
+    expect(next('小雨', '问问小雨吧')).toBe('peer');
+    expect(next('Ann', 'we are planning it')).toBe('marv');
   });
 });

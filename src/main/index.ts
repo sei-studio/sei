@@ -63,7 +63,7 @@ import { worldWaitCauseProps } from './launcherSeen';
 import { createDontStarveGameModule } from './games/dontstarve';
 import { createStardewGameModule } from './games/stardew';
 import type { GameId, WorldState, WorldStates } from '../shared/gameIpc';
-import { isCallActive, wasCallRecentlyActive, activeCallIds, clearAllCalls, liveCallsNow } from './voice/callState';
+import { isCallActive, wasCallRecentlyActive, activeCallIds, clearAllCalls, companionsOnCall, liveCallsNow } from './voice/callState';
 import { initCallOverlay, closeCallOverlay } from './callOverlay';
 import { trackScopedWrite, drainScopedWrites, isAccountTeardownActive, isScopeSwitchPending, onScopeSwitchStart } from './profile/scopeBarrier';
 import { sessionEndProps, isSessionFailure, type SessionEndProps } from './sessionEnd';
@@ -72,6 +72,7 @@ import { callInterruptProps } from '../shared/callInterrupts';
 import { callConnectProps } from '../shared/callConnect';
 import { callSpeakersProps } from '../shared/callSpeakers';
 import { callMicProps } from '../shared/callMic';
+import { callLinesProps } from '../shared/callLines';
 import { takeCallVoiceProps } from './voice/callVoiceRoute';
 import { endCallsForAccountSwitch } from './voice/accountSwitchCalls';
 import { gameEndRoute, mainClosedCallRoute } from './nextStepReach';
@@ -141,6 +142,7 @@ import {
   clearGameDashboard,
 } from './games/gameDashboardService';
 import { createMcSessionReporter } from './mcActionTelemetry';
+import { createOllamaGameNotice } from './ollamaGameNotice';
 import { createDstLivesReporter } from './games/dontstarve/sessionLives';
 import { createPlaySpans, waitingSpanEnd } from './playSpan';
 import { IpcChannel, lanHostWarning, forgeHostBlock, FORGE_HOST_BLOCKED, type LanState, type BotStatus, type LogBatch, type WizardProgressEvent, type ExpansionProgressEvent, type GenProgressEvent, type VisionCapability, type ChatMessage, type SpokenLineContext } from '../shared/ipc';
@@ -639,14 +641,14 @@ function pushChatMessage(characterId: string, message: ChatMessage, speech?: Spo
 }
 
 /** Persist a pushed chat message to the transcript, then surface it live. */
-async function appendChatMessage(characterId: string, message: ChatMessage): Promise<void> {
+async function appendChatMessage(characterId: string, message: ChatMessage, speech?: SpokenLineContext): Promise<void> {
   try {
     const { appendMessage } = await import('./chat/chatStore');
     await appendMessage(characterId, message);
   } catch (err) {
     console.warn(`[sei] failed to persist pushed chat message: ${(err as Error).message}`);
   }
-  pushChatMessage(characterId, message);
+  pushChatMessage(characterId, message, speech);
 }
 
 // Play-session tracking: when a bot goes online we stamp the moment (and the
@@ -656,6 +658,20 @@ async function appendChatMessage(characterId: string, message: ChatMessage): Pro
 const playStartedAt = new Map<string, { at: number; game: GameId }>();
 /** 261011: Minecraft per-action outcome telemetry (mcActionTelemetry.ts). */
 const mcSessionReporter = createMcSessionReporter(capture);
+/** 261231 (T891): a model on the player's computer that cannot keep up with a game. */
+const ollamaGameNotice = createOllamaGameNotice({
+  file: () => bootPaths.ollamaNoticePath(),
+  canShow: () => mainWindow !== null && !mainWindow.isDestroyed(),
+  show: (characterId, notice) =>
+    pushChatMessage(characterId, {
+      id: `local-err-ollama-${randomUUID()}`,
+      role: 'companion',
+      text: notice.reason,
+      ts: Date.now(),
+      notice: { code: 'OLLAMA_GAME', ...notice },
+    }),
+  capture,
+});
 // 261104: DST deaths and respawns, folded into bot_session_ended.
 const dstLivesReporter = createDstLivesReporter();
 // 261213 (T684): a DST session spans world-closed rejoins and pauses (playSpan.ts).
@@ -1344,6 +1360,7 @@ async function bootstrap(): Promise<void> {
   // commit and preload fetch go through it); bootYield.ts. The scope read
   // below already awaits a file read, so nothing new can run in between.
   await yieldToMainLoop();
+  markStartup('scope_yield_done');
 
   // 0a. Per-profile partitioning (260603) — determine the active scope from
   //     the persisted Supabase session BEFORE any per-account store is read or
@@ -1359,6 +1376,7 @@ async function bootstrap(): Promise<void> {
   //     locked the user on the sign-in panel (see persistedSessionUserId).
   try {
     const { applyBootScope } = await import('./auth/bootScope');
+    markStartup('scope_module_loaded');
     const bootScope = await applyBootScope({ warn: (m) => logger.warn(m) });
     logger.info(`active profile scope: ${bootScope ?? 'local'}`);
     markStartup('scope');
@@ -1545,7 +1563,7 @@ async function bootstrap(): Promise<void> {
     sendVisionCapability: broadcastVisionCapability,
     // Task 4 — a live in-game bot replied to a message routed in from the chat.
     // Persist it to the transcript and surface it live (same as a normal reply).
-    onBotChat: (characterId, text) => {
+    onBotChat: (characterId, text, causedAt) => {
       const trimmed = (text ?? '').trim();
       if (!trimmed) return;
       void appendChatMessage(characterId, {
@@ -1559,7 +1577,7 @@ async function bootstrap(): Promise<void> {
         // the bot began mid-call but finished a beat after hang-up from leaking
         // into the DM (the "she answered in DM after the call ended" report).
         ...(wasCallRecentlyActive(characterId) ? { voice: true } : {}),
-      });
+      }, causedAt === undefined ? undefined : { causedAt });
     },
     // Party redesign §2/§5 — the live bot's current world action (verb line).
     onBotAction: broadcastAction,
@@ -1568,6 +1586,7 @@ async function bootstrap(): Promise<void> {
     // other games → gamedash:snapshot). Validated before the renderer sees it.
     onDashboard: publishGameDashboardSnapshot,
     onActionStats: (characterId, stats) => mcSessionReporter.stats(characterId, stats),
+    onOllamaNotice: (characterId, raw) => void ollamaGameNotice.note(characterId, raw),
     onDstLives: (characterId, raw) => dstLivesReporter.note(characterId, raw),
     onDstSession: (characterId, raw) => playSpans.note(characterId, raw),
     // 261011: the session's recent conversation, kept in memory for the
@@ -1975,7 +1994,7 @@ async function bootstrap(): Promise<void> {
     },
     // Voice calls (260705): a live call ended — post the "You and X called for
     // Y" system row (renderer supplies how long audio actually flowed).
-    notifyCallEnded: (id, connectedMs, reason, interrupts, connect, speakers, mic) => {
+    notifyCallEnded: (id, connectedMs, reason, interrupts, connect, speakers, mic, lines) => {
       void trackScopedWrite(emitCallSession(id, connectedMs)).catch(() => {});
       // Analytics (260728): calls are playtime too. `connectedMs` is the time
       // audio actually flowed (the renderer only reports it for calls that
@@ -2001,6 +2020,11 @@ async function bootstrap(): Promise<void> {
         ...callSpeakersProps(speakers),
         // 261228 (T853): what the player's mic gave the call.
         ...callMicProps(mic),
+        // T871: companions on the call at its fullest, her included. Every
+        // companion of a group call sends its own voice_call_ended.
+        companions: companionsOnCall(id),
+        // 261231 (T879): lines made but not played.
+        ...callLinesProps(lines),
         // 261221 (T753): which voice spoke it (device / elevenlabs / fish /
         // sei_cloud / none) and how many lines were voiced or failed.
         ...takeCallVoiceProps(id),
@@ -2047,7 +2071,7 @@ async function bootstrap(): Promise<void> {
         updateHomeNextStep(id, (dir) => consumeNextStep(dir, Date.now(), { game }));
         return;
       }
-      void (async () => {
+      return (async () => {
         // 261014: the plan this greeting should raise, read BEFORE it is
         // marked used (consumeNextStep), so the two cannot race. A group
         // joiner only announces itself, so it gets none.
@@ -2068,7 +2092,19 @@ async function bootstrap(): Promise<void> {
           // 261127 (T563): when the greeting's LLM request went out, sent on
           // its first line as replyTiming (voice_call_ended connect phases).
           const timing: { llmStartAt?: number } = {};
-          const replies = await sendVoiceGreetingTurn(id, peers, { plan, timing });
+          const greetTiming = (): Pick<SpokenLineContext, 'replyTiming'> => {
+            const { llmStartAt } = timing;
+            delete timing.llmStartAt;
+            return llmStartAt !== undefined ? { replyTiming: { llmStartAt } } : {};
+          };
+          const replies = await sendVoiceGreetingTurn(id, peers, {
+            plan,
+            timing,
+            onLead: (message, speech) => {
+              noteCallStage('greet_ready');
+              pushChatMessage(id, message, { ...speech, ...greetTiming() });
+            },
+          });
           noteCallStage('greet_ready');
           // The greeting is spoken, so each line carries its place in the reply
           // for TTS conditioning (260729): first line no `prev`, last no `more`.
@@ -2076,7 +2112,7 @@ async function bootstrap(): Promise<void> {
             pushChatMessage(id, r, {
               prev: i > 0 ? replies[i - 1].text : undefined,
               more: i < replies.length - 1,
-              ...(i === 0 && timing.llmStartAt !== undefined ? { replyTiming: { llmStartAt: timing.llmStartAt } } : {}),
+              ...greetTiming(),
             }),
           );
         } catch (err) {

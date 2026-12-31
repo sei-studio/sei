@@ -367,6 +367,7 @@ const api: RendererApi = {
   voiceDeviceVoiceStatus: (args) => ipcRenderer.invoke(IpcChannel.voice.deviceVoiceStatus, args ?? {}),
   voiceDeviceVoiceEnsure: (args) => ipcRenderer.invoke(IpcChannel.voice.deviceVoiceEnsure, args),
   voiceTtsStream: (args) => ipcRenderer.invoke(IpcChannel.voice.ttsStream, args),
+  voiceTtsCancel: (args) => ipcRenderer.invoke(IpcChannel.voice.ttsCancel, args),
   onVoiceTtsChunk(cb) {
     const handler = (_e: Electron.IpcRendererEvent, push: Parameters<typeof cb>[0]) => cb(push);
     ipcRenderer.on(IpcChannel.voice.ttsChunk, handler);
@@ -779,6 +780,7 @@ const api: RendererApi = {
   },
   llmListModels: (provider: string) => ipcRenderer.invoke(IpcChannel.llm.listModels, { provider }),
   llmCheckKey: (provider: string, key?: string) => ipcRenderer.invoke(IpcChannel.llm.checkKey, { provider, key }),
+  llmOllamaPicked: () => ipcRenderer.invoke(IpcChannel.llm.ollamaPicked),
   llmTest: (provider: string, model: string) =>
     ipcRenderer.invoke(IpcChannel.llm.test, { provider, model }),
   getLlmCapability: () => ipcRenderer.invoke(IpcChannel.llm.capabilityGet),

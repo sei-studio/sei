@@ -91,6 +91,14 @@ export const RESULT_CHECK_KINDS = Object.freeze(['place', 'craft', 'give'])
 /** Backstop on player tasks tracked at once (a session sets a handful). */
 const MAX_OPEN_TASKS = 64
 
+/**
+ * 261231 (T891): numbers about a model that runs on the player's computer
+ * (llm/ollamaProvider.js, llm/unfinishedLine.js), sent as `ollama` in the
+ * snapshot, only when there are any. Sizes, times and closed enums; main keeps
+ * its own list (mcActionTelemetry.ts).
+ */
+export const OLLAMA_COUNTS = Object.freeze(['ctx_grows', 'ctx_over', 'late_replies', 'unfinished'])
+
 const ACTION_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,39}$/
 /** Hard bound on distinct action names held (registry has ~30; this is a backstop). */
 const MAX_ACTION_NAMES = 64
@@ -210,6 +218,10 @@ function emptyAction() {
  *                         timed out (preempt restarts, timeout retries).
  *   - `llm_rate_limited`  COUNT of calls the client-side rate limit dropped
  *                         in the wait (no request went out; a dropped turn).
+ *   - `ollama_load_ms`, `ollama_prompt_tokens`, `ollama_cached_tokens`,
+ *     `ollama_prompt_ms`, `ollama_output_tokens`, `ollama_output_ms` (261231,
+ *                         T891): what Ollama says about the call behind the
+ *                         reply. Only for a model on the player's computer.
  *   - `typing_sent`, `typing_reason`, `typing_wait_ms` (261227): how the
  *                         answer waited to be "typed" in the in-game chat
  *                         (typingPolicy.js TYPING_SENT, BUSY_REASONS). A
@@ -308,12 +320,15 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
   let holding = null
   let meta = {}
   let metaProvider = null
+  /** 261231: see OLLAMA_COUNTS. */
+  let ollama = {}
   /** 261205: kick code of the latest kicked drop (noteBodyDrop), or null. */
   let dropKickCode = null
   let dirty = false
 
   function reset() {
     actions = new Map()
+    ollama = {}
     counters = {
       llm_turns: 0,
       silent_turns: 0,
@@ -412,7 +427,11 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
     if (first) out.llm_request_ms = ms(first.start)
     if (last) {
       out.llm_last_request_ms = ms(last.start)
-      if (last.end !== undefined && last.end <= t && !last.aborted && !last.failed) out.llm_response_ms = ms(last.end)
+      if (last.end !== undefined && last.end <= t && !last.aborted && !last.failed) {
+        out.llm_response_ms = ms(last.end)
+        // 261231 (T891): Ollama's own numbers for that call.
+        for (const [k, v] of Object.entries(last.local ?? {})) out[`ollama_${k}`] = v
+      }
     }
     if (modelMs > 0 || calls > 0) out.llm_model_ms = Math.max(0, Math.round(modelMs))
     out.llm_calls = calls
@@ -591,10 +610,12 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
     /**
      * 261126: that request settled. `aborted` = preempted or timed out,
      * `failed` = any other error; neither carried a reply.
+     * 261231 (T891): `local` = Ollama's numbers for it (ollamaSession callNumbers).
      */
-    noteLlmCallEnd(rec, { aborted = false, failed = false } = {}) {
+    noteLlmCallEnd(rec, { aborted = false, failed = false, local = null } = {}) {
       if (!rec || typeof rec !== 'object' || rec.end !== undefined) return
       rec.end = now()
+      if (local) rec.local = local
       if (aborted) rec.aborted = true
       else if (failed) rec.failed = true
       else if (Number.isInteger(rec.seq)) {
@@ -856,6 +877,17 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
     setMeta(patch) {
       if (patch && typeof patch === 'object') { meta = { ...meta, ...patch }; dirty = true }
     },
+    /** 261231 (T891): session facts about a model on the player's computer; undefined ones are skipped. */
+    noteOllama(patch) {
+      for (const [k, v] of Object.entries(patch ?? {})) if (v !== undefined) ollama[k] = v
+      dirty = true
+    },
+    /** 261231 (T891): one of OLLAMA_COUNTS happened. */
+    bumpOllama(key) {
+      if (!OLLAMA_COUNTS.includes(key)) return
+      ollama[key] = (ollama[key] ?? 0) + 1
+      dirty = true
+    },
     /** Late-bound meta (model/provider can change mid-session on a backend switch). */
     setMetaProvider(fn) { metaProvider = typeof fn === 'function' ? fn : null },
     isDirty() { sweep(); return dirty },
@@ -883,6 +915,7 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
           player_tasks_open_at_end: tasks.size,
         },
         llm_errors: { ...llmErrors },
+        ...(Object.keys(ollama).length ? { ollama: { ...ollama } } : {}),
         ...(refusalCategory ? { refusal_category: refusalCategory } : {}),
       }
     },

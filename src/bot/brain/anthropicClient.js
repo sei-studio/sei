@@ -3,6 +3,7 @@ import { logHaikuQuery, logHaikuResponse, logHaikuError } from './log.js'
 import { applyAnthropicModelDefaults } from './llm/anthropicModelDefaults.js'
 import { applyPickedModelRules } from './llm/pickedAnthropicModel.js'
 import { applyPromptBudget, describeBudgetReport } from './llm/promptBudget.js'
+import { joinTextBlocks } from './llm/textJoin.js'
 
 /**
  * Per-call URL path for the proxy's explicit-vision route (15-02, VIS-07/D-09).
@@ -513,10 +514,7 @@ export function createAnthropicClient(config) {
           const toolUses = content
             .filter(b => b.type === 'tool_use')
             .map(b => ({ id: b.id, name: b.name, input: b.input }))
-          const text = content
-            .filter(b => b.type === 'text')
-            .map(b => b.text)
-            .join('')
+          const text = joinTextBlocks(content)
           logHaikuResponse({ text, toolUses, usage: resp.usage, stopReason: resp.stop_reason, elapsedMs })
           return { toolUses, text, content, usage: resp.usage, stopReason: resp.stop_reason, ...(resp.stop_details ? { stopDetails: resp.stop_details } : {}) }
         } catch (err) {

@@ -140,7 +140,7 @@ export function callSetupFailureProps(err: unknown): { stage: CallSetupStage; er
   if (/VOICE_NO_SESSION|VOICE_NO_CREDITS|VOICE_RATE_LIMITED|VOICE_NOT_CONFIGURED|PROXY_/.test(msg)) {
     return { stage: 'proxy_session', error_name: name };
   }
-  if (/VOICE_ELEVEN_|VOICE_NEEDS_PAID_PLAN|VOICE_NOT_IN_LIBRARY/.test(msg)) {
+  if (/VOICE_ELEVEN_|VOICE_NEEDS_PAID_PLAN|VOICE_NOT_IN_LIBRARY|VOICE_RETIRED/.test(msg)) {
     return { stage: 'tts_or_voice_connect', error_name: name };
   }
   if (looksLikeRefusal(rawName, msg)) return { stage: 'mic_permission', error_name: name };

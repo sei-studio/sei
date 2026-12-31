@@ -77,8 +77,41 @@ export type StartupPhase =
   | 'velopack_pending_scan'
   /** bootstrap() started (after the Windows pending-update check). */
   | 'bootstrap_start'
+  /**
+   * 261231: `window_created` to `scope`, split. scope_yield_done: the window's
+   * event wiring is done and main's loop has had its one turn after the window
+   * (bootYield.ts), so up to here is that wiring plus whatever Chromium had
+   * queued on the main thread.
+   */
+  | 'scope_yield_done'
+  /** 261231: the boot-scope step's own chunk (auth/bootScope.ts) is loaded. */
+  | 'scope_module_loaded'
+  /** 261231: the first read of session.bin came back (or there is no such file). */
+  | 'session_file_read'
+  /**
+   * 261231: safeStorage decrypted it. Absent from the launch's first view when
+   * there is no file or it cannot be decrypted; a sign-in later in the same
+   * run stamps it then.
+   */
+  | 'session_decrypted'
   /** The data scope is known (stored session read). */
   | 'scope'
+  /**
+   * 261231: the supabase-js package (about 40 files) started loading, on the
+   * first Supabase client (auth/supabaseSdk.ts). Up to supabase_loaded is that
+   * synchronous load, up to supabase_client the client's own creation.
+   */
+  | 'supabase_load_start'
+  /**
+   * 261231: the one-file supabase-js a build ships did not load and the
+   * installed package is loaded instead (auth/supabaseSdk.ts). Absent on a
+   * healthy launch.
+   */
+  | 'supabase_package_fallback'
+  /** 261231: the supabase-js package is loaded. */
+  | 'supabase_loaded'
+  /** 261231: main's Supabase client exists. */
+  | 'supabase_client'
   /** 261201: createMainWindow was called; up to window_created is the BrowserWindow itself. */
   | 'window_create_start'
   /** The main window was created and its renderer load started. */

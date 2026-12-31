@@ -273,6 +273,25 @@ describe('voice-call early say emit (onSay streaming)', () => {
     expect(onSay).toHaveBeenCalledTimes(1)
   })
 
+  it.each([['streamed', true], ['plain', false]])('the text around a web search is joined with a space, %s (T875)', async (_n, streamed) => {
+    const content = [
+      { type: 'text', text: 'Let me check for you.' },
+      { type: 'server_tool_use', id: 'srvtoolu_1', name: 'web_search', input: {} },
+      { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_1', content: [] },
+      { type: 'text', text: 'The results say 15' },
+      { type: 'text', text: ' degrees.' },
+    ]
+    createMock.mockImplementation(() => streamed
+      ? streamOf([
+        ...content.flatMap((b, index) => [{ type: 'content_block_start', index, content_block: b }, { type: 'content_block_stop', index }]),
+        { type: 'message_stop' },
+      ])
+      : Promise.resolve({ content, usage: {}, stop_reason: 'end_turn' }))
+    const resp = await createAnthropicClient(makeConfig()).call({ ...REQ, ...(streamed ? { onSay: vi.fn() } : {}) })
+    expect(resp.text).toBe('Let me check for you. The results say 15 degrees.')
+    expect(resp.content).toHaveLength(5)
+  })
+
   it('without onSay the plain non-streaming create is used', async () => {
     createMock.mockResolvedValueOnce({
       content: [{ type: 'text', text: 'fine.' }],

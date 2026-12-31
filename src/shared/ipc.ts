@@ -20,6 +20,7 @@ import type { RoomState } from './seilinkRoom';
 import type { SeilinkAvailability, SeilinkHostStatus, SeilinkOfferVia, SeilinkOpenEditor, SeilinkStageRequest, SeilinkStageResult } from './seilinkHost';
 import type { SeilinkEditorEvent, SeilinkEditorSync } from './seilinkTogether';
 import type { BackseatFailReason } from './backseatFailure';
+import type { OLLAMA_ANSWERED, OllamaGameReason, OllamaPickProblem } from './ollamaGame';
 import type { OpenAtLoginState, OpenAtLoginUiSurface } from './openAtLogin';
 import type { RoomDisplayChoices } from './seilinkDisplay';
 import type { AnimaCutout, AnimaShownKind, AnimaStatus, AnimaTrigger } from './anima';
@@ -48,6 +49,7 @@ import type { BackseatEndReasonArg, BackseatStartTrigger, CallEndReason, Capture
 import type { CallInterruptCounts } from './callInterrupts';
 import type { CallConnectTiming } from './callConnect';
 import type { CallSpeakers } from './callSpeakers';
+import type { CallLines } from './callLines';
 import type { CallMicReport } from './callMic';
 import type { RendererCallStage } from './callStages';
 import type { PersonaAppealResult, PersonaBlockedEvent, PersonaCheckResult, PersonaLabelState } from './personaModeration';
@@ -350,8 +352,9 @@ export type LanState =
  * world (260709). Sei only speaks the vanilla protocol, so a modded or Lunar
  * host warrants a pre-summon disclaimer:
  *   - Forge/NeoForge: the server refuses vanilla clients (260929: blocking).
- *   - Fabric/Quilt: client-side mods (minimaps etc.) are fine, but content
- *     mods make the integrated server refuse vanilla clients.
+ *   - Fabric/Quilt: most mods are fine since the bot answers Fabric's
+ *     registry sync (fabricRegistrySync.js, T615); a few content mods can
+ *     still keep it out.
  *   - Lunar: joins fine, but Lunar loads no third-party mods, so the
  *     CustomSkinLoader pipeline can't show the companion's skin there.
  * Sources: the status-ping JSON (`forgeData` 1.13+ / `modinfo` 1.12-) and the
@@ -679,8 +682,10 @@ export interface ChatMessage {
    * shared/backseatFailure.ts); same treatment.
    * T864: a call greeting that failed (GREETING_FAILED, the tagged message of
    * shared/greetingFailure.ts): the live call's status line only.
+   * T891: a model on the player's computer that cannot keep up with a game
+   * (OLLAMA_GAME, shared/ollamaGame.ts); same treatment as BYOK_QUOTA.
    */
-  notice?: { code: 'BYOK_QUOTA'; provider: string } | { code: 'BACKSEAT_FAILED'; reason: BackseatFailReason } | { code: 'GREETING_FAILED'; error: string };
+  notice?: { code: 'BYOK_QUOTA'; provider: string } | { code: 'BACKSEAT_FAILED'; reason: BackseatFailReason } | { code: 'GREETING_FAILED'; error: string } | { code: 'OLLAMA_GAME'; reason: OllamaGameReason | typeof OLLAMA_ANSWERED; seconds?: number };
 }
 
 /** Result of a chat turn. `launch` is set when the companion called launch(). */
@@ -865,7 +870,7 @@ export type VoiceTtsNoticePush =
        * still plays; the call UI shows a system notice. */
       kind: 'own-voice-stand-in';
       characterId: string;
-      reason: 'no-key' | 'key-invalid' | 'voice-missing' | 'quota' | 'plan';
+      reason: 'no-key' | 'key-invalid' | 'voice-missing' | 'quota' | 'plan' | 'payment';
     }
   | {
       /** 261103: Fish Audio is the chosen local voice but could not speak
@@ -902,6 +907,17 @@ export type VoiceTtsNoticePush =
        * on Sei cloud, so a close Sei voice spoke the line. */
       kind: 'library-voice-unavailable';
       characterId: string;
+    }
+  | {
+      /** 261231 (T877): the player's own ElevenLabs key cannot speak the
+       * companion's voice, so another one spoke the line. */
+      kind: 'own-key-stand-in';
+      characterId: string;
+      /** 'plan': not on a free ElevenLabs plan. 'retired': ElevenLabs no
+       * longer offers it. 'missing': that account has no such voice. */
+      reason: 'plan' | 'retired' | 'missing';
+      /** One per companion, key and reason; said once. */
+      noticeId: string;
     };
 
 /**
@@ -1110,6 +1126,12 @@ export interface SpokenLineContext {
   /** Another line of this same reply is known to follow this one. */
   more?: boolean;
   /**
+   * 261231: said before a lookup, on a turn that hands its other lines over
+   * when it is done (a call greeting, a reaction to a companion, an idle
+   * nudge). The room hears it, but it opens no reaction: her answer does.
+   */
+  lead?: boolean;
+  /**
    * Which turn this line belongs to (260806). When a line with a NEW tag
    * reaches the audio queue while lines with an OLD tag from the same speaker
    * are still queued, the old ones are dropped: the clip already playing
@@ -1157,6 +1179,14 @@ export interface SpokenLineContext {
    * reply_latency phases (lib/voice/replyClock.ts). Never sent to TTS.
    */
   replyTiming?: SpokenReplyTiming;
+  /**
+   * T888: a line from a game (her game session, chess, Draw!): when what it
+   * answers happened (Date.now(); bot/brain/causedAt.js). Such a line belongs
+   * to no chat turn, so this is how the interrupt button knows it was already
+   * under way.
+   * Never sent to TTS.
+   */
+  causedAt?: number;
 }
 
 /**
@@ -2093,8 +2123,9 @@ export interface CharacterOverviewInfo {
   addCount: number | null;
   /**
    * The curated-pool voice its sample plays (bundled clip, no TTS call).
-   * Null for "no voice", or an own ElevenLabs voice you can hear (that one
-   * is synthesized through voicePreview with the character id).
+   * Null for "no voice", a retired voice without a bundled replacement, or an
+   * own ElevenLabs voice you can hear (these are synthesized through
+   * voicePreview with the character id).
    */
   sampleVoiceId: string | null;
 }
@@ -2420,6 +2451,39 @@ export const STT_UPLOAD_FORMATS = ['flac', 'wav'] as const;
 export type SttUploadFormat = (typeof STT_UPLOAD_FORMATS)[number];
 
 /**
+ * A player line on a group call that has one companion's name in it (T871):
+ * she is asked first, the others get their own turn on the same line right
+ * after. A guess from the name, so it says who is asked when and never who the
+ * line is for. Absent: everybody is asked at once.
+ */
+export interface CallLineOrder {
+  asked: 'first' | 'after';
+  /** With 'after' (the line is in her transcript already): who was asked first.
+   *  Absent when the player has typed something since. */
+  first?: string;
+  /** With `first`: that one has said something to it. Absent when that may have changed since it was noted. */
+  answered?: boolean;
+  /** With `first`: the older lines she has not finished answering, oldest first. */
+  open?: OpenCallLine[];
+}
+/** A player line that the next one overtook before she was through with it (T871). */
+export interface OpenCallLine {
+  text: string;
+  /** It has her name in it, set apart the way a line to her would (pfcSteer namedFirst). */
+  named?: boolean;
+  /** She had said something to it already. */
+  begun?: boolean;
+}
+/** A companion's name as the call routes carry it. As long as she is named: characters have no limit, and a line must not get lost over it. */
+export const CallNameSchema = z.string();
+export const CallLineOrderSchema = z.object({
+  asked: z.enum(['first', 'after']),
+  first: CallNameSchema.optional(),
+  answered: z.boolean().optional(),
+  open: z.array(z.object({ text: z.string(), named: z.boolean().optional(), begun: z.boolean().optional() })).optional(),
+});
+
+/**
  * The shape of `window.sei` in renderer code.
  * Preload (src/preload/index.ts) uses `contextBridge.exposeInMainWorld('sei', api)`
  * with `api: RendererApi`. Main registers ipcMain.handle for every request/response method.
@@ -2636,6 +2700,8 @@ export interface RendererApi {
     replyTo?: ChatReplyRef;
     voicePeers?: string[];
     interrupted?: { line: string };
+    /** T871: who is asked first about this call line, when it has a name in it. */
+    order?: CallLineOrder;
     /** 261124: typed in the chat composer (not a transcribed utterance). On a
      *  call the player's line stays visible (ChatMessage.typed); the reply is
      *  spoken and hidden. */
@@ -2651,7 +2717,14 @@ export interface RendererApi {
    * `from` is 'player' (recorded verbatim) or a companion name (recorded as
    * "(Name, on the call): ..."). Voice-flagged, so hidden from the chat view.
    */
-  voiceObserve(args: { characterId: string; from: string; text: string }): Promise<void>;
+  voiceObserve(args: {
+    characterId: string;
+    from: string;
+    text: string;
+    /** T871: the player's line, and she is asked about it later: an answer to an
+     *  older line she is still writing stops now, as when she is asked at once. */
+    stop?: boolean;
+  }): Promise<void>;
   /**
    * Always-on-top call overlay (260706). The main window pushes the overlay's
    * desired state on every change (call membership, who is speaking, the
@@ -3136,9 +3209,15 @@ export interface RendererApi {
    * proxy with the Supabase JWT — the ElevenLabs key never reaches the client.
    * Rejects with sentinel-prefixed messages: VOICE_NO_SESSION (signed out),
    * VOICE_RATE_LIMITED (daily voice allowance), VOICE_NOT_CONFIGURED,
-   * VOICE_TTS_FAILED.
+   * VOICE_TTS_FAILED. `lineId` names the line for voiceTtsCancel.
    */
-  voiceTts(args: { characterId: string; text: string; more?: boolean; prev?: string }): Promise<ArrayBuffer>;
+  voiceTts(args: { characterId: string; text: string; more?: boolean; prev?: string; lineId?: string }): Promise<ArrayBuffer>;
+  /**
+   * 261231 (T876): nobody waits for this call line any more (interrupted,
+   * superseded, hung up). Main does not send it a second time after a broken
+   * connection; an unknown or finished id is ignored.
+   */
+  voiceTtsCancel(args: { lineId: string }): Promise<void>;
   /**
    * Text-chat "Read replies aloud" (T630): one line, synthesized like voiceTts
    * but never with Sei's cloud voices (main refuses that route with
@@ -3146,7 +3225,7 @@ export interface RendererApi {
    * with the provider main actually used.
    */
   voiceChatTts(args: { characterId: string; text: string; more?: boolean; prev?: string }): Promise<
-    { ok: true; audio: ArrayBuffer; provider: TtsProvider } | { ok: false; error: string; provider: TtsProvider }
+    { ok: true; audio: ArrayBuffer; provider: TtsProvider; standIn?: { reason: 'plan' | 'retired' | 'missing'; noticeId: string } } | { ok: false; error: string; provider: TtsProvider }
   >;
   /**
    * Can read-aloud speak for this companion without Sei's cloud voices?
@@ -3175,7 +3254,7 @@ export interface RendererApi {
    * Rejects with the same sentinel-prefixed messages as voiceTts when the
    * request fails before any audio flows.
    */
-  voiceTtsStream(args: { characterId: string; text: string; more?: boolean; prev?: string }): Promise<{ streamId: string }>;
+  voiceTtsStream(args: { characterId: string; text: string; more?: boolean; prev?: string; lineId?: string }): Promise<{ streamId: string }>;
   /** Chunks/completions for voiceTtsStream (one subscription, ids multiplex). */
   onVoiceTtsChunk(cb: (push: VoiceTtsChunkPush) => void): Unsubscribe;
   /** Local TTS spoke with a substitute voice pack (260908) — see VoiceTtsNoticePush. */
@@ -3293,6 +3372,9 @@ export interface RendererApi {
     /** Hang-up only (261228): what the mic gave the call, for
      *  voice_call_ended (shared/callMic.ts). */
     mic?: CallMicReport;
+    /** Hang-up only (261231): lines that could not be played, for
+     *  voice_call_ended (shared/callLines.ts). */
+    lines?: CallLines;
   }): Promise<void>;
   /** A step of the call start, kept on disk for crash reports (261226). */
   voiceCallStage(stage: RendererCallStage): void;
@@ -3901,6 +3983,8 @@ export interface RendererApi {
   llmListModels(provider: string): Promise<LlmListModelsResult>;
   /** Can this key answer? `key` = one just typed (checked, not saved); else the saved one. */
   llmCheckKey(provider: string, key?: string): Promise<OwnKeyVerdict>;
+  /** T891: hand the picked Ollama model to running games. Why it was not taken, or null. */
+  llmOllamaPicked(): Promise<OllamaPickProblem | null>;
   llmTest(provider: string, model: string): Promise<LlmTestResult>;
   /**
    * 261017 (issue #46): "Continue with ChatGPT" (the ChatGPT plan provider).
@@ -4396,6 +4480,7 @@ export const IpcChannel = {
   llm: {
     listModels: 'llm:list-models',
     checkKey: 'llm:check-key',
+    ollamaPicked: 'llm:ollama-picked',
     test: 'llm:test',
     capability: 'llm:capability',
     capabilityGet: 'llm:capability-get',
@@ -4706,6 +4791,8 @@ export const IpcChannel = {
     deviceVoiceEnsure: 'voice:device-voice-ensure',
     /** Invoke: streaming synthesis ({characterId, text} → {streamId}); audio follows on ttsChunk. */
     ttsStream: 'voice:tts-stream',
+    /** Invoke: {lineId} is not wanted any more; no second try for it. */
+    ttsCancel: 'voice:tts-cancel',
     /** Push (main → renderer): VoiceTtsChunkPush — ordered audio chunks for a ttsStream. */
     ttsChunk: 'voice:tts-chunk',
     /** Push (main → renderer): VoiceTtsNoticePush — local TTS substitute-pack notice (260908). */

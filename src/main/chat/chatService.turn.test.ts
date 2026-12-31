@@ -60,9 +60,10 @@ vi.mock('../llm/webSearchSettings', () => ({
   }),
 }));
 
+import { streamFrom } from '../llm/__fixtures__/answerStream';
 import type { ChatDeps } from './chatService';
-import { chatRowHidden, type LanHost, type SpokenLineContext } from '../../shared/ipc';
-import { sendChatMessage, launchMatchesPrompt, sendLaunchFailedTurn, sendVoiceIdleTurn, sendCompanionVoiceTurn, sendVoiceGreetingTurn, cancelInflightTurn, CHAT_ABORTED } from './chatService';
+import { CallLineOrderSchema, CallNameSchema, chatRowHidden, type CallLineOrder, type LanHost, type SpokenLineContext } from '../../shared/ipc';
+import { sendChatMessage, launchMatchesPrompt, sendLaunchFailedTurn, sendVoiceIdleTurn, sendCompanionVoiceTurn, sendVoiceGreetingTurn, observeVoiceLine, cancelInflightTurn, CHAT_ABORTED } from './chatService';
 import { setCallActive } from '../voice/callState';
 import { readAll as chatStoreRead, appendMessage } from './chatStore';
 import { consumeGoodbye, _resetGoodbyeNotes } from '../sessionGoodbye';
@@ -101,6 +102,7 @@ beforeEach(async () => {
   );
   createSpy.mockReset();
   streamSpy.mockReset();
+  streamSpy.mockImplementation(streamFrom(createSpy));
   captureSpy.mockReset();
 });
 afterEach(async () => {
@@ -448,7 +450,36 @@ describe('native server-side web_search on the Anthropic path (260909)', () => {
     const last = req2.messages[req2.messages.length - 1];
     expect(last.role).toBe('assistant');
     expect(JSON.stringify(last.content)).toContain('web_search_tool_result');
-    expect(result.replies.map((r) => r.text)).toEqual(['found it']);
+    // Without a push to show it at once, what came before the pause leads the reply.
+    expect(result.replies.map((r) => r.text)).toEqual(['one sec', 'found it']);
+  });
+
+  it.each([
+    ['only the line before the search', [], ['lemme check'], ['found it'], [undefined, { queries: ['ucla chancellor'] }]],
+    ['words after the search too', [{ type: 'text', text: 'still looking.' }], ['lemme check', 'still looking'], ['found it'],
+      [undefined, { queries: ['ucla chancellor'] }, undefined]],
+  ])('typed chat keeps what she wrote before a pause_turn: shown once, saved once, in order: %s', async (_name, more, early, late, lookups) => {
+    createSpy
+      .mockResolvedValueOnce({ stop_reason: 'pause_turn', content: [{ type: 'text', text: 'lemme check.' }, ...serverBlocks, ...more] })
+      .mockResolvedValueOnce({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'found it.' }] });
+    const pushed: string[] = [];
+    const result = await sendChatMessage({ characterId: CHAR, text: 'look it up' }, { ...deps(), emitReply: (_id, m) => { pushed.push(m.text); } });
+    expect(pushed).toEqual(early);
+    expect(result.replies.map((r) => r.text)).toEqual(late);
+    const rows = (await chatStoreRead(CHAR)).filter((m) => m.role === 'companion');
+    expect(rows.map((m) => m.text)).toEqual([...early, ...late]);
+    // The first line written from the results says so in later turns.
+    expect(rows.map((m) => m.lookup)).toEqual(lookups);
+  });
+
+  it('typed chat: two pauses in a row, and no answer after them', async () => {
+    createSpy
+      .mockResolvedValueOnce({ stop_reason: 'pause_turn', content: [{ type: 'text', text: 'lemme check.' }, ...serverBlocks] })
+      .mockResolvedValueOnce({ stop_reason: 'pause_turn', content: [{ type: 'text', text: 'one more place.' }, ...serverBlocks] })
+      .mockResolvedValueOnce({ stop_reason: 'end_turn', content: [] });
+    const result = await sendChatMessage({ characterId: CHAR, text: 'look it up' }, { ...deps(), emitReply: vi.fn() });
+    expect(result.replies).toEqual([]);
+    expect((await chatStoreRead(CHAR)).filter((m) => m.role === 'companion').map((m) => m.text)).toEqual(['lemme check', 'one more place']);
   });
 });
 
@@ -936,6 +967,84 @@ describe('cancelInflightTurn (260705 — reset-memory interrupt)', () => {
   });
 });
 
+describe('observeVoiceLine (T871)', () => {
+  /** A turn that hangs until it is stopped. */
+  async function running(start: () => Promise<unknown>): Promise<{ signal: AbortSignal; turn: Promise<unknown>; answer: (text: string) => void }> {
+    const n = createSpy.mock.calls.length;
+    let resolve: (v: unknown) => void = () => {};
+    createSpy.mockImplementationOnce(() => new Promise((r) => { resolve = r; }));
+    const turn = start();
+    turn.catch(() => {});
+    await vi.waitFor(() => expect(createSpy).toHaveBeenCalledTimes(n + 1));
+    return {
+      signal: (createSpy.mock.calls[n][1] as { signal: AbortSignal }).signal,
+      turn,
+      answer: (text) => resolve({ content: [{ type: 'text', text }] }),
+    };
+  }
+
+  it('only a line she is asked about later stops an answer she is still writing', async () => {
+    setCallActive(CHAR, true);
+    const t = await running(() => sendChatMessage({ characterId: CHAR, text: 'what do you two think?', voiceCall: true, voicePeers: ['Sui'] }, deps()));
+    await observeVoiceLine(CHAR, 'Sui', 'hm');
+    await observeVoiceLine(CHAR, 'player', 'typed to Sui');
+    expect(t.signal.aborted).toBe(false);
+    await observeVoiceLine(CHAR, 'player', 'Sui, you go first', { stop: true });
+    expect(t.signal.aborted).toBe(true);
+    t.answer('late');
+    await expect(t.turn).rejects.toThrow(CHAT_ABORTED);
+    expect((await chatStoreRead(CHAR)).map((m) => m.text)).toEqual(['what do you two think?', '(Sui, on the call): hm', 'typed to Sui', 'Sui, you go first']);
+  });
+
+  it('never stops a greeting', async () => {
+    setCallActive(CHAR, true);
+    const t = await running(() => sendVoiceGreetingTurn(CHAR, ['Sui'], { plan: null }));
+    await observeVoiceLine(CHAR, 'player', 'Sui, look who is here', { stop: true });
+    expect(t.signal.aborted).toBe(false);
+    t.answer('hey you two');
+    await t.turn;
+    expect((await chatStoreRead(CHAR)).map((m) => m.text)).toEqual(['Sui, look who is here', 'hey you two']);
+  });
+
+  // The three requests a line to somebody else used to swallow: asked again
+  // after that one, each turn sees both lines and still has its tools.
+  it.each([
+    { request: 'Marv, join my world', tool: 'launch', input: { game: 'minecraft' } },
+    { request: 'Bye Marv, talk later', tool: 'end_call', input: {} },
+    { request: 'Marv, remember my exam is on Friday', tool: 'remember', input: { text: 'exam on friday' } },
+  ])('the answer it stopped is made up for: $request', async ({ request, tool, input }) => {
+    setCallActive(CHAR, true);
+    const d = deps();
+    const t = await running(() => sendChatMessage({ characterId: CHAR, text: request, voiceCall: true, voicePeers: ['Sui'], order: { asked: 'first' } }, d));
+    const next = 'Sui, how was your day?';
+    await observeVoiceLine(CHAR, 'player', next, { stop: true });
+    t.answer('late');
+    await expect(t.turn).rejects.toThrow(CHAT_ABORTED);
+    await observeVoiceLine(CHAR, 'Sui', 'good!');
+
+    createSpy
+      .mockResolvedValueOnce({ content: [{ type: 'text', text: 'sure thing' }, { type: 'tool_use', id: 'tu', name: tool, input }] })
+      .mockResolvedValue({ content: [{ type: 'text', text: 'sure thing' }] });
+    const n = createSpy.mock.calls.length;
+    const result = await sendChatMessage(
+      { characterId: CHAR, text: next, voiceCall: true, voicePeers: ['Sui'], order: { asked: 'after', first: 'Sui', answered: true, open: [{ text: request, named: true }] } },
+      d,
+    );
+    const req = createSpy.mock.calls[n][0] as { messages: unknown[]; tools: Array<{ name: string }> };
+    const said = JSON.stringify(req.messages);
+    expect(said.indexOf(request)).toBeGreaterThan(-1);
+    expect(said.indexOf(next)).toBeGreaterThan(said.indexOf(request));
+    expect(said.indexOf('good!')).toBeGreaterThan(said.indexOf(next));
+    expect(said.indexOf('still waiting for you')).toBeGreaterThan(said.indexOf('good!'));
+    expect(req.tools.map((x) => x.name)).toEqual(expect.arrayContaining(['launch', 'end_call', 'remember']));
+    if (tool === 'launch') expect(result.launch).toMatchObject({ game: 'minecraft' });
+    if (tool === 'end_call') expect(result.endCall).toBe(true);
+    if (tool === 'remember') expect(await readFile(path.join(paths.memoryDir(CHAR), 'MEMORY.md'), 'utf8')).toContain('exam on friday');
+    // The line is in the transcript once.
+    expect((await chatStoreRead(CHAR)).filter((m) => m.text === next)).toHaveLength(1);
+  });
+});
+
 describe('transcript stop sequences (260722 — chess voice-call TTS prompt leak)', () => {
   // Live capture: during a voice-call chess game a reply turn continued the
   // transcript past its own lines (a fabricated "Human: ..." player turn plus
@@ -987,6 +1096,44 @@ describe('streamed voice turn: spoken text keeps its punctuation and carries rep
       finalMessage: async () => ({ content: [{ type: 'text', text: deltas.join('') }], usage: {} }),
     };
   }
+
+  /** An answer as the API streams it around a server-side web search. */
+  function searchedStream(before: string[], after: string[][]) {
+    const blocks = [
+      { type: 'text', deltas: before },
+      { type: 'server_tool_use', deltas: [] as string[] },
+      { type: 'web_search_tool_result', deltas: [] as string[] },
+      ...after.map((deltas) => ({ type: 'text', deltas })),
+    ];
+    return {
+      async *[Symbol.asyncIterator]() {
+        for (const b of blocks) {
+          yield { type: 'content_block_start', content_block: { type: b.type } };
+          for (const text of b.deltas) yield { type: 'content_block_delta', delta: { type: 'text_delta', text } };
+          yield { type: 'content_block_stop' };
+        }
+      },
+      finalMessage: async () => ({ content: blocks.map((b) => (b.type === 'text' ? { type: 'text', text: b.deltas.join('') } : { type: b.type, id: 's', name: 'web_search', input: {} })), usage: {} }),
+    };
+  }
+
+  it.each([
+    ['English', ['Let me check Lisbon ', 'for you.'], [['The results say it is 15'], [' degrees', '. Bring a coat.']],
+      ['Let me check Lisbon for you.', 'The results say it is 15 degrees.', 'Bring a coat.']],
+    ['no full stop', ['one moment, checking'], [['It is sunny there.']], ['one moment, checking', 'It is sunny there.']],
+    ['Chinese', ['我帮你查一下里斯本的天气。'], [['结果说今天那边十五度，天气很好。']],
+      ['我帮你查一下里斯本的天气。', '结果说今天那边十五度，天气很好。']],
+    ['Japanese, no full stop', ['リスボンの天気を調べるね'], [['結果によると今日は十五度くらいだよ。']],
+      ['リスボンの天気を調べるね', '結果によると今日は十五度くらいだよ。']],
+  ])('the text before and after a web search is not glued, spoken and saved: %s (T875)', async (_name, before, after, lines) => {
+    setCallActive(CHAR, true);
+    streamSpy.mockReturnValue(searchedStream(before as string[], after as string[][]));
+    const emitReply = vi.fn();
+    await sendChatMessage({ characterId: CHAR, text: 'weather in Lisbon?', voiceCall: true }, { ...deps(), emitReply });
+    expect(emitReply.mock.calls.map(([, msg]) => msg.text)).toEqual(lines);
+    const saved = (await chatStoreRead(CHAR)).filter((m) => m.role === 'companion').map((m) => m.text);
+    expect(saved).toEqual(lines);
+  });
 
   it('emits each sentence with its place in the reply, period intact', async () => {
     setCallActive(CHAR, true);
@@ -1337,7 +1484,7 @@ describe('single-shot voice turns keep their note after the cache breakpoint (26
     const { marked, tail } = split(req.messages);
     expect(marked).toContain('(Sui, on the call): this game is chaos');
     expect(marked).not.toContain('System note');
-    expect(tail).toContain('Sui just said the line above on the call');
+    expect(tail).toContain('[System note, not the player speaking: Sui just said the line above on the call');
     expect(tail).toMatch(/\[now: \w{3} \d{1,2} \w{3} \d{4}, \d{2}:\d{2}\]/);
     expect(tail).not.toContain('System note, not the player speaking: the current');
   });
@@ -1511,5 +1658,36 @@ describe('typed chat latency (261125, O5)', () => {
     expect(keys).not.toContain('llm_first_token_ms');
     expect(streamSpy).not.toHaveBeenCalled();
     expect(createSpy.mock.calls[0][0]).not.toHaveProperty('onFirstToken');
+  });
+});
+
+describe('a companion with a very long name on a group call (T871)', () => {
+  it('is a valid caller on every call route', () => {
+    const first = 'Ottilie '.repeat(20).trim();
+    expect(first.length).toBeGreaterThan(80);
+    expect(CallLineOrderSchema.parse({ asked: 'after', first, answered: true })).toEqual({ asked: 'after', first, answered: true });
+    const open = [{ text: `Bye ${first}`, named: true }, { text: 'hm', begun: true }];
+    expect(CallLineOrderSchema.parse({ asked: 'after', first, open })).toEqual({ asked: 'after', first, open });
+    expect(CallNameSchema.parse(first)).toBe(first);
+  });
+});
+
+describe('the order a group-call line is asked in (T871)', () => {
+  const sent = async (order?: CallLineOrder): Promise<string> => {
+    createSpy.mockResolvedValueOnce({ content: [{ type: 'text', text: 'sure' }] });
+    await sendChatMessage({ characterId: CHAR, text: 'Sui, come here', voiceCall: true, voicePeers: ['Sui'], ...(order ? { order } : {}) }, deps());
+    const req = createSpy.mock.calls.at(-1)![0] as { messages: unknown[] };
+    return JSON.stringify(req.messages.at(-1));
+  };
+
+  it('is told as it happened, and never as who the line was for', async () => {
+    expect(await sent({ asked: 'first' })).toContain('[This line has your name in it, so you are asked first.]');
+    const after = await sent({ asked: 'after', first: 'Sui', answered: true });
+    expect(after).toContain('Sui was asked first. What Sui said is above.');
+    expect(after).not.toContain('still open');
+    expect(await sent({ asked: 'after', first: 'Sui', answered: false, open: [{ text: 'come here' }] })).toMatch(/Sui has not said anything so far\. .*still open/);
+    // Whether that one spoke is not known on a second try, so it is not said.
+    expect(await sent({ asked: 'after', first: 'Sui' })).not.toMatch(/is above|so far/);
+    for (const order of [undefined, { asked: 'after' } as const]) expect(await sent(order)).not.toContain('asked first');
   });
 });

@@ -133,7 +133,7 @@
   gap: var(--space-sm);
 }
 
-/* The call's notice (MicNoSignal), centered over the strip. */
+/* The call's notice (MicNoSignal, CallFailedNotice), centered over the strip. */
 .callNotice {
   position: absolute;
   left: 0;

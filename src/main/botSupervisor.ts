@@ -43,6 +43,8 @@ import { getGameModule, type GameModule, type GameJoinContext } from './games';
 import { handleDstPortMessage, type DstOfferModule } from './games/dontstarve/listenGlue';
 import { companionLanguageFor } from './companionLanguage';
 import { buildLlmInitSection, type LlmInitSection } from './llmInitSection';
+import { handOverOllamaModel, ollamaRunKey } from './ollamaLiveModel';
+import { OLLAMA_ANSWERED, type OllamaPickProblem } from '../shared/ollamaGame';
 import { botProxySnapshot, SYSTEM_PROXY_ENV } from './systemProxy';
 import type { ChatgptSession } from './chatgptPlan';
 import {
@@ -403,8 +405,9 @@ export interface BotSupervisorOptions {
    * The live game bot authored a chat message (a reply to a message routed in
    * from the in-app chat while it is in-game). Main persists it to the chat
    * transcript and pushes it to the renderer. Optional — undefined no-ops.
+   * `causedAt`: SpokenLineContext.causedAt.
    */
-  onBotChat?: (characterId: string, text: string) => void;
+  onBotChat?: (characterId: string, text: string, causedAt?: number) => void;
   /**
    * Party redesign §2/§5: the live game bot dispatched a world-acting tool
    * (`name` set) or drained back to idle (`name` null). Main forwards this to
@@ -451,6 +454,8 @@ export interface BotSupervisorOptions {
    * sent to analytics. Optional; undefined no-ops.
    */
   onSessionDigest?: (characterId: string, digest: unknown) => void;
+  /** 261231 (T891): the bot's `ollama-notice` message, unchecked (ollamaGameNotice.ts). */
+  onOllamaNotice?: (characterId: string, raw: unknown) => void;
   /** Forward to renderer via webContents.send('bot:log:batch', batch). Batched. */
   sendLog: (batch: LogBatch) => void;
   /**
@@ -622,6 +627,8 @@ export interface BotSupervisor {
    * sources of truth agree.
    */
   switchBackend(kind: AiBackendKind): Promise<void>;
+  /** 261231 (T891): the settings were saved; games on Ollama take the model picked now (ollamaLiveModel.ts). Never throws. */
+  ollamaModelPicked(): Promise<OllamaPickProblem | null>;
   /**
    * Voice calls (260705): forward the call open/hang-up toggle into a live
    * game session ({type:'voice-call', active} on port1). While active the
@@ -706,6 +713,8 @@ interface ActiveSession {
   teardownChatgptTokens?: () => void;
   /** 261017: the local LLM provider kind this session runs (llmInit.provider). */
   llmProvider?: string;
+  /** 261231 (T891): the Ollama model it runs (ollamaLiveModel.ts). */
+  ollamaRuns?: string;
   /**
    * 260618: timestamp of the last reactive JWT-refresh request from this bot
    * (it posts {type:'request-jwt'} on a 401 expired_jwt). Debounced so a burst
@@ -1458,6 +1467,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       username,
       backendKind: aiBackendKind,
       llmProvider: llmInit?.provider,
+      ollamaRuns: ollamaRunKey(llmInit),
       startedAtMs,
       child,
       port1,
@@ -1466,6 +1476,8 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       resolveExited,
     };
     sessions.set(characterId, session);
+    // 261231 (T891): another model picked since the settings were read for this launch.
+    if (llmInit?.provider === 'ollama') void ollamaModelPicked();
     reporter.boot = { forkAtMs, marks: () => session.bootMarks };
 
     // stdout/stderr line-split → router. We also keep the last ~16KB of
@@ -1629,11 +1641,21 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
         }
         return;
       }
+      // 261231 (T891): the model on the player's computer cannot keep up. Only
+      // while the session still runs on it: after a switch it is old news. That
+      // she answered is passed on then too: it takes the loading row away.
+      if ((data as { type?: string }).type === 'ollama-notice') {
+        const s = sessions.get(characterId);
+        const answered = (data as { reason?: unknown }).reason === OLLAMA_ANSWERED;
+        if (s && (answered || (s.backendKind === 'local' && s.llmProvider === 'ollama'))) opts.onOllamaNotice?.(characterId, data);
+        return;
+      }
       // The in-game bot is replying to a message that was routed in from the
       // in-app chat (task 4). Deliver it to the chat transcript + renderer. Not
       // a BotStatus event, so return before lifecycleToStatus.
       if (data.type === 'chat') {
-        opts.onBotChat?.(characterId, (data as { text?: string }).text ?? '');
+        const line = data as { text?: string; causedAt?: number };
+        opts.onBotChat?.(characterId, line.text ?? '', line.causedAt);
         return;
       }
       // 261028 facepack pilot: say()'s `expression` (dev flag only). Not a
@@ -2535,14 +2557,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     // and then stand there mute for the whole session. Fails open when Ollama's
     // answer is unclear (checkOllamaForGame).
     if (llmInit?.provider === 'ollama') {
-      const [{ checkOllamaForGame }, { OLLAMA_DEFAULT_BASE_URL }] = await Promise.all([
-        import('./llm/ollamaCapabilities'),
-        import('./llm/ollama'),
-      ]);
-      const problem = await checkOllamaForGame(
-        llmInit.base_url ?? OLLAMA_DEFAULT_BASE_URL,
-        llmInit.model ?? '',
-      );
+      const problem = await ollamaGameProblem(llmInit);
       if (problem) {
         return refuse(new Error(`${problem.error}: ${problem.message}`), () => {
           logger.warn(`[sei/sup] summon blocked: ${problem.error}: ${problem.message}`);
@@ -2551,6 +2566,24 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       }
     }
     return { ok: true, apiKey, cloudMode, llmInit };
+  }
+
+  /** Why this Ollama model cannot run a game, or null. */
+  async function ollamaGameProblem(llm: LlmInitSection) {
+    const [{ checkOllamaForGame }, { OLLAMA_DEFAULT_BASE_URL }] = await Promise.all([
+      import('./llm/ollamaCapabilities'),
+      import('./llm/ollama'),
+    ]);
+    return checkOllamaForGame(llm.base_url ?? OLLAMA_DEFAULT_BASE_URL, llm.model ?? '');
+  }
+
+  async function ollamaModelPicked(): Promise<OllamaPickProblem | null> {
+    try {
+      return await handOverOllamaModel({ sessions: () => sessions.values(), loadConfig: loadUserConfig, check: ollamaGameProblem });
+    } catch (err) {
+      logger.warn(`ollamaModelPicked: ${(err as Error).message}`);
+      return null;
+    }
   }
 
   async function canLaunch(characterId: string): Promise<boolean> {
@@ -2713,6 +2746,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
         session.teardownJwtRotation = undefined;
         // 261017: (re)wire the ChatGPT-plan token push to match the provider.
         session.llmProvider = llm.provider;
+        session.ollamaRuns = ollamaRunKey(llm);
         try { session.teardownChatgptTokens?.(); } catch { /* best-effort */ }
         session.teardownChatgptTokens = undefined;
         if (llm.provider === 'chatgpt') {
@@ -2833,6 +2867,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     stop: (characterId?: string, reason: StopReason = 'user_stop') =>
       characterId ? _stop(characterId, STOP_TIMEOUT_MS, reason) : _stopAll(STOP_TIMEOUT_MS, reason),
     switchBackend: _switchBackend,
+    ollamaModelPicked,
     getActiveId: () => {
       const first = sessions.keys().next();
       return first.done ? null : first.value;

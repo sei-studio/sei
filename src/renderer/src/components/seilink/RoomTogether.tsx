@@ -30,6 +30,7 @@ import { SEILINK_HER_EDIT_EVENT, SEILINK_EDITOR_TALK_EVENT, isTogetherCount, typ
 import type { RoomState } from '@shared/seilinkRoom';
 import type { RoomTogetherCtx } from './RoomEditor';
 import { CallControls } from '../call/CallControls';
+import { CallFailedNotice } from '../call/CallFailedNotice';
 import { PhoneIcon, SendIcon } from '../icons';
 import { CloseIcon, SparkleIcon, UndoIcon } from './roomEditorIcons';
 import { useT } from '../../lib/i18n';
@@ -381,6 +382,10 @@ export function RoomTogether({ ctx, token, characterId, name }: RoomTogetherProp
             )}
           </div>
         )}
+        {/* 261231: the call starts in place here too, so why it could not is said here. */}
+        <div className={styles.callFailed}>
+          <CallFailedNotice />
+        </div>
         {(hersNow || idea) && (
           <div className={styles.chips}>
             {idea && (

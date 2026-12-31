@@ -15,6 +15,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { rememberThoughtSignature, thoughtSignaturesFor } from '../../bot/brain/llm/geminiThoughtSignatures.js';
+import { createTextJoiner, joinTextBlocks } from '../../bot/brain/llm/textJoin.js';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { LlmMessage, LlmToolDef, LlmToolUse, LlmUsage } from './types';
 
@@ -401,11 +402,13 @@ export function geminiPartsToResult(resp: unknown): { text: string; toolUses: Ll
     thoughtSignature?: unknown;
     thought_signature?: unknown;
   }>;
+  const join = createTextJoiner();
   let text = '';
   const toolUses: LlmToolUse[] = [];
   for (const p of parts) {
     if (!p) continue;
-    if (typeof p.text === 'string') text += p.text;
+    if (typeof p.text === 'string') text += join.push(p.text);
+    else join.cut();
     if (p.functionCall) {
       const id = `toolu_${randomUUID()}`;
       rememberThoughtSignature(id, p.thoughtSignature ?? p.thought_signature);
@@ -455,10 +458,7 @@ export function parseToolJsonFallback(text: string): Record<string, unknown> | n
   return null;
 }
 
-/** Text blocks of an anthropic-shaped content array, joined '' and trimmed. */
+/** Text blocks of an anthropic-shaped content array, joined (joinTextBlocks) and trimmed. */
 export function textOfContent(content: Array<{ type?: string; text?: string }>): string {
-  return content
-    .map((b) => (b?.type === 'text' ? (b.text ?? '') : ''))
-    .join('')
-    .trim();
+  return joinTextBlocks(content).trim();
 }

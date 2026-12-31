@@ -33,6 +33,8 @@ declare global {
       readonly SEI_RELEASE_CHANNEL?: string;
       /** T845: a build that has the island home. */
       readonly VITE_SEI_ISLAND?: string;
+      /** 261231: file URL of the one-file supabase-js, filled in by scripts/lib/supabaseBundle.mjs. */
+      readonly SEI_SUPABASE_BUNDLE?: string;
     };
   }
 }

@@ -374,6 +374,16 @@ describe('resetConfigKeepingIdentity', () => {
     expect(cfg.home_view).toBeUndefined();
   });
 
+  it('T868: a reset with a companion on the desktop says why she is gone', async () => {
+    await saveConfig(
+      UserConfigSchema.parse({ seilink_moved_in: { character_id: '11111111-1111-4111-8111-111111111111', moved_in_at: 1 } }),
+    );
+    await resetConfigKeepingIdentity();
+    const cfg = await loadConfig();
+    expect(cfg.seilink_moved_in).toBeUndefined();
+    expect(cfg.seilink_move_out_reason).toBe('settings_reset');
+  });
+
   it('works on a damaged file', async () => {
     await writeRaw('{"preferred_name": "Ana", "the');
     await resetConfigKeepingIdentity();

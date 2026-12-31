@@ -444,6 +444,25 @@ describe('reply_latency samples (261106)', () => {
     }])
   })
 
+  it('carries Ollama\'s numbers of the call behind the reply only (261231, T891)', () => {
+    const { c, s, out } = withSink()
+    s.notePlayerChat()
+    const cut = s.noteLlmCallStart()
+    s.noteLlmCallEnd(cut, { aborted: true })
+    const r = s.noteLlmCallStart()
+    c.advance(900)
+    s.noteLlmCallEnd(r, { local: { load_ms: 4, prompt_tokens: 17_000 } })
+    s.noteReply()
+    s.notePlayerChat()
+    const cloud = s.noteLlmCallStart()
+    c.advance(900)
+    s.noteLlmCallEnd(cloud)
+    s.noteReply()
+    expect(out[0]).toMatchObject({ ollama_load_ms: 4, ollama_prompt_tokens: 17_000 })
+    expect(Object.keys(out[1]).filter((k) => k.startsWith('ollama'))).toEqual([])
+    expect(s.snapshot()).not.toHaveProperty('ollama')
+  })
+
   it('counts calls the rate limit dropped, per waiting line and per session (261126)', () => {
     const { c, s, out } = withSink()
     s.noteLlmRateLimited() // nobody waiting: session count only

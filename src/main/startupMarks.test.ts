@@ -123,6 +123,42 @@ describe('bootstrap pre-window path (261201 launch speed)', () => {
   });
 });
 
+describe('boot-scope step (261231)', () => {
+  const src = readFileSync(resolve(__dirname, 'index.ts'), 'utf-8');
+
+  it('is stamped in order, and ends before anything reads per-account data', () => {
+    const steps = [
+      "markStartup('window_created');",
+      'await yieldToMainLoop();',
+      "markStartup('scope_yield_done');",
+      "await import('./auth/bootScope');",
+      "markStartup('scope_module_loaded');",
+      'await applyBootScope(',
+      "markStartup('scope');",
+      'markProfileScopeReady();',
+      'await runBootMigrations(',
+    ];
+    let at = src.indexOf(steps[0]);
+    expect(at).toBeGreaterThan(0);
+    for (const s of steps.slice(1)) {
+      const next = src.indexOf(s, at);
+      expect(next, s).toBeGreaterThan(at);
+      at = next;
+    }
+  });
+
+  it('opens the beta-channel read even when the step throws', () => {
+    const a = src.indexOf("markStartup('scope');");
+    expect(src.slice(a, src.indexOf('await runBootMigrations(', a))).toMatch(/finally \{[\s\S]*markProfileScopeReady\(\);/);
+  });
+
+  it('the first Supabase client stamps its load and its creation', () => {
+    const sdk = readFileSync(resolve(__dirname, 'auth/supabaseSdk.ts'), 'utf-8');
+    expect(sdk).toMatch(/markStartup\('supabase_load_start'\);\s*sdk = [^;]+;\s*markStartup\('supabase_loaded'\);/);
+    expect(readFileSync(resolve(__dirname, 'auth/supabaseClient.ts'), 'utf-8')).toContain("markStartup('supabase_client');");
+  });
+});
+
 describe('main static import graph (261204 launch speed, T623)', () => {
   // Electron holds `ready` until the ESM entry's top-level await (the app
   // import) settles, so every static import of boot.ts and index.ts loads in

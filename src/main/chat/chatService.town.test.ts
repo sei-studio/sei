@@ -273,6 +273,29 @@ describe('the tool in a turn', () => {
     expect(spies.create).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(reqs()[1].messages.at(-1))).toContain('There is no such place here.');
   });
+  // 261231: a line before a lookup is spoken at once (onLead). Not one that says she goes where she does not.
+  it.each<[string, (onLead: () => void) => Promise<unknown>]>([
+    ['greeting', (onLead) => sendVoiceGreetingTurn(SUI, [], { plan: null, onLead })],
+    ['answer to a companion', (onLead) => sendCompanionVoiceTurn(SUI, { speakerName: 'Pip', text: 'where are you?', peers: ['Pip'], onLead })],
+    ['silence', (onLead) => sendVoiceIdleTurn(SUI, 30, ['Pip'], { onLead })],
+  ])('%s: a line before a lookup goes out early, a walk that failed does not', async (_kind, turn) => {
+    setCallActive(SUI, true);
+    const onLead = vi.fn();
+    await townView({ seen: 'open', playerAt: 'yourHouse' });
+    // With someone to hand a lead line to, the request goes out as a stream.
+    spies.stream.mockImplementation((params: unknown) => ({ on() {}, async *[Symbol.asyncIterator]() {}, finalMessage: () => spies.create(params) }));
+    spies.create.mockResolvedValueOnce(calls('coming!', { do: 'go', what: 'cinema' })).mockResolvedValueOnce(text('hm, no cinema here'));
+    expect(JSON.stringify(await turn(onLead))).not.toContain('coming!');
+    expect(onLead).not.toHaveBeenCalled();
+    const go = calls('on my way, let me check', { do: 'go', what: 'bridge' });
+    (go.content as unknown[]).push({ type: 'tool_use', id: 'w1', name: 'search', input: { query: 'bridges' } });
+    spies.create.mockResolvedValueOnce(go).mockResolvedValueOnce(text('found it'));
+    const rest = JSON.stringify(await turn(onLead));
+    expect(JSON.stringify(onLead.mock.calls)).toContain('let me check');
+    expect(rest).toContain('found it');
+    expect(rest).not.toContain('let me check');
+    expect(last!.figures[SUI]).toMatchObject({ at: 'bridge', walking: true });
+  });
   it.each(alone)('%s: what a look says is told to her before anything is spoken', async (_kind, turn) => {
     setCallActive(SUI, true);
     spies.create.mockResolvedValueOnce(calls('hm, where am I', { do: 'look' })).mockResolvedValueOnce(text('here I am'));

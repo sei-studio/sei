@@ -22,7 +22,7 @@ vi.mock('../analytics', async (importOriginal) => ({
 }));
 vi.mock('./sdk', () => ({
   CHAT_TIMEOUT_MS: 30_000,
-  buildChatSdk: vi.fn(async () => ({ client: { messages: { create: createSpy, stream: vi.fn() } }, model: 'test-model' })),
+  buildChatSdk: vi.fn(async () => ({ client: { messages: { create: createSpy, stream: (await import('../llm/__fixtures__/answerStream')).streamFrom(createSpy) } }, model: 'test-model' })),
 }));
 vi.mock('../characterStore', () => ({ getCharacter: getCharacterSpy, patchCharacter: patchCharacterSpy }));
 vi.mock('../configStore', () => ({ loadConfig: vi.fn(async () => ({ preferred_name: 'Player' })) }));

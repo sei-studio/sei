@@ -59,7 +59,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type Anthropic from '@anthropic-ai/sdk';
 import { raiseUsageLimitPopup } from '../chat/usageLimit';
-import type { ChatMessage, ChatSendResult, LogBatch } from '../../shared/ipc';
+import type { ChatMessage, ChatSendResult, LogBatch, SpokenLineContext } from '../../shared/ipc';
 import { isCallActive } from '../voice/callState';
 import {
   CANVAS_H,
@@ -133,7 +133,7 @@ export interface DrawDeps {
   pushState: (state: DrawGameState) => void;
   pushAiStroke: (s: DrawAiStroke) => void;
   pushSnapshotRequest: (r: DrawSnapshotRequest) => void;
-  pushChatMessage: (characterId: string, message: ChatMessage) => void;
+  pushChatMessage: (characterId: string, message: ChatMessage, speech?: SpokenLineContext) => void;
   /** True when the character has a live Minecraft session (mutually exclusive). */
   isSummoned: (characterId: string) => boolean;
   pushLog?: (batch: LogBatch) => void;
@@ -251,6 +251,8 @@ interface GuessSched {
   lastGuessText: string;
   /** Player lines said during THEIR drawing turn that still want an answer. */
   pendingPlayerChat: string[];
+  /** When the newest of them was said. */
+  saidAt: number;
   /** When the character last posted a line this turn. 0 = not yet. */
   lastSpokeAt: number;
   ctrl: AbortController | null;
@@ -262,6 +264,14 @@ interface DrawRun {
   strokesUsed: number;
   /** Player lines that landed mid-turn and still want an answer. */
   pendingPlayerChat: string[];
+  /** When the newest of them was said. */
+  saidAt: number;
+  /**
+   * When what she is busy with happened: the drawing began, the player said
+   * something, or she came back to it on her own. The hops that follow are
+   * still about that (T888, see speakOnCall).
+   */
+  since: number;
   /**
    * The tool-use conversation for THIS drawing turn, carried across hops.
    *
@@ -352,6 +362,7 @@ function freshGuess(): GuessSched {
     lastSnapshotHash: '',
     lastGuessText: '',
     pendingPlayerChat: [],
+    saidAt: 0,
     lastSpokeAt: 0,
     ctrl: null,
   };
@@ -363,6 +374,8 @@ function freshDraw(): DrawRun {
     running: false,
     strokesUsed: 0,
     pendingPlayerChat: [],
+    saidAt: 0,
+    since: Date.now(),
     thread: [],
     toolNotes: new Map(),
     done: false,
@@ -531,10 +544,10 @@ function push(s: Session): void {
   requireDeps().pushState(toState(s));
 }
 
-function say(s: Session, from: DrawRole, text: string, extra?: Partial<DrawChatMessage>): DrawChatMessage {
+function say(s: Session, from: DrawRole, text: string, extra?: Partial<DrawChatMessage>, since?: number): DrawChatMessage {
   const m: DrawChatMessage = { id: randomUUID(), from, text, at: Date.now(), ...extra };
   s.chat.push(m);
-  if (from === 'ai') speakOnCall(s, text);
+  if (from === 'ai') speakOnCall(s, text, since);
   return m;
 }
 
@@ -545,8 +558,10 @@ function say(s: Session, from: DrawRole, text: string, extra?: Partial<DrawChatM
  * `voice: true` push and never renders it as a bubble — but deliberately NOT
  * persisted: the per-line game chat stays out of the transcript (the Draw!
  * continuity contract), and voice rows are invisible in the UI anyway.
+ * `since`: when what she answers happened, so the interrupt button also quiets
+ * a line that was under way (T888, SpokenLineContext.causedAt).
  */
-function speakOnCall(s: Session, text: string): void {
+function speakOnCall(s: Session, text: string, since?: number): void {
   if (!isCallActive(s.characterId)) return;
   try {
     requireDeps().pushChatMessage(s.characterId, {
@@ -555,7 +570,7 @@ function speakOnCall(s: Session, text: string): void {
       text,
       ts: Date.now(),
       voice: true,
-    } as ChatMessage);
+    } as ChatMessage, { causedAt: since });
   } catch {
     /* renderer gone */
   }
@@ -1223,7 +1238,7 @@ function endTurn(s: Session, guessed: boolean): void {
   const key = s.turnKey;
   const startedAt = Date.now();
   const gameOver = isLastTurn({ drawer, firstDrawer: s.firstDrawer, round: s.round, rounds: s.rounds });
-  void runTurnEndReaction(s, key, { drawer, guessed, winningLine, gameOver }).finally(() => {
+  void runTurnEndReaction(s, key, startedAt, { drawer, guessed, winningLine, gameOver }).finally(() => {
     if (sessions.get(s.characterId) !== s || s.turnKey !== key || s.phase !== 'turn-end') return;
     const floor = gameOver ? GAME_END_MIN_PAUSE_MS : TURN_END_MIN_PAUSE_MS;
     const wait = Math.max(floor, TURN_GAP_MS - (Date.now() - startedAt));
@@ -1390,6 +1405,7 @@ export async function playerChat(characterId: string, text: string): Promise<voi
     // question is not evidence the picture failed (T775).
     s.draw.attemptLines.push({ text: clean, guess: null });
     s.draw.pendingPlayerChat.push(clean);
+    s.draw.saidAt = Date.now();
     void runDrawTurn(s);
     return;
   }
@@ -1398,6 +1414,7 @@ export async function playerChat(characterId: string, text: string): Promise<voi
   // it whether or not the canvas has changed. Before 260728 this branch did not
   // exist and the line simply sat in the log unanswered.
   s.guess.pendingPlayerChat.push(clean);
+  s.guess.saidAt = Date.now();
 }
 
 /**
@@ -1516,6 +1533,8 @@ async function dispatchGuess(s: Session): Promise<void> {
   s.guess.lastDispatchAt = Date.now();
   const said = s.guess.pendingPlayerChat;
   s.guess.pendingPlayerChat = [];
+  // A look that failed hands its lines on: the next one still answers those.
+  const since = said.length > 0 ? s.guess.saidAt : s.guess.lastDispatchAt;
 
   try {
     const dataUrl = await requestSnapshot(s);
@@ -1550,7 +1569,7 @@ async function dispatchGuess(s: Session): Promise<void> {
       s.guess.lastGuessText = line;
       s.guess.lastSpokeAt = Date.now();
       const correct = matchesWord(line, s.word);
-      say(s, 'ai', line, correct ? { correct: true, ...winningRange(line, s.word) } : undefined);
+      say(s, 'ai', line, correct ? { correct: true, ...winningRange(line, s.word) } : undefined, since);
       push(s);
       if (correct) {
         endTurn(s, true);
@@ -1662,6 +1681,7 @@ async function runGuessCall(
 async function runTurnEndReaction(
   s: Session,
   key: string,
+  since: number,
   ctx: { drawer: DrawRole; guessed: boolean; winningLine: string | null; gameOver: boolean },
 ): Promise<void> {
   try {
@@ -1711,7 +1731,7 @@ async function runTurnEndReaction(
       for (const raw of splitReply(text, punctuation).slice(0, 2)) {
         const line = stripSpeakerTag(plainLine(raw), s.aiName);
         if (!line || isSilence(line) || isFakeGameLine(line)) continue;
-        say(s, 'ai', line);
+        say(s, 'ai', line, undefined, since);
       }
       push(s);
     } finally {
@@ -2021,6 +2041,9 @@ async function runDrawCall(s: Session, key: string): Promise<boolean> {
   const idle = s.draw.idleNudge;
   s.draw.idleNudge = false;
   if (idle) s.draw.done = false;
+  if (pending.length > 0) s.draw.since = s.draw.saidAt;
+  else if (idle) s.draw.since = Date.now();
+  const since = s.draw.since;
 
   // First hop opens the thread with the turn block; later hops answer the
   // outstanding tool calls, folding in anything the player said meanwhile.
@@ -2275,7 +2298,7 @@ async function runDrawCall(s: Session, key: string): Promise<boolean> {
     // Flush the held chat lines now that every pen block of the hop has been
     // pushed: their playback barriers queue behind the whole hop's strokes.
     if (s.turnKey === key && s.phase === 'drawing' && (heldLines.length > 0 || heldSlipped)) {
-      for (const part of heldLines) say(s, 'ai', part);
+      for (const part of heldLines) say(s, 'ai', part, undefined, since);
       if (heldSlipped) wordSlipLine(s, 'ai');
       heldLines.length = 0;
       heldSlipped = false;

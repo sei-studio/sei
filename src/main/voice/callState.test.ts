@@ -20,6 +20,7 @@ import {
   applyCallReport,
   endCallFromCompanion,
   liveCallsNow,
+  companionsOnCall,
 } from './callState';
 
 beforeEach(() => {
@@ -48,6 +49,28 @@ describe('liveCallsNow (T120 app-quit record)', () => {
     markCallLive('sui');
     endCallFromCompanion('sui');
     expect(liveCallsNow()).toEqual([]);
+  });
+});
+
+describe('companionsOnCall (T871, voice_call_ended.companions)', () => {
+  it('is the fullest the call was while she was on it, also after the hang-up', () => {
+    setCallActive('sui', true);
+    expect(companionsOnCall('sui')).toBe(1);
+    setCallActive('lyra', true);
+    setCallActive('marv', true);
+    setCallActive('lyra', false);
+    setCallActive('sui', false);
+    setCallActive('marv', false);
+    expect(['sui', 'lyra', 'marv'].map(companionsOnCall)).toEqual([3, 3, 3]);
+  });
+
+  it('starts over with her next call', () => {
+    setCallActive('sui', true);
+    setCallActive('lyra', true);
+    setCallActive('sui', false);
+    setCallActive('lyra', false);
+    setCallActive('sui', true);
+    expect(companionsOnCall('sui')).toBe(1);
   });
 });
 

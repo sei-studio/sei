@@ -298,10 +298,10 @@ export const ZH_MODALS: Record<string, string> = {
     '你的世界运行的是未安装 Sei 皮肤模组的原版 Minecraft。{name} 可以正常加入并游玩，但会以默认 Minecraft 皮肤显示。',
   'To see custom skins, run skin setup (Settings) and host the world from the Sei profile.':
     '要显示自定义皮肤，请运行皮肤设置（在设置中），并从 Sei 配置启动世界。',
-  "Your world is running {loader} with {count} mods. {name} joins as a vanilla player: performance and shader mods are fine, but mods that add new blocks or items, and some map mods like Xaero's, may stop {name} from joining.":
-    '你的世界运行的是 {loader}，共 {count} 个模组。{name} 会以原版玩家身份加入：性能和光影模组没有问题，但添加新方块或物品的模组，以及 Xaero 等部分地图模组，可能会导致 {name} 无法加入。',
-  "Your world is running {loader}. {name} joins as a vanilla player: performance and shader mods are fine, but mods that add new blocks or items, and some map mods like Xaero's, may stop {name} from joining.":
-    '你的世界运行的是 {loader}。{name} 会以原版玩家身份加入：性能和光影模组没有问题，但添加新方块或物品的模组，以及 Xaero 等部分地图模组，可能会导致 {name} 无法加入。',
+  "Your world is running {loader} with {count} mods. {name} joins as a vanilla player: performance and shader mods are fine, but some mods that add new blocks or items may stop {name} from joining.":
+    '你的世界运行的是 {loader}，共 {count} 个模组。{name} 会以原版玩家身份加入：性能和光影模组没有问题，但部分添加新方块或物品的模组可能会导致 {name} 无法加入。',
+  "Your world is running {loader}. {name} joins as a vanilla player: performance and shader mods are fine, but some mods that add new blocks or items may stop {name} from joining.":
+    '你的世界运行的是 {loader}。{name} 会以原版玩家身份加入：性能和光影模组没有问题，但部分添加新方块或物品的模组可能会导致 {name} 无法加入。',
   'a mod loader': '模组加载器',
   'If the join fails, try a world without server-side mods.':
     '如果加入失败，请尝试没有服务端模组的世界。',
@@ -346,9 +346,9 @@ export const ZH_MODALS: Record<string, string> = {
     '{name} 被这个世界拒绝了。它运行的是 Forge 或 NeoForge，只允许装有相同模组的玩家加入。',
   'Open a world from the Sei profile in the Minecraft Launcher, open it to LAN, and press Launch again.':
     '在 Minecraft 启动器中用 Sei 配置打开一个世界，对局域网开放，然后再次点击启动。',
-  "Or play this world without the mods that add content. Map mods count too: Xaero's Minimap and World Map make a world require them.":
-    '或者在不加载那些添加内容的模组的情况下玩这个世界。地图模组也算在内：Xaero 小地图和世界地图会让世界要求玩家也安装它们。',
-  'The world asked for these mods: {mods}.': '这个世界要求安装这些模组：{mods}。',
+  "Or play with fewer mods. A few mods that add new content can keep Sei out, most others are fine.":
+    '或者减少模组后再玩。少数添加新内容的模组会让 Sei 无法进入，其他模组大多没有问题。',
+  'Mods in this world include: {mods}.': '这个世界的模组包括：{mods}。',
   'If you host the modded world yourself, Sei can join it once the mods are not required on the client.':
     '如果这个模组世界是你自己开的，只要模组不再要求客户端安装，Sei 就能加入。',
   'Sei joins as a normal Minecraft client, so it cannot load a world that requires mods. Your world stays exactly as it is, Sei just cannot get in.':

@@ -14,6 +14,7 @@
 import http from 'node:http'
 import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
+import { WARMUP_MAX_TOKENS } from '../../../src/bot/brain/llm/ollamaSession.js'
 
 export function startFakeLlm({ port = 0, log = () => {}, turnsFile = null, delayMs = 0 } = {}) {
   const state = {
@@ -46,10 +47,13 @@ export function startFakeLlm({ port = 0, log = () => {}, turnsFile = null, delay
       const send = (obj) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)) }
       if (req.url === '/api/show') return send({ capabilities: ['completion', 'tools'], model_info: { 'general.context_length': 131072 } })
       if (req.url === '/api/ps') return send({ models: [] })
+      if (req.url === '/api/version') return send({ version: '0.40.2' })
       if (req.url === '/api/tags') return send({ models: [{ name: 'sweep-stub' }] })
       if (req.url !== '/api/chat') { res.writeHead(404); return res.end('not found') }
       let j = {}
       try { j = JSON.parse(body) } catch {}
+      // The warm-up at the join (T891) is not a turn: it takes nothing from the script.
+      if (j.options?.num_predict === WARMUP_MAX_TOKENS) return send({ message: { role: 'assistant', content: 'hello' }, done: true, done_reason: 'length' })
       const text = newInput(j.messages ?? [])
       const t = Date.now()
       let calls = null

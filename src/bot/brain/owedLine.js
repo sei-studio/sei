@@ -60,6 +60,7 @@ export const spreadWait = (ms, random = Math.random) => Math.round(ms * (0.75 + 
 export function canRecover(err) {
   if (!err) return true // cut by a hit, a timeout, the local call limit
   if (err.isTimeout === true || err.name === 'AbortError') return true
+  if (err.code === 'OLLAMA_PROMPT_TOO_LONG') return false // the same prompt again (T891); the player was told
   if (TERMINAL_CHATGPT_CODES.includes(err.code) || isModelUnavailableError(err)) return false
   const status = Number(err.status ?? err.httpStatus)
   if (!Number.isFinite(status)) return true // no answer at all: a dropped connection

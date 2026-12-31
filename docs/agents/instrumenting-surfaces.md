@@ -151,6 +151,34 @@ known. In 14 days to 261205 every drop without a kick was followed by a
 dead ping and the world stayed away 17 s or more, so these fields are what
 tells a player leaving the world from a Minecraft crash or hang.
 
+**A model on the player's own computer (261231, T891).** Only on
+`provider_kind = ollama`; how it works is in bot-llm-internals.md ("Ollama in
+a game"). Every field is Ollama's own number (`/api/ps`, `/api/version`, the
+timings in each answer), and one it did not report is absent, never 0.
+- `mc_session_actions`: `ollama_num_ctx` (context of the session),
+  `ollama_ctx_grows` (each one reloaded the model), `ollama_ctx_over` (requests
+  that could not fit and were not answered), `ollama_vram_pct` (share of the
+  model in graphics memory), `ollama_model_mb` (in memory, context included),
+  `ollama_params_m` (millions of parameters), `ollama_version`,
+  `ollama_warmup` (`ok|timeout|error|cancelled|too_small`; absent = the session
+  ended before it did), `ollama_warmup_ms`, `ollama_load_ms`,
+  `ollama_read_tps`, `ollama_write_tps`, `ollama_turn_est_ms`, `ollama_slow`
+  (`no|once|yes|unknown`; `yes` = the player was told, unless they already
+  had been about this model), `ollama_unfinished` (lines with no finished
+  model call after 45 s), `ollama_late_replies` (answered 20 s or more after
+  the line: missed the `unanswered` window, still reached the player).
+- `reply_latency`, bot samples: `ollama_load_ms`, `ollama_prompt_tokens`,
+  `ollama_cached_tokens` (not read again; needs an Ollama of 2026-09 or
+  newer), `ollama_prompt_ms`, `ollama_output_tokens`, `ollama_output_ms`, all
+  of the one call that carried the reply. Silent lines have none.
+- `ollama_game_notice` `{character_id, reason: slow|unfinished|too_small|loading,
+  seconds}`: the player was told. Then `no_key_back_to_sei` with reason
+  `ollama_<reason>` = they switched.
+- Did it help: `unanswered / player_msgs` and `ollama_late_replies` on ollama
+  sessions, split by `ollama_slow`; `ollama_load_ms` on the first replies of a
+  session should be near 0. Stardew and DST have the warm-up and the notices
+  but no `mc_session_actions`, so only `ollama_game_notice` there.
+
 **Trend counters for the repeat complaint classes (261216, T701).** Three
 complaint classes kept coming back after "fixed" ("she doesn't answer",
 "she ignores what I ask", "she says she did it but didn't"), so each now has
@@ -504,8 +532,13 @@ retry three times and end as LAN_NOT_OPEN. The Fabric API registry-sync kick
 ("requires Fabric Loader and Fabric API ... namespaces may be related") is
 humanized as Fabric, not Forge, and names the mods (`fabricKickNamespaces`);
 ModdedHostModal reads both back from the status message. Xaero's Minimap and
-World Map were the named mods in both 0.6.7 cases, so no copy may call
-minimaps safe.
+World Map were the named mods in both 0.6.7 cases. Since T615
+(`fabricRegistrySync.js`, 0.7.2) the bot answers that sync, so those worlds and
+most Fabric content mods let it in, and the copy no longer names map mods as a
+cause (261231, T860). Still refused: a Fabric world whose mods move vanilla ids
+(Sei hangs up itself, and the names in its message are the world's mods, not
+the cause), mods with their own client check, and Forge/NeoForge. Quilt is
+untested.
 
 **Text chat counts too (260801).** Chat was the last surface with no
 instrumentation at all, so playtime meant "everything except the thing people
@@ -595,6 +628,12 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   never the sample. The client's own share can be measured offline with
   `SEI_LATENCY_HARNESS=1 npx vitest run src/main/chat/voiceLatency.harness.test.ts`
   (real main pipeline, local proxy stand-in with fixed delays).
+  Group calls (261230, T871), only with two or more companions on:
+  `companions` (how many) and `asked_first` (`named` = one companion's name in
+  the line decided the order, so the others were asked after her; `everyone` =
+  all at once). A line nobody answered is `outcome: silent` with these set; it
+  is known only once the turns of those who waited are over. Neither says
+  which name or what was said.
   Backseat split (261215, T696; same scale, ms from the dispatch, absent when
   not reached): `frames_ms` (the renderer's grid composite for the line came
   back), `tick_sent_ms` (tick handed to IPC once the composite and the
@@ -700,7 +739,7 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   by the 30/min bucket, which ends the turn with no reply; also a session
   counter on `mc_session_actions`). `busy_at_line` (`idle|llm|action|turn`)
   is what the brain was doing when the line arrived. On voice turns that end
-  `aborted`, `abort_cause` (`next_utterance|call_reset|call_end`) and
+  `aborted`, `abort_cause` (`next_utterance|call_reset|call_end|interrupt_button`) and
   `abort_stage` (`before_line|line_queued`) say why (261213). Read these on
   `outcome = 'replied'`: silent and error lines are >= 20 s by construction
   (the lazy sweep reports them at 20-34 s) and set the all-outcome p90 by
@@ -849,6 +888,11 @@ with `end_ms` of 500 to 2500 and a high `leak_db` fall on calls with
 `speaker_delay_applied`. Health: `matches` near 0 over many `checks` is normal
 on headphones and with a good echo canceller.
 
+**How many companions on `voice_call_ended` (261230, T871).** `companions`: how
+many were on the call at its fullest while this one was, her included (1 = alone
+with the player). Main counts it (`voice/callState.ts companionsOnCall`), so a
+call main closes itself has it too. A group call sends one event per companion.
+
 **The player's mic on `voice_call_ended` (261228, T853).** Some players on a
 call are never heard; these say why. `mic_frames`
 (`none|some`), `mic_peak` (loudest frame outside her own lines: `zero`,
@@ -874,6 +918,17 @@ systems, so the line never shows), or `just_listening` outnumbers `checked`
 and `device_picked` (the line reaches people whose mic is fine, for example
 one behind a noise gate that outputs zeros). Muted people: `mic_in_app_mute`
 over 0 with a high `mic_muted_pct`.
+
+**Lines not played, on `voice_call_ended` (261231, T879).** `voice_lines_lost`
+(lines the audio queue gave up on by itself; a line cut off, superseded or
+whose synthesis failed is not one), `voice_lost_why` (the first one's reason:
+`empty|decode|refused`; an error body in place of the audio is `decode`) and
+`voice_lines_late_ready`: lines that were heard although all of their audio was
+handed over before the player had read its first bytes. Before 261231 each of
+them was dropped with no caption and no error, so this says how often that hit
+players. A lost line is shown as text, like one whose synthesis failed. Per companion, only on the renderer's hang-up, 0 when none
+(`shared/callLines.ts`). Health: `voice_lines_lost` stays near 0. Chat read
+aloud reports the same case as `chat_broadcast_spoken` with `ok` false.
 
 **Call connect timing on `voice_call_ended` (261127, O5 speed, T563).**
 reply_latency starts at the first utterance, so nothing timed the dial. The
@@ -1048,6 +1103,21 @@ snapshot). It is sent on every renderer load; `first_of_process` marks the
 launch's own; `window_visible` is false when the window was still hidden
 (a login launch loads its view before anyone opens Sei), so filter
 `first_of_process = true AND window_visible = true` for launch time.
+261231: `window_created` to `scope` is split. `scope_yield_done` = the
+window's wiring plus main's one turn of its event loop (what Chromium queued
+on the main thread); `scope_module_loaded` = the step's own small chunk;
+`supabase_load_start` to `supabase_loaded` = the supabase-js package, loaded
+by the first Supabase client wherever that is made (today inside this step),
+to `supabase_client` = creating it; `session_file_read` = the first read of
+session.bin came back (the file, plus the wait for main's thread to be free
+again); `session_decrypted` = safeStorage opened it (absent when the launch was
+signed out or the file cannot be decrypted; a sign-in later in the same run
+stamps it then, so filter `first_of_process`). `supabase_package_fallback_ms`
+is present only when the one-file supabase-js did not load and the installed
+package was used: any launch with it is a packaging fault to look into. Times only, nothing of the session. A package is a tree of
+unpacked files next to app.asar, so on Windows a slow load span usually means
+file opens (disk, antivirus); since the same date a build ships supabase-js as
+one file inside app.asar (`scripts/lib/supabaseBundle.mjs`).
 261211 (T671): `services` splits `migrations` to `ipc_ready`: up to it is
 the supervisor and game-service wiring (now with a yield to main's event
 loop between steps, `bootYield.ts`), after it the handler registration alone.

@@ -71,7 +71,7 @@ export const LOCAL_VOICE_SPEC: Record<LocalVoiceId, LocalVoiceSpec> = {
 
 /**
  * Gender of the legacy pool ids (shared/poolVoiceIds.ts LEGACY_VOICE_IDS: the
- * 260707 cut plus the 261119 retirements). Closed set; transcribed from that
+ * 260707 cut plus the 261119 and 261231 retirements). Closed set; transcribed from that
  * module's comments. A test keeps it covering every legacy id.
  */
 const LEGACY_VOICE_GENDER: Record<string, VoiceGender> = {
@@ -121,6 +121,9 @@ const LEGACY_VOICE_GENDER: Record<string, VoiceGender> = {
   '7squ7rvxEIZ2rYy7KYPP': 'male', // Malakai
   M5E055lOUxMi0kJpGyE9: 'male', // Gravel
   '507tTFX0IPtqFzGd1CAL': 'male', // Rusty
+  // Retired by ElevenLabs, out of VOICES 261231.
+  SOYHLrjzK2X1ezoPC6cr: 'male', // Harry
+  N2lVS1w4EtoT3dr4eOWO: 'male', // Callum
 };
 
 type PoolVoice = { id: string; gender: string };
