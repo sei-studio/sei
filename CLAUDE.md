@@ -418,7 +418,9 @@ range (`A–Z`), never as prose punctuation.
   Main's own import (`app_import_start` to `app_imported`, boot.ts) holds
   only what the boot path runs (261223, T780): supabase-js loads with the
   first client (`auth/supabaseSdk.ts`, the boot-scope step, after the
-  window); the LLM providers, ChatGPT session, web tools, continuity, the
+  window; a build ships it as one file in app.asar, 261231, because every
+  file under node_modules is unpacked and opened one by one:
+  `scripts/lib/supabaseBundle.mjs`); the LLM providers, ChatGPT session, web tools, continuity, the
   cast pipeline and the DST/Stardew install code load on first use. A
   static import of a feature module from index.ts, ipc.ts or
   botSupervisor.ts puts its whole graph back in front of the window

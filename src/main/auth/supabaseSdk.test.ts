@@ -2,11 +2,12 @@
  * T780: supabase-js loads on first use through supabaseSdk() (a bundle-anchored
  * require), not as a static import in main's launch graph.
  */
-import { afterEach, describe, expect, it } from 'vitest';
-import { readdirSync, readFileSync } from 'node:fs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { supabaseSdk } from './supabaseSdk';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { loadSupabaseSdk, supabaseSdk } from './supabaseSdk';
 
 const origCwd = process.cwd();
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -24,6 +25,26 @@ describe('supabaseSdk', () => {
     });
     expect(typeof client.from).toBe('function');
     expect(typeof client.auth.getSession).toBe('function');
+  });
+
+  it('loads the one-file copy a build ships, and the package when that file is missing or broken (261231)', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const dir = mkdtempSync(path.join(tmpdir(), 'sei-sdk-'));
+    try {
+      const good = path.join(dir, 'good.cjs');
+      const broken = path.join(dir, 'broken.cjs');
+      writeFileSync(good, "module.exports = { createClient: 'one file' };");
+      writeFileSync(broken, 'module.exports = {');
+      expect(loadSupabaseSdk(pathToFileURL(good).href)).toEqual({ createClient: 'one file' });
+      expect(warn).not.toHaveBeenCalled();
+      for (const f of [broken, path.join(dir, 'missing.cjs')]) {
+        expect(typeof loadSupabaseSdk(pathToFileURL(f).href).createClient).toBe('function');
+      }
+      expect(warn).toHaveBeenCalledTimes(2);
+    } finally {
+      warn.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('is the only runtime import of supabase-js in main (type imports aside)', () => {

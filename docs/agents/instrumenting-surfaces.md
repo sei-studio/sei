@@ -1072,7 +1072,10 @@ by the first Supabase client wherever that is made (today inside this step),
 to `supabase_client` = creating it; `session_file_read` = the first read of
 session.bin came back (the file, plus the wait for main's thread to be free
 again); `session_decrypted` = safeStorage opened it (absent when signed out or
-the file cannot be decrypted). Times only, nothing of the session.
+the file cannot be decrypted). Times only, nothing of the session. A package is a tree of
+unpacked files next to app.asar, so on Windows a slow load span usually means
+file opens (disk, antivirus); since the same date a build ships supabase-js as
+one file inside app.asar (`scripts/lib/supabaseBundle.mjs`).
 261211 (T671): `services` splits `migrations` to `ipc_ready`: up to it is
 the supervisor and game-service wiring (now with a yield to main's event
 loop between steps, `bootYield.ts`), after it the handler registration alone.
