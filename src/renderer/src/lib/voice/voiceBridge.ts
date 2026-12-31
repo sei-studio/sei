@@ -31,8 +31,9 @@ interface VoiceHooks {
   /**
    * The companion asked to hang up (end_call() — via the send() result flag or
    * the voice:call-ended push). Finish speaking what's queued, then end.
+   * `turnSince`: when the turn that asked was sent (Date.now()), if known.
    */
-  onRemoteEndCall(characterId: string): void;
+  onRemoteEndCall(characterId: string, turnSince?: number): void;
   /**
    * A chat turn for this companion FAILED for real (not an interrupt). Returns
    * true when the voice director owns the failure — it is retrying the turn
@@ -92,9 +93,9 @@ export function isVoiceCallActive(characterId: string): boolean {
   }
 }
 
-export function requestRemoteEndCall(characterId: string): void {
+export function requestRemoteEndCall(characterId: string, turnSince?: number): void {
   try {
-    hooks?.onRemoteEndCall(characterId);
+    hooks?.onRemoteEndCall(characterId, turnSince);
   } catch {
     /* voice layer must never break chat */
   }

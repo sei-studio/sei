@@ -962,7 +962,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       // Voice calls (260705): the companion called end_call() this turn. Its
       // goodbye replies are already queued for TTS above; the voice store ends
       // the call once they finish playing.
-      if (result.endCall) requestRemoteEndCall(characterId);
+      if (result.endCall) requestRemoteEndCall(characterId, sentAt[characterId]);
       // #6 — main stamped last_chatted on this successful reply; refresh the
       // character so the Home grid + IconRail re-sort by last interaction.
       void useDataStore.getState().refreshCharacter(characterId);

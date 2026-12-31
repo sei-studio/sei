@@ -360,8 +360,13 @@ describe('opener TTS during the pickup beat (261128, T571)', () => {
     call().endCall('user_hangup');
   });
 
-  it('one cut off, only late, or lost after the hang-up is not (261231, T879)', async () => {
+  it('one cut off, a look at the screen, only late, or lost after the hang-up is not (261231, T879)', async () => {
     const { call, say } = await groupCall();
+    say('sui', LONG, { ambientCapturedAt: Date.now() });
+    const [look] = h.slots.splice(0);
+    look.onTrouble!('decode');
+    look.onDone!(false);
+    expect([call().lastSpoken, call().voiceFailing]).toEqual(['', false]);
     say('sui', LONG, {});
     const [cut] = h.slots.splice(0);
     cut.onTrouble!('late_ready');
@@ -402,7 +407,7 @@ describe('opener TTS during the pickup beat (261128, T571)', () => {
     streamTtfbMs = 60_000;
     say('sui', 'okay, I really have to go now, bye you two!', {});
     hangUp('sui');
-    await vi.advanceTimersByTimeAsync(12_600);
+    await vi.advanceTimersByTimeAsync(30_600);
     expect(call().participants).toEqual(['lyra']);
     call().endCall('user_hangup');
   });
