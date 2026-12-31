@@ -202,6 +202,61 @@ describe('a group call while one of them searches', () => {
     c.end();
   }, 30_000);
 
+  it('without a search, one whose own turn ends without a word still reacts', async () => {
+    const c = await groupCall();
+    send = async (a) => {
+      if (a.characterId === 'x') push('x', 'It is 15 degrees.');
+      else await wait(2000);
+      return quiet;
+    };
+    c.asks('what is the weather like in Lisbon');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(reactions).toEqual(['y: It is 15 degrees.']);
+    c.end();
+  }, 30_000);
+
+  it('an answer that never comes: the others go on after 20 s, and so do the nudges', async () => {
+    const c = await groupCall();
+    const nudged: string[] = [];
+    nudge = async (id) => {
+      nudged.push(id);
+      return { messages: [] };
+    };
+    send = async (a) => {
+      if (a.characterId !== 'x') return quiet;
+      push('x', 'Let me check.');
+      return new Promise(() => {});
+    };
+    c.asks('what is the weather like in Lisbon');
+    await vi.advanceTimersByTimeAsync(19_000);
+    expect(reactions).toEqual([]);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(reactions).toEqual(['y: Let me check.']);
+    expect(nudged).toEqual([]);
+    await vi.advanceTimersByTimeAsync(70_000);
+    // Not x: main skips a nudge for one who has a turn running.
+    expect(new Set(nudged)).toEqual(new Set(['y']));
+    c.end();
+  }, 30_000);
+
+  it('the limit counts from her last line: an answer that keeps coming is waited for', async () => {
+    const c = await groupCall();
+    send = async (a) => {
+      if (a.characterId !== 'x') return quiet;
+      for (const line of ['Let me check.', 'Hm, one more place.', 'It is 15 degrees.']) {
+        push('x', line);
+        await wait(12_000);
+      }
+      return quiet;
+    };
+    c.asks('what is the weather like in Lisbon');
+    await vi.advanceTimersByTimeAsync(35_000);
+    expect(reactions).toEqual([]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(reactions).toEqual(['y: It is 15 degrees.']);
+    c.end();
+  }, 30_000);
+
   it('a reaction that searches: heard at once, and only its answer is reacted to', async () => {
     const c = await groupCall();
     react = async ({ characterId }) => {

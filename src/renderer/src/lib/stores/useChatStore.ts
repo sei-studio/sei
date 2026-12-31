@@ -168,12 +168,15 @@ const turnHold: Record<string, number> = {};
 
 /** 261231: how many sends of this character main has not answered yet. */
 const sending: Record<string, number> = {};
+const sentAt: Record<string, number> = {};
 /**
  * Whether a turn she was sent is still being worked on. Lines of it may be out
  * already (a call hears each sentence as it is written). A message handed to a
  * game session does not count: main answers that at once.
  */
 export const chatTurnRunning = (characterId: string): boolean => (sending[characterId] ?? 0) > 0;
+/** When the newest of them was sent (Date.now()), or null while none is running. */
+export const chatTurnSince = (characterId: string): number | null => (chatTurnRunning(characterId) ? sentAt[characterId] : null);
 
 /**
  * Account scope generation. Bumped by resetForScope(); every async path
@@ -856,6 +859,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     // turnHold). Released the moment main answers, before the reveal below.
     if (!inCall) turnHold[characterId] = token;
     sending[characterId] = (sending[characterId] ?? 0) + 1;
+    sentAt[characterId] = Date.now();
     const releaseHold = (): void => {
       sending[characterId] = Math.max(0, (sending[characterId] ?? 1) - 1);
       if (turnHold[characterId] === token) delete turnHold[characterId];
