@@ -819,6 +819,7 @@ export const QUIT_TOOL = {
     'Leave the Minecraft world and log off, ending your current play session. ' +
     'ONLY call this if you are currently in the player\'s world and they ask you to stop playing, leave, or log off. ' +
     'Do NOT call it if you are not in a world right now, and not just to pause; you have no world to leave then. ' +
+    'And not because a day, a job or a trip in the game is over. ' +
     'Say goodbye in the same turn before calling it. ' +
     NEXT_TIME_GOODBYE +
     ' ' +

@@ -23,6 +23,7 @@ import { idleCadenceMs } from './prompts.js'
 import { sessionActionStats } from './actionStats.js'
 import { lineShape } from './lineShape.js'
 import { tag } from './lineTags.js'
+import { mentionsName } from '../names.js'
 
 const REQUIRED_ADAPTER_MEMBERS = [
   'listActions', 'getActionSchema', 'getActionDescription', 'executeAction',
@@ -133,7 +134,7 @@ export function deathEventFacts(evt, deathText = null) {
   }
 }
 
-export async function start({ config, adapter, logger = console, onTerminalError = null, onAuthExpired = null, onSeiChatReply = null, onQuitRequested = null, onCallEndRequested = null, onAction = null, onFace = null }) {
+export async function start({ config, adapter, logger = console, onTerminalError = null, onAuthExpired = null, onSeiChatReply = null, onQuitRequested = null, onGoodbyeStarted = null, onGoodbyeHeld = null, onCallEndRequested = null, onAction = null, onFace = null }) {
   assertAdapter(adapter)
 
   // ── Memory layer ────────────────────────────────────────────────────
@@ -256,6 +257,8 @@ export async function start({ config, adapter, logger = console, onTerminalError
     // message (route to chat surface), and how to honor a quit() tool call.
     onSeiChatReply,
     onQuitRequested,
+    onGoodbyeStarted,
+    onGoodbyeHeld,
     // Voice calls (260705) — how to honor an end_call() tool call (hang up the
     // player's call without leaving the game).
     onCallEndRequested,
@@ -306,6 +309,15 @@ export async function start({ config, adapter, logger = console, onTerminalError
     return 'turn'
   }
 
+  // Everyone on a call gets every line of it. One that names another companion
+  // and not her is theirs. `callNames`: companions heard on the call, who may
+  // not be in this world.
+  const callNames = new Set()
+  function namesOnlyAnother(text) {
+    if ([config.persona?.name, adapter.botUsername].some((n) => mentionsName(text, n))) return false
+    return [...(orchestrator.getCompanions?.() ?? []), ...callNames].some((n) => mentionsName(text, n))
+  }
+
   // ── Attach adapter handlers ────────────────────────────────────────
   adapter.attach({
     onPlayerJoined: (player) => {
@@ -333,7 +345,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
       // read as a speaker and reset "has the player spoken since my last line".
       let line = null
       if (!evt.gameEvent) {
-        try { line = orchestrator.recordIncomingChat?.(evt.username, evt.text, { companion: evt.fromCompanion === true }) } catch {}
+        try { line = orchestrator.recordIncomingChat?.(evt.username, evt.text, { companion: evt.fromCompanion === true, speaker: evt.speaker }) } catch {}
       } else {
         // 261014: it still happened, so it is a "game:" line in the transcript.
         // The notice is written as an instruction; only its fact is recorded.
@@ -346,6 +358,9 @@ export async function start({ config, adapter, logger = console, onTerminalError
       if (evt.suppressInterrupt) return
       // 261011: a real player line this bot should answer starts the
       // unanswered-chat clock (brain/actionStats.js). Counts only.
+      const theirLine = evt.playerSpoke === true && !evt.gameEvent
+      const forHer = theirLine && (evt.fromOwner !== false || orchestrator.saidGoodbyeTo?.(line?.id) === true)
+      if (forHer) orchestrator.noteLineForHer?.()
       if (evt.playerSpoke === true && !evt.gameEvent) {
         // 261216 (T701): who it was for (chat.js) and its shape (lineShape.js,
         // a closed enum computed here; the text never reaches the stats).
@@ -368,6 +383,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
         text: evt.text,
         addressed: evt.addressed,
         playerSpoke: evt.playerSpoke,
+        ...(theirLine ? { forHer } : {}),
         ...(line ? { lineId: line.id } : {}),
         ...(evt.gameEvent ? { gameEvent: true } : {}),
         ...(typeof evt.noticeShownAt === 'function' ? { noticeShownAt: evt.noticeShownAt } : {}),
@@ -533,6 +549,8 @@ export async function start({ config, adapter, logger = console, onTerminalError
       let line = null
       try { line = orchestrator.recordIncomingChat?.(who, raw, { companion: false }) } catch {}
       const lineId = line ? { lineId: line.id } : {}
+      const forHer = voice !== true || !namesOnlyAnother(raw)
+      if (forHer) orchestrator.noteLineForHer?.()
       // 261112: a voice line that cut her off mid-line (the renderer's barge-in).
       const cutIn = voice === true && interrupted === true
       try { sessionActionStats.notePlayerChat({ voice: voice === true, origin: 'app', interrupted: cutIn, busy: busyAtLine(), shape: voice === true ? null : lineShape(raw) }) } catch {}
@@ -546,7 +564,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
       // guidance instead of a wrapper baked into the message text.
       if (voice === true) {
         try {
-          queue.enqueue(Priority.P1_CHAT, 'sei:chat_received', { ...voiceLineEvent({ who, raw, interrupted: cutIn, cutLine }), ...lineId })
+          queue.enqueue(Priority.P1_CHAT, 'sei:chat_received', { ...voiceLineEvent({ who, raw, interrupted: cutIn, cutLine }), ...(forHer ? { forHer } : {}), ...lineId })
         } catch (err) {
           logger.warn?.(`[sei/brain] deliverSeiChat enqueue failed: ${err.message}`)
         }
@@ -575,6 +593,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
           addressed: true,
           playerSpoke: true,
           seiChat: true,
+          forHer,
           ...lineId,
         })
       } catch (err) {
@@ -604,6 +623,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
       let line = null
       try { line = orchestrator.recordIncomingChat?.(who, raw, { companion: !isPlayer }) } catch {}
       if (isPlayer) return
+      callNames.add(who)
       _observeWake.push(who, tag(line?.id, raw))
     },
     /**
@@ -633,6 +653,10 @@ export async function start({ config, adapter, logger = console, onTerminalError
       }
     },
     async stop() {
+      // Before anything is torn down: the host must know this end was her
+      // goodbye before the runtime reports a closed world.
+      let left = null
+      try { left = orchestrator.finishLeaving?.() } catch {}
       // Drop any pending observed-line wake so its timer can't fire into a
       // disposed queue.
       try { _observeWake.dispose() } catch {}
@@ -649,6 +673,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
       // connection (the stop-button lag).
       try { orchestrator.abortActive?.() } catch {}
       try { orchestrator.leaveLocalModel?.() } catch {}
+      try { await left } catch {}
       try { await adapter.closeAnySessions() } catch {}
     },
     /**
