@@ -348,11 +348,12 @@ export function createAudioQueue(
   /** Start a clip's element now, or hold it unstarted while ducked. A play()
    *  that a duck's pause() interrupts rejects with AbortError: that is the
    *  duck, not a failed clip, so it is ignored while the duck lasts. */
-  function beginClip(el: HTMLAudioElement, fail: () => void): void {
+  function beginClip(el: HTMLAudioElement, fail: (why: LineLostWhy) => void): void {
     const play = (): void => {
-      void el.play().catch(() => {
+      void el.play().catch((err: unknown) => {
         if (current === el && ducked) return;
-        fail();
+        // A clip that cannot be decoded rejects here too, before its 'error'.
+        fail((err as Error)?.name === 'NotAllowedError' ? 'refused' : 'decode');
       });
     };
     currentPlay = play;
@@ -437,7 +438,7 @@ export function createAudioQueue(
     el.addEventListener('error', () => giveUp('decode'), { once: true });
     markAudibleOnPlay(el, characterId, text);
     onSpeakingChange(true, characterId, text);
-    beginClip(el, () => giveUp('refused'));
+    beginClip(el, giveUp);
   }
 
   /** Fire onAudible the first time this element actually produces sound. Once
@@ -601,10 +602,10 @@ export function createAudioQueue(
         srcEnded = true;
         // 261231 (T879): an element with nothing read yet is only LATE here,
         // not empty. A line whose audio is all here when its turn comes (the
-        // call's opener, synthesized during the pickup beat) is appended and
-        // closed in a few ms, before the element has read its first bytes,
-        // most often on the first clip of a launch. This used to drop it: no
-        // caption, no sign of speech, silent with a shifted pitch, and
+        // call's opener, synthesized during the pickup beat, or a line that
+        // waited behind another) is appended and closed in a few ms, often
+        // before the element has read its first bytes. This used to drop it:
+        // no caption, no sign of speech, silent with a shifted pitch, and
         // otherwise heard over the next line with nothing able to stop it.
         if (el.readyState === 0) item.onTrouble?.('late_ready');
         try {
@@ -621,7 +622,7 @@ export function createAudioQueue(
       if (next) {
         try {
           sb.appendBuffer(next);
-          if (!silencePadded) anyAudio = true;
+          if (!silencePadded && next.byteLength > 0) anyAudio = true;
         } catch {
           undecodable();
         }
@@ -671,7 +672,7 @@ export function createAudioQueue(
     el.addEventListener('error', undecodable, { once: true });
     markAudibleOnPlay(el, item.characterId, item.text);
     onSpeakingChange(true, item.characterId, item.text);
-    beginClip(el, () => giveUp('refused'));
+    beginClip(el, giveUp);
   }
 
   function playNext(): void {

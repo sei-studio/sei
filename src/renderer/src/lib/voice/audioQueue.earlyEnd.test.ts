@@ -1,7 +1,7 @@
 /**
  * A whole line handed over at once (261231, T879). A call's opener is
- * synthesized during the pickup beat, so all of it is there when its turn
- * comes: it is appended and closed within a few ms, before the element has
+ * synthesized during the pickup beat, and a later line of a reply while the
+ * one before it plays, so all of it is there when its turn comes: it is appended and closed within a few ms, before the element has
  * read its first bytes. The queue took "nothing read yet" for "nothing came"
  * and dropped the line, while the element went on to play it.
  *
@@ -207,6 +207,18 @@ describe('a line whose audio is all here at once (T879)', () => {
     expect(bad.trouble).toEqual(['late_ready', 'decode']);
     expect(sounding()).toBe(0);
     expect(q.speaking()).toBe(false);
+  });
+
+  it('says apart a clip the browser would not start and one it cannot decode', async () => {
+    for (const [name, why] of [['NotAllowedError', 'refused'], ['NotSupportedError', 'decode']] as const) {
+      const { line } = rig();
+      const play = vi.spyOn(FakeAudio.prototype, 'play').mockRejectedValue(Object.assign(new Error('no'), { name }));
+      const l = line('never started');
+      await pass(0);
+      expect(l.trouble).toEqual([why]);
+      expect(l.done.mock.calls).toEqual([[false]]);
+      play.mockRestore();
+    }
   });
 
   it('names an on-device sentence that cannot be decoded', async () => {
