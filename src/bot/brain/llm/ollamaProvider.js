@@ -11,7 +11,7 @@ import {
 } from './messageMappers.js'
 import { estimateOllamaPromptSections, ollamaContextLogLine, probeLoadedContext, OLLAMA_IMAGE_TOKENS } from './ollamaContext.js'
 import {
-  ollamaSession, sessionNumCtx, learnScale, gameFits, callNumbers, speeds, turnEstimateMs, loadedModel, ollamaVersion,
+  ollamaSession, sessionNumCtx, learnScale, gameFits, callNumbers, speeds, turnEstimateMs, turnReadTokens, justLoaded, loadedModel, ollamaVersion,
   sendOllamaNotice, SLOW_TURN_MS, WARMUP_LIMIT_MS, WARMUP_MAX_TOKENS, WARMUP_WAIT_MS,
 } from './ollamaSession.js'
 import { sessionActionStats } from '../actionStats.js'
@@ -285,25 +285,28 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
   }
 
   /**
-   * Is it fast enough for a game? Fast once is fast. Slow has to be measured
+   * Is it fast enough for a game? One fast real turn is fast. A fast warm-up,
+   * or a turn the model was loaded for, only says that it reads fast, not how
+   * much it reads again for every line (`first`). Slow has to be measured
    * twice, normally by the warm-up and then a real turn, before the player is
    * told. `numbers` null = the call ran out of time, which only counts after a
    * slow one (it may have been loading). An answer that shows no reading speed
    * (all of it cached) says nothing, unless writing alone is too slow. An older
    * Ollama does not say what it had cached, which makes reading look fast after
-   * the warm-up (`first`), so there the time the turn really took is used.
+   * the warm-up, so there the time the turn really took is used.
    */
-  function judgeSpeed(numbers, { first = false } = {}) {
-    if (disposed || session.slow === 'no' || session.slow === 'yes') return
+  function judgeSpeed(numbers, { first = justLoaded(numbers) } = {}) {
+    if (disposed || session.settled) return
     const old = numbers && !first && numbers.cached_tokens === undefined
     const speed = numbers && !old ? speeds(numbers) : null
     const est = old
       ? (numbers.prompt_ms ?? 0) + (numbers.output_ms ?? 0) || null
-      : numbers ? turnEstimateMs(speed) : session.slow === 'once' ? Infinity : null
+      : numbers ? turnEstimateMs(speed, first ? undefined : turnReadTokens(numbers)) : session.slow === 'once' ? Infinity : null
     if (est === null || (est < SLOW_TURN_MS && !old && speed.readTps === null)) return
     const before = session.estimateMs ?? Infinity
     const second = session.slow === 'once'
     session.slow = est < SLOW_TURN_MS ? 'no' : second ? 'yes' : 'once'
+    session.settled = session.slow === 'yes' || (session.slow === 'no' && !first)
     session.estimateMs = est
     sessionActionStats.noteOllama({
       slow: session.slow,
@@ -348,7 +351,11 @@ export function createOllamaProvider(config, { fetchImpl = globalThis.fetch } = 
       return
     }
     const probe = await probeLoadedContext(baseURL, model, fetchImpl)
-    const ctx = sessionNumCtx(session, { ...req, maxTokens, probe, warmUp: true })
+    // sei#64: a bigger context left over from an earlier session. Partly pushed
+    // out of graphics memory it slows every answer, so this session loads its
+    // own size, now that nobody is waiting. Otherwise a reload gains nothing.
+    const share = probe.kind === 'loaded' ? (await loadedModel(baseURL, model, fetchImpl, signal))?.vram_pct : undefined
+    const ctx = sessionNumCtx(session, { ...req, maxTokens, probe, warmUp: true, spilled: share > 0 && share < 100 })
     noteSize(ctx)
     req.body.options = { num_predict: WARMUP_MAX_TOKENS, num_ctx: ctx.numCtx }
     if (signal.aborted) return

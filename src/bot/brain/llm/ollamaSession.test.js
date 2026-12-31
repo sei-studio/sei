@@ -55,6 +55,27 @@ describe('one context size for the session', () => {
     expect(facts().ctx_grows).toBeUndefined()
   })
 
+  it('a bigger one left over from an earlier session, partly outside graphics memory: the new session starts at its own size', async () => {
+    const ollama = fakeOllama({ 'qwen3:8b': { vram: 0.7 } })
+    ollama.loaded.set('qwen3:8b', 36_864)
+    const p = provider(ollama)
+    p.warmUp(prompt)
+    await vi.advanceTimersByTimeAsync(60_000)
+    for (const n of [3000, 1200, 6000]) await done(p.call(turn(n)))
+    expect(ollama.loads).toHaveLength(1)
+    expect(ollama.loads[0].ctx).toBeLessThan(28_000)
+  })
+
+  it.each([['all in graphics memory', 1], ['on the processor alone', 0]])('a bigger one left over, %s: kept, a reload gains nothing', async (_name, vram) => {
+    const ollama = fakeOllama({ 'qwen3:8b': { vram } })
+    ollama.loaded.set('qwen3:8b', 36_864)
+    const p = provider(ollama)
+    p.warmUp(prompt)
+    await vi.advanceTimersByTimeAsync(290_000)
+    await done(p.call(turn(3000)))
+    expect(ollama.loads).toEqual([])
+  })
+
   it('grows once with room to spare when a turn needs more, and never shrinks', async () => {
     const ollama = fakeOllama({ 'qwen3:8b': {} })
     const p = provider(ollama)
@@ -262,6 +283,33 @@ describe('too slow for a game', () => {
     await vi.advanceTimersByTimeAsync(299_000)
     await done(p.call(turn(3000)))
     expect(notices.map((n) => n.reason)).toEqual(told)
+  })
+
+  it('reads fast, but reads the whole prompt again for every line: told, from real turns', async () => {
+    // 400 tokens a second: 9 s for what a line adds, over 40 s for all of it.
+    const lines = async (points) => {
+      clearOllamaSessions()
+      const ollama = fakeOllama({ 'qwen3.5:9b': { readTps: 400, writeTps: 40, points } })
+      const p = provider(ollama, 'qwen3.5:9b')
+      p.warmUp(() => ({ systemBlocks: [{ type: 'text', text: 'Another start.' }], tools: TOOLS }))
+      await vi.advanceTimersByTimeAsync(299_000)
+      expect(notices).toEqual([])
+      for (const first of ['a', 'b', 'c']) await done(p.call({ ...turn(1), messages: [{ role: 'user', content: `${first} ${words(3000)}` }] }))
+    }
+    await lines(false)
+    expect(notices).toEqual([])
+    await lines(true)
+    expect(notices.map((n) => n.reason)).toEqual(['slow'])
+    expect(notices[0].seconds).toBeGreaterThan(35)
+  })
+
+  it('a prompt read again because Ollama had unloaded the model is not a slow model', async () => {
+    const ollama = fakeOllama({ 'qwen3:8b': { readTps: 400, writeTps: 40 } })
+    const p = provider(ollama)
+    p.warmUp(prompt)
+    await vi.advanceTimersByTimeAsync(299_000)
+    for (let i = 0; i < 3; i++) { ollama.loaded.clear(); await done(p.call(turn(3000 + i))) }
+    expect(notices).toEqual([])
   })
 
   it('slow only while the game was starting: no warning', async () => {

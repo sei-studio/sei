@@ -8,10 +8,12 @@
  *   - a prompt longer than the context: 400 with `truncate: false`, else it is
  *     cut and answered as if nothing happened
  *   - one request at a time per model
+ *   - `points`: like Qwen3.5 (checked with 0.8b), a prompt is reused only up to
+ *     a saved point, 512 tokens before the end of an earlier prompt
  *
  * Delays are timers, so fake timers drive them.
  *
- * @param {Record<string, {max?: number, readTps?: number, writeTps?: number, loadMs?: number, scale?: number, vram?: number}>} models
+ * @param {Record<string, {max?: number, readTps?: number, writeTps?: number, loadMs?: number, scale?: number, vram?: number, points?: boolean}>} models
  *   scale = how many times our estimate it really counts
  * @param {object} [o]
  * @param {boolean} [o.old]   no cached count, no `truncate`, no context_length, no /api/version
@@ -60,8 +62,14 @@ export function fakeOllama(models, o = {}) {
     const text = JSON.stringify([body.messages[0], body.tools ?? [], body.messages.slice(1)])
     const before = last.get(body.model) ?? ''
     let same = 0
-    while (same < before.length && before[same] === text[same]) same += 1
-    last.set(body.model, text)
+    if (m.points) {
+      const saved = Array.isArray(before) ? before : []
+      same = Math.max(0, ...saved.filter((s) => text.startsWith(s)).map((s) => s.length))
+      last.set(body.model, [...saved, text.slice(0, Math.max(0, Math.floor(text.length * (1 - 512 / tokens))))])
+    } else {
+      while (same < before.length && before[same] === text[same]) same += 1
+      last.set(body.model, text)
+    }
     const cached = Math.floor((tokens * same) / text.length)
     const readMs = ((tokens - cached) / m.readTps) * 1000 + 20
     const out = Math.min(body.options.num_predict, 40)

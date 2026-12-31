@@ -1153,7 +1153,9 @@ built for the loop itself.
   - One `num_ctx` per session: system prompt + tools + `TURN_ROOM_TOKENS`, up
     to the model's own maximum. Any other size makes Ollama reload the model,
     so it never shrinks, and grows only when a request does not fit. A bigger
-    context somebody else loaded is used as it is. `truncate: false` makes
+    context somebody else loaded is used as it is, except at the warm-up when
+    it is partly outside graphics memory (sei#64): then the session loads its
+    own size. `truncate: false` makes
     Ollama refuse a prompt that is too long instead of cutting its front; a
     refusal corrects our estimate and is asked again once, bigger. What cannot
     fit is `OLLAMA_PROMPT_TOO_LONG`.
@@ -1162,12 +1164,21 @@ built for the loop itself.
     the new part unread. The join never waits; a model call does, until the
     warm-up is `WARMUP_WAIT_MS` old. Leaving or switching cancels it.
   - Too slow: `turnEstimateMs` = `TURN_NEW_TOKENS` / reading speed +
-    `TURN_ANSWER_TOKENS` / writing speed, load time not counted. At
-    `SLOW_TURN_MS` or more, twice in a row, the player is told (`ollama-notice`
+    `TURN_ANSWER_TOKENS` / writing speed, load time not counted. A real turn
+    counts with what it really read, if that is more. The share in graphics
+    memory is recorded, not judged: a model can be all in it and still read too
+    slowly. At `SLOW_TURN_MS` or more, twice in a row, the player is told (`ollama-notice`
     port message, `main/ollamaGameNotice.ts`, the standing own-key row in chat
     with "Switch to Sei"). `unfinishedLine.js` tells them about a line the
     model is still working on after 45 s. A late answer is still said: nothing
     in the say() path looks at the age of the line.
+  - What Ollama can reuse: system prompt and tools never change in a session,
+    and from one line to the next about 14,100 of 16,500 tokens are the same.
+    The first change is the ages in the recent conversation ("[5s ago]"); after
+    an action it is the old snapshot that is dropped, after `remember` the
+    memory. Qwen3.5 only goes back to saved points, 512 tokens before the end
+    of an earlier prompt; the warm-up leaves one near the end of the fixed
+    part. Keep anything that changes behind what does not.
   - The token estimate (`ollamaContext.js` and `.ts`, mirrored) is pinned
     against four real tokenizers in `src/main/llm/__fixtures__`.
 - **"Let me check" then nothing (sei#62, ChatGPT plan, 0.7.1):** the typed

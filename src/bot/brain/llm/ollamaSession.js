@@ -29,7 +29,12 @@ export const TURN_ROOM_TOKENS = 7000
 /** The least a first request of a turn needs on top of the fixed start. */
 const TURN_MIN_TOKENS = 3000
 
-/** What an answer to a new line costs: the part of the prompt that changed, and what she writes. */
+/**
+ * What an answer to a new line costs: the part of the prompt that changed, and
+ * what she writes. Measured on this prompt: system and tools never change, and
+ * about 2,300 of 16,500 tokens are new from one line to the next. A real turn
+ * that had to read more than this counts with what it read (turnEstimateMs).
+ */
 export const TURN_NEW_TOKENS = 3000
 export const TURN_ANSWER_TOKENS = 80
 /**
@@ -43,6 +48,11 @@ export const SLOW_TURN_MS = 30_000
 /** Fewer tokens than this say nothing about speed. */
 const MIN_READ_TOKENS = 500
 const MIN_WRITE_TOKENS = 8
+/**
+ * The model was loaded for this very call (one in memory reports far less), so
+ * its prompt was gone: how much it read says nothing about the next line.
+ */
+export const justLoaded = (n) => (n?.load_ms ?? 0) > 1_000
 
 /** The warm-up is given up after this. */
 export const WARMUP_LIMIT_MS = 300_000
@@ -67,6 +77,7 @@ const ctxLimit = (session) => (session.modelMax ? Math.min(CTX_LIMIT, session.mo
  *   modelMax the longest context the model has (/api/show), null = unknown
  *   warmed   the warm-up got through
  *   slow     null = not measured, 'no', 'once' (measured once), 'yes'; estimateMs = the last measurement
+ *   settled  the verdict is final: told, or a real turn was fast
  */
 const sessions = new Map()
 
@@ -74,7 +85,7 @@ export function ollamaSession(baseURL, model) {
   const key = `${baseURL}|${model}`
   let s = sessions.get(key)
   if (!s) {
-    s = { size: null, last: null, scale: 1, modelMax: null, warmed: false, slow: null, estimateMs: null }
+    s = { size: null, last: null, scale: 1, modelMax: null, warmed: false, slow: null, estimateMs: null, settled: false }
     sessions.set(key, s)
   }
   return s
@@ -94,8 +105,9 @@ export function clearOllamaSessions() {
  * @param {number} r.maxTokens
  * @param {{kind: 'loaded', n: number}|{kind: 'absent'}|{kind: 'unknown'}} r.probe  probeLoadedContext
  * @param {boolean} [r.warmUp]     size it for a whole turn, whatever this request holds
+ * @param {boolean} [r.spilled]    what is loaded is partly outside graphics memory: not kept when it is bigger than this session's size
  */
-export function sessionNumCtx(session, { fixedTokens, promptTokens, maxTokens, probe, warmUp = false }) {
+export function sessionNumCtx(session, { fixedTokens, promptTokens, maxTokens, probe, warmUp = false, spilled = false }) {
   const limit = ctxLimit(session)
   const extra = maxTokens + CTX_MARGIN
   const need = warmUp
@@ -105,7 +117,7 @@ export function sessionNumCtx(session, { fixedTokens, promptTokens, maxTokens, p
   let grew = false
   session.size ??= Math.min(limit, Math.max(OLLAMA_CTX_MIN, roundUp(fixedTokens * session.scale + TURN_ROOM_TOKENS + extra)))
   // Already loaded and big enough, whoever loaded it: any other size reloads it.
-  if (loaded !== null && loaded >= need) {
+  if (loaded !== null && loaded >= need && !(spilled && loaded > session.size)) {
     session.last = loaded
     return { numCtx: loaded, need, loaded, reason: loaded === session.size ? 'fit' : 'reuse-loaded', grew }
   }
@@ -165,9 +177,18 @@ export function speeds(n) {
 }
 
 /** How long an answer in the game takes at these speeds, or null when nothing was measured. */
-export function turnEstimateMs({ readTps, writeTps }) {
+export function turnEstimateMs({ readTps, writeTps }, newTokens = TURN_NEW_TOKENS) {
   if (readTps === null && writeTps === null) return null
-  return Math.round(1000 * ((readTps ? TURN_NEW_TOKENS / readTps : 0) + (writeTps ? TURN_ANSWER_TOKENS / writeTps : 0)))
+  return Math.round(1000 * ((readTps ? newTokens / readTps : 0) + (writeTps ? TURN_ANSWER_TOKENS / writeTps : 0)))
+}
+
+/**
+ * What a real turn had to read. Some models (Qwen3.5 and others that are not
+ * plain transformers) only go back to a few saved points of an earlier prompt,
+ * so they read far more than what changed, on every line.
+ */
+export function turnReadTokens(n) {
+  return Math.max(TURN_NEW_TOKENS, (n.prompt_tokens ?? 0) - (n.cached_tokens ?? 0))
 }
 
 /** `751.63M`, `8.0B`: millions of parameters. */
