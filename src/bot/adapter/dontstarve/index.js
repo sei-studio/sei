@@ -93,6 +93,7 @@ export function createDontStarveAdapter({ link, config, respawning }) {
         botName: link.botName,
         companions: () => config._seiCompanions ?? [],
         playerName: config.player_username ?? null,
+        playerUserid: () => link.playerUserid?.() ?? '',
         hasCaps,
         darkNeedsBrain: () => !lightMeans(link.state).any,
         state: () => link.state,

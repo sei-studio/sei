@@ -2,6 +2,7 @@
 // through the real brain: brain/index.js start(), its queue and the real
 // orchestrator, with a scripted model and a fake game. Timers are fake, so
 // "20 s of silence" is exact; file access and promises are real.
+import { EventEmitter } from 'node:events'
 import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs/promises'
@@ -51,23 +52,44 @@ function makeProvider(script) {
   }
 }
 
+/** Turns read files in real time: let time pass until `cond` holds. */
+const until = async (cond) => { for (let i = 0; i < 100 && !cond(); i++) await pass(200) }
+/** An action with a line: a turn that only acts on the player's line is asked again for one. */
+const act = (name) => ({ text: '', toolUses: [{ id: `s-${name}`, name: 'say', input: { text: 'ok' } }, { id: `a-${name}-${Math.random()}`, name, input: {} }] })
+/** A model call that fails. */
+const fails = () => { throw Object.assign(new Error('overloaded'), { status: 529 }) }
+/** Actions that run until they are aborted. */
+function longActions() {
+  const g = { running: [], log: [] }
+  g.run = (name, signal) => new Promise((resolve) => {
+    g.running.push(name)
+    g.log.push(`start ${name}`)
+    signal?.addEventListener?.('abort', () => {
+      g.running.splice(g.running.indexOf(name), 1)
+      g.log.push(`abort ${name}`)
+      resolve('aborted')
+    }, { once: true })
+  })
+  return g
+}
+
 let seq = 0
-async function companion(script, { name = 'Sui' } = {}) {
+async function companion(script, { name = 'Sui', game = null } = {}) {
   provider = makeProvider(script)
   const model = provider
   let handlers = null
   const said = []
   const adapter = {
     gameName: 'Minecraft',
-    listActions: () => ['gather'],
+    listActions: () => ['gather', 'goTo', 'follow', 'unfollow'],
     getActionSchema: () => z.object({ name: z.string().optional() }),
     getActionDescription: (n) => `do ${n}`,
     capabilityParagraph: () => 'caps',
     worldPrimer: () => 'world',
     actionRules: () => 'rules',
     eventAddendum: () => '',
-    executeAction: async () => 'done',
-    createSnapshotComposer: () => ({ next: () => 'SNAPSHOT' }),
+    executeAction: async (n, _args, o) => (game ? game.run(n, o?.signal ?? o) : 'done'),
+    createSnapshotComposer: () => ({ next: (o) => `SNAPSHOT last_action_result: ${o?.lastActionResult ?? ''}` }),
     attach: (h) => { handlers = h },
     chat: (t) => said.push(t),
     closeAnySessions: async () => {},
@@ -92,16 +114,17 @@ async function companion(script, { name = 'Sui' } = {}) {
   }
   const onQuit = vi.fn()
   const onHeld = vi.fn()
+  const onStarted = vi.fn()
   const inApp = []
   const brain = await start({
-    config, adapter, logger: quiet, onQuitRequested: onQuit, onGoodbyeHeld: onHeld, onSeiChatReply: (t) => inApp.push(t),
+    config, adapter, logger: quiet, onQuitRequested: onQuit, onGoodbyeStarted: onStarted, onGoodbyeHeld: onHeld, onSeiChatReply: (t) => inApp.push(t),
   })
   const line = async (text, more = {}) => {
     handlers.onChat({ username: 'Alex', text, addressed: true, playerSpoke: true, ...more })
     await pass(1_600)
   }
   const memory = () => fs.readFile(config.memory.memory_md_path, 'utf8').catch(() => '')
-  return { brain, model, said, inApp, line, onQuit, onHeld, memory, on: (k, e) => handlers[k](e) }
+  return { handlers, brain, model, said, inApp, line, onQuit, onHeld, onStarted, memory, on: (k, e) => handlers[k](e) }
 }
 
 beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] }) })
@@ -165,13 +188,15 @@ describe('a goodbye and the time before she is gone', () => {
     const c = await companion([quit('see you', { next_time: 'finish the roof' })])
     await c.line('gtg')
     await pass(3_000)
+    // Main hears of it when it starts, for a quit of the app during the wait.
+    expect(c.onStarted.mock.calls).toEqual([[{ nextStepHook: true }]])
     const stopped = c.brain.stop()
     // Synchronously, before the runtime can report a closed world.
     expect(c.onQuit).toHaveBeenCalledTimes(1)
     expect(c.onQuit.mock.calls[0][0]).toMatchObject({ nextStepHook: true })
     await settle()
     await stopped
-    expect(await c.memory()).toContain('Plan for next time in Minecraft: finish the roof')
+    expect((await c.memory()).split('Plan for next time in Minecraft: finish the roof')).toHaveLength(2)
     await pass(LEAVE_GRACE_MS * 2)
     expect(c.onQuit).toHaveBeenCalledTimes(1)
   })
@@ -215,6 +240,169 @@ describe('a goodbye and the time before she is gone', () => {
   })
 })
 
+describe('with an action running when she says goodbye', () => {
+  it('the action ends with the goodbye, and silence still lets her go', async () => {
+    const game = longActions()
+    const c = await companion([act('gather'), quit('cya')], { game })
+    await c.line('get some wood')
+    await until(() => game.running.length)
+    expect(game.running).toEqual(['gather'])
+    await c.line('gtg')
+    expect(c.said).toEqual(['ok', 'cya'])
+    expect(game.running).toEqual([])
+    await pass(LEAVE_GRACE_MS + 1_000)
+    expect(c.onQuit).toHaveBeenCalledTimes(1)
+    expect(game.log).toEqual(['start gather', 'abort gather'])
+  })
+
+  it('kept with "wait, stay": she knows what was stopped, and a later stop finds nothing left running', async () => {
+    const game = longActions()
+    const c = await companion([act('gather'), quit('cya'), say('ok staying'), { text: '', toolUses: [{ id: 'st', name: 'stop', input: {} }] }], { game })
+    await c.line('get some wood')
+    await until(() => game.running.length)
+    await c.line('gtg')
+    await c.line('no wait, stay')
+    expect(c.model.calls[2]).toContain('said goodbye, still in the game. gather was stopped for the goodbye')
+    await c.line('stop')
+    expect(game.running).toEqual([])
+    await pass(LEAVE_GRACE_MS * 2)
+    expect(c.onQuit).not.toHaveBeenCalled()
+  })
+
+  it('kept with a new order: only the new action runs, and stop reaches it', async () => {
+    const game = longActions()
+    const c = await companion([act('gather'), quit('cya'), act('goTo'), { text: '', toolUses: [{ id: 'st', name: 'stop', input: {} }] }, nothing], { game })
+    await c.line('get some wood')
+    await until(() => game.running.length)
+    await c.line('gtg')
+    await c.line('no wait, come here')
+    await until(() => game.running.length)
+    expect(game.running).toEqual(['goTo'])
+    await c.line('stop')
+    expect(game.running).toEqual([])
+  })
+
+  it('a follow ends with the goodbye through its own stop action', async () => {
+    const game = longActions()
+    const c = await companion([act('follow'), quit('cya'), say('ok staying')], { game })
+    await c.line('follow me')
+    await until(() => game.running.length)
+    await c.line('gtg')
+    expect(game.log).toEqual(['start follow', 'abort follow', 'start unfollow'])
+    await c.line('no stay')
+    expect(c.model.calls[2]).toContain('follow was stopped for the goodbye')
+  })
+
+  it('a goodbye with nothing running does not claim something was stopped', async () => {
+    const c = await companion([quit('cya'), say('ok staying')])
+    await c.line('gtg')
+    await c.line('no wait')
+    expect(c.model.calls[1]).toContain('said goodbye, still in the game')
+    expect(c.model.calls[1]).not.toContain('was stopped for the goodbye')
+  })
+})
+
+describe('what counts as an answer to her goodbye', () => {
+  it('only the reply to the line that kept her leaves without a wait, not a goodbye after more play', async () => {
+    const game = { run: async () => { await new Promise((r) => setTimeout(r, 5_000)); return 'gathered 3 oak_log' } }
+    const c = await companion([quit('cya'), act('gather'), quit('now bye')], { game })
+    await c.line('bye')
+    await c.line('wait, get me some wood first')
+    await pass(7_000)
+    expect(c.said).toEqual(['cya', 'ok', 'now bye'])
+    await pass(5_000)
+    expect(c.onQuit).not.toHaveBeenCalled()
+    await pass(LEAVE_GRACE_MS)
+    expect(c.onQuit).toHaveBeenCalledTimes(1)
+  })
+
+  it('a line that lands after the model answered but before quit_game runs keeps her', async () => {
+    let c = null
+    const late = () => {
+      let told = false
+      const input = {}
+      Object.defineProperty(input, 'farewell', {
+        enumerable: true,
+        get() {
+          if (!told) { told = true; c.on('onChat', { username: 'Alex', text: 'wait', addressed: true, playerSpoke: true }) }
+          return 'cya'
+        },
+      })
+      return { text: '', toolUses: [{ id: 'q-late', name: 'quit_game', input }] }
+    }
+    c = await companion([late, say('ok i stay')])
+    await c.line('gtg')
+    await pass(2_000)
+    expect(c.said).toContain('ok i stay')
+    await pass(LEAVE_GRACE_MS * 2)
+    expect(c.onQuit).not.toHaveBeenCalled()
+  })
+
+  it('the turn for the line that kept her fails for good: she goes, after a fresh wait, with her plan', async () => {
+    const c = await companion([quit('cya', { next_time: 'finish the roof' }), fails])
+    await c.line('gtg')
+    await c.line('thanks for today')
+    expect(c.onHeld).toHaveBeenCalledTimes(1)
+    await pass(15_000)
+    expect(c.onQuit).not.toHaveBeenCalled()
+    await pass(60_000)
+    expect(c.onQuit).toHaveBeenCalledTimes(1)
+    await settle()
+    expect(await c.memory()).toContain('finish the roof')
+  })
+
+  it('a failed call that works on the next try does not send her away', async () => {
+    const c = await companion([quit('cya'), fails, say('ok staying')])
+    await c.line('gtg')
+    await c.line('no stay')
+    await pass(80_000)
+    expect(c.said).toContain('ok staying')
+    expect(c.onQuit).not.toHaveBeenCalled()
+  })
+
+  it('on a group call too: the turn that answers the line fails, and she goes after a fresh wait', async () => {
+    const c = await companion([quit('cya'), fails])
+    c.brain.setCompanions(['Marv'])
+    c.brain.setVoiceCall(true)
+    c.brain.deliverSeiChat({ from: 'Alex', text: 'bye', voice: true })
+    await pass(3_000)
+    c.brain.deliverSeiChat({ from: 'Alex', text: 'thanks you two', voice: true })
+    await pass(5_000)
+    expect(c.onQuit).not.toHaveBeenCalled()
+    await pass(60_000)
+    expect(c.onQuit).toHaveBeenCalledTimes(1)
+  })
+
+  it("someone else's chat does not keep her when the player is known; the player's own line does", async () => {
+    const a = await companion([quit('cya'), nothing])
+    await a.line('gtg', { fromOwner: true })
+    await a.line('lol', { username: 'Bob', fromOwner: false })
+    await pass(LEAVE_GRACE_MS)
+    expect(a.onHeld).not.toHaveBeenCalled()
+    expect(a.onQuit).toHaveBeenCalledTimes(1)
+
+    const b = await companion([quit('cya'), say('ok')])
+    await b.line('gtg', { fromOwner: true })
+    await b.line('wait', { fromOwner: true })
+    await pass(LEAVE_GRACE_MS * 2)
+    expect(b.onQuit).not.toHaveBeenCalled()
+  })
+
+  it('a call opened during the wait keeps her: she greets and does not leave', async () => {
+    const c = await companion([quit('cya'), say('hey, whats up'), nothing])
+    await c.line('gtg')
+    await pass(3_000)
+    c.brain.setVoiceCall(true)
+    c.brain.deliverVoiceCallGreeting()
+    await pass(3_000)
+    expect(c.onHeld).toHaveBeenCalledTimes(1)
+    expect(c.inApp).toEqual(['hey, whats up'])
+    expect(c.model.calls[1]).not.toContain(NUDGES.goodbyeHeld)
+    await pass(LEAVE_GRACE_MS * 2)
+    expect(c.onQuit).not.toHaveBeenCalled()
+  })
+})
+
 describe('with a second companion', () => {
   it('both say goodbye: they do not wake or keep each other', async () => {
     const a = await companion([quit('bye alex')], { name: 'Sui' })
@@ -230,19 +418,90 @@ describe('with a second companion', () => {
     }
   })
 
-  it('a line for the other companion does not keep her; one for her does', async () => {
-    const a = await companion([quit('ok, off i go')], { name: 'Sui' })
-    await a.line('sui you can head out, marv stays')
-    await a.line('marv grab some wood', { suppressInterrupt: true })
-    await pass(LEAVE_GRACE_MS)
-    expect(a.onQuit).toHaveBeenCalledTimes(1)
+  // Through each game's real chat wires.
+  const games = {
+    Minecraft: async (c, roster) => {
+      const { startChat } = await import('../adapter/minecraft/behaviors/chat.js')
+      const { wireBotEvents } = await import('../adapter/minecraft/fsmWires.js')
+      const bot = new EventEmitter()
+      Object.assign(bot, { username: 'Sui', players: { Alex: {}, Sui: {}, ...Object.fromEntries(roster.map((n) => [n, {}])) }, entity: { position: { distanceTo: () => 5 } } })
+      startChat(bot, { player_username: 'Alex', player_display_name: 'Alex', _seiCompanions: roster }, null)
+      wireBotEvents(bot, c.handlers)
+      return { line: (text, who = 'Alex') => bot.emit('chat', who, text), join: (n) => { bot.players[n] = {} } }
+    },
+    Stardew: async (c, roster) => {
+      const { wireStardewEvents } = await import('../adapter/stardew/fsmWires.js')
+      const client = new EventEmitter()
+      wireStardewEvents(client, c.handlers, { botName: 'Sui', companions: () => roster })
+      return { line: (text, who = 'Alex') => client.emit('chat', { from: who, text, isHost: who === 'Alex' }), join() {} }
+    },
+    "Don't Starve Together": async (c, roster) => {
+      const { wireLinkEvents } = await import('../adapter/dontstarve/fsmWires.js')
+      const link = new EventEmitter()
+      wireLinkEvents(link, c.handlers, { botName: 'Sui', companions: () => roster, playerUserid: () => 'KU_alex' })
+      return { line: (text, who = 'Alex') => link.emit('chat', { name: who, userid: `KU_${who.toLowerCase()}`, text }), join() {} }
+    },
+  }
 
-    const b = await companion([quit('ok, off i go'), say('still here')], { name: 'Sui' })
-    await b.line('sui you can head out')
-    await b.line('actually sui stay')
-    await pass(LEAVE_GRACE_MS * 2)
-    expect(b.onQuit).not.toHaveBeenCalled()
-  })
+  for (const [game, wire] of Object.entries(games)) {
+    it(`${game}: a line that names only the other companion does not keep her; one for her or for nobody does`, async () => {
+      const a = await companion([quit('ok, off i go'), nothing])
+      const chat = await wire(a, ['Marv'])
+      chat.line('sui you can head out, marv stays')
+      await pass(2_000)
+      chat.line('marv chop some wood')
+      await pass(LEAVE_GRACE_MS)
+      expect(a.onHeld).not.toHaveBeenCalled()
+      expect(a.onQuit).toHaveBeenCalledTimes(1)
+
+      for (const text of ['actually sui stay', 'marv and sui, wait', 'wait, one more thing']) {
+        const b = await companion([quit('ok, off i go'), say('still here')])
+        const talk = await wire(b, ['Marv'])
+        talk.line('sui you can head out')
+        await pass(2_000)
+        talk.line(text)
+        await pass(LEAVE_GRACE_MS * 2)
+        expect(b.onQuit).not.toHaveBeenCalled()
+      }
+    }, 60_000)
+
+    it(`${game}: another person's chat does not keep her after the player's bye`, async () => {
+      const a = await companion([quit('cya'), nothing])
+      const chat = await wire(a, [])
+      chat.join('Bob')
+      chat.line('gtg')
+      await pass(2_000)
+      chat.line('lol', 'Bob')
+      await pass(LEAVE_GRACE_MS)
+      expect(a.onQuit).toHaveBeenCalledTimes(1)
+    }, 60_000)
+  }
+
+  it('on a group call: "bye marv" does not keep her, a line that names nobody does', async () => {
+    for (const [text, stays] of [['bye marv', false], ['wait you two', true], ['sui wait', true]]) {
+      const c = await companion([quit('later'), say('ok')])
+      c.brain.setCompanions(['Marv'])
+      c.brain.setVoiceCall(true)
+      c.brain.deliverSeiChat({ from: 'Alex', text: 'bye sui, gotta go', voice: true })
+      await pass(3_000)
+      c.brain.deliverSeiChat({ from: 'Alex', text, voice: true })
+      await pass(LEAVE_GRACE_MS * 2)
+      expect([text, c.onQuit.mock.calls.length]).toEqual([text, stays ? 0 : 1])
+    }
+  }, 60_000)
+
+  it('on a group call: the same for a companion who is on the call and not in this world', async () => {
+    const c = await companion([nothing, quit('later'), nothing])
+    c.brain.setVoiceCall(true)
+    c.brain.observeSeiChat({ from: 'Doc Marvin', text: 'hey all' })
+    await pass(3_000)
+    expect(c.model.calls).toHaveLength(1)
+    c.brain.deliverSeiChat({ from: 'Alex', text: 'bye sui, gotta go', voice: true })
+    await pass(3_000)
+    c.brain.deliverSeiChat({ from: 'Alex', text: 'bye doc marvin', voice: true })
+    await pass(LEAVE_GRACE_MS)
+    expect(c.onQuit).toHaveBeenCalledTimes(1)
+  }, 60_000)
 })
 
 describe('on a voice call and in the app', () => {

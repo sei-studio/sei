@@ -10,7 +10,10 @@ import {
   goodbyePlanPlace,
   noteGoodbyeHeld,
   consumeGoodbyesHeld,
+  noteGoodbyeStarted,
+  takeGoodbyeAtQuit,
 } from './sessionGoodbye';
+import { gameEndRoute } from './nextStepReach';
 
 beforeEach(() => _resetGoodbyeNotes());
 
@@ -83,5 +86,33 @@ describe('goodbye plan game (261020 review)', () => {
     expect(goodbyePlanPlace({ surface: 'call' }, 'minecraft')).toEqual({ surface: 'game', game: 'minecraft' });
     expect(goodbyePlanPlace({ surface: 'call' }, 'none')).toEqual({ surface: 'call' });
     expect(goodbyePlanPlace({ surface: 'call' }, undefined)).toEqual({ surface: 'call' });
+  });
+});
+
+describe('quitting Sei between her goodbye and her leaving', () => {
+  it('is her goodbye, so no check for a plan is kept for the next launch', () => {
+    noteGoodbyeStarted('sui', true);
+    const goodbye = takeGoodbyeAtQuit('sui');
+    expect(goodbye).toEqual({ companionEnded: true, nextStepHook: true });
+    expect(gameEndRoute({ reason: 'companion_quit', companionGoodbye: goodbye?.companionEnded === true })).toEqual({ kind: 'report', outcome: 'goodbye' });
+    expect(takeGoodbyeAtQuit('sui')).toBeNull();
+  });
+
+  it('is an ordinary quit when she stayed, had left already, or never said goodbye', () => {
+    expect(takeGoodbyeAtQuit('sui')).toBeNull();
+    noteGoodbyeStarted('sui', false);
+    noteGoodbyeHeld('sui');
+    expect(takeGoodbyeAtQuit('sui')).toBeNull();
+    noteGoodbyeStarted('sui', false);
+    noteCompanionGoodbye('sui', 'game', false);
+    consumeGoodbye('sui', 'game');
+    expect(takeGoodbyeAtQuit('sui')).toBeNull();
+  });
+
+  it("the bot's own quit message still brings the plan's line and game afterwards", () => {
+    noteGoodbyeStarted('sui', true);
+    takeGoodbyeAtQuit('sui');
+    noteCompanionGoodbye('sui', 'game', { hook: true, line: 'the roof is next', game: 'minecraft' });
+    expect(consumeGoodbye('sui', 'game')).toMatchObject({ nextStepHook: true, nextStepLine: 'the roof is next', nextStepGame: 'minecraft' });
   });
 });

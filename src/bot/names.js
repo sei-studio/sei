@@ -56,6 +56,23 @@ export function foldLatin(input) {
   })
 }
 
+/**
+ * Does this chat line say this name? Accents are folded on both sides, and the
+ * name counts only as a whole word.
+ *
+ * @param {unknown} message
+ * @param {unknown} name
+ * @returns {boolean}
+ */
+export function mentionsName(message, name) {
+  if (!name) return false
+  const text = foldLatin(String(message))
+  const want = foldLatin(String(name))
+  const esc = want.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  try { return new RegExp(`(^|[^a-z0-9_])${esc}([^a-z0-9_]|$)`, 'i').test(text) }
+  catch { return text.toLowerCase().includes(want.toLowerCase()) }
+}
+
 /** Minecraft usernames are at most 16 characters. */
 export const MC_USERNAME_MAX = 16
 

@@ -260,7 +260,10 @@ and reports `false`; a hook set by the goodbye adds `next_step_source:
 In a game she leaves some seconds after `quit_game` (`brain/leaving.js`, see
 bot-llm-internals.md). A world that closes in that time is still her goodbye;
 a line from the player keeps her there, saves no plan, and is counted in
-`bot_session_ended.goodbyes_held` (0 for most sessions).
+`bot_session_ended.goodbyes_held` (0 for most sessions). Quitting Sei in that
+time ends the session as `companion_quit` (`takeGoodbyeAtQuit`), with no check
+for a plan kept for the next launch; the plan is tagged once the bot has saved
+it (`tagGoodbyesAfterQuit`).
 
 **Player-ended sessions get the same hook (261011).** Most sessions end with
 the player (Stop, closing the world, hanging up), so main runs ONE small

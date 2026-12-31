@@ -156,6 +156,9 @@ export async function start(config, hooks = {}) {
     // The player answered her goodbye and she stayed (brain/leaving.js).
     // Counted by main for bot_session_ended.goodbyes_held.
     onGoodbyeHeld: () => emitLifecycle({ type: 'goodbye-held' }),
+    // She said goodbye and leaves in a few seconds: quitting Sei before then
+    // is still her goodbye (main closes the session before this process ends).
+    onGoodbyeStarted: (info) => emitLifecycle({ type: 'goodbye-started', nextStepHook: info?.nextStepHook === true }),
     // Voice calls (260705) — the bot called end_call(): ask main to hang up
     // the player's call (the bot stays in the game). The farewell say() was
     // already routed up before this fires, and the renderer drains its TTS

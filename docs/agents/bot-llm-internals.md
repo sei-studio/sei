@@ -23,14 +23,22 @@ coordinates — it calls registered tools only.
 **Leaving the game (`quit_game`, `src/bot/brain/leaving.js`).** The goodbye is
 sent at once; she is gone once it is sent and the player has had
 `LEAVE_GRACE_MS` (20 s) to answer. Silence lets her go, so she never stands
-around in a world that is closing (the reason the tool exists). A player line
-that is hers to answer keeps her in the game; the turn that answers it carries
-`NUDGES.goodbyeHeld`, and another `quit_game` in that turn leaves without a
-second wait. Until then nothing of her own starts: idle, teammate and
-game-event turns are skipped, a hit or a death still gets its turn. When the
-brain stops first (world closed, connection lost, Stop) the goodbye goes
-through at once, and the `next_time` plan is saved then, not at the call. What
-counts as leaving is prompt text shared by the games
+around in a world that is closing (the reason the tool exists). The goodbye
+stops the action she is running (`stopForGoodbye`). What keeps her: a line from
+the player that is hers to answer (not one that names only another companion,
+in chat or on a call, and not another person's when the adapter's `fromOwner`
+says so), also one that arrived just before the goodbye went out, and a call
+the player opens in that time. `last_action_result` then says that she said
+goodbye, is still here, and what was stopped. The turn that answers the line
+carries `NUDGES.goodbyeHeld`; another `quit_game` in that same response leaves
+without a second wait, a later one gets its own. If no turn can answer the line
+(its calls failed for good), the goodbye stands and a new wait starts. While she
+is leaving nothing of her own starts: idle, teammate and game-event turns are
+skipped, a hit or a death still gets its turn. When the brain stops first (world
+closed, connection lost, Stop, Sei quits) the goodbye goes through at once, and
+the `next_time` plan is saved then, not at the call. The interrupt button on a
+call is known to the renderer only: a goodbye it mutes does not hold her.
+What counts as leaving is prompt text shared by the games
 (`promptLibrary.buildSessionEndClause`): the player going away from the game, not a
 day, job or trip in it ending.
 

@@ -62,6 +62,26 @@ export const NOTE_TTL_MS = 2 * 60_000;
 
 const NONE: GoodbyeNote = { companionEnded: false, nextStepHook: false };
 
+/** Game sessions whose companion has said goodbye and is about to leave; the value = with a plan. */
+const started = new Map<string, boolean>();
+
+/** She called quit_game: she leaves in a few seconds unless the player keeps her. */
+export function noteGoodbyeStarted(characterId: string, hook: boolean): void {
+  started.set(characterId, hook);
+}
+
+/**
+ * Sei is quitting, and a live game session is closed before its bot process
+ * is. If she is on her way out, this is her goodbye: the bot saves its plan
+ * itself while it shuts down, so no check for a plan is kept for later.
+ * Null when she is not leaving.
+ */
+export function takeGoodbyeAtQuit(characterId: string): GoodbyeNote | null {
+  const hook = started.get(characterId);
+  started.delete(characterId);
+  return hook === undefined ? null : { companionEnded: true, nextStepHook: hook };
+}
+
 const notes = new Map<string, { note: GoodbyeNote; at: number }>();
 
 const key = (characterId: string, surface: GoodbyeSurface): string => `${surface}:${characterId}`;
@@ -106,6 +126,7 @@ export function consumeGoodbye(characterId: string, surface: GoodbyeSurface, now
   const k = key(characterId, surface);
   const entry = notes.get(k);
   notes.delete(k);
+  if (surface === 'game') started.delete(characterId);
   if (!entry || now - entry.at > NOTE_TTL_MS) return NONE;
   return entry.note;
 }
@@ -118,6 +139,7 @@ export function consumeGoodbye(characterId: string, surface: GoodbyeSurface, now
 const held = new Map<string, number>();
 
 export function noteGoodbyeHeld(characterId: string): void {
+  started.delete(characterId);
   held.set(characterId, (held.get(characterId) ?? 0) + 1);
 }
 
@@ -148,5 +170,6 @@ export function callEndHookProps(
 /** Tests only. */
 export function _resetGoodbyeNotes(): void {
   notes.clear();
+  started.clear();
   held.clear();
 }
