@@ -34,7 +34,7 @@ const OUT = path.join(WORK, String(FPS));
 const BASE = path.join(WORK, 'base');
 const PROFILE = 'Sei Island/profiles/local';
 /** In the order of the film; `fade`: this part fades in over the end of the one before. */
-const PARTS = [['view'], ['pages'], ['popup'], ['pickers'], ['before'], ['after', 0.3], ['acts'], ['idle-day', 0.3], ['idle-night', 0.3], ['swing']];
+const PARTS = [['view'], ['pages'], ['popup'], ['pickers', 0.3], ['before'], ['after', 0.3], ['acts'], ['idle-day', 0.3], ['idle-night', 0.3], ['swing', 0.3]];
 
 /** Three townspeople made up for this, next to Sui and Lyra. Each with a face of their own. */
 const MADE_UP = [
