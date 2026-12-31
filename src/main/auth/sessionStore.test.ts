@@ -28,9 +28,15 @@ import {
   saveJson,
   loadJson,
   removeJson,
+  createSessionStorageAdapter,
   sessionBackendKind,
   assertSingleSession,
 } from './sessionStore';
+
+import { applyBootScope } from './bootScope';
+import { getActiveScope, setActiveScope } from '../paths';
+import { resetStartupMarksForTest, startupMarkProps } from '../startupMarks';
+import { _resetForTests, getClient, setStorageAdapter } from './supabaseClient';
 
 let tmp: string;
 
@@ -131,5 +137,83 @@ describe('sessionStore', () => {
       await saveJson('sb-projref-auth-token', JSON.stringify({ access_token: 'B' }));
       expect(await assertSingleSession(true)).toBe(1);
     });
+  });
+});
+
+/**
+ * 261231: step 0a (main/index.ts) on the real session file and the real
+ * client: which profile a launch opens on, and the marks that split it.
+ */
+describe('boot scope from session.bin', () => {
+  const A = '6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b';
+  const B = '7a2b3c4d-5e6f-4a70-8b8c-9d0e1f2a3b4c';
+  const session = (id: string, expiresAt: number): string =>
+    JSON.stringify({ access_token: 'a.b.c', refresh_token: 'rt', expires_at: expiresAt, user: { id } });
+  const now = (): number => Math.floor(Date.now() / 1000);
+  let key: string;
+  let fetchSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('offline'));
+    launch();
+  });
+  afterEach(() => {
+    void getClient().auth.stopAutoRefresh();
+    _resetForTests();
+    setActiveScope(null);
+    vi.restoreAllMocks();
+  });
+
+  /** A fresh process: no client, no marks, the scope not known yet. */
+  function launch(): void {
+    _resetForTests();
+    resetStartupMarksForTest();
+    setActiveScope(null);
+    setStorageAdapter(createSessionStorageAdapter());
+    key = (getClient().auth as unknown as { storageKey: string }).storageKey;
+    resetStartupMarksForTest(); // drop the client's own first storage read
+  }
+  const sessionMarks = (): string[] => Object.keys(startupMarkProps()).filter((k) => k.startsWith('session_'));
+
+  it('a valid and an expired session both open on the account, without waiting on the network', async () => {
+    for (const exp of [now() + 3600, now() - 86_400]) {
+      await saveJson(key, session(A, exp));
+      expect(await applyBootScope()).toBe(A);
+      expect(getActiveScope()).toBe(A);
+    }
+    expect(sessionMarks()).toEqual(['session_file_read_ms', 'session_decrypted_ms']);
+    expect(fetchSpy.mock.calls.length).toBe(0);
+  });
+
+  it('no session file opens on local, with no decrypt mark', async () => {
+    expect(await applyBootScope()).toBeNull();
+    expect(getActiveScope()).toBe('local');
+    expect(sessionMarks()).toEqual(['session_file_read_ms']);
+  });
+
+  it('a broken session file, or one holding only a sign-in verifier, opens on local', async () => {
+    await writeFile(paths.sessionPath(), Buffer.from('not-encrypted-bytes'));
+    expect(await applyBootScope()).toBeNull();
+    expect(sessionMarks()).toEqual(['session_file_read_ms']);
+    await saveJson(`${key}-code-verifier`, 'v');
+    expect(await applyBootScope()).toBeNull();
+    expect(getActiveScope()).toBe('local');
+  });
+
+  it('two accounts on one computer: each launch opens on the one signed in last', async () => {
+    await saveJson(key, session(A, now() + 3600));
+    expect(await applyBootScope()).toBe(A);
+    await saveJson(key, session(B, now() + 3600));
+    launch();
+    expect(await applyBootScope()).toBe(B);
+    expect(getActiveScope()).toBe(B);
+  });
+
+  it('the marks carry times only, nothing of the session', async () => {
+    await saveJson(key, session(A, now() + 3600));
+    await applyBootScope();
+    for (const v of Object.values(startupMarkProps())) expect(Number.isInteger(v)).toBe(true);
   });
 });

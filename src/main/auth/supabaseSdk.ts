@@ -17,10 +17,15 @@
  */
 import type * as SupabaseJs from '@supabase/supabase-js';
 import { bundleRequire } from '../bundleRequire';
+import { markStartup } from '../startupMarks';
 
 let sdk: typeof SupabaseJs | null = null;
 
 export function supabaseSdk(): typeof SupabaseJs {
-  if (!sdk) sdk = bundleRequire()('@supabase/supabase-js') as typeof SupabaseJs;
+  if (!sdk) {
+    markStartup('supabase_load_start');
+    sdk = bundleRequire()('@supabase/supabase-js') as typeof SupabaseJs;
+    markStartup('supabase_loaded');
+  }
   return sdk;
 }

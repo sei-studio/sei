@@ -25,6 +25,7 @@ import { safeStorage } from 'electron';
 import { readFile, writeFile, mkdir, unlink, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { paths } from '../paths';
+import { markStartup } from '../startupMarks';
 import type { StorageAdapter } from './supabaseClient';
 
 async function readDict(): Promise<Record<string, string>> {
@@ -32,12 +33,15 @@ async function readDict(): Promise<Record<string, string>> {
   try {
     buf = await readFile(paths.sessionPath());
   } catch (err) {
+    markStartup('session_file_read');
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {};
     throw err;
   }
+  markStartup('session_file_read');
   let raw: string;
   try {
     raw = safeStorage.decryptString(buf);
+    markStartup('session_decrypted');
   } catch (decryptErr) {
     // WR-05: distinguish transient keychain unavailability from permanent
     // corruption. safeStorage.decryptString can throw when:

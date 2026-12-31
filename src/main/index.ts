@@ -1342,6 +1342,7 @@ async function bootstrap(): Promise<void> {
   // commit and preload fetch go through it); bootYield.ts. The scope read
   // below already awaits a file read, so nothing new can run in between.
   await yieldToMainLoop();
+  markStartup('scope_yield_done');
 
   // 0a. Per-profile partitioning (260603) — determine the active scope from
   //     the persisted Supabase session BEFORE any per-account store is read or
@@ -1357,6 +1358,7 @@ async function bootstrap(): Promise<void> {
   //     locked the user on the sign-in panel (see persistedSessionUserId).
   try {
     const { applyBootScope } = await import('./auth/bootScope');
+    markStartup('scope_module_loaded');
     const bootScope = await applyBootScope({ warn: (m) => logger.warn(m) });
     logger.info(`active profile scope: ${bootScope ?? 'local'}`);
     markStartup('scope');
