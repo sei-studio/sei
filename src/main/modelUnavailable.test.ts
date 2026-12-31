@@ -160,12 +160,20 @@ describe('retired Gemini ids map to the live default at build time (T759)', () =
     warn.mockRestore();
   });
 
-  it.each(['gemini-2.5-flash-lite', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-1.5-pro-latest', 'models/gemini-2.5-flash'])(
-    '%s -> default',
-    async (id) => {
+  it.each([
+    ['gemini-2.5-pro', 'gemini-3.5-flash-lite'],
+    ['gemini-1.5-pro-latest', 'gemini-3.5-flash-lite'],
+    ['models/gemini-2.5-flash', 'gemini-3.5-flash-lite'],
+    ['gemini-2.0-flash', 'gemini-3.1-flash-lite'],
+    ['gemini-2.5-flash-lite', 'gemini-2.5-flash-lite'],
+  ])(
+    '%s -> %s',
+    async (id, want) => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-31T12:00:00Z'));
       vi.spyOn(console, 'warn').mockImplementation(() => {});
       cfg.value = { provider: 'gemini', provider_config: { gemini: { model: id } } };
-      expect((await buildLocalProviderFor('gemini')).model).toBe('gemini-3.5-flash-lite');
+      expect((await buildLocalProviderFor('gemini')).model).toBe(want);
+      clock.mockRestore();
     },
   );
 

@@ -121,9 +121,9 @@ describe('surface_error model_id (261221, T759)', () => {
   });
 
   it('renderer-sent surface_error (voice, backseat) gets it too; user-made names stay custom', () => {
-    noteAnalyticsConfig({ provider: 'openai', provider_config: { openai: { model: 'gpt-5-nano' } } });
+    noteAnalyticsConfig({ provider: 'openai', provider_config: { openai: { model: 'gpt-5.4-mini' } } });
     capture('surface_error', { surface: 'voice', error_class: 'bad_request' });
-    expect(lastCall().properties.model_id).toBe('gpt-5-nano');
+    expect(lastCall().properties.model_id).toBe('gpt-5.4-mini');
     expect(lastCall().properties.model_remapped).toBe(false);
     noteAnalyticsConfig({ provider: 'openai', provider_config: { openai: { model: 'ft:gpt-4o:acme:sarah:1' } } });
     capture('surface_error', { surface: 'backseat', error_class: 'turn_bad_request' });
@@ -136,7 +136,7 @@ describe('surface_error model_id (261221, T759)', () => {
   it('the default model when none is stored; other events do not carry it', () => {
     noteAnalyticsConfig({ provider: 'openai', provider_config: {} });
     captureSurfaceError('chat', 'bad_request');
-    expect(lastCall().properties.model_id).toBe('gpt-5-mini');
+    expect(lastCall().properties.model_id).toBe('gpt-6-luna');
     capture('chat_sent', {});
     expect(lastCall().properties).not.toHaveProperty('model_id');
   });

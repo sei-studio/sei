@@ -58,7 +58,7 @@ describe('Change key on API key', () => {
     expect(labels(page)).not.toContain('Save anyway');
   });
 
-  it.each(['no_credit', 'unreachable', 'maybe_rejected'])('%s: the old key stays, and "Save anyway" takes the new one', async (v) => {
+  it.each(['no_credit', 'unreachable', 'maybe_rejected', 'model_refused'])('%s: the old key stays, and "Save anyway" takes the new one', async (v) => {
     verdict = v;
     const page = await typeKey('sk-new');
     await press(page, 'Save');

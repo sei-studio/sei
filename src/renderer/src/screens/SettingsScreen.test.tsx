@@ -305,7 +305,7 @@ describe('Playtime model picker (W5 china-compat, moved 261110)', () => {
     expect(src.includes('model: id }')).toBe(true);
     expect(src.includes('provider_config: pc')).toBe(true);
     // The current-model readout falls back to the catalog default.
-    expect(src.includes('stored ?? DEFAULT_MODELS[provider]')).toBe(true);
+    expect(src.includes(': DEFAULT_MODELS[provider];')).toBe(true);
   });
 
   it('W5.3: every typed error token maps to a human string', () => {

@@ -170,6 +170,7 @@ describe('API key with no key saved', () => {
     ['no_credit', /^Your OpenAI key has no credit, so you're still on Sei\./],
     ['unreachable', /^Couldn't check the key with OpenAI, so you're still on Sei\./],
     ['maybe_rejected', /^OpenAI refused the key, so you're still on Sei\./],
+    ['model_refused', /^This model isn't available with your key\. Pick another one\.$/],
   ] as const) {
     it(`${verdict}: still on Sei, the line says why, the key is kept and one press tries again`, async () => {
       main.verdict = verdict;

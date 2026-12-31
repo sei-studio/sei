@@ -13,8 +13,8 @@
  *     request is made again from the chat rows, without any talk before the
  *     line, since the cause may be there;
  *   - refused with and without the talk before it, a line is left out of the
- *     next requests, and hidden from her for good once it is clear that not
- *     every request is refused (bot/brain/llm/refusedTalk.js, which also says
+ *     next requests, read once more when one of those went through, and hidden
+ *     from her for good when that is refused (bot/brain/llm/refusedTalk.js, which also says
  *     when older talk stays out). Hidden rows are written down by row id
  *     (chatStore appendRefusal), and every prompt reads the rows through
  *     modelRows. The chat window shows everything as always.
@@ -116,8 +116,8 @@ export async function callUnlessRefused(llm: Pick<LlmProvider, 'call'>, params: 
   const here = (): boolean => scopeNow() === scope;
   if (!isRefusedStop(first.stopReason)) {
     const waited = talk.waiting;
-    const hide = talk.passed(full);
-    if (here() && talk.waiting !== waited) await note(plan, talk, hide);
+    talk.passed(full);
+    if (here() && talk.waiting !== waited) await note(plan, talk, []);
     return first;
   }
   let hide = talk.refused(full);
@@ -133,7 +133,8 @@ export async function callUnlessRefused(llm: Pick<LlmProvider, 'call'>, params: 
         outcome = 'failed';
         res = await llm.call({ ...params, messages: withNote(rows?.rebuild ? rows.rebuild(rowsFor(rows.history, short.out)) : params.messages, plan.greeting ? REFUSED_GREETING_NOTE : REFUSED_RETRY_NOTE) });
         outcome = isRefusedStop(res.stopReason) ? 'refused' : 'answered';
-        hide = [...hide, ...(outcome === 'refused' ? talk.refused(short) : talk.passed(short))];
+        if (outcome === 'refused') hide = [...hide, ...talk.refused(short)];
+        else talk.passed(short);
       }
     }
   } finally {

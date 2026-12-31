@@ -12,7 +12,8 @@ function chat(refuses) {
     const plan = t.plan(view, opts)
     const sent = [...view.filter((x) => !plan.out.includes(x)), ...(id ? [id] : [])]
     const bad = refuses(sent)
-    hidden.push(...(bad ? t.refused(plan) : t.passed(plan)))
+    if (bad) hidden.push(...t.refused(plan))
+    else t.passed(plan)
     return { bad, sent, plan }
   }
   return {
@@ -50,13 +51,29 @@ describe('older talk', () => {
 })
 
 describe('a line refused with and without older talk', () => {
-  it('is hidden when the next request goes through', () => {
+  it('is read once more when a request without it went through, and hidden when that is refused', () => {
     const c = chat((s) => s.includes('bad'))
     c.say('a')
     expect(c.say('bad')).toMatchObject({ calls: 2, answered: false })
-    expect(c.hidden).toEqual([])
     expect(c.say('b')).toMatchObject({ calls: 1, sent: ['a', 'b'] })
+    expect(c.hidden).toEqual([])
+    expect(c.t.mayReturn).toEqual(['bad'])
+    expect(c.say('c')).toMatchObject({ calls: 2, answered: true, sent: ['c'] })
     expect(c.hidden).toEqual(['bad'])
+    // Never again.
+    for (const x of ['d', 'e']) expect(c.say(x).calls).toBe(1)
+    expect(c.t.active).toBe(false)
+  })
+
+  it('refused twice by chance: it is not lost', () => {
+    let n = 0
+    const c = chat(() => [2, 3].includes(n += 1))
+    c.say('a')
+    expect(c.say('stop')).toMatchObject({ calls: 2, answered: false })
+    c.say('b')
+    expect(c.say('c')).toMatchObject({ calls: 1, sent: ['a', 'stop', 'b', 'c'] })
+    expect(c.hidden).toEqual([])
+    expect(c.t.active).toBe(false)
   })
 
   it('two in a row: back once a request went through, then both are hidden', () => {
@@ -87,7 +104,7 @@ describe('a line refused with and without older talk', () => {
     t.passed(t.plan([]))
     expect(t.refused(t.plan([], { own: ['b'], cut: true, asked: true }))).toEqual(['b'])
     expect(t.waiting).toEqual(['a'])
-    expect(t.passed(t.plan([], { own: ['a'], cut: true, asked: true }))).toEqual([])
+    t.passed(t.plan([], { own: ['a'], cut: true, asked: true }))
     expect(t.waiting).toEqual([])
   })
 

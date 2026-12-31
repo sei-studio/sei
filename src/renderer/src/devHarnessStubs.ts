@@ -86,7 +86,7 @@ if (import.meta.env.DEV && w && w.sei == null && new URLSearchParams(w.location.
     params.get('dashshot') === 'signinmodal' ||
     (params.get('dashshot') === 'screen' && params.get('modal') === 'signin');
   // ?dashshot=voicekey (261020, T158): the ElevenLabs key surfaces.
-  // `&backend=local` for My key (default Sei Cloud), `&key=1` for a saved key.
+  // `&backend=local` for an API key (default Sei Cloud), `&key=1` for a saved key.
   const voiceKeyMode = (params.get('dashshot') ?? '') === 'voicekey';
   const voiceKeyBackend = params.get('backend') === 'local' ? 'local' : 'cloud-proxy';
   const voiceKeySaved = params.get('key') === '1';

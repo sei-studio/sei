@@ -251,7 +251,7 @@ export function defaultVoiceTab(
 
 /**
  * Where Settings shows the ElevenLabs key field (261020, T158):
- *   - 'byok'           → local (My key) backend with the ElevenLabs engine:
+ *   - 'byok'           → local (API key) backend with the ElevenLabs engine:
  *                        the key powers every voice and Scribe, so a missing
  *                        key is a warning (unchanged since 260725).
  *   - 'cloud-optional' → Sei Cloud: an OPTIONAL key, only for voices from the

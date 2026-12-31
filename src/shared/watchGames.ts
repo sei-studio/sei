@@ -28,6 +28,7 @@ export const WATCH_GAMES: readonly WatchGame[] = [
   { id: 'escape-the-backrooms', name: 'Escape the Backrooms' },
   { id: 'factorio', name: 'Factorio' },
   { id: 'genshin-impact', name: 'Genshin Impact', aliases: ['Genshin'] },
+  { id: 'hearts-of-iron-4', name: 'Hearts of Iron IV', aliases: ['Hearts of Iron 4', 'Hearts of Iron', 'HoI4', 'HOI IV'], otherGameAfter: ['ii', 'iii'] },
   { id: 'hytale', name: 'Hytale' },
   { id: 'icarus', name: 'Icarus', otherGameBefore: ['kid'] },
   { id: 'medieval-dynasty', name: 'Medieval Dynasty' },

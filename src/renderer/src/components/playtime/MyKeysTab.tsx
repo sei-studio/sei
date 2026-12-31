@@ -15,6 +15,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { UserConfig } from '@shared/characterSchema';
 import { DEFAULT_MODELS } from '@shared/llmCatalog';
+import { resolveRetiredModel } from '../../../../bot/brain/llm/modelRetirement.js';
 import { OLLAMA_PICK_COPY } from '@shared/ollamaGame';
 import {
   DEFAULT_SPEND_ALERT_USD,
@@ -129,12 +130,13 @@ export function BrainSection({
     };
   }, []);
 
-  const stored = (() => {
-    const entry = (cfg.provider_config as Record<string, unknown> | undefined)?.[provider];
-    const m = entry && typeof entry === 'object' ? (entry as { model?: unknown }).model : undefined;
-    return typeof m === 'string' && m.trim() ? m.trim() : undefined;
+  const model = (() => {
+    const raw = (cfg.provider_config as Record<string, unknown> | undefined)?.[provider];
+    const { model: m, base_url: base } = (raw && typeof raw === 'object' ? raw : {}) as { model?: unknown; base_url?: unknown };
+    const saved = typeof m === 'string' && m.trim() ? m.trim() : DEFAULT_MODELS[provider];
+    // T898: a saved id its provider shut down runs its replacement; show that one.
+    return resolveRetiredModel(provider, saved, { baseURL: typeof base === 'string' ? base.trim() : null }).model;
   })();
-  const model = stored ?? DEFAULT_MODELS[provider];
 
   const onPickModel = async (id: string): Promise<void> => {
     const mine = ++pick.current;

@@ -14,9 +14,8 @@
  * the recommended card adds .planCardRecommended + .planTag.
  *
  * Dollar amounts on this screen are limited to the plan cards (the top up
- * packages live in TopUpModal). Plan cards carry positioning copy only —
- * never credit amounts (260725), plus about how many hours the paid plans
- * last (261230).
+ * packages live in TopUpModal). Every plan card has the same three short
+ * lines, never credit amounts (260725, 261231).
  * Source: docs/design/UI-REDESIGN-PARTY.md §4.8 + the 260725 sketch.
  */
 
@@ -250,25 +249,25 @@
   margin: 2px 0 0;
 }
 
-/* 261230: about how long the plan lasts, under the blurb on Quest and Party. */
-.planHours {
+/* 261231: the two short lines under the blurb. */
+.planDetail {
   font-family: var(--sans);
   font-size: 13px;
   line-height: 1.4;
   color: var(--text-2);
-  text-wrap: pretty;
-}
-
-/* Break after punctuation, not inside "20時間" / "小时". */
-.planHours:lang(ja),
-.planHours:lang(zh) {
-  word-break: keep-all;
-  overflow-wrap: anywhere;
 }
 
 .planCardActions {
   margin-top: auto;
   padding-top: var(--gap-group);
+}
+
+/* What the hours on the cards mean. */
+.planNote {
+  font-family: var(--sans);
+  font-size: 13px;
+  color: var(--muted);
+  margin: 0;
 }
 
 /* "Your Party plan renews on …" / "… will not renew" note under the cards. */

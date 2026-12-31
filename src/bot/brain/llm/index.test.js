@@ -95,7 +95,7 @@ describe('openai-compat provider call', () => {
     }))
     const p = createLlmProvider({
       anthropic: baseConfig.anthropic,
-      llm: { provider: 'openai', providers: { openai: { api_key: 'sk-x', model: 'gpt-4o-mini' } } },
+      llm: { provider: 'openai', providers: { openai: { api_key: 'sk-x', model: 'gpt-5.2' } } },
     }, { fetchImpl })
     const out = await p.call({
       systemBlocks: [{ type: 'text', text: 'sys' }],
@@ -107,7 +107,7 @@ describe('openai-compat provider call', () => {
     expect(url).toBe('https://api.openai.com/v1/chat/completions')
     expect(opts.headers.authorization).toBe('Bearer sk-x')
     const body = JSON.parse(opts.body)
-    expect(body.model).toBe('gpt-4o-mini')
+    expect(body.model).toBe('gpt-5.2')
     expect(body.messages[0]).toEqual({ role: 'system', content: 'sys' })
     expect(out.text).toBe('hi')
     expect(out.toolUses).toEqual([{ id: 'c1', name: 'go', input: { x: 1 } }])

@@ -2,7 +2,7 @@
 // live default, Gemini 3 thought signatures survive the tool loop, model-gone
 // answers classify as 'model', and OpenAI reasoning models get a request
 // shape they accept.
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createLlmProvider } from './index.js'
 import {
   GEMINI_REPLACEMENT_MODEL,
@@ -33,11 +33,11 @@ beforeEach(() => {
 
 describe('retired Gemini ids', () => {
   it('recognises the 1.x / 2.0 / 2.5 ids only, for gemini only', () => {
-    for (const id of ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-2.0-flash-001',
+    for (const id of ['gemini-2.5-flash', 'gemini-2.5-flash-lite-preview-09-2025', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-2.0-flash-001',
       'gemini-1.5-flash', 'gemini-1.5-pro-latest', 'gemini-pro', 'models/gemini-2.5-flash', ' gemini-2.5-flash ']) {
       expect(isRetiredModel('gemini', id)).toBe(true)
     }
-    for (const id of ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-flash-latest', 'gemma-3-27b-it', 'gemini-25-flash']) {
+    for (const id of ['gemini-2.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-flash-latest', 'gemma-3-27b-it', 'gemini-25-flash']) {
       expect(isRetiredModel('gemini', id)).toBe(false)
     }
     expect(isRetiredModel('openrouter', 'gemini-2.5-flash')).toBe(false)
@@ -126,6 +126,8 @@ describe('model unavailable recognition', () => {
     expect(isModelUnavailableError(new Error('gemini API 400: {"error":{"code":400,"message":"API key not valid.","status":"INVALID_ARGUMENT"}}'))).toBe(false)
     expect(isModelUnavailableError(new Error('gemini API 404: Not Found'))).toBe(false)
     expect(isModelUnavailableError(null)).toBe(false)
+    // A server error may pass, whatever it says about the model.
+    for (const s of [500, 502, 503, 529]) expect(isModelUnavailableError(new Error(`openai API ${s}: {"error":{"message":"No available channel for model x","code":"model_not_found"}}`)), String(s)).toBe(false)
   })
 
   it("the bot's MC telemetry class is 'model' (was 'other')", () => {
@@ -136,6 +138,10 @@ describe('model unavailable recognition', () => {
 })
 
 describe('OpenAI reasoning request shape', () => {
+  // Before the ids below were shut down (modelRetirement.js).
+  beforeEach(() => vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-01T00:00:00Z') }))
+  afterEach(() => vi.useRealTimers())
+
   it('classifies model families', () => {
     for (const m of ['gpt-5', 'gpt-5-mini', 'gpt-5-nano', 'gpt-5-mini-2025-08-07', 'gpt-5.1', 'gpt-5.4', 'gpt-6-luna', 'gpt-6.1-sol', 'o1', 'o3', 'o3-mini', 'o4-mini', 'openai/gpt-5-mini']) {
       expect(isOpenAIReasoningModel(m)).toBe(true)
