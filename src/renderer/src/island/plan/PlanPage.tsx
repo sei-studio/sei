@@ -130,11 +130,11 @@ export function PlanPage(): React.ReactElement {
                 on={false}
                 title={t('ChatGPT plan')}
                 lines={[
-                  <>
-                    {t('Use your ChatGPT Plus or Pro plan in Sei.')} <InfoTip label={t('About the ChatGPT plan')} text={chatgptPlanDisclosure(t)} />
-                  </>,
+                  t('Use your ChatGPT Plus or Pro plan in Sei.'),
                   t('No API key needed'),
-                  t('Counts towards your ChatGPT limits'),
+                  <>
+                    {t('Counts towards your ChatGPT limits')} <InfoTip label={t('About the ChatGPT plan')} text={chatgptPlanDisclosure(t)} />
+                  </>,
                 ]}
               >
                 <ChatgptPlanSettings active={false} compact onUsePlan={() => p.askSwitch('chatgpt')} />

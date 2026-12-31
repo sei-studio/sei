@@ -13,9 +13,11 @@ export interface MachineViewProps {
   size: { w: number; h: number };
   chosen: number;
   over: number;
+  /** The first picture is there. */
+  onShown: () => void;
 }
 
-export function MachineView({ games, machine: { w, h, k }, size, chosen, over }: MachineViewProps): React.ReactElement {
+export function MachineView({ games, machine: { w, h, k }, size, chosen, over, onShown }: MachineViewProps): React.ReactElement {
   const host = useRef<HTMLDivElement | null>(null);
   const worker = useRef<Worker | null>(null);
   const [live, setLive] = useState(() => document.visibilityState !== 'hidden');
@@ -33,6 +35,7 @@ export function MachineView({ games, machine: { w, h, k }, size, chosen, over }:
     const w = (worker.current = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }));
     w.onmessage = (e: MessageEvent<Shown>) => {
       el.dataset.shown = String(e.data.chosen);
+      onShown();
     };
     w.onerror = (e) => console.warn('[sei] the arcade machine could not be drawn', e.message);
     const off = canvas.transferControlToOffscreen();
@@ -47,7 +50,7 @@ export function MachineView({ games, machine: { w, h, k }, size, chosen, over }:
       worker.current = null;
       canvas.remove();
     };
-  }, [games]);
+  }, [games, onShown]);
   useEffect(() => {
     worker.current?.postMessage({ ...size, chosen, over, live } satisfies Show);
   }, [games, size, chosen, over, live]);

@@ -234,6 +234,11 @@ export class Engine {
       const [palette] = await Promise.all([this.frost.palette(this.data.palette), this.frost.sky(bytesOf(this.sky), false)]);
       if (!this.cold) { this.cold = { palette: paletteTex(palette) }; this.trash.push(this.cold.palette); }
     }
+    if (on && !this.ice) { // one waterfall at a time: together they hold the window for a tenth of a second
+      const ice: NonNullable<Engine['ice']> = [];
+      for (const f of FALLS) { await new Promise((r) => setTimeout(r)); const { lo, ...part } = iceAt(f, R); ice.push({ g: points(part), lo }); }
+      if (!this.ice) { this.ice = ice; this.trash.push(...ice.map((i) => i.g)); }
+    }
     if (this.winter !== on || !!this.uWinter.value === on) return;
     this.uWinter.value = on ? 1 : 0;
     this.flakes = this.falling;
@@ -241,7 +246,6 @@ export class Engine {
     void this.skies();
     for (const o of [...this.still.children]) if (o instanceof Points) this.snowfall(o);
     this.still.remove(...this.icicles);
-    if (on && !this.ice) this.ice = FALLS.map((f) => { const { lo, ...part } = iceAt(f, R), g = points(part); this.trash.push(g); return { g, lo }; });
     this.icicles = on ? this.ice!.map(({ g, lo }) => this.put(g, lo, [0, 0, 0], 0, 0, 0, '-')) : [];
     this.redraw();
   }

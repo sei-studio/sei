@@ -1,4 +1,5 @@
 /** The light round the usage button (T904): who has one, and how high it goes. */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { glows, H, paintGlow, W } from './usageGlow';
 
@@ -29,5 +30,10 @@ describe('usage glow', () => {
   it('breathes in a loop: the end meets the start', () => {
     expect(paint('quest', 12, 0.25)).not.toEqual(paint('quest', 12, 0.75));
     expect(paint('quest', 4, 1)).toEqual(paint('quest', 4, 0));
+  });
+  it('an almost empty star is grey: its colour sits on the icon, where the blue of every rail icon would win', () => {
+    const css = readFileSync(new URL('./Island.module.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/\.rail svg \{[^}]*color: var\(--isl-blue\)/);
+    expect(css).toMatch(/\.rail \.lowStar > svg \{\s*color: #5b6c93;/);
   });
 });
