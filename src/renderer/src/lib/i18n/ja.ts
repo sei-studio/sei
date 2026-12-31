@@ -2764,6 +2764,7 @@ export const JA: Record<string, string> = {
   "Sei can't read the island's file right now. Nothing in it was changed.": "今は島のファイルを読み込めません。中身は変更していません。",
   'The island was restored from an earlier day, so the newest things may be missing.': '島を以前の日の状態に戻しました。最近のものは一部なくなっているかもしれません。',
   "The island's file was damaged, so it starts anew. The old file was kept.": "島のファイルが壊れていたため、最初から始まります。古いファイルは残してあります。",
+  "View angle": "視点",
   "Flat or diagonal view": "正面または斜めの表示",
   "Guild": "ギルド",
   "Arcade": "ゲームセンター",

@@ -2764,6 +2764,7 @@ export const RU: Record<string, string> = {
   "Sei can't read the island's file right now. Nothing in it was changed.": "Sei сейчас не может прочитать файл острова. В нём ничего не изменено.",
   'The island was restored from an earlier day, so the newest things may be missing.': 'Остров восстановлен по копии за более ранний день, поэтому самого нового может не хватать.',
   "The island's file was damaged, so it starts anew. The old file was kept.": "Файл острова был повреждён, поэтому всё начинается заново. Старый файл сохранён.",
+  "View angle": "Ракурс",
   "Flat or diagonal view": "Вид прямо или по диагонали",
   "Guild": "Гильдия",
   "Arcade": "Аркада",

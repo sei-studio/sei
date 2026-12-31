@@ -2764,6 +2764,7 @@ export const PT_BR: Record<string, string> = {
   "Sei can't read the island's file right now. Nothing in it was changed.": "O Sei não consegue ler o arquivo da ilha agora. Nada nele foi alterado.",
   'The island was restored from an earlier day, so the newest things may be missing.': 'A ilha foi restaurada a partir de um dia anterior, então o que é mais recente pode estar faltando.',
   "The island's file was damaged, so it starts anew. The old file was kept.": "O arquivo da ilha estava danificado, então ela começa de novo. O arquivo antigo foi guardado.",
+  "View angle": "Ângulo",
   "Flat or diagonal view": "Vista de frente ou na diagonal",
   "Guild": "Guilda",
   "Arcade": "Fliperama",

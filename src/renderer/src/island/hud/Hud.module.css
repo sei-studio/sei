@@ -220,6 +220,16 @@
     padding: 12px 20px 20px;
   }
 
+  /* The one time the hint is there too, the panel goes up over the corner buttons: the yellow button has to be in sight. */
+  .call:has(.help) {
+    max-height: calc(100% - 140px - var(--edge));
+  }
+
+  .call .go {
+    position: sticky;
+    bottom: 0;
+  }
+
   .seat {
     display: flex;
   }
@@ -843,6 +853,33 @@ i.sideFace {
   background-position: 0 0;
   background-size: 832px 480px;
   image-rendering: pixelated;
+}
+
+/* In a small window a narrower box, so that it fits beside what it is about. */
+@media (max-width: 1160px) {
+  .tour {
+    width: 400px;
+  }
+
+  .tourSay {
+    gap: 12px;
+    padding-right: 12px;
+  }
+
+  .tourWho {
+    width: 100px;
+    height: 80px;
+  }
+
+  .tourWho img,
+  .tourWho > :first-child {
+    width: 80px !important;
+    height: 80px !important;
+  }
+
+  .tourWho > i {
+    right: -4px;
+  }
 }
 
 .tourRows {

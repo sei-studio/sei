@@ -312,7 +312,7 @@ describe('the other view', () => {
   it('one quiet button without a word goes there and back, and leaves while a companion is clicked or a page is open', async () => {
     const s = await open();
     const view = (): MiniElement | null => page.find('[data-key="view"]');
-    expect([view()!.getAttribute('aria-label'), view()!.getAttribute('title'), view()!.textContent, view()!.hasAttribute('tabindex')]).toEqual(['Flat or diagonal view', null, 'View', false]);
+    expect([view()!.getAttribute('aria-label'), view()!.getAttribute('title'), view()!.textContent, view()!.hasAttribute('tabindex')]).toEqual(['Flat or diagonal view', null, 'View angle', false]);
     await page.click(view());
     expect(scenes.view).toBe('flat');
     await page.click(view());

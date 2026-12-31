@@ -102,23 +102,23 @@ export function Hud({ party, playerName, onView, say }: HudProps): React.ReactEl
         {quick ? null : (
           <>
             <Small icon="letter" label={t('Letters')} name={unread ? t('Letters, {n} new', { n: unread }) : undefined} onClick={toggleLetters} open={box === 'letters'} isNew={unread > 0} />
-            <Small icon="view" label={t('View')} name={t('Flat or diagonal view')} onClick={onView} />
+            <Small icon="view" label={t('View angle')} name={t('Flat or diagonal view')} onClick={onView} />
             <Small icon="settings" label={t('Settings')} onClick={() => navigate({ kind: 'settings' })} />
             <Small icon="help" label={t('Labels')} name={t('Show all labels')} onClick={toggleLabels} pressed={labels} />
           </>
         )}
       </div>
 
-      {/* The letters take their place. */}
+      {/* The letters take their place; the card does in a small window. */}
       {quick || box === 'letters' ? null : (
         <>
           {/* The rail has its own star. */}
           {showRail ? null : (
-            <div className={styles.left} data-hud>
+            <div className={`${styles.left} ${box === 'card' ? styles.covered : ''}`} data-hud>
               <UsageButton onClick={() => navigate({ kind: 'credits', from: 'nav' })} />
             </div>
           )}
-          <div className={styles.right} data-hud>
+          <div className={`${styles.right} ${box === 'card' ? styles.covered : ''}`} data-hud>
             <Ico icon="chat" label={t('Chat')} onClick={() => say(startAction('chat', party))} />
             <Ico icon="call" label={t('Call')} onClick={() => say(startAction('call', party))} open={box === 'call'} />
             <Ico icon="play" label={t('Play')} onClick={() => say(startAction('play', party))} />

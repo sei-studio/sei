@@ -216,7 +216,13 @@ export async function townReady(page) {
     if (window.__townSize?.size !== size) window.__townSize = { size, since: performance.now() };
     if (performance.now() - window.__townSize.since < 1500) return false;
     return e.cw > 2 && !e.dirty && !s.glide && (!e.fadeSet() || e.ghost === 1) && [...s.figures.values()].every(Boolean) && Math.abs(e.yaw - s.target) < 0.01;
-  }, null, { timeout: 90_000 });
+  }, null, { timeout: 90_000 }).catch(async (err) => {
+    console.log('  the town never stood still:', await page.evaluate(() => {
+      const s = document.querySelector('[data-island-paused]')?.islandScene, e = s?.stats.engine;
+      return s ? { size: `${e.cw}x${e.ch}`, dirty: !!e.dirty, glide: !!s.glide, fades: !!e.fadeSet(), ghost: e.ghost, noFigure: [...s.figures].filter(([, f]) => !f).map(([k]) => k), turn: e.yaw - s.target, frames: s.stats.frames } : 'no scene';
+    }).catch(() => 'no answer'));
+    throw err;
+  });
 }
 
 /** Pictures drawn so far. */
