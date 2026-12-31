@@ -15,10 +15,12 @@
  * packages. Everything else in the app talks in percentages and credits, with
  * no per-usage cost figures anywhere in the UI.
  *
- * 261230 (product call): the Quest and Party plan cards also say about how
- * long the plan lasts (PLAN_HOURS / planHoursLine below), on their own line
- * under the blurb. That is the only playtime estimate in the app. It comes
- * from this file, not from the server catalog, and Free shows none.
+ * 261231 (product call): every plan card has the same amount of text, as on
+ * sei.gg: the blurb, then two short lines (planDetails). On Quest and Party
+ * those say about how long the plan lasts (PLAN_HOURS), the only playtime
+ * estimate in the app; one note under the cards explains it (planHoursNote).
+ * They come from this file, not from the server catalog, and a server blurb is
+ * used only while it fits on the one line it has (shortBlurb).
  * (260725: the in-app consent modal + pre-CTA disclosure were removed; the
  * recurring terms are disclosed on the Polar hosted checkout page.)
  */
@@ -34,7 +36,7 @@ export interface PlanCard {
   price: string;
   /** Small qualifier under the price, e.g. "/mo". Null for Free. */
   priceQualifier: string | null;
-  /** One-line positioning under the price. */
+  /** The first line under the price: a few words, never a second line. */
   blurb: string;
   /**
    * Exact charge for the legal disclosures, e.g. "$8.00". Null for Free (there
@@ -76,7 +78,7 @@ export const PLANS: readonly PlanCard[] = [
     name: 'Free',
     price: '$0',
     priceQualifier: null,
-    blurb: 'Give Sei a try!',
+    blurb: 'No setup',
     chargeUsd: null,
   },
   {
@@ -84,7 +86,7 @@ export const PLANS: readonly PlanCard[] = [
     name: 'Quest',
     price: '$8',
     priceQualifier: '/mo',
-    blurb: 'Best for texting and calling.',
+    blurb: 'For casual play',
     chargeUsd: '$8.00',
   },
   {
@@ -92,7 +94,7 @@ export const PLANS: readonly PlanCard[] = [
     name: 'Party',
     price: '$18',
     priceQualifier: '/mo',
-    blurb: '3x Quest usage. Best for gaming.',
+    blurb: 'For heavy play',
     chargeUsd: '$18.00',
   },
 ] as const;
@@ -124,31 +126,45 @@ export const RECOMMENDED_TIER: PlanTier = 'quest';
  * MEASURE THESE AGAIN whenever the plan allowance, its reset period or the
  * model costs change. Nothing derives them from the server catalog, so a
  * retune there leaves them stale without any error. "3 days" is part of the
- * translated line in planHoursLine.
+ * translated note in planHoursNote. Playing with a call going lasts less long
+ * than either: measured at 4 hours on Quest and 12 on Party (not shown).
  */
 export const PLAN_HOURS: Record<
   Exclude<PlanTier, 'free'>,
   {
     /** Playing Minecraft with a companion, no call. */
     minecraft: number;
-    /** Playing Minecraft with a call going. */
-    minecraftOnCall: number;
     /** Calls alone, no game. */
     calls: number;
   }
 > = {
-  quest: { minecraft: 7, minecraftOnCall: 4, calls: 20 },
-  party: { minecraft: 20, minecraftOnCall: 12, calls: 60 },
+  quest: { minecraft: 7, calls: 20 },
+  party: { minecraft: 20, calls: 60 },
 };
 
 /** Rank order, free < quest < party. Used to label Upgrade vs Downgrade. */
 export const TIER_ORDER: Record<PlanTier, number> = { free: 0, quest: 1, party: 2 };
 
+/** The longest first line that stays on one line in a card at every window width. */
+const BLURB_MAX = 24;
+
+/**
+ * The server blurbs from before 261231. The table still holds them for older
+ * builds, which show nothing else. The other two are longer than BLURB_MAX.
+ */
+const RETIRED_BLURBS = ['Give Sei a try!'];
+
+/** The server's line when it is a new one that fits; null = use ours. */
+function shortBlurb(blurb: string | null): string | null {
+  const line = blurb?.trim();
+  return line && line.length <= BLURB_MAX && !RETIRED_BLURBS.includes(line) ? line : null;
+}
+
 /**
  * Normalize the server catalog into plan cards. Free stays price-qualifier-
- * and disclosure-free. A null server blurb falls back to the bundled
- * positioning line for that tier — NEVER a derived credit amount (260725:
- * allowance sizes are not shown in the app).
+ * and disclosure-free. Without a usable server blurb the bundled line for that
+ * tier is shown, NEVER a derived credit amount (260725: allowance sizes are
+ * not shown in the app).
  */
 export function plansFromCatalog(catalog: PricingCatalog): PlanCard[] {
   return catalog.plans.map((p) => ({
@@ -156,7 +172,7 @@ export function plansFromCatalog(catalog: PricingCatalog): PlanCard[] {
     name: p.name,
     price: formatPrice(p.price_cents),
     priceQualifier: p.price_cents > 0 ? '/mo' : null,
-    blurb: p.blurb ?? planCard(PLANS, p.tier).blurb,
+    blurb: shortBlurb(p.blurb) ?? planCard(PLANS, p.tier).blurb,
     chargeUsd: p.price_cents > 0 ? formatCharge(p.price_cents) : null,
   }));
 }
@@ -207,7 +223,7 @@ export function planLabel(cards: readonly PlanCard[], tier: PlanTier): string {
 }
 
 /**
- * The plan card's positioning line in the UI language. The blurb arrives in
+ * The plan card's first line in the UI language. The blurb arrives in
  * English from the server catalog (or the bundled fallback), and the i18n key
  * IS the English string, so a known blurb is translated and a retuned one the
  * dictionaries do not know yet shows as sent.
@@ -216,17 +232,16 @@ export function planBlurb(card: PlanCard): string {
   return t(card.blurb);
 }
 
-/**
- * "Every 3 days: about 7 hours of Minecraft, ..." for a paid plan, in the UI
- * language; null for Free. Shown only on the full plan cards (CreditsScreen).
- */
-export function planHoursLine(tier: PlanTier): string | null {
-  if (tier === 'free') return null;
-  const { minecraft, minecraftOnCall, calls } = PLAN_HOURS[tier];
-  return t(
-    'Every 3 days: about {minecraft} hours of Minecraft, {minecraftOnCall} with a call, or {calls} hours of calls.',
-    { minecraft, minecraftOnCall, calls },
-  );
+/** The two short lines under the blurb, in the UI language. Every tier has two. */
+export function planDetails(tier: PlanTier): [string, string] {
+  if (tier === 'free') return [t('A little play every day'), t('More on your first day')];
+  const { minecraft, calls } = PLAN_HOURS[tier];
+  return [t('{n}h of Minecraft', { n: minecraft }), t('or {n}h of calls', { n: calls })];
+}
+
+/** The one note under the plan cards: what the hours on them mean. */
+export function planHoursNote(): string {
+  return t('Hours are estimates for every 3 days. Playing while on a call uses them up faster.');
 }
 
 /** Server top up lines look like "800 credits" or "3200 credits + 400 bonus". */

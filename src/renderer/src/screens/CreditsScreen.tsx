@@ -43,9 +43,9 @@
  *
  * Money on this screen is limited to the plan cards and the top up packages;
  * there are no per-usage cost figures anywhere. The store carries percentages,
- * credit counts and dates only. 261230 (product call): the Quest and Party
- * cards say about how many hours the plan lasts (planHoursLine), the only time
- * estimate in the app.
+ * credit counts and dates only. 261231 (product call): every card has the same
+ * three short lines (planBlurb, planDetails). On Quest and Party they say about
+ * how many hours the plan lasts, the only time estimate in the app.
  *
  * Sources:
  *   - src/renderer/src/lib/stores/useCreditsStore.ts (selectors + actions)
@@ -70,7 +70,8 @@ import {
   planBlurb,
   planCard,
   planDisplayName,
-  planHoursLine,
+  planDetails,
+  planHoursNote,
   planLabel,
   planName,
 } from '../lib/planCatalog';
@@ -407,7 +408,6 @@ export function SeiPlanTab(): React.ReactElement {
             {planCards.map((card) => {
               const isCurrent = card.tier === plan;
               const isUpgrade = TIER_ORDER[card.tier] > TIER_ORDER[plan];
-              const hoursLine = planHoursLine(card.tier);
               // 261023: the recommended plan is emphasised only while it is
               // still something to move up to.
               const isRecommended = card.tier === RECOMMENDED_TIER && isUpgrade;
@@ -430,9 +430,11 @@ export function SeiPlanTab(): React.ReactElement {
                       <span className={styles.planPriceQualifier}>{t(card.priceQualifier)}</span>
                     ) : null}
                   </span>
+                  {/* 261231: the same three lines on every card, one row each across the cards. */}
                   <span className={styles.planBlurb}>{planBlurb(card)}</span>
-                  {/* 261230: ours, not the server's. None on Free. */}
-                  {hoursLine ? <span className={styles.planHours}>{hoursLine}</span> : null}
+                  {planDetails(card.tier).map((line) => (
+                    <span key={line} className={styles.planDetail}>{line}</span>
+                  ))}
                   {/* 261023: one big button per card. The primary (accent,
                       48px) is the upgrade; everything else is the quiet
                       secondary at the same height so the cards line up. */}
@@ -483,6 +485,7 @@ export function SeiPlanTab(): React.ReactElement {
               );
             })}
           </div>
+          <p className={styles.planNote}>{planHoursNote()}</p>
 
           {/*
             Renewal note under the cards for subscribers: the renewal date while

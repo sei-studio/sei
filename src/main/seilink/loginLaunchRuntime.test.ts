@@ -20,6 +20,9 @@ const h = vi.hoisted(() => ({
   quits: 0,
   beforeQuit: [] as Array<() => void>,
   events: [] as Array<[string, Record<string, unknown>]>,
+  move: null as null | ((m: 'in' | 'out') => void | Promise<void>),
+  /** The OS side of the login item. */
+  win: null as null | import('./__fixtures__/fakeLoginItems').FakeWin,
 }));
 
 vi.mock('electron', () => ({
@@ -29,8 +32,8 @@ vi.mock('electron', () => ({
     getAppPath: () => '/tmp',
     quit: () => void h.quits++,
     once: (_e: string, fn: () => void) => void h.beforeQuit.push(fn),
-    getLoginItemSettings: () => ({ wasOpenedAtLogin: true }),
-    setLoginItemSettings: () => {},
+    getLoginItemSettings: (o: Electron.LoginItemSettingsOptions) => h.win!.get(o),
+    setLoginItemSettings: (x: Electron.Settings) => h.win!.set(x),
   },
   BrowserWindow: { getAllWindows: () => [{}] },
 }));
@@ -38,13 +41,6 @@ vi.mock('../lazyAnalytics', () => ({
   loadAnalytics: async () => ({ capture: (e: string, p: Record<string, unknown>) => h.events.push([e, p]) }),
 }));
 vi.mock('./gate', () => ({ seilinkSupport: () => ({ supported: true }) }));
-vi.mock('./openAtLogin', () => ({
-  OPEN_AT_LOGIN_FILE: 'open-at-login.json',
-  LOGIN_ARG: '--seilink-login',
-  bindOpenAtLogin: () => {},
-  openAtLoginWanted: () => true,
-  syncOpenAtLoginAtLaunch: () => 'nothing',
-}));
 vi.mock('./host/seilinkHost', async () => {
   const { EventEmitter } = await import('node:events');
   const serial = (fn: () => Promise<void>): Promise<void> => {
@@ -54,6 +50,7 @@ vi.mock('./host/seilinkHost', async () => {
   };
   return {
     seilinkHostEvents: new EventEmitter(),
+    onSeilinkMove: (fn: typeof h.move) => void (h.move = fn),
     seilinkHostStatus: () => h.status,
     seilinkRoomUp: (s: SeilinkHostStatus) => ['starting', 'running', 'restarting'].includes(s.state),
     seilinkHostIdle: () => serial(async () => {}),
@@ -75,6 +72,7 @@ let barrier: typeof import('../profile/scopeBarrier');
 let host: typeof import('./host/seilinkHost');
 let paths: typeof import('../paths');
 let config: typeof import('../configStore');
+let login: typeof import('./openAtLogin');
 let tmp: string;
 const realPlatform = process.platform;
 const realArgv = process.argv;
@@ -94,6 +92,8 @@ beforeEach(async () => {
   h.quits = 0;
   h.beforeQuit = [];
   h.events = [];
+  h.move = null;
+  h.win = new (await import('./__fixtures__/fakeLoginItems')).FakeWin();
   Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
   process.argv = ['Sei.exe', '--seilink-login'];
   rt = await import('./loginLaunchRuntime');
@@ -102,6 +102,7 @@ beforeEach(async () => {
   host.seilinkHostEvents.removeAllListeners(); // the stub outlives resetModules
   paths = await import('../paths');
   config = await import('../configStore');
+  login = await import('./openAtLogin');
   tmp = await mkdtemp(path.join(tmpdir(), 'sei-login-launch-'));
   paths._setUserDataOverride(tmp);
   paths.setActiveScope(ACCOUNT);
@@ -242,7 +243,7 @@ describe('why nothing was shown', () => {
     await tick();
     expect(h.quits).toBe(1);
     expect(h.restores).toBe(0);
-    const { outcome, opened, ...rest } = launchEvent()!;
+    const { outcome, opened, set_by: _, ...rest } = launchEvent()!;
     expect([outcome, opened]).toEqual(['nothing_to_show', false]);
     return rest;
   };
@@ -299,5 +300,82 @@ describe('why nothing was shown', () => {
     h.outcome = 'unavailable';
     h.status = { ...off, state: 'unsupported', failure: 'addon_missing' };
     expect(await judge()).toEqual({ reason: 'unavailable', failure_class: 'addon_missing' });
+  });
+});
+
+describe('T884: starting with the computer after the last one moved out', () => {
+  const run = (): boolean => h.win!.run.has('SeiWorldLink');
+  const save = (patch: object): Promise<unknown> => config.updateConfig((c) => ({ ...c, ...patch }));
+  const herFile = async (): Promise<void> => {
+    await mkdir(path.dirname(paths.paths.characterPath(HER)), { recursive: true });
+    await writeFile(paths.paths.characterPath(HER), '{}');
+  };
+  const surfaces = async (): Promise<unknown[]> => {
+    await tick();
+    return h.events.filter(([e]) => e === 'seilink_login_item_changed').map(([, p]) => p.surface);
+  };
+
+  it('off with the last one, on again with the next', async () => {
+    login.setOpenAtLogin(true, 'setup');
+    await save({ seilink_moved_in: null });
+    await h.move!('out');
+    expect(run()).toBe(false);
+    await h.move!('in');
+    expect(run()).toBe(true);
+    expect(await surfaces()).toEqual(['setup', 'moved_out', 'moved_in']);
+  });
+
+  it('stays while another profile on this computer still has someone', async () => {
+    login.setOpenAtLogin(true, 'setup');
+    await save(saved);
+    await herFile();
+    paths.setActiveScope('local');
+    await h.move!('out');
+    expect(run()).toBe(true);
+    // Signed in since, and she went along to the account: the old entry is nobody.
+    await rm(path.join(tmp, 'profiles', ACCOUNT, 'characters'), { recursive: true });
+    await h.move!('out');
+    expect(run()).toBe(false);
+  });
+
+  it('stays when another profile cannot be read', async () => {
+    login.setOpenAtLogin(true, 'setup');
+    await mkdir(path.join(tmp, 'profiles', 'local'), { recursive: true });
+    await writeFile(path.join(tmp, 'profiles', 'local', 'config.json'), '{"seilink_mo');
+    await h.move!('out');
+    expect(run()).toBe(true);
+  });
+
+  it('Sei was closed before it could switch it off: the next start with the computer does it, once', async () => {
+    login.setOpenAtLogin(true, 'setup');
+    await save({ seilink_moved_in: null, seilink_move_out_reason: 'user_stop' });
+    await rt.settleLoginLaunch();
+    await tick();
+    expect(launchEvent()).toEqual({ outcome: 'nothing_to_show', opened: false, reason: 'closed_by_player', set_by: 'setup' });
+    expect(run()).toBe(false);
+    expect(h.quits).toBe(1);
+  });
+
+  it('switched on by an older build: left on, and the start says that nobody knows who did it', async () => {
+    login.setOpenAtLogin(true, 'setup');
+    await writeFile(path.join(tmp, 'open-at-login.json'), JSON.stringify({ open_at_login: true, registered: true, decided: true }));
+    await save({ seilink_moved_in: null, seilink_move_out_reason: 'user_stop' });
+    await h.move!('out');
+    await rt.settleLoginLaunch();
+    await tick();
+    expect(launchEvent()).toMatchObject({ reason: 'closed_by_player', set_by: 'unknown' });
+    expect(run()).toBe(true);
+  });
+
+  it.each([
+    ['the player switched it on', 'settings', { seilink_moved_in: null, seilink_move_out_reason: 'user_stop' }],
+    ['nobody moved out as far as Sei knows', 'setup', {}],
+  ] as const)('a start with nothing to show leaves it on: %s', async (_why, by, patch) => {
+    login.setOpenAtLogin(true, by);
+    await save(patch);
+    await rt.settleLoginLaunch();
+    await tick();
+    expect(launchEvent()).toMatchObject({ outcome: 'nothing_to_show', set_by: by });
+    expect(run()).toBe(true);
   });
 });

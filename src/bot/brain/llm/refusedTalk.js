@@ -10,10 +10,10 @@
 // say no.
 //
 // The line itself. Refused with and without the older talk, a line is left out
-// but not yet hidden: when every request is refused, the line is not the cause.
-// The next request, without it, decides. It goes through: hidden for good.
-// Refused as well: that says nothing about the lines that wait. Once a request
-// went through again they are read again, and hidden only if that is refused.
+// but not yet hidden: when requests are refused for a while, the line is not
+// the cause. Once a request went through without it, it is read once more, and
+// hidden for good only if that is refused. That is the same for one line as for
+// several (261231, T857): a lone "stop" refused by chance was lost for good.
 
 /** @typedef {{ older: string[], out: string[], back: string[], cut: boolean, asked: boolean, alone: boolean }} RefusedPlan */
 
@@ -24,8 +24,6 @@ export function createRefusedTalk() {
   let once = false
   /** Lines refused with and without older talk. @type {string[]} */
   let waiting = []
-  /** One line, and nothing was asked since it was refused. */
-  let refusedLast = false
   /** A request without them went through. */
   let fineWithout = false
   /** Did the last request go without older talk? */
@@ -34,7 +32,6 @@ export function createRefusedTalk() {
   let tried = false
   const decided = (ids) => {
     waiting = waiting.filter((id) => !ids.includes(id))
-    refusedLast = false
     fineWithout = waiting.length > 0
   }
 
@@ -63,7 +60,7 @@ export function createRefusedTalk() {
       missing = without.length > 0
       return { older, out: [...without, ...waiting.filter((id) => !back.includes(id))], back, cut, asked, alone }
     },
-    /** That request went through. @param {RefusedPlan} plan @returns {string[]} lines to hide for good */
+    /** That request went through. @param {RefusedPlan} plan */
     passed({ older, back, cut, asked, alone }) {
       if (asked && !cut) once = false
       else if (cut && alone && !tried && older.length) {
@@ -71,22 +68,19 @@ export function createRefusedTalk() {
         once = !once
       }
       tried = false
-      const hide = refusedLast ? waiting : []
-      if (back.length || hide.length) decided([...back, ...hide])
+      if (back.length) decided(back)
       else fineWithout = waiting.length > 0
-      return hide
     },
     /** That request was refused. @param {RefusedPlan} plan @returns {string[]} lines to hide for good */
     refused({ back }) {
       tried = back.length > 0
-      if (!tried) refusedLast = fineWithout = false
+      if (!tried) fineWithout = false
       const hide = tried && fineWithout ? back : []
       if (hide.length) decided(hide)
       return hide
     },
     /** These lines were refused with and without the talk before them. @param {string[]} ids */
     refusedAlone(ids) {
-      if (!waiting.length) refusedLast = true
       waiting = [...waiting, ...ids.filter((id) => !waiting.includes(id))]
     },
   }
