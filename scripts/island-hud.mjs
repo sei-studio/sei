@@ -4,7 +4,7 @@
  *
  *   VITE_SEI_ISLAND=1 npm run build
  *   xvfb-run -a -s '-screen 0 2000x1200x24' node scripts/island-hud.mjs --out <folder> [--faces <folder>]
- *     [--only corners,card,letters,call,hearts,tour,fresh,workshop,words] [--langs ru,ja]
+ *     [--only corners,card,letters,call,hearts,tour,fresh,workshop,backseat,words] [--langs ru,ja]
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -62,7 +62,7 @@ const signIn = async (a) => {
 
 const model = await startModel();
 const start = async (o = {}) => {
-  const a = await launch({ faces, size: [1440, 900], hour: 12, repo: path.resolve(arg('repo', HERE)), onPageError: (e) => check('no page error', false, e), ...o, args: SOFT_GL, config: { home_view: 'island', preferred_name: 'Mika', ...localModel(model), ...o.config } });
+  const a = await launch({ faces, size: [1440, 900], hour: 12, repo: path.resolve(arg('repo', HERE)), onPageError: (e) => check('no page error', false, e), args: SOFT_GL, ...o, config: { home_view: 'island', preferred_name: 'Mika', ...localModel(model), ...o.config } });
   await townReady(a.page);
   return a;
 };
@@ -79,7 +79,7 @@ async function tidy(page, what) {
   const bad = await page.evaluate(() => {
     const town = document.querySelector('[data-island-paused]').parentElement;
     const out = [];
-    const boxes = [...town.querySelectorAll('[data-island-box],[data-island-tour],[data-level-up],[data-hud],[data-shown]')].filter((e) => e.offsetWidth);
+    const boxes = [...town.querySelectorAll('[data-island-box],[data-island-tour],[data-level-up],[data-hud],[data-shown],button > [aria-hidden="true"]')].filter((e) => e.offsetWidth && getComputedStyle(e).visibility === 'visible');
     for (const e of boxes) {
       const r = e.getBoundingClientRect();
       if (r.left < 0 || r.top < 0 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5) out.push(`outside: ${e.textContent.slice(0, 30)} ${[r.left, r.top, r.right, r.bottom].map(Math.round)}`);
@@ -92,10 +92,12 @@ async function tidy(page, what) {
         }
       }
     }
-    const tops = boxes.filter((e) => !boxes.some((b) => b !== e && b.contains(e)));
+    // The words under the icons stand outside of what holds them.
+    const tops = boxes.filter((e) => getComputedStyle(e).position === 'absolute' && (e.parentElement?.matches('button') || !boxes.some((b) => b !== e && b.contains(e))));
     for (let i = 0; i < tops.length; i++)
       for (let j = i + 1; j < tops.length; j++) {
         const a = tops[i].getBoundingClientRect(), b = tops[j].getBoundingClientRect();
+        if (tops[i].contains(tops[j]) || tops[j].contains(tops[i])) continue;
         const w = Math.min(a.right, b.right) - Math.max(a.left, b.left), h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
         // The card grows out of the player's corner.
         if ([tops[i], tops[j]].some((e) => e.matches('[data-key="you"]')) && [tops[i], tops[j]].some((e) => e.matches('[data-island-box="card"]'))) continue;
@@ -300,6 +302,31 @@ async function workshop() {
   }
 }
 
+/** A call with Backseat on the whole (empty) screen of this machine; no real microphone, no voice. */
+async function backseat() {
+  const a = await start({ args: [...SOFT_GL, '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
+  const { page } = a;
+  await key(page, 'call');
+  await page.locator('[data-call-backseat]').click();
+  await page.locator('[data-island-call]').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('tab').nth(1).click();
+  await page.waitForTimeout(3000);
+  await shot(page, 'b-choose-screen');
+  await dialog.locator('[class*="tile"]').first().click();
+  await dialog.locator('[data-kind="primary"], button').last().click();
+  await page.waitForTimeout(12_000);
+  await shot(page, 'b-running');
+  await page.locator('[data-island-close]').first().click().catch(() => {});
+  await page.waitForTimeout(3000);
+  await shot(page, 'b-running-home');
+  await a.window('setContentSize', 1000, 600);
+  await key(page, 'call');
+  await page.waitForTimeout(1500);
+  await shot(page, 'b-running-1000');
+  await a.close();
+}
+
 /** Every language, in the smallest window: labels, the call box, letters, the longest tour steps. */
 async function words() {
   for (const lang of arg('langs', 'ru,ja,es,pt-BR,it,zh').split(',')) {
@@ -335,7 +362,7 @@ async function words() {
   }
 }
 
-const parts = { corners, card, letters, call, hearts, tour, fresh, workshop, words };
+const parts = { corners, card, letters, call, hearts, tour, fresh, workshop, backseat, words };
 try {
   for (const [name, part] of Object.entries(parts)) if (!ONLY.length || ONLY.includes(name)) await part();
 } catch (err) {

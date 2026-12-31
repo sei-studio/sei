@@ -427,6 +427,15 @@ img.youFace {
   visibility: visible;
 }
 
+.town[data-labels] .small[aria-pressed] > .tip {
+  visibility: hidden;
+}
+
+/* The mark stays at its icon, not at the word. */
+.town[data-labels] .small[data-new]::after {
+  right: calc(50% - 22px);
+}
+
 .left,
 .right {
   position: absolute;

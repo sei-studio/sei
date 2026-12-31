@@ -110,10 +110,10 @@ export function TownPlaces({ party, scene, drawn, except, fresh, onPerson, onBui
   );
 }
 
-/** The player's corner and the buttons, in the town's own pixels. */
+/** The player's corner with its word, and the buttons, in the town's own pixels. */
 function controls(town: HTMLElement): Rect[] {
   const from = town.getBoundingClientRect();
-  return [...town.querySelectorAll('[data-hud]')].map((el) => {
+  return [...town.querySelectorAll(`[data-hud],[data-hud] > .${styles.tip}`)].map((el) => {
     const r = el.getBoundingClientRect();
     return { left: r.left - from.left, top: r.top - from.top, right: r.right - from.left, bottom: r.bottom - from.top };
   });
