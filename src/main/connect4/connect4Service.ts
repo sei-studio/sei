@@ -54,6 +54,7 @@ import { playSummaryText } from '../chat/playSummary';
 import { createPriorityQueue, Priority } from '../../bot/brain/fsm.js';
 import {
   runBoardTurn,
+  canMove,
   runWithAttempts,
   TurnClock,
   sayComment,
@@ -250,7 +251,21 @@ export function isCONNECT4Active(characterId: string): boolean {
 
 export function getCONNECT4State(characterId: string): CONNECT4GameState | null {
   const s = sessions.get(characterId);
+  if (s) void resumeWithNewModel(s);
   return s ? snapshot(s) : null;
+}
+
+/**
+ * Her turn stopped because the model has no tool calls. The panel offers no Try
+ * again for that; it asks for the state when it opens, so coming back from
+ * Playtime with another model picked lets her play on.
+ */
+async function resumeWithNewModel(s: Session): Promise<void> {
+  const stopped = (): boolean =>
+    s.aiTurnFailed?.reason === 'no_tools' && sessions.get(s.characterId) === s && s.status !== 'ended' && !s.aiThinking;
+  if (!stopped() || !(await canMove(providerOverride).catch(() => false)) || !stopped()) return;
+  s.creditQuiet = false;
+  enqueueAiMove(s);
 }
 
 export async function startCONNECT4(
@@ -838,7 +853,7 @@ async function dispatchChat(s: Session): Promise<void> {
       provider: providerOverride,
     });
     replies = r.spoken;
-    if (replies.length) {
+    if (replies.length && !r.lost) {
       s.spoke = true;
       s.stats.chatReplies++;
     }
@@ -847,7 +862,8 @@ async function dispatchChat(s: Session): Promise<void> {
       if ((await raiseUsageLimitPopup(err, 'connect4', s.characterId)) === 'depleted') s.creditQuiet = true;
       console.warn(`[sei/connect4] chat reply failed: ${describeErr(err)}`);
       failed = err;
-      void (async () => {
+      // A refused answer is counted where it was lost (noteUnread), like in the chat.
+      if ((err as { refused?: boolean })?.refused !== true) void (async () => {
         try {
           const { surfaceErrorClass } = await loadAnalytics();
           captureError(s.characterId, `chat_turn_${surfaceErrorClass(err)}`);
@@ -966,8 +982,10 @@ function endSession(
     } catch { /* analytics is never load-bearing */ }
   })();
 
-  // Continuity OUT: one play row (when anything happened), then the fold.
-  if (result.reason !== 'abandoned' || s.history.length > 0 || s.spoke) {
+  // Continuity OUT: one play row, then the fold. Only once both sides have made
+  // a move: opening the game and leaving is not a game they played, nor
+  // anything to remember.
+  if (new Set(s.history.map((h) => h.color)).size === 2) {
     void trackScopedWrite((async () => {
       let name = 'your companion';
       let personaExpanded: string | undefined;

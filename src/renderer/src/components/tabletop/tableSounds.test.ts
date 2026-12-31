@@ -83,6 +83,22 @@ describe('tableSounds', () => {
     expect(f.starts.length).toBeGreaterThan(0);
   });
 
+  it('turning it off ends what is playing or still to come (the end tune starts late)', () => {
+    const f = fakeCtx();
+    const out: Array<ReturnType<BaseAudioContext['createGain']>> = [];
+    const createGain = f.ctx.createGain.bind(f.ctx);
+    f.ctx.createGain = () => {
+      const g = createGain();
+      out.push(g);
+      return g;
+    };
+    h.ctx = f.ctx;
+    playTableSound('win', 1.3);
+    expect(out[0].disconnect).not.toHaveBeenCalled();
+    useTableSounds.getState().toggle();
+    expect(out[0].disconnect).toHaveBeenCalledTimes(1);
+  });
+
   it('stays silent in a deafened call and in a hidden window', () => {
     h.voice.status = 'live';
     h.ui.callDeafened = true;

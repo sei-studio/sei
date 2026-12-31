@@ -17,6 +17,8 @@ export type MinigameTurnFailReason =
   | 'illegal_move'
   /** The model answered without ever choosing a move. */
   | 'no_move'
+  /** The model has no tool calls, so it cannot move. Trying again changes nothing; another model does. */
+  | 'no_tools'
   /** The provider failed (server error, network, bad request). */
   | 'provider_error'
   /** Sign-in or API key problem: retrying alone cannot fix it. */

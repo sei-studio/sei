@@ -126,7 +126,9 @@ export const useBattleshipStore = create<BATTLESHIPStoreState>((set, get) => {
     },
 
     hydrate: async (characterId) => {
-      if (get().hydrated[characterId]) return;
+      // Stopped on a model without tools: asking again is what lets her play on
+      // once another one is picked (main, resumeWithNewModel).
+      if (get().hydrated[characterId] && get().games[characterId]?.aiTurnFailed?.reason !== 'no_tools') return;
       set((s) => ({ hydrated: { ...s.hydrated, [characterId]: true } }));
       const fn = BATTLESHIPApi().BATTLESHIPGetState;
       if (!fn) return;

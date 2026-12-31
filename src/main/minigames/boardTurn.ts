@@ -222,6 +222,11 @@ function plainText(content: ReadonlyArray<{ type: string }>): string {
     .trim();
 }
 
+/** Whether the model behind `provider` (default: the one picked now) can make a move at all. */
+export async function canMove(provider?: LlmProvider): Promise<boolean> {
+  return turnShape(provider ?? (await buildLlmProvider())).answer;
+}
+
 /** A check slower than this is not waited for: the line is said as it is. */
 export const LINE_CHECK_MS = 5000;
 
@@ -386,6 +391,8 @@ export interface BoardTurnResult {
   noToolHops: number;
   /** The last rejection note, for the next attempt's turn block. */
   lastRejection: string | null;
+  /** The player's line got no answer after two tries (`spoken` is then at most the chat's "…"). */
+  lost?: boolean;
   /** The move landed on a moment worth a word: the call that writes it, not made yet. */
   comment?: BoardComment | null;
 }
@@ -700,10 +707,18 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
     pinnedClock: a.clock,
   } as Parameters<typeof buildSystemBlocks>[0]);
 
+  // T829: the moves since her last line are one user message that grows with
+  // every move. As one string it changed each turn, so the cached part ended
+  // before it and a long quiet stretch was paid in full again on every shot. As
+  // a block per row (`appendOnly`) the rows so far stay as they were and are
+  // read from the cache. The words are the same; only Anthropic joins blocks
+  // without a separator, so only its requests are written this way.
+  const byRow = llm.kind === 'anthropic';
   const messagesFor = (sh: TurnShape, note = '', rows: ChatMessage[] = history): LlmMessage[] => {
-    const thread: LlmMessage[] = toMessages(buildGameThread(rows, a.gameLog, a.unansweredIds));
-    const endsOnUser = thread.length > 0 && thread[thread.length - 1].role === 'user';
-    markLastMessageCached(endsOnUser ? thread.slice(0, -1) : thread);
+    const thread: LlmMessage[] = toMessages(buildGameThread(rows, a.gameLog, a.unansweredIds), { appendOnly: byRow });
+    const last = thread[thread.length - 1];
+    const endsOnUser = last?.role === 'user';
+    markLastMessageCached(endsOnUser && !byRow ? thread.slice(0, -1) : thread);
     const { table } = a.turnBlock;
     const asked = a.kind === 'chat-reply' ? `${a.turnBlock.ask} ${chatAsk(sh)}` : a.turnBlock.ask;
     const ask = note ? `${asked}\n${note}` : asked;
@@ -724,7 +739,9 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
         ],
       });
     } else {
-      foldUserNote(thread, `(game) ${[table, ask].filter(Boolean).join('\n')}`);
+      const text = `(game) ${[table, ask].filter(Boolean).join('\n')}`;
+      if (endsOnUser && Array.isArray(last.content)) last.content.push({ type: 'text', text: `\n${text}` });
+      else foldUserNote(thread, text);
     }
     return thread;
   };
@@ -875,6 +892,8 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
   let answered = false;
   /** The one more try an answer gets when there was nothing to read in it. */
   let askedAgain = false;
+  /** Asked twice, and there was still nothing to say. */
+  let lost: 'refused' | 'empty' | null = null;
   /** The line check called her answer false and she was asked once more. */
   let corrected = false;
   let reaction: string | null = null;
@@ -926,6 +945,8 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
       const allowed = await Promise.race([personaCloudAllowed(a.characterId, 'minigame'), deadline]);
       if (!allowed) throw personaFlaggedError();
     }
+    // Her move is a tool call. Without tools every try would be thinking for nothing.
+    if (privateText && !shape.answer) throw new Error(`${llm.kind} ${llm.model} does not support tools`);
     for (let hop = 0; hop < a.maxHops + (askedAgain ? 1 : 0) && !stale(); hop++) {
       hops = hop + 1;
       let res: Awaited<ReturnType<LlmProvider['call']>>;
@@ -938,6 +959,7 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
             tools: tools as never,
             stopSequences: TRANSCRIPT_STOP_SEQUENCES,
             messages,
+            ...(privateText ? { needsTools: true } : {}),
             ...(startedOver && a.moveTool ? { toolChoice: { type: 'tool' as const, name: a.moveTool } } : {}),
             timeoutMs: limits.callMs,
             signal: ctrl.signal,
@@ -964,6 +986,7 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
       if (res.refused) {
         // Asked twice already (callFor): the game goes on without a line.
         a.onUnread?.('lost');
+        lost = 'refused';
         break;
       }
       if (refused && privateText) {
@@ -1020,7 +1043,10 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
           a.onUnread?.(askedAgain ? 'lost' : 'asked_again');
           // What she wanted to remember next to it is still worth keeping.
           if (!refused) for (const tu of toolUses) if (tu.name === 'remember') await rememberNote(a.characterId, tu.input);
-          if (askedAgain) break;
+          if (askedAgain) {
+            lost = refused ? 'refused' : 'empty';
+            break;
+          }
           askedAgain = true;
           continue;
         }
@@ -1104,7 +1130,15 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
       e.name = 'AbortError';
       throw e;
     }
-    return { moved, spoken, hops, illegal, noToolHops, lastRejection, comment: moved && reaction ? comment : null };
+    // The player's line stays without an answer: the chat shows that the way it
+    // does for its own turns (chatService, end of a turn). Refused: the send
+    // fails, and the chat says she couldn't reply. Empty: her "…". On a call
+    // she stays quiet, and so does an opening nobody asked for.
+    if (lost && a.unansweredIds?.length && !a.voiceCall) {
+      if (lost === 'refused') throw Object.assign(new Error('MODEL_REFUSED'), { refused: true });
+      await persist({ id: randomUUID(), role: 'companion', text: splitReply('', punctuation)[0], ts: Date.now() });
+    }
+    return { moved, spoken, hops, illegal, noToolHops, lastRejection, comment: moved && reaction ? comment : null, ...(lost ? { lost: true } : {}) };
   } catch (err) {
     if (!timedOut && (ctrl.signal.aborted || a.isStale())) {
       const e = new Error(CHAT_ABORTED);
@@ -1203,7 +1237,6 @@ const FATAL_CLASSES = new Set<SurfaceErrorClass>([
   'byok_quota',
   'model_not_found',
   'context_length',
-  'tools_unsupported',
   'not_found',
   'request_too_large',
   'out_of_memory',
@@ -1303,6 +1336,9 @@ export async function runWithAttempts(p: AttemptArgs): Promise<AttemptOutcome> {
           errorClass: cls,
           illegal,
         };
+      }
+      if (cls === 'tools_unsupported') {
+        return { kind: 'failed', failure: { reason: 'no_tools', attempts: i + 1 }, errorClass: cls, illegal };
       }
       ownKey = ownKeyFailureOf(err);
       if (FATAL_CLASSES.has(cls)) {

@@ -292,6 +292,18 @@ describe('createOllamaProvider: images and tool-less vision models', () => {
     expect(res.toolUses).toEqual([{ id: expect.any(String), name: 'remember', input: { guess: 'cat' } }]);
   });
 
+  it('a call that needs its tools fails instead of being sent again without them (T829)', async () => {
+    const fetchImpl = vi.fn(async () => new Response('{"error":"registry.ollama.ai/library/mute:1b does not support tools"}', { status: 400 }));
+    const llm = createOllamaProvider({ model: 'mute:1b', fetchImpl: fetchImpl as unknown as typeof fetch });
+    const move = { maxTokens: 50, needsTools: true, tools: [{ name: 'fire', input_schema: { type: 'object' } }], messages: [{ role: 'user' as const, content: 'go' }] };
+    const chats = (): number => (fetchImpl.mock.calls as unknown[][]).filter((c) => String(c[0]).endsWith('/api/chat')).length;
+    await expect(llm.call(move)).rejects.toThrow('does not support tools');
+    expect(chats()).toBe(1);
+    expect(llm.toolsRefused?.()).toBe(true);
+    await expect(llm.call(move)).rejects.toThrow('does not support tools');
+    expect(chats()).toBe(1);
+  });
+
   it('does not retry other 400s', async () => {
     const fetchImpl = vi.fn(async () => errorResponse(400, { error: 'Multimodal data provided, but model does not support multimodal requests.' }));
     const p = createOllamaProvider({ model: 'qwen2.5:0.5b', fetchImpl: fetchImpl as unknown as typeof fetch });

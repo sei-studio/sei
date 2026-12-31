@@ -75,7 +75,6 @@ describe('a call written as text', () => {
     'you owe me an answer(and a rematch)',
     "answer (honestly) is no, you can't win in one move",
     'the answer(s) you want: facts, not vibes',
-    'facts: you are losing',
     "here's my line: get good",
     '{shrugs} line up four and you win',
     'answer me',
@@ -136,5 +135,41 @@ describe('a call written without the names of its values', () => {
     for (const t of ['The answer (sadly) is no', 'my answer: row D', 'answer me, Kai', 'You want an answer? Fine.']) {
       expect(readWrittenAnswer(t)).toBeNull();
     }
+  });
+});
+
+describe('facts and line as labels, without the call', () => {
+  it('only what stands under line is said', () => {
+    expect(line('facts: Kai sank my destroyer on row D. line: you wish.')).toBe('you wish.');
+    expect(line('facts: my carrier is on row J\nline: you wish.')).toBe('you wish.');
+    expect(line('Facts: none\n\nLine: "you wish."')).toBe('you wish.');
+    expect(line('**facts:** row J is mine\n**line:** you wish.')).toBe('you wish.');
+    expect(line('- facts: row J is mine\n- line: *sighs* you wish.')).toBe('*sighs* you wish.');
+    expect(line('let me look first.\nfacts: row J is mine\nline: you wish.\nand again.')).toBe('you wish.\nand again.');
+    expect(line('facts：J行是我的\nline：想得美')).toBe('想得美');
+    expect(line('facts: none line: you wish.')).toBe('you wish.');
+    expect(line('line: you wish.')).toBe('you wish.');
+    expect(line('line: you wish.\nfacts: my carrier is on row J')).toBe('you wish.');
+    expect(line('facts: my longest line: 3 in column 2. line: next one: mine')).toBe('next one: mine');
+  });
+
+  it('without a clean line there is none', () => {
+    // Reads like something to say, but it can as well be the note cut off before the line.
+    expect(line('facts: my carrier is on row J')).toBeNull();
+    expect(line('facts: my carrier is on row J\nline:')).toBeNull();
+    expect(line('facts: my longest line: 3, their longest line: 2')).toBeNull();
+    expect(lineOfAnswer({ line: 'facts: my carrier is on row J. line: you wish.' })).toBe('you wish.');
+  });
+
+  it('a sentence with either word in it is hers', () => {
+    for (const said of [
+      'the facts: you are losing',
+      'straight facts, you never stood a chance',
+      "here's my line: you lose",
+      'three in a line: scary, right?',
+      'facts. i win.',
+      'finish line in sight',
+      'это facts: я выигрываю',
+    ]) expect(readWrittenAnswer(said), said).toBeNull();
   });
 });

@@ -181,7 +181,7 @@ export function BattleshipPanel({ characterId }: BattleshipPanelProps): React.Re
           </div>
         ) : game ? (
           <div className={hud.hud}>
-            {canResign ? (
+            {canResign || result ? (
               <div className={hud.hudTopLeft} role="group" aria-label={t('Game controls')}>
                 {confirmResign ? (
                   <span className={hud.resignConfirm}>
@@ -202,16 +202,18 @@ export function BattleshipPanel({ characterId }: BattleshipPanelProps): React.Re
                   </span>
                 ) : (
                   <>
-                    <button
-                      type="button"
-                      className={`${hud.ctrlBtn} ${hud.ctrlDanger}`}
-                      onClick={() => setConfirmResign(true)}
-                      aria-label={t('Resign')}
-                      data-tip={t('Resign')}
-                      data-tip-edge="left"
-                    >
-                      <FlagIcon size={16} />
-                    </button>
+                    {canResign ? (
+                      <button
+                        type="button"
+                        className={`${hud.ctrlBtn} ${hud.ctrlDanger}`}
+                        onClick={() => setConfirmResign(true)}
+                        aria-label={t('Resign')}
+                        data-tip={t('Resign')}
+                        data-tip-edge="left"
+                      >
+                        <FlagIcon size={16} />
+                      </button>
+                    ) : null}
                     <TableSoundButton />
                   </>
                 )}

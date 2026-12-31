@@ -20,6 +20,14 @@
  * answers without the names, `answer("<facts>", "<line>")`: read when there is
  * exactly one place where the first value can end. A text that opens
  * with `answer(` but cannot be read, or that talks about `answer()`, is not a line.
+ *
+ * And the two arguments as labels, without the call around them:
+ *
+ *   facts: Kai sank my destroyer. line: lucky shot.
+ *
+ * Only what stands under `line` is the line. The labels count where a label
+ * can stand, at the start of the text or of a new row (`line` also after the
+ * end of `facts`), so a sentence with either word in it stays hers.
  */
 
 /** A call written as text. `line` is null when no line can be read from it. */
@@ -50,6 +58,38 @@ const AFTER_VALUE_LOOSE = /^\s*,?\s*[)}]/;
 const FACTS_INSIDE = /["'”]?\s*,?\s*["'“]?\bfacts["'”]?\s*[=:]\s*["'“][\s\S]*$/i;
 const QUOTES: Record<string, string> = { '"': '"', "'": "'", '“': '”', '‘': '’' };
 
+/** `facts:` or `line:` as a label, with the quotes or bold marks around it. */
+const label = (name: string): string => `(\\*\\*|__|[*_"'“])?${name}(?:\\*\\*|__|[*_"'”])?\\s*[:=：]\\s*(?:\\*\\*|__)?`;
+const ROW_START = `(?:^|\\n)[\\s>#•*-]*`;
+const FACTS_LABEL = new RegExp(ROW_START + label('facts'), 'i');
+const LINE_LABEL = new RegExp(ROW_START + label('line'), 'i');
+/** `line:` later in the row that `facts:` opened: after the end of a sentence or a part of one. */
+const LINE_AFTER_FACTS = new RegExp(`[.!?…。！？,;|)"'”*_-]\\s*${label('line')}`, 'i');
+const LINE_WORD = new RegExp(`\\b${label('line')}`, 'gi');
+
+/** The line of a text with labels. Undefined when it has none; null when nothing stands under `line`. */
+function readLabels(text: string): string | null | undefined {
+  const facts = FACTS_LABEL.exec(text);
+  let line = LINE_LABEL.exec(text);
+  if (!facts && !line) return undefined;
+  if (facts && !line) {
+    const rest = facts.index + facts[0].length;
+    const after = text.slice(rest);
+    const words = [...after.matchAll(LINE_WORD)];
+    line = LINE_AFTER_FACTS.exec(after) ?? (words.length === 1 ? words[0] : null);
+    if (line) line.index += rest;
+  }
+  if (!line) return null;
+  let said = text.slice(line.index + line[0].length);
+  // The other way round: her note comes after the line.
+  const note = FACTS_LABEL.exec(said);
+  if (note) said = said.slice(0, note.index);
+  said = said.trim();
+  const close = QUOTES[said[0]];
+  if (close && said.length > 1 && said.endsWith(close)) said = said.slice(1, -1).trim();
+  return said || null;
+}
+
 export function readWrittenAnswer(text: string): WrittenAnswer | null {
   const at = ARGS_AT.exec(text);
   if (at) return { line: readArgs(text.slice(at.index + at[0].length)) };
@@ -57,7 +97,11 @@ export function readWrittenAnswer(text: string): WrittenAnswer | null {
   const unnamed = UNNAMED_AT.exec(text);
   if (unnamed) return { line: readUnnamed(text.slice(unnamed.index + unnamed[0].length)) };
   const params = [...text.matchAll(XML_PARAM)];
-  if (!params.length) return TOOL_NAMED.test(text) ? { line: null } : null;
+  if (!params.length) {
+    const labelled = readLabels(text);
+    if (labelled !== undefined) return { line: labelled };
+    return TOOL_NAMED.test(text) ? { line: null } : null;
+  }
   const line = params.find((m) => m[1].toLowerCase() === 'line');
   return { line: line ? closedOrRead(line[2].trim(), line[3] !== '') : null };
 }

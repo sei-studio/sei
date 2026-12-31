@@ -515,6 +515,32 @@ describe.each(GAMES)('$name: what a finished game leaves behind', (g) => {
     expect((await playRow()).event).toMatchObject({ result: 'Nobody won; the game was left before it was finished.' });
   });
 
+  it('left before both sides have made a move: no row and nothing to remember, whatever was said', async () => {
+    openingReply = () => ({ content: [tool('answer', { facts: 'none', line: 'ready when you are' })] });
+    script(g);
+    await g.open();
+    await waitFor(g.mine);
+    reply = () => answer('none', 'hi');
+    await g.chat('hello');
+    await g.end();
+    await settle();
+    await drainScopedWrites();
+    expect(lines()).toContain('hi');
+    expect((await chatStore.readAll(CHAR)).filter((m) => m.event)).toEqual([]);
+    expect(events(`${g.surface}_game_ended`)).toHaveLength(1);
+
+    // Her answer to the first move is still out.
+    script(g);
+    await g.open();
+    await waitFor(g.mine);
+    reply = () => new Promise(() => {});
+    await g.move(0);
+    await g.end();
+    await settle();
+    await drainScopedWrites();
+    expect((await chatStore.readAll(CHAR)).filter((m) => m.event)).toEqual([]);
+  });
+
   it('reports not_covered for the "next time" check, once, like chess', async () => {
     script(g);
     await g.open();
@@ -564,10 +590,11 @@ describe.each(GAMES)('$name: what an answer rests on stays with her', (g) => {
     g.init();
     g.hooks({ provider, sleep: async () => {} });
   });
-  async function ask(answers: Array<Reply | (() => Reply)>, voice = false): Promise<void> {
+  async function ask(answers: Array<Reply | (() => Reply)>, voice = false, opened = (): void => {}): Promise<void> {
     script(g);
     await g.open();
     await waitFor(g.mine);
+    opened();
     calls = [];
     let n = 0;
     reply = () => {
@@ -661,7 +688,7 @@ describe.each(GAMES)('$name: what an answer rests on stays with her', (g) => {
   });
 
   it('empty, then refused: never a third request', async () => {
-    await ask([{ content: [] }, REFUSAL, answer('none', 'too late')]);
+    await expect(ask([{ content: [] }, REFUSAL, answer('none', 'too late')])).rejects.toThrow('MODEL_REFUSED');
     expect(calls).toHaveLength(2);
     expect(lines()).toEqual([]);
     await g.resign();
@@ -669,7 +696,7 @@ describe.each(GAMES)('$name: what an answer rests on stays with her', (g) => {
   });
 
   it('a line refused twice is not in the requests after it, her moves included; the chat keeps it', async () => {
-    await ask([REFUSAL]);
+    await expect(ask([REFUSAL])).rejects.toThrow('MODEL_REFUSED');
     script(g);
     calls = [];
     expect((await g.move(1)).ok).toBe(true);
@@ -692,8 +719,8 @@ describe.each(GAMES)('$name: what an answer rests on stays with her', (g) => {
     expect(shown).toEqual(['I type this', 'no call here']);
   });
 
-  it('twice nothing: no line, no stand-in for one, and the game goes on', async () => {
-    await ask([REFUSAL]);
+  it('refused twice: the send fails the way a refused chat turn does, and the game goes on', async () => {
+    await expect(ask([REFUSAL])).rejects.toMatchObject({ message: 'MODEL_REFUSED', refused: true });
     expect(calls).toHaveLength(2);
     expect(lines()).toEqual([]);
     script(g);
@@ -702,6 +729,35 @@ describe.each(GAMES)('$name: what an answer rests on stays with her', (g) => {
     expect(g.state()!.aiTurnFailed ?? null).toBeNull();
     await g.resign();
     expect(events(`${g.surface}_game_ended`)[0]).toMatchObject({ answers_asked_again: 1, answers_lost: 1 });
+  });
+
+  it.each<[string, Reply]>([
+    ['empty', { content: [] }],
+    ['a note without a line', { content: [said(`facts: ${SECRET}`)] }],
+  ])('%s twice: the "…" the chat leaves for an empty answer, and nothing of the note', async (_n, first) => {
+    await ask([first]);
+    expect(calls).toHaveLength(2);
+    expect(lines()).toEqual(['…']);
+    expect(await stored()).not.toContain(SECRET);
+    await settle();
+    expect(errorSpy.mock.calls.map((c) => c[1])).not.toContain('chat_turn_unknown');
+    await g.resign();
+    expect(events(`${g.surface}_game_ended`)[0]).toMatchObject({ answers_lost: 1, chat_replies: 0 });
+  });
+
+  it('on a call she stays quiet both times, as in chat', async () => {
+    await ask([REFUSAL], true);
+    expect(lines()).toEqual([]);
+    reply = () => ({ content: [] });
+    await g.chat('hello?', true);
+    expect(lines()).toEqual([]);
+  });
+
+  it('the two arguments as labels: only the line is said and saved', async () => {
+    await ask([{ content: [said(`facts: ${SECRET}. line: you wish`)] }]);
+    expect(lines()).toEqual(['you wish']);
+    expect(calls).toHaveLength(1);
+    expect(await stored()).not.toContain(SECRET);
   });
 
   it('an empty line is her choice to stay quiet: not asked again', async () => {
@@ -784,8 +840,7 @@ describe.each(GAMES)('$name: what an answer rests on stays with her', (g) => {
 
   it('a model without tools is asked the way before T829: a note, and plain text back', async () => {
     kind = 'ollama';
-    toolsRefused = true;
-    await ask([{ content: [said('pretty well for me')] }]);
+    await ask([{ content: [said('pretty well for me')] }], false, () => { toolsRefused = true; });
     expect(lines()).toEqual(['pretty well for me']);
     const sent = JSON.stringify([calls[0].system, calls[0].messages, calls[0].tools]);
     expect(sent).not.toMatch(/look_at_table|answer\(\)|"name":"answer"/);
@@ -815,6 +870,114 @@ describe.each(GAMES)('$name: what an answer rests on stays with her', (g) => {
     expect(JSON.stringify(calls[0].messages)).not.toContain('look_at_table');
     expect(JSON.stringify(calls[0].messages)).toContain('What you see on the table');
     expect(JSON.stringify(calls[0].tools)).toContain('"answer"');
+  });
+});
+
+describe.each(GAMES)('$name: a model without tools (own key)', (g) => {
+  beforeEach(() => {
+    g.init();
+    g.hooks({ provider, sleep: async () => {} });
+    kind = 'ollama';
+  });
+
+  it('stops at once and says why; another model picked and the panel opened again, she plays on', async () => {
+    toolsRefused = true;
+    script(g);
+    await g.start();
+    if (g.surface === 'connect4') await g.move(0);
+    await waitFor(() => g.state()!.aiTurnFailed);
+    expect(calls).toEqual([]);
+    expect(g.state()!.aiTurnFailed).toEqual({ reason: 'no_tools', attempts: 1 });
+    await waitFor(() => events(`${g.surface}_turn_failed`).length > 0);
+    expect(events(`${g.surface}_turn_failed`)).toEqual([expect.objectContaining({ reason: 'no_tools', attempts: 1, error_class: 'tools_unsupported' })]);
+
+    // Looking again with the same model asks nothing and stays as it is.
+    g.state();
+    await settle();
+    expect(calls).toEqual([]);
+    expect(g.state()!.aiTurnFailed).toMatchObject({ reason: 'no_tools' });
+    expect(events(`${g.surface}_turn_failed`)).toHaveLength(1);
+
+    toolsRefused = false;
+    g.state();
+    await waitFor(() => calls.length > 0 && !g.state()!.aiThinking);
+    expect(g.state()!.aiTurnFailed ?? null).toBeNull();
+    expect(events(`${g.surface}_turn_retry`)).toEqual([]);
+  });
+
+  it('found out on the call itself: one call, and the same end', async () => {
+    script(g);
+    const play = reply;
+    reply = (p) => {
+      if (!p.needsTools) return play(p);
+      toolsRefused = true;
+      throw new Error('ollama test-model does not support tools');
+    };
+    await g.start();
+    if (g.surface === 'connect4') await g.move(0);
+    await waitFor(() => g.state()!.aiTurnFailed);
+    await settle();
+    expect(calls).toHaveLength(1);
+    expect(g.state()!.aiTurnFailed).toEqual({ reason: 'no_tools', attempts: 1 });
+  });
+});
+
+describe.each(GAMES)('$name: what is sent again is read from the cache', (g) => {
+  beforeEach(() => {
+    g.init();
+    g.hooks({ provider, sleep: async () => {} });
+  });
+  type Block = { type: string; text?: string; cache_control?: unknown };
+  const blocks = (m: { content: unknown }): Block[] =>
+    typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : (m.content as Block[]);
+  const text = (m: { role: string; content: unknown }): string => blocks(m).map((b) => b.text ?? JSON.stringify(b)).join('');
+  /** The messages up to and with the marked block, as the cache compares them. */
+  const cached = (p: LlmCallParams): string[] => {
+    const all = p.messages.flatMap((m) => blocks(m).map((b) => ({ role: m.role, b })));
+    const at = all.map(({ b }) => !!b.cache_control).lastIndexOf(true);
+    expect(all.filter(({ b }) => b.cache_control)).toHaveLength(1);
+    return all.slice(0, at + 1).map(({ role, b }) => JSON.stringify({ role, ...b, cache_control: undefined }));
+  };
+  const moveCalls = (): LlmCallParams[] => calls.filter((p) => !isComment(p) && !JSON.stringify(p.messages).includes('Place your fleet now'));
+  async function quietMoves(): Promise<LlmCallParams[]> {
+    script(g, () => answer('none', ''));
+    await g.open();
+    for (let i = 0; i < 3; i++) {
+      await waitFor(g.mine);
+      await g.move(i);
+    }
+    await waitFor(g.mine);
+    return moveCalls();
+  }
+
+  it('through a stretch where she says nothing, each move starts with what the last one marked', async () => {
+    const turns = await quietMoves();
+    expect(turns).toHaveLength(3);
+    for (let i = 1; i < turns.length; i++) {
+      const before = cached(turns[i - 1]);
+      const now = cached(turns[i]);
+      expect(now.slice(0, before.length)).toEqual(before);
+      expect(now.length).toBeGreaterThan(before.length);
+      // Every move so far is in it; the table and what the turn asks for never are.
+      expect(now.join('')).not.toContain('What you see on the table');
+    }
+  });
+
+  it('she reads the same words as from one text', async () => {
+    const dice = vi.spyOn(Math, 'random').mockReturnValue(0.5); // the area her first shot leans toward
+    const own = await quietMoves();
+    kind = 'openai';
+    calls = [];
+    await g.end();
+    await settle();
+    await drainScopedWrites();
+    await chatStore.clear(CHAR);
+    const other = await quietMoves();
+    dice.mockRestore();
+    const read = (p: LlmCallParams): string[] =>
+      p.messages.map((m) => `${m.role}: ${text(m)}`.replace(/\[\d\d [A-Z][a-z]{2} \d\d:\d\d\]/g, '[time]'));
+    expect(own.map(read)).toEqual(other.map(read));
+    expect(other.every((p) => p.messages.every((m) => blocks(m).filter((b) => b.type === 'text').length <= 1))).toBe(true);
   });
 });
 

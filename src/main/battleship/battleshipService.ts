@@ -72,6 +72,7 @@ import { createPriorityQueue, Priority } from '../../bot/brain/fsm.js';
 import type { LineCheckInput } from '../minigames/lineCheck';
 import {
   runBoardTurn,
+  canMove,
   runWithAttempts,
   TurnClock,
   sayComment,
@@ -299,7 +300,20 @@ export function isBATTLESHIPActive(characterId: string): boolean {
 
 export function getBATTLESHIPState(characterId: string): BATTLESHIPGameState | null {
   const s = sessions.get(characterId);
+  if (s) void resumeWithNewModel(s);
   return s ? snapshot(s) : null;
+}
+
+/**
+ * Her turn stopped because the model has no tool calls. The panel offers no Try
+ * again for that; it asks for the state when it opens, so coming back from
+ * Playtime with another model picked lets her play on.
+ */
+async function resumeWithNewModel(s: Session): Promise<void> {
+  const stopped = (): boolean =>
+    s.aiTurnFailed?.reason === 'no_tools' && sessions.get(s.characterId) === s && s.status !== 'ended' && !s.aiThinking;
+  if (!stopped() || !(await canMove(providerOverride).catch(() => false)) || !stopped()) return;
+  runTurnAgain(s);
 }
 
 export async function startBATTLESHIP(
@@ -481,10 +495,14 @@ export async function retryAiTurn(characterId: string): Promise<BATTLESHIPGameSt
     reason: s.aiTurnFailed.reason,
     turn_kind: aiTurnKind(s),
   });
+  runTurnAgain(s);
+  return snapshot(s);
+}
+
+function runTurnAgain(s: Session): void {
   s.creditQuiet = false;
   if (s.aiFleet === 'failed') s.aiFleet = 'placing';
   enqueueAiTurn(s);
-  return snapshot(s);
 }
 
 export async function endBATTLESHIP(characterId: string): Promise<void> {
@@ -1053,7 +1071,7 @@ async function dispatchChat(s: Session): Promise<void> {
       provider: providerOverride,
     });
     replies = r.spoken;
-    if (replies.length) {
+    if (replies.length && !r.lost) {
       s.spoke = true;
       s.stats.chatReplies++;
     }
@@ -1062,7 +1080,8 @@ async function dispatchChat(s: Session): Promise<void> {
       if ((await raiseUsageLimitPopup(err, 'battleship', s.characterId)) === 'depleted') s.creditQuiet = true;
       console.warn(`[sei/battleship] chat reply failed: ${describeErr(err)}`);
       failed = err;
-      void (async () => {
+      // A refused answer is counted where it was lost (noteUnread), like in the chat.
+      if ((err as { refused?: boolean })?.refused !== true) void (async () => {
         try {
           const { surfaceErrorClass } = await loadAnalytics();
           captureError(s.characterId, `chat_turn_${surfaceErrorClass(err)}`);
@@ -1199,7 +1218,9 @@ function endSession(
     } catch { /* analytics is never load-bearing */ }
   })();
 
-  if (result.reason !== 'abandoned' || s.history.length > 0 || s.spoke) {
+  // Only once both sides have made a move: opening the game, hearing her first
+  // line and leaving is not a game they played, nor anything to remember.
+  if (s.playerShots > 0 && s.aiShots > 0) {
     void trackScopedWrite((async () => {
       let name = 'your companion';
       let personaExpanded: string | undefined;

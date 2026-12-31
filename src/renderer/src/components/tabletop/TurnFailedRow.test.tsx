@@ -53,4 +53,12 @@ describe('TurnFailedRow', () => {
       expect(turnFailureLine({ reason: 'provider_error', attempts: 3, ownKey: { kind: '', reason } }, en)).toBeNull();
     }
   });
+
+  it('a model without tools: why, the way back to Sei, and no Try again', () => {
+    const f: MinigameTurnFailure = { reason: 'no_tools', attempts: 1 };
+    expect(turnFailureLine(f, en)).toBe("The model picked in Playtime can't play board games. Pick another model there.");
+    const out = html(f);
+    expect(out).toContain('offer:no_tools');
+    expect(out).not.toContain('Try again');
+  });
 });

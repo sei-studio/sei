@@ -58,6 +58,13 @@ export interface LlmCallParams {
   /** Forced tool call (chess profile). Mapped per provider; providers with no
    * support fall back to a strong prompt + JSON-parse of the text output. */
   toolChoice?: { type: 'tool'; name: string };
+  /**
+   * T829 (board games): the call is only worth making with its tools. A model
+   * that turns out to have none fails it ("does not support tools") instead of
+   * answering without them. Honored ONLY by the Ollama adapter, the one that
+   * asks again without tools.
+   */
+  needsTools?: boolean;
   stopSequences?: string[];
   /** Anthropic-shaped messages. Non-Anthropic adapters map them. */
   messages: LlmMessage[];

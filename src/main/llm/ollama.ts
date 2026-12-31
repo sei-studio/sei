@@ -74,6 +74,10 @@ export function flattenToolTurns(messages: Array<Record<string, unknown>>): Arra
   });
 }
 
+/** A call that needs its tools (LlmCallParams.needsTools) went to a model without them. */
+class NoToolsError extends Error {}
+const noToolsError = (model: string): Error => new NoToolsError(`ollama ${model} does not support tools`);
+
 /**
  * sei#62: appended to the system prompt when the model cannot take tools, so a
  * prompt that describes search() and the other tools does not lead it to
@@ -165,6 +169,7 @@ export function createOllamaProvider(opts: {
   const toolsKey = `${baseUrl}|${model}`;
 
   async function call(p: LlmCallParams): Promise<LlmResult> {
+    if (p.needsTools && NO_TOOLS_MODELS.has(toolsKey)) throw noToolsError(model);
     let systemText = flattenSystem(p.system);
     if (p.toolChoice) systemText += forcedToolPromptNote(p.toolChoice.name);
     const tools = anthropicToolsToOpenAITools(p.tools);
@@ -242,6 +247,7 @@ export function createOllamaProvider(opts: {
         errText = await resp.text().catch(() => '');
         if (/does not support tools/i.test(errText)) {
           NO_TOOLS_MODELS.add(toolsKey);
+          if (p.needsTools) throw noToolsError(model);
           console.warn(`[sei] ollama ${model}: model does not support tools; retrying without them`);
           delete body.tools;
           body.messages = flattenToolTurns(
@@ -253,6 +259,7 @@ export function createOllamaProvider(opts: {
       }
       if (p.onProgress && resp.ok) streamed = await readWithProgress(resp, p.onProgress);
     } catch (err) {
+      if (err instanceof NoToolsError) throw err;
       const mapped = timeoutOr(err, deadline, p.signal, 'ollama', timeoutMs);
       // Connection refused / DNS / reset: say it is Ollama that is missing,
       // not a generic "couldn't reply" (261010).

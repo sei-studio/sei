@@ -2706,6 +2706,7 @@ export const RU: Record<string, string> = {
   "Your companion can't see your screen: no API key is saved. Add one in Playtime, or switch to Sei.": "Компаньон не видит твой экран: API-ключ не сохранён. Добавь его в разделе «Игровое время» или переключись на Sei.",
   "Your API key was rejected, so your companion can't see your screen. Check the key in Playtime.": "Твой API-ключ отклонён, поэтому компаньон не видит экран. Проверь ключ в разделе «Игровое время».",
   "The model picked in Playtime wasn't found, so your companion can't see your screen. Pick another model there.": "Модель, выбранная в разделе «Игровое время», не найдена, поэтому компаньон не видит экран. Выбери там другую модель.",
+  "The model picked in Playtime can't play board games. Pick another model there.": "Модель, выбранная в разделе «Игровое время», не умеет играть в настольные игры. Выбери там другую модель.",
   "The model picked in Playtime isn't available. Pick another model there.": "Модель, выбранная в разделе «Игровое время», недоступна. Выбери там другую модель.",
   "This model isn't available with your key. Pick another one.": "Эта модель недоступна с твоим ключом. Выбери другую.",
   "Sei can't reach Ollama. Start the Ollama app, then share your screen again.": "Sei не может подключиться к Ollama. Запусти приложение Ollama и снова покажи экран.",

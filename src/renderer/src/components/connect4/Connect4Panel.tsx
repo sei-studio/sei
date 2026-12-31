@@ -194,7 +194,7 @@ export function CONNECT4Panel({ characterId }: CONNECT4PanelProps): React.ReactE
           </div>
         ) : game ? (
           <div className={hud.hud}>
-            {game.status === 'active' ? (
+            {game.status === 'active' || result ? (
               <div className={hud.hudTopLeft} role="group" aria-label={t('Game controls')}>
                 {confirmResign ? (
                   <span className={hud.resignConfirm}>
@@ -215,16 +215,18 @@ export function CONNECT4Panel({ characterId }: CONNECT4PanelProps): React.ReactE
                   </span>
                 ) : (
                   <>
-                    <button
-                      type="button"
-                      className={`${hud.ctrlBtn} ${hud.ctrlDanger}`}
-                      onClick={() => setConfirmResign(true)}
-                      aria-label={t('Resign')}
-                      data-tip={t('Resign')}
-                      data-tip-edge="left"
-                    >
-                      <FlagIcon size={16} />
-                    </button>
+                    {game.status === 'active' ? (
+                      <button
+                        type="button"
+                        className={`${hud.ctrlBtn} ${hud.ctrlDanger}`}
+                        onClick={() => setConfirmResign(true)}
+                        aria-label={t('Resign')}
+                        data-tip={t('Resign')}
+                        data-tip-edge="left"
+                      >
+                        <FlagIcon size={16} />
+                      </button>
+                    ) : null}
                     <TableSoundButton />
                   </>
                 )}

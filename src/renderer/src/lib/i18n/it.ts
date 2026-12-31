@@ -2505,6 +2505,7 @@ export const IT: Record<string, string> = {
   "Your companion can't see your screen: no API key is saved. Add one in Playtime, or switch to Sei.": "Il tuo personaggio non può vedere lo schermo: nessuna chiave API salvata. Aggiungine una in Tempo di gioco, oppure passa a Sei.",
   "Your API key was rejected, so your companion can't see your screen. Check the key in Playtime.": "La tua chiave API è stata rifiutata, quindi il tuo personaggio non può vedere lo schermo. Controlla la chiave in Tempo di gioco.",
   "The model picked in Playtime wasn't found, so your companion can't see your screen. Pick another model there.": "Il modello scelto in Tempo di gioco non è stato trovato, quindi il tuo personaggio non può vedere lo schermo. Scegli un altro modello lì.",
+  "The model picked in Playtime can't play board games. Pick another model there.": "Il modello scelto in Tempo di gioco non sa giocare ai giochi da tavolo. Scegli un altro modello lì.",
   "The model picked in Playtime isn't available. Pick another model there.": "Il modello scelto in Tempo di gioco non è disponibile. Scegli un altro modello lì.",
   "This model isn't available with your key. Pick another one.": "Questo modello non è disponibile con la tua chiave. Scegline un altro.",
   "Sei can't reach Ollama. Start the Ollama app, then share your screen again.": "Sei non riesce a raggiungere Ollama. Avvia l'app Ollama, poi condividi di nuovo lo schermo.",

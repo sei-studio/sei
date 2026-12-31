@@ -41,12 +41,19 @@ function readOn(): boolean {
   }
 }
 
+/** What is playing or due to play: turning the sound off ends these too (the end tune starts late). */
+const playing = new Set<GainNode>();
+
 /** The speaker on the board: on until the player turns it off. */
 export const useTableSounds = create<{ on: boolean; toggle: () => void }>((set, get) => ({
   on: readOn(),
   toggle: () => {
     const on = !get().on;
     set({ on });
+    if (!on) {
+      for (const out of playing) out.disconnect();
+      playing.clear();
+    }
     try {
       localStorage.setItem(KEY, on ? 'on' : 'off');
     } catch {
@@ -74,9 +81,12 @@ export function playTableSound(sound: TableSound, delay = 0): void {
     const out = ctx.createGain();
     out.gain.value = volume;
     out.connect(ctx.destination);
+    playing.add(out);
     const at = startTime(ctx) + delay;
     const secs = renderTableSound(ctx, out, sound, at);
-    window.setTimeout(() => out.disconnect(), (at - ctx.currentTime + secs + 0.3) * 1000);
+    window.setTimeout(() => {
+      if (playing.delete(out)) out.disconnect();
+    }, (at - ctx.currentTime + secs + 0.3) * 1000);
   } catch {
     /* a sound is never worth breaking the game over */
   }
