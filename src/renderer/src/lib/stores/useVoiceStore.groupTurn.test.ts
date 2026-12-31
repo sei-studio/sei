@@ -470,6 +470,9 @@ describe('an answer cut short by a line with another name', { timeout: 120_000 }
     const say = await call(['Sui', 'Marv', 'Lyra']);
     slowAnswers();
     const { useVoiceStore } = await import('./useVoiceStore');
+    speak('marv', 'hey everyone'); // his greeting
+    await later(3_000);
+    react.mockClear();
     await say('Sui, how was your day?');
     useVoiceStore.getState().interrupt();
     speak('marv', 'Lyra, do you hear that');
