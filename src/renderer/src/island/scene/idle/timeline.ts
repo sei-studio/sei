@@ -178,7 +178,7 @@ export function dice(seed: number): () => number {
   return () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
-interface Shot { move: Move; k: number; yaw: number; soft: boolean; t: number; /** seconds it may take */ last: number; ending: boolean; /** ends for somebody who walks */ rush?: boolean; /** nothing moves */ hold?: boolean; turn?: { from: number; to: number; a: UV; b: UV }; way?: Way; fast: number; /** seconds of its way that are done; `rate` of 1 while it is under way, on to 0 when it ends early */ done: number; rate: number; rest: number; who?: string[]; cam?: { v: [number, number]; aim: UV; /** the way they look, turned to slowly */ to: [number, number]; left: boolean; stay: number } }
+interface Shot { move: Move; k: number; yaw: number; soft: boolean; t: number; /** seconds it may take */ last: number; ending: boolean; /** ends for somebody who walks */ rush?: boolean; /** nothing moves */ hold?: boolean; turn?: { from: number; to: number; a: UV; b: UV }; way?: Way; fast: number; /** seconds of its way that are done; `rate` of 1 while it is under way, on to 0 when it ends early */ done: number; rate: number; rest: number; who?: string[]; cam?: { v: [number, number]; aim: UV; /** the way they look, turned to slowly */ to: UV; left: boolean; stay: number } }
 
 export class Round {
   private readonly roll: () => number;
@@ -258,7 +258,7 @@ export class Round {
     if (!p || (s.t > s.last && p.way > 0)) c.left = true; // let them go on alone
     if (!c.left && p) {
       const f = 1 - Math.exp(-dt / TURNS_S);
-      c.to = mix(c.to, [...p.to], f);
+      c.to = mix(c.to, p.to, f);
       const look = seat([p.at[0] + c.to[0] * AHEAD, p.at[1] + c.to[1] * AHEAD, p.at[2] + BODY], s.yaw);
       c.aim = inside(look, room(w.frame, s.k, s.yaw));
       c.stay = p.way > 0 ? 0 : c.stay + dt;

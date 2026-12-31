@@ -47,6 +47,7 @@ const islandCode = (page) =>
   page.evaluate(() => performance.getEntriesByType('resource').map((e) => e.name).filter((n) => /IslandRoot/.test(n)).length);
 const count = (page, sel) => page.locator(sel).count();
 const PANEL = '[data-island-panel]';
+const PICKER = '[aria-labelledby="games-picker-title"]';
 const panelKind = async (page) => ((await count(page, PANEL)) ? page.locator(PANEL).getAttribute('data-island-panel') : null);
 const paused = (page) => page.locator('[data-island-paused]').getAttribute('data-island-paused');
 
@@ -102,25 +103,25 @@ async function buildings() {
     check(`${kind}: closed`, (await panelKind(page)) === null && (await paused(page)) === 'false');
   }
   for (const [spot, sel] of [
-    ['portal', '[data-island-who="play"]'], ['campfire', '[data-island-who="call"]'], ['tower', '[data-island-who="share"]'],
+    ['portal', PICKER], ['campfire', '[data-island-panel="call"]'], ['tower', '[data-companion-switch]'],
     ['guild', '[data-island-box="guild"]'], ['workshop', '[data-island-box="workshop"]'], ['house4', '[data-island-box="empty-house"]'],
   ]) {
     const before = await personAt(page, 'player');
     await clickBuilding(page, spot);
-    check(`${spot} opens its box`, (await count(page, sel)) === 1);
+    check(`${spot} opens at once, and asks nothing`, (await count(page, sel)) === 1);
     const now = await personAt(page, 'player');
     check(`${spot}: nobody had to walk`, before.x === now.x && before.y === now.y);
     await shot(page, `box-${spot}`);
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(400);
     check(`${spot}: Escape closes it`, (await count(page, sel)) === 0);
   }
 
-  // The portal, all the way to the games.
+  // The portal has another companion one click away.
   await clickBuilding(page, 'portal');
-  await page.locator('[data-island-who="play"]').getByText('Sui').click();
+  await page.locator('[data-companion-switch]').getByRole('button', { name: 'Lyra' }).click();
   await page.waitForTimeout(800);
-  check('portal, Sui: the games are open', (await count(page, '[aria-labelledby="games-picker-title"]')) === 1);
+  check('portal, Lyra: the games are open with her', (await page.locator(`${PICKER} [data-companion-switch] [aria-pressed="true"]`).getAttribute('aria-label')) === 'Lyra');
   await shot(page, 'games');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
@@ -128,7 +129,7 @@ async function buildings() {
   await close();
 }
 
-/** Walking, and the Menu's other ways in. */
+/** Walking, and what the controls in the corners open. */
 async function ways() {
   const { page, close } = await startIsland();
   // Anywhere else than a building: walk there.
@@ -140,27 +141,38 @@ async function ways() {
   await page.waitForFunction(() => !document.querySelector('[data-island-paused]').islandScene.crowd.moving, null, { timeout: 60_000 });
   const b = await personAt(page, 'player');
   check('ground: the player walked there', Math.hypot(b.x - 5.7, b.y - 7.2) < 0.7 && Math.hypot(a.x - b.x, a.y - b.y) > 1, `${b.x.toFixed(1)},${b.y.toFixed(1)}`);
-  check('ground: no panel, no box', (await panelKind(page)) === null && (await count(page, '[data-island-box],[data-island-who]')) === 0);
+  check('ground: no panel, no box', (await panelKind(page)) === null && (await count(page, '[data-island-box]')) === 0);
   await shot(page, 'walked');
 
-  // The same places from the Menu, for the sides that hide a building.
-  const menu = async (item) => {
-    await page.getByRole('button', { name: 'Menu' }).click();
-    if (item) await page.getByRole('menuitem', { name: item }).click();
-    await page.waitForTimeout(400);
-  };
-  await menu();
-  await shot(page, 'menu');
+  const press = async (key) => { await page.locator(`[data-key="${key}"]`).click(); await page.waitForTimeout(800); };
+  await press('settings');
+  check('gear: opens Settings', (await panelKind(page)) === 'settings');
   await page.keyboard.press('Escape');
-  await menu('Share your screen');
-  check('Menu, Share your screen: asks who', (await count(page, '[data-island-who="share"]')) === 1);
+  await townReady(page);
+  await press('you');
+  check('the player, top left: opens Your look', (await panelKind(page)) === 'look');
   await page.keyboard.press('Escape');
-  await menu('Guild');
-  check('Menu, Guild: opens the guild', (await count(page, '[data-island-box="guild"]')) === 1);
+  await townReady(page);
+  await press('chat');
+  check('Chat: opens a chat', (await panelKind(page)) === 'chat');
+  await shot(page, 'chat-rail');
+  await page.locator('[data-island-rail]').getByRole('button', { name: 'Lyra' }).click();
+  await page.waitForTimeout(800);
+  check('Chat: one click changes to Lyra', /Lyra/.test(await page.locator(`${PANEL} header`).textContent()) && (await count(page, '[data-island-back]')) === 0);
   await page.keyboard.press('Escape');
-  await menu('Awaken a companion');
-  check('Menu, Awaken: opens the same screen as the terminal', (await panelKind(page)) === 'awaken');
-  await page.locator('[data-island-close]').click();
+  await townReady(page);
+  await press('call');
+  check('Call: opens the page with one button', (await panelKind(page)) === 'call' && (await count(page, '[data-island-call]')) === 1);
+  await page.locator('[data-island-rail]').getByRole('button', { name: 'Lyra' }).click();
+  await page.waitForTimeout(500);
+  check('Call: changing to Lyra calls nobody', (await panelKind(page)) === 'call' && /Lyra/.test(await page.locator(`${PANEL} header`).textContent()));
+  await shot(page, 'call-page');
+  await page.keyboard.press('Escape');
+  await townReady(page);
+  await press('screen');
+  check('Backseat: opens the choice of a window', (await count(page, '[data-companion-switch]')) === 1);
+  await shot(page, 'backseat');
+  await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
   await page.getByRole('button', { name: 'Playtime' }).click();
   await page.waitForTimeout(800);
@@ -190,11 +202,9 @@ async function look() {
   await page.waitForTimeout(400);
   check('look: Escape closes, nothing was made, nothing is saved', (await panelKind(page)) === null && cfg().island_look === undefined);
 
-  await page.getByRole('button', { name: 'Menu' }).click();
-  await shot(page, 'look-menu');
-  await page.getByRole('menuitem', { name: 'Your look' }).click();
+  await page.locator('[data-key="you"]').click();
   await page.waitForTimeout(500);
-  check('look: opens from Menu', (await panelKind(page)) === 'look');
+  check('look: opens from the name in the corner', (await panelKind(page)) === 'look');
   await page.locator(PANEL).getByRole('button', { name: 'Back' }).click();
   await townReady(page);
   await page.mouse.click(...(await personSpot(page, 'player')));
@@ -326,9 +336,9 @@ async function sides() {
       await page.mouse.click(...at);
       await page.waitForTimeout(400);
       const [hit] = await page.evaluate(() => window.__hits);
-      const opened = (await panelKind(page)) ?? ((await count(page, '[data-island-box],[data-island-who],[data-island-quick-chat]')) ? 'box' : null);
+      const opened = (await panelKind(page)) ?? ((await count(page, '[data-island-box],[data-companion-switch],[data-island-quick-chat]')) ? 'box' : null);
       if (hit !== b || !opened) wrong.push(`${b}: hit ${hit}, opened ${opened}`);
-      for (let k = 0; k < 3 && ((await panelKind(page)) || (await count(page, '[data-island-box],[data-island-who],[data-island-quick-chat]'))); k++) {
+      for (let k = 0; k < 3 && ((await panelKind(page)) || (await count(page, '[data-island-box],[data-companion-switch],[data-island-quick-chat]'))); k++) {
         await page.keyboard.press('Escape');
         await page.waitForTimeout(250);
       }
@@ -338,7 +348,7 @@ async function sides() {
     // By keyboard, as somebody without a mouse would.
     if (v === 0) { await view.focus(); await page.keyboard.press('Enter'); }
   }
-  // Long drags both ways, on the sky between the faces and the buttons: it stops at the two sides, on the way there and at rest.
+  // Long drags both ways, on the sky between the name and the buttons: it stops at the two sides, on the way there and at rest.
   await page.evaluate(() => { const s = document.querySelector('[data-island-paused]').islandScene; window.__yaw = [0, -45]; s.on('drawn', () => { const y = s.stats.engine.yaw; window.__yaw = [Math.min(window.__yaw[0], y), Math.max(window.__yaw[1], y)]; }); });
   for (const [from, to, want] of [[1300, 60, 0], [1300, 60, 0], [60, 1300, 7], [60, 1300, 7]]) {
     await page.mouse.move(from, SIZE[1] * 0.3);
@@ -473,14 +483,18 @@ async function chat() {
   check('account switch closes the chat panel', (await panelKind(page)) === null);
   await shot(page, 'account-switch-after');
 
-  // Side rail, then back to classic from the menu; both are saved.
-  await page.getByRole('button', { name: 'Menu' }).click();
-  await page.getByRole('menuitemcheckbox').click();
+  // Side rail, then back to classic, both in Settings; both are saved.
+  await page.locator('[data-key="settings"]').click();
+  await page.getByRole('switch', { name: 'Show the side rail' }).click();
+  await page.waitForTimeout(500);
+  await page.keyboard.press('Escape');
   await page.waitForTimeout(500);
   check('side rail shows, with the only star', (await count(page, 'nav[aria-label="Primary"]')) === 1 && (await page.locator('[data-island-paused] ~ div').getByRole('button', { name: 'Playtime' }).count()) === 0);
   await shot(page, 'island-with-rail');
-  await page.getByRole('menuitem', { name: 'Classic home' }).click();
+  await page.locator('[data-key="settings"]').click();
+  await page.locator('[data-home-view-group]').getByText('Classic', { exact: true }).click();
   await page.waitForTimeout(800);
+  await page.keyboard.press('Escape');
   check('back to classic', (await count(page, '[data-island-paused]')) === 0);
   await shot(page, 'classic-from-island');
   const saved = JSON.parse(fs.readFileSync(configFile, 'utf8'));
@@ -632,18 +646,11 @@ async function rest() {
     check('and it rests again', drawn >= 1 && drawn < 6 && (await page.evaluate(() => document.querySelector('[data-island-paused]').islandScene.paused)), `${drawn} pictures`);
     await shot(page, `rest-${w}`);
   }
-  for (const [name, action] of [['Chat', 'chat'], ['Call', 'call'], ['Play', 'play']]) {
-    await page.locator(`[data-key="${action}"]`).click();
-    await page.waitForTimeout(300);
-    const free = await page.evaluate(() => [...document.querySelectorAll('[data-island-who] button')].every((b) => {
-      const r = b.getBoundingClientRect();
-      return [0.05, 0.5, 0.95].every((f) => b.contains(document.elementFromPoint(r.x + r.width * f, r.y + r.height / 2)));
-    }));
-    check(`a game runs: every line of "who?" for ${name} can be clicked`, free && (await count(page, '[data-island-who] button')) === 3);
-    if (action === 'play') await shot(page, 'rest-who');
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(200);
-  }
+  await page.locator('[data-key="play"]').click();
+  await page.waitForTimeout(400);
+  check('a game runs: Play still opens the games', (await count(page, PICKER)) === 1);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
   check('a game runs: the tile is back', (await tile.count()) === 1);
   await close();
 }
@@ -655,22 +662,28 @@ async function forms() {
   const escape3 = async () => { for (let i = 0; i < 3; i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(250); } };
   const focused = () => page.evaluate(() => document.activeElement?.getAttribute('data-key') ?? document.activeElement?.getAttribute('role') ?? document.activeElement?.tagName);
 
-  await page.locator('[data-key="menu"]').focus();
-  await page.keyboard.press('Enter');
-  await page.waitForTimeout(200);
-  check('keyboard: the menu takes the focus', (await focused()) === 'menuitem');
-  await page.keyboard.press('ArrowDown');
-  await shot(page, 'keyboard-menu');
-  await page.keyboard.press('ArrowUp');
+  // Every place has a name for the Tab key; it shows only then.
+  const nameOf = (key) => page.evaluate((k) => { const e = document.querySelector(`[data-key="${k}"]`), r = e.getBoundingClientRect(); return { text: e.textContent, shown: getComputedStyle(e).opacity === '1', x: r.x, y: r.y }; }, key);
+  await page.locator('[data-key="play"]').focus();
+  await page.keyboard.press('Tab');
+  check('keyboard: after the corner come the companions', (await focused())?.startsWith('face:'), String(await focused()));
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Tab');
+  const at = await focused();
+  await page.waitForTimeout(300);
+  const named = await nameOf(at);
+  check('keyboard: a building shows its name when Tab is on it', at.startsWith('place:') && named.shown && named.x > 20, JSON.stringify([at, named]));
+  check('keyboard: only that one', (await page.evaluate(() => [...document.querySelectorAll('[data-place]')].filter((e) => getComputedStyle(e).opacity === '1').length)) === 1);
+  await shot(page, 'keyboard-place');
+  await page.locator('[data-key="place:terminal"]').focus();
   await page.keyboard.press('Enter');
   await page.waitForTimeout(800);
-  check('keyboard: Enter opens the line', (await panelKind(page)) === 'awaken');
+  check('keyboard: Enter opens the terminal', (await panelKind(page)) === 'awaken');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(400);
-  check('keyboard: closed, the focus is back on Menu', (await panelKind(page)) === null && (await focused()) === 'menu', String(await focused()));
+  check('keyboard: closed, the focus is back on it', (await panelKind(page)) === null && (await focused()) === 'place:terminal', String(await focused()));
   await shot(page, 'keyboard-back');
 
-  await page.locator('[data-key="plus"]').click();
+  await clickBuilding(page, 'terminal');
   await page.waitForTimeout(800);
   await page.getByRole('button', { name: /create/i }).first().click();
   await page.waitForTimeout(1200);
@@ -761,7 +774,7 @@ async function words() {
       await window('setContentSize', w, h);
       await page.waitForTimeout(700);
       const near = await page.evaluate(() => {
-        const r = [...document.querySelectorAll('[data-key="menu"] span,[data-key="star"] span,[data-key="chat"] span,[data-key="call"] span,[data-key="play"] span,[data-key^="turn"]')].map((e) => [e.textContent || '<', e.getBoundingClientRect()]).sort((a, b) => a[1].left - b[1].left);
+        const r = [...document.querySelectorAll('[data-key="star"] span,[data-key="chat"] span,[data-key="call"] span,[data-key="screen"] span,[data-key="play"] span')].map((e) => [e.textContent || '<', e.getBoundingClientRect()]).sort((a, b) => a[1].left - b[1].left);
         return r.slice(1).map(([t, b], i) => [`${r[i][0]} | ${t}`, Math.round(b.left - r[i][1].right)]).filter((x) => x[1] < 4);
       });
       check(`${lang} at ${w}: no two labels touch`, near.length === 0, JSON.stringify(near));
@@ -812,10 +825,9 @@ async function memory() {
   check('20 more panels keep nothing', end.heap - mid.heap < 5 && end.nodes - mid.nodes < 1500 && end.listeners - mid.listeners < 100, 'heap and processes in MB');
   // Leaving for classic and coming back builds the town anew each time.
   for (let i = 0; i < 5; i++) {
-    await page.getByRole('button', { name: 'Menu' }).click();
-    await page.getByRole('menuitem', { name: 'Classic home' }).click();
+    await page.locator('[data-key="settings"]').click();
+    await page.locator('[data-home-view-group]').getByText('Classic', { exact: true }).click();
     await page.waitForTimeout(500);
-    await page.getByRole('button', { name: 'Settings' }).first().click();
     await page.locator('[data-home-view-group]').getByText('Island', { exact: true }).click();
     await page.waitForTimeout(500);
     await page.keyboard.press('Escape');
@@ -843,9 +855,6 @@ async function crowd() {
   await page.waitForTimeout(800);
   check('one without a house still answers', (await count(page, '[data-island-quick-chat]')) === 1);
   await shot(page, 'crowd-quick-chat');
-  await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Menu' }).click();
-  await shot(page, 'menu-small-window');
   await close();
 }
 
@@ -898,34 +907,22 @@ async function restart() {
   await second.close();
 }
 
-/** The smallest window with a full party: nothing on top of the faces. */
+/** The smallest window with a full party: nothing on top of the player's name. */
 async function small() {
   const { page, close, window } = await startIsland({ extra: 1, size: [1000, 560] });
   await townReady(page);
   const box = (q) => page.evaluate((sel) => { const r = [...document.querySelectorAll(sel)].map((e) => e.getBoundingClientRect()); return r.length ? { l: Math.min(...r.map((b) => b.left)), t: Math.min(...r.map((b) => b.top)), r: Math.max(...r.map((b) => b.right)), b: Math.max(...r.map((b) => b.bottom)) } : null; }, q);
   const apart = (a, b) => a.r <= b.l || b.r <= a.l || a.b <= b.t || b.b <= a.t;
-  const faces = await box('[aria-label="Party"] button');
+  const faces = await box('[data-key="you"]');
   await shot(page, 'small-home');
-  await page.getByRole('button', { name: 'Menu' }).click();
-  await page.waitForTimeout(300);
-  const menu = await box('[role="menu"]');
-  check('smallest window: the menu is off the faces', apart(faces, menu), JSON.stringify([faces, menu]));
-  for (const h of [560, 601, 701, 760]) {
-    await window('setContentSize', 1000, h);
-    await page.waitForTimeout(700);
-    check(`window ${h} high: the whole menu shows`, await page.evaluate(() => { const m = document.querySelector('[role="menu"]'); return m.scrollHeight <= m.clientHeight; }));
-  }
-  await window('setContentSize', 1000, 560);
-  await page.waitForTimeout(700);
-  await shot(page, 'small-menu');
-  await page.keyboard.press('Escape');
   for (const id of [SUI, LYRA, MARV]) {
-    await page.locator('[aria-label="Party"] button').nth([SUI, LYRA, MARV].indexOf(id)).click();
+    await page.locator(`[data-key="face:${id}"]`).focus();
+    await page.keyboard.press('Enter');
     await page.locator('[data-island-quick-chat] [aria-live]').waitFor({ timeout: 15_000 }).catch(() => {});
     await townReady(page);
     const field = await page.evaluate(() => { const r = document.querySelector('[data-island-quick-chat] input').parentElement.parentElement.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; });
     const say = await box('[data-island-quick-chat] [aria-live]');
-    check('smallest window: her words are off the faces', !!say && apart(faces, say), JSON.stringify([faces, say]));
+    check("smallest window: her words are off the player's name", !!say && apart(faces, say), JSON.stringify([faces, say]));
     check('smallest window: her words are off the field', !!say && apart(field, say), JSON.stringify([field, say]));
     await shot(page, `small-chat-${id.slice(0, 4)}`);
     await page.keyboard.press('Escape');
@@ -934,7 +931,7 @@ async function small() {
   await clickBuilding(page, 'guild');
   await page.waitForTimeout(400);
   const guild = await box('[data-island-box="guild"]');
-  check('smallest window: the guild box shows, off the faces', !!guild && apart(faces, guild), JSON.stringify(guild));
+  check("smallest window: the guild box shows, off the player's name", !!guild && apart(faces, guild), JSON.stringify(guild));
   await shot(page, 'small-guild');
   await close();
 }

@@ -71,7 +71,8 @@ async function makeBase(model) {
   await townReady(a.page);
   // Without the voice module the call page only asks to download it (40 MB, once). This player did that before the film, with Lyra.
   await a.page.locator('[data-key="call"]').click();
-  await a.page.locator('[data-island-who="call"]').getByText('Lyra').click();
+  await a.page.locator('[data-island-rail]').getByRole('button', { name: 'Lyra' }).click();
+  await a.page.locator('[data-island-call]').click();
   const install = a.page.getByRole('button', { name: 'Install' });
   await install.click({ timeout: 60_000 });
   await install.waitFor({ state: 'detached' });
@@ -142,7 +143,7 @@ async function until(f, max = 6) {
 }
 const open = async (what) => { await until(async () => (await page.locator(what).count()) > 0); await page.waitForTimeout(1500); };
 const turned = () => page.evaluate(() => { const s = document.querySelector('[data-island-paused]').islandScene, e = s.stats.engine; return Math.abs(e.yaw - s.target) < 0.01 && (!e.fadeSet() || e.ghost === 1); });
-const OPEN = '[data-island-panel],[data-island-box],[data-island-who],[role="menu"],[role="dialog"]';
+const OPEN = '[data-island-panel],[data-island-box],[role="menu"],[role="dialog"]';
 async function away(s = 0.35) {
   const x = page.locator('[data-island-close]');
   if (await x.count()) await press(x, s); else await page.keyboard.press('Escape');
@@ -153,7 +154,7 @@ async function away(s = 0.35) {
 const label = (text) => page.evaluate((t) => {
   let l = document.getElementById('film-label');
   if (!l) {
-    const like = getComputedStyle(document.querySelector('[data-key="menu"] span'));
+    const like = getComputedStyle(document.querySelector('[data-key="star"] span'));
     l = document.createElement('div');
     l.id = 'film-label';
     Object.assign(l.style, { position: 'fixed', left: '24px', top: '126px', zIndex: 2147483646, padding: '0 16px', lineHeight: '40px', whiteSpace: 'nowrap', pointerEvents: 'none', opacity: 0, transition: 'opacity .3s', font: like.font, fontSize: '22px', color: like.color, background: like.backgroundColor, borderRadius: like.borderRadius });
@@ -240,7 +241,7 @@ async function idle({ order, seconds, who = [], small = [], walks = '', close = 
   }, { order, seconds, seed, small, close, walks: ids[walks], who: who.map((l) => l.map((w) => ids[w])) });
   // Something opened and closed starts the watch anew, on the film's clock.
   await page.mouse.move(at.x, at.y);
-  await key('menu').click();
+  await key('play').click();
   await skip(0.5);
   await page.keyboard.press('Escape');
   await skip(0.8);
@@ -288,33 +289,26 @@ const film = {
     await hold(1.2);
   },
   async pages() {
-    await press(key('menu'), 0.6);
-    await hold(1.1);
-    await click();
-    await hold(0.1);
     await press(key('star'), 0.3);
     await open('[data-island-panel]');
     await hold(1.3);
     await away();
     await press(key('chat'), 0.45);
-    await hold(0.5);
-    await press(page.locator('[data-island-who="chat"]').getByText('Lyra'), 0.3);
     await open('[data-island-panel]');
     await move([760, 470], 0.4);
     await hold(1);
     await away();
     await press(key('call'), 0.45);
-    await hold(0.5);
-    await press(page.locator('[data-island-who="call"]').getByText('Sui'), 0.3);
-    await open('[data-island-panel]');
+    await open('[data-island-call]');
+    await hold(0.6);
+    await press(page.locator('[data-island-call]'), 0.4);
+    await open('[data-island-panel="voice-call"]');
     await move([1000, 560], 0.4);
     await hold(2.3); // she needs 2.2 s to walk in
     await press(page.getByRole('button', { name: 'Leave call' }), 0.3);
     for (let i = 0; i < 100 && (await page.locator('[data-island-panel]').count()); i++) { await page.waitForTimeout(60); if (i % 10 === 9) await frame(); }
     await hold(0.1);
     await press(key('play'), 0.45);
-    await hold(0.5);
-    await press(page.locator('[data-island-who="play"]').getByText('Sui'), 0.3);
     await open('[aria-labelledby="games-picker-title"]');
     await hold(1.3);
     await away();
@@ -348,9 +342,6 @@ const film = {
     for (const b of ['portal', 'arcade']) {
       await move((await buildingSpots(page))[b], b === 'portal' ? 0.6 : 0.4);
       await click();
-      const who = page.locator('[data-island-who="play"]'), picker = page.locator('[aria-labelledby="games-picker-title"]');
-      await until(async () => (await who.count()) + (await picker.count()) > 0);
-      if (await who.count()) { await hold(0.35); await press(who.getByText('Lyra'), 0.3); }
       await open('[aria-labelledby="games-picker-title"]');
       await move([1050, b === 'portal' ? 330 : 420], 0.35);
       await hold(1);

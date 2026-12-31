@@ -122,9 +122,6 @@ async function tour() {
   await hold(0.2);
   await move((await buildingSpots(page)).portal, 0.8);
   await click();
-  await hold(0.5);
-  await move(await middle(page.locator('[data-island-who="play"]').getByText('Sui')), 0.5);
-  await click();
   await until(async () => (await page.locator('[aria-labelledby="games-picker-title"]').count()) > 0);
   await page.waitForTimeout(1500);
   await hold(1.9);
@@ -273,7 +270,7 @@ async function town() {
 async function buttons() {
   const key = (k) => page.locator(`[data-key="${k}"]`);
   const press = async (locator, s = 0.45) => { await move(await middle(locator), s); await hold(0.1); await click(); };
-  const inTown = async () => !(await page.locator('[data-island-panel],[data-island-box],[data-island-who],[role="menu"],[role="dialog"]').count());
+  const inTown = async () => !(await page.locator('[data-island-panel],[data-island-box],[role="menu"],[role="dialog"]').count());
   /** What the main process answers arrives in real time, not in film time. */
   const open = async (what) => { await until(async () => (await page.locator(what).count()) > 0); await page.waitForTimeout(1200); };
   // As a player with a mouse closes it; Escape would leave the ring of the keyboard round the button.
@@ -295,11 +292,6 @@ async function buttons() {
   await click();
   await until(turned);
   await hold(0.2);
-  mark('menu');
-  await press(key('menu'), 0.5);
-  await hold(1.1);
-  await click(); // the same button closes it
-  await hold(0.1);
   mark('playtime');
   await press(key('star'), 0.3);
   await open('[data-island-panel]');
@@ -309,8 +301,8 @@ async function buttons() {
     mark(k);
     await press(key(k), 0.45);
     await hold(0.3);
-    await press(page.locator(`[data-island-who="${kind}"]`).getByText('Sui'), 0.3);
     await open(what);
+    if (kind === 'call') await press(page.locator('[data-island-call]'), 0.4);
     await hold(k === 'call' ? 2.4 : 1.2); // she needs 2.2 s to walk in
     if (k === 'call') await hangUp();
     await away();
@@ -347,7 +339,8 @@ async function hangUp() {
  *  with Lyra, so nothing of it stands in the chat with Sui. */
 async function voiceModule() {
   await page.locator('[data-key="call"]').click();
-  await page.locator('[data-island-who="call"]').getByText('Lyra').click();
+  await page.locator('[data-island-rail]').getByRole('button', { name: 'Lyra' }).click();
+  await page.locator('[data-island-call]').click();
   const install = page.getByRole('button', { name: 'Install' });
   await install.click({ timeout: 30_000 });
   await install.waitFor({ state: 'detached' });
