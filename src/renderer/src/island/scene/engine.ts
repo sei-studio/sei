@@ -290,7 +290,9 @@ export class Engine {
   private applyK(k: number): void {
     this.k = k;
     const w = Math.ceil(this.cw / k) + 2, h = Math.ceil(this.ch / k) + 2;
-    if (!this.S || this.S.width !== w || this.S.height !== h) {
+    // On its way from one size to another it needs another part of the same picture each time, not another picture.
+    if (k % 1 && this.S && this.S.width >= w && this.S.height >= h) this.S.viewport.set(0, 0, w, h);
+    else if (!this.S || this.S.width !== w || this.S.height !== h || this.S.viewport.z !== w || this.S.viewport.w !== h) {
       this.S?.dispose();
       this.S = new WebGLRenderTarget(w, h, { depthBuffer: false, minFilter: NearestFilter, magFilter: NearestFilter, generateMipmaps: false });
     }
@@ -300,7 +302,9 @@ export class Engine {
   /** the largest k there is */
   get most(): number { return Math.max(this.fit + 2, Math.ceil(2.7 * this.dpr)); }
   /** Another k where the pan is left as it is, for a view that is put together elsewhere. */
-  level(k: number): void { if (k !== this.k) { this.zoomed = k !== this.fit; this.applyK(k); } }
+  level(k: number, sunk = k > this.fit ? 0 : 1): void { this.sunk = sunk; if (k !== this.k) { this.zoomed = k !== this.fit; this.applyK(k); } }
+  /** How much of `low` counts while the camera is on its way from the whole town to a closer look. */
+  private sunk = 1;
 
   /** Whole steps only, so pixels stay square; the spot at (x, y) stays where it is. True when something changed. */
   zoom(k: number, x: number, y: number): boolean {
@@ -325,10 +329,10 @@ export class Engine {
 
   /** Art pixels the whole town stands lower than usual, so that a small window does not cut off the highest building. */
   get low(): number {
-    if (this.k > this.fit) return 0;
-    const h = this.ch / this.k;
+    if (this.k > this.fit && !(this.sunk && this.k % 1)) return 0;
+    const h = this.ch / Math.min(this.k, this.fit), part = this.k > this.fit ? this.sunk : 1;
     if (this.lowFor[0] !== this.yaw || this.lowFor[1] !== h || this.lowFor[2] !== this.glides) this.lowFor = [this.yaw, h, this.glides, lowerBy(this.items, this.yaw, h, this.glides)];
-    return this.lowFor[3];
+    return this.lowFor[3] * part;
   }
   private lowFor: [number, number, boolean, number] = [NaN, 0, false, 0];
   /** the picture pixel in the middle of the screen */
@@ -486,7 +490,7 @@ export class Engine {
     r.setRenderTarget(this.S);
     r.render(this.quads.light, this.none);
     const m = this.man.uniforms;
-    m.uView.value.set(2 / this.S!.width, 2 / this.S!.height, -1, -1);
+    m.uView.value.set(2 / this.S!.viewport.z, 2 / this.S!.viewport.w, -1, -1);
     m.uPart.value = m.uPad.value = 0;
     if (this.glides) this.only((a) => 'front' in a);
     r.render(this.folk, this.none);

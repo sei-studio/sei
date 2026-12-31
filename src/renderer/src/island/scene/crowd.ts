@@ -5,9 +5,9 @@
  * to rest on top of each other, however many go to the same door.
  */
 import { DOORS, SEATS, SPOTS, STROLL, itemOf, BUILDING_IDS } from './layout';
-import type { TownPlay } from '../../../../shared/townActs';
+import { SLEEP, type TownPlay } from '../../../../shared/townActs';
 import { ACROSS, headOf, stepIcon, type Anchor } from './acts/places';
-import { poseIn, sitsThere, standsAt } from './acts/kinds';
+import { poseIn, pushes, sitsThere, standsAt } from './acts/kinds';
 import { anchorFor, doorOf, groundOf, groupOf, headIn, nowOf, spotIn, STROLL_SPEED, type Now } from './acts/player';
 import type { Vec3 } from './math';
 import type { WalkMap, Spot } from './walkmap';
@@ -25,6 +25,8 @@ const HOP_S = 0.32;
 const LOOK_S = 0.9;
 /** how long somebody waits before they walk after the person they follow, and how much longer each next one does */
 const AFTER_S = 0.25, AFTER_EACH_S = 0.3;
+/** A walk in the middle of an activity: how long the way is, in tiles, how many places are looked at for it, and seconds until they turn back. */
+const ROAM = [10, 21] as const, ROAM_TRIES = 7, ROAM_STAY_S = 5;
 /** how far beside the person they follow somebody rests */
 const SIDE = 0.85;
 /** a person this close to a door or spot is at that place */
@@ -74,6 +76,8 @@ export interface Own {
   stroll: boolean;
   /** seconds in this pose, for what moves */
   t: number;
+  /** On a walk round the island in the middle of it (`roam`): what is on the ground stays, and they come back to `goal`. */
+  away: { goal: Goal; head: readonly [number, number]; to: Spot; /** seconds until they set out, and until they turn back */ wait: number; stay: number; back: boolean } | null;
 }
 
 const isBuilding = (t: string): t is BuildingId => (BUILDING_IDS as string[]).includes(t);
@@ -356,6 +360,7 @@ export class Crowd {
 
   private sit(w: Walker): void {
     const s = SEATS[w.goal.seat], m = itemOf('campfire').mid;
+    if (w.own?.away?.back) w.own.away = null;
     w.pose = 'sit'; [w.x, w.y, w.z] = s; w.hop = null; w.toViewer = false;
     this.head(w, m[0] - s[0], m[1] - s[1]);
   }
@@ -364,7 +369,7 @@ export class Crowd {
 
   private begin(w: Walker, play: TownPlay, there: boolean): void {
     w.wait = 0; w.act = null; w.look = 0;
-    w.own = { play, group: groupOf(play, w.person.id), now: nowOf(play, this.clock()), anchor: null, base: w.goal, stroll: false, t: 0 };
+    w.own = { play, group: groupOf(play, w.person.id), now: nowOf(play, this.clock()), anchor: null, base: w.goal, stroll: false, t: 0, away: null };
     this.go(w, there);
   }
 
@@ -383,9 +388,15 @@ export class Crowd {
 
   /** The next step when its time has come, and what moves while it runs. */
   private play(w: Walker, dt: number): void {
-    const o = w.own!, now = nowOf(o.play, this.clock()), next = now.step !== o.now.step || now.round !== o.now.round;
-    o.now = now;
+    const o = w.own!, now = nowOf(o.play, this.clock()), next = now.step !== o.now.step || now.round !== o.now.round, { away } = o;
     o.t += dt;
+    // The next step waits until they are back, or turn back.
+    if (away) {
+      if (away.wait > 0) { if ((away.wait -= dt) <= 0) void this.walk(w.person.id, away.to); }
+      else if (!away.back && !w.going && (away.stay -= dt) <= 0) { away.back = true; if (next || !this.toGoal(w, away.goal)) { o.now = now; this.go(w, false); } }
+      return;
+    }
+    o.now = now;
     if (next) this.go(w, false);
     if (w.pose !== 'stand' || w.hop || this.reduced) return;
     const pose = o.play.steps[now.step].pose, ground = this.map.heightAt(w.x, w.y), s = o.t % 1;
@@ -398,10 +409,43 @@ export class Crowd {
     }
   }
 
+  /**
+   * Somebody who is busy alone takes a walk to another place and back in `wait` seconds, as part of what they do: nobody is told, the next step waits, and anything
+   * new or that the player wants goes before it. `seen`: only where one can see them most of the way. False: not now.
+   */
+  roam(id: string, seen: (p: Vec3) => boolean, wait = 0, roll: () => number = Math.random): boolean {
+    const w = this.all.get(id);
+    if (!w || !this.canRoam(w)) return false;
+    const o = w.own!, from: Spot = w.goal.seat >= 0 ? this.besideSeat(w.goal.seat) : w;
+    const all = [...Object.values(DOORS), ...Object.values(SPOTS).map((s) => s.at), ...STROLL].filter(([x, y]) => { const d = Math.hypot(x - from.x, y - from.y); return d > ROAM[0] * 0.5 && d < ROAM[1]; });
+    let best: Spot | null = null, most = 0.6;
+    for (let n = 0; n < ROAM_TRIES && all.length && most < 0.95; n++) {
+      const [[x, y]] = all.splice(Math.floor(roll() * all.length), 1), to = this.goalFor({ x, y }, id), way = to && this.map.path(from, to);
+      if (!to || !way) continue;
+      let p = from, long = 0, next = 0, n = 0, good = 0;
+      for (const q of way) {
+        const d = Math.hypot(q.x - p.x, q.y - p.y);
+        for (; next <= long + d; next += 1.5) { const f = d ? (next - long) / d : 0, a = p.x + (q.x - p.x) * f, b = p.y + (q.y - p.y) * f; n++; if (seen([a, b, this.map.heightAt(a, b) + 0.7])) good++; }
+        long += d; p = q;
+      }
+      if (long >= ROAM[0] && long <= ROAM[1] && good / n > most) { most = good / n; best = to; }
+    }
+    if (!best) return false;
+    o.away = { goal: w.goal, head: [w.hx, w.hy], to: { x: best.x, y: best.y }, wait, stay: ROAM_STAY_S, back: false };
+    if (!wait) void this.walk(id, o.away.to);
+    return true;
+  }
+  /** Alone, awake and at rest, with nothing they push along. */
+  canRoam(w: Walker): boolean {
+    const o = w.own;
+    return !!o && !this.reduced && !o.away && !w.going && !w.hop && !w.act && w.pose !== 'walk' && o.play.id !== SLEEP.id && !o.play.with.length && !pushes(o.play);
+  }
+
   /** To the spot of the step that runs now. `there`: they are simply there, or part of the way. */
   private go(w: Walker, there: boolean): void {
-    const o = w.own!, id = w.person.id, before = o.anchor, was = o.now;
+    const o = w.own!, id = w.person.id, before = o.away ? null : o.anchor, was = o.now;
     o.t = 0;
+    o.away = null;
     const to = this.goalIn(w, was);
     o.anchor = to.anchor;
     o.base = to.anchor && was.off === 1 ? spotIn(this.map, o.play, to.anchor, 0) : to.goal;
@@ -451,6 +495,8 @@ export class Crowd {
 
   /** Has come to rest: sits or stands as the step says, and looks where there is something to see. */
   private face(w: Walker): void {
+    if (w.own!.away?.back) w.own!.away = null;
+    if (w.own!.away) { w.pose = 'stand'; w.toViewer = true; return; }
     const o = w.own!, pose = poseIn(o.play, o.play.steps[o.now.step].pose), sits = pose === 'sit' || pose === 'sithold';
     w.toViewer = false;
     if (w.goal.seat >= 0) {
@@ -475,7 +521,7 @@ export class Crowd {
 
   iconOf(id: string): ReturnType<typeof stepIcon> {
     const w = this.all.get(id);
-    return w?.own && !w.going ? stepIcon(w.own.play, w.own.now) : null;
+    return w?.own && !w.going && !w.own.away ? stepIcon(w.own.play, w.own.now) : null;
   }
 
   /** Back to the building, face to the island. */

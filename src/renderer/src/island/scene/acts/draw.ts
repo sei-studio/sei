@@ -85,9 +85,9 @@ export class Props {
       out.push({ at: q, tex: p.tex, u: (f + (mirror ? p.n : 0)) * p.w, w: p.w, h: p.h, dx: -(p.w >> 1), dy: 3 - p.h, shade: p.thing.flat ? 0 : (p.thing.shade ?? p.w) / 2 + 1, over: p.thing.flat ? -1 : 0 });
     };
     const ground = (key: string, what: string, down: boolean): void => {
-      const q = groundOf(map, play, what, what === 'cart' ? w : o.base, o.anchor, [w.hx, w.hy], down);
+      const by = o.away ? o.base : w, q = groundOf(map, play, what, what === 'cart' ? w : o.base, o.anchor, o.away?.head ?? [w.hx, w.hy], down);
       // The shafts of the cart are on their side.
-      if (q) stand(key, q, ((q[0] - w.x) * RIGHT[0] + (q[1] - w.y) * RIGHT[1] < -0.1) !== (what === 'cart'));
+      if (q) stand(key, q, ((q[0] - by.x) * RIGHT[0] + (q[1] - by.y) * RIGHT[1] < -0.1) !== (what === 'cart'));
     };
     for (const { at: where, what } of play.things) {
       if (THERE.has(what) || !hasIt(play, where, what)) continue;
@@ -99,7 +99,7 @@ export class Props {
       if (what === 'flute') { if (kind === 'hold' || sits) held(key, 'mouth'); continue; }
       if (what === 'telescope' && walking) continue;
       if (where === 'hand' && big) {
-        if (s && (kind === 'hands' || kind === 'carry')) { if (what === 'long plank' && walking && play.with.length && row < 3) { const g = gripAt(fig, 'hands', kind, s.f, row); if (g) add(key, g[0] + (row === 0 ? 0 : left ? 11 : -11), g[1] + 1, 1); } else if (what !== 'wooden box') held(key, 'hands'); } else if (!walking && carriedBy(play, now.step, now.round)) ground(key, what, true);
+        if (s && (kind === 'hands' || kind === 'carry')) { if (what === 'long plank' && walking && play.with.length && row < 3) { const g = gripAt(fig, 'hands', kind, s.f, row); if (g) add(key, g[0] + (row === 0 ? 0 : left ? 11 : -11), g[1] + 1, 1); } else if (what !== 'wooden box') held(key, 'hands'); } else if ((!walking || o.away) && carriedBy(play, now.step, now.round)) ground(key, what, true);
       } else if (where === 'hand') {
         if (!s) continue;
         held(key, kind === 'hands' || kind === 'carry' ? 'hands' : sits ? 'lap' : 'hold');
@@ -112,7 +112,7 @@ export class Props {
         if (what === 'small rainbow') { stand(key, POOL, false); continue; }
         if (walking && what !== 'butterfly' && what !== 'kite') continue;
         this.fly(what, key, add, row, foot, still ? 0 : time, fig, kind, s?.f ?? 0);
-      } else if (!walking || o.stroll || pushes(play)) ground(key, what, false);
+      } else if (!walking || o.stroll || o.away || pushes(play)) ground(key, what, false);
     }
     return out;
   }

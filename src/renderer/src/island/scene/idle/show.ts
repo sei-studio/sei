@@ -37,9 +37,9 @@ function wayOf(w: Walker): number {
   for (const p of w.route) { long += Math.hypot(p.x - x, p.y - y); x = p.x; y = p.y; }
   return long / (w.own?.stroll ? STROLL_SPEED : SPEED);
 }
-function somebody(w: Walker): Somebody {
+export function somebody(w: Walker, free: boolean): Somebody {
   const way = wayOf(w), n = Math.hypot(w.hx, w.hy) || 1;
-  return { id: w.person.id, at: [w.x, w.y, w.z], player: !!w.person.isPlayer, way, to: way ? [w.hx / n, w.hy / n] : [0, 0], group: w.own?.group ?? null, busy: !!w.own };
+  return { id: w.person.id, at: [w.x, w.y, w.z], player: !!w.person.isPlayer, way, to: way ? [w.hx / n, w.hy / n] : [0, 0], group: w.own?.group ?? null, busy: !!w.own, free };
 }
 
 export class IdleShow {
@@ -58,10 +58,11 @@ export class IdleShow {
     this.had = { yaw: e.yaw, k: e.k, pan: e.pan };
     this.round = new Round({ seed: o.seed ?? Date.now(), seconds: o.seconds, from: { k: e.k, yaw: e.yaw, u, v } });
     this.world = {
-      get people() { return [...s.crowd.all.values()].map(somebody); },
+      get people() { return [...s.crowd.all.values()].map((w) => somebody(w, s.crowd.canRoam(w))); },
       get frame() { return { w: e.cw, h: e.ch, fit: e.fit, most: e.most, reach: (yaw: number) => e.reach(yaw, true) }; },
       get grown() { return s.grown(); },
       get quiet() { return o.quiet?.() ?? 0; },
+      ask: (id, wait) => s.crowd.roam(id, (p) => this.world.seen(p), wait),
       seen: (p, thick = 0.9) => {
         const q = project(p, e.cam, e.origin), x = Math.round(q[0]), y = Math.round(q[1]), h = e.look(x, y, 0)(x, y);
         return !!h && h.depth > q[2] - thick;
@@ -84,7 +85,7 @@ export class IdleShow {
       if (n !== f) this.free.set(w.person.id, n);
     }
     if (p.yaw !== e.yaw) { e.yaw = p.yaw; e.dirty = true; }
-    e.level(p.k);
+    e.level(p.k, p.wide);
     e.pan = panOf(p.u, p.v, p.yaw);
     this.pose = p;
   }

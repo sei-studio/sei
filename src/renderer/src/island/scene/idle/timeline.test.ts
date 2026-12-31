@@ -4,7 +4,9 @@ import { Crowd, SPEED } from '../crowd';
 import { DOORS, ITEMS, LAND, MODELS, PIVOT, STROLL } from '../layout';
 import type { Vec3 } from '../math';
 import { WalkMap } from '../walkmap';
-import { dice, MOVE_S, panOf, room, Round, sizes, uvOf, VIEWS, Way, type Frame, type Move, type Pose, type Somebody, type World } from './timeline';
+import { somebody } from './show';
+import { liveTown } from './testTown';
+import { dice, MOVE_S, panOf, room, Round, seat, sizes, uvOf, VIEWS, Way, withSizes, ZOOM_S, type Frame, type Move, type Pose, type Somebody, type World } from './timeline';
 
 // ---- an island without a screen
 
@@ -61,10 +63,10 @@ function ground(p: Pose, f: Frame): number {
   return at.size / 240;
 }
 
-/** Runs some rounds and looks at every picture. */
+/** Runs some rounds and looks at every picture. `moves`: each time it begins something, so the two small things are two. */
 function watch(o: { frame: Frame; seed: number; folk: number; seconds?: number; dt?: number; rounds?: number; from?: typeof START; seen?: World['seen'] }): { moves: Move[]; times: number[]; poses: number; soft: number } {
   const dt = o.dt ?? 1 / 15, folk = new Folk(o.folk, o.seed), r = new Round({ seed: o.seed, seconds: o.seconds, from: o.from ?? { ...START, k: o.frame.fit } }), w = world(o.frame, folk.people, { seen: o.seen ?? (() => true) });
-  const moves: Move[] = [], times: number[] = [];
+  const moves: Move[] = [], times: number[] = [], whole = new Set([...sizes(o.frame), ...withSizes(o.frame)]);
   let old: Pose | null = null, poses = 0, soft = 0, speed = 0;
   /** A very wide window shows little ground to begin with. */
   const least = VIEWS.map((yaw) => Math.min(0.2, ground({ k: o.frame.fit, yaw, u: 0, v: 0 } as Pose, o.frame) * 0.7));
@@ -72,19 +74,21 @@ function watch(o: { frame: Frame; seed: number; folk: number; seconds?: number; 
     folk.step(dt);
     const p = r.step(dt, w);
     if (r.rounds > (o.rounds ?? 1)) break;
-    if (p.move !== old?.move) { moves.push(p.move); times.push(0); }
+    const zooms = p.wide > 0 && p.wide < 1;
+    if (p.move !== old?.move || p.soft) { moves.push(p.move); times.push(0); }
     times[times.length - 1] += dt;
     // whole sizes, and never beyond the two front views
-    if (!sizes(o.frame).includes(p.k)) throw new Error(`size ${p.k}`);
+    if (!whole.has(p.k) && !(zooms && p.move === 'walk')) throw new Error(`size ${p.k}`);
+    if (zooms && (old!.wide === 0 || p.k < old!.k || p.k / old!.k > 1 + dt)) throw new Error(`zooms from ${old!.k} to ${p.k}`);
     if (p.yaw < VIEWS[0] || p.yaw > VIEWS[1]) throw new Error(`side ${p.yaw}`);
     if (!p.turning && !(VIEWS as readonly number[]).includes(p.yaw)) throw new Error(`rests at ${p.yaw}`);
     const { lo, hi } = room(o.frame, p.k, p.yaw), slack = p.turning ? 40 : 1;
-    if (p.u < lo[0] - slack || p.u > hi[0] + slack || p.v < lo[1] - slack || p.v > hi[1] + slack) throw new Error(`${p.move} at ${p.u} ${p.v}, allowed ${lo} to ${hi}`);
+    if (!zooms && (p.u < lo[0] - slack || p.u > hi[0] + slack || p.v < lo[1] - slack || p.v > hi[1] + slack)) throw new Error(`${p.move} at ${p.u} ${p.v}, allowed ${lo} to ${hi}`);
     if (p.soft) soft++;
     else if (old) {
-      if (p.k !== old.k) throw new Error('another size without fading');
+      if (p.k !== old.k && !(p.move === 'walk' && old.wide > 0)) throw new Error('another size without fading');
       // in screen widths a second; a walker is the fastest there is
-      const v = (Math.hypot(p.u - old.u, p.v - old.v) * p.k) / o.frame.w / dt, most = p.move === 'walk' ? (SPEED * 36 * 1.2 * p.k) / o.frame.w : 0.03, step = 1.5 * p.k / o.frame.w / dt;
+      const v = (Math.hypot(p.u - old.u, p.v - old.v) * p.k) / o.frame.w / dt, most = zooms || old.wide > p.wide ? 0.6 : p.move === 'walk' ? (SPEED * 36 * 1.2 * p.k) / o.frame.w : 0.03, step = 1.5 * p.k / o.frame.w / dt;
       if (v > most + step) throw new Error(`${p.move} jumps ${(v * o.frame.w * dt).toFixed(1)} px`);
       if (Math.abs(p.yaw - old.yaw) > 7.1 * dt) throw new Error(`turns by ${p.yaw - old.yaw}`);
       if (p.move !== 'walk' && Math.abs(v - speed) > 0.03 * dt * 15 + step) throw new Error(`${p.move} starts or stops at once`);
@@ -105,20 +109,25 @@ describe('a round', () => {
       for (let seed = 0; seed < 200; seed++) {
         const [, frame] = SCREENS[seed % SCREENS.length], q = watch({ frame, seed, folk });
         expect(q.moves[0]).toBe('wide');
-        expect(new Set(q.moves).size).toBe(q.moves.length); // each once
+        const count = (m: Move): number => q.moves.filter((x) => x === m).length;
+        for (const m of ['wide', 'near', 'way', 'turn'] as const) expect(count(m), m).toBeLessThanOrEqual(1);
+        expect(count('small')).toBeLessThanOrEqual(2);
+        expect(count('walk')).toBeLessThanOrEqual(3);
+        q.moves.forEach((m, i) => { if (m === 'walk') expect(q.moves[i + 1]).not.toBe('walk'); });
         for (const m of ['wide', 'way', 'small', 'turn'] as const) expect(q.moves).toContain(m);
         for (const m of q.moves) seen.set(m, (seen.get(m) ?? 0) + 1);
         took.push(q.times.reduce((a, b) => a + b, 0));
       }
       expect(seen.get('walk') ?? 0).toBeGreaterThan(folk === 1 ? 8 : 40);
       expect(seen.get('near') ?? 0).toBeGreaterThan(folk === 1 ? 40 : 120);
-      expect(Math.max(...took)).toBeLessThan(215);
+      expect(Math.max(...took)).toBeLessThan(245);
       expect(took.reduce((a, b) => a + b) / 200).toBeGreaterThan(110);
     }, 120_000);
   }
-  it('comes as close as the window has room for', () => {
-    const at = (n: string): number[] => sizes(SCREENS.find((q) => q[0] === n)![1]);
-    expect([at('laptop'), at('small window'), at('fine screen')]).toEqual([[1, 2, 3], [1, 2, 2], [2, 4, 6]]);
+  it('comes as close as the window has room for, closer along with somebody, and has a step between where there is one', () => {
+    const at = (n: string, of: (f: Frame) => number[]): number[] => of(SCREENS.find((q) => q[0] === n)![1]);
+    expect([at('laptop', sizes), at('small window', sizes), at('fine screen', sizes)]).toEqual([[1, 2, 3], [1, 2, 2], [2, 4, 6]]);
+    expect([at('laptop', withSizes), at('small window', withSizes), at('fine screen', withSizes)]).toEqual([[2, 3], [2, 3], [3, 4, 6]]);
   });
   it('has another order each time', () => {
     const f = SCREENS[0][1], orders = new Set(Array.from({ length: 30 }, (_, seed) => watch({ frame: f, seed, folk: 8 }).moves.join()));
@@ -167,7 +176,7 @@ describe('what a move is about', () => {
   it('comes close where two are together, or to the only one when she is busy', () => {
     const near = run([one('a', 7, 7), one('b', 7.8, 7.4), one('c', 15, 8)]).poses.filter((p) => p.move === 'near');
     expect(near.length).toBeGreaterThan(200);
-    expect(near[0].k).toBe(f.most);
+    expect(sizes(f).slice(1)).toContain(near[0].k);
     const [u, v] = [near[near.length >> 1].u, near[near.length >> 1].v], q = project([7.4, 7.2, 2.6], camera(near[0].yaw), [PIVOT[0], PIVOT[1], 0, 0]);
     expect(Math.hypot(q[0] - u, q[1] - AXIS - v)).toBeLessThan(80);
     expect(moves(run([one('a', 7, 7, { busy: true })]).poses)).toContain('near');
@@ -206,7 +215,7 @@ describe('what a move is about', () => {
     }
     expect([...most.keys()].sort()).toEqual(['near', 'small', 'turn', 'walk', 'way', 'wide']);
     // Screen pixels from one refresh to the next: far less than the one whole pixel an eye can see hop.
-    for (const [m, v] of most) expect(v, m).toBeLessThan(m === 'walk' ? 0.12 : 0.02);
+    for (const [m, v] of most) expect(v, m).toBeLessThan(m === 'walk' ? 0.2 : 0.02);
   });
   it('things in front of houses are solid before the island turns, and turn both ways in turn', () => {
     const { poses } = run([]), t = poses.filter((p) => p.move === 'turn');
@@ -270,11 +279,72 @@ describe('with the real people of the town', () => {
       const people = [...c.all.values()].map((q): Somebody => { let way = 0, x = q.x, y = q.y; for (const s of q.route) { way += Math.hypot(s.x - x, s.y - y); x = s.x; y = s.y; } return { id: q.person.id, at: [q.x, q.y, q.z], player: !!q.person.isPlayer, way: way / SPEED, to: way ? [q.hx, q.hy] : [0, 0], group: null, busy: false }; });
       const p = r.step(1 / 30, { ...w, people });
       if (p.move === 'walk') walks++;
-      if (old && !p.soft) expect(Math.hypot(p.u - old.u, p.v - old.v) * p.k).toBeLessThan(9);
+      if (old && !p.soft) expect(Math.hypot(p.u - old.u, p.v - old.v) * p.k).toBeLessThan(p.k > 2 ? 12 : 9);
       old = p;
     }
     expect(walks).toBeGreaterThan(300);
   }, 60_000);
+});
+
+describe('whom it goes along with, on the real days of the town', () => {
+  for (const [folk, hour] of [[1, 14], [4, 14], [8, 14], [12, 14], [4, 23]] as const) it(`20 rounds with ${folk} at ${hour}:00`, () => {
+    const f = SCREENS[folk === 4 ? 1 : 0][1], t = liveTown(folk, hour), dt = 1 / 15, r = new Round({ seed: folk, from: { ...START, k: f.fit } });
+    const w: World = { ...world(f), get people() { return [...t.crowd.all.values()].map((q) => somebody(q, t.crowd.canRoam(q))); }, ask: (id, wait) => t.crowd.roam(id, () => true, wait, () => 0.4) };
+    const who: string[] = [], size: number[] = [], per: number[] = [], took: number[] = [];
+    let zooms = 0, old: Pose | null = null, on = 0;
+    while (r.rounds <= 20) {
+      t.tick(dt);
+      const n = r.rounds, p = r.step(dt, w), { shot } = r as unknown as { shot: { who?: string[]; k: number } };
+      if (r.rounds > 20) break;
+      if (r.rounds !== n) { per.push(0); took.push(0); }
+      took[took.length - 1] += dt;
+      const begins = p.soft || p.move !== old?.move;
+      if (begins && old?.move === 'walk') expect(on, `${who.at(-1)} walks in the picture`).toBeGreaterThan(1.5);
+      if (begins) on = 0;
+      if (begins && p.move === 'walk') { who.push(shot.who![0]); size.push(shot.k); per[per.length - 1]++; if (!p.soft) zooms++; }
+      if (p.move === 'walk') {
+        const q = t.crowd.all.get(who.at(-1)!)!, [u, v] = seat([q.x, q.y, q.z], p.yaw), W = f.w / p.k / 2, H = f.h / p.k / 2;
+        if (q.going) on += dt;
+        // From over the head to under the feet, and well away from the sides.
+        if (!p.wide) { expect(Math.abs(u - p.u) + 16).toBeLessThan(W * 0.8); expect(v - 44 - p.v).toBeGreaterThan(-H * 0.8); expect(v + 6 - p.v).toBeLessThan(H * 0.8); }
+      }
+      old = p;
+    }
+    const times = (id: string): number => who.filter((q) => q === id).length, up = [...new Set(who)].map(times);
+    expect(per.every((n) => n <= 3)).toBe(true);
+    expect(who.length / 20).toBeGreaterThan(hour === 23 ? 1.5 : 2.5);
+    expect(Math.max(...took)).toBeLessThan(240);
+    expect(zooms).toBeGreaterThan(8);
+    // Another size each time, and all of them.
+    size.forEach((k, i) => { if (i) expect(k).not.toBe(size[i - 1]); });
+    expect(new Set(size)).toEqual(new Set(withSizes(f)));
+    if (folk > 1) expect(who.filter((q, i) => i && q === who[i - 1]).length).toBeLessThan(folk === 4 && hour === 23 ? 5 : 1);
+    // At night only those who are awake. By day everybody, and nobody much more often than the others.
+    if (hour === 14) { expect(up.length).toBe(folk); expect(Math.max(...up)).toBeLessThanOrEqual((who.length / folk) * 2); expect(Math.min(...up)).toBeGreaterThanOrEqual((who.length / folk) * 0.5); }
+  }, 120_000);
+  it('the player is one of them, not more often than the others', () => {
+    const at = (id: string, player = false): Somebody => ({ id, at: [7, 7, 1.9], player, way: 20, to: [1, 0], group: null, busy: false }), people = [at('me', true), at('a'), at('b')], who: string[] = [];
+    const r = new Round({ seed: 3, from: START }), w = world(SCREENS[0][1], people);
+    let old: Pose | null = null;
+    while (r.rounds <= 6) { const p = r.step(1 / 15, w); if (p.move === 'walk' && (p.soft || old?.move !== 'walk')) who.push((r as unknown as { shot: { who: string[] } }).shot.who[0]); old = p; }
+    expect(who.slice(0, 6)).toEqual(['a', 'b', 'me', 'a', 'b', 'me']);
+  });
+  it('from the whole island in to somebody it is one move: the size grows by an even share, and they set out in it', () => {
+    const f = SCREENS[0][1], t = liveTown(4), dt = 1 / 60, w: World = { ...world(f), get people() { return [...t.crowd.all.values()].map((q) => somebody(q, t.crowd.canRoam(q))); }, ask: (id, wait) => t.crowd.roam(id, () => true, wait, () => 0.4) };
+    const zoom: Pose[] = [];
+    for (let seed = 0; seed < 9 && !zoom.length; seed++) {
+      const r = new Round({ seed, from: START });
+      for (let old: Pose | null = null, i = 0; i < 60 * 50; i++) { t.tick(dt); const p = r.step(dt, w); if (old && p.move === 'walk' && !p.soft && (zoom.length || old.wide === 1) && zoom.length < 60 * 8) zoom.push(p); old = p; }
+    }
+    const k = zoom.map((p) => p.k), up = k.slice(1).map((q, i) => Math.log(q / k[i]));
+    expect(k[0]).toBeCloseTo(f.fit, 3);
+    expect(k[Math.ceil(ZOOM_S * 60)]).toBeGreaterThan(f.fit);
+    expect(k.at(-1)! % 1).toBe(0);
+    up.forEach((v, i) => { expect(v).toBeGreaterThanOrEqual(0); if (i) expect(Math.abs(v - up[i - 1])).toBeLessThan(0.0005); });
+    // No corner of the screen jumps either.
+    const corner = zoom.map((p) => [p.u * p.k, p.v * p.k, p.wide]), d = corner.slice(1).map((c, i) => Math.hypot(c[0] - corner[i][0], c[1] - corner[i][1]));
+    d.slice(1).forEach((v, i) => expect(Math.abs(v - d[i])).toBeLessThan(0.6));
+  });
 });
 
 it('views turn into pans and back', () => {

@@ -161,6 +161,58 @@ describe('playing it', () => {
     }
   });
 
+  it('somebody alone takes a walk in the middle of it and comes back, and their things stay where they are', () => {
+    const { c, run } = town();
+    c.set(people('easel'));
+    run(20);
+    const w = c.all.get('a')!, was = { x: w.x, y: w.y, base: { ...w.own!.base }, head: [w.hx, w.hy] };
+    expect(w.going).toBe(false);
+    expect(c.roam('a', () => true, 2, () => 0.3)).toBe(true);
+    expect(c.roam('a', () => true)).toBe(false); // on one already
+    run(1.5);
+    expect([w.x, w.y]).toEqual([was.x, was.y]);
+    run(1);
+    expect(w.pose).toBe('walk');
+    let far = 0, places = new Set<string>(), s = 2.5;
+    for (; w.own!.away && s < 40; s += 0.1) { run(0.1); far = Math.max(far, Math.hypot(w.x - was.x, w.y - was.y)); if (w.own!.away) places.add(JSON.stringify([w.own!.base, w.own!.away.head])); }
+    expect(far).toBeGreaterThan(3);
+    expect(places).toEqual(new Set([JSON.stringify([was.base, was.head])]));
+    expect(s).toBeLessThan(32);
+    run(8);
+    expect(Math.hypot(w.x - was.x, w.y - was.y)).toBeLessThan(2.5); // there, or a few steps about
+    expect(w.own!.play.id).toBe('easel');
+  });
+  it('who sits at the fire stands up for it and sits down again; an order ends it at once', () => {
+    const { c, run } = town();
+    c.set(people('fire_sit'));
+    run(20);
+    const w = c.all.get('a')!;
+    expect(w.pose).toBe('sit');
+    expect(c.roam('a', () => true, 0, () => 0.3)).toBe(true);
+    run(2);
+    expect(w.pose).toBe('walk');
+    run(30);
+    expect(w).toMatchObject({ pose: 'sit', going: false });
+    expect(c.roam('a', () => true, 0, () => 0.3)).toBe(true);
+    run(2);
+    c.set([{ id: 'a', name: 'a', figure: 'kai', at: 'portal' }]);
+    run(20);
+    expect(c.where('a')).toEqual({ place: 'portal', moving: false });
+  });
+  it('nobody is asked who sleeps, is in it with others, walks already, or could not be seen on the way', () => {
+    const { c, run } = town();
+    c.set(people('picnic_together', 2)); run(20);
+    expect(c.roam('a', () => true)).toBe(false);
+    c.set([{ ...people('fish_sit')[0], own: playOf({ act: 'sleep', version: 0, from: 0, until: 1e12, with: [], role: 0 }, 'a', roster)! }]); run(20);
+    expect(c.roam('a', () => true)).toBe(false);
+    c.set(people('easel')); run(1);
+    expect(c.roam('a', () => true)).toBe(false);
+    run(20);
+    expect(c.roam('a', () => false)).toBe(false);
+    expect(c.all.get('a')!.own!.away).toBeNull();
+    expect(c.roam('me', () => true)).toBe(false);
+  });
+
   it('a new activity follows the old one from where they stand', () => {
     const { c, run } = town();
     c.set(people('fish_sit'));
