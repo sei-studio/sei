@@ -276,6 +276,27 @@ describe('restart with an expired access token', () => {
     expect(authPushes(sent)).not.toContain('local');
   });
 
+  it('T868: a session unreadable only at step 0a boots signed out, and initAuthState then moves to the account', async () => {
+    // Session storage not readable yet for the first read (a keyring still unlocking right after a
+    // login): the boot profile and the auth state differ, and the move is not awaited by bootstrap.
+    // A login launch must not be judged before it ends (seilink/loginLaunchRuntime.ts).
+    client = makeClient(fakeServer());
+    vi.spyOn(storage, 'getItem').mockResolvedValueOnce(null);
+    let finish = (): void => {};
+    switchScopeMock.mockImplementation(async (id: string | null) => {
+      await new Promise<void>((r) => (finish = r));
+      setActiveScope(id);
+    });
+    await applyBootScope({ client });
+    expect(getActiveScope()).toBe('local');
+    await initAuthState(fakeWindow().win);
+    await flush();
+    expect(getActiveScope()).toBe('local'); // initAuthState is done, the move is not
+    finish();
+    await _scopeSwitchSettledForTests();
+    expect(getActiveScope()).toBe(USER_ID);
+  });
+
   it('offline at launch: stays signed in on the account profile (the stored session is kept)', async () => {
     const server = fakeServer();
     server.networkDown = true;

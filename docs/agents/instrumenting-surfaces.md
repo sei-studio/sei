@@ -88,6 +88,37 @@ closed session itself ends as `bot_session_ended` reason `world_closed` with
 `LAN_NOT_OPEN` ends are unchanged. Tests set `worldWaitMs: 0` for the old
 immediate refusal.
 
+**Minecraft skins made per launch (261227).** `skin_generation`
+(`skinGeneration.ts`) is sent once per image REQUEST that went out. A launch
+that needed no skin, was refused, or had nothing to send (signed out, no
+portrait, not the owner) sends nothing. Props: `character_id`, `trigger`
+(`launch` / `button`), `image_made` (the proxy answered with an image, used or
+not: count this for paid skins), `outcome` (`generated`, `failed`,
+`insufficient_credits`, `daily_limit`, or `superseded` = the player changed
+the skin meanwhile and the image was dropped), `gen_ms`, `game_client`. An
+image lost on the way back to the app reads `failed` with `image_made: false`.
+
+- **Skins per launch attempt** = `skin_generation` with `trigger = 'launch'`
+  and `image_made`, over the player's own Minecraft launches. Those are
+  `character_summoned` + `summon_failed` (without `summon_phase =
+  'mid_session'`) + `world_wait_ended` with `trigger = 'summon'` and
+  `outcome = 'cancelled'`, minus every not-cancelled `world_wait_ended` with
+  `trigger = 'world_closed'` (automatic rejoins, which fire the first two
+  again). Not in it: an app quit while the setup window or the wait is open.
+- **Skins nobody used** = the same events with no Minecraft
+  `character_summoned` for that `character_id` within the hour.
+- **Was the skin there at the join** = `character_summoned.skin_at_join`
+  (Minecraft only): `final`, `making`, `simple` (painted placeholder, nothing
+  running) or `none`. A painted skin whose image could not be used reads
+  `final` later: its marker is cleared so it is not sent again.
+- **What became of `making`** = that run's `game_client`: `waiting` = the
+  game's skin request was held and got the result (with `outcome: generated`
+  her real skin came seconds after she did); `gave_up` = the hold ran out and
+  she wears the painted skin until Minecraft restarts; `none` = the game had no
+  request open when the run ended. That is NOT "no skin": the game asked a
+  moment after the run ended and got the finished skin, or it never asks (the
+  world's host has no skin mod), or it left while waiting.
+
 Two more on a Minecraft `world_wait_ended` (T813, `worldWaitCauseProps` in
 `src/main/launcherSeen.ts`), for the players who never open a world:
 - `launcher_seen`: launchers running at some point of the wait, as ids from
@@ -474,8 +505,13 @@ retry three times and end as LAN_NOT_OPEN. The Fabric API registry-sync kick
 ("requires Fabric Loader and Fabric API ... namespaces may be related") is
 humanized as Fabric, not Forge, and names the mods (`fabricKickNamespaces`);
 ModdedHostModal reads both back from the status message. Xaero's Minimap and
-World Map were the named mods in both 0.6.7 cases, so no copy may call
-minimaps safe.
+World Map were the named mods in both 0.6.7 cases. Since T615
+(`fabricRegistrySync.js`, 0.7.2) the bot answers that sync, so those worlds and
+most Fabric content mods let it in, and the copy no longer names map mods as a
+cause (261231, T860). Still refused: a Fabric world whose mods move vanilla ids
+(Sei hangs up itself, and the names in its message are the world's mods, not
+the cause), mods with their own client check, and Forge/NeoForge. Quilt is
+untested.
 
 **Text chat counts too (260801).** Chat was the last surface with no
 instrumentation at all, so playtime meant "everything except the thing people
@@ -609,7 +645,19 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   `timeout`) and `screen_stt_flush_ms` (DURATION): the screen-audio
   transcript flush that runs beside the composite and holds the tick
   (USER_STT_FLUSH_WAIT_MS, 400 ms); `tick_sent_ms - frames_ms` > 0 is that
-  flush outlasting the composite. Offline:
+  flush outlasting the composite. `screen_stt_lead_ms` (261228, T843;
+  DURATION): how long before the tick the pass covering the player's speech
+  had started, absent when none had; `timeout` with a flush of ~0 ms means
+  that pass had used up its wait, so the tick left without it.
+  `own_voice_wait_ms` (261228, T843; every voice path; DURATION, 0 = none):
+  the turn's first line had its audio and waited in the queue behind another
+  clip; `own_voice_wait_on` (`answer` | `comment` | `other`): what was playing
+  then (her answer to an earlier line or her opening, a line she said on her
+  own, another companion). It is time she was talking, not silence, and it is
+  inside `ms` when `line_queued_ms` is there. An answered sample WITHOUT
+  `line_queued_ms` ended on the next sentence of an older answer, so its `ms`
+  is too short; it still gets the wait of its own answer (and is sent then,
+  so `timestamp - ms` is not its dispatch). Offline:
   `SEI_LATENCY_HARNESS=1 npx vitest run src/main/backseat/backseatLatency.harness.test.ts --reporter=verbose`
   (the real turn and reply clock against a streaming stub model; prints
   main's share and a sample event).
@@ -696,6 +744,23 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   `stream` share of replied say() samples on cloud/anthropic; compare `ms`
   before and after the release, since `llm_model_ms` changes meaning for
   `stream` samples (it now ends at the say).
+  Typing wait (261227, T820), bot samples, only on answers that were shown in
+  the game's own chat (never a call or the app): `typing_sent` is how the line
+  got there: `waited` (the whole realistic typing wait, the calm chat),
+  `at_once` (no wait, she was busy), `released` (it was waiting and something
+  made it go out early) or `off` (the player switched realistic typing off).
+  `typing_reason` (`at_once` and `released` only; closed set, BUSY_REASONS in
+  brain/typingPolicy.js): `action`, `errand` (this turn or its loop started
+  something), `threat`, `just_acted`, `low_health`, `player_low_health`,
+  `following`, `dying`, `player_line` (`released` only: they typed again),
+  `unknown`. An answer streamed ahead of its own action reads `released` +
+  `errand` after a few hundred ms. `typing_wait_ms` is a DURATION from her
+  decision to the first message in chat and is NOT part of `ms`: what the
+  player waited is `ms + typing_wait_ms`. The sample goes out when the line is
+  shown; one still waiting when the session ends has none of the three. The
+  signal: the share of `waited` among samples that are not `off` (does calm
+  typing still happen), and `typing_wait_ms` of `at_once` (should be ~0).
+  Lines she starts herself are not player turns and carry nothing.
   Owed lines (261227, T820), bot samples: `attempts` (count, on every
   sample, at least 1) is the tries at the line that failed or were cut by a
   hit, plus the one that got through if one did (a timed-out call and its retry in the same turn count as two; a call
@@ -710,7 +775,8 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   (three failed calls, or cut by a hit or refused with a 429 four times),
   `expired` (older than 45 s when the next try was due, 120 s after a 429),
   `terminal` (an error no later try can change: bad key, no credit, own
-  quota, refused request), `stopped` (session ended or paused),
+  quota, refused request), `refused` (261230: the model refused the line and
+  its one retry), `stopped` (session ended or paused),
   `still_trying` (a try failed and the next one was due when the sample went
   out at 20 s, so she may have answered later). A failed call used to be
   plain `silent` / `error`; for the fault itself watch `attempts > 1`
@@ -718,6 +784,15 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   `owed_end` `attempts`, `acted`, `expired` and `still_trying` the part still
   unanswered. The
   fields are in brain/actionStats.js OWED_ENDS and brain/owedLine.js.
+  Refused answers (261230, T857). In game: error class `refusal` and
+  `refusal_category` (the last one) on `mc_session_actions`. Chat, calls and
+  Backseat: `surface_error` `model_refusal` with `refusal_category` and
+  `refusal_retry`, once per refused turn: `answered`, `refused`, `aborted` (the
+  player went on or the turn was stopped), `failed` (an error), `none` (not
+  asked again: part was already spoken, or nobody was waiting).
+  The category is the provider's own name (`none` when it gives none), never
+  its explanation, which can quote the talk. Success signal: the share of
+  `answered`, and no run of `model_refusal` for one character.
   Voice in game, "waited with no audio": there is no separate flag, and
   none is needed since 0.7.4-beta.2. An in-game voice turn that ends
   `aborted` played no audio by definition, and its `ms` is the time from the
@@ -733,6 +808,89 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   with a 1 s stub, steady replies are 1.02-1.05 s (client 16-20 ms).
 No model call and no tokens are added; dev launches send nothing (the
 initAnalytics channel gate).
+
+**Lines the echo gate judged, `mic_echo_line` (261227, T837).** One event per
+finished player line on a call (never a barge fragment, those are
+`interrupt_echo_rejected`) that had enough of her words, or of the share's
+sound, to be taken for the speakers. `verdict`: `dropped` (thrown away) or
+`kept` (her words, but the speech ended at least `ECHO_TAIL_MS` after her
+voice did, so it is the player). `source`: `own` | `screen` (dropped only).
+`words` (characters in Chinese and Japanese), `overlap_pct` (share of them in
+the reference), `her_playing` (she was still audible at the check),
+`cut` (her line was cut short by speech that might be the player; the times
+then count from the pause that speech made),
+`start_ms` / `end_ms` (from the end of her voice to the line's start and its
+last voiced frame; the start is stamped up to 0.4 s early, so it can be
+negative), `leak_db` (the mic's level over the room while she last spoke. Read
+it only where `cut` is false: near 0 = she does not reach the mic, so a drop
+there is a mistake. Where `cut` is true the player's own voice is in it: 13 to
+21 on the bench's headphones, which leak nothing),
+`output` (`headset` | `speakers` | `unknown`, from the system's device name
+read on the machine and never sent; most Windows PCs call a headset on the
+front jack "Speakers", so prefer `leak_db`), `share`, `said_again` (the player
+started another line within 5 s). Never the words. At most 40 a call.
+Rebuilt in main from closed enums (`shared/micEchoLine.ts`). Success signal:
+`dropped` + `own` + `said_again` per voice call falls. Alarms: `kept` with
+`cut` false, a high `leak_db` and `end_ms` just over 500 is her own voice
+getting through on a late speaker (`ECHO_TAIL_MS`). Since 261227 (T847) the
+line also has `delay_ms` (how late the speakers were measured to play; absent
+until known), `delay_applied` (the hold was longer than 500 ms because of it)
+and `output_latency_ms` (what the browser claims, for comparison only).
+Alarm: `dropped` + `own` + `delay_applied` with `end_ms` over 500 and
+`said_again` is a real answer lost to a delay measured wrong, more so on a
+`headset`. `dropped` with `cut` true
+is either her own echo cutting her off (no `said_again`), or a player who
+talked over her in her own words and was not heard (`said_again`, more so on a
+`headset`). `kept` with `cut` true is something said after the cut.
+
+**Speaker delay on `voice_call_ended` (261227, T847).** `speaker_delay_ms` (the
+last one measured; absent = none), `speaker_delay_applied` (it lengthened the
+echo hold at some point in the call), `speaker_delay_after_ms` (from connect
+to the first measurement), `speaker_delay_checks` / `speaker_delay_matches`
+(2 s pieces of her voice compared, and how many matched the mic at one
+delay), `speaker_delay_resets` (the output device changed),
+`output_latency_ms`. Numbers only (`shared/callSpeakers.ts`). In a group call
+every companion's event carries the same ones. Success signal: `kept` lines
+with `end_ms` of 500 to 2500 and a high `leak_db` fall on calls with
+`speaker_delay_applied`. Health: `matches` near 0 over many `checks` is normal
+on headphones and with a good echo canceller.
+
+**The player's mic on `voice_call_ended` (261228, T853).** Some players on a
+call are never heard; these say why. `mic_frames`
+(`none|some`), `mic_peak` (loudest frame outside her own lines: `zero`,
+`very_low` under 0.003, `below_gate` under 0.012, `speech`), `mic_segments`
+(the level opened speech) / `mic_transcripts` (came back with words) /
+`mic_lines_sent` (reached a companion), `mic_device`
+(`default|picked|fallback`), `mic_opened` (false: the device was gone at the
+end), `mic_reopened`, `mic_muted_pct`, `mic_in_app_mute` (presses of mute),
+`mic_probe` (`none|silent|signal|failed`: the unprocessed 2 s listen; `failed` also when
+the system kept noise suppression on),
+`mic_hint` (`none|no_signal`, the line that was shown), `mic_hint_action`
+(`none|checked|just_listening|device_picked`, the last one),
+`mic_heard_after_hint`, `mic_told` (this companion spoke in the one turn that
+told her, at the earliest two minutes after an unanswered line) and
+`mic_quiet` (the "too quiet" line WOULD have been shown; nothing is shown
+yet). Per companion from its own start, group joiners included; only the
+renderer's hang-up carries them, so a call main closed has none. Counted in
+`lib/voice/micHealth.ts`, rebuilt in main from closed lists
+(`shared/callMic.ts`): no audio, words or device names. Success signal: of the
+calls with `mic_hint = no_signal`, the share with `mic_heard_after_hint`
+rises. Alarms: `mic_probe = failed` is common (the listen cannot run on some
+systems, so the line never shows), or `just_listening` outnumbers `checked`
+and `device_picked` (the line reaches people whose mic is fine, for example
+one behind a noise gate that outputs zeros). Muted people: `mic_in_app_mute`
+over 0 with a high `mic_muted_pct`.
+
+**Lines not played, on `voice_call_ended` (261231, T879).** `voice_lines_lost`
+(lines the audio queue gave up on by itself; a line cut off, superseded or
+whose synthesis failed is not one), `voice_lost_why` (the first one's reason:
+`empty|decode|refused`; an error body in place of the audio is `decode`) and
+`voice_lines_late_ready`: lines that were heard although all of their audio was
+handed over before the player had read its first bytes. Before 261231 each of
+them was dropped with no caption and no error, so this says how often that hit
+players. A lost line is shown as text, like one whose synthesis failed. Per companion, only on the renderer's hang-up, 0 when none
+(`shared/callLines.ts`). Health: `voice_lines_lost` stays near 0. Chat read
+aloud reports the same case as `chat_broadcast_spoken` with `ok` false.
 
 **Call connect timing on `voice_call_ended` (261127, O5 speed, T563).**
 reply_latency starts at the first utterance, so nothing timed the dial. The
@@ -882,7 +1040,19 @@ Velopack early boot), all before `boot_entry`. 261206 (T639): `run()`
 skips its package scan (it opens every `*-full.nupkg` in `packages\`, 1-3 s
 on field launches) when every full package there is the running version's
 (`quietRunLocator`); `velopack_run_scan_ms` is present only on launches that
-still ran it (an old or pending package is there). Electron holds `ready` until
+still ran it (an old or pending package is there). 261230 (T870): an ordinary
+Windows launch leaves that addon for after the window, so `velopack_loaded_ms`
+and `velopack_run_ms` are absent there. `velopack_load` on the same events
+(and on `update_check`) says which launch it was: `early` (before the window,
+with a closed `velopack_load_why`, `velopackLoadPlan.ts`), `deferred` or
+`not_velopack` (NSIS, never needed). `velopack_late_load_ms` is how long the
+deferred load held the main thread, inside `updater_deferred_start` to
+`updater_deferred_done`; the first view is usually sent before it, so read it
+on `update_check`. `velopack_preread_ms` beside it is the read of the addon's
+file off the main thread just before (10 s limit; absent when it failed or a
+manual check loaded the addon first): a slow read with a short late load means
+the wait really left the main thread. To compare, use `velopack_boot_done_ms - entry_graph_loaded_ms`,
+which every launch has. Electron holds `ready` until
 the ESM entry's top-level await (the app import) settles, so moving a module
 from boot.ts's static graph into the app graph only moves the mark: a real
 gain has to leave both graphs (safe-mode screen and posthog-node since

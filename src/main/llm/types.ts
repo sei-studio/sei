@@ -77,6 +77,23 @@ export interface LlmCallParams {
    */
   onTextDelta?: (text: string) => void | Promise<void>;
   /**
+   * 261231: the model wrote `text` and now starts a search that runs INSIDE
+   * this response (Anthropic's web_search), so nothing more comes for seconds.
+   * Awaited, in order with onTextDelta (which has delivered the same text
+   * already). `at` is the search's place in the result's `content`. Only the
+   * Anthropic adapter calls it, and only when there was text. Everywhere else
+   * a search is a tool call: it ends the response, so the caller has the text
+   * before it runs the lookup.
+   */
+  onBeforeSearch?: (text: string, at: number) => void | Promise<void>;
+  /**
+   * With onBeforeSearch: the connection was lost after a line was handed over,
+   * and the request is made once more (this comes first). The new answer has
+   * that line again, so pass it only if you can leave out what is already
+   * shown. Without it such a request fails.
+   */
+  onAskAgain?: () => void;
+  /**
    * Completed-content-block sink (the Draw! stroke reveal). Anthropic: the
    * SDK stream's contentBlock events, each block delivered exactly once.
    * Non-Anthropic: every synthesized block, delivered after the response
@@ -119,6 +136,10 @@ export interface LlmResult {
   /** Normalized: 'end_turn' | 'max_tokens' | 'tool_use' | 'stop_sequence',
    * or the provider's raw value when it maps to none of those. */
   stopReason: string | null;
+  /** 261230 (T857): what the provider filed a refused answer under (its category name, never its text). */
+  refusalCategory?: string;
+  /** Refused, dropped and already counted (refusedTurn.ts): nothing in this result is hers. */
+  refused?: true;
 }
 
 export interface LlmProvider {

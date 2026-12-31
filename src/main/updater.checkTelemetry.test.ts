@@ -15,6 +15,11 @@ const h = vi.hoisted(() => ({
   outcomes: [] as Outcome[],
   capture: vi.fn(),
   config: { advanced_updates: false } as Record<string, unknown>,
+  loads: true,
+  ensureLoaded: vi.fn(),
+  loadFailed: vi.fn(),
+  created: 0,
+  electronUpdater: vi.fn(),
 }));
 
 vi.mock('electron', () => ({
@@ -40,9 +45,17 @@ vi.mock('electron', () => ({
 }));
 vi.mock('./updaterLog', () => ({ updaterLog: { info: () => {}, warn: () => {}, error: () => {} } }));
 vi.mock('./notices', () => ({ refreshNotices: async () => {} }));
-vi.mock('./velopackBoot', () => ({ ciMark: () => {}, velopackInstalled: () => true }));
+vi.mock('./velopackBoot', () => ({
+  ciMark: () => {},
+  ensureVelopackLoaded: () => {
+    h.ensureLoaded();
+    return h.loads;
+  },
+  velopackInstalled: () => h.loads,
+  velopackLoadError: () => (h.loads ? null : 'module: C:\\Users\\someone\\velopack.node is blocked'),
+}));
 vi.mock('./bootContext', () => ({ noteNeutralExit: () => {} }));
-vi.mock('./velopackRepair', () => ({ velopackLayoutBroken: () => false }));
+vi.mock('./velopackRepair', () => ({ noteVelopackLoadFailed: h.loadFailed, velopackLayoutBroken: () => false }));
 vi.mock('./lazyAnalytics', () => ({ loadAnalytics: async () => ({ capture: h.capture }) }));
 vi.mock('./configStore', () => ({ loadConfig: async () => h.config }));
 vi.mock('./updateStateStore', () => ({
@@ -53,6 +66,7 @@ vi.mock('./updateStateStore', () => ({
 }));
 vi.mock('./velopackUpdater', () => ({
   createVelopackAutoUpdater: () => {
+    h.created += 1;
     const listeners: Record<string, Array<(...a: unknown[]) => void>> = {};
     const emit = (event: string, ...a: unknown[]) => {
       for (const fn of listeners[event] ?? []) fn(...a);
@@ -113,6 +127,9 @@ beforeEach(async () => {
   vi.resetModules();
   h.outcomes = [];
   h.capture.mockReset();
+  for (const f of [h.ensureLoaded, h.loadFailed, h.electronUpdater]) f.mockReset();
+  h.loads = true;
+  h.created = 0;
   h.config = { advanced_updates: false };
   updater = await import('./updater');
 });
@@ -165,5 +182,46 @@ describe('update_check', () => {
     await updater.checkForUpdatesManual();
     await settle();
     expect(checks()).toEqual([expect.objectContaining({ trigger: 'manual', result: 'none' })]);
+  });
+});
+
+describe('Velopack left for after the window (T870)', () => {
+  it('is loaded by the updater backend, not by init, and update_check says how long it took', async () => {
+    const { noteVelopackLoad } = await import('./startupMarks');
+    noteVelopackLoad({ load: 'deferred' });
+    h.ensureLoaded.mockImplementation(() => noteVelopackLoad({ lateMs: 321 }));
+    updater.initUpdater({ getMainWindow: () => null, holdPushes: true, startupNotices: false, deferBackend: true });
+    await settle();
+    expect(h.ensureLoaded).not.toHaveBeenCalled();
+    updater.startUpdaterBackend();
+    await settle();
+    expect(h.ensureLoaded).toHaveBeenCalled();
+    expect(checks()).toEqual([expect.objectContaining({ velopack_load: 'deferred', velopack_late_load_ms: 321, result: 'none' })]);
+  });
+
+  it('when it does not load: tells the self-repair, sends the class only, and never uses electron-updater', async () => {
+    const Module = (await import('node:module')).default as unknown as { _load: (...a: unknown[]) => unknown };
+    const realLoad = Module._load;
+    Module._load = (...a: unknown[]) => {
+      if (a[0] === 'electron-updater') {
+        h.electronUpdater();
+        throw new Error('not in this test');
+      }
+      return realLoad(...a);
+    };
+    try {
+      h.loads = false;
+      await start();
+      await updater.checkForUpdatesManual().catch(() => {});
+      await settle();
+    } finally {
+      Module._load = realLoad;
+    }
+    expect(h.loadFailed).toHaveBeenCalled();
+    expect(h.created).toBe(0);
+    expect(h.electronUpdater).not.toHaveBeenCalled();
+    const failed = h.capture.mock.calls.filter((c) => c[0] === 'update_failed').map((c) => c[1]);
+    expect(failed).toEqual([expect.objectContaining({ updater: 'velopack', stage: 'load', class: expect.any(String) })]);
+    expect(JSON.stringify(h.capture.mock.calls)).not.toContain('someone');
   });
 });

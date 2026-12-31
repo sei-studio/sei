@@ -69,6 +69,9 @@ import { sessionEndProps, isSessionFailure, type SessionEndProps } from './sessi
 import { consumeGoodbye, gameEndHookProps, callEndHookProps, goodbyePlanPlace } from './sessionGoodbye';
 import { callInterruptProps } from '../shared/callInterrupts';
 import { callConnectProps } from '../shared/callConnect';
+import { callSpeakersProps } from '../shared/callSpeakers';
+import { callMicProps } from '../shared/callMic';
+import { callLinesProps } from '../shared/callLines';
 import { takeCallVoiceProps } from './voice/callVoiceRoute';
 import { endCallsForAccountSwitch } from './voice/accountSwitchCalls';
 import { gameEndRoute, mainClosedCallRoute } from './nextStepReach';
@@ -934,7 +937,8 @@ function updateHomeNextStep(id: string, run: (memoryDir: string) => Promise<bool
 async function startCallNextStep(id: string, connectedMs: number): Promise<void> {
   try {
     const { readRecent } = await import('./chat/chatStore');
-    const call = callDigestFromRows(await readRecent(id, 80), Date.now() - connectedMs - 30_000);
+    const { modelRows } = await import('./chat/transcript');
+    const call = callDigestFromRows(modelRows(await readRecent(id, 80)), Date.now() - connectedMs - 30_000);
     await startPlayerEndNextStep({
       characterId: id,
       surface: 'call',
@@ -1593,10 +1597,10 @@ async function bootstrap(): Promise<void> {
     emitHardStop: emitCreditsHardStop,
     // 261207 (T643a) persona moderation: a flagged character never forks a
     // cloud bot, and a proxy refusal mid-session raises the same popup.
-    personaAllowed: async (id) => {
+    personaAllowed: async (id, how) => {
       try {
         const { personaCloudAllowed } = await import('./cloud/personaModeration');
-        return await personaCloudAllowed(id, 'game');
+        return await personaCloudAllowed(id, 'game', how);
       } catch {
         return true;
       }
@@ -2001,7 +2005,7 @@ async function bootstrap(): Promise<void> {
     },
     // Voice calls (260705): a live call ended — post the "You and X called for
     // Y" system row (renderer supplies how long audio actually flowed).
-    notifyCallEnded: (id, connectedMs, reason, interrupts, connect) => {
+    notifyCallEnded: (id, connectedMs, reason, interrupts, connect, speakers, mic, lines) => {
       void trackScopedWrite(emitCallSession(id, connectedMs)).catch(() => {});
       // Analytics (260728): calls are playtime too. `connectedMs` is the time
       // audio actually flowed (the renderer only reports it for calls that
@@ -2023,6 +2027,12 @@ async function bootstrap(): Promise<void> {
         // 261127 (T563): Call press -> live -> opener audible, the dialed
         // companion's only (callConnect.ts). Same rule: absent, never zeros.
         ...callConnectProps(connect),
+        // 261227 (T847): how late the speakers played, as measured.
+        ...callSpeakersProps(speakers),
+        // 261228 (T853): what the player's mic gave the call.
+        ...callMicProps(mic),
+        // 261231 (T879): lines made but not played.
+        ...callLinesProps(lines),
         // 261221 (T753): which voice spoke it (device / elevenlabs / fish /
         // sei_cloud / none) and how many lines were voiced or failed.
         ...takeCallVoiceProps(id),
@@ -2090,7 +2100,19 @@ async function bootstrap(): Promise<void> {
           // 261127 (T563): when the greeting's LLM request went out, sent on
           // its first line as replyTiming (voice_call_ended connect phases).
           const timing: { llmStartAt?: number } = {};
-          const replies = await sendVoiceGreetingTurn(id, peers, { plan, timing });
+          const greetTiming = (): Pick<SpokenLineContext, 'replyTiming'> => {
+            const { llmStartAt } = timing;
+            delete timing.llmStartAt;
+            return llmStartAt !== undefined ? { replyTiming: { llmStartAt } } : {};
+          };
+          const replies = await sendVoiceGreetingTurn(id, peers, {
+            plan,
+            timing,
+            onLead: (message, speech) => {
+              noteCallStage('greet_ready');
+              pushChatMessage(id, message, { ...speech, ...greetTiming() });
+            },
+          });
           noteCallStage('greet_ready');
           // The greeting is spoken, so each line carries its place in the reply
           // for TTS conditioning (260729): first line no `prev`, last no `more`.
@@ -2098,11 +2120,15 @@ async function bootstrap(): Promise<void> {
             pushChatMessage(id, r, {
               prev: i > 0 ? replies[i - 1].text : undefined,
               more: i < replies.length - 1,
-              ...(i === 0 && timing.llmStartAt !== undefined ? { replyTiming: { llmStartAt: timing.llmStartAt } } : {}),
+              ...greetTiming(),
             }),
           );
         } catch (err) {
           console.warn(`[sei] voice greeting turn failed: ${(err as Error).message}`);
+          // T864: the call says why she is quiet.
+          const { greetingNotice } = await import('./chat/greetingFailure');
+          const notice = greetingNotice(err);
+          if (notice) pushChatMessage(id, notice);
         }
       })();
     },

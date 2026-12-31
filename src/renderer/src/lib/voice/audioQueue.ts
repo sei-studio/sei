@@ -25,8 +25,11 @@
  * the clip arrives at its natural pace. The parameter name and meaning are
  * unchanged — 1 is as recorded, >1 is higher.
  */
+import type { LineLostWhy, LineTrouble } from '@shared/callLines';
+import type { QueueBlocker, QueueWait } from './queueWait';
 import * as defaultPitchBus from './pitchBus';
 import { tapClipLevel } from './avatarLevelTap';
+import type { PlaybackReference } from './playbackReference';
 
 export interface TtsStreamHandle {
   /** Append encoded audio/mpeg bytes as they arrive. */
@@ -105,6 +108,14 @@ export interface AudioQueue {
        *  unprompted: the rest of her answer still plays, the new line waits
        *  behind it. Absent = an answer, never cut. */
       unprompted?: boolean;
+      /** 261228 (T843, reply_latency only): this clip's first sound, told just
+       *  before onAudible, with how long it had waited ready behind another. */
+      onHeard?: (wait: QueueWait) => void;
+      /** 261231 (T879): the queue gave this clip up by itself, just before
+       *  onDone(false), or it is heard although all of it was handed over
+       *  before the element had read any (`late_ready`, told at its first
+       *  sound). See shared/callLines.ts. */
+      onTrouble?: (what: LineTrouble) => void;
       /** 261103: the stream may turn out to be ONE WAV clip instead of mp3
        *  (Fish Audio's Fast-voice fallback). The clip waits for its first
        *  chunk before choosing MediaSource or one Blob. */
@@ -123,6 +134,12 @@ export interface AudioQueue {
    * screen look that could only be heard after the line went stale.
    */
   answerLeftMs(characterId: string): number | null;
+  /** `characterId` has a clip playing or waiting (its audio may still be on
+   *  its way). */
+  hasLines(characterId: string): boolean;
+  /** 261231 (T879): `characterId` left the call: stop their clip (the barge-in
+   *  fade) and drop their waiting ones. Everyone else's stay and move up. */
+  dropSpeaker(characterId: string): void;
   /** Barge-in: stop playback and drop everything queued; queue stays usable. */
   clear(): void;
   /**
@@ -178,6 +195,12 @@ type StreamItem = {
   cutIn: boolean;
   /** She said it on her own: a cut-in may break into it (opts.unprompted). */
   unprompted: boolean;
+  /** 261228 (T843): see enqueueStream's opts.onHeard. */
+  onHeard: ((wait: QueueWait) => void) | null;
+  /** 261231 (T879): see enqueueStream's opts.onTrouble. */
+  onTrouble: ((what: LineTrouble) => void) | null;
+  /** When its audio was ready while another clip had the playhead, and whose. */
+  readyBehind: { at: number; behind: QueueBlocker } | null;
 };
 
 /** Wrap a completion callback so only its first call counts. */
@@ -281,6 +304,8 @@ export function createAudioQueue(
    */
   onAudible?: (characterId: string, text?: string) => void,
   pitchBus: PitchBus = defaultPitchBus,
+  /** 261227 (T847): follows each clip to measure how late the speakers are. */
+  reference?: PlaybackReference,
 ): AudioQueue {
   const pending: Item[] = [];
   let current: HTMLAudioElement | null = null;
@@ -290,10 +315,14 @@ export function createAudioQueue(
   /** 261215: the item at the playhead, of either kind, for answerLeftMs.
    *  `exact`: its element holds the whole clip, so its duration is final. */
   let currentInfo: { characterId: string; text?: string; unprompted: boolean; exact: boolean } | null = null;
+  /** 261228: the current clip's onHeard, bound to how long it waited. */
+  let currentHeard: (() => void) | null = null;
   /** A cut-in waiting for the current clip to have played long enough. */
   let cutTimer: ReturnType<typeof setTimeout> | null = null;
   /** A clip held at the playhead by its stale check (opts.stale). */
   let holdTimer: ReturnType<typeof setTimeout> | null = null;
+  /** ...and which clip that is. It waits at the head of `pending`. */
+  let heldItem: StreamItem | null = null;
   let currentCleanup: (() => void) | null = null;
   /** The playing clip's completion report, if it asked for one. */
   let currentDone: ((completed: boolean) => void) | null = null;
@@ -325,12 +354,23 @@ export function createAudioQueue(
 
   /** Start a clip's element now, or hold it unstarted while ducked. A play()
    *  that a duck's pause() interrupts rejects with AbortError: that is the
-   *  duck, not a failed clip, so it is ignored while the duck lasts. */
-  function beginClip(el: HTMLAudioElement, fail: () => void): void {
+   *  duck, not a failed clip. 261231 (T879): the rejection can also land after
+   *  the un-duck, when a new play() is already under way (a duck of 60-66 ms
+   *  lost the line this way), so only the latest play() speaks for the clip. */
+  function beginClip(el: HTMLAudioElement, fail: (why: LineLostWhy) => void): void {
+    let latest = 0;
     const play = (): void => {
-      void el.play().catch(() => {
-        if (current === el && ducked) return;
-        fail();
+      const mine = ++latest;
+      void el.play().catch((err: unknown) => {
+        if (mine !== latest) return;
+        if (current === el && ducked) {
+          // Nothing is playing now: the un-duck has to start it again, even
+          // one that comes before the duck's own pause.
+          playHeld = true;
+          return;
+        }
+        // A clip that cannot be decoded rejects here too, before its 'error'.
+        fail((err as Error)?.name === 'NotAllowedError' ? 'refused' : 'decode');
       });
     };
     currentPlay = play;
@@ -362,12 +402,20 @@ export function createAudioQueue(
     return head.length === 4 && head[0] === 0x52 && head[1] === 0x49 && head[2] === 0x46 && head[3] === 0x46;
   }
 
+  /** An error body (JSON, HTML, plain text) that came in place of the audio.
+   *  0xFF is in no UTF-8 text and starts every mp3 frame, so a real mp3 is
+   *  never taken for one, whatever comes before its first frame. */
+  function isText(buf: ArrayBuffer): boolean {
+    return !isRiff(buf) && new Uint8Array(buf).every((b) => b >= 0x09 && b !== 0xff);
+  }
+
   function playBuffer(
     buf: ArrayBuffer,
     characterId: string,
     rate: number,
     text?: string,
     onDone: ((completed: boolean) => void) | null = null,
+    onTrouble: ((what: LineTrouble) => void) | null = null,
   ): void {
     // Local TTS (260816) delivers WAV bytes instead of mp3. Sniff the RIFF
     // header: a WAV clip is typed honestly and carries its exact length in its
@@ -391,14 +439,18 @@ export function createAudioQueue(
     // Avatar lip sync (260804): sample this clip's level for the overlay.
     // After applyPitch on purpose — the tap reuses the shifter's source node.
     const detachTap = tapClipLevel(el, characterId);
+    const ref = reference?.(el);
+    ref?.audio([buf]);
     current = el;
     currentDone = onDone;
     currentCleanup = () => {
+      ref?.stop();
       detachTap?.();
       detachPitch?.();
       URL.revokeObjectURL(url);
     };
-    const done = (): void => {
+    const giveUp = (why: LineLostWhy): void => {
+      if (current === el) onTrouble?.(why);
       settleCurrent(el, false);
       finishCurrent(el);
     };
@@ -407,10 +459,10 @@ export function createAudioQueue(
       finishCurrent(el);
     };
     el.addEventListener('ended', ended, { once: true });
-    el.addEventListener('error', done, { once: true });
+    el.addEventListener('error', () => giveUp('decode'), { once: true });
     markAudibleOnPlay(el, characterId, text);
     onSpeakingChange(true, characterId, text);
-    beginClip(el, done);
+    beginClip(el, giveUp);
   }
 
   /** Fire onAudible the first time this element actually produces sound. Once
@@ -422,7 +474,15 @@ export function createAudioQueue(
     el.addEventListener(
       'playing',
       () => {
-        if (current === el) onAudible(characterId, text);
+        if (current !== el) return;
+        const heard = currentHeard;
+        currentHeard = null;
+        try {
+          heard?.();
+        } catch {
+          /* a report must never break playback */
+        }
+        onAudible(characterId, text);
       },
       { once: true },
     );
@@ -467,8 +527,9 @@ export function createAudioQueue(
       const playCollected = (): void => {
         if (item.dropped) return; // cleared while waiting
         const total = item.chunks.reduce((n, c) => n + c.byteLength, 0);
-        if (total === 0) {
+        if (item.chunks.every(isText)) {
           currentDone = null;
+          if (!item.failed) item.onTrouble?.(total === 0 ? 'empty' : 'decode');
           item.onDone?.(false);
           playNext();
           return;
@@ -479,7 +540,11 @@ export function createAudioQueue(
           all.set(new Uint8Array(c), off);
           off += c.byteLength;
         }
-        playBuffer(all.buffer, item.characterId, item.rate, item.text, item.onDone);
+        // A failed one plays out what arrived; that is not the whole line, and
+        // it is reported where it failed (as on the stream path below).
+        const { onDone, onTrouble } = item;
+        if (item.failed) playBuffer(all.buffer, item.characterId, item.rate, item.text, onDone && (() => onDone(false)));
+        else playBuffer(all.buffer, item.characterId, item.rate, item.text, onDone, onTrouble);
       };
       if (item.ended || item.failed) playCollected();
       else {
@@ -514,14 +579,35 @@ export function createAudioQueue(
     current = el;
     let sb: SourceBuffer | null = null;
     const backlog: ArrayBuffer[] = [...item.chunks];
+    const ref = reference?.(el);
+    /** The clip so far, for `ref`; null once handed over. */
+    let arrived: ArrayBuffer[] | null = ref ? [...item.chunks] : null;
+    const giveRef = (): void => {
+      if (arrived?.length) ref?.audio(arrived);
+      arrived = null;
+    };
+    if (item.ended || item.failed) giveRef();
     item.chunks = [];
     let srcEnded = false;
     let silencePadded = false;
+    /** Any bytes of the line itself (not the closing silence) were appended... */
+    let anyBytes = false;
+    /** ...and they were not all text (see isText). */
+    let anyAudio = false;
+    /** All of it was handed over before the element had read any. */
+    let late = false;
 
-    const done = (): void => {
+    /** Leave this clip and go on. A failed synthesis is reported where it
+     *  failed, whatever scrap of it was here, so it is not named again. */
+    const giveUp = (why: LineLostWhy): void => {
+      if (current === el && !item.failed) item.onTrouble?.(why);
       settleCurrent(el, false);
       finishCurrent(el);
+      // The queue no longer knows this clip: it must not sound over the next
+      // one, where neither an interruption nor hanging up could reach it.
+      el.pause();
     };
+    const undecodable = (): void => giveUp('decode');
     const ended = (): void => {
       // A failed stream plays out what arrived; that is not the whole line.
       settleCurrent(el, !el.muted && !item.failed);
@@ -531,6 +617,12 @@ export function createAudioQueue(
     const maybeFinalize = (): void => {
       if (srcEnded || !sb || sb.updating) return;
       if ((item.ended || item.failed) && backlog.length === 0 && ms.readyState === 'open') {
+        // Nothing of the line ever came, so no 'ended' event will: move on.
+        // An error body in its place would "play" as the closing silence alone.
+        if (!anyAudio) {
+          giveUp(anyBytes ? 'decode' : 'empty');
+          return;
+        }
         // On a clean end, append a few trailing silent frames BEFORE closing the
         // stream so the decoder emits the true final frame instead of dropping it
         // (the clipped-last-word symptom). One pass; skipped on a failed stream.
@@ -541,14 +633,19 @@ export function createAudioQueue(
           return;
         }
         srcEnded = true;
+        // 261231 (T879): an element with nothing read yet is only LATE here,
+        // not empty. A line whose audio is all here when its turn comes (the
+        // call's opener, synthesized during the pickup beat, or a line that
+        // waited behind another) is appended and closed in a few ms, often
+        // before the element has read its first bytes. This used to drop it:
+        // no caption, no sign of speech, silent with a shifted pitch, and
+        // otherwise heard over the next line with nothing able to stop it.
+        late = el.readyState === 0;
         try {
           ms.endOfStream();
         } catch {
-          done();
-          return;
+          undecodable();
         }
-        // Zero bytes ever appended → no 'ended' event will come; move on.
-        if (el.readyState === 0) done();
       }
     };
 
@@ -558,8 +655,12 @@ export function createAudioQueue(
       if (next) {
         try {
           sb.appendBuffer(next);
+          if (!silencePadded && next.byteLength > 0) {
+            anyBytes = true;
+            anyAudio ||= !isText(next);
+          }
         } catch {
-          done();
+          undecodable();
         }
         return;
       }
@@ -573,11 +674,11 @@ export function createAudioQueue(
         try {
           sb = ms.addSourceBuffer('audio/mpeg');
         } catch {
-          done();
+          undecodable();
           return;
         }
         sb.addEventListener('updateend', pump);
-        sb.addEventListener('error', done, { once: true });
+        sb.addEventListener('error', undecodable, { once: true });
         pump();
       },
       { once: true },
@@ -585,11 +686,17 @@ export function createAudioQueue(
 
     item.onChunk = (c) => {
       backlog.push(c);
+      arrived?.push(c);
       pump();
     };
-    item.onEnd = () => pump();
+    item.onEnd = () => {
+      giveRef();
+      pump();
+    };
 
     currentCleanup = () => {
+      giveRef(); // cut before all of it was here
+      ref?.stop();
       item.onChunk = null;
       item.onEnd = null;
       item.dropped = true;
@@ -598,10 +705,13 @@ export function createAudioQueue(
       URL.revokeObjectURL(url);
     };
     el.addEventListener('ended', ended, { once: true });
-    el.addEventListener('error', done, { once: true });
+    el.addEventListener('error', undecodable, { once: true });
+    el.addEventListener('playing', () => {
+      if (current === el && late) item.onTrouble?.('late_ready');
+    }, { once: true });
     markAudibleOnPlay(el, item.characterId, item.text);
     onSpeakingChange(true, item.characterId, item.text);
-    beginClip(el, done);
+    beginClip(el, giveUp);
   }
 
   function playNext(): void {
@@ -627,6 +737,7 @@ export function createAudioQueue(
       unprompted: item.kind === 'stream' && item.unprompted,
       exact: false,
     };
+    currentHeard = heardOf(item);
     if (item.kind === 'buffer') playBuffer(item.buf, item.characterId, item.rate, item.text);
     else if (item.dropped || (item.failed && item.chunks.length === 0)) {
       item.onDone?.(false);
@@ -641,6 +752,22 @@ export function createAudioQueue(
       if (item.stale && !ready) awaitAudio(item);
       else playStream(item);
     }
+  }
+
+  /** 261228 (T843): `item` got audio. If it is still queued, its wait starts. */
+  function noteReady(item: StreamItem): void {
+    if (!item.onHeard || item.readyBehind || !audioReady(item) || !pending.includes(item)) return;
+    const c = currentInfo;
+    const behind = !c || c.characterId !== item.characterId ? 'other' : c.unprompted ? 'comment' : 'answer';
+    item.readyBehind = { at: performance.now(), behind };
+  }
+
+  /** The report for `item`, which has just reached the playhead. */
+  function heardOf(item: Item): (() => void) | null {
+    if (item.kind !== 'stream' || !item.onHeard) return null;
+    const { onHeard, readyBehind: r } = item;
+    const wait: QueueWait = r ? { ms: performance.now() - r.at, behind: r.behind } : { ms: 0 };
+    return () => onHeard(wait);
   }
 
   /** The clip has what it needs to start: its first chunk (a whole clip for
@@ -669,6 +796,7 @@ export function createAudioQueue(
       current = null;
       currentMeta = null;
       currentInfo = null;
+      heldItem = item;
       onSpeakingChange(false, null);
       holdTimer = setTimeout(() => {
         holdTimer = null;
@@ -752,6 +880,11 @@ export function createAudioQueue(
       cutTimer = setTimeout(() => cutInFor(item), Math.max(100, Math.min(500, CUT_IN_MIN_PLAYED_MS - playedMs)));
       return;
     }
+    cutCurrent(el, CUT_IN_FADE_MS);
+  }
+
+  /** Fade out the clip at the playhead, unfinished, and go on to the next. */
+  function cutCurrent(el: HTMLAudioElement, fadeMs: number): void {
     settleCurrent(null, false);
     const cleanup = currentCleanup;
     current = null;
@@ -759,7 +892,7 @@ export function createAudioQueue(
     currentPlay = null;
     playHeld = false;
     currentMeta = null;
-    fadeThenTeardown(el, cleanup, CUT_IN_FADE_MS);
+    fadeThenTeardown(el, cleanup, fadeMs);
     playNext();
   }
 
@@ -925,16 +1058,21 @@ export function createAudioQueue(
         stale: opts?.stale ?? null,
         cutIn: opts?.cutIn === true,
         unprompted: opts?.unprompted === true,
+        onHeard: opts?.onHeard ?? null,
+        onTrouble: opts?.onTrouble ?? null,
+        readyBehind: null,
       };
       const handle: TtsStreamHandle = {
         push(chunk) {
           if (item.dropped || item.ended || item.failed) return;
           if (item.onChunk) item.onChunk(chunk);
           else item.chunks.push(chunk);
+          noteReady(item);
         },
         end() {
           if (item.dropped || item.ended || item.failed) return;
           item.ended = true;
+          noteReady(item);
           item.onEnd?.();
         },
         fail() {
@@ -949,7 +1087,15 @@ export function createAudioQueue(
         return handle;
       }
       pending.push(item);
-      if (!busy) playNext();
+      if (holdTimer !== null && pending[0] !== heldItem) {
+        // 261228 (T852): the clip held at the playhead was just retired above.
+        // Only its timer would have moved the queue on, and only for that
+        // clip, so she stayed silent until something cleared the queue. The
+        // next clip starts now (one with a stale check is asked for itself).
+        clearTimeout(holdTimer);
+        holdTimer = null;
+        playNext();
+      } else if (!busy) playNext();
       else if (item.cutIn) {
         // 261214b (QA7): a line split into parts reserves a slot per part.
         // Look again at the FIRST waiting part: asking about this part
@@ -984,6 +1130,29 @@ export function createAudioQueue(
         if (item.characterId === characterId && !unprompted) left = acc;
       }
       return left;
+    },
+    hasLines(characterId) {
+      return (busy && currentInfo?.characterId === characterId) || pending.some((p) => p.characterId === characterId);
+    },
+    dropSpeaker(characterId) {
+      if (stopped) return;
+      const theirs = pending.filter((p) => p.characterId === characterId);
+      if (theirs.length) pending.splice(0, pending.length, ...pending.filter((p) => p.characterId !== characterId));
+      for (const p of theirs) {
+        if (p.kind !== 'stream') continue;
+        p.dropped = true;
+        p.onDone?.(false);
+      }
+      if (current && currentInfo?.characterId === characterId) {
+        clearCutTimer();
+        cutCurrent(current, BARGE_FADE_MS);
+      } else if (holdTimer !== null && heldItem?.characterId === characterId) {
+        // Theirs was held at the playhead: only its timer would have moved
+        // the queue on, and only for that clip.
+        clearTimeout(holdTimer);
+        holdTimer = null;
+        playNext();
+      }
     },
     clear() {
       if (stopped) return;

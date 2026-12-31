@@ -27,16 +27,16 @@ import { useT } from '../../lib/i18n';
 import { sei } from '../../lib/ipcClient';
 import {
   MIC_SENSITIVITY_DEFAULT,
-  listMicDevices,
   micDeviceIdOf,
   micGateScale,
   micSensitivityBucket,
   micSensitivityOf,
   openMicStream,
-  type MicDevice,
 } from '../../lib/voice/micPrefs';
 import { openThresholdOf } from '../../lib/voice/dictation';
+import { applyMicDeviceToCall } from '../../lib/voice/callMic';
 import { applyMicSensitivityToCall } from '../../lib/stores/useVoiceStore';
+import { MicDeviceSelect, MicMeter, micMissing, useMicDevices } from './MicParts';
 import {
   isPermissionRefusal,
   micPreflight,
@@ -55,9 +55,6 @@ type Hint = 'denied' | 'fallback' | 'missing' | 'error' | null;
 
 /** A test stops itself after this long, so the mic is never left open. */
 const TEST_MAX_MS = 60_000;
-/** The meter's range, in dBFS. */
-const METER_FLOOR_DB = -60;
-
 function track(event: string, props: Record<string, string>): void {
   try {
     sei.track(event, props);
@@ -66,28 +63,10 @@ function track(event: string, props: Record<string, string>): void {
   }
 }
 
-/** Meter position (0..100) of an RMS level. */
-export function meterPct(rms: number): number {
-  if (!(rms > 0)) return 0;
-  const db = 20 * Math.log10(rms);
-  return Math.max(0, Math.min(100, ((db - METER_FLOOR_DB) / -METER_FLOOR_DB) * 100));
-}
-
-async function readDevices(): Promise<MicDevice[]> {
-  try {
-    const md = navigator.mediaDevices;
-    if (!md?.enumerateDevices) return [];
-    return listMicDevices(await md.enumerateDevices());
-  } catch {
-    return [];
-  }
-}
-
 export function MicSettingsGroup({ deviceId, sensitivity, onSave }: MicSettingsGroupProps): React.ReactElement {
   const t = useT();
   const savedId = micDeviceIdOf(deviceId);
-  const [devices, setDevices] = useState<MicDevice[]>([]);
-  const [listed, setListed] = useState(false);
+  const { devices, listed, refresh } = useMicDevices();
   const [sens, setSens] = useState(micSensitivityOf(sensitivity));
   const [testing, setTesting] = useState(false);
   const [level, setLevel] = useState(0);
@@ -98,20 +77,6 @@ export function MicSettingsGroup({ deviceId, sensitivity, onSave }: MicSettingsG
   sensRef.current = sens;
 
   useEffect(() => setSens(micSensitivityOf(sensitivity)), [sensitivity]);
-
-  const refresh = useCallback(async () => {
-    setDevices(await readDevices());
-    setListed(true);
-  }, []);
-
-  useEffect(() => {
-    void refresh();
-    const md = navigator.mediaDevices;
-    if (!md?.addEventListener) return undefined;
-    const onChange = (): void => void refresh();
-    md.addEventListener('devicechange', onChange);
-    return () => md.removeEventListener('devicechange', onChange);
-  }, [refresh]);
 
   const stopTest = useCallback(() => {
     stopRef.current?.();
@@ -183,9 +148,9 @@ export function MicSettingsGroup({ deviceId, sensitivity, onSave }: MicSettingsG
     [refresh, stopTest],
   );
 
-  const pickDevice = (next: string): void => {
-    const id = micDeviceIdOf(next);
+  const pickDevice = (id: string | undefined): void => {
     onSave({ mic_device_id: id ?? '' });
+    void applyMicDeviceToCall(id);
     setHint(null);
     track('mic_settings_changed', { setting: 'device', value: id ? 'specific' : 'default' });
     if (testing) void startTest(id);
@@ -206,9 +171,7 @@ export function MicSettingsGroup({ deviceId, sensitivity, onSave }: MicSettingsG
     track('mic_settings_changed', { setting: 'sensitivity_reset', value: 'default' });
   };
 
-  // A saved device that is not in the list (unplugged). Only judged once the
-  // list has real ids; with no devices at all there is nothing to compare.
-  const savedMissing = listed && !!savedId && devices.length > 0 && !devices.some((d) => d.deviceId === savedId);
+  const savedMissing = micMissing(savedId, devices, listed);
   const shownHint: Hint = hint ?? (savedMissing ? 'missing' : null);
   const selectValue = savedId && !savedMissing ? savedId : '';
 
@@ -217,37 +180,11 @@ export function MicSettingsGroup({ deviceId, sensitivity, onSave }: MicSettingsG
       <h3 className={styles.groupTitle}>{t('Microphone') /* >Microphone< */}</h3>
       <div className={styles.row}>
         <span className={styles.label}>{t('Input device')}</span>
-        <select
-          className={`${styles.langSelect} ${mic.deviceSelect}`}
-          aria-label={t('Input device')}
-          value={selectValue}
-          onChange={(e) => pickDevice(e.target.value)}
-        >
-          <option value="">{t('System default')}</option>
-          {devices.map((d, i) => (
-            <option key={d.deviceId} value={d.deviceId}>
-              {d.label || t('Microphone {n}', { n: i + 1 })}
-            </option>
-          ))}
-        </select>
+        <MicDeviceSelect devices={devices} value={selectValue} onPick={pickDevice} />
       </div>
       <div className={styles.row}>
         <span className={styles.label}>{t('Input level')}</span>
-        <div
-          className={mic.meter}
-          role="meter"
-          aria-label={t('Input level')}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(meterPct(level))}
-          data-active={testing ? 'true' : 'false'}
-        >
-          <div
-            className={level >= bar && testing ? `${mic.meterFill} ${mic.meterFillOn}` : mic.meterFill}
-            style={{ width: `${meterPct(level)}%` }}
-          />
-          {testing ? <div className={mic.meterMark} style={{ left: `${meterPct(bar)}%` }} /> : null}
-        </div>
+        <MicMeter level={level} bar={bar} active={testing} />
         <Button kind="secondary" size="sm" onClick={() => (testing ? stopTest() : void startTest(savedId))}>
           {testing ? t('Stop') : t('Test')}
         </Button>

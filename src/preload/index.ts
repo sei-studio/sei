@@ -387,6 +387,7 @@ const api: RendererApi = {
   voiceDeviceVoiceStatus: (args) => ipcRenderer.invoke(IpcChannel.voice.deviceVoiceStatus, args ?? {}),
   voiceDeviceVoiceEnsure: (args) => ipcRenderer.invoke(IpcChannel.voice.deviceVoiceEnsure, args),
   voiceTtsStream: (args) => ipcRenderer.invoke(IpcChannel.voice.ttsStream, args),
+  voiceTtsCancel: (args) => ipcRenderer.invoke(IpcChannel.voice.ttsCancel, args),
   onVoiceTtsChunk(cb) {
     const handler = (_e: Electron.IpcRendererEvent, push: Parameters<typeof cb>[0]) => cb(push);
     ipcRenderer.on(IpcChannel.voice.ttsChunk, handler);
@@ -640,6 +641,7 @@ const api: RendererApi = {
   removeSkin: (id) => ipcRenderer.invoke(IpcChannel.skin.remove, id),
   generateSkin: (id) => ipcRenderer.invoke(IpcChannel.skin.generate, id),
   ensureSkin: (id) => ipcRenderer.invoke(IpcChannel.skin.ensure, id),
+  skinProgress: (id) => ipcRenderer.invoke(IpcChannel.skin.progress, id),
   uploadSkinPng: () => ipcRenderer.invoke(IpcChannel.skin.uploadPng),
   searchMojangSkin: (u) => ipcRenderer.invoke(IpcChannel.skin.searchMojang, u),
   getSkinServerUrl: () => ipcRenderer.invoke(IpcChannel.skin.getServerUrl),

@@ -17,6 +17,7 @@
  * name something the picture might be".
  */
 import type { LlmProvider, LlmToolDef } from '../llm/types';
+import { COMPANION_MODEL } from '../../shared/llmCatalog';
 
 /** One player line on the current attempt that was not the word. */
 export interface AttemptLine {
@@ -90,6 +91,7 @@ export async function judgeGuessLines(
   const numbered = open.map((l, i) => `${i + 1}. ${l.text.replace(/\s+/g, ' ').slice(0, 300)}`).join('\n');
   try {
     const res = await llm.call({
+      model: COMPANION_MODEL, // helper call: never the own key's picked model
       maxTokens: 120,
       system: GUESS_LINES_SYSTEM,
       tools: [GUESS_LINES_TOOL],

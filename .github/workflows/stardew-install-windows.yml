@@ -1,0 +1,61 @@
+name: Stardew setup on Windows
+
+# T873: runs the app's own Stardew Valley setup (SMAPI + Sei's helper) on a
+# clean windows-latest runner with the real pinned SMAPI and stand-in game
+# folders (scripts/stardew-ci/check.mjs; no game files). SMAPI's installer
+# fails on Windows without a real console, which no Linux or macOS test can
+# see. Nothing here is published and nothing sends analytics.
+on:
+  push:
+    branches: ['dev']
+    paths:
+      - '.github/workflows/stardew-install-windows.yml'
+      - 'scripts/stardew-ci/**'
+      - 'src/main/games/stardew/install.ts'
+      - 'src/main/games/stardew/smapiFiles.ts'
+      - 'src/main/games/stardew/launch.ts'
+      - 'src/shared/stardewIpc.ts'
+      - 'src/shared/setupTelemetry.ts'
+      - 'assets/stardew-mod/**'
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'Only cases whose name contains this text (empty = all)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stardew-install-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # CI must never write to production analytics (see velopack-update.yml).
+  POSTHOG_KEY: phc_REPLACE_WITH_ci_disabled
+  POSTHOG_HOST: http://127.0.0.1:9
+
+jobs:
+  setup:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies (no native builds)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      # The old SMAPI for the update cases. The pinned one is always
+      # downloaded for real, through the app's own sources and checksum.
+      - uses: actions/cache@v4
+        with:
+          path: .cache/smapi-old.zip
+          key: smapi-4.4.0-installer
+      - name: Run the setup
+        env:
+          SMAPI_OLD_ZIP: ${{ github.workspace }}\.cache\smapi-old.zip
+          ONLY: ${{ inputs.only }}
+        run: node scripts/stardew-ci/check.mjs "$env:ONLY"

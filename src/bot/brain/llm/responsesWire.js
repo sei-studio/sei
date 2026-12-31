@@ -28,6 +28,7 @@
 // back into the Anthropic-shaped result both layers return.
 
 import { randomUUID } from 'crypto'
+import { createTextJoiner, textGap } from './textJoin.js'
 
 /** The one namespace every Sei tool rides in (the plan route requires one). */
 export const TOOL_NAMESPACE = 'sei'
@@ -276,6 +277,8 @@ export function createResponsesAccumulator() {
     finalOutput: null,     // response.completed's response.output (authoritative)
     refusal: '',
   }
+  const join = createTextJoiner()
+  let textIdx = null // the output item the last text delta belonged to
   const indexOf = (ev) => {
     if (typeof ev.output_index === 'number') return ev.output_index
     if (ev.item_id && byId.has(ev.item_id)) return byId.get(ev.item_id)
@@ -306,7 +309,11 @@ export function createResponsesAccumulator() {
         const it = ensure(idx, { type: 'message' })
         const d = typeof ev.delta === 'string' ? ev.delta : ''
         it.text += d
-        return d ? { textDelta: d } : {}
+        if (!d) return {}
+        // 261231 (T875): each output item is a message of its own; the sink gets one stream.
+        if (idx !== textIdx) join.cut()
+        textIdx = idx
+        return { textDelta: join.push(d) }
       }
       case 'response.refusal.delta': {
         if (typeof ev.delta === 'string') state.refusal += ev.delta
@@ -515,7 +522,7 @@ export function finalizeResponses(acc) {
   const toolUses = []
   for (const it of list) {
     if (!it) continue
-    if (it.type === 'message') text += it.text ?? ''
+    if (it.type === 'message') text += textGap(text, it.text ?? '') + (it.text ?? '')
     else if (it.type === 'function_call') toolUses.push(callOf(it))
   }
   text = text.trim()
@@ -524,7 +531,7 @@ export function finalizeResponses(acc) {
   for (const tu of toolUses) content.push({ type: 'tool_use', id: tu.id, name: tu.name, input: tu.input })
   const stopReason = state.status === 'incomplete'
     ? (state.incompleteReason === 'max_output_tokens' ? 'max_tokens' : state.incompleteReason)
-    : toolUses.length > 0 ? 'tool_use' : 'end_turn'
+    : state.refusal ? 'refusal' : toolUses.length > 0 ? 'tool_use' : 'end_turn'
   return { text, toolUses, content, usage: normalizeResponsesUsage(state.usage), stopReason }
 }
 

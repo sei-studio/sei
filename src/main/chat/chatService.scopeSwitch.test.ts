@@ -39,6 +39,7 @@ vi.mock('../llm/webSearchSettings', () => ({
   getChatWebSession: () => ({ lastProvider: 'fake', beginTurn() {}, async runTool() { return { content: '', is_error: false }; } }),
 }));
 
+import { streamFrom } from '../llm/__fixtures__/answerStream';
 import type { ChatDeps } from './chatService';
 import { sendChatMessage, cancelAllInflightTurns, CHAT_ABORTED } from './chatService';
 import { setCallActive } from '../voice/callState';
@@ -90,6 +91,7 @@ beforeEach(async () => {
   patchCharacterSpy.mockImplementation(async () => structuredClone(character));
   createSpy.mockReset();
   streamSpy.mockReset();
+  streamSpy.mockImplementation(streamFrom(createSpy));
 });
 afterEach(async () => {
   // A finished LLM call records its tokens in the profile's usage ledger

@@ -57,6 +57,7 @@ import {
   type ProxyErrorCode,
 } from './proxyErrors';
 import type { CreditsStatus, PlanTier, SubscriptionStatusInfo } from '../../shared/ipc';
+import { noteAllowancePeriodDays } from './allowanceWindow';
 
 /** Proxy base URL. `SEI_PROXY_URL` overrides for self-hosters / dev. */
 const PROXY_BASE = process.env.SEI_PROXY_URL ?? 'https://api.sei.gg';
@@ -110,6 +111,7 @@ export async function creditsGet(): Promise<CreditsStatus> {
 
   const session = await getSessionOrNull();
   if (!session) {
+    noteAllowancePeriodDays(null);
     return {
       plan: 'free',
       usage_pct: 0,
@@ -169,6 +171,11 @@ export async function creditsGet(): Promise<CreditsStatus> {
     allowance_used_micro?: unknown;
   };
   const allowanceMicro = toMicroOrNull(row.allowance_micro);
+  // 261224 (appended to my_plan): a whole number of days, else left out.
+  const rawPeriodDays = (row as { period_days?: unknown }).period_days;
+  const periodDays =
+    typeof rawPeriodDays === 'number' && Number.isInteger(rawPeriodDays) && rawPeriodDays > 0 ? rawPeriodDays : null;
+  noteAllowancePeriodDays(periodDays);
   const allowanceUsedMicro = toMicroOrNull(row.allowance_used_micro);
   const tier: PlanTier =
     row.plan === 'quest' || row.plan === 'party' ? row.plan : 'free';
@@ -200,6 +207,7 @@ export async function creditsGet(): Promise<CreditsStatus> {
     ai_backend_kind: kind,
     ...(allowanceMicro !== null ? { allowance_micro: allowanceMicro } : {}),
     ...(allowanceUsedMicro !== null ? { allowance_used_micro: allowanceUsedMicro } : {}),
+    ...(periodDays !== null ? { period_days: periodDays } : {}),
     // No row yet (never spent anything) still means unclaimed: the RPC calls
     // ensure_usage_period first, so the claim would create the row and succeed.
     feedback_reward_available: rewardRow.error

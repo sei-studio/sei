@@ -54,6 +54,7 @@ import { loadConfig } from '../configStore';
 import { getCharacter } from '../characterStore';
 import { CHAT_TIMEOUT_MS } from '../chat/sdk';
 import { buildLlmProvider } from '../llm';
+import { noteEmptyAnswer } from '../llm/emptyAnswer';
 import { buildSystemBlocks, clockNow, markLastMessageCached, REMEMBER_TOOL } from '../chat/chatPrompts';
 import { readChatContext, foldIfDue } from '../chat/continuity';
 import { accountSwitchingError, beginSessionStart, trackScopedWrite } from '../profile/scopeBarrier';
@@ -2324,6 +2325,7 @@ async function runChessLlmTurn(
         `hop=${hop} in=${u?.input_tokens ?? '?'} out=${u?.output_tokens ?? '?'} cacheRead=${u?.cache_read_input_tokens ?? 0}`,
       );
       if (stale()) break;
+      noteEmptyAnswer('chess', res, s.characterId);
 
       const text = res.content
         .filter((b): b is Anthropic.Messages.TextBlock => b.type === 'text')

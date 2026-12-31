@@ -14,7 +14,8 @@
 //   - src/bot/brain/memory/compactor.js       (COMPACTION_SYSTEM)
 //   - src/main/personaExpansion.ts            (EXPANSION_SYSTEM, tier hints)
 //
-// This module imports NOTHING from those consumers — it is pure text + the
+// This module imports NOTHING from those consumers (only lineTags.js, which
+// imports nothing itself) — it is pure text + the
 // small functions that interpolate runtime values into that text — so it is
 // safe for both the bot (raw ESM under src/bot) and the bundled main process to
 // import it.
@@ -27,6 +28,8 @@
 // MINECRAFT via BASELINE_INSTRUCTIONS below, and the in-app chat brain
 // (src/main/chat/chatPrompts.ts) composes UNIVERSAL + CHAT — same document, so
 // the two surfaces are literally the same being and cannot drift.
+
+import { onWords } from './lineTags.js'
 
 // =============================================================================
 // 1. UNIVERSAL — being-level, every surface. Never game-specific.
@@ -1022,6 +1025,12 @@ export function voiceIdleNote({ quietSeconds, awaitingAnswer = false }) {
       'Do not greet them again and do not ask if they are still there. Do not mention this note.]'
 }
 
+// 261228 (T853): no sound comes from the player's microphone on this call.
+// Told once, on a turn that was happening anyway (an idle nudge or an idle
+// look at a shared screen), never when the player has typed on the call.
+export const MIC_SILENT_NOTE =
+  "[System note, not the player speaking: no sound is coming from the player's microphone on this call, so you cannot hear them.]"
+
 // The first-spawn greeting (orchestrator, reason just_connected_first_spawn).
 // 261011: two variants. `known` (a memory entry or the in-app chat it came
 // from) keeps the returning-friend wording; a first-ever session greets the
@@ -1195,7 +1204,7 @@ export const ACTION_STUCK_NUDGE_VISION = 'call look(around) to see what is block
 export const ACTION_STUCK_NUDGE_NOVISION = 'explore() in a different direction to try to get unstuck'
 
 // One line of a goal or a player's line, folded and clipped, for a note.
-const clipNote = (t, n = 160) => { const x = String(t ?? '').replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n - 3).trimEnd()}...` : x }
+const clipNote = (t, n = 160) => onWords(t, (w) => { const x = String(w ?? '').replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n - 3).trimEnd()}...` : x })
 
 // 261101 (quality pass 34): a line that only acknowledges hers. Every reply
 // turn said three times that a player line always gets a say(), and CORE
@@ -1241,10 +1250,10 @@ export const ACK_ANSWER_TAIL = 'If it only thanks you, laughs or acknowledges yo
 
 // 261102 (pass 37): "coal×6 you got for their line "..."", joined with "and".
 function carriedList(asks) {
-  const quote = (t) => {
-    const x = String(t ?? '').trim().replace(/\s+/g, ' ')
+  const quote = (t) => onWords(t, (w) => {
+    const x = String(w ?? '').trim().replace(/\s+/g, ' ')
     return x.length > 100 ? `${x.slice(0, 97)}...` : x
-  }
+  })
   return (asks ?? []).map((a) => `${a.items.map((c) => `${c.item}×${c.n}`).join(' and ')}, which you got for their line "${quote(a.line)}"`).join('; and ')
 }
 
@@ -1285,14 +1294,14 @@ export const NUDGES = {
   // during which she answered a player line without starting anything. In
   // the pass 9 rerun she told "go get more wood, like 10 more" "on it, after
   // this stone batch", and the completion turn crafted a furnace instead.
-  deferredReply: (line) => `While it ran, the player said "${String(line).trim().slice(0, 200)}" and you answered without starting anything. If they asked you to do something you have not started, start it now, before your own plan.`,
+  deferredReply: (line) => `While it ran, the player said "${onWords(line, (w) => String(w).trim().slice(0, 200))}" and you answered without starting anything. If they asked you to do something you have not started, start it now, before your own plan.`,
 
   // 261017 (quality pass 14): the same for several lines. The slot used to
   // keep only the newest one, so "get me like 8 logs" was replaced by
   // "whats ur favorite block" before the gather finished, and the
   // completion turn never saw the order.
   deferredReplies: (lines) => {
-    const list = (Array.isArray(lines) ? lines : [lines]).map((l) => String(l ?? '').trim().slice(0, 200)).filter(Boolean)
+    const list = (Array.isArray(lines) ? lines : [lines]).map((l) => onWords(l, (w) => String(w ?? '').trim().slice(0, 200))).filter(Boolean)
     if (list.length <= 1) return NUDGES.deferredReply(list[0] ?? '')
     const quoted = list.map((l) => `"${l}"`)
     return `While it ran, the player said ${quoted.slice(0, -1).join(', ')} and then ${quoted[quoted.length - 1]}, and you answered without starting anything. If one of them asked you to do something you have not started, start it now, before your own plan.`
@@ -1301,7 +1310,7 @@ export const NUDGES = {
   // 261214 (quality pass 83): the same, when her line back was held because
   // the action finished while she wrote it (orchestrator settledLine).
   heldReplies: (lines) => {
-    const list = (Array.isArray(lines) ? lines : [lines]).map((l) => String(l ?? '').trim().slice(0, 200)).filter(Boolean)
+    const list = (Array.isArray(lines) ? lines : [lines]).map((l) => onWords(l, (w) => String(w ?? '').trim().slice(0, 200))).filter(Boolean)
     const said = list.length <= 1 ? `"${list[0] ?? ''}"` : `${list.slice(0, -1).map((l) => `"${l}"`).join(', ')} and then "${list[list.length - 1]}"`
     return `While it ran, the player said ${said}. Your line back was not said, because it was written before this result, so they have not heard from you yet: answer them now from how things are. If they asked you to do something you have not started, start it now, before your own plan.`
   },
@@ -1359,7 +1368,7 @@ export const NUDGES = {
   // line. She decides from their words whether it was a request to stay; the
   // note keeps that request in front of her on the turns after it, where it
   // used to scroll out of view and her own goal walked her off.
-  stayNote: ({ who, line, secs }) => `hold: you stopped ${secs}s ago in answer to ${who || 'the player'}'s line "${String(line ?? '').trim().slice(0, 120)}". If they asked you to stay or wait there, stay where you are until they ask you for something else or you are in danger.`,
+  stayNote: ({ who, line, secs }) => `hold: you stopped ${secs}s ago in answer to ${who || 'the player'}'s line "${onWords(line, (w) => String(w ?? '').trim().slice(0, 120))}". If they asked you to stay or wait there, stay where you are until they ask you for something else or you are in danger.`,
 
   // 261022 (pass 22): snapshot lines for the player's open tasks (orchestrator
   // taskNoteText). The heartbeat block is read at the loop's seed and the
@@ -1512,6 +1521,16 @@ export const NUDGES = {
   // that adds to hers, not for silence: see fightToldSuffix in orchestrator.js.
   recentLineTold: (line, sec) =>
     `Your last line to the player, ${sec}s ago, was "${line}". They already heard it. Whatever you say now should tell them something that line did not, like what they should do or how the fight is going; do not say again what it already told them.`,
+
+  // 261230 (T857): the second and last try at a line whose answer the provider
+  // refused. Where it was no mistake she can turn it down herself instead of
+  // saying nothing, and a no counts as much as an answer. That call goes
+  // without the older talk, which has its own sentence (HIDDEN_NOTE).
+  refusedLine: ({ agoSec, said = [], since = '' }) =>
+    `They said this about ${agoSec} seconds ago and have no reply to it yet.${said.length ? ` Since then you have said: ${said.slice(-3).map((t) => `"${clipNote(t, 120).replaceAll('"', "'")}"`).join(' and ')}.` : ''}${since} Reply with one short line in your own words. Saying no is as good a reply as any other. If it is something you do not want to do or talk about, tell them that.`,
+  // The player's own lines after it. A line can be asked again late, and must
+  // not read as newer than an order that came after it.
+  saidSince: (lines) => lines.length ? ` After that they said: ${lines.slice(-3).map((l) => `"${onWords(l, (w) => clipNote(w, 120).replaceAll('"', "'"))}"`).join(' and ')}. Where the two do not fit together, the later one is what they want.` : '',
 
   capClose:
     'You hit the iteration cap and have to stop. Wrap up gracefully in your own voice by calling say once — under 12 words. Call only say, nothing else.',
@@ -1979,7 +1998,7 @@ export const OWN_GOALS_ON_HOLD_HEAD = `Your own goals. While your snapshot shows
 // me"), and on the turn she arrived the task still said to hand them over,
 // so she did. Each line here carries the player's line she stopped on.
 export const PLAYER_TASKS_HELD_HEAD = 'Tasks the player asked you to do that you stopped working on when they said something else (their line follows each one). Do not pick one back up, or hand anything over for it, unless they ask for it again. If they ask for one again, call setGoal with the same text to pick it back up. If their line called it off, call clearGoal on it, and still do what they asked for now:'
-const heldSuffix = (h) => ` (you stopped it when ${h.who || 'the player'} said "${String(h.line ?? '').trim().slice(0, 120)}")`
+const heldSuffix = (h) => ` (you stopped it when ${h.who || 'the player'} said "${onWords(h.line, (w) => String(w ?? '').trim().slice(0, 120))}")`
 
 const NO_GOALS_AGENTIC = 'No active goals yet. If your persona says you do not start projects of your own, leave it that way: stay with the player and wait for them to give you something. Otherwise you initiate, so your FIRST move is to pick a real, multi-step project and lock it in with setGoal (with a clear finish condition). Pick from the reachable list below — those are the milestones you can actually start from your CURRENT inventory and progress. The project can be ambitious and far-off, but it is a DIRECTION you work toward, not something you start by jumping to the end: commit the long-term aim, then begin AT THE NEAREST RUNG you can do now. Never set a goal you can\'t begin (no pickaxe = no mining — then the goal is to GET tools first), and don\'t just do a random chore and call it a plan. CRITICAL — your PLAN goes in the setGoal text and your tool calls. Your text is a PRIVATE scratchpad; the player hears ONLY a say() tool call. So at most ONE short say() about it, in your own voice, and no say() at all is perfectly fine too. Never put where you spawned, your inventory, where the player is, or your step-by-step plan ("first i\'ll punch trees, then craft...") inside say(). One short say() max, then act.'
 

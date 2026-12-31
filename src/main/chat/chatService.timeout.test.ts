@@ -22,7 +22,7 @@ const { createSpy, captureSurfaceErrorSpy } = vi.hoisted(() => ({
 vi.mock('./sdk', () => ({
   CHAT_TIMEOUT_MS: 30_000,
   buildChatSdk: vi.fn(async () => ({
-    client: { messages: { create: createSpy, stream: vi.fn() } },
+    client: { messages: { create: createSpy, stream: (await import('../llm/__fixtures__/answerStream')).streamFrom(createSpy) } },
     model: 'test-model',
   })),
 }));
@@ -107,6 +107,39 @@ describe('sendChatMessage: model timeout vs user cancel', () => {
     expect(err.message).toBe(CHAT_ABORTED);
     // Give the fire-and-forget capture a chance to run if it (wrongly) would.
     await new Promise((r) => setTimeout(r, 20));
+    expect(captureSurfaceErrorSpy).not.toHaveBeenCalled();
+  });
+});
+
+/** 261227: a turn the model answered with nothing at all leaves a trace. */
+describe('sendChatMessage: an answer with nothing in it', () => {
+  const answer = (content: unknown[], stop_reason: string): void => {
+    createSpy.mockResolvedValueOnce({ content, stop_reason, usage: { input_tokens: 1, output_tokens: 1 } });
+  };
+  const send = async (): Promise<void> => {
+    await sendChatMessage({ characterId: CHAR, text: 'hi' }, deps());
+    await new Promise((r) => setTimeout(r, 20));
+  };
+
+  it.each([
+    ['thinking that used up the limit', [{ type: 'thinking', thinking: '', signature: 's' }], 'max_tokens', 'empty_at_limit'],
+    ['no reply to a message', [], 'end_turn', 'empty_reply'],
+  ])('%s is counted once', async (_name, content, stop, cls) => {
+    answer(content, stop);
+    await send();
+    expect(captureSurfaceErrorSpy.mock.calls).toEqual([['chat', cls, CHAR]]);
+  });
+
+  it('a reply is not', async () => {
+    answer([{ type: 'text', text: 'hey you' }], 'end_turn');
+    await send();
+    expect(captureSurfaceErrorSpy).not.toHaveBeenCalled();
+  });
+
+  it('nothing more to say after remember() beside a reply is not', async () => {
+    answer([{ type: 'text', text: 'got it' }, { type: 'tool_use', id: 't', name: 'remember', input: { note: 'x' } }], 'tool_use');
+    answer([], 'end_turn');
+    await send();
     expect(captureSurfaceErrorSpy).not.toHaveBeenCalled();
   });
 });

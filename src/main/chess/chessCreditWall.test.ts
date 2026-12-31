@@ -20,12 +20,13 @@ import { drainScopedWrites } from '../profile/scopeBarrier';
 import type { ChatMessage } from '../../shared/ipc';
 import type { ChessGameState } from '../../shared/chessIpc';
 
-const { createSpy, getCharacterSpy, patchCharacterSpy, popupSpy, captureSpy } = vi.hoisted(() => ({
+const { createSpy, getCharacterSpy, patchCharacterSpy, popupSpy, captureSpy, surfaceErrorSpy } = vi.hoisted(() => ({
   createSpy: vi.fn(),
   getCharacterSpy: vi.fn(),
   patchCharacterSpy: vi.fn(),
   popupSpy: vi.fn(),
   captureSpy: vi.fn(),
+  surfaceErrorSpy: vi.fn(),
 }));
 vi.mock('../chat/sdk', () => ({
   CHAT_TIMEOUT_MS: 30_000,
@@ -52,7 +53,7 @@ vi.mock('../chat/usageLimit', () => ({
 }));
 vi.mock('../analytics', () => ({
   capture: captureSpy,
-  captureSurfaceError: vi.fn(),
+  captureSurfaceError: surfaceErrorSpy,
   surfaceErrorClass: () => 'payment_required',
 }));
 vi.mock('cce-1', () => ({
@@ -292,6 +293,15 @@ describe('chess on the credit wall', () => {
     expect(createSpy.mock.calls.length).toBeGreaterThan(calls);
     expect(quietNotices()).toHaveLength(0);
     expect(degradedEvents()).toHaveLength(0);
+  });
+
+  it('a refused move turn is counted, and the game still moves (261227)', async () => {
+    createSpy.mockResolvedValue({ content: [], stop_reason: 'refusal', usage: {} });
+    surfaceErrorSpy.mockClear();
+    await startChess(CHAR, { playerColor: 'w' });
+    await playerMove(CHAR, 'e2e4');
+    await ackNextAiMove(0);
+    expect(surfaceErrorSpy).toHaveBeenCalledWith('chess', 'model_refusal', CHAR, { refusal_category: 'none' });
   });
 
   it('over_limit:false alone does not lift the quiet (a few extra credits left still 402)', async () => {

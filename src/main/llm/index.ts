@@ -193,7 +193,7 @@ async function buildLocalProviderRaw(kind: ProviderKind, modelOverride?: string,
   if (kind === 'anthropic') {
     // The exact current BYOK path (or cloud, if that is what the backend says
     // — buildChatSdk reads it fresh; callers on this branch are local).
-    return createAnthropicProvider('local');
+    return createAnthropicProvider('local', modelOverride ?? resolveLocalModel(await loadConfig(), kind));
   }
   const cfg = await loadConfig();
   const entry = providerConfigEntry(cfg, kind);

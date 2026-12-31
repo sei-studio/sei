@@ -29,9 +29,14 @@ vi.mock('electron', () => ({
 }));
 vi.mock('./updaterLog', () => ({ updaterLog: { info: () => {}, warn: () => {}, error: () => {} } }));
 vi.mock('./notices', () => ({ refreshNotices: h.refreshNotices }));
-vi.mock('./velopackBoot', () => ({ ciMark: () => {}, velopackInstalled: () => true }));
+vi.mock('./velopackBoot', () => ({
+  ciMark: () => {},
+  ensureVelopackLoaded: () => true,
+  velopackInstalled: () => true,
+  velopackLoadError: () => null,
+}));
 vi.mock('./bootContext', () => ({ noteNeutralExit: () => {} }));
-vi.mock('./velopackRepair', () => ({ velopackLayoutBroken: () => false }));
+vi.mock('./velopackRepair', () => ({ noteVelopackLoadFailed: () => {}, velopackLayoutBroken: () => false }));
 vi.mock('./lazyAnalytics', () => ({ loadAnalytics: async () => ({ capture: () => {} }) }));
 vi.mock('./configStore', () => ({ loadConfig: async () => h.config }));
 vi.mock('./updateStateStore', () => ({
@@ -185,6 +190,20 @@ describe('deferred updater backend (T614)', () => {
     expect(h.created).toBe(1); // same instance, not wired twice
     expect(h.fake?.listeners['update-available']).toHaveLength(1);
     expect(h.checks).toBe(2); // the startup check still runs
+  });
+
+  it('a manual check during the pre-read (T870): the start that follows it adds no second backend or check', async () => {
+    const { startAfterPreread } = await import('./updaterDefer');
+    updater.initUpdater({ getMainWindow: () => null, holdPushes: true, startupNotices: false, deferBackend: true });
+    let readDone!: () => void;
+    startAfterPreread({ on: () => {}, removeListener: () => {} }, () => new Promise<void>((r) => (readDone = r)), updater.startUpdaterBackend);
+    await updater.checkForUpdatesManual();
+    expect(h.created).toBe(1);
+    readDone();
+    await settle();
+    updater.startUpdaterBackend();
+    await settle();
+    expect(h.created).toBe(1);
   });
 
   it('the channel toggle before the deferred start applies to the backend it loads', async () => {

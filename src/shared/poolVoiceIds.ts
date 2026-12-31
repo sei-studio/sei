@@ -19,6 +19,7 @@
  * checkout's node_modules resolve `soulcaster` to THAT checkout's vendor dir).
  */
 import { VOICES } from '../../vendor/soulcaster/src/voices.js';
+import { replacementVoiceId } from './retiredVoices';
 
 /**
  * The current curated pool: everything the picker lists. New assignments draw
@@ -48,6 +49,12 @@ export const POOL_VOICE_IDS: ReadonlySet<string> = new Set(VOICES.map((v) => v.i
  * keep them, show them as "Current voice" in the picker, and still pass the
  * proxy allowlist. Their bundled preview clips stay too: the profile sample
  * (VoiceSample) plays the bundled clip for any id this module accepts.
+ *
+ * 261231 (T877): Harry and Callum, the last two of ElevenLabs' own default
+ * voices in the pool, left it because ElevenLabs retires those voices (see
+ * retiredVoices.ts, which also says who speaks for them). The bundled clips
+ * of Harry, Callum and River are gone with them: a sample of a retired voice
+ * plays what a call would (bundledSampleVoiceId).
  */
 export const LEGACY_VOICE_IDS: ReadonlySet<string> = new Set([
   // female / young
@@ -99,9 +106,25 @@ export const LEGACY_VOICE_IDS: ReadonlySet<string> = new Set([
   'SAz9YHcvj6GT2YYXdXww', // River (neutral / adult)
   'Z9VxF84ucVtzvKlmYFhh', // Ramona (neutral / young)
   'YKlogvnVogI4aFHoGIEw', // Aaron (neutral / adult)
+  // retired by ElevenLabs, out of VOICES 261231
+  'SOYHLrjzK2X1ezoPC6cr', // Harry (male / young)
+  'N2lVS1w4EtoT3dr4eOWO', // Callum (male / adult)
 ]);
 
 /** True when `id` is a current-pool or legacy Sei voice. */
 export function isPoolVoiceId(id: unknown): boolean {
   return typeof id === 'string' && (POOL_VOICE_IDS.has(id) || LEGACY_VOICE_IDS.has(id));
+}
+
+/**
+ * The voice whose bundled clip is the sample of Sei voice `id`, or null when
+ * the sample has to be synthesized. A voice ElevenLabs has retired sounds like
+ * its replacement on a call, so its sample does too: the replacement's clip
+ * when that is a pool voice, else main asks for the line like a call would.
+ */
+export function bundledSampleVoiceId(id: unknown): string | null {
+  if (typeof id !== 'string' || !isPoolVoiceId(id)) return null;
+  const replacement = replacementVoiceId(id);
+  if (!replacement) return id;
+  return POOL_VOICE_IDS.has(replacement) ? replacement : null;
 }

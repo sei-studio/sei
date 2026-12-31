@@ -27,5 +27,6 @@ describe('voice director turn eligibility (261023)', () => {
   it('a screen line the sharer said on her own opens no reaction chain; an answer does (261204)', () => {
     expect(lineOpensChain({ ambientCapturedAt: 1_000 })).toBe(false);
     expect(lineOpensChain({})).toBe(true);
+    expect(lineOpensChain({ lead: true })).toBe(false); // 261231: "let me check"
   });
 });

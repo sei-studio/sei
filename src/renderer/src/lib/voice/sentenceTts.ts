@@ -1,4 +1,6 @@
 import type { AudioQueue, TtsStreamHandle } from './audioQueue';
+import type { LineTrouble } from '@shared/callLines';
+import type { QueueWait } from './queueWait';
 
 export type SentenceRequest = { characterId: string; text: string; more?: boolean; prev?: string };
 type Request = SentenceRequest;
@@ -11,6 +13,10 @@ type Options = {
   /** 261214b: see AudioQueue.enqueueStream's opts.unprompted. */
   unprompted?: boolean;
   onDone?: (completed: boolean) => void;
+  /** 261228 (T843): the first sentence's onHeard (AudioQueue opts). */
+  onHeard?: (wait: QueueWait) => void;
+  /** 261231 (T879): see AudioQueue.enqueueStream's opts.onTrouble. */
+  onTrouble?: (what: LineTrouble) => void;
   onError: (error: unknown) => void;
   /** 261128 (T571): the first sentence's clip, already requested (a call's
    * opener synthesizes during the pickup beat). Used instead of synthesizing
@@ -69,6 +75,8 @@ export function createSentenceTts(
         stale: options.stale,
         ...(options.cutIn ? { cutIn: true } : {}),
         ...(options.unprompted ? { unprompted: true } : {}),
+        ...(options.onHeard && !slots.length ? { onHeard: options.onHeard } : {}),
+        ...(options.onTrouble ? { onTrouble: options.onTrouble } : {}),
         onDone: (completed) => {
           if (!completed) cancel();
           else if (--remaining === 0) notify(true);

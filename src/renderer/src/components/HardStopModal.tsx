@@ -171,8 +171,10 @@ export function HardStopModal(): React.ReactElement | null {
   const hardStopReason = useCreditsStore((s) => s.hardStopReason);
   const overLimit = useCreditsStore((s) => s.over_limit);
   // 260926: "Free play resets in 3 days (Wednesday, Sep 30)." The wall is a
-  // pause, not an exit, and this is the line that says so. null (omitted)
-  // when the snapshot carries no reset time.
+  // pause, not an exit, and this is the line that says so. On free daily
+  // windows (261224) it reads "Free play resets tomorrow at 9:30 PM." or
+  // "...today at 9:30 PM." null (omitted) when the snapshot carries no reset
+  // time.
   const resetLine = useResetLine();
   const rateLimitedUntil = useCreditsStore((s) => s.rateLimitedUntil);
   const snapshotFailed = useCreditsStore((s) => s.snapshotFailed);

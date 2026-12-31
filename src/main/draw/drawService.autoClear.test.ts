@@ -120,7 +120,9 @@ vi.mock('../llm', () => {
         return { content: blocks, toolUses: blocks, text: '', usage: {}, stopReason: 'tool_use' };
       }
       calls.drawHops += 1;
-      if (script.hops.shift() === 'pen') {
+      const hop = script.hops.shift();
+      if (hop === 'refuse') return { content: [], toolUses: [], text: '', usage: {}, stopReason: 'refusal' };
+      if (hop === 'pen') {
         const b = {
           type: 'tool_use',
           id: `pen${++pen}`,
@@ -244,6 +246,12 @@ describe('Draw! forced restart (AUTO_CLEAR_WRONG_GUESSES)', () => {
     await say('vompus?');
     expect(calls.judged).toHaveLength(1);
     expect(last().clearSeq).toBe(clearSeq + 1);
+  });
+
+  it('a refusal in the middle of the drawing is counted (261227)', async () => {
+    script.hops = ['refuse'];
+    await say('a blorp');
+    expect(vi.mocked(captureSurfaceError)).toHaveBeenCalledWith('draw', 'model_refusal', CHAR, { refusal_category: 'none' });
   });
 
   it('strips the character\'s own speaker tag from its chat lines', async () => {

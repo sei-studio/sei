@@ -106,7 +106,9 @@ export const QWEN_INTL_BASE_URL = 'https://dashscope-intl.aliyuncs.com/compatibl
 /**
  * The Anthropic model every companion surface runs on: game brains, typed
  * chat, voice calls, Backseat, chess, Draw!, the one-off utility calls, and
- * the BYOK Anthropic default. 261008: Haiku 4.5 -> Haiku 5.5 (about 7-9x
+ * the BYOK Anthropic default. On an own Anthropic key with another model
+ * picked, what she says and does runs the pick and only the utility calls
+ * stay here (261227, docs/agents/playtime.md). 261008: Haiku 4.5 -> Haiku 5.5 (about 7-9x
  * cheaper a turn, equal or better on the measured surfaces; see
  * docs/haiku55-game-sim-2026-10-08.md). Haiku 5 requests always go out with
  * thinking disabled (src/bot/brain/llm/anthropicModelDefaults.js). The bot

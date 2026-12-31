@@ -50,7 +50,7 @@ import {
   countsAsHomeSlot,
   type Character,
 } from '../../shared/characterSchema';
-import type { LocalImportPartyFit } from '../../shared/ipc';
+import { chatRowHidden, type ChatMessage, type LocalImportPartyFit } from '../../shared/ipc';
 import { mergeKnowledgeDir, mergeMemoryDir, dirHasFiles } from './memoryMerge';
 import { DEFAULT_CHARACTER_UUIDS } from '../defaultCharacters';
 import { atomicWrite } from '../../bot/brain/storage/atomicWrite.js';
@@ -140,7 +140,8 @@ async function readOrEmpty(p: string): Promise<string> {
  * Whether the player ever did anything with this local companion (261023
  * boot offer): a memory entry, a transcript row of their own (a typed
  * message, or a game played together), a folded chat summary, or a
- * knowledge file. The greeting a companion sends first, the MEMORY.md title
+ * knowledge file. The greeting a companion sends first (one reply, and
+ * nothing after it), the MEMORY.md title
  * block and `## World N` headers, PLAYER.md (seeded with the player's name
  * at summon) and other derived files do not count.
  */
@@ -151,14 +152,33 @@ async function localCompanionTouched(id: string): Promise<boolean> {
     if ((await readOrEmpty(path.join(dir, f))).split('\n').some((l) => l.startsWith('- '))) return true;
   }
   if ((await exists(path.join(dir, 'bridge.json'))) || (await exists(path.join(dir, 'bridge.prev.json')))) return true;
+  let greetedAt: number | undefined;
   for (const line of (await readOrEmpty(path.join(dir, 'chat.jsonl'))).split('\n')) {
     if (!line.trim()) continue;
+    let row: Partial<ChatMessage> | null;
     try {
-      const role = (JSON.parse(line) as { role?: unknown }).role;
-      if (role !== 'assistant') return true;
-    } catch { /* a torn line is not the player's */ }
+      row = JSON.parse(line) as Partial<ChatMessage> | null;
+    } catch { continue; /* a torn line is not the player's */ }
+    if (!row || !isGreetingRow(row)) return true;
+    greetedAt ??= row.ts;
+    if (Math.abs((row.ts ?? 0) - (greetedAt ?? 0)) > GREETING_SPAN_MS) return true;
   }
   return false;
+}
+
+/** One reply's rows are stamped a millisecond apart (chatService persistReplies). */
+const GREETING_SPAN_MS = 1000;
+
+/**
+ * 261231: a row the first-meeting greeting could have written: hers, in the
+ * chat, nothing attached to it. Rows carry `companion`; the check was for
+ * `assistant`, so a chat with only her greeting counted as used. What she says
+ * on a call, on the desktop or later on (in a game, say) came of something the
+ * player did, so it still counts.
+ */
+function isGreetingRow(row: Partial<ChatMessage>): boolean {
+  const role: unknown = row.role;
+  return (role === 'companion' || role === 'assistant') && !row.event && !chatRowHidden(row as ChatMessage);
 }
 
 /**

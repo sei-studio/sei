@@ -8,16 +8,57 @@
 import { appendFile, readFile, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { paths } from '../paths';
+import { scopedTurnCurrent } from '../profile/scopeBarrier';
+import { readRow, readRows } from './chatRows';
+import { nothingSaid } from '../../shared/greetingFailure';
 import { chatRowHidden, type ChatMessage } from '../../shared/ipc';
 
 function chatPath(characterId: string): string {
   return path.join(paths.memoryDir(characterId), 'chat.jsonl');
 }
 
+/**
+ * T862: marks a companion whose first greeting failed (greetingFailure.ts). It
+ * only means something while the chat is empty, so the first row
+ * (a call that was hung up aside) removes it.
+ */
+export const greetingOwedPath = (characterId: string): string => path.join(paths.memoryDir(characterId), '.first-greeting-owed');
+
 export async function appendMessage(characterId: string, msg: ChatMessage): Promise<void> {
   const p = chatPath(characterId);
   await mkdir(path.dirname(p), { recursive: true });
   await appendFile(p, JSON.stringify(msg) + '\n', 'utf8');
+  if (!nothingSaid([msg])) await rm(greetingOwedPath(characterId), { force: true }).catch(() => {});
+}
+
+/** The rows a refused turn keeps from her, by row id (ChatMessage.refused). */
+export type Refusal = { line: string[] };
+
+/**
+ * 261230 (T857): notes a refused turn (llm/refusedTurn.ts). An entry of its own
+ * at the end of the file, like every other write here: nothing already written
+ * is touched, and an older build skips it as a legacy system row.
+ */
+export async function appendRefusal(characterId: string, refusal: Refusal): Promise<void> {
+  // Like every write of a turn (chatService turnMayWrite): the paths belong to the account that is active now.
+  if (!scopedTurnCurrent()) return;
+  const p = chatPath(characterId);
+  await appendFile(p, JSON.stringify({ id: `refused-${Date.now()}`, role: 'system', text: '', ts: Date.now(), refusal }) + '\n', 'utf8');
+}
+
+/**
+ * Rows that are kept from her for now, per chat file: refused, but not yet
+ * clear that they are the reason (llm/refusedTurn.ts). Gone with the app.
+ */
+const undecided = new Map<string, readonly string[]>();
+export function setUndecided(characterId: string, ids: readonly string[]): void {
+  undecided.set(chatPath(characterId), ids);
+}
+
+/** Puts `refused` on the rows the entries name, and on the undecided ones. */
+function markRefused(rows: ChatMessage[], waiting: readonly string[] = []): ChatMessage[] {
+  const gone = new Set([...waiting, ...rows.flatMap((m) => (m.role === 'system' ? (m as { refusal?: Refusal }).refusal?.line ?? [] : []))]);
+  return gone.size ? rows.map((m) => (gone.has(m.id) ? { ...m, refused: 'line' as const } : m)) : rows;
 }
 
 /**
@@ -38,18 +79,7 @@ export function filterLegacySystemRows(rows: ChatMessage[]): ChatMessage[] {
 export async function readAll(characterId: string): Promise<ChatMessage[]> {
   try {
     const raw = await readFile(chatPath(characterId), 'utf8');
-    const rows = raw
-      .split('\n')
-      .filter((l) => l.trim())
-      .map((l) => {
-        try {
-          return JSON.parse(l) as ChatMessage;
-        } catch {
-          return null;
-        }
-      })
-      .filter((m): m is ChatMessage => m !== null);
-    return filterLegacySystemRows(rows);
+    return filterLegacySystemRows(markRefused(readRows(raw), undecided.get(chatPath(characterId))));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw e;
@@ -103,18 +133,16 @@ export async function readLast(characterId: string): Promise<ChatMessage | null>
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i];
     if (!line.trim()) continue;
-    let msg: ChatMessage;
-    try {
-      msg = JSON.parse(line) as ChatMessage;
-    } catch {
-      continue;
-    }
+    const msg = readRow(line);
+    if (!msg) continue;
     // Skip legacy join-ack system rows (no `event`) — same rule as filterLegacySystemRows.
     if (msg.role === 'system' && msg.event === undefined) continue;
     // Skip the rows the chat view hides (call rows other than a line the
     // player typed, WorldLink desktop lines): they must not surface as the roster
     // "last message" preview.
     if (chatRowHidden(msg)) continue;
+    // A row without a time takes one from the rows around it (readRows).
+    if (Number.isNaN(msg.ts)) msg.ts = readRows(lines.slice(0, i + 1).join('\n')).at(-1)?.ts ?? 0;
     // T630: an attachment-only message previews as its first file's name.
     if (!msg.text?.trim() && msg.attachments?.length) return { ...msg, text: msg.attachments[0].name };
     return msg;

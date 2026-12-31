@@ -641,6 +641,15 @@ describe('reply text around a server search (261003)', () => {
     })
   })
 
+  it('splitTextAroundServerSearch splits at the first search with text before it', () => {
+    const search = [{ type: 'server_tool_use' }, { type: 'web_search_tool_result' }]
+    const t = (text) => ({ type: 'text', text })
+    expect(splitTextAroundServerSearch([...search, t('hm'), ...search, t('it is 15')])).toEqual({ before: 'hm', after: 'it is 15', searched: true })
+    expect(splitTextAroundServerSearch([t('ok'), ...search, t('hm'), ...search, t('it is 15')])).toEqual({ before: 'ok', after: 'hm it is 15', searched: true })
+    expect(splitTextAroundServerSearch([...search, t('it is 15')])).toEqual({ before: '', after: 'it is 15', searched: true })
+    expect(splitTextAroundServerSearch([t('hi')])).toEqual({ before: '', after: 'hi', searched: false })
+  })
+
   it('mergeFollowUpContent keeps the lead and the follow-up as separate lines', () => {
     const lead = [{ type: 'text', text: 'one sec' }]
     const next = [{ type: 'text', text: 'it is free' }]

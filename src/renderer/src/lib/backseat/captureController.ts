@@ -47,7 +47,6 @@ import {
   SHARE_LABEL_INTERVAL_MS,
   STT_SAMPLE_RATE,
   SWITCH_DWELL_MS,
-  USER_STT_FLUSH_WAIT_MS,
   shouldRetryOpening,
   type BackseatTickKind,
   type BackseatTickOutcome,
@@ -65,6 +64,7 @@ import { createPlayerFloor, playheadHoldMs, screenLineGivesWay } from './playerF
 import { createAnswerHold, type HeldMoment } from './answerHold';
 import { createTickOutcomes, type TickOutcomeResult } from './tickOutcomes';
 import { answerLeftMs } from './answerProbe';
+import { takeMicSilentNote } from '../voice/callMic';
 import {
   captureSourceKind,
   CaptureStartError,
@@ -120,10 +120,13 @@ interface Grid {
  * the end of their utterance, so nothing was waited for; 'settled' = the tail
  * was judged inside the bound; 'timeout' = USER_STT_FLUSH_WAIT_MS ran out
  * first (the tick went with what the ring had). `ms` = how long it took.
+ * `leadMs` (261228, T843) = how long before the tick the pass covering their
+ * speech had started (sttStream.ts flushAhead); absent when none had.
  */
 export interface UserTickFlush {
   how: 'skipped' | 'settled' | 'timeout';
   ms: number;
+  leadMs?: number;
 }
 /** sendUserTick's observation hook ('sent' carries the flush). */
 export type UserTickStage = (stage: 'frames' | 'sent', flush?: UserTickFlush) => void;
@@ -151,7 +154,8 @@ export interface CaptureHandle {
   /**
    * `mic` (260925): set when the line came from the call's microphone (see
    * BackseatTick.mic); `t0`/`t1` are the utterance's span, used to judge
-   * whether the shared window was playing speech under it.
+   * whether the shared window was playing speech under it. `speechEnd`
+   * (261228): when their voice stopped, before the silence that closed it.
    * `lineId` (261124): a typed line's optimistic bubble id (BackseatTick.lineId).
    * Resolves false when nothing was sent (capture stopped, or the IPC
    * failed), so a typed line can fall back to the ordinary chat send.
@@ -163,7 +167,7 @@ export interface CaptureHandle {
    */
   sendUserTick: (
     text: string,
-    mic?: { ttsGapMs: number | null; t0: number; t1: number },
+    mic?: { ttsGapMs: number | null; t0: number; t1: number; speechEnd?: number },
     lineId?: string,
     onStage?: UserTickStage,
   ) => Promise<boolean>;
@@ -188,8 +192,13 @@ export interface CaptureHandle {
   echoProbe: (t0: number, t1: number) => { envelope: EnvSample[]; transcript: string };
   /** Pull the in-progress Whisper tail into the ring (bounded by the same
    *  flush wait a tick uses) so an ambiguous echoProbe can be re-asked with
-   *  the words that were still being transcribed. */
-  echoFlush: () => Promise<void>;
+   *  the words that were still being transcribed. `through` (261228): where
+   *  the speech being judged ended; a pass already covering it is enough. */
+  echoFlush: (through?: number) => Promise<void>;
+  /** 261228 (T843): the player stopped talking at `speechEnd`. Start reading
+   *  the screen's sound now, so their tick does not wait for it later.
+   *  `closed` = the utterance is over, false = maybe only a pause. */
+  playerPaused: (speechEnd: number, closed: boolean) => void;
   /**
    * 261030: the echo reference also carries SEI'S OWN output. True for a
    * 'track' source (Windows desktop loopback, or a virtual output device):
@@ -1019,6 +1028,7 @@ export async function startCapture(
       lineId?: string;
       followUpS?: number;
       tickId?: string;
+      micSilent?: boolean;
     } = {},
   ): Promise<BackseatTickOutcome | undefined> => {
     if (stopped) return undefined;
@@ -1415,7 +1425,11 @@ export async function startCapture(
             console.log('[backseat] idle look dropped: the player started talking');
             return;
           }
-          await sendTick('idle', grid, { transcript });
+          const tell = takeMicSilentNote(characterId);
+          if (tell.note.micSilent) {
+            // Main skips many idle looks (her gap floor): only one she spoke in told the player.
+            void sendLook('idle', grid, { transcript, ...tell.note }).then((o) => tell.done(o === 'spoke'));
+          } else await sendTick('idle', grid, { transcript });
         } catch {
           /* a missed look is a missed comment, never a broken session */
         } finally {
@@ -1503,7 +1517,7 @@ export async function startCapture(
   /** The player's line, sent (sendUserTick, which brackets it for answerHold). */
   const sendUserTickInner = async (
     text: string,
-    mic: { ttsGapMs: number | null; t0: number; t1: number } | undefined,
+    mic: { ttsGapMs: number | null; t0: number; t1: number; speechEnd?: number } | undefined,
     lineId: string | undefined,
     stage: UserTickStage,
   ): Promise<boolean> => {
@@ -1515,12 +1529,14 @@ export async function startCapture(
     userAnchorAt = null;
     // What the game said around the moment they reacted to. 261213 (R7):
     // not waited for when the screen transcript already covers the end of
-    // their utterance, and never longer than USER_STT_FLUSH_WAIT_MS; it runs
-    // alongside the composite rather than ahead of it.
-    const flushMs = mic && stt.judgedThrough() >= mic.t1 ? 0 : USER_STT_FLUSH_WAIT_MS;
+    // their speech, and never longer than USER_STT_FLUSH_WAIT_MS; it runs
+    // alongside the composite rather than ahead of it. 261228 (T843): the pass
+    // usually started when they stopped talking (playerPaused), and that time
+    // counts (sttStream.ts playerTranscript).
+    const speechEnd = mic ? (mic.speechEnd ?? mic.t1) : undefined;
     // 261225 (T796): how that flush ended and how long it took (observation only).
     const flushStart = performance.now();
-    let flush: UserTickFlush = { how: flushMs === 0 ? 'skipped' : 'settled', ms: 0 };
+    let flush: UserTickFlush = { how: 'settled', ms: 0 };
     const [grid, transcript] = await Promise.all([
       composite(anchorAt, null, true).then((g) => {
         stage('frames');
@@ -1529,14 +1545,14 @@ export async function startCapture(
       (async (): Promise<string | undefined> => {
         try {
           return (
-            (await stt.tickTranscript(flushMs, (how) => {
-              flush = { how, ms: 0 };
+            (await stt.playerTranscript(speechEnd, (f) => {
+              flush = { ...f, ms: 0 };
             })) || undefined
           );
         } catch {
           return undefined;
         } finally {
-          flush = { how: flush.how, ms: Math.max(0, Math.round(performance.now() - flushStart)) };
+          flush = { ...flush, ms: Math.max(0, Math.round(performance.now() - flushStart)) };
         }
       })(),
     ]);
@@ -1568,6 +1584,7 @@ export async function startCapture(
             },
             mic.t0,
             mic.t1,
+            speechEnd,
           ),
         }
       : undefined;
@@ -1653,7 +1670,7 @@ export async function startCapture(
     },
     sendUserTick: async (
       text: string,
-      mic?: { ttsGapMs: number | null; t0: number; t1: number },
+      mic?: { ttsGapMs: number | null; t0: number; t1: number; speechEnd?: number },
       lineId?: string,
       onStage?: UserTickStage,
     ) => {
@@ -1699,11 +1716,19 @@ export async function startCapture(
       transcript: stt.textAround(t0 - 1_500, t1 + 1_500),
     }),
     echoRefHasOwnAudio: audioSource.kind === 'track',
-    echoFlush: async () => {
+    echoFlush: async (through?: number) => {
       try {
-        await stt.tickTranscript();
+        await stt.tickTranscript(undefined, undefined, through);
       } catch {
         /* bounded; a failed flush just leaves the ring as it was */
+      }
+    },
+    playerPaused: (speechEnd: number, closed: boolean) => {
+      if (paused || stopped) return;
+      try {
+        stt.flushAhead(speechEnd, closed);
+      } catch {
+        /* a head start only: their tick flushes for itself */
       }
     },
   };

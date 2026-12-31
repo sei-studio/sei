@@ -47,6 +47,9 @@ import type { PopupAction } from './popupActions';
 import type { BackseatEndReasonArg, BackseatStartTrigger, CallEndReason, CaptureFailDetail } from './callEndReasons';
 import type { CallInterruptCounts } from './callInterrupts';
 import type { CallConnectTiming } from './callConnect';
+import type { CallSpeakers } from './callSpeakers';
+import type { CallLines } from './callLines';
+import type { CallMicReport } from './callMic';
 import type { RendererCallStage } from './callStages';
 import type { PersonaAppealResult, PersonaBlockedEvent, PersonaCheckResult, PersonaLabelState } from './personaModeration';
 import type { FishAudioResult, FishFailureReason, FishOverrideResult } from './fishVoices';
@@ -350,8 +353,9 @@ export type LanState =
  * world (260709). Sei only speaks the vanilla protocol, so a modded or Lunar
  * host warrants a pre-summon disclaimer:
  *   - Forge/NeoForge: the server refuses vanilla clients (260929: blocking).
- *   - Fabric/Quilt: client-side mods (minimaps etc.) are fine, but content
- *     mods make the integrated server refuse vanilla clients.
+ *   - Fabric/Quilt: most mods are fine since the bot answers Fabric's
+ *     registry sync (fabricRegistrySync.js, T615); a few content mods can
+ *     still keep it out.
  *   - Lunar: joins fine, but Lunar loads no third-party mods, so the
  *     CustomSkinLoader pipeline can't show the companion's skin there.
  * Sources: the status-ping JSON (`forgeData` 1.13+ / `modinfo` 1.12-) and the
@@ -638,6 +642,14 @@ export interface ChatMessage {
    */
   lookup?: { queries: string[]; pages?: string[] };
   /**
+   * 261230 (T857): 'line' = the provider refuses this row, so the model does
+   * not read it again (llm/refusedTurn.ts, chat/transcript.ts modelRows).
+   * Worked out on every read (chatStore appendRefusal), never part of the
+   * stored row, and the chat window shows the row as always. 'out' = left out
+   * of one request only; never on a row that was read from the store.
+   */
+  refused?: 'line' | 'out';
+  /**
    * Set on a `system` row that records a finished play session, so the UI can
    * render it with the game icon (Discord-style "You and X played Minecraft for
    * Y"). `text` carries the human-readable line; `event` carries the structured
@@ -672,8 +684,10 @@ export interface ChatMessage {
    * keeps it once in the thread (useChatStore withStandingRow, T823).
    * 261220 (T730): also why a backseat look failed (BACKSEAT_FAILED,
    * shared/backseatFailure.ts); same treatment.
+   * T864: a call greeting that failed (GREETING_FAILED, the tagged message of
+   * shared/greetingFailure.ts): the live call's status line only.
    */
-  notice?: { code: 'BYOK_QUOTA'; provider: string } | { code: 'BACKSEAT_FAILED'; reason: BackseatFailReason };
+  notice?: { code: 'BYOK_QUOTA'; provider: string } | { code: 'BACKSEAT_FAILED'; reason: BackseatFailReason } | { code: 'GREETING_FAILED'; error: string };
 }
 
 /** Result of a chat turn. `launch` is set when the companion called launch(). */
@@ -858,7 +872,7 @@ export type VoiceTtsNoticePush =
        * still plays; the call UI shows a system notice. */
       kind: 'own-voice-stand-in';
       characterId: string;
-      reason: 'no-key' | 'key-invalid' | 'voice-missing' | 'quota' | 'plan';
+      reason: 'no-key' | 'key-invalid' | 'voice-missing' | 'quota' | 'plan' | 'payment';
     }
   | {
       /** 261103: Fish Audio is the chosen local voice but could not speak
@@ -895,6 +909,17 @@ export type VoiceTtsNoticePush =
        * on Sei cloud, so a close Sei voice spoke the line. */
       kind: 'library-voice-unavailable';
       characterId: string;
+    }
+  | {
+      /** 261231 (T877): the player's own ElevenLabs key cannot speak the
+       * companion's voice, so another one spoke the line. */
+      kind: 'own-key-stand-in';
+      characterId: string;
+      /** 'plan': not on a free ElevenLabs plan. 'retired': ElevenLabs no
+       * longer offers it. 'missing': that account has no such voice. */
+      reason: 'plan' | 'retired' | 'missing';
+      /** One per companion, key and reason; said once. */
+      noticeId: string;
     };
 
 /**
@@ -1075,6 +1100,8 @@ export interface CallOverlayState {
   onCall?: boolean;
   /** Mic mute (useUiStore.callMuted), mirrored so the overlay button lights. */
   muted?: boolean;
+  /** 261228: no sound comes from the mic; marks the mute button. */
+  micSilent?: boolean;
   /** The companion line currently/last audibly spoken (caption content). */
   lastSpoken?: string | null;
   /** Which companion said `lastSpoken`. */
@@ -1100,6 +1127,12 @@ export interface SpokenLineContext {
   prev?: string;
   /** Another line of this same reply is known to follow this one. */
   more?: boolean;
+  /**
+   * 261231: said before a lookup, on a turn that hands its other lines over
+   * when it is done (a call greeting, a reaction to a companion, an idle
+   * nudge). The room hears it, but it opens no reaction: her answer does.
+   */
+  lead?: boolean;
   /**
    * Which turn this line belongs to (260806). When a line with a NEW tag
    * reaches the audio queue while lines with an OLD tag from the same speaker
@@ -1352,7 +1385,7 @@ export interface ChatPreview {
  *  - daily_limit           the proxy's per-day skin cap (429)
  *  - failed                anything else (network, Gemini error, unusable image)
  *  - not_signed_in / no_portrait / not_allowed   nothing was attempted
- *  - skipped               ensure only: nothing to do (not pending, or already tried this run)
+ *  - skipped               ensure / progress only: nothing to do (not pending, or already tried this run)
  * Every outcome but 'generated' leaves the existing skin in place; a character
  * that had none gets the free painted skin.
  */
@@ -2069,8 +2102,9 @@ export interface CharacterOverviewInfo {
   addCount: number | null;
   /**
    * The curated-pool voice its sample plays (bundled clip, no TTS call).
-   * Null for "no voice", or an own ElevenLabs voice you can hear (that one
-   * is synthesized through voicePreview with the character id).
+   * Null for "no voice", a retired voice without a bundled replacement, or an
+   * own ElevenLabs voice you can hear (these are synthesized through
+   * voicePreview with the character id).
    */
   sampleVoiceId: string | null;
 }
@@ -2151,7 +2185,11 @@ export interface CreditsStatus {
   usage_pct: number;
   /** Allowance exhausted AND no extra credits left. Drives the hard stop. */
   over_limit: boolean;
-  /** ISO timestamp the plan allowance rolls over (every 3 days since 261218; 7 before). */
+  /**
+   * ISO timestamp the plan allowance rolls over: the end of the current window
+   * (3 days for paid plans since 261218, 7 before; 1 day for free accounts once
+   * their daily windows are live, 261224).
+   */
   resets_at: string;
   /** Top up bucket, in credits (not µ$). Both 0 when never topped up. */
   extra_credits_used: number;
@@ -2178,6 +2216,13 @@ export interface CreditsStatus {
    */
   allowance_micro?: number;
   allowance_used_micro?: number;
+  /**
+   * 261224: length of the current allowance window in days (my_plan.period_days):
+   * 1 for free accounts on daily windows, 3 otherwise. Drives the "resets every
+   * day / every 3 days" copy (resetsDaily in shared/freePlayReset). Absent when
+   * signed out or when the view predates the column, which reads as 3 days.
+   */
+  period_days?: number;
   /**
    * Whether the once-per-account feedback reward is still claimable, read from
    * `usage_periods.feedback_reset_at` (null there = unclaimed). `null` here
@@ -3108,9 +3153,15 @@ export interface RendererApi {
    * proxy with the Supabase JWT — the ElevenLabs key never reaches the client.
    * Rejects with sentinel-prefixed messages: VOICE_NO_SESSION (signed out),
    * VOICE_RATE_LIMITED (daily voice allowance), VOICE_NOT_CONFIGURED,
-   * VOICE_TTS_FAILED.
+   * VOICE_TTS_FAILED. `lineId` names the line for voiceTtsCancel.
    */
-  voiceTts(args: { characterId: string; text: string; more?: boolean; prev?: string }): Promise<ArrayBuffer>;
+  voiceTts(args: { characterId: string; text: string; more?: boolean; prev?: string; lineId?: string }): Promise<ArrayBuffer>;
+  /**
+   * 261231 (T876): nobody waits for this call line any more (interrupted,
+   * superseded, hung up). Main does not send it a second time after a broken
+   * connection; an unknown or finished id is ignored.
+   */
+  voiceTtsCancel(args: { lineId: string }): Promise<void>;
   /**
    * Text-chat "Read replies aloud" (T630): one line, synthesized like voiceTts
    * but never with Sei's cloud voices (main refuses that route with
@@ -3118,7 +3169,7 @@ export interface RendererApi {
    * with the provider main actually used.
    */
   voiceChatTts(args: { characterId: string; text: string; more?: boolean; prev?: string }): Promise<
-    { ok: true; audio: ArrayBuffer; provider: TtsProvider } | { ok: false; error: string; provider: TtsProvider }
+    { ok: true; audio: ArrayBuffer; provider: TtsProvider; standIn?: { reason: 'plan' | 'retired' | 'missing'; noticeId: string } } | { ok: false; error: string; provider: TtsProvider }
   >;
   /**
    * Can read-aloud speak for this companion without Sei's cloud voices?
@@ -3147,7 +3198,7 @@ export interface RendererApi {
    * Rejects with the same sentinel-prefixed messages as voiceTts when the
    * request fails before any audio flows.
    */
-  voiceTtsStream(args: { characterId: string; text: string; more?: boolean; prev?: string }): Promise<{ streamId: string }>;
+  voiceTtsStream(args: { characterId: string; text: string; more?: boolean; prev?: string; lineId?: string }): Promise<{ streamId: string }>;
   /** Chunks/completions for voiceTtsStream (one subscription, ids multiplex). */
   onVoiceTtsChunk(cb: (push: VoiceTtsChunkPush) => void): Unsubscribe;
   /** Local TTS spoke with a substitute voice pack (260908) — see VoiceTtsNoticePush. */
@@ -3259,6 +3310,15 @@ export interface RendererApi {
     /** Hang-up only (261127): the dialed companion's connect timing for
      *  voice_call_ended (shared/callConnect.ts). */
     connect?: CallConnectTiming;
+    /** Hang-up only (261227): how late the speakers played, for
+     *  voice_call_ended (shared/callSpeakers.ts). */
+    speakers?: CallSpeakers;
+    /** Hang-up only (261228): what the mic gave the call, for
+     *  voice_call_ended (shared/callMic.ts). */
+    mic?: CallMicReport;
+    /** Hang-up only (261231): lines that could not be played, for
+     *  voice_call_ended (shared/callLines.ts). */
+    lines?: CallLines;
   }): Promise<void>;
   /** A step of the call start, kept on disk for crash reports (261226). */
   voiceCallStage(stage: RendererCallStage): void;
@@ -3310,6 +3370,9 @@ export interface RendererApi {
      * follow-up. At most one per question.
      */
     awaitingAnswer?: boolean;
+    /** 261228 (T853): no sound comes from the player's mic. Sent until she has
+     *  spoken in such a turn, then never again on the call. */
+    micSilent?: boolean;
   }): Promise<{ messages: ChatMessage[]; endCall?: boolean }>;
   /**
    * Subscribe to main-initiated call hang-ups: the companion called
@@ -3446,9 +3509,16 @@ export interface RendererApi {
   /**
    * 261027: make the skin only if the character still has its creation-time
    * placeholder (metadata.skin_pending) and this app run has not tried yet.
-   * The Minecraft launch panel calls it on open. Joins a running generation.
+   * Called on a Launch press that finds no open world (main does it itself for
+   * a summon), never from only looking at the panel (product call 261227).
+   * Joins a running generation.
    */
   ensureSkin(characterId: string): Promise<SkinGenResult>;
+  /**
+   * 261227: the result of the skin generation running for this character, else
+   * this app run's last one, else 'skipped'. Never starts one.
+   */
+  skinProgress(characterId: string): Promise<SkinGenResult>;
 
   // --- Setup wizard ---
   /** Scan known Minecraft launcher + CurseForge paths on the current platform. */
@@ -4654,6 +4724,8 @@ export const IpcChannel = {
     deviceVoiceEnsure: 'voice:device-voice-ensure',
     /** Invoke: streaming synthesis ({characterId, text} → {streamId}); audio follows on ttsChunk. */
     ttsStream: 'voice:tts-stream',
+    /** Invoke: {lineId} is not wanted any more; no second try for it. */
+    ttsCancel: 'voice:tts-cancel',
     /** Push (main → renderer): VoiceTtsChunkPush — ordered audio chunks for a ttsStream. */
     ttsChunk: 'voice:tts-chunk',
     /** Push (main → renderer): VoiceTtsNoticePush — local TTS substitute-pack notice (260908). */
@@ -4900,6 +4972,7 @@ export const IpcChannel = {
     getServerUrl: 'skin:get-server-url',
     generate: 'skin:generate',
     ensure: 'skin:ensure',
+    progress: 'skin:progress',
   },
   // Setup wizard. `cancel` crosses the IPC boundary to abort an in-flight
   // install — a renderer-local AbortController cannot reach the main-process

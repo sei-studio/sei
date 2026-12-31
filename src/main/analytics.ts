@@ -797,6 +797,9 @@ export type ErrorSurface = 'chat' | 'voice' | 'chess' | 'draw' | 'backseat' | 'c
 /** error_class must be a short stable snake token — never a raw message. */
 const ERROR_CLASS_RE = /^[a-z0-9_]{1,64}$/;
 
+/** How the second try at a refused turn ended: 'none' was not made, 'aborted' and 'failed' never got an answer. */
+export type RefusalRetry = 'answered' | 'refused' | 'none' | 'aborted' | 'failed';
+
 /**
  * Capture a `surface_error` event: which surface failed and a SHORT STABLE
  * error class token. Shape-never-content: a value that does not look like a
@@ -808,12 +811,21 @@ export function captureSurfaceError(
   surface: ErrorSurface,
   errorClass: string,
   characterId?: string,
+  /**
+   * `turn: 'greeting'` (T862) = her first greeting failed, not an answer to the player.
+   * `refusal_*` (261230, T857), `model_refusal` only: the provider's category name, and what the second try did. Tokens, never text.
+   */
+  extra: { turn?: 'greeting'; refusal_category?: string; refusal_retry?: RefusalRetry } = {},
 ): void {
   const cls = ERROR_CLASS_RE.test(errorClass) ? errorClass : 'invalid_class';
   capture('surface_error', {
     surface,
     error_class: cls,
     ...(characterId ? { character_id: characterId } : {}),
+    ...extra,
+    ...(extra.refusal_category
+      ? { refusal_category: ERROR_CLASS_RE.test(extra.refusal_category) ? extra.refusal_category : 'other' }
+      : {}),
   });
 }
 
@@ -895,12 +907,18 @@ export async function getAnalyticsOptOut(): Promise<boolean> {
   return optedOut;
 }
 
-/** Persist + apply the opt-out flag. When opting out, capture() stops at once. */
+/** The player used the Settings switch. Persist + apply it; when opting out, capture() stops at once. */
 export async function setAnalyticsOptOut(optOut: boolean): Promise<void> {
   optedOut = optOut;
   optInOnIdentityChange = false;
   try {
-    await updateConfig((cfg) => ({ ...cfg, analytics_opt_out: optOut }));
+    const at = new Date().toISOString();
+    await updateConfig((cfg) => ({
+      ...cfg,
+      analytics_opt_out: optOut,
+      analytics_choice_at: at,
+      analytics_opt_out_left_behind: undefined,
+    }));
   } catch (err) {
     logger.warn(`analytics: persist opt-out failed: ${(err as Error).message}`);
   }
@@ -912,12 +930,29 @@ export async function setAnalyticsOptOut(optOut: boolean): Promise<void> {
  * discloses product analytics + crash diagnostics, so an explicit acceptance
  * re-baselines consent: clear any prior opt-out in the same profile-scoped
  * config.json that capture() reads. The Settings "Usage analytics" toggle
- * remains the ongoing opt-out after this point. Must be called ONLY from an
+ * remains the ongoing opt-out after this point.
+ *
+ * Product call 261227: an opt-out the player did not make in this account
+ * (carried in from before signing in, or saved before `analytics_choice_at`
+ * existed) stays. When analytics is on already nothing is written, so an "on"
+ * the player chose keeps its date (carrySettings.ts reads it). Must be called ONLY from an
  * actual acceptance event (the tos:accept IPC handler after recordAcceptance
  * succeeds), never at launch. Never throws.
  */
 export async function reenableAnalyticsOnConsent(): Promise<void> {
-  await setAnalyticsOptOut(false);
+  try {
+    const next = await updateConfig((cfg) =>
+      cfg.analytics_opt_out === false || (cfg.analytics_opt_out === true && !cfg.analytics_choice_at)
+        ? cfg
+        : { ...cfg, analytics_opt_out: false, analytics_choice_at: undefined },
+    );
+    if (next.analytics_opt_out === true) return;
+  } catch (err) {
+    logger.warn(`analytics: persist consent failed: ${(err as Error).message}`);
+    return; // unknown what is saved: keep what applies now
+  }
+  optedOut = false;
+  optInOnIdentityChange = false;
 }
 
 /** True while a live client exists (used to keep before-quit teardown alive to flush). */

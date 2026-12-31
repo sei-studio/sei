@@ -93,9 +93,9 @@ const RELEASE_RE = /^\d+\.\d+(?:\.\d+)?$/;
 /**
  * Newest version the wizard installs its Fabric + CustomSkinLoader profile for.
  * The bot can JOIN newer worlds (minecraft-protocol's supportedVersions goes to
- * 26.3), but the skin mod lags: as of 260926 no CustomSkinLoader build on
- * Modrinth lists 26.3, and 26.2 only has the 15.x "Universal" rework that crashed
- * 1.21.x at launch. A 26.3 target would fail setup with MOD_DOWNLOAD_FAILED.
+ * 26.4.1), but for 26.2 and up CustomSkinLoader only has the 15.x "Universal"
+ * line (15.2, 261218, lists 26.4.1), which nobody has tried in game here; its
+ * first builds crashed 1.21.x at launch.
  * Raise this once a CSL build for the newer version is verified in game.
  */
 export const WIZARD_MAX_MC = '26.1';

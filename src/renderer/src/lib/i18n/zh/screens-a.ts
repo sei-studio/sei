@@ -194,6 +194,7 @@ export const ZH_SCREENS_A: Record<string, string> = {
   'Companion': '伙伴',
   'Idle': '空闲',
   'Copy message': '复制消息',
+  "This message can't be shown.": '这条消息无法显示。',
   'Copied': '已复制',
   'Copy': '复制',
   'Reply': '回复',

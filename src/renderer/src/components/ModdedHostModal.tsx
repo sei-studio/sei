@@ -39,10 +39,15 @@ import styles from './LanNotOpenModal.module.css';
 // mods like minimaps". In the 30 days to 261006 half of these rejections were
 // Fabric worlds, and both on 0.6.7 named Xaero's Minimap and World Map as the
 // mods the world required, so the copy pointed players at the cause.
+// 261231 (T860): it no longer names map mods at all. Since T615 the bot answers
+// Fabric's registry sync (fabricRegistrySync.js), so Xaero worlds and most
+// content mods let it in. What is left are worlds whose mods move vanilla ids,
+// and mods with their own "you need me too" check. For the first kind the mods
+// listed are simply the world's, not the cause, so the list does not blame them.
 const SEI_PROFILE_OPTION =
   'Open a world from the Sei profile in the Minecraft Launcher, open it to LAN, and press Launch again.';
 const FABRIC_OPTION =
-  "Or play this world without the mods that add content. Map mods count too: Xaero's Minimap and World Map make a world require them.";
+  "Or play with fewer mods. A few mods that add new content can keep Sei out, most others are fine.";
 const FORGE_OPTION =
   'If you host the modded world yourself, Sei can join it once the mods are not required on the client.';
 
@@ -90,7 +95,7 @@ export function ModdedHostModal({ characterId, message }: ModdedHostModalProps):
         {bodyAfter}
       </p>
       {mods.length ? (
-        <p className={styles.body}>{t('The world asked for these mods: {mods}.', { mods: mods.join(', ') })}</p>
+        <p className={styles.body}>{t('Mods in this world include: {mods}.', { mods: mods.join(', ') })}</p>
       ) : null}
       <ol className={styles.steps}>
         {options.map((option, i) => (

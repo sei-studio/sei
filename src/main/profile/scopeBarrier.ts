@@ -40,6 +40,8 @@ let switchPending = 0;
 let scopeGeneration = 0;
 const turnScope = new AsyncLocalStorage<number>();
 const switchListeners = new Set<() => void>();
+/** whenScopeSettled callers, woken when the last pending switch ends. */
+const settleWaiters = new Set<() => void>();
 
 /** Upper bound on ending the outgoing account's sessions. */
 export const ACCOUNT_TEARDOWN_CEILING_MS = 10_000;
@@ -146,7 +148,22 @@ export function beginScopeSwitch(): () => void {
     if (released) return;
     released = true;
     switchPending--;
+    if (switchPending > 0) return;
+    const waiting = [...settleWaiters];
+    settleWaiters.clear();
+    for (const fn of waiting) fn();
   };
+}
+
+/**
+ * Resolves once no scope switch is queued or running, at once when none is
+ * (261230, T868: a login launch is judged on the profile it ends up in). Not
+ * bounded: the caller races it with its own limit. Never call it from work the
+ * switch's teardown waits for.
+ */
+export function whenScopeSettled(): Promise<void> {
+  if (switchPending === 0) return Promise.resolve();
+  return new Promise<void>((resolve) => settleWaiters.add(resolve));
 }
 
 /**
@@ -171,6 +188,9 @@ export function isScopeSwitchPending(): boolean {
 export function noteScopeChanged(): void {
   scopeGeneration++;
 }
+
+/** Moves with every account change: tells what belongs to the account before it. */
+export const scopeNow = (): number => scopeGeneration;
 
 /**
  * Call at the top of a session start (chess, Draw!, backseat). Throws
@@ -212,6 +232,7 @@ export function scopedTurnCurrent(): boolean {
 export function _resetScopeBarrierForTests(): void {
   pending.clear();
   switchListeners.clear();
+  settleWaiters.clear();
   teardownDepth = 0;
   switchPending = 0;
   scopeGeneration = 0;

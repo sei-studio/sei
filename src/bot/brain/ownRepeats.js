@@ -21,6 +21,8 @@
 // several chat messages and records each with Date.now() in the same
 // synchronous pass, so entries of one turn sit within a few ms of each other,
 // while two turns are at least one model call (seconds) apart.
+import { tag } from './lineTags.js'
+
 const TURN_GAP_MS = 250
 
 // Function words, fillers and count words that every voice repeats. Kept to
@@ -530,7 +532,7 @@ export function repeatedPlayerAsk(playerLines, selfLines, {
   const turns = groupTurns(selfLines).filter((t) => !Number.isFinite(first.at) || !Number.isFinite(t.at) || t.at >= first.at)
   if (turns.length < similar.length) return null
   const seconds = Number.isFinite(first.at) ? Math.max(1, Math.round((t0 - first.at) / 1000)) : null
-  return { times: similar.length + 1, seconds, earlier: similar.at(-1).text }
+  return { times: similar.length + 1, seconds, earlier: similar.at(-1).text, earlierId: similar.at(-1).id }
 }
 
 const TIMES = ['', 'once', 'twice', 'three times', 'four times', 'five times', 'six times']
@@ -541,7 +543,7 @@ export const ASK_NEAR_BLOCKS = 4
 function askLead(ask) {
   const n = TIMES[ask.times] ?? `${ask.times} times`
   const when = ask.seconds == null ? 'recently' : ask.seconds < 90 ? `in the last ${ask.seconds} seconds` : `in the last ${Math.round(ask.seconds / 60)} minutes`
-  return `They have now said much the same thing ${n} ${when} (before this: "${clip(ask.earlier, 100)}"), and you answered each time.`
+  return `They have now said much the same thing ${n} ${when} (before this: "${tag(ask.earlierId, clip(ask.earlier, 100))}"), and you answered each time.`
 }
 
 function askNote(ask) {
@@ -731,7 +733,7 @@ export function startedTurns(selfLines, playerLines = [], { now = Date.now(), wi
     if (!t.started || !Number.isFinite(t.at) || now - t.at > withinMs) return
     const nextAt = Number.isFinite(turns[i + 1]?.at) ? turns[i + 1].at : Infinity
     const reply = human.find((l) => l.at > t.at && l.at <= nextAt)
-    out.push({ at: t.at, text: t.text, reply: reply ? String(reply.text) : null })
+    out.push({ at: t.at, text: t.text, reply: reply ? String(reply.text) : null, ...(reply?.id ? { replyId: reply.id } : {}) })
   })
   return out.slice(-max)
 }
@@ -741,7 +743,7 @@ export function startedLinesNote(selfLines, playerLines = [], opts = {}) {
   const started = startedTurns(selfLines, playerLines, opts)
   if (started.length < STARTED_MIN) return null
   const list = started
-    .map((t) => `"${clip(t.text, 120)}" (${t.reply ? `they answered "${clip(t.reply, 80)}"` : 'no answer'})`)
+    .map((t) => `"${clip(t.text, 120)}" (${t.reply ? `they answered "${tag(t.replyId, clip(t.reply, 80))}"` : 'no answer'})`)
     .join(', then ')
   return `Lines you started on your own in the last few minutes, oldest first: ${list}. They heard all of them. Saying or asking the same thing again in other words is still a repeat, and an answer they gave still stands. Something else that is true right now is welcome.`
 }

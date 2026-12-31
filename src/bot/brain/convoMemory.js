@@ -25,9 +25,16 @@
 
 import { SEED_HEADERS } from './prompts.js'
 import { createSessionEventLog, createHandOverLedger } from './sessionEvents.js'
+import { LEFT_OUT_LINE, WITHHELD_LINE } from './llm/refusedAnswer.js'
+import { tag } from './lineTags.js'
 
 const RECENT_CHAT_CAPACITY = 40
 const RECENT_CHAT_LINE_TRUNC = 240
+/** Where a line stands in the session. @param {string} id */
+export const lineNumber = (id) => Number(id.slice(1))
+// 261227: lines per side kept behind the two rings, only for a long loop's
+// transcript (formatConversationBlock `since`).
+const OLDER_CHAT_CAPACITY = 120
 // 261012: the merged transcript shows the newest CONVERSATION_TURNS turns of
 // the combined exchange, where a player message is one turn and a run of her
 // lines with nothing from them in between is one turn. Each ring used to
@@ -58,9 +65,12 @@ export function lastTurns(merged, turns = CONVERSATION_TURNS) {
   return merged.slice(i)
 }
 
-function pushRing(arr, item, cap) {
+function pushRing(arr, item, cap, older = null) {
   arr.push(item)
-  while (arr.length > cap) arr.shift()
+  while (arr.length > cap) {
+    const gone = arr.shift()
+    older?.push(gone)
+  }
 }
 
 // 260925: a player line is labelled by ROLE first and name second. The
@@ -103,12 +113,20 @@ function fmtAgo(now, at) {
 export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}) {
   const playerLines = []
   const selfLines = []
+  // 261227: what fell off the rings above. Read by formatConversationBlock
+  // alone; everything else keeps seeing the newest RECENT_CHAT_CAPACITY.
+  const olderPlayer = []
+  const olderSelf = []
   // 261014: what happened in the game, rendered into the same transcript as
   // "game:" lines (sessionEvents.js). Never a speaker: the say() gates and
   // "has the player spoken since" read only the two rings above.
   const events = createSessionEventLog()
   // 261026 (pass 28): what changed hands this session (sessionEvents.js).
   const handOvers = createHandOverLedger()
+  // 261230 (T857): every line gets an id, both sides from one count (lineTags.js).
+  let lineCount = 0
+  const withheld = new Set()
+  const taken = new Set()
   const tap = (who, text) => {
     if (typeof onLine !== 'function') return
     try { onLine(who, text) } catch {}
@@ -121,25 +139,30 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
    *   (labelled with its own name); anything else is the human player's.
    */
   function pushPlayer(who, text, opts = {}) {
-    if (!text) return
+    if (!text) return null
     const line = String(text).trim()
-    if (!line) return
-    pushRing(playerLines, {
+    if (!line) return null
+    const entry = {
+      id: `p${++lineCount}`,
       at: Date.now(),
       who: String(who || '?'),
       companion: opts?.companion === true,
       text: line.slice(0, RECENT_CHAT_LINE_TRUNC),
-    }, RECENT_CHAT_CAPACITY)
+    }
+    pushRing(playerLines, entry, RECENT_CHAT_CAPACITY, olderPlayer)
+    while (olderPlayer.length > OLDER_CHAT_CAPACITY) olderPlayer.shift()
     tap(opts?.companion === true ? 'other' : 'player', line)
+    return entry
   }
 
   // Called when the line is DECIDED, not when the paced chat send fires: with
-  // realistic typing a line reaches the socket 1-6s after the turn that wrote
+  // realistic typing a calm line reaches the socket 1-7s after the turn that wrote
   // it, and a turn composed inside that gap did not know the line existed
   // (260921: a question answered twice, two different answers, 8s apart).
   //
   // 261017 (quality pass 11): `sentAt` is when the line reaches the player
-  // (the paced send). `at` stays the decision time, which the say() gates,
+  // (the paced send); the caller moves it on the returned entry when a waiting
+  // line goes out earlier or later (chatOutbox.js, 261227). `at` stays the decision time, which the say() gates,
   // the greeting check and ownRepeats' turn grouping key on; the transcript
   // is ordered by sentAt. Ordered by decision time, a line the player typed
   // while hers was still being typed sat AFTER it, so their "hey" read as a
@@ -154,10 +177,14 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
     const sentAt = Number.isFinite(opts?.sentAt) && opts.sentAt > at ? opts.sentAt : at
     // 261206 (pass 76): `started` = said on a quiet turn of her own (idle
     // tick, loop end), not in answer to anything (ownRepeats startedTurns).
-    const entry = { at, sentAt, who: String(who), text: line.slice(0, RECENT_CHAT_LINE_TRUNC) }
+    const entry = { id: `y${++lineCount}`, at, sentAt, who: String(who), text: line.slice(0, RECENT_CHAT_LINE_TRUNC) }
     if (opts?.started === true) entry.started = true
-    pushRing(selfLines, entry, RECENT_CHAT_CAPACITY)
+    pushRing(selfLines, entry, RECENT_CHAT_CAPACITY, olderSelf)
+    while (olderSelf.length > OLDER_CHAT_CAPACITY) olderSelf.shift()
     tap('you', line)
+    // 261227: the outbox corrects `sentAt` when the line goes out earlier or
+    // later than planned.
+    return entry
   }
 
   function formatPlayerBlock() {
@@ -174,28 +201,58 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
     return `${SEED_HEADERS.selfRecent}\n${body}`
   }
 
+  /** Both sides merged, oldest first. */
+  function mergeRows(player, self) {
+    // Stable merge: equal timestamps keep the player's line first, since a
+    // reply recorded in the same millisecond still came after what it answers.
+    // Her lines go where the player saw them, at sentAt (see pushSelf).
+    return [
+      ...player.map((l, i) => ({ ...l, self: false, i, t: l.at })),
+      ...self.map((l, i) => ({ ...l, self: true, i, t: l.sentAt ?? l.at })),
+    ].sort((a, b) => (a.t - b.t) || (Number(a.self) - Number(b.self)) || (a.i - b.i))
+  }
+
+  /** The spoken lines a transcript shows: the newest turns, or more (`since`). */
+  function shownRows(since = null) {
+    const newest = lastTurns(mergeRows(playerLines, selfLines))
+    if (!Number.isFinite(since) || !(newest[0]?.t >= since)) return newest
+    const all = mergeRows([...olderPlayer, ...playerLines], [...olderSelf, ...selfLines])
+    return all.slice(all.findIndex((l) => l.t >= since))
+  }
+
+  /**
+   * Where the transcript shown now begins, for `since`: the oldest line and
+   * the oldest event in it (ms each, null for none).
+   */
+  function conversationStart() {
+    return { said: shownRows()[0]?.t ?? null, happened: events.list()[0]?.at ?? null }
+  }
+
   /**
    * Both sides as ONE exchange, oldest first, with the session's game events
    * (sessionEvents.js) in time order between the lines. The turn window counts
    * spoken lines only; every kept event is shown, so one that happened before
    * the oldest line still shown sits at the top. null when nobody has spoken.
+   *
+   * 261227: `since` (conversationStart) reaches back past the window to the
+   * lines and events from then on. A loop shows only its newest transcript,
+   * so a long one passes where its first transcript began, and nothing that
+   * was in view goes missing.
+   *
+   * `tagged` (261230, T857): each line's words carry its id (lineTags.js).
+   * @param {{since?: {said: number|null, happened: number|null}|null, tagged?: boolean}} [opts]
    */
-  function formatConversationBlock() {
+  function formatConversationBlock({ since = null, tagged = false } = {}) {
     if (playerLines.length === 0 && selfLines.length === 0) return null
     const now = Date.now()
-    // Stable merge: equal timestamps keep the player's line first, since a
-    // reply recorded in the same millisecond still came after what it answers.
-    // Her lines go where the player saw them, at sentAt (see pushSelf).
-    const merged = [
-      ...playerLines.map((l, i) => ({ ...l, self: false, i, t: l.at })),
-      ...selfLines.map((l, i) => ({ ...l, self: true, i, t: l.sentAt ?? l.at })),
-    ].sort((a, b) => (a.t - b.t) || (Number(a.self) - Number(b.self)) || (a.i - b.i))
-    const spoken = lastTurns(merged).map((l) => ({
-      at: l.t, line: `[${fmtAgo(now, l.t)}] ${l.self ? 'you' : speakerLabel(l)}: ${l.text}`,
+    const spokenRows = shownRows(since?.said)
+    const spoken = spokenRows.map((l) => ({
+      at: l.t, line: `[${fmtAgo(now, l.t)}] ${l.self ? 'you' : speakerLabel(l)}: ${tagged ? tag(l.id, l.text || LEFT_OUT_LINE) : l.text}`,
     }))
     // An event recorded in the same millisecond as a line goes after it: the
     // line was decided first (say() is emitted before the action runs).
-    const happened = events.list().map((e) => ({ at: e.at, line: `[${fmtAgo(now, e.at)}] game: ${e.text}` }))
+    // No event yet when the loop began: every one since counts.
+    const happened = events.list({ since: since ? since.happened ?? 0 : null }).map((e) => ({ at: e.at, line: `[${fmtAgo(now, e.at)}] game: ${e.text}` }))
     const all = [...spoken.map((x, i) => ({ ...x, o: 0, i })), ...happened.map((x, i) => ({ ...x, o: 1, i }))]
       .sort((a, b) => (a.at - b.at) || (a.o - b.o) || (a.i - b.i))
     // 261026 (pass 28): the hand-over line closes the record. It covers the
@@ -213,13 +270,44 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
     return events.record(text, opts)
   }
 
+  /** Every line still kept, both sides, in the order they were said. */
+  const everyLine = () => [...olderPlayer, ...playerLines, ...olderSelf, ...selfLines].sort((a, b) => lineNumber(a.id) - lineNumber(b.id))
+
+  /**
+   * 261230 (T857): the provider refuses these lines. She no longer reads them,
+   * or every later turn could be refused as well; that something was said
+   * stays. Copies already in a turn text or a note lose the words when a
+   * request is built. Said again, a line is a new one with an id of its own.
+   * @param {string[]} ids
+   */
+  function withhold(ids) {
+    for (const id of ids) withheld.add(id)
+    for (const l of [...olderPlayer, ...playerLines]) if (withheld.has(l.id)) l.text = WITHHELD_LINE
+    for (const l of [...olderSelf, ...selfLines]) if (withheld.has(l.id)) l.text = ''
+  }
+
+  /** The newest player line, unless a turn has been given it already: for a caller that hands over a line without its id (test and probe harnesses). */
+  function claim(id = null) {
+    if (id) { taken.add(id); return id }
+    const last = playerLines.findLast((l) => !l.companion)
+    if (!last || taken.has(last.id)) return null
+    taken.add(last.id)
+    return last.id
+  }
+
   return {
     recentChat: {
+      withhold,
+      withheld,
+      claim,
+      /** Every line still kept, both sides, oldest first. */
+      lineIds: () => everyLine().map((l) => l.id),
       pushPlayer,
       pushSelf,
       formatPlayerBlock,
       formatSelfBlock,
       formatConversationBlock,
+      conversationStart,
       pushEvent,
       // 261026 (pass 28): a give that went through, and items that came in
       // without an action of hers.
@@ -227,7 +315,12 @@ export function createConvoMemory({ onLine = null, trackHandOvers = false } = {}
       noteReceived: (gains) => handOvers.received(gains),
       lastSelf: () => selfLines.length > 0 ? selfLines[selfLines.length - 1] : null,
       /** Her own lines after `ms`, oldest first. */
-      selfSince: (ms) => selfLines.filter((l) => l.at > ms).map((l) => l.text),
+      selfSince: (ms) => selfLines.filter((l) => l.at > ms && l.text).map((l) => l.text),
+      /** What the player said after these lines, oldest first, marked (lineTags.js). */
+      playerSince: (ids) => {
+        const last = Math.max(...ids.map(lineNumber))
+        return !ids.length ? [] : playerLines.filter((l) => !l.companion && lineNumber(l.id) > last && !withheld.has(l.id)).map((l) => tag(l.id, l.text))
+      },
       // 260730: the pair of these two answers "has the player said anything
       // since I last spoke?", which is what separates a reply from talking to
       // yourself. See shouldSuppressIdleSay in orchestrator.js.

@@ -26,6 +26,12 @@ import { classifyActionOutcome } from './actionStats.js'
 
 /** Events kept per session (oldest dropped first). Each renders as one line. */
 export const SESSION_EVENT_CAPACITY = 12
+/**
+ * 261227: events kept behind those, only for a long loop's transcript
+ * (list `since`): it shows one transcript, so what its earlier ones showed
+ * has to be in the newest.
+ */
+const OLDER_EVENT_CAPACITY = 120
 const EVENT_TEXT_MAX = 140
 /** Repeated hits from the same attacker within this window are one line. */
 export const HIT_COALESCE_MS = 30_000
@@ -283,6 +289,7 @@ export function gameEventFact(data) {
 export function createSessionEventLog({ capacity = SESSION_EVENT_CAPACITY, now = () => Date.now() } = {}) {
   /** @type {Array<{at:number, lastAt:number, text:string, again:string|null, key:string|null, n:number}>} */
   const entries = []
+  const older = []
 
   /**
    * `foldIf(entry)` (261026, pass 28): a repeat folds only when this also
@@ -315,13 +322,18 @@ export function createSessionEventLog({ capacity = SESSION_EVENT_CAPACITY, now =
       }
     }
     entries.push({ at, lastAt: at, text: t, again: again ? clip(again) : null, key, n: 1 })
-    while (entries.length > capacity) entries.shift()
+    while (entries.length > capacity) older.push(entries.shift())
+    while (older.length > OLDER_EVENT_CAPACITY) older.shift()
     return true
   }
 
-  /** Oldest first: [{at, text}], a folded repeat worded as one. */
-  function list() {
-    return entries.map((e) => ({
+  /**
+   * Oldest first: [{at, text}], a folded repeat worded as one. `since` (ms)
+   * reaches back past the kept ones to those from then on.
+   */
+  function list({ since = null } = {}) {
+    const back = Number.isFinite(since) ? older.filter((e) => e.at >= since) : []
+    return [...back, ...entries].map((e) => ({
       at: e.at,
       text: e.n > 1 ? (e.again ?? `${e.text}, more than once`) : e.text,
     }))

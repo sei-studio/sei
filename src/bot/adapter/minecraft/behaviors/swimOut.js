@@ -42,6 +42,21 @@ const PROGRESS_MS = 3000
 const MAX_REPLANS = 2
 const POLL_MS = 50
 
+/** A landing this close to one that did not help is the same bank. */
+const SAME_BANK_M = 3
+
+/**
+ * 261227 (T840): one swim steers her at a time, and the newest one wins. Two at
+ * once (the trail's swim ashore under a swim to a drop) pulled her both ways
+ * until the older one ran out of time. `mine()` turns false once a later swim
+ * took over.
+ */
+export function takeSwim(bot) {
+  const me = {}
+  bot._seiSwim = me
+  return { mine: () => bot._seiSwim === me, done: () => { if (bot._seiSwim === me) bot._seiSwim = null } }
+}
+
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms))
 
 function at(bot, x, y, z) {
@@ -134,11 +149,12 @@ function isLanding(bot, x, y, z) {
  * through water cells (and the open air right over the water), ending on a
  * landing. With a target, a landing toward it wins over a nearer one behind
  * her. Returns { landing, path } (path = the cells to move through, the last
- * one the landing), or null when there is none within reach.
+ * one the landing), or null when there is none within reach. `avoid`: landings
+ * that did not help before; banks close to one of them do not count.
  * @param {object} bot
  * @param {{x:number,y:number,z:number}|null} [target]
  */
-export function findShore(bot, target = null, { radius = SHORE_RADIUS, maxNodes = SHORE_MAX_NODES } = {}) {
+export function findShore(bot, target = null, { radius = SHORE_RADIUS, maxNodes = SHORE_MAX_NODES, avoid = [] } = {}) {
   const start = feetCell(bot)
   if (!start) return null
   const key = (c) => `${c.x},${c.y},${c.z}`
@@ -173,15 +189,17 @@ export function findShore(bot, target = null, { radius = SHORE_RADIUS, maxNodes 
       queue.push(n)
     }
   }
-  if (!landings.length) return null
+  const spent = (l) => avoid.some((a) => Math.hypot(a.x - l.x, a.z - l.z) <= SAME_BANK_M)
   const tx = Number(target?.x), tz = Number(target?.z)
   const toward = Number.isFinite(tx) && Number.isFinite(tz)
   let best = null
   let bestScore = Infinity
   for (const l of landings) {
+    if (spent(l)) continue
     const score = dist.get(key(l)) + (toward ? TOWARD_WEIGHT * Math.hypot(l.x + 0.5 - tx, l.z + 0.5 - tz) : 0)
     if (score < bestScore) { bestScore = score; best = l }
   }
+  if (!best) return null
   const path = []
   for (let cur = best; cur && key(cur) !== key(start); cur = prev.get(key(cur))) path.unshift(cur)
   return { landing: best, path }
@@ -214,13 +232,14 @@ function ashore(bot) {
 
 /**
  * Swim to the nearest shore (toward `target` when given) and climb out.
- * Steers by hand; yields to the drowning reflex while it swims her up.
+ * Steers by hand; yields to the drowning reflex while it swims her up, and to
+ * a retreat. A swim that starts later ends this one ('aborted').
  * @returns {Promise<{status:'not_needed'|'ashore'|'no_shore'|'stuck'|'timeout'|'aborted', landing?:{x:number,y:number,z:number}, at?:{x:number,y:number,z:number}}>}
  */
-export async function swimToShore(bot, target = null, { signal, budgetMs = SWIM_BUDGET_MS, sleep = sleepMs } = {}) {
+export async function swimToShore(bot, target = null, { signal, budgetMs = SWIM_BUDGET_MS, sleep = sleepMs, avoid = [] } = {}) {
   if (!bot?.entity) return { status: 'not_needed' }
   if (!inDeepWater(bot)) return { status: 'not_needed' }
-  let shore = findShore(bot, target)
+  let shore = findShore(bot, target, { avoid })
   if (!shore) return { status: 'no_shore', at: feetCell(bot) }
   try { bot.pathfinder?.setGoal?.(null) } catch {}
   const deadline = Date.now() + budgetMs
@@ -233,13 +252,15 @@ export async function swimToShore(bot, target = null, { signal, budgetMs = SWIM_
     try { bot.setControlState?.('jump', false) } catch {}
   }
   bot._seiGazeHold = (bot._seiGazeHold ?? 0) + 1
+  const swim = takeSwim(bot)
   try {
     while (true) {
+      if (!swim.mine()) { driving = false; return { status: 'aborted', at: feetCell(bot) } }
       if (signal?.aborted) return { status: 'aborted', at: feetCell(bot) }
       if (ashore(bot)) return { status: 'ashore', landing: shore.landing, at: feetCell(bot) }
       if (Date.now() >= deadline) return { status: 'timeout', landing: shore.landing, at: feetCell(bot) }
-      if (bot._seiDrowning || bot._seiReflexActive) {
-        // The swim up for air (or a creeper flee) has the body: wait.
+      if (bot._seiDrowning || bot._seiReflexActive || bot._seiSurvivalActive || bot._seiCriticalRetreat) {
+        // The swim up for air, a creeper flee or a retreat has the body: wait.
         if (driving) { release(); driving = false }
         await sleep(POLL_MS)
         bestAt = Date.now()
@@ -251,7 +272,7 @@ export async function swimToShore(bot, target = null, { signal, budgetMs = SWIM_
       if (Date.now() - bestAt > PROGRESS_MS) {
         if (replans >= MAX_REPLANS) return { status: 'stuck', landing: shore.landing, at: feetCell(bot) }
         replans++
-        const again = findShore(bot, target)
+        const again = findShore(bot, target, { avoid })
         if (!again) return { status: 'no_shore', at: feetCell(bot) }
         shore = again
         bestD = horizTo(p, shore.landing)
@@ -268,6 +289,7 @@ export async function swimToShore(bot, target = null, { signal, budgetMs = SWIM_
     }
   } finally {
     if (driving) release()
+    swim.done()
     bot._seiGazeHold = Math.max(0, (bot._seiGazeHold ?? 1) - 1)
   }
 }

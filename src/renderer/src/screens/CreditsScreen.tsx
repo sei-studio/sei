@@ -42,8 +42,10 @@
  * process).
  *
  * Money on this screen is limited to the plan cards and the top up packages;
- * there are no time estimates and no per-usage cost figures anywhere. The store
- * carries percentages, credit counts and dates only.
+ * there are no per-usage cost figures anywhere. The store carries percentages,
+ * credit counts and dates only. 261230 (product call): the Quest and Party
+ * cards say about how many hours the plan lasts (planHoursLine), the only time
+ * estimate in the app.
  *
  * Sources:
  *   - src/renderer/src/lib/stores/useCreditsStore.ts (selectors + actions)
@@ -68,16 +70,23 @@ import {
   planBlurb,
   planCard,
   planDisplayName,
+  planHoursLine,
   planLabel,
   planName,
 } from '../lib/planCatalog';
 import { t, uiLocale, useT } from '../lib/i18n';
 import styles from './CreditsScreen.module.css';
 import { InfoTip } from '../components/InfoTip';
+import { resetsDaily } from '@shared/freePlayReset';
 
-/** What carries over and what does not (SPEC §2): the extra-credits info tip. */
+/**
+ * What carries over and what does not (SPEC §2): the extra-credits info tip.
+ * 261224: free accounts on daily windows read the daily wording (period_days 1).
+ */
 const CARRY_OVER_NOTE =
   "Your plan's credits reset every 3 days. Unused ones do not carry over. Extra credits never expire.";
+const CARRY_OVER_NOTE_DAILY =
+  "Your plan's credits reset every day. Unused ones do not carry over. Extra credits never expire.";
 
 /**
  * 260706 — how much of the weekly allowance must be spent before the one-time
@@ -126,6 +135,7 @@ export function SeiPlanTab(): React.ReactElement {
   const t = useT();
   // Separate selectors so React only re-subscribes the slices we read.
   const usagePct = useCreditsStore((s) => s.usage_pct);
+  const periodDays = useCreditsStore((s) => s.period_days);
   const overLimit = useCreditsStore((s) => s.over_limit);
   const extraUsed = useCreditsStore((s) => s.extra_credits_used);
   const extraTotal = useCreditsStore((s) => s.extra_credits_total);
@@ -330,7 +340,8 @@ export function SeiPlanTab(): React.ReactElement {
         <div className={styles.usage}>
           <h3 className={styles.sectionTitle}>{t('Usage')}</h3>
           <div className={styles.usagePanel}>
-            {/* Row 1: the plan allowance (3-day period since 261218). */}
+            {/* Row 1: the plan allowance (3-day period since 261218; 1 day
+                for free accounts on daily windows, 261224). */}
             <div className={styles.usageRow}>
               <div className={styles.usageLabel}>
                 <span className={styles.usageName}>
@@ -356,7 +367,7 @@ export function SeiPlanTab(): React.ReactElement {
               <div className={styles.usageLabel}>
                 <span className={styles.usageName}>
                   {t('Extra credits')}
-                  <InfoTip label={t('About extra credits')} text={t(CARRY_OVER_NOTE)} />
+                  <InfoTip label={t('About extra credits')} text={t(resetsDaily(periodDays) ? CARRY_OVER_NOTE_DAILY : CARRY_OVER_NOTE)} />
                 </span>
               </div>
               <div className={styles.usageTrack}>
@@ -396,6 +407,7 @@ export function SeiPlanTab(): React.ReactElement {
             {planCards.map((card) => {
               const isCurrent = card.tier === plan;
               const isUpgrade = TIER_ORDER[card.tier] > TIER_ORDER[plan];
+              const hoursLine = planHoursLine(card.tier);
               // 261023: the recommended plan is emphasised only while it is
               // still something to move up to.
               const isRecommended = card.tier === RECOMMENDED_TIER && isUpgrade;
@@ -419,6 +431,8 @@ export function SeiPlanTab(): React.ReactElement {
                     ) : null}
                   </span>
                   <span className={styles.planBlurb}>{planBlurb(card)}</span>
+                  {/* 261230: ours, not the server's. None on Free. */}
+                  {hoursLine ? <span className={styles.planHours}>{hoursLine}</span> : null}
                   {/* 261023: one big button per card. The primary (accent,
                       48px) is the upgrade; everything else is the quiet
                       secondary at the same height so the cards line up. */}

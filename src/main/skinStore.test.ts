@@ -27,7 +27,7 @@ vi.mock('./paths', () => ({
     skinPngPath: (id: string) => path.join(h.userData, 'skins', `${id}.png`),
   },
 }));
-vi.mock('./characterStore', () => ({ getCharacter: vi.fn(), saveCharacter: vi.fn() }));
+vi.mock('./characterStore', () => ({ getCharacter: vi.fn(), saveCharacter: vi.fn(), patchCharacter: vi.fn() }));
 
 import { resolveSkinPng, readSkinPng } from './skinStore';
 

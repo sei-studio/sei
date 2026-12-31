@@ -313,8 +313,9 @@ export const STT_MIN_FLUSH_MS = 400;
 export const STT_FLUSH_WAIT_MS = 1_200;
 /** 261213 (QA R7): the player's own tick waits at most this for the screen
  *  audio flush, and not at all when the transcript already covers the end of
- *  their utterance. Every millisecond here is a millisecond before the answer
- *  starts, and the screen audio is context, not the question. */
+ *  their speech. Every millisecond here is a millisecond before the answer
+ *  starts, and the screen audio is context, not the question. 261228 (T843):
+ *  the flush starts when they stop talking (sttStream.ts waitFor). */
 export const USER_STT_FLUSH_WAIT_MS = 400;
 /** Segment retention. Longer than any tick window so a slow user tick still
  *  finds the words that were said when they started typing. */
@@ -919,6 +920,8 @@ export interface BackseatTick {
    * is over (BackseatTickOutcomePush). Absent = nobody is waiting for it.
    */
   tickId?: string;
+  /** 261228 (T853): no sound comes from the player's mic (voiceIdleNudge has the same). */
+  micSilent?: boolean;
   /**
    * How old each frame in the grid is, in seconds before `capturedAt`, oldest
    * first — one entry per cell ACTUALLY drawn, after duplicates were dropped.

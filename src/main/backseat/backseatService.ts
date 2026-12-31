@@ -39,6 +39,7 @@ import path from 'node:path';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { ChatMessage, SpokenLineContext, SpokenReplyTiming, SpokenTurnInFlight } from '../../shared/ipc';
 import { byokQuotaKindFromMessage } from '../../shared/byokQuota';
+import { COMPANION_MODEL } from '../../shared/llmCatalog';
 import {
   clipFpsOf,
   quietExtraMs,
@@ -92,6 +93,7 @@ import { playSummaryText } from '../chat/playSummary';
 import { readKnowledgeForPrompt } from '../knowledge/knowledgeStore';
 import { companionLanguageFor } from '../companionLanguage';
 import { characterLife } from '../../shared/characterLife';
+import { MIC_SILENT_NOTE } from '../../bot/brain/promptLibrary.js';
 import { appendMemory, humanizeMemoryStamps, withoutForgetNote } from '../../bot/brain/memory/memoryLog.js';
 import * as chatStore from '../chat/chatStore';
 import { classifyUsageLimit, raiseUsageLimitPopup } from '../chat/usageLimit';
@@ -116,6 +118,10 @@ import type { BackseatGameDef, BackseatGameInfo, BackseatGameSelection } from '.
 import { isWebTool, webToolsFor, replyTextOf, mergeFollowUpContent } from '../../bot/web/webTools.js';
 import { getChatWebSession, resolveWebSearchSettings } from '../llm/webSearchSettings';
 import type { LlmMessage, LlmProvider, LlmResult, LlmToolDef } from '../llm/types';
+import { noteEmptyAnswer } from '../llm/emptyAnswer';
+import { callUnlessRefused, markOlderOut } from '../llm/refusedTurn';
+import { isRefusedStop } from '../../bot/brain/llm/refusedAnswer.js';
+import { modelRows, rowsFrom } from '../chat/transcript';
 import { createBackseatLog, NULL_BACKSEAT_LOG, type BackseatLog } from './backseatLog';
 import { actFlagFromEnv, CONTROL_TOOL, controlCall, controlEventNote } from '../computerUse/controlTool';
 import { ControlGate, type ControlOrigin } from '../computerUse/controlPolicy';
@@ -1251,6 +1257,7 @@ async function prepareAndRunTurn(
   }
 
   const notes: string[] = [];
+  if (tick.micSilent) notes.push(MIC_SILENT_NOTE);
   // 260925 act: the player's line settles a pending "want me to ...?" offer
   // (controlPolicy). Only a bare yes, and only this next line, starts it. A
   // spoken yes too close to a companion's voice is asked again instead.
@@ -1462,14 +1469,14 @@ async function followUpWebLookup(p: {
     slog(s, 'web search paused the turn; resuming once');
   }
   const callNext = (): Promise<LlmResult> =>
-    p.llm.call({
+    callUnlessRefused(p.llm, {
       maxTokens: 400,
       system: p.system,
       tools: p.tools,
       messages,
       timeoutMs: CHAT_TIMEOUT_MS,
       signal: p.ctrl.signal,
-    });
+    }, { surface: 'backseat', characterId: s.characterId, retry: true });
   const next = await (p.timeCall ? p.timeCall(callNext) : callNext());
   // Client lookup: the first response's text was already spoken through
   // onLead, so only its non-web tool calls stay (the caller still honors
@@ -1505,13 +1512,14 @@ async function foldSessionNotes(s: Session, name: string, playerName: string): P
   const changed = await runSessionFold(s.notes, { name, playerName }, async (req) => {
     const llm = await buildLlmProvider();
     const res = await llm.call({
+      model: COMPANION_MODEL, // helper call: never the own key's picked model
       maxTokens: req.maxTokens,
       system: req.system,
       messages: [{ role: 'user', content: req.user }],
       timeoutMs: CHAT_TIMEOUT_MS,
       maxRetries: 0,
     });
-    return { text: replyTextOf(res.content, '\n'), cutOff: res.stopReason === 'max_tokens' };
+    return { text: isRefusedStop(res.stopReason) ? '' : replyTextOf(res.content, '\n'), cutOff: res.stopReason === 'max_tokens' };
   });
   if (changed) s.notesStats.folds++;
   else s.notesStats.failed++;
@@ -1533,11 +1541,12 @@ async function runTurn(
   const character = await getCharacter(s.characterId);
   if (!character) return;
   const config = await loadConfig();
-  const [{ summary, history }, memory, knowledge] = await Promise.all([
+  const [{ summary, history: allRows }, memory, knowledge] = await Promise.all([
     readChatContext(s.characterId),
     readMemoryTail(s.characterId),
     readKnowledgeForPrompt(s.characterId).catch(() => ''),
   ]);
+  const history = markOlderOut(s.characterId, allRows);
 
   const voiceCall = requireDeps().isCallActive?.(s.characterId) === true;
   const llm = await buildLlmProvider();
@@ -1600,17 +1609,24 @@ async function runTurn(
     s.historyAnchor = startOfLastTurns(history, RECENT_CAP);
     // 261220: this share's rows that just left the window go to the session
     // notes (rows taken before, and rows from before the share, are skipped).
-    if (evictRows(s.notes, history.slice(0, s.historyAnchor)) > 0) {
+    if (evictRows(s.notes, modelRows(history.slice(0, s.historyAnchor))) > 0) {
       void foldSessionNotes(s, character.name, config.preferred_name ?? '');
     }
   }
   // On a user tick the player's line was just persisted (handleTick), so it is
   // also the tail of `history`; drop that copy — the canonical one goes inline
   // below with the grid attached, and the model must not read it twice.
-  let recent = history.slice(s.historyAnchor);
+  let recent = rowsFrom(history, s.historyAnchor);
+  /** The player's row this turn answers. */
+  let theirRow: ChatMessage | undefined;
+  /** Rows of hers this turn added (their ids). */
+  const saidRows: string[] = [];
   if (tick.kind === 'user' && tick.text) {
     const last = recent[recent.length - 1];
-    if (last && last.role === 'user' && last.text === tick.text) recent = recent.slice(0, -1);
+    if (last && last.role === 'user' && last.text === tick.text) {
+      theirRow = last;
+      recent = recent.slice(0, -1);
+    }
   }
   // appendOnly (261102): each row is its own text block, so appending the
   // line this tick produces leaves the block the breakpoint below sits on
@@ -1634,6 +1650,17 @@ async function runTurn(
   // the history instead makes system + transcript a cache READ per tick and
   // leaves the image as plain input, written nowhere.
   markMessageCached(messages, messages.length - 1);
+  const turnFrom = messages.length;
+  /** The same, from fewer rows: a refused turn is put together again (llm/refusedTurn.ts). */
+  const transcriptOf = (rows: ChatMessage[]): typeof messages => {
+    const msgs = toMessages(rows, { appendOnly: true });
+    if (notesInHistory) {
+      if (msgs.length) prependSessionNotes(msgs, notesBlock);
+      else msgs.push({ role: 'user', content: notesBlock });
+    }
+    markMessageCached(msgs, msgs.length - 1);
+    return msgs;
+  };
 
   // The player's own line is a real user message; a gate/jolt tick is not, so
   // it is framed as a system note. Either way the grid is attached to the same
@@ -1725,7 +1752,7 @@ async function runTurn(
     s.lastLineKind = spokenLineKind(tick);
     if (tick.kind !== 'user') noteUnansweredLine(s, parts);
     slog(s, `turn ${tick.kind}: said ${parts.length} line(s) before the lookup`);
-    leadEmit = emitCompanionLines(s, parts, voiceCall, null, undefined, { turnTag, ambientCapturedAt, kind: spokenLineKind(tick), cutIn: cutsIn(tick) });
+    leadEmit = emitCompanionLines(s, parts, voiceCall, null, undefined, { turnTag, ambientCapturedAt, kind: spokenLineKind(tick), cutIn: cutsIn(tick), rowIds: saidRows });
   };
   const streamed: Anthropic.Messages.ContentBlock[] = [];
   const webSearchOffered = tools.some((t) => t.name === 'web_search');
@@ -1745,7 +1772,7 @@ async function runTurn(
   const silenceOffered = tick.kind === 'jolt' && (tick.joltReason === 'hud' || tick.joltReason === 'gain');
   const streamReply =
     llm.streaming === true && !webSearchOffered && !tools.some((t) => isWebTool(t.name)) && !silenceOffered;
-  const sentences = createSentenceStream();
+  let sentences = createSentenceStream();
   const streamedParts: string[] = [];
   let streamHeld = false;
   let streamEmit: Promise<void> = Promise.resolve();
@@ -1776,6 +1803,7 @@ async function runTurn(
         // A streamed sentence always has more of the reply after it: the
         // last sentence is never streamed (sentenceStream.ts).
         moreAfter: true,
+        rowIds: saidRows,
       }),
     );
   };
@@ -1828,8 +1856,15 @@ async function runTurn(
     timing.llmStartAt = Date.now();
     lineTimings.set(s, { turnTag, timing });
   }
+  const forgetStream = (): void => {
+    sentences = createSentenceStream();
+    streamHeld = false;
+    seenHead = '';
+    pastSeen = false;
+    streamed.length = 0;
+  };
   const first = await timeModelCall(timing, () =>
-    llm.call({
+    callUnlessRefused(llm, {
       // One short line. A cap this low is itself a register control: it is
       // hard to write a paragraph in 100 tokens (backseatMaxTokens; 160 until
       // 261008, when Haiku 5.5 ran 30-47 words a line). 260804: a tick the player
@@ -1865,8 +1900,24 @@ async function runTurn(
             },
           }
         : {}),
+    }, {
+      surface: 'backseat',
+      characterId: s.characterId,
+      // A look nobody asked for is let go; the next one comes with a new picture.
+      retry: tick.kind === 'user' || tick.kind === 'start',
+      shown: () => streamedParts.length > 0 || leadSpoken,
+      onRetry: forgetStream,
+      rows: {
+        history: recent,
+        line: theirRow,
+        said: () => saidRows,
+        rebuild: (rows) => [...transcriptOf(rows), ...messages.slice(turnFrom)] as typeof messages,
+      },
+      settled: () => Promise.all([streamEmit, leadEmit]),
     }),
   );
+  if (first.refused) forgetStream(); // the sentence it was cut in is not hers
+
   if (timing) {
     // The whole reply generated (261220: with streaming, the first line can
     // go out before this, and its stamps then end at firstTokenAt).
@@ -1884,6 +1935,8 @@ async function runTurn(
     onLead: (text) => speakLead(text, first.content),
   });
   if (ctrl.signal.aborted || s.inflight !== ctrl) return;
+
+  noteEmptyAnswer('backseat', res, s.characterId, tick.kind === 'user');
 
   // The cache layout above is only worth anything if it hits, and the only way
   // to know is to read it back. cacheRead should dominate within a session;
@@ -2213,6 +2266,8 @@ function emitCompanionLines(
     prevPart?: string;
     /** 261220: more of this turn is already in hand after the last part. */
     moreAfter?: boolean;
+    /** 261230 (T857): collects the ids of the rows written. */
+    rowIds?: string[];
   } = {},
 ): Promise<void> {
   // 261220: the first part of each turn, for the opener note (openerLines).
@@ -2250,6 +2305,7 @@ function emitCompanionLines(
         ...(opts.lookup && i === 0 ? { lookup: opts.lookup } : {}),
       };
       await chatStore.appendMessage(s.characterId, msg);
+      opts.rowIds?.push(msg.id);
       // The offer line goes out now: from here it can block a repeat and be
       // armed by the renderer's report (never before, see ControlGate).
       if (confirm && confirm.index === i) s.control.spoken(confirm.id);
