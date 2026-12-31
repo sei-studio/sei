@@ -20,6 +20,7 @@ import type { RoomState } from './seilinkRoom';
 import type { SeilinkAvailability, SeilinkHostStatus, SeilinkOfferVia, SeilinkOpenEditor, SeilinkStageRequest, SeilinkStageResult } from './seilinkHost';
 import type { SeilinkEditorEvent, SeilinkEditorSync } from './seilinkTogether';
 import type { BackseatFailReason } from './backseatFailure';
+import type { OLLAMA_ANSWERED, OllamaGameReason, OllamaPickProblem } from './ollamaGame';
 import type { OpenAtLoginState, OpenAtLoginUiSurface } from './openAtLogin';
 import type { RoomDisplayChoices } from './seilinkDisplay';
 import type { AnimaCutout, AnimaShownKind, AnimaStatus, AnimaTrigger } from './anima';
@@ -679,8 +680,10 @@ export interface ChatMessage {
    * shared/backseatFailure.ts); same treatment.
    * T864: a call greeting that failed (GREETING_FAILED, the tagged message of
    * shared/greetingFailure.ts): the live call's status line only.
+   * T891: a model on the player's computer that cannot keep up with a game
+   * (OLLAMA_GAME, shared/ollamaGame.ts); same treatment as BYOK_QUOTA.
    */
-  notice?: { code: 'BYOK_QUOTA'; provider: string } | { code: 'BACKSEAT_FAILED'; reason: BackseatFailReason } | { code: 'GREETING_FAILED'; error: string };
+  notice?: { code: 'BYOK_QUOTA'; provider: string } | { code: 'BACKSEAT_FAILED'; reason: BackseatFailReason } | { code: 'GREETING_FAILED'; error: string } | { code: 'OLLAMA_GAME'; reason: OllamaGameReason | typeof OLLAMA_ANSWERED; seconds?: number };
 }
 
 /** Result of a chat turn. `launch` is set when the companion called launch(). */
@@ -2423,6 +2426,39 @@ export const STT_UPLOAD_FORMATS = ['flac', 'wav'] as const;
 export type SttUploadFormat = (typeof STT_UPLOAD_FORMATS)[number];
 
 /**
+ * A player line on a group call that has one companion's name in it (T871):
+ * she is asked first, the others get their own turn on the same line right
+ * after. A guess from the name, so it says who is asked when and never who the
+ * line is for. Absent: everybody is asked at once.
+ */
+export interface CallLineOrder {
+  asked: 'first' | 'after';
+  /** With 'after' (the line is in her transcript already): who was asked first.
+   *  Absent when the player has typed something since. */
+  first?: string;
+  /** With `first`: that one has said something to it. Absent when that may have changed since it was noted. */
+  answered?: boolean;
+  /** With `first`: the older lines she has not finished answering, oldest first. */
+  open?: OpenCallLine[];
+}
+/** A player line that the next one overtook before she was through with it (T871). */
+export interface OpenCallLine {
+  text: string;
+  /** It has her name in it, set apart the way a line to her would (pfcSteer namedFirst). */
+  named?: boolean;
+  /** She had said something to it already. */
+  begun?: boolean;
+}
+/** A companion's name as the call routes carry it. As long as she is named: characters have no limit, and a line must not get lost over it. */
+export const CallNameSchema = z.string();
+export const CallLineOrderSchema = z.object({
+  asked: z.enum(['first', 'after']),
+  first: CallNameSchema.optional(),
+  answered: z.boolean().optional(),
+  open: z.array(z.object({ text: z.string(), named: z.boolean().optional(), begun: z.boolean().optional() })).optional(),
+});
+
+/**
  * The shape of `window.sei` in renderer code.
  * Preload (src/preload/index.ts) uses `contextBridge.exposeInMainWorld('sei', api)`
  * with `api: RendererApi`. Main registers ipcMain.handle for every request/response method.
@@ -2639,6 +2675,8 @@ export interface RendererApi {
     replyTo?: ChatReplyRef;
     voicePeers?: string[];
     interrupted?: { line: string };
+    /** T871: who is asked first about this call line, when it has a name in it. */
+    order?: CallLineOrder;
     /** 261124: typed in the chat composer (not a transcribed utterance). On a
      *  call the player's line stays visible (ChatMessage.typed); the reply is
      *  spoken and hidden. */
@@ -2654,7 +2692,14 @@ export interface RendererApi {
    * `from` is 'player' (recorded verbatim) or a companion name (recorded as
    * "(Name, on the call): ..."). Voice-flagged, so hidden from the chat view.
    */
-  voiceObserve(args: { characterId: string; from: string; text: string }): Promise<void>;
+  voiceObserve(args: {
+    characterId: string;
+    from: string;
+    text: string;
+    /** T871: the player's line, and she is asked about it later: an answer to an
+     *  older line she is still writing stops now, as when she is asked at once. */
+    stop?: boolean;
+  }): Promise<void>;
   /**
    * Always-on-top call overlay (260706). The main window pushes the overlay's
    * desired state on every change (call membership, who is speaking, the
@@ -3896,6 +3941,8 @@ export interface RendererApi {
   llmListModels(provider: string): Promise<LlmListModelsResult>;
   /** Can this key answer? `key` = one just typed (checked, not saved); else the saved one. */
   llmCheckKey(provider: string, key?: string): Promise<OwnKeyVerdict>;
+  /** T891: hand the picked Ollama model to running games. Why it was not taken, or null. */
+  llmOllamaPicked(): Promise<OllamaPickProblem | null>;
   llmTest(provider: string, model: string): Promise<LlmTestResult>;
   /**
    * 261017 (issue #46): "Continue with ChatGPT" (the ChatGPT plan provider).
@@ -4385,6 +4432,7 @@ export const IpcChannel = {
   llm: {
     listModels: 'llm:list-models',
     checkKey: 'llm:check-key',
+    ollamaPicked: 'llm:ollama-picked',
     test: 'llm:test',
     capability: 'llm:capability',
     capabilityGet: 'llm:capability-get',

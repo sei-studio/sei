@@ -81,6 +81,17 @@ describe('voice reply clock', () => {
     ]);
   });
 
+  it('the interrupt button aborts, whatever was queued, and is not a failure (T871)', () => {
+    const c = make();
+    c.utterance(1, 'app');
+    c.lineQueued();
+    advance(300);
+    c.stopped();
+    c.settled(1);
+    advance(60_000);
+    expect(samples).toMatchObject([{ turn: 1, outcome: 'aborted', ms: 300, abort_cause: 'interrupt_button', abort_stage: 'line_queued' }]);
+  });
+
   it('hanging up aborts; a new call restarts the turn count', () => {
     const c = make();
     c.utterance(1, 'app');

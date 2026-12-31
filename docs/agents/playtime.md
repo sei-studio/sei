@@ -78,6 +78,17 @@ stays in Settings > Account because it is an account setting).
   in place of the provider's answer (login page, firewall) is `web_page`,
   named at once (`main/llm/webPage.ts`). A 403 that is not about the key is
   `not_found`: the model picked is not open to it.
+- **An Ollama model that cannot keep up with a game (T891).** The same
+  standing row and button, with lines of its own (`shared/ollamaGame.ts`):
+  `slow` (measured twice; told once per model and Ollama address, kept in
+  `ollama-notice.json`), `unfinished` (a line in the game still being worked on
+  after 45 s, at most every ten minutes), `too_small` (a line she cannot
+  answer because the model holds too little, at most every ten minutes) and
+  `loading` (a line waits while the model still loads; no button). A model
+  picked here reaches a running Ollama game (`main/ollamaLiveModel.ts`); one
+  that cannot play does not, and the line under the picker says why
+  (`llmOllamaPicked`, `OLLAMA_PICK_COPY`). How it
+  is measured: bot-llm-internals.md, "Ollama in a game".
   In a game, a key refused three times over at least a minute, with no answer
   in between, stops the session with `INVALID_API_KEY`
   (`bot/brain/llm/keyRefusal.js`).
@@ -380,7 +391,7 @@ All through `sei.track`; `main/analytics.ts` files them under the `credits` surf
 | `playtime_tab_viewed` | `tab`, `is_active_setup` | a tab is shown (once per tab and setup) |
 | `playtime_backend_switch` | `from`, `to`, `result` (`ok` / `failed` / `cancelled`) | a switch finishes or the confirm is cancelled |
 | `own_key_setup` | `step` (`opened` / `refused` / `anyway` / `left`), `reason` (refused: `rejected` / `region` / `no_credit` / `maybe_rejected` / `unreachable`; anyway: the last three) | the My keys key setup (T822, T823). `anyway` = switched despite the check. `left` = Cancel, another tab or page; an app quit sends nothing, so "left without a key" = `opened` with no later `playtime_backend_switch {to: mykeys, result: ok}` |
-| `no_key_back_to_sei` | `surface` (`chat` / `game`), `reason` (`OwnKeyReason`: `no_key` / `no_credit` / `refused` / `web_page` / `model` / `not_found` / `bad_request` / `rate_limited` / `timeout` / `server_error` / `ollama` / `region`; absent before T823, when it was always no key), `result` (`ok` / `failed`) | the way back was tapped after any own-key failure (T823). Out of: `surface_error` of the matching class and `summon_failed` |
+| `no_key_back_to_sei` | `surface` (`chat` / `game`), `reason` (`OwnKeyReason`: `no_key` / `no_credit` / `refused` / `web_page` / `model` / `not_found` / `bad_request` / `rate_limited` / `timeout` / `server_error` / `ollama` / `region`, or since T891 `ollama_slow` / `ollama_unfinished` / `ollama_too_small`, a model that cannot keep up with a game; absent before T823, when it was always no key), `result` (`ok` / `failed`) | the way back was tapped after any own-key failure (T823). Out of: `surface_error` of the matching class and `summon_failed` |
 | `chatgpt_usage_link_clicked` | | Manage usage on the ChatGPT tab |
 | `chatgpt_plan_connected` | `renewal`, `enable_plan`, `plan_enabled`, `prior_failures` (0-5, this run), `retried_issued_client`, `via` (`account_link` / `plain`) | main: a plan connect (`chatgpt:sign-in`) succeeded |
 | `chatgpt_plan_sign_in_failed` | `reason`, `detail` (shape-only code), `failure_class` (`signInFailureClass`), `grant_hint` / `first_grant_hint` (`grantHintOf` class of the token error's description, or `none`), same funnel props | main: a plan connect failed (not on cancel). Success rate = connected / (connected + failed) |

@@ -63,6 +63,7 @@ import { createInflightTracker, describeArgs } from './inflight.js'
 import { TYPING_POLICY, BUSY_TAIL_MS, typingLeadMs, releasesWhenBusy, typingSent } from './typingPolicy.js'
 import { createChatOutbox } from './chatOutbox.js'
 import { createConvoMemory, lineNumber, playerLabel } from './convoMemory.js'
+import { sendOllamaNotice } from './llm/ollamaSession.js'
 import { answersOwnLine, lineLeftUnanswered, ownRepeatsNote, recentOwnTurns, repeatedAskTurn } from './ownRepeats.js'
 import { createLookupLog, extractServerLookup } from './lookups.js'
 import {
@@ -82,6 +83,7 @@ import { resolveAdapterCaps } from './adapterDefaults.js'
 import { createWebSession, electronFetchProvider, botWebTools, isWebTool, runServerSearch } from '../web/webTools.js'
 import { sessionActionStats } from './actionStats.js'
 import { createOwedLine, canRecover, OWED_MAX_AGE_MS } from './owedLine.js'
+import { createUnfinishedLine } from './llm/unfinishedLine.js'
 import { HIDDEN_NOTE, isRefusedStop, LEFT_OUT_LINE, refusedError, WITHHELD_LINE } from './llm/refusedAnswer.js'
 import { createRefusedTalk } from './llm/refusedTalk.js'
 import { idsIn, plain, sentText, tag, trimmed } from './lineTags.js'
@@ -2007,6 +2009,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     // 261227 (T820): the line she was handed is answered. Not by a line about
     // a hit: that turn was asked for the hit, not for the player's line.
     if (r.emitted && loopOwes(loop) && (loop._currentIterationTrigger ?? loop._triggerEvent) !== 'sei:attacked') owed.answered()
+    if (r.emitted) unfinished.said() // knows of a line, or a notice, only from a model on their computer
     return r
   }
   function _sendSayLine(loop, rawText, { emit = 'response' } = {}) {
@@ -2034,7 +2037,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       // open the door to a second line. It also counts as having spoken for
       // the player-message silence guard (the line IS already in chat).
       loop._spokeThisLoop = true
-      return { emitted: true, content: 'said (suppressed duplicate of your last line)' }
+      return { emitted: true, sent: true, content: 'said (suppressed duplicate of your last line)' }
     }
     // 260921: the same sentence again, with nothing from the player between.
     // 260925: checked per sentence, so a repeat riding beside something new
@@ -2137,7 +2140,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       }
 
       lastActionResult = 'said (sei chat)'
-      return { emitted: true, content: 'sent to chat' + repeatNote }
+      return { emitted: true, sent: true, content: 'sent to chat' + repeatNote }
     }
     // "Realistic typing" (config.realistic_typing): delay the in-world line as if
     // the bot read the player's message and then typed the reply. Reading keys on
@@ -2164,7 +2167,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     })
     if (busy && urgent) releaseChat(busy)
     lastActionResult = 'said'
-    return { emitted: true, content: 'said' + repeatNote }
+    return { emitted: true, sent: true, content: 'said' + repeatNote }
   }
 
   // 260617: emit EVERY say() tool call in the batch UP FRONT — before any
@@ -2180,6 +2183,11 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     if (!facesOn || typeof onFace !== 'function') return
     const face = resolveExpression(input?.expression, config?._seiFacePalette ?? null)
     if (face) { try { onFace(face) } catch {} }
+  }
+
+  /** 261231 (T891): which say() calls put a line in chat, not held back or empty (localTurn). */
+  function noteSent(loop, id, result) {
+    if (result.sent) (loop._sentSays ??= new Set()).add(id)
   }
 
   function emitSayCalls(loop, toolUses) {
@@ -2208,6 +2216,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
         const early = loop._earlySay
         loop._earlySay = null
         if (early.result.emitted) spoken = true
+        noteSent(loop, u.id, early.result)
         out.set(u.id, { type: 'tool_result', tool_use_id: u.id, content: early.result.content, is_error: false })
         continue
       }
@@ -2220,6 +2229,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       }
       const r = _emitSayLine(loop, u.input?.text)
       if (r.emitted) spoken = true
+      noteSent(loop, u.id, r)
       out.set(u.id, { type: 'tool_result', tool_use_id: u.id, content: r.content, is_error: false })
     }
     return out
@@ -2542,8 +2552,45 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
         return tellTerminalError(info)
       }
     : null
+  // 261231 (T891): only for a model on the player's own computer (the provider
+  // that has a warm-up): a line it has not finished in time is told in the app.
+  const unfinished = createUnfinishedLine({
+    onUnfinished: () => anthropic.notice?.('unfinished'),
+    loading: () => anthropic.warming?.() === true,
+    onLoading: () => anthropic.notice?.('loading'),
+    onAnswered: () => sendOllamaNotice({ reason: 'answered' }),
+    count: (key) => sessionActionStats.bumpOllama(key),
+  })
   /** Is the open record a line this loop was handed? */
   const loopOwes = (loop) => !!loop?._owes && loop._owes === owed.current
+
+  /**
+   * 261231 (T891): which messages hold a line of the player's, for a model on
+   * their computer. When a long job no longer fits its context the oldest steps
+   * are left out of the request, but not what was said (ollamaTrim.js).
+   */
+  function localTurn(loop) {
+    const state = (loop._localTurn ??= { cut: 0, lines: [] })
+    state.sent = loop._sentSays
+    state.owed = loopOwes(loop) ? state.lines.at(-1)?.at ?? null : null
+    return state
+  }
+  /** A line without what Sei wrote itself (ownPrompts): empty when none of it is theirs. */
+  function theirWords(text) {
+    for (const p of ownPrompts) text = text.replace(p, '')
+    return trimmed(text)
+  }
+  function noteLineTurn(loop, line) {
+    const words = theirWords(line.text)
+    if (!words) return
+    const messages = loop._internal.messages
+    const has = (m) => m.role === 'user' && m.content.some((b) => b?.type === 'text' && b.text.includes(line.tagged))
+    const at = messages.findLastIndex(has)
+    localTurn(loop).lines.push({
+      at: at >= 0 ? at : messages.findLastIndex((m) => m.role === 'user'),
+      text: `${playerLabel(line.who)}: ${words}`,
+    })
+  }
 
   // Called before every model call. A player line the loop has not been
   // handed before opens the record; a line that owes no reply (a group call,
@@ -2555,9 +2602,8 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     const line = loop._lastPlayerLine
     if (!line?.text?.trim() || line.owedNoted) return
     line.owedNoted = true
-    let text = line.tagged
-    for (const p of ownPrompts) text = text.replace(p, '')
-    text = trimmed(text)
+    if (anthropic.warmUp) noteLineTurn(loop, line)
+    const text = theirWords(line.tagged)
     if (!text) return
     const retry = loop._owedRetryOf ?? null
     loop._owedRetryOf = null
@@ -2576,6 +2622,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     const carry = (sent && owedCarry.get(sent)) || null
     if (carry) owedCarry.delete(sent)
     loop._owes = owed.openLine({ text, data: own, carry })
+    if (anthropic.warmUp) unfinished.line(loop._owes.at)
   }
 
   // The turn is over. Called after every runIterations, whether it returned or
@@ -2922,6 +2969,28 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     }).catch(() => {})
   }
   rebuildOnVisionSettle(anthropic)
+
+  /**
+   * 261231 (T891): a model on the player's computer loads and reads the fixed
+   * start of the prompt before the first line needs it. Nothing waits for it
+   * but the first model call. Only the Ollama provider has it. Not before she
+   * is in the world (startLocalModel): loading takes the whole processor on a
+   * computer without a graphics card, and the join has 30 s.
+   */
+  let inWorld = false
+  function warmUpLocalModel() {
+    if (!inWorld) return
+    anthropic.warmUp?.(() => ({ systemBlocks: cachedSystemBlocks, tools: combinedToolsFor() }))
+  }
+  function startLocalModel() {
+    if (inWorld) return
+    inWorld = true
+    warmUpLocalModel()
+  }
+  function leaveLocalModel() {
+    if (anthropic.warmUp) anthropic.dispose()
+    unfinished.stop()
+  }
 
   // Last result string from any registry.execute() this orchestrator has performed.
   // Fed back into the next personality turn via composeSnapshot's lastActionResult.
@@ -5048,6 +5117,7 @@ function maybeWarnByteCap(loop, warned) {
       // directly (e.g. a future queue drain). Single-emit either way: a given
       // tool_use_id is resolved by exactly one of the two paths.
       const r = _emitSayLine(loop, use.input?.text)
+      noteSent(loop, use.id, r)
       return { result: { type: 'tool_result', tool_use_id: use.id, content: r.content, is_error: false }, terminate: false }
     }
     if (use.name === 'remember') {
@@ -7794,6 +7864,7 @@ function maybeWarnByteCap(loop, warned) {
         namedUserBlocks: namedTurns(loop),
         signal: loop.abortController.signal,
         timeoutMs: Math.max(config.anthropic.timeout_ms, 8000),
+        ...(anthropic.warmUp ? { localTurn: { state: localTurn(loop) } } : {}),
       })
       if (isRefusedStop(resp.stopReason)) throw refusedError(resp)
       loop.appendAssistant(buildAssistantContent(resp))
@@ -7945,8 +8016,10 @@ function maybeWarnByteCap(loop, warned) {
     // 261126 (O5): reply_latency phases (actionStats.js). Timestamps only.
     let callStat = null
     try { callStat = sessionActionStats.noteLlmCallStart() } catch {}
+    unfinished.callStarted()
     let callAborted = false
     let callFailed = false
+    let localNumbers = null
     const newsShown = shownNews
     const callStartedAt = Date.now()
     const plan = planRequest(loop, true)
@@ -7966,6 +8039,7 @@ function maybeWarnByteCap(loop, warned) {
       // max_tokens must exceed budget_tokens; bump headroom accordingly.
       ...(budget > 0 ? { thinking: { type: 'enabled', budget_tokens: budget } } : {}),
       maxTokens: 1024 + (budget > 0 ? budget : 0),
+      ...(anthropic.warmUp ? { localTurn: { state: localTurn(loop), judge: true } } : {}),
       // /vision/v1/messages for the one post-visualize cloud turn; undefined
       // (the default) keeps the SDK on /v1/messages for every other turn.
       ...(visionPath ? { path: visionPath } : {}),
@@ -7974,6 +8048,7 @@ function maybeWarnByteCap(loop, warned) {
       // 260725: replaying a say() this turn already spoke (timeout retry).
       ...(loop._replaySay ? { spokenSay: { id: loop._replaySay.id, text: loop._replaySay.text } } : {}),
       })
+      localNumbers = resp?.localNumbers ?? null
       // 261230 (T857): a refused answer is a failed call. Nothing in it counts
       // and it never reaches the history (runIterations, llm/refusedAnswer.js).
       if (isRefusedStop(resp?.stopReason)) throw refusedError(resp)
@@ -8011,7 +8086,8 @@ function maybeWarnByteCap(loop, warned) {
       else callFailed = true
       throw err
     } finally {
-      try { sessionActionStats.noteLlmCallEnd(callStat, { aborted: callAborted, failed: callFailed }) } catch {}
+      try { sessionActionStats.noteLlmCallEnd(callStat, { aborted: callAborted, failed: callFailed, local: localNumbers }) } catch {}
+      unfinished.callEnded(callAborted ? 'cut' : callFailed ? 'failed' : 'ok')
       loop._llmCallInFlight = false
       // One-shot: consumed by this call, never by the next one.
       loop._replaySay = null
@@ -8078,6 +8154,11 @@ function maybeWarnByteCap(loop, warned) {
         // 261112: any part that cut her off mid-line (cutInOf).
         cutIn: pendingInterrupt?.cutIn ?? cutInOf(data),
       }
+      // T891, not built: when a model on the player's computer is still LOADING
+      // (not reading or writing), this abort throws the load away and the next
+      // call starts it again. The warm-up covers the first load of a session;
+      // a later one (Ollama unloads an idle model after 5 minutes) would need
+      // the call kept alive here and the line folded in when it returns.
       try { loop.abortController.abort() } catch {}
       // 261126 (O5): a claimed line never reaches handleDispatch; this fold
       // is its pickup (reply_latency `dispatch_ms`).
@@ -8426,6 +8507,8 @@ function maybeWarnByteCap(loop, warned) {
           anthropic.setBackend?.(backend)
           return
         }
+        // 261231 (T891): the model being left is not warmed up or judged any more.
+        leaveLocalModel()
         try {
           anthropic = createLlmProvider(config)
         } catch (err) {
@@ -8443,10 +8526,15 @@ function maybeWarnByteCap(loop, warned) {
           logger.warn?.(`[sei/orch] setBackend system rebuild failed: ${err?.message ?? err}`)
         }
         rebuildOnVisionSettle(anthropic)
+        warmUpLocalModel()
       } catch (err) {
         logger.warn?.(`[sei/orch] setBackend failed: ${err?.message ?? err}`)
       }
     },
+    /** 261231 (T891): the brain stops: a warm-up still running is cancelled, and nothing more is told. */
+    leaveLocalModel,
+    /** She is in the world (every spawn; the first one counts). */
+    startLocalModel,
     _internal: {
       personalityBucket,
       callPersonality,

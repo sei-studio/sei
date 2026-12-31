@@ -62,7 +62,7 @@ import { worldWaitCauseProps } from './launcherSeen';
 import { createDontStarveGameModule } from './games/dontstarve';
 import { createStardewGameModule } from './games/stardew';
 import type { GameId, WorldState, WorldStates } from '../shared/gameIpc';
-import { isCallActive, wasCallRecentlyActive, activeCallIds, clearAllCalls, liveCallsNow } from './voice/callState';
+import { isCallActive, wasCallRecentlyActive, activeCallIds, clearAllCalls, companionsOnCall, liveCallsNow } from './voice/callState';
 import { initCallOverlay, closeCallOverlay } from './callOverlay';
 import { trackScopedWrite, drainScopedWrites, isAccountTeardownActive, isScopeSwitchPending, onScopeSwitchStart } from './profile/scopeBarrier';
 import { sessionEndProps, isSessionFailure, type SessionEndProps } from './sessionEnd';
@@ -141,6 +141,7 @@ import {
   clearGameDashboard,
 } from './games/gameDashboardService';
 import { createMcSessionReporter } from './mcActionTelemetry';
+import { createOllamaGameNotice } from './ollamaGameNotice';
 import { createDstLivesReporter } from './games/dontstarve/sessionLives';
 import { createPlaySpans, waitingSpanEnd } from './playSpan';
 import { IpcChannel, lanHostWarning, forgeHostBlock, FORGE_HOST_BLOCKED, type LanState, type BotStatus, type LogBatch, type WizardProgressEvent, type ExpansionProgressEvent, type GenProgressEvent, type VisionCapability, type ChatMessage, type SpokenLineContext } from '../shared/ipc';
@@ -655,6 +656,20 @@ async function appendChatMessage(characterId: string, message: ChatMessage): Pro
 const playStartedAt = new Map<string, { at: number; game: GameId }>();
 /** 261011: Minecraft per-action outcome telemetry (mcActionTelemetry.ts). */
 const mcSessionReporter = createMcSessionReporter(capture);
+/** 261231 (T891): a model on the player's computer that cannot keep up with a game. */
+const ollamaGameNotice = createOllamaGameNotice({
+  file: () => bootPaths.ollamaNoticePath(),
+  canShow: () => mainWindow !== null && !mainWindow.isDestroyed(),
+  show: (characterId, notice) =>
+    pushChatMessage(characterId, {
+      id: `local-err-ollama-${randomUUID()}`,
+      role: 'companion',
+      text: notice.reason,
+      ts: Date.now(),
+      notice: { code: 'OLLAMA_GAME', ...notice },
+    }),
+  capture,
+});
 // 261104: DST deaths and respawns, folded into bot_session_ended.
 const dstLivesReporter = createDstLivesReporter();
 // 261213 (T684): a DST session spans world-closed rejoins and pauses (playSpan.ts).
@@ -1568,6 +1583,7 @@ async function bootstrap(): Promise<void> {
     // other games → gamedash:snapshot). Validated before the renderer sees it.
     onDashboard: publishGameDashboardSnapshot,
     onActionStats: (characterId, stats) => mcSessionReporter.stats(characterId, stats),
+    onOllamaNotice: (characterId, raw) => void ollamaGameNotice.note(characterId, raw),
     onDstLives: (characterId, raw) => dstLivesReporter.note(characterId, raw),
     onDstSession: (characterId, raw) => playSpans.note(characterId, raw),
     // 261011: the session's recent conversation, kept in memory for the
@@ -1988,6 +2004,9 @@ async function bootstrap(): Promise<void> {
         ...callSpeakersProps(speakers),
         // 261228 (T853): what the player's mic gave the call.
         ...callMicProps(mic),
+        // T871: companions on the call at its fullest, her included. Every
+        // companion of a group call sends its own voice_call_ended.
+        companions: companionsOnCall(id),
         // 261231 (T879): lines made but not played.
         ...callLinesProps(lines),
         // 261221 (T753): which voice spoke it (device / elevenlabs / fish /
@@ -2036,7 +2055,7 @@ async function bootstrap(): Promise<void> {
         updateHomeNextStep(id, (dir) => consumeNextStep(dir, Date.now(), { game }));
         return;
       }
-      void (async () => {
+      return (async () => {
         // 261014: the plan this greeting should raise, read BEFORE it is
         // marked used (consumeNextStep), so the two cannot race. A group
         // joiner only announces itself, so it gets none.

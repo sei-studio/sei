@@ -759,6 +759,7 @@ const api: RendererApi = {
   },
   llmListModels: (provider: string) => ipcRenderer.invoke(IpcChannel.llm.listModels, { provider }),
   llmCheckKey: (provider: string, key?: string) => ipcRenderer.invoke(IpcChannel.llm.checkKey, { provider, key }),
+  llmOllamaPicked: () => ipcRenderer.invoke(IpcChannel.llm.ollamaPicked),
   llmTest: (provider: string, model: string) =>
     ipcRenderer.invoke(IpcChannel.llm.test, { provider, model }),
   getLlmCapability: () => ipcRenderer.invoke(IpcChannel.llm.capabilityGet),

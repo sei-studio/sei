@@ -371,7 +371,9 @@ describe("the screen's sound beside the player's words (261228, T843)", () => {
     ] as const) {
       h.config = config;
       const c = await liveCall();
-      expect(c.dictation.onSpeechPause !== undefined, JSON.stringify(config)).toBe(on);
+      const cap = share();
+      c.dictation.onSpeechPause!(Date.now(), true);
+      expect(cap.playerPaused.mock.calls.length > 0, JSON.stringify(config)).toBe(on);
       c.end();
       await vi.advanceTimersByTimeAsync(2_000);
     }

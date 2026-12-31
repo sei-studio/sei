@@ -171,6 +171,7 @@ describe('sanitizeRendererReplyLatency', () => {
     const ab = sanitizeRendererReplyLatency({ ...raw, outcome: 'aborted' })!;
     expect(ab).toMatchObject({ abortCause: 'next_utterance', abortStage: 'line_queued' });
     expect(replyLatencyProps(ab)).toMatchObject({ abort_cause: 'next_utterance', abort_stage: 'line_queued' });
+    expect(sanitizeRendererReplyLatency({ ...raw, outcome: 'aborted', abort_cause: 'interrupt_button' })).toMatchObject({ abortCause: 'interrupt_button' });
     expect(sanitizeRendererReplyLatency({ ...raw, outcome: 'replied' })).not.toHaveProperty('abortCause');
     expect(sanitizeRendererReplyLatency({ ...raw, outcome: 'aborted', abort_cause: 'boredom' })).not.toHaveProperty('abortCause');
   });
@@ -322,6 +323,17 @@ describe('sanitizeRendererReplyLatency', () => {
     expect(chat).not.toHaveProperty('screen_stt_flush');
   });
 
+  it('keeps the T871 group-call fields end to end, and nothing that could name anybody', () => {
+    const raw = { surface: 'voice', path: 'app', turn: 1, ms: 900, outcome: 'silent', companions: 3, asked_first: 'named' };
+    const capture = vi.fn();
+    recordReplyLatency(sanitizeRendererReplyLatency(raw)!, capture);
+    expect(capture.mock.calls[0][1]).toMatchObject({ outcome: 'silent', companions: 3, asked_first: 'named' });
+    const bad = replyLatencyProps(sanitizeRendererReplyLatency({ ...raw, companions: -1, asked_first: 'Marv', name: 'Marv' })!);
+    expect(bad).not.toHaveProperty('companions');
+    expect(bad).not.toHaveProperty('asked_first');
+    expect(bad).not.toHaveProperty('name');
+  });
+
   it('a bad count drops only itself; counts never ride on non-voice samples', () => {
     const s = sanitizeRendererReplyLatency({
       surface: 'voice',
@@ -438,6 +450,19 @@ describe('parseBotReplyLatency', () => {
     const voice = replyLatencyProps({ surface: 'voice', path: 'in_game', turn: 1, ms: 900, outcome: 'replied', sayEmit: 'stream', phases: { say_ready_ms: 5 } as never });
     expect(voice).not.toHaveProperty('say_emit');
     expect(voice).not.toHaveProperty('say_ready_ms');
+  });
+
+  it('carries what Ollama measured for the call (261231, T891); junk drops alone', () => {
+    const base = { type: 'reply-latency', origin: 'game', turn: 1, ms: 9000, outcome: 'replied', via: 'say' };
+    const nums = {
+      ollama_load_ms: 12, ollama_prompt_tokens: 17_800, ollama_cached_tokens: 14_600, ollama_prompt_ms: 5100,
+      ollama_output_tokens: 38, ollama_output_ms: 2600,
+    };
+    expect(replyLatencyProps(parseBotReplyLatency({ ...base, ...nums })!)).toMatchObject(nums);
+    const junk = replyLatencyProps(parseBotReplyLatency({ ...base, ...nums, ollama_load_ms: 'x', ollama_model: '/home/me' })!)!;
+    expect(junk).not.toHaveProperty('ollama_load_ms');
+    expect(junk).not.toHaveProperty('ollama_model');
+    expect(junk.ollama_prompt_tokens).toBe(17_800);
   });
 
   it('carries how a line was sent on bot samples (261227); junk drops alone', () => {
