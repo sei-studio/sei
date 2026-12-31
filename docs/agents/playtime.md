@@ -177,6 +177,16 @@ stays in Settings > Account because it is an account setting).
   `stop`; main applies stop sequences and the length cap client-side
   (`bot/brain/llm/openaiReasoning.js`, `openaiCompat.ts`). Other
   OpenAI-compatible providers are unchanged.
+- OpenAI models from gpt-5.4 on (and every -pro, -codex, -cyber id) refuse
+  function tools on `/chat/completions` unless the effort is `none`, or always
+  (261231, issue #65). On OpenAI's own address both layers send them to
+  `/v1/responses` (`openaiRoute.js` picks endpoint and effort,
+  `openaiResponses.js` builds the request; the events are read by the same
+  wire as the ChatGPT plan). A 400 that names the effort moves the model one
+  step on for the session, so an unknown id is not dead. A custom base URL
+  stays on `/chat/completions`. New model: check its page for the lowest
+  effort and add it to `responsesEffort` and `MODEL_PRICES`, then run
+  `scripts/openai-own-key-check.ts` with a key.
 
 ## Usage ledger (replies and own-key spend)
 

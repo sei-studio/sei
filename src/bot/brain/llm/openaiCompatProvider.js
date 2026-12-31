@@ -6,6 +6,8 @@
 //
 // Notes:
 //   - Streaming is OFF. The bot loop consumes a non-streaming response.
+//     Except OpenAI's models from gpt-5.4 on, which need /v1/responses for
+//     tool calls (openaiRoute.js) and stream there (openaiResponses.js).
 //   - Tool calls use OpenAI's `tools[].function` shape. Each function's
 //     `arguments` is a JSON string the adapter parses back into an object.
 //   - Anthropic `system` blocks are flattened to a single string and prepended
@@ -20,6 +22,8 @@ import {
   openAIResponseToAnthropic,
 } from './messageMappers.js'
 import { openaiTokenFields } from './openaiReasoning.js'
+import { alongOpenAIRoute, openaiRoute, ownKeyHttpError } from './openaiRoute.js'
+import { buildOwnKeyResponsesBody, streamOwnKeyResponses } from './openaiResponses.js'
 import { callTimeoutError } from './callTimeout.js'
 
 const CAPABILITIES_BY_KIND = {
@@ -87,7 +91,40 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
   if (!baseURL) throw new Error(`openai-compat provider '${kind}': baseURL missing`)
   if (!apiKey)  throw new Error(`openai-compat provider '${kind}': api_key missing in llm.providers.${kind}.api_key`)
 
-  async function call({ systemBlocks, tools, messages, signal, timeoutMs, maxTokens = 1024 }) {
+  const call = (p) => alongOpenAIRoute(kind, baseURL, model, (route) => (route.api === 'responses' ? callResponses(p, route.effort) : callChat(p, route.effort)))
+
+  async function callResponses({ systemBlocks, tools, messages, signal, timeoutMs = defaultTimeoutMs, maxTokens = 1024 }, effort) {
+    const controller = new AbortController()
+    const onParentAbort = () => controller.abort()
+    if (signal?.aborted) controller.abort()
+    else signal?.addEventListener('abort', onParentAbort, { once: true })
+    // The limit starts again on every chunk: it cuts a stalled answer, not a long one.
+    let timedOut = false
+    let timer
+    const arm = () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => { timedOut = true; controller.abort() }, timeoutMs)
+    }
+    arm()
+    try {
+      return await streamOwnKeyResponses(baseURL, apiKey, {
+        fetchImpl,
+        body: buildOwnKeyResponsesBody({ model, system: systemBlocks, messages, tools, effort, maxTokens }),
+        signal: controller.signal,
+        onChunk: arm,
+      })
+    } catch (err) {
+      if (timedOut && !signal?.aborted) throw callTimeoutError(kind, timeoutMs)
+      // The orchestrator reads `status`, as from the chat path.
+      const status = /^openai API (\d{3}):/.exec(err?.message ?? '')?.[1]
+      throw status ? Object.assign(err, { status: Number(status) }) : err
+    } finally {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onParentAbort)
+    }
+  }
+
+  async function callChat({ systemBlocks, tools, messages, signal, timeoutMs, maxTokens = 1024 }, effort) {
     const systemText = flattenSystemBlocks(systemBlocks)
     const body = {
       model,
@@ -95,7 +132,7 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
       // max_tokens; they get max_completion_tokens with reasoning headroom and
       // a low reasoning_effort (openaiReasoning.js). Everything else keeps
       // max_tokens. This adapter never sends `stop`.
-      ...openaiTokenFields(kind, model, maxTokens).fields,
+      ...openaiTokenFields(kind, model, maxTokens, effort).fields,
       messages: anthropicToOpenAIMessages(messages, systemText),
       // DeepSeek V4: disable thinking mode (reasoning_content round-trip is
       // not implementable over plain OpenAI-compat; see constant above).
@@ -140,7 +177,7 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
     }
     if (!resp.ok) {
       const text = await resp.text().catch(() => '')
-      throw Object.assign(new Error(`${kind} API ${resp.status}: ${text.slice(0, 500)}`), { status: resp.status, headers: resp.headers })
+      throw Object.assign(ownKeyHttpError(kind, resp.status, text), { status: resp.status, headers: resp.headers })
     }
     const data = await resp.json()
     return openAIResponseToAnthropic(data)
@@ -164,7 +201,13 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
     buildCachedSystem,
     setAuthToken: () => {},
     get model() { return model },
-    capabilities: CAPABILITIES_BY_KIND[kind] ?? { vision: false, cached: false, local: false },
+    // A getter: a refusal can move the model to the Responses API mid-session.
+    // The two flags are the ChatGPT-plan provider's, for the same models and
+    // the same API (chatgptProvider.js says what they are for).
+    get capabilities() {
+      const c = CAPABILITIES_BY_KIND[kind] ?? { vision: false, cached: false, local: false }
+      return openaiRoute(kind, baseURL, model).api === 'responses' ? { ...c, toolSteps: true, streams: true } : c
+    },
     kind,
   }
 }

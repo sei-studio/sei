@@ -15,6 +15,10 @@
  *     strip) and the FIRST_TOKEN_TIMEOUT_FLOOR_MS floor (DeepSeek QUEUES under
  *     load instead of 429ing; a stalled request must never be fast-retried,
  *     and this adapter never retries anything).
+ *   - OpenAI's models from gpt-5.4 on go to /v1/responses
+ *     (bot/brain/llm/openaiRoute.js), read by runResponses in
+ *     chatgptResponses.ts. The one request that is sent again is one OpenAI
+ *     refused for its reasoning effort, changed.
  *
  * Timeout semantics: the timer is armed at max(caller timeout, per-provider
  * floor) and RE-ARMED on every received chunk while streaming, so it acts as
@@ -26,7 +30,9 @@ import type { LlmCallParams, LlmProvider, LlmResult, LlmToolUse } from './types'
 import { webPageError } from './webPage';
 import { requestDeadline, timeoutOr } from './timeout';
 import { openaiTokenFields } from '../../bot/brain/llm/openaiReasoning.js';
-import { applyStopSequences, charCapFor, createStreamGate } from './chatgptResponses';
+import { alongOpenAIRoute, ownKeyHttpError } from '../../bot/brain/llm/openaiRoute.js';
+import { buildOwnKeyResponsesBody, ownKeyResponsesUsage, streamOwnKeyResponses } from '../../bot/brain/llm/openaiResponses.js';
+import { applyStopSequences, charCapFor, createStreamGate, runResponses } from './chatgptResponses';
 import {
   anthropicToOpenAIMessages,
   anthropicToolsToOpenAITools,
@@ -53,6 +59,7 @@ export function buildRequestBody(
   model: string,
   p: LlmCallParams,
   stream: boolean,
+  effort?: string | null,
 ): Record<string, unknown> {
   let systemText = flattenSystem(p.system);
   // Forced tool_choice rides the request AND the prompt: the note costs
@@ -64,7 +71,7 @@ export function buildRequestBody(
   // Their stop sequences are applied on our side instead (call()).
   // 261222 (T776): so are xAI's: Grok's reasoning models 400 on `stop`
   // (providerRejectsStop in openaiReasoning.js).
-  const tok = openaiTokenFields(kind, model, p.maxTokens);
+  const tok = openaiTokenFields(kind, model, p.maxTokens, effort);
   const body: Record<string, unknown> = {
     model,
     ...tok.fields,
@@ -140,9 +147,45 @@ export function createOpenAICompatProvider(opts: {
   const { kind, apiKey, baseUrl, model } = opts;
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch;
 
-  async function call(p: LlmCallParams): Promise<LlmResult> {
+  const call = (p: LlmCallParams): Promise<LlmResult> =>
+    alongOpenAIRoute(kind, baseUrl, model, (route) =>
+      route.api === 'responses' ? callResponses(p, route.effort) : callChat(p, route.effort),
+    );
+
+  async function callResponses(p: LlmCallParams, effort: string | null): Promise<LlmResult> {
+    const timeoutMs = effectiveTimeoutMs(kind, p.timeoutMs);
+    const controller = new AbortController();
+    const onParentAbort = (): void => controller.abort();
+    if (p.signal?.aborted) controller.abort();
+    else p.signal?.addEventListener('abort', onParentAbort, { once: true });
+    const deadline = requestDeadline(controller, timeoutMs);
+    try {
+      return await runResponses(p, controller.signal, {
+        stream: (sinks) =>
+          streamOwnKeyResponses(baseUrl, apiKey, {
+            ...sinks,
+            fetchImpl,
+            body: buildOwnKeyResponsesBody({ ...p, model, effort }),
+            onChunk: () => deadline.rearm(),
+            onResponse: (resp: Response) => {
+              if (/^text\/html\b/i.test(resp.headers?.get?.('content-type') ?? '')) throw webPageError();
+            },
+          }),
+        usage: ownKeyResponsesUsage,
+        // Keep reading after a cut: tool calls and the usage come last.
+        readOn: true,
+      });
+    } catch (err) {
+      throw timeoutOr(err, deadline, p.signal, kind, timeoutMs);
+    } finally {
+      deadline.clear();
+      p.signal?.removeEventListener('abort', onParentAbort);
+    }
+  }
+
+  async function callChat(p: LlmCallParams, effort: string | null): Promise<LlmResult> {
     const wantStream = typeof p.onTextDelta === 'function';
-    const body = buildRequestBody(kind, model, p, wantStream);
+    const body = buildRequestBody(kind, model, p, wantStream, effort);
     // A reasoning model (or any Grok model) got no `stop`, and an OpenAI
     // reasoning model a budget above maxTokens (its reasoning headroom): cut
     // the visible text on our side, the same gate
@@ -173,7 +216,7 @@ export function createOpenAICompatProvider(opts: {
       });
       if (!resp.ok) {
         const text = await resp.text().catch(() => '');
-        throw new Error(`${kind} API ${resp.status}: ${text.slice(0, 500)}`);
+        throw ownKeyHttpError(kind, resp.status, text);
       }
       // A streamed read would skip every line of a login page and end empty.
       if (/^text\/html\b/i.test(resp.headers?.get?.('content-type') ?? '')) throw webPageError();

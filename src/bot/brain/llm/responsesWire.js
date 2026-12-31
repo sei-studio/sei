@@ -99,8 +99,9 @@ function toolResultOutput(content) {
  *                 refers to nothing server-side, and reasoning models reject a
  *                 function_call id that arrives without its reasoning item.
  * thinking / redacted_thinking / server tool blocks (Anthropic-only) drop.
+ * `namespace: null` for tools that were sent flat (openaiResponses.js).
  */
-export function anthropicToResponsesInput(messages) {
+export function anthropicToResponsesInput(messages, { namespace = TOOL_NAMESPACE } = {}) {
   const out = []
   for (const msg of Array.isArray(messages) ? messages : []) {
     if (!msg) continue
@@ -136,7 +137,7 @@ export function anthropicToResponsesInput(messages) {
             type: 'function_call',
             call_id: String(blk.id ?? ''),
             name: String(blk.name ?? ''),
-            namespace: TOOL_NAMESPACE,
+            ...(namespace ? { namespace } : {}),
             arguments: JSON.stringify(blk.input ?? {}),
           })
         }
@@ -162,14 +163,19 @@ export function anthropicToolsToResponsesTools(tools) {
     type: 'namespace',
     name: TOOL_NAMESPACE,
     description: TOOL_NAMESPACE_DESCRIPTION,
-    tools: tools.filter(t => t && t.name).map(t => ({
-      type: 'function',
-      name: t.name,
-      description: t.description ?? '',
-      parameters: t.input_schema ?? { type: 'object', properties: {} },
-      strict: false,
-    })),
+    tools: functionTools(tools),
   }]
+}
+
+/** The function tools alone, for a route that takes them without a namespace. */
+export function functionTools(tools) {
+  return tools.filter(t => t && t.name).map(t => ({
+    type: 'function',
+    name: t.name,
+    description: t.description ?? '',
+    parameters: t.input_schema ?? { type: 'object', properties: {} },
+    strict: false,
+  }))
 }
 
 /** Prompt note that backs up a forced tool choice (mirrors main's mapper). */
@@ -463,7 +469,7 @@ const STREAM_ERROR_STATUS = {
   request_timeout: 504,
 }
 
-function streamErrorStatus(error) {
+export function streamErrorStatus(error) {
   for (const k of [error?.code, error?.type]) {
     if (typeof k === 'string' && STREAM_ERROR_STATUS[k]) return STREAM_ERROR_STATUS[k]
   }
@@ -478,16 +484,13 @@ function streamErrorStatus(error) {
  * (e.g. the model hit its own output cap) still returns what arrived, with
  * stopReason 'max_tokens', so callers that tolerate a truncated turn keep it.
  */
-export function finalizeResponses(acc) {
+export function finalizeResponses(acc, dialect = PLAN_DIALECT) {
   const { state } = acc
   if (state.status === 'failed') {
-    throw classifyResponsesError({ status: streamErrorStatus(state.error), body: { error: state.error }, phase: 'stream' })
+    throw dialect.streamError(state.error)
   }
   if (state.status !== 'completed' && state.status !== 'incomplete') {
-    const e = new Error('CHATGPT_STREAM_INTERRUPTED: the response stream ended before it completed')
-    e.code = 'CHATGPT_STREAM_INTERRUPTED'
-    e.retryable = true
-    throw e
+    throw dialect.interrupted()
   }
   // Authoritative output when the terminal event carried it; else the
   // accumulated items in output order.
@@ -532,7 +535,7 @@ export function finalizeResponses(acc) {
   const stopReason = state.status === 'incomplete'
     ? (state.incompleteReason === 'max_output_tokens' ? 'max_tokens' : state.incompleteReason)
     : state.refusal ? 'refusal' : toolUses.length > 0 ? 'tool_use' : 'end_turn'
-  return { text, toolUses, content, usage: normalizeResponsesUsage(state.usage), stopReason }
+  return { text, toolUses, content, usage: dialect.usage(state.usage), stopReason }
 }
 
 // ─── Errors ──────────────────────────────────────────────────────────────
@@ -700,6 +703,29 @@ export async function errorFromResponse(resp) {
 }
 
 /**
+ * How a route words its failures and counts its usage. This one is the
+ * ChatGPT plan's; a player's own OpenAI key has its own (openaiResponses.js).
+ */
+const PLAN_DIALECT = {
+  httpError: errorFromResponse,
+  streamError: (error) => classifyResponsesError({ status: streamErrorStatus(error), body: { error }, phase: 'stream' }),
+  interrupted() {
+    const e = new Error('CHATGPT_STREAM_INTERRUPTED: the response stream ended before it completed')
+    e.code = 'CHATGPT_STREAM_INTERRUPTED'
+    e.retryable = true
+    return e
+  },
+  connectionError(err) {
+    const e = new Error(`CHATGPT_CONNECTION_FAILED: the network connection to ChatGPT failed (${err?.message ?? String(err)})`, { cause: err })
+    e.code = 'CHATGPT_CONNECTION_FAILED'
+    e.phase = 'stream'
+    e.retryable = true
+    return e
+  },
+  usage: normalizeResponsesUsage,
+}
+
+/**
  * Run one streamed request body through `fetchImpl` and fold it. Shared
  * transport for both layers: `onChunk` fires on every received network chunk
  * (both layers re-arm their idle timers there), `onEvent` sees every parsed
@@ -716,9 +742,11 @@ export async function errorFromResponse(resp) {
  *   onEvent?: (ev: object) => void,
  *   onTextDelta?: (text: string) => (void | Promise<void>),
  *   onCall?: (call: {id: string, name: string, input: object}) => void,
+ *   onResponse?: (resp: any) => void,
+ *   dialect?: typeof PLAN_DIALECT,
  * }} opts
  */
-export async function streamResponses({ fetchImpl, url, token, body, signal, onChunk, onEvent, onTextDelta, onCall }) {
+export async function streamResponses({ fetchImpl, url, token, body, signal, onChunk, onEvent, onTextDelta, onCall, onResponse, dialect = PLAN_DIALECT }) {
   let resp
   try {
     resp = await fetchImpl(url, {
@@ -732,9 +760,10 @@ export async function streamResponses({ fetchImpl, url, token, body, signal, onC
       signal,
     })
   } catch (err) {
-    throw transportError(err, signal)
+    throw transportError(err, signal, dialect)
   }
-  if (!resp.ok) throw await errorFromResponse(resp)
+  if (!resp.ok) throw await dialect.httpError(resp)
+  onResponse?.(resp)
   const acc = createResponsesAccumulator()
   const parser = createSseParser()
   const handle = async (events) => {
@@ -758,7 +787,7 @@ export async function streamResponses({ fetchImpl, url, token, body, signal, onC
       try {
         chunk = await reader.read()
       } catch (err) {
-        throw transportError(err, signal)
+        throw transportError(err, signal, dialect)
       }
       const { done, value } = chunk
       if (done) break
@@ -778,7 +807,7 @@ export async function streamResponses({ fetchImpl, url, token, body, signal, onC
   // abort throws, so the caller's timeout and preempt branches run.
   if (signal?.aborted) throw abortError()
   await handle(parser.flush())
-  return finalizeResponses(acc)
+  return finalizeResponses(acc, dialect)
 }
 
 function abortError() {
@@ -795,14 +824,8 @@ function abortError() {
  * CHATGPT_CONNECTION_FAILED, the cause kept for diagnostics. Anything else
  * passes through untouched.
  */
-function transportError(err, signal) {
+function transportError(err, signal, dialect) {
   if (signal?.aborted) return err?.name === 'AbortError' ? err : abortError()
-  if (err instanceof TypeError || err?.name === 'TypeError') {
-    const e = new Error(`CHATGPT_CONNECTION_FAILED: the network connection to ChatGPT failed (${err?.message ?? String(err)})`, { cause: err })
-    e.code = 'CHATGPT_CONNECTION_FAILED'
-    e.phase = 'stream'
-    e.retryable = true
-    return e
-  }
+  if (err instanceof TypeError || err?.name === 'TypeError') return dialect.connectionError(err)
   return err
 }
