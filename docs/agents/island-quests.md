@@ -52,7 +52,7 @@ const off = window.sei.quests.onDone((d) => ...);    // { quests: [{ id, who }],
 
 **Minecraft, who is who** (`whoIs` in `local.ts`). A companion never counts, also when the bot was not told about the other one yet. The only person in the world is the player. With more: the name they said, else the one who was the only person there before, else `ask`. A stranger's deed is never counted, and the name typed into Sei is not taken for a name in Minecraft. Creative and spectator mode do not count.
 
-**The companion hears it too** (`behaviors/chat.js`): "Kai just got the advancement "Diamonds!"", as an event of the game in her transcript. It never starts a turn, as the wrong "ran a command" line before it never did; at most three in ten seconds.
+**The companion hears it too** (`behaviors/chat.js`): "Kai just got the advancement "Diamonds!"", as an event of the game in her transcript. It never starts a turn, as the wrong "ran a command" line before it never did; at most three of one player in ten seconds.
 
 ## Numbers
 

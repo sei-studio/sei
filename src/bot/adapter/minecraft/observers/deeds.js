@@ -11,6 +11,7 @@
 //   {type:'deed', game:'minecraft', deed:'alone', by}   the only person here
 import { parseAdvancement } from './advancements.js'
 import { droppedItemName } from './entities.js'
+import { tossSourceAt } from './itemSources.js'
 
 /** The same thing again within this time is one thing. */
 const AGAIN_MS = 30_000
@@ -19,6 +20,8 @@ export const SETTLE_MS = 5_000
 const MOST_PEOPLE = 20
 const CREATIVE = 1, SPECTATOR = 3
 
+/** 'Item' is what it is called up to 1.10. */
+const isItem = (e) => ['item', 'item_stack', 'Item'].includes(e?.name)
 const lower = (n) => String(n ?? '').toLowerCase()
 
 /** Everybody in the world who is no companion. */
@@ -31,19 +34,20 @@ export function watchDeeds(bot, config, post) {
   if (!bot || typeof bot.on !== 'function' || typeof post !== 'function') return
   const said = new Map()
   const alone = new Set()
-  /** Items she threw down herself: picking one up is no find. */
-  const hers = new Set()
+  /** Items that she or somebody else threw down: picking one up is no find. */
+  const thrown = new Set()
   let settle = null
 
   const tell = (deed, by, how) => {
     if (!deed || !by || lower(by) === lower(bot.username)) return
     const people = peopleHere(bot, config?._seiCompanions)
     if (!people.some((n) => lower(n) === lower(by))) return
-    const key = `${deed} ${lower(by)} ${how}`, now = Date.now()
+    const mode = bot.players?.[by]?.gamemode
+    const creative = mode === CREATIVE || mode === SPECTATOR
+    const key = `${deed} ${lower(by)} ${how} ${creative}`, now = Date.now()
     if (now - (said.get(key) ?? 0) < AGAIN_MS) return
     said.set(key, now)
-    const mode = bot.players?.[by]?.gamemode
-    post({ type: 'deed', game: 'minecraft', deed, by, people, how, ...(mode === CREATIVE || mode === SPECTATOR ? { creative: true } : {}) })
+    post({ type: 'deed', game: 'minecraft', deed, by, people, how, ...(creative ? { creative: true } : {}) })
   }
   const safe = (fn) => (...a) => { try { fn(...a) } catch { /* never into the event loop */ } }
 
@@ -55,15 +59,17 @@ export function watchDeeds(bot, config, post) {
   }))
   bot.on('entitySpawn', safe((e) => {
     const at = e?.position, me = bot.entity?.position
-    if (!at || !me || !(e.name === 'item' || e.name === 'item_stack')) return
-    if (Math.hypot(at.x - me.x, at.z - me.z) > 0.8 || at.y - me.y < 0.8 || at.y - me.y > 1.8) return
-    hers.add(e.id)
-    if (hers.size > 64) hers.delete(hers.values().next().value)
+    if (!at || !me || !isItem(e)) return
+    const up = at.y - me.y, hers = Math.hypot(at.x - me.x, at.z - me.z) <= 0.8 && up >= 0.8 && up <= 1.8
+    if (!hers && !tossSourceAt(bot, at)) return
+    thrown.add(e.id)
+    if (thrown.size > 64) thrown.delete(thrown.values().next().value)
   }))
   bot.on('playerCollect', safe((collector, item) => {
-    if (!collector?.username || droppedItemName(item)?.name !== 'diamond') return
-    // Handed over by her or by somebody else (itemSources.js knows who threw it).
-    if (hers.has(item.id) || bot._seiItemSources?.tags?.get?.(item.id)?.toss) return
+    if (!collector?.username || !isItem(item) || thrown.has(item.id)) return
+    // Up to 1.10 mineflayer does not find it in the metadata; there it lies as {blockId}.
+    const id = Object.values(item.metadata ?? {}).find((v) => v?.blockId > 0)?.blockId
+    if ((droppedItemName(item)?.name ?? bot.registry?.items?.[id]?.name) !== 'diamond') return
     tell('diamond', collector.username, 'seen')
   }))
   bot.on('entityEquip', safe((e) => {

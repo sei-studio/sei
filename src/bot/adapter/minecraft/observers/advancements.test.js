@@ -1,6 +1,6 @@
 // The game's message about an advancement (T904): the quest book's proof and
 // the companion's fact. The shapes are what a real server sends; the whole way
-// from the server is in scripts/quest-deeds-live.mjs.
+// from the server is in scripts/quest-deeds-live.vitest.ts.
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startChat } from '../behaviors/chat.js'
@@ -106,9 +106,11 @@ describe('what the quest book is told', () => {
   })
   it('sees a diamond picked up, unless somebody threw it', () => {
     const { bot, posts } = watched()
-    bot._seiItemSources = { tags: new Map([[8, { toss: { kind: 'player', name: 'Kai' } }]]) }
     const item = (id, name = 'diamond') => ({ id, name: 'item', getDroppedItem: () => ({ name, count: 1 }) })
     const kai = { id: 2, username: 'Kai' }
+    // From his own hands, 1.3 above where he stands.
+    bot.players.Kai.entity = { position: { x: 5, y: 64, z: 5 } }
+    bot.emit('entitySpawn', { id: 8, name: 'Item', position: { x: 5.1, y: 65.32, z: 5 } })
     bot.emit('playerCollect', kai, item(8))
     bot.emit('playerCollect', kai, item(9, 'dirt'))
     // Her own, from her hands.
@@ -116,7 +118,8 @@ describe('what the quest book is told', () => {
     bot.emit('playerCollect', kai, item(7))
     bot.emit('playerCollect', { id: 1, username: 'Sui' }, item(5))
     expect(posts).toEqual([])
-    bot.emit('playerCollect', kai, item(6))
+    bot.registry = { items: { 264: { name: 'diamond' } } }
+    bot.emit('playerCollect', kai, { id: 6, name: 'Item', metadata: [0, 0, '', null, { blockId: 264, itemCount: 1 }] }) // up to 1.10
     bot.emit('playerCollect', kai, item(4))
     expect(posts).toHaveLength(1)
     expect(posts[0]).toMatchObject({ deed: 'diamond', by: 'Kai', how: 'seen' })

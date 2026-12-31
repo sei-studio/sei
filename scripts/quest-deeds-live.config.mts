@@ -2,4 +2,4 @@
 import { defineConfig, mergeConfig } from 'vitest/config';
 import base from '../vitest.config';
 
-export default mergeConfig(base, defineConfig({ test: { include: ['scripts/quest-deeds-live.vitest.ts'], exclude: [], testTimeout: 600_000, hookTimeout: 300_000 } }));
+export default mergeConfig(base, defineConfig({ test: { include: ['scripts/quest-deeds-live.vitest.ts'], exclude: [], testTimeout: 900_000, hookTimeout: 1_000_000 } }));

@@ -124,7 +124,7 @@ export function lineAudience(bot, speaker, roster, addressed) {
   return { addressedKind, otherHumans }
 }
 
-/** At most this many in ADVANCEMENT_WINDOW_MS: a cheat gives all of them at once. */
+/** At most this many of one player in ADVANCEMENT_WINDOW_MS: a cheat gives all of them at once. */
 const ADVANCEMENT_MOST = 3
 const ADVANCEMENT_WINDOW_MS = 10_000
 
@@ -153,9 +153,9 @@ export function startChat(bot, config, orchestrator = null) {
    */
   const noteAdvancement = (a) => {
     const now = Date.now()
-    while (advancements.length && now - advancements[0] > ADVANCEMENT_WINDOW_MS) advancements.shift()
-    if (!a.title || advancements.length >= ADVANCEMENT_MOST) return
-    advancements.push(now)
+    while (advancements.length && now - advancements[0].at > ADVANCEMENT_WINDOW_MS) advancements.shift()
+    if (!a.title || advancements.filter((x) => x.who === a.who).length >= ADVANCEMENT_MOST) return
+    advancements.push({ who: a.who, at: now })
     const mine = sameName(a.who, bot.username)
     const roster = Array.isArray(config?._seiCompanions) ? config._seiCompanions : []
     const isOwner = !mine && !roster.some((c) => sameName(a.who, c)) &&
