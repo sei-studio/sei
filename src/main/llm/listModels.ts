@@ -173,7 +173,8 @@ export async function listProviderModels(provider: ProviderKind, typedKey?: stri
       const data = (await fetchJson(`${base}/models`, { authorization: `Bearer ${key}` })) as {
         data?: Array<{ id?: string }>;
       };
-      ids = (data?.data ?? []).map((m) => m?.id ?? '').filter(Boolean);
+      // 261231 (T898): a retired id would only run as its replacement.
+      ids = (data?.data ?? []).map((m) => m?.id ?? '').filter((id) => Boolean(id) && !isRetiredModel(provider, id, { baseURL: base }));
     }
     return { models: ids.map((id) => ({ id, vision: modelVision(provider, id) })) };
   } catch (err) {

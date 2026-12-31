@@ -36,8 +36,15 @@ const later = [
 ]
 
 let fake
-beforeAll(async () => { fake = await startFakeOpenAI() })
-afterAll(() => fake.close())
+// Before any of the old ids below was shut down (modelRetirement.js).
+beforeAll(async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-01T00:00:00Z') })
+  fake = await startFakeOpenAI()
+})
+afterAll(() => {
+  vi.useRealTimers()
+  return fake.close()
+})
 beforeEach(() => {
   fake.reset()
   _resetOpenAIRoutesForTests()

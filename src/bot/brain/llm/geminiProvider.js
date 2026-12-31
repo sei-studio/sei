@@ -21,7 +21,7 @@ export function createGeminiProvider(config, { fetchImpl = globalThis.fetch } = 
   // in llmCatalogSync.test.js); a parsed config carries the Zod default anyway.
   // 261221 (T759): a retired id (gemini-2.5-flash, the old default that
   // onboarding saved into many configs) runs the current default instead.
-  const model = mapRetiredModel('gemini', pcfg.model || GEMINI_REPLACEMENT_MODEL)
+  const model = mapRetiredModel('gemini', pcfg.model || GEMINI_REPLACEMENT_MODEL, undefined, { baseURL })
   const defaultTimeoutMs = config.anthropic?.timeout_ms ?? 20_000
 
   if (!apiKey) throw new Error(`gemini provider: api_key missing in llm.providers.gemini.api_key`)

@@ -9,6 +9,10 @@
 // answer as a bare `not_found`, showed "try again in a moment" and retried it
 // on calls ("Reconnecting…", 4 failed requests per spoken line).
 //
+// 261231 (T898): Groq says 400 `model_decommissioned` ("has been
+// decommissioned and is no longer supported"), Together 400
+// `model_not_available` ("Unable to access non-serverless model x").
+//
 // This module only RECOGNISES the answer, from the status and the provider's
 // error body (code / status / message) first and its wording second (bodies
 // are cut at 500 chars, so the JSON may not parse). Main tags it
@@ -27,6 +31,8 @@ export const MODEL_NOT_FOUND_CODE = 'MODEL_NOT_FOUND'
 // tools/images", which are other classes).
 const MODEL_TEXT_RE =
   /model_not_found|no longer available|models\/[^\s"|]+ is not found|model[^|"]{0,80}(?:not found|does not exist|has been (?:deprecated|retired|discontinued|shut down)|is (?:deprecated|retired|discontinued))|not_found_error[^|]{0,80}model/
+
+const GONE_CODES = new Set(['model_not_found', 'model_decommissioned', 'model_not_available'])
 
 function asObj(v) {
   return v && typeof v === 'object' ? /** @type {Record<string, unknown>} */ (v) : null
@@ -90,7 +96,7 @@ export function isModelUnavailableError(err) {
   // Structural first: OpenAI's code, Gemini's NOT_FOUND status on a model call.
   if (body) {
     const code = typeof body.code === 'string' ? body.code.toLowerCase() : ''
-    if (code === 'model_not_found') return true
+    if (GONE_CODES.has(code)) return true
     const bodyStatus = typeof body.status === 'string' ? body.status.toUpperCase() : ''
     const bodyMsg = typeof body.message === 'string' ? body.message.toLowerCase() : ''
     if (bodyStatus === 'NOT_FOUND' && /\bmodels?\b/.test(bodyMsg)) return true
@@ -100,7 +106,7 @@ export function isModelUnavailableError(err) {
   if (status === 404 || status === 410) return MODEL_TEXT_RE.test(text)
   // A retired model can come back as a 400 on some gateways; only its exact
   // wording counts there.
-  return /no longer available to new users|model_not_found/.test(text)
+  return /no longer available to new users|model_not_found|model_decommissioned|model_not_available/.test(text)
 }
 
 /**

@@ -186,13 +186,13 @@ export function createOpenAICompatProvider(opts: {
   async function callChat(p: LlmCallParams, effort: string | null): Promise<LlmResult> {
     const wantStream = typeof p.onTextDelta === 'function';
     const body = buildRequestBody(kind, model, p, wantStream, effort);
-    // A reasoning model (or any Grok model) got no `stop`, and an OpenAI
-    // reasoning model a budget above maxTokens (its reasoning headroom): cut
+    // A reasoning model (or any Grok model) got no `stop`, and a model we send
+    // an effort to a budget above maxTokens (its reasoning headroom): cut
     // the visible text on our side, the same gate
     // the ChatGPT-plan path uses, so a fabricated "\nPlayer:" line is never
     // shown or spoken and a voice line stays near its budget.
     const clientStops = !('stop' in body) && !!p.stopSequences?.length;
-    const clientCap = 'max_completion_tokens' in body ? charCapFor(p.maxTokens) : Infinity;
+    const clientCap = 'max_completion_tokens' in body || 'reasoning_effort' in body ? charCapFor(p.maxTokens) : Infinity;
     const timeoutMs = effectiveTimeoutMs(kind, p.timeoutMs);
 
     const controller = new AbortController();

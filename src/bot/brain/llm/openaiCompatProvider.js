@@ -25,6 +25,7 @@ import { openaiTokenFields } from './openaiReasoning.js'
 import { alongOpenAIRoute, openaiRoute, ownKeyHttpError } from './openaiRoute.js'
 import { buildOwnKeyResponsesBody, streamOwnKeyResponses } from './openaiResponses.js'
 import { callTimeoutError } from './callTimeout.js'
+import { mapRetiredModel } from './modelRetirement.js'
 
 const CAPABILITIES_BY_KIND = {
   openai:     { vision: true,  cached: true,  local: false },
@@ -50,7 +51,7 @@ const CAPABILITIES_BY_KIND = {
 // defaults in src/bot/config.js. Exported so llmCatalogSync.test.js pins all
 // three tables together (no more gpt-4o-mini/grok-2 drift).
 export const COMPAT_DEFAULT_MODELS = {
-  openai:     'gpt-5-mini',
+  openai:     'gpt-6-luna',
   grok:       'grok-4',
   openrouter: 'anthropic/claude-haiku-4.5',
   // 260816: the legacy 'deepseek-chat' alias was DISCONTINUED 2026-07-24;
@@ -58,10 +59,10 @@ export const COMPAT_DEFAULT_MODELS = {
   deepseek:   'deepseek-v4-flash',
   qwen:       'qwen-plus',
   mistral:    'mistral-large-latest',
-  together:   'meta-llama/Llama-3.3-70B-Instruct-Turbo',
-  groq:       'llama-3.3-70b-versatile',
-  fireworks:  'accounts/fireworks/models/llama-v3p1-70b-instruct',
-  cerebras:   'llama-3.3-70b',
+  together:   'zai-org/GLM-5.3-Flash',
+  groq:       'openai/gpt-oss-120b',
+  fireworks:  'accounts/fireworks/models/glm-5p3-flash',
+  cerebras:   'gpt-oss-120b',
   perplexity: 'sonar',
 }
 
@@ -85,7 +86,9 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
   const pcfg = config.llm?.providers?.[kind] ?? {}
   const apiKey = pcfg.api_key ?? ''
   const baseURL = pcfg.base_url ?? defaultBaseURL
-  const model = pcfg.model ?? COMPAT_DEFAULT_MODELS[kind] ?? 'gpt-5-mini'
+  // 261231 (T898): an id the provider shut down runs its replacement, as in
+  // geminiProvider.js; never on a custom base URL.
+  const model = mapRetiredModel(kind, pcfg.model ?? COMPAT_DEFAULT_MODELS[kind] ?? COMPAT_DEFAULT_MODELS.openai, undefined, { baseURL })
   const defaultTimeoutMs = config.anthropic?.timeout_ms ?? 20_000
 
   if (!baseURL) throw new Error(`openai-compat provider '${kind}': baseURL missing`)

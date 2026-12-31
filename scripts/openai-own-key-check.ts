@@ -24,7 +24,7 @@ import type { LlmCallParams } from '../src/main/llm/types';
 import { costUsd, normalizeUsage, priceFor } from '../src/shared/llmUsage';
 
 const BASE = 'https://api.openai.com/v1';
-const ALL = ['gpt-5.4-mini', 'gpt-5.4', 'gpt-5.5', 'gpt-5.6-luna', 'gpt-5.6-terra', 'gpt-6-luna', 'gpt-6-sol', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-5-mini', 'gpt-4o-mini'];
+const ALL = ['gpt-5.4-mini', 'gpt-5.4', 'gpt-5.5', 'gpt-5.6-luna', 'gpt-5.6-terra', 'gpt-6-luna', 'gpt-6-sol', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-5.2'];
 const args = process.argv.slice(2);
 const run = args.includes('--run');
 const picked = args.filter((a) => !a.startsWith('--'));

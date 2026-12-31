@@ -166,6 +166,17 @@ stays in Settings > Account because it is an account setting).
   the key test, one "pick another model" line in chat and on a call (no
   Reconnecting retry), `model` in the bot's LLM telemetry. `surface_error`
   carries `model_id` / `model_remapped` (`surfaceModelProps`).
+- Retired ids of the OpenAI-compatible providers (261231, T898): five defaults
+  were dead (gpt-5-mini since 2026-12-11). `SHUTDOWNS` in `modelRetirement.js`
+  maps exact ids from their shutdown date to the model the provider names;
+  gpt-4o(-mini) and gpt-4.1(-mini) follow on 2027-01-14. It is applied when a
+  provider is built, in the model list, in Playtime's My keys and in
+  `surfaceModelProps`, and never on a base URL that is not the provider's own.
+  To retire an id: add the row; to change a default: `DEFAULT_MODELS`, bot
+  `config.js`, `COMPAT_DEFAULT_MODELS`. A test of an old id must set the date.
+- Defaults that cannot stop thinking (gpt-oss on Groq and Cerebras, GLM-5.3 on
+  Together and Fireworks) get `reasoning_effort: low` and 2048 more
+  `max_tokens` (`hostedReasoningEffort`). Their other models are sent as before.
 - Gemini 3 thought signatures: a replayed functionCall must carry the
   `thoughtSignature` Gemini sent, or the next request is a 400.
   `bot/brain/llm/geminiThoughtSignatures.js` keeps them by tool_use id for
@@ -175,8 +186,7 @@ stays in Settings > Account because it is an account setting).
   `openai` only: `max_completion_tokens` (visible budget plus reasoning
   headroom), `reasoning_effort` minimal (gpt-5 / -mini / -nano) or low, and no
   `stop`; main applies stop sequences and the length cap client-side
-  (`bot/brain/llm/openaiReasoning.js`, `openaiCompat.ts`). Other
-  OpenAI-compatible providers are unchanged.
+  (`bot/brain/llm/openaiReasoning.js`, `openaiCompat.ts`).
 - OpenAI models from gpt-5.4 on (and every -pro, -codex, -cyber id) refuse
   function tools on `/chat/completions` unless the effort is `none`, or always
   (261231, issue #65). On OpenAI's own address both layers send them to

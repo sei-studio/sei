@@ -74,10 +74,10 @@ export function buildLlmInitSection(
     typeof pc.model === 'string' && pc.model.trim()
       ? pc.model.trim()
       : DEFAULT_MODELS[provider as keyof typeof DEFAULT_MODELS];
-  // 261221 (T759): a stored id the provider retired runs the current default
-  // (the bot maps it too; mapping here keeps the session's model_id honest).
-  const model = picked ? mapRetiredModel(provider, picked, (line: string) => console.warn(`[sei] ${line}`)) : picked;
   const baseUrl = typeof pc.base_url === 'string' && pc.base_url.trim() ? pc.base_url.trim() : undefined;
+  // 261221 (T759): a stored id the provider retired runs its replacement
+  // (the bot maps it too; mapping here keeps the session's model_id honest).
+  const model = picked ? mapRetiredModel(provider, picked, (line: string) => console.warn(`[sei] ${line}`), { baseURL: baseUrl }) : picked;
   return {
     provider,
     api_key: apiKey,
