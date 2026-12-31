@@ -90,6 +90,8 @@ vi.mock('../src/renderer/src/lib/voice/audioQueue', () => ({
     enqueue: () => {},
     enqueueStream: () => ({ push: () => {}, end: () => {}, fail: () => {} }),
     speaking: () => false,
+    hasLines: () => false,
+    dropSpeaker: () => {},
     clear: () => {},
     duck: () => {},
     setOutputMuted: () => {},
