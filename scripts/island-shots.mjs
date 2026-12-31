@@ -695,6 +695,8 @@ async function forms() {
   await shot(page, 'forms-create');
   await page.locator('[data-island-close]').click();
   await page.waitForTimeout(400);
+  await page.getByRole('button', { name: 'Leave' }).click(); // it asks first, there is something typed
+  await page.waitForTimeout(400);
 
   // The page of a made-up companion (the built-in ones cannot be edited), from her house.
   await page.evaluate(() => document.activeElement?.blur());

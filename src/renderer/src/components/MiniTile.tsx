@@ -66,6 +66,7 @@ const TILE_VIEWS = new Set<View['kind']>([
   'add-character',
   'character',
   'chat',
+  'call',
   'voice-call',
   'draw',
   'settings',

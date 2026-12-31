@@ -19,7 +19,12 @@ export function PlayerFace(): React.ReactElement {
   return (
     <i
       className={styles.youFace}
-      style={{ background: `url("${assetUrl(`people/${PLAYER_FIGURE}.png`)}") ${-x * TIMES}px ${-y * TIMES}px / auto ${192 * TIMES}px` }}
+      style={{
+        backgroundImage: `url("${assetUrl(`people/${PLAYER_FIGURE}.png`)}")`,
+        backgroundPosition: `${-x * TIMES}px ${-y * TIMES}px`,
+        backgroundSize: `auto ${192 * TIMES}px`,
+        backgroundRepeat: 'no-repeat',
+      }}
       aria-hidden="true"
     />
   );
