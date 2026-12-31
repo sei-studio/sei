@@ -200,14 +200,15 @@ export function FleetBoard3D({
   /** The turn is fired and still coming down. */
   const landing = salvo && active && game.turn === 'player' && (!!pending || shotsNow === 0);
   /** Clicks on open water that could not count: the counter (or the turn line, while shots land) gives a small shake. */
-  const [nudges, setNudges] = useState(0);
+  const [nudge, setNudge] = useState<{ at: 'counter' | 'turn'; n: number } | null>(null);
   useEffect(() => {
     setPicks([]);
   }, [gameId, status, game?.turn]);
   useEffect(() => {
-    setNudges(0);
+    setNudge(null);
   }, [gameId, landing, game?.turn]);
-  const nudgeClass = nudges === 0 ? '' : nudges % 2 ? hud.nudgeA : hud.nudgeB;
+  const nudgeClass = (at: 'counter' | 'turn'): string => (nudge?.at !== at ? '' : nudge.n % 2 ? hud.nudgeA : hud.nudgeB);
+  const shake = (at: 'counter' | 'turn'): void => setNudge({ at, n: nudge?.at === at ? nudge.n + 1 : 1 });
   const picked = (pos: GridPos): boolean => picks.some((p) => samePos(p, pos));
   const allPicked = salvo && canFire && picks.length === shotsNow;
   const enemyFleet = useMemo(() => (game ? enemyShips(game) : []), [game]);
@@ -499,7 +500,7 @@ export function FleetBoard3D({
   /** A click or key on a square: the classic game fires, otherwise it is picked or taken back. */
   function tap(pos: GridPos): void {
     if (!game || !canFireAt(game, pos)) return;
-    if (landing) setNudges(nudges + 1);
+    if (landing) shake('turn');
     if (!canFire) return;
     if (!salvo) {
       fire([pos]);
@@ -512,7 +513,7 @@ export function FleetBoard3D({
       setPicks([...picks, pos]);
       playTableSound('place');
     } else {
-      setNudges(nudges + 1);
+      shake('counter');
     }
   }
 
@@ -683,7 +684,7 @@ export function FleetBoard3D({
               className={
                 shimmer
                   ? `${hud.turnChip} ${hud.thinking}${watched ? '' : ` ${hud.unwatched}`}`
-                  : `${hud.turnChip} ${landing ? nudgeClass : ''}`
+                  : `${hud.turnChip} ${landing ? nudgeClass('turn') : ''}`
               }
               aria-live="polite"
             >
@@ -808,7 +809,7 @@ export function FleetBoard3D({
                     >
                       {t('Fire')}
                     </Button>
-                    <span className={`${hud.turnChip} ${nudgeClass}`} aria-hidden="true">
+                    <span className={`${hud.turnChip} ${nudgeClass('counter')}`} aria-hidden="true">
                       {count}
                     </span>
                   </div>
