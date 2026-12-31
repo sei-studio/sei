@@ -1177,8 +1177,11 @@ built for the loop itself.
     The first change is the ages in the recent conversation ("[5s ago]"); after
     an action it is the old snapshot that is dropped, after `remember` the
     memory. Qwen3.5 only goes back to saved points, 512 tokens before the end
-    of an earlier prompt; the warm-up leaves one near the end of the fixed
-    part. Keep anything that changes behind what does not.
+    of an earlier prompt. The warm-up leaves one near the end of the fixed
+    part, and it is still used after several lines and after a request of
+    another kind (tested with 0.8b). Llama 3.1's template moves the tool list
+    to the newest user message, so after an action only the system prompt is
+    reused. Keep anything that changes behind what does not.
   - The token estimate (`ollamaContext.js` and `.ts`, mirrored) is pinned
     against four real tokenizers in `src/main/llm/__fixtures__`.
 - **"Let me check" then nothing (sei#62, ChatGPT plan, 0.7.1):** the typed
