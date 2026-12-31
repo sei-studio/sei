@@ -540,7 +540,11 @@ export function createAudioQueue(
           all.set(new Uint8Array(c), off);
           off += c.byteLength;
         }
-        playBuffer(all.buffer, item.characterId, item.rate, item.text, item.onDone, item.failed ? null : item.onTrouble);
+        // A failed one plays out what arrived; that is not the whole line, and
+        // it is reported where it failed (as on the stream path below).
+        const { onDone, onTrouble } = item;
+        if (item.failed) playBuffer(all.buffer, item.characterId, item.rate, item.text, onDone && (() => onDone(false)));
+        else playBuffer(all.buffer, item.characterId, item.rate, item.text, onDone, onTrouble);
       };
       if (item.ended || item.failed) playCollected();
       else {

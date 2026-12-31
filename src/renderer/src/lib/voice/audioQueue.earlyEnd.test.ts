@@ -258,6 +258,17 @@ describe('a line whose audio is all here at once (T879)', () => {
     }
   });
 
+  it('a whole clip that failed part way is heard, but not as the whole line', async () => {
+    const { heard, line } = rig();
+    const half = line('half of it', { parts: 1, fail: true, blob: true });
+    await pass(20);
+    FakeAudio.all[0].fire('playing');
+    FakeAudio.all[0].fire('ended');
+    expect(heard).toEqual(['half of it']);
+    expect(half.done.mock.calls).toEqual([[false]]);
+    expect(half.trouble).toEqual([]);
+  });
+
   it('an error body in place of the audio is a lost line, not a spoken one', async () => {
     const enc = new TextEncoder();
     const bodies = ['{"error":"upstream"}', '<!doctype html>\n<p>502</p>', '[]', 'Zu viele Anfragen für heute'];
