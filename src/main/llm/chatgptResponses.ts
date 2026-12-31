@@ -114,6 +114,105 @@ export function createStreamGate(opts: {
   };
 }
 
+/** What the wire reports back while it reads one answer (streamResponses). */
+interface ResponsesSinks {
+  signal: AbortSignal;
+  onTextDelta: (d: string) => Promise<void>;
+  onEvent: (ev: { response?: { usage?: unknown } } | null) => void;
+  onCall: (c: unknown) => void;
+}
+
+/**
+ * Read one Responses answer for a main-side caller: the text goes through the
+ * gate (stop sequences, length cap), and the result has the layer's shape.
+ * Shared by the ChatGPT plan and own OpenAI keys (openaiCompat.ts).
+ */
+export async function runResponses(
+  p: LlmCallParams,
+  signal: AbortSignal,
+  opts: {
+    stream: (sinks: ResponsesSinks) => Promise<unknown>;
+    usage: (raw: unknown) => unknown;
+    /** After a cut, read the answer to its end instead of aborting it. */
+    readOn?: boolean;
+  },
+): Promise<LlmResult> {
+  // The stream is cut on our side (stop sequence or length cap) through
+  // its own controller, so a cut never reads as the caller's cancel.
+  const inner = new AbortController();
+  const onOuter = (): void => inner.abort();
+  if (signal.aborted) inner.abort();
+  else signal.addEventListener('abort', onOuter, { once: true });
+  const gate = createStreamGate({
+    stops: p.stopSequences,
+    maxChars: charCapFor(p.maxTokens),
+    forward: p.onTextDelta ? (d: string) => p.onTextDelta!(d) : undefined,
+    onCut: () => {
+      if (!opts.readOn) inner.abort();
+    },
+  });
+  const calls: LlmToolUse[] = [];
+  // The last usage any event carried, for a stream we cut before
+  // response.completed (that is where usage normally arrives).
+  let seenUsage: unknown = undefined;
+  let sawText = false;
+  let r: { text: string; toolUses: LlmToolUse[]; usage: LlmResult['usage']; stopReason: string | null };
+  try {
+    r = (await opts.stream({
+      signal: inner.signal,
+      onTextDelta: (d: string) => {
+        if (d && !sawText) {
+          sawText = true;
+          p.onFirstToken?.();
+        }
+        return gate.push(d);
+      },
+      onEvent: (ev) => {
+        if (ev?.response?.usage) seenUsage = ev.response.usage;
+      },
+      onCall: (c) => {
+        calls.push(c as LlmToolUse);
+      },
+    })) as typeof r;
+  } catch (err) {
+    // Our own cut ended the stream early: what was kept IS the answer.
+    if (!gate.cut || signal.aborted) throw err;
+    r = { text: '', toolUses: calls, usage: opts.usage(seenUsage) as LlmResult['usage'], stopReason: null };
+  } finally {
+    signal.removeEventListener('abort', onOuter);
+  }
+  await gate.flush();
+
+  let text = r.text;
+  let toolUses = r.toolUses;
+  let stopReason = r.stopReason;
+  if (gate.cut) {
+    text = gate.text.trim();
+    stopReason = gate.cut === 'stop' ? 'stop_sequence' : 'max_tokens';
+  } else {
+    const stopped = applyStopSequences(text, p.stopSequences);
+    if (stopped.stopped) {
+      text = stopped.text.trim();
+      stopReason = 'stop_sequence';
+    }
+  }
+  if (p.toolChoice && toolUses.length === 0 && text) {
+    const input = parseToolJsonFallback(text);
+    if (input) {
+      toolUses = [{ id: `toolu_fallback_${Date.now()}`, name: p.toolChoice.name, input }];
+      text = '';
+      stopReason = 'tool_use';
+    }
+  }
+  const content = synthesizeContent(text, toolUses);
+  if (p.onContentBlock) {
+    for (const blk of content) {
+      try { p.onContentBlock(blk as Anthropic.Messages.ContentBlock); } catch { /* sink errors never break a call */ }
+    }
+  }
+  return { content, toolUses, text, usage: r.usage, stopReason };
+}
+
 export function createChatgptProvider(opts: {
   model: string;
   reasoningEffort?: string | null;
@@ -135,83 +234,10 @@ export function createChatgptProvider(opts: {
       toolChoice: p.toolChoice,
       reasoningEffort: opts.reasoningEffort ?? null,
     });
-    // The stream is cut on our side (stop sequence or length cap) through
-    // its own controller, so a cut never reads as the caller's cancel.
-    const inner = new AbortController();
-    const onOuter = (): void => inner.abort();
-    if (signal.aborted) inner.abort();
-    else signal.addEventListener('abort', onOuter, { once: true });
-    const gate = createStreamGate({
-      stops: p.stopSequences,
-      maxChars: charCapFor(p.maxTokens),
-      forward: p.onTextDelta ? (d: string) => p.onTextDelta!(d) : undefined,
-      onCut: () => inner.abort(),
+    return runResponses(p, signal, {
+      stream: (sinks) => streamResponses({ ...sinks, fetchImpl, url, token, body, onChunk }),
+      usage: normalizeResponsesUsage,
     });
-    const calls: LlmToolUse[] = [];
-    // The last usage any event carried, for a stream we cut before
-    // response.completed (that is where usage normally arrives).
-    let seenUsage: unknown = undefined;
-    let sawText = false;
-    let r: { text: string; toolUses: LlmToolUse[]; usage: LlmResult['usage']; stopReason: string | null };
-    try {
-      r = (await streamResponses({
-        fetchImpl,
-        url,
-        token,
-        body,
-        signal: inner.signal,
-        onChunk,
-        onTextDelta: (d: string) => {
-          if (d && !sawText) {
-            sawText = true;
-            p.onFirstToken?.();
-          }
-          return gate.push(d);
-        },
-        onEvent: (ev: { response?: { usage?: unknown } } | null) => {
-          if (ev?.response?.usage) seenUsage = ev.response.usage;
-        },
-        onCall: (c) => {
-          calls.push(c as LlmToolUse);
-        },
-      })) as typeof r;
-    } catch (err) {
-      // Our own cut ended the stream early: what was kept IS the answer.
-      if (!gate.cut || signal.aborted) throw err;
-      r = { text: '', toolUses: calls, usage: normalizeResponsesUsage(seenUsage), stopReason: null };
-    } finally {
-      signal.removeEventListener('abort', onOuter);
-    }
-    await gate.flush();
-
-    let text = r.text;
-    let toolUses = r.toolUses;
-    let stopReason = r.stopReason;
-    if (gate.cut) {
-      text = gate.text.trim();
-      stopReason = gate.cut === 'stop' ? 'stop_sequence' : 'max_tokens';
-    } else {
-      const stopped = applyStopSequences(text, p.stopSequences);
-      if (stopped.stopped) {
-        text = stopped.text.trim();
-        stopReason = 'stop_sequence';
-      }
-    }
-    if (p.toolChoice && toolUses.length === 0 && text) {
-      const input = parseToolJsonFallback(text);
-      if (input) {
-        toolUses = [{ id: `toolu_fallback_${Date.now()}`, name: p.toolChoice.name, input }];
-        text = '';
-        stopReason = 'tool_use';
-      }
-    }
-    const content = synthesizeContent(text, toolUses);
-    if (p.onContentBlock) {
-      for (const blk of content) {
-        try { p.onContentBlock(blk as Anthropic.Messages.ContentBlock); } catch { /* sink errors never break a call */ }
-      }
-    }
-    return { content, toolUses, text, usage: r.usage, stopReason };
   }
 
   async function call(p: LlmCallParams): Promise<LlmResult> {

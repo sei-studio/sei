@@ -18,6 +18,8 @@ const { createOpenAICompatProvider } = await import('./llm/openaiCompat');
 const { createGeminiProvider } = await import('./llm/gemini');
 const { surfaceErrorClass } = await import('./surfaceErrorClass');
 const { checkOwnKey, ownKeyVerdict } = await import('./llm/checkKey');
+const { testProvider } = await import('./llm/listModels');
+const { _resetOpenAIRoutesForTests } = await import('../bot/brain/llm/openaiRoute.js');
 const { ownKeyFailureOf } = await import('../shared/ownKeyFailure');
 
 const params = { maxTokens: 50, system: 'sys', messages: [{ role: 'user' as const, content: 'hi' }] };
@@ -119,27 +121,39 @@ describe('the key check', () => {
   let chat: () => Promise<Response>;
   let list: () => Promise<Response>;
   const seen: string[] = [];
+  const answered = reply(200, { choices: [{ message: { content: 'h' } }], usage: {} });
+  // OpenAI's default runs on /responses (T896), which is always asked to stream.
+  const streamed = async (): Promise<Response> => {
+    const output = [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'h' }] }];
+    const done = { type: 'response.completed', response: { status: 'completed', output, usage: {} } };
+    return new Response(`data: ${JSON.stringify(done)}\n\n`, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
   const hang = (signal?: AbortSignal | null) => new Promise<Response>((_, rej) => {
     signal?.addEventListener('abort', () => rej(Object.assign(new Error('This operation was aborted'), { name: 'AbortError' })));
   });
   beforeEach(() => {
     seen.length = 0;
-    chat = reply(200, { choices: [{ message: { content: 'h' } }], usage: {} });
+    chat = answered;
     list = reply(200, { data: [{ id: 'm' }] });
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
       seen.push(new Headers(init?.headers).get('authorization') ?? '');
-      const r = /\/models(\?|$)/.test(String(url)) ? list : chat;
+      const r = /\/models(\?|$)/.test(String(url)) ? list : chat === answered && String(url).endsWith('/responses') ? streamed : chat;
       return (r as unknown) === hang ? hang(init?.signal) : r();
     });
   });
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
+    _resetOpenAIRoutesForTests();
   });
 
   it('asks with the typed key, without a saved one', async () => {
     expect(await checkOwnKey('openai', 'sk-typed')).toBe('ok');
     expect(new Set(seen)).toEqual(new Set(['Bearer sk-typed']));
+    // The chat request itself passed, not only the list.
+    list = reply(403, {});
+    expect(await checkOwnKey('openai', 'sk-typed')).toBe('ok');
+    expect(await checkOwnKey('groq', 'sk-typed')).toBe('ok');
   });
 
   it('no credit shows on the chat, though the list works', async () => {
@@ -178,6 +192,39 @@ describe('the key check', () => {
   ])('lets them switch: %s', async (_name, set) => {
     await set();
     expect(await checkOwnKey('openai', 'k')).toBe('ok');
+  });
+
+  describe('OpenAI and an organisation it has not verified', () => {
+    const refused = (param: string | null) => reply(400, { error: { message: 'Your organization must be verified to stream this model.', param } });
+    const whole = reply(200, { status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'h' }] }], usage: {} });
+    const asked: unknown[] = [];
+    const answers = (streaming: () => Promise<Response>, not: () => Promise<Response>) => {
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        if (/\/models(\?|$)/.test(String(url))) return list();
+        const { stream } = JSON.parse(String(init?.body)) as { stream?: boolean };
+        asked.push(stream);
+        return stream ? streaming() : not();
+      });
+    };
+    beforeEach(() => { asked.length = 0; _resetOpenAIRoutesForTests(); });
+
+    it('is fine when the model answers without streaming', async () => {
+      answers(refused('stream'), whole);
+      expect(await testProvider('openai', '', 'k')).toMatchObject({ ok: true });
+      expect(await checkOwnKey('openai', 'k')).toBe('ok');
+      expect(asked).toEqual([true, false, false]);
+    });
+
+    it('is not "ok" when the model refuses every request', async () => {
+      for (const param of ['stream', null]) {
+        _resetOpenAIRoutesForTests();
+        answers(refused(param), refused(param));
+        expect(await checkOwnKey('openai', 'k'), String(param)).toBe('model_refused');
+      }
+      const noEffort = reply(400, { error: { message: 'no', param: 'reasoning.effort' } });
+      answers(noEffort, noEffort);
+      expect(await checkOwnKey('openai', 'k')).toBe('model_refused');
+    });
   });
 
   // The review's working keys (T823): in, or a way in ("Switch anyway"), never a dead end.

@@ -306,9 +306,10 @@ export interface LlmListModelsResult {
  * llm:check-key (T823): can this key answer? 'no_credit', 'rejected' and
  * 'region' are the provider's own words; 'maybe_rejected' is a 401 web page,
  * which a firewall can send too; 'unreachable' is no answer from the
- * provider. Any other trouble is 'ok': it is not about the key.
+ * provider; 'model_refused' is a key that works with a model that will not
+ * answer it. Any other trouble is 'ok': it is not about the key.
  */
-export type OwnKeyVerdict = 'ok' | 'no_credit' | 'rejected' | 'maybe_rejected' | 'region' | 'unreachable';
+export type OwnKeyVerdict = 'ok' | 'no_credit' | 'rejected' | 'maybe_rejected' | 'region' | 'unreachable' | 'model_refused';
 
 /** llm:test — a 1-token probe through the main-process provider layer. */
 export type LlmTestResult = { ok: true; latencyMs: number } | { ok: false; error: string };

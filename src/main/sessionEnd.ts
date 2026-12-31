@@ -68,6 +68,7 @@ function errorEndReason(status: Extract<BotStatus, { kind: 'error' }>): SessionE
     case 'BYOK_QUOTA':
       return 'rate_limited';
     case 'INVALID_API_KEY':
+    case 'MODEL_NOT_FOUND':
       return 'error';
     case 'MODDED_HOST_REJECTED':
     case 'ONLINE_MODE_REJECTED':

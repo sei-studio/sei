@@ -201,7 +201,8 @@ export function surfaceModelProps(
       : '';
   const stored = picked || (provider === 'chatgpt' ? '' : defaultModels[provider] || '');
   if (!stored) return { model_id: null, model_remapped: false };
-  const r = resolveRetiredModel(provider, stored);
+  const base = (entry as { base_url?: unknown } | null | undefined)?.base_url;
+  const r = resolveRetiredModel(provider, stored, { baseURL: typeof base === 'string' ? base.trim() : null });
   const kind = provider === 'ollama' ? 'ollama' : provider === 'chatgpt' ? 'chatgpt' : 'byok';
   return {
     model_id: reportableModelId(kind, provider, r.model.slice(0, 80)),

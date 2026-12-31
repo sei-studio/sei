@@ -376,7 +376,7 @@ const ConfigObjectSchema = z.object({
     // FIRST, then here. (qwen deliberately stays 'qwen-plus' in both — an old
     // plan said qwen3-max, superseded.)
     providers: z.object({
-      openai:     z.object({ api_key: z.string().default(''), model: z.string().default('gpt-5-mini'),                                        base_url: z.string().url().optional() }).default({}),
+      openai:     z.object({ api_key: z.string().default(''), model: z.string().default('gpt-6-luna'),                                        base_url: z.string().url().optional() }).default({}),
       gemini:     z.object({ api_key: z.string().default(''), model: z.string().default('gemini-3.5-flash-lite'),                             base_url: z.string().url().optional() }).default({}),
       grok:       z.object({ api_key: z.string().default(''), model: z.string().default('grok-4'),                                            base_url: z.string().url().optional() }).default({}),
       openrouter: z.object({ api_key: z.string().default(''), model: z.string().default('anthropic/claude-haiku-4.5'),                        base_url: z.string().url().optional() }).default({}),
@@ -387,10 +387,10 @@ const ConfigObjectSchema = z.object({
       // international accounts override base_url via provider_config.
       qwen:       z.object({ api_key: z.string().default(''), model: z.string().default('qwen-plus'),                                         base_url: z.string().url().optional() }).default({}),
       mistral:    z.object({ api_key: z.string().default(''), model: z.string().default('mistral-large-latest'),                              base_url: z.string().url().optional() }).default({}),
-      together:   z.object({ api_key: z.string().default(''), model: z.string().default('meta-llama/Llama-3.3-70B-Instruct-Turbo'),           base_url: z.string().url().optional() }).default({}),
-      groq:       z.object({ api_key: z.string().default(''), model: z.string().default('llama-3.3-70b-versatile'),                           base_url: z.string().url().optional() }).default({}),
-      fireworks:  z.object({ api_key: z.string().default(''), model: z.string().default('accounts/fireworks/models/llama-v3p1-70b-instruct'), base_url: z.string().url().optional() }).default({}),
-      cerebras:   z.object({ api_key: z.string().default(''), model: z.string().default('llama-3.3-70b'),                                     base_url: z.string().url().optional() }).default({}),
+      together:   z.object({ api_key: z.string().default(''), model: z.string().default('zai-org/GLM-5.3-Flash'),                             base_url: z.string().url().optional() }).default({}),
+      groq:       z.object({ api_key: z.string().default(''), model: z.string().default('openai/gpt-oss-120b'),                               base_url: z.string().url().optional() }).default({}),
+      fireworks:  z.object({ api_key: z.string().default(''), model: z.string().default('accounts/fireworks/models/glm-5p3-flash'),           base_url: z.string().url().optional() }).default({}),
+      cerebras:   z.object({ api_key: z.string().default(''), model: z.string().default('gpt-oss-120b'),                                      base_url: z.string().url().optional() }).default({}),
       perplexity: z.object({ api_key: z.string().default(''), model: z.string().default('sonar'),                                              base_url: z.string().url().optional() }).default({}),
       // 261017 (issue #46): ChatGPT plan. api_key carries the short-lived
       // OAuth ACCESS token main hands over (never the refresh token);
