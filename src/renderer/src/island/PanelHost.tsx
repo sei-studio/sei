@@ -32,6 +32,7 @@ import { LeaveModal } from './LeaveModal';
 import { ArcadePage } from './arcade/ArcadePage';
 import { YourLook } from './look/YourLook';
 import { PanelRail } from './PanelRail';
+import { PortalPage } from './portal/PortalPage';
 import { Town } from './Town';
 import { closePanel, goBack, trackBack } from './panelNav';
 import { hasRail, isForm, isPanel, panelLayout, placeOf, RAIL_W, SIDE_PANEL_MIN_W } from './panelRules';
@@ -59,6 +60,8 @@ function screenTitle(t: ReturnType<typeof useT>, view: View, name: string | unde
       return t('Your look');
     case 'arcade':
       return t('Arcade');
+    case 'portal':
+      return t('Portal');
     case 'settings':
       return t('Settings');
     case 'credits':
@@ -221,6 +224,8 @@ export function PanelHost({ children }: PanelHostProps): React.ReactElement {
             <YourLook onBack={goBack} />
           ) : view.kind === 'arcade' ? (
             <ArcadePage view={view} />
+          ) : view.kind === 'portal' ? (
+            <PortalPage view={view} />
           ) : (
             <>
               <header className={styles.head}>

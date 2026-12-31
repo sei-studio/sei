@@ -1,0 +1,69 @@
+/* The Portal (T904). The places come from tiles.ts, the shared parts from ../page.module.css. */
+.room {
+  background: var(--navy-solid);
+}
+
+.room .game {
+  position: absolute;
+  overflow: hidden;
+  text-align: left;
+  border-radius: 0;
+}
+
+.game img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+}
+
+button.game:hover img,
+button.game:focus-visible img {
+  filter: brightness(1.12);
+}
+
+.room .game:focus-visible {
+  outline: 4px solid var(--isl-blue);
+  outline-offset: -4px;
+}
+
+.shade {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 56px 24px 18px;
+  font-weight: 700;
+  line-height: 1.1;
+  background: linear-gradient(#101f4500, #101f45cc 56px, #101f45e6);
+}
+
+[data-big-names] .shade {
+  font-size: 32px;
+}
+
+.shelf {
+  position: absolute;
+  inset: auto 0 0;
+}
+
+.shelf .shade {
+  padding: 44px 16px 10px;
+  font-size: 21px;
+}
+
+.info {
+  left: 0;
+  right: 0;
+  padding: 112px 24px 24px;
+  background: linear-gradient(#101f4500, #101f45bb 80px, #101f45e6);
+}
+
+/* A quiet button that must be seen on a picture. */
+.info [data-portal-steps] {
+  background: #233862;
+}
+
+.info [data-portal-steps]:hover:enabled {
+  background: #2e4675;
+}

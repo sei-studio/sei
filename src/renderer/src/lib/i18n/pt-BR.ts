@@ -2935,4 +2935,6 @@ export const PT_BR: Record<string, string> = {
   "Turn right": "Girar para a direita",
   "Your outfit already covers your legs. Pick another top to change this.": "Sua roupa já cobre as pernas. Escolha outra parte de cima para mudar isto.",
   "Your house": "Sua casa",
+  "All games": "Todos os jogos",
+  "Any other game": "Qualquer outro jogo",
 };

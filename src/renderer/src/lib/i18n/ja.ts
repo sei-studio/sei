@@ -2935,4 +2935,6 @@ export const JA: Record<string, string> = {
   "Turn right": "右に回す",
   "Your outfit already covers your legs. Pick another top to change this.": "この服は脚まで覆っています。ほかのトップスを選ぶと変えられます。",
   "Your house": "あなたの家",
+  "All games": "すべてのゲーム",
+  "Any other game": "そのほかのゲーム",
 };

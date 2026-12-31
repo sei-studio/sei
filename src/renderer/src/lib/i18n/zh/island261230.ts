@@ -201,4 +201,6 @@ export const ZH_ISLAND_261230: Record<string, string> = {
   "Turn right": "向右转",
   "Your outfit already covers your legs. Pick another top to change this.": "你的衣服已经遮住了腿。换一件上衣就能选下装。",
   "Your house": "你的家",
+  "All games": "所有游戏",
+  "Any other game": "其他任何游戏",
 };

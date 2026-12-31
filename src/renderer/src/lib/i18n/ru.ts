@@ -2935,4 +2935,6 @@ export const RU: Record<string, string> = {
   "Turn right": "Повернуть вправо",
   "Your outfit already covers your legs. Pick another top to change this.": "Твоя одежда уже закрывает ноги. Выбери другой верх, чтобы изменить это.",
   "Your house": "Твой дом",
+  "All games": "Все игры",
+  "Any other game": "Любая другая игра",
 };
