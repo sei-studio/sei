@@ -2160,7 +2160,7 @@ export const RU: Record<string, string> = {
   "More on your first day": "В первый день больше",
   "For casual play": "Для игры иногда",
   "For heavy play": "Для частой игры",
-  "{n}h of Minecraft": "{n}\u00a0ч Minecraft",
+  "{n}h of gaming": "{n}\u00a0ч игры",
   "or {n}h of calls": "или {n}\u00a0ч звонков",
   "Hours are estimates for every 3 days. Playing while on a call uses them up faster.": "Часы указаны примерно, на каждые 3 дня. Игра со звонком расходует их быстрее.",
   "{n} credits": "{n, plural, one {# кредит} few {# кредита} many {# кредитов} other {# кредита}}",

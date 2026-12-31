@@ -49,7 +49,7 @@ export const ZH_GAPS_261104: Record<string, string> = {
   "More on your first day": "第一天额度更多",
   "For casual play": "适合偶尔玩",
   "For heavy play": "适合经常玩",
-  "{n}h of Minecraft": "Minecraft {n}\u00a0小时",
+  "{n}h of gaming": "游戏 {n}\u00a0小时",
   "or {n}h of calls": "或通话 {n}\u00a0小时",
   "Hours are estimates for every 3 days. Playing while on a call uses them up faster.": "小时数为每 3 天的估算值。边通话边玩会消耗得更快。",
   "{n} credits": "{n} 额度",

@@ -2160,7 +2160,7 @@ export const ES: Record<string, string> = {
   "More on your first day": "Más el primer día",
   "For casual play": "Para uso casual",
   "For heavy play": "Para uso intenso",
-  "{n}h of Minecraft": "{n}h de Minecraft",
+  "{n}h of gaming": "{n}h de juego",
   "or {n}h of calls": "o {n}h de llamadas",
   "Hours are estimates for every 3 days. Playing while on a call uses them up faster.": "Las horas son estimaciones para cada 3 días. Jugar en llamada las gasta más rápido.",
   "{n} credits": "{n, plural, one {# crédito} other {# créditos}}",

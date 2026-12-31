@@ -2160,7 +2160,7 @@ export const JA: Record<string, string> = {
   "More on your first day": "初日は多めに使える",
   "For casual play": "気軽に遊ぶ人へ",
   "For heavy play": "たっぷり遊ぶ人へ",
-  "{n}h of Minecraft": "Minecraft {n}時間",
+  "{n}h of gaming": "ゲーム {n}時間",
   "or {n}h of calls": "または通話 {n}時間",
   "Hours are estimates for every 3 days. Playing while on a call uses them up faster.": "時間は3日ごとの目安です。通話しながら遊ぶと早く減ります。",
   "{n} credits": "{n}クレジット",
