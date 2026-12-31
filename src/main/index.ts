@@ -62,7 +62,7 @@ import { worldWaitCauseProps } from './launcherSeen';
 import { createDontStarveGameModule } from './games/dontstarve';
 import { createStardewGameModule } from './games/stardew';
 import type { GameId, WorldState, WorldStates } from '../shared/gameIpc';
-import { isCallActive, wasCallRecentlyActive, activeCallIds, clearAllCalls, liveCallsNow } from './voice/callState';
+import { isCallActive, wasCallRecentlyActive, activeCallIds, clearAllCalls, companionsOnCall, liveCallsNow } from './voice/callState';
 import { initCallOverlay, closeCallOverlay } from './callOverlay';
 import { trackScopedWrite, drainScopedWrites, isAccountTeardownActive, isScopeSwitchPending, onScopeSwitchStart } from './profile/scopeBarrier';
 import { sessionEndProps, isSessionFailure, type SessionEndProps } from './sessionEnd';
@@ -2031,6 +2031,9 @@ async function bootstrap(): Promise<void> {
         ...callSpeakersProps(speakers),
         // 261228 (T853): what the player's mic gave the call.
         ...callMicProps(mic),
+        // T871: companions on the call at its fullest, her included. Every
+        // companion of a group call sends its own voice_call_ended.
+        companions: companionsOnCall(id),
         // 261231 (T879): lines made but not played.
         ...callLinesProps(lines),
         // 261221 (T753): which voice spoke it (device / elevenlabs / fish /
@@ -2079,7 +2082,7 @@ async function bootstrap(): Promise<void> {
         updateHomeNextStep(id, (dir) => consumeNextStep(dir, Date.now(), { game }));
         return;
       }
-      void (async () => {
+      return (async () => {
         // 261014: the plan this greeting should raise, read BEFORE it is
         // marked used (consumeNextStep), so the two cannot race. A group
         // joiner only announces itself, so it gets none.

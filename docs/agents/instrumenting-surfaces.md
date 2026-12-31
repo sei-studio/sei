@@ -601,6 +601,12 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   never the sample. The client's own share can be measured offline with
   `SEI_LATENCY_HARNESS=1 npx vitest run src/main/chat/voiceLatency.harness.test.ts`
   (real main pipeline, local proxy stand-in with fixed delays).
+  Group calls (261230, T871), only with two or more companions on:
+  `companions` (how many) and `asked_first` (`named` = one companion's name in
+  the line decided the order, so the others were asked after her; `everyone` =
+  all at once). A line nobody answered is `outcome: silent` with these set; it
+  is known only once the turns of those who waited are over. Neither says
+  which name or what was said.
   Backseat split (261215, T696; same scale, ms from the dispatch, absent when
   not reached): `frames_ms` (the renderer's grid composite for the line came
   back), `tick_sent_ms` (tick handed to IPC once the composite and the
@@ -706,7 +712,7 @@ sessions, and a roll-up is lost when a session never closes cleanly. Clocks:
   by the 30/min bucket, which ends the turn with no reply; also a session
   counter on `mc_session_actions`). `busy_at_line` (`idle|llm|action|turn`)
   is what the brain was doing when the line arrived. On voice turns that end
-  `aborted`, `abort_cause` (`next_utterance|call_reset|call_end`) and
+  `aborted`, `abort_cause` (`next_utterance|call_reset|call_end|interrupt_button`) and
   `abort_stage` (`before_line|line_queued`) say why (261213). Read these on
   `outcome = 'replied'`: silent and error lines are >= 20 s by construction
   (the lazy sweep reports them at 20-34 s) and set the all-outcome p90 by
@@ -854,6 +860,11 @@ every companion's event carries the same ones. Success signal: `kept` lines
 with `end_ms` of 500 to 2500 and a high `leak_db` fall on calls with
 `speaker_delay_applied`. Health: `matches` near 0 over many `checks` is normal
 on headphones and with a good echo canceller.
+
+**How many companions on `voice_call_ended` (261230, T871).** `companions`: how
+many were on the call at its fullest while this one was, her included (1 = alone
+with the player). Main counts it (`voice/callState.ts companionsOnCall`), so a
+call main closes itself has it too. A group call sends one event per companion.
 
 **The player's mic on `voice_call_ended` (261228, T853).** Some players on a
 call are never heard; these say why. `mic_frames`

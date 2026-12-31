@@ -43,7 +43,7 @@ import {
 import { notifyChatUserSend, offerChatLine } from '../voice/chatBroadcast';
 import { refOf, type ChatAttachmentUpload } from '@shared/chatAttachments';
 import { CHAT_HISTORY_PAGE, chatRowHidden } from '@shared/ipc';
-import type { ChatMessage, ChatPreview, ChatReplyRef, ChatSendResult } from '@shared/ipc';
+import type { CallLineOrder, ChatMessage, ChatPreview, ChatReplyRef, ChatSendResult } from '@shared/ipc';
 
 interface ChatState {
   /** characterId → ordered message list (oldest first). */
@@ -110,6 +110,8 @@ interface ChatState {
      *  player's screen (Backseat) the line goes to that loop instead. */
     opts?: {
       interrupted?: { line: string };
+      /** T871: who is asked first about a group-call line. */
+      order?: CallLineOrder;
       typed?: boolean;
       /** T862: a microphone line of a call (analytics only: first_moment_action `input`). */
       spoken?: boolean;
@@ -883,6 +885,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       replyTo,
       ...(effectivePeers.length ? { voicePeers: effectivePeers } : {}),
       ...(opts?.interrupted ? { interrupted: opts.interrupted } : {}),
+      ...(opts?.order ? { order: opts.order } : {}),
       ...(typed ? { typed: true } : {}),
       ...(attachments ? { attachments } : {}),
     });
