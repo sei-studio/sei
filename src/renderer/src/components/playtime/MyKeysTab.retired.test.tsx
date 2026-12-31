@@ -7,6 +7,7 @@ vi.mock('../../lib/ipcClient', () => ({ sei: fakeSei }));
 import { flatRender } from '../../lib/flatRender.testutil';
 import { BrainSection } from './MyKeysTab';
 import { ModelSelect } from './PlaytimeParts';
+import { errorCopyText, ownKeyErrorReason } from '../../lib/errors';
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-31T12:00:00Z') });
@@ -31,4 +32,9 @@ describe('the model shown in My keys', () => {
   it('keeps the saved id on a custom address', async () => {
     expect(await shown('openai', { model: 'gpt-5-mini', base_url: 'https://gateway.test/v1' })).toBe('gpt-5-mini');
   });
+});
+
+it('a game that stopped on a missing model says so and where to pick another', () => {
+  expect(errorCopyText('MODEL_NOT_FOUND', (s) => s)).toBe("The model picked in Playtime isn't available. Pick another model there.");
+  expect(ownKeyErrorReason('MODEL_NOT_FOUND')).toBe('model');
 });

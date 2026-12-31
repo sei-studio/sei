@@ -82,6 +82,7 @@ describe('sessionEndProps', () => {
     expect(r('LAN_NOT_OPEN').reason).toBe('disconnected');
     expect(r('BOT_CRASH').reason).toBe('crash');
     expect(r('INVALID_API_KEY').reason).toBe('error');
+    expect(r('MODEL_NOT_FOUND', true).reason).toBe('error');
     expect(r('RATE_LIMITED', true).reason).toBe('crash');
   });
 });

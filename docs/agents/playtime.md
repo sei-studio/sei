@@ -174,6 +174,8 @@ stays in Settings > Account because it is an account setting).
   `surfaceModelProps`, and never on a base URL that is not the provider's own.
   To retire an id: add the row; to change a default: `DEFAULT_MODELS`, bot
   `config.js`, `COMPAT_DEFAULT_MODELS`. A test of an old id must set the date.
+- A game session stops with that line too (`MODEL_NOT_FOUND`, orchestrator.js)
+  after three missing-model answers over a minute, as for a refused key.
 - Defaults that cannot stop thinking (gpt-oss on Groq and Cerebras, GLM-5.3 on
   Together and Fireworks) get `reasoning_effort: low` and 2048 more
   `max_tokens` (`hostedReasoningEffort`). Their other models are sent as before.

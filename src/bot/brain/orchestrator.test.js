@@ -451,6 +451,12 @@ describe('daily play limit (daily_dollar 429)', () => {
       expect(await run('openai', [[0, refused], [40_000, refused], [1000, fine], [40_000, refused], [1000, refused], [1000, fine]])).not.toHaveBeenCalled()
       // Two far apart are not enough either.
       expect(await run('openai', [[0, refused], [600_000, refused], [1000, fine]])).not.toHaveBeenCalled()
+      // T898: a model the provider no longer serves, the same.
+      const gone = failing('groq API 400: {"error":{"message":"The model `x` has been decommissioned and is no longer supported.","code":"model_decommissioned"}}')
+      const noAnswer = await run('groq', [[0, gone], [40_000, gone], [40_000, gone]])
+      expect(noAnswer).toHaveBeenCalledTimes(1)
+      expect(noAnswer.mock.calls[0][0]).toMatchObject({ error: 'MODEL_NOT_FOUND', message: expect.stringMatching(/^MODEL_NOT_FOUND\[groq\]/) })
+      expect(await run('groq', [[0, gone], [500, gone], [500, gone], [500, fine]])).not.toHaveBeenCalled()
       // The model is not allowed: not about the key.
       expect(await run('anthropic', [[0, noModel], [40_000, noModel], [40_000, noModel], [40_000, noModel]])).not.toHaveBeenCalled()
     } finally {
